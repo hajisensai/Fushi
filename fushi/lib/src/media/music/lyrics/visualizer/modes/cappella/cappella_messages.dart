@@ -256,6 +256,28 @@ int? cappellaAgentOf(CappellaSender sender) =>
     ? sender.avatarIndex - kCappellaRightAvatarIndex - 1
     : null;
 
+/// 有声书里 [agent] 这位说话人的发送者（[cappellaAgentOf] 的反向）。
+CappellaSender cappellaSenderOfAgent(int agent, {required bool right}) =>
+    CappellaSender(
+      right: right,
+      avatarIndex: kCappellaRightAvatarIndex + 1 + agent,
+    );
+
+/// [sender] 的头像位里画谁：合声（[agentMembers]，见 `LyricVisualizerContext.agentMembers`）
+/// 是里面的每个人，最多 [kCappellaMaxFaces] 位；其余就是他自己。
+List<CappellaSender> cappellaFacesOf(
+  CappellaSender sender,
+  Map<int, List<int>> agentMembers,
+) {
+  final List<int>? members = agentMembers[cappellaAgentOf(sender)];
+  return members == null
+      ? <CappellaSender>[sender]
+      : <CappellaSender>[
+          for (final int agent in members.take(kCappellaMaxFaces))
+            cappellaSenderOfAgent(agent, right: sender.right),
+        ];
+}
+
 /// 字符串 → [0, 1]（folia `seededUnit`：FNV-1a / 0xffffffff）。
 double cappellaSeededUnit(List<Object> parts) =>
     lyricVisualizerSeedOf(parts.join('|')) / 0xFFFFFFFF;
@@ -281,10 +303,7 @@ Map<int, CappellaSender>? cappellaAgentSenders(
   if (leadAgents != null) {
     return <int, CappellaSender>{
       for (final int id in ids)
-        id: CappellaSender(
-          right: leadAgents.contains(id),
-          avatarIndex: kCappellaRightAvatarIndex + 1 + id,
-        ),
+        id: cappellaSenderOfAgent(id, right: leadAgents.contains(id)),
     };
   }
   final int leftCount = kCappellaLeftAvatarIndices.length;

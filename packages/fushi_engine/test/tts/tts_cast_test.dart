@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
+import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:test/test.dart';
 
@@ -10,6 +11,46 @@ TtsCastLine _llm(String speaker, [String? tone]) =>
     TtsCastLine(speaker: speaker, source: TtsCastSource.llm, tone: tone);
 
 void main() {
+  group('合声', () {
+    TtsCast cast(Map<String, String> voices, {CastVoiceAssignment? series}) {
+      TtsCastLine by(String who) =>
+          TtsCastLine(speaker: who, source: TtsCastSource.llm);
+      return TtsCast(
+        voices: voices,
+        roster: <String, TtsCastCharacter>{
+          for (final String n in <String>['A', 'B', 'C', 'A・B'])
+            n: TtsCastCharacter(name: n),
+        },
+        lines: <String, TtsCastLine>{
+          ttsLineKey(0, 0): by('A・B'),
+          ttsLineKey(0, 5): by('A・B'),
+          ttsLineKey(0, 9): by('B'),
+        },
+      )..series = series;
+    }
+
+    test('主角算到里面的每个人头上，不把合声当成一个人', () {
+      final TtsCast c = cast(<String, String>{});
+      expect(c.leadsOf(0), <String>['B']);
+      c.setLeads(0, const <String>['A・B']);
+      expect(c.leadsOf(0), <String>['A', 'B']);
+    });
+
+    test('没单独配声音时用里面第一个配了声音的人；配了用自己的', () {
+      expect(cast(<String, String>{'B': 'vb'}).voiceOf('A・B'), 'vb');
+      expect(cast(<String, String>{'B': 'vb', 'A・B': 'j'}).voiceOf('A・B'), 'j');
+      final TtsCast s = cast(
+        <String, String>{},
+        series: CastVoiceAssignment(
+          defaultVoice: 'd',
+          byCharacter: <String, String>{'A': 'va'},
+        ),
+      );
+      expect(s.voiceOf('A・B'), 'va');
+      expect(s.voiceOf('C'), 'd');
+    });
+  });
+
   group('TtsCast', () {
     test('mergeLlm 替换本章旧 llm 行、保留用户手改行与别章行', () {
       final TtsCast cast = TtsCast(

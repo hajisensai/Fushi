@@ -41,12 +41,19 @@ class _Transition {
 }
 
 class _RasterEntry {
-  _RasterEntry(this.raster, this.identity, this.wrapEm, this.withUnits);
+  _RasterEntry(
+    this.raster,
+    this.identity,
+    this.wrapEm,
+    this.withUnits,
+    this.font,
+  );
 
   final DioramaLineRaster raster;
   final String identity;
   final double wrapEm;
   final bool withUnits;
+  final LyricVisualizerFont font;
 }
 
 class DioramaScene {
@@ -394,10 +401,12 @@ class DioramaScene {
   }) {
     final String identity =
         '${v.segment.key}:${v.segment.linesEpoch}:${v.localIndex}';
+    final LyricVisualizerFont font = _ctx?.font ?? LyricVisualizerFont.none;
     final _RasterEntry? e = _rasters[v.index];
     if (e != null &&
         e.identity == identity &&
         e.wrapEm == wrapEm &&
+        e.font == font &&
         (!withUnits || e.withUnits)) {
       return e.raster;
     }
@@ -410,10 +419,11 @@ class DioramaScene {
       fontPx: 64 * pixelRatio.clamp(1.0, 2.0),
       wrapEm: wrapEm,
       withUnits: withUnits,
+      font: font,
       forGpu: forGpu,
     );
     e?.raster.dispose();
-    _rasters[v.index] = _RasterEntry(r, identity, wrapEm, withUnits);
+    _rasters[v.index] = _RasterEntry(r, identity, wrapEm, withUnits, font);
     return r;
   }
 

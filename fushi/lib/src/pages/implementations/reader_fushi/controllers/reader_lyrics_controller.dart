@@ -12,6 +12,7 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dar
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
 import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_font.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi/src/reader/reader_js_router.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
@@ -383,6 +384,7 @@ final class ReaderLyricsController {
   bool _visualizerOn = false;
   AudiobookSpeakerIndex? _speakers;
   AudiobookAvatarsOf? _avatarsOf;
+  LyricVisualizerFont? _visualizerFont;
   Map<int, ImageProvider> _avatars = const <int, ImageProvider>{};
   AudiobookLyricTimeline? _visualizerTimeline;
   List<AudioCue>? _visualizerCues;
@@ -394,12 +396,17 @@ final class ReaderLyricsController {
   /// 当前时间轴这一章里说话人的头像（agents 下标 → 图），随 [visualizerTimelineFor] 换章更新。
   Map<int, ImageProvider> get visualizerAvatars => _avatars;
 
+  /// 动画里歌词的字体（正文字体，见 [showVisualizer]）；null = 跟界面字体。
+  LyricVisualizerFont? get visualizerFont => _visualizerFont;
+
   /// 打开全屏歌词动画。[speakers] 是这本书选角表的索引（没做过选角为 null），每次打开重读，
-  /// 刚标完的选角当场生效。
+  /// 刚标完的选角当场生效。[font] 是这本书的正文字体。
   void showVisualizer(
     AudiobookSpeakerIndex? speakers, [
     AudiobookAvatarsOf? avatarsOf,
+    LyricVisualizerFont? font,
   ]) {
+    _visualizerFont = font;
     _speakers = speakers;
     _avatarsOf = avatarsOf;
     _visualizerTimeline = null;

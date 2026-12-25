@@ -15,6 +15,7 @@ library;
 import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_engine/tts/cast/series_cast.dart' show castJointMembers;
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_music/fushi_music.dart';
 
@@ -118,6 +119,7 @@ class AudiobookSpeakerIndex {
     this._annotated,
     this._leads,
     this.speakers,
+    this.jointMembers,
   );
 
   factory AudiobookSpeakerIndex.of(TtsCast cast) {
@@ -147,6 +149,21 @@ class AudiobookSpeakerIndex {
         final int byCount = counts[b]!.compareTo(counts[a]!);
         return byCount != 0 ? byCount : a.compareTo(b);
       });
+    final Set<String> known = counts.keys.toSet();
+    final Map<String, List<String>> joint = <String, List<String>>{};
+    for (final String name in ranked.toList()) {
+      final List<String> members = castJointMembers(
+        name,
+        cast.roster,
+        speakers: known,
+      );
+      if (members.isEmpty) continue;
+      joint[name] = members;
+      // 只在合声里开过口的人也要有编号，头像按编号取。
+      for (final String member in members) {
+        if (!ranked.contains(member)) ranked.add(member);
+      }
+    }
     return AudiobookSpeakerIndex._(
       sections,
       Set<int>.of(cast.annotatedSections),
@@ -155,6 +172,7 @@ class AudiobookSpeakerIndex {
           section: cast.leadsOf(section),
       },
       ranked,
+      joint,
     );
   }
 
@@ -165,8 +183,11 @@ class AudiobookSpeakerIndex {
   /// [section] 这一章的主角（[TtsCast.leadsOf]，制作页里定；没有为空）。
   List<String> leadsOf(int section) => _leads[section] ?? const <String>[];
 
-  /// 全书有名字的角色，按台词数从多到少（同数按名字，顺序稳定）。
+  /// 全书有名字的角色，按台词数从多到少（同数按名字，顺序稳定）；只在合声里开过口的人排在最后。
   final List<String> speakers;
+
+  /// 合声的角色名 → 里面的每个人（都在 [speakers] 里，见 [castJointMembers]）。
+  final Map<String, List<String>> jointMembers;
 
   /// 正文 `[start, end)`（归一化坐标）这句是谁说的；选角表说不上来为 null。
   ///
@@ -218,6 +239,7 @@ class AudiobookLyricTimeline {
     required this.baseMs,
     required this.leadAgents,
     required this.cueIndices,
+    this.agentMembers = const <int, List<int>>{},
     this.illustrations = const <LyricVisualizerIllustration>[],
   });
 
@@ -232,6 +254,9 @@ class AudiobookLyricTimeline {
 
   /// 这一段右侧的「我」（[LyricTimeline.agents] 下标），可以不止一位。
   final Set<int> leadAgents;
+
+  /// 合声的说话人 → 里面的每个人（都是 [LyricTimeline.agents] 下标）。
+  final Map<int, List<int>> agentMembers;
 
   /// [timeline] 第 i 行对应的整书 cue 下标（空句不成行，所以不是连续的）。
   final List<int> cueIndices;
@@ -288,6 +313,12 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
   final List<bool> dialogue = audiobookDialogueFlags(texts);
   final List<String> named = speakers?.speakers ?? const <String>[];
   final Map<String, int> agentOf = audiobookAgentIndex(named);
+  final Map<int, List<int>> agentMembers = <int, List<int>>{
+    if (speakers != null)
+      for (final MapEntry<String, List<String>> e
+          in speakers.jointMembers.entries)
+        agentOf[e.key]!: <int>[for (final String m in e.value) agentOf[m]!],
+  };
   final int baseMs = start < end ? globalMsOf(cues[start]) : 0;
   final Map<int, int> counts = <int, int>{};
   final Set<int> chapterLeads = <int>{};
@@ -315,7 +346,9 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
               )) ??
         (dialogue[i - start] ? kTtsUnknown : kTtsNarrator);
     final int agent = agentOf[who]!;
-    counts[agent] = (counts[agent] ?? 0) + 1;
+    for (final int who in agentMembers[agent] ?? <int>[agent]) {
+      counts[who] = (counts[who] ?? 0) + 1;
+    }
     final int from = globalMsOf(cue) - baseMs;
     final int length = cue.endMs - cue.startMs;
     final int to = from + (length > 0 ? length : 1);
@@ -338,12 +371,18 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
       ),
     );
   }
+  final Set<int> leadAgents = _leadAgents(counts, chapterLeads);
+  // 合声里全是主角：这句也在主角那一侧。
+  agentMembers.forEach((int agent, List<int> members) {
+    if (leadAgents.containsAll(members)) leadAgents.add(agent);
+  });
   return AudiobookLyricTimeline(
     start: start,
     end: end,
     baseMs: baseMs,
-    leadAgents: _leadAgents(counts, chapterLeads),
+    leadAgents: leadAgents,
     cueIndices: cueIndices,
+    agentMembers: agentMembers,
     illustrations: positionOf == null || illustrations.isEmpty
         ? const <LyricVisualizerIllustration>[]
         : <LyricVisualizerIllustration>[

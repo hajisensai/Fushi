@@ -570,22 +570,25 @@ _Attempt _attempt({
 /// = 样式默认。
 @immutable
 class FumeFont {
-  const FumeFont({this.weight, this.family});
+  const FumeFont({this.weight, this.family, this.fallback});
 
   static const FumeFont standard = FumeFont();
 
   final FontWeight? weight;
   final String? family;
 
+  /// 缺字回退链。
+  final List<String>? fallback;
+
   /// 排版缓存键的一部分。
-  String get key => '${weight?.value ?? ''}/${family ?? ''}';
+  String get key =>
+      '${weight?.value ?? ''}/${family ?? ''}/${fallback?.join(',') ?? ''}';
 
   @override
-  bool operator ==(Object other) =>
-      other is FumeFont && other.weight == weight && other.family == family;
+  bool operator ==(Object other) => other is FumeFont && other.key == key;
 
   @override
-  int get hashCode => Object.hash(weight, family);
+  int get hashCode => key.hashCode;
 }
 
 /// 两种块的字重（folia hero 780 / body 640）；主题给了字重时两种都用主题的。
@@ -600,6 +603,7 @@ TextStyle fumeTextStyle(
   fontSize: fontPx,
   fontWeight: fumeFontWeight(v, font),
   fontFamily: font.family,
+  fontFamilyFallback: font.fallback,
 );
 
 /// 真实量字：TextPainter。一次排版用一个实例（带缓存），用完 [dispose]。

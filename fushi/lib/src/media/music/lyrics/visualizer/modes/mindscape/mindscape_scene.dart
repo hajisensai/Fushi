@@ -47,9 +47,7 @@ class MindscapeConfig {
     return MindscapeConfig(
       runtime: c.runtime,
       palette: c.palette,
-      baseStyle: c.theme?.fontFamily == null
-          ? baseStyle
-          : baseStyle.copyWith(fontFamily: c.theme!.fontFamily),
+      baseStyle: baseStyle.merge(c.font.style),
       motion: c.motion,
       fontScale: t.number(MindscapeTuningKeys.fontScale, 1.12) * c.fontScale,
       widthRatio: t.number(MindscapeTuningKeys.widthRatio, 0.72),

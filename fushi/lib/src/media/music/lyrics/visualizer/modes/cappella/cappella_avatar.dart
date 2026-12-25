@@ -76,6 +76,29 @@ Color _hueShift(Color base, double degrees, double s, double l) {
   ).toColor();
 }
 
+/// 头像位 [slot] 里 [count] 张脸各在哪（后面的画在上层）：一个人占满；两个人左上、右下斜着叠；
+/// 三个人上一下二；四个人田字。整组不超出 [slot]，气泡与行高的排版不用跟着变。
+List<Rect> cappellaFaceRects(Rect slot, int count) {
+  final double s = slot.width;
+  Rect face(double x, double y, double size) =>
+      Rect.fromLTWH(slot.left + x * s, slot.top + y * s, size * s, size * s);
+  return switch (count) {
+    <= 1 => <Rect>[slot],
+    2 => <Rect>[face(0, 0, 0.64), face(0.36, 0.36, 0.64)],
+    3 => <Rect>[
+      face(0.23, 0, 0.54),
+      face(0, 0.46, 0.54),
+      face(0.46, 0.46, 0.54),
+    ],
+    _ => <Rect>[
+      face(0, 0, 0.5),
+      face(0.5, 0, 0.5),
+      face(0, 0.5, 0.5),
+      face(0.5, 0.5, 0.5),
+    ],
+  };
+}
+
 /// 头像首字母：有演唱者名字时取第一个字形（大写），否则 null。
 String? cappellaAvatarInitial(String? name) {
   final String n = (name ?? '').trim();
@@ -94,6 +117,7 @@ void paintCappellaAvatar(
   required double opacity,
   ui.Image? cover,
   String? initial,
+  LyricVisualizerFont font = LyricVisualizerFont.none,
   CappellaImagePool? customPool,
   ui.Image? own,
 }) {
@@ -162,6 +186,7 @@ void paintCappellaAvatar(
       palette,
       opacity,
       initial,
+      font,
     );
   }
   canvas.restore();
@@ -182,6 +207,7 @@ void _paintGenerated(
   LyricVisualizerPalette palette,
   double opacity,
   String? initial,
+  LyricVisualizerFont font,
 ) {
   final double hue = style * 40.0;
   final Color a = _hueShift(palette.primary, hue, 0.55, 0.62);
@@ -203,6 +229,8 @@ void _paintGenerated(
         style: TextStyle(
           fontSize: w * 0.46,
           fontWeight: FontWeight.w700,
+          fontFamily: font.family,
+          fontFamilyFallback: font.fallback,
           color: ink,
           height: 1,
         ),

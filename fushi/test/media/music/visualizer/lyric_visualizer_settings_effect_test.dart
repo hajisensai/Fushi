@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_scene.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/still/still_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/luminous/luminous_visualizer.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
@@ -28,6 +29,7 @@ Future<void> _pump(
   double fontScale = 1,
   LyricVisualizerSubtitleSettings subtitle =
       LyricVisualizerSubtitleSettings.defaults,
+  LyricVisualizerFont? contentFont,
 }) async {
   await tester.pumpWidget(const SizedBox.shrink());
   await tester.pumpWidget(
@@ -44,6 +46,7 @@ Future<void> _pump(
           fontScale: fontScale,
           intensity: intensity,
           subtitle: subtitle,
+          contentFont: contentFont,
           onExit: () {},
           onOpenSettings: () {},
         ),
@@ -61,6 +64,39 @@ void main() {
     await _pump(tester, mode: LyricVisualizerMode.luminous);
     expect(find.byType(LuminousVisualizer), findsOneWidget);
     expect(find.byType(StillVisualizer), findsNothing);
+  });
+
+  testWidgets('字体：群唱跟宿主页的字体，有声书给了正文字体就用它', (WidgetTester tester) async {
+    LyricVisualizerFont used() => tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((CustomPaint p) => p.painter)
+        .whereType<CappellaPainter>()
+        .single
+        .scene
+        .config
+        .font;
+    await _pump(tester, mode: LyricVisualizerMode.cappella);
+    final TextStyle page = DefaultTextStyle.of(
+      tester.element(find.byType(MusicLyricVisualizerView)),
+    ).style;
+    expect(page.fontFamily, isNotNull);
+    expect(used(), LyricVisualizerFont.ofStyle(page));
+
+    const LyricVisualizerFont body = LyricVisualizerFont(
+      family: 'Body',
+      fallback: <String>['Yu Gothic UI'],
+    );
+    await _pump(tester, mode: LyricVisualizerMode.cappella, contentFont: body);
+    expect(used(), body);
+
+    // 用控件排字的样式继承同一份。
+    await _pump(tester, mode: LyricVisualizerMode.still, contentFont: body);
+    expect(
+      DefaultTextStyle.of(
+        tester.element(find.byType(StillVisualizer)),
+      ).style.fontFamily,
+      'Body',
+    );
   });
 
   testWidgets('强度与字号偏好进样式 context', (WidgetTester tester) async {

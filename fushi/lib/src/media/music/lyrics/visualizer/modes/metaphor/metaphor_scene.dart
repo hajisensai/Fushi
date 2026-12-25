@@ -97,7 +97,7 @@ class MetaphorSet {
 class MetaphorScene {
   MetaphorScene(LyricVisualizerContext context) : _context = context {
     _settings = MetaphorSettings.of(context.tuning);
-    glyphs.setFont(context.theme?.fontWeight, context.theme?.fontFamily);
+    glyphs.setFont(context.theme?.fontWeight, context.font);
     program = _compile();
   }
 
@@ -174,10 +174,7 @@ class MetaphorScene {
         !identical(previous.runtime, next.runtime) ||
         previous.seed != next.seed ||
         previous.title != next.title;
-    final bool fontChanged = glyphs.setFont(
-      next.theme?.fontWeight,
-      next.theme?.fontFamily,
-    );
+    final bool fontChanged = glyphs.setFont(next.theme?.fontWeight, next.font);
     if (songChanged ||
         previous.intensity != next.intensity ||
         before.cutPace != _settings.cutPace ||
