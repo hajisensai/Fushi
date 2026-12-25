@@ -4630,8 +4630,9 @@ class SchedDaemon {
       }
       // A verdict: whatever failed there before, the node works.
       _noteNodeHealth(t, n, _NodeHealth.verdict);
-      if (j.kind == SchedJobKind.guest)
+      if (j.kind == SchedJobKind.guest) {
         n.guestWarm.addAll(<String>{?j.prepareKey});
+      }
       if (j.kind == SchedJobKind.test) {
         final int? overhead = schedBatchOverheadMs(r.ran, lastEvent);
         if (overhead != null) {

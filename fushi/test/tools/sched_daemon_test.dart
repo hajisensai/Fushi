@@ -674,9 +674,14 @@ void main() {
       d.debugProbeAll();
       await _until(() => one.running.isNotEmpty);
       expect(hereNow(), most);
-      final int away = ev.indexWhere(
-        (List<SchedJobEvent> e) => e.whereType<SchedRemoteStarted>().isNotEmpty,
-      );
+      int away = -1;
+      await _until(() {
+        away = ev.indexWhere(
+          (List<SchedJobEvent> e) =>
+              e.whereType<SchedRemoteStarted>().isNotEmpty,
+        );
+        return away >= 0;
+      });
 
       // It goes while it runs that: no verdict, and the run queues again.
       one
