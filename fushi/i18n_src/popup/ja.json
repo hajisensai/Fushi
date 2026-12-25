@@ -207,7 +207,7 @@
   "popup_mining_target_switch_failed": "カード作成先を切り替えられませんでした：$error",
   "popup_nav_bottom": "末尾へ",
   "popup_nav_buttons": "移動ボタンを表示",
-  "popup_nav_buttons_hint": "結果の下に並ぶボタン：前 / 次の辞書、前 / 次の見出し、先頭 / 末尾へ",
+  "popup_nav_buttons_hint": "結果の右端の小さなつまみ。押すと開く：前 / 次の辞書、前 / 次の見出し、先頭 / 末尾へ",
   "popup_nav_more": "その他の移動",
   "popup_nav_next_dictionary": "次の辞書",
   "popup_nav_next_entry": "次の見出し",

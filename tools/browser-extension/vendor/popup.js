@@ -12642,7 +12642,7 @@ function _firePopupRendered(stillRendering) {
         // callback reveal the new card early.
         if (generation !== window._renderGeneration) return;
         __fushiApplyPendingScrollTop(!stillRendering);
-        // 底部跳转按钮排占高度，先挂好再报内容高度。
+        // 跳转按钮排与末尾占位先挂好，再报内容高度。
         if (typeof __fushiNavUpdate === 'function') __fushiNavUpdate();
         _reportPopupHeight();
         // 词典方框排列：渲染完成后（含首条 + 其余条两次调用）铺 masonry。masonry 在下一帧
@@ -18756,14 +18756,16 @@ window.__fushiTocAcceptsKey = function (e) {
     return !__fushiTocMenu && __fushiTocEventInPopup(e);
 };
 
-// ===== 底部跳转按钮排（反馈 MDu3nqGVHc，方案 A）=====
+// ===== 侧边跳转按钮排（反馈 MDu3nqGVHc；2026-12-25 从底部横排改成右侧竖排）=====
 // 上 / 下一个词典 | 上 / 下一个词条 | 到顶 / 到底，开关是设置「显示跳转按钮」
 // （window.popupNavButtons，扩展经 theme 的 --fushi-popup-nav）。app 内弹窗、查词页、app 外
 // 查词窗与浏览器扩展共用这一份；四个新动作（dictprev / dictnext / top / bottom）也是快捷键的
 // 执行体，不依赖按钮排开着。
-//   · 文档自己滚的宿主：按钮排 position:fixed 贴可见底边（app 内 WebView 比外壳高，见
-//     __fushiVisibleViewportHeight），容器后面垫一块等高的占位，正文不会被它盖住；
-//   · 元素在滚的宿主（扩展）：按钮排是词条容器的最后一个孩子，position:sticky 贴底，自己就占位。
+// 平时只是右侧边缘的一个小把手，点开才在原地展开成细竖条，用户滚动 / 点别处又收回去。两种形态
+// 都浮在正文上，不给正文让位、不铺底色：出不出现、展不展开都不改变正文的宽高。
+//   · 文档自己滚的宿主：position:fixed，按可见高度居中（app 内 WebView 比外壳高，见
+//     __fushiVisibleViewportHeight）；
+//   · 元素在滚的宿主（扩展）：词条容器的最后一个孩子，零高的 position:sticky 贴底，胶囊从它往上摆。
 const NAV_GLYPHS = {
     dictprev: 'chevronUp',
     dictnext: 'chevronDown',
@@ -18772,8 +18774,10 @@ const NAV_GLYPHS = {
     top: 'navTop',
     bottom: 'navBottom',
 };
-// 视口矮于这个数（视觉 px）且内容放不下时，整排收成右下角一颗按钮。
-const NAV_COMPACT_HEIGHT = 320;
+// 胶囊的尺寸（视觉 px）：离边、上下内边距、一条分隔（1px 线 + 上下各 4）。
+const NAV_INSET = 2;
+const NAV_PAD = 4;
+const NAV_SEP = 9;
 var __fushiNavBar = null;
 var __fushiNavSpacer = null;
 var __fushiNavExpanded = false;
@@ -18821,8 +18825,7 @@ function __fushiNavOverflows(scroller) {
         return (__fushiScrollHeight() - spacer) * __fushiPopupContentZoom()
             > (window.innerHeight || 0) - (window.__fushiBottomCoverPx || 0) + 8;
     }
-    const bar = __fushiNavBar && __fushiNavBar.isConnected ? __fushiNavBar.offsetHeight || 0 : 0;
-    return scroller.scrollHeight - bar > scroller.clientHeight + 8;
+    return scroller.scrollHeight > scroller.clientHeight + 8;
 }
 
 function __fushiNavWanted(scroller) {
@@ -19015,10 +19018,19 @@ function __fushiNavButton(action) {
         e.stopPropagation();
         if (button.getAttribute('aria-disabled') === 'true') return;
         if (action === 'more') __fushiNavOpenMore(button);
-        else if (action === 'expand') { __fushiNavExpanded = true; __fushiNavUpdate(); }
+        else if (action === 'expand') __fushiNavExpand(button);
         else window.fushiPopupJump(action);
     });
     return button;
+}
+
+function __fushiNavExpand(button) {
+    const focused = button.getRootNode().activeElement === button;
+    __fushiNavExpanded = true;
+    __fushiNavUpdate();
+    // 键盘点开的：把手随即隐藏，焦点交给第一颗能走的按钮。
+    const first = focused && __fushiNavBar.querySelector('.fushi-nav-btn[aria-disabled="false"]');
+    if (first) first.focus({ preventScroll: true });
 }
 
 function __fushiNavOpenMore(anchor) {
@@ -19057,31 +19069,39 @@ function __fushiNavBuild() {
     return bar;
 }
 
-// 尺寸按视觉 px 定：弹窗整体缩小（zoom < 1）时反向放大，触屏命中区始终 ≥48。
+// 尺寸按视觉 px 定，不随弹窗缩放。看得见的条尽量细，触屏的命中区往左隐形外扩（bleed）。
 function __fushiNavLayout(bar, scroller) {
     const zoom = __fushiPopupContentZoom();
-    const unit = zoom < 1 ? 1 / zoom : 1;
     const html = document.documentElement;
     const touch = html.classList.contains('fushi-touch') || isCoarsePointerType();
-    const button = (touch ? 48 : 36) * unit;
     const doc = __fushiIsDocScroller(scroller);
-    const viewHeight = (doc ? __fushiVisibleViewportHeight() : scroller.clientHeight * zoom);
-    const width = doc ? (window.innerWidth || 0) / zoom : scroller.clientWidth;
-    const compact = viewHeight < NAV_COMPACT_HEIGHT && __fushiNavOverflows(scroller);
-    if (!compact) __fushiNavExpanded = false;
-    const folded = compact && !__fushiNavExpanded;
-    // 六颗 + 两条分隔（各 9）+ 内边距 8；放不下就把到顶 / 到底收进「⋯」。
-    const narrow = !folded && width < button * 6 + 26 * unit;
+    const viewHeight = doc ? __fushiVisibleViewportHeight()
+        : Math.min(scroller.clientHeight, __fushiContainer().offsetHeight) * zoom;
+    const viewWidth = doc ? (window.innerWidth || 0) : scroller.clientWidth * zoom;
+    const room = viewHeight - 2 * NAV_INSET;
+    const folded = !__fushiNavExpanded;
+    const button = folded ? (touch ? 48 : 36) : touch ? 40 : 28;
+    const full = button * 6 + NAV_SEP * 2 + NAV_PAD * 2;
+    const short = button * 5 + NAV_PAD * 2;
+    // 竖着放不下六颗：到顶 / 到底收进「⋯」；五颗也放不下：横着展开。
+    const row = !folded && room < short;
+    const narrow = row ? viewWidth - 2 * NAV_INSET < full : !folded && room < full;
+    const width = folded ? 16 : row ? button : touch ? 32 : 28;
+    const hit = folded ? (touch ? 40 : 22) : touch && !row ? 48 : width;
     bar.className = 'fushi-nav' + (doc ? '' : ' is-sticky') + (folded ? ' is-folded' : '')
-        + (narrow ? ' is-narrow' : '');
+        + (row ? ' is-row' : '') + (narrow ? ' is-narrow' : '');
     __fushiTocSkinOf(bar);
     bar.classList.toggle('is-touch', touch);
-    bar.style.setProperty('--fushi-nav-btn', button + 'px');
-    bar.style.setProperty('--fushi-nav-row', (touch ? 56 : 42) * unit + 'px');
-    if (doc) {
-        const hidden = Math.max(0, (window.innerHeight || 0) - __fushiVisibleViewportHeight());
-        bar.style.setProperty('--fushi-nav-bottom', hidden / zoom + 'px');
-    }
+    const height = folded || row ? button : narrow ? short : full;
+    const hidden = doc ? Math.max(0, (window.innerHeight || 0) - viewHeight) : 0;
+    const set = (name, px) => bar.style.setProperty(name, px / zoom + 'px');
+    set('--fushi-nav-btn', button);
+    set('--fushi-nav-hit', hit);
+    set('--fushi-nav-bleed', hit - width);
+    set('--fushi-nav-icon', folded ? 14 : 18);
+    set('--fushi-nav-unit', 1);
+    set('--fushi-nav-inset', NAV_INSET);
+    set('--fushi-nav-bottom', hidden + Math.max(0, (viewHeight - height) / 2));
 }
 
 function __fushiNavMount(bar, scroller) {
@@ -19094,11 +19114,11 @@ function __fushiNavMount(bar, scroller) {
     }
 }
 
-// 文档宿主：容器后面垫出按钮排与宿主悬浮控件占的高度，正文末尾才滚得到它们上边。
-function __fushiNavSyncSpacer(scroller, row) {
+// 文档宿主：容器后面垫出宿主悬浮控件占的高度，正文末尾才滚得到它上边。
+function __fushiNavSyncSpacer(scroller) {
     const container = __fushiContainer();
     const cover = (window.__fushiBottomCoverPx || 0) / __fushiPopupContentZoom();
-    const height = row + (__fushiNavEntries().length ? cover : 0);
+    const height = __fushiNavEntries().length ? cover : 0;
     if (!(height > 0) || !container.parentNode || !__fushiIsDocScroller(scroller)) {
         if (__fushiNavSpacer && __fushiNavSpacer.parentNode) __fushiNavSpacer.parentNode.removeChild(__fushiNavSpacer);
         return;
@@ -19121,14 +19141,14 @@ function __fushiNavUpdate() {
     if (!container || typeof container.querySelectorAll !== 'function') return;
     if (window.popupNavButtons !== true) {
         __fushiNavUnmount();
-        if (__fushiNavSpacer || window.__fushiBottomCoverPx) __fushiNavSyncSpacer(__fushiPopupScroller(), 0);
+        if (__fushiNavSpacer || window.__fushiBottomCoverPx) __fushiNavSyncSpacer(__fushiPopupScroller());
         if (__fushiNavFollowBottom) __fushiNavStickBottom(true);
         return;
     }
     const scroller = __fushiPopupScroller();
     if (!scroller || !__fushiNavWanted(scroller)) {
         __fushiNavUnmount();
-        if (scroller) __fushiNavSyncSpacer(scroller, 0);
+        if (scroller) __fushiNavSyncSpacer(scroller);
     } else {
         if (!__fushiNavBar) __fushiNavBar = __fushiNavBuild();
         const bar = __fushiNavBar;
@@ -19138,7 +19158,7 @@ function __fushiNavUpdate() {
                 ? __fushiTocText('NavButtons', 'Jump buttons') : __fushiNavLabel(b.dataset.nav)));
         __fushiNavLayout(bar, scroller);
         __fushiNavMount(bar, scroller);
-        __fushiNavSyncSpacer(scroller, parseFloat(bar.style.getPropertyValue('--fushi-nav-row')));
+        __fushiNavSyncSpacer(scroller);
         __fushiNavRefreshState();
     }
     __fushiNavObserve(container);

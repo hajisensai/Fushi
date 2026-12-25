@@ -962,7 +962,7 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
   final double? visibleViewportHeight;
 
   /// 宿主的悬浮控件（手机查词页下面的底部导航胶囊）盖住本 WebView 底部多高（逻辑像素）。
-  /// 注入 `__fushiSetBottomCover`：结果末尾垫出这一截，底部跳转按钮排与浮层也让开它。
+  /// 注入 `__fushiSetBottomCover`：结果末尾垫出这一截，侧边跳转按钮排与浮层也让开它。
   final double bottomCoverInset;
 
   /// TODO-1065：本弹窗宿主是「app 外 / 悬浮字幕」独立查词窗（popup_main 宿主）时置 true。
