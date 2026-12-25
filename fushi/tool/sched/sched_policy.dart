@@ -661,19 +661,20 @@ String? _reserveBar(SchedJob job, SchedNode node) {
   if (why == null || provider == null) return null;
   return schedCloudMayUse(
         provider,
-        have: <SchedCloudProvider>{
-          for (final SchedCloudProvider p in job.cloudProviders)
-            if (job.nodes?.any(
-                  (String n) => SchedCloudProvider.ofNode(n) == p,
-                ) ??
-                true)
-              p,
-        },
+        have: _providersOf(job),
         out: const <SchedCloudProvider>{},
+        short: const <SchedCloudProvider>{},
       )
       ? null
       : why;
 }
+
+/// The cloud providers whose machines [job] may go to.
+Set<SchedCloudProvider> _providersOf(SchedJob job) => <SchedCloudProvider>{
+  for (final SchedCloudProvider p in job.cloudProviders)
+    if (job.nodes?.any((String n) => SchedCloudProvider.ofNode(n) == p) ?? true)
+      p,
+};
 
 /// Why [node] would not take any unit of [job] if it were there and idle.
 String? _thereBar(SchedJob job, SchedNode node) =>
@@ -702,7 +703,7 @@ Duration schedWaitingFor(SchedNode node, Iterable<SchedJob> jobs) {
 /// keep it busy for longer than it takes to be of use (BUG-6451). With it
 /// asked for now, all that work is done after T; it comes and gets ready for
 /// S; it is worth it when T - S > S. The first one of its provider comes with
-/// any work.
+/// any work, unless it is a reserve and there are machines it stands in for.
 ///
 /// [arrivingMs]: the machines asked for already -> how long until they are
 /// there. [startMs]: the same for this one.
@@ -717,28 +718,94 @@ bool schedWorthAsking(
     for (final SchedJob j in world.jobs)
       if (_thereBar(j, node) == null) j,
   ];
+  final SchedCloudProvider? provider = SchedCloudProvider.ofNode(node.name);
+  final Set<SchedCloudProvider?> kin = <SchedCloudProvider?>{
+    provider,
+    ?provider?.standsInFor,
+  };
+  bool comes(SchedNode n) => n.healthy || arrivingMs.containsKey(n.name);
+  if (!world.nodes.any(
+    (SchedNode n) =>
+        n.cloud &&
+        n.name != node.name &&
+        kin.contains(SchedCloudProvider.ofNode(n.name)) &&
+        comes(n) &&
+        jobs.any((SchedJob j) => _scopeBar(j, n) == null),
+  )) {
+    return jobs.any(
+      (SchedJob j) =>
+          j.pending.any((SchedUnit u) => _unitBar(j, u, node) == null),
+    );
+  }
+  return _worthOneMore(
+    world,
+    node,
+    jobs,
+    world.nodes,
+    arrivingMs: arrivingMs,
+    startMs: startMs,
+    extras: extras,
+  );
+}
+
+/// Whether the machines [node]'s provider stands in for are too few for the
+/// work that may go to them: all that can be had of them ([arrivingMs]: on
+/// their way) and every other node busy with it, it would still be worth
+/// asking for one more machine such as [node] ([schedWorthAsking]). What
+/// machines of [node]'s own provider do of it does not count: whether they
+/// are needed is the question. That none of the others is left to ask for is
+/// the caller's to see to.
+bool schedFallsShort(
+  SchedWorld world,
+  SchedNode node, {
+  required Map<String, int> arrivingMs,
+  required int startMs,
+  SchedWorldExtras extras = const SchedWorldExtras(),
+}) {
+  final SchedCloudProvider? provider = SchedCloudProvider.ofNode(node.name);
+  final SchedCloudProvider? front = provider?.standsInFor;
+  if (front == null) return false;
+  return _worthOneMore(
+    world,
+    node,
+    <SchedJob>[
+      for (final SchedJob j in world.jobs)
+        if (_providersOf(j).contains(front) &&
+            _nodeBar(j, node, now: false) == null)
+          j,
+    ],
+    <SchedNode>[
+      for (final SchedNode n in world.nodes)
+        if (SchedCloudProvider.ofNode(n.name) != provider) n,
+    ],
+    arrivingMs: arrivingMs,
+    startMs: startMs,
+    extras: extras,
+  );
+}
+
+/// [schedWorthAsking]'s T - S > S for the work of [jobs], with [nodes] there
+/// to do it.
+bool _worthOneMore(
+  SchedWorld world,
+  SchedNode node,
+  List<SchedJob> jobs,
+  List<SchedNode> nodes, {
+  required Map<String, int> arrivingMs,
+  required int startMs,
+  required SchedWorldExtras extras,
+}) {
   final List<(SchedJob, SchedUnit)> work = <(SchedJob, SchedUnit)>[
     for (final SchedJob j in jobs)
       for (final SchedUnit u in j.pending)
         if (_unitBar(j, u, node) == null) (j, u),
   ];
   if (work.isEmpty) return false;
-  if (!world.nodes.any(
-    (SchedNode n) =>
-        n.cloud &&
-        n.name != node.name &&
-        SchedCloudProvider.ofNode(n.name) ==
-            SchedCloudProvider.ofNode(node.name) &&
-        (n.healthy || arrivingMs.containsKey(n.name)) &&
-        jobs.any((SchedJob j) => _scopeBar(j, n) == null),
-  )) {
-    return true;
-  }
   int comes(SchedNode n, int inMs) =>
       inMs + (n.freshPrepareMs ?? kSchedCloudPrepareMs) + (n.overheadMs ?? 0);
   final List<({double fromMs, double speed})> slots =
       <({double fromMs, double speed})>[];
-  for (final SchedNode n in world.nodes) {
+  for (final SchedNode n in nodes) {
     if (n.name == node.name) continue;
     if (arrivingMs[n.name] case final int inMs) {
       if (!jobs.any(
@@ -758,7 +825,7 @@ bool schedWorthAsking(
               (SchedUnit u) =>
                   _unitBar(j, u, node) == null &&
                   _unitBar(j, u, n) == null &&
-                  _sparedBar(j, u, n, world.nodes) == null,
+                  _sparedBar(j, u, n, nodes) == null,
             ))
           j,
     ];
@@ -1587,9 +1654,22 @@ class _Round {
         estMs: est,
         score: weight > 0 ? _cost(n, est) / weight : _cost(n, est),
       );
-      if (top == null || _better(c, top)) top = c;
+      // A reserve's machine that is up takes work, but not before one that it
+      // stands in for and that would start it now.
+      final bool? first = top == null ? null : _standsIn(c, top);
+      if (first ?? (top == null || _better(c, top))) top = c;
     }
     return top;
+  }
+
+  /// Whether [a]'s node is one that [b]'s stands in for (true), or the other
+  /// way round (false); null: neither.
+  static bool? _standsIn(_Choice a, _Choice b) {
+    final SchedCloudProvider? pa = SchedCloudProvider.ofNode(a.node.name);
+    final SchedCloudProvider? pb = SchedCloudProvider.ofNode(b.node.name);
+    if (pa == null || pb == null) return null;
+    if (pb.standsInFor == pa) return true;
+    return pa.standsInFor == pb ? false : null;
   }
 
   /// What a run of [estMs] on [node], started after [waitMs], costs: the

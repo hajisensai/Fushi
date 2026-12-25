@@ -242,16 +242,19 @@ Iterable<String> schedCloudAssistNodeNames(String? workersConfig) sync* {
 }
 
 /// Those of [schedCloudAssistNodeNames] that there is any capacity on while
-/// the providers of [out] are out (sched_cloud_standing.dart
-/// SchedCloudStandings.out): a reserve counts only while it stands in.
+/// the providers of [out] are out and those of [short] have too few machines
+/// (sched_cloud_standing.dart SchedCloudStandings): a reserve counts only
+/// while it stands in or helps out.
 Iterable<String> schedCloudReadyNodeNames(
   String? workersConfig, {
   required Set<SchedCloudProvider> out,
+  required Set<SchedCloudProvider> short,
 }) {
   final List<String> all = schedCloudAssistNodeNames(workersConfig).toList();
   final Set<SchedCloudProvider> use = schedCloudInUse(
     all.map(SchedCloudProvider.ofNode).nonNulls.toSet(),
     out: out,
+    short: short,
   );
   return all.where((String n) => use.contains(SchedCloudProvider.ofNode(n)));
 }
@@ -491,6 +494,12 @@ SchedCloudWake schedCodexFire(
   }
 };
 
+/// Whether a trigger that answered [code] will go on refusing until its owner
+/// changes the token or the routine: only what says so. A spent quota may come
+/// as any other code, and is over by itself.
+bool schedCloudOwnersToFix(int code) =>
+    code == HttpStatus.unauthorized || code == HttpStatus.forbidden;
+
 /// The routine's API trigger. The answer's body is not read: it is not
 /// needed, and nothing of it belongs in a log.
 SchedCloudWake schedCloudFire(SchedCloudConfig config) => () async {
@@ -523,7 +532,7 @@ SchedCloudWake schedCloudFire(SchedCloudConfig config) => () async {
     if (code == 200) return null;
     return (
       why: 'the trigger answered $code',
-      again: code == 429 || code >= 500,
+      again: !schedCloudOwnersToFix(code),
     );
   } on Object catch (e) {
     return (why: 'the trigger was not reached: ${e.runtimeType}', again: true);

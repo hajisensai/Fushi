@@ -1147,6 +1147,52 @@ void main() {
       );
     });
 
+    test('哪些失败还算数：掉线结束前的、比最长歇期还早的都不算；平时失败的照算', () {
+      const int hour = Duration.millisecondsPerHour;
+      SchedCloudMissed at(int ms) =>
+          (atMs: ms, why: '429', kind: SchedCloudMiss.passes);
+      SchedCloudStanding s = const SchedCloudStanding();
+      final List<SchedCloudSight> up = <SchedCloudSight>[
+        sight('cloud-1', healthy: true),
+      ];
+      s = s.next(up, nowMs: 100 * hour);
+      expect(
+        s.counts(at(100 * hour - 5), nowMs: 100 * hour),
+        isNotNull,
+        reason: '有机器来过，不等于失败的那台能来',
+      );
+      expect(s.counts(at(94 * hour), nowMs: 100 * hour), isNull);
+      s = s.next(<SchedCloudSight>[
+        sight('cloud-2', askable: true, missed: at(100 * hour + 5)),
+      ], nowMs: 100 * hour + 6);
+      expect(s.outage, isNotNull);
+      s = SchedCloudStanding.fromJson(
+        jsonDecode(jsonEncode(s.next(up, nowMs: 101 * hour).toJson())),
+      );
+      expect(s.counts(at(100 * hour + 5), nowMs: 101 * hour), isNull);
+      expect(s.counts(at(101 * hour + 1), nowMs: 101 * hour + 2), isNotNull);
+      // One more machine at work ends no outage.
+      s = s.next(up, nowMs: 102 * hour);
+      expect(s.counts(at(101 * hour + 1), nowMs: 102 * hour), isNotNull);
+    });
+
+    test('只有登录 / 令牌的状态码等主人改，别的都当会自己好', () {
+      expect(
+        <int>[
+          400,
+          401,
+          402,
+          403,
+          404,
+          409,
+          429,
+          500,
+          529,
+        ].where(schedCloudOwnersToFix),
+        <int>[401, 403],
+      );
+    });
+
     test('多久再试一次按家算：会自己好的 20 分钟，要主人改的长歇，没真叫过的随时', () {
       const int min = Duration.millisecondsPerMinute;
       SchedCloudMissed miss(int atMin, SchedCloudMiss kind) =>
@@ -1180,24 +1226,71 @@ void main() {
       const Set<SchedCloudProvider> both = <SchedCloudProvider>{claude, codex};
       const Set<SchedCloudProvider> none = <SchedCloudProvider>{};
       bool may(Set<SchedCloudProvider> have, Set<SchedCloudProvider> out) =>
-          schedCloudMayUse(codex, have: have, out: out);
+          schedCloudMayUse(codex, have: have, out: out, short: none);
       expect(may(both, none), isFalse);
       expect(may(both, <SchedCloudProvider>{claude}), isTrue);
       expect(may(<SchedCloudProvider>{codex}, none), isTrue);
-      expect(schedCloudMayUse(claude, have: both, out: both), isTrue);
+      expect(
+        schedCloudMayUse(claude, have: both, out: both, short: none),
+        isTrue,
+      );
+      expect(
+        schedCloudMayUse(
+          codex,
+          have: both,
+          out: none,
+          short: <SchedCloudProvider>{claude},
+        ),
+        isTrue,
+      );
       Set<SchedCloudProvider> use(Set<SchedCloudProvider> out) =>
-          schedCloudInUse(both, out: out);
+          schedCloudInUse(both, out: out, short: none);
+      Set<SchedCloudProvider> helped(Set<SchedCloudProvider> out) =>
+          schedCloudInUse(both, out: out, short: <SchedCloudProvider>{claude});
+      expect(helped(none), both, reason: '不够：两家都算');
+      expect(helped(<SchedCloudProvider>{codex}), <SchedCloudProvider>{claude});
+      expect(helped(<SchedCloudProvider>{claude}), <SchedCloudProvider>{codex});
       expect(use(none), <SchedCloudProvider>{claude});
       expect(use(<SchedCloudProvider>{codex}), <SchedCloudProvider>{claude});
       expect(use(<SchedCloudProvider>{claude}), <SchedCloudProvider>{codex});
       expect(use(both), <SchedCloudProvider>{claude});
       expect(
-        schedCloudInUse(<SchedCloudProvider>{claude}, out: both),
+        schedCloudInUse(<SchedCloudProvider>{claude}, out: both, short: none),
         <SchedCloudProvider>{claude},
       );
     });
 
-    test('替 GitHub 跑几片：Claude 在时不数 Codex，掉线才数', () {
+    test('不够要连着一分钟才算，够了要连着十分钟才算；忙闲抖动不来回切；重启接着算', () {
+      const int min = Duration.millisecondsPerMinute;
+      SchedCloudStanding s = const SchedCloudStanding(answeredMs: 1);
+      bool at(double minutes, {required bool lacks}) =>
+          (s = s.lacking(
+            lacks ? '16 of 16' : null,
+            nowMs: (minutes * min).round(),
+          )).short !=
+          null;
+      expect(at(1, lacks: true), isFalse);
+      expect(at(1.5, lacks: false), isFalse);
+      expect(at(2, lacks: true), isFalse, reason: '断过，重新算');
+      expect(at(2.5, lacks: true), isFalse);
+      expect(at(3, lacks: true), isTrue);
+      for (double m = 4; m < 40; m += 2) {
+        expect(at(m, lacks: false), isTrue, reason: '$m');
+        expect(at(m + 1, lacks: true), isTrue, reason: '$m');
+      }
+      expect(s.short, (sinceMs: 3 * min, why: '16 of 16'));
+      s = SchedCloudStanding.fromJson(jsonDecode(jsonEncode(s.toJson())));
+      expect(at(50, lacks: false), isTrue, reason: '重启后从头等十分钟');
+      expect(at(59, lacks: false), isTrue);
+      expect(at(60, lacks: false), isFalse);
+      // It holds through what the machines do meanwhile.
+      s = const SchedCloudStanding(
+        short: (sinceMs: 1, why: 'x'),
+      ).next(<SchedCloudSight>[sight('cloud-1', healthy: true)], nowMs: 5);
+      expect(s.short, isNotNull);
+    });
+
+    test('替 GitHub 跑几片：Claude 够用时不数 Codex，掉线只数它，不够两家都数', () {
       final String workers = '${tmp.path}/workers.json';
       File(schedCloudConfigPath(workers)).writeAsStringSync(
         jsonEncode(<String, Object?>{
@@ -1238,6 +1331,7 @@ void main() {
       int ready() => schedCloudReadyNodeNames(
         workers,
         out: SchedCloudStandings(tmp).out,
+        short: SchedCloudStandings(tmp).short,
       ).length;
       void claudeIs({required bool out}) {
         SchedCloudStandings(tmp)
@@ -1262,6 +1356,12 @@ void main() {
       codexConfig();
       claudeIs(out: false);
       expect((ready(), width(71)), (4, schedAssistUnits(4)));
+      SchedCloudStandings(tmp)
+        ..lack(claude, 'too few', nowMs: 1)
+        ..lack(claude, 'too few', nowMs: 1 + 60000)
+        ..save();
+      expect((ready(), width(71)), (20, schedAssistUnits(20)));
+      expect(width(70), schedAssistUnits(4));
     });
   });
 

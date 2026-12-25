@@ -1478,6 +1478,36 @@ void main() {
       });
     }
 
+    test('a batch that timed out goes to another node, whatever its suites '
+        'say of their test process', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(
+        gone: 'c_test.dart',
+        infra: 'timed out after 10 min',
+      );
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          expect(avoid, <int, String>{
+            for (final SchedUnit u in units) u.id: kSchedLocalNode,
+          });
+          h.remoteBatch('r1', 'self-mac', <int>[
+            for (final SchedUnit u in units) u.id,
+          ]);
+          h.emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), 0);
+      expect(client.handles.single.mores, hasLength(1));
+    });
+
     test('a local batch whose runner died before its done is retried '
         'elsewhere, its unstarted suites no red (BUG-6030)', () async {
       makeRepo();

@@ -1186,6 +1186,36 @@ kill "$live"
       expect(err, contains('its process is gone'));
     });
 
+    test('what rm cannot enter is opened and removed again; a link never: '
+        'chmod -R would follow it', () async {
+      File('$checkout/rmtmp.sh').writeAsStringSync(r'''
+. "$1/worker_proc.sh"
+cd "$2"
+mkdir real
+# Git Bash copies instead unless told.
+MSYS=winsymlinks:lnk ln -s real link
+[ -L link ] || exit 9
+rm() { [ -n "$opened" ] || return 1; command rm "$@"; }
+chmod() { opened=1; echo "chmod $*"; }
+opened=
+wp_rm_tmp link
+echo "link $? $([ -L link ] && echo stays)"
+opened=
+wp_rm_tmp real
+echo "real $? $([ -d real ] || echo gone)"
+''');
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/rmtmp.sh',
+        tool,
+        state,
+      ], environment: workerScriptEnv());
+      expect('${r.stdout}'.trim().split('\n'), <String>[
+        'link 1 stays',
+        'chmod -R u+rwX real',
+        'real 0 gone',
+      ], reason: '${r.exitCode} ${r.stderr}');
+    });
+
     // BUG-6274: run registration and sweep against a fake kernel.
     test('only registered members of the dead batch are signalled, never '
         'observers or reused process groups', () async {

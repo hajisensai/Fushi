@@ -1541,7 +1541,7 @@ class _TestJob {
       for (final _Unit u in retries) {
         _heldByRetry[u.id] = held;
       }
-      final bool anyNode = r.testerGone != null;
+      final bool anyNode = r.testerGone != null && r.infraError == r.testerGone;
       log.say(
         '[$node] batch $batch requeued${anyNode ? '' : ' on another node'}: '
         '${r.infraError}',

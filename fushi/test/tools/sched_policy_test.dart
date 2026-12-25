@@ -62,6 +62,7 @@ SchedNode _remote(
   int? prepareMs,
   int? freshPrepareMs,
   bool cloud = false,
+  String? reserveWhy,
   Set<int> busySlots = const <int>{},
   int? memBudgetMb,
   int? memRoomMb,
@@ -85,6 +86,7 @@ SchedNode _remote(
   prepareMs: prepareMs,
   freshPrepareMs: freshPrepareMs,
   cloud: cloud,
+  reserveWhy: reserveWhy,
   busySlots: busySlots,
 );
 
@@ -136,8 +138,10 @@ SchedJob _job(
   SchedPriority priority = SchedPriority.normal,
   bool assistHosted = false,
   bool cloudOk = false,
+  Set<SchedCloudProvider>? cloudProviders,
 }) => SchedJob(
   cloudOk: cloudOk,
+  cloudProviders: cloudProviders,
   id: id,
   session: 's-$id',
   kind: kind,
@@ -1952,6 +1956,148 @@ void main() {
       expect(asked(60), 7);
       expect(asked(120), 14);
       expect(asked(400), 16);
+    });
+
+    test('Claude\'s are too few when all of them busy it would be worth one '
+        'more; what Codex does of it does not count', () {
+      // [busy] of Claude's at work for five minutes more, [idle] idle.
+      bool short(
+        int workMin, {
+        required int busy,
+        int idle = 0,
+        int codex = 0,
+        Set<SchedCloudProvider>? may,
+      }) {
+        final SchedNode away = _remote(
+          'codex-16',
+          slots: 1,
+          cloud: true,
+          healthy: false,
+          reserveWhy: 'in reserve',
+          freshPrepareMs: 300000,
+        );
+        final SchedWorld w = _world(
+          <SchedNode>[
+            for (int i = 1; i <= busy + idle; i++)
+              _remote(
+                'cloud-$i',
+                slots: 1,
+                cloud: true,
+                warm: const <int, String>{0: 'c'},
+              ),
+            for (int i = 1; i <= codex; i++)
+              _remote(
+                'codex-$i',
+                slots: 1,
+                cloud: true,
+                warm: const <int, String>{0: 'c'},
+              ),
+            away,
+          ],
+          <SchedJob>[
+            _job(
+              'J',
+              remoteAllowed: true,
+              localAllowed: false,
+              cloudOk: true,
+              cloudProviders: may ?? SchedCloudProvider.values.toSet(),
+              pending: _units(workMin * 6, 10000, from: 0),
+            ),
+          ],
+          running: <SchedRunning>[
+            for (int i = 1; i <= busy; i++)
+              _run('t$i', 'J', 'cloud-$i', 0, estMs: 300000),
+          ],
+        );
+        const SchedWorldExtras extras = SchedWorldExtras(
+          jobCommit: <String, String>{'J': 'c'},
+        );
+        expect(
+          schedWorthAsking(
+            w,
+            away,
+            arrivingMs: const <String, int>{},
+            startMs: 210000,
+            extras: extras,
+          ),
+          may == null ? isFalse : anything,
+          reason: 'in reserve',
+        );
+        return schedFallsShort(
+          w,
+          away,
+          arrivingMs: const <String, int>{},
+          startMs: 210000,
+          extras: extras,
+        );
+      }
+
+      // S = 8.5 min: T > 17 min.
+      expect(short(100, busy: 16), isFalse, reason: '5 + 100 / 16');
+      expect(short(300, busy: 16), isTrue, reason: '5 + 300 / 16');
+      expect(short(200, busy: 16, idle: 0), isFalse);
+      expect(short(300, busy: 0, idle: 20), isFalse, reason: 'idle ones');
+      expect(short(300, busy: 16, codex: 15), isTrue);
+      expect(
+        short(
+          300,
+          busy: 16,
+          may: <SchedCloudProvider>{SchedCloudProvider.codex},
+        ),
+        isFalse,
+        reason: 'not work that Claude\'s may do',
+      );
+    });
+
+    test('a reserve is not asked for a little work beside those it stands in '
+        'for', () {
+      bool worth({required bool claudeUp}) => schedWorthAsking(
+        _world(
+          <SchedNode>[
+            _remote('cloud-1', slots: 1, cloud: true, healthy: claudeUp),
+            _remote('codex-1', slots: 1, cloud: true, healthy: false),
+          ],
+          <SchedJob>[
+            _job(
+              'J',
+              remoteAllowed: true,
+              localAllowed: false,
+              cloudOk: true,
+              cloudProviders: SchedCloudProvider.values.toSet(),
+              pending: _units(6, 10000),
+            ),
+          ],
+        ),
+        _remote('codex-1', slots: 1, cloud: true, healthy: false),
+        arrivingMs: const <String, int>{},
+        startMs: 210000,
+      );
+      expect((worth(claudeUp: false), worth(claudeUp: true)), (true, false));
+    });
+
+    test('Claude\'s first, even where Codex\'s would be faster', () {
+      final List<SchedPlacement> placed = schedPlace(
+        _world(
+          <SchedNode>[
+            for (final (String name, double speed) in <(String, double)>[
+              ('codex-1', 0.5),
+              ('cloud-1', 1),
+            ])
+              _remote(name, slots: 1, cloud: true, speed: speed),
+          ],
+          <SchedJob>[
+            _job(
+              'J',
+              remoteAllowed: true,
+              localAllowed: false,
+              cloudOk: true,
+              cloudProviders: SchedCloudProvider.values.toSet(),
+              pending: _units(1, 10000),
+            ),
+          ],
+        ),
+      );
+      expect(_nodesOf(placed), <String>{'cloud-1'});
     });
 
     group('what else could do the work (BUG-6502):', () {

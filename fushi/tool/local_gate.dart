@@ -1544,12 +1544,15 @@ int gateAssistWidth(
   String app, {
   required String? config,
   required Directory heavyDir,
-}) => schedAssistUnits(
-  gateNodesKnownTo(
-    _gateGeneration(app),
-    schedCloudReadyNodeNames(config, out: SchedCloudStandings(heavyDir).out),
-  ).length,
-);
+}) {
+  final SchedCloudStandings clouds = SchedCloudStandings(heavyDir);
+  return schedAssistUnits(
+    gateNodesKnownTo(
+      _gateGeneration(app),
+      schedCloudReadyNodeNames(config, out: clouds.out, short: clouds.short),
+    ).length,
+  );
+}
 
 /// Whether the gated commit, whose scheduler is in [toolDir], should talk to
 /// this machine's shared scheduler although develop has a newer one by now.
