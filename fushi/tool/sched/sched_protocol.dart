@@ -585,7 +585,7 @@ const int kSchedProtocol = 1;
 /// machines, one at a time, until it is red once more or shown to be its
 /// machine's own (dist_node_fault.dart, BUG-6861). All on the client's side;
 /// message fields unchanged.
-const int kSchedGeneration = 75;
+const int kSchedGeneration = 74;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
