@@ -661,9 +661,9 @@ bool judgeMappedSeason(Iterable<bool> fits, {required bool contested}) {
 ///
 /// 1. **确定是**：线索从属的名字是这部作品的名字——资料的标题 / 别名（含带季号的
 ///    `Show 2nd Season`）、离线标题索引、作品赖以认出来的本地标题；或主源条目（一条 = 一季）
-///    自己的标题就写着这个季号。末尾裸数字只认资料里的名字（[WorkNames]，下载侧同一份）。
-/// 2. **确定不是**：带着数字的整串本身就是作品名（`Babylon 5`）。两种名字资料里都有时（续作的
-///    叫法常列在整部剧的别名里）看主源条目的正名是哪一个，正名对不上就是未定。从属于年份的「第 N 季」、
+///    自己的标题就写着这个季号。末尾裸数字只认资料的正名（[WorkNames]，下载侧同一份）。
+/// 2. **确定不是**：带着数字的整串本身就是作品名（`Babylon 5`），只认主源条目的
+///    正名；正名对不上就是未定，别名列着哪一种都说明不了（续作的叫法常列在整部剧的别名里）。从属于年份的「第 N 季」、
 ///    隔着一层作品目录的数字在解析路径时就已经排除。
 /// 3. **未定**：名字对不上不等于第 1 季，缩写、收藏夹、归档目录看起来一样。线索不丢，搜索
 ///    照样带着它；暂按哪一季由强到弱：
@@ -723,7 +723,6 @@ VideoSeasonJudgement judgeVideoSeasons(
     main: <List<String>>[
       <String>[?primary?.title, ?primary?.originalTitle],
     ],
-    normalizedAliases: titles,
   );
   final int? entrySeason =
       primary != null && primary.provider != VideoMetadataProviderKind.tmdb
@@ -961,7 +960,10 @@ int? videoScrapeEntrySeason(
 /// 1. 键是 TMDB 编号（按整季集号命名的续作 `Show - 04`）→ 经 [numbering] 换算成卡片编号；
 /// 2. 季号来自目录名、资料里没有这一季，而全部成员都在同一个季号下 → 那个数字不区分季
 ///    （`The 4th Season/`、资料源把几季排成一季），按第 1 季。这一轮有季没拿到
-///    （[seasonsKnown] 为 false）时，资料里没有说明不了什么，不换。
+///    （[seasonsKnown] 为 false）时，资料里没有说明不了什么，不换；
+/// 3. 季号是文件名明写的、TMDB 的季表里却根本没有这一季，而作品的正名里就有这个数字
+///    （`Kaiju No. 8 - S08E01`）→ 旧版本把作品名里的数字当季号改的名，按第 1 季。别的资料源一个
+///    条目一季，卡片上的季号本来就是照文件编的，没有季表可比。
 ///
 /// [fileKeys] 是文件编号（[videoScrapeFileKeys]）；[assigned] 里的成员键已经是卡片编号
 /// （多季折算 / AniDB 链接 / 用户手动），只占位、不动。换过去的位置已有别的成员时也不动。
@@ -985,6 +987,15 @@ Map<String, (int, int)> resolveCardEpisodeOverrides({
     for (final MapEntry<String, LocalEpisodeKey> entry in fileKeys.entries)
       if (!assigned.containsKey(entry.key)) entry.key: entry.value,
   };
+  final Set<int> listedSeasons = <int>{
+    for (final VideoMetadataSeason season in metadata.seasons)
+      season.seasonNumber,
+  };
+  final WorkNames names = WorkNames(
+    main: <List<String>>[
+      <String>[metadata.title, ?metadata.originalTitle],
+    ],
+  );
   final Set<int> localSeasons = <int>{
     for (final (int season, _) in assigned.values) season,
     for (final LocalEpisodeKey key in open.values) key.season,
@@ -1008,6 +1019,14 @@ Map<String, (int, int)> resolveCardEpisodeOverrides({
         (key.source == VideoSeasonSource.directory || key.undecided) &&
         !seasons.contains(key.season) &&
         localSeasons.length == 1) {
+      place(bookUid, (1, key.episode));
+    } else if (seasonsKnown &&
+        metadata.provider == VideoMetadataProviderKind.tmdb &&
+        key.source == VideoSeasonSource.fileName &&
+        key.season > 1 &&
+        listedSeasons.contains(1) &&
+        !listedSeasons.contains(key.season) &&
+        names.mentions(key.season)) {
       place(bookUid, (1, key.episode));
     }
   });

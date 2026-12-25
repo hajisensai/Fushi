@@ -20,6 +20,7 @@ void _trailingNumber(_Harness Function() harness) {
       VideoMetadataProviderKind primary = _tmdb,
       String folder = 'Downloads',
       String playlist = 'Collection',
+      String? originalTitle,
       SourceLibraryRow? source,
     }) async {
       final _Harness h = harness();
@@ -38,7 +39,12 @@ void _trailingNumber(_Harness Function() harness) {
         title: names.length == 1 ? names.single : playlist,
         providers: <_Provider>[
           _Provider(primary, <VideoMetadataWork>[
-            _work(primary, '7', title: title, seasons: seasons(seasonCount)),
+            _work(
+              primary,
+              '7',
+              title: title,
+              seasons: seasons(seasonCount),
+            ).copyWith(originalTitle: originalTitle),
           ]),
         ],
       );
@@ -98,6 +104,98 @@ void _trailingNumber(_Harness Function() harness) {
         for (int e = 1; e <= 3; e++) 'S1E$e ← book-${e - 1}',
         for (int e = 1; e <= 3; e++) 'S2E$e ← book-${e + 2}',
       ]);
+    });
+
+    // 正名对不上、别名只有一种写法：名字下不了结论，按还没核对的线索处理。
+    for (final (
+          String what,
+          List<String> names,
+          List<String> aliases,
+          String bound,
+        )
+        in <(String, List<String>, List<String>, String)>[
+          (
+            '别名只有 Show 2，合集里还有 Show → 第 2 季',
+            <String>['Show', 'Show 2'],
+            <String>['Show 2'],
+            'S2',
+          ),
+          (
+            '别名只有 Kaiju No，合集里没有别的 → 第 1 季',
+            <String>['Kaiju No. 8'],
+            <String>['Kaiju No'],
+            'S1',
+          ),
+        ]) {
+      test(what, () async {
+        final _Harness h = harness();
+        await h.scrape(
+          await h.library(
+            <_FileSpec>[
+              for (final String name in names)
+                for (int e = 1; e <= 3; e++) file('[Sub] $name - 0$e'),
+            ],
+            playlist: 'Collection',
+            folder: 'Downloads',
+          ),
+          primary: _tmdb,
+          confirmed: _lookup(_tmdb, '7', _tv),
+          title: 'Collection',
+          providers: <_Provider>[
+            _Provider(_tmdb, <VideoMetadataWork>[
+              _work(
+                _tmdb,
+                '7',
+                title: '某部作品',
+                seasons: seasons(8),
+              ).copyWith(aliases: aliases),
+            ]),
+          ],
+        );
+        expect(await h.boundKeys(), <String>[
+          if (names.length == 2)
+            for (int e = 1; e <= 3; e++) 'S1E$e ← book-${e - 1}',
+          for (int e = 1; e <= 3; e++)
+            '${bound}E$e ← book-${names.length * 3 - 4 + e}',
+        ]);
+        expect(
+          h.notes.where((String n) => n.contains('写着第')),
+          hasLength(1),
+          reason: '没有定论要说出来',
+        );
+      });
+    }
+
+    // 旧版本整理过的文件：季号明写着，可那个数字是从作品名里来的。
+    for (final (String title, String? original, int count, List<String> bound)
+        in <(String, String?, int, List<String>)>[
+          ('Kaiju No. 8', null, 2, <String>['S1E1', 'S1E2']),
+          ('怪獸8號', '怪獣8号', 2, <String>['S1E1', 'S1E2']),
+          // 季表里真有第 8 季，或作品名里没有 8：照写着的。
+          ('Kaiju No. 8', null, 8, <String>['S8E1', 'S8E2']),
+          ('Kaiju', null, 2, <String>[]),
+        ]) {
+      test('$title S08E01（$count 季）重刮 → $bound', () async {
+        await scrape(
+          <String>['$title - S08E01', '$title - S08E02'],
+          title: title,
+          seasonCount: count,
+          folder: '$title/Season 08',
+          originalTitle: original,
+        );
+        expect(await harness().boundKeys(), <String>[
+          for (int i = 0; i < bound.length; i++) '${bound[i]} ← book-$i',
+        ]);
+      });
+    }
+
+    test('误放的那一集原位已有文件：不挤走它', () async {
+      await scrape(
+        <String>['Kaiju No. 8 - S08E01', 'Kaiju No. 8 - S01E01'],
+        title: 'Kaiju No. 8',
+        seasonCount: 2,
+      );
+      expect(await harness().boundKeys(), <String>['S1E1 ← book-1']);
     });
 
     // 数字是季号。

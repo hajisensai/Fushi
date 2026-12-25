@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_models.dart';
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_service.dart';
+import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_service.dart';
 import 'package:fushi_engine/media/video/download/video_discovery_selection.dart';
@@ -26,69 +27,8 @@ import 'package:fushi_engine/media/video/download/video_download_subtitle_langua
 import 'package:fushi_engine/media/video/download/video_library_presence.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 
-/// 有专门 id 字段的跨源身份：这几家只认 [VideoMediaReference] 上的那个字段，
-/// `externalIds` 里同名的条目不算。AniDB 例外：专门字段与 `externalIds['anidb']`
-/// 都认（两条旧匹配器各认其一，合并后取并集，不让任何一处少认）。
-const Set<String> _typedDiscoveryIdentityProviders = <String>{
-  'tmdb',
-  'anilist',
-  'bangumi',
-  'imdb',
-  'tvdb',
-};
-
-/// 发现条目 [reference] 认作「同一部作品」的全部 (provider, externalId) 身份，两边都
-/// 经 [videoIdentityFold] 规范化（视频元数据身份唯一口径，≡ SQLite `lower(trim(x))`）：
-/// 主身份 `providerId:mediaId`、有专门字段的跨源 id（tmdb / anidb / anilist / bangumi /
-/// imdb / tvdb）、其余 `externalIds` 条目。
-///
-/// 「按发现条目找任务 / 订阅」的唯一口径：[videoDiscoveryIdentityMatches] 就是对它的
-/// 成员判断，按身份查库（`getVideoDownloadJobsByMetadataIdentities`）直接把它当参数，
-/// 不再拿全表在内存里逐行比。
-Set<({String provider, String externalId})> videoDiscoveryIdentityKeys(
-  VideoMediaReference reference,
-) {
-  final Set<({String provider, String externalId})> keys =
-      <({String provider, String externalId})>{};
-  void add(String provider, String? externalId) {
-    final String p = videoIdentityFold(provider);
-    final String id = videoIdentityFold(externalId ?? '');
-    if (p.isEmpty || id.isEmpty) return;
-    keys.add((provider: p, externalId: id));
-  }
-
-  add(reference.providerId, reference.mediaId);
-  add('tmdb', reference.tmdbId?.toString());
-  add('anidb', reference.anidbId?.toString());
-  add('anilist', reference.anilistId?.toString());
-  add('bangumi', reference.bangumiId?.toString());
-  add('imdb', reference.imdbId);
-  add('tvdb', reference.tvdbId?.toString());
-  for (final MapEntry<String, String> entry in reference.externalIds.entries) {
-    if (_typedDiscoveryIdentityProviders.contains(
-      videoIdentityFold(entry.key),
-    )) {
-      continue;
-    }
-    add(entry.key, entry.value);
-  }
-  return keys;
-}
-
-/// 发现条目的身份与一对 (provider, externalId) 是否是同一部作品（[videoDiscoveryIdentityKeys]
-/// 的成员判断）。
-bool videoDiscoveryIdentityMatches(
-  VideoMediaReference reference,
-  String? provider,
-  String? externalId,
-) {
-  final String normalizedProvider = videoIdentityFold(provider ?? '');
-  final String normalizedId = videoIdentityFold(externalId ?? '');
-  if (normalizedProvider.isEmpty || normalizedId.isEmpty) return false;
-  return videoDiscoveryIdentityKeys(
-    reference,
-  ).contains((provider: normalizedProvider, externalId: normalizedId));
-}
+export 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart'
+    show videoDiscoveryIdentityKeys, videoDiscoveryIdentityMatches;
 
 /// 宿主上与这部作品同一身份的订阅（启用与否都算）。
 Future<List<VideoDownloadSubscriptionRow>> matchingVideoDiscoverySubscriptions(
@@ -104,35 +44,20 @@ Future<List<VideoDownloadSubscriptionRow>> matchingVideoDiscoverySubscriptions(
     )
     .toList(growable: false);
 
-/// 「这部作品在不在库」：按 provider:mediaId 与全部跨源 id 逐对查
-/// [resolveVideoLibraryPresence]（单身份语义），首个命中即返回；都不命中回第一次
-/// 的空答案（非 null，让对话层知道「查过了、没有」）。
+/// 「这部作品在不在库」：发现条目的全部跨源身份当同一部作品，一次查齐
+/// （[resolveVideoLibraryPresence]）。都不命中也回空答案而不是 null，让对话层知道「查过了、没有」。
 Future<VideoLibraryPresence?> resolveAiAcquisitionPresence(
   FushiDatabase database,
   VideoMediaReference reference,
-) async {
-  final List<(String, String)> identities = <(String, String)>[
-    (reference.providerId, reference.mediaId),
-    for (final MapEntry<String, String> entry in reference.externalIds.entries)
-      (entry.key, entry.value),
-  ];
-  VideoLibraryPresence? first;
-  for (final (String provider, String externalId) in identities) {
-    final VideoLibraryPresence presence = await resolveVideoLibraryPresence(
-      database,
-      metadataProvider: provider,
-      externalId: externalId,
-      mediaKind: reference.mediaKind,
-      mainTitles: reference.mainTitles,
-      aliases: reference.aliases,
-    );
-    if (presence.inLibrary || presence.managedEpisodeKeys.isNotEmpty) {
-      return presence;
-    }
-    first ??= presence;
-  }
-  return first;
-}
+) => resolveVideoLibraryPresence(
+  database,
+  metadataProvider: reference.providerId,
+  externalId: reference.mediaId,
+  sameWorkIdentities: videoDiscoveryIdentityKeys(reference),
+  mediaKind: reference.mediaKind,
+  mainTitles: reference.mainTitles,
+  aliases: reference.aliases,
+);
 
 /// AI 下视频一次「下载」提交的批量入队：串行、首条真正失败直接抛（后端 / 落地
 /// 问题对整批成立）、后续失败只记数并落诊断日志。同一颗种子已有任务管着时管线给

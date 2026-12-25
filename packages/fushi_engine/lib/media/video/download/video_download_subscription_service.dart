@@ -7,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
+import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
@@ -652,6 +653,9 @@ class VideoDownloadSubscriptionService {
     database,
     metadataProvider: subscription.metadataProvider ?? '',
     externalId: subscription.externalId ?? '',
+    sameWorkIdentities: videoDiscoverySameScopeIdentities(
+      _mediaReference(subscription),
+    ),
     mediaKind: _mediaKind(subscription.mediaKind),
     mainTitles: _mediaReference(subscription).mainTitles,
     aliases: _mediaReference(subscription).aliases,

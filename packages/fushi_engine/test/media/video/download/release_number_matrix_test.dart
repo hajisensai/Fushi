@@ -19,6 +19,7 @@ import 'package:fushi_engine/media/video/download/video_download_subscription_se
 import 'package:fushi_engine/media/video/download/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:test/test.dart';
 
 import 'release_number_placement.dart';
@@ -27,6 +28,7 @@ const int _nowAt = 1000;
 const String _site = 'site-nyaa';
 const String _provider = 'nyaa:$_site';
 const String _externalId = 'work-1';
+const String _otherId = '900';
 const int _releases = 4;
 
 /// 数字是什么：作品名的一部分，资料里单独一季的续作，还是资料把它并进第 1 季的续作。
@@ -44,6 +46,10 @@ enum _Titles {
 
   /// 正名是别的语言，别名里 `X` 与 `X 2` 都有。
   foreignBothAliases,
+
+  /// 正名是别的语言，别名只有另一种叫法：作品叫 `Babylon 5` 却只列着 `Babylon`，第 2 季的条目
+  /// 却只列着 `Show 2`。
+  foreignMisleadingAlias,
 }
 
 enum _Library {
@@ -66,7 +72,36 @@ enum _Library {
 
   /// 旧版本误放的第 1、2 集（有任务记录），另有真的第 N 季第 3、4 集。
   legacyJobAndReal,
+
+  /// 旧版本误放的第 4 集已经重刮到对的位置，和真的第 N 季第 1～3 集在同一个目录里。
+  realAndMisread,
+
+  /// 同 [legacyJob]，任务挂在作品的另一个资料源身份下。
+  legacyOtherIdentity,
+
+  /// 同 [legacyNone]，但作品的主源是 TMDB，季表里没有第 N 季，文件没绑上。
+  legacyTable,
+
+  /// 同 [legacyNone]，但文件查过 AniDB。
+  legacyHash,
+
+  /// 同 [real]，文件查过 AniDB。
+  realHash,
+
+  /// 只有续作：库里连第 1 季都没有。
+  noBase,
 }
+
+/// 只在不带 [_Fourth] 时摆的。
+const Set<_Library> _alone = <_Library>{
+  _Library.real,
+  _Library.realAndMisread,
+  _Library.legacyOtherIdentity,
+  _Library.legacyTable,
+  _Library.legacyHash,
+  _Library.realHash,
+  _Library.noBase,
+};
 
 /// 第 4 集另有一份已经刮到对的位置。
 enum _Fourth {
@@ -96,10 +131,12 @@ final List<_Cell> _cells = <_Cell>[
     for (final _Titles titles in _Titles.values)
       if (number != _Number.name ||
           titles == _Titles.main ||
-          titles == _Titles.foreign)
+          titles == _Titles.foreign ||
+          titles == _Titles.foreignMisleadingAlias)
         for (final _Library library in _Library.values)
           for (final _Fourth fourth in _Fourth.values)
-            if (fourth == _Fourth.none || library != _Library.real)
+            if ((fourth == _Fourth.none || !_alone.contains(library)) &&
+                (library != _Library.noBase || number == _Number.sequel))
               for (final int? requested in <int?>[
                 null,
                 1,
@@ -114,13 +151,22 @@ final List<_Cell> _cells = <_Cell>[
                 ),
 ];
 
-/// 现有数据分不出来的情形：旧版本误放的文件没有任何记录，与真的第 N 季一模一样。按真的第 N 季
-/// 算，那几集会再下一遍（待拍板，见 BUG-6452）。
+/// 旧版本误放、又没有任何依据的文件，与真的第 N 季一模一样：按真的第 N 季算，那几集会再下一遍
+/// （已拍板，见 BUG-6452）。[_Library.legacyTable] 配 [_Titles.foreignMisleadingAlias] 也是：季表里
+/// 没有第 5 季，可作品的名字里也没有 5，说不出这个 5 是哪来的。
 bool _undecidable(_Cell c) =>
     c.number == _Number.name &&
-    c.library == _Library.legacyNone &&
-    c.fourth != _Fourth.legacyDirectory &&
-    c.requested != 5;
+    c.requested != 5 &&
+    (c.library == _Library.legacyNone ||
+        (c.library == _Library.legacyTable &&
+            c.titles == _Titles.foreignMisleadingAlias));
+
+/// 正名对不上、库里又没有不带数字的同名文件：已拍板按作品名算。是续作的就会算错，这里照现状
+/// 断言，免得以为没有这回事。
+bool _ruledAsName(_Cell c) =>
+    c.library == _Library.noBase &&
+    c.titles != _Titles.main &&
+    c.titles != _Titles.mainWithSequelAlias;
 
 class _World {
   _World(this.cell);
@@ -143,7 +189,15 @@ class _World {
     _Titles.mainWithSequelAlias => <String>[base, numbered],
     _Titles.foreign => <String>[if (isName) numbered else base],
     _Titles.foreignBothAliases => <String>[base, numbered],
+    _Titles.foreignMisleadingAlias => <String>[if (isName) base else numbered],
   };
+
+  /// 合集发布：哪条都不该当成某一集下。
+  List<String> get packs => <String>[
+    '[SubsPlease][$numbered] 1 - 12 [1080p]',
+    '[SubsPlease] 1 - 12 (BD 1080p)',
+    '[SubsPlease][$numbered] 13 - 24 [1080p]',
+  ];
 
   String releaseName(int e) => '[SubsPlease] $numbered - 0$e [1080p]';
 
@@ -162,19 +216,35 @@ class _World {
     _Library.legacyJob ||
     _Library.legacyItem ||
     _Library.legacyNone ||
-    _Library.legacyJobAndReal => true,
+    _Library.legacyJobAndReal ||
+    _Library.legacyOtherIdentity ||
+    _Library.legacyTable ||
+    _Library.legacyHash => true,
     _ => false,
   };
 
+  bool get real =>
+      cell.library == _Library.real || cell.library == _Library.realHash;
+
+  bool get hashed =>
+      cell.library == _Library.legacyHash || cell.library == _Library.realHash;
+
+  /// 季表来自 TMDB，里面没有的季绑不上。
+  bool get tmdbTable => cell.library == _Library.legacyTable;
+
   bool get hasJobs =>
       cell.library == _Library.legacyJob ||
+      cell.library == _Library.legacyOtherIdentity ||
       cell.library == _Library.legacyJobAndReal;
 
   String legacyPath(int e) => '$folder/Season 0$n/$folder - S0${n}E0$e.mkv';
 
+  /// 文件的 AniDB 条目：作品第 1 季是 1，真的第 N 季 / 续作是 2。
+  int get anime => isName && legacy ? 1 : 2;
+
   /// 库内文件 → 刮到的位置。
   Map<String, (int, int)> get files => <String, (int, int)>{
-    if (!isName)
+    if (!isName && cell.library != _Library.noBase)
       for (int e = 1; e <= 12; e++)
         '$folder/[SubsPlease] $base - ${'$e'.padLeft(2, '0')} [1080p].mkv': (
           1,
@@ -182,11 +252,15 @@ class _World {
         ),
     if (cell.library == _Library.ownName)
       for (int e = 1; e <= 2; e++) '$folder/${releaseName(e)}.mkv': truth(e),
-    if (cell.library == _Library.real)
+    if (cell.library == _Library.realAndMisread)
+      for (int e = 1; e <= _releases; e++)
+        legacyPath(e): e == _releases ? truth(e) : explicit(e),
+    if (real)
       for (int e = 1; e <= _releases; e++)
         '$folder/$numbered/$numbered S0${n}E0$e.mkv': explicit(e),
     if (legacy)
-      for (int e = 1; e <= 2; e++) legacyPath(e): explicit(e),
+      for (int e = 1; e <= 2; e++)
+        legacyPath(e): tmdbTable ? (n, e) : explicit(e),
     if (cell.library == _Library.legacyJobAndReal)
       for (int e = 3; e <= _releases; e++)
         '$folder/$numbered S0${n}E0$e.mkv': explicit(e),
@@ -200,7 +274,9 @@ class _World {
       (legacy && e <= 2) ||
       (cell.fourth != _Fourth.none && e == 4) ||
       // 明写第 N 季的只有在数字真是季号、或用户要的就是第 N 季时才是同一集。
-      ((cell.library == _Library.real ||
+      (cell.library == _Library.realAndMisread && (e == 4 || !isName)) ||
+      ((real ||
+              cell.library == _Library.realAndMisread ||
               (cell.library == _Library.legacyJobAndReal && e > 2)) &&
           (!isName || cell.requested == n));
 
@@ -211,7 +287,9 @@ class _World {
         _Number.name => true,
         _Number.sequel => false,
         _Number.merged =>
-          cell.library != _Library.empty || cell.fourth != _Fourth.none,
+          (cell.library != _Library.empty &&
+                  cell.library != _Library.legacyTable) ||
+              cell.fourth != _Fourth.none,
       };
 
   Set<int> get expected => <int>{
@@ -229,20 +307,25 @@ class _World {
 }
 
 class _Result {
-  _Result(this.world, this.downloaded, this.placed);
+  _Result(this.world, this.downloaded, this.placed, this.packs);
 
   final _World world;
   final Set<int> downloaded;
   final Set<int> placed;
 
+  /// 当成某一集下了的合集发布。
+  final Set<String> packs;
+
   Set<int> get duplicate => downloaded.difference(world.expected);
   Set<int> get missed => world.expected.difference(downloaded);
-  bool get misplaced => !world.expectedSeasons.containsAll(placed);
+  bool get misplaced =>
+      packs.isNotEmpty || !world.expectedSeasons.containsAll(placed);
 
   @override
   String toString() =>
       '重复下载 ${duplicate.toList()} 漏下 ${missed.toList()} '
-      '放到第 ${placed.toList()} 季${misplaced ? '（错）' : ''}';
+      '放到第 ${placed.toList()} 季${misplaced ? '（错）' : ''}'
+      '${packs.isEmpty ? '' : ' 合集当单集 ${packs.length}'}';
 }
 
 class _Candidate extends VideoResourceCandidate {
@@ -319,15 +402,34 @@ Future<void> _addWork(FushiDatabase db, _World world, int sourceId) async {
         identityKey: 'work:$workId:anilist',
         provider: 'anilist',
         externalId: _externalId,
-        isPrimary: const Value<bool>(true),
+        isPrimary: Value<bool>(!world.tmdbTable),
         updatedAt: _nowAt,
       ),
+      if (world.tmdbTable || world.cell.library == _Library.legacyOtherIdentity)
+        VideoMetadataProviderIdentitiesCompanion.insert(
+          identityKey: 'work:$workId:tmdb',
+          provider: 'tmdb',
+          externalId: _otherId,
+          isPrimary: Value<bool>(world.tmdbTable),
+          updatedAt: _nowAt,
+        ),
+      if (world.hashed)
+        VideoMetadataProviderIdentitiesCompanion.insert(
+          identityKey: 'work:$workId:anidb',
+          provider: 'anidb',
+          externalId: '1',
+          updatedAt: _nowAt,
+        ),
     ],
   );
-  await db.replaceVideoMetadataSeasons(workId, <VideoMetadataSeasonsCompanion>[
-    for (final int season in <int>{
+  final Set<int> seasons = <int>{
+    if (world.tmdbTable) 1,
+    if (world.tmdbTable && world.cell.number == _Number.sequel) 2,
+    if (!world.tmdbTable)
       for (final (int season, _) in files.values) season,
-    })
+  };
+  await db.replaceVideoMetadataSeasons(workId, <VideoMetadataSeasonsCompanion>[
+    for (final int season in seasons)
       VideoMetadataSeasonsCompanion.insert(
         workId: workId,
         seasonNumber: season,
@@ -345,9 +447,54 @@ Future<void> _addWork(FushiDatabase db, _World world, int sourceId) async {
     );
     await db.addToCollection(collectionId, MediaKind.video, file);
   }
+  if (world.hashed) {
+    for (final String file in files.keys) {
+      final int? episode = parseVideoFilename(file.split('/').last).episode;
+      if (!file.contains('S0${world.n}E')) continue;
+      await db.upsertAnidbFileIdentity(
+        AnidbFileIdentitiesCompanion.insert(
+          ed2k: file.hashCode.toRadixString(16).padLeft(32, '0'),
+          fileSize: 4,
+          anidbFileId: Value<int?>(file.hashCode),
+          anidbAnimeId: Value<int?>(world.anime),
+          anidbEpisodeId: Value<int?>(file.hashCode),
+          episodeNumber: Value<String>('$episode'),
+          romajiTitle: Value<String>(
+            world.isName && !world.legacy
+                ? '${world.numbered} Fifth'
+                : world.numbered,
+          ),
+          filePath: Value<StoredPath?>(rootRegistry.toStored('/v/$file')),
+          resolvedAt: _nowAt,
+          updatedAt: _nowAt,
+        ),
+      );
+    }
+  }
   for (final VideoMetadataSeasonRow season in await db.getVideoMetadataSeasons(
     workId,
   )) {
+    await db.replaceVideoMetadataProviderIdentities(
+      seasonId: season.id,
+      identities: <VideoMetadataProviderIdentitiesCompanion>[
+        if (world.tmdbTable)
+          VideoMetadataProviderIdentitiesCompanion.insert(
+            identityKey: 'season:${season.id}:tmdb',
+            seasonId: Value<int?>(season.id),
+            provider: 'tmdb',
+            externalId: '9${season.seasonNumber}',
+            updatedAt: _nowAt,
+          ),
+        if (world.hashed && season.seasonNumber == world.n && world.anime == 2)
+          VideoMetadataProviderIdentitiesCompanion.insert(
+            identityKey: 'season:${season.id}:anidb',
+            seasonId: Value<int?>(season.id),
+            provider: 'anidb',
+            externalId: '2',
+            updatedAt: _nowAt,
+          ),
+      ],
+    );
     await db.replaceVideoMetadataEpisodes(
       season.id,
       <VideoMetadataEpisodesCompanion>[
@@ -419,6 +566,7 @@ Future<void> _addLegacyRecords(
   _World world,
   int sourceId,
 ) async {
+  final bool other = world.cell.library == _Library.legacyOtherIdentity;
   if (world.hasJobs) {
     for (int e = 1; e <= 2; e++) {
       await db.upsertVideoDownloadJob(
@@ -426,8 +574,8 @@ Future<void> _addLegacyRecords(
           jobId: 'legacy-$e',
           resourceProvider: 'other',
           selectedResourceId: 'legacy-$e',
-          metadataProvider: const Value<String?>('anilist'),
-          externalId: const Value<String?>(_externalId),
+          metadataProvider: Value<String?>(other ? 'tmdb' : 'anilist'),
+          externalId: Value<String?>(other ? _otherId : _externalId),
           mediaKind: 'tv',
           title: world.title,
           season: Value<int?>(world.n),
@@ -497,6 +645,7 @@ Future<_Result> _run(_Cell cell) async {
         database: db,
         resourceRegistry: VideoResourceRegistry(<VideoResourceProvider>[
           _Provider(<String>[
+            ...world.packs,
             for (int e = 1; e <= _releases; e++) world.releaseName(e),
           ]),
         ]),
@@ -551,6 +700,7 @@ Future<_Result> _run(_Cell cell) async {
     if (error != null) fail(error);
     final Set<int> placed = <int>{};
     for (final VideoDownloadEnqueueRequest request in requests) {
+      if (world.packs.contains(request.resource.title)) continue;
       placed.add(
         await placedSeason(
           db,
@@ -563,11 +713,20 @@ Future<_Result> _run(_Cell cell) async {
         ),
       );
     }
-    return _Result(world, <int>{
-      for (final VideoDownloadEnqueueRequest request in requests)
-        for (int e = 1; e <= _releases; e++)
-          if (request.resource.title == world.releaseName(e)) e,
-    }, placed);
+    return _Result(
+      world,
+      <int>{
+        for (final VideoDownloadEnqueueRequest request in requests)
+          for (int e = 1; e <= _releases; e++)
+            if (request.resource.title == world.releaseName(e)) e,
+      },
+      placed,
+      <String>{
+        for (final VideoDownloadEnqueueRequest request in requests)
+          if (world.packs.contains(request.resource.title))
+            request.resource.title,
+      },
+    );
   } finally {
     await service.dispose();
     await db.close();
@@ -587,6 +746,12 @@ void main() {
             '\t$result\n',
             mode: FileMode.append,
           );
+          return;
+        }
+        if (_ruledAsName(cell)) {
+          expect(result.downloaded, <int>{1, 2, 3, 4}, reason: '$result');
+          expect(result.placed, <int>{cell.requested ?? 1}, reason: '$result');
+          expect(result.packs, isEmpty, reason: '$result');
           return;
         }
         if (_undecidable(cell)) {

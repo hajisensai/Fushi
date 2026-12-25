@@ -4,9 +4,9 @@
 /// 同一份答案：一集要么已经有下载任务在管它的文件，要么已经作为视频条目入了
 /// 作品对应的合集。两边只能问这里，不各自扫一遍任务表 / 合集表再各自解释。
 ///
-/// 语义是**单身份**的：一次调用只回答「某 provider 的某个 externalId」这一对
-/// 身份在本地的存在情况。调用方若手上有同一作品的多个跨源 id（AniDB / MAL /
-/// TMDB…），自己逐对查再合并，这里不做跨源映射。
+/// 语义是**单作品**的：同一部作品可能在不同资料源身份下下过、订过，凭给出的身份认出库里
+/// 的作品之后，按它的全部作品级身份一次查齐；还没入库的只认调用方给出的那些身份，这里不做
+/// 跨源映射。
 library;
 
 import 'package:fushi_core/fushi_core.dart';
@@ -222,96 +222,155 @@ class VideoLibraryPresence {
   }
 }
 
-/// 解析 `metadataProvider` / `externalId` 这一对身份在本地库的存在情况。
+/// 解析一部作品在本地库的存在情况。
 ///
+/// - `metadataProvider` / `externalId` 是主身份；[sameWorkIdentities] 是调用方知道的、同一部
+///   作品的别的身份（续作条目带着的整部剧 id 不算，见 `videoDiscoverySameScopeIdentities`）。
 /// - [mediaKind] 为电影时没有集可扫（订阅侧用 `movie` 逻辑键判重），但作品
 ///   身份照查：`inLibrary` / `workId` 对已刮到的剧场版必须为真，否则 AI 下载
 ///   流程会把库里已有的电影再下一遍。
 /// - provider 归一为 [videoIdentityFold]、externalId 归一为 [videoIdentityTrim]（视频
-///   元数据身份的唯一口径，与按身份查库的 SQL 表达式同一函数）；归一后任一为空也
-///   返回 [VideoLibraryPresence.none]。
+///   元数据身份的唯一口径，与按身份查库的 SQL 表达式同一函数）；归一后任一为空的身份不算，
+///   一个身份都没有时只剩名字上的判断。
 /// - 任务扫描与合集扫描的取舍见函数体内注释。
-/// - [mainTitles] 是调用方知道的作品正名（订阅 / 任务上记的），[aliases] 是别名；与库里的作品
-///   正名一起用来认 `Babylon 5 - 01` 的数字是不是作品名（[WorkNames]），两者不能混传。
+/// - [mainTitles] 是调用方知道的作品正名（订阅 / 任务上记的），[aliases] 是别名，两者不能混传；
+///   [fileNames] 是调用方手上属于这部作品的文件名（正在整理的任务自己的）。都用来认
+///   `Babylon 5 - 01` 的数字是不是作品名（[VideoReleaseSeasons.isSeason]）。
 Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   FushiDatabase database, {
   required String metadataProvider,
   required String externalId,
   required VideoMetadataMediaKind mediaKind,
+  Iterable<({String provider, String externalId})> sameWorkIdentities =
+      const <({String provider, String externalId})>[],
   Iterable<String> mainTitles = const <String>[],
   Iterable<String> aliases = const <String>[],
+  Iterable<String> fileNames = const <String>[],
 }) async {
-  final String provider = videoIdentityFold(metadataProvider);
-  final String normalizedExternalId = videoIdentityTrim(externalId);
-  if (provider.isEmpty || normalizedExternalId.isEmpty) {
-    if (mainTitles.isEmpty && aliases.isEmpty) return VideoLibraryPresence.none;
-    return VideoLibraryPresence(
-      managedEpisodeKeys: const <String>{},
-      releaseSeasons: VideoReleaseSeasons(
-        names: WorkNames(
-          main: <Iterable<String>>[mainTitles],
-          aliases: aliases,
-        ),
-      ),
-    );
+  final Set<({String provider, String externalId})> identities =
+      <({String provider, String externalId})>{
+        for (final ({String provider, String externalId}) identity
+            in <({String provider, String externalId})>[
+              (provider: metadataProvider, externalId: externalId),
+              ...sameWorkIdentities,
+            ])
+          if (_normalizedIdentity(identity) case final normalized?) normalized,
+      };
+  if (identities.isEmpty && mainTitles.isEmpty && aliases.isEmpty) {
+    return VideoLibraryPresence.none;
   }
   final VideoMetadataWorkRow? work = await database
-      .getVideoMetadataWorkByProviderIdentity(
-        provider: provider,
-        externalId: normalizedExternalId,
-      );
+      .getVideoMetadataWorkByProviderIdentities(identities.toList());
   final int? collectionId = work?.collectionId;
-  if (mediaKind == VideoMetadataMediaKind.movie) {
+  final List<String> workTitles = <String>[?work?.title, ?work?.originalTitle];
+  if (mediaKind == VideoMetadataMediaKind.movie || identities.isEmpty) {
     return VideoLibraryPresence(
       workId: work?.id,
       collectionId: collectionId,
       managedEpisodeKeys: const <String>{},
+      releaseSeasons: VideoReleaseSeasons(
+        names: WorkNames(
+          main: <Iterable<String>>[workTitles, mainTitles],
+          aliases: aliases,
+        ),
+        plainTitles: VideoReleaseSeasons.plainTitlesOf(fileNames),
+      ),
     );
   }
 
+  final List<VideoMetadataProviderIdentityRow> workIdentities = work == null
+      ? const <VideoMetadataProviderIdentityRow>[]
+      : await database.getVideoMetadataProviderIdentities(workId: work.id);
+  identities.addAll(<({String provider, String externalId})>[
+    for (final VideoMetadataProviderIdentityRow row in workIdentities)
+      ?_normalizedIdentity((
+        provider: row.provider,
+        externalId: row.externalId,
+      )),
+  ]);
   // 身份查询按 [videoIdentityFold] 两边相等筛（外部 id 大小写不敏感），是这里口径的
   // 超集；外部 id 在这里区分大小写，用同一套函数逐行收窄。
   final Map<String, VideoDownloadJobRow> jobs = <String, VideoDownloadJobRow>{
     for (final VideoDownloadJobRow job
-        in await database.getVideoDownloadJobsByMetadataIdentities(
-          <({String provider, String externalId})>[
-            (provider: provider, externalId: normalizedExternalId),
-          ],
-        ))
-      if (videoIdentityFold(job.metadataProvider ?? '') == provider &&
-          videoIdentityTrim(job.externalId ?? '') == normalizedExternalId)
+        in await database.getVideoDownloadJobsByMetadataIdentities(identities))
+      if (identities.contains(
+        _normalizedIdentity((
+          provider: job.metadataProvider ?? '',
+          externalId: job.externalId ?? '',
+        )),
+      ))
         job.jobId: job,
   };
   final List<VideoDownloadJobFileRow> jobFiles = await database
       .getVideoDownloadJobFilesByJobIds(jobs.keys);
-
-  final WorkNames names = WorkNames(
-    main: <Iterable<String>>[
-      <String>[?work?.title, ?work?.originalTitle],
-      mainTitles,
-      <String>[for (final VideoDownloadJobRow job in jobs.values) job.title],
+  final List<VideoBookRow> books = collectionId == null
+      ? const <VideoBookRow>[]
+      : await database.getCollectionVideoBooks(collectionId);
+  final List<StoredPath> bookPaths = <StoredPath>[
+    for (final VideoBookRow book in books) ?book.videoPath,
+  ];
+  // 库内文件当初的发布名按路径反查：任务可能挂在作品的别的身份、甚至某一季自己的身份下。
+  final Map<StoredPath, String> releaseNames = <StoredPath, String>{
+    for (final VideoDownloadJobFileRow file
+        in await database.getVideoDownloadJobFilesByFinalPaths(bookPaths))
+      file.finalAbsolutePath!: _releaseNameOf(file),
+  };
+  final Map<StoredPath, AnidbFileIdentityRow> anidbFiles = await database
+      .anidbFileIdentitiesByPaths(bookPaths);
+  final List<VideoMetadataSeasonEpisodes> seasons = work == null
+      ? const <VideoMetadataSeasonEpisodes>[]
+      : await database.getVideoMetadataSeasonsWithEpisodes(work.id);
+  final _WorkNumbering facts = _WorkNumbering.of(
+    workIdentities: workIdentities,
+    seasons: <VideoMetadataSeasonRow>[
+      for (final VideoMetadataSeasonEpisodes season in seasons) season.season,
     ],
-    aliases: aliases,
+    seasonIdentities: await database.getVideoMetadataIdentitiesOfSeasons(<int>[
+      for (final VideoMetadataSeasonEpisodes season in seasons)
+        season.season.id,
+    ]),
   );
-  final VideoReleaseSeasons releaseSeasons = VideoReleaseSeasons(names: names);
-  final _LibraryNumbering library = await _libraryNumbering(
-    database,
-    work: work,
+
+  final VideoReleaseSeasons releaseSeasons = VideoReleaseSeasons(
+    names: WorkNames(
+      main: <Iterable<String>>[
+        workTitles,
+        mainTitles,
+        <String>[for (final VideoDownloadJobRow job in jobs.values) job.title],
+      ],
+      aliases: <String>[
+        ...aliases,
+        // 查过 AniDB 的文件带着作品在那边的标题。
+        for (final AnidbFileIdentityRow file in anidbFiles.values)
+          if (facts.anidbIds.contains(file.anidbAnimeId)) ...<String>[
+            file.romajiTitle,
+            file.kanjiTitle,
+            file.englishTitle,
+          ],
+      ],
+    ),
+    plainTitles: VideoReleaseSeasons.plainTitlesOf(<String>[
+      ...fileNames,
+      ...releaseNames.values,
+      for (final VideoDownloadJobFileRow file in jobFiles) _releaseNameOf(file),
+      for (final StoredPath path in bookPaths)
+        p.posix.basename(normalizeVideoPath(storedPathNamingText(path))),
+    ]),
+  );
+  final _LibraryNumbering library = _libraryNumbering(
+    books: books,
+    episodes: seasons,
     seasons: releaseSeasons,
-    releaseNames: <String, String>{
-      for (final VideoDownloadJobFileRow file in jobFiles)
-        if (file.finalAbsolutePath != null)
-          normalizeVideoPath(storedPathNamingText(file.finalAbsolutePath)): p
-              .posix
-              .basename(file.originalRelativePath.replaceAll(r'\', '/')),
-    },
+    releaseNames: releaseNames,
+    anidbFiles: anidbFiles,
+    facts: facts,
     // 任务记录删掉之后，订阅条目还记着当时下的是哪一条发布。
     releasedAs: <(int, int)>{
       for (final VideoDownloadSubscriptionItemRow item
-          in await database.getVideoDownloadSubscriptionItemsByMetadataIdentity(
-            provider: provider,
-            externalId: normalizedExternalId,
-          ))
+          in await database
+              .getVideoDownloadSubscriptionItemsByMetadataIdentities(
+                identities,
+              ))
         if (item.jobId == null &&
             (item.status == VideoDownloadSubscriptionItemStatus.queued ||
                 item.status == VideoDownloadSubscriptionItemStatus.processed))
@@ -346,9 +405,7 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
             lifecycle != VideoDownloadJobLifecycle.completed)) {
       continue;
     }
-    final VideoNameInfo name = parseVideoFilename(
-      p.posix.basename(file.originalRelativePath.replaceAll(r'\', '/')),
-    );
+    final VideoNameInfo name = parseVideoFilename(_releaseNameOf(file));
     final (String, int)? clue = VideoReleaseSeasons.clueOf(name);
     // 任务文件的集号是发布组编号（整理器从种子里的文件名解析）。
     if (clue == null) {
@@ -374,6 +431,111 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   );
 }
 
+/// 两个字段都归一（[videoIdentityFold] / [videoIdentityTrim]）的身份；缺一个就不是身份。
+({String provider, String externalId})? _normalizedIdentity(
+  ({String provider, String externalId}) identity,
+) {
+  final String provider = videoIdentityFold(identity.provider);
+  final String externalId = videoIdentityTrim(identity.externalId);
+  return provider.isEmpty || externalId.isEmpty
+      ? null
+      : (provider: provider, externalId: externalId);
+}
+
+/// 下载文件当初的发布文件名。
+String _releaseNameOf(VideoDownloadJobFileRow file) =>
+    p.posix.basename(file.originalRelativePath.replaceAll(r'\', '/'));
+
+/// 资料说得出的季号事实，用来核对文件路径上写着的季号。
+class _WorkNumbering {
+  const _WorkNumbering._({
+    required this.anidbIds,
+    required this.anidbIdsBySeason,
+    required this.listedSeasons,
+  });
+
+  factory _WorkNumbering.of({
+    required List<VideoMetadataProviderIdentityRow> workIdentities,
+    required List<VideoMetadataSeasonRow> seasons,
+    required Map<int, List<VideoMetadataProviderIdentityRow>> seasonIdentities,
+  }) {
+    Set<int> anidbOf(Iterable<VideoMetadataProviderIdentityRow> rows) => <int>{
+      for (final VideoMetadataProviderIdentityRow row in rows)
+        if (row.provider == 'anidb') ?int.tryParse(row.externalId),
+    };
+    final List<VideoMetadataSeasonRow> regular = <VideoMetadataSeasonRow>[
+      for (final VideoMetadataSeasonRow season in seasons)
+        if (season.seasonNumber > 0) season,
+    ];
+    // TMDB 的季表随作品详情一次给全，每一季都带着自己的 id。别的主源一个条目一季，卡片上的
+    // 季号是照着文件编的；NFO、分集组来的季没有这个 id：都说明不了「没有那一季」。
+    final bool complete =
+        regular.isNotEmpty &&
+        workIdentities.any(
+          (VideoMetadataProviderIdentityRow row) =>
+              row.isPrimary && row.provider == 'tmdb',
+        ) &&
+        regular.every(
+          (VideoMetadataSeasonRow season) =>
+              (seasonIdentities[season.id] ??
+                      const <VideoMetadataProviderIdentityRow>[])
+                  .any(
+                    (VideoMetadataProviderIdentityRow row) =>
+                        row.provider == 'tmdb',
+                  ),
+        );
+    return _WorkNumbering._(
+      anidbIds: anidbOf(workIdentities),
+      anidbIdsBySeason: <int, Set<int>>{
+        for (final VideoMetadataSeasonRow season in regular)
+          season.seasonNumber: anidbOf(
+            seasonIdentities[season.id] ??
+                const <VideoMetadataProviderIdentityRow>[],
+          ),
+      },
+      listedSeasons: complete
+          ? <int>{
+              for (final VideoMetadataSeasonRow season in regular)
+                season.seasonNumber,
+            }
+          : null,
+    );
+  }
+
+  /// 作品自己的 AniDB 条目。
+  final Set<int> anidbIds;
+
+  /// 各季的 AniDB 条目。
+  final Map<int, Set<int>> anidbIdsBySeason;
+
+  /// 作品一共有哪几季；资料没给全时为 null。
+  final Set<int>? listedSeasons;
+
+  /// 路径上写着第 [season] 季的文件，其实是第 1 季的：true / false = 说得出，null = 说不出。
+  /// [carried] 是作品名里带着这个数字；没带的，季号不会是从名字里来的。
+  bool? misread(
+    int season,
+    AnidbFileIdentityRow? anidb, {
+    required bool carried,
+  }) {
+    // 文件内容查出来的条目比路径可靠。一个条目自己从第 1 集编起，没有季号；卡片把它排成第几季，
+    // 可能就是照这个写错的路径排的，所以先看是不是作品自己的条目。
+    if (anidb?.anidbAnimeId case final int anime
+        when anidbIds.isNotEmpty ||
+            anidbIdsBySeason.values.any((Set<int> ids) => ids.isNotEmpty)) {
+      return (carried && anidbIds.contains(anime)) ||
+          (anidbIdsBySeason[1]?.contains(anime) ?? false);
+    }
+    final Set<int>? listed = listedSeasons;
+    return carried &&
+            listed != null &&
+            listed.contains(1) &&
+            !listed.contains(season)
+        ? true
+        : null;
+  }
+}
+
 /// 作品合集里已有的集，与由它们的分集绑定得出的编号换算。
 class _LibraryNumbering {
   final Set<String> keys = <String>{};
@@ -391,27 +553,26 @@ class _LibraryNumbering {
 
 /// [releaseNames] 是文件路径 → 它当初的发布文件名（下载任务记着的）；[releasedAs] 是发布名末尾
 /// 的数字其实是作品名、只剩订阅条目记着的那些 `(数字, 集)`。
-Future<_LibraryNumbering> _libraryNumbering(
-  FushiDatabase database, {
-  required VideoMetadataWorkRow? work,
+_LibraryNumbering _libraryNumbering({
+  required List<VideoBookRow> books,
+  required List<VideoMetadataSeasonEpisodes> episodes,
   required VideoReleaseSeasons seasons,
-  required Map<String, String> releaseNames,
+  required Map<StoredPath, String> releaseNames,
+  required Map<StoredPath, AnidbFileIdentityRow> anidbFiles,
+  required _WorkNumbering facts,
   required Set<(int, int)> releasedAs,
-}) async {
+}) {
   final _LibraryNumbering library = _LibraryNumbering();
-  final int? collectionId = work?.collectionId;
-  if (work == null || collectionId == null) return library;
-
   // 已绑定分集的成员只认绑定的规范季集（只绑到特典季的成员不算正片集，也不回落
   // 文件名）；未绑定的成员按文件名解析后经同一份换算。
   final Map<String, List<(int, int)>> regularBoundByBookUid =
       <String, List<(int, int)>>{};
   for (final (
         :VideoMetadataSeasonRow season,
-        :List<VideoMetadataEpisodeRow> episodes,
+        episodes: List<VideoMetadataEpisodeRow> rows,
       )
-      in await database.getVideoMetadataSeasonsWithEpisodes(work.id)) {
-    for (final VideoMetadataEpisodeRow episode in episodes) {
+      in episodes) {
+    for (final VideoMetadataEpisodeRow episode in rows) {
       final String? uid = episode.bookUid;
       if (uid == null) continue;
       final List<(int, int)> bound = regularBoundByBookUid[uid] ??=
@@ -422,33 +583,23 @@ Future<_LibraryNumbering> _libraryNumbering(
     }
   }
   final List<_LibraryFile> files = <_LibraryFile>[
-    for (final VideoBookRow book in await database.getCollectionVideoBooks(
-      collectionId,
-    ))
+    for (final VideoBookRow book in books)
       _LibraryFile(
         path: normalizeVideoPath(storedPathNamingText(book.videoPath)),
-        releaseName:
-            releaseNames[normalizeVideoPath(
-              storedPathNamingText(book.videoPath),
-            )],
+        releaseName: releaseNames[book.videoPath],
+        anidb: anidbFiles[book.videoPath],
         bound: regularBoundByBookUid[book.bookUid],
       ),
   ];
 
-  // 旧版本把作品名末尾的数字当季号，改名后路径上只剩一个写错的季号。目录里有文件重刮到了第 1 季
-  // 的同一集，说明这个目录就是那样来的。
-  final Set<(String, int)> misreadDirectories = <(String, int)>{
-    for (final _LibraryFile file in files)
-      if (file.releaseName == null)
-        if (file.pathKey?.statedSeason case final int season
-            when season > 1 &&
-                file.canonical == (1, file.pathKey!.episode) &&
-                seasons.names.endsWithNumber(season))
-          (p.posix.dirname(file.path), season),
-  };
-
-  /// 旧版本误放的文件：发布名末尾的数字是作品名，文件却在那个数字的季里、集号相同。只按文件认
-  /// ——作品真有那一季时，明写季号的文件不受影响。
+  /// 旧版本把作品名末尾的数字当季号，误放的文件。每个文件只凭自己的依据认，不替同目录的别的
+  /// 文件作证——真的第 5 季和误放的可以在同一个目录里。都没有的与真的第 N 季分不出来，按真的算
+  /// （BUG-6452 已拍板）。依据：
+  ///
+  /// 1. 发布名（下载任务记着的）末尾的数字是作品名，文件却在那个数字的季里、集号相同；
+  /// 2. 路径写着第 N 季，刮削却绑在第 1 季的同一集，而作品名里就带着 N；
+  /// 3. 任务记录删了，订阅条目还记着那条发布；
+  /// 4. 文件的 AniDB 身份、资料的季表（[_WorkNumbering.misread]）。
   bool misplaced(_LibraryFile file) {
     final (int season, int episode)? at =
         file.canonical ?? (file.bound == null ? file.pathKey?.key : null);
@@ -461,12 +612,16 @@ Future<_LibraryNumbering> _libraryNumbering(
     if (file.releaseName != null) return false;
     final LocalEpisodeKey? key = file.pathKey;
     final int? season = key?.statedSeason;
-    if (key == null || season == null) return false;
-    return (at == key.key &&
-            releasedAs.contains(key.key) &&
-            seasons.names.endsWithNumber(season)) ||
-        ((at == key.key || at == (1, key.episode)) &&
-            misreadDirectories.contains((p.posix.dirname(file.path), season)));
+    if (key == null || season == null || season <= 1) return false;
+    if (at == (1, key.episode)) return seasons.nameCarries(season);
+    if (at != key.key) return false;
+    return releasedAs.contains(key.key) ||
+        (facts.misread(
+              season,
+              file.anidb,
+              carried: seasons.nameCarries(season),
+            ) ??
+            false);
   }
 
   final Set<_LibraryFile> misplacedFiles = files.where(misplaced).toSet();
@@ -567,6 +722,7 @@ class _LibraryFile {
   _LibraryFile({
     required this.path,
     required this.releaseName,
+    required this.anidb,
     required this.bound,
   }) : pathKey = localEpisodeOfPath(path);
 
@@ -574,6 +730,9 @@ class _LibraryFile {
 
   /// 当初的发布文件名；没有下载记录时为 null。
   final String? releaseName;
+
+  /// 文件内容在 AniDB 是哪一集；没查过为 null。
+  final AnidbFileIdentityRow? anidb;
 
   /// 绑到的正片集；没绑过分集为 null，只绑到特典时为空。
   final List<(int, int)>? bound;

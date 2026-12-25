@@ -856,23 +856,22 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         settled[clue] = (settled[clue] ?? false) || season == clue.$2;
       }
     }
-    final VideoMetadataWorkRow? work = await _pipeline.database
-        .getVideoMetadataWorkByProviderIdentity(
-          provider: videoIdentityFold(job.metadataProvider ?? ''),
-          externalId: videoIdentityTrim(job.externalId ?? ''),
-        );
-    _pipeline._ensureLeaseHeld();
     final VideoMediaReference media = _pipeline._mediaReference(job);
-    return VideoReleaseSeasons(
-      names: WorkNames(
-        main: <Iterable<String>>[
-          <String>[?work?.title, ?work?.originalTitle],
-          <String>[job.title, ...media.mainTitles],
-        ],
-        aliases: media.aliases,
-      ),
-      settled: settled,
+    final VideoLibraryPresence presence = await resolveVideoLibraryPresence(
+      _pipeline.database,
+      metadataProvider: job.metadataProvider ?? '',
+      externalId: job.externalId ?? '',
+      sameWorkIdentities: videoDiscoverySameScopeIdentities(media),
+      mediaKind: media.mediaKind,
+      mainTitles: <String>[job.title, ...media.mainTitles],
+      aliases: media.aliases,
+      fileNames: <String>[
+        for (final VideoDownloadJobFileRow row in rows)
+          row.originalRelativePath.split(RegExp(r'[\\/]')).last,
+      ],
     );
+    _pipeline._ensureLeaseHeld();
+    return presence.releaseSeasons.withSettled(settled);
   }
 
   Future<void> _persistOrganizationIntent(

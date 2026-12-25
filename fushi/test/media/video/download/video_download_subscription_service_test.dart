@@ -654,7 +654,7 @@ void main() {
       });
     }
 
-    test('旧目录里有一集已重刮到第 1 季：同目录的 01、02 没有记录也不重下', () async {
+    test('旧目录里有一集已重刮到第 1 季：只说明它自己，同目录没有依据的 01、02 按真的第 5 季算', () async {
       final result = await check(
         title: 'Babylon 5',
         name: 'Babylon 5',
@@ -669,8 +669,8 @@ void main() {
           },
         ),
       );
-      expect(result.enqueued, <String>['release-3']);
-      expect(result.seasons, <int?>[1]);
+      expect(result.enqueued, <String>['release-1', 'release-2', 'release-3']);
+      expect(result.seasons, <int?>[1, 1, 1]);
     });
 
     test('资料把两季并成一季：Show 2 - 03 是 S01E15，不当成已有的 S01E03', () async {

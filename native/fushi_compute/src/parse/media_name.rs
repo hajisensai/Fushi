@@ -57,6 +57,8 @@ struct State {
     is_movie_hint: bool,
     bare_year_taken: bool,
     keep_bare_year: bool,
+    /// 块外的字还没开始，方括号里就已经写了作品名（`[Sub][Show] 1 - 12`）。
+    titled_by_block: bool,
 }
 
 struct Block {
@@ -655,12 +657,17 @@ fn parse_title_text(p: &Patterns, raw: &[u16], st: &mut State, env: &ParseEnv) -
         }
         return Vec::new();
     }
-    // 纯数字的作品名（`[Sub] 86 - 01`）：有发布组在前，两个数字就是作品名和集号。没有发布组的
-    // 可能是日期、集号区间，不猜；作品名不会带前导零（`01 - 12` 是区间）。
-    if st.release_group.is_some() && st.episode.is_none() {
+    // 纯数字的作品名（`[Sub] 86 - 01`）：紧跟在发布组后面，两个数字就是作品名和集号。没有
+    // 发布组的可能是日期，方括号里已经写了作品名的（`[Sub][Show] 1 - 12`）是集数，都不猜。
+    if st.release_group.is_some() && !st.titled_by_block && st.episode.is_none() {
         if let Some(m) = p.numeric_title_episode.first_match(&text) {
-            st.episode = Some(group_int(&m, &text, 2));
-            return group_text(&m, &text, 1).expect("group").to_vec();
+            let title = group_text(&m, &text, 1).expect("group");
+            let episode = group_text(&m, &text, 2).expect("group");
+            // 小数在前、大数在后是集数区间（`1 - 12`）；补了零的（`7 - 08`）只会是集号。
+            if episode[0] == 0x30 || parse_digits(episode) <= parse_digits(title) {
+                st.episode = Some(parse_digits(episode));
+                return title.to_vec();
+            }
         }
     }
     if looks_like_non_title(p, &text) {
@@ -828,6 +835,7 @@ fn classify_and_title(
             &mut st,
             &mut title_blocks,
         );
+        st.titled_by_block |= !title_blocks.is_empty() && trim(&b.outside_before).is_empty();
     }
     let mut title_source: U16s = outside.clone();
     let mut before_title = st.clone();
@@ -1397,7 +1405,7 @@ mod tests {
     /// 作品名就是一个数字：有发布组才认，没有的不猜。
     #[test]
     fn numeric_title_needs_a_release_group() {
-        let cases: [(&str, &str, Option<i64>); 8] = [
+        let cases: [(&str, &str, Option<i64>); 17] = [
             ("[Sub] 86 - 01.mkv", "86", Some(1)),
             ("[Sub] 86 - 12 [1080p][x265].mkv", "86", Some(12)),
             ("[Sub] 86 - 01v2.mkv", "86", Some(1)),
@@ -1406,6 +1414,19 @@ mod tests {
             ("2024 - 01.mkv", "", None),
             ("[Sub] 01 - 12.mkv", "", None),
             ("[Sub] 86 EIGHTY-SIX - 01.mkv", "86 EIGHTY-SIX", Some(1)),
+            // 小数在前、大数在后是集数区间，不是「作品名 - 集号」。
+            ("[Sub] 1 - 12 (BD 1080p).mkv", "", None),
+            ("[Sub] 13 - 24 [1080p].mkv", "", None),
+            ("[Sub] 1 - 12", "", None),
+            // 方括号里已经写了作品名，后面的数字不会又是一个作品名。
+            ("[Sub][Show] 1 - 12 [BD]", "Show", None),
+            ("[Sub][Show] 13 - 24", "Show", None),
+            ("[Sub][Show] 86 - 01 [BD]", "Show", None),
+            // 作品名在后面的方括号里不算「已经写了」。
+            ("[Sub] 86 - 01 [Special Ver].mkv", "86", Some(1)),
+            // 补了零的是集号，不是区间的末尾。
+            ("[Sub] 7 - 08.mkv", "7", Some(8)),
+            ("[Sub] 86 - 86.mkv", "86", Some(86)),
         ];
         for (input, title, episode) in cases {
             let r = parse_name(&w(input), &env());

@@ -57,7 +57,7 @@ void main() {
             <String>['某部作品'],
           ],
           <String>['Show 2'],
-          false,
+          null,
         ),
         (
           '正名对不上，别名只有不带数字的',
@@ -65,7 +65,7 @@ void main() {
             <String>['某部作品'],
           ],
           <String>['Show'],
-          true,
+          null,
         ),
         (
           '都对不上',
@@ -79,8 +79,35 @@ void main() {
     test(what, () {
       final WorkNames names = WorkNames(main: main, aliases: aliases);
       expect(names.isSeasonNumber('Show', 2), expected);
-      expect(names.endsWithNumber(2), expected == false);
-      expect(names.endsWithNumber(3), isFalse);
+      expect(names.headsBefore(3), isEmpty);
     });
   }
+
+  test('以某个数字结尾的名字：正名、别名都列出来', () {
+    final WorkNames names = WorkNames(
+      main: <List<String>>[
+        <String>['Show 2'],
+      ],
+      aliases: <String>['Other 2', 'Third 22', '2'],
+    );
+    expect(names.headsBefore(2), <String>['show', 'other']);
+  });
+
+  test('正名里写着某个数：不管在哪，小数的一截不算', () {
+    bool mentions(String title, int number) => WorkNames(
+      main: <List<String>>[
+        <String>[title],
+      ],
+    ).mentions(number);
+    expect(mentions('怪獣8号', 8), isTrue);
+    expect(mentions('Kaiju No. 8', 8), isTrue);
+    expect(mentions('86', 8), isFalse);
+    expect(mentions('2.5次元の誘惑', 2), isFalse);
+    expect(mentions('2.5次元の誘惑', 5), isFalse);
+    expect(
+      WorkNames(aliases: <String>['Show 2']).mentions(2),
+      isFalse,
+      reason: '别名里有续作的叫法',
+    );
+  });
 }
