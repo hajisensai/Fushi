@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T02:49:59Z",
+ "generatedAt": "2026-12-25T03:55:35Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
-  "seq": 40183
+  "sha": "613a4e6b72f4bae3b22518d5e43a1f63454317d0",
+  "seq": 40234
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
    "unknown": false,
    "publishedAt": "2026-12-25T02:49:37Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 39842,
    "prs": [
     5826
@@ -136,7 +136,38 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "613a4e6b72f4bae3b22518d5e43a1f63454317d0",
+  "headSeq": 40234,
+  "prs": [
+   5834
+  ],
+  "direct": [
+   {
+    "sha": "fb76f6b8adaca75799a3121f66d3083f916fbd37",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   }
+  ],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289191"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
+   },
+   "macos": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
+   },
+   "ios": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
+   }
+  }
+ },
  "prs": {
   "5655": {
    "number": 5655,
@@ -235,6 +266,15 @@
    "mergedAt": "2026-12-25T01:35:37Z",
    "additions": 139565,
    "deletions": 25375,
+   "labels": []
+  },
+  "5834": {
+   "number": 5834,
+   "title": "集成第三批：界面与服务端 18 个 PR",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T03:53:44Z",
+   "additions": 25159,
+   "deletions": 2227,
    "labels": []
   }
  }
