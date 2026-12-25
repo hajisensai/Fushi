@@ -13,6 +13,7 @@ import 'package:fushi/src/feedback/crash_report.dart';
 import 'package:fushi/src/feedback/feedback_service.dart';
 import 'package:fushi/src/feedback/feedback_store.dart';
 import 'package:fushi/src/pages/implementations/feedback/crash_report_prompt.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -65,7 +66,10 @@ void main() {
   late Directory dir;
 
   setUp(() => dir = Directory.systemTemp.createTempSync('fushi_crash_report_'));
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() async {
+    await HeldMarkerFile.closeAllForTesting();
+    dir.deleteSync(recursive: true);
+  });
 
   group('退出类型判定', () {
     test('Windows 崩溃摘要压过会话标记：原生崩溃，值得报', () {

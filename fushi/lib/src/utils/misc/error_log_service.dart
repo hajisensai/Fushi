@@ -6,6 +6,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/frame_safe_notifier.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart' show DatabaseWorkCancelledException;
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -191,7 +192,9 @@ class ErrorLogService extends ChangeNotifier
   /// 异步日志缓冲来不及落盘；这个文件因为**同步**写入而能存活崩溃，下次启动由
   /// `PreviousExitLog` 按上次会话的判定折进错误日志，记下当时第几层。残留本身不等于
   /// 崩溃：弹窗开着时正常退出也会留下（BUG-6395）。与导入面包屑分文件，互不覆盖。
-  File? _lookupBreadcrumbFile;
+  ///
+  /// 查词每次进出都写，所以走常驻句柄（[HeldMarkerFile]，BUG-6879）；清除 = 抹成空白。
+  HeldMarkerFile? _lookupBreadcrumb;
 
   /// TODO-1260：**启动步进面包屑**文件（`init_step_breadcrumb.txt`，独立于导入 /
   /// 查词面包屑）。app 启动的「无限加载」根因是某早期 IO（对掉线的自定义数据根盘做
@@ -302,7 +305,9 @@ class ErrorLogService extends ChangeNotifier
     _logFile = File('${dir.path}/error_log.txt');
     _breadcrumbFile = File('${dir.path}/$kImportBreadcrumbFileName');
     _importStepFile = File('${dir.path}/$kImportStepBreadcrumbFileName');
-    _lookupBreadcrumbFile = File('${dir.path}/$kLookupBreadcrumbFileName');
+    _lookupBreadcrumb = HeldMarkerFile(
+      File('${dir.path}/$kLookupBreadcrumbFileName'),
+    );
     _initStepFile = File('${dir.path}/init_step_breadcrumb.txt');
     // BUG-5492：取证环落「撑得过书库被外部清空」的目录（Android 内部 support 根），旧版
     // 写在外部诊断目录的那份第一次搬过来。
@@ -396,7 +401,7 @@ class ErrorLogService extends ChangeNotifier
     }
   }
 
-  /// TODO-607 P0-2：查词弹窗栈层进出时**同步**写一条查词面包屑（[_lookupBreadcrumbFile]）。
+  /// TODO-607 P0-2：查词弹窗栈层进出时**同步**写一条查词面包屑（[_lookupBreadcrumb]）。
   /// [depth] 是当前**可见**查词栈深度（0=已无可见弹窗，1=顶层查词，>=2=嵌套查词第
   /// `depth` 层）；[topTerm] 是栈顶在查的词（可空）。必须同步写（不 fsync），否则进程在异步
   /// 写排上队前就已 native 崩溃。[depth]<=0 时改为清掉面包屑（栈已空，无活跃查词，
@@ -412,7 +417,7 @@ class ErrorLogService extends ChangeNotifier
     try {
       final String term = (topTerm == null || topTerm.isEmpty) ? '?' : topTerm;
       // 不 fsync（BUG-4943）：查词弹窗每次进出都在主线程写，fsync 会卡出 ANR。
-      _lookupBreadcrumbFile?.writeAsStringSync(
+      _lookupBreadcrumb?.write(
         '[${DateTime.now()}] 查词栈深度=$depth（>=2 为嵌套查词），栈顶词=「$term」',
       );
     } catch (e) {
@@ -420,11 +425,15 @@ class ErrorLogService extends ChangeNotifier
     }
   }
 
-  /// 查词栈清空（所有弹窗关闭）后删掉查词面包屑——此后崩溃与查词无关。
+  /// 查词栈清空（所有弹窗关闭）后抹掉查词面包屑——此后崩溃与查词无关。
   void clearLookupBreadcrumb() {
     try {
-      final f = _lookupBreadcrumbFile;
-      if (f != null && f.existsSync()) f.deleteSync();
+      // 弹窗还没显示时就会先报一次深度 0（热槽就位 / 开始查）：趁这时在 IO 线程把文件
+      // 打开，随后显示弹窗那一下只剩原地写。
+      final HeldMarkerFile? marker = _lookupBreadcrumb;
+      if (marker == null) return;
+      marker.clear();
+      unawaited(marker.prepare());
     } catch (e) {
       debugPrint('[ErrorLogService] clearLookupBreadcrumb failed: $e');
     }

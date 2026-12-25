@@ -11,6 +11,7 @@ import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/feedback/feedback_diagnostics.dart';
 import 'package:fushi/src/startup/headless_launch_gate.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 import 'package:fushi_launch_presence/fushi_launch_presence.dart';
 
 void main() {
@@ -18,7 +19,8 @@ void main() {
 
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('prev_exit_'));
-  tearDown(() {
+  tearDown(() async {
+    await HeldMarkerFile.closeAllForTesting();
     try {
       tmp.deleteSync(recursive: true);
     } on FileSystemException {
@@ -2442,8 +2444,10 @@ void main() {
         nowMs: 9000,
       );
       expect(
-        File('${tmp.path}/activity_asr_transcribe.breadcrumb').existsSync(),
-        isFalse,
+        File(
+          '${tmp.path}/activity_asr_transcribe.breadcrumb',
+        ).readAsStringSync(),
+        isEmpty,
       );
       return entries.singleWhere(
         (ExitReportEntry e) => e.source == kActivityCrashRecoveredSource,

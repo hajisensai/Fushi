@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/source_corpus.dart';
@@ -26,7 +27,8 @@ void main() {
       ..createSync(recursive: true);
   });
 
-  tearDown(() {
+  tearDown(() async {
+    await HeldMarkerFile.closeAllForTesting();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
@@ -79,6 +81,8 @@ void main() {
           ErrorLogService.instance.appDirectory;
     });
     ActivityBreadcrumb.mark('srs_sync', 'phase=push');
+    // 旧版进程已经退出：它的句柄随之关闭。
+    await HeldMarkerFile.closeAllForTesting();
     const List<String> userFiles = <String>[
       'activity_report.xlsx',
       'activity_log.txt',
@@ -194,8 +198,10 @@ void main() {
     expect(recovered.single.source, kActivityCrashRecoveredSource);
     expect(recovered.single.text, contains('depth=2'));
     expect(
-      File(p.join(target.path, 'lookup_crash_breadcrumb.txt')).existsSync(),
-      isFalse,
+      HeldMarkerFile.consume(
+        File(p.join(target.path, 'lookup_crash_breadcrumb.txt')),
+      ),
+      isNull,
       reason: '读出即清',
     );
     expect(

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 
 /// BUG-4076：Windows 上 `__fastfail` / 堆损坏 / 栈溢出 / 卡死被结束都不经
 /// `SetUnhandledExceptionFilter`，`crash_summary.log` 为空，报告只剩「停在前台时没了」。
@@ -65,7 +66,8 @@ void main() {
   group('collect（Windows）', () {
     late Directory tmp;
     setUp(() => tmp = Directory.systemTemp.createTempSync('prev_exit_wer_'));
-    tearDown(() {
+    tearDown(() async {
+      await HeldMarkerFile.closeAllForTesting();
       try {
         tmp.deleteSync(recursive: true);
       } on FileSystemException {
