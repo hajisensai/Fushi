@@ -1,4 +1,4 @@
-## BUG-6391 · 波斯语 / 阿拉伯语等连写文字幕与查词表面逐字拆分导致断字与反排
+## BUG-6504 · 波斯语 / 阿拉伯语等连写文字幕与查词表面逐字拆分导致断字与反排
 - **报告**：2026-12-23（反馈 m7ADreEfaA / GitHub #5522，用户 mrdkind，v3.4.2 Windows 10 / Android）
 - **真实性**：✅ 真 bug。v3.4.2 早于 BUG-6191，RTL 字幕在 LTR 界面下既逐字断连又整行反排；即便在 `origin/develop` 上，BUG-6191 仍保留了「每字素簇独立 `Text(char)` 放进 `ContentDirectionWrap` / `ContentDirectionRow`」的架构（`video_subtitle_overlay.dart`、`clipboard_lookup_text_panel.dart`、`texthooker_page.dart`），并显式留有已知限制「逐字渲染不做阿拉伯文连字塑形、成对标点不镜像、折行重排不符 UAX#9」。同类问题还波及：`subtitle_transcript_text.dart` 段落方向继承 `Directionality.of(context)` 且键盘光标把整句劈成三段 `TextSpan`、`video_subtitle_jump_panel.dart` 行高测量用界面方向、`video_clip_subtitle_image.dart` 硬编码 `TextDirection.ltr`、`subtitle_style_preview.dart` 继承界面方向、`latin_word_lookup.dart` 词首回退只匹配拉丁字母与数字（点波斯语 / 阿拉伯语词中字母无法回退到词首，也不识别波斯语半空格 ZWNJ `U+200C`）。
 - **[x] ① 已修复** — 新增共享原语 `fushi/lib/src/utils/shaped_lookup_text.dart`（`ShapedParagraphDecoration` / `RenderShapedParagraphDecoration`、`paragraphRangeLocalRect` / `paragraphRangeGlobalRect`、`resolveGraphemeRectHit`、`resolveParagraphHighlightShapes`，并处理高棉 / 缅甸等 Unicode 15.1 `InCB=Linker` 合字子簇回退与软换行边界幽灵盒过滤），按类消除全部交互查词与字幕表面的逐字拆分：

@@ -111,7 +111,7 @@ void main() {
 
     c.debugUpdateCueForPosition(500);
     await tester.pump();
-    // 整句落在单一塑形段落里（BUG-6391），默认统一外观为单层 fill Text（Niratan 软投影）。
+    // 整句落在单一塑形段落里（BUG-6504），默认统一外观为单层 fill Text（Niratan 软投影）。
     expect(find.text('hello'), findsOneWidget);
 
     await tester.tapAt(

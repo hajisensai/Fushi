@@ -360,7 +360,7 @@ void main() {
     );
   });
 
-  // BUG-442 / BUG-6391：超长剪贴板文本不仅截断到 kMaxLookupInputChars，而且只建
+  // BUG-442 / BUG-6504：超长剪贴板文本不仅截断到 kMaxLookupInputChars，而且只建
   // 单一整段塑形 Text.rich 与单一 GestureDetector，彻底消除千级逐字 widget 膨胀。
   testWidgets('caps rendered characters to kMaxLookupInputChars (BUG-442)', (
     WidgetTester tester,
@@ -560,7 +560,7 @@ void main() {
     },
   );
 
-  // BUG-6191 / BUG-6391：整段塑形文本的方向与对齐取自内容，不继承界面方向。阿拉伯语界面下的
+  // BUG-6191 / BUG-6504：整段塑形文本的方向与对齐取自内容，不继承界面方向。阿拉伯语界面下的
   // 英文 / 日文照样从左往右；希伯来文 / 波斯文在任何界面下都从右往左。
   for (final TextDirection ui in TextDirection.values) {
     testWidgets('glyph order follows the content, not the ${ui.name} UI', (

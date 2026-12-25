@@ -14,7 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 
-/// BUG-6391：Linux 竖排只发 `vert`、不发 `vpal`，「竖排比例字距」在那里拨了没反应，
+/// BUG-6503：Linux 竖排只发 `vert`、不发 `vpal`，「竖排比例字距」在那里拨了没反应，
 /// 所以不显示；其它平台竖排时照旧显示。
 void main() {
   late FushiDatabase db;
