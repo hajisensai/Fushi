@@ -31,8 +31,8 @@ class VideoResourceTitleIdentity {
 }
 
 /// 番剧圈的季号有两种写法：`S3` / `Season 3`（[FilenameParser] 已认）与
-/// 直接跟在标题后的裸数字 `Hibike! Euphonium 2`（[FilenameParser] **有意**保留在
-/// 标题里，不能去动它——刮削侧靠完整标题去搜作品）。这里只在排序用途上补认后者。
+/// 直接跟在标题后的裸数字 `Hibike! Euphonium 2`（没有集号时 [FilenameParser] **有意**保留在
+/// 标题里，有集号时放在 [ParsedMediaName.trailingSeason]，都只是线索）。这里只在排序用途上补认后者。
 final RegExp _trailingSeason = RegExp(r'^(.*?)[\s]+(\d{1,2})$');
 
 /// 拆并列标题用的分隔符：`/`（VCB/DBD 风格）与 `|`（Okay-Subs 风格）。
@@ -72,7 +72,8 @@ VideoResourceTitleIdentity parseVideoResourceIdentity(String raw) {
     season:
         parsed.season ??
         (markedSeasons.length == 1 ? markedSeasons.single : null) ??
-        (trailingSeasons.length == 1 ? trailingSeasons.single : null),
+        (trailingSeasons.length == 1 ? trailingSeasons.single : null) ??
+        parsed.trailingSeason,
   );
 }
 

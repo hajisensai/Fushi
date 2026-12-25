@@ -3366,9 +3366,8 @@ class VideoSourceScrapeCoordinator
     }
     final Set<String> names = <String>{
       for (final LocalEpisodeKey key in fileKeys.values)
-        if (key.hint case final DirectorySeasonHint hint
-            when hint.title.trim().isNotEmpty)
-          hint.title.trim(),
+        for (final VideoSeasonHint hint in key.hints)
+          if (hint.title.trim().isNotEmpty) hint.title.trim(),
     };
     if (names.isEmpty) return const <String>{};
     final Set<(String, String)> ids = <(String, String)>{
@@ -5815,6 +5814,7 @@ class VideoSourceScrapeCoordinator
   ) => videoScrapeTitleCandidates(
     workTitle: work.title,
     parsedSeries: parsed.series,
+    numberedSeries: parsed.numberedSeries,
     videoPath: rootRegistry.localPathOrEmpty(work.members.first.videoPath),
   );
 
@@ -5950,6 +5950,9 @@ class VideoSourceScrapeCoordinator
 /// 污染成「待确认」，还白白消耗 Jikan 配额。**目录名**候选不受此限——目录
 /// `86` 是用户手写的番名，不是集号。
 ///
+/// [numberedSeries] 是没去掉末尾裸数字的系列名（`Babylon 5 - 01` 的 `Babylon 5`）：数字可能就在
+/// 作品名里，排在去掉数字的前面——作品真叫这个名字时，去掉数字的会先命中另一部。
+///
 /// 标题尾部的裸年份（`Frieren 2023`）先按年份剥掉（BUG-3192），但片名本身也可能
 /// 以年份结尾（`Death Race 2000`），所以紧跟一条不剥年份的完整标题；resolver 搜
 /// 这条时不再拿它自己的尾部年份当年份门（[VideoMetadataResolver]，BUG-3266）。
@@ -5957,6 +5960,7 @@ List<String> videoScrapeTitleCandidates({
   required String workTitle,
   required String parsedSeries,
   required String videoPath,
+  String? numberedSeries,
 }) {
   final List<String> rawValues;
   final String? discRoot = discRootForMemberPath(videoPath);
@@ -5964,7 +5968,16 @@ List<String> videoScrapeTitleCandidates({
     rawValues = _discTitleCandidates(workTitle, discRoot);
   } else {
     rawValues = <String>[
-      for (final String value in <String>[workTitle, parsedSeries])
+      for (final String value in <String>[
+        // 自动归组的合集名就是去掉数字的系列名；用户起的名字仍排最前。
+        if (numberedSeries != null &&
+            TitleNormalizer.normalize(workTitle) ==
+                TitleNormalizer.normalize(parsedSeries))
+          numberedSeries,
+        workTitle,
+        ?numberedSeries,
+        parsedSeries,
+      ])
         if (!isEpisodeLabelTitle(value)) value,
       _pathSegmentFromEnd(videoPath, 1),
       _pathSegmentFromEnd(videoPath, 2),

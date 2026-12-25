@@ -661,7 +661,8 @@ bool judgeMappedSeason(Iterable<bool> fits, {required bool contested}) {
 /// 1. **确定是**：线索从属的名字是这部作品的名字——资料的标题 / 别名（含带季号的
 ///    `Show 2nd Season`）、离线标题索引、作品赖以认出来的本地标题；或主源条目（一条 = 一季）
 ///    自己的标题就写着这个季号。末尾裸数字只认资料里的名字。
-/// 2. **确定不是**：带着数字的整串本身就是作品名（`Babylon 5`）。从属于年份的「第 N 季」、
+/// 2. **确定不是**：带着数字的整串本身就是作品名（`Babylon 5`）。两种名字资料里都有时（续作的
+///    叫法常列在整部剧的别名里）看主源条目的正名是哪一个。从属于年份的「第 N 季」、
 ///    隔着一层作品目录的数字在解析路径时就已经排除。
 /// 3. **未定**：名字对不上不等于第 1 季，缩写、收藏夹、归档目录看起来一样。线索不丢，搜索
 ///    照样带着它；暂按哪一季由强到弱：
@@ -717,38 +718,51 @@ VideoSeasonJudgement judgeVideoSeasons(
         parsed.title,
     ]),
   }..remove('');
+  final Set<String> mainTitles = TitleNormalizer.normalizeAll(<String>[
+    ?primary?.title,
+    ?primary?.originalTitle,
+  ]).toSet();
   final int? entrySeason =
       primary != null && primary.provider != VideoMetadataProviderKind.tmdb
       ? inferredVideoWorkSeason(primary)
       : null;
 
+  /// true / false = 核对得出，null = 未定。
+  bool? isSeason(VideoSeasonHint hint) {
+    if (hint.season == 1 || entrySeason == hint.season) return true;
+    final String title = TitleNormalizer.normalize(hint.title);
+    if (hint.marked) return owners.contains(title) ? true : null;
+    final String numbered = TitleNormalizer.normalize(hint.numberedTitle);
+    if (!titles.contains(numbered)) return titles.contains(title) ? true : null;
+    return mainTitles.contains(title) && !mainTitles.contains(numbered);
+  }
+
   final Map<String, LocalEpisodeKey> keys = <String, LocalEpisodeKey>{};
   final Map<(String, int), List<String>> undecided =
       <(String, int), List<String>>{};
   fileKeys.forEach((String uid, LocalEpisodeKey key) {
-    final DirectorySeasonHint? hint = key.hint;
-    if (hint == null) {
+    if (key.hint == null) {
       keys[uid] = key;
       return;
     }
-    final String title = TitleNormalizer.normalize(hint.title);
-    if (hint.season == 1 ||
-        entrySeason == hint.season ||
-        (hint.marked
-            ? owners.contains(title)
-            : titles.contains(title) &&
-                  !titles.contains(
-                    TitleNormalizer.normalize('${hint.title} ${hint.season}'),
-                  ))) {
-      keys[uid] = key.confirmHint();
-    } else if (!hint.marked &&
-        titles.contains(
-          TitleNormalizer.normalize('${hint.title} ${hint.season}'),
-        )) {
-      keys[uid] = key.rejectHint();
-    } else {
-      (undecided[(hint.directory, hint.season)] ??= <String>[]).add(uid);
+    VideoSeasonHint? open;
+    for (final VideoSeasonHint hint in key.hints) {
+      switch (isSeason(hint)) {
+        case true:
+          keys[uid] = key.confirmHint(hint);
+          return;
+        case false:
+          continue;
+        case null:
+          open ??= hint;
+      }
     }
+    if (open == null) {
+      keys[uid] = key.rejectHint();
+      return;
+    }
+    keys[uid] = key.keepHint(open);
+    (undecided[(open.written, open.season)] ??= <String>[]).add(uid);
   });
   if (undecided.isEmpty) return (keys: keys, open: const <OpenSeasonGroup>[]);
 
@@ -763,7 +777,11 @@ VideoSeasonJudgement judgeVideoSeasons(
     if (at.$1 == 1) (claims[at.$2] ??= <(String, int)?>{}).add(by);
   }
 
+  final Set<String> pending = <String>{
+    for (final List<String> uids in undecided.values) ...uids,
+  };
   keys.forEach((String uid, LocalEpisodeKey key) {
+    if (pending.contains(uid)) return;
     if (key.season == 1 || evidence.pins.containsKey(uid)) {
       claim(uid, key, null);
     }
@@ -791,7 +809,7 @@ VideoSeasonJudgement judgeVideoSeasons(
       final VideoHeldSeason? held = evidence.held[uid];
       final bool verified = held != null && held.verified;
       if (!verified && voters.contains(uid)) movable.add(uid);
-      keys[uid] = fileKeys[uid]!.leaveUndecided(
+      keys[uid] = keys[uid]!.leaveUndecided(
         verified || clashes == 0
             ? math.max(1, held?.season ?? 1)
             : contested
@@ -806,7 +824,7 @@ VideoSeasonJudgement judgeVideoSeasons(
   return (keys: keys, open: open);
 }
 
-/// 未定的季号线索最后按什么处理的说明，一个目录一条。[boundKeyOf] 给出文件最终绑到的
+/// 未定的季号线索最后按什么处理的说明，一段写着季号的名字（目录名 / 文件名）一条。[boundKeyOf] 给出文件最终绑到的
 /// (季, 集)，没绑上返回 null；[yielded] 是那一集已经被别的文件占了的，同样没绑上；[holding] 是
 /// 占着的那一集另有确定是它的文件、因为先绑上而没动的；[settled] 是绑定已由文件身份 / 用户指定
 /// 决定的文件，不需要说明。[seasonsKnown] 为 false 时这一轮有季没拿到，没有分集可绑只是暂时的。
@@ -827,7 +845,7 @@ List<SourceScrapeIssue> videoSeasonNotes({
     if (key == null || !key.undecided || settled.contains(member.bookUid)) {
       continue;
     }
-    (groups[(key.hint!.directory, key.hint!.season)] ??= <VideoBookRow>[]).add(
+    (groups[(key.hint!.written, key.hint!.season)] ??= <VideoBookRow>[]).add(
       member,
     );
   }
@@ -860,7 +878,8 @@ List<SourceScrapeIssue> videoSeasonNotes({
           workTitle: work.title,
           path: rootRegistry.tryResolveNullable(group.value.first.videoPath),
           message:
-              '目录「${group.key.$1}」写着第 ${group.key.$2} 季，但核对不出它说的是不是「$title」的季号：'
+              '${group.value.any((VideoBookRow member) => !keys[member.bookUid]!.hint!.fromFileName) ? '目录' : '文件名'}'
+              '「${group.key.$1}」写着第 ${group.key.$2} 季，但核对不出它说的是不是「$title」的季号：'
               '${group.value.length} 个文件$outcome$rivals。不对的话请在分集里手动指定，之后重刮不再改。',
         );
       }(),

@@ -174,7 +174,7 @@ List<_SubtitleName> _subtitleNames(List<String> fileNames) => <_SubtitleName>[
     },
     seasonOf: <String, int?>{
       for (int i = 0; i < uniqueStems.length; i++)
-        uniqueStems[i]: parseVideoFilename(parseNames[i]).season,
+        uniqueStems[i]: parseVideoFilename(parseNames[i]).presumedSeason,
     },
   );
 }

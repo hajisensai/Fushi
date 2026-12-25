@@ -408,7 +408,9 @@ Future<ExitCode> subsSearch(
         parsed?.season ??
         (videoPath == null
             ? null
-            : localEpisodeOfPath(videoPath)?.statedSeason),
+            : localEpisodeOfPath(videoPath)?.statedSeason) ??
+        // 作品名末尾的裸数字没有资料可核对，排最后。
+        parsed?.trailingSeason,
     episode: episode ?? parsed?.episode,
     languages: splitLanguages(sub['language'] as List<String>),
     videoPath: videoPath,

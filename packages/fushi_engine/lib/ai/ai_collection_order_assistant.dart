@@ -73,7 +73,7 @@ class AiCollectionOrderMember {
     return AiCollectionOrderMember(
       title: title,
       fileName: fileName,
-      season: info.season,
+      season: info.presumedSeason,
       episode: info.episode,
       metadata: metadata,
     );

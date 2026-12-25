@@ -5,6 +5,7 @@ import 'package:fushi_engine/media/media_extensions.dart' show kAudioExtensions;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_disc_payload.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/download/video_release_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
@@ -27,7 +28,9 @@ class VideoOrganizationRequest {
     this.year,
     this.defaultSeasonNumber = 1,
     this.legacyUnderscoreNames = false,
-  });
+    VideoReleaseSeasons? releaseSeasons,
+  }) : releaseSeasons =
+           releaseSeasons ?? VideoReleaseSeasons(titles: <String>[title]);
 
   final String torrentId;
   final String title;
@@ -41,6 +44,9 @@ class VideoOrganizationRequest {
   /// 已经落过盘 / 落过整理意图」的任务用，判据见
   /// [videoOrganizationKeepsLegacyNames]。
   final bool legacyUnderscoreNames;
+
+  /// 种子里的文件名说的是第几季（末尾裸数字是不是季号）；缺省只凭 [title] 判。
+  final VideoReleaseSeasons releaseSeasons;
 }
 
 /// 整理目标的作品目录名（`标题 (年份)`），与 [VideoDownloadOrganizer.plan] 同一
@@ -608,7 +614,7 @@ class VideoDownloadOrganizer {
         <VideoOrganizationFilePlan>[];
     var recognizedEpisodes = 0;
     final _PackSeasonLayout layout = kind == VideoOrganizationKind.episodic
-        ? _packSeasonLayout(<TorrentFileEntry>[
+        ? _packSeasonLayout(request.releaseSeasons, <TorrentFileEntry>[
             for (final TorrentFileEntry file in videoFiles)
               if (!(classifyExtras &&
                   _isExplicitExtra(file.name, sharedRoot: sharedRoot)))
@@ -642,9 +648,15 @@ class VideoDownloadOrganizer {
           // 季号证据的优先级：文件名 > 所在季目录（只在多目录合集包里取，见
           // [_packSeasonLayout]）> 任务的默认季。
           seasonNumber =
-              parsed.season ??
+              request.releaseSeasons.writtenSeasonOf(
+                parsed,
+                requested: request.defaultSeasonNumber,
+              ) ??
               layout.directorySeasonByIndex[file.index] ??
-              request.defaultSeasonNumber;
+              request.releaseSeasons.seasonOf(
+                parsed,
+                requested: request.defaultSeasonNumber,
+              );
         }
       }
       if (siblingWork) {
@@ -876,6 +888,7 @@ class VideoDownloadOrganizer {
   ///    基础作品（目录名同系列、互不为前缀）就什么都不改，撞名照旧显式失败，
   ///    绝不猜季号、更不覆盖。
   static _PackSeasonLayout _packSeasonLayout(
+    VideoReleaseSeasons seasons,
     List<TorrentFileEntry> candidates, {
     required String? sharedRoot,
   }) {
@@ -906,7 +919,7 @@ class VideoDownloadOrganizer {
           parent != null && segments.length == 2 && parent == sharedRoot;
       final int? season = parent == null || parentIsSharedRoot
           ? null
-          : _directorySeason(parent);
+          : _directorySeason(parent, seasons);
       if (season != null) {
         for (final TorrentFileEntry file in files) {
           directorySeason[file.index] = season;
@@ -915,7 +928,10 @@ class VideoDownloadOrganizer {
       }
       final bool anyFilenameSeason = files.any(
         (TorrentFileEntry file) =>
-            parseVideoFilename(_segments(file.name).last).season != null,
+            seasons.writtenSeasonOf(
+              parseVideoFilename(_segments(file.name).last),
+            ) !=
+            null,
       );
       if (!anyFilenameSeason) undetermined[key] = files;
     });
@@ -954,10 +970,15 @@ class VideoDownloadOrganizer {
   }
 
   /// 目录名里的季号（与 [parseVideoPath] 的目录回落同一判据）。
-  static int? _directorySeason(String directory) {
+  static int? _directorySeason(String directory, VideoReleaseSeasons seasons) {
     final ParsedMediaName parsed = FilenameParser.parse(directory);
-    return parsed.season ??
-        FilenameParser.takeTrailingNumericSeason(parsed.title)?.season;
+    if (parsed.season case final int season) return season;
+    final TrailingSeason? trailing = FilenameParser.takeTrailingNumericSeason(
+      parsed.title,
+    );
+    return trailing != null && seasons.isSeason(trailing.title, trailing.season)
+        ? trailing.season
+        : null;
   }
 
   static bool _episodesOverlap(Iterable<List<TorrentFileEntry>> groups) {
@@ -978,7 +999,7 @@ class VideoDownloadOrganizer {
   /// 归一的系列名：文件名解析出的标题，转小写、压空白。
   static String _seriesKey(String name) => parseVideoFilename(
     _segments(name).last,
-  ).series.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+  ).numberedSeries.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
 
   /// [base] 是否是 [other] 的**真**词前缀（`a b` 之于 `a b c`；相等不算）。
   static bool _isProperWordPrefix(String base, String other) =>

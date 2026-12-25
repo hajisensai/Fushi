@@ -175,13 +175,13 @@ void main() {
     });
   });
 
-  group('结尾裸数字季号（BUG-1543）', () {
-    test('「标题 2 - 集号」= 第 2 季，不是标题的一部分', () {
+  group('结尾裸数字：从标题里拿出来、只作季号线索（BUG-1543、BUG-6452）', () {
+    test('「标题 2 - 集号」：2 不留在标题里，也不冒充明写的季号', () {
       final ParsedMediaName p = FilenameParser.parse(
         'Hibike! Euphonium 2 - 01 (BD 1280x720 x264 AAC).mkv',
       );
       expect(p.title, 'Hibike! Euphonium');
-      expect(p.season, 2);
+      expect((p.season, p.trailingSeason), (null, 2));
       expect(p.episode, 1);
     });
 
@@ -199,7 +199,7 @@ void main() {
         'Hibike! Euphonium 3 - 05.mkv',
       );
       expect(p.title, 'Hibike! Euphonium');
-      expect(p.season, 3);
+      expect((p.season, p.trailingSeason), (null, 3));
       expect(p.episode, 5);
     });
 

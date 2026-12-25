@@ -296,6 +296,8 @@ Map<String, String> pairRemoteEpisodesWithLocal({
             final String key => seasonNumberOfGroupKey(key),
             null => null,
           } ??
+          // 来源没说在哪一季时才采纳末尾裸数字。
+          parsed.trailingSeason ??
           1,
       episode: episode,
     );

@@ -60,6 +60,9 @@ class VideoMediaReference {
   final int? bangumiId;
   final Map<String, String> externalIds;
 
+  /// 展示标题、原名与别名。
+  List<String> get allTitles => <String>[title, ?originalTitle, ...aliases];
+
   /// 身份里有没有拉丁字母写成的标题（罗马字 / 英文）。Nyaa 发布名绝大多数用
   /// 这类拼写；只带原名的条目（TMDB 列表项、MAL/AniList 偶发失败后只剩 TMDB 身份
   /// 的合并卡片）在搜资源前要先从详情补齐（BUG-2794）。

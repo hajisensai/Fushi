@@ -27,7 +27,19 @@ const Set<String> _kStrippedSubtitleExtensions = <String>{
 
 /// 字幕文件名（含整季包名）里写明的季号：`Show S02E01.ja.srt` → 2；没写为 null。
 /// 先剥扩展名与语言后缀，免得 `.ja` 之类干扰解析。纯函数。
+///
+/// 作品名末尾的裸数字不算写明（`Babylon 5 - 01`），见 [subtitleFileNameSeasonClue]。
 int? subtitleFileNameSeason(String fileName) {
+  final int? season = _subtitleNameInfo(fileName)?.season;
+  return season != null && season > 0 ? season : null;
+}
+
+/// 字幕文件名里作品名末尾的裸数字（`Show 2 - 01.srt` → 2）：可能是季号，也可能是作品名的一
+/// 部分，只在没有更确定的说法时采纳。纯函数。
+int? subtitleFileNameSeasonClue(String fileName) =>
+    _subtitleNameInfo(fileName)?.trailingSeason;
+
+VideoNameInfo? _subtitleNameInfo(String fileName) {
   String stem = p.basename(fileName.trim());
   if (stem.isEmpty) return null;
   final int dot = stem.lastIndexOf('.');
@@ -44,8 +56,7 @@ int? subtitleFileNameSeason(String fileName) {
       stem = stem.substring(0, dot2);
     }
   }
-  final int? season = parseVideoFilename(stem).season;
-  return season != null && season > 0 ? season : null;
+  return parseVideoFilename(stem);
 }
 
 /// 来源条目（Jimaku / AJATT 一个条目 = 一部作品的一季）层面的季号事实。纯函数。
@@ -72,8 +83,11 @@ int? subtitleSourceEntrySeason({
 }
 
 /// 单个字幕文件的季号事实：文件名写明的季号优先（比条目更具体），否则用条目层面的
-/// 季号（[subtitleSourceEntrySeason]）。纯函数。
+/// 季号（[subtitleSourceEntrySeason]），再没有才采纳文件名末尾的裸数字。纯函数。
 int? subtitleSourceFileSeason({
   required String fileName,
   required int? entrySeason,
-}) => subtitleFileNameSeason(fileName) ?? entrySeason;
+}) =>
+    subtitleFileNameSeason(fileName) ??
+    entrySeason ??
+    subtitleFileNameSeasonClue(fileName);

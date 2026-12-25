@@ -204,6 +204,68 @@ void main() {
       expect(subtitleCandidateSeason(_Labelled('Show - 01.ja.srt')), isNull);
     });
 
+    test('末尾裸数字：来源没说才采纳；视频已确定不在那一季时是作品名（BUG-6452）', () {
+      const String bare = 'Babylon 5 - 01.ja.srt';
+      expect(subtitleCandidateSeason(_Labelled(bare)), 5);
+      expect(subtitleCandidateSeason(_Labelled(bare, season: 1)), 1);
+      final Set<int> name = subtitleNameNumbers(<(String, int?)>[
+        ('/v/[Sub] Babylon 5 - 01.mkv', 1),
+      ]);
+      expect(name, <int>{5});
+      expect(
+        subtitleCandidateSeason(_Labelled(bare), nameNumbers: name),
+        isNull,
+      );
+      // 来源的季号就是从这个文件名里读出来的，同样不作数。
+      expect(
+        subtitleCandidateSeason(_Labelled(bare, season: 5), nameNumbers: name),
+        isNull,
+      );
+      expect(
+        subtitleCandidateSeason(
+          _Labelled('Babylon 5 S05E01.srt'),
+          nameNumbers: name,
+        ),
+        5,
+      );
+      expect(
+        subtitleNameNumbers(<(String, int?)>[
+          ('/v/Show 2 - 01.mkv', 2),
+          ('/v/Show 3 - 01.mkv', null),
+        ]),
+        isEmpty,
+      );
+    });
+
+    test('核对出是第 1 季的「Babylon 5 - 01」照样配上同名字幕', () async {
+      final _FakeJimaku fake = _FakeJimaku(
+        entry: _entry(id: 1, name: 'Babylon 5', anilistId: 1),
+        files: const <String>['Babylon 5 - 01.ja.srt'],
+      );
+      final JimakuVideoSubtitleProvider provider = JimakuVideoSubtitleProvider(
+        client: JimakuClient(apiKey: 'k', client: fake.client),
+      );
+      final List<SubtitleBatchItem> results = await runSubtitleBatch(
+        registry: VideoSubtitleRegistry(<VideoSubtitleProvider>[provider]),
+        candidates: (await provider.search(
+          _request(anilistId: 2, season: 1),
+        )).items,
+        targets: <SubtitleBatchTarget>[
+          SubtitleBatchTarget(
+            bookUid: 'b',
+            title: 'Babylon 5 - 01',
+            videoPath: '/v/[Sub] Babylon 5 - 01.mkv',
+            sortIndex: 0,
+            isStream: false,
+            season: 1,
+          ),
+        ],
+        saveDirectory: tmp.path,
+      );
+      expect(results.single.message, isNot(contains('season')));
+      expect(results.single.status, isNot(SubtitleBatchStatus.noMatch));
+    });
+
     test('合集跨季、只点第二季：第一季条目的字幕一个都写不进去', () async {
       final _FakeJimaku fake = _FakeJimaku(
         entry: _entry(id: 1, name: 'Show', anilistId: 21355),

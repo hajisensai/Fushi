@@ -315,6 +315,320 @@ void main() {
       expect(byKey['S01E12']!.jobId, 'job-release-11');
     });
   });
+  // BUG-6452：发布标题里作品名末尾的裸数字可能是季号，也可能是作品名。换读法不能让已有的
+  // 集再下一遍。
+  group('标题末尾的裸数字', () {
+    String releaseTitle(String name, int episode) =>
+        '[SubsPlease] $name - ${episode.toString().padLeft(2, '0')} [1080p]';
+
+    /// 订阅作品 [title]，站上有 `[name] - 01..03`，跑一次检查。返回派发的集号与条目键。
+    Future<({List<String> enqueued, Set<String> keys, List<int?> seasons})>
+    check({
+      required String title,
+      required String name,
+      int? season,
+      Future<void> Function(FushiDatabase database, int sourceId)? arrange,
+    }) async {
+      const String id = 'numbered';
+      final FushiDatabase database = await _openDatabase();
+      final int sourceId = await _insertVideoSource(database);
+      await _insertSubscription(
+        database,
+        id: id,
+        sourceId: sourceId,
+        resourceProvider: 'nyaa',
+        mediaKind: 'tv',
+        discoveryCategory: 'anime',
+        season: season,
+        filters: <String, Object?>{
+          'strict': true,
+          'releaseGroup': 'SubsPlease',
+          'resolution': '1080p',
+          'trustedOnly': true,
+        },
+      );
+      await (database.update(
+        database.videoDownloadSubscriptions,
+      )..where((tbl) => tbl.subscriptionId.equals(id))).write(
+        VideoDownloadSubscriptionsCompanion(title: Value<String>(title)),
+      );
+      await arrange?.call(database, sourceId);
+      final List<VideoDownloadEnqueueRequest> enqueued =
+          <VideoDownloadEnqueueRequest>[];
+      final VideoDownloadSubscriptionService service = _service(
+        database: database,
+        provider: _FakeResourceProvider(
+          id: _nyaaProviderId,
+          candidates: <VideoResourceCandidate>[
+            for (int e = 1; e <= 3; e++)
+              _candidate(
+                remoteId: 'release-$e',
+                mediaTitle: releaseTitle(name, e),
+              ),
+          ],
+        ),
+        enqueue: (VideoDownloadEnqueueRequest request) async {
+          enqueued.add(request);
+          return _persistFakeJob(
+            database,
+            request,
+            'job-${request.resource.remoteId}',
+          );
+        },
+      );
+      await service.checkNow();
+      return (
+        enqueued: <String>[
+          for (final VideoDownloadEnqueueRequest r in enqueued)
+            r.resource.remoteId,
+        ],
+        keys: <String>{
+          for (final VideoDownloadSubscriptionItemRow item
+              in await database.getVideoDownloadSubscriptionItems(id))
+            item.logicalItemKey,
+        },
+        seasons: <int?>[
+          for (final VideoDownloadEnqueueRequest r in enqueued) r.media.season,
+        ],
+      );
+    }
+
+    /// 旧版本下好的第 1、2 集：数字当季号，整理进 `Season 0N/`。
+    Future<void> legacyJobs(
+      FushiDatabase database,
+      int sourceId, {
+      required String title,
+      required String name,
+      required int number,
+    }) async {
+      for (int e = 1; e <= 2; e++) {
+        await database.upsertVideoDownloadJob(
+          VideoDownloadJobsCompanion.insert(
+            jobId: 'legacy-$e',
+            resourceProvider: 'other-indexer',
+            selectedResourceId: 'legacy-$e',
+            metadataProvider: const Value<String?>('anilist'),
+            externalId: const Value<String?>('media-numbered'),
+            mediaKind: 'tv',
+            title: title,
+            season: Value<int?>(number),
+            backendKind: 'embedded',
+            fingerprint: 'backend-fingerprint',
+            targetSourceId: Value<int?>(sourceId),
+            lifecycle: const Value<String>('completed'),
+            createdAt: _nowAt,
+            updatedAt: _nowAt,
+          ),
+        );
+        await database.upsertVideoDownloadJobFile(
+          VideoDownloadJobFilesCompanion.insert(
+            jobId: 'legacy-$e',
+            originalRelativePath: '${releaseTitle(name, e)}.mkv',
+            currentRelativePath:
+                '$title/Season 0$number/$title - S0${number}E0$e.mkv',
+            season: Value<int?>(number),
+            episode: Value<int?>(e),
+            status: const Value<String>(VideoDownloadJobFileStatus.organized),
+            createdAt: _nowAt,
+            updatedAt: _nowAt,
+          ),
+        );
+      }
+    }
+
+    /// 库里已刮好的作品：[files] 是文件路径 → 绑定的 (季, 集)。
+    Future<void> scrapedWork(
+      FushiDatabase database,
+      int sourceId, {
+      required String title,
+      required Map<String, (int, int)> files,
+    }) async {
+      final int collectionId = await database.createMediaCollection(
+        title,
+        collectionType: 'playlist',
+      );
+      final int workId = await database.upsertVideoMetadataWork(
+        VideoMetadataWorksCompanion.insert(
+          collectionId: Value<int?>(collectionId),
+          mediaType: 'tv',
+          title: title,
+          updatedAt: _nowAt,
+        ),
+      );
+      await database.replaceVideoMetadataProviderIdentities(
+        workId: workId,
+        identities: <VideoMetadataProviderIdentitiesCompanion>[
+          VideoMetadataProviderIdentitiesCompanion.insert(
+            identityKey: 'work:$workId:anilist',
+            provider: 'anilist',
+            externalId: 'media-numbered',
+            isPrimary: const Value<bool>(true),
+            updatedAt: _nowAt,
+          ),
+        ],
+      );
+      final Set<int> seasons = <int>{
+        for (final (int season, _) in files.values) season,
+      };
+      await database
+          .replaceVideoMetadataSeasons(workId, <VideoMetadataSeasonsCompanion>[
+            for (final int season in seasons)
+              VideoMetadataSeasonsCompanion.insert(
+                workId: workId,
+                seasonNumber: season,
+                updatedAt: _nowAt,
+              ),
+          ]);
+      for (final MapEntry<String, (int, int)> file in files.entries) {
+        await database.upsertVideoBook(
+          VideoBooksCompanion(
+            bookUid: Value<String>(file.key),
+            title: Value<String>(file.key),
+            videoPath: Value<StoredPath?>(
+              rootRegistry.toStored('D:\\Videos\\${file.key}'),
+            ),
+            sourceId: Value<int?>(sourceId),
+          ),
+        );
+        await database.addToCollection(collectionId, MediaKind.video, file.key);
+      }
+      for (final VideoMetadataSeasonRow season
+          in await database.getVideoMetadataSeasons(workId)) {
+        await database.replaceVideoMetadataEpisodes(
+          season.id,
+          <VideoMetadataEpisodesCompanion>[
+            for (final MapEntry<String, (int, int)> file in files.entries)
+              if (file.value.$1 == season.seasonNumber)
+                VideoMetadataEpisodesCompanion.insert(
+                  seasonId: season.id,
+                  bookUid: Value<String?>(file.key),
+                  episodeNumber: file.value.$2,
+                  updatedAt: _nowAt,
+                ),
+          ],
+        );
+      }
+    }
+
+    test('作品就叫「Babylon 5」：按第 1 季下载', () async {
+      final result = await check(title: 'Babylon 5', name: 'Babylon 5');
+      expect(result.keys, <String>{'S01E01', 'S01E02', 'S01E03'});
+      expect(result.seasons, <int?>[1, 1, 1]);
+    });
+
+    test('作品叫「Show」：Show 2 是第 2 季，只订第 1 季的不下它', () async {
+      expect((await check(title: 'Show', name: 'Show 2')).keys, <String>{
+        'S02E01',
+        'S02E02',
+        'S02E03',
+      });
+      expect(
+        (await check(title: 'Show', name: 'Show 2', season: 1)).enqueued,
+        isEmpty,
+      );
+      expect(
+        (await check(title: 'Show', name: 'Show 2', season: 2)).enqueued,
+        hasLength(3),
+      );
+    });
+
+    for (final (String title, int number) in <(String, int)>[
+      ('Show 2', 2),
+      ('Babylon 5', 5),
+      ('Show', 2),
+    ]) {
+      for (final int? season in <int?>[null, number]) {
+        final String name = title == 'Show' ? 'Show 2' : title;
+        test('$title（订阅季 $season）旧版本当第 $number 季下过的集不重下，新集接着那一季', () async {
+          final result = await check(
+            title: title,
+            name: name,
+            season: season,
+            arrange: (FushiDatabase database, int sourceId) => legacyJobs(
+              database,
+              sourceId,
+              title: title,
+              name: name,
+              number: number,
+            ),
+          );
+          expect(result.enqueued, <String>['release-3']);
+          expect(result.seasons, <int?>[number]);
+        });
+      }
+
+      test('$title：任务记录已删，只剩整理进第 $number 季的文件：不重下', () async {
+        final result = await check(
+          title: title,
+          name: title == 'Show' ? 'Show 2' : title,
+          arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+            database,
+            sourceId,
+            title: title,
+            files: <String, (int, int)>{
+              for (int e = 1; e <= 2; e++)
+                '$title S0${number}E0$e.mkv': (number, e),
+            },
+          ),
+        );
+        expect(result.enqueued, <String>['release-3']);
+        expect(result.seasons, <int?>[number]);
+      });
+    }
+
+    for (final int? season in <int?>[null, 2]) {
+      test('原名入库的「Show 2」重刮后在第 1 季（订阅季 $season）：不重下，新集按第 1 季', () async {
+        final result = await check(
+          title: 'Show 2',
+          name: 'Show 2',
+          season: season,
+          arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+            database,
+            sourceId,
+            title: 'Show 2',
+            files: <String, (int, int)>{
+              for (int e = 1; e <= 2; e++)
+                '${releaseTitle('Show 2', e)}.mkv': (1, e),
+            },
+          ),
+        );
+        expect(result.enqueued, <String>['release-3']);
+        expect(result.seasons, <int?>[1]);
+      });
+    }
+
+    test('入库了还没绑上分集的「Show 2 - 01」：同名发布不重下', () async {
+      final result = await check(
+        title: 'Show',
+        name: 'Show 2',
+        arrange: (FushiDatabase database, int sourceId) async {
+          await scrapedWork(
+            database,
+            sourceId,
+            title: 'Show',
+            files: const <String, (int, int)>{'Show S01E01.mkv': (1, 1)},
+          );
+          final String uid = '${releaseTitle('Show 2', 1)}.mkv';
+          await database.upsertVideoBook(
+            VideoBooksCompanion(
+              bookUid: Value<String>(uid),
+              title: Value<String>(uid),
+              videoPath: Value<StoredPath?>(
+                rootRegistry.toStored('D:\\Videos\\$uid'),
+              ),
+              sourceId: Value<int?>(sourceId),
+            ),
+          );
+          await database.addToCollection(
+            (await database.getAllMediaCollections()).single.id,
+            MediaKind.video,
+            uid,
+          );
+        },
+      );
+      expect(result.enqueued, <String>['release-2', 'release-3']);
+    });
+  });
   // BUG-4270：同一 infohash 已被别的 provider / remoteId（AI 下视频、发现页、
   // 另一个索引器）建的任务管着。订阅认既有任务只有一套判据：预扫描按 infohash
   // 也能认出它，且 AlreadyQueued 只是并发竞态的兜底；两条路都走同一段生命周期

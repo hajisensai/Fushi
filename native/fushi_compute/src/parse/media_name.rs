@@ -28,6 +28,9 @@ pub struct ParsedName {
     pub secondary_title: Option<U16s>,
     pub episode: Option<i64>,
     pub season: Option<i64>,
+    /// [season] 只是标题末尾一个裸数字（`Show 2 - 01`），没有任何季标记：它可能是季号，也可能是
+    /// 作品名的一部分（`Babylon 5 - 01`），光看名字分不出来。[title] 里已经去掉了这个数字。
+    pub season_is_trailing_number: bool,
     pub year: Option<i64>,
     pub title_with_trailing_year: Option<U16s>,
     pub release_group: Option<U16s>,
@@ -46,6 +49,7 @@ pub struct ParseEnv {
 struct State {
     episode: Option<i64>,
     season: Option<i64>,
+    season_is_trailing_number: bool,
     year: Option<i64>,
     release_group: Option<U16s>,
     resolution: Option<U16s>,
@@ -780,6 +784,7 @@ fn parse_title_text(p: &Patterns, raw: &[u16], st: &mut State, env: &ParseEnv) -
     if st.season.is_none() && st.episode.is_some() {
         if let Some((season, title)) = take_trailing_numeric_season(&text) {
             st.season = Some(season);
+            st.season_is_trailing_number = true;
             text = title.to_vec();
         }
     }
@@ -867,6 +872,7 @@ pub fn parse_name(raw: &[u16], env: &ParseEnv) -> ParsedName {
         secondary_title: st.secondary_title,
         episode: st.episode,
         season: st.season,
+        season_is_trailing_number: st.season_is_trailing_number,
         year: st.year,
         title_with_trailing_year,
         release_group: st.release_group,
@@ -929,7 +935,8 @@ pub fn candidates_for_path(path: &[u16], env: &ParseEnv) -> Vec<ParsedName> {
 /// 每条记录的 i32 个数。布局（与 Dart 绑定一致）：
 /// `[input, title.off, title.len, secondary.off, secondary.len, withYear.off, withYear.len,
 ///   group.off, group.len, resolution.off, resolution.len, episode, season, year, flags, 0]`；
-/// 字符串 `len == -1` 表示 null；数值 `-1` 表示 null（所有取值都非负）；`flags` 位 0 = isMovieHint。
+/// 字符串 `len == -1` 表示 null；数值 `-1` 表示 null（所有取值都非负）；`flags` 位 0 = isMovieHint，
+/// 位 1 = season 只是标题末尾的裸数字（[ParsedName::season_is_trailing_number]）。
 pub const RECORD_INTS: usize = 16;
 
 /// 输出缓冲区：`[i32 记录数][记录 × RECORD_INTS 个 i32][u16 池]`，小端（主机序）。
@@ -970,7 +977,7 @@ pub fn encode_records(records: &[(usize, ParsedName)]) -> Vec<u8> {
         ints.push(num(r.episode));
         ints.push(num(r.season));
         ints.push(num(r.year));
-        ints.push(i32::from(r.is_movie_hint));
+        ints.push(i32::from(r.is_movie_hint) | i32::from(r.season_is_trailing_number) << 1);
         ints.push(0);
     }
     let mut bytes = Vec::with_capacity(ints.len() * 4 + pool.len() * 2);
@@ -1336,6 +1343,45 @@ mod tests {
         );
         let r = parse_name(&w("Blade Runner 2049"), &env());
         assert_eq!(s(&r.title), "Blade Runner 2049");
+    }
+
+    /// BUG-6452：季号来自季标记还是末尾裸数字，要分得出来。
+    #[test]
+    fn trailing_number_season_is_marked() {
+        let cases: [(&str, &str, Option<i64>, bool); 15] = [
+            ("[Sub] Babylon 5 - 01.mkv", "Babylon", Some(5), true),
+            ("[Sub] Babylon 5 - 01 (1994).mkv", "Babylon", Some(5), true),
+            ("[Sub] Babylon 5 (1994) - 01.mkv", "Babylon", Some(5), true),
+            ("[Sub] Show 2 - 01 [1080p].mkv", "Show", Some(2), true),
+            ("[Sub][Show 2][01].mkv", "Show", Some(2), true),
+            ("[Sub] Show II - 01.mkv", "Show", Some(2), false),
+            ("[Sub] Show \u{2161} - 01.mkv", "Show", Some(2), false),
+            ("[Sub] Show 2nd Season - 01.mkv", "Show", Some(2), false),
+            ("[Sub] Show S2 - 01.mkv", "Show", Some(2), false),
+            ("Show 2 S03E01.mkv", "Show 2", Some(3), false),
+            ("[Sub] Show 第2季 - 01.mkv", "Show", Some(2), false),
+            (
+                "[Sub] Mob Psycho 100 - 01.mkv",
+                "Mob Psycho 100",
+                None,
+                false,
+            ),
+            ("[Sub] 86 - 01.mkv", "", None, false),
+            ("[Sub] Area 88 - 01.mkv", "Area 88", None, false),
+            ("Babylon 5", "Babylon 5", None, false),
+        ];
+        for (input, title, season, trailing) in cases {
+            let r = parse_name(&w(input), &env());
+            assert_eq!(s(&r.title), title, "title of {input}");
+            assert_eq!(
+                (r.season, r.season_is_trailing_number),
+                (season, trailing),
+                "{input}"
+            );
+            let bytes = encode_records(&[(0, r)]);
+            let flags = i32::from_ne_bytes(bytes[4 + 14 * 4..4 + 15 * 4].try_into().unwrap());
+            assert_eq!(flags, i32::from(trailing) << 1, "flags of {input}");
+        }
     }
 
     #[test]

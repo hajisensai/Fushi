@@ -153,10 +153,41 @@ void main() {
       final LocalEpisodeKey hinted = localEpisodeOfPath(
         '/v/Show 2/Show - 01.mkv',
       )!;
-      expect(hinted.source, VideoSeasonSource.directoryHint);
+      expect(hinted.source, VideoSeasonSource.hint);
       expect((hinted.key, hinted.statedSeason), ((1, 1), null));
       expect(hinted.withEpisode(4).confirmHint().key, (2, 4));
       expect(localEpisodeOfPath('/v/Show Season 2/Movie.mkv'), isNull);
+    });
+
+    test('文件名末尾的裸数字只作线索，排在目录明写的后面、目录线索的前面（BUG-6452）', () {
+      final VideoNameInfo info = parseVideoFilename('[Sub] Babylon 5 - 01.mkv');
+      expect((info.series, info.season), ('Babylon', null));
+      expect((info.trailingSeason, info.presumedSeason), (5, 5));
+      expect(info.numberedSeries, 'Babylon 5');
+      expect(parseVideoFilename('Show S02E01.mkv').trailingSeason, isNull);
+
+      LocalEpisodeKey keyOf(String path) => localEpisodeOfPath(path)!;
+      final LocalEpisodeKey bare = keyOf('/v/Downloads/Babylon 5 - 01.mkv');
+      expect((bare.key, bare.statedSeason), ((1, 1), null));
+      expect(bare.hint!.fromFileName, isTrue);
+      expect(bare.confirmHint().key, (5, 1));
+      expect(bare.confirmHint().source, VideoSeasonSource.fileName);
+      expect(bare.rejectHint().key, (1, 1));
+
+      expect(keyOf('/v/Babylon 5/Season 2/Babylon 5 - 01.mkv').key, (2, 1));
+      final LocalEpisodeKey both = keyOf('/v/AoT Season 3/Show 2 - 01.mkv');
+      expect(
+        <(String, int)>[
+          for (final VideoSeasonHint hint in both.hints)
+            (hint.written, hint.season),
+        ],
+        <(String, int)>[('Show 2', 2), ('AoT Season 3', 3)],
+      );
+      expect(both.confirmHint(both.hint!.outer).key, (3, 1));
+
+      // 只用来显示和分组的路径解析采纳线索。
+      expect(parseVideoPath('/v/Downloads/Show 2 - 01.mkv').season, 2);
+      expect(parseVideoPath('/v/Show S3/Show 2 - 01.mkv').season, isNot(3));
     });
 
     test('parseVideoPath 与它同一判据：祖父目录的季号也认，文件名季号优先', () {
@@ -169,7 +200,7 @@ void main() {
       final LocalEpisodeKey open = keyOf('/v/AoT Season 2/Show - 01.mkv');
       expect(open.undecided, isTrue);
       expect((open.key, open.statedSeason), ((1, 1), null));
-      expect(open.hint!.directory, 'AoT Season 2');
+      expect(open.hint!.written, 'AoT Season 2');
       expect(open.leaveUndecided(2).key, (2, 1));
       expect(open.leaveUndecided(2).undecided, isTrue);
       expect(open.rejectHint().source, VideoSeasonSource.unspecified);
