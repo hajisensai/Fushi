@@ -7,7 +7,9 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 
 ## Codex 自动接活
 
-在 workers 配置旁另建 `codex.local.json`。不配置时不启动 Codex。示例中的仓库和环境 ID 要换成自己的。
+Codex 是 Claude 云端的备用：Claude 掉线时才顶上，见[下一节](#两家都配时codex-只在-claude-掉线时顶上)。
+
+在 workers 配置旁另建 `codex.local.json`，`machines` 与 Claude 一样是 1～16。不配置时不启动 Codex。示例中的仓库和环境 ID 要换成自己的。
 
 ```json
 {
@@ -23,6 +25,19 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 - `codex-1` 与 `cloud-1` 使用各自的信箱和状态目录，沿用同一分支格式、原生库缓存协议和 20 分钟空闲退出机制。两家分别设置 `countForCi`，默认开启。关闭后仍可接普通开发任务。旧客户端的 `+cloud` 仅授权 Claude，新门只给能复核日志的任务增加 `+codex`；代数 71 之前的检出不认识 `codex-N`，门不向它们派。改了调度器的分支由私有调度器转交，握手里同样带上这两个许可，共用调度器不认识的逐个去掉。缺日志、跳过异常、分析结果没有成功摘要时，按下文规则在云端以外重跑。
 - 以普通用户运行时，安装到 `$XDG_CACHE_HOME/fushi-cloud` 或 `$HOME/.cache/fushi-cloud`。Debian 镜像提供 GCC 14，CMake 和 Ninja 用独立目录里的预编译包。缺 Rust 时按 Linux 构建镜像的校验值安装 rustup，再装仓库指定工具链。镜像不允许写 hosts 时，先检查需要解析 `localhost.` 的用例。
 - 在 `fushi/` 下用 `dart tool/sched.dart status` 看节点。定向验收用 `dart tool/dist_test.dart --workers=codex-1 --no-local test/tools/cloud_credit_test.dart` 和 `dart tool/dist_test.dart --workers=codex-1 --no-local --analyze lib`。仅在已发布的调度器或独立验证状态目录中使用。云端任务消耗账户额度，长期运行前由账户所有者核对适用条款和用量。
+
+### 两家都配时，Codex 只在 Claude 掉线时顶上
+
+2026-12-25 主人拍板。全自动，没有开关。代码在 `fushi/tool/sched/sched_cloud_standing.dart`。
+
+- **掉线**：Claude 没有一台在接活，也没有一台在路上，并且最近一次叫的没来（被拒、额度或认证失败、过了 6 分钟没到、信箱读不到），或者在线的没了音讯。机器都在但都接不了活、又没有别的可叫，也算。
+- **不算掉线**：都在忙；没活自己收工了；还没叫过。这几种先叫 Claude，叫不来再转 Codex。以前叫不来的那次，只要之后有 Claude 机器来过，就不再算数。
+- **恢复**：有一台 Claude 真的来了、能接活才算，重叫一次还没到不算，所以不会来回切。掉线期间只叫编号最小、没在线的那一台，间隔照旧（15 分钟，连着三次没来或被明确拒绝后歇 6 小时；主人改了配置或令牌立刻再试），不为它留活。恢复后新活回到 Claude，Codex 手上的批次跑完，没活了 20 分钟后自己退。
+- **不许可 Claude 的作业**（没配 Claude、`--workers=codex-1`、合并门里 Claude 关了 `countForCi`）照常用 Codex。
+- 叫不叫、派不派、本机要不要为它留活，用的是同一个判断（`sched_policy.dart` `_reserveBar`，判据 `schedCloudMayUse`），不会再等一台没人去叫的机器（BUG-6500）。
+- 替 GitHub 跑分片的片数和 PR 数只数正在用的那一家：Claude 在时 Codex 不算，Claude 掉线时只算 Codex。片数在一轮开始时定，中途切换到下一轮才变。
+- 掉没掉线记在 heavy 目录的 `cloud-standing.*.json`，调度器重启后接着用，`local_gate.dart` 也读它。
+- `dart tool/sched.dart status` 每家一行：`cloud codex: in reserve: claude is not out` 是备用，`standing in for claude (cloud-1: the trigger answered 401)` 是顶替中和原因，`cloud claude: out for 12 min (…)` 是掉线多久、为什么。
 
 ### 单机记录（2026-12-25）
 
@@ -48,9 +63,9 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 
 1. 有 Linux 能跑的活提交进来，调度器调用 Claude 定时任务或 Codex CLI，叫一台机器。机器来之前，短的活照旧在本机和别的节点上跑；还剩 5 分钟以上的测试和按目录拆开的 analyze 先等它，最多等 6 分钟（实测从叫到报到 3 分多钟），没来就在本机开跑，同一轮里不再为它等。只等真的叫了的机器：新活进来（或掉线的活退回来）时先决定叫谁、再派活，没叫的不算「快来了」。
 2. 机器装好 Flutter 后报到，调度器把它当普通远程节点派活。**它在的时候，它能跑的测试和按目录拆开的 analyze 不再占本机**，本机有空槽也不拿；剩下不到 20 秒的、只能在 Windows 跑的、在云端失败过要换机器复核的除外。
-3. 做完一件接着做下一件，检出、依赖缓存、编好的原生库都留着。头一台有活就叫；再多一台，要它干活的时间比它的冷启动（到位约 3.5 分钟加实测准备时间）长才叫，不超过 `machines`（`sched_policy.dart` `schedWorthAsking`，BUG-6451）。
+3. 做完一件接着做下一件，检出、依赖缓存、编好的原生库都留着。每家的头一台有活就叫（Codex 只在顶替时）；再多一台，要它干活的时间比它的冷启动（到位约 3.5 分钟加实测准备时间）长才叫，不超过 `machines`（`sched_policy.dart` `schedWorthAsking`，BUG-6451）。
 4. 连续 20 分钟没活，机器自己退出。「有活」由调度器说了算：手上有能给它的活（排着队的、正在推快照的、刚派出去的）时，每次探测都在收件箱里写一次「还要用你」，机器据此最多再留 5 分钟，写一次续一次；快到点时机器在发件箱里写明还剩多久，调度器派活前看到剩得太少就先续再派。真要退时，「我走了」和「收件箱没有新东西」是同一次原子推送：这时恰好有活到，推送失败，机器留下来接（BUG-6491；以前只看自己手上空了多久，派来的活刚出门它就走了）。原生库每编完一个就放进信箱，不等手上的活做完，和别的机器编的合在一起（每个库最多 8 份）；别的机器正在准备时也能取到。库按源码、特性和 Rust 工具链定键，系统和 C/C++ 编译器不同的机器各用各的分支 `claude/cloud-native-<工具链>`（BUG-6448）。几台在同一分钟开始编同一个库时仍会各编一次。
-5. 叫了 15 分钟没来就再叫，连着三次没来歇 6 小时。机器中途没了音讯（210 秒），手上的批次按断线处理，改派别处。
+5. 叫了 15 分钟没来就再叫，连着三次没来歇 6 小时（Codex 一次没来就歇）。配了 Codex 的，这期间由它顶上。机器中途没了音讯（210 秒），手上的批次按断线处理，改派别处。
 
 双方靠一个 git 仓库当**信箱**传话：各写各的分支，另一边轮询。派一件活、收一次结果各多十来秒。
 
@@ -60,7 +75,7 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 
 ### 替 GitHub 跑分片
 
-配好云端机器后默认打开（2026-12-23 主人拍板），等于自动写了 `"autoAssist": {"enabled": true}`（规则见 [heavy-lease.md](heavy-lease.md)）：PR 的全量分片在 GitHub 排队时，本机起 `local_gate.dart --assist-hosted`，把分片派给云端机器。区别是不必等本机空闲，云端没有别的活在等就行；机器没到就等，不拿本机顶，只有云端跑不了的几个文件在本机跑。分片已经在 GitHub 开跑的不抢。草稿也接。同时领几片、跑几个 PR 跟着 `machines` 走（`schedAssistUnits` / `schedAssistRuns`：8 台是 3 片、3 个 PR，16 台是 5 片、4 个 PR），云端没有别的活在等才起下一个 PR，所以先把一个跑完。
+配好云端机器后默认打开（2026-12-23 主人拍板），等于自动写了 `"autoAssist": {"enabled": true}`（规则见 [heavy-lease.md](heavy-lease.md)）：PR 的全量分片在 GitHub 排队时，本机起 `local_gate.dart --assist-hosted`，把分片派给云端机器。区别是不必等本机空闲，云端没有别的活在等就行；机器没到就等，不拿本机顶，只有云端跑不了的几个文件在本机跑。分片已经在 GitHub 开跑的不抢。草稿也接。同时领几片、跑几个 PR 跟着 `machines` 走（`schedAssistUnits` / `schedAssistRuns`：8 台是 3 片、3 个 PR，16 台是 5 片、4 个 PR；两家都配时只数正在用的那家），云端没有别的活在等才起下一个 PR，所以先把一个跑完。
 
 云端说绿还不够。标绿前本机核对这一片在云端的事件日志（`fushi/tool/test_flow/cloud_credit.dart`）：每个文件的日志完整到结尾，每条开始的测试都正常结束，**跳过的只能是 GitHub 自己也跳过的那几条**。差一条就不标，这一片照旧由 GitHub 跑，日志里写明是哪几条。GitHub 跳过哪些，记在 develop 每次全量后更新的耗时表里（`skipped`）；这份表还没有它时，有任何一条跳过就不标。
 

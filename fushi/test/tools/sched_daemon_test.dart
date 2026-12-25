@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_auto_gate.dart';
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_launch.dart';
@@ -13,7 +14,12 @@ import '../../tool/sched/sched_peaks.dart' show kSchedPeaksFile;
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
-import '../../tool/sched/sched_remote_cloud.dart' show SchedWakeable;
+import '../../tool/sched/sched_remote_cloud.dart'
+    show
+        SchedWakeable,
+        schedAssistRuns,
+        schedCloudConfigPath,
+        schedCodexConfigPath;
 import '../../tool/sched/sched_remote_nodes.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
@@ -85,6 +91,8 @@ void main() {
     String? Function()? stepProcessesWhy,
     void Function(String line)? onLog,
     bool drivesRemotes = true,
+    SchedAutoGateFn? autoGate,
+    Map<String, Object?> config = const <String, Object?>{},
   }) async {
     if (remotes.isNotEmpty || remotesOf != null) {
       File(configPath()).writeAsStringSync(
@@ -97,6 +105,7 @@ void main() {
               'capabilities': localCaps,
             },
           ],
+          ...config,
         }),
       );
     }
@@ -124,6 +133,7 @@ void main() {
       stalledFor: stalledFor,
       congestedFor: congestedFor,
       officialScripts: officialScripts,
+      autoGate: autoGate,
       stepProcessesWhy: stepProcessesWhy ?? () => null,
       onLog: onLog,
       drivesRemotes: drivesRemotes,
@@ -622,6 +632,232 @@ void main() {
         await _until(() => cloud.asked > 0);
         await Future<void>.delayed(const Duration(milliseconds: 300));
         expect(ev.whereType<SchedRunLocal>(), isEmpty);
+      });
+    });
+
+    group('Codex is the reserve of Claude\'s machines:', () {
+      List<_FakeCloud> machines(String prefix, int n, {bool away = true}) =>
+          <_FakeCloud>[
+            for (int i = 1; i <= n; i++) _FakeCloud('$prefix-$i')..away = away,
+          ];
+      Future<SchedClient> client() async {
+        final SchedClient c = await SchedClient.connect(
+          purpose: schedPurposeWith(
+            'dist_test',
+            SchedCloudProvider.values.toSet(),
+          ),
+          environment: env(),
+        );
+        clients.add(c);
+        return c;
+      }
+
+      int asked(List<_FakeCloud> nodes) =>
+          nodes.where((_FakeCloud n) => n.asked > 0).length;
+      String line(SchedDaemon d, String provider) => d
+          .statusLines()
+          .singleWhere((String l) => l.startsWith('cloud $provider: '));
+      Future<void> settle() =>
+          Future<void>.delayed(const Duration(milliseconds: 400));
+
+      test('Claude busy: Codex is neither asked for nor given work', () async {
+        final _FakeCloud claude = _FakeCloud('cloud-1');
+        final _FakeCloud codex = _FakeCloud('codex-1');
+        final _FakeCloud more = _FakeCloud('codex-2')..away = true;
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[claude, codex, more],
+        );
+        d.debugProbeAll();
+        await _until(
+          () => d
+              .debugWorld()
+              .nodes
+              .skip(1)
+              .take(2)
+              .every((SchedNode n) => n.healthy),
+        );
+        final SchedClient c = await client();
+        collect(c.submit(jobReq(400, localAllowed: false, weightMs: 60000)));
+        await _until(() => claude.running.isNotEmpty);
+        d.debugProbeAll();
+        await settle();
+        expect((codex.runCount, more.asked, codex.expected), (0, 0, 0));
+        expect(line(d, 'claude'), 'cloud claude: in use, 1/1 machine(s) up');
+        expect(line(d, 'codex'), contains('in reserve: claude is not out'));
+      });
+
+      test('Claude is asked for first; refused: Codex is, and this machine '
+          'waits for neither once both failed to come', () async {
+        final _FakeCloud claude = _FakeCloud('cloud-1')..away = true;
+        final _FakeCloud codex = _FakeCloud('codex-1')..away = true;
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[claude, codex],
+        );
+        final SchedClient c = await client();
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(60, weightMs: 60000)),
+        );
+        await _until(() => claude.asked > 0);
+        await settle();
+        expect(codex.asked, 0);
+        expect(ev.whereType<SchedRunLocal>(), isEmpty);
+        claude.neverCame();
+        await _until(() => codex.asked > 0);
+        await settle();
+        expect(ev.whereType<SchedRunLocal>(), isEmpty, reason: 'on its way');
+        expect(
+          line(d, 'claude'),
+          contains('cloud-1: the trigger answered 401'),
+        );
+        expect(
+          line(d, 'codex'),
+          contains(
+            'standing in for claude (cloud-1: the trigger answered 401)',
+          ),
+        );
+        codex.neverCame('no login');
+        await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
+        expect(line(d, 'codex'), contains('codex-1: no login'));
+      });
+
+      test('Claude there again: new work is its own, what runs on Codex runs '
+          'on', () async {
+        final _FakeCloud claude = _FakeCloud('cloud-1')..away = true;
+        final _FakeCloud codex = _FakeCloud('codex-1');
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[claude, codex],
+        );
+        d.debugProbeAll();
+        final SchedClient c = await client();
+        collect(c.submit(jobReq(400, localAllowed: false, weightMs: 60000)));
+        await _until(() => claude.asked > 0);
+        claude.neverCame();
+        await _until(() => codex.running.isNotEmpty);
+        // A try at Claude does not take the work away from Codex.
+        claude.missed = null;
+        d.debugProbeAll();
+        await settle();
+        expect(line(d, 'codex'), contains('standing in'));
+        claude.away = false;
+        d.debugProbeAll();
+        await _until(() => claude.running.isNotEmpty);
+        expect(line(d, 'codex'), contains('in reserve'));
+        expect((codex.running.length, codex.kills.length), (1, 0));
+        final int batches = codex.runCount;
+        codex.finish(0, exitCode: 0);
+        await settle();
+        expect((codex.running.length, codex.runCount), (0, batches));
+      });
+
+      test('no Claude configured, or none the job may go to', () async {
+        final _FakeCloud only = _FakeCloud('codex-1')..away = true;
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[only],
+        );
+        collect((await client()).submit(jobReq(1, localAllowed: false)));
+        await _until(() => only.asked > 0);
+        expect(line(d, 'codex'), contains('in use'));
+      });
+
+      test('Claude out: as many Codex machines as the work is worth, one of '
+          'Claude\'s to find out that it is back', () async {
+        final List<_FakeCloud> claude = machines('cloud', 16);
+        final List<_FakeCloud> codex = machines('codex', 16);
+        await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[...claude, ...codex],
+        );
+        final SchedClient c = await client();
+        // Little work: only the first of Claude's comes.
+        collect(c.submit(jobReq(1, localAllowed: false)));
+        await _until(() => claude.first.asked > 0);
+        claude.first.neverCame();
+        await _until(() => codex.first.asked > 0);
+        expect(asked(codex), 1);
+        collect(c.submit(jobReq(400, localAllowed: false, weightMs: 60000)));
+        await _until(() => asked(codex) == 16);
+        await settle();
+        expect(asked(claude), 1);
+      });
+
+      test('hosted shards count on Codex only while Claude is out, over a '
+          'restart too', () async {
+        final Directory checkout = Directory('${tmp.path}/checkout');
+        File(
+          '${checkout.path}/fushi/tool/local_gate.dart',
+        ).createSync(recursive: true);
+        File(schedCloudConfigPath(configPath())).writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'machines': 4,
+            'box': 'https://example.invalid/box.git',
+            'fireUrl':
+                'https://api.anthropic.com/v1/claude_code/routines/t/fire',
+            'tokenFile': File('${tmp.path}/token').absolute.path,
+          }),
+        );
+        File(schedCodexConfigPath(configPath())).writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'machines': 16,
+            'box': 'https://github.com/example/ci.git',
+            'env': 'asenvcfg_demo',
+          }),
+        );
+        final List<String> logs = <String>[];
+        Future<SchedDaemon> start(List<SchedRemote> nodes) => startDaemon(
+          place: schedPlace,
+          remotes: nodes,
+          onLog: logs.add,
+          config: <String, Object?>{
+            'autoAssist': <String, Object?>{
+              'enabled': true,
+              'checkout': checkout.absolute.path,
+            },
+          },
+          autoGate:
+              ({
+                required Directory logDir,
+                required bool Function() idleCapacity,
+                required void Function(String line) log,
+                required Map<String, String> environment,
+              }) => SchedAutoGate(
+                logDir: logDir,
+                idleCapacity: idleCapacity,
+                log: log,
+                list: (AutoGateConfig _) async => '[]',
+                allowlist: (AutoGateConfig _) async => const <String>[],
+                commonDir: (String _) => tmp.path,
+              ),
+        );
+        String? runs() => logs
+            .where((String l) => l.contains('auto-gate: on'))
+            .map((String l) => RegExp(r'most (\d+) run').firstMatch(l)![1])
+            .lastOrNull;
+
+        final _FakeCloud claude = _FakeCloud('cloud-1')..away = true;
+        final SchedDaemon d = await start(<SchedRemote>[
+          claude,
+          _FakeCloud('codex-1')..away = true,
+        ]);
+        final SchedClient c = await client();
+        expect(runs(), '${schedAssistRuns(4)}');
+        collect(c.submit(jobReq(1, localAllowed: false)));
+        await _until(() => claude.asked > 0);
+        claude.neverCame();
+        await _until(() => runs() == '${schedAssistRuns(16)}');
+        await d.stop();
+        daemons.remove(d);
+        logs.clear();
+        final _FakeCloud back = _FakeCloud('cloud-1')..away = true;
+        final SchedDaemon next = await start(<SchedRemote>[back]);
+        await client();
+        expect(runs(), '${schedAssistRuns(16)}');
+        back.away = false;
+        next.debugProbeAll();
+        await _until(() => runs() == '${schedAssistRuns(4)}');
       });
     });
 
@@ -5046,7 +5282,20 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   HeavyBudgetShare get memBudgetShare => (num: 9, den: 10);
 
   @override
-  bool get coming => away && asked > 0;
+  bool get coming => away && asked > 0 && missed == null;
+
+  @override
+  bool get there => !away;
+
+  @override
+  bool get askable => away && asked == 0;
+
+  /// Set: it was asked for and did not come.
+  @override
+  ({int atMs, String why})? missed;
+
+  void neverCame([String why = 'the trigger answered 401']) =>
+      missed = (atMs: DateTime.now().millisecondsSinceEpoch, why: why);
 
   /// Times it was told that work for it is there.
   int expected = 0;
@@ -5059,7 +5308,8 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   int asked = 0;
 
   @override
-  Duration? get arriving => asked > 0 ? const Duration(minutes: 3) : null;
+  Duration? get arriving =>
+      asked > 0 && missed == null ? const Duration(minutes: 3) : null;
 
   @override
   void wanted(Duration waiting, {required void Function(String line) log}) =>

@@ -27,6 +27,7 @@ import 'dart:typed_data';
 import '../test_flow/dist_plan.dart' show DistPlatform;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import 'sched_cloud_box.dart';
+import 'sched_cloud_standing.dart' show schedCloudInUse;
 import 'sched_model.dart' show SchedCloudProvider;
 import 'sched_batch_logs.dart' show SchedBatchLogs;
 import 'sched_exes.dart' show schedExesOf;
@@ -78,6 +79,18 @@ abstract interface class SchedWakeable {
   /// it was not, and once it is late or refused: another may be asked for in
   /// its stead.
   Duration? get arriving;
+
+  /// One is up, whether or not it takes work.
+  bool get there;
+
+  /// [wanted] would ask for it: none is there, none was asked for lately, and
+  /// it is not left alone after having failed to come.
+  bool get askable;
+
+  /// The last ask that nothing came of (refused, late, not even sent), or the
+  /// machine that went silent; null when there is no such thing. For how its
+  /// provider stands (sched_cloud_standing.dart).
+  ({int atMs, String why})? get missed;
 }
 
 abstract interface class CloudPool {
@@ -211,12 +224,11 @@ class SchedCloudConfig implements CloudPool {
 /// shards ([SchedCloudConfig.countForCi]); not when there are none, or their
 /// config cannot be used.
 bool schedCloudCounts(String? workersConfig) =>
-    schedCloudAssistMachines(workersConfig) > 0;
+    schedCloudAssistNodeNames(workersConfig).isNotEmpty;
 
-/// How many cloud machines there may be for that; 0 when none.
-int schedCloudAssistMachines(String? workersConfig) =>
-    schedCloudAssistNodeNames(workersConfig).length;
-
+/// The cloud nodes that may stand in for them, whoever is out: what a client
+/// may name and allow. How many of them there is work to be had from is
+/// [schedCloudReadyNodeNames].
 Iterable<String> schedCloudAssistNodeNames(String? workersConfig) sync* {
   if (workersConfig == null) return;
   for (final CloudPool pool in schedCloudPools(workersConfig)) {
@@ -225,6 +237,21 @@ Iterable<String> schedCloudAssistNodeNames(String? workersConfig) sync* {
       yield pool.provider.nodeName(k);
     }
   }
+}
+
+/// Those of [schedCloudAssistNodeNames] that there is any capacity on while
+/// the providers of [out] are out (sched_cloud_standing.dart
+/// SchedCloudStandings.out): a reserve counts only while it stands in.
+Iterable<String> schedCloudReadyNodeNames(
+  String? workersConfig, {
+  required Set<SchedCloudProvider> out,
+}) {
+  final List<String> all = schedCloudAssistNodeNames(workersConfig).toList();
+  final Set<SchedCloudProvider> use = schedCloudInUse(
+    all.map(SchedCloudProvider.ofNode).nonNulls.toSet(),
+    out: out,
+  );
+  return all.where((String n) => use.contains(SchedCloudProvider.ofNode(n)));
 }
 
 String schedCodexConfigPath(String workers) =>
@@ -623,6 +650,15 @@ class CloudLink {
       ..reset()
       ..start();
     _publish();
+  }
+
+  /// How long ago the machine that went silent without a word was taken to be
+  /// gone; null when none did.
+  Duration? get lostFor {
+    final CloudOut? o = _out;
+    if (o == null || o.closed || o.protocol != kCloudBoxProtocol) return null;
+    final Duration over = _sinceBeat.elapsed - gone;
+    return over.isNegative ? null : over;
   }
 
   /// It would have left by now for all it last said: look before giving it
@@ -1137,8 +1173,9 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   Future<void>? _settling;
   bool _waking = false;
 
-  /// Since when work waits for this machine and none was there, and when the
-  /// one that is up was first seen (this scheduler's own observations).
+  /// Since when this machine cannot be asked for, the mailbox being out of
+  /// reach (null once an ask is on [record]), and when the one that is up was
+  /// first seen (this scheduler's own observations).
   int? _wantedMs;
   int? _seenMs;
 
@@ -1199,6 +1236,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     }
     final CloudOut? up = link.up;
     if (up == null) {
+      if (!_waking) _wantedMs = null;
       return SchedProbe(reachable: false, why: '${link.downWhy}${_asked()}');
     }
     _answered(up);
@@ -1406,7 +1444,13 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
           ? Duration.zero
           : null;
     }
-    if (_waking) return kSchedCloudStart;
+    if (_waking) {
+      if (_wantedMs case final int wantedMs) {
+        return now - wantedMs < kSchedCloudArrival.inMilliseconds
+            ? kSchedCloudStart
+            : null;
+      }
+    }
     final ({int askedMs, int tries, String? why}) last = _read();
     final int since = now - last.askedMs;
     if (last.tries == 0 ||
@@ -1416,6 +1460,49 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     }
     final int left = kSchedCloudStart.inMilliseconds - since;
     return Duration(milliseconds: left < 0 ? 0 : left);
+  }
+
+  @override
+  bool get there => link.up != null;
+
+  @override
+  bool get askable =>
+      !_waking && _closing == null && link.up == null && !_resting(_read());
+
+  /// An acknowledged Codex thread can keep running long after its CLI
+  /// disconnected. Until it answers, allow only one billable task per
+  /// cooldown, including across daemon restarts.
+  int get _tries =>
+      provider == SchedCloudProvider.codex ? 1 : kSchedCloudWakeTries;
+
+  bool _resting(({int askedMs, int tries, String? why}) last) {
+    final Duration rest = last.tries >= _tries
+        ? kSchedCloudWakeRest
+        : kSchedCloudWakePatience;
+    return last.tries > 0 &&
+        _clock().millisecondsSinceEpoch - last.askedMs < rest.inMilliseconds;
+  }
+
+  @override
+  ({int atMs, String why})? get missed {
+    if (link.up != null) return null;
+    final int now = _clock().millisecondsSinceEpoch;
+    bool late(int sinceMs) =>
+        now - sinceMs >= kSchedCloudArrival.inMilliseconds;
+    final ({int askedMs, int tries, String? why}) last = _read();
+    if (last.tries > 0) {
+      if (last.why case final String why) return (atMs: last.askedMs, why: why);
+      if (late(last.askedMs)) {
+        return (atMs: last.askedMs, why: 'asked for, and it did not come');
+      }
+    }
+    if (_wantedMs case final int wantedMs when late(wantedMs)) {
+      return (atMs: wantedMs, why: 'its mailbox cannot be read');
+    }
+    if (link.lostFor case final Duration lost) {
+      return (atMs: now - lost.inMilliseconds, why: link.downWhy);
+    }
+    return null;
   }
 
   void _answered(CloudOut up) {
@@ -1428,22 +1515,14 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   void wanted(Duration waiting, {required void Function(String line) log}) {
     if (_waking || _closing != null || link.up != null) return;
     _seenMs = null;
-    _wantedMs ??= _clock().millisecondsSinceEpoch;
     final ({int askedMs, int tries, String? why}) last = _read();
+    if (_resting(last)) return;
     final int now = _clock().millisecondsSinceEpoch;
-    // An acknowledged Codex thread can keep running long after its CLI
-    // disconnected. Until it answers, allow only one billable task per
-    // cooldown, including across daemon restarts.
-    final int limit = provider == SchedCloudProvider.codex
-        ? 1
-        : kSchedCloudWakeTries;
-    final Duration rest = last.tries >= limit
-        ? kSchedCloudWakeRest
-        : kSchedCloudWakePatience;
-    if (last.tries > 0 && now - last.askedMs < rest.inMilliseconds) return;
-    final int tries = last.tries >= limit ? 1 : last.tries + 1;
+    _wantedMs ??= now;
+    final int tries = last.tries >= _tries ? 1 : last.tries + 1;
     _waking = true;
     unawaited(() async {
+      bool recorded = false;
       try {
         // It may be up already: this scheduler only just started.
         await link.look();
@@ -1451,6 +1530,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
         // On record before it is sent: a crash in between must not ask again
         // and again.
         _write(askedMs: now, tries: tries);
+        recorded = true;
+        _wantedMs = null;
         await link.offer();
         final ({String why, bool again})? refused = await _fire();
         if (refused != null) {
@@ -1467,6 +1548,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
               : 'no cloud machine: ${refused.why}',
         );
       } on Object catch (e) {
+        // Nothing was asked for: nothing is to wait for it.
+        if (recorded) _write(askedMs: now, tries: tries, why: '$e');
         log('asking for a cloud machine: $e');
       } finally {
         _waking = false;

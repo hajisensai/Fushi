@@ -105,6 +105,10 @@ enum SchedCloudProvider {
   /// a hosted shard's place included, may go to them.
   final int since;
 
+  /// Whose machines this provider's are the reserve of
+  /// (sched_cloud_standing.dart schedCloudMayUse); null: of none.
+  SchedCloudProvider? get standsInFor => this == codex ? claude : null;
+
   /// Ends the hello purpose of a client whose jobs may go to it
   /// ([schedPurposeWith]).
   String get purposeSuffix => ' +$prefix';
@@ -325,6 +329,7 @@ class SchedNode {
     this.standby = false,
     this.cloud = false,
     this.coming = false,
+    this.reserveWhy,
   });
 
   final String name;
@@ -337,6 +342,11 @@ class SchedNode {
   /// a few minutes (sched_remote_cloud.dart SchedWakeable.coming): long work waits for it
   /// instead of starting here (sched_policy.dart _sparedBar).
   final bool coming;
+
+  /// A [cloud] machine that is a reserve not needed now
+  /// ([SchedCloudProvider.standsInFor]), and why: it takes only jobs that may
+  /// not go to the machines it is the reserve of.
+  final String? reserveWhy;
   bool get local => name == kSchedLocalNode;
 
   /// A remote node its owner keeps in reserve (workers.local.json

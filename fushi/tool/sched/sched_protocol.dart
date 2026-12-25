@@ -561,8 +561,10 @@ const int kSchedProtocol = 1;
 /// Claude's. A private checkout's delegate hello names them the same way, and
 /// falls back to what an older daemon knows. Work waits only for a cloud
 /// machine that was asked for: the first of each provider counted as coming
-/// unasked, but only the first of all is asked for with any work. Message
-/// fields unchanged.
+/// unasked, but only the first of all is asked for with any work. And Codex's
+/// are the reserve of Claude's (sched_cloud_standing.dart): asked for, given
+/// work and counted on only while none of Claude's is there or comes when
+/// asked. Message fields unchanged.
 const int kSchedGeneration = 71;
 
 /// The delegate wire's version: the part of the protocol

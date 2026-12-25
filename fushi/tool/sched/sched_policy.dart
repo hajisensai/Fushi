@@ -107,6 +107,7 @@ import '../test_flow/dist_plan.dart'
         kDistMinBatchWall,
         kDistProbeWall;
 import '../test_flow/heavy_budget.dart' show kLightSlotBase, kNativeSlotBase;
+import 'sched_cloud_standing.dart' show schedCloudMayUse;
 import 'sched_model.dart';
 
 /// Whether a job of [kind] may get speculative copies. The first copy to
@@ -501,7 +502,8 @@ Set<String> schedFeasibleNodes(SchedJob job, List<SchedNode> nodes) => <String>{
 };
 
 /// The other machines among [nodes] that could run some pending unit of
-/// [job] at all: healthy, their Flutter known and the job's, and nothing
+/// [job] at all: healthy, their Flutter known and the job's, no reserve that
+/// is not needed, and nothing
 /// that does not change by itself keeping the job off ([_nodeBar] with
 /// `now: false`: the job's nodes, its memory measured past the node's
 /// budget, no platform / capability for any unit). What runs there now does
@@ -515,7 +517,7 @@ Set<String> schedRemoteCandidates(SchedJob job, List<SchedNode> nodes) =>
         if (!n.local &&
             n.healthy &&
             n.flutterVersion != null &&
-            _nodeBar(job, n, now: false) == null &&
+            _thereBar(job, n) == null &&
             job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null))
           n.name,
     };
@@ -616,6 +618,10 @@ int _endUs(SchedRunning r) => r.startedUs + r.estMs * 1000;
 String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   final String? scope = _scopeBar(job, node);
   if (scope != null) return scope;
+  if (now) {
+    final String? reserve = _reserveBar(job, node);
+    if (reserve != null) return reserve;
+  }
   if (now && !node.healthy) {
     return 'unhealthy${node.unhealthyWhy == null ? '' : ': ${node.unhealthyWhy}'}';
   }
@@ -643,13 +649,41 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   return null;
 }
 
+/// Why [job] leaves [node], a cloud machine, in reserve: the machines it
+/// stands in for are to be had, and the job may go to them. For asking,
+/// placing and waiting alike, so that nothing waits for a machine that nobody
+/// asks for (BUG-6500).
+String? _reserveBar(SchedJob job, SchedNode node) {
+  final String? why = node.reserveWhy;
+  final SchedCloudProvider? provider = SchedCloudProvider.ofNode(node.name);
+  if (why == null || provider == null) return null;
+  return schedCloudMayUse(
+        provider,
+        have: <SchedCloudProvider>{
+          for (final SchedCloudProvider p in job.cloudProviders)
+            if (job.nodes?.any(
+                  (String n) => SchedCloudProvider.ofNode(n) == p,
+                ) ??
+                true)
+              p,
+        },
+        out: const <SchedCloudProvider>{},
+      )
+      ? null
+      : why;
+}
+
+/// Why [node] would not take any unit of [job] if it were there and idle.
+String? _thereBar(SchedJob job, SchedNode node) =>
+    _reserveBar(job, node) ?? _nodeBar(job, node, now: false);
+
 /// The tests of [jobs] waiting that [node] could take if it were there, as
 /// their weight: what a node that has to be asked for is asked for by
 /// (sched_remote_cloud.dart SchedWakeable).
 Duration schedWaitingFor(SchedNode node, Iterable<SchedJob> jobs) {
   int ms = 0;
   for (final SchedJob j in jobs) {
-    if (_nodeBar(j, node, now: false) != null) continue;
+    if (_thereBar(j, node) != null) continue;
     for (final SchedUnit u in j.pending) {
       if (_unitBar(j, u, node) == null) ms += u.weightMs;
     }
@@ -661,7 +695,8 @@ Duration schedWaitingFor(SchedNode node, Iterable<SchedJob> jobs) {
 /// costs the owner's usage, so only while the work that waits would still
 /// keep it busy for longer than it takes to be of use (BUG-6451). With it
 /// asked for now, all that work is done after T; it comes and gets ready for
-/// S; it is worth it when T - S > S. The first one comes with any work.
+/// S; it is worth it when T - S > S. The first one of its provider comes with
+/// any work.
 ///
 /// [arrivingMs]: the machines asked for already -> how long until they are
 /// there. [startMs]: the same for this one.
@@ -674,7 +709,7 @@ bool schedWorthAsking(
 }) {
   final List<SchedJob> jobs = <SchedJob>[
     for (final SchedJob j in world.jobs)
-      if (_nodeBar(j, node, now: false) == null) j,
+      if (_thereBar(j, node) == null) j,
   ];
   final List<(SchedJob, SchedUnit)> work = <(SchedJob, SchedUnit)>[
     for (final SchedJob j in jobs)
@@ -682,16 +717,15 @@ bool schedWorthAsking(
         if (_unitBar(j, u, node) == null) (j, u),
   ];
   if (work.isEmpty) return false;
-  final List<SchedNode> cloud = <SchedNode>[
-    for (final SchedNode n in world.nodes)
-      if (n.cloud && jobs.any((SchedJob j) => _scopeBar(j, n) == null)) n,
-  ];
-  if (cloud.first.name == node.name &&
-      !cloud.any(
-        (SchedNode n) =>
-            n.name != node.name &&
-            (n.healthy || arrivingMs.containsKey(n.name)),
-      )) {
+  if (!world.nodes.any(
+    (SchedNode n) =>
+        n.cloud &&
+        n.name != node.name &&
+        SchedCloudProvider.ofNode(n.name) ==
+            SchedCloudProvider.ofNode(node.name) &&
+        (n.healthy || arrivingMs.containsKey(n.name)) &&
+        jobs.any((SchedJob j) => _scopeBar(j, n) == null),
+  )) {
     return true;
   }
   int comes(SchedNode n, int inMs) =>
@@ -701,7 +735,11 @@ bool schedWorthAsking(
   for (final SchedNode n in world.nodes) {
     if (n.name == node.name) continue;
     if (arrivingMs[n.name] case final int inMs) {
-      if (!jobs.any((SchedJob j) => _scopeBar(j, n) == null)) continue;
+      if (!jobs.any(
+        (SchedJob j) => _scopeBar(j, n) == null && _reserveBar(j, n) == null,
+      )) {
+        continue;
+      }
       for (int i = 0; i < n.slots; i++) {
         slots.add((fromMs: comes(n, inMs).toDouble(), speed: n.speed));
       }
@@ -892,11 +930,9 @@ String? _sparedBar(
   }
   for (final SchedNode n in nodes) {
     if (n.cloud &&
-        _nodeBar(
-              job,
-              n,
-              now: !job.assistHosted && !(waits && n.coming && !n.healthy),
-            ) ==
+        (job.assistHosted || (waits && n.coming && !n.healthy)
+                ? _thereBar(job, n)
+                : _nodeBar(job, n, now: true)) ==
             null &&
         _unitBar(job, unit, n) == null) {
       return 'left to ${n.name}, a cloud machine';

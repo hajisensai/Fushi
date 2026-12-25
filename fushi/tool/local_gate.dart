@@ -145,6 +145,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'sched/sched_cloud_standing.dart' show SchedCloudStandings;
 import 'sched/sched_launch.dart'
     show
         SchedReleased,
@@ -163,7 +164,11 @@ import 'sched/sched_model.dart'
         kSchedPriorityEnv,
         localGatePriority;
 import 'sched/sched_remote_cloud.dart'
-    show schedAssistUnits, schedCloudAssistNodeNames, schedCloudCounts;
+    show
+        schedAssistUnits,
+        schedCloudAssistNodeNames,
+        schedCloudCounts,
+        schedCloudReadyNodeNames;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'sched/sched_worker_config.dart';
 import 'test_flow/cloud_credit.dart';
@@ -171,6 +176,7 @@ import 'test_flow/dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
 import 'test_flow/heavy_analyze_split.dart' show heavyAnalyzeParts;
+import 'test_flow/heavy_job.dart' show heavyStateDir;
 import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
 import 'test_flow/hosted_queue.dart';
 import 'test_flow/suite_timings.dart' show kSuiteTimingsPath, readHostedSkips;
@@ -1516,17 +1522,34 @@ List<String> gateNodesKnownTo(int? generation, Iterable<String> nodes) =>
 
 /// The cloud nodes that may count for a merge gate of the checkout [app]
 /// and that it knows ([gateNodesKnownTo]).
-List<String> _gateCloudNodes(String app) {
+List<String> _gateCloudNodes(String app) => gateNodesKnownTo(
+  _gateGeneration(app),
+  schedCloudAssistNodeNames(heavyOffloadConfig(Platform.environment, _toolApp)),
+);
+
+/// The generation of the scheduler of the checkout [app].
+int? _gateGeneration(String app) {
   final File record = File('$app/tool/$kSchedGenerationFile');
-  return gateNodesKnownTo(
-    record.existsSync()
-        ? schedParseGenerationRecord(record.readAsStringSync())?.generation
-        : null,
-    schedCloudAssistNodeNames(
-      heavyOffloadConfig(Platform.environment, _toolApp),
-    ),
-  );
+  return record.existsSync()
+      ? schedParseGenerationRecord(record.readAsStringSync())?.generation
+      : null;
 }
+
+/// How many units of the checkout [app] to run at once in hosted shards'
+/// place: by the cloud machines beside the workers [config] that its own
+/// scheduler can ask for and that there is capacity on now, as the shared
+/// scheduler last saw it (under [heavyDir]) -- a reserve that it would not
+/// use counts for nothing.
+int gateAssistWidth(
+  String app, {
+  required String? config,
+  required Directory heavyDir,
+}) => schedAssistUnits(
+  gateNodesKnownTo(
+    _gateGeneration(app),
+    schedCloudReadyNodeNames(config, out: SchedCloudStandings(heavyDir).out),
+  ).length,
+);
 
 /// Whether the gated commit, whose scheduler is in [toolDir], should talk to
 /// this machine's shared scheduler although develop has a newer one by now.
@@ -3397,9 +3420,10 @@ Future<GateVerdict> _runUnits({
     },
     queuedOnly: o.assistHosted,
     width: o.assistHosted
-        ? schedAssistUnits(
-            // Those this commit's own scheduler can ask for.
-            _gateCloudNodes(app).length,
+        ? gateAssistWidth(
+            app,
+            config: heavyOffloadConfig(Platform.environment, _toolApp),
+            heavyDir: heavyStateDir(),
           )
         : kLocalGateUnitConcurrency,
     readPlacement: () async {
