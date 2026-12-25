@@ -32,13 +32,17 @@ class UploadRejected implements Exception {
 }
 
 class UploadStore {
-  UploadStore({required this.ledgerFile, required this.quotaBytes});
+  UploadStore({required this.ledgerFile, required int Function() quotaBytes})
+    : _quotaBytes = quotaBytes;
 
   /// 正文这么久没来一个字节就放弃这一段：断了却没关的连接不能一直占着目标，让重传干等。
   static const Duration bodyIdleTimeout = Duration(seconds: 60);
 
   final File ledgerFile;
-  final int quotaBytes;
+
+  /// 现读，不存副本：配额在设置里改完即生效。
+  final int Function() _quotaBytes;
+  int get quotaBytes => _quotaBytes();
   int? _used;
 
   final EntityWriteGate<String> _targets = EntityWriteGate<String>();

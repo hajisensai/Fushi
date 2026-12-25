@@ -656,6 +656,8 @@ function go(s, push){
   current=s;
   if (s==='dictionaries') dictsLoaded=false;
   if (s==='progress') poLoaded=false;
+  if (s==='settings') settingsStale=true;
+  if (s==='subscriptions') riStale=true;
   navButtons.forEach(x=>{ if(x===b) x.setAttribute('aria-current','page'); else x.removeAttribute('aria-current'); });
   document.querySelectorAll('main section').forEach(sec=>sec.classList.toggle('on', sec.id==='s-'+s));
   $('#page-title').textContent = b.querySelector('.nav-label').textContent;
@@ -778,7 +780,7 @@ async function loadProfiles(){
     else { await post('profiles/'+id+'/share'); }
     loadProfiles(); }));
 }
-$('#btn-prof-toggle').onclick = guard(async()=>{ const on = $('#btn-prof-toggle').dataset.enabled!=='1'; if(on && !await ask(T('允许已配对设备把配置推到本机寄存、并从本机拉走？'))) return; await put('settings',{profileTransfer:on}); settingsCache=null; toast(on?T('已允许'):T('已禁止')); loadProfiles(); });
+$('#btn-prof-toggle').onclick = guard(async()=>{ const on = $('#btn-prof-toggle').dataset.enabled!=='1'; if(on && !await ask(T('允许已配对设备把配置推到本机寄存、并从本机拉走？'))) return; await put('settings',{profileTransfer:on}); toast(on?T('已允许'):T('已禁止')); loadProfiles(); });
 
 // ── 库 ──
 // 库根种类表由服务端按种类登记出页时注入（renderAdminWebUi 的 webUiLibraryKinds），
@@ -965,8 +967,12 @@ async function loadSubscriptions(){
 $('#btn-sub-add').onclick = guard(async()=>{ const after=$('#sub-after').value.trim(); await post('subscriptions',{title:$('#sub-title').value, searchQuery:$('#sub-query').value, mediaKind:$('#sub-kind').value, resourceProvider:$('#sub-provider').value, startAfterEpisode: after?Number(after):undefined}); $('#sub-title').value=''; $('#sub-query').value=''; toast(T('已创建')); loadSubscriptions(); });
 $('#btn-sub-check-all').onclick = guard(async()=>{ await post('subscriptions/check'); toast(T('已触发检查')); loadSubscriptions(); });
 
-// ── 资源索引器（用户 BT 站 + Torznab；Torznab 表单只在首次 / 保存 / 放弃时重画，轮询不冲掉编辑）──
-let riLoaded=false;
+// ── 资源索引器（用户 BT 站 + Torznab；进页重拉，有未保存的编辑就不重画，轮询不冲掉编辑）──
+let riStale=true, riIds=[];
+// 与画出来时不同的控件。表单只交这些：没动过的项可能已被 ctl / 别的浏览器改掉，整份回传会改回去。
+const edited = (e) => e.type==='checkbox' ? e.checked!==e.defaultChecked : e.options ? Array.from(e.options).some(o=>o.selected!==o.defaultSelected) : e.value!==e.defaultValue;
+const anyEdited = (sel) => Array.from(document.querySelectorAll(sel)).some(edited);
+const btDirty = () => anyEdited('#ri-bt .bt-edit input, #ri-bt .bt-edit textarea');
 const BT_DOMAINS = [['anime',T('动画')],['movie',T('电影')],['tv',T('剧集')],['novel',T('小说')],['audiobook',T('有声书')],['manga',T('漫画')],['game',T('游戏')]];
 const btDomainBoxes = (attr, on) => BT_DOMAINS.map(([k,l])=>`<label class="chip"><input type="checkbox" ${attr}="${k}" ${on.includes(k)?'checked':''}><span>${esc(l)}</span></label>`).join('');
 const btPicked = (root, attr) => Array.from(root.querySelectorAll(`[${attr}]`)).filter(e=>e.checked).map(e=>e.getAttribute(attr));
@@ -1012,7 +1018,10 @@ function renderBtSites(r){
         const v = (k)=>row.querySelector(`.bt-edit [data-k="${k}"]`);
         const domains = btPicked(row, 'data-bt-domain');
         if (!domains.length) throw new Error(T('至少选择一个媒体域'));
-        const body = {name: v('name').value, domains, enabled: v('enabled').checked, allowInsecureHttp: v('allowInsecureHttp').checked};
+        const body = {};
+        if (edited(v('name'))) body.name = v('name').value;
+        if (Array.from(row.querySelectorAll('[data-bt-domain]')).some(edited)) body.domains = domains;
+        for (const k of ['enabled','allowInsecureHttp']) if (edited(v(k))) body[k] = v(k).checked;
         const url = v('url').value.trim(); if (url) { body.url = url; toast(T('正在检测站点…')); }
         const parser = v('parser').value.trim(); const parserWas = x0.parser ? JSON.stringify(x0.parser, null, 2) : '';
         if (parser !== parserWas.trim()) { body.parser = parser; toast(T('正在检测站点…')); }
@@ -1055,26 +1064,41 @@ function riRow(x){
     <div class="action-row">${swLabel('data-k="enabled"', x.enabled!==false, T('启用'))}${swLabel('data-k="allowInsecureHttp"', x.allowInsecureHttp, T('允许明文 HTTP（仅受信任局域网）'))}${x.apiKeySet?swLabel('data-k="clearApiKey"', false, T('清除已存的 key')):''}<span class="kit-spacer"></span><button class="plain-button danger-button" data-ri-rm>${esc(T('移除'))}</button></div></div>`;
 }
 function bindRiRemove(){ $('#ri-torznab').querySelectorAll('[data-ri-rm]').forEach(b=>b.onclick=()=>b.closest('.ri-row').remove()); }
-function renderIndexers(r){
-  renderBtSites(r);
+const riRows = () => Array.from(document.querySelectorAll('#ri-torznab .ri-row'));
+const riDirty = () => anyEdited('#ri-torznab input') || riRows().map(r=>r.dataset.id).join()!==riIds.join();
+function renderTorznab(r){
   $('#ri-torznab').innerHTML = (r.torznab||[]).map(riRow).join('') || `<p class="kit-supporting" id="ri-empty">${esc(T('还没有 Torznab indexer。'))}</p>`;
+  riIds = (r.torznab||[]).map(x=>x.id);
   bindRiRemove();
+}
+async function loadIndexers(){
+  if(!riStale) return;
+  const r = await api('resource-indexers'); riStale=false;
+  if(!btDirty()) renderBtSites(r);
+  if(!riDirty()) renderTorznab(r);
   renderRiState(r);
 }
-async function loadIndexers(force){ if(riLoaded && !force) return; const r = await api('resource-indexers'); riLoaded=true; renderIndexers(r); }
-$('#btn-ri-add').onclick = ()=>{ const e=$('#ri-empty'); if(e) e.remove(); $('#ri-torznab').insertAdjacentHTML('beforeend', riRow({})); bindRiRemove(); };
-$('#btn-ri-reset').onclick = guard(()=>loadIndexers(true));
+// id 在点「添加」时就定下：回应丢了再存一次，服务端认得出是同一条。不用 crypto.randomUUID：局域网 http 下没有。
+const newRiId = () => 'torznab-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+$('#btn-ri-add').onclick = ()=>{ const e=$('#ri-empty'); if(e) e.remove(); $('#ri-torznab').insertAdjacentHTML('beforeend', riRow({id: newRiId()})); bindRiRemove(); };
+$('#btn-ri-reset').onclick = guard(async()=>{ const r = await api('resource-indexers'); renderBtSites(r); renderTorznab(r); renderRiState(r); });
 $('#btn-ri-save').onclick = guard(async()=>{
-  const torznab = Array.from(document.querySelectorAll('#ri-torznab .ri-row')).map((row,i)=>{
-    const v = (k)=>row.querySelector(`[data-k="${k}"]`);
+  const torznabPatch={}, torznabAdd=[];
+  riRows().forEach((row,i)=>{
+    const id = row.dataset.id, isNew = !riIds.includes(id), v = (k)=>row.querySelector(`[data-k="${k}"]`), x = {};
     const pr = v('priority').value.trim();
     if (pr!=='' && !/^-?\d+$/.test(pr)) throw new Error(T('第 {0} 个 indexer 的优先级必须是整数', i+1));
-    const clear = v('clearApiKey');
-    return {id: row.dataset.id || undefined, name: v('name').value, endpoint: v('endpoint').value, apiKey: v('apiKey').value, clearApiKey: clear ? clear.checked : false,
-      priority: pr==='' ? undefined : Number(pr), categories: [...Array.from(row.querySelectorAll('[data-ri-cat]:checked')).map(c=>c.dataset.riCat), ...v('categories').value.split(',').map(t=>t.trim()).filter(Boolean)].join(','), enabled: v('enabled').checked, allowInsecureHttp: v('allowInsecureHttp').checked};
+    for (const k of ['name','endpoint','apiKey']) if (isNew || edited(v(k))) x[k] = v(k).value;
+    for (const k of ['enabled','allowInsecureHttp','clearApiKey']) if (v(k) && (isNew || edited(v(k)))) x[k] = v(k).checked;
+    if (isNew || edited(v('priority'))) x.priority = pr==='' ? null : Number(pr);
+    const cats = Array.from(row.querySelectorAll('[data-ri-cat]'));
+    if (isNew || [...cats, v('categories')].some(edited)) x.categories = [...cats.filter(c=>c.checked).map(c=>c.dataset.riCat), ...v('categories').value.split(',').map(t=>t.trim()).filter(Boolean)].join(',');
+    if (isNew) torznabAdd.push({...x, id}); else if (Object.keys(x).length) torznabPatch[id] = x;
   });
+  const kept = new Set(riRows().map(r=>r.dataset.id));
+  for (const id of riIds) if (!kept.has(id)) torznabPatch[id] = null;
   $('#btn-ri-save').disabled=true;
-  try { const r = await put('resource-indexers', {torznab}); renderIndexers(r); toast(r.applied ? T('已保存并生效') : T('已保存')); loadSubscriptions(); }
+  try { const r = await put('resource-indexers', {torznabPatch, torznabAdd}); if(!btDirty()) renderBtSites(r); renderTorznab(r); renderRiState(r); toast(r.applied ? T('已保存并生效') : T('已保存')); loadSubscriptions(); }
   finally { $('#btn-ri-save').disabled=false; }
 });
 
@@ -1093,7 +1117,7 @@ async function loadModels(){
 
 // ── Anki ──
 const ANKI_PHASE = {signedOut:T('未登录'), idle:T('空闲'), busy:T('同步中…'), blocked:T('被拦：服务器要求整库上传（Fushi 不做）。请先在官方 Anki 里同步一次。'), failed:T('上次同步失败')};
-let ankiFormKey = null;
+let ankiFormKey = null, ankiConfigKey = null;
 let ankiRelogin = false;
 async function loadAnki(){
   const a = await api('anki');
@@ -1113,10 +1137,10 @@ async function loadAnki(){
   $('#anki-landing').checked = !!L.enabled;
   $('#anki-landing').disabled = !a.available;
 
-  // 表单只在账号 / 可选项变了时重画，否则 2.5 秒一次的轮询会冲掉正在输入的内容。
-  const key = JSON.stringify([a.available, a.account, ankiRelogin, a.settings.decks, a.settings.noteTypes, a.settings.noteType]);
-  if (key === ankiFormKey) return;
-  ankiFormKey = key;
+  // 2.5 秒一次的轮询不能冲掉没保存的编辑；账号变了、或这页自己触发的刷新（ankiFormKey 置 null）照常重画。
+  const key = JSON.stringify([a.available, a.account, ankiRelogin]), configKey = JSON.stringify(a.settings);
+  if (key === ankiFormKey && (configKey === ankiConfigKey || anyEdited('#anki-account input, #anki-config input, #anki-config select'))) return;
+  ankiFormKey = key; ankiConfigKey = configKey;
   if (!a.available) { $('#anki-account').innerHTML = empty(T('此服务端包没有 fushi-anki-sync。'), 'anki'); $('#anki-config').innerHTML = empty(T('登录后显示。'), 'anki'); return; }
   const showLogin = !a.account || ankiRelogin;
   $('#anki-account').innerHTML = !showLogin
@@ -1171,9 +1195,10 @@ async function loadAnki(){
     <div class="action-row"><button class="primary-button" id="btn-anki-save">${esc(T('保存'))}</button></div>`;
   $('#anki-nt').onchange = guard(async()=>{ await put('anki/settings', {noteType: $('#anki-nt').value}); ankiFormKey=null; loadAnki(); });
   $('#btn-anki-save').onclick = guard(async()=>{
-    const fieldMappings = {};
-    document.querySelectorAll('#anki-config [data-field]').forEach(el=>{ fieldMappings[el.dataset.field] = el.value; });
-    await put('anki/settings', {deck: $('#anki-deck').value, noteType: $('#anki-nt').value, tags: $('#anki-tags').value, fieldMappings});
+    const body = {fieldMappingsPatch: {}};
+    for (const [k,id] of [['deck','#anki-deck'],['noteType','#anki-nt'],['tags','#anki-tags']]) if (edited($(id))) body[k] = $(id).value;
+    document.querySelectorAll('#anki-config [data-field]').forEach(el=>{ if (edited(el)) body.fieldMappingsPatch[el.dataset.field] = el.value; });
+    await put('anki/settings', body);
     toast(T('已保存')); ankiFormKey=null; loadAnki();
   });
 }
@@ -1533,7 +1558,8 @@ function bytesCtl(id, v){
 }
 function bytesValue(id){
   const size = (BYTE_UNITS.find(([u])=>u===$('#'+id+'-unit').value)||BYTE_UNITS[2])[1];
-  return Math.round(Number($('#'+id).value)*size);
+  const v = $('#'+id).value;
+  return v==='' ? null : Math.round(Number(v)*size);
 }
 // AI 预设下拉的显示名；模型框的建议值跟着当前预设走。
 const aiPresetLabel = (s, o) => o==='' ? T('不用 AI') : o==='custom' ? T('自定义') : ((s.aiPresetOptions||[]).find(x=>x.id===o)||{}).name || o;
@@ -1543,12 +1569,14 @@ function syncAiModelHint(){
   const m = ((s.aiPresetOptions||[]).find(x=>x.id===sel.value)||{}).model || '';
   box.placeholder = m; list.innerHTML = m ? `<option value="${esc(m)}">` : '';
 }
-let settingsCache=null, settingsBaseline=null;
-async function loadSettings(){
-  const s = await api('settings'); const first=!settingsCache; settingsCache=s;
-  // 远程访问卡片有自己的保存键：主表单保存后只刷新 P2P 状态，不冲掉它未保存的编辑。
-  if(first) renderRemoteReach(s); else renderP2pState(s.p2pStatus);
-  if(first) renderSubtitleProviders(s.subtitleProviders);
+let settingsCache=null, settingsBaseline=null, settingsStale=true;
+// auto：进页自动重拉。主表单有未保存的更改（含请求在途时刚改的）就不重画它。
+async function loadSettings(auto){
+  const s = await api('settings'); settingsCache=s; settingsStale=false;
+  // 这两张卡片各有自己的保存键：有未保存的编辑就不冲掉。
+  if(Object.keys(remoteReachChanges()).length) renderP2pState(s.p2pStatus); else renderRemoteReach(s);
+  if(!Object.keys(subsChanges()).length) renderSubtitleProviders(s.subtitleProviders);
+  if(auto && changedSettings().length) return;
   const found = s.torrent && s.torrent.embeddedLibraryFound;
   const setNote = (isSet) => isSet ? tag('ok', T('(已设置，留空不改)')) : '';
   const field = ([k,label,type]) => {
@@ -1588,27 +1616,36 @@ function fieldValue(k, type){
   if(type.startsWith('seg:')) return (document.querySelector(`input[name="${id}"]:checked`)||{}).value;
   if(type.startsWith('choice:')) return choiceValue(id) ?? (EMPTY_IS_VALUE.has(k) ? '' : null);
   if(type==='bytes') return bytesValue(id);
-  const el=$('#'+id); let v=el.value;
-  if(type==='bool') v=el.checked; else if(type==='number') v=Number(v);
-  if(type!=='bool'&&type!=='number'&&v==='') v=null;
-  return v;
+  const el=$('#'+id);
+  if(type==='bool') return el.checked;
+  if(el.value==='') return null;
+  return type==='number' ? Number(el.value) : el.value;
 }
+// 与加载时的基线不同的项：[键, 标题, 当前值]。
+const changedSettings = () => settingsBaseline ? FIELDS.map(([k,label,type])=>[k,splitLabel(label)[0],fieldValue(k,type)]).filter(([,,v],i)=>v!==settingsBaseline[i]) : [];
 // 有未保存的更改才浮出保存条，并显示改了几项。
 function updateDirty(){
   if(!settingsBaseline) return;
-  const n = FIELDS.filter(([k,,type],i)=>fieldValue(k,type)!==settingsBaseline[i]).length;
+  const n = changedSettings().length;
   $('#savebar').hidden = n===0;
   $('#dirty-count').textContent = T('{0} 项未保存', n);
 }
 $('#settings-form').addEventListener('input', updateDirty);
 $('#settings-form').addEventListener('change', updateDirty);
-$('#btn-settings-discard').onclick = guard(loadSettings);
+$('#btn-settings-discard').onclick = guard(()=>loadSettings());
+// 清空 = 回到默认（PATH / 随包 / 不用 qB）的项：服务端把 null 当「不改」，要传空串才清得掉。
+const CLEARABLE = new Set(['ffmpeg','ffprobe','onnxruntimeLibrary','torrent.library','qbittorrent.url','qbittorrent.username']);
 $('#btn-settings-save').onclick = guard(async()=>{
-  const body={qbittorrent:{},torrent:{},ai:{}};
-  for(const [k,,type] of FIELDS){ const v=fieldValue(k,type);
-    if(k.includes('.')) body[k.split('.')[0]][k.split('.')[1]]=v; else body[k]=v; }
-  // 路径类字段：空串代表「清掉」——但 copyWith 的 null 是「不改」，所以传空串让服务端按空处理
-  for(const k of ['ffmpeg','ffprobe','onnxruntimeLibrary']) if(body[k]===null) delete body[k];
+  // 只交改过的项：没改的项在页面打开期间可能已被 ctl / AI 助手改掉，整表回传会改回去。
+  const body={};
+  for(const [k,title,v] of changedSettings()){
+    const [head,sub]=k.split('.');
+    // ai 段的 null 本身就是「跟随预设」；其余项清空后没有可存的值。
+    if(v===null && head!=='ai' && !CLEARABLE.has(k)) throw new Error(T('「{0}」不能为空', title));
+    const value = v===null && CLEARABLE.has(k) ? '' : v;
+    if(sub) (body[head] ||= {})[sub]=value; else body[k]=value;
+  }
+  if(body.adminPort===0 && !await ask(T('WebUI 端口设为 0 会关闭 WebUI：重启后这个页面和 ctl 都连不上，只能改配置文件里的 admin_port 再打开。确定关闭？'), true)) return;
   $('#btn-settings-save').disabled=true;
   try{
     await put('settings',body);
@@ -1630,18 +1667,23 @@ function renderSubtitleProviders(sp){
     ${login?`<label class="field">${esc(T('用户名（可选）'))}<input type="text" data-k="username" value="${esc(x.username||'')}"></label><label class="field">${esc(T('密码'))}${setNote(x.passwordSet)}<input type="password" data-k="password" value="" autocomplete="off"></label>`:''}</div>
     <div class="action-row">${swLabel('data-k="enabled"', x.enabled!==false, T('启用'))}${x.apiKeySet?swLabel('data-k="clearApiKey"', false, T('清除已存的 key')):''}${login&&x.passwordSet?swLabel('data-k="clearPassword"', false, T('清除已存的密码')):''}</div></div>`; }).join('');
 }
-$('#btn-subs-save').onclick = guard(async()=>{
+// 只收改过的项（与主表单同一个理由）。
+function subsChanges(){
   const body={};
   for(const card of document.querySelectorAll('[data-subs]')){
-    const v=(k)=>card.querySelector(`[data-k="${k}"]`); const o={enabled: v('enabled').checked};
+    const v=(k)=>card.querySelector(`[data-k="${k}"]`); const o={};
+    const on=v('enabled'); if(on.checked!==on.defaultChecked) o.enabled=on.checked;
     if(v('apiKey').value) o.apiKey=v('apiKey').value;
     const ck=v('clearApiKey'); if(ck&&ck.checked) o.clearApiKey=true;
-    const u=v('username'); if(u) o.username=u.value;
+    const u=v('username'); if(u&&u.value!==u.defaultValue) o.username=u.value;
     const pw=v('password'); if(pw&&pw.value) o.password=pw.value;
     const cp=v('clearPassword'); if(cp&&cp.checked) o.clearPassword=true;
-    body[card.dataset.subs]=o;
+    if(Object.keys(o).length) body[card.dataset.subs]=o;
   }
-  const s = await put('settings',{subtitleProviders:body}); settingsCache=s; renderSubtitleProviders(s.subtitleProviders); toast(T('已保存并生效'));
+  return body;
+}
+$('#btn-subs-save').onclick = guard(async()=>{
+  const s = await put('settings',{subtitleProviders:subsChanges()}); settingsCache=s; renderSubtitleProviders(s.subtitleProviders); toast(T('已保存并生效'));
 });
 
 // ── 远程访问（公网地址 / P2P / 自建中继：保存即生效）──
@@ -1662,16 +1704,20 @@ function renderP2pState(st){
       + (st.lastError?`<br><span style="color:var(--md-sys-color-error)">${esc(st.lastError)}</span>`:'');
   }
 }
+const remoteReachValues = () => ({publicUrls:lines($('#rr-public').value), p2p:$('#rr-p2p').checked, p2pRelays:lines($('#rr-relays').value)});
+let remoteReachBaseline=null;
+const remoteReachChanges = () => remoteReachBaseline ? Object.fromEntries(Object.entries(remoteReachValues()).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(remoteReachBaseline[k]))) : {};
 function renderRemoteReach(s){
   $('#rr-public').value=(s.publicUrls||[]).join('\n');
   $('#rr-relays').value=(s.p2pRelays||[]).join('\n');
   $('#rr-p2p').checked=!!s.p2p;
+  remoteReachBaseline=remoteReachValues();
   renderP2pState(s.p2pStatus);
 }
 $('#btn-rr-save').onclick = guard(async()=>{
   $('#btn-rr-save').disabled=true;
   try{
-    const s = await put('settings',{publicUrls:lines($('#rr-public').value), p2p:$('#rr-p2p').checked, p2pRelays:lines($('#rr-relays').value)});
+    const s = await put('settings',remoteReachChanges());
     settingsCache=s; renderRemoteReach(s); toast(T('已保存并生效'));
   } finally { $('#btn-rr-save').disabled=false; }
 });
@@ -1900,7 +1946,7 @@ document.querySelectorAll('input[name="log-lv"]').forEach(x=>x.onchange=renderLo
 $('#btn-log-refresh').onclick = guard(loadLogs);
 
 // ── 轮询 ──
-const loaders = {status:loadStatus, pairing:loadPairing, libraries:async()=>{ await loadLibraries(); await loadContents(); }, dictionaries:async()=>{ if(!dictsLoaded) await loadDictionaries(); }, progress:async()=>{ if(!poLoaded) await loadProgressOnly(); }, upload:async()=>{ await loadLibraries(); const s=await api('status'); $('#up-quota').textContent=T('配额已用 {0} / {1}', fmtBytes(s.uploadUsedBytes), fmtBytes(s.uploadQuotaBytes)); }, jobs:loadJobs, downloads:loadDownloads, subscriptions:async()=>{ await loadSubscriptions(); await loadIndexers(false); }, ai:loadAi, anki:loadAnki, srs:loadSrs, models:loadModels, settings:async()=>{ if(!settingsCache) await loadSettings(); else renderP2pState(await api('p2p')); }, logs:async()=>{ if($('#log-auto').checked) await loadLogs(); }};
+const loaders = {status:loadStatus, pairing:loadPairing, libraries:async()=>{ await loadLibraries(); await loadContents(); }, dictionaries:async()=>{ if(!dictsLoaded) await loadDictionaries(); }, progress:async()=>{ if(!poLoaded) await loadProgressOnly(); }, upload:async()=>{ await loadLibraries(); const s=await api('status'); $('#up-quota').textContent=T('配额已用 {0} / {1}', fmtBytes(s.uploadUsedBytes), fmtBytes(s.uploadQuotaBytes)); }, jobs:loadJobs, downloads:loadDownloads, subscriptions:async()=>{ await loadSubscriptions(); await loadIndexers(); }, ai:loadAi, anki:loadAnki, srs:loadSrs, models:loadModels, settings:async()=>{ if(settingsStale) await loadSettings(true); else renderP2pState(await api('p2p')); }, logs:async()=>{ if($('#log-auto').checked) await loadLogs(); }};
 ''' +
     kWebUiBackupsScript +
     kDeviceBackupsScript +

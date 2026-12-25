@@ -91,7 +91,7 @@ class AdminApi {
     DictArchiveImporter? dictionaryImporter,
   }) : uploads = UploadStore(
          ledgerFile: File(ctx.paths.area(ServerStorageArea.uploadLedger).path),
-         quotaBytes: ctx.config.uploadQuotaBytes,
+         quotaBytes: () => ctx.config.uploadQuotaBytes,
        ),
        _btSiteProbeClient = btSiteProbeClient ?? createAppHttpIoClient,
        _dictionaryImporter = dictionaryImporter;
@@ -1560,6 +1560,39 @@ class AdminApi {
         }
       }
     }
+    final int? port = _intSetting(
+      body,
+      'port',
+      ctx.config.port,
+      min: 1,
+      max: 65535,
+    );
+    // 0 = 关闭 WebUI。
+    final int? adminPort = _intSetting(
+      body,
+      'adminPort',
+      ctx.config.adminPort,
+      min: 0,
+      max: 65535,
+    );
+    final int nextPort = port ?? ctx.config.port;
+    // 两个监听抢同一个端口：重启后后绑的 WebUI 起不来，ctl 也连不上，没法在线改回。
+    if ((port != null || adminPort != null) &&
+        nextPort != 0 &&
+        nextPort == (adminPort ?? ctx.config.adminPort)) {
+      throw FormatException(
+        tr(
+          '互联端口和 WebUI 端口不能相同（$nextPort）',
+          'The interconnect port and the WebUI port must differ ($nextPort)',
+        ),
+      );
+    }
+    final int? uploadQuotaBytes = _intSetting(
+      body,
+      'uploadQuotaBytes',
+      ctx.config.uploadQuotaBytes,
+      min: 0,
+    );
     final List<String>? publicUrls = _remoteUrls(body, 'publicUrls');
     final List<String>? p2pRelays = _remoteUrls(body, 'p2pRelays');
     final Object? p2pRaw = body['p2p'];
@@ -1593,7 +1626,7 @@ class AdminApi {
           );
     final ServerConfig next = ctx.config.copyWith(
       deviceName: body['deviceName']?.toString(),
-      port: body['port'] is num ? (body['port'] as num).toInt() : null,
+      port: port,
       bind: body['bind']?.toString(),
       tls: body['tls'] is bool ? body['tls'] as bool : null,
       lanRequiresPin: body['lanRequiresPin'] is bool
@@ -1605,12 +1638,8 @@ class AdminApi {
       ffmpegPath: body['ffmpeg']?.toString(),
       ffprobePath: body['ffprobe']?.toString(),
       ortLibraryPath: body['onnxruntimeLibrary']?.toString(),
-      uploadQuotaBytes: body['uploadQuotaBytes'] is num
-          ? (body['uploadQuotaBytes'] as num).toInt()
-          : null,
-      adminPort: body['adminPort'] is num
-          ? (body['adminPort'] as num).toInt()
-          : null,
+      uploadQuotaBytes: uploadQuotaBytes,
+      adminPort: adminPort,
       qbittorrentUrl: qb?['url']?.toString(),
       qbittorrentUsername: qb?['username']?.toString(),
       qbittorrentPassword: (qb?['password'] ?? '').toString().isEmpty
@@ -1646,6 +1675,37 @@ class AdminApi {
     await ctx.updateConfig(next);
     await subtitleProviders?.apply(ctx.host.prefs);
     return _settings();
+  }
+
+  /// 整数设置项：缺省 / null = 不改；不是 [min]–[max] 的整数就 400，不留到重启才失败。
+  /// 与现值相同的原值回传（整份读出来改一项再写回）一律放行。
+  static int? _intSetting(
+    Map<String, dynamic> body,
+    String key,
+    int current, {
+    required int min,
+    int? max,
+  }) {
+    final Object? v = body[key];
+    if (v == null || v == current) return null;
+    if (v is! num ||
+        !v.isFinite ||
+        v != v.truncate() ||
+        v < min ||
+        (max != null && v > max)) {
+      throw FormatException(
+        max == null
+            ? tr(
+                '$key 必须是 ≥ $min 的整数，实际 "$v"',
+                '$key must be an integer >= $min, got "$v"',
+              )
+            : tr(
+                '$key 必须是 $min-$max 的整数，实际 "$v"',
+                '$key must be an integer in $min-$max, got "$v"',
+              ),
+      );
+    }
+    return v.toInt();
   }
 
   /// `ai`：缺省 = 不改。`preset` 为空 / null = 关掉（删掉 `ai:` 段）；缺 `preset` 键 =
@@ -1960,6 +2020,33 @@ class AdminApi {
           for (final MapEntry<Object?, Object?> e in mappings.entries)
             if (e.key is String && e.value is String)
               e.key! as String: e.value! as String,
+        },
+      );
+    }
+    // 只改点名的字段，其余映射原样（`fieldMappings` 是整份替换）。
+    final Object? patch = body['fieldMappingsPatch'];
+    if (patch is Map && patch.isNotEmpty) {
+      final List<String> fields =
+          current.availableNoteTypes
+              .where((AnkiNoteType t) => t.name == next.selectedNoteTypeName)
+              .firstOrNull
+              ?.fields ??
+          const <String>[];
+      for (final Object? field in patch.keys) {
+        if (!fields.contains(field)) {
+          throw FormatException(
+            tr(
+              '当前笔记类型「${next.selectedNoteTypeName}」没有字段「$field」（可能在别处换了笔记类型），请刷新页面后重来',
+              'The current note type "${next.selectedNoteTypeName}" has no field "$field" (it may have been changed elsewhere); reload the page and try again',
+            ),
+          );
+        }
+      }
+      next = next.copyWith(
+        fieldMappings: <String, String>{
+          ...next.fieldMappings,
+          for (final MapEntry<Object?, Object?> e in patch.entries)
+            if (e.value is String) e.key! as String: e.value! as String,
         },
       );
     }
