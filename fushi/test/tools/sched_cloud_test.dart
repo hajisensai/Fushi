@@ -1549,6 +1549,45 @@ void main() {
       }).sessionBox,
       'https://example.invalid/sessions.git',
     );
+    // The same mailbox, over ssh or https, with whatever is around it.
+    const List<String> spellings = <String>[
+      'https://github.com/Me/Box.git',
+      'https://github.com/me/box//',
+      'https://token@github.com/me/box',
+      'git@github.com:me/box.git',
+      'ssh://git@github.com/me/box',
+    ];
+    for (final String a in spellings) {
+      for (final String b in spellings) {
+        expect(
+          () => SchedCloudConfig.fromJson(<String, Object?>{
+            ...good,
+            'box': a,
+            'sessionBox': b,
+          }),
+          throwsA(anything),
+          reason: '$a = $b',
+        );
+      }
+    }
+    final String both = '${tmp.path}/both/workers.json';
+    Directory('${tmp.path}/both').createSync();
+    File(schedCodexConfigPath(both)).writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        'machines': 1,
+        'box': 'https://github.com/me/codex.git',
+        'env': 'WORKSPACE~asenvcfg_EXAMPLE',
+      }),
+    );
+    int pools(String sessions) {
+      File(schedCloudConfigPath(both)).writeAsStringSync(
+        jsonEncode(<String, Object?>{...good, 'sessionBox': sessions}),
+      );
+      return schedCloudPools(both).length;
+    }
+
+    expect(pools('https://github.com/me/sessions.git'), 2);
+    expect(pools('git@github.com:me/codex'), 1, reason: 'Codex 的结果也算数');
     final String workers = '${tmp.path}/workers.json';
     expect(SchedCloudConfig.beside(workers), isNull);
     expect(schedCloudCounts(null), isFalse);

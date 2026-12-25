@@ -221,11 +221,8 @@ class SchedCloudConfig implements CloudPool {
     final String? sessionBox = json.containsKey('sessionBox')
         ? text('sessionBox')
         : null;
-    String plain(String url) => url
-        .toLowerCase()
-        .replaceFirst(RegExp(r'/+$'), '')
-        .replaceFirst(RegExp(r'\.git$'), '');
-    if (sessionBox != null && plain(sessionBox) == plain(text('box'))) {
+    if (sessionBox != null &&
+        _repository(sessionBox) == _repository(text('box'))) {
       throw DistConfigError('"sessionBox" must be another mailbox than "box"');
     }
     return SchedCloudConfig(
@@ -328,6 +325,13 @@ Iterable<CloudPool> schedCloudPools(
     if (claude != null && _repository(claude.box) == _repository(codex.box)) {
       throw const FormatException('Codex needs a separate mailbox');
     }
+    // What its machines say counts too (SchedCloudConfig.sessionBox).
+    if (claude?.sessionBox case final String sessions
+        when _repository(sessions) == _repository(codex.box)) {
+      throw const FormatException(
+        'its mailbox is the "sessionBox" of cloud.local.json',
+      );
+    }
     yield codex;
   } on FormatException catch (e) {
     bad?.call('codex.local.json cannot be used: ${e.message}');
@@ -336,10 +340,12 @@ Iterable<CloudPool> schedCloudPools(
   }
 }
 
+/// The same for every way to write one repository.
 String _repository(String box) => box
+    .trim()
     .toLowerCase()
     .replaceFirst(RegExp(r'^.*github\.com[:/]'), '')
-    .replaceFirst(RegExp(r'(\.git)?/?$'), '');
+    .replaceFirst(RegExp(r'(\.git)?/*$'), '');
 
 class SchedCodexConfig implements CloudPool {
   const SchedCodexConfig._(
