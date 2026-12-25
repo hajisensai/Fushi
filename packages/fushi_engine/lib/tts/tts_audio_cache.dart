@@ -1,8 +1,8 @@
 /// 合成音频的磁盘缓存。
 ///
 /// - 键 = sha256(音色身份 + 合成文本)，文件名只用散列（不把正文写进路径）。
-/// - 引擎先写 `<key>.part`，校验容器与时长后原子改名发布，旁边写 `<key>.json`
-///   （格式 / 时长 / 词边界）。坏文件不发布。
+/// - 引擎先写 `<key>.part`，校验容器与时长后原子改名发布成 `<key>.<真实格式>`
+///   （`.wav` / `.mp3`），旁边写 `<key>.json`（格式 / 时长 / 词边界）。坏文件不发布。
 /// - 正在被播放器用的键 [pin] 住，淘汰（按最近使用时间）跳过它们。
 ///
 /// 全应用只应有一个实例（pin 计数不跨实例共享）。
@@ -91,9 +91,46 @@ class TtsAudioCache extends EngineChangeNotifier {
 
   File _meta(String key) => File(p.join(root.path, '$key.json'));
 
-  /// 音频文件的固定路径（与格式无关，容器格式记在元数据里、播放 / ffmpeg 按内容
-  /// 识别）。调用方可以在合成之前就拿到这条路径（制卡切句子音频按它找文件）。
-  String audioPathFor(String key) => p.join(root.path, '$key.audio');
+  /// 已发布音频的文件，名字带真实容器的扩展名。Apple 的 AVPlayer（just_audio 在
+  /// iOS / macOS 上的后端）打开本地文件先看扩展名，不认识的一律「Cannot Open」
+  /// （-11828），不管内容是什么——所以不能用与格式无关的统一名字（BUG-6472）。
+  File _audio(String key, TtsAudioFormat format) =>
+      File(p.join(root.path, '$key.${format.extension}'));
+
+  /// 旧版缓存的音频一律叫 `<key>.audio`，命中时改成真名（[_publishedAudio]）：那是
+  /// 花过额度合成的，不能因为换了命名就作废。
+  File _legacyAudio(String key) => File(p.join(root.path, '$key.audio'));
+
+  /// 这个键名下可能存在的全部音频文件（两种容器 + 旧名字）。
+  List<File> _audioCandidates(String key) => <File>[
+    for (final TtsAudioFormat format in TtsAudioFormat.values)
+      _audio(key, format),
+    _legacyAudio(key),
+  ];
+
+  /// 这一句音频**此刻**的路径。容器格式合成完才知道、文件名跟着它走，所以要用时
+  /// 现取，不能在合成之前取了存着；还没合成时给出的路径上没有文件。
+  String audioPathFor(String key) {
+    final List<File> candidates = _audioCandidates(key);
+    return candidates
+        .firstWhere((File f) => f.existsSync(), orElse: () => candidates.first)
+        .path;
+  }
+
+  /// 已发布条目的音频文件（可能不存在）；旧名字的在这里改成真名。
+  Future<File> _publishedAudio(String key, TtsAudioFormat format) async {
+    final File audio = _audio(key, format);
+    if (await audio.exists()) return audio;
+    final File legacy = _legacyAudio(key);
+    if (!await legacy.exists()) return audio;
+    try {
+      return await legacy.rename(audio.path);
+    } on FileSystemException {
+      // 同键的另一路 lookup 刚改完名 → 真名已在；旧文件一时被别的进程占着（Windows
+      // 上改不了名）→ 这次照旧用旧名字，下次命中再改，不重新合成。
+      return await legacy.exists() ? legacy : audio;
+    }
+  }
 
   /// 已发布的缓存；元数据或音频缺失 / 不一致时返回 null（调用方重合成）。
   Future<TtsCachedAudio?> lookup(String key) async {
@@ -109,7 +146,7 @@ class TtsAudioCache extends EngineChangeNotifier {
       final Object? duration = raw['durationMs'];
       final Object? size = raw['bytes'];
       if (format == null || duration is! int || size is! int) return null;
-      final File audio = File(audioPathFor(key));
+      final File audio = await _publishedAudio(key, format);
       if (!await audio.exists() || await audio.length() != size) return null;
       // 最近使用时间 = 元数据 mtime，淘汰按它排。
       unawaited(meta.setLastModified(DateTime.now()).catchError((Object _) {}));
@@ -161,8 +198,12 @@ class TtsAudioCache extends EngineChangeNotifier {
         // 让调度器把整条朗读判失败停下。本次的 .part 由 finally 清掉。
         final TtsCachedAudio? published = await lookup(key);
         if (published != null) return published;
-        final File audio = File(audioPathFor(key));
-        if (await audio.exists()) await audio.delete();
+        // 走到这里说明没有可用的已发布条目：同键的残留（含另一种容器的）先删掉，
+        // 一个键只留一份音频。
+        for (final File stale in _audioCandidates(key)) {
+          if (await stale.exists()) await stale.delete();
+        }
+        final File audio = _audio(key, format);
         await part.rename(audio.path);
         final File meta = _meta(key);
         final File metaPart = File('${meta.path}.part');
@@ -245,7 +286,7 @@ class TtsAudioCache extends EngineChangeNotifier {
   /// 丢弃一句的缓存（「重新生成」）。正在被使用的不删，返回 false。
   Future<bool> remove(String key) => _serialized(() async {
     if (isPinned(key)) return false;
-    for (final File f in <File>[_meta(key), File(audioPathFor(key))]) {
+    for (final File f in <File>[_meta(key), ..._audioCandidates(key)]) {
       if (await f.exists()) await f.delete();
     }
     return true;
