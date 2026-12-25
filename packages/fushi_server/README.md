@@ -41,7 +41,7 @@ fushi_server/
 
 - Linux：glibc ≥ 2.35（Debian 12 / Ubuntu 22.04 及以后）。内置 torrent 引擎与 onnxruntime 都随包、静态，不用装 `libtorrent-rasterbar` / `libssl`。CI 产物（`build-multiplatform.yml`）与正式发布包（`release-server.yml`）都在 ubuntu-22.04 上编，出包前 `.github/scripts/check_glibc_baseline.sh` 对 bundle 里每个 ELF 跑 `objdump -T`，要求的 GLIBC_ 版本超过这里写的基线就判红（基线数字只在该脚本与本句两处，改一处必须改另一处）。
 - `ffmpeg` / `ffprobe`：视频封面抽帧、ASR 音轨解码、下载后转封装。不在 PATH 时在配置里写 `ffmpeg:` / `ffprobe:` 路径（直接生效，不需要环境变量；`FUSHI_FFMPEG` 仍认，配置优先）。
-- 局域网自动发现（可选）：`avahi-utils`（有 `avahi-publish` 就广播 `_fushi-sync._tcp`；没有也能手输地址配对）。
+- 局域网自动发现（可选）：`avahi-utils`（有 `avahi-publish` 就广播 `_fushi-sync._tcp`；没有也能手输地址配对；广播程序中途退出时日志写明原因，按 5 秒起、最多 5 分钟的间隔重启）。
 
 本机自己构建（任何平台，需 Dart SDK ≥ 3.8）：
 
@@ -93,6 +93,15 @@ WantedBy=multi-user.target
 - **75 = 冲突**：数据目录被另一个 fushi_server（serve 或离线命令）占着、端口被占。重启也解决不了，
   `RestartPreventExitStatus=75` 让服务停下（`systemctl status` 里是 `status=75/TEMPFAIL`），而不是
   反复重启直到撞上启动频率上限。解决占用后 `systemctl restart fushi_server`。
+
+停机（`systemctl stop`、Ctrl+C、远程更新装完）先等正在写的备份写完，其余收尾最多 60 秒：超过就强制
+退出，退出码不变（远程更新仍是 10）。环境变量 `FUSHI_SERVER_STOP_DEADLINE_MS=<毫秒>` **只给测试用**：改短这个
+时限（启动打警告），别在正式部署里设。
+
+`<data>/logs/fushi_server.log` 写不进去时（盘满、目录只读）服务照常跑，那段时间的日志只在 stderr 与
+WebUI「日志」里，每 30 秒再试一次文件；写满 8 MB 滚动成 `fushi_server.log.1`。stdout / stderr 自己写失败
+（重定向到写满的盘、接管道的程序退出了）时服务也照常跑，但**直到重启都不再往那里输出**（腾出空间也不恢复，
+含 stdout 上的配对 PIN）；日志文件不受影响，它自己恢复后照常写。
 
 `User=` 要对安装目录有写权限（换包是在 `bin/`、`lib/` 里改名）。
 
@@ -599,6 +608,7 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
     库根扫描刮出来的作品不自动补，免得第一次扫大库就逐集打一遍字幕站，要补用 `videos subtitle backfill`）。
   - 下载后缺字幕的定期重试：下载管线起着时，启动先看一轮、之后每 30 分钟看一眼；下载完成 14 天内、
     字幕行还是 `unavailable` 的分集每 6 小时重找一次（连载番字幕常晚一两天上传），装上了任务字幕行标 `placed`。
+    停机会中断在途的那一次搜索 / 下载，被打断的分集不算试过。
 - 补字幕前的 AI 候选重排：配了 `ai:` 段时，下载候选之前交那一家排「先试哪几条」（每次补字幕最多一次请求，
   失败按原序）；没有 `ai:` 段不发任何 AI 请求。
 
