@@ -2,8 +2,9 @@
 /// 服务端的复习库。
 ///
 /// - 默认关；开了也默认只听本机（`ankiconnect.bind: 127.0.0.1`）。非回环地址没配 key 时拒绝起（不在局域网裸开）。
-/// - AnkiConnect 没有 profile 字段，**按 key 选 profile**：`profile_keys` 里的 key → 那份；共用 `api_key`、
-///   或本机来的不带 key 的请求 → 默认 profile。key 不对 → 交给默认那份的处理器，按 AnkiConnect 语义回错。
+/// - AnkiConnect 没有 profile 字段，**按 key 选 profile**：`profile_keys` 里的 key → 那份；共用 `api_key` →
+///   默认 profile。共用 key 与提供中各份的专用 key 设了任意一个，本机请求也必须带对 key，不带 / 不对 → 交给默认
+///   那份的处理器，按 AnkiConnect 语义回错；一个都没设时只收本机请求，落默认 profile。
 /// - 每份 profile 一个 [SrsAnkiConnectEndpoint]（引擎同一份实现：Origin 白名单、回环限制、包体上限）；写入后
 ///   那份 profile 自己发出去（[ServerSrsProfile] 订着库的变更流；只存媒体的走 [ServerSrsProfile.storeMedia]）。
 /// - 没有界面：`guiBrowse` / `guiEditNote` 回「不支持」。
@@ -65,7 +66,7 @@ class ServerAnkiConnect {
       await _close();
       return;
     }
-    final String? problem = cfg.startProblem;
+    final String? problem = cfg.startProblem(_srs.servedUids);
     if (problem != null) {
       lastError = problem;
       engineLog.log('ServerAnkiConnect', StateError(problem));
@@ -120,7 +121,9 @@ class ServerAnkiConnect {
       }
       raw = body;
     }
-    final ({String uid, String? key})? route = _route(_keyOf(raw));
+    final ({String uid, String? key})? route = _route(
+      _keyOf(raw) ?? SrsAnkiConnectEndpoint.headerKey(request),
+    );
     if (route == null) {
       // 复习库在升级到新代 / 升级受阻：说清楚是哪一种（同为 503，不是 500）。
       return shelf.Response(
@@ -165,23 +168,29 @@ class ServerAnkiConnect {
   /// [key] → 去哪份 profile、交给处理器核对的 key。没有可用的 profile（含还在打开）→ null。
   ({String uid, String? key})? _route(String? key) {
     final ServerAnkiConnectConfig cfg = _config();
+    final List<String> served = _srs.servedUids;
     if (key != null) {
-      for (final MapEntry<String, String> e in cfg.profileKeys.entries) {
-        if (e.value.isNotEmpty && e.value == key) {
+      for (final MapEntry<String, String> e
+          in cfg.servedProfileKeys(served).entries) {
+        if (e.value == key) {
           if (_srs.storeFor(e.key) == null) return null;
           return (uid: e.key, key: key);
         }
       }
+      // 客户端还拿着已停止提供的那份的 key：回不可用。当成不认识的 key，没设别的 key 时会把卡加进默认那份。
+      if (key != cfg.apiKey && cfg.profileKeys.containsValue(key)) return null;
     }
     final String? def = _srs.storeFor(_srs.defaultMiningProfile)?.profileUid;
     if (def == null) return null;
-    // 共用 key 或者不带 key（端点自己限回环）；key 不对时交给处理器按 AnkiConnect 语义回错。
+    // 不带 key / key 不对时由处理器拿这里给的 key 核对，按 AnkiConnect 语义回错。
     if (cfg.apiKey.isNotEmpty) return (uid: def, key: cfg.apiKey);
-    if (key != null && cfg.hasAnyKey) return (uid: def, key: _kNoSuchKey);
+    if (cfg.hasAnyKey(served)) return (uid: def, key: _kNoSuchKey);
+    // 一个 key 都没设：端点自己限回环。
     return (uid: def, key: null);
   }
 
-  /// 配了 profile key 却没有共用 key 时，带了不认识的 key 的请求：处理器拿它核对，必然不等，按 AnkiConnect 回错。
+  /// 配了 profile key 却没有共用 key 时，不带 key 或带了不认识的 key 的请求：处理器拿它核对，必然不等，按
+  /// AnkiConnect 回错。
   static const String _kNoSuchKey = '\u0000no-such-key';
 
   SrsAnkiConnectEndpoint _endpointFor(String uid) =>

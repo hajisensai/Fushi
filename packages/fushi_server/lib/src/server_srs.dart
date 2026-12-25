@@ -1082,6 +1082,9 @@ class ServerSrs {
     readMedia: _readMedia,
   );
 
+  /// 配置里选了要提供的 profile uid（库开没开都算）。
+  List<String> get servedUids => _config().profiles;
+
   /// 提供中的 profile（按配置顺序）。
   List<ServerSrsProfile> get profiles => <ServerSrsProfile>[
     for (final String uid in _config().profiles)
