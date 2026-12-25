@@ -2592,7 +2592,7 @@ void main() {
             name: 'cloud-1',
             platform: DistPlatform.linux,
             slots: 1,
-            memBudgetMb: 16384,
+            capabilities: const <String>{},
             cloud: true,
             healthy: false,
             sparing: sparing,

@@ -92,6 +92,8 @@
   - `dart tool/sched.dart stop`：让调度器退休（不再接新活、跑完在途的再退）；`dart tool/sched.dart ensure`：确保有一个在跑并打印 pid。
 - **关掉调度器**：`CI=true`、`FUSHI_HEAVY=off`、或进程环境里有父进程的授权（`FUSHI_HEAVY_LEASE`，嵌套在 heavy 底下的工具）时客户端进入 off 模式：不连、不起调度器，本机租约立即给（无槽），作业的每一批都交回本机跑。
 
+- **云端会话里也一样**（代数 79）：在云端写代码的会话跑自己的调度器，活多到值得时自己叫云端机器；云端没权限做的用 `fushi-handoff` 转交本机。装法见 [cloud-units.md](cloud-units.md#在云端写代码的会话)。
+
 ## 2. 架构
 
 - **单一常驻调度器**（`fushi/tool/sched.dart serve` + `sched_daemon.dart`）是唯一决定「重活何时、在哪台机器跑」的地方。`heavy.dart`、`dist_test.dart`、`pre_push_check.dart`、`flutter_test_failures.dart` 全是它的客户端（`sched_client.dart`，入口统一经 `sched_entry.dart` 的 `SchedEntry`）。
