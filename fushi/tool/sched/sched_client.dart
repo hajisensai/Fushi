@@ -141,6 +141,7 @@ class SchedJobRequest {
     this.nodes,
     this.light = false,
     required this.worktreeExclusive,
+    this.localCopies = false,
     this.runKey,
     this.waitMax,
     this.maxRun,
@@ -170,6 +171,12 @@ class SchedJobRequest {
   final Set<String>? nodes;
   final bool light;
   final bool worktreeExclusive;
+
+  /// Its local batches need not run in the worktree: any that finds it taken
+  /// runs in a checkout of its own (sched_local_checkouts.dart), so the
+  /// scheduler need not keep them apart ([worktreeExclusive]) -- one of
+  /// kSchedLocalCopiesGeneration or later is not asked to.
+  final bool localCopies;
   final String? runKey;
   final Duration? waitMax;
 
@@ -1119,7 +1126,9 @@ class _DaemonClient implements SchedClient {
         prepareKey: r.prepareKey,
         nodes: r.nodes,
         light: r.light,
-        worktreeExclusive: r.worktreeExclusive,
+        worktreeExclusive:
+            r.worktreeExclusive &&
+            !(r.localCopies && generation >= kSchedLocalCopiesGeneration),
         runKey: r.runKey,
         waitMax: r.waitMax,
         maxRun: r.maxRun,

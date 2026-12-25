@@ -122,6 +122,7 @@ import 'test_flow/heavy_android_key.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_command_check.dart';
+import 'test_flow/dist_node_fault.dart' show kDistNodeFaultsFile;
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_i18n.dart';
 import 'test_flow/heavy_job.dart';
@@ -850,6 +851,10 @@ class _Heavy {
           outputDir: out.path,
           memScope: remoteTestMemScope,
         ),
+        platforms: distWorkerPlatforms(
+          heavyOffloadConfig(Platform.environment, '$_repoRoot/fushi'),
+        ),
+        faults: File('${heavyStateDir().path}/$kDistNodeFaultsFile'),
       ),
     );
     w.watch?.cancel();

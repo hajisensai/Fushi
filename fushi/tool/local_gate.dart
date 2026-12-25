@@ -639,7 +639,11 @@ GateVerdict verdictFromReds(
     for (final GateRed r in reds)
       if (r.kind == GateRedKind.fresh) r,
   ];
-  final int old = reds.length - fresh.length;
+  final List<GateRed> machine = <GateRed>[
+    for (final GateRed r in reds)
+      if (r.kind == GateRedKind.machine) r,
+  ];
+  final int old = reds.length - fresh.length - machine.length;
   if (fresh.isNotEmpty) {
     final List<String> subjects = <String>{
       for (final GateRed r in fresh) r.subject,
@@ -648,17 +652,35 @@ GateVerdict verdictFromReds(
       false,
       '${fresh.length} new red(s) in ${subjects.length}: '
       '${subjects.take(3).join(', ')}${subjects.length > 3 ? ', ...' : ''}'
-      '${old == 0 ? '' : '; $old pre-existing'}',
+      '${old == 0 ? '' : '; $old pre-existing'}'
+      '${machineRedsText(machine)}',
       reds: reds,
       suites: suites,
     );
   }
   return GateVerdict(
     true,
-    'no new red ($ran); $old pre-existing',
+    'no new red ($ran); $old pre-existing${machineRedsText(machine)}',
     reds: reds,
     suites: suites,
   );
+}
+
+/// The [GateRedKind.machine] ones of [reds] in a few words, to go behind a
+/// summary: how many suites were red on which machine alone. '' when none.
+String machineRedsText(Iterable<GateRed> reds) {
+  final Map<String, Set<String>> byNode = <String, Set<String>>{};
+  for (final GateRed r in reds) {
+    if (r.kind == GateRedKind.machine) {
+      (byNode[r.node ?? '?'] ??= <String>{}).add(r.subject);
+    }
+  }
+  return <String>[
+    for (final MapEntry<String, Set<String>> e in byNode.entries)
+      "; ${e.value.length} suite(s) ${e.key}'s own fault: "
+          '${e.value.take(2).map((String s) => s.split('/').last).join(', ')}'
+          '${e.value.length > 2 ? ', ...' : ''}',
+  ].join();
 }
 
 /// [v] with its pre-existing reds checked against [registry]: green only
@@ -2328,7 +2350,11 @@ Future<int> _gate(LocalGateOptions o) async {
       void listReds(String item, GateVerdict v) {
         for (final GateRed r in v.reds) {
           stdout.writeln(
-            '    [$item] ${r.kind == GateRedKind.fresh ? 'NEW' : 'pre-existing'}: $r',
+            '    [$item] ${switch (r.kind) {
+              GateRedKind.fresh => 'NEW',
+              GateRedKind.preexisting => 'pre-existing',
+              GateRedKind.machine => 'MACHINE FAULT',
+            }}: $r',
           );
         }
       }
@@ -2635,12 +2661,14 @@ Future<int> _gate(LocalGateOptions o) async {
             final String subject = package == null
                 ? s.suite
                 : '$package/${s.suite}';
-            suites[s.suite] =
-                reds.any(
-                  (GateRed r) =>
-                      r.subject == subject && r.kind == GateRedKind.fresh,
-                )
+            final Set<GateRedKind> kinds = <GateRedKind>{
+              for (final GateRed r in reds)
+                if (r.subject == subject) r.kind,
+            };
+            suites[s.suite] = kinds.contains(GateRedKind.fresh)
                 ? kSuiteRed
+                : kinds.contains(GateRedKind.machine)
+                ? kSuiteMachine
                 : kSuitePreexisting;
           }
           final GateVerdict c = verdictFromReds(
@@ -3131,6 +3159,9 @@ Future<int> _gate(LocalGateOptions o) async {
                 .where((GateRed r) => r.kind == GateRedKind.preexisting)
                 .length,
       );
+      final String machine = machineRedsText(<GateRed>[
+        for (final GateVerdict v in verdicts.values) ...v.reds,
+      ]);
       // `gate` only when the whole gate ran: an --only subset is not the gate.
       final bool whole = o.items.length == kLocalGateItems.length;
       if (green && whole && o.postStatus) {
@@ -3143,7 +3174,7 @@ Future<int> _gate(LocalGateOptions o) async {
             description:
                 'no new red in any local-gate item'
                 '${preexisting == 0 ? '' : ' ($preexisting pre-existing, all in open BUGs)'}'
-                ' in ${_elapsed(wall.elapsed)}',
+                ' in ${_elapsed(wall.elapsed)}$machine',
           ),
         );
         stdout.writeln(
@@ -3156,7 +3187,7 @@ Future<int> _gate(LocalGateOptions o) async {
         'LOCAL GATE: ${green ? 'PASSED' : 'FAILED'} - $sha in '
         '${_elapsed(wall.elapsed)}; '
         '${o.items.map((String i) => '$i ${verdicts[i]?.ok ?? false ? 'ok' : 'red'}${reusedFrom.containsKey(i) ? ' (reused)' : ''}').join(', ')}'
-        '${preexisting == 0 ? '' : '; $preexisting pre-existing red(s)'}',
+        '${preexisting == 0 ? '' : '; $preexisting pre-existing red(s)'}$machine',
       );
       return green ? 0 : 1;
     }();
@@ -3616,9 +3647,15 @@ Future<GateVerdict> _runUnits({
       'contributed ${ranHere.length} verified units; $who',
     );
   }
+  final List<GateRed> machine = <GateRed>[
+    for (final GateRed r in preexisting)
+      if (r.kind == GateRedKind.machine) r,
+  ];
   if (covering != null) {
-    return GateVerdict.pass(
+    return GateVerdict(
+      true,
       '$total/$total units green (digest $covering; $who)',
+      reds: machine,
     );
   }
   if (missing.isEmpty) {
@@ -3627,7 +3664,7 @@ Future<GateVerdict> _runUnits({
       true,
       '${total - pre.length}/$total units green, '
       '${pre.isEmpty ? '' : 'unit(s) ${pre.join(',')} without a new red but not wholly green '}'
-      '(digest $digest; $who)',
+      '(digest $digest; $who)${machineRedsText(machine)}',
       reds: preexisting,
     );
   }
