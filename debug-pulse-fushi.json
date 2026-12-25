@@ -1,12 +1,46 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T04:06:08Z",
+ "generatedAt": "2026-12-25T04:56:45Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "2c4776e5524f6e88e7d9ecd58f535905bfa5d022",
-  "seq": 40235
+  "sha": "7be616067632bd1ddf813fc555d47acd2cc05def",
+  "seq": 40245
  },
  "builds": [
+  {
+   "seq": 40234,
+   "version": "3.4.2",
+   "sha": "613a4e6b72f4bae3b22518d5e43a1f63454317d0",
+   "unknown": false,
+   "publishedAt": "2026-12-25T04:56:25Z",
+   "testflight": true,
+   "baseSeq": 40183,
+   "prs": [
+    5834
+   ],
+   "direct": [
+    {
+     "sha": "fb76f6b8adaca75799a3121f66d3083f916fbd37",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289191"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 40183,
    "version": "3.4.2",
@@ -42,36 +76,9 @@
    "unknown": false,
    "publishedAt": "2026-12-25T00:27:17Z",
    "testflight": true,
-   "baseSeq": 39774,
-   "prs": [
-    5808
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 39774,
-   "version": "3.4.2",
-   "sha": "811fcb466b76eaf2fda7c6a1dbe07462c88223dc",
-   "unknown": false,
-   "publishedAt": "2026-12-24T19:08:47Z",
-   "testflight": true,
    "baseSeq": 39644,
    "prs": [
+    5808,
     5802,
     5800,
     5798,
@@ -85,8 +92,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51626694102"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -137,38 +143,34 @@
   }
  ],
  "pending": {
-  "headSha": "2c4776e5524f6e88e7d9ecd58f535905bfa5d022",
-  "headSeq": 40235,
+  "headSha": "7be616067632bd1ddf813fc555d47acd2cc05def",
+  "headSeq": 40245,
   "prs": [
-   5834
+   5831
   ],
   "direct": [
    {
     "sha": "2c4776e5524f6e88e7d9ecd58f535905bfa5d022",
     "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "fb76f6b8adaca75799a3121f66d3083f916fbd37",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289191"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401597"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
    }
   }
  },
@@ -270,6 +272,15 @@
    "mergedAt": "2026-12-25T01:35:37Z",
    "additions": 139565,
    "deletions": 25375,
+   "labels": []
+  },
+  "5831": {
+   "number": 5831,
+   "title": "fix(sched): 能外派的测试不再压在本机，改调度器的分支也能上云（BUG-6499）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T04:43:01Z",
+   "additions": 445,
+   "deletions": 105,
    "labels": []
   },
   "5834": {
