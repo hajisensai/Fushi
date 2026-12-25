@@ -180,33 +180,45 @@ final class _TerminalSafeSink implements StringSink {
 /// 外加参数还没解析出来的出口 [CommandIo.forUnparsedArgs]），命令拿传进来的那一个，不自己建、
 /// 不换 json 位——守卫按构造点账本钉住。直接给 [json] 的构造留给测试注入。
 class CommandIo {
-  const CommandIo({StringSink? out, StringSink? err, this.json = false})
-    : _out = out,
-      _err = err;
+  const CommandIo({
+    StringSink? out,
+    StringSink? err,
+    this.json = false,
+    this.streaming = false,
+  }) : _out = out,
+       _err = err;
 
   /// 一次调用的输出端：`--json` 位取自 [results] 的整条命令链（[commandChainWantsJson]）。
   /// CLI 的分发处建一次，传给命令；命令层不自己建。
   CommandIo.forCommand(ArgResults results, {StringSink? out, StringSink? err})
     : _out = out,
       _err = err,
-      json = commandChainWantsJson(results);
+      json = commandChainWantsJson(results),
+      streaming = _commandChainFollows(results);
 
   /// 参数表解析失败（[FormatException]）时的输出端：没有解析结果可走命令链，`--json`
-  /// 位就看原始参数里（`--` 之前）有没有 `--json`，失败照样经 [fail] 给 stdout 一份
-  /// `{"ok":false,…}`。只给分发处的解析失败出口用。
+  /// 位（[streaming] 同理）就看原始参数里（`--` 之前）有没有 `--json`，失败照样经
+  /// [fail] 给 stdout 一份 `{"ok":false,…}`。只给分发处的解析失败出口用。
   CommandIo.forUnparsedArgs(
     List<String> args, {
     StringSink? out,
     StringSink? err,
   }) : _out = out,
        _err = err,
-       json = args.takeWhile((String a) => a != '--').contains('--json');
+       json = args.takeWhile((String a) => a != '--').contains('--json'),
+       streaming = args
+           .takeWhile((String a) => a != '--')
+           .any((String a) => a == '--follow' || a == '-f');
 
   final StringSink? _out;
   final StringSink? _err;
 
   /// 是否以 JSON 输出结果。
   final bool json;
+
+  /// 持续输出（`--follow`）：读的一方按行解析，所以失败文档也只占一行。跟着这次调用走，
+  /// 不由命令逐处传——连上之前（读配置、证书）的失败不经过命令。
+  final bool streaming;
 
   /// 结果（人读文本或 `--json` 的 JSON）。缺省取进程的 stdout，取用时才解析，
   /// 以便 CLI 入口的 stdout 隔离先接管。人读文本剥掉终端控制字符；JSON 是
@@ -238,7 +250,7 @@ class CommandIo {
 
   /// 统一的错误出口：原因打到 stderr；`--json` 时同时在 stdout 给一个
   /// `{"ok":false,...}`，脚本不用解析 stderr 也能拿到原因；返回 [code] 便于
-  /// `return io.fail(...)`。
+  /// `return io.fail(...)`。[streaming] 时失败文档只占一行。
   ExitCode fail(
     ExitCode code,
     String message, {
@@ -246,12 +258,13 @@ class CommandIo {
   }) {
     err.writeln(message);
     if (json) {
-      writeJson(<String, Object?>{
+      final Map<String, Object?> document = <String, Object?>{
         'ok': false,
         'exitCode': code,
         'error': message,
         ...extra,
-      });
+      };
+      out.writeln(streaming ? jsonLine(document) : formatJson(document));
     }
     return code;
   }
@@ -277,6 +290,15 @@ bool commandChainWantsJson(ArgResults results) {
   while (level != null) {
     if (wantsJson(level)) return true;
     level = level.command;
+  }
+  return false;
+}
+
+bool _commandChainFollows(ArgResults results) {
+  for (ArgResults? level = results; level != null; level = level.command) {
+    if (level.options.contains('follow') && level['follow'] == true) {
+      return true;
+    }
   }
   return false;
 }

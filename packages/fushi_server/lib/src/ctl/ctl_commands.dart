@@ -567,7 +567,8 @@ Future<ExitCode> _upload(
   return kExitOk;
 }
 
-/// `ctl logs -f`：轮询 `/logs`，只打印新出现的行。
+/// `ctl logs -f`：轮询 `/logs`，只打印新出现的行；`--json` 时一行一个 `{"line": …}`，断开时
+/// 最后一行是失败文档。
 Future<ExitCode> _followLogs(
   CtlCommandContext ctx,
   CtlConnect connect,
@@ -593,7 +594,9 @@ Future<ExitCode> _followLogs(
         ? raw.map((Object? l) => '$l').toList()
         : const <String>[];
     for (final String line in newLogLines(previous, current)) {
-      io.out.writeln(line);
+      io.out.writeln(
+        io.json ? jsonLine(<String, Object?>{'line': line}) : line,
+      );
     }
     previous = current;
     if (!options.keepFollowing()) return kExitOk;

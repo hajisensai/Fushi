@@ -808,6 +808,15 @@ sync peers [--json] | sync forget <url> --yes''',
         return kExitOk;
       } on SyncRemoteException catch (x) {
         return io.fail(x.exitCode, x.message);
+      } on FormatException catch (x) {
+        // 没写长度的响应在对端断开时只是「正文到此为止」，读到的是半截 JSON。
+        return io.fail(
+          kExitProtocol,
+          tr(
+            'host 回的内容不完整或不是合法 JSON: ${x.message}',
+            'The host replied with incomplete or invalid JSON: ${x.message}',
+          ),
+        );
       } finally {
         remote.close();
       }

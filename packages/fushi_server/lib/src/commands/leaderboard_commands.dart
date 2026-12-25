@@ -660,15 +660,14 @@ class _Session {
         ? null
         : describeLeaderboardError(remoteError);
     if (io.json) {
-      io.writeJson(<String, Object?>{
-        'ok': failure == null,
-        if (failure != null) ...<String, Object?>{
-          'exitCode': failure.code,
-          'error': failure.message,
-        },
-        ...local,
-        if (self != null) 'remote': self.toJson(),
-      });
+      // 失败时本机状态并进下面 fail 的那一份，stdout 只有一个 JSON。
+      if (failure == null) {
+        io.writeJson(<String, Object?>{
+          'ok': true,
+          ...local,
+          if (self != null) 'remote': self.toJson(),
+        });
+      }
     } else {
       io.out.writeln(
         tr(
@@ -704,7 +703,7 @@ class _Session {
       }
     }
     if (failure != null) {
-      return io.fail(failure.code, failure.message);
+      return io.fail(failure.code, failure.message, extra: local);
     }
     return kExitOk;
   }

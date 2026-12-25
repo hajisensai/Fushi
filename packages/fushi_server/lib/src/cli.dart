@@ -32,15 +32,19 @@ import 'package:fushi_engine/sync/interconnect_host_runtime.dart'
     show revokeInterconnectPairedPeer;
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
+import 'package:http/http.dart' as http;
 import 'package:fushi_engine/asr/asr_host_job_runner.dart'
     show asrAudioProfileForJob, parseAsrAudioProfile;
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_task_outcomes.dart'
+    show scrapeSweepTaskOutcome;
 import 'package:fushi_server/src/admin/admin_server.dart';
 import 'package:fushi_server/src/backup/server_backup.dart'
     show kServerFreeBytesOverrideEnv, serverFreeBytesOverride;
 import 'package:fushi_server/src/backup/server_backup_scheduler.dart';
+import 'package:fushi_server/src/commands/cli_environment_error.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_server/src/commands/cli_modules.dart';
@@ -302,7 +306,23 @@ Future<ExitCode> runFushiServerCli(List<String> args) async {
     // fushidicts，其余命令首次用到的库）在这里报出加载器的逐候选原因与修法，并以 69
     // （EX_UNAVAILABLE）退出，不带着缺库的引擎继续。
     return ctx.io.fail(kExitUnavailable, '$e');
+  } on IOException catch (e, stack) {
+    return _failEnvironment(ctx, e, stack);
+  } on TimeoutException catch (e, stack) {
+    return _failEnvironment(ctx, e, stack);
+  } on http.ClientException catch (e, stack) {
+    return _failEnvironment(ctx, e, stack);
   }
+}
+
+/// 环境错误经统一出口报（`--json` 时 stdout 也有失败文档），堆栈只在 `--verbose` 时给；
+/// 不认识的原样抛回去。
+ExitCode _failEnvironment(CliContext ctx, Object error, StackTrace stack) {
+  final ({ExitCode code, String message})? failure =
+      describeCliEnvironmentError(error);
+  if (failure == null) Error.throwWithStackTrace(error, stack);
+  if (ctx.verbose) ctx.io.err.writeln('$error\n$stack');
+  return ctx.io.fail(failure.code, failure.message);
 }
 
 Future<ExitCode> _dispatch(
@@ -380,11 +400,21 @@ Future<ExitCode> _init(
       ),
     );
   }
+  final int? port = int.tryParse((command['port'] as String).trim());
+  if (port == null || port < 1 || port > 65535) {
+    return io.fail(
+      kExitUsage,
+      tr(
+        '--port 要是 1–65535 的整数，收到 "${command['port']}"',
+        '--port must be an integer from 1 to 65535, got "${command['port']}"',
+      ),
+    );
+  }
   final String dataDir =
       command['data-dir'] as String? ?? p.join(configFile.parent.path, 'data');
   ServerConfig config = ServerConfig.defaults(dataDir: p.absolute(dataDir));
   config = config.copyWith(
-    port: int.tryParse(command['port'] as String) ?? ServerConfig.defaultPort,
+    port: port,
     deviceName: command['device-name'] as String? ?? config.deviceName,
     language: command['language'] as String? ?? outputLanguage,
     adminToken: FushiSyncServer.generateToken(),
@@ -605,6 +635,7 @@ Future<ExitCode> _scan(
   for (final String err in summary.errors) {
     io.out.writeln('  ! $err');
   }
+  VideoScrapeSweepRound? scraped;
   final bool hasVideoRoot = rt.config.libraries.any(
     (LibraryRootConfig l) => l.kind == SourceLibraryKind.video,
   );
@@ -622,12 +653,14 @@ Future<ExitCode> _scan(
           'Fetching metadata (only for titles never identified)…',
         ),
       );
-      final VideoScrapeSweepRound round = await videoScrape.sweep();
+      final VideoScrapeSweepRound round = scraped = await videoScrape.sweep();
       final Map<String, Object?> st = videoScrape.status();
       // 按这一轮自己的结果报：批次出错 / 被取消不说「刮削完成」。
       final String outcome = switch (round.status) {
         VideoScrapeSweepStatus.completed =>
-          '${tr('刮削完成', 'Metadata done')}: ${st['lastReport']}',
+          scrapeSweepFailed(round)
+              ? '${tr('刮削失败，一部都没成', 'Metadata fetch failed for every title')}: ${st['lastReport']}'
+              : '${tr('刮削完成', 'Metadata done')}: ${st['lastReport']}',
         VideoScrapeSweepStatus.nothingToDo =>
           '${tr('刮削完成', 'Metadata done')}: '
               '${tr('没有需要刮削的作品', 'nothing to fetch')}',
@@ -657,11 +690,21 @@ Future<ExitCode> _scan(
       videoScrape.close();
     }
   }
-  return batchExitCode(
-    done: summary.handledItems,
-    failed: summary.errors.length,
-  );
+  return scanExitCode(summary, scraped);
 }
+
+/// 补刮这一轮整个没做成（批次出错 / 被取消 / 一部都没成且有出错），与 admin 的补刮任务同一个判据。
+bool scrapeSweepFailed(VideoScrapeSweepRound round) =>
+    !scrapeSweepTaskOutcome(round, result: const <String, Object?>{}).succeeded;
+
+/// `scan` 的退出码：补刮整个没做成算一项失败；没跑补刮时 [scraped] 是 null。
+ExitCode scanExitCode(ScanSummary summary, VideoScrapeSweepRound? scraped) =>
+    batchExitCode(
+      done: summary.handledItems,
+      failed:
+          summary.errors.length +
+          (scraped != null && scrapeSweepFailed(scraped) ? 1 : 0),
+    );
 
 Future<ExitCode> _status(ServerRuntime rt, CommandIo io) async {
   final List<FushiPairedPeerRow> peers = await rt.db.getPairedPeers();

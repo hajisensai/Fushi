@@ -150,7 +150,7 @@ Future<ExitCode> runCtlDownloadAdd(
         kExitUnavailable,
         tr(
           '下载 .torrent 超时: $torrent',
-          'Timed io.out downloading .torrent: $torrent',
+          'Timed out downloading .torrent: $torrent',
         ),
       );
     }

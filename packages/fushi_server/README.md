@@ -307,7 +307,7 @@ WebUI「设置」页改的就是这个文件；端口 / TLS / 绑定 / torrent /
 命令行的帮助、提示与报错按配置里的 `language` 出（新装英文，旧配置没写按中文）；一次性改用 `FUSHI_LANGUAGE=zh fushi_server …`。
 
 ```
-fushi_server init [--language en|zh]  生成配置（--language 写进配置，缺省 en）
+fushi_server init [--language en|zh] [--port N]  生成配置（--language 写进配置，缺省 en；--port 要在 1–65535，写错退 64 且不写文件）
 fushi_server serve [--scan] [--[no-]prune]   起服务（Ctrl-C / SIGTERM 优雅停）；--no-prune 对本进程所有扫描生效
 fushi_server scan [--[no-]prune] [--[no-]scrape]   扫描 libraries[] 入库，随后同步补刮（不起服务）
 fushi_server status                    打印库/配对概况
@@ -462,8 +462,11 @@ fushi_server ctl host <METHOD> <互联路径> ['<json>']       直调任意互�
 `FUSHI_ADMIN_TOKEN`（只在给了 `--url` 时读；也可用 `--token`，但会留在进程列表与 shell 历史里）。`--json` 原样输出。退出码：0 成功、1 服务端拒绝、
 11 批量写操作只做成了一部分（离线的 `import` / `scan` 等同；`--json` 里
 是 `partial: true` 而不是 `ok: false`；`ctl upload` 中途断线或鉴权失效仍退对应的原因码，已传完的
-列在 `uploaded` 里）、64 用法错误、
+列在 `uploaded` 里；离线 `scan` 的补刮整个没做成也算一项失败）、64 用法错误、
 69 连不上、75 冲突（409）、77 鉴权失败。完整动作表见 `fushi_server --help`。
+
+命令中途遇到网络断开、超时、外部程序起不来退 69，文件读写失败退 1，只报一句原因，堆栈加 `--verbose` 看；程序自己的
+错误不在此列，照旧带堆栈以 255 退出。
 
 **`downloads add` 的 .torrent 与文件选择**：`--torrent` 是 http(s) 地址时 CLI 自己下载（走
 `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`），用引擎的同一个解析器读文件清单；`--select`（不区分大小写的
@@ -528,7 +531,9 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 两个进程同开一份库，把 `data_dir` 放到支持锁的本地磁盘上。
 
 **`--json` 的 stdout**：只有最终那一个 JSON 文档（Linux / macOS 在 fd 层把后台 isolate 与原生库的
-打印整体改道 stderr），可直接 `| jq`；进度与诊断一律在 stderr。
+打印整体改道 stderr），可直接 `| jq`；进度与诊断一律在 stderr。失败时那一份是 `{"ok": false, "exitCode": …, "error": …}`。
+`ctl jobs submit` 给 `{"jobId": …}`，加 `-o` 时再带 `"file"`；`ctl jobs result` 的文本产物包成 `{"jobId", "result"}`。
+唯一的例外是持续输出的 `ctl logs -f --json`：一行一个 `{"line": …}`，断开、或一开始就没连上时，最后一行是失败文档。
 
 ## admin API（WebUI 用的那套）
 
