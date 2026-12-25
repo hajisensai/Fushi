@@ -228,6 +228,8 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     programs: <String>{'javac'},
     viaScripts: false,
     since: 72,
+    // A Mac's stand-in for the compiler it lacks.
+    faults: <String>[r'Unable to locate a Java Runtime'],
   ),
   DistHostExecutable(
     capability: 'dbus-daemon',

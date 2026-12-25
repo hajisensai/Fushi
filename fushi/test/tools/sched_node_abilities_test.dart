@@ -55,6 +55,16 @@ void main() {
     test('every one the system refusing what the tests need: the node', () {
       expect(_lacks(<String>[_error(_refused)]), <String>{'dir-links'});
       expect(
+        _lacks(<String>[
+          _error(
+            'Expected: <0>\n  Actual: <1>\nProduction Java must compile: \n'
+            'The operation couldn’t be completed. Unable to locate a Java '
+            'Runtime.\n',
+          ),
+        ], on: DistPlatform.macos),
+        <String>{'jdk'},
+      );
+      expect(
         _lacks(<String>['{"type":"start"}', _error(_refused), _error(_noKey)]),
         <String>{'dir-links', 'dpapi'},
       );
@@ -248,6 +258,46 @@ void main() {
         (await schedProbeLocalExecutables()).difference(<String>{'chrome'}),
       );
     });
+
+    test(
+      'a javac that does not run is no JDK, one that runs is (BUG-6871)',
+      () async {
+        final Directory bin = Directory('${home.path}/bin')..createSync();
+        for (final int code in <int>[1, 0]) {
+          File(
+            '${bin.path}/javac',
+          ).writeAsStringSync('#!/bin/sh\nexit $code\n');
+          if (Platform.isWindows) {
+            File(
+              '${bin.path}/javac.bat',
+            ).writeAsStringSync('@exit /b $code\r\n');
+          } else {
+            Process.runSync('chmod', <String>['+x', '${bin.path}/javac']);
+          }
+          final Set<String> has = code == 0 ? <String>{'jdk'} : <String>{};
+          final Set<String> worker = found(
+            Process.runSync(bash, <String>[
+              '-c',
+              r'PATH="$(cd "$1" && pwd):$PATH" exec bash "$2" exes jdk=javac',
+              'x',
+              bin.path.replaceAll(r'\', '/'),
+              slot,
+            ], environment: env()),
+          );
+          expect(worker, has, reason: 'worker_slot.sh, exit $code');
+          expect(
+            (await schedProbeLocalExecutables(
+              environment: <String, String>{
+                'PATH': bin.path,
+                'PATHEXT': '.BAT',
+              },
+            )).intersection(<String>{'jdk'}),
+            has,
+            reason: 'this machine, exit $code',
+          );
+        }
+      },
+    );
 
     test(
       'a session that enforces RedirectionGuard has no directory links',

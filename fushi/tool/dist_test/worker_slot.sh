@@ -172,10 +172,15 @@ dpapi_probe='Add-Type -AssemblyName System.Security -ErrorAction Stop; [void][Se
 wmi_probe='if (-not (Get-CimInstance Win32_Process -ErrorAction Stop)) { exit 1 }'
 
 # Program $1 is a command here that starts. Windows puts stand-ins that only
-# open the Store under WindowsApps, beside programs that do come from there.
+# open the Store under WindowsApps, beside programs that do come from there;
+# every Mac has a /usr/bin/javac that only says there is no Java (BUG-6871).
 runnable() {
   local at
   at=$(command -v "$1" 2>/dev/null) || return 1
+  if [ "$1" = javac ]; then
+    javac -version > /dev/null 2>&1 < /dev/null
+    return
+  fi
   case "$at" in
     */WindowsApps/*) "$1" --version > /dev/null 2>&1 < /dev/null ;;
   esac
