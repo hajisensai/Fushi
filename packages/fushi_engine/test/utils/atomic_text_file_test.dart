@@ -170,8 +170,8 @@ void main() {
   });
 
   // 原生改名是同步调用，网络盘上会阻塞很久：异步入口只许在后台 isolate 里调，不卡
-  // 调用方的事件循环（BUG-5651 返修）；同步版只给本来就整包同步解压的调用方（BUG-6481）。
-  test('Windows 的原生改名只在后台 isolate 里调；同步版只有整包解压的代码能用', () {
+  // 调用方的事件循环（BUG-5651 返修）；同步版只给本来就在后台 isolate 里同步干活的调用方（BUG-6481）。
+  test('Windows 的原生改名只在后台 isolate 里调；同步版只有本来就同步跑在后台的代码能用', () {
     final String source = File(
       'lib/utils/misc/atomic_text_file.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
@@ -206,6 +206,8 @@ void main() {
     ]..sort();
     expect(users, <String>[
       'atomic_text_file.dart',
+      // 本来就在后台 isolate 里同步算插图表，替换在缓存目录自己的排他锁里做（BUG-6866）。
+      'epub_image_index_cache.dart',
       'native_zip.dart',
       'restore.part.dart',
     ], reason: '同步版会卡住所在 isolate：别处用 replaceFileAtomically');

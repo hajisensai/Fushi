@@ -9,17 +9,13 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginStream;
 import 'package:media_kit/media_kit.dart';
 
+import '../../helpers/bundled_libmpv.dart';
+
 /// 在线插件曲目在**真 libmpv** 上的取流边界：取流失败直接抛、连切时晚回来的取流作废、
 /// 取流期间旧曲停掉且不冒充新曲上报位置、流地址 403 原位重取、预排下一首到期前重取。
 ///
-/// 流由本机回环 HTTP 服务提供（`/ok/<文件>` 正常给，`/expired/<文件>` 回 403）。需要真实
-/// libmpv（同 `music_mpv_backend_real_test.dart`：`FUSHI_TEST_LIBMPV` 或 Windows Debug 构建）。
-String? _libmpvPath() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final String path = override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll';
-  return File(path).existsSync() ? File(path).absolute.path : null;
-}
-
+/// 流由本机回环 HTTP 服务提供（`/ok/<文件>` 正常给，`/expired/<文件>` 回 403）。
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 Future<String> _tone(Directory dir, String name, double seconds) async {
   final String out = '${dir.path}${Platform.pathSeparator}$name';
   final FfmpegRunResult r = await resolveFfmpegBackend().run(<String>[
@@ -74,18 +70,17 @@ class _Recorder {
 }
 
 void main() {
-  final String? libmpv = _libmpvPath();
-  final String? skip = libmpv == null
-      ? 'Build Windows Debug or set FUSHI_TEST_LIBMPV to libmpv-2.dll'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
   Directory? tempDir;
   HttpServer? server;
   late String base;
   final List<String> served = <String>[];
 
   setUpAll(() async {
-    if (libmpv == null) return;
-    MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip != null) return;
+    ensureBundledLibmpv();
     final Directory dir = tempDir = Directory.systemTemp.createTempSync(
       'fushi_music_plugin_',
     );

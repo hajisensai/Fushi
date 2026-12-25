@@ -8,14 +8,14 @@
 //      与它们共用的 fbd*.dll——这正是随包发给用户的二进制；
 //      macOS：vendored 的 ffmpeg-unified-macos.tar.gz（Frameworks + MacOS 布局，
 //      third_party/media_kit_libs_macos_video/native）；
-//      两者都用系统 tar（libarchive，Windows 10+ 自带，能读 7z）解到
-//      .dart_tool/unified-ffmpeg/<hash>/，按哈希缓存，只解一次；
+//      两者都由 bundled_media_runtime.dart 解包，按哈希缓存，只解一次；
 //   3. PATH 上的 ffmpeg。
 //   都没有 → null，调用方 skip。
 import 'dart:io';
 
-import 'package:crypto/crypto.dart' show md5;
 import 'package:path/path.dart' as p;
+
+import 'bundled_media_runtime.dart';
 
 /// 统一 FFmpeg 的 ffmpeg / ffprobe 路径（同一份构建）。
 class UnifiedFfmpegForTests {
@@ -73,84 +73,13 @@ UnifiedFfmpegForTests? _resolve() {
   return null;
 }
 
-/// 仓库根（fushi/ 是测试 CWD）。
-String _repoRoot() => p.normalize(p.absolute('..'));
-
 UnifiedFfmpegForTests? _extractBundled() {
-  final String root = _repoRoot();
-  final String archive;
-  final String hash;
-  if (Platform.isWindows) {
-    final File cmake = File(
-      p.join(
-        root,
-        'third_party',
-        'media_kit_libs_windows_video',
-        'windows',
-        'CMakeLists.txt',
-      ),
-    );
-    if (!cmake.existsSync()) return null;
-    final String src = cmake.readAsStringSync();
-    final RegExpMatch? name = RegExp(
-      r'set\(LIBMPV "([^"]+)"\)',
-    ).firstMatch(src);
-    final RegExpMatch? pinned = RegExp(
-      r'set\(LIBMPV_MD5 "([0-9a-f]+)"\)',
-    ).firstMatch(src);
-    if (name == null || pinned == null) return null;
-    archive = p.join(
-      root,
-      'third_party',
-      'media_kit_libs_windows_video',
-      'vendored',
-      name.group(1)!,
-    );
-    hash = pinned.group(1)!;
-  } else if (Platform.isMacOS) {
-    archive = p.join(
-      root,
-      'third_party',
-      'media_kit_libs_macos_video',
-      'native',
-      'ffmpeg-unified-macos.tar.gz',
-    );
-    if (!File(archive).existsSync()) return null;
-    hash = md5.convert(File(archive).readAsBytesSync()).toString();
-  } else {
-    return null;
-  }
-  if (!File(archive).existsSync()) return null;
-
-  final Directory dir = Directory(
-    p.join(root, 'fushi', '.dart_tool', 'unified-ffmpeg', hash),
-  );
+  final Directory? dir = bundledMediaRuntimeDirectory();
+  if (dir == null) return null;
   final String exe = Platform.isWindows ? '.exe' : '';
   final String sub = Platform.isWindows ? '' : 'MacOS';
   final File ffmpeg = File(p.join(dir.path, sub, 'ffmpeg$exe'));
   final File ffprobe = File(p.join(dir.path, sub, 'ffprobe$exe'));
-  if (!ffmpeg.existsSync() || !ffprobe.existsSync()) {
-    // 先解到临时目录再改名：并发测试进程不会看到半解压的目录。
-    final Directory staging = Directory('${dir.path}.tmp$pid');
-    if (staging.existsSync()) staging.deleteSync(recursive: true);
-    staging.createSync(recursive: true);
-    final ProcessResult r = Process.runSync('tar', <String>[
-      '-xf',
-      archive,
-      '-C',
-      staging.path,
-    ]);
-    if (r.exitCode != 0) {
-      staging.deleteSync(recursive: true);
-      return null;
-    }
-    try {
-      staging.renameSync(dir.path);
-    } on FileSystemException {
-      // 另一个进程已经解好。
-      if (staging.existsSync()) staging.deleteSync(recursive: true);
-    }
-  }
   if (!ffmpeg.existsSync() || !ffprobe.existsSync()) return null;
   return UnifiedFfmpegForTests(ffmpeg.path, ffprobe.path, bundled: true);
 }

@@ -152,5 +152,30 @@ void main() {
         reason: '$start outside withHeavyWorktreeForRun in sched_dist_job',
       );
     }
+    // Any other start is in a checkout of its own, held for it
+    // (sched_local_checkouts.dart); SchedLocalCheckouts gives that out under
+    // its lock.
+    expect(
+      RegExp(
+        r'(\w+(?:\.\w+)*)\.start\(r\)',
+      ).allMatches(job).map((RegExpMatch m) => m.group(1)).toSet(),
+      <String>{'local', 'at.executor'},
+    );
+    expect(
+      job,
+      matches(
+        RegExp(r'at\.executor\.start\([\s\S]{0,80}at\.checkout\.release\('),
+      ),
+    );
+    // And one line decides which test jobs may.
+    expect(
+      job,
+      contains(
+        RegExp(
+          r'final bool apart =\s+src != null &&\s+!spec\.itest &&'
+          r'[\s\S]*?!spec\.worktreeOnly &&',
+        ),
+      ),
+    );
   });
 }

@@ -580,7 +580,36 @@ const int kSchedProtocol = 1;
 /// 73: the small jobs of somebody writing code go before the merge gate's,
 /// within a share of the slots' time (sched_quick.dart). The scheduler tells
 /// them by their estimates; message fields unchanged.
-const int kSchedGeneration = 73;
+///
+/// 74: a dist job runs a red suite again on other
+/// machines, one at a time, until it is red once more or shown to be its
+/// machine's own (dist_node_fault.dart, BUG-6868). All on the client's side;
+/// message fields unchanged.
+///
+/// 75: a test job may run several batches of one worktree here at once: one
+/// in the worktree, the others each in a checkout of its own
+/// (sched_local_checkouts.dart), for what no other machine can take now
+/// (SchedJob.localCopies). Such a job asks for no `worktreeExclusive`; it
+/// does ask an older scheduler, which would spread to this machine what the
+/// others can do ([kSchedLocalCopiesGeneration]). Message fields unchanged.
+///
+/// 76: a node is kept off the suites it was alone in
+/// getting wrong, and off every suite that starts processes while it gets those
+/// wrong again and again (sched_node_wary.dart, BUG-6864), as long as another
+/// node may take them. By the ledger the dist jobs write
+/// (dist_fault_ledger.dart) and a unit's `spawns`, sent only when true: an
+/// older daemon goes on sending them there. Message fields unchanged.
+///
+/// 77: a remote slot has its units only once it is ready (BUG-6865): long from
+/// that it books one, whatever it has booked goes to any slot that would be
+/// done with it sooner, and its batch is cut when it is ready. One never ready
+/// within schedPrepareLimit is stopped and rests. A machine of a cloud provider
+/// that was never measured is taken to be slow. `outcome` in tasks.jsonl may
+/// be `reclaimed`. Message fields unchanged.
+const int kSchedGeneration = 77;
+
+/// The first scheduler that knows of local batches in checkouts of their own.
+const int kSchedLocalCopiesGeneration = 75;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
@@ -781,6 +810,7 @@ Map<String, Object?> schedUnitToJson(SchedUnit unit) => <String, Object?>{
     'capabilities': unit.capabilities.toList()..sort(),
   if (unit.memHeavy) 'memHeavy': true,
   if (unit.guessed) 'guessed': true,
+  if (unit.spawns) 'spawns': true,
 };
 
 /// [units] as a daemon of [generation] can place them: without the
@@ -803,6 +833,7 @@ List<SchedUnit> schedUnitsKnownTo(Iterable<SchedUnit> units, int generation) {
               capabilities: u.capabilities.difference(unknown),
               memHeavy: u.memHeavy,
               guessed: u.guessed,
+              spawns: u.spawns,
             )
           : u,
   ];
@@ -824,6 +855,7 @@ SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
       : (j['capabilities']! as List<Object?>).cast<String>().toSet(),
   memHeavy: j['memHeavy'] == true,
   guessed: j['guessed'] == true,
+  spawns: j['spawns'] == true,
 );
 
 /// The `lease` message fields of a local lease request (sched_client.dart

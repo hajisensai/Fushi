@@ -501,6 +501,7 @@ class SchedUnit {
     this.capabilities = const <String>{},
     this.memHeavy = false,
     this.guessed = false,
+    this.spawns = false,
   });
 
   /// Unique within its job.
@@ -524,6 +525,10 @@ class SchedUnit {
   /// DistUnit.guessed): good enough to plan with, not to time a node by
   /// (sched_work.dart schedSpeedWeightMs).
   final bool guessed;
+
+  /// Its tests start processes (sched_dist_job.dart distSuiteSpawns): the
+  /// class a node can be bad at on its own (sched_node_wary.dart).
+  final bool spawns;
 
   /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
   bool get pinned => platforms != null || capabilities.isNotEmpty;
@@ -868,6 +873,8 @@ class SchedJob {
     this.analyzesTrees = false,
     this.light = false,
     this.worktreeExclusive,
+    this.localCopies,
+    this.copyPrepareMs = 0,
     this.flutterVersion,
     this.prepareKey,
     this.blockedSinceUs,
@@ -978,6 +985,15 @@ class SchedJob {
   /// .worktreeExclusive): no two such local tasks of one worktree overlap.
   final SchedWorktree? worktreeExclusive;
 
+  /// The worktree of a job whose local batches need not run in it: one runs
+  /// there while nothing else does, any more at the same time each in a
+  /// checkout of its own at the job's snapshot (sched_local_checkouts.dart).
+  /// Null: [worktreeExclusive] says it all.
+  final SchedWorktree? localCopies;
+
+  /// How long the next such checkout takes to get ready.
+  final int copyPrepareMs;
+
   /// fushi/.fvmrc of the job's snapshot; remote nodes must match.
   final String? flutterVersion;
 
@@ -1062,6 +1078,7 @@ class SchedRunning {
     this.light = false,
     this.worktreeExclusive,
     this.duplicateOf,
+    this.preparing,
   });
 
   final String task;
@@ -1081,7 +1098,16 @@ class SchedRunning {
 
   /// A speculative copy of that task (first to finish wins).
   final String? duplicateOf;
+
+  /// Set while its slot is only getting ready: how long that is expected to
+  /// take from [startedUs] on (part of [estMs]), and the [units]. None of them
+  /// has begun, so any other slot may still have them
+  /// (sched_policy.dart _Round.placeReclaimed).
+  final SchedPreparing? preparing;
 }
+
+/// [SchedRunning.preparing].
+typedef SchedPreparing = ({int estMs, List<SchedUnit> units});
 
 class SchedWorld {
   const SchedWorld({
@@ -1109,7 +1135,10 @@ class SchedPlacement {
     this.light = false,
     this.duplicateOf,
     this.ahead = false,
-  });
+    this.prepareMs = 0,
+    this.takenFrom = const <String>{},
+    List<int>? foreseen,
+  }) : foreseen = foreseen ?? units;
 
   final String job;
   final String node;
@@ -1126,8 +1155,20 @@ class SchedPlacement {
   /// Set for a speculative copy of a running task.
   final String? duplicateOf;
 
+  /// How much of [estMs] is getting the slot ready.
+  final int prepareMs;
+
+  /// The tasks, still getting ready ([SchedRunning.preparing]), that [units]
+  /// are taken from; empty: they were pending.
+  final Set<String> takenFrom;
+
+  /// What it will likely run, [estMs] long: more than [units] on a slot that
+  /// takes long to get ready and books one of them only.
+  final List<int> foreseen;
+
   @override
   String toString() =>
       'SchedPlacement($job -> ${schedSlotLabel(node, slot)} units=$units mem=$memMb est=$estMs'
-      '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'})';
+      '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'}'
+      '${takenFrom.isEmpty ? '' : ' from=${takenFrom.join(',')}'})';
 }

@@ -640,17 +640,18 @@ enum DistRerunOutcome {
   /// Red again on the other machine: a real red.
   redOnBoth,
 
-  /// Green on the other machine: red only where it first ran. Still red for
-  /// the verdict; classify it per docs/agent/fast-workflow.md (concurrency
-  /// false reds) before calling it flaky.
+  /// Green on the other machine: red only where it first ran. One green
+  /// proves nothing yet: whether the red is that machine's own is
+  /// dist_node_fault.dart judgeNodeRed's to say, from every run of the suite.
   onlyOriginal,
 
   /// The re-run itself never got a fair run (ssh dropped, timed out).
   rerunInfra,
 }
 
-/// One red suite and what its re-run on another machine said. Only for the
-/// report: the run's verdict never changes because of a re-run.
+/// One red suite and what a re-run of it on another machine said. The run's
+/// own verdict never changes because of a re-run; the merge gate's may
+/// (dist_node_fault.dart judgeNodeRed).
 class DistRerun {
   const DistRerun({
     required this.path,
@@ -749,12 +750,25 @@ List<DistPlatformSkip> platformSkipsOf(DistBatchResult result) {
   return skips;
 }
 
-/// The report sections for [reruns] and [skips] (empty when there is nothing
-/// to say), appended to `summary.md`.
+/// What the re-runs of one red suite come to (dist_node_fault.dart
+/// judgeNodeRed).
+typedef DistRedVerdict = ({
+  String path,
+  String redOn,
+  bool nodeOnly,
+  String why,
+  String error,
+});
+
+/// The report sections for [reruns], their [verdicts], the tests [repeated]
+/// in the ledger and [skips] (empty when there is nothing to say), appended to
+/// `summary.md`.
 String renderDistFollowUp({
   required List<DistRerun> reruns,
   required List<DistNotRerun> notRerun,
   required List<DistPlatformSkip> skips,
+  List<DistRedVerdict> verdicts = const <DistRedVerdict>[],
+  List<String> repeated = const <String>[],
 }) {
   final StringBuffer out = StringBuffer();
   if (reruns.isNotEmpty || notRerun.isNotEmpty) {
@@ -763,8 +777,8 @@ String renderDistFollowUp({
       ..writeln('## Red suites re-run on another machine')
       ..writeln()
       ..writeln(
-        'For classification only; the verdict above stands. "only red on" '
-        'still needs the false-red triage of docs/agent/fast-workflow.md.',
+        'The verdict above stands. The merge gate lets a red pass that is '
+        'its machine\'s own (docs/agent/fast-workflow.md).',
       )
       ..writeln()
       ..writeln('| suite | red on | re-run on | result |')
@@ -779,6 +793,24 @@ String renderDistFollowUp({
     }
     for (final DistNotRerun n in notRerun) {
       out.writeln('| `${n.path}` | ${n.redOn} | - | not re-run: ${n.why} |');
+    }
+  }
+  if (verdicts.isNotEmpty) {
+    out.writeln();
+    for (final DistRedVerdict v in verdicts) {
+      out.writeln(
+        '- `${v.path}`: ${v.nodeOnly ? 'MACHINE FAULT' : 'RED'} - ${v.why}'
+        '${v.error.isEmpty ? '' : ' -- ${v.error}'}',
+      );
+    }
+  }
+  if (repeated.isNotEmpty) {
+    out
+      ..writeln()
+      ..writeln('## Excused again and again')
+      ..writeln();
+    for (final String line in repeated) {
+      out.writeln('- $line');
     }
   }
   if (skips.isNotEmpty) {
