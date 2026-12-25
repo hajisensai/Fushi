@@ -272,7 +272,7 @@ List<HeavyHistoryEntry> readHeavyHistory(
 /// a test class is its import-closure bucket and tester count, analyze is
 /// one job. Builds are not (a gradle unit test and a release build book the
 /// same) and keep their ceiling.
-const Set<String> kHeavyMeasuredKinds = <String>{'test', 'analyze'};
+const Set<String> kHeavyMeasuredKinds = <String>{'test', 'analyze', 'guest'};
 
 /// Fewer measured runs than this: the class books its prior (the enclosing
 /// scope's measurement, else the fixed booking). One number for every

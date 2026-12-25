@@ -611,6 +611,116 @@ void main() {
       expect(await free(), isEmpty);
     });
 
+    test('four runs of another repository at once: this machine takes as many '
+        'as it may, a cloud machine that comes takes the next, and when it goes '
+        'again its run has its turn here', () async {
+      final _FakeCloud one = _FakeCloud('cloud-1')
+        ..exes = <String>{'cargo'}
+        ..away = true;
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        slots: 4,
+        localExes: const <String>{'cargo'},
+        remotes: <SchedRemote>[one],
+      );
+      final SchedClient c = await SchedClient.connect(
+        purpose: 'heavy$kSchedCloudPurposeSuffix',
+        environment: env(),
+      );
+      clients.add(c);
+      const SchedGuestWork work = SchedGuestWork(
+        repo: 'fushi-layout',
+        dir: '',
+        verb: 'test',
+        args: <String>['probe'],
+      );
+      final List<SchedJobHandle> jobs = <SchedJobHandle>[
+        for (int i = 0; i < 4; i++)
+          c.submit(
+            jobReq(
+              1,
+              kind: SchedJobKind.guest,
+              work: work,
+              prepareKey: 'guest:r:l',
+              weightMs: 360000,
+              unitList: const <SchedUnit>[
+                SchedUnit(
+                  id: 0,
+                  path: 'cargo test probe',
+                  weightMs: 360000,
+                  capabilities: <String>{'cargo'},
+                ),
+              ],
+            ),
+          ),
+      ];
+      final List<List<SchedJobEvent>> ev = jobs.map(collect).toList();
+      final int most = heavyGuestMost(Platform.numberOfProcessors);
+      final Set<int> done = <int>{};
+      int hereNow() => <int>[
+        for (int i = 0; i < 4; i++)
+          if (!done.contains(i) && ev[i].whereType<SchedRunLocal>().isNotEmpty)
+            i,
+      ].length;
+      await _until(() => hereNow() == most);
+      await _until(
+        () => ev
+            .expand((List<SchedJobEvent> e) => e.whereType<SchedQueued>())
+            .any((SchedQueued q) => q.why?.contains('at once') ?? false),
+      );
+
+      // The cloud machine comes: the next one is there, not here.
+      one.away = false;
+      d.debugProbeAll();
+      await _until(() => one.running.isNotEmpty);
+      expect(hereNow(), most);
+      int away = -1;
+      await _until(() {
+        away = ev.indexWhere(
+          (List<SchedJobEvent> e) =>
+              e.whereType<SchedRemoteStarted>().isNotEmpty,
+        );
+        return away >= 0;
+      });
+
+      // It goes while it runs that: no verdict, and the run queues again.
+      one
+        ..away = true
+        ..readyFault = () =>
+            SchedRemoteFailure(SchedRemoteFailureKind.gone, 'gone');
+      one.running
+          .remove(0)!
+          .complete(
+            const SchedRemoteResult(
+              exitCode: 1,
+              ran: Duration.zero,
+              infra: 'the machine went away',
+              infraKind: SchedRemoteFailureKind.gone,
+            ),
+          );
+      await _until(() => ev[away].whereType<SchedRemoteLost>().isNotEmpty);
+
+      // Each that ends lets the next one in, to the last.
+      while (done.length < 4) {
+        await _until(() => hereNow() > 0);
+        expect(hereNow(), lessThanOrEqualTo(most));
+        final int i = <int>[
+          for (int i = 0; i < 4; i++)
+            if (!done.contains(i) &&
+                ev[i].whereType<SchedRunLocal>().isNotEmpty)
+              i,
+        ].first;
+        jobs[i].localDone(
+          ev[i].whereType<SchedRunLocal>().last.task,
+          exitCode: 0,
+          ran: const Duration(seconds: 1),
+        );
+        done.add(i);
+        await _until(() => ev[i].whereType<SchedJobDone>().isNotEmpty);
+      }
+      expect(ev[away].whereType<SchedRunLocal>(), hasLength(1));
+    });
+
     test('a cloud machine is told of work for it that waits or runs there, '
         'and of none (BUG-6491)', () async {
       final _FakeCloud one = _FakeCloud('cloud-1');

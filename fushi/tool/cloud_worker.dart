@@ -136,9 +136,7 @@ class CloudWorker {
   Future<bool> serve() async {
     boot = _bootId();
     if (!await _claim()) return false;
-    log(
-      'cloud machine $machine${desk == null ? '' : ' of $desk'}, disk $boot',
-    );
+    log('cloud machine $machine${desk == null ? '' : ' of $desk'}, disk $boot');
     nativeBranch = cloudNativeBranch(await _toolchain());
     try {
       await _fetchNative((await box.tips())[nativeBranch]);
@@ -243,12 +241,14 @@ class CloudWorker {
     // Lost to another machine, a place is looked for anew: each loss is a
     // place taken, so there are no more tries than machines could be coming.
     for (int i = 0; i < 2 * kCloudMachinesMost; i++) {
-      final open = await box.open(
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-      );
+      final open = await box.open(nowMs: DateTime.now().millisecondsSinceEpoch);
       if (open.isEmpty) return false;
-      final (:CloudPlace place, :String wake, :String? outTip, :CloudOut? last) =
-          open.first;
+      final (
+        :CloudPlace place,
+        :String wake,
+        :String? outTip,
+        :CloudOut? last,
+      ) = open.first;
       _wake = wake;
       _beats = (last?.beat ?? 0) + 1;
       try {

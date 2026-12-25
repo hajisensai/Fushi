@@ -4,7 +4,7 @@
 // so ssh -- what every other remote node is driven over -- cannot get there;
 // a push from each side and a poll on the other can.
 //
-// Three branches per machine <k>, each written by one side only and always
+// Up to four branches per machine <k>, each written by one side only and always
 // replaced whole, so nobody merges anything and a lost or repeated push does
 // no harm. The commits have no parent, but for the snapshot's
 // ([CloudBox.publishSnapshot]):
@@ -16,6 +16,8 @@
 //                           machine ends it.
 //   claude/cloud-<k>-code   the scheduler's: the tree of the snapshot the
 //                           machine is to fetch.
+//   claude/cloud-<k>-guest  the same of another repository (sched_work.dart
+//                           SchedGuestWork).
 //   claude/cloud-<k>-out    the machine's: `state.json` = who it is and how
 //                           its calls ended ([CloudOut]), `<call>/000001.o`
 //                           ... the output so far (`.o` stdout, `.e`
@@ -69,7 +71,10 @@ const Duration kCloudStay = Duration(minutes: 5);
 /// seconds while they work) come near GitHub's 15 a second.
 const int kCloudMachinesMost = 16;
 
-enum CloudLeg { inbox, code, outbox }
+/// [guest]: like [code], for snapshots of other repositories. Of their own: a
+/// snapshot goes out on top of an earlier one of the same repository, and the
+/// next on `code` would have to carry this whole one again.
+enum CloudLeg { inbox, code, outbox, guest }
 
 /// The day in a desk's name ([kCloudDesk]).
 String cloudDeskDay(DateTime at) =>
@@ -81,6 +86,7 @@ String cloudBranch(int machine, CloudLeg leg, {String? desk}) =>
       CloudLeg.inbox => 'in',
       CloudLeg.code => 'code',
       CloudLeg.outbox => 'out',
+      CloudLeg.guest => 'guest',
     }}';
 
 /// A desk's name: the day it was made (UTC) and a random part. The day is
@@ -94,7 +100,7 @@ const Duration kCloudDeskKept = Duration(days: 7);
 
 /// Whose machine a branch belongs to, and which.
 final RegExp _placeBranch = RegExp(
-  r'^claude/cloud-(?:(d\d{8}x[0-9a-f]{8})-)?(\d+)-(in|code|out)$',
+  r'^claude/cloud-(?:(d\d{8}x[0-9a-f]{8})-)?(\d+)-(in|code|out|guest)$',
 );
 
 /// Any branch of a desk; its day.
@@ -446,7 +452,9 @@ class CloudBox {
   /// [kCloudWakeKept] is nobody's any more.
   ///
   /// One fetch of all of them: with a desk for every session there are many.
-  Future<List<({CloudPlace place, String wake, String? outTip, CloudOut? last})>>
+  Future<
+    List<({CloudPlace place, String wake, String? outTip, CloudOut? last})>
+  >
   open({required int nowMs}) async {
     await git(<String>[
       'fetch',
@@ -512,9 +520,7 @@ class CloudBox {
     }
     found.sort((a, b) {
       final int byAge = a.at.compareTo(b.at);
-      return byAge != 0
-          ? byAge
-          : a.place.machine.compareTo(b.place.machine);
+      return byAge != 0 ? byAge : a.place.machine.compareTo(b.place.machine);
     });
     return <({CloudPlace place, String wake, String? outTip, CloudOut? last})>[
       for (final f in found)
@@ -642,7 +648,9 @@ class CloudBox {
     final List<String> candidates = <String>[
       ?all[branch],
       for (final MapEntry<String, String> e in all.entries)
-        if (e.key != branch && _placeBranch.firstMatch(e.key)?[3] == 'code')
+        if (e.key != branch &&
+            _placeBranch.firstMatch(e.key)?[3] ==
+                _placeBranch.firstMatch(branch)?[3])
           e.value,
     ];
     for (final String tip in candidates) {

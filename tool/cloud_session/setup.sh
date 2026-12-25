@@ -10,3 +10,10 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bash "$here/../cloud_units/setup.sh"
 node "$here/session.mjs" --install
+# shellcheck source=../cloud_units/env.sh
+. "$here/../cloud_units/env.sh"
+cat > "$FUSHI_CLOUD_BASE/bin/fushi-handoff" << EOF
+#!/usr/bin/env bash
+exec "$FUSHI_CLOUD_FLUTTER/bin/dart" --packages="$FUSHI_CLOUD_PACKAGES" "$(cd "$here/../.." && pwd)/fushi/tool/cloud_handoff.dart" "\$@"
+EOF
+chmod +x "$FUSHI_CLOUD_BASE/bin/fushi-handoff"

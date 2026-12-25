@@ -41,4 +41,4 @@ if [ ! -f "$checkout/.dart_tool/package_config.json" ] ||
   fi
 fi
 echo "Fushi scheduler: on. Heavy commands typed as they are go through it, and it asks for more cloud machines when that is worth it.${why:+ But: $why.}"
-echo "What this session may not do itself (the merge gate's commit status, deleting a merged claude/ branch, filing feedback): in fushi/, dart tool/cloud_handoff.dart hands it to the owner's machine."
+echo "What this session may not do itself (the merge gate's commit status, deleting a merged claude/ branch, filing feedback): fushi-handoff hands it to the owner's machine; run it without arguments for its usage."

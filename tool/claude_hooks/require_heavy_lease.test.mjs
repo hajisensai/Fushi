@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-import { checkoutOf, dartOf, directReason } from './heavy_exec.mjs';
+import { checkoutOf, dartOf, directReason, schedulerOf } from './heavy_exec.mjs';
+import { LIST } from './heavy_guest.mjs';
 import { answer, findBareHeavyCommand, rerouted, splitSegments } from './require_heavy_lease.mjs';
 
 test('bare heavy flutter / gradle runs are caught', () => {
@@ -221,4 +222,79 @@ test('heavy_exec keeps the arguments, directory, environment, streams and exit c
     cwd, encoding: 'utf8', env: { ...process.env, FUSHI_HEAVY: 'off' },
   });
   assert.equal(missing.status, 127);
+});
+
+/** A directory with a checkout of the first registered repository, a worktree of it, and an unregistered one. */
+function guestDirs(t) {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'heavy_guest_'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const put = (file, text = '') => {
+    mkdirSync(path.dirname(path.join(tmp, file)), { recursive: true });
+    writeFileSync(path.join(tmp, file), text);
+  };
+  for (const dir of ['main', 'wt']) for (const m of LIST.guests[0].markers) put(`${dir}/${m}`);
+  put('main/.git/HEAD');
+  put('wt/.git', 'gitdir: ../main/.git/worktrees/wt');
+  put('other/.git/HEAD');
+  const at = (dir) => path.join(tmp, dir).replace(/\\/g, '/');
+  return { main: at('main'), wt: at('wt'), other: at('other') };
+}
+
+test('all of cargo that compiles, and the gate scripts, are caught in a registered repository and only there', (t) => {
+  const { main, wt, other } = guestDirs(t);
+  const heavy = (cmd, cwd) => findBareHeavyCommand(cmd, cwd) !== null;
+  for (const cmd of [
+    'cargo check --workspace',
+    'cargo clippy --all-targets -- -D warnings',
+    'cargo test -p fl_engine probe -- --nocapture 2>&1 | tail',
+    'cargo t --test probe case',
+    'cd crates/fl_engine && cargo build',
+    'FL_X=1 cargo run -p fl_host',
+    'node tools/local_gate.mjs --quick',
+    'node ./tools/preverify.mjs',
+  ]) {
+    assert.ok(heavy(cmd, main), cmd);
+    assert.ok(heavy(cmd, wt), `worktree: ${cmd}`);
+    assert.ok(!heavy(cmd, other), `unregistered: ${cmd}`);
+  }
+  for (const cmd of ['cargo fmt --check', 'cargo --version', 'cargo test --help', 'node tools/other.mjs', 'node -e 1']) {
+    assert.ok(!heavy(cmd, main), cmd);
+  }
+  // By what the command is about, wherever it is typed.
+  for (const cmd of [
+    `cd ${wt} && cargo check`,
+    `cd "${wt}"; cd crates; cargo check`,
+    `cargo check --manifest-path ${wt}/Cargo.toml`,
+    `cargo test --manifest-path="${wt}/Cargo.toml" probe`,
+    `node ${wt}/tools/local_gate.mjs`,
+    // Only the shell knows where: heavy_exec.mjs looks again.
+    'cd "$WT" && cargo check',
+    'cargo check --manifest-path $WT/Cargo.toml',
+  ]) {
+    assert.ok(heavy(cmd, other), cmd);
+  }
+  assert.ok(!heavy(`cargo check --manifest-path ${other}/Cargo.toml`, main));
+  assert.ok(!heavy(`cd ${other} && cargo check`, main));
+  if (process.platform === 'win32') {
+    const msys = wt.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`);
+    assert.ok(heavy(`cd ${msys} && cargo check`, other), 'as Git Bash writes a path');
+  }
+  const out = answer({ tool_name: 'Bash', cwd: wt, tool_input: { command: 'cargo check' } });
+  assert.match(out.hookSpecificOutput.updatedInput.command, /^node ".*heavy_exec\.mjs" cargo check$/);
+});
+
+test('a registered repository goes to the scheduler of the checkout the hook is in; any other is as before', (t) => {
+  const { main, wt, other } = guestDirs(t);
+  const own = checkoutOf(path.dirname(fileURLToPath(import.meta.url)));
+  assert.ok(own !== null);
+  assert.equal(schedulerOf(['cargo', 'test', 'probe'], wt), own);
+  assert.equal(schedulerOf(['cargo', 'check', '--manifest-path', `${main}/Cargo.toml`], own), own);
+  assert.equal(schedulerOf(['node', 'tools/local_gate.mjs'], main), own);
+  assert.equal(schedulerOf(['cargo', 'test'], other), null);
+  assert.equal(schedulerOf(['cargo', 'test'], own), own);
+  // Rewritten only in case it was about a registered one: an edit loop here stays one.
+  assert.equal(schedulerOf(['cargo', 'check'], own), null);
+  // The hook of a checkout from before this: no scheduler that could.
+  assert.equal(schedulerOf(['cargo', 'test'], wt, other), null);
+  assert.equal(directReason(['cargo', 'test'], own, { FUSHI_HEAVY_LEASE: '1' }), 'inside a scheduled run');
 });

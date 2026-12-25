@@ -21,6 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Everything the hooks run is in the checkout this file is in: the environment's own, never the one worked on.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 /** What the session need not ask about: the machine is thrown away afterwards, and holds no secret of the owner's. */
@@ -39,8 +40,9 @@ export function withSession(settings, here = HERE) {
     const entries = (out.hooks[event] ??= []);
     if (!entries.some((e) => (e.hooks ?? []).some((h) => String(h.command).includes(file)))) entries.push(entry);
   };
-  const start = path.join(here, 'start.sh');
-  const heavy = path.join(here, '..', 'claude_hooks', 'require_heavy_lease.mjs');
+  const slashes = (p) => p.replaceAll('\\', '/');
+  const start = slashes(path.join(here, 'start.sh'));
+  const heavy = slashes(path.join(here, '..', 'claude_hooks', 'require_heavy_lease.mjs'));
   add('SessionStart', 'cloud_session/start.sh', {
     hooks: [{ type: 'command', command: `bash "${start}"`, timeout: 600 }],
   });
@@ -113,8 +115,10 @@ export function cloudConfig(env, { desk, box, tokenFile }) {
 
 function configure(env, home, from) {
   const repos = checkouts(from);
-  const checkout = repos.find((d) => existsSync(path.join(d, 'fushi', 'tool', 'heavy.dart')));
-  if (checkout === undefined) return console.error('no Fushi checkout in this session');
+  // A session on another repository (fushi-layout) uses the scheduler of the checkout this file is in, as the hook
+  // beside it does (heavy_exec.mjs schedulerOf).
+  const checkout =
+    repos.find((d) => existsSync(path.join(d, 'fushi', 'tool', 'heavy.dart'))) ?? path.resolve(HERE, '..', '..');
   const dir = path.join(home, '.config', 'fushi-cloud');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const workers = path.join(dir, 'workers.local.json');

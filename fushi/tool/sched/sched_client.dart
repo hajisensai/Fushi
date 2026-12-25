@@ -1545,7 +1545,10 @@ class _PrivateScopeClient implements SchedClient {
   @override
   SchedJobHandle submit(SchedJobRequest r) {
     if (!schedJobMayGoElsewhere(r)) return _own.submit(r);
-    if (r.kind == SchedJobKind.native) return _own.submit(schedJobHereOnly(r));
+    // The released scheduler need not know these kinds yet.
+    if (r.kind == SchedJobKind.native || r.kind == SchedJobKind.guest) {
+      return _own.submit(schedJobHereOnly(r));
+    }
     return _DeferredJob(
       'd${++_seq}',
       _link.link().then((SchedDelegateHello h) {

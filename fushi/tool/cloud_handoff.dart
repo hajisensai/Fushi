@@ -5,10 +5,14 @@
 //
 // In the session:
 //
-//   dart tool/cloud_handoff.dart gate <PR>            the local merge gate
-//   dart tool/cloud_handoff.dart delete-branch <name> a merged claude/ branch
-//   dart tool/cloud_handoff.dart feedback <bug|suggestion|other> <title> <file>
-//   dart tool/cloud_handoff.dart status               what came of them
+//   fushi-handoff gate <PR>            the local merge gate
+//   fushi-handoff delete-branch <name> a claude/ branch that was merged
+//   fushi-handoff feedback <bug|suggestion|other> <title> <file>
+//   fushi-handoff status               what came of them
+//
+// (tool/cloud_session/setup.sh puts it on the PATH: this file, with the
+// environment's own Dart.) The first two are about the repository they are
+// typed in, one of [kHandoffRepos], or --repo=owner/name.
 //
 // On the owner's machine, every two minutes (tool/cloud_session/
 // install_handoff_task.ps1):
@@ -27,13 +31,19 @@ import 'dart:math';
 
 import 'cloud_units.dart' show cloudUnitsRefusal, kCloudUnitsRepo;
 import 'sched/sched_cloud_box.dart';
-import 'sched/sched_remote_cloud.dart'
-    show SchedCloudConfig, schedCloudId;
+import 'sched/sched_remote_cloud.dart' show SchedCloudConfig, schedCloudId;
 import 'test_flow/gh.dart' show runGh;
 import 'test_flow/heavy_job.dart' show heavyStateDir;
 import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
 import 'test_flow/merge_permission.dart'
     show kMergeAllowlistWorkflow, parseMergeAllowlist;
+
+/// The repositories a gate or a branch may be of -> the key of the owner's
+/// checkout in cloud.local.json's `repos`; null: the one this file is in.
+const Map<String, String?> kHandoffRepos = <String, String?>{
+  kCloudUnitsRepo: null,
+  'hajisensai/fushi-layout': 'fushi-layout',
+};
 
 /// An ask nobody got to for this long is dropped: the pull request has moved
 /// on by then.
@@ -79,17 +89,21 @@ class HandoffAsk {
 /// Why [op] with [args] is not a thing that can be asked for; null: it is.
 /// Both ends ask this, the owner's machine before anything else.
 String? handoffRefusal(String op, List<String> args) {
+  if (op == 'gate' || op == 'delete-branch') {
+    if (args.length != 2 || !kHandoffRepos.containsKey(args[0])) {
+      return '$op takes one of ${kHandoffRepos.keys.join(', ')} and what of it';
+    }
+  }
   switch (op) {
     case 'gate':
-      return args.length == 1 && RegExp(r'^[1-9]\d{0,8}$').hasMatch(args[0])
+      return RegExp(r'^[1-9]\d{0,8}$').hasMatch(args[1])
           ? null
           : 'gate takes a pull request number';
     case 'delete-branch':
-      return args.length == 1 &&
-              RegExp(r'^claude/[A-Za-z0-9][A-Za-z0-9._/-]*$').hasMatch(
-                args[0],
-              ) &&
-              !args[0].contains('..')
+      return RegExp(
+                r'^claude/[A-Za-z0-9][A-Za-z0-9._/-]*$',
+              ).hasMatch(args[1]) &&
+              !args[1].contains('..')
           ? null
           : 'delete-branch takes the name of a claude/ branch';
     case 'feedback':
@@ -153,8 +167,7 @@ class HandoffClient {
         asks.add(a);
       }
     }
-    return asks
-      ..sort((HandoffAsk a, HandoffAsk b) => a.atMs.compareTo(b.atMs));
+    return asks..sort((HandoffAsk a, HandoffAsk b) => a.atMs.compareTo(b.atMs));
   }
 
   /// Leaves the ask in the mailbox; its id. Throws [FormatException] when it
@@ -315,14 +328,16 @@ class HandoffServer {
   }
 
   Future<void> _do(String desk, HandoffAsk ask) async {
-    log('$desk: ${ask.op} ${ask.args.first}');
+    log('$desk: ${ask.op} ${ask.args.take(2).join(' ')}');
     HandoffOutcome came;
     try {
       came = await act(ask);
     } on Object catch (e) {
       came = (state: 'failed', note: '$e');
     }
-    log('$desk: ${ask.op} ${ask.args.first}: ${came.state} ${came.note}');
+    log(
+      '$desk: ${ask.op} ${ask.args.take(2).join(' ')}: ${came.state} ${came.note}',
+    );
     _write(desk, ask.id, came);
   }
 
@@ -374,13 +389,41 @@ Future<String> _gh(List<String> args) async {
   return '${r.stdout}';
 }
 
-/// [HandoffDo] on the owner's machine, in the checkout at [root].
-Future<HandoffOutcome> _act(HandoffAsk ask, String root) async {
+/// [HandoffDo] on the owner's machine; [own] is this checkout, [repos] where
+/// the others are.
+Future<HandoffOutcome> _act(
+  HandoffAsk ask,
+  String own,
+  Map<String, String> repos,
+) async {
+  String repo = kCloudUnitsRepo;
+  String root = own;
+  if (ask.op != 'feedback') {
+    repo = ask.args[0];
+    if (kHandoffRepos[repo] case final String key) {
+      final String? at = repos[key];
+      if (at == null || !Directory(at).existsSync()) {
+        return (
+          state: 'refused',
+          note: 'cloud.local.json does not say where "$key" is ("repos")',
+        );
+      }
+      root = at;
+    }
+  }
   switch (ask.op) {
+    case 'gate' when repo != kCloudUnitsRepo:
+      // It judges for itself whose pull request it may run (exit 77).
+      return _run('node', <String>[
+        'tools/local_gate.mjs',
+        '--pr=${ask.args[1]}',
+      ], root);
     case 'gate':
-      final String pr = ask.args.single;
+      final String pr = ask.args[1];
       final String? no = cloudUnitsRefusal(
-        jsonDecode(await _gh(<String>['api', 'repos/$kCloudUnitsRepo/pulls/$pr']))
+        jsonDecode(
+              await _gh(<String>['api', 'repos/$kCloudUnitsRepo/pulls/$pr']),
+            )
             as Map<String, dynamic>,
         repo: kCloudUnitsRepo,
         allowlist: parseMergeAllowlist(
@@ -399,12 +442,9 @@ Future<HandoffOutcome> _act(HandoffAsk ask, String root) async {
         '--pr=$pr',
       ], '$root/fushi');
     case 'delete-branch':
-      final String branch = ask.args.single;
+      final String branch = ask.args[1];
       final Object? ref = jsonDecode(
-        await _gh(<String>[
-          'api',
-          'repos/$kCloudUnitsRepo/git/ref/heads/$branch',
-        ]),
+        await _gh(<String>['api', 'repos/$repo/git/ref/heads/$branch']),
       );
       final Object? object = ref is Map ? ref['object'] : null;
       final Object? tip = object is Map ? object['sha'] : null;
@@ -414,7 +454,7 @@ Future<HandoffOutcome> _act(HandoffAsk ask, String root) async {
           await _gh(<String>[
             'pr',
             'list',
-            '--repo=$kCloudUnitsRepo',
+            '--repo=$repo',
             '--head=$branch',
             '--state=all',
             '--json=state,headRefOid',
@@ -489,13 +529,45 @@ Future<HandoffOutcome> _run(
 Never _usage(String why) {
   stderr.writeln(
     '$why\n'
-    'usage: dart tool/cloud_handoff.dart gate <PR> | delete-branch <claude/…> '
-    '| feedback <bug|suggestion|other> <title> <file> | status | serve',
+    'usage: fushi-handoff [--repo=owner/name] gate <PR> | '
+    'delete-branch <claude/...> | '
+    'feedback <bug|suggestion|other> <title> <file> | status | serve',
   );
   exit(64);
 }
 
-Future<void> main(List<String> args) async {
+/// The one of [kHandoffRepos] that the remote [url] is.
+String? handoffRepoOf(String url) {
+  final String at = url
+      .trim()
+      .toLowerCase()
+      .replaceFirst(RegExp(r'/+$'), '')
+      .replaceFirst(RegExp(r'\.git$'), '');
+  for (final String repo in kHandoffRepos.keys) {
+    if (RegExp('[/:]${RegExp.escape(repo.toLowerCase())}\$').hasMatch(at)) {
+      return repo;
+    }
+  }
+  return null;
+}
+
+/// `repos` of the cloud config at [path].
+Map<String, String> _repos(String path) {
+  final Object? m = jsonDecode(File(path).readAsStringSync());
+  final Object? repos = m is Map ? m['repos'] : null;
+  return <String, String>{
+    if (repos is Map)
+      for (final MapEntry<Object?, Object?> e in repos.entries)
+        if (e.value is String) '${e.key}': e.value! as String,
+  };
+}
+
+Future<void> main(List<String> argv) async {
+  final List<String> args = argv.toList();
+  String? repo;
+  if (args.isNotEmpty && args.first.startsWith('--repo=')) {
+    repo = args.removeAt(0).substring(7);
+  }
   if (args.isEmpty) _usage('what?');
   final String app = File.fromUri(Platform.script).parent.parent.path;
   final String? workers = heavyOffloadConfig(Platform.environment, app);
@@ -531,7 +603,11 @@ Future<void> main(List<String> args) async {
       await HandoffServer(
         box: box,
         records: Directory('${dir.path}/asks'),
-        act: (HandoffAsk a) => _act(a, Directory(app).parent.path),
+        act: (HandoffAsk a) => _act(
+          a,
+          Directory(app).parent.path,
+          _repos(config.configPath(workers!)),
+        ),
         log: (String l) => stdout.writeln('${DateTime.now()} $l'),
       ).serve();
       lock.closeSync();
@@ -545,20 +621,27 @@ Future<void> main(List<String> args) async {
       if (all.isEmpty) stdout.writeln('nothing was asked for');
       for (final (HandoffAsk a, HandoffOutcome? o) in all) {
         stdout.writeln(
-          '${a.id} ${a.op} ${a.args.first}: '
+          '${a.id} ${a.op} ${a.args.take(2).join(' ')}: '
           '${o == null ? 'waiting for the owner\'s machine' : '${o.state} ${o.note}'}',
         );
       }
       return;
     }
     final List<String> rest = args.skip(1).toList();
+    if (args.first == 'gate' || args.first == 'delete-branch') {
+      repo ??= handoffRepoOf(
+        '${Process.runSync('git', <String>['remote', 'get-url', 'origin']).stdout}',
+      );
+      if (repo == null) _usage('not in a repository of those: say --repo=');
+      rest.insert(0, repo);
+    }
     if (args.first == 'feedback' && rest.length == 3) {
       rest[2] = File(rest[2]).readAsStringSync();
     }
     final String id = await client.ask(args.first, rest);
     stdout.writeln(
       '$id: left for the owner\'s machine, which looks every two minutes '
-      'while it is on. How it stands: dart tool/cloud_handoff.dart status',
+      'while it is on. How it stands: fushi-handoff status',
     );
   } on FormatException catch (e) {
     _usage(e.message);

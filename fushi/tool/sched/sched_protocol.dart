@@ -607,12 +607,19 @@ const int kSchedProtocol = 1;
 /// that was never measured is taken to be slow. `outcome` in tasks.jsonl may
 /// be `reclaimed`. Message fields unchanged.
 ///
-/// 78: several schedulers share a mailbox, each at a desk of its own
+/// 78: the kind `guest`: cargo in another registered repository
+/// (heavy_commands.dart kHeavyGuestRepos). It goes to cloud machines only, by
+/// worker_guest.sh, or has one of heavyGuestMost places here. Nothing older is
+/// sent it: a client of this generation replaces an older daemon, and one with
+/// a daemon of its own never hands it to the shared one. A snapshot may say
+/// `guest`. Message fields unchanged.
+///
+/// 79: several schedulers share a mailbox, each at a desk of its own
 /// (sched_cloud_box.dart), and a wake says when it was asked for: one nobody
 /// waits for any more takes no machine. cloud.local.json may say `desk` and
 /// `sparing`: not even the first machine comes for a little work. Message
 /// fields unchanged.
-const int kSchedGeneration = 78;
+const int kSchedGeneration = 79;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

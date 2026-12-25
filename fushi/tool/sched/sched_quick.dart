@@ -23,6 +23,7 @@ bool schedKindQuick(SchedJobKind kind) => switch (kind) {
   SchedJobKind.itest ||
   SchedJobKind.build ||
   SchedJobKind.native ||
+  SchedJobKind.guest ||
   SchedJobKind.other => false,
 };
 

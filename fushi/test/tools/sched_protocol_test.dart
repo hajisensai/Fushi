@@ -1381,6 +1381,87 @@ const Map<String, String> _released = <String, String>{
   '1/75': _fields44,
   '1/76': _fields44,
   '1/77': _fields44,
+  '1/78': _fields44,
+};
+
+const String _fields44 =
+    'cancel:id;'
+    'cancelLocal:id,task;'
+    'failed:id,retiring,why;'
+    'granted:env,hold,id,slot,waitedMs;'
+    'hello:delegate,distConfig,generation,pid,proto,purpose,token;'
+    'hopeless:etaMs,id,waitedMs;'
+    'jobDone:id,seq;'
+    'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+    'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+    'waitMaxMs,worktreeExclusive,worktreeRoot;'
+    'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+    'more:avoid,id,seq,units;'
+    'note:id,text;'
+    'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+    'placeableReply:id,nodes;'
+    'queued:ahead,etaMs,id,why;'
+    'refuse:delegate,generation,proto,why;'
+    'release:exitCode,id,peakMb,ranMs;'
+    'remoteDone:exitCode,id,node,ranMs,task;'
+    'remoteLine:id,line,task;'
+    'remoteLost:id,node,task,why;'
+    'remoteStarted:id,node,slot,task,units;'
+    'retire:generation;'
+    'retiring:pid;'
+    'runLocal:env,hold,id,slot,task,units;'
+    'status:id;'
+    'statusReply:id,lines;'
+    'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+    'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+    'priority,runKey,snapshot,'
+    'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+    'superseded:id;'
+    'unplaceable:id,noNode,stalled,units,why;'
+    'welcome:delegate,generation,hash,pid,proto,session';
+
+/// The delegate wire of every kSchedDelegateProtocol ever released: the
+/// delegate messages' fields, the delegate hello's, and the shapes of what
+/// they carry ([_delegateSurface]). A client of any generation hands the
+/// shared daemon its jobs over this, so a change of it -- a field, a
+/// nested key -- must come with a new kSchedDelegateProtocol and a new
+/// entry here; editing an existing entry is the mistake this catches.
+const Map<int, String> _releasedDelegate = <int, String>{
+  1:
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      '~hello:delegate,distConfig,generation,pid,proto,purpose,token;'
+      '~refuse:delegate,generation,proto,why;'
+      '~welcome:delegate,generation,hash,pid,proto,session;'
+      '~snapshot:base,commit,repoRoot,tree;'
+      '~unit:capabilities,id,path,platforms,weightMs;'
+      '~work.analyze:dir,options,paths,tool,type;'
+      '~work.build:args,tool,toolchain,type;'
+      '~work.test:concurrency,coverage,flutterArgs,itest,memScope,package,'
+      'type',
+  '1/79': _fields44,
 };
 
 const String _fields44 =
