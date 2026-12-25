@@ -112,7 +112,7 @@ class MediaDiscoveryPage extends ConsumerStatefulWidget {
   final Future<DiscoveryShelfSnapshot> Function()? shelfLoader;
 
   @override
-  State<MediaDiscoveryPage> createState() => _MediaDiscoveryPageState();
+  ConsumerState<MediaDiscoveryPage> createState() => _MediaDiscoveryPageState();
 }
 
 /// 空查询时的页面态。只有 [none] 才该向源发请求——另外两态发出去要么无语义、
