@@ -581,7 +581,7 @@ const int kSchedProtocol = 1;
 /// within a share of the slots' time (sched_quick.dart). The scheduler tells
 /// them by their estimates; message fields unchanged.
 ///
-/// 75 (74 is another branch's): a dist job runs a red suite again on other
+/// 74: a dist job runs a red suite again on other
 /// machines, one at a time, until it is red once more or shown to be its
 /// machine's own (dist_node_fault.dart, BUG-6861). All on the client's side;
 /// message fields unchanged.
