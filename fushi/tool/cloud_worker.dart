@@ -87,6 +87,10 @@ class CloudWorker {
   final StepProcesses _steps = StepProcesses();
   final Map<String, _Call> _calls = <String, _Call>{};
   late final int machine;
+
+  /// The scheduler it serves ([kCloudDesk]); null: the owner's.
+  late final String? desk;
+  String _branch(CloudLeg leg) => cloudBranch(machine, leg, desk: desk);
   late final String boot;
   String? _wake;
   int _beats = 0;
@@ -132,7 +136,9 @@ class CloudWorker {
   Future<bool> serve() async {
     boot = _bootId();
     if (!await _claim()) return false;
-    log('cloud machine $machine, disk $boot');
+    log(
+      'cloud machine $machine${desk == null ? '' : ' of $desk'}, disk $boot',
+    );
     nativeBranch = cloudNativeBranch(await _toolchain());
     try {
       await _fetchNative((await box.tips())[nativeBranch]);
@@ -151,9 +157,9 @@ class CloudWorker {
       try {
         final Map<String, String> tips = await box.tips();
         nativeTip = tips[nativeBranch];
-        final String? tip = tips[cloudBranch(machine, CloudLeg.inbox)];
+        final String? tip = tips[_branch(CloudLeg.inbox)];
         if (tip != null && tip != inTip) {
-          await _take(await box.fetch(cloudBranch(machine, CloudLeg.inbox)));
+          await _take(await box.fetch(_branch(CloudLeg.inbox)));
           inTip = tip;
         }
       } on Object catch (e) {
@@ -230,38 +236,37 @@ class CloudWorker {
     return id;
   }
 
-  /// Takes the first place that was asked for and not answered. Two machines
+  /// Takes the place that has waited longest for a machine. Two machines
   /// starting together cannot both have it: the push goes through only on
   /// the tip it was judged by.
   Future<bool> _claim() async {
-    for (int k = 1; k <= kCloudMachinesMost; k++) {
-      final Map<String, String> tips = await box.tips();
-      final String inbox = cloudBranch(k, CloudLeg.inbox);
-      final String outbox = cloudBranch(k, CloudLeg.outbox);
-      if (tips[inbox] == null) continue;
-      final CloudIn? want = CloudIn.decode(await _stateOf(inbox));
-      final CloudOut? last = tips[outbox] == null
-          ? null
-          : CloudOut.decode(await _stateOf(outbox));
-      if (want?.wake == null || want!.wake == last?.wake) continue;
-      _wake = want.wake;
+    // Lost to another machine, a place is looked for anew: each loss is a
+    // place taken, so there are no more tries than machines could be coming.
+    for (int i = 0; i < 2 * kCloudMachinesMost; i++) {
+      final open = await box.open(
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      if (open.isEmpty) return false;
+      final (:CloudPlace place, :String wake, :String? outTip, :CloudOut? last) =
+          open.first;
+      _wake = wake;
       _beats = (last?.beat ?? 0) + 1;
       try {
-        await box.publish(outbox, <String, String>{
-          kCloudStateFile: await box.store(_say(closed: false).encode()),
-        }, expect: tips[outbox] ?? '');
-        machine = k;
+        await box.publish(
+          cloudBranch(place.machine, CloudLeg.outbox, desk: place.desk),
+          <String, String>{
+            kCloudStateFile: await box.store(_say(closed: false).encode()),
+          },
+          expect: outTip ?? '',
+        );
+        machine = place.machine;
+        desk = place.desk;
         return true;
       } on CloudBoxError catch (e) {
-        log('place $k went to another machine ($e)');
+        log('place ${place.machine} went to another machine ($e)');
       }
     }
     return false;
-  }
-
-  Future<String?> _stateOf(String branch) async {
-    final String? blob = (await box.fetch(branch))[kCloudStateFile];
-    return blob == null ? null : box.read(blob);
   }
 
   /// Before [_hello] has run it says no Flutter version, and the scheduler
@@ -357,6 +362,7 @@ class CloudWorker {
     _beats++;
     return box.leave(
       machine,
+      desk: desk,
       inTip: inTip,
       read: _want,
       said: <String, String>{
@@ -411,7 +417,7 @@ class CloudWorker {
       },
     );
     files[kCloudStateFile] = await box.store(say.encode());
-    await box.publish(cloudBranch(machine, CloudLeg.outbox), files);
+    await box.publish(_branch(CloudLeg.outbox), files);
     for (final _Call c in ended) {
       c.told = true;
     }

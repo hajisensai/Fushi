@@ -606,7 +606,13 @@ const int kSchedProtocol = 1;
 /// within schedPrepareLimit is stopped and rests. A machine of a cloud provider
 /// that was never measured is taken to be slow. `outcome` in tasks.jsonl may
 /// be `reclaimed`. Message fields unchanged.
-const int kSchedGeneration = 77;
+///
+/// 78: several schedulers share a mailbox, each at a desk of its own
+/// (sched_cloud_box.dart), and a wake says when it was asked for: one nobody
+/// waits for any more takes no machine. cloud.local.json may say `desk` and
+/// `sparing`: not even the first machine comes for a little work. Message
+/// fields unchanged.
+const int kSchedGeneration = 78;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

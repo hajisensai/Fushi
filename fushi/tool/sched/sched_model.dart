@@ -340,6 +340,7 @@ class SchedNode {
     this.standby = false,
     this.cloud = false,
     this.coming = false,
+    this.sparing = false,
     this.reserveWhy,
   });
 
@@ -353,6 +354,10 @@ class SchedNode {
   /// a few minutes (sched_remote_cloud.dart SchedWakeable.coming): long work waits for it
   /// instead of starting here (sched_policy.dart _sparedBar).
   final bool coming;
+
+  /// A [cloud] machine that is asked for only when the work is worth it, even
+  /// the first (sched_remote_cloud.dart SchedWakeable.sparing).
+  final bool sparing;
 
   /// A [cloud] machine that is a reserve not needed now
   /// ([SchedCloudProvider.standsInFor]), and why: it takes only jobs that may

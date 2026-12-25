@@ -890,7 +890,8 @@ Duration schedWaitingFor(SchedNode node, Iterable<SchedJob> jobs) {
 /// keep it busy for longer than it takes to be of use (BUG-6451). With it
 /// asked for now, all that work is done after T; it comes and gets ready for
 /// S; it is worth it when T - S > S. The first one of its provider comes with
-/// any work, unless it is a reserve and there are machines it stands in for.
+/// any work, unless it is a reserve and there are machines it stands in for,
+/// or is to be spared ([SchedNode.sparing]).
 ///
 /// [arrivingMs]: the machines asked for already -> how long until they are
 /// there. [startMs]: the same for this one.
@@ -911,7 +912,7 @@ bool schedWorthAsking(
     ?provider?.standsInFor,
   };
   bool comes(SchedNode n) => n.healthy || arrivingMs.containsKey(n.name);
-  if (!world.nodes.any(
+  if (!node.sparing && !world.nodes.any(
     (SchedNode n) =>
         n.cloud &&
         n.name != node.name &&

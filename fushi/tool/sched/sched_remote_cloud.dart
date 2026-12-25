@@ -84,6 +84,10 @@ abstract interface class SchedWakeable {
   /// One is up, whether or not it takes work.
   bool get there;
 
+  /// Even the first one of its provider is asked for only when the work is
+  /// worth it (sched_policy.dart schedWorthAsking).
+  bool get sparing;
+
   /// [wanted] would ask for it: none is there and none was asked for lately.
   /// How often one that did not come is tried again is for its provider as a
   /// whole to say (sched_cloud_standing.dart schedCloudProbeDue).
@@ -99,6 +103,13 @@ abstract interface class CloudPool {
   SchedCloudProvider get provider;
   int get machines;
   String get box;
+
+  /// This scheduler's place in the mailbox (sched_cloud_box.dart); null: the
+  /// owner's machine's.
+  String? get desk;
+
+  /// [SchedWakeable.sparing] of its machines.
+  bool get sparing;
   bool get countForCi;
   String configPath(String workers);
   List<String> get wakeSpec;
@@ -129,6 +140,8 @@ class SchedCloudConfig implements CloudPool {
     required this.fireUrl,
     required this.tokenFile,
     this.countForCi = true,
+    this.desk,
+    this.sparing = false,
   });
 
   /// How many machines may be up at once.
@@ -150,6 +163,13 @@ class SchedCloudConfig implements CloudPool {
   /// false: it is what the machines are for.
   @override
   final bool countForCi;
+
+  /// Both written by tool/cloud_session/ for a session that writes code in
+  /// the cloud: it shares the mailbox, and has a machine to work on already.
+  @override
+  final String? desk;
+  @override
+  final bool sparing;
 
   static SchedCloudConfig fromJson(Object? json) {
     if (json is! Map) throw DistConfigError('not a JSON object');
@@ -183,7 +203,17 @@ class SchedCloudConfig implements CloudPool {
     if (count is! bool) {
       throw DistConfigError('"countForCi" must be true or false');
     }
+    final Object? desk = json['desk'];
+    if (desk != null && (desk is! String || !kCloudDesk.hasMatch(desk))) {
+      throw DistConfigError('"desk" is not one of tool/cloud_session\'s');
+    }
+    final Object? sparing = json['sparing'] ?? false;
+    if (sparing is! bool) {
+      throw DistConfigError('"sparing" must be true or false');
+    }
     return SchedCloudConfig(
+      desk: desk as String?,
+      sparing: sparing,
       countForCi: count,
       machines: machines,
       box: text('box'),
@@ -307,6 +337,10 @@ class SchedCodexConfig implements CloudPool {
   final String environment;
   @override
   final bool countForCi;
+  @override
+  String? get desk => null;
+  @override
+  bool get sparing => false;
   @override
   SchedCloudProvider get provider => SchedCloudProvider.codex;
   @override
@@ -542,8 +576,8 @@ SchedCloudWake schedCloudFire(SchedCloudConfig config) => () async {
 };
 
 /// Before a machine asked for has answered, it is not asked for again: a
-/// cold one installs Flutter first.
-const Duration kSchedCloudWakePatience = Duration(minutes: 15);
+/// cold one installs Flutter first. As long as the ask is good for.
+const Duration kSchedCloudWakePatience = kCloudWakeKept;
 
 /// From asking for a machine to its first word (2026-12-24: 3 min 14 s and
 /// 3 min 38 s).
@@ -597,6 +631,7 @@ class CloudLink {
   CloudLink({
     required this.machine,
     required this.box,
+    this.desk,
     Future<Map<String, String>> Function()? tips,
     this.poll = kSchedCloudPoll,
     this.gone = kCloudGone,
@@ -605,6 +640,10 @@ class CloudLink {
        _clock = clock ?? DateTime.now;
 
   final int machine;
+
+  /// This scheduler's ([CloudPool.desk]).
+  final String? desk;
+  String _branch(CloudLeg leg) => cloudBranch(machine, leg, desk: desk);
   final CloudBox box;
   final Duration poll;
   final Duration gone;
@@ -625,6 +664,7 @@ class CloudLink {
   final Stopwatch _sinceStay = Stopwatch();
   CloudOut? _out;
   String? _wake;
+  int? _wakeAtMs;
   Timer? _timer;
   bool _closed = false;
 
@@ -694,7 +734,7 @@ class CloudLink {
   Future<void> look() => _serial(_look);
 
   Future<void> _look() async {
-    final String branch = cloudBranch(machine, CloudLeg.outbox);
+    final String branch = _branch(CloudLeg.outbox);
     final String? tip = (await _tips())[branch];
     if (tip != null && tip != _outTip) {
       final Map<String, String> files = await box.fetch(branch);
@@ -835,6 +875,7 @@ class CloudLink {
           kCloudStateFile: await box.store(
             CloudIn(
               wake: _wake,
+              wakeAtMs: _wakeAtMs,
               calls: <String>[for (final _CloudCall c in calls) c.id],
               stay: calls.isNotEmpty || _sinceStay.isRunning
                   ? kCloudStay
@@ -846,7 +887,7 @@ class CloudLink {
           files['${c.id}/cmd'] = c.commandBlob ??= await box.store(c.command);
           files['${c.id}/stdin'] = c.stdinBlob ??= await box.store(c.input);
         }
-        await box.publish(cloudBranch(machine, CloudLeg.inbox), files);
+        await box.publish(_branch(CloudLeg.inbox), files);
         return;
       } on Object catch (e) {
         if (attempt < 3) {
@@ -868,6 +909,7 @@ class CloudLink {
   /// machine to start answers.
   Future<void> offer() {
     _wake = schedCloudId();
+    _wakeAtMs = _clock().millisecondsSinceEpoch;
     return _serial(_push);
   }
 
@@ -957,7 +999,7 @@ class CloudLink {
           .split(':');
       final String commit = spec.first;
       final String ref = spec.last;
-      final String branch = cloudBranch(machine, CloudLeg.code);
+      final String branch = _branch(CloudLeg.code);
       final String tree = (await box.git(<String>[
         'rev-parse',
         '$commit^{tree}',
@@ -1126,6 +1168,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   CloudSchedRemote({
     required this.link,
     this.provider = SchedCloudProvider.claude,
+    this.sparing = false,
     required this.make,
     required this.forget,
     required SchedCloudWake wake,
@@ -1136,6 +1179,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
        _clock = clock ?? DateTime.now;
 
   final SchedCloudProvider provider;
+  @override
+  final bool sparing;
   final CloudLink link;
 
   /// The node of one machine, driven over [link]; [forget] drops what this
@@ -1591,6 +1636,27 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   }
 }
 
+/// [CloudBox.sweepDesks], at most once a day ([mark]).
+Future<void> _sweepDesks(
+  CloudBox box,
+  File mark,
+  void Function(String line) log,
+) async {
+  final DateTime now = DateTime.now();
+  try {
+    if (mark.existsSync() &&
+        now.difference(mark.lastModifiedSync()) < const Duration(days: 1)) {
+      return;
+    }
+    mark.parent.createSync(recursive: true);
+    mark.writeAsStringSync('');
+    final int gone = await box.sweepDesks(now);
+    if (gone > 0) log('mailbox: $gone branches of past cloud sessions deleted');
+  } on Object catch (e) {
+    log('mailbox: deleting the branches of past cloud sessions: $e');
+  }
+}
+
 /// The cloud nodes beside the workers config at [configPath]; none without
 /// a [kSchedCloudConfigName], or with one that cannot be used ([log] says
 /// why). [stateDir] is the machine's (heavy directory):
@@ -1610,16 +1676,19 @@ List<SchedRemoteEntry> createCloudRemotes(
     final Directory dir = Directory(
       '${stateDir.path}/${config.provider.prefix}',
     );
-    final SchedCloudTips tips = SchedCloudTips(
-      CloudBox(
-        repo: '${dir.path}/tips.git',
-        remote: config.box,
-        scratch: dir,
-      ).tips,
+    final CloudBox all = CloudBox(
+      repo: '${dir.path}/tips.git',
+      remote: config.box,
+      scratch: dir,
     );
+    final SchedCloudTips tips = SchedCloudTips(all.tips);
+    if (config.desk == null && config.provider == SchedCloudProvider.claude) {
+      unawaited(_sweepDesks(all, File('${dir.path}/desks-swept'), log));
+    }
     CloudSchedRemote node(int k) {
       final CloudLink link = CloudLink(
         machine: k,
+        desk: config.desk,
         tips: tips.call,
         box: CloudBox(
           repo: '${dir.path}/box-$k.git',
@@ -1630,6 +1699,7 @@ List<SchedRemoteEntry> createCloudRemotes(
       return CloudSchedRemote(
         link: link,
         provider: config.provider,
+        sparing: config.sparing,
         wake:
             wake ??
             config.trigger(
@@ -1660,6 +1730,8 @@ List<SchedRemoteEntry> createCloudRemotes(
     final String spec = jsonEncode(<String>[
       config.configPath(configPath),
       config.box,
+      ?config.desk,
+      if (config.sparing) 'sparing',
       ...config.wakeSpec,
     ]);
     return <SchedRemoteEntry>[

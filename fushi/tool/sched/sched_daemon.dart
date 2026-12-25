@@ -2398,6 +2398,16 @@ class SchedDaemon {
             : a,
       );
       if (out.contains(p)) {
+        if (next.$2.sparing &&
+            !schedWorthAsking(
+              world,
+              next.$1,
+              arrivingMs: arrivingMs,
+              startMs: kSchedCloudStart.inMilliseconds,
+              extras: _extras(),
+            )) {
+          return;
+        }
         want(next.$1, next.$2);
         _trying[p] = next.$1.name;
       } else {
@@ -3069,6 +3079,10 @@ class SchedDaemon {
             final SchedWakeable w =>
               w.coming &&
                   !_clouds.out.contains(SchedCloudProvider.ofNode(n.name)),
+            _ => false,
+          },
+          sparing: switch (n.remote) {
+            final SchedWakeable w => w.sparing,
             _ => false,
           },
           reserveWhy: switch ((n.remote, SchedCloudProvider.ofNode(n.name))) {

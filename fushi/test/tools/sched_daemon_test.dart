@@ -6049,6 +6049,9 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   bool get coming => away && asked > 0 && missed == null;
 
   @override
+  bool sparing = false;
+
+  @override
   bool get there => !away;
 
   // As CloudSchedRemote has them, by [clock]: refused or late, it is left
