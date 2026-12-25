@@ -121,6 +121,43 @@ void main() {
     ]);
   });
 
+  test('只是号码的集名：各语言的「第几集」都算，真有名字的不算', () {
+    const List<String> generic = <String>[
+      '5', '０５', '#5', '五', 'Episode 5', 'EPISODE 5', 'Episode #1.5', //
+      'Ep. 5', 'Ep5', 'Folge 5', 'Épisode 5', 'Episodio 5', 'Episódio 5',
+      'Capítulo 5', 'Aflevering 5', 'Avsnitt 5', 'Afsnit 5', 'Jakso 5',
+      'Odcinek 5', '5. epizoda', '5. Bölüm', 'Серия 5', 'Эпизод 5',
+      'Επεισόδιο 5', 'Tập 5', 'ตอนที่ 5', 'الحلقة ٥', 'एपिसोड ५',
+      '第5話', '第５話', '第五話', '第二十一话', '第 5 集', '第5回',
+      'エピソード5', 'エピソード 5', '에피소드 5', '5화', '제5회', 'Episode',
+    ];
+    const List<String> named = <String>[
+      '',
+      '…',
+      'First',
+      'Episode 5: The Fall',
+      'The Episode',
+      '第五話 出会い',
+      '三人',
+      '一番星',
+      '千と千尋',
+      '回想',
+      '集合',
+      '화해',
+      '7 Days',
+      'Folgen',
+      'Third (Remastered)',
+      'Epilogue',
+      "Noah's 2",
+    ];
+    for (final String title in generic) {
+      expect(isGenericVideoEpisodeTitle(title), isTrue, reason: title);
+    }
+    for (final String title in named) {
+      expect(isGenericVideoEpisodeTitle(title), isFalse, reason: title);
+    }
+  });
+
   test('没有自己报告的入口补齐时记一条运行记录，内容一样的不重复记', () async {
     Future<List<VideoSourceScrapeRunRow>> runs() =>
         db.getVideoSourceScrapeRuns();

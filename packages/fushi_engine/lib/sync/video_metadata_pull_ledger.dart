@@ -145,7 +145,7 @@ final class VideoMetadataPullLedger {
 }
 
 /// [keys] 里本机现在有目标的那些 → 目标的本机标识：合集是自增行 id，视频是加入本机的
-/// 时刻。删掉再建 / 再下载，标识就变。合集里有手动指定季集的文件时，标识还含那些指定：认不出
+/// 时刻。删掉再建 / 再下载，标识就变。有手动指定季集的文件时，标识还含那些指定：认不出
 /// 指定的季不落（见 `PersistedVideoMetadata.skippedSeasons`），指定清除或改过之后要再落一次。
 /// 查询条数与 [keys] 多少无关。
 Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
@@ -179,6 +179,12 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
     }
   }
   if (wanted.any((VideoMetadataWorkKey k) => !k.isCollection)) {
+    final Map<String, VideoEpisodeBindingOverrideRow> pins =
+        <String, VideoEpisodeBindingOverrideRow>{
+          for (final VideoEpisodeBindingOverrideRow pin
+              in await db.select(db.videoEpisodeBindingOverrides).get())
+            pin.bookUid: pin,
+        };
     final $VideoBooksTable t = db.videoBooks;
     for (final TypedResult row
         in await (db.selectOnly(t)..addColumns(<Expression<Object>>[
@@ -187,10 +193,15 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
               t.importedAt,
             ]))
             .get()) {
-      note(
-        VideoMetadataWorkKey.book(row.read(t.bookUid)!),
-        row.read(t.localAddedAt) ?? row.read(t.importedAt) ?? 0,
-      );
+      final String uid = row.read(t.bookUid)!;
+      final int added = row.read(t.localAddedAt) ?? row.read(t.importedAt) ?? 0;
+      note(VideoMetadataWorkKey.book(uid), switch (pins[uid]) {
+        null => added,
+        final VideoEpisodeBindingOverrideRow pin => _mix(
+          _mixPin(17, uid, pin.seasonNumber, pin.episodeNumber),
+          added,
+        ),
+      });
     }
   }
   return out;
@@ -221,15 +232,18 @@ Future<Map<int, int>> _pinFingerprints(FushiDatabase db) async {
             ..orderBy(<OrderingTerm>[OrderingTerm(expression: pin.bookUid)]))
           .get()) {
     final int collection = row.read(item.collectionId)!;
-    int hash = out[collection] ?? 17;
-    for (final int unit in row.read(pin.bookUid)!.codeUnits) {
-      hash = _mix(hash, unit);
-    }
-    hash = _mix(hash, row.read(pin.seasonNumber)!);
-    out[collection] = _mix(hash, row.read(pin.episodeNumber)!);
+    out[collection] = _mixPin(
+      out[collection] ?? 17,
+      row.read(pin.bookUid)!,
+      row.read(pin.seasonNumber)!,
+      row.read(pin.episodeNumber)!,
+    );
   }
   return out;
 }
+
+int _mixPin(int hash, String uid, int season, int episode) =>
+    _mix(_mix(uid.codeUnits.fold(hash, _mix), season), episode);
 
 /// 记进偏好、跨进程比较，所以不用 [Object.hash]（每个进程的种子不同）。
 int _mix(int hash, int value) => (hash * 31 + value) & 0x3fffffffffff;

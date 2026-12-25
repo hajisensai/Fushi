@@ -1104,6 +1104,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'video file path',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._aiIdentityCache':
       'scrape cache key derived from file names',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._localeRegistries':
+      'metadata language tag',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._preIdentified':
       'video file path',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._repairedPins':

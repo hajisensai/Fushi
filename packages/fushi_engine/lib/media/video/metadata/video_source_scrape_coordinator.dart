@@ -281,9 +281,21 @@ class VideoSourceScrapeCoordinator
   /// TMDB provider 的 `language` 是**构造期**参数，来源 locale 与全局不同时不能
   /// 复用同一个实例，所以这一趟临时建一套、跑完关掉。协调器同时只跑一趟
   /// （见 [_activeRunId]，run 生命周期本来就用单字段表达），所以作用域用字段承载
-  /// 是与既有设计一致的；null = 跟随全局。
+  /// 是与既有设计一致的；null = 跟随全局。每部作品开始时由 [_useLanguage] 定一次。
   VideoMetadataProviderRegistry? _scopedRegistry;
   String? _scopedLocale;
+
+  /// 本趟建过的来源级注册表，按语言；跑完一起关掉。
+  final Map<String, VideoMetadataProviderRegistry> _localeRegistries =
+      <String, VideoMetadataProviderRegistry>{};
+
+  /// 从这里起按 [locale] 取资料、合并、选图；null = 跟随全局。
+  void _useLanguage(String? locale) {
+    _scopedLocale = locale;
+    _scopedRegistry = locale == null
+        ? null
+        : _localeRegistries[locale] ??= _localeRegistryFactory(locale);
+  }
 
   /// 建「本趟的 provider 注册表」的工厂。生产装配就是 [_createRegistry]；测试注入
   /// 假工厂来断言这一趟到底拿到了哪个 locale——否则来源级 locale 是否真的传下去，
@@ -903,12 +915,13 @@ class VideoSourceScrapeCoordinator
     // 来源级资料语言与全局不同 → 这一趟用一套自己的 provider（TMDB 的
     // `language` 只能在构造期给），finally 里关掉。注入进来的 registry 不属于
     // 协调器，永远只读不关（见 [_ownsRegistry]）——这里关的是本方法自己建的那套。
-    if (settings.locale != config.locale ||
-        settings.followsOriginalLanguage !=
-            config.followsWorkOriginalLanguage) {
-      _scopedLocale = settings.locale;
-      _scopedRegistry = _localeRegistryFactory(settings.locale);
-    }
+    final String? sourceLocale =
+        settings.locale != config.locale ||
+            settings.followsOriginalLanguage !=
+                config.followsWorkOriginalLanguage
+        ? settings.locale
+        : null;
+    _useLanguage(sourceLocale);
 
     final int startedAt = DateTime.now().millisecondsSinceEpoch;
     final int runId = await database.insertVideoSourceScrapeRun(
@@ -1097,6 +1110,7 @@ class VideoSourceScrapeCoordinator
           effectiveBatch.works[localWork.stableKey] = batchWork;
         }
         try {
+          _useLanguage((batchWork.language ??= (locale: sourceLocale)).locale);
           _batchRegistry = batchWork.cached(_scopedRegistry ?? registry);
           final _ResolvedWork resolved = await _resolveWork(
             localWork,
@@ -1309,6 +1323,7 @@ class VideoSourceScrapeCoordinator
           // 作品还是那一部（可能是用户刚选的），资料重新取。
           effectiveBatch.works[localWork.stableKey] = VideoScrapeBatchWork()
             ..identity = batchWork.identity
+            ..language = batchWork.language
             ..nfo = batchWork.nfo;
           warnings.removeRange(warningsBefore, warnings.length);
           startedWorks--;
@@ -1428,9 +1443,12 @@ class VideoSourceScrapeCoordinator
       _forceFreshAiIdentity = false;
       _interruptedRunIds.remove(runId);
       _batchRegistry = null;
-      _scopedRegistry?.close();
-      _scopedRegistry = null;
-      _scopedLocale = null;
+      _useLanguage(null);
+      for (final VideoMetadataProviderRegistry scoped
+          in _localeRegistries.values) {
+        scoped.close();
+      }
+      _localeRegistries.clear();
     }
   }
 
@@ -1446,9 +1464,9 @@ class VideoSourceScrapeCoordinator
     required SourceLibraryRow source,
     required VideoSourceScrapeConfirmationCallback? onConfirmation,
   }) async {
-    // 同一批里别的来源已经认出这张卡片是哪一部：不再识别、不再问用户，资料也不再取。
-    final VideoMetadataLookup? confirmedLookup =
-        requestedLookup ?? batch.identity;
+    // 同一批里别的来源已经认出这张卡片是哪一部：不再识别、不再问用户，资料也不再取。它不是用户
+    // 这一次指定的，不能拿去否定本地 NFO 或库里的身份——那只看 [requestedLookup]。
+    final VideoMetadataLookup? knownLookup = requestedLookup ?? batch.identity;
     final VideoNameInfo parsed = parseVideoFilename(
       p.basename(storedPathNamingText(localWork.members.first.videoPath)),
     );
@@ -1456,7 +1474,7 @@ class VideoSourceScrapeCoordinator
     // 剧场版文件名会被误判成剧集；按 AniDB 作品拆出来的电影子单元就是这样）。
     // 下载任务记下的形态同样是用户入队时确认的。
     final VideoMetadataLookup? kindEvidence =
-        confirmedLookup ?? downloadLookups.firstOrNull;
+        knownLookup ?? downloadLookups.firstOrNull;
     VideoMetadataMediaKind kind = !localWork.isEpisodic && kindEvidence != null
         ? kindEvidence.mediaKind
         : videoScrapeLooksEpisodic(localWork, parsed)
@@ -1507,7 +1525,7 @@ class VideoSourceScrapeCoordinator
         evaluateCanonicalScrapeIdentity(
           selectedProvider: selectedProvider,
           kind: kind,
-          confirmedLookup: confirmedLookup,
+          confirmedLookup: requestedLookup,
           storedPrimary: await _store.primaryLookupForWork(localWork),
           storedLookups: storedLookups,
           nfo: readNfo,
@@ -1519,7 +1537,9 @@ class VideoSourceScrapeCoordinator
     }
     final VideoMetadataWork? nfo = canonical.effectiveNfo;
     final List<VideoMetadataLookup> reusableLookups = canonical.reusableLookups;
-    final VideoMetadataLookup? canonicalLookup = canonical.canonicalLookup;
+    final VideoMetadataLookup? canonicalLookup = requestedLookup == null
+        ? batch.identity ?? canonical.canonicalLookup
+        : canonical.canonicalLookup;
     // 识别词的集偏移先于多季扩展落地：先把本地集号纠正成该剧真实编号，多季
     // 折算才有意义（顺序反过来会拿未纠正的集号去跨季累加）。
     final Map<String, int> identifierOffsets =
@@ -1591,7 +1611,7 @@ class VideoSourceScrapeCoordinator
       config.identifierWords,
     );
     final List<VideoMetadataLookup> identityHints = <VideoMetadataLookup>[
-      if (confirmedLookup != null) confirmedLookup,
+      ?knownLookup,
       ...downloadLookups,
       ...reusableLookups,
       ...videoScrapeLookupsForNfo(nfo),
@@ -2054,9 +2074,17 @@ class VideoSourceScrapeCoordinator
       storedBindings,
       pins,
     );
+    // 别的来源的文件绑着的位置：卡片共用，它们的季这一轮也得取到，不然会被当成多余的删掉。
+    final Set<(int, int)> otherSlots = <(int, int)>{
+      for (final MapEntry<String, List<ScrapedVideoBinding>> entry
+          in storedBindings.entries)
+        if (!memberUids.contains(entry.key))
+          for (final ScrapedVideoBinding row in entry.value)
+            (row.season, row.episode),
+    };
     final Set<int> boundSeasons = <int>{
       ...locked.values,
-      for (final (int season, _) in protectedSlots)
+      for (final (int season, _) in protectedSlots.followedBy(otherSlots))
         if (season > 0) season,
     };
     _NumberedCard card = await _numberCard(
@@ -2108,7 +2136,7 @@ class VideoSourceScrapeCoordinator
       // 缺项才补；不许丢的绑定主源里没有那一集，也得去问。
       final bool primaryAlone =
           metadata.provider == VideoMetadataProviderKind.mal &&
-          protectedSlots.every(inPrimary) &&
+          protectedSlots.followedBy(otherSlots).every(inPrimary) &&
           !videoScrapeNeedsTmdbSupplement(
             metadata,
             seasonEpisodesAuthoritative &&
@@ -2803,10 +2831,7 @@ class VideoSourceScrapeCoordinator
     }
     metadata = videoScrapePreserveHistoricalIdentities(
       metadata,
-      <VideoMetadataLookup>[
-        ...reusableLookups,
-        if (confirmedLookup != null) confirmedLookup,
-      ],
+      <VideoMetadataLookup>[...reusableLookups, ?requestedLookup],
     );
     metadata = _selectImages(metadata);
     if (nfo ?? batch.nfo case final VideoMetadataWork authority) {

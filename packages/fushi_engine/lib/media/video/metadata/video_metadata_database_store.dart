@@ -1220,7 +1220,7 @@ class VideoMetadataDatabaseStore {
           work: workTitle,
           message:
               '第 ${(seasons.toList()..sort()).join('、')} 季没有更新：里面有手动指定过季集的文件，'
-              '而新资料里同号的那一集对不上。清除或重新指定之后会再更新，刮削一次也可以。',
+              '而新资料里同号的那一集对不上。请先清除指定，等它更新后再重新指定；或者刮削一次。',
           path: null,
         ),
       ]);

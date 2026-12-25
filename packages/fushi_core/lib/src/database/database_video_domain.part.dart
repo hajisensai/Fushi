@@ -53,10 +53,45 @@ typedef VideoEpisodePinNotice = ({String work, String message, String? path});
 /// 同一集换一个，所以 id 相同能说明是同一集，不同什么也说明不了。
 const String kMediaServerEpisodeIdProvider = 'mediaserver';
 
-/// `Episode 5`、`第5話`、`5` 这种只是号码的集名，说明不了是哪一集。
-bool isGenericVideoEpisodeTitle(String title) => RegExp(
-  r'^(episode|ep\.?|第|#)?\s*\d+\s*(话|話|集|回)?$',
-).hasMatch(title.trim().toLowerCase());
+/// 集号：各种文字的数字（含全角）与汉字数字。
+final RegExp _episodeNumerals = RegExp(
+  r'[\p{Nd}〇零一二三四五六七八九十百千两]+',
+  unicode: true,
+);
+
+final RegExp _notLetters = RegExp(r'[^\p{L}\p{M}]+', unicode: true);
+
+/// 各语言里「第几集」的「集」和跟着它的序数字样，小写。
+const Set<String> _episodeWords = <String>{
+  // 英 / 法 / 西 / 葡 / 意 / 罗
+  'episode', 'episodes', 'ep', 'eps', 'épisode', 'épisodes', 'épi',
+  'episodio', 'episódio', 'capítulo', 'capitulo', 'cap', 'puntata',
+  'episodul', 'no', 'nr',
+  // 德 / 荷 / 北欧
+  'folge', 'aflevering', 'afl', 'avsnitt', 'afsnit', 'jakso', 'osa',
+  // 波 / 捷 / 斯洛伐克 / 匈 / 克 / 土
+  'odcinek', 'odc', 'epizoda', 'epizóda', 'díl', 'diel', 'epizód', 'rész',
+  'bölüm', 'bolum',
+  // 俄 / 乌 / 保 / 希
+  'серия', 'серія', 'эпизод', 'епізод', 'епизод', 'επεισόδιο',
+  // 越 / 印尼 / 泰 / 阿 / 希伯来 / 印地
+  'tập', 'ตอนที่', 'ตอน', 'الحلقة', 'حلقة', 'פרק', 'एपिसोड',
+  // 中 / 日 / 韩
+  '第', '话', '話', '集', '回', 'エピソード', '제', '화', '회', '에피소드',
+};
+
+/// `Episode 5`、`第五話`、`Folge 5`、`5` 这种只是号码的集名，说明不了是哪一集：去掉集号和各语言的
+/// 「集」字样之后什么也不剩。
+bool isGenericVideoEpisodeTitle(String title) {
+  final List<String> words = title
+      .toLowerCase()
+      .replaceAll(_episodeNumerals, ' ')
+      .split(_notLetters)
+      .where((String word) => word.isNotEmpty)
+      .toList();
+  return words.every(_episodeWords.contains) &&
+      (words.isNotEmpty || _episodeNumerals.hasMatch(title));
+}
 
 /// 一集现在在卡片上的位置；`rowId` 为 null = 卡片上现在没有那一行。
 typedef VideoEpisodePlace = ({int? rowId, (int, int) key});

@@ -2445,8 +2445,12 @@ class _Harness {
     Future<void> Function()? during,
     List<SourceLibraryRow> then = const <SourceLibraryRow>[],
     VideoSourceScrapeConfirmationCallback? onConfirmation,
+    Map<String, List<_Provider>> localized = const <String, List<_Provider>>{},
   }) async {
-    for (final _Provider provider in providers) {
+    for (final _Provider provider in <_Provider>[
+      ...providers,
+      for (final List<_Provider> scoped in localized.values) ...scoped,
+    ]) {
       provider.log = log;
       if (provider.providerKind == primary) provider.during = during;
     }
@@ -2459,6 +2463,8 @@ class _Harness {
             identifierWords: ScrapeIdentifierWords.parse(words).identifierWords,
           ),
           registry: VideoMetadataProviderRegistry(providers),
+          localeRegistryFactory: (String locale) =>
+              VideoMetadataProviderRegistry(localized[locale]!),
           hashIdentityService: hash,
           identityMapping: fribb == null
               ? null

@@ -16,6 +16,10 @@ class VideoScrapeBatchWork {
   /// 这一批已经认定它是哪一部；还没认出来时为 null。
   VideoMetadataLookup? identity;
 
+  /// 这张卡片用的来源级资料语言；`locale` 为 null = 跟随全局。卡片只有一份，各来源语言不同时
+  /// 都用先刮的那个来源的，不然一张卡片上会混着几种语言。还没开始刮时为 null。
+  ({String? locale})? language;
+
   /// 先刮的来源带的本地 NFO：后面的来源自己没有 NFO 时，它写的字段仍然算数。
   VideoMetadataWork? nfo;
 
