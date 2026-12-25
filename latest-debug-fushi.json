@@ -1,22 +1,12 @@
 {
   "schemaVersion": 1,
-  "version": "3.4.2-debug.40303",
-  "tag": "v3.4.2-debug.40303+a60197d",
+  "version": "3.4.2-debug.40343",
+  "tag": "v3.4.2-debug.40343+62af789",
   "channel": "debug",
   "prerelease": true,
-  "releaseSequence": 40303,
-  "notes": "Automated desktop debug-channel build from develop @ a60197d. Push releases are always prerelease and never Latest.",
+  "releaseSequence": 40343,
+  "notes": "Automated release-signed debug-channel build from develop @ 62af789. Push releases are always prerelease and never Latest.",
   "assets": [
-    {
-      "name": "fushi-3.4.2-debug.40247-b42b29e-debug.apk",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40247-b42b29e-debug.apk",
-      "releaseSequence": 40247,
-      "tag": "v3.4.2-debug.40247+b42b29e",
-      "version": "3.4.2-debug.40247",
-      "size": 308782201,
-      "sha256": "832704de390c5502da153b1844b2bba5d5034969fb76561c0411926b57e91297",
-      "dbSchemaVersion": 192
-    },
     {
       "name": "fushi-3.4.2-debug.40303-ios.ipa",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40303-ios.ipa",
@@ -65,6 +55,16 @@
       "version": "3.4.2-debug.40303",
       "size": 316508416,
       "sha256": "c2046157cb324bea99415bb3f3a4073bb33d92c73879932e1561e1d4f69abda3",
+      "dbSchemaVersion": 192
+    },
+    {
+      "name": "fushi-3.4.2-debug.40343-62af789-debug.apk",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40343-62af789-debug.apk",
+      "releaseSequence": 40343,
+      "tag": "v3.4.2-debug.40343+62af789",
+      "version": "3.4.2-debug.40343",
+      "size": 308978809,
+      "sha256": "429174f864f1faae91e1ffd5b2018498a68747920da62b31d76f071a22efedd4",
       "dbSchemaVersion": 192
     }
   ]
