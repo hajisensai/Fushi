@@ -721,6 +721,7 @@ class FushiSlider extends StatelessWidget {
       focusNode: focusNode,
       autofocus: autofocus,
       ticks: ticks,
+      fitCrossExtent: axis == Axis.vertical,
     );
     if (padding != null) slider = Padding(padding: padding!, child: slider);
     return slider;
@@ -744,6 +745,23 @@ _AppleSliderMetrics _appleSliderMetrics(BuildContext context) {
   }
   return (thumbRadius: 15, track: 6, height: 44);
 }
+
+/// 圆钮按住时最高 = thumbRadius × 1.6 × 1.3（见 [FushiSolidSlider]）。
+const double _kAppleSliderHeldThumbHeight = 1.6 * 1.3;
+
+/// 把圆钮缩到按住放大后也不超出 [crossExtent]（只缩不放）：并排的竖推子列宽常比
+/// 标准圆钮还窄，照原尺寸画会一个叠一个。
+_AppleSliderMetrics _fitAppleSliderMetrics(
+  _AppleSliderMetrics m,
+  double crossExtent,
+) => (
+  thumbRadius: math.min(
+    m.thumbRadius,
+    crossExtent / _kAppleSliderHeldThumbHeight,
+  ),
+  track: m.track,
+  height: m.height,
+);
 
 /// [FushiAppleSlider] 轨道两端各让出的宽（一个圆钮半径）：叠在滑块上的标记按它
 /// 内缩，才与滑块落在同一段轨道上。
@@ -894,7 +912,11 @@ class FushiAppleSlider extends StatefulWidget {
     this.autofocus = false,
     this.ticks = const <double>[],
     this.showDivisions = true,
+    this.fitCrossExtent = false,
   });
+
+  /// 圆钮随横向可用空间缩小（竖推子并排时用，见 [_fitAppleSliderMetrics]）。
+  final bool fitCrossExtent;
 
   /// 轨道上的竖线刻度（量程内分数 0~1，见 [FushiSlider.ticks]）。
   final List<double> ticks;
@@ -931,6 +953,9 @@ class FushiAppleSlider extends StatefulWidget {
 class _FushiAppleSliderState extends State<FushiAppleSlider> {
   late double _latest = _clamped(widget.value);
 
+  /// 这一帧实际画的几何：指针换算成值时要与它同一份。
+  late _AppleSliderMetrics _metrics;
+
   /// 按在滑块上的指针（全局坐标）；null = 没有指针，回调来自键盘 / 读屏。
   Offset? _pointer;
 
@@ -959,7 +984,7 @@ class _FushiAppleSliderState extends State<FushiAppleSlider> {
 
   double _valueAt(Offset global) {
     final RenderBox box = context.findRenderObject()! as RenderBox;
-    final double inset = _appleSliderMetrics(context).thumbRadius;
+    final double inset = _metrics.thumbRadius;
     final double usable = box.size.width - inset * 2;
     if (usable <= 0) return _latest;
     double t = ((box.globalToLocal(global).dx - inset) / usable).clamp(
@@ -990,8 +1015,25 @@ class _FushiAppleSliderState extends State<FushiAppleSlider> {
 
   @override
   Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
     final _AppleSliderMetrics m = _appleSliderMetrics(context);
+    // 里面有 LayoutBuilder：固有尺寸由这里回答（对话框会问，BUG-6355）。
+    return FushiIntrinsicSize(
+      width: _kAppleSliderUnboundedWidth,
+      minWidth: m.thumbRadius * 2,
+      height: m.height,
+      fillsBoundedWidth: true,
+      child: widget.fitCrossExtent
+          ? LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints c) =>
+                  _buildSlider(context, _fitAppleSliderMetrics(m, c.maxHeight)),
+            )
+          : _buildSlider(context, m),
+    );
+  }
+
+  Widget _buildSlider(BuildContext context, _AppleSliderMetrics m) {
+    _metrics = m;
+    final FushiAppleColors apple = appleColorsOf(context);
     final bool enabled = widget.onChanged != null;
     // 空量程（min == max）：库会拿 0 做除数，给它一段假量程并挡掉操作。
     final bool degenerate = _range <= 0;
@@ -1089,44 +1131,35 @@ class _FushiAppleSliderState extends State<FushiAppleSlider> {
       );
     }
 
-    // 里面有 LayoutBuilder：固有尺寸由这里回答（对话框会问，BUG-6355）。
-    return FushiIntrinsicSize(
-      width: _kAppleSliderUnboundedWidth,
-      minWidth: m.thumbRadius * 2,
-      height: m.height,
-      fillsBoundedWidth: true,
-      child: LimitedBox(
-        maxWidth: _kAppleSliderUnboundedWidth,
-        child: SizedBox(
-          height: m.height,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: <Widget>[
-              Positioned.fill(
-                child: hasMarks
-                    ? CustomPaint(
-                        painter: _AppleSliderMarksPainter(
-                          inset: m.thumbRadius,
-                          trackHeight: m.track,
-                          rail: band == null ? null : inactive,
-                          band: band,
-                          bandColor:
-                              widget.secondaryActiveColor ??
-                              apple.tertiaryLabel,
-                          divisions: widget.showDivisions ? divisions : null,
-                          dotColor: apple.label.withValues(alpha: 0.16),
-                          marks: <double>[
-                            for (final double f in widget.ticks)
-                              _rtl ? 1 - f : f,
-                          ],
-                          markColor: apple.secondaryLabel,
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-              Positioned.fill(child: slider),
-            ],
-          ),
+    return LimitedBox(
+      maxWidth: _kAppleSliderUnboundedWidth,
+      child: SizedBox(
+        height: m.height,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: <Widget>[
+            Positioned.fill(
+              child: hasMarks
+                  ? CustomPaint(
+                      painter: _AppleSliderMarksPainter(
+                        inset: m.thumbRadius,
+                        trackHeight: m.track,
+                        rail: band == null ? null : inactive,
+                        band: band,
+                        bandColor:
+                            widget.secondaryActiveColor ?? apple.tertiaryLabel,
+                        divisions: widget.showDivisions ? divisions : null,
+                        dotColor: apple.label.withValues(alpha: 0.16),
+                        marks: <double>[
+                          for (final double f in widget.ticks) _rtl ? 1 - f : f,
+                        ],
+                        markColor: apple.secondaryLabel,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            Positioned.fill(child: slider),
+          ],
         ),
       ),
     );

@@ -804,9 +804,7 @@ class _AppleSrsStreakCard extends StatelessWidget {
                   t.widget_label_streak_days,
                   style: m.subtitleStyle(context),
                 ),
-                const Spacer(),
-                Flexible(
-                  flex: 4,
+                Expanded(
                   child: Text(
                     '${t.srs_stats_streak_longest} · ${stats.longestStreak} '
                     '${t.widget_label_streak_days}',

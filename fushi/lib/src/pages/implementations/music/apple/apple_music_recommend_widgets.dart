@@ -479,33 +479,38 @@ class AppleMusicSourceGroupHeader extends StatelessWidget {
       padding: EdgeInsetsDirectional.fromSTEB(pad, 30 * k, pad / 2, 0),
       child: Row(
         children: <Widget>[
-          Flexible(
-            child: Text(
-              name.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: appleMusicText(
-                context,
-                size: 12.5 * k,
-                weight: FontWeight.w600,
-                color: c.secondaryLabel,
-              ).copyWith(letterSpacing: 0.4),
+          Expanded(
+            child: Row(
+              children: <Widget>[
+                Flexible(
+                  child: Text(
+                    name.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: appleMusicText(
+                      context,
+                      size: 12.5 * k,
+                      weight: FontWeight.w600,
+                      color: c.secondaryLabel,
+                    ).copyWith(letterSpacing: 0.4),
+                  ),
+                ),
+                if (via case final String v) ...<Widget>[
+                  SizedBox(width: 6 * k),
+                  Text(
+                    '· $v',
+                    maxLines: 1,
+                    style: appleMusicText(
+                      context,
+                      size: 11 * k,
+                      weight: FontWeight.w500,
+                      color: c.tertiaryLabel,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-          if (via case final String v) ...<Widget>[
-            SizedBox(width: 6 * k),
-            Text(
-              '· $v',
-              maxLines: 1,
-              style: appleMusicText(
-                context,
-                size: 11 * k,
-                weight: FontWeight.w500,
-                color: c.tertiaryLabel,
-              ),
-            ),
-          ],
-          const Spacer(),
           if (entries.isNotEmpty)
             FushiHeaderMoreButton(buttonKey: menuKey, entries: entries),
         ],

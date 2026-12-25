@@ -615,12 +615,20 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 20, 20),
             child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
                 Flexible(child: _resetButton()),
-                const Spacer(),
-                _cancelButton(),
-                const SizedBox(width: 8),
-                Flexible(flex: 2, child: _confirmButton()),
+                Flexible(
+                  flex: 3,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _cancelButton(),
+                      const SizedBox(width: 8),
+                      Flexible(child: _confirmButton()),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),

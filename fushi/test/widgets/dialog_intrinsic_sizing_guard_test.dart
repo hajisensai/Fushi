@@ -80,6 +80,13 @@ final List<_Control> _controls = <_Control>[
   ),
   _Control('FushiSlider', (_) => FushiSlider(value: 0.4, onChanged: _noop)),
   _Control(
+    'FushiSlider (vertical)',
+    (_) => SizedBox(
+      height: 160,
+      child: FushiSlider(value: 0.4, axis: Axis.vertical, onChanged: _noop),
+    ),
+  ),
+  _Control(
     'FushiSlider (divisions)',
     (_) =>
         FushiSlider(value: 2, min: 0, max: 5, divisions: 5, onChanged: _noop),
@@ -514,9 +521,9 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/glass/fushi_glass_inputs.dart': 1,
   // 跑马灯（_MarqueeIntrinsics，带基线）。
   'lib/src/utils/components/fushi_marquee.dart': 1,
-  // Apple 滑条 / 区间滑条、Apple 分段
+  // Apple 滑条（竖直时按列宽缩圆钮）/ 区间滑条、Apple 分段
   // 主形态与分段控件本体（FushiIntrinsicSize）。
-  'lib/src/utils/components/glass/fushi_glass_toggles.dart': 4,
+  'lib/src/utils/components/glass/fushi_glass_toggles.dart': 5,
   // 设置行、分段行、分段条、Apple 选择行（FushiIntrinsicSize /
   // settingsRowIntrinsicSize）；MD3 选择行的下拉、滑条行的 trailing 与紧凑档
   // 标题都在 AdaptiveSettingsRow 之内。

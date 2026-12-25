@@ -1249,15 +1249,20 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
             padding: const EdgeInsets.only(bottom: 8),
             child: Row(
               children: <Widget>[
-                if (_tokenPresent && _urls.isNotEmpty)
-                  Flexible(
-                    child: _InterconnectStatusPill(
-                      icon: FushiIcons.success,
-                      label: t.sync_client_connected,
-                      tone: FushiCardTone.tertiary,
-                    ),
+                Expanded(
+                  child: Row(
+                    children: <Widget>[
+                      if (_tokenPresent && _urls.isNotEmpty)
+                        Flexible(
+                          child: _InterconnectStatusPill(
+                            icon: FushiIcons.success,
+                            label: t.sync_client_connected,
+                            tone: FushiCardTone.tertiary,
+                          ),
+                        ),
+                    ],
                   ),
-                const Spacer(),
+                ),
                 if (_isTesting)
                   SizedBox(
                     width: 24,

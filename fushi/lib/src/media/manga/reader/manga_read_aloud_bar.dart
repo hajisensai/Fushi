@@ -543,7 +543,7 @@ class _MangaPlayBar extends StatelessWidget {
                 _PrimaryButton(action: primary),
                 next,
                 const SizedBox(width: 8),
-                Flexible(
+                Expanded(
                   flex: 2,
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
