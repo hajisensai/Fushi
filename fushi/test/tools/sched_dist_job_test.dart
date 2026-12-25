@@ -1499,6 +1499,36 @@ void main() {
       );
     });
 
+    test('a suite that starts processes, itself or by a helper, says so to the '
+        'scheduler', () async {
+      makeRepo();
+      final Directory tests = Directory('$repo/packages/demo/test');
+      File('${tests.path}/a_test.dart').writeAsStringSync(
+        "import 'dart:io';\nvoid main() => Process.runSync('git', []);\n",
+      );
+      File('${tests.path}/helpers/run.dart')
+        ..parent.createSync()
+        ..writeAsStringSync("void run() => Process.start('git', []);\n");
+      File('${tests.path}/b_test.dart').writeAsStringSync(
+        "import 'helpers/run.dart';\nvoid main() => run();\n",
+      );
+      File('${tests.path}/c_test.dart').writeAsStringSync(
+        "import 'helpers/gone.dart';\nvoid main() {} // window chrome\n",
+      );
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.remoteBatch('r1', 'self-mac', h.unitIds);
+        h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), 0);
+      expect(
+        <String>[
+          for (final SchedUnit u in client.handles.single.request.units)
+            if (u.spawns) u.path,
+        ]..sort(),
+        <String>['test/a_test.dart', 'test/b_test.dart'],
+      );
+    });
+
     test('a local batch with no fair run is retried elsewhere', () async {
       makeRepo();
       final FakeLocal local = FakeLocal(infra: 'timed out after 10 min');

@@ -518,6 +518,47 @@ Set<String> schedFeasibleNodes(SchedJob job, List<SchedNode> nodes) => <String>{
       n.name,
 };
 
+/// [job]'s [SchedJob.avoid] with the pending units each node is [wary] of
+/// (sched_node_wary.dart) added, where another node may take them now: a
+/// machine that gets a suite wrong on its own is passed over for it, never
+/// the reason it does not run.
+Map<String, Set<int>> schedAvoidWary(
+  SchedJob job,
+  List<SchedNode> nodes,
+  bool Function(SchedNode node, SchedUnit unit) wary,
+) {
+  final Map<String, Set<int>> avoid = <String, Set<int>>{
+    for (final MapEntry<String, Set<int>> e in job.avoid.entries)
+      e.key: Set<int>.of(e.value),
+  };
+  final List<SchedNode> open = <SchedNode>[
+    for (final SchedNode n in nodes)
+      if (_nodeBar(job, n, now: true) == null) n,
+  ];
+  for (final SchedUnit u in job.pending) {
+    final List<SchedNode> off = <SchedNode>[
+      for (final SchedNode n in nodes)
+        if (wary(n, u)) n,
+    ];
+    if (off.isEmpty ||
+        !open.any(
+          (SchedNode n) => !off.contains(n) && _unitBar(job, u, n) == null,
+        )) {
+      continue;
+    }
+    for (final SchedNode n in off) {
+      (avoid[n.name] ??= <int>{}).add(u.id);
+    }
+  }
+  // A second copy of what runs already is never needed there.
+  for (final SchedUnit u in job.runningUnits) {
+    for (final SchedNode n in nodes) {
+      if (wary(n, u)) (avoid[n.name] ??= <int>{}).add(u.id);
+    }
+  }
+  return avoid;
+}
+
 /// The other machines among [nodes] that could run some pending unit of
 /// [job] at all: healthy, their Flutter known and the job's, no reserve that
 /// is not needed, and nothing

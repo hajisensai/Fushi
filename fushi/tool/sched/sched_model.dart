@@ -501,6 +501,7 @@ class SchedUnit {
     this.capabilities = const <String>{},
     this.memHeavy = false,
     this.guessed = false,
+    this.spawns = false,
   });
 
   /// Unique within its job.
@@ -524,6 +525,10 @@ class SchedUnit {
   /// DistUnit.guessed): good enough to plan with, not to time a node by
   /// (sched_work.dart schedSpeedWeightMs).
   final bool guessed;
+
+  /// Its tests start processes (sched_dist_job.dart distSuiteSpawns): the
+  /// class a node can be bad at on its own (sched_node_wary.dart).
+  final bool spawns;
 
   /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
   bool get pinned => platforms != null || capabilities.isNotEmpty;

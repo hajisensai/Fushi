@@ -1378,6 +1378,7 @@ const Map<String, String> _released = <String, String>{
   '1/54': _fields44,
   '1/73': _fields44,
   '1/74': _fields44,
+  '1/76': _fields44,
 };
 
 const String _fields44 =
@@ -1688,6 +1689,23 @@ void main() {
           guessed: true,
         ),
       ], 0).single.guessed,
+      isTrue,
+    );
+  });
+
+  test('a unit that starts processes says so, and only then', () {
+    const SchedUnit u = SchedUnit(id: 1, path: 'a', weightMs: 1, spawns: true);
+    expect(schedUnitFromJson(schedUnitToJson(u)).spawns, isTrue);
+    expect(
+      schedUnitsKnownTo(<SchedUnit>[
+        const SchedUnit(
+          id: 1,
+          path: 'a',
+          weightMs: 1,
+          capabilities: <String>{'dir-links'},
+          spawns: true,
+        ),
+      ], 0).single.spawns,
       isTrue,
     );
   });

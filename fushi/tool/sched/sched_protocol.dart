@@ -585,7 +585,14 @@ const int kSchedProtocol = 1;
 /// machines, one at a time, until it is red once more or shown to be its
 /// machine's own (dist_node_fault.dart, BUG-6861). All on the client's side;
 /// message fields unchanged.
-const int kSchedGeneration = 74;
+///
+/// 76 (75 is another branch's): a node is kept off the suites it was alone in
+/// getting wrong, and off every suite that starts processes while it gets those
+/// wrong again and again (sched_node_wary.dart, BUG-6864), as long as another
+/// node may take them. By the ledger the dist jobs write
+/// (dist_fault_ledger.dart) and a unit's `spawns`, sent only when true: an
+/// older daemon goes on sending them there. Message fields unchanged.
+const int kSchedGeneration = 76;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
@@ -786,6 +793,7 @@ Map<String, Object?> schedUnitToJson(SchedUnit unit) => <String, Object?>{
     'capabilities': unit.capabilities.toList()..sort(),
   if (unit.memHeavy) 'memHeavy': true,
   if (unit.guessed) 'guessed': true,
+  if (unit.spawns) 'spawns': true,
 };
 
 /// [units] as a daemon of [generation] can place them: without the
@@ -808,6 +816,7 @@ List<SchedUnit> schedUnitsKnownTo(Iterable<SchedUnit> units, int generation) {
               capabilities: u.capabilities.difference(unknown),
               memHeavy: u.memHeavy,
               guessed: u.guessed,
+              spawns: u.spawns,
             )
           : u,
   ];
@@ -829,6 +838,7 @@ SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
       : (j['capabilities']! as List<Object?>).cast<String>().toSet(),
   memHeavy: j['memHeavy'] == true,
   guessed: j['guessed'] == true,
+  spawns: j['spawns'] == true,
 );
 
 /// The `lease` message fields of a local lease request (sched_client.dart

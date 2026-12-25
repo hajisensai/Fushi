@@ -447,7 +447,7 @@ class SchedTestPlan {
 
   final List<DistUnit> units;
 
-  /// The suites whose own source starts processes ([distSuiteSpawns]).
+  /// The suites that start processes ([distSuiteSpawns]).
   final Set<String> spawning;
 
   /// Suites the run's `--exclude-tags` leaves nothing of
@@ -583,6 +583,11 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
         pins[p],
       ),
   };
+  final Map<String, String?> helpers = <String, String?>{};
+  String? helper(String path) => helpers.putIfAbsent(path, () {
+    final File f = File('$packageDir/$path');
+    return f.existsSync() ? f.readAsStringSync() : null;
+  });
   return SchedTestPlan(
     units: distUnits(
       weights: weights,
@@ -596,22 +601,37 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
     excluded: excluded,
     spawning: <String>{
       for (final MapEntry<String, String> s in sources.entries)
-        if (distSuiteSpawns(s.value)) s.key,
+        if (distSuiteSpawns(s.key, s.value, helper)) s.key,
     },
   );
 }
 
 final RegExp _spawns = RegExp(
   r'\bProcess\.(?:run|runSync|start)\b|\bStepProcesses\b|\bresolveBash\b|'
-  r'\bkillProcessTree\b|\bchrome\b',
-  caseSensitive: false,
+  r"\bkillProcessTree\b|\bCHROME_EXECUTABLE\b|'chrome'",
 );
 
-/// Whether a suite of [source] starts processes itself: the class of tests a
-/// machine slow at starting them, or a session that may not do what their
-/// children need, gets wrong (DistNodeFault.spawns). By what it says, not
-/// through what it imports: a hint for placing it, never for judging it.
-bool distSuiteSpawns(String source) => _spawns.hasMatch(source);
+final RegExp _helperImport = RegExp(
+  r"""^import\s+'([^':]*\bhelpers/[^']+\.dart)'""",
+  multiLine: true,
+);
+
+/// Whether the suite [path] of [source] starts processes itself or by a test
+/// helper it imports ([helper]: the source of a file of its package, null when
+/// there is none): the class of tests a machine slow at starting them, or a
+/// session that may not do what their children need, gets wrong
+/// (sched_node_wary.dart). Not through the app's code or tool/, which a test
+/// mostly fakes: a hint for placing it, never for judging it.
+bool distSuiteSpawns(
+  String path,
+  String source,
+  String? Function(String path) helper,
+) =>
+    _spawns.hasMatch(source) ||
+    _helperImport.allMatches(source).any((RegExpMatch m) {
+      final String? of = helper(Uri.parse(path).resolve(m.group(1)!).path);
+      return of != null && _spawns.hasMatch(of);
+    });
 
 /// [DistEntryScan] over the checkout at [repoRoot].
 DistEntryScan schedEntryScan(String repoRoot) => DistEntryScan((String path) {
@@ -932,8 +952,14 @@ class _Red {
 const int _kMaxWasted = 2;
 
 class _Unit {
-  _Unit(this.id, this.unit, this.purpose, {this.red, int? origin})
-    : origin = origin ?? id;
+  _Unit(
+    this.id,
+    this.unit,
+    this.purpose, {
+    this.red,
+    this.spawns = false,
+    int? origin,
+  }) : origin = origin ?? id;
 
   final int id;
 
@@ -945,6 +971,9 @@ class _Unit {
   /// Rerun: the red it is for.
   final _Red? red;
 
+  /// [SchedUnit.spawns].
+  final bool spawns;
+
   SchedUnit get sched => SchedUnit(
     id: id,
     path: unit.path,
@@ -953,6 +982,7 @@ class _Unit {
     capabilities: unit.capabilities,
     memHeavy: unit.memHeavy,
     guessed: unit.guessed,
+    spawns: spawns,
   );
 }
 
@@ -1137,7 +1167,14 @@ class _TestJob {
       : platforms[node];
 
   _Unit _add(DistUnit u, _Purpose purpose, {_Red? red, int? origin}) {
-    final _Unit unit = _Unit(_nextUnit++, u, purpose, red: red, origin: origin);
+    final _Unit unit = _Unit(
+      _nextUnit++,
+      u,
+      purpose,
+      red: red,
+      origin: origin,
+      spawns: plan.spawning.contains(u.path),
+    );
     _units[unit.id] = unit;
     _pending.add(unit.id);
     return unit;
