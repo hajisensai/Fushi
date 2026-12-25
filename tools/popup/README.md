@@ -12,7 +12,7 @@ tools/popup/src/*.js ──▶ fushi/assets/popup/popup.js ──▶ tools/brows
 |---|---|
 | `src/00-core.js` | 渲染、音频、制卡、词典排版、词典翻阅等其余全部 |
 | `src/90-toc-search.js` | 目录 + 内容内搜索 |
-| `src/95-jump-bar.js` | 上 / 下一个词典、词条的跳转动作与底部按钮排；文件末尾是目录 / 按钮排共用的调试出口 `__fushiTocDebug` |
+| `src/95-jump-bar.js` | 上 / 下一个词典、词条的跳转动作与侧边按钮排；文件末尾是目录 / 按钮排共用的调试出口 `__fushiTocDebug` |
 
 ## 改 popup.js
 
