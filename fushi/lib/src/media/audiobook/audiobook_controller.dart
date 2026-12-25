@@ -1658,8 +1658,9 @@ class AudiobookPlayerController extends ChangeNotifier {
     bool sameFile = false,
     bool userJump = false,
   }) async {
-    if (userJump)
+    if (userJump) {
       onUserAudioSeek?.call(cue ?? _bookCueAt(fileIndex, positionMs));
+    }
     // 登记新 seek 之前读：登记后最佳已知位置就是新目标了。
     final _FilePosition? departure = userJump ? _departure() : null;
     _coord.onSeekIssued();
