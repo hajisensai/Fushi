@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T23:49:47Z",
+ "generatedAt": "2026-12-25T00:27:34Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "b2a2fd524e3e060d367ed9417287b6672f053789",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "b2a2fd524e3e060d367ed9417287b6672f053789",
    "unknown": false,
-   "publishedAt": "2026-12-24T23:49:33Z",
+   "publishedAt": "2026-12-25T00:27:17Z",
    "testflight": false,
    "baseSeq": 39774,
    "prs": [
@@ -25,16 +25,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
+     "state": "ok"
     }
    }
   },
@@ -75,41 +72,13 @@
    "unknown": false,
    "publishedAt": "2026-12-24T17:48:21Z",
    "testflight": true,
-   "baseSeq": 39671,
+   "baseSeq": 39644,
    "prs": [
     5798,
     5797,
     5656,
     5793,
-    5788
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "superseded",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51615818338"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 39671,
-   "version": "3.4.2",
-   "sha": "f9e5b31946d73fcafc26fbd0dbd1bec796defe6b",
-   "unknown": false,
-   "publishedAt": "2026-12-24T15:58:17Z",
-   "testflight": true,
-   "baseSeq": 39644,
-   "prs": [
+    5788,
     5762
    ],
    "direct": [],
@@ -117,7 +86,7 @@
    "platforms": {
     "android": {
      "state": "superseded",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51593765395"
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51615818338"
     },
     "windows": {
      "state": "ok"
