@@ -907,6 +907,18 @@ wp_exit() {
 # whatever ran after that is no verdict, so a script with more steps stops.
 wp_over() { [ -n "${wp_peak_file:-}" ] && [ -s "$wp_peak_file.over" ]; }
 
+# wp_rm_tmp <path>: removes what a batch left there. A suite that ended on a
+# directory it had closed to itself (chmod 000: what a disk's lost+found looks
+# like) leaves one that rm cannot enter, and each such batch another; then it
+# is opened first and removed again (BUG-6503). Never through <path> being a
+# link itself: chmod -R follows that one.
+wp_rm_tmp() {
+  rm -rf "$1" 2> /dev/null && return 0
+  [ -L "$1" ] && return 1
+  chmod -R u+rwX "$1" 2> /dev/null
+  rm -rf "$1"
+}
+
 # wp_sweep_dead <dir> <prefix> [report]: removes what a work that is gone
 # left in <dir> under its own name, `<prefix><pid>[...]` (peak.<pid>,
 # peak.<pid>.over, worker_run.sh's tmp-<pid>), and never what a work that is
@@ -938,7 +950,7 @@ wp_sweep_dead() {
     [ -z "${3:-}" ] ||
       wp_report "$WP_SWEPT $e (by pid $$; ${stamp:-no stamp}; its process is gone)"
     [ "$2" != tmp- ] || [ -L "$e" ] || [ ! -d "$e" ] || wp_end_users_of "$e"
-    rm -rf "$e"
+    wp_rm_tmp "$e"
   done
 }
 

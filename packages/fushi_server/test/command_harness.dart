@@ -62,9 +62,18 @@ class CommandHarness {
 
   Future<void> dispose() async {
     enginePaths = const UninstalledEnginePaths();
-    try {
-      await tmp.delete(recursive: true);
-    } catch (_) {}
+    // 测试会关掉目录的权限（磁盘根的 lost+found、只读目录），还原又可能把它们挪走，
+    // 按原路径改不回来：这里统一打开再删。删不掉就报错，免得在跑测试的机器上越积越多。
+    // Windows 上刚关的库文件可能还占着，留给系统清理临时目录。
+    if (Platform.isWindows) {
+      try {
+        await tmp.delete(recursive: true);
+      } on FileSystemException catch (_) {}
+      return;
+    }
+    if (!tmp.existsSync()) return;
+    Process.runSync('chmod', <String>['-R', 'u+rwX', tmp.path]);
+    await tmp.delete(recursive: true);
   }
 }
 

@@ -23,6 +23,7 @@ import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
 import '../../tool/test_flow/hosted_queue.dart';
 import '../../tool/test_flow/local_gate_baseline.dart' show readGateDistRun;
+import '../../tool/test_flow/suite_timings.dart' show kSuiteTimingsPath;
 import '../helpers/real_until.dart';
 
 // ------------------------------------------------------------ fake client
@@ -192,7 +193,14 @@ class FakeLocal implements SchedLocalExecutor {
     this.prepareError,
     this.abortAfter,
     this.stalled = false,
+    this.gone,
+    this.goneTimes = 1,
   });
+
+  /// The test process of this suite dies before it loads, in so many batches
+  /// (the others go on).
+  final String? gone;
+  final int goneTimes;
 
   final Set<String> red;
 
@@ -228,17 +236,25 @@ class FakeLocal implements SchedLocalExecutor {
   SchedLocalBatch start(SchedLocalBatchRequest request) {
     started.add(request);
     final FakeLocalBatch b = FakeLocalBatch();
+    final bool diesHere =
+        gone != null &&
+        started.length <= goneTimes &&
+        request.files.any((String f) => f.endsWith(gone!));
     if (!hang) {
       scheduleMicrotask(() {
         if (b._done.isCompleted) return;
         b._done.complete(
           SchedLocalRun(
-            exitCode: abortAfter != null
+            exitCode: diesHere
+                ? 1
+                : abortAfter != null
                 ? 255
                 : infra != null || request.files.any(red.contains)
                 ? 1
                 : 0,
-            lines: stalled
+            lines: diesHere
+                ? goneEvents(request.files, gone!)
+                : stalled
                 ? stalledEvents(request.files, red)
                 : infra != null
                 ? const <String>[]
@@ -261,6 +277,44 @@ class FakeLocal implements SchedLocalExecutor {
 }
 
 // ------------------------------------------------------------ helpers
+
+/// Events of [files] where the process of [gone] died before it loaded.
+List<String> goneEvents(List<String> files, String gone) => <String>[
+  '{"type":"start"}',
+  for (int i = 0; i < files.length; i++) ...<String>[
+    jsonEncode(<String, Object?>{
+      'type': 'suite',
+      'suite': <String, Object?>{'id': i, 'path': files[i]},
+    }),
+    if (files[i].endsWith(gone)) ...<String>[
+      jsonEncode(<String, Object?>{
+        'type': 'testStart',
+        'test': <String, Object?>{
+          'id': 100 + i,
+          'name': 'loading ${files[i]}',
+          'suiteID': i,
+        },
+      }),
+      jsonEncode(<String, Object?>{
+        'type': 'error',
+        'testID': 100 + i,
+        'error':
+            'Failed to load "${files[i]}": '
+            'Connection closed before test suite loaded.',
+        'isFailure': false,
+      }),
+      '{"type":"testDone","testID":${100 + i},"result":"error","hidden":false,"skipped":false}',
+    ] else ...<String>[
+      '{"type":"group","group":{"suiteID":$i,"parentID":null,"testCount":1}}',
+      jsonEncode(<String, Object?>{
+        'type': 'testStart',
+        'test': <String, Object?>{'id': 100 + i, 'name': 'works', 'suiteID': i},
+      }),
+      '{"type":"testDone","testID":${100 + i},"result":"success","hidden":false,"skipped":false}',
+    ],
+  ],
+  '{"type":"done","success":false}',
+];
 
 /// `flutter test --reporter json` events of [files], one test each.
 List<String> suiteEvents(
@@ -466,6 +520,46 @@ void main() {
   });
 
   group('test plan', () {
+    test("a suite's weight is its measured time, or a guess on the same scale "
+        'that says it is one (BUG-6502)', () {
+      makeRepo();
+      File('$repo/fushi/$kSuiteTimingsPath')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'suites': <String, int>{
+              'test/known_test.dart': 1000,
+              'test/other_test.dart': 3000,
+            },
+          }),
+        );
+      for (final String name in <String>['known', 'new']) {
+        File('$repo/fushi/test/${name}_test.dart')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('void main() {}\n');
+      }
+      Map<String, (int, bool)> weights(String package) => <String, (int, bool)>{
+        for (final DistUnit u in planSchedTest(
+          SchedTestJobSpec(
+            repoRoot: repo,
+            package: package,
+            localBookMb: 4000,
+            localCapMb: 8000,
+            label: 'flutter test',
+            outputDir: '$repo/run',
+          ),
+        ).units)
+          u.path: (u.weightMs, u.guessed),
+      };
+      expect(weights('fushi'), <String, (int, bool)>{
+        'test/known_test.dart': (1000 + kDistSuiteOverheadMs, false),
+        'test/new_test.dart': (2000 + kDistSuiteOverheadMs, true),
+      });
+      expect(weights('packages/demo').values.toSet(), <(int, bool)>{
+        (2000 + kDistSuiteOverheadMs, true),
+      });
+    });
+
     test('a suite --exclude-tags leaves nothing of is not planned '
         '(2026-12-09: the golden suites "produced no events" and failed '
         'their batch)', () {
@@ -1330,6 +1424,89 @@ void main() {
         expect(gate.noFairRun, containsAll(local.started.single.files.take(2)));
       });
     }
+
+    for (final bool again in <bool>[false, true]) {
+      test('a suite whose test process died before it loaded is run once more, '
+          'on this node too, by itself (${again ? 'dies again: red' : 'green'}) '
+          '(BUG-6503)', () async {
+        makeRepo();
+        final FakeLocal local = FakeLocal(
+          gone: 'c_test.dart',
+          goneTimes: again ? 2 : 1,
+        );
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            expect(units.map((SchedUnit u) => u.path), <String>[
+              'test/c_test.dart',
+            ]);
+            expect(avoid, isEmpty);
+            h.emit(
+              SchedRunLocal(
+                task: 't2',
+                units: <int>[for (final SchedUnit u in units) u.id],
+                slot: 0,
+                childEnvironment: const <String, String>{},
+              ),
+            );
+          };
+          h.onLocalDone = (String task, int? _) {
+            if (task == 't2') h.emit(const SchedJobDone());
+          };
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const <String, String>{},
+            ),
+          );
+        });
+        expect(
+          await runTest(client, spec(), local: local),
+          again ? kHeavyRedExit : 0,
+        );
+        expect(client.handles.single.mores, hasLength(1), reason: 'only once');
+        final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+        if (again) {
+          expect(printed.last, startsWith('DIST TEST VERDICT: FAILED - '));
+          expect(gate.noFairRun, contains('test/c_test.dart'));
+        } else {
+          expect(printed.last, contains('PASSED - 4 of 4 suites, 4 tests'));
+          expect(gate.noFairRun, isEmpty);
+          expect(gate.unretried, isEmpty);
+        }
+      });
+    }
+
+    test('a batch that timed out goes to another node, whatever its suites '
+        'say of their test process', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(
+        gone: 'c_test.dart',
+        infra: 'timed out after 10 min',
+      );
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          expect(avoid, <int, String>{
+            for (final SchedUnit u in units) u.id: kSchedLocalNode,
+          });
+          h.remoteBatch('r1', 'self-mac', <int>[
+            for (final SchedUnit u in units) u.id,
+          ]);
+          h.emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), 0);
+      expect(client.handles.single.mores, hasLength(1));
+    });
 
     test('a local batch whose runner died before its done is retried '
         'elsewhere, its unstarted suites no red (BUG-6030)', () async {

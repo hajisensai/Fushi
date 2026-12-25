@@ -9,6 +9,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_model.dart' show SchedJobKind, SchedUnit;
+import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
 
 /// The sample sources are assembled from pieces so that this file's own text
@@ -106,6 +108,54 @@ void main() {
       }
     });
 
+    // BUG-6503: the suite writes none of the words, what it calls does.
+    test('what a suite reaches by its imports, by the names it uses', () {
+      final Map<String, String> files = <String, String>{
+        'fushi/tool/a.dart':
+            'Future<void> makes(String l) async { await Li'
+            'nk(l).create(x); }\n'
+            'void outer() => _inner<int>();\n'
+            "void _inner<T>() { makes('l'); }\n"
+            'void drops(String l) => Li'
+            'nk(l).deleteSync();\n'
+            'String plain() => 1;',
+        'fushi/lib/all.dart': "export 'src/vault.dart';",
+        'fushi/lib/src/vault.dart':
+            'class Vault { void f() { MusicPluginNativeAsync'
+            '.vault(r, op); } }',
+        // Of the app only what a file does itself: not on to the next.
+        'fushi/lib/page.dart':
+            "import 'all.dart';\nclass Page { final v = Vault(); }",
+        'fushi/test/helpers/h.dart':
+            "import 'package:fushi/all.dart';\nimport 'back.dart';\n"
+            'final Vault shared = Vault();\nint other() => 1;',
+        'fushi/test/helpers/back.dart':
+            "import 'h.dart';\nvoid viaBack() => use(shared);",
+      };
+      Set<String> needs(String imports, String body) {
+        final String src = '$imports\nvoid main() { $body }';
+        return scanSuiteRequirement(
+          src,
+          entries: DistEntryScan(
+            (String p) => files[p],
+          ).reachedFrom('fushi/test/x/a_test.dart', src),
+        ).capabilities;
+      }
+
+      const String tool = "import '../../tool/a.dart';";
+      expect(needs(tool, 'makes(l);'), <String>{'dir-links'});
+      expect(needs(tool, 'outer();'), <String>{'dir-links'});
+      expect(needs(tool, "drops(l); plain(); print('makes');"), isEmpty);
+      expect(needs('', 'makes(l);'), isEmpty);
+      const String app = "import 'package:fushi/";
+      expect(needs("${app}all.dart';", 'Vault();'), <String>{'dpapi'});
+      expect(needs("${app}page.dart';", 'Page();'), isEmpty);
+      const String help = "import '../helpers/";
+      expect(needs("${help}h.dart';", 'print(shared);'), <String>{'dpapi'});
+      expect(needs("${help}h.dart';", 'other();'), isEmpty);
+      expect(needs("${help}back.dart';", 'viaBack();'), <String>{'dpapi'});
+    });
+
     // BUG-6497: what the system must let the worker's session do.
     test('directory links, DPAPI and WMI, by the code that uses them', () {
       expect(
@@ -144,6 +194,19 @@ void main() {
         ),
         <String>{'dpapi'},
       );
+      // The plugin engine's vault: by the plugin's JavaScript, directly, or
+      // through an engine that runs real ones (BUG-6503).
+      final String set = <String>['fushi', 'credentials', 'set('].join('.');
+      for (final String src in <String>[
+        "const js = '''async login() { await $set'c', '1'); }''';",
+        'void f() { MusicPluginNativeAsync'
+            ".vault(root, {'op': 'set'}); }",
+        'void f() { SharedTracking'
+            'PluginEngine(); }',
+      ]) {
+        expect(caps(src), <String>{'dpapi'}, reason: src);
+      }
+      expect(caps("// $set\nconst js = 'fushi.credentials.get(1)';"), isEmpty);
       expect(
         caps(
           'void main() { process'
@@ -1044,17 +1107,43 @@ void main() {
 
     test('remote startup is not a throughput sample for a tiny test', () {
       final DistSpeed speed = DistSpeed();
-      speed.record(wallMs: 67337, weightMs: 1600, remoteTest: true);
+      void batch({required int wallMs, required int weightMs}) => speed.record(
+        wallMs: wallMs,
+        weightMs:
+            schedSpeedSampleMs(
+              SchedJobKind.test,
+              const SchedTestWork(package: kDistAppPackage),
+              <SchedUnit>[
+                SchedUnit(id: 0, path: 'test/a_test.dart', weightMs: weightMs),
+              ],
+            ) ??
+            0,
+      );
+      batch(wallMs: 67337, weightMs: 1600);
       expect(speed.measured, isFalse);
-      speed.record(wallMs: 97000, weightMs: 119000, remoteTest: true);
+      batch(wallMs: 97000, weightMs: 119000);
       final double before = speed.factor;
       expect(before, closeTo(97000 / 119000, 1e-9));
       for (final int wall in <int>[68071, 67160, 67337]) {
-        speed.record(wallMs: wall, weightMs: 1600, remoteTest: true);
+        batch(wallMs: wall, weightMs: 1600);
       }
       expect(speed.factor, before);
-      speed.record(wallMs: 60000, weightMs: 20000, remoteTest: true);
+      batch(wallMs: 60000, weightMs: 20000);
       expect(speed.factor, greaterThan(before));
+    });
+
+    test('a speed that no batch confirms goes back to that of its like: a '
+        'slow machine gets batches too short to be measured by', () {
+      final int half = kDistSpeedHalfLife.inMilliseconds;
+      final DistSpeed speed = DistSpeed()
+        ..record(wallMs: 9000, weightMs: 1000, atMs: 1000);
+      expect(speed.factorAt(1000), 9);
+      expect(speed.factorAt(1000 + half), closeTo(5, 1e-9));
+      expect(speed.factorAt(1000 + half, toward: 3), closeTo(6, 1e-9));
+      expect(speed.factorAt(1000 + 10 * half), closeTo(1, 0.01));
+      speed.record(wallMs: 2000, weightMs: 1000, atMs: 1000 + half);
+      expect(speed.factor, closeTo(kDistSpeedAlpha * 2 + 0.4 * 5, 1e-9));
+      expect(DistSpeed().factorAt(0, toward: 3), 3);
     });
 
     test('speed follows recent batches (moving average, not a mean)', () {

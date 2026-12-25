@@ -1136,6 +1136,9 @@ bash -c 'exit 0' &
 dead=$!
 wait "$dead"
 mkdir "$d/tmp-$live" "$d/tmp-$dead" "$d/tmp-$$" "$d/tmp-$live-reused"
+# A suite may leave a directory closed to its own account.
+mkdir -p "$d/tmp-$dead/disk/lost+found/x"
+chmod 000 "$d/tmp-$dead/disk/lost+found"
 printf 'pid=%s start=%s started=0\n' "$live" "$(wp_start "$live")" \
   > "$d/tmp-$live/.fushi-batch"
 # The same pid as a live process, the start time of another: gone.
@@ -1181,6 +1184,36 @@ kill "$live"
       }
       expect(err, isNot(contains('sweep/tmp-$live ')));
       expect(err, contains('its process is gone'));
+    });
+
+    test('what rm cannot enter is opened and removed again; a link never: '
+        'chmod -R would follow it', () async {
+      File('$checkout/rmtmp.sh').writeAsStringSync(r'''
+. "$1/worker_proc.sh"
+cd "$2"
+mkdir real
+# Git Bash copies instead unless told.
+MSYS=winsymlinks:lnk ln -s real link
+[ -L link ] || exit 9
+rm() { [ -n "$opened" ] || return 1; command rm "$@"; }
+chmod() { opened=1; echo "chmod $*"; }
+opened=
+wp_rm_tmp link
+echo "link $? $([ -L link ] && echo stays)"
+opened=
+wp_rm_tmp real
+echo "real $? $([ -d real ] || echo gone)"
+''');
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/rmtmp.sh',
+        tool,
+        state,
+      ], environment: workerScriptEnv());
+      expect('${r.stdout}'.trim().split('\n'), <String>[
+        'link 1 stays',
+        'chmod -R u+rwX real',
+        'real 0 gone',
+      ], reason: '${r.exitCode} ${r.stderr}');
     });
 
     // BUG-6274: run registration and sweep against a fake kernel.

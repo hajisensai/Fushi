@@ -450,8 +450,17 @@ final List<Reviewed> reviewedLines = <Reviewed>[
   ),
   ...reviewedIn(
     'fushi/tool/sched/sched_remote_cloud.dart',
+    ReviewedKind.newDirectory,
+    'Codex 只在新的云端任务中克隆到独立的 /tmp/fushi，克隆失败就停止，不操作本机仓库。',
+    <String, int>{
+      r"'git clone --quiet -¦-depth 1 --branch develop https://github.com/hajisensai/Fushi.git /tmp/fushi\n'":
+          1,
+    },
+  ),
+  ...reviewedIn(
+    'fushi/tool/sched/sched_remote_cloud.dart',
     ReviewedKind.boundaryFile,
-    r'在 Claude 云端一次性机器上执行：先 cd 进调度器在那台机器 $HOME/fushi-dist/ 下自己建的检出（进不去就停），把刚收到的快照提交记成没有父提交的边界；开发者的克隆不会到这一步',
+    r'在云端一次性机器上执行：先 cd 进调度器在那台机器 $HOME/fushi-dist/ 下自己建的检出（进不去就停），把刚收到的快照提交记成没有父提交的边界；开发者的克隆不会到这一步',
     <String, int>{
       r'grep -qx $commit .git/shal¦low 2> /dev/null || echo $commit >> .git/shal¦low':
           1,
@@ -460,7 +469,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
   ...reviewedIn(
     'tool/cloud_units/setup.sh',
     ReviewedKind.newDirectory,
-    r'Claude 云端一次性机器的环境脚本：$base 固定是 /opt/fushi-cloud，只在「$base/seed/.git 不存在」的分支里克隆进新目录 seed',
+    r'云端一次性机器的环境脚本：$base 是环境专属缓存根目录，只在「$base/seed/.git 不存在」的分支里克隆进新目录 seed',
     <String, int>{r'git clone --quiet -¦-depth 1 "$repo" "$base/seed"': 1},
   ),
   ...reviewedIn(
@@ -683,7 +692,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
 /// 就减掉。它不是配额，也不拦新增——用处是让登记的每一次增减在 diff 里多出一处
 /// 显眼的数字（登记本身可能埋在几百行的表中间），评审据此看到「这条 PR 新开 /
 /// 收掉了几处例外」。
-const int reviewedTotal = 56;
+const int reviewedTotal = 57;
 
 /// 守卫红了之后作者该做什么。失败输出与文件头只有这一份说法。
 const String howToResolve =

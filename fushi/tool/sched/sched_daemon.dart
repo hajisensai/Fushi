@@ -60,6 +60,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import '../test_flow/dist_plan.dart'
     show
@@ -77,6 +78,7 @@ import '../test_flow/heavy_history.dart'
 import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import '../test_flow/heavy_job.dart'
     show heavyBudgetMb, heavySlotCount, readMemorySnapshot;
+import 'sched_cloud_standing.dart';
 import 'sched_exes.dart';
 import 'sched_peaks.dart';
 import 'sched_launch.dart';
@@ -94,8 +96,10 @@ import 'sched_remote_cloud.dart'
         kSchedCloudStart,
         createCloudRemotes,
         schedAssistRuns,
-        schedCloudAssistMachines,
-        schedCloudConfigPath;
+        schedCloudConfigPath,
+        schedCloudCounts,
+        schedCloudReadyNodeNames,
+        schedCodexConfigPath;
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort;
 import 'sched_stats.dart'
@@ -262,7 +266,10 @@ class _Session {
   final SchedWire wire;
   final int pid;
   final String purpose;
-  bool get cloudOk => purpose.endsWith(kSchedCloudPurposeSuffix);
+  late final Set<SchedCloudProvider> cloudProviders = schedCloudProviders(
+    purpose,
+  );
+  bool get cloudOk => cloudProviders.isNotEmpty;
 
   /// The client's kSchedGeneration (its hello).
   final int generation;
@@ -851,6 +858,7 @@ class SchedDaemon {
     this.onLog,
     String? Function()? stepProcessesWhy,
     SchedAutoGateFn? autoGate,
+    DateTime Function()? clock,
   }) : // Checked first, before any initializer below reads under it (the
        // kept worker files): never relative, the daemon's working directory
        // is no checkout and no caller's (sched_launch.dart
@@ -859,6 +867,7 @@ class SchedDaemon {
        heavyDir = heavyDir ?? stateDir.parent,
        _stepsWhy = stepProcessesWhy ?? stepProcessesUnavailable,
        _autoGateOf = autoGate,
+       _clock = clock ?? DateTime.now,
        env = <String, String>{
          ...environment ?? Platform.environment,
          'FUSHI_HEAVY_DIR': (heavyDir ?? stateDir.parent).path,
@@ -1113,6 +1122,179 @@ class SchedDaemon {
     );
   }
 
+  /// How the cloud providers stand ([_lookAtClouds]).
+  late final SchedCloudStandings _clouds = SchedCloudStandings(heavyDir);
+
+  /// The nodes of a cloud provider that the config still has.
+  Iterable<(_RemoteNode, SchedWakeable)> _cloudNodes(
+    SchedCloudProvider p,
+  ) sync* {
+    for (final _RemoteNode n in _remotes.values) {
+      if (n.leaving == _Leaving.removed) continue;
+      if (n.remote case final SchedWakeable w
+          when SchedCloudProvider.ofNode(n.name) == p) {
+        yield (n, w);
+      }
+    }
+  }
+
+  /// The providers that a machine could be had of and was not worth asking
+  /// for when last looked ([_wantNodes]).
+  Set<SchedCloudProvider> _spare = const <SchedCloudProvider>{};
+
+  /// Why the machines of cloud provider [p] are a reserve not needed now;
+  /// null when they are to be asked for as the work needs them. Not of one
+  /// that is up or on its way: that takes work ([_nodes]).
+  String? _reserveWhy(
+    SchedCloudProvider p, {
+    Set<SchedCloudProvider> spare = const <SchedCloudProvider>{},
+  }) =>
+      schedCloudMayUse(
+        p,
+        have: <SchedCloudProvider>{
+          for (final SchedCloudProvider q in SchedCloudProvider.values)
+            if (_cloudNodes(q).isNotEmpty) q,
+        },
+        out: _clouds.out,
+        short: _clouds.short.difference(spare),
+      )
+      ? null
+      : 'in reserve: ${p.standsInFor!.name} is not out, and enough';
+
+  /// Takes in what is known of the cloud machines now. An outage that began
+  /// or ended moves the work: whom to ask for, where to place, how many runs
+  /// of assistance.
+  void _lookAtClouds() {
+    if (!drivesRemotes) return;
+    final int nowMs = _nowMs;
+    bool turned = false;
+    for (final SchedCloudProvider p in SchedCloudProvider.values) {
+      final List<(_RemoteNode, SchedWakeable)> all = _cloudNodes(p).toList();
+      final List<(_RemoteNode, SchedWakeable)> up =
+          <(_RemoteNode, SchedWakeable)>[
+            for (final (_RemoteNode, SchedWakeable) c in all)
+              if (c.$1.healthy && c.$2.there) c,
+          ];
+      // One that takes work settles it, and nothing else ends an outage: the
+      // rest is read from files, and this comes with every tick.
+      if (up.isEmpty && _clouds.of(p).outage != null) continue;
+      if (!_clouds.see(p, <SchedCloudSight>[
+        for (final (_RemoteNode n, SchedWakeable w) in up.isEmpty ? all : up)
+          (
+            node: n.name,
+            healthy: n.healthy,
+            there: w.there,
+            arriving: w.arriving != null,
+            askable: w.askable,
+            missed: w.missed,
+          ),
+      ], nowMs: nowMs)) {
+        continue;
+      }
+      turned = true;
+      final SchedCloudOutage? outage = _clouds.of(p).outage;
+      _log(
+        'cloud ${p.name}: '
+        '${outage == null ? 'there again' : 'out (${outage.why})'}',
+      );
+    }
+    _keepClouds(turned: turned);
+  }
+
+  void _keepClouds({required bool turned}) {
+    // One that leaves has a successor that goes by its own eyes.
+    if (!_retiring) {
+      try {
+        _clouds.save();
+      } on FileSystemException catch (e) {
+        _log('keeping how the cloud providers stand: $e');
+      }
+    }
+    if (!turned) return;
+    _readAutoGate();
+    _workCame = true;
+    _kick();
+  }
+
+  /// Takes in whether [front]'s machines, of which [spare] says that more
+  /// could be had, are too few for the work of [world]: so far that one of
+  /// its reserve would be worth asking for.
+  void _lookAtShortage(
+    SchedCloudProvider front, {
+    SchedWorld? world,
+    Map<String, int> arrivingMs = const <String, int>{},
+    bool spare = false,
+  }) {
+    // Nothing to tell while it is out: its reserve stands in for it.
+    if (_clouds.of(front).outage != null) return;
+    final List<(_RemoteNode, SchedWakeable)> all = _cloudNodes(front).toList();
+    final SchedNode? node = world?.nodes
+        .where(
+          (SchedNode n) =>
+              SchedCloudProvider.ofNode(n.name)?.standsInFor == front,
+        )
+        .firstOrNull;
+    String? why;
+    if (world != null &&
+        node != null &&
+        all.isNotEmpty &&
+        !spare &&
+        schedFallsShort(
+          world,
+          node,
+          arrivingMs: arrivingMs,
+          startMs: kSchedCloudStart.inMilliseconds,
+          extras: _extras(),
+        )) {
+      final int had = all
+          .where(
+            ((_RemoteNode, SchedWakeable) c) =>
+                c.$1.healthy || arrivingMs.containsKey(c.$1.name),
+          )
+          .length;
+      why =
+          '$had of ${all.length} machine(s) in use or on their way, no other '
+          'to be had, ${schedWaitingFor(world.nodes.firstWhere((SchedNode n) => SchedCloudProvider.ofNode(n.name) == front), world.jobs).inMinutes} min of '
+          'tests waiting';
+    }
+    if (!_clouds.lack(front, why, nowMs: _nowMs)) return;
+    final SchedCloudShort? short = _clouds.of(front).short;
+    _log(
+      'cloud ${front.name}: '
+      '${short == null ? 'enough again' : 'too few (${short.why})'}',
+    );
+    _keepClouds(turned: true);
+  }
+
+  /// A line for each cloud provider there are nodes of.
+  List<String> _cloudLines() => <String>[
+    for (final SchedCloudProvider p in SchedCloudProvider.values)
+      if (_cloudNodes(p).isNotEmpty)
+        'cloud ${p.name}: ${_cloudText(p)}, '
+            '${_cloudNodes(p).where(((_RemoteNode, SchedWakeable) c) => c.$1.healthy && c.$2.there).length}'
+            '/${_cloudNodes(p).length} machine(s) up',
+  ];
+
+  String _cloudText(SchedCloudProvider p) {
+    final String? reserve = _reserveWhy(p);
+    if (reserve != null) return reserve;
+    final SchedCloudProvider? front = p.standsInFor;
+    final SchedCloudOutage? outage = _clouds.of(p).outage;
+    final String out = outage == null
+        ? ''
+        : 'out for '
+              '${(_nowMs - outage.sinceMs) ~/ Duration.millisecondsPerMinute} min '
+              '(${outage.why})';
+    if (front == null || _cloudNodes(front).isEmpty) {
+      return outage == null ? 'in use' : out;
+    }
+    final SchedCloudOutage? stead = _clouds.of(front).outage;
+    return '${stead == null ? 'helping' : 'standing in for'} ${front.name} '
+        '${stead == null ? 'out ' : ''}'
+        '(${stead?.why ?? _clouds.of(front).short?.why})'
+        '${out.isEmpty ? '' : ', $out'}';
+  }
+
   /// Reads the workers config's `"autoGate"`.
   void _readAutoGate() {
     final SchedAutoGate? gate = autoGate;
@@ -1120,8 +1302,12 @@ class SchedDaemon {
     if (gate == null || path == null) return;
     AutoGateConfig config;
     try {
-      final int machines = schedCloudAssistMachines(path);
-      final bool cloud = machines > 0;
+      final bool cloud = schedCloudCounts(path);
+      final int machines = schedCloudReadyNodeNames(
+        path,
+        out: _clouds.out,
+        short: _clouds.short,
+      ).length;
       config = AutoGateConfig.read(
         jsonDecode(File(path).readAsStringSync()),
         configPath: path,
@@ -1154,6 +1340,9 @@ class SchedDaemon {
   late final int slots;
   late final int? budgetMb;
   late final DistPlatform platform = distHostPlatform();
+
+  /// What time it is for everything that is planned by (tests move it).
+  final DateTime Function() _clock;
 
   ServerSocket? _server;
   RandomAccessFile? _daemonLock;
@@ -1242,7 +1431,8 @@ class SchedDaemon {
   Future<void> get done => _done.future;
   bool get retiring => _retiring;
 
-  int get _nowUs => DateTime.now().microsecondsSinceEpoch;
+  int get _nowUs => _clock().microsecondsSinceEpoch;
+  int get _nowMs => _clock().millisecondsSinceEpoch;
 
   // ---------------------------------------------------------------- startup
 
@@ -1816,7 +2006,7 @@ class SchedDaemon {
         capMb: ask.capMb,
         memScope: _memScopeOf(work),
         flutterVersion: ask.flutterVersion,
-        cloudOk: ask.session.cloudOk,
+        cloudProviders: ask.session.cloudProviders,
       );
 
   /// A request that could not be handled gets a definite end.
@@ -1983,10 +2173,6 @@ class SchedDaemon {
       priority: r.priority,
     );
     _admit(s, j);
-    // With all of it still waiting: this machine may start on it in the
-    // round that follows, long before a machine that has to be asked for is
-    // there.
-    _wantNodes();
     _expectNodes();
     final SchedSnapshot? snap = j.snapshot;
     if (snap != null) {
@@ -2036,7 +2222,20 @@ class SchedDaemon {
   /// Asks for the nodes that have to be asked for ([SchedWakeable]) and are
   /// worth it for the work that waits, one after the other: each counts for
   /// the next.
+  ///
+  /// Before every round that has work new to it ([_workCame]): this machine
+  /// may start on it in that round, long before the node is there, and leaves
+  /// it only to one that was asked for ([SchedWakeable.coming]). With each
+  /// probe besides.
+  ///
+  /// Of a provider that is out ([_lookAtClouds]) one at a time is asked for,
+  /// to find out that it is back, and nothing counts on it: whichever can be
+  /// asked and was not tried for the longest, when the provider is due for a
+  /// try (sched_cloud_standing.dart schedCloudProbeDue). So is one that did
+  /// not come while others of its provider do; once an outage is over, what
+  /// failed in it holds none back ([_missed]).
   void _wantNodes() {
+    _lookAtClouds();
     if (!drivesRemotes ||
         !_remotes.values.any((_RemoteNode n) => n.remote is SchedWakeable)) {
       return;
@@ -2044,43 +2243,141 @@ class SchedDaemon {
     if (!_jobs.values.any(
       (_Job j) => j.pending.isNotEmpty && j.remoteAllowed,
     )) {
+      SchedCloudProvider.values.forEach(_lookAtShortage);
       return;
     }
-    final SchedWorld world = _world(_nowUs);
+    SchedWorld world = _world(_nowUs);
     final Map<String, int> arrivingMs = <String, int>{};
-    final List<(SchedNode, SchedWakeable)> away =
-        <(SchedNode, SchedWakeable)>[];
+    final Map<SchedCloudProvider?, List<(SchedNode, SchedWakeable)>> away =
+        <SchedCloudProvider?, List<(SchedNode, SchedWakeable)>>{};
+    final Set<SchedCloudProvider> out = _clouds.out;
+    final Map<SchedCloudProvider, List<(SchedNode, SchedWakeable)>> again =
+        <SchedCloudProvider, List<(SchedNode, SchedWakeable)>>{};
+    void want(SchedNode node, SchedWakeable w) => w.wanted(
+      schedWaitingFor(node, world.jobs),
+      log: (String l) {
+        _log('${node.name}: $l');
+        // Refused: at once the turn of the reserve.
+        if (!_stopped) _lookAtClouds();
+      },
+    );
     for (final SchedNode node in world.nodes) {
       final _RemoteNode? n = _remotes[node.name];
       if (n == null || n.leaving != null || node.healthy) continue;
       if (n.remote case final SchedWakeable w) {
+        final SchedCloudProvider? p = SchedCloudProvider.ofNode(node.name);
+        final bool isOut = out.contains(p);
         if (w.arriving case final Duration d) {
-          arrivingMs[node.name] = d.inMilliseconds;
+          if (!isOut) arrivingMs[node.name] = d.inMilliseconds;
+        } else if (!w.askable) {
+          continue;
+        } else if (p != null && (isOut || _missed(p, w) != null)) {
+          (again[p] ??= <(SchedNode, SchedWakeable)>[]).add((node, w));
         } else {
-          away.add((node, w));
+          (away[p] ??= <(SchedNode, SchedWakeable)>[]).add((node, w));
         }
       }
     }
-    for (final (SchedNode node, SchedWakeable w) in away) {
-      if (!schedWorthAsking(
-        world,
-        node,
-        arrivingMs: arrivingMs,
-        startMs: kSchedCloudStart.inMilliseconds,
-        extras: _extras(),
-      )) {
-        continue;
-      }
-      w.wanted(
-        schedWaitingFor(node, world.jobs),
-        log: (String l) => _log('${node.name}: $l'),
+    void retry(SchedCloudProvider p, List<(SchedNode, SchedWakeable)> all) {
+      if (!_probeDue(p, out: out.contains(p))) return;
+      final List<(SchedNode, SchedWakeable)> may = <(SchedNode, SchedWakeable)>[
+        for (final (SchedNode, SchedWakeable) c in all)
+          if (schedWaitingFor(c.$1, world.jobs) > Duration.zero) c,
+      ];
+      if (may.isEmpty) return;
+      final (SchedNode, SchedWakeable) next = may.reduce(
+        ((SchedNode, SchedWakeable) a, (SchedNode, SchedWakeable) b) =>
+            (_missed(p, b.$2)?.atMs ?? 0) < (_missed(p, a.$2)?.atMs ?? 0)
+            ? b
+            : a,
       );
-      // Null: it has not come when asked before, and is left alone for now.
-      if (w.arriving case final Duration d) {
-        arrivingMs[node.name] = d.inMilliseconds;
+      if (out.contains(p)) {
+        want(next.$1, next.$2);
+        _trying[p] = next.$1.name;
+      } else {
+        (away[p] ??= <(SchedNode, SchedWakeable)>[]).add(next);
+      }
+    }
+
+    // A reserve after those it stands in for: all of them that the work is
+    // worth are asked for by then.
+    for (final SchedCloudProvider? p in <SchedCloudProvider?>[
+      null,
+      ...SchedCloudProvider.values,
+    ]) {
+      if (p?.standsInFor case final SchedCloudProvider front) {
+        final bool spare =
+            away[front]?.any(((SchedNode, SchedWakeable) c) => c.$2.askable) ??
+            false;
+        _spare = <SchedCloudProvider>{if (spare) front};
+        _lookAtShortage(
+          front,
+          world: world,
+          arrivingMs: arrivingMs,
+          spare: spare,
+        );
+        world = _world(_nowUs);
+      }
+      if (p != null) {
+        if (again[p] case final List<(SchedNode, SchedWakeable)> all) {
+          retry(p, all);
+        }
+      }
+      for (final (SchedNode node, SchedWakeable w)
+          in away[p] ?? const <(SchedNode, SchedWakeable)>[]) {
+        if (!schedWorthAsking(
+          world,
+          node,
+          arrivingMs: arrivingMs,
+          startMs: kSchedCloudStart.inMilliseconds,
+          extras: _extras(),
+        )) {
+          continue;
+        }
+        if (p != null && _missed(p, w) != null) _trying[p] = node.name;
+        want(node, w);
+        // Null: it has not come when asked before, and is left alone for now.
+        if (w.arriving case final Duration d) {
+          arrivingMs[node.name] = d.inMilliseconds;
+          // This machine may now leave work to it.
+          world = _world(_nowUs);
+        }
       }
     }
   }
+
+  /// The machine of a provider that was last tried again after one did not
+  /// come: until that is settled, no other is.
+  final Map<SchedCloudProvider, String> _trying =
+      <SchedCloudProvider, String>{};
+
+  /// What of [w]'s, a machine of [p], still counts against asking for it.
+  SchedCloudMissed? _missed(SchedCloudProvider p, SchedWakeable w) =>
+      _clouds.of(p).counts(w.missed, nowMs: _nowMs);
+
+  /// Whether another try at [p] is due, some machine of it having failed to
+  /// come; while it is [out], none may be on its way either. One that takes
+  /// work has come, however short a time ago.
+  bool _probeDue(SchedCloudProvider p, {required bool out}) {
+    final List<(_RemoteNode, SchedWakeable)> all = _cloudNodes(p).toList();
+    return !all.any(
+          ((_RemoteNode, SchedWakeable) c) =>
+              !c.$1.healthy &&
+              c.$2.arriving != null &&
+              (out || c.$1.name == _trying[p]),
+        ) &&
+        schedCloudProbeDue(
+          <SchedCloudMissed>[
+            for (final (_, SchedWakeable w) in all) ?_missed(p, w),
+          ],
+          answeredMs: _clouds.of(p).answeredMs,
+          nowMs: _nowMs,
+        );
+  }
+
+  /// Work came to wait since the last round: submitted, added, or back from a
+  /// batch that ended without a verdict.
+  bool _workCame = false;
 
   void _admit(_Session s, _Job j) {
     if (j.runKey != null) {
@@ -2094,6 +2391,7 @@ class SchedDaemon {
       }
     }
     _jobs[j.key] = j;
+    _workCame = true;
     s.jobs.add(j.key);
     final Duration? waitMax = j.waitMax;
     if (waitMax != null) j.waitTimer = Timer(waitMax, _kick);
@@ -2157,10 +2455,7 @@ class SchedDaemon {
       return;
     }
     if (exitCode != null && ran != null) {
-      _speed(
-        kSchedLocalNode,
-        j.kind,
-      ).record(wallMs: ran.inMilliseconds, weightMs: _weight(j, t.units));
+      _noteSpeed(j, t, exitCode: exitCode, ran: ran);
     }
     _prepared(j, kSchedLocalNode);
     _resolved(j, t);
@@ -2196,6 +2491,7 @@ class SchedDaemon {
       }
       j.units[u.id] = u;
       j.pending.add(u);
+      _workCame = true;
       j.pendingSinceUs[u.id] = _nowUs;
       j.unresolved.add(u.id);
       j.ran(<int>[u.id]);
@@ -2459,6 +2755,10 @@ class SchedDaemon {
     final int now = _nowUs;
     _expire(now);
     _checkPlaceable(now);
+    if (_workCame) {
+      _workCame = false;
+      _wantNodes();
+    }
     final SchedWorldExtras extras = _extras();
     final List<SchedPlacement> placements =
         _jobs.values.any(
@@ -2506,27 +2806,26 @@ class SchedDaemon {
   /// [node]'s test speed for placement: the measured average corrected by
   /// its test batches running now (sched_policy.dart schedLiveSpeed), so a
   /// loaded node looks slow while its batch still runs, not only once it
-  /// ends and is recorded.
+  /// ends and is recorded. Only of batches that would be: what an
+  /// integration run or a guessed weight takes is on another scale. A short
+  /// one counts as [kSchedSpeedLeastMs]: its runner's start is no load.
   double _liveSpeed(String node, int now) => schedLiveSpeed(
-    (_speed(node, SchedJobKind.test).measured
-            ? _speed(node, SchedJobKind.test)
-            // A cloud machine that ran nothing yet is like the others.
-            : _speed(schedMeasuredAs(node), SchedJobKind.test))
-        .factor,
+    _factor(node, SchedJobKind.test),
     <({int ranMs, int weightMs})>[
       for (final _Task t in _tasks.values)
-        if (t.node == node &&
-            (t.kind == SchedJobKind.test || t.kind == SchedJobKind.itest))
+        if (t.node == node && t.kind == SchedJobKind.test)
           if (_jobs[t.job] case final _Job j?)
-            (
-              // Not the time its slot took to get ready.
-              ranMs: t.local
-                  ? (now - t.startedUs) ~/ 1000
-                  : t.ranUs == 0
-                  ? 0
-                  : (now - t.ranUs) ~/ 1000,
-              weightMs: _weight(j, t.units),
-            ),
+            if (schedSpeedWeightMs(j.kind, j.work, _unitsOf(j, t.units))
+                case final int weightMs?)
+              (
+                // Not the time its slot took to get ready.
+                ranMs: t.local
+                    ? (now - t.startedUs) ~/ 1000
+                    : t.ranUs == 0
+                    ? 0
+                    : (now - t.ranUs) ~/ 1000,
+                weightMs: math.max(weightMs, kSchedSpeedLeastMs),
+              ),
     ],
   );
 
@@ -2572,8 +2871,17 @@ class SchedDaemon {
           standby: n.remote.standby,
           cloud: n.remote is SchedWakeable,
           coming: switch (n.remote) {
-            final SchedWakeable w => w.coming,
+            final SchedWakeable w =>
+              w.coming &&
+                  !_clouds.out.contains(SchedCloudProvider.ofNode(n.name)),
             _ => false,
+          },
+          reserveWhy: switch ((n.remote, SchedCloudProvider.ofNode(n.name))) {
+            (final SchedWakeable w, final SchedCloudProvider p) =>
+              n.healthy || w.there || w.coming
+                  ? null
+                  : _reserveWhy(p, spare: _spare),
+            _ => null,
           },
           speed: _liveSpeed(n.name, now),
           overheadMs: schedOverheadMs(
@@ -2802,7 +3110,7 @@ class SchedDaemon {
       blockedSinceUs: j.blockedSinceUs,
       priority: j.priority,
       assistHosted: j.assistHosted,
-      cloudOk: j.cloudOk,
+      cloudProviders: j.session.cloudProviders,
       memShortWhy: <String, String>{
         ...room.why,
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
@@ -2930,6 +3238,14 @@ class SchedDaemon {
   /// unit ends: run, run here, or handed back.
   void _checkPlaceable(int now) {
     List<SchedNode>? nodes;
+    // Read from files: once, not for every unit.
+    late final List<SchedNode> coming = <SchedNode>[
+      for (final SchedNode n in nodes!)
+        if (_remotes[n.name]?.remote case final SchedWakeable w
+            when w.arriving != null)
+          n,
+    ];
+
     for (final _Job j in _jobs.values.toList()) {
       if (j.ended || j.doneSent || j.pending.isEmpty) {
         j.stalledSeenUs.clear();
@@ -2958,6 +3274,15 @@ class SchedDaemon {
           continue;
         }
         if (stalled == null) {
+          j.stalledSeenUs.remove(u.id);
+          j.congestedSeenUs.remove(u.id);
+          continue;
+        }
+        // A machine that was asked for and is not late yet is a way out: what
+        // it takes to come (and, had it been the first provider's, the
+        // reserve's after it) is no time without one.
+        if (!o.congested &&
+            coming.any((SchedNode n) => schedWouldTake(view, u, n))) {
           j.stalledSeenUs.remove(u.id);
           j.congestedSeenUs.remove(u.id);
           continue;
@@ -3651,7 +3976,14 @@ class SchedDaemon {
         // dist_test.dart _batchTimeout; a batch's suites fit one command on
         // a remote node, so coverage pays its process cost once.
         return Duration(
-              milliseconds: (weightMs * _speed(node, kind).factor * 3).round(),
+              milliseconds:
+                  (weightMs *
+                          math.max(
+                            _speed(node, kind).factor,
+                            _factor(node, kind),
+                          ) *
+                          3)
+                      .round(),
             ) +
             const Duration(minutes: 10) +
             (coverage ? kDistCoverageProcessCost : Duration.zero);
@@ -3928,13 +4260,7 @@ class SchedDaemon {
         _kick();
         return;
       }
-      for (final String as in <String>{n.name, schedMeasuredAs(n.name)}) {
-        _speed(as, j.kind).record(
-          wallMs: r.ran.inMilliseconds,
-          weightMs: _weight(j, t.units),
-          remoteTest: j.kind == SchedJobKind.test,
-        );
-      }
+      _noteSpeed(j, t, exitCode: r.exitCode, ran: r.ran);
       _resolved(j, t);
       _send(j, 'remoteDone', <String, Object?>{
         'task': t.id,
@@ -4200,6 +4526,7 @@ class SchedDaemon {
             j.units[id]!,
       ];
       j.pending.insertAll(0, back);
+      if (back.isNotEmpty) _workCame = true;
       for (final SchedUnit u in back) {
         j.pendingSinceUs[u.id] = now;
       }
@@ -4298,6 +4625,44 @@ class SchedDaemon {
 
   DistSpeed _speed(String node, SchedJobKind kind) =>
       (_speeds[node] ??= <SchedJobKind, DistSpeed>{})[kind] ??= DistSpeed();
+
+  /// How fast [node] is as far as is known now (DistSpeed.factorAt). A cloud
+  /// machine that ran nothing (lately) is like the others.
+  double _factor(String node, SchedJobKind kind) {
+    final String like = schedMeasuredAs(node);
+    return _speed(node, kind).factorAt(
+      _nowMs,
+      toward: like == node ? null : _speed(like, kind).factorAt(_nowMs),
+    );
+  }
+
+  /// Times [t]'s node by [t], which ended, if it can (sched_work.dart
+  /// schedSpeedSampleMs). Only a green batch: one whose suites do not load
+  /// is over at once.
+  void _noteSpeed(
+    _Job j,
+    _Task t, {
+    required int exitCode,
+    required Duration ran,
+  }) {
+    if (exitCode != 0) return;
+    final int? weightMs = schedSpeedSampleMs(
+      j.kind,
+      j.work,
+      _unitsOf(j, t.units),
+    );
+    if (weightMs == null) return;
+    for (final String as in <String>{t.node, schedMeasuredAs(t.node)}) {
+      _speed(
+        as,
+        j.kind,
+      ).record(wallMs: ran.inMilliseconds, weightMs: weightMs, atMs: _nowMs);
+    }
+  }
+
+  List<SchedUnit> _unitsOf(_Job j, List<int> ids) => <SchedUnit>[
+    for (final int id in ids) ?j.units[id],
+  ];
 
   void _noteMs(Map<String, List<int>> of, String node, int ms) {
     final List<int> all = of[schedMeasuredAs(node)] ??= <int>[];
@@ -4568,6 +4933,7 @@ class SchedDaemon {
       _checkOfficialScripts();
       _maybeUpdateScripts(n);
     }
+    _lookAtClouds();
     _kick();
     _answerPlaceable();
   }
@@ -4674,7 +5040,8 @@ class SchedDaemon {
   /// The workers config and the cloud nodes' beside it, as last changed.
   static String _stampOf(String path) =>
       '${File(path).statSync().modified} '
-      '${File(schedCloudConfigPath(path)).statSync().modified}';
+      '${File(schedCloudConfigPath(path)).statSync().modified} '
+      '${File(schedCodexConfigPath(path)).statSync().modified}';
 
   void _onTick() {
     if (_stopped) return;
@@ -4694,6 +5061,8 @@ class SchedDaemon {
       }
       _settleRemotes();
     }
+    // One asked for is late by now, or one that was there fell silent.
+    if (_sessions.isNotEmpty) _lookAtClouds();
     // Retiring too: it starts nothing then, but still ends a run whose PR
     // moved on (SchedAutoGate.retire).
     autoGate?.tick();
@@ -4883,6 +5252,7 @@ class SchedDaemon {
           '${drivesRemotes ? '' : ', private: $kSchedPrivateRemoteWhy'}',
       ?schedNoStepsLine(_stepsWhy()),
       ...?autoGate?.statusLines(),
+      ..._cloudLines(),
     ];
     final List<_Task> local = <_Task>[
       for (final _Task t in _tasks.values)
@@ -4898,7 +5268,7 @@ class SchedDaemon {
       '/$kLightSlotCount light, '
       '${local.where((_Task t) => t.slot >= kNativeSlotBase).length} native, '
       'booked $booked/${budgetMb ?? '-'} MB, speed '
-      '${_speed(kSchedLocalNode, SchedJobKind.test).factor.toStringAsFixed(2)}'
+      '${_factor(kSchedLocalNode, SchedJobKind.test).toStringAsFixed(2)}'
       ', caps ${_capsText(_localCaps)}',
     );
     for (final _Foreign f in _foreign) {
@@ -4927,7 +5297,7 @@ class SchedDaemon {
         ', Flutter ${n.flutterVersion ?? '?'}, $used/${n.remote.slots} slots, '
         'booked ${_tasks.values.where((_Task t) => t.node == n.name).fold<int>(0, (int s, _Task t) => s + t.memMb)}'
         '/${n.memBudgetMb ?? '-'} MB, '
-        'speed ${_speed(n.name, SchedJobKind.test).factor.toStringAsFixed(2)}'
+        'speed ${_factor(n.name, SchedJobKind.test).toStringAsFixed(2)}'
         ', caps ${_capsText(<String>{...n.remote.capabilities, ...n.exes})}'
         '${n.exesWhy == null ? '' : ' (host executables ${n.exesWhy})'}'
         '${n.lacking.isEmpty ? '' : ' (a batch showed it lacks ${_capsText(n.lacking)})'}'

@@ -16,8 +16,9 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/cloud_worker.dart';
-import '../../tool/local_gate.dart' show gateChildEnvironment;
+import '../../tool/local_gate.dart' show gateAssistWidth, gateChildEnvironment;
 import '../../tool/sched/sched_cloud_box.dart';
+import '../../tool/sched/sched_cloud_standing.dart';
 import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_launch.dart' show SchedResources;
 import '../../tool/sched/sched_model.dart';
@@ -76,6 +77,7 @@ void main() {
   CloudWorker worker(
     String name, {
     Duration idle = const Duration(seconds: 5),
+    bool failRead = false,
     Map<String, String> environment = const <String, String>{},
   }) {
     final String home = '${tmp.path}/home-$name';
@@ -83,7 +85,9 @@ void main() {
     final String checkout = '${tmp.path}/box-$name';
     git(<String>['clone', '--quiet', mailbox(), checkout]);
     return CloudWorker(
-      box: CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
+      box: failRead
+          ? _ReadFailureBox(repo: checkout, remote: 'origin', scratch: tmp)
+          : CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
       home: home,
       scripts: '${Directory.current.path}/tool/dist_test',
       idleFor: idle,
@@ -119,6 +123,23 @@ void main() {
   }
 
   group('机器与信箱（Linux，机器端用 bash 与 /proc）', () {
+    test(
+      'a failed poll does not suppress the pending ready heartbeat',
+      () async {
+        final CloudLink l = link();
+        await l.offer();
+        final CloudWorker w = worker(
+          'failed-read',
+          failRead: true,
+          idle: const Duration(seconds: 1),
+        );
+        final Future<bool> served = w.serve();
+        expect(await served, isTrue);
+        final _ReadFailureBox box = w.box as _ReadFailureBox;
+        expect(box.sentWhileOffline, isTrue);
+      },
+    );
+
     test('一台机器接连做几件活：输出、错误输出、退出码、标准输入都原样回来', () async {
       final CloudLink l = link();
       await l.offer();
@@ -736,7 +757,11 @@ void main() {
       answer = null;
     });
 
-    CloudSchedRemote node(int k) => CloudSchedRemote(
+    CloudSchedRemote node(
+      int k, {
+      SchedCloudProvider provider = SchedCloudProvider.claude,
+    }) => CloudSchedRemote(
+      provider: provider,
       link: CloudLink(machine: k, box: end('pc-$k'), clock: () => now),
       make: (DistWorkerConfig _) => throw StateError('no machine'),
       forget: (DistWorkerConfig _) {},
@@ -755,34 +780,45 @@ void main() {
       await logged.future.timeout(const Duration(seconds: 5), onTimeout: () {});
     }
 
-    test('叫过就等它，三次没人来就歇着；等的记录换个调度器也认', () async {
+    test('叫过的这一台 15 分钟内不再叫，两家一样，换个调度器也认；没来几次都不长歇', () async {
       const Duration work = Duration(minutes: 1);
-      await want(node(1), work);
-      expect(fired, 1);
-      now = now.add(kSchedCloudWakePatience ~/ 2);
-      node(1).wanted(work, log: (String l) => fail(l));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(fired, 1);
-      for (int i = 2; i <= kSchedCloudWakeTries; i++) {
-        now = now.add(kSchedCloudWakePatience);
-        await want(node(1), work);
-        expect(fired, i);
+      for (final SchedCloudProvider p in SchedCloudProvider.values) {
+        final int k = p.index + 1;
+        CloudSchedRemote again() => node(k, provider: p);
+        fired = 0;
+        for (int i = 1; i <= 5; i++) {
+          await want(again(), work);
+          expect(fired, i);
+          now = now.add(kSchedCloudWakePatience ~/ 2);
+          expect(again().askable, isFalse);
+          again().wanted(work, log: (String l) => fail(l));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          expect(fired, i);
+          expect(again().missed?.kind, SchedCloudMiss.passes);
+          now = now.add(kSchedCloudWakePatience);
+          expect(again().askable, isTrue);
+        }
       }
-      now = now.add(kSchedCloudWakePatience);
-      node(1).wanted(work, log: (String l) => fail(l));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(fired, kSchedCloudWakeTries);
-      now = now.add(kSchedCloudWakeRest);
-      await want(node(1), work);
-      expect(fired, kSchedCloudWakeTries + 1);
     });
 
-    test('正在来只算头几分钟：没叫过的头一台、刚叫过的；迟到、被拒都不算', () async {
+    test('被拒的分两种：限额、对方出错会自己好；令牌、任务不对要主人改', () async {
+      const Duration work = Duration(minutes: 1);
+      answer = (why: 'the trigger answered 429', again: true);
+      await want(node(1), work);
+      expect(node(1).missed!.kind, SchedCloudMiss.passes);
+      answer = (why: 'the trigger answered 401', again: false);
+      await want(node(2), work);
+      expect(node(2).missed!.kind, SchedCloudMiss.owner);
+    });
+
+    test('正在来只算刚叫过的头几分钟：没叫过的（头一台也一样）、迟到、被拒都不算', () async {
       const Duration work = Duration(minutes: 1);
       final CloudSchedRemote first = node(1);
-      expect(first.coming, isTrue);
+      expect(first.coming, isFalse);
       expect(node(2).coming, isFalse);
-      await want(first, work);
+      final Future<void> asked = want(first, work);
+      expect(first.coming, isTrue, reason: '叫的那一刻起，不等记录写下');
+      await asked;
       expect(first.coming, isTrue);
       now = now.add(kSchedCloudArrival);
       expect(first.coming, isFalse);
@@ -795,15 +831,197 @@ void main() {
       expect(node(3).coming, isFalse);
     });
 
+    test('掉线的依据：被拒、到期没来、信箱读不到；叫了还在路上的不算，主人改过配置重新来', () async {
+      const Duration work = Duration(minutes: 1);
+      final CloudSchedRemote n = node(1);
+      expect((n.there, n.askable, n.missed), (false, true, null));
+      await want(n, work);
+      expect((n.askable, n.missed), (false, null));
+      now = now.add(kSchedCloudArrival);
+      expect(n.missed!.why, contains('did not come'));
+      expect(n.askable, isFalse, reason: '歇够了才再叫');
+      now = now.add(kSchedCloudWakePatience);
+      expect(n.askable, isTrue);
+      answer = (why: 'the trigger answered 401', again: false);
+      final CloudSchedRemote refused = node(2);
+      await want(refused, work);
+      expect(refused.missed, (
+        atMs: now.millisecondsSinceEpoch,
+        why: 'the trigger answered 401',
+        kind: SchedCloudMiss.owner,
+      ));
+      expect((refused.askable, refused.coming), (false, false));
+      changed = now;
+      expect((refused.askable, refused.missed), (true, null));
+
+      // Not even asked for: the mailbox is not there.
+      final CloudSchedRemote cut = CloudSchedRemote(
+        link: CloudLink(
+          machine: 3,
+          box: CloudBox(
+            repo: '${tmp.path}/cut.git',
+            remote: '${tmp.path}/no-such-box.git',
+            scratch: tmp,
+          ),
+          clock: () => now,
+        ),
+        make: (DistWorkerConfig _) => throw StateError('no machine'),
+        forget: (DistWorkerConfig _) {},
+        wake: () async => fail('asked for without a mailbox'),
+        record: File('${tmp.path}/asked-3.json'),
+        changed: () => changed,
+        clock: () => now,
+      );
+      await want(cut, work);
+      expect((cut.askable, cut.missed), (true, null));
+      now = now.add(kSchedCloudArrival);
+      expect(cut.missed!.why, contains('mailbox'));
+    });
+
+    test('在线的机器没了音讯算失联，自己收工的不算', () async {
+      for (final bool closed in <bool>[false, true]) {
+        final CloudLink l = CloudLink(
+          machine: 1,
+          box: end('lost-$closed'),
+          gone: const Duration(milliseconds: 1500),
+          // Its first word is fresh however long the mailbox takes here.
+          clock: () => now,
+        );
+        final CloudBox box = end('lost-cloud');
+        Future<void> say(int beat, {bool closed = false}) async =>
+            box.publish(cloudBranch(1, CloudLeg.outbox), <String, String>{
+              kCloudStateFile: await box.store(
+                CloudOut(
+                  boot: '0123456789abcdef',
+                  beat: beat,
+                  atMs: now.millisecondsSinceEpoch,
+                  closed: closed,
+                ).encode(),
+              ),
+            });
+        await say(closed ? 3 : 1);
+        await l.look();
+        expect(l.lostFor, isNull);
+        if (closed) {
+          await say(4, closed: true);
+          await l.look();
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 1600));
+        expect(l.up, isNull);
+        expect(l.lostFor, closed ? isNull : isNotNull);
+        await l.close();
+      }
+    });
+
+    test('两家都配置、Claude 那台叫不来：Codex 备用时不叫也不等，顶替时有活就叫；'
+        '没叫来之前活留在本机，不为一台没叫过的机器等着', () async {
+      answer = (why: 'the trigger answered 401', again: false);
+      final CloudSchedRemote claude = node(1);
+      await want(claude, const Duration(minutes: 6));
+      final CloudSchedRemote codex = CloudSchedRemote(
+        provider: SchedCloudProvider.codex,
+        link: CloudLink(machine: 1, box: end('codex'), clock: () => now),
+        make: (DistWorkerConfig _) => throw StateError('no machine'),
+        forget: (DistWorkerConfig _) {},
+        wake: () async => null,
+        record: File('${tmp.path}/codex/asked-1.json'),
+        changed: () => changed,
+        clock: () => now,
+      );
+      SchedNode away(CloudSchedRemote r, {String? reserveWhy}) => SchedNode(
+        reserveWhy: reserveWhy,
+        name: r.name,
+        platform: r.platform,
+        capabilities: r.capabilities,
+        slots: r.slots,
+        flutterVersion: '1.0.0',
+        cloud: true,
+        healthy: false,
+        coming: r.coming,
+      );
+      SchedJob job(int minutes, {bool analyze = false}) => SchedJob(
+        id: 's/j',
+        session: 's',
+        kind: analyze ? SchedJobKind.analyze : SchedJobKind.test,
+        submittedUs: 0,
+        pending: <SchedUnit>[
+          for (int i = 0; i < (analyze ? 1 : minutes); i++)
+            SchedUnit(
+              id: i,
+              path: 'test/a${i}_test.dart',
+              weightMs: analyze ? minutes * 60000 : 60000,
+            ),
+        ],
+        remoteAllowed: true,
+        cloudOk: true,
+        cloudProviders: SchedCloudProvider.values.toSet(),
+        memMb: 1000,
+        capMb: 1000,
+        memScope: analyze ? '$kDistAppPackage:0123abcd' : null,
+        analyzesTrees: analyze,
+        flutterVersion: '1.0.0',
+      );
+      // (asked for, started here) of a machine never asked for.
+      (bool, bool) goes(SchedJob j, {String? reserveWhy}) {
+        final SchedNode codexNode = away(codex, reserveWhy: reserveWhy);
+        final SchedWorld world = SchedWorld(
+          nowUs: 0,
+          nodes: <SchedNode>[
+            const SchedNode(
+              name: kSchedLocalNode,
+              platform: DistPlatform.windows,
+              capabilities: <String>{},
+              slots: 2,
+              flutterVersion: '1.0.0',
+            ),
+            away(claude),
+            codexNode,
+          ],
+          jobs: <SchedJob>[j],
+          running: const <SchedRunning>[],
+        );
+        return (
+          schedWorthAsking(
+            world,
+            codexNode,
+            arrivingMs: const <String, int>{},
+            startMs: kSchedCloudStart.inMilliseconds,
+          ),
+          schedPlace(
+            world,
+          ).any((SchedPlacement p) => p.node == kSchedLocalNode),
+        );
+      }
+
+      expect(claude.coming, isFalse);
+      for (final int minutes in <int>[1, 5, 6, 8, 12, 120]) {
+        expect(goes(job(minutes)), (true, true), reason: '$minutes min');
+        expect(goes(job(minutes), reserveWhy: 'claude is not out'), (
+          false,
+          true,
+        ), reason: '$minutes min');
+      }
+      for (final int minutes in <int>[1, 6]) {
+        final SchedJob j = job(minutes, analyze: true);
+        expect(goes(j), (true, true));
+        expect(goes(j, reserveWhy: 'claude is not out'), (false, true));
+      }
+    });
+
     test('令牌不对就歇着，主人改过配置立刻再试', () async {
+      bool due() => schedCloudProbeDue(
+        <SchedCloudMissed>[?node(1).missed],
+        answeredMs: 0,
+        nowMs: now.millisecondsSinceEpoch,
+      );
       answer = (why: 'the trigger answered 401', again: false);
       await want(node(1), const Duration(minutes: 1));
       now = now.add(kSchedCloudWakePatience * 2);
-      node(1).wanted(const Duration(minutes: 1), log: (String l) => fail(l));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(due(), isFalse);
       expect(fired, 1);
       expect((await node(1).probe()).unhealthyWhy, contains('401'));
       changed = now;
+      expect(due(), isTrue);
       await want(node(1), const Duration(minutes: 1));
       expect(fired, 2);
     });
@@ -848,6 +1066,303 @@ void main() {
     expect(<int>[1, 4, 8, 16].map(schedAssistUnits), <int>[2, 2, 3, 5]);
     expect(<int>[1, 4, 8, 16].map(schedAssistRuns), <int>[1, 2, 3, 4]);
     expect(schedAssistUnits(0), 2, reason: '没有云端机器：别的节点照旧接着跑');
+  });
+
+  group('Codex 是 Claude 的备用', () {
+    const SchedCloudProvider claude = SchedCloudProvider.claude;
+    const SchedCloudProvider codex = SchedCloudProvider.codex;
+    SchedCloudSight sight(
+      String node, {
+      bool healthy = false,
+      bool? there,
+      bool arriving = false,
+      bool askable = false,
+      SchedCloudMissed? missed,
+    }) => (
+      node: node,
+      healthy: healthy,
+      there: there ?? healthy,
+      arriving: arriving,
+      askable: askable,
+      missed: missed,
+    );
+
+    test('掉线：没有在的、没有在路上的、叫了没来；到它真的来了才算恢复', () {
+      const SchedCloudMissed refused = (
+        atMs: 100,
+        why: '401',
+        kind: SchedCloudMiss.owner,
+      );
+      SchedCloudStanding s = const SchedCloudStanding();
+      SchedCloudStanding see(int at, List<SchedCloudSight> seen) =>
+          s = s.next(seen, nowMs: at);
+      final SchedCloudSight failed = sight('cloud-1', missed: refused);
+      expect(see(90, <SchedCloudSight>[]).outage, isNull);
+      expect(
+        see(90, <SchedCloudSight>[sight('cloud-1', askable: true)]).outage,
+        isNull,
+        reason: '还没叫过：先叫',
+      );
+      expect(
+        see(110, <SchedCloudSight>[
+          failed,
+          sight('cloud-2', arriving: true),
+        ]).outage,
+        isNull,
+        reason: '还有一台在路上',
+      );
+      expect(
+        see(120, <SchedCloudSight>[
+          failed,
+          sight('cloud-2', askable: true),
+        ]).outage,
+        (sinceMs: 120, why: 'cloud-1: 401'),
+      );
+      expect(
+        see(130, <SchedCloudSight>[sight('cloud-1', arriving: true)]).outage,
+        isNotNull,
+        reason: '再试一次不算恢复',
+      );
+      final SchedCloudSight busy = sight('cloud-2', healthy: true);
+      expect(see(200, <SchedCloudSight>[failed, busy]).outage, isNull);
+      expect(
+        see(300, <SchedCloudSight>[
+          failed,
+          sight('cloud-2', askable: true),
+        ]).outage,
+        isNull,
+        reason: '来过又没活收工了：以前叫不来的不算数，先叫 Claude',
+      );
+      expect(
+        see(310, <SchedCloudSight>[
+          sight('cloud-2', there: true),
+          sight('cloud-1', askable: true),
+        ]).outage,
+        isNull,
+      );
+      expect(
+        see(320, <SchedCloudSight>[sight('cloud-2', there: true)]).outage,
+        isNotNull,
+        reason: '在，但接不了活，也没有别的可叫',
+      );
+    });
+
+    test('哪些失败还算数：掉线结束前的、比最长歇期还早的都不算；平时失败的照算', () {
+      const int hour = Duration.millisecondsPerHour;
+      SchedCloudMissed at(int ms) =>
+          (atMs: ms, why: '429', kind: SchedCloudMiss.passes);
+      SchedCloudStanding s = const SchedCloudStanding();
+      final List<SchedCloudSight> up = <SchedCloudSight>[
+        sight('cloud-1', healthy: true),
+      ];
+      s = s.next(up, nowMs: 100 * hour);
+      expect(
+        s.counts(at(100 * hour - 5), nowMs: 100 * hour),
+        isNotNull,
+        reason: '有机器来过，不等于失败的那台能来',
+      );
+      expect(s.counts(at(94 * hour), nowMs: 100 * hour), isNull);
+      s = s.next(<SchedCloudSight>[
+        sight('cloud-2', askable: true, missed: at(100 * hour + 5)),
+      ], nowMs: 100 * hour + 6);
+      expect(s.outage, isNotNull);
+      s = SchedCloudStanding.fromJson(
+        jsonDecode(jsonEncode(s.next(up, nowMs: 101 * hour).toJson())),
+      );
+      expect(s.counts(at(100 * hour + 5), nowMs: 101 * hour), isNull);
+      expect(s.counts(at(101 * hour + 1), nowMs: 101 * hour + 2), isNotNull);
+      // One more machine at work ends no outage.
+      s = s.next(up, nowMs: 102 * hour);
+      expect(s.counts(at(101 * hour + 1), nowMs: 102 * hour), isNotNull);
+    });
+
+    test('只有登录 / 令牌的状态码等主人改，别的都当会自己好', () {
+      expect(
+        <int>[
+          400,
+          401,
+          402,
+          403,
+          404,
+          409,
+          429,
+          500,
+          529,
+        ].where(schedCloudOwnersToFix),
+        <int>[401, 403],
+      );
+    });
+
+    test('多久再试一次按家算：会自己好的 20 分钟，要主人改的长歇，没真叫过的随时', () {
+      const int min = Duration.millisecondsPerMinute;
+      SchedCloudMissed miss(int atMin, SchedCloudMiss kind) =>
+          (atMs: atMin * min, why: 'x', kind: kind);
+      bool due(List<SchedCloudMissed> missed, int at, {int answered = 0}) =>
+          schedCloudProbeDue(
+            missed,
+            answeredMs: answered * min,
+            nowMs: at * min,
+          );
+      expect(SchedCloudMiss.passes.rest.inMinutes, inInclusiveRange(15, 30));
+      expect(due(<SchedCloudMissed>[], 0), isTrue);
+      final List<SchedCloudMissed> limit = <SchedCloudMissed>[
+        miss(0, SchedCloudMiss.passes),
+        miss(30, SchedCloudMiss.passes),
+      ];
+      expect(due(limit, 40), isFalse, reason: '换一台不算绕过去');
+      expect(due(limit, 50), isTrue);
+      final List<SchedCloudMissed> owner = <SchedCloudMissed>[
+        miss(10, SchedCloudMiss.owner),
+      ];
+      expect((due(owner, 60), due(owner, 370)), (false, true));
+      expect(due(owner, 60, answered: 20), isTrue, reason: '之后来过：已经好了');
+      expect(
+        due(<SchedCloudMissed>[miss(60, SchedCloudMiss.unasked)], 60),
+        isTrue,
+      );
+    });
+
+    test('哪家能用、哪家算容量：同一个判断', () {
+      const Set<SchedCloudProvider> both = <SchedCloudProvider>{claude, codex};
+      const Set<SchedCloudProvider> none = <SchedCloudProvider>{};
+      bool may(Set<SchedCloudProvider> have, Set<SchedCloudProvider> out) =>
+          schedCloudMayUse(codex, have: have, out: out, short: none);
+      expect(may(both, none), isFalse);
+      expect(may(both, <SchedCloudProvider>{claude}), isTrue);
+      expect(may(<SchedCloudProvider>{codex}, none), isTrue);
+      expect(
+        schedCloudMayUse(claude, have: both, out: both, short: none),
+        isTrue,
+      );
+      expect(
+        schedCloudMayUse(
+          codex,
+          have: both,
+          out: none,
+          short: <SchedCloudProvider>{claude},
+        ),
+        isTrue,
+      );
+      Set<SchedCloudProvider> use(Set<SchedCloudProvider> out) =>
+          schedCloudInUse(both, out: out, short: none);
+      Set<SchedCloudProvider> helped(Set<SchedCloudProvider> out) =>
+          schedCloudInUse(both, out: out, short: <SchedCloudProvider>{claude});
+      expect(helped(none), both, reason: '不够：两家都算');
+      expect(helped(<SchedCloudProvider>{codex}), <SchedCloudProvider>{claude});
+      expect(helped(<SchedCloudProvider>{claude}), <SchedCloudProvider>{codex});
+      expect(use(none), <SchedCloudProvider>{claude});
+      expect(use(<SchedCloudProvider>{codex}), <SchedCloudProvider>{claude});
+      expect(use(<SchedCloudProvider>{claude}), <SchedCloudProvider>{codex});
+      expect(use(both), <SchedCloudProvider>{claude});
+      expect(
+        schedCloudInUse(<SchedCloudProvider>{claude}, out: both, short: none),
+        <SchedCloudProvider>{claude},
+      );
+    });
+
+    test('不够要连着一分钟才算，够了要连着十分钟才算；忙闲抖动不来回切；重启接着算', () {
+      const int min = Duration.millisecondsPerMinute;
+      SchedCloudStanding s = const SchedCloudStanding(answeredMs: 1);
+      bool at(double minutes, {required bool lacks}) =>
+          (s = s.lacking(
+            lacks ? '16 of 16' : null,
+            nowMs: (minutes * min).round(),
+          )).short !=
+          null;
+      expect(at(1, lacks: true), isFalse);
+      expect(at(1.5, lacks: false), isFalse);
+      expect(at(2, lacks: true), isFalse, reason: '断过，重新算');
+      expect(at(2.5, lacks: true), isFalse);
+      expect(at(3, lacks: true), isTrue);
+      for (double m = 4; m < 40; m += 2) {
+        expect(at(m, lacks: false), isTrue, reason: '$m');
+        expect(at(m + 1, lacks: true), isTrue, reason: '$m');
+      }
+      expect(s.short, (sinceMs: 3 * min, why: '16 of 16'));
+      s = SchedCloudStanding.fromJson(jsonDecode(jsonEncode(s.toJson())));
+      expect(at(50, lacks: false), isTrue, reason: '重启后从头等十分钟');
+      expect(at(59, lacks: false), isTrue);
+      expect(at(60, lacks: false), isFalse);
+      // It holds through what the machines do meanwhile.
+      s = const SchedCloudStanding(
+        short: (sinceMs: 1, why: 'x'),
+      ).next(<SchedCloudSight>[sight('cloud-1', healthy: true)], nowMs: 5);
+      expect(s.short, isNotNull);
+    });
+
+    test('替 GitHub 跑几片：Claude 够用时不数 Codex，掉线只数它，不够两家都数', () {
+      final String workers = '${tmp.path}/workers.json';
+      File(schedCloudConfigPath(workers)).writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'machines': 4,
+          'box': 'https://example.invalid/box.git',
+          'fireUrl': 'https://api.anthropic.com/v1/claude_code/routines/t/fire',
+          'tokenFile': File('${tmp.path}/token').absolute.path,
+        }),
+      );
+      final File other = File(schedCodexConfigPath(workers));
+      void codexConfig({bool countForCi = true}) => other.writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'machines': 16,
+          'box': 'https://github.com/example/ci.git',
+          'env': 'asenvcfg_demo',
+          'countForCi': countForCi,
+        }),
+      );
+      codexConfig();
+      File record(int generation) =>
+          File('${tmp.path}/app-$generation/tool/sched/sched_generation.json')
+            ..createSync(recursive: true)
+            ..writeAsStringSync(
+              jsonEncode(<String, Object?>{
+                'generation': generation,
+                'behaviourHash': 'x',
+              }),
+            );
+      int width(int generation) {
+        record(generation);
+        return gateAssistWidth(
+          '${tmp.path}/app-$generation',
+          config: workers,
+          heavyDir: tmp,
+        );
+      }
+
+      int ready() => schedCloudReadyNodeNames(
+        workers,
+        out: SchedCloudStandings(tmp).out,
+        short: SchedCloudStandings(tmp).short,
+      ).length;
+      void claudeIs({required bool out}) {
+        SchedCloudStandings(tmp)
+          ..see(claude, <SchedCloudSight>[
+            if (out)
+              sight(
+                'cloud-1',
+                missed: (atMs: 1 << 60, why: '401', kind: SchedCloudMiss.owner),
+              )
+            else
+              sight('cloud-1', healthy: true),
+          ], nowMs: DateTime.now().millisecondsSinceEpoch)
+          ..save();
+      }
+
+      expect((ready(), width(71)), (4, schedAssistUnits(4)));
+      claudeIs(out: true);
+      expect((ready(), width(71)), (16, schedAssistUnits(16)));
+      expect(width(70), schedAssistUnits(0), reason: '旧检出叫不了 Codex');
+      codexConfig(countForCi: false);
+      expect(ready(), 4);
+      codexConfig();
+      claudeIs(out: false);
+      expect((ready(), width(71)), (4, schedAssistUnits(4)));
+      SchedCloudStandings(tmp)
+        ..lack(claude, 'too few', nowMs: 1)
+        ..lack(claude, 'too few', nowMs: 1 + 60000)
+        ..save();
+      expect((ready(), width(71)), (20, schedAssistUnits(20)));
+      expect(width(70), schedAssistUnits(4));
+    });
   });
 
   test('所有机器合着问一次信箱：几秒内同一个回答，问不到就下次再问', () async {
@@ -914,6 +1429,55 @@ void main() {
     expect(schedCloudCounts(workers), isFalse, reason: '读不懂就当没有');
   });
 
+  test(
+    'Codex: CLI stream disconnect after thread.started is not a refused wake',
+    () async {
+      final StreamController<List<int>> out = StreamController<List<int>>();
+      final Future<String?> ack = schedCodexThread(out.stream);
+      out.add(utf8.encode('progress\n{"type":"thread.star'));
+      out.add(utf8.encode('ted","thread_id":"a-b"}\n'));
+      expect(await ack, 'a-b');
+      out.addError(const SocketException('disconnected'));
+      await out.close();
+      expect(
+        await schedCodexThread(
+          Stream<List<int>>.value(utf8.encode('{"type":"error"}')),
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test('Codex: what npm puts on the PATH of Windows is resolved to its '
+      'binary; an .exe there comes first', () {
+    final Directory npm = Directory('${tmp.path}/npm')..createSync();
+    final Directory own = Directory('${tmp.path}/own')..createSync();
+    String? cli() => schedCodexCli(
+      environment: <String, String>{
+        'PATH': '${tmp.path}/none;;"${npm.path}";${own.path}',
+      },
+      windows: true,
+    );
+    for (final String script in <String>['codex', 'codex.cmd', 'codex.ps1']) {
+      File('${npm.path}/$script').writeAsStringSync('');
+    }
+    expect(cli(), isNull, reason: '脚本不能直接起');
+    final File exe = File('${own.path}/codex.exe')..writeAsStringSync('');
+    expect(File(cli()!).absolute.path, exe.absolute.path);
+    for (final String platform in <String>[
+      // Hoisted beside the package, then inside it (npm install -g).
+      'codex-win32-arm64/vendor/aarch64-pc-windows-msvc',
+      'codex/node_modules/@openai/codex-win32-x64/vendor/'
+          'x86_64-pc-windows-msvc',
+    ]) {
+      final File binary = File(
+        '${npm.path}/node_modules/@openai/$platform/bin/codex.exe',
+      )..createSync(recursive: true);
+      expect(cli(), binary.path, reason: 'PATH 上在前的先用');
+    }
+    expect(schedCodexCli(windows: false), 'codex');
+  });
+
   test('坏的云端配置只丢云端节点，ssh 节点照常', () {
     final File workers = File('${tmp.path}/workers.json')
       ..writeAsStringSync(
@@ -950,6 +1514,49 @@ void main() {
 
     cloud.writeAsStringSync(jsonEncode(good));
     expect(names(), <String>['mac', CloudSchedRemote.nodeName(1)]);
+
+    final File codex = File(schedCodexConfigPath(workers.path));
+    final Map<String, Object?> cfg = <String, Object?>{
+      'machines': 1,
+      'box': 'https://github.com/example/ci.git',
+      'env': 'workspace~asenvcfg_demo',
+    };
+    codex.writeAsStringSync('{');
+    expect(names(), <String>['mac', 'cloud-1']);
+    for (final Map<String, Object?> invalid in <Map<String, Object?>>[
+      <String, Object?>{...cfg, 'env': '--help'},
+      <String, Object?>{...cfg, 'machines': 0},
+      <String, Object?>{
+        ...cfg,
+        'box': 'https://github.com/example/fushi-cloud-box.git',
+      },
+      <String, Object?>{...cfg, 'countForCi': 1},
+    ]) {
+      codex.writeAsStringSync(jsonEncode(invalid));
+      expect(names(), <String>['mac', 'cloud-1']);
+    }
+    codex.writeAsStringSync(jsonEncode(cfg));
+    expect(names(), <String>['mac', 'cloud-1', 'codex-1']);
+    expect(schedCloudAssistNodeNames(workers.path), <String>[
+      'cloud-1',
+      'codex-1',
+    ]);
+    expect(daemon.remotes(workers.absolute.path).last.make().name, 'codex-1');
+    cloud.writeAsStringSync('{');
+    expect(names(), <String>['mac', 'codex-1']);
+    cloud.writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        ...good,
+        'box': 'git@github.com:Example/CI.git',
+      }),
+    );
+    expect(names(), <String>['mac', 'cloud-1']);
+    cloud.writeAsStringSync(jsonEncode(good));
+    codex.writeAsStringSync(
+      jsonEncode(<String, Object?>{...cfg, 'countForCi': false}),
+    );
+    expect(schedCloudAssistNodeNames(workers.path), <String>['cloud-1']);
+    codex.deleteSync();
     // Which changes leave the nodes there are alone (BUG-6427).
     List<String> specs() => <String>[
       for (final SchedRemoteEntry r in daemon.remotes(workers.absolute.path))
@@ -1290,4 +1897,39 @@ class _Machine implements SchedRemote {
 
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The first read claims the slot. Every poll after that fails, while
+/// publishing still works, until a heartbeat went out all the same; then the
+/// mailbox can be read again, as the machine leaves only once it could. The
+/// final closed message is not a heartbeat.
+class _ReadFailureBox extends CloudBox {
+  _ReadFailureBox({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+  });
+  bool claimed = false;
+  bool sentWhileOffline = false;
+  @override
+  Future<Map<String, String>> tips() async {
+    if (claimed && !sentWhileOffline) {
+      throw CloudBoxError('ls-remote timed out');
+    }
+    return super.tips();
+  }
+
+  @override
+  Future<void> publish(
+    String branch,
+    Map<String, String> files, {
+    String? expect,
+  }) async {
+    await super.publish(branch, files, expect: expect);
+    final CloudOut? out = CloudOut.decode(await read(files[kCloudStateFile]!));
+    if (claimed && out != null && !out.closed && out.hello.isNotEmpty) {
+      sentWhileOffline = true;
+    }
+    claimed = true;
+  }
 }

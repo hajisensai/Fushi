@@ -33,6 +33,9 @@ const String _refused =
     "FileSystemException: Exists failed, path = 'D:\\t\\alias\\documents' "
     '(OS Error: 无法遍历该路径，因为它包含不受信任的装入点。, errno = 448)';
 const String _noKey = "FileSystemException: CryptProtectData failed, path = ''";
+const String _noVaultKey =
+    'TrackingPluginException(plugin_error, moe.test.tracking.fake): '
+    'Bad state: 系统拒绝保护凭据密钥';
 const String _noPython =
     'Expected: <0>\n  Actual: <127>\nexit=127\nstdout=\n'
     'stderr=C:\\w\\tool\\publish_update_manifest.sh: line 171: python3: '
@@ -55,6 +58,13 @@ void main() {
         _lacks(<String>['{"type":"start"}', _error(_refused), _error(_noKey)]),
         <String>{'dir-links', 'dpapi'},
       );
+      expect(
+        _lacks(<String>[
+          _error('cannot point a at b (无法遍历该路径，因为它包含不受信任的装入点。)'),
+        ]),
+        <String>{'dir-links'},
+      );
+      expect(_lacks(<String>[_error(_noVaultKey)]), <String>{'dpapi'});
       expect(_lacks(<String>[_error(_noPython)]), <String>{
         'python',
         'python3',

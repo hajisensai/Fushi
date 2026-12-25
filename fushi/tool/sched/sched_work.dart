@@ -10,7 +10,10 @@ import '../test_flow/dist_plan.dart'
         DistToolchain,
         distAnalyzeScope,
         kDistAppPackage,
-        kDistCargo;
+        kDistCargo,
+        distTestFilterActive,
+        kDistMinBatchWall;
+import 'sched_model.dart' show SchedJobKind, SchedUnit;
 
 /// The snapshot a job's remote batches run: dist_snapshot.dart
 /// createDistSnapshot (HEAD + uncommitted changes, secrets as in HEAD),
@@ -113,6 +116,84 @@ class SchedTestWork extends SchedWork {
     'coverage': coverage,
     'itest': itest,
   };
+}
+
+/// The weight a batch of [units] times its node by, or null when its time says
+/// nothing about how fast the node is next to others (dist_plan.dart
+/// DistSpeed): what a node takes per weight compares only where the weights
+/// are measurements of just what ran.
+///
+/// - A test batch: of the app's suites, whole (no `--name` or tag picks tests
+///   out of them; `--exclude-tags` is what the measurements were taken with),
+///   at the node's own concurrency, without coverage, and with at most a
+///   quarter of its weight a guess. 2026-12-25: 16 small suites of a package,
+///   weighed by their file sizes, ran in 5 s and counted their machine as 25;
+///   no cloud machine was asked for with two whole suites waiting (BUG-6502).
+/// - An integration batch: every one weighs the same and is timed apart from
+///   the rest.
+/// - Anything else is one unit of a typical length: never.
+int? schedSpeedWeightMs(
+  SchedJobKind kind,
+  SchedWork? work,
+  Iterable<SchedUnit> units,
+) {
+  int all = 0;
+  int guessed = 0;
+  for (final SchedUnit u in units) {
+    all += u.weightMs;
+    if (u.guessed) guessed += u.weightMs;
+  }
+  if (all <= 0) return null;
+  switch (kind) {
+    case SchedJobKind.itest:
+      return all;
+    case SchedJobKind.test:
+      if (work is! SchedTestWork ||
+          work.package != kDistAppPackage ||
+          work.coverage ||
+          work.concurrency != null ||
+          _picksTests(work.flutterArgs) ||
+          guessed * 4 > all) {
+        return null;
+      }
+      return all;
+    case SchedJobKind.analyze:
+    case SchedJobKind.build:
+    case SchedJobKind.native:
+    case SchedJobKind.other:
+      return null;
+  }
+}
+
+/// Whether [args] leave out tests by more than `--exclude-tags`.
+bool _picksTests(List<String> args) {
+  final List<String> rest = <String>[];
+  for (int i = 0; i < args.length; i++) {
+    if (args[i] == '--exclude-tags' || args[i] == '-x') {
+      i++;
+    } else if (!args[i].startsWith('--exclude-tags=')) {
+      rest.add(args[i]);
+    }
+  }
+  return distTestFilterActive(rest);
+}
+
+/// The least weight of a finished test batch that times its node: a shorter
+/// one is mostly the runner's own start. A 1.6 s suite that took 67 s must
+/// not make the next full batch look 42x slower -- on this machine no less
+/// than on another.
+final int kSchedSpeedLeastMs = kDistMinBatchWall.inMilliseconds;
+
+/// [schedSpeedWeightMs] of a finished batch, null also for a test batch under
+/// [kSchedSpeedLeastMs].
+int? schedSpeedSampleMs(
+  SchedJobKind kind,
+  SchedWork? work,
+  Iterable<SchedUnit> units,
+) {
+  final int? ms = schedSpeedWeightMs(kind, work, units);
+  if (ms == null) return null;
+  return kind == SchedJobKind.test && ms < kSchedSpeedLeastMs ? null : ms;
 }
 
 /// An analyze job's one batch ([DistAnalyze]: the analyzer as typed, run

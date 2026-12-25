@@ -9,6 +9,8 @@ import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
 import 'package:fushi_engine/ocr/routing_ocr_recognizer.dart';
 import 'package:image/image.dart' as img;
 
+import 'support/ocr_region_image.dart';
+
 class _DeadSession implements OcrSession {
   @override
   Future<Map<String, OcrTensor>> run(Map<String, OcrTensor> inputs) =>
@@ -26,8 +28,12 @@ class _FakeLineDetector extends PpOcrLineDetector {
   final List<img.Image> crops = <img.Image>[];
 
   @override
-  Future<List<PpTextLine>> detect(img.Image crop) async {
-    crops.add(crop);
+  Future<List<PpTextLine>> detect(
+    img.Image image, {
+    OcrCropBounds? crop,
+  }) async {
+    final img.Image region = materializeOcrRegion(image, crop: crop);
+    crops.add(region);
     return lines;
   }
 }
@@ -44,7 +50,16 @@ class _ColorReadingRecognizer extends PpOcrLineRecognizer {
   // 生产路径调的是 recognizeLinePositioned（recognizeLineScored / recognizeLine
   // 都转调它），假件重写这一个。
   @override
-  Future<PpOcrPositionedLine> recognizeLinePositioned(img.Image line) async {
+  Future<PpOcrPositionedLine> recognizeLinePositioned(
+    img.Image image, {
+    OcrCropBounds? crop,
+    bool rotateCcw90 = false,
+  }) async {
+    final img.Image line = materializeOcrRegion(
+      image,
+      crop: crop,
+      rotateCcw90: rotateCcw90,
+    );
     lines.add(line);
     final int red = line.getPixel(line.width ~/ 2, line.height ~/ 2).r.toInt();
     return PpOcrPositionedLine(
@@ -62,12 +77,15 @@ class _ConstLineRecognizer extends PpOcrLineRecognizer {
   final String reply;
 
   @override
-  Future<PpOcrPositionedLine> recognizeLinePositioned(img.Image line) async =>
-      PpOcrPositionedLine(
-        text: reply,
-        confidence: null,
-        tokens: const <OcrLineToken>[],
-      );
+  Future<PpOcrPositionedLine> recognizeLinePositioned(
+    img.Image image, {
+    OcrCropBounds? crop,
+    bool rotateCcw90 = false,
+  }) async => PpOcrPositionedLine(
+    text: reply,
+    confidence: null,
+    tokens: const <OcrLineToken>[],
+  );
 }
 
 /// 按收到的行图中线上的颜色「认字」：绿色段读成「あ」、蓝色段读成「い」，token
@@ -76,7 +94,16 @@ class _InkPositionRecognizer extends PpOcrLineRecognizer {
   _InkPositionRecognizer() : super(_DeadSession(), vocab: const <String>['']);
 
   @override
-  Future<PpOcrPositionedLine> recognizeLinePositioned(img.Image line) async {
+  Future<PpOcrPositionedLine> recognizeLinePositioned(
+    img.Image image, {
+    OcrCropBounds? crop,
+    bool rotateCcw90 = false,
+  }) async {
+    final img.Image line = materializeOcrRegion(
+      image,
+      crop: crop,
+      rotateCcw90: rotateCcw90,
+    );
     final StringBuffer text = StringBuffer();
     final List<OcrLineToken> tokens = <OcrLineToken>[];
     final int y = line.height ~/ 2;

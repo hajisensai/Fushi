@@ -553,7 +553,26 @@ const int kSchedProtocol = 1;
 /// scheduler had its whole merge gate queue on the owner's machines while
 /// every cloud machine was off and none was asked for. A daemon that does not
 /// know the word gets the old hello. Message fields unchanged.
-const int kSchedGeneration = 70;
+///
+/// 71: Codex cloud machines (codex-N) as nodes of their own provider
+/// (sched_model.dart SchedCloudProvider, only with a codex.local.json beside
+/// the workers config): their own mailbox, woken by the Codex CLI, and only
+/// for clients whose hello purpose names them; +cloud alone still means
+/// Claude's. A private checkout's delegate hello names them the same way, and
+/// falls back to what an older daemon knows. Work waits only for a cloud
+/// machine that was asked for: the first of each provider counted as coming
+/// unasked, but only the first of all is asked for with any work. And Codex's
+/// are the reserve of Claude's (sched_cloud_standing.dart): asked for, given
+/// work and counted on only while none of Claude's is there or comes when
+/// asked. A node is timed only by batches whose weights are measured
+/// (sched_work.dart schedSpeedWeightMs), a package's tests weigh what the
+/// app's do on average and say it is a guess (`guessed` of a unit, sent only
+/// when true), and only slots that can really be used at once count: those
+/// the node's memory has room for, and one here per worktree (BUG-6502). How
+/// often a cloud provider that is out is tried is counted per provider
+/// (schedCloudProbeDue), and `owner` in asked-N.json says that only a changed
+/// config helps. Message fields unchanged.
+const int kSchedGeneration = 71;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
@@ -572,15 +591,16 @@ const int kSchedGeneration = 70;
 /// delegate 1 would queue a delegated gate job as normal.
 const int kSchedDelegateProtocol = 2;
 
-/// The hello purpose of a delegating client ([kSchedDelegateProtocol]). With
-/// sched_model.dart kSchedCloudPurposeSuffix behind it (generation 70) the
-/// client's jobs may go to a cloud machine, like any other client's.
+/// The hello purpose of a delegating client ([kSchedDelegateProtocol]). The
+/// cloud machines its jobs may go to are named behind it like any other
+/// client's (sched_model.dart schedPurposeWith): Claude's since generation
+/// 70, Codex's since 71.
 const String kSchedDelegatePurpose = 'delegate';
 
 /// Whether a hello of [purpose] is a delegating client's.
 bool schedDelegates(Object? purpose) =>
-    purpose == kSchedDelegatePurpose ||
-    purpose == '$kSchedDelegatePurpose$kSchedCloudPurposeSuffix';
+    purpose is String &&
+    schedPurposeParts(purpose).base == kSchedDelegatePurpose;
 
 /// The messages of the delegate wire (both ways): a job's, `placeable`
 /// and `status`. Leases are never delegated: a checkout's leases stay with
@@ -752,6 +772,7 @@ Map<String, Object?> schedUnitToJson(SchedUnit unit) => <String, Object?>{
   if (unit.capabilities.isNotEmpty)
     'capabilities': unit.capabilities.toList()..sort(),
   if (unit.memHeavy) 'memHeavy': true,
+  if (unit.guessed) 'guessed': true,
 };
 
 /// [units] as a daemon of [generation] can place them: without the
@@ -773,6 +794,7 @@ List<SchedUnit> schedUnitsKnownTo(Iterable<SchedUnit> units, int generation) {
               platforms: u.platforms,
               capabilities: u.capabilities.difference(unknown),
               memHeavy: u.memHeavy,
+              guessed: u.guessed,
             )
           : u,
   ];
@@ -793,6 +815,7 @@ SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
       ? const <String>{}
       : (j['capabilities']! as List<Object?>).cast<String>().toSet(),
   memHeavy: j['memHeavy'] == true,
+  guessed: j['guessed'] == true,
 );
 
 /// The `lease` message fields of a local lease request (sched_client.dart

@@ -1373,6 +1373,7 @@ const Map<String, String> _released = <String, String>{
   '1/68': _fields44,
   '1/69': _fields44,
   '1/70': _fields44,
+  '1/71': _fields44,
   '1/54': _fields44,
 };
 
@@ -1660,6 +1661,32 @@ void main() {
     expect((back.work as SchedTestWork).coverage, isTrue);
     expect(back.snapshot!.tree, 't1');
     expect(back.maxRun, const Duration(minutes: 30));
+  });
+
+  test('a guessed weight says so on the wire, a measured one says nothing', () {
+    SchedUnit back(bool guessed) => schedUnitFromJson(
+      schedUnitToJson(
+        SchedUnit(id: 1, path: 'a', weightMs: 1, guessed: guessed),
+      ),
+    );
+    expect(back(true).guessed, isTrue);
+    expect(back(false).guessed, isFalse);
+    expect(
+      schedUnitToJson(const SchedUnit(id: 1, path: 'a', weightMs: 1)).keys,
+      <String>['id', 'path', 'weightMs'],
+    );
+    expect(
+      schedUnitsKnownTo(<SchedUnit>[
+        const SchedUnit(
+          id: 1,
+          path: 'a',
+          weightMs: 1,
+          capabilities: <String>{'dir-links'},
+          guessed: true,
+        ),
+      ], 0).single.guessed,
+      isTrue,
+    );
   });
 
   test('a submit without priority (an older client) is normal; a priority '

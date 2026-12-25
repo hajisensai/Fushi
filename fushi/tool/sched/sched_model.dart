@@ -91,6 +91,39 @@ enum SchedPriority {
   }
 }
 
+/// The same spelling must identify a cloud result to the scheduler and to
+/// the gate that checks its event log. Only the slot number varies.
+enum SchedCloudProvider {
+  claude('cloud', since: 58),
+  codex('codex', since: 71);
+
+  const SchedCloudProvider(this.prefix, {required this.since});
+  final String prefix;
+
+  /// The first scheduler generation (sched_protocol.dart kSchedGeneration)
+  /// whose clients can name this provider's nodes and say that a run, one in
+  /// a hosted shard's place included, may go to them.
+  final int since;
+
+  /// Whose machines this provider's are the reserve of
+  /// (sched_cloud_standing.dart schedCloudMayUse); null: of none.
+  SchedCloudProvider? get standsInFor => this == codex ? claude : null;
+
+  /// Ends the hello purpose of a client whose jobs may go to it
+  /// ([schedPurposeWith]).
+  String get purposeSuffix => ' +$prefix';
+
+  String nodeName(int machine) => '$prefix-$machine';
+
+  static final Map<String, SchedCloudProvider> _byPrefix = {
+    for (final SchedCloudProvider provider in values) provider.prefix: provider,
+  };
+  static final RegExp _node = RegExp(r'^(.+)-[1-9]\d*$');
+
+  static SchedCloudProvider? ofNode(String name) =>
+      _byPrefix[_node.firstMatch(name)?[1]];
+}
+
 /// Same-generation assisted test clients identify themselves at hello.
 /// Cross-generation delegates retain their existing normal scheduling.
 const String kSchedAssistPurpose = 'dist_assist';
@@ -109,18 +142,60 @@ const String kSchedCloudPurposeSuffix = ' +cloud';
 const String kSchedNoCloudEnv = 'FUSHI_SCHED_NO_CLOUD';
 const String kSchedAssistCloudEnv = 'FUSHI_SCHED_ASSIST_CLOUD';
 
+/// A pre-Codex gate verifies only cloud-N. Preserve its +cloud as Claude
+/// alone, even when that gate talks to a new daemon via a shared scheduler.
+/// An older dist_test ignores the new variable and can only request Claude.
+const String kSchedGateCodexEnv = 'FUSHI_SCHED_GATE_CODEX';
+
 String schedPurpose(String purpose, Map<String, String> environment) {
-  final bool cloud = purpose == kSchedAssistPurpose
+  final bool assist = purpose == kSchedAssistPurpose;
+  final bool claude = assist
       ? environment[kSchedAssistCloudEnv] == '1'
       : (environment[kSchedNoCloudEnv] ?? '').isEmpty;
-  return cloud ? '$purpose$kSchedCloudPurposeSuffix' : purpose;
+  final bool codex =
+      environment[kSchedGateCodexEnv] == purpose ||
+      (!assist &&
+          !environment.containsKey(kSchedPriorityEnv) &&
+          !environment.containsKey(kSchedNoCloudEnv) &&
+          !environment.containsKey(kSchedGateCodexEnv));
+  return schedPurposeWith(purpose, <SchedCloudProvider>{
+    if (claude) SchedCloudProvider.claude,
+    if (codex) SchedCloudProvider.codex,
+  });
 }
+
+/// The one spelling of a hello purpose whose jobs may go to [providers]'
+/// machines, read back by [schedPurposeParts]. Claude's word comes last: a
+/// daemon that knows no other looks for it at the end
+/// ([kSchedCloudPurposeSuffix]).
+String schedPurposeWith(String base, Set<SchedCloudProvider> providers) =>
+    <String>[
+      base,
+      for (final SchedCloudProvider p in SchedCloudProvider.values.reversed)
+        if (providers.contains(p)) p.purposeSuffix,
+    ].join();
+
+/// What a client is ([base]) and the cloud machines its jobs may go to.
+({String base, Set<SchedCloudProvider> providers}) schedPurposeParts(
+  String purpose,
+) {
+  String base = purpose;
+  final Set<SchedCloudProvider> providers = <SchedCloudProvider>{};
+  for (final SchedCloudProvider p in SchedCloudProvider.values) {
+    if (!base.endsWith(p.purposeSuffix)) continue;
+    base = base.substring(0, base.length - p.purposeSuffix.length);
+    providers.add(p);
+  }
+  return (base: base, providers: providers);
+}
+
+Set<SchedCloudProvider> schedCloudProviders(String purpose) =>
+    schedPurposeParts(purpose).providers;
 
 /// Whether a session of hello [purpose] runs a unit in a hosted shard's
 /// place, with or without the cloud machines.
 bool schedAssists(String purpose) =>
-    purpose == kSchedAssistPurpose ||
-    purpose == '$kSchedAssistPurpose$kSchedCloudPurposeSuffix';
+    schedPurposeParts(purpose).base == kSchedAssistPurpose;
 
 /// Suites of the app that come out differently on a cloud machine because of
 /// the machine, not the code, and what about it: they run elsewhere, so that
@@ -172,11 +247,10 @@ const String kSchedCloudWholeAnalyze =
 /// few MB less free than at the probe turned it away.
 const int kSchedCloudAnalyzeMb = 12800;
 
-/// Whose measurements node [name] goes by: its own, but the cloud machines'
-/// together. They are all alike and each is gone within hours, so what one
-/// was killed by, the next would be too.
+/// Share measurements among transient slots of the same provider. Different
+/// cloud images can have different limits and preparation costs.
 String schedMeasuredAs(String name) =>
-    RegExp(r'^cloud-\d+$').hasMatch(name) ? 'cloud' : name;
+    SchedCloudProvider.ofNode(name)?.prefix ?? name;
 
 /// Assistance may use spare capacity but never outrank foreground work.
 int schedServiceRank(SchedPriority priority, bool assist) =>
@@ -255,6 +329,7 @@ class SchedNode {
     this.standby = false,
     this.cloud = false,
     this.coming = false,
+    this.reserveWhy,
   });
 
   final String name;
@@ -263,10 +338,15 @@ class SchedNode {
   /// ([SchedJob.cloudOk]).
   final bool cloud;
 
-  /// A [cloud] machine that is not there yet and should be in a few minutes
-  /// (sched_remote_cloud.dart SchedWakeable.coming): long work waits for it
+  /// A [cloud] machine that is not there yet, was asked for and should be in
+  /// a few minutes (sched_remote_cloud.dart SchedWakeable.coming): long work waits for it
   /// instead of starting here (sched_policy.dart _sparedBar).
   final bool coming;
+
+  /// A [cloud] machine that is a reserve not needed now
+  /// ([SchedCloudProvider.standsInFor]), and why: it takes only jobs that may
+  /// not go to the machines it is the reserve of.
+  final String? reserveWhy;
   bool get local => name == kSchedLocalNode;
 
   /// A remote node its owner keeps in reserve (workers.local.json
@@ -409,6 +489,7 @@ class SchedUnit {
     this.platforms,
     this.capabilities = const <String>{},
     this.memHeavy = false,
+    this.guessed = false,
   });
 
   /// Unique within its job.
@@ -427,6 +508,11 @@ class SchedUnit {
   /// (DistUnit.memHeavy): a batch holds no more of them than its ceiling
   /// does (sched_policy.dart schedMemHeavyMost).
   final bool memHeavy;
+
+  /// [weightMs] is no measurement of this unit (dist_plan.dart
+  /// DistUnit.guessed): good enough to plan with, not to time a node by
+  /// (sched_work.dart schedSpeedWeightMs).
+  final bool guessed;
 
   /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
   bool get pinned => platforms != null || capabilities.isNotEmpty;
@@ -781,12 +867,17 @@ class SchedJob {
     this.memShortCongested = const <String>{},
     this.priority = SchedPriority.normal,
     this.assistHosted = false,
-    this.cloudOk = false,
-  });
+    bool cloudOk = false,
+    Set<SchedCloudProvider>? cloudProviders,
+  }) : cloudProviders =
+           cloudProviders ??
+           (cloudOk
+               ? const <SchedCloudProvider>{SchedCloudProvider.claude}
+               : const <SchedCloudProvider>{});
 
-  /// Its results stay on this machine, so a cloud machine may find them
-  /// ([kSchedCloudPurposeSuffix]).
-  final bool cloudOk;
+  /// Only the providers this client can verify ([schedCloudProviders]).
+  final Set<SchedCloudProvider> cloudProviders;
+  bool get cloudOk => cloudProviders.isNotEmpty;
 
   final String id;
 

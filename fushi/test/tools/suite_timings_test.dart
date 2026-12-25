@@ -143,6 +143,29 @@ void main() {
       });
     });
 
+    test("a package's suites weigh the app's mean: not a file size, nor the "
+        "app's suite of the same path (BUG-6502)", () {
+      const Map<String, int> bytes = <String, int>{
+        'test/a_test.dart': 90000,
+        'test/tools/t0_test.dart': 300,
+      };
+      expect(
+        packageSuiteWeights(bytes, const <String, int>{
+          'test/a_test.dart': 60000,
+          'test/tools/t0_test.dart': 100,
+          'test/tools/t1_test.dart': 200,
+        }),
+        <String, int>{
+          'test/a_test.dart': 20100,
+          'test/tools/t0_test.dart': 20100,
+        },
+      );
+      expect(
+        packageSuiteWeights(bytes, const <String, int>{}),
+        suiteShardWeights(bytes, const <String, int>{}),
+      );
+    });
+
     test('suiteEstimateGroup is the top-level directory under test/', () {
       expect(suiteEstimateGroup('test/tools/a/b_test.dart'), 'test/tools');
       expect(suiteEstimateGroup('test/srs/a_test.dart'), 'test/srs');

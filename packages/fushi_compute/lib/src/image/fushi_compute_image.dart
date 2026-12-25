@@ -711,6 +711,20 @@ class FushiComputeImage {
     }
   }
 
+  NativeFn<_ResizeChwDart>? _resizeChwRot90Ccw;
+
+  NativeFn<_ResizeChwDart> get _resizeChwRot90CcwFunction {
+    try {
+      return _resizeChwRot90Ccw ??= NativeFn(
+        'ffc_image_resize_chw_rot90ccw',
+        (String s) =>
+            _lib.library.lookupFunction<_ResizeChwC, _ResizeChwDart>(s),
+      );
+    } on ArgumentError catch (e) {
+      throw _lib.missingSymbols('image resize chw rot90ccw', e.message ?? e);
+    }
+  }
+
   static FushiComputeImage? _instance;
 
   /// 默认库上的图像域绑定。库不可用或缺图像域符号抛 [NativeLibraryUnavailableError]
@@ -745,6 +759,38 @@ class FushiComputeImage {
   static Pointer<Uint8> _copyIn(Uint8List bytes) {
     final Pointer<Uint8> ptr = NativeScratch.input.reserve(bytes.length);
     ptr.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
+    return ptr;
+  }
+
+  /// 只把矩形 `(cropX, cropY, cropWidth, cropHeight)` 行紧排地拷进 [NativeScratch.input]
+  /// （跨度 = `cropWidth * channels`）：从整页里取一行字，不必把整页搬过边界。矩形占满行宽
+  /// 时是一次整块拷贝。矩形已由 [_checkPixels] 校验。
+  static Pointer<Uint8> _copyInRegion(
+    Uint8List pixels, {
+    required int stride,
+    required int channels,
+    required int cropX,
+    required int cropY,
+    required int cropWidth,
+    required int cropHeight,
+  }) {
+    final int rowBytes = cropWidth * channels;
+    final int length = rowBytes * cropHeight;
+    final Pointer<Uint8> ptr = NativeScratch.input.reserve(length);
+    final Uint8List dst = ptr.asTypedListOutOfLine(length);
+    final int first = cropY * stride + cropX * channels;
+    if (rowBytes == stride) {
+      dst.setRange(0, length, pixels, first);
+    } else {
+      for (int y = 0; y < cropHeight; y++) {
+        dst.setRange(
+          y * rowBytes,
+          (y + 1) * rowBytes,
+          pixels,
+          first + y * stride,
+        );
+      }
+    }
     return ptr;
   }
 
@@ -843,18 +889,27 @@ class FushiComputeImage {
         );
       }
     }
-    final Pointer<Uint8> src = _copyIn(pixels);
+    final int rowBytes = cropWidth * channels;
+    final Pointer<Uint8> src = _copyInRegion(
+      pixels,
+      stride: stride,
+      channels: channels,
+      cropX: cropX,
+      cropY: cropY,
+      cropWidth: cropWidth,
+      cropHeight: cropHeight,
+    );
     return _intoDart(
       outLen,
       (Pointer<Uint8> out) => _check(
         _resize,
         (f) => f(
           src,
-          pixels.length,
-          stride,
+          rowBytes * cropHeight,
+          rowBytes,
           channels,
-          cropX,
-          cropY,
+          0,
+          0,
           cropWidth,
           cropHeight,
           out,
@@ -870,6 +925,7 @@ class FushiComputeImage {
   /// 缩放后转 CHW float32 模型输入：`out[c][y][x] = (v / 255 - mean[c]) / std[c]`，
   /// `c` 为输出通道序（[bgr] 时 0 = B）。
   ///
+  /// [rotateCcw90] 时先把裁剪区逆时针转 90° 再缩放（`dst*` 是转完之后的尺寸）。
   /// [canvasWidth] × [canvasHeight]（缺省 = 缩放尺寸）与缩放尺寸不同时走 letterbox：
   /// 缩放结果合成到 114 灰画布的 ([padX], [padY]) 处（同 `compositeImage`）。张量行宽
   /// [planeWidth]（缺省 = 画布宽，右侧填充为 0），共 `3 × 画布高 × 行宽` 个值。
@@ -892,6 +948,7 @@ class FushiComputeImage {
     required bool bgr,
     required List<double> mean,
     required List<double> std,
+    bool rotateCcw90 = false,
   }) {
     _checkPixels(pixels, stride, channels, cropX, cropY, cropWidth, cropHeight);
     final int cw = canvasWidth ?? dstWidth;
@@ -907,22 +964,34 @@ class FushiComputeImage {
     }
     final int n = 3 * chh * pw;
     final Pointer<Float> outPtr = NativeScratch.output.reserve(n * 4).cast();
-    final Pointer<Uint8> src = _copyIn(pixels);
+    final int rowBytes = cropWidth * channels;
+    final Pointer<Uint8> src = _copyInRegion(
+      pixels,
+      stride: stride,
+      channels: channels,
+      cropX: cropX,
+      cropY: cropY,
+      cropWidth: cropWidth,
+      cropHeight: cropHeight,
+    );
     final Pointer<Double> norm = malloc<Double>(6);
     try {
       for (int i = 0; i < 3; i++) {
         norm[i] = mean[i];
         norm[3 + i] = std[i];
       }
+      final NativeFn<_ResizeChwDart> fn = rotateCcw90
+          ? _resizeChwRot90CcwFunction
+          : _resizeChw;
       _check(
-        _resizeChw,
+        fn,
         (f) => f(
           src,
-          pixels.length,
-          stride,
+          rowBytes * cropHeight,
+          rowBytes,
           channels,
-          cropX,
-          cropY,
+          0,
+          0,
           cropWidth,
           cropHeight,
           dstWidth,

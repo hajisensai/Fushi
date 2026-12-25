@@ -93,6 +93,8 @@
 //    Only for jobs whose verdict is a function of their snapshot
 //    ([schedKindSpeculates]): the first copy to finish stands for both.
 
+import 'dart:math' as math;
+
 import '../test_flow/dist_plan.dart'
     show
         DistBatch,
@@ -107,6 +109,7 @@ import '../test_flow/dist_plan.dart'
         kDistMinBatchWall,
         kDistProbeWall;
 import '../test_flow/heavy_budget.dart' show kLightSlotBase, kNativeSlotBase;
+import 'sched_cloud_standing.dart' show schedCloudMayUse;
 import 'sched_model.dart';
 
 /// Whether a job of [kind] may get speculative copies. The first copy to
@@ -501,7 +504,8 @@ Set<String> schedFeasibleNodes(SchedJob job, List<SchedNode> nodes) => <String>{
 };
 
 /// The other machines among [nodes] that could run some pending unit of
-/// [job] at all: healthy, their Flutter known and the job's, and nothing
+/// [job] at all: healthy, their Flutter known and the job's, no reserve that
+/// is not needed, and nothing
 /// that does not change by itself keeping the job off ([_nodeBar] with
 /// `now: false`: the job's nodes, its memory measured past the node's
 /// budget, no platform / capability for any unit). What runs there now does
@@ -515,7 +519,7 @@ Set<String> schedRemoteCandidates(SchedJob job, List<SchedNode> nodes) =>
         if (!n.local &&
             n.healthy &&
             n.flutterVersion != null &&
-            _nodeBar(job, n, now: false) == null &&
+            _thereBar(job, n) == null &&
             job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null))
           n.name,
     };
@@ -616,6 +620,10 @@ int _endUs(SchedRunning r) => r.startedUs + r.estMs * 1000;
 String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   final String? scope = _scopeBar(job, node);
   if (scope != null) return scope;
+  if (now) {
+    final String? reserve = _reserveBar(job, node);
+    if (reserve != null) return reserve;
+  }
   if (now && !node.healthy) {
     return 'unhealthy${node.unhealthyWhy == null ? '' : ': ${node.unhealthyWhy}'}';
   }
@@ -643,13 +651,46 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   return null;
 }
 
+/// Why [job] leaves [node], a cloud machine, in reserve: the machines it
+/// stands in for are to be had, and the job may go to them. For asking,
+/// placing and waiting alike, so that nothing waits for a machine that nobody
+/// asks for (BUG-6500).
+String? _reserveBar(SchedJob job, SchedNode node) {
+  final String? why = node.reserveWhy;
+  final SchedCloudProvider? provider = SchedCloudProvider.ofNode(node.name);
+  if (why == null || provider == null) return null;
+  return schedCloudMayUse(
+        provider,
+        have: _providersOf(job),
+        out: const <SchedCloudProvider>{},
+        short: const <SchedCloudProvider>{},
+      )
+      ? null
+      : why;
+}
+
+/// The cloud providers whose machines [job] may go to.
+Set<SchedCloudProvider> _providersOf(SchedJob job) => <SchedCloudProvider>{
+  for (final SchedCloudProvider p in job.cloudProviders)
+    if (job.nodes?.any((String n) => SchedCloudProvider.ofNode(n) == p) ?? true)
+      p,
+};
+
+/// Why [node] would not take any unit of [job] if it were there and idle.
+String? _thereBar(SchedJob job, SchedNode node) =>
+    _reserveBar(job, node) ?? _nodeBar(job, node, now: false);
+
+/// Whether [node] would take [unit] of [job] if it were there and idle.
+bool schedWouldTake(SchedJob job, SchedUnit unit, SchedNode node) =>
+    _thereBar(job, node) == null && _unitBar(job, unit, node) == null;
+
 /// The tests of [jobs] waiting that [node] could take if it were there, as
 /// their weight: what a node that has to be asked for is asked for by
 /// (sched_remote_cloud.dart SchedWakeable).
 Duration schedWaitingFor(SchedNode node, Iterable<SchedJob> jobs) {
   int ms = 0;
   for (final SchedJob j in jobs) {
-    if (_nodeBar(j, node, now: false) != null) continue;
+    if (_thereBar(j, node) != null) continue;
     for (final SchedUnit u in j.pending) {
       if (_unitBar(j, u, node) == null) ms += u.weightMs;
     }
@@ -661,7 +702,8 @@ Duration schedWaitingFor(SchedNode node, Iterable<SchedJob> jobs) {
 /// costs the owner's usage, so only while the work that waits would still
 /// keep it busy for longer than it takes to be of use (BUG-6451). With it
 /// asked for now, all that work is done after T; it comes and gets ready for
-/// S; it is worth it when T - S > S. The first one comes with any work.
+/// S; it is worth it when T - S > S. The first one of its provider comes with
+/// any work, unless it is a reserve and there are machines it stands in for.
 ///
 /// [arrivingMs]: the machines asked for already -> how long until they are
 /// there. [startMs]: the same for this one.
@@ -674,47 +716,120 @@ bool schedWorthAsking(
 }) {
   final List<SchedJob> jobs = <SchedJob>[
     for (final SchedJob j in world.jobs)
-      if (_nodeBar(j, node, now: false) == null) j,
+      if (_thereBar(j, node) == null) j,
   ];
+  final SchedCloudProvider? provider = SchedCloudProvider.ofNode(node.name);
+  final Set<SchedCloudProvider?> kin = <SchedCloudProvider?>{
+    provider,
+    ?provider?.standsInFor,
+  };
+  bool comes(SchedNode n) => n.healthy || arrivingMs.containsKey(n.name);
+  if (!world.nodes.any(
+    (SchedNode n) =>
+        n.cloud &&
+        n.name != node.name &&
+        kin.contains(SchedCloudProvider.ofNode(n.name)) &&
+        comes(n) &&
+        jobs.any((SchedJob j) => _scopeBar(j, n) == null),
+  )) {
+    return jobs.any(
+      (SchedJob j) =>
+          j.pending.any((SchedUnit u) => _unitBar(j, u, node) == null),
+    );
+  }
+  return _worthOneMore(
+    world,
+    node,
+    jobs,
+    world.nodes,
+    arrivingMs: arrivingMs,
+    startMs: startMs,
+    extras: extras,
+  );
+}
+
+/// Whether the machines [node]'s provider stands in for are too few for the
+/// work that may go to them: all that can be had of them ([arrivingMs]: on
+/// their way) and every other node busy with it, it would still be worth
+/// asking for one more machine such as [node] ([schedWorthAsking]). What
+/// machines of [node]'s own provider do of it does not count: whether they
+/// are needed is the question. That none of the others is left to ask for is
+/// the caller's to see to.
+bool schedFallsShort(
+  SchedWorld world,
+  SchedNode node, {
+  required Map<String, int> arrivingMs,
+  required int startMs,
+  SchedWorldExtras extras = const SchedWorldExtras(),
+}) {
+  final SchedCloudProvider? provider = SchedCloudProvider.ofNode(node.name);
+  final SchedCloudProvider? front = provider?.standsInFor;
+  if (front == null) return false;
+  return _worthOneMore(
+    world,
+    node,
+    <SchedJob>[
+      for (final SchedJob j in world.jobs)
+        if (_providersOf(j).contains(front) &&
+            _nodeBar(j, node, now: false) == null)
+          j,
+    ],
+    <SchedNode>[
+      for (final SchedNode n in world.nodes)
+        if (SchedCloudProvider.ofNode(n.name) != provider) n,
+    ],
+    arrivingMs: arrivingMs,
+    startMs: startMs,
+    extras: extras,
+  );
+}
+
+/// [schedWorthAsking]'s T - S > S for the work of [jobs], with [nodes] there
+/// to do it.
+bool _worthOneMore(
+  SchedWorld world,
+  SchedNode node,
+  List<SchedJob> jobs,
+  List<SchedNode> nodes, {
+  required Map<String, int> arrivingMs,
+  required int startMs,
+  required SchedWorldExtras extras,
+}) {
   final List<(SchedJob, SchedUnit)> work = <(SchedJob, SchedUnit)>[
     for (final SchedJob j in jobs)
       for (final SchedUnit u in j.pending)
         if (_unitBar(j, u, node) == null) (j, u),
   ];
   if (work.isEmpty) return false;
-  final List<SchedNode> cloud = <SchedNode>[
-    for (final SchedNode n in world.nodes)
-      if (n.cloud) n,
-  ];
-  if (cloud.first.name == node.name &&
-      !cloud.any(
-        (SchedNode n) =>
-            n.name != node.name &&
-            (n.healthy || arrivingMs.containsKey(n.name)),
-      )) {
-    return true;
-  }
   int comes(SchedNode n, int inMs) =>
       inMs + (n.freshPrepareMs ?? kSchedCloudPrepareMs) + (n.overheadMs ?? 0);
   final List<({double fromMs, double speed})> slots =
       <({double fromMs, double speed})>[];
-  for (final SchedNode n in world.nodes) {
+  for (final SchedNode n in nodes) {
     if (n.name == node.name) continue;
     if (arrivingMs[n.name] case final int inMs) {
+      if (!jobs.any(
+        (SchedJob j) => _scopeBar(j, n) == null && _reserveBar(j, n) == null,
+      )) {
+        continue;
+      }
       for (int i = 0; i < n.slots; i++) {
         slots.add((fromMs: comes(n, inMs).toDouble(), speed: n.speed));
       }
       continue;
     }
-    final (SchedJob, SchedUnit)? first = work
-        .where(
-          ((SchedJob, SchedUnit) w) =>
-              _nodeBar(w.$1, n, now: true) == null &&
-              _unitBar(w.$1, w.$2, n) == null &&
-              _sparedBar(w.$1, w.$2, n, world.nodes) == null,
-        )
-        .firstOrNull;
-    if (first == null) continue;
+    final List<SchedJob> here = <SchedJob>[
+      for (final SchedJob j in jobs)
+        if (_nodeBar(j, n, now: true) == null &&
+            j.pending.any(
+              (SchedUnit u) =>
+                  _unitBar(j, u, node) == null &&
+                  _unitBar(j, u, n) == null &&
+                  _sparedBar(j, u, n, nodes) == null,
+            ))
+          j,
+    ];
+    if (here.isEmpty) continue;
     slots.addAll(
       _slotsFrom(
         n,
@@ -722,7 +837,8 @@ bool schedWorthAsking(
           for (final SchedRunning r in world.running) _runOf(r, world.nowUs),
         ],
         world.nowUs,
-        extras.jobCommit[first.$1.id],
+        extras.jobCommit[here.first.id],
+        here,
       ),
     );
   }
@@ -746,35 +862,95 @@ _Run _runOf(SchedRunning r, int nowUs) => _Run(
   worktreeExclusive: r.worktreeExclusive,
 );
 
-/// From when on each slot of [node] can work on [commit]'s tests: after what
-/// it runs now, or once it is ready.
+/// From when on each slot of [node] that [jobs]' work can really have works on
+/// [commit]'s tests: after what it runs now, or once it is ready. A slot
+/// somebody outside the scheduler holds is not theirs, and on this machine a
+/// worktree runs one job at a time ([_slotBar]): jobs of one worktree have one
+/// slot between them, however many are free, and it from when what that
+/// worktree runs now is over. Nor is a slot more than the node's memory can
+/// take beside the others, by what the job with the most to do books there:
+/// 2026-12-25 neither of the owner's machines with two slots ever ran two
+/// batches of the app at once, and both slots were counted.
 List<({double fromMs, double speed})> _slotsFrom(
   SchedNode node,
   List<_Run> runs,
   int nowUs,
   String? commit,
-) => <({double fromMs, double speed})>[
-  for (int i = 0; i < node.slots; i++)
-    if (!node.busySlots.contains(i))
-      (
-        fromMs:
-            (node.overheadMs ?? 0) +
-            (runs
-                        .where(
-                          (_Run r) =>
-                              r.node == node.name && !r.light && r.slot == i,
-                        )
-                        .map(
-                          (_Run r) => r.endUs <= nowUs
-                              ? 0.0
-                              : (r.endUs - nowUs) / 1000.0,
-                        )
-                        .lastOrNull ??
-                    schedPrepareMs(node, i, commit))
-                .toDouble(),
-        speed: node.speed,
-      ),
-];
+  Iterable<SchedJob> jobs,
+) {
+  if (jobs.isEmpty) return const <({double fromMs, double speed})>[];
+  double leftMs(_Run r) => r.endUs <= nowUs ? 0.0 : (r.endUs - nowUs) / 1000.0;
+  final double overhead = (node.overheadMs ?? 0).toDouble();
+  final List<double> running = <double>[];
+  final List<double> free = <double>[];
+  for (int i = 0; i < node.slots; i++) {
+    if (node.busySlots.contains(i)) continue;
+    final _Run? r = runs
+        .where((_Run r) => r.node == node.name && !r.light && r.slot == i)
+        .lastOrNull;
+    if (r == null) {
+      free.add(overhead + schedPrepareMs(node, i, commit));
+    } else {
+      running.add(overhead + leftMs(r));
+    }
+  }
+  // Which of those that run nothing of ours they hold is not known, nor
+  // until when.
+  free.sort();
+  final int ours = math.max(0, free.length - node.foreignSlots);
+  final int needMb = jobs
+      .reduce(
+        (SchedJob a, SchedJob b) =>
+            _weightOf(b.pending) > _weightOf(a.pending) ? b : a,
+      )
+      .bookMbOn(node);
+  int fit(int bookedMb) {
+    if (node.memRoomOrBudgetMb == null) return node.slots;
+    int n = 0;
+    while (n < node.slots &&
+        schedBudgetFits(
+          node,
+          bookedMb: bookedMb + n * needMb,
+          needMb: needMb,
+          reservedMb: 0,
+        )) {
+      n++;
+    }
+    return n;
+  }
+
+  final int now = fit(
+    runs
+        .where((_Run r) => r.node == node.name)
+        .fold<int>(0, (int mb, _Run r) => mb + r.memMb),
+  );
+  final List<double> from = (<double>[
+    ...running,
+    ...free.take(math.min(ours, now)),
+  ]..sort()).take(math.max(1, fit(0))).toList();
+  final Set<SchedWorktree?> worktrees = <SchedWorktree?>{
+    for (final SchedJob j in jobs)
+      if (_nodeBar(j, node, now: true) == null) j.worktreeExclusive,
+  };
+  if (!node.local || worktrees.contains(null)) {
+    return <({double fromMs, double speed})>[
+      for (final double ms in from) (fromMs: ms, speed: node.speed),
+    ];
+  }
+  final List<double> after = <double>[
+    for (final SchedWorktree? w in worktrees)
+      runs
+          .where((_Run r) => r.node == node.name && r.worktreeExclusive == w)
+          .fold<double>(
+            0,
+            (double ms, _Run r) => math.max(ms, overhead + leftMs(r)),
+          ),
+  ]..sort();
+  return <({double fromMs, double speed})>[
+    for (int i = 0; i < after.length && i < from.length; i++)
+      (fromMs: math.max(after[i], from[i]), speed: node.speed),
+  ];
+}
 
 /// Why [job] leaves [node] out by its own scope (its nodes, local / remote
 /// allowed).
@@ -785,7 +961,8 @@ String? _scopeBar(SchedJob job, SchedNode node) {
   if (!node.local && !job.remoteAllowed) {
     return job.remoteWhy ?? 'remote not allowed';
   }
-  if (node.cloud && !job.cloudOk) {
+  if (node.cloud &&
+      !job.cloudProviders.contains(SchedCloudProvider.ofNode(node.name))) {
     return 'a cloud machine, and a commit status may come of this job';
   }
   if (node.cloud &&
@@ -890,11 +1067,9 @@ String? _sparedBar(
   }
   for (final SchedNode n in nodes) {
     if (n.cloud &&
-        _nodeBar(
-              job,
-              n,
-              now: !job.assistHosted && !(waits && n.coming && !n.healthy),
-            ) ==
+        (job.assistHosted || (waits && n.coming && !n.healthy)
+                ? _thereBar(job, n)
+                : _nodeBar(job, n, now: true)) ==
             null &&
         _unitBar(job, unit, n) == null) {
       return 'left to ${n.name}, a cloud machine';
@@ -1360,6 +1535,12 @@ class _Round {
   /// after [s]'s own tail.
   double drainMs(_JobState s, SchedNode here) {
     final String? commit = extras.jobCommit[s.job.id];
+    final List<_JobState> sharing = <_JobState>[
+      for (final _JobState o in states)
+        if (o.pending.isNotEmpty &&
+            (identical(o, s) || _nodeBar(o.job, here, now: true) == null))
+          o,
+    ];
     final List<({double fromMs, double speed})> slots =
         <({double fromMs, double speed})>[];
     for (final SchedNode n in world.nodes) {
@@ -1371,16 +1552,16 @@ class _Round {
       )) {
         continue;
       }
-      slots.addAll(_slotsFrom(n, runs, world.nowUs, commit));
+      slots.addAll(
+        _slotsFrom(n, runs, world.nowUs, commit, <SchedJob>[
+          for (final _JobState o in sharing) o.job,
+        ]),
+      );
     }
-    double left = 0;
-    for (final _JobState o in states) {
-      if (o.pending.isEmpty) continue;
-      if (identical(o, s) || _nodeBar(o.job, here, now: true) == null) {
-        left += o.pendingMs;
-      }
-    }
-    return _drainMs(left, slots);
+    return _drainMs(
+      sharing.fold<double>(0, (double ms, _JobState o) => ms + o.pendingMs),
+      slots,
+    );
   }
 
   /// Whether [slot] of [node], cold for [s], would be ready only after the
@@ -1473,9 +1654,22 @@ class _Round {
         estMs: est,
         score: weight > 0 ? _cost(n, est) / weight : _cost(n, est),
       );
-      if (top == null || _better(c, top)) top = c;
+      // A reserve's machine that is up takes work, but not before one that it
+      // stands in for and that would start it now.
+      final bool? first = top == null ? null : _standsIn(c, top);
+      if (first ?? (top == null || _better(c, top))) top = c;
     }
     return top;
+  }
+
+  /// Whether [a]'s node is one that [b]'s stands in for (true), or the other
+  /// way round (false); null: neither.
+  static bool? _standsIn(_Choice a, _Choice b) {
+    final SchedCloudProvider? pa = SchedCloudProvider.ofNode(a.node.name);
+    final SchedCloudProvider? pb = SchedCloudProvider.ofNode(b.node.name);
+    if (pa == null || pb == null) return null;
+    if (pb.standsInFor == pa) return true;
+    return pa.standsInFor == pb ? false : null;
   }
 
   /// What a run of [estMs] on [node], started after [waitMs], costs: the
@@ -1734,7 +1928,7 @@ SchedJob _jobWith(
   memShortCongested: j.memShortCongested,
   priority: j.priority,
   assistHosted: j.assistHosted,
-  cloudOk: j.cloudOk,
+  cloudProviders: j.cloudProviders,
 );
 
 SchedJob _jobStarted(SchedJob j, SchedPlacement p) {

@@ -14,7 +14,7 @@ import 'sched/sched_model.dart'
         kSchedLocalNode,
         kSchedPriorityEnv;
 import 'sched/sched_work.dart';
-import 'sched/sched_remote_cloud.dart' show CloudSchedRemote, SchedCloudConfig;
+import 'sched/sched_remote_cloud.dart' show CloudPool, schedCloudPools;
 import 'sched/sched_worker_config.dart';
 import 'test_flow/dist_plan.dart';
 import 'test_flow/heavy_budget.dart';
@@ -358,15 +358,13 @@ Set<String>? _nodesOf(Set<String>? workers, String repoRoot) {
     for (final DistWorkerConfig w in config) w.name: w,
   };
   String? noClouds;
-  final int clouds = path == null
-      ? 0
-      : SchedCloudConfig.usableBeside(
-              path,
-              bad: (String why) => noClouds = why,
-            )?.machines ??
-            0;
   final Set<String> cloud = <String>{
-    for (int k = 1; k <= clouds; k++) CloudSchedRemote.nodeName(k),
+    if (path != null)
+      for (final CloudPool pool in schedCloudPools(
+        path,
+        bad: (String why) => noClouds = why,
+      ))
+        for (int k = 1; k <= pool.machines; k++) pool.provider.nodeName(k),
   };
   return <String>{
     for (final String w in workers)
