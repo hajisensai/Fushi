@@ -658,7 +658,6 @@ class VideoDownloadSubscriptionService {
     ),
     mediaKind: _mediaKind(subscription.mediaKind),
     mainTitles: _mediaReference(subscription).mainTitles,
-    aliases: _mediaReference(subscription).aliases,
   );
 
   /// 把逐集条目的键重排到当前的规范编号，返回重排后的条目。

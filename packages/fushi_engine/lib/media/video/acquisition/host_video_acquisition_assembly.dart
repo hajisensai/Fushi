@@ -56,7 +56,6 @@ Future<VideoLibraryPresence?> resolveAiAcquisitionPresence(
   sameWorkIdentities: videoDiscoveryIdentityKeys(reference),
   mediaKind: reference.mediaKind,
   mainTitles: reference.mainTitles,
-  aliases: reference.aliases,
 );
 
 /// AI 下视频一次「下载」提交的批量入队：串行、首条真正失败直接抛（后端 / 落地

@@ -233,9 +233,8 @@ class VideoLibraryPresence {
 ///   元数据身份的唯一口径，与按身份查库的 SQL 表达式同一函数）；归一后任一为空的身份不算，
 ///   一个身份都没有时只剩名字上的判断。
 /// - 任务扫描与合集扫描的取舍见函数体内注释。
-/// - [mainTitles] 是调用方知道的作品正名（订阅 / 任务上记的），[aliases] 是别名，两者不能混传；
-///   [fileNames] 是调用方手上属于这部作品的文件名（正在整理的任务自己的）。都用来认
-///   `Babylon 5 - 01` 的数字是不是作品名（[VideoReleaseSeasons.isSeason]）。
+/// - [mainTitles] 是调用方知道的作品正名（订阅 / 任务上记的），不要把别名传进来；用来认
+///   `Babylon 5 - 01` 的数字是不是作品名（[WorkNames]）。
 Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   FushiDatabase database, {
   required String metadataProvider,
@@ -244,8 +243,6 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   Iterable<({String provider, String externalId})> sameWorkIdentities =
       const <({String provider, String externalId})>[],
   Iterable<String> mainTitles = const <String>[],
-  Iterable<String> aliases = const <String>[],
-  Iterable<String> fileNames = const <String>[],
 }) async {
   final Set<({String provider, String externalId})> identities =
       <({String provider, String externalId})>{
@@ -256,7 +253,7 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
             ])
           if (_normalizedIdentity(identity) case final normalized?) normalized,
       };
-  if (identities.isEmpty && mainTitles.isEmpty && aliases.isEmpty) {
+  if (identities.isEmpty && mainTitles.isEmpty) {
     return VideoLibraryPresence.none;
   }
   final VideoMetadataWorkRow? work = await database
@@ -269,11 +266,7 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
       collectionId: collectionId,
       managedEpisodeKeys: const <String>{},
       releaseSeasons: VideoReleaseSeasons(
-        names: WorkNames(
-          main: <Iterable<String>>[workTitles, mainTitles],
-          aliases: aliases,
-        ),
-        plainTitles: VideoReleaseSeasons.plainTitlesOf(fileNames),
+        names: WorkNames(main: <Iterable<String>>[workTitles, mainTitles]),
       ),
     );
   }
@@ -338,24 +331,7 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
         mainTitles,
         <String>[for (final VideoDownloadJobRow job in jobs.values) job.title],
       ],
-      aliases: <String>[
-        ...aliases,
-        // 查过 AniDB 的文件带着作品在那边的标题。
-        for (final AnidbFileIdentityRow file in anidbFiles.values)
-          if (facts.anidbIds.contains(file.anidbAnimeId)) ...<String>[
-            file.romajiTitle,
-            file.kanjiTitle,
-            file.englishTitle,
-          ],
-      ],
     ),
-    plainTitles: VideoReleaseSeasons.plainTitlesOf(<String>[
-      ...fileNames,
-      ...releaseNames.values,
-      for (final VideoDownloadJobFileRow file in jobFiles) _releaseNameOf(file),
-      for (final StoredPath path in bookPaths)
-        p.posix.basename(normalizeVideoPath(storedPathNamingText(path))),
-    ]),
   );
   final _LibraryNumbering library = _libraryNumbering(
     books: books,
@@ -613,13 +589,13 @@ _LibraryNumbering _libraryNumbering({
     final LocalEpisodeKey? key = file.pathKey;
     final int? season = key?.statedSeason;
     if (key == null || season == null || season <= 1) return false;
-    if (at == (1, key.episode)) return seasons.nameCarries(season);
+    if (at == (1, key.episode)) return seasons.names.mentions(season);
     if (at != key.key) return false;
     return releasedAs.contains(key.key) ||
         (facts.misread(
               season,
               file.anidb,
-              carried: seasons.nameCarries(season),
+              carried: seasons.names.mentions(season),
             ) ??
             false);
   }

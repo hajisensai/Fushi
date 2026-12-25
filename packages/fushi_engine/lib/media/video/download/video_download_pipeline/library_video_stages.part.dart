@@ -864,11 +864,6 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       sameWorkIdentities: videoDiscoverySameScopeIdentities(media),
       mediaKind: media.mediaKind,
       mainTitles: <String>[job.title, ...media.mainTitles],
-      aliases: media.aliases,
-      fileNames: <String>[
-        for (final VideoDownloadJobFileRow row in rows)
-          row.originalRelativePath.split(RegExp(r'[\\/]')).last,
-      ],
     );
     _pipeline._ensureLeaseHeld();
     return presence.releaseSeasons.withSettled(settled);

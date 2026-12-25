@@ -31,8 +31,9 @@ const String _externalId = 'work-1';
 const String _otherId = '900';
 const int _releases = 4;
 
-/// 数字是什么：作品名的一部分，资料里单独一季的续作，还是资料把它并进第 1 季的续作。
-enum _Number { name, sequel, merged }
+/// 数字是什么：作品名的一部分，资料里单独一季的续作，资料把它并进第 1 季的续作，还是条目级资料源
+/// 里自成一部作品的续作（条目就叫 `Show 2`，只有第 1 季）。
+enum _Number { name, sequel, merged, entry }
 
 enum _Titles {
   /// 正名就写着。
@@ -41,8 +42,14 @@ enum _Titles {
   /// 正名写着，别名里还列着续作的叫法。
   mainWithSequelAlias,
 
-  /// 正名是别的语言，别名只有一种叫法。
+  /// 正名是别的语言，别名只有一种叫法。数字是名字一部分的，译名里也有（`巴比伦5号`）。
   foreign,
+
+  /// 同 [foreign]，但数字是作品名一部分、译名里却没有（只配 [_Number.name]）。
+  foreignWithoutNumber,
+
+  /// 同 [foreign]，正名写着季标记（`第2季`），那不是名字里的数（只配 [_Number.sequel]）。
+  foreignSeasonMark,
 
   /// 正名是别的语言，别名里 `X` 与 `X 2` 都有。
   foreignBothAliases,
@@ -126,17 +133,28 @@ String _keyOf(_Cell c) =>
     '${c.number.name}|${c.titles.name}|${c.library.name}'
     '${c.fourth == _Fourth.none ? '' : '+${c.fourth.name}'}|${c.requested ?? '未写季'}';
 
+/// 数字是作品（条目）自己名字的一部分。
+bool _named(_Number number) =>
+    number == _Number.name || number == _Number.entry;
+
 final List<_Cell> _cells = <_Cell>[
   for (final _Number number in _Number.values)
     for (final _Titles titles in _Titles.values)
-      if (number != _Number.name ||
-          titles == _Titles.main ||
-          titles == _Titles.foreign ||
-          titles == _Titles.foreignMisleadingAlias)
+      if (_named(number)
+          ? titles == _Titles.main ||
+                titles == _Titles.foreign ||
+                titles == _Titles.foreignMisleadingAlias ||
+                (titles == _Titles.foreignWithoutNumber &&
+                    number == _Number.name)
+          : titles != _Titles.foreignWithoutNumber &&
+                (titles != _Titles.foreignSeasonMark ||
+                    number == _Number.sequel))
         for (final _Library library in _Library.values)
           for (final _Fourth fourth in _Fourth.values)
             if ((fourth == _Fourth.none || !_alone.contains(library)) &&
-                (library != _Library.noBase || number == _Number.sequel))
+                (library != _Library.noBase || number == _Number.sequel) &&
+                // 条目级资料源没有季表。
+                (library != _Library.legacyTable || number != _Number.entry))
               for (final int? requested in <int?>[
                 null,
                 1,
@@ -151,43 +169,40 @@ final List<_Cell> _cells = <_Cell>[
                 ),
 ];
 
-/// 旧版本误放、又没有任何依据的文件，与真的第 N 季一模一样：按真的第 N 季算，那几集会再下一遍
-/// （已拍板，见 BUG-6452）。[_Library.legacyTable] 配 [_Titles.foreignMisleadingAlias] 也是：季表里
-/// 没有第 5 季，可作品的名字里也没有 5，说不出这个 5 是哪来的。
-bool _undecidable(_Cell c) =>
-    c.number == _Number.name &&
-    c.requested != 5 &&
-    (c.library == _Library.legacyNone ||
-        (c.library == _Library.legacyTable &&
-            c.titles == _Titles.foreignMisleadingAlias));
-
-/// 正名对不上、库里又没有不带数字的同名文件：已拍板按作品名算。是续作的就会算错，这里照现状
-/// 断言，免得以为没有这回事。
-bool _ruledAsName(_Cell c) =>
-    c.library == _Library.noBase &&
-    c.titles != _Titles.main &&
-    c.titles != _Titles.mainWithSequelAlias;
+/// 译名里没有作品名自带的那个数：名字上看不出来，按已拍板的规则当季号（BUG-6452 已知局限）。
+bool _nameHidesNumber(_Cell c) => c.titles == _Titles.foreignWithoutNumber;
 
 class _World {
   _World(this.cell);
 
   final _Cell cell;
 
-  bool get isName => cell.number == _Number.name;
-  int get n => isName ? 5 : 2;
-  String get base => isName ? 'Babylon' : 'Show';
+  bool get isName => _named(cell.number);
+
+  /// 明写第 N 季的与末尾裸数字的是不是同一批集：条目自成一部作品时，写 `S02` 的也是它。
+  bool get sameAsWritten => cell.number != _Number.name;
+  int get n => cell.number == _Number.name ? 5 : 2;
+  String get base => cell.number == _Number.name ? 'Babylon' : 'Show';
   String get numbered => '$base $n';
   String get folder => title;
 
   String get title => switch (cell.titles) {
     _Titles.main || _Titles.mainWithSequelAlias => isName ? numbered : base,
-    _ => '某部作品',
+    _Titles.foreignWithoutNumber => '某部作品',
+    _Titles.foreignSeasonMark => '某部作品 第2季',
+    _ => switch (cell.number) {
+      _Number.name => '巴比伦5号',
+      _Number.entry => '某部作品2',
+      _ => '某部作品',
+    },
   };
 
   List<String> get aliases => switch (cell.titles) {
     _Titles.main => const <String>[],
     _Titles.mainWithSequelAlias => <String>[base, numbered],
-    _Titles.foreign => <String>[if (isName) numbered else base],
+    _Titles.foreign ||
+    _Titles.foreignWithoutNumber ||
+    _Titles.foreignSeasonMark => <String>[if (isName) numbered else base],
     _Titles.foreignBothAliases => <String>[base, numbered],
     _Titles.foreignMisleadingAlias => <String>[if (isName) base else numbered],
   };
@@ -203,7 +218,7 @@ class _World {
 
   /// 发布里第 [e] 集在资料里的位置。
   (int, int) truth(int e) => switch (cell.number) {
-    _Number.name => (1, e),
+    _Number.name || _Number.entry => (1, e),
     _Number.sequel => (2, e),
     _Number.merged => (1, 12 + e),
   };
@@ -239,8 +254,12 @@ class _World {
 
   String legacyPath(int e) => '$folder/Season 0$n/$folder - S0${n}E0$e.mkv';
 
-  /// 文件的 AniDB 条目：作品第 1 季是 1，真的第 N 季 / 续作是 2。
-  int get anime => isName && legacy ? 1 : 2;
+  /// 文件的 AniDB 条目：作品自己是 1，真的第 N 季 / 单独一季的续作是 2。
+  int get anime => switch (cell.number) {
+    _Number.name => legacy ? 1 : 2,
+    _Number.entry => 1,
+    _ => 2,
+  };
 
   /// 库内文件 → 刮到的位置。
   Map<String, (int, int)> get files => <String, (int, int)>{
@@ -274,23 +293,40 @@ class _World {
       (legacy && e <= 2) ||
       (cell.fourth != _Fourth.none && e == 4) ||
       // 明写第 N 季的只有在数字真是季号、或用户要的就是第 N 季时才是同一集。
-      (cell.library == _Library.realAndMisread && (e == 4 || !isName)) ||
+      (cell.library == _Library.realAndMisread && (e == 4 || sameAsWritten)) ||
       ((real ||
               cell.library == _Library.realAndMisread ||
               (cell.library == _Library.legacyJobAndReal && e > 2)) &&
-          (!isName || cell.requested == n));
+          (sameAsWritten || cell.requested == n));
 
   /// 要第 1 季时，资料并进第 1 季的续作也要；库里什么都说明不了它并没并时只能当成别的季。
   bool get wanted =>
       cell.requested != 1 ||
       switch (cell.number) {
-        _Number.name => true,
+        _Number.name || _Number.entry => true,
         _Number.sequel => false,
         _Number.merged =>
           (cell.library != _Library.empty &&
                   cell.library != _Library.legacyTable) ||
               cell.fourth != _Fourth.none,
       };
+
+  /// 库里明写着第 N 季、又没有任何依据的那几集：可能是旧版本误放的，也可能是真的第 N 季，数据
+  /// 一模一样。已拍板按真的第 N 季算，作品名带着 N 时它们会再下一遍（BUG-6452）。条目自成一部
+  /// 作品的，用户自己写成 `S02` 的文件也在内。
+  Set<int> get unprovable => <int>{
+    if (isName && cell.requested != n) ...<int>[
+      if (cell.library == _Library.legacyNone) ...<int>[1, 2],
+      if (cell.number == _Number.entry) ...<int>[
+        if (cell.library == _Library.real) ...<int>[1, 2, 3, 4],
+        if (cell.library == _Library.legacyJobAndReal) ...<int>[
+          3,
+          if (cell.fourth == _Fourth.none) 4,
+        ],
+        if (cell.library == _Library.realAndMisread) ...<int>[1, 2, 3],
+      ],
+    ],
+  };
 
   Set<int> get expected => <int>{
     if (wanted)
@@ -300,7 +336,8 @@ class _World {
 
   Set<int> get expectedSeasons => switch (cell.number) {
     // 用户要的就是第 5 季：按第 5 季放；已有同名文件在第 1 季的跟着它。
-    _Number.name => cell.requested == n ? <int>{1, n} : <int>{1},
+    _Number.name ||
+    _Number.entry => cell.requested == n ? <int>{1, n} : <int>{1},
     // 发布组按第 2 季编号，放进第 2 季目录，刮削再按资料绑。
     _ => <int>{2},
   };
@@ -460,7 +497,7 @@ Future<void> _addWork(FushiDatabase db, _World world, int sourceId) async {
           anidbEpisodeId: Value<int?>(file.hashCode),
           episodeNumber: Value<String>('$episode'),
           romajiTitle: Value<String>(
-            world.isName && !world.legacy
+            !world.sameAsWritten && !world.legacy
                 ? '${world.numbered} Fifth'
                 : world.numbered,
           ),
@@ -707,7 +744,6 @@ Future<_Result> _run(_Cell cell) async {
           provider: 'anilist',
           externalId: _externalId,
           title: world.title,
-          aliases: world.aliases,
           season: request.media.season,
           file: '${request.resource.title}.mkv',
         ),
@@ -748,17 +784,16 @@ void main() {
           );
           return;
         }
-        if (_ruledAsName(cell)) {
-          expect(result.downloaded, <int>{1, 2, 3, 4}, reason: '$result');
-          expect(result.placed, <int>{cell.requested ?? 1}, reason: '$result');
+        if (_nameHidesNumber(cell)) {
           expect(result.packs, isEmpty, reason: '$result');
+          expect(
+            <int>{5}.containsAll(result.placed),
+            isTrue,
+            reason: '$result',
+          );
           return;
         }
-        if (_undecidable(cell)) {
-          expect(result.duplicate, <int>{1, 2}, reason: '$result');
-        } else {
-          expect(result.duplicate, isEmpty, reason: '$result');
-        }
+        expect(result.duplicate, result.world.unprovable, reason: '$result');
         expect(result.missed, isEmpty, reason: '$result');
         expect(result.misplaced, isFalse, reason: '$result');
       });

@@ -3,27 +3,20 @@ import 'package:test/test.dart';
 
 /// 名字末尾的裸数字是季号还是作品名（BUG-6452）：刮削与下载共用的三值判据。
 void main() {
-  for (final (
-        String what,
-        List<List<String>> main,
-        List<String> aliases,
-        bool? expected,
-      )
-      in <(String, List<List<String>>, List<String>, bool?)>[
+  for (final (String what, List<List<String>> main, bool? expected)
+      in <(String, List<List<String>>, bool?)>[
         (
           '正名就带着数字',
           <List<String>>[
             <String>['Show 2'],
           ],
-          <String>['Show'],
           false,
         ),
         (
-          '正名没有数字，别名列着续作',
+          '正名没有数字',
           <List<String>>[
             <String>['Show'],
           ],
-          <String>['Show 2'],
           true,
         ),
         (
@@ -31,7 +24,6 @@ void main() {
           <List<String>>[
             <String>['Show', 'SHOW 2'],
           ],
-          <String>[],
           false,
         ),
         (
@@ -40,74 +32,79 @@ void main() {
             <String>['Show'],
             <String>['Show 2'],
           ],
-          <String>[],
           true,
-        ),
-        (
-          '正名对不上，别名两种都有',
-          <List<String>>[
-            <String>['某部作品'],
-          ],
-          <String>['Show', 'Show 2'],
-          null,
-        ),
-        (
-          '正名对不上，别名只有带数字的',
-          <List<String>>[
-            <String>['某部作品'],
-          ],
-          <String>['Show 2'],
-          null,
-        ),
-        (
-          '正名对不上，别名只有不带数字的',
-          <List<String>>[
-            <String>['某部作品'],
-          ],
-          <String>['Show'],
-          null,
         ),
         (
           '都对不上',
           <List<String>>[
             <String>['某部作品'],
           ],
-          <String>[],
           null,
         ),
       ]) {
     test(what, () {
-      final WorkNames names = WorkNames(main: main, aliases: aliases);
+      final WorkNames names = WorkNames(main: main);
       expect(names.isSeasonNumber('Show', 2), expected);
-      expect(names.headsBefore(3), isEmpty);
     });
   }
 
-  test('以某个数字结尾的名字：正名、别名都列出来', () {
-    final WorkNames names = WorkNames(
-      main: <List<String>>[
-        <String>['Show 2'],
-      ],
-      aliases: <String>['Other 2', 'Third 22', '2'],
-    );
-    expect(names.headsBefore(2), <String>['show', 'other']);
-  });
+  // 正名是别的语言：看正名里有没有这个数，有就是名字的一部分，没有就说不出。
+  for (final (String main, String title, int number, bool? expected)
+      in <(String, String, int, bool?)>[
+        ('巴比伦5号', 'Babylon', 5, false),
+        ('怪獣8号', 'Kaiju No.', 8, false),
+        ('怪獣８号', 'Kaiju No.', 8, false),
+        ('怪獣八号', 'Kaiju No.', 8, false),
+        ('怪獸八號', 'Kaiju No.', 8, false),
+        ('Kaiju No.8', 'Monster', 8, false),
+        ('エリア88', 'Area', 88, false),
+        ('十二国記', 'Twelve', 12, null),
+        ('某部作品2', 'Show', 2, false),
+        ('某部作品 二', 'Show', 2, false),
+        ('某部作品II', 'Show', 2, false),
+        ('某部作品 Ⅱ', 'Show', 2, false),
+        // 季标记不是名字里的数。
+        ('某部作品 第2季', 'Show', 2, null),
+        ('某部作品 第２期', 'Show', 2, null),
+        ('某部作品 第二期', 'Show', 2, null),
+        ('某部作品 2期', 'Show', 2, null),
+        ('某部作品 Season 2', 'Show', 2, null),
+        ('某部作品 2nd Season', 'Show', 2, null),
+        ('某部作品 S2', 'Show', 2, null),
+        ('某部作品 シーズン2', 'Show', 2, null),
+        // 别的数的一截、词里的字不是独立的数。
+        ('86', 'Show', 8, null),
+        ('2.5次元の誘惑', 'Show', 2, null),
+        ('2.5次元の誘惑', 'Show', 5, null),
+        ('らんま1/2', 'Ranma', 2, null),
+        ('3D彼女', 'Show', 3, null),
+        ('三体', 'Santi', 3, null),
+        ('五等分の花嫁', 'Gotoubun', 5, null),
+        ('SPY×FAMILY', 'Show', 2, null),
+        // 正名里有别的数：说明不了末尾这个。
+        ('86―エイティシックス―', '86', 2, null),
+        // 碰巧同一个数：分不出来，按名字的一部分。
+        ('第2の人生', 'X', 2, false),
+      ]) {
+    test('正名「$main」、文件写「$title $number」→ $expected', () {
+      final WorkNames names = WorkNames(
+        main: <List<String>>[
+          <String>[main],
+        ],
+      );
+      expect(names.isSeasonNumber(title, number), expected);
+      expect(names.mentions(number), expected == false);
+    });
+  }
 
-  test('正名里写着某个数：不管在哪，小数的一截不算', () {
-    bool mentions(String title, int number) => WorkNames(
-      main: <List<String>>[
-        <String>[title],
-      ],
-    ).mentions(number);
-    expect(mentions('怪獣8号', 8), isTrue);
-    expect(mentions('Kaiju No. 8', 8), isTrue);
-    expect(mentions('86', 8), isFalse);
-    expect(mentions('2.5次元の誘惑', 2), isFalse);
-    expect(mentions('2.5次元の誘惑', 5), isFalse);
+  test('译名碰巧有这个数，正名里另有不带数字的写法：是季号', () {
     expect(
-      WorkNames(aliases: <String>['Show 2']).mentions(2),
-      isFalse,
-      reason: '别名里有续作的叫法',
+      WorkNames(
+        main: <List<String>>[
+          <String>['第2の人生', 'X'],
+        ],
+      ).isSeasonNumber('X', 2),
+      isTrue,
     );
   });
 }

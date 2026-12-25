@@ -166,11 +166,63 @@ void _trailingNumber(_Harness Function() harness) {
       });
     }
 
+    // 正名是别的语言，名字里就有这个数字：有定论，不发说明。
+    for (final (String title, String name) in <(String, String)>[
+      ('巴比伦5号', 'Babylon 5'),
+      ('怪獸八號', 'Kaiju No. 8'),
+    ]) {
+      test('$title：[Sub] $name → 第 1 季', () async {
+        await scrape(
+          <String>['[Sub] $name - 01', '[Sub] $name - 02'],
+          title: title,
+          seasonCount: 8,
+        );
+        expect(await harness().boundKeys(), <String>[
+          'S1E1 ← book-0',
+          'S1E2 ← book-1',
+        ]);
+        expect(harness().notes.where((String n) => n.contains('写着第')), isEmpty);
+      });
+    }
+
+    // 正名里碰巧有别的数：仍未定，和第 1 季撞号就按写着的季号。碰巧有同一个数的和 `怪獣8号`
+    // 分不出来：按作品名算，两组争第 1 季，只绑得上一组（已知局限）。
+    for (final (String title, String name, bool separate)
+        in <(String, String, bool)>[
+          ('86―エイティシックス―', '86 EIGHTY-SIX', true),
+          ('第2の人生', 'X', false),
+        ]) {
+      test('$title：$name 与 $name 2 同在', () async {
+        await scrape(
+          <String>[
+            for (final String each in <String>[name, '$name 2'])
+              for (int e = 1; e <= 3; e++) '[Sub] $each - 0$e',
+          ],
+          title: title,
+          seasonCount: 2,
+        );
+        final List<String> bound = await harness().boundKeys();
+        if (separate) {
+          expect(bound, <String>[
+            for (int e = 1; e <= 3; e++) 'S1E$e ← book-${e - 1}',
+            for (int e = 1; e <= 3; e++) 'S2E$e ← book-${e + 2}',
+          ]);
+        } else {
+          expect(bound.map((String key) => key.split(' ').first), <String>[
+            'S1E1',
+            'S1E2',
+            'S1E3',
+          ]);
+        }
+      });
+    }
+
     // 旧版本整理过的文件：季号明写着，可那个数字是从作品名里来的。
     for (final (String title, String? original, int count, List<String> bound)
         in <(String, String?, int, List<String>)>[
           ('Kaiju No. 8', null, 2, <String>['S1E1', 'S1E2']),
           ('怪獸8號', '怪獣8号', 2, <String>['S1E1', 'S1E2']),
+          ('怪獸八號', null, 2, <String>['S1E1', 'S1E2']),
           // 季表里真有第 8 季，或作品名里没有 8：照写着的。
           ('Kaiju No. 8', null, 8, <String>['S8E1', 'S8E2']),
           ('Kaiju', null, 2, <String>[]),

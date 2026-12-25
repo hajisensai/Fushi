@@ -11,7 +11,6 @@ Future<int> placedSeason(
   required String provider,
   required String externalId,
   required String title,
-  required List<String> aliases,
   required int? season,
   required String file,
 }) async => const VideoDownloadOrganizer()
@@ -28,7 +27,6 @@ Future<int> placedSeason(
           externalId: externalId,
           mediaKind: VideoMetadataMediaKind.tv,
           mainTitles: <String>[title],
-          aliases: aliases,
         )).releaseSeasons,
         pathMapping: VideoDownloadPathMapping(
           remoteRoot: '/v',
