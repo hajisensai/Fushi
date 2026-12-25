@@ -3940,9 +3940,12 @@ html.global-lookup .entry-header {
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
-    /* 大写变音符 / 泰语上标伸出行框，滚动容器会把它裁掉：上面多留一截，再用负外边距抵消。 */
+    /* 变音符 / 泰语上标与 g、y、p 的下行部都会伸出行框，滚动容器会把它裁掉：上下各多留
+       一截，再用等量负外边距抵消，不改布局高度（BUG-6138）。 */
     padding-top: calc(var(--fushi-headword-size) * 0.25);
     margin-top: calc(var(--fushi-headword-size) * -0.25);
+    padding-bottom: calc(var(--fushi-headword-size) * 0.25);
+    margin-bottom: calc(var(--fushi-headword-size) * -0.25);
 }
 
 .expression-scroll::-webkit-scrollbar {
