@@ -97,6 +97,16 @@ enum ServerStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.control,
   ),
 
+  /// WebUI 的登录会话 `<support>/admin_sessions.json`（只存 HMAC，见 `AdminSessions`）。管理端
+  /// 只有服务端有。
+  adminSessions(
+    id: 'admin_sessions',
+    root: StorageRootId.support,
+    relativePath: 'admin_sessions.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 媒体服务器（Plex…）的登录凭据 `<support>/media_server`（命令行登录时写）。
   mediaServerCredentials(
     id: 'media_server_credentials',

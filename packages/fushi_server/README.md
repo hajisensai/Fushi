@@ -517,6 +517,11 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 
 鉴权：`Authorization: Bearer <admin_token>`，或浏览器 `POST /login`（表单 `token=`）拿 cookie。全部 JSON，前缀 `/api/admin/`：
 
+- cookie 里是随机会话值，不是 `admin_token`；30 天到期，重启不掉，登出立即作废，`admin reset-token` 之后全部作废。
+  数据盘写满时照样能登录、登出：会话先只在内存里，每分钟重试写盘；还没写成就重启的话要重新登录，登出过的不会复活。
+- 用 cookie 的请求只收 WebUI 自己页面发的：浏览器标明来自别的页面（同主机其他端口、同域其他子域也算）一律
+  403 `cross_origin`。反向代理不需要额外配置；自己写的网页或脚本用 Bearer。
+
 | 路由 | 说明 |
 |---|---|
 | `GET status` / `GET logs` | 运行状态、最近 500 行日志 |
