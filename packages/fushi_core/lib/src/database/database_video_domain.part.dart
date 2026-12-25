@@ -1634,7 +1634,7 @@ mixin _FushiDbVideoDomain
       await (delete(videoSourceScrapeRuns)..where(
             ($VideoSourceScrapeRunsTable t) =>
                 t.scope.equals(kVideoEpisodePinNoticeScope) &
-                t.id.isNotIn(kept),
+                t.id.isNotInKeys(kept),
           ))
           .go();
     });
