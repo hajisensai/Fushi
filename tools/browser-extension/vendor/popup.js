@@ -15907,7 +15907,11 @@ function __fushiMeasureEntryHead(header) {
     const row = width - px(cs.paddingLeft) - px(cs.paddingRight);
     const stuck = header.classList.contains('is-stuck');
     const headword = header.querySelector('.expression-scroll');
-    if (headword && (!stuck || !head.restWidth)) head.restWidth = headword.scrollWidth;
+    if (headword && (!stuck || !head.restWidth)) {
+        // 折回没缩过字号时的宽；缩过之后取整有零点几 px 的出入，差得不多就沿用旧值，免得来回重排。
+        const rest = headword.scrollWidth / __fushiHeadwordScale(headword);
+        if (!head.restWidth || Math.abs(rest - head.restWidth) > head.restWidth * 0.03) head.restWidth = rest;
+    }
     const natural = headword ? head.restWidth : 0;
     const w = (node, g) => (node && node.parentNode && !node.classList.contains('fushi-user-hidden')
         ? node.offsetWidth + g : 0);
@@ -15939,7 +15943,26 @@ function __fushiMeasureEntryHead(header) {
         const need = __fushiHeadMetaWidth(head.meta);
         inline = need > 0 && need + gap * 2 <= plan.left + reserve - natural;
     }
-    return { header, head, parked: new Set(plan.parked), pinned: optional, more, inline };
+    // 词头放不下就缩字号（下限在 .expression 的样式里），到下限还放不下才横滚。
+    const room = Math.max(0, plan.left + reserve);
+    const fit = natural > room ? Math.floor((room / natural) * 50) / 50 : 1;
+    return { header, head, headword, parked: new Set(plan.parked), pinned: optional, more, inline, fit };
+}
+
+// 词头此刻的字号相对它本来字号（--fushi-headword-size）的倍数。
+function __fushiHeadwordScale(headword) {
+    const expression = headword.querySelector('.expression');
+    if (!expression) return 1;
+    const cs = getComputedStyle(expression);
+    const base = parseFloat(cs.getPropertyValue('--fushi-headword-size'));
+    const now = parseFloat(cs.fontSize);
+    return base > 0 && now > 0 ? now / base : 1;
+}
+
+// 右边还有没露出来的字时边缘淡出，提示可以横滚；滚到头就不淡。
+function __fushiMarkHeadwordClip(headword) {
+    headword.classList.toggle('is-clipped',
+        headword.scrollWidth - headword.clientWidth - Math.abs(headword.scrollLeft) > 1);
 }
 
 // 第二行排成一行的固有宽（只读），与它此刻在哪、折没折行无关。
@@ -15960,7 +15983,11 @@ function __fushiHeadMetaWidth(meta) {
 function __fushiLayoutEntryHeads(headers) {
     const plans = [];
     headers.forEach((header) => { const p = __fushiMeasureEntryHead(header); if (p) plans.push(p); });
-    for (const { header, head, parked, pinned, more, inline } of plans) {
+    for (const { header, head, headword, parked, pinned, more, inline, fit } of plans) {
+        if (headword && fit !== (head.fit || 1)) {
+            head.fit = fit;
+            headword.style.setProperty('--fushi-headword-fit', String(fit));
+        }
         for (const node of pinned) node.classList.toggle('is-parked', parked.has(node));
         head.more.classList.toggle('is-unavailable', !more);
         if (head.meta && inline !== head.metaInline) {
@@ -15970,6 +15997,7 @@ function __fushiLayoutEntryHeads(headers) {
             else header.parentNode.insertBefore(head.meta, header.nextSibling);
         }
     }
+    for (const { headword } of plans) if (headword) __fushiMarkHeadwordClip(headword);
 }
 
 function __fushiScheduleHeadLayout(node) {
@@ -15993,6 +16021,8 @@ function __fushiObserveEntryHead(header) {
         });
     }
     __fushiHeadObserver.observe(header);
+    const headword = header.querySelector('.expression-scroll');
+    if (headword) headword.addEventListener('scroll', () => __fushiMarkHeadwordClip(headword), { passive: true });
     // 词头字体晚到会改它的宽度而不改这一行的宽。
     const expression = header.querySelector('.expression');
     if (expression) __fushiHeadObserver.observe(expression);
@@ -16243,7 +16273,7 @@ function __fushiRenderMoreMenu() {
 }
 
 function __fushiPlaceMoreMenu() {
-    if (__fushiMoreMenu) __fushiTocPositionMenu(__fushiMoreMenu.menu, __fushiMoreMenu.header.__fushiHead.more, 304);
+    if (__fushiMoreMenu) __fushiTocPositionMenu(__fushiMoreMenu.menu, __fushiMoreMenu.header.__fushiHead.more, 320);
 }
 
 function __fushiOpenMoreMenu(header) {
@@ -16425,7 +16455,7 @@ window.fushiPopupHeadNav = function (command) {
 };
 
 // 测试取菜单节点（扩展里它挂在独立的 shadow 宿主，页面查不到）。
-window.__fushiEntryHeadDebug = { menu: () => (__fushiMoreMenu ? __fushiMoreMenu.menu : null) };
+window.__fushiEntryHeadDebug = { menu: () => (__fushiMoreMenu ? __fushiMoreMenu.menu : null), layout: () => __fushiLayoutEntryHeads(__fushiEntryHeads()) };
 // =====================================================================
 // 查词弹窗目录 + 内容内搜索（设计稿 fushi/build/popup_index_design，参照物书堂「目录下拉 +
 // 内容を検索」）。词典正文的排版一个字不改，只在外面加导航：

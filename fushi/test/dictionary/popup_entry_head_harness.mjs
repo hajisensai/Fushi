@@ -208,7 +208,7 @@ r.errors = w.__errors; return r;`, (r) => {
   eq(r.parts, ['fushi-more-quote', 'fushi-more-adjust', 'fushi-more-grid', 'fushi-more-settings'], '菜单从上到下');
   eq(r.tiles, ['copySentence', 'advanced', 'favoriteSentence', 'playPause'], '「更多」里的按钮连成一片');
   eq([r.quote, r.mark], ['前の文。見出し0を読む。', '見出し0'], '当前原句');
-  ok(r.box.w <= 304 && r.box.t >= r.more.b && r.box.r <= 412, `菜单从 ⋯ 下面展开 ${JSON.stringify(r.box)}`);
+  ok(r.box.w <= 320 && r.box.t >= r.more.b && r.box.r <= 412, `菜单从 ⋯ 下面展开 ${JSON.stringify(r.box)}`);
   eq([r.modal, r.modalAfter], [1, 0], '开着时登记为模态');
   eq([r.count, r.clear], ['1', true], '前后文加减句');
   eq([r.closed, r.actions], [true, ['favoriteSentence']], '点网格 = 点那颗按钮');
@@ -347,6 +347,26 @@ return { lefts: new Set(b.map((x) => x.l)).size, gap: b[1].l - b[0].r, line: cs(
   eq(r.first, [true, true, true], '每列第一本没有上边线');
   for (const t of r.stuck) ok(Math.abs(t - r.head) <= 1, `每列词典名吸在词条头下 ${r.stuck} / ${r.head}`);
   eq(r.errors, [], '页面报错');
+});
+
+for (const [name, width, word] of [['short', 420, '暗'], ['shrinks', 312, '取り乱す'], ['scrolls', 300, 'とても長い見出し語']]) {
+  add('headword-fit-' + name, { width, word, chrome: { ...CHROME, back: true } }, `
+await ready(3); const sc = active().querySelector('.expression-scroll'); const size = () => parseFloat(cs(sc.querySelector('.expression')).fontSize);
+const r = { size: size(), over: sc.scrollWidth - sc.clientWidth, clipped: sc.classList.contains('is-clipped') };
+let changes = 0; const mo = new MutationObserver((l) => { changes += l.length; }); mo.observe(sc, { attributes: true });
+for (let i = 0; i < 6; i++) { w.__fushiEntryHeadDebug.layout(); await sleep(40); }
+r.changes = changes; r.again = size(); mo.disconnect(); sc.scrollLeft = 9999; await sleep(120); r.end = sc.classList.contains('is-clipped');
+r.errors = w.__errors; return r;`, (r) => {
+    eq([r.again, r.changes, r.errors], [r.size, 0, []], '重排之后字号不来回跳');
+    if (name === 'short') eq([r.size, r.over, r.clipped], [26, 0, false], '放得下就是原字号');
+    if (name === 'shrinks') { ok(r.size < 26 && r.size >= 18, `缩了字号 ${r.size}`); eq([r.over, r.clipped], [0, false], '缩完整个露出'); }
+    if (name === 'scrolls') { eq([r.size, r.clipped, r.end], [18, true, false], '到下限后淡出，滚到头不淡'); ok(r.over > 0, '还能横滚'); }
+  });
+}
+add('more-adjust-groups', {}, `
+await ready(3); await openMore(); const m = menu(); const rows = [...m.querySelectorAll('.fushi-more-adjust .context-row')].map(box);
+return { same: rows[0].t === rows[1].t, gap: rows[1].l - rows[0].r, inner: m.scrollWidth - m.clientWidth };`, (r) => {
+  eq([r.same, r.inner], [true, 0], '前后两组同一行、不撑宽'); ok(r.gap >= 12, `两组之间要拉开 ${r.gap}`);
 });
 
 const timer = setTimeout(() => { console.error('harness timed out after 170 s'); process.exit(2); }, 170000);

@@ -2242,10 +2242,10 @@ void main() {
     // popup.css 的 `.expression` 就是弹窗 headword 那一行。
     final String popupCss = File('assets/popup/popup.css').readAsStringSync();
     // 字号的唯一来源是基础层 `.entry-header` 上的 --fushi-headword-size（BUG-6138），
-    // `.expression` 只读它；两段都要在，缺一段对齐关系就断了。
+    // `.expression` 只读它，放不下时乘 --fushi-headword-fit 缩小（默认 1）；两段都要在，缺一段对齐关系就断了。
     expect(
       RegExp(
-        r'\.expression\s*\{[^}]*?font-size:\s*var\(--fushi-headword-size\)',
+        r'\.expression\s*\{[^}]*?font-size:\s*max\(18px, calc\(var\(--fushi-headword-size\) \* var\(--fushi-headword-fit, 1\)\)\)',
         dotAll: true,
       ).hasMatch(popupCss),
       isTrue,

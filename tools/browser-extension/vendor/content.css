@@ -3828,10 +3828,17 @@
     display: none;
 }
 
+/* 缩到最小字号仍放不下：右缘淡出，提示还能横滚。墨水屏不画渐变。 */
+:where(#entries-container):not(.eink) .expression-scroll.is-clipped {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+}
+
 .expression {
     display: inline-block;
     white-space: nowrap;
-    font-size: var(--fushi-headword-size);
+    /* 一行放不下时按 --fushi-headword-fit 缩（80-entry-head.js 量），最小 18px。 */
+    font-size: max(18px, calc(var(--fushi-headword-size) * var(--fushi-headword-fit, 1)));
     line-height: 1.35;
     font-weight: 700;
     cursor: pointer;
@@ -4308,7 +4315,7 @@
     position: fixed;
     z-index: 10001;
     box-sizing: border-box;
-    width: 304px;
+    width: 320px;
     max-width: calc(100vw - 16px);
     padding: 12px;
     overflow-x: hidden;
@@ -4374,7 +4381,7 @@
 }
 
 .fushi-more-adjust .sentence-context-picker {
-    gap: 4px;
+    gap: 14px;
 }
 
 .fushi-more-adjust .context-label {
