@@ -12,6 +12,8 @@ library;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
+    show subtitleNameNumbers;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 
 /// 文件夹匹配认的字幕格式（与视频手选字幕白名单 srt/vtt/ass/ssa 一致），顺序即同一份
@@ -154,12 +156,14 @@ List<_SubtitleName> _subtitleNames(List<String> fileNames) => <_SubtitleName>[
       s,
 ];
 
-/// 逐个 stem 解析集号 / 季号。同一 stem（多语言 / 多格式）只解析一次；兄弟差分要求
+/// 逐个 stem 解析集号 / 季号；[nameNumbers]（[subtitleNameNumbers]）里的数字是作品名的一部分，不
+/// 当季号。同一 stem（多语言 / 多格式）只解析一次；兄弟差分要求
 /// stem 两两不同。统一挂 `.mkv` 后缀交给视频文件名规则引擎，免得它把 stem 里的
 /// `.S01E02` 当扩展名剥掉。
 ({Map<String, int?> episodeOf, Map<String, int?> seasonOf}) _parseStems(
-  List<_SubtitleName> subs,
-) {
+  List<_SubtitleName> subs, {
+  Set<int> nameNumbers = const <int>{},
+}) {
   final List<String> uniqueStems = <String>{
     for (final _SubtitleName s in subs) s.stem,
   }.toList();
@@ -174,7 +178,13 @@ List<_SubtitleName> _subtitleNames(List<String> fileNames) => <_SubtitleName>[
     },
     seasonOf: <String, int?>{
       for (int i = 0; i < uniqueStems.length; i++)
-        uniqueStems[i]: parseVideoFilename(parseNames[i]).presumedSeason,
+        uniqueStems[i]: switch (parseVideoFilename(parseNames[i])) {
+          VideoNameInfo(:final int season) => season,
+          VideoNameInfo(trailingSeason: final int number)
+              when !nameNumbers.contains(number) =>
+            number,
+          _ => null,
+        },
     },
   );
 }
@@ -198,6 +208,7 @@ int subtitleDirectoryEpisodeCount(List<String> fileNames) {
 /// 2. 字幕集号按同一个文件名规则引擎解析（先剥掉语言标记），单个解不出的再用同文件夹
 ///    兄弟差分补齐（`1.ass … 12.ass` 这类不补零的命名，[parsedEpisodeNumbersOf]）。
 ///    集号相同、且两边季号都已知时季号也相同的才算候选。
+///    [videoSeason] 是核对过的季号（刮削绑定），路径上没有明写季号时用它。
 /// 3. 候选按优先级分层，取最高一层：与 [templateFileName]（用户在这个文件夹里选过的
 ///    那份）骨架相同 > 与它语言标记相同 > 带学习语言 [langCode] 标记 > 无标记 >
 ///    其它语言。最高层里若不止一份不同的字幕（stem 或语言标记不同：不同字幕组 /
@@ -208,6 +219,7 @@ SubtitleDirectoryMatch matchEpisodeSubtitleInDirectory({
   required List<String> fileNames,
   required String langCode,
   String? templateFileName,
+  int? videoSeason,
 }) {
   final VideoNameInfo video = parseVideoPath(videoPath);
   final int? episode = video.episode;
@@ -215,20 +227,28 @@ SubtitleDirectoryMatch matchEpisodeSubtitleInDirectory({
     return const SubtitleDirectoryMatch.noEpisodeNumber();
   }
 
+  // 明写的 > 核对过的 > 路径上没核对过的线索。
+  final int? season =
+      localEpisodeOfPath(videoPath)?.statedSeason ??
+      videoSeason ??
+      video.season;
+
   final List<_SubtitleName> subs = _subtitleNames(fileNames);
   if (subs.isEmpty) return const SubtitleDirectoryMatch.notFound();
   final ({Map<String, int?> episodeOf, Map<String, int?> seasonOf}) parsed =
-      _parseStems(subs);
+      _parseStems(
+        subs,
+        nameNumbers: subtitleNameNumbers(<(String, int?)>[(videoPath, season)]),
+      );
   final Map<String, int?> episodeOf = parsed.episodeOf;
   final Map<String, int?> seasonOf = parsed.seasonOf;
 
-  final int? videoSeason = video.season;
   final List<_SubtitleName> candidates = <_SubtitleName>[
     for (final _SubtitleName s in subs)
       if (episodeOf[s.stem] == episode &&
-          (videoSeason == null ||
+          (season == null ||
               seasonOf[s.stem] == null ||
-              seasonOf[s.stem] == videoSeason))
+              seasonOf[s.stem] == season))
         s,
   ];
   if (candidates.isEmpty) return const SubtitleDirectoryMatch.notFound();

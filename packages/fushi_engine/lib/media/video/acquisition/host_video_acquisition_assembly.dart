@@ -123,6 +123,8 @@ Future<VideoLibraryPresence?> resolveAiAcquisitionPresence(
       metadataProvider: provider,
       externalId: externalId,
       mediaKind: reference.mediaKind,
+      mainTitles: reference.mainTitles,
+      aliases: reference.aliases,
     );
     if (presence.inLibrary || presence.managedEpisodeKeys.isNotEmpty) {
       return presence;

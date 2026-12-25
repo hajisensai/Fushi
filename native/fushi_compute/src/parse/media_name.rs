@@ -82,6 +82,7 @@ struct Patterns {
     ep_token: JsRegex,
     hash_episode: JsRegex,
     dash_episode: JsRegex,
+    numeric_title_episode: JsRegex,
     bare_trailing_episode: JsRegex,
     cn_season: JsRegex,
     ordinal_season: JsRegex,
@@ -163,6 +164,7 @@ fn patterns() -> &'static Patterns {
         dash_episode: JsRegex::ci(
             r"\s[-‐–—]\s*(\d{1,4})(?:[vV]\d{1,2})?(?:\s*(?:END|Fin|完))?(?=\s|$)",
         ),
+        numeric_title_episode: JsRegex::ci(r"^([1-9]\d{0,3})\s+[-‐–—]\s*(\d{1,4})(?:v\d{1,2})?$"),
         bare_trailing_episode: JsRegex::cs(r"(?:^|\s)(0\d{1,2}|\d{2})\s*$"),
         // 「第2季度」是播出季度（归档目录 `2024年第2季度/`），不是第 2 季。
         cn_season: JsRegex::cs(r"第\s*([0-9零一二两三四五六七八九十]{1,3})\s*(?:季(?!度)|期)"),
@@ -652,6 +654,14 @@ fn parse_title_text(p: &Patterns, raw: &[u16], st: &mut State, env: &ParseEnv) -
             st.episode = Some(parse_digits(&text));
         }
         return Vec::new();
+    }
+    // 纯数字的作品名（`[Sub] 86 - 01`）：有发布组在前，两个数字就是作品名和集号。没有发布组的
+    // 可能是日期、集号区间，不猜；作品名不会带前导零（`01 - 12` 是区间）。
+    if st.release_group.is_some() && st.episode.is_none() {
+        if let Some(m) = p.numeric_title_episode.first_match(&text) {
+            st.episode = Some(group_int(&m, &text, 2));
+            return group_text(&m, &text, 1).expect("group").to_vec();
+        }
     }
     if looks_like_non_title(p, &text) {
         return Vec::new();
@@ -1366,7 +1376,7 @@ mod tests {
                 None,
                 false,
             ),
-            ("[Sub] 86 - 01.mkv", "", None, false),
+            ("[Sub] 86 - 01.mkv", "86", None, false),
             ("[Sub] Area 88 - 01.mkv", "Area 88", None, false),
             ("Babylon 5", "Babylon 5", None, false),
         ];
@@ -1381,6 +1391,29 @@ mod tests {
             let bytes = encode_records(&[(0, r)]);
             let flags = i32::from_ne_bytes(bytes[4 + 14 * 4..4 + 15 * 4].try_into().unwrap());
             assert_eq!(flags, i32::from(trailing) << 1, "flags of {input}");
+        }
+    }
+
+    /// 作品名就是一个数字：有发布组才认，没有的不猜。
+    #[test]
+    fn numeric_title_needs_a_release_group() {
+        let cases: [(&str, &str, Option<i64>); 8] = [
+            ("[Sub] 86 - 01.mkv", "86", Some(1)),
+            ("[Sub] 86 - 12 [1080p][x265].mkv", "86", Some(12)),
+            ("[Sub] 86 - 01v2.mkv", "86", Some(1)),
+            ("[Sub][86][01].mkv", "Sub", Some(86)),
+            ("86 - 01.mkv", "", None),
+            ("2024 - 01.mkv", "", None),
+            ("[Sub] 01 - 12.mkv", "", None),
+            ("[Sub] 86 EIGHTY-SIX - 01.mkv", "86 EIGHTY-SIX", Some(1)),
+        ];
+        for (input, title, episode) in cases {
+            let r = parse_name(&w(input), &env());
+            assert_eq!(
+                (s(&r.title).as_str(), r.episode),
+                (title, episode),
+                "{input}"
+            );
         }
     }
 

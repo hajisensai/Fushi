@@ -5967,6 +5967,10 @@ List<String> videoScrapeTitleCandidates({
   if (discRoot != null) {
     rawValues = _discTitleCandidates(workTitle, discRoot);
   } else {
+    // 文件名里解析得出作品名的，它就算只是个数字（`[Sub] 86 - 01`）也不是集号标签。
+    final String fileTitle = FilenameParser.parse(
+      _pathSegmentFromEnd(videoPath, 0),
+    ).title;
     rawValues = <String>[
       for (final String value in <String>[
         // 自动归组的合集名就是去掉数字的系列名；用户起的名字仍排最前。
@@ -5978,7 +5982,7 @@ List<String> videoScrapeTitleCandidates({
         ?numberedSeries,
         parsedSeries,
       ])
-        if (!isEpisodeLabelTitle(value)) value,
+        if (value == fileTitle || !isEpisodeLabelTitle(value)) value,
       _pathSegmentFromEnd(videoPath, 1),
       _pathSegmentFromEnd(videoPath, 2),
     ];

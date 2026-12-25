@@ -11,6 +11,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:args/args.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -622,6 +623,70 @@ void main() {
       );
       expect(provider.requests.single.query, 'Show Name');
       expect(provider.requests.single.season, 2);
+      expect(provider.requests.single.episode, 3);
+    });
+
+    test('库内视频 id：作品名末尾的数字按刮削绑定核对（BUG-6452）', () async {
+      final File file = File(p.join(temp.path, '[Sub] Babylon 5 - 03.mkv'))
+        ..writeAsStringSync('not a real video');
+      await withRt((ServerRuntime rt) async {
+        await rt.db.upsertVideoBook(
+          VideoBooksCompanion.insert(
+            bookUid: 'vid-b5',
+            title: 'Babylon 5 03',
+            videoPath: rootRegistry.toStored(file.path),
+          ),
+        );
+        final int workId = await rt.db.upsertVideoMetadataWork(
+          VideoMetadataWorksCompanion.insert(
+            bookUid: const Value<String?>('vid-b5'),
+            mediaType: 'tv',
+            title: 'Babylon 5',
+            updatedAt: 0,
+          ),
+        );
+        await rt.db.replaceVideoMetadataSeasons(
+          workId,
+          <VideoMetadataSeasonsCompanion>[
+            VideoMetadataSeasonsCompanion.insert(
+              workId: workId,
+              seasonNumber: 1,
+              updatedAt: 0,
+            ),
+          ],
+        );
+        final int seasonId = (await rt.db.getVideoMetadataSeasons(
+          workId,
+        )).single.id;
+        await rt.db.replaceVideoMetadataEpisodes(
+          seasonId,
+          <VideoMetadataEpisodesCompanion>[
+            VideoMetadataEpisodesCompanion.insert(
+              seasonId: seasonId,
+              bookUid: const Value<String?>('vid-b5'),
+              episodeNumber: 3,
+              updatedAt: 0,
+            ),
+          ],
+        );
+        return 0;
+      });
+      final _FakeProvider provider = _FakeProvider(
+        const <VideoSubtitleCandidate>[],
+      );
+      await withRt(
+        (ServerRuntime rt) => runSubsCommand(
+          _parse(<String>['search', 'vid-b5', '--provider', 'jimaku']),
+          rt: rt,
+          io: CommandIo(out: StringBuffer(), err: StringBuffer()),
+          deps: SubsDeps(
+            providerFactory: (String id, SubsCredentials c) => provider,
+            environment: const <String, String>{kJimakuApiKeyEnv: 'jk'},
+          ),
+        ),
+      );
+      expect(provider.requests.single.query, 'Babylon 5');
+      expect(provider.requests.single.season, 1);
       expect(provider.requests.single.episode, 3);
     });
 

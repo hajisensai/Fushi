@@ -22,7 +22,10 @@ import 'package:fushi/src/media/video/subtitle/subtitle_version_language_probe.d
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_archive.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
-    show subtitleFileNameSeason, subtitleFileNameSeasonClue;
+    show
+        subtitleFileNameSeason,
+        subtitleFileNameSeasonClue,
+        subtitleNameNumbers;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:path/path.dart' as p;
@@ -176,18 +179,6 @@ int? subtitleCandidateSeason(
   }
   return clueIsName ? null : clue;
 }
-
-/// 这些视频的文件名末尾那个裸数字里，已知是作品名一部分的：文件名写着 `Babylon 5 - 01`，而
-/// 视频已确定不在第 5 季。同名的字幕文件名里也就不是季号。纯函数。
-Set<int> subtitleNameNumbers(
-  Iterable<(String videoPath, int? season)> videos,
-) => <int>{
-  for (final (String videoPath, int? season) in videos)
-    if (season != null)
-      if (parseVideoFilename(p.basename(videoPath)).trailingSeason
-          case final int number when number != season)
-        number,
-};
 
 /// 季号未知的候选能否配给 [season] 这一季。纯函数。
 ///

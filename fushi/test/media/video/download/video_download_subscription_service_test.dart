@@ -436,6 +436,51 @@ void main() {
       }
     }
 
+    /// 另一条旧订阅派过的 [episodes]：任务记录已删，条目还在。
+    Future<void> oldItems(
+      FushiDatabase database,
+      int sourceId,
+      String title,
+      int number,
+      List<int> episodes,
+    ) async {
+      await _insertSubscription(
+        database,
+        id: 'old',
+        sourceId: sourceId,
+        resourceProvider: 'nyaa',
+        mediaKind: 'tv',
+        discoveryCategory: 'anime',
+        filters: const <String, Object?>{},
+      );
+      await (database.update(
+        database.videoDownloadSubscriptions,
+      )..where((tbl) => tbl.subscriptionId.equals('old'))).write(
+        const VideoDownloadSubscriptionsCompanion(
+          externalId: Value<String?>('media-numbered'),
+          enabled: Value<bool>(false),
+        ),
+      );
+      for (final int e in episodes) {
+        await database.upsertVideoDownloadSubscriptionItem(
+          VideoDownloadSubscriptionItemsCompanion.insert(
+            subscriptionId: 'old',
+            logicalItemKey: 'S0${number}E0$e',
+            resourceProvider: _nyaaProviderId,
+            selectedResourceId: 'old-$e',
+            title: releaseTitle(title == 'Show' ? 'Show 2' : title, e),
+            season: Value<int?>(number),
+            episode: Value<int?>(e),
+            status: const Value<String>(
+              VideoDownloadSubscriptionItemStatus.queued,
+            ),
+            discoveredAt: _nowAt,
+            updatedAt: _nowAt,
+          ),
+        );
+      }
+    }
+
     /// 库里已刮好的作品：[files] 是文件路径 → 绑定的 (季, 集)。
     Future<void> scrapedWork(
       FushiDatabase database,
@@ -539,42 +584,146 @@ void main() {
     ]) {
       for (final int? season in <int?>[null, number]) {
         final String name = title == 'Show' ? 'Show 2' : title;
-        test('$title（订阅季 $season）旧版本当第 $number 季下过的集不重下，新集接着那一季', () async {
-          final result = await check(
-            title: title,
-            name: name,
-            season: season,
-            arrange: (FushiDatabase database, int sourceId) => legacyJobs(
-              database,
-              sourceId,
+        // 数字是作品名的，没指定季就按第 1 季放新集；指定了第 [number] 季的照指定的。
+        final int next = title == name && season == null ? 1 : number;
+        test(
+          '$title（订阅季 $season）旧版本当第 $number 季下过的集不重下，新集在第 $next 季',
+          () async {
+            final result = await check(
               title: title,
               name: name,
-              number: number,
-            ),
-          );
-          expect(result.enqueued, <String>['release-3']);
-          expect(result.seasons, <int?>[number]);
-        });
+              season: season,
+              arrange: (FushiDatabase database, int sourceId) => legacyJobs(
+                database,
+                sourceId,
+                title: title,
+                name: name,
+                number: number,
+              ),
+            );
+            expect(result.enqueued, <String>['release-3']);
+            expect(result.seasons, <int?>[next]);
+          },
+        );
       }
 
-      test('$title：任务记录已删，只剩整理进第 $number 季的文件：不重下', () async {
+      test('$title：任务记录已删，订阅条目还记着下的是哪条：不重下', () async {
         final result = await check(
           title: title,
           name: title == 'Show' ? 'Show 2' : title,
+          arrange: (FushiDatabase database, int sourceId) async {
+            await scrapedWork(
+              database,
+              sourceId,
+              title: title,
+              files: <String, (int, int)>{
+                for (int e = 1; e <= 2; e++)
+                  '$title S0${number}E0$e.mkv': (number, e),
+              },
+            );
+            await oldItems(database, sourceId, title, number, <int>[1, 2]);
+          },
+        );
+        expect(result.enqueued, <String>['release-3']);
+        expect(result.seasons, <int?>[title == 'Show' ? 2 : 1]);
+      });
+    }
+
+    for (final int? season in <int?>[null, 1]) {
+      test('库里有真的第 5 季 22 集（订阅季 $season）：Babylon 5 - 01 照下，放第 1 季', () async {
+        final result = await check(
+          title: 'Babylon 5',
+          name: 'Babylon 5',
+          season: season,
           arrange: (FushiDatabase database, int sourceId) => scrapedWork(
             database,
             sourceId,
-            title: title,
+            title: 'Babylon 5',
             files: <String, (int, int)>{
-              for (int e = 1; e <= 2; e++)
-                '$title S0${number}E0$e.mkv': (number, e),
+              for (int e = 1; e <= 22; e++)
+                'Babylon 5 S05E${'$e'.padLeft(2, '0')}.mkv': (5, e),
             },
           ),
         );
-        expect(result.enqueued, <String>['release-3']);
-        expect(result.seasons, <int?>[number]);
+        expect(result.enqueued, <String>[
+          'release-1',
+          'release-2',
+          'release-3',
+        ]);
+        expect(result.seasons, <int?>[1, 1, 1]);
       });
     }
+
+    test('旧目录里有一集已重刮到第 1 季：同目录的 01、02 没有记录也不重下', () async {
+      final result = await check(
+        title: 'Babylon 5',
+        name: 'Babylon 5',
+        arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+          database,
+          sourceId,
+          title: 'Babylon 5',
+          files: const <String, (int, int)>{
+            r'Babylon 5\Season 05\Babylon 5 - S05E01.mkv': (5, 1),
+            r'Babylon 5\Season 05\Babylon 5 - S05E02.mkv': (5, 2),
+            r'Babylon 5\Season 05\Babylon 5 - S05E04.mkv': (1, 4),
+          },
+        ),
+      );
+      expect(result.enqueued, <String>['release-3']);
+      expect(result.seasons, <int?>[1]);
+    });
+
+    test('资料把两季并成一季：Show 2 - 03 是 S01E15，不当成已有的 S01E03', () async {
+      final result = await check(
+        title: 'Show',
+        name: 'Show 2',
+        arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+          database,
+          sourceId,
+          title: 'Show',
+          files: <String, (int, int)>{
+            for (int e = 1; e <= 12; e++)
+              '${releaseTitle('Show', e)}.mkv': (1, e),
+            for (int e = 1; e <= 2; e++)
+              '${releaseTitle('Show 2', e)}.mkv': (1, 12 + e),
+          },
+        ),
+      );
+      expect(result.enqueued, <String>['release-3']);
+      expect(result.keys, contains('S01E15'));
+    });
+
+    test('旧版本按换算前的编号误跳过的集：换算变了就重新看有没有', () async {
+      final result = await check(
+        title: 'Babylon 5',
+        name: 'Babylon 5',
+        arrange: (FushiDatabase database, int sourceId) async {
+          await scrapedWork(
+            database,
+            sourceId,
+            title: 'Babylon 5',
+            files: const <String, (int, int)>{'Babylon 5 S05E01.mkv': (5, 1)},
+          );
+          await database.upsertVideoDownloadSubscriptionItem(
+            VideoDownloadSubscriptionItemsCompanion.insert(
+              subscriptionId: 'numbered',
+              logicalItemKey: 'S05E01',
+              resourceProvider: _nyaaProviderId,
+              selectedResourceId: 'release-1',
+              title: releaseTitle('Babylon 5', 1),
+              season: const Value<int?>(5),
+              episode: const Value<int?>(1),
+              status: const Value<String>(
+                VideoDownloadSubscriptionItemStatus.skipped,
+              ),
+              discoveredAt: _nowAt,
+              updatedAt: _nowAt,
+            ),
+          );
+        },
+      );
+      expect(result.enqueued, <String>['release-1', 'release-2', 'release-3']);
+    });
 
     for (final int? season in <int?>[null, 2]) {
       test('原名入库的「Show 2」重刮后在第 1 季（订阅季 $season）：不重下，新集按第 1 季', () async {

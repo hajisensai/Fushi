@@ -29,6 +29,34 @@ void main() {
     expect(m.fileName, '[Other] Title - 12.ass');
   });
 
+  group('视频文件名末尾的裸数字是作品名（BUG-6452）', () {
+    const String video = '/videos/Babylon 5/Season 1/[Sub] Babylon 5 - 01.mkv';
+
+    test('同名字幕里的数字同样不是季号', () {
+      final SubtitleDirectoryMatch m = match(video, <String>[
+        'Babylon 5 - 01.srt',
+        'Babylon 5 - 02.srt',
+      ]);
+      expect(m.status, SubtitleDirectoryMatchStatus.matched);
+      expect(m.fileName, 'Babylon 5 - 01.srt');
+    });
+
+    test('明写着第 5 季的字幕仍不配给第 1 季', () {
+      expect(
+        match(video, <String>['Babylon 5 S05E01.srt']).status,
+        SubtitleDirectoryMatchStatus.notFound,
+      );
+    });
+
+    test('视频就在那一季：数字是季号，照旧按季对', () {
+      final SubtitleDirectoryMatch m = match(
+        '/videos/Show/Season 2/[Sub] Show 2 - 01.mkv',
+        <String>['Show 2 - 01.srt', 'Show 3 - 01.srt'],
+      );
+      expect(m.fileName, 'Show 2 - 01.srt');
+    });
+  });
+
   test('非字幕文件不参与匹配', () {
     final SubtitleDirectoryMatch m = match(video12, <String>[
       '[Other] Title - 12.mkv',

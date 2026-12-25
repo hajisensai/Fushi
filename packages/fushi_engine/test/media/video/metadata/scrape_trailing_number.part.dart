@@ -63,11 +63,41 @@ void _trailingNumber(_Harness Function() harness) {
       });
     }
 
-    // 整个作品名就是数字、又没有别的字：规则引擎不拿纯数字当作品名，集号也读不出（与季号无关的
-    // 既有限制，`01 - 02` 那样的名字分不出哪个是作品）。这里只钉住它不会被绑到别的季。
-    test('[Sub] 86 - 01（作品 86）→ 不绑，不会当成第 86 季', () async {
+    test('整个作品名就是数字：[Sub] 86 - 01 → 第 1 季', () async {
       await scrape(<String>['[Sub] 86 - 01'], title: '86', seasonCount: 2);
-      expect(await harness().boundKeys(), isEmpty);
+      expect(await harness().boundKeys(), <String>['S1E1 ← book-0']);
+    });
+
+    test('正名是别的语言、别名里 Show 与 Show 2 都有：第 2 季不会被判成第 1 季', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await h.library(
+        <_FileSpec>[
+          for (final String name in <String>['Show', 'Show 2'])
+            for (int e = 1; e <= 3; e++) file('[Sub] $name - 0$e'),
+        ],
+        playlist: 'Collection',
+        folder: 'Downloads',
+      );
+      await h.scrape(
+        source,
+        primary: _tmdb,
+        confirmed: _lookup(_tmdb, '7', _tv),
+        title: 'Collection',
+        providers: <_Provider>[
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(
+              _tmdb,
+              '7',
+              title: '某部作品',
+              seasons: seasons(2),
+            ).copyWith(aliases: <String>['Show', 'Show 2']),
+          ]),
+        ],
+      );
+      expect(await h.boundKeys(), <String>[
+        for (int e = 1; e <= 3; e++) 'S1E$e ← book-${e - 1}',
+        for (int e = 1; e <= 3; e++) 'S2E$e ← book-${e + 2}',
+      ]);
     });
 
     // 数字是季号。

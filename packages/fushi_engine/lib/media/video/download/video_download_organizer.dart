@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.d
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
     show ParsedMediaName;
+import 'package:fushi_engine/media/video/scraper/work_names.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
@@ -26,17 +27,26 @@ class VideoOrganizationRequest {
     required this.sourceRoot,
     required this.pathMapping,
     this.year,
-    this.defaultSeasonNumber = 1,
+    this.defaultSeasonNumber,
     this.legacyUnderscoreNames = false,
     VideoReleaseSeasons? releaseSeasons,
   }) : releaseSeasons =
-           releaseSeasons ?? VideoReleaseSeasons(titles: <String>[title]);
+           releaseSeasons ??
+           VideoReleaseSeasons(
+             names: WorkNames(
+               main: <List<String>>[
+                 <String>[title],
+               ],
+             ),
+           );
 
   final String torrentId;
   final String title;
   final int? year;
   final VideoOrganizationKind kind;
-  final int defaultSeasonNumber;
+
+  /// 任务要的是第几季；没指定为 null，文件名、目录名都没写时按第 1 季。
+  final int? defaultSeasonNumber;
   final String sourceRoot;
   final VideoDownloadPathMapping pathMapping;
 
@@ -648,15 +658,10 @@ class VideoDownloadOrganizer {
           // 季号证据的优先级：文件名 > 所在季目录（只在多目录合集包里取，见
           // [_packSeasonLayout]）> 任务的默认季。
           seasonNumber =
-              request.releaseSeasons.writtenSeasonOf(
-                parsed,
-                requested: request.defaultSeasonNumber,
-              ) ??
+              request.releaseSeasons.writtenSeasonOf(parsed) ??
               layout.directorySeasonByIndex[file.index] ??
-              request.releaseSeasons.seasonOf(
-                parsed,
-                requested: request.defaultSeasonNumber,
-              );
+              request.defaultSeasonNumber ??
+              1;
         }
       }
       if (siblingWork) {

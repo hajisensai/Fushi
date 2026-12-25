@@ -1025,7 +1025,7 @@ void main() {
     Future<String?> organized({
       required String title,
       required String name,
-      int season = 1,
+      int? season,
       List<String> existing = const <String>[],
       String? intent,
     }) async {
@@ -1109,9 +1109,18 @@ void main() {
     const String season5 =
         'Babylon 5 (2026)/Season 05/Babylon 5 (2026) - S05E03.mkv';
 
-    test('作品就叫「Babylon 5」：第 1 季', () async {
-      expect(await organized(title: 'Babylon 5', name: 'Babylon 5'), season1);
-    });
+    for (final int? season in <int?>[null, 1]) {
+      test('作品就叫「Babylon 5」（任务要第 $season 季）：第 1 季', () async {
+        expect(
+          await organized(
+            title: 'Babylon 5',
+            name: 'Babylon 5',
+            season: season,
+          ),
+          season1,
+        );
+      });
+    }
 
     test('作品叫「Show」的「Show 2」：第 2 季', () async {
       expect(
@@ -1120,26 +1129,12 @@ void main() {
       );
     });
 
-    test('旧版本已经把前几集放进 Season 05：新集跟着落进去', () async {
+    test('旧版本已经把前几集放进 Season 05：新集仍放第 1 季，旧目录不动', () async {
       expect(
         await organized(
           title: 'Babylon 5',
           name: 'Babylon 5',
           existing: <String>['Babylon 5 (2026)/Season 05'],
-        ),
-        season5,
-      );
-    });
-
-    test('Season 01 与 Season 05 都有：第 1 季', () async {
-      expect(
-        await organized(
-          title: 'Babylon 5',
-          name: 'Babylon 5',
-          existing: <String>[
-            'Babylon 5 (2026)/Season 01',
-            'Babylon 5 (2026)/Season 05',
-          ],
         ),
         season1,
       );

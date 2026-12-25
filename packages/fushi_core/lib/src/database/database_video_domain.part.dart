@@ -3485,6 +3485,33 @@ mixin _FushiDbVideoDomain
             ]))
           .get();
 
+  /// 一批任务的文件行（`job_id` 索引）；组间顺序不定，同一任务内的顺序与
+  /// [getVideoDownloadJobFiles] 相同。
+  Future<List<VideoDownloadJobFileRow>> getVideoDownloadJobFilesByJobIds(
+    Iterable<String> jobIds,
+  ) async {
+    final List<String> ids = jobIds.toSet().toList();
+    final List<VideoDownloadJobFileRow> out = <VideoDownloadJobFileRow>[];
+    for (int start = 0; start < ids.length; start += 900) {
+      out.addAll(
+        await (select(videoDownloadJobFiles)
+              ..where(
+                ($VideoDownloadJobFilesTable t) => t.jobId.isInKeys(
+                  ids.sublist(start, (start + 900).clamp(0, ids.length)),
+                ),
+              )
+              ..orderBy(<OrderingTerm Function($VideoDownloadJobFilesTable)>[
+                ($VideoDownloadJobFilesTable t) =>
+                    OrderingTerm(expression: t.backendFileIndex),
+                ($VideoDownloadJobFilesTable t) =>
+                    OrderingTerm(expression: t.originalRelativePath),
+              ]))
+            .get(),
+      );
+    }
+    return out;
+  }
+
   /// 全部下载任务的文件行，一次读完按 `jobId` 分组；组内顺序与
   /// [getVideoDownloadJobFiles] 相同。给「对每个任务看一眼它的文件」的批量路径用
   /// ——逐任务调 [getVideoDownloadJobFiles] 是「任务数」次查询（BUG-4748）。
@@ -4231,6 +4258,38 @@ mixin _FushiDbVideoDomain
         ],
       ),
     );
+  }
+
+  /// 同一部作品（元数据身份按 [videoIdentityFold] 相等）的全部订阅记过的条目。
+  Future<List<VideoDownloadSubscriptionItemRow>>
+  getVideoDownloadSubscriptionItemsByMetadataIdentity({
+    required String provider,
+    required String externalId,
+  }) async {
+    final JoinedSelectStatement<HasResultSet, dynamic> query =
+        select(
+            videoDownloadSubscriptionItems,
+          ).join(<Join<HasResultSet, dynamic>>[
+            innerJoin(
+              videoDownloadSubscriptions,
+              videoDownloadSubscriptions.subscriptionId.equalsExp(
+                videoDownloadSubscriptionItems.subscriptionId,
+              ),
+              useColumns: false,
+            ),
+          ])
+          ..where(
+            videoIdentityFoldSql(
+                  videoDownloadSubscriptions.metadataProvider,
+                ).equals(videoIdentityFold(provider)) &
+                videoIdentityFoldSql(
+                  videoDownloadSubscriptions.externalId,
+                ).equals(videoIdentityFold(externalId)),
+          );
+    return <VideoDownloadSubscriptionItemRow>[
+      for (final TypedResult row in await query.get())
+        row.readTable(videoDownloadSubscriptionItems),
+    ];
   }
 
   Future<List<VideoDownloadSubscriptionItemRow>>

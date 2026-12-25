@@ -42,6 +42,8 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart
 import 'package:fushi/src/media/video/subtitle/subtitle_version_groups.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_version_language_probe.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_archive.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
+    show subtitleNameNumbers;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';

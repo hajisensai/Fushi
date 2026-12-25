@@ -77,8 +77,8 @@ sealed class _VideoSubtitleRoute {
   /// 检索预填的集号；算不出返回 null。
   int? searchEpisodeNumber();
 
-  /// 检索预填的季号；算不出返回 null。
-  int? searchSeasonNumber();
+  /// 检索预填的作品名与季号，按刮削绑定核对过；算不出番名返回 null。
+  Future<VideoSubtitleTerms?> searchTerms();
 
   /// 设备端语音重定时产物的档名主干。
   String retimedSubtitleBaseName();
@@ -225,7 +225,12 @@ final class _LibrarySubtitleRoute extends _VideoSubtitleRoute {
   int? searchEpisodeNumber() => _state._librarySubtitleSearchEpisode();
 
   @override
-  int? searchSeasonNumber() => _state._librarySubtitleSearchSeason();
+  Future<VideoSubtitleTerms?> searchTerms() async =>
+      switch (_state._currentVideoPath) {
+        final String path when path.trim().isNotEmpty =>
+          _state._librarySubtitleTerms(path),
+        _ => null,
+      };
 
   @override
   String retimedSubtitleBaseName() =>
@@ -400,7 +405,8 @@ final class _RemoteSubtitleRoute extends _VideoSubtitleRoute {
   int? searchEpisodeNumber() => _state._remoteSubtitleSearchEpisode(backend);
 
   @override
-  int? searchSeasonNumber() => subtitleSeasonFromName(backend.info.title);
+  Future<VideoSubtitleTerms?> searchTerms() async =>
+      _state._remoteSubtitleTerms(backend);
 
   /// 远端视频的音轨是 host 裁好的临时文件，名字没有意义；新档按片名命名。
   @override

@@ -33,6 +33,7 @@ import 'package:fushi_engine/media/video/scraper/scrape_identifier_words.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
     show ParsedMediaName;
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
+import 'package:fushi_engine/media/video/scraper/work_names.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:path/path.dart' as p;
 
@@ -660,9 +661,9 @@ bool judgeMappedSeason(Iterable<bool> fits, {required bool contested}) {
 ///
 /// 1. **确定是**：线索从属的名字是这部作品的名字——资料的标题 / 别名（含带季号的
 ///    `Show 2nd Season`）、离线标题索引、作品赖以认出来的本地标题；或主源条目（一条 = 一季）
-///    自己的标题就写着这个季号。末尾裸数字只认资料里的名字。
+///    自己的标题就写着这个季号。末尾裸数字只认资料里的名字（[WorkNames]，下载侧同一份）。
 /// 2. **确定不是**：带着数字的整串本身就是作品名（`Babylon 5`）。两种名字资料里都有时（续作的
-///    叫法常列在整部剧的别名里）看主源条目的正名是哪一个。从属于年份的「第 N 季」、
+///    叫法常列在整部剧的别名里）看主源条目的正名是哪一个，正名对不上就是未定。从属于年份的「第 N 季」、
 ///    隔着一层作品目录的数字在解析路径时就已经排除。
 /// 3. **未定**：名字对不上不等于第 1 季，缩写、收藏夹、归档目录看起来一样。线索不丢，搜索
 ///    照样带着它；暂按哪一季由强到弱：
@@ -718,10 +719,12 @@ VideoSeasonJudgement judgeVideoSeasons(
         parsed.title,
     ]),
   }..remove('');
-  final Set<String> mainTitles = TitleNormalizer.normalizeAll(<String>[
-    ?primary?.title,
-    ?primary?.originalTitle,
-  ]).toSet();
+  final WorkNames names = WorkNames(
+    main: <List<String>>[
+      <String>[?primary?.title, ?primary?.originalTitle],
+    ],
+    normalizedAliases: titles,
+  );
   final int? entrySeason =
       primary != null && primary.provider != VideoMetadataProviderKind.tmdb
       ? inferredVideoWorkSeason(primary)
@@ -730,11 +733,8 @@ VideoSeasonJudgement judgeVideoSeasons(
   /// true / false = 核对得出，null = 未定。
   bool? isSeason(VideoSeasonHint hint) {
     if (hint.season == 1 || entrySeason == hint.season) return true;
-    final String title = TitleNormalizer.normalize(hint.title);
-    if (hint.marked) return owners.contains(title) ? true : null;
-    final String numbered = TitleNormalizer.normalize(hint.numberedTitle);
-    if (!titles.contains(numbered)) return titles.contains(title) ? true : null;
-    return mainTitles.contains(title) && !mainTitles.contains(numbered);
+    if (!hint.marked) return names.isSeasonNumber(hint.title, hint.season);
+    return owners.contains(TitleNormalizer.normalize(hint.title)) ? true : null;
   }
 
   final Map<String, LocalEpisodeKey> keys = <String, LocalEpisodeKey>{};
@@ -893,9 +893,13 @@ Map<String, (int, int)> videoScrapeFileKeyOverrides(
   Map<String, LocalEpisodeKey> keys,
 ) => <String, (int, int)>{
   for (final VideoBookRow member in work.members)
-    if (keys[member.bookUid] case final LocalEpisodeKey key
-        when key.key !=
-            localEpisodeKeyFor(member, const <String, (int, int)>{})?.key)
+    if ((
+          keys[member.bookUid],
+          localEpisodeKeyFor(member, const <String, (int, int)>{}),
+        )
+        case (final LocalEpisodeKey key, final LocalEpisodeKey? path)
+        // 线索被推翻的键与只看路径暂按的相同，但它已经有结论。
+        when key.key != path?.key || (path!.undecided && !key.undecided))
       member.bookUid: key.key,
 };
 

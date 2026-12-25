@@ -290,7 +290,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       kind: job.mediaKind == VideoMetadataMediaKind.movie.name
           ? VideoOrganizationKind.movie
           : VideoOrganizationKind.episodic,
-      defaultSeasonNumber: job.season ?? 1,
+      defaultSeasonNumber: job.season,
       sourceRoot: source.rootPath,
       pathMapping: mapping,
       legacyUnderscoreNames: await _keepsLegacyOrganizationNames(
@@ -298,7 +298,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         rows,
         source.rootPath,
       ),
-      releaseSeasons: await _releaseSeasonsOf(job, rows, source.rootPath),
+      releaseSeasons: await _releaseSeasonsOf(job, rows),
     );
     // 选择性任务（手动选文件 / 跳过特典）里没选的文件没下完或根本没下：
     // 不排布、不改名、不入库，否则半截文件会被当成已整理的正片或特典。
@@ -830,73 +830,48 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     );
   }
 
-  /// 这条任务的文件名末尾的裸数字算不算季号：与订阅、去重同一份判据
-  /// （[VideoLibraryPresence.releaseSeasons]），再加上只有这里看得到的两样——作品目录里已经有
-  /// 哪些季目录，以及这条任务落过的整理意图（崩溃重放必须算出同一组目标）。
+  /// 这条任务的文件名末尾的裸数字算不算季号：与订阅、去重同一份名字判据，只有这条任务落过的
+  /// 整理意图盖过它（崩溃重放必须算出同一组目标）。
   Future<VideoReleaseSeasons> _releaseSeasonsOf(
     VideoDownloadJobRow job,
     List<VideoDownloadJobFileRow> rows,
-    String sourceRoot,
   ) async {
-    final Set<(String, int)> clues = <(String, int)>{};
     final Map<(String, int), bool> settled = <(String, int), bool>{};
     for (final VideoDownloadJobFileRow row in rows) {
+      final int? season = row.season;
+      if (row.targetRelativePath == null || season == null) continue;
       final List<String> segments = row.originalRelativePath.split(
         RegExp(r'[\\/]'),
       );
-      final VideoNameInfo name = parseVideoFilename(segments.last);
       final TrailingSeason? directory = segments.length < 2
           ? null
           : FilenameParser.takeTrailingNumericSeason(
               FilenameParser.parse(segments[segments.length - 2]).title,
             );
       for (final (String, int) clue in <(String, int)>[
-        if (name.trailingSeason case final int number)
-          VideoReleaseSeasons.clueKey(name.series, number),
+        ?VideoReleaseSeasons.clueOf(parseVideoFilename(segments.last)),
         if (directory != null)
           VideoReleaseSeasons.clueKey(directory.title, directory.season),
       ]) {
-        clues.add(clue);
-        if (row.targetRelativePath != null) {
-          if (row.season case final int season)
-            settled[clue] = season == clue.$2;
-        }
+        settled[clue] = (settled[clue] ?? false) || season == clue.$2;
       }
     }
-    if (clues.isEmpty) return VideoReleaseSeasons.none;
-
-    final VideoMediaReference media = _pipeline._mediaReference(job);
-    final VideoLibraryPresence presence = await resolveVideoLibraryPresence(
-      _pipeline.database,
-      metadataProvider: job.metadataProvider ?? '',
-      externalId: job.externalId ?? '',
-      mediaKind: VideoMetadataMediaKind.tv,
-      titles: <String>[job.title, ...media.allTitles],
-    );
+    final VideoMetadataWorkRow? work = await _pipeline.database
+        .getVideoMetadataWorkByProviderIdentity(
+          provider: videoIdentityFold(job.metadataProvider ?? ''),
+          externalId: videoIdentityTrim(job.externalId ?? ''),
+        );
     _pipeline._ensureLeaseHeld();
-    final Set<int> onDisk = <int>{};
-    for (final bool legacy in <bool>[false, true]) {
-      for (final int season in <int>{1, for (final (_, int n) in clues) n}) {
-        final String root;
-        try {
-          root = videoOrganizationDisplayRoot(
-            job.title,
-            job.year,
-            legacy: legacy,
-          );
-        } on FormatException {
-          continue;
-        }
-        if (await Directory(
-          p.join(sourceRoot, root, videoSeasonDirectoryName(season)),
-        ).exists()) {
-          onDisk.add(season);
-        }
-      }
-    }
-    return presence.releaseSeasons.withEvidence(
-      verdicts: settled,
-      occupied: onDisk,
+    final VideoMediaReference media = _pipeline._mediaReference(job);
+    return VideoReleaseSeasons(
+      names: WorkNames(
+        main: <Iterable<String>>[
+          <String>[?work?.title, ?work?.originalTitle],
+          <String>[job.title, ...media.mainTitles],
+        ],
+        aliases: media.aliases,
+      ),
+      settled: settled,
     );
   }
 
