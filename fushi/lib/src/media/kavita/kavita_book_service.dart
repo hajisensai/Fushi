@@ -940,6 +940,9 @@ class KavitaBookService {
       pageCountVerified: false,
       ownership: ownership,
       nowMs: _nowMs,
+      stillLocal: (int _) async =>
+          (await _db.getReaderPosition(row.uid))?.sectionIndex ==
+          local.sectionIndex,
       onSending: (int page) => bindings.noteSending(row.bookKey, page),
     );
     try {

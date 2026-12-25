@@ -72,7 +72,12 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
     if (_lyrics.mode) {
       final AudioCue? first = _firstCueOfSection(index);
       if (ctrl != null && first != null) {
-        await ctrl.skipToCue(first, jumpSource: JumpSource.chapter);
+        // 跳到哪一章由采用决定，不是用户挪的收听位置（`automatic`）。
+        await ctrl.skipToCue(
+          first,
+          jumpSource: JumpSource.chapter,
+          automatic: true,
+        );
         if (!mounted) return KavitaReaderLanding.refused;
         if (_readingPositionFromCurrentCue()?.section == index) {
           _syncPositionFromCurrentCue();
@@ -125,6 +130,7 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
           first,
           callerPositionsReader: true,
           jumpSource: JumpSource.chapter,
+          automatic: true,
         );
         if (!mounted) return false;
       }
@@ -151,15 +157,14 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
     final AudioCue? cue = at >= 0 && at < all.length
         ? all[at]
         : ctrl.currentCue;
-    if (cue == null) return false;
-    final SubtitleRematchFragment? fragment = SubtitleRematchCodec.tryDecode(
-      cue.textFragmentId,
-    );
-    if (fragment != null) return fragment.sectionIndex == index;
-    return (_audioCues.srtChapterOf(cue.sentenceIndex) ??
-            _chapterIndexForCue(cue)) ==
-        index;
+    return cue != null && _sectionOfCue(cue) == index;
   }
+
+  /// [cue] 在哪一章。
+  int? _sectionOfCue(AudioCue cue) =>
+      SubtitleRematchCodec.tryDecode(cue.textFragmentId)?.sectionIndex ??
+      _audioCues.srtChapterOf(cue.sentenceIndex) ??
+      _chapterIndexForCue(cue);
 
   /// 采用了服务器的进度、有声书还没跟过来（刚采用的，或上次、后台采用时记下的）：把它也定到
   /// 那一章，否则在播的马上把正文带回旧章，暂停着的一按播放就带回去。

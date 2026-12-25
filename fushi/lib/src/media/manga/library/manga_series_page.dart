@@ -1427,6 +1427,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         });
         return;
       }
+      // 有 [_service] 就有 AppModel。刷新途中页面可能关掉，之后不能再碰 `ref`。
+      final AppModel appModel = _appModel;
+      final PrefKavitaMangaSyncStampStore stamps = _kavitaStamps(
+        appModel.prefsRepo,
+      );
       final int fetchedAt = DateTime.now().millisecondsSinceEpoch;
       final OnlineMangaLibraryEntry updated = await service.refreshFromSource(
         bookKey: bookKey,
@@ -1441,13 +1446,13 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
                 db: service.database,
                 bookUid: row.uid,
                 chapters: updated.chapters,
-                stamps: _kavitaStamps(),
+                stamps: stamps,
                 fetchedAt: fetchedAt,
               ) >
               0) {
-        reconciled = await _readChapterStates(row);
         // A bulk import of server read marks: one report, highest chapter.
-        _appModel.reportPagedBookTrackingProgress(bookKey);
+        appModel.reportPagedBookTrackingProgress(bookKey);
+        reconciled = await service.database.getMangaChapterStates(row.uid);
       }
       // Kavita 对账隔着几次 await：期间订阅开关可能已落库并 setState，拿对账前读的
       // 行去 setState 会把页面上的订阅位显示回旧值。重读一次，与下面的 setState 之间
@@ -1785,19 +1790,18 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     unawaited(_refreshDownloadState(full: true));
   }
 
-  PrefKavitaMangaSyncStampStore _kavitaStamps() =>
-      PrefKavitaMangaSyncStampStore(
-        read: () =>
-            _appModel.prefsRepo.prefOf<String>(kKavitaMangaSyncStatePref, ''),
-        write: (String value) =>
-            _appModel.prefsRepo.setPref(kKavitaMangaSyncStatePref, value),
-        readUnanswered: () => _appModel.prefsRepo.prefOf<String>(
-          kKavitaMangaUnansweredPagesPref,
-          '',
-        ),
-        writeUnanswered: (String value) =>
-            _appModel.prefsRepo.setPref(kKavitaMangaUnansweredPagesPref, value),
-      );
+  /// 同步基线的存取，直接握着偏好仓：等服务器答复期间页面可能已经关了，那之后不能再碰 `ref`，
+  /// 所以在发请求之前就建好。
+  static PrefKavitaMangaSyncStampStore _kavitaStamps(
+    PreferencesRepository prefs,
+  ) => PrefKavitaMangaSyncStampStore(
+    read: () => prefs.prefOf<String>(kKavitaMangaSyncStatePref, ''),
+    write: (String value) => prefs.setPref(kKavitaMangaSyncStatePref, value),
+    readUnanswered: () =>
+        prefs.prefOf<String>(kKavitaMangaUnansweredPagesPref, ''),
+    writeUnanswered: (String value) =>
+        prefs.setPref(kKavitaMangaUnansweredPagesPref, value),
+  );
 
   /// Kavita 条目：标一批章已读 / 未读。**本机先生效**，再尽力写回服务器。
   ///
@@ -1807,6 +1811,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   ///
   /// 返回 true = 已按 Kavita 规则处理完本地状态（调用方只需重载）；false = 不是
   /// Kavita 条目（或没有可同步的章），调用方走普通的本地标记。
+  ///
+  /// 服务器答复之前用户可能就离开了作品页：对齐本地要用的库与基线存储在这里先取好。
   Future<bool> _markKavitaChapters(
     List<OnlineMangaChapter> chapters, {
     required bool read,
@@ -1818,9 +1824,14 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         !KavitaMangaSyncSession.appliesTo(entry)) {
       return false;
     }
+    final AppModel appModel = _appModel;
+    final FushiDatabase database = appModel.database;
+    final PrefKavitaMangaSyncStampStore stamps = _kavitaStamps(
+      appModel.prefsRepo,
+    );
     final int? seriesId = int.tryParse(entry.series.key);
     KavitaServerConfig? server;
-    for (final KavitaServerConfig s in _appModel.prefsRepo.kavitaServers) {
+    for (final KavitaServerConfig s in appModel.prefsRepo.kavitaServers) {
       if (s.id == entry.sourceId) server = s;
     }
     final List<OnlineMangaChapter> targets = <OnlineMangaChapter>[
@@ -1831,8 +1842,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     // 整批一次对齐（一个事务、同一时间戳，gap-mangamisc-2）。
     Future<Map<int, int>> align({required bool confirmed}) async {
       final Map<String, int> agreed = await alignKavitaMangaChapterMarks(
-        db: _appModel.database,
-        stamps: _kavitaStamps(),
+        db: database,
+        stamps: stamps,
         bookUid: bookUid,
         chapters: <KavitaChapterMarkTarget>[
           for (final OnlineMangaChapter c in targets)
@@ -1910,10 +1921,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   }) async {
     final String? bookUid = _bookUid;
     if (bookUid == null || chapters.isEmpty) return;
+    final AppModel appModel = _appModel; // 标记途中页面可能关掉。
     if (await _markKavitaChapters(chapters, read: read)) {
       // Kavita：本地状态已由 alignKavitaMangaChapterMarks 写好（含页与基线）。
+      _reportTracking(appModel);
       await _reloadChapterStates();
-      _reportTracking();
       return;
     }
     final List<String> keys = <String>[
@@ -1922,19 +1934,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     // 每种书一条写路径：章节式作品写章状态，单章作品（互联单卷）那一章是书级进度，
     // 由章状态仓按形态转交书级进度仓（开着的阅读器都收得到落地）。
     final MangaChapterWriteResult marked = await MangaProgressStore(
-      _appModel.database,
+      appModel.database,
     ).markChaptersRead(bookUid: bookUid, chapterKeys: keys, read: read);
     // 书在标记期间被删了：什么都没写，也没有进度可报。
     if (marked is MangaBookGone) return;
+    _reportTracking(appModel);
     await _reloadChapterStates();
-    _reportTracking();
   }
 
   /// Chapters were marked read / unread here (or by a Kavita refresh). Unread
   /// never lowers tracker progress; tracking works that out itself.
-  void _reportTracking() {
+  ///
+  /// [appModel] 由调用方在标记之前取好。
+  void _reportTracking(AppModel appModel) {
     final String? bookKey = _bookKey;
-    if (bookKey != null) _appModel.reportPagedBookTrackingProgress(bookKey);
+    if (bookKey != null) appModel.reportPagedBookTrackingProgress(bookKey);
   }
 
   // ── 章节多选 ────────────────────────────────────────────────────────
@@ -2093,20 +2107,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     final int index = entry.indexOfChapterKey(chapter.key);
     if (index < 0) return;
     final List<OnlineMangaChapter> targets = entry.chapters.sublist(index);
+    final AppModel appModel = _appModel; // 标记途中页面可能关掉。
     if (await _markKavitaChapters(targets, read: true)) {
+      _reportTracking(appModel);
       await _reloadChapterStates();
-      _reportTracking();
       return;
     }
     final MangaChapterWriteResult marked =
-        await MangaProgressStore(_appModel.database).markChaptersRead(
+        await MangaProgressStore(appModel.database).markChaptersRead(
           bookUid: bookUid,
           chapterKeys: <String>[for (final c in targets) c.key],
           read: true,
         );
     if (marked is MangaBookGone) return;
+    _reportTracking(appModel);
     await _reloadChapterStates();
-    _reportTracking();
   }
 
   Future<void> _reloadChapterStates() async {

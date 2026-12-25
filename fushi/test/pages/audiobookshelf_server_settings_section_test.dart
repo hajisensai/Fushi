@@ -3,6 +3,8 @@
 /// 不会被草稿里的旧令牌覆盖回去、改地址即退出登录。
 library;
 
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
@@ -20,6 +22,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/audiobookshelf_server_settings_section.dart';
 
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 
 void main() {
@@ -212,6 +215,71 @@ void main() {
         prefs.discoveryAudiobookshelfServers.single;
     expect(saved.name, 'Renamed');
     expect(saved.tokens, tokensB);
+  });
+
+  testWidgets('登录还没答复就离开设置页：换来的令牌照样存下', (WidgetTester tester) async {
+    final HttpOverrides? overrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = overrides);
+    final Completer<void> asked = Completer<void>();
+    final Completer<void> reply = Completer<void>();
+    final HttpServer http = (await tester.runAsync(
+      () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    ))!;
+    http.listen((HttpRequest request) async {
+      if (!asked.isCompleted) asked.complete();
+      await reply.future;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode(<String, Object?>{
+          'app': 'audiobookshelf',
+          'authMethods': <String>['local'],
+          'id': 'u',
+          'username': 'alice',
+          'libraries': <Object?>[],
+        }),
+      );
+      await request.response.close();
+    });
+    await tester.runAsync(
+      () =>
+          prefs.setDiscoveryAudiobookshelfServers(<AudiobookshelfServerConfig>[
+            AudiobookshelfServerConfig(
+              id: 'srv1',
+              name: 'Home',
+              serverUrl: Uri.parse('http://127.0.0.1:${http.port}'),
+              allowInsecureHttp: true,
+            ),
+          ]),
+    );
+    await pumpSection(tester);
+    await expandRow(tester, 0);
+    await enter(tester, 'abs-server-0-api-key', 'KEY');
+    final Finder connect = find.byKey(
+      const ValueKey<String>('abs-server-0-connect'),
+    );
+    await tester.ensureVisible(connect);
+    await tester.tap(connect);
+    await tester.pump();
+    await pumpRealUntil(tester, () => asked.isCompleted, what: '登录请求发出');
+    // 只收掉设置页，AppModel 还活着。
+    Navigator.of(tester.element(connect))
+        .pushReplacement(
+          MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+        )
+        .ignore();
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(AudiobookshelfServerSettingsSection), findsNothing);
+    reply.complete();
+    await pumpRealUntil(
+      tester,
+      () => prefs.discoveryAudiobookshelfServers.single.isSignedIn,
+      what: '令牌落进偏好',
+      timeout: const Duration(seconds: 10),
+    );
+    await tester.runAsync(() => http.close(force: true));
   });
 
   testWidgets('改服务器地址即退出登录（旧令牌不能发给新地址）', (WidgetTester tester) async {

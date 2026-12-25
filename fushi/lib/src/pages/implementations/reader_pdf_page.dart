@@ -1177,6 +1177,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   @override
   void onExplicitCueJump(AudioCue cue) {}
 
+  @override
+  void onUserAudioSeek(AudioCue? target) {}
+
   /// PDF 阅读器没有「跳转回退」面板，大跨度跳转不记出发点。
   @override
   void onBeforeAudioJump(int fromGlobalMs, JumpSource source) {}

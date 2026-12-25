@@ -14,10 +14,12 @@ import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_stack.dart';
+import 'package:fushi/src/utils/misc/jump_history.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -306,6 +308,68 @@ void main() {
       expect(server.pushed, isEmpty);
       expect(server.page, 1);
     });
+
+    for (final (String how, bool panel) in <(String, bool)>[
+      ('有声书面板跳到第 3 章', true),
+      ('点「下一句」跨进第 3 章', false),
+    ]) {
+      testWidgets('${mode.storedName}：采用了没有句子的第 4 章，$how：是用户挑的，照常推，不问', (
+        WidgetTester tester,
+      ) async {
+        allowRealHttp();
+        installFakeJustAudio();
+        final DrivenReaderPage reader = await DrivenReaderPage.pump(
+          tester,
+          viewMode: mode,
+          seed: (FushiDatabase db, PreferencesRepository prefs) async {
+            await seed(db, prefs, serverChapterHasCues: false);
+            server.page = 4;
+          },
+        );
+        await reader.completeRestore();
+        await flushSync(tester, reader);
+        expect(await localSection(tester, reader), 4, reason: '前提：已采用');
+        final AudiobookPlayerController ctrl =
+            reader.appModel.audiobookHost.audiobookSession.controller!;
+        if (panel) {
+          // 与面板章节行的点按同序：先跳正文，再定音频。
+          final AudioCue first = ctrl.sectionFirstCue(3)!;
+          ctrl.holdCrossChapterUntilCallerSeek();
+          ReaderFushiPage.debugJumpSection!(3).ignore();
+          await reader.settle();
+          ctrl
+              .skipToCue(
+                first,
+                callerPositionsReader: true,
+                jumpSource: JumpSource.chapter,
+              )
+              .ignore();
+          await reader.settle();
+          await reader.completeRestore();
+          ctrl.play().ignore();
+          await reader.settle();
+        } else {
+          // 按播放：音频把正文带回第 2 章，停在末句。
+          ctrl.play().ignore();
+          await reader.settle();
+          await playTo(reader, 5000);
+          await reader.completeRestore();
+          await playTo(reader, 11000);
+          await reader.settle(rounds: 4);
+          expect(await localSection(tester, reader), 2, reason: '前提：被带走了');
+          ctrl.skipToNextCue().ignore();
+          await reader.settle();
+          await reader.completeRestore();
+        }
+        await playTo(reader, 31000);
+        await flushSync(tester, reader);
+        expect(await localSection(tester, reader), 3);
+        expect(conflict, findsNothing);
+        await closeReader(tester, reader);
+        expect(server.pushed, isNotEmpty);
+        expect(server.page, 3);
+      });
+    }
 
     testWidgets('${mode.storedName}：正文在装载返回之前就恢复好了：照样算跳到位', (
       WidgetTester tester,

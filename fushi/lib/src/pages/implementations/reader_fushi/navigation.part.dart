@@ -772,6 +772,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     String? fragment, {
     required JumpSource source,
   }) async {
+    _session.kavitaSync?.onUserJumped(index);
     await _recordTextJumpDeparture(source: source);
     if (_lyrics.mode) {
       await _jumpToChapterInLyricsMode(index, source: source);

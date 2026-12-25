@@ -268,6 +268,8 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   Future<void> _setRead(KavitaChapter chapter, {required bool read}) async {
     Object? failure;
     try {
+      // 服务器答复之前用户可能就离开了本页，那之后不能再碰 `ref`：先取好。
+      final KavitaBookService service = await _ensureService();
       final KavitaMarkFailure? refused = await markKavitaChapters(
         api: widget.api,
         seriesId: widget.series.id,
@@ -275,13 +277,12 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
         read: read,
         align: ({required bool confirmed}) async {
           if (!confirmed) return const <int, int>{};
-          final int? page = await (await _ensureService())
-              .alignLocalWithServerMark(
-                serverConfigId: widget.server.id,
-                chapterId: chapter.id,
-                read: read,
-                totalPages: chapter.pages,
-              );
+          final int? page = await service.alignLocalWithServerMark(
+            serverConfigId: widget.server.id,
+            chapterId: chapter.id,
+            read: read,
+            totalPages: chapter.pages,
+          );
           return <int, int>{chapter.id: ?page};
         },
       );

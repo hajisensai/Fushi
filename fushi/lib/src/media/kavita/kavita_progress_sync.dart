@@ -73,6 +73,7 @@ class KavitaProgressSync {
     bool pageCountVerified = true,
     int Function()? nowMs,
     this.onPushed,
+    this.stillLocal,
     this.onSending,
     this.onServerNewer,
     this.onPageCountMismatch,
@@ -101,6 +102,10 @@ class KavitaProgressSync {
   final Duration debounce;
   final List<Duration> retryBackoff;
   final KavitaPushedCallback? onPushed;
+
+  /// 本机此刻还停在这一页吗。只给不接手写入的一次性推送用（清理缓存）：排队、读服务器的功夫
+  /// 用户可能标了已读 / 未读，那一页就不作数了，这次放弃。阅读会话由写入归属与新的翻页保证。
+  final Future<bool> Function(int page)? stillLocal;
 
   /// 马上要把这一页发给服务器：先把它存下（失败就不发，按推送失败重排），答复丢了又重启才
   /// 认得出服务器上那一页可能是自己写的。
@@ -321,6 +326,14 @@ class KavitaProgressSync {
   Future<KavitaProgress> _readServer() =>
       _api.getProgress(target.chapterId, totalPages: target.totalPages);
 
+  /// 见 [stillLocal]；已经不在那一页的，待推的一并作废。
+  Future<bool> _stillLocal(int page) async {
+    if (await stillLocal?.call(page) ?? true) return true;
+    _dropPending();
+    _needsMarkRead = false;
+    return false;
+  }
+
   Future<bool> _flushOnce() async {
     if (_adopting) return false;
     _timer?.cancel();
@@ -354,6 +367,7 @@ class KavitaProgressSync {
       KavitaProgress server = await _readServer();
       if (rulings != _rulings) return await _flushOnce(); // 按新裁决重来。
       if (page != null) {
+        if (!await _stillLocal(page)) return false;
         final int? serverPage = server.recordedPage;
         if (serverPage != page) {
           if (serverPage != null &&
@@ -373,6 +387,7 @@ class KavitaProgressSync {
             return false;
           }
           await onSending?.call(page);
+          if (!await _stillLocal(page)) return false;
           if (rulings != _rulings) return await _flushOnce();
           _ownership.sending(page);
           await _api.saveProgress(

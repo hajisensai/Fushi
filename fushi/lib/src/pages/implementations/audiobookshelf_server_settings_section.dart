@@ -388,7 +388,24 @@ class _AudiobookshelfServerSettingsSectionState
         message: t.discovery_audiobookshelf_session_sign_in_failed(reason: ''),
       );
     }
-    if (!mounted) return;
+    if (!mounted) {
+      // 用户已离开设置页：换来的令牌照样存下（刷新令牌一换，旧的很快作废）。草稿可能已经
+      // 过时，只改这一台的令牌；期间又重新登录 / 退出过的不动。
+      final AppModel? appModel = _appModel;
+      if (appModel != null &&
+          tokens != null &&
+          tokens != currentTokens &&
+          _storedConfigs()[draftId]?.tokens == currentTokens) {
+        await appModel.discoveryHost.setDiscoveryAudiobookshelfServers(
+          replaceAudiobookshelfTokens(
+            appModel.prefsRepo.discoveryAudiobookshelfServers,
+            draftId,
+            tokens,
+          ),
+        );
+      }
+      return;
+    }
     final int index = _drafts.indexWhere((_AbsDraft d) => d.id == draftId);
     if (index < 0) return; // 连接期间用户删掉了这台服务器
     final _AbsDraft current = _drafts[index];

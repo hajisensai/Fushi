@@ -725,16 +725,13 @@ Future<void> _run(
   Future<void> idle() => pumpEventQueue(times: 30);
   bool asked = false;
   bool refused = false;
-  // 单设备那组断言从不弹窗；标记后按播放本来就要问，不混在一起。
-  if (!alone) {
-    device
-      ..cueless = <int>{
-        for (int i = 0; i < 20; i++)
-          if (random.nextBool()) i,
-      }
-      ..audioAt = random.nextInt(server.pages);
-    device.cueless.remove(device.audioAt);
-  }
+  device
+    ..cueless = <int>{
+      for (int i = 0; i < 20; i++)
+        if (random.nextBool()) i,
+    }
+    ..audioAt = random.nextInt(server.pages);
+  device.cueless.remove(device.audioAt);
   device
     ..onAudioSettled = oracle.audioSettled
     ..nextJump = (() => _Jump.values[random.nextInt(_Jump.values.length)])
@@ -893,6 +890,8 @@ Future<void> _run(
     } else if (op < 78) {
       await open(random.nextInt(4));
     } else if (op < 82) {
+      // 单设备那组断言从不弹窗；手动标记后按播放本来就要问，不混在一起。
+      if (alone) continue;
       final bool read = random.nextBool();
       oracle.log.add('user marks ${read ? 'read' : 'unread'}');
       oracle.marking = true;
@@ -1558,6 +1557,35 @@ void main() {
     }
   });
 
+  test('EPUB：标未读还没得到答复时清理缓存：不把标记之前的第 5 章推回去', () async {
+    final Directory tmp = Directory.systemTemp.createTempSync('kavita_inv_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final _Kavita server = _Kavita(20);
+    final _Epub device = await _Epub.create(server, db, tmp);
+    server.net = _Net.offline;
+    await device.open(() async => KavitaSyncAction.none);
+    await device.turn(5);
+    await pumpEventQueue();
+    await device.close();
+    server
+      ..net = _Net.online
+      ..holdNext = true;
+    final List<int> pushed = <int>[];
+    server.beforeDeviceWrite = pushed.add;
+    final Future<void> marked = device.mark(read: false);
+    await pumpEventQueue();
+    expect(server.replyPending, isTrue, reason: '前提：标记还没得到答复');
+    final Future<KavitaCacheCleanup> cleanup = device._service().clearCache();
+    await pumpEventQueue();
+    server.releaseReply();
+    await marked;
+    await cleanup;
+    expect((await device.local(), server.raw), (0, 0));
+    expect(pushed, <int>[0], reason: '只有标未读那一次写入');
+  });
+
   // 本机读到第 4 章，别的设备读到第 9 章；第 9 章没有句子，有声书留在第 4 章。
   group('EPUB：采用了服务器的章、有声书没能跟过来', () {
     late FushiDatabase db;
@@ -1681,6 +1709,67 @@ void main() {
       expect(server.raw, 9);
       expect(await db.getEpubBook('Book'), isNotNull);
       expect(await device.local(), 4);
+    });
+
+    for (final int other in <int>[2, 11]) {
+      final String moved = other < 9 ? '翻回第 2 章' : '读到第 11 章';
+      for (final bool hasCues in <bool>[false, true]) {
+        test('标记还在时关书，别的设备$moved（${hasCues ? '有' : '没有'}句子），重开采用后按播放：'
+            '${hasCues ? '音频已经过去，不问' : '先问'}', () async {
+          device.cueless = <int>{9, if (!hasCues) other};
+          await open();
+          expect(device.session!.audioBehindSection, 9, reason: '前提：标记还在');
+          await device.close();
+          server.write(other);
+          restart();
+          await open();
+          expect((asks, await device.local()), (0, other));
+          if (hasCues) {
+            expect(device.audioAt, other);
+            expect(device.session!.audioBehindSection, isNull);
+            return;
+          }
+          expect(device.session!.audioBehindSection, other);
+          await play();
+          expect((asks, server.raw), (1, other));
+          await device.close();
+          expect(server.raw, other);
+        });
+      }
+
+      test('音频离线带回旧章后关书，别的设备$moved，重开：先问，旧章不推', () async {
+        await open();
+        await device.close();
+        restart(net: _Net.offline);
+        await open();
+        await play();
+        await device.close();
+        server.write(other);
+        restart();
+        await open();
+        await device.close();
+        expect((asks, server.raw, await device.local()), (1, other, 4));
+      });
+    }
+
+    test('音频把正文带走后，用户自己跳去别的章（跳章、点「下一句」跨章）：照常推，不问', () async {
+      server.net = _Net.online;
+      await open();
+      server.net = _Net.offline;
+      await play();
+      server.net = _Net.online;
+      device.session!.onUserJumped(5, withAudio: true);
+      device.audioAt = 5;
+      await play();
+      expect((asks, server.raw), (0, 5));
+    });
+
+    test('只把正文跳回采用的那一章：有声书仍没跟过来，再按播放照样先问', () async {
+      await open();
+      device.session!.onUserJumped(9);
+      await device.turn(9);
+      await play();
+      await expectAskedNotPushed();
     });
 
     test('当场选了本机：推上去，之后音频接着走不再问', () async {

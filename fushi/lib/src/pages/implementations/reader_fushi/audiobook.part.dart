@@ -1056,6 +1056,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     return pausedOnTarget;
   }
 
+  /// 用户把音频挪到了另一章（面板跳章、上下句跨章、拖进度）：那是他挑的地方，正文跟过去不算
+  /// 「音频带走的」。还在音频原来那一章里挪的不算挑章，等同接着播。
+  void _handleUserAudioSeek(AudioCue? target) {
+    final AudiobookPlayerController? controller = _audiobook.controller;
+    final KavitaEpubSyncSession? sync = _session.kavitaSync;
+    if (target == null || controller == null || sync == null) return;
+    final int? section = _sectionOfCue(target);
+    if (section == null || _audioIsInSection(controller, section)) return;
+    sync.onUserJumped(section, withAudio: true);
+  }
+
   Future<void> _handleBoundarySkip(int delta) async {
     final AudiobookPlayerController? controller = _audiobook.controller;
     if (controller == null) return;
@@ -1074,6 +1085,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (targetCues.isEmpty) {
       // 歌词模式下正文面脱开：没有句子的章在歌词里不存在，不去挪停着的正文。
       if (_lyrics.mode) return;
+      _session.kavitaSync?.onUserJumped(targetSec);
       await _navigateToChapter(targetSec);
       return;
     }

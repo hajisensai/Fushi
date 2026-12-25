@@ -4735,6 +4735,9 @@ $liveConfigJs
   @override
   void onExplicitCueJump(AudioCue cue) => _handleExplicitCueJump(cue);
 
+  @override
+  void onUserAudioSeek(AudioCue? target) => _handleUserAudioSeek(target);
+
   /// 大跨度音频跳转的出发点 → 「跳转回退」历史（jump_history.part.dart）。
   @override
   void onBeforeAudioJump(int fromGlobalMs, JumpSource source) =>
