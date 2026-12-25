@@ -1021,8 +1021,12 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
   }
 
   /// 搜索框下一行：媒体域 chip（多域时常驻，决定查哪些来源）或游戏汉化筛选，行尾是
-  /// 「n 个来源 · 显示 m 条」。
-  Widget _buildFilterRow(BuildContext context, {required String? summary}) {
+  /// 「n 个来源 · 显示 m 条」；窄屏放不下两样，条数另起一行。
+  Widget _buildFilterRow(
+    BuildContext context, {
+    required bool wide,
+    required String? summary,
+  }) {
     final List<Widget> chips = <Widget>[
       if (widget.kinds.length > 1) ...<Widget>[
         FushiSelectableChip(
@@ -1051,34 +1055,49 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
     ];
     if (chips.isEmpty && summary == null) return const SizedBox.shrink();
     final double page = FushiDesignTokens.of(context).spacing.page;
+    final Widget chipBar = HorizontalDragScrollable(
+      child: SingleChildScrollView(
+        key: const ValueKey<String>('discovery_filter_bar'),
+        scrollDirection: Axis.horizontal,
+        primary: false,
+        padding: EdgeInsets.symmetric(horizontal: page),
+        child: Row(spacing: 8, children: chips),
+      ),
+    );
+    final Widget? count = summary == null
+        ? null
+        : Text(
+            summary,
+            key: const ValueKey<String>('discovery_results_summary'),
+            style: context.fushiType.bodyMedium.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          );
     return Padding(
       padding: const EdgeInsets.only(top: 12),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: HorizontalDragScrollable(
-              child: SingleChildScrollView(
-                key: const ValueKey<String>('discovery_filter_bar'),
-                scrollDirection: Axis.horizontal,
-                primary: false,
-                padding: EdgeInsets.symmetric(horizontal: page),
-                child: Row(spacing: 8, children: chips),
-              ),
+      child: wide
+          ? Row(
+              children: <Widget>[
+                Expanded(child: chipBar),
+                if (count != null)
+                  Padding(
+                    padding: EdgeInsetsDirectional.only(end: page),
+                    child: count,
+                  ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: <Widget>[
+                if (chips.isNotEmpty) chipBar,
+                if (count != null)
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: page),
+                    child: count,
+                  ),
+              ],
             ),
-          ),
-          if (summary != null)
-            Padding(
-              padding: EdgeInsetsDirectional.only(end: page),
-              child: Text(
-                summary,
-                key: const ValueKey<String>('discovery_results_summary'),
-                style: context.fushiType.bodyMedium.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-        ],
-      ),
     );
   }
 
@@ -1188,11 +1207,14 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
   Widget _fill(Widget child) =>
       SliverFillRemaining(hasScrollBody: false, child: child);
 
-  Widget _filterSlot(BuildContext context, {String? summary}) =>
-      SliverToBoxAdapter(
-        key: const ValueKey<String>('discovery_filter_slot'),
-        child: _buildFilterRow(context, summary: summary),
-      );
+  Widget _filterSlot(
+    BuildContext context, {
+    required bool wide,
+    String? summary,
+  }) => SliverToBoxAdapter(
+    key: const ValueKey<String>('discovery_filter_slot'),
+    child: _buildFilterRow(context, wide: wide, summary: summary),
+  );
 
   /// 当前状态的 sliver：没有来源 / 空闲 / 只能搜索 / 失败 / 加载 / 空 / 结果。
   List<Widget> _buildStateSlivers(
@@ -1226,7 +1248,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
       case _DiscoveryIdle.pickSource:
         final List<DiscoveryNextVolumeEntry> next = _shelf.next;
         return <Widget>[
-          _filterSlot(context),
+          _filterSlot(context, wide: wide),
           if (next.isNotEmpty &&
               widget.kinds.contains(DiscoveryMediaKind.novel))
             SliverSafeArea(
@@ -1253,7 +1275,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
         ];
       case _DiscoveryIdle.queryRequired:
         return <Widget>[
-          _filterSlot(context),
+          _filterSlot(context, wide: wide),
           _fill(
             FushiPlaceholderMessage(
               icon: FushiIcons.search,
@@ -1273,7 +1295,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
   }) {
     if (_error != null) {
       return <Widget>[
-        _filterSlot(context),
+        _filterSlot(context, wide: wide),
         _fill(
           FushiPlaceholderMessage(
             key: const ValueKey<String>('discovery_load_error'),
@@ -1301,7 +1323,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
     );
     if (_loading && _entries.isEmpty) {
       return <Widget>[
-        _filterSlot(context),
+        _filterSlot(context, wide: wide),
         breadcrumb,
         SliverToBoxAdapter(
           child: Padding(
@@ -1314,7 +1336,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
     }
     if (_entries.isEmpty) {
       return <Widget>[
-        _filterSlot(context),
+        _filterSlot(context, wide: wide),
         breadcrumb,
         // BUG-1770：「一个源都没成功，而且有失败」不是「没有结果」——整源失败显示
         // 成「无结果」，用户会以为那个目录是空的。
@@ -1360,7 +1382,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
       date: items.any((DiscoveryResourceItem e) => e.dateText != null),
     );
     return <Widget>[
-      _filterSlot(context, summary: summary),
+      _filterSlot(context, wide: wide, summary: summary),
       breadcrumb,
       if (_failedSourceIds.isNotEmpty)
         SliverToBoxAdapter(

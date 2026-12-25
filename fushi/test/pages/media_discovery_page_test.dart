@@ -382,6 +382,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('窄屏：结果条数另起一行，不挤掉筛选按钮', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpPage(
+      tester,
+      kinds: const <DiscoveryMediaKind>[
+        DiscoveryMediaKind.game,
+        DiscoveryMediaKind.novel,
+      ],
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('discovery_search_field')),
+      'hit',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    final Rect bar = tester.getRect(
+      find.byKey(const ValueKey<String>('discovery_filter_bar')),
+    );
+    expect(bar.width, 390);
+    expect(
+      tester
+          .getRect(
+            find.byKey(const ValueKey<String>('discovery_results_summary')),
+          )
+          .top,
+      greaterThanOrEqualTo(bar.bottom),
+    );
+  });
+
   testWidgets('选只支持搜索的来源：提示要关键词，仍不发请求', (WidgetTester tester) async {
     await pumpPage(tester);
 
