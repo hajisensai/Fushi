@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T04:56:45Z",
+ "generatedAt": "2026-12-25T05:21:33Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "7be616067632bd1ddf813fc555d47acd2cc05def",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "613a4e6b72f4bae3b22518d5e43a1f63454317d0",
    "unknown": false,
-   "publishedAt": "2026-12-25T04:56:25Z",
+   "publishedAt": "2026-12-25T05:21:17Z",
    "testflight": true,
    "baseSeq": 40183,
    "prs": [
@@ -27,8 +27,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289191"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -76,17 +75,9 @@
    "unknown": false,
    "publishedAt": "2026-12-25T00:27:17Z",
    "testflight": true,
-   "baseSeq": 39644,
+   "baseSeq": 39774,
    "prs": [
-    5808,
-    5802,
-    5800,
-    5798,
-    5797,
-    5656,
-    5793,
-    5788,
-    5762
+    5808
    ],
    "direct": [],
    "truncated": false,
@@ -102,42 +93,6 @@
     },
     "ios": {
      "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 39644,
-   "version": "3.4.2",
-   "sha": "5d3e552731d32ccf2e0fda92f1d9ce1386f5fb4c",
-   "unknown": false,
-   "publishedAt": "2026-12-24T17:25:17Z",
-   "testflight": false,
-   "baseSeq": 39578,
-   "prs": [
-    5655
-   ],
-   "direct": [
-    {
-     "sha": "362dd5f16891287625f21f4186c33cd5a8671aa3",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 1ca880160 [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
     }
    }
   }
@@ -161,101 +116,20 @@
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401597"
    },
    "windows": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
    },
    "macos": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
    },
    "ios": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
    }
   }
  },
  "prs": {
-  "5655": {
-   "number": 5655,
-   "title": "第四批集成：桌面 GPU 加速、字幕整行排版与 14 个小 PR",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T10:44:31Z",
-   "additions": 9611,
-   "deletions": 3909,
-   "labels": []
-  },
-  "5656": {
-   "number": 5656,
-   "title": "iOS 过审拆分（#5492）合到最新代码",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T15:08:16Z",
-   "additions": 22584,
-   "deletions": 18713,
-   "labels": []
-  },
-  "5762": {
-   "number": 5762,
-   "title": "云端机器五项合并（#5698 #5637 #5688 #5665 #5708）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T13:21:58Z",
-   "additions": 1930,
-   "deletions": 324,
-   "labels": []
-  },
-  "5788": {
-   "number": 5788,
-   "title": "fix(sched): 推给云端的快照只传差异，不再每次整份重传（BUG-6439）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T13:50:03Z",
-   "additions": 141,
-   "deletions": 10,
-   "labels": []
-  },
-  "5793": {
-   "number": 5793,
-   "title": "云端：分析按目录拆开派、启动不再误隔离、节点自动清缓存（合 #5613 #5791）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T14:44:10Z",
-   "additions": 903,
-   "deletions": 135,
-   "labels": []
-  },
-  "5797": {
-   "number": 5797,
-   "title": "sched: 云端批次加大、原生库编完就共享、退回后跑绿不再重跑（BUG-6446/6447/6448）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T15:21:16Z",
-   "additions": 906,
-   "deletions": 62,
-   "labels": []
-  },
-  "5798": {
-   "number": 5798,
-   "title": "fix(sched): 内存拒收后缩小的批按 worker 实测空间恢复（BUG-6441）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T15:33:53Z",
-   "additions": 200,
-   "deletions": 10,
-   "labels": []
-  },
-  "5800": {
-   "number": 5800,
-   "title": "sched: 冷准备按实测估，云端机器划算才叫（BUG-6450/6451）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T15:52:49Z",
-   "additions": 671,
-   "deletions": 82,
-   "labels": []
-  },
-  "5802": {
-   "number": 5802,
-   "title": "fix(lints): 检查插件每个库只解析一遍，代码分析内存 12～15 GB 降到 9 GB（BUG-6470）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T16:39:22Z",
-   "additions": 321,
-   "deletions": 29,
-   "labels": []
-  },
   "5808": {
    "number": 5808,
    "title": "集成：安全与数据审查第一批（#5767～#5785）及复审修复",
