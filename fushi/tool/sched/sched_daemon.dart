@@ -95,7 +95,8 @@ import 'sched_remote_cloud.dart'
         createCloudRemotes,
         schedAssistRuns,
         schedCloudAssistMachines,
-        schedCloudConfigPath;
+        schedCloudConfigPath,
+        schedCodexConfigPath;
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort;
 import 'sched_stats.dart'
@@ -262,7 +263,10 @@ class _Session {
   final SchedWire wire;
   final int pid;
   final String purpose;
-  bool get cloudOk => purpose.endsWith(kSchedCloudPurposeSuffix);
+  late final Set<SchedCloudProvider> cloudProviders = schedCloudProviders(
+    purpose,
+  );
+  bool get cloudOk => cloudProviders.isNotEmpty;
 
   /// The client's kSchedGeneration (its hello).
   final int generation;
@@ -1816,7 +1820,7 @@ class SchedDaemon {
         capMb: ask.capMb,
         memScope: _memScopeOf(work),
         flutterVersion: ask.flutterVersion,
-        cloudOk: ask.session.cloudOk,
+        cloudProviders: ask.session.cloudProviders,
       );
 
   /// A request that could not be handled gets a definite end.
@@ -2802,7 +2806,7 @@ class SchedDaemon {
       blockedSinceUs: j.blockedSinceUs,
       priority: j.priority,
       assistHosted: j.assistHosted,
-      cloudOk: j.cloudOk,
+      cloudProviders: j.session.cloudProviders,
       memShortWhy: <String, String>{
         ...room.why,
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
@@ -4674,7 +4678,8 @@ class SchedDaemon {
   /// The workers config and the cloud nodes' beside it, as last changed.
   static String _stampOf(String path) =>
       '${File(path).statSync().modified} '
-      '${File(schedCloudConfigPath(path)).statSync().modified}';
+      '${File(schedCloudConfigPath(path)).statSync().modified} '
+      '${File(schedCodexConfigPath(path)).statSync().modified}';
 
   void _onTick() {
     if (_stopped) return;

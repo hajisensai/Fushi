@@ -553,7 +553,13 @@ const int kSchedProtocol = 1;
 /// scheduler had its whole merge gate queue on the owner's machines while
 /// every cloud machine was off and none was asked for. A daemon that does not
 /// know the word gets the old hello. Message fields unchanged.
-const int kSchedGeneration = 70;
+///
+/// 71: Codex cloud machines (codex-N) as nodes of their own provider
+/// (sched_model.dart SchedCloudProvider, only with a codex.local.json beside
+/// the workers config): their own mailbox, woken by the Codex CLI, and only
+/// for clients whose hello purpose names them; +cloud alone still means
+/// Claude's. Message fields unchanged.
+const int kSchedGeneration = 71;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

@@ -9,7 +9,12 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/local_gate.dart'
+    show gateChildEnvironment, gateCloudEnvironment;
+import '../../tool/sched/sched_model.dart';
+import '../../tool/sched/sched_policy.dart' show schedRemoteCandidates;
 import '../../tool/test_flow/cloud_credit.dart';
+import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
 
 void main() {
   late Directory dir;
@@ -59,6 +64,103 @@ void main() {
 
   CloudCredit credit([Map<String, Set<String>>? hosted]) =>
       cloudCredit(dir, skippedByHosted: hosted);
+
+  test('each provider shares its own measurements and checks every suite', () {
+    for (final SchedCloudProvider provider in SchedCloudProvider.values) {
+      final String node = provider.nodeName(16);
+      expect(SchedCloudProvider.ofNode(node), provider);
+      expect(schedMeasuredAs(node), provider.prefix);
+      batch([testDone(), runDone], node: node);
+      expect(credit().ran, isTrue);
+      expect(credit().why, isEmpty);
+      expect(cloudUnproven(dir, skippedByHosted: null).used, isTrue);
+      batch([testDone(skipped: true), runDone], node: node);
+      expect(credit().why.single, contains('was skipped'));
+      expect(cloudUnproven(dir, skippedByHosted: null).why.keys, [suite]);
+      batch([testDone()], node: node);
+      expect(credit().why.single, contains('cut off'));
+      File('${dir.path}/batch-1.$node.jsonl').deleteSync();
+      expect(credit().why.single, contains('no event log'));
+      expect(cloudUnproven(dir, skippedByHosted: null).why.keys, [suite]);
+      expect(cloudAnalyzeUnproven(node, 0, ''), isNotNull);
+      expect(cloudAnalyzeUnproven(node, 1, 'No issues found!'), isNotNull);
+      expect(cloudAnalyzeUnproven(node, 0, 'No issues found!'), isNull);
+    }
+    for (final String other in [
+      'codex',
+      'codex-0',
+      'codex-01',
+      'cloud-1-old',
+      'ssh-codex-1',
+    ]) {
+      expect(SchedCloudProvider.ofNode(other), isNull);
+      expect(schedMeasuredAs(other), other);
+    }
+  });
+
+  test('old gates only authorize Claude and new gates opt in per provider', () {
+    const String claude = 'cloud-1';
+    const String codex = 'codex-1';
+    final List<SchedNode> nodes = [
+      for (final String name in [claude, codex])
+        SchedNode(
+          name: name,
+          platform: DistPlatform.linux,
+          capabilities: const {},
+          slots: 1,
+          cloud: true,
+          flutterVersion: '1.0.0',
+        ),
+    ];
+    Set<String> candidates(String purpose) => schedRemoteCandidates(
+      SchedJob(
+        id: 'j',
+        session: 's',
+        kind: SchedJobKind.test,
+        submittedUs: 0,
+        pending: const [SchedUnit(id: 0, path: suite, weightMs: 1)],
+        memMb: 100,
+        capMb: 100,
+        flutterVersion: '1.0.0',
+        remoteAllowed: true,
+        cloudProviders: schedCloudProviders(purpose),
+      ),
+      nodes,
+    );
+
+    expect(candidates(schedPurpose('dist_test', const {})), {claude, codex});
+    expect(candidates(schedPurpose('dist_test', {kSchedPriorityEnv: 'gate'})), {
+      claude,
+    });
+    for (final bool assist in [false, true]) {
+      final String base = assist ? kSchedAssistPurpose : 'dist_test';
+      expect(candidates('$base +cloud'), {claude});
+      expect(
+        candidates(schedPurpose(base, gateChildEnvironment(null))),
+        isEmpty,
+      );
+      for (final Set<String> allowed in <Set<String>>[
+        {},
+        {claude},
+        {codex},
+        {claude, codex},
+      ]) {
+        final Map<String, String> env = gateChildEnvironment(
+          gateCloudEnvironment(assist, allowed),
+        );
+        final String purpose = schedPurpose(base, env);
+        expect(schedAssists(purpose), assist);
+        expect(candidates(purpose), allowed);
+        // A pre-Codex client won't see the opt-in.
+        env.remove(kSchedGateCodexEnv);
+        env[kSchedPriorityEnv] = 'normal';
+        expect(
+          candidates(schedPurpose(base, env)),
+          allowed.intersection({claude}),
+        );
+      }
+    }
+  });
 
   test('everything ran and passed: it counts', () {
     batch(<Map<String, Object?>>[testDone(), runDone]);

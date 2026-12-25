@@ -684,7 +684,7 @@ bool schedWorthAsking(
   if (work.isEmpty) return false;
   final List<SchedNode> cloud = <SchedNode>[
     for (final SchedNode n in world.nodes)
-      if (n.cloud) n,
+      if (n.cloud && jobs.any((SchedJob j) => _scopeBar(j, n) == null)) n,
   ];
   if (cloud.first.name == node.name &&
       !cloud.any(
@@ -701,6 +701,7 @@ bool schedWorthAsking(
   for (final SchedNode n in world.nodes) {
     if (n.name == node.name) continue;
     if (arrivingMs[n.name] case final int inMs) {
+      if (!jobs.any((SchedJob j) => _scopeBar(j, n) == null)) continue;
       for (int i = 0; i < n.slots; i++) {
         slots.add((fromMs: comes(n, inMs).toDouble(), speed: n.speed));
       }
@@ -785,7 +786,8 @@ String? _scopeBar(SchedJob job, SchedNode node) {
   if (!node.local && !job.remoteAllowed) {
     return job.remoteWhy ?? 'remote not allowed';
   }
-  if (node.cloud && !job.cloudOk) {
+  if (node.cloud &&
+      !job.cloudProviders.contains(SchedCloudProvider.ofNode(node.name))) {
     return 'a cloud machine, and a commit status may come of this job';
   }
   if (node.cloud &&
@@ -1734,7 +1736,7 @@ SchedJob _jobWith(
   memShortCongested: j.memShortCongested,
   priority: j.priority,
   assistHosted: j.assistHosted,
-  cloudOk: j.cloudOk,
+  cloudProviders: j.cloudProviders,
 );
 
 SchedJob _jobStarted(SchedJob j, SchedPlacement p) {

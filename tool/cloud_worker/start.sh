@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What a Claude cloud session runs to serve the local scheduler as a worker
+# What a cloud session runs to serve the local scheduler as a worker
 # (docs/agent/cloud-units.md): from the mailbox repository's checkout,
 #
 #   bash <this file>
@@ -13,23 +13,38 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 box=$(git rev-parse --show-toplevel)
 log=${FUSHI_CLOUD_LOG:-/tmp/fushi-cloud-worker.log}
 wait=${FUSHI_CLOUD_WAIT:-540}
-flutter=${FUSHI_CLOUD_FLUTTER:-/opt/fushi-cloud/flutter}
-packages=${FUSHI_CLOUD_PACKAGES:-/opt/fushi-cloud/seed/.dart_tool/package_config.json}
+# shellcheck source=../cloud_units/env.sh
+. "$here/../cloud_units/env.sh"
+flutter=$FUSHI_CLOUD_FLUTTER
+packages=$FUSHI_CLOUD_PACKAGES
 
 if [ "${1:-}" = work ]; then
   if [ ! -x "$flutter/bin/dart" ] || [ ! -f "$packages" ]; then
     bash "$here/../cloud_units/setup.sh"
+    # Re-import CHROME_PATH after a user-local install.
+    # shellcheck source=../cloud_units/env.sh
+    . "$here/../cloud_units/env.sh"
   fi
   # Also on a disk that an older setup.sh made. Without it every job sent here
   # fails after ten minutes of preparing: better not to serve at all.
   bash "$here/../cloud_units/toolchain.sh"
-  export PATH="$flutter/bin:$PATH"
   exec "$flutter/bin/dart" --packages="$packages" \
     "$here/../../fushi/tool/cloud_worker.dart" --box="$box" \
     --idle-minutes="${FUSHI_CLOUD_IDLE_MINUTES:-20}"
 fi
 
-running() { [ -f "$log.pid" ] && kill -0 "$(cat "$log.pid")" 2> /dev/null; }
+# Container PID 1 may not reap exited children. kill -0 also succeeds on
+# zombies, so check the process state before asking the session to wait again.
+running() {
+  local pid stat
+  [ -f "$log.pid" ] || return 1
+  read -r pid < "$log.pid" || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2> /dev/null || return 1
+  if [ -r "/proc/$pid/stat" ]; then
+    read -r stat < "/proc/$pid/stat" || return 1
+    [[ ${stat##*) } != Z\ * ]] || return 1
+  fi
+}
 if ! running; then
   if [ -f "$log.pid" ]; then
     # The one started by the call before has ended.

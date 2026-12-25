@@ -76,6 +76,7 @@ void main() {
   CloudWorker worker(
     String name, {
     Duration idle = const Duration(seconds: 5),
+    bool failRead = false,
     Map<String, String> environment = const <String, String>{},
   }) {
     final String home = '${tmp.path}/home-$name';
@@ -83,7 +84,9 @@ void main() {
     final String checkout = '${tmp.path}/box-$name';
     git(<String>['clone', '--quiet', mailbox(), checkout]);
     return CloudWorker(
-      box: CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
+      box: failRead
+          ? _ReadFailureBox(repo: checkout, remote: 'origin', scratch: tmp)
+          : CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
       home: home,
       scripts: '${Directory.current.path}/tool/dist_test',
       idleFor: idle,
@@ -119,6 +122,23 @@ void main() {
   }
 
   group('机器与信箱（Linux，机器端用 bash 与 /proc）', () {
+    test(
+      'a failed poll does not suppress the pending ready heartbeat',
+      () async {
+        final CloudLink l = link();
+        await l.offer();
+        final CloudWorker w = worker(
+          'failed-read',
+          failRead: true,
+          idle: const Duration(seconds: 1),
+        );
+        final Future<bool> served = w.serve();
+        expect(await served, isTrue);
+        final _ReadFailureBox box = w.box as _ReadFailureBox;
+        expect(box.sentWhileOffline, isTrue);
+      },
+    );
+
     test('一台机器接连做几件活：输出、错误输出、退出码、标准输入都原样回来', () async {
       final CloudLink l = link();
       await l.offer();
@@ -736,7 +756,11 @@ void main() {
       answer = null;
     });
 
-    CloudSchedRemote node(int k) => CloudSchedRemote(
+    CloudSchedRemote node(
+      int k, {
+      SchedCloudProvider provider = SchedCloudProvider.claude,
+    }) => CloudSchedRemote(
+      provider: provider,
       link: CloudLink(machine: k, box: end('pc-$k'), clock: () => now),
       make: (DistWorkerConfig _) => throw StateError('no machine'),
       forget: (DistWorkerConfig _) {},
@@ -754,6 +778,27 @@ void main() {
       n.wanted(waiting, log: (String _) => logged.complete());
       await logged.future.timeout(const Duration(seconds: 5), onTimeout: () {});
     }
+
+    test(
+      'Codex: no duplicate paid wake across daemon restarts or CLI failures',
+      () async {
+        const Duration work = Duration(minutes: 12);
+        CloudSchedRemote codex() => node(1, provider: SchedCloudProvider.codex);
+        await want(codex(), work);
+        expect(fired, 1);
+        now = now.add(kSchedCloudWakePatience);
+        codex().wanted(work, log: fail);
+        expect(codex().coming, isFalse);
+        now = now.add(kSchedCloudWakeRest);
+        answer = (again: false, why: 'CLI not installed');
+        await want(codex(), work);
+        expect(fired, 2);
+        now = now.add(kSchedCloudWakePatience);
+        codex().wanted(work, log: fail);
+        expect(codex().coming, isFalse);
+        expect(fired, 2);
+      },
+    );
 
     test('叫过就等它，三次没人来就歇着；等的记录换个调度器也认', () async {
       const Duration work = Duration(minutes: 1);
@@ -914,6 +959,25 @@ void main() {
     expect(schedCloudCounts(workers), isFalse, reason: '读不懂就当没有');
   });
 
+  test(
+    'Codex: CLI stream disconnect after thread.started is not a refused wake',
+    () async {
+      final StreamController<List<int>> out = StreamController<List<int>>();
+      final Future<String?> ack = schedCodexThread(out.stream);
+      out.add(utf8.encode('progress\n{"type":"thread.star'));
+      out.add(utf8.encode('ted","thread_id":"a-b"}\n'));
+      expect(await ack, 'a-b');
+      out.addError(const SocketException('disconnected'));
+      await out.close();
+      expect(
+        await schedCodexThread(
+          Stream<List<int>>.value(utf8.encode('{"type":"error"}')),
+        ),
+        isNull,
+      );
+    },
+  );
+
   test('坏的云端配置只丢云端节点，ssh 节点照常', () {
     final File workers = File('${tmp.path}/workers.json')
       ..writeAsStringSync(
@@ -950,6 +1014,49 @@ void main() {
 
     cloud.writeAsStringSync(jsonEncode(good));
     expect(names(), <String>['mac', CloudSchedRemote.nodeName(1)]);
+
+    final File codex = File(schedCodexConfigPath(workers.path));
+    final Map<String, Object?> cfg = <String, Object?>{
+      'machines': 1,
+      'box': 'https://github.com/example/ci.git',
+      'env': 'workspace~asenvcfg_demo',
+    };
+    codex.writeAsStringSync('{');
+    expect(names(), <String>['mac', 'cloud-1']);
+    for (final Map<String, Object?> invalid in <Map<String, Object?>>[
+      <String, Object?>{...cfg, 'env': '--help'},
+      <String, Object?>{...cfg, 'machines': 0},
+      <String, Object?>{
+        ...cfg,
+        'box': 'https://github.com/example/fushi-cloud-box.git',
+      },
+      <String, Object?>{...cfg, 'countForCi': 1},
+    ]) {
+      codex.writeAsStringSync(jsonEncode(invalid));
+      expect(names(), <String>['mac', 'cloud-1']);
+    }
+    codex.writeAsStringSync(jsonEncode(cfg));
+    expect(names(), <String>['mac', 'cloud-1', 'codex-1']);
+    expect(schedCloudAssistNodeNames(workers.path), <String>[
+      'cloud-1',
+      'codex-1',
+    ]);
+    expect(daemon.remotes(workers.absolute.path).last.make().name, 'codex-1');
+    cloud.writeAsStringSync('{');
+    expect(names(), <String>['mac', 'codex-1']);
+    cloud.writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        ...good,
+        'box': 'git@github.com:Example/CI.git',
+      }),
+    );
+    expect(names(), <String>['mac', 'cloud-1']);
+    cloud.writeAsStringSync(jsonEncode(good));
+    codex.writeAsStringSync(
+      jsonEncode(<String, Object?>{...cfg, 'countForCi': false}),
+    );
+    expect(schedCloudAssistNodeNames(workers.path), <String>['cloud-1']);
+    codex.deleteSync();
     // Which changes leave the nodes there are alone (BUG-6427).
     List<String> specs() => <String>[
       for (final SchedRemoteEntry r in daemon.remotes(workers.absolute.path))
@@ -1290,4 +1397,34 @@ class _Machine implements SchedRemote {
 
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The first read claims the slot. Every poll after that fails, while
+/// publishing still works. The final closed message is not a heartbeat.
+class _ReadFailureBox extends CloudBox {
+  _ReadFailureBox({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+  });
+  bool claimed = false;
+  bool sentWhileOffline = false;
+  @override
+  Future<Map<String, String>> tips() async {
+    if (claimed) throw CloudBoxError('ls-remote timed out');
+    return super.tips();
+  }
+
+  @override
+  Future<void> publish(
+    String branch,
+    Map<String, String> files, {
+    String? expect,
+  }) async {
+    await super.publish(branch, files, expect: expect);
+    final CloudOut? out = CloudOut.decode(await read(files[kCloudStateFile]!));
+    if (claimed && out != null && !out.closed && out.hello.isNotEmpty)
+      sentWhileOffline = true;
+    claimed = true;
+  }
 }

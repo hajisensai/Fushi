@@ -22,7 +22,8 @@ mode=${1:?$usage}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "${2:?$usage}"
 root=$PWD
-export PATH="${FUSHI_CLOUD_FLUTTER:-/opt/fushi-cloud/flutter}/bin:$PATH"
+# shellcheck source=env.sh
+. "$here/env.sh"
 
 case "$mode" in
   deps)

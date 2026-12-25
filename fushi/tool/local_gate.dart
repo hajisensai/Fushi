@@ -155,12 +155,19 @@ import 'sched/sched_launch.dart'
 import 'sched/sched_model.dart'
     show
         kSchedAssistCloudEnv,
+        kSchedAssistPurpose,
+        kSchedGateCodexEnv,
+        SchedCloudProvider,
         kSchedNoCloudEnv,
         SchedPriority,
         kSchedPriorityEnv,
         localGatePriority;
 import 'sched/sched_remote_cloud.dart'
-    show schedAssistUnits, schedCloudAssistMachines, schedCloudCounts;
+    show
+        schedAssistUnits,
+        schedCloudAssistMachines,
+        schedCloudAssistNodeNames,
+        schedCloudCounts;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'sched/sched_worker_config.dart';
 import 'test_flow/cloud_credit.dart';
@@ -1472,15 +1479,33 @@ Future<_Ran> _runDistTest(
       kAssistOutputEnv: args
           .singleWhere((a) => a.startsWith('--output-dir='))
           .substring('--output-dir='.length),
-    if (options.assistHosted &&
-        schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp)))
-      kSchedAssistCloudEnv: '1',
-    if (cloud) kSchedNoCloudEnv: '',
+    if (cloud || options.assistHosted)
+      ...gateCloudEnvironment(
+        options.assistHosted,
+        schedCloudAssistNodeNames(
+          heavyOffloadConfig(Platform.environment, _toolApp),
+        ),
+      ),
     if ((cloud || options.assistHosted) && gateHeadUsesShared('$cwd/tool'))
       kSchedScopeEnv: 'shared',
     if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,
   },
 );
+
+/// A gate can be newer than dist_test in its target checkout. Only authorize
+/// the old +cloud spelling when the owner lets Claude count. An older client
+/// ignores the Codex opt-in, so the daemon will never send it to codex-N.
+Map<String, String> gateCloudEnvironment(bool assist, Iterable<String> nodes) {
+  final Set<SchedCloudProvider?> providers = nodes
+      .map(SchedCloudProvider.ofNode)
+      .toSet();
+  return <String, String>{
+    if (providers.contains(SchedCloudProvider.claude))
+      if (assist) kSchedAssistCloudEnv: '1' else kSchedNoCloudEnv: '',
+    if (providers.contains(SchedCloudProvider.codex))
+      kSchedGateCodexEnv: assist ? kSchedAssistPurpose : 'dist_test',
+  };
+}
 
 /// The first scheduler generation whose clients say that a run, one in a
 /// hosted shard's place included, may go to a cloud machine.
@@ -1520,7 +1545,15 @@ bool _gateOnCloud(LocalGateOptions options) =>
 /// The nodes an analyze in parts may go to: every one but this machine, which
 /// the parts would keep busier than one whole run (each resolves most of the
 /// app again). Empty: none.
-List<String> _gateOtherNodes() {
+List<String> _gateOtherNodes(String app) {
+  // The target checkout parses --workers itself. Older clients cannot name
+  // Codex nodes, even if this gate and the shared daemon both know them.
+  final File record = File('$app/tool/$kSchedGenerationFile');
+  final bool canNameCodex =
+      record.existsSync() &&
+      (schedParseGenerationRecord(record.readAsStringSync())?.generation ??
+              0) >=
+          68;
   final String? config = heavyOffloadConfig(Platform.environment, _toolApp);
   if (config == null) return const <String>[];
   try {
@@ -1529,7 +1562,10 @@ List<String> _gateOtherNodes() {
         File(config).readAsStringSync(),
       ))
         if (w.kind != DistWorkerKind.local) w.name,
-      for (int k = 1; k <= schedCloudAssistMachines(config); k++) 'cloud-$k',
+      for (final String node in schedCloudAssistNodeNames(config))
+        if (canNameCodex ||
+            SchedCloudProvider.ofNode(node) != SchedCloudProvider.codex)
+          node,
     ];
   } on DistConfigError {
     return const <String>[];
@@ -1555,7 +1591,12 @@ final String _toolApp = File(Platform.script.toFilePath()).parent.parent.path;
 /// that stand in for hosted shards (sched_model.dart kSchedAssistCloudEnv)
 /// and what [own] says may, by its own [kSchedNoCloudEnv] (_runDistTest).
 Map<String, String> gateChildEnvironment(Map<String, String>? own) =>
-    <String, String>{kSchedNoCloudEnv: '1', ...?own};
+    <String, String>{
+      kSchedNoCloudEnv: '1',
+      kSchedGateCodexEnv: '0',
+      kSchedAssistCloudEnv: '0',
+      ...?own,
+    };
 
 /// Runs [exe] in [cwd], output to [log] and returned (stdout + stderr).
 ///
@@ -2689,7 +2730,7 @@ Future<int> _gate(LocalGateOptions o) async {
                 : const <String>[];
             final List<String> others = parts.isEmpty
                 ? const <String>[]
-                : _gateOtherNodes();
+                : _gateOtherNodes(app);
             if (others.isNotEmpty) {
               final Map<String, ({int exitCode, String output})> runs =
                   <String, ({int exitCode, String output})>{};

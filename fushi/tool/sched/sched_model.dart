@@ -91,6 +91,26 @@ enum SchedPriority {
   }
 }
 
+/// The same spelling must identify a cloud result to the scheduler and to
+/// the gate that checks its event log. Only the slot number varies.
+enum SchedCloudProvider {
+  claude('cloud'),
+  codex('codex');
+
+  const SchedCloudProvider(this.prefix);
+  final String prefix;
+
+  String nodeName(int machine) => '$prefix-$machine';
+
+  static final Map<String, SchedCloudProvider> _byPrefix = {
+    for (final SchedCloudProvider provider in values) provider.prefix: provider,
+  };
+  static final RegExp _node = RegExp(r'^(.+)-[1-9]\d*$');
+
+  static SchedCloudProvider? ofNode(String name) =>
+      _byPrefix[_node.firstMatch(name)?[1]];
+}
+
 /// Same-generation assisted test clients identify themselves at hello.
 /// Cross-generation delegates retain their existing normal scheduling.
 const String kSchedAssistPurpose = 'dist_assist';
@@ -109,18 +129,49 @@ const String kSchedCloudPurposeSuffix = ' +cloud';
 const String kSchedNoCloudEnv = 'FUSHI_SCHED_NO_CLOUD';
 const String kSchedAssistCloudEnv = 'FUSHI_SCHED_ASSIST_CLOUD';
 
+/// A pre-Codex gate verifies only cloud-N. Preserve its +cloud as Claude
+/// alone, even when that gate talks to a new daemon via a shared scheduler.
+/// An older dist_test ignores the new variable and can only request Claude.
+const String kSchedGateCodexEnv = 'FUSHI_SCHED_GATE_CODEX';
+const String _codexSuffix = ' +codex';
+
 String schedPurpose(String purpose, Map<String, String> environment) {
-  final bool cloud = purpose == kSchedAssistPurpose
+  final bool assist = purpose == kSchedAssistPurpose;
+  final bool claude = assist
       ? environment[kSchedAssistCloudEnv] == '1'
       : (environment[kSchedNoCloudEnv] ?? '').isEmpty;
-  return cloud ? '$purpose$kSchedCloudPurposeSuffix' : purpose;
+  final bool codex =
+      environment[kSchedGateCodexEnv] == purpose ||
+      (!assist &&
+          !environment.containsKey(kSchedPriorityEnv) &&
+          !environment.containsKey(kSchedNoCloudEnv) &&
+          !environment.containsKey(kSchedGateCodexEnv));
+  return '$purpose${codex ? _codexSuffix : ''}${claude ? kSchedCloudPurposeSuffix : ''}';
+}
+
+Set<SchedCloudProvider> schedCloudProviders(String purpose) {
+  if (purpose.endsWith('$_codexSuffix$kSchedCloudPurposeSuffix')) {
+    return const <SchedCloudProvider>{
+      SchedCloudProvider.claude,
+      SchedCloudProvider.codex,
+    };
+  }
+  if (purpose.endsWith(kSchedCloudPurposeSuffix)) {
+    return const <SchedCloudProvider>{SchedCloudProvider.claude};
+  }
+  if (purpose.endsWith(_codexSuffix)) {
+    return const <SchedCloudProvider>{SchedCloudProvider.codex};
+  }
+  return const <SchedCloudProvider>{};
 }
 
 /// Whether a session of hello [purpose] runs a unit in a hosted shard's
 /// place, with or without the cloud machines.
 bool schedAssists(String purpose) =>
     purpose == kSchedAssistPurpose ||
-    purpose == '$kSchedAssistPurpose$kSchedCloudPurposeSuffix';
+    purpose == '$kSchedAssistPurpose$kSchedCloudPurposeSuffix' ||
+    purpose == '$kSchedAssistPurpose$_codexSuffix' ||
+    purpose == '$kSchedAssistPurpose$_codexSuffix$kSchedCloudPurposeSuffix';
 
 /// Suites of the app that come out differently on a cloud machine because of
 /// the machine, not the code, and what about it: they run elsewhere, so that
@@ -172,11 +223,10 @@ const String kSchedCloudWholeAnalyze =
 /// few MB less free than at the probe turned it away.
 const int kSchedCloudAnalyzeMb = 12800;
 
-/// Whose measurements node [name] goes by: its own, but the cloud machines'
-/// together. They are all alike and each is gone within hours, so what one
-/// was killed by, the next would be too.
+/// Share measurements among transient slots of the same provider. Different
+/// cloud images can have different limits and preparation costs.
 String schedMeasuredAs(String name) =>
-    RegExp(r'^cloud-\d+$').hasMatch(name) ? 'cloud' : name;
+    SchedCloudProvider.ofNode(name)?.prefix ?? name;
 
 /// Assistance may use spare capacity but never outrank foreground work.
 int schedServiceRank(SchedPriority priority, bool assist) =>
@@ -781,12 +831,17 @@ class SchedJob {
     this.memShortCongested = const <String>{},
     this.priority = SchedPriority.normal,
     this.assistHosted = false,
-    this.cloudOk = false,
-  });
+    bool cloudOk = false,
+    Set<SchedCloudProvider>? cloudProviders,
+  }) : cloudProviders =
+           cloudProviders ??
+           (cloudOk
+               ? const <SchedCloudProvider>{SchedCloudProvider.claude}
+               : const <SchedCloudProvider>{});
 
-  /// Its results stay on this machine, so a cloud machine may find them
-  /// ([kSchedCloudPurposeSuffix]).
-  final bool cloudOk;
+  /// Only the providers this client can verify ([schedCloudProviders]).
+  final Set<SchedCloudProvider> cloudProviders;
+  bool get cloudOk => cloudProviders.isNotEmpty;
 
   final String id;
 
