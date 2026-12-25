@@ -88,31 +88,35 @@ void main() {
   }
 
   group('本机这一端', () {
-    test('两家的原生库互相抄：只抄自己编的，变了才再抄（BUG-6873）', () async {
-      final Map<String, String> boxes = <String, String>{
-        for (final String p in <String>['claude', 'codex'])
-          p: '${tmp.path}/$p-mailbox.git',
-      };
+    test('Claude 编的原生库抄给 Codex，变了才再抄；'
+        'Codex 编的从不进 Claude 的信箱（BUG-6873）', () async {
+      const SchedCloudProvider a = SchedCloudProvider.claude;
+      const SchedCloudProvider b = SchedCloudProvider.codex;
+      final Map<SchedCloudProvider, String> boxes =
+          <SchedCloudProvider, String>{
+            for (final SchedCloudProvider p in SchedCloudProvider.values)
+              p: '${tmp.path}/${p.name}-mailbox.git',
+          };
       for (final String path in boxes.values) {
         git(<String>['init', '--quiet', '--bare', path]);
       }
       final List<String> log = <String>[];
       final SchedCloudNativeMirror mirror = SchedCloudNativeMirror(
-        pools: () => <({String name, String box})>[
-          for (final MapEntry<String, String> e in boxes.entries)
-            (name: e.key, box: e.value),
+        pools: () => <({SchedCloudProvider provider, String box})>[
+          for (final MapEntry<SchedCloudProvider, String> e in boxes.entries)
+            (provider: e.key, box: e.value),
         ],
         scratch: tmp,
         log: log.add,
         every: Duration.zero,
       );
-      CloudBox of(String p) => CloudBox(
-        repo: '${tmp.path}/$p-end.git',
+      CloudBox of(SchedCloudProvider p) => CloudBox(
+        repo: '${tmp.path}/${p.name}-end.git',
         remote: boxes[p]!,
         scratch: tmp,
       );
-      final CloudBox claude = of('claude');
-      final CloudBox codex = of('codex');
+      final CloudBox claude = of(a);
+      final CloudBox codex = of(b);
       final String kind = cloudNativeBranch('0123456789abcdef');
       final String there = cloudNativeMirror('claude', kind);
       Future<void> compiled(CloudBox box, String set) async => box.publish(
@@ -121,8 +125,8 @@ void main() {
       );
       Future<void> look() async {
         mirror
-          ..see('claude', await claude.tips())
-          ..see('codex', await codex.tips());
+          ..see(a, await claude.tips())
+          ..see(b, await codex.tips());
         await mirror.settled;
       }
 
@@ -140,17 +144,16 @@ void main() {
       final int copies = log.length;
       await look();
       expect(log, hasLength(copies));
-      expect((await claude.tips()).keys, hasLength(2));
 
       await compiled(claude, 'dict/k2');
       await compiled(codex, 'dict/k3');
       await look();
       expect((await codex.fetch(there)).keys, <String>['dict/k2/lib.so']);
-      expect(
-        (await claude.fetch(cloudNativeMirror('codex', kind))).keys,
-        <String>['dict/k3/lib.so'],
-      );
       expect((await codex.fetch(kind)).keys, <String>['dict/k3/lib.so']);
+      expect((await claude.tips()).keys, <String>{
+        kind,
+        cloudBranch(1, CloudLeg.inbox),
+      }, reason: '反向不发生');
     });
 
     Future<void> say(CloudBox box, CloudOut out) async => box.publish(

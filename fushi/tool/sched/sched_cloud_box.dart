@@ -80,8 +80,14 @@ String cloudBranch(int machine, CloudLeg leg) =>
 /// own, and takes from any other only what it can load.
 String cloudNativeBranch(String toolchain) => 'claude/cloud-native-$toolchain';
 
-/// The copy of [branch] ([cloudNativeBranch]) of another provider's mailbox:
-/// [from]'s machines write it there, the scheduler copies it here
+/// A set's name, `<crate>/<key>`, as worker_cache.sh takes them (check_name,
+/// check_key): what a mailbox says beside these is nobody's library.
+final RegExp kCloudNativeSet = RegExp(
+  r'^[A-Za-z0-9_][A-Za-z0-9_-]*/[0-9a-f]{40,64}(\+[A-Za-z0-9_,]+)?$',
+);
+
+/// The copy of [branch] ([cloudNativeBranch]) in the mailbox of a provider that
+/// stands in for [from]: [from]'s machines wrote it, the scheduler copies it
 /// (sched_remote_cloud.dart SchedCloudNativeMirror), and nobody else writes it.
 String cloudNativeMirror(String from, String branch) =>
     branch.replaceFirst('cloud-native-', 'cloud-native-from-$from-');

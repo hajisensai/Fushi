@@ -125,10 +125,6 @@ class CloudWorker {
   /// kind and the others'.
   Map<String, String> _nativeTips = const <String, String>{};
 
-  /// The sets in [_peer] that machines of another kind compiled: another
-  /// system or compiler, or another provider's ([cloudNativeMirror]).
-  Set<String> _nativeForeign = <String>{};
-
   /// [_shareNative] at work, and how long it rests after a failure.
   Future<void>? _sharing;
   Duration _shareWait = Duration.zero;
@@ -500,10 +496,22 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
     return <String>{
       for (final Directory crate in d.listSync().whereType<Directory>())
         for (final Directory key in crate.listSync().whereType<Directory>())
-          if (!_nameOf(key).startsWith('.'))
-            '${_nameOf(crate)}/${_nameOf(key)}',
+          if ('${_nameOf(crate)}/${_nameOf(key)}' case final String set
+              when kCloudNativeSet.hasMatch(set))
+            set,
     };
   }
+
+  /// Of the sets of the checkout, the ones compiled there: worker_cache.sh
+  /// writes that down as it happens, on the disk beside them. Only these are
+  /// left for the others: whose a set is cannot be told later from which
+  /// branches there are -- the one it came from may be gone, and this may be
+  /// another process on the same disk.
+  Set<String> _nativeBuilt() => <String>{
+    for (final String set in _nativeSets(_checkout))
+      if (File('$_checkout/.git/fushi-dist/native-built/$set').existsSync())
+        set,
+  };
 
   static String _nameOf(Directory d) => d.path.split('/').last;
 
@@ -559,9 +567,7 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
   }
 
   String get _checkout => '$home/fushi-dist/$boot';
-  bool _haveNew() => _nativeSets(
-    _checkout,
-  ).difference(_nativeKept).difference(_nativeForeign).isNotEmpty;
+  bool _haveNew() => !_nativeKept.containsAll(_nativeBuilt());
 
   /// Brings what the other machines compiled ([tips]: the native branches as
   /// they are now): ten minutes of a cold start, and of every changed crate
@@ -600,7 +606,6 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
     }
     _nativeTips = tips;
     _nativeKept = mine;
-    _nativeForeign = foreign;
     log(
       'native libraries from the mailbox: ${mine.length} set(s)'
       '${foreign.isEmpty ? '' : ', ${foreign.length} of other machines'}',
@@ -610,6 +615,10 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
   /// Puts [sets] of [branch] into [_peer]; of those not [proven] to be of
   /// this kind of machine only the ones whose every library loads here now,
   /// all its symbols bound: that, and not a version, is what is asked of them.
+  /// (Loading runs a library's code, but no code that would not run here
+  /// anyway: the tests load the same files next.) What is unpacked is only
+  /// data to every program here: none runs in that directory, Python takes no
+  /// module from around it (-I), and only [sets] leave it, without links.
   Future<void> _unpack(
     String branch,
     Set<String> sets, {
@@ -623,12 +632,16 @@ repo=$1 to=$2 ref=refs/cloud/$3 proven=$4
 shift 4
 rm -rf "$to.in" && mkdir -p "$to.in" "$to"
 git -C "$repo" archive "$ref" -- "$@" | tar -x -C "$to.in"
-cd "$to.in"
-for set in */*/; do
-  set=${set%/}
+cd /
+for set in "$@"; do
+  from="$to.in/$set"
   [ ! -e "$to/$set" ] || continue
-  if [ "$proven" != true ] && ! find "$PWD/$set" -name '*.so' -print0 |
-      xargs -0 python3 -c '
+  if [ -L "${from%/*}" ] || [ -n "$(find "$from" -type l)" ]; then
+    echo "$set has links"
+    continue
+  fi
+  if [ "$proven" != true ] && ! find "$from" -type f -name '*.so' -print0 |
+      xargs -0 python3 -I -c '
 import ctypes, os, sys
 sys.exit(not sys.argv[1:] or not all(ctypes.CDLL(f, os.RTLD_NOW) for f in sys.argv[1:]))
 ' 2> /dev/null; then
@@ -636,9 +649,9 @@ sys.exit(not sys.argv[1:] or not all(ctypes.CDLL(f, os.RTLD_NOW) for f in sys.ar
     continue
   fi
   mkdir -p "$to/${set%/*}"
-  mv "$set" "$to/$set"
+  mv "$from" "$to/$set"
 done
-cd "$to" && rm -rf "$to.in"
+rm -rf "$to.in"
 echo whole
 ''',
       <String>[
@@ -656,10 +669,20 @@ echo whole
     lines.forEach(log);
   }
 
-  Future<Set<String>> _setsOf(String branch) async => <String>{
-    for (final String path in (await box.fetch(branch)).keys)
-      path.split('/').take(2).join('/'),
-  };
+  Future<Set<String>> _setsOf(String branch) async {
+    final Set<String> all = <String>{
+      for (final String path in (await box.fetch(branch)).keys)
+        path.split('/').take(2).join('/'),
+    };
+    final Set<String> sets = all.where(kCloudNativeSet.hasMatch).toSet();
+    if (sets.length < all.length) {
+      log(
+        '$branch: ${all.length - sets.length} name(s) that are no library '
+        'set, left alone',
+      );
+    }
+    return sets;
+  }
 
   /// The files of [sets] under [from], with their sizes.
   Set<String> _filesOf(String from, Iterable<String> sets) => <String>{
@@ -675,8 +698,7 @@ echo whole
   /// Leaves this machine's compiled libraries for the others, beside theirs:
   /// machines work on different branches, so none has every set in use.
   Future<void> _keepNative() async {
-    // Not what another kind of machine left already.
-    final Set<String> have = _nativeSets(_checkout).difference(_nativeForeign);
+    final Set<String> have = _nativeBuilt();
     final String index = '${box.scratch.path}/native-$boot.index';
     try {
       final String from = '$_checkout/.git/fushi-dist/native';
@@ -692,7 +714,11 @@ echo whole
           'read-tree',
           'refs/cloud/$nativeBranch',
         ], index: index);
-        final Set<String> drop = cloudNativeDrop(theirs, have);
+        // In use here, whoever compiled them.
+        final Set<String> drop = cloudNativeDrop(theirs, <String>{
+          ...have,
+          ...theirs.intersection(_nativeSets(_checkout)),
+        });
         if (drop.isNotEmpty) {
           await box.git(<String>[
             'rm',

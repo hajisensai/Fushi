@@ -593,8 +593,8 @@ const int kSchedProtocol = 1;
 /// that was never measured is taken to be slow. `outcome` in tasks.jsonl may
 /// be `reclaimed`. Message fields unchanged.
 ///
-/// 78: what one cloud provider's machines compile of the native libraries is
-/// copied to the other's mailbox (BUG-6873), by this daemon alone.
+/// 78: the native libraries that Claude's machines compile are copied to the
+/// mailbox of its reserve, Codex's (BUG-6873), by this daemon alone.
 /// How long a machine takes to come is measured for each provider (BUG-6874).
 /// Message fields unchanged.
 const int kSchedGeneration = 78;

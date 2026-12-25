@@ -18,6 +18,11 @@ import '../../tool/sched/sched_cloud_box.dart';
 import '../../tool/sched/sched_remote_cloud.dart';
 import '../helpers/real_until.dart';
 
+/// Keys as worker_cache.sh takes them.
+final String _k1 = '1' * 40;
+final String _k2 = '2' * 40;
+final String _k3 = '3' * 64;
+
 void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('sched_cloud_worker'));
@@ -66,10 +71,11 @@ void main() {
     String name, {
     Duration idle = const Duration(seconds: 5),
     bool failRead = false,
+    String? diskOf,
     Map<String, String> environment = const <String, String>{},
   }) {
-    final String home = '${tmp.path}/home-$name';
-    Directory(home).createSync();
+    final String home = '${tmp.path}/home-${diskOf ?? name}';
+    if (diskOf == null) Directory(home).createSync();
     final String checkout = '${tmp.path}/box-$name';
     git(<String>['clone', '--quiet', mailbox(), checkout]);
     return CloudWorker(
@@ -86,6 +92,19 @@ void main() {
       environment: environment,
       log: said.add,
     );
+  }
+
+  String disk(CloudWorker w) =>
+      '${w.home}/fushi-dist/'
+      '${File('${w.home}/.fushi-cloud-boot').readAsStringSync().trim()}'
+      '/.git/fushi-dist';
+
+  /// [set] compiled on [w], as worker_cache.sh `native` leaves it.
+  void lib(CloudWorker w, String set) {
+    File('${disk(w)}/native/$set/lib.so')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(set);
+    File('${disk(w)}/native-built/$set').createSync(recursive: true);
   }
 
   Future<void> up(CloudLink l) async {
@@ -215,15 +234,6 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('各台编好的原生库合在一起：不盖掉别人的，后编好的也传到已经开着的机器', () async {
-    void lib(CloudWorker w, String set) {
-      final String disk = File(
-        '${w.home}/.fushi-cloud-boot',
-      ).readAsStringSync().trim();
-      File('${w.home}/fushi-dist/$disk/.git/fushi-dist/native/$set/lib.so')
-        ..createSync(recursive: true)
-        ..writeAsStringSync(set);
-    }
-
     late final CloudWorker a;
     Set<String> there() => git(<String>[
       'ls-tree',
@@ -240,7 +250,7 @@ void main() {
     a = worker('a', idle: const Duration(minutes: 1));
     unawaited(a.serve());
     await up(one);
-    lib(a, 'dict/k1');
+    lib(a, 'dict/$_k1');
     await until(
       '第一台的没交上去',
       () => said.any((String s) => s.startsWith('left 1 native')),
@@ -256,9 +266,9 @@ void main() {
     final CloudWorker b = worker('b', idle: const Duration(minutes: 1));
     unawaited(b.serve());
     await up(two);
-    lib(b, 'dict/k2');
+    lib(b, 'dict/$_k2');
     final File reached = File(
-      '${a.home}/fushi-native/.git/fushi-dist/native/dict/k2/lib.so',
+      '${a.home}/fushi-native/.git/fushi-dist/native/dict/$_k2/lib.so',
     );
     await until(
       '第二台编的没传到第一台',
@@ -267,8 +277,8 @@ void main() {
           reached.existsSync() &&
           reached.readAsStringSync().isNotEmpty,
     );
-    expect(there(), <String>{'dict/k1/lib.so', 'dict/k2/lib.so'});
-    expect(reached.readAsStringSync(), 'dict/k2');
+    expect(there(), <String>{'dict/$_k1/lib.so', 'dict/$_k2/lib.so'});
+    expect(reached.readAsStringSync(), 'dict/$_k2');
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('还在干活就把编好的库交上去，也在干活的另一台马上拿到；'
@@ -314,12 +324,14 @@ void main() {
     // The prepare that builds, and one still at an earlier crate.
     final String disk = la.up!.boot;
     final String native = 'fushi-dist/$disk/.git/fushi-dist/native/dict';
+    final String marks = native.replaceFirst('/native/', '/native-built/');
     final Future<Object?> building = call(
       la,
-      'mkdir -p $native/k1 $native/.tmp-k2 && echo one > $native/k1/lib.so '
-      '&& echo half > $native/.tmp-k2/lib.so && sleep 100',
+      'mkdir -p $native/$_k1 $native/.tmp-$_k2 $marks && '
+      'echo one > $native/$_k1/lib.so && '
+      'echo half > $native/.tmp-$_k2/lib.so && : > $marks/$_k1 && sleep 100',
     );
-    final String peer = at(b, 'dict/k1').path;
+    final String peer = at(b, 'dict/$_k1').path;
     final got = await call(
       lb,
       'for i in \$(seq 60); do [ ! -s $peer ] || { cat $peer; exit 0; }; '
@@ -333,14 +345,15 @@ void main() {
         '--name-only',
         a.nativeBranch,
       ], at: mailbox()),
-      'dict/k1/lib.so',
+      'dict/$_k1/lib.so',
     );
-    expect(at(other, 'dict/k1').existsSync(), isFalse);
+    expect(at(other, 'dict/$_k1').existsSync(), isFalse);
     unawaited(building.then((_) {}, onError: (Object _) {}));
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  test('别种机器编的库：加载得了的直接用，加载不了的不拿；'
-      '也不当成自己编的再交一遍（BUG-6873）', () async {
+  test('别种机器编的库：加载得了的直接用，加载不了的、不成样子的不拿，'
+      '里面的东西不当程序跑；分支没了、进程重启了，也不当成自己编的再交一遍'
+      '（BUG-6873）', () async {
     final File real = <String>[
       '/lib/x86_64-linux-gnu/libm.so.6',
       '/lib/aarch64-linux-gnu/libm.so.6',
@@ -353,14 +366,28 @@ void main() {
     );
     final String theirs = '${tmp.path}/theirs';
     git(<String>['init', '--quiet', theirs]);
-    for (final String set in <String>['dict/good', 'dict/half', 'fsrs/bad']) {
+    for (final String set in <String>[
+      'dict/$_k1',
+      'dict/$_k2',
+      'fsrs/$_k1',
+      'ctypes',
+    ]) {
       Directory('$theirs/$set').createSync(recursive: true);
     }
     final List<int> bytes = real.readAsBytesSync();
-    File('$theirs/dict/good/lib.so').writeAsBytesSync(bytes);
-    File('$theirs/dict/half/a.so').writeAsBytesSync(bytes);
-    File('$theirs/dict/half/b.so').writeAsStringSync('no library');
-    File('$theirs/fsrs/bad/lib.so').writeAsStringSync('no library');
+    File('$theirs/dict/$_k1/lib.so').writeAsBytesSync(bytes);
+    File('$theirs/dict/$_k2/a.so').writeAsBytesSync(bytes);
+    File('$theirs/dict/$_k2/b.so').writeAsStringSync('no library');
+    File('$theirs/fsrs/$_k1/lib.so').writeAsStringSync('no library');
+    // A module Python would take from the directory it runs in.
+    final File ran = File('${tmp.path}/ran');
+    for (final String module in <String>[
+      'ctypes.py',
+      'ctypes/__init__.py',
+      'dict/$_k1/ctypes.py',
+    ]) {
+      File('$theirs/$module').writeAsStringSync("open('${ran.path}', 'w')");
+    }
     git(<String>['add', '--force', '.'], at: theirs);
     git(<String>[
       '-c',
@@ -383,37 +410,54 @@ void main() {
 
     final CloudLink l = link();
     await l.offer();
-    final CloudWorker w = worker('a', idle: const Duration(minutes: 1));
-    unawaited(w.serve());
+    final CloudWorker w = worker('a');
+    final Future<bool> served = w.serve();
     await up(l);
     final String peer = '${w.home}/fushi-native/.git/fushi-dist/native';
-    expect(File('$peer/dict/good/lib.so').readAsBytesSync(), bytes);
-    expect(Directory('$peer/dict/half').existsSync(), isFalse);
+    final File good = File('$peer/dict/$_k1/lib.so');
+    expect(good.readAsBytesSync(), bytes);
+    expect(Directory('$peer/dict/$_k2').existsSync(), isFalse);
     expect(Directory('$peer/fsrs').existsSync(), isFalse);
+    expect(Directory('$peer/ctypes').existsSync(), isFalse);
+    expect(ran.existsSync(), isFalse);
+    expect(
+      said,
+      contains('$branch: 2 name(s) that are no library set, left alone'),
+    );
 
-    // The checkout has it now; and one this machine compiled itself.
-    final String here =
-        '${w.home}/fushi-dist/${l.up!.boot}/.git/fushi-dist/native/dict';
-    File('$here/good/lib.so')
+    // The checkout took it (no mark: it was not compiled there), and then the
+    // branch it came from is gone.
+    File('${disk(w)}/native/dict/$_k1/lib.so')
       ..createSync(recursive: true)
       ..writeAsBytesSync(bytes);
-    File('$here/own/lib.so')
-      ..createSync(recursive: true)
-      ..writeAsStringSync('own');
-    await untilReal(
-      () => File('${mailbox()}/refs/heads/${w.nativeBranch}').existsSync(),
-      what: '自己编的没交上去',
-    );
-    expect(
-      git(<String>[
+    git(<String>['update-ref', '-d', 'refs/heads/$branch'], at: mailbox());
+    await untilReal(() => !good.existsSync(), what: '分支没了，机器没看到');
+    Set<String> left() {
+      final ProcessResult r = Process.runSync('git', <String>[
         'ls-tree',
         '-r',
         '--name-only',
         w.nativeBranch,
-      ], at: mailbox()),
-      'dict/own/lib.so',
-    );
-  }, timeout: const Timeout(Duration(minutes: 2)));
+      ], workingDirectory: mailbox());
+      return r.exitCode != 0
+          ? <String>{}
+          : '${r.stdout}'.trim().split('\n').toSet();
+    }
+
+    lib(w, 'dict/$_k2');
+    await untilReal(() => left().isNotEmpty, what: '自己编的没交上去');
+    expect(left(), <String>{'dict/$_k2/lib.so'});
+
+    // Another process on the same disk.
+    expect(await served, isTrue);
+    await l.offer();
+    final CloudWorker again = worker('a2', diskOf: 'a');
+    unawaited(again.serve());
+    await up(l);
+    lib(again, 'dict/$_k3');
+    await untilReal(() => left().length > 1, what: '重启后编的没交上去');
+    expect(left(), <String>{'dict/$_k2/lib.so', 'dict/$_k3/lib.so'});
+  }, timeout: const Timeout(Duration(minutes: 3)));
 
   test('闲够了也不走：有活要来；那之后没活来才走（BUG-6491）', () async {
     final CloudLink l = link();

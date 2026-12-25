@@ -1669,9 +1669,13 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
 }
 
 /// Copies the native libraries that one provider's machines compiled to the
-/// mailbox of the other, whose machines take what they can load
-/// (cloud_worker.dart): neither reaches the other's mailbox, this machine
+/// mailbox of the one that stands in for it, whose machines take what they can
+/// load (cloud_worker.dart): neither reaches the other's mailbox, this machine
 /// has both.
+///
+/// Never the other way: a reserve comes to a round that the first one's
+/// machines began, so what it needs is compiled there already, and the first
+/// one's machines are to run no code of its mailbox.
 class SchedCloudNativeMirror {
   SchedCloudNativeMirror({
     required this.pools,
@@ -1681,7 +1685,7 @@ class SchedCloudNativeMirror {
   });
 
   /// The providers' mailboxes as configured now.
-  final Iterable<({String name, String box})> Function() pools;
+  final Iterable<({SchedCloudProvider provider, String box})> Function() pools;
   final Directory scratch;
   final void Function(String line) log;
 
@@ -1690,14 +1694,20 @@ class SchedCloudNativeMirror {
 
   /// What a mailbox has: `<box> <branch>` -> tip.
   final Map<String, String> _there = <String, String>{};
-  final Map<String, Stopwatch> _looked = <String, Stopwatch>{};
+  final Map<SchedCloudProvider, Stopwatch> _looked =
+      <SchedCloudProvider, Stopwatch>{};
   Future<void> _tail = Future<void>.value();
 
   /// Once everything seen so far is copied or failed.
   Future<void> get settled => _tail;
 
   /// [tips] is what the mailbox of the provider [from] has now.
-  void see(String from, Map<String, String> tips) {
+  void see(SchedCloudProvider from, Map<String, String> tips) {
+    if (!SchedCloudProvider.values.any(
+      (SchedCloudProvider p) => p.standsInFor == from,
+    )) {
+      return;
+    }
     final Stopwatch? last = _looked[from];
     if (last != null && last.elapsed < every) return;
     _looked[from] = Stopwatch()..start();
@@ -1709,24 +1719,31 @@ class SchedCloudNativeMirror {
     _tail = _tail.then((_) => _copy(from, native));
   }
 
-  Future<void> _copy(String from, Map<String, String> native) async {
+  Future<void> _copy(
+    SchedCloudProvider from,
+    Map<String, String> native,
+  ) async {
     CloudBox at(String remote) => CloudBox(
       repo: '${scratch.path}/cloud-native.git',
       remote: remote,
       scratch: scratch,
     );
     try {
-      final List<({String name, String box})> all = pools().toList();
+      final List<({SchedCloudProvider provider, String box})> all = pools()
+          .toList();
       final String? source = all
-          .where((({String name, String box}) p) => p.name == from)
+          .where(
+            (({SchedCloudProvider provider, String box}) p) =>
+                p.provider == from,
+          )
           .firstOrNull
           ?.box;
       if (source == null) return;
-      for (final ({String name, String box}) to in all) {
-        if (to.box == source) continue;
+      for (final ({SchedCloudProvider provider, String box}) to in all) {
+        if (to.provider.standsInFor != from) continue;
         final Map<String, String> due = <String, String>{
           for (final MapEntry<String, String> e in native.entries)
-            if (_there['${to.box} ${cloudNativeMirror(from, e.key)}'] !=
+            if (_there['${to.box} ${cloudNativeMirror(from.name, e.key)}'] !=
                 e.value)
               e.key: e.value,
         };
@@ -1736,7 +1753,7 @@ class SchedCloudNativeMirror {
         try {
           final Map<String, String> has = await target.tips();
           for (final MapEntry<String, String> e in due.entries) {
-            final String as = cloudNativeMirror(from, e.key);
+            final String as = cloudNativeMirror(from.name, e.key);
             if (has[as] != e.value) {
               await target.copyFrom(
                 origin,
@@ -1744,7 +1761,10 @@ class SchedCloudNativeMirror {
                 as: as,
                 within: const Duration(minutes: 10),
               );
-              log('native libraries of $from copied for ${to.name}');
+              log(
+                'native libraries of ${from.name} copied for '
+                '${to.provider.name}',
+              );
             }
             // Should [from] have moved on meanwhile, the next look sees it.
             _there['${to.box} $as'] = e.value;
@@ -1755,7 +1775,7 @@ class SchedCloudNativeMirror {
         }
       }
     } on Object catch (e) {
-      log('copying the native libraries of $from: $e');
+      log('copying the native libraries of ${from.name}: $e');
     }
   }
 }
@@ -1776,9 +1796,9 @@ List<SchedRemoteEntry> createCloudRemotes(
   SchedCloudWake? wake,
 }) {
   final SchedCloudNativeMirror mirror = SchedCloudNativeMirror(
-    pools: () => <({String name, String box})>[
+    pools: () => <({SchedCloudProvider provider, String box})>[
       for (final CloudPool p in schedCloudPools(configPath))
-        (name: p.provider.name, box: p.box),
+        (provider: p.provider, box: p.box),
     ],
     scratch: stateDir,
     log: log,
@@ -1794,7 +1814,7 @@ List<SchedRemoteEntry> createCloudRemotes(
     );
     final SchedCloudTips tips = SchedCloudTips(() async {
       final Map<String, String> now = await reader.tips();
-      mirror.see(config.provider.name, now);
+      mirror.see(config.provider, now);
       return now;
     });
     final SchedCloudArrivals arrivals = SchedCloudArrivals(

@@ -57,6 +57,10 @@
 #   native-<crate>.key       the key prebuilt/<plat> holds; removed before the
 #                            directory changes, written once it is whole
 #   native/<crate>/<key>/    a copy of prebuilt/<plat> as built for <key>
+#   native-built/<crate>/<key>
+#                            that copy was compiled here, not taken from a peer:
+#                            what a cloud machine leaves for the others
+#                            (tool/cloud_worker.dart)
 #   pub-warm/<key>           the warm-up ran for these dependencies
 # Each cache keeps the KEEP most recently used keys (the mtime is the last
 # use); older ones are removed.
@@ -283,6 +287,7 @@ case "$verb" in
     pointer="$state/native-$crate.key"
     cache="$state/native/$crate"
     entry="$cache/$key"
+    built="$state/native-built/$crate/$key"
     ;;
   warm)
     [ $# -ge 4 ] || die "usage: warm <state> <key> <command...>"
@@ -317,6 +322,7 @@ case "$verb" in
     [ $# -ge 7 ] || die "usage: native <state> <crate> <key> <plat> <peer> <build...>"
     src=$(peer_source "$6")
     shift 6
+    rm -f "$built"
     if [ -n "$src" ]; then
       copy_into "$src" "$out"
       echo "==> copy native/$crate from $src"
@@ -324,6 +330,10 @@ case "$verb" in
       "$@"
     fi
     native_store
+    if [ -z "$src" ]; then
+      mkdir -p "$(dirname "$built")"
+      : > "$built"
+    fi
     ;;
   native-store) native_store ;;
   warm)
