@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T05:21:33Z",
+ "generatedAt": "2026-12-25T05:21:57Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "7be616067632bd1ddf813fc555d47acd2cc05def",
@@ -112,7 +112,7 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401597"
    },
    "windows": {
