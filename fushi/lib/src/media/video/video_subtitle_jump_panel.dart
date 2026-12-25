@@ -31,6 +31,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -3162,12 +3163,8 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       SizedBox.square(
         dimension: _kBrowserMoreExtent,
         child: Builder(
-          builder: (BuildContext button) => FushiIconButtonControl(
-            key: ValueKey<String>('video-subtitle-browser-more-$rawIndex'),
-            tooltip: t.video_subtitle_browser_more,
-            color: color,
-            icon: const FushiIcon(FushiIcons.moreHoriz, size: 20),
-            onPressed: () {
+          builder: (BuildContext button) {
+            void open() {
               final RenderBox box = button.findRenderObject()! as RenderBox;
               unawaited(
                 _showM3eRowMenu(
@@ -3177,8 +3174,19 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
                   box.localToGlobal(box.size.center(Offset.zero)),
                 ),
               );
-            },
-          ),
+            }
+
+            return FushiMenuPressHold(
+              onOpen: open,
+              child: FushiIconButtonControl(
+                key: ValueKey<String>('video-subtitle-browser-more-$rawIndex'),
+                tooltip: t.video_subtitle_browser_more,
+                color: color,
+                icon: const FushiIcon(FushiIcons.moreHoriz, size: 20),
+                onPressed: open,
+              ),
+            );
+          },
         ),
       );
 
