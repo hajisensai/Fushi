@@ -1,7 +1,7 @@
 // Checkouts of this machine's own for the local test batches of a job, so
 // that several batches of one worktree run here at the same time.
 //
-// Why (2026-12-25, BUG-6863): `flutter test` writes the checkout it runs in
+// Why (2026-12-25, BUG-6869): `flutter test` writes the checkout it runs in
 // (build/unit_test_assets, build/native_assets, .dart_tool/hooks_runner), so
 // two runs in one directory fight over the same files and the worktree lock
 // (heavy_job.dart) lets one at a time. The nine groups of a merge gate share

@@ -1,5 +1,5 @@
 // When a red suite is the machine's own trouble and not the code's: the one
-// rule (BUG-6861), used by the run that re-runs its red suites
+// rule (BUG-6868), used by the run that re-runs its red suites
 // (sched/sched_dist_job.dart) and by the merge gate that reads what it left
 // (test_flow/local_gate_baseline.dart).
 //

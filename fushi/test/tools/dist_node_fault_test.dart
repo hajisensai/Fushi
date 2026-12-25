@@ -1,5 +1,5 @@
 // When a red suite is the machine's own trouble (tool/test_flow/
-// dist_node_fault.dart, BUG-6861). The contract that matters: a real
+// dist_node_fault.dart, BUG-6868). The contract that matters: a real
 // regression -- red anywhere again, red only on Windows, red now and then --
 // is never called the machine's.
 import 'dart:convert';

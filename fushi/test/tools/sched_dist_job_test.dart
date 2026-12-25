@@ -1379,7 +1379,7 @@ void main() {
       },
     );
 
-    // BUG-6861. `twin` is another machine of this platform, `other` one of
+    // BUG-6868. `twin` is another machine of this platform, `other` one of
     // another; what a node says of the suite is scripted run by run.
     group('whose red is it', () {
       const String suite = 'test/b_test.dart';
