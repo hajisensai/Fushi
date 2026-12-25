@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T08:48:34Z",
+ "generatedAt": "2026-12-25T09:40:21Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "04c4430a164cf4058231ee89227457f4e76e9792",
-  "seq": 40332
+  "sha": "5e4455595edef6fff6d4a61cd86ed715b8ad15fa",
+  "seq": 40344
  },
  "builds": [
   {
@@ -23,7 +23,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
+     "state": "failed",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/51745192118"
     },
     "windows": {
@@ -136,14 +136,24 @@
   }
  ],
  "pending": {
-  "headSha": "04c4430a164cf4058231ee89227457f4e76e9792",
-  "headSeq": 40332,
+  "headSha": "5e4455595edef6fff6d4a61cd86ed715b8ad15fa",
+  "headSeq": 40344,
   "prs": [
+   5854,
+   5853,
    5836,
    5847,
    5841
   ],
   "direct": [
+   {
+    "sha": "5e4455595edef6fff6d4a61cd86ed715b8ad15fa",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 62af78955 [skip ci]"
+   },
+   {
+    "sha": "ddff98117a3e6330544962ee53179daabc3c782b",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 04c4430a1 [skip ci]"
+   },
    {
     "sha": "046a4d05296871042b4cbf0b38a6cf059a151516",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on a60197d56 [skip ci]"
@@ -152,20 +162,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51757849946"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51762755390"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51757849925"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51760958148"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51757849925"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51760958148"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51757849925"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51760958148"
    }
   }
  },
@@ -240,6 +250,24 @@
    "mergedAt": "2026-12-25T08:43:16Z",
    "additions": 683,
    "deletions": 112,
+   "labels": []
+  },
+  "5853": {
+   "number": 5853,
+   "title": "不依赖 Windows 的测试不再只等 Windows 机器（BUG-6786）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T09:12:13Z",
+   "additions": 1901,
+   "deletions": 1257,
+   "labels": []
+  },
+  "5854": {
+   "number": 5854,
+   "title": "写代码时的小测试和代码检查排到合并门前面（BUG-6784）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T09:26:04Z",
+   "additions": 837,
+   "deletions": 87,
    "labels": []
   }
  }
