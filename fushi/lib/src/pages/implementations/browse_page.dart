@@ -1359,13 +1359,12 @@ class _BrowseSwipeSectionsState<T extends Object>
   @override
   Widget build(BuildContext context) {
     return FushiSkinSwitch(
-      apple: (BuildContext context) => fushiAppleUsesMacMetrics(context)
-          ? _AppleBrowseFadeStack<T>(
-              values: widget.values,
-              selected: widget.selected,
-              builder: widget.pageBuilder,
-            )
-          : _buildPager(context),
+      apple: (BuildContext context) => _AppleBrowseSections<T>(
+        values: widget.values,
+        selected: widget.selected,
+        pageBuilder: widget.pageBuilder,
+        pagerBuilder: _buildPager,
+      ),
       material: _buildPager,
     );
   }
