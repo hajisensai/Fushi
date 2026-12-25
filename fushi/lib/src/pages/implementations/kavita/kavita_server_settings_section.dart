@@ -19,6 +19,7 @@ import 'package:fushi/src/media/kavita/kavita_connect_probe.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/app_state_read_audit.dart';
+import 'package:fushi/src/pages/implementations/kavita/kavita_discard_unsyncable_dialog.dart';
 import 'package:fushi/src/pages/implementations/settings_server_expandable_row.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/pages/implementations/source_toggle_section.dart';
@@ -83,8 +84,25 @@ class _KavitaServerSettingsSectionState
   Future<void> _clearCachedBooks(AppModel appModel) async {
     setState(() => _clearingCache = true);
     KavitaCacheCleanup? result;
+    int removed = 0;
+    int keptUnsynced = 0;
     try {
-      result = await _bookService(appModel).clearCache();
+      final KavitaBookService service = _bookService(appModel);
+      result = await service.clearCache();
+      removed = result.removed;
+      keptUnsynced = result.keptUnsynced;
+      if (result.keptUnsyncable > 0 &&
+          mounted &&
+          await confirmDiscardUnsyncableKavitaBooks(
+            context,
+            count: result.keptUnsyncable,
+          )) {
+        final KavitaCacheCleanup discarded = await service.discardUnsyncable(
+          result.unsyncable,
+        );
+        removed += discarded.removed;
+        keptUnsynced += discarded.keptUnsynced;
+      }
     } on NativeLibraryUnavailableError {
       rethrow;
     } on Object catch (error, stack) {
@@ -97,10 +115,10 @@ class _KavitaServerSettingsSectionState
     ScaffoldMessenger.of(context).showSnackBar(
       FushiSnackBar(
         content: Text(
-          result.keptUnsynced > 0
-              ? '${t.kavita_book_cache_cleared(count: result.removed)}  '
-                    '${t.kavita_book_cache_kept_unsynced(count: result.keptUnsynced)}'
-              : t.kavita_book_cache_cleared(count: result.removed),
+          keptUnsynced > 0
+              ? '${t.kavita_book_cache_cleared(count: removed)}  '
+                    '${t.kavita_book_cache_kept_unsynced(count: keptUnsynced)}'
+              : t.kavita_book_cache_cleared(count: removed),
         ),
       ),
     );

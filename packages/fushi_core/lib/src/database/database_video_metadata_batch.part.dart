@@ -67,7 +67,11 @@ typedef VideoMetadataSeasonEpisodes = ({
 /// `await` 单条读口：条数会随库增长，每条都要跨 isolate 往返一次。
 /// `fushi_loop_db_reads` 规则（`packages/fushi_lints`）挡这种写法。
 mixin _FushiDbVideoMetadataBatch
-    on _$FushiDatabase, _FushiDbLibrary, _FushiDbPrefsMedia {
+    on
+        _$FushiDatabase,
+        _FushiDbLibrary,
+        _FushiDbPrefsMedia,
+        _FushiDbVideoDomain {
   /// 合集 [collectionId] 的视频成员行，按合集内顺序；非视频成员、本机没有行的成员
   /// 不在里面。
   Future<List<VideoBookRow>> getCollectionVideoBooks(int collectionId) async {
@@ -185,6 +189,155 @@ mixin _FushiDbVideoMetadataBatch
         videoMetadataProviderIdentities.workId.isInKeys,
         (VideoMetadataProviderIdentityRow row) => row.workId,
       );
+
+  /// [seasonIds] 各自的 provider 身份，组内排序同 [getVideoMetadataIdentitiesOfWorks]。
+  Future<Map<int, List<VideoMetadataProviderIdentityRow>>>
+  getVideoMetadataIdentitiesOfSeasons(Iterable<int> seasonIds) =>
+      _identitiesByOwner<int>(
+        seasonIds,
+        videoMetadataProviderIdentities.seasonId.isInKeys,
+        (VideoMetadataProviderIdentityRow row) => row.seasonId,
+      );
+
+  /// [episodeIds] 各自的 provider 身份，组内排序同 [getVideoMetadataIdentitiesOfWorks]。
+  Future<Map<int, List<VideoMetadataProviderIdentityRow>>>
+  getVideoMetadataIdentitiesOfEpisodes(Iterable<int> episodeIds) =>
+      _identitiesByOwner<int>(
+        episodeIds,
+        videoMetadataProviderIdentities.episodeId.isInKeys,
+        (VideoMetadataProviderIdentityRow row) => row.episodeId,
+      );
+
+  /// 记下分集行 [episodeIds] 是哪一集，供之后（卡片可能换过编号）用 [findVideoEpisode] 找回。
+  Future<Map<int, VideoEpisodeRef>> videoEpisodeRefs(
+    Iterable<int> episodeIds,
+  ) async {
+    final Set<int> wanted = episodeIds.toSet();
+    if (wanted.isEmpty) return const <int, VideoEpisodeRef>{};
+    final Map<int, List<VideoMetadataProviderIdentityRow>> ids =
+        await getVideoMetadataIdentitiesOfEpisodes(wanted);
+    return <int, VideoEpisodeRef>{
+      for (final TypedResult row
+          in await (selectOnly(videoMetadataEpisodes)
+                ..join(<Join>[
+                  innerJoin(
+                    videoMetadataSeasons,
+                    videoMetadataSeasons.id.equalsExp(
+                      videoMetadataEpisodes.seasonId,
+                    ),
+                    useColumns: false,
+                  ),
+                ])
+                ..addColumns(<Expression<Object>>[
+                  videoMetadataEpisodes.id,
+                  videoMetadataEpisodes.episodeNumber,
+                  videoMetadataSeasons.seasonNumber,
+                  videoMetadataSeasons.workId,
+                ])
+                ..where(videoMetadataEpisodes.id.isInKeys(wanted)))
+              .get())
+        row.read(videoMetadataEpisodes.id)!: VideoEpisodeRef(
+          workId: row.read(videoMetadataSeasons.workId)!,
+          rowId: row.read(videoMetadataEpisodes.id)!,
+          season: row.read(videoMetadataSeasons.seasonNumber)!,
+          episode: row.read(videoMetadataEpisodes.episodeNumber)!,
+          ids: <(String, String)>{
+            for (final VideoMetadataProviderIdentityRow id
+                in ids[row.read(videoMetadataEpisodes.id)!] ??
+                    const <VideoMetadataProviderIdentityRow>[])
+              (id.provider, id.externalId),
+          },
+        ),
+    };
+  }
+
+  /// [ref] 那一集现在在卡片的哪里，见 [findVideoEpisodes]。
+  Future<VideoEpisodePlace?> findVideoEpisode(VideoEpisodeRef ref) async =>
+      (await findVideoEpisodes(<VideoEpisodeRef>[ref]))[ref.rowId];
+
+  /// [refs] 各自现在在卡片的哪里（键是当时的行 id）：先按资料源的分集 id 认，认不出时看原来的
+  /// 编号。原来的编号上已经是别的内容则为 null。
+  Future<Map<int, VideoEpisodePlace?>> findVideoEpisodes(
+    Iterable<VideoEpisodeRef> refs,
+  ) async {
+    final Map<int, List<VideoEpisodeRef>> byWork =
+        <int, List<VideoEpisodeRef>>{};
+    for (final VideoEpisodeRef ref in refs) {
+      (byWork[ref.workId] ??= <VideoEpisodeRef>[]).add(ref);
+    }
+    final Map<int, VideoEpisodePlace?> places = <int, VideoEpisodePlace?>{};
+    for (final MapEntry<int, List<VideoEpisodeRef>> work in byWork.entries) {
+      final Map<int, (int, int)> keys = <int, (int, int)>{
+        for (final VideoMetadataSeasonEpisodes stored
+            in await getVideoMetadataSeasonsWithEpisodes(work.key))
+          for (final VideoMetadataEpisodeRow row in stored.episodes)
+            row.id: (stored.season.seasonNumber, row.episodeNumber),
+      };
+      final Map<int, Set<(String, String)>> ids = <int, Set<(String, String)>>{
+        for (final MapEntry<int, List<VideoMetadataProviderIdentityRow>> row
+            in (await getVideoMetadataIdentitiesOfEpisodes(keys.keys)).entries)
+          row.key: <(String, String)>{
+            for (final VideoMetadataProviderIdentityRow id in row.value)
+              (id.provider, id.externalId),
+          },
+      };
+      for (final VideoEpisodeRef ref in work.value) {
+        places[ref.rowId] = _placeOf(ref, keys, ids);
+      }
+    }
+    return places;
+  }
+
+  static VideoEpisodePlace? _placeOf(
+    VideoEpisodeRef ref,
+    Map<int, (int, int)> keys,
+    Map<int, Set<(String, String)>> ids,
+  ) {
+    final int? sameNumber = keys.entries
+        .where((MapEntry<int, (int, int)> row) => row.value == ref.key)
+        .firstOrNull
+        ?.key;
+    bool isSame(int rowId) => ids[rowId]?.any(ref.ids.contains) ?? false;
+    if (sameNumber != null && isSame(sameNumber)) {
+      return (rowId: sameNumber, key: ref.key);
+    }
+    final List<int> found = keys.keys.where(isSame).toList();
+    if (found.length == 1) {
+      return (rowId: found.single, key: keys[found.single]!);
+    }
+    final Set<String> providers = <String>{
+      for (final (String provider, _) in ref.ids) provider,
+    };
+    final bool other =
+        ids[sameNumber]?.any(
+          ((String, String) id) => providers.contains(id.$1),
+        ) ??
+        false;
+    return other ? null : (rowId: sameNumber, key: ref.key);
+  }
+
+  /// 把 [bookUid] 指定到 [picked] 那一集并立刻改绑，一个事务。[picked] 是用户挑选时卡片上的那
+  /// 一集：挑的时候卡片可能被刮削换了编号，按内容找它现在的位置。那一集已经不在卡片上返回 false，
+  /// 什么都不写。
+  Future<bool> pinVideoEpisode({
+    required String bookUid,
+    required VideoEpisodeRef picked,
+  }) => transaction(() async {
+    final VideoEpisodePlace? now = await findVideoEpisode(picked);
+    if (now == null || now.rowId == null) return false;
+    final (int season, int episode) = now.key;
+    await setVideoEpisodeBindingOverride(
+      bookUid,
+      seasonNumber: season,
+      episodeNumber: episode,
+    );
+    return rebindVideoEpisodeToBook(
+      workId: picked.workId,
+      bookUid: bookUid,
+      seasonNumber: season,
+      episodeNumber: episode,
+    );
+  });
 
   /// [workIds] 各自的作品图，组内按 kind → position → id
   /// （同 `getVideoMetadataImages`）。

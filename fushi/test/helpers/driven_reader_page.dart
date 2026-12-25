@@ -32,9 +32,14 @@ class DrivenReaderPage {
   DrivenReaderPage._(this.tester);
 
   final WidgetTester tester;
+  late final FushiDatabase db;
+  late final AppModel appModel;
 
   /// 正文 WebView 的事件口（[InAppWebViewPlatform] 上注册过 `onReaderScroll` 的那个）。
   _DrivenController? _body;
+
+  /// 正文 WebView 报文档装完（`onLoadStop`）。
+  late void Function() _loadStop;
 
   /// `stableProgressInvocation` 的回答：`当前,总数,页首字,页尾字`。
   String stableProgress = '0,1000,0,100';
@@ -56,6 +61,8 @@ class DrivenReaderPage {
         const <({String label, String href})>[],
     String chapterBody = '',
     ReaderViewMode viewMode = ReaderViewMode.paginated,
+    Future<void> Function(FushiDatabase db, PreferencesRepository prefs)? seed,
+    Future<void> Function(AppModel appModel)? beforeOpen,
   }) async {
     final DrivenReaderPage driver = DrivenReaderPage._(tester);
     InAppWebViewPlatform.instance = _DrivenPlatform(driver);
@@ -113,8 +120,10 @@ class DrivenReaderPage {
               uid: const Value<String>('u'),
             ),
           );
+      await seed?.call(db, prefsRepo);
     });
-    final AppModel appModel = AppModel(platformServices)
+    driver.db = db;
+    final AppModel appModel = driver.appModel = AppModel(platformServices)
       ..wireDatabaseForTesting(db)
       ..wireLocalAudioForTesting(prefsRepo: prefsRepo, databaseDirectory: tmp);
     appModel.locales = const <String, Locale>{
@@ -122,6 +131,7 @@ class DrivenReaderPage {
       'zh-CN': Locale('zh', 'CN'),
     };
     appModel.themeNotifier = ThemeNotifier(db, () => appModel.textTheme);
+    if (beforeOpen != null) await tester.runAsync(() => beforeOpen(appModel));
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[
@@ -219,6 +229,12 @@ class DrivenReaderPage {
     await settle();
   }
 
+  /// 正文文档装完：页面随后注入引擎、恢复歌词模式等。
+  Future<void> finishLoad() async {
+    _loadStop();
+    await settle(rounds: 6);
+  }
+
   /// 正文滚到 [current]（本章 1000 字里的第几字）：一次滚动回报 + 采样落地。
   Future<void> scrollTo(int current) async {
     stableProgress = '$current,1000,$current,${current + 100}';
@@ -312,6 +328,8 @@ class _DrivenWebViewState extends State<_DrivenWebView> {
       Function.apply(params.onWebViewCreated!, <Object?>[wrapped]);
       if (controller.handlers.containsKey('onReaderScroll')) {
         widget.driver._body = controller;
+        widget.driver._loadStop = () =>
+            Function.apply(params.onLoadStop!, <Object?>[wrapped, null]);
       }
     });
   }

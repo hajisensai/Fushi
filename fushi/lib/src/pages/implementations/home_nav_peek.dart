@@ -653,6 +653,7 @@ Future<NavPeekFeed> _loadVideos({
       remote: share.remoteVideos ?? const <RemoteVideoInfo>[],
       local: visible,
       primaryCollectionByEntry: library.primaryCollectionByEntry,
+      scrapedSeasons: library.scrapedSeasonByUid,
       visibility: lockVisibility,
       showRemoteEntries: appModel.prefsRepo.showRemoteEntries,
     ),

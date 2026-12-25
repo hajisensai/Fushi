@@ -34,6 +34,7 @@ import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_sheet.dart'
     show showLibrarySubtitleFillSheet;
 import 'package:fushi/src/media/video/cover_ui/video_series_meta.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/models/home_tab.dart' show homeShellTabNotifier;
 import 'package:fushi/src/pages/base_module_tab_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
 import 'package:flutter/foundation.dart';
@@ -88,11 +89,13 @@ import 'package:fushi/src/media/video/cover_ui/video_online_cover_picker.dart';
 import 'package:fushi/src/media/video/cover_ui/video_scrape_actions.dart';
 import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart';
 import 'package:fushi/src/media/video/cover_ui/disc_format_badge.dart';
-import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/video_specs_providers.dart';
+import 'package:fushi/src/media/video/video_specs_service.dart'
+    show VideoSpecsService;
 import 'package:fushi/src/media/video/remote_series_catalog.dart';
 import 'package:fushi/src/media/video/video_continue_watching.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
+import 'package:fushi/src/media/video/video_library_filter_controller.dart';
 import 'package:fushi/src/media/video/video_library_memo.dart';
 import 'package:fushi/src/media/video/video_library_scrape_maps.dart';
 import 'package:fushi/src/media/video/video_online_services_banner.dart';
@@ -103,7 +106,7 @@ import 'package:fushi/src/media/video/video_subscription_updates.dart';
 import 'package:fushi/src/media/video/scraper/auto_scrape_service.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
-    show VideoProbeFacts, VideoStreamFacts, probeVideoDurationMs;
+    show probeVideoDurationMs;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
     show blurayDiscRootForDirectory;
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -390,8 +393,6 @@ Future<void> openRemoteVideoStream({
   );
 }
 
-enum _AllVideosLayout { grid, list }
-
 /// 已归档视频卡的封面滤镜：去饱和（亮度权重 Rec.709）并略压暗，一眼看出「原件已删、
 /// 留作纪念」。纯视觉层，与设计系统无关（两套外观同一处理）。
 const ColorFilter kArchivedCoverFilter = ColorFilter.matrix(<double>[
@@ -544,7 +545,8 @@ class HomeVideoPage extends BaseModuleTabPage {
   BaseModuleTabPageState<HomeVideoPage> createState() => _HomeVideoPageState();
 }
 
-/// 年份 / 看完状态这类不落库的筛选是页面自己的状态；远端条目的重取由偏好监听触发。
+/// 年份 / 看完状态这类不落库的筛选在 [VideoLibraryFilterController] 里；远端条目的
+/// 重取由偏好监听触发。
 final AppModelScope _homeVideoScope = AppModelScope.select(
   (AppModel model, PreferencesRepository prefs) => (
     model.moduleVisibility,
@@ -679,7 +681,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 计数重算在飞时又来了一次请求：在飞那次读到的可能是旧状态（批次结束前那
   /// 一刻），完成后必须再补一次，不能整个吞掉（BUG-3085）。
   bool _pendingScrapeRecountQueued = false;
-  _AllVideosLayout _allVideosLayout = _AllVideosLayout.grid;
 
   /// 当前可用的远端视频来源，按优先级排好（互联 host live 库 > 媒体服务器 > 云盘
   /// 目录，[resolveRemoteVideoSources]），**可以多个并存**（反馈 k5Ey2AglAf：此前
@@ -886,11 +887,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 页外（侧栏速览）复用本页继续观看结果与远端清单的共享口（见 [VideoContinueShare]）。
   late final VideoContinueShare _continueShare;
 
-  /// [_remoteEpisodesMirroredLocally] 的记忆：本地全量列表、远端清单、合集归属表
-  /// 三者都按对象身份比对（各自换代都是整体替换），build 期不重复解析文件名。
+  /// [_remoteEpisodesMirroredLocally] 的记忆：本地全量列表、远端清单、合集归属表、刮削季号
+  /// 四者都按对象身份比对（各自换代都是整体替换），build 期不重复解析文件名。
   List<VideoBookRow>? _mirrorMemoLocal;
   List<RemoteVideoInfo>? _mirrorMemoRemote;
   Map<String, int>? _mirrorMemoCollections;
+  Map<String, int>? _mirrorMemoSeasons;
   Set<String> _mirrorMemo = const <String>{};
 
   /// 条目自动刮削调度器（懒建，随页面 dispose 停）。见 [_maybeAutoScrape]。
@@ -1015,44 +1017,55 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   Map<String, List<MediaImageRow>> get _mediaImagesByBookUid =>
       _scrapeMaps.mediaImagesByBookUid;
 
-  /// TODO-2486：年份 / 看完状态下拉筛选（本地即筛，刻意不持久化——与搜索词同
-  /// 一决定：下次进库还挂着上次的筛选只会让人以为库空了）。
-  VideoYearFilter _yearFilter = const VideoYearFilter.all();
-  VideoWatchStatusFilter _watchStatusFilter = VideoWatchStatusFilter.all;
+  /// 筛选档位、「全部视频」布局与规格探测批队列（见 [VideoLibraryFilterController]）。
+  /// 分区、搜索词、来源行仍归本页，偏好仍归偏好仓，控制器用到时现读。
+  late final VideoLibraryFilterController _filters =
+      VideoLibraryFilterController(
+        section: () => widget.section,
+        searchQuery: () => _searchQuery,
+        sourcesById: () => _videoSourcesById,
+        readSeriesFilter: () => videoSeriesFilterFromName(
+          appModelNoUpdate.prefsRepo.videoAllSeriesFilterName,
+        ),
+        // BUG-2835：记住上次选择（用户拍板）。
+        writeSeriesFilter: (VideoSeriesFilter value) => unawaited(
+          ref
+              .read(preferencesRepositoryProvider)
+              .setVideoAllSeriesFilterName(value.name),
+        ),
+        discFormats: () => ref.read(discFormatResolverProvider),
+        followSpecs: (void Function(VideoSpecsService) onService) => ref
+            .listenManual<VideoSpecsService>(
+              videoSpecsProvider,
+              (_, VideoSpecsService next) => onService(next),
+              fireImmediately: true,
+            )
+            .close,
+      );
 
-  /// 归档筛选（已归档 = 删了原件、留下记录与封面）。
-  VideoArchiveFilter _archiveFilter = VideoArchiveFilter.all;
+  void _onFiltersChanged() {
+    if (mounted) setState(() {});
+  }
 
-  /// 系列归属筛选（只在「全部视频」露出）。「全部视频」把整库逐条平铺，系列的
-  /// 每一集都混在里面；这个档位让用户把已归进系列的集数收掉、只看还没成系列的
-  /// 散片（反过来也能只看系列内的集）。
-  ///
-  /// BUG-2835（用户拍板）：默认「非系列」并持久化上次选择（偏好
-  /// `video_all_series_filter`）——合集成员已在系列页折成卡，平铺视图默认再铺一遍
-  /// 只会把散片淹掉。与年份 / 看完状态「不持久化」的理由不冲突：那两个的默认是
-  /// 「全部」，挂着上次的值会让人以为库空了；这一档本身就是常驻默认。
-  VideoSeriesFilter get _seriesFilter => videoSeriesFilterFromName(
-    appModelNoUpdate.prefsRepo.videoAllSeriesFilterName,
-  );
+  /// app 退到后台 / 窗口最小化。
+  bool _appHidden = false;
 
-  /// BUG-2835：「全部视频」的媒体类型 / 正片特典 / 来源筛选（本地即筛，与年份 /
-  /// 看完状态同样不持久化）。来源 null = 不限。
-  VideoMediaTypeFilter _mediaTypeFilter = VideoMediaTypeFilter.all;
-  VideoExtrasFilter _extrasFilter = VideoExtrasFilter.all;
-  int? _sourceFilter;
+  void _setAppHidden(bool hidden) {
+    _appHidden = hidden;
+    _syncFiltersActive();
+  }
 
-  /// 「规格」筛选（多选，2026-10-24 原盘交接第 9 项）：BD / UHD / DVD / 普通文件 +
-  /// 4K / HDR。与年份 / 看完状态一样不持久化。
-  Set<VideoSpecFilter> _specFilters = const <VideoSpecFilter>{};
+  /// 规格筛选的全库探测与重筛只在本页真在用户眼前时跑（BUG-4895 的约定，BUG-6483）。
+  void _syncFiltersActive() {
+    if (mounted) _filters.setActive(!_appHidden && isShownToUser);
+  }
 
-  /// 规格筛选含 4K / HDR 时订阅着的规格服务（探测结果陆续回来要重筛）。
-  VideoSpecsService? _specsListened;
-
-  /// 规格筛选判过、但规格还没有结论的路径：攒成一批在帧后交给解析器 / 规格服务，
-  /// 不在 build 里逐条发 IO。[_specPrimed] 记已经交过的，避免同一路径反复排队。
-  final Set<String> _pendingDiscResolve = <String>{};
-  final Set<String> _pendingSpecPrime = <String>{};
-  final Set<String> _specPrimed = <String>{};
+  @override
+  void onScreenVisibilityChanged({required bool visible}) {
+    super.onScreenVisibilityChanged(visible: visible);
+    // 露出来走 [onShownToUserAgain]：这里可能在祖先构建期内，不能重筛。
+    if (!visible) _syncFiltersActive();
+  }
 
   /// 分组 / 折叠 / 筛选依赖的映射（合集字典、折叠归属、刮削资料、海报…）是否
   /// 已由 [_loadLibraryMaps] 首次落位。只从 false 变 true，此后的重载用旧映射顶住。
@@ -1063,41 +1076,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 并换海报（BUG-3235，用户实报「视频一块块加载」）；「系列内」档位还会把整墙判空、闪一下
   /// 筛选空态（BUG-2835）。所以三个分区在它为 false 时都只画骨架。
   bool _libraryMapsReady = false;
-
-  /// 系列归属筛选归「全部视频」独有：控件只在那个分区露出，所以别的分区必须恒
-  /// 按「全部」过滤——否则同一个 State 被 tab 复用时，上个分区留下的档位会在没有
-  /// 任何控件可复位的页面上隐形吃掉条目。
-  ///
-  /// 有搜索词时不套这一档（用户拍板）：搜「悲愴」要能搜到合集里的曲目，默认的
-  /// 「非系列」不该让搜索静默落空。
-  ///
-  /// 映射未就位时**不**退回「全部」：默认档位是「非系列」后，退回「全部」等于
-  /// 每次进页都先铺满整库再缩回散片。未就位期间整页画骨架
-  /// （[_buildLibraryMapsPendingSlivers]），既不拿「还不知道」当判据筛，也不闪。
-  VideoSeriesFilter get _effectiveSeriesFilter =>
-      widget.section == VideoLibrarySection.allVideos &&
-          _searchQuery.trim().isEmpty
-      ? _seriesFilter
-      : VideoSeriesFilter.all;
-
-  /// 媒体类型 / 正片特典 / 来源三档同样只在「全部视频」露出，别的分区恒按「全部」。
-  bool get _isAllVideosSection =>
-      widget.section == VideoLibrarySection.allVideos;
-
-  VideoMediaTypeFilter get _effectiveMediaTypeFilter =>
-      _isAllVideosSection ? _mediaTypeFilter : VideoMediaTypeFilter.all;
-
-  VideoExtrasFilter get _effectiveExtrasFilter =>
-      _isAllVideosSection ? _extrasFilter : VideoExtrasFilter.all;
-
-  /// 来源档只在下拉露出（≥2 个来源）且选中的来源还在时生效：来源被删或只剩一个
-  /// 时下拉隐藏，残留的选择不能在没有控件可复位的情况下隐形吃掉条目。
-  int? get _effectiveSourceFilter =>
-      _isAllVideosSection &&
-          _videoSourcesById.length >= 2 &&
-          _videoSourcesById.containsKey(_sourceFilter)
-      ? _sourceFilter
-      : null;
 
   /// 本地条目是不是特典：刮削挂上的本地附件，或路径按 Kodi 目录 / NCOP 等规则
   /// 判成附件（与来源扫描排除特典同一个 [classifyLocalVideoExtra]）。
@@ -1117,6 +1095,14 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 半途抛错」两条退场路径共用这份撤销清单（BUG-5604）。随 widget 换的几项
     // （didUpdateWidget 里换挂）同槽位重挂，撤销落在挂上时的那个对象上。
     _bindImportDropPort();
+    listenTo(_filters, _onFiltersChanged);
+    listenTo(homeShellTabNotifier, _syncFiltersActive);
+    final AppLifecycleListener filterLifecycle = AppLifecycleListener(
+      onHide: () => _setAppHidden(true),
+      onShow: () => _setAppHidden(false),
+    );
+    onTeardown(filterLifecycle.dispose);
+    _syncFiltersActive();
     // BUG-4303：本机视频进度变化监听（[VideoProgressStore.changes]，按 uid）。本机远端断点
     // （sweep / 冲突弹窗 / 播放页 / 对端 PUT 写入）变了 → 远端卡的「看到 X」跟着重算。
     // 远端卡的「看到 X」是清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]）；
@@ -1302,6 +1288,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 期间到达的书库行快照与远端断点。
   @override
   void onShownToUserAgain() {
+    _syncFiltersActive();
     _applyPendingLibrary();
     _reloadStaleRemotePositions();
     _reloadStaleScrapePresentation();
@@ -1518,7 +1505,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _coverExistsRevision.dispose();
     _seriesPlans.dispose();
     _episodeNumbers.dispose();
-    _specsListened?.removeListener(_onVideoSpecsChangedForFilter);
+    _filters.dispose();
     _headerSearch.dispose();
     _searchController.dispose();
     _recentRowController.dispose();
@@ -2023,7 +2010,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           loadVideoLibraryMembership(db, books: books),
     );
     final Future<VideoWatchRecency> recencyF = loadVideoWatchRecency(db);
-    // 刮削展示映射（八张表）：同批发出，聚合与增量共用 [VideoLibraryScrapeMaps]。
+    // 刮削展示映射（九个查询）：同批发出，聚合与增量共用 [VideoLibraryScrapeMaps]。
     final Future<VideoLibraryScrapeMaps> scrapeMapsF =
         VideoLibraryScrapeMaps.load(db);
     await Future.wait<Object?>(<Future<Object?>>[
@@ -2649,17 +2636,21 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final List<RemoteVideoInfo> remote =
         state?.videos ?? const <RemoteVideoInfo>[];
     final Map<String, int> collections = _primaryCollectionByEntry;
+    final Map<String, int> seasons = _scrapeMaps.scrapedSeasonByUid;
     if (identical(local, _mirrorMemoLocal) &&
         identical(remote, _mirrorMemoRemote) &&
-        identical(collections, _mirrorMemoCollections)) {
+        identical(collections, _mirrorMemoCollections) &&
+        identical(seasons, _mirrorMemoSeasons)) {
       return _mirrorMemo;
     }
     _mirrorMemoLocal = local;
     _mirrorMemoRemote = remote;
     _mirrorMemoCollections = collections;
+    _mirrorMemoSeasons = seasons;
     return _mirrorMemo = remoteEpisodesMirroredLocally(
       local: local,
       remote: remote,
+      scrapedSeasons: seasons,
       collectionOfEntry: (String entryKey) =>
           collections[MediaKind.video.compositeKey(entryKey)],
     );
@@ -2882,127 +2873,19 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   bool _passesLocalFilters(VideoBookRow b) =>
       !(widget.section == VideoLibrarySection.series &&
           _localExtraBookUids.contains(b.bookUid)) &&
-      _yearFilter.matches(_airYearByUid[b.bookUid]) &&
-      matchesVideoSeriesFilter(
-        filter: _effectiveSeriesFilter,
+      _filters.matchesLocal(
+        b,
+        airYear: _airYearByUid[b.bookUid],
         inSeries: _isCollectionMember(b.bookUid),
         isAttachedExtra: _localExtraBookUids.contains(b.bookUid),
-      ) &&
-      matchesVideoWatchStatus(
-        filter: _watchStatusFilter,
-        completed: b.completedAt != null,
-        lastPositionMs: b.lastPositionMs,
-      ) &&
-      matchesVideoArchive(
-        filter: _archiveFilter,
-        archived: b.archivedAt != null,
-      ) &&
-      matchesVideoMediaType(
-        filter: _effectiveMediaTypeFilter,
-        isAudio: _isAudioOnlyPathCached(
-          rootRegistry.localPathOrEmpty(b.videoPath),
-        ),
-      ) &&
-      // 特典判据要跑路径正则，「全部」档位不求值（每次 build 对全库求值）。
-      (_effectiveExtrasFilter == VideoExtrasFilter.all ||
-          matchesVideoExtras(
-            filter: _effectiveExtrasFilter,
-            isExtra: _isLocalExtra(b),
-          )) &&
-      matchesVideoSource(
-        sourceFilter: _effectiveSourceFilter,
-        sourceId: b.sourceId,
-      ) &&
-      _passesSpecFilter(b);
-
-  /// 「规格」筛选判定。原盘规格（蓝光要读一次 `index.bdmv` 分 UHD）与 4K / HDR
-  /// （规格服务的探测结果）都是纯读缓存；还没结论的路径攒批补解析，结论回来后重筛。
-  /// 合集按成员逐条判、再折成合集卡，所以「合集里任一成员命中」即整张卡出现。
-  bool _passesSpecFilter(VideoBookRow b) {
-    if (_specFilters.isEmpty) return true;
-    final String path = rootRegistry.localPathOrEmpty(b.videoPath);
-    final DiscFormatResolver resolver = ref.read(discFormatResolverProvider);
-    if (_specFilters.any(kVideoSpecCarrierFilters.contains) &&
-        !resolver.isResolved(path)) {
-      _queueDiscResolve(path);
-    }
-    final bool wantsQuality =
-        _specFilters.contains(VideoSpecFilter.uhd4k) ||
-        _specFilters.contains(VideoSpecFilter.hdr);
-    final VideoSpecsService specs = ref.read(videoSpecsProvider);
-    if (wantsQuality &&
-        !specs.isResolved(path) &&
-        !_specPrimed.contains(path)) {
-      _queueSpecPrime(path);
-    }
-    final VideoProbeFacts? facts = wantsQuality ? specs.specsFor(path) : null;
-    final VideoStreamFacts? video = facts?.video;
-    return matchesVideoSpecFilter(
-      selected: _specFilters,
-      discFormat: resolver.peek(path),
-      isDiscMember: isDiscMemberPath(path),
-      is4k: video?.resolutionLabel == '4K',
-      isHdr: video?.dynamicRange.isHdr ?? false,
-    );
-  }
-
-  void _queueDiscResolve(String path) {
-    final bool first = _pendingDiscResolve.isEmpty;
-    _pendingDiscResolve.add(path);
-    if (!first) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final List<String> batch = _pendingDiscResolve.toList();
-      _pendingDiscResolve.clear();
-      if (!mounted || batch.isEmpty) return;
-      unawaited(
-        ref.read(discFormatResolverProvider).resolveAll(batch).then((_) {
-          if (mounted) setState(() {});
-        }),
+        isAudioOnly: _isAudioOnlyPathCached,
+        isExtra: _isLocalExtra,
       );
-    });
-  }
-
-  void _queueSpecPrime(String path) {
-    final bool first = _pendingSpecPrime.isEmpty;
-    _pendingSpecPrime.add(path);
-    if (!first) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final List<String> batch = _pendingSpecPrime.toList();
-      _pendingSpecPrime.clear();
-      if (!mounted || batch.isEmpty) return;
-      _specPrimed.addAll(batch);
-      unawaited(ref.read(videoSpecsProvider).prime(batch));
-    });
-  }
-
-  /// 改「规格」筛选：含 4K / HDR 时订阅规格服务（探测陆续回来要重筛），不含时退订。
-  void _setSpecFilters(Set<VideoSpecFilter> next) {
-    setState(() => _specFilters = next);
-    final bool wantsQuality =
-        next.contains(VideoSpecFilter.uhd4k) ||
-        next.contains(VideoSpecFilter.hdr);
-    final VideoSpecsService? listened = _specsListened;
-    if (wantsQuality) {
-      final VideoSpecsService service = ref.read(videoSpecsProvider);
-      if (!identical(listened, service)) {
-        listened?.removeListener(_onVideoSpecsChangedForFilter);
-        service.addListener(_onVideoSpecsChangedForFilter);
-        _specsListened = service;
-      }
-    } else if (listened != null) {
-      listened.removeListener(_onVideoSpecsChangedForFilter);
-      _specsListened = null;
-    }
-  }
-
-  void _onVideoSpecsChangedForFilter() {
-    if (mounted) setState(() {});
-  }
 
   /// 生效中的规格档位，按档位声明顺序以「 / 」连接（生效 chip 的文字）。
   String _specFiltersSummary() => <String>[
     for (final VideoSpecFilter f in VideoSpecFilter.values)
-      if (_specFilters.contains(f)) _specFilterLabel(f),
+      if (_filters.specFilters.contains(f)) _specFilterLabel(f),
   ].join(' / ');
 
   String _specFilterLabel(VideoSpecFilter filter) => switch (filter) {
@@ -6549,9 +6432,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             .watch(filteredCollectionIdsProvider)
             .valueOrNull;
         // 2026-11-22：整条本地派生（标签过滤 → 搜索 → 下拉筛选）只在输入换掉时
-        // 重算（[_orderedMemo]）。「规格」筛选的判定读解析器 / 规格服务的异步
-        // 结论（结论回来时 setState 重筛，且判定本身要攒批补解析），档位非空时
-        // 不缓存、每帧照旧现算。
+        // 重算（[_orderedMemo]）。「规格」筛选的判定还读解析器 / 规格服务的异步
+        // 结论，它们变了由 [VideoLibraryFilterController.specResultsRevision] 说。
         List<VideoBookRow> deriveOrdered() {
           _syncPathFacts(all);
           final List<VideoBookRow> books = filter == null
@@ -6598,26 +6480,26 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           ];
         }
 
-        final List<VideoBookRow> ordered = _specFilters.isNotEmpty
-            ? deriveOrdered()
-            : _orderedMemo.of(<Object?>[
-                all,
-                firstPaintPending,
-                filter,
-                collectionFilter,
-                _searchQuery,
-                widget.section,
-                _yearFilter,
-                _effectiveSeriesFilter,
-                _watchStatusFilter,
-                _archiveFilter,
-                _effectiveMediaTypeFilter,
-                _effectiveExtrasFilter,
-                _effectiveSourceFilter,
-                _primaryCollectionByEntry,
-                _collectionsById,
-                _scrapeMaps,
-              ], deriveOrdered);
+        final List<VideoBookRow> ordered = _orderedMemo.of(<Object?>[
+          all,
+          firstPaintPending,
+          filter,
+          collectionFilter,
+          _searchQuery,
+          widget.section,
+          _filters.yearFilter,
+          _filters.effectiveSeriesFilter,
+          _filters.watchStatusFilter,
+          _filters.archiveFilter,
+          _filters.effectiveMediaTypeFilter,
+          _filters.effectiveExtrasFilter,
+          _filters.effectiveSourceFilter,
+          _filters.specFilters,
+          _filters.specResultsRevision,
+          _primaryCollectionByEntry,
+          _collectionsById,
+          _scrapeMaps,
+        ], deriveOrdered);
         // 记录当前可见（已过滤）的本地视频，供批量「全选 / 反选」用（骨架期为空，
         // 批量动作不会作用于看不见的条目）。
         _visibleVideos = ordered;
@@ -6694,15 +6576,16 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                     showRemoteEntries,
                     filter,
                     _searchQuery,
-                    _yearFilter,
-                    _effectiveSeriesFilter,
-                    _watchStatusFilter,
-                    _archiveFilter,
-                    _effectiveMediaTypeFilter,
-                    _effectiveExtrasFilter,
-                    _effectiveSourceFilter,
-                    _specFilters,
+                    _filters.yearFilter,
+                    _filters.effectiveSeriesFilter,
+                    _filters.watchStatusFilter,
+                    _filters.archiveFilter,
+                    _filters.effectiveMediaTypeFilter,
+                    _filters.effectiveExtrasFilter,
+                    _filters.effectiveSourceFilter,
+                    _filters.specFilters,
                     _primaryCollectionByEntry,
+                    _scrapeMaps.scrapedSeasonByUid,
                   ],
                   () {
                     final Set<String> mirroredRemote =
@@ -6724,31 +6607,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                                 query: _searchQuery,
                                 titles: <String>[v.title],
                               ) &&
-                              _yearFilter.matches(null) &&
-                              matchesVideoSeriesFilter(
-                                filter: _effectiveSeriesFilter,
+                              _filters.matchesRemote(
                                 inSeries: _remoteCollectionId(v) != null,
-                                // 远端占位不带本机刮削挂载信息，判不出是否特典。
-                                isAttachedExtra: false,
-                              ) &&
-                              matchesVideoWatchStatus(
-                                filter: _watchStatusFilter,
-                                completed: false,
-                                lastPositionMs: v.positionMs,
-                              ) &&
-                              // 远端占位不是本机条目，谈不上归档。
-                              matchesVideoArchive(
-                                filter: _archiveFilter,
-                                archived: false,
-                              ) &&
-                              // BUG-2835：占位 DTO 没有文件路径、不属于本机任何来源——判
-                              // 不出是不是音频 / 特典，就只在这三档都「全部」时出现，不猜。
-                              _effectiveMediaTypeFilter ==
-                                  VideoMediaTypeFilter.all &&
-                              _effectiveExtrasFilter == VideoExtrasFilter.all &&
-                              _effectiveSourceFilter == null &&
-                              // 远端占位不带文件路径，判不出载体 / 画质。
-                              _specFilters.isEmpty)
+                                positionMs: v.positionMs,
+                              ))
                             v,
                     ];
                     final List<RemoteVideoInfo> home = visibleHomeRemoteVideos(
@@ -6757,6 +6619,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                           : remoteState.videos,
                       local: all,
                       primaryCollectionByEntry: _primaryCollectionByEntry,
+                      scrapedSeasons: _scrapeMaps.scrapedSeasonByUid,
                       visibility: MediaVisibility.of(context),
                       showRemoteEntries: showRemoteEntries,
                     );
@@ -8707,7 +8570,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (books.isEmpty && remoteVideos.isEmpty) {
       return _emptyStateSlivers(
         _buildFilteredEmpty(
-          hint: _effectiveSeriesFilter == VideoSeriesFilter.standalone
+          hint: _filters.effectiveSeriesFilter == VideoSeriesFilter.standalone
               ? t.video_filter_series_standalone_empty_hint
               : null,
         ),
@@ -8767,7 +8630,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       ],
       collections: const <int>[],
     );
-    if (_allVideosLayout == _AllVideosLayout.list) {
+    if (_filters.allVideosLayout == VideoAllVideosLayout.list) {
       // 本地行与远端行合成一个索引空间、在 itemBuilder 里按 index 现建：此前先 for
       // 全量 eager 建好 rows 再喂 SliverList.builder，「懒构建」形同虚设，几千条目的
       // Jellyfin/Emby 库每帧都把整份列表 build 一遍。
@@ -10235,13 +10098,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       if (libraryGrid)
         FushiIconButton(
           key: const ValueKey<String>('video-library-filter-button'),
-          tooltip: _hasActivePanelFilter
+          tooltip: _filters.hasActivePanelFilter
               ? '${t.library_sort_filter} · ${t.library_filter_active}'
               : t.library_sort_filter,
-          icon: _hasActivePanelFilter
+          icon: _filters.hasActivePanelFilter
               ? FushiIcons.filled(FushiIcons.filter)
               : FushiIcons.filter,
-          badge: _hasActivePanelFilter,
+          badge: _filters.hasActivePanelFilter,
           overflowPriority: 40,
           // 与旁边的视频库「⋯」同样恒外露：页头只剩四样，再让它被页头自适应
           // 收纳另生一颗「⋯」，就成了并排两颗「⋯」。只在最窄的 collapsePinned
@@ -10286,7 +10149,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 页头「⋯」的菜单项。都是低频的库管理动作；没有一项时不出「⋯」。
   List<FushiHeaderMoreEntry> _headerMoreEntries({required bool libraryGrid}) {
-    final bool listLayout = _allVideosLayout == _AllVideosLayout.list;
+    final bool listLayout =
+        _filters.allVideosLayout == VideoAllVideosLayout.list;
     return <FushiHeaderMoreEntry>[
       if (widget.section == VideoLibrarySection.allVideos)
         FushiHeaderMoreEntry(
@@ -10297,11 +10161,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           label: listLayout
               ? t.video_all_videos_grid_view
               : t.video_all_videos_list_view,
-          onSelected: () => setState(() {
-            _allVideosLayout = listLayout
-                ? _AllVideosLayout.grid
-                : _AllVideosLayout.list;
-          }),
+          onSelected: () => _filters.setAllVideosLayout(
+            listLayout ? VideoAllVideosLayout.grid : VideoAllVideosLayout.list,
+          ),
         ),
       // 手机遥控电脑播放：只在探到可遥控的已配对电脑时出现（本机做 host 时没有）。
       if (_videoRemoteTargets.isNotEmpty)
@@ -10418,7 +10280,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         onColumnsChanged: _setGridColumns,
         enabled:
             widget.section != VideoLibrarySection.allVideos ||
-            _allVideosLayout != _AllVideosLayout.list,
+            _filters.allVideosLayout != VideoAllVideosLayout.list,
         child: child,
       );
     },
@@ -10482,102 +10344,70 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
-  /// 筛选面板里的维度当前有没有任何一档偏离**分区默认值**（页头「筛选」按钮亮
-  /// 圆点）。默认值不算「用户主动生效的筛选」（2026-10-14 用户拍板）：多数维度
-  /// 默认是「全部」，「全部视频」的系列归属默认是「非系列」
-  /// （[kDefaultVideoSeriesFilter]）。口径与 [_activeFilterChips] 一致：只算当前
-  /// 分区真露出、真生效的维度。
-  bool get _hasActivePanelFilter =>
-      !_yearFilter.isAll ||
-      _watchStatusFilter != VideoWatchStatusFilter.all ||
-      _archiveFilter != VideoArchiveFilter.all ||
-      _specFilters.isNotEmpty ||
-      _seriesFilterIsNonDefault ||
-      _effectiveMediaTypeFilter != VideoMediaTypeFilter.all ||
-      _effectiveExtrasFilter != VideoExtrasFilter.all ||
-      _effectiveSourceFilter != null;
-
-  /// 系列归属偏离分区默认档（只在「全部视频」露出）。
-  bool get _seriesFilterIsNonDefault =>
-      _isAllVideosSection && _seriesFilter != kDefaultVideoSeriesFilter;
-
-  void _setSeriesFilter(VideoSeriesFilter value) {
-    // BUG-2835：记住上次选择（用户拍板）。
-    unawaited(
-      ref
-          .read(preferencesRepositoryProvider)
-          .setVideoAllSeriesFilterName(value.name),
-    );
-    setState(() {});
-  }
-
   /// 页头下方 chip 行行首：每个偏离分区默认值的筛选条件一枚带 ✕ 的 chip，点 ✕
   /// 把该维度复位成**分区默认值**（多数是「全部」，系列归属是「非系列」），点
   /// chip 本身打开筛选面板。默认档不出 chip。数字 / 名称类的值（年份、
   /// 类型、来源）前缀维度名，免得一枚「2023」「视频」看不出是什么条件。
   List<Widget> _activeFilterChips() {
     void openPanel() => unawaited(_showFilterPanel());
-    final int? source = _effectiveSourceFilter;
+    final int? source = _filters.effectiveSourceFilter;
     return <Widget>[
-      if (!_yearFilter.isAll)
+      if (!_filters.yearFilter.isAll)
         LibraryActiveFilterChip(
           key: const ValueKey<String>('video_active_filter_year'),
-          label: _yearFilter.unknownOnly
+          label: _filters.yearFilter.unknownOnly
               ? t.video_filter_year_unknown
-              : '${t.video_filter_year} · ${_yearFilter.year}',
+              : '${t.video_filter_year} · ${_filters.yearFilter.year}',
           onTap: openPanel,
-          onRemove: () =>
-              setState(() => _yearFilter = const VideoYearFilter.all()),
+          onRemove: () => _filters.setYearFilter(const VideoYearFilter.all()),
         ),
-      if (_watchStatusFilter != VideoWatchStatusFilter.all)
+      if (_filters.watchStatusFilter != VideoWatchStatusFilter.all)
         LibraryActiveFilterChip(
           key: const ValueKey<String>('video_active_filter_watch_status'),
-          label: _watchStatusFilterLabel(_watchStatusFilter),
+          label: _watchStatusFilterLabel(_filters.watchStatusFilter),
           onTap: openPanel,
           onRemove: () =>
-              setState(() => _watchStatusFilter = VideoWatchStatusFilter.all),
+              _filters.setWatchStatusFilter(VideoWatchStatusFilter.all),
         ),
-      if (_archiveFilter != VideoArchiveFilter.all)
+      if (_filters.archiveFilter != VideoArchiveFilter.all)
         LibraryActiveFilterChip(
           key: const ValueKey<String>('video_active_filter_archive'),
-          label: _archiveFilterLabel(_archiveFilter),
+          label: _archiveFilterLabel(_filters.archiveFilter),
           onTap: openPanel,
-          onRemove: () =>
-              setState(() => _archiveFilter = VideoArchiveFilter.all),
+          onRemove: () => _filters.setArchiveFilter(VideoArchiveFilter.all),
         ),
-      if (_specFilters.isNotEmpty)
+      if (_filters.specFilters.isNotEmpty)
         LibraryActiveFilterChip(
           key: const ValueKey<String>('video_active_filter_spec'),
           label: '${t.video_filter_spec} · ${_specFiltersSummary()}',
           onTap: openPanel,
-          onRemove: () => _setSpecFilters(const <VideoSpecFilter>{}),
+          onRemove: () => _filters.setSpecFilters(const <VideoSpecFilter>{}),
         ),
-      if (_seriesFilterIsNonDefault)
+      if (_filters.seriesFilterIsNonDefault)
         LibraryActiveFilterChip(
           key: const ValueKey<String>('video_active_filter_series'),
           // 「全部」档要带维度名，单一枚「全部」看不出是哪个条件。
-          label: _seriesFilter == VideoSeriesFilter.all
+          label: _filters.seriesFilter == VideoSeriesFilter.all
               ? '${t.video_filter_series} · ${t.home_filter_all}'
-              : _seriesFilterLabel(_seriesFilter),
+              : _seriesFilterLabel(_filters.seriesFilter),
           onTap: openPanel,
-          onRemove: () => _setSeriesFilter(kDefaultVideoSeriesFilter),
+          onRemove: () => _filters.setSeriesFilter(kDefaultVideoSeriesFilter),
         ),
-      if (_effectiveMediaTypeFilter != VideoMediaTypeFilter.all)
+      if (_filters.effectiveMediaTypeFilter != VideoMediaTypeFilter.all)
         LibraryActiveFilterChip(
           key: const ValueKey<String>('video_active_filter_media_type'),
           label:
               '${t.video_filter_media_type} · '
-              '${_mediaTypeFilterLabel(_effectiveMediaTypeFilter)}',
+              '${_mediaTypeFilterLabel(_filters.effectiveMediaTypeFilter)}',
           onTap: openPanel,
-          onRemove: () =>
-              setState(() => _mediaTypeFilter = VideoMediaTypeFilter.all),
+          onRemove: () => _filters.setMediaTypeFilter(VideoMediaTypeFilter.all),
         ),
-      if (_effectiveExtrasFilter != VideoExtrasFilter.all)
+      if (_filters.effectiveExtrasFilter != VideoExtrasFilter.all)
         LibraryActiveFilterChip(
           key: const ValueKey<String>('video_active_filter_extras'),
-          label: _extrasFilterLabel(_effectiveExtrasFilter),
+          label: _extrasFilterLabel(_filters.effectiveExtrasFilter),
           onTap: openPanel,
-          onRemove: () => setState(() => _extrasFilter = VideoExtrasFilter.all),
+          onRemove: () => _filters.setExtrasFilter(VideoExtrasFilter.all),
         ),
       if (source != null)
         LibraryActiveFilterChip(
@@ -10586,7 +10416,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               '${t.video_filter_source} · '
               '${_videoSourcesById[source]?.label ?? ''}',
           onTap: openPanel,
-          onRemove: () => setState(() => _sourceFilter = null),
+          onRemove: () => _filters.setSourceFilter(null),
         ),
     ];
   }
@@ -10603,8 +10433,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       title: t.library_sort_filter,
       clearLabel: t.library_filters_clear,
       clearKey: const ValueKey<String>('video_filter_panel_clear'),
-      onClearAll: _clearPanelFilters,
-      canClear: () => _hasActivePanelFilter,
+      onClearAll: _filters.clearPanelFilters,
+      canClear: () => _filters.hasActivePanelFilter,
       sections: (BuildContext context, LibraryFilterPanelUpdate update) {
         final List<int> years = _airYearByUid.values.toSet().toList()
           ..sort((int a, int b) => b.compareTo(a));
@@ -10652,115 +10482,97 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               for (final int year in years) VideoYearFilter.year(year),
               const VideoYearFilter.unknown(),
             ],
-            selected: _yearFilter,
+            selected: _filters.yearFilter,
             allValue: const VideoYearFilter.all(),
             allLabel: t.home_filter_all,
             labelOf: (VideoYearFilter value) => value.unknownOnly
                 ? t.video_filter_year_unknown
                 : '${value.year}',
             onSelected: (VideoYearFilter value) =>
-                update(() => setState(() => _yearFilter = value)),
+                update(() => _filters.setYearFilter(value)),
           ),
           LibraryFilterChoiceSection<VideoWatchStatusFilter>(
             key: const ValueKey<String>('video_filter_panel_watch_status'),
             title: t.video_filter_watch_status,
             values: VideoWatchStatusFilter.values,
-            selected: _watchStatusFilter,
+            selected: _filters.watchStatusFilter,
             allValue: VideoWatchStatusFilter.all,
             allLabel: t.home_filter_all,
             labelOf: _watchStatusFilterLabel,
             onSelected: (VideoWatchStatusFilter value) =>
-                update(() => setState(() => _watchStatusFilter = value)),
+                update(() => _filters.setWatchStatusFilter(value)),
           ),
           LibraryFilterChoiceSection<VideoArchiveFilter>(
             key: const ValueKey<String>('video_filter_panel_archive'),
             title: t.video_filter_archive,
             values: VideoArchiveFilter.values,
-            selected: _archiveFilter,
+            selected: _filters.archiveFilter,
             allValue: VideoArchiveFilter.all,
             allLabel: t.home_filter_all,
             labelOf: _archiveFilterLabel,
             onSelected: (VideoArchiveFilter value) =>
-                update(() => setState(() => _archiveFilter = value)),
+                update(() => _filters.setArchiveFilter(value)),
           ),
           LibraryFilterMultiChoiceSection<VideoSpecFilter>(
             key: const ValueKey<String>('video_filter_panel_spec'),
             title: t.video_filter_spec,
             values: VideoSpecFilter.values,
-            selected: _specFilters,
+            selected: _filters.specFilters,
             labelOf: _specFilterLabel,
             onChanged: (Set<VideoSpecFilter> next) =>
-                update(() => _setSpecFilters(next)),
+                update(() => _filters.setSpecFilters(next)),
           ),
-          if (_isAllVideosSection) ...<Widget>[
+          if (widget.section == VideoLibrarySection.allVideos) ...<Widget>[
             LibraryFilterChoiceSection<VideoSeriesFilter>(
               key: const ValueKey<String>('video_filter_panel_series'),
               title: t.video_filter_series,
               values: VideoSeriesFilter.values,
-              selected: _seriesFilter,
+              selected: _filters.seriesFilter,
               allValue: VideoSeriesFilter.all,
               allLabel: t.home_filter_all,
               labelOf: _seriesFilterLabel,
               onSelected: (VideoSeriesFilter value) =>
-                  update(() => _setSeriesFilter(value)),
+                  update(() => _filters.setSeriesFilter(value)),
             ),
             LibraryFilterChoiceSection<VideoMediaTypeFilter>(
               key: const ValueKey<String>('video_filter_panel_media_type'),
               title: t.video_filter_media_type,
               values: VideoMediaTypeFilter.values,
-              selected: _mediaTypeFilter,
+              selected: _filters.mediaTypeFilter,
               allValue: VideoMediaTypeFilter.all,
               allLabel: t.home_filter_all,
               labelOf: _mediaTypeFilterLabel,
               onSelected: (VideoMediaTypeFilter value) =>
-                  update(() => setState(() => _mediaTypeFilter = value)),
+                  update(() => _filters.setMediaTypeFilter(value)),
             ),
             LibraryFilterChoiceSection<VideoExtrasFilter>(
               key: const ValueKey<String>('video_filter_panel_extras'),
               title: t.video_filter_extras,
               values: VideoExtrasFilter.values,
-              selected: _extrasFilter,
+              selected: _filters.extrasFilter,
               allValue: VideoExtrasFilter.all,
               allLabel: t.home_filter_all,
               labelOf: _extrasFilterLabel,
               onSelected: (VideoExtrasFilter value) =>
-                  update(() => setState(() => _extrasFilter = value)),
+                  update(() => _filters.setExtrasFilter(value)),
             ),
             if (sources.length >= 2)
               LibraryFilterChoiceSection<int>(
                 key: const ValueKey<String>('video_filter_panel_source'),
                 title: t.video_filter_source,
                 values: <int>[-1, for (final MediaSourceRow s in sources) s.id],
-                selected: _effectiveSourceFilter ?? -1,
+                selected: _filters.effectiveSourceFilter ?? -1,
                 allValue: -1,
                 allLabel: t.home_filter_all,
                 labelOf: (int id) => _videoSourcesById[id]?.label ?? '',
                 onSelected: (int value) => update(
-                  () =>
-                      setState(() => _sourceFilter = value < 0 ? null : value),
+                  () => _filters.setSourceFilter(value < 0 ? null : value),
                 ),
               ),
           ],
         ];
       },
     );
-  }
-
-  /// 面板「清除全部」：只复位面板里的维度（搜索词与标签各有自己的入口，不动），
-  /// 一律回到**分区默认值**——系列归属回「非系列」并写回偏好，清完筛选按钮的
-  /// 圆点与 chip 一起消失。筛空态的 [_clearAllFilters] 同一口径，另外还清搜索词
-  /// 与标签。
-  void _clearPanelFilters() {
-    setState(() {
-      _yearFilter = const VideoYearFilter.all();
-      _watchStatusFilter = VideoWatchStatusFilter.all;
-      _archiveFilter = VideoArchiveFilter.all;
-      _mediaTypeFilter = VideoMediaTypeFilter.all;
-      _extrasFilter = VideoExtrasFilter.all;
-      _sourceFilter = null;
-    });
-    _setSpecFilters(const <VideoSpecFilter>{});
-    _setSeriesFilter(kDefaultVideoSeriesFilter);
   }
 
   /// 多选态的页头动作：选中计数 + 退出多选（与返回键 / Esc 同一条
@@ -11289,31 +11101,23 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 标签筛选三者任一。
   bool get _hasAnyClearableFilter =>
       _searchQuery.trim().isNotEmpty ||
-      _hasActivePanelFilter ||
+      _filters.hasActivePanelFilter ||
       ref.read(selectedTagIdsProvider).isNotEmpty;
 
   /// 一次性清空搜索词与全部筛选（年份 / 看完状态 / 系列归属 / 媒体类型 /
   /// 特典 / 来源 / 标签）。与 chip ✕、面板「清除全部」同一口径：每个维度回到
   /// **分区默认值**——系列归属回 [kDefaultVideoSeriesFilter]（「非系列」）而不是
   /// 「全部」（2026-10-14 用户拍板）。系列归属是唯一持久化的档位（BUG-2835），
-  /// 经 [_setSeriesFilter] 同步写回偏好，否则下次进库又被旧档位筛空。标签筛选与
-  /// 书架共享 [selectedTagIdsProvider]，库页语义上同属「当前筛选」，一并清空。
+  /// 由 [VideoLibraryFilterController.clearPanelFilters] 同步写回偏好，否则下次进库
+  /// 又被旧档位筛空。标签筛选与书架共享 [selectedTagIdsProvider]，库页语义上同属
+  /// 「当前筛选」，一并清空。
   void _clearAllFilters() {
     _searchController.clear();
-    setState(() {
-      _searchQuery = '';
-      _yearFilter = const VideoYearFilter.all();
-      _watchStatusFilter = VideoWatchStatusFilter.all;
-      _archiveFilter = VideoArchiveFilter.all;
-      _mediaTypeFilter = VideoMediaTypeFilter.all;
-      _extrasFilter = VideoExtrasFilter.all;
-      _sourceFilter = null;
-    });
-    _setSpecFilters(const <VideoSpecFilter>{});
+    setState(() => _searchQuery = '');
+    _filters.clearPanelFilters();
     if (ref.read(selectedTagIdsProvider).isNotEmpty) {
       ref.read(selectedTagIdsProvider.notifier).state = <int>{};
     }
-    _setSeriesFilter(kDefaultVideoSeriesFilter);
   }
 
   /// 封面下方文字块的实际高度：材质库页统一的 [ShelfCardMeta]（标题一行 + 副行
@@ -13183,9 +12987,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       if (specsPath != null && specsPath.isNotEmpty)
         Flexible(
           child: IgnorePointer(
-            child: VideoSpecsBadgeStrip(
-              service: ref.read(videoSpecsProvider),
-              filePath: specsPath,
+            child: Consumer(
+              builder: (BuildContext context, WidgetRef ref, Widget? _) =>
+                  VideoSpecsBadgeStrip(
+                    service: ref.watch(videoSpecsProvider),
+                    filePath: specsPath,
+                  ),
             ),
           ),
         ),

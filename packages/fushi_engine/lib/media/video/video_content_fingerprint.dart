@@ -229,6 +229,24 @@ bool isVideoContentFingerprintCandidate(VideoBookRow row) {
   };
 }
 
+final Expando<StreamController<Set<String>>> _videoFilesReplaced =
+    Expando<StreamController<Set<String>>>('videoFilesReplaced');
+
+StreamController<Set<String>> _videoFilesReplacedOf(FushiDatabase db) =>
+    _videoFilesReplaced[db] ??= StreamController<Set<String>>.broadcast();
+
+void _reportVideoFilesReplaced(FushiDatabase db, Set<String> paths) =>
+    _videoFilesReplacedOf(db).add(paths);
+
+/// 库里的视频文件在原地被换掉了（路径没变、大小或修改时刻变了）：每次给出这些文件的本机
+/// 路径。按路径缓存文件内容派生物（技术规格等）的服务据此作废那几条。
+///
+/// 发现的时机就是本文件复查指纹的时机：来源重扫扫到它、下载管线确认刚写完、后台升级成
+/// 整文件哈希。产品里没有文件监视，这三处之外换文件不会立刻知道（那些缓存落库时带着大小 /
+/// 修改时刻，下次启动读到会自己判过期）。以前没记过指纹的不报：不知道原来是什么。
+Stream<Set<String>> videoFilesReplaced(FushiDatabase db) =>
+    _videoFilesReplacedOf(db).stream;
+
 /// 给库里的视频行补算 / 重算内容指纹，返回写入的行数。
 ///
 /// - 还没有指纹的行：文件在就算一次（升级后第一次、手动导入或别的入口进来的行）；
@@ -311,6 +329,7 @@ Future<int> _refreshVideoContentFingerprints(
 }) async {
   final Map<String, bool> volumeOnline = <String, bool>{};
   int written = 0;
+  final Set<String> replaced = <String>{};
   // 攒一批再写，不逐个文件开事务；读文件慢（网络盘）时最多攒一秒，中途停下不白算。
   final List<VideoContentFingerprintsCompanion> pending =
       <VideoContentFingerprintsCompanion>[];
@@ -320,6 +339,9 @@ Future<int> _refreshVideoContentFingerprints(
     written += pending.length;
     pending.clear();
     waiting.reset();
+    if (replaced.isEmpty) return;
+    _reportVideoFilesReplaced(db, replaced.toSet());
+    replaced.clear();
   }
 
   for (final (:VideoBookRow row, :VideoContentFingerprintRow? have) in todo) {
@@ -346,6 +368,8 @@ Future<int> _refreshVideoContentFingerprints(
     }
     final VideoContentFingerprint? now = await fingerprintOf(path);
     if (now == null) continue;
+    // 以前记过、现在大小 / 时间不同：文件在原地被换掉了。
+    if (have != null) replaced.add(path);
     pending.add(
       now.toCompanion(row.bookUid, DateTime.now().millisecondsSinceEpoch),
     );
@@ -418,13 +442,13 @@ Future<int> upgradeVideoContentFingerprintsToFullHash(
         : await fullHashOf(path, null);
     if (full == null || !full.isFullHash) continue;
     if (isCancelled?.call() ?? false) break;
-    if (await _recordFullHashIfUnchanged(
-      db,
-      row,
-      existing[row.bookUid]!,
-      full,
-    )) {
+    final VideoContentFingerprintRow before = existing[row.bookUid]!;
+    if (await _recordFullHashIfUnchanged(db, row, before, full)) {
       written++;
+      if (before.fileSizeBytes != full.sizeBytes ||
+          before.fileModifiedAt != full.modifiedAtMs) {
+        _reportVideoFilesReplaced(db, <String>{path});
+      }
     }
   }
   return written;

@@ -2470,7 +2470,8 @@ class VideoMetadataEpisodes extends Table {
 // ── video_episode_binding_overrides ─────────────────────────────────
 /// v111：用户手动钉死的「文件 → 卡片 (季, 集)」绑定（Shoko
 /// `CrossRef_AniDB_TMDB_Episode.MatchRating = UserVerified`）。刮削时协调器把它
-/// 当作最高优先级的分集键：AniDB 集级链接、文件名解析都不再改这一集；分集行的
+/// 当作最高优先级的分集键：AniDB 集级链接、文件名解析都不再改这一集。编号始终是作品现在那张
+/// 卡片上的：刮削给卡片换编号时在同一个事务里改写这里（`moveVideoEpisodePins`）。分集行的
 /// `anidb_match_rating` 写 `userVerified`。删视频随 FK 一起清；清除手动指定即删行。
 @DataClassName('VideoEpisodeBindingOverrideRow')
 class VideoEpisodeBindingOverrides extends Table {

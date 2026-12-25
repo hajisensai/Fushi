@@ -274,6 +274,59 @@ void main() {
     expect(await db.getVideoEpisodeBindingOverride('ep2'), isNull);
   });
 
+  test('清除指定后卡片换了编号：撤销按内容找回那一集', () async {
+    Future<Map<Object?, Object?>> pin(Map<String, Object?> body) async =>
+        await call(
+              'POST',
+              '$kVideoOrganizeCtlRoot/files/:uid/episode',
+              params: <String, String>{'uid': 'ep2'},
+              body: body,
+            )
+            as Map<Object?, Object?>;
+    final List<VideoMetadataEpisodeRow> rows = <VideoMetadataEpisodeRow>[
+      for (final VideoMetadataSeasonEpisodes stored
+          in await db.getVideoMetadataSeasonsWithEpisodes(workId))
+        if (stored.season.seasonNumber == 1) ...stored.episodes,
+    ];
+    Future<void> identify(String first, String second) async {
+      for (final (int rowId, String id) in <(int, String)>[
+        (rows[0].id, first),
+        (rows[1].id, second),
+      ]) {
+        await db.replaceVideoMetadataIdentitiesOf(
+          VideoMetadataOwners(episodeIds: <int>{rowId}),
+          <VideoMetadataProviderIdentitiesCompanion>[
+            VideoMetadataProviderIdentitiesCompanion.insert(
+              identityKey: 'episode:$rowId:tmdb',
+              episodeId: Value<int?>(rowId),
+              provider: 'tmdb',
+              externalId: id,
+              updatedAt: 1,
+            ),
+          ],
+        );
+      }
+    }
+
+    await identify('a', 'b');
+    await pin(<String, Object?>{'season': 1, 'episode': 2});
+    final Map<String, Object?> payload =
+        jsonDecode(jsonEncode(await pin(<String, Object?>{'clear': true})))
+            as Map<String, Object?>;
+    expect(await db.getVideoEpisodeBindingOverride('ep2'), isNull);
+    await identify('b', 'a');
+    expect(
+      await restoreVideoEpisodePin(
+        db,
+        bookUid: 'ep2',
+        applied: payload['applied'],
+        snapshot: payload['previous'],
+      ),
+      isTrue,
+    );
+    expect((await db.getVideoEpisodeBindingOverride('ep2'))?.episodeNumber, 1);
+  });
+
   test('手动指定没变但后台改过分集绑定，整组不恢复', () async {
     final Map<Object?, Object?> result =
         await call(

@@ -90,4 +90,41 @@ void main() {
       );
     }
   });
+
+  test('3D 短片的示例分镜：字段齐全，每个音效都有对应的合成函数', () {
+    final Map<String, dynamic> spec = _json(
+      'tool/update_video/film3d/sample.json',
+    );
+    expect(
+      spec.keys,
+      containsAll(<String>[
+        'bgm',
+        'posters',
+        'icon',
+        'titles',
+        'wall',
+        'pages',
+        'lookup',
+        'features',
+        'outro',
+        'sfx',
+      ]),
+    );
+    for (final String key in <String>['pages', 'features']) {
+      for (final Object? part in spec[key] as List<dynamic>) {
+        expect(
+          (part! as Map<String, dynamic>).keys,
+          containsAll(<String>['src', 'from', 'beats', 'tag', 'caption']),
+          reason: '$key 里有一段缺字段',
+        );
+      }
+    }
+    final String sfx = File(
+      'tool/update_video/film3d/sfx.py',
+    ).readAsStringSync();
+    for (final Object? cue in spec['sfx'] as List<dynamic>) {
+      final String sound = (cue! as Map<String, dynamic>)['sound'] as String;
+      expect(sfx, contains('def $sound('), reason: '没有「$sound」这个音效');
+    }
+  });
 }

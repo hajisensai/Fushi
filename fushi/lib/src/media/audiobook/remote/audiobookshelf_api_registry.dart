@@ -35,7 +35,8 @@ class AudiobookshelfApiRegistry {
   ///
   /// 配置里的令牌与上次所见不同时分两种：是本实例自己刷新后写回偏好的回声 → 忽略
   /// （否则会把更新的令牌回滚成已被轮换掉的旧值）；否则是用户在别处重新登录 →
-  /// 采用新令牌。服务器地址变了 = 另一台服务器，重建实例。
+  /// 采用新令牌。服务器地址变了、或重新登录的是另一个账号 = 另一份进度，重建实例：还开着
+  /// 的旧会话手里是旧实例，不会把旧账号的位置 / 时长写到新账号头上。
   AudiobookshelfApi? apiFor(AudiobookshelfServerConfig config) {
     final AudiobookshelfTokens? configTokens = config.tokens;
     if (!config.isSignedIn || configTokens == null) {
@@ -44,28 +45,36 @@ class AudiobookshelfApiRegistry {
     }
     final _Entry? existing = _entries[config.id];
     if (existing != null && existing.serverUrl == config.serverUrl) {
-      if (configTokens != existing.configTokens) {
-        existing.configTokens = configTokens;
-        if (!existing.emitted.contains(configTokens)) {
+      final bool signedInElsewhere =
+          configTokens != existing.configTokens &&
+          !existing.emitted.contains(configTokens);
+      if (!signedInElsewhere || config.username == existing.username) {
+        existing
+          ..configTokens = configTokens
+          ..username = config.username;
+        if (signedInElsewhere) {
           existing.api.adoptTokens(configTokens);
           existing.emitted.clear();
         }
+        return existing.api;
       }
-      return existing.api;
     }
     _drop(config.id);
     final _Entry entry = _Entry(
       serverUrl: config.serverUrl,
       configTokens: configTokens,
+      username: config.username,
     );
     entry.api = AudiobookshelfApi(
       serverUrl: config.serverUrl,
       providerId: audiobookshelfSourceIdFor(config.id),
       tokens: configTokens,
       client: _clientFactory?.call(),
-      onTokensChanged: (AudiobookshelfTokens tokens) {
+      onTokensChanged: (AudiobookshelfTokens tokens) async {
+        // 已被换掉的实例：迟到的刷新是旧账号 / 旧服务器的，不能写回现行配置。
+        if (!identical(_entries[config.id], entry)) return;
         entry.emitted.add(tokens);
-        return _persistTokens(config.id, tokens);
+        await _persistTokens(config.id, tokens);
       },
     );
     _entries[config.id] = entry;
@@ -94,12 +103,19 @@ class AudiobookshelfApiRegistry {
 }
 
 class _Entry {
-  _Entry({required this.serverUrl, required this.configTokens});
+  _Entry({
+    required this.serverUrl,
+    required this.configTokens,
+    required this.username,
+  });
 
   final Uri serverUrl;
 
   /// 上次从配置里看到的令牌，用来判断配置有没有变。
   AudiobookshelfTokens configTokens;
+
+  /// 这些令牌属于哪个账号（登录时由服务器报的用户名）。
+  String username;
 
   /// 本实例自己换出过的令牌（登录 / 刷新），用来认出写回偏好的回声。
   final Set<AudiobookshelfTokens> emitted = <AudiobookshelfTokens>{};

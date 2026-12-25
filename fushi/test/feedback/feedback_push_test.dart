@@ -248,6 +248,8 @@ void main() {
       List<FeedbackTicket> mine = <FeedbackTicket>[_ticket('aaaaaaaaaa')];
       bool enabled = true;
       Future<FeedbackPushSyncResult>? second;
+      bool disarm = false;
+      Future<FeedbackPushSyncResult>? turnOff;
       late final FeedbackPushRegistrar r;
       r = FeedbackPushRegistrar(
         platform: _FakePush(token: _tokenA),
@@ -263,7 +265,14 @@ void main() {
         client: client,
         stateStore: () async => FeedbackReplyStateStore(root),
         enabled: () => enabled,
-        permitted: () async => true,
+        permitted: () async {
+          // 本轮已读到开关「开着」，此刻用户把它关掉。
+          if (turnOff == null && requests.isEmpty && second != null) {
+            enabled = !disarm;
+            if (disarm) turnOff = r.sync();
+          }
+          return true;
+        },
         lang: () => 'zh-CN',
         nowMs: () => now,
       );
@@ -275,11 +284,9 @@ void main() {
       ]);
 
       requests.clear();
-      final Future<FeedbackPushSyncResult> running = r.sync();
-      // 让这一轮先读到「开着」，再关开关。
-      await pumpEventQueue();
-      enabled = false;
-      await Future.wait(<Future<void>>[running, r.sync()]);
+      disarm = true;
+      await r.sync();
+      expect((await turnOff!).unregistered, hasLength(2));
       expect(pushCalls().toSet(), <String>{
         'DELETE aaaaaaaaaa $_tokenA',
         'DELETE bbbbbbbbbb $_tokenA',

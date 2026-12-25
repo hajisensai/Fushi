@@ -3,6 +3,87 @@
 // （extension 方案在此翻车过）；私有 mixin 不进公共 API 面。
 part of 'database.dart';
 
+/// 一个文件的一条刮削绑定：绑在哪一集，凭什么绑的（`anidb_match_rating`），当时文件是 AniDB
+/// 的哪一集。
+typedef ScrapedVideoBinding = ({
+  int season,
+  int episode,
+  String? rating,
+  int? anidbEpisodeId,
+  String? anidbEpisodeNumber,
+});
+
+typedef _BoundVideoEpisode = ({
+  int workId,
+  int season,
+  int episode,
+  String bookUid,
+  String? rating,
+  int? anidbEpisodeId,
+  String? anidbEpisodeNumber,
+});
+
+/// 分集行 `anidb_match_rating`：按用户指定绑的（引擎侧同值 `kUserVerifiedMatchRating`）。
+const String _kPinnedMatchRating = 'userVerified';
+
+/// 一集现在在卡片上的位置；`rowId` 为 null = 卡片上现在没有那一行。
+typedef VideoEpisodePlace = ({int? rowId, (int, int) key});
+
+/// 某一刻卡片上的一集：在哪、是谁。季集号会随卡片换编号，资料源的分集 id 不会，所以留着它才认得
+/// 回来（[FushiDatabase.findVideoEpisode]）。进撤销载荷，[toJson] 的字段名不改。
+class VideoEpisodeRef {
+  const VideoEpisodeRef({
+    required this.workId,
+    required this.rowId,
+    required this.season,
+    required this.episode,
+    required this.ids,
+  });
+
+  final int workId;
+  final int rowId;
+  final int season;
+  final int episode;
+
+  /// 各资料源给这一集的 (provider, id)。
+  final Set<(String, String)> ids;
+
+  (int, int) get key => (season, episode);
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'work': workId,
+    'row': rowId,
+    'season': season,
+    'episode': episode,
+    'ids': <List<String>>[
+      for (final (String provider, String id) in ids) <String>[provider, id],
+    ],
+  };
+
+  /// 认不出来（旧版本的载荷没有这一段）返回 null。
+  static VideoEpisodeRef? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final Object? ids = raw['ids'];
+    if (raw['work'] is! num ||
+        raw['row'] is! num ||
+        raw['season'] is! num ||
+        raw['episode'] is! num ||
+        ids is! List) {
+      return null;
+    }
+    return VideoEpisodeRef(
+      workId: (raw['work'] as num).toInt(),
+      rowId: (raw['row'] as num).toInt(),
+      season: (raw['season'] as num).toInt(),
+      episode: (raw['episode'] as num).toInt(),
+      ids: <(String, String)>{
+        for (final Object? id in ids)
+          if (id is List && id.length == 2) ('${id[0]}', '${id[1]}'),
+      },
+    );
+  }
+}
+
 /// 全量清理与仍在写入的来源刮削不能并行。
 /// 下载任务列表的统一顺序：优先级高的在前，同优先级新建的在前，再按 id 定序。
 final List<OrderingTerm Function($VideoDownloadJobsTable)>
@@ -1035,13 +1116,17 @@ mixin _FushiDbVideoDomain
   }
 
   /// 解开绑在 [bookUids] 这些视频上的分集绑定，返回改到的行数。[keepMatchRating]：
-  /// 评级是它的绑定不动。
+  /// 评级是它的绑定不动。[keepEpisodeIds]：这些分集行不动。
   Future<int> unbindVideoMetadataEpisodes(
     Iterable<String> bookUids, {
     String? keepMatchRating,
+    Set<int> keepEpisodeIds = const <int>{},
   }) =>
       (update(videoMetadataEpisodes)..where(($VideoMetadataEpisodesTable t) {
-            final Expression<bool> bound = t.bookUid.isInKeys(bookUids);
+            final Expression<bool> bound = keepEpisodeIds.isEmpty
+                ? t.bookUid.isInKeys(bookUids)
+                : t.bookUid.isInKeys(bookUids) &
+                      t.id.isNotInKeys(keepEpisodeIds);
             return keepMatchRating == null
                 ? bound
                 : bound &
@@ -1202,10 +1287,8 @@ mixin _FushiDbVideoDomain
 
   /// 一批文件的手动季集指定**现在落在卡片的哪一集**；没有指定的文件不在表里。
   ///
-  /// 指定那一行记的是用户当时看到的编号，之后卡片换过编号时（续作不再套 TMDB 整季的
-  /// 集号）刮削把文件绑到同一集的新位置，指定行原样保留。展示、对话框初值、分栏都要用
-  /// 这里的结果，不能直接拿 [getVideoEpisodeBindingOverrides] 的原始编号；后者只给刮削
-  /// 换算与撤销快照用。
+  /// 展示、对话框初值、分栏用：不写库，所以以前版本留下的、没跟着卡片改写的指定行也要在这里
+  /// 换算。要按指定去绑定、或要把指定记进快照的用 [settleVideoEpisodePins]。
   Future<Map<String, (int season, int episode)>> getPinnedVideoEpisodes(
     Iterable<String> bookUids,
   ) async {
@@ -1214,22 +1297,10 @@ mixin _FushiDbVideoDomain
     if (pins.isEmpty) return const <String, (int, int)>{};
     final Map<String, List<((int, int), String?)>> bound =
         <String, List<((int, int), String?)>>{};
-    for (final TypedResult row
-        in await (select(videoMetadataEpisodes).join(<Join>[
-          innerJoin(
-            videoMetadataSeasons,
-            videoMetadataSeasons.id.equalsExp(videoMetadataEpisodes.seasonId),
-          ),
-        ])..where(videoMetadataEpisodes.bookUid.isInKeys(pins.keys))).get()) {
-      final VideoMetadataEpisodeRow episode = row.readTable(
-        videoMetadataEpisodes,
-      );
-      (bound[episode.bookUid!] ??= <((int, int), String?)>[]).add((
-        (
-          row.readTable(videoMetadataSeasons).seasonNumber,
-          episode.episodeNumber,
-        ),
-        episode.anidbMatchRating,
+    for (final _BoundVideoEpisode row in await _boundVideoEpisodes(pins.keys)) {
+      (bound[row.bookUid] ??= <((int, int), String?)>[]).add((
+        (row.season, row.episode),
+        row.rating,
       ));
     }
     return <String, (int, int)>{
@@ -1241,6 +1312,171 @@ mixin _FushiDbVideoDomain
     };
   }
 
+  /// 一批文件**刮削后**绑到的正片季号；没绑、只绑在特典季、或所在作品从没被资料源认出过
+  /// （扫描建的占位行，那种绑定只是照文件名抄的）的文件不在表里。
+  ///
+  /// 一个文件绑多集时取最小的正片季号：同时绑着特典不代表它属于第 0 季。
+  Future<Map<String, int>> getScrapedVideoSeasons(
+    Iterable<String> bookUids,
+  ) async => _regularSeasonsOf(await getScrapedVideoBindings(bookUids));
+
+  /// 全库版本的 [getScrapedVideoSeasons]（库页一次性建映射用）。
+  Future<Map<String, int>> getAllScrapedVideoSeasons() async =>
+      _regularSeasonsOf(await _scrapedVideoBindings(null));
+
+  static Map<String, int> _regularSeasonsOf(
+    Map<String, List<ScrapedVideoBinding>> bindings,
+  ) => <String, int>{
+    for (final MapEntry<String, List<ScrapedVideoBinding>> entry
+        in bindings.entries)
+      entry.key: ?entry.value
+          .map((ScrapedVideoBinding binding) => binding.season)
+          .where((int season) => season > 0)
+          .fold<int?>(
+            null,
+            (int? least, int season) =>
+                least == null || season < least ? season : least,
+          ),
+  };
+
+  /// 一批文件刮削后的全部绑定，带着匹配评级（`anidb_match_rating`）：绑定是凭什么来的只有
+  /// 它知道。哪些文件不在表里同 [getScrapedVideoSeasons]。
+  Future<Map<String, List<ScrapedVideoBinding>>> getScrapedVideoBindings(
+    Iterable<String> bookUids,
+  ) => _scrapedVideoBindings(bookUids);
+
+  Future<Map<String, List<ScrapedVideoBinding>>> _scrapedVideoBindings(
+    Iterable<String>? bookUids,
+  ) async {
+    final List<_BoundVideoEpisode> bound = await _boundVideoEpisodes(bookUids);
+    if (bound.isEmpty) return const <String, List<ScrapedVideoBinding>>{};
+    final Set<int> scraped = <int>{
+      for (final VideoMetadataProviderIdentityRow identity
+          in await (select(videoMetadataProviderIdentities)..where(
+                ($VideoMetadataProviderIdentitiesTable t) =>
+                    t.workId.isInKeys(<int>{
+                      for (final _BoundVideoEpisode row in bound) row.workId,
+                    }) &
+                    t.isPrimary.equals(true) &
+                    t.provider.isNotInKeys(const <String>[
+                      'local',
+                      'mediaserver',
+                      'fanart',
+                    ]),
+              ))
+              .get())
+        ?identity.workId,
+    };
+    final Map<String, List<ScrapedVideoBinding>> bindings =
+        <String, List<ScrapedVideoBinding>>{};
+    for (final _BoundVideoEpisode row in bound) {
+      if (!scraped.contains(row.workId)) continue;
+      (bindings[row.bookUid] ??= <ScrapedVideoBinding>[]).add((
+        season: row.season,
+        episode: row.episode,
+        rating: row.rating,
+        anidbEpisodeId: row.anidbEpisodeId,
+        anidbEpisodeNumber: row.anidbEpisodeNumber,
+      ));
+    }
+    return bindings;
+  }
+
+  /// 绑着 [bookUids]（null = 全部文件）的分集。只取要用的几列：全库一次读几万行。
+  Future<List<_BoundVideoEpisode>> _boundVideoEpisodes(
+    Iterable<String>? bookUids,
+  ) async => <_BoundVideoEpisode>[
+    for (final TypedResult row
+        in await (selectOnly(videoMetadataEpisodes)
+              ..join(<Join>[
+                innerJoin(
+                  videoMetadataSeasons,
+                  videoMetadataSeasons.id.equalsExp(
+                    videoMetadataEpisodes.seasonId,
+                  ),
+                  useColumns: false,
+                ),
+              ])
+              ..addColumns(<Expression<Object>>[
+                videoMetadataSeasons.workId,
+                videoMetadataSeasons.seasonNumber,
+                videoMetadataEpisodes.episodeNumber,
+                videoMetadataEpisodes.bookUid,
+                videoMetadataEpisodes.anidbMatchRating,
+                videoMetadataEpisodes.anidbEpisodeId,
+                videoMetadataEpisodes.anidbEpisodeNumber,
+              ])
+              ..where(
+                bookUids == null
+                    ? videoMetadataEpisodes.bookUid.isNotNull()
+                    : videoMetadataEpisodes.bookUid.isInKeys(bookUids),
+              ))
+            .get())
+      (
+        workId: row.read(videoMetadataSeasons.workId)!,
+        season: row.read(videoMetadataSeasons.seasonNumber)!,
+        episode: row.read(videoMetadataEpisodes.episodeNumber)!,
+        bookUid: row.read(videoMetadataEpisodes.bookUid)!,
+        rating: row.read(videoMetadataEpisodes.anidbMatchRating),
+        anidbEpisodeId: row.read(videoMetadataEpisodes.anidbEpisodeId),
+        anidbEpisodeNumber: row.read(videoMetadataEpisodes.anidbEpisodeNumber),
+      ),
+  ];
+
+  /// 一批文件的手动指定 `bookUid → (季, 集)`，编号就是它们各自作品**现在这张卡片**上的编号；
+  /// 没有指定的文件不在表里。
+  ///
+  /// 指定行与卡片同步是写入口保证的：刮削给卡片换编号时在落库的同一个事务里改写指定行
+  /// （[moveVideoEpisodePins]），改指定时抹掉旧指定在分集行上的痕迹
+  /// （[setVideoEpisodeBindingOverride]）。以前的版本换编号不改写指定行，那种行在这里就地补上：
+  /// 指定的位置上不是它，而它有唯一一行标着「按指定绑的」，那一行就是指定现在的位置。
+  Future<Map<String, (int season, int episode)>> settleVideoEpisodePins(
+    Iterable<String> bookUids,
+  ) => transaction(() async {
+    final Map<String, (int, int)> pins = <String, (int, int)>{
+      for (final VideoEpisodeBindingOverrideRow row
+          in (await getVideoEpisodeBindingOverrides(bookUids)).values)
+        row.bookUid: (row.seasonNumber, row.episodeNumber),
+    };
+    if (pins.isEmpty) return pins;
+    final Map<String, Set<(int, int)>> bound = <String, Set<(int, int)>>{};
+    final Map<String, Set<(int, int)>> pinned = <String, Set<(int, int)>>{};
+    for (final _BoundVideoEpisode row in await _boundVideoEpisodes(pins.keys)) {
+      final (int, int) key = (row.season, row.episode);
+      (bound[row.bookUid] ??= <(int, int)>{}).add(key);
+      if (row.rating == _kPinnedMatchRating) {
+        (pinned[row.bookUid] ??= <(int, int)>{}).add(key);
+      }
+    }
+    final Map<String, (int, int)> moved = <String, (int, int)>{
+      for (final MapEntry<String, Set<(int, int)>> entry in pinned.entries)
+        if (entry.value.length == 1 &&
+            !bound[entry.key]!.contains(pins[entry.key]))
+          entry.key: entry.value.single,
+    };
+    await moveVideoEpisodePins(moved);
+    return <String, (int, int)>{...pins, ...moved};
+  });
+
+  /// 卡片换了编号：把已有的指定改写成同一集的新编号。用户的选择没变，所以不动 `updated_at`；
+  /// 没有指定的文件不会因此多出一条。
+  Future<void> moveVideoEpisodePins(Map<String, (int, int)> moved) async {
+    if (moved.isEmpty) return;
+    await batch((Batch b) {
+      moved.forEach((String uid, (int, int) key) {
+        b.update(
+          videoEpisodeBindingOverrides,
+          VideoEpisodeBindingOverridesCompanion(
+            seasonNumber: Value<int>(key.$1),
+            episodeNumber: Value<int>(key.$2),
+          ),
+          where: ($VideoEpisodeBindingOverridesTable t) =>
+              t.bookUid.equals(uid),
+        );
+      });
+    });
+  }
+
   /// 手动指定的绑定优先级最高，所以文件绑在哪一集，指定就落在哪一集。一个文件可以绑
   /// 多集：指定的编号还在其中就是它，否则取评级记着 `userVerified` 的，再否则取唯一一条；
   /// 都不成立（还没刮过、绑定有歧义）时照指定行。
@@ -1250,24 +1486,57 @@ mixin _FushiDbVideoDomain
   ) {
     if (bound.any((((int, int), String?) row) => row.$1 == pin)) return pin;
     for (final ((int, int) key, String? rating) in bound) {
-      if (rating == 'userVerified') return key;
+      if (rating == _kPinnedMatchRating) return key;
     }
     return bound.length == 1 ? bound.single.$1 : pin;
   }
 
-  /// 写 / 覆盖某文件的手动季集指定。
+  /// 写 / 覆盖某文件的手动季集指定，编号按作品现在的卡片。别的位置上「按指定绑的」标记一并抹掉：
+  /// 那是上一条指定留下的，留着会被当成这一条指定换过编号之后的位置。
   Future<void> setVideoEpisodeBindingOverride(
     String bookUid, {
     required int seasonNumber,
     required int episodeNumber,
-  }) => into(videoEpisodeBindingOverrides).insertOnConflictUpdate(
-    VideoEpisodeBindingOverridesCompanion.insert(
-      bookUid: bookUid,
-      seasonNumber: seasonNumber,
-      episodeNumber: episodeNumber,
-      updatedAt: DateTime.now().millisecondsSinceEpoch,
-    ),
-  );
+  }) => transaction(() async {
+    await into(videoEpisodeBindingOverrides).insertOnConflictUpdate(
+      VideoEpisodeBindingOverridesCompanion.insert(
+        bookUid: bookUid,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    final List<VideoMetadataEpisodeRow> marked = <VideoMetadataEpisodeRow>[
+      for (final VideoMetadataEpisodeRow row
+          in await getVideoMetadataEpisodesByBook(bookUid))
+        if (row.anidbMatchRating == _kPinnedMatchRating) row,
+    ];
+    if (marked.isEmpty) return;
+    final Set<int> here = <int>{
+      for (final VideoMetadataSeasonRow season
+          in await (select(videoMetadataSeasons)..where(
+                ($VideoMetadataSeasonsTable t) => t.id.isInKeys(<int>{
+                  for (final VideoMetadataEpisodeRow row in marked)
+                    row.seasonId,
+                }),
+              ))
+              .get())
+        if (season.seasonNumber == seasonNumber) season.id,
+    };
+    await (update(videoMetadataEpisodes)..where(
+          ($VideoMetadataEpisodesTable t) => t.id.isInKeys(<int>{
+            for (final VideoMetadataEpisodeRow row in marked)
+              if (!here.contains(row.seasonId) ||
+                  row.episodeNumber != episodeNumber)
+                row.id,
+          }),
+        ))
+        .write(
+          const VideoMetadataEpisodesCompanion(
+            anidbMatchRating: Value<String?>(null),
+          ),
+        );
+  });
 
   /// 清除手动季集指定；下次刮削回到自动链接。
   Future<void> clearVideoEpisodeBindingOverride(String bookUid) =>
@@ -1435,6 +1704,10 @@ mixin _FushiDbVideoDomain
             ))
             .getSingleOrNull();
     if (target == null) return false;
+    // 原来占着这一集的文件要丢掉它的分集行，它的指定不能跟着丢。
+    if (target.bookUid case final String occupant when occupant != bookUid) {
+      await settleVideoEpisodePins(<String>[occupant]);
+    }
     final List<VideoMetadataEpisodeRow> bound =
         await getVideoMetadataEpisodesByBook(bookUid);
     final VideoMetadataEpisodeRow? primary = bound.firstOrNull;
@@ -1460,7 +1733,7 @@ mixin _FushiDbVideoDomain
         bookUid: Value<String?>(bookUid),
         anidbEpisodeId: Value<int?>(primary?.anidbEpisodeId),
         anidbEpisodeNumber: Value<String?>(primary?.anidbEpisodeNumber),
-        anidbMatchRating: const Value<String?>('userVerified'),
+        anidbMatchRating: const Value<String?>(_kPinnedMatchRating),
         updatedAt: Value<int>(now),
       ),
     );
@@ -2648,9 +2921,13 @@ mixin _FushiDbVideoDomain
   /// 原子领取下一条到期任务。lifecycle 保持 active；worker 是否正在处理完全由 lease
   /// 字段表达。lease 已过期即允许新进程接管，更新带完整 CAS 条件，两个 worker 不能
   /// 同时拿到同一任务。
+  ///
+  /// [dueAt] 是判到期（含租约过期）的截止时刻，缺省 [nowAt]：一轮领到空的调用方传本轮
+  /// 起点（`due_work_round.dart`），本轮里处理过又排到之后的就不会再领。
   Future<VideoDownloadJobRow?> claimNextVideoDownloadJob({
     required String workerId,
     required int nowAt,
+    int? dueAt,
     required int leaseDurationMs,
   }) async {
     if (workerId.isEmpty) throw ArgumentError.value(workerId, 'workerId');
@@ -2658,6 +2935,7 @@ mixin _FushiDbVideoDomain
       throw ArgumentError.value(leaseDurationMs, 'leaseDurationMs');
     }
     final int claimExpiresAt = nowAt + leaseDurationMs;
+    final int cutoff = dueAt ?? nowAt;
     return transaction(() async {
       for (int attempt = 0; attempt < 4; attempt++) {
         final VideoDownloadJobRow? candidate =
@@ -2666,11 +2944,11 @@ mixin _FushiDbVideoDomain
                     final Expression<bool> due =
                         t.lifecycle.equals(VideoDownloadJobLifecycle.active) &
                         (t.nextAttemptAt.isNull() |
-                            t.nextAttemptAt.isSmallerOrEqualValue(nowAt));
+                            t.nextAttemptAt.isSmallerOrEqualValue(cutoff));
                     final Expression<bool> unclaimed = t.claimedBy.isNull();
                     final Expression<bool> abandoned =
                         t.claimExpiresAt.isNotNull() &
-                        t.claimExpiresAt.isSmallerOrEqualValue(nowAt);
+                        t.claimExpiresAt.isSmallerOrEqualValue(cutoff);
                     return due & (unclaimed | abandoned);
                   })
                   ..orderBy(<OrderingTerm Function($VideoDownloadJobsTable)>[
@@ -2691,11 +2969,11 @@ mixin _FushiDbVideoDomain
                     final Expression<bool> due =
                         t.lifecycle.equals(VideoDownloadJobLifecycle.active) &
                         (t.nextAttemptAt.isNull() |
-                            t.nextAttemptAt.isSmallerOrEqualValue(nowAt));
+                            t.nextAttemptAt.isSmallerOrEqualValue(cutoff));
                     final Expression<bool> unclaimed = t.claimedBy.isNull();
                     final Expression<bool> abandoned =
                         t.claimExpiresAt.isNotNull() &
-                        t.claimExpiresAt.isSmallerOrEqualValue(nowAt);
+                        t.claimExpiresAt.isSmallerOrEqualValue(cutoff);
                     return t.jobId.equals(candidate.jobId) &
                         due &
                         (unclaimed | abandoned);
@@ -2861,7 +3139,7 @@ mixin _FushiDbVideoDomain
                 attemptCount: resetAttempts
                     ? const Value<int>(0)
                     : const Value<int>.absent(),
-                nextAttemptAt: Value<int?>(nowAt),
+                nextAttemptAt: const Value<int?>(null),
                 claimedBy: const Value<String?>(null),
                 claimExpiresAt: const Value<int?>(null),
                 lastError: const Value<String?>(null),
@@ -2931,7 +3209,7 @@ mixin _FushiDbVideoDomain
                     ? const Value<String?>(null)
                     : const Value<String?>.absent(),
                 attemptCount: const Value<int>(0),
-                nextAttemptAt: Value<int?>(nowAt),
+                nextAttemptAt: const Value<int?>(null),
                 claimedBy: const Value<String?>(null),
                 claimExpiresAt: const Value<int?>(null),
                 lastError: const Value<String?>(null),
@@ -2999,7 +3277,7 @@ mixin _FushiDbVideoDomain
                     VideoDownloadJobLifecycle.active,
                   ),
                   attemptCount: Value<int>(row.maxAttempts + borrowed + 1),
-                  nextAttemptAt: Value<int?>(nowAt),
+                  nextAttemptAt: const Value<int?>(null),
                   claimedBy: const Value<String?>(null),
                   claimExpiresAt: const Value<int?>(null),
                   completedAt: const Value<int?>(null),
@@ -3107,7 +3385,7 @@ mixin _FushiDbVideoDomain
                     ? const Value<String?>(null)
                     : const Value<String?>.absent(),
                 attemptCount: const Value<int>(0),
-                nextAttemptAt: Value<int?>(nowAt),
+                nextAttemptAt: const Value<int?>(null),
                 claimedBy: const Value<String?>(null),
                 claimExpiresAt: const Value<int?>(null),
                 lastError: const Value<String?>(null),
@@ -3896,9 +4174,11 @@ mixin _FushiDbVideoDomain
 
   /// 原子领取一个到期订阅检查。订阅没有 job lifecycle/stage；enabled、nextCheckAt
   /// 与 lease 正交表达「是否调度 / 何时调度 / 谁正在调度」。
+  /// [dueAt] 同 [claimNextVideoDownloadJob]。
   Future<VideoDownloadSubscriptionRow?> claimNextVideoDownloadSubscription({
     required String workerId,
     required int nowAt,
+    int? dueAt,
     required int leaseDurationMs,
   }) async {
     if (workerId.isEmpty) throw ArgumentError.value(workerId, 'workerId');
@@ -3906,6 +4186,7 @@ mixin _FushiDbVideoDomain
       throw ArgumentError.value(leaseDurationMs, 'leaseDurationMs');
     }
     final int claimExpiresAt = nowAt + leaseDurationMs;
+    final int cutoff = dueAt ?? nowAt;
     return transaction(() async {
       for (int attempt = 0; attempt < 4; attempt++) {
         final VideoDownloadSubscriptionRow? candidate =
@@ -3914,11 +4195,11 @@ mixin _FushiDbVideoDomain
                     final Expression<bool> due =
                         t.enabled.equals(true) &
                         (t.nextCheckAt.isNull() |
-                            t.nextCheckAt.isSmallerOrEqualValue(nowAt));
+                            t.nextCheckAt.isSmallerOrEqualValue(cutoff));
                     final Expression<bool> unclaimed = t.claimedBy.isNull();
                     final Expression<bool> abandoned =
                         t.claimExpiresAt.isNotNull() &
-                        t.claimExpiresAt.isSmallerOrEqualValue(nowAt);
+                        t.claimExpiresAt.isSmallerOrEqualValue(cutoff);
                     return due & (unclaimed | abandoned);
                   })
                   ..orderBy(
@@ -3941,11 +4222,11 @@ mixin _FushiDbVideoDomain
                     final Expression<bool> due =
                         t.enabled.equals(true) &
                         (t.nextCheckAt.isNull() |
-                            t.nextCheckAt.isSmallerOrEqualValue(nowAt));
+                            t.nextCheckAt.isSmallerOrEqualValue(cutoff));
                     final Expression<bool> unclaimed = t.claimedBy.isNull();
                     final Expression<bool> abandoned =
                         t.claimExpiresAt.isNotNull() &
-                        t.claimExpiresAt.isSmallerOrEqualValue(nowAt);
+                        t.claimExpiresAt.isSmallerOrEqualValue(cutoff);
                     return t.subscriptionId.equals(candidate.subscriptionId) &
                         due &
                         (unclaimed | abandoned);
@@ -4827,6 +5108,7 @@ mixin _FushiDbVideoDomain
           mode: InsertMode.insertOrIgnore,
         );
       }
+      await settleVideoEpisodePins(<String>[fromBookUid]);
       final VideoEpisodeBindingOverrideRow? fromBinding = await (select(
         videoEpisodeBindingOverrides,
       )..where((t) => t.bookUid.equals(fromBookUid))).getSingleOrNull();

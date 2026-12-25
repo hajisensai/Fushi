@@ -153,6 +153,8 @@ Future<void> _uvVoicedSeed(_Ctx c) async {
   final EpubBookRow book = (await appModel.database.getEpubBook(
     _kUvVoicedKey,
   ))!;
+  // 夹具给两页时从第一页起就对开：默认会把首页当封面单独摆，横屏两侧空出大片黑边。
+  await appModel.prefsRepo.setMangaSpreadOffset(0);
   // 页图 url 改成真实导入的形态（`images/<名>`，与 `enumerateMangaPages` 同口径）：
   // 逐句复核按它找原页图；共用的 [_seedDemoManga] 写的是裸文件名。
   final File mangaJson = File(
@@ -414,7 +416,7 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
     cursor.show(const Offset(330, 560));
     await cursor.moveTo(
       tester,
-      const Offset(250, 420),
+      const Offset(75, 420),
       duration: const Duration(milliseconds: 500),
     );
     await cursor.click(

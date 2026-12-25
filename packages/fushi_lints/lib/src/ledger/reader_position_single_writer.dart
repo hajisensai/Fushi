@@ -121,16 +121,10 @@ abstract final class ReaderPositionWriters {
       '本机作互联 host 时对端来源书级进度的唯一提交点 _commitHostBookProgress：对端 putBookProgress（寄存器裁决后比较后写入）与 progress-only 书记录收养（来源严格较新才落）共用',
     ),
     Allowance(
-      'fushi/lib/src/media/kavita/kavita_book_service.dart',
+      'fushi/lib/src/media/kavita/kavita_book_binding_store.dart',
       commitKind,
       2,
-      'Kavita 后台对账采用服务器进度 / 服务器标已读未读后对齐本地',
-    ),
-    Allowance(
-      'fushi/lib/src/media/kavita/kavita_epub_sync.dart',
-      commitKind,
-      1,
-      'Kavita 开书对账采用服务器进度',
+      'Kavita 采用服务器进度（开书 / 后台对账共用）/ 服务器标已读未读后对齐本地，顺带记一致的页',
     ),
     Allowance(
       'packages/fushi_engine/lib/media/manga/manga_progress_store.dart',

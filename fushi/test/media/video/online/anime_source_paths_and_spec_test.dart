@@ -6,8 +6,8 @@ import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show isLocalFrameExtractableVideoSource;
 import 'package:fushi/src/media/video/anime_source_models.dart';
-import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart'
-    show isProbableStreamUrl;
+import 'package:fushi/src/media/video/video_specs_service.dart'
+    show isVideoSpecsProbeable;
 import 'package:fushi/src/media/video/online/anime_source_library.dart';
 import 'package:fushi/src/media/video/stream_video_launch.dart'
     show isStreamVideoBook;
@@ -120,10 +120,10 @@ void main() {
       expect(videoResourceRequiresLocalCheck(r'D:\videos\ep01.mkv'), isTrue);
     });
 
-    test('isProbableStreamUrl', () {
-      expect(isProbableStreamUrl(animePath), isTrue);
-      expect(isProbableStreamUrl('  $animePath'), isTrue);
-      expect(isProbableStreamUrl(r'D:\videos\ep01.mkv'), isFalse);
+    test('isVideoSpecsProbeable', () {
+      expect(isVideoSpecsProbeable(animePath), isFalse);
+      expect(isVideoSpecsProbeable('  $animePath'), isFalse);
+      expect(isVideoSpecsProbeable(r'D:\videos\ep01.mkv'), isTrue);
     });
 
     test('isLocalFrameExtractableVideoSource', () {
