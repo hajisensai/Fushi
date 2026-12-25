@@ -142,6 +142,7 @@ class SchedCloudConfig implements CloudPool {
     this.countForCi = true,
     this.desk,
     this.sparing = false,
+    this.sessionBox,
   });
 
   /// How many machines may be up at once.
@@ -151,6 +152,12 @@ class SchedCloudConfig implements CloudPool {
   /// The mailbox repository, as this machine's git reaches it.
   @override
   final String box;
+
+  /// The mailbox of the cloud sessions that write code, where this machine
+  /// looks for what they hand over (tool/cloud_handoff.dart). Never [box]:
+  /// whoever may write there can say how a test ended, and this machine posts
+  /// that as a commit status ([countForCi]).
+  final String? sessionBox;
 
   /// The routine's API trigger, and the file its token is in (never the
   /// token itself: this config is read aloud in logs and status).
@@ -211,7 +218,18 @@ class SchedCloudConfig implements CloudPool {
     if (sparing is! bool) {
       throw DistConfigError('"sparing" must be true or false');
     }
+    final String? sessionBox = json.containsKey('sessionBox')
+        ? text('sessionBox')
+        : null;
+    String plain(String url) => url
+        .toLowerCase()
+        .replaceFirst(RegExp(r'/+$'), '')
+        .replaceFirst(RegExp(r'\.git$'), '');
+    if (sessionBox != null && plain(sessionBox) == plain(text('box'))) {
+      throw DistConfigError('"sessionBox" must be another mailbox than "box"');
+    }
     return SchedCloudConfig(
+      sessionBox: sessionBox,
       desk: desk as String?,
       sparing: sparing,
       countForCi: count,
@@ -1638,27 +1656,6 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   }
 }
 
-/// [CloudBox.sweepDesks], at most once a day ([mark]).
-Future<void> _sweepDesks(
-  CloudBox box,
-  File mark,
-  void Function(String line) log,
-) async {
-  final DateTime now = DateTime.now();
-  try {
-    if (mark.existsSync() &&
-        now.difference(mark.lastModifiedSync()) < const Duration(days: 1)) {
-      return;
-    }
-    mark.parent.createSync(recursive: true);
-    mark.writeAsStringSync('');
-    final int gone = await box.sweepDesks(now);
-    if (gone > 0) log('mailbox: $gone branches of past cloud sessions deleted');
-  } on Object catch (e) {
-    log('mailbox: deleting the branches of past cloud sessions: $e');
-  }
-}
-
 /// The cloud nodes beside the workers config at [configPath]; none without
 /// a [kSchedCloudConfigName], or with one that cannot be used ([log] says
 /// why). [stateDir] is the machine's (heavy directory):
@@ -1684,9 +1681,6 @@ List<SchedRemoteEntry> createCloudRemotes(
       scratch: dir,
     );
     final SchedCloudTips tips = SchedCloudTips(all.tips);
-    if (config.desk == null && config.provider == SchedCloudProvider.claude) {
-      unawaited(_sweepDesks(all, File('${dir.path}/desks-swept'), log));
-    }
     CloudSchedRemote node(int k) {
       final CloudLink link = CloudLink(
         machine: k,

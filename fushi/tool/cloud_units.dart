@@ -160,6 +160,7 @@ String? cloudUnitsRefusal(
   Map<String, dynamic> pull, {
   required String repo,
   required List<String>? allowlist,
+  String base = 'develop',
 }) {
   Object? at(List<String> path) {
     Object? v = pull;
@@ -175,8 +176,8 @@ String? cloudUnitsRefusal(
     return 'the head branch is not in $repo';
   }
   if (at(<String>['state']) != 'open') return 'the PR is not open';
-  if (at(<String>['base', 'ref']) != 'develop') {
-    return 'the PR does not target develop';
+  if (at(<String>['base', 'ref']) != base) {
+    return 'the PR does not target $base';
   }
   final Object? labels = pull['labels'];
   return mergeNotPermittedReason(

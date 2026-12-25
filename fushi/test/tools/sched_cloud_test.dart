@@ -1528,6 +1528,9 @@ void main() {
       ('desk', '1'),
       ('desk', 'd20261225x0123abcd/x'),
       ('sparing', 'yes'),
+      ('sessionBox', ''),
+      // The same one, however it is written.
+      ('sessionBox', 'https://example.invalid/Box'),
     ]) {
       expect(
         () => SchedCloudConfig.fromJson(<String, Object?>{...good, key: bad}),
@@ -1539,6 +1542,13 @@ void main() {
       <String, Object?>{...good, 'desk': 'd20261225x0123abcd', 'sparing': true},
     );
     expect((session.desk, session.sparing), ('d20261225x0123abcd', true));
+    expect(
+      SchedCloudConfig.fromJson(<String, Object?>{
+        ...good,
+        'sessionBox': 'https://example.invalid/sessions.git',
+      }).sessionBox,
+      'https://example.invalid/sessions.git',
+    );
     final String workers = '${tmp.path}/workers.json';
     expect(SchedCloudConfig.beside(workers), isNull);
     expect(schedCloudCounts(null), isFalse);

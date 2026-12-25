@@ -389,13 +389,89 @@ Future<String> _gh(List<String> args) async {
   return '${r.stdout}';
 }
 
+/// `gates` of the cloud config [json]: the repositories whose gate a session
+/// may have run here. A gate executes the pull request's code as the owner, and
+/// the session that asks wrote that code, so it is off until the owner says so.
+Set<String> handoffGates(Object? json) {
+  final Object? gates = json is Map ? json['gates'] : null;
+  return <String>{
+    if (gates is List)
+      for (final Object? g in gates)
+        if (g is String) g.toLowerCase(),
+  };
+}
+
+/// Why no gate of [repo] runs here; null: the owner listed it.
+String? handoffGateOff(String repo, Set<String> gates) =>
+    gates.contains(repo.toLowerCase())
+    ? null
+    : 'the owner has not allowed it: "gates" in cloud.local.json does not '
+          'list $repo';
+
+/// Who may have a gate of fushi-layout, in its `main`; [handoffGateAuthors]
+/// reads it.
+const String kHandoffGatePolicy = 'tools/gate_policy.mjs';
+
+/// The logins of `ALLOWED_AUTHORS = Object.freeze([...])` in [source]; null
+/// when there is no such line: then nobody is allowed.
+List<String>? handoffGateAuthors(String source) {
+  final RegExpMatch? m = RegExp(
+    r'export const ALLOWED_AUTHORS = Object\.freeze\(\[([^\]]*)\]\)',
+  ).firstMatch(source);
+  if (m == null) return null;
+  return <String>[
+    for (final RegExpMatch a in RegExp("'([A-Za-z0-9-]+)'").allMatches(m[1]!))
+      a[1]!,
+  ];
+}
+
+/// A checkout at [at] of `origin/main` as it is now, a worktree of [root]:
+/// what somebody is working on in [root] is neither run nor touched.
+Future<String> handoffMainCheckout(String root, String at) async {
+  Future<void> git(String cwd, List<String> args) async {
+    final HandoffOutcome o = await _run('git', args, cwd);
+    if (o.state != 'done') {
+      throw StateError('git ${args.first} in $cwd: ${o.note}');
+    }
+  }
+
+  await git(root, <String>['fetch', '--quiet', 'origin', 'main']);
+  if (File('$at/.git').existsSync()) {
+    await git(at, <String>[
+      'checkout',
+      '--quiet',
+      '--force',
+      '--detach',
+      'origin/main',
+    ]);
+  } else {
+    await git(root, <String>[
+      'worktree',
+      'add',
+      '--quiet',
+      '--force',
+      '--detach',
+      at,
+      'origin/main',
+    ]);
+  }
+  return at;
+}
+
 /// [HandoffDo] on the owner's machine; [own] is this checkout, [repos] where
-/// the others are.
+/// the others are, [state] where it may keep something.
 Future<HandoffOutcome> _act(
   HandoffAsk ask,
   String own,
   Map<String, String> repos,
+  Set<String> gates,
+  Directory state,
 ) async {
+  if (ask.op == 'gate') {
+    if (handoffGateOff(ask.args[0], gates) case final String off) {
+      return (state: 'refused', note: off);
+    }
+  }
   String repo = kCloudUnitsRepo;
   String root = own;
   if (ask.op != 'feedback') {
@@ -412,31 +488,37 @@ Future<HandoffOutcome> _act(
     }
   }
   switch (ask.op) {
-    case 'gate' when repo != kCloudUnitsRepo:
-      // It judges for itself whose pull request it may run (exit 77).
-      return _run('node', <String>[
-        'tools/local_gate.mjs',
-        '--pr=${ask.args[1]}',
-      ], root);
     case 'gate':
       final String pr = ask.args[1];
+      final bool fushi = repo == kCloudUnitsRepo;
+      final String base = fushi ? 'develop' : 'main';
+      final String names = fushi ? kMergeAllowlistWorkflow : kHandoffGatePolicy;
       final String? no = cloudUnitsRefusal(
-        jsonDecode(
-              await _gh(<String>['api', 'repos/$kCloudUnitsRepo/pulls/$pr']),
-            )
+        jsonDecode(await _gh(<String>['api', 'repos/$repo/pulls/$pr']))
             as Map<String, dynamic>,
-        repo: kCloudUnitsRepo,
-        allowlist: parseMergeAllowlist(
+        repo: repo,
+        base: base,
+        // Never as the pull request has it: it could name its own author.
+        allowlist: (fushi ? parseMergeAllowlist : handoffGateAuthors)(
           await _gh(<String>[
             'api',
             '-H',
             'Accept: application/vnd.github.raw',
-            'repos/$kCloudUnitsRepo/contents/$kMergeAllowlistWorkflow'
-                '?ref=develop',
+            'repos/$repo/contents/$names?ref=$base',
           ]),
         ),
       );
       if (no != null) return (state: 'refused', note: no);
+      if (!fushi) {
+        return _run(
+          'node',
+          <String>['tools/local_gate.mjs', '--pr=$pr'],
+          await handoffMainCheckout(
+            root,
+            '${state.path}/${kHandoffRepos[repo]}',
+          ),
+        );
+      }
       return _run(Platform.resolvedExecutable, <String>[
         'tool/local_gate.dart',
         '--pr=$pr',
@@ -580,14 +662,23 @@ Future<void> main(List<String> argv) async {
   }
   final Directory dir = Directory('${heavyStateDir().path}/handoff')
     ..createSync(recursive: true);
+  final bool serving = args.first == 'serve';
+  final String? remote = serving ? config.sessionBox : config.box;
+  if (remote == null) {
+    stderr.writeln(
+      'cloud.local.json has no "sessionBox": the mailbox of the sessions that '
+      'write code, another one than "box" (docs/agent/cloud-units.md)',
+    );
+    exit(78);
+  }
   final CloudBox box = CloudBox(
-    repo: '${dir.path}/box.git',
-    remote: config.box,
+    repo: '${dir.path}/${serving ? 'sessions' : 'box'}.git',
+    remote: remote,
     scratch: dir,
   );
   int code = 0;
   try {
-    if (args.first == 'serve') {
+    if (serving) {
       if (config.desk != null) _usage('serve is for the owner\'s machine');
       // One at a time, however it was started; the system lets go of it when
       // the process ends.
@@ -607,9 +698,15 @@ Future<void> main(List<String> argv) async {
           a,
           Directory(app).parent.path,
           _repos(config.configPath(workers!)),
+          handoffGates(
+            jsonDecode(File(config.configPath(workers)).readAsStringSync()),
+          ),
+          dir,
         ),
         log: (String l) => stdout.writeln('${DateTime.now()} $l'),
       ).serve();
+      final int gone = await box.sweepDesks(DateTime.now());
+      if (gone > 0) stdout.writeln('$gone branches of past sessions deleted');
       lock.closeSync();
       return;
     }

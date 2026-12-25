@@ -26,9 +26,11 @@
 // `claude/` because a routine may push only to branches of that prefix
 // unless its owner allows more.
 //
-// Several schedulers may share one mailbox, each at a desk of its own: the
-// owner's machine at the one without a name, a cloud session that writes code
-// (tool/cloud_session/) at `claude/cloud-<desk>-<k>-...`. A machine that
+// Cloud sessions that write code (tool/cloud_session/) share a mailbox of
+// theirs, each at a desk of its own: `claude/cloud-<desk>-<k>-...`. It is not
+// the owner's: what a machine says there about a test may become a commit
+// status, and a session could write it (sched_remote_cloud.dart
+// SchedCloudConfig.sessionBox). A machine that
 // starts serves whoever has waited longest, whichever desk that is.
 //
 // What goes through it is what goes to any other remote node: the snapshot,
@@ -529,8 +531,8 @@ class CloudBox {
   }
 
   /// Deletes the branches of desks made more than [kCloudDeskKept] before
-  /// [now]; how many. For the owner's scheduler: a cloud session may not
-  /// delete a branch.
+  /// [now]; how many. For the owner's machine (tool/cloud_handoff.dart): a
+  /// cloud session may not delete a branch.
   Future<int> sweepDesks(DateTime now) async {
     final String oldest = cloudDeskDay(now.subtract(kCloudDeskKept));
     final List<String> old = <String>[
