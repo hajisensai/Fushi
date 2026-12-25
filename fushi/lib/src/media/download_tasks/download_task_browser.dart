@@ -154,6 +154,9 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
   /// 此刻的宽度放得下面板（每次布局时更新）。
   bool _panelFits = false;
 
+  /// 窗口宽度比本页内容区多出来的部分（主导航栏等），每次布局时更新。
+  double _chromeWidth = 0;
+
   /// 整页详情的路由；null = 没推整页。
   Route<void>? _detailRoute;
 
@@ -252,8 +255,11 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
     _pageEntry.value = entry;
     final Route<void> route = adaptivePageRoute<void>(
       context: context,
-      builder: (BuildContext context) =>
-          _DownloadTaskDetailPage(entry: _pageEntry, fallbackOf: _fallbackFor),
+      builder: (BuildContext context) => _DownloadTaskDetailPage(
+        entry: _pageEntry,
+        fallbackOf: _fallbackFor,
+        onWindowWidth: _handlePageWindowWidth,
+      ),
     );
     _detailRoute = route;
     widget.onDetailPageChanged?.call(true);
@@ -281,11 +287,28 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
     });
   }
 
-  /// 窗口宽窄跨过分界时把开着的详情换到另一种容器里。
-  void _syncDetailHost(bool panelFits) {
-    if (_panelFits == panelFits) return;
-    _panelFits = panelFits;
-    if (_openId == null) return;
+  /// 整页详情盖着时本页在不透明路由下面，不再布局，[_syncDetailHost] 看不到窗口
+  /// 变宽；由整页把窗口宽度报上来。放得下面板就先收掉整页，本页随即重新布局，
+  /// 由它按真实宽度决定画面板还是再推回整页（此时 [_chromeWidth] 也已更新）。
+  void _handlePageWindowWidth(double windowWidth) {
+    if (windowWidth - _chromeWidth < kDownloadDetailPanelBreakpoint) return;
+    final Route<void>? route = _detailRoute;
+    if (route == null) return;
+    // 已经在帧后：当场收，不再排一次帧后（没有下一帧时它不会跑）。
+    _detailRoute = null;
+    widget.onDetailPageChanged?.call(false);
+    if (route.isActive) route.navigator?.removeRoute(route);
+  }
+
+  /// 按当前宽度把开着的详情放进对应的容器：放得下画面板，放不下推整页。
+  void _syncDetailHost({
+    required double windowWidth,
+    required double contentWidth,
+  }) {
+    // 整页盖着时这里会拿新窗口宽度配上旧约束重建一次，那一次的差值不作数。
+    if (_detailRoute == null) _chromeWidth = windowWidth - contentWidth;
+    _panelFits = contentWidth >= kDownloadDetailPanelBreakpoint;
+    if (_openId == null || _panelFits == (_detailRoute == null)) return;
     schedulePostFrame((_) {
       if (_openId == null) return;
       if (_panelFits) {
@@ -1261,7 +1284,10 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
     ];
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        _syncDetailHost(constraints.maxWidth >= kDownloadDetailPanelBreakpoint);
+        _syncDetailHost(
+          windowWidth: MediaQuery.sizeOf(context).width,
+          contentWidth: constraints.maxWidth,
+        );
         final DownloadTaskEntry? panel = _panelFits && !_selectionMode
             ? _entryOf(_openId)
             : null;
@@ -1483,20 +1509,44 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
 }
 
 /// 窄屏的整页详情。标题在正文里（封面旁），滚过去后才在顶栏出现。
-class _DownloadTaskDetailPage extends StatelessWidget {
+class _DownloadTaskDetailPage extends StatefulWidget {
   const _DownloadTaskDetailPage({
     required this.entry,
     required this.fallbackOf,
+    required this.onWindowWidth,
   });
 
   final ValueNotifier<DownloadTaskEntry?> entry;
   final DownloadTaskFallbackActions Function(DownloadTaskEntry entry)
   fallbackOf;
 
+  /// 窗口宽度变了（帧后调用）。
+  final ValueChanged<double> onWindowWidth;
+
+  @override
+  State<_DownloadTaskDetailPage> createState() =>
+      _DownloadTaskDetailPageState();
+}
+
+class _DownloadTaskDetailPageState extends State<_DownloadTaskDetailPage> {
+  double? _windowWidth;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final double width = MediaQuery.sizeOf(context).width;
+    final bool changed = _windowWidth != null && _windowWidth != width;
+    _windowWidth = width;
+    if (!changed) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onWindowWidth(width);
+    });
+  }
+
   @override
   Widget build(BuildContext context) =>
       ValueListenableBuilder<DownloadTaskEntry?>(
-        valueListenable: entry,
+        valueListenable: widget.entry,
         builder: (BuildContext context, DownloadTaskEntry? value, Widget? _) =>
             FushiPageScaffold(
               title: value?.title ?? '',
@@ -1510,7 +1560,7 @@ class _DownloadTaskDetailPage extends StatelessWidget {
                         ),
                         child: DownloadTaskCardScope(
                           presentation: DownloadTaskPresentation.page,
-                          fallback: fallbackOf(value),
+                          fallback: widget.fallbackOf(value),
                           child: Builder(builder: value.builder),
                         ),
                       ),

@@ -8,6 +8,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/bt_site_preferences.dart';
+import 'package:fushi/src/models/download_center.dart' show DownloadCenter;
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -240,11 +241,11 @@ class _BrowseDownloadSettingsPageState
     final PreferencesRepository prefs = ref.watch(
       preferencesRepositoryProvider,
     );
-    ref.watch(downloadCenterProvider);
+    final DownloadCenter center = ref.watch(downloadCenterProvider);
     final AppModel appModel = ref.read(appProvider);
     final QbConnectionConfig config = currentTorrentConfig(appModel);
     final String backend = config.resolveBackend(
-      embeddedSupported: appModel.downloadCenter.full.supportsEmbeddedTorrent,
+      embeddedSupported: center.full.supportsEmbeddedTorrent,
     );
     final List<DownloadSettingsCategory> categories =
         <DownloadSettingsCategory>[
@@ -279,7 +280,7 @@ class _BrowseDownloadSettingsPageState
                         config: config,
                         backend: backend,
                         prefs: prefs,
-                        saveRoot: appModel.downloadCenter.downloadSaveRoot,
+                        saveRoot: center.downloadSaveRoot,
                       ),
                       selected: _selected == category,
                       onSelect: () =>

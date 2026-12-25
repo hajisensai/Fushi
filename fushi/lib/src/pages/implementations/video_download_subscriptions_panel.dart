@@ -331,8 +331,7 @@ class _VideoDownloadSubscriptionsPanelState
       return;
     }
     await ref
-        .read(appProvider)
-        .downloadCenter
+        .read(downloadCenterProvider)
         .full
         .videoDownloadPipelineService
         ?.retryJob(job.jobId);
