@@ -16,7 +16,7 @@ if (-not $DryRun) {
 
 $Root = Split-Path -Parent $PSScriptRoot
 $AppDir = Join-Path $Root "fushi"
-$Dart = "D:\flutter_sdk\flutter_extracted\flutter\bin\dart.bat"
+$Dart = "D:\flutter_sdk\flutter_3.50.3\bin\dart.bat"
 if (-not (Test-Path $Dart)) {
   $Dart = "dart"
 }

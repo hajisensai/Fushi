@@ -107,8 +107,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
     // ~一跳」，与 app 外一致（app 外根本不在正文高亮）。
     final int generation = activeLookupGeneration;
     showDeferredPopup(selectionRect: fallbackRect);
-    // 全屏动画里点的字不在歌词 WebView 上：那边残留的选区不能拿来高亮，更不能把弹窗重锚过去。
-    if (_lyrics.visualizerShown) return;
+    // 全屏歌词动画里点的字不在任何 WebView 上，此时 [_surfaceController] 为 null，不高亮不重锚。
     final InAppWebViewController? surface = _surfaceController;
     if (highlightCount <= 0 || surface == null) return;
     try {

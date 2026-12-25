@@ -96,6 +96,7 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.agentImages = const <int, ImageProvider>{},
     this.onOpenIllustration,
     this.onLookup,
+    this.lookupLink,
   });
 
   final LyricVisualizerMode mode;
@@ -166,6 +167,9 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// 点字查词（见 [LyricVisualizerContext.onLookup]）；null = 不查词。
   final ValueChanged<LyricVisualizerTextHit>? onLookup;
+
+  /// 宿主转交落点的通道（见 [LyricVisualizerContext.lookupLink]）。
+  final LyricVisualizerLookupLink? lookupLink;
 
   @override
   State<MusicLyricVisualizerView> createState() =>
@@ -400,6 +404,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         onOpenIllustration: widget.onOpenIllustration,
         onOpenPicture: widget.interactive ? _openPicture : null,
         onLookup: widget.onLookup == null ? null : _lookup,
+        lookupLink: widget.lookupLink,
       );
       final LyricVisualizerContext c = fresh == _lastContext
           ? _lastContext!

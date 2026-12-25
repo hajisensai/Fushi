@@ -422,6 +422,7 @@ void main() {
           ..positionMs = 100;
         final List<Widget> pictures = <Widget>[];
         final List<LyricVisualizerTextHit> hits = <LyricVisualizerTextHit>[];
+        final LyricVisualizerLookupLink link = LyricVisualizerLookupLink();
         int host = 0;
         await tester.pumpWidget(
           MaterialApp(
@@ -439,6 +440,7 @@ void main() {
                       motion: motion,
                       onOpenPicture: pictures.add,
                       onLookup: hits.add,
+                      lookupLink: link,
                     ),
               ),
             ),
@@ -486,7 +488,19 @@ void main() {
         await tester.tapAt(const Offset(795, 595));
         await tester.pump();
         expect(host, 1);
+        // 查词弹窗开着时宿主转交的落点（BUG-6783）：点中字才查，气泡内外的空白都不查。
+        hits.clear();
+        expect(link.lookupAt(chars['せりふ2#2']!), isTrue);
+        expect(hits.single.text, 'せりふ2');
+        expect(hits.single.charIndex, 2);
+        final Rect last = hits.single.globalRect;
+        hits.clear();
+        expect(link.lookupAt(last.topCenter - const Offset(0, 6)), isFalse);
+        expect(link.lookupAt(const Offset(795, 595)), isFalse);
+        expect(link.lookupAt(avatar), isFalse);
+        expect(hits, isEmpty);
         await tester.pumpWidget(const SizedBox());
+        expect(link.lookupAt(chars['せりふ2#2']!), isFalse, reason: '卸载即撤');
       }
     });
 

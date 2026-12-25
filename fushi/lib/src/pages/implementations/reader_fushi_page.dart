@@ -2222,8 +2222,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// 当前可交互文档的 WebView：歌词覆盖层在场时是歌词 WebView，否则是正文。
   /// 选词 / 清选区 / 查词高亮这类「对用户正在看的那份文档」的操作都走它。
-  InAppWebViewController? get _surfaceController =>
-      _lyrics.mode ? _lyrics.controller : _controller;
+  /// 全屏歌词动画盖着时两个 WebView 都看不见，没有可交互文档，为 null：否则按屏幕坐标
+  /// 取词会选中停在屏外的歌词页上的字（BUG-6783）。
+  InAppWebViewController? get _surfaceController => _lyrics.visualizerShown
+      ? null
+      : _lyrics.mode
+      ? _lyrics.controller
+      : _controller;
 
   /// 与 [_surfaceController] 配对的 RenderBox 钥匙。
   GlobalKey get _surfaceWebViewKey =>
@@ -5419,8 +5424,17 @@ $liveConfigJs
   ///   • 命中真空白 → JS fire onTapEmpty，有可见弹窗时在那里 clearDictionaryResult 关栈
   ///     （并由 onAllPopupsDismissed 触发续播BUG-072）。
   /// RenderBox 不可用时（不应发生：barrier 在屏说明 WebView 也在树上）退回默认清栈。
+  ///
+  /// 全屏歌词动画在场时用户看到的字由动画自己画，落点交给它判（BUG-6783）：点中字换词，
+  /// 空白关栈。
   @override
   void onDismissBarrierTap(Offset globalPos) {
+    if (_lyrics.visualizerShown) {
+      if (!_lyrics.visualizerLookup.lookupAt(globalPos)) {
+        clearDictionaryResult();
+      }
+      return;
+    }
     final RenderObject? obj = _surfaceWebViewKey.currentContext
         ?.findRenderObject();
     if (obj is! RenderBox || !obj.attached || !obj.hasSize) {
