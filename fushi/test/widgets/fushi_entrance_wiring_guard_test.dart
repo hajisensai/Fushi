@@ -139,8 +139,6 @@ void main() {
       'lib/src/pages/implementations/discovery/video_work_acquisition_section.dart',
       // 2026-10-31 AI 助手多会话：会话列表（整页侧栏 / 弹出列表共用）。
       'lib/src/pages/implementations/ai_agent_sessions.dart',
-      // 2026-11-16 书 / 漫画 / 字幕书元数据详情页（视频作品详情同款海报面板）。
-      'lib/src/pages/implementations/book_detail_page.dart',
     ]) {
       final String src = read(path);
       expect(src, contains('FushiEntranceScope('), reason: path);
@@ -166,6 +164,24 @@ void main() {
       hasLength(greaterThanOrEqualTo(2)),
       reason: '海报排与海报网格都要逐项错峰',
     );
+  });
+
+  test('书与漫画详情页经共享版式接入错峰进场', () {
+    // 逐项包装都在 BookDetailLayout 与各区块里；页面给进场窗口、用这套版式。
+    for (final String path in <String>[
+      'lib/src/pages/implementations/book_detail_page.dart',
+      'lib/src/media/manga/library/manga_series_page.dart',
+    ]) {
+      final String src = read(path);
+      expect(src, contains('FushiEntranceScope('), reason: path);
+      expect(src, contains('BookDetailLayout('), reason: path);
+    }
+    for (final String path in <String>[
+      'lib/src/media/detail/book_detail_layout.dart',
+      'lib/src/media/detail/book_detail_sections.dart',
+    ]) {
+      expect(read(path), contains('FushiStaggeredEntrance('), reason: path);
+    }
   });
 
   test('复习表单页（笔记编辑 / 牌组设置）经共享分栏正文接入错峰进场', () {

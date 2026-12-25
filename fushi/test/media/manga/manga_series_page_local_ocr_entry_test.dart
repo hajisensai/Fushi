@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
@@ -18,8 +19,6 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show FushiIconButtonControl;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:path/path.dart' as p;
@@ -297,7 +296,7 @@ void main() {
 
     // 在跑时按钮置灰：再点不会重复排。置灰是按钮此刻的状态，直接读；点上去也不会排。
     expect(
-      tester.widget<FushiIconButtonControl>(ocrButton).onPressed,
+      tester.widget<BookDetailTap>(ocrButton).onTap,
       isNull,
       reason: '任务在跑 / 排队时按钮置灰',
     );
@@ -309,14 +308,20 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('卷信息显示阅读进度；没打开过就不显示', (WidgetTester tester) async {
+  testWidgets('进度条写读到第几页；没打开过写「还没开始」', (WidgetTester tester) async {
     final _Fixture f = await _setUp(tester);
     await tester.pumpWidget(_harness(f));
     await _openSeries(tester, f);
     final Finder progress = find.byKey(
-      const ValueKey<String>('manga_series_local_progress'),
+      const ValueKey<String>('book-detail-progress'),
     );
-    expect(progress, findsNothing);
+    expect(
+      find.descendant(
+        of: progress,
+        matching: find.text(t.book_detail_not_started),
+      ),
+      findsOneWidget,
+    );
 
     // 阅读器写位置 → 作品页跟着库的写入通知刷新，不用重进。
     await tester.runAsync(
@@ -329,12 +334,12 @@ void main() {
         ),
       ),
     );
-    await _settle(tester, () => progress.evaluate().isNotEmpty);
-    expect(progress, findsOneWidget);
-    expect(
-      find.text(t.manga_series_read_progress(page: '4', total: '10')),
-      findsOneWidget,
+    final Finder page = find.descendant(
+      of: progress,
+      matching: find.text(t.book_detail_progress_page(page: 4, total: 10)),
     );
+    await _settle(tester, () => page.evaluate().isNotEmpty);
+    expect(page, findsOneWidget);
   });
 
   testWidgets('「管理本卷」打开书架同一个菜单；没有入口时不露这一项', (WidgetTester tester) async {

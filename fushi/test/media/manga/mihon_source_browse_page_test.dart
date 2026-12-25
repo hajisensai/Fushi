@@ -377,12 +377,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      // M3E 详情骨架：「在网站打开」在 hero 的「⋯」菜单里。
-      await tester.tap(find.byKey(const ValueKey<String>('online_work_more')));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey<String>('manga_series_open_website')),
+      final Finder website = find.byKey(
+        const ValueKey<String>('manga_series_open_website'),
       );
+      await tester.ensureVisible(website);
+      await tester.pumpAndSettle();
+      await tester.tap(website);
       await tester.pumpAndSettle();
       expect(launched, <Uri>[
         Uri.parse('https://fixture.invalid/manga/fixture'),

@@ -1,14 +1,11 @@
-import 'dart:async';
-
 import 'package:fushi_core/fushi_core.dart' show ItemScrapeMetaRow;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
-import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart'
     show fushiScrapeTagNames, fushiScrapeYear;
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -74,100 +71,57 @@ class ItemScrapeDetailView {
     return uri;
   }
 
-  /// 标题下的信息 chip：评分、年份、类型。
-  List<MediaDetailChip> metaPills({int genreLimit = 3}) {
+  /// 书名下的事实：评分（带人数）、年份、类型。
+  List<BookDetailMeta> metaFacts({int genreLimit = 3}) {
     final double? rating = this.rating;
     final int? year = this.year;
-    return <MediaDetailChip>[
+    final int? votes = _votes;
+    return <BookDetailMeta>[
       if (rating != null)
-        MediaDetailChip(
-          '★ ${rating.toStringAsFixed(1)}',
-          tone: MediaDetailChipTone.primary,
+        BookDetailMeta(
+          votes == null ? '' : t.book_detail_rating_votes(count: votes),
+          strong: rating.toStringAsFixed(1),
+          icon: FushiIcons.filled(FushiIcons.star),
           key: ValueKey<String>('$keyPrefix-rating'),
         ),
-      if (year != null) MediaDetailChip('$year', icon: FushiIcons.calendar),
+      if (year != null) BookDetailMeta('$year'),
       for (final String genre in genres(limit: genreLimit))
-        MediaDetailChip(genre),
+        BookDetailMeta(genre),
     ];
   }
 
-  /// 资料行：作者、发行日期、评分(人数)、[extra]（页面自己的事实，如漫画卷的
-  /// 页数）、来源。不重复标题下 chip 已醒目显示的：发行日期只在比年份 chip 更精确
-  /// （到月 / 日）时出；评分只在有评分人数时出（「7.9 · 1,234 人评分」）。
+  int? get _votes => switch (meta?.ratingCount) {
+    final int n when n > 0 => n,
+    _ => null,
+  };
+
+  /// 资料行：发行日期、[extra]（篇幅等页面自己的事实）、来源。书名下面已经写过的
+  /// （作者、评分、年份）不重复：发行日期只在比年份更精确（到月 / 日）时出。
   List<(String, String)> facts({
     List<(String, String)> extra = const <(String, String)>[],
   }) {
-    final double? rating = this.rating;
     final String? date = _nonEmpty(meta?.airDate);
-    final int? votes = switch (meta?.ratingCount) {
-      final int n when n > 0 => n,
-      _ => null,
-    };
     return <(String, String)>[
-      if (author case final String a) (t.book_edit_author, a),
       if (date != null && (year == null || date.length > 4))
         (t.book_detail_field_release, date),
-      if (rating != null && votes != null)
-        (
-          t.book_detail_field_rating,
-          '${rating.toStringAsFixed(1)} · '
-              '${t.book_detail_rating_votes(count: votes)}',
-        ),
       ...extra,
       if (sourceLabel case final String label)
         (t.book_detail_field_source, label),
     ];
   }
 
-  /// 「资料」区块（不含左右页边距与进场动效，调用方按版式补页边距、包
-  /// `FushiStaggeredEntrance`）。[extra] 见 [facts]；资料行为空时 null。
-  Widget? factsSection(
-    BuildContext context, {
+  /// 「资料」区块；资料行为空时 null。
+  Widget? factsSection({
     List<(String, String)> extra = const <(String, String)>[],
   }) {
     final List<(String, String)> facts = this.facts(extra: extra);
-    if (facts.isEmpty) return null;
-    return Padding(
-      padding: EdgeInsets.only(
-        top: FushiDesignTokens.of(context).spacing.section,
-      ),
-      child: MediaPosterFactList(
-        key: ValueKey<String>('$keyPrefix-facts'),
-        heading: t.book_detail_info_heading,
-        facts: facts,
-      ),
-    );
-  }
-
-  /// 「刮削资料 / 重新刮削」操作项（与「⋯」同一套图标钮，文字进 tooltip）。
-  MediaDetailMenuItem scrapeAction({
-    required bool enabled,
-    required VoidCallback onSelected,
-  }) => MediaDetailMenuItem(
-    key: ValueKey<String>('$keyPrefix-scrape'),
-    icon: FushiIcons.imageSearch,
-    label: scraped
-        ? t.book_detail_rescrape_action
-        : t.book_detail_scrape_action,
-    enabled: enabled,
-    onSelected: onSelected,
-  );
-
-  /// 「查看条目 · 来源」操作项（图标钮，来源显示名进 tooltip）；没有外链为 null。
-  MediaDetailMenuItem? sourceLinkAction({
-    Future<void> Function(Uri uri)? launch,
-  }) {
-    final Uri? uri = detailUri;
-    if (uri == null) return null;
-    final String? label = sourceLabel;
-    return MediaDetailMenuItem(
-      key: ValueKey<String>('$keyPrefix-source-link'),
-      icon: FushiIcons.openInNew,
-      label: label == null
-          ? t.book_detail_source_open
-          : '${t.book_detail_source_open} · $label',
-      onSelected: () => unawaited(openItemScrapeLink(uri, launch: launch)),
-    );
+    return facts.isEmpty
+        ? null
+        : MediaPosterFactList(
+            key: ValueKey<String>('$keyPrefix-facts'),
+            heading: t.book_detail_info_heading,
+            facts: facts,
+          );
   }
 
   static String? _nonEmpty(String? s) {
