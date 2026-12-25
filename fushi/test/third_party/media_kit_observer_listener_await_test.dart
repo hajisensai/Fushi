@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../helpers/bundled_libmpv.dart';
 import '../helpers/real_until.dart';
 
 /// BUG-6223：media_kit 补丁的事件循环不再 await 属性监听器。
@@ -17,22 +18,14 @@ import '../helpers/real_until.dart';
 /// 这里用真 libmpv 钉住：监听器里 await 读 / 写能完成，泵继续抽取后续事件，监听器
 /// 调用保持事件顺序。补丁前第一条 `setProperty` 就永远等不到回复，本测试按超时判红。
 ///
-/// 需要真实 libmpv：`FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll（其所在目录在 PATH 上），
-/// 或先构建 Windows Debug。
-String? _libmpvPath() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final String path = override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll';
-  return File(path).existsSync() ? File(path).absolute.path : null;
-}
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 void main() {
-  final String? libmpv = _libmpvPath();
-  final String? skip = libmpv == null
-      ? 'Build Windows Debug or set FUSHI_TEST_LIBMPV to libmpv-2.dll'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
 
   setUpAll(() {
-    if (libmpv != null) MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip == null) ensureBundledLibmpv();
   });
 
   test(

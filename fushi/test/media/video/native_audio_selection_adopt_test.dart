@@ -5,6 +5,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/bundled_libmpv.dart';
+
 /// 视频制卡句子音频取错音轨：用户听日语轨，卡里是容器默认的英语配音。
 ///
 /// 根因：media_kit 的 `state.track.audio` 只随 `setAudioTrack` 更新、`open()` 时重置成
@@ -12,11 +14,7 @@ import 'package:path/path.dart' as p;
 /// [VideoPlayerController.currentAudioStreamIndex] 却是 null，ffmpeg 不加 `-map`
 /// 就选了默认英语轨。修复：load 后按 mpv 实际 `aid` 对齐 media_kit 选轨。
 ///
-/// 真 libmpv 用例需要 `FUSHI_TEST_LIBMPV`（libmpv-2.dll）与 `FUSHI_TEST_FFMPEG`
-/// （生成双音轨样片），缺一个就跳过；判定纯函数的用例总是跑。
-String? _existing(String? path) =>
-    path != null && File(path).existsSync() ? File(path).absolute.path : null;
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 AudioTrack _track(String id, String language) => AudioTrack(id, null, language);
 
 void main() {
@@ -92,14 +90,12 @@ void main() {
     );
   });
 
-  final String? libmpv = _existing(Platform.environment['FUSHI_TEST_LIBMPV']);
-  final String? ffmpeg = _existing(Platform.environment['FUSHI_TEST_FFMPEG']);
-  final String? skip = libmpv == null || ffmpeg == null
-      ? 'Set FUSHI_TEST_LIBMPV (libmpv-2.dll) and FUSHI_TEST_FFMPEG'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
 
   setUpAll(() {
-    if (libmpv != null) MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip == null) ensureBundledLibmpv();
   });
 
   test(
@@ -111,34 +107,35 @@ void main() {
       addTearDown(() => temp.delete(recursive: true));
       // 与用户的片子同形：英语是默认轨（第 1 条），日语是第 2 条。
       final String fixture = p.join(temp.path, 'dual_audio.mkv');
-      final ProcessResult made = await Process.run(ffmpeg!, <String>[
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'sine=frequency=440:duration=3',
-        '-f',
-        'lavfi',
-        '-i',
-        'sine=frequency=880:duration=3',
-        '-map',
-        '0:a',
-        '-map',
-        '1:a',
-        '-c:a',
-        'aac',
-        '-metadata:s:a:0',
-        'language=eng',
-        '-metadata:s:a:1',
-        'language=jpn',
-        '-disposition:a:0',
-        'default',
-        '-disposition:a:1',
-        '0',
-        fixture,
-      ]);
+      final ProcessResult made =
+          await Process.run(bundledFfmpegPath(), <String>[
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'sine=frequency=440:duration=3',
+            '-f',
+            'lavfi',
+            '-i',
+            'sine=frequency=880:duration=3',
+            '-map',
+            '0:a',
+            '-map',
+            '1:a',
+            '-c:a',
+            'aac',
+            '-metadata:s:a:0',
+            'language=eng',
+            '-metadata:s:a:1',
+            'language=jpn',
+            '-disposition:a:0',
+            'default',
+            '-disposition:a:1',
+            '0',
+            fixture,
+          ]);
       expect(made.exitCode, 0, reason: '${made.stderr}');
 
       final Player player = Player();

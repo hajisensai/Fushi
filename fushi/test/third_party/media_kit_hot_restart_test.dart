@@ -4,19 +4,12 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/bundled_libmpv.dart';
 import '../helpers/source_guard.dart' show maskComments;
 import '../helpers/pubspec_lock.dart';
 
 const String _patchPath =
     '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/core/initializer.dart';
-
-String? _nativeLibrary() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final File library = File(
-    override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll',
-  );
-  return library.existsSync() ? library.absolute.path : null;
-}
 
 Future<({String dart, String kernel})> _compileProbe() async {
   // flutter_tester does not implement Isolate.packageConfig. This app is a
@@ -196,11 +189,8 @@ void main() {
     );
   });
 
-  final String? library = _nativeLibrary();
   final String? skip = !Platform.isWindows
       ? 'Windows debug libmpv lifecycle regression'
-      : library == null
-      ? 'Build Windows Debug or set FUSHI_TEST_LIBMPV to libmpv-2.dll'
       : null;
   group('precompiled native libmpv lifecycle', () {
     late ({String dart, String kernel}) probe;
@@ -225,7 +215,7 @@ void main() {
       test(name, () async {
         final ProcessResult result = await _runBoundedProcess(
           probe.dart,
-          <String>[probe.kernel, library!, mode],
+          <String>[probe.kernel, bundledLibmpvPath(), mode],
           stage: 'libmpv $mode native probe',
           deadline: const Duration(seconds: 25),
         );
