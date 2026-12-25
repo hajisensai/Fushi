@@ -10,15 +10,19 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
     show localEpisodeKeyFor;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart'
+    show LocalEpisodeKey;
 
 /// 需要从总集号折算成条目内集号的成员：`bookUid -> (season, 条目内集号)`。
 ///
-/// [existingOverrides] 里已有结论的成员（原盘序 / 识别词偏移）不参与、不改动。
+/// 本地编号取 [fileKeys]（季号线索已经判定过）；不给时按路径解析。[skip] 里的成员编号已有
+/// 结论（原盘序 / 识别词偏移），不参与、不改动。
 /// [season] 是已经重映射到本地季号的那一季。
 Map<String, (int, int)> resolveAbsoluteEpisodeOverrides({
   required List<VideoBookRow> members,
   required VideoMetadataSeason season,
-  Map<String, (int, int)> existingOverrides = const <String, (int, int)>{},
+  Map<String, LocalEpisodeKey>? fileKeys,
+  Set<String> skip = const <String>{},
 }) {
   final Set<int> subjectNumbers = <int>{};
   final Map<int, int> numberByAbsolute = <int, int>{};
@@ -40,11 +44,12 @@ Map<String, (int, int)> resolveAbsoluteEpisodeOverrides({
 
   final Map<String, int> locals = <String, int>{};
   for (final VideoBookRow member in members) {
-    if (existingOverrides.containsKey(member.bookUid)) continue;
-    final (int, int)? key = localEpisodeKeyFor(
-      member,
-      const <String, (int, int)>{},
-    );
+    if (skip.contains(member.bookUid)) continue;
+    final (int, int)? key =
+        (fileKeys == null
+                ? localEpisodeKeyFor(member, const <String, (int, int)>{})
+                : fileKeys[member.bookUid])
+            ?.key;
     if (key != null && key.$1 == season.seasonNumber) {
       locals[member.bookUid] = key.$2;
     }

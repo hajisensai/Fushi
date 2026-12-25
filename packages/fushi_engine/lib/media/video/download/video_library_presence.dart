@@ -127,16 +127,6 @@ class _NumberingAnchor {
   final (int, int) canonical;
 }
 
-/// 库内文件按文件名解析出的发布编号 `(季, 集)`（季缺省 1）；解不出集号返回 null。
-(int, int)? _fileReleaseKey(VideoBookRow book) {
-  final VideoNameInfo parsed = parseVideoFilename(
-    storedPathNamingText(book.videoPath),
-  );
-  final int? episode = parsed.episode;
-  if (episode == null) return null;
-  return (parsed.season ?? 1, episode);
-}
-
 /// 一部作品（按单个 provider 身份）在本地库的存在情况。
 class VideoLibraryPresence {
   const VideoLibraryPresence({
@@ -263,11 +253,14 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     }
     final List<({(int, int) release, (int, int) canonical})> anchors =
         <({(int, int) release, (int, int) canonical})>[];
-    final List<(int, int)> unboundReleaseKeys = <(int, int)>[];
+    final List<LocalEpisodeKey> unboundReleaseKeys = <LocalEpisodeKey>[];
+    final Set<(String, int)> provenHints = <(String, int)>{};
     for (final VideoBookRow book in await database.getCollectionVideoBooks(
       collectionId,
     )) {
-      final (int, int)? releaseKey = _fileReleaseKey(book);
+      final LocalEpisodeKey? releaseKey = localEpisodeOfPath(
+        storedPathNamingText(book.videoPath),
+      );
       if (boundBookUids.contains(book.bookUid)) {
         final List<(int, int)> bound =
             regularBoundByBookUid[book.bookUid] ?? const <(int, int)>[];
@@ -275,12 +268,17 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
           result.add(videoEpisodeKey(season, episode));
         }
         if (releaseKey != null && bound.isNotEmpty) {
+          final (int, int) canonical = bound.reduce(
+            ((int, int) a, (int, int) b) =>
+                VideoEpisodeNumbering._compareKeys(a, b) <= 0 ? a : b,
+          );
+          // 目录上还没核对的季号线索，刮削把文件绑到了那一季就是核对过了。
+          final DirectorySeasonHint? hint = releaseKey.hint;
+          final bool proven = hint != null && hint.season == canonical.$1;
+          if (proven) provenHints.add((hint.title, hint.season));
           anchors.add((
-            release: releaseKey,
-            canonical: bound.reduce(
-              ((int, int) a, (int, int) b) =>
-                  VideoEpisodeNumbering._compareKeys(a, b) <= 0 ? a : b,
-            ),
+            release: (proven ? releaseKey.confirmHint() : releaseKey).key,
+            canonical: canonical,
           ));
         }
         continue;
@@ -288,8 +286,17 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
       if (releaseKey != null) unboundReleaseKeys.add(releaseKey);
     }
     numbering = VideoEpisodeNumbering.fromAnchors(anchors);
-    for (final (int season, int episode) in unboundReleaseKeys) {
-      final String? key = numbering.canonicalKeyOf(season, episode);
+    for (final LocalEpisodeKey unbound in unboundReleaseKeys) {
+      final LocalEpisodeKey release = switch (unbound.hint) {
+        final DirectorySeasonHint hint
+            when provenHints.contains((hint.title, hint.season)) =>
+          unbound.confirmHint(),
+        _ => unbound,
+      };
+      final String? key = numbering.canonicalKeyOf(
+        release.season,
+        release.episode,
+      );
       if (key != null) result.add(key);
     }
   }

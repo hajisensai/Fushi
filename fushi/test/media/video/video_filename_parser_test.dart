@@ -110,6 +110,83 @@ void main() {
     });
   });
 
+  group('目录上的季号（BUG-6445）', () {
+    test('明写的季号：父目录优先，其次祖父目录；裸数字不算明写', () {
+      expect(directorySeasonOfVideoPath('/v/Show Season 2/01.mkv'), 2);
+      expect(directorySeasonOfVideoPath('/v/Show Season 2/Disc 1/01.mkv'), 2);
+      expect(directorySeasonOfVideoPath('/v/Show/Season 2/[1080p]/1.mkv'), 2);
+      expect(directorySeasonOfVideoPath('/v/Show S3/Season 2/01.mkv'), 2);
+      expect(directorySeasonOfVideoPath('/v/Show 第二季/01.mkv'), 2);
+      expect(directorySeasonOfVideoPath('/v/Season 2/a/b/01.mkv'), isNull);
+      expect(directorySeasonOfVideoPath('/v/Babylon 5/01.mkv'), isNull);
+      expect(directorySeasonOfVideoPath('01.mkv'), isNull);
+    });
+
+    test('父目录另有作品名：再往上是归档目录，数字不算季号', () {
+      for (final String archive in <String>[
+        '2024年第2季度',
+        '2024年第2季',
+        '2024 Season 2',
+        'Part 2',
+        '第2期',
+      ]) {
+        final String path = '/v/$archive/Show/[Sub] Show - 01.mkv';
+        expect(directorySeasonOfVideoPath(path), isNull, reason: archive);
+        expect(parseVideoPath(path).season, isNull, reason: archive);
+      }
+    });
+
+    test('「第2季度」是播出季度，不是第 2 季', () {
+      expect(directorySeasonOfVideoPath('/v/2024年第2季度/Show - 01.mkv'), isNull);
+      expect(directorySeasonOfVideoPath('/v/Show 第2季/Show - 01.mkv'), 2);
+    });
+
+    test('季集键带着季号来源；裸数字只作线索、确认后才生效', () {
+      VideoSeasonSource? sourceOf(String path) =>
+          localEpisodeOfPath(path)?.source;
+      expect(sourceOf('/v/Show/Show S02E01.mkv'), VideoSeasonSource.fileName);
+      expect(
+        sourceOf('/v/Show Season 2/Show - 01.mkv'),
+        VideoSeasonSource.directory,
+      );
+      expect(sourceOf('/v/Show/Show - 01.mkv'), VideoSeasonSource.unspecified);
+      final LocalEpisodeKey hinted = localEpisodeOfPath(
+        '/v/Show 2/Show - 01.mkv',
+      )!;
+      expect(hinted.source, VideoSeasonSource.directoryHint);
+      expect((hinted.key, hinted.statedSeason), ((1, 1), null));
+      expect(hinted.withEpisode(4).confirmHint().key, (2, 4));
+      expect(localEpisodeOfPath('/v/Show Season 2/Movie.mkv'), isNull);
+    });
+
+    test('parseVideoPath 与它同一判据：祖父目录的季号也认，文件名季号优先', () {
+      expect(parseVideoPath('/v/Show Season 2/Disc 1/Show - 01.mkv').season, 2);
+      expect(parseVideoPath('/v/Show Season 2/Show S03E01.mkv').season, 3);
+    });
+
+    test('名字对不上的季目录是未定的线索，不是没写；从属于年份的不是线索', () {
+      LocalEpisodeKey keyOf(String path) => localEpisodeOfPath(path)!;
+      final LocalEpisodeKey open = keyOf('/v/AoT Season 2/Show - 01.mkv');
+      expect(open.undecided, isTrue);
+      expect((open.key, open.statedSeason), ((1, 1), null));
+      expect(open.hint!.directory, 'AoT Season 2');
+      expect(open.leaveUndecided(2).key, (2, 1));
+      expect(open.leaveUndecided(2).undecided, isTrue);
+      expect(open.rejectHint().source, VideoSeasonSource.unspecified);
+      // 没写作品名的文件：目录名就是作品名是推定，知道作品后还要复核。
+      final LocalEpisodeKey presumed = keyOf('/v/Part 2/01.mkv');
+      expect(presumed.source, VideoSeasonSource.directory);
+      expect(presumed.hint, isNotNull);
+      for (final String year in <String>['2024年第2季', '2024 Season 2']) {
+        expect(
+          keyOf('/v/$year/01.mkv').source,
+          VideoSeasonSource.unspecified,
+          reason: year,
+        );
+      }
+    });
+  });
+
   group('parseVideoPath：英文序数词季名目录（kg41f2PGdC / BUG-3816 遗留）', () {
     const String vcb = '[VCB-Studio] Yama no Susume';
 

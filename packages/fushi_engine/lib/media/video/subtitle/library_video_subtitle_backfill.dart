@@ -19,14 +19,14 @@ import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath;
 import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart'
     show DownloadConfirmedIdentityResolver, mergeDownloadConfirmedIdentity;
+import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
+    show localEpisodeKeyFor;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind;
-import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart'
     show SubtitleTrackEmbedded;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillReport;
-import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/subtitle/scraped_subtitle_targets.dart'
     show identityMediaReference;
@@ -168,13 +168,13 @@ libraryVideoSubtitleTarget(
   );
   final ({int season, int episode, int? runtimeMinutes})? bound =
       await libraryVideoEpisodeBinding(database, book.bookUid);
-  final VideoNameInfo? parsed = disc
+  final (int, int)? parsed = disc
       ? null
-      : parseVideoFilename(p.basename(storedPathNamingText(book.videoPath)));
+      : localEpisodeKeyFor(book, const <String, (int, int)>{})?.key;
   // 单文件电影没有集号（「Doraemon Movie 25」的 25 是系列序号），同
   // scrapedSubtitleTargets。
   final bool movie = single && work.mediaType == 'movie';
-  final int? episode = movie ? null : (bound?.episode ?? parsed?.episode);
+  final int? episode = movie ? null : (bound?.episode ?? parsed?.$2);
   if (episode == null && !single) {
     return (
       target: null,
@@ -183,9 +183,7 @@ libraryVideoSubtitleTarget(
           : 'cannot tell which episode this file is from its name',
     );
   }
-  final int? season = episode == null
-      ? null
-      : (bound?.season ?? parsed?.season ?? 1);
+  final int? season = episode == null ? null : (bound?.season ?? parsed?.$1);
   final String? series = collection?.name.trim().toLowerCase();
   final VideoMediaReference scraped = identityMediaReference(
     providerId: primary.provider,

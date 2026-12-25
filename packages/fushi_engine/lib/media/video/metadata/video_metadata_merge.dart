@@ -334,20 +334,22 @@ List<VideoMetadataExtra> _mergeExtras(
   return result.values.toList(growable: false);
 }
 
-/// AniDB 等单作品响应以 season=1 表示当前作品。若本地文件已明确是
-/// 续季，只把这种单季结果重映射到本地季号，再与 TMDB 的全剧骨架合并。
-/// 多季响应或本来就匹配的季号保持不动，避免猜测真实全剧编排。
+/// 单条目资料源（AniDB / MAL / Bangumi，一个 id = 一季）以 season=1 表示当前条目。
+/// 若本地文件已明确是续季，把条目唯一的正片季重映射到本地季号，再与 TMDB 的全剧骨架
+/// 合并。特典季（第 0 季）不算季数、原样保留——按「资料只有一季」判会漏掉带特典的
+/// 续季，随后补进来的首季就与它同叫第 1 季（BUG-6397）。
+/// 多个正片季的响应或本来就匹配的季号保持不动，避免猜测真实全剧编排。
 VideoMetadataWork remapStandaloneVideoMetadataSeason(
   VideoMetadataWork work,
   int? localSeasonNumber,
 ) {
+  final VideoMetadataSeason? season = soleRegularSeasonOf(work);
   if (localSeasonNumber == null ||
       localSeasonNumber <= 1 ||
-      work.seasons.length != 1 ||
-      work.seasons.single.seasonNumber != 1) {
+      season == null ||
+      season.seasonNumber != 1) {
     return work;
   }
-  final VideoMetadataSeason season = work.seasons.single;
   VideoMetadataImage remapImage(VideoMetadataImage image) =>
       image.seasonNumber == 1
       ? image.copyWith(seasonNumber: localSeasonNumber)
@@ -357,6 +359,8 @@ VideoMetadataWork remapStandaloneVideoMetadataSeason(
       for (final VideoMetadataImage image in work.images) remapImage(image),
     ],
     seasons: <VideoMetadataSeason>[
+      for (final VideoMetadataSeason other in work.seasons)
+        if (!identical(other, season)) other,
       season.copyWith(
         seasonNumber: localSeasonNumber,
         images: <VideoMetadataImage>[
@@ -378,129 +382,433 @@ VideoMetadataWork remapStandaloneVideoMetadataSeason(
   );
 }
 
+/// [work] 唯一的正片季（第 0 季不算）；没有或不止一季返回 null。
+VideoMetadataSeason? soleRegularSeasonOf(VideoMetadataWork work) => work.seasons
+    .where((VideoMetadataSeason season) => season.seasonNumber != 0)
+    .singleOrNull;
+
 /// 一个 MAL cour 在 TMDB 剧里的位置：第 [tmdbSeason] 季、从第 [offset]+1 集起
 /// （Fribb anime-lists 的 `season.tmdb` / `episode_offset.tmdb`）。
 typedef TmdbSeasonSlice = ({int tmdbSeason, int offset});
 
-/// MAL 一个 id = 一个 cour，映射表把它显式钉在 TMDB 剧的某一季某一段上。MAL
-/// 分集缺失或不全（Jikan 对播出中的作品常给 0 集）时，从 TMDB 那一季切出
-/// `(offset, offset + count]` 重编成 1..count 补进这个 cour 季；MAL 已有的集
-/// 只补空（同 [_mergeEpisodes]）。这是映射表给的**显式**对应，不是拿 AniDB /
-/// MAL 集号去猜 TMDB 集号。
+/// TMDB 剧的 (季, 集) 编号 → 卡片 (季, 集) 编号的唯一换算。
 ///
-/// [slices]：卡片季号 → 切片，须包含同一 TMDB 季里的**全部** cour（不只是本
-/// 地出现的那几季），MAL 没给集数时才能用下一个 cour 的偏移当本段终点；找不到
-/// 终点则切到季末。TMDB 那一季不存在 / 该段没有集时原样返回。
-VideoMetadataWork fillSeasonsFromTmdbSlices(
-  VideoMetadataWork primary,
-  VideoMetadataWork? tmdb,
-  Map<int, TmdbSeasonSlice> slices, {
-  String? preferredLanguage,
-}) {
-  if (tmdb == null || slices.isEmpty || primary.seasons.isEmpty) {
-    return primary;
+/// AniDB / MAL 一个 id = 一个 cour，卡片按 cour 编季；TMDB 常把几个 cour 排成一季。
+/// 两套编号只在首季碰巧相同，按号直接合并会把首季第 1 集的 id / 剧照贴到续作第 1 集
+/// 上，再把续作自己的那几集当成「多出来的集」追加一遍。所以 TMDB 资料进卡片之前先整份
+/// 换算（[project]），文件名、用户钉的季集用的是 TMDB 编号时也走同一个 [cardKeyOf]。
+class TmdbCardNumbering {
+  TmdbCardNumbering._(this.slices, this._occupied);
+
+  /// [slices] = 已知的「卡片季 → TMDB 位置」（映射表 / 逐集核对）。卡片里没有切片的
+  /// 正片季按同号对应，除非那一段已归别的季。
+  factory TmdbCardNumbering(
+    VideoMetadataWork card,
+    Map<int, TmdbSeasonSlice> slices,
+  ) {
+    final Map<int, TmdbSeasonSlice> all = <int, TmdbSeasonSlice>{...slices};
+    for (final VideoMetadataSeason season in card.seasons) {
+      final int number = season.seasonNumber;
+      final TmdbSeasonSlice same = (tmdbSeason: number, offset: 0);
+      if (number == 0 || all.containsKey(number)) continue;
+      if (!all.containsValue(same)) all[number] = same;
+    }
+    return TmdbCardNumbering._(all, <int>{
+      ...all.keys,
+      for (final VideoMetadataSeason season in card.seasons)
+        season.seasonNumber,
+    });
   }
-  final Map<int, VideoMetadataSeason> tmdbByNumber = <int, VideoMetadataSeason>{
-    for (final VideoMetadataSeason season in tmdb.seasons)
-      season.seasonNumber: season,
+
+  /// 卡片季 → TMDB 位置，含按同号补上的。
+  final Map<int, TmdbSeasonSlice> slices;
+  final Set<int> _occupied;
+
+  /// TMDB 第 [season] 季第 [episode] 集在卡片里的 (季, 集)。null = 卡片编号里没有它的
+  /// 位置（同一 TMDB 季里排在本条目之前的 cour、季号已被别的 cour 占用）。
+  (int, int)? cardKeyOf(int season, int episode) {
+    if (season == 0) return (0, episode);
+    int? cardSeason;
+    int offset = -1;
+    for (final MapEntry<int, TmdbSeasonSlice> entry in slices.entries) {
+      final TmdbSeasonSlice slice = entry.value;
+      if (slice.tmdbSeason != season ||
+          slice.offset >= episode ||
+          slice.offset <= offset) {
+        continue;
+      }
+      cardSeason = entry.key;
+      offset = slice.offset;
+    }
+    if (cardSeason != null) return (cardSeason, episode - offset);
+    return _occupied.contains(season) ? null : (season, episode);
+  }
+
+  /// [cardKeyOf] 的反向：卡片 (季, 集) 在 TMDB 里的编号。
+  (int, int) tmdbKeyOf(int season, int episode) => switch (slices[season]) {
+    final TmdbSeasonSlice slice => (slice.tmdbSeason, episode + slice.offset),
+    null => (season, episode),
   };
-  final bool preferSupplementTitle = _preferSupplementTitle(
-    primary.provider,
-    tmdb.provider,
-    preferredLanguage,
+
+  /// 把整部 [tmdb] 换算成卡片编号；没有位置的季 / 集不带进来。
+  VideoMetadataWork project(VideoMetadataWork tmdb) {
+    VideoMetadataImage? projectImage(VideoMetadataImage image) {
+      final int? season = image.seasonNumber;
+      if (season == null) return image;
+      final int? episode = image.episodeNumber;
+      final (int, int)? key = cardKeyOf(season, episode ?? 1);
+      // 季图属于 TMDB 整季，只有从这一季开头起的那个 cour 能用。
+      if (key == null || (episode == null && key.$2 != 1)) return null;
+      return image.copyWith(
+        seasonNumber: key.$1,
+        episodeNumber: episode == null ? null : key.$2,
+      );
+    }
+
+    List<VideoMetadataImage> projectImages(List<VideoMetadataImage> images) =>
+        <VideoMetadataImage>[
+          for (final VideoMetadataImage image in images)
+            if (projectImage(image) case final VideoMetadataImage projected)
+              projected,
+        ];
+
+    final Map<int, VideoMetadataSeason> seasons = <int, VideoMetadataSeason>{};
+    for (final VideoMetadataSeason season in tmdb.seasons) {
+      final Map<int, List<VideoMetadataEpisode>> episodes =
+          <int, List<VideoMetadataEpisode>>{};
+      for (final VideoMetadataEpisode episode in season.episodes) {
+        final (int, int)? key = cardKeyOf(
+          season.seasonNumber,
+          episode.episodeNumber,
+        );
+        if (key == null) continue;
+        (episodes[key.$1] ??= <VideoMetadataEpisode>[]).add(
+          _renumberEpisode(episode, key.$1, key.$2),
+        );
+      }
+      // 季级资料（简介 / 首播日 / id / 季图）说的是 TMDB 整季，只给从头开始的 cour。
+      final (int, int)? head = cardKeyOf(season.seasonNumber, 1);
+      for (final int number in <int>{?head?.$1, ...episodes.keys}) {
+        final List<VideoMetadataEpisode> own =
+            episodes[number] ?? const <VideoMetadataEpisode>[];
+        final bool fromStart = head?.$1 == number;
+        final int? count = _episodeCount(number, season, fromStart: fromStart);
+        seasons[number] = fromStart
+            ? VideoMetadataSeason(
+                seasonNumber: number,
+                title: season.title,
+                plot: season.plot,
+                airDate: season.airDate,
+                year: season.year,
+                episodeCount: count,
+                rating: season.rating,
+                ids: season.ids,
+                images: projectImages(season.images),
+                episodes: own,
+              )
+            : VideoMetadataSeason(
+                seasonNumber: number,
+                title: 'Season $number',
+                episodeCount: count,
+                episodes: own,
+              );
+      }
+    }
+    return tmdb.copyWith(
+      images: projectImages(tmdb.images),
+      seasons: seasons.values.toList()
+        ..sort(
+          (VideoMetadataSeason a, VideoMetadataSeason b) =>
+              a.seasonNumber.compareTo(b.seasonNumber),
+        ),
+    );
+  }
+
+  /// 卡片第 [number] 季在 [season] 里占几集：同季还有下一个 cour 就到它为止；到季末的
+  /// 后半段（播出中的末 cour）集数未知。
+  int? _episodeCount(
+    int number,
+    VideoMetadataSeason season, {
+    required bool fromStart,
+  }) {
+    final int offset = slices[number]?.offset ?? 0;
+    int? next;
+    for (final TmdbSeasonSlice other in slices.values) {
+      if (other.tmdbSeason != season.seasonNumber || other.offset <= offset) {
+        continue;
+      }
+      if (next == null || other.offset < next) next = other.offset;
+    }
+    if (next != null) return next - offset;
+    return fromStart ? season.episodeCount : null;
+  }
+}
+
+/// 映射表没说位置（[known] 里没有）的正片季，凭自己的分集在 TMDB 里认位置：先看集名
+/// （[_positionByTitles]），集名认不出（语言不同、各季重复）再看播出日序列
+/// （[_positionByAirDates]）。
+///
+/// 位置错了会把整季的分集 id 贴到别的季上，所以只认能**唯一定位**的证据；认不出来就不给
+/// 切片，合并退回同号对应。
+Map<int, TmdbSeasonSlice> inferTmdbSeasonSlices(
+  VideoMetadataWork card,
+  VideoMetadataWork tmdb,
+  Map<int, TmdbSeasonSlice> known,
+) {
+  final List<VideoMetadataEpisode> pool = <VideoMetadataEpisode>[
+    for (final VideoMetadataSeason season in tmdb.seasons)
+      if (season.seasonNumber != 0) ...season.episodes,
+  ];
+  final List<VideoMetadataSeason> open = <VideoMetadataSeason>[
+    for (final VideoMetadataSeason season in card.seasons)
+      if (season.seasonNumber != 0 &&
+          season.episodes.isNotEmpty &&
+          !known.containsKey(season.seasonNumber))
+        season,
+  ];
+  if (pool.isEmpty || open.isEmpty) return const <int, TmdbSeasonSlice>{};
+  final Map<String, List<VideoMetadataEpisode>> poolByTitle = _episodesByTitle(
+    pool,
   );
-  bool changed = false;
+  final Map<int, TmdbSeasonSlice> inferred = <int, TmdbSeasonSlice>{};
+  for (final VideoMetadataSeason season in open) {
+    final TmdbSeasonSlice? position =
+        _positionByTitles(season, pool, poolByTitle) ??
+        _positionByAirDates(season, pool);
+    if (position == null ||
+        known.containsValue(position) ||
+        inferred.containsValue(position)) {
+      continue;
+    }
+    inferred[season.seasonNumber] = position;
+  }
+  return inferred;
+}
+
+/// 凭集名认 [season] 在 TMDB 里的位置。
+///
+/// - 集名在本季和整个 TMDB 候选池里都只出现一次。几季都叫 `Chapter 1`、`第一話` 的，指向
+///   好几个等价位置，是歧义不是证据。
+/// - 集名对上、集号也相同时，集名可能只是编号（TMDB 只收了首季时 `Chapter 1` 也只出现
+///   一次），必须播出日也对上。
+/// - 集名对上、两边都有播出日却对不上的是反证：同名的是另一季的集。反证不少于播出日对上
+///   的集时，集名说的位置不算数。
+///
+/// 全部证据要指向同一个位置，且至少两集、不少于本季落在那一段里的集数的一半：短集名零星
+/// 撞名撞不出一致的偏移，也撞不满半季。整季只有一集时没有第二集可印证，要求播出日对上。
+TmdbSeasonSlice? _positionByTitles(
+  VideoMetadataSeason season,
+  List<VideoMetadataEpisode> pool,
+  Map<String, List<VideoMetadataEpisode>> poolByTitle,
+) {
+  final Set<TmdbSeasonSlice> positions = <TmdbSeasonSlice>{};
+  int proven = 0;
+  int dated = 0;
+  int contradicted = 0;
+  for (final MapEntry<String, List<VideoMetadataEpisode>> entry
+      in _episodesByTitle(season.episodes).entries) {
+    final VideoMetadataEpisode? own = entry.value.singleOrNull;
+    final VideoMetadataEpisode? hit = poolByTitle[entry.key]?.singleOrNull;
+    if (own == null || hit == null) continue;
+    final bool? sameDate = _airedTogether(own.airDate, hit.airDate);
+    if (sameDate == false) {
+      contradicted++;
+      continue;
+    }
+    if (own.episodeNumber == hit.episodeNumber && sameDate == null) continue;
+    proven++;
+    if (sameDate == true) dated++;
+    positions.add((
+      tmdbSeason: hit.seasonNumber,
+      offset: hit.episodeNumber - own.episodeNumber,
+    ));
+  }
+  final TmdbSeasonSlice? position = positions.singleOrNull;
+  if (position == null ||
+      position.offset < 0 ||
+      (contradicted > 0 && contradicted >= dated)) {
+    return null;
+  }
+  final Set<int> covered = <int>{
+    for (final VideoMetadataEpisode episode in pool)
+      if (episode.seasonNumber == position.tmdbSeason)
+        episode.episodeNumber - position.offset,
+  };
+  final int overlap = season.episodes
+      .where((VideoMetadataEpisode e) => covered.contains(e.episodeNumber))
+      .length;
+  final bool enough = season.episodes.length == 1
+      ? dated == 1
+      : proven >= 2 && proven * 2 >= overlap;
+  return enough ? position : null;
+}
+
+/// 凭播出日序列认 [season] 在 TMDB 里的位置：各集的播出日与 TMDB 某一段逐集对上，且全剧只
+/// 有这一段对得上。
+///
+/// 单独一天说明不了什么，至少要两集、两个不同的日子；整季同一天放出的、日更到前后错一集也
+/// 对得上的，都认不出来。落在那一段里的集有一集对不上就不算，对上的不少于有播出日的一半。
+TmdbSeasonSlice? _positionByAirDates(
+  VideoMetadataSeason season,
+  List<VideoMetadataEpisode> pool,
+) {
+  final Map<int, String> own = <int, String>{
+    for (final VideoMetadataEpisode episode in season.episodes)
+      if (DateTime.tryParse(episode.airDate?.trim() ?? '') != null)
+        episode.episodeNumber: episode.airDate!,
+  };
+  if (own.values.toSet().length < 2) return null;
+  final Map<(int, int), String?> dates = <(int, int), String?>{
+    for (final VideoMetadataEpisode episode in pool)
+      (episode.seasonNumber, episode.episodeNumber): episode.airDate,
+  };
+  final Set<TmdbSeasonSlice> tried = <TmdbSeasonSlice>{};
+  final List<TmdbSeasonSlice> fitting = <TmdbSeasonSlice>[];
+  own.forEach((int number, String date) {
+    for (final VideoMetadataEpisode hit in pool) {
+      if (_airedTogether(date, hit.airDate) != true) continue;
+      final TmdbSeasonSlice position = (
+        tmdbSeason: hit.seasonNumber,
+        offset: hit.episodeNumber - number,
+      );
+      if (position.offset < 0 || !tried.add(position)) continue;
+      int matched = 0;
+      final bool contradicted = own.entries.any((MapEntry<int, String> entry) {
+        final bool? same = _airedTogether(
+          entry.value,
+          dates[(position.tmdbSeason, entry.key + position.offset)],
+        );
+        if (same == true) matched++;
+        return same == false;
+      });
+      if (!contradicted && matched >= 2 && matched * 2 >= own.length) {
+        fitting.add(position);
+      }
+    }
+  });
+  return fitting.singleOrNull;
+}
+
+/// 归一化集名 → 叫这个名字的集；没有集名的不收。
+Map<String, List<VideoMetadataEpisode>> _episodesByTitle(
+  List<VideoMetadataEpisode> episodes,
+) {
+  final List<String> titles = TitleNormalizer.normalizeAll(<String>[
+    for (final VideoMetadataEpisode episode in episodes) episode.title,
+  ]);
+  final Map<String, List<VideoMetadataEpisode>> byTitle =
+      <String, List<VideoMetadataEpisode>>{};
+  for (int i = 0; i < episodes.length; i++) {
+    if (titles[i].isEmpty) continue;
+    (byTitle[titles[i]] ??= <VideoMetadataEpisode>[]).add(episodes[i]);
+  }
+  return byTitle;
+}
+
+/// 两个 `yyyy-MM-dd` 播出日相差不超过两天（时区 / 深夜档）；缺一个说明不了什么，返回 null。
+bool? _airedTogether(String? a, String? b) {
+  final DateTime? first = DateTime.tryParse(a?.trim() ?? '');
+  final DateTime? second = DateTime.tryParse(b?.trim() ?? '');
+  return first == null || second == null
+      ? null
+      : first.difference(second).inDays.abs() <= 2;
+}
+
+/// 换算后的 TMDB 资料 [projected] 拆成「现在就能合的」与「多出来的集」。
+///
+/// 多出来的集 = 卡片那一季已有自己的分集、却没有这个集号。卡片有好几季时，它们可能是
+/// 另一个 cour 的内容（映射表没给位置），要等逐集核对用掉属于别季的之后才能认定是这
+/// 一季多出来的，见 [appendUnclaimedEpisodes]；卡片只有一季就没有别的归属，直接合。
+({VideoMetadataWork supplement, List<VideoMetadataEpisode> surplus})
+holdSurplusEpisodes(VideoMetadataWork card, VideoMetadataWork projected) {
+  if (soleRegularSeasonOf(card) != null) {
+    return (supplement: projected, surplus: const <VideoMetadataEpisode>[]);
+  }
+  final Map<int, Set<int>> numbers = <int, Set<int>>{
+    for (final VideoMetadataSeason season in card.seasons)
+      if (season.episodes.isNotEmpty)
+        season.seasonNumber: <int>{
+          for (final VideoMetadataEpisode episode in season.episodes)
+            episode.episodeNumber,
+        },
+  };
+  final List<VideoMetadataEpisode> surplus = <VideoMetadataEpisode>[];
   final List<VideoMetadataSeason> seasons = <VideoMetadataSeason>[
-    for (final VideoMetadataSeason season in primary.seasons)
-      if (slices[season.seasonNumber] case final TmdbSeasonSlice slice)
-        if (tmdbByNumber[slice.tmdbSeason]
-            case final VideoMetadataSeason tmdbSeason)
-          _fillSeasonFromSlice(
-            season,
-            tmdbSeason,
-            slice,
-            end: _sliceEnd(season, slice, slices),
-            preferSupplementTitle: preferSupplementTitle,
-            onChanged: () => changed = true,
-          )
-        else
-          season
+    for (final VideoMetadataSeason season in projected.seasons)
+      if (numbers[season.seasonNumber] case final Set<int> own)
+        season.copyWith(
+          episodes: <VideoMetadataEpisode>[
+            for (final VideoMetadataEpisode episode in season.episodes)
+              if (own.contains(episode.episodeNumber))
+                episode
+              else
+                ...() {
+                  surplus.add(episode);
+                  return const <VideoMetadataEpisode>[];
+                }(),
+          ],
+        )
       else
         season,
   ];
-  return changed ? primary.copyWith(seasons: seasons) : primary;
-}
-
-/// 本段在 TMDB 季内的终点集号（含）：MAL 集数已知 → offset + count；否则同季
-/// 里偏移更大的下一个 cour 的偏移；都没有 → null（到季末）。
-int? _sliceEnd(
-  VideoMetadataSeason season,
-  TmdbSeasonSlice slice,
-  Map<int, TmdbSeasonSlice> slices,
-) {
-  if (season.episodeCount case final int count when count > 0) {
-    return slice.offset + count;
-  }
-  int? next;
-  for (final TmdbSeasonSlice other in slices.values) {
-    if (other.tmdbSeason != slice.tmdbSeason || other.offset <= slice.offset) {
-      continue;
-    }
-    if (next == null || other.offset < next) next = other.offset;
-  }
-  return next;
-}
-
-VideoMetadataSeason _fillSeasonFromSlice(
-  VideoMetadataSeason season,
-  VideoMetadataSeason tmdbSeason,
-  TmdbSeasonSlice slice, {
-  required int? end,
-  required bool preferSupplementTitle,
-  required void Function() onChanged,
-}) {
-  final int seasonNumber = season.seasonNumber;
-  final List<VideoMetadataEpisode> sliced = <VideoMetadataEpisode>[
-    for (final VideoMetadataEpisode episode in tmdbSeason.episodes)
-      if (episode.episodeNumber > slice.offset &&
-          (end == null || episode.episodeNumber <= end))
-        episode.copyWith(
-          seasonNumber: seasonNumber,
-          episodeNumber: episode.episodeNumber - slice.offset,
-          images: <VideoMetadataImage>[
-            for (final VideoMetadataImage image in episode.images)
-              image.copyWith(
-                seasonNumber: seasonNumber,
-                episodeNumber: episode.episodeNumber - slice.offset,
-              ),
-          ],
-        ),
-  ];
-  if (sliced.isEmpty) return season;
-  onChanged();
-  return season.copyWith(
-    episodes: _mergeEpisodes(
-      season.episodes,
-      sliced,
-      preferSupplementTitle: preferSupplementTitle,
-    ),
-    // 终点来自下一个 cour 的偏移时，段长就是集数；到季末的段（播出中的末
-    // cour）集数仍未知。
-    episodeCount:
-        season.episodeCount ?? (end == null ? null : end - slice.offset),
+  return (
+    supplement: surplus.isEmpty
+        ? projected
+        : projected.copyWith(seasons: seasons),
+    surplus: surplus,
   );
 }
 
-/// [enrichSeasonsByTmdbEpisodeMatch] 的结果：补过的作品 + 每个 (季, 集) 的评级。
+/// 把 [surplus]（见 [holdSurplusEpisodes]）里没被别的季用掉的集补进各自的季。
+/// [claimed] = 逐集核对已用掉的 TMDB (季, 集)。
+VideoMetadataWork appendUnclaimedEpisodes(
+  VideoMetadataWork card,
+  List<VideoMetadataEpisode> surplus, {
+  required TmdbCardNumbering numbering,
+  required Set<(int, int)> claimed,
+}) {
+  if (surplus.isEmpty) return card;
+  final Map<int, List<VideoMetadataEpisode>> bySeason =
+      <int, List<VideoMetadataEpisode>>{};
+  for (final VideoMetadataEpisode episode in surplus) {
+    if (claimed.contains(
+      numbering.tmdbKeyOf(episode.seasonNumber, episode.episodeNumber),
+    )) {
+      continue;
+    }
+    (bySeason[episode.seasonNumber] ??= <VideoMetadataEpisode>[]).add(episode);
+  }
+  if (bySeason.isEmpty) return card;
+  return card.copyWith(
+    seasons: <VideoMetadataSeason>[
+      for (final VideoMetadataSeason season in card.seasons)
+        if (bySeason[season.seasonNumber]
+            case final List<VideoMetadataEpisode> add)
+          season.copyWith(
+            episodes: _mergeEpisodes(
+              season.episodes,
+              add,
+              preferSupplementTitle: false,
+            ),
+          )
+        else
+          season,
+    ],
+  );
+}
+
+/// [enrichSeasonsByTmdbEpisodeMatch] 的结果：补过的作品 + 每个 (季, 集) 的评级 +
+/// 用掉的 TMDB 集（TMDB 自己的 (季, 集)）。
 typedef TmdbEpisodeMatchOutcome = ({
   VideoMetadataWork work,
   Map<(int, int), TmdbEpisodeMatchRating> ratings,
+  Set<(int, int)> claimed,
 });
 
 /// Shoko 式逐集匹配补充（`MatchAnidbToTmdbEpisodes` 的用法之一）：映射表没有
 /// 给切片的 MAL cour 季，用它自己分集的标题 + 播出日在 TMDB 全部正片季里逐集
 /// 找对应，对上的用 TMDB 集补空（分集 id / 简介 / 剧照 / 播出日）。已被
-/// [fillSeasonsFromTmdbSlices] 切过的季（[skipSeasons]）不再匹配；已经被本作品
+/// 映射表切片定过位置的季（[skipSeasons]）不再匹配；已经被本作品
 /// 其它季用掉的 TMDB 集不进候选池。
 TmdbEpisodeMatchOutcome enrichSeasonsByTmdbEpisodeMatch(
   VideoMetadataWork primary,
@@ -512,11 +820,12 @@ TmdbEpisodeMatchOutcome enrichSeasonsByTmdbEpisodeMatch(
 }) {
   final Map<(int, int), TmdbEpisodeMatchRating> ratings =
       <(int, int), TmdbEpisodeMatchRating>{};
+  final Set<(int, int)> claimed = <(int, int)>{};
   if (tmdb == null || primary.seasons.isEmpty) {
-    return (work: primary, ratings: ratings);
+    return (work: primary, ratings: ratings, claimed: claimed);
   }
   final List<VideoMetadataEpisode> pool = _unusedTmdbEpisodes(primary, tmdb);
-  if (pool.isEmpty) return (work: primary, ratings: ratings);
+  if (pool.isEmpty) return (work: primary, ratings: ratings, claimed: claimed);
   final bool preferSupplementTitle = _preferSupplementTitle(
     primary.provider,
     tmdb.provider,
@@ -563,6 +872,10 @@ TmdbEpisodeMatchOutcome enrichSeasonsByTmdbEpisodeMatch(
                 ratings[(season.seasonNumber, episode.episodeNumber)] =
                     match.rating;
                 taken.addAll(_tmdbEpisodeKeys(match.episode));
+                claimed.add((
+                  match.episode.seasonNumber,
+                  match.episode.episodeNumber,
+                ));
                 return _mergeEpisode(
                   episode,
                   _renumberEpisode(
@@ -586,6 +899,7 @@ TmdbEpisodeMatchOutcome enrichSeasonsByTmdbEpisodeMatch(
   return (
     work: ratings.isEmpty ? primary : primary.copyWith(seasons: seasons),
     ratings: ratings,
+    claimed: claimed,
   );
 }
 
@@ -606,11 +920,12 @@ TmdbEpisodeMatchOutcome fillEmptySeasonsFromEpisodeTitles(
 }) {
   final Map<(int, int), TmdbEpisodeMatchRating> ratings =
       <(int, int), TmdbEpisodeMatchRating>{};
+  final Set<(int, int)> claimed = <(int, int)>{};
   if (tmdb == null || sourcesBySeason.isEmpty || primary.seasons.isEmpty) {
-    return (work: primary, ratings: ratings);
+    return (work: primary, ratings: ratings, claimed: claimed);
   }
   final List<VideoMetadataEpisode> pool = _unusedTmdbEpisodes(primary, tmdb);
-  if (pool.isEmpty) return (work: primary, ratings: ratings);
+  if (pool.isEmpty) return (work: primary, ratings: ratings, claimed: claimed);
   final List<VideoMetadataSeason> seasons = <VideoMetadataSeason>[];
   for (final VideoMetadataSeason season in primary.seasons) {
     final List<TmdbEpisodeMatchSource>? sources =
@@ -649,6 +964,10 @@ TmdbEpisodeMatchOutcome fillEmptySeasonsFromEpisodeTitles(
             () {
               ratings[(season.seasonNumber, entry.key)] = entry.value.rating;
               taken.addAll(_tmdbEpisodeKeys(entry.value.episode));
+              claimed.add((
+                entry.value.episode.seasonNumber,
+                entry.value.episode.episodeNumber,
+              ));
               return _renumberEpisode(
                 entry.value.episode,
                 season.seasonNumber,
@@ -668,6 +987,7 @@ TmdbEpisodeMatchOutcome fillEmptySeasonsFromEpisodeTitles(
   return (
     work: ratings.isEmpty ? primary : primary.copyWith(seasons: seasons),
     ratings: ratings,
+    claimed: claimed,
   );
 }
 

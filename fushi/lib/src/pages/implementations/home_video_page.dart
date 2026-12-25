@@ -886,11 +886,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 页外（侧栏速览）复用本页继续观看结果与远端清单的共享口（见 [VideoContinueShare]）。
   late final VideoContinueShare _continueShare;
 
-  /// [_remoteEpisodesMirroredLocally] 的记忆：本地全量列表、远端清单、合集归属表
-  /// 三者都按对象身份比对（各自换代都是整体替换），build 期不重复解析文件名。
+  /// [_remoteEpisodesMirroredLocally] 的记忆：本地全量列表、远端清单、合集归属表、刮削季号
+  /// 四者都按对象身份比对（各自换代都是整体替换），build 期不重复解析文件名。
   List<VideoBookRow>? _mirrorMemoLocal;
   List<RemoteVideoInfo>? _mirrorMemoRemote;
   Map<String, int>? _mirrorMemoCollections;
+  Map<String, int>? _mirrorMemoSeasons;
   Set<String> _mirrorMemo = const <String>{};
 
   /// 条目自动刮削调度器（懒建，随页面 dispose 停）。见 [_maybeAutoScrape]。
@@ -2023,7 +2024,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           loadVideoLibraryMembership(db, books: books),
     );
     final Future<VideoWatchRecency> recencyF = loadVideoWatchRecency(db);
-    // 刮削展示映射（八张表）：同批发出，聚合与增量共用 [VideoLibraryScrapeMaps]。
+    // 刮削展示映射（九个查询）：同批发出，聚合与增量共用 [VideoLibraryScrapeMaps]。
     final Future<VideoLibraryScrapeMaps> scrapeMapsF =
         VideoLibraryScrapeMaps.load(db);
     await Future.wait<Object?>(<Future<Object?>>[
@@ -2649,17 +2650,21 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final List<RemoteVideoInfo> remote =
         state?.videos ?? const <RemoteVideoInfo>[];
     final Map<String, int> collections = _primaryCollectionByEntry;
+    final Map<String, int> seasons = _scrapeMaps.scrapedSeasonByUid;
     if (identical(local, _mirrorMemoLocal) &&
         identical(remote, _mirrorMemoRemote) &&
-        identical(collections, _mirrorMemoCollections)) {
+        identical(collections, _mirrorMemoCollections) &&
+        identical(seasons, _mirrorMemoSeasons)) {
       return _mirrorMemo;
     }
     _mirrorMemoLocal = local;
     _mirrorMemoRemote = remote;
     _mirrorMemoCollections = collections;
+    _mirrorMemoSeasons = seasons;
     return _mirrorMemo = remoteEpisodesMirroredLocally(
       local: local,
       remote: remote,
+      scrapedSeasons: seasons,
       collectionOfEntry: (String entryKey) =>
           collections[MediaKind.video.compositeKey(entryKey)],
     );
@@ -6704,6 +6709,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                     _effectiveSourceFilter,
                     _specFilters,
                     _primaryCollectionByEntry,
+                    _scrapeMaps.scrapedSeasonByUid,
                   ],
                   () {
                     final Set<String> mirroredRemote =
@@ -6758,6 +6764,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                           : remoteState.videos,
                       local: all,
                       primaryCollectionByEntry: _primaryCollectionByEntry,
+                      scrapedSeasons: _scrapeMaps.scrapedSeasonByUid,
                       visibility: MediaVisibility.of(context),
                       showRemoteEntries: showRemoteEntries,
                     );

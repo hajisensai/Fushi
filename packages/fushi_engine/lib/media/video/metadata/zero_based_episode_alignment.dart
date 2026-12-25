@@ -96,7 +96,7 @@ Map<String, (int, int)> resolveZeroBasedEpisodeOverrides({
       <int, List<({String bookUid, int episode})>>{};
   for (final VideoBookRow member in members) {
     if (lockedMembers.contains(member.bookUid)) continue;
-    final (int, int)? key = localEpisodeKeyFor(member, existingOverrides);
+    final (int, int)? key = localEpisodeKeyFor(member, existingOverrides)?.key;
     if (key == null) continue;
     (candidatesBySeason[key.$1] ??= <({String bookUid, int episode})>[]).add((
       bookUid: member.bookUid,
