@@ -591,9 +591,11 @@ Future<Map<String, String>> _secretNotes(
         dotAll: pattern.startsWith('^function'),
       ).firstMatch(page)![0]!,
   ].join('\n');
-  final ProcessResult r = await Process.run('node', <String>[
-    '-e',
-    '''
+  final ProcessResult r = await Process.run(
+    'node',
+    <String>[
+      '-e',
+      '''
 const fields = ${jsonEncode(fields)};
 const notes = {ai: {}, qb: {}};
 const \$ = (q) => q === '#note-ai-apiKey' ? notes.ai : q === '#note-qbittorrent-password' ? notes.qb
@@ -606,7 +608,10 @@ $script
 syncSecretNotes();
 console.log(JSON.stringify({ai: notes.ai.innerHTML, qb: notes.qb.innerHTML}));
 ''',
-  ], stdoutEncoding: utf8, stderrEncoding: utf8);
+    ],
+    stdoutEncoding: utf8,
+    stderrEncoding: utf8,
+  );
   expect(r.exitCode, 0, reason: '${r.stderr}');
   return Map<String, String>.from(jsonDecode('${r.stdout}') as Map);
 }
