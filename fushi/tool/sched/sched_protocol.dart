@@ -606,7 +606,12 @@ const int kSchedProtocol = 1;
 /// within schedPrepareLimit is stopped and rests. A machine of a cloud provider
 /// that was never measured is taken to be slow. `outcome` in tasks.jsonl may
 /// be `reclaimed`. Message fields unchanged.
-const int kSchedGeneration = 77;
+///
+/// 78: the native libraries that Claude's machines compile are copied to the
+/// mailbox of its reserve, Codex's (BUG-6873), by this daemon alone.
+/// How long a machine takes to come is measured for each provider (BUG-6874).
+/// Message fields unchanged.
+const int kSchedGeneration = 78;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

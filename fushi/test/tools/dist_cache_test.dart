@@ -185,6 +185,35 @@ void main() {
     expect(built(), <String>[_keyA, _keyB]);
   });
 
+  test('what was compiled here is marked, what a peer had is not: a cloud '
+      'machine leaves the others only the former (BUG-6873)', () {
+    bool marked(String key) => File(
+      '$checkout/.git/fushi-dist/native-built/$_crate/$key',
+    ).existsSync();
+    final String peer = '${home.path}/marked-peer';
+    final File theirs = File('$peer/.git/fushi-dist/native/$_crate/$_keyB/lib')
+      ..createSync(recursive: true);
+    theirs.writeAsStringSync(_keyB);
+    ok(native(_keyA, peer: peer));
+    ok(native(_keyB, peer: peer));
+    expect(built(), <String>[_keyA]);
+    expect((marked(_keyA), marked(_keyB)), (true, false));
+    // Back and forth changes nothing about it.
+    ok(native(_keyA, peer: peer));
+    ok(native(_keyB));
+    expect((marked(_keyA), marked(_keyB)), (true, false));
+    // Gone here, and now from a peer.
+    Directory(
+      '$checkout/.git/fushi-dist/native/$_crate/$_keyA',
+    ).deleteSync(recursive: true);
+    File('$peer/.git/fushi-dist/native/$_crate/$_keyA/lib')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(_keyA);
+    ok(native(_keyA, peer: peer));
+    expect(built(), <String>[_keyA]);
+    expect(marked(_keyA), isFalse);
+  });
+
   test('a failed build leaves no pointer and nothing cached', () {
     ok(native(_keyA));
     final ProcessResult r = Process.runSync(

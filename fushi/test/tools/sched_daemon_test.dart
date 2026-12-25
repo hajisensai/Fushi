@@ -541,9 +541,11 @@ void main() {
         final SchedWorld w = d.debugWorld();
         expect(w.jobs.single.pending, hasLength(1));
         expect(w.jobs.single.running, 0);
-        expect(
-          ev.whereType<SchedNote>().map((SchedNote n) => n.text),
-          contains(contains('go elsewhere')),
+        // Over a socket: it comes when it comes.
+        await _until(
+          () => ev.whereType<SchedNote>().any(
+            (SchedNote n) => n.text.contains('go elsewhere'),
+          ),
         );
         expect(
           d.statusLines().where((String l) => l.contains('never got ready #1')),
@@ -6101,6 +6103,9 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   /// Not there until it is asked for, and then on its way.
   bool away = false;
   int asked = 0;
+
+  @override
+  Duration get start => kSchedCloudStart;
 
   @override
   Duration? get arriving {
