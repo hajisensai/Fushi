@@ -17,6 +17,7 @@ import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'command_harness.dart';
@@ -208,6 +209,17 @@ void main() {
         'kind': 'book',
         'id': 'b1',
       });
+    });
+
+    test('libraries add 给 --url 连远端：相对路径报用法、不发请求；别的系统的绝对路径原样发出', () async {
+      for (final String path in <String>['./Videos', 'Videos', '..']) {
+        expect(await ctl(<String>['lib', 'add', path]), 64, reason: path);
+      }
+      expect(admin.seen, isEmpty);
+      for (final String path in <String>[r'D:\Media\Anime', '/mnt/media']) {
+        expect(await ctl(<String>['lib', 'add', path]), 0, reason: path);
+        expect((admin.seen.last.body! as Map)['path'], path);
+      }
     });
 
     test('libraries contents rm 只收 book / video，其它种类报用法', () async {
@@ -912,6 +924,44 @@ void main() {
     expect(admin.seen.single.auth, 'Bearer cfg-token');
     // 不经 _withRuntime：ctl 不得建数据目录 / 开数据库。
     expect(Directory('${dir.path}/data').existsSync(), isFalse);
+  });
+
+  test('连本机（地址取自配置）：libraries add 的相对路径按当前目录补全（BUG-6486）', () async {
+    final Directory dir = await Directory.systemTemp.createTemp(
+      'fushi_ctl_lib_',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    final File configFile = File(p.join(dir.path, 'fushi_server.yaml'));
+    await ServerConfig.defaults(dataDir: p.join(dir.path, 'data'))
+        .copyWith(
+          adminBind: '127.0.0.1',
+          adminPort: admin.port,
+          adminToken: 'cfg-token',
+          tls: false,
+        )
+        .save(configFile);
+    admin.nextBody = <String, Object?>{'libraries': <Object?>[]};
+    Future<int> add(String path, [List<String> flags = const <String>[]]) =>
+        runFushiServerCli(<String>[
+          '-c',
+          configFile.path,
+          'ctl',
+          ...flags,
+          'lib',
+          'add',
+          path,
+        ]);
+    // 目录名里可以有冒号，不当成带 scheme 的地址。
+    for (final String path in <String>['./Videos', 'Anime: Season 1', '..']) {
+      expect(await add(path), 0);
+      expect(
+        (admin.seen.last.body! as Map)['path'],
+        p.normalize(p.join(p.current, path)),
+      );
+    }
+    admin.seen.clear();
+    expect(await add('./Videos', <String>['--url', '${admin.uri}']), 64);
+    expect(admin.seen, isEmpty);
   });
 
   group('经互联代理的动作', () {

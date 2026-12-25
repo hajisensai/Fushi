@@ -176,7 +176,8 @@ docker compose logs fushi-server # 首次启动打印 admin_token；配对时 PI
 - **权限**：镜像不以 root 运行（默认 1000:1000，compose 用 `.env` 的 `PUID:PGID` 作 `user:`），也不改任何
   文件属主：配置目录要对该用户可写，媒体目录可读（上传落盘的库根要可写）。首次启动前先以自己的用户
   `mkdir -p config media`，否则 Docker 会以 root 建目录；目录不可写时日志会给出 `chown` 命令。
-  `docker compose exec fushi-server fushi_server ctl …` 同样以 `PUID:PGID` 运行。
+  `docker compose exec fushi-server fushi_server ctl …` 同样以 `PUID:PGID` 运行；没给 `-c` 时用
+  `/config/fushi_server.yaml`，相对路径按你所在的目录算（`exec -w /media … ctl lib add ./anime` 加的是 `/media/anime`）。
 - **端口**：38765（互联，TLS）、38780（WebUI / admin API，`https://`）、6881 tcp+udp（内置 torrent）。
   宿主侧端口可在 `.env` 改（`FUSHI_SYNC_PORT` / `FUSHI_WEBUI_PORT` / `FUSHI_TORRENT_PORT`），同机已有桌面 Fushi
   占着 38765 时用得上；配对时输入改后的端口。健康检查打无鉴权的 `GET /api/ping`（互联端口）。
@@ -440,6 +441,7 @@ fushi_server ctl status | logs | p2p
 fushi_server ctl pairing [ls] | revoke <peerId> --yes | owner <peerId> on|off   已配对设备 / 标记「我的设备」
 fushi_server ctl pairing link                                         出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
 fushi_server ctl lib [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge --yes]
+                  连本机时相对路径按当前目录补全；配 --url 时、以及 WebUI / admin API 里都要写服务端上的绝对路径
 fushi_server ctl lib contents [ls] | contents rm book|video <id> --yes   服务端提供给配对设备的全部内容与来源；能删设备推送的，和已移除的库根留下的（库根里的原文件不删；同一本书若还在现有库根里，例如换了目录，下次扫描会重新入库，阅读进度从头开始）
 fushi_server ctl scan [--prune|--no-prune]                             后台扫描，回包带 taskId
 fushi_server ctl tasks [ls] | get <taskId>                            后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的状态与终态；只在进程内，重启后清空

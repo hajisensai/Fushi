@@ -315,7 +315,13 @@ Future<ExitCode> runCtl(
     );
   }
   try {
-    return await runCtlAction(client, command, out: io.out, err: io.err);
+    return await runCtlAction(
+      client,
+      command,
+      out: io.out,
+      err: io.err,
+      localServer: url == null || url.trim().isEmpty,
+    );
   } finally {
     client.close();
   }
@@ -335,6 +341,8 @@ String? _flagOrEnv(String? flag, String? env) {
 ///
 /// [readSecret] 读机密（Anki 密码），缺省先看环境变量再读 stdin 一行；
 /// 机密绝不经 argv（会进 shell 历史与 `ps`）。
+///
+/// [localServer]：地址取自本机配置（没给 `--url`），服务端与这个命令看到的是同一个文件系统。
 Future<ExitCode> runCtlAction(
   AdminClient client,
   ArgResults command, {
@@ -345,6 +353,7 @@ Future<ExitCode> runCtlAction(
   Duration followInterval = const Duration(seconds: 2),
   bool Function()? keepFollowing,
   CtlTorrentFetcher? fetchTorrent,
+  bool localServer = false,
 }) async {
   // ctl 动作自己的入口（测试与 [runCtl] 都从这里进）：输出端照样从命令本身定 json 位。
   final CommandIo io = CommandIo.forCommand(command, out: out, err: err);
@@ -380,6 +389,7 @@ Future<ExitCode> runCtlAction(
       followInterval: followInterval,
       keepFollowing: keepFollowing ?? () => true,
       fetchTorrent: fetchTorrent,
+      localServer: localServer,
     ),
     io: io,
     connect: () async => client,
@@ -402,12 +412,16 @@ class _ServerContext extends CtlCommandContext {
     required this.followInterval,
     required this.keepFollowing,
     required this.fetchTorrent,
+    required this.localServer,
   }) : super(surface: CtlSurface.server);
 
   final int uploadChunkBytes;
   final Duration followInterval;
   final bool Function() keepFollowing;
   final CtlTorrentFetcher? fetchTorrent;
+
+  /// 见 [runCtlAction]。
+  final bool localServer;
 }
 
 /// `--grep`：列表响应（顶层数组）里只留 title / id / 文件名 / 路径包含 [needle] 的条目

@@ -343,6 +343,61 @@ void main() {
     });
   }
 
+  test('一包多本里有几本失败：其余照样导入，最后抛第一个失败，逐本回报结果（BUG-6486）', () async {
+    final List<String> log = <String>[];
+    final DiscoveryDomainImporters base = _recordingImporters(log);
+    final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
+      importers: DiscoveryDomainImporters(
+        importEpub: (String path) async {
+          if (path.contains('bad')) throw FormatException(path);
+          return base.importEpub(path);
+        },
+        importText: base.importText,
+        importPdf: base.importPdf,
+        importAudiobook: base.importAudiobook,
+        importSubtitleAudiobook: base.importSubtitleAudiobook,
+        transcribeAudiobook: base.transcribeAudiobook,
+        importMangaArchive: base.importMangaArchive,
+        registerGameExes: base.registerGameExes,
+      ),
+      extractor: DiscoveryArchiveExtractor(),
+      subtitleLangCode: 'ja',
+    );
+    final Map<String, String> entries = <String, String>{
+      for (final String name in <String>['1', '2bad', '3', '4bad', '5'])
+        '$name.epub': 'x',
+    };
+    final Map<String, bool> results = <String, bool>{};
+    await expectLater(
+      executor.importFile(
+        DiscoveryMediaKind.novel,
+        await _writeZip(tempDir, 'pack.zip', entries),
+        onPackItem:
+            (
+              String path,
+              DiscoveryImportOutcome? outcome,
+              Object? error,
+              StackTrace? _,
+            ) => results[path.split(RegExp(r'[/\\]')).last] = error == null,
+      ),
+      throwsA(
+        isA<FormatException>().having(
+          (FormatException e) => e.message,
+          'message',
+          contains('2bad'),
+        ),
+      ),
+    );
+    expect(log, hasLength(3));
+    expect(results, <String, bool>{
+      '1.epub': true,
+      '2bad.epub': false,
+      '3.epub': true,
+      '4bad.epub': false,
+      '5.epub': true,
+    });
+  });
+
   test('恶意 zip(条目带 ..)被拒', () async {
     final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
       importers: _recordingImporters(<String>[]),

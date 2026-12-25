@@ -808,6 +808,12 @@ class AdminApi {
   Future<CtlReply> _addLibraryLocked(Map<String, dynamic> body) async {
     final String path = (body['path'] ?? '').toString().trim();
     if (path.isEmpty) throw const FormatException('path required');
+    // 相对路径会落到服务端自己的工作目录下（发请求的人看不见的地方），还会建出一个空目录。
+    if (!isRootedServerPath(path)) {
+      throw FormatException(
+        'path must be an absolute folder path on the server, got "$path"',
+      );
+    }
     final SourceLibraryKind kind = parseServerLibraryRootKind(
       (body['kind'] ?? SourceLibraryKind.video.dbValue).toString(),
     );
