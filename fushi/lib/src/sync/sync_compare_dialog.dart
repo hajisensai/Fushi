@@ -2359,31 +2359,36 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
           alignment: AlignmentDirectional.centerStart,
           child: Row(
             children: <Widget>[
-              if (isConflict) ...<Widget>[
-                FushiIcon(FushiIcons.warning, size: 18, color: accent),
-                const SizedBox(width: 6),
-              ],
-              Flexible(
-                child: Text(
-                  text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.fushiType.titleSmallEmphasized.copyWith(
-                    color: accent,
-                  ),
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    if (isConflict) ...<Widget>[
+                      FushiIcon(FushiIcons.warning, size: 18, color: accent),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: Text(
+                        text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.fushiType.titleSmallEmphasized.copyWith(
+                          color: accent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FushiTag(
+                      text: '$count',
+                      backgroundColor: isConflict
+                          ? cs.errorContainer
+                          : cs.secondaryContainer,
+                      foregroundColor: isConflict
+                          ? cs.onErrorContainer
+                          : cs.onSecondaryContainer,
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              FushiTag(
-                text: '$count',
-                backgroundColor: isConflict
-                    ? cs.errorContainer
-                    : cs.secondaryContainer,
-                foregroundColor: isConflict
-                    ? cs.onErrorContainer
-                    : cs.onSecondaryContainer,
-              ),
-              const Spacer(),
               if (trailing != null) trailing,
             ],
           ),

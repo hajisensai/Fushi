@@ -2548,32 +2548,37 @@ class GameDownloadsBlock extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              FushiIcon(
-                FushiIcons.downloading,
-                size: 20,
-                color: colors.primary,
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  t.game_library_downloads_title(n: tasks.length),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.titleSmallEmphasized,
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    FushiIcon(
+                      FushiIcons.downloading,
+                      size: 20,
+                      color: colors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        t.game_library_downloads_title(n: tasks.length),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.titleSmallEmphasized,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FushiIcon(kExternalSourceIcon, size: 14, color: warning),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        t.download_source_external,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.labelSmall.copyWith(color: warning),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 10),
-              FushiIcon(kExternalSourceIcon, size: 14, color: warning),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  t.download_source_external,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.labelSmall.copyWith(color: warning),
-                ),
-              ),
-              const Spacer(),
               if (open != null)
                 FushiTextButton(
                   key: const ValueKey<String>('games_downloads_open'),

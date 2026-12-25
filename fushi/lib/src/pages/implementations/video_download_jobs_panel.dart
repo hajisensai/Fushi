@@ -1896,37 +1896,42 @@ class _VideoDownloadJobCard extends StatelessWidget {
         const SizedBox(height: 4),
         Row(
           children: <Widget>[
-            if (onPairAudiobook != null)
-              Flexible(
-                child: FushiFilledButton.tonalIcon(
-                  key: ValueKey<String>(
-                    'video-download-job-pair-audiobook-${job.jobId}',
-                  ),
-                  onPressed: busy ? null : onPairAudiobook,
-                  icon: const FushiIcon(FushiIcons.libraryAdd, size: 18),
-                  label: Text(
-                    t.download_task_audiobook_pair,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            // 优先级只对「还在排队/还没做完」的任务有意义（同完整卡片）。
-            if (onSetPriority != null && _canSetPriority)
-              Flexible(
-                child: busy
-                    ? _priorityButtonFace()
-                    : FushiOverflowMenu<int>(
+            Expanded(
+              child: Row(
+                children: <Widget>[
+                  if (onPairAudiobook != null)
+                    Flexible(
+                      child: FushiFilledButton.tonalIcon(
                         key: ValueKey<String>(
-                          'video-download-job-priority-${job.jobId}',
+                          'video-download-job-pair-audiobook-${job.jobId}',
                         ),
-                        tooltip: t.download_task_priority,
-                        onSelected: onSetPriority!,
-                        items: _priorityItems,
-                        child: _priorityButtonFace(),
+                        onPressed: busy ? null : onPairAudiobook,
+                        icon: const FushiIcon(FushiIcons.libraryAdd, size: 18),
+                        label: Text(
+                          t.download_task_audiobook_pair,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
+                    ),
+                  // 优先级只对「还在排队/还没做完」的任务有意义（同完整卡片）。
+                  if (onSetPriority != null && _canSetPriority)
+                    Flexible(
+                      child: busy
+                          ? _priorityButtonFace()
+                          : FushiOverflowMenu<int>(
+                              key: ValueKey<String>(
+                                'video-download-job-priority-${job.jobId}',
+                              ),
+                              tooltip: t.download_task_priority,
+                              onSelected: onSetPriority!,
+                              items: _priorityItems,
+                              child: _priorityButtonFace(),
+                            ),
+                    ),
+                ],
               ),
-            const Spacer(),
+            ),
             if (onOpenDetails != null)
               FushiIconButton(
                 key: ValueKey<String>(
