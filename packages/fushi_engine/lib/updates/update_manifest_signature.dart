@@ -12,8 +12,13 @@ import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/updates/release_model.dart';
 
 /// 受信公钥：P-256 未压缩点（65 字节）的 base64，由 `sign_update_manifest.py public-key`
-/// 打印。空 = 还没启用签名，客户端照旧读未签名的清单。换钥匙时新旧两把并存一个过渡期。
-const List<String> kUpdateManifestPublicKeys = <String>[];
+/// 打印。空 = 不启用签名，客户端读未签名的清单。换钥匙时新旧两把并存一个过渡期。
+const List<String> kUpdateManifestPublicKeys = <String>[
+  // 主用：私钥是仓库 secret UPDATE_MANIFEST_SIGNING_KEY。
+  'BGmzCF9bbgUqJeXK9QdrFjWqeXNY4sbpGSlmOQ3ANkan/Ssn1iAtaubY/m9rImkBPtEwITlr41M+QGpFQDJaP4k=',
+  // 备用：主用丢失或泄露时换上。
+  'BF1lDVyMimUzhTc1su0kpNS1JQT3nnXDUTS7P5xAWFy3xfMzTEqht6nsYszmxAQ9x2tJS9nxLXH3v70cNJk0BbQ=',
+];
 
 /// 未签名清单 URL → 签名清单 URL。清单与签名装在同一个文件里，镜像 / CDN 的缓存不会让
 /// 两者对不上版本。
