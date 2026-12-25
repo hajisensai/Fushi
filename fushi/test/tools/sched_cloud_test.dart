@@ -978,6 +978,36 @@ void main() {
     },
   );
 
+  test('Codex: what npm puts on the PATH of Windows is resolved to its '
+      'binary; an .exe there comes first', () {
+    final Directory npm = Directory('${tmp.path}/npm')..createSync();
+    final Directory own = Directory('${tmp.path}/own')..createSync();
+    String? cli() => schedCodexCli(
+      environment: <String, String>{
+        'PATH': '${tmp.path}/none;;"${npm.path}";${own.path}',
+      },
+      windows: true,
+    );
+    for (final String script in <String>['codex', 'codex.cmd', 'codex.ps1']) {
+      File('${npm.path}/$script').writeAsStringSync('');
+    }
+    expect(cli(), isNull, reason: '脚本不能直接起');
+    final File exe = File('${own.path}/codex.exe')..writeAsStringSync('');
+    expect(File(cli()!).absolute.path, exe.absolute.path);
+    for (final String platform in <String>[
+      // Hoisted beside the package, then inside it (npm install -g).
+      'codex-win32-arm64/vendor/aarch64-pc-windows-msvc',
+      'codex/node_modules/@openai/codex-win32-x64/vendor/'
+          'x86_64-pc-windows-msvc',
+    ]) {
+      final File binary = File(
+        '${npm.path}/node_modules/@openai/$platform/bin/codex.exe',
+      )..createSync(recursive: true);
+      expect(cli(), binary.path, reason: 'PATH 上在前的先用');
+    }
+    expect(schedCodexCli(windows: false), 'codex');
+  });
+
   test('坏的云端配置只丢云端节点，ssh 节点照常', () {
     final File workers = File('${tmp.path}/workers.json')
       ..writeAsStringSync(
@@ -1400,7 +1430,9 @@ class _Machine implements SchedRemote {
 }
 
 /// The first read claims the slot. Every poll after that fails, while
-/// publishing still works. The final closed message is not a heartbeat.
+/// publishing still works, until a heartbeat went out all the same; then the
+/// mailbox can be read again, as the machine leaves only once it could. The
+/// final closed message is not a heartbeat.
 class _ReadFailureBox extends CloudBox {
   _ReadFailureBox({
     required super.repo,
@@ -1411,7 +1443,9 @@ class _ReadFailureBox extends CloudBox {
   bool sentWhileOffline = false;
   @override
   Future<Map<String, String>> tips() async {
-    if (claimed) throw CloudBoxError('ls-remote timed out');
+    if (claimed && !sentWhileOffline) {
+      throw CloudBoxError('ls-remote timed out');
+    }
     return super.tips();
   }
 
@@ -1423,8 +1457,9 @@ class _ReadFailureBox extends CloudBox {
   }) async {
     await super.publish(branch, files, expect: expect);
     final CloudOut? out = CloudOut.decode(await read(files[kCloudStateFile]!));
-    if (claimed && out != null && !out.closed && out.hello.isNotEmpty)
+    if (claimed && out != null && !out.closed && out.hello.isNotEmpty) {
       sentWhileOffline = true;
+    }
     claimed = true;
   }
 }

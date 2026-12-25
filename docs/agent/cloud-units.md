@@ -19,8 +19,8 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 ```
 
 - 信箱必须是仅本人可写的独立私有仓库，创建时带 README。只把这个仓库绑定到个人云环境，保留包管理器联网，允许安装工具链和读取公开源码所需的域名，发布后使用完整环境 ID。信箱会收到未提交的源码快照，信箱的写入者可以让机器执行命令。禁止放入发布、签名、CI 状态或本机登录凭据。
-- 调度器进程须能运行已用 ChatGPT 登录的 `codex` 可执行文件。它从临时目录执行 `codex exec --cloud --env … --json --skip-git-repo-check`，关闭 stdin，从 JSONL 的 `thread.started` 取任务编号。日志只记编号和节点。只有信箱心跳确认机器已到，CLI 断线不会直接重派。无人应答的 Codex 槽位等 6 小时再发新请求，失败不妨碍本机和其他节点。
-- `codex-1` 与 `cloud-1` 使用各自的信箱和状态目录，沿用同一分支格式、原生库缓存协议和 20 分钟空闲退出机制。两家分别设置 `countForCi`，默认开启。关闭后仍可接普通开发任务。旧客户端的 `+cloud` 仅授权 Claude，新门只给能复核日志的任务增加 `+codex`。缺日志、跳过异常、分析结果没有成功摘要时，按下文规则在云端以外重跑。
+- 调度器进程须能运行已用 ChatGPT 登录的 `codex`：在 PATH 上找，Windows 上 npm 装的只有脚本，会自动取包里的 `codex.exe`。它从临时目录执行 `codex exec --cloud --env … --json --skip-git-repo-check`，关闭 stdin，从 JSONL 的 `thread.started` 取任务编号。日志只记编号和节点。只有信箱心跳确认机器已到，CLI 断线不会直接重派。无人应答的 Codex 槽位等 6 小时再发新请求，失败不妨碍本机和其他节点。
+- `codex-1` 与 `cloud-1` 使用各自的信箱和状态目录，沿用同一分支格式、原生库缓存协议和 20 分钟空闲退出机制。两家分别设置 `countForCi`，默认开启。关闭后仍可接普通开发任务。旧客户端的 `+cloud` 仅授权 Claude，新门只给能复核日志的任务增加 `+codex`；代数 71 之前的检出不认识 `codex-N`，门不向它们派。改了调度器的分支由私有调度器转交，握手里同样带上这两个许可，共用调度器不认识的逐个去掉。缺日志、跳过异常、分析结果没有成功摘要时，按下文规则在云端以外重跑。
 - 以普通用户运行时，安装到 `$XDG_CACHE_HOME/fushi-cloud` 或 `$HOME/.cache/fushi-cloud`。Debian 镜像提供 GCC 14，CMake 和 Ninja 用独立目录里的预编译包。缺 Rust 时按 Linux 构建镜像的校验值安装 rustup，再装仓库指定工具链。镜像不允许写 hosts 时，先检查需要解析 `localhost.` 的用例。
 - 在 `fushi/` 下用 `dart tool/sched.dart status` 看节点。定向验收用 `dart tool/dist_test.dart --workers=codex-1 --no-local test/tools/cloud_credit_test.dart` 和 `dart tool/dist_test.dart --workers=codex-1 --no-local --analyze lib`。仅在已发布的调度器或独立验证状态目录中使用。云端任务消耗账户额度，长期运行前由账户所有者核对适用条款和用量。
 
