@@ -89,7 +89,7 @@
  "lib/src/pages/implementations/book_css_editor_page.dart": 2,
  "lib/src/pages/implementations/book_drag_target.dart": 1,
  "lib/src/pages/implementations/browse_moved_notice.dart": 1,
- "lib/src/pages/implementations/browse_page.dart": 5,
+ "lib/src/pages/implementations/browse_page.dart": 3,
  "lib/src/pages/implementations/browser_extension_page.dart": 3,
  "lib/src/pages/implementations/collection_detail_shared.dart": 4,
  "lib/src/pages/implementations/collection_name_dialog.dart": 1,

@@ -118,6 +118,78 @@ void main() {
     expect(selectDownloadTasks(tasks, kind: DownloadTaskKind.novel), isEmpty);
   });
 
+  testWidgets('左栏：状态与类型组合筛选，计数互相跟随，类型再点一次取消', (WidgetTester tester) async {
+    _viewport(tester, const Size(1280, 1000));
+    await tester.pumpWidget(
+      _host(<DownloadTaskEntry>[
+        _task('v1', kind: DownloadTaskKind.video),
+        _task(
+          'v2',
+          kind: DownloadTaskKind.video,
+          status: DownloadTaskStatus.queued,
+        ),
+        _task('n1', kind: DownloadTaskKind.novel),
+        _task('b1', kind: DownloadTaskKind.audiobook),
+      ]),
+    );
+    await _pumpPastTransitions(tester);
+    Finder rail(String id) => find.byKey(ValueKey<String>('download-task-$id'));
+    Finder countIn(String id, String count) =>
+        find.descendant(of: rail(id), matching: find.text(count));
+    Finder entry(String id) =>
+        find.byKey(ValueKey<String>('download-entry-$id'));
+
+    expect(rail('column'), findsOneWidget);
+    expect(countIn('status-all', '4'), findsOneWidget);
+    expect(countIn('kind-books', '2'), findsOneWidget, reason: '书与有声书合一项');
+    expect(rail('kind-manga'), findsNothing, reason: '没有任务的类型不列');
+
+    await tester.tap(rail('kind-video'));
+    await _pumpPastTransitions(tester);
+    expect(countIn('status-all', '2'), findsOneWidget);
+    await tester.tap(rail('status-queued'));
+    await _pumpPastTransitions(tester);
+    expect(entry('v2'), findsOneWidget);
+    expect(entry('v1'), findsNothing);
+    expect(countIn('kind-books', '0'), findsOneWidget);
+
+    await tester.tap(rail('kind-video'));
+    await tester.pump();
+    await tester.tap(rail('status-all'));
+    await _pumpPastTransitions(tester);
+    for (final String id in <String>['v1', 'v2', 'n1', 'b1']) {
+      expect(entry(id), findsOneWidget, reason: id);
+    }
+  });
+
+  testWidgets('「需要处理」的重试只重试那些任务', (WidgetTester tester) async {
+    _viewport(tester, const Size(1280, 1000));
+    final List<String> retried = <String>[];
+    DownloadTaskEntry retryable(String id, DownloadTaskStatus status) =>
+        DownloadTaskEntry(
+          id: id,
+          title: id,
+          kind: DownloadTaskKind.video,
+          status: status,
+          actions: DownloadTaskActions(retry: () async => retried.add(id)),
+          builder: (_) => Text(id),
+        );
+    await tester.pumpWidget(
+      _host(<DownloadTaskEntry>[
+        retryable('bad', DownloadTaskStatus.attention),
+        retryable('gone', DownloadTaskStatus.cancelled),
+      ]),
+    );
+    await _pumpPastTransitions(tester);
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('download-task-status-attention-action'),
+      ),
+    );
+    await _pumpPastTransitions(tester);
+    expect(retried, <String>['bad']);
+  });
+
   for (final DownloadTaskSort sort in <DownloadTaskSort>[
     DownloadTaskSort.created,
     DownloadTaskSort.progress,

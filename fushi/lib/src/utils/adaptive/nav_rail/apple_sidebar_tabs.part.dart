@@ -681,6 +681,12 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
         ),
       );
     }
+    final TextStyle labelStyle = context.fushiType.bodyMedium.copyWith(
+      fontSize: _kAppleSidebarFontSize * k,
+      fontWeight: FontWeight.w400,
+      height: math.max(1.2, context.fushiType.bodyMedium.height ?? 1.2),
+      color: apple.label,
+    );
     return Positioned.fromRect(
       key: ValueKey<String>('apple-sidebar-library-${row.id}'),
       rect: rect,
@@ -694,7 +700,7 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
               id: FushiFocusId('nav-rail-library-${row.id}'),
               item: AdaptiveNavItem(
                 icon: icon ?? FushiIcons.chevronRight,
-                label: row.label,
+                label: row.count > 0 ? '${row.label} ${row.count}' : row.label,
               ),
               selected: row.selected,
               onSelect: () {
@@ -709,20 +715,26 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
               iconColor:
                   row.tint ??
                   (windowActive ? apple.accent : apple.secondaryLabel),
-              label: Text(
-                row.label,
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.fade,
-                style: context.fushiType.bodyMedium.copyWith(
-                  fontSize: _kAppleSidebarFontSize * k,
-                  fontWeight: FontWeight.w400,
-                  height: math.max(
-                    1.2,
-                    context.fushiType.bodyMedium.height ?? 1.2,
+              label: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      row.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.fade,
+                      style: labelStyle,
+                    ),
                   ),
-                  color: apple.label,
-                ),
+                  if (row.count > 0)
+                    Text(
+                      '${row.count}',
+                      maxLines: 1,
+                      style: labelStyle.tabular.copyWith(
+                        color: apple.secondaryLabel,
+                      ),
+                    ),
+                ],
               ),
               centerIcon: false,
             ),

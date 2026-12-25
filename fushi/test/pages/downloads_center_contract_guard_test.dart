@@ -106,28 +106,17 @@ void main() {
     final String source = _read(_downloadsPath);
     final String code = compactCode(source);
 
-    // PR #1707 审查：页签控制器改由本页持有、按页签 id（不是下标）定位——
-    // 初始页签从跳转请求 / initialTab 播种进 _selectedTab，控制器按它找下标。
+    // PR #1707 审查：页签控制器由本页持有、按页签 id（不是下标）定位——初始页签从
+    // 跳转请求 / initialTab 播种进 BrowseSelection，控制器按它找下标。请求优先级、
+    // 扩展落在在线源那一槽、下载段直落，由 browse_domain_test 按行为验。
     expect(
       code,
       contains(
-        'lateBrowseTab?_selectedTab=_onlineSlotOf('
-        'widget.navigationRequest?.tab??widget.initialTab,',
+        'latefinalBrowseSelection_selection=BrowseSelection('
+        'request:widget.navigationRequest,initialTab:widget.initialTab,'
+        'initialDownloadsSection:widget.initialDownloadsSection,);',
       ),
       reason: '外部入口参数不得再降级为 no-op 兼容参数',
-    );
-    // 来源 / 扩展并成「在线源」页签后（2026-10-14），跳到扩展 = 落在在线源那一槽
-    // 并把二级分区切到扩展，不能静默落回来源。
-    expect(
-      code,
-      contains(
-        'lateOnlineSourcesSection_onlineSection=_onlineSectionOf('
-        'widget.navigationRequest?.tab??widget.initialTab,',
-      ),
-    );
-    expect(
-      compactCode(methodBody(source, 'static BrowseTab? _onlineSlotOf(')),
-      contains('tab==BrowseTab.extensions?BrowseTab.sources:tab'),
     );
     final String sync = compactCode(
       methodBody(source, 'TabController _syncTabController('),
@@ -139,23 +128,13 @@ void main() {
     );
     expect(controller.name, 'TabController');
     expect(compactCode(controller.text), contains('length:tabs.length'));
-    expect(
-      code,
-      contains(
-        'lateBrowseDownloadsSection_downloadsSection='
-        'widget.navigationRequest?.downloadsSection??'
-        'widget.initialDownloadsSection;',
-      ),
-      reason: '「管理订阅」等入口要能直落订阅段',
-    );
     // 已挂载（首页保活）时的跳转：原地切页签与下载段，不换 key 整页重建。
     final String update = compactCode(
       methodBody(source, 'void didUpdateWidget('),
     );
-    expect(update, contains('_downloadsSection=request.downloadsSection;'));
-    expect(update, contains('_selectedTab=_onlineSlotOf(request.tab);'));
-    expect(update, contains('_onlineSection=_onlineSectionOf(request.tab);'));
-    expect(update, contains('_controllerTabs.indexOf(_selectedTab!)'));
+    expect(update, contains('_selection.applyRequest(request);'));
+    expect(update, contains('_onlineVisited.add(_selection.onlineSection);'));
+    expect(update, contains('_controllerTabs.indexOf(_selection.tab!)'));
   });
 
   test('BUG-1905：返回键只看本页 ModalRoute，不被下拉框 PopupRoute 干扰', () {
@@ -175,21 +154,24 @@ void main() {
 
     expect(
       RegExp(
-        r'_BrowseSwipeSections\s*<\s*_DownloadsResourceDomain\s*>\s*\(',
+        r'_BrowseSwipeSections\s*<\s*BrowseDomain\s*>\s*\(',
       ).allMatches(downloadsStructural),
-      hasLength(1),
-      reason: '资源页只能有一个外层内容域标签条（二级 tabs）',
+      hasLength(2),
+      reason: '发现、在线源各一处内容域页面，切换控件只有页头大标题那一排',
     );
     expect(
       code,
       contains("'downloads-resource-type-picker'"),
       reason: '内容域标签条必须有稳定 key，便于焦点导航与行为验证',
     );
-    expect(
-      code,
-      contains('enum _DownloadsResourceDomain { books, manga, games, video }'),
-      reason: '类型选择必须覆盖书架、漫画、游戏、视频四个域',
-    );
+    // 四个域的枚举、顺序与可见性由 browse_domain_test 按行为验。
+    for (final String domain in <String>['video', 'manga', 'books', 'games']) {
+      expect(
+        methodBody(downloads, 'Widget _buildResourceDomain('),
+        contains('BrowseDomain.$domain =>'),
+        reason: '内容域必须覆盖书、漫画、游戏、视频四个域',
+      );
+    }
 
     expect(
       identifierCall('MediaDiscoveryPage').allMatches(downloadsStructural),
@@ -223,7 +205,7 @@ void main() {
 
     expect(
       RegExp(
-        r'FushiDropdown\s*<\s*_DownloadsResourceDomain\s*>\s*\(',
+        r'FushiDropdown\s*<\s*BrowseDomain\s*>\s*\(',
       ).hasMatch(downloadsStructural),
       isFalse,
       reason: '四个固定内容域应直接可见，不得退回无标签的表单型下拉框',

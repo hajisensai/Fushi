@@ -17,7 +17,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/media/download_tasks/download_task_card.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
@@ -26,6 +25,7 @@ import 'package:fushi/src/media/download_tasks/download_batch_failures_dialog.da
 import 'package:fushi/src/media/download_tasks/download_task_clear_completed_confirm.dart';
 import 'package:fushi/src/media/download_tasks/download_task_delete_confirm.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
+import 'package:fushi/src/utils/components/browse_rail.dart';
 import 'package:fushi/src/pages/shared/fushi_header_search_keys.dart'
     show FushiSearchFocusKeys;
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
@@ -39,7 +39,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/download_tasks/apple/apple_download_list_parts.dart';
 import 'package:fushi/src/media/download_tasks/apple/apple_download_task_row.dart'
     show appleDownloadMenuPosition;
-import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart';
 
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellTitleScope;
@@ -92,6 +91,7 @@ String downloadTaskKindLabel(DownloadTaskKind kind) => switch (kind) {
   DownloadTaskKind.game => t.nav_game,
   DownloadTaskKind.manga => t.manga_library,
   DownloadTaskKind.music => t.nav_music,
+  DownloadTaskKind.transcribe => t.download_task_kind_transcribe,
 };
 
 String downloadTaskStatusLabel(DownloadTaskStatus status) => switch (status) {
@@ -166,46 +166,92 @@ List<DownloadTaskEntry> selectDownloadTasks(
   return result;
 }
 
-/// 状态分段筛选（M3E 分段：全部 / 下载中 / 做种 / 已完成 / 出错）。
+/// 左栏的「状态」筛选。
 ///
-/// 与 [DownloadTaskStatus] 不是一一对应：「做种」来自 [DownloadTaskEntry.seeding]
-/// （生命周期上它可能是完成也可能还在跑），「下载中」含排队、不含做种；已暂停 /
+/// 与 [DownloadTaskStatus] 不是一一对应：「做种中」来自 [DownloadTaskEntry.seeding]
+/// （生命周期上它可能是完成也可能还在跑），「进行中」「排队中」不含做种；已暂停 /
 /// 已取消只在「全部」里。
-enum DownloadTaskStatusFilter { all, downloading, seeding, completed, error }
+enum DownloadTaskStatusFilter {
+  all,
+  attention,
+  active,
+  queued,
+  seeding,
+  completed,
+}
 
 bool downloadTaskMatchesStatusFilter(
   DownloadTaskEntry task,
   DownloadTaskStatusFilter filter,
 ) => switch (filter) {
   DownloadTaskStatusFilter.all => true,
-  DownloadTaskStatusFilter.downloading =>
-    !task.seeding &&
-        (task.status == DownloadTaskStatus.active ||
-            task.status == DownloadTaskStatus.queued),
+  DownloadTaskStatusFilter.attention =>
+    task.status == DownloadTaskStatus.attention,
+  DownloadTaskStatusFilter.active =>
+    !task.seeding && task.status == DownloadTaskStatus.active,
+  DownloadTaskStatusFilter.queued =>
+    !task.seeding && task.status == DownloadTaskStatus.queued,
   DownloadTaskStatusFilter.seeding => task.seeding,
   DownloadTaskStatusFilter.completed =>
     task.status == DownloadTaskStatus.completed,
-  DownloadTaskStatusFilter.error => task.status == DownloadTaskStatus.attention,
 };
 
 String downloadTaskStatusFilterLabel(DownloadTaskStatusFilter filter) =>
     switch (filter) {
       DownloadTaskStatusFilter.all => t.download_task_status_all,
-      DownloadTaskStatusFilter.downloading =>
-        t.download_task_status_downloading,
+      DownloadTaskStatusFilter.attention => t.download_task_status_attention,
+      DownloadTaskStatusFilter.active => t.download_task_status_active,
+      DownloadTaskStatusFilter.queued => t.download_status_queued,
       DownloadTaskStatusFilter.seeding => t.download_task_status_seeding,
       DownloadTaskStatusFilter.completed => t.download_task_status_completed,
-      DownloadTaskStatusFilter.error => t.download_task_status_error,
     };
 
-/// 宽于此值时任务列表在左、汇总 / 筛选窗格在右。
-const double kDownloadBrowserWideBreakpoint = 960;
+/// 左栏的「类型」筛选：书与有声书合成一项（同一个书架的东西），其余一类一项。
+enum DownloadTaskKindFilter {
+  video(<DownloadTaskKind>{DownloadTaskKind.video}),
+  books(<DownloadTaskKind>{DownloadTaskKind.novel, DownloadTaskKind.audiobook}),
+  manga(<DownloadTaskKind>{DownloadTaskKind.manga}),
+  games(<DownloadTaskKind>{DownloadTaskKind.game}),
+  music(<DownloadTaskKind>{DownloadTaskKind.music}),
+  transcribe(<DownloadTaskKind>{DownloadTaskKind.transcribe});
+
+  const DownloadTaskKindFilter(this.kinds);
+
+  final Set<DownloadTaskKind> kinds;
+
+  bool matches(DownloadTaskEntry task) => kinds.contains(task.kind);
+}
+
+String downloadTaskKindFilterLabel(DownloadTaskKindFilter filter) =>
+    switch (filter) {
+      DownloadTaskKindFilter.books => t.browse_rail_kind_books,
+      _ => downloadTaskKindLabel(filter.kinds.first),
+    };
+
+IconData _statusFilterIcon(DownloadTaskStatusFilter filter) => switch (filter) {
+  DownloadTaskStatusFilter.all => FushiIcons.bulletList,
+  DownloadTaskStatusFilter.attention => FushiIcons.warning,
+  DownloadTaskStatusFilter.active => FushiIcons.downloading,
+  DownloadTaskStatusFilter.queued => FushiIcons.schedule,
+  DownloadTaskStatusFilter.seeding => FushiIcons.upload,
+  DownloadTaskStatusFilter.completed => FushiIcons.downloadDone,
+};
+
+IconData _kindFilterIcon(DownloadTaskKindFilter filter) => switch (filter) {
+  DownloadTaskKindFilter.video => FushiIcons.video,
+  DownloadTaskKindFilter.books => FushiIcons.books,
+  DownloadTaskKindFilter.manga => FushiIcons.manga,
+  DownloadTaskKindFilter.games => FushiIcons.game,
+  DownloadTaskKindFilter.music => FushiIcons.music,
+  DownloadTaskKindFilter.transcribe => FushiIcons.transcribe,
+};
 
 /// One filter, one ordering and one scroll surface for all download engines.
 ///
-/// M3E 形态（2026-10）：顶部汇总 hero（总速度 + 计数 chip + 执行设备 chip +
-/// 全部暂停 / 继续按钮组）、状态分段、搜索与工具胶囊、错峰进场的任务卡；宽屏
-/// 汇总与筛选挪进右侧窗格；数据未到时画骨架；[onAddTask] 给了就挂添加任务 FAB。
+/// 筛选（状态 + 类型）在左栏 / chip / Apple 分段里（[BrowseRailScaffold]，三种外观
+/// 同一份条目，见 [_DownloadTaskBrowserState._railSections]）；正文是一列：汇总
+/// hero（总速度 + 计数 chip + 执行设备 chip + 全部暂停 / 继续按钮组）、搜索与工具
+/// 胶囊、错峰进场的任务卡。数据未到时画骨架；[onAddTask] 给了就挂添加任务 FAB。
 class DownloadTaskBrowser extends StatefulWidget {
   const DownloadTaskBrowser({
     required this.tasks,
@@ -250,7 +296,9 @@ class DownloadTaskBrowser extends StatefulWidget {
 class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
   final TextEditingController _search = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
-  DownloadTaskKind? _kind;
+
+  /// null = 全部类型。
+  DownloadTaskKindFilter? _kindFilter;
   DownloadTaskStatusFilter _statusFilter = DownloadTaskStatusFilter.all;
   DownloadTaskSort _sort = DownloadTaskSort.created;
 
@@ -283,7 +331,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
       // 一次新的定位要看到这部作品的**全部**任务（含已完成 / 出错 / 已取消）：
       // 之前留下的状态段、类型和搜索词会把其中一部分藏掉，让用户以为任务丢了。
       _statusFilter = DownloadTaskStatusFilter.all;
-      _kind = null;
+      _kindFilter = null;
       _search.clear();
       // 所在分组展开：列表里只剩这部作品，折叠着等于什么都没定位到。之后用户
       // 再折叠 / 全部折叠照常生效。
@@ -713,49 +761,81 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
     );
   }
 
-  /// 状态筛选：可换行的选择 chip，每枚带该状态下的条数。
-  ///
-  /// 原来是一条分段条：右栏 360 宽放不下五段，末段被横滑裁成「出…」，用户以为
-  /// 「出错」那一档没了。chip 换行永不裁字，计数顺带回答了「每档有几条」。
-  Widget _buildStatusFilter(Map<DownloadTaskStatusFilter, int> counts) {
-    final TextStyle countStyle = context.fushiType.labelSmall.tabular.copyWith(
-      color: FushiRoleColors.of(context).secondaryLabel,
-    );
-    return Semantics(
-      container: true,
-      label: t.download_task_status_filter,
-      child: Wrap(
-        key: const ValueKey<String>('download-task-status-filter'),
-        spacing: 6,
-        runSpacing: 6,
-        children: <Widget>[
+  /// 左栏条目：状态（各带条数，「需要处理」带「重试」）+ 类型（只列有任务的；再点一次
+  /// 选中的类型 = 全部类型）。[matched] 是作品定位 / 搜索之后、两种筛选之前的任务；
+  /// 每一组的计数都按另一组此刻的筛选算。
+  List<BrowseRailSection> _railSections(List<DownloadTaskEntry> matched) {
+    final DownloadTaskKindFilter? kind = _kindFilter;
+    final List<DownloadTaskEntry> inKind = kind == null
+        ? matched
+        : matched.where(kind.matches).toList();
+    final List<DownloadTaskEntry> inStatus = matched
+        .where(
+          (DownloadTaskEntry task) =>
+              downloadTaskMatchesStatusFilter(task, _statusFilter),
+        )
+        .toList();
+    final List<DownloadTaskEntry> retryable = inKind
+        .where(
+          (DownloadTaskEntry task) =>
+              task.status == DownloadTaskStatus.attention &&
+              task.actions.retry != null,
+        )
+        .toList();
+    return <BrowseRailSection>[
+      BrowseRailSection(
+        id: 'status',
+        title: t.browse_rail_status,
+        items: <BrowseRailItem>[
           for (final DownloadTaskStatusFilter filter
               in DownloadTaskStatusFilter.values)
-            FushiChoiceChip(
-              key: ValueKey<String>('download-task-status-${filter.name}'),
+            BrowseRailItem(
+              id: 'status-${filter.name}',
+              title: downloadTaskStatusFilterLabel(filter),
+              icon: _statusFilterIcon(filter),
+              count: inKind
+                  .where(
+                    (DownloadTaskEntry task) =>
+                        downloadTaskMatchesStatusFilter(task, filter),
+                  )
+                  .length,
               selected: _statusFilter == filter,
-              showCheckmark: false,
-              onSelected: (_) => setState(() => _statusFilter = filter),
-              label: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  // 文字放大 2.0 + 360 宽下单枚 chip 也可能比整行宽：文字让位
-                  // 省略，计数永远可见。
-                  Flexible(
-                    child: Text(
-                      downloadTaskStatusFilterLabel(filter),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text('${counts[filter] ?? 0}', style: countStyle),
-                ],
-              ),
+              onSelect: () => setState(() => _statusFilter = filter),
+              action:
+                  filter == DownloadTaskStatusFilter.attention &&
+                      retryable.isNotEmpty &&
+                      !_batchRunning
+                  ? BrowseRailItemAction.text(
+                      label: t.retry,
+                      onTap: () => unawaited(
+                        _runBatchOn(retryable, DownloadBatchAction.retry),
+                      ),
+                    )
+                  : null,
             ),
         ],
       ),
-    );
+      BrowseRailSection(
+        id: 'kind',
+        title: t.download_task_kind_label,
+        independent: true,
+        items: <BrowseRailItem>[
+          for (final DownloadTaskKindFilter filter
+              in DownloadTaskKindFilter.values)
+            if (filter == kind || widget.tasks.any(filter.matches))
+              BrowseRailItem(
+                id: 'kind-${filter.name}',
+                title: downloadTaskKindFilterLabel(filter),
+                icon: _kindFilterIcon(filter),
+                count: inStatus.where(filter.matches).length,
+                selected: filter == kind,
+                onSelect: () => setState(
+                  () => _kindFilter = _kindFilter == filter ? null : filter,
+                ),
+              ),
+        ],
+      ),
+    ];
   }
 
   /// [rendered] 是屏幕上真正渲染出来的行（折叠分组里的成员不算）：「清除已完成」
@@ -768,21 +848,6 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
     spacing: 4,
     runSpacing: 4,
     children: <Widget>[
-      _menu<int>(
-        id: 'download-task-kind',
-        label: _kind == null
-            ? t.download_task_kind_all
-            : downloadTaskKindLabel(_kind!),
-        selected: _kind?.index ?? -1,
-        values: <int>[-1, 0, 1, 2, 3, 4],
-        labelOf: (int value) => value < 0
-            ? t.download_task_kind_all
-            : downloadTaskKindLabel(DownloadTaskKind.values[value]),
-        onSelected: (int value) => setState(
-          () => _kind = value < 0 ? null : DownloadTaskKind.values[value],
-        ),
-        icon: FushiIcons.filterList,
-      ),
       _menu<DownloadTaskSort>(
         id: 'download-task-sort',
         label: _sortLabel(_sort),
@@ -872,22 +937,16 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
     ],
   );
 
-  /// 汇总 + 筛选（窄屏在列表顶上随列表滚动；宽屏是右侧窗格）。
-  ///
-  /// [withHeader]：宿主给的横幅（网络问题警示 / 加载失败）放进窗格顶部——宽屏
-  /// 下它不再横跨整条任务列表，而是右栏状态区里的一张警示小卡。
+  /// 列表顶上随列表滚动的一块：汇总、作品定位条、搜索、工具。
   Widget _buildControls(
     List<DownloadTaskEntry> visible,
     List<DownloadTaskEntry> rendered,
-    Map<DownloadTaskStatusFilter, int> statusCounts, {
-    bool withHeader = false,
-  }) {
+  ) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Widget? header = withHeader ? widget.header : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (widget.tasks.isNotEmpty && !widget.loading)
+        if (widget.tasks.isNotEmpty && !widget.loading) ...<Widget>[
           DownloadSummaryHero(
             tasks: widget.tasks,
             executionDeviceLabel: widget.executionDeviceLabel,
@@ -895,18 +954,13 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
             onPauseAll: _allAction(DownloadBatchAction.pause),
             onResumeAll: _allAction(DownloadBatchAction.resume),
           ),
-        // 警示小卡紧跟在统计色块下面（宿主给横幅自带上边距、无问题时零高度，
-        // 所以没有警示时这里不多出空隙）。
-        ?header,
-        if ((widget.tasks.isNotEmpty && !widget.loading) || header != null)
           SizedBox(height: tokens.spacing.gap),
+        ],
         if (widget.workFocus
             case final DownloadTaskWorkFocus focus) ...<Widget>[
           _buildWorkFocusBar(focus),
           SizedBox(height: tokens.spacing.gap),
         ],
-        _buildStatusFilter(statusCounts),
-        SizedBox(height: tokens.spacing.gap),
         FushiSearchBar(
           fieldKey: const ValueKey<String>('download-task-search'),
           controller: _search,
@@ -1008,20 +1062,34 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
             subtitleMaxLines: 1,
             subtitle: Row(
               children: <Widget>[
-                Text('${(groupProgress * 100).round()}%', style: meta),
-                if (down > 0) ...<Widget>[
-                  Text('  ·  ', style: meta),
-                  FushiIcon(FushiIcons.download, size: 13, color: meta.color),
-                  const SizedBox(width: 2),
-                  Flexible(
-                    child: Text(
-                      FushiByteFormat.speed(down.toDouble()),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: meta,
+                // 组头窄到只剩几个像素（360 宽 + 大字号）时整段省略，不溢出。
+                Flexible(
+                  flex: 2,
+                  child: Text.rich(
+                    TextSpan(
+                      children: <InlineSpan>[
+                        TextSpan(text: '${(groupProgress * 100).round()}%'),
+                        if (down > 0) ...<InlineSpan>[
+                          const TextSpan(text: '  ·  '),
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: FushiIcon(
+                              FushiIcons.download,
+                              size: 13,
+                              color: meta.color,
+                            ),
+                          ),
+                          TextSpan(
+                            text: ' ${FushiByteFormat.speed(down.toDouble())}',
+                          ),
+                        ],
+                      ],
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: meta,
                   ),
-                ],
+                ),
                 if (!expanded && groupProgress < 1) ...<Widget>[
                   const SizedBox(width: 10),
                   Expanded(
@@ -1031,8 +1099,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
                       minHeight: 3,
                     ),
                   ),
-                ] else
-                  const Spacer(),
+                ],
               ],
             ),
             trailing: Row(
@@ -1151,25 +1218,14 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
     final List<DownloadTaskEntry> matched = selectDownloadTasks(
       focus == null ? widget.tasks : widget.tasks.where(focus.matches).toList(),
       query: _search.text,
-      kind: _kind,
       sort: _sort,
       reverse: _reverse,
     );
-    // 状态 chip 上的计数：其它筛选（作品定位 / 搜索 / 类型）之后、状态筛选之前。
-    final Map<DownloadTaskStatusFilter, int> statusCounts =
-        <DownloadTaskStatusFilter, int>{
-          for (final DownloadTaskStatusFilter filter
-              in DownloadTaskStatusFilter.values)
-            filter: matched
-                .where(
-                  (DownloadTaskEntry task) =>
-                      downloadTaskMatchesStatusFilter(task, filter),
-                )
-                .length,
-        };
+    final DownloadTaskKindFilter? kind = _kindFilter;
     final List<DownloadTaskEntry> visible = matched
         .where(
           (DownloadTaskEntry task) =>
+              (kind == null || kind.matches(task)) &&
               downloadTaskMatchesStatusFilter(task, _statusFilter),
         )
         .toList();
@@ -1211,13 +1267,12 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
     final List<DownloadTaskEntry> rendered = rows
         .whereType<DownloadTaskEntry>()
         .toList();
-    return FushiSkinSwitch(
+    final Widget list = FushiSkinSwitch(
       apple: (BuildContext context) => _buildApple(
         context,
         visible: visible,
         groups: groups,
         rendered: rendered,
-        statusCounts: statusCounts,
       ),
       material: (BuildContext context) {
         final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -1283,7 +1338,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
         final double chromeInset = FushiFloatingChromeInset.of(context);
         // 底部同理：手机外壳的悬浮导航胶囊 + 查词 FAB 叠在正文上（外壳 Scaffold
         // `extendBody`），它们占的高度经 MediaQuery bottom padding 传下来。列表末尾、
-        // 「添加」FAB、宽屏侧窗格与多选批量条都要让出这段，否则最后几条任务被胶囊 /
+        // 「添加」FAB 与多选批量条都要让出这段，否则最后几条任务被胶囊 /
         // FAB 盖住、「添加」FAB 压在查词 FAB 上（10-06 反馈）。不在悬浮底栏下时为 0
         // （桌面 rail / 系统 inset 已被外层 SafeArea 吃掉）。
         final double bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -1293,8 +1348,8 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
         // 自动滚动条的轨道按 MediaQuery padding 让位：顶部让出浮动头部，拇指才不会
         // 画进页签行。
         final MediaQueryData media = MediaQuery.of(context);
-        Widget scroller({required bool withControls}) => FushiEntranceScope(
-          replayKey: _statusFilter,
+        final Widget scroller = FushiEntranceScope(
+          replayKey: (_statusFilter, _kindFilter),
           child: MediaQuery(
             data: media.copyWith(
               padding: media.padding.copyWith(top: chromeInset),
@@ -1303,29 +1358,27 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
               key: const PageStorageKey<String>('download-task-list'),
               slivers: <Widget>[
                 SliverToBoxAdapter(child: SizedBox(height: chromeInset)),
-                // 宽屏时横幅进右栏（见 [_buildControls] 的 withHeader）。
-                if (widget.header != null && withControls)
+                if (widget.header != null)
                   SliverPadding(
                     // 横幅自带上边距、无内容时零高度：这里只给页边。
                     padding: EdgeInsets.symmetric(horizontal: page),
                     sliver: SliverToBoxAdapter(child: widget.header),
                   ),
-                if (withControls)
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(
-                      page,
-                      tokens.spacing.gap,
-                      page,
-                      4,
-                    ),
-                    sliver: SliverToBoxAdapter(
-                      child: _buildControls(visible, rendered, statusCounts),
-                    ),
-                  ),
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
                     page,
-                    withControls ? 4 : tokens.spacing.gap,
+                    tokens.spacing.gap,
+                    page,
+                    4,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: _buildControls(visible, rendered),
+                  ),
+                ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    page,
+                    4,
                     page,
                     listBottomInset + (showFab ? 96 : 24),
                   ),
@@ -1362,57 +1415,23 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
         return FushiSearchFocusKeys(
           focusNode: _searchFocus,
           controller: _search,
-          child: LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) {
-              final bool wide =
-                  constraints.maxWidth >= kDownloadBrowserWideBreakpoint;
-              final Widget main = wide
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        Expanded(child: withFab(scroller(withControls: false))),
-                        // 右侧窗格：汇总 hero + 状态分段 + 搜索 + 工具，独立滚动。
-                        SizedBox(
-                          width: 360,
-                          child: SingleChildScrollView(
-                            key: const ValueKey<String>(
-                              'download-task-side-pane',
-                            ),
-                            // 主列表才是分区的主滚动视图（顶栏收起 / 回顶跟它走）；侧窗格
-                            // 若也继承 PrimaryScrollController，宽屏下一个控制器挂两个
-                            // position，Scrollbar 断言。
-                            primary: false,
-                            padding: EdgeInsets.fromLTRB(
-                              0,
-                              chromeInset + tokens.spacing.gap,
-                              page,
-                              page + listBottomInset,
-                            ),
-                            child: _buildControls(
-                              visible,
-                              rendered,
-                              statusCounts,
-                              withHeader: true,
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  : withFab(scroller(withControls: true));
-              return Column(
-                children: <Widget>[
-                  Expanded(child: main),
-                  if (_selectionMode)
-                    Padding(
-                      padding: EdgeInsets.only(bottom: bottomInset),
-                      child: _buildBatchBar(rendered),
-                    ),
-                ],
-              );
-            },
+          child: Column(
+            children: <Widget>[
+              Expanded(child: withFab(scroller)),
+              if (_selectionMode)
+                Padding(
+                  padding: EdgeInsets.only(bottom: bottomInset),
+                  child: _buildBatchBar(rendered),
+                ),
+            ],
           ),
         );
       },
+    );
+    return BrowseRailScaffold(
+      focusIdPrefix: 'download-task',
+      sections: _railSections(matched),
+      child: list,
     );
   }
 }

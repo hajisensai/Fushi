@@ -221,12 +221,9 @@ void main() {
     await tester.pumpWidget(host(null));
     await _pumpFrames(tester);
 
-    // 用户此前停在「下载中」段、并把分组全部折叠。
+    // 用户此前停在「进行中」段、并把分组全部折叠。
     await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey<String>('download-task-status-filter')),
-        matching: find.text(t.download_task_status_downloading),
-      ),
+      find.byKey(const ValueKey<String>('download-task-status-active')),
     );
     await _pumpFrames(tester);
     await tester.tap(

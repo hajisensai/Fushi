@@ -1,6 +1,6 @@
 /// Apple（Cupertino，iOS 27 / macOS 27）下载页「任务」的列表件（方案 A）：
 /// 汇总行、分组切片（inset grouped 背景 + 分隔线 + 左右滑动作）、组标题、空态 /
-/// 骨架、作品聚焦 token、侧窗格的状态行。
+/// 骨架、作品聚焦 token。
 ///
 /// 全部是吃回调的纯视图：筛选 / 分组 / 批量 / 各行动作都在
 /// `DownloadTaskBrowser` 的 State 里，只有一份。颜色只用 [appleColorsOf] 的系统色。
@@ -564,48 +564,6 @@ class AppleDownloadWorkFocusToken extends StatelessWidget {
               ),
               deleteButtonTooltipMessage: t.download_task_work_focus_clear,
             ),
-    );
-  }
-}
-
-/// macOS 侧窗格「状态」组的一行（Mail 邮箱式）：名称 + 行尾计数，选中整行
-/// secondaryFill 底。
-class AppleDownloadFilterRow extends StatelessWidget {
-  const AppleDownloadFilterRow({
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-    super.key,
-  });
-
-  final String label;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    return FushiListTileControl(
-      onTap: onTap,
-      selected: selected,
-      selectedTileColor: appleColorsOf(context).secondaryFill,
-      title: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: selected ? const TextStyle(fontWeight: FontWeight.w600) : null,
-      ),
-      trailing: Text(
-        '$count',
-        style: metrics
-            .subtitleStyle(context)
-            .copyWith(
-              fontSize: metrics.titleSize,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-            ),
-      ),
     );
   }
 }

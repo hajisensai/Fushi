@@ -149,9 +149,9 @@ void main() {
         tester.widget(find.byKey(const ValueKey<String>('quick-a'))),
         isA<AppleDownloadRoundButton>(),
       );
-      // 状态 pull-down 与「⋯」。
+      // 状态分段（共用左栏组件的 Apple 画法）与「⋯」。
       expect(
-        find.byKey(const ValueKey<String>('download-task-status-filter')),
+        find.byKey(const ValueKey<String>('download-task-segments')),
         findsOneWidget,
       );
       expect(
@@ -272,7 +272,9 @@ void main() {
       expect(paused, 1);
     });
 
-    testWidgets('macOS wide window gets the side pane', (
+    // 2026-12-25 浏览页重设计：右侧窗格去掉，筛选是正文上方的分段 + 类型
+    // pull-down，汇总回到列表顶上，与窄屏同一版式。
+    testWidgets('macOS wide window: filters above the list, no side pane', (
       WidgetTester tester,
     ) async {
       await pump(
@@ -286,25 +288,27 @@ void main() {
         platform: TargetPlatform.macOS,
         size: const Size(1280, 900),
       );
-      final Finder pane = find.byKey(
-        const ValueKey<String>('download-task-side-pane'),
+      expect(
+        find.byKey(const ValueKey<String>('download-task-side-pane')),
+        findsNothing,
       );
-      expect(pane, findsOneWidget);
+      final Rect filters = tester.getRect(
+        find.byKey(const ValueKey<String>('download-task-segments')),
+      );
       expect(
         find.descendant(
-          of: pane,
-          matching: find.byKey(
-            const ValueKey<String>('download-summary-apple'),
-          ),
+          of: find.byKey(const ValueKey<String>('download-task-segments')),
+          matching: find.byKey(const ValueKey<String>('download-task-kind')),
         ),
         findsOneWidget,
       );
       expect(
-        find.descendant(
-          of: pane,
-          matching: find.byType(AppleDownloadFilterRow),
-        ),
-        findsNWidgets(DownloadTaskStatusFilter.values.length),
+        tester
+            .getTopLeft(
+              find.byKey(const ValueKey<String>('download-summary-apple')),
+            )
+            .dy,
+        greaterThan(filters.bottom),
       );
     });
   });

@@ -201,7 +201,7 @@ void main() {
       'Waiting',
     ]);
     final DownloadTaskEntry running = entries.first;
-    expect(running.kind, DownloadTaskKind.audiobook);
+    expect(running.kind, DownloadTaskKind.transcribe);
     expect(running.status, DownloadTaskStatus.active);
     expect(running.progress, closeTo(0.42, 1e-9));
     expect(running.actions.cancel, isNotNull);

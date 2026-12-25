@@ -1,7 +1,12 @@
 import 'dart:async';
 
 import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/pages/implementations/browse/browse_domain.dart';
+import 'package:fushi/src/pages/implementations/browse/browse_online_rail.dart';
+import 'package:fushi/src/pages/implementations/browse/browse_unfinished_tasks.dart';
 import 'package:fushi/src/pages/implementations/browse_navigation.dart';
+import 'package:fushi/src/utils/components/browse_rail.dart'
+    show BrowseRailScaffold;
 import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
@@ -60,18 +65,13 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
         FushiFloatingChromeBar,
         FushiFloatingChromeController,
         FushiFloatingChromeInset,
-        FushiFloatingChromeInsetPadding,
         FushiFloatingChromeOverlay,
-        FushiFloatingChromeScope,
-        kFushiFloatingChromeGap;
-import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
-    show FushiMastheadRole, FushiMastheadScope;
+        FushiFloatingChromeScope;
+import 'package:fushi/src/utils/components/fushi_tier_tabs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
     show fushiNotificationDrivesPageChrome;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -92,7 +92,7 @@ import 'package:fushi/src/pages/implementations/library_layout/apple/apple_libra
 import 'package:fushi/src/utils/adaptive/apple_sidebar_library_host.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show fushiAppleMacScale, fushiAppleUsesMacMetrics;
+    show fushiAppleUsesMacMetrics;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -100,18 +100,22 @@ import 'package:fushi/src/media/online/host/online_sources_section.dart';
 import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 part 'browse/apple/apple_browse_layout.part.dart';
 
-/// 「浏览」页签（Mihon 的 Browse 形态）：来源 / 扩展 / 发现 / 下载。
+/// 「浏览」页：发现 / 在线源 / 下载。
+///
+/// **层级（2026-12-25 重设计，`docs/specs/2026-12-25-browse-redesign.md`）**：页面
+/// 大标题是**内容域**（视频 / 漫画 / 书 / 游戏；下载页签则是 任务 / 订阅），三个页签是
+/// 右上角的小分段（[FushiTierTabs]，下载带未完成任务数角标）；每个页签正文左侧是共用
+/// 的左栏（[BrowseRailScaffold]，窄屏变横滑 chip）。发现与在线源共用一份内容域选择，
+/// 来回切保持不变。状态全在 [BrowseSelection]。
 ///
 /// 2026-09-27 由「下载」模块改名而来（持久化键 `module_downloads_enabled` 冻结），
 /// 同时把散在各库页与导入页的在线入口收拢到这里：
-/// - **来源**：小说（LNReader）/ 漫画（Mihon + mokuro.moe）/ 视频（Aniyomi）三域
-///   已装扩展提供的在线源，点进源的浏览页；
-/// - **扩展**：三域的可装扩展目录与已装扩展管理，扩展仓库挂在本页签的「仓库」
-///   动作上（Mihon 把 repo 放在 Extensions 的工具栏）；
+/// - **在线源**：小说（LNReader）/ 漫画（Mihon + mokuro.moe）/ 视频（Aniyomi）三域
+///   的已装来源、扩展目录、扩展仓库，由左栏三节切换（[BrowseOnlineRail]）；
 /// - **发现**：书 / 漫画 / 游戏 / 视频四域的生产发现页（原「资源」页签）；
 /// - **下载**：统一下载中心的任务与订阅，下载设置在页头齿轮里。
 ///
-/// 每个页签内先选内容域，再直接复用各域自己的生产组件，不另写第二套 UI。
+/// 各域直接复用自己的生产组件，不另写第二套 UI。
 class BrowsePage extends ConsumerStatefulWidget {
   const BrowsePage({
     super.key,
@@ -143,36 +147,41 @@ class BrowsePage extends ConsumerStatefulWidget {
   ConsumerState<BrowsePage> createState() => _BrowsePageState();
 }
 
-/// 顶层页签接力（二级标签越界横滑）时，目标页签的二级标签要不要按衔接方向
-/// 重新落端（往后落首段、往前落末段）。
-///
-/// 来源 ↔ 扩展之间**不**落端：两者共用同一份内容域选择（来回切不丢选择），
-/// 改它就等于在拖动途中改被拖那一页的二级下标，标签条与页面错位（PR #1735）。
-/// 其余页签各持自己的二级状态，照常落端。
-bool browseHandOffRealignsSections(BrowseTab from, BrowseTab to) {
-  bool isOnline(BrowseTab tab) =>
-      tab == BrowseTab.sources || tab == BrowseTab.extensions;
-  return !(isOnline(from) && isOnline(to));
-}
-
-/// 测试入口：直接挂一份浏览页的「二级标签 + 横滑页面」（真页面要起 Mihon /
+/// 测试入口：直接挂一份浏览页的「可横滑、保活的二级页面」（真页面要起 Mihon /
 /// LNReader manager，widget 测试挂不起来）。
 @visibleForTesting
 Widget debugBrowseSwipeSections<T extends Object>({
-  required List<LibrarySectionTab<T>> tabs,
+  required List<T> values,
   required T selected,
   required Widget Function(T value) pageBuilder,
-  Widget? trailing,
+  ValueChanged<T>? onChanged,
+  ValueChanged<int>? onEdgeOverscroll,
 }) => _BrowseSwipeSections<T>(
-  pickerKey: const ValueKey<String>('debug-browse-swipe-sections'),
-  tabs: tabs,
+  values: values,
   selected: selected,
-  onChanged: (T _) {},
-  focusIdPrefix: 'debug-browse-swipe-sections',
+  onChanged: onChanged ?? (T _) {},
   pageBuilder: pageBuilder,
-  onEdgeOverscroll: (int _) {},
-  trailing: trailing,
+  onEdgeOverscroll: onEdgeOverscroll ?? (int _) {},
 );
+
+/// 页面大标题此刻的一排（内容域，或下载的 任务 / 订阅）。Fushi / 墨水屏画成并列
+/// 大标题，Apple 画成分段（见 [_BrowsePageState._titleTabs]）。
+class _BrowseTitleTabs {
+  const _BrowseTitleTabs({
+    required this.key,
+    required this.focusIdPrefix,
+    required this.tabs,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  /// 标签条的稳定 key（焦点导航与行为验证用）。
+  final Key key;
+  final String focusIdPrefix;
+  final List<LibrarySectionTab<Object>> tabs;
+  final Object selected;
+  final ValueChanged<Object> onSelect;
+}
 
 class _BrowsePageState extends ConsumerState<BrowsePage>
     with TickerProviderStateMixin {
@@ -184,45 +193,21 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// [_tabController] 对应的页签序列。
   List<BrowseTab> _controllerTabs = const <BrowseTab>[];
 
-  /// 当前选中的页签（按 id 记）；首次挂载时是跳转请求 / [BrowsePage.initialTab]。
-  late BrowseTab? _selectedTab = _onlineSlotOf(
-    widget.navigationRequest?.tab ?? widget.initialTab,
-  );
-
-  /// 来源 / 扩展共用的内容域选择（在两者之间来回切不丢选择）。
-  OnlineSourceKind _onlineDomain = OnlineSourceKind.novel;
-
-  /// 「在线源」页签里此刻显示来源还是扩展（2026-10-14 用户：库页顶栏把来源 /
-  /// 扩展并成「在线源」后，「浏览模块也可以做」）。两者共用一个顶层页签
-  /// （[BrowseTab.sources] 这一槽），由二级行右侧的分段切换。
-  late OnlineSourcesSection _onlineSection = _onlineSectionOf(
-    widget.navigationRequest?.tab ?? widget.initialTab,
+  /// 停在哪个页签 / 内容域 / 二级分区，以及下载列表只看的作品：首次挂载由跳转请求 /
+  /// [BrowsePage.initialTab] 播种。
+  late final BrowseSelection _selection = BrowseSelection(
+    request: widget.navigationRequest,
+    initialTab: widget.initialTab,
+    initialDownloadsSection: widget.initialDownloadsSection,
   );
 
   /// 访问过的在线源分区（惰性构建 + 保活，来回切不丢搜索词与滚动位置）。
   late final Set<OnlineSourcesSection> _onlineVisited = <OnlineSourcesSection>{
-    _onlineSection,
+    _selection.onlineSection,
   };
 
-  /// [BrowseTab.extensions] 不再单独占顶层页签，跳转请求落到在线源那一槽。
-  static BrowseTab? _onlineSlotOf(BrowseTab? tab) =>
-      tab == BrowseTab.extensions ? BrowseTab.sources : tab;
-
-  static OnlineSourcesSection _onlineSectionOf(BrowseTab? tab) =>
-      tab == BrowseTab.extensions
-      ? OnlineSourcesSection.extensions
-      : OnlineSourcesSection.sources;
-
-  late BrowseDownloadsSection _downloadsSection =
-      widget.navigationRequest?.downloadsSection ??
-      widget.initialDownloadsSection;
-
-  /// 下载任务列表当前只看的作品。由本页持有（跳转请求用后即清，任务页签可能
-  /// 晚于请求才建出来）；每次跳转请求覆盖它，用户点「显示全部任务」清空。
-  late DownloadTaskWorkFocus? _downloadsWorkFocus =
-      widget.navigationRequest?.downloadsWorkFocus;
-
-  _DownloadsResourceDomain _resourceDomain = _DownloadsResourceDomain.books;
+  /// 「下载」页签角标：未完成任务数。
+  late final BrowseUnfinishedTaskCount _unfinished;
 
   /// 页头动作（下载页签的「添加任务」+ 下载设置）登记的槽：由页签行右侧的
   /// 悬浮按钮组胶囊画出（与库页壳 [MediaLibraryShell] 同构）。
@@ -230,9 +215,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
 
   /// Apple 宽窗侧栏宿主（macOS 档把一级登记成侧栏子项；卸下时撤回）。
   AppleSidebarLibraryHost? _appleSidebarHost;
-
-  /// Apple 外壳（part 里的 extension）改页内状态用。
-  void _updateState(VoidCallback fn) => setState(fn);
 
   /// 「下载执行设备」指向的已配对主机名；null = 本机（任务汇总 hero 的设备 chip）。
   String? _executionDeviceLabel;
@@ -272,20 +254,10 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   void initState() {
     super.initState();
     unawaited(_refreshExecutionDevice());
-    // 初始域 = 第一个可见域，不再硬编码 books：books 模块关掉时旧实现会停在一个
-    // 已被过滤掉的域上（分段条选中值不在选项里 → 分段控件直接 assert，发现页也
-    // 会挂在一个用户已关掉的模块上）。四个域全关时保持字段原值，此时
-    // [_buildResourceHub] 整块不渲染，字段不参与任何渲染判据。
-    final AppModel initialAppModel = ref.read(appProvider);
-    final List<_DownloadsResourceDomain> domains = _visibleResourceDomains(
-      initialAppModel.moduleVisibility,
-      gamesForm: initialAppModel.gamesModuleForm,
+    _unfinished = BrowseUnfinishedTaskCount.ofApp(
+      appModel: ref.read(appProvider),
+      ref: ref,
     );
-    if (domains.isNotEmpty) _resourceDomain = domains.first;
-    final List<OnlineSourceKind> onlineDomains = visibleOnlineSourceKinds(
-      initialAppModel.moduleVisibility,
-    );
-    if (onlineDomains.isNotEmpty) _onlineDomain = onlineDomains.first;
   }
 
   @override
@@ -296,15 +268,9 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       return;
     }
     // 已挂载时的跳转：原地切页签 / 下载段，不重建整页。
-    _downloadsSection = request.downloadsSection;
-    _downloadsWorkFocus = request.downloadsWorkFocus;
-    if (request.tab == BrowseTab.sources ||
-        request.tab == BrowseTab.extensions) {
-      _onlineSection = _onlineSectionOf(request.tab);
-      _onlineVisited.add(_onlineSection);
-    }
-    _selectedTab = _onlineSlotOf(request.tab);
-    final int index = _controllerTabs.indexOf(_selectedTab!);
+    _selection.applyRequest(request);
+    _onlineVisited.add(_selection.onlineSection);
+    final int index = _controllerTabs.indexOf(_selection.tab!);
     if (index >= 0) _tabController?.index = index;
   }
 
@@ -319,17 +285,18 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   void dispose() {
     _actionsSlot.release(this);
     _actionsSlot.dispose();
+    _unfinished.dispose();
     _tabController?.dispose();
     _chrome.dispose();
     super.dispose();
   }
 
   /// 按此刻可见的页签对齐 [_tabController]：页签序列没变就沿用；变了（模块 /
-  /// 平台门增减页签）就按 [_selectedTab] 的 id 重新定位，已不可见时落第一个页签。
+  /// 平台门增减页签）就按 [BrowseSelection.tab] 重新定位，已不可见时落第一个页签。
   TabController _syncTabController(List<BrowseTab> tabs) {
     final TabController? current = _tabController;
     if (current != null && listEquals(tabs, _controllerTabs)) return current;
-    final BrowseTab? wanted = _selectedTab;
+    final BrowseTab? wanted = _selection.tab;
     final int found = wanted == null ? -1 : tabs.indexOf(wanted);
     final int index = found < 0 ? 0 : found;
     final TabController next = TabController(
@@ -343,13 +310,13 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       if (identical(next, _tabController)) {
         final BrowseTab tab = _controllerTabs[next.index];
         // 换了页签：新页面从顶部开始，头部回来、遮罩撤掉。
-        if (tab != _selectedTab) _chrome.resetToTop();
-        _selectedTab = tab;
+        if (tab != _selection.tab) _chrome.resetToTop();
+        _selection.tab = tab;
       }
     });
     _tabController = next;
     _controllerTabs = List<BrowseTab>.unmodifiable(tabs);
-    _selectedTab = tabs[index];
+    _selection.tab = tabs[index];
     // 旧控制器还挂在本帧之前的 TabBar / TabBarView 上：等这一帧换绑完再释放。
     if (current != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => current.dispose());
@@ -357,28 +324,33 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     return next;
   }
 
+  /// 「发现」/「在线源」此刻可见的内容域（模块开关 × 平台形态 × 合规门）。
+  List<BrowseDomain> _discoveryDomains(AppModel appModel) =>
+      visibleDiscoveryDomains(
+        appModel.moduleVisibility,
+        gamesForm: appModel.gamesModuleForm,
+      );
+
+  List<BrowseDomain> _onlineDomains(AppModel appModel) =>
+      visibleOnlineDomains(appModel.moduleVisibility);
+
   /// 此刻可见的页签，顺序即页头顺序。
   ///
-  /// 来源 / 扩展两页签只在至少一个域有在线来源时出现（漫画域有内置 mokuro.moe，
-  /// 不依赖扩展宿主；三个库模块全关时就只剩发现与下载）；发现页签跟四个库模块
-  /// 走；下载恒在。
+  /// 在线源页签只在至少一个域有在线来源时出现（漫画域有内置 mokuro.moe，不依赖
+  /// 扩展宿主；三个库模块全关时就只剩发现与下载）；发现页签跟四个库模块走；下载
+  /// 恒在。
   List<BrowseTab> _visibleTabs(AppModel appModel) {
-    final bool online = visibleOnlineSourceKinds(
-      appModel.moduleVisibility,
-    ).isNotEmpty;
+    final bool online = _onlineDomains(appModel).isNotEmpty;
     // 发现页签自己再问一次合规门，不只靠整个模块委托的 downloads 能力：两种能力
     // 今天都只在 iOS 缺席，但它们是两条独立的审核理由，日后范围分开时发现页签
     // 不能静默漏门。
     final bool discover =
         StoreRestrictedCapability.externalDiscovery.isAvailable &&
-        _visibleResourceDomains(
-          appModel.moduleVisibility,
-          gamesForm: appModel.gamesModuleForm,
-        ).isNotEmpty;
+        _discoveryDomains(appModel).isNotEmpty;
     // 发现排第一（2026-09-28 用户拍板）：打开浏览默认落在发现页签。
     return <BrowseTab>[
       if (discover) BrowseTab.discover,
-      // 来源 / 扩展并成一个「在线源」页签（见 [_onlineSection]）。
+      // 来源 / 扩展并成一个「在线源」页签（见 [BrowseSelection.onlineSection]）。
       if (online) BrowseTab.sources,
       BrowseTab.downloads,
     ];
@@ -391,89 +363,151 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     BrowseTab.downloads => t.nav_downloads,
   };
 
-  void _selectOnlineDomain(OnlineSourceKind domain) {
-    if (domain == _onlineDomain) return;
+  /// 选内容域：发现与在线源共用这一份。
+  void _selectDomain(BrowseDomain domain) {
+    if (domain == _selection.domain) return;
     _chrome.resetToTop();
-    setState(() => _onlineDomain = domain);
+    setState(() => _selection.domain = domain);
+  }
+
+  void _selectDownloadsSection(BrowseDownloadsSection section) {
+    if (section == _selection.downloadsSection) return;
+    _chrome.resetToTop();
+    setState(() => _selection.downloadsSection = section);
   }
 
   void _selectOnlineSection(OnlineSourcesSection section) {
-    if (section == _onlineSection) return;
+    if (section == _selection.onlineSection) return;
     _chrome.resetToTop();
     setState(() {
-      _onlineSection = section;
+      _selection.onlineSection = section;
       _onlineVisited.add(section);
     });
   }
 
-  /// 「在线源」页签：内容域选择条 + 来源 / 扩展切换 + 各域可横滑、保活的
-  /// 在线来源面。
-  Widget _buildOnlineTab() {
+  /// 一个页签此刻的大标题一排；没有可见域时为 null。域名文案与顺序见
+  /// `browse_domain.dart`。
+  _BrowseTitleTabs? _titleTabs(BrowseTab tab) {
     final AppModel appModel = ref.read(appProvider);
-    final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
-      appModel.moduleVisibility,
-    );
-    if (domains.isEmpty) return const SizedBox.shrink();
-    final OnlineSourceKind selected = domains.contains(_onlineDomain)
-        ? _onlineDomain
-        : domains.first;
-    const BrowseTab tab = BrowseTab.sources;
-    return _BrowseSwipeSections<OnlineSourceKind>(
-      pickerKey: ValueKey<String>('browse-${tab.name}-domain-picker'),
-      tabs: <LibrarySectionTab<OnlineSourceKind>>[
-        for (final OnlineSourceKind domain in domains)
-          LibrarySectionTab<OnlineSourceKind>(
-            value: domain,
-            label: onlineSourcesDomainLabel(domain),
+    _BrowseTitleTabs? domains(
+      List<BrowseDomain> visible, {
+      required String key,
+      required String focusIdPrefix,
+    }) {
+      // 当前域在渲染期回落到第一个可见域：用户在设置里关掉当前域后本页可能仍挂着。
+      final BrowseDomain? selected = _selection.domainIn(visible);
+      if (selected == null) return null;
+      return _BrowseTitleTabs(
+        key: ValueKey<String>(key),
+        focusIdPrefix: focusIdPrefix,
+        tabs: <LibrarySectionTab<Object>>[
+          for (final BrowseDomain domain in visible)
+            LibrarySectionTab<Object>(
+              value: domain,
+              label: browseDomainLabel(domain),
+            ),
+        ],
+        selected: selected,
+        onSelect: (Object value) => _selectDomain(value as BrowseDomain),
+      );
+    }
+
+    return switch (tab) {
+      BrowseTab.discover => domains(
+        _discoveryDomains(appModel),
+        key: 'downloads-resource-type-picker',
+        focusIdPrefix: 'browse-discover-domain',
+      ),
+      BrowseTab.sources || BrowseTab.extensions => domains(
+        _onlineDomains(appModel),
+        key: 'browse-sources-domain-picker',
+        focusIdPrefix: 'browse-sources-domain',
+      ),
+      BrowseTab.downloads => _BrowseTitleTabs(
+        key: const ValueKey<String>('browse-downloads-section-picker'),
+        focusIdPrefix: 'browse-downloads-section',
+        tabs: <LibrarySectionTab<Object>>[
+          LibrarySectionTab<Object>(
+            value: BrowseDownloadsSection.tasks,
+            label: t.download_tasks_tab,
           ),
-      ],
+          LibrarySectionTab<Object>(
+            value: BrowseDownloadsSection.subscriptions,
+            label: t.download_subscriptions_tab,
+          ),
+        ],
+        selected: _selection.downloadsSection,
+        onSelect: (Object value) =>
+            _selectDownloadsSection(value as BrowseDownloadsSection),
+      ),
+    };
+  }
+
+  /// 一个页签的正文：二级页面可横滑、保活（两套设计系统共用）。
+  Widget _buildTabBody(BrowseTab tab) => switch (tab) {
+    BrowseTab.sources || BrowseTab.extensions => _buildOnlineTab(),
+    BrowseTab.discover => _buildResourceHub(),
+    BrowseTab.downloads => _buildDownloadsTab(),
+  };
+
+  /// 「在线源」页签：各内容域可横滑、保活的在线来源面。
+  Widget _buildOnlineTab() {
+    final List<BrowseDomain> domains = _onlineDomains(ref.read(appProvider));
+    final BrowseDomain? selected = _selection.domainIn(domains);
+    if (selected == null) return const SizedBox.shrink();
+    return _BrowseSwipeSections<BrowseDomain>(
+      values: domains,
       selected: selected,
-      onChanged: _selectOnlineDomain,
-      focusIdPrefix: 'browse-${tab.name}-domain',
-      onEdgeOverscroll: (int delta) => _handOffFrom(tab, delta),
-      // 页头大字形态：「来源 / 扩展」与内容域同一行（域在左、来源 / 扩展分段在
-      // 右），不再是两排小胶囊上下堆叠（2026-11-16 拼贴改版）。非页头大字形态
-      // （墨水屏）仍在顶栏右上角。
-      trailing: shellRedesignActive(context)
-          ? _buildOnlineSectionSegmented()
-          : null,
-      // 在线来源面的主滚动视图自己把头部高度加成顶部 sliver（内容滚到头部底下）。
-      pageHandlesInset: true,
+      onChanged: _selectDomain,
+      onEdgeOverscroll: (int delta) => _handOffFrom(BrowseTab.sources, delta),
       pageBuilder: _buildOnlineDomainPage,
     );
   }
 
-  /// 在线源一个内容域的页面：来源 / 扩展两个分区各自惰性构建、保活。
-  Widget _buildOnlineDomainPage(OnlineSourceKind domain) => Stack(
-    children: <Widget>[
-      for (final OnlineSourcesSection section in OnlineSourcesSection.values)
-        if (_onlineVisited.contains(section))
-          Offstage(
-            offstage: section != _onlineSection,
-            child: TickerMode(
-              enabled: section == _onlineSection,
-              child: SectionVisibilityScope(
-                visible: section == _onlineSection,
-                // 来源 / 扩展同时保活：各给一份主滚动控制器，共用外层
-                // 那一个会让两个主滚动视图附着同一控制器、Scrollbar 断言。
-                child: SectionPrimaryScrollScope(
-                  child: BrowseOnlineSourcesView(
-                    key: ValueKey<String>(
-                      'browse-${section.name}-${domain.name}',
+  /// 在线源一个内容域的页面：左栏三节（已装来源 / 扩展目录 / 仓库）+ 各自惰性构建、
+  /// 保活的正文。
+  Widget _buildOnlineDomainPage(BrowseDomain domain) {
+    final OnlineSourceKind kind = domain.onlineKind!;
+    final OnlineSourcesSection current = _selection.onlineSection;
+    return BrowseOnlineRail(
+      host: browseOnlineHostOf(ref.read(appProvider), kind),
+      focusIdPrefix: 'browse-sources-rail-${kind.name}',
+      selected: current,
+      onSelect: _selectOnlineSection,
+      child: Stack(
+        children: <Widget>[
+          for (final OnlineSourcesSection section
+              in OnlineSourcesSection.values)
+            if (_onlineVisited.contains(section))
+              Offstage(
+                key: ValueKey<OnlineSourcesSection>(section),
+                offstage: section != current,
+                child: TickerMode(
+                  enabled: section == current,
+                  child: SectionVisibilityScope(
+                    visible: section == current,
+                    // 各节同时保活：各给一份主滚动控制器，共用外层那一个会让多个主
+                    // 滚动视图附着同一控制器、Scrollbar 断言。
+                    child: SectionPrimaryScrollScope(
+                      child: BrowseOnlineSourcesView(
+                        key: ValueKey<String>(
+                          'browse-${section.name}-${kind.name}',
+                        ),
+                        domain: kind,
+                        section: section,
+                      ),
                     ),
-                    domain: domain,
-                    section: section,
                   ),
                 ),
               ),
-            ),
-          ),
-    ],
-  );
+        ],
+      ),
+    );
+  }
 
-  /// 二级标签横滑越过首 / 尾段时，把手势交给相邻的顶层页签：从 [from] 往 [delta]
-  /// 方向（+1 下一个 / -1 上一个）切过去，并让目标页签的二级标签落在衔接的那一端
-  /// （往后落首段、往前落末段）——四个页签的二级标签连成一条可一路滑过去的带子。
+  /// 二级页面横滑越过首 / 尾段时，把手势交给相邻的顶层页签：从 [from] 往 [delta]
+  /// 方向（+1 下一个 / -1 上一个）切过去。进「下载」时落在衔接的那一端（往后落首段、
+  /// 往前落末段）；发现与在线源共用内容域，切过去停在同一个域上。
   void _handOffFrom(BrowseTab from, int delta) {
     final TabController? controller = _tabController;
     if (controller == null || controller.indexIsChanging) return;
@@ -485,39 +519,14 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       SectionSwipeOverflowScope.maybeOf(context)?.call(forward: delta > 0);
       return;
     }
-    // 来源 / 扩展共用同一份内容域：两者之间接力只切顶层页签、落在同一个域上。
-    // 若按「往后首段 / 往前末段」去改共享域，被拖的那一页的二级控制器会在拖动
-    // 途中被改下标（TabBarView 拖动中不跟随跳页），标签条与页面就此错位。
+    // 发现 / 在线源共用同一份内容域：接力只切顶层页签、不改域。若按「往后首段 / 往前
+    // 末段」去改共享域，被拖的那一页的二级控制器会在拖动途中被改下标（TabBarView
+    // 拖动中不跟随跳页），标题与页面就此错位。
     if (!browseHandOffRealignsSections(from, _controllerTabs[target])) {
       controller.animateTo(target);
       return;
     }
-    final bool toFirst = delta > 0;
-    final AppModel appModel = ref.read(appProvider);
-    setState(() {
-      switch (_controllerTabs[target]) {
-        case BrowseTab.sources || BrowseTab.extensions:
-          final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
-            appModel.moduleVisibility,
-          );
-          if (domains.isNotEmpty) {
-            _onlineDomain = toFirst ? domains.first : domains.last;
-          }
-        case BrowseTab.discover:
-          final List<_DownloadsResourceDomain> domains =
-              _visibleResourceDomains(
-                appModel.moduleVisibility,
-                gamesForm: appModel.gamesModuleForm,
-              );
-          if (domains.isNotEmpty) {
-            _resourceDomain = toFirst ? domains.first : domains.last;
-          }
-        case BrowseTab.downloads:
-          _downloadsSection = toFirst
-              ? BrowseDownloadsSection.values.first
-              : BrowseDownloadsSection.values.last;
-      }
-    });
+    setState(() => _selection.realignDownloads(forward: delta > 0));
     controller.animateTo(target);
   }
 
@@ -677,20 +686,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     actions: widget.videoDiscoveryActions,
   );
 
-  String _resourceDomainLabel(_DownloadsResourceDomain domain) =>
-      switch (domain) {
-        _DownloadsResourceDomain.books => t.books,
-        _DownloadsResourceDomain.manga => t.manga_library,
-        _DownloadsResourceDomain.games => t.nav_game,
-        _DownloadsResourceDomain.video => t.nav_video,
-      };
-
-  void _selectResourceDomain(_DownloadsResourceDomain domain) {
-    if (domain == _resourceDomain) return;
-    _chrome.resetToTop();
-    setState(() => _resourceDomain = domain);
-  }
-
   /// 漫画发现（「发现」页签里）的「管理来源」去处：回到本页并切到「来源 › 漫画」。
   /// 漫画域此刻不可见时为 null（空态只给文案、不给点了没反应的按钮）。
   ///
@@ -711,10 +706,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 「回到本页并切到『在线源 › [domain]』」。该域此刻不可见时为 null（不给
   /// 点了没反应的入口）。
   VoidCallback? _onlineSourcesAction(OnlineSourceKind domain) {
-    final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
-      ref.read(appProvider).moduleVisibility,
-    );
-    if (!domains.contains(domain)) return null;
+    final BrowseDomain target = BrowseDomain.ofOnlineKind(domain);
+    if (!_onlineDomains(ref.read(appProvider)).contains(target)) return null;
     return () {
       final ModalRoute<Object?>? route = ModalRoute.of(context);
       if (route != null && !route.isCurrent) {
@@ -724,54 +717,49 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       }
       final int index = _controllerTabs.indexOf(BrowseTab.sources);
       if (index < 0) return;
-      setState(() => _onlineDomain = domain);
+      setState(() => _selection.domain = target);
       _tabController?.animateTo(index);
     };
   }
 
-  Widget _buildResourceDomain(_DownloadsResourceDomain domain) =>
-      switch (domain) {
-        _DownloadsResourceDomain.books => MediaDiscoveryPage(
-          kinds: const <DiscoveryMediaKind>[
-            DiscoveryMediaKind.novel,
-            DiscoveryMediaKind.audiobook,
-          ],
-          onAiAcquire: _aiAcquireAction(domain),
-          onManageSources: _discoverySourcesAction(),
-        ),
-        _DownloadsResourceDomain.manga =>
-          mihonPagesFeature.required.mangaDiscovery(
-            embedded: true,
-            onOpenSources: _mangaSourcesAction(),
-            onAiAcquire: _aiAcquireAction(domain),
-          ),
-        _DownloadsResourceDomain.games => MediaDiscoveryPage(
-          kinds: const <DiscoveryMediaKind>[DiscoveryMediaKind.game],
-          onAiAcquire: _aiAcquireAction(domain),
-          onManageSources: _discoverySourcesAction(),
-        ),
-        _DownloadsResourceDomain.video => _buildVideoResourceTab(),
-      };
+  Widget _buildResourceDomain(BrowseDomain domain) => switch (domain) {
+    BrowseDomain.books => MediaDiscoveryPage(
+      kinds: const <DiscoveryMediaKind>[
+        DiscoveryMediaKind.novel,
+        DiscoveryMediaKind.audiobook,
+      ],
+      onAiAcquire: _aiAcquireAction(domain),
+      onManageSources: _discoverySourcesAction(),
+    ),
+    BrowseDomain.manga => mihonPagesFeature.required.mangaDiscovery(
+      embedded: true,
+      onOpenSources: _mangaSourcesAction(),
+      onAiAcquire: _aiAcquireAction(domain),
+    ),
+    BrowseDomain.games => MediaDiscoveryPage(
+      kinds: const <DiscoveryMediaKind>[DiscoveryMediaKind.game],
+      onAiAcquire: _aiAcquireAction(domain),
+      onManageSources: _discoverySourcesAction(),
+    ),
+    BrowseDomain.video => _buildVideoResourceTab(),
+  };
 
   /// 「AI 下载」入口（小说 / 漫画 / 游戏发现页；视频域是首页注入的「AI 下视频」）。
   ///
   /// 门与点击行为在 [discoveryAiAcquireAction]（库页「发现」子标签共用）。
-  ValueChanged<String>? _aiAcquireAction(_DownloadsResourceDomain domain) {
+  ValueChanged<String>? _aiAcquireAction(BrowseDomain domain) {
     final (AiMediaAcquisitionDomain, OnlineSourceKind?)? target =
         switch (domain) {
-          _DownloadsResourceDomain.books => (
+          BrowseDomain.books => (
             AiMediaAcquisitionDomain.novel,
             OnlineSourceKind.novel,
           ),
-          _DownloadsResourceDomain.manga => (
+          BrowseDomain.manga => (
             AiMediaAcquisitionDomain.manga,
             OnlineSourceKind.manga,
           ),
-          _DownloadsResourceDomain.games => (
-            AiMediaAcquisitionDomain.game,
-            null,
-          ),
-          _DownloadsResourceDomain.video => null,
+          BrowseDomain.games => (AiMediaAcquisitionDomain.game, null),
+          BrowseDomain.video => null,
         };
     if (target == null) return null;
     final (AiMediaAcquisitionDomain aiDomain, OnlineSourceKind? online) =
@@ -780,64 +768,40 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       context: context,
       readAppModel: () => ref.read(appProvider),
       domain: aiDomain,
-      domainLabel: _resourceDomainLabel(domain),
+      domainLabel: browseDomainLabel(domain),
       onlineDomain: online,
     );
   }
 
-  /// 二级标签页只负责选择内容域；域内筛选、搜索与结果展示全部沿用各模块
-  /// 自己的生产发现页。四个固定目的地直接可见，避免无标签的表单型下拉框
-  /// 单独悬在搜索区上方。域页可横滑切换，首次访问后保持挂载，来回切换不丢
-  /// 搜索词、结果和滚动位置。
+  /// 「发现」页签：域内筛选、搜索与结果展示全部沿用各模块自己的生产发现页。域页可横滑
+  /// 切换，首次访问后保持挂载，来回切换不丢搜索词、结果和滚动位置。
   Widget _buildResourceHub() {
-    // 模块门控：四个域分属 books / manga / games / video，关掉的模块不出段，
+    // 模块门控：四个域分属 books / manga / games / video，关掉的模块不出域，
     // 它的发现页也一并不建（隐藏域不该继续挂在树上跑网络）。
-    final AppModel appModel = ref.read(appProvider);
-    final List<_DownloadsResourceDomain> domains = _visibleResourceDomains(
-      appModel.moduleVisibility,
-      gamesForm: appModel.gamesModuleForm,
-    );
-    // 四个域全关：整块资源分区不渲染——空的标签条 + 空页面是「渲染出来但点不
-    // 出任何东西」，正是要消灭的形态。
-    if (domains.isEmpty) return const SizedBox.shrink();
-    // 当前域在渲染期回落到第一个可见域：用户在设置里关掉当前域后本页可能仍挂着
-    // （保活 tab），选中值不在标签里时标签条会落到错误的下标上。
-    final _DownloadsResourceDomain selected = domains.contains(_resourceDomain)
-        ? _resourceDomain
-        : domains.first;
-    return _BrowseSwipeSections<_DownloadsResourceDomain>(
-      pickerKey: const ValueKey<String>('downloads-resource-type-picker'),
-      tabs: <LibrarySectionTab<_DownloadsResourceDomain>>[
-        for (final _DownloadsResourceDomain domain in domains)
-          LibrarySectionTab<_DownloadsResourceDomain>(
-            value: domain,
-            label: _resourceDomainLabel(domain),
-          ),
-      ],
+    final List<BrowseDomain> domains = _discoveryDomains(ref.read(appProvider));
+    final BrowseDomain? selected = _selection.domainIn(domains);
+    // 四个域全关：整块不渲染。
+    if (selected == null) return const SizedBox.shrink();
+    return _BrowseSwipeSections<BrowseDomain>(
+      values: domains,
       selected: selected,
-      onChanged: _selectResourceDomain,
-      focusIdPrefix: 'browse-discover-domain',
+      onChanged: _selectDomain,
       onEdgeOverscroll: (int delta) => _handOffFrom(BrowseTab.discover, delta),
-      // 各域发现页把自己的搜索 / 筛选行叠进浮动工具区、主滚动视图自己让位
-      // （内容在胶囊背后可见，不再被整块控件区底色盖住）。
-      pageHandlesInset: true,
       // 各域发现页的动作（AI 找资源 / ⋯）登记进本页浮动顶栏右侧的动作组
-      // （[_actionsSlot]，与库页外壳同一机制）：顶栏只留动作，搜索框是各域内容
-      // 第一行；切域时由各页按可见性替换（拼贴改版设计稿第 2 节，最多两层分段）。
+      // （[_actionsSlot]，与库页外壳同一机制）；切域时由各页按可见性替换。
       pageBuilder: _buildResourceDomainPage,
     );
   }
 
   /// 发现一个内容域的页面：各域发现页的动作登记进本页顶栏动作槽（[_actionsSlot]）。
-  Widget _buildResourceDomainPage(_DownloadsResourceDomain domain) =>
-      FushiShellTitleScope(
-        title: FushiShellTitleScope.maybeTitleOf(context) ?? '',
-        actionsSlot: _actionsSlot,
-        child: KeyedSubtree(
-          key: ValueKey<String>('downloads-resource-${domain.name}'),
-          child: _buildResourceDomain(domain),
-        ),
-      );
+  Widget _buildResourceDomainPage(BrowseDomain domain) => FushiShellTitleScope(
+    title: FushiShellTitleScope.maybeTitleOf(context) ?? '',
+    actionsSlot: _actionsSlot,
+    child: KeyedSubtree(
+      key: ValueKey<String>('downloads-resource-${domain.name}'),
+      child: _buildResourceDomain(domain),
+    ),
+  );
 
   /// 手动添加任务（磁力链接 / .torrent 文件）：与搜索出的资源同走 v78 持久
   /// 管线，任务出现在任务 tab、同一套排序/搜索/优先级/删除操作。
@@ -879,66 +843,46 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     if (mounted) await _refreshExecutionDevice();
   }
 
-  /// 统一门头：与四个库页（[MediaLibraryShell]）同一套 M3E 浮动工具栏行
-  /// （[FushiFloatingChromeBar]）——外壳大标题下面一行，左边是贴合内容宽的
-  /// 一级页签单层浮动胶囊（摆不下在胶囊里横滑渐隐），右边是同高的悬浮按钮组
-  /// 胶囊；整行左右缘与大标题、页面内容同一条页边。独立 push 进来（无 home
-  /// 壳）时页签胶囊左边多一枚返回键圆胶囊。
-  ///
-  /// 页签走 [LibrarySectionTabs.controlled]：本页的 [TabController] 同时驱动
-  /// [TabBarView]，横滑时指示器跟手连续滑动。
-  ///
-  /// 页头动作只在「下载」页签出现（「添加任务」+ 下载设置）：它们不是来源 / 扩展 /
-  /// 发现的动作。动作登记进本页自己的 [_actionsSlot]，由按钮组胶囊画出。
-  /// 页头大字形态下「来源 / 扩展」的切换：设计系统单选分段（MD3 胶囊 / Apple
-  /// 分段），排在内容域那一行的右端（[_BrowseSwipeSections.trailing]）。
-  Widget _buildOnlineSectionSegmented() {
-    return KeyedSubtree(
-      key: const ValueKey<String>('browse-online-section-picker'),
-      child: IntrinsicWidth(
-        child: adaptiveSegmentedButton<OnlineSourcesSection>(
-          context: context,
-          segments: <ButtonSegment<OnlineSourcesSection>>[
-            ButtonSegment<OnlineSourcesSection>(
-              value: OnlineSourcesSection.sources,
-              label: Text(t.library_view_sources),
-            ),
-            ButtonSegment<OnlineSourcesSection>(
-              value: OnlineSourcesSection.extensions,
-              label: Text(t.media_import_segment_extensions),
-            ),
-          ],
-          selected: <OnlineSourcesSection>{_onlineSection},
-          onSelectionChanged: (Set<OnlineSourcesSection> next) {
-            if (next.isNotEmpty) _selectOnlineSection(next.first);
-          },
+  /// 右上角的页签分段；[tabs] 只有一个时也画（它告诉用户这里是哪一页）。
+  FushiTierTabs<BrowseTab> _tierTabs(
+    TabController controller,
+    List<BrowseTab> tabs, {
+    bool slide = true,
+  }) => FushiTierTabs<BrowseTab>(
+    key: const ValueKey<String>('browse-tier-tabs'),
+    tabs: <FushiTierTab<BrowseTab>>[
+      for (final BrowseTab tab in tabs)
+        FushiTierTab<BrowseTab>(
+          value: tab,
+          label: _tabLabel(tab),
+          badge: tab == BrowseTab.downloads ? _unfinished.value : 0,
+          badgeLabel: t.browse_downloads_unfinished(n: _unfinished.value),
         ),
-      ),
-    );
+    ],
+    selected: tabs[controller.index.clamp(0, tabs.length - 1)],
+    onChanged: (BrowseTab tab) =>
+        _selectTab(controller, tabs.indexOf(tab), slide: slide),
+    focusIdPrefix: 'browse-tab',
+  );
+
+  /// [slide] = false：不横滑、直接到位（Apple 的 macOS 档是交叉淡入）。
+  void _selectTab(TabController controller, int index, {bool slide = true}) {
+    if (index < 0 || controller.index == index) return;
+    _chrome.resetToTop();
+    if (slide && fushiMotionEnabled(context)) {
+      controller.animateTo(index);
+    } else {
+      controller.index = index;
+    }
   }
 
-  /// 在线源顶栏右上角的「来源 / 扩展」胶囊切换（与一级页签同一种浮动胶囊）；
-  /// 只用于非页头大字形态（墨水屏）。
-  Widget _buildOnlineSectionSwitch() {
-    return LibrarySectionTabs<OnlineSourcesSection>(
-      key: const ValueKey<String>('browse-online-section-picker'),
-      tabs: <LibrarySectionTab<OnlineSourcesSection>>[
-        LibrarySectionTab<OnlineSourcesSection>(
-          value: OnlineSourcesSection.sources,
-          label: t.library_view_sources,
-        ),
-        LibrarySectionTab<OnlineSourcesSection>(
-          value: OnlineSourcesSection.extensions,
-          label: t.media_import_segment_extensions,
-        ),
-      ],
-      selected: _onlineSection,
-      onChanged: _selectOnlineSection,
-      focusIdPrefix: 'browse-online-section',
-      floating: true,
-    );
-  }
-
+  /// 页头（[FushiFloatingChromeBar]，与库页外壳同一份浮动顶栏）：大标题 = 内容域
+  /// （下载则是 任务 / 订阅），右上角 = 页签分段 + 动作组；窄屏分段换到第一行、大标题
+  /// 第二行（[FushiFloatingChromeBar.tier]）。独立 push 进来（无 home 壳）时左边多一枚
+  /// 返回键。
+  ///
+  /// 页头动作只在「下载」页签由本页给（「添加任务」+ 下载设置）；发现各域的动作由各
+  /// 发现页登记进同一个 [_actionsSlot]。
   Widget _buildHeader(TabController controller, List<BrowseTab> tabs) {
     // 下拉框会临时 push PopupRoute；只看本页自己的 PageRoute，避免展开菜单时
     // 左上角凭空出现返回键。
@@ -946,11 +890,9 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     // 不在首页外壳里（没有外壳大标题）时，工具栏行顶上留一点呼吸位。
     final bool shellTitle = FushiShellTitleScope.maybeTitleOf(context) != null;
     final double page = FushiDesignTokens.of(context).spacing.page;
-    // 重设计外壳：这一行画成页头大字（根 overlay 的 `masthead: true`）。
-    final bool masthead = shellRedesignActive(context);
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (BuildContext context, Widget? child) {
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[controller, _unfinished]),
+      builder: (BuildContext context, Widget? _) {
         final BrowseTab current =
             tabs[controller.index.clamp(0, tabs.length - 1)];
         final bool onDownloads = current == BrowseTab.downloads;
@@ -981,6 +923,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             actions: FushiShellHeaderActions(actions: actions),
           );
         }
+        final _BrowseTitleTabs? title = _titleTabs(current);
         return FushiFloatingChromeBar(
           slot: _actionsSlot,
           padding: shellTitle
@@ -991,51 +934,29 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
               : FushiRouteBackButton(
                   onPressed: () => Navigator.of(context).maybePop(),
                 ),
-          // 在线源的「来源 / 扩展」切换放在顶栏右上角的胶囊里（2026-10-30
-          // 用户），二级行只留内容域（小说 / 漫画 / 视频），一行一条下划线。
-          // 页头大字形态下「来源 / 扩展」与内容域并成同一行（域选择在左、分段在
-          // 右，见 [_buildOnlineTab]），不再在大字行下面单独堆一排胶囊。
-          trailing: current == BrowseTab.sources && !masthead
-              ? _buildOnlineSectionSwitch()
-              : null,
-          tabs: child!,
+          tier: _tierTabs(controller, tabs),
+          tabs: title == null
+              ? const SizedBox.shrink()
+              : LibrarySectionTabs<Object>(
+                  key: title.key,
+                  tabs: title.tabs,
+                  selected: title.selected,
+                  onChanged: title.onSelect,
+                  focusIdPrefix: title.focusIdPrefix,
+                  floating: true,
+                ),
         );
       },
-      child: LibrarySectionTabs<BrowseTab>.controlled(
-        tabs: <LibrarySectionTab<BrowseTab>>[
-          for (final BrowseTab tab in tabs)
-            LibrarySectionTab<BrowseTab>(value: tab, label: _tabLabel(tab)),
-        ],
-        controller: controller,
-        focusIdPrefix: 'browse-tab',
-        floating: true,
-      ),
     );
   }
 
   /// 「下载」页签：任务 / 订阅两段（可横滑切换）。
   Widget _buildDownloadsTab() {
     return _BrowseSwipeSections<BrowseDownloadsSection>(
-      pickerKey: const ValueKey<String>('browse-downloads-section-picker'),
-      tabs: <LibrarySectionTab<BrowseDownloadsSection>>[
-        LibrarySectionTab<BrowseDownloadsSection>(
-          value: BrowseDownloadsSection.tasks,
-          label: t.download_tasks_tab,
-        ),
-        LibrarySectionTab<BrowseDownloadsSection>(
-          value: BrowseDownloadsSection.subscriptions,
-          label: t.download_subscriptions_tab,
-        ),
-      ],
-      selected: _downloadsSection,
-      onChanged: (BrowseDownloadsSection value) {
-        _chrome.resetToTop();
-        setState(() => _downloadsSection = value);
-      },
-      focusIdPrefix: 'browse-downloads-section',
+      values: BrowseDownloadsSection.values,
+      selected: _selection.downloadsSection,
+      onChanged: _selectDownloadsSection,
       onEdgeOverscroll: (int delta) => _handOffFrom(BrowseTab.downloads, delta),
-      // 任务 / 订阅两页的主滚动视图自己在顶部为浮动头部占位（内容滚到头部之下）。
-      pageHandlesInset: true,
       pageBuilder: (BrowseDownloadsSection section) => switch (section) {
         BrowseDownloadsSection.tasks => _buildTasks(),
         BrowseDownloadsSection.subscriptions =>
@@ -1099,8 +1020,9 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       additionalTasks: additionalTasks,
       database: ref.read(appProvider).database,
       header: banner,
-      workFocus: _downloadsWorkFocus,
-      onClearWorkFocus: () => setState(() => _downloadsWorkFocus = null),
+      workFocus: _selection.downloadsWorkFocus,
+      onClearWorkFocus: () =>
+          setState(() => _selection.downloadsWorkFocus = null),
       onAddTask: _openManualTaskDialog,
       executionDeviceLabel: _executionDeviceLabel,
       onOpenExecutionSettings: _openDownloadSettings,
@@ -1234,7 +1156,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     ref.watch(downloadCenterProvider);
     ref.watch(discoveryHostProvider);
     final List<BrowseTab> tabs = _visibleTabs(ref.read(appProvider));
-    // 初始页签：跳转请求 / initialTab 播种进 [_selectedTab]，此刻不可见就落第一个
+    // 初始页签：跳转请求 / initialTab 播种进 [_selection]，此刻不可见就落第一个
     // 页签（见 [_syncTabController]）。
     final TabController controller = _syncTabController(tabs);
     // Cupertino：Apple 外壳（大标题菜单 / 侧栏一级 + scope bar），M3E 原样在下面。
@@ -1267,16 +1189,13 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             // 进来（设置入口）时的状态栏避让，双层无副作用。
             child: SafeArea(
               bottom: false,
-              // 头部（一级页签行）叠在正文上、随滚动收放（与库页同一套，见
-              // [FushiFloatingChromeOverlay]）；各页签的二级页签行在 [_BrowseSwipeSections]
-              // 里同样叠放，排在这一行下面、一起收。
+              // 头部叠在正文上、随滚动收放（与库页同一套，见
+              // [FushiFloatingChromeOverlay]）；窄屏左栏画成的 chip 行在
+              // [BrowseRailScaffold] 里同样叠放，排在头部下面、一起收。
               child: FushiFloatingChromeScope(
                 controller: _chrome,
                 child: FushiFloatingChromeOverlay(
-                  // 重设计外壳下一级页签行画成页头大字（`fushi_page_masthead.dart`）：
-                  // 页名 + 徽标 + 一级切换大字；各页签的内容域二级行仍由
-                  // [_BrowseSwipeSections] 叠在下面。两套设计系统（MD3 / Apple 玻璃）
-                  // 都画，与库页外壳（[MediaLibraryShell]）同一份顶栏。
+                  // 与库页外壳（[MediaLibraryShell]）同一份页头大字顶栏。
                   masthead: true,
                   chrome: _buildHeader(controller, tabs),
                   child: NotificationListener<ScrollNotification>(
@@ -1298,12 +1217,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
                             _BrowseTabKeepAlive(
                               key: ValueKey<BrowseTab>(tab),
                               active: tabs[controller.index] == tab,
-                              child: switch (tab) {
-                                BrowseTab.sources ||
-                                BrowseTab.extensions => _buildOnlineTab(),
-                                BrowseTab.discover => _buildResourceHub(),
-                                BrowseTab.downloads => _buildDownloadsTab(),
-                              },
+                              child: _buildTabBody(tab),
                             ),
                         ],
                       ),
@@ -1319,50 +1233,39 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   }
 }
 
-/// 页面内一排二级标签 + 可横滑的对应页面（MD3 secondary tabs + [TabBarView]），
-/// 「浏览」四个页签共用：来源 / 扩展的内容域、发现的内容域、下载的任务 / 订阅。
+/// 一个页签里可横滑、保活的二级页面（内容域 / 任务·订阅），三个页签共用。切换控件
+/// 不在这里——它是页头大标题（Apple 是分段 / 标题菜单）。
 ///
-/// * 标签条是贴合内容宽的紧凑分段胶囊（`floating` + `secondary`），摆不下时
-///   在胶囊里横滑。
-/// * 页面可左右横滑（移动端触屏；桌面鼠标不拖页，走标签 / 方向键），首次滑到 /
+/// * 页面可左右横滑（移动端触屏；桌面鼠标不拖页，走标题 / 方向键），首次滑到 /
 ///   点到的页面保活，来回切不丢搜索词、结果与滚动位置。
 /// * 横滑越过首 / 尾段时经 [onEdgeOverscroll] 把手势交给宿主切顶层页签：内层
 ///   [TabBarView] 在手势竞技场里恒先于外层胜出，不接力的话滑到末段就再也滑不到
 ///   下一个顶层页签。
+/// * Apple 的 macOS 档不横滑：交叉淡入（[_AppleBrowseFadeStack]）。
 ///
 /// 选中值的真相在宿主（[selected] / [onChanged]），本组件的 [TabController] 是它的
-/// 投影：宿主改值（跳转请求、接力落端）时就地跟过去。
+/// 投影：点标题时跟着滑过去；本页不在屏上（宿主在别的页签改了共享的域）或不许动画时
+/// 直接到位。
 class _BrowseSwipeSections<T extends Object> extends StatefulWidget {
   const _BrowseSwipeSections({
-    required this.pickerKey,
-    required this.tabs,
+    required this.values,
     required this.selected,
     required this.onChanged,
-    required this.focusIdPrefix,
     required this.pageBuilder,
     required this.onEdgeOverscroll,
-    this.trailing,
-    this.pageHandlesInset = false,
     super.key,
   });
 
-  /// true：[pageBuilder] 的页面自己消费 [FushiFloatingChromeInset]（主滚动视图
-  /// 加顶部 sliver）；false：页面整体下移头部高度（[FushiFloatingChromeInsetPadding]）。
-  final bool pageHandlesInset;
-
-  /// 标签条的稳定 key（焦点导航与行为验证用）。
-  final Key pickerKey;
-  final List<LibrarySectionTab<T>> tabs;
+  final List<T> values;
   final T selected;
   final ValueChanged<T> onChanged;
-  final String focusIdPrefix;
+
+  /// 一段的页面；自己消费 [FushiFloatingChromeInset]（主滚动视图加顶部 sliver），内容
+  /// 滚到浮动头部底下。
   final Widget Function(T value) pageBuilder;
 
   /// 越过首段（-1）/ 末段（+1）继续横滑时回调（每次拖动手势至多一次）。
   final ValueChanged<int> onEdgeOverscroll;
-
-  /// 标签条右侧的动作（如扩展页签的「仓库」）。
-  final Widget? trailing;
 
   @override
   State<_BrowseSwipeSections<T>> createState() =>
@@ -1385,30 +1288,28 @@ class _BrowseSwipeSectionsState<T extends Object>
   bool _handedOff = false;
 
   int get _selectedIndex {
-    final int index = widget.tabs.indexWhere(
-      (LibrarySectionTab<T> tab) => tab.value == widget.selected,
-    );
+    final int index = widget.values.indexOf(widget.selected);
     return index < 0 ? 0 : index;
   }
 
   /// 段序列变了（模块开关增减内容域）才换控制器；否则沿用，并把下标对齐到宿主
   /// 的 [_BrowseSwipeSections.selected]。
   TabController _syncController() {
-    final List<T> values = <T>[
-      for (final LibrarySectionTab<T> tab in widget.tabs) tab.value,
-    ];
+    final List<T> values = widget.values;
     final TabController? current = _controller;
+    final int index = _selectedIndex;
     if (current != null && listEquals(values, _controllerValues)) {
-      final int index = _selectedIndex;
-      if (!current.indexIsChanging && current.index != index) {
-        // 宿主改了选中值（跳转请求 / 顶层接力落端）：此刻多半不在屏上，直接跳。
-        current.index = index;
+      if (current.indexIsChanging || current.index == index) return current;
+      if (TickerMode.valuesOf(context).enabled) {
+        current.animateTo(index);
+        return current;
       }
-      return current;
+      // 不在屏上：[TabBarView] 对「改下标」一律自己起一段翻页动画，而离屏的 ticker
+      // 不走，会冻在半路、等切回来才滑。换一个停在目标下标上的控制器，它直接到位。
     }
     final TabController next = TabController(
       length: values.length,
-      initialIndex: _selectedIndex,
+      initialIndex: index,
       // eink：横滑动画 = 一串局部刷新的残影，归零。
       animationDuration: fushiMotionDuration(context, kTabScrollDuration),
       vsync: this,
@@ -1457,101 +1358,37 @@ class _BrowseSwipeSectionsState<T extends Object>
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final TabController controller = _syncController();
-    // 只剩一个段（其余内容域被模块开关 / 平台门关掉）：一排只有一个标签的二级
-    // 页签既不能切换、又占一整行纵向空间，还会被误读成标题。此时不画标签条，
-    // 只在有尾随动作时留下那一行放动作。
-    final bool showTabs = widget.tabs.length > 1;
-    // 二级页签行叠在页面上、与一级页签行同一份显隐（[FushiFloatingChromeOverlay]
-    // 读同一个作用域），收放不改页面视口。
-    final Widget? trailing = widget.trailing;
-    // 重设计外壳（一级行是页头大字）：内容域页签与库页大字行下面那排同一种
-    // 连体按钮组（[FushiMastheadSegmentedTabs]），贴合内容宽靠左，不再是铺满
-    // 整行的下划线页签。
-    final bool masthead = shellRedesignActive(context);
-    final Widget picker = LibrarySectionTabs<T>.controlled(
-      key: widget.pickerKey,
-      tabs: widget.tabs,
-      controller: controller,
-      focusIdPrefix: widget.focusIdPrefix,
-      secondary: true,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => fushiAppleUsesMacMetrics(context)
+          ? _AppleBrowseFadeStack<T>(
+              values: widget.values,
+              selected: widget.selected,
+              builder: widget.pageBuilder,
+            )
+          : _buildPager(context),
+      material: _buildPager,
     );
-    return FushiFloatingChromeOverlay(
-      // 与库页二级同一形态（2026-10-30 方案 B）：下划线页签贴着一级顶栏，
-      // 不再隔 8；连体按钮组是独立的一排按钮，照常隔开。
-      nestedGap: masthead ? kFushiFloatingChromeGap : 0,
-      opaqueChrome: true,
-      chrome: !(showTabs || trailing != null)
-          ? const SizedBox.shrink()
-          : Padding(
-              // 与上面的一级页签浮动胶囊、页面内容同一条页边（左缘对齐）。
-              padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-              child: Row(
-                children: <Widget>[
-                  if (showTabs && masthead && trailing != null)
-                    // 有尾随控件（在线源的「来源 / 扩展」分段）：域选择占满剩余
-                    // 宽度、靠左，摆不下时在自己的宽度里横滑；分段贴右端。不用
-                    // Flexible + Spacer——两者平分剩余宽，手机上域选择被压一半。
-                    Expanded(
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: FushiMastheadScope(
-                          role: FushiMastheadRole.secondary,
-                          child: picker,
-                        ),
-                      ),
-                    )
-                  else if (showTabs && masthead)
-                    // 摆不下时按钮组在自己的宽度里横滑。
-                    Flexible(
-                      child: FushiMastheadScope(
-                        role: FushiMastheadRole.secondary,
-                        child: picker,
-                      ),
-                    )
-                  else if (showTabs)
-                    Expanded(
-                      // 二级内容域：M3 secondary 下划线页签（无底色、36 高），
-                      // 摆不下时横滑。
-                      flex: widget.tabs.length,
-                      child: picker,
-                    ),
-                  // 下划线页签要有限宽才能铺满 / 横滑：尾部的来源 / 扩展页签按
-                  // 段数（2）分宽，没有内容域页签时占满整行。
-                  if (trailing != null && masthead) ...<Widget>[
-                    if (showTabs)
-                      SizedBox(width: tokens.spacing.gap)
-                    else
-                      const Spacer(),
-                    trailing,
-                  ] else if (trailing != null)
-                    Expanded(flex: 2, child: trailing),
-                ],
+  }
+
+  Widget _buildPager(BuildContext context) {
+    final TabController controller = _syncController();
+    return NotificationListener<ScrollNotification>(
+      onNotification: _handleScroll,
+      // 只在选中段变化时重建，用来给离屏段关焦点与 ticker。
+      child: AnimatedBuilder(
+        animation: controller,
+        builder: (BuildContext context, Widget? _) => TabBarView(
+          // 段序列一变就整个换新（同顶层页签的理由）。
+          key: ValueKey<String>(_controllerValues.join(',')),
+          controller: controller,
+          children: <Widget>[
+            for (final T value in _controllerValues)
+              _BrowseTabKeepAlive(
+                key: ValueKey<T>(value),
+                active: _controllerValues[controller.index] == value,
+                child: widget.pageBuilder(value),
               ),
-            ),
-      child: NotificationListener<ScrollNotification>(
-        onNotification: _handleScroll,
-        // 只在选中段变化时重建，用来给离屏段关焦点与 ticker。
-        child: AnimatedBuilder(
-          animation: controller,
-          builder: (BuildContext context, Widget? _) => TabBarView(
-            // 段序列一变就整个换新（同顶层页签的理由）。
-            key: ValueKey<String>(_controllerValues.join(',')),
-            controller: controller,
-            children: <Widget>[
-              for (final T value in _controllerValues)
-                _BrowseTabKeepAlive(
-                  key: ValueKey<T>(value),
-                  active: _controllerValues[controller.index] == value,
-                  child: widget.pageHandlesInset
-                      ? widget.pageBuilder(value)
-                      : FushiFloatingChromeInsetPadding(
-                          child: widget.pageBuilder(value),
-                        ),
-                ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -1661,35 +1498,6 @@ class BrowseDownloadSettingsPage extends ConsumerWidget {
     );
   }
 }
-
-enum _DownloadsResourceDomain { books, manga, games, video }
-
-/// 资源域 → 所属功能模块（穷尽 switch：加域时编译器强制补齐这张表）。
-///
-/// 四个域各自复用对应库的生产发现页，所以门控判据就是那个库的模块开关——关掉
-/// 视频模块还留着「视频」资源域，等于给一个已经关掉的库继续找片源。
-ModuleId _moduleOfResourceDomain(_DownloadsResourceDomain domain) =>
-    switch (domain) {
-      _DownloadsResourceDomain.books => ModuleId.books,
-      _DownloadsResourceDomain.manga => ModuleId.manga,
-      _DownloadsResourceDomain.games => ModuleId.games,
-      _DownloadsResourceDomain.video => ModuleId.video,
-    };
-
-/// 此刻可见的资源域，顺序即标签顺序（枚举声明序）。
-///
-/// games 域是「找 galgame 资源下到本机」，只对本机游戏库形态成立；非 Windows
-/// 的 games 模块是串流接收端（游戏装在 Windows 主机上），不出这个域。
-List<_DownloadsResourceDomain> _visibleResourceDomains(
-  ModuleVisibility visibility, {
-  required GamesModuleForm? gamesForm,
-}) => <_DownloadsResourceDomain>[
-  for (final _DownloadsResourceDomain domain in _DownloadsResourceDomain.values)
-    if (visibility.isEnabled(_moduleOfResourceDomain(domain)) &&
-        (domain != _DownloadsResourceDomain.games ||
-            gamesForm == GamesModuleForm.localLibrary))
-      domain,
-];
 
 List<String> _jobIds(List<VideoDownloadJobRow> jobs) => <String>[
   for (final VideoDownloadJobRow job in jobs) job.jobId,

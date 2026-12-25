@@ -1,14 +1,14 @@
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
-import 'package:material_ui/material_ui.dart'
-    show MaterialApp, Tab, TabBar, TabController;
+import 'package:material_ui/material_ui.dart' show MaterialApp;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/models/app_model.dart' show AppModel, appProvider;
-import '../../test/helpers/glass_unwrap.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show FushiAdjustableSegmented;
 
 /// 打开实验「键盘/手柄焦点导航」总开关，并等树按新开关重建。
 ///
@@ -300,41 +300,33 @@ class FocusDriver {
     }
   }
 
-  /// 在 `LibrarySectionTabs`（MD3 [TabBar] 外包 `FushiAdjustableSegmented`）里
-  /// 切到 [tab] 所在的那一段。
+  /// 在 [control] 子树里那枚「整排一个焦点停靠点」的分段（`FushiAdjustableSegmented`：
+  /// 页头大标题、右上页签分段、库页分区条）上，用左右方向键切到 [value] 那一段。
   ///
-  /// 整排 tab 是**单个**焦点停靠点：各个 [Tab] 被外壳的 ExcludeFocus 移出遍历，
-  /// Enter 不切段，只有左/右方向键原地加减。所以先把焦点移进外壳（[tab] 在其
-  /// 子树内即命中），再按「目标段下标 − 当前段下标」发方向键。当前段读最近那条
-  /// [TabBar] 的 controller（自持与宿主持有两种形态都把 controller 交给它）。
-  /// 返回 controller 是否最终落在目标段。
-  Future<bool> selectTab(Finder tab, {int maxSettleFrames = 8}) async {
-    final Tab tabWidget = tester.widget<Tab>(tab);
-    final Finder bar = find
-        .ancestor(of: tab, matching: find.byType(TabBar))
-        .first;
-    final TabBar tabBar = tester.widget<TabBar>(glassUnwrap<TabBar>(bar));
-    final int target = tabBar.tabs.indexOf(tabWidget);
-    if (target < 0 || tabBar.controller == null) return false;
-    if (!await focusWidget(tab)) return false;
-    await adjust(
-      steps:
-          target -
-          tester.widget<TabBar>(glassUnwrap<TabBar>(bar)).controller!.index,
+  /// 只读公共外壳的 values / selected，不认里面画的是 [Tab]、大字标题还是实色分段。
+  Future<bool> selectSegment(
+    Finder control,
+    Object value, {
+    int maxSettleFrames = 8,
+  }) async {
+    final Finder segmented = find.descendant(
+      of: control,
+      matching: find.byWidgetPredicate(
+        (Widget w) => w is FushiAdjustableSegmented,
+      ),
+      matchRoot: true,
     );
+    FushiAdjustableSegmented<Object> current() =>
+        tester.widget<FushiAdjustableSegmented<Object>>(segmented);
+    final int target = current().values.indexOf(value);
+    if (target < 0) return false;
+    if (!await focusWidget(segmented)) return false;
+    await adjust(steps: target - current().values.indexOf(current().selected));
     for (int i = 0; i < maxSettleFrames; i++) {
-      final TabController? controller = tester
-          .widget<TabBar>(glassUnwrap<TabBar>(bar))
-          .controller;
-      if (controller != null &&
-          controller.index == target &&
-          !controller.indexIsChanging) {
-        return true;
-      }
+      if (current().selected == value) return true;
       await tester.pump(_settle);
     }
-    return tester.widget<TabBar>(glassUnwrap<TabBar>(bar)).controller?.index ==
-        target;
+    return current().selected == value;
   }
 
   /// 全局返回一层。

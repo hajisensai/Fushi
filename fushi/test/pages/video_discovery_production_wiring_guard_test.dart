@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   test('HomePage injects the real discovery service and action ports', () {
     final String source = File(
@@ -122,12 +124,14 @@ void main() {
     // 承载形态第四次变化：下拉框 → 与库页同构的 FushiSegmentedStrip（#1097）；
     // 第五次：分段条 → 二级标签页 LibrarySectionTabs(secondary: true)；
     // 第六次：包进可横滑的 _BrowseSwipeSections（标签条 + TabBarView）。
+    // 第七次（2026-12-25 重设计）：选择器就是页头大标题那一排，发现与在线源共用
+    // 一份内容域；正文只剩可横滑的页面。
     // 判据按**泛型参数**认，与控件形态无关；再显式钉住「只有一个」——reason 里
     // 「唯一」二字原来其实没被测到，contains 有一个就过。
     final Iterable<RegExpMatch> domainSelectors = RegExp(
       r'(?:Fushi\w+|LibrarySectionTabs|_BrowseSwipeSections)'
-      r'<_DownloadsResourceDomain>\(',
-    ).allMatches(source);
+      r'<BrowseDomain>\(',
+    ).allMatches(methodBody(source, 'Widget _buildResourceHub('));
     expect(
       domainSelectors.length,
       1,

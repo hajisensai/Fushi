@@ -76,7 +76,7 @@ class AudiobookTranscribeTasksSection extends ConsumerWidget {
       id: id,
       title: job.title,
       createdAt: job.createdAt,
-      kind: DownloadTaskKind.audiobook,
+      kind: DownloadTaskKind.transcribe,
       status: switch (job.status) {
         AudiobookTranscribeJobStatus.queued => DownloadTaskStatus.queued,
         AudiobookTranscribeJobStatus.running => DownloadTaskStatus.active,

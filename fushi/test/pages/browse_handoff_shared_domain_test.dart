@@ -2,40 +2,43 @@ import 'dart:io';
 
 import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/browse_page.dart';
+import 'package:fushi/src/pages/implementations/browse/browse_domain.dart';
 
-/// PR #1735：来源 ↔ 扩展共用一份内容域（`_onlineDomain`）。二级标签越界横滑接力
-/// 时若按「往后首段 / 往前末段」改这份共享域，被拖那一页的二级 TabController 会
-/// 在拖动途中被改下标，而 TabBarView 拖动中不跟随跳页，标签条与页面就此错位。
+/// PR #1735 / 2026-12-25 重设计：发现与在线源（来源 / 扩展）共用一份内容域
+/// （`BrowseSelection.domain`）。二级越界横滑接力时若按「往后首段 / 往前末段」改这份
+/// 共享域，被拖那一页的二级 TabController 会在拖动途中被改下标，而 TabBarView 拖动中
+/// 不跟随跳页，大标题与页面就此错位；切页签还会丢掉用户选的域。
 ///
 /// 真 widget 路径要起 Mihon / LNReader manager（`BrowseOnlineSourcesView` 一挂就
 /// 碰 `databaseDirectory`），故这里钉决策函数 + `_handOffFrom` 的源码形态。
 void main() {
-  test('来源 ↔ 扩展之间接力不重新落端（不改共享域）', () {
-    expect(
-      browseHandOffRealignsSections(BrowseTab.sources, BrowseTab.extensions),
-      isFalse,
-    );
-    expect(
-      browseHandOffRealignsSections(BrowseTab.extensions, BrowseTab.sources),
-      isFalse,
-    );
+  test('发现 / 在线源之间、以及从下载接力出来，都不改共享内容域', () {
+    const List<BrowseTab> domainTabs = <BrowseTab>[
+      BrowseTab.discover,
+      BrowseTab.sources,
+      BrowseTab.extensions,
+    ];
+    for (final BrowseTab to in domainTabs) {
+      for (final BrowseTab from in BrowseTab.values) {
+        expect(
+          browseHandOffRealignsSections(from, to),
+          isFalse,
+          reason: '$from -> $to',
+        );
+      }
+    }
   });
 
-  test('其余页签之间接力照常落端', () {
-    const List<(BrowseTab, BrowseTab)> pairs = <(BrowseTab, BrowseTab)>[
-      (BrowseTab.extensions, BrowseTab.discover),
-      (BrowseTab.discover, BrowseTab.extensions),
-      (BrowseTab.discover, BrowseTab.downloads),
-      (BrowseTab.downloads, BrowseTab.discover),
-      (BrowseTab.extensions, BrowseTab.downloads),
-      (BrowseTab.downloads, BrowseTab.extensions),
-    ];
-    for (final (BrowseTab from, BrowseTab to) in pairs) {
+  test('接力进「下载」照常按衔接方向落端', () {
+    for (final BrowseTab from in <BrowseTab>[
+      BrowseTab.discover,
+      BrowseTab.sources,
+      BrowseTab.extensions,
+    ]) {
       expect(
-        browseHandOffRealignsSections(from, to),
+        browseHandOffRealignsSections(from, BrowseTab.downloads),
         isTrue,
-        reason: '$from -> $to',
+        reason: '$from -> downloads',
       );
     }
   });
@@ -61,8 +64,8 @@ void main() {
       earlyReturn.contains('controller.animateTo(target);') &&
           earlyReturn.contains('return;'),
       isTrue,
-      reason: '不落端的分支只切顶层页签并返回，不得碰 _onlineDomain',
+      reason: '不落端的分支只切顶层页签并返回，不得碰共享内容域',
     );
-    expect(earlyReturn.contains('_onlineDomain'), isFalse);
+    expect(earlyReturn.contains('_selection'), isFalse);
   });
 }

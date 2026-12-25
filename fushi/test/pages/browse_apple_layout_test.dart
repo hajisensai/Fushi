@@ -78,9 +78,9 @@ void main() {
         page,
         contains("part 'browse/apple/apple_browse_layout.part.dart';"),
       );
-      // M3E 的一级胶囊页签仍在主文件（页头 helper _buildHeader 里），
+      // M3E 的页头（内容域大标题 + 右上页签分段）仍在主文件的 _buildHeader 里，
       // 且只在分派之后的 M3E 外壳里接线。
-      expect(page, contains('LibrarySectionTabs<BrowseTab>.controlled'));
+      expect(page, contains('tier: _tierTabs(controller, tabs)'));
       expect(
         page.indexOf('chrome: _buildHeader(controller, tabs)'),
         greaterThan(dispatch),
@@ -91,14 +91,15 @@ void main() {
 
     test('窄屏大标题菜单切一级；宽窗一级进侧栏；macOS 档交叉淡入', () {
       expect(apple, contains('AppleLibraryTitleMenu('));
-      expect(apple, contains('_appleSelectTab(controller, i)'));
+      expect(apple, contains('_selectTab(controller, i, slide: !mac)'));
       expect(apple, contains('appleSidebarHostsLibrarySections('));
       expect(apple, contains('host?.publish('));
       expect(apple, contains('_AppleBrowseFadeStack<BrowseTab>('));
-      // iOS 档二级横滑保留越界接力（同 M3E 的 _handOffFrom）。
-      expect(apple, contains('_handOffFrom(BrowseTab.discover, delta)'));
+      // 正文与 M3E 同一份（iOS 档二级横滑 + 越界接力都在 _buildTabBody 里）。
+      expect(apple, contains('_buildTabBody'));
+      expect(page, contains('_handOffFrom(BrowseTab.discover, delta)'));
       // 二级分段只走设计系统组件，不出裸 SegmentedButton / Material chip。
-      expect(apple, contains('adaptiveSegmentedButton<Object>('));
+      expect(apple, contains('LibrarySectionTabs<Object>('));
       expect(apple, isNot(contains(RegExp(r'SegmentedButton<'))));
       expect(apple, isNot(contains('FushiSelectableChip')));
     });

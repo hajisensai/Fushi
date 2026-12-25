@@ -5,19 +5,17 @@
 // 分组 / 折叠 / 批量 / 删除确认 / 清除已完成全部复用原 State 的字段与方法，本文件
 // 只决定怎么画——业务状态只有一份，M3E 版式（原 build）一行不动。
 //
-// - iOS 档：列表最上方是宿主横幅（网络问题，Apple 下一行橙色说明），然后搜索框
-//   （作品聚焦 = 搜索框下一枚可清除 token），一行「状态 pull-down …… ＋ ⋯」，
-//   汇总组（总速度大数字 + 计数 + 执行设备 token +「全部暂停」），任务按状态分组
-//   的 inset grouped 列表；类型 / 排序 / 方向 / 分组 / 折叠 / 选择 / 重试 / 清除
-//   已完成 / 下载设置进「⋯」。
-// - macOS 档（宽窗）：列表在左；右侧 280 宽窗格放汇总、状态（带计数，Mail
-//   邮箱式）、类型 / 排序 / 分组 pull-down。
+// - 筛选（状态分段 + 类型 pull-down）在正文上方，由共用左栏组件画
+//   （`browse_rail.dart`，2026-12-25 浏览页重设计）；这里只有正文一列。
+// - 列表最上方是宿主横幅（网络问题，Apple 下一行橙色说明），然后一行「搜索框 ＋ ⋯」
+//   （作品聚焦 = 搜索框下一枚可清除 token），汇总组（总速度大数字 + 计数 + 执行设备
+//   token +「全部暂停」），任务按状态分组的 inset grouped 列表；排序 / 方向 / 分组 /
+//   折叠 / 选择 / 重试 / 清除已完成 / 下载设置进「⋯」。
 // - 「选择」= Apple 编辑模式：行首圆形勾选、底部批量栏（原 `_buildBatchBar`）。
 // - 行：右滑暂停 / 继续，左滑删除（原删除确认，含「同时删除文件」）。
 part of '../download_task_browser.dart';
 
 enum _AppleDownloadMenuCommand {
-  kind,
   sort,
   reverse,
   group,
@@ -27,12 +25,6 @@ enum _AppleDownloadMenuCommand {
   clearCompleted,
   settings,
 }
-
-/// macOS 档宽于此值（乘 [fushiAppleMacScale] 前）才分出右侧窗格。
-const double _kAppleDownloadSidePaneBreakpoint = 760;
-
-/// macOS 右侧窗格宽（乘 [fushiAppleMacScale] 前）。
-const double _kAppleDownloadSidePaneWidth = 280;
 
 /// 错峰进场只排前 8 行，之后的行与第 8 行同拍出现。
 const int _kAppleDownloadStaggerCap = 8;
@@ -52,91 +44,7 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
 
   // ───────────── 工具 ─────────────
 
-  Widget _applePullDown<T extends Object>({
-    required String id,
-    required String tooltip,
-    required String label,
-    required T selected,
-    required List<T> values,
-    required String Function(T) labelOf,
-    required ValueChanged<T> onSelected,
-    bool active = false,
-    String Function(T)? itemKeyOf,
-  }) => FushiOverflowMenu<T>(
-    key: ValueKey<String>(id),
-    tooltip: tooltip,
-    onSelected: onSelected,
-    padding: EdgeInsets.zero,
-    items: <PopupMenuEntry<T>>[
-      for (final T value in values)
-        FushiPopupMenuItem<T>(
-          key: itemKeyOf == null ? null : ValueKey<String>(itemKeyOf(value)),
-          value: value,
-          label: labelOf(value),
-          selected: selected == value,
-        ),
-    ],
-    child: FushiApplePopUpButtonFace(label: label, active: active),
-  );
-
-  Widget _appleStatusPullDown(Map<DownloadTaskStatusFilter, int> counts) =>
-      _applePullDown<DownloadTaskStatusFilter>(
-        id: 'download-task-status-filter',
-        tooltip: t.download_task_status_filter,
-        label: downloadTaskStatusFilterLabel(_statusFilter),
-        active: _statusFilter != DownloadTaskStatusFilter.all,
-        selected: _statusFilter,
-        values: DownloadTaskStatusFilter.values,
-        labelOf: (DownloadTaskStatusFilter filter) =>
-            '${downloadTaskStatusFilterLabel(filter)}  ${counts[filter] ?? 0}',
-        itemKeyOf: (DownloadTaskStatusFilter filter) =>
-            'download-task-status-${filter.name}',
-        onSelected: (DownloadTaskStatusFilter filter) =>
-            _update(() => _statusFilter = filter),
-      );
-
-  String _appleKindLabel(int value) => value < 0
-      ? t.download_task_kind_all
-      : downloadTaskKindLabel(DownloadTaskKind.values[value]);
-
-  Widget _appleKindPullDown() => _applePullDown<int>(
-    id: 'download-task-kind',
-    tooltip: t.download_task_kind_filter,
-    label: _appleKindLabel(_kind?.index ?? -1),
-    active: _kind != null,
-    selected: _kind?.index ?? -1,
-    values: <int>[
-      -1,
-      for (final DownloadTaskKind kind in DownloadTaskKind.values) kind.index,
-    ],
-    labelOf: _appleKindLabel,
-    onSelected: (int value) => _update(
-      () => _kind = value < 0 ? null : DownloadTaskKind.values[value],
-    ),
-  );
-
-  Widget _appleSortPullDown() => _applePullDown<DownloadTaskSort>(
-    id: 'download-task-sort',
-    tooltip: t.sort_by,
-    label: _sortLabel(_sort),
-    selected: _sort,
-    values: DownloadTaskSort.values,
-    labelOf: _sortLabel,
-    onSelected: (DownloadTaskSort value) => _update(() => _sort = value),
-  );
-
-  Widget _appleGroupPullDown() => _applePullDown<DownloadTaskGrouping>(
-    id: 'download-task-group',
-    tooltip: t.download_task_group_by,
-    label: _groupLabel(_grouping),
-    selected: _grouping,
-    values: DownloadTaskGrouping.values,
-    labelOf: _groupLabel,
-    onSelected: (DownloadTaskGrouping value) =>
-        _update(() => _grouping = value),
-  );
-
-  /// 「⋯」里点了类型 / 排序 / 分组：在同一锚点弹出第二层选项。
+  /// 「⋯」里点了排序 / 分组：在同一锚点弹出第二层选项。
   Future<void> _appleOpenChoice<T>(
     BuildContext anchor, {
     required List<T> values,
@@ -166,22 +74,6 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
     List<DownloadTaskEntry> rendered,
   ) {
     switch (command) {
-      case _AppleDownloadMenuCommand.kind:
-        unawaited(
-          _appleOpenChoice<int>(
-            anchor,
-            values: <int>[
-              -1,
-              for (final DownloadTaskKind kind in DownloadTaskKind.values)
-                kind.index,
-            ],
-            selected: _kind?.index ?? -1,
-            labelOf: _appleKindLabel,
-            onSelected: (int value) => _update(
-              () => _kind = value < 0 ? null : DownloadTaskKind.values[value],
-            ),
-          ),
-        );
       case _AppleDownloadMenuCommand.sort:
         unawaited(
           _appleOpenChoice<DownloadTaskSort>(
@@ -227,13 +119,11 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
     }
   }
 
-  /// 「⋯」菜单；[withFilters] = 类型 / 排序 / 分组也在里面（iOS 档；macOS 档
-  /// 它们在右侧窗格）。
+  /// 「⋯」菜单。
   Widget _appleMoreMenu(
     List<DownloadTaskEntry> visible,
-    List<DownloadTaskEntry> rendered, {
-    required bool withFilters,
-  }) {
+    List<DownloadTaskEntry> rendered,
+  ) {
     final bool canRetry = visible.any(
       (DownloadTaskEntry task) => task.actions.retry != null,
     );
@@ -262,31 +152,22 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
             onSelected: (_AppleDownloadMenuCommand command) =>
                 _appleOnMenu(anchor, command, visible, rendered),
             items: <PopupMenuEntry<_AppleDownloadMenuCommand>>[
-              if (withFilters) ...<PopupMenuEntry<_AppleDownloadMenuCommand>>[
-                item(
-                  _AppleDownloadMenuCommand.kind,
-                  FushiIcons.filterList,
-                  '${t.download_task_kind_label} · '
-                  '${_appleKindLabel(_kind?.index ?? -1)}',
-                ),
-                item(
-                  _AppleDownloadMenuCommand.sort,
-                  FushiIcons.sort,
-                  '${t.sort_by} · ${_sortLabel(_sort)}',
-                ),
-              ],
+              item(
+                _AppleDownloadMenuCommand.sort,
+                FushiIcons.sort,
+                '${t.sort_by} · ${_sortLabel(_sort)}',
+              ),
               item(
                 _AppleDownloadMenuCommand.reverse,
                 FushiIcons.swapVert,
                 t.download_task_sort_direction,
                 selected: _reverse,
               ),
-              if (withFilters)
-                item(
-                  _AppleDownloadMenuCommand.group,
-                  FushiIcons.collection,
-                  '${t.download_task_group_by} · ${_groupLabel(_grouping)}',
-                ),
+              item(
+                _AppleDownloadMenuCommand.group,
+                FushiIcons.collection,
+                '${t.download_task_group_by} · ${_groupLabel(_grouping)}',
+              ),
               if (_grouping != DownloadTaskGrouping.none)
                 item(
                   _AppleDownloadMenuCommand.collapse,
@@ -332,9 +213,8 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
   /// 工具行末尾：＋ 添加 与 ⋯；编辑模式时换成「完成」。
   List<Widget> _appleToolbarActions(
     List<DownloadTaskEntry> visible,
-    List<DownloadTaskEntry> rendered, {
-    required bool withFilters,
-  }) {
+    List<DownloadTaskEntry> rendered,
+  ) {
     if (_selectionMode) {
       return <Widget>[
         AppleDownloadTextAction(
@@ -355,7 +235,7 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
           icon: FushiIcons.add,
           onTap: widget.onAddTask,
         ),
-      _appleMoreMenu(visible, rendered, withFilters: withFilters),
+      _appleMoreMenu(visible, rendered),
     ];
   }
 
@@ -509,7 +389,6 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
     required List<DownloadTaskEntry> visible,
     required Map<String, List<DownloadTaskEntry>> groups,
     required List<DownloadTaskEntry> rendered,
-    required Map<DownloadTaskStatusFilter, int> statusCounts,
   }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
@@ -615,41 +494,29 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
 
     final MediaQueryData media = MediaQuery.of(context);
 
-    Widget scroller({required bool sidePane}) {
+    Widget scroller() {
       final Widget? token = _appleWorkFocusToken();
       final double gap = 8 * k;
       final Widget controls = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (sidePane)
-            Row(
-              children: <Widget>[
-                Expanded(child: _appleSearchField()),
-                SizedBox(width: gap),
-                ..._appleToolbarActions(visible, rendered, withFilters: false),
-              ],
-            )
-          else ...<Widget>[
-            _appleSearchField(),
-            SizedBox(height: gap),
-            Row(
-              children: <Widget>[
-                _appleStatusPullDown(statusCounts),
-                const Spacer(),
-                ..._appleToolbarActions(visible, rendered, withFilters: true),
-              ],
-            ),
-          ],
+          Row(
+            children: <Widget>[
+              Expanded(child: _appleSearchField()),
+              SizedBox(width: gap),
+              ..._appleToolbarActions(visible, rendered),
+            ],
+          ),
           if (token != null) ...<Widget>[SizedBox(height: gap), token],
-          if (!sidePane && hasSummary) ...<Widget>[
+          if (hasSummary) ...<Widget>[
             SizedBox(height: 3 * gap),
             _appleSummaryGroup(),
           ],
         ],
       );
       return FushiEntranceScope(
-        replayKey: _statusFilter,
+        replayKey: (_statusFilter, _kindFilter),
         child: MediaQuery(
           data: media.copyWith(
             padding: media.padding.copyWith(top: chromeInset),
@@ -684,143 +551,18 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
       );
     }
 
-    Widget sidePaneContent() {
-      final FushiAppleMetrics m = FushiAppleMetrics.of(context);
-      Widget header(String text) => Padding(
-        padding: EdgeInsetsDirectional.fromSTEB(
-          m.rowHorizontal,
-          m.groupSpacing,
-          m.rowHorizontal,
-          6,
-        ),
-        child: Text(text, style: m.footnoteStyle(context)),
-      );
-      Widget pullDownRow(String label, Widget pullDown) => ConstrainedBox(
-        constraints: BoxConstraints(minHeight: m.rowMinHeight),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: m.rowHorizontal),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: m.titleStyle(context),
-                ),
-              ),
-              pullDown,
-            ],
-          ),
-        ),
-      );
-      const List<DownloadTaskStatusFilter> filters =
-          DownloadTaskStatusFilter.values;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          if (hasSummary)
-            FushiStaggeredEntrance(index: 0, child: _appleSummaryGroup()),
-          FushiStaggeredEntrance(
-            index: 1,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                header(t.download_task_status_filter),
-                FushiAppleGroupSurface(
-                  key: const ValueKey<String>('download-task-status-filter'),
-                  child: Column(
-                    children: <Widget>[
-                      for (final DownloadTaskStatusFilter filter in filters)
-                        AppleDownloadFilterRow(
-                          key: ValueKey<String>(
-                            'download-task-status-${filter.name}',
-                          ),
-                          label: downloadTaskStatusFilterLabel(filter),
-                          count: statusCounts[filter] ?? 0,
-                          selected: _statusFilter == filter,
-                          onTap: () => _update(() => _statusFilter = filter),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          FushiStaggeredEntrance(
-            index: 2,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                header(t.download_task_display_section),
-                FushiAppleGroupSurface(
-                  child: Column(
-                    children: <Widget>[
-                      pullDownRow(
-                        t.download_task_kind_label,
-                        _appleKindPullDown(),
-                      ),
-                      pullDownRow(t.sort_by, _appleSortPullDown()),
-                      pullDownRow(
-                        t.download_task_group_by,
-                        _appleGroupPullDown(),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-
     return FushiSearchFocusKeys(
       focusNode: _searchFocus,
       controller: _search,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final bool sidePane =
-              fushiAppleUsesMacMetrics(context) &&
-              constraints.maxWidth >= _kAppleDownloadSidePaneBreakpoint * k;
-          final Widget main = sidePane
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Expanded(child: scroller(sidePane: true)),
-                    SizedBox(
-                      width: _kAppleDownloadSidePaneWidth * k,
-                      child: FushiEntranceScope(
-                        child: SingleChildScrollView(
-                          key: const ValueKey<String>(
-                            'download-task-side-pane',
-                          ),
-                          // 主列表才是主滚动视图（见 M3E 宽屏窗格同一注释）。
-                          primary: false,
-                          padding: EdgeInsets.fromLTRB(
-                            0,
-                            chromeInset + 8 * k,
-                            page,
-                            page + listBottomInset,
-                          ),
-                          child: sidePaneContent(),
-                        ),
-                      ),
-                    ),
-                  ],
-                )
-              : scroller(sidePane: false);
-          return Column(
-            children: <Widget>[
-              Expanded(child: main),
-              if (_selectionMode)
-                Padding(
-                  padding: EdgeInsets.only(bottom: bottomInset),
-                  child: _buildBatchBar(rendered),
-                ),
-            ],
-          );
-        },
+      child: Column(
+        children: <Widget>[
+          Expanded(child: scroller()),
+          if (_selectionMode)
+            Padding(
+              padding: EdgeInsets.only(bottom: bottomInset),
+              child: _buildBatchBar(rendered),
+            ),
+        ],
       ),
     );
   }

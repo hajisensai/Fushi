@@ -238,9 +238,9 @@ void main() {
         contains(r"ValueKey<String>('manga_mihon_extensions_${section.name}')"),
       );
       // 各域是可横滑的 TabBarView 页，经 _BrowseTabKeepAlive 保活（离屏不丢状态）。
-      expect(browse, contains('_BrowseSwipeSections<OnlineSourceKind>('));
+      expect(browse, contains('_BrowseSwipeSections<BrowseDomain>('));
       // 来源 / 扩展同在「在线源」页签里，按分区各自保活。
-      expect(browse, contains(r"'browse-${section.name}-${domain.name}'"));
+      expect(browse, contains(r"'browse-${section.name}-${kind.name}'"));
       expect(browse, contains('bool get wantKeepAlive => true;'));
     });
 
@@ -255,36 +255,19 @@ void main() {
       );
     });
 
-    test('来源 / 扩展 / 发现 / 下载的二级选择是标签页，不再是分段按钮', () {
+    test('内容域 / 任务·订阅是页头大标题，不再是正文上的分段或第二排页签', () {
       expect(browse, isNot(contains('FushiSegmentedStrip')));
-      // 裸 SegmentedButton（前面不是标识符字符，排除 adaptiveSegmentedButton）。
-      expect(
-        RegExp(r'(?<![A-Za-z_])SegmentedButton<').hasMatch(browse),
-        isFalse,
-      );
-      // 唯一例外：页头大字形态下「来源 / 扩展」排在内容域标签行右端，用设计系统
-      // 单选分段（[adaptiveSegmentedButton]，CLAUDE.md「分段选择用设计系统组件」）；
-      // 内容域本身仍是下面三处标签条。非页头形态（墨水屏）照旧是标签胶囊。
-      expect(
-        'adaptiveSegmentedButton<'.allMatches(browse),
-        hasLength(1),
-        reason: '只有「来源 / 扩展」这一处分段，别处的二级选择仍是标签页',
-      );
-      expect(
-        'ButtonSegment<OnlineSourcesSection>('.allMatches(browse),
-        hasLength(2),
-        reason: '分段只给「来源 / 扩展」两段用',
-      );
-      expect(
-        RegExp(r'ButtonSegment<(?!OnlineSourcesSection)').hasMatch(browse),
-        isFalse,
-      );
+      // 2026-12-25 重设计：「来源 / 扩展」分段整个去掉，换成在线源左栏三节
+      // （已装来源 / 扩展目录 / 仓库，browse_online_rail.dart）。
+      expect(browse, isNot(contains('SegmentedButton<')));
+      expect(browse, isNot(contains('ButtonSegment<')));
+      expect(browse, contains('BrowseOnlineRail('));
       expect(
         RegExp(
-          r'_BrowseSwipeSections<(?:OnlineSourceKind|_DownloadsResourceDomain|BrowseDownloadsSection)>\(',
+          r'_BrowseSwipeSections<(?:BrowseDomain|BrowseDownloadsSection)>\(',
         ).allMatches(browse),
         hasLength(3),
-        reason: '来源 / 扩展共用一处 + 发现 + 下载，共三处二级标签条',
+        reason: '在线源 + 发现 + 下载，共三处二级横滑页面',
       );
       // One additional generic constructor belongs only to the explicit
       // widget-test seam. Keep a total budget so new production domains cannot
@@ -301,20 +284,13 @@ void main() {
         RegExp(r'_BrowseSwipeSections<T>\(').allMatches(seam),
         hasLength(1),
       );
-      expect(
-        'secondary: true'.allMatches(browse),
-        hasLength(1),
-        reason:
-            '三处二级标签条共用 _BrowseSwipeSections 里同一份 secondary tabs；'
-            '在线源的来源 / 扩展切换已挪到顶栏右上角的浮动胶囊（2026-10-30），'
-            '不再是第二排页签',
-      );
+      expect(browse, isNot(contains('secondary: true')), reason: '不得再长出第二排页签');
       for (final String key in <String>[
-        r"'browse-${tab.name}-domain-picker'",
+        "'browse-sources-domain-picker'",
         "'downloads-resource-type-picker'",
         "'browse-downloads-section-picker'",
       ]) {
-        expect(browse, contains(key), reason: '二级标签条保留稳定 key：$key');
+        expect(browse, contains(key), reason: '大标题一排保留稳定 key：$key');
       }
     });
   });
