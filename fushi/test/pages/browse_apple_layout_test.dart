@@ -6,12 +6,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
-import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_media.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_layout.dart';
-import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart'
-    show DiscoveryShelf;
+import 'package:fushi/src/pages/implementations/discovery/discovery_poster_card.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlock;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -22,8 +20,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 ///   BrowsePage 一挂就要 Mihon / LNReader manager 与数据库目录，见
 ///   browse_handoff_shared_domain_test 的说明）；
 /// - 第三层筛选是 pull-down（菜单选值回调）；
-/// - 宽屏货架可横滑；
-/// - 来源行焦点 + Enter 触发。
+/// - 海报卡 / 海报排按外观分派，可横滑、焦点 + Enter 触发。
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -101,7 +98,7 @@ void main() {
         'lib/src/pages/implementations/browse/apple/apple_browse_layout.part.dart',
         'lib/src/pages/implementations/discovery/apple/apple_video_discovery.part.dart',
         'lib/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart',
-        'lib/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart',
+        'lib/src/pages/implementations/discovery/apple/apple_discovery_media.dart',
       ];
       for (final String path in files) {
         final String src = File(path).readAsStringSync();
@@ -115,28 +112,6 @@ void main() {
         expect(src, isNot(contains('discoverySourceColors')), reason: path);
       }
     });
-  });
-
-  testWidgets('来源行：焦点 + Enter 触发（手柄 / 键盘可达）', (WidgetTester tester) async {
-    int taps = 0;
-    await pump(
-      tester,
-      ListView(
-        children: <Widget>[
-          AppleDiscoverySourceRow(
-            name: 'Source A',
-            caption: 'EN',
-            onTap: () => taps++,
-          ),
-        ],
-      ),
-      glass: true,
-    );
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(taps, 1);
   });
 
   testWidgets('第三层筛选是 pull-down：显示当前值，选菜单项回调新值', (WidgetTester tester) async {
@@ -166,146 +141,99 @@ void main() {
     expect(find.text('Audiobook'), findsOneWidget);
   });
 
-  testWidgets('宽屏货架（macOS 档）可横滑，悬停箭头包在货架外', (WidgetTester tester) async {
-    await pump(
-      tester,
-      Align(
-        alignment: Alignment.topCenter,
-        child: AppleDiscoveryLockupStrip(
-          horizontalInset: 24,
-          children: <Widget>[
-            for (int i = 0; i < 12; i++)
-              AppleDiscoveryLockup(
-                key: ValueKey<String>('lockup-$i'),
-                name: 'Source $i',
-                caption: 'EN',
-                actionLabel: 'Browse',
-                onTap: () {},
-              ),
-          ],
-        ),
-      ),
-      glass: true,
-      platform: TargetPlatform.macOS,
-      size: const Size(1000, 700),
-    );
-    expect(find.byType(AppleShelfHoverArrows), findsOneWidget);
-    final ScrollableState scrollable = tester.state<ScrollableState>(
-      find.byType(Scrollable).first,
-    );
-    expect(scrollable.position.axis, Axis.horizontal);
-    expect(scrollable.position.maxScrollExtent, greaterThan(0));
-    await tester.drag(find.byType(Scrollable).first, const Offset(-400, 0));
-    await tester.pump(const Duration(seconds: 1));
-    expect(scrollable.position.pixels, greaterThan(0));
-  });
-
-  group('媒体条目（视频 / 漫画 / 书共用件）Apple 分派', () {
+  group('海报件 Apple 分派', () {
     Widget card({VoidCallback? onTap}) => SizedBox(
       width: 140,
       height: 320,
-      child: DiscoveryCoverCard(
-        key: const ValueKey<String>('card'),
+      child: DiscoveryPosterCard(
         title: 'Work A',
         subtitle: '8.4 · 2026',
-        leadingIcon: Icons.star_rounded,
         cover: const DiscoveryImageCover(image: null),
         onTap: onTap,
       ),
     );
 
-    testWidgets('Apple 下是海报卡（无取色色块拼贴）', (WidgetTester tester) async {
-      await pump(tester, Center(child: card(onTap: () {})), glass: true);
-      expect(find.byType(AppleDiscoveryPosterCard), findsOneWidget);
-      expect(find.byType(FushiCoverBlock), findsNothing);
-      expect(find.text('Work A'), findsWidgets);
-      expect(find.text('8.4 · 2026'), findsOneWidget);
-    });
+    for (final bool glass in <bool>[true, false]) {
+      final String skin = glass ? 'Apple' : 'M3E';
 
-    testWidgets('M3E 下仍是色块媒体块', (WidgetTester tester) async {
-      await pump(tester, Center(child: card(onTap: () {})), glass: false);
-      expect(find.byType(AppleDiscoveryPosterCard), findsNothing);
-      expect(find.byType(FushiCoverBlock), findsOneWidget);
-    });
+      testWidgets('$skin：平海报卡，不铺取色色块', (WidgetTester tester) async {
+        await pump(
+          tester,
+          Center(child: card(onTap: () {})),
+          glass: glass,
+        );
+        expect(
+          find.byType(AppleDiscoveryPosterCard),
+          glass ? findsOneWidget : findsNothing,
+        );
+        expect(find.byType(FushiCoverBlock), findsNothing);
+        expect(find.text('Work A'), findsWidgets);
+        expect(find.text('8.4 · 2026'), findsOneWidget);
+      });
 
-    testWidgets('海报卡焦点 + Enter 打开', (WidgetTester tester) async {
-      int taps = 0;
-      await pump(tester, Center(child: card(onTap: () => taps++)), glass: true);
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(taps, 1);
-    });
+      testWidgets('$skin：海报卡焦点 + Enter 打开', (WidgetTester tester) async {
+        int taps = 0;
+        await pump(
+          tester,
+          Center(child: card(onTap: () => taps++)),
+          glass: glass,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(taps, 1);
+      });
 
-    testWidgets('货架：Apple 是海报货架（横滑 + 悬停箭头），M3E 原样', (
-      WidgetTester tester,
-    ) async {
-      Widget shelf() => SingleChildScrollView(
-        child: DiscoveryShelf(
-          title: 'Hot',
-          itemWidth: 300,
-          itemCount: 12,
-          trailing: DiscoveryViewAllButton(onPressed: () {}),
-          itemBuilder: (BuildContext context, int index) => DiscoveryCoverCard(
-            title: 'Work $index',
-            cover: const DiscoveryImageCover(image: null),
-            onTap: () {},
-          ),
-        ),
-      );
-      await pump(
-        tester,
-        shelf(),
-        glass: true,
-        platform: TargetPlatform.macOS,
-        size: const Size(1000, 800),
-      );
-      expect(find.byType(AppleDiscoveryPosterShelf), findsOneWidget);
-      expect(find.byType(AppleShelfHoverArrows), findsOneWidget);
-      expect(find.byType(AppleShelfViewAllButton), findsOneWidget);
-      final Finder horizontal = find.byWidgetPredicate(
-        (Widget w) => w is Scrollable && w.axisDirection == AxisDirection.right,
-      );
-      final ScrollableState state = tester.state<ScrollableState>(
-        horizontal.first,
-      );
-      expect(state.position.maxScrollExtent, greaterThan(0));
-      await tester.drag(horizontal.first, const Offset(-400, 0));
-      await tester.pump(const Duration(seconds: 1));
-      expect(state.position.pixels, greaterThan(0));
-
-      await pump(tester, shelf(), glass: false, size: const Size(1000, 800));
-      expect(find.byType(AppleDiscoveryPosterShelf), findsNothing);
-      expect(find.byType(AppleShelfViewAllButton), findsNothing);
-    });
-
-    testWidgets('首块横幅：Apple 是大图横幅，Enter 打开', (WidgetTester tester) async {
-      int opens = 0;
-      await pump(
-        tester,
-        ListView(
-          children: <Widget>[
-            DiscoveryHeroBanner(
-              title: 'Hero work',
-              eyebrow: 'Hot',
-              rank: 1,
-              metaParts: const <String>['2026', '★ 8.4'],
-              onOpen: () => opens++,
+      testWidgets('$skin：宽屏海报排可横滑，行高装得下整张卡', (WidgetTester tester) async {
+        await pump(
+          tester,
+          Align(
+            alignment: Alignment.topCenter,
+            child: DiscoveryPosterRow(
+              itemCount: 12,
+              itemBuilder: (BuildContext context, int index) =>
+                  DiscoveryPosterCard(
+                    title: 'Work $index',
+                    subtitle: '2026',
+                    cover: const DiscoveryImageCover(image: null),
+                    onTap: () {},
+                  ),
             ),
-          ],
-        ),
-        glass: true,
-      );
-      expect(find.byType(AppleDiscoveryHeroBanner), findsOneWidget);
-      expect(find.byType(FushiCoverBlock), findsNothing);
-      expect(find.text('Hero work'), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(opens, 1);
-    });
+          ),
+          glass: glass,
+          platform: glass ? TargetPlatform.macOS : TargetPlatform.windows,
+          size: const Size(1000, 800),
+        );
+        expect(tester.takeException(), isNull);
+        final ScrollableState state = tester.state<ScrollableState>(
+          find.byType(Scrollable).first,
+        );
+        expect(state.position.axis, Axis.horizontal);
+        expect(state.position.maxScrollExtent, greaterThan(0));
+        await tester.drag(find.byType(Scrollable).first, const Offset(-400, 0));
+        await tester.pump(const Duration(seconds: 1));
+        expect(state.position.pixels, greaterThan(0));
+      });
+
+      testWidgets('$skin：行尾「查看全部」焦点 + Enter 触发', (WidgetTester tester) async {
+        int opens = 0;
+        await pump(
+          tester,
+          Center(child: DiscoveryViewAllButton(onPressed: () => opens++)),
+          glass: glass,
+        );
+        expect(
+          find.byType(AppleShelfViewAllButton),
+          glass ? findsOneWidget : findsNothing,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(opens, 1);
+      });
+    }
 
     test('视频发现 Apple 画法不再用 Material 弹出菜单 / chip 行做筛选', () {
       final String part = File(

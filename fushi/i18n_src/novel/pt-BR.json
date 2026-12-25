@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "Os capítulos carregados a partir de agora mantêm as quebras de linha originais da fonte",
   "novel_source_merge_line_breaks_on_hint": "As quebras de linha dentro das frases serão juntadas nos capítulos carregados a partir de agora",
   "novel_source_no_results": "Nenhuma novel encontrada.",
-  "novel_source_search_hint": "Pesquisar novels",
   "novel_sources_state_load_failed": "Não foi possível ler suas fontes e repositórios de romances (detalhes no log de erros). Nada pode ser alterado até que sejam lidos.",
   "novel_status_cancelled": "Cancelada",
   "novel_status_completed": "Concluída",

@@ -159,7 +159,6 @@ class _NextVolumeRow extends StatelessWidget {
                     showIcon: false,
                     child: DiscoveryImageCover(
                       image: entry.cover,
-                      shape: DiscoveryCoverShape.book,
                       title: suggestion.anchor.title,
                     ),
                   ),

@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "Главы, загруженные с этого момента, сохранят исходные переносы строк источника",
   "novel_source_merge_line_breaks_on_hint": "В главах, загруженных с этого момента, переносы строк внутри предложений будут объединены",
   "novel_source_no_results": "Романы не найдены.",
-  "novel_source_search_hint": "Поиск романов",
   "novel_sources_state_load_failed": "Не удалось прочитать ваши источники новелл и репозитории (подробности в журнале ошибок). Пока они не прочитаны, ничего изменить нельзя.",
   "novel_status_cancelled": "Отменён",
   "novel_status_completed": "Завершён",

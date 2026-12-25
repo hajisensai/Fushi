@@ -247,7 +247,7 @@
   "download_task_kind_all": "すべての種類",
   "download_task_kind_filter": "種類で絞り込む",
   "download_task_kind_label": "種類",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "文字起こし",
   "download_task_lifecycle_active": "進行中",
   "download_task_lifecycle_cancelled": "キャンセル済み",
   "download_task_lifecycle_completed": "完了",

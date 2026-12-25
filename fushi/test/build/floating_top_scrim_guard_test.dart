@@ -121,7 +121,7 @@ void main() {
       // 曾经各页各写一份「底色 → 透明」两色线性渐变（线性渐变末端斜率突变，
       // 在模糊背景上是一道看得见的 Mach 带）。
       final String discovery = File(
-        'lib/src/pages/implementations/discovery/discovery_hero_carousel.dart',
+        'lib/src/pages/implementations/discovery/discovery_scroll_top_fade.dart',
       ).readAsStringSync();
       expect(discovery.contains('FushiTopFadeScrim('), isTrue);
     });
@@ -203,7 +203,7 @@ void main() {
         'lib/src/utils/components/fushi_floating_chrome.dart',
         'lib/src/utils/components/fushi_material_components.dart',
         'lib/src/utils/components/glass/fushi_glass_bars.dart',
-        'lib/src/pages/implementations/discovery/discovery_hero_carousel.dart',
+        'lib/src/pages/implementations/discovery/discovery_scroll_top_fade.dart',
         // Narrow settings owns its header without the embedded page shell.
         'lib/src/settings/settings_home_page.dart',
         // The shared detail shell owns one scrim above its scrolling body.
@@ -225,7 +225,6 @@ void main() {
       // FushiAppBar 页必须 extendBodyBehindAppBar，背景从窗口顶端画起。
       // 白名单里的渐变是卡片 / 发现卡的局部遮罩，不是页面顶部。
       const Set<String> allowed = <String>{
-        'lib/src/pages/implementations/discovery/discovery_layout.dart',
         'lib/src/pages/implementations/games_library_page.dart',
       };
       final List<String> offenders = <String>[];

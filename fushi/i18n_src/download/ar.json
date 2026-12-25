@@ -247,7 +247,7 @@
   "download_task_kind_all": "كل الأنواع",
   "download_task_kind_filter": "تصفية حسب النوع",
   "download_task_kind_label": "النوع",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "التفريغ النصي",
   "download_task_lifecycle_active": "قيد التنفيذ",
   "download_task_lifecycle_cancelled": "مُلغى",
   "download_task_lifecycle_completed": "مكتمل",

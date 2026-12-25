@@ -247,7 +247,7 @@
   "download_task_kind_all": "모든 유형",
   "download_task_kind_filter": "유형별 필터",
   "download_task_kind_label": "유형",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "전사",
   "download_task_lifecycle_active": "진행 중",
   "download_task_lifecycle_cancelled": "취소됨",
   "download_task_lifecycle_completed": "완료됨",

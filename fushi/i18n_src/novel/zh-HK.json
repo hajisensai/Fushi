@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "之後載入的章節會保留來源網站原本的換行",
   "novel_source_merge_line_breaks_on_hint": "之後載入的章節會把句中折行接回去",
   "novel_source_no_results": "沒有找到小説。",
-  "novel_source_search_hint": "搜尋小説",
   "novel_sources_state_load_failed": "讀取小說來源與倉庫列表失敗（詳見錯誤日誌）。讀取成功前無法作任何改動。",
   "novel_status_cancelled": "已中止",
   "novel_status_completed": "已完結",

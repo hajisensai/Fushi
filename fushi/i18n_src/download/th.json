@@ -247,7 +247,7 @@
   "download_task_kind_all": "ทุกประเภท",
   "download_task_kind_filter": "กรองตามประเภท",
   "download_task_kind_label": "ประเภท",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "ถอดเสียง",
   "download_task_lifecycle_active": "กำลังดำเนินการ",
   "download_task_lifecycle_cancelled": "ยกเลิกแล้ว",
   "download_task_lifecycle_completed": "เสร็จสิ้น",

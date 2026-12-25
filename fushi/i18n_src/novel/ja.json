@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "今後読み込む章では、ソースの元の改行を保持します",
   "novel_source_merge_line_breaks_on_hint": "今後読み込む章では、文の途中の改行を結合します",
   "novel_source_no_results": "小説が見つかりません。",
-  "novel_source_search_hint": "小説を検索",
   "novel_sources_state_load_failed": "小説ソースとリポジトリを読み込めませんでした（詳細はエラーログを参照）。読み込めるまでは何も変更できません。",
   "novel_status_cancelled": "打ち切り",
   "novel_status_completed": "完結済み",

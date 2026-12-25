@@ -247,7 +247,7 @@
   "download_task_kind_all": "Alle Typen",
   "download_task_kind_filter": "Nach Typ filtern",
   "download_task_kind_label": "Typ",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "Transkription",
   "download_task_lifecycle_active": "In Bearbeitung",
   "download_task_lifecycle_cancelled": "Abgebrochen",
   "download_task_lifecycle_completed": "Abgeschlossen",

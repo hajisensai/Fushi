@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart';
-import 'package:fushi/src/pages/implementations/discovery/discovery_source_block.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_source_glyph.dart';
 import 'package:fushi/src/models/app_model.dart' show buildFushiColorScheme;
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
@@ -11,13 +11,8 @@ import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 拼贴改版「发现」的来源色块（设计稿 DI2 / DI6 / DI17 / DI19）：
-///
-/// - 漫画首块右侧放置顶源，没有置顶就放前 2 个启用源；网格里不重复；
-/// - 来源排序只按「置顶在前 + 现有顺序」（不做「最近使用」）；
-/// - 同一来源各处同色（色相按来源 id 共享，兜底是源名哈希）；
-/// - 失败态在块内给「无法连接 · 重试」，末尾「添加来源」块只做跳转；
-/// - 来源块可用键盘激活（焦点驱动，不用 tester.tap）。
+/// - 漫画来源排序只按「置顶在前 + 现有顺序」（不做「最近使用」）；
+/// - 导入页的来源身份色：同一来源各处同色（色相按来源 id 共享，兜底是源名哈希）。
 MangaOnlineSourceRow _mihon(String id, {bool pinned = false, int order = 0}) =>
     MangaOnlineSourceRow(
       mediaKind: 'manga',
@@ -81,53 +76,40 @@ void main() {
       );
       expect(a, b);
       expect(a, fushiGeneratedCoverHue('MangaDex'));
-      expect(
-        DiscoverySourceHues.instance.originOf('mihon:pkg:a'),
-        DiscoverySourceHueOrigin.nameHash,
-      );
     });
 
-    test('图标取色走封面卡同一份取色缓存；取不到色（全透明 / 加载失败）落到下一档', () async {
+    test('取色走封面卡同一份取色缓存；取不到色（全透明 / 加载失败）停在源名哈希', () async {
       // 取色结果直接登记进 coverColorSchemeCache（真实路径里是 Rust 内核的取色），
       // 测的是来源色表消费的是这份缓存、而不是框架另一套量化。
-      final MemoryImage icon = MemoryImage(Uint8List.fromList(<int>[1]));
+      final MemoryImage blank = MemoryImage(Uint8List.fromList(<int>[1]));
       final MemoryImage cover = MemoryImage(Uint8List.fromList(<int>[2]));
       const int red = 0xFFD03A2F;
-      coverColorSchemeCache.debugStoreSeed(icon, null);
+      coverColorSchemeCache.debugStoreSeed(blank, null);
       coverColorSchemeCache.debugStoreSeed(cover, red);
       final DiscoverySourceHues hues = DiscoverySourceHues.instance;
 
-      hues.offer(
-        sourceId: 'mihon:pkg:tint',
-        image: icon,
-        origin: DiscoverySourceHueOrigin.icon,
-      );
+      hues.offer(sourceId: 'media-source-blank', cover: blank);
       await pumpEventQueue();
       expect(
-        hues.originOf('mihon:pkg:tint'),
-        DiscoverySourceHueOrigin.nameHash,
-        reason: '图标没有可用像素：这一档记失败，不染成框架兜底的谷歌蓝',
+        hues.hueOf(sourceId: 'media-source-blank', name: 'Blank'),
+        fushiGeneratedCoverHue('Blank'),
+        reason: '封面没有可用像素：停在源名哈希，不染成框架兜底的谷歌蓝',
       );
 
-      hues.offer(
-        sourceId: 'mihon:pkg:tint',
-        image: cover,
-        origin: DiscoverySourceHueOrigin.cover,
-      );
+      hues.offer(sourceId: 'media-source-tint', cover: cover);
       await pumpEventQueue();
-      expect(hues.originOf('mihon:pkg:tint'), DiscoverySourceHueOrigin.cover);
       final double expected = HSLColor.fromColor(
         buildFushiColorScheme(
           seedColor: const Color(red),
           brightness: Brightness.light,
         ).primary,
       ).hue;
-      expect(hues.hueOf(sourceId: 'mihon:pkg:tint', name: 'Tint'), expected);
+      expect(hues.hueOf(sourceId: 'media-source-tint', name: 'Tint'), expected);
     });
 
-    testWidgets('结果行 glyph 与来源块同一配色', (WidgetTester tester) async {
-      late Color blockGlyph;
-      late Color rowGlyph;
+    testWidgets('同一来源的两处取到同一配色', (WidgetTester tester) async {
+      late Color first;
+      late Color second;
       await tester.pumpWidget(
         _wrap(
           Column(
@@ -136,7 +118,7 @@ void main() {
                 sourceId: 'erogame',
                 name: 'erogame.space',
                 builder: (BuildContext context, FushiCoverBlockColors colors) {
-                  blockGlyph = colors.onContainer;
+                  first = colors.onContainer;
                   return const SizedBox.shrink();
                 },
               ),
@@ -144,7 +126,7 @@ void main() {
                 sourceId: 'erogame',
                 name: 'erogame.space',
                 builder: (BuildContext context, FushiCoverBlockColors colors) {
-                  rowGlyph = colors.onContainer;
+                  second = colors.onContainer;
                   return const SizedBox.shrink();
                 },
               ),
@@ -152,7 +134,7 @@ void main() {
           ),
         ),
       );
-      expect(blockGlyph, rowGlyph);
+      expect(first, second);
     });
   });
 }

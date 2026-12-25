@@ -247,7 +247,7 @@
   "download_task_kind_all": "Все типы",
   "download_task_kind_filter": "Фильтр по типу",
   "download_task_kind_label": "Тип",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "Транскрипция",
   "download_task_lifecycle_active": "Выполняется",
   "download_task_lifecycle_cancelled": "Отменено",
   "download_task_lifecycle_completed": "Завершено",

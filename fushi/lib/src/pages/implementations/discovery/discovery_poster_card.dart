@@ -57,7 +57,7 @@ final class _PosterSkin implements FushiSkinStyle {
     apple: () => _PosterSkin(
       pageInset: appleDiscoveryPageInset(context),
       extent: (BuildContext context, double width) =>
-          appleDiscoveryTileHeight(context, width: width, titleMaxLines: 1),
+          appleDiscoveryTileHeight(context, width: width),
     ),
   );
 
@@ -130,7 +130,6 @@ class DiscoveryPosterCard extends StatelessWidget {
       title: title,
       cover: cover,
       subtitle: subtitle,
-      titleMaxLines: 1,
       onTap: onTap,
       focusId: focusId,
     ),

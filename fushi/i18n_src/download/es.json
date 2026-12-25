@@ -247,7 +247,7 @@
   "download_task_kind_all": "Todos los tipos",
   "download_task_kind_filter": "Filtrar por tipo",
   "download_task_kind_label": "Tipo",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "Transcripción",
   "download_task_lifecycle_active": "En progreso",
   "download_task_lifecycle_cancelled": "Cancelado",
   "download_task_lifecycle_completed": "Completado",

@@ -397,7 +397,6 @@
   "manga_global_search_hint": "Buscar en todas las fuentes activas",
   "manga_global_search_no_sources": "Aún no hay fuentes de manga habilitadas. Añade una en la pestaña Explorar.",
   "manga_global_search_open_sources": "Ir a Explorar",
-  "manga_global_search_prompt": "Escriba un título para buscar en todas las fuentes de manga activas a la vez.",
   "manga_global_search_title": "Buscar en todas las fuentes",
   "manga_google_lens_disclosure_accept": "Aceptar e iniciar OCR",
   "manga_google_lens_disclosure_body": "Reconocer este manga envía una copia JPEG reducida de cada página sin texto OCR a Google. Los resultados se almacenan en caché en este dispositivo. El endpoint es no oficial y puede dejar de funcionar. Nada se sube a menos que acepte.",

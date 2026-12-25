@@ -397,7 +397,6 @@
   "manga_global_search_hint": "بحث في كل مصدر مُفعّل",
   "manga_global_search_no_sources": "لا توجد مصادر مانغا مفعّلة بعد. أضف واحدًا من تبويب التصفح.",
   "manga_global_search_open_sources": "الذهاب إلى التصفح",
-  "manga_global_search_prompt": "اكتب عنواناً للبحث في جميع مصادر المانغا المُفعّلة دفعة واحدة.",
   "manga_global_search_title": "بحث في جميع المصادر",
   "manga_google_lens_disclosure_accept": "موافقة وبدء OCR",
   "manga_google_lens_disclosure_body": "التعرف على هذه المانغا يُرسل نسخة JPEG مصغّرة من كل صفحة بدون نص OCR إلى Google. يتم تخزين النتائج مؤقتاً على هذا الجهاز. نقطة النهاية غير رسمية وقد تتوقف عن العمل. لا يُرفع شيء دون موافقتك.",

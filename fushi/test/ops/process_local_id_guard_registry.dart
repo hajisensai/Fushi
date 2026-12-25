@@ -642,8 +642,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'dictionary name',
   'lib/src/pages/implementations/dictionary_popup_resource_source.dart#RemoteDictionaryPopupResources._media':
       'media url from the remote dictionary',
-  'lib/src/pages/implementations/discovery/discovery_source_block.dart#DiscoverySourceHues._pending':
-      'discovery source id',
   'lib/src/pages/implementations/example_sentences_dialog_page.dart#_ExampleSentencesDialogPageState._valuesSelected':
       'row index of the dialog',
   'lib/src/pages/implementations/game_statistics_page.dart#_GameStatisticsPageState._byDay':

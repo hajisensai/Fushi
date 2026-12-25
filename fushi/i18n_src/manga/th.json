@@ -397,7 +397,6 @@
   "manga_global_search_hint": "ค้นหาทุกแหล่งที่เปิดใช้งาน",
   "manga_global_search_no_sources": "ยังไม่มีแหล่งมังงะที่เปิดใช้งาน เพิ่มได้ที่แท็บเรียกดู",
   "manga_global_search_open_sources": "ไปที่เรียกดู",
-  "manga_global_search_prompt": "พิมพ์ชื่อเรื่องเพื่อค้นหาทุกแหล่งมังงะที่เปิดใช้งานพร้อมกัน",
   "manga_global_search_title": "ค้นหาทุกแหล่ง",
   "manga_google_lens_disclosure_accept": "ยินยอมและเริ่ม OCR",
   "manga_google_lens_disclosure_body": "การรู้จำมังงะนี้จะส่งสำเนา JPEG ขนาดลดของแต่ละหน้าโดยไม่มีข้อความ OCR ไปยัง Google ผลลัพธ์ถูกแคชบนอุปกรณ์นี้ endpoint นี้ไม่เป็นทางการและอาจหยุดทำงาน จะไม่มีอะไรถูกอัปโหลดจนกว่าคุณจะยินยอม",

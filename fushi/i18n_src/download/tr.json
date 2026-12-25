@@ -247,7 +247,7 @@
   "download_task_kind_all": "Tüm türler",
   "download_task_kind_filter": "Türe göre filtrele",
   "download_task_kind_label": "Tür",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "Yazıya dökme",
   "download_task_lifecycle_active": "Devam ediyor",
   "download_task_lifecycle_cancelled": "İptal edildi",
   "download_task_lifecycle_completed": "Tamamlandı",
