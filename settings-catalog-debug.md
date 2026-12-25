@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1035 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1038 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -38,7 +38,7 @@ How to read this:
 | `general.media_backup_restore` | Restore encrypted backup | 恢复加密备份 | Title privacy | action |  |  | Restore to a new folder and add it as a locked source. Files on disk will be readable. Choose a local folder outside shared or synced folders. · *only on windows, macos* |
 | `general.archive_passwords_clear` | Clear remembered archive passwords | 清除已记住的压缩包密码 | Title privacy | action |  |  | Passwords saved with “Remember password” when importing encrypted zip / 7z / rar archives · *destructive* |
 | `appearance.nsfw_blur_covers` | Blur NSFW covers | 模糊 NSFW 封面 | Title privacy | bool |  | `true` | Covers of titles marked NSFW (title menu › Privacy; games also follow Adult title), and of everything in an NSFW collection, are blurred in the library and on Continue cards. |
-| `appearance.nsfw_blur_card_images` | Blur card images too | 制卡图片也模糊 | Title privacy | bool |  | `false` | Cards mined from an NSFW book or manga get a blurred cover or page image. The blurred image is what gets saved in the card, so turning NSFW off later does not restore cards already made. |
+| `appearance.nsfw_blur_card_images` | Blur card images too | 制卡图片也模糊 | Title privacy | bool |  | `false` | Images on cards made from NSFW books, manga and music stay blurred. Tap one to view the original; close it to blur it again. The card stores the original image, and only the Lapis and Fushi card templates blur it. |
 | `general.discord_presence_enabled` | Show my activity on Discord | 在 Discord 上显示我的动态 | Discord activity | bool |  | `false` | Turning this off clears your status right away. |
 | `general.discord_presence_detail` | How much to show | 显示多少 | Discord activity | choice | `full`, `title`, `kind` | `full` | Applies to every activity. |
 | `general.discord_presence_name` | Name in your status | 状态里的名字 | Discord activity | choice | `fushi`, `title`, `none` | `fushi` | What follows “Playing”, “Watching” or “Listening to”. Neither also hides the Fushi icons. |
@@ -291,7 +291,7 @@ How to read this:
 | `reading_controls.continuous_chapter_turn_resistance` | Chapter turn resistance | 切章拉动阻力（切章阻尼） | Page turning & gestures | choice | `low`, `standard`, `high` | `standard` | How far you pull past the start or end of a chapter before scrolling turns to the next one |
 | `reading_controls.continuous_seamless_chapters` | Seamless chapters | 章节无缝衔接 | Page turning & gestures | bool |  | `false` | Keep the previous and next chapters loaded so scrolling flows across chapter boundaries without reloading |
 | `reading_controls.highlight_on_tap` | Look up words on tap | 单击查词 | Page turning & gestures | bool |  | `true` | When off, tapping text works like tapping blank space (turn pages, show the menu); long-press to select a word and look it up. |
-| `reading_controls.invert_volume_buttons` | Invert volume buttons | 反转音量键方向 | Page turning & gestures | bool |  | `false` |  |
+| `reading_controls.invert_volume_buttons` | Invert volume buttons | 反转音量键方向 | Page turning & gestures | bool |  | `false` | *only on android* |
 | `reading_controls.invert_swipe_direction` | Invert swipe page turn direction | 反转滑动翻页方向 | Page turning & gestures | bool |  | `true` |  |
 | `reading_controls.reverse_arrow_page_turn` | Reverse keyboard left/right page-turn direction | 反转键盘左右键翻页方向 | Page turning & gestures | bool |  | `false` |  |
 | `reading_controls.toolbar_style` | Toolbar style | 工具栏样式 | Toolbar | choice | `floating`, `docked` | `floating` | Floating toolbars hover over the page and hide with a tap; docked bars span the full width. |
@@ -325,7 +325,7 @@ How to read this:
 | `listening.media_notification` | Show media notification | 显示媒体通知 | Playback | bool |  | `true` | When off, a minimal notification (title and play/pause only) stays during playback so the system doesn't stop audio in the background. |
 | `listening.volume_key_sentence_nav` | Volume key sentence navigation | 音量键句子导航 | Playback | bool |  | `true` | Use the volume keys to jump to the previous or next sentence. · *only on android* |
 | `listening.audiobook_jump_threshold` | Return-to-position jump distance | 返回原位置的跳转距离 | Playback | choice | `15`, `30`, `60`, `120`, `300`, `600`, `900`, `1800` | `120` | Audio jumps at least this far (dragging the progress bar, tapping a sentence, chapter jumps) offer a return-to-position pill |
-| `listening.relisten_normal_speed` | Normal speed when jumping back | 往回跳时用原速重听 | Playback | bool |  | `true` | When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns |
+| `listening.relisten_normal_speed` | Normal speed when jumping back | 往回跳时用原速重听 | Playback | bool |  | `false` | When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns |
 | `reading_controls.invert_audiobook_skip_direction` | Invert bottom-bar skip buttons | 反转底栏前进后退按钮 | Playback | bool |  | `false` | Swap the previous and next sentence buttons in the bottom bar. |
 | `listening.image_pause` | Pause on image | 图片暂停 | Playback | number | 0.0 – 60.0 | `0.0` | Auto-pause when an image appears during playback. |
 | `listening.page_split_follow` | Sentences split across pages | 跨页句子 | Playback | choice | `next_sentence`, `page_edge`, `line_advance` | `page_edge` | Applies when Follow audio is on. Decides how the page moves when the current sentence does not fit on it. Advance by lines keeps the page and shifts it by just the lines the sentence needs. |
@@ -409,7 +409,7 @@ How to read this:
 | `video.playback.entry_orientation` | Orientation when opening videos | 进入视频时的方向 | Picture and subtitles › Picture and quality › Scaling and aspect ratio | choice | `landscape`, `video_aspect`, `sensor` | `landscape` | Switch any time with the rotate button in the player · *only on android, ios* |
 | `video.playback.portrait_subtitle_list` | Subtitle list in portrait | 竖屏时显示字幕列表 | Picture and subtitles › Picture and quality › Scaling and aspect ratio | bool |  | `true` | Video on top, the current line and subtitle list below · *only on android, ios* |
 | `video.playback.background_play` | Keep playing audio in background | 后台继续播放声音 | Picture and subtitles › Picture and quality › Scaling and aspect ratio | bool |  | `false` | Sound keeps playing after you leave the app or lock the screen; the picture comes back when you return · *only on android, ios* |
-| `video.playback.remember_orientation` | Remember orientation per title | 记住每部作品的方向 | Picture and subtitles › Picture and quality › Scaling and aspect ratio | bool |  | `false` | Reopen a title in the orientation you last switched to · *only on android, ios* |
+| `video.playback.remember_orientation` | Remember orientation per title | 记住每部作品的方向 | Picture and subtitles › Picture and quality › Scaling and aspect ratio | bool |  | `true` | Reopen a title in the orientation you last switched to · *only on android, ios* |
 | `video.geometry.aspect` | Aspect ratio | 画面比例 | Picture and subtitles › Picture and quality › Scaling and aspect ratio | choice | `-1`, `16:9`, `4:3`, `2.35:1`, `1:1` | `-1` |  |
 | `video.geometry.rotate` | Rotation | 旋转 | Picture and subtitles › Picture and quality › Scaling and aspect ratio | choice | `0`, `90`, `180`, `270` | `0` |  |
 | `video.geometry.zoom` | Zoom | 缩放 | Picture and subtitles › Picture and quality › Scaling and aspect ratio | number | -2.0 – 2.0 | `0.0` |  |
@@ -468,6 +468,7 @@ How to read this:
 | `video.audio.normalize_downmix` | Normalize downmix loudness | 多声道平衡音量（下混响度归一化） | Audio | bool |  | `false` |  |
 | `video.audio.passthrough` | Dolby / DTS passthrough | 杜比 / DTS 直通 | Audio | bool |  | `false` | Send AC-3, E-AC-3, TrueHD and DTS-HD untouched to your receiver or soundbar so it decodes them (Atmos included). Only turn on if that device supports these formats — otherwise there may be no sound. While passing through, set the volume on the receiver: Fushi's volume and mute can't act on these streams, so at any speed other than 1×, below full volume or when muted, Fushi decodes them itself for the time being (the receiver's Atmos / DTS indicator goes off). When off, Fushi always decodes them and 5.1 / 7.1 still play as surround. |
 | `video.playback.double_tap` | Double-tap seek | 双击快进 | Controls and gestures | choice | `0`, `3`, `5`, `10`, `-1` | `0` | Double-tap the left or right of the video to seek |
+| `video.playback.double_tap_zone` | Double-tap zone width | 双击区域宽度 | Controls and gestures | choice | `15`, `20`, `25`, `33` | `33` | How much of the picture each side takes; double-tap the middle to play or pause |
 | `video.playback.tap_toggles_playback` | Tap video to play/pause | 点击画面播放/暂停 | Controls and gestures | bool |  | `true` | Turn off so tapping the video only reveals the controls · *only on windows, macos* |
 | `video.playback.double_tap_toggles_playback` | Double-tap video to play/pause | 双击画面播放/暂停 | Controls and gestures | bool |  | `true` | On touch screens, double-tapping the middle of the video (or anywhere when double-tap seek is off) toggles playback |
 | `video.playback.subtitle_lookup_trigger` | Look up on-screen subtitles by touch | 触摸画面字幕查词的手势 | Controls and gestures | choice | `tap`, `longPress`, `doubleTap` | `tap` | Applies to touch and stylus only; a mouse always looks up on click. When a tap does not look up, it shows or hides the controls. With double tap, double-tapping a word no longer seeks or pauses. The web player that opens to make queued cards always looks up on tap. |
@@ -476,6 +477,7 @@ How to read this:
 | `video.playback.seek_seconds` | Seek seconds | 快进/快退步长（秒） | Controls and gestures | number | 0.001 – 30.0 | `3.0` |  |
 | `video.playback.long_seek_seconds` | Long seek step | 长步进秒数 | Controls and gestures | number | 0.001 – 300.0 | `30.0` |  |
 | `video.playback.drag_seek_sensitivity` | Drag-to-seek sensitivity | 拖动调进度灵敏度 | Controls and gestures | choice | `low`, `medium`, `high` | `medium` | How much time a full-width swipe covers: Low about 45s, Medium about 90s, High about 180s. · *only on android, ios* |
+| `video.playback.subtitle_browser_swipe_gesture` | Swipe up in the middle for subtitles | 中间上滑打开字幕浏览器 | Controls and gestures | bool |  | `true` | Swipe up in the middle third of the picture to open all subtitles; when off, brightness and volume take half each · *only on android, ios* |
 | `video.playback.brightness_swipe_gesture` | Swipe to adjust brightness | 竖滑调节亮度 | Controls and gestures | bool |  | `true` | Swipe up/down on the left half of the video to change screen brightness. Turn off to use the system brightness slider instead · *only on android, ios* |
 | `video.playback.volume_swipe_gesture` | Swipe to adjust volume | 竖滑调节音量 | Controls and gestures | bool |  | `true` | Swipe up/down on the right half of the video to change volume. Turn off to use the physical volume buttons instead · *only on android, ios* |
 | `video.controls.reset_layout` | Reset player button layout | 恢复默认播放器按钮布局 | Controls and gestures | action |  |  |  |
@@ -558,14 +560,14 @@ How to read this:
 | `music.lyrics_backdrop_saturation` | Background saturation | 背景饱和度 | Lyrics › Lyrics › Lyrics page background | number | 50.0 – 200.0 | `100.0` | Saturation of the lyrics page's fluid background; adjust it if the lyrics are hard to read on a background that is too bright or too dark |
 | `music.visualizer_mode` | Animated lyrics style | 歌词动画样式 | Lyrics › Lyrics › Animation | choice | `luminous`, `mindscape`, `fume`, `partita`, `cappella`, `claddagh`, `monet`, `diorama`, `pendolo`, `sonnet`, `tempera`, `lumiere`, `nebbia`, `metaphor`, `hanabi`, `machi`, `tilt`, `still` | `luminous` |  |
 | `music.visualizer_random` | Random style for each song | 每首歌随机样式 | Lyrics › Lyrics › Animation | bool |  | `false` | Switches to a different animation style when the song changes |
-| `music.visualizer_ai_theme_auto` | Generate AI theme automatically | 自动生成 AI 主题 | Lyrics › Lyrics › Animation | bool |  | `false` | When the lyric animation opens on a song that has none yet. Needs an AI provider for this feature. |
+| `music.visualizer_ai_theme_auto` | Generate AI theme automatically | 自动生成 AI 主题 | Lyrics › Lyrics › Animation | bool |  | `false` | When the lyric animation opens on a song that has none yet. Needs an AI provider for this feature. Locked songs and songs opened with temporary access are never sent automatically. |
 | `music.visualizer_intensity` | Animation intensity | 动画强度 | Lyrics › Lyrics › Animation | choice | `calm`, `normal`, `chaotic` | `normal` | How lively lyric animations move; an AI theme can override it per song |
 | `music.visualizer_background` | Animation background | 动画背景 | Lyrics › Lyrics › Animation | choice | `fluid`, `solid`, `common`, `monet`, `nomand`, `latent`, `url`, `sora` | `fluid` | Background drawn under lyric animation styles that use the shared background |
-| `music.visualizer_font_scale` | Animated lyrics text size | 歌词动画字号 | Lyrics › Lyrics › Animation | number | 60.0 – 200.0 | `100.0` |  |
+| `music.visualizer_font_scale` | Animated lyrics text size | 歌词动画字号 | Lyrics › Lyrics › Animation | number | 50.0 – 300.0 | `100.0` |  |
 | `music.visualizer_models` | Audio analysis models | 音频分析模型 | Lyrics › Lyrics › Animation | action |  |  | Beat and drum detection for lyric animations; optional download |
 | `music.visualizer_subtitle_hide` | Hide animated lyrics subtitles | 隐藏歌词动画副字幕 | Lyrics › Lyrics › Subtitles | bool |  | `false` | Hides translations and the next-line preview |
 | `music.visualizer_subtitle_content` | Animated lyrics subtitle content | 歌词动画副字幕内容 | Lyrics › Lyrics › Subtitles | choice | `translation`, `romanization`, `both`, `none` | `translation` | What the line under the lyrics shows |
-| `music.visualizer_subtitle_font_scale` | Animated lyrics subtitle size | 歌词动画副字幕字号 | Lyrics › Lyrics › Subtitles | number | 60.0 – 200.0 | `100.0` |  |
+| `music.visualizer_subtitle_font_scale` | Animated lyrics subtitle size | 歌词动画副字幕字号 | Lyrics › Lyrics › Subtitles | number | 50.0 – 300.0 | `100.0` |  |
 | `music.visualizer_subtitle_font` | Animated lyrics subtitle font | 歌词动画副字幕字体 | Lyrics › Lyrics › Subtitles | choice | `inherit`, `sans`, `serif`, `mono` | `inherit` |  |
 | `music.lyrics_online` | Online lyrics (LRCLIB) | 在线歌词（LRCLIB） | Lyrics › Lyrics › Sources | bool |  | `true` | When no local lyrics exist, match title, artist, album and duration on LRCLIB |
 | `music.lyrics_lookup_pause` | Pause while looking up words | 查词时暂停 | Lyrics › Lyrics › Behavior | bool |  | `true` | Pause playback while looking up a word on the lyrics page; resume when the popup closes |
@@ -599,10 +601,10 @@ How to read this:
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
 | `game.galgame_igdb_enabled` | Use IGDB | 使用 IGDB | Info sources | bool |  | `false` | Info and covers for mainstream games. When on, the titles you look up are sent to IGDB. · *only on windows* |
-| `game.galgame_igdb_client_id` | IGDB Client ID | IGDB Client ID | Info sources | secret |  |  | From an application you register in the Twitch developer console. · *only on windows* · *user only* |
-| `game.galgame_igdb_client_secret` | IGDB Client Secret | IGDB Client Secret | Info sources | secret |  |  | Generated on the same application page. · *only on windows* · *user only* |
+| `game.galgame_igdb_client_id` | IGDB Client ID | IGDB Client ID | Info sources | secret |  |  | From an application you register in the Twitch developer console. · *user only* |
+| `game.galgame_igdb_client_secret` | IGDB Client Secret | IGDB Client Secret | Info sources | secret |  |  | Generated on the same application page. · *user only* |
 | `game.galgame_steamgriddb_enabled` | Use SteamGridDB | 使用 SteamGridDB | Info sources | bool |  | `false` | Community covers and banners. When on, the titles you look up are sent to SteamGridDB. · *only on windows* |
-| `game.galgame_steamgriddb_api_key` | SteamGridDB API key | SteamGridDB API 密钥 | Info sources | secret |  |  | Generate it in your SteamGridDB profile preferences. · *only on windows* · *user only* |
+| `game.galgame_steamgriddb_api_key` | SteamGridDB API key | SteamGridDB API 密钥 | Info sources | secret |  |  | Generate it in your SteamGridDB profile preferences. · *user only* |
 | `game.ingame_lookup` | In-game dictionary lookup | 游戏内查词 | In-game lookup card | bool |  | `true` | Show the dictionary card inside the game window itself (KiriKiri engine, Windows only) · *only on windows* |
 | `game.ingame_lookup_exe_hash` | Copy game executable SHA-256 | 复制游戏 exe 的 SHA-256 | In-game lookup card | action |  |  |  |
 | `game.gal_card_lookup_independent_size` | Independent card size | 查词卡独立尺寸 | In-game lookup card | bool |  | `false` | Size the in-game lookup card separately from the desktop overlay card · *only on windows* |
@@ -630,7 +632,7 @@ How to read this:
 | `game.gal_hook_text_padding` | Horizontal text padding | 文字左右边距 | Caption overlay · window | number | 0.0 – 80.0 | `20.0` | Keep text away from the window edges and resize grip. · *only on windows* |
 | `game.gal_hook_text_corner_radius` | Window corner radius | 窗口圆角 | Caption overlay · window | number | 0.0 – 40.0 | `14.0` | Adjust the background corner radius. · *only on windows* |
 | `game.gal_line_tts_auto` | Auto-read lines | 自动朗读台词 | Line read-aloud (TTS) | bool |  | `false` | Read new lines aloud with TTS, e.g. to voice the narration or a protagonist without voice acting. Also toggled from the overlay toolbar. · *only on windows* |
-| `game.gal_line_tts_scope` | What to read | 朗读范围 | Line read-aloud (TTS) | choice | `unvoicedOnly`, `all` | `unvoicedOnly` | Lines without game voice: lines whose original voice Fushi captured are skipped, so TTS never talks over a character. Games whose voice can't be captured are treated as unvoiced; use rules for those. · *only on windows* |
+| `game.gal_line_tts_scope` | What to read | 朗读范围 | Line read-aloud (TTS) | choice | `unvoicedOnly`, `all` | `unvoicedOnly` | Lines without game voice: lines whose original voice Fushi captured are skipped, so TTS never talks over a character. Games whose voice can't be captured are treated as unvoiced; use rules for those. |
 | `game.gal_line_tts_volume` | TTS volume | TTS 音量 | Line read-aloud (TTS) | number | 0.0 – 1.0 | `1.0` | *only on windows* |
 | `game.gal_line_tts_speed` | TTS speed | TTS 倍速 | Line read-aloud (TTS) | number | 0.25 – 3.0 | `1.0` | *only on windows* |
 
@@ -665,7 +667,6 @@ How to read this:
 | `lookup.chinese_script_variants` | Match simplified and traditional Chinese | 简繁互查 | Dictionaries | bool |  | `false` | When looking up Chinese, also find entries written in the other script (这个 ↔ 這個) |
 | `lookup.dict_browse_open_mode` | When opening the dictionary page | 打开词典页时 | Browse | choice | `lookup`, `browse` | `lookup` | Phones only. On wider screens, switch at the top of the dictionary page. |
 | `lookup.dict_browse_default_dictionary` | Default dictionary | 默认词典 | Browse | choice |  |  |  |
-| `lookup.dict_browse_vertical_enabled` | Show vertical dictionaries vertically | 竖排词典按竖排显示 | Browse | bool |  | `true` | Dictionaries set to vertical text read top to bottom, right to left, a full screen high. |
 | `lookup.auto_search` | Auto search | 自动搜索 | Lookup page | bool |  | `true` | Search as you type, no need to press Enter |
 | `lookup.auto_search_debounce_delay` | Auto search debounce delay | 自动搜索触发延迟（防抖） | Lookup page | number | 0 –  | `100` | How many milliseconds after you stop typing before searching |
 | `lookup.page_auto_show_keyboard` | Focus search when opening Lookup | 进入查词页时自动聚焦搜索框 | Lookup page | bool |  | `true` | Focus the search box when opening the lookup page or clearing the query (shows the keyboard on phones) |
@@ -708,6 +709,7 @@ How to read this:
 | `lookup.popup_bottom_docked.games` | Dock in games | 游戏中底部停靠 | Popup › Lookup popup › Position | bool |  | `false` |  |
 | `lookup.popup_bottom_docked` | Dock elsewhere (dictionary search, floating popups) | 其他场景中底部停靠（查词页、悬浮窗等） | Popup › Lookup popup › Position | bool |  | `false` |  |
 | `lookup.popup_wheel_speed` | Popup scroll speed | 弹窗滚轮速度 | Popup › Lookup popup › Scrolling | number | 0.5 – 5.0 | `1.0` | Mouse-wheel scroll speed for the dictionary popup (also applies to the browser extension). |
+| `lookup.popup_nav_buttons` | Show jump buttons | 显示跳转按钮 | Popup › Lookup popup › Scrolling | bool |  | `true` | A row at the bottom of the results: previous / next dictionary, previous / next entry, top and bottom |
 | `lookup.popup_instant_scroll` | Instant popup scroll | 查词弹窗瞬时滚动 | Popup › Lookup popup › Scrolling | bool |  | `false` | Jump the lookup popup by fixed distances without animated scrolling for e-ink screens. |
 | `lookup.popup_instant_scroll_wheel_step` | Instant scroll wheel step | 瞬时滚动滚轮步长 | Popup › Lookup popup › Scrolling | number | 0.1 – 1.0 | `0.5` | How far one mouse-wheel notch jumps the popup, as a share of its height (also scaled by popup scroll speed). |
 | `lookup.popup_instant_scroll_touch_step` | Instant scroll touch step | 瞬时滚动触摸步长 | Popup › Lookup popup › Scrolling | number | 0.1 – 1.0 | `0.25` | How far a finger must swipe before the popup jumps one step, as a share of its height. |
@@ -740,6 +742,7 @@ How to read this:
 | `card_creation.anki.delivery_rows` | card_creation.anki.delivery_rows | card_creation.anki.delivery_rows | Sending & pending cards | action |  |  |  |
 | `card_creation.anki.card_type` | Card type | 卡型 | Card content | choice | `note-type` | `note-type` | What the front of new cards shows. Works with note types that have card-type switches: Lapis, Fushi card, Kiku and Senren. |
 | `card_creation.content.rows` | card_creation.content.rows | card_creation.content.rows | Card content | action |  |  |  |
+| `card_creation.popup_buttons.scheme_details` | Show card details in button tips | 制卡按钮提示显示详情 | Lookup popup buttons | bool |  | `true` | Point at an extra mining button, or touch and hold it, to see the deck, note type, card type, changed fields and media it uses. When off, the tip shows only the name. |
 | `card_creation.popup_buttons.list` | Lookup popup buttons | 查词弹窗按钮 | Lookup popup buttons | list |  |  | Reorder or hide the buttons on each entry, or add mining buttons that each use their own field settings |
 | `card_creation.notices.rows` | card_creation.notices.rows | card_creation.notices.rows | Mining notifications | action |  |  |  |
 | `card_creation.tags.rows` | card_creation.tags.rows | card_creation.tags.rows | Default tags | action |  |  |  |

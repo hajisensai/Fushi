@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1035,
+ "count": 1038,
  "settings": [
   {
    "key": "appearance.language",
@@ -812,8 +812,8 @@
     "zh-CN": "通用 › 作品隐私"
    },
    "description": {
-    "en": "Cards mined from an NSFW book or manga get a blurred cover or page image. The blurred image is what gets saved in the card, so turning NSFW off later does not restore cards already made.",
-    "zh-CN": "从 NSFW 书或漫画制的卡，卡上的封面或页图用模糊后的图片。卡里存的就是模糊图，以后取消 NSFW 也不会恢复已制的卡。"
+    "en": "Images on cards made from NSFW books, manga and music stay blurred. Tap one to view the original; close it to blur it again. The card stores the original image, and only the Lapis and Fushi card templates blur it.",
+    "zh-CN": "从 NSFW 书、漫画、音乐制的卡，图片默认模糊，点一下看原图，关掉又会遮住。卡里存的是原图，只有 Lapis 和 Fushi 卡片模板会遮。"
    },
    "default": false
   },
@@ -7901,7 +7901,10 @@
     "en": "Reading › Page turning & gestures",
     "zh-CN": "阅读 › 翻页与手势"
    },
-   "default": false
+   "default": false,
+   "platforms": [
+    "android"
+   ]
   },
   {
    "key": "reading_controls.invert_swipe_direction",
@@ -8521,7 +8524,7 @@
     "en": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
     "zh-CN": "倍速高于 1× 时，往回跳一小段会先用 1× 播放，听回跳转前的位置后自动恢复倍速"
    },
-   "default": true
+   "default": false
   },
   {
    "key": "reading_controls.invert_audiobook_skip_direction",
@@ -10326,7 +10329,7 @@
     "en": "Reopen a title in the orientation you last switched to",
     "zh-CN": "再打开时用上次手动转到的方向"
    },
-   "default": false,
+   "default": true,
    "platforms": [
     "android",
     "ios"
@@ -11762,6 +11765,54 @@
    "default": "0"
   },
   {
+   "key": "video.playback.double_tap_zone",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Double-tap zone width",
+    "zh-CN": "双击区域宽度"
+   },
+   "path": {
+    "en": "Video › Controls and gestures",
+    "zh-CN": "视频 › 操控与手势"
+   },
+   "description": {
+    "en": "How much of the picture each side takes; double-tap the middle to play or pause",
+    "zh-CN": "左右每侧占画面的比例，中间双击是播放/暂停"
+   },
+   "options": [
+    {
+     "value": "15",
+     "label": {
+      "en": "15%",
+      "zh-CN": "15%"
+     }
+    },
+    {
+     "value": "20",
+     "label": {
+      "en": "20%",
+      "zh-CN": "20%"
+     }
+    },
+    {
+     "value": "25",
+     "label": {
+      "en": "25%",
+      "zh-CN": "25%"
+     }
+    },
+    {
+     "value": "33",
+     "label": {
+      "en": "33%",
+      "zh-CN": "33%"
+     }
+    }
+   ],
+   "default": "33"
+  },
+  {
    "key": "video.playback.tap_toggles_playback",
    "kind": "value",
    "type": "bool",
@@ -11952,6 +12003,28 @@
     }
    ],
    "default": "medium",
+   "platforms": [
+    "android",
+    "ios"
+   ]
+  },
+  {
+   "key": "video.playback.subtitle_browser_swipe_gesture",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Swipe up in the middle for subtitles",
+    "zh-CN": "中间上滑打开字幕浏览器"
+   },
+   "path": {
+    "en": "Video › Controls and gestures",
+    "zh-CN": "视频 › 操控与手势"
+   },
+   "description": {
+    "en": "Swipe up in the middle third of the picture to open all subtitles; when off, brightness and volume take half each",
+    "zh-CN": "在画面中间三分之一上滑打开全部字幕；关掉后亮度和音量各占一半"
+   },
+   "default": true,
    "platforms": [
     "android",
     "ios"
@@ -13778,8 +13851,8 @@
     "zh-CN": "音乐 › 歌词 › 歌词 › 动画"
    },
    "description": {
-    "en": "When the lyric animation opens on a song that has none yet. Needs an AI provider for this feature.",
-    "zh-CN": "打开歌词动画时，给还没有主题的歌自动生成。需要先给这个功能指派 AI。"
+    "en": "When the lyric animation opens on a song that has none yet. Needs an AI provider for this feature. Locked songs and songs opened with temporary access are never sent automatically.",
+    "zh-CN": "打开歌词动画时，给还没有主题的歌自动生成。需要先给这个功能指派 AI。上锁的歌和临时授权播放的歌不会自动发送。"
    },
    "default": false
   },
@@ -13912,8 +13985,8 @@
     "en": "Music › Lyrics › Lyrics › Animation",
     "zh-CN": "音乐 › 歌词 › 歌词 › 动画"
    },
-   "min": 60.0,
-   "max": 200.0,
+   "min": 50.0,
+   "max": 300.0,
    "default": 100.0
   },
   {
@@ -14012,8 +14085,8 @@
     "en": "Music › Lyrics › Lyrics › Subtitles",
     "zh-CN": "音乐 › 歌词 › 歌词 › 字幕"
    },
-   "min": 60.0,
-   "max": 200.0,
+   "min": 50.0,
+   "max": 300.0,
    "default": 100.0
   },
   {
@@ -14174,9 +14247,6 @@
     "en": "From an application you register in the Twitch developer console.",
     "zh-CN": "来自你在 Twitch 开发者控制台注册的应用。"
    },
-   "platforms": [
-    "windows"
-   ],
    "secret": true,
    "userOnly": true
   },
@@ -14196,9 +14266,6 @@
     "en": "Generated on the same application page.",
     "zh-CN": "在同一个应用页面生成。"
    },
-   "platforms": [
-    "windows"
-   ],
    "secret": true,
    "userOnly": true
   },
@@ -14239,9 +14306,6 @@
     "en": "Generate it in your SteamGridDB profile preferences.",
     "zh-CN": "在 SteamGridDB 个人偏好页生成。"
    },
-   "platforms": [
-    "windows"
-   ],
    "secret": true,
    "userOnly": true
   },
@@ -14897,10 +14961,7 @@
      }
     }
    ],
-   "default": "unvoicedOnly",
-   "platforms": [
-    "windows"
-   ]
+   "default": "unvoicedOnly"
   },
   {
    "key": "game.gal_line_tts_volume",
@@ -15435,24 +15496,6 @@
     "en": "Lookup › Browse",
     "zh-CN": "查词 › 翻阅"
    }
-  },
-  {
-   "key": "lookup.dict_browse_vertical_enabled",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Show vertical dictionaries vertically",
-    "zh-CN": "竖排词典按竖排显示"
-   },
-   "path": {
-    "en": "Lookup › Browse",
-    "zh-CN": "查词 › 翻阅"
-   },
-   "description": {
-    "en": "Dictionaries set to vertical text read top to bottom, right to left, a full screen high.",
-    "zh-CN": "设为竖排的词典在阅读区整屏高、从右到左阅读。"
-   },
-   "default": true
   },
   {
    "key": "lookup.auto_search",
@@ -16306,6 +16349,24 @@
    "default": 1.0
   },
   {
+   "key": "lookup.popup_nav_buttons",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show jump buttons",
+    "zh-CN": "显示跳转按钮"
+   },
+   "path": {
+    "en": "Lookup › Popup › Lookup popup › Scrolling",
+    "zh-CN": "查词 › 弹窗 › 查词弹窗 › 滚动"
+   },
+   "description": {
+    "en": "A row at the bottom of the results: previous / next dictionary, previous / next entry, top and bottom",
+    "zh-CN": "结果底部的一排按钮：上 / 下一本词典、上 / 下一个词条、到顶 / 到底"
+   },
+   "default": true
+  },
+  {
    "key": "lookup.popup_instant_scroll",
    "kind": "value",
    "type": "bool",
@@ -16929,6 +16990,24 @@
    "hint": "在命令行用 `config set card_creation.anki.cli.allow_duplicates` / `overwrite_scope` / `compact_glossaries` / `tag_char_position`"
   },
   {
+   "key": "card_creation.popup_buttons.scheme_details",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show card details in button tips",
+    "zh-CN": "制卡按钮提示显示详情"
+   },
+   "path": {
+    "en": "Card creation › Lookup popup buttons",
+    "zh-CN": "制卡 › 查词弹窗按钮"
+   },
+   "description": {
+    "en": "Point at an extra mining button, or touch and hold it, to see the deck, note type, card type, changed fields and media it uses. When off, the tip shows only the name.",
+    "zh-CN": "指着额外的制卡按钮或长按它，看它写进哪个牌组、用什么笔记类型和卡型、改写哪些字段、要不要媒体。关闭后提示只写按钮名。"
+   },
+   "default": true
+  },
+  {
    "key": "card_creation.popup_buttons.list",
    "kind": "list",
    "type": "list",
@@ -16979,6 +17058,11 @@
     {
      "name": "omit_image",
      "help": "true = 不要卡图",
+     "required": false
+    },
+    {
+     "name": "open_advanced",
+     "help": "true = 点按先打开高级制卡，确认后才制卡",
      "required": false
     },
     {
