@@ -1,5 +1,3 @@
-
-
 // BUG-260: finer mouse-wheel scroll granularity for the lookup popup.
 //
 // The popup has no wheel listener of its own, so wheel events fell through to
@@ -946,3 +944,4 @@ document.addEventListener('scroll', function (event) {
         });
     }, 900);
 }, { passive: true, capture: true });
+

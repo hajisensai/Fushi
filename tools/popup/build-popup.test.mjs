@@ -27,7 +27,7 @@ test('各已拆模块职责边界清晰、归属唯一', () => {
   const toc = sourceOf('90-toc-search.js');
   const jump = sourceOf('95-jump-bar.js');
 
-  assert.match(interactions, /^\n*\/\/ BUG-260: finer mouse-wheel scroll granularity/);
+  assert.ok(interactions.startsWith('// BUG-260: finer mouse-wheel scroll granularity'));
   for (const marker of [
     'const __fushiPopupWheelListener = (e) => {',
     'function __fushiSelectionPlainText(selection) {',
@@ -45,7 +45,7 @@ test('各已拆模块职责边界清晰、归属唯一', () => {
     }
   }
 
-  assert.match(articleBrowse, /^\n*\/\/ ── 词典翻阅：整条阅读呈现 \+ 查词结果里的「翻阅」桥/);
+  assert.ok(articleBrowse.startsWith('// ── 词典翻阅：整条阅读呈现 + 查词结果里的「翻阅」桥'));
   for (const marker of [
     'window.__fushiSetArticle = function (options) {',
     'window.__fushiArticlePage = function (dir) {',
@@ -91,6 +91,7 @@ test('每个模块自己就能解析、以换行收尾，且不含裸的 Unicode
   for (const { name, source } of modules) {
     // 切点落在函数 / 模板字符串中间时这里就是语法错误。
     assert.doesNotThrow(() => new vm.Script(source, { filename: name }), `${name} must parse on its own`);
+    assert.ok(!source.startsWith('\n'), `${name} must not start with a blank line`);
     assert.ok(source.endsWith('\n'), `${name} must end with a newline`);
     assert.doesNotMatch(source, /[\uFDD0-\uFDEF\uFFFE\uFFFF]/, `${name} must not contain raw non-characters`);
   }
@@ -113,7 +114,7 @@ test('--split 把直接改在 popup.js 里的改动搬回所在模块，其余�
 
 test('--split 认不出边界或还有冲突标记时报错，不猜', () => {
   for (const name of ['80-interactions.js', '85-article-browse.js', '95-jump-bar.js']) {
-    const head = sourceOf(name).split('\n').find((line) => line.trim().length > 0);
+    const head = sourceOf(name).split('\n', 1)[0];
     const re = new RegExp(name.replace('.', '\\.'));
     assert.throws(() => splitPopupSource(assembled.replace(head, '// gone'), modules), re);
     assert.throws(() => splitPopupSource(assembled + sourceOf(name), modules), re);
