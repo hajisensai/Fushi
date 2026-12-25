@@ -20,6 +20,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show pathContextFor;
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/bluray/bluray_angle.dart'
@@ -231,6 +232,11 @@ class DiscFormatResolver {
       try {
         format = await _readFormat(root);
       } on FileSystemException {
+        format = null;
+      } catch (e, stack) {
+        // 结构读到一半解析不下去：同一份内容再读还是一样，记成「不成盘」。不记的话
+        // [_inFlight] 会永远留着这个失败，每次重筛都再抛一次（BUG-6476）。
+        engineLog.log('DiscFormatResolver.resolve', e, stack);
         format = null;
       }
       _byRoot[root] = format;
