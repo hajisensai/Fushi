@@ -48,6 +48,19 @@ LocalEpisodeKey? localEpisodeKeyFor(
 /// 其余值是 `TmdbEpisodeMatchRating.name`。
 const String kUserVerifiedMatchRating = 'userVerified';
 
+/// 一条用户指定这一轮怎么落：[pin] = 读到的指定（当时卡片上的编号），[at] = 同一集在要落的新
+/// 卡片上的编号。
+typedef VideoEpisodePinPlacement = ({(int, int) pin, (int, int) at});
+
+/// 用户在这一轮取资料期间改了某个成员的季集指定：手里的结果是按旧指定算的，不能落。
+/// [VideoMetadataDatabaseStore.apply] 在写任何东西之前抛出，调用方按新的指定重算。
+class VideoEpisodePinsChanged implements Exception {
+  const VideoEpisodePinsChanged();
+
+  @override
+  String toString() => 'VideoEpisodePinsChanged';
+}
+
 /// 一个文件的 AniDB 集身份 + 它与 TMDB 集链接的评级（Shoko
 /// `CrossRef_AniDB_TMDB_Episode`），随绑定写到分集行。[matchRating] 为 null =
 /// 没经 TMDB 逐集链接（无 TMDB 剧 / 没对上），只记 AniDB 原生身份。
@@ -367,6 +380,11 @@ class VideoMetadataDatabaseStore {
   /// 一个事务）：写本机 now 会让两台互为 host 的设备无限乒乓、也让 host 下一次更新被误判
   /// 为旧（审查 #3）。
   ///
+  /// [pinPlacements]：调用方按哪些用户指定算的、各自落在新卡片的哪一集（要包含全部有指定的
+  /// 成员）。事务里先核对库里的指定还是这些，变了就抛 [VideoEpisodePinsChanged]、什么都不写。
+  /// null = 调用方没有考虑过指定，由这里读出来按内容换算。两种情况下指定都压过别的绑定，卡片
+  /// 换了编号的，指定行在同一个事务里改写成新编号，所以指定始终说的是现在这张卡片。
+  ///
   /// 整部作品一个事务、按表成批写：语句数与季数、集数、演职员数无关。
   Future<PersistedVideoMetadata> apply(
     VideoSourceScrapeWork localWork,
@@ -378,7 +396,7 @@ class VideoMetadataDatabaseStore {
         const <String, AnidbEpisodeXref>{},
     AnidbAdditionalEpisodeBindings additionalEpisodeBindings =
         const <String, Map<(int, int), AnidbEpisodeXref>>{},
-    Set<String> userVerifiedBooks = const <String>{},
+    Map<String, VideoEpisodePinPlacement>? pinPlacements,
     Set<String> verifiedBooks = const <String>{},
     Set<String> tentativeBooks = const <String>{},
     Set<String> staleBooks = const <String>{},
@@ -393,6 +411,27 @@ class VideoMetadataDatabaseStore {
         <String, VideoMetadataEpisode>{};
 
     await database.transaction(() async {
+      final Map<String, (int, int)> pins = await database
+          .settleVideoEpisodePins(<String>[
+            for (final VideoBookRow member in localWork.members) member.bookUid,
+          ]);
+      final Map<String, VideoEpisodePinPlacement> placements =
+          pinPlacements ?? await _placePins(localWork, metadata, pins);
+      if (pinPlacements != null &&
+          (pins.length != pinPlacements.length ||
+              pins.entries.any(
+                (MapEntry<String, (int, int)> pin) =>
+                    pinPlacements[pin.key]?.pin != pin.value,
+              ))) {
+        throw const VideoEpisodePinsChanged();
+      }
+      final Map<String, (int, int)> episodeKeys = <String, (int, int)>{
+        ...episodeOverrides,
+        for (final MapEntry<String, VideoEpisodePinPlacement> entry
+            in placements.entries)
+          entry.key: entry.value.at,
+      };
+      final Set<String> pinnedBooks = placements.keys.toSet();
       // v99 字段锁：先读旧行，被锁字段一律保留旧值。必须在
       // 清成员作品行之前读——那一步只删「归进合集作品的成员自己拥有的作品行」，但把读
       // 放在最前面才不用去推理它到底删了谁。
@@ -682,9 +721,9 @@ class VideoMetadataDatabaseStore {
       final Map<(int, int), VideoBookRow> localEpisodeBooks =
           VideoMetadataDatabaseStore.localEpisodeBooks(
             localWork.members,
-            episodeOverrides,
+            episodeKeys,
             additionalEpisodeBindings,
-            userVerifiedBooks: userVerifiedBooks,
+            userVerifiedBooks: pinnedBooks,
             verifiedBooks: verifiedBooks,
             tentativeBooks: tentativeBooks,
             incumbents: _bookUidsOf(boundBefore),
@@ -697,7 +736,7 @@ class VideoMetadataDatabaseStore {
           _ => const <(int, int), VideoMetadataEpisodeRow>{},
         },
         localEpisodeBooks: localEpisodeBooks,
-        episodeOverrides: episodeOverrides,
+        episodeOverrides: episodeKeys,
         staleBooks: staleBooks,
         metadata: metadata,
         seasonEpisodesAuthoritative: seasonEpisodesAuthoritative,
@@ -759,16 +798,20 @@ class VideoMetadataDatabaseStore {
                           : before.anidbEpisodeId == xref.episodeId)
                   ? before
                   : null;
-              // 用户指定的绑定不论有没有 AniDB 身份都标出来；指定撤掉之后不再留着，那一行
-              // 从此只是照资料绑的。
-              final String? rating =
-                  xref?.matchRating ??
-                  (userVerifiedBooks.contains(bookUid) &&
-                          localEpisodeBooks[slot]?.bookUid == bookUid
-                      ? kUserVerifiedMatchRating
-                      : kept?.anidbMatchRating == kUserVerifiedMatchRating
-                      ? null
-                      : kept?.anidbMatchRating);
+              // 用户指定的绑定不论有没有 AniDB 身份都标出来，而且只标指定的那一集；指定撤掉
+              // 之后不再留着，那一行从此只是照资料绑的。
+              final bool pinnedHere =
+                  placements[bookUid]?.at == slot &&
+                  localEpisodeBooks[slot]?.bookUid == bookUid;
+              final String? rating = pinnedHere
+                  ? kUserVerifiedMatchRating
+                  : <String?>[xref?.matchRating, kept?.anidbMatchRating]
+                        .where(
+                          (String? value) =>
+                              value != null &&
+                              value != kUserVerifiedMatchRating,
+                        )
+                        .firstOrNull;
               return VideoMetadataEpisodesCompanion.insert(
                 seasonId: seasonId,
                 bookUid: Value<String?>(bookUid),
@@ -842,6 +885,11 @@ class VideoMetadataDatabaseStore {
         episodeWrites,
         prune: seasonEpisodesAuthoritative,
       );
+      await database.moveVideoEpisodePins(<String, (int, int)>{
+        for (final MapEntry<String, VideoEpisodePinPlacement> entry
+            in placements.entries)
+          if (entry.value.at != entry.value.pin) entry.key: entry.value.at,
+      });
       final Map<int, Map<int, VideoMetadataEpisodeRow>> writtenEpisodes =
           await _episodesBySeasonAndNumber(workId);
       for (final VideoMetadataSeason season in metadata.seasons) {
@@ -910,6 +958,39 @@ class VideoMetadataDatabaseStore {
         episodesByBookUid,
       ),
     );
+  }
+
+  /// 调用方没有考虑过的用户指定（扫描的占位、NFO、媒体服务器、互联落地）：按内容换算到
+  /// [metadata] 这张卡片上。新卡片里没有那一集的不在表里——指定留着，这一次照调用方的位置绑。
+  Future<Map<String, VideoEpisodePinPlacement>> _placePins(
+    VideoSourceScrapeWork localWork,
+    VideoMetadataWork metadata,
+    Map<String, (int, int)> pins,
+  ) async {
+    if (pins.isEmpty) return const <String, VideoEpisodePinPlacement>{};
+    final VideoMetadataWorkRow? row = await _workRow(localWork);
+    final StoredVideoCard card =
+        row == null ||
+            await _identityChange(row, metadata) == _IdentityChange.changed
+        ? const StoredVideoCard()
+        : await storedCard(
+            localWork,
+            entryProvider: metadata.provider == VideoMetadataProviderKind.tmdb
+                ? null
+                : metadata.provider,
+          );
+    final Set<(int, int)> keys = <(int, int)>{
+      for (final VideoMetadataSeason season in metadata.seasons)
+        for (final VideoMetadataEpisode episode in season.episodes)
+          (episode.seasonNumber, episode.episodeNumber),
+    };
+    final Map<String, VideoEpisodePinPlacement> placed =
+        <String, VideoEpisodePinPlacement>{};
+    pins.forEach((String uid, (int, int) pin) {
+      final (int, int) at = card.locate(pin, metadata).key ?? pin;
+      if (keys.contains(at)) placed[uid] = (pin: pin, at: at);
+    });
+    return placed;
   }
 
   /// 作品 [workId] 的已存分集：season_id → 集号 → 行。
@@ -1072,7 +1153,11 @@ class VideoMetadataDatabaseStore {
           ]))
         (row.workId, row.seasonNumber): row.id,
     };
-    // 这些文件从前绑在别的作品的分集上：先解绑，再绑到占位作品。
+    // 这些文件从前绑在别的作品的分集上：先解绑，再绑到占位作品。指定留着，位置先记准。
+    await database.settleVideoEpisodePins(<String>{
+      for (final _NewPlaceholder p in placeholders)
+        for (final VideoBookRow book in p.work.members) book.bookUid,
+    });
     await database.unbindVideoMetadataEpisodes(<String>{
       for (final _NewPlaceholder p in placeholders)
         for (final VideoBookRow book in p.bookByEpisode.values) book.bookUid,

@@ -21,8 +21,68 @@ typedef _BoundVideoEpisode = ({
   String? rating,
   int? anidbEpisodeId,
   String? anidbEpisodeNumber,
-  int updatedAt,
 });
+
+/// 分集行 `anidb_match_rating`：按用户指定绑的（引擎侧同值 `kUserVerifiedMatchRating`）。
+const String _kPinnedMatchRating = 'userVerified';
+
+/// 一集现在在卡片上的位置；`rowId` 为 null = 卡片上现在没有那一行。
+typedef VideoEpisodePlace = ({int? rowId, (int, int) key});
+
+/// 某一刻卡片上的一集：在哪、是谁。季集号会随卡片换编号，资料源的分集 id 不会，所以留着它才认得
+/// 回来（[FushiDatabase.findVideoEpisode]）。进撤销载荷，[toJson] 的字段名不改。
+class VideoEpisodeRef {
+  const VideoEpisodeRef({
+    required this.workId,
+    required this.rowId,
+    required this.season,
+    required this.episode,
+    required this.ids,
+  });
+
+  final int workId;
+  final int rowId;
+  final int season;
+  final int episode;
+
+  /// 各资料源给这一集的 (provider, id)。
+  final Set<(String, String)> ids;
+
+  (int, int) get key => (season, episode);
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'work': workId,
+    'row': rowId,
+    'season': season,
+    'episode': episode,
+    'ids': <List<String>>[
+      for (final (String provider, String id) in ids) <String>[provider, id],
+    ],
+  };
+
+  /// 认不出来（旧版本的载荷没有这一段）返回 null。
+  static VideoEpisodeRef? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final Object? ids = raw['ids'];
+    if (raw['work'] is! num ||
+        raw['row'] is! num ||
+        raw['season'] is! num ||
+        raw['episode'] is! num ||
+        ids is! List) {
+      return null;
+    }
+    return VideoEpisodeRef(
+      workId: (raw['work'] as num).toInt(),
+      rowId: (raw['row'] as num).toInt(),
+      season: (raw['season'] as num).toInt(),
+      episode: (raw['episode'] as num).toInt(),
+      ids: <(String, String)>{
+        for (final Object? id in ids)
+          if (id is List && id.length == 2) ('${id[0]}', '${id[1]}'),
+      },
+    );
+  }
+}
 
 /// 全量清理与仍在写入的来源刮削不能并行。
 /// 下载任务列表的统一顺序：优先级高的在前，同优先级新建的在前，再按 id 定序。
@@ -1227,10 +1287,8 @@ mixin _FushiDbVideoDomain
 
   /// 一批文件的手动季集指定**现在落在卡片的哪一集**；没有指定的文件不在表里。
   ///
-  /// 指定那一行记的是用户当时看到的编号，之后卡片换过编号时（续作不再套 TMDB 整季的
-  /// 集号）刮削把文件绑到同一集的新位置，指定行原样保留。展示、对话框初值、分栏都要用
-  /// 这里的结果，不能直接拿 [getVideoEpisodeBindingOverrides] 的原始编号；后者只给刮削
-  /// 换算与撤销快照用。
+  /// 展示、对话框初值、分栏用：不写库，所以以前版本留下的、没跟着卡片改写的指定行也要在这里
+  /// 换算。要按指定去绑定、或要把指定记进快照的用 [settleVideoEpisodePins]。
   Future<Map<String, (int season, int episode)>> getPinnedVideoEpisodes(
     Iterable<String> bookUids,
   ) async {
@@ -1347,7 +1405,6 @@ mixin _FushiDbVideoDomain
                 videoMetadataEpisodes.anidbMatchRating,
                 videoMetadataEpisodes.anidbEpisodeId,
                 videoMetadataEpisodes.anidbEpisodeNumber,
-                videoMetadataEpisodes.updatedAt,
               ])
               ..where(
                 bookUids == null
@@ -1363,39 +1420,61 @@ mixin _FushiDbVideoDomain
         rating: row.read(videoMetadataEpisodes.anidbMatchRating),
         anidbEpisodeId: row.read(videoMetadataEpisodes.anidbEpisodeId),
         anidbEpisodeNumber: row.read(videoMetadataEpisodes.anidbEpisodeNumber),
-        updatedAt: row.read(videoMetadataEpisodes.updatedAt)!,
       ),
   ];
 
-  /// [pins] 里已经被刮削换过编号的指定 → 文件现在绑的那一集：指定的原位置上不是它，而写着
-  /// `userVerified` 的那一行是按**这条**指定写的（不早于它）。指定之后还没落过的不在表里——旧
-  /// 指定留下的行说明不了新指定。
-  Future<Map<String, (int season, int episode)>> getMovedVideoEpisodePins(
-    Map<String, VideoEpisodeBindingOverrideRow> pins,
-  ) async {
-    if (pins.isEmpty) return const <String, (int, int)>{};
-    final Map<String, List<_BoundVideoEpisode>> bound =
-        <String, List<_BoundVideoEpisode>>{};
+  /// 一批文件的手动指定 `bookUid → (季, 集)`，编号就是它们各自作品**现在这张卡片**上的编号；
+  /// 没有指定的文件不在表里。
+  ///
+  /// 指定行与卡片同步是写入口保证的：刮削给卡片换编号时在落库的同一个事务里改写指定行
+  /// （[moveVideoEpisodePins]），改指定时抹掉旧指定在分集行上的痕迹
+  /// （[setVideoEpisodeBindingOverride]）。以前的版本换编号不改写指定行，那种行在这里就地补上：
+  /// 指定的位置上不是它，而它有唯一一行标着「按指定绑的」，那一行就是指定现在的位置。
+  Future<Map<String, (int season, int episode)>> settleVideoEpisodePins(
+    Iterable<String> bookUids,
+  ) => transaction(() async {
+    final Map<String, (int, int)> pins = <String, (int, int)>{
+      for (final VideoEpisodeBindingOverrideRow row
+          in (await getVideoEpisodeBindingOverrides(bookUids)).values)
+        row.bookUid: (row.seasonNumber, row.episodeNumber),
+    };
+    if (pins.isEmpty) return pins;
+    final Map<String, Set<(int, int)>> bound = <String, Set<(int, int)>>{};
+    final Map<String, Set<(int, int)>> pinned = <String, Set<(int, int)>>{};
     for (final _BoundVideoEpisode row in await _boundVideoEpisodes(pins.keys)) {
-      (bound[row.bookUid] ??= <_BoundVideoEpisode>[]).add(row);
+      final (int, int) key = (row.season, row.episode);
+      (bound[row.bookUid] ??= <(int, int)>{}).add(key);
+      if (row.rating == _kPinnedMatchRating) {
+        (pinned[row.bookUid] ??= <(int, int)>{}).add(key);
+      }
     }
-    final Map<String, (int, int)> moved = <String, (int, int)>{};
-    bound.forEach((String uid, List<_BoundVideoEpisode> rows) {
-      final VideoEpisodeBindingOverrideRow pin = pins[uid]!;
-      if (rows.any(
-        (_BoundVideoEpisode row) =>
-            row.season == pin.seasonNumber && row.episode == pin.episodeNumber,
-      )) {
-        return;
-      }
-      for (final _BoundVideoEpisode row in rows) {
-        if (row.rating == 'userVerified' && row.updatedAt >= pin.updatedAt) {
-          moved[uid] = (row.season, row.episode);
-          return;
-        }
-      }
+    final Map<String, (int, int)> moved = <String, (int, int)>{
+      for (final MapEntry<String, Set<(int, int)>> entry in pinned.entries)
+        if (entry.value.length == 1 &&
+            !bound[entry.key]!.contains(pins[entry.key]))
+          entry.key: entry.value.single,
+    };
+    await moveVideoEpisodePins(moved);
+    return <String, (int, int)>{...pins, ...moved};
+  });
+
+  /// 卡片换了编号：把已有的指定改写成同一集的新编号。用户的选择没变，所以不动 `updated_at`；
+  /// 没有指定的文件不会因此多出一条。
+  Future<void> moveVideoEpisodePins(Map<String, (int, int)> moved) async {
+    if (moved.isEmpty) return;
+    await batch((Batch b) {
+      moved.forEach((String uid, (int, int) key) {
+        b.update(
+          videoEpisodeBindingOverrides,
+          VideoEpisodeBindingOverridesCompanion(
+            seasonNumber: Value<int>(key.$1),
+            episodeNumber: Value<int>(key.$2),
+          ),
+          where: ($VideoEpisodeBindingOverridesTable t) =>
+              t.bookUid.equals(uid),
+        );
+      });
     });
-    return moved;
   }
 
   /// 手动指定的绑定优先级最高，所以文件绑在哪一集，指定就落在哪一集。一个文件可以绑
@@ -1407,24 +1486,57 @@ mixin _FushiDbVideoDomain
   ) {
     if (bound.any((((int, int), String?) row) => row.$1 == pin)) return pin;
     for (final ((int, int) key, String? rating) in bound) {
-      if (rating == 'userVerified') return key;
+      if (rating == _kPinnedMatchRating) return key;
     }
     return bound.length == 1 ? bound.single.$1 : pin;
   }
 
-  /// 写 / 覆盖某文件的手动季集指定。
+  /// 写 / 覆盖某文件的手动季集指定，编号按作品现在的卡片。别的位置上「按指定绑的」标记一并抹掉：
+  /// 那是上一条指定留下的，留着会被当成这一条指定换过编号之后的位置。
   Future<void> setVideoEpisodeBindingOverride(
     String bookUid, {
     required int seasonNumber,
     required int episodeNumber,
-  }) => into(videoEpisodeBindingOverrides).insertOnConflictUpdate(
-    VideoEpisodeBindingOverridesCompanion.insert(
-      bookUid: bookUid,
-      seasonNumber: seasonNumber,
-      episodeNumber: episodeNumber,
-      updatedAt: DateTime.now().millisecondsSinceEpoch,
-    ),
-  );
+  }) => transaction(() async {
+    await into(videoEpisodeBindingOverrides).insertOnConflictUpdate(
+      VideoEpisodeBindingOverridesCompanion.insert(
+        bookUid: bookUid,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    final List<VideoMetadataEpisodeRow> marked = <VideoMetadataEpisodeRow>[
+      for (final VideoMetadataEpisodeRow row
+          in await getVideoMetadataEpisodesByBook(bookUid))
+        if (row.anidbMatchRating == _kPinnedMatchRating) row,
+    ];
+    if (marked.isEmpty) return;
+    final Set<int> here = <int>{
+      for (final VideoMetadataSeasonRow season
+          in await (select(videoMetadataSeasons)..where(
+                ($VideoMetadataSeasonsTable t) => t.id.isInKeys(<int>{
+                  for (final VideoMetadataEpisodeRow row in marked)
+                    row.seasonId,
+                }),
+              ))
+              .get())
+        if (season.seasonNumber == seasonNumber) season.id,
+    };
+    await (update(videoMetadataEpisodes)..where(
+          ($VideoMetadataEpisodesTable t) => t.id.isInKeys(<int>{
+            for (final VideoMetadataEpisodeRow row in marked)
+              if (!here.contains(row.seasonId) ||
+                  row.episodeNumber != episodeNumber)
+                row.id,
+          }),
+        ))
+        .write(
+          const VideoMetadataEpisodesCompanion(
+            anidbMatchRating: Value<String?>(null),
+          ),
+        );
+  });
 
   /// 清除手动季集指定；下次刮削回到自动链接。
   Future<void> clearVideoEpisodeBindingOverride(String bookUid) =>
@@ -1592,6 +1704,10 @@ mixin _FushiDbVideoDomain
             ))
             .getSingleOrNull();
     if (target == null) return false;
+    // 原来占着这一集的文件要丢掉它的分集行，它的指定不能跟着丢。
+    if (target.bookUid case final String occupant when occupant != bookUid) {
+      await settleVideoEpisodePins(<String>[occupant]);
+    }
     final List<VideoMetadataEpisodeRow> bound =
         await getVideoMetadataEpisodesByBook(bookUid);
     final VideoMetadataEpisodeRow? primary = bound.firstOrNull;
@@ -1617,7 +1733,7 @@ mixin _FushiDbVideoDomain
         bookUid: Value<String?>(bookUid),
         anidbEpisodeId: Value<int?>(primary?.anidbEpisodeId),
         anidbEpisodeNumber: Value<String?>(primary?.anidbEpisodeNumber),
-        anidbMatchRating: const Value<String?>('userVerified'),
+        anidbMatchRating: const Value<String?>(_kPinnedMatchRating),
         updatedAt: Value<int>(now),
       ),
     );
@@ -4992,6 +5108,7 @@ mixin _FushiDbVideoDomain
           mode: InsertMode.insertOrIgnore,
         );
       }
+      await settleVideoEpisodePins(<String>[fromBookUid]);
       final VideoEpisodeBindingOverrideRow? fromBinding = await (select(
         videoEpisodeBindingOverrides,
       )..where((t) => t.bookUid.equals(fromBookUid))).getSingleOrNull();

@@ -228,7 +228,8 @@ class VideoSourceScrapeCoordinator
       <String, AnidbAdditionalEpisodeBindings>{};
   final Map<String, Map<String, AnidbEpisodeXref>> _anidbXrefCache =
       <String, Map<String, AnidbEpisodeXref>>{};
-  final Map<String, Set<String>> _userVerifiedCache = <String, Set<String>>{};
+  final Map<String, Map<String, VideoEpisodePinPlacement>> _pinCache =
+      <String, Map<String, VideoEpisodePinPlacement>>{};
   final Map<String, Set<String>> _tentativeCache = <String, Set<String>>{};
   final Map<String, Set<String>> _verifiedCache = <String, Set<String>>{};
   final Map<String, Set<String>> _staleCache = <String, Set<String>>{};
@@ -1077,6 +1078,7 @@ class VideoSourceScrapeCoordinator
         startedWorks++;
         cancellationToken.throwIfCancelled();
         final VideoSourceScrapeWork localWork = works[index];
+        final int warningsBefore = warnings.length;
         await _publish(
           runId,
           onProgress,
@@ -1121,7 +1123,17 @@ class VideoSourceScrapeCoordinator
             authoritativeSeasonEpisodesCache:
                 effectiveBatch.authoritativeSeasonEpisodes,
             source: source,
-            onConfirmation: onConfirmation,
+            // 用户答过的记下来：落库前发现指定变了要重算一遍，不能为此再问一次。
+            onConfirmation: onConfirmation == null
+                ? null
+                : (VideoSourceScrapeConfirmation confirmation) async {
+                    final VideoSourceScrapeConfirmationCandidate? picked =
+                        await onConfirmation(confirmation);
+                    if (picked != null) {
+                      lookups[localWork.stableKey] = picked.lookup;
+                    }
+                    return picked;
+                  },
           );
           if (resolved.pending) {
             // Shoko：文件身份决定作品归属——一个目录里几部剧场版各自是各自的
@@ -1218,12 +1230,18 @@ class VideoSourceScrapeCoordinator
             episodeOverrides: resolved.episodeOverrides,
             anidbEpisodeXrefs: resolved.anidbEpisodeXrefs,
             additionalEpisodeBindings: resolved.anidbAdditionalBindings,
-            userVerifiedBooks: resolved.userVerifiedBooks,
+            pinPlacements: resolved.pinPlacements,
             verifiedBooks: resolved.verifiedBooks,
             tentativeBooks: resolved.tentativeBooks,
             staleBooks: resolved.staleBooks,
             replacedBindings: resolved.replacedBindings,
           );
+          // 指定行已经改写成新编号；同一批里别的来源再落这份结果时按新编号核对。
+          _pinCache[localWork.stableKey] = <String, VideoEpisodePinPlacement>{
+            for (final MapEntry<String, VideoEpisodePinPlacement> pin
+                in resolved.pinPlacements.entries)
+              pin.key: (pin: pin.value.at, at: pin.value.at),
+          };
 
           cancellationToken.throwIfCancelled();
           await _publish(
@@ -1292,6 +1310,15 @@ class VideoSourceScrapeCoordinator
               );
             }
           }
+        } on VideoEpisodePinsChanged {
+          // 取资料期间用户改了季集指定：库还没动过，按新的指定从头重算这一部。
+          effectiveBatch.resolvedWorks.remove(localWork.stableKey);
+          effectiveBatch.authoritativeSeasonEpisodes.remove(
+            localWork.stableKey,
+          );
+          warnings.removeRange(warningsBefore, warnings.length);
+          startedWorks--;
+          index--;
         } on VideoSourceScrapeCancelled {
           rethrow;
         } on NativeLibraryUnavailableError {
@@ -1439,7 +1466,8 @@ class VideoSourceScrapeCoordinator
         anidbAdditionalBindings:
             _anidbAdditionalCache[cacheKey] ??
             const <String, Map<(int, int), AnidbEpisodeXref>>{},
-        userVerifiedBooks: _userVerifiedCache[cacheKey] ?? const <String>{},
+        pinPlacements:
+            _pinCache[cacheKey] ?? const <String, VideoEpisodePinPlacement>{},
         verifiedBooks: _verifiedCache[cacheKey] ?? const <String>{},
         tentativeBooks: _tentativeCache[cacheKey] ?? const <String>{},
         staleBooks: _staleCache[cacheKey] ?? const <String>{},
@@ -1540,17 +1568,11 @@ class VideoSourceScrapeCoordinator
         : boundRows;
     // 用户手动钉死的季集（Shoko `MatchRating.UserVerified`）：最高优先级，
     // AniDB 集级链接与文件名解析都不再动这些成员。
-    final Map<String, VideoEpisodeBindingOverrideRow> userVerified =
-        await database.getVideoEpisodeBindingOverrides(memberUids);
-    // 指定行记的是用户当时看到的编号；上一轮已经换过编号的，从现在的位置接着认，不从旧编号重来。
-    final Map<String, (int, int)> movedPins = canonical.changedIdentity
-        ? const <String, (int, int)>{}
-        : await database.getMovedVideoEpisodePins(userVerified);
-    final Map<String, (int, int)> pins = <String, (int, int)>{
-      for (final VideoEpisodeBindingOverrideRow row in userVerified.values)
-        row.bookUid:
-            movedPins[row.bookUid] ?? (row.seasonNumber, row.episodeNumber),
-    };
+    // 编号是库里现在那张卡片上的；落库时在事务里核对它们没变过（见 [VideoEpisodePinsChanged]）。
+    final Map<String, (int, int)> pins = await database.settleVideoEpisodePins(
+      memberUids,
+    );
+    final Set<String> userVerified = pins.keys.toSet();
     final (
       season: int? seasonNumber,
       tentative: bool seasonTentative,
@@ -2322,8 +2344,8 @@ class VideoSourceScrapeCoordinator
         ],
       );
     }
-    // 钉死的季集记的是用户当时看到的编号；卡片编号后来换过（续作不再套 TMDB 整季的
-    // 集号）时换算到同一集现在的位置，库里那条指定不改写。
+    // 指定记的是库里现在那张卡片上的编号；这一轮的卡片换了编号（或第一次刮，指定按的是 TMDB
+    // 整季的集号）时换算到同一集的新位置，落库时连同指定行一起改写。
     final Set<(int, int)> numberedKeys = _episodeKeysOf(metadata);
     (int, int)? movedKeyOf((int, int) key) {
       final (int, int)? moved = tmdbNumbering?.cardKeyOf(key.$1, key.$2);
@@ -2343,12 +2365,22 @@ class VideoSourceScrapeCoordinator
       return at != null && at.conflict ? movedKeyOf(key) : currentKeyOf(key);
     }
 
+    // 指定了却没绑上（那一集被别的指定占着、挪走又挪回）：没有绑定要保，但还是按内容认。
+    (int, int)? unboundKeyOf((int, int) key) {
+      final (int, int)? found = storedCard
+          .locate(key, metadata, slices: knownSlices)
+          .key;
+      return found != null && numberedKeys.contains(found)
+          ? found
+          : currentKeyOf(key);
+    }
+
     final Map<String, (int, int)> pinnedKeys = <String, (int, int)>{
       for (final MapEntry<String, (int, int)> pin in pins.entries)
         pin.key:
             (isBoundVideoSlot(storedBindings, pin.key, pin.value)
                 ? boundKeyOf(pin.value)
-                : currentKeyOf(pin.value)) ??
+                : unboundKeyOf(pin.value)) ??
             pin.value,
     };
     // 文件自己的 AniDB 身份核对过的绑定：这一轮没有新的核对结果就原样留着（读不到哈希、
@@ -2450,7 +2482,7 @@ class VideoSourceScrapeCoordinator
           linked.specialLinks,
           episodeOverrides,
           warnings,
-          skipMembers: userVerified.keys.toSet(),
+          skipMembers: userVerified,
         );
         episodeOverrides = applied.overrides;
         anidbXrefs = <String, AnidbEpisodeXref>{...anidbXrefs};
@@ -2537,7 +2569,7 @@ class VideoSourceScrapeCoordinator
       ...card.discMembers,
       ...card.shiftedMembers,
       ...verified,
-      ...userVerified.keys,
+      ...userVerified,
     };
     final Set<(int, int)> zeroBasedReserved = <(int, int)>{
       for (final String uid in zeroBasedLocked)
@@ -2567,7 +2599,7 @@ class VideoSourceScrapeCoordinator
         ...anidbXrefs,
         for (final MapEntry<String, AnidbFileIdentity> entry
             in hashEvidence.identities.entries)
-          if (userVerified.containsKey(entry.key))
+          if (userVerified.contains(entry.key))
             entry.key: AnidbEpisodeXref(
               episodeId: entry.value.episodeId,
               episodeNumber: entry.value.episodeNumber,
@@ -2645,7 +2677,7 @@ class VideoSourceScrapeCoordinator
     final Set<String> settled = <String>{
       ...card.discMembers,
       ...verified,
-      ...userVerified.keys,
+      ...userVerified,
     };
     final Set<String> tentative = <String>{
       for (final MapEntry<String, LocalEpisodeKey> entry in card.keys.entries)
@@ -2672,7 +2704,7 @@ class VideoSourceScrapeCoordinator
               localWork.members,
               bound,
               anidbAdditional,
-              userVerifiedBooks: userVerified.keys.toSet(),
+              userVerifiedBooks: userVerified,
               verifiedBooks: verified,
               tentativeBooks: tentative,
               incumbents: await _store.boundEpisodes(localWork, metadata),
@@ -2759,7 +2791,12 @@ class VideoSourceScrapeCoordinator
     _episodeOverridesCache[cacheKey] = episodeOverrides;
     _anidbXrefCache[cacheKey] = anidbXrefs;
     _anidbAdditionalCache[cacheKey] = anidbAdditional;
-    _userVerifiedCache[cacheKey] = userVerified.keys.toSet();
+    final Map<String, VideoEpisodePinPlacement> pinPlacements =
+        <String, VideoEpisodePinPlacement>{
+          for (final MapEntry<String, (int, int)> pin in pins.entries)
+            pin.key: (pin: pin.value, at: pinnedKeys[pin.key]!),
+        };
+    _pinCache[cacheKey] = pinPlacements;
     _verifiedCache[cacheKey] = verified;
     _tentativeCache[cacheKey] = tentative;
     _staleCache[cacheKey] = stale;
@@ -2770,7 +2807,7 @@ class VideoSourceScrapeCoordinator
       episodeOverrides: episodeOverrides,
       anidbEpisodeXrefs: anidbXrefs,
       anidbAdditionalBindings: anidbAdditional,
-      userVerifiedBooks: userVerified.keys.toSet(),
+      pinPlacements: pinPlacements,
       verifiedBooks: verified,
       tentativeBooks: tentative,
       staleBooks: stale,
@@ -6509,7 +6546,7 @@ class _ResolvedWork {
     this.anidbAdditionalBindings =
         const <String, Map<(int, int), AnidbEpisodeXref>>{},
     this.splitInto = const <_SplitWork>[],
-    this.userVerifiedBooks = const <String>{},
+    this.pinPlacements = const <String, VideoEpisodePinPlacement>{},
     this.verifiedBooks = const <String>{},
     this.tentativeBooks = const <String>{},
     this.staleBooks = const <String>{},
@@ -6531,9 +6568,9 @@ class _ResolvedWork {
   /// 见 `VideoMetadataResolution.transient`：失败只因资料源暂时不可用。
   final bool transient;
 
-  /// 用户手动钉死季集（UserVerified）的成员 `bookUid`：落库时先占位，同键的
-  /// 自动链接 / 文件名解析成员让位。
-  final Set<String> userVerifiedBooks;
+  /// 用户手动钉死季集（UserVerified）的成员 `bookUid` → 按哪条指定算的、落在哪一集：落库时先
+  /// 占位，同键的自动链接 / 文件名解析成员让位。
+  final Map<String, VideoEpisodePinPlacement> pinPlacements;
 
   /// 由文件自己的 AniDB 身份定到那一集的成员 `bookUid`（这一轮对上的，或库里已经核对过的）：
   /// 占位只排在用户指定之后。

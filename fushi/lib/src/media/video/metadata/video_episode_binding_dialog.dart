@@ -4,7 +4,7 @@
 /// 挂在合集详情页集卡的上下文菜单上：从规范作品已有的季 / 集里选一个，写
 /// `video_episode_binding_overrides`（刮削时最高优先级，AniDB 集级链接与文件名
 /// 解析都不再动它）并**立刻**把分集行改绑过去
-/// （[FushiDatabase.rebindVideoEpisodeToBook]），不等下一次刮削。
+/// （[FushiDatabase.pinVideoEpisode]），不等下一次刮削。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -45,6 +45,14 @@ Future<bool> pinVideoEpisodeBinding({
     );
     return false;
   }
+  // 对话框开着的时候卡片可能被刮削换了编号：记下列出来的每一集是谁，保存时按内容找。
+  final Map<(int, int), VideoEpisodeRef> refs = <(int, int), VideoEpisodeRef>{
+    for (final VideoEpisodeRef ref in (await database.videoEpisodeRefs(<int>[
+      for (final List<VideoMetadataEpisodeRow> rows in episodesBySeason.values)
+        for (final VideoMetadataEpisodeRow row in rows) row.id,
+    ])).values)
+      ref.key: ref,
+  };
   final (int, int)? pinned = (await database.getPinnedVideoEpisodes(<String>[
     bookUid,
   ]))[bookUid];
@@ -78,19 +86,20 @@ Future<bool> pinVideoEpisodeBinding({
     );
     return true;
   }
-  final (int, int) key = picked.key!;
-  await database.setVideoEpisodeBindingOverride(
-    bookUid,
-    seasonNumber: key.$1,
-    episodeNumber: key.$2,
-  );
-  await database.rebindVideoEpisodeToBook(
-    workId: workId,
-    bookUid: bookUid,
-    seasonNumber: key.$1,
-    episodeNumber: key.$2,
-  );
-  if (!context.mounted) return true;
+  final VideoEpisodeRef? ref = refs[picked.key!];
+  final bool saved =
+      ref != null &&
+      await database.pinVideoEpisode(bookUid: bookUid, picked: ref);
+  if (!context.mounted) return saved;
+  if (!saved) {
+    // 挑的那一集刚被刮削从卡片上拿掉：什么都没写，按现在的卡片重新选。
+    return pinVideoEpisodeBinding(
+      context: context,
+      database: database,
+      workId: workId,
+      bookUid: bookUid,
+    );
+  }
   FushiToast.show(
     msg: t.collection_episode_link_saved,
     severity: ToastSeverity.success,

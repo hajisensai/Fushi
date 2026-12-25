@@ -31,6 +31,8 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dar
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/metadata/video_work_claim_snapshot.dart';
+import 'package:fushi_engine/media/video/organize/video_work_regroup.dart';
 import 'package:fushi_engine/media/video/scraper/scrape_identifier_words.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -72,6 +74,7 @@ void main() {
   _lockedInvariants(() => h);
   _unseenSeasonInvariants(() => h);
   _renumberedInvariants(() => h);
+  _livePinInvariants(() => h);
   _seasonRegressions(() => h);
 
   void contrast(String name, Future<void> Function() run) {
@@ -1176,7 +1179,8 @@ void main() {
       expect(await h.boundKeys(), <String>['S1E1 ← book-1']);
       final VideoEpisodeBindingOverrideRow pin = (await h.db
           .getVideoEpisodeBindingOverride('book-1'))!;
-      expect((pin.seasonNumber, pin.episodeNumber), (1, 4));
+      // 指定跟着卡片换成新编号，不停在 TMDB 整季的集号上。
+      expect((pin.seasonNumber, pin.episodeNumber), (1, 1));
     });
 
     test('主条目是带特典的续季、合集里还有首季：季号各自唯一（BUG-6397）', () async {
@@ -2372,6 +2376,44 @@ class _Harness {
     episodeOverrides: keys,
   );
 
+  /// 像季集对话框那样指定：挑卡片上现在的 [key] 那一集，写指定并立刻改绑。
+  Future<void> pin(String uid, (int, int) key) async {
+    final VideoEpisodeRef picked = (await db.videoEpisodeRefs(<int>[
+      for (final (_, VideoMetadataEpisodeRow row) in await _episodes()) row.id,
+    ])).values.singleWhere((VideoEpisodeRef ref) => ref.key == key);
+    expect(await db.pinVideoEpisode(bookUid: uid, picked: picked), isTrue);
+  }
+
+  /// 重名的作品有几部时要刮的是哪一部。
+  String? _workKey;
+
+  /// 把 [uid] 从合集里挪出来自成一部。
+  Future<VideoRegroupResult> moveOut(String uid) async {
+    // 手动加进合集的成员不给挪，这里要的是扫描归进来的。
+    await db.customStatement(
+      'UPDATE media_collection_items SET pinned_by_user = 0',
+    );
+    final VideoRegroupResult moved = await regroupVideoFiles(
+      db,
+      bookUids: <String>[uid],
+      target: const VideoRegroupStandalone(),
+    );
+    expect(moved.moved, hasLength(1));
+    // 挪出去的文件单看也叫这个名字，之后按键刮原来那个合集。
+    _workKey = moved.moved.single['from']! as String;
+    return moved;
+  }
+
+  /// 库里 [uid] 的指定行。
+  Future<(int, int)?> pinRow(String uid) async =>
+      switch (await db.getVideoEpisodeBindingOverride(uid)) {
+        final VideoEpisodeBindingOverrideRow row => (
+          row.seasonNumber,
+          row.episodeNumber,
+        ),
+        null => null,
+      };
+
   /// 本轮有没有发「目录名上的季号没能核对」的说明。
   bool get directorySeasonNoted => _report!.warnings.any(
     (SourceScrapeIssue issue) => issue.message.startsWith('目录「'),
@@ -2395,9 +2437,11 @@ class _Harness {
     Map<String, int>? titleIndex,
     String title = 'Show',
     bool? hashing,
+    Future<void> Function()? during,
   }) async {
     for (final _Provider provider in providers) {
       provider.log = log;
+      if (provider.providerKind == primary) provider.during = during;
     }
     final _HashService hash = _HashService(_hashes, malIds, enabled: hashing);
     final VideoSourceScrapeCoordinator coordinator =
@@ -2444,6 +2488,7 @@ class _Harness {
         : await coordinator.rescrapeWorkWithLookup(
             source: source,
             workTitle: title,
+            workStableKey: _workKey,
             lookup: confirmed,
             cancellationToken: token,
             onProgress: (_) {},
@@ -2570,6 +2615,15 @@ class _Provider
   final Set<(String, int)> seasonsDown;
   late List<String> log;
 
+  /// 第一次来取资料时做一次：联网途中用户在别处改了库。
+  Future<void> Function()? during;
+
+  Future<void> _interrupt() async {
+    final Future<void> Function()? action = during;
+    during = null;
+    await action?.call();
+  }
+
   VideoMetadataWork? _find(VideoMetadataLookup lookup) => works
       .where(
         (VideoMetadataWork work) =>
@@ -2604,6 +2658,7 @@ class _Provider
       '${providerKind.name}.fetch ${lookup.mediaKind.name} '
       '${lookup.externalId}',
     );
+    await _interrupt();
     if (worksDown.contains(lookup.externalId)) {
       throw const VideoMetadataNetworkException('work unavailable');
     }
@@ -2614,6 +2669,7 @@ class _Provider
   Future<List<VideoMetadataSeason>> fetchSeasons(
     VideoMetadataLookup lookup,
   ) async {
+    await _interrupt();
     _checkEpisodes(lookup);
     return <VideoMetadataSeason>[
       for (final VideoMetadataSeason season
