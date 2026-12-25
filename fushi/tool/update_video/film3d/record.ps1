@@ -3,7 +3,7 @@
 #   pwsh -File tool/update_video/film3d/record.ps1 -Project D:\path\to\项目 -Only uv-library,uv-video `
 #        -Site D:\path\to\fushi.moe -Uv D:\path\to\素材夹具
 #
-# 窗口全程隐形，可以照常用电脑，只是别锁屏 / 熄屏。已有的同名片段会被换掉，其余不动。
+# 窗口全程隐形，可以照常用电脑，只是别锁屏、别关显示器（闲置熄屏由录制脚本挡住）。已有的同名片段会被换掉，其余不动。
 param(
   [Parameter(Mandatory = $true)][string]$Project,
   [Parameter(Mandatory = $true)][string]$Only,

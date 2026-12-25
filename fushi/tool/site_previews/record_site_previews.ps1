@@ -17,7 +17,8 @@
 #
 # 只拍全貌（-Only overview）时全程离屏、不占桌面，一次产出 M3E 与 Apple 两套截图
 # （public/overview/<页>.jpg 与 public/overview/apple/<页>.jpg），页面集合跟随 app 主导航。
-# 录屏场景（约 3 分钟）也不占桌面、不抢焦点，可以照常用电脑；只是别锁屏 / 熄屏（系统会停止合成）。
+# 录屏场景（约 3 分钟）也不占桌面、不抢焦点，可以照常用电脑；只是别锁屏、别关显示器（系统会停止合成）；
+# 闲置熄屏由脚本挡住，已经熄了的会先点亮。
 #
 # 参数：
 #   -Site      官网仓 checkout（必填）
@@ -105,6 +106,43 @@ if ($wantRecording) {
 [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+[UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint PowerCallback(IntPtr context, uint type, IntPtr setting);
+[StructLayout(LayoutKind.Sequential)] struct PowerSubscription { public PowerCallback Callback; public IntPtr Context; }
+[DllImport("powrprof.dll")] static extern uint PowerSettingRegisterNotification(ref Guid setting, uint flags, ref PowerSubscription recipient, out IntPtr handle);
+[DllImport("powrprof.dll")] static extern uint PowerSettingUnregisterNotification(IntPtr handle);
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct DisplayDevice {
+  public int Size;
+  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Text;
+  public int Flags;
+  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Id;
+  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
+}
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevicesW(string device, uint index, ref DisplayDevice info, uint flags);
+// 有没有真的接着显示器。关掉显示器电源后系统仍报「亮」、分辨率也还在，但输出上没有设备，DWM 几乎不合成。
+public static bool MonitorAttached() {
+  for (uint i = 0; ; i++) {
+    var adapter = new DisplayDevice { Size = Marshal.SizeOf(typeof(DisplayDevice)) };
+    if (!EnumDisplayDevicesW(null, i, ref adapter, 0)) return false;
+    var monitor = new DisplayDevice { Size = Marshal.SizeOf(typeof(DisplayDevice)) };
+    if ((adapter.Flags & 1) != 0 && EnumDisplayDevicesW(adapter.Name, 0, ref monitor, 0)) return true;
+  }
+}
+// 显示器状态（GUID_CONSOLE_DISPLAY_STATE）：0 熄灭、1 亮、2 变暗；登记后系统立刻回报当前值。读不到返回 -1。
+public static int DisplayState() {
+  var got = new System.Threading.ManualResetEventSlim();
+  int state = -1;
+  var sub = new PowerSubscription { Callback = (c, t, p) => { state = Marshal.ReadInt32(p, 20); got.Set(); return 0; } };
+  var id = new Guid("6fe69556-704a-47a0-8f24-c28d936fda47");
+  IntPtr handle;
+  if (PowerSettingRegisterNotification(ref id, 2, ref sub, out handle) != 0) return -1;
+  got.Wait(2000);
+  PowerSettingUnregisterNotification(handle);
+  GC.KeepAlive(sub.Callback);
+  return state;
+}
 '@
   [void][SitePreview.Native]::SetProcessDPIAware()
   $scale = [SitePreview.Native]::GetDpiForSystem() / 96.0
@@ -117,6 +155,18 @@ if ($wantRecording) {
     throw "主显示器 ${screenW}x${screenH}（缩放 $scale）放不下 1440x810 / 760x1000 逻辑像素的录制窗口"
   }
   $env:FUSHI_TEST_CLOAKED = "1"
+  # 显示器熄着时 DWM 不合成，gfxcapture 一帧都拿不到。先挡住闲置熄屏（ES_CONTINUOUS |
+  # ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED，只管本进程活着的这段时间，不改电源设置）；
+  # 已经熄了的，ES_* 点不亮，要发一次原地鼠标输入唤醒。手动锁屏仍然挡不住。
+  [void][SitePreview.Native]::SetThreadExecutionState([uint32]2147483651)
+  if ([SitePreview.Native]::DisplayState() -eq 0) {
+    Write-Host "== 显示器已熄灭，点亮后再录"
+    [SitePreview.Native]::mouse_event(1, 0, 1, 0, [UIntPtr]::Zero)
+    [SitePreview.Native]::mouse_event(1, 0, -1, 0, [UIntPtr]::Zero)
+    for ($i = 0; $i -lt 20 -and -not ([SitePreview.Native]::DisplayState() -ne 0 -and [SitePreview.Native]::MonitorAttached()); $i++) { Start-Sleep -Milliseconds 500 }
+    if ([SitePreview.Native]::DisplayState() -eq 0) { throw "显示器点不亮（已锁屏？），录不到画面" }
+  }
+  if (-not [SitePreview.Native]::MonitorAttached()) { throw "没有开着的显示器（电源关了或线没接），系统不合成画面，录不到东西；打开显示器再录" }
   $visibleArg = "-Visible "
   $placement = "屏内隐形"
 } else {

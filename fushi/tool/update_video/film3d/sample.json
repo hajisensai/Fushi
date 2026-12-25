@@ -1,5 +1,5 @@
 {
-  "bgm": {"file": "bgm.m4a", "first": 0.116, "beat": 0.48},
+  "bgm": {"file": "bgm.m4a", "first": 0.116, "beat": 0.461538},
   "posters": "posters",
   "icon": "icon.png",
   "titles": ["番剧", "漫画", "小说", "音乐"],
@@ -9,11 +9,11 @@
     {"src": "clips/uv-library.mp4", "from": 4.45, "beats": 6.5, "scroll": {"area": [330, 90, 1897, 1080], "fixed": [[1818, 977, 1896, 1056]]}, "tag": "漫画", "caption": "收进书架，随手就能翻"},
     {"src": "clips/uv-library.mp4", "from": 8.65, "beats": 6.5, "scroll": {"area": [330, 90, 1897, 1080], "fixed": [[1818, 977, 1896, 1056]]}, "tag": "小说", "caption": "原版轻小说，点开直接读"}
   ],
-  "lookup": {"src": "clips/uv-video.mp4", "from": 4.4, "tag": "视频", "caption": "点一下字幕，就查到了", "word": "薬屋", "reading": "くすりや", "meaning": "药店，药铺", "click": [328, 925], "clickBeat": 2.95},
+  "lookup": {"src": "clips/uv-video.mp4", "from": 4.45, "tag": "视频", "caption": "点一下字幕，就查到了", "word": "薬屋", "reading": "くすりや", "meaning": "药店，药铺", "click": [328, 925], "clickBeat": 2.95},
   "features": [
-    {"src": "clips/uv-lyrics.mp4", "from": 9.2, "beats": 6.2, "audio": {"gain": 0, "duck": 60}, "stillAt": 12.4, "tag": "歌词", "caption": "唱到哪句，歌词跟到哪句"},
-    {"src": "clips/uv-srs.mp4", "from": 4.4, "beats": 5.8, "scroll": {"area": [0, 215, 1890, 1080]}, "tag": "复习", "caption": "记得牢不牢，一看就知道"},
-    {"src": "clips/uv-voiced.mp4", "from": 18.06, "beats": 7.8, "audio": {"gain": 3, "duck": 13}, "tag": "有声漫画", "caption": "漫画自己念给你听"}
+    {"src": "clips/uv-lyrics.mp4", "from": 9.25, "beats": 6.2, "audio": {"gain": 0, "duck": 60}, "stillAt": 12.4, "tag": "歌词", "caption": "唱到哪句，歌词跟到哪句"},
+    {"src": "clips/uv-srs.mp4", "from": 4.5, "beats": 5.8, "scroll": {"area": [0, 215, 1890, 1080]}, "tag": "复习", "caption": "记得牢不牢，一看就知道"},
+    {"src": "clips/uv-voiced.mp4", "from": 17.22, "beats": 11.8, "audio": {"gain": 3, "duck": 13}, "tag": "有声漫画", "caption": "漫画自己念给你听"}
   ],
   "outro": {"word": "Fushi", "line": "看什么，就学什么"},
   "sfx": [

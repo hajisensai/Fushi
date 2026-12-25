@@ -12,6 +12,8 @@ import argparse, hashlib, json, math, os, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import cuts
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'pylib'))         # pip install --target pylib fonttools skia-pathops
 FPS, W, H = 60, 1920, 1080
@@ -185,9 +187,7 @@ def chunks(spec, f, work, quality):
     secs = [(0, [f['titles'], f['wall'], pages, vid])] + [(fr(k), [f['wall'] if i == 0 else 0, f['pages'][i], pages, vid]) for i, k in enumerate(t['pages'])]
     secs += [(fr(t['lookup']), [f['lookup'], pages[-1], vid, feats])] + [(fr(k), [f['features'][i], feats, f['lookup'] if i == 0 else 0, vid if i == 0 else 0]) for i, k in enumerate(t['features'])]
     secs += [(fr(t['outro']), [f['outro'], feats])]; out = []; total = round(f['end'] * FPS)
-    for i, (a, dep) in enumerate(secs):
-        z = secs[i + 1][0] if i + 1 < len(secs) else total; n = max(1, round((z - a) / 120)); cut = [a + (z - a) * j // n // 2 * 2 for j in range(n)] + [z // 2 * 2 if z < total else z]
-        cut[0] = a // 2 * 2; out += [(cut[j], cut[j + 1], digest(common, dep, cut[j], cut[j + 1])) for j in range(n)]
+    for (_, dep), blocks in zip(secs, cuts.bounds([a for a, _ in secs], total)): out += [(a, z, digest(common, dep, a, z)) for a, z in blocks]
     return out
 
 
