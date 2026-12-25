@@ -86,14 +86,14 @@ done
 # Its tree, by an index of its own. What is ignored stays: target/, the
 # fetched files.
 mkdir -p "$work"
-guest_git() { GIT_INDEX_FILE="$work.index" git --git-dir="$git_dir" --work-tree="$work" "$@"; }
 rm -f "$work.index.lock"
 (
   cd "$work" || exit 1
-  { guest_git read-tree --reset -u "$commit" ||
-      { rm -f "$work.index" && guest_git read-tree --reset -u "$commit"; }; } &&
-    guest_git checkout-index --all --force --quiet &&
-    guest_git clean -ffdq
+  export GIT_DIR="$git_dir" GIT_WORK_TREE="$work" GIT_INDEX_FILE="$work.index"
+  { git read-tree --reset -u "$commit" ||
+      { rm -f "$work.index" && git read-tree --reset -u "$commit"; }; } &&
+    git checkout-index --all --force --quiet &&
+    git clean -ffdq
 ) || lack "cannot check out $commit of $repo in $work"
 
 key="$(rustc -vV 2> /dev/null | cksum) $(cksum < "$work/Cargo.lock" 2> /dev/null)"

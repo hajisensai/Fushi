@@ -2,6 +2,7 @@
 // heavy_guest_snapshot.dart): which checkout a command is about, what of it
 // other machines may run, whether it stays here for being warm, and the
 // snapshot they get. tests-for-changes: fushi/tool/heavy.dart
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -320,10 +321,11 @@ void main() {
       git(<String>['commit', '--quiet', '-m', 'one']);
     });
 
-    /// Every file below [dir] with its time and size.
+    /// Every file below [dir] with what is in it (git renews the time of an
+    /// object it finds there already).
     Map<String, String> files(String dir) => <String, String>{
       for (final FileSystemEntity e in Directory(dir).listSync(recursive: true))
-        if (e is File) e.path: '${e.statSync().modified} ${e.lengthSync()}',
+        if (e is File) e.path: base64.encode(e.readAsBytesSync()),
     };
 
     test('has the untracked probe and the edits of the worktree it is of, not '
