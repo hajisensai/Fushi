@@ -11,6 +11,19 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/../cloud_units/env.sh"
 log=/tmp/fushi-cloud-session.log
 
+# The environment's disk is kept for days, and this checkout with it: what was
+# merged since is had here, then this file is run again as it is now.
+if [ -z "${FUSHI_SESSION_FRESH:-}" ]; then
+  root=$(cd "$here/../.." && pwd)
+  if ! timeout 90 git -C "$root" pull --quiet --ff-only 2> "$log"; then
+    echo "Fushi scheduler: its own checkout $root could not be updated ($(tail -n 1 "$log")), it is $(git -C "$root" log -1 --format=%cs)'s."
+  elif [ "$root/pubspec.lock" -nt "$root/.dart_tool/package_config.json" ]; then
+    bash "$here/../cloud_units/prepare.sh" deps "$root" > "$log" 2>&1 ||
+      echo "Fushi scheduler: preparing $root failed, see $log."
+  fi
+  FUSHI_SESSION_FRESH=1 exec bash "$here/start.sh"
+fi
+
 said=$(node "$here/session.mjs" --configure 2> "$log")
 checkout=$(sed -n 's/^FUSHI_SESSION_CHECKOUT=//p' <<< "$said")
 config=$(sed -n 's/^FUSHI_DIST_CONFIG=//p' <<< "$said")
