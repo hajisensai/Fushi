@@ -14,6 +14,8 @@ import 'package:drift/drift.dart'
         Variable;
 import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.dart'
     show hasIncompleteMalCredits;
+import 'package:fushi_engine/media/video/metadata/tmdb_episode_matcher.dart'
+    show isVerifiedVideoMatchRating;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_work_loader.dart'
@@ -80,6 +82,25 @@ class PersistedVideoMetadata {
   final Map<String, VideoMetadataEpisode> episodesByBookUid;
 }
 
+/// 一条绑定：哪个文件绑在哪一集。
+typedef VideoBindingSlot = ({String bookUid, int season, int episode});
+
+/// 库里的一个正片季：资料源那边的条目 id、集数（0 = 不知道）。
+typedef StoredSeasonEntry = ({String? id, int episodes});
+
+/// 作品行上现有的资料与这次要落的是什么关系。
+enum _IdentityChange {
+  /// 还没有资料源认出过它。
+  unscraped,
+  same,
+
+  /// 换了资料源，两边没有共同的 id：说不清是不是同一部。绑定当作别的作品的，不沿用。
+  unknown,
+
+  /// 同一个资料源给出了另一个 id：换了作品。
+  changed,
+}
+
 /// [VideoMetadataDatabaseStore.applyPlaceholders] 批量新建的一部。
 class _NewPlaceholder {
   _NewPlaceholder({
@@ -135,15 +156,107 @@ class VideoMetadataDatabaseStore {
     VideoSourceScrapeWork localWork, {
     required bool primaryOnly,
   }) async {
-    final VideoMetadataWorkRow? row = localWork.collection == null
-        ? await database.getVideoMetadataWorkByBook(
-            localWork.members.single.bookUid,
-          )
-        : await database.getVideoMetadataWorkByCollection(
-            localWork.collection!.id,
-          );
+    final VideoMetadataWorkRow? row = await _workRow(localWork);
     if (row == null) return const <VideoMetadataLookup>[];
     return lookupsForWorkRow(row, primaryOnly: primaryOnly);
+  }
+
+  Future<VideoMetadataWorkRow?> _workRow(VideoSourceScrapeWork localWork) =>
+      localWork.collection == null
+      ? database.getVideoMetadataWorkByBook(localWork.members.single.bookUid)
+      : database.getVideoMetadataWorkByCollection(localWork.collection!.id);
+
+  /// 库里现在各集绑着谁：`(季, 集) → bookUid`。落的是另一部作品、或从没被资料源认出过
+  /// （扫描建的占位，绑定只是照文件名抄的）时为空：那种绑定不算「先绑上的」。
+  Future<Map<(int, int), String>> boundEpisodes(
+    VideoSourceScrapeWork localWork,
+    VideoMetadataWork metadata,
+  ) async {
+    final VideoMetadataWorkRow? row = await _workRow(localWork);
+    if (row == null ||
+        await _identityChange(row, metadata) != _IdentityChange.same) {
+      return const <(int, int), String>{};
+    }
+    return _bookUidsOf(await _boundRows(row.id));
+  }
+
+  Future<Map<(int, int), VideoMetadataEpisodeRow>> _boundRows(
+    int workId,
+  ) async => <(int, int), VideoMetadataEpisodeRow>{
+    for (final VideoMetadataSeasonEpisodes stored
+        in await database.getVideoMetadataSeasonsWithEpisodes(workId))
+      for (final VideoMetadataEpisodeRow row in stored.episodes)
+        if (row.bookUid != null)
+          (stored.season.seasonNumber, row.episodeNumber): row,
+  };
+
+  static Map<(int, int), String> _bookUidsOf(
+    Map<(int, int), VideoMetadataEpisodeRow> rows,
+  ) => <(int, int), String>{
+    for (final MapEntry<(int, int), VideoMetadataEpisodeRow> row
+        in rows.entries)
+      row.key: row.value.bookUid!,
+  };
+
+  /// [row] 上现有的资料与这次要落的 [metadata] 是不是同一部。
+  Future<_IdentityChange> _identityChange(
+    VideoMetadataWorkRow row,
+    VideoMetadataWork metadata,
+  ) async {
+    final List<VideoMetadataLookup> stored = await lookupsForWorkRow(row);
+    if (stored.isEmpty) return _IdentityChange.unscraped;
+    final Set<(String, String)> next = <(String, String)>{
+      for (final VideoMetadataId id in metadata.ids) (id.type, id.value),
+    };
+    bool shared(VideoMetadataLookup lookup) =>
+        next.contains((lookup.provider.name, lookup.externalId));
+    final VideoMetadataLookup? own = stored
+        .where(
+          (VideoMetadataLookup lookup) => lookup.provider == metadata.provider,
+        )
+        .firstOrNull;
+    if (own != null &&
+        next.any(((String, String) id) => id.$1 == own.provider.name)) {
+      return shared(own) && row.mediaType == metadata.kind.name
+          ? _IdentityChange.same
+          : _IdentityChange.changed;
+    }
+    return next.isEmpty || stored.any(shared)
+        ? _IdentityChange.same
+        : _IdentityChange.unknown;
+  }
+
+  /// 库里每个正片季在 [provider] 那里是哪个条目（没记的为 null）、有几集。逐季条目的资料源（MAL /
+  /// AniDB）多季展开时，追加的每一季都记着自己的条目 id。
+  Future<Map<int, StoredSeasonEntry>> storedSeasonEntries(
+    VideoSourceScrapeWork localWork,
+    VideoMetadataProviderKind provider,
+  ) async {
+    final VideoMetadataWorkRow? row = await _workRow(localWork);
+    if (row == null) return const <int, StoredSeasonEntry>{};
+    final Map<int, StoredSeasonEntry> entries = <int, StoredSeasonEntry>{};
+    for (final VideoMetadataSeasonEpisodes(
+          :VideoMetadataSeasonRow season,
+          :List<VideoMetadataEpisodeRow> episodes,
+        )
+        in await database.getVideoMetadataSeasonsWithEpisodes(row.id)) {
+      if (season.seasonNumber <= 0) continue;
+      final String? id =
+          (await database.getVideoMetadataProviderIdentities(
+                seasonId: season.id,
+              ))
+              .where(
+                (VideoMetadataProviderIdentityRow value) =>
+                    value.provider == provider.name,
+              )
+              .firstOrNull
+              ?.externalId;
+      entries[season.seasonNumber] = (
+        id: id,
+        episodes: season.episodeCount ?? episodes.length,
+      );
+    }
+    return entries;
   }
 
   /// [row] 这部已落库作品的全部可联网身份（主身份在前；[primaryOnly] 只要主身份）。
@@ -241,6 +354,10 @@ class VideoMetadataDatabaseStore {
     AnidbAdditionalEpisodeBindings additionalEpisodeBindings =
         const <String, Map<(int, int), AnidbEpisodeXref>>{},
     Set<String> userVerifiedBooks = const <String>{},
+    Set<String> verifiedBooks = const <String>{},
+    Set<String> tentativeBooks = const <String>{},
+    Set<String> staleBooks = const <String>{},
+    Set<VideoBindingSlot> replacedBindings = const <VideoBindingSlot>{},
     int? updatedAt,
   }) async {
     final int now = DateTime.now().millisecondsSinceEpoch;
@@ -273,6 +390,9 @@ class VideoMetadataDatabaseStore {
           existingWork = await _promoteSoleMemberWork(collection.id, absorbed);
         }
       }
+      final _IdentityChange identityChange = existingWork == null
+          ? _IdentityChange.unscraped
+          : await _identityChange(existingWork, metadata);
       final Set<VideoMetadataLockableField> locked = parseLockedFields(
         existingWork?.lockedFields,
       );
@@ -500,16 +620,53 @@ class VideoMetadataDatabaseStore {
         seasonIds[row.seasonNumber] = row.id;
       }
 
+      // 换了作品：各季各集上旧作品的条目 id 全部作废，不管这一轮资料取没取全；拿到新 id 的
+      // 在下面写回来。留着的话，以后会拿旧作品的续作条目来判断新作品的季。
+      if (identityChange == _IdentityChange.changed) {
+        for (final VideoMetadataSeasonEpisodes stored
+            in await database.getVideoMetadataSeasonsWithEpisodes(workId)) {
+          ownedIds[_RowOwner.season(stored.season.id)] =
+              const <VideoMetadataId>[];
+          for (final VideoMetadataEpisodeRow row in stored.episodes) {
+            ownedIds[_RowOwner.episode(row.id)] = const <VideoMetadataId>[];
+          }
+        }
+      } else if (identityChange == _IdentityChange.unknown) {
+        // 说不清是不是同一部：只清这个资料源以前留在各季上的条目 id，别的源的还是那一季的。
+        for (final int seasonId in seasonIds.values) {
+          final List<VideoMetadataProviderIdentityRow> ids = await database
+              .getVideoMetadataProviderIdentities(seasonId: seasonId);
+          ownedIds[_RowOwner.season(seasonId)] = <VideoMetadataId>[
+            for (final VideoMetadataProviderIdentityRow id in ids)
+              if (id.provider != metadata.provider.name)
+                VideoMetadataId(type: id.provider, value: id.externalId),
+          ];
+        }
+      }
+
+      // 这一轮动手之前各集绑着谁：抢同一集时原来那个不让位，没换文件的保留 AniDB 身份与
+      // 评级。都要在下面解绑之前读。别的作品、占位行上的绑定不作数。
+      final Map<(int, int), VideoMetadataEpisodeRow> boundBefore =
+          identityChange == _IdentityChange.same
+          ? await _boundRows(workId)
+          : const <(int, int), VideoMetadataEpisodeRow>{};
       final Map<(int, int), VideoBookRow> localEpisodeBooks =
-          _localEpisodeBooks(
+          VideoMetadataDatabaseStore.localEpisodeBooks(
             localWork.members,
             episodeOverrides,
             additionalEpisodeBindings,
             userVerifiedBooks: userVerifiedBooks,
+            verifiedBooks: verifiedBooks,
+            tentativeBooks: tentativeBooks,
+            incumbents: _bookUidsOf(boundBefore),
           );
-      await _clearReassignedEpisodeBooks(
+      await _unbindMovedBooks(
+        localWork.members,
         localEpisodeBooks: localEpisodeBooks,
-        seasons: metadata.seasons,
+        episodeOverrides: episodeOverrides,
+        staleBooks: staleBooks,
+        metadata: metadata,
+        seasonEpisodesAuthoritative: seasonEpisodesAuthoritative,
       );
       // 解绑之后再读：保留旧绑定的判断要看解绑后的行。
       final Map<int, Map<int, VideoMetadataEpisodeRow>> storedEpisodes =
@@ -549,28 +706,45 @@ class VideoMetadataDatabaseStore {
                           episode.episodeNumber,
                         )] ??
                         anidbEpisodeXrefs[bookUid];
-              final VideoMetadataEpisodeRow? existing =
-                  existingEpisodes[episode.episodeNumber];
-              final bool keepExisting =
-                  xref == null &&
-                  existing != null &&
-                  existing.bookUid != null &&
-                  existing.bookUid == bookUid;
+              final (int, int) slot = (
+                episode.seasonNumber,
+                episode.episodeNumber,
+              );
+              // 没有新评级不等于降级：还是那一集（没算哈希，或 AniDB 集 id 相同）就沿用；
+              // 文件换过内容、集 id 变了的不沿用。
+              final VideoMetadataEpisodeRow? before = boundBefore[slot];
+              final VideoMetadataEpisodeRow? kept =
+                  before != null &&
+                      before.bookUid == bookUid &&
+                      (xref == null
+                          ? !replacedBindings.contains((
+                              bookUid: before.bookUid!,
+                              season: episode.seasonNumber,
+                              episode: episode.episodeNumber,
+                            ))
+                          : before.anidbEpisodeId == xref.episodeId)
+                  ? before
+                  : null;
+              // 用户指定的绑定不论有没有 AniDB 身份都标出来；指定撤掉之后不再留着，那一行
+              // 从此只是照资料绑的。
+              final String? rating =
+                  xref?.matchRating ??
+                  (userVerifiedBooks.contains(bookUid) &&
+                          localEpisodeBooks[slot]?.bookUid == bookUid
+                      ? kUserVerifiedMatchRating
+                      : kept?.anidbMatchRating == kUserVerifiedMatchRating
+                      ? null
+                      : kept?.anidbMatchRating);
               return VideoMetadataEpisodesCompanion.insert(
                 seasonId: seasonId,
                 bookUid: Value<String?>(bookUid),
                 anidbEpisodeId: Value<int?>(
-                  xref?.episodeId ??
-                      (keepExisting ? existing.anidbEpisodeId : null),
+                  xref?.episodeId ?? kept?.anidbEpisodeId,
                 ),
                 anidbEpisodeNumber: Value<String?>(
-                  xref?.episodeNumber ??
-                      (keepExisting ? existing.anidbEpisodeNumber : null),
+                  xref?.episodeNumber ?? kept?.anidbEpisodeNumber,
                 ),
-                anidbMatchRating: Value<String?>(
-                  xref?.matchRating ??
-                      (keepExisting ? existing.anidbMatchRating : null),
-                ),
+                anidbMatchRating: Value<String?>(rating),
                 episodeNumber: episode.episodeNumber,
                 absoluteNumber: Value<int?>(
                   episode.absoluteNumber ??
@@ -780,7 +954,7 @@ class VideoMetadataDatabaseStore {
           work: work,
           metadata: metadata,
           absorbed: absorbed[i],
-          bookByEpisode: _localEpisodeBooks(
+          bookByEpisode: localEpisodeBooks(
             work.members,
             const <String, (int, int)>{},
             const <String, Map<(int, int), AnidbEpisodeXref>>{},
@@ -1014,19 +1188,35 @@ class VideoMetadataDatabaseStore {
     return absorbed;
   }
 
-  Future<void> _clearReassignedEpisodeBooks({
+  /// 写分集之前解开旧绑定：这一轮重新绑上的，和这一轮知道该在哪、却没绑上的（那一集给了别的
+  /// 文件；资料取全了也没有那一集；[staleBooks]）。后一种不解开就会停在上一轮的结论里，说明却
+  /// 写着未绑定。资料没取全、又找不到那一集的不动：可能只是这一轮没拿到。
+  Future<void> _unbindMovedBooks(
+    Iterable<VideoBookRow> members, {
     required Map<(int, int), VideoBookRow> localEpisodeBooks,
-    required Iterable<VideoMetadataSeason> seasons,
+    required Map<String, (int, int)> episodeOverrides,
+    required Set<String> staleBooks,
+    required VideoMetadataWork metadata,
+    required bool seasonEpisodesAuthoritative,
   }) async {
-    final Set<String> reassignedBookUids = <String>{
-      for (final VideoMetadataSeason season in seasons)
+    final Set<(int, int)> card = <(int, int)>{
+      for (final VideoMetadataSeason season in metadata.seasons)
         for (final VideoMetadataEpisode episode in season.episodes)
-          if (localEpisodeBooks[(episode.seasonNumber, episode.episodeNumber)]
-              case final VideoBookRow book)
-            book.bookUid,
+          (episode.seasonNumber, episode.episodeNumber),
     };
-    if (reassignedBookUids.isEmpty) return;
-    await database.unbindVideoMetadataEpisodes(reassignedBookUids);
+    final Set<String> moved = <String>{
+      for (final (int, int) key in card) ?localEpisodeBooks[key]?.bookUid,
+      if (metadata.kind == VideoMetadataMediaKind.tv)
+        for (final VideoBookRow member in members)
+          if (localEpisodeKeyFor(member, episodeOverrides)?.key
+              case final (int, int) key
+              when seasonEpisodesAuthoritative ||
+                  card.contains(key) ||
+                  staleBooks.contains(member.bookUid))
+            member.bookUid,
+    };
+    if (moved.isEmpty) return;
+    await database.unbindVideoMetadataEpisodes(moved);
   }
 
   Future<void> updateCanonicalImagePaths({
@@ -1857,31 +2047,69 @@ class VideoMetadataDatabaseStore {
 
   /// 卡片 (季, 集) → 成员文件。优先级：用户钉死（UserVerified，[userVerifiedBooks]）
   /// > 显式指定的季集号（[episodeOverrides]，如媒体服务器当前有效分集 / 外部绑定）
-  /// > 其余按文件名解析的行（先到先得，一集只能有一本书），再把一文件多集的额外键补进去
+  /// > 其余按文件名解析的行 > 季号只是暂按的（[tentativeBooks]，见 `judgeVideoSeasons`）；
+  /// 同一级先到先得，一集只能有一本书。再把一文件多集的额外键补进去
   /// （同样先到先得，不抢别的文件的主集）。
-  static Map<(int, int), VideoBookRow> _localEpisodeBooks(
+  ///
+  /// 同一级里几个文件抢一集时，[incumbents]（`(季, 集) → 现在绑着它的文件`）优先：合集里多放
+  /// 进一个版本，不该按排列顺序把原来那个挤掉。
+  static Map<(int, int), VideoBookRow> localEpisodeBooks(
     Iterable<VideoBookRow> books,
     Map<String, (int, int)> episodeOverrides,
     AnidbAdditionalEpisodeBindings additionalEpisodeBindings, {
     Set<String> userVerifiedBooks = const <String>{},
+    Set<String> verifiedBooks = const <String>{},
+    Set<String> tentativeBooks = const <String>{},
+    Map<(int, int), String> incumbents = const <(int, int), String>{},
   }) {
     final Map<(int, int), VideoBookRow> result = <(int, int), VideoBookRow>{};
-    final List<VideoBookRow> ordered = <VideoBookRow>[
-      for (final VideoBookRow book in books)
-        if (userVerifiedBooks.contains(book.bookUid)) book,
-      for (final VideoBookRow book in books)
-        if (!userVerifiedBooks.contains(book.bookUid) &&
-            episodeOverrides.containsKey(book.bookUid))
-          book,
-      for (final VideoBookRow book in books)
-        if (!userVerifiedBooks.contains(book.bookUid) &&
-            !episodeOverrides.containsKey(book.bookUid))
-          book,
+    final List<List<VideoBookRow>> ranks = <List<VideoBookRow>>[
+      for (int rank = 0; rank < 5; rank++) <VideoBookRow>[],
     ];
-    for (final VideoBookRow book in ordered) {
-      final (int, int)? key = localEpisodeKeyFor(book, episodeOverrides)?.key;
-      if (key == null) continue;
-      result.putIfAbsent(key, () => book);
+    bool holds(VideoBookRow book) =>
+        incumbents[localEpisodeKeyFor(book, episodeOverrides)?.key] ==
+        book.bookUid;
+    for (final VideoBookRow book in books) {
+      ranks[userVerifiedBooks.contains(book.bookUid)
+              ? 0
+              : verifiedBooks.contains(book.bookUid)
+              ? 1
+              : tentativeBooks.contains(book.bookUid) && !holds(book)
+              ? 4
+              : episodeOverrides.containsKey(book.bookUid)
+              ? 2
+              : 3]
+          .add(book);
+    }
+    // 一文件多集里核对过、现在就绑着的额外集，与主集一样不让给后放进来的文件。
+    void placeVerifiedExtras() {
+      for (final VideoBookRow book in books) {
+        additionalEpisodeBindings[book.bookUid]?.forEach((
+          (int, int) key,
+          AnidbEpisodeXref xref,
+        ) {
+          if (incumbents[key] == book.bookUid &&
+              isVerifiedVideoMatchRating(xref.matchRating)) {
+            result.putIfAbsent(key, () => book);
+          }
+        });
+      }
+    }
+
+    for (final (int index, List<VideoBookRow> rank) in ranks.indexed) {
+      if (index == 2) placeVerifiedExtras();
+      final Map<(int, int), VideoBookRow> taken = <(int, int), VideoBookRow>{};
+      for (final VideoBookRow book in rank) {
+        final (int, int)? key = localEpisodeKeyFor(book, episodeOverrides)?.key;
+        if (key == null) continue;
+        if (!taken.containsKey(key) || incumbents[key] == book.bookUid) {
+          taken[key] = book;
+        }
+      }
+      taken.forEach(
+        ((int, int) key, VideoBookRow book) =>
+            result.putIfAbsent(key, () => book),
+      );
     }
     for (final VideoBookRow book in books) {
       final Map<(int, int), AnidbEpisodeXref>? extra =

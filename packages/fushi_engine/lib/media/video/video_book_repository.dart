@@ -244,6 +244,10 @@ class VideoBookRepository {
   Future<List<VideoBookRow>> getByBookUids(Iterable<String> bookUids) =>
       _db.getVideoBooksByBookUids(bookUids);
 
+  /// 一批文件刮削后绑到的正片季号（见 [FushiDatabase.getScrapedVideoSeasons]）。
+  Future<Map<String, int>> scrapedSeasons(Iterable<String> bookUids) =>
+      _db.getScrapedVideoSeasons(bookUids);
+
   /// 合集的视频成员行，按合集内顺序（见 [FushiDatabase.getCollectionVideoBooks]）。
   Future<List<VideoBookRow>> getCollectionVideos(int collectionId) =>
       _db.getCollectionVideoBooks(collectionId);

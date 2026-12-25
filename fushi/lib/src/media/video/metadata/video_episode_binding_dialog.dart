@@ -124,23 +124,26 @@ class _VideoEpisodeBindingDialog extends StatefulWidget {
 
 class _VideoEpisodeBindingDialogState
     extends State<_VideoEpisodeBindingDialog> {
-  late int _season = widget.initial?.$1 ?? widget.episodesBySeason.keys.first;
-  late int _episode =
-      widget.initial?.$2 ??
-      widget.episodesBySeason[_season]!.first.episodeNumber;
+  late final List<int> _seasons = widget.episodesBySeason.keys.toList()..sort();
+
+  /// 文件现在绑的那一集还在卡片里：以它为初值。没有绑定、或旧编号已不在卡片上时没有
+  /// 初值，要用户自己选一集才能保存——替他选第一集，直接按保存就钉错了。
+  late final bool _initialListed =
+      widget.episodesBySeason[widget.initial?.$1]?.any(
+        (VideoMetadataEpisodeRow e) => e.episodeNumber == widget.initial!.$2,
+      ) ??
+      false;
+  late int _season = widget.episodesBySeason.containsKey(widget.initial?.$1)
+      ? widget.initial!.$1
+      : _seasons.first;
+  late int? _episode = _initialListed ? widget.initial!.$2 : null;
 
   List<VideoMetadataEpisodeRow> get _episodes =>
       widget.episodesBySeason[_season] ?? const <VideoMetadataEpisodeRow>[];
 
   @override
   Widget build(BuildContext context) {
-    final List<int> seasons = widget.episodesBySeason.keys.toList()..sort();
-    if (!widget.episodesBySeason.containsKey(_season)) _season = seasons.first;
-    if (!_episodes.any(
-      (VideoMetadataEpisodeRow e) => e.episodeNumber == _episode,
-    )) {
-      _episode = _episodes.first.episodeNumber;
-    }
+    final int? episode = _episode;
     final ColorScheme cs = Theme.of(context).colorScheme;
     return FushiAlertDialog(
       icon: const FushiIcon(FushiIcons.link),
@@ -162,7 +165,7 @@ class _VideoEpisodeBindingDialogState
               key: const ValueKey<String>('video-episode-link-season'),
               value: _season,
               items: <DropdownMenuItem<int>>[
-                for (final int season in seasons)
+                for (final int season in _seasons)
                   DropdownMenuItem<int>(
                     value: season,
                     child: Text(
@@ -171,17 +174,17 @@ class _VideoEpisodeBindingDialogState
                   ),
               ],
               onChanged: (int? value) {
-                if (value == null) return;
+                if (value == null || value == _season) return;
                 setState(() {
                   _season = value;
-                  _episode = _episodes.first.episodeNumber;
+                  _episode = null;
                 });
               },
             ),
             const SizedBox(height: 12),
             FushiDropdownButtonFormField<int>(
               key: const ValueKey<String>('video-episode-link-episode'),
-              value: _episode,
+              value: episode,
               isExpanded: true,
               items: <DropdownMenuItem<int>>[
                 for (final VideoMetadataEpisodeRow row in _episodes)
@@ -221,8 +224,12 @@ class _VideoEpisodeBindingDialogState
         FushiDialogAction(
           kind: FushiDialogActionKind.primary,
           label: t.dialog_save,
-          onPressed: () =>
-              Navigator.pop(context, _BindingChoice.pick((_season, _episode))),
+          onPressed: episode == null
+              ? null
+              : () => Navigator.pop(
+                  context,
+                  _BindingChoice.pick((_season, episode)),
+                ),
         ),
       ],
     );
