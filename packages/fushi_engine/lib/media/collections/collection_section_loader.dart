@@ -1,11 +1,15 @@
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart';
 
 /// 合集分栏的**唯一读取入口**：给一批成员的文件名派生键，批量读手动分栏与手动
 /// 季集指定，合成生效分栏（优先级见 [resolveCollectionSection]，拍板台 iR6ccUys9H）。
 ///
 /// 合集详情页季 tab、播放器剧集面板、「为合集获取字幕」分季、tracking 多季判定都
-/// 走这里——同一个文件在哪一栏，各处口径一致。两次批量查询，不逐成员往返。
+/// 走这里——同一个文件在哪一栏，各处口径一致。按表批量查询，不逐成员往返。
+///
+/// 目录上的季号只是线索（[LocalEpisodeKey.hint]）的文件，派生键是没核对过的猜测：刮削
+/// 已经把它绑到某一季的，派生键改用那一季，分栏与分集绑定不各说各话。
 ///
 /// [derivedKeyByUid]：`book_uid → 文件名派生键`（调用方按各自口径派生：详情页 /
 /// tracking 用 `videoPath`，字幕面板路径解不出再退标题）。远端成员（本机没有
@@ -19,7 +23,7 @@ Future<Map<String, CollectionSectionResolution>> loadCollectionSections(
   }
   final _SectionOverrides overrides = await _loadSectionOverrides(
     db,
-    derivedKeyByUid.keys,
+    derivedKeyByUid.entries,
   );
   return <String, CollectionSectionResolution>{
     for (final MapEntry<String, String> entry in derivedKeyByUid.entries)
@@ -46,23 +50,30 @@ Future<Map<int, List<String>>> loadCollectionGroupKeysByCollection(
   FushiDatabase db,
   Map<int, List<VideoBookRow>> videosByCollection,
 ) async {
-  final Set<String> uids = <String>{
-    for (final List<VideoBookRow> videos in videosByCollection.values)
-      for (final VideoBookRow video in videos) video.bookUid,
-  };
-  if (uids.isEmpty) {
+  final Map<int, Map<String, String>> derivedByCollection =
+      <int, Map<String, String>>{
+        for (final MapEntry<int, List<VideoBookRow>> entry
+            in videosByCollection.entries)
+          entry.key: _derivedKeysOf(entry.value),
+      };
+  final List<MapEntry<String, String>> derivedKeys = <MapEntry<String, String>>[
+    for (final Map<String, String> derived in derivedByCollection.values)
+      ...derived.entries,
+  ];
+  if (derivedKeys.isEmpty) {
     return <int, List<String>>{
       for (final int id in videosByCollection.keys) id: const <String>[],
     };
   }
-  final _SectionOverrides overrides = await _loadSectionOverrides(db, uids);
+  final _SectionOverrides overrides = await _loadSectionOverrides(
+    db,
+    derivedKeys,
+  );
   return <int, List<String>>{
-    for (final MapEntry<int, List<VideoBookRow>> entry
-        in videosByCollection.entries)
+    for (final MapEntry<int, Map<String, String>> entry
+        in derivedByCollection.entries)
       entry.key: <String>[
-        for (final MapEntry<String, String> derived in _derivedKeysOf(
-          entry.value,
-        ).entries)
+        for (final MapEntry<String, String> derived in entry.value.entries)
           _resolveSection(overrides, derived.key, derived.value).groupKey,
       ],
   };
@@ -80,26 +91,75 @@ Map<String, String> _derivedKeysOf(Iterable<VideoBookRow> videos) {
   };
 }
 
-/// 一批视频的手动分栏与手动季集指定。
+/// 一批视频的手动分栏、手动季集指定，以及季号要以刮削结果为准的文件的季号。
 typedef _SectionOverrides = ({
   Map<String, String> manual,
   Map<String, (int season, int episode)> pins,
+  Map<String, int> scrapedSeasons,
 });
 
 Future<_SectionOverrides> _loadSectionOverrides(
   FushiDatabase db,
-  Iterable<String> uids,
-) async => (
-  manual: await db.getVideoCollectionSectionOverrides(uids),
-  pins: await db.getPinnedVideoEpisodes(uids),
-);
+  Iterable<MapEntry<String, String>> derivedKeys,
+) async {
+  final Set<String> uids = <String>{
+    for (final MapEntry<String, String> derived in derivedKeys) derived.key,
+  };
+  return (
+    manual: await db.getVideoCollectionSectionOverrides(uids),
+    pins: await db.getPinnedVideoEpisodes(uids),
+    scrapedSeasons: await _scrapedSeasonsOfHinted(db, derivedKeys),
+  );
+}
+
+/// 派生键与刮削结果不是同一季、而路径上的季号又只是线索的文件 → 刮削结果的季号。
+///
+/// 季号写在文件名上、或目录就是以作品命名的，照派生键（刮削按另一套编号绑定时，分栏仍跟
+/// 用户的文件走）。只绑着特典的不改（[FushiDatabase.getScrapedVideoSeasons] 不收它们）：那是
+/// 特典匹配，不是对这个季号的结论。
+Future<Map<String, int>> _scrapedSeasonsOfHinted(
+  FushiDatabase db,
+  Iterable<MapEntry<String, String>> derivedKeys,
+) async {
+  final Map<String, int> scraped = await db.getScrapedVideoSeasons(<String>{
+    for (final MapEntry<String, String> derived in derivedKeys)
+      if (seasonNumberOfGroupKey(derived.value) != null) derived.key,
+  });
+  final Set<String> differing = <String>{
+    for (final MapEntry<String, String> derived in derivedKeys)
+      if (scraped[derived.key] case final int season
+          when season != seasonNumberOfGroupKey(derived.value))
+        derived.key,
+  };
+  if (differing.isEmpty) return const <String, int>{};
+  return <String, int>{
+    for (final VideoBookRow row in await db.getVideoBooksByBookUids(differing))
+      if (seasonFollowsScrape(rootRegistry.localPathOrEmpty(row.videoPath)))
+        row.bookUid: scraped[row.bookUid]!,
+  };
+}
+
+/// 这个文件的季号只写在目录上、又只是线索：有刮削结果时以刮削结果为准。
+bool seasonFollowsScrape(String path) => localEpisodeOfPath(path)?.hint != null;
+
+/// 本机文件属于第几季，没写按第 1 季。[scrapedSeason] 是刮削绑到的季号
+/// （[FushiDatabase.getScrapedVideoSeasons]），没刮过为 null。与分栏派生键同一判据，不含手动
+/// 分栏。
+int localVideoSeason(String path, {required int? scrapedSeason}) =>
+    scrapedSeason != null && seasonFollowsScrape(path)
+    ? scrapedSeason
+    : parseVideoPath(path).season ?? 1;
 
 CollectionSectionResolution _resolveSection(
   _SectionOverrides overrides,
   String uid,
   String derivedKey,
 ) => resolveCollectionSection(
-  derivedKey: derivedKey,
+  derivedKey: switch (overrides.scrapedSeasons[uid]) {
+    final int season when seasonNumberOfGroupKey(derivedKey) != null =>
+      's$season',
+    _ => derivedKey,
+  },
   manualKey: overrides.manual[uid],
   pinnedSeason: overrides.pins[uid]?.$1,
 );

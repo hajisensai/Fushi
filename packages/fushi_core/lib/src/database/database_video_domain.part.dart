@@ -3,6 +3,26 @@
 // （extension 方案在此翻车过）；私有 mixin 不进公共 API 面。
 part of 'database.dart';
 
+/// 一个文件的一条刮削绑定：绑在哪一集，凭什么绑的（`anidb_match_rating`），当时文件是 AniDB
+/// 的哪一集。
+typedef ScrapedVideoBinding = ({
+  int season,
+  int episode,
+  String? rating,
+  int? anidbEpisodeId,
+  String? anidbEpisodeNumber,
+});
+
+typedef _BoundVideoEpisode = ({
+  int workId,
+  int season,
+  int episode,
+  String bookUid,
+  String? rating,
+  int? anidbEpisodeId,
+  String? anidbEpisodeNumber,
+});
+
 /// 全量清理与仍在写入的来源刮削不能并行。
 /// 下载任务列表的统一顺序：优先级高的在前，同优先级新建的在前，再按 id 定序。
 final List<OrderingTerm Function($VideoDownloadJobsTable)>
@@ -1214,22 +1234,10 @@ mixin _FushiDbVideoDomain
     if (pins.isEmpty) return const <String, (int, int)>{};
     final Map<String, List<((int, int), String?)>> bound =
         <String, List<((int, int), String?)>>{};
-    for (final TypedResult row
-        in await (select(videoMetadataEpisodes).join(<Join>[
-          innerJoin(
-            videoMetadataSeasons,
-            videoMetadataSeasons.id.equalsExp(videoMetadataEpisodes.seasonId),
-          ),
-        ])..where(videoMetadataEpisodes.bookUid.isInKeys(pins.keys))).get()) {
-      final VideoMetadataEpisodeRow episode = row.readTable(
-        videoMetadataEpisodes,
-      );
-      (bound[episode.bookUid!] ??= <((int, int), String?)>[]).add((
-        (
-          row.readTable(videoMetadataSeasons).seasonNumber,
-          episode.episodeNumber,
-        ),
-        episode.anidbMatchRating,
+    for (final _BoundVideoEpisode row in await _boundVideoEpisodes(pins.keys)) {
+      (bound[row.bookUid] ??= <((int, int), String?)>[]).add((
+        (row.season, row.episode),
+        row.rating,
       ));
     }
     return <String, (int, int)>{
@@ -1240,6 +1248,117 @@ mixin _FushiDbVideoDomain
         ), bound[pin.bookUid] ?? const <((int, int), String?)>[]),
     };
   }
+
+  /// 一批文件**刮削后**绑到的正片季号；没绑、只绑在特典季、或所在作品从没被资料源认出过
+  /// （扫描建的占位行，那种绑定只是照文件名抄的）的文件不在表里。
+  ///
+  /// 一个文件绑多集时取最小的正片季号：同时绑着特典不代表它属于第 0 季。
+  Future<Map<String, int>> getScrapedVideoSeasons(
+    Iterable<String> bookUids,
+  ) async => _regularSeasonsOf(await getScrapedVideoBindings(bookUids));
+
+  /// 全库版本的 [getScrapedVideoSeasons]（库页一次性建映射用）。
+  Future<Map<String, int>> getAllScrapedVideoSeasons() async =>
+      _regularSeasonsOf(await _scrapedVideoBindings(null));
+
+  static Map<String, int> _regularSeasonsOf(
+    Map<String, List<ScrapedVideoBinding>> bindings,
+  ) => <String, int>{
+    for (final MapEntry<String, List<ScrapedVideoBinding>> entry
+        in bindings.entries)
+      entry.key: ?entry.value
+          .map((ScrapedVideoBinding binding) => binding.season)
+          .where((int season) => season > 0)
+          .fold<int?>(
+            null,
+            (int? least, int season) =>
+                least == null || season < least ? season : least,
+          ),
+  };
+
+  /// 一批文件刮削后的全部绑定，带着匹配评级（`anidb_match_rating`）：绑定是凭什么来的只有
+  /// 它知道。哪些文件不在表里同 [getScrapedVideoSeasons]。
+  Future<Map<String, List<ScrapedVideoBinding>>> getScrapedVideoBindings(
+    Iterable<String> bookUids,
+  ) => _scrapedVideoBindings(bookUids);
+
+  Future<Map<String, List<ScrapedVideoBinding>>> _scrapedVideoBindings(
+    Iterable<String>? bookUids,
+  ) async {
+    final List<_BoundVideoEpisode> bound = await _boundVideoEpisodes(bookUids);
+    if (bound.isEmpty) return const <String, List<ScrapedVideoBinding>>{};
+    final Set<int> scraped = <int>{
+      for (final VideoMetadataProviderIdentityRow identity
+          in await (select(videoMetadataProviderIdentities)..where(
+                ($VideoMetadataProviderIdentitiesTable t) =>
+                    t.workId.isInKeys(<int>{
+                      for (final _BoundVideoEpisode row in bound) row.workId,
+                    }) &
+                    t.isPrimary.equals(true) &
+                    t.provider.isNotInKeys(const <String>[
+                      'local',
+                      'mediaserver',
+                      'fanart',
+                    ]),
+              ))
+              .get())
+        ?identity.workId,
+    };
+    final Map<String, List<ScrapedVideoBinding>> bindings =
+        <String, List<ScrapedVideoBinding>>{};
+    for (final _BoundVideoEpisode row in bound) {
+      if (!scraped.contains(row.workId)) continue;
+      (bindings[row.bookUid] ??= <ScrapedVideoBinding>[]).add((
+        season: row.season,
+        episode: row.episode,
+        rating: row.rating,
+        anidbEpisodeId: row.anidbEpisodeId,
+        anidbEpisodeNumber: row.anidbEpisodeNumber,
+      ));
+    }
+    return bindings;
+  }
+
+  /// 绑着 [bookUids]（null = 全部文件）的分集。只取要用的几列：全库一次读几万行。
+  Future<List<_BoundVideoEpisode>> _boundVideoEpisodes(
+    Iterable<String>? bookUids,
+  ) async => <_BoundVideoEpisode>[
+    for (final TypedResult row
+        in await (selectOnly(videoMetadataEpisodes)
+              ..join(<Join>[
+                innerJoin(
+                  videoMetadataSeasons,
+                  videoMetadataSeasons.id.equalsExp(
+                    videoMetadataEpisodes.seasonId,
+                  ),
+                  useColumns: false,
+                ),
+              ])
+              ..addColumns(<Expression<Object>>[
+                videoMetadataSeasons.workId,
+                videoMetadataSeasons.seasonNumber,
+                videoMetadataEpisodes.episodeNumber,
+                videoMetadataEpisodes.bookUid,
+                videoMetadataEpisodes.anidbMatchRating,
+                videoMetadataEpisodes.anidbEpisodeId,
+                videoMetadataEpisodes.anidbEpisodeNumber,
+              ])
+              ..where(
+                bookUids == null
+                    ? videoMetadataEpisodes.bookUid.isNotNull()
+                    : videoMetadataEpisodes.bookUid.isInKeys(bookUids),
+              ))
+            .get())
+      (
+        workId: row.read(videoMetadataSeasons.workId)!,
+        season: row.read(videoMetadataSeasons.seasonNumber)!,
+        episode: row.read(videoMetadataEpisodes.episodeNumber)!,
+        bookUid: row.read(videoMetadataEpisodes.bookUid)!,
+        rating: row.read(videoMetadataEpisodes.anidbMatchRating),
+        anidbEpisodeId: row.read(videoMetadataEpisodes.anidbEpisodeId),
+        anidbEpisodeNumber: row.read(videoMetadataEpisodes.anidbEpisodeNumber),
+      ),
+  ];
 
   /// 手动指定的绑定优先级最高，所以文件绑在哪一集，指定就落在哪一集。一个文件可以绑
   /// 多集：指定的编号还在其中就是它，否则取评级记着 `userVerified` 的，再否则取唯一一条；

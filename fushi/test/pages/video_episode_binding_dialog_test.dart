@@ -151,6 +151,58 @@ void main() {
     );
   });
 
+  for (final (String name, (int, int)? stale) in <(String, (int, int)?)>[
+    ('旧编号已不在卡片上', (2, 1)),
+    ('旧集号已不在卡片上', (1, 9)),
+    ('没有任何绑定', null),
+  ]) {
+    testWidgets('文件没绑上、$name：不替用户选集，选了才能保存', (WidgetTester tester) async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      final (int workId, _) = await seed(db);
+      await db.customStatement(
+        'UPDATE video_metadata_episodes SET book_uid = NULL',
+      );
+      if (stale != null) {
+        await db.setVideoEpisodeBindingOverride(
+          'f',
+          seasonNumber: stale.$1,
+          episodeNumber: stale.$2,
+        );
+      }
+
+      await open(tester, db, workId);
+      await tester.tap(find.text(t.dialog_save), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.text(t.collection_episode_link_hint), findsOneWidget);
+      final VideoEpisodeBindingOverrideRow? kept = await db
+          .getVideoEpisodeBindingOverride('f');
+      expect(
+        kept == null ? null : (kept.seasonNumber, kept.episodeNumber),
+        stale,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('video-episode-link-episode')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find
+            .text('${t.collection_episode_link_episode(number: 2)} · Title 2')
+            .last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.dialog_save));
+      await tester.pumpAndSettle();
+      expect(
+        (await db.getVideoMetadataEpisodesByBook('f')).single.episodeNumber,
+        2,
+      );
+    });
+  }
+
   testWidgets('no scraped seasons → toast, no dialog', (
     WidgetTester tester,
   ) async {

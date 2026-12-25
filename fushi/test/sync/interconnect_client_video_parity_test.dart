@@ -193,6 +193,7 @@ void main() {
             fileName: 'Show S01E02.mkv',
           ),
         ],
+        scrapedSeasons: const <String, int>{},
       );
       expect(pairs, <String, String>{'remote-e2': 'local-e2'});
     });

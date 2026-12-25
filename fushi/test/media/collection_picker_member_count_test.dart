@@ -221,6 +221,7 @@ void main() {
           mirroredRemoteIds: remoteEpisodesMirroredLocally(
             local: local,
             remote: remote,
+            scrapedSeasons: const <String, int>{},
             collectionOfEntry: (String key) =>
                 primary[MediaKind.video.compositeKey(key)],
           ),
