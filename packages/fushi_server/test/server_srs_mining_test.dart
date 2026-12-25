@@ -1,7 +1,9 @@
 // 互联制卡落到服务端复习库（docs/specs/2026-11-05-server-srs-design.md §4.8）：没配 Anki 时默认进复习；手机可在
 // 请求里挑 profile 与牌组，回包说实际落到了哪；服务端没有所选的就退回默认并如实说；查重按卡要去的地方判。
 import 'dart:io';
+import 'dart:math';
 
+import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
@@ -253,5 +255,163 @@ void main() {
     await srs.applyConfig();
     expect((await mine('見る'))['result'], 'notConfigured');
     expect(await duplicate('食べる'), isFalse);
+  });
+
+  // BUG-6484：第一轮同步没跑完的 profile 不算「主机没有」。
+  group('复习库还在打开', () {
+    setUp(() async {
+      // 日语那份开着，中文那份刚勾选。
+      config = const ServerSrsConfig(profiles: <String>[kJa]);
+      await srs.applyConfig();
+    });
+
+    Future<void> addZh({String defaultProfile = ''}) async {
+      config = ServerSrsConfig(
+        profiles: const <String>[kJa, kZh],
+        defaultProfile: defaultProfile,
+      );
+      await srs.applyConfig();
+      expect(srs.isOpening(kZh), isTrue);
+    }
+
+    test('点名它 / 手机自己就是它 / 它是默认：等它打开好，卡落进它', () async {
+      for (final Map<String, Object?>? target in <Map<String, Object?>?>[
+        <String, Object?>{'kind': 'review', 'profile': kZh},
+        <String, Object?>{'profile': kZh},
+        null,
+      ]) {
+        config = const ServerSrsConfig(profiles: <String>[kJa]);
+        await srs.applyConfig();
+        await addZh(defaultProfile: target == null ? kZh : '');
+        final Map<String, dynamic> r = await mine(
+          '吃饭 ${target?.length}',
+          target: target,
+        );
+        expect(r['result'], 'success', reason: '$r');
+        expect((r['landed'] as Map)['profile'], kZh);
+        expect(r.containsKey('targetUnavailable'), isFalse);
+      }
+      expect(await notes(kJa), 0);
+      expect(await notes(kZh), 3);
+    });
+
+    test('一直没打开好：回可重试的 srs_opening，不落别处、不让手机重置「保存到」；点名别的照常', () async {
+      // 同步位置坏了：第一轮跑不成，那份停在打开中。
+      await srs.syncRoot.delete(recursive: true);
+      File(srs.syncRoot.path).writeAsStringSync('not a directory');
+      await addZh(defaultProfile: kZh);
+      final List<String> anki = <String>[];
+      mining = ServerRemoteMiningService(
+        srs: srs,
+        srsConfig: () => config,
+        mineCard: (String raw, AnkiMiningContext _) async {
+          anki.add(raw);
+          return MineOutcome.success();
+        },
+        // 带了 helper、没配好 Anki（docker 的默认样子）：默认仍是复习。
+        ankiReady: () => false,
+      );
+      for (final Map<String, Object?>? target in <Map<String, Object?>?>[
+        <String, Object?>{'kind': 'review', 'profile': kZh, 'deck': 'Mining'},
+        <String, Object?>{'profile': kZh},
+        null,
+      ]) {
+        final Map<String, dynamic> r = await mine('吃饭', target: target);
+        expect(r['result'], 'error', reason: '$target');
+        expect(r['errorCode'], 'srs_opening');
+        expect(r['errorKind'], 'transient');
+        expect(r['detail'], srs.profile(kZh)!.lastError);
+        expect(r.containsKey('landed'), isFalse);
+        expect(r.containsKey('targetUnavailable'), isFalse);
+        expect(await duplicate('吃饭', target: target), isFalse);
+      }
+      expect(await notes(kJa), 0);
+      expect(anki, isEmpty);
+
+      final Map<String, dynamic> ja = await mine(
+        '食べる',
+        target: <String, Object?>{'kind': 'review', 'profile': kJa},
+      );
+      expect((ja['landed'] as Map)['profile'], kJa);
+      final Map<String, dynamic> toAnki = await mine(
+        '走る',
+        target: <String, Object?>{'kind': 'anki'},
+      );
+      expect((toAnki['landed'] as Map)['kind'], 'anki');
+      expect(anki, hasLength(1));
+    });
+
+    test('有结论的「用不了」照旧退回默认并如实说', () async {
+      await addZh();
+      await srs.openingSettled(kZh);
+      srs.profile(kZh)!.state = ServerSrsProfileState.encrypted;
+      final Map<String, dynamic> r = await mine(
+        '吃饭',
+        target: <String, Object?>{'kind': 'review', 'profile': kZh},
+      );
+      expect((r['landed'] as Map)['profile'], kJa);
+      expect(r['targetUnavailable'], isTrue);
+    });
+
+    test('启动后服务已在听、复习库还没轮到打开：也算打开中', () async {
+      final ServerSrs fresh = ServerSrs(
+        rwkvHttpClient: noNetworkHttpClient,
+        support: Directory(p.join(tmp.path, 'support2'))..createSync(),
+        syncData: Directory(p.join(tmp.path, 'interconnect2'))..createSync(),
+        deviceId: 'server-device-2',
+        hostId: 'host-2',
+        config: () => const ServerSrsConfig(profiles: <String>[kJa, kZh]),
+      );
+      addTearDown(fresh.stop);
+      expect(fresh.isOpening(kJa), isTrue);
+      expect(fresh.defaultMiningProfile, kJa);
+      expect(fresh.isOpening('01928c3e-0000-7000-8000-00000000dead'), isFalse);
+      // 没有 Anki、也没有一份打开好：仍当没接线（404），手机的待发队列据此留着卡重发。
+      expect(
+        ServerRemoteMiningService(
+          srs: fresh,
+          srsConfig: () => const ServerSrsConfig(profiles: <String>[kJa]),
+        ).miningAvailable,
+        isFalse,
+      );
+    });
+
+    test('改配置、同步、制卡乱序交错：点名的卡只会进点名的那份', () async {
+      final Random random = Random(6484);
+      int zhCards = 0;
+      for (int round = 0; round < 6; round++) {
+        final List<Future<void> Function()> ops = <Future<void> Function()>[
+          () {
+            config = const ServerSrsConfig(profiles: <String>[kJa, kZh]);
+            return srs.applyConfig();
+          },
+          () => srs.syncNow(),
+          for (int i = 0; i < 3; i++)
+            () async {
+              final Map<String, dynamic> r = await mine(
+                '吃 $round-$i',
+                target: <String, Object?>{'kind': 'review', 'profile': kZh},
+              );
+              if (!config.profiles.contains(kZh)) return;
+              expect(r.containsKey('targetUnavailable'), isFalse, reason: '$r');
+              if (r['result'] == 'success') zhCards++;
+            },
+        ]..shuffle(random);
+        // 中文那份先进配置（还没打开），再乱序放行其余操作。
+        config = const ServerSrsConfig(profiles: <String>[kJa, kZh]);
+        await Future.wait(<Future<void>>[
+          srs.applyConfig(),
+          for (final Future<void> Function() op in ops) op(),
+        ]);
+        config = const ServerSrsConfig(profiles: <String>[kJa]);
+        await srs.applyConfig();
+      }
+      config = const ServerSrsConfig(profiles: <String>[kJa, kZh]);
+      await srs.applyConfig();
+      await srs.syncNow();
+      expect(await notes(kJa), 0);
+      expect(await notes(kZh), zhCards);
+      expect(zhCards, 18);
+    });
   });
 }

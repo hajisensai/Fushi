@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:drift/native.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlReply;
@@ -930,6 +931,45 @@ void main() {
       expect((await ServerConfig.load(configFile)).backup, saved.backup);
       (code, body) = await call('GET', 'backups/schedule');
       expect((body['schedule'] as Map)['time'], '03:15');
+    });
+
+    test('改计划与改别的设置同时保存：各种先后都两边落地（BUG-6492）', () async {
+      final Random random = Random(6492);
+      for (int round = 0; round < 12; round++) {
+        final String time = '0${round % 10}:30';
+        final List<Future<(int, Map<String, dynamic>)> Function()> writes =
+            <Future<(int, Map<String, dynamic>)> Function()>[
+              () => call('PUT', 'backups/schedule', <String, Object?>{
+                'time': time,
+              }),
+              () => call('PUT', 'settings', <String, Object?>{
+                'deviceName': 'box-$round',
+              }),
+              () => call('PUT', 'backups/schedule', <String, Object?>{
+                'maxTotalGb': round + 1,
+              }),
+              () => call('POST', 'libraries', <String, Object?>{
+                'id': 'lib-$round',
+                'path': p.join(tmp.path, 'lib-$round'),
+              }),
+            ]..shuffle(random);
+        for (final (int code, Map<String, dynamic> body) in await Future.wait(
+          <Future<(int, Map<String, dynamic>)>>[
+            for (final Future<(int, Map<String, dynamic>)> Function() w
+                in writes)
+              w(),
+          ],
+        )) {
+          expect(code, 200, reason: '$body');
+        }
+        final ServerConfig saved = await ServerConfig.load(configFile);
+        for (final ServerConfig c in <ServerConfig>[ctx.config, saved]) {
+          expect(c.backup.time, time, reason: 'round $round');
+          expect(c.backup.maxTotalGb, round + 1, reason: 'round $round');
+          expect(c.deviceName, 'box-$round');
+          expect(c.libraries, hasLength(round + 1));
+        }
+      }
     });
 
     test(

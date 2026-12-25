@@ -174,13 +174,33 @@ class CtlCommandContext {
     this.surface = CtlSurface.desktop,
     StringSink? err,
     this.readSecret,
-  }) : rest = rest ?? args.rest,
+  }) : _rest = rest ?? args.rest,
        err = err ?? stderr;
 
   final ArgResults args;
 
-  /// 只含本命令的位置参数，已经去掉域、动词和别名。
-  final List<String> rest;
+  final List<String> _rest;
+
+  /// 命令读到第几个位置参数为止；没读到的就是多给的（[rejectUnread]）。
+  int _read = 0;
+
+  /// 只含本命令的位置参数，已经去掉域、动词和别名。取它 = 命令自己处理全部（变长参数）；
+  /// 固定个数的用 [positional] / [optionalPositional]，只问个数用 [positionalCount]。
+  List<String> get rest {
+    _read = _rest.length;
+    return _rest;
+  }
+
+  int get positionalCount => _rest.length;
+
+  /// 多给的位置参数是用法错误：悄悄忽略的话 `downloads rm 12 13` 只删 12 却报成功（BUG-6481）。
+  /// 由分发处在发请求 / 连接之前统一调，命令不用自己数。
+  void rejectUnread() {
+    if (_read >= _rest.length) return;
+    final String extra = _rest.skip(_read).join(' ');
+    throw CtlUsageError(text('多余的参数：$extra', 'Unexpected arguments: $extra'));
+  }
+
   final StringSink err;
   final String? Function(String envName)? readSecret;
 
@@ -193,16 +213,25 @@ class CtlCommandContext {
   /// 桌面端一直使用中文，服务端跟随当前输出语言。
   String text(String zh, String en) => surface.localized ? tr(zh, en) : zh;
 
-  /// 第 [index] 个位置参数；缺失抛 [CtlUsageError]。
-  String positional(int index, String name) {
-    if (index >= rest.length || rest[index].trim().isEmpty) {
+  /// 第 [index] 个位置参数；缺失（[allowBlank] 之外空白也算）抛 [CtlUsageError]。
+  String positional(int index, String name, {bool allowBlank = false}) {
+    final String? value = _at(index);
+    if (value == null || !allowBlank && value.trim().isEmpty) {
       throw CtlUsageError(text('缺少参数 <$name>', 'Missing argument <$name>'));
     }
-    return rest[index];
+    return value;
   }
 
-  String? optionalPositional(int index) =>
-      index < rest.length && rest[index].trim().isNotEmpty ? rest[index] : null;
+  String? optionalPositional(int index) {
+    final String? value = _at(index);
+    return value == null || value.trim().isEmpty ? null : value;
+  }
+
+  String? _at(int index) {
+    if (index >= _rest.length) return null;
+    if (index >= _read) _read = index + 1;
+    return _rest[index];
+  }
 
   /// 从第 [from] 个起的全部位置参数用空格拼起来（查词、搜索词这类）。
   String joinedRest(int from, String name) {
@@ -395,6 +424,7 @@ class CtlCommandSpec {
     final OpSpec? spec = op;
     if (spec == null) {
       final CtlRequestSpec built = fixed ?? _build!(context);
+      context.rejectUnread();
       if (switch (deletion) {
         CtlDeletion.derived => built.method == 'DELETE',
         CtlDeletion.irreversible => true,
@@ -405,6 +435,7 @@ class CtlCommandSpec {
       return built;
     }
     final CtlOpCall opCall = call!(context);
+    context.rejectUnread();
     final OpSpec target = opCall.op ?? spec;
     Map<String, Object?> args = opCall.args;
     if (target.irreversibleDelete) {
@@ -441,6 +472,16 @@ class CtlCommandSpec {
   }
 
   static void _requireDeleteConfirmation(CtlCommandContext context) {
+    // 给了但是空白 = 脚本里的变量没取到值。可选参数照「没给」算的话范围会变大（没给备份 id =
+    // 删整台设备的），所以不可恢复的删除一律拒绝。
+    if (context._rest.any((String value) => value.trim().isEmpty)) {
+      throw CtlUsageError(
+        context.text(
+          '有参数是空的，没有删除',
+          'An argument is empty; nothing was deleted',
+        ),
+      );
+    }
     if (!context.confirmed) {
       throw CtlUsageError(irreversibleDeleteRefusal(context.text));
     }

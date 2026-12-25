@@ -69,8 +69,8 @@ class ServerSubtitleBackfill {
 
   Timer? _retryTimer;
 
-  /// 正在跑的那一轮重试（不叠加；停机时等它落地再关库）。
-  Future<void>? _retryInFlight;
+  /// 有一轮重试在跑（不叠加）。
+  bool _retryRunning = false;
 
   /// 两条自动路径的总开关（每次现读）。
   bool get automaticEnabled => prefBool(
@@ -99,6 +99,20 @@ class ServerSubtitleBackfill {
     );
   }
 
+  /// 建一套字幕来源跑 [body]，用完即关。整件事登记成库的后台工作：停机关库时在途的
+  /// 搜索 / 下载 / AI 重排 / 抽轨立刻中断，关库只等它退出，不等来源站应答。
+  Future<T> _withRegistry<T>(
+    String label,
+    Future<T> Function(VideoSubtitleRegistry registry) body,
+  ) => db.runBackgroundWork<T>(label, (_) async {
+    final VideoSubtitleRegistry registry = _registryFactory();
+    try {
+      return await body(registry);
+    } finally {
+      registry.close();
+    }
+  });
+
   String? _seriesLanguage(String seriesKey) =>
       serverSeriesSubtitleLanguage(prefs, seriesKey);
 
@@ -107,22 +121,18 @@ class ServerSubtitleBackfill {
   Future<VideoSubtitleBackfillReport?> backfillVideo(
     String videoId, {
     String? language,
-  }) async {
-    final VideoSubtitleRegistry registry = _registryFactory();
-    try {
-      return await backfillLibraryVideoSubtitle(
-        database: db,
-        service: _service(registry),
-        videoId: videoId,
-        // 与 app 同一判据：用户在下载确认里选定的作品身份优先于刮削结论。
-        confirmedIdentities: DownloadConfirmedIdentityResolver(db),
-        language: language,
-        seriesLanguage: _seriesLanguage,
-      );
-    } finally {
-      registry.close();
-    }
-  }
+  }) => _withRegistry(
+    'video.subtitleBackfill',
+    (VideoSubtitleRegistry registry) => backfillLibraryVideoSubtitle(
+      database: db,
+      service: _service(registry),
+      videoId: videoId,
+      // 与 app 同一判据：用户在下载确认里选定的作品身份优先于刮削结论。
+      confirmedIdentities: DownloadConfirmedIdentityResolver(db),
+      language: language,
+      seriesLanguage: _seriesLanguage,
+    ),
+  );
 
   /// 刮削协调器的 `onWorkScraped`：刮完一个**下载来的**作品 → 给它仍缺字幕的成员
   /// 各补一条。
@@ -135,8 +145,9 @@ class ServerSubtitleBackfill {
   /// 异常照抛：协调器把它记成这部作品的刮削 warning，不影响刮削结论。
   Future<void> onWorkScraped(VideoScrapedWorkNotice notice) async {
     if (!automaticEnabled) return;
-    final VideoSubtitleRegistry registry = _registryFactory();
-    try {
+    await _withRegistry('video.scrapedSubtitleBackfill', (
+      VideoSubtitleRegistry registry,
+    ) async {
       // 一家来源都没配：别为空结果去探一堆视频时长。
       if (registry.providers.isEmpty) return;
       if (!await _hasDownloadedMember(notice)) return;
@@ -146,9 +157,7 @@ class ServerSubtitleBackfill {
         notice: notice,
         seriesLanguage: _seriesLanguage,
       );
-    } finally {
-      registry.close();
-    }
+    });
   }
 
   Future<bool> _hasDownloadedMember(VideoScrapedWorkNotice notice) async {
@@ -171,20 +180,21 @@ class ServerSubtitleBackfill {
   /// 跑一轮下载后缺字幕重试。开关关了 / 没配字幕来源 / 上一轮还没跑完时返回 null
   /// （本轮跳过）。失败记日志后返回 null：这是后台定时任务，下一轮照常再看。
   Future<DownloadSubtitleRetryReport?> retryDownloadsOnce() async {
-    if (_retryInFlight != null || !automaticEnabled) return null;
-    final Completer<void> done = Completer<void>();
-    _retryInFlight = done.future;
-    final VideoSubtitleRegistry registry = _registryFactory();
+    if (_retryRunning || !automaticEnabled) return null;
+    _retryRunning = true;
     try {
-      if (registry.providers.isEmpty) return null;
-      final DownloadSubtitleRetryReport report =
-          await runDownloadSubtitleRetryRound(
-            database: db,
-            service: _service(registry),
-            seriesLanguage: _seriesLanguage,
-            now: _clock(),
-          );
-      if (report.attempted > 0) {
+      final DownloadSubtitleRetryReport? report = await _withRegistry(
+        'video.downloadSubtitleRetry',
+        (VideoSubtitleRegistry registry) async => registry.providers.isEmpty
+            ? null
+            : await runDownloadSubtitleRetryRound(
+                database: db,
+                service: _service(registry),
+                seriesLanguage: _seriesLanguage,
+                now: _clock(),
+              ),
+      );
+      if (report != null && report.attempted > 0) {
         engineLog.logDiagnostic(
           kServerSubtitleBackfillLogSource,
           'download subtitle retry: attempted ${report.attempted}, '
@@ -192,13 +202,14 @@ class ServerSubtitleBackfill {
         );
       }
       return report;
+    } on DatabaseWorkCancelledException {
+      // 停机打断：没做完的行原样留着，下次启动再看。
+      return null;
     } on Exception catch (e, st) {
       engineLog.log('$kServerSubtitleBackfillLogSource.retry', e, st);
       return null;
     } finally {
-      registry.close();
-      _retryInFlight = null;
-      done.complete();
+      _retryRunning = false;
     }
   }
 
@@ -212,10 +223,10 @@ class ServerSubtitleBackfill {
     );
   }
 
-  /// 停重试循环，并等在途的一轮落地（之后才能关库）。
+  /// 停重试循环。不等在途的那一轮：它是库的后台工作（[_withRegistry]），关库时被中断
+  /// 并等到退出。
   Future<void> stop() async {
     _retryTimer?.cancel();
     _retryTimer = null;
-    await _retryInFlight;
   }
 }

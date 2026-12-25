@@ -402,7 +402,7 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
     app's `SrsProfileLinker.publish`), and hands its device name (`device_name` in the yaml) to the
     kernel as the model through `publishDeviceInfo`. The note count comes from the kernel
     (`userNoteCount`). The name is, in order: the admin's name for that profile (yaml
-    `srs.profile_names`, `PUT /api/admin/srs {profileNames}`, WebUI Review page, `ctl srs config`),
+    `srs.profile_names`, `PUT /api/admin/srs {profileNames | profileNamesPatch}`, WebUI Review page, `ctl srs config`),
     else a name another device reports in that directory (if several devices report different
     names: the one whose info file is newest, ties broken by the smallest writer id —
     `serverSrsPickReportedName`; never the directory listing order, which is hash order on

@@ -5,12 +5,12 @@
 /// fushi_server serve  [--config …] [--no-scan] [--verbose]
 /// fushi_server scan   [--config …]
 /// fushi_server status [--config …]
-/// fushi_server pair   ls | revoke <peerId>            [--config …]
+/// fushi_server pair   ls | revoke <peerId> --yes      [--config …]
 /// fushi_server admin  reset-token                     [--config …]
 /// fushi_server admin  reset-tls                       [--config …]
 /// fushi_server models pull|status --language ja        [--config …]
 /// fushi_server models pull moss [--moss-backend auto|cuda|vulkan|cpu]
-/// fushi_server transcribe <audio> --language ja [--out x.srt] [--config …]
+/// fushi_server transcribe <audio> --language ja [--out x.srt] [--force] [--config …]
 /// fushi_server ctl <action> …   （经 admin API 操作运行中的 serve，见 ctl_commands.dart）
 /// ```
 library;
@@ -32,17 +32,23 @@ import 'package:fushi_engine/sync/interconnect_host_runtime.dart'
     show revokeInterconnectPairedPeer;
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
+import 'package:http/http.dart' as http;
 import 'package:fushi_engine/asr/asr_host_job_runner.dart'
     show asrAudioProfileForJob, parseAsrAudioProfile;
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_task_outcomes.dart'
+    show scrapeSweepTaskOutcome;
 import 'package:fushi_server/src/admin/admin_server.dart';
 import 'package:fushi_server/src/backup/server_backup.dart'
     show kServerFreeBytesOverrideEnv, serverFreeBytesOverride;
 import 'package:fushi_server/src/backup/server_backup_scheduler.dart';
+import 'package:fushi_server/src/commands/cli_environment_error.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_server/src/commands/cli_modules.dart';
+import 'package:fushi_server/src/commands/cli_positionals.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
@@ -50,6 +56,7 @@ import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/json_stdout_isolation.dart';
 import 'package:fushi_server/src/library_scanner.dart';
+import 'package:fushi_server/src/serve_stop_deadline.dart';
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
@@ -132,7 +139,14 @@ ArgParser buildFushiServerCliParser() {
       negatable: true,
     );
   parser.addCommand('status');
-  parser.addCommand('pair');
+  parser
+      .addCommand('pair')
+      .addFlag(
+        'yes',
+        abbr: 'y',
+        negatable: false,
+        help: tr('pair revoke：确认吊销', 'pair revoke: confirm the revocation'),
+      );
   parser.addCommand('admin');
   parser.addCommand('models')
     ..addOption(
@@ -188,6 +202,14 @@ ArgParser buildFushiServerCliParser() {
         'Output .srt path (default: same name as the audio)',
       ),
     )
+    ..addFlag(
+      'force',
+      negatable: false,
+      help: tr(
+        '覆盖已存在的 .srt 与同名 .tokens.jsonl',
+        'Overwrite an existing .srt and its .tokens.jsonl',
+      ),
+    )
     ..addFlag('cpu', negatable: false, help: tr('只用 CPU', 'CPU only'));
   parser.addCommand('ctl', buildCtlParser());
   for (final CliModule module in kCliModules) {
@@ -200,8 +222,8 @@ String _usageText(ArgParser parser) {
   final StringBuffer b = StringBuffer()
     ..writeln('fushi_server <command> [options]\n')
     ..writeln(
-      'commands: init | serve | scan | status | pair ls|revoke <peerId> | '
-      'admin reset-token|reset-tls | models pull|status -l <lang> [--profile mixedAudio] | models pull moss [--moss-backend …] | transcribe <audio> -l <lang> [--profile …] | '
+      'commands: init | serve | scan | status | pair ls|revoke <peerId> --yes | '
+      'admin reset-token|reset-tls | models pull|status -l <lang> [--profile mixedAudio] | models pull moss [--moss-backend …] | transcribe <audio> -l <lang> [--profile …] [-o x.srt] [--force] | '
       'ctl <action>\n',
     )
     ..writeln(parser.usage)
@@ -213,6 +235,12 @@ String _usageText(ArgParser parser) {
 }
 
 Future<ExitCode> runFushiServerCli(List<String> args) async {
+  if (serveStopDeadlineOverride() case final Duration forced) {
+    stderr.writeln(
+      'warning: $kServeStopDeadlineOverrideEnv=${forced.inMilliseconds} is set '
+      '(test only): serve is killed ${forced.inMilliseconds} ms into shutdown',
+    );
+  }
   // 写备份 / 更新前快照之前的空间检查用 fushi_fsrs 的平台实现（与 app 同一份；第五期）。
   registerVolumeFreeBytes(
     FfiFsrsEngine.volumeFreeBytes,
@@ -278,7 +306,23 @@ Future<ExitCode> runFushiServerCli(List<String> args) async {
     // fushidicts，其余命令首次用到的库）在这里报出加载器的逐候选原因与修法，并以 69
     // （EX_UNAVAILABLE）退出，不带着缺库的引擎继续。
     return ctx.io.fail(kExitUnavailable, '$e');
+  } on IOException catch (e, stack) {
+    return _failEnvironment(ctx, e, stack);
+  } on TimeoutException catch (e, stack) {
+    return _failEnvironment(ctx, e, stack);
+  } on http.ClientException catch (e, stack) {
+    return _failEnvironment(ctx, e, stack);
   }
+}
+
+/// 环境错误经统一出口报（`--json` 时 stdout 也有失败文档），堆栈只在 `--verbose` 时给；
+/// 不认识的原样抛回去。
+ExitCode _failEnvironment(CliContext ctx, Object error, StackTrace stack) {
+  final ({ExitCode code, String message})? failure =
+      describeCliEnvironmentError(error);
+  if (failure == null) Error.throwWithStackTrace(error, stack);
+  if (ctx.verbose) ctx.io.err.writeln('$error\n$stack');
+  return ctx.io.fail(failure.code, failure.message);
 }
 
 Future<ExitCode> _dispatch(
@@ -287,10 +331,17 @@ Future<ExitCode> _dispatch(
   CliContext ctx,
 ) async {
   final CommandIo io = ctx.io;
+  if (command.name != 'ctl') {
+    final ExitCode? refused = refuseCliPositionals(parser, command, io);
+    if (refused != null) return refused;
+  }
   switch (command.name) {
     case 'init':
       return _init(ctx.configFile, command, io);
     case 'serve':
+      // 常驻服务的 stdout 只有启动横幅、配对 PIN 这类提示，写失败同 stderr（见 bin/）一样
+      // 接住。一次性命令的 stdout 是结果，写不出去仍要失败。
+      stdout.done.ignore();
       return ctx.withRuntime(
         (ServerRuntime rt) => _serve(
           rt,
@@ -349,11 +400,21 @@ Future<ExitCode> _init(
       ),
     );
   }
+  final int? port = int.tryParse((command['port'] as String).trim());
+  if (port == null || port < 1 || port > 65535) {
+    return io.fail(
+      kExitUsage,
+      tr(
+        '--port 要是 1–65535 的整数，收到 "${command['port']}"',
+        '--port must be an integer from 1 to 65535, got "${command['port']}"',
+      ),
+    );
+  }
   final String dataDir =
       command['data-dir'] as String? ?? p.join(configFile.parent.path, 'data');
   ServerConfig config = ServerConfig.defaults(dataDir: p.absolute(dataDir));
   config = config.copyWith(
-    port: int.tryParse(command['port'] as String) ?? ServerConfig.defaultPort,
+    port: port,
     deviceName: command['device-name'] as String? ?? config.deviceName,
     language: command['language'] as String? ?? outputLanguage,
     adminToken: FushiSyncServer.generateToken(),
@@ -522,10 +583,13 @@ Future<ExitCode> _serve(
     );
   }
   await backupScheduler.stop();
-  await host.stop();
   // 远程更新装完：专用的非零退出码（不是冲突的 75）让 systemd（Restart=on-failure）/
   // 服务管理器拉起新版。
-  return selfUpdated ? kExitSelfUpdated : kExitOk;
+  final ExitCode exitCode = selfUpdated ? kExitSelfUpdated : kExitOk;
+  // 备份已经写完，剩下的（含返回后的关库）都不许无限等。
+  await armServeStopDeadline(exitCode);
+  await host.stop();
+  return exitCode;
 }
 
 Future<void> _scanInBackground(AdminContext ctx, CommandIo io) async {
@@ -571,6 +635,7 @@ Future<ExitCode> _scan(
   for (final String err in summary.errors) {
     io.out.writeln('  ! $err');
   }
+  VideoScrapeSweepRound? scraped;
   final bool hasVideoRoot = rt.config.libraries.any(
     (LibraryRootConfig l) => l.kind == SourceLibraryKind.video,
   );
@@ -588,12 +653,14 @@ Future<ExitCode> _scan(
           'Fetching metadata (only for titles never identified)…',
         ),
       );
-      final VideoScrapeSweepRound round = await videoScrape.sweep();
+      final VideoScrapeSweepRound round = scraped = await videoScrape.sweep();
       final Map<String, Object?> st = videoScrape.status();
       // 按这一轮自己的结果报：批次出错 / 被取消不说「刮削完成」。
       final String outcome = switch (round.status) {
         VideoScrapeSweepStatus.completed =>
-          '${tr('刮削完成', 'Metadata done')}: ${st['lastReport']}',
+          scrapeSweepFailed(round)
+              ? '${tr('刮削失败，一部都没成', 'Metadata fetch failed for every title')}: ${st['lastReport']}'
+              : '${tr('刮削完成', 'Metadata done')}: ${st['lastReport']}',
         VideoScrapeSweepStatus.nothingToDo =>
           '${tr('刮削完成', 'Metadata done')}: '
               '${tr('没有需要刮削的作品', 'nothing to fetch')}',
@@ -623,11 +690,21 @@ Future<ExitCode> _scan(
       videoScrape.close();
     }
   }
-  return batchExitCode(
-    done: summary.handledItems,
-    failed: summary.errors.length,
-  );
+  return scanExitCode(summary, scraped);
 }
+
+/// 补刮这一轮整个没做成（批次出错 / 被取消 / 一部都没成且有出错），与 admin 的补刮任务同一个判据。
+bool scrapeSweepFailed(VideoScrapeSweepRound round) =>
+    !scrapeSweepTaskOutcome(round, result: const <String, Object?>{}).succeeded;
+
+/// `scan` 的退出码：补刮整个没做成算一项失败；没跑补刮时 [scraped] 是 null。
+ExitCode scanExitCode(ScanSummary summary, VideoScrapeSweepRound? scraped) =>
+    batchExitCode(
+      done: summary.handledItems,
+      failed:
+          summary.errors.length +
+          (scraped != null && scrapeSweepFailed(scraped) ? 1 : 0),
+    );
 
 Future<ExitCode> _status(ServerRuntime rt, CommandIo io) async {
   final List<FushiPairedPeerRow> peers = await rt.db.getPairedPeers();
@@ -671,7 +748,7 @@ Future<ExitCode> _pair(
         final bool owner =
             owners.contains(peer.peerId) && deviceKeys.containsKey(peer.peerId);
         io.out.writeln(
-          '${peer.peerId}  ${peer.deviceName ?? '-'}  '
+          '${terminalCell(peer.peerId)}  ${terminalCell(peer.deviceName ?? '-')}  '
           '${peer.lastSeenIp ?? '-'}  paired $at'
           '${owner ? tr('  [我的设备]', '  [my device]') : ''}',
         );
@@ -681,7 +758,10 @@ Future<ExitCode> _pair(
       if (rest.length < 2) {
         return io.fail(
           kExitUsage,
-          tr('用法: pair revoke <peerId>', 'Usage: pair revoke <peerId>'),
+          tr(
+            '用法: pair revoke <peerId> --yes',
+            'Usage: pair revoke <peerId> --yes',
+          ),
         );
       }
       // host 没在这个进程里跑：直接改库（在跑的那个进程下次读凭据时生效）。
@@ -695,8 +775,8 @@ Future<ExitCode> _pair(
       return io.fail(
         kExitUsage,
         tr(
-          '用法: pair ls | pair revoke <peerId>',
-          'Usage: pair ls | pair revoke <peerId>',
+          '用法: pair ls | pair revoke <peerId> --yes',
+          'Usage: pair ls | pair revoke <peerId> --yes',
         ),
       );
   }
@@ -939,8 +1019,8 @@ Future<ExitCode> _transcribe(
     return io.fail(
       kExitUsage,
       tr(
-        '用法: transcribe <audio> --language <tag> [--out x.srt]',
-        'Usage: transcribe <audio> --language <tag> [--out x.srt]',
+        '用法: transcribe <audio> --language <tag> [--out x.srt] [--force]',
+        'Usage: transcribe <audio> --language <tag> [--out x.srt] [--force]',
       ),
     );
   }
@@ -952,6 +1032,20 @@ Future<ExitCode> _transcribe(
   if (language == null) return io.fail(kExitUsage, badLanguage);
   final String? badModel = _applyModelArg(command, io);
   if (badModel != null) return io.fail(kExitUsage, badModel);
+  // 识别要跑很久：写不了的输出在这里就拒绝。
+  final String out = p.absolute(
+    command['out'] as String? ?? p.setExtension(audio, '.srt'),
+  );
+  final String tokensOut = p.setExtension(out, '.tokens.jsonl');
+  final bool force = command['force'] as bool;
+  final ExitCode? refused = refuseCliOutputs(
+    io,
+    <String>[out, tokensOut],
+    force: force,
+    inputs: <String>[audio],
+    sidecars: <String>[tokensOut],
+  );
+  if (refused != null) return refused;
   final asr.AsrAccelerationPreference preference = command['cpu'] as bool
       ? asr.AsrAccelerationPreference.cpuOnly
       : asr.AsrAccelerationPreference.auto;
@@ -1008,14 +1102,14 @@ Future<ExitCode> _transcribe(
       tr('转录未产生结果', 'Transcription produced no result'),
     );
   }
-  final String out = command['out'] as String? ?? p.setExtension(audio, '.srt');
-  await File(result.srtPath).copy(out);
-  final File tokens = File(
-    p.join(p.dirname(result.srtPath), asr.AsrJobFiles.cueTokens),
+  final ExitCode? failed = await writeTranscript(
+    io,
+    srt: File(result.srtPath),
+    out: out,
+    tokensOut: tokensOut,
+    force: force,
   );
-  if (await tokens.exists()) {
-    await tokens.copy(p.setExtension(out, '.tokens.jsonl'));
-  }
+  if (failed != null) return failed;
   io.out.writeln(
     tr(
       '已写入 $out（${result.cueCount} 条字幕）',
@@ -1024,3 +1118,28 @@ Future<ExitCode> _transcribe(
   );
   return kExitOk;
 }
+
+/// 把识别作业目录里的 [srt]（与它旁边的逐词时间，没有就不写）放到 [out] / [tokensOut]。
+Future<ExitCode?> writeTranscript(
+  CommandIo io, {
+  required File srt,
+  required String out,
+  required String tokensOut,
+  required bool force,
+}) => writeCliOutputs(
+  io,
+  <String>[out, tokensOut],
+  force: force,
+  produce: (List<File> drafts) async {
+    await srt.copy(drafts.first.path);
+    final File tokens = File(
+      p.join(p.dirname(srt.path), asr.AsrJobFiles.cueTokens),
+    );
+    if (await tokens.exists()) {
+      await tokens.copy(drafts.last.path);
+    } else {
+      await drafts.last.delete();
+    }
+    return null;
+  },
+);

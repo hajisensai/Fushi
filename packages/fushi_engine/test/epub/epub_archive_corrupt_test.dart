@@ -6,8 +6,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart' hide ZLibDecoder, ZLibEncoder;
+import 'package:archive/archive_io.dart' hide ZLibDecoder, ZLibEncoder;
 import 'package:fushi_engine/epub/epub_parser.dart';
+import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -97,6 +98,64 @@ void main() {
     expect(Directory(out).existsSync(), isFalse);
   });
 
+  // 丢了一段数据、缺口落在中央目录里：archive 按乱掉的偏移切缓冲，抛的是 RangeError
+  // （Error），按 Exception 收坏文件的批量导入会整个停下（BUG-6486）。
+  test('a gap inside the central directory throws the typed error on every '
+      'entry point', () {
+    final Uint8List full = _validEpubBytes();
+    final int directory = _centralDirectoryOffset(full);
+    // 内存流与文件流读到乱偏移时表现不同，各自挑会抛 RangeError 的样本。
+    bool rangeErrorIn(void Function() decode) {
+      try {
+        decode();
+        return false;
+      } on RangeError {
+        return true;
+      } on FormatException {
+        return false;
+      }
+    }
+
+    int fromBytes = 0;
+    int fromFile = 0;
+    final Matcher corrupt = throwsA(isA<EpubArchiveCorruptException>());
+    final File bad = File(p.join(tmp.path, 'gap.epub'));
+    final String out = p.join(tmp.path, 'out_gap');
+    for (int at = directory; at + 16 <= full.length; at++) {
+      final Uint8List gapped = Uint8List.fromList(<int>[
+        ...full.sublist(0, at),
+        ...full.sublist(at + 16),
+      ]);
+      if (rangeErrorIn(() => ZipDecoder().decodeBytes(gapped))) {
+        fromBytes++;
+        expect(
+          () => EpubParser.parseSync(gapped, out),
+          corrupt,
+          reason: 'gap at $at',
+        );
+      }
+      bad.writeAsBytesSync(gapped);
+      final InputFileStream input = InputFileStream(bad.path);
+      final bool broken = rangeErrorIn(() => ZipDecoder().decodeBuffer(input));
+      input.closeSync();
+      if (!broken) continue;
+      fromFile++;
+      expect(
+        () => EpubParser.parseSyncFromPath(bad.path, out),
+        corrupt,
+        reason: 'gap at $at',
+      );
+      expect(Directory(out).existsSync(), isFalse, reason: 'gap at $at');
+      expect(() => EpubParser.readTitleSync(bad.path), corrupt);
+      expect(
+        () => extractZipFileToDirectory(bad.path, p.join(tmp.path, 'all')),
+        throwsFormatException,
+      );
+    }
+    expect(fromBytes, greaterThan(0), reason: '样本没有触发 RangeError，等于没测');
+    expect(fromFile, greaterThan(0), reason: '样本没有触发 RangeError，等于没测');
+  });
+
   group('large EPUBs are read entry by entry, not into memory', () {
     final CompiledDartScript worker = compiledDartScript(_kWorkerScript);
 
@@ -165,6 +224,9 @@ void main() {
     );
   });
 }
+
+int _centralDirectoryOffset(Uint8List zip) =>
+    ByteData.sublistView(zip).getUint32(zip.length - 6, Endian.little);
 
 /// 手拼 zip 的条目：[data] 已按 [method] 编码，[size] / [crc] 原样写入（可以谎报）。
 class _RawEntry {

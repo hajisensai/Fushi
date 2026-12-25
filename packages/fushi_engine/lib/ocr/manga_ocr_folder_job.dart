@@ -218,7 +218,7 @@ List<MangaOcrPageFile> enumerateMangaPages(Directory root) {
     if (!kMangaOcrImageExtensions.contains(ext)) {
       return;
     }
-    if (isAppleDoubleFileName(p.basename(file.path))) return;
+    if (isSystemJunkFileName(p.basename(file.path))) return;
     final String relative = p.relative(file.path, from: root.path);
     pages.add(
       MangaOcrPageFile(file: file, relativeUrl: normalizeMangaUrl(relative)),

@@ -475,6 +475,28 @@ enum EngineStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.derived,
   ),
 
+  /// 语音识别模型 `<support>/asr_models/<模型包 id>`。目录由上游 `fushi_subtitles` 的
+  /// `AsrModelStore` / `MossModelStore` 派生（本仓只登记名字）；转写进行中模型被进程占着，
+  /// 删除走模型管理自己的入口，存储页不放开。
+  asrModels(
+    id: 'asr_models',
+    root: StorageRootId.support,
+    relativePath: 'asr_models',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 语音识别运行时 `<support>/asr_runtimes/<版本>`（同 [asrModels]：上游派生，只登记名字）。
+  asrRuntimes(
+    id: 'asr_runtimes',
+    root: StorageRootId.support,
+    relativePath: 'asr_runtimes',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 本机 OCR 模型根 `<support>/ocr_models`（各模型落在它下面的兄弟目录）。
   ocrModels(
     id: 'ocr_models',

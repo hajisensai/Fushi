@@ -44,9 +44,6 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
       'media_sources row id (database primary key)',
   'lib/src/ops/ctl_library_entries.dart#LibraryCtlImportResult.jobId':
       'persisted transcribe import queue job id',
-  // WebUI 内容页（#5051）：下载来源的 media_sources 行 id（库里的主键）。
-  '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._downloadSourceId':
-      'media_sources row id (database primary key)',
 };
 
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
@@ -91,9 +88,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'EPUB spine section index assigned by the source book, never a process-issued handle',
   'lib/src/reader/font_file_health.dart#FontFileHealth._cache':
       'canonical file path from the font catalog',
-  // WebUI 内容页（#5051）：media_sources 行按库主键索引。
-  '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._sources':
-      'media_sources rows keyed by their database id',
+  // WebUI 内容页（#5051）：来源归属按 media_sources 的库主键索引。
+  '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._bySource':
+      'content origins keyed by media_sources database id',
   // 按句存储：编一章时的对照表，键是句子的渲染键 / 声音预设 id，编完就丢。
   'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuilder._stable':
       'persisted TTS voice preset ids',
@@ -141,6 +138,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'media_sources primary key of rows inserted in this import',
   'lib/src/ops/settings_index.dart#settingsIndexVirtuals':
       'static catalog of virtual settings ids',
+  // WebUI 登录会话：随表落盘，重启后同一个键仍指同一个会话。
+  '../packages/fushi_server/lib/src/admin/admin_sessions.dart#AdminSessions._expiry':
+      'HMAC of a random session value, persisted in admin_sessions.json',
   '../packages/fushi_server/lib/src/admin/admin_context.dart#AdminContext._environment':
       'process environment variable names',
   '../packages/fushi_server/lib/src/admin/subtitle_provider_settings.dart#SubtitleProviderSettingsUpdate._writes':

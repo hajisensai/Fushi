@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -41,12 +43,14 @@ const String _categoryPageHtml = '''<!doctype html><html><body>
 /// - `post.example.com`：POST `/v1` 回 `{"hits": []}`；
 /// - `rule.example.com`：GET `/s?q=…` 回一张论坛式结果页（要带 `sid=1` Cookie，否则
 ///   403）——自动探测认不出，只能靠导入的解析规则；
+/// - `mirror.example.com`：同一张结果页，不要 Cookie；
 /// - 其它（如 `blank.example.com`）：一张什么结构都没有的普通网页。
 http.Response _fakeSites(http.Request request) {
   final Uri u = request.url;
   switch (u.host) {
-    case 'rule.example.com' when u.path == '/s':
-      if (request.headers['Cookie'] != 'sid=1') {
+    case 'rule.example.com' || 'mirror.example.com' when u.path.endsWith('/s'):
+      if (u.host == 'rule.example.com' &&
+          request.headers['Cookie'] != 'sid=1') {
         return http.Response('login required', 403);
       }
       return http.Response(
@@ -104,7 +108,11 @@ void main() {
   late ServerPrefs prefs;
   late List<http.Request> probeRequests;
 
+  /// 非 null 时每个探测请求先等它。
+  Future<void> Function()? probeGate;
+
   setUp(() async {
+    probeGate = null;
     tmp = await Directory.systemTemp.createTemp('fushi_admin_ri_');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     prefs = await ServerPrefs.open(db);
@@ -145,6 +153,7 @@ void main() {
       ),
       btSiteProbeClient: () => MockClient((http.Request r) async {
         probeRequests.add(r);
+        await probeGate?.call();
         return _fakeSites(r);
       }),
     );
@@ -454,6 +463,191 @@ void main() {
       expect(readBtSiteConfigs(prefs).single.format, BtSiteFormat.custom);
     });
 
+    test('换了主机 / 端口 / 协议又没给新 Cookie：检测请求也不带旧的；同一处照带（BUG-6492）', () async {
+      final AdminApi api = await buildApi();
+      const Map<String, Object?> rule = <String, Object?>{
+        'fushiBtSiteParser': 1,
+        'search': '/s?q={query}',
+        'rows': 'tr.r',
+        'fields': <String, Object?>{'title': 'a.t', 'magnet': 'a.m@href'},
+      };
+      final ({int status, Map<String, dynamic> json, String raw}) added =
+          await call(api, 'POST', <String, Object?>{
+            'url': 'https://rule.example.com',
+            'parser': rule,
+            'cookie': 'sid=1',
+          }, '/bt-sites');
+      expect(added.status, 200, reason: added.raw);
+      final String id = readBtSiteConfigs(prefs).single.id;
+      Future<int> move(String url, {String? cookie}) async {
+        probeRequests.clear();
+        return (await call(api, 'PUT', <String, Object?>{
+          'url': url,
+          'cookie': ?cookie,
+        }, '/bt-sites/$id')).status;
+      }
+
+      Set<String?> sentCookies() => <String?>{
+        for (final http.Request r in probeRequests) r.headers['Cookie'],
+      };
+
+      // 同一处换路径：照带、照留。
+      expect(await move('https://rule.example.com/forum/'), 200);
+      expect(sentCookies(), <String?>{'sid=1'});
+      expect(readBtSiteConfigs(prefs).single.cookie, 'sid=1');
+
+      // 检测不通过：旧 Cookie 没发出去，存着的那条原样。
+      for (final String url in <String>[
+        'https://blank.example.com',
+        'https://rule.example.com:8443',
+      ]) {
+        expect(await move(url), 422, reason: url);
+        expect(probeRequests, isNotEmpty);
+        expect(sentCookies(), <String?>{null}, reason: url);
+      }
+      expect(readBtSiteConfigs(prefs).single.cookie, 'sid=1');
+      expect(readBtSiteConfigs(prefs).single.baseUrl.host, 'rule.example.com');
+
+      // 换主机又给了新的：用新的。
+      expect(await move('https://mirror.example.com', cookie: 'sid=2'), 200);
+      expect(sentCookies(), <String?>{'sid=2'});
+      // 换主机没给：清掉。
+      expect(await move('https://mirror.example.com:8443'), 200);
+      expect(sentCookies(), <String?>{null});
+      expect(readBtSiteConfigs(prefs).single.cookie, isEmpty);
+    });
+
+    group('检测进行中改了同一个站点（BUG-6492）', () {
+      late AdminApi api;
+      late String id;
+
+      setUp(() async {
+        api = await buildApi();
+        id =
+            ((await call(api, 'POST', <String, Object?>{
+                      'url': 'https://html.example.com',
+                      'name': 'Old',
+                      'domains': <String>['anime'],
+                    }, '/bt-sites')).json['site']
+                    as Map)['id']
+                as String;
+      });
+
+      /// 起 [slow]，等它的探测请求发出去后卡住，跑完 [during] 再放行。
+      Future<({int status, Map<String, dynamic> json, String raw})>
+      whileProbing(
+        Future<({int status, Map<String, dynamic> json, String raw})> Function()
+        slow,
+        Future<void> Function() during,
+      ) async {
+        final Completer<void> gate = Completer<void>();
+        final Completer<void> started = Completer<void>();
+        probeGate = () {
+          if (!started.isCompleted) started.complete();
+          return gate.future;
+        };
+        final Future<({int status, Map<String, dynamic> json, String raw})>
+        pending = slow();
+        await started.future;
+        probeGate = null;
+        await during();
+        gate.complete();
+        return pending;
+      }
+
+      test('重新检测只写回探测得到的字段：期间的改名 / 停用 / 改域都留着', () async {
+        final Random random = Random(6492);
+        for (int round = 0; round < 8; round++) {
+          final List<Map<String, Object?>> edits = <Map<String, Object?>>[
+            <String, Object?>{'name': 'New $round'},
+            <String, Object?>{'enabled': round.isOdd},
+            <String, Object?>{
+              'domains': <String>[round.isEven ? 'tv' : 'novel'],
+            },
+          ]..shuffle(random);
+          final r = await whileProbing(
+            () => call(api, 'POST', null, '/bt-sites/$id/reprobe'),
+            () async {
+              for (final Map<String, Object?> edit in edits) {
+                expect(
+                  (await call(api, 'PUT', edit, '/bt-sites/$id')).status,
+                  200,
+                );
+              }
+            },
+          );
+          expect(r.status, 200, reason: r.raw);
+          final BtSiteConfig site = readBtSiteConfigs(prefs).single;
+          expect(site.name, 'New $round');
+          expect(site.enabled, round.isOdd);
+          expect(site.domains, <BtSiteDomain>{
+            round.isEven ? BtSiteDomain.tv : BtSiteDomain.novel,
+          });
+          expect(site.format, BtSiteFormat.nyaa);
+        }
+      });
+
+      test('期间换了地址：旧地址的检测结果不用', () async {
+        final r = await whileProbing(
+          () => call(api, 'POST', null, '/bt-sites/$id/reprobe'),
+          () async => expect(
+            (await call(api, 'PUT', <String, Object?>{
+              'url': 'https://json.example.com',
+            }, '/bt-sites/$id')).status,
+            200,
+          ),
+        );
+        expect(r.status, 200, reason: r.raw);
+        final BtSiteConfig site = readBtSiteConfigs(prefs).single;
+        expect(site.baseUrl.host, 'json.example.com');
+        expect(site.format, BtSiteFormat.apibay);
+      });
+
+      test('期间删掉了：404，不会加回来', () async {
+        final r = await whileProbing(
+          () => call(api, 'POST', null, '/bt-sites/$id/reprobe'),
+          () async => expect(
+            (await call(api, 'DELETE', null, '/bt-sites/$id')).status,
+            200,
+          ),
+        );
+        expect(r.status, 404);
+        expect(readBtSiteConfigs(prefs), isEmpty);
+      });
+
+      test('换地址的保存也要检测：期间的改名留着；期间又换了一次地址则 409、不覆盖', () async {
+        final renamed = await whileProbing(
+          () => call(api, 'PUT', <String, Object?>{
+            'url': 'https://json.example.com',
+          }, '/bt-sites/$id'),
+          () async => expect(
+            (await call(api, 'PUT', <String, Object?>{
+              'name': 'New',
+            }, '/bt-sites/$id')).status,
+            200,
+          ),
+        );
+        expect(renamed.status, 200, reason: renamed.raw);
+        BtSiteConfig site = readBtSiteConfigs(prefs).single;
+        expect((site.name, site.baseUrl.host), ('New', 'json.example.com'));
+
+        final conflict = await whileProbing(
+          () => call(api, 'PUT', <String, Object?>{
+            'url': 'https://html.example.com',
+          }, '/bt-sites/$id'),
+          () async => expect(
+            (await call(api, 'PUT', <String, Object?>{
+              'url': 'https://post.example.com/v1',
+            }, '/bt-sites/$id')).status,
+            200,
+          ),
+        );
+        expect(conflict.status, 409, reason: conflict.raw);
+        site = readBtSiteConfigs(prefs).single;
+        expect(site.baseUrl.host, 'post.example.com');
+      });
+    });
+
     test('编辑：关掉明文放行而地址仍是明文 → 400 不落库', () async {
       final AdminApi api = await buildApi();
       await writeBtSiteConfigs(prefs, <BtSiteConfig>[
@@ -557,6 +751,162 @@ void main() {
       );
     },
   );
+
+  test(
+    'torznabPatch / torznabAdd：只改给了的字段和条目，其余原样；null 才删；找不到的 id 400',
+    () async {
+      final AdminApi api = await buildApi();
+      TorznabIndexerConfig stored(String id) => TorznabIndexerConfig(
+        id: id,
+        name: id,
+        endpoint: Uri.parse('https://$id.example/api'),
+        apiKey: 'key-$id',
+        priority: 3,
+        categories: const <int>[5070],
+      );
+      await writeTorznabIndexerConfigs(prefs, <TorznabIndexerConfig>[
+        stored('a'),
+        stored('b'),
+        stored('c'),
+      ]);
+      final ({int status, Map<String, dynamic> json, String raw}) r =
+          await call(api, 'PUT', <String, Object?>{
+            'torznabPatch': <String, Object?>{
+              'a': <String, Object?>{'name': 'A2'},
+              'c': null,
+              'already-gone': null,
+            },
+            'torznabAdd': <Object?>[
+              <String, Object?>{
+                'name': 'D',
+                'endpoint': 'https://d.example/api',
+              },
+            ],
+          });
+      expect(r.status, 200, reason: r.raw);
+      final List<TorznabIndexerConfig> now = readTorznabIndexerConfigs(prefs);
+      expect(now.map((TorznabIndexerConfig c) => c.name), <String>[
+        'A2',
+        'b',
+        'D',
+      ]);
+      expect(now.first.toJson(), <String, Object?>{
+        ...stored('a').toJson(),
+        'name': 'A2',
+      });
+      expect(now[1].toJson(), stored('b').toJson());
+
+      final String? before = rawPref(kVideoResourceTorznabConfigPref);
+      for (final Map<String, Object?> body in <Map<String, Object?>>[
+        <String, Object?>{
+          'torznabPatch': <String, Object?>{
+            'c': <String, Object?>{'name': 'back'},
+          },
+        },
+        <String, Object?>{'torznabPatch': <Object?>[]},
+        <String, Object?>{
+          'torznabPatch': <String, Object?>{'a': 'x'},
+        },
+        <String, Object?>{'torznabAdd': <String, Object?>{}},
+      ]) {
+        final ({int status, Map<String, dynamic> json, String raw}) bad =
+            await call(api, 'PUT', body);
+        expect(bad.status, 400, reason: '${jsonEncode(body)} → ${bad.raw}');
+        expect(rawPref(kVideoResourceTorznabConfigPref), before);
+      }
+    },
+  );
+
+  test('torznabAdd 带 id 可重发：同 id 原位整条覆盖，不追加也不报重复；没带 id 照旧追加', () async {
+    final AdminApi api = await buildApi();
+    await writeTorznabIndexerConfigs(prefs, <TorznabIndexerConfig>[
+      TorznabIndexerConfig(
+        id: 'keep',
+        name: 'Keep',
+        endpoint: Uri.parse('https://keep.example/api'),
+        apiKey: 'k',
+      ),
+    ]);
+    Future<List<(String, String, int, String)>> add(
+      Map<String, Object?> row,
+    ) async {
+      final ({int status, Map<String, dynamic> json, String raw}) r =
+          await call(api, 'PUT', <String, Object?>{
+            'torznabAdd': <Object?>[row],
+          });
+      expect(r.status, 200, reason: r.raw);
+      return readTorznabIndexerConfigs(prefs)
+          .map((TorznabIndexerConfig c) => (c.id, c.name, c.priority, c.apiKey))
+          .toList();
+    }
+
+    const (String, String, int, String) keep = ('keep', 'Keep', 100, 'k');
+    final Map<String, Object?> row = <String, Object?>{
+      'id': 'new-1',
+      'name': 'D',
+      'endpoint': 'https://d.example/api',
+      'apiKey': 'secret',
+      'priority': 5,
+    };
+    for (int i = 0; i < 2; i++) {
+      expect(await add(row), <Object>[keep, ('new-1', 'D', 5, 'secret')]);
+    }
+    // 重发前又改过：以最后一次为准，清空的 key 不能被上一次写进去的顶回来。
+    expect(
+      await add(<String, Object?>{
+        'id': 'new-1',
+        'name': 'D2',
+        'endpoint': 'https://d.example/api',
+        'apiKey': '',
+      }),
+      <Object>[keep, ('new-1', 'D2', 100, '')],
+    );
+    final Map<String, Object?> noId = <String, Object?>{...row}..remove('id');
+    await add(noId);
+    expect(await add(noId), hasLength(4));
+    // 空串也算没带：同一次请求里的两条不能互相覆盖。
+    final ({int status, Map<String, dynamic> json, String raw}) blank =
+        await call(api, 'PUT', <String, Object?>{
+          'torznabAdd': <Object?>[
+            <String, Object?>{...row, 'id': ''},
+            <String, Object?>{...row, 'id': ''},
+          ],
+        });
+    expect(blank.status, 200, reason: blank.raw);
+    expect(readTorznabIndexerConfigs(prefs), hasLength(6));
+  });
+
+  test('Torznab 换了主机 / 端口 / 协议又没给新 key：不沿用旧 key；同一处照留（BUG-6492）', () async {
+    final AdminApi api = await buildApi();
+    Future<String> keyAfter(String endpoint, {String apiKey = ''}) async {
+      Future<void> put(String endpoint, String apiKey) async {
+        final ({int status, Map<String, dynamic> json, String raw}) r =
+            await call(api, 'PUT', <String, Object?>{
+              'torznab': <Object?>[
+                <String, Object?>{
+                  'id': 'torznab-1',
+                  'name': 'x',
+                  'endpoint': endpoint,
+                  'apiKey': apiKey,
+                  'allowInsecureHttp': true,
+                },
+              ],
+            });
+        expect(r.status, 200, reason: r.raw);
+      }
+
+      await put('https://idx.example/api', 'OLD');
+      await put(endpoint, apiKey);
+      return readTorznabIndexerConfigs(prefs).single.apiKey;
+    }
+
+    expect(await keyAfter('https://other.example/api'), isEmpty);
+    expect(await keyAfter('https://idx.example:8443/api'), isEmpty);
+    expect(await keyAfter('http://idx.example/api'), isEmpty);
+    expect(await keyAfter('https://IDX.example:443/v2/api'), 'OLD');
+    expect(await keyAfter('https://other.example/api', apiKey: 'NEW'), 'NEW');
+    expect(await keyAfter('https://other.example/api?apikey=URL'), 'URL');
+  });
 
   test('非法输入一律 400，且偏好一个字节都不动（旧的 builtin 开关明确拒绝）', () async {
     final AdminApi api = await buildApi();

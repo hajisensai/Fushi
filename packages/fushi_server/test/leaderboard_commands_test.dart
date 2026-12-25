@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_signing.dart';
+import 'package:fushi_cli/cli_output.dart' show kExitUnavailable;
 import 'package:fushi_server/src/commands/leaderboard_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:http/http.dart' as http;
@@ -354,6 +355,19 @@ void main() {
       ),
       1,
     );
+  });
+
+  test('status --json 连不上服务端：stdout 只有一份 JSON，带本机状态（BUG-6482）', () async {
+    final int profileId = await importAccount();
+    await server.close();
+    expect(await lb(<String>['status', '--json']), kExitUnavailable);
+    final Map<String, Object?> doc = json();
+    expect(doc['ok'], isFalse);
+    expect(doc['exitCode'], kExitUnavailable);
+    expect(doc['error'], isNotEmpty);
+    expect(doc['configured'], isTrue);
+    expect(doc['profileId'], profileId);
+    expect(doc['localShelf'], isNotNull);
   });
 
   test('鉴权失败：签名被拒 → 77；未知设备钥匙 → 77 且不落账户文件；验证码不对 → 77', () async {
