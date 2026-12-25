@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show SliverConstraints;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -10,6 +11,10 @@ import 'package:fushi/src/media/online/host/online_host_load_error_notice.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/online/installed_online_source_row.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
+import 'package:fushi/src/utils/components/fushi_flat_list.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiSearchFieldSize;
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -18,7 +23,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
-/// 已装在线源列表一行的上下文：在本组（置顶组 / 其余组）里的位置、能不能拖 / 排，
+/// 已装在线源列表一行的上下文：在本组（置顶组 / 其余组，含内置行）里的显示位置、能不能排，
 /// 以及菜单「上移 / 下移」要调用的回调（不可挪时为 null）。
 @immutable
 class InstalledSourceRowSlot {
@@ -26,7 +31,6 @@ class InstalledSourceRowSlot {
     required this.index,
     required this.count,
     required this.reorderable,
-    required this.dragEnabled,
     required this.moveUp,
     required this.moveDown,
   });
@@ -36,26 +40,58 @@ class InstalledSourceRowSlot {
 
   /// 当前是真实顺序（没在搜索 / 筛选）：菜单才出「上移 / 下移」。
   final bool reorderable;
-  final bool dragEnabled;
   final VoidCallback? moveUp;
   final VoidCallback? moveDown;
 
   /// 菜单里的「上移 / 下移」两项（[reorderable] 为 false 时为空）。两种宿主同一
   /// 位置、同一文案。
-  List<OnlineSourceMenuAction> get moveActions => <OnlineSourceMenuAction>[
-    if (reorderable) ...<OnlineSourceMenuAction>[
-      OnlineSourceMenuAction(
+  List<FushiFlatMenuAction> get moveActions => <FushiFlatMenuAction>[
+    if (reorderable) ...<FushiFlatMenuAction>[
+      FushiFlatMenuAction(
         label: t.mihon_source_move_up,
         icon: FushiIcons.expandLess,
         onTap: moveUp,
       ),
-      OnlineSourceMenuAction(
+      FushiFlatMenuAction(
         label: t.mihon_source_move_down,
         icon: FushiIcons.expandMore,
         onTap: moveDown,
       ),
     ],
   ];
+}
+
+/// 排在「其他」最前的内置来源（漫画：mokuro.moe）。它不在扩展宿主里，不能置顶 / 拖排，
+/// 但同样参与搜索与状态 / 语言筛选。
+@immutable
+class BuiltinOnlineSource {
+  const BuiltinOnlineSource({
+    required this.name,
+    required this.language,
+    required this.enabled,
+    required this.builder,
+  });
+
+  final String name;
+  final String language;
+  final bool enabled;
+  final InstalledBuiltinRowBuilder builder;
+}
+
+/// 列表级的一个动作（「按下载量排序」）：宽屏是分组标题行尾的文字，窄屏在搜索框尾。
+@immutable
+class InstalledSourcesAction {
+  const InstalledSourcesAction({
+    required this.key,
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final Key key;
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
 }
 
 /// 已装在线源列表的宿主描述：宿主只回答「有哪些行、行长什么样、怎么排」，
@@ -117,9 +153,10 @@ class InstalledSourcesSpec<T, G> {
 
 /// 已装在线源列表（漫画 / 视频 / 小说共用），**返回 sliver**。
 ///
-/// 顶部一条搜索框（行尾可挂 [searchTrailing]）+ 状态 / 语言筛选 chip，[leading]
-/// 是排在宿主源之前的内置行；置顶源单独成组排在上方，两组各自组内可拖拽重排
-/// （筛选中不可拖）。读盘中显示骨架，读失败显示 [OnlineHostLoadErrorNotice]。
+/// 顶部一行搜索框 + 状态 / 语言下拉 + 「搜全部来源」（窄屏筛选收进面板）；置顶源单独
+/// 成组排在上方，内置源（[builtins]）排在「其他」最前，两组各自组内可拖拽重排（筛选中
+/// 不可拖）。宿主的 [OnlineSourceHost.attention] 变了也重建：要登录 / 要验证直接写在行上。
+///读盘中显示骨架，读失败显示 [OnlineHostLoadErrorNotice]。
 ///
 /// 与设计系统无关：只组合已分 M3E / Cupertino 两套的公共组件
 /// （[InstalledSourcesGroup]、[FushiSearchBar]、[FushiPlaceholderMessage]…），
@@ -129,15 +166,19 @@ class OnlineInstalledSourcesSection<T, G> extends StatefulWidget {
     required this.host,
     required this.spec,
     super.key,
-    this.leading = const <Widget>[],
-    this.searchTrailing = const <Widget>[],
+    this.builtins = const <BuiltinOnlineSource>[],
+    this.action,
+    this.onSearchAll,
     this.onBrowseExtensions,
   });
 
   final OnlineSourceHost<Object?, Object?> host;
   final InstalledSourcesSpec<T, G> spec;
-  final List<Widget> leading;
-  final List<Widget> searchTrailing;
+  final List<BuiltinOnlineSource> builtins;
+  final InstalledSourcesAction? action;
+
+  /// 「搜全部来源」；null 不画。
+  final VoidCallback? onSearchAll;
 
   /// 空态上「浏览扩展」按钮的去向；null 不画按钮。
   final VoidCallback? onBrowseExtensions;
@@ -174,6 +215,7 @@ class _OnlineInstalledSourcesSectionState<T, G>
   void initState() {
     super.initState();
     listenTo(widget.host, _changed, slot: #host);
+    listenTo(widget.host.attention, _changed, slot: #attention);
     _awaitReady();
   }
 
@@ -200,6 +242,7 @@ class _OnlineInstalledSourcesSectionState<T, G>
     super.didUpdateWidget(old);
     if (identical(old.host, widget.host)) return;
     listenTo(widget.host, _changed, slot: #host);
+    listenTo(widget.host.attention, _changed, slot: #attention);
     _ready = false;
     _awaitReady();
   }
@@ -304,21 +347,105 @@ class _OnlineInstalledSourcesSectionState<T, G>
           )
           .toList();
 
-  Widget _buildSearchRow() {
-    final Widget field = FushiSearchBar(
-      fieldKey: ValueKey<String>('${_spec.keyPrefix}_sources_search_field'),
-      controller: _searchController,
-      hintText: t.mihon_sources_search_hint,
-      onQueryChanged: (String value) => setState(() => _searchQuery = value),
+  /// 搜索框 + 筛选 + 「搜全部来源」。
+  Widget _buildToolbar(List<String> languages, {required bool hasSources}) {
+    final InstalledSourcesAction? action = widget.action;
+    final VoidCallback? searchAll = widget.onSearchAll;
+    final Key searchAllKey = ValueKey<String>(
+      '${_spec.keyPrefix}_sources_search_all',
     );
-    if (widget.searchTrailing.isEmpty) return field;
-    return Row(
-      children: <Widget>[
-        Expanded(child: field),
-        for (final Widget trailing in widget.searchTrailing) ...<Widget>[
-          const SizedBox(width: 8),
-          trailing,
-        ],
+    String? language;
+    for (final String value in languages) {
+      if (value.toLowerCase() == _language?.toLowerCase()) language = value;
+    }
+    return FushiFilterToolbar(
+      filterButtonKey: const ValueKey<String>('online_sources_filters'),
+      searchBuilder: (List<Widget> trailing) => FushiSearchBar(
+        fieldKey: ValueKey<String>('${_spec.keyPrefix}_sources_search_field'),
+        size: FushiSearchFieldSize.page,
+        controller: _searchController,
+        hintText: t.online_sources_search_hint,
+        trailing: trailing,
+        onQueryChanged: (String value) => setState(() => _searchQuery = value),
+      ),
+      filters: <FushiInlineFilter>[
+        if (hasSources)
+          FushiInlineFilter(
+            key: const ValueKey<String>('online_sources_filter_status'),
+            title: t.browse_rail_status,
+            allLabel: t.online_sources_filter_all,
+            allKey: const ValueKey<String>('online_sources_filter_all'),
+            options: <FushiInlineFilterOption>[
+              FushiInlineFilterOption(
+                key: const ValueKey<String>('online_sources_filter_enabled'),
+                value: OnlineSourceStatusFilter.enabled.name,
+                label: t.online_sources_filter_enabled,
+              ),
+              FushiInlineFilterOption(
+                key: const ValueKey<String>('online_sources_filter_disabled'),
+                value: OnlineSourceStatusFilter.disabled.name,
+                label: t.online_sources_filter_disabled,
+              ),
+            ],
+            value: _status == OnlineSourceStatusFilter.all
+                ? null
+                : _status.name,
+            onChanged: (String? value) => setState(
+              () => _status = value == null
+                  ? OnlineSourceStatusFilter.all
+                  : OnlineSourceStatusFilter.values.byName(value),
+            ),
+          ),
+        // 只有一种语言时筛语言没有意义。
+        if (languages.length > 1)
+          FushiInlineFilter(
+            key: const ValueKey<String>('online_sources_filter_language'),
+            title: t.mihon_extension_language_filter,
+            allLabel: t.mihon_extension_language_all,
+            allKey: const ValueKey<String>('online_sources_filter_lang_all'),
+            options: <FushiInlineFilterOption>[
+              for (final String value in languages)
+                FushiInlineFilterOption(
+                  key: ValueKey<String>(
+                    'online_sources_filter_lang_${value.toLowerCase()}',
+                  ),
+                  value: value,
+                  label: onlineSourceLanguageLabel(value),
+                ),
+            ],
+            value: language,
+            onChanged: (String? value) => setState(() => _language = value),
+          ),
+      ],
+      trailing: <Widget>[
+        if (searchAll != null)
+          SizedBox(
+            height: kFushiFlatToolbarHeight,
+            child: FushiFilledButton.tonalIcon(
+              key: searchAllKey,
+              onPressed: searchAll,
+              icon: const FushiIcon(FushiIcons.travelExplore, size: 20),
+              label: Text(t.manga_global_search_title),
+            ),
+          ),
+      ],
+      compactTrailing: <Widget>[
+        if (action != null && hasSources)
+          FushiIconButton(
+            key: action.key,
+            icon: action.icon,
+            size: 20,
+            tooltip: action.label,
+            onTap: action.onTap,
+          ),
+        if (searchAll != null)
+          FushiIconButton(
+            key: searchAllKey,
+            icon: FushiIcons.travelExplore,
+            size: 20,
+            tooltip: t.manga_global_search_title,
+            onTap: searchAll,
+          ),
       ],
     );
   }
@@ -327,19 +454,18 @@ class _OnlineInstalledSourcesSectionState<T, G>
     List<G> group, {
     required bool reorderable,
   }) =>
-      (BuildContext context, G row, int index, int count, bool dragEnabled) =>
+      (BuildContext context, G row, int index, InstalledRowPlace place) =>
           _spec.rowBuilder(
             context,
             row,
             InstalledSourceRowSlot(
-              index: index,
-              count: count,
+              index: place.index,
+              count: place.count,
               reorderable: reorderable,
-              dragEnabled: dragEnabled,
               moveUp: index == 0
                   ? null
                   : () => unawaited(_moveWithinGroup(group, index, -1)),
-              moveDown: index == count - 1
+              moveDown: index == group.length - 1
                   ? null
                   : () => unawaited(_moveWithinGroup(group, index, 1)),
             ),
@@ -347,8 +473,26 @@ class _OnlineInstalledSourcesSectionState<T, G>
 
   String _groupKey(G row) => _spec.keyOf(_spec.membersOf(row).first);
 
+  bool _builtinVisible(BuiltinOnlineSource source) =>
+      matchesOnlineSourceFilter(
+        enabled: source.enabled,
+        language: source.language,
+        status: _status,
+        languageFilter: _language,
+      ) &&
+      filterByMediaSearch<BuiltinOnlineSource>(
+        <BuiltinOnlineSource>[source],
+        _searchQuery,
+        (BuiltinOnlineSource source) => <String>[source.name, source.language],
+      ).isNotEmpty;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SliverLayoutBuilder(
+    builder: (BuildContext context, SliverConstraints constraints) =>
+        _buildSection(context, narrow: constraints.crossAxisExtent < 560),
+  );
+
+  Widget _buildSection(BuildContext context, {required bool narrow}) {
     final String prefix = _spec.keyPrefix;
     final List<T> all = _ordered();
     final bool narrowed = _narrowed;
@@ -365,14 +509,36 @@ class _OnlineInstalledSourcesSectionState<T, G>
       narrowed ? _visible(pinnedAll) : pinnedAll,
     );
     final List<G> rest = _spec.group(narrowed ? _visible(restAll) : restAll);
+    final List<BuiltinOnlineSource> builtins = <BuiltinOnlineSource>[
+      for (final BuiltinOnlineSource source in widget.builtins)
+        if (_builtinVisible(source)) source,
+    ];
     // 筛选后的顺序不是真实顺序：不可拖、菜单里不出上移 / 下移。
     final bool reorderable = !narrowed;
-    final List<String> languages = onlineSourceLanguages(
-      all.map(_spec.languageOf),
-    );
+    final List<String> languages = onlineSourceLanguages(<String>[
+      for (final BuiltinOnlineSource source in widget.builtins) source.language,
+      for (final T source in all) _spec.languageOf(source),
+    ]);
+    final bool hasSources = all.isNotEmpty || widget.builtins.isNotEmpty;
     final String? emptyLabel = _spec.emptyLabel;
-    // 无置顶且没有内置行时整段只有一组，不必再挂「全部来源」小标题。
-    final bool showAllHeader = pinned.isNotEmpty || widget.leading.isNotEmpty;
+    final InstalledSourcesAction? action = widget.action;
+    final List<FushiFlatHeaderAction> headerActions = <FushiFlatHeaderAction>[
+      if (action != null && all.length > 1)
+        FushiFlatHeaderAction(
+          key: action.key,
+          label: action.label,
+          onTap: action.onTap,
+        ),
+    ];
+    final bool emptyResult =
+        narrowed &&
+        hasSources &&
+        pinned.isEmpty &&
+        rest.isEmpty &&
+        builtins.isEmpty;
+    // 「其他」组：没有置顶时整段只有一组，除非有列表级动作要挂，否则不必再挂标题。
+    final bool restHeader =
+        !narrow && (pinned.isNotEmpty || headerActions.isNotEmpty);
     return FushiEntranceScope(
       replayKey: '${_status.name}|$_language|$_ready',
       child: SliverMainAxisGroup(
@@ -381,25 +547,11 @@ class _OnlineInstalledSourcesSectionState<T, G>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                _buildSearchRow(),
-                if (all.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 8),
-                  OnlineSourcesFilterBar(
-                    status: _status,
-                    language: _language,
-                    languages: languages,
-                    onChanged:
-                        (OnlineSourceStatusFilter status, String? language) =>
-                            setState(() {
-                              _status = status;
-                              _language = language;
-                            }),
-                  ),
-                  if (narrowed && all.length > 1)
-                    const OnlineSourcesReorderDisabledHint(),
-                ],
-                const SizedBox(height: 12),
-                ...widget.leading,
+                _buildToolbar(languages, hasSources: hasSources),
+                if (narrowed && all.length > 1)
+                  const OnlineSourcesReorderDisabledHint(),
+                if (narrow || !(pinned.isNotEmpty || restHeader))
+                  const SizedBox(height: 16),
               ],
             ),
           ),
@@ -410,28 +562,7 @@ class _OnlineInstalledSourcesSectionState<T, G>
             )
           else if (all.isEmpty && !_ready)
             const SliverToBoxAdapter(child: InstalledSourcesSkeleton())
-          else if (all.isEmpty && emptyLabel != null)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: FushiPlaceholderMessage(
-                  icon: _spec.emptyIcon,
-                  message: emptyLabel,
-                  action: switch (widget.onBrowseExtensions) {
-                    final VoidCallback onTap => FushiFilledButton.icon(
-                      key: ValueKey<String>(
-                        '${prefix}_sources_browse_extensions',
-                      ),
-                      onPressed: onTap,
-                      icon: const FushiIcon(FushiIcons.browserExtension),
-                      label: Text(t.online_sources_browse_extensions),
-                    ),
-                    null => null,
-                  },
-                ),
-              ),
-            )
-          else if (narrowed && all.isNotEmpty && pinned.isEmpty && rest.isEmpty)
+          else if (emptyResult)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
@@ -445,7 +576,18 @@ class _OnlineInstalledSourcesSectionState<T, G>
             if (pinned.isNotEmpty)
               InstalledSourcesGroup<G>(
                 key: ValueKey<String>('${prefix}_sources_pinned_group'),
-                header: t.online_sources_pinned_header,
+                header: narrow
+                    ? null
+                    : FushiFlatGroupHeader(
+                        title: t.online_sources_pinned_header,
+                        note: reorderable && pinned.length > 1
+                            ? t.music_queue_reorder
+                            : null,
+                        first: true,
+                        actions: rest.isEmpty && builtins.isEmpty
+                            ? headerActions
+                            : const <FushiFlatHeaderAction>[],
+                      ),
                 items: pinned,
                 keyOf: _groupKey,
                 reorderable: reorderable,
@@ -453,10 +595,22 @@ class _OnlineInstalledSourcesSectionState<T, G>
                     unawaited(_reorderGroup(reordered, pinned: true)),
                 rowBuilder: _rowBuilder(pinned, reorderable: reorderable),
               ),
-            if (rest.isNotEmpty)
+            if (rest.isNotEmpty || builtins.isNotEmpty)
               InstalledSourcesGroup<G>(
                 key: ValueKey<String>('${prefix}_sources_all_group'),
-                header: showAllHeader ? t.online_sources_all_header : null,
+                header: restHeader
+                    ? FushiFlatGroupHeader(
+                        title: pinned.isEmpty
+                            ? t.online_sources_all_header
+                            : t.online_sources_rest_header,
+                        first: pinned.isEmpty,
+                        actions: headerActions,
+                      )
+                    : null,
+                leading: <InstalledBuiltinRowBuilder>[
+                  for (final BuiltinOnlineSource source in builtins)
+                    source.builder,
+                ],
                 items: rest,
                 keyOf: _groupKey,
                 reorderable: reorderable,
@@ -464,6 +618,30 @@ class _OnlineInstalledSourcesSectionState<T, G>
                 onReorder: (List<G> reordered) =>
                     unawaited(_reorderGroup(reordered, pinned: false)),
                 rowBuilder: _rowBuilder(rest, reorderable: reorderable),
+              ),
+            // 一个扩展来源都没有：有内置行的域照样告诉用户去哪装更多。
+            if (all.isEmpty && emptyLabel != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: FushiPlaceholderMessage(
+                    icon: _spec.emptyIcon,
+                    message: t.online_sources_empty_title,
+                    detail: emptyLabel,
+                    detailMaxLines: null,
+                    action: switch (widget.onBrowseExtensions) {
+                      final VoidCallback onTap => FushiFilledButton.icon(
+                        key: ValueKey<String>(
+                          '${prefix}_sources_browse_extensions',
+                        ),
+                        onPressed: onTap,
+                        icon: const FushiIcon(FushiIcons.browserExtension),
+                        label: Text(t.online_sources_browse_extensions),
+                      ),
+                      null => null,
+                    },
+                  ),
+                ),
               ),
           ],
         ],

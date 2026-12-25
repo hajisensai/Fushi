@@ -16,7 +16,6 @@
   "novel_download_range_hint": "Die Kapitel $from–$to ($count) werden als ein EPUB in deinem Bücherregal gespeichert.",
   "novel_download_range_title": "Kapitel herunterladen",
   "novel_download_start": "Herunterladen",
-  "novel_extensions_search_hint": "Plugins durchsuchen",
   "novel_online_chapter_failed": "Das Kapitel konnte nicht geladen werden: $error",
   "novel_online_chapter_pending": "Dieses Kapitel wurde noch nicht geladen. Prüfe deine Verbindung und öffne das Kapitel erneut, um es von der Quelle zu laden.",
   "novel_online_images_dismiss": "Schließen",

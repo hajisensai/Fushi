@@ -16,7 +16,6 @@
   "novel_download_range_hint": "سيتم حفظ الفصول $from–$to ($count) في رفّك كملف EPUB واحد.",
   "novel_download_range_title": "تنزيل الفصول",
   "novel_download_start": "تنزيل",
-  "novel_extensions_search_hint": "البحث في الإضافات",
   "novel_online_chapter_failed": "تعذّر تحميل الفصل: $error",
   "novel_online_chapter_pending": "لم يتم تحميل هذا الفصل بعد. تحقق من اتصالك ثم أعد فتح الفصل لتحميله من المصدر.",
   "novel_online_images_dismiss": "تجاهل",

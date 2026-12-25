@@ -16,7 +16,6 @@
   "novel_download_range_hint": "将把第 $from–$to 章（共 $count 章）存成一本 EPUB 放进书架。",
   "novel_download_range_title": "下载章节",
   "novel_download_start": "下载",
-  "novel_extensions_search_hint": "搜索插件",
   "novel_online_chapter_failed": "章节加载失败：$error",
   "novel_online_chapter_pending": "本章尚未加载。请检查网络后重新打开本章，即可从源站读取。",
   "novel_online_images_dismiss": "关闭提示",

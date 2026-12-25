@@ -1299,11 +1299,91 @@ class FushiSearchField extends StatelessWidget {
     );
   }
 
+  /// [FushiSearchFieldSize.page]：卡面底 + 细描边，聚焦 2px 主色（墨水屏恒为前景色）。
+  Widget _buildPage(BuildContext context, TextEditingValue value) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool eink = isEinkTheme(context);
+    final TextStyle style = fushiFieldTextStyle(
+      FushiDesignTokens.of(context).type.listTitle,
+    );
+    final List<Widget> trailing = _trailing(context, value);
+    OutlineInputBorder border(BorderSide side) => OutlineInputBorder(
+      borderRadius: _kSearchFieldPageRadius,
+      borderSide: side,
+    );
+    final BorderSide resting = BorderSide(
+      color: eink ? cs.onSurface : cs.outlineVariant,
+    );
+    final double height = math.max(
+      kFushiSearchFieldPageHeight,
+      textLineHeight(context, style) + 12.0,
+    );
+    return SizedBox(
+      height: height,
+      child: TextField(
+        key: fieldKey,
+        controller: controller,
+        focusNode: focusNode,
+        autofocus: autofocus,
+        style: style,
+        textAlignVertical: TextAlignVertical.center,
+        decoration: InputDecoration(
+          isDense: true,
+          filled: !eink,
+          fillColor: FushiDesignTokens.of(context).surfaces.card,
+          hintText: hintText,
+          hintStyle: style.copyWith(color: cs.onSurfaceVariant),
+          border: border(resting),
+          enabledBorder: border(resting),
+          focusedBorder: border(
+            BorderSide(color: eink ? cs.onSurface : cs.primary, width: 2),
+          ),
+          prefixIcon: leading == null
+              ? const FushiIcon(FushiIcons.search, size: 20)
+              : FushiSearchLeading(child: leading!),
+          prefixIconConstraints: BoxConstraints(
+            minWidth: 48,
+            minHeight: height,
+          ),
+          suffixIcon: trailing.isEmpty
+              ? null
+              : Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: trailing,
+                  ),
+                ),
+          suffixIconConstraints: const BoxConstraints(
+            minWidth: 32,
+            minHeight: 32,
+          ),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        ),
+        keyboardType: keyboardType,
+        autocorrect: _autocorrect,
+        textInputAction: TextInputAction.search,
+        onEditingComplete: _finishSubmit,
+        onChanged: onChanged,
+        onSubmitted: onSubmitted,
+        selectionControls: fushiTextSelectionHandleControls(context),
+        contextMenuBuilder: fushiEditableTextContextMenuBuilder,
+        magnifierConfiguration: fushiTextMagnifierConfiguration(context),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget searchBar;
-    if (usesAppleContentLayer(context)) {
+    if (size == FushiSearchFieldSize.page && !isGlassDesign(context)) {
+      searchBar = ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller,
+        builder: (BuildContext context, TextEditingValue value, _) =>
+            _buildPage(context, value),
+      );
+    } else if (usesAppleContentLayer(context)) {
       // Apple 设计系统：内容层的搜索框是 systemFill 实色胶囊（UISearchBar 的
       // searchTextField，高 36），不是玻璃——玻璃只给浮在内容上的导航层。
       // 走 FushiTextFieldControl 的 Apple 分支（前缀放大镜 → 胶囊形态），与
@@ -1502,7 +1582,16 @@ class FushiSearchField extends StatelessWidget {
 const double kFushiSearchFieldHeight = 40;
 
 /// [FushiSearchField] 的尺寸档，见 [FushiSearchField.size]。
-enum FushiSearchFieldSize { regular, large }
+///
+/// [page] 是列表页工具行里的主搜索框（「浏览 › 在线源」）：Fushi 与墨水屏 48 高、14
+/// 圆角、卡面底 + 细描边，与同一行的 48 高按钮对齐；Apple 沿用 [regular] 的系统搜索框。
+enum FushiSearchFieldSize { regular, large, page }
+
+/// [FushiSearchFieldSize.page] 的高度与圆角。
+const double kFushiSearchFieldPageHeight = 48;
+const BorderRadius _kSearchFieldPageRadius = BorderRadius.all(
+  Radius.circular(14),
+);
 
 /// MD3 large 档（M3 SearchBar）的高度；Apple iOS 档的 large 见
 /// [kFushiAppleSearchBarHeight]（44）。

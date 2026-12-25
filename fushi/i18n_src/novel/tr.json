@@ -16,7 +16,6 @@
   "novel_download_range_hint": "$from–$to bölümleri ($count) tek bir EPUB olarak kitaplığınıza kaydedilecek.",
   "novel_download_range_title": "Bölümleri indir",
   "novel_download_start": "İndir",
-  "novel_extensions_search_hint": "Eklenti ara",
   "novel_online_chapter_failed": "Bölüm yüklenemedi: $error",
   "novel_online_chapter_pending": "Bu bölüm henüz yüklenmedi. Bağlantınızı kontrol edin, ardından bölümü kaynaktan yüklemek için yeniden açın.",
   "novel_online_images_dismiss": "Kapat",

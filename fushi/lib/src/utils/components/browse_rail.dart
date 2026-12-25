@@ -103,6 +103,7 @@ class BrowseRailItem {
     this.shortTitle,
     this.subtitle,
     this.count,
+    this.compactCount,
     this.action,
     this.emphasized = false,
   }) : assert(icon == null || glyph == null);
@@ -130,6 +131,9 @@ class BrowseRailItem {
 
   /// 行尾计数；null 不画，0 照画。
   final int? count;
+
+  /// 只在窄屏 chip / 分段里画的计数（左栏里这个数已经写在 [subtitle] 里）。
+  final int? compactCount;
 
   final BrowseRailItemAction? action;
 
@@ -818,7 +822,7 @@ class _TextChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final ({Color fill, Color ink, Color sub, BorderSide side}) colors =
         _railColors(context, item, chip: true);
-    final int? count = item.count;
+    final int? count = item.count ?? item.compactCount;
     final TextStyle style = context.fushiType.labelLarge.copyWith(
       fontWeight: FontWeight.w600,
       color: colors.ink,
@@ -935,9 +939,11 @@ class _AppleRailBar extends StatelessWidget {
   final List<BrowseRailSection> sections;
   final String focusIdPrefix;
 
-  static String _label(BrowseRailItem item) => item.count == null
-      ? item.compactTitle
-      : '${item.compactTitle} ${item.count}';
+  static String _label(BrowseRailItem item) =>
+      switch (item.count ?? item.compactCount) {
+        final int count => '${item.compactTitle} $count',
+        null => item.compactTitle,
+      };
 
   @override
   Widget build(BuildContext context) {

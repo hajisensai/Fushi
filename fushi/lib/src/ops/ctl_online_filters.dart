@@ -1,7 +1,7 @@
 /// online 域控制通道里「筛选器 / 源偏好」的纯函数：把模型投影成 JSON，把 CLI 传来的
 /// 文本取值套回模型。与 UI 的筛选弹窗 / 偏好弹窗写出的形状逐字段一致：
 ///
-/// - Mihon 筛选（`_MihonFilterDialog`）：checkBox → bool、triState → 0/1/2、text →
+/// - Mihon 筛选：checkBox → bool、triState → 0/1/2、text →
 ///   String、select → 下标、sort → `{index, ascending}`、group 只改子项；
 /// - LNReader 筛选在 `media/novel/online/lnreader_ctl_filters.dart`；
 /// - Mihon 源偏好（`MihonPreferencesDialog`）：开关 → bool、文本 → String、

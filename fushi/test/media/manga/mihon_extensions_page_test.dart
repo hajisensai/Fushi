@@ -337,8 +337,8 @@ void main() {
     expect(find.byType(CustomScrollView), findsOneWidget);
     expect(find.byType(ListView), findsNothing);
     // 页头三动作降级成本节顶部按钮行，能力不减。
-    expect(find.text(t.mihon_store_refresh), findsWidgets);
-    expect(find.text(t.mihon_extension_import), findsWidgets);
+    expect(find.byTooltip(t.mihon_store_refresh), findsWidgets);
+    expect(find.byTooltip(t.mihon_extension_import), findsWidgets);
     expect(find.text(t.mihon_store_add), findsWidgets);
     // 反向锚：独立页形态才有 chrome，内嵌形态一层都不能有。
     expect(find.byType(FushiPageHeader), findsNothing);
@@ -401,9 +401,9 @@ void main() {
   // 整页可装扩展从列表消失，误触成本远高于一次确认。
   testWidgets('删除扩展仓库先确认：取消保留、确认才真删', (WidgetTester tester) async {
     await pumpStandalone(tester);
-    // 仓库名现在出现两次：顶部的仓库**管理**卡，以及下方扩展列表的**分组表头**。
-    // 删除入口只在管理卡上（tooltip 定位），这里只需确认仓库存在。
-    expect(find.text('Fixture repository'), findsNWidgets(2));
+    // 仓库名出现在仓库行上，目录的分组标题滚到视口里时还会再出现一次（懒建）。
+    // 删除入口只在仓库行上（tooltip 定位），这里只需确认仓库存在。
+    expect(find.text('Fixture repository'), findsWidgets);
 
     // 点删除 → 出确认框，仓库还在。
     await tester.tap(find.byTooltip(t.mihon_store_remove));
@@ -415,7 +415,7 @@ void main() {
     await tester.tap(find.text(t.dialog_cancel));
     await tester.pumpAndSettle();
     expect(manager.stores, hasLength(1));
-    expect(find.text('Fixture repository'), findsNWidgets(2));
+    expect(find.text('Fixture repository'), findsWidgets);
 
     // 再点删除并确认 → 仓库真的被删。
     await tester.tap(find.byTooltip(t.mihon_store_remove));

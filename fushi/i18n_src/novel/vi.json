@@ -16,7 +16,6 @@
   "novel_download_range_hint": "Chương $from–$to ($count) sẽ được lưu vào giá sách của bạn thành một EPUB.",
   "novel_download_range_title": "Tải chương",
   "novel_download_start": "Tải xuống",
-  "novel_extensions_search_hint": "Tìm plugin",
   "novel_online_chapter_failed": "Không thể tải chương: $error",
   "novel_online_chapter_pending": "Chương này chưa được tải. Hãy kiểm tra kết nối, rồi mở lại chương để tải từ nguồn.",
   "novel_online_images_dismiss": "Bỏ qua",

@@ -1,4 +1,4 @@
-/// 控制通道里 LNReader 筛选器（`LnReaderFilterDialog` 同一组）的 JSON 投影与文本取值
+/// 控制通道里 LNReader 筛选器（界面筛选草稿同一组）的 JSON 投影与文本取值
 /// 套回。取值约定与 Mihon 那一半相同，见 `ops/ctl_online_filters.dart`。
 library;
 
