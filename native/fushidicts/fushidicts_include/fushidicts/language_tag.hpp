@@ -28,11 +28,12 @@ inline std::string primary_language_tag(std::string_view tag) {
 
   // ISO 639-2/3 三字母码 → 639-1。只列随包变形表覆盖的语言和中文（中文没有变形表，
   // 但两种写法要归成同一个「已标注语言」）。
-  static constexpr std::array<std::pair<std::string_view, std::string_view>, 24> kAliases = {{
+  static constexpr std::array<std::pair<std::string_view, std::string_view>, 25> kAliases = {{
       {"jpn", "ja"}, {"eng", "en"}, {"kor", "ko"}, {"deu", "de"}, {"ger", "de"}, {"fra", "fr"},
       {"fre", "fr"}, {"spa", "es"}, {"lat", "la"}, {"ell", "el"}, {"gre", "el"}, {"ara", "ar"},
       {"kat", "ka"}, {"geo", "ka"}, {"sqi", "sq"}, {"alb", "sq"}, {"eus", "eu"}, {"baq", "eu"},
-      {"epo", "eo"}, {"gle", "ga"}, {"tgl", "tl"}, {"yid", "yi"}, {"zho", "zh"}, {"chi", "zh"},
+      {"epo", "eo"}, {"gle", "ga"}, {"tgl", "tl"}, {"yid", "yi"}, {"hin", "hi"}, {"zho", "zh"},
+      {"chi", "zh"},
   }};
   for (const auto& [from, to] : kAliases) {
     if (primary == from) return std::string(to);

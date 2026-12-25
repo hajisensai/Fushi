@@ -4,8 +4,10 @@
 
 #include <algorithm>
 
-// 空格分词类字母：用空格分词的脚本的字母（拉丁/西里尔/希腊/阿拉伯/希伯来/亚美尼亚/格鲁吉亚）。
-// 刻意不含 CJK 汉字/假名/谚文，也不含数字/标点/组合记号/无空格脚本(泰/老挝/高棉/缅甸)。
+// 空格分词类字母：用空格分词的脚本的字母（拉丁/西里尔/希腊/阿拉伯/希伯来/亚美尼亚/格鲁吉亚/天城文）。
+// 刻意不含 CJK 汉字/假名/谚文，也不含数字/标点/无空格脚本(泰/老挝/高棉/缅甸)；天城文包含
+// 辅音、独立元音及构词必需的元音附标(matra)/halant/nukta/anusvara/chandrabindu，但显式排除
+// 标点(। U+0964, ॥ U+0965, ॰ U+0970)与数字(०-९ U+0966-096F)。
 // 范围外一律 false → 在那些位置退回逐码点旧行为（不引入回归，可按需扩展脚本）。
 bool is_space_delimited_letter(char32_t c) {
   // Latin
@@ -34,9 +36,23 @@ bool is_space_delimited_letter(char32_t c) {
   if ((c >= 0x06EE && c <= 0x06EF) || (c >= 0x06FA && c <= 0x06FC) || c == 0x06FF) return true;
   if (c >= 0x0750 && c <= 0x077F) return true;  // Arabic Supplement
   if (c >= 0x08A0 && c <= 0x08BD) return true;  // Arabic Extended-A 字母段
+  // Devanagari + Vedic Extensions + Devanagari Extended（排除 । 0x0964 / ॥ 0x0965 / 数字 0x0966-096F / ॰ 0x0970）
+  if ((c >= 0x0900 && c <= 0x0963) || (c >= 0x0971 && c <= 0x097F)) return true;
   // Georgian（0x10A0-0x10C5 Asomtavruli, 0x10D0-0x10FA Mkhedruli）
   if ((c >= 0x10A0 && c <= 0x10C5) || (c >= 0x10D0 && c <= 0x10FA)) return true;
+  // Vedic Extensions（排除 0x1CD3 NIHSHVASA 标点与未分配码位）
+  if ((c >= 0x1CD0 && c <= 0x1CD2) || (c >= 0x1CD4 && c <= 0x1CFA)) return true;
+  // Devanagari Extended（排除 0xA8F8-0xA8FC 标点/顶线）
+  if ((c >= 0xA8E0 && c <= 0xA8F7) || (c >= 0xA8FD && c <= 0xA8FF)) return true;
   return false;
+}
+
+// 词内字符：空格分词类字母，外加软连字符 U+00AD（出版社 EPUB 的 &shy; 断词点，
+// 如 un\u00ADder\u00ADstand）与零宽非连接/连接符 U+200C/U+200D（天城文合字与半形控制，
+// 如 क्‍ष / र्‍य / श्रीमान्‌）。不放进 is_space_delimited_letter 以免误伤 Emoji ZWJ 序列；
+// 放进词内判据后 scan_candidates 不会在连接符处切断单词，text_processor 再剥离查表。
+bool is_word_internal(char32_t c) {
+  return c == 0x00AD || c == 0x200C || c == 0x200D || is_space_delimited_letter(c);
 }
 
 namespace {
@@ -46,12 +62,6 @@ bool is_scan_whitespace(char32_t c) {
          (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F ||
          c == 0x205F || c == 0x3000;
 }
-
-// 词内字符：空格分词类字母，外加软连字符 U+00AD——出版社 EPUB 用 &shy; 标的可断词点，
-// 不可见、恒在词中（un\u00ADder\u00ADstand）。不算进来的话 "un" | "\u00AD" 是合法切点，
-// 整词查不到时会退到词中片段 "un"（命中 UN）。软连字符本身由 text_processor 的
-// reflow_spaced_text 删掉后再查表。
-bool is_word_internal(char32_t c) { return c == 0x00AD || is_space_delimited_letter(c); }
 
 }  // namespace
 

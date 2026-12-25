@@ -120,6 +120,30 @@ int main() {
   };
   for (const auto& [a, b] : strip_equal) expect_strip_implies_fold(a, b);
 
+  // v3：保留天城文构词必需的 Mn（halant ् / 元音符 ु ू ृ े ै / 鼻化符 ं ँ / nukta ़），
+  // 同时仍剥离拉丁 / 希腊 / 希伯来 / 阿拉伯的可选变音符与元音点。
+  expect_fold("हिन्दी", "हिन्दी");
+  expect_fold("किताबें", "किताबें");
+  expect_fold("मेरा", "मेरा");
+  expect_fold("कृपया", "कृपया");
+  expect_fold("गाँव", "गाँव");
+  expect_fold("ज़रूरत", "ज़रूरत");
+  expect_fold("सज़ा", "सज़ा");
+  expect_fold("सजा", "सजा");
+  if (text_processor::headword_fold("सज़ा") == text_processor::headword_fold("सजा")) {
+    std::fprintf(stderr, "FAIL devanagari nukta minimal pair collapsed\n");
+    ++g_fail;
+  }
+  // 预组合 nukta U+0958 (क़) 经 NFKD→NFC 归一为规范 `क + ़`，与规范输入折叠一致。
+  expect_fold("\xE0\xA5\x98\xE0\xA4\xBF\xE0\xA4\xA4\xE0\xA4\xBE\xE0\xA4\xAC", "क़िताब");
+  // 天城文标点 । / ॥ / ॰ 是 Po 类，第 6 步照常剥离。
+  expect_fold("शांति।", "शांति");
+  expect_fold("शांति॥", "शांति");
+  expect_fold("डॉ॰", "डॉ");
+  // 希伯来 niqqud 与阿拉伯 harakat 仍正常剥离。
+  expect_fold("\xD7\x91\xD6\xB0", "\xD7\x91");
+  expect_fold("\xD9\x83\xD9\x8E\xD8\xAA\xD9\x8E\xD8\xA8\xD9\x8E", "\xD9\x83\xD8\xAA\xD8\xA8");
+
   // 不需要折叠的保持原样。
   expect_fold("", "");
   expect_fold("한국어", "한국어");

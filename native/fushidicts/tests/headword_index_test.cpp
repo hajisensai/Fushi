@@ -832,6 +832,52 @@ void test_symbol_fold(const std::string& out_dir) {
     q.add_term_dict(dir);
     expect_lookup(q, "C++", "C | C# | C++", "after the rebuild: C++ finds C and C#");
   }
+  // 存量：fold v2 时代写的 headwords.index（文件头 fold_version = 2）。维护流程重建一次，
+  // 之后就是最新（v3）；重建产物与新导入的逐字节相同。
+  std::string legacy_v2 = imported;
+  legacy_v2[12] = 2;
+  legacy_v2[13] = legacy_v2[14] = legacy_v2[15] = 0;
+  write_all(index_path(dir), legacy_v2);
+  {
+    DictionaryQuery q;
+    q.add_term_dict(dir);
+    expect(HeadwordBrowser(q).state("Sym") == HeadwordIndexState::Missing, "legacy fold v2 index -> Missing");
+  }
+  expect(ensure_headword_index(dir) == 1, "legacy fold v2 index: ensure rebuilds");
+  expect(read_all(index_path(dir)) == imported, "rebuilt fold v3 index is byte-identical to a fresh import");
+}
+
+// fold v3：天城文构词必需的 Mn（halant / matra / nukta / anusvara）不再被剥掉；
+// 翻阅的前方一致与完全一致能正确区分 हिन्दी / किताबें / सज़ा vs सजा。
+void test_devanagari_fold_v3(const std::string& out_dir) {
+  const std::vector<std::pair<std::string, std::string>> entries = {
+      {"हिन्दी", "Hindi"},
+      {"किताब", "book"},
+      {"किताबें", "books"},
+      {"सज़ा", "punishment"},
+      {"सजा", "decorated"},
+      {"मेरा", "my"},
+  };
+  const std::string dir = import_mdx("HiBrowse", entries, out_dir);
+  if (dir.empty()) return;
+  DictionaryQuery q;
+  q.add_term_dict(dir);
+  HeadwordBrowser b(q);
+  const std::vector<std::string> one = {"HiBrowse"};
+  auto exact = [&](const std::string& query) {
+    const auto groups = b.search(query, HeadwordMatch::Exact, one, 50);
+    return groups.size() == 1 ? keys_of(groups.front().rows) : std::string("(no group)");
+  };
+  expect(exact("हिन्दी") == "हिन्दी", "devanagari exact हिन्दी: got [" + exact("हिन्दी") + "]");
+  expect(exact("किताबें") == "किताबें", "devanagari exact किताबें: got [" + exact("किताबें") + "]");
+  expect(exact("किताब") == "किताब", "devanagari exact किताब: got [" + exact("किताब") + "]");
+  expect(exact("सज़ा") == "सज़ा", "devanagari exact सज़ा stays distinct from सजा: got [" + exact("सज़ा") + "]");
+  expect(exact("सजा") == "सजा", "devanagari exact सजा: got [" + exact("सजा") + "]");
+  expect(exact("मेरा") == "मेरा", "devanagari exact मेरा: got [" + exact("मेरा") + "]");
+  // 旧 fold v2 会把 किताबें 折成 किताब，导致 किताब 的精确匹配混进 किताबें；v3 下严格独立。
+  const auto prefix = b.search("किताब", HeadwordMatch::Prefix, one, 50);
+  expect(prefix.size() == 1 && keys_of(prefix.front().rows) == "किताब | किताबें",
+         "devanagari prefix किताब returns both किताब and किताबें");
 }
 
 int main() {
@@ -867,6 +913,7 @@ int main() {
   test_description(dir_a, dir_h);
   test_ffi_batch2(dir_h);
   test_symbol_fold(fresh_dir("out_sym"));
+  test_devanagari_fold_v3(fresh_dir("out_hi_browse"));
 
   if (g_fail) {
     std::fprintf(stderr, "headword_index_test: %d failure(s)\n", g_fail);

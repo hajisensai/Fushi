@@ -214,6 +214,18 @@ void main() {
       );
     });
 
+    test('天城文按空格与 दण्ड (। / ॥) 切词，保留词内组合符与 ZWJ/ZWNJ', () async {
+      final _FakeTokenizer tok = _FakeTokenizer(const {});
+      expect(
+        await lookupRefineChips(
+          'ने किताबें और कम्\u200Dपनी। कम्\u200Cपनी शांति॥',
+          tokenizer: tok.call,
+        ),
+        ['ने', 'किताबें', 'और', 'कम्\u200Dपनी', 'कम्\u200Cपनी', 'शांति'],
+      );
+      expect(tok.calls, isEmpty, reason: '天城文按空格分词，不进 CJK 词典切分');
+    });
+
     test('CJK 片段交给词典最长匹配切，切出的助词 / 标点碎片按词字符过滤', () async {
       final _FakeTokenizer tok = _FakeTokenizer(<String, List<String>>{
         'の東京タワーへ': <String>['の', '東京タワー', 'へ'],
