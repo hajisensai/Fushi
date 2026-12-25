@@ -583,7 +583,7 @@ const int kSchedProtocol = 1;
 ///
 /// 74: a dist job runs a red suite again on other
 /// machines, one at a time, until it is red once more or shown to be its
-/// machine's own (dist_node_fault.dart, BUG-6861). All on the client's side;
+/// machine's own (dist_node_fault.dart, BUG-6868). All on the client's side;
 /// message fields unchanged.
 ///
 /// 75: a test job may run several batches of one worktree here at once: one

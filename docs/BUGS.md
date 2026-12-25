@@ -46,10 +46,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5833 条。点号进各自文件。
+> 共 5835 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6869](bugs/BUG-6869-sched-local-one-batch-per-worktree.md) | ✅ | ✅ | 同一份代码在本机一次只能跑一批测试，合并门收尾时本机的槽空着排队 |
+| [BUG-6868](bugs/BUG-6868-gate-machine-own-red-needs-whole-rerun.md) | ✅ | ✅ | gate-machine-own-red-needs-whole-rerun |
 | [BUG-6863](bugs/BUG-6863-windows-pinned-suites-any-node.md) | ✅ | ✅ | 与平台无关的测试被钉在 Windows，合并门收尾只能在本机一批批跑 |
 | [BUG-6862](bugs/BUG-6862-sched-outage-probe-stops-six-hours.md) | ✅ | ✅ | Claude 云端恢复后最长 6 小时没人探，期间一直花 Codex 额度 |
 | [BUG-6861](bugs/BUG-6861-gate-red-of-node-not-code.md) | ✅ | ✅ | 合并门把节点的毛病判成新红：ssh 会话用不了 DPAPI、测试进程没起来 |

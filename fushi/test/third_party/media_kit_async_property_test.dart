@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../helpers/bundled_libmpv.dart';
+
 /// BUG-3507：media_kit 补丁 `getPropertyAsync` / 异步 `setProperty` /
 /// `commandWithResult` 的真 libmpv 行为。
 ///
@@ -14,13 +16,7 @@ import 'package:media_kit/media_kit.dart';
 /// 「不在调用线程上读」的判据：返回的 Future 在微任务队列排空后仍未完成——同步实现
 /// 在第一个 await 之前就把值算好了，排空微任务必然已完成；异步实现要等下一条事件。
 ///
-/// 需要真实 libmpv：`FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll，或先构建 Windows Debug。
-String? _libmpvPath() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final String path = override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll';
-  return File(path).existsSync() ? File(path).absolute.path : null;
-}
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 /// 排空微任务队列（不让出给事件循环的宏任务）。
 Future<void> _drainMicrotasks() async {
   for (int i = 0; i < 50; i++) {
@@ -29,13 +25,12 @@ Future<void> _drainMicrotasks() async {
 }
 
 void main() {
-  final String? libmpv = _libmpvPath();
-  final String? skip = libmpv == null
-      ? 'Build Windows Debug or set FUSHI_TEST_LIBMPV to libmpv-2.dll'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
 
   setUpAll(() {
-    if (libmpv != null) MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip == null) ensureBundledLibmpv();
   });
 
   Future<dynamic> openPlayer() async {

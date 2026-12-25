@@ -6,8 +6,11 @@ import 'package:fushi/src/utils/net/app_native_proxy.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 
-/// Optional real native-library probe. No user player is touched; a separate
-/// Python process loads the specified library with null audio/video outputs.
+import '../../helpers/bundled_libmpv.dart';
+
+/// Real native-library probe. No user player is touched; a separate Python
+/// process loads the bundled libmpv (`helpers/bundled_libmpv.dart`) with null
+/// audio/video outputs.
 void main() {
   test(
     'installed libmpv loads media through the authenticated app relay',
@@ -58,6 +61,7 @@ void main() {
         'python',
         <String>['-c', _probe],
         environment: <String, String>{
+          'FUSHI_PROBE_LIBMPV': bundledLibmpvPath(),
           'FUSHI_PROBE_PROXY': relay.endpoint.toString(),
         },
       );
@@ -68,7 +72,7 @@ void main() {
       );
       expect(requests, greaterThan(0));
     },
-    skip: Platform.environment['FUSHI_TEST_MPV_DLL'] == null,
+    skip: Platform.isWindows ? null : '随包 libmpv 只有 Windows 版能在测试进程里直接加载',
     timeout: const Timeout(Duration(seconds: 40)),
   );
 
@@ -124,6 +128,7 @@ void main() {
         'python',
         <String>['-c', _probe],
         environment: <String, String>{
+          'FUSHI_PROBE_LIBMPV': bundledLibmpvPath(),
           'FUSHI_PROBE_PROXY': relay.endpoint.toString(),
           'FUSHI_PROBE_URL': playbackUrl,
         },
@@ -135,7 +140,7 @@ void main() {
       );
       expect(requests, greaterThan(0));
     },
-    skip: Platform.environment['FUSHI_TEST_MPV_DLL'] == null,
+    skip: Platform.isWindows ? null : '随包 libmpv 只有 Windows 版能在测试进程里直接加载',
     timeout: const Timeout(Duration(seconds: 40)),
   );
 }
@@ -160,7 +165,7 @@ Uint8List _probeWav() {
 
 const String _probe = r'''
 import ctypes as c, os, time
-m = c.CDLL(os.environ['FUSHI_TEST_MPV_DLL'])
+m = c.CDLL(os.environ['FUSHI_PROBE_LIBMPV'])
 m.mpv_create.restype = c.c_void_p
 m.mpv_initialize.argtypes = [c.c_void_p]
 m.mpv_set_option_string.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p]
