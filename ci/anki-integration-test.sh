@@ -22,7 +22,7 @@ set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../tool/heavy_enter.sh"
 
 ADB="${ADB:-$(command -v adb 2>/dev/null || echo /d/android_sdk/platform-tools/adb)}"
-FLUTTER="${FLUTTER:-$(command -v flutter 2>/dev/null || echo /d/flutter_sdk/flutter_extracted/flutter/bin/flutter)}"
+FLUTTER="${FLUTTER:-$(command -v flutter 2>/dev/null || echo /d/flutter_sdk/flutter_3.50.3/bin/flutter)}"
 DEVICE="${DEVICE:-emulator-5554}"
 PKG="${PKG:-app.fushi.reader}"
 TARGET="integration_test/anki_integration_test.dart"

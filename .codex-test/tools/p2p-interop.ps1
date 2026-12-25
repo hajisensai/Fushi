@@ -30,7 +30,7 @@ param(
     [int]$Port = 38765,
     # Documented constants (CLAUDE.md): never rely on PATH-resolved adb.
     [string]$Adb = 'D:/android_sdk/platform-tools/adb.exe',
-    [string]$Dart = 'D:/flutter_sdk/flutter_extracted/flutter/bin/dart.bat'
+    [string]$Dart = 'D:/flutter_sdk/flutter_3.50.3/bin/dart.bat'
 )
 
 $ErrorActionPreference = 'Stop'

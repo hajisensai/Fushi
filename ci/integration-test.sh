@@ -24,7 +24,7 @@ set -uo pipefail
 
 ADB="${ADB:-$(command -v adb 2>/dev/null || echo /d/android_sdk/platform-tools/adb)}"
 EMULATOR="${EMULATOR:-$(command -v emulator 2>/dev/null || echo /d/android_sdk/emulator/emulator)}"
-FLUTTER="${FLUTTER:-$(command -v flutter 2>/dev/null || echo /d/flutter_sdk/flutter_extracted/flutter/bin/flutter)}"
+FLUTTER="${FLUTTER:-$(command -v flutter 2>/dev/null || echo /d/flutter_sdk/flutter_3.50.3/bin/flutter)}"
 AVD="${AVD:-}"   # resolved lazily below (boot block) if left empty
 PKG="${PKG:-app.fushi.reader}"
 # Dictionary fixture for popup_dictionary / reader_dictionary. Those tests look
