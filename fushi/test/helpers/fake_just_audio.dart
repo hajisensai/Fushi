@@ -63,6 +63,13 @@ Future<AudiobookPlayerController> loadFakeAudiobookController({
 void playFakeAudioTo(int ms) =>
     (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._emit(ms);
 
+/// 播放器从最后报的位置（载入 / 最近一次 seek / 上次推到的地方）再往前播 [ms]。
+void playFakeAudioBy(int ms) {
+  final _FakeAudioPlayer player =
+      (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!;
+  player._emit(player._lastMs + ms);
+}
+
 class _FakeJustAudioPlatform extends JustAudioPlatform {
   _FakeJustAudioPlatform(this.duration);
 
@@ -100,7 +107,10 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
   final StreamController<PlaybackEventMessage> _events =
       StreamController<PlaybackEventMessage>.broadcast();
 
+  int _lastMs = 0;
+
   void _emit(int ms) {
+    _lastMs = ms;
     _events.add(
       PlaybackEventMessage(
         processingState: ProcessingStateMessage.ready,

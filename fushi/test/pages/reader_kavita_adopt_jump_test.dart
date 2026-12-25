@@ -116,6 +116,12 @@ void main() {
     await reader.settle(rounds: 4);
   }
 
+  /// 播放器从现在的地方再往前播 [ms]，页面跟上。
+  Future<void> playOn(DrivenReaderPage reader, int ms) async {
+    playFakeAudioBy(ms);
+    await reader.settle(rounds: 4);
+  }
+
   /// 翻走、落库、防抖上报都走完。
   Future<void> flushSync(WidgetTester tester, DrivenReaderPage reader) async {
     await reader.settle(rounds: 12);
@@ -225,7 +231,7 @@ void main() {
       expect(ctrl.isPlaying, isFalse, reason: '播放状态不变');
       ctrl.play().ignore();
       await reader.settle();
-      await playTo(reader, ctrl.globalPosition.sinkMs + kSentenceMs * 11 ~/ 10);
+      await playOn(reader, kSentenceMs * 11 ~/ 10);
       await reader.completeRestore();
       await flushSync(tester, reader);
       expect(await localSection(tester, reader), 4);
@@ -257,10 +263,7 @@ void main() {
         expect(ctrl.isPlaying, isFalse, reason: '开书不自己播');
         ctrl.play().ignore();
         await reader.settle();
-        await playTo(
-          reader,
-          ctrl.globalPosition.sinkMs + kSentenceMs * 11 ~/ 10,
-        );
+        await playOn(reader, kSentenceMs * 11 ~/ 10);
         await reader.completeRestore();
         await flushSync(tester, reader);
         expect(await localSection(tester, reader), hasCues ? 4 : 2);
@@ -303,7 +306,7 @@ void main() {
           reader.appModel.audiobookHost.audiobookSession.controller!;
       ctrl.play().ignore();
       await reader.settle();
-      await playTo(reader, ctrl.globalPosition.sinkMs + kSentenceMs ~/ 10);
+      await playOn(reader, kSentenceMs ~/ 10);
       await reader.completeRestore();
       await reader.settle(rounds: 4);
       expect(await localSection(tester, reader), 2, reason: '前提：停在插图章');
