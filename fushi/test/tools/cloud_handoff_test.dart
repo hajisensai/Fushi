@@ -94,6 +94,73 @@ void main() {
     expect((await a.status()).map((s) => s.$2), <Object?>[done, done]);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
+  test('处理反馈：命令由单子拼，写的字只进文件；结果全文取得回来', () {
+    final String sha = 'a' * 40;
+    final Map<String, List<String>> args = <String, List<String>>{
+      'feedback-queue': <String>[],
+      'feedback-show': <String>['abcdefgh'],
+      'feedback-summarize': <String>['abcdefgh', 'words'],
+      'feedback-reply': <String>['abcdefgh', 'words'],
+      'feedback-status': <String>['abcdefgh', 'resolved', 'words'],
+      'feedback-fixed': <String>['abcdefgh', sha, 'no-app'],
+      'decision-list': <String>[],
+      'decision-show': <String>['pr5045a'],
+      'decision-add': <String>['words'],
+      'decision-note': <String>['pr5045a', 'words'],
+      'decision-close': <String>['pr5045a', 'words'],
+    };
+    expect(args.keys, unorderedEquals(kHandoffDesk.keys));
+    for (final MapEntry<String, List<String>> e in args.entries) {
+      expect(handoffRefusal(e.key, e.value), isNull, reason: e.key);
+      final List<String> texts = <String>[];
+      final List<String> run = handoffDeskCommand(e.key, e.value, (String t) {
+        texts.add(t);
+        return 'FILE';
+      });
+      expect(run.first, startsWith('scripts/'));
+      expect(run.join(' '), isNot(contains('@')), reason: e.key);
+      expect(run, isNot(contains('words')), reason: e.key);
+      expect(texts, e.value.where((String a) => a == 'words'));
+    }
+    expect(
+      handoffDeskCommand('feedback-fixed', args['feedback-fixed']!, (_) => ''),
+      <String>[
+        'scripts/feedback.mjs',
+        'fixed',
+        'abcdefgh',
+        '--sha',
+        sha,
+        '--no-app',
+      ],
+    );
+    expect(
+      handoffDeskCommand('feedback-fixed', <String>[
+        'abcdefgh',
+        sha,
+        'app',
+      ], (_) => ''),
+      isNot(contains('--no-app')),
+    );
+  });
+
+  test('处理反馈时本机多留一会儿，下一步不用再等一轮', () async {
+    final HandoffClient a = session(_desk);
+    final String first = await a.ask('feedback-queue', <String>[]);
+    late String second;
+    final Future<void> served = HandoffServer(
+      box: box('owner'),
+      records: Directory('${tmp.path}/asks'),
+      act: (HandoffAsk ask) async => (state: 'done', note: 'of ${ask.op}'),
+      log: (_) {},
+      poll: const Duration(milliseconds: 50),
+      linger: const Duration(seconds: 15),
+    ).serve();
+    while (await a.outcome(first) == null) {}
+    second = await a.ask('feedback-show', <String>['abcdefgh']);
+    await served;
+    expect((await a.outcome(second))?.note, 'of feedback-show');
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
   test('做到一半电脑停了：说失败，不重做', () async {
     final HandoffClient a = session(_desk);
     final String id = await a.ask('gate', <String>[_fushi, '12']);
@@ -114,6 +181,12 @@ void main() {
       ('delete-branch', <String>[_fushi, 'develop']),
       ('delete-branch', <String>[_fushi, 'claude/../develop']),
       ('feedback', <String>['bug', '', 'x']),
+      ('feedback-show', <String>['--local-id']),
+      ('feedback-show', <String>['abcdefgh', '--video']),
+      ('feedback-status', <String>['abcdefgh', 'gone', 'text']),
+      ('feedback-fixed', <String>['abcdefgh', 'main', 'app']),
+      ('feedback-reply', <String>['abcdefgh', ' ']),
+      ('decision-verdict', <String>['x', 'do']),
     ]) {
       expect(handoffRefusal(op, args), isNotNull, reason: '$op $args');
       await expectLater(

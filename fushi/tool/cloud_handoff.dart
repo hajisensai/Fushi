@@ -9,6 +9,11 @@
 //   fushi-handoff delete-branch <name> a claude/ branch that was merged
 //   fushi-handoff feedback <bug|suggestion|other> <title> <file>
 //   fushi-handoff status               what came of them
+//   fushi-handoff result <id>          all that one of them printed
+//   fushi-handoff feedback-queue, feedback-show, decision-list, ...
+//                                      one step of going through the feedback
+//                                      or the decision board ([kHandoffDesk]);
+//                                      waits for it and prints what it said
 //
 // (tool/cloud_session/setup.sh puts it on the PATH: this file, with the
 // environment's own Dart.) The first two are about the repository they are
@@ -52,6 +57,121 @@ const Duration kHandoffKept = Duration(days: 2);
 /// The developer account feedback is filed under (CLAUDE.md).
 const String _feedbackAs = 'wBtFO05mSuEKt1Iq';
 
+/// What one argument of a [kHandoffDesk] operation may be. `text` is given as
+/// a file in the session.
+enum HandoffArg {
+  feedbackId(r'^[A-Za-z0-9_-]{8,16}$'),
+  decisionId(r'^[A-Za-z0-9_-]{1,40}$'),
+  state(r'^(open|in_progress|resolved|wont_fix|duplicate|closed)$'),
+  sha(r'^[0-9a-f]{40}$'),
+  scope(r'^(app|no-app)$'),
+  text(null);
+
+  const HandoffArg(this.pattern);
+  final String? pattern;
+
+  bool takes(String v) => pattern == null
+      ? v.trim().isNotEmpty && v.length <= 20000
+      : RegExp(pattern!).hasMatch(v) && !v.startsWith('-');
+}
+
+/// Going through the feedback and the decision board, one step each: what it
+/// takes, and the command of services/leaderboard/scripts it is, where `@n`
+/// is argument n and `@n:file` a file with it. Deciding (`verdict`) is not
+/// among them: that is the owner's.
+const Map<String, ({List<HandoffArg> args, List<String> run})> kHandoffDesk =
+    <String, ({List<HandoffArg> args, List<String> run})>{
+      'feedback-queue': (
+        args: <HandoffArg>[],
+        run: <String>['feedback.mjs', 'queue'],
+      ),
+      'feedback-show': (
+        args: <HandoffArg>[HandoffArg.feedbackId],
+        run: <String>['feedback.mjs', 'show', '@0', '--log'],
+      ),
+      'feedback-summarize': (
+        args: <HandoffArg>[HandoffArg.feedbackId, HandoffArg.text],
+        run: <String>['feedback.mjs', 'summarize', '@0', '--file', '@1:file'],
+      ),
+      'feedback-reply': (
+        args: <HandoffArg>[HandoffArg.feedbackId, HandoffArg.text],
+        run: <String>[
+          'feedback.mjs',
+          'reply',
+          '@0',
+          '--as',
+          _feedbackAs,
+          '--file',
+          '@1:file',
+        ],
+      ),
+      'feedback-status': (
+        args: <HandoffArg>[
+          HandoffArg.feedbackId,
+          HandoffArg.state,
+          HandoffArg.text,
+        ],
+        run: <String>[
+          'feedback.mjs',
+          'status',
+          '@0',
+          '@1',
+          '--as',
+          _feedbackAs,
+          '--file',
+          '@2:file',
+        ],
+      ),
+      'feedback-fixed': (
+        args: <HandoffArg>[
+          HandoffArg.feedbackId,
+          HandoffArg.sha,
+          HandoffArg.scope,
+        ],
+        run: <String>['feedback.mjs', 'fixed', '@0', '--sha', '@1', '--@2'],
+      ),
+      'decision-list': (
+        args: <HandoffArg>[],
+        run: <String>['decisions.mjs', 'list'],
+      ),
+      'decision-show': (
+        args: <HandoffArg>[HandoffArg.decisionId],
+        run: <String>['decisions.mjs', 'show', '@0'],
+      ),
+      'decision-add': (
+        args: <HandoffArg>[HandoffArg.text],
+        run: <String>['decisions.mjs', 'add', '--json', '@0:file'],
+      ),
+      'decision-note': (
+        args: <HandoffArg>[HandoffArg.decisionId, HandoffArg.text],
+        run: <String>['decisions.mjs', 'note', '@0', '--file', '@1:file'],
+      ),
+      'decision-close': (
+        args: <HandoffArg>[HandoffArg.decisionId, HandoffArg.text],
+        run: <String>['decisions.mjs', 'close', '@0', '--file', '@1:file'],
+      ),
+    };
+
+/// The arguments of node for [op] of [kHandoffDesk]; [file] puts a text in a
+/// file and gives its path.
+List<String> handoffDeskCommand(
+  String op,
+  List<String> args,
+  String Function(String text) file,
+) => <String>[
+  for (final (int i, String part) in kHandoffDesk[op]!.run.indexed)
+    if (i == 0)
+      'scripts/$part'
+    else if (part == '--@2')
+    // That it needs no new app is a flag; that it does is the default.
+    ...<String>[
+      if (args[2] == 'no-app') '--no-app',
+    ] else if (RegExp(r'^@(\d)(:file)?$').firstMatch(part) case final Match m)
+      m[2] == null ? args[int.parse(m[1]!)] : file(args[int.parse(m[1]!)])
+    else
+      part,
+];
+
 /// One thing asked for.
 class HandoffAsk {
   const HandoffAsk({
@@ -89,6 +209,18 @@ class HandoffAsk {
 /// Why [op] with [args] is not a thing that can be asked for; null: it is.
 /// Both ends ask this, the owner's machine before anything else.
 String? handoffRefusal(String op, List<String> args) {
+  if (kHandoffDesk[op]
+      case final ({List<HandoffArg> args, List<String> run}) step) {
+    final bool fits =
+        args.length == step.args.length &&
+        <bool>[
+          for (final (int i, HandoffArg a) in step.args.indexed)
+            a.takes(args[i]),
+        ].every((bool ok) => ok);
+    return fits
+        ? null
+        : '$op takes: ${step.args.map((HandoffArg a) => a.name).join(', ')}';
+  }
   if (op == 'gate' || op == 'delete-branch') {
     if (args.length != 2 || !kHandoffRepos.containsKey(args[0])) {
       return '$op takes one of ${kHandoffRepos.keys.join(', ')} and what of it';
@@ -198,6 +330,12 @@ class HandoffClient {
     }
   }
 
+  /// What came of the ask [id]; null: not got to yet.
+  Future<HandoffOutcome?> outcome(String id) async {
+    final String? blob = (await _files(cloudDidBranch(desk)))[id];
+    return blob == null ? null : _decodeOutcome(await box.read(blob));
+  }
+
   /// This session's asks and how each stands; null: not got to yet.
   Future<List<(HandoffAsk, HandoffOutcome?)>> status() async {
     final Map<String, String> did = await _files(cloudDidBranch(desk));
@@ -225,6 +363,7 @@ class HandoffServer {
     required this.act,
     required this.log,
     this.poll = const Duration(seconds: 30),
+    this.linger = Duration.zero,
   });
 
   final CloudBox box;
@@ -234,6 +373,11 @@ class HandoffServer {
 
   /// How often the mailbox is looked at while a gate runs.
   final Duration poll;
+
+  /// How long to go on looking after something of [kHandoffDesk] was done:
+  /// whoever goes through the feedback asks for the next step soon.
+  final Duration linger;
+  final Stopwatch _sinceDesk = Stopwatch();
 
   final List<(String, HandoffAsk)> _gates = <(String, HandoffAsk)>[];
   final Set<String> _changed = <String>{};
@@ -252,7 +396,17 @@ class HandoffServer {
   Future<void> serve() async {
     _recover();
     await _look();
-    while (_gates.isNotEmpty) {
+    while (_gates.isNotEmpty ||
+        (_sinceDesk.isRunning && _sinceDesk.elapsed < linger)) {
+      if (_gates.isEmpty) {
+        await Future<void>.delayed(poll);
+        try {
+          await _look();
+        } on CloudBoxError catch (e) {
+          log('mailbox: $e');
+        }
+        continue;
+      }
       final (String desk, HandoffAsk ask) = _gates.removeAt(0);
       bool over = false;
       final Completer<void> ended = Completer<void>();
@@ -328,17 +482,24 @@ class HandoffServer {
   }
 
   Future<void> _do(String desk, HandoffAsk ask) async {
-    log('$desk: ${ask.op} ${ask.args.take(2).join(' ')}');
+    // What people wrote stays out of the log.
+    final bool step = kHandoffDesk.containsKey(ask.op);
+    final String what =
+        '${ask.op} ${ask.args.take(step ? 1 : 2).join(' ').split('\n').first}';
+    log('$desk: $what');
     HandoffOutcome came;
     try {
       came = await act(ask);
     } on Object catch (e) {
       came = (state: 'failed', note: '$e');
     }
-    log(
-      '$desk: ${ask.op} ${ask.args.take(2).join(' ')}: ${came.state} ${came.note}',
-    );
+    log('$desk: $what: ${came.state}${step ? '' : ' ${came.note}'}');
     _write(desk, ask.id, came);
+    if (step) {
+      _sinceDesk
+        ..reset()
+        ..start();
+    }
   }
 
   /// Puts what changed where the sessions read it.
@@ -472,6 +633,7 @@ Future<HandoffOutcome> _act(
       return (state: 'refused', note: off);
     }
   }
+  if (kHandoffDesk.containsKey(ask.op)) return _deskStep(ask, own);
   String repo = kCloudUnitsRepo;
   String root = own;
   if (ask.op != 'feedback') {
@@ -581,11 +743,43 @@ Future<HandoffOutcome> _act(
   return (state: 'refused', note: 'no such operation');
 }
 
+/// A step of [kHandoffDesk], with all it prints.
+Future<HandoffOutcome> _deskStep(HandoffAsk ask, String own) async {
+  if (ask.op == 'feedback-queue') {
+    // What is merged is judged by it.
+    final HandoffOutcome got = await _run('git', <String>[
+      'fetch',
+      '--quiet',
+      'origin',
+      'develop',
+    ], own);
+    if (got.state != 'done') return got;
+  }
+  final Directory tmp = Directory.systemTemp.createTempSync('fushi-ask-');
+  try {
+    int n = 0;
+    return await _run(
+      'node',
+      handoffDeskCommand(
+        ask.op,
+        ask.args,
+        (String text) =>
+            (File('${tmp.path}/${n++}.txt')..writeAsStringSync(text)).path,
+      ),
+      '$own/services/leaderboard',
+      whole: true,
+    );
+  } finally {
+    tmp.deleteSync(recursive: true);
+  }
+}
+
 Future<HandoffOutcome> _run(
   String executable,
   List<String> args,
-  String cwd,
-) async {
+  String cwd, {
+  bool whole = false,
+}) async {
   final ProcessResult r = await Process.run(
     executable,
     args,
@@ -603,7 +797,7 @@ Future<HandoffOutcome> _run(
     state: r.exitCode == 0 ? 'done' : 'failed',
     note: <String>[
       if (r.exitCode != 0) 'exit ${r.exitCode}',
-      ...lines.skip(max(0, lines.length - 15)),
+      ...whole ? lines : lines.skip(max(0, lines.length - 15)),
     ].join('\n'),
   );
 }
@@ -613,7 +807,10 @@ Never _usage(String why) {
     '$why\n'
     'usage: fushi-handoff [--repo=owner/name] gate <PR> | '
     'delete-branch <claude/...> | '
-    'feedback <bug|suggestion|other> <title> <file> | status | serve',
+    'feedback <bug|suggestion|other> <title> <file> | status | result <id> | '
+    'serve\n'
+    'or one of these, a text given as a file:\n'
+    '${<String>[for (final MapEntry<String, ({List<HandoffArg> args, List<String> run})> e in kHandoffDesk.entries) '  ${e.key} ${e.value.args.map((HandoffArg a) => '<${a == HandoffArg.text ? 'file' : a.name}>').join(' ')}'].join('\n')}',
   );
   exit(64);
 }
@@ -704,6 +901,8 @@ Future<void> main(List<String> argv) async {
           dir,
         ),
         log: (String l) => stdout.writeln('${DateTime.now()} $l'),
+        poll: const Duration(seconds: 10),
+        linger: const Duration(minutes: 10),
       ).serve();
       final int gone = await box.sweepDesks(DateTime.now());
       if (gone > 0) stdout.writeln('$gone branches of past sessions deleted');
@@ -717,11 +916,22 @@ Future<void> main(List<String> argv) async {
       final List<(HandoffAsk, HandoffOutcome?)> all = await client.status();
       if (all.isEmpty) stdout.writeln('nothing was asked for');
       for (final (HandoffAsk a, HandoffOutcome? o) in all) {
+        final bool step = kHandoffDesk.containsKey(a.op);
         stdout.writeln(
-          '${a.id} ${a.op} ${a.args.take(2).join(' ')}: '
-          '${o == null ? 'waiting for the owner\'s machine' : '${o.state} ${o.note}'}',
+          '${a.id} ${a.op} ${a.args.take(step ? 1 : 2).join(' ').split('\n').first}: '
+          '${o == null
+              ? 'waiting for the owner\'s machine'
+              : step
+              ? o.state
+              : '${o.state} ${o.note}'}',
         );
       }
+      return;
+    }
+    if (args.first == 'result') {
+      if (args.length != 2) _usage('result of what?');
+      final HandoffOutcome? o = await client.outcome(args[1]);
+      stdout.writeln(o == null ? 'nothing yet' : '${o.state}\n${o.note}');
       return;
     }
     final List<String> rest = args.skip(1).toList();
@@ -735,7 +945,30 @@ Future<void> main(List<String> argv) async {
     if (args.first == 'feedback' && rest.length == 3) {
       rest[2] = File(rest[2]).readAsStringSync();
     }
+    final List<HandoffArg>? takes = kHandoffDesk[args.first]?.args;
+    if (takes != null && takes.length == rest.length) {
+      for (final (int i, HandoffArg a) in takes.indexed) {
+        if (a == HandoffArg.text) rest[i] = File(rest[i]).readAsStringSync();
+      }
+    }
     final String id = await client.ask(args.first, rest);
+    if (takes != null) {
+      final Stopwatch waited = Stopwatch()..start();
+      while (waited.elapsed < const Duration(minutes: 6)) {
+        await Future<void>.delayed(const Duration(seconds: 5));
+        final HandoffOutcome? o = await client.outcome(id);
+        if (o == null || o.state == 'running') continue;
+        stdout.writeln(o.note);
+        if (o.state != 'done') code = 1;
+        return;
+      }
+      stdout.writeln(
+        'the owner\'s machine has not answered: is it on? It is still asked '
+        'for; later: fushi-handoff result $id',
+      );
+      code = 1;
+      return;
+    }
     stdout.writeln(
       '$id: left for the owner\'s machine, which looks every two minutes '
       'while it is on. How it stands: fushi-handoff status',
