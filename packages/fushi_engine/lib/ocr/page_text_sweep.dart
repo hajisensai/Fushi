@@ -180,7 +180,9 @@ class PpOcrPageTextSweeper implements OcrPageTextSweeper {
       if (crop == null) continue;
       final PpOcrLineRecognition recognition = await _lineRecognizer
           .recognizeLineDetailed(
-            vertical ? img.copyRotate(crop.image, angle: -90) : crop.image,
+            page,
+            crop: crop.bounds,
+            rotateCcw90: vertical,
           );
       if (recognition.text.trim().isEmpty) continue;
       for (final PpOcrCtcToken token in recognition.tokens) {
