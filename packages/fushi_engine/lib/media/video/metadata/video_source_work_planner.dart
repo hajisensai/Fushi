@@ -123,6 +123,19 @@ class VideoLibraryPlanSnapshot {
       );
 }
 
+/// 全库的「视频 uid → 所属作品合集 id」（与 [VideoSourceWorkPlanner] 同一口径：
+/// 目录合集不算，成员数 ≥2 才算）。
+Future<Map<String, int>> primaryVideoWorkCollections(FushiDatabase db) async {
+  final Set<int> folderCollections = <int>{
+    for (final MediaCollectionRow c in await db.getAllMediaCollections())
+      if (c.sourceFolderPath != null) c.id,
+  };
+  return multiMemberCollectionIdByVideoUid(<MediaCollectionItemRow>[
+    for (final MediaCollectionItemRow item in await db.getAllCollectionItems())
+      if (!folderCollections.contains(item.collectionId)) item,
+  ]);
+}
+
 /// 从已入库的 `sourceId` 与合集成员关系生成按作品去重的刮削计划。
 class VideoSourceWorkPlanner {
   const VideoSourceWorkPlanner(this._database);

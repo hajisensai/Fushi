@@ -686,7 +686,7 @@ Future<void> _restorePins(
     db.videoMetadataEpisodes,
   )..where((tbl) => tbl.id.isIn(stale))).write(
     const VideoMetadataEpisodesCompanion(
-      anidbMatchRating: Value<String?>(null),
+      anidbMatchRating: Value<String?>(kReleasedVideoMatchRating),
     ),
   );
   await db.moveVideoEpisodePins(moved);

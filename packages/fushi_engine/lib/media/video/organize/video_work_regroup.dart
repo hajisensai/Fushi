@@ -21,8 +21,8 @@ import 'package:drift/drift.dart' show Batch, BooleanExpressionOperators, Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
     show kUserVerifiedMatchRating;
-import 'package:fushi_engine/media/video/scraper/collection_member_policy.dart'
-    show multiMemberCollectionIdByVideoUid;
+import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart'
+    show primaryVideoWorkCollections;
 
 /// 挪到哪里。
 sealed class VideoRegroupTarget {
@@ -90,19 +90,6 @@ typedef VideoRegroupRevert = ({int reverted, int superseded, int failed});
 
 String _bookKey(String uid) => 'book:$uid';
 String _collectionKey(int id) => 'collection:$id';
-
-/// 全库的「视频 uid → 所属作品合集 id」（与 [VideoSourceWorkPlanner] 同一口径：
-/// 目录合集不算，成员数 ≥2 才算）。
-Future<Map<String, int>> primaryVideoWorkCollections(FushiDatabase db) async {
-  final Set<int> folderCollections = <int>{
-    for (final MediaCollectionRow c in await db.getAllMediaCollections())
-      if (c.sourceFolderPath != null) c.id,
-  };
-  return multiMemberCollectionIdByVideoUid(<MediaCollectionItemRow>[
-    for (final MediaCollectionItemRow item in await db.getAllCollectionItems())
-      if (!folderCollections.contains(item.collectionId)) item,
-  ]);
-}
 
 Map<String, Object?> _episodeSnapshot(
   VideoMetadataEpisodeRow row,
@@ -468,7 +455,9 @@ Future<VideoRegroupRevert> revertVideoRegroup(
             anidbEpisodeNumber: Value<String?>(
               e['anidbEpisodeNumber'] as String?,
             ),
-            anidbMatchRating: Value<String?>(stalePin ? null : rating),
+            anidbMatchRating: Value<String?>(
+              stalePin ? kReleasedVideoMatchRating : rating,
+            ),
             updatedAt: Value<int>(now),
           ),
         );

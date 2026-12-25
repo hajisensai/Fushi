@@ -327,6 +327,39 @@ void main() {
     expect((await db.getVideoEpisodeBindingOverride('ep2'))?.episodeNumber, 1);
   });
 
+  test('清除指定抹掉那一集的标记，撤销时一起补回来', () async {
+    Future<Map<Object?, Object?>> pin(Map<String, Object?> body) async =>
+        await call(
+              'POST',
+              '$kVideoOrganizeCtlRoot/files/:uid/episode',
+              params: <String, String>{'uid': 'ep2'},
+              body: body,
+            )
+            as Map<Object?, Object?>;
+    Future<List<String?>> ratings() async => <String?>[
+      for (final VideoMetadataEpisodeRow row
+          in await db.getVideoMetadataEpisodesByBook('ep2'))
+        row.anidbMatchRating,
+    ];
+    await pin(<String, Object?>{'season': 1, 'episode': 2});
+    expect(await ratings(), <String?>['userVerified']);
+    final Map<String, Object?> payload =
+        jsonDecode(jsonEncode(await pin(<String, Object?>{'clear': true})))
+            as Map<String, Object?>;
+    expect(await ratings(), <String?>[kReleasedVideoMatchRating]);
+    expect(
+      await restoreVideoEpisodePin(
+        db,
+        bookUid: 'ep2',
+        applied: payload['applied'],
+        snapshot: payload['previous'],
+      ),
+      isTrue,
+    );
+    expect((await db.getVideoEpisodeBindingOverride('ep2'))?.episodeNumber, 2);
+    expect(await ratings(), <String?>['userVerified']);
+  });
+
   test('手动指定没变但后台改过分集绑定，整组不恢复', () async {
     final Map<Object?, Object?> result =
         await call(

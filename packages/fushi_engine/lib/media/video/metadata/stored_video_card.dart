@@ -21,6 +21,7 @@ class StoredVideoCard {
     this.entryProvider,
     this.entries = const <int, StoredSeasonEntry>{},
     this.episodeIds = const <(int, int), Set<(String, String)>>{},
+    this.titles = const <(int, int), String>{},
   });
 
   /// [entries] 的条目 id 是哪个资料源的；一个条目就是整部剧的资料源（TMDB）为 null。
@@ -31,6 +32,9 @@ class StoredVideoCard {
 
   /// (季, 集) → 那一集在各资料源的 (类型, id)。
   final Map<(int, int), Set<(String, String)>> episodeIds;
+
+  /// 库里的每一集 (季, 集) → 集名；没有集名的是空串。
+  final Map<(int, int), String> titles;
 
   /// 库里记着是条目 [entryId] 的季。
   Set<int> seasonsOf(String entryId) => <int>{
@@ -118,6 +122,47 @@ class StoredVideoCard {
           slice != null &&
           slice != (tmdbSeason: season, offset: 0),
     );
+  }
+
+  /// 同 [locate]，但没有把握就不照号码认。[locate] 认不出来时，协调器还有补充资料、各季在 TMDB
+  /// 里的位置和「这一轮取没取全」可以接着判；直接落一张现成卡片的（NFO、媒体服务器、互联）只有
+  /// 这张卡片本身。所以号码只在有凭据时算数：id 对得上、集名相同，或两边都没记过 id 而且那个集名
+  /// 没有挪到别处。库里没有 [slot] 那一集时没有内容可比，号码就是全部。
+  ///
+  /// [conflict] = 卡片上同号的那一集说不清是不是它；两个都没有 = 卡片上没有那一集。
+  StoredSlotLocation recognize((int, int) slot, VideoMetadataWork card) {
+    final StoredSlotLocation at = locate(slot, card);
+    if (at.key != null || at.conflict) return at;
+    final Map<(int, int), VideoMetadataEpisode> listed =
+        <(int, int), VideoMetadataEpisode>{
+          for (final VideoMetadataSeason season in card.seasons)
+            for (final VideoMetadataEpisode episode in season.episodes)
+              (season.seasonNumber, episode.episodeNumber): episode,
+        };
+    final VideoMetadataEpisode? episode = listed[slot];
+    if (episode == null) return (key: null, conflict: false);
+    final String? title = titles[slot]?.trim();
+    if (title == null) return (key: slot, conflict: false);
+    final Set<(String, String)> ids =
+        episodeIds[slot] ?? const <(String, String)>{};
+    final bool same;
+    if (isOtherEpisode(slot, episode)) {
+      same = false;
+    } else if (episode.ids.any(
+          (VideoMetadataId id) => ids.contains((id.type, id.value)),
+        ) ||
+        (title.isNotEmpty && title == episode.title.trim())) {
+      same = true;
+    } else {
+      same =
+          ids.isEmpty &&
+          episode.ids.isEmpty &&
+          (title.isEmpty ||
+              !listed.values.any(
+                (VideoMetadataEpisode other) => other.title.trim() == title,
+              ));
+    }
+    return (key: same ? slot : null, conflict: !same);
   }
 
   /// 新资料里排在 [slot] 的 [episode] 与库里那一行不是同一集：同一个资料源给的 id 不同。

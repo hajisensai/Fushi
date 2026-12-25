@@ -2438,6 +2438,8 @@ class _Harness {
     String title = 'Show',
     bool? hashing,
     Future<void> Function()? during,
+    List<SourceLibraryRow> then = const <SourceLibraryRow>[],
+    VideoSourceScrapeConfirmationCallback? onConfirmation,
   }) async {
     for (final _Provider provider in providers) {
       provider.log = log;
@@ -2479,11 +2481,14 @@ class _Harness {
     addTearDown(coordinator.close);
     final VideoSourceScrapeCancellationToken token =
         VideoSourceScrapeCancellationToken();
+    final VideoSourceScrapeBatchContext batch = VideoSourceScrapeBatchContext();
     _report = confirmed == null
         ? await coordinator.scrapeSource(
             source,
             cancellationToken: token,
             onProgress: (_) {},
+            onConfirmation: onConfirmation,
+            batchContext: batch,
           )
         : await coordinator.rescrapeWorkWithLookup(
             source: source,
@@ -2493,6 +2498,16 @@ class _Harness {
             cancellationToken: token,
             onProgress: (_) {},
           );
+    // 同一批里接着刮的别的来源。
+    for (final SourceLibraryRow next in then) {
+      _report = await coordinator.scrapeSource(
+        next,
+        cancellationToken: token,
+        onProgress: (_) {},
+        batchContext: batch,
+      );
+      expect(_report!.errors, isEmpty);
+    }
   }
 
   /// 全部分集行 `S季E集 集名 ← 文件`，按季集号排。

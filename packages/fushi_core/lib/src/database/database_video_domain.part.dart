@@ -26,6 +26,14 @@ typedef _BoundVideoEpisode = ({
 /// 分集行 `anidb_match_rating`：按用户指定绑的（引擎侧同值 `kUserVerifiedMatchRating`）。
 const String _kPinnedMatchRating = 'userVerified';
 
+/// 分集行 `anidb_match_rating`：当初按用户指定绑的，那条指定已经撤掉 / 换掉。绑定先留着，但它
+/// 从此没有任何依据（值同 `TmdbEpisodeMatchRating.none`）：不是用户的选择，也说明不了这个文件
+/// 本来是第几季，下一轮照资料重新判。留空做不到这一点——空的是照文件名绑上的，算上一轮的结论。
+const String kReleasedVideoMatchRating = 'none';
+
+/// 一条指定从 [from] 改写到了 [to]（见 [FushiDatabase.settleVideoEpisodePins]）。
+typedef VideoEpisodePinMove = ({(int, int) from, (int, int) to});
+
 /// 一集现在在卡片上的位置；`rowId` 为 null = 卡片上现在没有那一行。
 typedef VideoEpisodePlace = ({int? rowId, (int, int) key});
 
@@ -1430,9 +1438,14 @@ mixin _FushiDbVideoDomain
   /// （[moveVideoEpisodePins]），改指定时抹掉旧指定在分集行上的痕迹
   /// （[setVideoEpisodeBindingOverride]）。以前的版本换编号不改写指定行，那种行在这里就地补上：
   /// 指定的位置上不是它，而它有唯一一行标着「按指定绑的」，那一行就是指定现在的位置。
+  ///
+  /// 以前的版本里，刮削途中改过指定、之后又没再刮的，库里留下的样子和上面那种一模一样，会被改回
+  /// 旧的选择。两者分不出来，所以每补一条都经 [onMoved] 交代：[VideoEpisodePinMove.from] 是
+  /// 指定行原来写的，能告诉用户的调用方要说出来。
   Future<Map<String, (int season, int episode)>> settleVideoEpisodePins(
-    Iterable<String> bookUids,
-  ) => transaction(() async {
+    Iterable<String> bookUids, {
+    void Function(Map<String, VideoEpisodePinMove> moved)? onMoved,
+  }) => transaction(() async {
     final Map<String, (int, int)> pins = <String, (int, int)>{
       for (final VideoEpisodeBindingOverrideRow row
           in (await getVideoEpisodeBindingOverrides(bookUids)).values)
@@ -1455,6 +1468,12 @@ mixin _FushiDbVideoDomain
           entry.key: entry.value.single,
     };
     await moveVideoEpisodePins(moved);
+    if (moved.isNotEmpty) {
+      onMoved?.call(<String, VideoEpisodePinMove>{
+        for (final MapEntry<String, (int, int)> entry in moved.entries)
+          entry.key: (from: pins[entry.key]!, to: entry.value),
+      });
+    }
     return <String, (int, int)>{...pins, ...moved};
   });
 
@@ -1493,19 +1512,30 @@ mixin _FushiDbVideoDomain
 
   /// 写 / 覆盖某文件的手动季集指定，编号按作品现在的卡片。别的位置上「按指定绑的」标记一并抹掉：
   /// 那是上一条指定留下的，留着会被当成这一条指定换过编号之后的位置。
+  ///
+  /// [updatedAt]：用户作出选择的时刻，缺省此刻；把同一个选择搬到另一行时传原来的。
   Future<void> setVideoEpisodeBindingOverride(
     String bookUid, {
     required int seasonNumber,
     required int episodeNumber,
+    int? updatedAt,
   }) => transaction(() async {
     await into(videoEpisodeBindingOverrides).insertOnConflictUpdate(
       VideoEpisodeBindingOverridesCompanion.insert(
         bookUid: bookUid,
         seasonNumber: seasonNumber,
         episodeNumber: episodeNumber,
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
+        updatedAt: updatedAt ?? DateTime.now().millisecondsSinceEpoch,
       ),
     );
+    await _unmarkPinnedEpisodes(bookUid, except: (seasonNumber, episodeNumber));
+  });
+
+  /// [bookUid] 各分集行上「按指定绑的」标记换成 [kReleasedVideoMatchRating]，[except] 那一集除外。
+  Future<void> _unmarkPinnedEpisodes(
+    String bookUid, {
+    (int, int)? except,
+  }) async {
     final List<VideoMetadataEpisodeRow> marked = <VideoMetadataEpisodeRow>[
       for (final VideoMetadataEpisodeRow row
           in await getVideoMetadataEpisodesByBook(bookUid))
@@ -1521,29 +1551,34 @@ mixin _FushiDbVideoDomain
                 }),
               ))
               .get())
-        if (season.seasonNumber == seasonNumber) season.id,
+        if (season.seasonNumber == except?.$1) season.id,
     };
     await (update(videoMetadataEpisodes)..where(
           ($VideoMetadataEpisodesTable t) => t.id.isInKeys(<int>{
             for (final VideoMetadataEpisodeRow row in marked)
               if (!here.contains(row.seasonId) ||
-                  row.episodeNumber != episodeNumber)
+                  row.episodeNumber != except?.$2)
                 row.id,
           }),
         ))
         .write(
           const VideoMetadataEpisodesCompanion(
-            anidbMatchRating: Value<String?>(null),
+            anidbMatchRating: Value<String?>(kReleasedVideoMatchRating),
           ),
         );
-  });
+  }
 
-  /// 清除手动季集指定；下次刮削回到自动链接。
+  /// 清除手动季集指定；下次刮削回到自动链接。分集行上「按指定绑的」标记同时抹掉：绑定先留着，
+  /// 但它从此不再代表用户的选择，不能被之后的指定当成自己换过编号的位置。
   Future<void> clearVideoEpisodeBindingOverride(String bookUid) =>
-      (delete(videoEpisodeBindingOverrides)..where(
-            ($VideoEpisodeBindingOverridesTable t) => t.bookUid.equals(bookUid),
-          ))
-          .go();
+      transaction(() async {
+        await (delete(videoEpisodeBindingOverrides)..where(
+              ($VideoEpisodeBindingOverridesTable t) =>
+                  t.bookUid.equals(bookUid),
+            ))
+            .go();
+        await _unmarkPinnedEpisodes(bookUid);
+      });
 
   // ── video_collection_section_overrides（v167，拍板台 iR6ccUys9H）──
 
@@ -5109,13 +5144,19 @@ mixin _FushiDbVideoDomain
         );
       }
       await settleVideoEpisodePins(<String>[fromBookUid]);
-      final VideoEpisodeBindingOverrideRow? fromBinding = await (select(
-        videoEpisodeBindingOverrides,
-      )..where((t) => t.bookUid.equals(fromBookUid))).getSingleOrNull();
-      if (fromBinding != null) {
-        await into(videoEpisodeBindingOverrides).insert(
-          fromBinding.copyWith(bookUid: toBookUid),
-          mode: InsertMode.insertOrIgnore,
+      final Map<String, VideoEpisodeBindingOverrideRow> bindings =
+          await getVideoEpisodeBindingOverrides(<String>[
+            fromBookUid,
+            toBookUid,
+          ]);
+      if (bindings[fromBookUid]
+          case final VideoEpisodeBindingOverrideRow fromBinding
+          when !bindings.containsKey(toBookUid)) {
+        await setVideoEpisodeBindingOverride(
+          toBookUid,
+          seasonNumber: fromBinding.seasonNumber,
+          episodeNumber: fromBinding.episodeNumber,
+          updatedAt: fromBinding.updatedAt,
         );
       }
 

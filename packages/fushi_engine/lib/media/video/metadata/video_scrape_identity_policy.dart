@@ -584,6 +584,7 @@ Map<String, VideoHeldSeason> heldVideoSeasons(
         row.episode;
     for (final ScrapedVideoBinding row in rows) {
       if (row.rating == kUserVerifiedMatchRating ||
+          row.rating == kReleasedVideoMatchRating ||
           (row.season <= 0 && !_isVerifiedBinding(row))) {
         continue;
       }

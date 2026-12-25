@@ -230,6 +230,10 @@ class VideoSourceScrapeCoordinator
       <String, Map<String, AnidbEpisodeXref>>{};
   final Map<String, Map<String, VideoEpisodePinPlacement>> _pinCache =
       <String, Map<String, VideoEpisodePinPlacement>>{};
+
+  /// 库里补齐过的指定（[FushiDatabase.settleVideoEpisodePins]），到那部作品落库为止每轮都说明。
+  final Map<String, VideoEpisodePinMove> _repairedPins =
+      <String, VideoEpisodePinMove>{};
   final Map<String, Set<String>> _tentativeCache = <String, Set<String>>{};
   final Map<String, Set<String>> _verifiedCache = <String, Set<String>>{};
   final Map<String, Set<String>> _staleCache = <String, Set<String>>{};
@@ -1234,8 +1238,10 @@ class VideoSourceScrapeCoordinator
             verifiedBooks: resolved.verifiedBooks,
             tentativeBooks: resolved.tentativeBooks,
             staleBooks: resolved.staleBooks,
+            displacedBooks: resolved.displacedBooks,
             replacedBindings: resolved.replacedBindings,
           );
+          resolved.pinPlacements.keys.forEach(_repairedPins.remove);
           // 指定行已经改写成新编号；同一批里别的来源再落这份结果时按新编号核对。
           _pinCache[localWork.stableKey] = <String, VideoEpisodePinPlacement>{
             for (final MapEntry<String, VideoEpisodePinPlacement> pin
@@ -1556,11 +1562,18 @@ class VideoSourceScrapeCoordinator
       localWork,
       identifierOffsets,
     );
-    final List<String> memberUids = <String>[
-      for (final VideoBookRow member in localWork.members) member.bookUid,
-    ];
+    // 卡片整个合集共用：别的来源的文件不在这里识别，但它们的指定和核对过的绑定要跟着卡片走。
+    final Set<String> cardUids = await _store.pinScope(localWork);
+    final Map<String, VideoBookRow> cardBooks = <String, VideoBookRow>{
+      for (final VideoBookRow member in localWork.members)
+        member.bookUid: member,
+    };
+    final Set<String> memberUids = cardBooks.keys.toSet();
+    cardBooks.addAll(
+      await database.videoBooksByUids(cardUids.difference(memberUids)),
+    );
     final Map<String, List<ScrapedVideoBinding>> boundRows = await database
-        .getScrapedVideoBindings(memberUids);
+        .getScrapedVideoBindings(cardUids);
     // 换了作品的，旧绑定说的是别的剧。
     final Map<String, List<ScrapedVideoBinding>> storedBindings =
         canonical.changedIdentity
@@ -1570,8 +1583,23 @@ class VideoSourceScrapeCoordinator
     // AniDB 集级链接与文件名解析都不再动这些成员。
     // 编号是库里现在那张卡片上的；落库时在事务里核对它们没变过（见 [VideoEpisodePinsChanged]）。
     final Map<String, (int, int)> pins = await database.settleVideoEpisodePins(
-      memberUids,
+      cardUids,
+      onMoved: _repairedPins.addAll,
     );
+    for (final MapEntry<String, (int, int)> pin in pins.entries) {
+      final VideoEpisodePinMove? move = _repairedPins[pin.key];
+      if (move == null || move.to != pin.value) continue;
+      warnings.add(
+        SourceScrapeIssue(
+          workTitle: localWork.title,
+          path: rootRegistry.tryResolveNullable(cardBooks[pin.key]?.videoPath),
+          message:
+              '手动指定的季集记着第 ${move.from.$1} 季第 ${move.from.$2} 集，但以前的版本刮削时把这个文件'
+              '绑在了第 ${move.to.$1} 季第 ${move.to.$2} 集；这一轮按绑着的那一集算。如果前者才是你最后的'
+              '选择，请在分集里重新指定一次。',
+        ),
+      );
+    }
     final Set<String> userVerified = pins.keys.toSet();
     final (
       season: int? seasonNumber,
@@ -2327,6 +2355,11 @@ class VideoSourceScrapeCoordinator
           in located.entries)
         if (entry.value.conflict && !isGone(entry.key)) entry.key.$1,
     };
+    keepSeasonsMovingInto(unclearSeasons, <(int, int), (int, int)?>{
+      for (final MapEntry<(int, int), StoredSlotLocation> entry
+          in located.entries)
+        entry.key: entry.value.key,
+    });
     if (unclearSeasons.isNotEmpty) {
       seasonEpisodesAuthoritative = false;
       warnings.add(
@@ -2361,7 +2394,8 @@ class VideoSourceScrapeCoordinator
           when numberedKeys.contains(found)) {
         return found;
       }
-      if (!isGone(key)) return key;
+      // 认出来了却没有它：那一季这一轮不写，留在原处。
+      if (at?.key != null || !isGone(key)) return key;
       return at != null && at.conflict ? movedKeyOf(key) : currentKeyOf(key);
     }
 
@@ -2528,10 +2562,19 @@ class VideoSourceScrapeCoordinator
       final Map<(int, int), AnidbEpisodeXref> extra =
           <(int, int), AnidbEpisodeXref>{...?anidbAdditional[uid]};
       final int? main = anidbXrefs[uid]?.episodeId;
+      // 别的来源的文件没有重新识别，主集照旧，不按文件名重排。
+      if (!memberUids.contains(uid) && !episodeOverrides.containsKey(uid)) {
+        if (held[uid] case final VideoHeldSeason main) {
+          if (boundKeyOf(main.key) case final (int, int) key) {
+            episodeOverrides = <String, (int, int)>{
+              ...episodeOverrides,
+              uid: key,
+            };
+          }
+        }
+      }
       final (int, int)? mainKey = localEpisodeKeyFor(
-        localWork.members.firstWhere(
-          (VideoBookRow member) => member.bookUid == uid,
-        ),
+        cardBooks[uid]!,
         episodeOverrides,
       )?.key;
       for (final ScrapedVideoBinding row in rows) {
@@ -2606,14 +2649,20 @@ class VideoSourceScrapeCoordinator
               matchRating: kUserVerifiedMatchRating,
             ),
       };
-      warnings.add(
-        SourceScrapeIssue(
-          workTitle: localWork.title,
-          message:
-              '${userVerified.length} 个文件按用户手动指定的季集绑定（UserVerified），本轮不改：'
-              '${pinnedKeys.entries.map((MapEntry<String, (int, int)> e) => '${p.basename(storedPathNamingText(localWork.members.firstWhere((VideoBookRow m) => m.bookUid == e.key).videoPath))} → 第 ${e.value.$1} 季第 ${e.value.$2} 集').join('、')}。',
-        ),
-      );
+      final Map<String, (int, int)> own = <String, (int, int)>{
+        for (final MapEntry<String, (int, int)> pin in pinnedKeys.entries)
+          if (memberUids.contains(pin.key)) pin.key: pin.value,
+      };
+      if (own.isNotEmpty) {
+        warnings.add(
+          SourceScrapeIssue(
+            workTitle: localWork.title,
+            message:
+                '${own.length} 个文件按用户手动指定的季集绑定（UserVerified），本轮不改：'
+                '${own.entries.map((MapEntry<String, (int, int)> e) => '${p.basename(storedPathNamingText(cardBooks[e.key]!.videoPath))} → 第 ${e.value.$1} 季第 ${e.value.$2} 集').join('、')}。',
+          ),
+        );
+      }
     }
     // 全部绑定步骤走完，多季扩展没折算出来的绝对集号仍落不到任何分集，才是真的没解决：
     // 提醒用户，并且这一轮的季集不能当权威（缺的可能是一整季）。
@@ -2701,7 +2750,11 @@ class VideoSourceScrapeCoordinator
       final Map<(int, int), VideoBookRow> owners = tentative.isEmpty
           ? const <(int, int), VideoBookRow>{}
           : VideoMetadataDatabaseStore.localEpisodeBooks(
-              localWork.members,
+              <VideoBookRow>[
+                ...localWork.members,
+                for (final String uid in <String>{...userVerified, ...verified})
+                  if (!memberUids.contains(uid)) cardBooks[uid]!,
+              ],
               bound,
               anidbAdditional,
               userVerifiedBooks: userVerified,
@@ -2811,6 +2864,14 @@ class VideoSourceScrapeCoordinator
       verifiedBooks: verified,
       tentativeBooks: tentative,
       staleBooks: stale,
+      displacedBooks: <String>{
+        for (final MapEntry<String, VideoHeldSeason> entry in held.entries)
+          if (entry.value.verified &&
+              !memberUids.contains(entry.key) &&
+              !pins.containsKey(entry.key) &&
+              !verifiedKeys.containsKey(entry.key))
+            entry.key,
+      },
       replacedBindings: replaced,
     );
   }
@@ -6550,6 +6611,7 @@ class _ResolvedWork {
     this.verifiedBooks = const <String>{},
     this.tentativeBooks = const <String>{},
     this.staleBooks = const <String>{},
+    this.displacedBooks = const <String>{},
     this.replacedBindings = const <VideoBindingSlot>{},
     this.transient = false,
   });
@@ -6582,6 +6644,9 @@ class _ResolvedWork {
   /// 季号暂按的那一季换了、新的一季又没有它那一集的成员 `bookUid`：上次绑在旧的一季凭的是已经
   /// 作废的结论，资料没取全（续作的集数对不上）也不留。
   final Set<String> staleBooks;
+
+  /// 同一张卡片上别的来源的文件里，核对过的那一集确定已经不在卡片上的 `bookUid`。
+  final Set<String> displacedBooks;
 
   /// 记着旧内容的绑定（[splitVideoBindingsByContent]）：行上的 AniDB 身份与评级不沿用。
   final Set<VideoBindingSlot> replacedBindings;
