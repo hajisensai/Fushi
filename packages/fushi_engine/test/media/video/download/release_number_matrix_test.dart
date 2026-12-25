@@ -35,7 +35,10 @@ const int _releases = 4;
 /// 里自成一部作品的续作（条目就叫 `Show 2`，只有一季；[entrySecond] 的卡片上还排着第 1 季）。
 ///
 /// [arc]：续作条目的名字里没有裸数字（`Show 2nd Season` / `Show Second Arc`），发布写着 `Show S2`。
-enum _Number { name, sequel, merged, entry, entrySecond, arc }
+///
+/// [plain]：条目名里没有季号（`Show`），库里却只有第 2 季的文件，卡片也只有第 2 季；发布是 `Show - 01`。
+/// 季行记着它，这一季就是它自己；没记的说不出，库里的 `S02` 可能是别的条目，按第 1 季照下。
+enum _Number { name, sequel, merged, entry, entrySecond, arc, plain }
 
 enum _Titles {
   /// 正名就写着。
@@ -152,7 +155,11 @@ String _keyOf(_Cell c) =>
 
 /// 数字是作品（条目）自己名字的一部分。
 bool _named(_Number number) => switch (number) {
-  _Number.name || _Number.entry || _Number.entrySecond || _Number.arc => true,
+  _Number.name ||
+  _Number.entry ||
+  _Number.entrySecond ||
+  _Number.arc ||
+  _Number.plain => true,
   _Number.sequel || _Number.merged => false,
 };
 
@@ -169,22 +176,29 @@ const Set<_Library> _forArc = <_Library>{
   _Library.real,
 };
 
+const Set<_Library> _forPlain = <_Library>{_Library.real, _Library.legacyNone};
+
 /// 季行有没有 id × 搜索结果混不混着第 1 季。名字的写法已经单独摆过，这里只配正名与外语正名。
 List<(bool unnamed, bool mixed)> _extras(
   _Number number,
   _Titles titles,
   _Library library,
 ) => <(bool, bool)>[
-  if (number != _Number.arc) (false, false),
-  if (titles == _Titles.main || titles == _Titles.foreign) ...<(bool, bool)>[
-    // TMDB 的季行都带着自己的 id。
-    if (!_tmdb.contains(library) && number != _Number.arc) (true, false),
-    // `Babylon - 01` 是另一部作品。
-    if (number != _Number.name) (false, true),
-    if (!_tmdb.contains(library) &&
-        number != _Number.name &&
-        library != _Library.empty)
-      (true, true),
+  if (number == _Number.plain) ...<(bool, bool)>[
+    (false, false),
+    (true, false),
+  ] else ...<(bool, bool)>[
+    if (number != _Number.arc) (false, false),
+    if (titles == _Titles.main || titles == _Titles.foreign) ...<(bool, bool)>[
+      // TMDB 的季行都带着自己的 id。
+      if (!_tmdb.contains(library) && number != _Number.arc) (true, false),
+      // `Babylon - 01` 是另一部作品。
+      if (number != _Number.name) (false, true),
+      if (!_tmdb.contains(library) &&
+          number != _Number.name &&
+          library != _Library.empty)
+        (true, true),
+    ],
   ],
 ];
 
@@ -193,9 +207,10 @@ final List<_Cell> _cells = <_Cell>[
     for (final _Titles titles in _Titles.values)
       if (_named(number)
           ? titles == _Titles.main ||
-                titles == _Titles.foreign ||
+                (titles == _Titles.foreign && number != _Number.plain) ||
                 (titles == _Titles.foreignMisleadingAlias &&
-                    number != _Number.arc) ||
+                    number != _Number.arc &&
+                    number != _Number.plain) ||
                 (titles == _Titles.foreignWithoutNumber &&
                     number == _Number.name)
           : titles != _Titles.foreignWithoutNumber &&
@@ -206,6 +221,8 @@ final List<_Cell> _cells = <_Cell>[
             if ((fourth == _Fourth.none || !_alone.contains(library)) &&
                 (number != _Number.arc ||
                     fourth == _Fourth.none && _forArc.contains(library)) &&
+                (number != _Number.plain ||
+                    fourth == _Fourth.none && _forPlain.contains(library)) &&
                 (library != _Library.noBase || number == _Number.sequel) &&
                 switch (library) {
                   // 条目级资料源没有季表。
@@ -356,7 +373,11 @@ class _World {
   bool get sameAsWritten => cell.number != _Number.name;
   int get n => cell.number == _Number.name ? 5 : 2;
   String get base => cell.number == _Number.name ? 'Babylon' : 'Show';
-  String get numbered => cell.number == _Number.arc ? 'Show S2' : '$base $n';
+  String get numbered => switch (cell.number) {
+    _Number.arc => 'Show S2',
+    _Number.plain => base,
+    _ => '$base $n',
+  };
   String get folder => title;
 
   String get title => switch (cell.titles) {
@@ -405,6 +426,7 @@ class _World {
     _Number.sequel => cell.titles == _Titles.foreignSeasonMark ? 2 : 1,
     _Number.merged => 1,
     _Number.entrySecond || _Number.arc => 2,
+    _Number.plain => cell.unnamed ? 1 : 2,
     _Number.entry =>
       legacy || real || cell.library == _Library.realAndMisread ? 2 : 1,
     _Number.name =>
@@ -430,7 +452,7 @@ class _World {
 
   /// 发布里第 [e] 集在资料里的位置。
   (int, int) truth(int e) => switch (cell.number) {
-    _Number.name || _Number.entry => (own, e),
+    _Number.name || _Number.entry || _Number.plain => (own, e),
     _Number.sequel || _Number.entrySecond || _Number.arc => (2, e),
     _Number.merged => (1, 12 + e),
   };
@@ -516,22 +538,27 @@ class _World {
     if (cell.fourth == _Fourth.legacyDirectory) legacyPath(4): truth(4),
   };
 
-  bool owned(int e) =>
-      (cell.library == _Library.ownName && e <= 2) ||
-      (legacy && e <= 2) ||
-      (cell.fourth != _Fourth.none && e == 4) ||
-      // 明写第 N 季的只有在数字真是季号、或用户要的就是第 N 季时才是同一集。
-      (cell.library == _Library.realAndMisread && (e == 4 || sameAsWritten)) ||
-      ((real ||
-              cell.library == _Library.realAndMisread ||
-              (cell.library == _Library.legacyJobAndReal && e > 2)) &&
-          (sameAsWritten || cell.requested == n));
+  bool owned(int e) => cell.number == _Number.plain
+      ? files.containsValue((placedIn, e))
+      : (cell.library == _Library.ownName && e <= 2) ||
+            (legacy && e <= 2) ||
+            (cell.fourth != _Fourth.none && e == 4) ||
+            // 明写第 N 季的只有在数字真是季号、或用户要的就是第 N 季时才是同一集。
+            (cell.library == _Library.realAndMisread &&
+                (e == 4 || sameAsWritten)) ||
+            ((real ||
+                    cell.library == _Library.realAndMisread ||
+                    (cell.library == _Library.legacyJobAndReal && e > 2)) &&
+                (sameAsWritten || cell.requested == n));
 
   /// 要第 1 季时，资料并进第 1 季的续作也要；库里什么都说明不了它并没并时只能当成别的季。
   bool get wanted =>
       cell.requested != 1 ||
       switch (cell.number) {
-        _Number.name || _Number.entry || _Number.entrySecond => true,
+        _Number.name ||
+        _Number.entry ||
+        _Number.entrySecond ||
+        _Number.plain => true,
         _Number.sequel || _Number.arc => false,
         _Number.merged =>
           (cell.library != _Library.empty &&
@@ -555,7 +582,11 @@ class _World {
         if (!owned(e)) e,
   };
 
+  /// [_Number.plain] 的新集放第几季。
+  int get placedIn => cell.requested == n ? n : own;
+
   Set<int> get expectedSeasons => switch (cell.number) {
+    _Number.plain => <int>{placedIn},
     // 用户要的就是第 5 季：按第 5 季放；已有同名文件的跟着它。
     _Number.name ||
     _Number.entry ||
@@ -689,7 +720,7 @@ Future<void> _addWork(FushiDatabase db, _World world, int sourceId) async {
     if (world.tmdbTable)
       ...world.tmdbSeasons
     else ...<int>[
-      world.own,
+      if (world.cell.number != _Number.plain) world.own,
       for (final (int season, _) in files.values) season,
     ],
   };
@@ -978,7 +1009,8 @@ Future<_Result> _run(_Cell cell) async {
     for (final VideoDownloadEnqueueRequest request in requests) {
       if (<String>[
         ...world.packs,
-        for (int e = 1; e <= _releases; e++) world.baseReleaseName(e),
+        if (cell.mixed)
+          for (int e = 1; e <= _releases; e++) world.baseReleaseName(e),
       ].contains(request.resource.title)) {
         continue;
       }

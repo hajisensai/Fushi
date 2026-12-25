@@ -65,6 +65,11 @@ class VideoReleaseSeasons {
   bool isNumbered(VideoNameInfo info) =>
       info.trailingSeason != null || (info.season ?? 1) > 1;
 
+  /// 名字写的就是作品自己，按 [requested] 算出来的又正是作品自己那一季（条目 `Show Second Arc`）：
+  /// 和 [isNumbered] 的一样可靠。整部剧叫 `Show`、要的是第 2 季时，`Show - 03` 不是。
+  bool isOwn(VideoNameInfo info, {int? requested}) =>
+      namesWork(info) && seasonOf(info, requested: requested) == ownSeason;
+
   /// 用户 / 订阅要的第 [requested] 季，对没写季号的 [info] 来说是卡片上的第几季。一季一个条目的
   /// 资料源里，条目自己只有一季，「第 1 季」就是它自己。
   int requestedSeasonOf(VideoNameInfo info, int requested) =>

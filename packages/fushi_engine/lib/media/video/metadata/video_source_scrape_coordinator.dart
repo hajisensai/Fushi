@@ -1994,6 +1994,7 @@ class VideoSourceScrapeCoordinator
       bindings,
       identities: hashEvidence.identities,
     );
+    final Set<String> fileTitles = videoScrapeFileTitles(localWork);
     VideoSeasonJudgement judgeSeasons(List<VideoMetadataWork> resources) =>
         judgeVideoSeasons(
           fileKeys,
@@ -2003,6 +2004,7 @@ class VideoSourceScrapeCoordinator
             indexedTitles: indexedTitles,
             held: held,
             pins: pins,
+            fileTitles: fileTitles,
           ),
         );
     // 换了作品的，库里记的是别的剧的条目。

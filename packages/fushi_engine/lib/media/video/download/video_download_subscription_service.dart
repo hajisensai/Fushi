@@ -610,6 +610,7 @@ class VideoDownloadSubscriptionService {
       final List<_SubscriptionRelease> numbered = _numberedReleases(
         choices,
         presence.releaseSeasons,
+        requested: subscription.season,
       );
       // 资料把两季并成一季时，`Show 2 - 03` 换算到了 S01E15；同一批里的 `Show - 03` 照缺省算成
       // S02E03，说的是同一集，不另下一份。
@@ -1647,16 +1648,30 @@ int _compareRenumberPreference(
 }
 
 /// 同一集的候选里写明是哪一部的（[VideoReleaseSeasons.isNumbered]）。有它们就不要没写的：订阅第 2
-/// 季或条目 `Show 2` 时，同一批结果里的 `Show - 03` 只是照缺省算成了这一集，多半是第 1 季的。
+/// 季或条目 `Show 2` 时，同一批结果里的 `Show - 03` 只是照缺省算成了这一集，多半是第 1 季的。名字就是作品自己的
+/// （[VideoReleaseSeasons.isOwn]）留着一起比。没有一条写明时为空。
 List<_SubscriptionRelease> _numberedReleases(
   List<_SubscriptionRelease> releases,
-  VideoReleaseSeasons seasons,
-) => <_SubscriptionRelease>[
-  for (final _SubscriptionRelease release in releases)
-    if (release.logicalItem.episode != null &&
-        seasons.isNumbered(parseVideoFilename(release.candidate.title)))
-      release,
-];
+  VideoReleaseSeasons seasons, {
+  required int? requested,
+}) {
+  final List<(_SubscriptionRelease, VideoNameInfo)> episodes =
+      <(_SubscriptionRelease, VideoNameInfo)>[
+        for (final _SubscriptionRelease release in releases)
+          if (release.logicalItem.episode != null)
+            (release, parseVideoFilename(release.candidate.title)),
+      ];
+  if (!episodes.any(
+    ((_SubscriptionRelease, VideoNameInfo) each) => seasons.isNumbered(each.$2),
+  )) {
+    return const <_SubscriptionRelease>[];
+  }
+  return <_SubscriptionRelease>[
+    for (final (_SubscriptionRelease release, VideoNameInfo info) in episodes)
+      if (seasons.isNumbered(info) || seasons.isOwn(info, requested: requested))
+        release,
+  ];
+}
 
 _SubscriptionRelease? _bestRelease(List<_SubscriptionRelease> releases) {
   if (releases.isEmpty) return null;

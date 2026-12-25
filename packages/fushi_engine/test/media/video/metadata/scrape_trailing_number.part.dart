@@ -223,6 +223,27 @@ void _trailingNumber(_Harness Function() harness) {
       });
     }
 
+    // 季表里还没有第 2 季，但同一批文件里另有去掉数字的 X：说的是两部，不能断定 2 是作品名。
+    for (final String first in <String>['[Sub] X - 0', 'X/0']) {
+      test('第2の人生（季表只有第 1 季）：$first 与 X 2 同时在库 → 第 1 季是 X 的', () async {
+        await scrape(
+          <String>[
+            for (int e = 1; e <= 3; e++) '[Sub] X 2 - 0$e',
+            for (int e = 1; e <= 3; e++) '$first$e',
+          ],
+          title: '第2の人生',
+          seasonCount: 1,
+        );
+        expect(await harness().boundKeys(), <String>[
+          for (int e = 1; e <= 3; e++) 'S1E$e ← book-${e + 2}',
+        ]);
+        expect(
+          harness().notes.where((String n) => n.contains('写着第')),
+          hasLength(1),
+        );
+      });
+    }
+
     // 旧版本整理过的文件：季号明写着，可那个数字是从作品名里来的。
     for (final (String title, String? original, int count, List<String> bound)
         in <(String, String?, int, List<String>)>[

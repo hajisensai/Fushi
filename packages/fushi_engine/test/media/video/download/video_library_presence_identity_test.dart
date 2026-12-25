@@ -145,11 +145,18 @@ void main() {
           <String, int>{'Second Arc - 03': 2, 'Show - 03': 1},
         ),
         (
-          '卡片上只有一季，季行没记条目',
+          '卡片上只有一季，季行没记条目，作品名也没说',
           'anilist',
           'Second Arc',
           <(int, String?)>[(2, null)],
-          <String, int>{'Second Arc - 03': 2, 'Show - 03': 1},
+          <String, int>{'Second Arc - 03': 1, 'Show - 03': 1},
+        ),
+        (
+          '卡片上只有一季，季行没记条目，作品名带着它',
+          'anilist',
+          'Show 2',
+          <(int, String?)>[(2, null)],
+          <String, int>{'Show 2 - 03': 2, 'Show - 03': 1},
         ),
         (
           '两季都没记条目：作品名带着的那一季',
