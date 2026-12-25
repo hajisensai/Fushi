@@ -3070,9 +3070,8 @@ JSON.stringify((function(){
         staticSettings.revision != _lastSentStaticRevision;
     if (staticChanged) {
       _lastSentStaticRevision = staticSettings.revision;
-    }
-    if (staticChanged)
       _lastSentContentRevision = staticSettings.contentRevision;
+    }
     final String staticSettingsJs = staticChanged
         ? staticSettings.combined
         : '';

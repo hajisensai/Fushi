@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/popup_display_settings.dart';
+import 'package:fushi/src/lookup/popup_nav_options.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupHeaderOverflowWrapPref;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart' show PrefCodec;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -16,6 +19,11 @@ void main() {
     '--fushi-harmonic-frequency',
     '--fushi-expression-tags',
     '--fushi-popup-nav',
+    '--fushi-popup-nav-open',
+    '--fushi-popup-nav-left',
+    '--fushi-popup-nav-position',
+    '--fushi-popup-nav-hidden',
+    '--fushi-popup-head-wrap',
     '--fushi-collapse-dicts',
     '--fushi-compact-glossaries',
     '--fushi-auto-expand-rows',
@@ -72,6 +80,11 @@ void main() {
         'collapse_dictionaries': PrefCodec.encode(true),
         'popup_compact_glossaries': PrefCodec.encode(false),
         'popup_auto_expand_dictionaries': PrefCodec.encode(2),
+        kPopupNavAlwaysOpenPref.name: PrefCodec.encode(true),
+        kPopupNavLeftPref.name: PrefCodec.encode(true),
+        kPopupNavPositionPref.name: PrefCodec.encode(20),
+        kPopupNavEndsPref.name: PrefCodec.encode(false),
+        kPopupHeaderOverflowWrapPref.name: PrefCodec.encode(true),
       },
     );
     final Dictionary mixed = Dictionary(
@@ -107,6 +120,11 @@ void main() {
       '--fushi-harmonic-frequency': '1',
       '--fushi-expression-tags': '0',
       '--fushi-popup-nav': '1',
+      '--fushi-popup-nav-open': '1',
+      '--fushi-popup-nav-left': '1',
+      '--fushi-popup-nav-position': '20',
+      '--fushi-popup-nav-hidden': '["end"]',
+      '--fushi-popup-head-wrap': '1',
       '--fushi-collapse-dicts': '1',
       '--fushi-compact-glossaries': '0',
       '--fushi-auto-expand-rows': '2',
@@ -122,6 +140,11 @@ void main() {
         'window.harmonicFrequency = true;',
         'window.showExpressionTags = false;',
         'window.popupNavButtons = true;',
+        'window.popupNavAlwaysOpen = true;',
+        'window.popupNavLeft = true;',
+        'window.popupNavPosition = 20;',
+        'window.popupNavHiddenGroups = ["end"];',
+        'window.popupHeaderOverflowWrap = true;',
         'window.collapseDictionaries = true;',
         'window.compactGlossaries = false;',
         'window.autoExpandRows = 2;',
