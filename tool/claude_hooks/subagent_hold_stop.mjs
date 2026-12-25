@@ -258,7 +258,9 @@ export async function hold(payload, { holdMs = HOLD_MS, pollMs = POLL_MS } = {})
     const done = own.map((t) => t.id).filter((id) => ending(files.get(id)) !== null);
     if (done.length > 0) return told(done);
     if (messaged()) {
-      return `主会话给你发了新消息，先按它办。后台命令 ${ids} 仍在运行，办完直接结束本轮，会继续替你等。`;
+      // Claude Code hands a queued message over after a tool call, not when a stop is blocked.
+      return '主会话给你发了新消息，正文要等你调用一次工具后才送到：先用 Bash 跑一次 `date`，再按消息办。' +
+        `后台命令 ${ids} 仍在运行，办完直接结束本轮，会继续替你等。`;
     }
     if (Date.now() >= until) {
       return holdMs < HOLD_MS
