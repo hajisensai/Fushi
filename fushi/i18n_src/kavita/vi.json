@@ -41,6 +41,7 @@
   "kavita_name_hint": "Tùy chọn, mặc định là tên máy chủ",
   "kavita_name_label": "Tên",
   "kavita_progress_conflict_body": "Thiết bị này đang ở phần ${local}, máy chủ Kavita đang ở phần ${server}. Bạn muốn giữ bên nào?",
+  "kavita_progress_conflict_paused": "Lần này tiến độ sẽ không được đồng bộ với Kavita. Bạn sẽ được hỏi lại vào lần mở tiếp theo",
   "kavita_progress_conflict_title": "Tiến độ đọc không khớp",
   "kavita_progress_conflict_use_local": "Giữ thiết bị này",
   "kavita_progress_conflict_use_server": "Dùng Kavita",

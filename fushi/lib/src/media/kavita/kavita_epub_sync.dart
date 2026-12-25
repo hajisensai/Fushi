@@ -45,9 +45,27 @@ typedef KavitaConflictPrompt =
       ReaderPositionRow? local,
     );
 
-/// 命令阅读器跳到第 [section] 章，确认到位才返回 true。这是用户的明确选择，不套用「别的写者
-/// 落地」的让位规则（跟读、歌词模式也要跳，见阅读器侧实现）；跳不过去返回 false，采用就不算数。
-typedef KavitaReaderJump = Future<bool> Function(int section);
+/// 命令阅读器跳到第 [section] 章的结果。
+enum KavitaReaderLanding {
+  /// 没跳成：采用就不算数。
+  refused,
+
+  /// 正文到位，有声书（有的话）也在这一章。
+  landed,
+
+  /// 正文到位，有声书没能一起过来（这一章没有句子）：再按播放，正文会被带回旧章。
+  landedWithoutAudio,
+}
+
+/// 命令阅读器跳到第 [section] 章，确认到位才算。这是用户的明确选择，不套用「别的写者落地」的
+/// 让位规则（跟读、歌词模式也要跳，见阅读器侧实现）。
+typedef KavitaReaderJump = Future<KavitaReaderLanding> Function(int section);
+
+/// 第 [section] 章在阅读器里显示在哪一章：「图片合并」把单图片章并进后一章，它没有自己的
+/// 页；其余原样返回。Kavita 不知道合并，仍按原章号记进度，两者是同一屏。
+typedef KavitaSectionHost = int Function(int section);
+
+int _ownSection(int section) => section;
 
 class KavitaEpubSyncSession {
   KavitaEpubSyncSession._({
@@ -57,13 +75,18 @@ class KavitaEpubSyncSession {
     required KavitaBookBindingStore store,
     required KavitaConflictPrompt? promptConflict,
     required KavitaReaderJump? jumpTo,
-    required this.adoptedSection,
+    required KavitaSectionHost hostOf,
+    required bool audioBehind,
+    required bool ledAway,
   }) : _sync = sync,
        _row = row,
        _db = db,
        _store = store,
        _promptConflict = promptConflict,
-       _jumpTo = jumpTo;
+       _jumpTo = jumpTo,
+       _hostOf = hostOf,
+       _audioBehind = audioBehind,
+       _ledAway = ledAway;
 
   final KavitaProgressSync _sync;
   final EpubBookRow _row;
@@ -72,9 +95,20 @@ class KavitaEpubSyncSession {
   final KavitaConflictPrompt? _promptConflict;
   final KavitaReaderJump? _jumpTo;
 
-  /// 打开时采用了服务器进度、已写进本地位置的章；否则 null。阅读器随后按本地位置恢复到
-  /// 那里，还得让正在跟读的音频一起过去。
-  final int? adoptedSection;
+  final KavitaSectionHost _hostOf;
+
+  /// [KavitaBookBinding.audioBehind] 的现值。
+  bool _audioBehind;
+
+  /// 有声书还没跟过来，而且已经把正文带离了一致的页：之后存下的位置不是用户读出来的。
+  bool _ledAway;
+
+  /// 正文停在采用来的那一章、有声书还没跟过来（或还没核对过）：该把音频定到这一章，没有为
+  /// null。阅读器定过去后调 [settleLanding]；定不过去就留着，音频再把正文带走时先问。
+  int? get audioBehindSection => switch (_sync.agreedPage) {
+    final int page when _audioBehind && !_ledAway => _hostOf(page),
+    _ => null,
+  };
 
   /// 冲突弹窗正开着。
   bool _asking = false;
@@ -89,6 +123,9 @@ class KavitaEpubSyncSession {
 
   /// 为 [row] 建同步会话（含打开时的拉取与决策）；不适用返回 null。
   ///
+  /// [sectionHost] 是阅读器排好版后给出的章归属（见 [KavitaSectionHost]），对账之前等它。
+  /// [onSyncPaused]：用户没选（或选了没跳成），本会话不再上传。
+  ///
   /// [reachability] 记着这台服务器不可达时不等拉取；缺省用进程级的
   /// [KavitaReachability.session]（与漫画开章同一份：任一侧发现断开，另一侧也不再等）。
   static Future<KavitaEpubSyncSession?> attach({
@@ -98,6 +135,8 @@ class KavitaEpubSyncSession {
     required KavitaApi Function(KavitaServerConfig) apiFor,
     KavitaConflictPrompt? promptConflict,
     KavitaReaderJump? jumpTo,
+    Future<KavitaSectionHost>? sectionHost,
+    void Function()? onSyncPaused,
     void Function(int serverSections, int localSections)?
     onSectionCountMismatch,
     KavitaReachability? reachability,
@@ -176,20 +215,30 @@ class KavitaEpubSyncSession {
     // 绑定重读一次：拉取期间旧会话的推送可能刚记过账。
     final KavitaBookBinding fresh =
         await store.bindingFor(row.bookKey) ?? binding;
+    final KavitaSectionHost hostOf = await sectionHost ?? _ownSection;
     final ReaderPositionRow? local = await db.getReaderPosition(row.uid);
+    ownership.recallUnanswered(fresh.unansweredPages);
     int? agreedPage = ownership.confirmedPage ?? fresh.lastPushedPage;
     int? ruledPage;
     bool declined = false;
-    int? adoptedSection;
-    int restingPage = local?.sectionIndex ?? 0;
+    bool audioBehind = fresh.audioBehind;
+    // 本机停在的页，按服务器的章号说：与服务器 / 上次一致的页在同一屏就是那一页。
+    final int? localPage = _pageOnScreen(local?.sectionIndex, <int?>[
+      remote?.recordedPage,
+      agreedPage,
+    ], hostOf);
+    // 用户自己翻走的已经清掉了标记：还留着又不在那一页，就是音频带走的。
+    bool ledAway = audioBehind && localPage != null && localPage != agreedPage;
+    int restingPage = localPage ?? 0;
     bool pushLocal = false;
     if (remote != null) {
       final KavitaProgress server = remote;
       final KavitaRuling ruling = await ruleKavitaProgress(
         serverPage: server.recordedPage,
-        localPage: local?.sectionIndex,
+        localPage: localPage,
         agreedPage: agreedPage,
         unansweredPages: ownership.unansweredPages,
+        ledByAudio: ledAway,
         ask: promptConflict == null
             ? null
             : () => promptConflict(server, local),
@@ -202,11 +251,15 @@ class KavitaEpubSyncSession {
           if (await store.adoptServerPage(
             row,
             page: page,
+            section: hostOf(page),
+            audioBehind: true,
             serverAt: server.lastModifiedUtc,
             decidedAgainst: local,
           )) {
-            agreedPage = restingPage = adoptedSection = page;
+            restingPage = agreedPage = page;
             ownership.confirmAgreed(page);
+            audioBehind = true;
+            ledAway = false;
           } else {
             restingPage =
                 (await db.getReaderPosition(row.uid))?.sectionIndex ??
@@ -215,11 +268,20 @@ class KavitaEpubSyncSession {
         case KavitaSyncAction.pushLocal:
           // 基线等推成功（onPushed）再记。
           pushLocal = true;
-          if (ruling.asked) ruledPage = server.pageNum;
+          if (ruling.asked) {
+            ruledPage = server.pageNum;
+            audioBehind = ledAway = false;
+            await store.settleAudio(row.bookKey);
+          }
         case KavitaSyncAction.inSync:
           agreedPage = server.pageNum;
+          ledAway = false;
           ownership.confirmAgreed(server.pageNum);
-          await store.confirmAgreed(row.bookKey, server.pageNum);
+          await store.confirmAgreed(
+            row.bookKey,
+            server.pageNum,
+            section: hostOf(server.pageNum),
+          );
         case KavitaSyncAction.none:
         case KavitaSyncAction.conflict:
           // 没谈拢：两边原样保留，下次还问。
@@ -228,10 +290,20 @@ class KavitaEpubSyncSession {
     } else {
       // 没对上账：上次一致之后动过的本地页交给本会话，先校验再推。
       pushLocal =
-          local != null &&
-          (local.sectionIndex != (agreedPage ?? 0) ||
+          localPage != null &&
+          (localPage != (agreedPage ?? 0) ||
               ownership.unansweredPages.isNotEmpty);
     }
+    if (agreedPage != null &&
+        agreedPage == fresh.lastPushedPage &&
+        hostOf(agreedPage) != (fresh.agreedSection ?? agreedPage)) {
+      await store.noteAgreedSection(
+        row.bookKey,
+        page: agreedPage,
+        section: hostOf(agreedPage),
+      );
+    }
+    if (declined) onSyncPaused?.call();
 
     late final KavitaEpubSyncSession session;
     final KavitaProgressSync sync = KavitaProgressSync(
@@ -247,6 +319,7 @@ class KavitaEpubSyncSession {
       agreedPage: agreedPage,
       ruledPage: ruledPage,
       declined: declined,
+      onDeclined: onSyncPaused,
       restingPage: restingPage,
       // 没拉到的章数在首次推送前补核对：对不上就不推，同样告诉用户。
       pageCountVerified: serverPages != null,
@@ -255,8 +328,9 @@ class KavitaEpubSyncSession {
       ownership: ownership,
       nowMs: now,
       onPushed: (int page, String? scrollId, int at) => store
-          .confirmAgreed(row.bookKey, page, pushed: true)
+          .confirmAgreed(row.bookKey, page, section: hostOf(page), pushed: true)
           .catchError((Object _) {}),
+      onSending: (int page) => store.noteSending(row.bookKey, page),
       onServerNewer: (KavitaProgress server) =>
           unawaited(session._askAboutServer(server)),
       onPushFailed: (Object error, StackTrace stack) => reportKavitaSyncFailure(
@@ -275,17 +349,75 @@ class KavitaEpubSyncSession {
       store: store,
       promptConflict: promptConflict,
       jumpTo: jumpTo,
-      adoptedSection: adoptedSection,
+      hostOf: hostOf,
+      audioBehind: audioBehind,
+      ledAway: ledAway,
     );
-    if (pushLocal && local != null) {
-      sync.offerLocalPage(local.sectionIndex);
+    if (pushLocal && localPage != null) {
+      sync.offerLocalPage(localPage, ledByAudio: ledAway);
       if (remote != null) unawaited(sync.flush());
     }
     return session;
   }
 
+  /// 阅读器停在第 [section] 章时，按服务器的章号说是哪一页：与 [known] 里的某一页同屏就是
+  /// 那一页（用户没翻，只是单图片章并进了后一章），否则就是这一章。
+  static int? _pageOnScreen(
+    int? section,
+    Iterable<int?> known,
+    KavitaSectionHost hostOf,
+  ) {
+    if (section == null) return null;
+    for (final int? page in known) {
+      if (page != null && hostOf(page) == hostOf(section)) return page;
+    }
+    return section;
+  }
+
+  int _pageAt(int section) =>
+      _pageOnScreen(section, <int?>[_sync.agreedPage], _hostOf)!;
+
   /// 阅读器每次位置落库后调用；[sectionIndex] 即脊柱页下标。
-  void onPositionSaved(int sectionIndex) => _sync.reportPage(sectionIndex);
+  void onPositionSaved(int sectionIndex) {
+    final int page = _pageAt(sectionIndex);
+    // 弹窗开着（或正照用户选的跳）时的位置不是用户翻的。
+    if (_audioBehind && !_asking) {
+      if (page == _sync.agreedPage) {
+        _ledAway = false;
+      } else if (!_ledAway) {
+        // 用户自己从采用的那一章读了出去。
+        unawaited(settleLanding());
+      }
+    }
+    _sync.reportPage(page, ledByAudio: _ledAway);
+  }
+
+  /// 采用的那一章落定了：有声书也在那里、没有有声书，或用户已经从那里往下读。
+  Future<void> settleLanding() async {
+    if (!_audioBehind) return;
+    _audioBehind = _ledAway = false;
+    try {
+      await _store.settleAudio(_row.bookKey);
+    } on Object catch (e, stack) {
+      // 没记上：下次打开再安置一次，或多问一次。
+      ErrorLogService.instance.log('KavitaEpubSync.settle', e, stack);
+    }
+  }
+
+  /// 用户明确挑了第 [section] 章去（跳章、点「下一句」跨章）：之后的位置是他要的，不算音频
+  /// 带走的。[withAudio] = 挪的是音频；只挪正文、又落在采用的那一章的，有声书仍没跟过来。
+  void onUserJumped(int section, {bool withAudio = false}) {
+    if (!_audioBehind || _asking) return;
+    if (!withAudio && _pageAt(section) == _sync.agreedPage) return;
+    unawaited(settleLanding());
+  }
+
+  /// 有声书把阅读位置带到了第 [section] 章。
+  void onAudioLed(int section) {
+    if (audioBehindSection case final int at when at != _hostOf(section)) {
+      _ledAway = true;
+    }
+  }
 
   /// 推送被服务器上不认得的进度挡下（别的设备读过，或自己那次推送的答复丢了）：不等下次
   /// 打开，当场问。选完本会话接着推；关掉不选的，本会话不再推。同一时刻只问一次。
@@ -296,14 +428,29 @@ class KavitaEpubSyncSession {
     try {
       final ReaderPositionRow? local = await _db.getReaderPosition(_row.uid);
       if (_closed || local == null) return;
+      final int localPage = _pageOnScreen(local.sectionIndex, <int?>[
+        server.recordedPage,
+        _sync.agreedPage,
+      ], _hostOf)!;
       final KavitaRuling ruling = await ruleKavitaProgress(
         serverPage: server.recordedPage,
-        localPage: local.sectionIndex,
+        localPage: localPage,
         agreedPage: _sync.agreedPage,
         unansweredPages: _sync.unansweredPages,
+        ledByAudio: _ledAway,
         ask: () => prompt(server, local),
       );
-      if (_closed || !ruling.asked) return;
+      if (_closed) return;
+      if (ruling.action == KavitaSyncAction.inSync) {
+        _sync.confirmInSync(localPage);
+        await _store.confirmAgreed(
+          _row.bookKey,
+          localPage,
+          section: _hostOf(localPage),
+        );
+        return;
+      }
+      if (!ruling.asked) return;
       switch (ruling.action) {
         case KavitaSyncAction.adoptServer:
           final int page = server.pageNum.clamp(
@@ -311,12 +458,26 @@ class KavitaEpubSyncSession {
             _row.chapterCount > 0 ? _row.chapterCount - 1 : 0,
           );
           bool adopted = false;
+          KavitaReaderLanding landing = KavitaReaderLanding.refused;
+          bool withoutAudio() =>
+              landing == KavitaReaderLanding.landedWithoutAudio;
           try {
             adopted = await _sync.adoptServerPage(
               page,
-              jump: () async => await _jumpTo?.call(page) ?? false,
-              land: () => _landServerPage(page, server.lastModifiedUtc),
+              jump: () async {
+                landing = await _jumpTo?.call(page) ?? landing;
+                return landing != KavitaReaderLanding.refused;
+              },
+              land: () => _landServerPage(
+                page,
+                server.lastModifiedUtc,
+                audioBehind: withoutAudio(),
+              ),
             );
+            if (adopted) {
+              _audioBehind = withoutAudio();
+              _ledAway = false;
+            }
           } finally {
             // 没跳成：两边原样保留，下次打开再问。
             if (!adopted) _sync.decline();
@@ -326,7 +487,8 @@ class KavitaEpubSyncSession {
           final ReaderPositionRow? now = await _db.getReaderPosition(_row.uid);
           if (_closed) return;
           _sync.acceptRuling(ruledPage: server.pageNum);
-          _sync.offerLocalPage((now ?? local).sectionIndex);
+          await settleLanding();
+          _sync.offerLocalPage(_pageAt((now ?? local).sectionIndex));
           unawaited(_sync.flush());
         case KavitaSyncAction.none:
         case KavitaSyncAction.inSync:
@@ -342,12 +504,18 @@ class KavitaEpubSyncSession {
 
   /// 阅读器已经跳到服务器的 [page]：落库并记账。阅读器自己可能刚把这一章存下（只记账），
   /// 或正好在写（按写完的那一行再来）。
-  Future<bool> _landServerPage(int page, DateTime? serverAt) async {
+  Future<bool> _landServerPage(
+    int page,
+    DateTime? serverAt, {
+    required bool audioBehind,
+  }) async {
     ReaderPositionRow? now = await _db.getReaderPosition(_row.uid);
-    while (now?.sectionIndex != page) {
+    while (now == null || _hostOf(now.sectionIndex) != _hostOf(page)) {
       if (await _store.adoptServerPage(
         _row,
         page: page,
+        section: _hostOf(page),
+        audioBehind: audioBehind,
         serverAt: serverAt,
         decidedAgainst: now,
       )) {
@@ -357,7 +525,12 @@ class KavitaEpubSyncSession {
       if (next?.updatedAt == now?.updatedAt) return false;
       now = next;
     }
-    await _store.confirmAgreed(_row.bookKey, page);
+    await _store.confirmAgreed(
+      _row.bookKey,
+      page,
+      section: _hostOf(page),
+      audioBehind: audioBehind,
+    );
     return true;
   }
 

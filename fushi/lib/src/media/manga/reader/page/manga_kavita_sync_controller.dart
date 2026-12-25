@@ -127,6 +127,10 @@ class MangaKavitaSyncController {
               read: () => _prefs.prefOf<String>(kKavitaMangaSyncStatePref, ''),
               write: (String value) =>
                   _prefs.setPref(kKavitaMangaSyncStatePref, value),
+              readUnanswered: () =>
+                  _prefs.prefOf<String>(kKavitaMangaUnansweredPagesPref, ''),
+              writeUnanswered: (String value) =>
+                  _prefs.setPref(kKavitaMangaUnansweredPagesPref, value),
             ),
             promptConflict:
                 (KavitaProgress server, MangaChapterStateRow local) async {
@@ -140,6 +144,9 @@ class MangaKavitaSyncController {
                     serverSection: server.pageNum,
                   );
                 },
+            onSyncPaused: () {
+              if (_host.kavitaHostAlive) showKavitaSyncPausedToast();
+            },
           );
       if (!_host.kavitaHostAlive) {
         unawaited(session?.close());

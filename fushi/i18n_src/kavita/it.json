@@ -41,6 +41,7 @@
   "kavita_name_hint": "Facoltativo, predefinito il nome dell'host",
   "kavita_name_label": "Nome",
   "kavita_progress_conflict_body": "Questo dispositivo è alla sezione ${local}, il server Kavita alla sezione ${server}. Quale vuoi mantenere?",
+  "kavita_progress_conflict_paused": "Questa volta i progressi non verranno sincronizzati con Kavita. Ti verrà chiesto di nuovo alla prossima apertura",
   "kavita_progress_conflict_title": "L'avanzamento di lettura è diverso",
   "kavita_progress_conflict_use_local": "Mantieni questo dispositivo",
   "kavita_progress_conflict_use_server": "Usa Kavita",

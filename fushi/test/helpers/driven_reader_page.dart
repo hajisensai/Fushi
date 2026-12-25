@@ -47,6 +47,9 @@ class DrivenReaderPage {
   /// 分页引擎 `pageInfo()` 的回答（当前页，总页数；1 起）。
   (int, int)? pageInfo;
 
+  /// 正文引擎在 `loadUrl` 返回之前就报恢复落定（页面生命周期比平台调用的答复走得快）。
+  bool restoresBeforeLoadReturns = false;
+
   /// 页面对正文 WebView 求值过的脚本。
   final List<String> evaluated = <String>[];
 
@@ -60,6 +63,7 @@ class DrivenReaderPage {
     List<({String label, String href})> toc =
         const <({String label, String href})>[],
     String chapterBody = '',
+    Set<int> imageChapters = const <int>{},
     ReaderViewMode viewMode = ReaderViewMode.paginated,
     Future<void> Function(FushiDatabase db, PreferencesRepository prefs)? seed,
     Future<void> Function(AppModel appModel)? beforeOpen,
@@ -103,7 +107,12 @@ class DrivenReaderPage {
     final PlatformServices platformServices = testPlatformServices();
     final PreferencesRepository prefsRepo = PreferencesRepository(db);
     final Directory book = Directory('${tmp.path}/book');
-    _writeBook(book, toc: toc, chapterBody: chapterBody);
+    _writeBook(
+      book,
+      toc: toc,
+      chapterBody: chapterBody,
+      imageChapters: imageChapters,
+    );
     await tester.runAsync(() async {
       await prefsRepo.loadFromDb();
       await db
@@ -161,6 +170,7 @@ class DrivenReaderPage {
     Directory book, {
     required List<({String label, String href})> toc,
     required String chapterBody,
+    required Set<int> imageChapters,
   }) {
     Directory('${book.path}/META-INF').createSync(recursive: true);
     File('${book.path}/META-INF/container.xml').writeAsStringSync(
@@ -192,7 +202,11 @@ class DrivenReaderPage {
       File('${book.path}/c$i.xhtml').writeAsStringSync(
         '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title>'
         '</head><body>'
-        '${chapterBody.isEmpty ? '<p>${'字' * chapterChars}</p>' : chapterBody}'
+        '${imageChapters.contains(i)
+            ? '<img src="i.png"/>'
+            : chapterBody.isEmpty
+            ? '<p>${'字' * chapterChars}</p>'
+            : chapterBody}'
         '</body></html>',
       );
     }
@@ -371,7 +385,11 @@ class _DrivenController extends PlatformInAppWebViewController {
     required URLRequest urlRequest,
     @Deprecated('unused') Uri? iosAllowingReadAccessTo,
     WebUri? allowingReadAccessTo,
-  }) async {}
+  }) async {
+    if (identical(driver._body, this) && driver.restoresBeforeLoadReturns) {
+      driver._emit('onRestoreComplete');
+    }
+  }
 
   @override
   Future<void> loadData({

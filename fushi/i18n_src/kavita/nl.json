@@ -41,6 +41,7 @@
   "kavita_name_hint": "Optioneel, standaard de hostnaam",
   "kavita_name_label": "Naam",
   "kavita_progress_conflict_body": "Dit apparaat is bij sectie ${local}, de Kavita-server bij sectie ${server}. Welke wil je bewaren?",
+  "kavita_progress_conflict_paused": "De voortgang wordt deze keer niet met Kavita gesynchroniseerd. De volgende keer dat je dit opent, wordt het opnieuw gevraagd",
   "kavita_progress_conflict_title": "Leesvoortgang verschilt",
   "kavita_progress_conflict_use_local": "Dit apparaat behouden",
   "kavita_progress_conflict_use_server": "Kavita gebruiken",
