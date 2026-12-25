@@ -309,6 +309,8 @@ Future<void> main(List<String> args) async {
   final String? part = Platform.environment[kHeavyAnalyzePartEnv];
   final String label = classified.kind == HeavyKind.analyze
       ? heavyAnalyzeLabel(command, part: part)
+      : cargo != null
+      ? heavyGuestLabel(guest!, cargo)
       : heavyRunLabel(command);
   final ({String key, String tree})? cache = await _resultCacheKey(
     kind: classified.kind,

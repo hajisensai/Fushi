@@ -248,9 +248,15 @@ void main() {
       built(DateTime.now().add(const Duration(minutes: 1)));
       expect(estimate(probe).heat, HeavyGuestHeat.built);
       expect(estimate(probe).ms, lessThanOrEqualTo(kHeavyGuestHotMs));
-      // Another test of the same package was never built.
+      // A new probe of the same crate: its dependencies are compiled.
       expect(
         estimate('cargo test -p fl_engine --test other').heat,
+        HeavyGuestHeat.changed,
+      );
+      put('$repo/crates/fl_engine/tests/other.rs', '');
+      expect(estimate('cargo test --test other').heat, HeavyGuestHeat.changed);
+      expect(
+        estimate('cargo test -p fl_tree --test other').heat,
         HeavyGuestHeat.cold,
       );
     });

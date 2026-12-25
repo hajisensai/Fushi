@@ -399,6 +399,13 @@ bool _isWindowsTest(HeavyGuestTarget t, String name) {
   });
 }
 
+/// Its name in --status and the logs: what is run, and of which checkout.
+String heavyGuestLabel(HeavyGuestTarget t, HeavyGuestCargo cargo) {
+  final String what = 'cargo ${cargo.verb} ${cargo.args.join(' ')}'.trim();
+  return '${what.length <= 90 ? what : '${what.substring(0, 90)}...'} '
+      '(${t.repo.id}: ${p.basename(t.root)})';
+}
+
 // ------------------------------------------------------------------- heat
 
 /// Up to this a run here is over before another machine has the snapshot: it
@@ -519,10 +526,8 @@ void appendHeavyGuestRun(Directory stateDir, HeavyGuestRun r) {
     environment: environment,
     cwd: cwd,
   );
-  int? last = _builtAtMs(
-    Directory('${target.path}/${_profileDir(cargo)}'),
-    cargo,
-  );
+  final Directory profile = Directory('${target.path}/${_profileDir(cargo)}');
+  int? last = _builtAtMs(profile, cargo);
   if (target.existsSync()) {
     for (final HeavyGuestRun r in runs) {
       if (r.root == t.root && r.build == build && r.atMs > (last ?? 0)) {
@@ -530,28 +535,73 @@ void appendHeavyGuestRun(Directory stateDir, HeavyGuestRun r) {
       }
     }
   }
-  final HeavyGuestHeat heat = last == null
-      ? HeavyGuestHeat.cold
-      : _sourceNewerThan(Directory(t.root), last)
+  final HeavyGuestHeat heat = last != null
+      ? _sourceNewerThan(Directory(t.root), last)
+            ? HeavyGuestHeat.changed
+            : HeavyGuestHeat.built
+      // A test file nobody built yet, of a crate whose others were: what it
+      // depends on is compiled.
+      : _crateBuilt(t, profile, cargo)
       ? HeavyGuestHeat.changed
-      : HeavyGuestHeat.built;
-  final List<int> like = <int>[
+      : HeavyGuestHeat.cold;
+  // Of runs just like it; with none, of the crate's other tests.
+  List<int> like(bool Function(HeavyGuestRun r) same) => <int>[
     for (final HeavyGuestRun r in runs)
-      if (r.repo == t.repo.id &&
-          r.build == build &&
-          r.filtered == cargo.filtered &&
-          r.heat == heat)
-        r.ms,
+      if (r.repo == t.repo.id && r.heat == heat && same(r)) r.ms,
   ];
-  final List<int> recent = like.length <= 5
-      ? like
-      : like.sublist(like.length - 5);
+  List<int> took = like(
+    (HeavyGuestRun r) => r.build == build && r.filtered == cargo.filtered,
+  );
+  if (took.isEmpty) {
+    took = like((HeavyGuestRun r) => _anyTest(r.build) == _anyTest(build));
+  }
+  final List<int> recent = took.length <= 5
+      ? took
+      : took.sublist(took.length - 5);
   recent.sort();
   return (
     heat: heat,
     ms: recent.isEmpty ? kHeavyGuestPriorMs[heat]! : recent[recent.length ~/ 2],
   );
 }
+
+/// A build key ([heavyGuestBuildKey]) without which test file it is of.
+String _anyTest(String build) =>
+    build.replaceAll(RegExp(r' --test=[^ ]+'), ' --test');
+
+/// Whether test binaries were built in [profile] of the crate that has the
+/// `--test` file [cargo] names.
+bool _crateBuilt(HeavyGuestTarget t, Directory profile, HeavyGuestCargo cargo) {
+  final String? test = _option(cargo, '--test');
+  if (cargo.verb != 'test' || test == null) return false;
+  final Directory crates = Directory('${t.root}/crates');
+  final String? package =
+      _option(cargo, '--package') ??
+      (!crates.existsSync()
+          ? null
+          : crates
+                .listSync()
+                .map((FileSystemEntity e) => e.path)
+                .where((String d) => File('$d/tests/$test.rs').existsSync())
+                .map(p.basename)
+                .firstOrNull);
+  final Directory marks = Directory('${profile.path}/.fingerprint');
+  if (package == null || !marks.existsSync()) return false;
+  return marks.listSync().whereType<Directory>().any((Directory d) {
+    final String name = p.basename(d.path);
+    final int dash = name.lastIndexOf('-');
+    return dash > 0 &&
+        name.substring(0, dash) == package &&
+        d.listSync().any(
+          (FileSystemEntity f) => p.basename(f.path).startsWith('test-'),
+        );
+  });
+}
+
+String? _option(HeavyGuestCargo cargo, String name) => cargo.args
+    .where((String a) => a.startsWith('$name='))
+    .map((String a) => a.substring(name.length + 1))
+    .firstOrNull;
 
 Directory _targetDir(
   HeavyGuestTarget t,
@@ -596,12 +646,8 @@ String _profileDir(HeavyGuestCargo cargo) {
 /// whole workspace has. Those go by the runs on record.
 int? _builtAtMs(Directory profile, HeavyGuestCargo cargo) {
   if (cargo.verb != 'test') return null;
-  String? value(String option) => cargo.args
-      .where((String a) => a.startsWith('$option='))
-      .map((String a) => a.substring(option.length + 1))
-      .firstOrNull;
-  final String? package = value('--package');
-  final String? test = value('--test');
+  final String? package = _option(cargo, '--package');
+  final String? test = _option(cargo, '--test');
   if (package == null && test == null) return null;
   final Directory marks = Directory('${profile.path}/.fingerprint');
   if (!marks.existsSync()) return null;
