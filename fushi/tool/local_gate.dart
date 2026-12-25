@@ -163,11 +163,7 @@ import 'sched/sched_model.dart'
         kSchedPriorityEnv,
         localGatePriority;
 import 'sched/sched_remote_cloud.dart'
-    show
-        schedAssistUnits,
-        schedCloudAssistMachines,
-        schedCloudAssistNodeNames,
-        schedCloudCounts;
+    show schedAssistUnits, schedCloudAssistNodeNames, schedCloudCounts;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'sched/sched_worker_config.dart';
 import 'test_flow/cloud_credit.dart';
@@ -1507,9 +1503,30 @@ Map<String, String> gateCloudEnvironment(bool assist, Iterable<String> nodes) {
   };
 }
 
-/// The first scheduler generation whose clients say that a run, one in a
-/// hosted shard's place included, may go to a cloud machine.
-const int _kCloudClientGeneration = 58;
+/// Which of [nodes] a checkout whose scheduler is of [generation] can name
+/// (its dist_test.dart parses --workers itself) and ask for. This gate and the
+/// shared scheduler may know a cloud provider that the checkout predates
+/// ([SchedCloudProvider.since]); null: not even its generation is known.
+List<String> gateNodesKnownTo(int? generation, Iterable<String> nodes) =>
+    <String>[
+      for (final String node in nodes)
+        if ((SchedCloudProvider.ofNode(node)?.since ?? 0) <= (generation ?? 0))
+          node,
+    ];
+
+/// The cloud nodes that may count for a merge gate of the checkout [app]
+/// and that it knows ([gateNodesKnownTo]).
+List<String> _gateCloudNodes(String app) {
+  final File record = File('$app/tool/$kSchedGenerationFile');
+  return gateNodesKnownTo(
+    record.existsSync()
+        ? schedParseGenerationRecord(record.readAsStringSync())?.generation
+        : null,
+    schedCloudAssistNodeNames(
+      heavyOffloadConfig(Platform.environment, _toolApp),
+    ),
+  );
+}
 
 /// Whether the gated commit, whose scheduler is in [toolDir], should talk to
 /// this machine's shared scheduler although develop has a newer one by now.
@@ -1530,7 +1547,7 @@ bool gateHeadUsesShared(
   final SchedReleased? now = released(toolDir);
   return head != null &&
       now != null &&
-      head.generation >= _kCloudClientGeneration &&
+      head.generation >= SchedCloudProvider.claude.since &&
       head.generation < now.generation;
 }
 
@@ -1546,14 +1563,6 @@ bool _gateOnCloud(LocalGateOptions options) =>
 /// the parts would keep busier than one whole run (each resolves most of the
 /// app again). Empty: none.
 List<String> _gateOtherNodes(String app) {
-  // The target checkout parses --workers itself. Older clients cannot name
-  // Codex nodes, even if this gate and the shared daemon both know them.
-  final File record = File('$app/tool/$kSchedGenerationFile');
-  final bool canNameCodex =
-      record.existsSync() &&
-      (schedParseGenerationRecord(record.readAsStringSync())?.generation ??
-              0) >=
-          68;
   final String? config = heavyOffloadConfig(Platform.environment, _toolApp);
   if (config == null) return const <String>[];
   try {
@@ -1562,25 +1571,27 @@ List<String> _gateOtherNodes(String app) {
         File(config).readAsStringSync(),
       ))
         if (w.kind != DistWorkerKind.local) w.name,
-      for (final String node in schedCloudAssistNodeNames(config))
-        if (canNameCodex ||
-            SchedCloudProvider.ofNode(node) != SchedCloudProvider.codex)
-          node,
+      ..._gateCloudNodes(app),
     ];
   } on DistConfigError {
     return const <String>[];
   }
 }
 
-/// Whether the cloud machines can run anything of a commit with the scheduler
-/// [head] while [released] is develop's, as assistance. A commit that changes
+/// Whether the cloud machines [nodes] can run anything of a commit with the
+/// scheduler [head] while [released] is develop's, as assistance: one of them
+/// must be known to it, or its units would run on this machine. A commit that changes
 /// the scheduler gets one of its own: the shared one it hands its jobs to
 /// does not know them for assistance (kSchedAssistPurpose), and would run
 /// them here too, before the work somebody waits for.
-bool assistReachesCloud(SchedReleased? head, SchedReleased? released) =>
+bool assistReachesCloud(
+  SchedReleased? head,
+  SchedReleased? released,
+  Iterable<String> nodes,
+) =>
     head != null &&
     released != null &&
-    head.generation >= _kCloudClientGeneration &&
+    gateNodesKnownTo(head.generation, nodes).isNotEmpty &&
     (head.generation < released.generation || head == released);
 
 /// The app directory of this very script.
@@ -2043,7 +2054,10 @@ Future<int> _gate(LocalGateOptions o) async {
       stdout.writeln('LOCAL ASSIST: no shared full suite on $sha');
       return 1;
     }
-    if (schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp))) {
+    final Iterable<String> nodes = schedCloudAssistNodeNames(
+      heavyOffloadConfig(Platform.environment, _toolApp),
+    );
+    if (nodes.isNotEmpty) {
       final ProcessResult record = Process.runSync('git', <String>[
         'show',
         '$sha:fushi/tool/$kSchedGenerationFile',
@@ -2053,6 +2067,7 @@ Future<int> _gate(LocalGateOptions o) async {
             ? schedParseGenerationRecord('${record.stdout}')
             : null,
         schedReadReleased('$_toolApp/tool'),
+        nodes,
       )) {
         stdout.writeln(
           'LOCAL ASSIST: the scheduler of $sha is not one that hands work to '
@@ -3383,9 +3398,8 @@ Future<GateVerdict> _runUnits({
     queuedOnly: o.assistHosted,
     width: o.assistHosted
         ? schedAssistUnits(
-            schedCloudAssistMachines(
-              heavyOffloadConfig(Platform.environment, _toolApp),
-            ),
+            // Those this commit's own scheduler can ask for.
+            _gateCloudNodes(app).length,
           )
         : kLocalGateUnitConcurrency,
     readPlacement: () async {

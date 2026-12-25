@@ -4341,9 +4341,13 @@ void main() {
     test('a private checkout\'s jobs reach the cloud machines when its own '
         'client may use them, and only then (BUG-6499)', () async {
       final _FakeCloud cloud = _FakeCloud('cloud-1')..away = true;
-      await startDaemon(remotes: <SchedRemote>[cloud], place: schedPlace);
+      final _FakeCloud codex = _FakeCloud('codex-1')..away = true;
+      await startDaemon(
+        remotes: <SchedRemote>[cloud, codex],
+        place: schedPlace,
+      );
       await startDaemon(stateName: 'sched-dev/p', drivesRemotes: false);
-      Future<void> submit({required bool cloudOk}) async {
+      Future<void> submit(Set<SchedCloudProvider> may) async {
         final SchedClient c = SchedClient.privateScope(
           own: (await schedConnectAt(
             Directory('${tmp.path}/sched-dev/p'),
@@ -4354,7 +4358,7 @@ void main() {
             toolDir: tmp.path,
             environment: env(),
             distConfig: configPath(),
-            cloudOk: cloudOk,
+            cloudProviders: may,
             released: (String _) =>
                 (generation: kSchedGeneration, behaviourHash: 'x'),
           ),
@@ -4363,15 +4367,24 @@ void main() {
         collect(c.submit(jobReq(60, localAllowed: false, weightMs: 60000)));
       }
 
-      await submit(cloudOk: false);
+      await submit(<SchedCloudProvider>{});
       await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect((cloud.asked, codex.asked), (0, 0));
+      await submit(<SchedCloudProvider>{SchedCloudProvider.codex});
+      await _until(() => codex.asked > 0);
       expect(cloud.asked, 0);
-      await submit(cloudOk: true);
+      await submit(SchedCloudProvider.values.toSet());
       await _until(() => cloud.asked > 0);
     });
 
     test('a shared daemon older than that still takes the jobs, without '
-        'the cloud machines (BUG-6499)', () async {
+        'the cloud machines it does not know (BUG-6499)', () async {
+      // Generation 70 knows Claude's alone, 69 none.
+      int generation = 69;
+      Set<String> known() => <String>{
+        kSchedDelegatePurpose,
+        if (generation >= 70) '$kSchedDelegatePurpose$kSchedCloudPurposeSuffix',
+      };
       final ServerSocket old = await ServerSocket.bind(
         InternetAddress.loopbackIPv4,
         0,
@@ -4384,10 +4397,10 @@ void main() {
           if (m['t'] != 'hello') return;
           purposes.add(m['purpose']);
           w.send(
-            m['purpose'] == kSchedDelegatePurpose
+            known().contains(m['purpose'])
                 ? schedMessage('welcome', <String, Object?>{
                     'proto': kSchedProtocol,
-                    'generation': 69,
+                    'generation': generation,
                     'pid': pid,
                     'session': 's1',
                     'hash': 'h',
@@ -4395,8 +4408,8 @@ void main() {
                   })
                 : schedMessage('refuse', <String, Object?>{
                     'proto': kSchedProtocol,
-                    'generation': 69,
-                    'why': 'newer generation 70: retire this daemon',
+                    'generation': generation,
+                    'why': 'newer generation 71: retire this daemon',
                   }),
           );
         });
@@ -4414,19 +4427,30 @@ void main() {
           ).toJson(),
         ),
       );
-      final SchedDelegateHello hello = await SchedDelegateLink(
-        heavyDir: tmp,
-        toolDir: null,
-        environment: env(),
-        distConfig: null,
-        cloudOk: true,
-      ).link();
-      expect(hello.why, isNull);
-      expect(hello.client, isNotNull);
-      clients.add(hello.client!);
-      expect(purposes, <String>[
-        '$kSchedDelegatePurpose$kSchedCloudPurposeSuffix',
-        kSchedDelegatePurpose,
+      Future<List<Object?>> said() async {
+        purposes.clear();
+        final SchedDelegateHello hello = await SchedDelegateLink(
+          heavyDir: tmp,
+          toolDir: null,
+          environment: env(),
+          distConfig: null,
+          cloudProviders: SchedCloudProvider.values.toSet(),
+        ).link();
+        expect(hello.why, isNull);
+        expect(hello.client, isNotNull);
+        clients.add(hello.client!);
+        return <Object?>[...purposes];
+      }
+
+      expect(await said(), <String>[
+        'delegate +codex +cloud',
+        'delegate +cloud',
+        'delegate',
+      ]);
+      generation = 70;
+      expect(await said(), <String>[
+        'delegate +codex +cloud',
+        'delegate +cloud',
       ]);
     });
 

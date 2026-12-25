@@ -684,15 +684,35 @@ void main() {
 
   test('替 GitHub 跑分片：提交自己改了调度器、或旧到不会说可以上云，就不接', () {
     const SchedReleased now = (generation: 60, behaviourHash: 'y');
+    const List<String> nodes = <String>['cloud-1', 'codex-1'];
     bool takes(int head, {String hash = 'x'}) =>
-        assistReachesCloud((generation: head, behaviourHash: hash), now);
+        assistReachesCloud((generation: head, behaviourHash: hash), now, nodes);
     expect(takes(60, hash: 'y'), isTrue);
     expect(takes(59), isTrue);
     expect(takes(57), isFalse);
     expect(takes(60), isFalse);
     expect(takes(61), isFalse);
-    expect(assistReachesCloud(null, now), isFalse);
-    expect(assistReachesCloud(now, null), isFalse);
+    expect(assistReachesCloud(null, now, nodes), isFalse);
+    expect(assistReachesCloud(now, null, nodes), isFalse);
+  });
+
+  test('被验检出不认识的云端节点不点它的名；一台都不认识就不接分片', () {
+    const List<String> nodes = <String>['mac', 'cloud-1', 'codex-1'];
+    expect(gateNodesKnownTo(null, nodes), <String>['mac']);
+    expect(gateNodesKnownTo(57, nodes), <String>['mac']);
+    for (final int older in <int>[68, 69, 70]) {
+      expect(gateNodesKnownTo(older, nodes), <String>['mac', 'cloud-1']);
+    }
+    expect(gateNodesKnownTo(71, nodes), nodes);
+    expect(gateNodesKnownTo(kSchedGeneration, nodes), nodes);
+
+    bool takes(int head) => assistReachesCloud(
+      (generation: head, behaviourHash: 'x'),
+      (generation: 72, behaviourHash: 'y'),
+      <String>['codex-1'],
+    );
+    expect(takes(70), isFalse, reason: '会全压在本机上跑');
+    expect(takes(71), isTrue);
   });
 
   group('judgeDistAnalyze', () {

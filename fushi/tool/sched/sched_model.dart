@@ -94,11 +94,20 @@ enum SchedPriority {
 /// The same spelling must identify a cloud result to the scheduler and to
 /// the gate that checks its event log. Only the slot number varies.
 enum SchedCloudProvider {
-  claude('cloud'),
-  codex('codex');
+  claude('cloud', since: 58),
+  codex('codex', since: 71);
 
-  const SchedCloudProvider(this.prefix);
+  const SchedCloudProvider(this.prefix, {required this.since});
   final String prefix;
+
+  /// The first scheduler generation (sched_protocol.dart kSchedGeneration)
+  /// whose clients can name this provider's nodes and say that a run, one in
+  /// a hosted shard's place included, may go to them.
+  final int since;
+
+  /// Ends the hello purpose of a client whose jobs may go to it
+  /// ([schedPurposeWith]).
+  String get purposeSuffix => ' +$prefix';
 
   String nodeName(int machine) => '$prefix-$machine';
 
@@ -133,7 +142,6 @@ const String kSchedAssistCloudEnv = 'FUSHI_SCHED_ASSIST_CLOUD';
 /// alone, even when that gate talks to a new daemon via a shared scheduler.
 /// An older dist_test ignores the new variable and can only request Claude.
 const String kSchedGateCodexEnv = 'FUSHI_SCHED_GATE_CODEX';
-const String _codexSuffix = ' +codex';
 
 String schedPurpose(String purpose, Map<String, String> environment) {
   final bool assist = purpose == kSchedAssistPurpose;
@@ -146,32 +154,44 @@ String schedPurpose(String purpose, Map<String, String> environment) {
           !environment.containsKey(kSchedPriorityEnv) &&
           !environment.containsKey(kSchedNoCloudEnv) &&
           !environment.containsKey(kSchedGateCodexEnv));
-  return '$purpose${codex ? _codexSuffix : ''}${claude ? kSchedCloudPurposeSuffix : ''}';
+  return schedPurposeWith(purpose, <SchedCloudProvider>{
+    if (claude) SchedCloudProvider.claude,
+    if (codex) SchedCloudProvider.codex,
+  });
 }
 
-Set<SchedCloudProvider> schedCloudProviders(String purpose) {
-  if (purpose.endsWith('$_codexSuffix$kSchedCloudPurposeSuffix')) {
-    return const <SchedCloudProvider>{
-      SchedCloudProvider.claude,
-      SchedCloudProvider.codex,
-    };
+/// The one spelling of a hello purpose whose jobs may go to [providers]'
+/// machines, read back by [schedPurposeParts]. Claude's word comes last: a
+/// daemon that knows no other looks for it at the end
+/// ([kSchedCloudPurposeSuffix]).
+String schedPurposeWith(String base, Set<SchedCloudProvider> providers) =>
+    <String>[
+      base,
+      for (final SchedCloudProvider p in SchedCloudProvider.values.reversed)
+        if (providers.contains(p)) p.purposeSuffix,
+    ].join();
+
+/// What a client is ([base]) and the cloud machines its jobs may go to.
+({String base, Set<SchedCloudProvider> providers}) schedPurposeParts(
+  String purpose,
+) {
+  String base = purpose;
+  final Set<SchedCloudProvider> providers = <SchedCloudProvider>{};
+  for (final SchedCloudProvider p in SchedCloudProvider.values) {
+    if (!base.endsWith(p.purposeSuffix)) continue;
+    base = base.substring(0, base.length - p.purposeSuffix.length);
+    providers.add(p);
   }
-  if (purpose.endsWith(kSchedCloudPurposeSuffix)) {
-    return const <SchedCloudProvider>{SchedCloudProvider.claude};
-  }
-  if (purpose.endsWith(_codexSuffix)) {
-    return const <SchedCloudProvider>{SchedCloudProvider.codex};
-  }
-  return const <SchedCloudProvider>{};
+  return (base: base, providers: providers);
 }
+
+Set<SchedCloudProvider> schedCloudProviders(String purpose) =>
+    schedPurposeParts(purpose).providers;
 
 /// Whether a session of hello [purpose] runs a unit in a hosted shard's
 /// place, with or without the cloud machines.
 bool schedAssists(String purpose) =>
-    purpose == kSchedAssistPurpose ||
-    purpose == '$kSchedAssistPurpose$kSchedCloudPurposeSuffix' ||
-    purpose == '$kSchedAssistPurpose$_codexSuffix' ||
-    purpose == '$kSchedAssistPurpose$_codexSuffix$kSchedCloudPurposeSuffix';
+    schedPurposeParts(purpose).base == kSchedAssistPurpose;
 
 /// Suites of the app that come out differently on a cloud machine because of
 /// the machine, not the code, and what about it: they run elsewhere, so that

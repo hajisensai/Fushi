@@ -530,7 +530,7 @@ Future<SchedClient> _connect({
       toolDir: toolDir,
       environment: env,
       distConfig: distConfig,
-      cloudOk: purpose.endsWith(kSchedCloudPurposeSuffix),
+      cloudProviders: schedCloudProviders(purpose),
       log: log,
     ),
   );
@@ -625,7 +625,11 @@ Future<SchedClient?> schedDelegateExisting(Directory heavyDir) async {
     Directory('${heavyDir.path}/sched'),
   );
   if (ep == null) return null;
-  return (await _helloDelegate(ep, null, cloudOk: false)).hello.client;
+  return (await _helloDelegate(
+    ep,
+    null,
+    const <SchedCloudProvider>{},
+  )).hello.client;
 }
 
 /// Whether [r] may run on another machine: it has a snapshot to send and
@@ -692,7 +696,7 @@ class SchedDelegateLink {
     required this.toolDir,
     required this.environment,
     required this.distConfig,
-    this.cloudOk = false,
+    this.cloudProviders = const <SchedCloudProvider>{},
     this.log,
     SchedReleased? Function(String toolDir)? released,
     SchedEnsureReleasedFn? ensureReleased,
@@ -709,9 +713,9 @@ class SchedDelegateLink {
   final Map<String, String> environment;
   final String? distConfig;
 
-  /// Whether this client's jobs may go to a cloud machine (its own purpose
-  /// ends with kSchedCloudPurposeSuffix): the shared daemon is told.
-  final bool cloudOk;
+  /// The cloud machines this client's jobs may go to (its own purpose names
+  /// them, schedCloudProviders): the shared daemon is told.
+  final Set<SchedCloudProvider> cloudProviders;
   final void Function(String line)? log;
   final SchedReleased? Function(String toolDir) _released;
   final SchedEnsureReleasedFn _ensureReleased;
@@ -774,29 +778,40 @@ class SchedDelegateLink {
     if (ep == null) {
       return (client: null, generation: null, why: 'no shared scheduler runs');
     }
-    if (cloudOk) {
+    // An older daemon knows fewer of them: the latest one it may not know is
+    // left out until it understands. The plain purpose is known to all.
+    final List<SchedCloudProvider> named = <SchedCloudProvider>[
+      for (final SchedCloudProvider p in SchedCloudProvider.values)
+        if (cloudProviders.contains(p)) p,
+    ];
+    while (named.isNotEmpty) {
       final ({SchedDelegateHello hello, bool understood}) r =
-          await _helloDelegate(ep, distConfig, cloudOk: true);
+          await _helloDelegate(ep, distConfig, named.toSet());
       if (r.understood) return r.hello;
       log?.call(
         'sched: the shared scheduler (generation ${r.hello.generation}) is '
-        'older than delegated jobs on cloud machines: these get none',
+        'older than delegated jobs on ${named.removeLast().prefix}-N: these '
+        'get none',
       );
     }
-    return (await _helloDelegate(ep, distConfig, cloudOk: false)).hello;
+    return (await _helloDelegate(
+      ep,
+      distConfig,
+      const <SchedCloudProvider>{},
+    )).hello;
   }
 }
 
 /// A delegate hello to [ep] (kSchedDelegatePurpose): accepted whatever this
 /// client's generation when the daemon speaks kSchedDelegateProtocol.
 /// `understood` is false when the daemon answered, but not as to a delegating
-/// client: one before generation 70 does not know the purpose with
-/// kSchedCloudPurposeSuffix ([cloudOk]) for one.
+/// client: one before generation 70 does not know the purpose with a cloud
+/// provider ([providers]) behind it, one of 70 only with Claude.
 Future<({SchedDelegateHello hello, bool understood})> _helloDelegate(
   SchedEndpoint ep,
-  String? distConfig, {
-  required bool cloudOk,
-}) async {
+  String? distConfig,
+  Set<SchedCloudProvider> providers,
+) async {
   ({SchedDelegateHello hello, bool understood}) answer(
     SchedDelegateHello hello, {
     bool understood = true,
@@ -823,8 +838,7 @@ Future<({SchedDelegateHello hello, bool understood})> _helloDelegate(
       'generation': kSchedGeneration,
       'token': ep.token,
       'pid': pid,
-      'purpose':
-          '$kSchedDelegatePurpose${cloudOk ? kSchedCloudPurposeSuffix : ''}',
+      'purpose': schedPurposeWith(kSchedDelegatePurpose, providers),
       'distConfig': distConfig,
       'delegate': kSchedDelegateProtocol,
     }),
