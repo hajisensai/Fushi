@@ -69,6 +69,7 @@ class KavitaProgressSync {
     int? agreedPage,
     int? ruledPage,
     bool declined = false,
+    int? heldPage,
     int? restingPage,
     bool pageCountVerified = true,
     int Function()? nowMs,
@@ -76,6 +77,7 @@ class KavitaProgressSync {
     this.onServerNewer,
     this.onPageCountMismatch,
     this.onPushFailed,
+    this.onDeclined,
     RemoteProgressOwnership? ownership,
   }) : _api = api,
        _ownership =
@@ -83,6 +85,7 @@ class KavitaProgressSync {
        _agreed = agreedPage,
        _ruled = ruledPage,
        _declined = declined,
+       _held = heldPage,
        _restingPage = restingPage,
        _pageCountVerified = pageCountVerified,
        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
@@ -111,6 +114,9 @@ class KavitaProgressSync {
   /// 一次推送（含推送前校验、标已读）失败时回调；失败本身照旧按退避重排，不抛给
   /// [flush] 的调用方。调用方据此记诊断，不然离线 / 服务器报错时推送失败无迹可查。
   final void Function(Object error, StackTrace stack)? onPushFailed;
+
+  /// 用户没选、或选了却没跳成：本会话从此不再推（[decline]）。界面据此说明一句。
+  final void Function()? onDeclined;
   final int Function() _nowMs;
 
   /// 两侧上次一致的页（调用方存着的基线，或对账时确认的）；从没一致过为 null。
@@ -122,6 +128,11 @@ class KavitaProgressSync {
   /// 冲突弹窗给用户看过、但没选，或选了 Kavita 却没能跳过去：两边原样保留，本会话不再推。
   /// 之后的翻页不是选择，本地进度照常由阅读器保存，下次打开再问。
   bool _declined;
+
+  /// 采用了服务器停着的这一页，但有声书没能一起过来：按下播放，正文会被带回音频的旧章。
+  /// 用户自己从这里翻走之前它不算一致的页，音频带出来的页因此要先问，不静默盖掉服务器。
+  int? _held;
+  int? get heldPage => _held;
 
   /// 正在等阅读器跳到服务器的页（[adoptServerPage]）：此刻报上来的页都不是用户翻的，也不推。
   bool _adopting = false;
@@ -160,8 +171,9 @@ class KavitaProgressSync {
   bool get hasPending => _pendingPage != null || _needsMarkRead;
   int get failureCount => _failures;
 
-  /// 两侧上次一致的页：本会话期间确认的比接手时的基线新。
-  int? get agreedPage => _ownership.confirmedPage ?? _agreed;
+  /// 两侧上次一致的页：本会话期间确认的比接手时的基线新。[heldPage] 未落定时没有。
+  int? get agreedPage =>
+      _held != null ? null : _ownership.confirmedPage ?? _agreed;
 
   /// 本会话期间已有写入被服务器确认：开章时读到的两侧状态都过时了。
   bool get hasConfirmed => _ownership.confirmedPage != null;
@@ -178,6 +190,7 @@ class KavitaProgressSync {
 
   /// 读到两侧都停在 [page]：它就是一致的页。
   void confirmInSync(int page) {
+    _held = null;
     _ownership.confirmAgreed(page);
     acceptRuling();
   }
@@ -187,10 +200,13 @@ class KavitaProgressSync {
   ///
   /// 顺序不能反：先认作一致、阅读器却没跳，它下一次报旧位置就会被当成用户翻的页推上去，盖掉
   /// 用户刚选的那一边。
+  ///
+  /// [hold]（跳完再问）为 true 时只算采用、不认作一致，见 [heldPage]。
   Future<bool> adoptServerPage(
     int page, {
     required Future<bool> Function() jump,
     required Future<bool> Function() land,
+    bool Function()? hold,
   }) async {
     if (_disposed || _adopting) return false;
     _adopting = true;
@@ -203,7 +219,12 @@ class KavitaProgressSync {
     } finally {
       _adopting = false;
       if (adopted) {
-        confirmInSync(page);
+        if (hold?.call() ?? false) {
+          _held = page;
+          acceptRuling();
+        } else {
+          confirmInSync(page);
+        }
         _dropPending();
         _needsMarkRead = false;
         _turned = false;
@@ -220,6 +241,7 @@ class KavitaProgressSync {
   void acceptRuling({int? ruledPage}) {
     _rulings++;
     _ruled = ruledPage;
+    if (ruledPage != null) _held = null;
     if (_pendingUnturned) _dropPending();
   }
 
@@ -232,6 +254,7 @@ class KavitaProgressSync {
     _needsMarkRead = false;
     _timer?.cancel();
     _timer = null;
+    onDeclined?.call();
   }
 
   /// 此刻报上来的页不推：已释放、页数对不上、没谈拢、正在跳去服务器的页。
@@ -270,7 +293,7 @@ class KavitaProgressSync {
       if (!readToEnd && (atLanding || page == _restingPage)) return;
       _turned = true;
     }
-    if (_alreadyAgreed(page) && !_needsMarkRead) {
+    if (page == _held || (_alreadyAgreed(page) && !_needsMarkRead)) {
       // 翻回已推的页：撤销可能排队的旧页。
       _dropPending();
       _timer?.cancel();
@@ -361,6 +384,7 @@ class KavitaProgressSync {
           );
         }
         _ownership.confirmAgreed(page);
+        _held = null;
         _ruled = null;
         // 只清掉刚推出去的这一页；推送期间又翻页会写进 _pendingPage。
         if (_pendingPage == page) _dropPending();

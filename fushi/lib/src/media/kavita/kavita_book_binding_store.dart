@@ -64,21 +64,28 @@ class KavitaBookBindingStore {
 
   /// 采用服务器停着的 [page]：写成本地位置并记成一致的页。决定是对着 [decidedAgainst] 做
   /// 的，写入时本地已被别的写者改写就作废，返回 false。
+  ///
+  /// [section] 是这一页在阅读器里落在的章（被并进后一章的单图片章没有自己的页），缺省同
+  /// [page]。[held] = 先不记一致，等 `KavitaEpubSyncSession.settleLanding`（有声书还留在
+  /// 旧章，见 `KavitaProgressSync.heldPage`）。
   Future<bool> adoptServerPage(
     EpubBookRow row, {
     required int page,
+    int? section,
+    bool held = false,
     required DateTime? serverAt,
     required ReaderPositionRow? decidedAgainst,
   }) async {
     final bool written = (await ReaderProgressStore(_db).commit(
       _serverProgressWrite(
         bookUid: row.uid,
-        page: page,
+        page: section ?? page,
         serverAt: serverAt,
         decidedAgainst: decidedAgainst,
       ),
     )).written;
-    if (written) await _recordSync(row.bookKey, pulled: true, page: page);
+    if (written && !held)
+      await _recordSync(row.bookKey, pulled: true, page: page);
     return written;
   }
 

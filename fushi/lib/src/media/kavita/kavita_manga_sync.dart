@@ -170,6 +170,8 @@ class KavitaMangaSyncSession {
   ///
   /// 网络 / 解析失败不抛错，按「不同步本章」或「离线放行」处理。
   ///
+  /// [onSyncPaused]：用户没选（或选了没跳成），本会话不再上传。
+  ///
   /// [reachability] 记着这台服务器不可达时不等拉取（见 [KavitaReachability]）；
   /// 缺省用进程级的 [KavitaReachability.session]。
   static Future<KavitaMangaSyncSession?> attach({
@@ -181,6 +183,7 @@ class KavitaMangaSyncSession {
     required KavitaApi Function(KavitaServerConfig) apiFor,
     required KavitaMangaSyncStampStore stamps,
     KavitaMangaConflictPrompt? promptConflict,
+    void Function()? onSyncPaused,
     KavitaReachability? reachability,
     Duration pullTimeout = kPullTimeout,
     Duration debounce = const Duration(seconds: 10),
@@ -335,6 +338,7 @@ class KavitaMangaSyncSession {
         case KavitaSyncAction.conflict:
           // 没谈拢：两边原样保留，下次还问。
           declined = ruling.asked;
+          if (declined) onSyncPaused?.call();
       }
     } else {
       // 没对上账：上次一致之后动过的本地页交给本会话，先校验再推（探针随后对上账的，
@@ -359,6 +363,7 @@ class KavitaMangaSyncSession {
       agreedPage: agreedPage,
       ruledPage: ruledPage,
       declined: declined,
+      onDeclined: onSyncPaused,
       restingPage: adoptedPage ?? local?.lastPage ?? 0,
       ownership: ownership,
       nowMs: now,

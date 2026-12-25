@@ -29,6 +29,11 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
               );
             },
         jumpTo: _jumpToKavitaSection,
+        sectionHost: _sectionLayoutReady.future.then((_) => _resolveNavChapter),
+        holdLanding: true,
+        onSyncPaused: () {
+          if (mounted) showKavitaSyncPausedToast();
+        },
         onSectionCountMismatch: (int serverSections, int localSections) {
           if (!mounted) return;
           FushiToast.show(
@@ -50,42 +55,54 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
     }
   }
 
-  /// 用户读到一半选了「使用 Kavita」：跳到第 [index] 章，确认到位才返回 true。
+  /// 用户读到一半选了「使用 Kavita」：跳到第 [index] 章，确认到位才算。
   ///
   /// 等同用户亲手跳章，不走 [_onExternalLanding] 那套让位规则。但手动跳章只在音频念完当前句
-  /// 之前算数，之后跟读又把正文拉回音频所在的旧章；所以正在跟读时音频一起跳过去，与有声书
-  /// 面板「章节」相同，歌词模式下的跳章也本来就是跳音频。
-  Future<bool> _jumpToKavitaSection(int index) async {
+  /// 之前算数，之后跟读又把正文拉回音频所在的旧章；暂停着的，一按播放也会拉回去。所以有声书
+  /// 不论在不在播都一起定到那一章，与有声书面板「章节」相同，播放 / 暂停照旧。
+  Future<KavitaReaderLanding> _jumpToKavitaSection(int index) async {
     // 来源回看 / 临时浏览期间的位置不是阅读进度。
-    if (!mounted || _suppressPositionPersist) return false;
+    if (!mounted || _suppressPositionPersist) {
+      return KavitaReaderLanding.refused;
+    }
+    // 被并进后一章的单图片章没有自己的页。
+    index = _resolveNavChapter(index);
     await _recordTextJumpDeparture(source: JumpSource.chapter);
-    if (!mounted) return false;
+    if (!mounted) return KavitaReaderLanding.refused;
     final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (_lyrics.mode) {
       final AudioCue? first = _firstCueOfSection(index);
       if (ctrl != null && first != null) {
         await ctrl.skipToCue(first, jumpSource: JumpSource.chapter);
-        if (!mounted) return false;
+        if (!mounted) return KavitaReaderLanding.refused;
         if (_readingPositionFromCurrentCue()?.section == index) {
           _syncPositionFromCurrentCue();
-          return true;
+          return KavitaReaderLanding.landed;
         }
       }
       // 歌词里没有这一章（或那一句定不出阅读位置）：只有正文到得了。
       await _toggleLyricsMode();
-      if (!mounted || _lyrics.mode) return false;
+      if (!mounted || _lyrics.mode) return KavitaReaderLanding.refused;
     }
+    // 装载途中音频会停下 / 让位，跟不跟读按跳之前算。
     final bool audioLeads = ctrl != null && _audioLeadsReading(ctrl);
-    if (audioLeads) ctrl.holdCrossChapterUntilCallerSeek();
+    ctrl?.holdCrossChapterUntilCallerSeek();
     bool landed = false;
     try {
       landed = await _navigateToChapterAndWait(index, manual: true);
     } finally {
-      if (audioLeads && !landed) ctrl.releaseCallerSeekHold();
+      if (!landed) ctrl?.releaseCallerSeekHold();
     }
-    if (!landed || !mounted) return false;
-    if (audioLeads) await _bringAudioToSection(ctrl, index);
-    return mounted && _currentChapter == _resolveNavChapter(index);
+    if (!landed || !mounted) return KavitaReaderLanding.refused;
+    final bool audioLanded =
+        ctrl == null ||
+        await _bringAudioToSection(ctrl, index, audioLeads: audioLeads);
+    if (!mounted || _currentChapter != index) {
+      return KavitaReaderLanding.refused;
+    }
+    return audioLanded
+        ? KavitaReaderLanding.landed
+        : KavitaReaderLanding.landedWithoutAudio;
   }
 
   /// 正文此刻跟着音频走：正在跟读，或只是被查词按住、关掉弹窗就续播。
@@ -93,34 +110,49 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
       ctrl.shouldRevealCurrentCue ||
       (ctrl.followAudio.value && _audiobook.playbackHeldForLookup);
 
-  /// 正文已定在第 [index] 章：把音频也定到该章首句。该章没有句子、或音频定不过去时停下音频，
-  /// 否则它念到下一句又把正文拉回旧章。
-  Future<void> _bringAudioToSection(
+  /// 正文定在第 [index] 章：把音频也定到该章首句，播放 / 暂停照旧，返回音频是否在那一章。
+  ///
+  /// 该章没有句子、或音频定不过去时，[audioLeads]（正文正跟着它走）的停下，否则它念到下一句
+  /// 又把正文拉回旧章；之后再按播放的由 [KavitaEpubSyncSession.heldSection] 兜着，不静默上传。
+  Future<bool> _bringAudioToSection(
     AudiobookPlayerController ctrl,
-    int index,
-  ) async {
-    final AudioCue? first = _firstCueOfSection(index);
-    if (first != null) {
-      await ctrl.skipToCue(
-        first,
-        callerPositionsReader: true,
-        jumpSource: JumpSource.chapter,
-      );
-      if (!mounted) return;
-      final AudioCue? now = ctrl.currentCue;
-      if (now != null && _cueIsInSection(now, index)) {
-        if (_cueOwnsReadingPosition) _syncPositionFromCurrentCue();
-        return;
+    int index, {
+    required bool audioLeads,
+  }) async {
+    if (!_audioIsInSection(ctrl, index)) {
+      final AudioCue? first = _firstCueOfSection(index);
+      if (first != null) {
+        await ctrl.skipToCue(
+          first,
+          callerPositionsReader: true,
+          jumpSource: JumpSource.chapter,
+        );
+        if (!mounted) return false;
       }
+    }
+    if (_audioIsInSection(ctrl, index)) {
+      ctrl.releaseCallerSeekHold();
+      if (_cueOwnsReadingPosition) _syncPositionFromCurrentCue();
+      return true;
     }
     // 停下的那一句仍在旧章：登记成手动导航，暂停落地前后的位置通知不把正文拽回去。
     ctrl.releaseCallerSeekHold();
     ctrl.noteManualReaderNavigation();
-    _audiobook.dropLookupPauseDebt();
-    if (ctrl.isPlaying) await ctrl.pause();
+    if (audioLeads) {
+      _audiobook.dropLookupPauseDebt();
+      if (ctrl.isPlaying) await ctrl.pause();
+    }
+    return false;
   }
 
-  bool _cueIsInSection(AudioCue cue, int index) {
+  /// 音频此刻的那一句在第 [index] 章。按播放位置在全书句子里找：开书时按章装的句子还没有。
+  bool _audioIsInSection(AudiobookPlayerController ctrl, int index) {
+    final List<AudioCue> all = ctrl.allBookCuesSnapshot;
+    final int at = ctrl.allBookCueIdxAtPosition;
+    final AudioCue? cue = at >= 0 && at < all.length
+        ? all[at]
+        : ctrl.currentCue;
+    if (cue == null) return false;
     final SubtitleRematchFragment? fragment = SubtitleRematchCodec.tryDecode(
       cue.textFragmentId,
     );
@@ -130,18 +162,37 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
         index;
   }
 
-  /// 开书时采用了服务器进度，正文会恢复到那一章：音频此刻就在跟读（退书后还在后台播），或
-  /// 开书后要回到歌词模式（阅读位置恒归当前句）时，音频也得过去，否则正文马上被它带回旧章
-  /// 再推上去。暂停着的有声书不动：按播放由音频接管是既定行为（BUG-3430）。
-  Future<void> _alignAudioToAdoptedKavitaSection() async {
-    final int? section = _session.kavitaSync?.adoptedSection;
+  /// 开书时的位置是服务器那一侧刚落进来的：有声书也定到那一章，否则在播的马上把正文带回
+  /// 旧章，暂停着的一按播放就带回去，再把旧章推上去。
+  Future<void> _settleKavitaLandingOnOpen() async {
+    final KavitaEpubSyncSession? sync = _session.kavitaSync;
+    final int? section = sync?.heldSection;
+    if (sync == null || section == null) return;
     final AudiobookPlayerController? ctrl = _audiobook.controller;
-    if (section == null || ctrl == null) return;
+    if (ctrl == null || _audioIsInSection(ctrl, section)) {
+      await sync.settleLanding();
+      return;
+    }
+    // 在这一章读过了、只是上次有声书没能过来：不再替用户挪音频。
+    if (!sync.landedUnread) return;
     if (_lyrics.pendingRestore && _firstCueOfSection(section) == null) {
       _lyrics.pendingRestore = false; // 歌词里没有这一章，留在正文。
     }
-    if (_lyrics.pendingRestore || _audioLeadsReading(ctrl)) {
-      await _bringAudioToSection(ctrl, section);
+    final bool audioLeads = _audioLeadsReading(ctrl);
+    final Future<void> settled = _bringAudioToSection(
+      ctrl,
+      section,
+      audioLeads: audioLeads,
+    ).then((bool landed) => landed ? sync.settleLanding() : null);
+    // 暂停着的不挡开书：有声书在网络上时，定位要等它载入。
+    if (audioLeads || _lyrics.pendingRestore) {
+      await settled;
+    } else {
+      unawaited(
+        settled.catchError((Object e, StackTrace stack) {
+          ErrorLogService.instance.log('ReaderFushi.settleKavita', e, stack);
+        }),
+      );
     }
   }
 }

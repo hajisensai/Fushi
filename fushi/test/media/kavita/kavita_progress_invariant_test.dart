@@ -35,6 +35,8 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../../helpers/kavita_progress_dto.dart';
+
 enum _Net { online, offline, losesReply }
 
 /// 记账照上游 `ReaderService`：标已读 = 总页数，标未读 = 0，加页不动进度。
@@ -105,14 +107,19 @@ class _Kavita {
           return json(<String, Object?>{'token': 'jwt'});
         case '/api/Reader/get-progress':
           deviceRead?.call();
-          return json(<String, Object?>{
-            'pageNum': raw,
-            if (modifiedAt != null)
-              'lastModifiedUtc': DateTime.fromMillisecondsSinceEpoch(
-                modifiedAt!,
-                isUtc: true,
-              ).toIso8601String(),
-          });
+          return json(
+            kavitaProgressDto(
+              chapterId: 9,
+              pageNum: raw,
+              modifiedAt: switch (modifiedAt) {
+                final int at => DateTime.fromMillisecondsSinceEpoch(
+                  at,
+                  isUtc: true,
+                ),
+                null => null,
+              },
+            ),
+          );
         case '/api/Reader/chapter-info':
           return json(<String, Object?>{
             'pages': pages,
@@ -561,7 +568,9 @@ class _Epub extends _Device {
       servers: <KavitaServerConfig>[_config()],
       apiFor: (_) => server.api,
       promptConflict: (_, _) => prompt(),
-      jumpTo: jump,
+      jumpTo: (int page) async => await jump(page)
+          ? KavitaReaderLanding.landed
+          : KavitaReaderLanding.refused,
       reachability: reach,
       debounce: Duration.zero,
       pullTimeout: _pullTimeout,
@@ -1239,6 +1248,45 @@ void main() {
         await pumpEventQueue();
         await device.close();
         expect((asks, server.raw), (0, 5));
+      });
+
+      test('$kind：全新的第一次翻页：服务器没有记录，不弹，推 1 次', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        int asks = 0;
+        final List<int> pushed = <int>[];
+        server.beforeDeviceWrite = pushed.add;
+        await device.open(() async {
+          asks++;
+          return KavitaSyncAction.none;
+        });
+        await device.turn(1);
+        await pumpEventQueue();
+        await device.close();
+        expect(asks, 0);
+        expect(pushed, <int>[1]);
+      });
+
+      test('$kind：离线读过、服务器没有记录，再联网打开：不弹，推上去', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        int asks = 0;
+        Future<KavitaSyncAction> prompt() async {
+          asks++;
+          return KavitaSyncAction.none;
+        }
+
+        server.net = _Net.offline;
+        await device.open(prompt);
+        await device.turn(4);
+        await pumpEventQueue();
+        await device.close();
+        server.net = _Net.online;
+        device.reach = KavitaReachability();
+        await device.open(prompt);
+        await pumpEventQueue();
+        await device.close();
+        expect((asks, server.raw), (0, 4));
       });
 
       test('$kind：从没一致过、服务器有第 0 页的记录：那是有人标了未读，要问', () async {

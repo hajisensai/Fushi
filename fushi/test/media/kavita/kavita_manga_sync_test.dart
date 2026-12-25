@@ -17,6 +17,7 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../../helpers/kavita_progress_dto.dart';
 import '../../helpers/real_until.dart';
 
 const int _min = 60 * 1000;
@@ -113,15 +114,19 @@ class _Server {
         if (gate != null) await gate.future;
         if (progressStatus != 200) return http.Response('', progressStatus);
         return http.Response(
-          jsonEncode(<String, Object?>{
-            'chapterId': 201,
-            'pageNum': pageNum,
-            if (modifiedAt != null)
-              'lastModifiedUtc': DateTime.fromMillisecondsSinceEpoch(
-                modifiedAt!,
-                isUtc: true,
-              ).toIso8601String(),
-          }),
+          jsonEncode(
+            kavitaProgressDto(
+              chapterId: 201,
+              pageNum: pageNum,
+              modifiedAt: switch (modifiedAt) {
+                final int at => DateTime.fromMillisecondsSinceEpoch(
+                  at,
+                  isUtc: true,
+                ),
+                null => null,
+              },
+            ),
+          ),
           200,
         );
       }

@@ -140,6 +140,9 @@ class MangaKavitaSyncController {
                     serverSection: server.pageNum,
                   );
                 },
+            onSyncPaused: () {
+              if (_host.kavitaHostAlive) showKavitaSyncPausedToast();
+            },
           );
       if (!_host.kavitaHostAlive) {
         unawaited(session?.close());

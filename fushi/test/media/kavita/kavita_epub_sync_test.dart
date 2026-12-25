@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../../helpers/kavita_progress_dto.dart';
 import '../../helpers/real_until.dart';
 
 const int _min = 60 * 1000;
@@ -87,15 +88,19 @@ class _Server {
         final Completer<void>? gate = hang;
         if (gate != null) await gate.future;
         return http.Response(
-          jsonEncode(<String, Object?>{
-            'chapterId': 43011,
-            'pageNum': pageNum,
-            if (modifiedAt != null)
-              'lastModifiedUtc': DateTime.fromMillisecondsSinceEpoch(
-                modifiedAt!,
-                isUtc: true,
-              ).toIso8601String(),
-          }),
+          jsonEncode(
+            kavitaProgressDto(
+              chapterId: 43011,
+              pageNum: pageNum,
+              modifiedAt: switch (modifiedAt) {
+                final int at => DateTime.fromMillisecondsSinceEpoch(
+                  at,
+                  isUtc: true,
+                ),
+                null => null,
+              },
+            ),
+          ),
           200,
         );
       }
@@ -184,12 +189,22 @@ void main() {
     Duration pullTimeout = const Duration(seconds: 2),
     int? nowMs,
     int Function()? clock,
+    KavitaReaderJump? jumpTo,
+    KavitaSectionHost? hostOf,
+    bool holdLanding = false,
+    void Function()? onSyncPaused,
   }) => KavitaEpubSyncSession.attach(
     db: db,
     row: row,
     servers: servers ?? <KavitaServerConfig>[_server()],
     apiFor: (KavitaServerConfig _) => server.api(),
     promptConflict: prompt,
+    jumpTo: jumpTo,
+    sectionHost: hostOf == null
+        ? null
+        : Future<KavitaSectionHost>.value(hostOf),
+    holdLanding: holdLanding,
+    onSyncPaused: onSyncPaused,
     reachability: reachability,
     debounce: const Duration(milliseconds: 20),
     pullTimeout: pullTimeout,
@@ -872,5 +887,125 @@ void main() {
     await session.close();
     expect(server.writes, isEmpty);
     expect(server.pageNum, 12);
+  });
+
+  group('采用了服务器的章、有声书没能过来', () {
+    late _Server server;
+    late KavitaEpubSyncSession session;
+    late EpubBookRow row;
+    int asks = 0;
+    KavitaSyncAction answer = KavitaSyncAction.none;
+
+    Future<KavitaEpubSyncSession> open() async => (await attach(
+      (await db.getEpubBook('Book'))!,
+      server,
+      holdLanding: true,
+      prompt: (KavitaProgress _, ReaderPositionRow? _) async {
+        asks++;
+        return answer;
+      },
+    ))!;
+
+    Future<void> save(int section) async {
+      await db.upsertReaderPosition(
+        ReaderPositionsCompanion(
+          bookUid: Value<String>(row.uid),
+          sectionIndex: Value<int>(section),
+          normCharOffset: const Value<int>(10),
+          charOffset: const Value<int>(1),
+          updatedAt: Value<int>(_base + 500 * _min),
+        ),
+      );
+      session.onPositionSaved(section);
+    }
+
+    setUp(() async {
+      asks = 0;
+      answer = KavitaSyncAction.none;
+      row = await insertBook(
+        meta: _binding(pushedAt: _base, page: 2).encode(),
+        localSection: 2,
+      );
+      server = _Server(pageNum: 9, modifiedAt: _base, infoPages: 12);
+      session = await open();
+      expect((session.heldSection, session.landedUnread), (9, true));
+    });
+
+    test('音频把正文带回旧章：先问，选本机才推', () async {
+      answer = KavitaSyncAction.pushLocal;
+      session.onAudioLed(4);
+      await save(4);
+      await untilReal(() => asks > 0, what: 'the user was asked');
+      await untilReal(() => server.pageNum == 4, what: 'the ruling was pushed');
+      await session.close();
+      expect(server.pushedPages, <int>[4]);
+    });
+
+    test('音频带回旧章后直接关书：不推，下次打开问', () async {
+      session.onAudioLed(4);
+      await save(4);
+      await session.close();
+      expect(server.pushedPages, isEmpty);
+      asks = 0;
+      session = await open();
+      await session.close();
+      expect(asks, 1);
+      expect(server.pushedPages, isEmpty);
+    });
+
+    test('用户自己从那里翻走：照常推，不问', () async {
+      await save(10);
+      await session.close();
+      expect(asks, 0);
+      expect(server.pushedPages, <int>[10]);
+    });
+
+    test('安置好就是一致的页：别的设备再往后读，下次直接采用', () async {
+      await session.settleLanding();
+      await session.close();
+      server
+        ..pageNum = 11
+        ..modifiedAt = _base + _min;
+      session = await open();
+      expect((asks, session.heldSection), (0, 11));
+      await session.close();
+      expect(server.pushedPages, isEmpty);
+    });
+  });
+
+  test('服务器停在被并进后一章的单图片章：存的是后一章，重开不推、不问', () async {
+    final EpubBookRow row = await insertBook(
+      meta: _binding(pushedAt: _base, page: 1).encode(),
+      localSection: 1,
+    );
+    final _Server server = _Server(
+      pageNum: 3,
+      modifiedAt: _base,
+      infoPages: 12,
+    );
+    int hostOf(int section) => section == 3 ? 4 : section;
+    bool asked = false;
+    Future<KavitaEpubSyncSession> open() async => (await attach(
+      (await db.getEpubBook('Book'))!,
+      server,
+      hostOf: hostOf,
+      prompt: (KavitaProgress _, ReaderPositionRow? _) async {
+        asked = true;
+        return KavitaSyncAction.none;
+      },
+    ))!;
+    for (int i = 0; i < 2; i++) {
+      final KavitaEpubSyncSession session = await open();
+      expect((await db.getReaderPosition(row.uid))!.sectionIndex, 4);
+      session.onPositionSaved(4);
+      await session.close();
+    }
+    expect((asked, server.pageNum, server.writes.isEmpty), (false, 3, true));
+    server
+      ..pageNum = 7
+      ..modifiedAt = _base + _min;
+    await (await open()).close();
+    expect((await db.getReaderPosition(row.uid))!.sectionIndex, 7);
+    expect(asked, isFalse);
   });
 }

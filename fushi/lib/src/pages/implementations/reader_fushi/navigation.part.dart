@@ -562,6 +562,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 兜底计时都没有武装。持有有声书跨章守卫的调用方（[_handleCueCrossChapter]）
   /// 必须据此自己释放守卫——否则守卫等的那条回执永远不会来（BUG-3798）。
   /// `true` 之后的结局（回执 / 中止）由导航自身负责通知控制器。
+  ///
+  /// [onStarted] 在这一代恢复刚建好、还没开始装载时交出它的结局。要等结局的只能用这一份：
+  /// 回执可能先于装载返回，那时 [_restoreCompleter] 已清空，或已是下一次导航的。
   Future<bool> _navigateToChapter(
     int index, {
     double progress = 0.0,
@@ -569,6 +572,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     int charOffsetEnd = -1,
     bool manual = false,
     String? preciseLocateJs,
+    void Function(Future<bool> settled)? onStarted,
   }) async {
     if (!mounted ||
         _session.book == null ||
@@ -613,6 +617,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       charOffsetEnd: charOffsetEnd,
       preciseLocateJs: preciseLocateJs,
     );
+    onStarted?.call(_restoreCompleter!.future);
 
     if (!useLayout) ReaderChapterPerfTrace.begin('chapter=$index');
     final int generation = _navigateGeneration;
@@ -660,6 +665,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 把收藏句的精确字符锚烘进同一条原子恢复链（_beginNavigation → shell
     // restoreToCharOffset），与冷启动 charAnchor 跳转（BUG-459）同构；[charOffsetEnd]
     // 句尾锚透传做整句对齐（BUG-461）。分数与字符锚二选一：charOffset 非空时优先。
+    late final Future<bool> settled;
     final bool started = await _navigateToChapter(
       index,
       progress: progress,
@@ -667,15 +673,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       charOffsetEnd: charOffsetEnd,
       manual: manual,
       preciseLocateJs: preciseLocateJs,
+      onStarted: (Future<bool> own) => settled = own,
     );
-    // 被拒的导航没有自己的 restore completer：不能去等**上一次**导航残留的那个
-    // （它可能仍在飞，等到的是别人的结局）。
+    // 被拒的导航没有自己的结局可等。
     if (!started) return false;
     // 不另起墙钟超时：这一代的恢复一定会落定——回执成功 complete(true)，任何一种
     // 失败（看门狗到点、装载 / 注入失败、引擎丢失、页面销毁）都经 [_unwindNavigation]
     // complete(false)。看门狗是唯一的时间兜底（[ReadingPositionMachine.restoreWatchdog]）。
-    final bool success = await _restoreCompleter?.future ?? false;
-    return success && _currentChapter == resolvedChapter;
+    return await settled && _currentChapter == resolvedChapter;
   }
 
   /// TODO-1309：消费并应用排队的「章内精确定位」（当前仅跨章文本搜索跳转的
@@ -1692,6 +1697,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     final ({int section, double progress, int charOffset})? position =
         _readingPositionFromCurrentCue();
     if (position == null) return;
+    _session.kavitaSync?.onAudioLed(position.section);
     _dispatchPosition(
       CueSampled(
         anchor: ReadingAnchor(
