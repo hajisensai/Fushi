@@ -1963,6 +1963,7 @@ void main() {
         required double local,
         required double mac,
         int macMb = 11200,
+        bool macRuns = false,
       }) {
         final SchedWorld w = _world(
           <SchedNode>[
@@ -2002,6 +2003,12 @@ void main() {
                 pending: _units(suites, 2947),
               ),
           ],
+          running: <SchedRunning>[
+            // Something small of others on both slots, nearly over.
+            if (macRuns)
+              for (int i = 0; i < 2; i++)
+                _run('r$i', 'other', 'mac', i, estMs: 1000),
+          ],
         );
         final Map<String, int> arriving = <String, int>{};
         for (final SchedNode n in w.nodes) {
@@ -2022,14 +2029,23 @@ void main() {
 
       test('a slot whose batch does not fit beside the other is none', () {
         expect(gate(798, local: 1.3, mac: 0.83, macMb: 20000), 4);
+        expect(gate(798, local: 1.3, mac: 0.83, macRuns: true), 7);
+        expect(
+          gate(798, local: 1.3, mac: 0.83, macMb: 20000, macRuns: true),
+          4,
+        );
       });
 
       test('jobs of one worktree have one slot here, not three', () {
         // Nothing but this machine and the clouds.
-        int here(String Function(int i) worktree, {int? runsMs}) {
+        int here(
+          String Function(int i) worktree, {
+          int? runsMs,
+          int foreign = 0,
+        }) {
           final SchedWorld w = _world(
             <SchedNode>[
-              _local(),
+              _local(foreignSlots: foreign),
               for (int i = 1; i <= 16; i++)
                 _remote(
                   'cloud-$i',
@@ -2079,6 +2095,14 @@ void main() {
           (0, 4, 6),
           reason:
               'two slots less; and the one only once what runs there is over',
+        );
+        expect(
+          <int>[
+            for (int held = 0; held <= 3; held++)
+              here((int i) => 'C:/wt$i', foreign: held),
+          ],
+          <int>[apart, 2, one, 6],
+          reason: 'nor those that somebody outside the scheduler holds',
         );
       });
     });

@@ -780,47 +780,35 @@ void main() {
       await logged.future.timeout(const Duration(seconds: 5), onTimeout: () {});
     }
 
-    test(
-      'Codex: no duplicate paid wake across daemon restarts or CLI failures',
-      () async {
-        const Duration work = Duration(minutes: 12);
-        CloudSchedRemote codex() => node(1, provider: SchedCloudProvider.codex);
-        await want(codex(), work);
-        expect(fired, 1);
-        now = now.add(kSchedCloudWakePatience);
-        codex().wanted(work, log: fail);
-        expect(codex().coming, isFalse);
-        now = now.add(kSchedCloudWakeRest);
-        answer = (again: false, why: 'CLI not installed');
-        await want(codex(), work);
-        expect(fired, 2);
-        now = now.add(kSchedCloudWakePatience);
-        codex().wanted(work, log: fail);
-        expect(codex().coming, isFalse);
-        expect(fired, 2);
-      },
-    );
-
-    test('叫过就等它，三次没人来就歇着；等的记录换个调度器也认', () async {
+    test('叫过的这一台 15 分钟内不再叫，两家一样，换个调度器也认；没来几次都不长歇', () async {
       const Duration work = Duration(minutes: 1);
-      await want(node(1), work);
-      expect(fired, 1);
-      now = now.add(kSchedCloudWakePatience ~/ 2);
-      node(1).wanted(work, log: (String l) => fail(l));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(fired, 1);
-      for (int i = 2; i <= kSchedCloudWakeTries; i++) {
-        now = now.add(kSchedCloudWakePatience);
-        await want(node(1), work);
-        expect(fired, i);
+      for (final SchedCloudProvider p in SchedCloudProvider.values) {
+        final int k = p.index + 1;
+        CloudSchedRemote again() => node(k, provider: p);
+        fired = 0;
+        for (int i = 1; i <= 5; i++) {
+          await want(again(), work);
+          expect(fired, i);
+          now = now.add(kSchedCloudWakePatience ~/ 2);
+          expect(again().askable, isFalse);
+          again().wanted(work, log: (String l) => fail(l));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          expect(fired, i);
+          expect(again().missed?.kind, SchedCloudMiss.passes);
+          now = now.add(kSchedCloudWakePatience);
+          expect(again().askable, isTrue);
+        }
       }
-      now = now.add(kSchedCloudWakePatience);
-      node(1).wanted(work, log: (String l) => fail(l));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(fired, kSchedCloudWakeTries);
-      now = now.add(kSchedCloudWakeRest);
+    });
+
+    test('被拒的分两种：限额、对方出错会自己好；令牌、任务不对要主人改', () async {
+      const Duration work = Duration(minutes: 1);
+      answer = (why: 'the trigger answered 429', again: true);
       await want(node(1), work);
-      expect(fired, kSchedCloudWakeTries + 1);
+      expect(node(1).missed!.kind, SchedCloudMiss.passes);
+      answer = (why: 'the trigger answered 401', again: false);
+      await want(node(2), work);
+      expect(node(2).missed!.kind, SchedCloudMiss.owner);
     });
 
     test('正在来只算刚叫过的头几分钟：没叫过的（头一台也一样）、迟到、被拒都不算', () async {
@@ -860,6 +848,7 @@ void main() {
       expect(refused.missed, (
         atMs: now.millisecondsSinceEpoch,
         why: 'the trigger answered 401',
+        kind: SchedCloudMiss.owner,
       ));
       expect((refused.askable, refused.coming), (false, false));
       changed = now;
@@ -1018,14 +1007,19 @@ void main() {
     });
 
     test('令牌不对就歇着，主人改过配置立刻再试', () async {
+      bool due() => schedCloudProbeDue(
+        <SchedCloudMissed>[?node(1).missed],
+        answeredMs: 0,
+        nowMs: now.millisecondsSinceEpoch,
+      );
       answer = (why: 'the trigger answered 401', again: false);
       await want(node(1), const Duration(minutes: 1));
       now = now.add(kSchedCloudWakePatience * 2);
-      node(1).wanted(const Duration(minutes: 1), log: (String l) => fail(l));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(due(), isFalse);
       expect(fired, 1);
       expect((await node(1).probe()).unhealthyWhy, contains('401'));
       changed = now;
+      expect(due(), isTrue);
       await want(node(1), const Duration(minutes: 1));
       expect(fired, 2);
     });
@@ -1081,7 +1075,7 @@ void main() {
       bool? there,
       bool arriving = false,
       bool askable = false,
-      ({int atMs, String why})? missed,
+      SchedCloudMissed? missed,
     }) => (
       node: node,
       healthy: healthy,
@@ -1092,7 +1086,11 @@ void main() {
     );
 
     test('掉线：没有在的、没有在路上的、叫了没来；到它真的来了才算恢复', () {
-      const ({int atMs, String why}) refused = (atMs: 100, why: '401');
+      const SchedCloudMissed refused = (
+        atMs: 100,
+        why: '401',
+        kind: SchedCloudMiss.owner,
+      );
       SchedCloudStanding s = const SchedCloudStanding();
       SchedCloudStanding see(int at, List<SchedCloudSight> seen) =>
           s = s.next(seen, nowMs: at);
@@ -1144,6 +1142,35 @@ void main() {
         see(320, <SchedCloudSight>[sight('cloud-2', there: true)]).outage,
         isNotNull,
         reason: '在，但接不了活，也没有别的可叫',
+      );
+    });
+
+    test('多久再试一次按家算：会自己好的 20 分钟，要主人改的长歇，没真叫过的随时', () {
+      const int min = Duration.millisecondsPerMinute;
+      SchedCloudMissed miss(int atMin, SchedCloudMiss kind) =>
+          (atMs: atMin * min, why: 'x', kind: kind);
+      bool due(List<SchedCloudMissed> missed, int at, {int answered = 0}) =>
+          schedCloudProbeDue(
+            missed,
+            answeredMs: answered * min,
+            nowMs: at * min,
+          );
+      expect(SchedCloudMiss.passes.rest.inMinutes, inInclusiveRange(15, 30));
+      expect(due(<SchedCloudMissed>[], 0), isTrue);
+      final List<SchedCloudMissed> limit = <SchedCloudMissed>[
+        miss(0, SchedCloudMiss.passes),
+        miss(30, SchedCloudMiss.passes),
+      ];
+      expect(due(limit, 40), isFalse, reason: '换一台不算绕过去');
+      expect(due(limit, 50), isTrue);
+      final List<SchedCloudMissed> owner = <SchedCloudMissed>[
+        miss(10, SchedCloudMiss.owner),
+      ];
+      expect((due(owner, 60), due(owner, 370)), (false, true));
+      expect(due(owner, 60, answered: 20), isTrue, reason: '之后来过：已经好了');
+      expect(
+        due(<SchedCloudMissed>[miss(60, SchedCloudMiss.unasked)], 60),
+        isTrue,
       );
     });
 
@@ -1214,7 +1241,10 @@ void main() {
         SchedCloudStandings(tmp)
           ..see(claude, <SchedCloudSight>[
             if (out)
-              sight('cloud-1', missed: (atMs: 1 << 60, why: '401'))
+              sight(
+                'cloud-1',
+                missed: (atMs: 1 << 60, why: '401', kind: SchedCloudMiss.owner),
+              )
             else
               sight('cloud-1', healthy: true),
           ], nowMs: DateTime.now().millisecondsSinceEpoch)

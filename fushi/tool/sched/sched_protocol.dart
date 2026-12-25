@@ -568,7 +568,10 @@ const int kSchedProtocol = 1;
 /// (sched_work.dart schedSpeedWeightMs), a package's tests weigh what the
 /// app's do on average and say it is a guess (`guessed` of a unit, sent only
 /// when true), and only slots that can really be used at once count: those
-/// the node's memory has room for, and one here per worktree (BUG-6502). Message fields unchanged.
+/// the node's memory has room for, and one here per worktree (BUG-6502). How
+/// often a cloud provider that is out is tried is counted per provider
+/// (schedCloudProbeDue), and `owner` in asked-N.json says that only a changed
+/// config helps. Message fields unchanged.
 const int kSchedGeneration = 71;
 
 /// The delegate wire's version: the part of the protocol

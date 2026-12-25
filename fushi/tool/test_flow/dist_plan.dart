@@ -6,6 +6,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'test_entry.dart';
 
@@ -1980,17 +1981,33 @@ class DistSpeed {
 
   final double prior;
   double? _factor;
+  int _atMs = 0;
 
   bool get measured => _factor != null;
 
   double get factor => _factor ?? prior;
 
-  /// Takes in a batch of [weightMs] that took [wallMs]. Which batches say
+  /// [factor] as it still holds at [nowMs]: without a new batch it goes half
+  /// of the way to [toward] in every [kDistSpeedHalfLife]. A machine that was
+  /// slow once is given small batches, and those are too short to be
+  /// measured by: it would be slow for ever.
+  double factorAt(int nowMs, {double? toward}) {
+    final double? f = _factor;
+    final double to = toward ?? prior;
+    if (f == null) return to;
+    final int age = nowMs - _atMs;
+    if (age <= 0) return f;
+    return to +
+        (f - to) * math.pow(0.5, age / kDistSpeedHalfLife.inMilliseconds);
+  }
+
+  /// Takes in a batch of [weightMs] that took [wallMs], over at [atMs]. Which batches say
   /// something about a machine at all: sched_work.dart schedSpeedSampleMs.
-  void record({required int wallMs, required int weightMs}) {
+  void record({required int wallMs, required int weightMs, int atMs = 0}) {
     if (weightMs <= 0) return;
     final double ratio = wallMs / weightMs;
-    final double? previous = _factor;
+    final double? previous = _factor == null ? null : factorAt(atMs);
+    _atMs = atMs;
     _factor = previous == null
         ? ratio
         : kDistSpeedAlpha * ratio + (1 - kDistSpeedAlpha) * previous;
@@ -2013,6 +2030,9 @@ const Duration kDistCoverageProcessCost = Duration(minutes: 20);
 /// one at a time 7.5 min, the second in 2 s; two at once over 10 min). One
 /// at a time, only the first suite pays.
 const int kDistCoverageConcurrency = 1;
+
+/// How long a measured speed takes to lose half of its say ([DistSpeed]).
+const Duration kDistSpeedHalfLife = Duration(minutes: 30);
 
 /// Weight of the newest batch in [DistSpeed]'s moving average.
 const double kDistSpeedAlpha = 0.6;

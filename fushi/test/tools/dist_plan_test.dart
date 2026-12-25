@@ -1071,6 +1071,20 @@ void main() {
       expect(speed.factor, greaterThan(before));
     });
 
+    test('a speed that no batch confirms goes back to that of its like: a '
+        'slow machine gets batches too short to be measured by', () {
+      final int half = kDistSpeedHalfLife.inMilliseconds;
+      final DistSpeed speed = DistSpeed()
+        ..record(wallMs: 9000, weightMs: 1000, atMs: 1000);
+      expect(speed.factorAt(1000), 9);
+      expect(speed.factorAt(1000 + half), closeTo(5, 1e-9));
+      expect(speed.factorAt(1000 + half, toward: 3), closeTo(6, 1e-9));
+      expect(speed.factorAt(1000 + 10 * half), closeTo(1, 0.01));
+      speed.record(wallMs: 2000, weightMs: 1000, atMs: 1000 + half);
+      expect(speed.factor, closeTo(kDistSpeedAlpha * 2 + 0.4 * 5, 1e-9));
+      expect(DistSpeed().factorAt(0, toward: 3), 3);
+    });
+
     test('speed follows recent batches (moving average, not a mean)', () {
       final DistSpeed speed = DistSpeed()
         ..record(wallMs: 260, weightMs: 1000)

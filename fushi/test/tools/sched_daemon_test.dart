@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_auto_gate.dart';
 import '../../tool/sched/sched_client.dart';
+import '../../tool/sched/sched_cloud_standing.dart';
 import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_model.dart';
@@ -93,6 +94,7 @@ void main() {
     bool drivesRemotes = true,
     SchedAutoGateFn? autoGate,
     Map<String, Object?> config = const <String, Object?>{},
+    DateTime Function()? clock,
   }) async {
     if (remotes.isNotEmpty || remotesOf != null) {
       File(configPath()).writeAsStringSync(
@@ -134,6 +136,7 @@ void main() {
       congestedFor: congestedFor,
       officialScripts: officialScripts,
       autoGate: autoGate,
+      clock: clock,
       stepProcessesWhy: stepProcessesWhy ?? () => null,
       onLog: onLog,
       drivesRemotes: drivesRemotes,
@@ -633,7 +636,7 @@ void main() {
       await batch(app, weightMs: 1600, ran: const Duration(seconds: 67));
       expect(speed('mac'), 1);
       await batch(app, weightMs: 200000, ran: const Duration(seconds: 100));
-      expect(speed('mac'), 0.5);
+      expect(speed('mac'), closeTo(0.5, 0.01));
 
       final SchedClient c = await SchedClient.connect(
         purpose: 'dist_test$kSchedCloudPurposeSuffix',
@@ -644,6 +647,22 @@ void main() {
       await _until(
         () => clouds.where((_FakeCloud n) => n.asked > 0).length > 3,
       );
+    });
+
+    test('a short batch that is still starting is no load', () async {
+      final _FakeRemote mac = _FakeRemote('mac');
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[mac],
+      );
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      collect(
+        (await connect()).submit(jobReq(1, localAllowed: false, weightMs: 50)),
+      );
+      await _until(() => mac.running.isNotEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(d.debugWorld().nodes.last.speed, 1);
     });
 
     test('nor does a batch on this machine', () async {
@@ -673,7 +692,7 @@ void main() {
       );
       expect(speed(), 1);
       await batch(app, 100000, const Duration(seconds: 120));
-      expect(speed(), closeTo(1.2, 1e-9));
+      expect(speed(), closeTo(1.2, 0.01));
     });
 
     group('a cloud machine is asked for before the work is placed, so that '
@@ -891,6 +910,149 @@ void main() {
         await _until(() => asked(codex) == 16);
         await settle();
         expect(asked(claude), 1);
+      });
+
+      test('a quota spent for an hour: Claude is tried again within half an '
+          'hour of its return, by one machine at a time and no more often, '
+          'and takes the new work', () async {
+        Duration past = Duration.zero;
+        DateTime clock() => DateTime.now().add(past);
+        final List<_FakeCloud> claude = <_FakeCloud>[
+          for (final _FakeCloud c in machines('cloud', 4))
+            c
+              ..clock = clock
+              ..refuses = 'the trigger answered 429',
+        ];
+        final _FakeCloud codex = _FakeCloud('codex-1')..clock = clock;
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[...claude, codex],
+          clock: clock,
+        );
+        final DateTime start = clock();
+        final SchedClient c = await client();
+        collect(c.submit(jobReq(900, localAllowed: false, weightMs: 60000)));
+        d.debugProbeAll();
+        await _until(() => codex.running.isNotEmpty);
+        List<DateTime> asks() =>
+            <DateTime>[for (final _FakeCloud c in claude) ...c.asks]..sort();
+        Future<void> pass() async {
+          past += const Duration(minutes: 5);
+          d.debugProbeAll();
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+
+        while (past < const Duration(hours: 1)) {
+          await pass();
+        }
+        // All that the work was worth at first, together; then to find out.
+        final List<DateTime> later = asks().skip(claude.length).toList();
+        expect(
+          asks()[claude.length - 1].difference(start),
+          lessThan(const Duration(minutes: 5)),
+        );
+        expect(later, hasLength(inInclusiveRange(2, 3)));
+        for (int i = 0; i < later.length; i++) {
+          expect(
+            later[i].difference(asks()[claude.length - 1 + i]),
+            greaterThanOrEqualTo(SchedCloudMiss.passes.rest),
+          );
+        }
+        expect(
+          claude.where((_FakeCloud c) => c.asked > 1).length,
+          later.length,
+          reason: 'a different one each time',
+        );
+        for (final _FakeCloud c in claude) {
+          c.refuses = null;
+        }
+        final int before = asks().length;
+        while (asks().length == before) {
+          await pass();
+          expect(past, lessThanOrEqualTo(const Duration(minutes: 90)));
+        }
+        expect(
+          clock().difference(start),
+          greaterThan(const Duration(hours: 1)),
+        );
+        final _FakeCloud back = claude.firstWhere(
+          (_FakeCloud c) => c.asks.isNotEmpty && c.asks.last == asks().last,
+        );
+        expect(line(d, 'codex'), contains('standing in'));
+        back.away = false;
+        d.debugProbeAll();
+        await _until(() => back.running.isNotEmpty);
+        final int batches = codex.runCount;
+        codex.finish(0, exitCode: 0);
+        await settle();
+        expect((codex.running.length, codex.runCount), (0, batches));
+      });
+
+      test(
+        'nothing waits: Claude is not tried; Codex is by the same rule',
+        () async {
+          Duration past = Duration.zero;
+          DateTime clock() => DateTime.now().add(past);
+          final List<_FakeCloud> all = <_FakeCloud>[
+            for (final _FakeCloud c in <_FakeCloud>[
+              ...machines('cloud', 2),
+              ...machines('codex', 2),
+            ])
+              c
+                ..clock = clock
+                ..refuses = 'not now',
+          ];
+          final SchedDaemon d = await startDaemon(
+            place: schedPlace,
+            remotes: all,
+            clock: clock,
+          );
+          final SchedClient c = await client();
+          final SchedJobHandle h = c.submit(jobReq(1, localAllowed: false));
+          collect(h);
+          int of(String prefix) => all
+              .where((_FakeCloud n) => n.name.startsWith(prefix))
+              .fold<int>(0, (int s, _FakeCloud n) => s + n.asked);
+          await _until(() => of('codex') == 1);
+          await settle();
+          expect((of('cloud'), of('codex')), (1, 1));
+          past += const Duration(minutes: 21);
+          d.debugProbeAll();
+          await _until(() => of('cloud') == 2 && of('codex') == 2);
+          h.cancel();
+          await _until(() => d.debugWorld().jobs.isEmpty);
+          past += const Duration(hours: 2);
+          d.debugProbeAll();
+          await settle();
+          expect((of('cloud'), of('codex')), (2, 2));
+        },
+      );
+
+      test('work only a cloud machine may take is not handed back while one '
+          'that was asked for may still come', () async {
+        final _FakeCloud claude = _FakeCloud('cloud-1')..away = true;
+        final _FakeCloud codex = _FakeCloud('codex-1')..away = true;
+        await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[claude, codex],
+          stalledFor: const Duration(milliseconds: 700),
+          probeEvery: const Duration(milliseconds: 100),
+        );
+        final List<SchedJobEvent> ev = collect(
+          (await client()).submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => claude.asked > 0);
+        Future<void> stays() async {
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+        }
+
+        await stays();
+        claude.neverCame();
+        await _until(() => codex.asked > 0);
+        await stays();
+        codex.neverCame();
+        await _until(() => ev.whereType<SchedUnplaceable>().isNotEmpty);
       });
 
       test('hosted shards count on Codex only while Claude is out, over a '
@@ -5397,14 +5559,25 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   bool get there => !away;
 
   @override
-  bool get askable => away && asked == 0;
+  bool get askable => away && (asked == 0 || missed != null);
 
   /// Set: it was asked for and did not come.
   @override
-  ({int atMs, String why})? missed;
+  SchedCloudMissed? missed;
 
-  void neverCame([String why = 'the trigger answered 401']) =>
-      missed = (atMs: DateTime.now().millisecondsSinceEpoch, why: why);
+  DateTime Function() clock = DateTime.now;
+
+  /// Set: every ask is refused with it at once.
+  String? refuses;
+
+  /// When it was asked for, by [clock].
+  final List<DateTime> asks = <DateTime>[];
+
+  void neverCame([String why = 'the trigger answered 401']) => missed = (
+    atMs: clock().millisecondsSinceEpoch,
+    why: why,
+    kind: SchedCloudMiss.passes,
+  );
 
   /// Times it was told that work for it is there.
   int expected = 0;
@@ -5421,8 +5594,18 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
       asked > 0 && missed == null ? const Duration(minutes: 3) : null;
 
   @override
-  void wanted(Duration waiting, {required void Function(String line) log}) =>
-      asked++;
+  void wanted(Duration waiting, {required void Function(String line) log}) {
+    asked++;
+    asks.add(clock());
+    missed = null;
+    // The answer takes its time: until then it is on its way.
+    if (refuses case final String why) {
+      Timer(const Duration(milliseconds: 20), () {
+        neverCame(why);
+        log(why);
+      });
+    }
+  }
 
   @override
   Future<SchedProbe> probe({bool executables = false}) async => away

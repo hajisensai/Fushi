@@ -8,8 +8,9 @@
 //
 // An outage lasts until a machine of the provider is there again, not until
 // one is asked for again: a retry that fails like the last must not move the
-// work back and forth. While it lasts, one machine of the provider is asked
-// for, at the pace it is asked for anyway (sched_daemon.dart _wantNodes).
+// work back and forth. While it lasts, one machine of the provider at a time
+// is asked for, as often as [schedCloudProbeDue] says (sched_daemon.dart
+// _wantNodes).
 import 'dart:io';
 
 import 'sched_machine_record.dart';
@@ -41,6 +42,45 @@ Set<SchedCloudProvider> schedCloudInUse(
   return there.isNotEmpty ? there : use.take(1).toSet();
 }
 
+/// Why there is no machine where one was asked for or was up, and with it how
+/// long its provider is left alone: whatever fails for one of its machines
+/// fails for all of them (one account, one trigger).
+enum SchedCloudMiss {
+  /// Refused for now (a limit, an error of theirs, the network), or asked for
+  /// and not come: over by itself sooner or later. Each try may cost usage,
+  /// and each hour not noticed is one on the reserve's.
+  passes(Duration(minutes: 20)),
+
+  /// Refused until its owner changes something (the token, the routine); once
+  /// he does, it is no miss any more (sched_remote_cloud.dart `changed`).
+  owner(Duration(hours: 6)),
+
+  /// It went silent, or its mailbox is out of reach: nothing was asked for.
+  unasked(Duration.zero);
+
+  const SchedCloudMiss(this.rest);
+  final Duration rest;
+}
+
+/// [SchedCloudMiss], when (of an ask: when it was asked for) and in words.
+typedef SchedCloudMissed = ({int atMs, String why, SchedCloudMiss kind});
+
+/// Whether a provider whose machines [missed] is due for another try at
+/// [nowMs]. Per provider and not per machine, so that a try at the next one
+/// is no way around the rest. What only its owner could change did change if
+/// a machine answered since ([answeredMs]).
+bool schedCloudProbeDue(
+  Iterable<SchedCloudMissed> missed, {
+  required int answeredMs,
+  required int nowMs,
+}) => missed.every((SchedCloudMissed m) {
+  final SchedCloudMiss kind =
+      m.kind == SchedCloudMiss.owner && m.atMs < answeredMs
+      ? SchedCloudMiss.passes
+      : m.kind;
+  return nowMs - m.atMs >= kind.rest.inMilliseconds;
+});
+
 /// What is known of one cloud machine now.
 typedef SchedCloudSight = ({
   String node,
@@ -59,7 +99,7 @@ typedef SchedCloudSight = ({
 
   /// The last time one was asked for and did not come, or was up and went
   /// silent.
-  ({int atMs, String why})? missed,
+  SchedCloudMissed? missed,
 });
 
 /// Since when a provider's machines are out, and why.
@@ -87,7 +127,7 @@ class SchedCloudStanding {
     if (seen.any((SchedCloudSight s) => s.healthy || s.arriving)) return this;
     ({int atMs, String why})? last;
     for (final SchedCloudSight s in seen) {
-      final ({int atMs, String why})? m = s.missed;
+      final SchedCloudMissed? m = s.missed;
       if (m == null || m.atMs < answeredMs || m.atMs < (last?.atMs ?? 0)) {
         continue;
       }

@@ -679,6 +679,10 @@ String? _reserveBar(SchedJob job, SchedNode node) {
 String? _thereBar(SchedJob job, SchedNode node) =>
     _reserveBar(job, node) ?? _nodeBar(job, node, now: false);
 
+/// Whether [node] would take [unit] of [job] if it were there and idle.
+bool schedWouldTake(SchedJob job, SchedUnit unit, SchedNode node) =>
+    _thereBar(job, node) == null && _unitBar(job, unit, node) == null;
+
 /// The tests of [jobs] waiting that [node] could take if it were there, as
 /// their weight: what a node that has to be asked for is asked for by
 /// (sched_remote_cloud.dart SchedWakeable).
