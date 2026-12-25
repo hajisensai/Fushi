@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T07:09:59Z",
+ "generatedAt": "2026-12-25T07:16:39Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "0a84744aa186b6b29657457bd468e7631d017697",
-  "seq": 40289
+  "sha": "a897e95adfd1e38eaa3b996c1adc0540f00ae7d6",
+  "seq": 40297
  },
  "builds": [
   {
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "b42b29e7d7b7e49529844f9661d917df682aef41",
    "unknown": false,
-   "publishedAt": "2026-12-25T07:09:37Z",
+   "publishedAt": "2026-12-25T07:16:26Z",
    "testflight": true,
    "baseSeq": 40245,
    "prs": [
@@ -22,8 +22,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168244"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -101,43 +100,13 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 40183,
-   "version": "3.4.2",
-   "sha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
-   "unknown": false,
-   "publishedAt": "2026-12-25T02:17:31Z",
-   "testflight": false,
-   "baseSeq": 39842,
-   "prs": [
-    5826
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
-    }
-   }
   }
  ],
  "pending": {
-  "headSha": "0a84744aa186b6b29657457bd468e7631d017697",
-  "headSeq": 40289,
+  "headSha": "a897e95adfd1e38eaa3b996c1adc0540f00ae7d6",
+  "headSeq": 40297,
   "prs": [
+   5840,
    5835
   ],
   "direct": [],
@@ -145,32 +114,23 @@
   "platforms": {
    "android": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51740448589"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51745192118"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51740448570"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51745192117"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51740448570"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51745192117"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51740448570"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51745192117"
    }
   }
  },
  "prs": {
-  "5826": {
-   "number": 5826,
-   "title": "集成：第二批待合 PR、拍板结果与反馈修复",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-25T01:35:37Z",
-   "additions": 139565,
-   "deletions": 25375,
-   "labels": []
-  },
   "5831": {
    "number": 5831,
    "title": "fix(sched): 能外派的测试不再压在本机，改调度器的分支也能上云（BUG-6499）",
@@ -205,6 +165,15 @@
    "mergedAt": "2026-12-25T06:16:45Z",
    "additions": 9,
    "deletions": 4,
+   "labels": []
+  },
+  "5840": {
+   "number": 5840,
+   "title": "手动指定的季集不再丢失或绑错（BUG-6499 后续）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T07:10:37Z",
+   "additions": 2343,
+   "deletions": 250,
    "labels": []
   }
  }
