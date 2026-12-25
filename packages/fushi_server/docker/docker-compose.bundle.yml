@@ -1,6 +1,13 @@
 # fushi_server from a published release bundle instead of this checkout:
 #
-#   docker compose -f docker-compose.bundle.yml up -d --build
+#   docker compose -f docker-compose.bundle.yml up -d --build        # first start
+#
+# Update to a newer release: `up -d --build` alone reuses the cached download and
+# keeps the old version, so rebuild without the cache (or set FUSHI_SERVER_TAG to
+# the new release and run the command above):
+#
+#   docker compose -f docker-compose.bundle.yml build --no-cache
+#   docker compose -f docker-compose.bundle.yml up -d
 #
 # Fast to build (downloads the newest release with a linux-x64 asset from
 # FUSHI_SERVER_REPO, or FUSHI_SERVER_TAG, or a tarball in dist/), but only as
