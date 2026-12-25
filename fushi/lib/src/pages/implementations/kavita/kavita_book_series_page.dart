@@ -20,6 +20,7 @@ import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_browse_page.dart'
     show KavitaSeriesCover;
+import 'package:fushi/src/pages/implementations/kavita/kavita_discard_unsyncable_dialog.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show fushiPageBackgroundColor;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
@@ -383,10 +384,16 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
       ),
     );
     if (confirmed != true) return;
-    final KavitaLocalRemoval outcome = await service.removeDownload(bookKey);
+    KavitaLocalRemoval outcome = await service.removeDownload(bookKey);
+    if (!mounted) return;
+    if (outcome == KavitaLocalRemoval.keptUnsyncable &&
+        await confirmDiscardUnsyncableKavitaBooks(context, count: 1)) {
+      outcome = await service.removeDownload(bookKey, discardUnsyncable: true);
+    }
     if (!mounted) return;
     final String? message = switch (outcome) {
-      KavitaLocalRemoval.removed => null,
+      // 刚问过、用户选了保留：下载原样留着，不用再说一遍。
+      KavitaLocalRemoval.removed || KavitaLocalRemoval.keptUnsyncable => null,
       KavitaLocalRemoval.keptUnsynced => t.kavita_book_remove_download_kept,
       KavitaLocalRemoval.failed => t.kavita_book_remove_download_failed,
     };

@@ -324,7 +324,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'Audiobookshelf server config id (persisted setting)',
   'lib/src/media/audiobook/tts/tts_read_along.dart#TtsReadAlong._slotVoices':
       'voice slot name',
-  'lib/src/media/kavita/kavita_manga_sync.dart#InMemoryKavitaMangaSyncStampStore.stamps':
+  'lib/src/media/kavita/kavita_manga_ledger.dart#InMemoryKavitaMangaSyncStampStore.stamps':
       'Kavita chapter key (remote)',
   'lib/src/media/kavita/kavita_open_books.dart#KavitaOpenBooks._books':
       'persistent book key',

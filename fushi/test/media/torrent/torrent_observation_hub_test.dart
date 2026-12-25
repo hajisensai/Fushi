@@ -70,6 +70,26 @@ void main() {
       expect(calls, 3, reason: '不给 notBefore = 要最新的');
     });
 
+    test('新鲜度从拉取完成算：拉取再久，刚拉完的也是新的', () async {
+      DateTime clock = DateTime(2026, 7, 31, 12);
+      int calls = 0;
+      final TorrentObservationHub hub = TorrentObservationHub(now: () => clock);
+      addTearDown(hub.dispose);
+      Future<List<TorrentSnapshot>> lister() async {
+        calls += 1;
+        clock = clock.add(const Duration(seconds: 6));
+        return <TorrentSnapshot>[_snap('a')];
+      }
+
+      await hub.read('qb', _via(lister));
+      final DateTime recent = clock.subtract(const Duration(seconds: 5));
+      await hub.read('qb', _via(lister), notBefore: recent);
+      expect(calls, 1);
+      hub.invalidate('qb');
+      await hub.read('qb', _via(lister), notBefore: recent);
+      expect(calls, 2, reason: '变更后是否还能用由变更代判断，与新鲜度无关');
+    });
+
     test('不同绑定互不合流；失败不缓存', () async {
       final TorrentObservationHub hub = TorrentObservationHub();
       addTearDown(hub.dispose);

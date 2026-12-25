@@ -51,11 +51,15 @@ class _Server {
   int? modifiedAt;
   bool offline;
 
-  /// `Reader/chapter-info` 报的页数；null = 该接口不可用（旧行为：放行）。
+  /// `Reader/chapter-info` 报的页数；null = 答了但给不出（0 页）：按未知放行。
   int? infoPages;
   final List<http.Request> writes = <http.Request>[];
 
-  KavitaApi api() => KavitaApi(
+  /// 同一台服务器始终是同一个协议层实例（生产里由 `KavitaApiRegistry` 保证）。
+  KavitaApi api() => _api ??= _newApi();
+  KavitaApi? _api;
+
+  KavitaApi _newApi() => KavitaApi(
     serverUrl: 'https://kavita.example.com',
     apiKey: 'K',
     client: MockClient((http.Request r) async {
@@ -78,9 +82,9 @@ class _Server {
           200,
         );
       }
-      if (r.url.path == '/api/Reader/chapter-info' && infoPages != null) {
+      if (r.url.path == '/api/Reader/chapter-info') {
         return http.Response(
-          jsonEncode(<String, Object?>{'pages': infoPages}),
+          jsonEncode(<String, Object?>{'pages': infoPages ?? 0}),
           200,
         );
       }

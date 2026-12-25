@@ -17,7 +17,7 @@
 /// 所有删除都走书架删书原语 `ReaderFushiSource.deleteBook`（删行 + 解压目录 + 有声书
 /// 副本，与书架单删同一条路），不裸删目录。删之前若本地阅读位置还没同步到服务器，先
 /// 推一次（[KavitaProgressSync]，带「不覆盖更新的服务器进度」校验）；推不出去（离线 /
-/// 无服务器配置）就**保留**这本书，不丢本地进度。服务器进度本身在服务器上，绑定靠
+/// 无服务器配置 / 两侧进度分叉、要用户裁决）就**保留**这本书，不丢本地进度。服务器进度本身在服务器上，绑定靠
 /// 「服务器配置 id + chapterId」由 Kavita 页重建，所以删掉本地行不丢同步身份。
 ///
 /// 删书原语会连带删掉书签 / 单书 CSS / 有声书与字幕配对 / 标签 / 合集成员身份，以及
@@ -58,6 +58,7 @@ import 'package:fushi/src/media/kavita/kavita_book_binding_store.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 
@@ -88,8 +89,13 @@ enum KavitaLocalRemoval {
   /// 本地文件与书架条目已删。
   removed,
 
-  /// 本地有尚未同步到服务器的进度、且这次推不出去：书保留。
+  /// 本地有尚未同步到服务器的进度、且这次推不出去（离线，或与服务器分叉、等用户打开时
+  /// 裁决）：书保留。
   keptUnsynced,
+
+  /// 本地有服务器上没有的进度，而且永远同步不了：服务器章数与本机副本对不上，章号换算不
+  /// 过去。书原样保留；要删只能由用户确认放弃这份进度（`discardUnsyncable`）。
+  keptUnsyncable,
 
   /// 不是 Kavita 书 / 删除原语失败。
   failed,
@@ -100,19 +106,31 @@ class KavitaCacheCleanup {
   const KavitaCacheCleanup({
     this.removed = 0,
     this.keptUnsynced = 0,
+    this.unsyncable = const <String>[],
     this.failed = 0,
   });
 
   final int removed;
   final int keptUnsynced;
+
+  /// 见 [KavitaLocalRemoval.keptUnsyncable]。
+  int get keptUnsyncable => unsyncable.length;
+
+  /// 上面那些书的 bookKey：用户确认放弃进度后只处理这一批。
+  final List<String> unsyncable;
   final int failed;
 
-  KavitaCacheCleanup add(KavitaLocalRemoval outcome) => KavitaCacheCleanup(
-    removed: removed + (outcome == KavitaLocalRemoval.removed ? 1 : 0),
-    keptUnsynced:
-        keptUnsynced + (outcome == KavitaLocalRemoval.keptUnsynced ? 1 : 0),
-    failed: failed + (outcome == KavitaLocalRemoval.failed ? 1 : 0),
-  );
+  KavitaCacheCleanup add(String bookKey, KavitaLocalRemoval outcome) =>
+      KavitaCacheCleanup(
+        removed: removed + (outcome == KavitaLocalRemoval.removed ? 1 : 0),
+        keptUnsynced:
+            keptUnsynced + (outcome == KavitaLocalRemoval.keptUnsynced ? 1 : 0),
+        unsyncable: <String>[
+          ...unsyncable,
+          if (outcome == KavitaLocalRemoval.keptUnsyncable) bookKey,
+        ],
+        failed: failed + (outcome == KavitaLocalRemoval.failed ? 1 : 0),
+      );
 }
 
 /// 书已绑定但本地行/文件不见了、服务器不可用等“可恢复”的失败。
@@ -140,6 +158,7 @@ typedef _Cached = ({EpubBookRow row, KavitaBookBinding binding});
 enum _GuardedRemoval {
   removed,
   keptUnsynced,
+  keptUnsyncable,
   failed,
 
   /// 复核时书已经不在了（别的删除先删了）。
@@ -147,6 +166,18 @@ enum _GuardedRemoval {
 
   /// 推进度期间这本书被打开 / 读过 / 固定 / 加了用户数据：不删。
   changed,
+}
+
+/// 删之前 [KavitaBookService] 对本地进度的判定。
+enum _Settled {
+  /// 本地没有独有的进度，或服务器已经包含它：可删。
+  yes,
+
+  /// 这次没能确认（离线 / 分叉 / 正在读）。
+  notNow,
+
+  /// 永远确认不了：两侧章数对不上。
+  never,
 }
 
 class KavitaBookService {
@@ -366,20 +397,20 @@ class KavitaBookService {
   }
 
   /// 后台对账（首页 / 书架）采用服务器进度：[remote] 是锁外刚拉到的服务器进度，
-  /// [decide] 是与开书时同一个决策（`decideKavitaEpubSync`）。
+  /// [decide] 是与开书时同一个判定（[resolveKavitaProgress]）。
   ///
   /// 决策与写入都在 [_serialized] 里、基于**锁内重读**的绑定与本地位置：拉取期间
   /// 本地可能已被阅读器 / 互联对端 / 标记操作改写，用候选阶段的快照做决定会把那些
   /// 更新盖掉。阅读器正开着这本书（[KavitaOpenBooks.isOpen]）时整本跳过——位置归
   /// 阅读器自己的同步会话管。阅读器存进度、互联落地不走这把锁，所以写入是进度仓的
-  /// 比较后写入（[kavitaServerProgressWrite]）：「决策时读到的那一行」在写入时必须仍是
+  /// 比较后写入（[KavitaBookBindingStore.adoptServerPage]）：「决策时读到的那一行」在写入时必须仍是
   /// 现行值，否则放弃（下个窗口重判）。
   ///
-  /// 时间戳规则见 [kavitaServerProgressWrite]。返回是否写入。
+  /// 时间戳规则见 [KavitaBookBindingStore.adoptServerPage]。返回是否写入。
   Future<bool> adoptServerProgress({
     required String bookKey,
     required KavitaProgress remote,
-    required KavitaSyncDecision Function(
+    required KavitaSyncAction Function(
       KavitaBookBinding binding,
       ReaderPositionRow? local,
     )
@@ -395,22 +426,25 @@ class KavitaBookService {
     );
     if (binding == null) return false;
     final ReaderPositionRow? local = await _db.getReaderPosition(row.uid);
-    if (decide(binding, local).action != KavitaSyncAction.adoptServer) {
-      return false;
+    switch (decide(binding, local)) {
+      case KavitaSyncAction.adoptServer:
+        final int lastSection = row.chapterCount > 0 ? row.chapterCount - 1 : 0;
+        return bindings.adoptServerPage(
+          row,
+          page: remote.pageNum.clamp(0, lastSection),
+          serverAt: serverAt,
+          decidedAgainst: local,
+        );
+      case KavitaSyncAction.inSync:
+        if (binding.lastPushedPage != remote.pageNum) {
+          await bindings.confirmAgreed(bookKey, remote.pageNum);
+        }
+        return false;
+      case KavitaSyncAction.none:
+      case KavitaSyncAction.pushLocal:
+      case KavitaSyncAction.conflict:
+        return false;
     }
-    final int lastSection = row.chapterCount > 0 ? row.chapterCount - 1 : 0;
-    final int page = remote.pageNum.clamp(0, lastSection);
-    final ReaderProgressOutcome outcome = await ReaderProgressStore(_db).commit(
-      kavitaServerProgressWrite(
-        bookUid: row.uid,
-        page: page,
-        serverAt: serverAt,
-        decidedAgainst: local,
-      ),
-    );
-    if (!outcome.written) return false;
-    await bindings.recordSync(bookKey, pulled: true, page: page);
-    return true;
   });
 
   /// 章节在服务器上被手动标已读 / 未读后，对齐本地副本（没有本地副本就什么都不做）。
@@ -418,7 +452,8 @@ class KavitaBookService {
   /// 本地阅读位置与同步基线必须一起改：只改服务器的话，下次打开时本地位置（旧页）
   /// 与基线不同会被 [resolveKavitaProgress] 当成「本地动过」而把旧进度推回去。
   /// - 标未读：位置回书首（严格新于旧行的时间戳）、基线回 0；
-  /// - 标已读：位置与基线都落到最后一页（[totalPages] 为服务器章节页数）。
+  /// - 标已读：位置与基线都落到本机副本的最后一章；副本章数未知才用服务器章节页数
+  ///   [totalPages]（两边对不上时照服务器的写会指到副本里没有的章）。
   Future<void> alignLocalWithServerMark({
     required String serverConfigId,
     required int chapterId,
@@ -432,21 +467,9 @@ class KavitaBookService {
     if (bookKey == null) return;
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
     if (row == null) return;
-    final int page = read ? (totalPages > 0 ? totalPages - 1 : 0) : 0;
-    if (row.uid.isNotEmpty) {
-      // 标未读且本来没位置 = 已经是未读，不凭空造一行。
-      await ReaderProgressStore(_db).commit(
-        LocalProgressWrite(
-          bookUid: row.uid,
-          sectionIndex: page,
-          normCharOffset: 0,
-          charAnchor: ReaderCharAnchor.none,
-          onlyIfPresent: !read,
-          atMs: _nowMs(),
-        ),
-      );
-    }
-    await bindings.recordSync(bookKey, pulled: true, page: page);
+    final int sections = row.chapterCount > 0 ? row.chapterCount : totalPages;
+    final int page = read && sections > 0 ? sections - 1 : 0;
+    await bindings.landServerMark(row, page: page, read: read);
   });
 
   /// 可被清理的缓存副本（未固定、且没有用户数据）的 bookKey 列表。设置页「清理缓存」
@@ -473,6 +496,19 @@ class KavitaBookService {
   Future<KavitaCacheCleanup> clearCache() =>
       _evictCandidates(_evictableEntries);
 
+  /// 用户已确认放弃 [bookKeys]（[KavitaCacheCleanup.unsyncable] 那一批）的本机进度：只
+  /// 清理它们，别的书一本不动。其中仍可清理的才删；章数其实对得上的照常先推。
+  Future<KavitaCacheCleanup> discardUnsyncable(Iterable<String> bookKeys) {
+    final Set<String> confirmed = bookKeys.toSet();
+    return _evictCandidates(
+      () async => <_Entry>[
+        for (final _Entry e in await _evictableEntries())
+          if (confirmed.contains(e.row.bookKey)) e,
+      ],
+      discardUnsyncable: true,
+    );
+  }
+
   /// 淘汰 / 一键清理的共同循环（HBK-AUDIT-041）。
   ///
   /// 以前每删一本都在「选目标」与「锁内复核」各跑一次 [plan]（扫整个 Kavita 书架，
@@ -487,8 +523,9 @@ class KavitaBookService {
   /// 用户数据，可清理集合少了一本、快照不知道——最多多淘汰一本没有用户数据、进度已
   /// 保住的缓存副本，不丢任何本机数据，下次打开时重新缓存。
   Future<KavitaCacheCleanup> _evictCandidates(
-    Future<List<_Entry>> Function() plan,
-  ) async {
+    Future<List<_Entry>> Function() plan, {
+    bool discardUnsyncable = false,
+  }) async {
     KavitaCacheCleanup result = const KavitaCacheCleanup();
     final Set<String> attempted = <String>{};
     List<_Entry> candidates = const <_Entry>[];
@@ -512,6 +549,7 @@ class KavitaBookService {
         attempted.add(victim.row.bookKey);
         final _GuardedRemoval outcome = await _removeGuarded(
           victim,
+          discardUnsyncable: discardUnsyncable,
           stillRemovable: (_Entry fresh) async =>
               _sameUse(victim, fresh) && !await _hasUserData(fresh.row),
         );
@@ -519,7 +557,7 @@ class KavitaBookService {
             outcome == _GuardedRemoval.gone) {
           plannedAt = null;
         }
-        result = _tally(result, outcome);
+        result = _tally(result, victim.row.bookKey, outcome);
       }
     } finally {
       if (result.removed > 0) await _compactDatabase();
@@ -537,11 +575,18 @@ class KavitaBookService {
   /// 不出去时不删，而是降回缓存副本（之后进度同步了，照常按上限淘汰或被一键清理
   /// 带走），返回 [KavitaLocalRemoval.keptUnsynced]。推进度期间本地位置又动了（正在
   /// 读）同样按未同步处理。
-  Future<KavitaLocalRemoval> removeDownload(String bookKey) async {
+  ///
+  /// 进度永远同步不了的（[KavitaLocalRemoval.keptUnsyncable]）什么都不动，由调用方问过
+  /// 用户后带 [discardUnsyncable] 再调一次。
+  Future<KavitaLocalRemoval> removeDownload(
+    String bookKey, {
+    bool discardUnsyncable = false,
+  }) async {
     final _Entry? entry = await _serialized(() => _entryFor(bookKey));
     if (entry == null) return KavitaLocalRemoval.failed;
     final _GuardedRemoval outcome = await _removeGuarded(
       entry,
+      discardUnsyncable: discardUnsyncable,
       stillRemovable: (_Entry fresh) async =>
           _samePosition(entry.position, fresh.position),
     );
@@ -553,6 +598,8 @@ class KavitaBookService {
         return KavitaLocalRemoval.removed;
       case _GuardedRemoval.failed:
         return KavitaLocalRemoval.failed;
+      case _GuardedRemoval.keptUnsyncable:
+        return KavitaLocalRemoval.keptUnsyncable;
       case _GuardedRemoval.keptUnsynced:
       case _GuardedRemoval.changed:
         await _serialized(() async {
@@ -567,11 +614,19 @@ class KavitaBookService {
 
   static KavitaCacheCleanup _tally(
     KavitaCacheCleanup result,
+    String bookKey,
     _GuardedRemoval outcome,
   ) => switch (outcome) {
-    _GuardedRemoval.removed => result.add(KavitaLocalRemoval.removed),
-    _GuardedRemoval.keptUnsynced => result.add(KavitaLocalRemoval.keptUnsynced),
-    _GuardedRemoval.failed => result.add(KavitaLocalRemoval.failed),
+    _GuardedRemoval.removed => result.add(bookKey, KavitaLocalRemoval.removed),
+    _GuardedRemoval.keptUnsynced => result.add(
+      bookKey,
+      KavitaLocalRemoval.keptUnsynced,
+    ),
+    _GuardedRemoval.keptUnsyncable => result.add(
+      bookKey,
+      KavitaLocalRemoval.keptUnsyncable,
+    ),
+    _GuardedRemoval.failed => result.add(bookKey, KavitaLocalRemoval.failed),
     _GuardedRemoval.gone || _GuardedRemoval.changed => result,
   };
 
@@ -580,15 +635,24 @@ class KavitaBookService {
   /// [pin] 不可能插进这两步之间。
   Future<_GuardedRemoval> _removeGuarded(
     _Entry victim, {
+    required bool discardUnsyncable,
     required Future<bool> Function(_Entry fresh) stillRemovable,
   }) async {
-    if (!await _settleProgress(victim.row, victim.binding)) {
-      return _GuardedRemoval.keptUnsynced;
+    switch (await _settleProgress(victim.row, victim.binding)) {
+      case _Settled.yes:
+        break;
+      case _Settled.notNow:
+        return _GuardedRemoval.keptUnsynced;
+      case _Settled.never:
+        if (!discardUnsyncable) return _GuardedRemoval.keptUnsyncable;
     }
     return _serialized(() async {
       final _Entry? fresh = await _entryFor(victim.row.bookKey);
       if (fresh == null) return _GuardedRemoval.gone;
-      if (!await stillRemovable(fresh)) return _GuardedRemoval.changed;
+      if (KavitaOpenBooks.isOpen(fresh.row.bookKey) ||
+          !await stillRemovable(fresh)) {
+        return _GuardedRemoval.changed;
+      }
       final KavitaBookDeleter? delete = _deleteBook;
       if (delete == null) {
         throw StateError('KavitaBookService 构造时没给 appModel / deleteBook，不能删书');
@@ -814,29 +878,42 @@ class KavitaBookService {
     return latest;
   }
 
-  /// 本地阅读位置是否已经和服务器一致（或已被服务器上更新的进度取代）。
+  /// 删本地副本之前的唯一判定：确认本地没有独有的进度，或服务器已经包含它。
   ///
   /// 基线是绑定里的 `lastPushedPage`（最近一次两侧一致的脊柱页；从没同步过 = 0，即
-  /// 书首）。本地停在基线上 = 没有要推的。动过就推一次：成功 = 已同步；服务器自上次
-  /// 同步后被别处推进过（[KavitaProgressSync] 拒推）= 服务器那边更新，本地这份已过时，
-  /// 删掉不丢东西；其余（离线 / 超时 / 无服务器配置）= 没保住，返回 false。
-  Future<bool> _settleProgress(
+  /// 书首）。本地停在基线上 = 没有要推的。动过就推一次：成功 = 已同步；其余都
+  /// 保留（[_Settled.notNow]）：离线 / 超时 / 无服务器配置，以及服务器停在别的页（[KavitaProgressSync]
+  /// 拒推）——两侧分叉由用户下次打开时裁决，在这里删掉等于替用户选了服务器那份。旧版本
+  /// 留下的绑定（有同步时刻、没有一致的页）走同一条：打开时会问，选完就有了基线，照常能清。
+  ///
+  /// 服务器章数与本机副本对不上时章号换算不过去，不推，返回 [_Settled.never]。章数是推送前
+  /// 向服务器现问的，不靠绑定里存过什么。
+  ///
+  /// 阅读器正开着这本书时跳过（[_Settled.notNow]）：位置归阅读会话推。这里的推送也不接手写入，
+  /// 推的途中书被打开，剩下的归那个会话。
+  Future<_Settled> _settleProgress(
     EpubBookRow row,
     KavitaBookBinding binding,
   ) async {
+    if (KavitaOpenBooks.isOpen(row.bookKey)) return _Settled.notNow;
     final ReaderPositionRow? local = row.uid.isEmpty
         ? null
         : await _db.getReaderPosition(row.uid);
-    if (local == null) return true;
-    if (local.sectionIndex == (binding.lastPushedPage ?? 0)) return true;
+    if (local == null) return _Settled.yes;
     final KavitaApi? api = _apiFor?.call(binding.serverConfigId);
-    if (api == null) return false;
-    final int? pushedAt = binding.lastPushedAt;
-    final int? pulledAt = binding.lastPulledAt;
-    final int? lastSyncAt = pushedAt == null
-        ? pulledAt
-        : (pulledAt == null || pushedAt > pulledAt ? pushedAt : pulledAt);
-    bool serverNewer = false;
+    // 有推送没得到答复时，服务器可能还停在本机翻走了的那一页，得先对上。
+    if (local.sectionIndex == (binding.lastPushedPage ?? 0) &&
+        (api == null ||
+            RemoteProgressOwnership.join(
+              api,
+              binding.chapterId,
+            ).unansweredPages.isEmpty)) {
+      return _Settled.yes;
+    }
+    if (api == null) return _Settled.notNow;
+    // 上面读位置的功夫可能刚被打开：读到的位置随时过时，不推。这里到建推送器之间没有
+    // 异步间隙，之后才打开的书会接手写入，让这次推送作废。
+    if (KavitaOpenBooks.isOpen(row.bookKey)) return _Settled.notNow;
     final KavitaProgressSync sync = KavitaProgressSync(
       api: api,
       target: KavitaProgressTarget(
@@ -847,26 +924,24 @@ class KavitaBookService {
         totalPages: row.chapterCount,
       ),
       debounce: Duration.zero,
-      lastPushedPage: binding.lastPushedPage,
-      lastSyncAt: lastSyncAt,
+      agreedPage: binding.lastPushedPage,
+      pageCountVerified: false,
       nowMs: _nowMs,
-      onServerNewer: (KavitaProgress _) => serverNewer = true,
     );
     try {
-      sync.reportPage(local.sectionIndex);
+      sync.offerLocalPage(local.sectionIndex);
       final bool pushed = await sync.flush().timeout(
         _pushTimeout,
         onTimeout: () => false,
       );
-      if (pushed) {
-        await bindings.recordSync(
-          row.bookKey,
-          pushed: true,
-          page: local.sectionIndex,
-        );
-        return true;
-      }
-      return serverNewer;
+      if (sync.pageCountMismatched) return _Settled.never;
+      if (!pushed) return _Settled.notNow;
+      await bindings.confirmAgreed(
+        row.bookKey,
+        local.sectionIndex,
+        pushed: true,
+      );
+      return _Settled.yes;
     } finally {
       sync.dispose();
     }

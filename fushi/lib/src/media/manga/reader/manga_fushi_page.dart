@@ -591,8 +591,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// 章进度落库后转发给 Kavita 同步（防抖上报；非 Kavita 条目为空操作）。
   @override
-  void onChapterPageSaved(String shelfChapterKey, int page) =>
-      _kavita.onChapterPageSaved(shelfChapterKey, page);
+  void onChapterPageSaved(
+    String shelfChapterKey,
+    int page, {
+    bool readToEnd = false,
+  }) => _kavita.onChapterPageSaved(shelfChapterKey, page, readToEnd: readToEnd);
 
   @override
   Future<void> markBookCompleted() => appModel.database
@@ -1378,6 +1381,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   MokuroPayload? get kavitaHostPayload => _payload;
+
+  @override
+  Future<bool> kavitaHostJumpOnCommand(
+    int page,
+    Future<bool> Function() jump,
+  ) => _progress.jumpOnCommand(page, jump);
 
   @override
   bool get upscaleHostAlive => mounted;

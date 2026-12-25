@@ -3238,6 +3238,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         _mining.review == null &&
         ReaderFushiSource.instance.lyricsModeForBook(widget.bookKey);
 
+    await _alignAudioToAdoptedKavitaSection();
+    if (!mounted) return;
+
     _audioCues.markSlotResolved();
 
     setState(() {});

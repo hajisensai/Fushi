@@ -1706,6 +1706,9 @@ class AudiobookPlayerController extends ChangeNotifier {
   void holdCrossChapterUntilCallerSeek() =>
       _coord.holdCrossChapterUntilCallerSeek();
 
+  /// 组合操作的跳章没成、不会再有那次 [skipToCue]：撤掉上面的持有，正文照旧跟着音频。
+  void releaseCallerSeekHold() => _coord.releaseCallerSeekHold();
+
   /// 跳转到指定 cue 的起始位置（所有显式句子跳转的唯一漏斗）。
   ///
   /// [callerPositionsReader]：调用方自己负责把 reader 导航到这一句所在章（有声书面板

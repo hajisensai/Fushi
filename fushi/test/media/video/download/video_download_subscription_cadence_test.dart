@@ -443,6 +443,23 @@ void main() {
       expect(provider.searchCount, 1, reason: 'checkNow 完成时，请求之前已建好的订阅必须查过了');
     });
 
+    test('到期的订阅再多，checkNow 完成时也都查过了', () async {
+      final FushiDatabase database = await _openDatabase();
+      final int sourceId = await _insertVideoSource(database);
+      for (int i = 0; i < 70; i++) {
+        await _insertSubscription(database, id: 'sub-$i', sourceId: sourceId);
+      }
+      final _EmptyResourceProvider provider = _EmptyResourceProvider();
+      final VideoDownloadSubscriptionService service = _service(
+        database,
+        now: kRelease,
+        provider: provider,
+      );
+      addTearDown(service.dispose);
+      await service.checkNow();
+      expect(provider.searchCount, 70);
+    });
+
     test('stop() 之前登记的补查不再起跑', () async {
       final _ClaimHookDatabase database = _ClaimHookDatabase();
       addTearDown(database.close);
@@ -714,6 +731,7 @@ final class _ClaimHookDatabase extends FushiDatabase {
   Future<VideoDownloadSubscriptionRow?> claimNextVideoDownloadSubscription({
     required String workerId,
     required int nowAt,
+    int? dueAt,
     required int leaseDurationMs,
   }) async {
     final int call = ++_calls;
@@ -721,6 +739,7 @@ final class _ClaimHookDatabase extends FushiDatabase {
         .claimNextVideoDownloadSubscription(
           workerId: workerId,
           nowAt: nowAt,
+          dueAt: dueAt,
           leaseDurationMs: leaseDurationMs,
         );
     await afterClaim?.call(call);
