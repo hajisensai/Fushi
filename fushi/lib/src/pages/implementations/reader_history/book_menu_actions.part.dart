@@ -175,7 +175,7 @@ final class _BookMenuTarget {
     required this.bookKey,
     required this.menuContext,
     this.removeFromCollection,
-    this.fromSeriesPage = false,
+    this.fromDetailPage = false,
   }) : host = BookMenuHost.bookCard,
        srtBook = null;
 
@@ -185,10 +185,10 @@ final class _BookMenuTarget {
     required this.item,
     required this.menuContext,
     this.removeFromCollection,
+    this.fromDetailPage = false,
   }) : host = BookMenuHost.forSrtBook(book),
        srtBook = book,
-       bookKey = book.bookKey,
-       fromSeriesPage = false;
+       bookKey = book.bookKey;
 
   final BookMenuHost host;
 
@@ -202,12 +202,30 @@ final class _BookMenuTarget {
   /// 字幕书卡的那一行；书卡为 null。
   final SrtBook? srtBook;
 
-  /// 要收起的那个菜单的 context。
-  final BuildContext menuContext;
+  /// 要收起的那个菜单的 context；null = 动作直接摆在详情页上，没有菜单要收。
+  final BuildContext? menuContext;
+
+  /// 先收起菜单（有的话）再执行 [run]。动作本体因此不碰导航栈，菜单与详情页能共用
+  /// 同一个实现——从前每个动作自己 `Navigator.pop`，摆到详情页上会把详情页弹掉。
+  VoidCallback closing(FutureOr<void> Function() run) => () {
+    final BuildContext? menu = menuContext;
+    if (menu != null) Navigator.pop(menu);
+    unawaited(Future<void>.value(run()));
+  };
 
   /// 非 null = 合集详情页成员卡语境（BUG-2969）：补「移出合集」、藏「加入合集」。
   final VoidCallback? removeFromCollection;
 
-  /// 从漫画作品页「管理本卷」打开（作品页已在栈上）：藏「打开作品页」。
-  final bool fromSeriesPage;
+  /// 从详情页 / 漫画作品页的「管理…」打开（那一页已在栈上）：藏「详情」「作品页」。
+  final bool fromDetailPage;
 }
+
+/// 有声入口的实现（菜单与详情页共用，见 `_bookAudioEntries`）；null = 没有该入口。
+typedef _BookAudioEntries = ({
+  VoidCallback? importAudiobook,
+  VoidCallback? reimportAudiobook,
+  VoidCallback? removeAudiobook,
+  VoidCallback? makeAudiobook,
+  VoidCallback? importMangaAudio,
+  VoidCallback? openMangaWorkbench,
+});

@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -335,12 +336,9 @@ void main() {
   // 按钮在刷新途中是禁用的（刷新与登录都要动源的会话）。旧写法在章节一出现就断言
   // 「可点」，等于赌后台刷新已经落库——高并发下刷新慢一拍就红。这里把刷新钉住，
   // 先验「在途禁用」，放行后等刷新条消失再验「可点」。
-  testWidgets('适配器给得出登录目标 → AppBar 有「登录」按钮，刷新途中禁用、刷新完可点', (
-    WidgetTester tester,
-  ) async {
-    VoidCallback? loginPressed() => tester
-        .widget<IconButton>(glassUnwrap<IconButton>(find.byKey(appBarLoginKey)))
-        .onPressed;
+  testWidgets('适配器给得出登录目标 → 有「登录」动作，刷新途中禁用、刷新完可点', (WidgetTester tester) async {
+    VoidCallback? loginPressed() =>
+        tester.widget<BookDetailTap>(find.byKey(appBarLoginKey)).onTap;
     await tester.runAsync(() async {
       final _LoginAdapter adapter = _LoginAdapter()
         ..refreshGate = Completer<void>();
@@ -357,7 +355,7 @@ void main() {
     });
   });
 
-  testWidgets('适配器不给登录目标 → AppBar 没有「登录」按钮', (WidgetTester tester) async {
+  testWidgets('适配器不给登录目标 → 没有「登录」动作', (WidgetTester tester) async {
     await tester.runAsync(() async {
       await openPage(tester, _FakeAdapter());
       expect(find.byKey(appBarLoginKey), findsNothing);
