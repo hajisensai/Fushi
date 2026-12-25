@@ -90,7 +90,6 @@ void main() {
       'lib/src/media/manga/discovery/manga_discovery_page.dart': <String>[
         'ShelfCoverMaterialScope(',
         'ShelfCoverMaterial.glossyBook',
-        'DiscoveryCoverShape.book',
       ],
       'lib/src/media/manga/mihon/mihon_source_browse_page.dart': <String>[
         'MihonMediaKind.manga => ShelfCoverMaterial.glossyBook',

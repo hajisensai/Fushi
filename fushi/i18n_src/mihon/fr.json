@@ -47,7 +47,6 @@
   "mihon_source_browse_mokuro": "Catalogue Mokuro intégré",
   "mihon_source_clear_data": "Effacer les données de la source",
   "mihon_source_clear_data_hint": "Efface les préférences et cookies de cette source. Les extensions installées sont conservées.",
-  "mihon_source_empty": "Aucune source de manga activée. Installez et activez d'abord une extension.",
   "mihon_source_languages": "Langues",
   "mihon_source_latest": "Récents",
   "mihon_source_login": "Se connecter",

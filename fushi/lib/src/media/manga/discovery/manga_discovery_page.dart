@@ -23,62 +23,42 @@ import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_catalog_view.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_source_row.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/discovery/discovery_source_block.dart'
-    show DiscoverySourceSelectedHeader;
+import 'package:fushi/src/pages/implementations/discovery/discovery_cover_tile.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_failure_notice.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_source_rail.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
-import 'package:fushi/src/pages/implementations/discovery_header.dart';
+import 'package:fushi/src/pages/implementations/discovery_manage_sources_action.dart';
 import 'package:fushi/src/pages/implementations/media_discovery_page.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/browse_rail.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/fushi_section_title.dart';
+import 'package:fushi/src/utils/components/fushi_search.dart';
+import 'package:fushi/src/utils/components/fushi_sliver_width_builder.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
+    show FushiShellTitleScope;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
-    show
-        FushiFloatingChromeInsetSpacer,
-        FushiFloatingChromeOverlay,
-        FushiFloatingChromeScope;
+    show FushiFloatingChromeInsetSpacer, FushiFloatingChromeOverlay;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
-import 'package:fushi/src/media/import/apple/apple_import_rows.dart'
-    show AppleImportSectionAction;
-import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart';
-import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show fushiAppleUsesMacMetrics;
-import 'package:fushi/src/utils/components/settings_shared.dart'
-    show AdaptiveSettingsSection;
-import 'package:fushi/src/utils/components/fushi_skin.dart';
-
-part 'apple/apple_manga_discovery.part.dart';
 
 /// 漫画库「发现」视图：**漫画唯一的发现入口**。
 ///
-/// 页头下面一行是与书 / galgame 发现页同形的 [DiscoveryHeaderControls]（来源筛选
-/// 下拉 + 搜索框），正文**只由用户自己启用的来源**构成：
+/// 左栏是用户自己启用的来源（[mangaDiscoveryRailSections]），正文只由它们构成：
 ///
-/// 1. 「浏览来源」快捷条（[MangaSourceCatalogSection]）：内置 mokuro.moe 目录 +
-///    已启用 Mihon 在线源 + OPDS 服务器，一源一枚磁贴，点进
-///    各自的目录页；
-/// 2. 每个已启用在线源的「热门」横滑行（[MangaDiscoverySourceRow]），行头带
-///    「查看全部」直达该源目录。
+/// - 全部来源：每个在线源一行「热门」横滑（[MangaDiscoverySourceRow]），行头带
+///   「查看全部」直达该源目录；
+/// - 选中一个来源：它的热门**网格**（[MangaDiscoverySourceGrid]，自动翻页）——只看
+///   一个源时一条横滑行浪费了整屏宽度；
+/// - mokuro.moe 与 OPDS 服务器没有热门行，在左栏里点一下直接打开目录。
 ///
-/// 下拉选中具体来源时正文收窄成该源的磁贴 + 它的热门**网格**
-/// （[MangaDiscoverySourceGrid]）——只看一个源时，一条横滑行浪费了整屏宽度。
-/// 一个来源都没有时整页换成引导空态，指向「来源」视图。
-///
-/// 交互口径与视频发现页一致（`docs/specs/2026-09-27-browse-module.md` 阶段 3）：
-/// 横滑行是共享的 [DiscoveryShelf]；热门行拉取失败不再静默消失，而是汇总进页首
-/// 的来源失败横幅（[DiscoveryProviderWarningBanner]，印来源展示名），全部失败时换
-/// 成可重试的整块提示；单源网格滚到离底 600 以内自动翻下一页。
-///
-/// 「浏览来源」节保留：它是 mokuro.moe / OPDS 这些**没有热门行**的来源在
-/// 本页唯一的入口——下拉选中它们时正文只剩这一块磁贴，删掉就成了空白页。
+/// 一个来源都没有时整页换成引导空态。热门行拉取失败不静默：左栏那一行写「无法连接」
+/// 并能只重试它，正文顶上一条提示；全部失败换成可重试的整块提示。
 ///
 /// 此前页首是 MAL（经 Jikan）的趋势 / 热门 / 高分 / 最新完结四条元数据行，点开
 /// 再在已启用来源里按标题猜可读条目。那条链路整体移除：Jikan 频繁 5xx / 限流
@@ -105,8 +85,8 @@ class MangaDiscoveryPage extends ConsumerStatefulWidget {
   /// 库页视图导航条（由 `MediaLibraryShell` 传入，作为页头主内容）。
   final Widget? navigation;
 
-  /// 嵌入「浏览 › 发现」时，外层已经提供页头，这里只渲染漫画来源筛选、搜索与
-  /// 结果，避免再画一行「发现」；页头上的刷新随之挪进搜索行。
+  /// 嵌入「浏览 › 发现」时，外层已经提供页头，这里不再画一行「发现」；页面动作
+  /// 登记进外壳的动作槽，没有外壳时排在搜索行末尾。
   final bool embedded;
 
   /// 「管理来源」的去处（空态与全源搜索页的引导按钮）。嵌在浏览页时由宿主给出
@@ -120,7 +100,7 @@ class MangaDiscoveryPage extends ConsumerStatefulWidget {
   /// 测试注入：给定时跳过平台来源发现，直接渲染这些来源热门行。
   final List<MangaDiscoverySourceFeed>? sourceFeedsOverride;
 
-  /// 测试注入：给定时跳过平台来源发现，直接用这份清单渲染下拉与「浏览来源」节。
+  /// 测试注入：给定时跳过平台来源发现，直接用这份清单渲染来源左栏。
   final MangaSourceCatalog? catalogOverride;
 
   @override
@@ -137,7 +117,7 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
 
-  /// 当前下拉选中的来源；[kDiscoveryAllSourcesId] = 全部来源。
+  /// 当前选中的来源；[kDiscoveryAllSourcesId] = 全部来源。
   String _selectedSourceId = kDiscoveryAllSourcesId;
 
   /// 刷新代数：并进各热门行/网格的 key，递增即整批重新挂载、重新拉取。
@@ -148,19 +128,8 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
   /// 刷新与切换来源时清空：行随之重新挂载、重新拉取，旧失败不该挂在新一轮上。
   final Map<String, Object> _rowFailures = <String, Object>{};
 
-  /// 首屏 Hero 轮播：本代最先加载出 ≥ 2 条的前 [_kHeroCount] 个来源行各取
-  /// 首条（那一条随之从该行里拿掉，同一作品不在首屏出现两次）。按到达顺序
-  /// 追加，已在看的页不会被挤走。刷新 / 切换来源时清空。
-  final List<_MangaHero> _heroes = <_MangaHero>[];
-
-  /// 本代是否已有任何一行回报（成功或失败）：首个回报前 Hero 位画骨架占位，
-  /// 之后没有合格的行就收起。
-  bool _anyRowSettled = false;
-
-  /// 本代各热门行已拿到的条目（feed id → 条目）：来源块的封面小条取其前
-  /// [_kSourceCoverPreviewCount] 张（DI2），不为它另发请求。刷新 / 切换来源时清空。
-  final Map<String, List<MangaDiscoverySourceItem>> _rowItems =
-      <String, List<MangaDiscoverySourceItem>>{};
+  /// 单独重试过的来源各重试了几次：并进那一行的 key，只重新挂载、重新拉取它。
+  final Map<String, int> _retries = <String, int>{};
 
   /// 测试注入模式：**任一** override 给定就整条平台发现路径都不走。
   ///
@@ -199,53 +168,45 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
     setState(() {
       _generation++;
       _rowFailures.clear();
-      _rowItems.clear();
-      _heroes.clear();
-      _anyRowSettled = false;
     });
   }
 
-  /// 切换来源（下拉 / 单源页头「← 全部来源」同一出口）。
   void _selectSource(String id) {
+    if (id == _selectedSourceId) return;
     setState(() {
       _selectedSourceId = id;
       _rowFailures.clear();
-      _rowItems.clear();
-      // 回到「全部来源」时各行重新挂载、重新拉取，Hero 跟着重选。
-      _heroes.clear();
-      _anyRowSettled = false;
     });
+  }
+
+  /// 只重试一个连不上的来源，别的行不动。
+  void _retrySource(String id) => setState(() {
+    _retries[id] = (_retries[id] ?? 0) + 1;
+    _rowFailures.remove(id);
+  });
+
+  void _retryFailed() => setState(() {
+    for (final String id in _rowFailures.keys) {
+      _retries[id] = (_retries[id] ?? 0) + 1;
+    }
+    _rowFailures.clear();
+  });
+
+  void _setPinned(MangaOnlineSourceRow source, {required bool pinned}) {
+    final MihonManager? manager = _mihonManager;
+    if (manager == null) return;
+    unawaited(manager.updateSourceSettings(source, pinned: pinned));
   }
 
   /// 热门行拉取结束的回报：[error] 为 null = 成功。晚到的旧一代回报直接丢弃。
   void _onRowResult(int generation, String feedId, Object? error) {
     if (!mounted || generation != _generation) return;
-    if (!_anyRowSettled) setState(() => _anyRowSettled = true);
     if (error == null) {
       if (!_rowFailures.containsKey(feedId)) return;
       setState(() => _rowFailures.remove(feedId));
       return;
     }
     setState(() => _rowFailures[feedId] = error);
-  }
-
-  /// 热门行拿到条目：Hero 轮播未满 [_kHeroCount] 页、且这一行还没出过 Hero
-  /// 时，取它的首条追加一页（只有 1 条的行不拆：拆完行就空了，行头悬着一条
-  /// 空卡片带）。
-  void _onRowItems(
-    int generation,
-    MangaDiscoverySourceFeed feed,
-    List<MangaDiscoverySourceItem> items,
-  ) {
-    if (!mounted || generation != _generation) return;
-    final bool takeHero =
-        _heroes.length < _kHeroCount &&
-        items.length >= 2 &&
-        !_heroes.any((_MangaHero hero) => hero.feed.id == feed.id);
-    setState(() {
-      _rowItems[feed.id] = items;
-      if (takeHero) _heroes.add(_MangaHero(feed: feed, item: items.first));
-    });
   }
 
   /// 来源热门行清单：测试注入优先，否则按平台从 Mihon 宿主取。
@@ -305,15 +266,14 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
         context,
       )?.actionFor(MediaLibraryViewKind.onlineSources);
 
-  /// 页头只在独立 / 库页壳里渲染；不渲染时（embedded、Cupertino）刷新挪进搜索行。
-  bool get _headerVisible => !widget.embedded;
-
-  Widget _refreshButton() => FushiIconButtonControl(
-    key: const ValueKey<String>('manga_discovery_refresh'),
-    tooltip: t.refresh,
-    onPressed: _refresh,
-    icon: const FushiIcon(FushiIcons.refresh),
-  );
+  /// 「连接服务器」的去处：「设置 › 在线服务」（OPDS / Komga 都在那里）。测试注入模式
+  /// 下没有真实 AppModel，不给。
+  VoidCallback? _connectServerAction() => _injected
+      ? null
+      : discoveryManageSourcesAction(
+          context: context,
+          appModel: ref.read(appProvider),
+        );
 
   void _openMokuro() {
     final AppModel appModel = ref.read(appProvider);
@@ -377,17 +337,15 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
     );
   }
 
-  /// 搜索提交：按当前下拉选择决定搜哪些源。
+  /// 搜索提交：按左栏选中的来源决定搜哪些源。
   ///
   /// 漫画发现页**只在提交时搜**，不跟视频发现页做 350ms 输入防抖：这里的搜索是
   /// push 一张全源聚合搜索页（每个源各打一次网络），防抖触发就等于用户每停顿一下
   /// 就被推进一张新页面、再给所有来源各发一轮请求。视频发现页防抖成立，是因为它在
   /// 本页原地刷新结果。
   ///
-  /// mokuro.moe 走**另一条**路：它不在聚合搜索的源模型里
-  /// （`manga_global_search_runner` 只认 Mihon 在线源），硬塞进去只会
-  /// 得到一个恒空的段。选中它时提交搜索因此直接打开 mokuro 目录页——那里有站内
-  /// 搜索，能力不丢。选「全部来源」时它同样不参与聚合，只是不拦搜索。
+  /// mokuro.moe 不在聚合搜索的源模型里（`manga_global_search_runner` 只认 Mihon
+  /// 在线源），左栏点它直接进目录页，那里有站内搜索。
   void _submitSearch(
     String rawQuery,
     MangaSourceCatalog catalog,
@@ -395,10 +353,6 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
   ) {
     final String query = rawQuery.trim();
     if (query.isEmpty) return;
-    if (selected == MangaSourceCatalog.mokuroSourceId) {
-      _openMokuro();
-      return;
-    }
     final MangaSourceCatalog scope = catalog.filterById(selected);
     // 一个源都没有时搜索页的空态要能把用户带去「来源」视图装来源：去处由库页壳
     // 提供（[_openSourcesAction]），弹掉搜索页也由壳自己做。
@@ -416,154 +370,201 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
     );
   }
 
-  /// 页头。与 `MangaSourcesPage` 同一范式：导航条存在时即页头主位，不再另渲染一个
-  /// 页面大标题。全源搜索不在这里——它是下面的搜索框。
-  Widget _buildHeader() {
-    // 刷新不放页头：它和 ✨ AI 下载同属搜索行行尾，两颗按钮右对齐成一列
-    // （放页头时它被收进外壳的悬浮动作组，与搜索行的 AI 按钮横坐标对不齐）。
-    const List<Widget> actions = <Widget>[];
+  /// 页面动作：AI 找资源、刷新、「⋯」（管理来源 / 连接服务器）。在库页 / 浏览外壳里
+  /// 登记进外壳的动作槽；不在外壳里时排在搜索行末尾。
+  List<Widget> _buildActions() {
+    final VoidCallback? manage = _openSourcesAction();
+    final VoidCallback? connect = _connectServerAction();
+    return <Widget>[
+      if (widget.onAiAcquire case final ValueChanged<String> onAi)
+        DiscoveryAiAcquireButton(
+          key: const ValueKey<String>('manga-discovery-ai-acquire'),
+          onPressed: () => onAi(_searchController.text),
+        ),
+      FushiIconButtonControl(
+        key: const ValueKey<String>('manga_discovery_refresh'),
+        tooltip: t.refresh,
+        onPressed: _refresh,
+        icon: const FushiIcon(FushiIcons.refresh),
+      ),
+      if (manage != null || connect != null)
+        FushiOverflowMenu<VoidCallback>(
+          key: const ValueKey<String>('manga_discovery_more_menu'),
+          tooltip: t.common_more_actions,
+          onSelected: (VoidCallback action) => action(),
+          items: <PopupMenuEntry<VoidCallback>>[
+            if (manage != null)
+              FushiPopupMenuItem<VoidCallback>(
+                key: const ValueKey<String>('manga_discovery_manage_sources'),
+                label: t.manga_discovery_empty_action,
+                icon: FushiIcons.settings,
+                value: manage,
+              ),
+            if (connect != null)
+              FushiPopupMenuItem<VoidCallback>(
+                key: const ValueKey<String>('manga_discovery_connect_server'),
+                label: t.discovery_guide_connect_server,
+                icon: FushiIcons.storage,
+                value: connect,
+              ),
+          ],
+        ),
+    ];
+  }
+
+  /// 页头：库页壳给了导航条就用它，独立使用时是页面标题，嵌在浏览页里只登记动作。
+  Widget _buildHeader({required bool actionsInShell}) {
+    final List<Widget> actions = actionsInShell
+        ? _buildActions()
+        : const <Widget>[];
     final Widget? navigation = widget.navigation;
-    if (navigation != null) {
-      return FushiPageHeader.customTitle(title: navigation, actions: actions);
+    if (navigation != null || widget.embedded) {
+      if (navigation == null && !actionsInShell) return const SizedBox.shrink();
+      return FushiPageHeader.customTitle(
+        title: navigation ?? const SizedBox.shrink(),
+        actions: actions,
+      );
     }
     return FushiPageHeader(title: t.library_view_discover, actions: actions);
+  }
+
+  Widget _buildSearch(
+    MangaSourceCatalog catalog,
+    String selected, {
+    required bool actionsInShell,
+  }) {
+    MangaCatalogSourceEntry? source;
+    for (final MangaCatalogSourceEntry e in catalog.entries) {
+      if (e.id == selected) source = e;
+    }
+    final MangaCatalogSourceEntry? scoped = source;
+    final int count = catalog.mihonSources.length;
+    return Row(
+      spacing: 8,
+      children: <Widget>[
+        Expanded(
+          child: FushiSearchBar(
+            fieldKey: const ValueKey<String>('discovery_search_field'),
+            clearButtonKey: const ValueKey<String>('discovery_search_clear'),
+            focusId: const FushiFocusId('manga-discovery-search'),
+            size: FushiSearchFieldSize.page,
+            controller: _searchController,
+            focusNode: _searchFocusNode,
+            hintText: scoped != null
+                ? t.discovery_search_hint_source(source: scoped.name)
+                : count > 0
+                ? t.discovery_search_hint_manga(n: count)
+                : t.manga_global_search_hint,
+            onSubmitted: (String query) =>
+                _submitSearch(query, catalog, selected),
+          ),
+        ),
+        if (!actionsInShell) ..._buildActions(),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final MangaSourceCatalog catalog = _catalog();
-    final List<DiscoverySourceOption> options = catalog.sourceOptions;
+    final List<MangaDiscoverySourceFeed> feeds = _sourceFeeds();
     // 选中的来源被停用/卸载后自动回落到「全部来源」：把它算成派生值而不是在
     // setState 里纠正，选中项就不可能停在一个已经不存在的 id 上。
     final String selected =
-        options.any(
-          (DiscoverySourceOption option) => option.id == _selectedSourceId,
-        )
+        feeds.any((MangaDiscoverySourceFeed f) => f.id == _selectedSourceId)
         ? _selectedSourceId
         : kDiscoveryAllSourcesId;
-    // 库页外壳里：页头 / 来源 + 搜索行叠进 M3E 浮动工具区（与外壳页签同一份
-    // 显隐），正文从顶端画起、经 [FushiFloatingChromeInset] 让位——不再是
-    // 「一整块不透明控件区 + 下面才是内容」。外壳外退化成原来的竖排。
-    final bool floating = FushiFloatingChromeScope.maybeOf(context) != null;
-    final Widget body = _buildBody(catalog, selected);
-    // 库页材质（2026-10-25 定版）：漫画发现的卡片与漫画书架同为光面书皮。
+    final bool empty = catalog.isEmpty && feeds.isEmpty;
+    final bool actionsInShell =
+        FushiShellTitleScope.maybeActionsSlotOf(context) != null;
+    // 库页材质（2026-10-25 定版）：漫画发现的封面与漫画书架同为光面书皮。
     return ShelfCoverMaterialScope(
       material: ShelfCoverMaterial.glossyBook,
       child: DesktopContentLayout(
         kind: DesktopContentKind.readerShelf,
         child: FushiFloatingChromeOverlay(
-          chrome: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (_headerVisible) _buildHeader(),
-              DiscoveryHeaderControls(
-                trailing: <Widget>[
-                  if (widget.onAiAcquire case final ValueChanged<String> onAi)
-                    DiscoveryAiAcquireButton(
-                      key: const ValueKey<String>('manga-discovery-ai-acquire'),
-                      onPressed: () => onAi(_searchController.text),
-                    ),
-                  _refreshButton(),
-                ],
-                sources: options,
-                selectedSourceId: selected,
-                onSourceSelected: _selectSource,
-                searchController: _searchController,
-                searchFocusNode: _searchFocusNode,
-                searchFocusId: const FushiFocusId('manga-discovery-search'),
-                searchHintText: t.manga_global_search_hint,
-                onSearchSubmitted: (String query) =>
-                    _submitSearch(query, catalog, selected),
-              ),
-            ],
+          chrome: _buildHeader(actionsInShell: actionsInShell),
+          child: BrowseRailScaffold(
+            focusIdPrefix: 'manga-source',
+            compactStyle: BrowseRailCompactStyle.glyph,
+            sections: empty
+                ? const <BrowseRailSection>[]
+                : mangaDiscoveryRailSections(
+                    catalog: catalog,
+                    selectedId: selected,
+                    onSelect: _selectSource,
+                    onOpen: (MangaCatalogSourceEntry e) => _openEntry(e)(),
+                    failedIds: _rowFailures.keys.toSet(),
+                    onRetry: _retrySource,
+                    onSetPinned: _mihonManager == null ? null : _setPinned,
+                    onAdd: _openSourcesAction() ?? _connectServerAction(),
+                  ),
+            headerBuilder: empty
+                ? null
+                : (BuildContext context, {required bool rail}) => _buildSearch(
+                    catalog,
+                    selected,
+                    actionsInShell: actionsInShell,
+                  ),
+            child: Builder(
+              builder: (BuildContext context) => empty
+                  ? _buildEmpty()
+                  : selected == kDiscoveryAllSourcesId
+                  ? _buildAllSources(feeds)
+                  : _buildSelectedSource(catalog, feeds, selected),
+            ),
           ),
-          child: floating ? body : DiscoveryScrollTopFade(child: body),
         ),
       ),
     );
   }
 
-  /// 正文三形态：没有任何来源 → 引导空态；全部来源 → 首块（宽屏旁放两块来源）
-  /// + 来源色块网格 + 热门横滑行；选中单个来源 → 该源页头条 + 热门网格。
-  Widget _buildBody(MangaSourceCatalog catalog, String selected) {
-    final List<MangaDiscoverySourceFeed> feeds = _sourceFeeds();
-    if (catalog.isEmpty && feeds.isEmpty) return _buildEmpty();
-    if (selected != kDiscoveryAllSourcesId) {
-      return _buildSelectedSource(catalog, feeds, selected);
-    }
-    // Cupertino：iOS 档来源行 / macOS 档货架流（part 里的 extension），M3E 原样。
-    return FushiSkinSwitch(
-      apple: (BuildContext _) => _buildAppleAllSources(catalog, feeds),
-      material: (BuildContext _) => LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) =>
-            _buildAllSources(catalog, feeds, constraints.maxWidth),
+  /// 滚动视图最前面两段：让出浮动工具区 + 宽屏的搜索框。
+  List<Widget> _leadSlivers(BuildContext context) {
+    final double page = FushiDesignTokens.of(context).spacing.page;
+    return <Widget>[
+      const SliverToBoxAdapter(child: FushiFloatingChromeInsetSpacer()),
+      SliverToBoxAdapter(
+        key: const ValueKey<String>('manga_discovery_search_slot'),
+        child: BrowseRailHeaderSlot(
+          padding: EdgeInsets.fromLTRB(page, 8, page, 0),
+        ),
       ),
-    );
+    ];
   }
 
-  /// 单个来源（拼贴改版 DI2）：来源块原位展开成的页头条（同一身份色，「← 全部
-  /// 来源」回到全部）+ 该源热门网格（自带翻页页尾）。页头条尾部「浏览 <源>」
-  /// 打开完整目录，原来点来源块进目录的入口不丢。
+  /// 选中单个来源：它的热门网格（自带翻页页尾）+「打开完整目录」。
   Widget _buildSelectedSource(
     MangaSourceCatalog catalog,
     List<MangaDiscoverySourceFeed> feeds,
     String selected,
   ) {
-    MangaDiscoverySourceFeed? feed;
-    for (final MangaDiscoverySourceFeed candidate in feeds) {
-      if (candidate.id == selected) feed = candidate;
+    VoidCallback? open;
+    for (final MangaCatalogSourceEntry e in catalog.entries) {
+      if (e.id == selected) open = _openEntry(e);
     }
-    MangaCatalogSourceEntry? source;
-    for (final MangaCatalogSourceEntry candidate in catalog.entries) {
-      if (candidate.id == selected) source = candidate;
-    }
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final MangaCatalogSourceEntry? header = source;
     return CustomScrollView(
       key: PageStorageKey<String>('manga-discovery-scroll-$selected'),
       slivers: <Widget>[
-        const SliverToBoxAdapter(child: FushiFloatingChromeInsetSpacer()),
-        if (header != null)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                tokens.spacing.page,
-                tokens.spacing.gap,
-                tokens.spacing.page,
-                0,
+        ..._leadSlivers(context),
+        for (final MangaDiscoverySourceFeed feed in feeds)
+          if (feed.id == selected)
+            MangaDiscoverySourceGrid(
+              key: ValueKey<String>(
+                'manga_discovery_grid_${feed.id}#$_generation',
               ),
-              child: FushiStaggeredEntrance(
-                index: 0,
-                child: DiscoverySourceSelectedHeader(
-                  key: ValueKey<String>('manga-source-selected-${header.id}'),
-                  sourceId: header.id,
-                  name: header.name,
-                  chips: header.chips,
-                  onBack: () => _selectSource(kDiscoveryAllSourcesId),
-                  trailing: FushiTextButton(
-                    key: const ValueKey<String>('manga-source-selected-open'),
-                    onPressed: _openEntry(header),
-                    child: Text(
-                      t.discovery_guide_browse_source(source: header.name),
-                    ),
-                  ),
-                ),
-              ),
+              feed: feed,
+              onOpen: open,
             ),
-          ),
-        if (feed != null)
-          MangaDiscoverySourceGrid(
-            key: ValueKey<String>(
-              'manga_discovery_grid_${feed.id}#$_generation',
-            ),
-            feed: feed,
-          ),
+        const SliverSafeArea(
+          top: false,
+          sliver: SliverToBoxAdapter(child: SizedBox.shrink()),
+        ),
       ],
     );
   }
 
-  /// 点来源块 / 单源页头「浏览」的去处（按来源种类）。
+  /// 打开一个来源的完整目录（按来源种类）。
   VoidCallback _openEntry(MangaCatalogSourceEntry entry) =>
       switch (entry.kind) {
         MangaCatalogSourceKind.mokuro => _openMokuro,
@@ -571,28 +572,12 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
         MangaCatalogSourceKind.opds => () => _openOpdsServer(entry.opds!),
       };
 
-  /// 各来源块的封面小条：该源热门行已拿到的前几张封面。
-  Map<String, List<Widget>> _coverPreviews() => <String, List<Widget>>{
-    for (final MapEntry<String, List<MangaDiscoverySourceItem>> row
-        in _rowItems.entries)
-      row.key: <Widget>[
-        for (final MangaDiscoverySourceItem item in row.value.take(
-          _kSourceCoverPreviewCount,
-        ))
-          item.buildCover(context),
-      ],
-  };
-
-  Widget _buildAllSources(
-    MangaSourceCatalog catalog,
-    List<MangaDiscoverySourceFeed> feeds,
-    double width,
-  ) {
+  Widget _buildAllSources(List<MangaDiscoverySourceFeed> feeds) {
     final Map<String, MangaDiscoverySourceFeed> feedsById =
         <String, MangaDiscoverySourceFeed>{
           for (final MangaDiscoverySourceFeed feed in feeds) feed.id: feed,
         };
-    // 已停用 / 卸载的来源不再有行，它的旧失败也不该留在横幅上。
+    // 已停用 / 卸载的来源不再有行，它的旧失败也不该留着。
     final List<ExternalProviderFailure> failures = <ExternalProviderFailure>[
       for (final MapEntry<String, Object> failure in _rowFailures.entries)
         if (feedsById.containsKey(failure.key))
@@ -606,182 +591,89 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
         feedsById[feedId]?.displayName ?? feedId;
     final bool allFailed = feeds.isNotEmpty && failures.length == feeds.length;
     final int generation = _generation;
-    final List<_MangaHero> heroes = <_MangaHero>[
-      for (final _MangaHero hero in _heroes)
-        if (feedsById.containsKey(hero.feed.id)) hero,
-    ];
-    final Set<String> heroFeedIds = <String>{
-      for (final _MangaHero hero in heroes) hero.feed.id,
-    };
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Widget? heroSlot = heroes.isNotEmpty
-        ? DiscoveryHeroCarousel(
-            key: const ValueKey<String>('manga-discovery-hero-carousel'),
-            itemCount: heroes.length,
-            itemBuilder: (BuildContext context, int index) =>
-                _buildHero(heroes[index], rank: index + 1),
-          )
-        : !_anyRowSettled && feeds.isNotEmpty
-        ? const DiscoveryHeroSkeleton()
-        : null;
-    final bool showHeroSide =
-        heroSlot != null &&
-        width >= _kHeroSideMinWidth &&
-        catalog.heroSideIds.isNotEmpty;
-    final double heroWidth = width * 4 / 6;
-    final Map<String, List<Widget>> coverPreviews = _coverPreviews();
-    final Set<String> failedIds = <String>{
-      for (final String id in _rowFailures.keys)
-        if (feedsById.containsKey(id)) id,
-    };
+    final double page = FushiDesignTokens.of(context).spacing.page;
     return CustomScrollView(
       key: const PageStorageKey<String>('manga-discovery-scroll'),
       slivers: <Widget>[
-        // 让出叠放在上面的浮动工具区。
-        const SliverToBoxAdapter(child: FushiFloatingChromeInsetSpacer()),
-        // 部分来源失败：横幅点名是哪几个源，其余行照常显示。
-        if (failures.isNotEmpty && !allFailed)
-          SliverToBoxAdapter(
-            child: DiscoveryProviderWarningBanner(
-              key: const ValueKey<String>('manga_discovery_provider_warning'),
-              failures: failures,
-              displayNameFor: displayNameFor,
-            ),
-          ),
-        // 首屏 Hero：第一个有货的来源行的首条；还没有任何行回报时画同几何骨架，
-        // 数据到达不把下方整体顶下去。槽位恒在（只换内容）：增删这一个 sliver
-        // 会让下面不带 key 的 sliver 错位重挂，热门行因此重新拉取。
-        //
-        // 宽屏（设计稿第 3 节）：首块占 4/6 宽，右侧竖排两块来源
-        // （[MangaSourceCatalog.heroSideIds]），它们不在下方网格重复。
+        ..._leadSlivers(context),
+        // 槽位恒在（只换内容）：增删这一个 sliver 会让下面的热门行错位重挂、
+        // 重新拉取。
         SliverToBoxAdapter(
-          key: const ValueKey<String>('manga_discovery_hero_slot'),
-          child: heroSlot == null
+          key: const ValueKey<String>('manga_discovery_notice_slot'),
+          child: failures.isEmpty || allFailed
               ? const SizedBox.shrink()
-              : !showHeroSide
-              ? heroSlot
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    SizedBox(width: heroWidth, child: heroSlot),
-                    Expanded(
-                      child: Padding(
-                        padding: EdgeInsetsDirectional.only(
-                          top: tokens.spacing.gap,
-                          end: tokens.spacing.page,
-                        ),
-                        child: SizedBox(
-                          height:
-                              DiscoveryHeroBanner.heightFor(heroWidth) -
-                              tokens.spacing.gap,
-                          child: MangaSourceHeroSide(
-                            catalog: catalog,
-                            onOpenMokuro: _openMokuro,
-                            onOpenMihon: _openMihonSource,
-                            onOpenOpds: _openOpdsServer,
-                            coverPreviews: coverPreviews,
-                            failures: failedIds,
-                            onRetry: _refresh,
-                          ),
-                        ),
-                      ),
+              : Padding(
+                  padding: EdgeInsets.fromLTRB(page, 16, page, 0),
+                  child: DiscoveryFailureNotice(
+                    key: const ValueKey<String>(
+                      'manga_discovery_provider_warning',
                     ),
-                  ],
+                    failures: failures,
+                    displayNameFor: displayNameFor,
+                    onRetry: _retryFailed,
+                  ),
                 ),
         ),
-        SliverToBoxAdapter(
-          child: MangaSourceCatalogSection(
-            catalog: catalog,
-            onOpenMokuro: _openMokuro,
-            onOpenMihon: _openMihonSource,
-            onOpenOpds: _openOpdsServer,
-            excludeIds: showHeroSide
-                ? catalog.heroSideIds.toSet()
-                : const <String>{},
-            coverPreviews: coverPreviews,
-            failures: failedIds,
-            onRetry: _refresh,
-            onAddSource: _openSourcesAction(),
-          ),
-        ),
-        // 条目直接来自已启用来源，点开即可读。空行整行收起；失败行也收起，
-        // 失败汇总到上面的横幅（或下面全部失败的整块提示）。
+        // 条目直接来自已启用来源，点开即可读。空行、失败行整行收起。
         //
         // 一个 SliverList 懒建（只建可见范围 + 缓存区）：每行挂载即拉该源第 1 页，
         // 一行一个 SliverToBoxAdapter 会在进入本页时把全部来源的行一次性建出来，
         // 对二十几个源同时并发 loadPopular（PR #1707 审查）。
-        //
-        // 带 key：上方横幅 / Hero 槽位的增删不得让这一层错位重挂（重挂 = 各行
-        // 重新拉取）。
         SliverList.list(
           key: const ValueKey<String>('manga_discovery_rows'),
           children: <Widget>[
             for (final MangaDiscoverySourceFeed feed in feeds)
               MangaDiscoverySourceRow(
                 key: ValueKey<String>(
-                  'manga_discovery_source_${feed.id}#$generation',
+                  'manga_discovery_source_${feed.id}'
+                  '#$generation.${_retries[feed.id] ?? 0}',
                 ),
                 feed: feed,
-                excludeFirst: heroFeedIds.contains(feed.id),
-                onItems: (List<MangaDiscoverySourceItem> items) =>
-                    _onRowItems(generation, feed, items),
                 onResult: (Object? error) =>
                     _onRowResult(generation, feed.id, error),
               ),
           ],
         ),
-        if (allFailed)
-          SliverToBoxAdapter(
+        // 只有 mokuro / 服务器、没有在线源：没有热门行可列，说明从左栏点开。
+        if (feeds.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
             child: FushiPlaceholderMessage(
-              key: const ValueKey<String>('manga_discovery_feeds_failed'),
-              icon: FushiIcons.cloudOff,
-              tone: FushiPlaceholderTone.error,
-              message: t.manga_discovery_load_failed,
-              detail: feeds
-                  .map((MangaDiscoverySourceFeed feed) => feed.displayName)
-                  .join(' · '),
-              action: FushiFilledButton.icon(
-                key: const ValueKey<String>('manga_discovery_retry_all'),
-                onPressed: _refresh,
-                icon: const FushiIcon(FushiIcons.refresh),
-                label: Text(t.retry),
-              ),
+              key: const ValueKey<String>('manga_discovery_catalog_only'),
+              icon: FushiIcons.travelExplore,
+              message: t.discovery_source_pick_hint,
             ),
           ),
-        const SliverToBoxAdapter(
-          child: DiscoveryLoadMoreFooter(loading: false),
+        if (allFailed)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: DiscoveryAllSourcesFailed(
+              key: const ValueKey<String>('manga_discovery_feeds_failed'),
+              names: <String>{
+                for (final MangaDiscoverySourceFeed feed in feeds)
+                  feed.displayName,
+              },
+              retryKey: const ValueKey<String>('manga_discovery_retry_all'),
+              onRetry: _refresh,
+            ),
+          ),
+        const SliverSafeArea(
+          top: false,
+          sliver: SliverToBoxAdapter(
+            child: DiscoveryLoadMoreFooter(loading: false),
+          ),
         ),
       ],
     );
   }
 
-  /// 首屏 Hero 轮播的一页：来源自带的封面 widget 模糊垫底 + 尾侧完整封面，
-  /// 左下标题 + 「详情」主按钮（键盘 / 手柄焦点落在按钮上）。
-  ///
-  /// [rank] 是这一页在轮播里的名次（chip「<源> 热门 · 第 N」）。
-  Widget _buildHero(_MangaHero hero, {required int rank}) {
-    return Builder(
-      builder: (BuildContext context) => DiscoveryHeroBanner(
-        key: ValueKey<String>('manga-discovery-hero-${hero.feed.id}'),
-        eyebrow: t.manga_discovery_source_popular(
-          source: hero.feed.displayName,
-        ),
-        rank: rank,
-        title: hero.item.title,
-        coverWidget: hero.item.buildCover(context),
-        actionLabel: t.video_hero_detail_view,
-        actionKey: const ValueKey<String>('manga-discovery-hero-open'),
-        onOpen: () => hero.item.open(context),
-      ),
-    );
-  }
-
-  /// 一个来源都没有：整页引导空态。有扩展宿主时补一句「先装扩展」，没有宿主
-  /// 的平台（iOS 等）这句只会误导，那里本来就装不了扩展；「管理来源」按钮只在
-  /// 真有去处时出现（宿主给了 [MangaDiscoveryPage.onOpenSources]，或库页壳真有
-  /// 「来源」视图）。
+  /// 一个来源都没有：整页引导。装扩展只在有扩展宿主的平台说（iOS 等本来就装不了）；
+  /// 按钮只在真有去处时出现（宿主给了 [MangaDiscoveryPage.onOpenSources]，或库页壳
+  /// 真有「来源」视图）。
   Widget _buildEmpty() {
+    final bool extensions = OnlineSourceKind.manga.isAvailable;
     final VoidCallback? openSources = _openSourcesAction();
+    final VoidCallback? connect = _connectServerAction();
     return CustomScrollView(
       slivers: <Widget>[
         const SliverToBoxAdapter(child: FushiFloatingChromeInsetSpacer()),
@@ -790,19 +682,40 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
           child: FushiPlaceholderMessage(
             key: const ValueKey<String>('manga_discovery_empty'),
             icon: FushiIcons.travelExplore,
-            message: t.manga_discovery_empty_title,
-            detail: OnlineSourceKind.manga.isAvailable
-                ? t.mihon_source_empty
-                : null,
-            action: openSources == null
+            message: t.discovery_no_sources_title_manga,
+            detail: extensions
+                ? t.discovery_no_sources_hint_manga
+                : t.discovery_no_sources_hint,
+            action: openSources == null && connect == null
                 ? null
-                : FushiFilledButton.tonalIcon(
-                    key: const ValueKey<String>('manga_discovery_open_sources'),
-                    onPressed: openSources,
-                    // 2026-10 体验优化：与全局搜索空态同一「导入」图标；拼图块
-                    // 暗示「扩展」入口，而库页里没有叫「扩展」的按钮。
-                    icon: const FushiIcon(FushiIcons.libraryAdd),
-                    label: Text(t.manga_discovery_empty_action),
+                : Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      if (openSources != null)
+                        FushiFilledButton.icon(
+                          key: const ValueKey<String>(
+                            'manga_discovery_open_sources',
+                          ),
+                          onPressed: openSources,
+                          icon: const FushiIcon(FushiIcons.libraryAdd),
+                          label: Text(
+                            extensions
+                                ? t.discovery_install_extension
+                                : t.manga_discovery_empty_action,
+                          ),
+                        ),
+                      if (connect != null)
+                        FushiFilledButton.tonalIcon(
+                          key: const ValueKey<String>(
+                            'manga_discovery_empty_connect',
+                          ),
+                          onPressed: connect,
+                          icon: const FushiIcon(FushiIcons.storage),
+                          label: Text(t.discovery_guide_connect_server),
+                        ),
+                    ],
                   ),
           ),
         ),
@@ -811,142 +724,33 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
   }
 }
 
-/// 行头「查看全部」：来源有完整目录入口时才出。
-Widget? _viewAllButton(MangaDiscoverySourceFeed feed) {
-  final void Function(BuildContext context)? openCatalog = feed.openCatalog;
-  if (openCatalog == null) return null;
-  return Builder(
-    builder: (BuildContext context) => DiscoveryViewAllButton(
-      key: ValueKey<String>('manga_discovery_view_all_${feed.id}'),
-      onPressed: () => openCatalog(context),
-    ),
+/// 一格来源条目：封面 + 两行标题，点开即可读。行与网格共用。
+class _SourceItemTile extends StatelessWidget {
+  const _SourceItemTile({required this.item});
+
+  final MangaDiscoverySourceItem item;
+
+  @override
+  Widget build(BuildContext context) => DiscoveryCoverTile(
+    title: item.title,
+    cover: item.buildCover(context),
+    onTap: () => item.open(context),
   );
 }
 
-/// 网格的标题行：源名 +（加载中）小转圈 +（有目录入口时）「查看全部」。
-class _FeedHeader extends StatelessWidget {
-  const _FeedHeader({required this.feed, required this.loading});
-
-  final MangaDiscoverySourceFeed feed;
-  final bool loading;
-
-  @override
-  Widget build(BuildContext context) {
-    final Widget? viewAll = _viewAllButton(feed);
-    return FushiSkinSwitch(
-      apple: (BuildContext context) => _buildApple(context, viewAll),
-      material: (BuildContext context) => _buildMaterial(context, viewAll),
-    );
-  }
-
-  /// Apple：货架头字阶（标题 + 行尾转圈 /「查看全部 ›」）。
-  Widget _buildApple(BuildContext context, Widget? viewAll) {
-    final double page = appleDiscoveryPageInset(context);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(page, 24, page, 4),
-      child: AppleDiscoveryShelfHeader(
-        title: t.manga_discovery_source_popular(source: feed.displayName),
-        loading: loading,
-        trailing: viewAll,
-      ),
-    );
-  }
-
-  Widget _buildMaterial(BuildContext context, Widget? viewAll) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return FushiSectionTitle(
-      t.manga_discovery_source_popular(source: feed.displayName),
-      padding: EdgeInsets.fromLTRB(
-        tokens.spacing.page,
-        tokens.spacing.section,
-        tokens.spacing.page,
-        tokens.spacing.gap,
-      ),
-      trailing: !loading && viewAll == null
-          ? null
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (loading)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
-                    child: SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                if (viewAll != null) viewAll,
-              ],
-            ),
-    );
-  }
-}
-
-/// 一张来源条目卡片：共享 [DiscoveryCoverCard]（光面书皮封面 + 下方两行标题，
-/// 与漫画书架同几何）。行与网格共用。
-class _SourceItemCard extends StatelessWidget {
-  const _SourceItemCard({required this.item});
-
-  final MangaDiscoverySourceItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    return DiscoveryCoverCard(
-      title: item.title,
-      shape: DiscoveryCoverShape.book,
-      cover: item.buildCover(context),
-      onTap: () => item.open(context),
-    );
-  }
-}
-
-/// 横滑行卡宽：手机 120、更宽 140（与书架 / 视频发现的竖版卡同一量级）。
-double _sourceCardWidth(BuildContext context) => discoveryTileWidth(context);
-
-/// 首屏 Hero 轮播最多几页（每页出自不同的来源行）。
-const int _kHeroCount = 5;
-
-/// 来源块封面小条最多几张（设计稿 DI2：3–4 张）。
-const int _kSourceCoverPreviewCount = 4;
-
-/// 首块旁放两块来源的最小内容宽（更窄时首块占满整行，来源全进下方网格）。
-const double _kHeroSideMinWidth = 840;
-
-/// 首屏 Hero 的来源条目（连同它出自哪一行）。
-class _MangaHero {
-  const _MangaHero({required this.feed, required this.item});
-
-  final MangaDiscoverySourceFeed feed;
-  final MangaDiscoverySourceItem item;
-}
-
-/// 一条「来源热门」横滑行（共享 [DiscoveryShelf]）；空 / 失败整行收起。
+/// 一条「来源热门」横滑行（[DiscoveryCoverStrip]）；空 / 失败整行收起。
 ///
 /// 首次挂载才拉第 1 页（发现视图本身已惰性构建，不会因页面存在就打请求风暴）。
 /// 失败不在行内立牌坊，而是经 [onResult] 报给页面，汇总进页首横幅——二十几个源
 /// 各自一块错误卡片会把真正拉到内容的行挤出屏幕，但完全静默又让用户以为那个源
 /// 什么都没有。
 ///
-/// 加载中渲染的是**带源名的行头 + 行内小转圈**，与全局搜索页每段的加载态同形；
-/// 卡片条的高度同时占住（[DiscoveryShelf] 的 loading 形态），加载完成那一刻不会
-/// 凭空插入一整条卡片高度，行整体高度在 pending → done 之间不变。
+/// 加载中渲染的是**带源名的行头 + 同几何封面骨架**，加载完成那一刻不会凭空插入一整条
+/// 卡片高度，行整体高度在 pending → done 之间不变。
 class MangaDiscoverySourceRow extends StatefulWidget {
-  const MangaDiscoverySourceRow({
-    required this.feed,
-    this.onResult,
-    this.onItems,
-    this.excludeFirst = false,
-    super.key,
-  });
+  const MangaDiscoverySourceRow({required this.feed, this.onResult, super.key});
 
   final MangaDiscoverySourceFeed feed;
-
-  /// 拉到条目的回报（页面据此挑首屏 Hero）。
-  final ValueChanged<List<MangaDiscoverySourceItem>>? onItems;
-
-  /// 首条已被页面提成 Hero 时为真：行里不再重复这一条。
-  final bool excludeFirst;
 
   /// 拉取结束回报：null = 成功，否则是失败原因。
   final ValueChanged<Object?>? onResult;
@@ -972,7 +776,6 @@ class _MangaDiscoverySourceRowState extends State<MangaDiscoverySourceRow> {
           .loadPopular();
       if (!mounted) return;
       setState(() => _items = loaded);
-      widget.onItems?.call(loaded);
       widget.onResult?.call(null);
     } on Object catch (error) {
       if (!mounted) return;
@@ -984,24 +787,23 @@ class _MangaDiscoverySourceRowState extends State<MangaDiscoverySourceRow> {
   @override
   Widget build(BuildContext context) {
     if (_failed) return const SizedBox.shrink();
-    final List<MangaDiscoverySourceItem>? all = _items;
-    final List<MangaDiscoverySourceItem>? loaded =
-        all != null && widget.excludeFirst && all.isNotEmpty
-        ? all.sublist(1)
-        : all;
+    final List<MangaDiscoverySourceItem>? loaded = _items;
     if (loaded != null && loaded.isEmpty) return const SizedBox.shrink();
     final MangaDiscoverySourceFeed feed = widget.feed;
-    return DiscoveryShelf(
-      title: t.manga_discovery_source_popular(source: feed.displayName),
+    final void Function(BuildContext context)? openCatalog = feed.openCatalog;
+    return DiscoveryCoverStrip(
+      title: feed.displayName,
+      caption: t.mihon_source_popular,
       storageKey: 'manga-discovery-shelf-${feed.id}',
-      loading: loaded == null,
-      // 行高由共享件按卡宽实测：加载中骨架与加载完的卡片条同高，行高不变。
-      itemWidth: _sourceCardWidth(context),
-      shape: DiscoveryCoverShape.book,
-      trailing: _viewAllButton(feed),
-      itemCount: loaded?.length ?? 0,
+      trailing: openCatalog == null
+          ? null
+          : DiscoveryViewAllButton(
+              key: ValueKey<String>('manga_discovery_view_all_${feed.id}'),
+              onPressed: () => openCatalog(context),
+            ),
+      itemCount: loaded?.length,
       itemBuilder: (BuildContext context, int index) =>
-          _SourceItemCard(item: loaded![index]),
+          _SourceItemTile(item: loaded![index]),
     );
   }
 }
@@ -1014,9 +816,12 @@ class _MangaDiscoverySourceRowState extends State<MangaDiscoverySourceRow> {
 /// 页面看起来像「这个源什么都没有」，所以给失败提示 + 重试。翻页失败保留已有
 /// 条目，页尾换成重试按钮，且不再自动重试（否则每滚一下就重打一次坏掉的页）。
 class MangaDiscoverySourceGrid extends StatefulWidget {
-  const MangaDiscoverySourceGrid({required this.feed, super.key});
+  const MangaDiscoverySourceGrid({required this.feed, this.onOpen, super.key});
 
   final MangaDiscoverySourceFeed feed;
+
+  /// 「打开完整目录」的去处；null = 用 [MangaDiscoverySourceFeed.openCatalog]。
+  final VoidCallback? onOpen;
 
   @override
   State<MangaDiscoverySourceGrid> createState() =>
@@ -1161,11 +966,10 @@ class _MangaDiscoverySourceGridState extends State<MangaDiscoverySourceGrid>
       );
     } else if (loaded == null) {
       // 首页未到：同几何骨架网格占位。
-      body = DiscoveryCoverGrid(
+      body = _coverGrid(
         itemCount: 12,
-        shape: DiscoveryCoverShape.book,
         itemBuilder: (BuildContext context, int index) =>
-            const DiscoverySkeletonCard(shape: DiscoveryCoverShape.book),
+            const DiscoveryCoverTileSkeleton(),
       );
     } else if (loaded.isEmpty) {
       body = SliverToBoxAdapter(
@@ -1178,13 +982,12 @@ class _MangaDiscoverySourceGridState extends State<MangaDiscoverySourceGrid>
     } else {
       // 2026-10 动效重做：首屏结果卡错峰淡入，翻页补进来的卡瞬间出现。
       body = FushiEntranceScope(
-        child: DiscoveryCoverGrid(
+        child: _coverGrid(
           itemCount: loaded.length,
-          shape: DiscoveryCoverShape.book,
           itemBuilder: (BuildContext context, int index) =>
               FushiStaggeredEntrance(
                 index: index,
-                child: _SourceItemCard(item: loaded[index]),
+                child: _SourceItemTile(item: loaded[index]),
               ),
         ),
       );
@@ -1211,12 +1014,27 @@ class _MangaDiscoverySourceGridState extends State<MangaDiscoverySourceGrid>
     } else {
       footer = DiscoveryLoadMoreFooter(loading: _loadingMore);
     }
+    final double page = FushiDesignTokens.of(context).spacing.page;
+    final void Function(BuildContext context)? catalog =
+        widget.feed.openCatalog;
+    final VoidCallback? open =
+        widget.onOpen ?? (catalog == null ? null : () => catalog(context));
     return SliverMainAxisGroup(
       slivers: <Widget>[
         SliverToBoxAdapter(
-          child: _FeedHeader(
-            feed: widget.feed,
-            loading: loaded == null && !_failed,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(page, 16, page, 12),
+            child: DiscoveryBlockHeader(
+              title: t.mihon_source_popular,
+              trailing: open == null
+                  ? null
+                  : FushiTextButton.icon(
+                      key: const ValueKey<String>('manga-source-selected-open'),
+                      onPressed: open,
+                      icon: const FushiIcon(FushiIcons.openInNew),
+                      label: Text(t.discovery_open_catalog),
+                    ),
+            ),
           ),
         ),
         body,
@@ -1225,3 +1043,30 @@ class _MangaDiscoverySourceGridState extends State<MangaDiscoverySourceGrid>
     );
   }
 }
+
+/// 封面网格：列数随宽度（窄屏 3 列，宽屏一格约 175）。
+Widget _coverGrid({
+  required int itemCount,
+  required IndexedWidgetBuilder itemBuilder,
+}) => FushiSliverWidthBuilder(
+  builder: (BuildContext context, double width) {
+    final double page = FushiDesignTokens.of(context).spacing.page;
+    final double content = width - page * 2;
+    final int columns = discoveryCoverGridColumns(content);
+    final double gap = content < 600 ? 12 : kDiscoveryCoverGap;
+    final double tile = (content - gap * (columns - 1)) / columns;
+    return SliverPadding(
+      padding: EdgeInsets.symmetric(horizontal: page),
+      sliver: SliverGrid.builder(
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          crossAxisSpacing: gap,
+          mainAxisSpacing: 20,
+          mainAxisExtent: discoveryCoverTileHeight(context, tile),
+        ),
+        itemCount: itemCount,
+        itemBuilder: itemBuilder,
+      ),
+    );
+  },
+);
