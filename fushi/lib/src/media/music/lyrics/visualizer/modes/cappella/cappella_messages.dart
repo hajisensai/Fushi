@@ -559,12 +559,16 @@ List<CappellaMessage> buildCappellaMessages({
 }
 
 /// 消息此刻的状态（folia `getTimedMessageState`）。
+///
+/// 歌词只会 active → idle（最新一句唱完、下一句还没来）→ passed 单向走：folia 只跟当前行比，
+/// 句间空隙里没有当前行，唱过的句子会整屏变回 idle 又立刻变暗（BUG-6867）。
 enum CappellaMessageState { idle, active, passed }
 
 CappellaMessageState cappellaMessageState(
   CappellaMessage m,
   int timeMs,
   int activeLineIndex,
+  int visibleLineIndex,
 ) {
   switch (m.kind) {
     // 插画不随后面的句子变暗缩小。
@@ -578,7 +582,7 @@ CappellaMessageState cappellaMessageState(
     case CappellaMessageKind.lyric:
       final int li = m.line!.index;
       if (li == activeLineIndex) return CappellaMessageState.active;
-      if (li < activeLineIndex) return CappellaMessageState.passed;
+      if (li < visibleLineIndex) return CappellaMessageState.passed;
       return CappellaMessageState.idle;
   }
 }

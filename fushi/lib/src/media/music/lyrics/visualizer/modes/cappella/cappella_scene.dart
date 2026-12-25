@@ -231,6 +231,12 @@ class CappellaScene {
   Size? _lastSize;
   List<_Row> _visibleRows = <_Row>[];
 
+  /// 还留在画面上的最早一条，与上一帧已发出的条数。消息的高度会来回变（唱完缩小、下一句
+  /// 更短），只按此刻的高度裁剪会把滚走的消息又放回来，所以滚走的不再参与裁剪；往回跳
+  /// （已发出的变少）、换视口尺寸或换配置时才重新算（BUG-6867）。
+  CappellaMessage? _oldestKept;
+  int _sentCount = 0;
+
   CappellaViewport _viewport(Size size) => CappellaViewport.of(
     size,
     _config.fontScale,
@@ -253,6 +259,8 @@ class CappellaScene {
       _rows.clear();
       _exiting.clear();
       _visibleRows = <_Row>[];
+      _oldestKept = null;
+      _sentCount = 0;
       _measure.clear();
       _disposePainters();
       _first = true;
@@ -284,6 +292,7 @@ class CappellaScene {
   /// 推进到 [tick]（同一帧重复调用是幂等的）。
   void advance(Size size, LyricVisualizerTick tick) {
     if (identical(tick, _lastTick) && size == _lastSize) return;
+    if (size != _lastSize) _oldestKept = null;
     _lastTick = tick;
     _lastSize = size;
     final CappellaSceneConfig c = _config;
@@ -302,19 +311,23 @@ class CappellaScene {
       t,
       visIdx,
     );
+    if (sent.length < _sentCount) _oldestKept = null;
+    _sentCount = sent.length;
+    final CappellaMessage? oldest = _oldestKept;
     final List<CappellaMessage> visible = cappellaFitMessages(
-      sent,
+      oldest == null ? sent : sent.sublist(sent.indexOf(oldest)),
       size.height,
       (CappellaMessage m) => cappellaEstimatedHeight(
         message: m,
         active:
-            cappellaMessageState(m, t, activeIdx) ==
+            cappellaMessageState(m, t, activeIdx, visIdx) ==
             CappellaMessageState.active,
         motion: motion,
         viewport: vp,
         cache: _measure,
       ),
     );
+    _oldestKept = visible.firstOrNull;
 
     // 预热下一句的前缀尺寸表，切句那一帧不卡。
     if (visIdx + 1 < c.lines.length) {
@@ -373,7 +386,7 @@ class CappellaScene {
         () =>
             _Row(m, enterStart: (snap || _first) ? null : now, box: Size.zero),
       );
-      _updateRow(row, t, activeIdx, now, dt, snap, vp, motion);
+      _updateRow(row, t, activeIdx, visIdx, now, dt, snap, vp, motion);
       rows.add(row);
     }
 
@@ -398,6 +411,7 @@ class CappellaScene {
     _Row row,
     int t,
     int activeIdx,
+    int visIdx,
     double now,
     double dt,
     bool snap,
@@ -407,7 +421,12 @@ class CappellaScene {
     final CappellaMessage m = row.message;
     row.avatarSize = vp.avatarSize;
     row.speakerHeight = vp.speakerHeight;
-    final CappellaMessageState st = cappellaMessageState(m, t, activeIdx);
+    final CappellaMessageState st = cappellaMessageState(
+      m,
+      t,
+      activeIdx,
+      visIdx,
+    );
     row.state = st;
     final bool active = st == CappellaMessageState.active;
     final bool passed = st == CappellaMessageState.passed;
