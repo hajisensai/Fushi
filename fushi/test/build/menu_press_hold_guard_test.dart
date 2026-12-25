@@ -16,11 +16,7 @@ import '../helpers/source_corpus.dart';
 ///
 /// 点按打开菜单、但不该按住即开的 `路径 → 打开菜单的函数` → 理由。
 const Map<String, String> _exempt = <String, String>{
-  'lib/src/media/audiobook/lyrics_player/lyrics_control_layout_editor.dart → onChipActivate':
-      '布局编辑器的按钮块触摸长按是拖动换位，菜单只由点按打开',
-  'lib/src/media/manga/reader/manga_control_layout_editor.dart → onChipActivate':
-      '布局编辑器的按钮块触摸长按是拖动换位，菜单只由点按打开',
-  'lib/src/reader/reader_control_layout_editor.dart → onChipActivate':
+  'lib/src/controls/control_layout_zone_editor_kit.dart → onChipActivate':
       '布局编辑器的按钮块触摸长按是拖动换位，菜单只由点按打开',
   'lib/src/media/download_tasks/apple/apple_download_task_browser.dart → _appleOnMenu':
       '选完「⋯」菜单里的一项之后打开的第二层，「⋯」自己已经按住即开',

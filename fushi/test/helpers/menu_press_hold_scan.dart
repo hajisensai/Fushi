@@ -18,6 +18,7 @@ library;
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'ast_receiver.dart';
 import 'source_corpus.dart';
 import 'source_corpus_ast.dart';
 
@@ -75,17 +76,21 @@ typedef _Opener = ({String owner, String name});
 class _Scan {
   _Scan(this.files) {
     for (final SourceFile file in files) {
-      final RegExpMatch? part = _partOf.firstMatch(file.text);
-      _library[file.path] = part == null
+      final String? host = _partOfUri(file);
+      _library[file.path] = host == null
           ? file.path
-          : _resolve(file.path, part.group(1)!);
+          : _resolve(file.path, host);
     }
   }
 
-  static final RegExp _partOf = RegExp(
-    r'''^part of ['"]([^'"]+)['"];''',
-    multiLine: true,
-  );
+  /// `part of '<uri>';` 的 uri；不是 part 文件返回 null。先按文本粗筛，全树都解析太慢。
+  static String? _partOfUri(SourceFile file) => file.text.contains('part of')
+      ? file.unit.directives
+            .whereType<PartOfDirective>()
+            .firstOrNull
+            ?.uri
+            ?.stringValue
+      : null;
 
   final List<SourceFile> files;
 
@@ -99,15 +104,17 @@ class _Scan {
 
   static final RegExp _identifier = RegExp(r'[A-Za-z_$][\w$]*');
 
-  /// 本仓声明的类：回调传给框架的类（`GestureDetector`、`PageView`）就到头了。
-  late final Set<String> classes = <String>{
-    for (final SourceFile file in files)
-      for (final RegExpMatch m in _class.allMatches(file.text)) m.group(1)!,
-  };
+  final Map<String, bool> _declared = <String, bool>{};
 
-  static final RegExp _class = RegExp(
-    r'^(?:(?:abstract|base|final|interface|sealed|mixin) )*class (\w+)',
-    multiLine: true,
+  /// [name] 是本仓声明的类：回调传给框架的类（`GestureDetector`、`PageView`）就到头了。
+  /// 先按标识符索引与文本粗筛，再由语法树确认。
+  bool declaresClass(String name) => _declared[name] ??= files.any(
+    (SourceFile file) =>
+        _names[file]!.contains(name) &&
+        file.text.contains('class $name') &&
+        file.unit.declarations.whereType<ClassDeclaration>().any(
+          (ClassDeclaration d) => d.namePart.typeName.lexeme == name,
+        ),
   );
 
   /// 类 / 顶层函数名 → 声明（控件自己有没有接按住要看它的实现）。
@@ -304,7 +311,7 @@ class _FileVisitor extends RecursiveAstVisitor<void> {
               held: _held(call, label, opener),
             ),
           );
-        } else if (scan.classes.contains(widget)) {
+        } else if (scan.declaresClass(widget)) {
           scan._openers.add((owner: widget, name: label));
         }
       }
@@ -343,7 +350,7 @@ class _FileVisitor extends RecursiveAstVisitor<void> {
       final List<Expression> uses = <Expression>[
         for (final Expression e in calls.calls)
           if (e is MethodInvocation &&
-              e.target == null &&
+              isBareCall(e) &&
               e.methodName.name == name)
             e,
       ];
@@ -374,7 +381,9 @@ class _FileVisitor extends RecursiveAstVisitor<void> {
     PrefixedIdentifier() =>
       _known(e.prefix, e.identifier.name, e) ? e.identifier.name : null,
     PropertyAccess() =>
-      _known(e.target, e.propertyName.name, e) ? e.propertyName.name : null,
+      _known(receiverOf(e), e.propertyName.name, e)
+          ? e.propertyName.name
+          : null,
     _ => null,
   };
 
@@ -452,7 +461,7 @@ bool _opensMenu(Expression call) {
 /// 被调用的类 / 函数名：`Name(...)`、`Name.ctor(...)`、`const Name(...)`。
 String? _calleeOf(Expression call) => switch (call) {
   InstanceCreationExpression() => call.constructorName.type.name.lexeme,
-  MethodInvocation(target: SimpleIdentifier(:final String name))
+  MethodInvocation(realTarget: SimpleIdentifier(:final String name))
       when RegExp('^_*[A-Z]').hasMatch(name) =>
     name,
   MethodInvocation() => call.methodName.name,
@@ -494,9 +503,10 @@ class _CallFinder extends RecursiveAstVisitor<void> {
   @override
   void visitMethodInvocation(MethodInvocation node) {
     final String name = node.methodName.name;
-    if (name == 'call' && node.target != null) {
-      found ??= file._fires(node.target!);
-    } else if (file._known(node.target, name, node)) {
+    final Expression? receiver = receiverOf(node);
+    if (name == 'call' && receiver != null) {
+      found ??= file._fires(receiver);
+    } else if (file._known(receiver, name, node)) {
       found ??= name;
     }
     super.visitMethodInvocation(node);

@@ -1489,24 +1489,28 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
     widget.onTap(i);
   }
 
-  /// 「更多」那一格在 [bar] 大小的底栏里的矩形。格宽等分，「更多」是阅读方向上的最后
+  /// 「更多」那一格在底栏里的位置。格宽等分，「更多」是阅读方向上的最后
   /// 一格。末端的查词钮占一个栏高 + 库默认间距 8，库不随阅读方向镜像、恒在右边；
   /// 起始侧的查词钮占一个栏高 + [_kGlassNavBarTrailingGap]，在 [Row] 里跟着镜像。
-  Rect _moreCell(Size bar, TextDirection direction) {
+  _MoreCellLayout _moreCell(TextDirection direction) {
     final bool rtl = direction == TextDirection.rtl;
     double left = 0;
-    double right = bar.width;
+    double right = 0;
     if (widget.search != null) {
       if (!widget.searchLeading) {
-        right -= kGlassNavBarCapsuleHeight + 8;
+        right = kGlassNavBarCapsuleHeight + 8;
       } else if (rtl) {
-        right -= kGlassNavBarCapsuleHeight + _kGlassNavBarTrailingGap;
+        right = kGlassNavBarCapsuleHeight + _kGlassNavBarTrailingGap;
       } else {
-        left += kGlassNavBarCapsuleHeight + _kGlassNavBarTrailingGap;
+        left = kGlassNavBarCapsuleHeight + _kGlassNavBarTrailingGap;
       }
     }
-    final double width = (right - left) / (_shown.length + 1);
-    return Rect.fromLTWH(rtl ? left : right - width, 0, width, bar.height);
+    return _MoreCellLayout(
+      left: left,
+      right: right,
+      cells: _shown.length + 1,
+      atLeft: rtl,
+    );
   }
 
   Future<void> _openMore() async {
@@ -1521,7 +1525,7 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
       context: context,
       positionBuilder: fushiMenuBoxPosition(
         box,
-        rect: (Size bar) => _moreCell(bar, direction),
+        rect: _moreCell(direction).cellIn,
       ),
       semanticLabel: t.home_nav_more,
       // Apple 菜单给 initialValue 对应项画行尾对勾。
@@ -1696,33 +1700,66 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
             ? bar
             // 库的底栏压在平台视图上时抬手才选中一格，按住不会开菜单，也没有逐格
             // 长按的入口：在「更多」那格上叠一块触摸区，点按与横拖仍归库。
-            : LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints constraints) =>
-                    Stack(
-                      clipBehavior: Clip.none,
-                      fit: StackFit.passthrough,
-                      children: <Widget>[
-                        bar,
-                        Positioned.fromRect(
-                          rect: _moreCell(
-                            Size(
-                              constraints.maxWidth,
-                              kGlassNavBarCapsuleHeight,
-                            ),
-                            Directionality.of(context),
-                          ),
-                          child: FushiMenuPressHold(
-                            behavior: HitTestBehavior.translucent,
-                            onOpen: () => unawaited(_openMore()),
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
-                      ],
+            : Stack(
+                clipBehavior: Clip.none,
+                fit: StackFit.passthrough,
+                children: <Widget>[
+                  bar,
+                  Positioned.fill(
+                    child: CustomSingleChildLayout(
+                      delegate: _moreCell(Directionality.of(context)),
+                      child: FushiMenuPressHold(
+                        behavior: HitTestBehavior.translucent,
+                        onOpen: () => unawaited(_openMore()),
+                        child: const SizedBox.expand(),
+                      ),
                     ),
+                  ),
+                ],
               ),
       ),
     );
   }
+}
+
+/// 「更多」那一格：底栏去掉左右的查词钮（[left] / [right]）后等分成 [cells] 格，取最左
+/// （[atLeft]）或最右一格。触摸区按栏的实际尺寸摆，菜单锚点用同一份 [cellIn]。
+class _MoreCellLayout extends SingleChildLayoutDelegate {
+  const _MoreCellLayout({
+    required this.left,
+    required this.right,
+    required this.cells,
+    required this.atLeft,
+  });
+
+  final double left;
+  final double right;
+  final int cells;
+  final bool atLeft;
+
+  Rect cellIn(Size bar) {
+    final double width = (bar.width - left - right) / cells;
+    return Rect.fromLTWH(
+      atLeft ? left : bar.width - right - width,
+      0,
+      width,
+      bar.height,
+    );
+  }
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.tight(cellIn(constraints.biggest).size);
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => cellIn(size).topLeft;
+
+  @override
+  bool shouldRelayout(_MoreCellLayout oldDelegate) =>
+      left != oldDelegate.left ||
+      right != oldDelegate.right ||
+      cells != oldDelegate.cells ||
+      atLeft != oldDelegate.atLeft;
 }
 
 /// MD3 悬浮底栏右侧那颗独立 FAB 的内容（应用级主操作）。默认由

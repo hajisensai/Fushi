@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -10,21 +11,21 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 void main() {
   final String src = maskComments(readReaderPageSource());
 
-  String body(String signature) {
-    final int start = src.indexOf(signature);
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-    return src.substring(start, src.indexOf('\n  }\n', start));
-  }
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
+
+  String body(String name) => page.code(page.body(name));
 
   test('点正文空白收放控制栏，不看「悬浮控制栏」开关', () {
-    final String blank = body('void _handleReaderBlankTap(');
+    final String blank = body('_handleReaderBlankTap');
     expect(blank, contains('_toggleControlBar();'));
     expect(blank, isNot(contains('tapEmptyToHideChrome')));
     expect(blank, isNot(contains('_bottomBarFloating')));
   });
 
   test('悬浮与占位都在唯一入口里处理', () {
-    final String toggle = body('void _toggleControlBar() {');
+    final String toggle = body('_toggleControlBar');
     expect(toggle, contains('_handleFloatingChromeReveal()'));
     expect(toggle, contains('_toggleChrome();'));
     expect(
@@ -41,10 +42,7 @@ void main() {
       4,
       reason: '新的收放入口请调 _toggleControlBar：直接翻占位旗，悬浮形态下什么也不会发生',
     );
-    expect(body('void _onBodyTap('), contains('_toggleChrome();'));
-    expect(
-      body('void _handleVnBlankTap()'),
-      contains('expandChrome: _toggleChrome'),
-    );
+    expect(body('_onBodyTap'), contains('_toggleChrome();'));
+    expect(body('_handleVnBlankTap'), contains('expandChrome: _toggleChrome'));
   });
 }
