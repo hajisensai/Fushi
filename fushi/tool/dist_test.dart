@@ -16,6 +16,7 @@ import 'sched/sched_model.dart'
 import 'sched/sched_work.dart';
 import 'sched/sched_remote_cloud.dart' show CloudPool, schedCloudPools;
 import 'sched/sched_worker_config.dart';
+import 'test_flow/dist_node_fault.dart' show kDistNodeFaultsFile;
 import 'test_flow/dist_plan.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
@@ -229,7 +230,17 @@ Future<void> main(List<String> args) async {
 
   final int code;
   if (test != null) {
-    code = await entry.runJob((SchedClient c) => runSchedTestJob(c, test));
+    final Map<String, DistPlatform> platforms = distWorkerPlatforms(
+      heavyOffloadConfig(Platform.environment, '${test.repoRoot}/fushi'),
+    );
+    code = await entry.runJob(
+      (SchedClient c) => runSchedTestJob(
+        c,
+        test,
+        platforms: platforms,
+        faults: File('${heavyStateDir().path}/$kDistNodeFaultsFile'),
+      ),
+    );
   } else {
     final DistBuild? build = o.build;
     final DistAnalyze? analyze = o.analyzeJob;

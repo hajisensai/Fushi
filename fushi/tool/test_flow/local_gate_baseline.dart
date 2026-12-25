@@ -14,11 +14,14 @@
 //    head is re-run at the merge base on the node it was red on (dist_test
 //    --workers=<node>), so a node's own trouble is compared with the same
 //    node and a red the head's code causes cannot hide behind a different
-//    node's red. A red that is not the code's -- the head itself passes it
-//    on another node (dist_test's classification re-run: a node's false red
-//    or a flake), or the suite never started / the batch crashed -- is never
+//    node's red. A red that the head passes on another node is never
 //    pre-existing, however the merge base fares on that node: it is not
-//    develop's red to register, it is the node's to fix. A failing test of
+//    develop's red to register. It is the machine's own ([GateRedKind
+//    .machine]: listed, not blocking) when dist_node_fault.dart says so --
+//    never red again, and green often enough on other machines of the same
+//    platform -- and new otherwise (a flake, or not shown). One of a suite
+//    that never started or a batch that crashed is never pre-existing either.
+//    A failing test of
 //    the head is pre-existing only when the same test fails at the merge
 //    base on that node; a suite that does not exist at
 //    the merge base, a merge-base run that did not complete, or a failure that
@@ -46,7 +49,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../../tool/bug.dart' as bug;
-import 'dist_plan.dart' show distTestFilterActive;
+import 'dist_node_fault.dart';
+import 'dist_plan.dart' show DistPlatform, distTestFilterActive;
 import 'dist_results.dart';
 import 'flutter_test_failure_filter.dart';
 import 'suite_timings.dart';
@@ -66,6 +70,7 @@ class GateSuiteRun {
     required this.node,
     required this.ok,
     this.failing = const <String>{},
+    this.evidence,
   });
 
   final String suite;
@@ -74,6 +79,9 @@ class GateSuiteRun {
 
   /// The failing tests ([gateTestKey]); empty when [ok].
   final Set<String> failing;
+
+  /// A red run or a re-run as judgeNodeRed takes it.
+  final DistSuiteRun? evidence;
 }
 
 /// What a dist_test test run left in its output directory (`batches.jsonl`,
@@ -86,14 +94,47 @@ class GateDistRun {
     required this.leftToCi,
     this.unplaceable = const <String>{},
     this.unretried = const <String>{},
+    this.redRuns = const <String, List<GateSuiteRun>>{},
+    this.priorReds = const <String, List<GateSuiteRun>>{},
   });
 
   /// Suites with a fair first (or retried) run. One that runs on two platforms
   /// has one of each: a red of either is what is kept.
   final Map<String, GateSuiteRun> suites;
 
-  /// The classification re-runs dist_test made of red suites on another node.
+  /// The re-runs dist_test made of red suites on another node.
   final Map<String, List<GateSuiteRun>> reruns;
+
+  /// Every red first (or retried) run of a suite: [suites] keeps one, and a
+  /// suite that runs on two platforms can be red on both.
+  final Map<String, List<GateSuiteRun>> redRuns;
+
+  /// Runs of a suite at this commit that were red too and are no result here:
+  /// one that broke off after a test had failed, a second copy of a batch, one
+  /// of a run this one stands
+  /// in for ([replaced]). They only ever speak against a machine's fault.
+  final Map<String, List<GateSuiteRun>> priorReds;
+
+  /// Whether [red], one of [this.red], is its machine's own trouble
+  /// (dist_node_fault.dart), and why (not).
+  DistNodeVerdict judgeNode(GateSuiteRun red) {
+    final DistSuiteRun? run = red.evidence;
+    final List<GateSuiteRun> others = <GateSuiteRun>[
+      ...?reruns[red.suite],
+      ...?priorReds[red.suite],
+      for (final GateSuiteRun o in redRuns[red.suite] ?? const <GateSuiteRun>[])
+        if (!identical(o, red)) o,
+    ];
+    // The journal and the events have to agree on what each run was.
+    if (run == null ||
+        run.ok ||
+        others.any((GateSuiteRun o) => o.evidence?.ok != o.ok)) {
+      return const DistNodeVerdict(nodeOnly: false, why: 'no record to go by');
+    }
+    return judgeNodeRed(run, <DistSuiteRun>[
+      for (final GateSuiteRun o in others) o.evidence!,
+    ]);
+  }
 
   /// Suites whose every run was an infrastructure failure / lost.
   final Set<String> noFairRun;
@@ -124,7 +165,8 @@ class GateDistRun {
   ];
 
   /// This run with [later], a second run of the suites [again], in place of
-  /// what it said about those.
+  /// what it said about those; what was red in it stays on record
+  /// ([priorReds]).
   GateDistRun replaced(Set<String> again, GateDistRun later) => GateDistRun(
     suites: <String, GateSuiteRun>{
       for (final MapEntry<String, GateSuiteRun> e in suites.entries)
@@ -145,6 +187,27 @@ class GateDistRun {
       ...later.leftToCi.intersection(again).difference(leftToCi),
     },
     unretried: <String>{...unretried.difference(again), ...later.unretried},
+    redRuns: <String, List<GateSuiteRun>>{
+      for (final MapEntry<String, List<GateSuiteRun>> e in redRuns.entries)
+        if (!again.contains(e.key)) e.key: e.value,
+      ...later.redRuns,
+    },
+    priorReds: <String, List<GateSuiteRun>>{
+      for (final String s in <String>{
+        ...priorReds.keys,
+        ...later.priorReds.keys,
+        ...again,
+      })
+        s: <GateSuiteRun>[
+          ...?priorReds[s],
+          ...?later.priorReds[s],
+          if (again.contains(s)) ...<GateSuiteRun>[
+            ...?redRuns[s],
+            for (final GateSuiteRun r in reruns[s] ?? const <GateSuiteRun>[])
+              if (!r.ok) r,
+          ],
+        ],
+    },
   );
 }
 
@@ -163,6 +226,10 @@ final RegExp _unplacedLine = RegExp(
 GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
   final Map<String, GateSuiteRun> suites = <String, GateSuiteRun>{};
   final Map<String, List<GateSuiteRun>> reruns = <String, List<GateSuiteRun>>{};
+  final Map<String, List<GateSuiteRun>> redRuns =
+      <String, List<GateSuiteRun>>{};
+  final Map<String, List<GateSuiteRun>> priorReds =
+      <String, List<GateSuiteRun>>{};
   final Set<String> infra = <String>{};
   // First runs that came to nothing, less the fair retries since.
   final Map<String, int> owed = <String, int>{};
@@ -180,9 +247,10 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
     }
     if (decoded is! Map<String, Object?>) continue;
     final String outcome = '${decoded['outcome']}';
-    if (outcome == 'ignored') continue;
     final String purpose = '${decoded['purpose']}';
     final String node = '${decoded['node']}';
+    final DistPlatform? platform = DistPlatform.values
+        .asNameMap()['${decoded['platform']}'];
     final Object? batch = decoded['batch'];
     final List<String> paths = <String>[
       for (final Object? p
@@ -197,7 +265,43 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
       continue;
     }
     final bool rerun = purpose == 'rerun';
+    final int? exitCode = decoded['exitCode'] as int?;
+    final int? ms = decoded['ms'] as int?;
+    DistBatchResult read() {
+      final File events = File(
+        '${dir.path}/${rerun ? 'rerun' : 'batch'}-$batch.$node.jsonl',
+      );
+      return DistBatchResult(
+        batchId: batch is int ? batch : -1,
+        worker: node,
+        files: paths,
+        exitCode: exitCode ?? -1,
+        lines: events.existsSync()
+            ? events.readAsLinesSync()
+            : const <String>[],
+        elapsed: Duration(milliseconds: ms ?? 0),
+        filtered: filtered,
+      );
+    }
+
     if (outcome != 'ok' && outcome != 'failed') {
+      final DistBatchResult r = read();
+      for (final String path in paths) {
+        if (DistSuiteRun.brokenOff(r, path, platform: platform)
+            case final DistSuiteRun run) {
+          (priorReds[path] ??= <GateSuiteRun>[]).add(
+            GateSuiteRun(
+              suite: path,
+              node: node,
+              ok: false,
+              failing: failingTestKeys(r, path),
+              evidence: run,
+            ),
+          );
+        }
+      }
+      // A second copy of units that have their result.
+      if (outcome == 'ignored') continue;
       if (!rerun) {
         infra.addAll(paths);
         if (purpose == 'first') {
@@ -208,18 +312,7 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
       }
       continue;
     }
-    final File events = File(
-      '${dir.path}/${rerun ? 'rerun' : 'batch'}-$batch.$node.jsonl',
-    );
-    final DistBatchResult r = DistBatchResult(
-      batchId: batch is int ? batch : -1,
-      worker: node,
-      files: paths,
-      exitCode: (decoded['exitCode'] as int?) ?? -1,
-      lines: events.existsSync() ? events.readAsLinesSync() : const <String>[],
-      elapsed: Duration(milliseconds: (decoded['ms'] as int?) ?? 0),
-      filtered: filtered,
-    );
+    final DistBatchResult r = read();
     // The journal's outcome is the scheduler's verdict on the batch; the
     // event stream is read for which suite / test failed.
     final Set<String> failed = outcome == 'ok'
@@ -246,7 +339,11 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
         node: node,
         ok: ok,
         failing: ok ? const <String>{} : failingTestKeys(r, path),
+        evidence: ok && !rerun
+            ? null
+            : DistSuiteRun.of(r, path, platform: platform),
       );
+      if (!ok && !rerun) (redRuns[path] ??= <GateSuiteRun>[]).add(run);
       if (rerun) {
         reruns.putIfAbsent(path, () => <GateSuiteRun>[]).add(run);
       } else if (suites[path]?.ok ?? true) {
@@ -274,6 +371,8 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
       for (final MapEntry<String, int> e in owed.entries)
         if (e.value > 0) e.key,
     },
+    redRuns: redRuns,
+    priorReds: priorReds,
   );
 }
 
@@ -326,8 +425,9 @@ String gateLoadFingerprint(String error) {
   return lines.join(' | ');
 }
 
-/// Whether a red is new (blocks the merge) or the merge base had it too.
-enum GateRedKind { fresh, preexisting }
+/// Whether a red is new (blocks the merge), the merge base had it too, or it
+/// is the trouble of the machine it was red on alone ([GateDistRun.judgeNode]).
+enum GateRedKind { fresh, preexisting, machine }
 
 /// One red of the head: a failing test (tests / packages) or an analyzer
 /// diagnostic (analyze).
@@ -345,9 +445,8 @@ class GateRed {
     item: '${j['item']}',
     subject: '${j['subject']}',
     detail: '${j['detail']}',
-    kind: j['kind'] == 'preexisting'
-        ? GateRedKind.preexisting
-        : GateRedKind.fresh,
+    // One this build does not know blocks.
+    kind: GateRedKind.values.asNameMap()['${j['kind']}'] ?? GateRedKind.fresh,
     why: '${j['why']}',
     node: j['node'] as String?,
   );
@@ -441,8 +540,13 @@ List<GateRed> classifyTestReds({
     final GateSuiteRun? b = absentAtBase.contains(h.suite)
         ? null
         : base[h.node]?.suites[h.suite];
+    final DistNodeVerdict node = head.judgeNode(h);
     for (final String key in h.failing.toList()..sort()) {
-      if (greenOn.isNotEmpty) {
+      if (node.nodeOnly) {
+        out.add(
+          red(key, GateRedKind.machine, '${node.why} -- ${h.evidence!.error}'),
+        );
+      } else if (greenOn.isNotEmpty) {
         // Red on one node, green on another at the same commit: a node's
         // false red (or a flake). Never registered as the merge base's red,
         // whatever the merge base does on that node.
@@ -450,8 +554,9 @@ List<GateRed> classifyTestReds({
           red(
             key,
             GateRedKind.fresh,
-            'node-dependent: green on ${greenOn.join(', ')} at the head; '
-            'fix the node / triage the flake, it is not a red of develop',
+            'node-dependent: green on ${greenOn.join(', ')} at the head, but '
+            'not shown to be the machine: ${node.why}; it is not a red of '
+            'develop',
           ),
         );
       } else if (!gateKeyComparable(key)) {

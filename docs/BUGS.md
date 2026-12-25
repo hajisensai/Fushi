@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5831 条。点号进各自文件。
+> 共 5833 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6863](bugs/BUG-6863-windows-pinned-suites-any-node.md) | ✅ | ✅ | 与平台无关的测试被钉在 Windows，合并门收尾只能在本机一批批跑 |
 | [BUG-6862](bugs/BUG-6862-sched-outage-probe-stops-six-hours.md) | ✅ | ✅ | Claude 云端恢复后最长 6 小时没人探，期间一直花 Codex 额度 |
 | [BUG-6861](bugs/BUG-6861-gate-red-of-node-not-code.md) | ✅ | ✅ | 合并门把节点的毛病判成新红：ssh 会话用不了 DPAPI、测试进程没起来 |
 | [BUG-6860](bugs/BUG-6860-scrape-verified-binding-lost-when-season-unfetched.md) | ✅ | ✅ | 核对过的绑定所在的季这一轮没取到时，文件被解绑、整季被删 |
@@ -128,6 +129,7 @@
 | [BUG-6787](bugs/BUG-6787-dict-index-backfill-dropped-during-import.md) | ✅ | ✅ | 启动补建翻阅索引时碰上导入词典，剩下的词典整轮放弃，「正在建立索引…」一直不消失 |
 | [BUG-6786](bugs/BUG-6786-android-mihon-injekt-context.md) | ✅ | ✅ | Android：带设置项的 Mihon 漫画源全部 InjektionException（宿主没注册 Context） |
 | [BUG-6785](bugs/BUG-6785-subagent-foreground-polling.md) | ✅ | ✅ | 子代理前台轮询自己的日志：代理定义教分片等，停轮钩子也在等，两套规则打架 |
+| [BUG-6784](bugs/BUG-6784-sched-small-dev-jobs-wait-behind-gate.md) | ✅ | ✅ | 写代码时的小测试排在合并门后面，几分钟的活要等很久 |
 | [BUG-6504](bugs/BUG-6504-rtl-subtitle-shaping.md) | ✅ | ✅ | 波斯语 / 阿拉伯语等连写文字幕与查词表面逐字拆分导致断字与反排 |
 | [BUG-6503](bugs/BUG-6503-linux-vertical-glyphs-missing.md) | ✅ | ✅ | Linux 竖排的标点、长音符、破折号画成横排形 |
 | [BUG-6502](bugs/BUG-6502-sched-speed-from-guessed-weights.md) | ✅ | ✅ | 小包测试把一台机器的速度量成 25 倍，整套门排队时云端机器一台也不叫 |
