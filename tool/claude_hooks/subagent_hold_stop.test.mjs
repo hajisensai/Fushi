@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-import { ending, hold, launched, taskOutput } from './subagent_hold_stop.mjs';
+import { ending, FULL_HOLD_FLAG, hold, HOLD_MS, holdLimit, launched, STALL_ENV, taskOutput } from './subagent_hold_stop.mjs';
 
 const SESSION = '00000000-0000-4000-8000-000000000000';
 const root = mkdtempSync(path.join(os.tmpdir(), 'hold-'));
@@ -84,6 +84,52 @@ test('a workflow agent that handed in its structured result is not held; one tha
 test('gives control back when the hold runs out', async (t) => {
   const { payload } = scene(t, ['b1']);
   assert.match(await hold(payload(['b1']), { holdMs: 50, pollMs: 10 }), /仍在运行/);
+});
+
+test('waits the full hour only where the session allows it', async (t) => {
+  const env = { [STALL_ENV]: String(HOLD_MS + 1) };
+  const args = ['node', FULL_HOLD_FLAG];
+  const backup = path.join(root, 'settings.bak');
+  const began = (/** @type {number} */ offset) => JSON.stringify({ type: 'user', timestamp: new Date(Date.now() + offset).toISOString() });
+  assert.equal(holdLimit(args, env, began(0), backup), HOLD_MS); // never changed by an install
+  writeFileSync(backup, '{}');
+  assert.equal(holdLimit(args, env, began(60000), backup), HOLD_MS);
+  assert.equal(holdLimit(args, env, began(-60000), backup), 270000); // was running when the limits were raised
+  assert.equal(holdLimit(['node'], env, began(60000), backup), 270000); // hook timeout still 330 s
+  assert.equal(holdLimit(args, {}, began(60000), backup), 270000); // killed as stalled at 600 s
+  const { payload } = scene(t, ['b1']);
+  t.mock.timers.enable({ apis: ['Date'] });
+  const answer = hold(payload(['b1']), { holdMs: HOLD_MS, pollMs: 10 });
+  let reason = null;
+  answer.then((r) => { reason = r; });
+  t.mock.timers.tick(HOLD_MS - 1000);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(reason, null);
+  t.mock.timers.tick(1000);
+  assert.match(await answer, /判断是否卡死/);
+});
+
+test('a message from the main conversation ends the wait, once', async (t) => {
+  const { dir, payload, transcript } = scene(t, ['b1']);
+  const main = path.join(dir, 'main.jsonl');
+  const at = (/** @type {number} */ s) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
+  const send = (/** @type {string} */ to, /** @type {number} */ s) => JSON.stringify({ type: 'assistant', timestamp: at(s),
+    message: { content: [{ type: 'tool_use', name: 'SendMessage', input: { to, message: 'x' } }] } });
+  const told = (/** @type {number} */ s) => appendFileSync(transcript,
+    `\n${JSON.stringify({ type: 'user', timestamp: at(s), message: { content: 'x' } })}\n`);
+  told(10);
+  writeFileSync(main, `${send('a1', 5)}\n${send('a2', 20)}\n`); // heard already; for another agent
+  const ask = () => hold({ ...payload(['b1']), transcript_path: main }, { holdMs: 300, pollMs: 10 });
+  assert.match(await ask(), /仍在运行，会继续/);
+  const waiting = ask();
+  const line = send('a1', 30);
+  appendFileSync(main, line.slice(0, 40)); // written in two parts
+  await new Promise((r) => setTimeout(r, 50));
+  appendFileSync(main, `${line.slice(40)}\n`);
+  assert.match(await waiting, /新消息/);
+  assert.match(await ask(), /新消息/); // sent before this wait began, still unheard
+  told(40);
+  assert.match(await ask(), /仍在运行，会继续/);
 });
 
 test('an ending only at the very end; an id only from a launch', (t) => {
