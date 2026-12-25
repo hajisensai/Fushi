@@ -1861,11 +1861,15 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
 
   @override
   Widget build(BuildContext context) {
-    // 「搜索 N 个来源」与「⋯」里的画质过滤选中项跟着这两项偏好走。
+    // 「搜索 N 个来源」、「⋯」里的过滤选中项与结果的隐藏条件都跟着这几项偏好走。
     ref.watch(
       preferencesRepositoryProvider.select(
-        (PreferencesRepository prefs) =>
-            (prefs.discoveryDisabledSources, prefs.discoveryNyaaQualityFilter),
+        (PreferencesRepository prefs) => (
+          prefs.discoveryDisabledSources,
+          prefs.discoveryNyaaQualityFilter,
+          prefs.discoveryHideZeroSeeders,
+          prefs.discoveryHideSuspectedManga,
+        ),
       ),
     );
     final Widget? navigation = widget.navigation;

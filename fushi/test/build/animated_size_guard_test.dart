@@ -183,8 +183,6 @@ const Map<String, int> _legacy = <String, int>{
   'lib/src/media/tags/tag_picker_sheet.dart|fushiMotionDuration(context,FushiMotion.medium)':
       1,
   'lib/src/ocr/system_ocr_setup_dialog.dart|motion.spatialDefault.duration': 1,
-  'lib/src/onboarding/recommended_pack_download_mini_bar.dart|spring.duration':
-      1,
   'lib/src/pages/implementations/custom_theme_page.dart|motion.spatialDefault.duration':
       5,
   'lib/src/pages/implementations/dictionary_manager_panels.dart|fushiMotionDuration(context,FushiMotion.short)':
