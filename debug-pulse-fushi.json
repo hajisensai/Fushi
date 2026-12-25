@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T10:58:29Z",
+ "generatedAt": "2026-12-25T11:05:03Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "83e8a54855cc495b50e76af49d69b8da892c9037",
@@ -14,9 +14,36 @@
    "unknown": false,
    "publishedAt": "2026-12-25T10:58:14Z",
    "testflight": false,
+   "baseSeq": 40338,
+   "prs": [
+    5854
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "none"
+    },
+    "macos": {
+     "state": "none"
+    },
+    "ios": {
+     "state": "none"
+    }
+   }
+  },
+  {
+   "seq": 40338,
+   "version": "3.4.2",
+   "sha": "f11094183e2239a91e615276b6eb53006ebef0f4",
+   "unknown": false,
+   "publishedAt": "2026-12-25T11:04:44Z",
+   "testflight": false,
    "baseSeq": 40303,
    "prs": [
-    5854,
     5853,
     5836,
     5847
@@ -34,16 +61,17 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "ok"
+     "state": "superseded",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51760958207"
     },
     "windows": {
-     "state": "none"
+     "state": "ok"
     },
     "macos": {
-     "state": "none"
+     "state": "ok"
     },
     "ios": {
-     "state": "none"
+     "state": "ok"
     }
    }
   },
@@ -112,7 +140,7 @@
    "sha": "b42b29e7d7b7e49529844f9661d917df682aef41",
    "unknown": false,
    "publishedAt": "2026-12-25T07:16:26Z",
-   "testflight": true,
+   "testflight": false,
    "baseSeq": 40245,
    "prs": [
     5839
@@ -124,13 +152,16 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
     }
    }
   },
