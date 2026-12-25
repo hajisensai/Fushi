@@ -20,6 +20,8 @@ import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/discovery_server_probes.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/app_state_read_audit.dart';
+import 'package:fushi/src/models/discovery_host.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/settings_server_expandable_row.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/pages/implementations/source_toggle_section.dart';
@@ -48,8 +50,9 @@ class _AudiobookshelfServerSettingsSectionState
   bool _loaded = false;
   Timer? _saveDebounce;
 
-  /// build 期抓住的 AppModel；dispose 里不能 `ref.read`（同 OPDS / AList 段）。
-  AppModel? _appModel;
+  /// build 期抓住的偏好仓库与发现域；dispose 里、离开页面之后都不能再碰 `ref`。
+  PreferencesRepository? _prefs;
+  DiscoveryHost? _discovery;
 
   final Map<String, _ProbeState> _probes = <String, _ProbeState>{};
 
@@ -66,14 +69,17 @@ class _AudiobookshelfServerSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider.notifier);
-    _appModel = appModel;
+    final PreferencesRepository prefs = ref.watch(
+      preferencesRepositoryProvider,
+    );
+    _prefs = prefs;
+    _discovery = ref.watch(discoveryHostProvider);
     if (!_loaded) {
       _loaded = true;
       _drafts = <_AbsDraft>[
         for (final AudiobookshelfServerConfig config in readWithoutSubscribing(
           '载入编辑草稿：跟着偏好重建会冲掉正在输入的内容',
-          () => appModel.prefsRepo.discoveryAudiobookshelfServers,
+          () => prefs.discoveryAudiobookshelfServers,
         ))
           _AbsDraft.fromConfig(config),
       ];
@@ -319,8 +325,8 @@ class _AudiobookshelfServerSettingsSectionState
 
   /// 落盘当前有效的草稿；无效草稿（地址没填完）留在 UI 里等下次。
   Future<void> _saveValidDrafts() async {
-    final AppModel? appModel = _appModel;
-    if (appModel == null) return;
+    final DiscoveryHost? discovery = _discovery;
+    if (discovery == null) return;
     final Map<String, AudiobookshelfServerConfig> stored = _storedConfigs();
     final List<AudiobookshelfServerConfig> configs =
         <AudiobookshelfServerConfig>[
@@ -333,16 +339,16 @@ class _AudiobookshelfServerSettingsSectionState
     _drafts = <_AbsDraft>[
       for (final _AbsDraft draft in _drafts) draft.copyWith(tokensDirty: false),
     ];
-    await appModel.discoveryHost.setDiscoveryAudiobookshelfServers(configs);
+    await discovery.setDiscoveryAudiobookshelfServers(configs);
   }
 
   /// 偏好里当前的服务器配置（按 id）。令牌以它为准，除非本区刚改过令牌。
   Map<String, AudiobookshelfServerConfig> _storedConfigs() {
-    final AppModel? appModel = _appModel;
-    if (appModel == null) return const <String, AudiobookshelfServerConfig>{};
+    final PreferencesRepository? prefs = _prefs;
+    if (prefs == null) return const <String, AudiobookshelfServerConfig>{};
     return <String, AudiobookshelfServerConfig>{
       for (final AudiobookshelfServerConfig config
-          in appModel.prefsRepo.discoveryAudiobookshelfServers)
+          in prefs.discoveryAudiobookshelfServers)
         config.id: config,
     };
   }
@@ -391,14 +397,16 @@ class _AudiobookshelfServerSettingsSectionState
     if (!mounted) {
       // 用户已离开设置页：换来的令牌照样存下（刷新令牌一换，旧的很快作废）。草稿可能已经
       // 过时，只改这一台的令牌；期间又重新登录 / 退出过的不动。
-      final AppModel? appModel = _appModel;
-      if (appModel != null &&
+      final PreferencesRepository? prefs = _prefs;
+      final DiscoveryHost? discovery = _discovery;
+      if (prefs != null &&
+          discovery != null &&
           tokens != null &&
           tokens != currentTokens &&
           _storedConfigs()[draftId]?.tokens == currentTokens) {
-        await appModel.discoveryHost.setDiscoveryAudiobookshelfServers(
+        await discovery.setDiscoveryAudiobookshelfServers(
           replaceAudiobookshelfTokens(
-            appModel.prefsRepo.discoveryAudiobookshelfServers,
+            prefs.discoveryAudiobookshelfServers,
             draftId,
             tokens,
           ),

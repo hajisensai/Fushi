@@ -436,48 +436,50 @@ void main() {
   });
 
   // 执行 WebUI 页面里真正的提示函数（node）：提示说「留空不改」时服务端必须真的不改。
-  test('WebUI：key / 密码旁的提示跟着表单里的地址变，与服务端留不留一致（BUG-6859）', () async {
-    if (!_hasNode()) {
-      markTestSkipped('node not found on PATH');
-      return;
-    }
-    final (:AdminApi api, :AdminContext ctx) = await build();
-    const String kept = '(已设置，留空不改)';
-    const String cleared = '(地址变了，留空会清掉旧的)';
-    const String off = '(不用 AI：保存会清掉已设置的 key)';
-    Map<String, Object?> savedAi(String preset, String? baseUrl) =>
-        <String, Object?>{
-          'preset': preset,
-          'apiKey': 'sk',
-          'model': 'm',
-          'baseUrl': baseUrl,
-        };
-    final Map<String, Object?> openai = savedAi('openai', null);
-    final Map<String, Object?> custom = savedAi('custom', 'https://x.test/v1');
-    for (final (
-          Map<String, Object?> saved,
-          String preset,
-          String baseUrl,
-          String qbUrl,
-        )
-        in <(Map<String, Object?>, String, String, String)>[
-          // 不用 AI：整段设置（含 key）被删，存着自定义地址而地址没动时也一样。
-          (openai, '', '', 'http://nas:8080'),
-          (custom, '', 'https://x.test/v1', 'http://nas:8080'),
-          (custom, 'custom', 'https://x.test/v2', 'http://nas:8080'),
-          (openai, 'openai', '', 'http://nas:8080'),
-          (
-            openai,
-            'openai',
-            'https://other.example.net/v1',
-            'http://nas:8080/qb',
-          ),
-          (openai, 'openai', 'https://api.openai.com/v2', 'http://nas:9090'),
-          (openai, 'custom', 'https://api.openai.com/v1', ''),
-          (openai, 'deepseek', '', 'https://nas:8080'),
-          (openai, 'deepseek', 'https://api.openai.com/v1', 'nas:8080'),
-        ]) {
-      await call(api, 'PUT', <String, Object?>{'ai': null});
+  // 每组情形一条用例：在 Linux 上每次写配置都要另起几个进程核对属主与权限，全挤在一条里
+  // 会撞上单条用例的时限。
+  const String kept = '(已设置，留空不改)';
+  const String cleared = '(地址变了，留空会清掉旧的)';
+  const String off = '(不用 AI：保存会清掉已设置的 key)';
+  Map<String, Object?> savedAi(String preset, String? baseUrl) =>
+      <String, Object?>{
+        'preset': preset,
+        'apiKey': 'sk',
+        'model': 'm',
+        'baseUrl': baseUrl,
+      };
+  final Map<String, Object?> openai = savedAi('openai', null);
+  final Map<String, Object?> custom = savedAi('custom', 'https://x.test/v1');
+  for (final (
+        Map<String, Object?> saved,
+        String preset,
+        String baseUrl,
+        String qbUrl,
+      )
+      in <(Map<String, Object?>, String, String, String)>[
+        // 不用 AI：整段设置（含 key）被删，存着自定义地址而地址没动时也一样。
+        (openai, '', '', 'http://nas:8080'),
+        (custom, '', 'https://x.test/v1', 'http://nas:8080'),
+        (custom, 'custom', 'https://x.test/v2', 'http://nas:8080'),
+        (openai, 'openai', '', 'http://nas:8080'),
+        (
+          openai,
+          'openai',
+          'https://other.example.net/v1',
+          'http://nas:8080/qb',
+        ),
+        (openai, 'openai', 'https://api.openai.com/v2', 'http://nas:9090'),
+        (openai, 'custom', 'https://api.openai.com/v1', ''),
+        (openai, 'deepseek', '', 'https://nas:8080'),
+        (openai, 'deepseek', 'https://api.openai.com/v1', 'nas:8080'),
+      ]) {
+    test('WebUI：key / 密码旁的提示与服务端留不留一致：'
+        '${saved['preset']} → $preset / $baseUrl / $qbUrl（BUG-6859）', () async {
+      if (!_hasNode()) {
+        markTestSkipped('node not found on PATH');
+        return;
+      }
+      final (:AdminApi api, :AdminContext ctx) = await build();
       final ({int status, String text}) before = await call(
         api,
         'PUT',
@@ -524,8 +526,8 @@ void main() {
         (ctx.config.qbittorrentPassword ?? '').isEmpty ? cleared : kept,
         reason: where,
       );
-    }
-  });
+    });
+  }
 
   test('设置里带 WebUI 下拉用的选项：预设显示名 + 起点模型、字幕 / 资料语言母语名', () async {
     final (:AdminApi api, ctx: _) = await build();
