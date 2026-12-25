@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T03:55:35Z",
+ "generatedAt": "2026-12-25T04:06:08Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "613a4e6b72f4bae3b22518d5e43a1f63454317d0",
-  "seq": 40234
+  "sha": "2c4776e5524f6e88e7d9ecd58f535905bfa5d022",
+  "seq": 40235
  },
  "builds": [
   {
@@ -137,12 +137,16 @@
   }
  ],
  "pending": {
-  "headSha": "613a4e6b72f4bae3b22518d5e43a1f63454317d0",
-  "headSeq": 40234,
+  "headSha": "2c4776e5524f6e88e7d9ecd58f535905bfa5d022",
+  "headSeq": 40235,
   "prs": [
    5834
   ],
   "direct": [
+   {
+    "sha": "2c4776e5524f6e88e7d9ecd58f535905bfa5d022",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
    {
     "sha": "fb76f6b8adaca75799a3121f66d3083f916fbd37",
     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
@@ -151,7 +155,7 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289191"
    },
    "windows": {
@@ -159,11 +163,11 @@
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
    },
    "macos": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
    },
    "ios": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
    }
   }
