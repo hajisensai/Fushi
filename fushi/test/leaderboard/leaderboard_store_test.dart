@@ -35,6 +35,17 @@ void main() {
     isbnBackfilledAt: 42,
   );
 
+  test('私钥写下去的那一刻文件已经是 0600（BUG-6492）', () async {
+    final _WriteSpy spy = _WriteSpy(root);
+    final LeaderboardStore store = LeaderboardStore(
+      supportRoot: root,
+      profileId: 1,
+    );
+    await IOOverrides.runWithIOOverrides(() => store.write(account()), spy);
+    expect(spy.modesBeforeWrite, <int?>[0x180]);
+    expect((await store.read())!.recoveryCode, code);
+  }, testOn: '!windows');
+
   test('每 Profile 一个文件，写入后读回一致；原子写不留临时文件', () async {
     final LeaderboardStore s1 = LeaderboardStore(
       supportRoot: root,
@@ -123,4 +134,59 @@ void main() {
     expect(back.accountId, 'AccountId0000001');
     expect(back.syncState.neverSynced, isTrue);
   });
+}
+
+/// 记下 [root] 下每次写文件之前它在盘上的权限位（不在 = null）。
+base class _WriteSpy extends IOOverrides {
+  _WriteSpy(this.root);
+
+  final Directory root;
+  final List<int?> modesBeforeWrite = <int?>[];
+
+  @override
+  File createFile(String path) => p.isWithin(root.path, path)
+      ? _SpyFile(super.createFile(path), this)
+      : super.createFile(path);
+}
+
+class _SpyFile implements File {
+  _SpyFile(this._real, this._spy);
+
+  final File _real;
+  final _WriteSpy _spy;
+
+  @override
+  String get path => _real.path;
+
+  @override
+  Directory get parent => _real.parent;
+
+  @override
+  Future<File> create({bool recursive = false, bool exclusive = false}) =>
+      _real.create(recursive: recursive, exclusive: exclusive);
+
+  @override
+  Future<File> rename(String newPath) => _real.rename(newPath);
+
+  @override
+  Future<File> writeAsString(
+    String contents, {
+    FileMode mode = FileMode.write,
+    Encoding encoding = utf8,
+    bool flush = false,
+  }) {
+    final FileStat st = _real.statSync();
+    _spy.modesBeforeWrite.add(
+      st.type == FileSystemEntityType.notFound ? null : st.mode & 0x1ff,
+    );
+    return _real.writeAsString(
+      contents,
+      mode: mode,
+      encoding: encoding,
+      flush: flush,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -59,14 +59,19 @@ try {
   // 填过再清空。
   await elsewhere({
     ffmpeg: '/opt/ffmpeg', ffprobe: '/opt/ffprobe', onnxruntimeLibrary: '/opt/ort.so',
-    torrent: { library: '/opt/bt.so' }, qbittorrent: { url: 'http://qb:8080', username: 'u' },
+    torrent: { library: '/opt/bt.so' }, qbittorrent: { url: 'http://qb:8080', username: 'u', password: 'pw' },
   });
   await open();
   const clearable = ['f-ffmpeg', 'f-ffprobe', 'f-onnxruntimeLibrary', 'f-torrent-library', 'f-qbittorrent-url', 'f-qbittorrent-username'];
   out.filled = [];
   for (const id of clearable) out.filled.push(await value(id));
+  const qbNote = () => run(`document.getElementById('note-qbittorrent-password').textContent`);
+  out.qbNotes = [await qbNote()];
   for (const id of clearable) await type(id, '');
+  // 清空地址会真的清掉地址，存着的密码跟着清：提示要先说明。
+  out.qbNotes.push(await qbNote());
   await save();
+  out.qbPasswordAfterClear = (await saved()).qbittorrent.passwordSet;
   out.cleared = [];
   for (const id of clearable) out.cleared.push(await value(id));
 
@@ -94,19 +99,22 @@ try {
 
   // 离开再进来：没有未保存的改动就显示最新值；有就保留用户正在改的。
   await page('models');
-  await elsewhere({ deviceName: 'from-ctl', publicUrls: ['https://two.example.com'] });
+  await elsewhere({ deviceName: 'from-ctl', publicUrls: ['https://two.example.com'], qbittorrent: { url: 'http://qb:8080', password: 'pw' } });
   await page('settings');
   await until(`document.getElementById('f-deviceName').value==='from-ctl'`, 'reloaded form').then(() => (out.reentered = true), () => (out.reentered = false));
   out.reenteredCard = await value('rr-public');
   await type('f-deviceName', 'typing');
   await page('models');
-  await elsewhere({ subtitleLanguage: 'ja' });
+  await elsewhere({ subtitleLanguage: 'ja', qbittorrent: { url: 'http://qb2:8080', password: 'pw2' } });
   await page('settings');
   await new Promise((r) => setTimeout(r, 500));
+  // 地址是别处改的，这边没动：保存不会带上它，密码也就不会被清。
+  await type('f-qbittorrent-url', await value('f-qbittorrent-url'));
+  out.qbNotes.push(await qbNote());
   out.keptEdit = await value('f-deviceName');
   await save();
   s = await saved();
-  out.keptSave = { deviceName: s.deviceName, subtitleLanguage: s.subtitleLanguage };
+  out.keptSave = { deviceName: s.deviceName, subtitleLanguage: s.subtitleLanguage, qbittorrent: s.qbittorrent.url, qbPasswordSet: s.qbittorrent.passwordSet };
 
   // 资源索引器：页面开着时别处加了 B、改了 A 的优先级；页面上改 A 的名字、移除 C、新加 D。
   const row = (name) => `Array.from(document.querySelectorAll('#ri-torznab .ri-row')).find(r=>r.querySelector('[data-k="name"]').value===${js(name)})`;

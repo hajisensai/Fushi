@@ -290,6 +290,9 @@ libraries:
     enabled: true
 ```
 
+布尔项写 `true` / `false`，`yes` / `no`、`on` / `off` 也认（带不带引号、大小写都行）；写成别的会拒绝启动并点名那个键，
+不会悄悄按默认值跑。
+
 WebUI「设置」页改的就是这个文件；端口 / TLS / 绑定 / torrent / qBittorrent / ORT 路径改后要重启 `serve`。
 保存时只提交改过的项，页面开着期间别处（`ctl`、AI 助手）改的设置不会被改回去（订阅页的资源索引器、Anki 页的设置同样，别处新加的索引器也会留着）；把 WebUI 端口设成 0（关闭 WebUI）要再确认一次。
 
@@ -402,7 +405,7 @@ fushi_server ctl status | logs | p2p
 fushi_server ctl pairing [ls] | revoke <peerId> --yes | owner <peerId> on|off   已配对设备 / 标记「我的设备」
 fushi_server ctl pairing link                                         出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
 fushi_server ctl lib [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge --yes]
-fushi_server ctl lib contents [ls] | contents rm book|video <id> --yes   服务端提供给配对设备的全部内容与来源；只能删设备推送的
+fushi_server ctl lib contents [ls] | contents rm book|video <id> --yes   服务端提供给配对设备的全部内容与来源；能删设备推送的，和已移除的库根留下的（库根里的原文件不删；同一本书若还在现有库根里，例如换了目录，下次扫描会重新入库，阅读进度从头开始）
 fushi_server ctl scan [--prune|--no-prune]                             后台扫描，回包带 taskId
 fushi_server ctl tasks [ls] | get <taskId>                            后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的状态与终态；只在进程内，重启后清空
   终态口径（四个动作同一张表，按结果对象判、不只看有没有抛）：被取消 → failed `cancelled`；有出错 / 被跳过没真正跑、
@@ -444,8 +447,8 @@ fushi_server ctl host <METHOD> <互联路径> ['<json>']       直调任意互�
 `srs retained delete`，以及 `raw` / `host` 的 `DELETE`。只移除库根（不带 `--purge`）能原样加回来，不用加。
 
 地址按配置的 `admin_bind` / `admin_port` / `tls` 推本机地址（通配 bind 换回环），token 读
-`admin_token`；TLS 下按数据目录里服务端证书的指纹钉扎。远程用 `--url` / `--token` /
-`--fingerprint` 覆盖。`--json` 原样输出。退出码：0 成功、1 服务端拒绝、
+`admin_token`；TLS 下按数据目录里服务端证书的指纹钉扎。远程用 `--url` / `--fingerprint` 指定，令牌放环境变量
+`FUSHI_ADMIN_TOKEN`（只在给了 `--url` 时读；也可用 `--token`，但会留在进程列表与 shell 历史里）。`--json` 原样输出。退出码：0 成功、1 服务端拒绝、
 11 批量写操作只做成了一部分（离线的 `import` / `scan` 等同；`--json` 里
 是 `partial: true` 而不是 `ok: false`；`ctl upload` 中途断线或鉴权失效仍退对应的原因码，已传完的
 列在 `uploaded` 里）、64 用法错误、
@@ -473,7 +476,7 @@ app 客户端都只发这两个值，旧版 admin 把未知值静默当 movie，
 
 ```
 export FUSHI_HOST_URL=https://127.0.0.1:38765   # 或 --interconnect <url>
-export FUSHI_HOST_PASSWORD=<host token>          # 或 --password <token>（互联设置里的密码）
+export FUSHI_HOST_PASSWORD=<host token>          # 互联设置里的密码；也可 --password <token>，但会留在进程列表与 shell 历史里
 
 fushi_server ctl dl add --torrent https://example.com/download/1498115.torrent --list-files
 fushi_server ctl dl add --torrent https://example.com/download/1498115.torrent \
@@ -510,6 +513,8 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 自动释放，锁文件里记着持有者 pid 与 WebUI 地址）。serve 运行期间离线命令一律以 **75** 拒绝——
 包括看似只读的 `status`：打开运行时就会跑 schema 迁移 / 补写偏好，和 serve 的写事务并发不安全；
 运行中请用上面的 `ctl`。第二个 serve、或离线命令正在跑时启动 serve，同样 75。
+锁不上但不是被占着（文件系统不支持文件锁的网络盘 / FUSE、数据目录或锁文件没有权限——例如用 sudo 跑过一次留下的）时以 **69** 拒绝并写明系统错误：没有锁就防不住
+两个进程同开一份库，把 `data_dir` 放到支持锁的本地磁盘上。
 
 **`--json` 的 stdout**：只有最终那一个 JSON 文档（Linux / macOS 在 fd 层把后台 isolate 与原生库的
 打印整体改道 stderr），可直接 `| jq`；进度与诊断一律在 stderr。
@@ -529,21 +534,21 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 | `GET pairing` / `DELETE pairing/peers/<id>` | 待输入 PIN + 已配对列表（每台带 `deviceKeyVerified` / `ownerDevice`，另有 `leaderboardLink` 开关状态）/ 吊销（同时清掉「我的设备」标记与设备钥匙指纹） |
 | `PUT pairing/peers/<id>/owner {owner}` | 标记 / 取消「我的设备」；配对时没证明设备钥匙的 peer 回 409 `device_key_unverified`，不存在的 peer 404 |
 | `GET|POST libraries` / `DELETE libraries/<id>` / `POST scan` | 库根管理（写回 yaml）/ 触发扫描（单飞） |
-| `GET library/contents` / `DELETE library/contents/books/<id>` / `DELETE library/contents/videos/<id>` | 库内容（WebUI「库 → 内容」）：服务端提供给配对设备的全部书 / 漫画 / PDF / 字幕书 / 视频，每条带 `source`（`root` 扫描根 + `libraryId` / `downloads` 代下载 / `removedRoot` 已移出配置的库根 / `device` 设备推送或 `import` 命令导入）、格式、进度、`deletable`。删除只收 `device` 来源（其余回 409 `not_device_content`：删了下次扫描会按源文件建回来），与 app 里「同时从 host 删除」同一份实现，写同步删除墓碑，其它已配对设备下次同步也会删除 |
+| `GET library/contents` / `DELETE library/contents/books/<id>` / `DELETE library/contents/videos/<id>` | 库内容（WebUI「库 → 内容」）：服务端提供给配对设备的全部书 / 漫画 / PDF / 字幕书 / 视频，每条带 `source`（`root` 扫描根 + `libraryId` / `downloads` 代下载 / `removedRoot` 已移出配置的库根 / `device` 设备推送或 `import` 命令导入）、格式、进度、`deletable`。删除只收 `device` 与 `removedRoot` 来源（其余回 409 `not_device_content`：删了下次扫描会按源文件建回来；`removedRoot` 只删库里的条目，原文件不动；同一本书若还在现有库根里，例如换了目录，下次扫描会重新入库，阅读进度从头开始；视频按文件名认回观看进度），与 app 里「同时从 host 删除」同一份实现，写同步删除墓碑，其它已配对设备下次同步也会删除 |
 | `GET jobs` / `DELETE jobs/<id>` | 互联任务（ASR 等） |
 | `GET|POST downloads` / `POST downloads/<id>/cancel|retry` / `DELETE downloads/<id>` | 代下载 |
 | `GET|POST subscriptions` / `POST subscriptions/check` / `POST subscriptions/<id>/enable|check` / `DELETE subscriptions/<id>` | 内容订阅（WebUI 只按搜索词建；客户端发现页建的带完整作品身份） |
-| `GET|PUT resource-indexers` | 资源索引器：GET 返回用户 BT 站列表（`btSites: [{id, name, host, displayName, domains, effectiveDomains, enabled, allowInsecureHttp, active}]`，只回显主机名，地址整串与站点接口格式不出境）+ Torznab indexer 清单；PUT 只改 Torznab（旧的 `builtin` 键已无内置源可开关，带了回 400）。Torznab indexer 清单（`torznab: [{id?, name, endpoint, apiKey?, clearApiKey?, enabled, priority, allowInsecureHttp, categories}]`，整表替换）；只改几条用 `torznabPatch: {<id>: {只给要改的字段} \| null = 删掉}` 与 `torznabAdd: [...]`，没点名的条目原样保留，`torznabPatch` 的 id 已不存在回 400；`torznabAdd` 的条目自带 `id` 时可安全重发，同 id 已在就整条覆盖（WebUI 用这两个）。API key 不回显（只报 `apiKeySet`），留空沿用同 id 旧值；endpoint 带 `?apikey=` 自动拆出。任一条非法整个请求 400、不落半截。保存后下载管线与订阅服务按新 registry 立即重启（torrent 后端不动），响应的 `providers` 即新的订阅能力位 |
+| `GET|PUT resource-indexers` | 资源索引器：GET 返回用户 BT 站列表（`btSites: [{id, name, host, displayName, domains, effectiveDomains, enabled, allowInsecureHttp, active}]`，只回显主机名，地址整串与站点接口格式不出境）+ Torznab indexer 清单；PUT 只改 Torznab（旧的 `builtin` 键已无内置源可开关，带了回 400）。Torznab indexer 清单（`torznab: [{id?, name, endpoint, apiKey?, clearApiKey?, enabled, priority, allowInsecureHttp, categories}]`，整表替换）；只改几条用 `torznabPatch: {<id>: {只给要改的字段} \| null = 删掉}` 与 `torznabAdd: [...]`，没点名的条目原样保留，`torznabPatch` 的 id 已不存在回 400；`torznabAdd` 的条目自带 `id` 时可安全重发，同 id 已在就整条覆盖（WebUI 用这两个）。API key 不回显（只报 `apiKeySet`），留空沿用同 id 旧值，但 endpoint 换了主机 / 端口 / 协议就清掉旧 key；endpoint 带 `?apikey=` 自动拆出。任一条非法整个请求 400、不落半截。保存后下载管线与订阅服务按新 registry 立即重启（torrent 后端不动），响应的 `providers` 即新的订阅能力位 |
 | `POST resource-indexers/bt-sites` | 添加 BT 站：`{url, name?, domains?, enabled?, allowInsecureHttp?}`（`domains` 取 `anime` / `movie` / `tv` / `novel` / `audiobook` / `manga` / `game`，省略 = 全部）。服务端先自动检测站点，认得出才保存；认不出回 422 `{error, reason: unrecognized}`，超时 `timedOut`，地址非法 `invalidUrl`，明文 HTTP 未放行 `insecureHttp`。响应 = GET 的整份结果 + `site`（刚加的那条） |
-| `PUT resource-indexers/bt-sites/<id>` | 改 BT 站：`{name?, domains?, enabled?, allowInsecureHttp?, url?}`，只改带了的字段；带非空 `url` 即换地址、重新检测（认不出 422、不改） |
-| `POST resource-indexers/bt-sites/<id>/reprobe` | 按已存地址重新检测（站点改版后用） |
+| `PUT resource-indexers/bt-sites/<id>` | 改 BT 站：`{name?, domains?, enabled?, allowInsecureHttp?, url?}`，只改带了的字段；带非空 `url` 即换地址、重新检测（认不出 422、不改；换了主机 / 端口 / 协议又没给新 `cookie` 时，旧 Cookie 不随检测发出，保存后清掉；检测期间另一次保存换了地址 / 规则 / Cookie 回 409、不改） |
+| `POST resource-indexers/bt-sites/<id>/reprobe` | 按已存地址重新检测（站点改版后用）；只更新检测得到的字段，检测期间的其他修改保留 |
 | `DELETE resource-indexers/bt-sites/<id>` | 删除 BT 站；订阅改由同类其它站点接手，没有可用站点时暂停，加了站点后自动唤醒 |
 | `GET models` / `POST models/pull {model}` | ASR 各语言 + OCR 模型状态 / 后台拉取 |
 | `GET|PUT settings` | 配置读写（下节「远程访问三项」）。GET 另带 WebUI 下拉用的只读选项：`aiPresetOptions [{id, name, model}]`、`subtitleLanguageOptions` / `metadataLocaleOptions [{code, name}]`。PUT 缺键或 `null` = 不改；`ffmpeg` / `ffprobe` / `onnxruntimeLibrary` / `torrent.library` / `qbittorrent.url` / `qbittorrent.username` 传空串 = 清掉；`port` 须在 1-65535、`adminPort` 须在 0-65535（0 = 关闭 WebUI），越界或把两个端口改成同一个回 400、什么都不写 |
 | `GET profiles` / `POST profiles/<id>/share` / `DELETE profiles/<id>` | 寄存的配置文件 + 开关状态 / 指定对端拉取时交出哪一份 / 删除（下节） |
 | `GET p2p` | P2P 隧道状态（同 `settings.p2pStatus`，WebUI 轮询用） |
 | `GET anki` / `POST anki/login|logout|sync|refresh|landing|run|retry` / `PUT anki/settings` | Anki 落地（下节）。`PUT anki/settings {deck?, noteType?, tags?, fieldMappings?, fieldMappingsPatch?}` 只改带了的键；`fieldMappings` 整份替换，`fieldMappingsPatch` 只改给了的字段（当前笔记类型没有的字段回 400） |
-| `GET|PUT srs` / `GET srs/profiles` / `GET srs/decks?profile=<uid>` / `POST srs/sync {profile?}` | Fushi 复习：状态与配置 / 同步目录里能选的配置文件 / 那份已提供配置文件的牌组全名（`{decks}`，没提供 404 `profile_not_served`）/ 立即同步。PUT 只改带了的字段：`profiles`（整份）或 `addProfiles` / `removeProfiles`、`defaultProfile`、`rolloverHour`、`miningTarget`、`miningDecks`（整份替换）或 `miningDecksPatch`（只改给了的那几份，`""` 删掉那一项）、`profileNames`（整份替换，`""` = 不起名；最长 100 字符、不收控制字符）、`ankiConnect {enabled, bind, port, apiKey, profileKeys, corsOrigins}`。key 不回显（只报 `apiKeySet` / `profileKeysSet`），`apiKey: ""` 清掉；AnkiConnect 配置起不来（非本机地址没 key、key 重复）回 409 `ankiconnect_invalid`，不落地 |
+| `GET|PUT srs` / `GET srs/profiles` / `GET srs/decks?profile=<uid>` / `POST srs/sync {profile?}` | Fushi 复习：状态与配置 / 同步目录里能选的配置文件 / 那份已提供配置文件的牌组全名（`{decks}`，没提供 404 `profile_not_served`）/ 立即同步。PUT 只改带了的字段：`profiles`（整份）或 `addProfiles` / `removeProfiles`、`defaultProfile`、`rolloverHour`、`miningTarget`、`miningDecks`（整份替换）或 `miningDecksPatch`（只改给了的那几份，`""` 删掉那一项）、`profileNames`（整份替换，`""` = 不起名；最长 100 字符、不收控制字符）或 `profileNamesPatch`（只改给了的那几份，`""` 删掉那一项）、`ankiConnect {enabled, bind, port, apiKey, profileKeys, corsOrigins}`。key 不回显（只报 `apiKeySet` / `profileKeysSet`），`apiKey: ""` 清掉；AnkiConnect 配置起不来（非本机地址没 key、key 重复）回 409 `ankiconnect_invalid`，不落地 |
 | `GET srs/retained` / `POST srs/retained/delete {confirm: true}` | 旧版本保留副本（换代迁移时原位封存的协议 3 `srs.db`）：`{copy: sealed|tombstone|absent|other, bytes, dueAtMs, due, error}` / 立即删除（不可撤销；先核对新代库，核对不过 409 `retained_copy_kept`、什么都不动；不带 `confirm: true` 400）。WebUI 复习页「删除保留副本」与 `ctl srs retained [status] | delete --yes` 走的就是它 |
 | `GET|PUT upload?library=<id>&path=<相对路径>` / `GET upload/folders?library=<id>` | 分块上传 / 库根下已有子目录（下节） |
 | `GET|PUT dictionaries` / `PUT dictionaries/order {names}` / `PATCH dictionaries/<名> {hidden}` / `DELETE dictionaries/<名>` / `GET dictionaries/lookup?q=` | 词典（WebUI「词典」页）：引擎状态（`engine.loadedCount` / `transformsLoaded` / `libraryPath`）+ 清单 / 正文为 Yomitan zip 的导入（同名视为更新；互联主机没在运行回 409，导入失败 422）/ 整份新顺序（必须恰好列全）/ 日语隐藏标记 / 删除 / 试查。改动与互联推送共用库锁，即时进引擎 |
@@ -576,8 +581,8 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 
 - 没有 `ai:` 段或没配全（缺 key / 模型）时，能力位报 `no_provider`，手机据此提示去服务端配置；**不发任何 AI 请求**。
 - 下载后端没起来（没内置引擎也没 qBittorrent）时报 `not_ready`。
-- WebUI「设置」页的 AI 几项改完**保存即生效**，不用重启；API key 与 qBittorrent 密码同口径：不回显、留空不改。
-  admin API：`GET/PUT settings` 的 `ai` 对象（`preset` 置空即关；`apiKey` 只回 `apiKeySet`）。
+- WebUI「设置」页的 AI 几项改完**保存即生效**，不用重启；API key 与 qBittorrent 密码同口径：不回显，留空不改；但请求要发去的地址换了主机 / 端口 / 协议又没给新的，旧的会清掉（不把凭据发给新地址）。
+  admin API：`GET/PUT settings` 的 `ai` 对象（`preset` 置空即关；`apiKey` 只回 `apiKeySet`，留空的规则同上，换提供商也算换地址）。
 - 服务端那一家 AI 指派给「AI 下载」「视频字幕 AI 校对」「AI 助手」和补字幕前的候选重排（app 的「视频搜索辅助」），
   打开 `library_organize` 时还有「AI 整理库」；刮削的 AI 身份识别等其它 AI 功能在服务端不装配。
 - 选了「配字幕」时由服务端下载管线按「在线字幕来源」装字幕；每系列字幕语言选择记进偏好表，字幕阶段按它排首选。

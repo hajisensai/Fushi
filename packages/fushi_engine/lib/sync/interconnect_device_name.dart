@@ -30,6 +30,25 @@ bool isMeaninglessDeviceName(String value) {
       v == '0.0.0.0';
 }
 
+/// 对端自报名字的长度上限（按码点）。
+const int kPeerDeviceNameMax = 64;
+
+/// 控制字符（C0 / DEL / C1）、行 / 段分隔符与改写显示方向的双向控制符。
+final RegExp _unsafeNameChars = RegExp(
+  r'[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+',
+);
+
+/// 未配对的设备发起配对时自报的名字 → 能存、能显示的名字：剥掉控制字符、限长；没报、没意义
+/// （[isMeaninglessDeviceName]）或剥完是空的 → null。这个名字会进审批框、日志、终端与配对表，
+/// 而发起方此刻还没有任何信任。
+String? sanitizePeerDeviceName(Object? reported) {
+  final String name = '${reported ?? ''}'
+      .replaceAll(_unsafeNameChars, ' ')
+      .trim();
+  if (isMeaninglessDeviceName(name)) return null;
+  return String.fromCharCodes(name.runes.take(kPeerDeviceNameMax)).trimRight();
+}
+
 /// The name this device advertises to interconnect peers — both when pairing as
 /// a client (`/api/pair`, `/api/pair/v2`) and when hosting (`/api/ping` + the
 /// LAN broadcast). It is sourced from [PlatformDeviceInfoService.deviceModel]

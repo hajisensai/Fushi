@@ -188,6 +188,21 @@ ProcessDirectoryLock? tryLockProcessDirectory(String path) {
   return handle == null ? null : ProcessDirectoryLock._(path, handle);
 }
 
+/// 只给 POSIX：同 [tryLockProcessDirectory]，但返回 null 只表示「有人持着」。别的原因（文件
+/// 系统不支持锁、没权限打开、目录不在）抛 [FileSystemException]，带系统错误码——报成「被占」
+/// 会让人去找一个不存在的进程。
+ProcessDirectoryLock? tryLockPosixDirectory(String path) {
+  final ({int? fd, int errno}) attempt = _posix.attemptLock(path);
+  final int? fd = attempt.fd;
+  if (fd != null) return ProcessDirectoryLock._(path, fd);
+  if (attempt.errno == _Posix.wouldBlock) return null;
+  throw FileSystemException(
+    'cannot lock directory',
+    path,
+    OSError(_posix.describe(attempt.errno), attempt.errno),
+  );
+}
+
 /// 在 [parent] 下认领一个叫 [name] 的新目录：它只以「本进程已经持着锁」的状态出现在
 /// 最终名字下（见库注释的认领协议）。[name] 已经被占（盘上已有同名的东西）返回 null。
 ///
@@ -238,6 +253,9 @@ typedef _FlockNative = Int32 Function(Int32, Int32);
 typedef _Flock = int Function(int, int);
 typedef _CloseNative = Int32 Function(Int32);
 typedef _Close = int Function(int);
+typedef _ErrnoLocation = Pointer<Int32> Function();
+typedef _StrerrorNative = Pointer<Utf8> Function(Int32);
+typedef _Strerror = Pointer<Utf8> Function(int);
 
 final _Posix _posix = _Posix();
 
@@ -246,14 +264,26 @@ final class _Posix {
     final DynamicLibrary libc = Platform.isAndroid
         ? DynamicLibrary.open('libc.so')
         : DynamicLibrary.process();
-    _open = libc.lookupFunction<_OpenNative, _Open>('open');
-    _flock = libc.lookupFunction<_FlockNative, _Flock>('flock');
+    // leaf：返回后不经过安全点，紧接着读到的 errno 就是这次调用留下的。两个调用都不等锁。
+    _open = libc.lookupFunction<_OpenNative, _Open>('open', isLeaf: true);
+    _flock = libc.lookupFunction<_FlockNative, _Flock>('flock', isLeaf: true);
     close = libc.lookupFunction<_CloseNative, _Close>('close');
+    _errno = libc.lookupFunction<_ErrnoLocation, _ErrnoLocation>(
+      Platform.isAndroid
+          ? '__errno'
+          : Platform.isMacOS || Platform.isIOS
+          ? '__error'
+          : '__errno_location',
+      isLeaf: true,
+    );
+    _strerror = libc.lookupFunction<_StrerrorNative, _Strerror>('strerror');
   }
 
   late final _Open _open;
   late final _Flock _flock;
   late final _Close close;
+  late final _ErrnoLocation _errno;
+  late final _Strerror _strerror;
 
   static const int _oRdonly = 0;
   static const int _lockEx = 2;
@@ -263,20 +293,28 @@ final class _Posix {
   static int get _oCloexec =>
       Platform.isMacOS || Platform.isIOS ? 0x1000000 : 0x80000;
 
-  int? tryLock(String path) {
+  /// `EWOULDBLOCK`：锁被别人持着。
+  static int get wouldBlock => Platform.isMacOS || Platform.isIOS ? 35 : 11;
+
+  String describe(int errno) => _strerror(errno).toDartString();
+
+  int? tryLock(String path) => attemptLock(path).fd;
+
+  /// 拿不到锁时 `fd` 为 null，`errno` 是 open / flock 失败的原因。
+  ({int? fd, int errno}) attemptLock(String path) {
     final Pointer<Utf8> native = path.toNativeUtf8();
-    final int fd;
     try {
-      fd = _open(native, _oRdonly | _oCloexec, 0);
+      final int fd = _open(native, _oRdonly | _oCloexec, 0);
+      if (fd < 0) return (fd: null, errno: _errno().value);
+      if (_flock(fd, _lockEx | _lockNb) != 0) {
+        final int errno = _errno().value;
+        close(fd);
+        return (fd: null, errno: errno);
+      }
+      return (fd: fd, errno: 0);
     } finally {
       malloc.free(native);
     }
-    if (fd < 0) return null;
-    if (_flock(fd, _lockEx | _lockNb) != 0) {
-      close(fd);
-      return null;
-    }
-    return fd;
   }
 }
 

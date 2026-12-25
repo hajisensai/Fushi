@@ -31,12 +31,21 @@ final List<CtlCommandGroup> kServerCtlGroups = <CtlCommandGroup>[
 
 const String _api = '/api/admin';
 
+/// 给了 `--url`（连远程服务端）时的 admin_token。`--token` 会留在进程列表与 shell 历史里。
+/// 只跟 `--url` 走：不给 `--url` 连的是配置里那台本机服务端，凭据就在同一份配置里，环境里
+/// 留着的远程令牌不能顶掉它。
+const String kAdminTokenEnv = 'FUSHI_ADMIN_TOKEN';
+
 String get kCtlUsage => [
-  'fushi_server ctl <action> [args] [--url u] [--token t] [--fingerprint fp] [--json]',
-  'fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --password <host token>',
+  'fushi_server ctl <action> [args] [--url u] [--fingerprint fp] [--json]',
   tr(
-    '  直连互联 host 也可用 FUSHI_HOST_URL / FUSHI_HOST_PASSWORD。仅信任指定地址的自签证书，给 --fingerprint 时按指纹钉扎。',
-    '  For a direct connection use FUSHI_HOST_URL / FUSHI_HOST_PASSWORD. Trust a self-signed certificate only at this address, or pin it with --fingerprint.',
+    '  远程（--url）的 admin_token 放环境变量 $kAdminTokenEnv；也可用 --token，但会留在进程列表与 shell 历史里。',
+    '  For a remote server (--url) put its admin_token in $kAdminTokenEnv; --token also works but stays in the process list and shell history.',
+  ),
+  'fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765',
+  tr(
+    '  直连互联 host 用 FUSHI_HOST_URL / FUSHI_HOST_PASSWORD（也可 --password，同样会留在命令行里）。仅信任指定地址的自签证书，给 --fingerprint 时按指纹钉扎。',
+    '  For a direct connection use FUSHI_HOST_URL / FUSHI_HOST_PASSWORD (--password also works, with the same exposure). Trust a self-signed certificate only at this address, or pin it with --fingerprint.',
   ),
   '',
   for (final CtlCommandGroup group in kServerCtlGroups) ...<String>[
@@ -88,8 +97,8 @@ ArgParser _buildBaseCtlParser() => ArgParser()
   ..addOption(
     'token',
     help: tr(
-      'admin_token（缺省读配置）',
-      'admin_token (defaults to the config value)',
+      'admin_token（缺省读配置）；远程时优先用环境变量 $kAdminTokenEnv，写在命令行会留在进程列表与 shell 历史里',
+      'admin_token (defaults to the config value); for a remote server prefer the $kAdminTokenEnv environment variable, a command-line token stays in the process list and shell history',
     ),
   )
   ..addOption(
@@ -259,6 +268,10 @@ Future<ExitCode> runCtl(
       client.close();
     }
   }
+  final String? token = _flagOrEnv(
+    command['token'] as String?,
+    url == null ? null : env[kAdminTokenEnv],
+  );
   final ServerConfig config;
   if (await configFile.exists()) {
     try {
@@ -272,15 +285,15 @@ Future<ExitCode> runCtl(
         ),
       );
     }
-  } else if (url != null && command['token'] != null) {
+  } else if (url != null && token != null) {
     // 远程用法：地址与凭据都显式给了，不需要本机配置。
     config = ServerConfig.defaults(dataDir: configFile.parent.path);
   } else {
     return io.fail(
       kExitNoInput,
       tr(
-        '找不到配置文件 ${configFile.path}；用 --config 指定，或同时给 --url 与 --token',
-        'Config file not found: ${configFile.path}; specify it with --config, or give both --url and --token',
+        '找不到配置文件 ${configFile.path}；用 --config 指定，或给 --url 并设环境变量 $kAdminTokenEnv（或 --token）',
+        'Config file not found: ${configFile.path}; specify it with --config, or give --url and set $kAdminTokenEnv (or --token)',
       ),
     );
   }
@@ -289,7 +302,7 @@ Future<ExitCode> runCtl(
     client = await AdminClient.fromConfig(
       config,
       url: url,
-      token: command['token'] as String?,
+      token: token,
       fingerprint: command['fingerprint'] as String?,
     );
   } on AdminApiException catch (ex) {
@@ -671,7 +684,7 @@ CtlRequestSpec _rawRequest(CtlCommandContext ctx, {required bool host}) {
 
 String _scalar(Object? value) => switch (value) {
   null => '-',
-  String() || num() || bool() => '$value',
+  String() || num() || bool() => terminalCell(value),
   _ => jsonLine(value),
 };
 
@@ -802,7 +815,7 @@ void _renderSrsDevices(Object? response, StringSink out) {
     };
     final String name = '${d['name'] ?? ''}'.isEmpty
         ? tr('未命名设备', 'Unnamed device')
-        : '${d['name']}${'${d['app'] ?? ''}'.isEmpty ? '' : ' (Fushi ${d['app']})'}';
+        : '${terminalCell(d['name'])}${'${d['app'] ?? ''}'.isEmpty ? '' : ' (Fushi ${terminalCell(d['app'])})'}';
     final Object? since = d['trustSince'];
     out.writeln(
       '  ${d['device']}  [$trust]  $name  '
@@ -1033,7 +1046,7 @@ void _renderRows(
         if (v is bool) {
           return k == 'ready' ? (v ? 'ready' : 'missing') : (v ? k : 'no-$k');
         }
-        if (v != null) return '$v';
+        if (v != null) return terminalCell(v);
       }
       return null;
     }

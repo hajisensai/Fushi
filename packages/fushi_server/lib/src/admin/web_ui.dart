@@ -17,6 +17,7 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_core/fushi_core.dart' show LibraryHost, SourceLibraryKind;
+import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart'
     show kBtSiteParserRuleTemplate;
 import 'package:fushi_server/src/admin/web_kit.dart';
@@ -586,6 +587,11 @@ const del = (p)=>api(p,{method:'DELETE'});
 const put = (p,b)=>api(p,{method:'PUT',body:JSON.stringify(b||{})});
 function guard(fn){ return async (...a)=>{ try{ await fn(...a);}catch(e){ toast(T('失败：{0}', e.message), true);} }; }
 const TONE = {ok:'success', err:'error', warn:'warn', info:'info'};
+// key / 密码旁的「留空不改」只在请求还发去同一处时成立：协议 / 主机 / 端口变了，服务端会清掉
+// 旧凭据。与服务端 `credentialHostChanged` 同一判据。
+const credHost = (u)=>{ try { const x = new URL(u); return x.host ? x.protocol+'//'+x.host : u; } catch(_) { return u; } };
+const credMoved = (from, to)=>{ const a = String(from||'').trim(), b = String(to||'').trim(); return !!a && a!==b && credHost(a)!==credHost(b); };
+const secretNote = (moved)=> moved ? T('(地址变了，留空会清掉旧的)') : T('(已设置，留空不改)');
 const tag = (cls, text) => `<span class="status-chip${String(text).length>24?' is-wrap':''}"${TONE[cls]?` data-tone="${TONE[cls]}"`:''}>${esc(text)}</span>`;
 const empty = (text, ic) => `<div class="empty-state">${icon(ic||'empty')}<span>${esc(text)}</span></div>`;
 const kvHtml = (kv) => kv.map(([k,v,html])=>`<div class="kv"><b>${esc(k)}</b><span>${html?v:esc(v)}</span></div>`).join('');
@@ -851,7 +857,7 @@ function lcRow(x){
     : `<div class="list-lead">${icon(LC_FORMAT_ICON[x.format]||'book')}</div>`;
   const meta = [x.progressPercent ? T('进度 {0}%', x.progressPercent) : T('未开始'), x.sizeBytes ? fmtBytes(x.sizeBytes) : '', x.addedAt ? T('入库于 {0}', fmtTime(x.addedAt)) : ''].filter(Boolean).join(' · ');
   const trail = x.deletable
-    ? `<div class="setting-trail more"><button class="icon-button" data-more title="${esc(T('更多'))}" aria-label="${esc(T('更多'))}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button><div class="kit-menu" role="menu" hidden><button role="menuitem" class="kit-menu-item danger-button" data-lc-del="${esc(x.kind)}" data-lc-id="${esc(x.id)}" data-lc-title="${esc(x.title)}">${esc(T('从服务端删除…'))}</button></div></div>`
+    ? `<div class="setting-trail more"><button class="icon-button" data-more title="${esc(T('更多'))}" aria-label="${esc(T('更多'))}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button><div class="kit-menu" role="menu" hidden><button role="menuitem" class="kit-menu-item danger-button" data-lc-del="${esc(x.kind)}" data-lc-id="${esc(x.id)}" data-lc-source="${esc(x.source)}" data-lc-title="${esc(x.title)}">${esc(T('从服务端删除…'))}</button></div></div>`
     : '';
   return `<div class="setting-row">${lead}<div class="setting-copy"><strong>${esc(x.title)}${tag('', LC_FORMAT_LABEL[x.format]||x.format)}${x.audiobook?tag('', T('含有声书')):''}${x.collection?tag('', T('合集：{0}', x.collection)):''}${lcSourceTag(x)}</strong><small>${esc(meta)}</small></div>${trail}</div>`;
 }
@@ -866,7 +872,13 @@ function renderContents(){
   $('#lc-locked').textContent = lcLockedHidden ? T('已上锁的 {0} 条不在这里列出，需在 app 里解锁后查看。', lcLockedHidden) : '';
   bindMoreMenus(box);
   box.querySelectorAll('[data-lc-del]').forEach(b=>b.onclick=guard(async()=>{
-    if (!await ask(T('从服务端删除「{0}」？\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。', b.dataset.lcTitle), true)) return;
+    // 视频重新入库按文件名认回观看进度，书和漫画不会。
+    const lcAsk = b.dataset.lcSource!=='removedRoot'
+      ? T('从服务端删除「{0}」？\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。', b.dataset.lcTitle)
+      : b.dataset.lcDel==='video'
+      ? T('从服务端的库里删除「{0}」？原文件不删。\n如果同一个视频还在现有的扫描根里（例如换了目录），下次扫描会重新入库。\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。', b.dataset.lcTitle)
+      : T('从服务端的库里删除「{0}」？原文件不删。\n如果同一本书还在现有的扫描根里（例如换了目录），下次扫描会重新入库，阅读进度从头开始。\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。', b.dataset.lcTitle);
+    if (!await ask(lcAsk, true)) return;
     await del('library/contents/'+(b.dataset.lcDel==='video'?'videos':'books')+'/'+encodeURIComponent(b.dataset.lcId));
     toast(T('已删除'));
     await loadContents(true);
@@ -991,7 +1003,7 @@ function btRow(x){
       <div class="form-grid"><label class="field">${esc(T('名称（可选）'))}<input type="text" data-k="name" value="${esc(x.name||'')}"></label><label class="field">${esc(T('新地址（留空不改）'))}<input type="text" data-k="url"></label></div>
       <div class="chip-set">${btDomainBoxes('data-bt-domain', x.domains||[])}</div>
       <label class="field">${esc(T('解析规则（JSON；清空 = 改回自动检测）'))}<textarea rows="4" data-k="parser">${esc(x.parser ? JSON.stringify(x.parser, null, 2) : '')}</textarea></label>
-      <label class="field">${esc(T('新 Cookie（留空不改）'))}<input type="password" autocomplete="off" data-k="cookie"></label>
+      <label class="field">${esc(T('新 Cookie（留空不改；换到别的主机、端口或协议时会清掉旧的）'))}<input type="password" autocomplete="off" data-k="cookie"></label>
       <div class="action-row">${swLabel('data-k="enabled"', x.enabled, T('启用'))}${swLabel('data-k="allowInsecureHttp"', x.allowInsecureHttp, T('允许明文 HTTP（仅受信任局域网）'))}<span class="kit-spacer"></span><button class="primary-button" data-bt="save">${esc(T('保存'))}</button></div>
     </div>
     <div class="action-row"><button class="text-button" data-bt="edit">${esc(T('编辑'))}</button><button class="plain-button" data-bt="reprobe">${esc(T('重新检测'))}</button><span class="kit-spacer"></span><button class="plain-button danger-button" data-bt="delete">${esc(T('删除'))}</button></div></div>`;
@@ -1054,8 +1066,8 @@ function riCatsCtl(cats){
     <label class="field">${esc(T('其他分类 ID（逗号分隔，可空）'))}<input type="text" data-k="categories" value="${esc(rest.join(','))}"></label></div>`;
 }
 function riRow(x){
-  const keySet = x.apiKeySet ? ` <span class="muted">${esc(T('(已设置，留空不改)'))}</span>` : '';
-  return `<div class="ri-row card-inset" data-id="${esc(x.id||'')}"><div class="form-grid">
+  const keySet = x.apiKeySet ? ` <span class="muted" data-secret-note>${esc(secretNote(false))}</span>` : '';
+  return `<div class="ri-row card-inset" data-id="${esc(x.id||'')}" data-endpoint="${esc(x.endpoint||'')}"><div class="form-grid">
     <label class="field">${esc(T('名称'))}<input type="text" data-k="name" value="${esc(x.name||'')}"></label>
     <label class="field">${esc(T('地址（https://…/api；带 ?apikey= 会自动拆进 key 栏）'))}<input type="text" data-k="endpoint" value="${esc(x.endpoint||'')}"></label>
     <label class="field">API key${keySet}<input type="password" data-k="apiKey" value="" autocomplete="off"></label>
@@ -1063,6 +1075,10 @@ function riRow(x){
     ${riCatsCtl(x.categories||[])}</div>
     <div class="action-row">${swLabel('data-k="enabled"', x.enabled!==false, T('启用'))}${swLabel('data-k="allowInsecureHttp"', x.allowInsecureHttp, T('允许明文 HTTP（仅受信任局域网）'))}${x.apiKeySet?swLabel('data-k="clearApiKey"', false, T('清除已存的 key')):''}<span class="kit-spacer"></span><button class="plain-button danger-button" data-ri-rm>${esc(T('移除'))}</button></div></div>`;
 }
+$('#ri-torznab').addEventListener('input', (e)=>{
+  const row = e.target.closest('.ri-row'), note = row && row.querySelector('[data-secret-note]');
+  if (note) note.textContent = secretNote(credMoved(row.dataset.endpoint, row.querySelector('[data-k="endpoint"]').value));
+});
 function bindRiRemove(){ $('#ri-torznab').querySelectorAll('[data-ri-rm]').forEach(b=>b.onclick=()=>b.closest('.ri-row').remove()); }
 const riRows = () => Array.from(document.querySelectorAll('#ri-torznab .ri-row'));
 const riDirty = () => anyEdited('#ri-torznab input') || riRows().map(r=>r.dataset.id).join()!==riIds.join();
@@ -1414,6 +1430,8 @@ function initMiningDraft(){
 }
 initMiningDraft();
 
+// 复习页按配置文件逐份填的框（data-srs-name / data-srs-deck）→ 增量：只带页面上显示的那几份（空 = 清掉），停止提供的不在页面上，它的设置原样留着。
+const srsFieldPatch = (key) => Object.fromEntries([...document.querySelectorAll(`[data-${key.replace(/[A-Z]/g, c=>'-'+c.toLowerCase())}]`)].map(el=>[el.dataset[key], el.value.trim()]));
 async function loadSrs(){
   const [st, found, devs, retained] = await Promise.all([api('srs'), api('srs/profiles'), api('srs/devices').catch(()=>({profiles:[]})), api('srs/retained').catch(()=>null)]);
   const ac = st.ankiConnect || {};
@@ -1449,8 +1467,7 @@ async function loadSrs(){
   if (named.length) {
     $('#srs-profiles').insertAdjacentHTML('beforeend', `<div class="form-grid" style="margin-top:12px">${named.map(p=>`<label class="field is-wide">${esc(T('{0} 的名字（空 = 用设备报的名字）', p.uid))}<input data-srs-name="${esc(p.uid)}" maxlength="100" autocomplete="off" placeholder="${esc(p.name && p.name!==p.uid ? p.name : '')}" value="${esc((cfg.profileNames||{})[p.uid]||'')}"></label>`).join('')}</div><div class="action-row"><button class="text-button" id="btn-srs-names">${esc(T('保存名字'))}</button></div>`);
     $('#btn-srs-names').onclick = guard(async()=>{
-      const profileNames = {}; document.querySelectorAll('[data-srs-name]').forEach(el=>{ if(el.value.trim()) profileNames[el.dataset.srsName]=el.value.trim(); });
-      await put('srs', {profileNames}); toast(T('已保存')); srsFormKey=null; loadSrs();
+      await put('srs', {profileNamesPatch: srsFieldPatch('srsName')}); toast(T('已保存')); srsFormKey=null; loadSrs();
     });
   }
   document.querySelectorAll('[data-srs-serve]').forEach(el=>el.onchange = guard(async()=>{
@@ -1472,8 +1489,7 @@ async function loadSrs(){
     if (dl) dl.innerHTML = (r.decks||[]).map(d=>d.name).sort().map(n=>`<option value="${esc(n)}">`).join('');
   }, e=>console.warn('srs decks', e)));
   $('#btn-srs-save').onclick = guard(async()=>{
-    const miningDecks = {}; document.querySelectorAll('[data-srs-deck]').forEach(el=>{ if(el.value.trim()) miningDecks[el.dataset.srsDeck]=el.value.trim(); });
-    await put('srs', {miningTarget: $('#srs-target').value, rolloverHour: parseInt($('#srs-rollover').value,10), miningDecks});
+    await put('srs', {miningTarget: $('#srs-target').value, rolloverHour: parseInt($('#srs-rollover').value,10), miningDecksPatch: srsFieldPatch('srsDeck')});
     toast(T('已保存')); srsFormKey=null; loadSrs();
   });
 
@@ -1570,15 +1586,26 @@ function syncAiModelHint(){
   box.placeholder = m; list.innerHTML = m ? `<option value="${esc(m)}">` : '';
 }
 let settingsCache=null, settingsBaseline=null, settingsStale=true;
+// 设置表单里 AI key 与 qBittorrent 密码旁的提示：按「现在点保存，请求会发去哪」算。保存只交改过的
+// 项，没改的取服务端此刻的值（表单里显示的可能已被别处改掉）；地址清空 = 真的清掉，也算变了。
+const AI_PRESET_URLS = __FUSHI_AI_PRESET_URLS__;
+function syncSecretNotes(){
+  const s=settingsCache, ai=s.ai, qb=(s.qbittorrent||{}).url, edits=Object.fromEntries(changedSettings().map(([k,,v])=>[k,v]));
+  const next=(k, saved)=>(k in edits ? edits[k] : saved)||'';
+  const aiUrl=(preset, url)=>url || AI_PRESET_URLS[preset] || '';
+  const set=(id, from, to)=>{ const n=$('#note-'+id); if(n){ const moved=credMoved(from, to); n.innerHTML=tag(moved?'warn':'ok', secretNote(moved)); } };
+  if(ai) set('ai-apiKey', aiUrl(ai.preset, ai.baseUrl), aiUrl(next('ai.preset', ai.preset), next('ai.baseUrl', ai.baseUrl)));
+  set('qbittorrent-password', qb, next('qbittorrent.url', qb));
+}
 // auto：进页自动重拉。主表单有未保存的更改（含请求在途时刚改的）就不重画它。
 async function loadSettings(auto){
   const s = await api('settings'); settingsCache=s; settingsStale=false;
   // 这两张卡片各有自己的保存键：有未保存的编辑就不冲掉。
   if(Object.keys(remoteReachChanges()).length) renderP2pState(s.p2pStatus); else renderRemoteReach(s);
   if(!Object.keys(subsChanges()).length) renderSubtitleProviders(s.subtitleProviders);
-  if(auto && changedSettings().length) return;
+  if(auto && changedSettings().length){ syncSecretNotes(); return; }
   const found = s.torrent && s.torrent.embeddedLibraryFound;
-  const setNote = (isSet) => isSet ? tag('ok', T('(已设置，留空不改)')) : '';
+  const setNote = (isSet, id) => isSet ? `<span id="note-${id}">${tag('ok', secretNote(false))}</span>` : '';
   const field = ([k,label,type]) => {
     let v = k.includes('.') ? (s[k.split('.')[0]]||{})[k.split('.')[1]] : s[k]; const id='f-'+k.replace('.','-');
     let extra = '';
@@ -1596,8 +1623,8 @@ async function loadSettings(auto){
     else if(type==='bool') ctl = `<span class="switch"><input type="checkbox" id="${id}" ${v?'checked':''}><span></span></span>`;
     else if(type.startsWith('seg:')) ctl = `<div class="segmented" id="${id}" role="radiogroup">${type.slice(4).split(',').map(o=>`<label><input type="radio" name="${id}" value="${esc(o)}" ${o===v?'checked':''}><span>${esc(LANGUAGE_NAMES[o]||o)}</span></label>`).join('')}</div>`;
     else if(type.startsWith('select:')) ctl = `<select id="${id}">${type.slice(7).split(',').map(o=>`<option value="${esc(o)}" ${o===v?'selected':''}>${esc(k==='language'?LANGUAGE_NAMES[o]:o)}</option>`).join('')}</select>`;
-    else if(type==='password'){ extra += setNote(s.qbittorrent.passwordSet); ctl = `<input type="password" id="${id}" value="" autocomplete="off">`; }
-    else if(type.startsWith('secret:')){ const sk=type.slice(7); const isSet = sk.includes('.') ? (s[sk.split('.')[0]]||{})[sk.split('.')[1]] : s[sk]; extra += setNote(isSet); ctl = `<input type="password" id="${id}" value="" autocomplete="off">`; }
+    else if(type==='password'){ extra += setNote(s.qbittorrent.passwordSet, k.replace('.','-')); ctl = `<input type="password" id="${id}" value="" autocomplete="off">`; }
+    else if(type.startsWith('secret:')){ const sk=type.slice(7); const isSet = sk.includes('.') ? (s[sk.split('.')[0]]||{})[sk.split('.')[1]] : s[sk]; extra += setNote(isSet, k.replace('.','-')); ctl = `<input type="password" id="${id}" value="" autocomplete="off">`; }
     else ctl = `<input type="${type}" id="${id}" value="${esc(v??'')}"${locked?' readonly':''}>`;
     let [title, sub] = splitLabel(label);
     if(locked) sub = T('这是容器内的端口。要改设备连接用的端口，请改 compose 里端口映射的宿主机一侧（FUSHI_SYNC_PORT / FUSHI_WEBUI_PORT），并在「设置 › 远程访问」填写公网地址。');
@@ -1605,6 +1632,7 @@ async function loadSettings(auto){
   };
   $('#settings-form').innerHTML = SETTING_GROUPS.map(([g,name])=>`<h3 class="kit-section-title">${esc(name)}</h3><div class="setting-list is-surface">${FIELDS.filter(f=>f[3]===g).map(field).join('')}</div>`).join('');
   syncAiModelHint(); const ps=$('#f-ai-preset'); if(ps) ps.addEventListener('change', syncAiModelHint);
+  for(const id of ['f-ai-preset','f-ai-baseUrl','f-qbittorrent-url']){ const e=$('#'+id); if(e) e.addEventListener('input', syncSecretNotes); }
   settingsBaseline = FIELDS.map(([k,,type])=>fieldValue(k,type));
   updateDirty();
 }
@@ -2068,6 +2096,13 @@ String renderAdminWebUi(String language) {
         jsonEncode(<Map<String, Object?>>[
           for (final WebUiLibraryKind k in webUiLibraryKinds()) k.toJson(),
         ]),
+      )
+      .replaceFirst(
+        '__FUSHI_AI_PRESET_URLS__',
+        jsonEncode(<String, String>{
+          for (final AiProviderPreset preset in kAiProviderPresets)
+            preset.id: preset.baseUrl,
+        }),
       )
       .replaceFirst(
         '__FUSHI_BT_PARSER_TEMPLATE__',

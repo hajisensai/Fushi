@@ -177,6 +177,13 @@ void main() {
       }, reason: reason);
       expect(out['filled'], everyElement(isNotEmpty), reason: reason);
       expect(out['cleared'], everyElement(isEmpty), reason: reason);
+      // 密码旁的提示与真正保存的结果一致：清空地址会清掉密码；没改地址就留着。
+      expect(out['qbNotes'], <Matcher>[
+        contains('leave empty to keep'),
+        contains('address changed'),
+        contains('leave empty to keep'),
+      ], reason: reason);
+      expect(out['qbPasswordAfterClear'], isFalse, reason: reason);
       final Map<String, dynamic> rejected =
           out['rejected'] as Map<String, dynamic>;
       expect(rejected, hasLength(5), reason: reason);
@@ -200,6 +207,8 @@ void main() {
       expect(out['keptSave'], <String, Object?>{
         'deviceName': 'typing',
         'subtitleLanguage': 'ja',
+        'qbittorrent': 'http://qb2:8080',
+        'qbPasswordSet': true,
       }, reason: reason);
       expect(out['indexersMerged'], <List<Object>>[
         <Object>['A2', 7, true],

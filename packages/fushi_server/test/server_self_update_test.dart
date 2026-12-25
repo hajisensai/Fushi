@@ -482,6 +482,35 @@ void main() {
       expect(await recoverServerSelfUpdate(), ServerUpdateRecovery.proceed);
     });
 
+    test('恰好断在 release.json 两次改名之间：照样认得出安装目录并还原（BUG-6492）', () async {
+      _write(p.join(root.path, kServerReleaseInfoFile), 'old release');
+      writeNewBundle();
+      final String exe = p.join(root.path, 'bin', 'fushi_server');
+      final File release = File(p.join(root.path, kServerReleaseInfoFile));
+      // 换包按路径排序：停在 release.json 的前一步，再补上它的前半步（旧的已挪开）。
+      final List<String> order = <String>[
+        for (final FileSystemEntity e in bundle.listSync(recursive: true))
+          if (e is File) p.relative(e.path, from: bundle.path),
+      ]..sort();
+      await swapKilledAfter(order.indexOf(kServerReleaseInfoFile) - 1);
+      release.renameSync('${release.path}$kServerUpdateOldSuffix');
+      expect(_read(exe), 'new exe');
+
+      // 不给 installRoot：与生产一样从正在运行的可执行文件推。
+      expect(
+        await recoverServerSelfUpdate(runningExecutable: exe),
+        ServerUpdateRecovery.restartRequired,
+      );
+      expect(release.readAsStringSync(), 'old release');
+      expect(_read(exe), 'old exe');
+      expect(_read(p.join(root.path, 'lib', 'a.so')), 'old a');
+      expect(File(p.join(root.path, 'lib', 'b.so')).existsSync(), isFalse);
+      expect(
+        await recoverServerSelfUpdate(runningExecutable: exe),
+        ServerUpdateRecovery.proceed,
+      );
+    });
+
     test('容器镜像里即使留着换包日志也不收尾：程序文件归镜像管，不动、不重启', () async {
       writeNewBundle();
       await swapKilledAfter(1);

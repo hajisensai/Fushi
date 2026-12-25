@@ -99,7 +99,7 @@ class ServerRuntime {
 ///
 /// 离线命令（`scan` / `status` / `import` …）与 `serve` 的共同前置：找不到配置 → 66，
 /// 配置解析失败 → 65；数据目录被另一个 fushi_server 进程占着（serve 或别的离线命令）
-/// → 75；缺 admin_token 时补一个写回配置。
+/// → 75；数据目录锁不了（文件系统不支持锁 / 没权限）→ 69；缺 admin_token 时补一个写回配置。
 ///
 /// 前置失败经 [io] 的统一出口（`--json` 时 stdout 也有 `{"ok":false,…}`）。
 ///
@@ -159,6 +159,8 @@ Future<ExitCode> withServerRuntime(
             )
           : e.describe(),
     );
+  } on ServerDataLockUnavailableException catch (e) {
+    return io.fail(kExitUnavailable, e.describe());
   }
   ServerLog? log;
   try {
