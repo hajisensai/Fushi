@@ -21,6 +21,9 @@
 //     --book-series=40 --volumes-per-series=10 \
 //     --manga-series=30 --manga-volumes=10 --pages-per-volume=40 \
 //     --network-dir-rtt-ms=8 --network-file-rtt-ms=2
+//
+// 离线基准：在临时目录里自建库与宿主路径，用的正是测试那几个入口，不连任何真实数据。
+// ignore_for_file: invalid_use_of_visible_for_testing_member
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';

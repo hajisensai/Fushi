@@ -169,18 +169,46 @@ void main() {
     });
   });
 
-  // 原生改名是同步调用，网络盘上会阻塞很久；只许在后台 isolate 里调，不卡调用方的
-  // 事件循环（BUG-5651 返修）。
-  test('Windows 的原生改名只在一次性的后台 isolate 里调', () {
+  // 原生改名是同步调用，网络盘上会阻塞很久：异步入口只许在后台 isolate 里调，不卡
+  // 调用方的事件循环（BUG-5651 返修）；同步版只给本来就整包同步解压的调用方（BUG-6481）。
+  test('Windows 的原生改名只在后台 isolate 里调；同步版只有整包解压的代码能用', () {
     final String source = File(
       'lib/utils/misc/atomic_text_file.dart',
-    ).readAsStringSync();
+    ).readAsStringSync().replaceAll('\r\n', '\n');
     const String callee = 'renameReplacingWithPosixSemantics(';
-    expect(callee.allMatches(source), hasLength(1));
-    final int call = source.indexOf(callee);
-    final int run = source.lastIndexOf('runIsolateWithRoots<bool>(', call);
+    final int syncStart = source.indexOf('void replaceFileAtomicallySync(');
+    expect(syncStart, isNonNegative);
+    final int syncEnd = source.indexOf('\n}\n', syncStart);
+    final List<int> calls = <int>[
+      for (final Match m in callee.allMatches(source)) m.start,
+    ];
+    final List<int> offIsolate = <int>[
+      for (final int call in calls)
+        if (call < syncStart || call > syncEnd) call,
+    ];
+    expect(calls, hasLength(2));
+    expect(offIsolate, hasLength(1));
+    final int run = source.lastIndexOf(
+      'runIsolateWithRoots<bool>(',
+      offIsolate.single,
+    );
     expect(run, isNonNegative);
-    expect(source.substring(run, call), isNot(contains(';')));
+    expect(source.substring(run, offIsolate.single), isNot(contains(';')));
+
+    final List<String> users = <String>[
+      for (final String root in <String>['lib', '../../fushi/lib'])
+        for (final File f in Directory(
+          root,
+        ).listSync(recursive: true).whereType<File>())
+          if (f.path.endsWith('.dart') &&
+              f.readAsStringSync().contains('replaceFileAtomicallySync('))
+            p.basename(f.path),
+    ]..sort();
+    expect(users, <String>[
+      'atomic_text_file.dart',
+      'native_zip.dart',
+      'restore.part.dart',
+    ], reason: '同步版会卡住所在 isolate：别处用 replaceFileAtomically');
   });
 
   // Windows 上同一目标的替换靠锁文件上的一个字节互斥（BUG-4801）：这个字节得在
