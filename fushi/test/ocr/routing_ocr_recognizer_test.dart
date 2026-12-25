@@ -11,6 +11,8 @@ import 'package:fushi_engine/ocr/routing_ocr_recognizer.dart';
 import 'package:fushi_engine/ocr/text_detector.dart';
 import 'package:image/image.dart' as img;
 
+import 'support/ocr_region_image.dart';
+
 class _DeadSession implements OcrSession {
   bool closed = false;
 
@@ -66,8 +68,12 @@ class _FakeLineDetector extends PpOcrLineDetector {
   /// 按调用顺序依次吐 [sequence]；用完（或没给）后一律吐 [lines]——整块识别后的
   /// 行几何排版会再调一次检测（BUG-2813）。
   @override
-  Future<List<PpTextLine>> detect(img.Image crop) async {
-    crops.add(crop);
+  Future<List<PpTextLine>> detect(
+    img.Image image, {
+    OcrCropBounds? crop,
+  }) async {
+    final img.Image region = materializeOcrRegion(image, crop: crop);
+    crops.add(region);
     final List<List<PpTextLine>>? queue = sequence;
     return queue == null || queue.isEmpty ? lines : queue.removeAt(0);
   }
@@ -85,7 +91,16 @@ class _FakeLineRecognizer extends PpOcrLineRecognizer {
   // 生产路径调的是 recognizeLinePositioned（recognizeLineScored / recognizeLine
   // 都转调它），假件重写这一个。
   @override
-  Future<PpOcrPositionedLine> recognizeLinePositioned(img.Image line) async {
+  Future<PpOcrPositionedLine> recognizeLinePositioned(
+    img.Image image, {
+    OcrCropBounds? crop,
+    bool rotateCcw90 = false,
+  }) async {
+    final img.Image line = materializeOcrRegion(
+      image,
+      crop: crop,
+      rotateCcw90: rotateCcw90,
+    );
     lines.add(line);
     return PpOcrPositionedLine(text: reply, confidence: null, tokens: tokens);
   }
@@ -115,12 +130,16 @@ class _NestedLineDetector extends PpOcrLineDetector {
   final List<String> crops = <String>[];
 
   @override
-  Future<List<PpTextLine>> detect(img.Image crop) async {
-    crops.add('${crop.width}x${crop.height}');
-    if (crop.width == 400 && crop.height == 200) {
+  Future<List<PpTextLine>> detect(
+    img.Image image, {
+    OcrCropBounds? crop,
+  }) async {
+    final img.Image region = materializeOcrRegion(image, crop: crop);
+    crops.add('${region.width}x${region.height}');
+    if (region.width == 400 && region.height == 200) {
       return <PpTextLine>[_line(20, 20, 380, 70), _line(20, 120, 220, 130)];
     }
-    expect([crop.width, crop.height], [200, 10]);
+    expect([region.width, region.height], [200, 10]);
     return <PpTextLine>[_line(0, 0, 200, 10)];
   }
 }
@@ -130,10 +149,19 @@ class _NestedLineRecognizer extends PpOcrLineRecognizer {
   final List<int> heights = <int>[];
 
   @override
-  Future<PpOcrPositionedLine> recognizeLinePositioned(img.Image crop) async {
-    heights.add(crop.height);
+  Future<PpOcrPositionedLine> recognizeLinePositioned(
+    img.Image image, {
+    OcrCropBounds? crop,
+    bool rotateCcw90 = false,
+  }) async {
+    final img.Image line = materializeOcrRegion(
+      image,
+      crop: crop,
+      rotateCcw90: rotateCcw90,
+    );
+    heights.add(line.height);
     return PpOcrPositionedLine(
-      text: crop.height == 10 ? 'BODY' : 'TITLE',
+      text: line.height == 10 ? 'BODY' : 'TITLE',
       confidence: null,
       tokens: const <OcrLineToken>[],
     );
