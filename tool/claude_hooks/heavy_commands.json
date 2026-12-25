@@ -210,5 +210,31 @@
       "path": "native/*/tools/build_distribution.ps1",
       "kind": "native"
     }
+  ],
+  "guests": [
+    {
+      "id": "fushi-layout",
+      "markers": [
+        "conformance/fonts/fetch_fonts.mjs",
+        "crates/fl_engine/Cargo.toml"
+      ],
+      "cargo": [
+        "b",
+        "bench",
+        "build",
+        "c",
+        "check",
+        "clippy",
+        "nextest",
+        "r",
+        "run",
+        "t",
+        "test"
+      ],
+      "scripts": [
+        "tools/local_gate.mjs",
+        "tools/preverify.mjs"
+      ]
+    }
   ]
 }

@@ -3,6 +3,7 @@
 // (sched_remote.dart). Plain data with a JSON form (it crosses the
 // client <-> daemon connection).
 
+import '../test_flow/heavy_commands.dart' show HeavyGuestRepo, heavyGuestRepo;
 import '../test_flow/dist_plan.dart'
     show
         DistAnalyze,
@@ -24,7 +25,12 @@ class SchedSnapshot {
     required this.commit,
     required this.base,
     required this.tree,
+    this.guest = false,
   });
+
+  /// Of another repository ([SchedGuestWork]): a slot gets its objects, and its
+  /// checkout stays the one of this repository.
+  final bool guest;
 
   final String repoRoot;
   final String commit;
@@ -36,6 +42,7 @@ class SchedSnapshot {
     'commit': commit,
     'base': base,
     'tree': tree,
+    if (guest) 'guest': true,
   };
 
   static SchedSnapshot fromJson(Map<String, Object?> j) => SchedSnapshot(
@@ -43,6 +50,7 @@ class SchedSnapshot {
     commit: j['commit']! as String,
     base: j['base']! as String,
     tree: j['tree']! as String,
+    guest: j['guest'] == true,
   );
 }
 
@@ -66,6 +74,12 @@ sealed class SchedWork {
       crate: j['crate']! as String,
       suite: NativeSuite.values.byName(j['suite']! as String),
       options: (j['options']! as List<Object?>).cast<String>(),
+    ),
+    'guest' => SchedGuestWork(
+      repo: j['repo']! as String,
+      dir: j['dir']! as String,
+      verb: j['verb']! as String,
+      args: (j['args']! as List<Object?>).cast<String>(),
     ),
     'build' => SchedBuildWork(
       tool: j['tool']! as String,
@@ -160,6 +174,7 @@ int? schedSpeedWeightMs(
     case SchedJobKind.analyze:
     case SchedJobKind.build:
     case SchedJobKind.native:
+    case SchedJobKind.guest:
     case SchedJobKind.other:
       return null;
   }
@@ -340,6 +355,70 @@ class SchedNativeWork extends SchedWork {
   };
 }
 
+/// cargo in a checkout of another registered repository (heavy_commands.dart
+/// kHeavyGuestRepos), run on a Linux machine: only the log and the exit code
+/// come back. What of a command may go there: heavy_guest.dart
+/// heavyGuestCargo.
+class SchedGuestWork extends SchedWork {
+  const SchedGuestWork({
+    required this.repo,
+    required this.dir,
+    required this.verb,
+    required this.args,
+  });
+
+  /// [HeavyGuestRepo.id].
+  final String repo;
+
+  /// Where cargo works, from the root; empty: the root.
+  final String dir;
+
+  /// `test`, `clippy`, `check` or `build`.
+  final String verb;
+  final List<String> args;
+
+  bool get runsTests =>
+      verb == 'test' && !args.contains('--no-run') && !args.contains('--list');
+
+  /// What its memory is measured and booked under.
+  String get memScope => '$repo-$verb';
+
+  /// The arguments of worker_guest.sh for [commit]. Throws for what it would
+  /// refuse.
+  List<String> request(String commit) {
+    final HeavyGuestRepo? r = heavyGuestRepo(repo);
+    if (r == null ||
+        !RegExp(r'^[0-9a-f]{40,64}$').hasMatch(commit) ||
+        !RegExp(r'^([A-Za-z0-9_][A-Za-z0-9_.-]*/?)*$').hasMatch(dir) ||
+        !const <String>{'test', 'clippy', 'check', 'build'}.contains(verb) ||
+        args.any((String a) => a.contains(RegExp(r'[\r\n]')))) {
+      throw FormatException('no work for another machine: $label');
+    }
+    return <String>[
+      repo,
+      commit,
+      if (dir.isEmpty) '.' else dir,
+      if (r.prepare.isEmpty) '-' else r.prepare.join(','),
+      verb,
+      ...args,
+    ];
+  }
+
+  String get label =>
+      'cargo $verb ${args.join(' ')} ($repo${dir.isEmpty ? '' : '/$dir'})';
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{
+    'type': 'guest',
+    'repo': repo,
+    'dir': dir,
+    'verb': verb,
+    'args': args,
+  };
+}
+
 /// The capabilities a node needs for [work] (dist_plan.dart).
 Set<String> schedWorkNeeds(SchedWork? work) =>
-    work is SchedNativeWork ? const <String>{kDistCargo} : const <String>{};
+    work is SchedNativeWork || work is SchedGuestWork
+    ? const <String>{kDistCargo}
+    : const <String>{};

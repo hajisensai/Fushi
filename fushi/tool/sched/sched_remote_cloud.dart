@@ -957,7 +957,10 @@ class CloudLink {
           .split(':');
       final String commit = spec.first;
       final String ref = spec.last;
-      final String branch = cloudBranch(machine, CloudLeg.code);
+      final String branch = cloudBranch(
+        machine,
+        ref.startsWith('$kSchedGuestRefs/') ? CloudLeg.guest : CloudLeg.code,
+      );
       final String tree = (await box.git(<String>[
         'rev-parse',
         '$commit^{tree}',

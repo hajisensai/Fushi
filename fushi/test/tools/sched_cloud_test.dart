@@ -716,6 +716,22 @@ void main() {
         base,
       ], reason: '新机器用别的机器那份');
 
+      // 别的仓库的快照走自己的分支：不接在这边的上面，也不当这边的共同基底。
+      final String guest = cloudBranch(1, CloudLeg.guest);
+      await box.publishSnapshot(
+        guest,
+        snapshot('别的仓库'),
+        at: repo,
+        within: const Duration(minutes: 1),
+      );
+      expect(
+        git(<String>[
+          'rev-list',
+          (await box.tips())[guest]!,
+        ], at: repo).split('\n'),
+        hasLength(1),
+      );
+
       // 本机没有信箱里那份（别处推的，或已被清掉）：整份传，不报错。
       final String other = '${tmp.path}/other';
       git(<String>['init', '--quiet', other]);

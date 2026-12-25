@@ -111,7 +111,7 @@ import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
 import 'sched/sched_remote_nodes.dart' show schedNodeHealthNow;
 import 'sched/sched_stats.dart';
-import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedWork;
+import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedGuestWork, SchedWork;
 import 'test_flow/bounded_log.dart';
 import 'test_flow/analyze_two_step.dart' show twoStepAnalyzeCommand;
 import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
@@ -121,6 +121,8 @@ import 'test_flow/heavy_analyze_split.dart';
 import 'test_flow/heavy_android_key.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
+import 'test_flow/heavy_guest.dart';
+import 'test_flow/heavy_guest_snapshot.dart';
 import 'test_flow/heavy_command_check.dart';
 import 'test_flow/dist_node_fault.dart' show kDistNodeFaultsFile;
 import 'test_flow/heavy_history.dart';
@@ -162,7 +164,18 @@ Future<void> main(List<String> args) async {
   // started with one is watched; test_flow/heavy_job.dart).
   final HeavyCallerWatch caller = HeavyCallerWatch.forThisProcess();
   final List<String> own = args.sublist(0, sep);
-  final String? checkout = locateCheckoutRoot();
+  // A checkout of another registered repository (heavy_guest.dart), by what
+  // the command is about, not by where it was typed. Nothing below that gets
+  // a checkout of this repository ready is for it, nor for any other
+  // directory that is none of this repository's.
+  final HeavyGuestTarget? guest = heavyGuestTarget(
+    args.sublist(sep + 1),
+    cwd: Directory.current.path,
+  );
+  final String? around = guest == null ? locateCheckoutRoot() : null;
+  final String? checkout = around != null && heavyIsOwnCheckout(around)
+      ? around
+      : null;
   // This checkout's Flutter SDK entry first (flutter_sdk_store.dart: the
   // installed SDK + this checkout's patch set, content-addressed; a no-op
   // when the recorded one is current): a bare flutter / dart below resolves
@@ -185,7 +198,19 @@ Future<void> main(List<String> args) async {
     exit(kHeavySdkMismatchExit);
   }
   final List<String> asTyped = withDefaultTestConcurrency(sdk.command);
-  final HeavyNeed classified = classifyHeavyCommand(asTyped);
+  final HeavyNeed classified = guest == null
+      ? classifyHeavyCommand(asTyped)
+      : guest.script != null
+      ? kHeavyGuestScriptNeed
+      : heavyNeedFor(HeavyKind.guest);
+  final HeavyGuestCargo? cargo = guest == null || guest.script != null
+      ? null
+      : heavyGuestCargo(
+          asTyped,
+          guest,
+          environment: Platform.environment,
+          checkOnly: own.contains('--check-only'),
+        );
   final _TestPlan? testPlan;
   try {
     testPlan = classified.kind == HeavyKind.test ? _testPlan(asTyped) : null;
@@ -238,6 +263,13 @@ Future<void> main(List<String> args) async {
               FileSystemEntity.typeSync('$cwdHere/$p') !=
               FileSystemEntityType.notFound,
         )
+      : cargo != null
+      ? SchedGuestWork(
+          repo: guest!.repo.id,
+          dir: guest.dir,
+          verb: cargo.verb,
+          args: cargo.args,
+        ).memScope
       : null;
   final List<HeavyHistoryEntry> recent = readHeavyHistory(
     heavyStateDir(),
@@ -267,7 +299,8 @@ Future<void> main(List<String> args) async {
     light: classified.light,
   );
   final int waitMax = _intArg(own, '--wait-max-min=') ?? 0;
-  final int maxMinutes = _intArg(own, '--max-minutes=') ?? 120;
+  final int maxMinutes =
+      _intArg(own, '--max-minutes=') ?? (guest?.script == null ? 120 : 0);
 
   // A test / analyze that already went green on this exact content answers
   // from that run: no queue, no slot (test_flow/heavy_result_cache.dart).
@@ -302,6 +335,8 @@ Future<void> main(List<String> args) async {
     caller: caller,
     own: own,
     checkout: checkout,
+    guest: guest,
+    guestCargo: cargo,
     sdkCommand: sdk.command,
     command: command,
     executable: starts.executable,
@@ -352,6 +387,8 @@ class _Heavy {
     required this.caller,
     required this.own,
     required this.checkout,
+    required this.guest,
+    required this.guestCargo,
     required this.sdkCommand,
     required this.command,
     required this.executable,
@@ -378,6 +415,11 @@ class _Heavy {
   final HeavyCallerWatch caller;
   final List<String> own;
   final String? checkout;
+
+  /// Another repository's checkout it is about, and its cargo run there
+  /// (null: a script).
+  final HeavyGuestTarget? guest;
+  final HeavyGuestCargo? guestCargo;
 
   /// The command as typed (resolved executable): what other machines get.
   final List<String> sdkCommand;
@@ -449,6 +491,11 @@ class _Heavy {
         final HeavyOffloadAnalyze a => await _single(entry, a),
         final HeavyOffloadBuild b => await _single(entry, b),
         final HeavyOffloadNative n => await _single(entry, n),
+        null when guestCargo != null => await _guest(
+          entry,
+          guest!,
+          guestCargo!,
+        ),
         null => await _local(entry),
       };
     } finally {
@@ -704,7 +751,7 @@ class _Heavy {
             : null,
         peakMb: peakMb,
         capMb: commandCapMb,
-        cwd: checkout,
+        cwd: checkout ?? guest?.root,
         scope: memScope,
         hereWhy: _hereWhy,
       ),
@@ -970,6 +1017,122 @@ class _Heavy {
     return code;
   }
 
+  /// cargo of another repository: a job other machines may take, unless this
+  /// one would be done with it before they have the snapshot.
+  Future<int> _guest(
+    SchedEntry entry,
+    HeavyGuestTarget t,
+    HeavyGuestCargo cargo,
+  ) async {
+    if (entry.off != null) return _local(entry);
+    final Directory state = Directory('${heavyStateDir().path}/guest');
+    final List<HeavyGuestRun> runs = readHeavyGuestRuns(state);
+    final ({HeavyGuestHeat heat, int ms}) est = heavyGuestEstimate(
+      t,
+      cargo,
+      command: command,
+      environment: Platform.environment,
+      cwd: _cwd,
+      runs: runs,
+    );
+    final bool hot = est.ms <= kHeavyGuestHotMs;
+    final SchedGuestWork work = SchedGuestWork(
+      repo: t.repo.id,
+      dir: t.dir,
+      verb: cargo.verb,
+      args: cargo.args,
+    );
+    String? here = cargo.here;
+    if (here == null && hot) {
+      here =
+          'its target/ is warm (${est.heat.name}), about '
+          '${(est.ms / 1000).ceil()} s';
+    }
+    if (here == null &&
+        heavyOffloadConfig(
+              Platform.environment,
+              File.fromUri(Platform.script).parent.parent.path,
+            ) ==
+            null) {
+      here = 'no workers config';
+    }
+    if (here == null) {
+      try {
+        work.request('0' * 40);
+      } on FormatException catch (e) {
+        here = e.message;
+      }
+    }
+    stderr.writeln(
+      here == null
+          ? 'heavy: ${t.repo.id} (${t.root}): a cloud machine may run this '
+                '(${est.heat.name} here, about ${(est.ms / 60000).ceil()} min)'
+          : 'heavy: ${t.repo.id} (${t.root}): on this machine: $here',
+    );
+    final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
+        _watchJob();
+    final Directory out = heavyGuestRunDir(state, t.repo.id, schedRunId());
+    final Stopwatch sw = Stopwatch()..start();
+    bool ranHere = false;
+    final int code = await entry.runJob(
+      (SchedClient client) => runSchedSingleJob(
+        client,
+        SchedSingleJobSpec(
+          kind: SchedJobKind.guest,
+          repoRoot: t.root,
+          cwd: _cwd,
+          label: label,
+          work: work,
+          remoteAllowed: here == null,
+          localBookMb: need.bookedMb,
+          localBookMeasured: bookMeasured,
+          localCapMb: need.capMb,
+          light: hot,
+          runKey: runKey,
+          waitMax: waitMax,
+          maxRun: _maxRun,
+          weightMs: est.ms,
+          outputDir: out.path,
+        ),
+        source: (String root, void Function(String line) log) =>
+            heavyGuestSource(root, t.repo, state, log),
+        runHere: (SchedRunLocal grant, SchedLocalTask task) async {
+          w.watch?.cancel();
+          ranHere = true;
+          final _LocalRun r = _LocalRun(this);
+          task.running(() async => r.kill());
+          final int at = DateTime.now().millisecondsSinceEpoch;
+          final int code = await r.run(
+            slot: grant.slot,
+            environment: grant.childEnvironment,
+            waited: sw.elapsed,
+            skipReason: null,
+            holdsWorktree: false,
+          );
+          final Duration? ran = r.ran;
+          if (code == 0 && ran != null) {
+            appendHeavyGuestRun(state, (
+              atMs: at,
+              repo: t.repo.id,
+              root: t.root,
+              build: heavyGuestBuildKey(t, cargo),
+              filtered: cargo.filtered,
+              heat: est.heat,
+              ms: ran.inMilliseconds,
+            ));
+          }
+          return code;
+        },
+      ),
+    );
+    w.watch?.cancel();
+    await w.ctrlC.cancel();
+    if (!ranHere) {
+      _record(HeavyRanWhere.elsewhere, Duration.zero, code, ran: sw.elapsed);
+    }
+    return code;
+  }
+
   // ------------------------------------------------------- local lease
 
   Future<int> _local(SchedEntry entry) async {
@@ -985,7 +1148,7 @@ class _Heavy {
           kind: need.kind,
           label: label,
           cwd: _cwd,
-          worktreeRoot: checkout,
+          worktreeRoot: checkout ?? guest?.root,
           bookMb: need.bookedMb,
           bookMeasured: bookMeasured,
           capMb: need.capMb,
@@ -1372,7 +1535,8 @@ class _LocalRun {
     final HeavyRunGuard guard = HeavyRunGuard(
       label: label,
       callerGone: h.caller.watching ? h.caller.gone : null,
-      cpuTime: slot == null ? null : job?.cpuTime,
+      // A gate may wait for WSL or for its own lock: neither is this tree's.
+      cpuTime: slot == null || h.guest?.script != null ? null : job?.cpuTime,
       onLost: (HeavyRunLoss why) {
         stderr.writeln('heavy: $label: ${heavyRunLossText(why)}');
         switch (why) {

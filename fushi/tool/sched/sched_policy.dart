@@ -140,6 +140,7 @@ bool schedKindSpeculates(SchedJobKind kind) => switch (kind) {
   SchedJobKind.test ||
   SchedJobKind.itest ||
   SchedJobKind.native ||
+  SchedJobKind.guest ||
   SchedJobKind.other => false,
 };
 
@@ -195,6 +196,21 @@ int schedPrepareMs(SchedNode node, int slot, String? commit) {
   return there == null
       ? schedFreshPrepareMs(node)
       : node.prepareMs ?? kSchedColdPrepareMs;
+}
+
+/// What a machine that has not run a guest repository's work with these
+/// dependencies ([SchedNode.guestWarm]) takes on top of the run: the snapshot,
+/// and a cold cache. One that has only gets the snapshot
+/// ([kSchedColdPrepareMs]).
+const int kSchedGuestColdMs = 4 * 60 * 1000;
+
+/// [schedPrepareMs] for [job]: a guest's snapshot touches no checkout.
+int _prepareMs(SchedJob job, SchedNode node, int slot, String? commit) {
+  if (job.kind != SchedJobKind.guest) return schedPrepareMs(node, slot, commit);
+  if (node.local) return 0;
+  return node.guestWarm.contains(job.prepareKey)
+      ? kSchedColdPrepareMs
+      : kSchedGuestColdMs;
 }
 
 /// A slot that takes longer than this to get ready books one unit, not a
@@ -814,7 +830,7 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   if (now && !node.healthy) {
     return 'unhealthy${node.unhealthyWhy == null ? '' : ': ${node.unhealthyWhy}'}';
   }
-  if (!node.local) {
+  if (!node.local && job.kind != SchedJobKind.guest) {
     final String? v = node.flutterVersion;
     if (v == null) {
       if (now) return 'Flutter version unknown';
@@ -1052,6 +1068,7 @@ _Run _runOf(SchedRunning r, int nowUs) => _Run(
   endUs: schedExpectedEndUs(r, nowUs),
   readyUs: schedExpectedReadyUs(r, nowUs),
   worktreeExclusive: r.worktreeExclusive,
+  guest: r.guest,
 );
 
 /// From when on each slot of [node] that [jobs]' work can really have works on
@@ -1163,6 +1180,9 @@ String? _scopeBar(SchedJob job, SchedNode node) {
       !job.cloudProviders.contains(SchedCloudProvider.ofNode(node.name))) {
     return 'a cloud machine, and a commit status may come of this job';
   }
+  if (!node.local && !node.cloud && job.kind == SchedJobKind.guest) {
+    return 'work of another repository goes to cloud machines only';
+  }
   if (node.cloud &&
       job.kind == SchedJobKind.analyze &&
       job.memScope == kDistAppPackage) {
@@ -1260,6 +1280,7 @@ String? _sparedBar(
     case SchedJobKind.itest ||
         SchedJobKind.build ||
         SchedJobKind.native ||
+        SchedJobKind.guest ||
         SchedJobKind.other:
       return null;
   }
@@ -1329,7 +1350,11 @@ class _Run {
     required this.endUs,
     required this.worktreeExclusive,
     this.readyUs,
+    this.guest = false,
   });
+
+  /// Of a guest job ([SchedNode.guestMost]).
+  final bool guest;
 
   final String job;
   final String node;
@@ -1403,6 +1428,19 @@ typedef _Slot = ({int slot, bool light});
       busy.where((int i) => !regular.contains(i)).length;
   if (!lane && free <= 0) {
     return (kind: SchedWaitKind.slots, why: 'all ${node.slots} slots busy');
+  }
+  final int? most = node.guestMost;
+  if (!lane &&
+      most != null &&
+      job.kind == SchedJobKind.guest &&
+      runs
+              .where((_Run r) => r.node == node.name && r.guest && !r.light)
+              .length >=
+          most) {
+    return (
+      kind: SchedWaitKind.slots,
+      why: '$most run(s) of other repositories going here, the most at once',
+    );
   }
   final int? budget = node.memRoomOrBudgetMb;
   final int need = job.bookMbOn(node);
@@ -1490,8 +1528,13 @@ _Slot? _slotFor(
 }
 
 /// Wall ms of [weightMs] on [slot] of [node], cold prepare included.
-int _estMs(int weightMs, SchedNode node, int slot, String? commit) =>
-    (weightMs * node.speed).round() + schedPrepareMs(node, slot, commit);
+int _estMs(
+  SchedJob job,
+  int weightMs,
+  SchedNode node,
+  int slot,
+  String? commit,
+) => (weightMs * node.speed).round() + _prepareMs(job, node, slot, commit);
 
 /// When [workMs] of weight is done by [slots], each working from its `fromMs`
 /// on at its speed; infinite without any.
@@ -1769,6 +1812,7 @@ class _Round {
       final int endUs =
           free.freeUs +
           _estMs(
+                s.job,
                 eligible.first.weightMs,
                 n,
                 free.slot.slot,
@@ -2036,8 +2080,11 @@ class _Round {
     // A whole native suite goes to a cloud machine that would start it now,
     // whatever the price: compiling is what wears this machine down. None is
     // waited for -- with none free it starts here at once ([_startsAtOnce]).
+    // So does a guest repository's; that one may have to queue here, and goes
+    // to the first cloud machine that is free meanwhile.
     final bool cloudNow =
-        s.job.kind == SchedJobKind.native &&
+        (s.job.kind == SchedJobKind.native ||
+            s.job.kind == SchedJobKind.guest) &&
         world.nodes.any(
           (SchedNode n) =>
               n.cloud &&
@@ -2065,7 +2112,7 @@ class _Round {
         heldMs: heldMsOn(s, n),
       );
       final int weight = _weightOf(units);
-      final int est = _estMs(weight, n, slot.slot, commit);
+      final int est = _estMs(s.job, weight, n, slot.slot, commit);
       final _Choice c = _Choice(
         node: n,
         slot: slot,
@@ -2129,6 +2176,8 @@ class _Round {
   /// this job's (2026-12-25, an analyze that this machine had room for waited
   /// 6 minutes). The node, or null to start [c].
   SchedNode? heldBackFor(_JobState s, _Choice c) {
+    // Where it can start now is where it goes ([best]).
+    if (s.job.kind == SchedJobKind.guest) return null;
     if (s.pending.length != 1 || s.job.running > 0 || s.batches > 0) {
       return null;
     }
@@ -2145,7 +2194,7 @@ class _Round {
       if (!firstOn(s, m)) continue;
       final ({int freeUs, _Slot slot})? free = freeOn(s, m);
       if (free == null) continue;
-      final int estMs = _estMs(unit.weightMs, m, free.slot.slot, commit);
+      final int estMs = _estMs(s.job, unit.weightMs, m, free.slot.slot, commit);
       final double there = _cost(
         m,
         estMs,
@@ -2219,7 +2268,8 @@ class _Round {
     Set<String> takenFrom = const <String>{},
   }) {
     final int mem = s.job.bookMbOn(c.node);
-    final int ready = schedPrepareMs(
+    final int ready = _prepareMs(
+      s.job,
       c.node,
       c.slot.slot,
       extras.jobCommit[s.job.id],
@@ -2249,6 +2299,7 @@ class _Round {
                 runs.map((_Run r) => r.worktreeExclusive),
               )
             : null,
+        guest: s.job.kind == SchedJobKind.guest,
       ),
     );
     return SchedPlacement(
@@ -2282,11 +2333,14 @@ class _Round {
       for (final SchedRunning r in world.running)
         if (r.preparing != null && nodeOf.containsKey(r.node)) r.task: r,
     };
-    // Not a native suite: it went to a cloud machine to spare this one, where
-    // it could always start.
+    // Not a native suite nor a guest's run: it went to a cloud machine to spare
+    // this one.
     for (final _JobState s in <_JobState>[
       for (final _JobState s in states)
-        if (s.held.isNotEmpty && s.job.kind != SchedJobKind.native) s,
+        if (s.held.isNotEmpty &&
+            s.job.kind != SchedJobKind.native &&
+            s.job.kind != SchedJobKind.guest)
+          s,
     ]..sort(_fairOrder)) {
       final List<SchedUnit> pending = s.pending;
       final Map<String, List<SchedUnit>> held = s.held;
@@ -2451,7 +2505,7 @@ class _Round {
         }
         final _Slot? slot = _slotFor(s.job, n, runs, reservedOn(n, s), commit);
         if (slot == null) continue;
-        final int est = _estMs(weight, n, slot.slot, commit);
+        final int est = _estMs(s.job, weight, n, slot.slot, commit);
         // A copy exists for the time it saves: a slot that would not finish
         // it kSchedSpeculateGainMs earlier is no candidate, so an idle node
         // with no gain cannot hide one that has (adding a candidate never

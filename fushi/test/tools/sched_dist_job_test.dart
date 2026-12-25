@@ -842,6 +842,7 @@ void main() {
           SchedJobKind.analyze => HeavyKind.analyze,
           SchedJobKind.build => HeavyKind.build,
           SchedJobKind.native => HeavyKind.native,
+          SchedJobKind.guest => HeavyKind.guest,
           SchedJobKind.other => HeavyKind.other,
         };
         expect(
@@ -2473,6 +2474,101 @@ void main() {
       expect(client.handles.single.request.kind, SchedJobKind.analyze);
       expect(batches().single['node'], kSchedLocalNode);
       expect(batches().single['outcome'], 'failed');
+    });
+
+    group('another repository\'s cargo run', () {
+      const SchedGuestWork tests = SchedGuestWork(
+        repo: 'fushi-layout',
+        dir: '',
+        verb: 'test',
+        args: <String>['--package=fl_engine'],
+      );
+
+      /// Ran elsewhere with [exitCode] and [lines]; here it exits 5. The code
+      /// of the job, and whether it ran here too.
+      Future<({int code, bool here})> run(
+        SchedGuestWork work,
+        int exitCode,
+        List<String> lines,
+      ) async {
+        bool here = false;
+        int round = 0;
+        final FakeClient client = FakeClient((FakeHandle h) {
+          if (round++ > 0) {
+            expect(h.request.snapshot, isNull);
+            h.emit(
+              const SchedRunLocal(
+                task: 't2',
+                units: <int>[0],
+                slot: 0,
+                childEnvironment: <String, String>{},
+              ),
+            );
+            return;
+          }
+          h.emit(
+            const SchedRemoteStarted(
+              task: 'r1',
+              node: 'cloud-1',
+              slot: 0,
+              units: <int>[0],
+            ),
+          );
+          for (final String l in lines) {
+            h.emit(SchedRemoteLine('r1', l));
+          }
+          h.emit(
+            SchedRemoteDone(
+              task: 'r1',
+              node: 'cloud-1',
+              exitCode: exitCode,
+              ran: const Duration(seconds: 9),
+            ),
+          );
+        });
+        final int code = await runSchedSingleJob(
+          client,
+          single(SchedJobKind.guest, work),
+          runHere: (SchedRunLocal g, SchedLocalTask _) async {
+            here = true;
+            return 5;
+          },
+          out: printed.add,
+          err: printed.add,
+          source: fakeSource,
+        );
+        expect(client.handles.first.request.worktreeExclusive, isFalse);
+        return (code: code, here: here);
+      }
+
+      const String ran =
+          'test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 9 filtered out';
+      const String none =
+          'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out';
+
+      test('green elsewhere is green, and says it is a Linux green', () async {
+        expect(await run(tests, 0, <String>[none, ran]), (
+          code: 0,
+          here: false,
+        ));
+        expect(printed.last, contains('green on Linux (cloud-1)'));
+      });
+
+      test('red there, or green without a test run, is run here', () async {
+        expect(await run(tests, 101, <String>[ran]), (code: 5, here: true));
+        expect(await run(tests, 0, <String>[none]), (code: 5, here: true));
+        expect(printed.join('\n'), contains('no test ran on cloud-1'));
+      });
+
+      test('clippy runs no tests', () async {
+        const SchedGuestWork clippy = SchedGuestWork(
+          repo: 'fushi-layout',
+          dir: '',
+          verb: 'clippy',
+          args: <String>[],
+        );
+        expect(await run(clippy, 0, <String>[]), (code: 0, here: false));
+      });
     });
 
     group('a local run that cannot start while a remote copy is out ends '

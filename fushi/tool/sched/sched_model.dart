@@ -59,7 +59,9 @@ extension type const SchedWorktree._(String key) {
 
 /// What a job is. [test] and [itest] split into units that run in batches on
 /// any eligible node; the others are a single unit.
-enum SchedJobKind { test, itest, analyze, build, native, other }
+///
+/// [guest]: cargo in another repository (heavy_commands.dart kHeavyGuestRepos).
+enum SchedJobKind { test, itest, analyze, build, native, guest, other }
 
 /// A job's priority class. Placement orders jobs by class first (higher
 /// first) and only then by the fairness rules within a class, so a job of a
@@ -341,9 +343,19 @@ class SchedNode {
     this.cloud = false,
     this.coming = false,
     this.reserveWhy,
+    this.guestMost,
+    this.guestWarm = const <String>{},
   });
 
   final String name;
+
+  /// How many [SchedJobKind.guest] runs may have a regular slot here at once
+  /// (heavy_budget.dart heavyGuestMost); null: as many as there are slots.
+  final int? guestMost;
+
+  /// The prepare keys of the guest jobs that ran here to an end: the machine
+  /// has their dependencies compiled.
+  final Set<String> guestWarm;
 
   /// A cloud machine (sched_remote_cloud.dart): takes only jobs that say so
   /// ([SchedJob.cloudOk]).
@@ -1079,7 +1091,11 @@ class SchedRunning {
     this.worktreeExclusive,
     this.duplicateOf,
     this.preparing,
+    this.guest = false,
   });
+
+  /// Of a [SchedJobKind.guest] job ([SchedNode.guestMost]).
+  final bool guest;
 
   final String task;
   final String job;

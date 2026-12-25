@@ -4,7 +4,7 @@
 // so ssh -- what every other remote node is driven over -- cannot get there;
 // a push from each side and a poll on the other can.
 //
-// Three branches per machine <k>, each written by one side only and always
+// Up to four branches per machine <k>, each written by one side only and always
 // replaced whole, so nobody merges anything and a lost or repeated push does
 // no harm. The commits have no parent, but for the snapshot's
 // ([CloudBox.publishSnapshot]):
@@ -16,6 +16,8 @@
 //                           machine ends it.
 //   claude/cloud-<k>-code   the scheduler's: the tree of the snapshot the
 //                           machine is to fetch.
+//   claude/cloud-<k>-guest  the same of another repository (sched_work.dart
+//                           SchedGuestWork).
 //   claude/cloud-<k>-out    the machine's: `state.json` = who it is and how
 //                           its calls ended ([CloudOut]), `<call>/000001.o`
 //                           ... the output so far (`.o` stdout, `.e`
@@ -64,13 +66,17 @@ const Duration kCloudStay = Duration(minutes: 5);
 /// seconds while they work) come near GitHub's 15 a second.
 const int kCloudMachinesMost = 16;
 
-enum CloudLeg { inbox, code, outbox }
+/// [guest]: like [code], for snapshots of other repositories. Of their own: a
+/// snapshot goes out on top of an earlier one of the same repository, and the
+/// next on `code` would have to carry this whole one again.
+enum CloudLeg { inbox, code, outbox, guest }
 
 String cloudBranch(int machine, CloudLeg leg) =>
     'claude/cloud-$machine-${switch (leg) {
       CloudLeg.inbox => 'in',
       CloudLeg.code => 'code',
       CloudLeg.outbox => 'out',
+      CloudLeg.guest => 'guest',
     }}';
 
 /// The compiled native libraries a machine leaves for the others, as
@@ -481,7 +487,10 @@ class CloudBox {
     final List<String> candidates = <String>[
       ?all[branch],
       for (final MapEntry<String, String> e in all.entries)
-        if (e.key != branch && _snapshotBranch.hasMatch(e.key)) e.value,
+        if (e.key != branch &&
+            _snapshotBranch.firstMatch(e.key)?.group(1) ==
+                _snapshotBranch.firstMatch(branch)?.group(1))
+          e.value,
     ];
     for (final String tip in candidates) {
       try {
@@ -504,7 +513,9 @@ class CloudBox {
     return null;
   }
 
-  static final RegExp _snapshotBranch = RegExp(r'^claude/cloud-\d+-code$');
+  static final RegExp _snapshotBranch = RegExp(
+    r'^claude/cloud-\d+-(code|guest)$',
+  );
 
   /// Makes [branch] a commit of [tree], an object of the repository at [at]
   /// ([repo]), on top of [parent] (none).

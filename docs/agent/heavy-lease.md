@@ -6,8 +6,17 @@
 
 ## 1. 用法与规则
 
-- **本机重活自动进调度器，敲原命令就行**（2026-10-01 用户拍板「测试不能影响我正常用电脑、也不能互相冲突」；2026-12-25 拍板「应该进调度器的自动进」）。什么算重活只登记在 `fushi/tool/test_flow/heavy_commands.dart`（`kHeavyCommands` 命令、`kHeavyScripts` 脚本）；`heavy.dart` 的记账分类直接用它，hook 读的 `tool/claude_hooks/heavy_commands.json` 与下面两张表由 `dart tool/gen_heavy_commands.dart` 从它生成。加一个重活命令或脚本：改这一个文件，再跑一次生成；没登记、或登记成「自己进」却没接调度器的脚本，`fushi/test/tools/heavy_commands_test.dart` 会红。
-  - **代理敲的命令**：hook `tool/claude_hooks/require_heavy_lease.mjs` 在命令词前面补上 `node <hook 目录>/heavy_exec.mjs`，别的（`cd`、环境变量前缀、管道、重定向、同一行的其他命令）一字不动；子代理的另带 `--wait-max-min=10`。`heavy_exec.mjs` 在运行时按当前目录找到所在 checkout 的 `heavy.dart` 去跑，目录、环境、输入输出、退出码都不变；不在本仓库里、CI、`FUSHI_HEAVY=off`、已经在调度器作业内、没 pub get 过的 checkout，就地直接跑。只有一种情况仍会拒绝：同一条命令别的用户级 hook 也要改写（`bash_static_path_rewriter.py` 处理的行首赋值 / 多余的 `cd`、`subagent_wait_slice.mjs` 处理的 `timeout`）——并行的 hook 只有一份改写生效，这时给出改写好的命令让代理重发。
+- **本机重活自动进调度器，敲原命令就行**（2026-10-01 用户拍板「测试不能影响我正常用电脑、也不能互相冲突」；2026-12-25 拍板「应该进调度器的自动进」）。什么算重活只登记在 `fushi/tool/test_flow/heavy_commands.dart`（`kHeavyCommands` 命令、`kHeavyScripts` 脚本）；`heavy.dart` 的记账分类直接用它，hook 读的 `tool/claude_hooks/heavy_commands.json` 与下面三张表由 `dart tool/gen_heavy_commands.dart` 从它生成。加一个重活命令或脚本：改这一个文件，再跑一次生成；没登记、或登记成「自己进」却没接调度器的脚本，`fushi/test/tools/heavy_commands_test.dart` 会红。
+  - **代理敲的命令**：hook `tool/claude_hooks/require_heavy_lease.mjs` 在命令词前面补上 `node <hook 目录>/heavy_exec.mjs`，别的（`cd`、环境变量前缀、管道、重定向、同一行的其他命令）一字不动；子代理的另带 `--wait-max-min=10`。`heavy_exec.mjs` 在运行时按当前目录找到所在 checkout 的 `heavy.dart` 去跑，目录、环境、输入输出、退出码都不变；不在本仓库里、CI、`FUSHI_HEAVY=off`、已经在调度器作业内、没 pub get 过的 checkout，就地直接跑。在登记过的别的仓库里见下面「外部仓库」。只有一种情况仍会拒绝：同一条命令别的用户级 hook 也要改写（`bash_static_path_rewriter.py` 处理的行首赋值 / 多余的 `cd`、`subagent_wait_slice.mjs` 处理的 `timeout`）——并行的 hook 只有一份改写生效，这时给出改写好的命令让代理重发。
+  - **外部仓库**（2026-12-25 用户：「以后自动经调度器分发」「应该上云的上云」）：登记在 `heavy_commands.dart` `kHeavyGuestRepos`（下面第三张表），按标志文件认，任何 checkout / worktree 都算，不写路径、不问 git。没登记的仓库一切照旧。
+    - **看的是命令指向哪个 checkout**：`--manifest-path` 或脚本路径优先于当前目录，从本仓库里敲、指过去的也认，快照也取那一个。用的是 hook 所在那份 checkout 的 `heavy.dart`；工作目录、环境、输入输出、退出码不变。那边不备本仓库的 SDK、原生库、补丁包、i18n，日志和快照对象写在 `<状态目录>/guest/`，不往那边写任何东西。
+    - **cargo 的编译类命令全进**，带名字过滤的单个测试也进：冷编译的单个测试要编整个世界。作业种类 `guest`：有空闲云端就去云端；没有就在本机跑，本机同时最多 `heavyGuestMost` 个（16 核及以上 2 个，否则 1 个），多出的排队，云端先空出来就去云端。
+    - **本机很快就好的不上云**：按 `target/` 里 cargo 自己的完成标记、之后有没有改过源文件、同类运行的实测时长估计，不超过 60 秒的留本机走轻量道（`heavy_guest.dart` `heavyGuestEstimate`）。估计与理由开跑前打印。
+    - **必须留本机的**（`heavyGuestCargo`，打印原因）：`run` / `bench` / `nextest`、要产物的 `build`（只看编不编得过用 `check` 或 `--check-only`）、`--target`、`+工具链`、Windows 专有特性、开头写着 `#![cfg(windows)]` 的 `--test`、参数指向快照外、设了那个仓库登记的变量（`FL_*`）或 `RUSTFLAGS` 一类改变编译的变量、不认识的选项。
+    - **云端的结论只是 Linux 的**：绿了会打印这一句，不能顶要 Windows 的门禁。红了、或一个测试都没跑到，在本机再跑一次，以本机为准。
+    - 云端执行是 `worker_guest.sh`：每个仓库在 `~/.fushi-dist/guest/<仓库>/w<n>` 有自己的目录，`target/` 与锁定字体留着给下一次用，`Cargo.lock` 或工具链变了才清；调度器优先派给跑过同一份 `Cargo.lock` 的机器。只去云端机器，不去自有 / 朋友的 ssh 机器。
+    - `local_gate.mjs`、`preverify.mjs` 按 `native` 类立即开始、只记账（它有自己的锁和计时），里面起的 cargo 已带 `FUSHI_HEAVY_LEASE`，不再占位。代价：门禁里的 cargo 不上云。
+    - 云端要等主检出跑的是已合入 develop 的代码：未发布的 checkout 用自己的调度器，不给别的机器派活。
   - **脚本**：自己 `source` `tool/heavy_enter.sh` / `tool/heavy_enter.ps1` 进调度器，不靠 hook；手敲、被别的脚本调、在 CI 里都是同一条路。`tool/native_libs.*` 只在真有库要编时才进，备好的直接过。
   - **自己敲**：`dart tool/heavy.dart -- <原命令>`（在 `fushi/` 下；`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）照旧可用，写选项时也用它。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑整个 workspace 的 build hooks 去 GitHub 下 pdfium。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
   - **原生编译（`native` 类）不排队**：cargo / cmake / ctest / 备原生库在本机立即开始，不占测试槽、不等内存，只记账、限内存、随作业一起收尾——它以前就直接跑，进调度器不该让它变慢，而且备库是在别的作业排队之前做的，让它排队会等自己。整套原生测试（`tool/rust_test.sh <crate>` 不带过滤、`tool/cpp_test.sh`、`native/<crate>` 下不带过滤的 `cargo test`）有空闲的云端 Linux 机器就去那边编和跑，没有就在本机立即跑。带着测试会读的 `FUSHI_*` / `SRS_*` 变量时只在本机。
@@ -59,6 +68,10 @@
 | `tool/linux/*_in_docker.sh` | 只在没有调度器的地方跑 | inside a container |
 | `tool/linux/build_bundle.sh` | 只在没有调度器的地方跑 | inside a container (/src), or CI |
 | `.github/scripts/run_windows_only_tests.sh` | 只在没有调度器的地方跑 | CI |
+
+| 外部仓库 | 进调度器的命令 | 认仓库的标志文件 |
+|---|---|---|
+| fushi-layout | `cargo test / t / nextest / clippy / check / c / build / b / run / r / bench`（带名字过滤的也算）；`node tools/local_gate.mjs`、`node tools/preverify.mjs` | `crates/fl_engine/Cargo.toml`、`conformance/fonts/fetch_fonts.mjs` |
 
 <!-- heavy-commands:end -->
 

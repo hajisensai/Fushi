@@ -606,7 +606,14 @@ const int kSchedProtocol = 1;
 /// within schedPrepareLimit is stopped and rests. A machine of a cloud provider
 /// that was never measured is taken to be slow. `outcome` in tasks.jsonl may
 /// be `reclaimed`. Message fields unchanged.
-const int kSchedGeneration = 77;
+///
+/// 78: the kind `guest`: cargo in another registered repository
+/// (heavy_commands.dart kHeavyGuestRepos). It goes to cloud machines only, by
+/// worker_guest.sh, or has one of heavyGuestMost places here. Nothing older is
+/// sent it: a client of this generation replaces an older daemon, and one with
+/// a daemon of its own never hands it to the shared one. A snapshot may say
+/// `guest`. Message fields unchanged.
+const int kSchedGeneration = 78;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

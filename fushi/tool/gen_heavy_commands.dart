@@ -29,6 +29,7 @@ String heavyCommandsJson() {
       if (c.hook) c.toJson()],
     'scripts': <Object?>[for (final HeavyScript s in kHeavyScripts)
       if (s.entry == HeavyScriptEntry.inner && s.kind != null) s.toJson()],
+    'guests': <Object?>[for (final HeavyGuestRepo g in kHeavyGuestRepos) g.toJson()],
   })}\n';
 }
 
@@ -69,6 +70,17 @@ String heavyCommandsTable() {
     if (how[s.entry] case final String h) {
       out.writeln('| `${s.path}` | $h | ${s.why} |');
     }
+  }
+  out
+    ..writeln()
+    ..writeln('| 外部仓库 | 进调度器的命令 | 认仓库的标志文件 |')
+    ..writeln('|---|---|---|');
+  for (final HeavyGuestRepo g in kHeavyGuestRepos) {
+    out.writeln(
+      '| ${g.id} | `cargo ${g.cargo.join(' / ')}`（带名字过滤的也算）；'
+      '${g.scripts.map((String s) => '`node $s`').join('、')} | '
+      '${g.markers.map((String m) => '`$m`').join('、')} |',
+    );
   }
   return out.toString();
 }
