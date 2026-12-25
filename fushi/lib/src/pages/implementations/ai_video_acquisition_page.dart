@@ -17,6 +17,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassTextField, LiquidRoundedSuperellipse;
+import 'package:fushi/src/pages/implementations/discovery/video/video_discovery_labels.dart';
+import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -36,7 +38,16 @@ import 'package:fushi/src/media/video/acquisition/remote_video_acquisition_sessi
         kRemoteVideoAcquisitionAuthRejected,
         kRemoteVideoAcquisitionCertificateMismatch,
         kRemoteVideoAcquisitionNotPaired;
+import 'package:fushi/src/pages/implementations/discovery/discovery_layout.dart'
+    show DiscoveryImageCover;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
+import 'package:fushi/src/utils/components/shelf_cover_material.dart';
+import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -90,6 +101,9 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
   /// 浮在底部的输入栏占的高度（胶囊 + 上下留白）：对话列表底部留出这么多，
   /// 滚到底时最后一条消息落在输入栏上方。
   static const double _kComposerReserve = 84;
+
+  /// 正文至少这么宽才在右侧常驻条件面板。
+  static const double _kPanelMinWidth = 920;
   late VideoAcquisitionView _state = widget.service.view;
 
   /// 当前问题里「以后默认」勾选框的值（问题切换时重置为 `rememberDefault`）。
@@ -445,12 +459,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
         o.id == VideoAcquisitionMode.subscribe.name
             ? t.ai_video_acquire_option_subscribe
             : t.ai_video_acquire_option_download,
-      VideoAcquisitionSlot.quality =>
-        switch (VideoAcquisitionQuality.fromStorageKey(o.id)) {
-          VideoAcquisitionQuality.best => t.ai_video_download_quality_best,
-          VideoAcquisitionQuality.any => t.ai_video_download_quality_any,
-          _ => o.id,
-        },
+      VideoAcquisitionSlot.quality => _qualityLabel(o.id),
       VideoAcquisitionSlot.subtitleLanguage => _languageLabel(o.id),
       VideoAcquisitionSlot.season => switch (int.tryParse(o.id)) {
         final int season => videoSeasonToken(season),
@@ -484,12 +493,6 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
     return _state.alternativeLabels[index];
   }
 
-  String _categoryLabel(VideoDiscoveryCategory category) => switch (category) {
-    VideoDiscoveryCategory.movie => t.collection_relation_movie,
-    VideoDiscoveryCategory.tv => t.series,
-    VideoDiscoveryCategory.anime => t.media_tracking_anime,
-  };
-
   /// 作品候选的副标题：reducer 给的年份 / 原名 + 这里翻译的类别。
   String? _workHint(VideoAcquisitionOption o) {
     final int? index = int.tryParse(o.id);
@@ -500,7 +503,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
     }
     final VideoDiscoveryCategory? kind = _state.workCandidateCategories[index];
     if (kind == null) return o.hint;
-    final String category = _categoryLabel(kind);
+    final String category = videoDiscoveryCategoryLabel(kind);
     return o.hint == null ? category : '${o.hint} · $category';
   }
 
@@ -571,50 +574,249 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
         subtitle: widget.executorLabel == null
             ? null
             : t.ai_video_acquire_remote_executor(device: widget.executorLabel!),
-        // 对话流铺满整页，输入栏浮在底部（iOS 26 Messages：玻璃胶囊压在气泡上；
-        // M3E：浮起的输入胶囊工具条）。列表底部留出输入栏的高度，最后一条消息
-        // 不会被压住。
+        actions: <Widget>[
+          // 说到一半想换一部：清空从头来。结束后对话末尾另有「再下一部」。
+          if (_state.stage != VideoAcquisitionStage.idle && !finished)
+            FushiIconButton(
+              key: const ValueKey<String>('ai-video-acquire-restart'),
+              icon: FushiIcons.restart,
+              tooltip: t.ai_video_acquire_start_over,
+              label: t.ai_video_acquire_start_over,
+              enabled: !_state.busy && !submitting,
+              onTap: _state.busy || submitting
+                  ? null
+                  : () => unawaited(widget.service.restart()),
+            ),
+        ],
+        // 对话流铺满左栏，输入栏浮在它底部；宽窗右侧一块面板列出已定下的条件。
+        // 列表底部留出输入栏的高度，最后一条消息不会被压住。
         body: SafeArea(
           top: false,
           bottom: false,
-          child: Stack(
-            children: <Widget>[
+          child: LayoutBuilder(
+            builder: (BuildContext bodyContext, BoxConstraints constraints) {
+              final bool wide = constraints.maxWidth >= _kPanelMinWidth;
               // 页头浮在对话流上（脚手架默认 extendBodyBehindHeader）：顶部让位
               // 从 body 子树的 context 读（State 的 context 在脚手架之上）。
-              Positioned.fill(
-                child: Builder(
-                  builder: (BuildContext bodyContext) => _transcriptList(
-                    padding: EdgeInsets.fromLTRB(
-                      tokens.spacing.page,
-                      tokens.spacing.gap +
-                          MediaQuery.paddingOf(bodyContext).top,
-                      tokens.spacing.page,
-                      _kComposerReserve + bottomSafeInsetOf(context),
+              final double top =
+                  tokens.spacing.gap + MediaQuery.paddingOf(bodyContext).top;
+              final Widget conversation = Stack(
+                children: <Widget>[
+                  Positioned.fill(
+                    child: _transcriptList(
+                      padding: EdgeInsets.fromLTRB(
+                        tokens.spacing.page,
+                        top,
+                        tokens.spacing.page,
+                        _kComposerReserve + bottomSafeInsetOf(context),
+                      ),
+                      question: finished ? null : question,
+                      finished: finished,
+                      sidePanel: wide,
                     ),
-                    question: finished ? null : question,
-                    finished: finished,
                   ),
-                ),
-              ),
-              // 结束后照样能打字：直接说下一部就是「再下一部」。
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: _composer(context, enabled: !_state.busy),
-              ),
-            ],
+                  // 结束后照样能打字：直接说下一部就是「再下一部」。
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: _composer(context, enabled: !_state.busy),
+                  ),
+                ],
+              );
+              if (!wide) return conversation;
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Expanded(child: conversation),
+                  const SizedBox(width: 24),
+                  SizedBox(
+                    width: 320,
+                    child: SingleChildScrollView(
+                      primary: false,
+                      padding: EdgeInsets.only(
+                        top: top,
+                        bottom: 16 + bottomSafeInsetOf(context),
+                      ),
+                      child: _selectionPanel(
+                        context,
+                        finished ? null : question,
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: tokens.spacing.page),
+                ],
+              );
+            },
           ),
         ),
       ),
     );
   }
 
+  /// 挑中一个版本、等用户点头：这时「就这个 / 换一个版本」在条件面板上。
+  static bool _confirmsResource(VideoAcquisitionQuestion? question) =>
+      question?.slot == VideoAcquisitionSlot.resource;
+
+  /// 「准备下载」：把会话里已经定下来的条件列出来，本身不做任何判断。
+  Widget _selectionPanel(
+    BuildContext context,
+    VideoAcquisitionQuestion? question,
+  ) {
+    final VideoAcquisitionSelectionView? selection = _state.selection;
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final TextStyle muted = context.fushiType.bodyMedium.copyWith(
+      color: cs.onSurfaceVariant,
+    );
+    final List<(String, String)> rows = selection == null
+        ? const <(String, String)>[]
+        : _selectionRows(selection);
+    final String poster = selection?.posterUrl?.trim() ?? '';
+    return FushiCard(
+      key: const ValueKey<String>('ai-video-acquire-selection'),
+      padding: const EdgeInsets.all(24),
+      borderRadius: BorderRadius.circular(24),
+      color: _ChatSurface.of(context).neutral,
+      child: FushiAnimatedSize(
+        duration: fushiMotionDuration(context, FushiMotion.medium),
+        curve: FushiMotion.standard,
+        alignment: AlignmentDirectional.topStart,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              t.ai_video_acquire_panel_title,
+              style: context.fushiType.titleLargeEmphasized,
+            ),
+            const SizedBox(height: 12),
+            if (selection == null)
+              Text(t.ai_video_acquire_panel_empty, style: muted)
+            else ...<Widget>[
+              if (poster.isNotEmpty) ...<Widget>[
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: _workPoster(poster, width: 120),
+                ),
+                const SizedBox(height: 14),
+              ],
+              Text(
+                <String>[
+                  selection.title,
+                  if (selection.season case final int season)
+                    t.collection_episode_link_season(number: season),
+                ].join(' · '),
+                style: context.fushiType.titleMediumEmphasized,
+              ),
+              const SizedBox(height: 8),
+              for (final (String label, String value) in rows)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      SizedBox(width: 76, child: Text(label, style: muted)),
+                      Expanded(
+                        child: Text(value, style: context.fushiType.bodyMedium),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            if (_confirmsResource(question))
+              for (final VideoAcquisitionOption option in question!.options)
+                if (option.id == kVideoAcquisitionOptionConfirm)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 20),
+                    child: FushiPressScale(
+                      scale: 0.97,
+                      child: FushiFilledButton.icon(
+                        key: _optionKey(question, option),
+                        size: FushiButtonSize.m,
+                        onPressed: _state.busy
+                            ? null
+                            : () => unawaited(_choose(question, option.id)),
+                        icon: const FushiIcon(FushiIcons.check),
+                        label: Text(_optionLabel(question.slot, option)),
+                      ),
+                    ),
+                  )
+                else if (option.id == kVideoAcquisitionOptionNext)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: FushiPressScale(
+                      scale: 0.97,
+                      child: FushiFilledButton.tonal(
+                        key: _optionKey(question, option),
+                        onPressed: _state.busy
+                            ? null
+                            : () => unawaited(_choose(question, option.id)),
+                        child: Text(t.ai_video_acquire_panel_change_version),
+                      ),
+                    ),
+                  ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<(String, String)> _selectionRows(
+    VideoAcquisitionSelectionView selection,
+  ) => <(String, String)>[
+    if (selection.mode case final VideoAcquisitionMode mode)
+      (
+        t.ai_video_acquire_panel_mode,
+        mode == VideoAcquisitionMode.subscribe
+            ? t.ai_video_acquire_option_subscribe
+            : t.ai_video_acquire_option_download,
+      ),
+    if (selection.releaseGroup case final String group)
+      (t.subscription_edit_release_group, group),
+    if (selection.quality case final String quality)
+      (t.ai_video_acquire_panel_quality, _qualityLabel(quality)),
+    if (selection.subtitleLanguage case final String language)
+      (t.ai_video_download_subtitle_language, _languageLabel(language)),
+    if (selection.bytesPerEpisode case final int bytes)
+      (
+        t.ai_video_acquire_panel_size,
+        t.ai_video_acquire_summary_size(size: formatDiscoveryBytes(bytes)),
+      ),
+    if (selection.targetLabel case final String target)
+      (t.ai_video_acquire_panel_target, target),
+  ];
+
+  String _qualityLabel(String key) =>
+      switch (VideoAcquisitionQuality.fromStorageKey(key)) {
+        VideoAcquisitionQuality.best => t.ai_video_download_quality_best,
+        VideoAcquisitionQuality.any => t.ai_video_download_quality_any,
+        _ => key,
+      };
+
+  Widget _workPoster(String url, {required double width}) => SizedBox(
+    width: width,
+    child: AspectRatio(
+      aspectRatio: 7 / 10,
+      child: ShelfCoverMaterialScope(
+        material: ShelfCoverMaterial.glossyPoster,
+        child: ShelfCoverFrame(
+          density: width < 100
+              ? ShelfCoverDensity.compact
+              : ShelfCoverDensity.regular,
+          child: DiscoveryImageCover(
+            image: url.isEmpty ? null : AppCachedHttpImage(url),
+            placeholderIcon: FushiIcons.video,
+          ),
+        ),
+      ),
+    ),
+  );
+
   /// 对话流：消息在前，当前要用户处理的卡片 / 按钮 / 进度跟在后面。
   Widget _transcriptList({
     required EdgeInsets padding,
     required VideoAcquisitionQuestion? question,
     required bool finished,
+    required bool sidePanel,
   }) {
     const Key listKey = ValueKey<String>('ai-video-acquire-transcript');
     final List<VideoAcquisitionMessage> transcript = _state.transcript;
@@ -630,6 +832,9 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
       for (final (int i, VideoAcquisitionMessage message) in transcript.indexed)
         (i, _message(context, message)),
       if (_state.franchise.isNotEmpty) ('franchise', _franchiseCard(context)),
+      // 没有侧栏的窄窗：要点头提交时把条件面板放进对话里。
+      if (!sidePanel && _confirmsResource(question))
+        ('selection', _inlineSelection(context, question)),
       if (question != null) ('question', _questionChips(context, question)),
       if (_state.workActions.isNotEmpty) ('actions', _workActions(context)),
       if (finished) ('restart', _restartChip()),
@@ -653,6 +858,20 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
       itemBuilder: (BuildContext _, int i) => items[i].$2,
     );
   }
+
+  Widget _inlineSelection(
+    BuildContext context,
+    VideoAcquisitionQuestion? question,
+  ) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: _selectionPanel(context, question),
+      ),
+    ),
+  );
 
   Widget _message(BuildContext context, VideoAcquisitionMessage message) =>
       switch (message) {
@@ -704,7 +923,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
       _bubble(context, fromUser: false, child: child);
 
   /// 聊天气泡（内容层实色，不是玻璃）：
-  /// - MD3：用户 = primaryContainer、AI = surfaceContainerHigh；
+  /// - MD3：用户 = 主题色实底、AI = 浮在页面底上的浅底（[_ChatSurface]）；
   /// - Apple（iMessage）：用户 = 强调色实底 + onAccent、AI = secondarySystemFill
   ///   + label；
   /// - 墨水屏：不靠底色区分（灰阶下塌掉），改用前景色细描边。
@@ -718,13 +937,11 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
   }) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final FushiChatColors colors = FushiChatColors.of(context);
-    final Color fill = fromUser ? colors.userBubble : colors.neutralFill;
-    final Color foreground = fromUser
-        ? colors.onUserBubble
-        : colors.onNeutralFill;
-    const Radius big = Radius.circular(24);
-    const Radius tail = Radius.circular(6);
+    final _ChatSurface colors = _ChatSurface.of(context);
+    final Color fill = fromUser ? colors.user : colors.neutral;
+    final Color foreground = fromUser ? colors.onUser : colors.onNeutral;
+    const Radius big = Radius.circular(22);
+    const Radius tail = Radius.circular(8);
     final double maxWidth = MediaQuery.sizeOf(context).width * 0.78;
     // 新消息挂载时弹入（淡入 + 弹簧上移）；已显示的气泡 rebuild 不重播。
     // 不包 FushiEntranceScope：窗口常开，对话里每条新消息都该有进场。
@@ -758,7 +975,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
     return Align(
       alignment: fromUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Padding(
-        padding: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.only(top: 14),
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: maxWidth < 640 ? maxWidth : 640,
@@ -775,7 +992,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
               border: border,
             ),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
               child: DefaultTextStyle.merge(
                 style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                   color: foreground,
@@ -790,36 +1007,54 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
     );
   }
 
+  Key _optionKey(VideoAcquisitionQuestion q, VideoAcquisitionOption o) =>
+      ValueKey<String>('ai-video-acquire-option-${q.slot.name}-${o.id}');
+
   Widget _questionChips(BuildContext context, VideoAcquisitionQuestion q) {
+    final bool confirm = _confirmsResource(q);
     final List<Widget> chips = <Widget>[
       // hint 已经拼进 label，不再另套 Tooltip：hint 为空时那是一个悬停出空气泡的
       // 提示框，有 hint 时又是同一句话说两遍。
-      for (int i = 0; i < q.options.length; i++)
-        FushiActionChipControl(
-          key: ValueKey<String>(
-            'ai-video-acquire-option-${q.slot.name}-${q.options[i].id}',
+      for (final (int i, VideoAcquisitionOption option) in q.options.indexed)
+        // 「就这个 / 换一个版本」在条件面板上，这里只剩其它选项。
+        if (confirm &&
+            (option.id == kVideoAcquisitionOptionConfirm ||
+                option.id == kVideoAcquisitionOptionNext))
+          ...const <Widget>[]
+        else if (q.slot == VideoAcquisitionSlot.work &&
+            _workCandidateIndex(option) != null)
+          _workCandidate(
+            context,
+            q,
+            option,
+            preselected: q.preselectedIndex == i,
+          )
+        else
+          FushiActionChipControl(
+            key: _optionKey(q, option),
+            avatar: q.preselectedIndex == i
+                ? const FushiIcon(FushiIcons.star, size: 16)
+                : null,
+            label: Text(switch (option.hint) {
+              null => _optionLabel(q.slot, option),
+              final String hint => '${_optionLabel(q.slot, option)} · $hint',
+            }),
+            onPressed: _state.busy
+                ? null
+                : () => unawaited(_choose(q, option.id)),
           ),
-          avatar: q.preselectedIndex == i
-              ? const FushiIcon(FushiIcons.star, size: 16)
-              : null,
-          label: Text(switch (q.slot == VideoAcquisitionSlot.work
-              ? _workHint(q.options[i])
-              : q.options[i].hint) {
-            null => _optionLabel(q.slot, q.options[i]),
-            final String hint =>
-              '${_optionLabel(q.slot, q.options[i])} · $hint',
-          }),
-          onPressed: _state.busy
-              ? null
-              : () => unawaited(_choose(q, q.options[i].id)),
-        ),
     ];
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Wrap(spacing: 8, runSpacing: 8, children: chips),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: chips,
+          ),
           if (q.rememberToggle)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -837,6 +1072,83 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  /// 选项对应第几个作品候选；「都不是」之类的动作项为 null。
+  int? _workCandidateIndex(VideoAcquisitionOption o) {
+    final int? index = int.tryParse(o.id);
+    return index != null &&
+            index >= 0 &&
+            index < _state.workCandidateCategories.length
+        ? index
+        : null;
+  }
+
+  /// 一个作品候选：海报 + 作品名 + 年份 / 类别；AI 倾向的那部带勾并描主题色边。
+  Widget _workCandidate(
+    BuildContext context,
+    VideoAcquisitionQuestion q,
+    VideoAcquisitionOption option, {
+    required bool preselected,
+  }) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final int index = _workCandidateIndex(option)!;
+    final String poster = index < _state.workCandidatePosters.length
+        ? _state.workCandidatePosters[index]?.trim() ?? ''
+        : '';
+    final String? hint = _workHint(option);
+    return SizedBox(
+      width: 310,
+      child: FushiPressScale(
+        scale: 0.98,
+        child: FushiCard(
+          key: _optionKey(q, option),
+          padding: const EdgeInsets.all(8),
+          borderRadius: BorderRadius.circular(18),
+          color: _ChatSurface.of(context).neutral,
+          borderColor: preselected ? cs.primary : null,
+          onTap: _state.busy ? null : () => unawaited(_choose(q, option.id)),
+          child: Row(
+            children: <Widget>[
+              _workPoster(poster, width: 56),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      _optionLabel(q.slot, option),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.fushiType.titleSmallEmphasized,
+                    ),
+                    if (hint != null)
+                      Text(
+                        hint,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.fushiType.bodySmall.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (preselected)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: FushiIcon(
+                    FushiIcons.filled(FushiIcons.success),
+                    size: 22,
+                    color: cs.primary,
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -988,6 +1300,10 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
             hintText: t.ai_video_acquire_input_hint,
             // 胶囊由外层 DecoratedBox 画；输入框本身无边框无填充。
             border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
+            filled: false,
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 20,
               vertical: 14,
@@ -1076,4 +1392,47 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
       ),
     );
   }
+}
+
+/// 对话面的成对色。Apple 与墨水屏取共享的 [FushiChatColors]；默认外观的定稿是「自己
+/// 说的 = 主题色实底，对方说的与条件面板 = 页面底上的一层浅底」。
+@immutable
+final class _ChatSurface implements FushiSkinStyle {
+  const _ChatSurface({
+    required this.user,
+    required this.onUser,
+    required this.neutral,
+    required this.onNeutral,
+  });
+
+  factory _ChatSurface._shared(BuildContext context) {
+    final FushiChatColors colors = FushiChatColors.of(context);
+    return _ChatSurface(
+      user: colors.userBubble,
+      onUser: colors.onUserBubble,
+      neutral: colors.neutralFill,
+      onNeutral: colors.onNeutralFill,
+    );
+  }
+
+  factory _ChatSurface.of(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_ChatSurface>(
+      context,
+      material: () => isEinkTheme(context)
+          ? _ChatSurface._shared(context)
+          : _ChatSurface(
+              user: cs.primary,
+              onUser: cs.onPrimary,
+              neutral: cs.surfaceContainerLowest,
+              onNeutral: cs.onSurface,
+            ),
+      apple: () => _ChatSurface._shared(context),
+    );
+  }
+
+  final Color user;
+  final Color onUser;
+  final Color neutral;
+  final Color onNeutral;
 }
