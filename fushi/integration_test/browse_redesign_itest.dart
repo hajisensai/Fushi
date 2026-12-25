@@ -83,14 +83,18 @@ void main() {
           HomePage.debugSelectTab!(HomeTab.browse);
           await _settle(tester, 12);
           for (final MapEntry<BrowseTab, String> tab in _pickers.entries) {
-            expect(
-              await focus.selectSegment(
-                find.byKey(const ValueKey<String>('browse-tier-tabs')),
-                tab.key,
-              ),
-              isTrue,
-              reason: '${look.name} ${size.key} 切到 ${tab.key.name}',
-            );
+            final Finder tiers = _segmentIn('browse-tier-tabs');
+            if (look.design == 'glass') {
+              // Apple 外观的一级在侧栏子项 / 大标题菜单里，走跨页跳转的同一个入口。
+              expect(tiers, findsNothing);
+              externalBrowseRequest.value = BrowseNavigationRequest(tab.key);
+            } else {
+              expect(
+                await focus.selectSegment(tiers, tab.key),
+                isTrue,
+                reason: '${look.name} ${size.key} 切到 ${tab.key.name}',
+              );
+            }
             await _settle(tester);
             final Finder domains = _segmentIn(tab.value);
             expect(domains, findsOneWidget);

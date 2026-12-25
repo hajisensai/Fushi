@@ -76,7 +76,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 ///
 /// 与设计系统无关：两套外观同一份版面，差别都在所用的公共组件里（左栏、搜索框、
 /// chip、可点面、按钮、提示块）。
-class MediaDiscoveryPage extends StatefulWidget {
+class MediaDiscoveryPage extends ConsumerStatefulWidget {
   const MediaDiscoveryPage({
     required this.kinds,
     this.navigation,
@@ -174,7 +174,7 @@ enum _GameTypeFilter {
   }
 }
 
-class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
+class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     with StateResourceScope<MediaDiscoveryPage> {
   /// 收窄到的媒体域；null = 本页全部域一起查（多域时的默认）。
   late DiscoveryMediaKind? _kind = widget.kinds.length > 1
@@ -1861,6 +1861,13 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
 
   @override
   Widget build(BuildContext context) {
+    // 「搜索 N 个来源」与「⋯」里的画质过滤选中项跟着这两项偏好走。
+    ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository prefs) =>
+            (prefs.discoveryDisabledSources, prefs.discoveryNyaaQualityFilter),
+      ),
+    );
     final Widget? navigation = widget.navigation;
     // 在库页 / 浏览外壳里：动作（AI / ⋯）登记进外壳的动作槽，画在浮动顶栏右侧
     // （[FushiPageHeader] 自己按可见性登记，切域随之替换）。外壳外排在搜索行末尾。

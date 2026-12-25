@@ -214,16 +214,17 @@ void main() {
         find.byKey(const ValueKey<String>('browse-download-settings')),
       );
       final Finder settings = find.byType(TorrentSettingsSection);
-      expect(settings, findsOneWidget);
+      // 设置页按分类拆成多段，逐段同宽。
+      expect(settings, findsWidgets);
       expect(
-        tester.getSize(settings).width,
+        tester.getSize(settings.first).width,
         // 设置页左边是分类目录。
         greaterThan(
           (downloadsSize.width - kBrowseRailWidth - kBrowseRailGap) * 0.9,
         ),
       );
       await _expectShot(tester, 'subscription-download-full-width-settings');
-      Navigator.of(tester.element(settings)).pop();
+      Navigator.of(tester.element(settings.first)).pop();
       await _pumpFrames(tester);
 
       final NavigatorState navigator = tester.state<NavigatorState>(

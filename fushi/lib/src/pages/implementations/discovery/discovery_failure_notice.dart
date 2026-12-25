@@ -1,4 +1,4 @@
-/// 来源失败的两种说法：部分失败的提示条、全部失败的整页提示。书 / 漫画 / 游戏共用。
+/// 来源失败的两种说法：部分失败的提示条、全部失败的整页提示。视频 / 书 / 漫画 / 游戏共用。
 ///
 /// 与设计系统无关：外观在 [FushiInlineNotice] / [FushiPlaceholderMessage] 里。
 library;
@@ -16,7 +16,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 
 /// 部分来源失败：别的来源的结果照常列着，这里点名是谁、给重试。撞限流时说「等一会
-/// 儿」，不说「连不上」（BUG-2430）。[displayNameFor] 印展示名而不是接线 id。
+/// 儿」，没配置 / 没授权时说「不可用」，都不说「连不上」（BUG-2430）。[displayNameFor] 印展示名而不是接线 id。
 class DiscoveryFailureNotice extends StatelessWidget {
   const DiscoveryFailureNotice({
     required this.failures,
@@ -31,10 +31,17 @@ class DiscoveryFailureNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool limited = failures.every(
-      (ExternalProviderFailure f) =>
-          f.kind == ExternalProviderFailureKind.rateLimited ||
-          f.kind == ExternalProviderFailureKind.quotaExceeded,
+    // 网络之外的原因（限流、没配置 / 没授权）说「连不上」是错的：点名 + 说清性质。
+    final bool offline = failures.any(
+      (ExternalProviderFailure f) => switch (f.kind) {
+        ExternalProviderFailureKind.rateLimited ||
+        ExternalProviderFailureKind.quotaExceeded ||
+        ExternalProviderFailureKind.unavailable ||
+        ExternalProviderFailureKind.unauthorized ||
+        ExternalProviderFailureKind.forbidden ||
+        ExternalProviderFailureKind.unsupported => false,
+        _ => true,
+      },
     );
     final String names = <String>{
       for (final ExternalProviderFailure f in failures)
@@ -43,10 +50,10 @@ class DiscoveryFailureNotice extends StatelessWidget {
     return FushiInlineNotice(
       severity: FushiNoticeSeverity.warning,
       icon: FushiIcons.cloudOff,
-      title: limited ? names : null,
-      message: limited
-          ? discoveryProviderWarningMessage(failures)
-          : t.discovery_source_failed_notice(source: names),
+      title: offline ? null : names,
+      message: offline
+          ? t.discovery_source_failed_notice(source: names)
+          : discoveryProviderWarningMessage(failures),
       actions: <Widget>[
         FushiTextButton(
           key: const ValueKey<String>('discovery_warning_retry'),

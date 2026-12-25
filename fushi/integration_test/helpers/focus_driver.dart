@@ -140,6 +140,18 @@ class FocusDriver {
     return focusUntil(() => _focusOwns(target), maxSteps: maxSteps);
   }
 
+  /// 用 Shift+Tab 往回走到 [target] 子树内。
+  Future<bool> focusBackTo(Finder target, {int maxSteps = 80}) async {
+    for (int i = 0; i < maxSteps; i++) {
+      if (_focusOwns(target)) return true;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump(_settle);
+    }
+    return _focusOwns(target);
+  }
+
   /// Requests a concrete [Focus] node attached to [target].
   ///
   /// This is a fallback for custom app focus targets whose owning node may be
@@ -320,7 +332,12 @@ class FocusDriver {
         tester.widget<FushiAdjustableSegmented<Object>>(segmented);
     final int target = current().values.indexOf(value);
     if (target < 0) return false;
-    if (!await focusWidget(segmented)) return false;
+    // 页头在 Tab 序里排在内容前面，而内容可能是不断续页的信息流：往后走永远绕不回来，
+    // 所以先往后试几步，再用 Shift+Tab 往回走（真实键盘用户的同一条路）。
+    if (!await focusUntil(() => _focusOwns(segmented), maxSteps: 4) &&
+        !await focusBackTo(segmented)) {
+      return false;
+    }
     await adjust(steps: target - current().values.indexOf(current().selected));
     for (int i = 0; i < maxSettleFrames; i++) {
       if (current().selected == value) return true;

@@ -1254,9 +1254,17 @@ void main() {
     );
     // BUG-2430：横幅印的是用户可见来源名，不是接线用的 provider id。
     expect(find.text('bangumi'), findsNothing);
-    expect(find.text('BANGUMI'), findsOneWidget);
-    // timeout 属于「暂时失败」，不该说成「暂不可用」。
-    expect(find.text(t.video_discovery_provider_failed), findsOneWidget);
+    // timeout 属于「暂时失败」，说「连不上」并给重试，不该说成「暂不可用」。
+    expect(
+      find.text(t.discovery_source_failed_notice(source: 'BANGUMI')),
+      findsOneWidget,
+    );
+    final int before = controller.requests.length;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('discovery_warning_retry')),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.requests.length, greaterThan(before));
   });
 
   testWidgets('限流失败说的是稍后再试，不是来源不可用', (WidgetTester tester) async {

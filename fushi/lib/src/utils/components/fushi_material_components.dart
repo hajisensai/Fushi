@@ -2920,6 +2920,7 @@ class _FushiPageHeaderRowState extends State<_FushiPageHeaderRow> {
       _claimedSlot = slot;
     }
     if (slot == null) return;
+    assert(_debugCheckHeaderActions(widget.actionItems));
     // 可见 = 没被保活外壳停帧（TickerMode）且不在 IndexedStack 的隐藏子区里
     // （[Visibility]，IndexedStack 不停帧）。两者都建立依赖，变化时本页头重建、
     // 重新登记。
@@ -3357,6 +3358,21 @@ int fushiHeaderMinCollapsed(BuildContext context, int actionCount) =>
     ? math.max(0, actionCount - kFushiAppleIosHeaderMaxActions)
     : 0;
 
+/// 页头动作只收得进「⋯」的是 [FushiIconButton]（菜单项从它的图标 + 文案派生）。
+/// [FushiIconButtonControl] 派生不出菜单项，放不下时只能横滑、右侧按钮被藏起
+/// 来（用户 2026-11-25 合集页实报）：页面顶栏动作一律用 [FushiIconButton]。
+///
+/// 排版（[fushiResolveHeaderActions]）与登记进外壳动作槽（[FushiPageHeader]）两处都查：
+/// 只在排版时查，没挂外壳顶栏的页面测试会漏过去，到真 app 里才整块红屏。
+bool _debugCheckHeaderActions(List<Widget> actions) {
+  assert(
+    !actions.any((Widget action) => action is FushiIconButtonControl),
+    'Header actions must be FushiIconButton, not FushiIconButtonControl: '
+    'only FushiIconButton can collapse into the overflow menu.',
+  );
+  return true;
+}
+
 /// 页头 / 顶栏动作行的**唯一**自适应收纳判据（[FushiPageHeader]、外壳动作组
 /// [FushiShellHeaderActions]、自带 AppBar 的页面共用；M3E 与 Apple 同一套）。
 ///
@@ -3389,14 +3405,7 @@ FushiResolvedHeaderActions fushiResolveHeaderActions(
   bool collapsePinned = false,
   FushiHeaderOverflowFit? fit,
 }) {
-  // 页头动作只收得进「⋯」的是 [FushiIconButton]（菜单项从它的图标 + 文案派生）。
-  // [FushiIconButtonControl] 派生不出菜单项，放不下时只能横滑、右侧按钮被藏起
-  // 来（用户 2026-11-25 合集页实报）：页面顶栏动作一律用 [FushiIconButton]。
-  assert(
-    !actions.any((Widget action) => action is FushiIconButtonControl),
-    'Header actions must be FushiIconButton, not FushiIconButtonControl: '
-    'only FushiIconButton can collapse into the overflow menu.',
-  );
+  assert(_debugCheckHeaderActions(actions));
   // 页面自带的「⋯」：它的项展开进动作行（[flat]），记下每项在行里的位置与
   // 「⋯」该落的位置（紧跟在它的项后面，即它原来的位置）。
   final int pageMoreAt = actions.indexWhere(

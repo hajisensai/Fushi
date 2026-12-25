@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
     as discovery;
 import 'package:fushi/src/media/video/airing_calendar_loader.dart';
 import 'package:fushi/src/pages/implementations/discovery/airing_today_shelf.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_failure_notice.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_poster_card.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_scroll_top_fade.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
@@ -938,10 +939,19 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
         const SliverToBoxAdapter(child: FushiFloatingChromeInsetSpacer()),
         if (_failures.isNotEmpty)
           SliverToBoxAdapter(
-            child: DiscoveryProviderWarningBanner(
-              key: const ValueKey<String>('video-discovery-provider-warning'),
-              failures: _failures,
-              displayNameFor: _controller.displayNameFor,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                discoveryPageInset(context),
+                8,
+                discoveryPageInset(context),
+                0,
+              ),
+              child: DiscoveryFailureNotice(
+                key: const ValueKey<String>('video-discovery-provider-warning'),
+                failures: _failures,
+                displayNameFor: _controller.displayNameFor,
+                onRetry: () => unawaited(_reload()),
+              ),
             ),
           ),
         if (!searchMode)

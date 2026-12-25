@@ -5,6 +5,7 @@ import 'package:fushi/src/models/preferences_repository.dart'
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -381,11 +382,11 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
           key: const ValueKey<String>('manga-discovery-ai-acquire'),
           onPressed: () => onAi(_searchController.text),
         ),
-      FushiIconButtonControl(
+      FushiIconButton(
         key: const ValueKey<String>('manga_discovery_refresh'),
         tooltip: t.refresh,
-        onPressed: _refresh,
-        icon: const FushiIcon(FushiIcons.refresh),
+        onTap: _refresh,
+        icon: FushiIcons.refresh,
       ),
       if (manage != null || connect != null)
         FushiOverflowMenu<VoidCallback>(
@@ -466,6 +467,10 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
 
   @override
   Widget build(BuildContext context) {
+    // 「⋯ › 连接服务器」随在线服务模块开关出现 / 消失。
+    if (!_injected) {
+      ref.watch(appProvider.select((AppModel m) => m.moduleVisibility));
+    }
     final MangaSourceCatalog catalog = _catalog();
     final List<MangaDiscoverySourceFeed> feeds = _sourceFeeds();
     // 选中的来源被停用/卸载后自动回落到「全部来源」：把它算成派生值而不是在

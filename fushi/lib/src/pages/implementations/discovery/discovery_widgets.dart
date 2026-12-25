@@ -19,7 +19,6 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -105,55 +104,6 @@ String discoveryProviderWarningMessage(List<ExternalProviderFailure> failures) {
     return t.video_discovery_provider_warning;
   }
   return t.video_discovery_provider_failed;
-}
-
-/// 部分来源失败时压在结果上方的横幅：失败性质文案 + 失败来源的**展示名**。
-///
-/// 只在「还有结果可看」时用；一个来源都没成功时调用方应换成整页
-/// `FushiPlaceholderMessage` + 重试，而不是一条横幅压着空列表。
-class DiscoveryProviderWarningBanner extends StatelessWidget {
-  const DiscoveryProviderWarningBanner({
-    required this.failures,
-    required this.displayNameFor,
-    super.key,
-  });
-
-  final List<ExternalProviderFailure> failures;
-
-  /// [ExternalProviderFailure.providerId] -> 用户可见来源名。印品牌名而不是接线用
-  /// 的 id（BUG-2430）。
-  final String Function(String providerId) displayNameFor;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Set<String> providerNames = <String>{
-      for (final ExternalProviderFailure failure in failures)
-        displayNameFor(failure.providerId),
-    };
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        tokens.spacing.page,
-        tokens.spacing.gap,
-        tokens.spacing.page,
-        0,
-      ),
-      child: FushiInlineNotice(
-        severity: FushiNoticeSeverity.warning,
-        icon: Icons.cloud_off_outlined,
-        message: discoveryProviderWarningMessage(failures),
-        trailing: providerNames.isEmpty
-            ? null
-            : Text(
-                providerNames.join(' · '),
-                style: tokens.type.metadata,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.end,
-              ),
-      ),
-    );
-  }
 }
 
 /// 列表尾：翻页加载中给转圈，否则留一段页尾空白。

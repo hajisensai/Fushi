@@ -9,6 +9,11 @@ import 'package:fushi/src/media/manga/discovery/manga_discovery_source_feeds.dar
 import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/utils/components/browse_rail.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiShellHeaderActions;
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
+    show FushiShellActionsSlot, FushiShellTitleScope;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiSkeletonShimmer;
 import 'package:fushi_core/fushi_core.dart';
@@ -713,6 +718,43 @@ void main() {
     await tester.tap(refresh);
     await tester.pumpAndSettle();
     expect(calls, 2);
+  });
+
+  // 真 app 里动作登记进外壳顶栏：每一颗都得收得进「⋯」，否则顶栏整块红屏。
+  testWidgets('浏览外壳里刷新登记进顶栏动作槽', (WidgetTester tester) async {
+    final FushiShellActionsSlot slot = FushiShellActionsSlot();
+    addTearDown(slot.dispose);
+    await tester.pumpWidget(
+      wrap(
+        FushiShellTitleScope(
+          title: '',
+          actionsSlot: slot,
+          child: MangaDiscoveryPage(
+            embedded: true,
+            sourceFeedsOverride: <MangaDiscoverySourceFeed>[
+              MangaDiscoverySourceFeed(
+                id: 'ok',
+                name: '好源',
+                language: 'ja',
+                loadPopular: () async => <MangaDiscoverySourceItem>[
+                  _item('作品'),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final FushiShellHeaderActions actions =
+        slot.actions! as FushiShellHeaderActions;
+    expect(
+      actions.actions.whereType<FushiIconButton>().map(
+        (FushiIconButton b) => b.key,
+      ),
+      contains(const ValueKey<String>('manga_discovery_refresh')),
+    );
   });
 
   // 平台 / 合规：装不了扩展的平台（iOS）不引导去装扩展。

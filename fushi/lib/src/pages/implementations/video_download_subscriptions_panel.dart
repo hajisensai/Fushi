@@ -230,10 +230,6 @@ class _VideoDownloadSubscriptionsPanelState
     }
   }
 
-  int get _autoDisableDays => readVideoDownloadSubscriptionAutoDisableDays(
-    ref.read(preferencesRepositoryProvider),
-  );
-
   Future<void> _setAutoDisableDays(int days) async {
     await writeVideoDownloadSubscriptionAutoDisableDays(
       ref.read(preferencesRepositoryProvider),
@@ -407,6 +403,11 @@ class _VideoDownloadSubscriptionsPanelState
             )
           : const FushiLoadingView();
     }
+    final int autoDisableDays = ref.watch(
+      preferencesRepositoryProvider.select(
+        readVideoDownloadSubscriptionAutoDisableDays,
+      ),
+    );
     return VideoDownloadSubscriptionsView(
       subscriptions: subscriptions,
       items: _items,
@@ -419,7 +420,7 @@ class _VideoDownloadSubscriptionsPanelState
       onDelete: _delete,
       onEdit: _edit,
       onRetryEpisode: _retryEpisode,
-      autoDisableDays: _autoDisableDays,
+      autoDisableDays: autoDisableDays,
       onAutoDisableDaysChanged: _setAutoDisableDays,
       onOpenSettings: widget.onOpenSettings,
       onOpenDiscover: widget.onOpenDiscover,
