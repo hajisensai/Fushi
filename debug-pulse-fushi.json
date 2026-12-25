@@ -1,12 +1,42 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T07:34:08Z",
+ "generatedAt": "2026-12-25T08:34:42Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "a897e95adfd1e38eaa3b996c1adc0540f00ae7d6",
-  "seq": 40297
+  "sha": "046a4d05296871042b4cbf0b38a6cf059a151516",
+  "seq": 40304
  },
  "builds": [
+  {
+   "seq": 40297,
+   "version": "3.4.2",
+   "sha": "a897e95adfd1e38eaa3b996c1adc0540f00ae7d6",
+   "unknown": false,
+   "publishedAt": "2026-12-25T08:34:09Z",
+   "testflight": true,
+   "baseSeq": 40247,
+   "prs": [
+    5840,
+    5835
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51745192118"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 40247,
    "version": "3.4.2",
@@ -74,7 +104,7 @@
    "sha": "613a4e6b72f4bae3b22518d5e43a1f63454317d0",
    "unknown": false,
    "publishedAt": "2026-12-25T05:21:17Z",
-   "testflight": true,
+   "testflight": false,
    "baseSeq": 40183,
    "prs": [
     5834
@@ -91,42 +121,49 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51720289198"
     }
    }
   }
  ],
  "pending": {
-  "headSha": "a897e95adfd1e38eaa3b996c1adc0540f00ae7d6",
-  "headSeq": 40297,
+  "headSha": "046a4d05296871042b4cbf0b38a6cf059a151516",
+  "headSeq": 40304,
   "prs": [
-   5840,
-   5835
+   5841
   ],
-  "direct": [],
+  "direct": [
+   {
+    "sha": "046a4d05296871042b4cbf0b38a6cf059a151516",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on a60197d56 [skip ci]"
+   }
+  ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51745192118"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51753797572"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51745192117"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51753797641"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51745192117"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51753797641"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51745192117"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51753797641"
    }
   }
  },
@@ -174,6 +211,15 @@
    "mergedAt": "2026-12-25T07:10:37Z",
    "additions": 2343,
    "deletions": 250,
+   "labels": []
+  },
+  "5841": {
+   "number": 5841,
+   "title": "启用安卓补丁引擎，修好 BUG 撞号收口",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T08:16:29Z",
+   "additions": 1675,
+   "deletions": 682,
    "labels": []
   }
  }
