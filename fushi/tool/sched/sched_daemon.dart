@@ -4289,7 +4289,10 @@ class SchedDaemon {
           if (!n.local) unavailable.add(n.name);
         case SchedWaitKind.slots:
           if (n.local) {
-            localWhy = 'all $slots local slots busy';
+            // Or as many runs of other repositories as it takes at once.
+            localWhy = w.why == 'all ${n.slots} slots busy'
+                ? 'all $slots local slots busy'
+                : w.why;
           } else {
             remoteSlots.add(n.name);
             remoteMayFree = true;
