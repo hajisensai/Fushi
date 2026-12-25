@@ -1234,7 +1234,7 @@ Set<String> _needsOfNames(List<_Tok> toks, Map<String, Set<String>> entries) =>
 /// What the declarations a suite imports need of the host's session (the
 /// [DistHostExecutable.onlyOn] entries: follow a link it makes, seal with
 /// DPAPI, ask WMI), read from their own code: a suite that never writes the
-/// word needs it all the same when it calls a function that does (BUG-6503:
+/// word needs it all the same when it calls a function that does (BUG-6861:
 /// openHeavyAnalyzeVia makes a junction; a refused vault swallowed by the code
 /// under test left no error to tell by).
 ///

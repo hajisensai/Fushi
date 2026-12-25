@@ -1,4 +1,4 @@
-## BUG-6503 · 合并门把节点的毛病判成新红：ssh 会话用不了 DPAPI、测试进程没起来
+## BUG-6861 · 合并门把节点的毛病判成新红：ssh 会话用不了 DPAPI、测试进程没起来
 - **报告**：2026-12-25，合并 #5835 时合并门两处伪红。unit 6 在 wight-win 上 `tracking_plugin_manager_test` 红 4 条，报 `Bad state: 系统拒绝保护凭据密钥`，同一文件在 wight-mac 重跑全过。unit 5 `heavy_analyze_path_test` 4 条（errno 448，其中一条改写后没了 errno）、unit 1 `bangumi_token_migration_test`（凭据写失败被产品代码吞掉，报错里看不出来）同类。unit 8 在本机 `popup_summary_mouse_focus_test` 报 `Connection closed before test suite loaded`，一条断言没跑。
 - **真实性 / 根因**：真 bug，两处。
   - 这句报错来自 `native/fushi_music/src/plugin/vault.rs` `data_key`：插件第一次存凭据时用 `CryptProtectData` 封装数据密钥，用密钥登录的 ssh 会话被系统拒绝（同 BUG-6497）。`dist_plan.dart` 的 `dpapi` 登记项只认安全存储那一处代码和英文报错，插件引擎的测试一条都没认出来，按报错兜底也没接住。

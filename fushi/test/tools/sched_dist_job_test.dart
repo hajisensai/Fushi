@@ -1428,7 +1428,7 @@ void main() {
     for (final bool again in <bool>[false, true]) {
       test('a suite whose test process died before it loaded is run once more, '
           'on this node too, by itself (${again ? 'dies again: red' : 'green'}) '
-          '(BUG-6503)', () async {
+          '(BUG-6861)', () async {
         makeRepo();
         final FakeLocal local = FakeLocal(
           gone: 'c_test.dart',
