@@ -69,11 +69,11 @@ class KavitaProgressSync {
     int? agreedPage,
     int? ruledPage,
     bool declined = false,
-    int? heldPage,
     int? restingPage,
     bool pageCountVerified = true,
     int Function()? nowMs,
     this.onPushed,
+    this.onSending,
     this.onServerNewer,
     this.onPageCountMismatch,
     this.onPushFailed,
@@ -85,7 +85,6 @@ class KavitaProgressSync {
        _agreed = agreedPage,
        _ruled = ruledPage,
        _declined = declined,
-       _held = heldPage,
        _restingPage = restingPage,
        _pageCountVerified = pageCountVerified,
        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
@@ -102,6 +101,10 @@ class KavitaProgressSync {
   final Duration debounce;
   final List<Duration> retryBackoff;
   final KavitaPushedCallback? onPushed;
+
+  /// 马上要把这一页发给服务器：先把它存下（失败就不发，按推送失败重排），答复丢了又重启才
+  /// 认得出服务器上那一页可能是自己写的。
+  final Future<void> Function(int page)? onSending;
 
   /// 服务器停着的页不是本机认得的、这次没推时回调，参数是服务器当前进度。调用方据此当场
   /// 问用户，再用 [acceptRuling] / [adoptServerPage] 让本会话恢复推送；不处理则每次翻页都会
@@ -129,11 +132,6 @@ class KavitaProgressSync {
   /// 之后的翻页不是选择，本地进度照常由阅读器保存，下次打开再问。
   bool _declined;
 
-  /// 采用了服务器停着的这一页，但有声书没能一起过来：按下播放，正文会被带回音频的旧章。
-  /// 用户自己从这里翻走之前它不算一致的页，音频带出来的页因此要先问，不静默盖掉服务器。
-  int? _held;
-  int? get heldPage => _held;
-
   /// 正在等阅读器跳到服务器的页（[adoptServerPage]）：此刻报上来的页都不是用户翻的，也不推。
   bool _adopting = false;
 
@@ -149,6 +147,9 @@ class KavitaProgressSync {
 
   /// 待推的不是用户翻出来的，是 [offerLocalPage] 交来的本地页。
   bool _pendingUnturned = false;
+
+  /// 待推的页是没跟过来的有声书带出来的：服务器哪怕还停在一致的页，也先问再推。
+  bool _pendingLedByAudio = false;
 
   /// 用户还没翻过页时停着的页：打开、关书、换章补报上来的它不是翻页，不往外推。要推的
   /// 本地页由打开时的裁决经 [offerLocalPage] 交来。
@@ -171,9 +172,8 @@ class KavitaProgressSync {
   bool get hasPending => _pendingPage != null || _needsMarkRead;
   int get failureCount => _failures;
 
-  /// 两侧上次一致的页：本会话期间确认的比接手时的基线新。[heldPage] 未落定时没有。
-  int? get agreedPage =>
-      _held != null ? null : _ownership.confirmedPage ?? _agreed;
+  /// 两侧上次一致的页：本会话期间确认的比接手时的基线新。
+  int? get agreedPage => _ownership.confirmedPage ?? _agreed;
 
   /// 本会话期间已有写入被服务器确认：开章时读到的两侧状态都过时了。
   bool get hasConfirmed => _ownership.confirmedPage != null;
@@ -190,7 +190,6 @@ class KavitaProgressSync {
 
   /// 读到两侧都停在 [page]：它就是一致的页。
   void confirmInSync(int page) {
-    _held = null;
     _ownership.confirmAgreed(page);
     acceptRuling();
   }
@@ -200,13 +199,10 @@ class KavitaProgressSync {
   ///
   /// 顺序不能反：先认作一致、阅读器却没跳，它下一次报旧位置就会被当成用户翻的页推上去，盖掉
   /// 用户刚选的那一边。
-  ///
-  /// [hold]（跳完再问）为 true 时只算采用、不认作一致，见 [heldPage]。
   Future<bool> adoptServerPage(
     int page, {
     required Future<bool> Function() jump,
     required Future<bool> Function() land,
-    bool Function()? hold,
   }) async {
     if (_disposed || _adopting) return false;
     _adopting = true;
@@ -219,12 +215,7 @@ class KavitaProgressSync {
     } finally {
       _adopting = false;
       if (adopted) {
-        if (hold?.call() ?? false) {
-          _held = page;
-          acceptRuling();
-        } else {
-          confirmInSync(page);
-        }
+        confirmInSync(page);
         _dropPending();
         _needsMarkRead = false;
         _turned = false;
@@ -241,7 +232,6 @@ class KavitaProgressSync {
   void acceptRuling({int? ruledPage}) {
     _rulings++;
     _ruled = ruledPage;
-    if (ruledPage != null) _held = null;
     if (_pendingUnturned) _dropPending();
   }
 
@@ -263,11 +253,14 @@ class KavitaProgressSync {
 
   /// 把本地的 [page] 交给本会话去推（裁决要推本地；或打开时没对上账：接手时旧会话没推
   /// 出去的页已经作废，不交过来就没人推它了）。推之前照常校验。
-  void offerLocalPage(int page) {
+  ///
+  /// [ledByAudio] 同 [reportPage]。
+  void offerLocalPage(int page, {bool ledByAudio = false}) {
     if (_muted || _pendingPage != null) return;
     if (_alreadyAgreed(page)) return;
     _pendingPage = page;
     _pendingUnturned = true;
+    _pendingLedByAudio = ledByAudio;
     _schedule(debounce);
   }
 
@@ -275,17 +268,21 @@ class KavitaProgressSync {
     _pendingPage = null;
     _pendingScrollId = null;
     _pendingUnturned = false;
+    _pendingLedByAudio = false;
   }
 
   /// 翻页上报（防抖）。[atLanding] = 还停在打开时的落点（落库 / 关书 / 换章的补报）：落点
   /// 可能与本地存的页不同（读完的章从头看），但同样不是翻页。翻走过再翻回来的照常算。
   ///
   /// [readToEnd] = 从这一页往后翻出了本章：只有一屏的章没有别的页可翻，也算翻页。
+  ///
+  /// [ledByAudio] = 不是用户翻到的，是没跟着采用过来的有声书带过去的：先问再推。
   void reportPage(
     int page, {
     String? bookScrollId,
     bool atLanding = false,
     bool readToEnd = false,
+    bool ledByAudio = false,
   }) {
     if (_muted) return;
     if (page < 0) return;
@@ -293,7 +290,7 @@ class KavitaProgressSync {
       if (!readToEnd && (atLanding || page == _restingPage)) return;
       _turned = true;
     }
-    if (page == _held || (_alreadyAgreed(page) && !_needsMarkRead)) {
+    if (_alreadyAgreed(page) && !_needsMarkRead) {
       // 翻回已推的页：撤销可能排队的旧页。
       _dropPending();
       _timer?.cancel();
@@ -302,6 +299,7 @@ class KavitaProgressSync {
     _pendingPage = page;
     _pendingScrollId = bookScrollId;
     _pendingUnturned = false;
+    _pendingLedByAudio = ledByAudio;
     _schedule(debounce);
   }
 
@@ -335,6 +333,7 @@ class KavitaProgressSync {
     final int lastPage = target.totalPages - 1;
     if (page == null && !_needsMarkRead) return !superseded;
     final String? scrollId = _pendingScrollId;
+    final bool ledByAudio = _pendingLedByAudio;
     final int rulings = _rulings;
     try {
       if (!_pageCountVerified) {
@@ -364,6 +363,7 @@ class KavitaProgressSync {
                     // 用户裁决过可以覆盖的那一页，与一致的页同等对待。
                     agreedPage: serverPage == _ruled ? _ruled : agreedPage,
                     unansweredPages: unansweredPages,
+                    ledByAudio: ledByAudio && serverPage != _ruled,
                   ) !=
                   KavitaSyncAction.pushLocal) {
             // 别的设备动过：这一页不推，之后每次也都重新核对。
@@ -372,6 +372,8 @@ class KavitaProgressSync {
             onServerNewer?.call(server);
             return false;
           }
+          await onSending?.call(page);
+          if (rulings != _rulings) return await _flushOnce();
           _ownership.sending(page);
           await _api.saveProgress(
             KavitaProgress(
@@ -385,7 +387,6 @@ class KavitaProgressSync {
           );
         }
         _ownership.confirmAgreed(page);
-        _held = null;
         _ruled = null;
         // 只清掉刚推出去的这一页；推送期间又翻页会写进 _pendingPage。
         if (_pendingPage == page) _dropPending();

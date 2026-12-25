@@ -432,12 +432,17 @@ class KavitaBookService {
         return bindings.adoptServerPage(
           row,
           page: remote.pageNum.clamp(0, lastSection),
+          audioBehind: true,
           serverAt: serverAt,
           decidedAgainst: local,
         );
       case KavitaSyncAction.inSync:
         if (binding.lastPushedPage != remote.pageNum) {
-          await bindings.confirmAgreed(bookKey, remote.pageNum);
+          await bindings.confirmAgreed(
+            bookKey,
+            remote.pageNum,
+            section: local?.sectionIndex,
+          );
         }
         return false;
       case KavitaSyncAction.none:
@@ -903,17 +908,21 @@ class KavitaBookService {
         ? null
         : await _db.getReaderPosition(row.uid);
     if (local == null) return _Settled.yes;
+    final int page = binding.pageAt(local.sectionIndex);
+    final bool unmoved = page == (binding.lastPushedPage ?? 0);
     final KavitaApi? api = _apiFor?.call(binding.serverConfigId);
-    // 有推送没得到答复时，服务器可能还停在本机翻走了的那一页，得先对上。
-    if (local.sectionIndex == (binding.lastPushedPage ?? 0) &&
-        (api == null ||
-            RemoteProgressOwnership.join(
-              api,
-              binding.chapterId,
-            ).unansweredPages.isEmpty)) {
-      return _Settled.yes;
+    // 服务器都删了：没停在一致的页、或有推送没得到答复，都对不上账。
+    if (api == null) {
+      return unmoved && binding.unansweredPages.isEmpty
+          ? _Settled.yes
+          : _Settled.notNow;
     }
-    if (api == null) return _Settled.notNow;
+    final RemoteProgressOwnership ownership = RemoteProgressOwnership.join(
+      api,
+      binding.chapterId,
+    )..recallUnanswered(binding.unansweredPages);
+    // 有推送没得到答复时，服务器可能还停在本机翻走了的那一页，得先对上。
+    if (unmoved && ownership.unansweredPages.isEmpty) return _Settled.yes;
     // 上面读位置的功夫可能刚被打开：读到的位置随时过时，不推。这里到建推送器之间没有
     // 异步间隙，之后才打开的书会接手写入，让这次推送作废。
     if (KavitaOpenBooks.isOpen(row.bookKey)) return _Settled.notNow;
@@ -929,10 +938,13 @@ class KavitaBookService {
       debounce: Duration.zero,
       agreedPage: binding.lastPushedPage,
       pageCountVerified: false,
+      ownership: ownership,
       nowMs: _nowMs,
+      onSending: (int page) => bindings.noteSending(row.bookKey, page),
     );
     try {
-      sync.offerLocalPage(local.sectionIndex);
+      // 音频带回来的旧章要用户点头才能盖掉服务器：这里没人可问，推不成、书留着。
+      sync.offerLocalPage(page, ledByAudio: binding.audioBehind);
       final bool pushed = await sync.flush().timeout(
         _pushTimeout,
         onTimeout: () => false,
@@ -941,7 +953,8 @@ class KavitaBookService {
       if (!pushed) return _Settled.notNow;
       await bindings.confirmAgreed(
         row.bookKey,
-        local.sectionIndex,
+        page,
+        section: local.sectionIndex,
         pushed: true,
       );
       return _Settled.yes;

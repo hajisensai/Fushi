@@ -295,6 +295,7 @@ class KavitaMangaSyncSession {
       bookUid: bookUid,
       nowMs: now,
     );
+    ownership.recallUnanswered(ledger.unansweredPages(chapterKey));
     int? agreedPage = ownership.confirmedPage ?? ledger.agreedPage(chapterKey);
     int? adoptedPage;
     int? ruledPage;
@@ -369,6 +370,7 @@ class KavitaMangaSyncSession {
       nowMs: now,
       onPushed: (int page, String? scrollId, int at) =>
           ledger.confirmAgreed(chapterKey, page),
+      onSending: (int page) => ledger.noteSending(chapterKey, page),
       onServerNewer: (KavitaProgress server) =>
           unawaited(session._askAboutServer(server)),
       onPushFailed: (Object error, StackTrace stack) => reportKavitaSyncFailure(

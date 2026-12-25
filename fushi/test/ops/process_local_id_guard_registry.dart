@@ -302,6 +302,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'voice slot name',
   'lib/src/media/kavita/kavita_manga_ledger.dart#InMemoryKavitaMangaSyncStampStore.stamps':
       'Kavita chapter key (remote)',
+  'lib/src/media/kavita/kavita_manga_ledger.dart#InMemoryKavitaMangaSyncStampStore.unanswered':
+      'Kavita chapter key (remote)',
   'lib/src/media/kavita/kavita_open_books.dart#KavitaOpenBooks._books':
       'persistent book key',
   'lib/src/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._mvPrints':

@@ -357,6 +357,8 @@ void main() {
   test('pref stamp store keeps the agreed page across records', () async {
     String stored = '';
     final PrefKavitaMangaSyncStampStore store = PrefKavitaMangaSyncStampStore(
+      readUnanswered: () => '',
+      writeUnanswered: (String _) async {},
       read: () => stored,
       write: (String v) async => stored = v,
     );
@@ -1027,6 +1029,8 @@ void main() {
 
     test('stamp write, with credentials redacted', () async {
       final PrefKavitaMangaSyncStampStore store = PrefKavitaMangaSyncStampStore(
+        readUnanswered: () => '',
+        writeUnanswered: (String _) async {},
         read: () => '',
         write: (String v) async => throw StateError(
           'write failed for https://kavita.example.com/x?apiKey=SECRET-KEY',
@@ -1077,6 +1081,8 @@ void main() {
   test('pref stamp store round-trips and caps its size', () async {
     String stored = '';
     final PrefKavitaMangaSyncStampStore store = PrefKavitaMangaSyncStampStore(
+      readUnanswered: () => '',
+      writeUnanswered: (String _) async {},
       read: () => stored,
       write: (String v) async => stored = v,
       maxEntries: 2,
@@ -1091,6 +1097,36 @@ void main() {
     expect(stored, isNot(contains('K')), reason: 'no credentials');
     stored = 'not json';
     expect(store.lastSyncAt('a', '2'), isNull);
+  });
+
+  test('没收到答复的页单独存一个键：记下、清掉、坏数据当空，不动同步基线', () async {
+    String stored = '';
+    String unanswered = '';
+    final PrefKavitaMangaSyncStampStore store = PrefKavitaMangaSyncStampStore(
+      read: () => stored,
+      write: (String v) async => stored = v,
+      readUnanswered: () => unanswered,
+      writeUnanswered: (String v) async => unanswered = v,
+    );
+    expect(store.unansweredPages('a', '1'), isEmpty, reason: '旧数据没有这个键');
+    await store.noteSending('a', '1', 9);
+    await store.noteSending('a', '1', 7);
+    await store.noteSending('a', '2', 3);
+    expect(store.unansweredPages('a', '1'), <int>{9, 7});
+    expect(jsonDecode(unanswered), <String, Object?>{
+      'a|1': <int>[9, 7],
+      'a|2': <int>[3],
+    });
+    await store.clearUnanswered('a', <String>['1', '404']);
+    expect(store.unansweredPages('a', '1'), isEmpty);
+    expect(store.unansweredPages('a', '2'), <int>{3});
+    await store.clearUnanswered('a', <String>['2']);
+    expect(unanswered, '');
+    expect(stored, '');
+    for (final String bad in <String>['not json', '[1]', '{"a|1":5}']) {
+      unanswered = bad;
+      expect(store.unansweredPages('a', '1'), isEmpty);
+    }
   });
 
   group('book deleted mid-sync is skipped, not an error', () {
@@ -1339,6 +1375,8 @@ void main() {
       int reads = 0;
       int writes = 0;
       final PrefKavitaMangaSyncStampStore pref = PrefKavitaMangaSyncStampStore(
+        readUnanswered: () => '',
+        writeUnanswered: (String _) async {},
         read: () {
           reads++;
           return value;

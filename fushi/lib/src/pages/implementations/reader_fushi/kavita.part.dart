@@ -30,7 +30,6 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
             },
         jumpTo: _jumpToKavitaSection,
         sectionHost: _sectionLayoutReady.future.then((_) => _resolveNavChapter),
-        holdLanding: true,
         onSyncPaused: () {
           if (mounted) showKavitaSyncPausedToast();
         },
@@ -113,7 +112,7 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
   /// 正文定在第 [index] 章：把音频也定到该章首句，播放 / 暂停照旧，返回音频是否在那一章。
   ///
   /// 该章没有句子、或音频定不过去时，[audioLeads]（正文正跟着它走）的停下，否则它念到下一句
-  /// 又把正文拉回旧章；之后再按播放的由 [KavitaEpubSyncSession.heldSection] 兜着，不静默上传。
+  /// 又把正文拉回旧章；之后再按播放的由 [KavitaEpubSyncSession.onAudioLed] 兜着，不静默上传。
   Future<bool> _bringAudioToSection(
     AudiobookPlayerController ctrl,
     int index, {
@@ -162,19 +161,17 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
         index;
   }
 
-  /// 开书时的位置是服务器那一侧刚落进来的：有声书也定到那一章，否则在播的马上把正文带回
-  /// 旧章，暂停着的一按播放就带回去，再把旧章推上去。
+  /// 采用了服务器的进度、有声书还没跟过来（刚采用的，或上次、后台采用时记下的）：把它也定到
+  /// 那一章，否则在播的马上把正文带回旧章，暂停着的一按播放就带回去。
   Future<void> _settleKavitaLandingOnOpen() async {
     final KavitaEpubSyncSession? sync = _session.kavitaSync;
-    final int? section = sync?.heldSection;
+    final int? section = sync?.audioBehindSection;
     if (sync == null || section == null) return;
     final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null || _audioIsInSection(ctrl, section)) {
       await sync.settleLanding();
       return;
     }
-    // 在这一章读过了、只是上次有声书没能过来：不再替用户挪音频。
-    if (!sync.landedUnread) return;
     if (_lyrics.pendingRestore && _firstCueOfSection(section) == null) {
       _lyrics.pendingRestore = false; // 歌词里没有这一章，留在正文。
     }

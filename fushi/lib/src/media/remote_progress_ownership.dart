@@ -75,15 +75,27 @@ class RemoteProgressOwnership {
     _lane.confirmed = page;
     _lane.confirmations++;
     _lane.unanswered.clear();
+    _lane.current = true;
   }
 
   /// 马上要把 [page] 发给服务器：收到答复（[confirmAgreed]）之前不知道送到没有。
-  void sending(int page) => _lane.unanswered.add(page);
+  void sending(int page) {
+    _lane.unanswered.add(page);
+    _lane.current = true;
+  }
 
   /// 发出去还没得到答复的页（还挂着的、答复丢了的）。服务器停在其中一页，可能是本机写的，
-  /// 也可能是别的设备：证明不了，只能说明「本机停在一致的页」不等于「本机没动过」。只在内存
-  /// 里，应用重启后就没有了。
+  /// 也可能是别的设备：证明不了，只能说明「本机停在一致的页」不等于「本机没动过」。应用重启
+  /// 后由存着的那一份接上（[recallUnanswered]）。
   Set<int> get unansweredPages => Set<int>.unmodifiable(_lane.unanswered);
+
+  /// 接上存着的 [pages]（上次运行时发出去、没得到答复的）。本次运行里已经发过或确认过的，
+  /// 内存里的更新，不接。
+  void recallUnanswered(Iterable<int> pages) {
+    if (_lane.current) return;
+    _lane.current = true;
+    _lane.unanswered.addAll(pages);
+  }
 
   /// 本句柄建立之后被服务器确认的最近一页，不论哪个会话写的（多半是旧会话挂住的推送
   /// 刚落地）；没有则 null。比调用方存着的旧基线新。
@@ -108,6 +120,9 @@ class _ProgressLane {
   int? confirmed;
   int confirmations = 0;
   final Set<int> unanswered = <int>{};
+
+  /// [unanswered] 是本次运行的现状，不用再接存着的那一份。
+  bool current = false;
   Duration unreported = Duration.zero;
   Future<void> tail = Future<void>.value();
 }

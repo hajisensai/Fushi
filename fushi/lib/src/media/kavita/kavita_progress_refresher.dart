@@ -176,13 +176,15 @@ class KavitaProgressRefresher {
     return KavitaBookService(db: db, nowMs: _nowMs).adoptServerProgress(
       bookKey: row.bookKey,
       remote: remote,
-      decide: (KavitaBookBinding fresh, ReaderPositionRow? local) =>
-          resolveKavitaProgress(
-            serverPage: remote.recordedPage,
-            localPage: local?.sectionIndex,
-            agreedPage: ownership.confirmedPage ?? fresh.lastPushedPage,
-            unansweredPages: ownership.unansweredPages,
-          ),
+      decide: (KavitaBookBinding fresh, ReaderPositionRow? local) {
+        ownership.recallUnanswered(fresh.unansweredPages);
+        return resolveKavitaProgress(
+          serverPage: remote.recordedPage,
+          localPage: local == null ? null : fresh.pageAt(local.sectionIndex),
+          agreedPage: ownership.confirmedPage ?? fresh.lastPushedPage,
+          unansweredPages: ownership.unansweredPages,
+        );
+      },
     );
   }
 }

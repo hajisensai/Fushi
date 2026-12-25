@@ -1791,6 +1791,12 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
             _appModel.prefsRepo.prefOf<String>(kKavitaMangaSyncStatePref, ''),
         write: (String value) =>
             _appModel.prefsRepo.setPref(kKavitaMangaSyncStatePref, value),
+        readUnanswered: () => _appModel.prefsRepo.prefOf<String>(
+          kKavitaMangaUnansweredPagesPref,
+          '',
+        ),
+        writeUnanswered: (String value) =>
+            _appModel.prefsRepo.setPref(kKavitaMangaUnansweredPagesPref, value),
       );
 
   /// Kavita 条目：标一批章已读 / 未读。**本机先生效**，再尽力写回服务器。

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
+import 'package:fushi/src/media/kavita/kavita_book_service.dart';
 import 'package:fushi/src/media/kavita/kavita_epub_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_reachability.dart';
@@ -191,7 +193,6 @@ void main() {
     int Function()? clock,
     KavitaReaderJump? jumpTo,
     KavitaSectionHost? hostOf,
-    bool holdLanding = false,
     void Function()? onSyncPaused,
   }) => KavitaEpubSyncSession.attach(
     db: db,
@@ -203,7 +204,6 @@ void main() {
     sectionHost: hostOf == null
         ? null
         : Future<KavitaSectionHost>.value(hostOf),
-    holdLanding: holdLanding,
     onSyncPaused: onSyncPaused,
     reachability: reachability,
     debounce: const Duration(milliseconds: 20),
@@ -899,7 +899,6 @@ void main() {
     Future<KavitaEpubSyncSession> open() async => (await attach(
       (await db.getEpubBook('Book'))!,
       server,
-      holdLanding: true,
       prompt: (KavitaProgress _, ReaderPositionRow? _) async {
         asks++;
         return answer;
@@ -928,7 +927,7 @@ void main() {
       );
       server = _Server(pageNum: 9, modifiedAt: _base, infoPages: 12);
       session = await open();
-      expect((session.heldSection, session.landedUnread), (9, true));
+      expect(session.audioBehindSection, 9);
     });
 
     test('音频把正文带回旧章：先问，选本机才推', () async {
@@ -967,7 +966,7 @@ void main() {
         ..pageNum = 11
         ..modifiedAt = _base + _min;
       session = await open();
-      expect((asks, session.heldSection), (0, 11));
+      expect((asks, session.audioBehindSection), (0, 11));
       await session.close();
       expect(server.pushedPages, isEmpty);
     });
@@ -1007,5 +1006,37 @@ void main() {
     await (await open()).close();
     expect((await db.getReaderPosition(row.uid))!.sectionIndex, 7);
     expect(asked, isFalse);
+  });
+
+  test('停在被并进后一章的单图片章，后台清理缓存：不把同屏的后一章推上去', () async {
+    final EpubBookRow row = await insertBook(
+      meta: _binding(pushedAt: _base, page: 1).encode(),
+      localSection: 1,
+    );
+    final _Server server = _Server(
+      pageNum: 3,
+      modifiedAt: _base,
+      infoPages: 12,
+    );
+    final KavitaEpubSyncSession session = (await attach(
+      row,
+      server,
+      hostOf: (int section) => section == 3 ? 4 : section,
+    ))!;
+    await session.close();
+    expect((await db.getReaderPosition(row.uid))!.sectionIndex, 4);
+    final Directory tmp = Directory.systemTemp.createTempSync('kavita_epub_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    await KavitaBookService(
+      db: db,
+      tempRoot: tmp,
+      deleteBook: (String key) async => await db.deleteEpubBook(key) > 0,
+      hasCustomization: (String _) => false,
+      compactDatabase: () async => 0,
+      apiFor: (String _) => server.api(),
+    ).clearCache();
+    expect(server.writes, isEmpty);
+    expect(server.pageNum, 3);
+    expect(await db.getEpubBook('Book'), isNull, reason: '没有独有的进度，照常清掉');
   });
 }
