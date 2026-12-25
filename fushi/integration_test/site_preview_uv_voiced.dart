@@ -6,142 +6,63 @@
 // - 成品清单 + 每句音频 `<db>/manga_audio/<sha1>/`（[mangaRenderManifestFile]）；
 // - 成品登记进 `Audiobooks` / `AudioCues`（[registerMangaAudio]，阅读器按它起播）；
 // - 声音预设进 TTS 偏好（制作台的指派行按预设名显示）。
-// 每句配音用本机 SAPI 日语声线（Haruka）现念，再按角色用 ffmpeg 变调 / 变速区分。
+// 配音、说话人、停顿全部来自夹具 `voiced/lines.json`，是 app 真正生成过的成品；
+// 不在录制时另找声音顶替——观众听到的必须是这个功能本来的样子。
 part of 'site_preview_capture_itest.dart';
 
 const String _kUvVoicedKey = 'uv-voiced';
 
-/// 一句台词的播种数据：块下标、AI 标的说话人与把握、成品里的（复核后）说话人。
+/// 夹具里的一句：成品配音 + 演出稿要的说话人信息。
 class _UvVoicedLine {
-  const _UvVoicedLine(
-    this.blocks,
-    this.speaker, {
-    this.kind = CastLineKind.spoken,
-    this.confidence = 0.92,
-    String? finalSpeaker,
-  }) : finalSpeaker = finalSpeaker ?? speaker;
+  _UvVoicedLine(Map<String, Object?> json)
+    : page = json['page']! as int,
+      blocks = (json['blocks']! as List<Object?>).cast<int>(),
+      finalSpeaker = json['speaker']! as String,
+      speaker = (json['guess'] ?? json['speaker']!) as String,
+      confidence = (json['confidence'] as num?)?.toDouble() ?? 0.92,
+      kind = CastLineKind.parse(json['kind'])!,
+      file = json['file']! as String,
+      beatMs = json['beatMs']! as int,
+      durationMs = json['durationMs']! as int;
 
+  final int page;
   final List<int> blocks;
 
-  /// AI 标的说话人（演出稿）。
+  /// AI 标的说话人（演出稿）；把握低的几句会标错，进复核队列。
   final String speaker;
-  final CastLineKind kind;
   final double confidence;
 
   /// 成品清单里的说话人（复核改过的按改后的）。
   final String finalSpeaker;
+  final CastLineKind kind;
+
+  /// `voiced/` 下的配音文件。
+  final String file;
+  final int beatMs;
+  final int durationMs;
 }
 
-/// MyGO!!!!! 1 卷 p80（卡拉 OK）的 15 个气泡 → 11 句；三句 AI 把握低，进复核队列。
-const List<_UvVoicedLine> _kUvVoicedLines = <_UvVoicedLine>[
-  _UvVoicedLine(<int>[0], '愛音', confidence: 0.94),
-  _UvVoicedLine(<int>[1], '燈', confidence: 0.48, finalSpeaker: 'そよ'),
-  _UvVoicedLine(<int>[2], '愛音', kind: CastLineKind.shout),
-  _UvVoicedLine(<int>[3], '立希', kind: CastLineKind.shout),
-  _UvVoicedLine(<int>[4], '立希', confidence: 0.95),
-  _UvVoicedLine(<int>[5, 6, 7], '愛音', confidence: 0.9),
-  _UvVoicedLine(<int>[8], 'そよ', confidence: 0.91),
-  _UvVoicedLine(<int>[9], '愛音', confidence: 0.86),
-  _UvVoicedLine(<int>[10, 11], '立希', confidence: 0.94),
-  _UvVoicedLine(<int>[12, 13], 'そよ', confidence: 0.55),
-  _UvVoicedLine(<int>[14], '燈', confidence: 0.41),
-];
-
-/// 角色 → (声音预设 id, 预设名, 变调倍数, 语速倍数)。
-const Map<String, (String, String, double, double)> _kUvVoicedCast =
-    <String, (String, String, double, double)>{
-      '燈': ('uv-voice-tomori', 'Edge · Shiori', 1.07, 0.88),
-      '愛音': ('uv-voice-anon', 'Edge · Nanami', 1.13, 1.06),
-      'そよ': ('uv-voice-soyo', 'Edge · Mayu', 1.02, 0.94),
-      '立希': ('uv-voice-taki', 'Edge · Aoi', 0.91, 1.1),
-    };
-
-/// 用本机 SAPI（Haruka）念 [texts]，按角色变调后写成 [dir] 下的 `<lineId>.m4a`；
-/// 返回每句时长（毫秒）。
-Future<List<int>> _uvVoicedSynthesize(
-  Directory dir,
-  List<String> ids,
-  List<String> texts,
-  List<String> speakers,
-) async {
-  final File list = File(p.join(dir.path, 'tts.json'));
-  final File script = File(p.join(dir.path, 'tts.ps1'));
-  await list.writeAsString(
-    jsonEncode(<Map<String, Object?>>[
-      for (int i = 0; i < ids.length; i++)
-        <String, Object?>{
-          'text': texts[i],
-          'out': p.join(dir.path, 'raw-${ids[i]}.wav'),
-        },
-    ]),
+/// 读夹具：台词按朗读顺序；`voices` 是角色 → 声音预设名。
+(List<_UvVoicedLine>, Map<String, String>) _uvVoicedFixture() {
+  final Map<String, Object?> json =
+      jsonDecode(File(p.join(_kUv, 'voiced', 'lines.json')).readAsStringSync())
+          as Map<String, Object?>;
+  return (
+    <_UvVoicedLine>[
+      for (final Object? l in json['lines']! as List<Object?>)
+        _UvVoicedLine(l! as Map<String, Object?>),
+    ],
+    (json['voices']! as Map<String, Object?>).cast<String, String>(),
   );
-  await script.writeAsString(r'''
-param([string]$Json)
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Speech
-$items = Get-Content -Raw -Encoding UTF8 $Json | ConvertFrom-Json
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.SelectVoice('Microsoft Haruka Desktop')
-foreach ($it in $items) {
-  $s.SetOutputToWaveFile($it.out)
-  $s.Speak($it.text)
-  $s.SetOutputToNull()
 }
-''');
-  final ProcessResult tts = await Process.run('powershell.exe', <String>[
-    '-NoProfile',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-File',
-    script.path,
-    '-Json',
-    list.path,
-  ]);
-  expect(tts.exitCode, 0, reason: 'SAPI 念台词失败：${tts.stderr}');
-  final List<int> durations = <int>[];
-  for (int i = 0; i < ids.length; i++) {
-    final (String, String, double, double) cast = _kUvVoicedCast[speakers[i]]!;
-    final double pitch = cast.$3;
-    final double tempo = cast.$4 / pitch;
-    final String out = p.join(dir.path, '${ids[i]}.m4a');
-    const String trim =
-        'silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.03';
-    final ProcessResult ff = await Process.run('ffmpeg', <String>[
-      '-y',
-      '-v',
-      'error',
-      '-i',
-      p.join(dir.path, 'raw-${ids[i]}.wav'),
-      '-af',
-      'aresample=44100,asetrate=${(44100 * pitch).round()},aresample=44100,'
-          'atempo=${tempo.toStringAsFixed(4)},$trim,areverse,$trim,areverse,'
-          'apad=pad_dur=0.08',
-      '-ac',
-      '1',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '128k',
-      out,
-    ]);
-    expect(ff.exitCode, 0, reason: 'ffmpeg 变调失败：${ff.stderr}');
-    final ProcessResult probe = await Process.run('ffprobe', <String>[
-      '-v',
-      'error',
-      '-show_entries',
-      'format=duration',
-      '-of',
-      'csv=p=0',
-      out,
-    ]);
-    durations.add((double.parse('${probe.stdout}'.trim()) * 1000).round());
-  }
-  return durations;
-}
+
+String _uvVoicedPresetId(String speaker) => 'uv-voice-$speaker';
 
 /// 播种「已标注 + 已指派 + 已生成」的一卷有声漫画。
 Future<void> _uvVoicedSeed(_Ctx c) async {
   final AppModel appModel = c.appModel;
+  final (List<_UvVoicedLine> fixture, Map<String, String> voices) =
+      _uvVoicedFixture();
   if (await appModel.database.getEpubBook(_kUvVoicedKey) == null) {
     await _seedDemoManga(
       c,
@@ -153,6 +74,8 @@ Future<void> _uvVoicedSeed(_Ctx c) async {
   final EpubBookRow book = (await appModel.database.getEpubBook(
     _kUvVoicedKey,
   ))!;
+  // 夹具给两页时从第一页起就对开：默认会把首页当封面单独摆，横屏两侧空出大片黑边。
+  await appModel.prefsRepo.setMangaSpreadOffset(0);
   // 页图 url 改成真实导入的形态（`images/<名>`，与 `enumerateMangaPages` 同口径）：
   // 逐句复核按它找原页图；共用的 [_seedDemoManga] 写的是裸文件名。
   final File mangaJson = File(
@@ -168,30 +91,28 @@ Future<void> _uvVoicedSeed(_Ctx c) async {
   await mangaJson.writeAsString(jsonEncode(raw));
   final MokuroPayload payload = parseMangaJson(await mangaJson.readAsString());
   final String signature = mangaPayloadOcrSignature(payload);
-  final List<MokuroBlock> blocks = payload.images.first.blocks;
-  String textOf(_UvVoicedLine l) =>
-      <String>[for (final int b in l.blocks) blocks[b].lines.join()].join();
+  String textOf(_UvVoicedLine l) => <String>[
+    for (final int b in l.blocks) payload.images[l.page].blocks[b].lines.join(),
+  ].join();
 
   // 声音预设：制作台的指派行显示预设名。
   final TtsServices tts = TtsServices.of(appModel.prefsRepo);
   await tts.store.savePresets(<TtsVoicePreset>[
-    for (final (String, String, double, double) v in _kUvVoicedCast.values)
+    for (final MapEntry<String, String> v in voices.entries)
       TtsVoicePreset(
-        id: v.$1,
-        providerId: 'edge',
-        name: v.$2,
-        params: <String, String>{
-          'voice': 'ja-JP-${v.$2.split(' · ').last}Neural',
-        },
+        id: _uvVoicedPresetId(v.key),
+        providerId: 'irodori',
+        name: v.value,
       ),
   ]);
-  await tts.store.setActivePresetId(_kUvVoicedCast['愛音']!.$1, selected: true);
+  final String firstVoice = _uvVoicedPresetId(voices.keys.first);
+  await tts.store.setActivePresetId(firstVoice, selected: true);
 
   // 演出稿：AI 标的说话人 / 类型 / 把握 + 角色表 + 按角色的声音指派。
   final List<MangaScriptLine> lines = <MangaScriptLine>[
-    for (final _UvVoicedLine l in _kUvVoicedLines)
+    for (final _UvVoicedLine l in fixture)
       MangaScriptLine(
-        page: 0,
+        page: l.page,
         blocks: l.blocks,
         speaker: l.speaker,
         kind: l.kind,
@@ -201,19 +122,17 @@ Future<void> _uvVoicedSeed(_Ctx c) async {
   final MangaAudioScript script = MangaAudioScript(
     engineSignature: signature,
     voices: CastVoiceAssignment(
-      defaultVoice: _kUvVoicedCast['愛音']!.$1,
+      defaultVoice: firstVoice,
       byCharacter: <String, String>{
-        for (final MapEntry<String, (String, String, double, double)> e
-            in _kUvVoicedCast.entries)
-          e.key: e.value.$1,
+        for (final String name in voices.keys) name: _uvVoicedPresetId(name),
       },
     ),
     roster: <String, TtsCastCharacter>{
-      for (final String name in _kUvVoicedCast.keys)
+      for (final String name in voices.keys)
         name: TtsCastCharacter(name: name, gender: 'female', age: 'teen'),
     },
     lines: lines,
-    annotatedPages: <int>{0},
+    annotatedPages: <int>{for (final _UvVoicedLine l in fixture) l.page},
   );
   await mangaAudioScriptStoreFor(appModel).save(_kUvVoicedKey, script);
 
@@ -223,28 +142,27 @@ Future<void> _uvVoicedSeed(_Ctx c) async {
   final List<String> ids = <String>[
     for (final MangaScriptLine l in lines) l.lineId,
   ];
-  final List<int> durations = await _uvVoicedSynthesize(
-    audioDir,
-    ids,
-    <String>[for (final _UvVoicedLine l in _kUvVoicedLines) textOf(l)],
-    <String>[for (final _UvVoicedLine l in _kUvVoicedLines) l.finalSpeaker],
-  );
+  for (final _UvVoicedLine l in fixture) {
+    File(
+      p.join(_kUv, 'voiced', l.file),
+    ).copySync(p.join(audioDir.path, l.file));
+  }
   final MangaRenderManifest manifest = MangaRenderManifest(
     pageCount: payload.images.length,
     engineSignature: signature,
     lines: <MangaRenderedLine>[
-      for (int i = 0; i < _kUvVoicedLines.length; i++)
+      for (final (int i, _UvVoicedLine l) in fixture.indexed)
         MangaRenderedLine(
           lineId: ids[i],
-          page: 0,
-          blocks: _kUvVoicedLines[i].blocks,
-          speaker: _kUvVoicedLines[i].finalSpeaker,
-          kind: _kUvVoicedLines[i].kind,
-          beatMs: 0,
-          file: '${ids[i]}.m4a',
-          durationMs: durations[i],
-          text: textOf(_kUvVoicedLines[i]),
-          voice: _kUvVoicedCast[_kUvVoicedLines[i].finalSpeaker]!.$1,
+          page: l.page,
+          blocks: l.blocks,
+          speaker: l.finalSpeaker,
+          kind: l.kind,
+          beatMs: l.beatMs,
+          file: l.file,
+          durationMs: l.durationMs,
+          text: textOf(l),
+          voice: _uvVoicedPresetId(l.finalSpeaker),
         ),
     ],
   );
@@ -255,10 +173,7 @@ Future<void> _uvVoicedSeed(_Ctx c) async {
     manifestFile: manifestFile,
     manifest: manifest,
   );
-  debugPrint(
-    '[site-preview] uv-voiced seeded lines=${lines.length} '
-    'durations=$durations',
-  );
+  debugPrint('[site-preview] uv-voiced seeded lines=${lines.length}');
 }
 
 /// 有声漫画：工作台（演出稿 / 角色与配音）→ 制作台的声音指派 → 逐句复核改说话人
@@ -274,6 +189,11 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
     c.appModel.prefsRepo,
   ).store.activeSelection;
   await _uvVoicedSeed(c);
+  // 复核页停在第一句把握低的台词上，改成它真正的说话人。
+  final _UvVoicedLine unsure = _uvVoicedFixture().$1.firstWhere(
+    (_UvVoicedLine l) => l.speaker != l.finalSpeaker,
+  );
+  final String reviewKey = 'manga-audio-review-speaker-${unsure.finalSpeaker}';
 
   final BuildContext navContext = c.nav.context;
   unawaited(
@@ -362,17 +282,12 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
     );
     await _waitFor(
       tester,
-      () => key('manga-audio-review-speaker-そよ').evaluate().isNotEmpty,
+      () => key(reviewKey).evaluate().isNotEmpty,
       what: '逐句复核就绪',
     );
     await _hold(tester, const Duration(milliseconds: 800));
     cursor.show(const Offset(1000, 640));
-    await _uvPress(
-      tester,
-      cursor,
-      driver,
-      key('manga-audio-review-speaker-そよ'),
-    );
+    await _uvPress(tester, cursor, driver, key(reviewKey));
     await _hold(tester, const Duration(milliseconds: 1100));
     await _uvPress(
       tester,
@@ -414,7 +329,7 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
     cursor.show(const Offset(330, 560));
     await cursor.moveTo(
       tester,
-      const Offset(250, 420),
+      const Offset(75, 420),
       duration: const Duration(milliseconds: 500),
     );
     await cursor.click(

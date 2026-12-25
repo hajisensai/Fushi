@@ -761,13 +761,16 @@ Future<void> _sceneUvSrs(_Ctx c) async {
   cursor.hide();
 
   if (_uvSrsConfig()['calibration'] == false) {
-    // 不演示校准：慢慢往下翻过各张统计图就收尾。
+    // 不演示校准：只往下滚半屏，停在「复习日历 / 卡片状态 / 复习量」这一屏。
+    // 一路滚到底会扫过几屏密密麻麻的小表，短片里谁也看不清。
     unawaited(
       Scrollable.ensureVisible(
-        tester.element(calibration),
-        duration: const Duration(milliseconds: 3200),
+        tester.element(
+          find.byKey(const ValueKey<String>('srs-stats-calendar')),
+        ),
+        duration: const Duration(milliseconds: 1600),
         curve: Curves.easeInOutCubic,
-        alignment: 0.95,
+        alignment: 0.32,
       ),
     );
     final int posterMs = _sinceStart(rec) + 600;
