@@ -7,6 +7,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_cli/fushi_cli.dart' show CtlEndpoint, writeCtlEndpoint;
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_server/src/commands/media_server_commands.dart';
 import 'package:fushi_server/src/commands/sync_commands.dart';
@@ -138,6 +139,10 @@ void main() {
           await s.save(const PlexAccountCredential(clientIdentifier: 'c'));
           return s.file;
         },
+        '本机控制通道 token': (Directory root) => writeCtlEndpoint(
+          p.join(root.path, 'ctl'),
+          const CtlEndpoint(port: 1, token: 'secret', pid: 7, startedAt: 0),
+        ),
         '服务端 TLS 私钥': (Directory root) async {
           await FushiTlsIdentityStore(dataDir: root.path).regenerate();
           return File(p.join(root.path, 'sync-tls', 'identity-key.pem'));
@@ -160,7 +165,12 @@ void main() {
         expect(w.modeBefore, 0x180, reason: w.path); // 0600
       }
       expect(modeOf(File(file.path)), 0x180);
-      expect(File('${file.path}.tmp').existsSync(), isFalse);
+      expect(
+        file.parent.listSync().where(
+          (FileSystemEntity e) => e.path.endsWith('.tmp'),
+        ),
+        isEmpty,
+      );
     });
   });
 

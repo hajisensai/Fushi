@@ -23,7 +23,7 @@
   7. 撤销凭据带上 `enabled`；升级前记下的三字段凭据照样能撤销。
   8. 入口剥掉控制字符、双向控制符并限 64 个码点；`CommandIo` 的人读输出统一剥掉终端控制字符，列表的一格不许跨行（库里的旧名字也走这里）；`--json` 不变。
   9. 给了 `--url` 时读 `FUSHI_ADMIN_TOKEN`，帮助里先说它；不带 `--url` 仍用本机配置里的令牌。
-  10. 先建空文件、收紧、再写；失败删掉临时文件（`owner_only_file.dart`，服务端三处共用），TLS 私钥与 app 的排行榜账户改成同一顺序。
+  10. 先建空文件、收紧、再写；失败删掉临时文件（`fushi_cli` 的 `owner_only_file.dart`，服务端三处与本机控制通道的发现文件共用），TLS 私钥、app 的排行榜账户与反馈单改成同一顺序。
   11. 全部布尔项共用 `yamlBool`：true / yes / on、false / no / off（引号、大小写不限），空取默认，其他写法报错并点名键。
   12. 只有系统报的占用错误才算被占，其余（含建目录、打开锁文件、写持有者提示）以 69 退出并写明路径与原因；换包日志也算发布包的证据。
 - **[x] ② 已加自动化测试** — `packages/fushi_server/test/`：`admin_ai_settings_test`（1、7，提示由 node 执行页面里真正的函数）、`admin_srs_test`（2，node 执行页面里真正的保存处理器再打真 API）、`admin_resource_indexers_test`（1、3，打乱顺序）、`server_config_test`（4、11）、`server_auto_backup_test`（5，打乱顺序）、`admin_library_contents_test`（6）、`peer_name_terminal_test`（8）、`ctl_commands_test`（9）、`owner_only_file_test`（10）、`server_data_lock_test` / `server_self_update_test`（12）；`fushi/test/sync/interconnect_device_name_test.dart`（8 的两个配对入口）、`fushi/test/leaderboard/leaderboard_store_test.dart`（10）、`packages/fushi_core/test/process_directory_lock_test.dart`（12）。

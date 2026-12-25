@@ -227,6 +227,9 @@ class FeedbackTicketStore {
     final File f = file;
     await f.parent.create(recursive: true);
     final File tmp = File('${f.path}.tmp');
+    // 先收紧再写：反过来的话写完到收紧之间其他用户读得到反馈内容。
+    await tmp.create();
+    await _restrictToOwner(tmp.path);
     await tmp.writeAsString(
       jsonEncode(<String, dynamic>{
         'version': 1,
@@ -236,7 +239,6 @@ class FeedbackTicketStore {
       }),
       flush: true,
     );
-    await _restrictToOwner(tmp.path);
     await tmp.rename(f.path);
   }
 
