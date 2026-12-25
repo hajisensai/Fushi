@@ -333,8 +333,8 @@ class SchedNode {
   /// ([SchedJob.cloudOk]).
   final bool cloud;
 
-  /// A [cloud] machine that is not there yet and should be in a few minutes
-  /// (sched_remote_cloud.dart SchedWakeable.coming): long work waits for it
+  /// A [cloud] machine that is not there yet, was asked for and should be in
+  /// a few minutes (sched_remote_cloud.dart SchedWakeable.coming): long work waits for it
   /// instead of starting here (sched_policy.dart _sparedBar).
   final bool coming;
   bool get local => name == kSchedLocalNode;

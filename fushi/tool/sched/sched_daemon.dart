@@ -1987,10 +1987,6 @@ class SchedDaemon {
       priority: r.priority,
     );
     _admit(s, j);
-    // With all of it still waiting: this machine may start on it in the
-    // round that follows, long before a machine that has to be asked for is
-    // there.
-    _wantNodes();
     _expectNodes();
     final SchedSnapshot? snap = j.snapshot;
     if (snap != null) {
@@ -2040,6 +2036,11 @@ class SchedDaemon {
   /// Asks for the nodes that have to be asked for ([SchedWakeable]) and are
   /// worth it for the work that waits, one after the other: each counts for
   /// the next.
+  ///
+  /// Before every round that has work new to it ([_workCame]): this machine
+  /// may start on it in that round, long before the node is there, and leaves
+  /// it only to one that was asked for ([SchedWakeable.coming]). With each
+  /// probe besides.
   void _wantNodes() {
     if (!drivesRemotes ||
         !_remotes.values.any((_RemoteNode n) => n.remote is SchedWakeable)) {
@@ -2050,7 +2051,7 @@ class SchedDaemon {
     )) {
       return;
     }
-    final SchedWorld world = _world(_nowUs);
+    SchedWorld world = _world(_nowUs);
     final Map<String, int> arrivingMs = <String, int>{};
     final List<(SchedNode, SchedWakeable)> away =
         <(SchedNode, SchedWakeable)>[];
@@ -2082,9 +2083,15 @@ class SchedDaemon {
       // Null: it has not come when asked before, and is left alone for now.
       if (w.arriving case final Duration d) {
         arrivingMs[node.name] = d.inMilliseconds;
+        // This machine may now leave work to it.
+        world = _world(_nowUs);
       }
     }
   }
+
+  /// Work came to wait since the last round: submitted, added, or back from a
+  /// batch that ended without a verdict.
+  bool _workCame = false;
 
   void _admit(_Session s, _Job j) {
     if (j.runKey != null) {
@@ -2098,6 +2105,7 @@ class SchedDaemon {
       }
     }
     _jobs[j.key] = j;
+    _workCame = true;
     s.jobs.add(j.key);
     final Duration? waitMax = j.waitMax;
     if (waitMax != null) j.waitTimer = Timer(waitMax, _kick);
@@ -2200,6 +2208,7 @@ class SchedDaemon {
       }
       j.units[u.id] = u;
       j.pending.add(u);
+      _workCame = true;
       j.pendingSinceUs[u.id] = _nowUs;
       j.unresolved.add(u.id);
       j.ran(<int>[u.id]);
@@ -2463,6 +2472,10 @@ class SchedDaemon {
     final int now = _nowUs;
     _expire(now);
     _checkPlaceable(now);
+    if (_workCame) {
+      _workCame = false;
+      _wantNodes();
+    }
     final SchedWorldExtras extras = _extras();
     final List<SchedPlacement> placements =
         _jobs.values.any(
@@ -4204,6 +4217,7 @@ class SchedDaemon {
             j.units[id]!,
       ];
       j.pending.insertAll(0, back);
+      if (back.isNotEmpty) _workCame = true;
       for (final SchedUnit u in back) {
         j.pendingSinceUs[u.id] = now;
       }

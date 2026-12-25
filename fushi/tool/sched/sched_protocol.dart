@@ -559,7 +559,10 @@ const int kSchedProtocol = 1;
 /// the workers config): their own mailbox, woken by the Codex CLI, and only
 /// for clients whose hello purpose names them; +cloud alone still means
 /// Claude's. A private checkout's delegate hello names them the same way, and
-/// falls back to what an older daemon knows. Message fields unchanged.
+/// falls back to what an older daemon knows. Work waits only for a cloud
+/// machine that was asked for: the first of each provider counted as coming
+/// unasked, but only the first of all is asked for with any work. Message
+/// fields unchanged.
 const int kSchedGeneration = 71;
 
 /// The delegate wire's version: the part of the protocol

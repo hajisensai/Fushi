@@ -67,9 +67,11 @@ abstract interface class SchedWakeable {
   /// would leave otherwise.
   void expect();
 
-  /// It is not there yet, but has just been asked for (or is, as soon as
-  /// anything waits): worth waiting for. False again once it is late, so that
-  /// nothing waits for a machine that will not come.
+  /// It is not there yet, but has just been asked for: worth waiting for.
+  /// Never before it was: whether it will be is the policy's to say
+  /// (sched_policy.dart schedWorthAsking), and the daemon asks before it
+  /// places. False again once it is late, so that nothing waits for a machine
+  /// that will not come.
   bool get coming;
 
   /// How long until it should be there once it has been asked for; null when
@@ -1387,8 +1389,11 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     final ({int askedMs, int tries, String? why}) last = _read();
     if (last.why != null || last.tries > 1) return false;
     if (last.tries == 1) return within(last.askedMs);
-    // Not asked for: the first machine is with any work that waits.
-    return link.machine == 1 && (_wantedMs == null || within(_wantedMs!));
+    // Being asked for, which is not on record yet; not for ever, with a
+    // mailbox that cannot be read. Else nobody asked for it, and nothing here
+    // says that anybody will.
+    final int? wantedMs = _wantedMs;
+    return _waking && wantedMs != null && within(wantedMs);
   }
 
   @override

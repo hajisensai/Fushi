@@ -557,6 +557,74 @@ void main() {
       expect(await asked(400), 16);
     });
 
+    group('a cloud machine is asked for before the work is placed, so that '
+        'long work is left to it and does not start here first:', () {
+      // Nothing but the round itself asks.
+      Future<(SchedDaemon, SchedJobHandle, List<SchedJobEvent>)> start(
+        _FakeCloud cloud,
+        int minutes,
+      ) async {
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[cloud],
+        );
+        d.debugProbeAll();
+        await _until(() => cloud.probes > 0 || cloud.away);
+        await _until(() => cloud.away || d.debugWorld().nodes.last.healthy);
+        final SchedClient c = await SchedClient.connect(
+          purpose: 'dist_test$kSchedCloudPurposeSuffix',
+          environment: env(),
+        );
+        clients.add(c);
+        final SchedJobHandle h = c.submit(jobReq(minutes, weightMs: 60000));
+        return (d, h, collect(h));
+      }
+
+      test('new work', () async {
+        final _FakeCloud cloud = _FakeCloud('cloud-1')..away = true;
+        final (_, _, List<SchedJobEvent> ev) = await start(cloud, 60);
+        await _until(() => cloud.asked > 0);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(ev.whereType<SchedRunLocal>(), isEmpty);
+      });
+
+      test('work added to a job', () async {
+        final _FakeCloud cloud = _FakeCloud('cloud-1')..away = true;
+        final (_, SchedJobHandle h, List<SchedJobEvent> ev) = await start(
+          cloud,
+          1,
+        );
+        await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
+        cloud.asked = 0;
+        h.more(<SchedUnit>[
+          for (int i = 100; i < 160; i++)
+            SchedUnit(id: i, path: 'test/u${i}_test.dart', weightMs: 60000),
+        ]);
+        h.localDone(ev.whereType<SchedRunLocal>().single.task, exitCode: 0);
+        await _until(() => cloud.asked > 0);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(ev.whereType<SchedRunLocal>(), hasLength(1));
+      });
+
+      test('work back from a machine that is gone', () async {
+        final _FakeCloud cloud = _FakeCloud('cloud-1');
+        cloud.readyFault = () {
+          cloud
+            ..away = true
+            ..asked = 0;
+          return const SchedRemoteFailure(
+            SchedRemoteFailureKind.gone,
+            'the cloud machine ended',
+          );
+        };
+        final (_, _, List<SchedJobEvent> ev) = await start(cloud, 60);
+        await _until(() => cloud.away);
+        await _until(() => cloud.asked > 0);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(ev.whereType<SchedRunLocal>(), isEmpty);
+      });
+    });
+
     test(
       'what a node\'s batches take besides their tests is measured, the '
       'cloud machines\' together, and kept over a restart (BUG-6447)',
@@ -4978,7 +5046,7 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   HeavyBudgetShare get memBudgetShare => (num: 9, den: 10);
 
   @override
-  bool get coming => false;
+  bool get coming => away && asked > 0;
 
   /// Times it was told that work for it is there.
   int expected = 0;

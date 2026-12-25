@@ -822,12 +822,14 @@ void main() {
       expect(fired, kSchedCloudWakeTries + 1);
     });
 
-    test('正在来只算头几分钟：没叫过的头一台、刚叫过的；迟到、被拒都不算', () async {
+    test('正在来只算刚叫过的头几分钟：没叫过的（头一台也一样）、迟到、被拒都不算', () async {
       const Duration work = Duration(minutes: 1);
       final CloudSchedRemote first = node(1);
-      expect(first.coming, isTrue);
+      expect(first.coming, isFalse);
       expect(node(2).coming, isFalse);
-      await want(first, work);
+      final Future<void> asked = want(first, work);
+      expect(first.coming, isTrue, reason: '叫的那一刻起，不等记录写下');
+      await asked;
       expect(first.coming, isTrue);
       now = now.add(kSchedCloudArrival);
       expect(first.coming, isFalse);
@@ -838,6 +840,94 @@ void main() {
       answer = (why: 'the trigger answered 401', again: false);
       await want(node(3), const Duration(minutes: 30));
       expect(node(3).coming, isFalse);
+    });
+
+    test('两家都配置、Claude 那台叫不来：不值得叫 Codex 的活留在本机，'
+        '不为一台没叫过的机器等着', () async {
+      answer = (why: 'the trigger answered 401', again: false);
+      final CloudSchedRemote claude = node(1);
+      await want(claude, const Duration(minutes: 6));
+      final CloudSchedRemote codex = CloudSchedRemote(
+        provider: SchedCloudProvider.codex,
+        link: CloudLink(machine: 1, box: end('codex'), clock: () => now),
+        make: (DistWorkerConfig _) => throw StateError('no machine'),
+        forget: (DistWorkerConfig _) {},
+        wake: () async => null,
+        record: File('${tmp.path}/codex/asked-1.json'),
+        changed: () => changed,
+        clock: () => now,
+      );
+      SchedNode away(CloudSchedRemote r) => SchedNode(
+        name: r.name,
+        platform: r.platform,
+        capabilities: r.capabilities,
+        slots: r.slots,
+        flutterVersion: '1.0.0',
+        cloud: true,
+        healthy: false,
+        coming: r.coming,
+      );
+      SchedJob job(int minutes, {bool analyze = false}) => SchedJob(
+        id: 's/j',
+        session: 's',
+        kind: analyze ? SchedJobKind.analyze : SchedJobKind.test,
+        submittedUs: 0,
+        pending: <SchedUnit>[
+          for (int i = 0; i < (analyze ? 1 : minutes); i++)
+            SchedUnit(
+              id: i,
+              path: 'test/a${i}_test.dart',
+              weightMs: analyze ? minutes * 60000 : 60000,
+            ),
+        ],
+        remoteAllowed: true,
+        cloudOk: true,
+        cloudProviders: SchedCloudProvider.values.toSet(),
+        memMb: 1000,
+        capMb: 1000,
+        memScope: analyze ? '$kDistAppPackage:0123abcd' : null,
+        analyzesTrees: analyze,
+        flutterVersion: '1.0.0',
+      );
+      // (asked for, started here) of a machine never asked for.
+      (bool, bool) goes(SchedJob j) {
+        final SchedNode codexNode = away(codex);
+        final SchedWorld world = SchedWorld(
+          nowUs: 0,
+          nodes: <SchedNode>[
+            const SchedNode(
+              name: kSchedLocalNode,
+              platform: DistPlatform.windows,
+              capabilities: <String>{},
+              slots: 2,
+              flutterVersion: '1.0.0',
+            ),
+            away(claude),
+            codexNode,
+          ],
+          jobs: <SchedJob>[j],
+          running: const <SchedRunning>[],
+        );
+        return (
+          schedWorthAsking(
+            world,
+            codexNode,
+            arrivingMs: const <String, int>{},
+            startMs: kSchedCloudStart.inMilliseconds,
+          ),
+          schedPlace(
+            world,
+          ).any((SchedPlacement p) => p.node == kSchedLocalNode),
+        );
+      }
+
+      expect(claude.coming, isFalse);
+      for (final int minutes in <int>[1, 5, 6, 8, 12]) {
+        expect(goes(job(minutes)), (false, true), reason: '$minutes min');
+      }
+      expect(goes(job(1, analyze: true)), (false, true));
+      expect(goes(job(6, analyze: true)), (false, true));
+      expect(goes(job(120)).$1, isTrue, reason: '值得叫的照叫');
     });
 
     test('令牌不对就歇着，主人改过配置立刻再试', () async {
