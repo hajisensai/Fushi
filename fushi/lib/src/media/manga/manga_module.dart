@@ -195,6 +195,7 @@ abstract final class MangaModule {
     final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: context,
       db: db,
+      bookLanguage: book.language,
       remoteRunnerOverride: remoteRunnerOverride,
       desktopOverride: desktopOverride,
     );
@@ -215,6 +216,7 @@ abstract final class MangaModule {
         resolveEngines: (BuildContext ctx) => resolveMangaOcrWizardEngines(
           context: ctx,
           db: db,
+          bookLanguage: book.language,
           remoteRunnerOverride: remoteRunnerOverride,
           desktopOverride: desktopOverride,
         ),

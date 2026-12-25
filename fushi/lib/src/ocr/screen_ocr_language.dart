@@ -8,12 +8,48 @@
 /// 主子标签匹配识别器，`zh` / `zh-Hans` / `zh-TW` 都能落到中文识别器。
 library;
 
-/// 「默认内容语言」没设时截屏识字用的语言（Fushi 出厂面向日语）。
+/// 「默认内容语言」没设时截屏识字与漫画系统 OCR 回落用的语言（Fushi 出厂面向日语）。
 const String kScreenOcrFallbackLanguage = 'ja';
 
-/// [defaultContentLanguage] 为空（含只有空白）时回落 [kScreenOcrFallbackLanguage]，
-/// 否则原样交给原生（去掉首尾空白）。
-String resolveScreenOcrLanguage(String defaultContentLanguage) {
-  final String tag = defaultContentLanguage.trim();
-  return tag.isEmpty ? kScreenOcrFallbackLanguage : tag;
+const Set<String> _kNonSpecificOcrLanguageSubtags = <String>{
+  'und',
+  'mul',
+  'zxx',
+  'mis',
+  'all',
+};
+
+final RegExp _kBcp47OcrLanguageTag = RegExp(
+  r'^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{1,8})*$',
+);
+
+/// 规范化一个可用于 OCR 引擎 / 缓存签名的 BCP-47 语言标签；空白、非语言占位值
+/// （`und`/`mul`/`zxx`/`mis`/`all`/`multi` 等）或含非法字符的值返回 null。
+String? usableOcrLanguageTag(String? raw) {
+  final String normalized = raw?.trim().replaceAll('_', '-') ?? '';
+  if (normalized.isEmpty || !_kBcp47OcrLanguageTag.hasMatch(normalized)) {
+    return null;
+  }
+  final int sep = normalized.indexOf('-');
+  final String primary = (sep < 0 ? normalized : normalized.substring(0, sep))
+      .toLowerCase();
+  if (_kNonSpecificOcrLanguageSubtags.contains(primary)) return null;
+  return sep < 0 ? primary : '$primary${normalized.substring(sep)}';
 }
+
+/// [defaultContentLanguage] 为空（含只有空白或非具体语言占位值）时回落
+/// [kScreenOcrFallbackLanguage]，否则交给原生（去首尾空白并规范化主子标签大小写）。
+String resolveScreenOcrLanguage(String defaultContentLanguage) =>
+    usableOcrLanguageTag(defaultContentLanguage) ?? kScreenOcrFallbackLanguage;
+
+/// 漫画 OCR（系统 OCR / Google Lens）的语言优先级：
+/// 用户显式设置的 `manga_ocr_lens_language` → 书籍/来源语言 → [defaultContentLanguage]
+/// → [kScreenOcrFallbackLanguage]（`'ja'`）。
+String resolveMangaOcrLanguage({
+  String? explicitOcrLanguage,
+  String? bookLanguage,
+  required String defaultContentLanguage,
+}) =>
+    usableOcrLanguageTag(explicitOcrLanguage) ??
+    usableOcrLanguageTag(bookLanguage) ??
+    resolveScreenOcrLanguage(defaultContentLanguage);

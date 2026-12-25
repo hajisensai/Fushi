@@ -68,6 +68,7 @@ bool mangaAiOcrProviderReady(AppModel appModel) =>
 MangaOcrWizardEngines resolveMangaOcrWizardEngines({
   required BuildContext context,
   required FushiDatabase db,
+  String? bookLanguage,
   MangaOcrRemoteRunner? remoteRunnerOverride,
   bool? desktopOverride,
 }) {
@@ -90,7 +91,9 @@ MangaOcrWizardEngines resolveMangaOcrWizardEngines({
     lensRunner: GoogleLensMangaOcrService(),
     systemOcrRunner: SystemOcrMangaService(),
     initialEnginePreference: appModel.prefsRepo.mangaOcrEnginePreference,
-    initialLensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+    initialLensLanguage: appModel.prefsRepo.mangaOcrLanguageFor(
+      bookLanguage: bookLanguage,
+    ),
     lensLanguageSetter: appModel.prefsRepo.setMangaOcrLensLanguage,
     localModel: MangaOcrLocalModel.forPlatform(
       appModel.prefsRepo.mangaOcrLocalModel,

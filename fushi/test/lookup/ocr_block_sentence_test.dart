@@ -102,6 +102,19 @@ void main() {
         ocrBlockSentenceAt(block, indexOf(block, 'दिन')),
         'आज अच्छा दिन है।',
       );
+
+      // PR 1 coverage: nukta + matra word wrapping across lines & danda/double-danda split.
+      const String wrapped =
+          'पहला वाक्य। वह रोज़ किताबें\nपढ़ता है। शांति॥ अगला वाक्य।';
+      expect(
+        ocrBlockSentenceAt(wrapped, indexOf(wrapped, 'किताबें')),
+        'वह रोज़ किताबें पढ़ता है।',
+      );
+      expect(ocrBlockSentenceAt(wrapped, indexOf(wrapped, 'शांति')), 'शांति॥');
+      expect(
+        ocrBlockSentenceAt(wrapped, indexOf(wrapped, 'अगला')),
+        'अगला वाक्य।',
+      );
     },
   );
 
@@ -187,6 +200,12 @@ void main() {
       expect(
         ocrBlockContinuationAfterLine(block, lineEnd: block.indexOf('\n')),
         ' बाज़ार गया।',
+      );
+
+      const String wrapped = 'वह काम शुरू\nकर रहा है।';
+      expect(
+        ocrBlockContinuationAfterLine(wrapped, lineEnd: wrapped.indexOf('\n')),
+        ' कर रहा है।',
       );
     });
 

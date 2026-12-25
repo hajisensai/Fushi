@@ -49,7 +49,11 @@ Future<int> enqueueMangaOcrTargets({
   if (targets.isEmpty) return 0;
   final MangaOcrWizardEngines engines =
       enginesOverride ??
-      resolveMangaOcrWizardEngines(context: context, db: appModel.database);
+      resolveMangaOcrWizardEngines(
+        context: context,
+        db: appModel.database,
+        bookLanguage: _firstTargetLanguage(targets),
+      );
   final MangaOcrEnginePreference preference =
       MangaOcrEnginePreferenceKey.fromKey(
         appModel.prefsRepo.mangaOcrEnginePreference,
@@ -88,7 +92,9 @@ Future<int> enqueueMangaOcrTargets({
       engine: engine,
       engines: engines,
       imageDirPath: target.directory,
-      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLanguageFor(
+        bookLanguage: target.language,
+      ),
       onlyMissing: target.onlyMissing,
       volumeTitle: target.title,
       remoteTarget: availability.remoteTarget,
@@ -103,6 +109,14 @@ Future<int> enqueueMangaOcrTargets({
     );
   }
   return targets.length;
+}
+
+String? _firstTargetLanguage(List<MangaOcrTarget> targets) {
+  for (final MangaOcrTarget target in targets) {
+    final String? lang = target.language?.trim();
+    if (lang != null && lang.isNotEmpty) return lang;
+  }
+  return null;
 }
 
 /// 库页入口（卡菜单「识别文字」/ 多选「识别文字」）：把 [bookKeys] 里每本漫画

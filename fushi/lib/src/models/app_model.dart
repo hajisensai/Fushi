@@ -5780,8 +5780,11 @@ class AppModel
   /// 排队 / 识别的运行期失败只记日志，导入本身已经完成、不受影响。
   Future<void> _autoOcrImportedManga(MangaImportedEvent imported) async {
     if (!prefsRepo.mangaImportAutoOcr) return;
+    final String? bookLanguage = (await database.getEpubBook(
+      imported.bookKey,
+    ))?.language;
     final BuildContext? context = navigatorKey.currentContext;
-    if (context == null) {
+    if (context == null || !context.mounted) {
       ErrorLogService.instance.log(
         'MangaImportAutoOcr.noContext ${imported.bookKey}',
         StateError('No navigator context to assemble OCR engines'),
@@ -5796,10 +5799,13 @@ class AppModel
     final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: context,
       db: database,
+      bookLanguage: bookLanguage,
     );
     final MangaOcrEnginePreference preference =
         MangaOcrEnginePreferenceKey.fromKey(prefsRepo.mangaOcrEnginePreference);
-    final String lensLanguage = prefsRepo.mangaOcrLensLanguage;
+    final String lensLanguage = prefsRepo.mangaOcrLanguageFor(
+      bookLanguage: bookLanguage,
+    );
     try {
       await runAutoMangaOcrForImportedBook(
         database: database,
@@ -5808,6 +5814,8 @@ class AppModel
         registry: container.read(mangaOcrJobRegistryProvider),
         preference: preference,
         lensLanguage: lensLanguage,
+        resolveLanguage: (String? lang) =>
+            prefsRepo.mangaOcrLanguageFor(bookLanguage: lang),
       );
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
@@ -5828,8 +5836,11 @@ class AppModel
   Future<void> _autoOcrDownloadedMangaChapter(
     MangaDownloadedChapter chapter,
   ) async {
+    final String? bookLanguage = (await database.getEpubBook(
+      chapter.bookKey,
+    ))?.language;
     final BuildContext? context = navigatorKey.currentContext;
-    if (context == null) {
+    if (context == null || !context.mounted) {
       ErrorLogService.instance.log(
         'MangaDownloadAutoOcr.noContext ${chapter.bookKey}',
         StateError('No navigator context to assemble OCR engines'),
@@ -5844,6 +5855,7 @@ class AppModel
     final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: context,
       db: database,
+      bookLanguage: bookLanguage,
     );
     unawaited(
       runAutoMangaOcrForDownloadedChapter(
@@ -5853,7 +5865,7 @@ class AppModel
         preference: MangaOcrEnginePreferenceKey.fromKey(
           prefsRepo.mangaOcrEnginePreference,
         ),
-        lensLanguage: prefsRepo.mangaOcrLensLanguage,
+        lensLanguage: prefsRepo.mangaOcrLanguageFor(bookLanguage: bookLanguage),
       ).then<void>(
         (_) {},
         onError: (Object error, StackTrace stack) {
