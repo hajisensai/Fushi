@@ -44,67 +44,6 @@ const int _kCollapsedFavorites = 4;
 /// 「上次读到」最多往回带几页。
 const int _kRecentPages = 7;
 
-/// 区块标题 + 可选的右侧入口 / 计数。
-class BookDetailSectionTitle extends StatelessWidget {
-  const BookDetailSectionTitle(
-    this.title, {
-    this.trailing,
-    this.trailingKey,
-    this.onTrailing,
-    this.top = 28,
-    super.key,
-  });
-
-  final String title;
-  final String? trailing;
-  final Key? trailingKey;
-
-  /// null = [trailing] 只是计数，不可点。
-  final VoidCallback? onTrailing;
-  final double top;
-
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final String? trailing = this.trailing;
-    return Padding(
-      padding: EdgeInsets.only(top: top, bottom: 8),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: context.fushiType.titleLarge.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: cs.onSurface,
-                  ),
-                ),
-              ),
-            ),
-            if (trailing != null)
-              onTrailing == null
-                  ? Text(
-                      trailing,
-                      style: context.fushiType.bodyMedium.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    )
-                  : FushiTextButton(
-                      key: trailingKey,
-                      onPressed: onTrailing,
-                      child: Text(trailing),
-                    ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 Widget _box(Widget child, {int index = 3}) => SliverToBoxAdapter(
   child: FushiStaggeredEntrance(index: index, child: child),
 );

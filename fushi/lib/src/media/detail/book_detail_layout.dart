@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
@@ -36,6 +37,29 @@ const double kBookDetailThreeColumnMinWidth = 1320;
 const double kBookDetailTwoColumnMinWidth = 760;
 
 enum _Form { phone, two, three }
+
+/// 右栏（资料、下载范围…）此刻叠在中栏各区块**下面**（两栏 / 手机单列）：区块里的
+/// 长列表据此默认只摆当前附近一段，否则上千章会把右栏内容埋到底。右栏自成一列，或
+/// 根本没有右栏内容时为 false；不在 [BookDetailLayout] 里也为 false。
+class BookDetailAsideBelow extends InheritedWidget {
+  const BookDetailAsideBelow({
+    required this.below,
+    required super.child,
+    super.key,
+  });
+
+  final bool below;
+
+  static bool of(BuildContext context) => maybeOf(context) ?? false;
+
+  /// null = 不在 [BookDetailLayout] 里。
+  static bool? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BookDetailAsideBelow>()?.below;
+
+  @override
+  bool updateShouldNotify(BookDetailAsideBelow oldWidget) =>
+      below != oldWidget.below;
+}
 
 /// 书名下面那行事实里的一条（评分、年份、类型、页数…）。
 @immutable
@@ -83,6 +107,7 @@ class BookDetailLayout extends StatelessWidget {
     this.sections = const <Widget>[],
     this.aside = const <Widget>[],
     this.actionsKey,
+    this.coverMaterial = ShelfCoverMaterial.glossyBook,
     this.fab,
     this.controller,
     super.key,
@@ -102,6 +127,9 @@ class BookDetailLayout extends StatelessWidget {
   /// 封面内容（铺满封面位）与取宽高比用的图片源。
   final Widget cover;
   final ImageProvider? coverImage;
+
+  /// 封面的实体材质：书 / 漫画是带书脊的光面书，影片是光面海报。
+  final ShelfCoverMaterial coverMaterial;
 
   final Widget primaryAction;
   final BookDetailProgress? progress;
@@ -141,22 +169,30 @@ class BookDetailLayout extends StatelessWidget {
         _ => _columns(context, form, width, inset),
       };
       final ImageProvider? backdrop = this.backdrop;
-      return MediaPosterDetailLayout(
-        controller: controller,
-        fab: fab,
-        slivers: <Widget>[
-          if (backdrop == null)
-            content
-          else
-            DecoratedSliver(
-              key: const ValueKey<String>('book-detail-backdrop'),
-              decoration: _TopBannerDecoration(
-                image: backdrop,
-                height: _bannerHeight(form),
+      return BookDetailAsideBelow(
+        below: switch (form) {
+          _Form.three => false,
+          _Form.two => stats != null || aside.isNotEmpty,
+          // 手机上阅读记录排在各区块之前，只有 aside 在下面。
+          _Form.phone => aside.isNotEmpty,
+        },
+        child: MediaPosterDetailLayout(
+          controller: controller,
+          fab: fab,
+          slivers: <Widget>[
+            if (backdrop == null)
+              content
+            else
+              DecoratedSliver(
+                key: const ValueKey<String>('book-detail-backdrop'),
+                decoration: _TopBannerDecoration(
+                  image: backdrop,
+                  height: _bannerHeight(form),
+                ),
+                sliver: content,
               ),
-              sliver: content,
-            ),
-        ],
+          ],
+        ),
       );
     },
   );
@@ -195,6 +231,7 @@ class BookDetailLayout extends StatelessWidget {
                     _BookDetailCover(
                       image: coverImage,
                       framed: banner,
+                      material: coverMaterial,
                       child: cover,
                     ),
                     const SizedBox(height: 24),
@@ -279,6 +316,7 @@ class BookDetailLayout extends StatelessWidget {
                       child: _BookDetailCover(
                         image: coverImage,
                         framed: backdrop != null,
+                        material: coverMaterial,
                         child: cover,
                       ),
                     ),
@@ -598,11 +636,17 @@ class _ActionTile extends StatelessWidget {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
     final double alpha = item.enabled ? 1 : 0.38;
-    final Widget icon = FushiIcon(
-      item.icon,
-      size: stacked ? 22 : 20,
-      color: cs.primary.withValues(alpha: alpha),
-    );
+    final double iconSize = stacked ? 22 : 20;
+    final Widget icon = item.busy
+        ? SizedBox.square(
+            dimension: iconSize,
+            child: const FushiCircularProgressIndicator(strokeWidth: 2.5),
+          )
+        : FushiIcon(
+            item.icon,
+            size: iconSize,
+            color: cs.primary.withValues(alpha: alpha),
+          );
     final Widget label = Text(
       item.label,
       maxLines: 2,
@@ -614,7 +658,7 @@ class _ActionTile extends StatelessWidget {
     );
     return BookDetailTap(
       key: item.key,
-      onTap: item.enabled ? item.onSelected : null,
+      onTap: item.enabled && !item.busy ? item.onSelected : null,
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: stacked ? 68 : 48),
         child: Padding(
@@ -664,11 +708,13 @@ class _BookDetailCover extends StatefulWidget {
   const _BookDetailCover({
     required this.image,
     required this.framed,
+    required this.material,
     required this.child,
   });
 
   final ImageProvider? image;
   final bool framed;
+  final ShelfCoverMaterial material;
   final Widget child;
 
   @override
@@ -711,7 +757,7 @@ class _BookDetailCoverState extends State<_BookDetailCover> {
           key: const ValueKey<String>('book-detail-poster'),
           aspectRatio: ratio,
           child: ShelfMaterialSurface(
-            material: ShelfCoverMaterial.glossyBook,
+            material: widget.material,
             child: SizedBox.expand(child: widget.child),
           ),
         ),
@@ -842,5 +888,66 @@ class _TopBannerPainter extends BoxPainter {
   void dispose() {
     _painter.dispose();
     super.dispose();
+  }
+}
+
+/// 区块标题 + 可选的右侧入口 / 计数。
+class BookDetailSectionTitle extends StatelessWidget {
+  const BookDetailSectionTitle(
+    this.title, {
+    this.trailing,
+    this.trailingKey,
+    this.onTrailing,
+    this.top = 28,
+    super.key,
+  });
+
+  final String title;
+  final String? trailing;
+  final Key? trailingKey;
+
+  /// null = [trailing] 只是计数，不可点。
+  final VoidCallback? onTrailing;
+  final double top;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final String? trailing = this.trailing;
+    return Padding(
+      padding: EdgeInsets.only(top: top, bottom: 8),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: context.fushiType.titleLarge.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: cs.onSurface,
+                  ),
+                ),
+              ),
+            ),
+            if (trailing != null)
+              onTrailing == null
+                  ? Text(
+                      trailing,
+                      style: context.fushiType.bodyMedium.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    )
+                  : FushiTextButton(
+                      key: trailingKey,
+                      onPressed: onTrailing,
+                      child: Text(trailing),
+                    ),
+          ],
+        ),
+      ),
+    );
   }
 }

@@ -5,7 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
-import 'package:fushi/src/media/detail/media_poster_detail.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart'
     show fushiScrapeTagNames, fushiScrapeYear;
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -97,15 +97,20 @@ class ItemScrapeDetailView {
 
   /// 资料行：发行日期、[extra]（篇幅等页面自己的事实）、来源。书名下面已经写过的
   /// （作者、评分、年份）不重复：发行日期只在比年份更精确（到月 / 日）时出。
+  ///
+  /// [origin] = 作品自己的在线来源，排在最前；给了它就不再写资料的来源（同名两行分不
+  /// 清谁是谁，资料条目的外链在动作里）。
   List<(String, String)> facts({
     List<(String, String)> extra = const <(String, String)>[],
+    String? origin,
   }) {
     final String? date = _nonEmpty(meta?.airDate);
     return <(String, String)>[
+      if (origin != null) (t.book_detail_field_source, origin),
       if (date != null && (year == null || date.length > 4))
         (t.book_detail_field_release, date),
       ...extra,
-      if (sourceLabel case final String label)
+      if (sourceLabel case final String label when origin == null)
         (t.book_detail_field_source, label),
     ];
   }
@@ -113,13 +118,16 @@ class ItemScrapeDetailView {
   /// 「资料」区块；资料行为空时 null。
   Widget? factsSection({
     List<(String, String)> extra = const <(String, String)>[],
+    String? origin,
   }) {
-    final List<(String, String)> facts = this.facts(extra: extra);
+    final List<(String, String)> facts = this.facts(
+      extra: extra,
+      origin: origin,
+    );
     return facts.isEmpty
         ? null
-        : MediaPosterFactList(
+        : WorkDetailFacts(
             key: ValueKey<String>('$keyPrefix-facts'),
-            heading: t.book_detail_info_heading,
             facts: facts,
           );
   }
