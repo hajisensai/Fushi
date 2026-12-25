@@ -193,7 +193,7 @@ class CtlCommandContext {
 
   int get positionalCount => _rest.length;
 
-  /// 多给的位置参数是用法错误：悄悄忽略的话 `downloads rm 12 13` 只删 12 却报成功（BUG-6481）。
+  /// 多给的位置参数是用法错误：悄悄忽略的话 `downloads rm 12 13` 只删 12 却报成功（BUG-6840）。
   /// 由分发处在发请求 / 连接之前统一调，命令不用自己数。
   void rejectUnread() {
     if (_read >= _rest.length) return;

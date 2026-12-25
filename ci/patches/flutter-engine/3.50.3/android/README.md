@@ -30,12 +30,9 @@ GPU 表面，Java 侧的 `ImageReader` 异步交给主线程销毁，不再等�
 
 ## 当前产物
 
-**还没有。** 本目录没有 `artifacts.json`，Android 包现在用的仍是官方引擎，死锁还在。生效要两步：
-
-1. `gh workflow run flutter-engine-android.yml --ref develop -f patch_version=hc-resize-1`
-   （Linux 托管机，九个模块各一个 job；workflow 文件要先在默认分支上才能手动触发）。
-   它发 release `flutter-engine-android-3.50.3-hc-resize-1`，并给出 `artifacts.json`。
-2. 把那份 `artifacts.json` 提交到本目录。之后本机与 CI 的 Android 构建自动用它。
+release `flutter-engine-android-3.50.3-hc-resize-1`（九个模块，SHA-256 在 `artifacts.json`），由
+`gh workflow run flutter-engine-android.yml --ref develop -f patch_version=hc-resize-1` 的 run 51703103248 编出。
+本机与 CI 的 Android 构建按 `artifacts.json` 自动用它；删掉这个文件就退回官方引擎，死锁也跟着回来。
 
 改了补丁：换一个 `patch_version` 重跑，再更新 `artifacts.json`；旧 release 留着给旧提交复现。
 

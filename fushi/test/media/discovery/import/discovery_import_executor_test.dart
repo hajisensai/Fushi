@@ -343,7 +343,7 @@ void main() {
     });
   }
 
-  test('一包多本里有几本失败：其余照样导入，最后抛第一个失败，逐本回报结果（BUG-6486）', () async {
+  test('一包多本里有几本失败：其余照样导入，最后抛第一个失败，逐本回报结果（BUG-6850）', () async {
     final List<String> log = <String>[];
     final DiscoveryDomainImporters base = _recordingImporters(log);
     final DiscoveryImportExecutor executor = DiscoveryImportExecutor(

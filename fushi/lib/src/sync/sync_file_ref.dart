@@ -16,7 +16,7 @@ class SyncFileRef {
   final String name;
 
   /// 远端文件的字节数；只有 SFTP / FTP 的 `listSyncFiles` 会给，其余为 null。旧版本只在
-  /// 这两个后端上会留下传了一半的书文件（BUG-6447），补传据此认出它们。
+  /// 这两个后端上会留下传了一半的书文件（BUG-6811），补传据此认出它们。
   final int? sizeBytes;
 
   factory SyncFileRef.fromJson(Map<String, dynamic> json) =>

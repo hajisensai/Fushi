@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/content_text_direction.dart';
 
-/// BUG-6191 / BUG-6391：内容方向的唯一判定（UAX#9 段落方向：第一个强方向字符）。
+/// BUG-6191 / BUG-6504：内容方向的唯一判定（UAX#9 段落方向：第一个强方向字符）。
 void main() {
   group('contentTextDirection', () {
     test('第一个强方向字符决定方向', () {

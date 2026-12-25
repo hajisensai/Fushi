@@ -235,7 +235,7 @@ class DiscFormatResolver {
         format = null;
       } catch (e, stack) {
         // 结构读到一半解析不下去：同一份内容再读还是一样，记成「不成盘」。不记的话
-        // [_inFlight] 会永远留着这个失败，每次重筛都再抛一次（BUG-6476）。
+        // [_inFlight] 会永远留着这个失败，每次重筛都再抛一次（BUG-6835）。
         engineLog.log('DiscFormatResolver.resolve', e, stack);
         format = null;
       }

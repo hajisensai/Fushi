@@ -21,7 +21,7 @@ class CliPositionals {
 }
 
 /// 命令链 → 约定。没登记的命令一个都不收：新命令要收参数就得在这里写明，忘了会当场报错，
-/// 不会悄悄丢掉多给的（BUG-6481）。动词写在位置参数里的命令（`pair revoke` 这类没有子参数表的）
+/// 不会悄悄丢掉多给的（BUG-6840）。动词写在位置参数里的命令（`pair revoke` 这类没有子参数表的）
 /// 连动词一起登记。
 const Map<String, CliPositionals> kCliPositionals = <String, CliPositionals>{
   'pair ls': CliPositionals(0),

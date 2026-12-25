@@ -1055,7 +1055,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _syncFiltersActive();
   }
 
-  /// 规格筛选的全库探测与重筛只在本页真在用户眼前时跑（BUG-4895 的约定，BUG-6483）。
+  /// 规格筛选的全库探测与重筛只在本页真在用户眼前时跑（BUG-4895 的约定，BUG-6845）。
   void _syncFiltersActive() {
     if (mounted) _filters.setActive(!_appHidden && isShownToUser);
   }

@@ -69,7 +69,7 @@ class WorkScopedAnkiSettingsStore implements AnkiSettingsStore {
     final String? liveRaw = await live.read();
     final AnkiSettings liveSettings = _decode(liveRaw);
     // 写入前的生效值，按**这次写入的清单**表示：刷新牌组列表时同一个牌组的 id 会换代
-    // （BUG-6451），拿旧清单的 id 去比，没动过的牌组会被当成「改了」拆进绑定组合。
+    // （BUG-6819），拿旧清单的 id 去比，没动过的牌组会被当成「改了」拆进绑定组合。
     final Map<String, String> before = ProfileKeys.ankiSettingsToMap(
       ProfileKeys.mapToAnkiSettings(
         overrides ?? ProfileKeys.ankiSettingsToMap(liveSettings),

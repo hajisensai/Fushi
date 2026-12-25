@@ -127,7 +127,7 @@ class InterconnectOwnerDeviceStore {
 
   /// 在配对写事务内读取。格式异常时不得当作尚未登记。
   ///
-  /// 旧版本吊销没有设备钥匙的设备时写过空字符串（BUG-6445）：没有东西可核对，当作没登记，
+  /// 旧版本吊销没有设备钥匙的设备时写过空字符串（BUG-6807）：没有东西可核对，当作没登记，
   /// 下一次保存时一并清掉。
   Future<Map<String, String>> retiredDeviceKeys() async {
     final String? raw = await _db.getPref(kRetiredInterconnectPeerKeysPref);

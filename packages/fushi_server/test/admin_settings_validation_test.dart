@@ -18,7 +18,7 @@ import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
 
 /// `PUT /api/admin/settings` 存下的值必须就是生效的值：配额保存即生效，端口存不进
-/// 起不来的值（BUG-6487）。
+/// 起不来的值（BUG-6851）。
 void main() {
   late Directory tmp;
   late FushiDatabase db;

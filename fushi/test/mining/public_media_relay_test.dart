@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/public_media_relay.dart';
 
-/// BUG-6446：对端随 `/api/mine` 给的音轨地址只经这条一次性中继交给 ffmpeg。
+/// BUG-6809：对端随 `/api/mine` 给的音轨地址只经这条一次性中继交给 ffmpeg。
 void main() {
   late HttpServer upstream;
   late HttpClient ffmpeg;

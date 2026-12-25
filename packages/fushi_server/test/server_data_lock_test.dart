@@ -217,7 +217,7 @@ void main() {
     await lock.release();
   });
 
-  group('锁不了 ≠ 被占用（BUG-6492）', () {
+  group('锁不了 ≠ 被占用（BUG-6859）', () {
     /// `serve` 与离线命令共同的前置：退 69、说清原因，不提「另一个进程」。
     Future<void> expectUnavailable(CommandHarness h, _LockOverride io) async {
       await expectLater(

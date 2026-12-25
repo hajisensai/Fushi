@@ -56,7 +56,7 @@ void main() {
   // 反馈 m7ADreEfaA（GitHub #5522）截图里的真实波斯语台词。
   const String persianLine = 'و تو رو مسئول همه کارا قرار داد';
 
-  group('BUG-6391 视频字幕：波斯语 / 阿拉伯语整段塑形与 RTL 双向排布', () {
+  group('BUG-6504 视频字幕：波斯语 / 阿拉伯语整段塑形与 RTL 双向排布', () {
     for (final TextDirection ui in TextDirection.values) {
       testWidgets('波斯语整句在 ${ui.name} 界面下作为单一 RTL TextSpan 塑形，字序从右往左且可点词查词', (
         WidgetTester tester,
@@ -184,7 +184,7 @@ void main() {
     });
   });
 
-  group('BUG-6391 空格分词词首回退覆盖波斯语 / 阿拉伯语 / 希伯来语 / 西里尔语', () {
+  group('BUG-6504 空格分词词首回退覆盖波斯语 / 阿拉伯语 / 希伯来语 / 西里尔语', () {
     test('subtitleTranscriptLookupSpan 点波斯语词中字母回退到词首（含 ZWNJ 半空格）', () {
       final int masulStart = persianLine.indexOf('مسئول');
       // 点「مسئول」里每个字母都从词首起查。
@@ -230,7 +230,7 @@ void main() {
     );
   });
 
-  group('BUG-6391 同类表面：字幕列表与源文本条均整段塑形并按内容定方向', () {
+  group('BUG-6504 同类表面：字幕列表与源文本条均整段塑形并按内容定方向', () {
     testWidgets('SubtitleTranscriptText 在 LTR 界面下给波斯语行设 RTL 且光标不劈断 TextSpan', (
       WidgetTester tester,
     ) async {

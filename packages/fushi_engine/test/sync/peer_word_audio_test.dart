@@ -17,7 +17,7 @@ import 'package:test/test.dart';
 
 import '../support/host_test_assembly.dart';
 
-/// BUG-6446：对端制卡请求里的 `fields.audio` 不能让主机读本机文件、请求任意地址。
+/// BUG-6809：对端制卡请求里的 `fields.audio` 不能让主机读本机文件、请求任意地址。
 class _Mining
     implements FushiRemoteMiningService, FushiRemoteSourceNoteService {
   /// 最后一次交给落卡侧的单词音频引用。

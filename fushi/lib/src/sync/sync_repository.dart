@@ -759,7 +759,7 @@ class SyncRepository implements InterconnectPairingSource {
   Future<void> setCollectionsSyncBaselineMs(SyncChannelScope scope, int ms) =>
       writeCollectionsSyncBaselineMs(_db, scope, ms);
 
-  /// 基线判不准新旧、但本机已裁决过的合集墓碑（BUG-6443，
+  /// 基线判不准新旧、但本机已裁决过的合集墓碑（BUG-6803，
   /// `collection_settled_tombstones.dart`）。设备本地、按通道分槽。
   Future<Set<CollectionTombstoneId>> getSettledCollectionTombstones(
     SyncChannelScope scope,

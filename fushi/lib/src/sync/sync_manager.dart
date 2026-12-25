@@ -1543,7 +1543,7 @@ class SyncManager {
   /// 音频由 `.fushiaudio` 包负责，原始音频文件不往这里传。
   ///
   /// [remoteFileSizes] 是同一次列举里知道大小的文件：旧版本往 SFTP / FTP 传到一半断线
-  /// 留下的残缺书文件也会「在」，明显小于本地内容时照缺失处理、原名重传（BUG-6447）。
+  /// 留下的残缺书文件也会「在」，明显小于本地内容时照缺失处理、原名重传（BUG-6811）。
   Future<void> _exportContentIfMissing({
     required EpubBookRow book,
     required String folderId,

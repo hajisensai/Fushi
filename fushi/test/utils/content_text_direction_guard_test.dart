@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
-/// BUG-6191 / BUG-6391 守卫：
+/// BUG-6191 / BUG-6504 守卫：
 /// 1. 「按内容决定文字方向」只有一份实现（`lib/src/utils/content_text_direction.dart`）。
 /// 2. 全部可查词 / 字幕文本渲染表面都经 `contentTextDirection` 定方向，且以整段塑形
 ///    `Text.rich` / `RichText` 渲染（不再把字素簇逐个拆成独立 `Text(char)` 塞进 `Wrap`

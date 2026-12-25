@@ -413,7 +413,7 @@ class LyricsIllustrationController extends ChangeNotifier {
 
   /// 顺着播放走过的插图：「图片模糊」开着时揭开并回写宿主，与正文音频跨过插图时揭开
   /// 遮罩（`__fushiRevealBlurredBetween`）同一语义——模糊防的是**没听到**的剧透，不能
-  /// 把刚听到的图也锁住（BUG-6449：开着模糊时插图卡从不弹出）。不记为已看过：缩略图
+  /// 把刚听到的图也锁住（BUG-6815：开着模糊时插图卡从不弹出）。不记为已看过：缩略图
   /// 的「新插图」提示点照常出现。模糊关着时没有遮罩可揭，不写。
   void _revealPlayedThrough(String key) {
     if (_blurImages && _revealed.add(key)) onReveal?.call(key);

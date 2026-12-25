@@ -122,7 +122,7 @@ void main() {
       }
     });
 
-    // BUG-6503: the suite writes none of the words, what it calls does.
+    // BUG-6861: the suite writes none of the words, what it calls does.
     test('what a suite reaches by its imports, by the names it uses', () {
       final Map<String, String> files = <String, String>{
         'fushi/tool/a.dart':
@@ -209,7 +209,7 @@ void main() {
         <String>{'dpapi'},
       );
       // The plugin engine's vault: by the plugin's JavaScript, directly, or
-      // through an engine that runs real ones (BUG-6503).
+      // through an engine that runs real ones (BUG-6861).
       final String set = <String>['fushi', 'credentials', 'set('].join('.');
       for (final String src in <String>[
         "const js = '''async login() { await $set'c', '1'); }''';",

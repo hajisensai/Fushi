@@ -306,7 +306,7 @@ String remoteAudioLookupToDataUri(RemoteAudioLookup lookup) =>
 /// 下载对端给的公网音频地址（生产用 [fetchPublicWordAudio]，测试注入）。
 typedef PeerWordAudioFetcher = Future<RemoteAudioLookup> Function(Uri url);
 
-/// 对端制卡请求里的单词音频引用 [ref] → 本机可以放心落卡的引用（BUG-6446）。
+/// 对端制卡请求里的单词音频引用 [ref] → 本机可以放心落卡的引用（BUG-6809）。
 ///
 /// 落卡侧（`AnkiAudioRef.classify`）把 `data:` 以外的值当成本机文件路径或要下载的地址，所以
 /// 对端给的值必须在这里换成自包含的 `data:` URI，本机路径与任意地址都不往下传：

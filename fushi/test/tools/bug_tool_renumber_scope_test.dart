@@ -335,15 +335,19 @@ void main() {
       expect(bug.cmdCheck(index: true), 0);
     });
 
-    repoTest('base 侧那条即使被本 PR 顺手改过（落进了 diff 作用域），也绝不改号', () async {
+    repoTest('base 侧那条即使被本 PR 顺手改过（落进了本次改动集），也绝不改号', () async {
       final root = makeCollisionFixture(temps, touchBaseBugFile: true);
       const String basePath = 'docs/bugs/BUG-9246-helper-version-drift.md';
       final List<int> before = File('${root.path}/$basePath').readAsBytesSync();
       // 前提成立：它确实在本次改动集里（不是靠「不在作用域」被动躲过去的）。
-      final scope = await runBug(() => bug.resolveRenumberScope());
+      final changed = Process.runSync('git', <String>[
+        'diff',
+        '--name-only',
+        'develop',
+      ], workingDirectory: root.path);
       expect(
-        scope.contains(basePath),
-        isTrue,
+        (changed.stdout as String).split('\n'),
+        contains(basePath),
         reason: 'fixture 没造出「base 侧 bug 文件也在 diff 里」的前提',
       );
 
@@ -663,8 +667,8 @@ void main() {
     });
   });
 
-  group('范围外指纹守卫本身', () {
-    repoTest('bugRefFingerprint 只统计有命中的文件，内容与文件名分开计数', () {
+  group('自校验用的引用扫描', () {
+    repoTest('scanBugRefs 只留有命中的文件，内容与文件名分开计', () {
       final root = Directory.systemTemp.createTempSync('bug_fp_');
       temps.add(root);
       writeFile(root, 'a.dart', '// BUG-9246 与 BUG-9246 两处\n');
@@ -672,14 +676,20 @@ void main() {
       writeFile(root, 'clean.dart', '// TODO-9246 不算\n');
       bug.bugRepoRoot = root.path;
 
-      final fp = bug.bugRefFingerprint(9246, <String>[
+      final refs = bug.scanBugRefs(<String>[
         'a.dart',
         'bug_9246_test.dart',
         'clean.dart',
       ]);
-      expect(fp['a.dart'], '2:0');
-      expect(fp['bug_9246_test.dart'], '0:1');
-      expect(fp.containsKey('clean.dart'), isFalse);
+      expect(refs['a.dart']!.map((t) => (t.line, t.number)), <(int, int)>[
+        (1, 9246),
+        (1, 9246),
+      ]);
+      expect(
+        refs['bug_9246_test.dart']!.map((t) => (t.line, t.number)),
+        <(int, int)>[(0, 9246)],
+      );
+      expect(refs.containsKey('clean.dart'), isFalse);
     });
   });
 

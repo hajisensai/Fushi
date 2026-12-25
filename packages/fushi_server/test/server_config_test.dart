@@ -158,7 +158,7 @@ void main() {
     );
   });
 
-  test('任何文本项里的引号、反斜杠、换行、控制字符：写回再读一字不差（BUG-6492）', () {
+  test('任何文本项里的引号、反斜杠、换行、控制字符：写回再读一字不差（BUG-6859）', () {
     const String nasty = 'a"b\\c\\n \n\t\r\u0000\u001b\u0085\u2028 # : {x} 日本';
     const String url = 'https://t.example.com/"x"/\\y\\"?q=a\\nb';
     final ServerConfig a = ServerConfig.defaults(dataDir: '/srv/d').copyWith(
@@ -190,7 +190,7 @@ void main() {
     expect(b.toYaml(), a.toYaml());
   });
 
-  group('布尔项（BUG-6492）', () {
+  group('布尔项（BUG-6859）', () {
     /// yaml 里的位置 → （这一项写成 [value] 的配置文本，读出来的值）。
     final Map<String, (String Function(String), bool Function(ServerConfig))>
     keys = <String, (String Function(String), bool Function(ServerConfig))>{

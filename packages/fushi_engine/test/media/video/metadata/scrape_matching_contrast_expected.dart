@@ -4,12 +4,12 @@
 // 协调器上跑同一批样本、把快照存成这份表，再动代码。
 //
 // 之后随规则修正改过的条目：
-// - `season.number-from-directory`：目录季号现在也决定文件绑到第几季（BUG-6445）。
+// - `season.number-from-directory`：目录季号现在也决定文件绑到第几季（BUG-6808）。
 // - `season.mal-cours-with-slices` / `season.cour-matched-by-episode-title` /
 //   `season.empty-cour-matched-by-file-identity` / `absolute.hash-links-long-season`：
-//   TMDB 整季先换算成卡片编号再合并，续作的集不再重复出现（BUG-6446）。
+//   TMDB 整季先换算成卡片编号再合并，续作的集不再重复出现（BUG-6810）。
 // - `season.mal-cours-with-slices` / `season.empty-cour-matched-by-file-identity` /
-//   `special.unplaceable-link-keeps-file-key`：同一轮里同一个请求只发一次（BUG-6499），
+//   `special.unplaceable-link-keeps-file-key`：同一轮里同一个请求只发一次（BUG-6860），
 //   只少了重复的那行「请求」。
 library;
 

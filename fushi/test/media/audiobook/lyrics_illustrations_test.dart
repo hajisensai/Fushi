@@ -165,7 +165,7 @@ void main() {
       expect(saved, ['a']);
     });
 
-    // BUG-6449：「图片模糊」开着时，顺着播放走过的插图照样弹出并揭开（正文同语义）。
+    // BUG-6815：「图片模糊」开着时，顺着播放走过的插图照样弹出并揭开（正文同语义）。
     test('开着图片模糊：顺着播走过的插图揭开、回写宿主并弹出', () {
       fakeAsync((FakeAsync async) {
         final List<String> written = <String>[];

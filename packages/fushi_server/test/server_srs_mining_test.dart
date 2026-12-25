@@ -257,7 +257,7 @@ void main() {
     expect(await duplicate('食べる'), isFalse);
   });
 
-  // BUG-6484：第一轮同步没跑完的 profile 不算「主机没有」。
+  // BUG-6846：第一轮同步没跑完的 profile 不算「主机没有」。
   group('复习库还在打开', () {
     setUp(() async {
       // 日语那份开着，中文那份刚勾选。

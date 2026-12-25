@@ -1,4 +1,4 @@
-// BUG-6448：冒充者可以不做密钥交换，直接发明文的 SERVICE_ACCEPT / USERAUTH_SUCCESS。
+// BUG-6813：冒充者可以不做密钥交换，直接发明文的 SERVICE_ACCEPT / USERAUTH_SUCCESS。
 // dartssh2 2.x 会当真——前者骗出明文密码，后者让一条没验证过的明文连接当成登录成功，
 // 主机密钥校验从头到尾没有执行。这里用裸 socket 扮演这种服务端：不借用被测库的任何内部
 // 实现，换库版本也照样能测。

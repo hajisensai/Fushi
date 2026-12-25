@@ -280,7 +280,7 @@ class BilibiliClipMiner {
   ///
   /// 响应体来自对端（任一已配对设备 / 网页脚本），里面的音轨地址不可信：不是公网 http(s) 地址
   /// （本机路径、`file://`、内网）就抛 [StateError]；过了的也不直接交给 ffmpeg，而是给一条
-  /// 只连公网的本机中继（BUG-6446）。不用 B 站域名白名单：PCDN 域名会轮换（BUG-2730）。
+  /// 只连公网的本机中继（BUG-6809）。不用 B 站域名白名单：PCDN 域名会轮换（BUG-2730）。
   ///
   /// 稿件也走这里（反馈 Atbl_kOuZK）：扩展在页面里取回的 `x/player/playurl` 响应体顶层键是
   /// `data`，[parseBilibiliPgcPlayurlResponse] 两个键都认。服务端匿名请求会被 B 站风控

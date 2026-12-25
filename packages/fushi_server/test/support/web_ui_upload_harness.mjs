@@ -1,4 +1,4 @@
-// 在真 Chrome 里用真 WebUI 的上传页传几个文件（BUG-6488）：页面由 Dart 测试起的 AdminServer 提供。
+// 在真 Chrome 里用真 WebUI 的上传页传几个文件（BUG-6853）：页面由 Dart 测试起的 AdminServer 提供。
 // 结果（每个文件那一行的状态文字）打成一行 JSON 交回 Dart 断言。
 import fs from 'node:fs';
 import { launchChromeDriver } from '../../../../tool/reader_pitch_headless/cdp_client.mjs';

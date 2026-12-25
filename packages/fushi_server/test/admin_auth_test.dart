@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 /// 管理端凭据匹配的往返守卫。
 ///
 /// 这条链路曾经整条都在私有方法里、没有任何可断言面，于是「写 cookie 时
-/// `Uri.encodeComponent`、读 cookie 时忘了解码」漏到了合并前：值（当时是 token，BUG-6489 起是
+/// `Uri.encodeComponent`、读 cookie 时忘了解码」漏到了合并前：值（当时是 token，BUG-6855 起是
 /// 同样形状的随机会话值）是
 /// `base64Url.encode(32 字节)`，32 % 3 == 2 ⇒ **必然以 `=` 结尾**，编码后是
 /// `%3D`，与原串连长度都不等 —— 浏览器登录成功、Set-Cookie 也发了，下一跳却

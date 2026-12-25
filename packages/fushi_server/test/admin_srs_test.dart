@@ -315,7 +315,7 @@ void main() {
   });
 
   // 执行 WebUI 页面里真正的保存处理器（node），拿它发出的请求体打真 API。
-  test('WebUI 复习页保存制卡落点 / 名字：已停止提供的配置文件的牌组与名字不丢（BUG-6492）', () async {
+  test('WebUI 复习页保存制卡落点 / 名字：已停止提供的配置文件的牌组与名字不丢（BUG-6859）', () async {
     if (!_hasNode()) {
       markTestSkipped('node not found on PATH');
       return;
@@ -426,7 +426,7 @@ void main() {
     expect(host.config.ankiConnect.profileKeys[kJa], 'ja-key');
   });
 
-  test('AnkiConnect：停止提供唯一有 key 的那份 → 局域网监听关掉；残留的 key 清得掉（BUG-6483）', () async {
+  test('AnkiConnect：停止提供唯一有 key 的那份 → 局域网监听关掉；残留的 key 清得掉（BUG-6844）', () async {
     final ServerSocket probe = await ServerSocket.bind('127.0.0.1', 0);
     final int freePort = probe.port;
     await probe.close();
@@ -486,7 +486,7 @@ void main() {
     expect(ac['listening'], isFalse);
   });
 
-  test('AnkiConnect：新设的 key 与残留的相同 → 删掉残留的，重新提供那份后监听不停（BUG-6483）', () async {
+  test('AnkiConnect：新设的 key 与残留的相同 → 删掉残留的，重新提供那份后监听不停（BUG-6844）', () async {
     final ServerSocket probe = await ServerSocket.bind('127.0.0.1', 0);
     final int freePort = probe.port;
     await probe.close();

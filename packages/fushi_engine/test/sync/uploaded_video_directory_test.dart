@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 
 import '../support/host_test_assembly.dart';
 
-/// BUG-6444：主机给上传视频建的目录名把非 ASCII 字符全换成下划线，两部标题字数相同的
+/// BUG-6805：主机给上传视频建的目录名把非 ASCII 字符全换成下划线，两部标题字数相同的
 /// 日文视频共用一个目录，删一部把另一部也删掉。
 void main() {
   // 两个 id 清洗后都是 [legacyDirName]。

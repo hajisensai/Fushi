@@ -5,6 +5,7 @@ import { test } from 'node:test';
 
 import { readdirSync, readFileSync } from 'node:fs';
 
+import { foregroundWait } from './foreground_wait.mjs';
 import { handle as routeHandle, pinnedModel, routeAgentInput } from './subagent_model_router.mjs';
 import { HELPER, MARKER, handle as wfHandle, rewrite } from './workflow_agent_type_default.mjs';
 
@@ -102,47 +103,33 @@ test('agent definitions, router and workflow helper agree', () => {
   assert.deepEqual(helperMap, declared);
 });
 
-// BUG-5086: workflow subagents of one session share a scratchpad. The old template
-// (`<命令> > <日志> ...; echo "exit=$?"` + `grep -q '^exit='`) let two agents both pick
-// `test.log`: each truncated the other's file and the waiter matched the other run's
-// `exit=` line. Every log path and exit marker in the template must carry the run's tag.
-test('long-command log template names logs and exit lines by a unique tag', () => {
+// BUG-5086: subagents of one session share a scratchpad, so a fixed log name is overwritten by another agent. Every log
+// the definitions name must carry the run's tag.
+// BUG-6785: the definitions taught a sliced `until ... sleep` wait while the stop hook already waited, so subagents
+// polled 3436 times in 36 h. The judge that refuses a polling call also judges what the definitions teach.
+test('definitions send long commands to the background and never teach a foreground wait', () => {
   const agentsDir = fileURLToPath(new URL('../../.claude/agents/', import.meta.url));
-  const LOG = '<scratchpad>/<标签>.log';
-  /** @type {string[]} */
-  const withTemplate = [];
+  const holds = [];
   for (const file of readdirSync(agentsDir).filter((f) => f.endsWith('.md')).sort()) {
     const text = readFileSync(`${agentsDir}${file}`, 'utf8');
-    assert.ok(!text.includes('"exit=$?"'), `${file}: exit line without the run tag`);
-    assert.ok(!/'\^exit='/.test(text), `${file}: wait loop matches any run's exit line`);
-    const spans = [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]);
-    const runs = spans.filter((s) => /\becho\b/.test(s) && s.includes('exit='));
-    const waits = spans.filter((s) => /\buntil grep\b/.test(s));
-    if (runs.length === 0 && waits.length === 0) continue;
-    withTemplate.push(file.replace(/\.md$/, ''));
-    for (const span of [...runs, ...waits]) {
-      // Any spelling of the marker (`echo exit=$?`, `'exit='$?`, `grep -q "^exit="`) must carry
-      // the tag, otherwise the run never writes what the waiter greps for (or vice versa).
-      const untagged = [...span.matchAll(/exit=/g)].filter((m) => !span.slice(0, m.index).endsWith('<标签> '));
-      assert.equal(untagged.length, 0, `${file}: exit marker without the run tag: ${span}`);
-      const echoes = [...span.matchAll(/\becho\s+"([^"]*)"/g)].map((m) => m[1]);
-      if (runs.includes(span)) assert.ok(echoes.length > 0, `${file}: run template must echo the tagged exit line: ${span}`);
-      for (const e of echoes) assert.equal(e, '<标签> exit=$?', `${file}: ${span}`);
-      const greps = [...span.matchAll(/\bgrep\s+-q\s+'([^']*)'\s+(\S+?);/g)];
-      if (waits.includes(span)) assert.ok(greps.length > 0, `${file}: wait template must grep the tagged log: ${span}`);
-      for (const [, pattern, target] of greps) {
-        assert.equal(pattern, '^<标签> exit=', `${file}: ${span}`);
-        assert.equal(target, LOG, `${file}: ${span}`);
-      }
-      // Redirections and tails stand alone (`<命令>` / `<标签>` contain `>` themselves).
-      const targets = [...span.matchAll(/(?:^|\s)(?:\d?>>?|tail -n \d+)\s+([^\s;"]+)/g)].map((m) => m[1]);
-      assert.ok(targets.length > 0, `${file}: no log target found in ${span}`);
-      for (const t of targets) assert.equal(t, LOG, `${file}: log target must be the tagged log: ${span}`);
-    }
-    assert.ok(runs.length > 0 && waits.length > 0, `${file}: run and wait templates must come together`);
+    for (const problem of waitTeaching(text)) assert.fail(`${file}: ${problem}`);
+    for (const m of text.matchAll(/<scratchpad>\/(\S+?)\.log/g)) assert.equal(m[1], '<标签>', `${file}: untagged log ${m[0]}`);
+    if (/run_in_background: true[\s\S]{0,40}结束本轮/.test(text)) holds.push(file.replace(/\.md$/, ''));
   }
-  assert.deepEqual(withTemplate, ['architect', 'general', 'reviewer', 'worker']);
+  assert.deepEqual(holds, ['architect', 'general', 'reviewer', 'worker']);
+  // The judge itself: the old template and a prose version of it are caught.
+  assert.equal(waitTeaching('`timeout 240 bash -c "until grep -q x a.log; do sleep 20; done"; tail a.log`').length, 1);
+  assert.equal(waitTeaching('确实无事可做时一片一片地等，每片不超过 4 分钟').length, 1);
 });
+
+/** What in [text] tells an agent to wait in the foreground. @param {string} text @returns {string[]} */
+function waitTeaching(text) {
+  const taught = [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1])
+    .filter((command) => foregroundWait('Bash', { command, timeout: 270000 }) !== null)
+    .map((command) => `teaches a polling command: ${command}`);
+  const prose = /一片一片|每片不超过|分钟一片/.exec(text);
+  return prose === null ? taught : [...taught, `teaches sliced waiting: ${prose[0]}`];
+}
 
 test('hooks answer on stdin as real processes', () => {
   const dir = fileURLToPath(new URL('.', import.meta.url));

@@ -6,7 +6,7 @@ import 'package:fushi/src/sync/sync_obfuscator.dart';
 import 'package:fushi/src/sync/sync_staged_upload.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
-// 旧版本往 SFTP / FTP 传包中途断线，会在最终名下留半个文件（BUG-6447）。「传过没有」是
+// 旧版本往 SFTP / FTP 传包中途断线，会在最终名下留半个文件（BUG-6811）。「传过没有」是
 // 按名字判的，不在这里认出来的话，那份残缺包永远不会被重传，别的设备每次都导入失败。
 
 /// zip 末尾这么多字节里一定有目录结尾记录（本仓打的包不带 zip 注释）。
