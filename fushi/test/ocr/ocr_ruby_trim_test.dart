@@ -13,6 +13,8 @@ import 'package:fushi_engine/ocr/ppocr_line_detector.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
 import 'package:image/image.dart' as img;
 
+import 'support/ocr_region_image.dart';
+
 /// 白底黑字的竖排列：正文列占 x∈[mainLeft, mainRight)，每 40px 一个「字」
 /// （30px 高的实心块）；[ruby] 里的每段是 (left, right, top, bottom) 的注音块。
 img.Image _column({
@@ -78,7 +80,16 @@ class _RecordingRecognizer extends PpOcrLineRecognizer {
   final List<img.Image> lines = <img.Image>[];
 
   @override
-  Future<PpOcrPositionedLine> recognizeLinePositioned(img.Image line) async {
+  Future<PpOcrPositionedLine> recognizeLinePositioned(
+    img.Image image, {
+    OcrCropBounds? crop,
+    bool rotateCcw90 = false,
+  }) async {
+    final img.Image line = materializeOcrRegion(
+      image,
+      crop: crop,
+      rotateCcw90: rotateCcw90,
+    );
     lines.add(line);
     return PpOcrPositionedLine(
       text: '字',
