@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 
 /// 系统 / 有意发起的终止不再被判成「停在前台时没了，疑似闪退」：
 /// - Windows 关机 / 注销 / Restart Manager：runner 在 WM_ENDSESSION 写 session_end.log；
@@ -11,7 +12,8 @@ void main() {
 
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('prev_exit_se_'));
-  tearDown(() {
+  tearDown(() async {
+    await HeldMarkerFile.closeAllForTesting();
     try {
       tmp.deleteSync(recursive: true);
     } on FileSystemException {

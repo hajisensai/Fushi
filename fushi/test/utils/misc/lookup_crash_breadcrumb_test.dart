@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 
 /// TODO-607 P0-2/②：查词面包屑——**独立**文件 lookup_crash_breadcrumb.txt。
 ///
@@ -18,13 +19,19 @@ void main() {
   File lookupBreadcrumb() => File('${tmp.path}/lookup_crash_breadcrumb.txt');
   File importBreadcrumb() => File('${tmp.path}/import_crash_breadcrumb.txt');
 
+  /// 空白 = 没有标记（清除不删文件，见 [HeldMarkerFile]）。
+  bool hasLookupBreadcrumb() =>
+      lookupBreadcrumb().existsSync() &&
+      lookupBreadcrumb().readAsStringSync().trim().isNotEmpty;
+
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_lookup_bc_test');
     await svc.init(directoryOverride: tmp);
     await svc.clear();
   });
 
-  tearDown(() {
+  tearDown(() async {
+    await HeldMarkerFile.closeAllForTesting();
     // 单例 ErrorLogService 仍持有指向本 tmp 的 _logFile（异步 _appendToFile 可能在
     // 飞），Windows 文件锁下 deleteSync 偶发 errno=32。删失败不影响断言，OS 退出回收。
     try {
@@ -37,7 +44,7 @@ void main() {
   test('查词面包屑文件名与导入面包屑独立（不复用同一文件）', () {
     svc.markLookupStackDepth(2, topTerm: '言葉');
     expect(
-      lookupBreadcrumb().existsSync(),
+      hasLookupBreadcrumb(),
       isTrue,
       reason: '查词面包屑必须写进 lookup_crash_breadcrumb.txt',
     );
@@ -50,13 +57,9 @@ void main() {
 
   test('栈深度<=0 清掉查词面包屑（栈空后崩溃与查词无关）', () {
     svc.markLookupStackDepth(2, topTerm: 'x');
-    expect(lookupBreadcrumb().existsSync(), isTrue);
+    expect(hasLookupBreadcrumb(), isTrue);
     svc.markLookupStackDepth(0);
-    expect(
-      lookupBreadcrumb().existsSync(),
-      isFalse,
-      reason: '深度归 0 = 所有弹窗关闭，应清面包屑',
-    );
+    expect(hasLookupBreadcrumb(), isFalse, reason: '深度归 0 = 所有弹窗关闭，应清面包屑');
   });
 
   test('面包屑内容含栈深度（嵌套层数）与栈顶词', () {
@@ -110,7 +113,7 @@ void main() {
     expect(e.text, contains('brakes'));
     expect(e.text, contains('正常退出'));
     expect(svc.entries, isEmpty, reason: 'init 不得自己把残留记成错误，否则正常退出又会被报成查词闪退');
-    expect(lookupBreadcrumb().existsSync(), isFalse, reason: '读出即清');
+    expect(hasLookupBreadcrumb(), isFalse, reason: '读出即清');
   });
 
   test('弹窗开着时退出、退出链没走完：同样不算查词崩溃', () async {
