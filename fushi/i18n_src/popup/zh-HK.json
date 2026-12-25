@@ -222,7 +222,7 @@
   "popup_mining_target_switch_failed": "切換製卡目標失敗：$error",
   "popup_nav_bottom": "到底部",
   "popup_nav_buttons": "顯示跳轉按鈕",
-  "popup_nav_buttons_hint": "結果底部的一排按鈕：上 / 下一本詞典、上 / 下一個詞條、到頂 / 到底",
+  "popup_nav_buttons_hint": "結果右側邊緣的小把手，點開是：上 / 下一本詞典、上 / 下一個詞條、到頂 / 到底",
   "popup_nav_more": "更多跳轉",
   "popup_nav_next_dictionary": "下一本詞典",
   "popup_nav_next_entry": "下一個詞條",

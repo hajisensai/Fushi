@@ -222,7 +222,7 @@
   "popup_mining_target_switch_failed": "Não foi possível trocar o destino da mineração: $error",
   "popup_nav_bottom": "Go to bottom",
   "popup_nav_buttons": "Show jump buttons",
-  "popup_nav_buttons_hint": "A row at the bottom of the results: previous / next dictionary, previous / next entry, top and bottom",
+  "popup_nav_buttons_hint": "A small tab at the right edge of the results; click it for previous / next dictionary, previous / next entry, top and bottom",
   "popup_nav_more": "More jump buttons",
   "popup_nav_next_dictionary": "Next dictionary",
   "popup_nav_next_entry": "Next entry",

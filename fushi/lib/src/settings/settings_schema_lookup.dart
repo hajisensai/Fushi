@@ -412,7 +412,7 @@ SettingsDestination buildLookupPopupDestination() {
             },
             defaultValue: 1.0,
           ),
-          // 底部跳转按钮排：上 / 下一个词典、词条，到顶 / 到底（反馈 MDu3nqGVHc 方案 A）。
+          // 侧边跳转按钮排：上 / 下一个词典、词条，到顶 / 到底（反馈 MDu3nqGVHc 方案 A）。
           // 默认开；只有一个词条且内容放得下时本来就不出现。
           SettingsSwitchItem(
             id: 'lookup.popup_nav_buttons',

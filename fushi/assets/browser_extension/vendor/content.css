@@ -4695,57 +4695,78 @@
     transform: none !important;
 }
 
-/* ===== 底部跳转按钮排（MDu3nqGVHc）=====
-   上 / 下一个词典 | 上 / 下一个词条 | 到顶 / 到底。结构与尺寸由 popup.js 的 __fushiNavLayout 写
-   （--fushi-nav-btn / --fushi-nav-row / --fushi-nav-bottom），这里分三套外观：Material = 实底一行 +
-   实色胶囊，正文到它上边为止；Apple = 悬浮的玻璃胶囊，正文从下面滚过；墨水屏 = 黑白实线、无动画。 */
+/* ===== 侧边跳转按钮排（MDu3nqGVHc）=====
+   上 / 下一个词典 | 上 / 下一个词条 | 到顶 / 到底。平时是边缘的小把手（is-folded），
+   点开成细竖条。尺寸由 popup.js 的 __fushiNavLayout 写，这里分三套外观：Material = 实色，Apple = 玻璃，
+   墨水屏 = 黑白实线、无动画。外层只定位，不铺底色、不挡点击；底色画在 ::before 上，命中区可以比看得见
+   的条宽（--fushi-nav-bleed）。 */
 .fushi-nav {
     position: fixed;
-    left: 0;
-    right: 0;
+    right: var(--fushi-nav-inset, 2px);
     bottom: var(--fushi-nav-bottom, 0px);
     z-index: 5;
-    box-sizing: border-box;
-    height: var(--fushi-nav-row, 42px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
     direction: ltr;
     writing-mode: horizontal-tb;
-    background-color: var(--background-color);
+    pointer-events: none;
     animation: fushi-nav-in 0.24s cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* 不平移：扩展里往右伸出滚动区会闪出一条横向滚动条。 */
 @keyframes fushi-nav-in {
-    from { opacity: 0; transform: translateY(12px); }
+    from { opacity: 0; transform: scale(0.9); }
 }
 
+/* 扩展：零高的一行贴住滚动区底边，胶囊从它往上摆；10px = 词条容器的右 / 下边距，滚到底时
+   这一行正好停在那里，不会跳一下。 */
 .fushi-nav.is-sticky {
     position: sticky;
-    bottom: 0;
-    margin: 0 -10px -10px;
+    right: auto;
+    bottom: 10px;
+    height: 0;
+}
+
+.fushi-nav.is-sticky .fushi-nav-pill {
+    position: absolute;
+    right: calc(var(--fushi-nav-inset, 2px) - 10px);
+    bottom: calc(var(--fushi-nav-bottom, 0px) - 10px);
 }
 
 .fushi-nav-pill {
+    position: relative;
+    isolation: isolate;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    max-width: 100%;
     box-sizing: border-box;
-    padding: 0 4px;
-    border-radius: 999px;
+    padding: calc(4 * var(--fushi-nav-unit, 1px)) 0;
     color: var(--text-color);
+    pointer-events: auto;
+}
+
+.fushi-nav-pill::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 0 var(--fushi-nav-bleed, 0px);
+    box-sizing: border-box;
+    border-radius: 999px;
     background-color: var(--surface-container-high);
 }
 
+.fushi-nav.is-row .fushi-nav-pill {
+    flex-direction: row;
+    padding: 0 calc(4 * var(--fushi-nav-unit, 1px));
+}
+
 .fushi-nav-btn {
-    flex: 0 1 var(--fushi-nav-btn, 36px);
-    min-width: 0;
-    width: var(--fushi-nav-btn, 36px);
-    height: var(--fushi-nav-btn, 36px);
+    position: relative;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: var(--fushi-nav-hit, 28px);
+    height: var(--fushi-nav-btn, 28px);
     margin: 0;
-    padding: 0;
+    padding: 0 0 0 var(--fushi-nav-bleed, 0px);
     border: 0;
-    border-radius: 999px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -4753,42 +4774,69 @@
     background: transparent;
     cursor: pointer;
     touch-action: manipulation;
-    transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1), background-color 0.15s ease, opacity 0.15s ease;
+    transition: opacity 0.15s ease;
+}
+
+.fushi-nav-btn::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 0 var(--fushi-nav-bleed, 0px);
+    border-radius: 999px;
+    transition: background-color 0.15s ease;
 }
 
 .fushi-nav-btn > svg {
-    width: 20px;
-    height: 20px;
+    width: var(--fushi-nav-icon, 18px);
+    height: var(--fushi-nav-icon, 18px);
+    flex: 0 0 auto;
+    transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1);
     pointer-events: none;
 }
 
-.fushi-nav-btn:hover,
 .fushi-nav-btn:focus-visible {
-    background-color: color-mix(in srgb, currentColor 10%, transparent);
     outline: none;
 }
 
-.fushi-nav-btn:focus-visible {
+.fushi-nav-btn:hover::before,
+.fushi-nav-btn:focus-visible::before {
+    background-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.fushi-nav-btn:focus-visible::before {
     box-shadow: inset 0 0 0 2px currentColor;
 }
 
-.fushi-nav-btn:active {
-    transform: scale(0.88);
+.fushi-nav-btn:active > svg {
+    transform: scale(0.8);
 }
 
 .fushi-nav-btn[aria-disabled="true"] {
     opacity: 0.34;
     cursor: default;
+}
+
+.fushi-nav-btn[aria-disabled="true"]::before {
     background: transparent;
+}
+
+.fushi-nav-btn[aria-disabled="true"] > svg {
     transform: none;
 }
 
 .fushi-nav-sep {
-    flex: 0 0 1px;
-    height: 22px;
-    margin: 0 4px;
+    flex: 0 0 auto;
+    width: calc(18 * var(--fushi-nav-unit, 1px));
+    height: var(--fushi-nav-unit, 1px);
+    margin: calc(4 * var(--fushi-nav-unit, 1px)) 0;
+    transform: translateX(calc(var(--fushi-nav-bleed, 0px) / 2));
     background-color: currentColor;
     opacity: 0.22;
+}
+
+.fushi-nav.is-row .fushi-nav-sep {
+    width: var(--fushi-nav-unit, 1px);
+    height: calc(18 * var(--fushi-nav-unit, 1px));
+    margin: 0 calc(4 * var(--fushi-nav-unit, 1px));
 }
 
 /* 放得下六颗时没有「⋯」；放不下把到顶 / 到底收进去，分隔线一起让位。 */
@@ -4807,87 +4855,88 @@
     display: flex;
 }
 
-/* 矮视口：只留右下角一颗，正文照常从旁边滚过。 */
-.fushi-nav.is-folded {
-    justify-content: flex-end;
-    padding-right: 6px;
-    background-color: transparent;
-    pointer-events: none;
-}
-
+/* 平时的小把手：淡一点，指上去才实。 */
 .fushi-nav.is-folded .fushi-nav-pill {
     padding: 0;
-    pointer-events: auto;
+    opacity: 0.72;
+    transition: opacity 0.15s ease;
 }
 
-.fushi-nav.is-m3e {
-    background-color: var(--md-sys-color-surface, var(--background-color));
+.fushi-nav.is-folded .fushi-nav-pill:hover,
+.fushi-nav.is-folded .fushi-nav-pill:focus-within {
+    opacity: 1;
 }
 
 .fushi-nav.is-m3e .fushi-nav-pill {
     color: var(--md-sys-color-on-secondary-container, var(--text-color));
+}
+
+.fushi-nav.is-m3e .fushi-nav-pill::before {
     background-color: var(--md-sys-color-secondary-container, var(--surface-container-high));
 }
 
-.fushi-nav.is-m3e.is-folded,
-.fushi-nav.is-apple {
-    background-color: transparent;
-    pointer-events: none;
+.fushi-nav.is-apple .fushi-nav-pill {
+    color: var(--fa-accent, var(--text-color));
 }
 
-.fushi-nav.is-apple .fushi-nav-pill {
-    pointer-events: auto;
-    color: var(--fa-accent, var(--text-color));
+.fushi-nav.is-apple .fushi-nav-pill::before {
     background-color: color-mix(in srgb, var(--background-color) 62%, transparent);
     -webkit-backdrop-filter: blur(24px) saturate(1.8);
     backdrop-filter: blur(24px) saturate(1.8);
     box-shadow: inset 0 0 0 0.5px var(--fa-separator, rgba(60, 60, 67, 0.2)), 0 4px 16px rgba(0, 0, 0, 0.16);
 }
 
-:where(#entries-container).fushi-solid-backdrop .fushi-nav.is-apple .fushi-nav-pill {
+/* 半透明的父级里 backdrop-filter 取不到背后的正文，把手直接用实底。 */
+.fushi-nav.is-apple.is-folded .fushi-nav-pill::before,
+:where(#entries-container).fushi-solid-backdrop .fushi-nav.is-apple .fushi-nav-pill::before {
     background-color: var(--background-color);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
 }
 
 .fushi-nav.no-motion,
-.fushi-nav.no-motion .fushi-nav-btn {
+.fushi-nav.no-motion .fushi-nav-pill,
+.fushi-nav.no-motion .fushi-nav-btn,
+.fushi-nav.no-motion .fushi-nav-btn::before,
+.fushi-nav.no-motion .fushi-nav-btn > svg {
     animation: none;
     transition: none;
 }
 
-.fushi-nav.no-motion .fushi-nav-btn:active {
+.fushi-nav.no-motion .fushi-nav-btn:active > svg {
     transform: none;
 }
 
-.fushi-nav.is-eink {
+.fushi-nav.is-eink,
+.fushi-nav.is-eink .fushi-nav-pill,
+.fushi-nav.is-eink .fushi-nav-btn,
+.fushi-nav.is-eink .fushi-nav-btn::before,
+.fushi-nav.is-eink .fushi-nav-btn > svg {
     animation: none;
-    background: var(--background-color);
-    border-top: 1px solid var(--text-color);
-}
-
-.fushi-nav.is-eink.is-folded {
-    background: transparent;
-    border-top: 0;
+    transition: none;
 }
 
 .fushi-nav.is-eink .fushi-nav-pill {
+    opacity: 1;
     color: var(--text-color);
-    background: var(--background-color);
 }
 
-.fushi-nav.is-eink.is-folded .fushi-nav-pill {
+.fushi-nav.is-eink .fushi-nav-pill::before {
+    background: var(--background-color);
     border: 1px solid var(--text-color);
 }
 
-.fushi-nav.is-eink .fushi-nav-btn {
-    transition: none;
+.fushi-nav.is-eink .fushi-nav-btn:where(:not([aria-disabled="true"])):active {
+    color: var(--background-color);
 }
 
-.fushi-nav.is-eink .fushi-nav-btn:where(:not([aria-disabled="true"])):active {
-    transform: none;
-    color: var(--background-color);
+.fushi-nav.is-eink .fushi-nav-btn:where(:not([aria-disabled="true"])):active::before {
+    z-index: -1;
     background: var(--text-color);
+}
+
+.fushi-nav.is-eink .fushi-nav-btn:active > svg {
+    transform: none;
 }
 
 /* ── theme.css tokens, re-rooted to the in-page hosts (generated; edit theme.css) ── */

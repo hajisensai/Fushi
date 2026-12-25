@@ -12446,7 +12446,7 @@ function _firePopupRendered(stillRendering) {
         // callback reveal the new card early.
         if (generation !== window._renderGeneration) return;
         __fushiApplyPendingScrollTop(!stillRendering);
-        // 底部跳转按钮排占高度，先挂好再报内容高度。
+        // 跳转按钮排与末尾占位先挂好，再报内容高度。
         if (typeof __fushiNavUpdate === 'function') __fushiNavUpdate();
         _reportPopupHeight();
         // 词典方框排列：渲染完成后（含首条 + 其余条两次调用）铺 masonry。masonry 在下一帧
