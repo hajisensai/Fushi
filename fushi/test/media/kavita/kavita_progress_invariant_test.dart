@@ -23,6 +23,7 @@ import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_book_service.dart';
 import 'package:fushi/src/media/kavita/kavita_epub_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
+import 'package:fushi/src/media/kavita/kavita_manual_mark.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_refresher.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_reachability.dart';
@@ -79,6 +80,9 @@ class _Kavita {
   bool get replyPending => _held != null;
   bool get holding => holdNext || replyPending;
 
+  /// 下一次「标已读」请求失败一次。
+  bool failNextMarkRead = false;
+
   void releaseReply() {
     holdNext = false;
     _held?.complete();
@@ -132,6 +136,10 @@ class _Kavita {
               jsonDecode(r.body) as Map<String, Object?>;
           await _deviceWrite(body['pageNum']! as int, page: true);
         case '/api/Reader/mark-multiple-read':
+          if (failNextMarkRead) {
+            failNextMarkRead = false;
+            return http.Response('', 500);
+          }
           await _deviceWrite(pages);
         case '/api/Reader/mark-multiple-unread':
           await _deviceWrite(0);
@@ -485,29 +493,22 @@ class _Manga extends _Device {
 
   @override
   Future<void> mark({required bool read}) async {
-    bool confirmed = true;
-    try {
-      read
-          ? await server.api.markChaptersRead(
-              seriesId: 42,
-              chapterIds: <int>[201],
-            )
-          : await server.api.markChaptersUnread(
-              seriesId: 42,
-              chapterIds: <int>[201],
-            );
-    } on Object {
-      confirmed = false;
-    }
-    await alignKavitaMangaChapterMark(
-      db: db,
-      stamps: stamps,
-      bookUid: _uid,
-      chapterKey: '201',
+    await markKavitaChapters(
+      api: server.api,
+      seriesId: 42,
+      chapterIds: <int>[201],
       read: read,
-      totalPages: _pages,
-      serverConfirmed: confirmed,
-      knownServerPage: _known,
+      align: ({required bool confirmed}) async =>
+          (await alignKavitaMangaChapterMarks(
+            db: db,
+            stamps: stamps,
+            bookUid: _uid,
+            chapters: <KavitaChapterMarkTarget>[
+              (chapterKey: '201', totalPages: _pages, knownServerPage: _known),
+            ],
+            read: read,
+            serverConfirmed: confirmed,
+          )).map((String _, int page) => MapEntry<int, int>(201, page)),
     );
   }
 }
@@ -614,22 +615,22 @@ class _Epub extends _Device {
 
   @override
   Future<void> mark({required bool read}) async {
-    try {
-      read
-          ? await server.api.markChaptersRead(seriesId: 1, chapterIds: <int>[9])
-          : await server.api.markChaptersUnread(
-              seriesId: 1,
-              chapterIds: <int>[9],
-            );
-      await _service().alignLocalWithServerMark(
-        serverConfigId: 'srv',
-        chapterId: 9,
-        read: read,
-        totalPages: server.pages,
-      );
-    } on Object {
-      return; // 系列页上标失败：本地不动。
-    }
+    await markKavitaChapters(
+      api: server.api,
+      seriesId: 1,
+      chapterIds: <int>[9],
+      read: read,
+      align: ({required bool confirmed}) async => <int, int>{
+        // 系列页上标失败：本地不动。
+        if (confirmed)
+          9: ?await _service().alignLocalWithServerMark(
+            serverConfigId: 'srv',
+            chapterId: 9,
+            read: read,
+            totalPages: server.pages,
+          ),
+      },
+    );
   }
 
   @override
@@ -784,11 +785,18 @@ Future<void> _run(
     } else if (op < 78) {
       await open(random.nextInt(4));
     } else if (op < 82) {
-      await release();
       final bool read = random.nextBool();
       oracle.log.add('user marks ${read ? 'read' : 'unread'}');
       oracle.marking = true;
-      await device.mark(read: read);
+      // 关书时挂着的推送可能还没答复：标记照样能点。
+      final Future<void> marked = device.mark(read: read);
+      await idle();
+      if (server.holding) {
+        oracle.log.add('reply arrives');
+        server.releaseReply();
+      }
+      await marked;
+      await idle();
       oracle.marking = false;
       oracle.local = await device.local();
       if (server.net == _Net.online) {
@@ -1287,6 +1295,57 @@ void main() {
         await pumpEventQueue();
         await device.close();
         expect((asks, server.raw), (0, 4));
+      });
+
+      for (final bool read in <bool>[true, false]) {
+        test('$kind：推送还没答复就关书、手动标${read ? '已' : '未'}读：'
+            '迟到的答复不把一致的页记回去，没发出去的页作废', () async {
+          final _Kavita server = _Kavita(20);
+          final _Device device = await create(server);
+          Future<KavitaSyncAction> prompt() async => KavitaSyncAction.none;
+          await device.open(prompt);
+          server.holdNext = true;
+          await device.turn(5);
+          await pumpEventQueue();
+          expect(server.replyPending, isTrue);
+          await device.turn(6);
+          final Future<void> closed = device.close();
+          await pumpEventQueue();
+          final Future<void> marked = device.mark(read: read);
+          await pumpEventQueue();
+          server.releaseReply();
+          await marked;
+          await closed;
+          await pumpEventQueue();
+          final int end = read ? 19 : 0;
+          expect((await device.local(), server.index), (end, end));
+
+          // 别的设备读到那一页：本机标记之后没动过，采用它。
+          server.write(5);
+          await device.open(prompt);
+          await pumpEventQueue();
+          await device.close();
+          expect((await device.local(), server.index), (5, 5));
+        });
+      }
+
+      test('$kind：读到末页、标已读没成就关书，用户接着标未读：旧会话不再去标已读', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        await device.open(() async => KavitaSyncAction.none);
+        server
+          ..holdNext = true
+          ..failNextMarkRead = true;
+        await device.turn(19);
+        await pumpEventQueue();
+        final Future<void> closed = device.close();
+        final Future<void> marked = device.mark(read: false);
+        await pumpEventQueue();
+        server.releaseReply();
+        await marked;
+        await closed;
+        await pumpEventQueue();
+        expect((await device.local(), server.raw), (0, 0));
       });
 
       test('$kind：从没一致过、服务器有第 0 页的记录：那是有人标了未读，要问', () async {

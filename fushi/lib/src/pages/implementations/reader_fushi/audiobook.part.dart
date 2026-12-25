@@ -938,6 +938,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       _audiobook.controller?.cancelChapterTransition();
       return;
     }
+    // 从这里起正文由音频带着走：途中停留的插图章也不是用户翻到的，停下时就会存位置、上报。
+    _session.kavitaSync?.onAudioLed(newSection);
     // TODO-1037：cue 驱动的跨章会一步跳过「独立成章的纯图片页」（无 cue 故从不
     // 被推进看见），图片等待对它彻底失效。跨章落定前先把中间纯图片章逐个导航过去
     // 并停留 imagePauseSec 秒，让用户看见每张整章插图，再继续到目标文本章。
@@ -960,7 +962,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // AudiobookBridge.highlight(fromChapterStart)）。图片章停留序列若已在目标宿主上
     // 停留 + 揭遮罩过（被吸收图片章场景），不再二次触发。
     _audiobook.markChapterArrival(pausedOnTarget ? -1 : newSection);
-    _session.kavitaSync?.onAudioLed(newSection);
     // BUG-3798：守卫是为这次导航竖的，它的正常解除靠导航的 restore 回执 /
     // 中止收尾。导航被拒（目标经图片合并重定向后落在目录页、WebView / 书已失效）时
     // 两者都不会发生，连 content-ready 兜底都没武装——这里不放，守卫就永久卡 true：

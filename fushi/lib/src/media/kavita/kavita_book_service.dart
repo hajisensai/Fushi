@@ -454,7 +454,9 @@ class KavitaBookService {
   /// - 标未读：位置回书首（严格新于旧行的时间戳）、基线回 0；
   /// - 标已读：位置与基线都落到本机副本的最后一章；副本章数未知才用服务器章节页数
   ///   [totalPages]（两边对不上时照服务器的写会指到副本里没有的章）。
-  Future<void> alignLocalWithServerMark({
+  ///
+  /// 返回两侧从此一致的页；没有本地副本为 null。只经 `markKavitaChapters` 调用。
+  Future<int?> alignLocalWithServerMark({
     required String serverConfigId,
     required int chapterId,
     required bool read,
@@ -464,12 +466,13 @@ class KavitaBookService {
       serverConfigId: serverConfigId,
       chapterId: chapterId,
     );
-    if (bookKey == null) return;
+    if (bookKey == null) return null;
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
-    if (row == null) return;
+    if (row == null) return null;
     final int sections = row.chapterCount > 0 ? row.chapterCount : totalPages;
     final int page = read && sections > 0 ? sections - 1 : 0;
     await bindings.landServerMark(row, page: page, read: read);
+    return page;
   });
 
   /// 可被清理的缓存副本（未固定、且没有用户数据）的 bookKey 列表。设置页「清理缓存」

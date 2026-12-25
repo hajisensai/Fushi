@@ -28,6 +28,7 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart'
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_book_service.dart';
+import 'package:fushi/src/media/kavita/kavita_manual_mark.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/media_item.dart';
@@ -267,24 +268,26 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   Future<void> _setRead(KavitaChapter chapter, {required bool read}) async {
     Object? failure;
     try {
-      if (read) {
-        await widget.api.markChaptersRead(
-          seriesId: widget.series.id,
-          chapterIds: <int>[chapter.id],
-        );
-      } else {
-        await widget.api.markChaptersUnread(
-          seriesId: widget.series.id,
-          chapterIds: <int>[chapter.id],
-        );
-      }
-      final KavitaBookService service = await _ensureService();
-      await service.alignLocalWithServerMark(
-        serverConfigId: widget.server.id,
-        chapterId: chapter.id,
+      final KavitaMarkFailure? refused = await markKavitaChapters(
+        api: widget.api,
+        seriesId: widget.series.id,
+        chapterIds: <int>[chapter.id],
         read: read,
-        totalPages: chapter.pages,
+        align: ({required bool confirmed}) async {
+          if (!confirmed) return const <int, int>{};
+          final int? page = await (await _ensureService())
+              .alignLocalWithServerMark(
+                serverConfigId: widget.server.id,
+                chapterId: chapter.id,
+                read: read,
+                totalPages: chapter.pages,
+              );
+          return <int, int>{chapter.id: ?page};
+        },
       );
+      if (refused != null) {
+        Error.throwWithStackTrace(refused.error, refused.stack);
+      }
     } on NativeLibraryUnavailableError {
       rethrow;
     } on Object catch (error, stack) {

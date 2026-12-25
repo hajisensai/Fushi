@@ -14,6 +14,7 @@ import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_stack.dart';
@@ -30,37 +31,37 @@ void main() {
   late _Kavita server;
 
   // 每句 10 秒；第 4 章（下标）是服务器那一侧停着的章。
-  List<AudioCue> cues({required bool serverChapterHasCues}) => <AudioCue>[
-    for (final (int i, (int section, int from)) in <(int, int)>[
-      (2, 0),
-      (2, 10),
-      (3, 0),
-      (3, 10),
-      (3, 20),
-      if (serverChapterHasCues) ...<(int, int)>[(4, 0), (4, 10), (4, 20)],
-    ].indexed)
-      AudioCue()
-        ..bookKey = 'k'
-        ..chapterHref = 'c$section.xhtml'
-        ..sentenceIndex = i
-        ..textFragmentId = SubtitleRematchCodec.encodeHit(
-          sectionIndex: section,
-          normCharStart: from,
-          normCharEnd: from + 10,
-        )
-        ..text = '字' * 10
-        ..startMs = i * 10000
-        ..endMs = (i + 1) * 10000
-        ..audioFileIndex = 0,
-  ];
+  List<AudioCue> cues({required bool serverChapterHasCues, int from = 2}) =>
+      <AudioCue>[
+        for (final (int i, (int section, int from)) in <(int, int)>[
+          if (from == 2) ...<(int, int)>[(2, 0), (2, 10)],
+          (3, 0),
+          (3, 10),
+          (3, 20),
+          if (serverChapterHasCues) ...<(int, int)>[(4, 0), (4, 10), (4, 20)],
+        ].indexed)
+          AudioCue()
+            ..bookKey = 'k'
+            ..chapterHref = 'c$section.xhtml'
+            ..sentenceIndex = i
+            ..textFragmentId = SubtitleRematchCodec.encodeHit(
+              sectionIndex: section,
+              normCharStart: from,
+              normCharEnd: from + 10,
+            )
+            ..text = '字' * 10
+            ..startMs = i * 10000
+            ..endMs = (i + 1) * 10000
+            ..audioFileIndex = 0,
+      ];
 
   Future<void> seed(
     FushiDatabase db,
     PreferencesRepository prefs, {
     required bool serverChapterHasCues,
-    int? pushedPage = 2,
+    int at = 2,
   }) async {
-    server = await _Kavita.start(page: 2);
+    server = await _Kavita.start(page: at);
     await prefs.setKavitaServers(<KavitaServerConfig>[server.config]);
     await (db.update(db.epubBooks)..where((t) => t.bookKey.equals('k'))).write(
       EpubBooksCompanion(
@@ -71,17 +72,17 @@ void main() {
             volumeId: 1,
             chapterId: 9,
             libraryId: 1,
-            lastPushedPage: pushedPage,
+            lastPushedPage: at,
           ).encode(),
         ),
       ),
     );
     await db.upsertReaderPosition(
-      const ReaderPositionsCompanion(
-        bookUid: Value<String>('u'),
-        sectionIndex: Value<int>(2),
-        normCharOffset: Value<int>(0),
-        updatedAt: Value<int>(1000),
+      ReaderPositionsCompanion(
+        bookUid: const Value<String>('u'),
+        sectionIndex: Value<int>(at),
+        normCharOffset: const Value<int>(0),
+        updatedAt: const Value<int>(1000),
       ),
     );
     final File audio = File(
@@ -92,7 +93,7 @@ void main() {
     await repo.replaceAudio(bookKey: 'k', audioPaths: <String>[audio.path]);
     await repo.saveCues(
       bookKey: 'k',
-      cues: cues(serverChapterHasCues: serverChapterHasCues),
+      cues: cues(serverChapterHasCues: serverChapterHasCues, from: at),
     );
   }
 
@@ -267,6 +268,44 @@ void main() {
         expect(server.page, 4);
       });
     }
+
+    testWidgets('${mode.storedName}：采用了没有句子的第 1 章，按播放：'
+        '音频带正文回第 3 章，途中停在第 2 章整页插图时先问，不推', (WidgetTester tester) async {
+      allowRealHttp();
+      installFakeJustAudio();
+      final DrivenReaderPage reader = await DrivenReaderPage.pump(
+        tester,
+        viewMode: mode,
+        imageChapters: const <int>{2},
+        seed: (FushiDatabase db, PreferencesRepository prefs) async {
+          await seed(db, prefs, serverChapterHasCues: false, at: 3);
+          server.page = 1;
+          // 停得比上报防抖久：停着的这段时间里就会上报。
+          await prefs.setAudiobookImagePauseSec(30);
+          await ReaderSettings.onCore(prefs.core).setMergeImagePages(false);
+        },
+      );
+      await reader.completeRestore();
+      await flushSync(tester, reader);
+      expect(await localSection(tester, reader), 1, reason: '前提：已采用');
+      final AudiobookPlayerController ctrl =
+          reader.appModel.audiobookHost.audiobookSession.controller!;
+      ctrl.play().ignore();
+      await reader.settle();
+      await playTo(reader, ctrl.globalPosition.sinkMs + 1000);
+      await reader.completeRestore();
+      await reader.settle(rounds: 4);
+      expect(await localSection(tester, reader), 2, reason: '前提：停在插图章');
+      await flushSync(tester, reader);
+      expect(server.pushed, isEmpty);
+      expect(conflict, findsOneWidget);
+      Navigator.of(tester.element(conflict)).pop();
+      await tester.pump(const Duration(seconds: 31));
+      await reader.completeRestore();
+      await closeReader(tester, reader);
+      expect(server.pushed, isEmpty);
+      expect(server.page, 1);
+    });
 
     testWidgets('${mode.storedName}：正文在装载返回之前就恢复好了：照样算跳到位', (
       WidgetTester tester,

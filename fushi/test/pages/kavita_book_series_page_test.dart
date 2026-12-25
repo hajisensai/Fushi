@@ -1,6 +1,7 @@
 // Kavita EPUB 系列页：章节行的服务器进度文案、长按 / 右键菜单标已读、下拉刷新、
 // 静默重取失败保留旧列表、阅读器关闭后等关书推送再重取（KavitaOpenBooks，单测见 kavita_open_books_test）。假服务器（MockClient）+ 真页面；
 // 书服务注入内存库，不构造 AppModel。
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/kavita/kavita_book_service.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_book_series_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -75,13 +77,14 @@ class _RecordingService extends KavitaBookService {
   final List<String> aligned = <String>[];
 
   @override
-  Future<void> alignLocalWithServerMark({
+  Future<int?> alignLocalWithServerMark({
     required String serverConfigId,
     required int chapterId,
     required bool read,
     required int totalPages,
   }) async {
     aligned.add('$chapterId:${read ? 'read' : 'unread'}:$totalPages');
+    return null;
   }
 }
 
@@ -209,6 +212,29 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('那一章还有写入没答复：标记排在它后面', (WidgetTester tester) async {
+    await pumpPage(tester);
+    final Completer<void> reply = Completer<void>();
+    final RemoteProgressOwnership reading = RemoteProgressOwnership.take(
+      api,
+      3,
+    );
+    unawaited(reading.serialized(() => reply.future));
+    await tester.longPress(row(3));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('kavita-chapter-mark-unread')),
+    );
+    await tester.pumpAndSettle();
+    expect(fake.marks, isEmpty);
+    expect(reading.isCurrent, isFalse, reason: '旧会话没发出去的页作废');
+
+    final int before = fake.detailCalls;
+    reply.complete();
+    await settleUntil(tester, () => fake.detailCalls > before);
+    expect(fake.marks, <String>['unread:3']);
   });
 
   testWidgets('长按打开菜单，已读章节标未读', (WidgetTester tester) async {

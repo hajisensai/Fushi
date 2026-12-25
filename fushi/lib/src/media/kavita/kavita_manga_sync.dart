@@ -714,8 +714,8 @@ Future<void> alignKavitaMangaChapterMark({
 /// `knownServerPage`，即作品页最近一次从服务器取到的这一章进度），于是本机页 !=
 /// 基线 = 「本地动过、还没推」：开章时 attach 把它推上去，作品页刷新时的
 /// [reconcileKavitaChapterStates] 也不会按服务器的旧状态把它改回去。
-/// 永不抛错。
-Future<void> alignKavitaMangaChapterMarks({
+/// 永不抛错。返回两侧从此一致的页（章 key → 页），没标成 / 没写成时为空。
+Future<Map<String, int>> alignKavitaMangaChapterMarks({
   required FushiDatabase db,
   required KavitaMangaSyncStampStore stamps,
   required String bookUid,
@@ -728,7 +728,7 @@ Future<void> alignKavitaMangaChapterMarks({
     for (final KavitaChapterMarkTarget c in chapters)
       if (c.chapterKey.isNotEmpty) c,
   ];
-  if (bookUid.isEmpty || targets.isEmpty) return;
+  if (bookUid.isEmpty || targets.isEmpty) return const <String, int>{};
   final KavitaMangaLedger ledger = KavitaMangaLedger(
     db: db,
     stamps: stamps,
@@ -764,9 +764,17 @@ Future<void> alignKavitaMangaChapterMarks({
       );
     }
     // 书已删：本地没写，基线也不记（记了就是给不存在的书留孤儿账）。
-    if (!await ledger.land(landings)) _logBookGone('alignMark', bookUid);
+    if (!await ledger.land(landings)) {
+      _logBookGone('alignMark', bookUid);
+      return const <String, int>{};
+    }
+    return <String, int>{
+      if (serverConfirmed)
+        for (final KavitaMangaLanding l in landings) l.chapterKey: l.page,
+    };
   } on Object catch (e, stack) {
     // 对齐失败：下次开章由逐章对账兜底。
     _logSyncError('alignMark', e, stack);
+    return const <String, int>{};
   }
 }

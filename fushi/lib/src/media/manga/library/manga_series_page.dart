@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
+import 'package:fushi/src/media/kavita/kavita_manual_mark.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
@@ -1821,44 +1822,49 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         if (int.tryParse(c.key) != null) c,
     ];
     if (targets.isEmpty) return false;
-    Object? failure;
+    // 整批一次对齐（一个事务、同一时间戳，gap-mangamisc-2）。
+    Future<Map<int, int>> align({required bool confirmed}) async {
+      final Map<String, int> agreed = await alignKavitaMangaChapterMarks(
+        db: _appModel.database,
+        stamps: _kavitaStamps(),
+        bookUid: bookUid,
+        chapters: <KavitaChapterMarkTarget>[
+          for (final OnlineMangaChapter c in targets)
+            (
+              chapterKey: c.key,
+              totalPages: _asPages(c.raw['pages']),
+              knownServerPage: _knownServerPage(c),
+            ),
+        ],
+        read: read,
+        serverConfirmed: confirmed,
+      );
+      return agreed.map(
+        (String key, int page) => MapEntry<int, int>(int.parse(key), page),
+      );
+    }
+
+    bool confirmed = false;
     if (seriesId == null || server == null || !server.isUsable) {
-      failure = StateError('Kavita server unavailable');
+      await align(confirmed: false);
     } else {
-      final List<int> ids = <int>[for (final c in targets) int.parse(c.key)];
-      try {
-        final api = KavitaApiRegistry.instance.apiFor(server);
-        if (read) {
-          await api.markChaptersRead(seriesId: seriesId, chapterIds: ids);
-        } else {
-          await api.markChaptersUnread(seriesId: seriesId, chapterIds: ids);
-        }
-      } on Object catch (error, stack) {
+      final KavitaMarkFailure? failure = await markKavitaChapters(
+        api: KavitaApiRegistry.instance.apiFor(server),
+        seriesId: seriesId,
+        chapterIds: <int>[for (final c in targets) int.parse(c.key)],
+        read: read,
+        align: align,
+      );
+      if (failure != null) {
         ErrorLogService.instance.log(
           'MangaSeriesPage.kavitaMark',
-          error,
-          stack,
+          failure.error,
+          failure.stack,
         );
-        failure = error;
       }
+      confirmed = failure == null;
     }
-    // 整批一次对齐（一个事务、同一时间戳，gap-mangamisc-2）。
-    await alignKavitaMangaChapterMarks(
-      db: _appModel.database,
-      stamps: _kavitaStamps(),
-      bookUid: bookUid,
-      chapters: <KavitaChapterMarkTarget>[
-        for (final OnlineMangaChapter c in targets)
-          (
-            chapterKey: c.key,
-            totalPages: _asPages(c.raw['pages']),
-            knownServerPage: _knownServerPage(c),
-          ),
-      ],
-      read: read,
-      serverConfirmed: failure == null,
-    );
-    if (failure != null && mounted) {
+    if (!confirmed && mounted) {
       FushiToast.show(
         msg: t.kavita_manga_mark_saved_locally,
         severity: ToastSeverity.warning,

@@ -14,7 +14,7 @@ class RemoteProgressOwnership {
       _seenConfirmations = _lane.confirmations;
 
   /// 接手 [server]（共享的协议层实例）上 [key] 那份进度的写入：此前的持有者全部作废。
-  /// 只有阅读 / 播放会话打开时调用。
+  /// 只有阅读 / 播放会话打开时、和用户手动标已读 / 未读时调用。
   factory RemoteProgressOwnership.take(Object server, Object key) {
     final _ProgressLane lane = _laneOf(server, key);
     lane.generation++;
@@ -40,9 +40,24 @@ class RemoteProgressOwnership {
   bool get isCurrent => _lane.generation == _generation;
 
   /// 排在同一份进度此前所有写入（含旧会话挂住的）之后跑 [write]。
-  Future<T> serialized<T>(Future<T> Function() write) {
-    final Future<T> result = _lane.tail.then((_) => write());
-    _lane.tail = result.then<void>((_) {}, onError: (Object _) {});
+  Future<T> serialized<T>(Future<T> Function() write) =>
+      serializedAll(<RemoteProgressOwnership>[this], write);
+
+  /// 一次写入管着好几份进度（整批标已读）：排在每一份此前的写入之后，做完之前每一份都占着。
+  static Future<T> serializedAll<T>(
+    Iterable<RemoteProgressOwnership> parts,
+    Future<T> Function() write,
+  ) {
+    final List<_ProgressLane> lanes = <_ProgressLane>[
+      for (final RemoteProgressOwnership part in parts) part._lane,
+    ];
+    final Future<T> result = Future.wait<void>(<Future<void>>[
+      for (final _ProgressLane lane in lanes) lane.tail,
+    ]).then((_) => write());
+    final Future<void> done = result.then<void>((_) {}, onError: (Object _) {});
+    for (final _ProgressLane lane in lanes) {
+      lane.tail = done;
+    }
     return result;
   }
 

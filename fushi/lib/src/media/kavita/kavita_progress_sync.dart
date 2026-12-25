@@ -90,8 +90,8 @@ class KavitaProgressSync {
        _pageCountVerified = pageCountVerified,
        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
 
-  /// 接手 [chapterId] 的进度写入：同一章旧会话还没推出去的页从此作废。只由阅读会话在
-  /// 打开时调用（先接手、再拉取与决策，期间旧会话就插不进来），再把它传进构造；不传 =
+  /// 接手 [chapterId] 的进度写入：同一章旧会话还没推出去的页从此作废。只由手动标记
+  /// （`markKavitaChapters`）和阅读会话在打开时调用（先接手、再拉取与决策，期间旧会话就插不进来），再把它传进构造；不传 =
   /// 不接手（[RemoteProgressOwnership.join]），正在读的会话照常推。
   static RemoteProgressOwnership takeOwnership(KavitaApi api, int chapterId) =>
       RemoteProgressOwnership.take(api, chapterId);
@@ -332,6 +332,7 @@ class KavitaProgressSync {
     final bool superseded = !_ownership.isCurrent && _pendingPage != null;
     if (superseded) _dropPending();
     final int? page = _pendingPage;
+    final int lastPage = target.totalPages - 1;
     if (page == null && !_needsMarkRead) return !superseded;
     final String? scrollId = _pendingScrollId;
     final int rulings = _rulings;
@@ -400,8 +401,8 @@ class KavitaProgressSync {
         }
       }
       if (_needsMarkRead) {
-        if (server.recordedPage != (page ?? agreedPage)) {
-          // 服务器已经不在本机推的末页：别的设备动过，不标。
+        if (server.recordedPage != (page ?? lastPage)) {
+          // 服务器已经不在本机推的末页：别的设备动过、或用户刚标了未读，不标。
           _needsMarkRead = false;
           onServerNewer?.call(server);
           return false;
