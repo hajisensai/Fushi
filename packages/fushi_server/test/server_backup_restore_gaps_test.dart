@@ -953,12 +953,12 @@ void main() {
 
       final File after = cover('after', const Duration(minutes: 90));
       Future<void> sweep() async {
-        final int code = await withServerRuntime(h.configFile, false, (
+        final ExitCode code = await withServerRuntime(h.configFile, false, (
           ServerRuntime rt,
         ) async {
           await rt.managedFiles.reconcile();
           await rt.managedFiles.runPass();
-          return 0;
+          return kExitOk;
         }, io: CommandIo(out: h.out, err: h.err));
         expect(code, 0, reason: '${h.err}');
       }
