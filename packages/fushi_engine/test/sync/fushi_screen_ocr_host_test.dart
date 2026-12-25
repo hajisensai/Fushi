@@ -11,6 +11,66 @@ import 'package:image/image.dart' as img;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
+/// 空闲计时由测试拨：[run] 里建的、时长为 [timeout] 的计时器不走真实时钟，[elapse] 才到点。
+/// 机器再慢，两次请求之间也不会自己过期。
+class _IdleClock {
+  static const Duration timeout = Duration(minutes: 5);
+
+  final List<_ManualTimer> _timers = <_ManualTimer>[];
+
+  late final Zone _zone = Zone.current.fork(
+    specification: ZoneSpecification(
+      createTimer:
+          (
+            Zone self,
+            ZoneDelegate parent,
+            Zone zone,
+            Duration duration,
+            void Function() callback,
+          ) {
+            if (duration != timeout) {
+              return parent.createTimer(zone, duration, callback);
+            }
+            final _ManualTimer timer = _ManualTimer(callback);
+            _timers.add(timer);
+            return timer;
+          },
+    ),
+  );
+
+  T run<T>(T Function() body) => _zone.run(body);
+
+  /// 过了 [timeout]：还没取消的计时器全部到点，并等它们引起的收尾做完。
+  Future<void> elapse() async {
+    for (final _ManualTimer timer in List<_ManualTimer>.of(_timers)) {
+      timer.fire();
+    }
+    await pumpEventQueue();
+  }
+}
+
+class _ManualTimer implements Timer {
+  _ManualTimer(this._callback);
+
+  final void Function() _callback;
+
+  @override
+  bool isActive = true;
+
+  @override
+  int tick = 0;
+
+  @override
+  void cancel() => isActive = false;
+
+  void fire() {
+    if (!isActive) return;
+    isActive = false;
+    tick = 1;
+    _callback();
+  }
+}
+
 /// 记录收到的文字图尺寸，按 [result] 回结果。
 class _FakeSession implements MangaOcrPageSession, MangaOcrTextImageSession {
   _FakeSession(this.result);
@@ -22,6 +82,9 @@ class _FakeSession implements MangaOcrPageSession, MangaOcrTextImageSession {
   /// 非 null 时识别挂在它上面，测试手动放行（模拟一次很慢的识别）。
   Completer<void>? gate;
 
+  /// 开始识别时调。
+  void Function()? onRecognize;
+
   @override
   Future<OcrRecognition> recognizeTextImage(
     Uint8List rgba, {
@@ -30,6 +93,7 @@ class _FakeSession implements MangaOcrPageSession, MangaOcrTextImageSession {
   }) async {
     expect(rgba.length, width * height * 4);
     sizes.add((width, height));
+    onRecognize?.call();
     final Completer<void>? pending = gate;
     if (pending != null) await pending.future;
     if (closed) throw StateError('session closed while recognizing');
@@ -579,23 +643,33 @@ void main() {
         final ScreenOcrHost host = ScreenOcrHost(
           service: service,
           workDir: work,
-          idleTimeout: const Duration(milliseconds: 20),
+          idleTimeout: _IdleClock.timeout,
         );
         addTearDown(host.dispose);
+        final _IdleClock idle = _IdleClock();
 
-        expect((await host.handle(_post(_png(8, 8)))).statusCode, 200);
+        expect(
+          (await idle.run(() => host.handle(_post(_png(8, 8))))).statusCode,
+          200,
+        );
         final _FakeSession session = service.sessions.single;
         final Completer<void> gate = Completer<void>();
-        session.gate = gate;
-        final Future<shelf.Response> slow = host.handle(_post(_png(8, 8)));
-        // 远超空闲时长：第一次请求留下的计时若还在，就会在这里把会话关掉。
-        await Future<void>.delayed(const Duration(milliseconds: 80));
+        final Completer<void> started = Completer<void>();
+        session
+          ..gate = gate
+          ..onRecognize = started.complete;
+        final Future<shelf.Response> slow = idle.run(
+          () => host.handle(_post(_png(8, 8))),
+        );
+        await started.future;
+        // 第一次请求留下的计时若还在，就会在这里到点、把会话关掉。
+        await idle.elapse();
         expect(session.closed, isFalse);
         gate.complete();
         expect((await slow).statusCode, 200);
         expect(service.sessions, hasLength(1));
         // 最后一个请求结束后才开始计空闲。
-        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await idle.elapse();
         expect(session.closed, isTrue);
       },
     );
@@ -605,14 +679,16 @@ void main() {
       final ScreenOcrHost host = ScreenOcrHost(
         service: service,
         workDir: work,
-        idleTimeout: const Duration(milliseconds: 20),
+        idleTimeout: _IdleClock.timeout,
       );
+      final _IdleClock idle = _IdleClock();
 
-      await host.handle(_post(_png(8, 8)));
-      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await idle.run(() => host.handle(_post(_png(8, 8))));
+      expect(service.sessions.single.closed, isFalse, reason: '还没到点');
+      await idle.elapse();
       expect(service.sessions.single.closed, isTrue);
 
-      await host.handle(_post(_png(8, 8)));
+      await idle.run(() => host.handle(_post(_png(8, 8))));
       expect(service.sessions, hasLength(2));
       await host.dispose();
       expect(service.sessions.last.closed, isTrue);
