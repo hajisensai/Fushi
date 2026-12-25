@@ -476,8 +476,10 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/fushi_logo_title.dart': 2,
   'lib/src/utils/components/fushi_m3e_player.dart': 4,
   'lib/src/utils/components/fushi_masthead_scaffold.dart': 7,
-  // 页头行 / 页头动作 / 工具页脚手架 / 日志面板（整页）。
-  'lib/src/utils/components/fushi_material_components.dart': 4,
+  // 自 fushi_material_components.dart 拆出（#5577）：日志面板（整页），合计不变（1 + 3 = 4）。
+  'lib/src/utils/components/fushi_log_and_editor_panels.dart': 1,
+  // 页头行 / 页头动作 / 工具页脚手架。
+  'lib/src/utils/components/fushi_material_components.dart': 3,
   // 制卡结果浮层（toast），不在对话框里。
   'lib/src/utils/components/fushi_mine_notice_card.dart': 1,
   'lib/src/utils/components/fushi_now_playing_bar.dart': 1,

@@ -50,8 +50,8 @@ void main() {
       'SimpleDialog',
       'Dialog',
     },
-    // FushiDialogFrame（共享对话框外壳）。
-    'src/utils/components/fushi_material_components.dart': <String>{'Dialog'},
+    // FushiDialogFrame（共享对话框外壳，自 fushi_material_components.dart 拆出 #5577）。
+    'src/utils/components/fushi_dialogs_and_sheets.dart': <String>{'Dialog'},
     // Apple 设计系统的原生 iOS action sheet（选择器）。
     'src/utils/components/settings_shared.dart': <String>{
       'showCupertinoModalPopup',

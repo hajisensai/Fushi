@@ -711,7 +711,7 @@ test/utils/misc/update_stack_single_source_guard_test.dart	1
 test/widgets/dcomp_compositor_shutdown_guard_test.dart	3
 test/widgets/fushi_file_picker_row_tap_test.dart	1
 test/widgets/fushi_floating_toolbar_test.dart	1
-test/widgets/fushi_material_components_test.dart	2
+test/widgets/fushi_material_components_test.dart	1
 test/widgets/glass/glass_premium_own_layer_guard_test.dart	1
 test/widgets/inappwebview_windows_native_guards_test.dart	4
 test/widgets/log_panel_context_menu_crash_guard_test.dart	1
