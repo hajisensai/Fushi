@@ -17,7 +17,7 @@ import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.da
 import 'package:fushi_engine/media/video/metadata/tmdb_episode_matcher.dart'
     show isVerifiedVideoMatchRating;
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
-    show kUserVerifiedMatchRating, localEpisodeKeyFor;
+    show kUserVerifiedMatchRating, localEpisodeKeyFor, VideoBindingSlot;
 import 'package:fushi_engine/media/video/metadata/video_metadata_merge.dart'
     show TmdbCardNumbering;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -506,15 +506,21 @@ bool _isVerifiedBinding(ScrapedVideoBinding row) =>
     row.rating != kUserVerifiedMatchRating &&
     isVerifiedVideoMatchRating(row.rating);
 
-/// 去掉 [bindings] 里已经不是这份内容的：绑定记着当时的 AniDB 集，这一轮识别出文件是别的集、
-/// 或 AniDB 没收录现在这份内容（[VideoScrapeHashEvidence.unlisted]），就是文件换过了，旧结论
-/// 不再作数。没算哈希、没问成的一轮说明不了什么，照留；用户指定跟着文件位置走，不看内容。
-Map<String, List<ScrapedVideoBinding>> currentVideoBindings(
+/// 「文件换过内容」唯一的判定处：把 [bindings] 分成还是这份内容的 `current` 和旧内容的
+/// `replaced`。绑定记着当时的 AniDB 集，这一轮识别出文件是别的集、或 AniDB 没收录现在这份内容
+/// （[VideoScrapeHashEvidence.unlisted]），就是文件换过了，那条的 AniDB 身份与核对结论不再作数。
+/// 没算哈希、没问成的一轮说明不了什么，照留。一文件多集逐条判，还在的那几集不受影响。
+///
+/// 用户指定的位置和评级跟着指定走（[VideoSeasonEvidence.pins]），不看这里。
+({
+  Map<String, List<ScrapedVideoBinding>> current,
+  Set<VideoBindingSlot> replaced,
+})
+splitVideoBindingsByContent(
   Map<String, List<ScrapedVideoBinding>> bindings,
   VideoScrapeHashEvidence evidence,
 ) {
-  bool replaced(String uid, ScrapedVideoBinding row) {
-    if (row.rating == kUserVerifiedMatchRating) return false;
+  bool isReplaced(String uid, ScrapedVideoBinding row) {
     if (evidence.unlisted.contains(uid)) {
       return row.anidbEpisodeId != null || _isVerifiedBinding(row);
     }
@@ -527,15 +533,19 @@ Map<String, List<ScrapedVideoBinding>> currentVideoBindings(
         );
   }
 
-  return <String, List<ScrapedVideoBinding>>{
-    for (final MapEntry<String, List<ScrapedVideoBinding>> entry
-        in bindings.entries)
-      if (entry.value.where(
-            (ScrapedVideoBinding row) => !replaced(entry.key, row),
-          )
-          case final Iterable<ScrapedVideoBinding> rows when rows.isNotEmpty)
-        entry.key: rows.toList(),
-  };
+  final Map<String, List<ScrapedVideoBinding>> current =
+      <String, List<ScrapedVideoBinding>>{};
+  final Set<VideoBindingSlot> replaced = <VideoBindingSlot>{};
+  bindings.forEach((String uid, List<ScrapedVideoBinding> rows) {
+    for (final ScrapedVideoBinding row in rows) {
+      if (isReplaced(uid, row)) {
+        replaced.add((bookUid: uid, season: row.season, episode: row.episode));
+      } else {
+        (current[uid] ??= <ScrapedVideoBinding>[]).add(row);
+      }
+    }
+  });
+  return (current: current, replaced: replaced);
 }
 
 /// 一个文件绑着几集（一文件多集）时，主集之外核对过的那些：`bookUid → 绑定`。[held] 是主集。

@@ -231,7 +231,8 @@ class VideoSourceScrapeCoordinator
   final Map<String, Set<String>> _tentativeCache = <String, Set<String>>{};
   final Map<String, Set<String>> _verifiedCache = <String, Set<String>>{};
   final Map<String, Set<String>> _staleCache = <String, Set<String>>{};
-  final Map<String, Set<String>> _replacedCache = <String, Set<String>>{};
+  final Map<String, Set<VideoBindingSlot>> _replacedCache =
+      <String, Set<VideoBindingSlot>>{};
 
   /// 合并预处理已识别过的文件（视频路径 → 结果），主循环按文件消费一次即删。
   final Map<String, AnidbHashIdentityResult> _preIdentified =
@@ -1220,7 +1221,7 @@ class VideoSourceScrapeCoordinator
             verifiedBooks: resolved.verifiedBooks,
             tentativeBooks: resolved.tentativeBooks,
             staleBooks: resolved.staleBooks,
-            replacedBooks: resolved.replacedBooks,
+            replacedBindings: resolved.replacedBindings,
           );
 
           cancellationToken.throwIfCancelled();
@@ -1441,7 +1442,8 @@ class VideoSourceScrapeCoordinator
         verifiedBooks: _verifiedCache[cacheKey] ?? const <String>{},
         tentativeBooks: _tentativeCache[cacheKey] ?? const <String>{},
         staleBooks: _staleCache[cacheKey] ?? const <String>{},
-        replacedBooks: _replacedCache[cacheKey] ?? const <String>{},
+        replacedBindings:
+            _replacedCache[cacheKey] ?? const <VideoBindingSlot>{},
       );
     }
 
@@ -1525,14 +1527,16 @@ class VideoSourceScrapeCoordinator
       localWork,
       identifierOffsets,
     );
-    // 换了作品的，旧绑定说的是别的剧。
     final List<String> memberUids = <String>[
       for (final VideoBookRow member in localWork.members) member.bookUid,
     ];
+    final Map<String, List<ScrapedVideoBinding>> boundRows = await database
+        .getScrapedVideoBindings(memberUids);
+    // 换了作品的，旧绑定说的是别的剧。
     final Map<String, List<ScrapedVideoBinding>> storedBindings =
         canonical.changedIdentity
         ? const <String, List<ScrapedVideoBinding>>{}
-        : await database.getScrapedVideoBindings(memberUids);
+        : boundRows;
     // 用户手动钉死的季集（Shoko `MatchRating.UserVerified`）：最高优先级，
     // AniDB 集级链接与文件名解析都不再动这些成员。
     final Map<String, VideoEpisodeBindingOverrideRow> userVerified =
@@ -1978,19 +1982,17 @@ class VideoSourceScrapeCoordinator
       metadata,
       resolvedLookup,
     );
-    // 文件换过内容的，旧绑定说的是别的内容。
+    // 文件换过内容的，旧绑定说的是别的内容。换了主源也要判：落库时可能仍是同一部作品。
+    final Set<VideoBindingSlot> replaced = splitVideoBindingsByContent(
+      boundRows,
+      hashEvidence,
+    ).replaced;
     final Map<String, List<ScrapedVideoBinding>> bindings =
-        currentVideoBindings(storedBindings, hashEvidence);
+        splitVideoBindingsByContent(storedBindings, hashEvidence).current;
     final Map<String, VideoHeldSeason> held = heldVideoSeasons(
       bindings,
       identities: hashEvidence.identities,
     );
-    final Set<String> replaced = <String>{
-      for (final String uid in storedBindings.keys)
-        if (hashEvidence.unlisted.contains(uid) &&
-            storedBindings[uid]!.length != (bindings[uid]?.length ?? 0))
-          uid,
-    };
     VideoSeasonJudgement judgeSeasons(List<VideoMetadataWork> resources) =>
         judgeVideoSeasons(
           fileKeys,
@@ -2009,7 +2011,11 @@ class VideoSourceScrapeCoordinator
                 metadata.provider != VideoMetadataProviderKind.anidb)
         ? const <int, StoredSeasonEntry>{}
         : await _store.storedSeasonEntries(localWork, resolvedLookup.provider);
-    final Map<String, int> locked = lockedVideoSeasons(bindings, held, pins);
+    final Map<String, int> locked = lockedVideoSeasons(
+      storedBindings,
+      held,
+      pins,
+    );
     _NumberedCard card = await _numberCard(
       localWork: localWork,
       parsed: parsed,
@@ -2652,7 +2658,7 @@ class VideoSourceScrapeCoordinator
       verifiedBooks: verified,
       tentativeBooks: tentative,
       staleBooks: stale,
-      replacedBooks: replaced,
+      replacedBindings: replaced,
     );
   }
 
@@ -6351,7 +6357,7 @@ class _ResolvedWork {
     this.verifiedBooks = const <String>{},
     this.tentativeBooks = const <String>{},
     this.staleBooks = const <String>{},
-    this.replacedBooks = const <String>{},
+    this.replacedBindings = const <VideoBindingSlot>{},
     this.transient = false,
   });
 
@@ -6384,8 +6390,8 @@ class _ResolvedWork {
   /// 作废的结论，资料没取全（续作的集数对不上）也不留。
   final Set<String> staleBooks;
 
-  /// 内容换过、AniDB 又没收录新内容的成员 `bookUid`：行上记的 AniDB 身份与评级是旧内容的。
-  final Set<String> replacedBooks;
+  /// 记着旧内容的绑定（[splitVideoBindingsByContent]）：行上的 AniDB 身份与评级不沿用。
+  final Set<VideoBindingSlot> replacedBindings;
 
   /// `pending` 的一种特殊形态：成员分属不同 AniDB 作品，已拆成这些子单元
   /// （电影 / 新合集的剧集），调用方把它们接着刮而不是记一条待确认。

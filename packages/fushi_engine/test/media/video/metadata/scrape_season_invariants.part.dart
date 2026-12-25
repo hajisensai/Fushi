@@ -161,6 +161,30 @@ extension on _Harness {
     }
   }
 
+  /// `S季E集 文件 AniDB集 评级`，每条绑定一行。
+  Future<List<String>> anidbBindings() async => <String>[
+    for (final QueryRow row
+        in await db
+            .customSelect(
+              'SELECT s.season_number s, e.episode_number e, e.book_uid u, '
+              'e.anidb_episode_id i, e.anidb_match_rating r '
+              'FROM video_metadata_episodes e '
+              'JOIN video_metadata_seasons s ON s.id = e.season_id '
+              'WHERE e.book_uid IS NOT NULL ORDER BY 1, 2',
+            )
+            .get())
+      'S${row.data['s']}E${row.data['e']} ${row.data['u']} '
+          '${row.data['i']} ${row.data['r']}',
+  ];
+
+  /// 文件现在的内容换成 [identity]。
+  Future<void> setIdentity(String uid, AnidbFileIdentity identity) async {
+    final VideoBookRow book = (await db.videoBooksByUids(<String>[
+      uid,
+    ])).values.single;
+    _hashes[rootRegistry.localPathOrEmpty(book.videoPath)] = identity;
+  }
+
   /// 本轮的季号说明。
   List<String> get seasonNotes => <String>[
     for (final String note in notes)
@@ -174,6 +198,7 @@ _eventScrape(
   _Harness h,
   VideoMetadataProviderKind primary, {
   _LockedRound? round,
+  Set<int> malIds = const <int>{42},
 }) {
   List<VideoMetadataSeason> seasons(String prefix, Iterable<int> numbers) =>
       <VideoMetadataSeason>[
@@ -194,7 +219,7 @@ _eventScrape(
     primary: primary,
     confirmed: automatic ? null : _lookup(primary, first, _tv),
     fribb: perSeason ? fribb : null,
-    malIds: round == null ? const <int>{} : const <int>{42},
+    malIds: round == null ? const <int>{} : malIds,
     hashing: round == null ? null : round != _LockedRound.noHash,
     providers: <_Provider>[
       if (round != null && primary != _tmdb)
@@ -994,6 +1019,160 @@ void _seasonRegressions(_Harness Function() harness) {
       await scrape(hashing: true);
       expect(await harness().placed(), <String, String>{'book-0': 'S1E5'});
       expect(await harness().ratings(), hasLength(1));
+    });
+
+    // 哈希指向的作品与已确认的不是同一部时，这一轮不按哈希写 AniDB 身份；旧的仍然作废。
+    for (final VideoMetadataProviderKind primary in _matrixPrimaries) {
+      for (final bool whole in <bool>[true, false]) {
+        test('review-foreign 换成另一部作品的内容：旧核对不留在新内容上：${primary.name}'
+            '${whole ? '' : '，另一个文件没换'}', () async {
+          final SourceLibraryRow source = await library(<String>[
+            'Show/[Sub] Show - 01.mkv',
+            'Show/[Sub] Show - 02.mkv',
+          ]);
+          await harness().storeWith(
+            source,
+            _work(
+              primary,
+              primary == _anidb ? '100' : '42',
+              seasons: seasons('T', const <int, int>{1: 3}),
+            ),
+            const <String, (int, int)>{'book-0': (1, 1), 'book-1': (1, 2)},
+          );
+          await harness().markVerified(<String>['book-0', 'book-1']);
+          await harness().setIdentity('book-0', _id(9, '1', 'X-1', aid: 200));
+          await harness().setIdentity(
+            'book-1',
+            whole ? _id(10, '2', 'X-2', aid: 200) : _id(2, '2', 'T1-2'),
+          );
+          // Bangumi / TMDB 主源没有 id 可比，整部换掉时看不出打架，照新身份写。
+          final bool foreign = !whole || primary == _mal || primary == _anidb;
+          final List<String> expected = <String>[
+            'S1E1 book-0 ${foreign ? null : 309} null',
+            whole
+                ? 'S1E2 book-1 ${foreign ? null : 310} null'
+                : 'S1E2 book-1 302 title',
+          ];
+          for (final _LockedRound round in <_LockedRound>[
+            _LockedRound.hashNoTmdb,
+            _LockedRound.noHash,
+            _LockedRound.hashNoTmdb,
+            _LockedRound.noHash,
+          ]) {
+            await _eventScrape(
+              harness(),
+              primary,
+              round: round,
+              malIds: const <int>{99},
+            )(source);
+            expect(
+              await harness().anidbBindings(),
+              expected,
+              reason: round.name,
+            );
+          }
+        });
+      }
+    }
+
+    test('review-foreign 同时换了主源、仍是同一部：旧核对也不留', () async {
+      final SourceLibraryRow source = await library(<String>[
+        'Show/[Sub] Show - 01.mkv',
+      ]);
+      await harness().storeWith(
+        source,
+        _work(_tmdb, '7', seasons: seasons('T', const <int, int>{1: 3})),
+        const <String, (int, int)>{'book-0': (1, 1)},
+      );
+      await harness().markVerified(<String>['book-0']);
+      await harness().setIdentity('book-0', _id(9, '1', 'X-1', aid: 200));
+      for (final bool hashing in <bool>[true, false]) {
+        await harness().scrape(
+          source,
+          primary: _mal,
+          confirmed: _lookup(_mal, '42', _tv),
+          fribb: _fribbCours,
+          malIds: const <int>{99},
+          hashing: hashing,
+          providers: <_Provider>[
+            _Provider(_mal, <VideoMetadataWork>[
+              _work(
+                _mal,
+                '42',
+                episodeCount: 3,
+                seasons: seasons('T', const <int, int>{1: 3}),
+                extraIds: const <(String, String)>[('tmdb', '7')],
+              ),
+            ]),
+          ],
+        );
+        expect(await harness().anidbBindings(), <String>[
+          'S1E1 book-0 null null',
+        ], reason: '$hashing');
+      }
+    });
+
+    test('review-foreign 用户指定的：位置和评级不变，旧内容的 AniDB 集不留', () async {
+      final SourceLibraryRow source = await library(<String>[
+        'Show/[Sub] Show - 01.mkv',
+      ]);
+      await harness().db.setVideoEpisodeBindingOverride(
+        'book-0',
+        seasonNumber: 1,
+        episodeNumber: 2,
+      );
+      await harness().setContent('book-0', 1);
+      Future<void> scrape(_LockedRound round) =>
+          _eventScrape(harness(), _mal, round: round)(source);
+      await scrape(_LockedRound.hash);
+      expect(await harness().anidbBindings(), <String>[
+        'S1E2 book-0 301 $kUserVerifiedMatchRating',
+      ]);
+      await harness().setContent('book-0', null);
+      for (final _LockedRound round in <_LockedRound>[
+        _LockedRound.hash,
+        _LockedRound.noHash,
+      ]) {
+        await scrape(round);
+        expect(await harness().anidbBindings(), <String>[
+          'S1E2 book-0 null $kUserVerifiedMatchRating',
+        ], reason: round.name);
+      }
+    });
+
+    test('review-foreign 一文件多集只有一集换掉：还在的那一集不受影响', () async {
+      final SourceLibraryRow source = await library(<String>[
+        'Show/[Sub] Show - 01.mkv',
+        'Show/[Sub] Show - 03.mkv',
+      ]);
+      await harness().storeWith(
+        source,
+        _work(_mal, '42', seasons: seasons('T', const <int, int>{1: 3})),
+        const <String, (int, int)>{'book-0': (1, 1), 'book-1': (1, 3)},
+      );
+      await harness().db.customStatement(
+        "UPDATE video_metadata_episodes SET book_uid = 'book-0' "
+        'WHERE episode_number = 2',
+      );
+      await harness().markVerified(<String>['book-0', 'book-1']);
+      // 主集只按文件名绑上，记着 AniDB 集、没有评级。
+      await harness().db.customStatement(
+        'UPDATE video_metadata_episodes SET anidb_match_rating = NULL '
+        'WHERE episode_number = 1',
+      );
+      // 现在的内容只剩第 1 集；另一个文件换成了别的作品。
+      await harness().setContent('book-0', 1);
+      await harness().setIdentity('book-1', _id(9, '1', 'X-1', aid: 200));
+      for (final _LockedRound round in <_LockedRound>[
+        _LockedRound.hashNoTmdb,
+        _LockedRound.noHash,
+      ]) {
+        await _eventScrape(harness(), _mal, round: round)(source);
+        expect(await harness().anidbBindings(), <String>[
+          'S1E1 book-0 301 null',
+          'S1E3 book-1 null null',
+        ], reason: round.name);
+      }
     });
 
     test('review-content 旧核对的正好是文件名那一集，换内容后评级也不留', () async {

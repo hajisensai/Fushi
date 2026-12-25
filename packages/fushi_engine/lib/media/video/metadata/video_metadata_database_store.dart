@@ -82,6 +82,9 @@ class PersistedVideoMetadata {
   final Map<String, VideoMetadataEpisode> episodesByBookUid;
 }
 
+/// 一条绑定：哪个文件绑在哪一集。
+typedef VideoBindingSlot = ({String bookUid, int season, int episode});
+
 /// 库里的一个正片季：资料源那边的条目 id、集数（0 = 不知道）。
 typedef StoredSeasonEntry = ({String? id, int episodes});
 
@@ -354,7 +357,7 @@ class VideoMetadataDatabaseStore {
     Set<String> verifiedBooks = const <String>{},
     Set<String> tentativeBooks = const <String>{},
     Set<String> staleBooks = const <String>{},
-    Set<String> replacedBooks = const <String>{},
+    Set<VideoBindingSlot> replacedBindings = const <VideoBindingSlot>{},
     int? updatedAt,
   }) async {
     final int now = DateTime.now().millisecondsSinceEpoch;
@@ -714,7 +717,11 @@ class VideoMetadataDatabaseStore {
                   before != null &&
                       before.bookUid == bookUid &&
                       (xref == null
-                          ? !replacedBooks.contains(bookUid)
+                          ? !replacedBindings.contains((
+                              bookUid: before.bookUid!,
+                              season: episode.seasonNumber,
+                              episode: episode.episodeNumber,
+                            ))
                           : before.anidbEpisodeId == xref.episodeId)
                   ? before
                   : null;
