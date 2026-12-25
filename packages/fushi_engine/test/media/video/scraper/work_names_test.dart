@@ -1,7 +1,7 @@
 import 'package:fushi_engine/media/video/scraper/work_names.dart';
 import 'package:test/test.dart';
 
-/// 名字末尾的裸数字是季号还是作品名（BUG-6452）：刮削与下载共用的三值判据。
+/// 名字末尾的裸数字是季号还是作品名（BUG-6822）：刮削与下载共用的三值判据。
 void main() {
   for (final (String what, List<List<String>> main, bool? expected)
       in <(String, List<List<String>>, bool?)>[

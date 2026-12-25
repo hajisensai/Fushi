@@ -9,7 +9,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:test/test.dart';
 
-/// 同一部作品在别的资料源身份下下过的集也算已有（BUG-6452 复核）。
+/// 同一部作品在别的资料源身份下下过的集也算已有（BUG-6822 复核）。
 void main() {
   late FushiDatabase db;
   setUp(() => db = FushiDatabase.forTesting(NativeDatabase.memory()));

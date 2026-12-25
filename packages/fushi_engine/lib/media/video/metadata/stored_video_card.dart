@@ -5,6 +5,8 @@
 /// 都说不上话才看号码。
 library;
 
+import 'dart:math' as math;
+
 import 'package:fushi_core/fushi_core.dart'
     show isGenericVideoEpisodeTitle, kMediaServerEpisodeIdProvider;
 import 'package:fushi_engine/media/video/metadata/video_metadata_merge.dart'
@@ -13,6 +15,24 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 
 /// 库里的一个正片季：资料源那边的条目 id、集数（0 = 不知道）。
 typedef StoredSeasonEntry = ({String? id, int episodes});
+
+/// 库里记着是条目 [entryId] 的季。[entryIds] = 正片季 → 那一季的条目 id。
+Set<int> videoEntrySeasonsOf(Map<int, String?> entryIds, String entryId) =>
+    <int>{
+      for (final MapEntry<int, String?> entry in entryIds.entries)
+        if (entry.value == entryId) entry.key,
+    };
+
+/// 作品的条目 [entryId] 是卡片上的第几季：[videoEntrySeasonsOf] 里最早的一季。一季一个条目的资料源
+/// （MAL / AniDB / AniList / Bangumi），卡片的季号跟着文件编、多季展开时续作也排进来，条目自己不
+/// 一定是第 1 季。null = 没有哪一季记着它。
+///
+/// `videoScrapeEntrySeason` 是给新卡片定季号；这里读的是卡片定下来以后的结果，刮削核对上一轮、
+/// 下载认发布编号都问它。
+int? videoEntrySeasonOf(Map<int, String?> entryIds, String entryId) {
+  final Set<int> own = videoEntrySeasonsOf(entryIds, entryId);
+  return own.isEmpty ? null : own.reduce(math.min);
+}
 
 /// [StoredVideoCard.locate] 的结果：[key] = 认得出来的新位置。[conflict] = 认不出来，而新卡片上
 /// 同号的那一季是别的内容，不能照号码沿用。
@@ -39,10 +59,10 @@ class StoredVideoCard {
   final Map<(int, int), String> titles;
 
   /// 库里记着是条目 [entryId] 的季。
-  Set<int> seasonsOf(String entryId) => <int>{
+  Set<int> seasonsOf(String entryId) => videoEntrySeasonsOf(<int, String?>{
     for (final MapEntry<int, StoredSeasonEntry> entry in entries.entries)
-      if (entry.value.id == entryId) entry.key,
-  };
+      entry.key: entry.value.id,
+  }, entryId);
 
   /// [work] 里还列着库里 [slot] 那一集，不管它的卡片编号是什么。
   bool isListedIn((int, int) slot, VideoMetadataWork? work) {

@@ -204,7 +204,7 @@ void main() {
       expect(subtitleCandidateSeason(_Labelled('Show - 01.ja.srt')), isNull);
     });
 
-    test('末尾裸数字：来源没说才采纳；视频已确定不在那一季时是作品名（BUG-6452）', () {
+    test('末尾裸数字：来源没说才采纳；视频已确定不在那一季时是作品名（BUG-6822）', () {
       const String bare = 'Babylon 5 - 01.ja.srt';
       expect(subtitleCandidateSeason(_Labelled(bare)), 5);
       expect(subtitleCandidateSeason(_Labelled(bare, season: 1)), 1);

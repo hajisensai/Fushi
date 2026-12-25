@@ -5,7 +5,7 @@ import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.da
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
 import 'package:test/test.dart';
 
-/// BUG-6452：库里的视频文件名末尾带裸数字（`Babylon 5 - 01`），补字幕按第几季找。
+/// BUG-6822：库里的视频文件名末尾带裸数字（`Babylon 5 - 01`），补字幕按第几季找。
 void main() {
   late FushiDatabase db;
 

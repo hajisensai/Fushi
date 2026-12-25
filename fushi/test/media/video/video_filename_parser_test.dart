@@ -159,7 +159,7 @@ void main() {
       expect(localEpisodeOfPath('/v/Show Season 2/Movie.mkv'), isNull);
     });
 
-    test('文件名末尾的裸数字只作线索，排在目录明写的后面、目录线索的前面（BUG-6452）', () {
+    test('文件名末尾的裸数字只作线索，排在目录明写的后面、目录线索的前面（BUG-6822）', () {
       final VideoNameInfo info = parseVideoFilename('[Sub] Babylon 5 - 01.mkv');
       expect((info.series, info.season), ('Babylon', null));
       expect((info.trailingSeason, info.presumedSeason), (5, 5));

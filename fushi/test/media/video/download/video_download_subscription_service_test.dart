@@ -315,7 +315,7 @@ void main() {
       expect(byKey['S01E12']!.jobId, 'job-release-11');
     });
   });
-  // BUG-6452：发布标题里作品名末尾的裸数字可能是季号，也可能是作品名。换读法不能让已有的
+  // BUG-6822：发布标题里作品名末尾的裸数字可能是季号，也可能是作品名。换读法不能让已有的
   // 集再下一遍。
   group('标题末尾的裸数字', () {
     String releaseTitle(String name, int episode) =>

@@ -2,7 +2,7 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_directory_match.dart'
 import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart';
 import 'package:test/test.dart';
 
-/// BUG-6452：播放页 / 遥控 / 服务端搜字幕预填的作品名与季号。
+/// BUG-6822：播放页 / 遥控 / 服务端搜字幕预填的作品名与季号。
 void main() {
   for (final (String path, (int, int)? bound, String series, int? season)
       in <(String, (int, int)?, String, int?)>[

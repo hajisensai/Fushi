@@ -1,6 +1,6 @@
 part of 'scrape_matching_contrast_test.dart';
 
-/// BUG-6452：文件名里作品名末尾的裸数字只是季号线索，要跟资料核对。
+/// BUG-6822：文件名里作品名末尾的裸数字只是季号线索，要跟资料核对。
 void _trailingNumber(_Harness Function() harness) {
   group('trailing：文件名末尾的裸数字', () {
     List<VideoMetadataSeason> seasons(int count, {int episodes = 3}) =>

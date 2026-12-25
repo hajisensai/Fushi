@@ -29,7 +29,7 @@ void main() {
     expect(m.fileName, '[Other] Title - 12.ass');
   });
 
-  group('视频文件名末尾的裸数字是作品名（BUG-6452）', () {
+  group('视频文件名末尾的裸数字是作品名（BUG-6822）', () {
     const String video = '/videos/Babylon 5/Season 1/[Sub] Babylon 5 - 01.mkv';
 
     test('同名字幕里的数字同样不是季号', () {

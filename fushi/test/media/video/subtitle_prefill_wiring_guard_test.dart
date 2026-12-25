@@ -69,7 +69,7 @@ void main() {
       );
     });
 
-    test('番名与季号按刮削绑定核对（BUG-6452）', () {
+    test('番名与季号按刮削绑定核对（BUG-6822）', () {
       expect(
         methodBody(code, 'Future<VideoSubtitleTerms> _librarySubtitleTerms('),
         contains('libraryVideoEpisodeBinding('),

@@ -32,7 +32,7 @@ class ParsedMediaName {
   final int? season;
 
   /// 标题末尾只有一个裸数字（`Show 2 - 01`）时的那个数字，[title] 里已经去掉它。它可能是季号，
-  /// 也可能是作品名的一部分（`Babylon 5 - 01`），光看名字分不出来（BUG-6452）：只是线索，要跟
+  /// 也可能是作品名的一部分（`Babylon 5 - 01`），光看名字分不出来（BUG-6822）：只是线索，要跟
   /// 资料核对过才算数。与 [season] 不会同时有。
   final int? trailingSeason;
 

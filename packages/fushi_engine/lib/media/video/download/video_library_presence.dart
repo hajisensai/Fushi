@@ -14,9 +14,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_release_seasons.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
-import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
-import 'package:fushi_engine/media/video/metadata/video_scrape_identity_policy.dart'
+import 'package:fushi_engine/media/video/metadata/stored_video_card.dart'
     show videoEntrySeasonOf;
+import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/scraper/work_names.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
@@ -624,7 +624,7 @@ _LibraryNumbering _libraryNumbering({
 
   /// 旧版本把作品名末尾的数字当季号，误放的文件。每个文件只凭自己的依据认，不替同目录的别的
   /// 文件作证——真的第 5 季和误放的可以在同一个目录里。都没有的与真的第 N 季分不出来，按真的算
-  /// （BUG-6452 已拍板）。依据：
+  /// （BUG-6822 已拍板）。依据：
   ///
   /// 写着的就是作品自己那一季的（条目 `Show 2` 在卡片上是第 2 季）不是误放。
   ///

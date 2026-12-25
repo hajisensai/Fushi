@@ -67,7 +67,7 @@ void main() {
       expect(r[3].secondaryTitle, '副标题');
     });
 
-    test('a season read off a bare trailing number is marked (BUG-6452)', () {
+    test('a season read off a bare trailing number is marked (BUG-6822)', () {
       final List<FfcParsedName> r = MediaNameNative.instance.parseNames(
         <String>[
           '[Sub] Babylon 5 - 01.mkv',
@@ -94,7 +94,7 @@ void main() {
       expect(r.last.isMovieHint, isTrue, reason: '两个标志互不影响');
     });
 
-    test('an all-digit title needs a release group (BUG-6452)', () {
+    test('an all-digit title needs a release group (BUG-6822)', () {
       final List<FfcParsedName> r = MediaNameNative.instance.parseNames(
         <String>['[Sub] 86 - 01.mkv', '86 - 01.mkv'],
         extensions: _exts,

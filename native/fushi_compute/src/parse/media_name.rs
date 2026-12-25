@@ -1363,7 +1363,7 @@ mod tests {
         assert_eq!(s(&r.title), "Blade Runner 2049");
     }
 
-    /// BUG-6452：季号来自季标记还是末尾裸数字，要分得出来。
+    /// BUG-6822：季号来自季标记还是末尾裸数字，要分得出来。
     #[test]
     fn trailing_number_season_is_marked() {
         let cases: [(&str, &str, Option<i64>, bool); 15] = [

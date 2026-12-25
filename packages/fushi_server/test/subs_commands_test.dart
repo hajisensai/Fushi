@@ -627,7 +627,7 @@ void main() {
       expect(provider.requests.single.episode, 3);
     });
 
-    test('库内视频 id：作品名末尾的数字按刮削绑定核对（BUG-6452）', () async {
+    test('库内视频 id：作品名末尾的数字按刮削绑定核对（BUG-6822）', () async {
       final File file = File(p.join(temp.path, '[Sub] Babylon 5 - 03.mkv'))
         ..writeAsStringSync('not a real video');
       await withRt((ServerRuntime rt) async {

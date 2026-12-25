@@ -175,7 +175,7 @@ void main() {
     });
   });
 
-  group('结尾裸数字：从标题里拿出来、只作季号线索（BUG-1543、BUG-6452）', () {
+  group('结尾裸数字：从标题里拿出来、只作季号线索（BUG-1543、BUG-6822）', () {
     test('「标题 2 - 集号」：2 不留在标题里，也不冒充明写的季号', () {
       final ParsedMediaName p = FilenameParser.parse(
         'Hibike! Euphonium 2 - 01 (BD 1280x720 x264 AAC).mkv',

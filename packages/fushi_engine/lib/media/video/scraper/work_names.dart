@@ -1,7 +1,7 @@
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/media/video/season_marker_parser.dart';
 
-/// 一部作品的正名：回答「文件名里作品名末尾的裸数字是季号，还是作品名的一部分」（BUG-6452）。
+/// 一部作品的正名：回答「文件名里作品名末尾的裸数字是季号，还是作品名的一部分」（BUG-6822）。
 ///
 /// 刮削核对季号与下载侧读发布名问的是同一件事，只在这里答。答案只看正名，不看文件绑在第几季
 /// ——资料可能把两季并成一季，绑定的季号说明不了名字的写法；也不看别名——续作的叫法常列在
