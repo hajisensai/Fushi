@@ -1,6 +1,6 @@
 // 守卫：「真 libmpv」用例在 Windows 节点上一定真跑，不会退回「没设环境变量就跳过」。
 //
-// 2026-12-25（BUG-6868）：十几份实机测试各自抄了一段「FUSHI_TEST_LIBMPV 或 Windows Debug 构建，
+// 2026-12-25（BUG-6873）：十几份实机测试各自抄了一段「FUSHI_TEST_LIBMPV 或 Windows Debug 构建，
 // 都没有就跳过」，没有一台机器满足，六十来条用例从没在合并门里跑过；随包的 libmpv 明明每个
 // 节点都有。现在统一经 helpers/bundled_libmpv.dart 取。
 // tests-for-changes: fushi/test/**

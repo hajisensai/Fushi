@@ -46,12 +46,19 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5835 条。点号进各自文件。
+> 共 5842 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6873](bugs/BUG-6873-real-libmpv-tests-skipped-everywhere.md) | ✅ | ✅ | 依赖真 libmpv 的实机测试在所有机器上一直跳过 |
+| [BUG-6872](bugs/BUG-6872-gnu-touch-in-worker-tests-red-on-mac.md) | ✅ | ✅ | 调度脚本的测试用了 Mac 不认的 touch 写法，派到 Mac 上必红 |
+| [BUG-6871](bugs/BUG-6871-worker-javac-stand-in-counted-as-jdk.md) | ✅ | ✅ | Mac 没装 JDK 却被当成能编译 Java，合并门在它上面必红 |
+| [BUG-6870](bugs/BUG-6870-codex-umask-077-modes.md) | ✅ | ✅ | codex-umask-077-modes |
 | [BUG-6869](bugs/BUG-6869-sched-local-one-batch-per-worktree.md) | ✅ | ✅ | 同一份代码在本机一次只能跑一批测试，合并门收尾时本机的槽空着排队 |
 | [BUG-6868](bugs/BUG-6868-gate-machine-own-red-needs-whole-rerun.md) | ✅ | ✅ | gate-machine-own-red-needs-whole-rerun |
+| [BUG-6866](bugs/BUG-6866-epub-image-index-cache-replace-denied-by-lockless-handles.md) | ✅ | ✅ | Windows 上插图表缓存的替换会被不经锁打开缓存文件的探测 / 扫描挡住 |
+| [BUG-6865](bugs/BUG-6865-sched-slow-machines-hoard-tests.md) | ✅ | ✅ | sched-slow-machines-hoard-tests |
+| [BUG-6864](bugs/BUG-6864-node-kept-getting-suites-it-gets-wrong.md) | ✅ | ✅ | node-kept-getting-suites-it-gets-wrong |
 | [BUG-6863](bugs/BUG-6863-windows-pinned-suites-any-node.md) | ✅ | ✅ | 与平台无关的测试被钉在 Windows，合并门收尾只能在本机一批批跑 |
 | [BUG-6862](bugs/BUG-6862-sched-outage-probe-stops-six-hours.md) | ✅ | ✅ | Claude 云端恢复后最长 6 小时没人探，期间一直花 Codex 额度 |
 | [BUG-6861](bugs/BUG-6861-gate-red-of-node-not-code.md) | ✅ | ✅ | 合并门把节点的毛病判成新红：ssh 会话用不了 DPAPI、测试进程没起来 |
