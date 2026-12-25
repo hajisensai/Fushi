@@ -955,6 +955,19 @@ int? videoScrapeEntrySeason(
       : videoScrapeSearchSeason(work, filename, fileKeys).season;
 }
 
+/// 作品的条目 [entryId] 是卡片上的第几季：季行记着的条目 id 就是它的那一季。[entryIds] = 正片季 →
+/// 那一季的条目 id。一季一个条目的资料源（MAL / AniDB / AniList / Bangumi），卡片的季号跟着文件
+/// 编、多季展开时续作也排进来，条目自己不一定是第 1 季。null = 没有哪一季记着它。
+///
+/// [videoScrapeEntrySeason] 是给新卡片定季号；这里读的是卡片定下来以后的结果，刮削核对上一轮、
+/// 下载认发布编号都问它。
+int? videoEntrySeasonOf(Map<int, String?> entryIds, String entryId) {
+  final Iterable<int> own = entryIds.entries
+      .where((MapEntry<int, String?> entry) => entry.value == entryId)
+      .map((MapEntry<int, String?> entry) => entry.key);
+  return own.isEmpty ? null : own.reduce(math.min);
+}
+
 /// 补充资料合完之后，核对按文件编号的成员在卡片里有没有那一集，没有的换到真实位置：
 ///
 /// 1. 键是 TMDB 编号（按整季集号命名的续作 `Show - 04`）→ 经 [numbering] 换算成卡片编号；

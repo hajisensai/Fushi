@@ -33,9 +33,7 @@ class WorkNames {
   ///
   /// - 正名里有带着数字的整串（`Babylon 5`）→ false；
   /// - 正名里有去掉数字的（`Show`）→ true；
-  /// - 正名是别的写法 / 别的语言、里面有这个数（`巴比伦5号`）→ false：作品名自带的数字译名里
-  ///   一般也在，续作的编号不会写进整部剧的正名；
-  /// - 都没有 → null，说不出。
+  /// - 正名都是别的写法 / 别的语言 → null。只剩 [mentions] 可看，那只是有理由相信，不是核对过。
   bool? isSeasonNumber(String title, int number) {
     final [String plain, String numbered] = TitleNormalizer.normalizeAll(
       <String>[title, '$title $number'],
@@ -43,12 +41,20 @@ class WorkNames {
     for (final _Layer layer in _layers) {
       if (layer.titles.contains(numbered)) return false;
       if (layer.titles.contains(plain)) return true;
-      if (layer.numbers.contains(number)) return false;
     }
     return null;
   }
 
+  /// [title] 就是一个正名。
+  bool isTitle(String title) {
+    final String normalized = TitleNormalizer.normalize(title);
+    return _layers.any((_Layer layer) => layer.titles.contains(normalized));
+  }
+
   /// 正名里写着 [number] 这个数，不管在哪。季标记里的不算。
+  ///
+  /// 作品名自带的数字译名里一般也在（`巴比伦5号`），续作的编号不会写进整部剧的正名；但也可能只是
+  /// 碰巧同一个数（`第2の人生`）。所以能核对的地方（刮削）只当线索，核对不了的（下载）才照它办。
   bool mentions(int number) =>
       _layers.any((_Layer layer) => layer.numbers.contains(number));
 }
@@ -57,8 +63,8 @@ class WorkNames {
 typedef _Layer = ({Set<String> titles, Set<int> numbers});
 
 /// [title] 里独立的数：半角、全角、汉字（`八号`）、罗马数字。季标记（`第2季` / `2nd Season`）里的
-/// 不算；小数、分数的一截（`2.5次元` / `らんま1/2`）、粘着字母的（`3D彼女`）、词里的汉字（`三体`）
-/// 不是独立的数，也不算。
+/// 不算；小数、分数的一截（`2.5次元` / `らんま1/2`）、粘着字母的（`3D彼女`）、第几代的（`キン肉マンII世`）、词里的
+/// 汉字（`三体`）不是独立的数，也不算。
 Set<int> _numbersIn(String title) {
   String text = title.replaceAllMapped(
     RegExp('[\uff01-\uff5e]'),
@@ -74,12 +80,8 @@ Set<int> _numbersIn(String title) {
       _hanValue(m.group(0)!),
     for (final RegExpMatch m in _romanNumber.allMatches(text))
       _romanValues[m.group(0)!]!,
-    for (final int rune in text.runes)
-      // Ⅰ～Ⅻ、ⅰ～ⅻ。
-      if (rune >= 0x2160 && rune <= 0x216b)
-        rune - 0x215f
-      else if (rune >= 0x2170 && rune <= 0x217b)
-        rune - 0x216f,
+    for (final RegExpMatch m in _romanSign.allMatches(text))
+      (m.group(0)!.codeUnitAt(0) - 0x2160) % 16 + 1,
   };
 }
 
@@ -90,7 +92,7 @@ final RegExp _seasonMark = RegExp(
 );
 
 final RegExp _digits = RegExp(
-  r'(?<![0-9A-Za-z]|[0-9][./,])[0-9]+(?![0-9A-Za-z]|[./,][0-9])',
+  r'(?<![0-9A-Za-z]|[0-9][./,])[0-9]+(?![0-9A-Za-z]|世|[./,][0-9])',
 );
 
 const String _han = r'\u4e00-\u9fff';
@@ -117,6 +119,9 @@ int _hanValue(String text) {
   return total + digit;
 }
 
+/// Ⅰ～Ⅻ、ⅰ～ⅻ。
+final RegExp _romanSign = RegExp('[\u2160-\u216b\u2170-\u217b](?!世)');
+
 /// 单独的 I / V / X 多半是字母，不当数。
 const Map<String, int> _romanValues = <String, int>{
   'II': 2,
@@ -132,5 +137,5 @@ const Map<String, int> _romanValues = <String, int>{
 };
 
 final RegExp _romanNumber = RegExp(
-  '(?<![0-9A-Za-z])(?:${_romanValues.keys.join('|')})(?![0-9A-Za-z])',
+  '(?<![0-9A-Za-z])(?:${_romanValues.keys.join('|')})(?![0-9A-Za-z]|世)',
 );

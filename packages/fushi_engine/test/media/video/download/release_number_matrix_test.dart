@@ -32,8 +32,8 @@ const String _otherId = '900';
 const int _releases = 4;
 
 /// 数字是什么：作品名的一部分，资料里单独一季的续作，资料把它并进第 1 季的续作，还是条目级资料源
-/// 里自成一部作品的续作（条目就叫 `Show 2`，只有第 1 季）。
-enum _Number { name, sequel, merged, entry }
+/// 里自成一部作品的续作（条目就叫 `Show 2`，只有一季；[entrySecond] 的卡片上还排着第 1 季）。
+enum _Number { name, sequel, merged, entry, entrySecond }
 
 enum _Titles {
   /// 正名就写着。
@@ -95,6 +95,12 @@ enum _Library {
   /// 同 [real]，文件查过 AniDB。
   realHash,
 
+  /// 同 [legacyNone]，但作品的主源是 TMDB，季表里真有第 N 季：和真的第 N 季一模一样。
+  legacyListed,
+
+  /// 同 [real]，主源是 TMDB、季表里有第 N 季；整部剧在 AniDB 只有一个条目，文件都查到它。
+  realListedHash,
+
   /// 只有续作：库里连第 1 季都没有。
   noBase,
 }
@@ -107,6 +113,8 @@ const Set<_Library> _alone = <_Library>{
   _Library.legacyTable,
   _Library.legacyHash,
   _Library.realHash,
+  _Library.legacyListed,
+  _Library.realListedHash,
   _Library.noBase,
 };
 
@@ -134,8 +142,17 @@ String _keyOf(_Cell c) =>
     '${c.fourth == _Fourth.none ? '' : '+${c.fourth.name}'}|${c.requested ?? '未写季'}';
 
 /// 数字是作品（条目）自己名字的一部分。
-bool _named(_Number number) =>
-    number == _Number.name || number == _Number.entry;
+bool _named(_Number number) => switch (number) {
+  _Number.name || _Number.entry || _Number.entrySecond => true,
+  _Number.sequel || _Number.merged => false,
+};
+
+/// TMDB 的季表只配它说得通的作品：作品名带数字的，或单独一季的续作。
+const Set<_Library> _tmdb = <_Library>{
+  _Library.legacyTable,
+  _Library.legacyListed,
+  _Library.realListedHash,
+};
 
 final List<_Cell> _cells = <_Cell>[
   for (final _Number number in _Number.values)
@@ -153,8 +170,14 @@ final List<_Cell> _cells = <_Cell>[
           for (final _Fourth fourth in _Fourth.values)
             if ((fourth == _Fourth.none || !_alone.contains(library)) &&
                 (library != _Library.noBase || number == _Number.sequel) &&
-                // 条目级资料源没有季表。
-                (library != _Library.legacyTable || number != _Number.entry))
+                switch (library) {
+                  // 条目级资料源没有季表。
+                  _Library.legacyTable =>
+                    number != _Number.entry && number != _Number.entrySecond,
+                  _Library.legacyListed ||
+                  _Library.realListedHash => number == _Number.name,
+                  _ => true,
+                })
               for (final int? requested in <int?>[
                 null,
                 1,
@@ -169,8 +192,83 @@ final List<_Cell> _cells = <_Cell>[
                 ),
 ];
 
-/// 译名里没有作品名自带的那个数：名字上看不出来，按已拍板的规则当季号（BUG-6452 已知局限）。
-bool _nameHidesNumber(_Cell c) => c.titles == _Titles.foreignWithoutNumber;
+/// 译名里没有那个数字的（《Babylon 5》的正名写成「某部作品」）说不出数字是什么，按季号算：放进第
+/// 5 季，或者要第 1 季时当成别的季。443f2bcf2c2 在这些格子里同样是错的。逐格写明现在的结果，
+/// 哪一格变了都要看一眼。
+const Map<String, String> _knownErrors = <String, String>{
+  'name|foreignWithoutNumber|empty|未写季': '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|empty|1': '重复下载 [] 漏下 [1, 2, 3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|empty+ownName|未写季': '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|empty+ownName|1': '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|empty+legacyDirectory|未写季':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|empty+legacyDirectory|1':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|ownName|未写季': '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|ownName|1': '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|ownName+ownName|未写季': '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|ownName+ownName|1': '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|ownName+legacyDirectory|未写季':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|ownName+legacyDirectory|1':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|real|未写季': '重复下载 [] 漏下 [1, 2, 3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|real|1': '重复下载 [] 漏下 [1, 2, 3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyJob|1': '重复下载 [] 漏下 [3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyJob+ownName|未写季':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyJob+ownName|1': '重复下载 [] 漏下 [3] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyJob+legacyDirectory|未写季':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyJob+legacyDirectory|1':
+      '重复下载 [] 漏下 [3] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyItem|1': '重复下载 [] 漏下 [3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyItem+ownName|未写季':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyItem+ownName|1':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyItem+legacyDirectory|未写季':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyItem+legacyDirectory|1':
+      '重复下载 [] 漏下 [3] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyNone|1': '重复下载 [] 漏下 [3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyNone+ownName|未写季':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyNone+ownName|1':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyNone+legacyDirectory|未写季':
+      '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyNone+legacyDirectory|1':
+      '重复下载 [] 漏下 [3] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyJobAndReal|未写季':
+      '重复下载 [] 漏下 [3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyJobAndReal|1': '重复下载 [] 漏下 [3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyJobAndReal+ownName|未写季':
+      '重复下载 [] 漏下 [3] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyJobAndReal+ownName|1':
+      '重复下载 [] 漏下 [3] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyJobAndReal+legacyDirectory|未写季':
+      '重复下载 [] 漏下 [3] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyJobAndReal+legacyDirectory|1':
+      '重复下载 [] 漏下 [3] 放到第 [] 季',
+  'name|foreignWithoutNumber|realAndMisread|未写季':
+      '重复下载 [] 漏下 [1, 2, 3] 放到第 [] 季',
+  'name|foreignWithoutNumber|realAndMisread|1': '重复下载 [] 漏下 [1, 2, 3] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyOtherIdentity|1':
+      '重复下载 [] 漏下 [3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyTable|未写季': '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyTable|1': '重复下载 [] 漏下 [3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyHash|未写季': '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyHash|1': '重复下载 [] 漏下 [3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|realHash|未写季': '重复下载 [] 漏下 [1, 2, 3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|realHash|1': '重复下载 [] 漏下 [1, 2, 3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|legacyListed|未写季': '重复下载 [] 漏下 [] 放到第 [5] 季（错）',
+  'name|foreignWithoutNumber|legacyListed|1': '重复下载 [] 漏下 [3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|realListedHash|未写季':
+      '重复下载 [] 漏下 [1, 2, 3, 4] 放到第 [] 季',
+  'name|foreignWithoutNumber|realListedHash|1':
+      '重复下载 [] 漏下 [1, 2, 3, 4] 放到第 [] 季',
+};
 
 class _World {
   _World(this.cell);
@@ -192,7 +290,7 @@ class _World {
     _Titles.foreignSeasonMark => '某部作品 第2季',
     _ => switch (cell.number) {
       _Number.name => '巴比伦5号',
-      _Number.entry => '某部作品2',
+      _Number.entry || _Number.entrySecond => '某部作品2',
       _ => '某部作品',
     },
   };
@@ -216,10 +314,38 @@ class _World {
 
   String releaseName(int e) => '[SubsPlease] $numbered - 0$e [1080p]';
 
+  /// 作品自己的条目排在卡片的第几季。只有一季的卡片，季号跟着文件编：旧版本把文件放进
+  /// `Season 05/`，刮出来的卡片就是第 5 季；另有文件刮到第 1 季的、真有第 N 季的，是第 1 季。
+  int get own => switch (cell.number) {
+    _Number.sequel => cell.titles == _Titles.foreignSeasonMark ? 2 : 1,
+    _Number.merged => 1,
+    _Number.entrySecond => 2,
+    _Number.entry =>
+      legacy || real || cell.library == _Library.realAndMisread ? 2 : 1,
+    _Number.name =>
+      cell.fourth == _Fourth.none && _onlyLegacy.contains(cell.library) ? n : 1,
+  };
+
+  static const Set<_Library> _onlyLegacy = <_Library>{
+    _Library.legacyJob,
+    _Library.legacyItem,
+    _Library.legacyNone,
+    _Library.legacyOtherIdentity,
+  };
+
+  /// 第 [season] 季在作品主源里的条目 id；null = 季行上没记（补充资料给的、旧版本落的）。
+  String? entryIdOf(int season) {
+    if (season == own) return _externalId;
+    // 真的第 N 季 / 并排的另一季是另一个条目。
+    return season == 1 || (!legacy && season == n)
+        ? 'work-$season-other'
+        : null;
+  }
+
   /// 发布里第 [e] 集在资料里的位置。
   (int, int) truth(int e) => switch (cell.number) {
-    _Number.name || _Number.entry => (1, e),
-    _Number.sequel => (2, e),
+    _Number.name || _Number.entry => (own, e),
+    _Number.sequel || _Number.entrySecond => (2, e),
     _Number.merged => (1, 12 + e),
   };
 
@@ -234,18 +360,30 @@ class _World {
     _Library.legacyJobAndReal ||
     _Library.legacyOtherIdentity ||
     _Library.legacyTable ||
+    _Library.legacyListed ||
     _Library.legacyHash => true,
     _ => false,
   };
 
   bool get real =>
-      cell.library == _Library.real || cell.library == _Library.realHash;
+      cell.library == _Library.real ||
+      cell.library == _Library.realHash ||
+      cell.library == _Library.realListedHash;
 
   bool get hashed =>
-      cell.library == _Library.legacyHash || cell.library == _Library.realHash;
+      cell.library == _Library.legacyHash ||
+      cell.library == _Library.realHash ||
+      cell.library == _Library.realListedHash;
 
   /// 季表来自 TMDB，里面没有的季绑不上。
-  bool get tmdbTable => cell.library == _Library.legacyTable;
+  bool get tmdbTable => _tmdb.contains(cell.library);
+
+  Set<int> get tmdbSeasons => <int>{
+    1,
+    if (cell.number == _Number.sequel) 2,
+    if (cell.library != _Library.legacyTable)
+      for (int season = 1; season <= n; season++) season,
+  };
 
   bool get hasJobs =>
       cell.library == _Library.legacyJob ||
@@ -256,14 +394,15 @@ class _World {
 
   /// 文件的 AniDB 条目：作品自己是 1，真的第 N 季 / 单独一季的续作是 2。
   int get anime => switch (cell.number) {
-    _Number.name => legacy ? 1 : 2,
-    _Number.entry => 1,
+    _Number.name => legacy || cell.library == _Library.realListedHash ? 1 : 2,
+    _Number.entry || _Number.entrySecond => 1,
     _ => 2,
   };
 
   /// 库内文件 → 刮到的位置。
   Map<String, (int, int)> get files => <String, (int, int)>{
-    if (!isName && cell.library != _Library.noBase)
+    if ((!isName || cell.number == _Number.entrySecond) &&
+        cell.library != _Library.noBase)
       for (int e = 1; e <= 12; e++)
         '$folder/[SubsPlease] $base - ${'$e'.padLeft(2, '0')} [1080p].mkv': (
           1,
@@ -279,7 +418,10 @@ class _World {
         '$folder/$numbered/$numbered S0${n}E0$e.mkv': explicit(e),
     if (legacy)
       for (int e = 1; e <= 2; e++)
-        legacyPath(e): tmdbTable ? (n, e) : explicit(e),
+        // 季表里没有的季绑不上。
+        legacyPath(e): cell.library == _Library.legacyTable
+            ? (n, e)
+            : explicit(e),
     if (cell.library == _Library.legacyJobAndReal)
       for (int e = 3; e <= _releases; e++)
         '$folder/$numbered S0${n}E0$e.mkv': explicit(e),
@@ -303,7 +445,7 @@ class _World {
   bool get wanted =>
       cell.requested != 1 ||
       switch (cell.number) {
-        _Number.name || _Number.entry => true,
+        _Number.name || _Number.entry || _Number.entrySecond => true,
         _Number.sequel => false,
         _Number.merged =>
           (cell.library != _Library.empty &&
@@ -311,21 +453,14 @@ class _World {
               cell.fourth != _Fourth.none,
       };
 
-  /// 库里明写着第 N 季、又没有任何依据的那几集：可能是旧版本误放的，也可能是真的第 N 季，数据
-  /// 一模一样。已拍板按真的第 N 季算，作品名带着 N 时它们会再下一遍（BUG-6452）。条目自成一部
-  /// 作品的，用户自己写成 `S02` 的文件也在内。
+  /// 旧版本误放的那两集没有任何依据，和真的第 N 季一模一样：季表里真有第 N 季，或季行上没记是
+  /// 哪个条目。已拍板按真的第 N 季算，会再下一遍（BUG-6452）。
   Set<int> get unprovable => <int>{
-    if (isName && cell.requested != n) ...<int>[
-      if (cell.library == _Library.legacyNone) ...<int>[1, 2],
-      if (cell.number == _Number.entry) ...<int>[
-        if (cell.library == _Library.real) ...<int>[1, 2, 3, 4],
-        if (cell.library == _Library.legacyJobAndReal) ...<int>[
-          3,
-          if (cell.fourth == _Fourth.none) 4,
-        ],
-        if (cell.library == _Library.realAndMisread) ...<int>[1, 2, 3],
-      ],
-    ],
+    if (cell.number == _Number.name &&
+        cell.requested != n &&
+        (cell.library == _Library.legacyListed ||
+            (cell.library == _Library.legacyNone &&
+                cell.fourth != _Fourth.none))) ...<int>[1, 2],
   };
 
   Set<int> get expected => <int>{
@@ -335,9 +470,10 @@ class _World {
   };
 
   Set<int> get expectedSeasons => switch (cell.number) {
-    // 用户要的就是第 5 季：按第 5 季放；已有同名文件在第 1 季的跟着它。
+    // 用户要的就是第 5 季：按第 5 季放；已有同名文件的跟着它。
     _Number.name ||
-    _Number.entry => cell.requested == n ? <int>{1, n} : <int>{1},
+    _Number.entry ||
+    _Number.entrySecond => <int>{own, if (cell.requested == n) n},
     // 发布组按第 2 季编号，放进第 2 季目录，刮削再按资料绑。
     _ => <int>{2},
   };
@@ -460,10 +596,12 @@ Future<void> _addWork(FushiDatabase db, _World world, int sourceId) async {
     ],
   );
   final Set<int> seasons = <int>{
-    if (world.tmdbTable) 1,
-    if (world.tmdbTable && world.cell.number == _Number.sequel) 2,
-    if (!world.tmdbTable)
+    if (world.tmdbTable)
+      ...world.tmdbSeasons
+    else ...<int>[
+      world.own,
       for (final (int season, _) in files.values) season,
+    ],
   };
   await db.replaceVideoMetadataSeasons(workId, <VideoMetadataSeasonsCompanion>[
     for (final int season in seasons)
@@ -522,6 +660,15 @@ Future<void> _addWork(FushiDatabase db, _World world, int sourceId) async {
             externalId: '9${season.seasonNumber}',
             updatedAt: _nowAt,
           ),
+        if (!world.tmdbTable)
+          if (world.entryIdOf(season.seasonNumber) case final String id)
+            VideoMetadataProviderIdentitiesCompanion.insert(
+              identityKey: 'season:${season.id}:anilist',
+              seasonId: Value<int?>(season.id),
+              provider: 'anilist',
+              externalId: id,
+              updatedAt: _nowAt,
+            ),
         if (world.hashed && season.seasonNumber == world.n && world.anime == 2)
           VideoMetadataProviderIdentitiesCompanion.insert(
             identityKey: 'season:${season.id}:anidb',
@@ -784,13 +931,8 @@ void main() {
           );
           return;
         }
-        if (_nameHidesNumber(cell)) {
-          expect(result.packs, isEmpty, reason: '$result');
-          expect(
-            <int>{5}.containsAll(result.placed),
-            isTrue,
-            reason: '$result',
-          );
+        if (_knownErrors[_keyOf(cell)] case final String known) {
+          expect('$result', known);
           return;
         }
         expect(result.duplicate, result.world.unprovable, reason: '$result');
