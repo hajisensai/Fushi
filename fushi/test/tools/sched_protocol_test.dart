@@ -1379,6 +1379,7 @@ const Map<String, String> _released = <String, String>{
   '1/73': _fields44,
   '1/74': _fields44,
   '1/77': _fields44,
+  '1/78': _fields44,
 };
 
 const String _fields44 =

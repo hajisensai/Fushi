@@ -4,8 +4,8 @@
 // comes back like an ssh session's; a machine is asked for no more often
 // than it is worth; and nothing a commit status may come of goes there.
 //
-// The mailbox is a real bare repository, the machine a real CloudWorker in
-// this process with a home of its own.
+// The mailbox is a real bare repository. The machine's end of it, which needs
+// Linux, is in sched_cloud_worker_test.dart.
 @TestOn('vm')
 library;
 
@@ -74,41 +74,6 @@ void main() {
   }
 
   final List<String> said = <String>[];
-  CloudWorker worker(
-    String name, {
-    Duration idle = const Duration(seconds: 5),
-    bool failRead = false,
-    Map<String, String> environment = const <String, String>{},
-  }) {
-    final String home = '${tmp.path}/home-$name';
-    Directory(home).createSync();
-    final String checkout = '${tmp.path}/box-$name';
-    git(<String>['clone', '--quiet', mailbox(), checkout]);
-    return CloudWorker(
-      box: failRead
-          ? _ReadFailureBox(repo: checkout, remote: 'origin', scratch: tmp)
-          : CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
-      home: home,
-      scripts: '${Directory.current.path}/tool/dist_test',
-      idleFor: idle,
-      tick: const Duration(milliseconds: 100),
-      beat: const Duration(milliseconds: 300),
-      idleTick: const Duration(milliseconds: 100),
-      idleBeat: const Duration(milliseconds: 300),
-      environment: environment,
-      log: said.add,
-    );
-  }
-
-  Future<void> up(CloudLink l) async {
-    for (int i = 0; i < 300; i++) {
-      await l.look();
-      if (l.up?.hello.isNotEmpty ?? false) return;
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-    fail('the machine never said it was ready:\n${said.join('\n')}');
-  }
-
   Future<({int code, String out, String err})> call(
     CloudLink l,
     String command, {
@@ -122,260 +87,72 @@ void main() {
     return (code: await p.exitCode, out: await out, err: await err);
   }
 
-  group('机器与信箱（Linux，机器端用 bash 与 /proc）', () {
-    test(
-      'a failed poll does not suppress the pending ready heartbeat',
-      () async {
-        final CloudLink l = link();
-        await l.offer();
-        final CloudWorker w = worker(
-          'failed-read',
-          failRead: true,
-          idle: const Duration(seconds: 1),
-        );
-        final Future<bool> served = w.serve();
-        expect(await served, isTrue);
-        final _ReadFailureBox box = w.box as _ReadFailureBox;
-        expect(box.sentWhileOffline, isTrue);
-      },
-    );
-
-    test('一台机器接连做几件活：输出、错误输出、退出码、标准输入都原样回来', () async {
-      final CloudLink l = link();
-      await l.offer();
-      final CloudWorker w = worker('a', idle: const Duration(minutes: 1));
-      final Future<bool> served = w.serve();
-      await up(l);
-      final String disk = l.up!.boot;
-
-      final a = await call(l, r'cat; echo 错 >&2; exit 7', input: '一\n二\n');
-      expect((a.code, a.out, a.err), (7, '一\n二\n', '错\n'));
-      final b = await call(l, r'printf half; echo "$HOME"');
-      expect((b.code, b.out), (0, 'half${w.home}\n'));
-      expect(l.up!.boot, disk, reason: '第二件活应在同一台机器上');
-
-      // Given up here: what runs there ends.
-      final String mark = '${tmp.path}/alive';
-      final Process p = await l.start('ssh', <String>[
-        'x',
-        'while true; do date +%N > $mark; sleep 0.1; done',
-      ]);
-      await p.stdin.close();
-      while (!File(mark).existsSync()) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
-      await l.end(p);
-      expect(await p.exitCode, lessThan(0));
-      await call(l, 'true');
-      final String then = File(mark).readAsStringSync();
-      await Future<void>.delayed(const Duration(seconds: 1));
-      expect(File(mark).readAsStringSync(), then);
-      unawaited(served);
-      await call(l, 'true');
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('快照按原提交号到达，父提交留在本机', () async {
-      final String repo = '${tmp.path}/repo';
-      git(<String>['init', '--quiet', repo]);
-      git(<String>['config', 'user.name', 't'], at: repo);
-      git(<String>['config', 'user.email', 't@localhost'], at: repo);
-      File('$repo/a.txt').writeAsStringSync('一');
-      git(<String>['add', '.'], at: repo);
-      git(<String>['commit', '--quiet', '-m', '甲'], at: repo);
-      File('$repo/a.txt').writeAsStringSync('二');
-      git(<String>['commit', '--quiet', '-am', '乙'], at: repo);
-      final String head = git(<String>['rev-parse', 'HEAD'], at: repo);
-
-      final CloudLink l = link();
-      await l.offer();
-      final CloudWorker w = worker('a', idle: const Duration(minutes: 1));
-      unawaited(w.serve());
-      await up(l);
-      final made = await call(l, r'git init -q "$HOME/co/1"');
-      expect(made.code, 0, reason: made.err);
-      final Process p = await l.start('git', <String>[
-        'push',
-        '--progress',
-        'cloud@cloud-1:co/1',
-        '+$head:refs/dist/run',
-        '+$head:refs/dist/base',
-      ], workingDirectory: repo);
-      await p.stdin.close();
-      final Future<String> err = p.stderr.transform(utf8.decoder).join();
-      expect(await p.exitCode, 0, reason: await err);
-      final got = await call(
-        l,
-        r'cd "$HOME/co/1" && git checkout -q refs/dist/run && '
-        'git rev-parse HEAD && cat a.txt && git status --short && '
-        'git gc --quiet && git log --oneline | wc -l',
-      );
-      expect(got.code, 0, reason: got.err);
-      expect(got.out.split('\n').take(3), <String>[head, '二1', '']);
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('叫了一台、来了两台：只有一台占到位置，另一台直接结束', () async {
-      final CloudLink l = link();
-      await l.offer();
-      final List<bool> got = await Future.wait(<Future<bool>>[
-        worker('a').serve(),
-        worker('b').serve(),
-      ]);
-      expect(got..sort((bool a, bool b) => a ? -1 : 1), <bool>[true, false]);
-      // Idle, it ended by itself and said so: a call now fails at once.
-      await l.look();
-      expect(l.up, isNull);
-      final late = await call(l, 'true');
-      expect(late.code, 255);
-      expect(late.err, contains('ended'));
-      expect(await worker('c').serve(), isFalse, reason: '没有新的召唤');
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('各台编好的原生库合在一起：不盖掉别人的，后编好的也传到已经开着的机器', () async {
-      void lib(CloudWorker w, String set) {
-        final String disk = File(
-          '${w.home}/.fushi-cloud-boot',
-        ).readAsStringSync().trim();
-        File('${w.home}/fushi-dist/$disk/.git/fushi-dist/native/$set/lib.so')
-          ..createSync(recursive: true)
-          ..writeAsStringSync(set);
-      }
-
-      late final CloudWorker a;
-      Set<String> there() => git(<String>[
-        'ls-tree',
-        '-r',
-        '--name-only',
-        a.nativeBranch,
-      ], at: mailbox()).split('\n').toSet();
-
-      Future<void> until(String what, bool Function() ok) =>
-          untilReal(ok, what: what);
-
-      final CloudLink one = link();
-      await one.offer();
-      a = worker('a', idle: const Duration(minutes: 1));
-      unawaited(a.serve());
-      await up(one);
-      lib(a, 'dict/k1');
-      await until(
-        '第一台的没交上去',
-        () => said.any((String s) => s.startsWith('left 1 native')),
-      );
-
-      final CloudLink two = CloudLink(
-        machine: 2,
-        box: end('pc2'),
-        poll: const Duration(milliseconds: 100),
-      );
-      addTearDown(two.close);
-      await two.offer();
-      final CloudWorker b = worker('b', idle: const Duration(minutes: 1));
-      unawaited(b.serve());
-      await up(two);
-      lib(b, 'dict/k2');
-      final File reached = File(
-        '${a.home}/fushi-native/.git/fushi-dist/native/dict/k2/lib.so',
-      );
-      await until(
-        '第二台编的没传到第一台',
-        () =>
-            there().length == 2 &&
-            reached.existsSync() &&
-            reached.readAsStringSync().isNotEmpty,
-      );
-      expect(there(), <String>{'dict/k1/lib.so', 'dict/k2/lib.so'});
-      expect(reached.readAsStringSync(), 'dict/k2');
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('还在干活就把编好的库交上去，也在干活的另一台马上拿到；'
-        '没拷完的不交，工具链不同的看不到（BUG-6448）', () async {
-      Future<(CloudWorker, CloudLink)> start(
-        int k, {
-        Map<String, String> environment = const <String, String>{},
-      }) async {
-        final CloudLink l = CloudLink(
-          machine: k,
-          box: end('pc$k'),
-          poll: const Duration(milliseconds: 100),
-        );
-        addTearDown(l.close);
-        await l.offer();
-        final CloudWorker w = worker(
-          'm$k',
-          idle: const Duration(minutes: 1),
-          environment: environment,
-        );
-        unawaited(w.serve());
-        await up(l);
-        return (w, l);
-      }
-
-      File at(CloudWorker w, String set) =>
-          File('${w.home}/fushi-native/.git/fushi-dist/native/$set/lib.so');
-      final Directory tools = Directory('${tmp.path}/tools')..createSync();
-      final File cmake = File('${tools.path}/cmake')
-        ..writeAsStringSync('#!/bin/sh\necho cmake version 0\n');
-      expect(Process.runSync('chmod', <String>['+x', cmake.path]).exitCode, 0);
-      final (CloudWorker a, CloudLink la) = await start(1);
-      final (CloudWorker b, CloudLink lb) = await start(2);
-      final (CloudWorker other, CloudLink _) = await start(
-        3,
-        environment: <String, String>{
-          'PATH': '${tools.path}:${Platform.environment['PATH']}',
-        },
-      );
-      expect(b.nativeBranch, a.nativeBranch);
-      expect(other.nativeBranch, isNot(a.nativeBranch));
-
-      // The prepare that builds, and one still at an earlier crate.
-      final String disk = la.up!.boot;
-      final String native = 'fushi-dist/$disk/.git/fushi-dist/native/dict';
-      final Future<Object?> building = call(
-        la,
-        'mkdir -p $native/k1 $native/.tmp-k2 && echo one > $native/k1/lib.so '
-        '&& echo half > $native/.tmp-k2/lib.so && sleep 100',
-      );
-      final String peer = at(b, 'dict/k1').path;
-      final got = await call(
-        lb,
-        'for i in \$(seq 60); do [ ! -s $peer ] || { cat $peer; exit 0; }; '
-        'sleep 1; done; exit 1',
-      );
-      expect((got.code, got.out), (0, 'one\n'), reason: said.join('\n'));
-      expect(
-        git(<String>[
-          'ls-tree',
-          '-r',
-          '--name-only',
-          a.nativeBranch,
-        ], at: mailbox()),
-        'dict/k1/lib.so',
-      );
-      expect(at(other, 'dict/k1').existsSync(), isFalse);
-      unawaited(building.then((_) {}, onError: (Object _) {}));
-    }, timeout: const Timeout(Duration(minutes: 3)));
-
-    test('闲够了也不走：有活要来；那之后没活来才走（BUG-6491）', () async {
-      final CloudLink l = link();
-      await l.offer();
-      final CloudWorker w = worker('a', idle: const Duration(seconds: 6));
-      bool gone = false;
-      final Future<bool> served = w.serve().whenComplete(() => gone = true);
-      await up(l);
-      final Stopwatch since = Stopwatch()..start();
-      l.expect();
-      await l.settled();
-      while (since.elapsed < const Duration(seconds: 10)) {
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-        await l.look();
-      }
-      expect(gone, isFalse, reason: said.join('\n'));
-      expect((await call(l, 'echo ok')).out, 'ok\n');
-      unawaited(served);
-    }, timeout: const Timeout(Duration(minutes: 2)));
-  }, testOn: 'linux');
-
   group('本机这一端', () {
+    test('两家的原生库互相抄：只抄自己编的，变了才再抄（BUG-6873）', () async {
+      final Map<String, String> boxes = <String, String>{
+        for (final String p in <String>['claude', 'codex'])
+          p: '${tmp.path}/$p-mailbox.git',
+      };
+      for (final String path in boxes.values) {
+        git(<String>['init', '--quiet', '--bare', path]);
+      }
+      final List<String> log = <String>[];
+      final SchedCloudNativeMirror mirror = SchedCloudNativeMirror(
+        pools: () => <({String name, String box})>[
+          for (final MapEntry<String, String> e in boxes.entries)
+            (name: e.key, box: e.value),
+        ],
+        scratch: tmp,
+        log: log.add,
+        every: Duration.zero,
+      );
+      CloudBox of(String p) => CloudBox(
+        repo: '${tmp.path}/$p-end.git',
+        remote: boxes[p]!,
+        scratch: tmp,
+      );
+      final CloudBox claude = of('claude');
+      final CloudBox codex = of('codex');
+      final String kind = cloudNativeBranch('0123456789abcdef');
+      final String there = cloudNativeMirror('claude', kind);
+      Future<void> compiled(CloudBox box, String set) async => box.publish(
+        kind,
+        <String, String>{'$set/lib.so': await box.store(set)},
+      );
+      Future<void> look() async {
+        mirror
+          ..see('claude', await claude.tips())
+          ..see('codex', await codex.tips());
+        await mirror.settled;
+      }
+
+      await compiled(claude, 'dict/k1');
+      await claude.publish(cloudBranch(1, CloudLeg.inbox), <String, String>{
+        kCloudStateFile: await claude.store('{}'),
+      });
+      await look();
+      expect(await codex.tips(), <String, String>{
+        there: (await claude.tips())[kind]!,
+      }, reason: log.join('\n'));
+      expect((await codex.fetch(there)).keys, <String>['dict/k1/lib.so']);
+
+      // Nothing new, and what came from there does not go back.
+      final int copies = log.length;
+      await look();
+      expect(log, hasLength(copies));
+      expect((await claude.tips()).keys, hasLength(2));
+
+      await compiled(claude, 'dict/k2');
+      await compiled(codex, 'dict/k3');
+      await look();
+      expect((await codex.fetch(there)).keys, <String>['dict/k2/lib.so']);
+      expect(
+        (await claude.fetch(cloudNativeMirror('codex', kind))).keys,
+        <String>['dict/k3/lib.so'],
+      );
+      expect((await codex.fetch(kind)).keys, <String>['dict/k3/lib.so']);
+    });
+
     Future<void> say(CloudBox box, CloudOut out) async => box.publish(
       cloudBranch(1, CloudLeg.outbox),
       <String, String>{kCloudStateFile: await box.store(out.encode())},
@@ -1903,33 +1680,3 @@ class _Machine implements SchedRemote {
 /// publishing still works, until a heartbeat went out all the same; then the
 /// mailbox can be read again, as the machine leaves only once it could. The
 /// final closed message is not a heartbeat.
-class _ReadFailureBox extends CloudBox {
-  _ReadFailureBox({
-    required super.repo,
-    required super.remote,
-    required super.scratch,
-  });
-  bool claimed = false;
-  bool sentWhileOffline = false;
-  @override
-  Future<Map<String, String>> tips() async {
-    if (claimed && !sentWhileOffline) {
-      throw CloudBoxError('ls-remote timed out');
-    }
-    return super.tips();
-  }
-
-  @override
-  Future<void> publish(
-    String branch,
-    Map<String, String> files, {
-    String? expect,
-  }) async {
-    await super.publish(branch, files, expect: expect);
-    final CloudOut? out = CloudOut.decode(await read(files[kCloudStateFile]!));
-    if (claimed && out != null && !out.closed && out.hello.isNotEmpty) {
-      sentWhileOffline = true;
-    }
-    claimed = true;
-  }
-}

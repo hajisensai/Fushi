@@ -592,7 +592,11 @@ const int kSchedProtocol = 1;
 /// within schedPrepareLimit is stopped and rests. A machine of a cloud provider
 /// that was never measured is taken to be slow. `outcome` in tasks.jsonl may
 /// be `reclaimed`. Message fields unchanged.
-const int kSchedGeneration = 77;
+///
+/// 78: what one cloud provider's machines compile of the native libraries is
+/// copied to the other's mailbox (BUG-6873), by this daemon alone.
+/// Message fields unchanged.
+const int kSchedGeneration = 78;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

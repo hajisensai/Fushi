@@ -76,9 +76,23 @@ String cloudBranch(int machine, CloudLeg leg) =>
 /// The compiled native libraries a machine leaves for the others, as
 /// `<crate>/<key>/...`. The key (tool/native_crates.py) covers the sources, the
 /// features and the Rust toolchain; what else goes into one is the machine's
-/// ([toolchain], cloud_worker.dart), so machines that differ there never see
-/// each other's.
+/// ([toolchain], cloud_worker.dart): a machine writes only the branch of its
+/// own, and takes from any other only what it can load.
 String cloudNativeBranch(String toolchain) => 'claude/cloud-native-$toolchain';
+
+/// The copy of [branch] ([cloudNativeBranch]) of another provider's mailbox:
+/// [from]'s machines write it there, the scheduler copies it here
+/// (sched_remote_cloud.dart SchedCloudNativeMirror), and nobody else writes it.
+String cloudNativeMirror(String from, String branch) =>
+    branch.replaceFirst('cloud-native-', 'cloud-native-from-$from-');
+
+/// [cloudNativeBranch], and with [mirrored] a [cloudNativeMirror] too.
+bool cloudIsNative(String branch, {required bool mirrored}) =>
+    (mirrored ? _native : _nativeOwn).hasMatch(branch);
+final RegExp _nativeOwn = RegExp(r'^claude/cloud-native-[0-9a-f]{16}$');
+final RegExp _native = RegExp(
+  r'^claude/cloud-native-(from-[a-z]+-)?[0-9a-f]{16}$',
+);
 
 const String kCloudStateFile = 'state.json';
 
@@ -405,6 +419,32 @@ class CloudBox {
         if (e.indexOf('\t') case final int tab when tab > 0)
           e.substring(tab + 1): e.substring(0, tab).split(' ').last,
     };
+  }
+
+  /// Makes [as] here the same commit as [branch] at [from], which shares this
+  /// end's [repo]: only what this mailbox lacks is sent.
+  Future<void> copyFrom(
+    CloudBox from,
+    String branch, {
+    required String as,
+    required Duration within,
+  }) async {
+    final String ref = 'refs/cloud/$as';
+    await from.git(<String>[
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      from.remote,
+      '+refs/heads/$branch:$ref',
+    ], within: within);
+    await git(<String>[
+      'push',
+      '--no-verify',
+      '--quiet',
+      '--force',
+      remote,
+      '$ref:refs/heads/$as',
+    ], within: within);
   }
 
   Future<String> read(String blob) => git(<String>['cat-file', 'blob', blob]);

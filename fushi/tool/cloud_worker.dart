@@ -121,8 +121,13 @@ class CloudWorker {
   /// Where this machine's kind of libraries is ([cloudNativeBranch]).
   late final String nativeBranch;
 
-  /// The tip of [nativeBranch] that [_peer] holds.
-  String? _nativeTip;
+  /// The tips of the native branches that [_peer] holds, this machine's own
+  /// kind and the others'.
+  Map<String, String> _nativeTips = const <String, String>{};
+
+  /// The sets in [_peer] that machines of another kind compiled: another
+  /// system or compiler, or another provider's ([cloudNativeMirror]).
+  Set<String> _nativeForeign = <String>{};
 
   /// [_shareNative] at work, and how long it rests after a failure.
   Future<void>? _sharing;
@@ -135,7 +140,7 @@ class CloudWorker {
     log('cloud machine $machine, disk $boot');
     nativeBranch = cloudNativeBranch(await _toolchain());
     try {
-      await _fetchNative((await box.tips())[nativeBranch]);
+      await _fetchNative(_nativeOf(await box.tips()));
     } on Object catch (e) {
       log('native libraries from the mailbox: $e');
     }
@@ -143,14 +148,14 @@ class CloudWorker {
     log('ready: ${_fixed.entries.map((e) => '${e.key}=${e.value}').join(' ')}');
     _dirty = true;
     String? inTip;
-    String? nativeTip = _nativeTip;
+    Map<String, String> nativeTips = _nativeTips;
     int failures = 0;
     bool left = false;
     while (true) {
       bool failed = false;
       try {
         final Map<String, String> tips = await box.tips();
-        nativeTip = tips[nativeBranch];
+        nativeTips = _nativeOf(tips);
         final String? tip = tips[cloudBranch(machine, CloudLeg.inbox)];
         if (tip != null && tip != inTip) {
           await _take(await box.fetch(cloudBranch(machine, CloudLeg.inbox)));
@@ -199,7 +204,7 @@ class CloudWorker {
           if (failures > 60) break;
         }
       }
-      _shareNative(nativeTip);
+      _shareNative(nativeTips);
       await Future<void>.delayed(_busy ? tick : idleTick);
     }
     for (final _Call c in _calls.values) {
@@ -524,15 +529,26 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
   /// Brings what the others compiled and leaves what this machine did, beside
   /// whatever runs here: a crate just built is there for every machine while
   /// this one is still at the next crate, or at its tests (BUG-6448). One at a
-  /// time; [tip]: the branch as it is now.
-  void _shareNative(String? tip) {
+  /// time; [tips]: the native branches as they are now ([_nativeOf]).
+  void _shareNative(Map<String, String> tips) {
     if (_sharing != null || _shareRest.elapsed < _shareWait) return;
-    _sharing = _share(tip).whenComplete(() => _sharing = null);
+    _sharing = _share(tips).whenComplete(() => _sharing = null);
   }
 
-  Future<void> _share(String? tip) async {
+  static Map<String, String> _nativeOf(Map<String, String> tips) =>
+      <String, String>{
+        for (final MapEntry<String, String> e in tips.entries)
+          if (cloudIsNative(e.key, mirrored: true)) e.key: e.value,
+      };
+
+  Future<void> _share(Map<String, String> tips) async {
     try {
-      if (tip != _nativeTip) await _fetchNative(tip);
+      if (tips.length != _nativeTips.length ||
+          tips.entries.any(
+            (MapEntry<String, String> e) => _nativeTips[e.key] != e.value,
+          )) {
+        await _fetchNative(tips);
+      }
       if (_haveNew()) await _keepNative();
       _shareWait = Duration.zero;
     } on Object catch (e) {
@@ -543,48 +559,101 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
   }
 
   String get _checkout => '$home/fushi-dist/$boot';
-  bool _haveNew() => !_nativeKept.containsAll(_nativeSets(_checkout));
+  bool _haveNew() => _nativeSets(
+    _checkout,
+  ).difference(_nativeKept).difference(_nativeForeign).isNotEmpty;
 
-  /// Brings what the other machines compiled ([tip]: their branch as it is
-  /// now): ten minutes of a cold start, and of every changed crate after it.
-  /// Each set appears whole, and none goes while a call may be reading it.
-  Future<void> _fetchNative(String? tip) async {
-    final Set<String> theirs = tip == null
-        ? <String>{}
-        : await _setsOf(nativeBranch);
-    if (tip != null) {
-      final String done = await _bash(
-        r'''
-set -euo pipefail
-rm -rf "$2.in" && mkdir -p "$2.in" "$2"
-git -C "$1" archive "refs/cloud/$3" | tar -x -C "$2.in"
-cd "$2.in"
-for set in */*/; do
-  set=${set%/}
-  [ ! -e "$2/$set" ] || continue
-  mkdir -p "$2/${set%/*}"
-  mv "$set" "$2/$set"
-done
-rm -rf "$2.in"
-echo whole
-''',
-        <String>[box.repo, '$_peer/.git/fushi-dist/native', nativeBranch],
+  /// Brings what the other machines compiled ([tips]: the native branches as
+  /// they are now): ten minutes of a cold start, and of every changed crate
+  /// after it. Each set appears whole, and none goes while a call may be
+  /// reading it.
+  ///
+  /// A set's key says what it was compiled from, not on what: one of another
+  /// kind of machine is as good if it loads here (BUG-6873: Codex's machines,
+  /// Debian 13, compiled for 9 to 15 minutes what Claude's, Ubuntu 24.04, had
+  /// ready, all eight of them at once).
+  Future<void> _fetchNative(Map<String, String> tips) async {
+    final Set<String> mine = tips.containsKey(nativeBranch)
+        ? await _setsOf(nativeBranch)
+        : <String>{};
+    await _unpack(nativeBranch, mine.difference(_nativeSets(_peer)));
+    final Set<String> foreign = <String>{};
+    for (final String branch in tips.keys) {
+      if (branch == nativeBranch) continue;
+      final Set<String> theirs = (await _setsOf(branch)).difference(mine);
+      await _unpack(
+        branch,
+        theirs.difference(_nativeSets(_peer)),
+        proven: false,
       );
-      if (done.trim() != 'whole') {
-        throw StateError('the sets from the mailbox did not unpack');
-      }
+      foreign.addAll(theirs.intersection(_nativeSets(_peer)));
     }
     // Without a pause: no call starts in between.
     if (!_busy) {
-      for (final String set in _nativeSets(_peer).difference(theirs)) {
+      for (final String set in _nativeSets(
+        _peer,
+      ).difference(mine).difference(foreign)) {
         Directory(
           '$_peer/.git/fushi-dist/native/$set',
         ).deleteSync(recursive: true);
       }
     }
-    _nativeTip = tip;
-    _nativeKept = theirs;
-    log('native libraries from the mailbox: ${theirs.length} set(s)');
+    _nativeTips = tips;
+    _nativeKept = mine;
+    _nativeForeign = foreign;
+    log(
+      'native libraries from the mailbox: ${mine.length} set(s)'
+      '${foreign.isEmpty ? '' : ', ${foreign.length} of other machines'}',
+    );
+  }
+
+  /// Puts [sets] of [branch] into [_peer]; of those not [proven] to be of
+  /// this kind of machine only the ones whose every library loads here now,
+  /// all its symbols bound: that, and not a version, is what is asked of them.
+  Future<void> _unpack(
+    String branch,
+    Set<String> sets, {
+    bool proven = true,
+  }) async {
+    if (sets.isEmpty) return;
+    final String said = await _bash(
+      r'''
+set -euo pipefail
+repo=$1 to=$2 ref=refs/cloud/$3 proven=$4
+shift 4
+rm -rf "$to.in" && mkdir -p "$to.in" "$to"
+git -C "$repo" archive "$ref" -- "$@" | tar -x -C "$to.in"
+cd "$to.in"
+for set in */*/; do
+  set=${set%/}
+  [ ! -e "$to/$set" ] || continue
+  if [ "$proven" != true ] && ! find "$PWD/$set" -name '*.so' -print0 |
+      xargs -0 python3 -c '
+import ctypes, os, sys
+sys.exit(not sys.argv[1:] or not all(ctypes.CDLL(f, os.RTLD_NOW) for f in sys.argv[1:]))
+' 2> /dev/null; then
+    echo "$set does not load here"
+    continue
+  fi
+  mkdir -p "$to/${set%/*}"
+  mv "$set" "$to/$set"
+done
+cd "$to" && rm -rf "$to.in"
+echo whole
+''',
+      <String>[
+        box.repo,
+        '$_peer/.git/fushi-dist/native',
+        branch,
+        '$proven',
+        ...sets,
+      ],
+    );
+    final List<String> lines = said.trim().split('\n');
+    if (lines.removeLast() != 'whole') {
+      throw StateError('the sets from the mailbox did not unpack');
+    }
+    lines.forEach(log);
   }
 
   Future<Set<String>> _setsOf(String branch) async => <String>{
@@ -606,7 +675,8 @@ echo whole
   /// Leaves this machine's compiled libraries for the others, beside theirs:
   /// machines work on different branches, so none has every set in use.
   Future<void> _keepNative() async {
-    final Set<String> have = _nativeSets(_checkout);
+    // Not what another kind of machine left already.
+    final Set<String> have = _nativeSets(_checkout).difference(_nativeForeign);
     final String index = '${box.scratch.path}/native-$boot.index';
     try {
       final String from = '$_checkout/.git/fushi-dist/native';
