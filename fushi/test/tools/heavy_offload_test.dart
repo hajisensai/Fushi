@@ -683,18 +683,6 @@ void main() {
         isFalse,
       );
     });
-
-    test('the compile cache seed is no test/ path', () {
-      expect(
-        envPlan(<String>[
-          'flutter',
-          'test',
-          kTestSeedEntryRel,
-          '--no-pub',
-        ], const <String, String>{}),
-        isNull,
-      );
-    });
   });
 
   test('the scheduler work of an analyze / a compile check', () {

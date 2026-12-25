@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/heavy_offload.dart';
 import '../../tool/worktree_seed/test_kernel_seed.dart';
 
 File _write(String path, String text) {
@@ -20,6 +21,22 @@ File _write(String path, String text) {
 }
 
 void main() {
+  test(
+    'the seed run is no work for another machine: its cache is wanted here',
+    () {
+      expect(
+        planHeavyOffload(
+          <String>['flutter', 'test', kTestSeedEntryRel, '--no-pub'],
+          where: 'fushi',
+          cwd: 'C:/repo/fushi',
+          checkOnly: false,
+          exists: (String p) => true,
+        ),
+        isNull,
+      );
+    },
+  );
+
   late Directory tmp;
   late String repo;
   late String pubCache;
