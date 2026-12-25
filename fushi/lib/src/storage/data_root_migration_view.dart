@@ -101,7 +101,7 @@ class DataRootMigrationView extends StatelessWidget {
                 children: <Widget>[
                   const FushiStaggeredEntrance(
                     index: 0,
-                    child: FushiDialogHeroIcon(
+                    child: FushiPageHeroIcon(
                       icon: FushiIcons.moveFile,
                       tone: FushiHeroTone.primary,
                       size: 96,
@@ -202,7 +202,7 @@ class DataRootMigrationView extends StatelessWidget {
                   FushiStaggeredEntrance(
                     index: 0,
                     child: Center(
-                      child: FushiDialogHeroIcon(
+                      child: FushiPageHeroIcon(
                         icon: icon,
                         tone: heroTone,
                         size: 96,

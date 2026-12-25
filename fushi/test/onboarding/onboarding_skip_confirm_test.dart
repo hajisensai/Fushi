@@ -244,6 +244,31 @@ void main() {
     await _settle(tester);
   });
 
+  // BUG-6875：最后一步已经没有东西可跳过，返回却还问「确定跳过新手引导？」。
+  testWidgets('最后一步系统返回：等同「开始使用」，不弹跳过确认', (WidgetTester tester) async {
+    final _HostAppModel app = await _pumpWizard(tester);
+    await tester.tap(find.text(t.onboarding_purpose_media_title));
+    await _settle(tester);
+    for (
+      int i = 0;
+      i < 16 && find.text(t.onboarding_finish_title).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.tap(find.byKey(const ValueKey<String>('onboarding_next')));
+      await _settle(tester);
+    }
+    expect(find.text(t.onboarding_finish_title), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await _settle(tester);
+    expect(find.text(t.onboarding_skip_confirm_title), findsNothing);
+    expect(find.byType(OnboardingWizardPage), findsNothing);
+    expect(app.prefsRepo.onboardingFinished, isTrue);
+  });
+
   // 导入推荐包后只打开查词教程（tutorialOnly）：那不是「新手引导」，跳过 / 返回
   // 沿用原语义直接退出，不弹「跳过新手引导」也不等 3 秒，也不改引导的两个标记。
   for (final bool viaBack in <bool>[false, true]) {

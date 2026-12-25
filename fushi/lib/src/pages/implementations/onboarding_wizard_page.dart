@@ -1143,11 +1143,13 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     // 流程与 Apple 的引导页都只保留一组前进 / 后退 / 跳过控件；系统返回手势 / 键
     // 照旧可离开。关闭自动推导，避免本页在可返回 route 中被脚手架补回返回按钮。
     // 脚手架的 PrimaryScrollController / PageScrollRegistry（手柄 LB/RB 翻页）照旧保留。
-    // 系统返回手势 / 返回键与「暂时跳过」同义（都是没走完就离开），走同一个确认。
+    // 系统返回手势 / 返回键与「暂时跳过」同义（都是没走完就离开），走同一个确认；
+    // 最后一步没有东西可跳过，返回等同「开始使用」（BUG-6875）。
     return PopScope<Object?>(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? _) {
-        if (!didPop) unawaited(_confirmSkip());
+        if (didPop) return;
+        unawaited(isLast ? _complete(finished: true) : _confirmSkip());
       },
       child: FushiPageScaffold(
         automaticallyImplyLeading: false,
@@ -2350,8 +2352,8 @@ class OnboardingHotkeyKeycaps extends StatelessWidget {
   }
 }
 
-/// [OnboardingStepHero] 的 M3E 插画式图标色块：主块复用对话框 hero
-/// （[FushiDialogHeroIcon]：九瓣饼干形 primaryContainer 底、弹簧放大轻转进场、
+/// [OnboardingStepHero] 的 M3E 插画式图标色块：主块复用整页头图
+/// （[FushiPageHeroIcon]：九瓣饼干形 primaryContainer 底、弹簧放大轻转进场、
 /// 墨水屏描边、减弱动态效果静止），旁边点缀一枚 tertiary 四瓣 cookie 与一颗
 /// secondary 圆点，在主块落定前后弹出。每步是新的 keyed 子树，换步即重播。
 class OnboardingHeroIllustration extends StatelessWidget {
@@ -2399,7 +2401,7 @@ class OnboardingHeroIllustration extends StatelessWidget {
             Positioned(
               left: 0,
               top: 12,
-              child: FushiDialogHeroIcon(
+              child: FushiPageHeroIcon(
                 icon: icon,
                 tone: FushiHeroTone.primary,
                 size: _blob,
