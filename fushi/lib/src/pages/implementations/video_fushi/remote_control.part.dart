@@ -157,23 +157,34 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       ((episode.coverUrl?.isNotEmpty ?? false) && _episodeCoverFetcher != null);
 
   /// 手机选集的封面字节：本地集读 `coverPath`，远端集经剧集面板同一个取图器拉
-  /// `coverUrl`；都没有返回 null（电脑回 `cover_missing`，手机画占位）。远端取图
+  /// `coverUrl`。入库的远端集两样都有时先要服务器给这一集的图（`coverPath` 是整部作品
+  /// 共用的海报），用户手动选的封面除外；都没有返回 null（电脑回 `cover_missing`，手机画占位）。远端取图
   /// 失败记诊断日志并回 `502 cover_unavailable`（与「没有封面」分开），手机同样画
   /// 占位、下次进入视野再问。
   Future<Uint8List?> _remoteEpisodeCover(int index) async {
     if (index < 0 || index >= _episodes.length) return null;
     final _PlaylistEpisodeRef episode = _episodes[index];
-    final String? path = episode.coverPath;
-    if (path != null && path.isNotEmpty) {
+    Future<Uint8List?> localCover() async {
+      final String? path = episode.coverPath;
+      if (path == null || path.isEmpty) return null;
       final File file = File(path);
-      if (await file.exists()) return file.readAsBytes();
+      return await file.exists() ? file.readAsBytes() : null;
     }
+
     final String? url = episode.coverUrl;
     final RemoteCoverFetcher? fetcher = _episodeCoverFetcher;
-    if (url == null || url.isEmpty || fetcher == null) return null;
+    if (url == null || url.isEmpty || fetcher == null) return localCover();
+    final bool userChosen =
+        _playlistCoverMeta?[episode.libraryUid]?.origin.isUserChosen ?? false;
+    if (userChosen) {
+      final Uint8List? chosen = await localCover();
+      if (chosen != null) return chosen;
+    }
     try {
       return await fetcher.fetchRemoteCover(url);
     } on Object catch (error) {
+      final Uint8List? fallback = await localCover();
+      if (fallback != null) return fallback;
       ErrorLogService.instance.logDiagnostic(
         'VideoFushiPage.remoteEpisodeCover',
         error,

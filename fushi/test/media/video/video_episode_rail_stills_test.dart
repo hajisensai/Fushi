@@ -55,7 +55,49 @@ void main() {
       );
     });
 
-    test('没剧照（远端集 / 未刮削）：截图 > 合集段，与旧链一致', () {
+    test('入库的媒体服务器集：剧照 > 服务器分集图 > 作品海报；手选封面仍最先', () {
+      final ImageProvider remote = FileImage(File('remote.jpg'));
+      List<ImageProvider> images({
+        required bool? chosen,
+        ImageProvider? still,
+      }) => videoPanelEpisodeThumbCandidates(
+        cover: cover,
+        coverIsUserChosen: chosen,
+        still: still,
+        remoteCover: remote,
+        seriesFallback: series,
+      );
+      expect(images(chosen: false, still: still), <ImageProvider>[
+        still,
+        remote,
+        cover,
+        series,
+      ]);
+      expect(images(chosen: false), <ImageProvider>[remote, cover, series]);
+      expect(images(chosen: true, still: still), <ImageProvider>[
+        cover,
+        still,
+        remote,
+        series,
+      ]);
+      expect(images(chosen: null).first, same(kPendingCoverImage));
+    });
+
+    test('只在对端的集：只有 host 封面 > 合集段', () {
+      final ImageProvider remote = FileImage(File('remote.jpg'));
+      expect(
+        videoPanelEpisodeThumbCandidates(
+          cover: null,
+          coverIsUserChosen: false,
+          still: null,
+          remoteCover: remote,
+          seriesFallback: series,
+        ),
+        <ImageProvider>[remote, series],
+      );
+    });
+
+    test('没剧照（未刮削）：截图 > 合集段，与旧链一致', () {
       expect(
         videoPanelEpisodeThumbCandidates(
           cover: cover,

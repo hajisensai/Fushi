@@ -1059,6 +1059,7 @@ enum _VideoLoadPhase { connecting, downloadingSubtitle, buffering, preparing }
 class _PlaylistEpisodeRef {
   const _PlaylistEpisodeRef({
     this.bookUid,
+    this.memberRowUid,
     required this.title,
     this.displayTitle,
     this.path = '',
@@ -1076,6 +1077,14 @@ class _PlaylistEpisodeRef {
     this.unavailable = false,
   });
   final String? bookUid;
+
+  /// 远端连播成员在本机媒体库里的那一行（媒体服务器 / 在线视频源入库的集）。换集仍走
+  /// 远端成员切换，所以不填进 [bookUid]（那是换页的目标）。
+  final String? memberRowUid;
+
+  /// 这一集在本机媒体库里的行：剧照与封面来源按它查。只在对端的集为 null。
+  String? get libraryUid => bookUid ?? memberRowUid;
+
   final String title;
 
   /// 换到这一集时新页的合集上下文；null = 沿用本页的。只有频道列表跨合集
@@ -1122,7 +1131,7 @@ class _PlaylistEpisodeRef {
   /// 本地集行没有时长列，恒 null）。选集卡底部进度条的数据源，纯展示。
   final double? progress;
 
-  /// 本地集的续播点（`video_books.lastPositionMs`；远端集恒 0）。一文件多集时据此
+  /// 库里有行的集的续播点（`video_books.lastPositionMs`；只在对端的集恒 0）。一文件多集时据此
   /// 挑「续播点所在那一集」的剧照（`videoFileEpisodeStillImage`，与合集选集页同口径）。
   final int positionMs;
 
@@ -4038,7 +4047,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _youtubePlaylist?.playlistId ?? widget.youtubePlaylistId;
 
   /// 播放中合集的附加图组（v68）：剧集面板封面回退链的合集段（本集无封面 →
-  /// titleCard → backdrop）。仅本地合集连播路径填充；单视频/远端恒空。
+  /// titleCard → backdrop）。从库里的合集打开时填充；单视频 / 只在对端的合集恒空。
   List<MediaImageRow> _playlistCollectionImages = const <MediaImageRow>[];
 
   /// 本集作为本地合集的一集打开时，同合集兄弟集里最近一次的字幕选择（BUG-5464，
@@ -5839,25 +5848,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                   remote.launchStartIndex ??
                   0)
               .clamp(0, members.length - 1);
-      _episodes = <_PlaylistEpisodeRef>[
+      // 入库的媒体服务器 / 在线源合集：成员 id 就是库行 uid，集名、封面、进度、分栏
+      // 都以库行为准，与合集选集页同一份。
+      final Map<String, _PlaylistEpisodeRef> rows =
+          await _libraryRowsOfRemoteCollection();
+      if (!mounted) return;
+      final List<_PlaylistEpisodeRef> refs = <_PlaylistEpisodeRef>[
         for (final RemoteVideoInfo m in members)
-          // 远端合集成员自带封面（host 下发 coverUrl + 稳定 id 作缓存键）——
-          // 此前这里只取 title，剧集列表因此对远端也恒无图。
-          _PlaylistEpisodeRef(
-            title: m.title,
-            coverUrl: m.coverUrl,
-            coverCacheKey: m.id,
-            // 剧集面板看完/在看角标（互联完整支持批次）：host 下发 completedAt +
-            // 断点即口径，与本地集（completedAt / lastPositionMs）对齐。
-            completed: m.completedAt != null,
-            started: m.positionMs > 0,
-            progress: (m.durationMs ?? 0) > 0 && m.positionMs > 0
-                ? (m.positionMs / m.durationMs!).clamp(0.0, 1.0)
-                : null,
-            // 分栏与合集详情页同口径：host 下发的生效分栏（BUG-5084）。
-            sectionKey: m.collectionGroupKey,
-          ),
+          _remoteMemberRef(m, rows[m.id]),
       ];
+      _episodes = refs;
+      // 剧照与封面来源后台读，不挡首帧（与本地合集同一条）。
+      unawaited(_loadPlaylistEpisodeThumbSources(refs));
       remote.activateMember(startIndex);
       _delayMs = await _resolveRemoteInitialDelayMs(
         members[startIndex],

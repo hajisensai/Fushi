@@ -474,6 +474,48 @@ extension _VideoEpisode on _VideoFushiPageState {
     return refs;
   }
 
+  /// 远端连播从库里的合集打开时，各成员的库行（按 bookUid）；顺带记下合集图组给封面
+  /// 回落。不是从库里的合集打开（互联 host / 媒体服务器浏览页）为空。
+  Future<Map<String, _PlaylistEpisodeRef>>
+  _libraryRowsOfRemoteCollection() async {
+    final int? collectionId = widget.playlistCollectionId;
+    if (collectionId == null) return const <String, _PlaylistEpisodeRef>{};
+    final CollectionPlaybackSnapshot snapshot = await widget.repo
+        .collectionPlaybackSnapshot(collectionId);
+    if (!mounted) return const <String, _PlaylistEpisodeRef>{};
+    _playlistCollectionImages = snapshot.images;
+    return <String, _PlaylistEpisodeRef>{
+      for (final _PlaylistEpisodeRef e in _collectionEpisodeRefs(snapshot))
+        e.bookUid!: e,
+    };
+  }
+
+  /// 远端连播的一集。[row] = 它在本机库里的行：有就以库行的集名 / 封面 / 进度 / 分栏
+  /// 为准（入库规格里的成员快照不带封面地址，进度也是入库那一刻的）；没有就用对端
+  /// 下发的（BUG-5084 分栏、`completedAt` + 断点）。
+  _PlaylistEpisodeRef _remoteMemberRef(
+    RemoteVideoInfo member,
+    _PlaylistEpisodeRef? row,
+  ) {
+    final int positionMs = row?.positionMs ?? member.positionMs;
+    final int durationMs = member.durationMs ?? 0;
+    return _PlaylistEpisodeRef(
+      memberRowUid: row?.bookUid,
+      title: member.title,
+      displayTitle: row?.displayTitle,
+      coverPath: row?.coverPath,
+      coverUrl: member.coverUrl,
+      coverCacheKey: member.id,
+      completed: row?.completed ?? member.completedAt != null,
+      started: positionMs > 0,
+      progress: durationMs > 0 && positionMs > 0
+          ? (positionMs / durationMs).clamp(0.0, 1.0)
+          : null,
+      sectionKey: row?.sectionKey ?? member.collectionGroupKey,
+      positionMs: row?.positionMs ?? 0,
+    );
+  }
+
   /// 流媒体书的列表上下文（[_initVideo] 流媒体分支在分流前调）：从 YouTube 播放列表打开
   /// 的跟那份列表；合集里打开的读合集快照。当前集不在列表里 / 列表不足两集时不建。
   Future<void> _loadStreamBookEpisodes() async {
@@ -670,7 +712,8 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// [videoPanelEpisodeThumbCandidates] → `videoEpisodeThumbCandidates`）：用户手动
   /// 设置的封面 > 这一集的刮削剧照（[videoFileEpisodeStillImage]，本地文件优先、
   /// 其次远程 URL）> 自动截图 > 合集段回落；首选图加载失败依次回落
-  /// （[VideoEpisodeEntry.coverFallbacks]）。远端集没有剧照，只有 host 封面。
+  /// （[VideoEpisodeEntry.coverFallbacks]）。只在对端的集没有剧照，只有 host 封面；
+  /// 入库的远端集（[_PlaylistEpisodeRef.memberRowUid]）与本地集同一条链。
   ///
   /// v68 Jellyfin 对齐三件套：
   /// * 集名：集级刮削集名优先（[_PlaylistEpisodeRef.displayTitle]），回落文件名；
@@ -716,16 +759,19 @@ extension _VideoEpisode on _VideoFushiPageState {
     };
     final Map<String, CoverMeta>? coverMeta = _playlistCoverMeta;
     List<ImageProvider> thumbs(_PlaylistEpisodeRef e) {
-      final String? uid = e.bookUid;
+      final String? uid = e.libraryUid;
       return videoPanelEpisodeThumbCandidates(
         cover: resolveMediaCoverImage(
           kind: MediaKind.video,
           localPath: e.coverPath,
+        ),
+        remoteCover: resolveMediaCoverImage(
+          kind: MediaKind.video,
           remoteUrl: e.coverUrl,
           remoteFetcher: fetcher,
           remoteCacheKey: e.coverCacheKey,
         ),
-        // 远端集（无 bookUid）没有封面来源表，host 封面就是唯一一张。
+        // 只在对端的集（库里没有行）没有封面来源表，host 封面就是唯一一张。
         coverIsUserChosen: uid == null
             ? false
             : switch (coverMeta) {
@@ -781,7 +827,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   }
 
   /// 后台读选集面板取图链要的两份数据（拍板 design-player-episode-rail-stills）：
-  /// 各本地集的分集剧照（一次批量查库，[FushiDatabase.getVideoFileEpisodeRows]，
+  /// 各入库集的分集剧照（一次批量查库，[FushiDatabase.getVideoFileEpisodeRows]，
   /// 与合集选集页同一份聚合 [videoFileEpisodeStillsByBook]）与封面来源表
   /// （[loadVideoCoverMetaByUid]）。两者并行读，落定后整体替换并重建；期间成员
   /// 列表已被换掉（[refs] 不再是 [_episodes]）则丢弃结果。
@@ -789,7 +835,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     List<_PlaylistEpisodeRef> refs,
   ) async {
     final List<String> uids = <String>[
-      for (final _PlaylistEpisodeRef e in refs) ?e.bookUid,
+      for (final _PlaylistEpisodeRef e in refs) ?e.libraryUid,
     ];
     if (uids.isEmpty) return;
     final Future<Map<String, CoverMeta>> coverMeta = loadVideoCoverMetaByUid(

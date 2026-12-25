@@ -145,18 +145,27 @@ List<ImageProvider> videoEpisodeThumbCandidates({
 /// 末尾再垫上合集段回落 [seriesFallback]（原盘盘面图 / 合集横图 / 背景，见播放器
 /// `_playlistSeriesFallbackCover`）。渲染端从第一张起显示，加载失败依次回落。
 ///
-/// 远端集没有剧照与封面来源：[still] 传 null、[coverIsUserChosen] 传 false，
-/// 退化成「host 封面 > 合集段」。
+/// [remoteCover] 是来源服务器给这一集的图（分集自己的画面），排在剧照之后、自动封面
+/// 之前：入库的媒体服务器集的 [cover] 是整部作品共用的海报。只在对端的集没有剧照与
+/// 封面来源（[still] / [cover] 传 null、[coverIsUserChosen] 传 false），退化成
+/// 「host 封面 > 合集段」。
 List<ImageProvider> videoPanelEpisodeThumbCandidates({
   required ImageProvider? cover,
   required bool? coverIsUserChosen,
   required ImageProvider? still,
   required ImageProvider? seriesFallback,
-}) => <ImageProvider>[
-  ...videoEpisodeThumbCandidates(
+  ImageProvider? remoteCover,
+}) {
+  final List<ImageProvider> own = videoEpisodeThumbCandidates(
     cover: cover,
     coverIsUserChosen: coverIsUserChosen,
-    still: still,
-  ),
-  ?seriesFallback,
-];
+    still: still ?? remoteCover,
+  );
+  return <ImageProvider>[
+    for (final ImageProvider image in own) ...<ImageProvider>[
+      image,
+      if (identical(image, still)) ?remoteCover,
+    ],
+    ?seriesFallback,
+  ];
+}
