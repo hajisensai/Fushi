@@ -108,7 +108,8 @@ Future<void> _writeAtomically(
 Future<void> replaceFileAtomically(File prepared, File target) =>
     _replaceTarget(prepared, target);
 
-/// [replaceFileAtomically] 的同步版，给本来就在后台 isolate 里跑的批量落盘用（逐条解压）。
+/// [replaceFileAtomically] 的同步版，给本来就在后台 isolate 里同步跑的落盘用（逐条解压、
+/// EPUB 插图表缓存）。
 /// 不取写者 / 读者之间的锁：调用方保证 [target] 没有别的写者。会阻塞所在 isolate。
 void replaceFileAtomicallySync(File prepared, File target) {
   if (Platform.isWindows &&
