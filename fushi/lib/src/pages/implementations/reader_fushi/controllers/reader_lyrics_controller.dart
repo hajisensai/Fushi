@@ -12,6 +12,7 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dar
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
 import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi/src/reader/reader_js_router.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
@@ -390,6 +391,10 @@ final class ReaderLyricsController {
 
   /// 全屏歌词动画在场（歌词 WebView 停在屏外）。不落库：每次进歌词模式从歌词页开始。
   bool get visualizerShown => _mode && _visualizerOn;
+
+  /// 查词弹窗开着时，把点在弹窗外的落点交给动画判断点中了哪个字。
+  final LyricVisualizerLookupLink visualizerLookup =
+      LyricVisualizerLookupLink();
 
   /// 当前时间轴这一章里说话人的头像（agents 下标 → 图），随 [visualizerTimelineFor] 换章更新。
   Map<int, ImageProvider> get visualizerAvatars => _avatars;

@@ -220,12 +220,17 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     _loadPacks();
     _scene = CappellaScene(_buildConfig());
     _cover.load(widget.context.cover);
+    widget.context.lookupLink?.attach(_lookupAtGlobal);
     _ready = true;
   }
 
   @override
   void didUpdateWidget(covariant CappellaVisualizer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.context.lookupLink, widget.context.lookupLink)) {
+      oldWidget.context.lookupLink?.detach(_lookupAtGlobal);
+      widget.context.lookupLink?.attach(_lookupAtGlobal);
+    }
     _loadPacks();
     _scene.update(_buildConfig());
     _revision++;
@@ -234,6 +239,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
 
   @override
   void dispose() {
+    widget.context.lookupLink?.detach(_lookupAtGlobal);
     _cover
       ..removeListener(_coverChanged)
       ..dispose();
@@ -301,21 +307,38 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       c.onOpenIllustration?.call(id);
     } else if (_scene.avatarAt(at) case final CappellaSender sender) {
       c.onOpenPicture?.call(_avatarPicture(sender));
-    } else if (_scene.textAt(at) case final CappellaTextHit hit) {
-      final RenderObject? box = context.findRenderObject();
-      if (box == null) return;
-      c.onLookup?.call(
-        LyricVisualizerTextHit(
-          timelineIndex: hit.line.timelineIndex,
-          text: hit.text,
-          charIndex: hit.charIndex,
-          globalRect: MatrixUtils.transformRect(
-            box.getTransformTo(null),
-            hit.rect,
-          ),
-        ),
-      );
+    } else {
+      _lookupAt(at);
     }
+  }
+
+  /// [at] 处有字就查词；空白返回 false。
+  bool _lookupAt(Offset at) {
+    final ValueChanged<LyricVisualizerTextHit>? onLookup =
+        widget.context.onLookup;
+    final CappellaTextHit? hit = _scene.textAt(at);
+    final RenderObject? box = context.findRenderObject();
+    if (onLookup == null || hit == null || box == null) return false;
+    onLookup(
+      LyricVisualizerTextHit(
+        timelineIndex: hit.line.timelineIndex,
+        text: hit.text,
+        charIndex: hit.charIndex,
+        globalRect: MatrixUtils.transformRect(
+          box.getTransformTo(null),
+          hit.rect,
+        ),
+      ),
+    );
+    return true;
+  }
+
+  /// 宿主转交的落点（[LyricVisualizerLookupLink]）。
+  bool _lookupAtGlobal(Offset globalPosition) {
+    final RenderObject? box = context.findRenderObject();
+    return box is RenderBox &&
+        box.hasSize &&
+        _lookupAt(box.globalToLocal(globalPosition));
   }
 
   /// [sender] 头像的大图：用户设的图 / 素材包里的图 / 整张封面给原图，程序画的头像按大尺寸重画。
