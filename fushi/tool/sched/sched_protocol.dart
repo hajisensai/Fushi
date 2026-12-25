@@ -585,7 +585,14 @@ const int kSchedProtocol = 1;
 /// machines, one at a time, until it is red once more or shown to be its
 /// machine's own (dist_node_fault.dart, BUG-6861). All on the client's side;
 /// message fields unchanged.
-const int kSchedGeneration = 74;
+///
+/// 77: a remote slot has its units only once it is ready (BUG-6865): long from
+/// that it books one, whatever it has booked goes to any slot that would be
+/// done with it sooner, and its batch is cut when it is ready. One never ready
+/// within schedPrepareLimit is stopped and rests. A machine of a cloud provider
+/// that was never measured is taken to be slow. `outcome` in tasks.jsonl may
+/// be `reclaimed`. Message fields unchanged.
+const int kSchedGeneration = 77;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

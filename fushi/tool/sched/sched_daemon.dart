@@ -120,6 +120,14 @@ import 'sched_worker_scripts.dart';
 typedef SchedPlaceFn =
     List<SchedPlacement> Function(SchedWorld world, {SchedWorldExtras extras});
 
+/// What a slot that got ready runs (sched_policy.dart schedUnitsWhenReady).
+typedef SchedUnitsWhenReadyFn =
+    List<int> Function(
+      SchedWorld world,
+      String task, {
+      SchedWorldExtras extras,
+    });
+
 /// The wait prediction (sched_policy.dart schedEta).
 typedef SchedEtaFn =
     Duration? Function(
@@ -186,6 +194,10 @@ int schedBusyBackoffFactor(int streak) {
       ? factor
       : kSchedBusyBackoffMaxFactor;
 }
+
+/// How long a slot that did not get ready within its limit gets no work, the
+/// first time in a row (sched_daemon.dart _neverReady).
+const Duration kSchedNeverReadyRest = Duration(minutes: 10);
 
 /// A node that failed to prepare a prepare key is skipped for it this long.
 const Duration kSchedCannotPrepareFor = Duration(minutes: 30);
@@ -566,8 +578,8 @@ class _Task {
   final int slot;
   final List<int> units;
   final int memMb;
-  final int startedUs;
-  final int estMs;
+  int startedUs;
+  int estMs;
   final bool light;
   final SchedWorktree? worktreeExclusive;
   String? duplicateOf;
@@ -592,6 +604,19 @@ class _Task {
   /// before; null while it is at it and when it was ready already.
   int? prepareMs;
   bool fresh = false;
+
+  /// How long that was expected to take when it started, and whether the slot
+  /// was ready for another commit's work then.
+  int prepareEstMs = 0;
+
+  /// Remote, and its slot is still getting ready: its [units] are booked, and
+  /// go to whoever would be done with them sooner (sched_policy.dart
+  /// _Round.placeReclaimed).
+  bool get preparing => !local && ranUs == 0 && !killed;
+
+  /// It is being stopped, and others have its units: nothing of its job is
+  /// left with it.
+  bool get givenUp => killed && units.isEmpty;
   RandomAccessFile? slotLock;
 
   /// The grant lock file this local task's holder takes (`hold`), null
@@ -750,6 +775,11 @@ class _RemoteNode {
           kSchedExeProbeEvery.inMicroseconds;
   final Map<int, int> busyUntilUs = <int, int>{};
 
+  /// Slots that did not get ready within their limit (sched_policy.dart
+  /// schedPrepareLimit), until when they rest for it, and how often in a row.
+  final Map<int, int> restUntilUs = <int, int>{};
+  final Map<int, int> neverReady = <int, int>{};
+
   /// What a shim worker's last probe said of its installed files
   /// (sched_worker_scripts.dart); when this daemon last asked it to update
   /// them, whether that is under way, and what the last ask came to.
@@ -868,6 +898,8 @@ class SchedDaemon {
     this.remoteIdleRelease = kSchedRemoteIdleRelease,
     this.scanEvery = kSchedForeignScanEvery,
     this.busyBackoff = kSchedBusyBackoff,
+    this.prepareLeast = kSchedPrepareLeast,
+    this.unitsWhenReady = schedUnitsWhenReady,
     this.quarantineFor = kSchedQuarantineFor,
     this.stalledFor = kSchedStalledFor,
     this.congestedFor = kSchedCongestedFor,
@@ -1343,6 +1375,10 @@ class SchedDaemon {
   final Duration remoteIdleRelease;
   final Duration scanEvery;
   final Duration busyBackoff;
+
+  /// The least a slot has to get ready (sched_policy.dart schedPrepareLimit).
+  final Duration prepareLeast;
+  final SchedUnitsWhenReadyFn unitsWhenReady;
   final Duration stalledFor;
   final Duration congestedFor;
 
@@ -1712,7 +1748,7 @@ class SchedDaemon {
       'overCapMb': overCapMb,
       'overheadMs': t.overheadMs,
       'prepareMs': t.prepareMs,
-      'fresh': t.fresh ? true : null,
+      'fresh': t.fresh && t.prepareMs != null ? true : null,
     }..removeWhere((String _, Object? v) => v == null);
     try {
       appendBoundedLog(
@@ -2816,7 +2852,9 @@ class SchedDaemon {
 
   void _maybeDone(_Job j) {
     if (j.isLease || j.ended || j.doneSent) return;
-    if (j.pending.isNotEmpty || j.unresolved.isNotEmpty || j.tasks.isNotEmpty) {
+    if (j.pending.isNotEmpty ||
+        j.unresolved.isNotEmpty ||
+        j.tasks.any((String id) => !(_tasks[id]?.givenUp ?? false))) {
       return;
     }
     // The job stays open (the client may add units with more() or end it
@@ -2861,10 +2899,7 @@ class SchedDaemon {
       _wantNodes();
     }
     final SchedWorldExtras extras = _extras();
-    final List<SchedPlacement> placements =
-        _jobs.values.any(
-          (_Job j) => !j.ended && !j.doneSent && j.pending.isNotEmpty,
-        )
+    final List<SchedPlacement> placements = _anyUnbegun
         ? place(_world(now), extras: extras)
         : const <SchedPlacement>[];
     for (final SchedPlacement p in placements) {
@@ -2891,9 +2926,18 @@ class SchedDaemon {
     return t != 0 ? t : a.key.compareTo(b.key);
   }
 
+  /// Whether anything waits for a slot to begin: pending, or booked on one
+  /// that is still getting ready.
+  bool get _anyUnbegun =>
+      _tasks.values.any((_Task t) => t.preparing) ||
+      _jobs.values.any(
+        (_Job j) => !j.ended && !j.doneSent && j.pending.isNotEmpty,
+      );
+
   void _expire(int now) {
     for (final _RemoteNode n in _remotes.values) {
       n.busyUntilUs.removeWhere((int _, int until) => until <= now);
+      n.restUntilUs.removeWhere((int _, int until) => until <= now);
     }
   }
 
@@ -2990,12 +3034,8 @@ class SchedDaemon {
           overheadMs: schedOverheadMs(
             _overheads[schedMeasuredAs(n.name)] ?? const <int>[],
           ),
-          prepareMs: schedOverheadMs(
-            _prepares[schedMeasuredAs(n.name)] ?? const <int>[],
-          ),
-          freshPrepareMs: schedOverheadMs(
-            _freshPrepares[schedMeasuredAs(n.name)] ?? const <int>[],
-          ),
+          prepareMs: _prepareMsOn(n.name, now, fresh: false),
+          freshPrepareMs: _prepareMsOn(n.name, now, fresh: true),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
           trialOnly: n.quarantine?.state == SchedQuarantineState.trialOpen,
@@ -3004,6 +3044,7 @@ class SchedDaemon {
           busySlots: <int>{
             for (final int s in <int>{
               ...n.busyUntilUs.keys,
+              ...n.restUntilUs.keys,
               ...n.elsewhere.keys,
               if (n.leaving != null)
                 for (int i = 0; i < n.remote.slots; i++) i,
@@ -3019,6 +3060,24 @@ class SchedDaemon {
           },
         ),
     ];
+  }
+
+  /// What getting ready on [node] takes, [fresh] or from another commit: as
+  /// measured there (for a cloud machine: on all of its provider), or as long
+  /// as one is at it now and not done, if that is more.
+  int? _prepareMsOn(String node, int now, {required bool fresh}) {
+    final String as = schedMeasuredAs(node);
+    int? ms = schedOverheadMs(
+      (fresh ? _freshPrepares : _prepares)[as] ?? const <int>[],
+    );
+    for (final _Task t in _tasks.values) {
+      if (!t.preparing || t.fresh != fresh || schedMeasuredAs(t.node) != as) {
+        continue;
+      }
+      final int so = (now - t.startedUs) ~/ 1000;
+      if (so > (ms ?? t.prepareEstMs)) ms = so;
+    }
+    return ms;
   }
 
   /// What a batch of [j] is held to and estimated to take on [n], and what
@@ -3176,8 +3235,10 @@ class SchedDaemon {
   SchedJob _jobView(_Job j) {
     final ({Map<String, String> why, Map<String, int> units}) room = _roomOf(j);
     int speculative = 0;
+    int gone = 0;
     for (final String id in j.tasks) {
       if (_tasks[id]?.duplicateOf != null) speculative++;
+      if (_tasks[id]?.givenUp ?? false) gone++;
     }
     return SchedJob(
       id: j.key,
@@ -3185,7 +3246,7 @@ class SchedDaemon {
       kind: j.kind,
       submittedUs: j.submittedUs,
       pending: List<SchedUnit>.unmodifiable(j.pending),
-      running: j.tasks.length,
+      running: j.tasks.length - gone,
       runningSpeculative: speculative,
       localAllowed: j.localAllowed,
       remoteAllowed: j.remoteAllowed,
@@ -3283,7 +3344,8 @@ class SchedDaemon {
       for (final _Task t in _tasks.values)
         SchedRunning(
           task: t.id,
-          job: t.job,
+          // Of no job any more: only its slot is still taken.
+          job: t.givenUp ? '' : t.job,
           node: t.node,
           slot: t.slot,
           units: t.units,
@@ -3293,6 +3355,14 @@ class SchedDaemon {
           light: t.light,
           worktreeExclusive: t.worktreeExclusive,
           duplicateOf: t.duplicateOf,
+          preparing: t.preparing && t.duplicateOf == null
+              ? (
+                  estMs: t.prepareEstMs,
+                  units: _jobs[t.job] == null
+                      ? const <SchedUnit>[]
+                      : _unitsOf(_jobs[t.job]!, t.units),
+                )
+              : null,
         ),
     ];
     return SchedWorld(
@@ -3317,6 +3387,12 @@ class SchedDaemon {
     final _RemoteNode? n = _remotes[node];
     if (n == null) return;
     n.update((SchedRemoteNodeState s) => s.quarantineUntilUs = 0);
+    _kick();
+  }
+
+  /// Tests: [task] has been getting ready for [by] longer than it has.
+  void debugLatePreparing(String task, Duration by) {
+    _tasks[task]!.startedUs -= by.inMicroseconds;
     _kick();
   }
 
@@ -3475,10 +3551,13 @@ class SchedDaemon {
       }
       units = List<int>.of(orig.units);
     } else {
-      final Set<int> pendingIds = <int>{
+      final Set<int> free = <int>{
         for (final SchedUnit u in j.pending) u.id,
+        for (final String id in p.takenFrom)
+          if (_tasks[id] case final _Task h when h.job == j.key && h.preparing)
+            ...h.units,
       };
-      if (p.units.isEmpty || !p.units.every(pendingIds.contains)) {
+      if (p.units.isEmpty || !p.units.every(free.contains)) {
         _log('policy placed $p with units not pending; skipped');
         return;
       }
@@ -3500,7 +3579,9 @@ class SchedDaemon {
       _log('policy placed $p on a slot that is running; skipped');
       return;
     }
-    if (remote != null && remote.busyUntilUs.containsKey(p.slot)) {
+    if (remote != null &&
+        (remote.busyUntilUs.containsKey(p.slot) ||
+            remote.restUntilUs.containsKey(p.slot))) {
       _log('policy placed $p on a slot someone else holds (busy); skipped');
       return;
     }
@@ -3524,25 +3605,38 @@ class SchedDaemon {
     }
     if (dup == null) {
       j.pending.removeWhere((SchedUnit u) => units.contains(u.id));
+      for (final String id in p.takenFrom) {
+        final _Task h = _tasks[id]!;
+        h.units.removeWhere(units.contains);
+        _log(
+          '${schedSlotLabel(h.node, h.slot)} $id is still getting ready: '
+          '${h.units.isEmpty ? 'all' : 'some'} of its units go to '
+          '${schedSlotLabel(p.node, p.slot)}',
+        );
+        if (h.units.isEmpty) _stopTask(h, SchedTaskOutcome.reclaimed);
+      }
     }
-    final _Task t = _Task(
-      id: 't${++_taskSeq}',
-      job: j.key,
-      node: p.node,
-      slot: slot,
-      units: units,
-      memMb: p.memMb,
-      startedUs: now,
-      estMs: p.estMs,
-      light: p.light,
-      worktreeExclusive: local ? j.worktreeExclusive : null,
-      duplicateOf: dup,
-      queuedUs: j.queuedSinceUs(units),
-      label: j.label,
-      kind: j.kind,
-      memKey: j.memKey,
-      slotLock: lock,
-    )..trial = trial;
+    final _Task t =
+        _Task(
+            id: 't${++_taskSeq}',
+            job: j.key,
+            node: p.node,
+            slot: slot,
+            units: units,
+            memMb: p.memMb,
+            startedUs: now,
+            estMs: p.estMs,
+            light: p.light,
+            worktreeExclusive: local ? j.worktreeExclusive : null,
+            duplicateOf: dup,
+            queuedUs: j.queuedSinceUs(units),
+            label: j.label,
+            kind: j.kind,
+            memKey: j.memKey,
+            slotLock: lock,
+          )
+          ..trial = trial
+          ..prepareEstMs = p.prepareMs;
     _tasks[t.id] = t;
     if (p.ahead) _wentAhead.add(t);
     j.tasks.add(t.id);
@@ -4118,19 +4212,31 @@ class SchedDaemon {
 
     final String? before = n.remote.warmCommit(t.slot);
     final int readyFrom = _nowUs;
+    t.fresh = before == null;
+    final Duration limit = schedPrepareLimit(
+      t.prepareEstMs,
+      again: n.neverReady[t.slot] ?? 0,
+      least: prepareLeast,
+    );
+    final Timer late = Timer(
+      limit,
+      () => _guard('${t.id} not ready', () => _neverReady(t, n, j, limit)),
+    );
     try {
       await n.remote.ready(t.slot, j.snapshot!, log: say);
-      t.ranUs = _nowUs;
+      late.cancel();
       if (before != j.snapshot!.commit) {
-        final int ms = (t.ranUs - readyFrom) ~/ 1000;
-        t
-          ..prepareMs = ms
-          ..fresh = before == null;
+        final int ms = (_nowUs - readyFrom) ~/ 1000;
+        t.prepareMs = ms;
         _noteMs(t.fresh ? _freshPrepares : _prepares, n.name, ms);
       }
+      if (t.preparing) _chooseUnits(t, j);
+      t.ranUs = _nowUs;
       n.busyStreak.remove(t.slot);
+      n.neverReady.remove(t.slot);
       _prepared(j, n.name);
     } on SchedRemoteFailure catch (f) {
+      late.cancel();
       if (!t.killed &&
           f.kind != SchedRemoteFailureKind.busy &&
           f.kind != SchedRemoteFailureKind.taken) {
@@ -4142,6 +4248,7 @@ class SchedDaemon {
       _guard('remote failure', () => _remoteFailed(t, n, f.kind, f.message));
       return;
     } on Object catch (e, st) {
+      late.cancel();
       _log('${schedSlotLabel(n.name, t.slot)} ready threw: $e\n$st');
       _guard(
         'remote failure',
@@ -4376,6 +4483,72 @@ class SchedDaemon {
       _maybeDone(j);
       _kick();
     });
+  }
+
+  /// [t]'s slot is ready: what it runs is decided now, by what is left now
+  /// (sched_policy.dart schedUnitsWhenReady). The rest of what it had booked
+  /// is pending again.
+  void _chooseUnits(_Task t, _Job j) {
+    if (t.trial || t.duplicateOf != null || j.ended) return;
+    // A copy: the world's running tasks may name [t]'s own list.
+    final List<int> run = List<int>.of(
+      unitsWhenReady(_world(_nowUs), t.id, extras: _extras()),
+    );
+    final Set<int> before = t.units.toSet();
+    final Set<int> now = run.toSet();
+    t
+      ..units.clear()
+      ..units.addAll(run)
+      ..estMs =
+          (_nowUs - t.startedUs) ~/ 1000 +
+          (_weight(j, run) * _liveSpeed(t.node, _nowUs)).round();
+    if (now.length == before.length && before.containsAll(now)) return;
+    j.pending.removeWhere((SchedUnit u) => now.contains(u.id));
+    _backToPending(j, before.difference(now));
+    _log(
+      '${schedSlotLabel(t.node, t.slot)} ${t.id} is ready: runs units '
+      '${t.units}',
+    );
+    _kick();
+  }
+
+  /// [ids] of [j], booked and never begun, wait for a slot again.
+  void _backToPending(_Job j, Iterable<int> ids) {
+    for (final int id in ids) {
+      final SchedUnit? u = j.units[id];
+      if (u == null || !j.unresolved.contains(id)) continue;
+      j.pending.add(u);
+      j.pendingSinceUs[id] = _nowUs;
+      _workCame = true;
+    }
+  }
+
+  /// [t]'s slot has been getting ready for [limit]: its units go elsewhere,
+  /// it is stopped, and gets nothing for a while -- the longer the more often
+  /// this happens in a row; one that would take that long has longer next time
+  /// (sched_policy.dart schedPrepareLimit).
+  void _neverReady(_Task t, _RemoteNode n, _Job j, Duration limit) {
+    if (!t.preparing) return;
+    final int again = n.neverReady[t.slot] = (n.neverReady[t.slot] ?? 0) + 1;
+    final Duration rest = kSchedNeverReadyRest * schedBusyBackoffFactor(again);
+    _log(
+      '${schedSlotLabel(n.name, t.slot)} ${t.id} is not ready after '
+      '${limit.inSeconds} s: stopped, its units go elsewhere, and it rests '
+      'for ${rest.inMinutes} min',
+    );
+    n.restUntilUs[t.slot] = _nowUs + rest.inMicroseconds;
+    // At least that long: what is known of it from now on.
+    t.prepareMs = limit.inMilliseconds;
+    _noteMs(t.fresh ? _freshPrepares : _prepares, n.name, limit.inMilliseconds);
+    _backToPending(j, t.units);
+    t.units.clear();
+    _stopTask(t, SchedTaskOutcome.infra);
+    _send(j, 'note', <String, Object?>{
+      'text':
+          '${n.name}: not ready after ${limit.inMinutes} min; its units go '
+          'elsewhere',
+    });
+    _kick();
   }
 
   /// The jobs [node] is resting for after a memory refusal of theirs, for
@@ -5204,11 +5377,7 @@ class SchedDaemon {
     }
     // Re-plan while anything waits: busy backoffs and cannot-prepare marks
     // expire, wait limits run out, foreign holders come and go.
-    if (_jobs.values.any(
-      (_Job j) => !j.ended && !j.doneSent && j.pending.isNotEmpty,
-    )) {
-      _kick();
-    }
+    if (_anyUnbegun) _kick();
     // With automatic gate claims on it stays: nobody else would look at
     // the pull requests.
     if (_sessions.isEmpty &&
@@ -5408,6 +5577,7 @@ class SchedDaemon {
         '${n.lacking.isEmpty ? '' : ' (a batch showed it lacks ${_capsText(n.lacking)})'}'
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => schedSlotMark(s)).join(' ')}'}'
+        '${n.restUntilUs.isEmpty ? '' : ', never got ready ${n.restUntilUs.keys.map((int s) => schedSlotMark(s)).join(' ')}'}'
         '${n.elsewhere.isEmpty ? '' : ', in use here by ${n.elsewhere.entries.map((MapEntry<int, String> e) => '${schedSlotMark(e.key)} ${e.value}').join('; ')}'}'
         "${n.remote.dedicatedMemory ? ', dedicated memory, reserve ${schedRemoteReserveMb(n.memTotalMb, dedicatedMemory: true)} MB, idle room ${n.memRoomMbAt(now) ?? '-'} MB' : ''}"
         '${_memShortText(n.name, now)}'
@@ -5421,7 +5591,8 @@ class SchedDaemon {
         '${t.units.length} unit(s), ${mins(now - t.startedUs)}'
         ', ${t.memMb} MB'
         '${t.duplicateOf == null ? '' : ', copy of ${t.duplicateOf}'}'
-        '${t.killed ? ', stopping' : ''}',
+        '${t.killed ? ', stopping' : ''}'
+        '${t.preparing ? ', getting ready' : ''}',
       );
     }
     final List<_Job> waiting = <_Job>[

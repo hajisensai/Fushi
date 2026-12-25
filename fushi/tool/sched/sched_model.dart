@@ -1062,6 +1062,7 @@ class SchedRunning {
     this.light = false,
     this.worktreeExclusive,
     this.duplicateOf,
+    this.preparing,
   });
 
   final String task;
@@ -1081,7 +1082,16 @@ class SchedRunning {
 
   /// A speculative copy of that task (first to finish wins).
   final String? duplicateOf;
+
+  /// Set while its slot is only getting ready: how long that is expected to
+  /// take from [startedUs] on (part of [estMs]), and the [units]. None of them
+  /// has begun, so any other slot may still have them
+  /// (sched_policy.dart _Round.placeReclaimed).
+  final SchedPreparing? preparing;
 }
+
+/// [SchedRunning.preparing].
+typedef SchedPreparing = ({int estMs, List<SchedUnit> units});
 
 class SchedWorld {
   const SchedWorld({
@@ -1109,7 +1119,10 @@ class SchedPlacement {
     this.light = false,
     this.duplicateOf,
     this.ahead = false,
-  });
+    this.prepareMs = 0,
+    this.takenFrom = const <String>{},
+    List<int>? foreseen,
+  }) : foreseen = foreseen ?? units;
 
   final String job;
   final String node;
@@ -1126,8 +1139,20 @@ class SchedPlacement {
   /// Set for a speculative copy of a running task.
   final String? duplicateOf;
 
+  /// How much of [estMs] is getting the slot ready.
+  final int prepareMs;
+
+  /// The tasks, still getting ready ([SchedRunning.preparing]), that [units]
+  /// are taken from; empty: they were pending.
+  final Set<String> takenFrom;
+
+  /// What it will likely run, [estMs] long: more than [units] on a slot that
+  /// takes long to get ready and books one of them only.
+  final List<int> foreseen;
+
   @override
   String toString() =>
       'SchedPlacement($job -> ${schedSlotLabel(node, slot)} units=$units mem=$memMb est=$estMs'
-      '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'})';
+      '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'}'
+      '${takenFrom.isEmpty ? '' : ' from=${takenFrom.join(',')}'})';
 }
