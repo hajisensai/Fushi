@@ -130,6 +130,47 @@ void main() {
       expect(find.byType(GlassButton), findsNothing);
     });
 
+    // Fushi 外观借用同一个外壳，颜色跟主题走：面是主题的浮层面，主操作铺主题色；
+    // 取消不着色。Apple 的系统灰与中性洗色不许漏过来。
+    for (final Brightness brightness in Brightness.values) {
+      testWidgets('Fushi 外观的确认框跟主题色（$brightness）', (WidgetTester tester) async {
+        final ColorScheme scheme = ColorScheme.fromSeed(
+          seedColor: Colors.indigo,
+          brightness: brightness,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: scheme,
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: false,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: Scaffold(body: dialog(onOk: () {})),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final Finder alert = find.byType(GlassDialog);
+        final GlassDialog widget = tester.widget<GlassDialog>(alert);
+        final ColorScheme cs = Theme.of(tester.element(alert)).colorScheme;
+        expect(widget.settings?.glassColor, fushiOverlaySurface(cs));
+        final GlassDialogAction ok = widget.actions.singleWhere(
+          (GlassDialogAction a) => a.isPrimary,
+        );
+        expect(ok.tintColor, cs.primary);
+        expect(ok.foregroundColor, cs.onPrimary);
+        expect(tester.widget<Text>(find.text('OK')).style?.color, cs.onPrimary);
+        expect(
+          widget.actions
+              .singleWhere((GlassDialogAction a) => !a.isPrimary)
+              .tintColor,
+          isNull,
+        );
+      });
+    }
+
     testWidgets('alert 按钮保留调用方的 key（包装层的 key 兜底）', (WidgetTester tester) async {
       int saved = 0;
       await pumpOpener(

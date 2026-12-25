@@ -1186,6 +1186,40 @@ List<ExitReportEntry> reclassifyBreadcrumbsForIntentionalExit(
       e,
 ];
 
+/// `crash_summary.log` 行尾的 ` exe=<程序完整路径>`（`crash_dump.cpp` 写的最后一个字段）。
+final RegExp _crashSummaryExe = RegExp(r' exe=(.+)$');
+
+/// 开发构建与安装版共用一份 `crash_summary.log`：按行尾的程序路径分开（BUG-6502）。
+/// [own] 是 [exePath] 这份程序自己的崩溃（路径已去掉），没带路径的旧格式行也算；[others]
+/// 是别的构建的，原样留给它们自己下次启动时认领，最多留 [kExitReportMaxPerSource] 行。
+({String own, String others}) splitWindowsCrashSummary(
+  String content, {
+  required String exePath,
+}) {
+  String norm(String path) => path.trim().replaceAll('/', r'\').toLowerCase();
+  final String self = norm(exePath);
+  final List<String> own = <String>[];
+  final List<String> others = <String>[];
+  for (final String line in content.split(RegExp(r'\r?\n'))) {
+    if (line.trim().isEmpty) continue;
+    final RegExpMatch? exe = _crashSummaryExe.firstMatch(line);
+    if (exe == null) {
+      own.add(line);
+    } else if (norm(exe.group(1)!) == self) {
+      own.add(line.substring(0, exe.start));
+    } else {
+      others.add(line);
+    }
+  }
+  final Iterable<String> kept = others.skip(
+    math.max(0, others.length - kExitReportMaxPerSource),
+  );
+  return (
+    own: own.join('\n'),
+    others: <String>[for (final String line in kept) '$line\r\n'].join(),
+  );
+}
+
 List<ExitReportEntry> formatWindowsCrashSummary(String content) {
   final List<String> lines = content
       .split(RegExp(r'\r?\n'))
@@ -2281,6 +2315,7 @@ abstract final class PreviousExitLog {
     String? localAppData,
     WindowsEventQuery? windowsEventQuery,
     String? windowsExeName,
+    String? windowsExePath,
     Directory? macReportsDir,
     String? macProcessName,
     Directory? iosMetricKitDir,
@@ -2372,7 +2407,20 @@ abstract final class PreviousExitLog {
         localAppData: localAppData ?? Platform.environment['LOCALAPPDATA'],
       );
       final String? content = file == null ? null : readAndClearTextFile(file);
-      if (content != null) out.addAll(formatWindowsCrashSummary(content));
+      if (content != null) {
+        final ({String own, String others}) split = splitWindowsCrashSummary(
+          content,
+          exePath: windowsExePath ?? Platform.resolvedExecutable,
+        );
+        out.addAll(formatWindowsCrashSummary(split.own));
+        if (split.others.isNotEmpty) {
+          try {
+            file!.writeAsStringSync(split.others, mode: FileMode.append);
+          } on FileSystemException catch (e) {
+            debugPrint('[previous-exit] keep other builds\' crash lines: $e');
+          }
+        }
+      }
       final File? sessionEndFile = resolveWindowsSessionEndFile(
         isWindows: true,
         localAppData: localAppData ?? Platform.environment['LOCALAPPDATA'],

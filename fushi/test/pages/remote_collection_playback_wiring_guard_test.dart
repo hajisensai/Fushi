@@ -65,18 +65,39 @@ void main() {
     final String memberVar = loopParts.loopVariable.name.lexeme;
     // BUG-5084：远端成员的剧集面板分栏用 host 下发的生效分栏（host 的手动分栏 /
     // 手动季集指定 / 父目录季号），不留空让面板按标题现场派生。
-    final List<Expression> refCalls = callsNamed(
+    // 条目由 _remoteMemberRef 构造（库里有行时以库行的手动分栏为先，没有才用 host 的）。
+    final List<Expression> memberCalls = callsNamed(
       membersLoop,
+      '_remoteMemberRef',
+    );
+    expect(memberCalls, isNotEmpty, reason: '合集模式每个成员应建一条选集条目');
+    expect(
+      sameCode(
+        memberCalls.first.toSource(),
+        '_remoteMemberRef($memberVar, rows[$memberVar.id])',
+      ),
+      isTrue,
+      reason: '成员要带上它自己的库行',
+    );
+    final List<Expression> refCalls = callsNamed(
+      videoAst.body('_remoteMemberRef'),
       '_PlaylistEpisodeRef',
     );
-    expect(refCalls, isNotEmpty, reason: '合集模式成员循环应构造 _PlaylistEpisodeRef');
+    expect(
+      refCalls,
+      isNotEmpty,
+      reason: '_remoteMemberRef 应构造 _PlaylistEpisodeRef',
+    );
     final Expression? sectionKeyArg = namedArgumentOf(
       refCalls.first,
       'sectionKey',
     );
     expect(
       sectionKeyArg != null &&
-          sameCode(sectionKeyArg.toSource(), '$memberVar.collectionGroupKey'),
+          sameCode(
+            sectionKeyArg.toSource(),
+            'row?.sectionKey ?? member.collectionGroupKey',
+          ),
       isTrue,
       reason: '远端合集成员的 _PlaylistEpisodeRef 应带 host 下发的生效分栏（BUG-5084）',
     );
