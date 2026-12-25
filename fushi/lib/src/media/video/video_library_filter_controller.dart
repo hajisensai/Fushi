@@ -76,10 +76,10 @@ class VideoLibraryFilterController extends ChangeNotifier {
   final Set<String> _pendingDiscResolve = <String>{};
   final Set<String> _pendingSpecPrime = <String>{};
 
-  /// 上次重筛之后：需求又推进了几条、其中几条命中 4K / HDR；攒到 [_refilterBatch] 条
-  /// 就重筛一次。
-  int _settledSinceRefilter = 0;
-  int _hitsSinceRefilter = 0;
+  /// 上次重筛之后：需求又推进了哪些文件（同一个反复搁下只算一个）、其中有没有命中
+  /// 4K / HDR 的；攒到 [_refilterBatch] 个就重筛一次。
+  final Set<String> _progressedSinceRefilter = <String>{};
+  bool _hitSinceRefilter = false;
   int _refilterBatch = 1;
 
   /// 一批最多攒多少条。
@@ -188,7 +188,7 @@ class VideoLibraryFilterController extends ChangeNotifier {
       _specsDemand?.pause();
       return;
     }
-    final bool refilter = _refilterDeferred || _hitsSinceRefilter > 0;
+    final bool refilter = _refilterDeferred || _hitSinceRefilter;
     _refilterDeferred = false;
     _specsDemand?.resume();
     if (refilter) _refilter();
@@ -414,25 +414,30 @@ class VideoLibraryFilterController extends ChangeNotifier {
     _specs = service;
     _specsDemand = service?.openDemand(
       onSettled: _onSpecsSettled,
+      onDeferred: (String path) => _onSpecsProgressed(<String>[path]),
       onInvalidated: _refilter,
     );
     if (!_active) _specsDemand?.pause();
     _refilterBatch = 1;
-    _settledSinceRefilter = 0;
-    _hitsSinceRefilter = 0;
+    _progressedSinceRefilter.clear();
+    _hitSinceRefilter = false;
     if (previous != null && service != null) _refilter();
+  }
+
+  void _onSpecsSettled(Map<String, VideoProbeFacts?> settled) {
+    _hitSinceRefilter |= settled.values.any(
+      (VideoProbeFacts? facts) => _isQualityHit(facts?.video),
+    );
+    _onSpecsProgressed(settled.keys);
   }
 
   /// 需求推进了一步。没有结论的条目本来就不命中，所以只有新命中才需要重筛；命中也成批
   /// 地筛：头几条立刻上墙，之后每批翻倍到 [_kMaxRefilterBatch]，这一轮收尾时把零头也筛掉。
   /// 每条都筛一次，千来个文件就是千来次整页重建加全库重判（BUG-6483）。
-  void _onSpecsSettled(Map<String, VideoProbeFacts?> settled) {
-    _settledSinceRefilter += settled.isEmpty ? 1 : settled.length;
-    _hitsSinceRefilter += settled.values
-        .where((VideoProbeFacts? facts) => _isQualityHit(facts?.video))
-        .length;
-    if (_hitsSinceRefilter == 0) return;
-    if (_settledSinceRefilter < _refilterBatch &&
+  void _onSpecsProgressed(Iterable<String> paths) {
+    _progressedSinceRefilter.addAll(paths);
+    if (!_hitSinceRefilter) return;
+    if (_progressedSinceRefilter.length < _refilterBatch &&
         !(_specsDemand?.isIdle ?? true)) {
       return;
     }
@@ -456,8 +461,8 @@ class VideoLibraryFilterController extends ChangeNotifier {
       _refilterDeferred = true;
       return;
     }
-    _settledSinceRefilter = 0;
-    _hitsSinceRefilter = 0;
+    _progressedSinceRefilter.clear();
+    _hitSinceRefilter = false;
     _specResultsRevision++;
     notifyListeners();
   }

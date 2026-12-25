@@ -213,15 +213,17 @@ class VideoSpecsService extends ChangeNotifier {
   /// 开一份成批需求：调用方要一大批（可以是全库）路径的规格，而不只是眼前这一屏。
   /// 用完必须 [VideoSpecsDemand.close]，没探到的随之撤掉。
   ///
-  /// [onSettled]：需求里的路径有了进展——得出结论的连同规格一起给，空表示有一条没探成、
+  /// [onSettled]：需求里的路径得出了结论，连同规格一起给。[onDeferred]：有一条没探成，
   /// 先搁下了。[onInvalidated]：有文件被换掉，之前的结论作废（不一定是需求里的）。
   VideoSpecsDemand openDemand({
     void Function(Map<String, VideoProbeFacts?> settled)? onSettled,
+    void Function(String path)? onDeferred,
     VoidCallback? onInvalidated,
   }) {
     final VideoSpecsDemand demand = VideoSpecsDemand._(
       this,
       onSettled,
+      onDeferred,
       onInvalidated,
     );
     if (!_disposed) _demands.add(demand);
@@ -807,12 +809,18 @@ enum _DeferCause {
 /// 于是后端一直不可用时每条只试一轮就停；盘一直离线时整块只问一次在不在，之后按翻倍的间隔
 /// 各问一次；有终局结论（确实没有规格）的不再探。
 class VideoSpecsDemand {
-  VideoSpecsDemand._(this._service, this.onSettled, this.onInvalidated);
+  VideoSpecsDemand._(
+    this._service,
+    this.onSettled,
+    this.onDeferred,
+    this.onInvalidated,
+  );
 
   final VideoSpecsService _service;
 
   /// 见 [VideoSpecsService.openDemand]。
   final void Function(Map<String, VideoProbeFacts?> settled)? onSettled;
+  final void Function(String path)? onDeferred;
   final VoidCallback? onInvalidated;
 
   /// 交进来了，还在查库。
@@ -919,7 +927,7 @@ class VideoSpecsDemand {
   void _defer(String path, _DeferCause cause, {String? offlineVolume}) {
     if (!_ready.remove(path)) return;
     _deferred[path] = (cause: cause, offlineVolume: offlineVolume);
-    onSettled?.call(const <String, VideoProbeFacts?>{});
+    onDeferred?.call(path);
   }
 
   void _requeue(String path) {

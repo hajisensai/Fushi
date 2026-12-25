@@ -341,10 +341,15 @@ class _KnownSpecs extends VideoSpecsService {
   @override
   VideoSpecsDemand openDemand({
     void Function(Map<String, VideoProbeFacts?> settled)? onSettled,
+    void Function(String path)? onDeferred,
     VoidCallback? onInvalidated,
   }) {
     _onSettled = onSettled;
-    return super.openDemand(onSettled: onSettled, onInvalidated: onInvalidated);
+    return super.openDemand(
+      onSettled: onSettled,
+      onDeferred: onDeferred,
+      onInvalidated: onInvalidated,
+    );
   }
 
   @override

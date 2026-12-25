@@ -18,7 +18,7 @@ import '../../helpers/pump_real_until.dart';
 
 /// 规格需求替身：记下交进来的批次；交过的就算「已交」，直到用例从 [wanted] 里拿掉。
 class _FakeDemand implements VideoSpecsDemand {
-  _FakeDemand(this.specs, this.onSettled, this.onInvalidated);
+  _FakeDemand(this.specs, this.onSettled, this.onDeferred, this.onInvalidated);
 
   final _FakeSpecs specs;
   final Set<String> wanted = <String>{};
@@ -29,10 +29,13 @@ class _FakeDemand implements VideoSpecsDemand {
   final void Function(Map<String, VideoProbeFacts?> settled)? onSettled;
 
   @override
+  final void Function(String path)? onDeferred;
+
+  @override
   final VoidCallback? onInvalidated;
 
   @override
-  bool get isIdle => true;
+  bool isIdle = true;
 
   @override
   void pause() => paused = true;
@@ -88,9 +91,15 @@ class _FakeSpecs implements VideoSpecsService {
   @override
   VideoSpecsDemand openDemand({
     void Function(Map<String, VideoProbeFacts?> settled)? onSettled,
+    void Function(String path)? onDeferred,
     VoidCallback? onInvalidated,
   }) {
-    final _FakeDemand demand = _FakeDemand(this, onSettled, onInvalidated);
+    final _FakeDemand demand = _FakeDemand(
+      this,
+      onSettled,
+      onDeferred,
+      onInvalidated,
+    );
     openDemands.add(demand);
     return demand;
   }
@@ -703,6 +712,40 @@ void main() {
       expect(notified, before);
       filters.setActive(true);
       expect(notified, before + 1);
+    });
+
+    test('BUG-6483 一轮没完时成批重筛：搁下的也算进展，同一个反复搁下只算一个', () {
+      filters.setSpecFilters(const <VideoSpecFilter>{VideoSpecFilter.uhd4k});
+      final _FakeDemand demand = specs.openDemands.single..isIdle = false;
+      final int before = notified;
+      specs.emit();
+      expect(notified, before + 1, reason: '第一条命中立刻上墙');
+
+      // 这一批要攒够 2 个文件。
+      specs.emit();
+      expect(notified, before + 1);
+      demand.onDeferred!('y.mkv');
+      expect(notified, before + 2);
+
+      // 下一批 4 个：反复搁下的同一个文件凑不满它。
+      specs.emit();
+      for (int i = 0; i < 8; i++) {
+        demand.onDeferred!('y.mkv');
+      }
+      expect(notified, before + 2);
+      demand
+        ..onDeferred!('z.mkv')
+        ..onDeferred!('w.mkv');
+      expect(notified, before + 3);
+
+      // 没有新命中就不重筛；这一轮收尾时零头也刷出来。
+      for (int i = 0; i < 40; i++) {
+        demand.onDeferred!('$i.mkv');
+      }
+      expect(notified, before + 3);
+      demand.isIdle = true;
+      specs.emit();
+      expect(notified, before + 4);
     });
 
     test('文件被换掉：不管命不命中都重筛', () {

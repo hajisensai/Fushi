@@ -191,12 +191,6 @@ abstract final class SeekLandingGuess {
         '跳转历史：两次跳转起止相距多远才入栈 / 算同一处（不判落地）',
       ),
       Allowance(
-        'fushi/lib/src/media/video/video_library_filter_controller.dart',
-        fieldTickCounter,
-        1,
-        '规格筛选：距上次重筛攒了几条探测结论，够一批才重建列表（视频库页，没有播放）',
-      ),
-      Allowance(
         'fushi/lib/src/media/video/video_library_overview.dart',
         elapsedLifetime,
         1,
