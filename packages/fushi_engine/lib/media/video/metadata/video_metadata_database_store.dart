@@ -234,23 +234,27 @@ class VideoMetadataDatabaseStore {
   ) async {
     final VideoMetadataWorkRow? row = await _workRow(localWork);
     if (row == null) return const <int, StoredSeasonEntry>{};
+    final List<VideoMetadataSeasonEpisodes> seasons = await database
+        .getVideoMetadataSeasonsWithEpisodes(row.id);
+    final Map<int, List<VideoMetadataProviderIdentityRow>> identities =
+        await database.getVideoMetadataIdentitiesOfSeasons(<int>[
+          for (final VideoMetadataSeasonEpisodes stored in seasons)
+            stored.season.id,
+        ]);
     final Map<int, StoredSeasonEntry> entries = <int, StoredSeasonEntry>{};
     for (final VideoMetadataSeasonEpisodes(
           :VideoMetadataSeasonRow season,
           :List<VideoMetadataEpisodeRow> episodes,
         )
-        in await database.getVideoMetadataSeasonsWithEpisodes(row.id)) {
+        in seasons) {
       if (season.seasonNumber <= 0) continue;
-      final String? id =
-          (await database.getVideoMetadataProviderIdentities(
-                seasonId: season.id,
-              ))
-              .where(
-                (VideoMetadataProviderIdentityRow value) =>
-                    value.provider == provider.name,
-              )
-              .firstOrNull
-              ?.externalId;
+      final String? id = identities[season.id]
+          ?.where(
+            (VideoMetadataProviderIdentityRow value) =>
+                value.provider == provider.name,
+          )
+          .firstOrNull
+          ?.externalId;
       entries[season.seasonNumber] = (
         id: id,
         episodes: season.episodeCount ?? episodes.length,
@@ -633,11 +637,15 @@ class VideoMetadataDatabaseStore {
         }
       } else if (identityChange == _IdentityChange.unknown) {
         // 说不清是不是同一部：只清这个资料源以前留在各季上的条目 id，别的源的还是那一季的。
+        final Map<int, List<VideoMetadataProviderIdentityRow>> stored =
+            await database.getVideoMetadataIdentitiesOfSeasons(
+              seasonIds.values,
+            );
         for (final int seasonId in seasonIds.values) {
-          final List<VideoMetadataProviderIdentityRow> ids = await database
-              .getVideoMetadataProviderIdentities(seasonId: seasonId);
           ownedIds[_RowOwner.season(seasonId)] = <VideoMetadataId>[
-            for (final VideoMetadataProviderIdentityRow id in ids)
+            for (final VideoMetadataProviderIdentityRow id
+                in stored[seasonId] ??
+                    const <VideoMetadataProviderIdentityRow>[])
               if (id.provider != metadata.provider.name)
                 VideoMetadataId(type: id.provider, value: id.externalId),
           ];

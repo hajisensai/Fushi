@@ -248,7 +248,7 @@ void _report(String name, List<_Sample> samples) {
             TitleNormalizer.normalizeAll(<String>[
               for (final VideoMetadataEpisode episode
                   in s.sample.tmdb.seasons.first.episodes)
-                episode.title ?? '',
+                episode.title,
             ]),
           );
         },
@@ -318,9 +318,18 @@ String _ms(int micros) => (micros / 1000).toStringAsFixed(2).padLeft(10);
 /// 真实一轮只会更慢，这里的占比是匹配计算的上界。
 Future<void> _fullRun(int works, int episodes) async {
   final Directory dir = await Directory.systemTemp.createTemp('scrape-bench-');
-  final FushiDatabase db = FushiDatabase.forTesting(
+  // 新建的临时库：不跑任何升级段，不需要偏好登记表；基准自己的一次性库，不归只读门。
+  final FushiDatabase db = FushiDatabase.openExecutor(
     NativeDatabase(File(p.join(dir.path, 'bench.db'))),
+    access: const StorageWriteAccess.exempt('基准：临时目录里的一次性库'),
+    hostContext: DatabaseHostContext(
+      resolveRoots: () async => StorageRootTable.none,
+      prefRegistry: PrefKeyRegistry(const <PrefKeyDef>[]),
+      legacyHints: LegacyRootHints.none,
+    ),
   );
+  // 开库宿主绑定库里定义的根：来源落库后，文件路径按 `fushi-src://` 收编，与生产同形。
+  final DatabaseRootsBinding roots = await bindDatabaseDefinedRoots(db);
   try {
     final List<_Sample> samples = <_Sample>[
       for (int i = 0; i < works; i++) _Sample(i, episodes),
@@ -397,6 +406,7 @@ Future<void> _fullRun(int works, int episodes) async {
     coordinator.close();
     hash.close();
   } finally {
+    await roots.cancel(forgetRoots: true);
     await db.close();
     await dir.delete(recursive: true);
   }
