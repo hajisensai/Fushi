@@ -920,7 +920,7 @@ void main() {
       expect(Directory(data('pre-restore/x')).existsSync(), isFalse);
     });
 
-    // BUG-6440 × BUG-6491：回收器靠「库是什么时候被换掉的」放过原地留下的文件，旧数据换了位置也要认得出来。
+    // BUG-6440-managed-sweep-deletes-user-files × BUG-6491：回收器靠「库是什么时候被换掉的」放过原地留下的文件，旧数据换了位置也要认得出来。
     test('不带文档库的备份还原后：还原之前就在的文件不被当孤儿收走，之后的孤儿照收', () async {
       await create();
       final File zip = await create(args: <String>['--no-documents']);
