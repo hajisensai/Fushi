@@ -1941,6 +1941,7 @@
   "srs_trust_confirm_title": "Faire confiance à $device ?",
   "srs_trust_device_id": "ID de l'appareil $id",
   "srs_trust_first_seen": "Vu pour la première fois $time",
+  "srs_trust_history_held": "Tant que vous ne lui faites pas confiance, les cartes et l’historique de révision repris d’une ancienne version, ainsi que ses images et ses sons, ne sont pas synchronisés sur cet appareil.",
   "srs_trust_pending_body": "Cet appareil s'est synchronisé pour la première fois alors que cette bibliothèque contenait déjà des données. Ses modifications et révisions sont appliquées ; ses ${deletes} suppressions et ${purges} effacements définitifs sont en attente jusqu'à ce que vous confirmiez qu'il vous appartient.",
   "srs_trust_rejected_body": "Vous avez refusé cet appareil. Ses ${deletes} suppressions et ${purges} effacements définitifs restent en attente sur cet appareil ; ses autres modifications continuent de se synchroniser.",
   "srs_trust_rejected_toast": "$device refusé ; ses suppressions restent en attente",

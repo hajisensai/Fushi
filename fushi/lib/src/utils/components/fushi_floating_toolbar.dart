@@ -71,6 +71,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/components/fushi_toolbar.dart'
     show FushiToolbarScope;
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -382,17 +383,21 @@ class FushiFloatingPill extends StatelessWidget {
         ),
       );
     }
-    return DecoratedBox(
-      decoration: fushiFloatingPillDecoration(
-        context,
-        color: color,
-        shape: shape,
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
-        child: Padding(padding: padding, child: child),
+    // 只有一枚弹菜单的按钮时，菜单从整枚胶囊变形展开（Apple 分支由
+    // [FushiAppleFloatingSurface] 自带）。
+    return FushiMenuTriggerHost(
+      child: DecoratedBox(
+        decoration: fushiFloatingPillDecoration(
+          context,
+          color: color,
+          shape: shape,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          shape: shape,
+          clipBehavior: Clip.antiAlias,
+          child: Padding(padding: padding, child: child),
+        ),
       ),
     );
   }

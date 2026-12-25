@@ -6,6 +6,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
@@ -119,8 +120,13 @@ class TtsVoicePreview {
       if (!cancel.isCancelled) {
         onError(ttsFailureText(failure));
       }
-    } on Object {
-      if (!cancel.isCancelled) onError(t.audiobook_tts_failure_bad_response);
+    } on Object catch (e, stack) {
+      // 引擎的失败都是 TtsFailure；到这里是播放器打不开、缓存读写出错这类本机问题，
+      // 不能说成「语音服务返回的音频无效」，原因要进日志。
+      if (!cancel.isCancelled) {
+        ErrorLogService.instance.log('TtsVoicePreview.play', e, stack);
+        onError(t.audiobook_studio_failure_internal);
+      }
     } finally {
       if (identical(_cancel, cancel)) {
         _cancel = null;

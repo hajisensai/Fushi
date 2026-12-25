@@ -97,6 +97,8 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '等待': 'Waiting',
   '已存在': 'Already there',
   '(已设置，留空不改)': '(set; leave empty to keep)',
+  '(地址变了，留空会清掉旧的)': '(address changed; leaving this empty clears the old one)',
+  '(不用 AI：保存会清掉已设置的 key)': '(AI off: saving removes the stored key)',
 
   // ── 状态 ──
   '运行状态': 'Server status',
@@ -283,7 +285,8 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '填入模板': 'Use template',
   '解析规则（JSON；清空 = 改回自动检测）':
       'Parser rule (JSON; clear it to go back to automatic detection)',
-  '新 Cookie（留空不改）': 'New cookie (leave empty to keep the current one)',
+  '新 Cookie（留空不改；换到别的主机、端口或协议时会清掉旧的）':
+      'New cookie (leave empty to keep the current one; it is cleared when the host, port or protocol changes)',
   'Torznab（Jackett / Prowlarr）': 'Torznab (Jackett / Prowlarr)',
   '添加 indexer': 'Add indexer',
   '放弃修改': 'Discard changes',
@@ -579,6 +582,8 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '共用 key（落到默认配置文件）': 'Shared key (goes to the default profile)',
   '{0} 专用 key': 'Key for {0}',
   '清除共用 key': 'Clear shared key',
+  '清除 {0} 专用 key': 'Clear key for {0}',
+  '清除 {0} 专用 key（已停止提供）': 'Clear key for {0} (no longer served)',
   '已清除': 'Cleared',
 
   // ── 设置 ──
@@ -826,6 +831,9 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '更多': 'More',
   '放弃': 'Discard',
   '{0} 项未保存': 'Unsaved changes: {0}',
+  '「{0}」不能为空': '"{0}" cannot be empty',
+  'WebUI 端口设为 0 会关闭 WebUI：重启后这个页面和 ctl 都连不上，只能改配置文件里的 admin_port 再打开。确定关闭？':
+      'Setting the WebUI port to 0 turns the WebUI off: after a restart neither this page nor ctl can connect, and only editing admin_port in the config file brings it back. Turn it off?',
   '全部': 'All',
   '仅错误': 'Errors only',
   '没有错误': 'No errors',
@@ -909,6 +917,10 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'Nothing on the server yet. On a device, turn on Interconnect → Upload to peer, or add a library root and scan it',
   '从服务端删除「{0}」？\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。':
       'Delete "{0}" from the server?\nYour other paired devices also delete it when they next sync (same as "Delete from all devices" in the app). This cannot be undone.',
+  '从服务端的库里删除「{0}」？原文件不删。\n如果同一本书还在现有的扫描根里（例如换了目录），下次扫描会重新入库，阅读进度从头开始。\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。':
+      'Delete "{0}" from the server library? The original file stays.\nIf the same book is still in a current library root (for example after moving the folder), the next scan adds it again with reading progress starting over.\nYour other paired devices also delete it when they next sync (same as "Delete from all devices" in the app). This cannot be undone.',
+  '从服务端的库里删除「{0}」？原文件不删。\n如果同一个视频还在现有的扫描根里（例如换了目录），下次扫描会重新入库。\n其他已配对设备下次同步时也会删除它（同 Fushi 里的「从所有设备删除」），无法撤销。':
+      'Delete "{0}" from the server library? The original file stays.\nIf the same video is still in a current library root (for example after moving the folder), the next scan adds it again.\nYour other paired devices also delete it when they next sync (same as "Delete from all devices" in the app). This cannot be undone.',
   // ── 备份页（web_ui_backups.dart）──
   ...kWebUiBackupsEnglish,
 };

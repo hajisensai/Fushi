@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "Attivato",
   "settings_profiles_summary": "Conserva più set di impostazioni per lingue o scopi diversi",
   "settings_reading_blur_images_hint": "Sfoca le illustrazioni per impostazione predefinita e mostrale al tocco.",
-  "settings_reading_floating_chrome_hint": "Tocca un'area vuota del testo per mostrare o nascondere la barra dei controlli.",
+  "settings_reading_floating_chrome_hint": "Fluttua sopra il testo invece di occupare spazio. Tocca un'area vuota del testo per mostrare o nascondere la barra dei controlli.",
   "settings_reading_furigana_mode_hint": "Riguarda solo i furigana inclusi nel libro: mostra normalmente, mostra al tocco, nascondi o attenua.",
   "settings_reading_prioritize_book_styles_hint": "Il font, la dimensione e l'interlinea del libro prevalgono sulle impostazioni tipografiche qui sopra.",
   "settings_reading_reverse_bottom_bar_hint": "Inverti da sinistra a destra l'ordine dei pulsanti della barra inferiore.",

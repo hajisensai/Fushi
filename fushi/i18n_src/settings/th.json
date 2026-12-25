@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "เปิด",
   "settings_profiles_summary": "เก็บชุดการตั้งค่าหลายชุดสำหรับภาษาหรือจุดประสงค์ต่าง ๆ",
   "settings_reading_blur_images_hint": "เบลอภาพประกอบเป็นค่าเริ่มต้น และแสดงเมื่อแตะ",
-  "settings_reading_floating_chrome_hint": "แตะพื้นที่ว่างของข้อความเพื่อแสดงหรือซ่อนแถบควบคุม",
+  "settings_reading_floating_chrome_hint": "ลอยอยู่เหนือข้อความโดยไม่กินพื้นที่ แตะพื้นที่ว่างของข้อความเพื่อแสดงหรือซ่อนแถบควบคุม",
   "settings_reading_furigana_mode_hint": "มีผลเฉพาะฟุริงานะที่มากับหนังสือ: แสดงตามปกติ, แสดงเมื่อแตะ, ซ่อน หรือทำให้จาง",
   "settings_reading_prioritize_book_styles_hint": "ฟอนต์ ขนาด และระยะบรรทัดของหนังสือเองจะมีผลเหนือการตั้งค่าตัวอักษรด้านบน",
   "settings_reading_reverse_bottom_bar_hint": "สลับลำดับปุ่มในแถบด้านล่างจากซ้ายไปขวา",

@@ -39,6 +39,7 @@ import 'package:fushi_engine/media/video/video_clip_exporter.dart';
 import 'package:fushi_engine/media/video/video_clip_subtitle.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_server/src/commands/subs_commands.dart'
     show ffmpegUnavailableReason;
 import 'package:fushi_cli/cli_output.dart';
@@ -57,7 +58,7 @@ video（视频文件工具）:
   video hash          <file>                 （离线算 AniDB ED2K 哈希）
   video identify      <file>                 （ED2K + AniDB UDP FILE；账号见 video_commands.dart 文件头）
   video sidecar write <workId>|--all [--replace]   （按库内已刮资料重写 NFO + 封面，不重新识别）
-  video clip          <file> --from 1:23 --to 1:45 -o x.mkv [--subs x.srt | --burn-subs x.ass] [--audio-track N] [--bitrate kbps]
+  video clip          <file> --from 1:23 --to 1:45 -o x.mkv [--force] [--subs x.srt | --burn-subs x.ass] [--audio-track N] [--bitrate kbps]
                       （--burn-subs 用 ffmpeg 的 libass `subtitles` 滤镜硬烧，必然重编码视频）
   video probe-bluray  <dir>                  （读 BDMV 播放列表：可播标题、时长、音轨 / 字幕轨）
   每个子命令都支持 --json。''',
@@ -66,7 +67,7 @@ video (video file tools):
   video hash          <file>                 (compute the AniDB ED2K hash offline)
   video identify      <file>                 (ED2K + AniDB UDP FILE; for the account see the header of video_commands.dart)
   video sidecar write <workId>|--all [--replace]   (rewrite NFO + cover from the scraped data in the library, without re-identifying)
-  video clip          <file> --from 1:23 --to 1:45 -o x.mkv [--subs x.srt | --burn-subs x.ass] [--audio-track N] [--bitrate kbps]
+  video clip          <file> --from 1:23 --to 1:45 -o x.mkv [--force] [--subs x.srt | --burn-subs x.ass] [--audio-track N] [--bitrate kbps]
                       (--burn-subs burns in with ffmpeg's libass `subtitles` filter, which always re-encodes the video)
   video probe-bluray  <dir>                  (read the BDMV playlists: playable titles, duration, audio / subtitle tracks)
   Every subcommand supports --json.''',
@@ -136,6 +137,11 @@ void buildVideoParser(ArgParser video) {
         '输出文件（扩展名决定容器）',
         'Output file (the extension decides the container)',
       ),
+    )
+    ..addFlag(
+      'force',
+      negatable: false,
+      help: tr('输出文件已存在时覆盖', 'Overwrite the output file if it exists'),
     )
     ..addOption(
       'subs',
@@ -669,7 +675,8 @@ Future<ExitCode> videoClip(
   required CommandIo io,
   required VideoDeps deps,
 }) async {
-  const String usage = 'video clip <file> --from <t> --to <t> -o <out>';
+  const String usage =
+      'video clip <file> --from <t> --to <t> -o <out> [--force]';
   if (sub.rest.length != 1) {
     return io.fail(kExitUsage, tr('用法: $usage', 'Usage: $usage'));
   }
@@ -749,17 +756,20 @@ Future<ExitCode> videoClip(
     );
   }
   final String output = p.absolute(outRaw);
-  if (p.equals(input, output)) {
-    return io.fail(
-      kExitUsage,
-      tr('输出不能覆盖输入文件', 'The output must not overwrite the input file'),
-    );
-  }
+  final bool force = sub['force'] as bool;
+  final ExitCode? refused = refuseCliOutputs(
+    io,
+    <String>[output],
+    force: force,
+    inputs: <String>[input, ?burnPath, ?(sub['subs'] as String?)],
+  );
+  if (refused != null) return refused;
 
   if (burnPath != null) {
     return _videoClipBurn(
       input: input,
       output: output,
+      force: force,
       subtitlePath: burnPath,
       startMs: startMs,
       endMs: endMs,
@@ -825,45 +835,54 @@ Future<ExitCode> videoClip(
       'Exporting ${formatClockMs(startMs)} → ${formatClockMs(endMs)} ...',
     ),
   );
-  final VideoClipExportResult result = await exportVideoClipViaFfmpeg(
-    inputPath: input,
-    startMs: startMs,
-    endMs: endMs,
-    outputPath: output,
-    audioStreamIndex: audioTrack,
-    subtitleContents: subtitleContents,
-    videoBitrateKbps: bitrate,
+  int subtitleTracks = 0;
+  final ExitCode? failed = await writeCliOutputs(
+    io,
+    <String>[output],
+    force: force,
+    produce: (List<File> drafts) async {
+      // 引擎失败时会删它的输出路径：给它草稿，不给用户的文件。
+      final VideoClipExportResult result = await exportVideoClipViaFfmpeg(
+        inputPath: input,
+        startMs: startMs,
+        endMs: endMs,
+        outputPath: drafts.single.path,
+        audioStreamIndex: audioTrack,
+        subtitleContents: subtitleContents,
+        videoBitrateKbps: bitrate,
+      );
+      subtitleTracks = result.subtitleTrackCount;
+      if (result.isSuccess) return null;
+      return io.fail(
+        switch (result.failure) {
+          VideoClipExportFailure.ffmpegUnavailable => kExitUnavailable,
+          VideoClipExportFailure.inputMissing => kExitNoInput,
+          VideoClipExportFailure.invalidRange => kExitUsage,
+          _ => kExitFailure,
+        },
+        tr(
+          '导出失败: ${result.failure?.name}${result.detail == null ? '' : ' ${result.detail}'}',
+          'Export failed: ${result.failure?.name}${result.detail == null ? '' : ' ${result.detail}'}',
+        ),
+      );
+    },
   );
-  if (!result.isSuccess) {
-    final ExitCode code = switch (result.failure) {
-      VideoClipExportFailure.ffmpegUnavailable => kExitUnavailable,
-      VideoClipExportFailure.inputMissing => kExitNoInput,
-      VideoClipExportFailure.invalidRange => kExitUsage,
-      _ => kExitFailure,
-    };
-    return io.fail(
-      code,
-      tr(
-        '导出失败: ${result.failure?.name}${result.detail == null ? '' : ' ${result.detail}'}',
-        'Export failed: ${result.failure?.name}${result.detail == null ? '' : ' ${result.detail}'}',
-      ),
-    );
-  }
+  if (failed != null) return failed;
   if (io.json) {
     io.writeJson(<String, Object?>{
       'ok': true,
       'exitCode': kExitOk,
-      'output': result.outputPath,
+      'output': output,
       'startMs': startMs,
       'endMs': endMs,
-      'subtitleTracks': result.subtitleTrackCount,
-      'bytes': File(result.outputPath!).lengthSync(),
+      'subtitleTracks': subtitleTracks,
+      'bytes': File(output).lengthSync(),
     });
   } else {
     io.out.writeln(
       tr(
-        '已写入 ${result.outputPath}（字幕轨 ${result.subtitleTrackCount} 条）',
-        'Wrote ${result.outputPath} (${result.subtitleTrackCount} subtitle tracks)',
+        '已写入 $output（字幕轨 $subtitleTracks 条）',
+        'Wrote $output ($subtitleTracks subtitle tracks)',
       ),
     );
   }
@@ -899,6 +918,7 @@ const Duration _kBurnTimeout = Duration(minutes: 30);
 Future<ExitCode> _videoClipBurn({
   required String input,
   required String output,
+  required bool force,
   required String subtitlePath,
   required int startMs,
   required int endMs,
@@ -943,49 +963,56 @@ Future<ExitCode> _videoClipBurn({
     );
   }
   final FfmpegBackend backend = deps.ffmpegBackend();
-  final File out = File(output);
-  out.parent.createSync(recursive: true);
   io.err.writeln(
     tr(
       '硬烧字幕导出 ${formatClockMs(startMs)} → ${formatClockMs(endMs)}（重编码）…',
       'Exporting with burned-in subtitles ${formatClockMs(startMs)} → ${formatClockMs(endMs)} (re-encoding) ...',
     ),
   );
-  final FfmpegRunResult result;
-  try {
-    result = await backend.run(
-      buildFfmpegVideoClipLibassBurnArgs(
-        inputPath: input,
-        startMs: startMs,
-        endMs: endMs,
-        outputPath: output,
-        subtitlePath: subs,
-        windows: Platform.isWindows,
-        audioStreamIndex: audioTrack,
-        videoBitrateKbps: bitrate,
-      ),
-      _kBurnTimeout,
-    );
-  } on ProcessException catch (e) {
-    return io.fail(
-      kExitUnavailable,
-      tr(
-        '找不到 ffmpeg（${describeFfmpegProcessException(e)}）',
-        'Cannot find ffmpeg (${describeFfmpegProcessException(e)})',
-      ),
-    );
-  }
-  if (!result.isSuccess || !out.existsSync() || out.lengthSync() == 0) {
-    if (out.existsSync()) out.deleteSync();
-    final String reason = extractFfmpegFailureReason(result.output);
-    return io.fail(
-      kExitFailure,
-      tr(
-        '硬烧字幕失败${reason.isEmpty ? '（${result.failureSummary}）' : ': $reason'}',
-        'Burning in subtitles failed${reason.isEmpty ? ' (${result.failureSummary})' : ': $reason'}',
-      ),
-    );
-  }
+  final ExitCode? failed = await writeCliOutputs(
+    io,
+    <String>[output],
+    force: force,
+    produce: (List<File> drafts) async {
+      final File draft = drafts.single;
+      final FfmpegRunResult result;
+      try {
+        result = await backend.run(
+          buildFfmpegVideoClipLibassBurnArgs(
+            inputPath: input,
+            startMs: startMs,
+            endMs: endMs,
+            outputPath: draft.path,
+            subtitlePath: subs,
+            windows: Platform.isWindows,
+            audioStreamIndex: audioTrack,
+            videoBitrateKbps: bitrate,
+          ),
+          _kBurnTimeout,
+        );
+      } on ProcessException catch (e) {
+        return io.fail(
+          kExitUnavailable,
+          tr(
+            '找不到 ffmpeg（${describeFfmpegProcessException(e)}）',
+            'Cannot find ffmpeg (${describeFfmpegProcessException(e)})',
+          ),
+        );
+      }
+      if (result.isSuccess && draft.existsSync() && draft.lengthSync() > 0) {
+        return null;
+      }
+      final String reason = extractFfmpegFailureReason(result.output);
+      return io.fail(
+        kExitFailure,
+        tr(
+          '硬烧字幕失败${reason.isEmpty ? '（${result.failureSummary}）' : ': $reason'}',
+          'Burning in subtitles failed${reason.isEmpty ? ' (${result.failureSummary})' : ': $reason'}',
+        ),
+      );
+    },
+  );
+  if (failed != null) return failed;
   if (io.json) {
     io.writeJson(<String, Object?>{
       'ok': true,
@@ -995,7 +1022,7 @@ Future<ExitCode> _videoClipBurn({
       'endMs': endMs,
       'burnedSubtitles': subs,
       'subtitleTracks': 0,
-      'bytes': out.lengthSync(),
+      'bytes': File(output).lengthSync(),
     });
   } else {
     io.out.writeln(

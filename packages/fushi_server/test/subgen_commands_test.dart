@@ -27,6 +27,9 @@ import 'command_harness.dart';
 class _Recognizer implements VideoSubtitleRecognizer {
   final List<String> seen = <String>[];
 
+  /// 文件名含它的那一集识别失败。
+  String? failOn;
+
   @override
   String get id => 'fake';
 
@@ -39,6 +42,9 @@ class _Recognizer implements VideoSubtitleRecognizer {
     int? audioStreamIndex,
   }) async {
     seen.add(p.basename(videoPath));
+    if (failOn != null && videoPath.contains(failOn!)) {
+      throw const VideoSubtitleRecognizeFailure('no audio track');
+    }
     onProgress(1, 'transcribing');
     return <SubtitleDraftCue>[
       for (int i = 0; i < 4; i++)
@@ -198,6 +204,29 @@ void main() {
     );
     expect(parse(const <String>[]).frames, isTrue);
     expect(parse(const <String>['--no-frames']).frames, isFalse);
+  });
+
+  test('--json：识别失败的作品也在结果里，写明原因；退出码是部分失败（BUG-6482）', () async {
+    final Directory other = Directory(p.join(h.tmp.path, 'Broken'))
+      ..createSync();
+    File(p.join(other.path, 'Broken - 01.mkv')).writeAsBytesSync(<int>[9]);
+    recognizer.failOn = 'Broken';
+    expect(
+      await h.run(module(), <String>[
+        'subgen', season.path, other.path, '--no-ai', '--json', //
+      ]),
+      kExitPartial,
+      reason: '${h.err}',
+    );
+    final List<Map<Object?, Object?>> groups =
+        (h.json()['groups']! as List<Object?>).cast<Map<Object?, Object?>>();
+    expect(groups, hasLength(2));
+    final Map<Object?, Object?> failed = groups.singleWhere(
+      (Map<Object?, Object?> g) => g['failure'] != null,
+    );
+    expect(failed['work'], 'Broken');
+    expect(failed['failure'], 'recognize_failed');
+    expect(failed['reason'], 'no audio track');
   });
 
   test('参数解析：枚举、覆盖路径、out-dir；没有输入 / 后缀不合法是用法错误', () {

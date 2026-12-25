@@ -138,6 +138,7 @@ class AppleMusicListRow extends StatelessWidget {
     this.subtitle = '',
     this.trailing,
     this.onTap,
+    this.opensMenu = false,
     this.separator = true,
   });
 
@@ -146,6 +147,9 @@ class AppleMusicListRow extends StatelessWidget {
   final String subtitle;
   final Widget? trailing;
   final VoidCallback? onTap;
+
+  /// 见 [AppleMusicListRowFrame.opensMenu]。
+  final bool opensMenu;
   final bool separator;
 
   @override
@@ -154,6 +158,7 @@ class AppleMusicListRow extends StatelessWidget {
     final Widget? end = trailing;
     return AppleMusicListRowFrame(
       onTap: onTap,
+      opensMenu: opensMenu,
       separator: separator,
       leading: AppleMusicListIconTile(icon: icon),
       trailing: end == null

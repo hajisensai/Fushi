@@ -1941,6 +1941,7 @@
   "srs_trust_confirm_title": "信任「$device」？",
   "srs_trust_device_id": "裝置 ID $id",
   "srs_trust_first_seen": "首次出現 $time",
+  "srs_trust_history_held": "在你信任它之前，它從舊版本帶過來的卡片與複習記錄，以及圖片和音訊，都不會同步到本機。",
   "srs_trust_pending_body": "這部裝置是在本機已有資料之後才第一次同步過來的。它的修改與複習已經生效；它的 ${deletes} 項刪除、${purges} 項徹底清除先扣着，等你確認是自己的裝置後才生效。",
   "srs_trust_rejected_body": "你拒絕了這部裝置。它的 ${deletes} 項刪除、${purges} 項徹底清除在本機繼續扣着；它的其他修改照常同步。",
   "srs_trust_rejected_toast": "已拒絕「$device」，它的刪除繼續扣着",

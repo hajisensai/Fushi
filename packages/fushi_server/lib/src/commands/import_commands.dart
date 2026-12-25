@@ -293,23 +293,32 @@ class _Importer {
       ),
     );
     try {
-      final List<String>? keys = await action();
-      if (keys == null || keys.isEmpty) {
-        item.status = 'skipped';
-      } else {
-        item
-          ..status = 'imported'
-          ..bookKeys.addAll(keys);
-      }
-    } on DuplicateImportCancelledException {
-      item.status = 'skipped';
-    } on DiscoveryImportBlockedException catch (e) {
-      item.error = e.detail == null
-          ? e.blocker.name
-          : '${e.blocker.name}: ${e.detail}';
+      return _settle(item, await action());
     } on Exception catch (e, stack) {
-      item.error = '$e';
-      log.log('cli.import(${item.path})', e, stack);
+      return _fail(item, e, stack);
+    }
+  }
+
+  static ImportItem _settle(ImportItem item, List<String>? keys) {
+    if (keys == null || keys.isEmpty) {
+      item.status = 'skipped';
+    } else {
+      item
+        ..status = 'imported'
+        ..bookKeys.addAll(keys);
+    }
+    return item;
+  }
+
+  ImportItem _fail(ImportItem item, Object error, StackTrace? stack) {
+    switch (error) {
+      case DuplicateImportCancelledException():
+        item.status = 'skipped';
+      case DiscoveryImportBlockedException(:final blocker, :final detail):
+        item.error = detail == null ? blocker.name : '${blocker.name}: $detail';
+      default:
+        item.error = '$error';
+        log.log('cli.import(${item.path})', error, stack);
     }
     return item;
   }
@@ -509,50 +518,82 @@ class _Importer {
           ImportItem(path: path, domain: 'unknown')..error = route.reason,
         ];
       case AutoImportKind.novel:
-        return <ImportItem>[
-          await _executorImport(
-            path,
-            DiscoveryMediaKind.novel,
-            'book',
-            route.files,
-          ),
-        ];
+        return _executorImport(
+          path,
+          DiscoveryMediaKind.novel,
+          'book',
+          route.files,
+        );
       case AutoImportKind.audiobook:
-        return <ImportItem>[
-          await _executorImport(
-            path,
-            DiscoveryMediaKind.audiobook,
-            'audiobook',
-            route.files,
-          ),
-        ];
+        return _executorImport(
+          path,
+          DiscoveryMediaKind.audiobook,
+          'audiobook',
+          route.files,
+        );
       case AutoImportKind.mangaArchive:
-        return <ImportItem>[
-          await _executorImport(
-            path,
-            DiscoveryMediaKind.manga,
-            'manga',
-            route.files,
-          ),
-        ];
+        return _executorImport(
+          path,
+          DiscoveryMediaKind.manga,
+          'manga',
+          route.files,
+        );
     }
   }
 
-  /// 交给代下载同一个执行器（分类 → 需要时解压 → 域原语）。产出多本时 summary 是
-  /// 「key / key」拼起来的，原样拆回 bookKey 列表。
-  Future<ImportItem> _executorImport(
+  /// 交给代下载同一个执行器（分类 → 需要时解压 → 域原语）。目录 / 压缩包里有多本时
+  /// 逐本一条结果（与 `import epub <目录>` 同口径）；单本或整包级的失败（解不开、
+  /// 分类不出）是 [path] 自己一条。
+  Future<List<ImportItem>> _executorImport(
     String path,
     DiscoveryMediaKind kind,
     String domain,
     List<String> files,
-  ) => _run(ImportItem(path: path, domain: domain), () async {
-    final DiscoveryImportOutcome outcome = files.isEmpty
-        ? await _executor.importFile(kind, File(path))
-        : await _executor.importPaths(kind, files);
-    if (outcome.importedCount == 0) return null;
-    final String? summary = outcome.summary;
-    return summary == null ? <String>[] : summary.split(' / ');
-  });
+  ) async {
+    final List<ImportItem> packed = <ImportItem>[];
+    void onPackItem(
+      String file,
+      DiscoveryImportOutcome? outcome,
+      Object? error,
+      StackTrace? stack,
+    ) {
+      final ImportItem item = ImportItem(path: file, domain: domain);
+      packed.add(
+        outcome == null
+            ? _fail(item, error!, stack)
+            : _settle(item, _keysOf(outcome)),
+      );
+    }
+
+    final ImportItem whole = await _run(
+      ImportItem(path: path, domain: domain),
+      () async {
+        try {
+          return _keysOf(
+            files.isEmpty
+                ? await _executor.importFile(
+                    kind,
+                    File(path),
+                    onPackItem: onPackItem,
+                  )
+                : await _executor.importPaths(
+                    kind,
+                    files,
+                    onPackItem: onPackItem,
+                  ),
+          );
+        } on Exception {
+          // 逐本结果里已经记过。
+          if (packed.isNotEmpty) return null;
+          rethrow;
+        }
+      },
+    );
+    return packed.isEmpty ? <ImportItem>[whole] : packed;
+  }
+
+  static List<String>? _keysOf(DiscoveryImportOutcome outcome) =>
+      outcome.importedCount == 0 ? null : <String>[?outcome.summary];
 }
 
 class ImportCommands extends CliModule {

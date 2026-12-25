@@ -39,6 +39,11 @@ void main() {
     File(p.join(videos.path, '.fushi-incoming', 'partial.mkv'))
       ..parent.createSync(recursive: true)
       ..writeAsStringSync('half');
+    // 命令行写输出被强行中断留下的草稿（BUG-6480）。
+    File(
+      p.join(videos.path, '.fushi-84903-bef8af5.partial.mkv'),
+    ).writeAsStringSync('half');
+    _writeEpub(p.join(books.path, '.fushi-1-0.partial.epub'), 'Half');
     _writeMokuro(p.join(manga.path, 'vol1'), 'Vol 1');
     _writeMokuro(p.join(manga.path, 'vol2'), 'Vol 2');
   });

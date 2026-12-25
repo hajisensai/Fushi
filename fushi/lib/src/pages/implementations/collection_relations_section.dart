@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +11,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -226,37 +229,45 @@ class _CollectionRelationsSectionState
     return SizedBox(
       width: _cardWidth,
       child: FushiHoverLift(
-        builder: (BuildContext context, bool _) => GestureDetector(
-          // 未绑定边需要触发点坐标定位菜单，InkWell onTap 拿不到，统一走 onTapUp。
-          onTapUp: (TapUpDetails details) {
-            final int? target = relation.targetCollectionId;
-            if (target != null) {
-              widget.onOpenCollection(target);
-              return;
-            }
-            if (targetBookUid != null && openVideo != null) {
-              openVideo(targetBookUid);
-              return;
-            }
-            _showUnboundMenu(relation, details.globalPosition);
-          },
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              SizedBox(
-                width: _cardWidth,
-                height: _coverHeight,
-                child: ShelfCoverMaterialScope(
-                  material: ShelfCoverMaterial.glossyPoster,
-                  child: ShelfCoverFrame(child: coverWidget),
+        builder: (BuildContext context, bool _) => FushiMenuPressHold(
+          // 未绑定的卡片点按弹菜单，触摸按住也弹。
+          onOpen: bound
+              ? null
+              : () => unawaited(
+                  _showUnboundMenu(relation, FushiHeldFinger.instance.origin),
                 ),
-              ),
-              ShelfCardMeta(
-                title: relation.title,
-                subtitle: _relationLabel(relation.relationType),
-                leadingIcon: bound ? Icons.link : null,
-              ),
-            ],
+          child: GestureDetector(
+            // 未绑定边需要触发点坐标定位菜单，InkWell onTap 拿不到，统一走 onTapUp。
+            onTapUp: (TapUpDetails details) {
+              final int? target = relation.targetCollectionId;
+              if (target != null) {
+                widget.onOpenCollection(target);
+                return;
+              }
+              if (targetBookUid != null && openVideo != null) {
+                openVideo(targetBookUid);
+                return;
+              }
+              _showUnboundMenu(relation, details.globalPosition);
+            },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                SizedBox(
+                  width: _cardWidth,
+                  height: _coverHeight,
+                  child: ShelfCoverMaterialScope(
+                    material: ShelfCoverMaterial.glossyPoster,
+                    child: ShelfCoverFrame(child: coverWidget),
+                  ),
+                ),
+                ShelfCardMeta(
+                  title: relation.title,
+                  subtitle: _relationLabel(relation.relationType),
+                  leadingIcon: bound ? Icons.link : null,
+                ),
+              ],
+            ),
           ),
         ),
       ),

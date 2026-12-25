@@ -99,7 +99,7 @@ void main() {
     // 缓存自己的锁文件：互斥协议本身，不是条目。
     writeFile(p.join(support.path, 'epub_image_index', '.lock'), 0);
     writeFile(p.join(support.path, 'tts_cache', 'k1.json'), 5);
-    writeFile(p.join(support.path, 'tts_cache', 'k1.audio'), 95);
+    writeFile(p.join(support.path, 'tts_cache', 'k1.wav'), 95);
     writeFile(p.join(cache.path, 'scratch.tmp'), 7);
 
     int cleared = 0;
@@ -173,24 +173,24 @@ void main() {
     expect(outcome.failure, isNull);
     expect(cleared, 1);
     expect(
-      File(p.join(support.path, 'tts_cache', 'k1.audio')).existsSync(),
+      File(p.join(support.path, 'tts_cache', 'k1.wav')).existsSync(),
       true,
     );
   });
 
   test('没有接朗读缓存所有者时，缓存目录只读（删除只经所有者的清空原语，不许裸删）', () async {
-    writeFile(p.join(support.path, 'tts_cache', 'k1.audio'), 95);
+    writeFile(p.join(support.path, 'tts_cache', 'k1.wav'), 95);
     final StorageCategoryUsage cacheUsage = (await scan(
       service(),
     ))[StorageCategoryId.cache]!;
     expect(
-      entryOf(cacheUsage, 'tts_cache/k1.audio').deletability,
+      entryOf(cacheUsage, 'tts_cache/k1.wav').deletability,
       StorageEntryDeletability.no,
     );
   });
 
   test('朗读缓存有句子被钉着时不让清', () async {
-    writeFile(p.join(support.path, 'tts_cache', 'k1.audio'), 95);
+    writeFile(p.join(support.path, 'tts_cache', 'k1.wav'), 95);
     bool pinned = true;
     int cleared = 0;
     final StreamController<void> pins = StreamController<void>.broadcast();

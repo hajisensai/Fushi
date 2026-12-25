@@ -7,6 +7,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/utils/archive/archive_volumes.dart';
@@ -51,6 +52,15 @@ class DiscoveryDomainImporters {
   final Future<int> Function(List<String> exePaths) registerGameExes;
 }
 
+/// 一包多本里一本的结果：[outcome] 与 [error] 恰有一个非空。
+typedef DiscoveryPackItemListener =
+    void Function(
+      String path,
+      DiscoveryImportOutcome? outcome,
+      Object? error,
+      StackTrace? stack,
+    );
+
 /// 计划执行器：分类 → （需要时）解压 → 重分类 → 调域导入器。
 class DiscoveryImportExecutor {
   DiscoveryImportExecutor({
@@ -83,12 +93,16 @@ class DiscoveryImportExecutor {
   ///
   /// 目录树直接分类不出、但包里有压缩包时（gal 种子常见形态：文件夹里一个
   /// rar），取最大的压缩包解开并把解出的文件并入清单重新分类。
+  ///
+  /// 一包多本时逐本导入：有几本失败，其余照样入库，最后才抛出第一个失败（任务仍算
+  /// 失败，重试时已入库的按重复跳过）。[onPackItem] 逐本收到结果；不是一包多本时不调。
   Future<DiscoveryImportOutcome> importPaths(
     DiscoveryMediaKind kind,
-    List<String> filePaths,
-  ) async {
+    List<String> filePaths, {
+    DiscoveryPackItemListener? onPackItem,
+  }) async {
     if (filePaths.length == 1) {
-      return importFile(kind, File(filePaths.single));
+      return importFile(kind, File(filePaths.single), onPackItem: onPackItem);
     }
     final Map<String, int> sizes = <String, int>{
       for (final String path in filePaths)
@@ -134,13 +148,15 @@ class DiscoveryImportExecutor {
         );
       }
     }
-    return _execute(plan);
+    return _execute(plan, onPackItem: onPackItem);
   }
 
+  /// 单个文件 / 压缩包入库；包里有多本时与 [importPaths] 同一套逐本语义。
   Future<DiscoveryImportOutcome> importFile(
     DiscoveryMediaKind kind,
-    File file,
-  ) async {
+    File file, {
+    DiscoveryPackItemListener? onPackItem,
+  }) async {
     DiscoveryImportPlan plan = classifyDiscoveryFile(
       kind,
       file.path,
@@ -167,10 +183,13 @@ class DiscoveryImportExecutor {
         subtitleLangCode: subtitleLangCode,
       );
     }
-    return _execute(plan);
+    return _execute(plan, onPackItem: onPackItem);
   }
 
-  Future<DiscoveryImportOutcome> _execute(DiscoveryImportPlan plan) async {
+  Future<DiscoveryImportOutcome> _execute(
+    DiscoveryImportPlan plan, {
+    DiscoveryPackItemListener? onPackItem,
+  }) async {
     switch (plan) {
       case ImportEpubPlan():
         return _single(await _importers.importEpub(plan.filePath));
@@ -196,12 +215,26 @@ class DiscoveryImportExecutor {
         int imported = 0;
         bool deferred = false;
         final List<String> keys = <String>[];
+        (Object, StackTrace)? firstFailure;
         for (final DiscoveryImportPlan child in plan.children) {
-          final DiscoveryImportOutcome outcome = await _execute(child);
+          final DiscoveryImportOutcome outcome;
+          try {
+            outcome = await _execute(child);
+          } on Exception catch (e, stack) {
+            // 一本坏书不挡住同包其余的（重试也一样停在它这里）。程序错误 / 原生库缺失（Error）对每本
+            // 都一样，仍当场上抛。
+            onPackItem?.call(_packItemPath(child), null, e, stack);
+            firstFailure ??= (e, stack);
+            continue;
+          }
+          onPackItem?.call(_packItemPath(child), outcome, null, null);
           imported += outcome.importedCount;
           deferred = deferred || outcome.deferred;
           final String? summary = outcome.summary;
           if (summary != null) keys.add(summary);
+        }
+        if (firstFailure case (final Object e, final StackTrace stack)) {
+          Error.throwWithStackTrace(e, stack);
         }
         return DiscoveryImportOutcome(
           importedCount: imported,
@@ -212,9 +245,18 @@ class DiscoveryImportExecutor {
         throw DiscoveryImportBlockedException(plan.blocker);
       case ExtractArchivePlan():
         // 分类目录树不会再产出压缩包计划（嵌套压缩包 v1 不递归解）。
-        throw StateError('nested archive plans are not executable');
+        throw InvariantError('nested archive plans are not executable');
     }
   }
+
+  /// [MultiPlan] 里一本的文件路径（分类层只往里放书与漫画图包）。
+  static String _packItemPath(DiscoveryImportPlan plan) => switch (plan) {
+    ImportEpubPlan(:final String filePath) ||
+    ConvertTextPlan(:final String filePath) ||
+    ImportPdfPlan(:final String filePath) => filePath,
+    ImportMangaArchivePlan(:final String archivePath) => archivePath,
+    _ => throw InvariantError('unexpected plan in a pack: $plan'),
+  };
 
   static DiscoveryImportOutcome _single(String? key) =>
       DiscoveryImportOutcome(importedCount: key == null ? 0 : 1, summary: key);

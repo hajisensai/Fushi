@@ -269,7 +269,13 @@ String _renderReader(Object? data) {
 // ── audiobook ──────────────────────────────────────────────────────────
 
 void _configureAttach(ArgParser parser) => parser
-  ..addMultiOption('audio', abbr: 'a', help: '音频文件（可重复，按给出顺序拼接）')
+  ..addMultiOption(
+    'audio',
+    abbr: 'a',
+    // 文件名里可以有逗号；多个就重复写 --audio。
+    splitCommas: false,
+    help: '音频文件（可重复，按给出顺序拼接）',
+  )
   ..addOption(
     'subtitle',
     abbr: 's',

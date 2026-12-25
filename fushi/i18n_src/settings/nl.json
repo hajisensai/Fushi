@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "Aan",
   "settings_profiles_summary": "Bewaar meerdere sets instellingen voor verschillende talen of doelen",
   "settings_reading_blur_images_hint": "Illustraties standaard vervagen en tonen bij tikken.",
-  "settings_reading_floating_chrome_hint": "Tik op een leeg deel van de tekst om de bedieningsbalk te tonen of te verbergen.",
+  "settings_reading_floating_chrome_hint": "Zweeft boven de tekst in plaats van ruimte in te nemen. Tik op een leeg deel van de tekst om de bedieningsbalk te tonen of te verbergen.",
   "settings_reading_furigana_mode_hint": "Geldt alleen voor de furigana die bij het boek horen: normaal tonen, tonen bij tikken, verbergen of dimmen.",
   "settings_reading_prioritize_book_styles_hint": "Het eigen lettertype, de grootte en regelafstand van het boek gaan voor op de typografie-instellingen hierboven.",
   "settings_reading_reverse_bottom_bar_hint": "Wissel de volgorde van de knoppen in de onderbalk van links naar rechts.",

@@ -6,11 +6,34 @@
 // ignore_for_file: experimental_member_use
 library;
 
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_synthesis_scheduler.dart';
 import 'package:just_audio/just_audio.dart';
+
+/// 一次朗读各句的音频文件（制卡切句子音频、片段试听按它找文件）。取哪一句现算哪一句
+/// 的路径：文件名带容器的真实扩展名，合成完才知道，开读时整列先算好会指向不存在的
+/// 文件。只读。
+class TtsSentenceFiles extends ListBase<File> {
+  TtsSentenceFiles(this._scheduler);
+
+  final TtsSynthesisScheduler _scheduler;
+
+  @override
+  int get length => _scheduler.length;
+
+  @override
+  set length(int newLength) => throw UnsupportedError('read-only');
+
+  @override
+  File operator [](int index) => File(_scheduler.audioPathOf(index));
+
+  @override
+  void operator []=(int index, File value) =>
+      throw UnsupportedError('read-only');
+}
 
 class TtsSentenceAudioSource extends StreamAudioSource {
   TtsSentenceAudioSource({

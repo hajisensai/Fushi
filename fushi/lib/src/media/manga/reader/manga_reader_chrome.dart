@@ -42,6 +42,7 @@ import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/notice_placement.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
@@ -645,14 +646,16 @@ class MangaChromeSurface extends StatelessWidget {
     final Widget background = MangaChromeSkin.of(
       context,
     ).surfaceBackground(context, radius: radius, elevated: elevated);
-    return Stack(
-      fit: StackFit.passthrough,
-      clipBehavior: Clip.none,
-      children: <Widget>[
-        Positioned.fill(child: IgnorePointer(child: background)),
-        // 玻璃底由库自己淡，叠在上面的按钮跟同一条进度（见 [MangaChromeReveal]）。
-        FushiGlassPresenceFade(child: child),
-      ],
+    return FushiMenuTriggerHost(
+      child: Stack(
+        fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          Positioned.fill(child: IgnorePointer(child: background)),
+          // 玻璃底由库自己淡，叠在上面的按钮跟同一条进度（见 [MangaChromeReveal]）。
+          FushiGlassPresenceFade(child: child),
+        ],
+      ),
     );
   }
 }

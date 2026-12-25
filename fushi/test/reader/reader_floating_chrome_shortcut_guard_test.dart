@@ -38,14 +38,14 @@ void main() {
         'case ShortcutAction.readerToggleChrome:',
         'case ShortcutAction.readerOpenMenu:',
       );
-      expect(action, contains('_toggleChromeFromShortcut();'));
-      // 负向：绝不能退回直调挤压模式入口（`_toggleChromeFromShortcut();` 不含
+      expect(action, contains('_toggleControlBar();'));
+      // 负向：绝不能退回直调挤压模式入口（`_toggleControlBar();` 不含
       // `_toggleChrome();` 这个字面量，所以这条断言是真的负向断言）。
       expect(action, isNot(contains('_toggleChrome();')));
 
       final String helper = _slice(
         source,
-        'void _toggleChromeFromShortcut()',
+        'void _toggleControlBar()',
         'void _toggleChrome()',
       );
       expect(helper, contains('if (_bottomBarFloating)'));

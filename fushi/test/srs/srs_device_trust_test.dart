@@ -191,6 +191,14 @@ void main() {
         ),
         findsOneWidget,
       );
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.text(t.srs_trust_history_held),
+        ),
+        findsOneWidget,
+        reason: '旧历史与媒体也在等信任，卡片上要写明',
+      );
       await tester.tap(
         find.descendant(
           of: card,

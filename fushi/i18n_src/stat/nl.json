@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "Geselecteerd bereik",
   "stat_reading_speed": "Leessnelheid",
+  "stat_reading_speed_basis": "Alleen lezen · $chars / $time",
   "stat_recent_active": "Actieve dagen (7d)",
   "stat_refresh": "Vernieuwen",
   "stat_session_delete": "Sessie verwijderen",

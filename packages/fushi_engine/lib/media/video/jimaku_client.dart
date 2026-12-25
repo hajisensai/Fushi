@@ -611,11 +611,18 @@ enum JimakuAnimeFilter {
 /// 端点：`/api/entries/search`（按 anilist_id 或 query 搜条目）、`/api/entries/<id>/files`
 /// （列文件）、文件 `url` 直接下载。鉴权头 `Authorization: <apiKey>`。
 class JimakuClient {
-  JimakuClient({required this.apiKey, http.Client? client})
-    : _client = client ?? createAppHttpIoClient();
+  JimakuClient({
+    required this.apiKey,
+    http.Client? client,
+    this.requestTimeout = const Duration(seconds: 20),
+  }) : _client = client ?? createAppHttpIoClient();
 
   final String apiKey;
   final http.Client _client;
+
+  /// 等响应头、等下一块正文各自的上限（与 SubDL / OpenSubtitles 同值）。整份正文不设
+  /// 总时限：整季包在慢网上要下很久。
+  final Duration requestTimeout;
 
   static const String _site = 'https://jimaku.cc/';
   static const String _base = 'https://jimaku.cc/api';
@@ -878,7 +885,7 @@ class JimakuClient {
 
   Future<void> _headSite() async {
     try {
-      await _client.head(Uri.parse(_site));
+      await _client.head(Uri.parse(_site)).timeout(requestTimeout);
     } on Object catch (error) {
       engineLog.logDiagnostic('JimakuClient.warmUpConnection', error);
     }
@@ -889,7 +896,53 @@ class JimakuClient {
   Future<http.Response> _get(Uri uri) async {
     final Future<void>? warming = _warming;
     if (warming != null) await warming;
-    return _client.get(uri, headers: _headers);
+    final http.StreamedResponse response = await _client
+        .send(http.Request('GET', uri)..headers.addAll(_headers))
+        .timeout(requestTimeout);
+    return http.Response.bytes(
+      await _readBody(response.stream),
+      response.statusCode,
+      request: response.request,
+      headers: response.headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
+  }
+
+  /// 收完整份正文；[requestTimeout] 内没有新数据就抛 [TimeoutException]。
+  ///
+  /// 不用 `Stream.timeout`：它正常结束时也要等取消返回的 future，那个 future 属于根
+  /// zone，widget 测试的假时钟里等不到。
+  Future<Uint8List> _readBody(Stream<List<int>> stream) {
+    final Completer<Uint8List> done = Completer<Uint8List>();
+    final BytesBuilder bytes = BytesBuilder(copy: false);
+    late final StreamSubscription<List<int>> subscription;
+    Timer startTimer() => Timer(requestTimeout, () {
+      subscription.cancel().ignore();
+      done.completeError(
+        TimeoutException('No stream event', requestTimeout),
+        StackTrace.current,
+      );
+    });
+    Timer timer = startTimer();
+    subscription = stream.listen(
+      (List<int> chunk) {
+        timer.cancel();
+        timer = startTimer();
+        bytes.add(chunk);
+      },
+      onError: (Object error, StackTrace stack) {
+        timer.cancel();
+        done.completeError(error, stack);
+      },
+      onDone: () {
+        timer.cancel();
+        done.complete(bytes.takeBytes());
+      },
+      cancelOnError: true,
+    );
+    return done.future;
   }
 
   void close() => _client.close();

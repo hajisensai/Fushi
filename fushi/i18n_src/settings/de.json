@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "An",
   "settings_profiles_summary": "Mehrere Einstellungssätze für verschiedene Sprachen oder Zwecke behalten",
   "settings_reading_blur_images_hint": "Illustrationen standardmäßig unscharf darstellen und beim Antippen aufdecken.",
-  "settings_reading_floating_chrome_hint": "Tippe auf eine leere Textstelle, um die Steuerleiste ein- oder auszublenden.",
+  "settings_reading_floating_chrome_hint": "Schwebt über dem Text, statt Platz einzunehmen. Tippe auf eine leere Textstelle, um die Steuerleiste ein- oder auszublenden.",
   "settings_reading_furigana_mode_hint": "Betrifft nur die im Buch enthaltenen Furigana: normal anzeigen, beim Antippen anzeigen, ausblenden oder abdunkeln.",
   "settings_reading_prioritize_book_styles_hint": "Schrift, Größe und Zeilenabstand des Buchs haben Vorrang vor den obigen Typografie-Einstellungen.",
   "settings_reading_reverse_bottom_bar_hint": "Reihenfolge der Schaltflächen der unteren Leiste von links nach rechts umkehren.",

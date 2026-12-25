@@ -1036,6 +1036,9 @@ class ServerSrs {
   Future<void> _ops = Future<void>.value();
   bool _stopped = false;
 
+  /// 最近一次按配置对齐（[_reconcile]）跑完了：之后配置里还没有对象的 profile 是真打不开，不是没轮到。
+  bool _reconciled = false;
+
   /// 某份 profile 的库有变化（WebUI / 统计重读用；测试也听它）。
   final StreamController<String> changes = StreamController<String>.broadcast();
 
@@ -1079,6 +1082,9 @@ class ServerSrs {
     readMedia: _readMedia,
   );
 
+  /// 配置里选了要提供的 profile uid（库开没开都算）。
+  List<String> get servedUids => _config().profiles;
+
   /// 提供中的 profile（按配置顺序）。
   List<ServerSrsProfile> get profiles => <ServerSrsProfile>[
     for (final String uid in _config().profiles)
@@ -1099,6 +1105,38 @@ class ServerSrs {
     if (hit?.store != null) return hit;
     final List<ServerSrsProfile> ready = readyProfiles;
     return ready.isEmpty ? null : ready.first;
+  }
+
+  /// 配置里的 [uid] 那份此刻还没有「能不能用」的结论：在打开、第一轮同步没跑完、或刚写进配置还没轮到打开。新卡据此
+  /// 等它或回可重试的失败，不当成「主机没有这份」。换代中 / 受阻的另有类型化回答（[upgradeRefusal]，先问它）。
+  bool isOpening(String uid) {
+    if (!_config().profiles.contains(uid)) return false;
+    return switch (_profiles[uid]?.state) {
+      null => !_reconciled,
+      ServerSrsProfileState.opening ||
+      ServerSrsProfileState.upgrading ||
+      ServerSrsProfileState.upgradeBlocked => true,
+      ServerSrsProfileState.ready ||
+      ServerSrsProfileState.encrypted ||
+      ServerSrsProfileState.needsUpgrade ||
+      ServerSrsProfileState.failed => false,
+    };
+  }
+
+  /// 排着的打开与 [uid] 在跑的那一轮同步都跑完（不管成没成）。
+  Future<void> openingSettled(String uid) async {
+    await _ops;
+    await _profiles[uid]?.settled;
+  }
+
+  /// 不点名时新卡（互联制卡 / AnkiConnect）去哪份：与 [defaultProfile] 同一个顺序，但还在打开的也算——默认那份过一会
+  /// 就好，这期间改取别的会把卡写进另一门语言的库。返回的那份可能还没好（[isOpening]）。
+  String? get defaultMiningProfile {
+    final ServerSrsConfig cfg = _config();
+    for (final String uid in <String>[?cfg.effectiveDefault, ...cfg.profiles]) {
+      if (storeFor(uid) != null || isOpening(uid)) return uid;
+    }
+    return null;
   }
 
   /// [uid] 那份可用的库；[uid] 为 null = 默认 profile。没提供 / 不可用 → null。
@@ -1141,6 +1179,15 @@ class ServerSrs {
   /// 配置变了（WebUI / ctl）：新加的打开、去掉的关掉，不重启。
   Future<void> applyConfig() => _serial(_reconcile);
 
+  Future<void> _reconcile() async {
+    _reconciled = false;
+    try {
+      await _alignProfiles();
+    } finally {
+      _reconciled = true;
+    }
+  }
+
   Future<void> stop() => _serial(() async {
     _stopped = true;
     _safety?.cancel();
@@ -1170,7 +1217,7 @@ class ServerSrs {
     });
   }
 
-  Future<void> _reconcile() async {
+  Future<void> _alignProfiles() async {
     if (_stopped) return;
     final List<String> wanted = _config().profiles;
     for (final String uid in _profiles.keys.toList()) {

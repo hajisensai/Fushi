@@ -12,6 +12,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_fill_slot.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -161,6 +162,7 @@ class FushiIconButton extends StatefulWidget {
     this.badge = false,
     this.badgeCount = 0,
     this.padTouchTarget = false,
+    this.opensMenu = false,
     super.key,
   });
 
@@ -177,6 +179,10 @@ class FushiIconButton extends StatefulWidget {
   /// 进来）才让按钮竖向溢出到这条带里：布局高度仍是父级给的，命中与语义区域
   /// 是真实可点到的 48。不在带里就按父级高度收，不虚报。
   final bool padTouchTarget;
+
+  /// 点按打开一张菜单 / 锚定面板（「⋯」、筛选等）。触摸按住同样打开，不等抬手，
+  /// 手指不抬滑到某项松开即选（[FushiMenuPressHold]）；false 时长按弹名称提示。
+  final bool opensMenu;
 
   /// 右上角亮一枚主色小圆点（筛选生效 / 后台任务进行中 / 收起的搜索仍有过滤词）。
   /// 只是提示，不改按钮的命中区与尺寸；收进「⋯」后菜单项不带圆点。
@@ -373,7 +379,10 @@ class _FushiIconButtonState extends State<FushiIconButton> {
 
   @override
   Widget build(BuildContext context) {
-    final Widget button = _buildButton(context);
+    final Widget face = _buildButton(context);
+    final Widget button = widget.opensMenu
+        ? FushiMenuPressHold(onOpen: _tapHandler, child: face)
+        : face;
     final int count = widget.badgeCount;
     if (!widget.badge && count <= 0) return button;
     final ColorScheme colors = Theme.of(context).colorScheme;

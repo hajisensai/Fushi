@@ -37,6 +37,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
         GlassSheetState,
         LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 
 Widget adaptiveDialogAction({
   required BuildContext context,
@@ -280,7 +281,10 @@ Future<T?> adaptiveModalSheet<T>({
   final FushiPopupOrigin? origin = fushiPopupOriginFor(context);
   final WidgetBuilder sourceBuilder = builder;
   builder = (BuildContext sheetContext) {
-    final Widget sheet = sourceBuilder(sheetContext);
+    // 按住按钮打开的弹层（手机上的筛选）：手指不抬滑到某个控件松开就等于点它。
+    final Widget sheet = FushiHeldFingerSurface(
+      child: sourceBuilder(sheetContext),
+    );
     return origin == null ? sheet : origin.wrap(sheet);
   };
   Widget themed(Widget child) =>

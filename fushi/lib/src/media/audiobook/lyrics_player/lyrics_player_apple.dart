@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart'
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show
@@ -1033,17 +1034,21 @@ class _LyricsIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ValueChanged<LyricsMenuAnchor>? withRect = onPressedWithRect;
-    return FushiAppleGlyphButton(
-      icon: icon,
-      tooltip: tooltip,
-      secondary: secondary,
-      glyphSize: iconSize,
-      extent: diameter,
-      onPressed: withRect == null
-          ? onPressed
-          : () => withRect(
-              LyricsMenuAnchor(rect: _globalRectOf(context), context: context),
-            ),
+    final VoidCallback? openMenu = withRect == null
+        ? null
+        : () => withRect(
+            LyricsMenuAnchor(rect: _globalRectOf(context), context: context),
+          );
+    return FushiMenuPressHold(
+      onOpen: openMenu,
+      child: FushiAppleGlyphButton(
+        icon: icon,
+        tooltip: tooltip,
+        secondary: secondary,
+        glyphSize: iconSize,
+        extent: diameter,
+        onPressed: openMenu ?? onPressed,
+      ),
     );
   }
 }
@@ -1364,52 +1369,54 @@ class _SpeedButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String label = formatLyricsSpeed(speed);
+    void open() {
+      final ValueChanged<LyricsMenuAnchor>? viaPage = onSpeedPanel;
+      if (viaPage != null) {
+        viaPage(
+          LyricsMenuAnchor(rect: _globalRectOf(context), context: context),
+        );
+        return;
+      }
+      unawaited(
+        showLyricsSpeedPanel(
+          anchorContext: context,
+          speed: speed,
+          onChanged: onChanged,
+        ),
+      );
+    }
+
     return MergeSemantics(
       child: FushiTooltip(
         message: t.playback_speed,
         excludeFromSemantics: true,
-        child: fushiAppleSolidButton(
-          context,
-          semanticLabel: '${t.playback_speed} $label',
-          shape: LiquidRoundedSuperellipse(borderRadius: minExtent / 2),
-          onPressed: () {
-            final ValueChanged<LyricsMenuAnchor>? viaPage = onSpeedPanel;
-            if (viaPage != null) {
-              viaPage(
-                LyricsMenuAnchor(
-                  rect: _globalRectOf(context),
-                  context: context,
-                ),
-              );
-              return;
-            }
-            unawaited(
-              showLyricsSpeedPanel(
-                anchorContext: context,
-                speed: speed,
-                onChanged: onChanged,
+        child: FushiMenuPressHold(
+          onOpen: open,
+          child: fushiAppleSolidButton(
+            context,
+            semanticLabel: '${t.playback_speed} $label',
+            shape: LiquidRoundedSuperellipse(borderRadius: minExtent / 2),
+            onPressed: open,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: minExtent,
+                minHeight: minExtent,
               ),
-            );
-          },
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minWidth: minExtent,
-              minHeight: minExtent,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 7),
-              child: Center(
-                widthFactor: 1,
-                heightFactor: 1,
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: appleColorsOf(context).label,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 7),
+                child: Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: appleColorsOf(context).label,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
                   ),
                 ),
               ),

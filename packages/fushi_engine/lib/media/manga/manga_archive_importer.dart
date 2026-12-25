@@ -24,7 +24,7 @@ import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart'
-    show ZipExtractionCap, ZipExtractionLimitException;
+    show ZipExtractionCap, ZipExtractionLimitException, decodeZip;
 
 /// 解出总量预算的下限：小包（几十 MB 的 CBZ）按比例算出来的预算太紧，给一个固定底。
 const int _minimumArchiveExpandedBytes = 2 * 1024 * 1024 * 1024;
@@ -1364,7 +1364,7 @@ abstract final class MangaArchiveImporter {
     final InputFileStream input = InputFileStream(archivePath);
     try {
       final ZipDecoder decoder = ZipDecoder();
-      final Archive archive = decoder.decodeBuffer(input);
+      final Archive archive = decodeZip(input, decoder: decoder);
       final Map<InputStreamBase, ZipFileHeader> headers =
           Map<InputStreamBase, ZipFileHeader>.identity();
       for (final ZipFileHeader header in decoder.directory.fileHeaders) {

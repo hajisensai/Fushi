@@ -6,7 +6,8 @@
 ///                                   档位，写的是整台设备的 `<support>/srs_rwkv/model_size`，当场生效）、
 ///                                   `miningTarget`、`miningDecks`（整份替换）/ `miningDecksPatch`（只改给了的
 ///                                   那几份，空串 = 删掉那一项）、`profileNames`（整份替换，空串 = 不起名、用设备报的；
-///                                   服务端发布的 profile 说明文件与选择列表用它）、`ankiConnect: {enabled, bind, port, apiKey,
+///                                   服务端发布的 profile 说明文件与选择列表用它）/ `profileNamesPatch`（只改
+///                                   给了的那几份，空串 = 删掉那一项）、`ankiConnect: {enabled, bind, port, apiKey,
 ///                                   profileKeys, corsOrigins}`；
 /// - `GET  /api/admin/srs/profiles`  同步目录里能选的 profile（名字、设备、笔记数、是否已提供）；
 /// - `POST /api/admin/srs/sync`      立即同步（正文 `{"profile": uid}` 只同步那份）；
@@ -27,7 +28,8 @@
 /// 设备信任（BUG-4306，native/fushi_fsrs/src/store/sync2/trust.rs）：服务端开库后第一次见到的设备，它的删除与彻底
 /// 清除在服务端的库里扣着，直到这里确认。逻辑在 engine `srs_devices.dart`，与 app 冲突中心同一条路径。
 ///
-/// AnkiConnect 的 key 是凭据：读的时候只报「设没设」，不回显；写的时候空串 = 清掉，不给 = 不动。
+/// AnkiConnect 的 key 是凭据：读的时候只报「设没设」，不回显；写的时候空串 = 清掉，不给 = 不动（停止提供的那份残留的
+/// key 与这次设的相同时例外，会一并删掉）。
 library;
 
 import 'package:fushi_cli/fushi_cli.dart';
@@ -226,7 +228,8 @@ class AdminSrs {
         'listening': listener?.listening ?? false,
         'listeningPort': listener?.port,
         'lastError':
-            listener?.lastError ?? (ac.enabled ? ac.startProblem : null),
+            listener?.lastError ??
+            (ac.enabled ? ac.startProblem(cfg.profiles) : null),
       },
     };
   }
@@ -320,7 +323,17 @@ class AdminSrs {
       body['profileNames'],
       'profileNames',
     );
-    for (final String name in names?.values ?? const <String>[]) {
+    final Map<String, String>? namePatch = _uidMap(
+      body['profileNamesPatch'],
+      'profileNamesPatch',
+    );
+    final Map<String, String>? nextNames = names == null && namePatch == null
+        ? null
+        : <String, String>{...(names ?? cur.profileNames), ...?namePatch};
+    for (final String name in <String>[
+      ...?names?.values,
+      ...?namePatch?.values,
+    ]) {
       // 发布到同步位置给别的设备看：限长，不收控制字符。
       if (!serverSrsProfileNameOk(name)) {
         throw const FormatException(
@@ -345,20 +358,27 @@ class AdminSrs {
               for (final MapEntry<String, String> e in nextDecks.entries)
                 if (e.value.isNotEmpty) e.key: e.value,
             },
-      profileNames: names == null
+      profileNames: nextNames == null
           ? null
           : <String, String>{
-              for (final MapEntry<String, String> e in names.entries)
+              for (final MapEntry<String, String> e in nextNames.entries)
                 if (e.value.isNotEmpty) e.key: e.value,
             },
     );
     final ServerAnkiConnectConfig nextAc = _ankiConnect(
       body['ankiConnect'],
       ctx.config.ankiConnect,
+      nextProfiles,
     );
     if (nextAc.enabled) {
-      final String? problem = nextAc.startProblem;
-      if (problem != null) {
+      // 只拦 AnkiConnect 这部分改动自己带来的问题：停止提供唯一有 key 的那份（监听随后自己关掉）、或本来就起不来
+      // 时清残留的 key，都不该被拦。
+      final ServerAnkiConnectConfig curAc = ctx.config.ankiConnect;
+      final String? before = curAc.enabled
+          ? curAc.startProblem(nextProfiles)
+          : null;
+      final String? problem = nextAc.startProblem(nextProfiles);
+      if (problem != null && problem != before) {
         return _json(<String, Object?>{
           'error': problem,
           'reason': 'ankiconnect_invalid',
@@ -402,6 +422,7 @@ class AdminSrs {
   ServerAnkiConnectConfig _ankiConnect(
     Object? raw,
     ServerAnkiConnectConfig cur,
+    List<String> served,
   ) {
     if (raw == null) return cur;
     if (raw is! Map) {
@@ -426,27 +447,35 @@ class AdminSrs {
     final Map<String, String>? keys = _uidMap(
       raw['profileKeys'],
       'ankiConnect.profileKeys',
+      known: cur.profileKeys.keys,
     );
     final Object? origins = raw['corsOrigins'];
     if (origins != null &&
         (origins is! List || origins.any((Object? o) => o is! String))) {
       throw const FormatException('ankiConnect.corsOrigins must be strings');
     }
+    final Set<String> newKeys = <String>{
+      if (apiKey is String) apiKey.trim(),
+      ...?keys?.values,
+    };
+    // 停止提供的那份残留的 key 与这次设的相同就一并删掉：留着的话，重新提供它时成了重复 key，监听会停掉。
+    bool reused(String uid, String key) =>
+        !served.contains(uid) &&
+        !(keys?.containsKey(uid) ?? false) &&
+        newKeys.contains(key);
     return cur.copyWith(
       enabled: enabled as bool?,
       bind: (bind as String?)?.trim(),
       port: port as int?,
       apiKey: (apiKey as String?)?.trim(),
       // 空串 = 清掉那份的 key。
-      profileKeys: keys == null
-          ? null
-          : <String, String>{
-              for (final MapEntry<String, String> e in <String, String>{
-                ...cur.profileKeys,
-                ...keys,
-              }.entries)
-                if (e.value.isNotEmpty) e.key: e.value,
-            },
+      profileKeys: <String, String>{
+        for (final MapEntry<String, String> e in <String, String>{
+          ...cur.profileKeys,
+          ...?keys,
+        }.entries)
+          if (e.value.isNotEmpty && !reused(e.key, e.value)) e.key: e.value,
+      },
       corsOrigins: origins == null
           ? null
           : <String>[
@@ -470,14 +499,21 @@ List<String>? _uidList(Object? raw) {
   return out;
 }
 
-Map<String, String>? _uidMap(Object? raw, String field) {
+/// [known]：配置里已有的键，形状不对（手写的 yaml）也收，否则那一项没法从这里清掉。
+Map<String, String>? _uidMap(
+  Object? raw,
+  String field, {
+  Iterable<String> known = const <String>[],
+}) {
   if (raw == null) return null;
   if (raw is! Map) throw FormatException('$field must be an object');
   final Map<String, String> out = <String, String>{};
   for (final MapEntry<Object?, Object?> e in raw.entries) {
     final Object? k = e.key;
     final Object? v = e.value;
-    if (k is! String || !_uid.hasMatch(k) || v is! String) {
+    if (k is! String ||
+        !(_uid.hasMatch(k) || known.contains(k)) ||
+        v is! String) {
       throw FormatException('$field: bad entry $k');
     }
     out[k] = v.trim();
