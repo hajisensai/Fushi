@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 
@@ -187,8 +188,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('⋯'));
     await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    // 设置行要先按真实异步载入索引才画出来：「放不下时」那一行出来就是好了。
+    await pumpRealUntil(
+      tester,
+      () => row(t.popup_header_overflow).evaluate().isNotEmpty,
+      what: '面板的设置行',
     );
     await tester.pumpAndSettle();
   }
@@ -400,13 +404,7 @@ void main() {
               done = true;
             }),
       );
-      for (int i = 0; i < 50 && !done; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump();
-      }
-      expect(done, isTrue, reason: '$request 没有回包');
+      await pumpRealUntil(tester, () => done, what: '$request 的回包');
       await tester.pumpAndSettle();
       return reply;
     }

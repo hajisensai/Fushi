@@ -100,15 +100,16 @@ void main() {
       // 静态段有 memo（BUG-717 ③）：偏好不进命中判据 = 改了设置也不重建注入串，
       // 开关要等到别的输入变化才生效。
       final DartSource injection = DartSource(src);
-      final String key = injection.code(
+      String key(String name) => injection.code(
         variableInitializerIn(
           injection.body('buildPopupStaticSettingsJs'),
-          'memoKey',
+          name,
         ),
       );
-      expect(key, contains('prefs.popupInstantScroll,'));
-      expect(key, contains('...display.memoValues,'));
-      expect(src, contains('listEquals(cached.key, memoKey)'));
+      expect(key('contentKey'), contains('prefs.popupInstantScroll,'));
+      expect(key('layoutKey'), contains('...display.memoValues,'));
+      expect(src, contains('listEquals(cached.contentKey, contentKey)'));
+      expect(src, contains('listEquals(cached.layoutKey, layoutKey)'));
     });
 
     test('偏好经 theme 通道下发到浏览器扩展弹窗', () {

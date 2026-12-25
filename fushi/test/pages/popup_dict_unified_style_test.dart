@@ -263,12 +263,12 @@ void main() {
         ),
       );
       expect(inj, contains('window.__fushiApplyDictUnifiedStyle?.();'));
-      expect(inj, contains('listEquals(cached.key, memoKey)'));
+      expect(inj, contains('listEquals(cached.contentKey, contentKey)'));
       expect(
         inj,
         matches(
           RegExp(
-            r'memoKey\s*=\s*<Object>\[[^\]]*\bprefs\.dictionaryUnifiedStyle,',
+            r'contentKey\s*=\s*<Object>\[[^\]]*\bprefs\.dictionaryUnifiedStyle,',
           ),
         ),
         reason:

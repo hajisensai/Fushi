@@ -14,6 +14,7 @@ import 'package:fushi/src/lookup/lookup_popup_panel_spec.dart'
     show AppPopupPanelHost;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 面板相对弹窗的位置。
 enum LookupPopupPanelPlacement {
@@ -206,7 +207,8 @@ class LookupPopupSettingsAnchor extends StatefulWidget {
       _LookupPopupSettingsAnchorState();
 }
 
-class _LookupPopupSettingsAnchorState extends State<LookupPopupSettingsAnchor> {
+class _LookupPopupSettingsAnchorState extends State<LookupPopupSettingsAnchor>
+    with StateResourceScope<LookupPopupSettingsAnchor> {
   _LookupPopupSettingsRoute? _route;
 
   void _open() {
@@ -251,25 +253,29 @@ class _LookupPopupSettingsAnchorState extends State<LookupPopupSettingsAnchor> {
     });
   }
 
-  /// 弹窗没了：等这一帧建完再摘路由（build 期间不能改 Navigator）。
-  void _closeAfterFrame() {
-    final _LookupPopupSettingsRoute? route = _route;
-    if (route == null) return;
-    _route = null;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (route.isActive) route.navigator?.removeRoute(route);
-    });
+  static void _remove(_LookupPopupSettingsRoute route) {
+    if (route.isActive) route.navigator?.removeRoute(route);
   }
 
   @override
   void didUpdateWidget(LookupPopupSettingsAnchor oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.visible) _closeAfterFrame();
+    if (widget.visible || _route == null) return;
+    // 弹窗藏起来了：等这一帧建完再摘路由（build 期间不能改 Navigator）。[_route] 留到真摘掉，
+    // 同一帧里又被卸载时由 [dispose] 接手。
+    schedulePostFrame((_) {
+      final _LookupPopupSettingsRoute? route = _route;
+      if (route != null && !widget.visible) _remove(route);
+    });
   }
 
   @override
   void dispose() {
-    _closeAfterFrame();
+    final _LookupPopupSettingsRoute? route = _route;
+    _route = null;
+    if (route != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _remove(route));
+    }
     super.dispose();
   }
 

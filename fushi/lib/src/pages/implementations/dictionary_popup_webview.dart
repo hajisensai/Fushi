@@ -1123,6 +1123,8 @@ class DictionaryPopupWebViewState
 
   // ── 词头行里归宿主的控件（[PopupChromeBridge]）──────────────────────
 
+  static const Object _kHostChromeSlot = #hostChrome;
+
   Listenable? _chromeListenable;
   final List<ProviderSubscription<Object?>> _miningTargetWatches =
       <ProviderSubscription<Object?>>[];
@@ -1137,9 +1139,8 @@ class DictionaryPopupWebViewState
   void _bindHostChrome() {
     final PopupChromeBridge? chrome = widget.host.chrome;
     if (!identical(_chromeListenable, chrome?.actionsListenable)) {
-      _chromeListenable?.removeListener(_pushHostChrome);
-      _chromeListenable = chrome?.actionsListenable
-        ?..addListener(_pushHostChrome);
+      _chromeListenable = chrome?.actionsListenable;
+      listenTo(_chromeListenable, _pushHostChrome, slot: _kHostChromeSlot);
     }
     final bool watch = chrome?.miningTargetSwitch ?? false;
     if (watch == _miningTargetWatches.isNotEmpty) return;
@@ -1164,7 +1165,7 @@ class DictionaryPopupWebViewState
   }
 
   void _unbindHostChrome() {
-    _chromeListenable?.removeListener(_pushHostChrome);
+    releaseSlot(_kHostChromeSlot);
     _chromeListenable = null;
     for (final ProviderSubscription<Object?> sub in _miningTargetWatches) {
       sub.close();

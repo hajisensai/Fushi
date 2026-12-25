@@ -3443,18 +3443,31 @@ async function testMouseLongPressArmingRules() {
   assert.equal(calls.findMinedMatches.length, 0, 'no manage gesture fired');
 }
 
-async function testMouseLongPressIgnoredOnUnminedButton() {
+async function testMouseLongPressOnUnminedButtonOwnsMineMenu() {
   const context = loadPopup();
+  const asked = [];
   context.window.flutter_inappwebview.callHandler = (name) => {
+    asked.push(name);
     if (name === 'duplicateCheck') return Promise.resolve(false);
+    if (name === 'miningDecks') return Promise.resolve({ decks: [], current: null });
     return Promise.resolve(null);
   };
   const mineButton = buildMineHeader(context);
   await flush();
   assert.equal(mineButton.dataset.mined, '');
   mineButton.dispatchEvent(pointerEvent('pointerdown'));
+  assert.equal(pendingLongPressTimers(context).length, 1,
+    'a "+" offers its own menu (deck / scheme / advanced)');
+  fireLongPressTimer(context);
+  await flush();
+  assert.ok(asked.includes('miningDecks'), 'the "+" menu asks for decks');
+  assert.ok(!asked.includes('findMinedMatches'), 'and never the overwrite chooser');
+  mineButton.dispatchEvent(pointerEvent('pointerup'));
+
+  // 问回来什么都没有：次级手势不再拦，长按不武装。
+  mineButton.dispatchEvent(pointerEvent('pointerdown'));
   assert.equal(pendingLongPressTimers(context).length, 0,
-    'a "+" offers no secondary menu, so a long-press never arms');
+    'nothing to offer, so a long-press never arms');
 }
 
 async function testMouseLongPressOnAudioButtonOpensSourceMenu() {
@@ -3500,7 +3513,7 @@ for (const t of [
   testNativeLanePassesOpenChooserIntent,
   testMouseLongPressOnMinedButtonOpensChooser,
   testMouseLongPressArmingRules,
-  testMouseLongPressIgnoredOnUnminedButton,
+  testMouseLongPressOnUnminedButtonOwnsMineMenu,
   testMouseLongPressOnAudioButtonOpensSourceMenu,
 ]) {
   pendingAllowDupesTests.add(t.name);

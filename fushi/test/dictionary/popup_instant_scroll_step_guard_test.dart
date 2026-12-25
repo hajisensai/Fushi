@@ -130,12 +130,12 @@ void main() {
       final String key = injection.code(
         variableInitializerIn(
           injection.body('buildPopupStaticSettingsJs'),
-          'memoKey',
+          'contentKey',
         ),
       );
       expect(key, contains('prefs.popupInstantScrollWheelStep,'));
       expect(key, contains('prefs.popupInstantScrollTouchStep,'));
-      expect(dart, contains('listEquals(cached.key, memoKey)'));
+      expect(dart, contains('listEquals(cached.contentKey, contentKey)'));
     });
 
     test('扩展 theme 通道下发滚轮步长，content.js / side-panel.js 设同名全局', () {
