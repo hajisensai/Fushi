@@ -202,7 +202,7 @@ finish() {
     if [ -n "$windows" ]; then
       (cd "$root/fushi/android" && cmd.exe //c gradlew.bat --stop) > /dev/null 2>&1
     else
-      (cd "$root/fushi/android" && sh ./gradlew --stop) > /dev/null 2>&1
+      (cd "$root/fushi/android" && bash ./gradlew --stop) > /dev/null 2>&1
     fi
   fi
   wp_work_end "$state" "$1"
@@ -288,7 +288,7 @@ case "$tool" in
     if [ -n "$windows" ]; then
       run_child cmd.exe //c gradlew.bat "$@"
     else
-      run_child sh ./gradlew "$@"
+      run_child bash ./gradlew "$@"
     fi ;;
 esac
 status=$?

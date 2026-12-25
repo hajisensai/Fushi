@@ -153,7 +153,7 @@ dir_link() {
   mkdir "$dir/to" && echo fushi > "$dir/to/f"
   (
     cd "$dir" && cmd.exe //c 'mklink /J via to' &&
-      cmd.exe //c 'type via\f' | grep -q fushi
+      grep -q fushi < <(cmd.exe //c 'type via\f')
   ) > /dev/null 2>&1 && ok=0
   # The link first, so the delete cannot go through it.
   (cd "$dir" && cmd.exe //c 'rmdir via') > /dev/null 2>&1
