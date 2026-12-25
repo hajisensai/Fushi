@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_drawer.dart';
@@ -229,44 +230,47 @@ void main() {
     tester.view.physicalSize = const Size(400, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final GlobalKey anchor = GlobalKey();
+    final GlobalKey<WorkItemListState> list = GlobalKey<WorkItemListState>();
     final ScrollController scroll = ScrollController();
     addTearDown(scroll.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: SingleChildScrollView(
+          body: CustomScrollView(
             controller: scroll,
-            child: MangaChapterList(
-              entry: entry,
-              states: const <String, MangaChapterStateRow>{},
-              newestFirst: true,
-              unreadOnly: false,
-              currentChapterKey: '/c/20',
-              currentChapterAnchorKey: anchor,
-              onSortToggled: () {},
-              onJumpToCurrent: () => scrollToMangaChapterAnchor(anchor),
-              onChapterTap: (_) {},
-            ),
+            slivers: <Widget>[
+              MangaChapterList(
+                entry: entry,
+                states: const <String, MangaChapterStateRow>{},
+                newestFirst: true,
+                unreadOnly: false,
+                currentChapterKey: '/c/20',
+                listKey: list,
+                onSortToggled: () {},
+                onJumpToCurrent: () =>
+                    list.currentState!.jumpTo(chapters.length - 20),
+                onChapterTap: (_) {},
+              ),
+            ],
           ),
         ),
       ),
     );
     await settle(tester);
     expect(scroll.offset, 0);
+    expect(
+      find.byKey(const ValueKey<String>('manga_chapter_sort')),
+      findsOneWidget,
+    );
     expect(visible(tester, row(20)), isFalse);
     await tester.tap(
       find.byKey(const ValueKey<String>('manga_chapter_jump_current')),
     );
     await settle(tester);
     expect(visible(tester, row(20)), isTrue);
-    expect(
-      find.byKey(const ValueKey<String>('manga_chapter_sort')),
-      findsOneWidget,
-    );
   });
 
-  test('没有当前章行时定位什么都不做', () {
-    expect(scrollToMangaChapterAnchor(GlobalKey()), isFalse);
+  test('列表还没布局时定位什么都不做', () {
+    expect(scrollToWorkItem(rowsKey: GlobalKey(), index: 0), isFalse);
   });
 }

@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi/src/media/detail/media_detail_kit.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 
@@ -36,8 +36,7 @@ void main() {
 
   Future<ScrollController> pumpSliver(
     WidgetTester tester, {
-    required GlobalKey anchor,
-    required GlobalKey rowsKey,
+    GlobalKey<WorkItemListState>? list,
     String? currentChapterKey,
   }) async {
     final ScrollController controller = ScrollController();
@@ -50,14 +49,12 @@ void main() {
             slivers: <Widget>[
               const SliverToBoxAdapter(child: SizedBox(height: 300)),
               MangaChapterList(
-                sliver: true,
-                rowsKey: rowsKey,
+                listKey: list,
                 entry: entry,
                 states: const <String, MangaChapterStateRow>{},
                 newestFirst: true,
                 unreadOnly: false,
                 currentChapterKey: currentChapterKey,
-                currentChapterAnchorKey: anchor,
                 onChapterTap: (OnlineMangaChapter _) {},
               ),
             ],
@@ -70,9 +67,9 @@ void main() {
   }
 
   testWidgets('sliver 形态只建视口附近的行，不把两千话全建出来', (WidgetTester tester) async {
-    await pumpSliver(tester, anchor: GlobalKey(), rowsKey: GlobalKey());
+    await pumpSliver(tester);
     final int built = find
-        .byType(MediaDetailItemRow, skipOffstage: false)
+        .byType(WorkItemRow, skipOffstage: false)
         .evaluate()
         .length;
     expect(built, greaterThan(0));
@@ -82,16 +79,10 @@ void main() {
   });
 
   testWidgets('跳到当前章节：还没建出来的远端一话也能滚进视口', (WidgetTester tester) async {
-    final GlobalKey anchor = GlobalKey();
-    final GlobalKey rowsKey = GlobalKey();
+    final GlobalKey<WorkItemListState> list = GlobalKey<WorkItemListState>();
     // 新→旧排列，第 37 话在第 1963 行，远在已建范围之外。
-    await pumpSliver(
-      tester,
-      anchor: anchor,
-      rowsKey: rowsKey,
-      currentChapterKey: '/c/37',
-    );
-    expect(anchor.currentContext, isNull);
+    await pumpSliver(tester, list: list, currentChapterKey: '/c/37');
+    expect(find.text('Chapter 37', skipOffstage: false), findsNothing);
     final int index = MangaChapterList.visibleChapters(
       chapters: chapters,
       states: const <String, MangaChapterStateRow>{},
@@ -99,12 +90,8 @@ void main() {
       unreadOnly: false,
     ).indexWhere((OnlineMangaChapter c) => c.key == '/c/37');
     expect(index, total - 37);
-    expect(
-      scrollToMangaChapter(anchor: anchor, rowsKey: rowsKey, index: index),
-      isTrue,
-    );
+    list.currentState!.jumpTo(index, animate: false);
     await tester.pumpAndSettle();
-    expect(anchor.currentContext, isNotNull);
     expect(find.text('Chapter 37'), findsOneWidget);
     final Rect row = tester.getRect(find.text('Chapter 37'));
     final Rect view = tester.getRect(find.byType(CustomScrollView));

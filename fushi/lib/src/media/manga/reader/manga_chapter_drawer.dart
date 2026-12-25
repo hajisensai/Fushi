@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -27,7 +28,7 @@ import 'package:fushi_core/fushi_core.dart';
 ///
 /// 列表用懒建的 sliver 形态（[MangaChapterList.sliver]）：上千话的在线源以前一开
 /// 抽屉就把每一话都建出来、全部排版（gap-mangamisc-5）。当前章行还没建时由
-/// [scrollToMangaChapter] 按已建行的行高估位置再精确对齐。
+/// [WorkItemListState.jumpTo] 按已建行的行高估位置再精确对齐。
 ///
 /// 顶栏动作默认全部平铺，抽屉放不下时按优先级（排序 > 当前章 > 顶部 > 底部）
 /// 从低往高收进「⋯」，测宽与回差复用 [FushiTopBarOverflowFit]。
@@ -67,10 +68,9 @@ const double _kDrawerTitleMinWidth = 72;
 class _MangaChapterDrawerState extends State<MangaChapterDrawer>
     with StateResourceScope<MangaChapterDrawer> {
   final ScrollController _scroll = ScrollController();
-  final GlobalKey _currentAnchor = GlobalKey(
-    debugLabel: 'manga_chapter_current',
+  final GlobalKey<WorkItemListState> _list = GlobalKey<WorkItemListState>(
+    debugLabel: 'manga_chapter_rows',
   );
-  final GlobalKey _rowsKey = GlobalKey(debugLabel: 'manga_chapter_rows');
   final FushiTopBarOverflowFit _fit = FushiTopBarOverflowFit();
   late bool _newestFirst = widget.initialNewestFirst;
 
@@ -114,18 +114,10 @@ class _MangaChapterDrawerState extends State<MangaChapterDrawer>
     ).indexWhere((OnlineMangaChapter chapter) => chapter.key == key);
   }
 
-  void _scrollToCurrent({Duration duration = Duration.zero}) {
-    final int index = _currentIndex;
-    if (index < 0) return;
-    scrollToMangaChapter(
-      anchor: _currentAnchor,
-      rowsKey: _rowsKey,
-      index: index,
-      duration: duration,
-    );
-  }
+  void _scrollToCurrent({bool animate = false}) =>
+      _list.currentState?.jumpTo(_currentIndex, animate: animate);
 
-  void _jumpToCurrent() => _scrollToCurrent(duration: _jumpDuration);
+  void _jumpToCurrent() => _scrollToCurrent(animate: true);
 
   void _jumpTo(bool top) {
     if (!_scroll.hasClients) return;
@@ -177,8 +169,8 @@ class _MangaChapterDrawerState extends State<MangaChapterDrawer>
       key: const ValueKey<String>('manga_chapter_drawer_sort'),
       icon: FushiIcons.swapVert,
       label: _newestFirst
-          ? t.manga_series_sort_newest
-          : t.manga_series_sort_oldest,
+          ? t.online_work_sort_newest
+          : t.online_work_sort_oldest,
       onPressed: _toggleSort,
     ),
     if (widget.currentChapterKey != null)
@@ -268,14 +260,12 @@ class _MangaChapterDrawerState extends State<MangaChapterDrawer>
                 controller: _scroll,
                 slivers: <Widget>[
                   MangaChapterList(
-                    sliver: true,
-                    rowsKey: _rowsKey,
+                    listKey: _list,
                     entry: widget.entry,
                     states: widget.states,
                     newestFirst: _newestFirst,
                     unreadOnly: false,
                     currentChapterKey: widget.currentChapterKey,
-                    currentChapterAnchorKey: _currentAnchor,
                     downloadedChapterKeys: widget.downloadedChapterKeys,
                     showHeader: false,
                     onChapterTap: widget.onChapterTap,

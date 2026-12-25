@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/media/manga/mihon/manga_cover_failure.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_solver.dart';
@@ -451,7 +452,7 @@ class _MihonSourceImageState extends State<MihonSourceImage> {
       _future = null;
       return;
     }
-    _future = widget.cache.load(
+    final Future<Uint8List> future = _future = widget.cache.load(
       extensionPackage: widget.context.extension.packageName,
       sourceId: widget.context.source.id,
       url: url,
@@ -481,6 +482,20 @@ class _MihonSourceImageState extends State<MihonSourceImage> {
         return widget.loadQueue?.run<Uint8List>(fetchSource) ?? fetchSource();
       },
     );
+    unawaited(_announce(future, generation));
+  }
+
+  /// 图到手后告诉作品详情页（取色、按原图比例摆封面）；失败由 [build] 显示。
+  Future<void> _announce(Future<Uint8List> future, int generation) async {
+    final Uint8List bytes;
+    try {
+      bytes = await future;
+    } on Object {
+      return;
+    }
+    if (mounted && generation == _generation) {
+      WorkCoverLoaded(MemoryImage(bytes)).dispatch(context);
+    }
   }
 
   @override
