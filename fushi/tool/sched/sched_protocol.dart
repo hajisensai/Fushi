@@ -572,7 +572,7 @@ const int kSchedProtocol = 1;
 /// often a cloud provider that is out is tried is counted per provider
 /// (schedCloudProbeDue), and `owner` in asked-N.json says that only a changed
 /// config helps. Message fields unchanged.
-const int kSchedGeneration = 71;
+const int kSchedGeneration = 72;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
