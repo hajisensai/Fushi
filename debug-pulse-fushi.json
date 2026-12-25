@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T00:27:34Z",
+ "generatedAt": "2026-12-25T01:44:52Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "b2a2fd524e3e060d367ed9417287b6672f053789",
-  "seq": 39842
+  "sha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
+  "seq": 40183
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "b2a2fd524e3e060d367ed9417287b6672f053789",
    "unknown": false,
    "publishedAt": "2026-12-25T00:27:17Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 39774,
    "prs": [
     5808
@@ -179,7 +179,33 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
+  "headSeq": 40183,
+  "prs": [
+   5826
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837692"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
+   }
+  }
+ },
  "prs": {
   "5626": {
    "number": 5626,
@@ -296,6 +322,15 @@
    "mergedAt": "2026-12-24T23:13:06Z",
    "additions": 12455,
    "deletions": 3782,
+   "labels": []
+  },
+  "5826": {
+   "number": 5826,
+   "title": "集成：第二批待合 PR、拍板结果与反馈修复",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T01:35:37Z",
+   "additions": 139565,
+   "deletions": 25375,
    "labels": []
   }
  }
