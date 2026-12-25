@@ -474,6 +474,93 @@ const List<HeavyScript> kHeavyScripts = <HeavyScript>[
   ),
 ];
 
+/// Another repository whose heavy work goes through this scheduler as well.
+/// The one place it is registered: the hook (heavy_commands.json), heavy.dart
+/// (heavy_guest.dart) and the worker's request (sched_work.dart
+/// SchedGuestWork) all read it.
+class HeavyGuestRepo {
+  const HeavyGuestRepo({
+    required this.id,
+    required this.markers,
+    required this.cargo,
+    this.scripts = const <String>{},
+    this.prepare = const <String>[],
+    this.hereEnv = const <String>[],
+    this.windowsFeatures = const <String>{},
+  });
+
+  /// Its name in work sent to another machine: `[a-z0-9-]+`.
+  final String id;
+
+  /// Files only this repository has, from its root: a checkout or worktree
+  /// with all of them is one. Not its path, which differs by machine, and not
+  /// its git remote, which git refuses to say of a checkout another account
+  /// owns.
+  final Set<String> markers;
+
+  /// The cargo verbs that compile. All of them go through the scheduler, one
+  /// with a test filter too: cold, a single test compiles the world.
+  final Set<String> cargo;
+
+  /// Node scripts that start cargo themselves, from the root. A gate holds its
+  /// place as [HeavyKind.native] does, without queueing, and what it starts
+  /// is inside that place (FUSHI_HEAVY_LEASE).
+  final Set<String> scripts;
+
+  /// Node scripts another machine runs, from the root, before cargo: they
+  /// fetch the ignored files the tests read.
+  final List<String> prepare;
+
+  /// Names of variables its tests or build read, `X_*` a prefix: with one set
+  /// the run goes by this machine.
+  final List<String> hereEnv;
+
+  /// Features that build on Windows only.
+  final Set<String> windowsFeatures;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'markers': _sorted(markers),
+    'cargo': _sorted(cargo),
+    'scripts': _sorted(scripts),
+  };
+}
+
+const List<HeavyGuestRepo> kHeavyGuestRepos = <HeavyGuestRepo>[
+  HeavyGuestRepo(
+    id: 'fushi-layout',
+    markers: <String>{
+      'crates/fl_engine/Cargo.toml',
+      'conformance/fonts/fetch_fonts.mjs',
+    },
+    cargo: <String>{
+      'test',
+      't',
+      'nextest',
+      'clippy',
+      'check',
+      'c',
+      'build',
+      'b',
+      'run',
+      'r',
+      'bench',
+    },
+    scripts: <String>{'tools/local_gate.mjs', 'tools/preverify.mjs'},
+    prepare: <String>['conformance/fonts/fetch_fonts.mjs'],
+    hereEnv: <String>['FL_*'],
+    windowsFeatures: <String>{'windows-skia'},
+  ),
+];
+
+/// The entry of [kHeavyGuestRepos] called [id], or null.
+HeavyGuestRepo? heavyGuestRepo(String id) {
+  for (final HeavyGuestRepo r in kHeavyGuestRepos) {
+    if (r.id == id) return r;
+  }
+  return null;
+}
+
 /// The script a shell runs (`bash x.sh`, `powershell -File x.ps1`), or
 /// [argv]'s own command: with `/`, and where its arguments start.
 ({String path, int args})? heavyScriptOperand(List<String> argv) {

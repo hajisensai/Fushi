@@ -200,6 +200,16 @@ Future<HostNativeLibsResult> ensureHostNativeLibs({
   final String script = windows
       ? 'tool/native_libs.ps1'
       : 'tool/native_libs.sh';
+  // Said here: PowerShell complains of a missing -File in the system's code
+  // page, which was read as UTF-8 and ended the run with a FormatException.
+  if (check == runHostNativeCaptured &&
+      !File('$repoRoot/$script').existsSync()) {
+    return HostNativeLibsResult(
+      ok: false,
+      prepared: false,
+      message: '$repoRoot has no $script: not a checkout of this repository',
+    );
+  }
 
   /// The verdict of a check that needs no preparation, or null.
   HostNativeLibsResult? settled(

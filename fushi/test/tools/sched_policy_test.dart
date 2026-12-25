@@ -35,8 +35,10 @@ SchedNode _local({
   Set<String> capabilities = const <String>{},
   int foreignBookedMb = 0,
   int foreignSlots = 0,
+  int? guestMost,
 }) => SchedNode(
   name: kSchedLocalNode,
+  guestMost: guestMost,
   platform: DistPlatform.windows,
   capabilities: capabilities,
   slots: slots,
@@ -67,8 +69,10 @@ SchedNode _remote(
   int? memBudgetMb,
   int? memRoomMb,
   Map<String, int> measuredMb = const <String, int>{},
+  Set<String> guestWarm = const <String>{},
 }) => SchedNode(
   name: name,
+  guestWarm: guestWarm,
   platform: platform,
   capabilities: capabilities,
   slots: slots,
@@ -306,6 +310,101 @@ void main() {
       );
       expect(where(<SchedNode>[cloud(capabilities: const {})]), 'local');
       expect(where(<SchedNode>[cloud()], cloudOk: false), 'local');
+    });
+  });
+
+  group('another repository\'s cargo', () {
+    const Set<String> cargo = <String>{'cargo'};
+    SchedJob guest(String id, {bool light = false, int submittedUs = 0}) =>
+        _job(
+          id,
+          kind: SchedJobKind.guest,
+          submittedUs: submittedUs,
+          pending: <SchedUnit>[_u(1, 360000, capabilities: cargo)],
+          remoteAllowed: !light,
+          cloudOk: true,
+          light: light,
+          prepareKey: 'guest:r:lock',
+          memMb: 8192,
+        );
+    // No Flutter version: it needs none.
+    SchedNode cloud(String name, {Set<String> warm = const <String>{}}) =>
+        _remote(
+          name,
+          slots: 1,
+          cloud: true,
+          capabilities: cargo,
+          flutterVersion: null,
+          speed: 3,
+          guestWarm: warm,
+        );
+    final SchedNode here = _local(
+      slots: 4,
+      memBudgetMb: 60000,
+      capabilities: cargo,
+      guestMost: 2,
+    );
+
+    test('goes to the cloud machine that has its dependencies, else to any, '
+        'never to another remote', () {
+      String where(List<SchedNode> remotes) => schedPlace(
+        _world(<SchedNode>[here, ...remotes], <SchedJob>[guest('G')]),
+      ).single.node;
+      expect(where(<SchedNode>[cloud('cloud-1')]), 'cloud-1');
+      expect(
+        where(<SchedNode>[
+          cloud('cloud-1'),
+          cloud('cloud-2', warm: <String>{'guest:r:lock'}),
+        ]),
+        'cloud-2',
+      );
+      expect(where(<SchedNode>[_remote('mac', capabilities: cargo)]), 'local');
+    });
+
+    test('has so many places here and no more; what is over in seconds takes a '
+        'light lane', () {
+      final SchedWorld w = _world(
+        <SchedNode>[here],
+        <SchedJob>[
+          for (int i = 0; i < 4; i++) guest('G$i', submittedUs: i),
+          guest('L', light: true, submittedUs: 9),
+        ],
+      );
+      final List<SchedPlacement> ps = schedPlace(w);
+      expect(ps.map((SchedPlacement p) => p.job).toSet(), <String>{
+        'G0',
+        'G1',
+        'L',
+      });
+      expect(
+        ps.singleWhere((SchedPlacement p) => p.job == 'L').slot,
+        greaterThanOrEqualTo(kLightSlotBase),
+      );
+      // One that runs already counts.
+      expect(
+        schedPlace(
+          SchedWorld(
+            nowUs: _now,
+            nodes: <SchedNode>[here],
+            jobs: w.jobs,
+            running: <SchedRunning>[
+              for (int i = 0; i < 2; i++)
+                SchedRunning(
+                  task: 't$i',
+                  job: 'X$i',
+                  node: kSchedLocalNode,
+                  slot: i,
+                  units: const <int>[1],
+                  memMb: 8192,
+                  startedUs: _now,
+                  estMs: 60000,
+                  guest: true,
+                ),
+            ],
+          ),
+        ).map((SchedPlacement p) => p.job),
+        <String>['L'],
+      );
     });
   });
 
@@ -1018,6 +1117,8 @@ void main() {
       for (final SchedJobKind kind in SchedJobKind.values) {
         // Starts here at once, whatever it books ('native work').
         if (kind == SchedJobKind.native) continue;
+        // Goes to no remote that is not a cloud machine.
+        if (kind == SchedJobKind.guest) continue;
         final SchedJob big = _job(
           'B',
           kind: kind,
@@ -2469,6 +2570,45 @@ void main() {
       );
     });
 
+    test(
+      'one to be spared is not asked for a little work, the first neither',
+      () {
+        bool worth(int units, {required bool sparing}) => schedWorthAsking(
+          _world(
+            <SchedNode>[
+              _remote('cloud-1', slots: 1, cloud: true, healthy: false),
+            ],
+            <SchedJob>[
+              _job(
+                'J',
+                remoteAllowed: true,
+                localAllowed: false,
+                cloudOk: true,
+                pending: _units(units, 10000),
+              ),
+            ],
+          ),
+          SchedNode(
+            name: 'cloud-1',
+            platform: DistPlatform.linux,
+            slots: 1,
+            capabilities: const <String>{},
+            cloud: true,
+            healthy: false,
+            sparing: sparing,
+          ),
+          arrivingMs: const <String, int>{},
+          startMs: 210000,
+        );
+        expect(
+          (worth(6, sparing: false), worth(6, sparing: true)),
+          (true, false),
+        );
+        // Alone it takes the work and its own start, more than twice that.
+        expect(worth(600, sparing: true), isTrue);
+      },
+    );
+
     test('a reserve is not asked for a little work beside those it stands in '
         'for', () {
       bool worth({required bool claudeUp}) => schedWorthAsking(
@@ -2776,6 +2916,8 @@ void main() {
           'any kind stays here rather than wait 20 s for a checkout '
           '(review of #5182: strict "remotes first" sent it there)', () {
         for (final SchedJobKind kind in SchedJobKind.values) {
+          // Its own rule ('another repository\'s cargo').
+          if (kind == SchedJobKind.guest) continue;
           String at(int weightMs, {required bool warmSlot}) => schedPlace(
             _world(
               <SchedNode>[

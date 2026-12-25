@@ -62,9 +62,16 @@ void main() {
   CloudBox end(String name) =>
       CloudBox(repo: '${tmp.path}/$name.git', remote: mailbox(), scratch: tmp);
 
-  CloudLink link({Duration gone = kCloudGone, String name = 'pc'}) {
+  CloudLink link({
+    Duration gone = kCloudGone,
+    String name = 'pc',
+    String? desk,
+    DateTime Function()? clock,
+  }) {
     final CloudLink l = CloudLink(
       machine: 1,
+      desk: desk,
+      clock: clock,
       box: end(name),
       poll: const Duration(milliseconds: 100),
       gone: gone,
@@ -374,6 +381,93 @@ void main() {
       unawaited(served);
     }, timeout: const Timeout(Duration(minutes: 2)));
   }, testOn: 'linux');
+
+  group('几台调度器共用一个信箱', () {
+    const String desk = 'd20261225x0123abcd';
+
+    test('各叫各的机器，各干各的活，互不覆盖', () async {
+      final CloudLink pc = link();
+      final CloudLink session = link(name: 'session', desk: desk);
+      await pc.offer();
+      await session.offer();
+      final List<Future<bool>> served = <Future<bool>>[
+        worker('a', idle: const Duration(minutes: 1)).serve(),
+        worker('b', idle: const Duration(minutes: 1)).serve(),
+      ];
+      await Future.wait(<Future<void>>[up(pc), up(session)]);
+      expect(pc.up!.boot, isNot(session.up!.boot));
+      final List<({int code, String out, String err})> got = await Future.wait(
+        <Future<({int code, String out, String err})>>[
+          call(pc, 'echo pc; exit 3'),
+          call(session, 'echo session; exit 4'),
+        ],
+      );
+      expect(got.map((r) => (r.code, r.out)), <(int, String)>[
+        (3, 'pc\n'),
+        (4, 'session\n'),
+      ]);
+      // Given work, a machine stays for more ([kCloudStay]).
+      served.forEach(unawaited);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('等得最久的先有机器', () async {
+      final DateTime now = DateTime.now();
+      final CloudLink pc = link();
+      final CloudLink session = link(
+        name: 'session',
+        desk: desk,
+        clock: () => now.subtract(const Duration(minutes: 2)),
+      );
+      await pc.offer();
+      await session.offer();
+      final Future<bool> served = worker('a').serve();
+      await up(session);
+      await pc.look();
+      expect(pc.up, isNull);
+      expect(await served, isTrue);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  }, skip: Platform.isLinux ? false : '机器端要 Linux');
+
+  test('没人等了的召唤不占机器；没写时间的（旧调度器）照旧算数', () async {
+    final DateTime now = DateTime.now();
+    final CloudBox box = end('reader');
+    Future<List<CloudPlace>> open() async => <CloudPlace>[
+      for (final o in await box.open(nowMs: now.millisecondsSinceEpoch))
+        o.place,
+    ];
+    expect(await open(), isEmpty, reason: '空信箱');
+    const String gone = 'd20261224x0123abcd';
+    await link(desk: gone, clock: () => now.subtract(kCloudWakeKept)).offer();
+    expect(await open(), isEmpty);
+    await link(name: 'fresh', desk: 'd20261225x0123abcd').offer();
+    await box.publish(cloudBranch(2, CloudLeg.inbox), <String, String>{
+      kCloudStateFile: await box.store(CloudIn(wake: schedCloudId()).encode()),
+    });
+    expect(await open(), <CloudPlace>[
+      (desk: null, machine: 2),
+      (desk: 'd20261225x0123abcd', machine: 1),
+    ]);
+  });
+
+  test('过去的云端会话留下的分支，本机一周后删掉；别的不动', () async {
+    final CloudBox box = end('pc');
+    final List<String> kept = <String>[
+      cloudBranch(1, CloudLeg.inbox),
+      cloudNativeBranch('x'),
+      cloudBranch(1, CloudLeg.code, desk: 'd20261220x0123abcd'),
+    ];
+    final List<String> old = <String>[
+      for (final CloudLeg leg in CloudLeg.values)
+        cloudBranch(3, leg, desk: 'd20261210x0123abcd'),
+      cloudAskBranch('d20261210x0123abcd'),
+      cloudDidBranch('d20261210x0123abcd'),
+    ];
+    for (final String b in <String>[...kept, ...old]) {
+      await box.publish(b, <String, String>{'f': await box.store('x')});
+    }
+    expect(await box.sweepDesks(DateTime.utc(2026, 12, 25)), old.length);
+    expect((await box.tips()).keys, unorderedEquals(kept));
+  });
 
   group('本机这一端', () {
     Future<void> say(CloudBox box, CloudOut out) async => box.publish(
@@ -715,6 +809,22 @@ void main() {
       expect((await send(2, snapshot('四'))).skip(1), <String>[
         base,
       ], reason: '新机器用别的机器那份');
+
+      // 别的仓库的快照走自己的分支：不接在这边的上面，也不当这边的共同基底。
+      final String guest = cloudBranch(1, CloudLeg.guest);
+      await box.publishSnapshot(
+        guest,
+        snapshot('别的仓库'),
+        at: repo,
+        within: const Duration(minutes: 1),
+      );
+      expect(
+        git(<String>[
+          'rev-list',
+          (await box.tips())[guest]!,
+        ], at: repo).split('\n'),
+        hasLength(1),
+      );
 
       // 本机没有信箱里那份（别处推的，或已被清掉）：整份传，不报错。
       final String other = '${tmp.path}/other';
@@ -1414,6 +1524,70 @@ void main() {
         reason: '$key = $bad',
       );
     }
+    for (final (String key, Object? bad) in <(String, Object?)>[
+      ('desk', '1'),
+      ('desk', 'd20261225x0123abcd/x'),
+      ('sparing', 'yes'),
+      ('sessionBox', ''),
+      // The same one, however it is written.
+      ('sessionBox', 'https://example.invalid/Box'),
+    ]) {
+      expect(
+        () => SchedCloudConfig.fromJson(<String, Object?>{...good, key: bad}),
+        throwsA(anything),
+        reason: '$key = $bad',
+      );
+    }
+    final SchedCloudConfig session = SchedCloudConfig.fromJson(
+      <String, Object?>{...good, 'desk': 'd20261225x0123abcd', 'sparing': true},
+    );
+    expect((session.desk, session.sparing), ('d20261225x0123abcd', true));
+    expect(
+      SchedCloudConfig.fromJson(<String, Object?>{
+        ...good,
+        'sessionBox': 'https://example.invalid/sessions.git',
+      }).sessionBox,
+      'https://example.invalid/sessions.git',
+    );
+    // The same mailbox, over ssh or https, with whatever is around it.
+    const List<String> spellings = <String>[
+      'https://github.com/Me/Box.git',
+      'https://github.com/me/box//',
+      'https://token@github.com/me/box',
+      'git@github.com:me/box.git',
+      'ssh://git@github.com/me/box',
+    ];
+    for (final String a in spellings) {
+      for (final String b in spellings) {
+        expect(
+          () => SchedCloudConfig.fromJson(<String, Object?>{
+            ...good,
+            'box': a,
+            'sessionBox': b,
+          }),
+          throwsA(anything),
+          reason: '$a = $b',
+        );
+      }
+    }
+    final String both = '${tmp.path}/both/workers.json';
+    Directory('${tmp.path}/both').createSync();
+    File(schedCodexConfigPath(both)).writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        'machines': 1,
+        'box': 'https://github.com/me/codex.git',
+        'env': 'WORKSPACE~asenvcfg_EXAMPLE',
+      }),
+    );
+    int pools(String sessions) {
+      File(schedCloudConfigPath(both)).writeAsStringSync(
+        jsonEncode(<String, Object?>{...good, 'sessionBox': sessions}),
+      );
+      return schedCloudPools(both).length;
+    }
+
+    expect(pools('https://github.com/me/sessions.git'), 2);
+    expect(pools('git@github.com:me/codex'), 1, reason: 'Codex 的结果也算数');
     final String workers = '${tmp.path}/workers.json';
     expect(SchedCloudConfig.beside(workers), isNull);
     expect(schedCloudCounts(null), isFalse);

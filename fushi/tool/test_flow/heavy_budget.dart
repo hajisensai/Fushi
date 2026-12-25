@@ -36,6 +36,11 @@ enum HeavyKind {
   /// but it is booked, so that the tests and builds that do queue leave it
   /// its memory (sched_policy.dart _slotBar).
   native,
+
+  /// cargo in another repository that is registered here (heavy_commands.dart
+  /// kHeavyGuestRepos). Unlike [native] it queues: several agents review such
+  /// a repository at once, and each cargo takes every core.
+  guest,
   other,
 }
 
@@ -221,6 +226,14 @@ const HeavyNeed _native = HeavyNeed(
   worktreeExclusive: false,
   light: true,
 );
+// Its work tree is not this repository's: no lock is written there. cargo
+// keeps two runs of one target/ apart itself.
+const HeavyNeed _guest = HeavyNeed(
+  kind: HeavyKind.guest,
+  capMb: 16384,
+  bookMb: 8192,
+  worktreeExclusive: false,
+);
 const HeavyNeed _other = HeavyNeed(
   kind: HeavyKind.other,
   capMb: 16384,
@@ -233,8 +246,27 @@ HeavyNeed heavyNeedFor(HeavyKind kind) => switch (kind) {
   HeavyKind.analyze => _analyze,
   HeavyKind.build => _build,
   HeavyKind.native => _native,
+  HeavyKind.guest => _guest,
   HeavyKind.other => _other,
 };
+
+/// What a gate script of another repository takes (heavy_commands.dart
+/// HeavyGuestRepo.scripts): it holds its place without queueing, and starts,
+/// times and caps its own commands.
+const HeavyNeed kHeavyGuestScriptNeed = HeavyNeed(
+  kind: HeavyKind.native,
+  capMb: 16384,
+  bookMb: 4096,
+  worktreeExclusive: false,
+  light: true,
+  capsItsOwnCommands: true,
+);
+
+/// How many runs of [HeavyKind.guest] this machine has going at once, on
+/// [cores] cores: each compiles on all of them. The memory budget and the
+/// regular slots hold them too; this keeps slots free for this repository's
+/// own work. A run that is over in seconds takes a light lane instead.
+int heavyGuestMost(int cores) => cores >= 16 ? 2 : 1;
 
 String _base(String path) {
   final String name = path.replaceAll(r'\', '/').split('/').last.toLowerCase();

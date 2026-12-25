@@ -1150,6 +1150,163 @@ wait "\$pid"
     });
   });
 
+  group('worker_guest.sh', () {
+    late String co;
+    late String commit;
+    late String bin;
+    String git(List<String> args) {
+      final ProcessResult r = Process.runSync('git', <String>[
+        '-C',
+        co,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@localhost',
+        '-c',
+        'core.autocrlf=false',
+        ...args,
+      ]);
+      expect(r.exitCode, 0, reason: '$args: ${r.stderr}');
+      return '${r.stdout}'.trim();
+    }
+
+    /// The commit of a tree with [files], beside the slot's own checkout.
+    String snapshot(Map<String, String> files) {
+      git(<String>['read-tree', '--empty']);
+      for (final MapEntry<String, String> f in files.entries) {
+        File('${workerHome()}/blob').writeAsStringSync(f.value);
+        final String blob = git(<String>[
+          'hash-object',
+          '-w',
+          '${workerHome()}/blob',
+        ]);
+        git(<String>[
+          'update-index',
+          '--add',
+          '--cacheinfo',
+          '100644,$blob,${f.key}',
+        ]);
+      }
+      final String c = git(<String>[
+        'commit-tree',
+        git(<String>['write-tree']),
+        '-m',
+        'x',
+      ]);
+      git(<String>['read-tree', '--empty']);
+      return c;
+    }
+
+    const Map<String, String> files = <String, String>{
+      '.gitignore': 'target/\nfonts/\n',
+      'Cargo.lock': 'lock 1\n',
+      'fetch.mjs': 'x\n',
+      'a/x.rs': '1\n',
+    };
+    setUp(() {
+      co = '${workerHome()}/co';
+      Directory(co).createSync(recursive: true);
+      expect(Process.runSync('git', <String>['init', '-q', co]).exitCode, 0);
+      File('$co/mine.txt').writeAsStringSync('the slot\'s own');
+      Directory('$co/.git/fushi-dist/lock').createSync(recursive: true);
+      File('$co/.git/fushi-dist/lock/owner').writeAsStringSync('$_runA\n');
+      commit = snapshot(files);
+      bin = '${workerHome()}/bin';
+      Directory(bin).createSync();
+      void tool(String name, String body) {
+        File('$bin/$name').writeAsStringSync('#!/usr/bin/env bash\n$body');
+        Process.runSync(bash, <String>['-c', 'chmod +x "$bin/$name"']);
+      }
+
+      tool(
+        'cargo',
+        'echo "cargo \$* in \${PWD##*/} heavy=\$FUSHI_HEAVY files=\$(ls | '
+            'tr "\\n" ,)"\nmkdir -p target\nexit 7\n',
+      );
+      tool('node', 'echo "fetched \$1"\nmkdir -p fonts\ntouch fonts/a\n');
+      tool('rustc', 'echo rustc 1\n');
+    });
+
+    ProcessResult guest(List<String> args) => Process.runSync(
+      bash,
+      <String>[
+        '-c',
+        'export PATH="\$(cd "$bin" && pwd):\$PATH" HOME="${workerHome()}"; '
+            'exec bash tool/dist_test/worker_guest.sh "\$@"',
+        '_',
+        ...args,
+      ],
+      environment: workerScriptEnv(<String, String>{
+        'DIST_CHECKOUT': co,
+        'DIST_TENURE': _runA,
+      }),
+    );
+    List<String> request({
+      String? at,
+      String dir = '.',
+      String verb = 'test',
+    }) => <String>['fushi-layout', at ?? commit, dir, 'fetch.mjs', verb, 'a b'];
+
+    test('refuses what the scheduler never sends', () {
+      for (final List<String> bad in <List<String>>[
+        <String>[],
+        <String>['../x', commit, '.', '-', 'test'],
+        <String>['fushi-layout', 'main', '.', '-', 'test'],
+        <String>['fushi-layout', commit, '../..', '-', 'test'],
+        <String>['fushi-layout', commit, '.', '/etc/x.mjs', 'test'],
+        <String>['fushi-layout', commit, '.', '-', 'run'],
+      ]) {
+        expect(guest(bad).exitCode, 2, reason: '$bad');
+      }
+    });
+
+    test('runs cargo in a checkout of its own with the fetched files, exits as '
+        'it does, and keeps target/ for the next with the same lock file', () {
+      final ProcessResult p = guest(request());
+      expect(p.exitCode, 7, reason: '${p.stdout}${p.stderr}');
+      expect(
+        p.stdout,
+        contains(
+          'cargo test a b in w1 heavy=off files=Cargo.lock,a,fetch.mjs,fonts,',
+        ),
+      );
+      expect('${p.stderr}', contains('fetched fetch.mjs'));
+      final String w = '${workerHome()}/.fushi-dist/guest/fushi-layout/w1';
+      expect(Directory('$w.lock').existsSync(), isFalse);
+      expect(File('$co/mine.txt').existsSync(), isTrue);
+      expect(File('$co/a/x.rs').existsSync(), isFalse);
+
+      File('$w/target/kept').writeAsStringSync('');
+      File('$w/left_over.rs').writeAsStringSync('');
+      final String next = snapshot(<String, String>{
+        ...files,
+        'a/x.rs': '2\n',
+        'b/probe.rs': 'new\n',
+      });
+      expect(guest(request(at: next, dir: 'a')).stdout, contains(' in a '));
+      expect(File('$w/a/x.rs').readAsStringSync().trim(), '2');
+      expect(File('$w/b/probe.rs').existsSync(), isTrue);
+      expect(File('$w/left_over.rs').existsSync(), isFalse);
+      expect(File('$w/target/kept').existsSync(), isTrue);
+
+      final String other = snapshot(<String, String>{
+        ...files,
+        'Cargo.lock': 'lock 2\n',
+      });
+      expect(guest(request(at: other)).exitCode, 7);
+      expect(File('$w/target/kept').existsSync(), isFalse);
+    });
+
+    test('what is missing there is no red', () {
+      File('$bin/node').writeAsStringSync('#!/usr/bin/env bash\nexit 1\n');
+      final ProcessResult p = guest(request());
+      expect(p.exitCode, 78);
+      expect(p.stdout, isEmpty);
+      expect(p.stderr, contains('toolchain: node fetch.mjs failed'));
+      expect(guest(request(at: 'a' * 40)).exitCode, 78);
+    });
+  });
+
   group('worker_analyze.sh', () {
     /// A checkout of its own with the packages the requests name, locked by
     /// run A: a work is a step of the run its lock is for (worker_proc.sh

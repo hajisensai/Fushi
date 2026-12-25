@@ -12,7 +12,10 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// Every Dart source under tool/, path (with `/`) -> text.
 Map<String, String> _toolSources() => <String, String>{
@@ -156,9 +159,14 @@ void main() {
     // (sched_local_checkouts.dart); SchedLocalCheckouts gives that out under
     // its lock.
     expect(
-      RegExp(
-        r'(\w+(?:\.\w+)*)\.start\(r\)',
-      ).allMatches(job).map((RegExpMatch m) => m.group(1)).toSet(),
+      <String?>{
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(
+          DartSource(job).unit,
+        ))
+          if (call.methodName.name == 'start' &&
+              call.argumentList.toSource() == '(r)')
+            call.target?.toSource(),
+      },
       <String>{'local', 'at.executor'},
     );
     expect(
