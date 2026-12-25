@@ -1,12 +1,41 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T06:20:32Z",
+ "generatedAt": "2026-12-25T07:09:59Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "b42b29e7d7b7e49529844f9661d917df682aef41",
-  "seq": 40247
+  "sha": "0a84744aa186b6b29657457bd468e7631d017697",
+  "seq": 40289
  },
  "builds": [
+  {
+   "seq": 40247,
+   "version": "3.4.2",
+   "sha": "b42b29e7d7b7e49529844f9661d917df682aef41",
+   "unknown": false,
+   "publishedAt": "2026-12-25T07:09:37Z",
+   "testflight": true,
+   "baseSeq": 40245,
+   "prs": [
+    5839
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168244"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 40245,
    "version": "3.4.2",
@@ -78,8 +107,8 @@
    "version": "3.4.2",
    "sha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
    "unknown": false,
-   "publishedAt": "2026-12-25T02:49:37Z",
-   "testflight": true,
+   "publishedAt": "2026-12-25T02:17:31Z",
+   "testflight": false,
    "baseSeq": 39842,
    "prs": [
     5826
@@ -91,41 +120,44 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
     }
    }
   }
  ],
  "pending": {
-  "headSha": "b42b29e7d7b7e49529844f9661d917df682aef41",
-  "headSeq": 40247,
+  "headSha": "0a84744aa186b6b29657457bd468e7631d017697",
+  "headSeq": 40289,
   "prs": [
-   5839
+   5835
   ],
   "direct": [],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168244"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51740448589"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51740448570"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51740448570"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51740448570"
    }
   }
  },
@@ -155,6 +187,15 @@
    "mergedAt": "2026-12-25T03:53:44Z",
    "additions": 25159,
    "deletions": 2227,
+   "labels": []
+  },
+  "5835": {
+   "number": 5835,
+   "title": "集成第三批：视频与下载 5 个 PR",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T06:34:05Z",
+   "additions": 21241,
+   "deletions": 2696,
    "labels": []
   },
   "5839": {
