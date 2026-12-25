@@ -1941,6 +1941,7 @@
   "srs_trust_confirm_title": "$device vertrouwen?",
   "srs_trust_device_id": "Apparaat-ID $id",
   "srs_trust_first_seen": "Eerst gezien $time",
+  "srs_trust_history_held": "Totdat je het vertrouwt, worden kaarten en herhalingsgeschiedenis die het uit een oudere versie heeft meegenomen, en de afbeeldingen en audio ervan, niet naar dit apparaat gesynchroniseerd.",
   "srs_trust_pending_body": "Dit apparaat synchroniseerde voor het eerst toen deze bibliotheek al gegevens had. Zijn bewerkingen en herhalingen worden toegepast; zijn ${deletes} verwijderingen en ${purges} permanente verwijderingen worden achtergehouden tot je bevestigt dat het van jou is.",
   "srs_trust_rejected_body": "Je hebt dit apparaat geweigerd. Zijn ${deletes} verwijderingen en ${purges} permanente verwijderingen blijven op dit apparaat achtergehouden; zijn andere wijzigingen worden nog steeds gesynchroniseerd.",
   "srs_trust_rejected_toast": "$device geweigerd; de verwijderingen blijven achtergehouden",
