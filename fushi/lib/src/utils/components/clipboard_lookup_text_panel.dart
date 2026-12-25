@@ -408,7 +408,7 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
       );
     }
     final ThemeData theme = Theme.of(context);
-    // BUG-442 / BUG-6391：仍按 kMaxLookupInputChars 截断字素簇（与后缀真值同一上限），
+    // BUG-442 / BUG-6504：仍按 kMaxLookupInputChars 截断字素簇（与后缀真值同一上限），
     // 并整段交给单一 `Text.rich` 塑形（不再逐字建 widget 塞进 Wrap）：阿拉伯 / 波斯文
     // 保持连写、成对标点镜像与 UAX#9 换行重排，同时彻底消除逐字千级 widget 节点开销。
     final List<String> chars = sourceLookupStripGraphemes(trimmed);

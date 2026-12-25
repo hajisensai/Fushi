@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
-/// 整段塑形可查词文本的共享几何与装饰原语（BUG-6391）。
+/// 整段塑形可查词文本的共享几何与装饰原语（BUG-6504）。
 ///
 /// 纯布局与绘制层，与设计系统（M3E / Cupertino）无关。
 ///

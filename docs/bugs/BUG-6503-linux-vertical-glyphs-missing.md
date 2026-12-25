@@ -1,4 +1,4 @@
-## BUG-6391 · Linux 竖排的标点、长音符、破折号画成横排形
+## BUG-6503 · Linux 竖排的标点、长音符、破折号画成横排形
 - **报告**：2026-12-23（Linux 用户截图，正文字体为手写体）：竖排正文里 、。 落在字格左下、「」是横排形、ー 是横线。
 - **真实性**：✅ 真 bug，只在 Linux。竖排字形靠字体的 OpenType `vert`，要由引擎在竖排时打开。Blink（Windows / Android）自己开；Linux 用的 WPE WebKit 不开：Skia 后端 `Source/WebCore/platform/graphics/skia/ComplexTextControllerSkia.cpp` 整形时只带 CSS 显式要求的特性，旧 HarfBuzz 后端 `ComplexTextControllerHarfBuzz.cpp` 里「竖排就加 vert / vrt2」那一段没有搬过来（随包的 wpewebkit 2.52.5 与上游 main 都没有）。本仓一侧 `fushi/lib/src/reader/reader_content_styles.dart:909` 只在开了「竖排比例字距」时才写 `font-feature-settings`，从不显式要 `vert`。BUG-3606 的随包标点子集也靠 `vert` 出竖排形，所以在 Linux 上照样失效；换字体也没用。实测（同一页面、同样的阅读器排版属性，Klee One / Shippori Mincho / Noto Sans JP）：WebKitGTK 2.54.5 上 、。「」（）ー — → ＝ 〜 全是横排形，显式写 `'vert' 1` 后全部正确；Windows 桌面 Chromium 本来就正确。
 - **[x] ① 已修复** — 新增 `fushi/lib/src/reader/vertical_glyph_features.dart`（`VerticalGlyphFeatures`），作为所有竖排 WebView 画面 `font-feature-settings` 的唯一出处，Linux 竖排写 `'vert' 1`：正文三种布局、歌词竖排、片段导出竖排画面、词典翻阅竖排整条阅读（`popup.js` 收宿主下发的 `verticalFeatures`，脚本沙箱 frame 同样写）。其它平台与横排输出不变。书内样式表里自己转回横排的块补 `font-feature-settings: normal`，免得继承 `vert` 后横排的 ー 变竖。
