@@ -8,16 +8,6 @@
   "notes": "Automated desktop debug-channel build from develop @ b2a2fd5. Push releases are always prerelease and never Latest.",
   "assets": [
     {
-      "name": "fushi-3.4.2-debug.39774-ios.ipa",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39774-ios.ipa",
-      "releaseSequence": 39774,
-      "tag": "v3.4.2-debug.39774+811fcb4",
-      "version": "3.4.2-debug.39774",
-      "size": 108705866,
-      "sha256": "8a769ea2ef0d517c237e67eb60c69a74a9b2f498d2c401f43ca6ae3a06506b18",
-      "dbSchemaVersion": 191
-    },
-    {
       "name": "fushi-3.4.2-debug.39774-linux-x86_64.flatpak",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39774-linux-x86_64.flatpak",
       "releaseSequence": 39774,
@@ -28,26 +18,6 @@
       "dbSchemaVersion": 191
     },
     {
-      "name": "fushi-3.4.2-debug.39774-macos-arm64.dmg",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39774-macos-arm64.dmg",
-      "releaseSequence": 39774,
-      "tag": "v3.4.2-debug.39774+811fcb4",
-      "version": "3.4.2-debug.39774",
-      "size": 312438142,
-      "sha256": "76b66c3386671c1eeb2087763c128a8b94b2f924fd6f7de9caff1b7fe92e0ed4",
-      "dbSchemaVersion": 191
-    },
-    {
-      "name": "fushi-3.4.2-debug.39774-macos-arm64.zip",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39774-macos-arm64.zip",
-      "releaseSequence": 39774,
-      "tag": "v3.4.2-debug.39774+811fcb4",
-      "version": "3.4.2-debug.39774",
-      "size": 295762168,
-      "sha256": "99b4bff2ee8b5edf6d9aae82fd502285f6b225642c3443511af0081f1ba0453f",
-      "dbSchemaVersion": 191
-    },
-    {
       "name": "fushi-3.4.2-debug.39842-b2a2fd5-debug.apk",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39842-b2a2fd5-debug.apk",
       "releaseSequence": 39842,
@@ -55,6 +25,36 @@
       "version": "3.4.2-debug.39842",
       "size": 307467385,
       "sha256": "b32c0b4cb4f96dffdaf5dc208c1bb8d285496b0ecd86c722fae788bbffc131e8",
+      "dbSchemaVersion": 191
+    },
+    {
+      "name": "fushi-3.4.2-debug.39842-ios.ipa",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39842-ios.ipa",
+      "releaseSequence": 39842,
+      "tag": "v3.4.2-debug.39842+b2a2fd5",
+      "version": "3.4.2-debug.39842",
+      "size": 108820406,
+      "sha256": "124ef3fd670ccd72ecbc9f8e1e9f501c7a4f4c099cf39f8fac9b971b08d45908",
+      "dbSchemaVersion": 191
+    },
+    {
+      "name": "fushi-3.4.2-debug.39842-macos-arm64.dmg",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39842-macos-arm64.dmg",
+      "releaseSequence": 39842,
+      "tag": "v3.4.2-debug.39842+b2a2fd5",
+      "version": "3.4.2-debug.39842",
+      "size": 312546998,
+      "sha256": "1b368d35b27aea9d71858679234f9f88afea9dc6cce31e3d985021219794e250",
+      "dbSchemaVersion": 191
+    },
+    {
+      "name": "fushi-3.4.2-debug.39842-macos-arm64.zip",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39842-macos-arm64.zip",
+      "releaseSequence": 39842,
+      "tag": "v3.4.2-debug.39842+b2a2fd5",
+      "version": "3.4.2-debug.39842",
+      "size": 295862359,
+      "sha256": "1efcbd9451aa54a1e60afe0e796e638e5c64da2cf749407cb5592e3a9893e0e0",
       "dbSchemaVersion": 191
     },
     {
