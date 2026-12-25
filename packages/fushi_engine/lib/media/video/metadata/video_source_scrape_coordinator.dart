@@ -3760,21 +3760,17 @@ class VideoSourceScrapeCoordinator
   ) {
     final String? stored = storedEntries[localSeason]?.id;
     if (stored == null || stored == primaryLookup.externalId) return null;
-    final List<int> own = <int>[
+    final int? own = videoEntrySeasonOf(<int, String?>{
       for (final MapEntry<int, StoredSeasonEntry> entry
           in storedEntries.entries)
-        if (entry.value.id == primaryLookup.externalId) entry.key,
-    ];
+        entry.key: entry.value.id,
+    }, primaryLookup.externalId);
     final List<int> unnamed = <int>[
       for (final MapEntry<int, StoredSeasonEntry> entry
           in storedEntries.entries)
         if (entry.value.id == null) entry.key,
     ];
-    return own.isNotEmpty
-        ? own.reduce(math.min)
-        : unnamed.isNotEmpty
-        ? unnamed.reduce(math.min)
-        : 1;
+    return own ?? (unnamed.isNotEmpty ? unnamed.reduce(math.min) : 1);
   }
 
   /// 主源这一轮没拿到的季（不在 [fetched] 里）只剩补充资料说话：库里已有的集名、播出日仍以

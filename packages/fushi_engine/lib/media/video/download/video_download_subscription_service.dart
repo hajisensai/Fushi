@@ -1532,7 +1532,8 @@ _SubscriptionLogicalItem? _logicalItem(
   // 用户要的季可能按发布组的编号说，也可能按资料的编号说（资料把两季并成了一季）；还可能就是
   // 当初从标题末尾的数字读出来的。对上一种就是要的那一季。
   if (subscription.season case final int wanted
-      when wanted != season &&
+      when presence.releaseSeasons.requestedSeasonOf(parsed, wanted) !=
+              season &&
           wanted != parsed.trailingSeason &&
           wanted != item?.season) {
     return null;

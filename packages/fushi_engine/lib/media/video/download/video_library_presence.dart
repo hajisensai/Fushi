@@ -15,6 +15,8 @@ import 'package:fushi_engine/media/video/download/video_release_seasons.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_identity_policy.dart'
+    show videoEntrySeasonOf;
 import 'package:fushi_engine/media/video/scraper/work_names.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
@@ -114,14 +116,25 @@ class VideoEpisodeNumbering {
 
   /// 发布编号 `(season, episode)` 对应的规范 `(季, 集)`。[clue] 是发布名末尾的裸数字
   /// （[VideoReleaseSeasons.clueOf]），没有时为 null。
+  ///
+  /// 先找正好是这一集的锚点：同名的，数字就是季号时再加上那一季的；都没有才沿用偏移。
   (int, int) canonicalOf(int season, int episode, {(String, int)? clue}) {
-    final List<_NumberingAnchor>? anchors =
-        _anchorsByClue[clue] ?? _anchorsBySeason[season];
+    final List<_NumberingAnchor>? named = _anchorsByClue[clue];
+    final List<_NumberingAnchor>? bySeason = _anchorsBySeason[season];
+    for (final List<_NumberingAnchor>? group in <List<_NumberingAnchor>?>[
+      named,
+      if (named == null || clue?.$2 == season) bySeason,
+    ]) {
+      for (final _NumberingAnchor anchor
+          in group ?? const <_NumberingAnchor>[]) {
+        if (anchor.releaseEpisode == episode) return anchor.canonical;
+      }
+    }
+    final List<_NumberingAnchor>? anchors = named ?? bySeason;
     if (anchors == null || anchors.isEmpty) return (season, episode);
     _NumberingAnchor? below;
     _NumberingAnchor? above;
     for (final _NumberingAnchor anchor in anchors) {
-      if (anchor.releaseEpisode == episode) return anchor.canonical;
       if (anchor.releaseEpisode < episode) {
         below = anchor;
       } else {
@@ -332,6 +345,13 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
         <String>[for (final VideoDownloadJobRow job in jobs.values) job.title],
       ],
     ),
+    ownSeason: facts.ownSeason,
+    hasFirstSeason:
+        facts.ownSeason != 1 &&
+        seasons.any(
+          (VideoMetadataSeasonEpisodes season) =>
+              season.season.seasonNumber == 1,
+        ),
   );
   final _LibraryNumbering library = _libraryNumbering(
     books: books,
@@ -386,6 +406,10 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     // 任务文件的集号是发布组编号（整理器从种子里的文件名解析）。
     if (clue == null) {
       library.claim(season, episode);
+      // 没写季号的，当时放在哪一季是默认的；现在认得出作品自己是第几季，那一集也算已有。
+      if (name.season == null) {
+        library.claim(releaseSeasons.seasonOf(name), episode);
+      }
       continue;
     }
     // 季号当时可能是从末尾裸数字读出来的：落在哪一季、现在按名字读是哪一季，都算已有。文件
@@ -428,6 +452,7 @@ class _WorkNumbering {
     required this.anidbIds,
     required this.anidbIdsBySeason,
     required this.listedSeasons,
+    required this.ownSeason,
   });
 
   factory _WorkNumbering.of({
@@ -460,7 +485,26 @@ class _WorkNumbering {
                         row.provider == 'tmdb',
                   ),
         );
+    final VideoMetadataProviderIdentityRow? entry = workIdentities
+        .where(
+          (VideoMetadataProviderIdentityRow row) =>
+              row.isPrimary && _entryProviders.contains(row.provider),
+        )
+        .firstOrNull;
+    final int? own = entry == null
+        ? null
+        : videoEntrySeasonOf(<int, String?>{
+            for (final VideoMetadataSeasonRow season in regular)
+              season.seasonNumber: seasonIdentities[season.id]
+                  ?.where(
+                    (VideoMetadataProviderIdentityRow row) =>
+                        row.provider == entry.provider,
+                  )
+                  .firstOrNull
+                  ?.externalId,
+          }, entry.externalId);
     return _WorkNumbering._(
+      ownSeason: own ?? 1,
       anidbIds: anidbOf(workIdentities),
       anidbIdsBySeason: <int, Set<int>>{
         for (final VideoMetadataSeasonRow season in regular)
@@ -478,6 +522,17 @@ class _WorkNumbering {
     );
   }
 
+  /// 一季一个条目的资料源：作品的 id 是某一季的，季行上记着同一个 id。
+  static final Set<String> _entryProviders = <String>{
+    VideoMetadataProviderKind.anidb.name,
+    VideoMetadataProviderKind.mal.name,
+    VideoMetadataProviderKind.anilist.name,
+    VideoMetadataProviderKind.bangumi.name,
+  };
+
+  /// 作品自己是卡片上的第几季；季行上没记着的按第 1 季。
+  final int ownSeason;
+
   /// 作品自己的 AniDB 条目。
   final Set<int> anidbIds;
 
@@ -487,26 +542,25 @@ class _WorkNumbering {
   /// 作品一共有哪几季；资料没给全时为 null。
   final Set<int>? listedSeasons;
 
-  /// 路径上写着第 [season] 季的文件，其实是第 1 季的：true / false = 说得出，null = 说不出。
+  /// 路径上写着第 [season] 季的文件，其实是作品自己那一季（[ownSeason]）的：true / false = 说得出，null = 说不出。
   /// [carried] 是作品名里带着这个数字；没带的，季号不会是从名字里来的。
   bool? misread(
     int season,
     AnidbFileIdentityRow? anidb, {
     required bool carried,
   }) {
+    final Set<int>? listed = listedSeasons;
+    // 资料里真有第 [season] 季，写着的就是它：整部剧只有一个 AniDB 条目时，各季文件的身份都一样。
+    if (listed != null && listed.contains(season)) return false;
     // 文件内容查出来的条目比路径可靠。一个条目自己从第 1 集编起，没有季号；卡片把它排成第几季，
     // 可能就是照这个写错的路径排的，所以先看是不是作品自己的条目。
     if (anidb?.anidbAnimeId case final int anime
         when anidbIds.isNotEmpty ||
             anidbIdsBySeason.values.any((Set<int> ids) => ids.isNotEmpty)) {
       return (carried && anidbIds.contains(anime)) ||
-          (anidbIdsBySeason[1]?.contains(anime) ?? false);
+          (anidbIdsBySeason[ownSeason]?.contains(anime) ?? false);
     }
-    final Set<int>? listed = listedSeasons;
-    return carried &&
-            listed != null &&
-            listed.contains(1) &&
-            !listed.contains(season)
+    return carried && listed != null && listed.contains(ownSeason)
         ? true
         : null;
   }
@@ -572,8 +626,10 @@ _LibraryNumbering _libraryNumbering({
   /// 文件作证——真的第 5 季和误放的可以在同一个目录里。都没有的与真的第 N 季分不出来，按真的算
   /// （BUG-6452 已拍板）。依据：
   ///
+  /// 写着的就是作品自己那一季的（条目 `Show 2` 在卡片上是第 2 季）不是误放。
+  ///
   /// 1. 发布名（下载任务记着的）末尾的数字是作品名，文件却在那个数字的季里、集号相同；
-  /// 2. 路径写着第 N 季，刮削却绑在第 1 季的同一集，而作品名里就带着 N；
+  /// 2. 路径写着第 N 季，刮削却绑在作品自己那一季的同一集，而作品名里就带着 N；
   /// 3. 任务记录删了，订阅条目还记着那条发布；
   /// 4. 文件的 AniDB 身份、资料的季表（[_WorkNumbering.misread]）。
   bool misplaced(_LibraryFile file) {
@@ -581,7 +637,8 @@ _LibraryNumbering _libraryNumbering({
         file.canonical ?? (file.bound == null ? file.pathKey?.key : null);
     if (at == null) return false;
     if (file.clue case final VideoSeasonHint clue) {
-      return at == (clue.season, file.releaseKey!.episode) &&
+      return clue.season != seasons.ownSeason &&
+          at == (clue.season, file.releaseKey!.episode) &&
           !seasons.isSeason(clue.title, clue.season);
     }
     // 当初的发布名记着、又没有末尾裸数字的，季号是明写的。
@@ -589,7 +646,9 @@ _LibraryNumbering _libraryNumbering({
     final LocalEpisodeKey? key = file.pathKey;
     final int? season = key?.statedSeason;
     if (key == null || season == null || season <= 1) return false;
-    if (at == (1, key.episode)) return seasons.names.mentions(season);
+    if (season == seasons.ownSeason) return false;
+    if (at == (seasons.ownSeason, key.episode))
+      return seasons.names.mentions(season);
     if (at != key.key) return false;
     return releasedAs.contains(key.key) ||
         (facts.misread(
@@ -644,7 +703,9 @@ _LibraryNumbering _libraryNumbering({
       continue;
     }
     anchors.add((
-      release: (hint == null ? release : release.confirmHint(hint)).key,
+      release: hint == null
+          ? file.releaseSlot(seasons)!
+          : release.confirmHint(hint).key,
       canonical: canonical,
     ));
   }
@@ -658,11 +719,11 @@ _LibraryNumbering _libraryNumbering({
     if (release == null) continue;
     final VideoSeasonHint? clue = file.clue;
     if (misplacedFiles.contains(file)) {
-      // 两种编号都算已有：写着的那一季，和本来的第 1 季。
+      // 两种编号都算已有：写着的那一季，和作品自己的那一季。
       final int season = clue?.season ?? file.pathKey!.season;
       library.keys.add(videoEpisodeKey(season, release.episode));
       library.claim(
-        1,
+        seasons.ownSeason,
         release.episode,
         clue: clue == null
             ? null
@@ -679,12 +740,12 @@ _LibraryNumbering _libraryNumbering({
               : provenHints.contains((hint.title, hint.season)),
         )
         .firstOrNull;
-    final LocalEpisodeKey key = hint == null
-        ? release
-        : release.confirmHint(hint);
+    final (int season, int episode) = hint == null
+        ? file.releaseSlot(seasons)!
+        : release.confirmHint(hint).key;
     library.claim(
-      key.season,
-      key.episode,
+      season,
+      episode,
       clue: clue == null
           ? null
           : VideoReleaseSeasons.clueKey(clue.title, clue.season),
@@ -728,6 +789,23 @@ class _LibraryFile {
     final LocalEpisodeKey key when key.hint?.fromFileName ?? false => key,
     _ => pathKey,
   };
+
+  /// [releaseKey] 的编号，季号没写的与发布名同一口径（[VideoReleaseSeasons.seasonOf]），免得同名
+  /// 的新发布对不上。
+  (int, int)? releaseSlot(VideoReleaseSeasons seasons) {
+    final LocalEpisodeKey? key = releaseKey;
+    if (key == null || key.statedSeason != null || seasons.ownSeason == 1) {
+      return key?.key;
+    }
+    return (
+      seasons.seasonOf(
+        parseVideoFilename(
+          identical(key, pathKey) ? p.posix.basename(path) : releaseName!,
+        ),
+      ),
+      key.episode,
+    );
+  }
 
   /// 绑到的最早一集。
   late final (int, int)? canonical = bound == null || bound!.isEmpty

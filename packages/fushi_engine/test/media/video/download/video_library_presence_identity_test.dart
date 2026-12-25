@@ -6,6 +6,7 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_library_presence.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:test/test.dart';
 
 /// 同一部作品在别的资料源身份下下过的集也算已有（BUG-6452 复核）。
@@ -119,4 +120,103 @@ void main() {
       <String>{'S01E01', 'S01E02'},
     );
   });
+
+  // 一季一个条目的资料源：条目自己在卡片上不一定是第 1 季，没写季号的发布按它自己那一季。
+  for (final (
+        String what,
+        String provider,
+        List<(int, String?)> seasons,
+        Map<String, int> expected,
+      )
+      in <(String, String, List<(int, String?)>, Map<String, int>)>[
+        (
+          '卡片上另有第 1 季',
+          'mal',
+          <(int, String?)>[(1, '10'), (2, '11')],
+          <String, int>{'Second Arc - 03': 2, 'Show - 03': 1, 'Show S02E03': 2},
+        ),
+        (
+          '卡片上只有它',
+          'anilist',
+          <(int, String?)>[(2, '11')],
+          <String, int>{'Second Arc - 03': 2, 'Show - 03': 2},
+        ),
+        (
+          '季行没记条目',
+          'anilist',
+          <(int, String?)>[(2, null)],
+          <String, int>{'Second Arc - 03': 1},
+        ),
+        (
+          '整部剧一个 id 的资料源：季行的 id 不是条目',
+          'tmdb',
+          <(int, String?)>[(1, '10'), (2, '11')],
+          <String, int>{'Second Arc - 03': 1},
+        ),
+      ]) {
+    test('作品自己是第几季：$what', () async {
+      final int workId = await db.upsertVideoMetadataWork(
+        VideoMetadataWorksCompanion.insert(
+          collectionId: Value<int?>(
+            await db.createMediaCollection('c', collectionType: 'playlist'),
+          ),
+          mediaType: 'tv',
+          title: 'Second Arc',
+          updatedAt: 1,
+        ),
+      );
+      VideoMetadataProviderIdentitiesCompanion identity(
+        String key,
+        String id, {
+        int? seasonId,
+        bool primary = false,
+      }) => VideoMetadataProviderIdentitiesCompanion.insert(
+        identityKey: key,
+        seasonId: Value<int?>(seasonId),
+        provider: provider,
+        externalId: id,
+        isPrimary: Value<bool>(primary),
+        updatedAt: 1,
+      );
+      await db.replaceVideoMetadataProviderIdentities(
+        workId: workId,
+        identities: <VideoMetadataProviderIdentitiesCompanion>[
+          identity('work:$workId', '11', primary: true),
+        ],
+      );
+      await db
+          .replaceVideoMetadataSeasons(workId, <VideoMetadataSeasonsCompanion>[
+            for (final (int number, _) in seasons)
+              VideoMetadataSeasonsCompanion.insert(
+                workId: workId,
+                seasonNumber: number,
+                updatedAt: 1,
+              ),
+          ]);
+      for (final VideoMetadataSeasonRow row in await db.getVideoMetadataSeasons(
+        workId,
+      )) {
+        await db.replaceVideoMetadataProviderIdentities(
+          seasonId: row.id,
+          identities: <VideoMetadataProviderIdentitiesCompanion>[
+            for (final (int number, String? id) in seasons)
+              if (number == row.seasonNumber && id != null)
+                identity('season:${row.id}', id, seasonId: row.id),
+          ],
+        );
+      }
+      final VideoLibraryPresence presence = await resolveVideoLibraryPresence(
+        db,
+        metadataProvider: provider,
+        externalId: '11',
+        mediaKind: VideoMetadataMediaKind.tv,
+      );
+      expect(<String, int>{
+        for (final String name in expected.keys)
+          name: presence.releaseSeasons.seasonOf(
+            parseVideoFilename('[Sub] $name.mkv'),
+          ),
+      }, expected);
+    });
+  }
 }

@@ -656,12 +656,14 @@ class VideoDownloadOrganizer {
         episodeNumber = parsed.episode;
         if (episodeNumber != null) {
           // 季号证据的优先级：文件名 > 所在季目录（只在多目录合集包里取，见
-          // [_packSeasonLayout]）> 任务的默认季。
+          // [_packSeasonLayout]）> 任务的默认季 > 作品自己那一季。
           seasonNumber =
               request.releaseSeasons.writtenSeasonOf(parsed) ??
               layout.directorySeasonByIndex[file.index] ??
-              request.defaultSeasonNumber ??
-              1;
+              request.releaseSeasons.seasonOf(
+                parsed,
+                requested: request.defaultSeasonNumber,
+              );
         }
       }
       if (siblingWork) {

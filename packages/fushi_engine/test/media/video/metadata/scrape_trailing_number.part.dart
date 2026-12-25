@@ -166,7 +166,7 @@ void _trailingNumber(_Harness Function() harness) {
       });
     }
 
-    // 正名是别的语言，名字里就有这个数字：有定论，不发说明。
+    // 正名是别的语言，名字里就有这个数字：只是有理由相信，默认第 1 季、留待核对。
     for (final (String title, String name) in <(String, String)>[
       ('巴比伦5号', 'Babylon 5'),
       ('怪獸八號', 'Kaiju No. 8'),
@@ -181,18 +181,19 @@ void _trailingNumber(_Harness Function() harness) {
           'S1E1 ← book-0',
           'S1E2 ← book-1',
         ]);
-        expect(harness().notes.where((String n) => n.contains('写着第')), isEmpty);
+        expect(
+          harness().notes.where((String n) => n.contains('写着第')),
+          hasLength(1),
+        );
       });
     }
 
-    // 正名里碰巧有别的数：仍未定，和第 1 季撞号就按写着的季号。碰巧有同一个数的和 `怪獣8号`
-    // 分不出来：按作品名算，两组争第 1 季，只绑得上一组（已知局限）。
-    for (final (String title, String name, bool separate)
-        in <(String, String, bool)>[
-          ('86―エイティシックス―', '86 EIGHTY-SIX', true),
-          ('第2の人生', 'X', false),
-        ]) {
-      test('$title：$name 与 $name 2 同在', () async {
+    // 正名里碰巧有别的数、或碰巧同一个数：都只是线索，和第 1 季撞号就按写着的季号。
+    for (final (String title, String name) in <(String, String)>[
+      ('86―エイティシックス―', '86 EIGHTY-SIX'),
+      ('第2の人生', 'X'),
+    ]) {
+      test('$title：$name 与 $name 2 各归各季', () async {
         await scrape(
           <String>[
             for (final String each in <String>[name, '$name 2'])
@@ -201,19 +202,10 @@ void _trailingNumber(_Harness Function() harness) {
           title: title,
           seasonCount: 2,
         );
-        final List<String> bound = await harness().boundKeys();
-        if (separate) {
-          expect(bound, <String>[
-            for (int e = 1; e <= 3; e++) 'S1E$e ← book-${e - 1}',
-            for (int e = 1; e <= 3; e++) 'S2E$e ← book-${e + 2}',
-          ]);
-        } else {
-          expect(bound.map((String key) => key.split(' ').first), <String>[
-            'S1E1',
-            'S1E2',
-            'S1E3',
-          ]);
-        }
+        expect(await harness().boundKeys(), <String>[
+          for (int e = 1; e <= 3; e++) 'S1E$e ← book-${e - 1}',
+          for (int e = 1; e <= 3; e++) 'S2E$e ← book-${e + 2}',
+        ]);
       });
     }
 
