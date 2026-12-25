@@ -21,8 +21,6 @@ import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart'
     show SrsCountTriple;
-import 'package:fushi/src/utils/components/fushi_poster_block.dart'
-    show fushiPosterColors, fushiPosterHue;
 import 'package:fushi/src/pages/implementations/srs/srs_edit_history_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_remote_review_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -1482,9 +1480,9 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    // 设计稿 11-20 #17：远程卡组行就是本机卡组行（同一个 _DeckRow、同一套色块外壳），只是数据源换成
-    // 主机快照；色块按牌组名取色（与本机同名牌组同色）；列表底部让出底部工具栏与悬浮按钮。
-    testWidgets('「已配对设备」的牌组行与本机同一套色块行：计数装在药丸里、同名同色，列表底部让出工具栏和悬浮按钮', (
+    // 设计稿 11-20 #17：远程卡组行就是本机卡组行（同一个 _DeckRow、同一张牌组表），只是数据源换成
+    // 主机快照；列表底部让出底部工具栏与悬浮按钮。
+    testWidgets('「已配对设备」的牌组行与本机同一套牌组表的行，列表底部让出工具栏和悬浮按钮', (
       WidgetTester tester,
     ) async {
       final _Host host = (await tester.runAsync(
@@ -1543,7 +1541,7 @@ void main() {
         ValueKey<String>('srs-paired-deck-host-1-$parentId'),
       );
       expect(row, findsOneWidget);
-      // 行组件就是本机牌组树用的那一个，且走色块外壳（不是分段卡）。
+      // 行组件就是本机牌组树用的那一个，且走牌组表的行（不是分段卡）。
       final Finder deckRow = find.descendant(
         of: row,
         matching: find.byWidgetPredicate(
@@ -1552,39 +1550,24 @@ void main() {
       );
       expect(deckRow, findsOneWidget);
       expect(
-        find.descendant(of: row, matching: find.byType(SrsDeckCountChips)),
+        find.descendant(of: row, matching: find.byType(SrsDeckCountCells)),
         findsOneWidget,
-        reason: '三个计数装在药丸 chip 里',
+        reason: '三个计数用牌组表的计数列',
       );
       expect(
         find.descendant(of: row, matching: find.byType(SrsCountTriple)),
         findsNothing,
         reason: '不再是分段卡行的裸数字',
       );
-      // 色块按牌组名取色：与本机同名牌组的色块 / 海报同一个色相键。
-      final Finder band = find.byKey(
-        ValueKey<String>('srs-paired-band-host-1-$parentId'),
-      );
-      expect(band, findsOneWidget);
-      final Color fill =
-          (tester
-                      .widget<DecoratedBox>(
-                        find
-                            .descendant(
-                              of: band,
-                              matching: find.byType(DecoratedBox),
-                            )
-                            .first,
-                      )
-                      .decoration
-                  as ShapeDecoration)
-              .color!;
       expect(
-        fill,
-        fushiPosterColors(
-          tester.element(band),
-          fushiPosterHue('srs-deck:Parent'),
-        ).container,
+        find.ancestor(
+          of: row,
+          matching: find.byWidgetPredicate(
+            (Widget w) => w.runtimeType.toString() == '_SrsDeckTable',
+          ),
+        ),
+        findsOneWidget,
+        reason: '主机的牌组和本机一样排在一张牌组表里',
       );
 
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1663,17 +1646,14 @@ void main() {
         reason: '组默认收起',
       );
 
-      // 展开：主机的牌组按树画，子牌组带层级竖线，父牌组能收起 / 展开子牌组。
+      // 展开：主机的牌组按树画，子牌组缩进，父牌组能收起 / 展开子牌组。
       await tester.tap(header);
       await settle(tester);
       expect(inRow(parentId, find.text('Parent')), findsOneWidget);
       expect(inRow(childId, find.text('Child')), findsOneWidget);
       expect(
-        inRow(
-          childId,
-          find.byKey(ValueKey<String>('srs-deck-indent-$childId')),
-        ),
-        findsOneWidget,
+        tester.getTopLeft(inRow(childId, find.text('Child'))).dx,
+        greaterThan(tester.getTopLeft(inRow(parentId, find.text('Parent'))).dx),
         reason: '子牌组带层级缩进（树），不是平铺',
       );
       final Finder toggle = inRow(

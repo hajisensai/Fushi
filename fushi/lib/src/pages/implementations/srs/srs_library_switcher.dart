@@ -28,6 +28,7 @@ class SrsLibrarySwitcher extends StatelessWidget {
     super.key,
     required this.libraries,
     required this.onChoiceChanged,
+    this.inline = false,
   });
 
   /// 此刻的复习库解析结果。
@@ -36,48 +37,51 @@ class SrsLibrarySwitcher extends StatelessWidget {
   /// 用户切了库：新的选择（写进 [srsLibraryChoiceProvider]）；null = 跟着激活配置。
   final ValueChanged<String?> onChoiceChanged;
 
+  /// 排在页名旁：不写「复习库」标签（读屏仍报），宽度按内容。
+  final bool inline;
+
   @override
   Widget build(BuildContext context) {
     if (!libraries.switchable) return const SizedBox.shrink();
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    // 组合名可能很长、库可能不止两三份：横向滚动，分段按内容取宽（无界宽，见 [adaptiveSegmentedButton]）。
+    final Widget segments = HorizontalDragScrollable(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: adaptiveSegmentedButton<String>(
+          context: context,
+          segments: <ButtonSegment<String>>[
+            for (final SrsLibraryEntry e in libraries.entries)
+              ButtonSegment<String>(
+                value: e.uid,
+                label: Text(srsLibraryEntryLabel(e)),
+              ),
+          ],
+          selected: <String>{libraries.viewedUid},
+          onSelectionChanged: (Set<String> next) {
+            if (next.isEmpty) return;
+            final String uid = next.first;
+            // 选回激活配置的库 = 跟着激活配置走（切配置时随之换库）。
+            onChoiceChanged(uid == libraries.activeUid ? null : uid);
+          },
+        ),
+      ),
+    );
     return Semantics(
       container: true,
       label: t.srs_library_switch_label,
-      child: Row(
-        children: <Widget>[
-          Text(
-            t.srs_library_switch_label,
-            style: Theme.of(context).textTheme.labelLarge,
-          ),
-          SizedBox(width: tokens.spacing.gap),
-          Expanded(
-            // 组合名可能很长、库可能不止两三份：横向滚动，分段按内容取宽（无界宽，见
-            // [adaptiveSegmentedButton]）。
-            child: HorizontalDragScrollable(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: adaptiveSegmentedButton<String>(
-                  context: context,
-                  segments: <ButtonSegment<String>>[
-                    for (final SrsLibraryEntry e in libraries.entries)
-                      ButtonSegment<String>(
-                        value: e.uid,
-                        label: Text(srsLibraryEntryLabel(e)),
-                      ),
-                  ],
-                  selected: <String>{libraries.viewedUid},
-                  onSelectionChanged: (Set<String> next) {
-                    if (next.isEmpty) return;
-                    final String uid = next.first;
-                    // 选回激活配置的库 = 跟着激活配置走（切配置时随之换库）。
-                    onChoiceChanged(uid == libraries.activeUid ? null : uid);
-                  },
+      child: inline
+          ? segments
+          : Row(
+              children: <Widget>[
+                Text(
+                  t.srs_library_switch_label,
+                  style: Theme.of(context).textTheme.labelLarge,
                 ),
-              ),
+                SizedBox(width: tokens.spacing.gap),
+                Expanded(child: segments),
+              ],
             ),
-          ),
-        ],
-      ),
     );
   }
 }
