@@ -350,12 +350,11 @@ void main() {
 
   // 大盘直接挂在受管区域上、或受管区域链到大盘的根：盘根有 root 专属的 lost+found。
   group('受管区域就是一块卷的根：操作系统的目录不进包、还原不碰', () {
-    /// 普通用户读不了的 lost+found。
+    /// 普通用户读不了的 lost+found。还原会把它挪走，权限由 [CommandHarness.dispose] 恢复。
     void osDir(String at) {
       final String dir = p.join(at, 'lost+found');
       write(p.join(dir, 'os.txt'), 'not ours');
       Process.runSync('chmod', <String>['000', dir]);
-      addTearDown(() => Process.runSync('chmod', <String>['755', dir]));
     }
 
     for (final (String at, bool link) in <(String, bool)>[
