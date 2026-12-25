@@ -1,0 +1,146 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
+import 'package:material_ui/material_ui.dart';
+
+LookupPopupPanelFrame _frame(
+  Size screen,
+  Rect popup, {
+  EdgeInsets inset = EdgeInsets.zero,
+}) => lookupPopupPanelFrame(screen: screen, inset: inset, popup: popup);
+
+void main() {
+  group('面板摆在哪', () {
+    test('桌面：右边放得下开右边，放不下开左边，两边都不行才叠上去', () {
+      const Size desktop = Size(1280, 800);
+      final LookupPopupPanelFrame right = _frame(
+        desktop,
+        const Rect.fromLTWH(200, 120, 480, 420),
+      );
+      expect(right.placement, LookupPopupPanelPlacement.right);
+      expect(right.left, 694);
+      expect(right.topFor(500), 120);
+
+      final LookupPopupPanelFrame left = _frame(
+        desktop,
+        const Rect.fromLTWH(600, 120, 480, 420),
+      );
+      expect(left.placement, LookupPopupPanelPlacement.left);
+      expect(left.left + left.width, 586);
+
+      final LookupPopupPanelFrame over = _frame(
+        desktop,
+        const Rect.fromLTWH(200, 120, 900, 420),
+      );
+      expect(over.placement, LookupPopupPanelPlacement.over);
+      expect(over.placement.coversPopup, isTrue);
+    });
+
+    test('面板太高时往上挪，不越出屏幕', () {
+      final LookupPopupPanelFrame frame = _frame(
+        const Size(1280, 800),
+        const Rect.fromLTWH(200, 500, 480, 280),
+      );
+      expect(frame.topFor(560), 800 - 12 - 560);
+    });
+
+    test('手机：叠在弹窗上，留出安全区与软键盘', () {
+      final LookupPopupPanelFrame frame = _frame(
+        const Size(390, 844),
+        const Rect.fromLTWH(6, 400, 378, 380),
+        inset: const EdgeInsets.only(top: 47, bottom: 300),
+      );
+      expect(frame.placement, LookupPopupPanelPlacement.over);
+      expect(frame.width, 344);
+      expect(frame.left, 23);
+      expect(frame.topFor(frame.maxHeight), greaterThanOrEqualTo(47 + 12));
+      expect(
+        frame.topFor(frame.maxHeight) + frame.maxHeight,
+        lessThanOrEqualTo(844 - 300 - 12),
+      );
+    });
+
+    test('窗口就是弹窗：整页打开', () {
+      final LookupPopupPanelFrame frame = _frame(
+        const Size(380, 460),
+        const Rect.fromLTWH(0, 0, 380, 460),
+      );
+      expect(frame.placement, LookupPopupPanelPlacement.full);
+      expect(frame.width, 380);
+      expect(frame.maxHeight, 460);
+    });
+  });
+
+  group('开关面板', () {
+    Widget app({required bool visible, required VoidCallback onPopupTap}) =>
+        MaterialApp(
+          home: Stack(
+            children: <Widget>[
+              Positioned(
+                left: 40,
+                top: 40,
+                width: 300,
+                height: 300,
+                child: LookupPopupSettingsAnchor(
+                  visible: visible,
+                  panelBuilder:
+                      (
+                        BuildContext context,
+                        LookupPopupPanelFrame frame,
+                        VoidCallback close,
+                      ) => SizedBox(
+                        height: 200,
+                        child: Text('panel ${frame.placement.name}'),
+                      ),
+                  builder: (BuildContext context, VoidCallback? open) => Column(
+                    children: <Widget>[
+                      TextButton(onPressed: open, child: const Text('open')),
+                      TextButton(
+                        onPressed: onPopupTap,
+                        child: const Text('in popup'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    testWidgets('弹窗里照样能点；点外面和返回只关面板；弹窗没了面板跟着关', (WidgetTester tester) async {
+      int popupTaps = 0;
+      await tester.pumpWidget(
+        app(visible: true, onPopupTap: () => popupTaps++),
+      );
+      Future<void> open() async {
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+        expect(find.text('panel right'), findsOneWidget);
+      }
+
+      await open();
+      expect(tester.getTopLeft(find.text('panel right')).dx, 354);
+      await tester.tap(find.text('in popup'));
+      await tester.pumpAndSettle();
+      expect(popupTaps, 1);
+      expect(find.text('panel right'), findsOneWidget);
+
+      await tester.tapAt(const Offset(100, 500));
+      await tester.pumpAndSettle();
+      expect(find.text('panel right'), findsNothing);
+      expect(find.text('in popup'), findsOneWidget);
+
+      await open();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('panel right'), findsNothing);
+      expect(find.text('in popup'), findsOneWidget);
+
+      await open();
+      await tester.pumpWidget(
+        app(visible: false, onPopupTap: () => popupTaps++),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('panel right'), findsNothing);
+    });
+  });
+}
