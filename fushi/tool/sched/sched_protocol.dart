@@ -586,13 +586,23 @@ const int kSchedProtocol = 1;
 /// machine's own (dist_node_fault.dart, BUG-6861). All on the client's side;
 /// message fields unchanged.
 ///
-/// 76 (75 is another branch's): a node is kept off the suites it was alone in
+/// 75: a test job may run several batches of one worktree here at once: one
+/// in the worktree, the others each in a checkout of its own
+/// (sched_local_checkouts.dart), for what no other machine can take now
+/// (SchedJob.localCopies). Such a job asks for no `worktreeExclusive`; it
+/// does ask an older scheduler, which would spread to this machine what the
+/// others can do ([kSchedLocalCopiesGeneration]). Message fields unchanged.
+///
+/// 76: a node is kept off the suites it was alone in
 /// getting wrong, and off every suite that starts processes while it gets those
 /// wrong again and again (sched_node_wary.dart, BUG-6864), as long as another
 /// node may take them. By the ledger the dist jobs write
 /// (dist_fault_ledger.dart) and a unit's `spawns`, sent only when true: an
 /// older daemon goes on sending them there. Message fields unchanged.
 const int kSchedGeneration = 76;
+
+/// The first scheduler that knows of local batches in checkouts of their own.
+const int kSchedLocalCopiesGeneration = 75;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
