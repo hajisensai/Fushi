@@ -140,7 +140,7 @@ void main() {
       ('test/tools/dist_plugin_junctions_test.dart', 'dir-links'),
       ('test/storage/platform_fixed_provenance_test.dart', 'dir-links'),
       ('test/storage/platform_fixed_provenance_test.dart', 'dpapi'),
-      // 插件引擎的凭据库（BUG-6503）：跑真引擎，或测试自带插件脚本。
+      // 插件引擎的凭据库（BUG-6861）：跑真引擎，或测试自带插件脚本。
       ('test/media/tracking/plugin/tracking_plugin_manager_test.dart', 'dpapi'),
       ('test/media/tracking/plugin/bangumi_token_migration_test.dart', 'dpapi'),
       for (final String n in <String>['home', 'like', 'login', 'tracking_kind'])
@@ -154,7 +154,7 @@ void main() {
         'dir-links',
       ),
       ('test/tools/suite_load_stall_test.dart', 'wmi'),
-      // 只调产品函数，自己一个字没写（BUG-6503）。
+      // 只调产品函数，自己一个字没写（BUG-6861）。
       ('test/tools/heavy_analyze_path_test.dart', 'dir-links'),
     ]) {
       expect(_caps(path), contains(cap), reason: path);

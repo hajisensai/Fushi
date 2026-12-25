@@ -93,7 +93,7 @@ class TtsAudioCache extends EngineChangeNotifier {
 
   /// 已发布音频的文件，名字带真实容器的扩展名。Apple 的 AVPlayer（just_audio 在
   /// iOS / macOS 上的后端）打开本地文件先看扩展名，不认识的一律「Cannot Open」
-  /// （-11828），不管内容是什么——所以不能用与格式无关的统一名字（BUG-6472）。
+  /// （-11828），不管内容是什么——所以不能用与格式无关的统一名字（BUG-6831）。
   File _audio(String key, TtsAudioFormat format) =>
       File(p.join(root.path, '$key.${format.extension}'));
 

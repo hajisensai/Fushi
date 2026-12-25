@@ -213,6 +213,99 @@ void main() {
     expect(redSuitesOf(stray), <String>{'test/b_test.dart'});
   });
 
+  test('an error nobody can place -- beside a failed test, alone, a load, or '
+      'none at all -- is cleared by no green', () {
+    DistSuiteRun of(List<String> lines) => DistSuiteRun.of(
+      DistBatchResult(
+        batchId: 1,
+        worker: 'wight-win',
+        files: const <String>[_suite],
+        exitCode: 1,
+        elapsed: Duration.zero,
+        lines: lines,
+      ),
+      _suite,
+      platform: DistPlatform.windows,
+    );
+    String event(String type, Map<String, Object?> of) =>
+        jsonEncode(<String, Object?>{'type': type, ...of});
+    List<String> stray(String name) => <String>[
+      event('testStart', <String, Object?>{
+        'test': <String, Object?>{'id': 77, 'name': name, 'suiteID': 9},
+      }),
+      event('error', <String, Object?>{'testID': 77, 'error': 'boom'}),
+    ];
+    final List<String> failed = _batch('wight-win', const <String, String?>{
+      't': _timeout,
+      'u': null,
+    }).lines;
+    final List<String> passed = _batch('wight-win', green).lines;
+    expect(of(failed).kind, DistRedKind.timeout);
+    for (final (String what, List<String> lines, DistRedKind kind)
+        in <(String, List<String>, DistRedKind)>[
+          (
+            'beside a failed test',
+            <String>[
+              ...failed.take(failed.length - 1),
+              ...stray('x'),
+              failed.last,
+            ],
+            DistRedKind.unclear,
+          ),
+          (
+            'alone',
+            <String>[
+              ...passed.take(passed.length - 1),
+              ...stray('x'),
+              passed.last,
+            ],
+            DistRedKind.unclear,
+          ),
+          (
+            'a load',
+            <String>[
+              ...failed.take(failed.length - 1),
+              ...stray('loading /x/other_test.dart'),
+              failed.last,
+            ],
+            DistRedKind.load,
+          ),
+          (
+            'no error',
+            <String>[
+              ...passed.take(passed.length - 1),
+              event('done', <String, Object?>{'success': false}),
+            ],
+            DistRedKind.unclear,
+          ),
+          ('no event', const <String>[], DistRedKind.unclear),
+        ]) {
+      final DistSuiteRun r = of(lines);
+      expect((r.ok, r.kind), (false, kind), reason: what);
+      final DistNodeVerdict v = judgeNodeRed(r, <DistSuiteRun>[
+        for (int i = 2; i < 9; i++) _run('local', green, id: i),
+      ]);
+      expect((v.nodeOnly, v.open), (false, false), reason: what);
+    }
+  });
+
+  test('a red without a test named is cleared by no green', () {
+    expect(
+      judgeNodeRed(
+        const DistSuiteRun(
+          suite: _suite,
+          node: 'wight-win',
+          platform: DistPlatform.windows,
+          batch: 1,
+          ok: false,
+          kind: DistRedKind.timeout,
+        ),
+        <DistSuiteRun>[for (int i = 2; i < 9; i++) _run('local', green, id: i)],
+      ).nodeOnly,
+      isFalse,
+    );
+  });
+
   // 2026-12-25, the reds a person ran the gate again for, by what the logs
   // say: only wight-win, once green here. One green is not enough any more;
   // the scheduler asks for the rest itself.

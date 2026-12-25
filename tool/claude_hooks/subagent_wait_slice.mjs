@@ -9,10 +9,15 @@
 // after one blocking shell call, median gap 10.1 min = the 600000 ms ceiling.
 //
 // At its timeout a foreground command is moved to the background, not killed,
-// so the cap only hands control back while the cache is still warm; the agent
-// then waits for it in further slices (.claude/agents/*.md「省轮次」). Calls
+// so the cap only hands control back while the cache is still warm. Calls
 // from the main conversation, background calls and calls without an explicit
 // timeout (default 120 s) are left alone.
+//
+// A foreground call of a subagent that only sits and waits (a `sleep` in an
+// until / while / for loop, or a long `sleep`; foreground_wait.mjs) is
+// refused: the subagent ends its turn instead, and subagent_hold_stop.mjs
+// (SubagentStop) waits for its background commands at no token cost and hands
+// it the result. --install sets both up, so one never comes without the other.
 //
 // It also gives a subagent's `tool/heavy.dart` run a wait limit
 // (`--wait-max-min=10`, unless it set one): a queue that already says the
@@ -21,26 +26,48 @@
 // reports it not run and its delegator runs it with the batch -- instead of
 // the subagent waiting out a queue it cannot outlast (owner, 2026-11-22).
 //
-// This file and shell_segments.mjs use Node built-ins only; it installs
-// itself (both files) for the current user, on any machine and for every
-// project:
+// These files use Node built-ins only; this one installs itself and the files
+// it needs (INSTALLED_FILES) for the current user, on any machine and for
+// every project:
 //
 //   node subagent_wait_slice.mjs --install
 //
-// which copies both to ~/.claude/hooks/ and adds a `Bash|PowerShell` PreToolUse
-// entry to ~/.claude/settings.json (idempotent, old file kept as a backup).
+// which copies them to ~/.claude/hooks/ and adds a `Bash|PowerShell` PreToolUse
+// and a SubagentStop entry to ~/.claude/settings.json (idempotent, old file kept as a backup).
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { foregroundWait } from './foreground_wait.mjs';
 import { heavyRunIn, segmentSpans } from './shell_segments.mjs';
 
 const HOOK_FILE = 'subagent_wait_slice.mjs';
 
-/** Files the installed hook needs next to it (it imports the parser). */
-const INSTALLED_FILES = [HOOK_FILE, 'shell_segments.mjs'];
+const HOLD_FILE = 'subagent_hold_stop.mjs';
+
+/** What --install copies: this hook, the modules it imports and the hook that does the waiting. */
+export const INSTALLED_FILES = [HOOK_FILE, 'foreground_wait.mjs', 'shell_segments.mjs', HOLD_FILE];
+
+/** What --install registers. The hold waits up to 270 s, so its timeout is above that. */
+const REGISTERED = [
+  { event: 'PreToolUse', file: HOOK_FILE, matcher: 'Bash|PowerShell', timeout: 10 },
+  { event: 'SubagentStop', file: HOLD_FILE, timeout: 330 },
+];
+
+/**
+ * How often in a row a stop hook may answer "keep going" before Claude Code ends the turn anyway. Its default of 8
+ * would let an agent go after 36 minutes of one command.
+ */
+const BLOCK_CAP = ['CLAUDE_CODE_STOP_HOOK_BLOCK_CAP', '1000'];
+
+/** Why a waiting call is refused, and what to do instead. */
+export const WAIT_REFUSED =
+  '子代理不在前台等待：这条命令没有执行，它会空等并多耗一轮。' +
+  '等自己放到后台（或超时转后台）的命令：直接结束本轮，不调用工具，它一结束就会把退出码和输出路径交给你接着做。' +
+  '等 CI、远端、别的进程：把「条件成立才退出」的循环用 run_in_background: true 起一次（不套 timeout），再结束本轮。' +
+  '这条命令里等待以外的部分照常单独发；还有别的事可做就先做完。';
 
 /** 4.5 minutes: margin under the 5-minute TTL for the request round trip. */
 export const SUBAGENT_FOREGROUND_TIMEOUT_MS = 270000;
@@ -115,6 +142,17 @@ export function slicedToolInput(payload) {
   return changed ? out : null;
 }
 
+/**
+ * Whether [payload] is a subagent's foreground call that only sits and waits.
+ * @param {any} payload PreToolUse hook input.
+ * @returns {boolean}
+ */
+export function refusesWait(payload) {
+  if (typeof payload?.agent_id !== 'string' || payload.agent_id.length === 0) return false;
+  if (payload.tool_name !== 'Bash' && payload.tool_name !== 'PowerShell') return false;
+  return foregroundWait(payload.tool_name, payload.tool_input ?? {}) !== null;
+}
+
 async function main() {
   let raw = '';
   for await (const chunk of process.stdin) raw += chunk;
@@ -124,16 +162,22 @@ async function main() {
   } catch {
     return; // Not ours to judge.
   }
-  const updatedInput = slicedToolInput(payload);
-  if (updatedInput === null) return;
-  process.stdout.write(
-    JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput } }),
-  );
+  /** @type {Record<string, unknown>} */
+  const answer = {};
+  if (refusesWait(payload)) {
+    answer.permissionDecision = 'deny';
+    answer.permissionDecisionReason = WAIT_REFUSED;
+  } else {
+    const updatedInput = slicedToolInput(payload);
+    if (updatedInput !== null) answer.updatedInput = updatedInput;
+  }
+  if (Object.keys(answer).length === 0) return;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...answer } }));
 }
 
 /**
- * Copy this file and shell_segments.mjs to `<home>/.claude/hooks/` and register it as a user-level
- * PreToolUse hook in `<home>/.claude/settings.json`. Idempotent; the previous
+ * Copy [INSTALLED_FILES] to `<home>/.claude/hooks/` and register the hooks ([REGISTERED]) for the user
+ * in `<home>/.claude/settings.json`. Idempotent; the previous
  * settings file is kept as a `.bak-subagent-wait-slice` copy.
  * @param {string} homeDir The user's home directory.
  * @returns {string[]} What was done, one line each.
@@ -157,26 +201,29 @@ export function install(homeDir) {
   const raw = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : '{}';
   const settings = JSON.parse(raw.replace(/^﻿/, ''));
   settings.hooks ??= {};
-  settings.hooks.PreToolUse ??= [];
-  const registered = settings.hooks.PreToolUse.some((entry) =>
-    (entry?.hooks ?? []).some((hook) => String(hook?.command ?? '').includes(HOOK_FILE)),
-  );
-  if (registered) {
+  const added = [];
+  for (const { event, file, matcher, timeout } of REGISTERED) {
+    const entries = (settings.hooks[event] ??= []);
+    if (entries.some((entry) => (entry?.hooks ?? []).some((hook) => String(hook?.command ?? '').includes(file)))) continue;
+    const command = `node "${path.join(path.dirname(target), file).replace(/\\/g, '/')}"`;
+    entries.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout }] });
+    added.push(`registered: ${command}`);
+  }
+  if (settings.env?.[BLOCK_CAP[0]] === undefined) {
+    settings.env = { ...settings.env, [BLOCK_CAP[0]]: BLOCK_CAP[1] };
+    added.push(`env: ${BLOCK_CAP.join('=')}`);
+  }
+  if (added.length === 0) {
     done.push('already registered in settings.json');
     return done;
   }
-  const command = `node "${target.replace(/\\/g, '/')}"`;
-  settings.hooks.PreToolUse.push({
-    matcher: 'Bash|PowerShell',
-    hooks: [{ type: 'command', command, timeout: 10 }],
-  });
   if (existsSync(settingsPath)) {
     const backup = `${settingsPath}.bak-subagent-wait-slice`;
     writeFileSync(backup, raw);
     done.push(`backup: ${backup}`);
   }
   writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
-  done.push(`registered: ${command}`);
+  done.push(...added);
   done.push('new sessions pick it up; running sessions keep their old hook list');
   return done;
 }

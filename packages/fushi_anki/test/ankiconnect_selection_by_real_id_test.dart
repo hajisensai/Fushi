@@ -7,7 +7,7 @@ import 'package:http/testing.dart';
 
 import 'support/per_item_multi.dart';
 
-// BUG-6451（issue #5726）：AnkiConnect 后端曾拿列表下标当牌组 / 笔记类型 id，Anki 里
+// BUG-6819（issue #5726）：AnkiConnect 后端曾拿列表下标当牌组 / 笔记类型 id，Anki 里
 // 增删一个之后刷新，选中项静默变成相邻的另一个。
 
 /// Anki 端的牌组与笔记类型：名字 → 真实 id，清单按名字排序（同 Anki）。

@@ -1046,6 +1046,11 @@ class _TestJob {
 
   /// The red suites being looked into; null before the first runs are in.
   List<_Red>? _reds;
+
+  /// By suite: its runs that are no result here but had a test of it fail
+  /// before they broke off ([_speaksAgainst]).
+  final Map<String, List<DistSuiteRun>> _broken =
+      <String, List<DistSuiteRun>>{};
   String? _lastQueued;
   final Stopwatch _wall = Stopwatch();
   final Completer<int> _end = Completer<int>();
@@ -1200,6 +1205,28 @@ class _TestJob {
     final _RemoteTask? t = _remote.remove(e.task);
     if (t == null) return;
     log.say('[${e.node}] batch ${t.batch}: no result (${e.why})');
+    if (t.lines.isNotEmpty) {
+      final bool rerun = _isRerun(t.units);
+      File(
+        '${log.dir.path}/${rerun ? 'rerun' : 'batch'}-${t.batch}.${e.node}.jsonl',
+      ).writeAsStringSync('${t.lines.join('\n')}\n');
+      _speaksAgainst(
+        t.units,
+        DistBatchResult(
+          batchId: t.batch,
+          worker: e.node,
+          files: <String>[
+            for (final int id in t.units)
+              if (_units.containsKey(id)) _path(id),
+          ],
+          exitCode: -1,
+          lines: t.lines,
+          elapsed: DateTime.now().difference(t.start),
+          infraError: e.why,
+          filtered: filtered,
+        ),
+      );
+    }
     log.batch(
       batch: t.batch,
       task: e.task,
@@ -1213,8 +1240,27 @@ class _TestJob {
       end: DateTime.now(),
       exitCode: null,
       outcome: 'infra',
+      platform: _platformOf(e.node),
     );
     _owe(t.units);
+  }
+
+  /// Batch [r] is no result (it broke off, or is a second copy), but a test
+  /// that failed in it did fail at this commit: that suite's red is no
+  /// machine's own.
+  void _speaksAgainst(List<int> ids, DistBatchResult r) {
+    for (final int id in ids) {
+      final _Unit? u = _units[id];
+      if (u == null) continue;
+      if (DistSuiteRun.brokenOff(
+            r,
+            u.unit.path,
+            platform: _platformOf(r.worker),
+          )
+          case final DistSuiteRun run) {
+        (u.red?.others ?? (_broken[u.unit.path] ??= <DistSuiteRun>[])).add(run);
+      }
+    }
   }
 
   void _remoteDone(SchedRemoteDone e) {
@@ -1501,6 +1547,7 @@ class _TestJob {
       '$base.jsonl',
     ).writeAsStringSync(lines.isEmpty ? '' : '${lines.join('\n')}\n');
     final bool live = ids.any(_pending.contains);
+    if (!live || r.infraError != null) _speaksAgainst(ids, r);
     final String? failure = r.failure;
     log.batch(
       batch: batch,
@@ -1736,6 +1783,7 @@ class _TestJob {
       red.others.addAll(<DistSuiteRun>[
         for (final _Red o in reds)
           if (!identical(o, red) && o.run.suite == red.run.suite) o.run,
+        ...?_broken[red.run.suite],
       ]);
     }
     if (reds.length > kDistMaxReruns) {
@@ -1814,6 +1862,7 @@ class _TestJob {
 
   DistRerunOutcome _rerunSaid(_Red red, DistBatchResult r) {
     if (r.infraError != null) {
+      if (!red.verdict.open) return DistRerunOutcome.redOnBoth;
       _wasted(red, 'the re-run on ${r.worker} came to nothing');
       return DistRerunOutcome.rerunInfra;
     }

@@ -39,7 +39,7 @@ void main() {
     File(p.join(videos.path, '.fushi-incoming', 'partial.mkv'))
       ..parent.createSync(recursive: true)
       ..writeAsStringSync('half');
-    // 命令行写输出被强行中断留下的草稿（BUG-6480）。
+    // 命令行写输出被强行中断留下的草稿（BUG-6838）。
     File(
       p.join(videos.path, '.fushi-84903-bef8af5.partial.mkv'),
     ).writeAsStringSync('half');

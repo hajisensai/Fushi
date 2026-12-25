@@ -255,7 +255,7 @@ extension _SyncOrchestratorDictionaries on SyncOrchestrator {
         for (final DictionaryMetaRow d in local.rows.values)
           if (!remoteNames.contains(d.name) && local.canPush(d.name)) d,
     ];
-    // 远端有、但只有半个的包（旧版本 SFTP / FTP 传一半断线留下的，BUG-6447）按原名重传。
+    // 远端有、但只有半个的包（旧版本 SFTP / FTP 传一半断线留下的，BUG-6811）按原名重传。
     final Map<String, String> repairAssetNames = <String, String>{};
     if (direction.pushes) {
       for (final AssetEntry e in remote) {

@@ -206,7 +206,7 @@ void main() {
     expect(parse(const <String>['--no-frames']).frames, isFalse);
   });
 
-  test('--json：识别失败的作品也在结果里，写明原因；退出码是部分失败（BUG-6482）', () async {
+  test('--json：识别失败的作品也在结果里，写明原因；退出码是部分失败（BUG-6842）', () async {
     final Directory other = Directory(p.join(h.tmp.path, 'Broken'))
       ..createSync();
     File(p.join(other.path, 'Broken - 01.mkv')).writeAsBytesSync(<int>[9]);

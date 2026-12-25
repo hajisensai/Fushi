@@ -63,7 +63,7 @@ final RegExp _outputDraftName = RegExp(
 );
 
 /// 文件名 [name]（单段）是不是 [outputDraftFileName] 起的：进程被强行中断时草稿会留在库
-/// 目录里，扩展名和媒体一样（BUG-6480）。
+/// 目录里，扩展名和媒体一样（BUG-6838）。
 bool isOutputDraftFileName(String name) => _outputDraftName.hasMatch(name);
 
 /// 文件名 [name]（单段）该不该当系统 / 垃圾文件跳过。

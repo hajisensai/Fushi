@@ -421,7 +421,7 @@ void main() {
     expect(await db.getAllEpubBooks(), hasLength(1));
   });
 
-  group('已移除的扫描根留下的条目（BUG-6492）', () {
+  group('已移除的扫描根留下的条目（BUG-6859）', () {
     Map<String, List<int>> filesUnder(Directory root) => <String, List<int>>{
       for (final FileSystemEntity e in root.listSync(recursive: true))
         if (e is File) p.relative(e.path, from: root.path): e.readAsBytesSync(),

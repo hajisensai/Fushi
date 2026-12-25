@@ -139,7 +139,7 @@ void main() {
     });
   });
 
-  group('不丢触发（BUG-6454）', () {
+  group('不丢触发（BUG-6824）', () {
     test('动作同步触发自己：不重入，结束后补一轮', () async {
       int runs = 0;
       int concurrent = 0;

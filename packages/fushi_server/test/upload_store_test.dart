@@ -226,7 +226,7 @@ void main() {
     expect(await again.used(), 5);
   });
 
-  group('同一目标的并发上传（BUG-6488）', () {
+  group('同一目标的并发上传（BUG-6853）', () {
     test('两路同时传完同一个文件：目标在，内容完整，旧文件不丢', () async {
       final String target = UploadStore.resolveTarget(lib, 'ep.mkv');
       await File(target).create(recursive: true);
@@ -500,7 +500,7 @@ void main() {
     });
   });
 
-  group('收满却没落地的 .part（BUG-6488）', () {
+  group('收满却没落地的 .part（BUG-6853）', () {
     late String target;
     late File part;
 

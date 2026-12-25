@@ -8,7 +8,7 @@
 ///    [BackupRetentionPolicy.weeklyWeeks] 周每周一份、最近
 ///    [BackupRetentionPolicy.monthlyMonths] 个月每月一份。窗口按年龄算；桶按备份自身时刻的
 ///    UTC 天号切（一周 = 7 天，一个月 = 30 天），与时区、夏令时无关。桶不能按年龄切：那样备份
-///    每天往下一个桶挪，每天备份时刚满 7 天的总把更老的顶掉，周档月档永远攒不出来（BUG-6442）。
+///    每天往下一个桶挪，每天备份时刚满 7 天的总把更老的顶掉，周档月档永远攒不出来（BUG-6801）。
 ///
 /// 之后若设了 [BackupRetentionPolicy.maxTotalBytes]，在留下的那些里从最旧的开始删，直到总大小
 /// 不超过上限；[protect] 认出的（例如刚写好的那一份）和最新 [keepMinimum] 份不参与。

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
+
 /// BUG-5588：`tool/notarize_submit.sh` 把「上传」与「等结论」分开，轮询途中本地查询
 /// 失败（runner 断网 / DNS）不丢弃已上传的 submission。
 ///
@@ -87,7 +89,7 @@ printf '%s' "$v"
   }) {
     final String sep = Platform.isWindows ? ';' : ':';
     return Process.run(
-      _bashExecutable(),
+      resolveBash(),
       <String>[script.path, 'Fushi.dmg', 'AuthKey.p8', 'KEYID', 'ISSUER'],
       environment: <String, String>{
         'PATH': '${p.join(tmp.path, 'bin')}$sep${Platform.environment['PATH']}',
@@ -162,21 +164,3 @@ printf '%s' "$v"
 
 String _io(ProcessResult r) =>
     'exit=${r.exitCode}\nstdout=${r.stdout}\nstderr=${r.stderr}';
-
-/// Windows 上 `Process.start('bash')` 先命中 System32 的 WSL bash，顺着 git 的安装
-/// 位置找 Git Bash（同 bump_rolling_release_tag_script_test.dart）。
-String _bashExecutable() {
-  if (!Platform.isWindows) return 'bash';
-  final ProcessResult where = Process.runSync('where', <String>['git']);
-  for (final String line in (where.stdout as String).split(RegExp(r'\r?\n'))) {
-    final String gitPath = line.trim();
-    if (gitPath.isEmpty) continue;
-    Directory dir = File(gitPath).parent;
-    for (int i = 0; i < 3; i++) {
-      final File bash = File(p.join(dir.path, 'bin', 'bash.exe'));
-      if (bash.existsSync()) return bash.path;
-      dir = dir.parent;
-    }
-  }
-  return 'bash';
-}

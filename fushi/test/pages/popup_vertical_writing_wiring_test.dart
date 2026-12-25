@@ -26,7 +26,7 @@ void main() {
       final String src = read('lib/src/pages/base_source_page.dart');
       expect(src.contains('bool get popupVerticalWriting'), isTrue);
       // 顶层跟书的排向；嵌套层（index>0）选区来自上一层弹窗的正文，跟被点的字自己的
-      // 排向（BUG-6437），不继承书的竖排设定。
+      // 排向（BUG-6795），不继承书的竖排设定。
       expect(
         RegExp(
           r'_layerVerticalWriting\(int index\)\s*=>\s*index == 0\s*'
@@ -49,7 +49,7 @@ void main() {
     },
   );
 
-  test('BUG-6437：被点的字的排向记在新条目上，换词时跟着换，占位卡同一判据', () {
+  test('BUG-6795：被点的字的排向记在新条目上，换词时跟着换，占位卡同一判据', () {
     final DictionaryPopupController c = DictionaryPopupController(
       lowMemory: false,
     )..seedWarmSlot();
@@ -73,7 +73,7 @@ void main() {
     c.dispose();
   });
 
-  test('BUG-6437：竖排的字弹在这一列的旁边，横排的字弹在上下', () {
+  test('BUG-6795：竖排的字弹在这一列的旁边，横排的字弹在上下', () {
     const Rect word = Rect.fromLTWH(600, 300, 20, 20);
     Rect place({required bool vertical}) => calcPopupPosition(
       selectionRect: word,

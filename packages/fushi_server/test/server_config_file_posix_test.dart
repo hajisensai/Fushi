@@ -11,7 +11,7 @@ import 'package:test/test.dart';
 import 'support/config_tmp_overrides.dart';
 
 /// `fushi_server.yaml`（含 admin_token / 密码 / AI key）的落盘：原子、收紧权限，并且不弄坏
-/// 链接、单文件挂载、只读等现有部署（BUG-6492）。
+/// 链接、单文件挂载、只读等现有部署（BUG-6859）。
 void main() {
   late Directory tmp;
   late File file;

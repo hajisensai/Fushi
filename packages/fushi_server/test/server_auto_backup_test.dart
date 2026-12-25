@@ -191,7 +191,7 @@ void main() {
       );
     });
 
-    // BUG-6442：与 app 还原点同一个保留函数，逐日跑才看得出周档 / 月档攒不攒得下来。
+    // BUG-6801：与 app 还原点同一个保留函数，逐日跑才看得出周档 / 月档攒不攒得下来。
     test('每天自动备份、修剪一次，跑半年：始终有一份 60 天以前的', () {
       List<ServerBackupEntry> list = <ServerBackupEntry>[];
       for (int day = 0; day < 180; day++) {
@@ -933,7 +933,7 @@ void main() {
       expect((body['schedule'] as Map)['time'], '03:15');
     });
 
-    test('改计划与改别的设置同时保存：各种先后都两边落地（BUG-6492）', () async {
+    test('改计划与改别的设置同时保存：各种先后都两边落地（BUG-6859）', () async {
       final Random random = Random(6492);
       for (int round = 0; round < 12; round++) {
         final String time = '0${round % 10}:30';

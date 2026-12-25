@@ -247,7 +247,7 @@ typedef CollectionEpisodeIdentity = ({int season, int episode});
 /// 回落标题，媒体服务器标题是 `剧名 S01E02 集名`）。它不是路径，故走
 /// [parseVideoFilename]——`Fate/Zero` 这种带斜杠的剧名不能被当成目录切开。季号只写在
 /// host 目录上时文件名里没有，取 host 按完整路径算好下发的分栏
-/// （[RemoteVideoInfo.sectionKey]），两侧才是同一把键（BUG-6451）。
+/// （[RemoteVideoInfo.sectionKey]），两侧才是同一把键（BUG-6820）。
 ///
 /// host 的分栏跟着它的刮削结果走，本机也得一样：[scrapedSeasons] 是本机刮削后绑到的季号
 /// （[FushiDatabase.getScrapedVideoSeasons]），目录上的季号只是线索时以它为准（BUG-6463）。

@@ -5,7 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
-  test('audiobook attach --audio：路径里的逗号不拆开，多个文件重复写（BUG-6486）', () {
+  test('audiobook attach --audio：路径里的逗号不拆开，多个文件重复写（BUG-6850）', () {
     final CtlCommandSpec spec = readerCommandGroups
         .singleWhere((CtlCommandGroup g) => g.name == 'audiobook')
         .find('attach')!;

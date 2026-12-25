@@ -99,7 +99,7 @@ void main() {
   });
 
   // 丢了一段数据、缺口落在中央目录里：archive 按乱掉的偏移切缓冲，抛的是 RangeError
-  // （Error），按 Exception 收坏文件的批量导入会整个停下（BUG-6486）。
+  // （Error），按 Exception 收坏文件的批量导入会整个停下（BUG-6850）。
   test('a gap inside the central directory throws the typed error on every '
       'entry point', () {
     final Uint8List full = _validEpubBytes();

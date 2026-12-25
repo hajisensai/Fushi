@@ -197,7 +197,11 @@ class FakeLocal implements SchedLocalExecutor {
     this.stalled = false,
     this.gone,
     this.goneTimes = 1,
+    this.infraAfterTests = false,
   });
+
+  /// With [infra]: its tests had reported by then.
+  final bool infraAfterTests;
 
   /// The test process of this suite dies before it loads, in so many batches
   /// (the others go on).
@@ -259,7 +263,9 @@ class FakeLocal implements SchedLocalExecutor {
                 : stalled
                 ? stalledEvents(request.files, red)
                 : infra != null
-                ? const <String>[]
+                ? (infraAfterTests
+                      ? (suiteEvents(request.files, red: red)..removeLast())
+                      : const <String>[])
                 : abortAfter != null
                 ? (suiteEvents(
                     request.files.take(abortAfter!).toList(),
@@ -1230,17 +1236,30 @@ void main() {
                   ? 'green'
                   : says[node]!.removeAt(0);
               final String task = 'again${n++}';
-              if (end == 'infra') {
-                h
-                  ..emit(
-                    SchedRemoteStarted(
-                      task: task,
-                      node: node,
-                      slot: 0,
-                      units: <int>[u.id],
-                    ),
-                  )
-                  ..emit(
+              if (end == 'infra' || end == 'broken') {
+                h.emit(
+                  SchedRemoteStarted(
+                    task: task,
+                    node: node,
+                    slot: 0,
+                    units: <int>[u.id],
+                  ),
+                );
+                if (end == 'broken') {
+                  final List<String> lines = suiteEvents(
+                    <String>[suite],
+                    red: <String>{suite},
+                  );
+                  for (final String l in lines.take(lines.length - 1)) {
+                    h.emit(SchedRemoteLine(task, l));
+                  }
+                }
+                if (end == 'broken') {
+                  // The daemon moves its unit on by itself.
+                  h.emit(SchedRemoteLost(task: task, node: node, why: 'gone'));
+                  h.remoteBatch('$task again', node, <int>[u.id]);
+                } else {
+                  h.emit(
                     SchedRemoteDone(
                       task: task,
                       node: node,
@@ -1248,6 +1267,7 @@ void main() {
                       ran: const Duration(seconds: 1),
                     ),
                   );
+                }
               } else {
                 h.remoteBatch(
                   task,
@@ -1354,6 +1374,110 @@ void main() {
         expect(r.ran, <String>['other', 'twin']);
         expect(r.gate.ok, isFalse);
       });
+
+      test(
+        'a re-run that broke off after the test had failed is red',
+        () async {
+          final r = await judge('twin', <String, List<String>>{
+            kSchedLocalNode: <String>['green', 'broken'],
+          });
+          expect(r.ran, hasLength(2), reason: 'nothing more to ask');
+          expect(r.red.kind, GateRedKind.fresh);
+          expect(r.gate.ok, isFalse);
+          expect(written(), isEmpty);
+        },
+      );
+
+      test('a re-run here that is ended after the test had failed is red, not '
+          'a re-run that came to nothing', () async {
+        makeRepo();
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            if (units.isEmpty) return;
+            h.onLocalDone = (String _, int? _) => h.emit(const SchedJobDone());
+            h.emit(
+              SchedRunLocal(
+                task: 't1',
+                units: <int>[for (final SchedUnit u in units) u.id],
+                slot: 0,
+                childEnvironment: const <String, String>{},
+              ),
+            );
+          };
+          h.remoteBatch('r1', 'twin', h.unitIds, red: <String>{suite});
+          h.emit(const SchedJobDone());
+        });
+        final FakeLocal local = FakeLocal(
+          infra: 'ended at its limit',
+          infraAfterTests: true,
+          red: <String>{suite},
+        );
+        expect(
+          await runTest(
+            client,
+            spec(),
+            local: local,
+            platforms: platforms,
+            faults: ledger,
+          ),
+          1,
+        );
+        expect(local.started, hasLength(1), reason: 'nothing more to ask');
+        expect(printed.join('\n'), contains('(red on twin): redOnBoth'));
+        expect(printed.join('\n'), contains('red on twin and again on local'));
+        expect(written(), isEmpty);
+      });
+
+      test(
+        'a first run lost after the test had failed speaks against it too',
+        () async {
+          makeRepo();
+          int n = 0;
+          final FakeClient client = FakeClient((FakeHandle h) {
+            h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+              for (final SchedUnit u in units) {
+                h.remoteBatch('again${n++}', kSchedLocalNode, <int>[u.id]);
+              }
+              h.emit(const SchedJobDone());
+            };
+            h.emit(
+              SchedRemoteStarted(
+                task: 'r0',
+                node: 'other',
+                slot: 0,
+                units: h.unitIds,
+              ),
+            );
+            final List<String> lines = suiteEvents(
+              <String>[suite],
+              red: <String>{suite},
+            );
+            for (final String l in lines.take(lines.length - 1)) {
+              h.emit(SchedRemoteLine('r0', l));
+            }
+            h
+              ..emit(
+                const SchedRemoteLost(task: 'r0', node: 'other', why: 'gone'),
+              )
+              ..remoteBatch('r1', 'twin', h.unitIds, red: <String>{suite})
+              ..emit(const SchedJobDone());
+          });
+          expect(
+            await runTest(client, spec(), platforms: platforms, faults: ledger),
+            1,
+          );
+          expect(written(), isEmpty);
+          expect(
+            classifyTestReds(
+              item: 'tests',
+              head: readGateDistRun(Directory('$repo/run'), filtered: false),
+              base: const <String, GateDistRun?>{},
+              absentAtBase: const <String>{},
+            ).single.why,
+            isNot(contains('only on')),
+          );
+        },
+      );
 
       test(
         'a re-run that came to nothing is no green, and two end it',
@@ -1623,7 +1747,7 @@ void main() {
     for (final bool again in <bool>[false, true]) {
       test('a suite whose test process died before it loaded is run once more, '
           'on this node too, by itself (${again ? 'dies again: red' : 'green'}) '
-          '(BUG-6503)', () async {
+          '(BUG-6861)', () async {
         makeRepo();
         final FakeLocal local = FakeLocal(
           gone: 'c_test.dart',

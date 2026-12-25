@@ -46,7 +46,7 @@ void main() {
     }
   }, testOn: 'linux');
 
-  test('BUG-6492：tryLockPosixDirectory 的 null 只表示有人持着，别的原因带错误码抛出', () {
+  test('BUG-6859：tryLockPosixDirectory 的 null 只表示有人持着，别的原因带错误码抛出', () {
     final Directory root = Directory.systemTemp.createTempSync('posix_lock_');
     addTearDown(() => root.deleteSync(recursive: true));
     final String path = root.resolveSymbolicLinksSync();

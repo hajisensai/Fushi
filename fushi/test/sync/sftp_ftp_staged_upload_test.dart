@@ -1,4 +1,4 @@
-// BUG-6447（issue #5721）：SFTP / FTP 直接往最终名写，中途断线留下的半个文件按名字判
+// BUG-6811（issue #5721）：SFTP / FTP 直接往最终名写，中途断线留下的半个文件按名字判
 // 就成了「已上传」。这里让真实后端对着内存 SFTP 会话 / 本机真 FTP 服务端跑：断线、
 // 覆盖、服务器少收字节，以及旧版本已经留下的残缺漫画包。
 // dartssh2 的 SftpStatusError 不继承 Exception / Error。

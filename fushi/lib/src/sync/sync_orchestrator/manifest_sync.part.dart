@@ -471,7 +471,7 @@ final class _CollectionsManifestRound
       ruleOrder: await loadBookSeriesRuleOrder(_db),
     );
     _count(await applyCollectionLocalChanges(_db, outcome.changes));
-    // BUG-6443：落库即已裁决，不等推送——推送成功而回包丢了时基线不推进，用户加回后
+    // BUG-6803：落库即已裁决，不等推送——推送成功而回包丢了时基线不推进，用户加回后
     // 下一轮照样会撞上自己那条墓碑。
     final Set<CollectionTombstoneId> next =
         CollectionSyncEngine.settledAfterMerge(

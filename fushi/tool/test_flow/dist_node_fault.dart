@@ -43,8 +43,10 @@ enum DistRedKind {
   /// It did not load or compile: the same source fails everywhere. Never.
   load(null),
 
-  /// Red without an error of a test of it (its batch crashed, it never began).
-  crash(3),
+  /// Which test of it failed is not known: its batch crashed or it never began
+  /// (no error of a test of it), or an error is of no suite of its batch. A
+  /// green run cannot be held against that. Never.
+  unclear(null),
 
   /// A test said something is wrong: an expectation, an exception.
   assertion(3),
@@ -86,7 +88,8 @@ class DistSuiteRun {
       suite,
     );
     final Set<String> passed = ended.passed.difference(ended.skipped);
-    if (!redSuitesOf(r).contains(suite)) {
+    // A record of a verdict with no events to show for it is no green.
+    if (r.infraError == null && !redSuitesOf(r).contains(suite)) {
       return DistSuiteRun(
         suite: suite,
         node: r.worker,
@@ -100,7 +103,11 @@ class DistSuiteRun {
       for (final FlutterTestErrorEvent e in r.summary.errors)
         if (matchKnownSuite(e.suitePath, files) == suite) e,
     ];
-    final bool load = errors.any((FlutterTestErrorEvent e) => _loads(e));
+    final List<FlutterTestErrorEvent> stray = <FlutterTestErrorEvent>[
+      for (final FlutterTestErrorEvent e in r.summary.errors)
+        if (matchKnownSuite(e.suitePath, files) == null) e,
+    ];
+    final bool load = errors.followedBy(stray).any(_loads);
     return DistSuiteRun(
       suite: suite,
       node: r.worker,
@@ -109,8 +116,10 @@ class DistSuiteRun {
       ok: false,
       kind: load
           ? DistRedKind.load
-          : errors.isEmpty || r.missingSuites.contains(suite)
-          ? DistRedKind.crash
+          : errors.isEmpty ||
+                stray.isNotEmpty ||
+                r.missingSuites.contains(suite)
+          ? DistRedKind.unclear
           : errors.every(
               (FlutterTestErrorEvent e) =>
                   e.error.trimLeft().startsWith('TimeoutException'),
@@ -121,9 +130,38 @@ class DistSuiteRun {
         for (final FlutterTestErrorEvent e in errors) e.testName,
       },
       passed: passed,
-      error: errors.isEmpty
+      error: errors.isEmpty && stray.isEmpty
           ? '${r.failure}'
-          : errors.first.error.trim().split('\n').first,
+          : errors.followedBy(stray).first.error.trim().split('\n').first,
+    );
+  }
+
+  /// What is known of [suite] from batch [r], which broke off (lost machine,
+  /// ended at its limit, a load that stalled): red when a test of it had
+  /// failed by then, else null -- it says nothing, least of all green.
+  static DistSuiteRun? brokenOff(
+    DistBatchResult r,
+    String suite, {
+    required DistPlatform? platform,
+  }) {
+    final Set<String> files = r.files.toSet();
+    final List<FlutterTestErrorEvent> errors = <FlutterTestErrorEvent>[
+      for (final FlutterTestErrorEvent e in r.summary.errors)
+        // A tester that went away reads like a suite that does not load.
+        if (matchKnownSuite(e.suitePath, files) == suite && !_loads(e)) e,
+    ];
+    if (errors.isEmpty) return null;
+    return DistSuiteRun(
+      suite: suite,
+      node: r.worker,
+      platform: platform,
+      batch: r.batchId,
+      ok: false,
+      kind: DistRedKind.unclear,
+      failing: <String>{
+        for (final FlutterTestErrorEvent e in errors) e.testName,
+      },
+      error: errors.first.error.trim().split('\n').first,
     );
   }
 
@@ -246,12 +284,13 @@ DistNodeVerdict judgeNodeRed(DistSuiteRun red, Iterable<DistSuiteRun> others) {
       why: 'red on ${red.node} and again on ${redToo.join(', ')}',
     );
   }
-  final int? needed = (red.kind ?? DistRedKind.load).greens;
-  if (needed == null) {
+  final int? needed = (red.kind ?? DistRedKind.unclear).greens;
+  if (needed == null || red.failing.isEmpty) {
     return DistNodeVerdict(
       nodeOnly: false,
       why:
-          'the suite did not load on ${red.node}: no green elsewhere clears it',
+          '${red.kind == DistRedKind.load ? 'the suite did not load' : 'which test failed is not known'} '
+          'on ${red.node}: no green elsewhere clears it',
     );
   }
   final DistPlatform? platform = red.platform;

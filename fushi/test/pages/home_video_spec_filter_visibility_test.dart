@@ -218,7 +218,7 @@ void main() {
     expect(run.started.toSet(), hasLength(_files));
   }
 
-  testWidgets('BUG-6483 被不透明路由盖住：停止出队与重筛，露出来补齐', (WidgetTester tester) async {
+  testWidgets('BUG-6845 被不透明路由盖住：停止出队与重筛，露出来补齐', (WidgetTester tester) async {
     final _Run run = await filtering(tester);
     final NavigatorState navigator = tester.state(find.byType(Navigator).first);
     unawaited(
@@ -235,7 +235,7 @@ void main() {
     await expectCatchesUp(tester, run);
   });
 
-  testWidgets('BUG-6483 切走 tab：停止出队与重筛，切回来补齐', (WidgetTester tester) async {
+  testWidgets('BUG-6845 切走 tab：停止出队与重筛，切回来补齐', (WidgetTester tester) async {
     final _Run run = await filtering(tester);
     homeShellTabNotifier.value = HomeTab.home;
     await expectIdleWhileHidden(tester, run);
@@ -243,7 +243,7 @@ void main() {
     await expectCatchesUp(tester, run);
   });
 
-  testWidgets('BUG-6483 退到后台：停止出队与重筛，回前台补齐', (WidgetTester tester) async {
+  testWidgets('BUG-6845 退到后台：停止出队与重筛，回前台补齐', (WidgetTester tester) async {
     final _Run run = await filtering(tester);
     void to(AppLifecycleState state) =>
         tester.binding.handleAppLifecycleStateChanged(state);

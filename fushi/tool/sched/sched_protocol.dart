@@ -572,7 +572,20 @@ const int kSchedProtocol = 1;
 /// often a cloud provider that is out is tried is counted per provider
 /// (schedCloudProbeDue), and `owner` in asked-N.json says that only a changed
 /// config helps. Message fields unchanged.
-const int kSchedGeneration = 71;
+///
+/// 72: a suite is no longer pinned to Windows by a check that only spells how
+/// the host names a program or that does nothing on its platform, and one that
+/// compiles Java goes where `jdk` is (BUG-6786). Message fields unchanged.
+///
+/// 73: the small jobs of somebody writing code go before the merge gate's,
+/// within a share of the slots' time (sched_quick.dart). The scheduler tells
+/// them by their estimates; message fields unchanged.
+///
+/// 75 (74 is another branch's): a dist job runs a red suite again on other
+/// machines, one at a time, until it is red once more or shown to be its
+/// machine's own (dist_node_fault.dart, BUG-6861). All on the client's side;
+/// message fields unchanged.
+const int kSchedGeneration = 75;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

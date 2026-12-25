@@ -90,12 +90,23 @@ void main() {
 
     test('默认判据：只有 Windows 宿主走取回', () {
       expect(
-        GlobalLookupEntriesStore.globalLookupEntriesFetchSupported,
-        Platform.isWindows,
+        <String>[
+          for (final String os in <String>['windows', 'macos', 'linux'])
+            if (GlobalLookupEntriesStore.globalLookupEntriesFetchSupportedOn(
+              os,
+            ))
+              os,
+        ],
+        <String>['windows'],
       );
+      final bool here =
+          GlobalLookupEntriesStore.globalLookupEntriesFetchSupportedOn(
+            Platform.operatingSystem,
+          );
+      expect(GlobalLookupEntriesStore.globalLookupEntriesFetchSupported, here);
       expect(
         GlobalLookupEntriesStore().fetchSupported,
-        Platform.isWindows,
+        here,
         reason: '控制器按宿主建 store 时不传参数，走的就是这个默认值',
       );
     });

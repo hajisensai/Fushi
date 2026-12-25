@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint;
 
-// SFTP / FTP 的「先传临时名、再改名」（BUG-6447）。
+// SFTP / FTP 的「先传临时名、再改名」（BUG-6811）。
 //
 // 这两种协议的写入是逐块落到目标文件上的：直接写最终名，中途断线就在最终名下留半个
 // 文件，而「有没有传过」是按名字判的，残缺文件从此被当成已上传。

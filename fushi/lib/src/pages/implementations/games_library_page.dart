@@ -38,6 +38,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/prefs/decoded_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preference_keys.dart';
+import 'package:fushi/src/ops/op_gates.dart' show gameOpsPlatformSupported;
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
@@ -855,7 +856,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     // 语言声明可读，所以这里用的就是用户在卡菜单里指定的值；没指定则落全局默认。
     _appModel.enterGameLookupLanguage(game.language);
     try {
-      if (!Platform.isWindows) {
+      if (!gameOpsPlatformSupported()) {
         FushiToast.show(
           msg: t.game_launch_unsupported,
           severity: ToastSeverity.error,
@@ -1705,7 +1706,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 本机 Hook 会话（只在 Windows：galgame Hook 只做 Windows）；独立使用 /
   /// 非 Windows 时为 null。
   GalHookSessionController? get _windowsSession =>
-      Platform.isWindows ? widget.sessionController : null;
+      gameOpsPlatformSupported() ? widget.sessionController : null;
 
   /// 下载块（与库内容段并列，见 [_buildBody]）：排在最前——用户刚点完下载，第
   /// 一眼要能确认「加进来了」。只在有任务时出现；块内逐项是「标题 + 真实状态」

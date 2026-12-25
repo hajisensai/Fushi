@@ -1,4 +1,4 @@
-// BUG-6448（issue #5735）：SFTP 同步与 SFTP 媒体来源接受任何主机密钥。这里对着真握手的
+// BUG-6813（issue #5735）：SFTP 同步与 SFTP 媒体来源接受任何主机密钥。这里对着真握手的
 // SSH 服务端（test/helpers/fake_ssh_server.dart）钉住：首次信任并记下；之后换了密钥就在
 // 送出密码之前拒绝；只有用户确认才改信新的。
 import 'package:drift/native.dart';

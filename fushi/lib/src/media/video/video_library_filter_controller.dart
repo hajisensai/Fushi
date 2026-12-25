@@ -180,7 +180,7 @@ class VideoLibraryFilterController extends ChangeNotifier {
   int get specResultsRevision => _specResultsRevision;
 
   /// 页面在不在用户眼前（[isShownToUser] 且 app 在前台，页面给）。不在时停止给筛选起新的
-  /// 探测，结论回来只记一笔；回到眼前时没探成的再试一次，并补一次重筛（BUG-6483）。
+  /// 探测，结论回来只记一笔；回到眼前时没探成的再试一次，并补一次重筛（BUG-6845）。
   void setActive(bool value) {
     if (_active == value || _disposed) return;
     _active = value;
@@ -433,7 +433,7 @@ class VideoLibraryFilterController extends ChangeNotifier {
 
   /// 需求推进了一步。没有结论的条目本来就不命中，所以只有新命中才需要重筛；命中也成批
   /// 地筛：头几条立刻上墙，之后每批翻倍到 [_kMaxRefilterBatch]，这一轮收尾时把零头也筛掉。
-  /// 每条都筛一次，千来个文件就是千来次整页重建加全库重判（BUG-6483）。
+  /// 每条都筛一次，千来个文件就是千来次整页重建加全库重判（BUG-6845）。
   void _onSpecsProgressed(Iterable<String> paths) {
     _progressedSinceRefilter.addAll(paths);
     if (!_hitSinceRefilter) return;

@@ -95,6 +95,7 @@ class GateDistRun {
     this.unplaceable = const <String>{},
     this.unretried = const <String>{},
     this.redRuns = const <String, List<GateSuiteRun>>{},
+    this.priorReds = const <String, List<GateSuiteRun>>{},
   });
 
   /// Suites with a fair first (or retried) run. One that runs on two platforms
@@ -108,16 +109,26 @@ class GateDistRun {
   /// suite that runs on two platforms can be red on both.
   final Map<String, List<GateSuiteRun>> redRuns;
 
+  /// Runs of a suite at this commit that were red too and are no result here:
+  /// one that broke off after a test had failed, a second copy of a batch, one
+  /// of a run this one stands
+  /// in for ([replaced]). They only ever speak against a machine's fault.
+  final Map<String, List<GateSuiteRun>> priorReds;
+
   /// Whether [red], one of [this.red], is its machine's own trouble
   /// (dist_node_fault.dart), and why (not).
   DistNodeVerdict judgeNode(GateSuiteRun red) {
     final DistSuiteRun? run = red.evidence;
     final List<GateSuiteRun> others = <GateSuiteRun>[
       ...?reruns[red.suite],
+      ...?priorReds[red.suite],
       for (final GateSuiteRun o in redRuns[red.suite] ?? const <GateSuiteRun>[])
         if (!identical(o, red)) o,
     ];
-    if (run == null || others.any((GateSuiteRun o) => o.evidence == null)) {
+    // The journal and the events have to agree on what each run was.
+    if (run == null ||
+        run.ok ||
+        others.any((GateSuiteRun o) => o.evidence?.ok != o.ok)) {
       return const DistNodeVerdict(nodeOnly: false, why: 'no record to go by');
     }
     return judgeNodeRed(run, <DistSuiteRun>[
@@ -154,7 +165,8 @@ class GateDistRun {
   ];
 
   /// This run with [later], a second run of the suites [again], in place of
-  /// what it said about those.
+  /// what it said about those; what was red in it stays on record
+  /// ([priorReds]).
   GateDistRun replaced(Set<String> again, GateDistRun later) => GateDistRun(
     suites: <String, GateSuiteRun>{
       for (final MapEntry<String, GateSuiteRun> e in suites.entries)
@@ -180,6 +192,22 @@ class GateDistRun {
         if (!again.contains(e.key)) e.key: e.value,
       ...later.redRuns,
     },
+    priorReds: <String, List<GateSuiteRun>>{
+      for (final String s in <String>{
+        ...priorReds.keys,
+        ...later.priorReds.keys,
+        ...again,
+      })
+        s: <GateSuiteRun>[
+          ...?priorReds[s],
+          ...?later.priorReds[s],
+          if (again.contains(s)) ...<GateSuiteRun>[
+            ...?redRuns[s],
+            for (final GateSuiteRun r in reruns[s] ?? const <GateSuiteRun>[])
+              if (!r.ok) r,
+          ],
+        ],
+    },
   );
 }
 
@@ -200,6 +228,8 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
   final Map<String, List<GateSuiteRun>> reruns = <String, List<GateSuiteRun>>{};
   final Map<String, List<GateSuiteRun>> redRuns =
       <String, List<GateSuiteRun>>{};
+  final Map<String, List<GateSuiteRun>> priorReds =
+      <String, List<GateSuiteRun>>{};
   final Set<String> infra = <String>{};
   // First runs that came to nothing, less the fair retries since.
   final Map<String, int> owed = <String, int>{};
@@ -217,7 +247,6 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
     }
     if (decoded is! Map<String, Object?>) continue;
     final String outcome = '${decoded['outcome']}';
-    if (outcome == 'ignored') continue;
     final String purpose = '${decoded['purpose']}';
     final String node = '${decoded['node']}';
     final DistPlatform? platform = DistPlatform.values
@@ -236,7 +265,43 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
       continue;
     }
     final bool rerun = purpose == 'rerun';
+    final int? exitCode = decoded['exitCode'] as int?;
+    final int? ms = decoded['ms'] as int?;
+    DistBatchResult read() {
+      final File events = File(
+        '${dir.path}/${rerun ? 'rerun' : 'batch'}-$batch.$node.jsonl',
+      );
+      return DistBatchResult(
+        batchId: batch is int ? batch : -1,
+        worker: node,
+        files: paths,
+        exitCode: exitCode ?? -1,
+        lines: events.existsSync()
+            ? events.readAsLinesSync()
+            : const <String>[],
+        elapsed: Duration(milliseconds: ms ?? 0),
+        filtered: filtered,
+      );
+    }
+
     if (outcome != 'ok' && outcome != 'failed') {
+      final DistBatchResult r = read();
+      for (final String path in paths) {
+        if (DistSuiteRun.brokenOff(r, path, platform: platform)
+            case final DistSuiteRun run) {
+          (priorReds[path] ??= <GateSuiteRun>[]).add(
+            GateSuiteRun(
+              suite: path,
+              node: node,
+              ok: false,
+              failing: failingTestKeys(r, path),
+              evidence: run,
+            ),
+          );
+        }
+      }
+      // A second copy of units that have their result.
+      if (outcome == 'ignored') continue;
       if (!rerun) {
         infra.addAll(paths);
         if (purpose == 'first') {
@@ -247,18 +312,7 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
       }
       continue;
     }
-    final File events = File(
-      '${dir.path}/${rerun ? 'rerun' : 'batch'}-$batch.$node.jsonl',
-    );
-    final DistBatchResult r = DistBatchResult(
-      batchId: batch is int ? batch : -1,
-      worker: node,
-      files: paths,
-      exitCode: (decoded['exitCode'] as int?) ?? -1,
-      lines: events.existsSync() ? events.readAsLinesSync() : const <String>[],
-      elapsed: Duration(milliseconds: (decoded['ms'] as int?) ?? 0),
-      filtered: filtered,
-    );
+    final DistBatchResult r = read();
     // The journal's outcome is the scheduler's verdict on the batch; the
     // event stream is read for which suite / test failed.
     final Set<String> failed = outcome == 'ok'
@@ -318,6 +372,7 @@ GateDistRun readGateDistRun(Directory dir, {required bool filtered}) {
         if (e.value > 0) e.key,
     },
     redRuns: redRuns,
+    priorReds: priorReds,
   );
 }
 

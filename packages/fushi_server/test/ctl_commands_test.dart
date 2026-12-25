@@ -747,7 +747,7 @@ void main() {
       expect(admin.seen, isEmpty);
     });
 
-    test('多给的、空的位置参数 = 用法错误，不发请求（BUG-6481）', () async {
+    test('多给的、空的位置参数 = 用法错误，不发请求（BUG-6840）', () async {
       for (final List<String> args in <List<String>>[
         <String>['pairing', 'revoke', 'phone', 'tablet', '--yes'],
         <String>['pairing', 'revoke', '', '--yes'],
@@ -926,7 +926,7 @@ void main() {
     expect(Directory('${dir.path}/data').existsSync(), isFalse);
   });
 
-  test('连本机（地址取自配置）：libraries add 的相对路径按当前目录补全（BUG-6486）', () async {
+  test('连本机（地址取自配置）：libraries add 的相对路径按当前目录补全（BUG-6850）', () async {
     final Directory dir = await Directory.systemTemp.createTemp(
       'fushi_ctl_lib_',
     );
@@ -1364,7 +1364,7 @@ void main() {
       expect(jsonDecode(out0.readAsStringSync()), admin.nextBody);
     });
 
-    test('--json：提交、写文件、文本结果、失败都是一个 JSON 对象（BUG-6482）', () async {
+    test('--json：提交、写文件、文本结果、失败都是一个 JSON 对象（BUG-6842）', () async {
       Future<Map<String, Object?>> json(int code, List<String> args) async {
         out.clear();
         expect(await ctl(<String>['jobs', ...args, '--json']), code);
@@ -1593,7 +1593,7 @@ void main() {
     });
   });
 
-  test('logs -f --json：一行一个事件，断开时最后一行是失败文档（BUG-6482）', () async {
+  test('logs -f --json：一行一个事件，断开时最后一行是失败文档（BUG-6842）', () async {
     admin.nextBody = <String, Object?>{
       'lines': <String>['l1', 'l"2'],
     };
@@ -1848,7 +1848,7 @@ void main() {
     });
   });
 
-  group('远程的 admin_token 走环境变量（BUG-6492）', () {
+  group('远程的 admin_token 走环境变量（BUG-6859）', () {
     Future<int> run(
       List<String> args,
       Map<String, String> environment, {

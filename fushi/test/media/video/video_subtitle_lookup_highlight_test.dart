@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/shaped_lookup_text_test_helpers.dart';
 
-/// BUG-2091 / BUG-3287 / BUG-3691 / BUG-6191 / BUG-6391：视频字幕查词后，被查词在
+/// BUG-2091 / BUG-3287 / BUG-3691 / BUG-6191 / BUG-6504：视频字幕查词后，被查词在
 /// 整段塑形字幕上由 [ShapedParagraphDecoration] 在字形之下垫底色高亮；区间外 /
 /// 别的 cue / 传 null 一律不画；单行四角收圆角、多行首尾按内容方向落边并外扩盖住描边。
 const String _kAss = r'''
@@ -342,7 +342,7 @@ void main() {
     expect(shape.radius, BorderRadius.circular(4));
   });
 
-  // BUG-6191 / BUG-6391：RTL 行（希伯来 / 波斯）按内容方向从右往左排，单行与跨行高亮
+  // BUG-6191 / BUG-6504：RTL 行（希伯来 / 波斯）按内容方向从右往左排，单行与跨行高亮
   // 方向感知解析物理边，不受界面方向影响。
   for (final TextDirection ui in TextDirection.values) {
     testWidgets('RTL 行（界面 ${ui.name}）：段落方向为 RTL，跨行高亮首行圆角与外扩在右、末行在左', (

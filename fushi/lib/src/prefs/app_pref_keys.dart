@@ -159,7 +159,7 @@ const PrefKey<int> kAudiobookImagePauseSecPref = PrefKey<int>(
 /// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段（不到「返回原位置的跳转
 /// 距离」）先按 1× 播，听回跳走之前的位置后恢复倍速。随 Profile、可同步。
 ///
-/// 默认关：没开过它的人只会看到「倍速突然没了」（BUG-6431）。
+/// 默认关：没开过它的人只会看到「倍速突然没了」（BUG-6791）。
 const PrefKey<bool> kAudiobookRelistenNormalSpeedPref = PrefKey<bool>(
   'audiobook_relisten_normal_speed',
   defaultValue: false,

@@ -191,7 +191,7 @@ void main() {
     },
   );
 
-  group('BUG-6451：AnkiMobile 里增删牌组 / 笔记类型后刷新', () {
+  group('BUG-6819：AnkiMobile 里增删牌组 / 笔记类型后刷新', () {
     Map<String, Object?> info(List<String> decks, List<String> types) =>
         <String, Object?>{
           'decks': <Object>[

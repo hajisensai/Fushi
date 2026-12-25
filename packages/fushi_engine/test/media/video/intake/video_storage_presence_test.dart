@@ -25,7 +25,7 @@ void main() {
       );
     });
 
-    test('BUG-6484 Windows 扩展长度路径取它自己的盘根 / 共享根，不是半个前缀', () {
+    test('BUG-6847 Windows 扩展长度路径取它自己的盘根 / 共享根，不是半个前缀', () {
       expect(
         videoStorageVolumeRoot(r'\\?\D:\Anime\ep01.mkv'),
         r'\\?\D:\',
@@ -46,7 +46,7 @@ void main() {
       expect(videoStorageVolumeRoot(r'\\?\UNC\nas'), isNull);
     });
 
-    test('BUG-6484 扩展长度路径：盘在线时文件不在 = 真没了', () async {
+    test('BUG-6847 扩展长度路径：盘在线时文件不在 = 真没了', () async {
       final Directory temp = await Directory.systemTemp.createTemp(
         'fushi-ext-',
       );
@@ -62,7 +62,7 @@ void main() {
       );
     }, testOn: 'windows');
 
-    test('BUG-6484 扩展长度路径：归档判据从上级目录走到盘根就停', () {
+    test('BUG-6847 扩展长度路径：归档判据从上级目录走到盘根就停', () {
       for (final (String path, List<String> between)
           in <(String, List<String>)>[
             (
@@ -79,7 +79,7 @@ void main() {
       }
     }, testOn: 'windows');
 
-    test('BUG-6484 媒体探测的卷键：扩展长度写法与普通写法是同一块盘', () {
+    test('BUG-6847 媒体探测的卷键：扩展长度写法与普通写法是同一块盘', () {
       expect(
         mediaVolumeKeyOf(r'\\?\D:\Anime\a.mkv'),
         mediaVolumeKeyOf(r'D:\b.mkv'),

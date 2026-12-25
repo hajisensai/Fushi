@@ -27,7 +27,7 @@ class AppModule(
     override fun InjektRegistrar.registerInjectables() {
         // Injekt looks up the exact type key, never a supertype: an instance registered as
         // Application does not answer Injekt.get<Context>(). Mihon serves both keys, so code
-        // compiled against it may ask for either (BUG-6392).
+        // compiled against it may ask for either (BUG-6786).
         addSingleton<Application>(app)
         addSingleton<Context>(app)
 

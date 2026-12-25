@@ -8,6 +8,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
+
 const String _cacheScript = 'tool/dist_test/worker_cache.sh';
 
 /// How many entries the script keeps follows the free disk; the tests pin it,
@@ -24,16 +26,6 @@ final String _keyA = 'a' * 40;
 final String _keyB = '${'b' * 40}+raw_sql';
 final String _keyC = 'c' * 40;
 final String _keyD = 'd' * 40;
-
-/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
-/// `bash` elsewhere.
-String _bash() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  final String root = File(exec).parent.parent.parent.path;
-  return '$root/bin/bash.exe';
-}
 
 void main() {
   late Directory home;
@@ -58,7 +50,7 @@ void main() {
   }
 
   setUp(() {
-    bash = _bash();
+    bash = resolveBash();
     script = File(_cacheScript).absolute.path.replaceAll(r'\', '/');
     home = Directory.systemTemp.createTempSync('dist_cache_');
     checkout = makeCheckout('work');
