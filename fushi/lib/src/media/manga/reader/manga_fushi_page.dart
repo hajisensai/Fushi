@@ -1383,6 +1383,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   MokuroPayload? get kavitaHostPayload => _payload;
 
   @override
+  Future<bool> kavitaHostJumpOnCommand(
+    int page,
+    Future<bool> Function() jump,
+  ) => _progress.jumpOnCommand(page, jump);
+
+  @override
   bool get upscaleHostAlive => mounted;
 
   @override

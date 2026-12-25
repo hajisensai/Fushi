@@ -26,7 +26,8 @@ void main() {
           (12, 8, 5, KavitaSyncAction.conflict, '两侧都离开了一致的页'),
           (0, 8, 8, KavitaSyncAction.conflict, '服务器被标未读'),
           (9, 3, null, KavitaSyncAction.conflict, '从没一致过、两侧都有：不猜谁新'),
-          (0, 3, null, KavitaSyncAction.pushLocal, '从没一致过、服务器停在书首'),
+          (0, 3, null, KavitaSyncAction.conflict, '从没一致过、服务器有第 0 页的记录'),
+          (0, 3, 0, KavitaSyncAction.pushLocal, '一致的页就是第 0 页'),
           (9, 0, null, KavitaSyncAction.adoptServer, '从没一致过、本机停在书首'),
         ];
     for (final (int?, int?, int?, KavitaSyncAction, String) c in table) {

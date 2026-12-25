@@ -181,6 +181,7 @@ class KavitaProgressRefresher {
             serverPage: remote.recordedPage,
             localPage: local?.sectionIndex,
             agreedPage: ownership.confirmedPage ?? fresh.lastPushedPage,
+            unansweredPages: ownership.unansweredPages,
           ),
     );
   }

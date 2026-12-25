@@ -31,14 +31,19 @@ enum KavitaSyncAction {
 }
 
 /// 服务器停在 [serverPage]（没有这章记录为 null）、本地在 [localPage]（从没读过为
-/// null），两侧上次一致的页是 [agreedPage]（从没一致过为 null，按书首算：停在书首的一侧没有
-/// 进度可丢）。
+/// null），两侧上次一致的页是 [agreedPage]（从没一致过，或基线已被淘汰，为 null）。
+///
+/// 从没一致过时，本机停在书首就没有进度可丢；服务器有记录却停在第 0 页则不同：打开一章不会
+/// 建记录，那是有人标了未读或翻回了开头，照样要问。
+///
+/// [unansweredPages] 是本机发出去、没得到答复的页：服务器停在其中一页时，本机翻过页又翻回
+/// 一致的页，不能当作没动过、把自己发的旧页采用回来。
 KavitaSyncAction resolveKavitaProgress({
   required int? serverPage,
   required int? localPage,
   required int? agreedPage,
+  Set<int> unansweredPages = const <int>{},
 }) {
-  final int agreed = agreedPage ?? 0;
   if (serverPage == null) {
     return (localPage ?? 0) > 0
         ? KavitaSyncAction.pushLocal
@@ -51,9 +56,11 @@ KavitaSyncAction resolveKavitaProgress({
         : KavitaSyncAction.none;
   }
   if (serverPage == localPage) return KavitaSyncAction.inSync;
-  if (serverPage == agreed) return KavitaSyncAction.pushLocal;
+  if (serverPage == agreedPage) return KavitaSyncAction.pushLocal;
   // 服务器被重置回第 0 页（网页端「标为未读」）：不静默丢本机进度，也问用户。
-  if (localPage == agreed && serverPage > 0) {
+  if (localPage == (agreedPage ?? 0) &&
+      serverPage > 0 &&
+      !unansweredPages.contains(serverPage)) {
     return KavitaSyncAction.adoptServer;
   }
   return KavitaSyncAction.conflict;
@@ -68,12 +75,14 @@ Future<KavitaRuling> ruleKavitaProgress({
   required int? serverPage,
   required int? localPage,
   required int? agreedPage,
+  required Set<int> unansweredPages,
   required Future<KavitaSyncAction> Function()? ask,
 }) async {
   final KavitaSyncAction action = resolveKavitaProgress(
     serverPage: serverPage,
     localPage: localPage,
     agreedPage: agreedPage,
+    unansweredPages: unansweredPages,
   );
   if (action != KavitaSyncAction.conflict || ask == null) {
     return (action: action, asked: false);

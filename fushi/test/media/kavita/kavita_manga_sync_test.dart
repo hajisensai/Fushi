@@ -427,7 +427,7 @@ void main() {
       expect(asked, isTrue);
     });
 
-    test('没裁决、开章落点与本地页不同（读完的章从头看）：补报落点不推，翻页后照常推', () async {
+    test('没裁决、开章落点与本地页不同（读完的章从头看）：补报落点不推，翻页后也不推', () async {
       final _Server server = await arrange();
       final KavitaMangaSyncSession landed = (await attach(
         server,
@@ -445,10 +445,10 @@ void main() {
         ..onPageSaved(_chapterKey, 1)
         ..onPageSaved(_chapterKey, 0, atLanding: true);
       await turned.close();
-      expect(server.pushedPages, <int>[0]);
+      expect(server.pushedPages, isEmpty);
     });
 
-    test('没裁决但真翻了页：照常推', () async {
+    test('没裁决、接着翻页：不是选择，本会话不推', () async {
       final _Server server = await arrange();
       final KavitaMangaSyncSession session = (await attach(
         server,
@@ -456,7 +456,7 @@ void main() {
       ))!;
       session.onPageSaved(_chapterKey, 4);
       await session.close();
-      expect(server.pushedPages, <int>[4]);
+      expect(server.pushedPages, isEmpty);
     });
 
     test('没裁决后离线重开、接手待推页：校验后也不推', () async {
@@ -1395,7 +1395,7 @@ void main() {
       final KavitaMangaSyncSession session = (await attach(server))!;
       expect(session.adoptedPage, isNull, reason: 'did not wait');
       final List<int> asked = <int>[];
-      session.onLateAdopt = (int page) {
+      session.onLateAdopt = (int page) async {
         asked.add(page);
         return true;
       };
@@ -1414,7 +1414,7 @@ void main() {
       await markDown(server);
       final KavitaMangaSyncSession session = (await attach(server))!;
       final List<int> asked = <int>[];
-      session.onLateAdopt = (int page) {
+      session.onLateAdopt = (int page) async {
         asked.add(page);
         return false;
       };
@@ -1441,7 +1441,7 @@ void main() {
       await markDown(server);
       await setLocal(4);
       final KavitaMangaSyncSession session = (await attach(server))!;
-      session.onLateAdopt = (int _) => fail('nothing to adopt');
+      session.onLateAdopt = (int _) async => fail('nothing to adopt');
       await session.lateReconcileDone;
       await session.close();
       expect(server.pushedPages, <int>[4]);
@@ -1457,7 +1457,7 @@ void main() {
         server,
         pullTimeout: budget,
       ))!;
-      session.onLateAdopt = (int _) => fail('answered too late to adopt');
+      session.onLateAdopt = (int _) async => fail('answered too late to adopt');
       await Future<void>.delayed(const Duration(milliseconds: 250));
       hang.complete();
       await session.lateReconcileDone;
@@ -1469,7 +1469,7 @@ void main() {
       final _Server server = _Server(pageNum: 6, modifiedAt: _base);
       await markDown(server);
       final KavitaMangaSyncSession session = (await attach(server))!;
-      session.onLateAdopt = (int _) => fail('session already closed');
+      session.onLateAdopt = (int _) async => fail('session already closed');
       await session.close();
       await session.lateReconcileDone;
       expect(await localPage(), isNull);

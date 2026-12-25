@@ -58,6 +58,7 @@ import 'package:fushi/src/media/kavita/kavita_book_binding_store.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 
@@ -899,10 +900,16 @@ class KavitaBookService {
         ? null
         : await _db.getReaderPosition(row.uid);
     if (local == null) return _Settled.yes;
-    if (local.sectionIndex == (binding.lastPushedPage ?? 0)) {
+    final KavitaApi? api = _apiFor?.call(binding.serverConfigId);
+    // 有推送没得到答复时，服务器可能还停在本机翻走了的那一页，得先对上。
+    if (local.sectionIndex == (binding.lastPushedPage ?? 0) &&
+        (api == null ||
+            RemoteProgressOwnership.join(
+              api,
+              binding.chapterId,
+            ).unansweredPages.isEmpty)) {
       return _Settled.yes;
     }
-    final KavitaApi? api = _apiFor?.call(binding.serverConfigId);
     if (api == null) return _Settled.notNow;
     // 上面读位置的功夫可能刚被打开：读到的位置随时过时，不推。这里到建推送器之间没有
     // 异步间隙，之后才打开的书会接手写入，让这次推送作废。

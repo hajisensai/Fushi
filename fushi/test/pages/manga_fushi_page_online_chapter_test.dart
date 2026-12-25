@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
+import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/online_sources_host.dart';
@@ -615,7 +616,8 @@ void main() {
   });
 
   // BUG-6475：冲突弹窗没选就关掉，关书补报的是**屏上的页**，它未必等于本地存的页
-  // （读完的章从头看、双页展开报一屏的首页）。没翻过页就不推，真翻了才推。
+  // （读完的章从头看、双页展开报一屏的首页）。没选就不推，接着翻页也不算选；下次打开再问，选了
+  // 本机才推。
   for (final ({
         String name,
         Size view,
@@ -656,7 +658,7 @@ void main() {
           turned: 3,
         ),
       ]) {
-    testWidgets('Kavita 冲突没裁决（${c.name}）：不翻页关书不推落点，真翻页才推', (
+    testWidgets('Kavita 冲突没裁决（${c.name}）：关书、翻页都不推，下次选了本机才推', (
       WidgetTester tester,
     ) async {
       tester.view.physicalSize = c.view;
@@ -704,7 +706,7 @@ void main() {
             nowMs: now,
           );
 
-          Future<void> openAndDismiss() async {
+          Future<void> openAnd(void Function(BuildContext) answer) async {
             // 页面拆掉时 ProviderScope 连 AppModel 一起释放：每次开书一份新的。
             await tester.pumpWidget(
               _harness(_MangaTestAppModel(db, library, root), row.bookKey),
@@ -713,7 +715,11 @@ void main() {
               const ValueKey<String>('kavita-progress-conflict'),
             );
             await _pumpUntil(tester, dialog);
-            Navigator.of(tester.element(dialog)).pop();
+            // 点空白关不掉。
+            await tester.tapAt(Offset.zero);
+            await tester.pump(const Duration(milliseconds: 500));
+            expect(dialog, findsOneWidget);
+            answer(tester.element(dialog));
             await _pumpUntil(
               tester,
               find.byKey(const ValueKey<String>('manga_content_ready')),
@@ -729,18 +735,35 @@ void main() {
             await ExitFlushRegistry.instance.flushAll();
           }
 
-          await openAndDismiss();
+          void dismiss(BuildContext context) => Navigator.of(context).pop();
+          await openAnd(dismiss);
           expect(tester.widget<Text>(currentPage).data, startsWith(c.landing));
           await closeBook();
 
-          // 再开一次、真翻一页：推送按先后逐个发，上一次关书要是推了落点，会排在前面。
-          await openAndDismiss();
+          // 再开一次、没选、真翻一页。
+          await openAnd(dismiss);
           final String? before = tester.widget<Text>(currentPage).data;
           await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
           await untilRealAsync(() async {
             await tester.pump();
             return tester.widget<Text>(currentPage).data != before;
           }, what: 'reader turned one page');
+          // 不推，本机进度照常保存。
+          await untilRealAsync(
+            () async =>
+                (await db.getMangaChapterState(
+                  bookUid: row.uid,
+                  chapterKey: _kavitaChapterKey,
+                ))?.lastPage ==
+                c.turned,
+            what: 'the turned page was saved locally',
+          );
+          await closeBook();
+          // 第三次选本机：推送按先后逐个发，前两次关书要是推过，会排在前面。
+          await openAnd(
+            (BuildContext context) =>
+                Navigator.of(context).pop(KavitaSyncAction.pushLocal),
+          );
           await closeBook();
           await untilRealAsync(
             () async => server.pushedPages.contains(c.turned),
@@ -758,6 +781,87 @@ void main() {
       });
     });
   }
+
+  testWidgets('读到一半选「使用 Kavita」：漫画跳到那一页，本机存的也是它，不再推', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 700); // 双页展开。
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    adapter.kind = OnlineMangaRuntimeKind.kavita;
+    final HttpOverrides? overrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = overrides);
+    addTearDown(KavitaApiRegistry.instance.closeAll);
+    final Finder currentPage = find.byKey(
+      const ValueKey<String>('manga_slider_current_page'),
+    );
+
+    await tester.runAsync(() async {
+      final _KavitaServer server = await _KavitaServer.start(page: 0);
+      try {
+        final _MangaTestAppModel appModel = _MangaTestAppModel(
+          db,
+          library,
+          root,
+        );
+        await appModel.prefsRepo.setKavitaServers(<KavitaServerConfig>[
+          server.config,
+        ]);
+        final EpubBookRow row = await library.add(_kavitaEntry());
+        await _writeDownloadedChapter(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          _kavitaChapterKey,
+          extraPages: 2,
+        );
+        await tester.pumpWidget(_harness(appModel, row.bookKey));
+        await _pumpUntil(
+          tester,
+          find.byKey(const ValueKey<String>('manga_content_ready')),
+        );
+        server.page = 2; // 别的设备读到第 3 页，双页展开时与第 2 页同屏。
+        for (int i = 0; i < 2; i++) {
+          final String? before = tester.widget<Text>(currentPage).data;
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await untilRealAsync(() async {
+            await tester.pump();
+            return tester.widget<Text>(currentPage).data != before;
+          }, what: 'reader turned one page');
+        }
+        final String? turned = tester.widget<Text>(currentPage).data;
+        final Finder adopt = find.byKey(
+          const ValueKey<String>('kavita-progress-conflict-server'),
+        );
+        await untilRealAsync(() async {
+          await tester.pump(const Duration(milliseconds: 50));
+          return adopt.evaluate().isNotEmpty;
+        }, what: 'the push was refused and the user asked');
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(adopt);
+        await untilRealAsync(() async {
+          await tester.pump(const Duration(milliseconds: 50));
+          return tester.widget<Text>(currentPage).data != turned;
+        }, what: 'reader jumped');
+        expect(tester.widget<Text>(currentPage).data, startsWith('2'));
+        // 停着不动、关书：防抖和补报都不落、不推。
+        await Future<void>.delayed(const Duration(seconds: 1));
+        await tester.pump();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await ExitFlushRegistry.instance.flushAll();
+        expect(
+          (await db.getMangaChapterState(
+            bookUid: row.uid,
+            chapterKey: _kavitaChapterKey,
+          ))?.lastPage,
+          2,
+        );
+        expect(server.pushedPages, isEmpty);
+        expect(server.page, 2);
+      } finally {
+        await server.stop();
+      }
+    });
+  });
 
   testWidgets('联网打开 Kavita 上读完的漫画、不翻页就关：服务器与本机都还是读完', (
     WidgetTester tester,

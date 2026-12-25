@@ -55,7 +55,8 @@ void _logSyncError(String stage, Object error, StackTrace stack) {
 }
 
 /// 两侧都动过时询问用户：返回 [KavitaSyncAction.adoptServer] /
-/// [KavitaSyncAction.pushLocal]，其它值（或抛错）按「保留本地、不推送」处理。
+/// [KavitaSyncAction.pushLocal]，其它值按「看过没选」处理：两边原样保留，本会话不再推，
+/// 下次开章再问。抛错 = 没问成，之后的推送被挡下时再问。
 typedef KavitaMangaConflictPrompt =
     Future<KavitaSyncAction> Function(
       KavitaProgress server,
@@ -72,10 +73,13 @@ void _logBookGone(String stage, String bookUid) {
 }
 
 /// 开章时按离线放行、随后探针在拉取预算内答上话且对账结论是「采用服务器进度」时，
-/// 问阅读器能不能现在跳到 [page]（0 起，已按页数钳过）。阅读器只在本章已装好、
-/// 用户还停在落点没翻过页时返回 true（并自行安排跳页，读完的章不跳）；返回 false
-/// 则本章维持离线放行的状态，什么都不写。
-typedef KavitaLateAdoptHandler = bool Function(int page);
+/// 让阅读器跳到 [page]（0 起，已按页数钳过）。阅读器只在本章已装好、用户还停在落点没翻过页
+/// 时照办，确认到位（读完的章不跳，算到位）返回 true；返回 false 则本章维持离线放行的
+/// 状态，什么都不写。
+///
+/// 用户当场选了采用服务器（[KavitaMangaSyncSession.onRuledAdopt]）用同一个形状，但那是明确
+/// 的选择：翻过页也跳，只有跳不过去（来源回看中、已换章）才返回 false。
+typedef KavitaPageJump = Future<bool> Function(int page);
 
 /// 采用服务器进度时落到本地的页：按本章页数钳过。
 int _kavitaAdoptPage(KavitaProgress remote, int pages) {
@@ -130,12 +134,12 @@ class KavitaMangaSyncSession {
   bool _closed = false;
 
   /// 开章按离线放行后，探针在拉取预算内答上话、对账结论是采用服务器进度时调用
-  /// （见 [KavitaLateAdoptHandler]）。阅读器在拿到会话后设置；没设置 = 不补采用。
-  KavitaLateAdoptHandler? onLateAdopt;
+  /// （见 [KavitaPageJump]）。阅读器在拿到会话后设置；没设置 = 不补采用。
+  KavitaPageJump? onLateAdopt;
 
-  /// 读到一半被服务器的新进度挡下、用户当场选了采用服务器：落库前调用，参数是要跳到的页
-  /// （跳页由章进度仓的落地广播带过去）。
-  void Function(int page)? onRuledAdopt;
+  /// 读到一半被服务器的新进度挡下、用户当场选了采用服务器：先跳到位再落库。没设置 = 跳不了，
+  /// 采用不算数。
+  KavitaPageJump? onRuledAdopt;
 
   Future<void> _lateReconcile = Future<void>.value();
 
@@ -291,7 +295,7 @@ class KavitaMangaSyncSession {
     int? agreedPage = ownership.confirmedPage ?? ledger.agreedPage(chapterKey);
     int? adoptedPage;
     int? ruledPage;
-    int? overwriteOnTurn;
+    bool declined = false;
     bool pushLocal = false;
     if (remote != null) {
       final KavitaProgress serverProgress = remote;
@@ -299,6 +303,7 @@ class KavitaMangaSyncSession {
         serverPage: serverProgress.recordedPage,
         localPage: local?.lastPage,
         agreedPage: agreedPage,
+        unansweredPages: ownership.unansweredPages,
         ask: promptConflict == null || local == null
             ? null
             : () => promptConflict(serverProgress, local),
@@ -318,21 +323,26 @@ class KavitaMangaSyncSession {
             return null;
           }
           agreedPage = adoptedPage = page;
+          ownership.confirmAgreed(page);
         case KavitaSyncAction.inSync:
           agreedPage = serverProgress.pageNum;
+          ownership.confirmAgreed(serverProgress.pageNum);
           await ledger.confirmAgreed(chapterKey, serverProgress.pageNum);
         case KavitaSyncAction.pushLocal:
           pushLocal = true;
           if (ruling.asked) ruledPage = serverProgress.pageNum;
         case KavitaSyncAction.none:
         case KavitaSyncAction.conflict:
-          // 没谈拢：两边原样保留，下次还问。看过弹窗的，接着真翻页才算选了本机。
-          if (ruling.asked) overwriteOnTurn = serverProgress.pageNum;
+          // 没谈拢：两边原样保留，下次还问。
+          declined = ruling.asked;
       }
     } else {
       // 没对上账：上次一致之后动过的本地页交给本会话，先校验再推（探针随后对上账的，
       // 以对账结论为准）。
-      pushLocal = local != null && local.lastPage != (agreedPage ?? 0);
+      pushLocal =
+          local != null &&
+          (local.lastPage != (agreedPage ?? 0) ||
+              ownership.unansweredPages.isNotEmpty);
     }
 
     late final KavitaMangaSyncSession session;
@@ -348,7 +358,7 @@ class KavitaMangaSyncSession {
       debounce: debounce,
       agreedPage: agreedPage,
       ruledPage: ruledPage,
-      overwriteOnTurn: overwriteOnTurn,
+      declined: declined,
       restingPage: adoptedPage ?? local?.lastPage ?? 0,
       ownership: ownership,
       nowMs: now,
@@ -408,7 +418,7 @@ class KavitaMangaSyncSession {
     await _settle(
       remote,
       local,
-      canAdopt: (int page) => onLateAdopt?.call(page) ?? false,
+      jump: (int page) async => await onLateAdopt?.call(page) ?? false,
       pushPage: () async => local?.lastPage,
     );
   }
@@ -423,16 +433,14 @@ class KavitaMangaSyncSession {
         serverPage: remote.recordedPage,
         localPage: local?.lastPage,
         agreedPage: _sync.agreedPage,
+        unansweredPages: _sync.unansweredPages,
       );
       // 又翻回一致的页了：没有分叉可问，之后再翻走会再核对。
       if (action != KavitaSyncAction.conflict) return;
       await _settle(
         remote,
         local,
-        canAdopt: (int page) {
-          onRuledAdopt?.call(page);
-          return true;
-        },
+        jump: (int page) async => await onRuledAdopt?.call(page) ?? false,
         // 弹窗开着时最后一次翻页可能才落库。
         pushPage: () async => (await _ledger.local(chapterKey))?.lastPage,
       );
@@ -445,7 +453,7 @@ class KavitaMangaSyncSession {
   Future<void> _settle(
     KavitaProgress remote,
     MangaChapterStateRow? local, {
-    required bool Function(int page) canAdopt,
+    required KavitaPageJump jump,
     required Future<int?> Function() pushPage,
   }) async {
     if (_closed || _settling) return;
@@ -459,6 +467,7 @@ class KavitaMangaSyncSession {
         serverPage: remote.recordedPage,
         localPage: local?.lastPage,
         agreedPage: _sync.agreedPage,
+        unansweredPages: _sync.unansweredPages,
         ask: prompt == null || local == null
             ? null
             : () => prompt(remote, local),
@@ -467,16 +476,27 @@ class KavitaMangaSyncSession {
       switch (ruling.action) {
         case KavitaSyncAction.adoptServer:
           final int page = _kavitaAdoptPage(remote, pageCount);
-          if (!canAdopt(page)) return;
-          _sync.adoptServerPage(page);
-          if (!await _adoptServerPage(
-            _ledger,
-            chapterKey: chapterKey,
-            page: page,
-            local: local,
-            pages: pageCount,
-          )) {
-            _logBookGone('reconcileLate', bookUid);
+          bool adopted = false;
+          try {
+            adopted = await _sync.adoptServerPage(
+              page,
+              jump: () => jump(page),
+              land: () async {
+                final bool landed = await _adoptServerPage(
+                  _ledger,
+                  chapterKey: chapterKey,
+                  page: page,
+                  local: await _ledger.local(chapterKey),
+                  pages: pageCount,
+                );
+                if (!landed) _logBookGone('settle', bookUid);
+                return landed;
+              },
+            );
+          } finally {
+            // 用户选了却没跳成：两边原样保留，下次开章再问。没问过的（探针迟到、用户已经
+            // 翻过页）维持离线放行，推送前照常核对。
+            if (!adopted && ruling.asked) _sync.decline();
           }
         case KavitaSyncAction.inSync:
           _sync.confirmInSync(remote.pageNum);
@@ -487,9 +507,7 @@ class KavitaMangaSyncSession {
           unawaited(_sync.flush());
         case KavitaSyncAction.none:
         case KavitaSyncAction.conflict:
-          _sync.acceptRuling(
-            overwriteOnTurn: ruling.asked ? remote.pageNum : null,
-          );
+          if (ruling.asked) _sync.decline();
       }
     } finally {
       _settling = false;

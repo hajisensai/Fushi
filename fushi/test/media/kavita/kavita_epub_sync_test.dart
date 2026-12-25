@@ -400,7 +400,7 @@ void main() {
       expect(server.pushedPages, isEmpty);
     });
 
-    test('用户真翻过页（哪怕又翻回来）：照常推', () async {
+    test('用户接着翻页：不是选择，本会话不推', () async {
       final (EpubBookRow row, _Server server) = await arrange();
       final KavitaEpubSyncSession session = (await attach(
         row,
@@ -411,7 +411,7 @@ void main() {
       session.onPositionSaved(4);
       session.onPositionSaved(3);
       await session.close();
-      expect(server.pushedPages, <int>[3]);
+      expect(server.pushedPages, isEmpty);
     });
 
     test('下次打开还会问', () async {
@@ -781,7 +781,7 @@ void main() {
     expect(server.pushedPages, <int>[6]);
   });
 
-  test('冲突没裁决、用户翻回基线那一章：真翻过页，照常推', () async {
+  test('冲突没裁决、用户翻回基线那一章：同样不推', () async {
     final EpubBookRow row = await insertBook(
       meta: _binding(pushedAt: _base, page: 5).encode(),
       localSection: 7,
@@ -796,7 +796,7 @@ void main() {
     ))!;
     session.onPositionSaved(5);
     await session.close();
-    expect(server.pushedPages, <int>[5]);
+    expect(server.pushedPages, isEmpty);
   });
 
   test('推送的答复丢了：证明不了是本机写的，下次打开问用户，不静默覆盖', () async {

@@ -12,6 +12,7 @@
 ///   Kavita 没有条件写接口，读与写之间那一瞬别的设备写入拦不住；
 /// - **不推错位的页**：页数来自本地副本、没和服务器核对过（`pageCountVerified` 为 false）
 ///   时，首次推之前先核对，对不上就此停推（[KavitaProgressSync.pageCountMismatched]）；
+/// - **看过冲突没选**（[KavitaProgressSync.decline]）：本会话不再推，下次打开再问；
 /// - 同一章只有最近打开的会话能写，写入逐个发（[RemoteProgressOwnership]）：关书放手后
 ///   还挂着的旧推送不会把重开后的新页盖回去。
 library;
@@ -67,7 +68,7 @@ class KavitaProgressSync {
     ],
     int? agreedPage,
     int? ruledPage,
-    int? overwriteOnTurn,
+    bool declined = false,
     int? restingPage,
     bool pageCountVerified = true,
     int Function()? nowMs,
@@ -81,7 +82,7 @@ class KavitaProgressSync {
            ownership ?? RemoteProgressOwnership.join(api, target.chapterId),
        _agreed = agreedPage,
        _ruled = ruledPage,
-       _overwriteOnTurn = overwriteOnTurn,
+       _declined = declined,
        _restingPage = restingPage,
        _pageCountVerified = pageCountVerified,
        _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
@@ -118,8 +119,12 @@ class KavitaProgressSync {
   /// 用户在冲突里选了保留本机：允许覆盖服务器停着的这一页。它不是一致的页。
   int? _ruled;
 
-  /// 冲突弹窗给用户看过、但没选：接着真翻页就算选了保留本机，允许覆盖的是弹窗里那一页。
-  int? _overwriteOnTurn;
+  /// 冲突弹窗给用户看过、但没选，或选了 Kavita 却没能跳过去：两边原样保留，本会话不再推。
+  /// 之后的翻页不是选择，本地进度照常由阅读器保存，下次打开再问。
+  bool _declined;
+
+  /// 正在等阅读器跳到服务器的页（[adoptServerPage]）：此刻报上来的页都不是用户翻的，也不推。
+  bool _adopting = false;
 
   /// [KavitaProgressTarget.totalPages] 已和服务器核对过（或本来就取自服务器）。
   bool _pageCountVerified;
@@ -139,8 +144,6 @@ class KavitaProgressSync {
   int? _restingPage;
   bool _turned = false;
 
-  /// 用户此刻停着的页（翻过之后）。
-  int? _currentPage;
   bool _needsMarkRead = false;
 
   /// 会话开着时裁决过几次：推送读服务器的途中来了新裁决，手里那一页就不作数了。
@@ -164,8 +167,14 @@ class KavitaProgressSync {
   bool get hasConfirmed => _ownership.confirmedPage != null;
 
   /// [page] 两侧已经一致、且记过账，不必再推。用户裁决过可以覆盖服务器的，服务器此刻不在
-  /// 一致的页上，照推。
-  bool _alreadyAgreed(int page) => _ruled == null && page == agreedPage;
+  /// 一致的页上，照推；有推送没得到答复时服务器停在哪不知道，也照推（推前会核对）。
+  bool _alreadyAgreed(int page) =>
+      _ruled == null &&
+      page == agreedPage &&
+      _ownership.unansweredPages.isEmpty;
+
+  /// 发出去还没得到答复的页（[RemoteProgressOwnership.unansweredPages]）。
+  Set<int> get unansweredPages => _ownership.unansweredPages;
 
   /// 读到两侧都停在 [page]：它就是一致的页。
   void confirmInSync(int page) {
@@ -173,34 +182,66 @@ class KavitaProgressSync {
     acceptRuling();
   }
 
-  /// 本机改停到服务器的 [page]（采用服务器）：阅读器跳过去后报回来的这一页不是翻页。
-  void adoptServerPage(int page) {
-    confirmInSync(page);
-    _dropPending();
-    _needsMarkRead = false;
-    _turned = false;
-    _restingPage = page;
-    _currentPage = page;
+  /// 采用服务器停着的 [page]：先让阅读器跳过去（[jump] 确认到位才返回 true），再落库并记账
+  /// （[land]），最后才认作一致。任一步没成就什么都不算，返回 false，本会话停在采用之前的样子。
+  ///
+  /// 顺序不能反：先认作一致、阅读器却没跳，它下一次报旧位置就会被当成用户翻的页推上去，盖掉
+  /// 用户刚选的那一边。
+  Future<bool> adoptServerPage(
+    int page, {
+    required Future<bool> Function() jump,
+    required Future<bool> Function() land,
+  }) async {
+    if (_disposed || _adopting) return false;
+    _adopting = true;
+    _rulings++; // 在途的推送手里还是采用之前的页。
+    _timer?.cancel();
+    _timer = null;
+    bool adopted = false;
+    try {
+      adopted = await jump() && !_disposed && await land();
+    } finally {
+      _adopting = false;
+      if (adopted) {
+        confirmInSync(page);
+        _dropPending();
+        _needsMarkRead = false;
+        _turned = false;
+        _restingPage = page;
+      } else if (hasPending && !_disposed) {
+        _schedule(debounce);
+      }
+    }
+    return adopted;
   }
 
-  /// 会话开着时对账有了结论，参数同构造；都不给 = 没谈拢。用户没翻过页的待推
-  /// （[offerLocalPage] 交来的）由结论取代。
-  void acceptRuling({int? ruledPage, int? overwriteOnTurn}) {
+  /// 会话开着时对账有了结论：[ruledPage] = 用户选了保留本机，允许覆盖服务器停着的这一页。
+  /// 用户没翻过页的待推（[offerLocalPage] 交来的）由结论取代。
+  void acceptRuling({int? ruledPage}) {
     _rulings++;
     _ruled = ruledPage;
-    _overwriteOnTurn = overwriteOnTurn;
     if (_pendingUnturned) _dropPending();
-    if (overwriteOnTurn != null && _turned) {
-      // 弹窗之前翻的页不算「看过服务器的进度之后接着读」。
-      _turned = false;
-      _restingPage = _currentPage;
-    }
   }
+
+  /// 冲突给用户看过、没选：本会话从此不再推（见 [_declined]）。
+  void decline() {
+    _rulings++;
+    _declined = true;
+    _ruled = null;
+    _dropPending();
+    _needsMarkRead = false;
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  /// 此刻报上来的页不推：已释放、页数对不上、没谈拢、正在跳去服务器的页。
+  bool get _muted =>
+      _disposed || _pageCountMismatched || _declined || _adopting;
 
   /// 把本地的 [page] 交给本会话去推（裁决要推本地；或打开时没对上账：接手时旧会话没推
   /// 出去的页已经作废，不交过来就没人推它了）。推之前照常校验。
   void offerLocalPage(int page) {
-    if (_disposed || _pageCountMismatched || _pendingPage != null) return;
+    if (_muted || _pendingPage != null) return;
     if (_alreadyAgreed(page)) return;
     _pendingPage = page;
     _pendingUnturned = true;
@@ -223,15 +264,12 @@ class KavitaProgressSync {
     bool atLanding = false,
     bool readToEnd = false,
   }) {
-    if (_disposed || _pageCountMismatched) return;
+    if (_muted) return;
     if (page < 0) return;
     if (!_turned) {
       if (!readToEnd && (atLanding || page == _restingPage)) return;
       _turned = true;
-      _ruled = _overwriteOnTurn ?? _ruled;
-      _overwriteOnTurn = null;
     }
-    _currentPage = page;
     if (_alreadyAgreed(page) && !_needsMarkRead) {
       // 翻回已推的页：撤销可能排队的旧页。
       _dropPending();
@@ -263,6 +301,7 @@ class KavitaProgressSync {
       _api.getProgress(target.chapterId, totalPages: target.totalPages);
 
   Future<bool> _flushOnce() async {
+    if (_adopting) return false;
     _timer?.cancel();
     _timer = null;
     // 同一章已由新会话接手：它按本地位置重新对账，这里剩下的页是旧的，作废（没推出去，
@@ -300,6 +339,7 @@ class KavitaProgressSync {
                     localPage: page,
                     // 用户裁决过可以覆盖的那一页，与一致的页同等对待。
                     agreedPage: serverPage == _ruled ? _ruled : agreedPage,
+                    unansweredPages: unansweredPages,
                   ) !=
                   KavitaSyncAction.pushLocal) {
             // 别的设备动过：这一页不推，之后每次也都重新核对。
@@ -308,6 +348,7 @@ class KavitaProgressSync {
             onServerNewer?.call(server);
             return false;
           }
+          _ownership.sending(page);
           await _api.saveProgress(
             KavitaProgress(
               volumeId: target.volumeId,

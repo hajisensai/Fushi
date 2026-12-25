@@ -118,6 +118,53 @@ void main() {
     expect(host.saved, <String>['a', 'b']);
   });
 
+  // 双页展开、刚翻的页还压在防抖里时按命令跳到第 5 页（采用 Kavita 的进度）：旧页不能再落库，
+  // 随后落进来的那一行就是它，不再跳一次，停着不动也不把它改成一屏的首页。
+  test('按命令跳页：防抖里的旧页作废，停在落点不落库，翻走才落', () async {
+    host.progressSpreads = const <MangaSpreadEntry>[
+      MangaSpreadEntry(<int>[2, 3]),
+      MangaSpreadEntry(<int>[4, 5]),
+      MangaSpreadEntry(<int>[6, 7]),
+    ];
+    host.position = (2, 0);
+    await recorder.persist(2, 0);
+    Future<int?> stored() async => (await db.getMangaChapterState(
+      bookUid: 'u',
+      chapterKey: 'a',
+    ))?.lastPage;
+    expect(await stored(), 2);
+    host.position = (6, 0);
+    recorder.schedule(6, 0);
+    expect(
+      await recorder.jumpOnCommand(5, () async {
+        host.position = (4, 0);
+        recorder.schedule(4, 0);
+        return true;
+      }),
+      isTrue,
+    );
+    await MangaProgressStore(db).adoptChapters(
+      bookUid: 'u',
+      writes: <MangaChapterStateWrite>[
+        (
+          chapterKey: 'a',
+          lastPage: 5,
+          pageCount: 10,
+          readAt: null,
+          clearRead: false,
+        ),
+      ],
+    );
+    await pumpEventQueue();
+    expect(host.followed, isEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    await recorder.flush();
+    expect(await stored(), 5);
+    host.position = (6, 0);
+    await recorder.flush();
+    expect(await stored(), 6);
+  });
+
   test('切章前结清旧章末页，重开另一章时不带入旧页码', () async {
     recorder.schedule(9, 0);
     await recorder.saveCurrentChapter();
