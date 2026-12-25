@@ -11,6 +11,7 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:media_kit/media_kit.dart';
+import '../../helpers/bundled_libmpv.dart';
 import '../../helpers/real_until.dart';
 
 /// 交叉淡入对**真 libmpv** 的验证（设计 §7.2；质量门槛见 PR 说明）：
@@ -23,13 +24,7 @@ import '../../helpers/real_until.dart';
 /// * 真声卡（`FUSHI_TEST_MUSIC_XF_WASAPI=1`，Windows，数字静音不出可闻声）：WASAPI 共享
 ///   模式下的对齐误差与 CPU / 内存增量。
 ///
-/// 需要真实 libmpv：`FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll（其 FFmpeg DLL 所在目录在 PATH 里）。
-String? _libmpvPath() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final String path = override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll';
-  return File(path).existsSync() ? File(path).absolute.path : null;
-}
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 Future<String> _gen(Directory dir, String name, List<String> args) async {
   final String out = '${dir.path}${Platform.pathSeparator}$name';
   final FfmpegRunResult r = await resolveFfmpegBackend().run(<String>[
@@ -209,10 +204,9 @@ double _sinFade(int n, int len) {
 }
 
 void main() {
-  final String? libmpv = _libmpvPath();
-  final String? skip = libmpv == null
-      ? 'Build Windows Debug or set FUSHI_TEST_LIBMPV to libmpv-2.dll'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
   final String? wasapiSkip =
       skip ??
       (!Platform.isWindows ||
@@ -232,8 +226,8 @@ void main() {
   late String silenceB;
 
   setUpAll(() async {
-    if (libmpv == null) return;
-    MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip != null) return;
+    ensureBundledLibmpv();
     dir = Directory.systemTemp.createTempSync('fushi_music_xf_');
     dcA = await _dc(dir, 'dcA.flac', 6);
     dcB = await _dc(dir, 'dcB.flac', 6);
@@ -264,7 +258,7 @@ void main() {
     ]);
   });
   tearDownAll(() {
-    if (libmpv != null) dir.deleteSync(recursive: true);
+    if (skip == null) dir.deleteSync(recursive: true);
   });
 
   /// 用 ao=pcm 把交叉淡入两路各自写成 WAV：主实例 0 = 前一首，实例 1 = 后一首。

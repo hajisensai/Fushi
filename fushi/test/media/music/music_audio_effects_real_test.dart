@@ -10,6 +10,8 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../helpers/bundled_libmpv.dart';
+
 /// 音效对**真 libmpv** 的验收（P5「不达质量就不上线开关」）：
 ///  * 关、或开着但全部中性（含单开限幅器）：`af` 为空，送出的 PCM 与 FFmpeg 直接解码逐样本
 ///    相同（bit-perfect 链不受影响）；
@@ -19,12 +21,7 @@ import 'package:media_kit/media_kit.dart';
 ///    FFmpeg 认得整条链、正常出声且不削波；平衡推满一侧时另一侧全零；
 ///  * 与交叉淡入同时开：逐文件 `af` 里两段都在。
 ///
-/// 需要 `FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll（其 FFmpeg DLL 所在目录在 PATH 里）。
-String? _libmpv() {
-  final String? v = Platform.environment['FUSHI_TEST_LIBMPV'];
-  return v == null || !File(v).existsSync() ? null : v;
-}
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 Future<String> _tone(Directory dir, String name, int freq, double dbfs) async {
   final String out = '${dir.path}${Platform.pathSeparator}$name';
   final double amp = math.pow(10, dbfs / 20).toDouble();
@@ -156,13 +153,12 @@ Future<Uint8List> _play(
 }
 
 void main() {
-  final String? libmpv = _libmpv();
-  final String? skip = libmpv == null
-      ? 'set FUSHI_TEST_LIBMPV to a libmpv-2.dll'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
   late Directory dir;
   setUpAll(() {
-    if (libmpv != null) MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip == null) ensureBundledLibmpv();
     dir = Directory.systemTemp.createTempSync('music_fx_real_');
   });
   tearDownAll(() {

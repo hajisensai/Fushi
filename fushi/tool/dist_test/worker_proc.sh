@@ -20,6 +20,11 @@
 #     worker_kill.sh ends exactly those processes; worker_slot.sh reads the
 #     file to tell a run who has the checkout.
 
+# What the work writes has the modes it would have on any other machine:
+# Codex's cloud machines start with umask 077, and a hook that `chmod +x` made
+# executable was so for its owner only (BUG-6870).
+umask 022
+
 WP_ALIVE='::fushi-dist alive::'
 
 # wp_python: the Python 3 this machine has, as a command line on stdout --

@@ -69,6 +69,13 @@
 //  - Not worth getting ready for: a slot that is cold for a test job is not
 //    given to it when the slots running the job now would be done with all of
 //    it before this one was ready ([_Round.tooLate], BUG-6450).
+//  - A slot has its units only once it is ready. Until then they are a
+//    booking: past [kSchedBookMostMs] of getting ready a single unit, the
+//    others stay pending; any slot with nothing else to do may take what is
+//    booked when it would be done with it sooner ([_Round.placeReclaimed]);
+//    and what the slot runs is cut when it is ready, from what is left then
+//    ([schedUnitsWhenReady]). Not a copy: nothing runs twice, so it goes for
+//    tests too (BUG-6865).
 //  - Batch size (test / itest): distChunkBudgetMs over the job's pending
 //    weight eligible for that node, the node's speed, and the summed speed
 //    of the nodes the job runs on (including this one); units cut like
@@ -165,9 +172,18 @@ const int kSchedSpeculateGainMs = 60 * 1000;
 /// measured yet ([schedPrepareMs]).
 const int kSchedColdPrepareMs = 20 * 1000;
 
-/// The same for a cloud machine that is only being thought of
-/// ([schedWorthAsking]) before any was measured (2026-12-24: 119 to 641 s).
-const int kSchedCloudPrepareMs = 5 * 60 * 1000;
+/// The same for a cloud machine that has nothing yet, before one of its
+/// provider was measured: at least what the slowest took (2026-12-24, Claude:
+/// 119 to 641 s; 2026-12-25, Codex: 639 to 950 s). Too little and it is asked
+/// for, and given work, that is done before it is of any use.
+const int kSchedCloudPrepareMs = 15 * 60 * 1000;
+
+/// What [node], with nothing there yet, takes to get ready.
+int schedFreshPrepareMs(SchedNode node) =>
+    node.freshPrepareMs ??
+    (node.cloud ? kSchedCloudPrepareMs : null) ??
+    node.prepareMs ??
+    kSchedColdPrepareMs;
 
 /// What [slot] of [node] takes to get ready for [commit]: nothing when it is
 /// there, else what the node was measured to take -- from nothing, or from
@@ -176,10 +192,34 @@ int schedPrepareMs(SchedNode node, int slot, String? commit) {
   if (node.local) return 0;
   final String? there = node.warm[slot];
   if (commit != null && there == commit) return 0;
-  return (there == null ? node.freshPrepareMs : null) ??
-      node.prepareMs ??
-      kSchedColdPrepareMs;
+  return there == null
+      ? schedFreshPrepareMs(node)
+      : node.prepareMs ?? kSchedColdPrepareMs;
 }
+
+/// A slot that takes longer than this to get ready books one unit, not a
+/// batch.
+const int kSchedBookMostMs = 60 * 1000;
+
+/// A slot must be done with what it takes from one that is getting ready at
+/// least this much earlier.
+const int kSchedReclaimGainMs = 30 * 1000;
+
+/// The longest a slot may be at getting ready, expected to take [estMs], the
+/// [again]th time in a row that it did not get there. Long: others have its
+/// units meanwhile ([_Round.placeReclaimed]), and 2026-12-25 preparations of up
+/// to 24 minutes did end; this is for one that never does (70 minutes), and for
+/// units nobody else can run.
+Duration schedPrepareLimit(
+  int estMs, {
+  int again = 0,
+  Duration least = kSchedPrepareLeast,
+}) {
+  final Duration twice = Duration(milliseconds: 2 * estMs);
+  return (twice > least ? twice : least) * (again + 1);
+}
+
+const Duration kSchedPrepareLeast = Duration(minutes: 20);
 
 /// The most of a test batch's time a node's own overhead may take
 /// ([SchedNode.overheadMs]), as long as [kSchedFloorMost] allows.
@@ -216,12 +256,27 @@ const double kSchedStragglerFactor = 1.5;
 /// two must not share one: 2026-11-30 a 25-suite local batch estimated at
 /// 1-2 min ran 923 s under load while a remote node sat idle, because
 /// speculation took "overdue" to mean "about to end" as the ETA does.
-int schedExpectedEndUs(SchedRunning r, int nowUs) {
-  final int estUs = r.estMs * 1000;
-  final int ran = nowUs - r.startedUs;
-  if (ran <= estUs) return r.startedUs + estUs;
+///
+/// Of one still getting ready: when its slot is expected to be, by the same
+/// rule, and what its units take after that.
+int schedExpectedEndUs(SchedRunning r, int nowUs) => switch (r.preparing) {
+  null => _expectedUs(r.startedUs, r.estMs, nowUs),
+  final SchedPreparing p =>
+    schedExpectedReadyUs(r, nowUs)! + math.max(0, r.estMs - p.estMs) * 1000,
+};
+
+/// When the slot [r] is getting ready is expected to be; null: it is.
+int? schedExpectedReadyUs(SchedRunning r, int nowUs) => switch (r.preparing) {
+  null => null,
+  final SchedPreparing p => _expectedUs(r.startedUs, p.estMs, nowUs),
+};
+
+int _expectedUs(int startedUs, int estMs, int nowUs) {
+  final int estUs = estMs * 1000;
+  final int ran = nowUs - startedUs;
+  if (ran <= estUs) return startedUs + estUs;
   final int straggleUs = (estUs * kSchedStragglerFactor).round();
-  if (ran < straggleUs) return r.startedUs + straggleUs;
+  if (ran < straggleUs) return startedUs + straggleUs;
   return nowUs + ran;
 }
 
@@ -270,9 +325,20 @@ List<SchedPlacement> schedPlace(
   final _Round round = _Round(world, extras);
   final List<SchedPlacement> out = <SchedPlacement>[];
   round.placeFair(out);
+  round.placeReclaimed(out);
   round.placeSpeculative(out);
   return out;
 }
+
+/// The units [task], whose slot is ready now, is to run: the next batch for it
+/// out of what it booked and what is pending, as things are now and not as
+/// they were when it began to get ready. What of its booking is not among them
+/// is pending again.
+List<int> schedUnitsWhenReady(
+  SchedWorld world,
+  String task, {
+  SchedWorldExtras extras = const SchedWorldExtras(),
+}) => _Round(world, extras).unitsWhenReady(task);
 
 /// How long [jobId] is expected to wait before its first batch starts, by
 /// simulating [schedPlace] forward with every running task ending at its
@@ -312,13 +378,25 @@ Duration? schedEta(
       for (final SchedJob j in w.jobs) j.id: j,
     };
     for (final SchedPlacement p in placed) {
+      if (p.takenFrom.isNotEmpty) {
+        final List<SchedRunning> rest = <SchedRunning>[
+          for (final SchedRunning r in running)
+            if (!p.takenFrom.contains(r.task))
+              r
+            else if (_without(r, p.units) case final SchedRunning left)
+              left,
+        ];
+        running
+          ..clear()
+          ..addAll(rest);
+      }
       running.add(
         SchedRunning(
           task: '~eta-${taskSeq++}',
           job: p.job,
           node: p.node,
           slot: p.slot,
-          units: p.units,
+          units: p.foreseen,
           memMb: p.memMb,
           startedUs: w.nowUs,
           estMs: p.estMs,
@@ -374,6 +452,29 @@ Duration? schedEta(
     );
   }
   return null;
+}
+
+/// [r], getting ready, without [taken] of its units; null: none is left.
+SchedRunning? _without(SchedRunning r, List<int> taken) {
+  final SchedPreparing p = r.preparing!;
+  final List<SchedUnit> left = <SchedUnit>[
+    for (final SchedUnit u in p.units)
+      if (!taken.contains(u.id)) u,
+  ];
+  if (left.isEmpty) return null;
+  return SchedRunning(
+    task: r.task,
+    job: r.job,
+    node: r.node,
+    slot: r.slot,
+    units: <int>[for (final SchedUnit u in left) u.id],
+    memMb: r.memMb,
+    startedUs: r.startedUs,
+    estMs: r.estMs,
+    light: r.light,
+    worktreeExclusive: r.worktreeExclusive,
+    preparing: (estMs: p.estMs, units: left),
+  );
 }
 
 /// Why no node can ever run [unit] of [job] with [nodes] as they are (all
@@ -523,6 +624,58 @@ Set<String> schedFeasibleNodes(SchedJob job, List<SchedNode> nodes) => <String>{
         job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null))
       n.name,
 };
+
+/// [job]'s [SchedJob.avoid] with the pending units each node is [wary] of
+/// (sched_node_wary.dart) added, where another node may take them now: a
+/// machine that gets a suite wrong on its own is passed over for it, never
+/// the reason it does not run. What a slot that is still getting ready has
+/// [booked] such a machine does not take from it either
+/// ([_Round.placeReclaimed]).
+Map<String, Set<int>> schedAvoidWary(
+  SchedJob job,
+  List<SchedNode> nodes,
+  bool Function(SchedNode node, SchedUnit unit) wary, {
+  List<({String node, SchedUnit unit})> booked =
+      const <({String node, SchedUnit unit})>[],
+}) {
+  final Map<String, Set<int>> avoid = <String, Set<int>>{
+    for (final MapEntry<String, Set<int>> e in job.avoid.entries)
+      e.key: Set<int>.of(e.value),
+  };
+  final List<SchedNode> open = <SchedNode>[
+    for (final SchedNode n in nodes)
+      if (_nodeBar(job, n, now: true) == null) n,
+  ];
+  for (final SchedUnit u in job.pending) {
+    final List<SchedNode> off = <SchedNode>[
+      for (final SchedNode n in nodes)
+        if (wary(n, u)) n,
+    ];
+    if (off.isEmpty ||
+        !open.any(
+          (SchedNode n) => !off.contains(n) && _unitBar(job, u, n) == null,
+        )) {
+      continue;
+    }
+    for (final SchedNode n in off) {
+      (avoid[n.name] ??= <int>{}).add(u.id);
+    }
+  }
+  for (final (:String node, :SchedUnit unit) in booked) {
+    for (final SchedNode n in nodes) {
+      if (n.name != node && wary(n, unit)) {
+        (avoid[n.name] ??= <int>{}).add(unit.id);
+      }
+    }
+  }
+  // A second copy of what runs already is never needed there.
+  for (final SchedUnit u in job.runningUnits) {
+    for (final SchedNode n in nodes) {
+      if (wary(n, u)) (avoid[n.name] ??= <int>{}).add(u.id);
+    }
+  }
+  return avoid;
+}
 
 /// The other machines among [nodes] that could run some pending unit of
 /// [job] at all: healthy, their Flutter known and the job's, no reserve that
@@ -831,12 +984,16 @@ bool _worthOneMore(
 }) {
   final List<(SchedJob, SchedUnit)> work = <(SchedJob, SchedUnit)>[
     for (final SchedJob j in jobs)
-      for (final SchedUnit u in j.pending)
+      for (final SchedUnit u in <SchedUnit>[
+        ...j.pending,
+        for (final SchedRunning r in world.running)
+          if (r.job == j.id) ...?r.preparing?.units,
+      ])
         if (_unitBar(j, u, node) == null) (j, u),
   ];
   if (work.isEmpty) return false;
   int comes(SchedNode n, int inMs) =>
-      inMs + (n.freshPrepareMs ?? kSchedCloudPrepareMs) + (n.overheadMs ?? 0);
+      inMs + schedFreshPrepareMs(n) + (n.overheadMs ?? 0);
   final List<({double fromMs, double speed})> slots =
       <({double fromMs, double speed})>[];
   for (final SchedNode n in nodes) {
@@ -893,6 +1050,7 @@ _Run _runOf(SchedRunning r, int nowUs) => _Run(
   light: r.light,
   memMb: r.memMb,
   endUs: schedExpectedEndUs(r, nowUs),
+  readyUs: schedExpectedReadyUs(r, nowUs),
   worktreeExclusive: r.worktreeExclusive,
 );
 
@@ -914,7 +1072,8 @@ List<({double fromMs, double speed})> _slotsFrom(
   Iterable<SchedJob> jobs,
 ) {
   if (jobs.isEmpty) return const <({double fromMs, double speed})>[];
-  double leftMs(_Run r) => r.endUs <= nowUs ? 0.0 : (r.endUs - nowUs) / 1000.0;
+  // The units of one still getting ready are among the work to be done.
+  double leftMs(_Run r) => math.max(0, (r.readyUs ?? r.endUs) - nowUs) / 1000.0;
   final double overhead = (node.overheadMs ?? 0).toDouble();
   final List<double> running = <double>[];
   final List<double> free = <double>[];
@@ -1169,6 +1328,7 @@ class _Run {
     required this.memMb,
     required this.endUs,
     required this.worktreeExclusive,
+    this.readyUs,
   });
 
   final String job;
@@ -1178,6 +1338,10 @@ class _Run {
   final int memMb;
   final int endUs;
   final SchedWorktree? worktreeExclusive;
+
+  /// When its slot is ready, while it is getting there: its units are still
+  /// anybody's ([_JobState.held]).
+  final int? readyUs;
 }
 
 /// Native work on this machine never waits: compiles were always free to run
@@ -1370,8 +1534,9 @@ List<SchedUnit> _cut(
   SchedNode node,
   double otherSpeedSum,
   List<SchedNode> nodes,
-  double drainMs,
-) {
+  double drainMs, {
+  int heldMs = 0,
+}) {
   if (!_splits(job.kind)) return <SchedUnit>[eligible.first];
   // A node on trial after a quarantine gets one unit, the units only some
   // nodes may run last: what it holds if it fails again is one suite that
@@ -1415,7 +1580,8 @@ List<SchedUnit> _cut(
   final int budget = exclusive
       ? remaining
       : distChunkBudgetMs(
-          remainingEligibleMs: remaining,
+          // What slots that are not ready have booked is there to be had too.
+          remainingEligibleMs: remaining + heldMs,
           speed: _speedOf(node.speed),
           minWall: floor < maxWall ? floor : maxWall,
           maxWall: maxWall,
@@ -1479,7 +1645,11 @@ class _JobState {
       batches = job.running - job.runningSpeculative;
 
   final SchedJob job;
-  final List<SchedUnit> pending;
+  List<SchedUnit> pending;
+
+  /// What tasks of it whose slots are still getting ready have booked, by
+  /// task.
+  Map<String, List<SchedUnit>> held = <String, List<SchedUnit>>{};
 
   /// Non-speculative batches running, this round's included.
   int batches;
@@ -1499,6 +1669,12 @@ class _JobState {
   int get rank => job.quick && !ahead ? 1 : job.serviceRank;
 
   int get pendingMs => _weightOf(pending);
+
+  /// All of it that no slot has begun.
+  int get unbegunMs => held.values.fold(
+    pendingMs,
+    (int s, List<SchedUnit> u) => s + _weightOf(u),
+  );
 }
 
 class _Choice {
@@ -1538,6 +1714,7 @@ class _Round {
       final double? sp = speedOf[r.node];
       if (s != null && sp != null && r.duplicateOf == null) {
         s.speedSum += 1 / sp;
+        if (r.preparing case final SchedPreparing p) s.held[r.task] = p.units;
       }
     }
     final int after = kSchedReserveAfter.inMicroseconds;
@@ -1787,7 +1964,7 @@ class _Round {
       );
     }
     return _drainMs(
-      sharing.fold<double>(0, (double ms, _JobState o) => ms + o.pendingMs),
+      sharing.fold<double>(0, (double ms, _JobState o) => ms + o.unbegunMs),
       slots,
     );
   }
@@ -1826,7 +2003,7 @@ class _Round {
       if (mine.isEmpty) continue;
       on.add(n);
       for (final _Run r in mine) {
-        final int left = r.endUs - world.nowUs;
+        final int left = (r.readyUs ?? r.endUs) - world.nowUs;
         slots.add((
           fromMs:
               (left < 0 ? 0.0 : left / 1000.0) +
@@ -1848,7 +2025,7 @@ class _Round {
         )) {
       return false;
     }
-    return _drainMs(s.pendingMs.toDouble(), slots) <=
+    return _drainMs(s.unbegunMs.toDouble(), slots) <=
         ready + (node.overheadMs ?? 0);
   }
 
@@ -1885,6 +2062,7 @@ class _Round {
         s.speedSum,
         world.nodes,
         n.overheadMs == null ? 0 : drainMs(s, n),
+        heldMs: heldMsOn(s, n),
       );
       final int weight = _weightOf(units);
       final int est = _estMs(weight, n, slot.slot, commit);
@@ -1902,6 +2080,14 @@ class _Round {
     }
     return top;
   }
+
+  /// The weight of what of [s] slots that are not ready have booked and
+  /// [node] could run.
+  int heldMsOn(_JobState s, SchedNode node) => <int>[
+    for (final List<SchedUnit> held in s.held.values)
+      for (final SchedUnit u in held)
+        if (_unitBar(s.job, u, node) == null) u.weightMs,
+  ].fold<int>(0, (int a, int b) => a + b);
 
   /// Whether [a]'s node is one that [b]'s stands in for (true), or the other
   /// way round (false); null: neither.
@@ -1996,10 +2182,9 @@ class _Round {
         final int left = quickLeft[c.node.local]! - c.estMs;
         quickLeft[c.node.local] = left;
       }
-      out.add(start(s, c, null, ahead: passes));
-      for (final SchedUnit u in c.units) {
-        s.pending.remove(u);
-      }
+      final SchedPlacement p = start(s, c, null, ahead: passes);
+      out.add(p);
+      s.pending.removeWhere((SchedUnit u) => p.units.contains(u.id));
       s.batches++;
       s.speedSum += 1 / c.node.speed;
       s.holds.clear();
@@ -2031,8 +2216,24 @@ class _Round {
     _Choice c,
     String? duplicateOf, {
     bool ahead = false,
+    Set<String> takenFrom = const <String>{},
   }) {
     final int mem = s.job.bookMbOn(c.node);
+    final int ready = schedPrepareMs(
+      c.node,
+      c.slot.slot,
+      extras.jobCommit[s.job.id],
+    );
+    // Not the heavy ones: what waits for it to be ready is what the others
+    // can do in no time at the end.
+    final List<SchedUnit> units =
+        duplicateOf == null && ready > kSchedBookMostMs && _splits(s.job.kind)
+        ? <SchedUnit>[
+            c.units.reduce(
+              (SchedUnit a, SchedUnit b) => b.weightMs < a.weightMs ? b : a,
+            ),
+          ]
+        : c.units;
     runs.add(
       _Run(
         job: s.job.id,
@@ -2054,13 +2255,131 @@ class _Round {
       job: s.job.id,
       node: c.node.name,
       slot: c.slot.slot,
-      units: <int>[for (final SchedUnit u in c.units) u.id],
+      units: <int>[for (final SchedUnit u in units) u.id],
+      foreseen: <int>[for (final SchedUnit u in c.units) u.id],
       memMb: mem,
       estMs: c.estMs,
+      prepareMs: ready,
+      takenFrom: takenFrom,
       light: c.slot.light,
       duplicateOf: duplicateOf,
       ahead: ahead,
     );
+  }
+
+  /// Gives the slots that nothing pending is for what slots that are still
+  /// getting ready have booked, where that is over [kSchedReclaimGainMs]
+  /// sooner and costs no more ([_cost]).
+  ///
+  /// 2026-12-25: eight Codex machines booked 586 files and got ready for 11 to
+  /// 16 minutes. The others were done with the rest after four and idle for the
+  /// next six.
+  void placeReclaimed(List<SchedPlacement> out) {
+    final Map<String, SchedNode> nodeOf = <String, SchedNode>{
+      for (final SchedNode n in world.nodes) n.name: n,
+    };
+    final Map<String, SchedRunning> holders = <String, SchedRunning>{
+      for (final SchedRunning r in world.running)
+        if (r.preparing != null && nodeOf.containsKey(r.node)) r.task: r,
+    };
+    // Not a native suite: it went to a cloud machine to spare this one, where
+    // it could always start.
+    for (final _JobState s in <_JobState>[
+      for (final _JobState s in states)
+        if (s.held.isNotEmpty && s.job.kind != SchedJobKind.native) s,
+    ]..sort(_fairOrder)) {
+      final List<SchedUnit> pending = s.pending;
+      final Map<String, List<SchedUnit>> held = s.held;
+      final Map<String, List<SchedUnit>> open = <String, List<SchedUnit>>{
+        for (final MapEntry<String, List<SchedUnit>> e in held.entries)
+          if (holders.containsKey(e.key)) e.key: List<SchedUnit>.of(e.value),
+      };
+      int leftMs(String task) {
+        final SchedRunning r = holders[task]!;
+        final SchedNode n = nodeOf[r.node]!;
+        return (schedExpectedReadyUs(r, world.nowUs)! - world.nowUs) ~/ 1000 +
+            (_weightOf(r.preparing!.units) * n.speed).round() +
+            (n.overheadMs ?? 0);
+      }
+
+      while (open.isNotEmpty) {
+        s
+          ..pending = <SchedUnit>[
+            for (final List<SchedUnit> u in open.values) ...u,
+          ]
+          ..held = <String, List<SchedUnit>>{};
+        final _Choice? c = best(s);
+        if (c == null) break;
+        final Set<String> from = <String>{
+          for (final MapEntry<String, List<SchedUnit>> e in open.entries)
+            if (e.value.any(c.units.contains)) e.key,
+        };
+        final int doneMs = c.estMs + (c.node.overheadMs ?? 0);
+        final List<String> sooner = <String>[
+          for (final String t in from)
+            if (doneMs + kSchedReclaimGainMs > leftMs(t) ||
+                _cost(c.node, doneMs) >
+                    _cost(nodeOf[holders[t]!.node]!, leftMs(t)))
+              t,
+        ];
+        if (sooner.isNotEmpty) {
+          sooner.forEach(open.remove);
+          continue;
+        }
+        final SchedPlacement p = start(s, c, null, takenFrom: from);
+        out.add(p);
+        s
+          ..batches += 1
+          ..speedSum += 1 / c.node.speed;
+        for (final String t in from) {
+          open[t]!.removeWhere((SchedUnit u) => p.units.contains(u.id));
+          if (open[t]!.isEmpty) open.remove(t);
+        }
+      }
+      s
+        ..pending = pending
+        ..held = held;
+    }
+  }
+
+  /// [schedUnitsWhenReady].
+  List<int> unitsWhenReady(String task) {
+    final SchedRunning r = world.running.firstWhere(
+      (SchedRunning r) => r.task == task,
+    );
+    final SchedPreparing? p = r.preparing;
+    final SchedNode? node = world.nodes
+        .where((SchedNode n) => n.name == r.node)
+        .firstOrNull;
+    final _JobState? s = states
+        .where((_JobState s) => s.job.id == r.job)
+        .firstOrNull;
+    if (p == null ||
+        node == null ||
+        s == null ||
+        node.trialOnly ||
+        !_splits(s.job.kind)) {
+      return r.units;
+    }
+    runs.removeWhere((_Run o) => o.node == r.node && o.slot == r.slot);
+    s
+      ..held.remove(task)
+      ..speedSum -= 1 / node.speed
+      ..pending = <SchedUnit>[...p.units, ...s.pending];
+    final List<SchedUnit> eligible = eligibleOn(s, node);
+    if (eligible.isEmpty) return r.units;
+    return <int>[
+      for (final SchedUnit u in _cut(
+        s.job,
+        eligible,
+        node,
+        math.max(0, s.speedSum),
+        world.nodes,
+        node.overheadMs == null ? 0 : drainMs(s, node),
+        heldMs: heldMsOn(s, node),
+      ))
+        u.id,
+    ];
   }
 
   /// Whether a job other than [s] that still has pending work could start
@@ -2096,6 +2415,7 @@ class _Round {
         <SchedRunning>[
           for (final SchedRunning r in world.running)
             if (r.duplicateOf == null &&
+                r.preparing == null &&
                 !copied.contains(r.task) &&
                 (byId[r.job]?.pending.isEmpty ?? false) &&
                 schedKindSpeculates(byId[r.job]!.job.kind) &&
@@ -2202,7 +2522,7 @@ SchedJob _jobWith(
 );
 
 SchedJob _jobStarted(SchedJob j, SchedPlacement p) {
-  final Set<int> ids = p.units.toSet();
+  final Set<int> ids = p.foreseen.toSet();
   final bool dup = p.duplicateOf != null;
   return _jobWith(
     j,

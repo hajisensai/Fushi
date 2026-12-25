@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../helpers/real_until.dart';
+import '../helpers/touch_ago.dart';
 
 const String _slot = 'tool/dist_test/worker_slot.sh';
 final String _absSlot = File(_slot).absolute.path.replaceAll(r'\', '/');
@@ -83,11 +84,13 @@ void main() {
   ], environment: slotEnv(env));
 
   /// Sets the lock's heartbeat [seconds] back.
-  void idle(int seconds) => Process.runSync(bash, <String>[
-    '-c',
-    'touch -d "@\$(( \$(date +%s) - $seconds ))" '
-        '"$checkout/.git/fushi-dist/lock"',
-  ]);
+  void idle(int seconds) {
+    final ProcessResult r = Process.runSync(bash, <String>[
+      '-c',
+      touchAgo('"$checkout/.git/fushi-dist/lock"', seconds),
+    ]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+  }
 
   Directory queue() => Directory('$checkout/.git/fushi-dist/queue');
   void age(String path) =>
@@ -279,7 +282,7 @@ void main() {
       '-c',
       '. tool/dist_test/worker_proc.sh; '
           'cd "$checkout" && wp_holder .git/fushi-dist run && '
-          'touch -d "@\$(( \$(date +%s) - 600 ))" .git/fushi-dist/lock && '
+          '${touchAgo('.git/fushi-dist/lock', 600)} && '
           'bash "$_absSlot" take "$checkout" $_runB 0; echo "rc=\$?"',
     ], environment: slotEnv());
     expect('${r.stdout}', contains('rc=75'), reason: '${r.stderr}');
