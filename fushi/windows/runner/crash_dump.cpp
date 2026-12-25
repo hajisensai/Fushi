@@ -249,6 +249,19 @@ namespace fushi
       } else {
         pos = AppendTextW(line, pos, cap, L"<not written>");
       }
+      // 出事的是哪份程序：开发构建与安装版共用这个文件，下次启动的那份只认领自己的行
+      // （BUG-6502）。路径含用户名，Dart 侧只拿它比对、不写进报告。必须是最后一个字段
+      // （路径可以带空格）。
+      pos = AppendTextW(line, pos, cap, L" pid=");
+      wchar_t pid[16];
+      pid[AppendDecW(pid, GetCurrentProcessId(), 1)] = L'\0';
+      pos = AppendTextW(line, pos, cap, pid);
+      static wchar_t exe_path[MAX_PATH];
+      const DWORD exe_len = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+      if (exe_len > 0 && exe_len < MAX_PATH) {
+        pos = AppendTextW(line, pos, cap, L" exe=");
+        pos = AppendTextW(line, pos, cap, exe_path);
+      }
       // 行尾 CRLF 用字符数组拼，不写成以反斜杠开头的宽字符串字面量：路径字面量守卫
       // （wgc_capture_logging_guard_test，防 MSVC C4129 吞分隔符）只放行转义的 L"\\。
       static constexpr wchar_t kCrlf[] = {L'\r', L'\n', L'\0'};
