@@ -386,6 +386,324 @@ void _lockedInvariants(_Harness Function() harness) {
   });
 }
 
+/// 两个条目就是同一 TMDB 剧的第 1、2 季。
+const String _fribbSeasons =
+    '[{"anidb_id":100,"mal_id":42,"themoviedb_id":{"tv":7},'
+    '"season":{"tvdb":1,"tmdb":1},"type":"TV"},'
+    '{"anidb_id":101,"mal_id":43,"themoviedb_id":{"tv":7},'
+    '"season":{"tvdb":2,"tmdb":2},"type":"TV"}]';
+
+/// 一轮里哪些资料取不到。
+enum _Outage {
+  /// 都取得到。
+  none,
+
+  /// TMDB 整部取不到。
+  tmdbWork,
+
+  /// TMDB 只有绑定所在的那一季分集取不到。
+  tmdbSeason,
+
+  /// 主源的续作（或 TMDB 主源的那一季）取不到。
+  sequel,
+
+  /// 跨站映射表打不开。
+  mapping,
+}
+
+/// 核对过的（以及用户指定、已经生效的）绑定落在首季以外：那一季只有 TMDB 才有，或文件名看不出
+/// 是那一季。哪一份资料取不到，位置、评级和库里那一季都在。
+void _unseenSeasonInvariants(_Harness Function() harness) {
+  group('unseen：绑在第 0 季 / 第 2 季的，资料没取到的一轮不丢', () {
+    List<VideoMetadataSeason> seasons(String prefix, Iterable<int> numbers) =>
+        <VideoMetadataSeason>[
+          for (final int s in numbers)
+            _season(s, <_Ep>[
+              for (int e = 1; e <= (s == 1 ? 12 : 3); e++)
+                (s * 100 + e, '$prefix$s-$e', null),
+            ]),
+        ];
+
+    Future<void> scrape(
+      _Harness h,
+      SourceLibraryRow source,
+      VideoMetadataProviderKind primary,
+      _Outage outage, {
+      required int season,
+      required bool hashing,
+    }) {
+      final bool perSeason = primary == _mal || primary == _anidb;
+      final String first = primary == _anidb ? '100' : '42';
+      final String second = primary == _anidb ? '101' : '43';
+      return h.scrape(
+        source,
+        primary: primary,
+        confirmed: _lookup(primary, first, _tv),
+        fribb: !perSeason
+            ? null
+            : outage == _Outage.mapping
+            ? 'not json'
+            : _fribbSeasons,
+        malIds: const <int>{42},
+        hashing: hashing,
+        providers: <_Provider>[
+          if (primary != _tmdb)
+            _Provider(
+              _tmdb,
+              <VideoMetadataWork>[
+                _work(_tmdb, '7', seasons: seasons('T', const <int>[0, 1, 2])),
+              ],
+              worksDown: <String>{if (outage == _Outage.tmdbWork) '7'},
+              seasonsDown: <(String, int)>{
+                if (outage == _Outage.tmdbSeason) ('7', season),
+              },
+            ),
+          _Provider(
+            primary,
+            <VideoMetadataWork>[
+              _work(
+                primary,
+                first,
+                episodeCount: perSeason ? 12 : null,
+                extraIds: primary == _tmdb
+                    ? const <(String, String)>[]
+                    : const <(String, String)>[('tmdb', '7')],
+                seasons: seasons(
+                  'T',
+                  primary == _tmdb ? const <int>[0, 1, 2] : const <int>[1],
+                ),
+              ),
+              if (perSeason)
+                _work(
+                  primary,
+                  second,
+                  title: 'Show Kai',
+                  episodeCount: 3,
+                  seasons: <VideoMetadataSeason>[
+                    _season(1, <_Ep>[
+                      for (int e = 1; e <= 3; e++) (200 + e, 'T2-$e', null),
+                    ]),
+                  ],
+                ),
+            ],
+            unlisted: <String>{second},
+            worksDown: <String>{if (outage == _Outage.sequel) second},
+            seasonsDown: <(String, int)>{
+              if (primary == _tmdb && outage != _Outage.none) (first, season),
+            },
+          ),
+        ],
+      );
+    }
+
+    /// 库里那一季有几集。
+    Future<int> episodesIn(_Harness h, int season) async =>
+        (await h.db
+                .customSelect(
+                  'SELECT COUNT(*) c FROM video_metadata_episodes e '
+                  'JOIN video_metadata_seasons s ON s.id = e.season_id '
+                  'WHERE s.season_number = $season',
+                )
+                .getSingle())
+            .read<int>('c');
+
+    for (final VideoMetadataProviderKind primary in _matrixPrimaries) {
+      for (final int season in <int>[0, 2]) {
+        for (final _Outage outage in _Outage.values) {
+          for (final bool pinned in <bool>[false, true]) {
+            for (final bool hashing in <bool>[false, true]) {
+              test(
+                '${primary.name}|S$season|${outage.name}|'
+                '${pinned ? '指定' : '核对过'}|${hashing ? '有哈希' : '没哈希'}',
+                () async {
+                  final _Harness h = harness();
+                  // 文件名编号：S0 那个是第 1 季第 13 集（首季没有），S2 那个是第 1 季第 1 集。
+                  final SourceLibraryRow source = await h.library(
+                    <_FileSpec>[
+                      _FileSpec(
+                        season == 0
+                            ? 'Show/Show - 13.mkv'
+                            : 'Show/Show Kai - 01.mkv',
+                      ),
+                      const _FileSpec('Show/Show - 02.mkv'),
+                    ],
+                    playlist: 'Show',
+                    folder: '',
+                  );
+                  await h.storeWith(
+                    source,
+                    _work(
+                      primary,
+                      primary == _anidb ? '100' : '42',
+                      extraIds: primary == _tmdb
+                          ? const <(String, String)>[]
+                          : const <(String, String)>[('tmdb', '7')],
+                      seasons: seasons('T', const <int>[0, 1, 2]),
+                    ),
+                    <String, (int, int)>{
+                      'book-0': (season, 1),
+                      'book-1': (1, 2),
+                    },
+                  );
+                  await h.markVerified(<String>['book-0', 'book-1']);
+                  if (pinned) {
+                    await h.db.setVideoEpisodeBindingOverride(
+                      'book-0',
+                      seasonNumber: season,
+                      episodeNumber: 1,
+                    );
+                  }
+                  if (hashing) {
+                    // 特典的集号在 AniDB 那边是 S1。
+                    await h.setIdentity(
+                      'book-0',
+                      season == 0 ? _id(1, 'S1', 'T0-1') : _id(1, '13', 'T2-1'),
+                    );
+                    await h.setContent('book-1', 2);
+                  }
+                  for (final _Outage round in <_Outage>[
+                    outage,
+                    outage,
+                    _Outage.none,
+                    outage,
+                  ]) {
+                    await scrape(
+                      h,
+                      source,
+                      primary,
+                      round,
+                      season: season,
+                      hashing: hashing,
+                    );
+                    final String reason =
+                        '${round.name}\n${await h.anidbBindings()}\n${h.notes}';
+                    expect(await h.placed(), <String, String>{
+                      'book-0': 'S${season}E1',
+                      'book-1': 'S1E2',
+                    }, reason: reason);
+                    final Map<String, String> ratings = await h.ratings();
+                    if (!pinned || round == _Outage.none) {
+                      expect(
+                        ratings['book-0'],
+                        pinned
+                            ? kUserVerifiedMatchRating
+                            : anyOf('title', 'dateAndTitle'),
+                        reason: reason,
+                      );
+                    }
+                    expect(ratings['book-1'], isNotNull, reason: reason);
+                    expect(await episodesIn(h, season), 3, reason: reason);
+                  }
+                },
+              );
+            }
+          }
+        }
+      }
+    }
+
+    for (final _Outage outage in <_Outage>[
+      _Outage.tmdbWork,
+      _Outage.tmdbSeason,
+    ]) {
+      for (final bool mainUnseen in <bool>[false, true]) {
+        test('一文件多集，${mainUnseen ? '主集' : '其余集'}在没取到的那一季：'
+            '${outage.name}', () async {
+          final _Harness h = harness();
+          final SourceLibraryRow source = await h.library(
+            const <_FileSpec>[_FileSpec('Show/Show - 01.mkv')],
+            playlist: 'Show',
+            folder: '',
+          );
+          await h.storeWith(
+            source,
+            _work(
+              _bangumi,
+              '42',
+              extraIds: const <(String, String)>[('tmdb', '7')],
+              seasons: seasons('T', const <int>[0, 1]),
+            ),
+            const <String, (int, int)>{'book-0': (1, 1)},
+          );
+          await h.db.customStatement(
+            "UPDATE video_metadata_episodes SET book_uid = 'book-0' "
+            'WHERE episode_number = 2 AND season_id = '
+            '(SELECT id FROM video_metadata_seasons WHERE season_number = 0)',
+          );
+          await h.markVerified(<String>['book-0']);
+          final AnidbFileIdentity regular = _id(1, '1', 'T1-1');
+          final AnidbFileIdentity special = _id(2, 'S2', 'T0-2');
+          AnidbEpisodeShare share(AnidbFileIdentity of) => AnidbEpisodeShare(
+            episodeId: of.episodeId,
+            percentage: 50,
+            episodeNumber: of.episodeNumber,
+            englishTitle: of.episodeTitle,
+          );
+          await h.setIdentity(
+            'book-0',
+            mainUnseen
+                ? _id(
+                    2,
+                    'S2',
+                    'T0-2',
+                    others: <AnidbEpisodeShare>[share(regular)],
+                  )
+                : _id(
+                    1,
+                    '1',
+                    'T1-1',
+                    others: <AnidbEpisodeShare>[share(special)],
+                  ),
+          );
+          for (final bool hashing in <bool>[true, false, true]) {
+            await scrape(
+              h,
+              source,
+              _bangumi,
+              outage,
+              season: 0,
+              hashing: hashing,
+            );
+            expect(await h.anidbBindings(), <String>[
+              'S0E2 book-0 302 title',
+              'S1E1 book-0 301 title',
+            ], reason: '$hashing\n${h.notes}');
+            expect(await episodesIn(h, 0), 3);
+          }
+        });
+      }
+    }
+
+    test('资料取全了、确实没有那一集：核对过的绑定才让开', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await h.library(
+        const <_FileSpec>[_FileSpec('Show/Show - 01.mkv')],
+        playlist: 'Show',
+        folder: '',
+      );
+      await h.storeWith(
+        source,
+        _work(_tmdb, '42', seasons: seasons('T', const <int>[0, 1, 2])),
+        const <String, (int, int)>{'book-0': (2, 1)},
+      );
+      await h.markVerified(<String>['book-0']);
+      await h.scrape(
+        source,
+        primary: _tmdb,
+        confirmed: _lookup(_tmdb, '42', _tv),
+        hashing: false,
+        providers: <_Provider>[
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(_tmdb, '42', seasons: seasons('T', const <int>[1])),
+          ]),
+        ],
+      );
+      expect(await h.placed(), <String, String>{'book-0': 'S1E1'});
+      expect(await episodesIn(h, 2), 0);
+    });
+  });
+}
+
 Future<void> _runSeasonEvent(
   _Harness h,
   _MatrixLayout layout,
@@ -1390,7 +1708,7 @@ void _seasonRegressions(_Harness Function() harness) {
         expect(
           await harness().db
               .customSelect(
-                "SELECT external_id FROM video_metadata_provider_identities "
+                'SELECT external_id FROM video_metadata_provider_identities '
                 "WHERE external_id IN ('42', '43')",
               )
               .get(),
@@ -1451,7 +1769,7 @@ void _seasonRegressions(_Harness Function() harness) {
       expect(
         await harness().db
             .customSelect(
-              "SELECT 1 FROM video_metadata_provider_identities "
+              'SELECT 1 FROM video_metadata_provider_identities '
               "WHERE external_id = '6002'",
             )
             .get(),

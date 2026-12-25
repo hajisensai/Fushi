@@ -616,6 +616,34 @@ Map<String, int> lockedVideoSeasons(
       entry.key: entry.value.season,
 };
 
+/// 不许因为「这一轮资料里没有」而丢掉的位置：核对过的每一集（含一文件多集的其余集），和指定的
+/// 位置已经生效的。[current] 是还说得上话的绑定（[splitVideoBindingsByContent]），[stored] 是
+/// 全部绑定——指定的不看内容换没换。
+Set<(int, int)> protectedVideoSlots(
+  Map<String, List<ScrapedVideoBinding>> current,
+  Map<String, List<ScrapedVideoBinding>> stored,
+  Map<String, (int, int)> pins,
+) => <(int, int)>{
+  for (final MapEntry<String, List<ScrapedVideoBinding>> entry
+      in current.entries)
+    if (!pins.containsKey(entry.key))
+      for (final ScrapedVideoBinding row in entry.value)
+        if (_isVerifiedBinding(row)) (row.season, row.episode),
+  for (final MapEntry<String, (int, int)> pin in pins.entries)
+    if (isBoundVideoSlot(stored, pin.key, pin.value)) pin.value,
+};
+
+/// 库里 [uid] 现在就绑在 [slot]。
+bool isBoundVideoSlot(
+  Map<String, List<ScrapedVideoBinding>> stored,
+  String uid,
+  (int, int) slot,
+) =>
+    stored[uid]?.any(
+      (ScrapedVideoBinding row) => (row.season, row.episode) == slot,
+    ) ??
+    false;
+
 /// [judgeVideoSeasons] 的结果。
 typedef VideoSeasonJudgement = ({
   /// 每个文件的季集键；还没有结论的仍带着线索（[LocalEpisodeKey.undecided]）。

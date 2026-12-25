@@ -69,6 +69,7 @@ void main() {
   _seasonEvidenceMatrix(() => h);
   _seasonInvariants(() => h);
   _lockedInvariants(() => h);
+  _unseenSeasonInvariants(() => h);
   _seasonRegressions(() => h);
 
   void contrast(String name, Future<void> Function() run) {
@@ -2547,6 +2548,7 @@ class _Provider
     this.unlisted = const <String>{},
     this.episodesDown = const <String>{},
     this.worksDown = const <String>{},
+    this.seasonsDown = const <(String, int)>{},
   });
 
   @override
@@ -2561,6 +2563,9 @@ class _Provider
 
   /// 整个条目都拉不到（网络失败）的作品 id。
   final Set<String> worksDown;
+
+  /// 只有这一季的分集拉取失败：（作品 id，季号）。
+  final Set<(String, int)> seasonsDown;
   late List<String> log;
 
   VideoMetadataWork? _find(VideoMetadataLookup lookup) => works
@@ -2622,6 +2627,9 @@ class _Provider
     required int seasonNumber,
   }) async {
     _checkEpisodes(lookup);
+    if (seasonsDown.contains((lookup.externalId, seasonNumber))) {
+      throw const VideoMetadataNetworkException('season unavailable');
+    }
     return <VideoMetadataEpisode>[
       for (final VideoMetadataSeason season
           in _find(lookup)?.seasons ?? const <VideoMetadataSeason>[])

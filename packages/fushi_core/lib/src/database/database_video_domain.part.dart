@@ -1055,13 +1055,17 @@ mixin _FushiDbVideoDomain
   }
 
   /// 解开绑在 [bookUids] 这些视频上的分集绑定，返回改到的行数。[keepMatchRating]：
-  /// 评级是它的绑定不动。
+  /// 评级是它的绑定不动。[keepEpisodeIds]：这些分集行不动。
   Future<int> unbindVideoMetadataEpisodes(
     Iterable<String> bookUids, {
     String? keepMatchRating,
+    Set<int> keepEpisodeIds = const <int>{},
   }) =>
       (update(videoMetadataEpisodes)..where(($VideoMetadataEpisodesTable t) {
-            final Expression<bool> bound = t.bookUid.isInKeys(bookUids);
+            final Expression<bool> bound = keepEpisodeIds.isEmpty
+                ? t.bookUid.isInKeys(bookUids)
+                : t.bookUid.isInKeys(bookUids) &
+                      t.id.isNotInKeys(keepEpisodeIds);
             return keepMatchRating == null
                 ? bound
                 : bound &

@@ -2016,6 +2016,16 @@ class VideoSourceScrapeCoordinator
       held,
       pins,
     );
+    final Set<(int, int)> protectedSlots = protectedVideoSlots(
+      bindings,
+      storedBindings,
+      pins,
+    );
+    final Set<int> boundSeasons = <int>{
+      ...locked.values,
+      for (final (int season, _) in protectedSlots)
+        if (season > 0) season,
+    };
     _NumberedCard card = await _numberCard(
       localWork: localWork,
       parsed: parsed,
@@ -2026,6 +2036,7 @@ class VideoSourceScrapeCoordinator
       identifierOffsets: identifierOffsets,
       storedEntries: storedEntries,
       locked: locked,
+      boundSeasons: boundSeasons,
     );
     metadata = card.metadata;
     // 编号时的说明等卡片定下来再插回这里（重编过的卡片只留最后那张的）。
@@ -2034,6 +2045,9 @@ class VideoSourceScrapeCoordinator
     // 主源不是 TMDB 时来自补充源，主源就是 TMDB 时就是它自己。
     VideoMetadataWork? tmdbShow;
     bool supplementComplete = true;
+    // 补充源这一轮把整部剧都给了：没去问、没认出是哪部、没取全，都说明不了哪一集不存在。
+    bool supplementAnswered =
+        metadata.provider == VideoMetadataProviderKind.tmdb;
     _SeasonExpansion? expansion = card.expansion;
     Map<String, (int, int)> episodeOverrides = card.overrides;
     final Set<String> anidbLockedMembers = <String>{};
@@ -2043,10 +2057,12 @@ class VideoSourceScrapeCoordinator
     if (metadata.provider != VideoMetadataProviderKind.tmdb) {
       final ({int? season, bool tentative}) supplementSeason =
           videoScrapeSearchSeason(localWork, parsed, card.keys);
+      final Set<(int, int)> primaryKeys = _episodeKeysOf(metadata);
       // Shoko：TMDB 恒为 AniDB 的补充（描述 / 图片 / 集标题源序）；MAL 主源仍按
-      // 缺项才补。
+      // 缺项才补；不许丢的绑定主源里没有那一集，也得去问。
       final _TmdbSupplementResult tmdb =
           metadata.provider == VideoMetadataProviderKind.mal &&
+              primaryKeys.containsAll(protectedSlots) &&
               !videoScrapeNeedsTmdbSupplement(
                 metadata,
                 seasonEpisodesAuthoritative &&
@@ -2067,6 +2083,7 @@ class VideoSourceScrapeCoordinator
               localYear: searchYear,
             );
       supplementComplete = tmdb.complete;
+      supplementAnswered = tmdb.complete && tmdb.metadata != null;
       tmdbShow = tmdb.metadata;
       if (card.keys.values.any((LocalEpisodeKey key) => key.undecided)) {
         final VideoSeasonJudgement judged = judgeSeasons(<VideoMetadataWork>[
@@ -2087,6 +2104,7 @@ class VideoSourceScrapeCoordinator
             identifierOffsets: identifierOffsets,
             storedEntries: storedEntries,
             locked: locked,
+            boundSeasons: boundSeasons,
           );
           metadata = card.metadata;
         }
@@ -2228,20 +2246,29 @@ class VideoSourceScrapeCoordinator
     }
     // 钉死的季集记的是用户当时看到的编号；卡片编号后来换过（续作不再套 TMDB 整季的
     // 集号）时换算到同一集现在的位置，库里那条指定不改写。
-    final Set<(int, int)> numberedKeys = <(int, int)>{
-      for (final VideoMetadataSeason season in metadata.seasons)
-        for (final VideoMetadataEpisode episode in season.episodes)
-          (season.seasonNumber, episode.episodeNumber),
-    };
+    final Set<(int, int)> numberedKeys = _episodeKeysOf(metadata);
     (int, int)? currentKeyOf((int, int) key) {
       if (numberedKeys.contains(key)) return key;
       final (int, int)? moved = tmdbNumbering?.cardKeyOf(key.$1, key.$2);
       return moved != null && numberedKeys.contains(moved) ? moved : null;
     }
 
+    // 卡片里没有一集，只有每个源都答全了才等于它不存在；有一处没取到，库里绑在那一集上的就留在
+    // 原处，也不拿不全的资料换算编号。
+    final bool absenceKnown =
+        primaryHydration.complete &&
+        card.coverage == _SeasonCoverage.complete &&
+        supplementAnswered;
+    (int, int)? boundKeyOf((int, int) key) =>
+        absenceKnown || numberedKeys.contains(key) ? currentKeyOf(key) : key;
+
     final Map<String, (int, int)> pinnedKeys = <String, (int, int)>{
       for (final MapEntry<String, (int, int)> pin in pins.entries)
-        pin.key: currentKeyOf(pin.value) ?? pin.value,
+        pin.key:
+            (isBoundVideoSlot(storedBindings, pin.key, pin.value)
+                ? boundKeyOf(pin.value)
+                : currentKeyOf(pin.value)) ??
+            pin.value,
     };
     // 文件自己的 AniDB 身份核对过的绑定：这一轮没有新的核对结果就原样留着（读不到哈希、
     // 查不到 TMDB 时文件名没有资格推翻它）。
@@ -2250,7 +2277,7 @@ class VideoSourceScrapeCoordinator
         if (entry.value.verified &&
             !pins.containsKey(entry.key) &&
             !anidbLockedMembers.contains(entry.key))
-          entry.key: ?currentKeyOf(entry.value.key),
+          entry.key: ?boundKeyOf(entry.value.key),
     };
     episodeOverrides = <String, (int, int)>{
       ...episodeOverrides,
@@ -2396,7 +2423,7 @@ class VideoSourceScrapeCoordinator
       )?.key;
       for (final ScrapedVideoBinding row in rows) {
         final int? id = row.anidbEpisodeId;
-        final (int, int)? key = currentKeyOf((row.season, row.episode));
+        final (int, int)? key = boundKeyOf((row.season, row.episode));
         if (id == null || id == main || key == null || key == mainKey) continue;
         if (extra.values.any(
           (AnidbEpisodeXref xref) =>
@@ -2477,11 +2504,17 @@ class VideoSourceScrapeCoordinator
     }
     // 全部绑定步骤走完，多季扩展没折算出来的绝对集号仍落不到任何分集，才是真的没解决：
     // 提醒用户，并且这一轮的季集不能当权威（缺的可能是一整季）。
-    final Set<(int, int)> cardKeys = <(int, int)>{
-      for (final VideoMetadataSeason season in metadata.seasons)
-        for (final VideoMetadataEpisode episode in season.episodes)
-          (season.seasonNumber, episode.episodeNumber),
-    };
+    final Set<(int, int)> cardKeys = _episodeKeysOf(metadata);
+    // 这一轮没取到、照旧留在库里的绑定：那几集所在的行不能当成多余的删掉。
+    final bool keepsUnseen = <(int, int)>[
+      for (final String uid in verifiedKeys.keys) ?episodeOverrides[uid],
+      for (final Map<(int, int), AnidbEpisodeXref> extra
+          in anidbAdditional.values)
+        ...extra.keys,
+      for (final MapEntry<String, (int, int)> pin in pinnedKeys.entries)
+        if (isBoundVideoSlot(storedBindings, pin.key, pin.value)) pin.value,
+    ].any(((int, int) key) => !cardKeys.contains(key));
+    if (!absenceKnown && keepsUnseen) seasonEpisodesAuthoritative = false;
     final List<(int, int)> placedKeys = <(int, int)>[
       for (final VideoBookRow member in localWork.members)
         if (localEpisodeKeyFor(member, episodeOverrides)?.key
@@ -3397,6 +3430,12 @@ class VideoSourceScrapeCoordinator
     return owners;
   }
 
+  static Set<(int, int)> _episodeKeysOf(VideoMetadataWork work) => <(int, int)>{
+    for (final VideoMetadataSeason season in work.seasons)
+      for (final VideoMetadataEpisode episode in season.episodes)
+        (season.seasonNumber, episode.episodeNumber),
+  };
+
   /// 按判定好的季号给卡片编号：原盘序 / 识别词 → 多季扩展 → 单条目换到本地季号 → 总集号
   /// 折算。季号线索的结论变了就拿新的 [judged] 重来一遍，所以这里只读主源资料
   /// [primary]，不碰补充。
@@ -3410,6 +3449,7 @@ class VideoSourceScrapeCoordinator
     required Map<String, int> identifierOffsets,
     required Map<int, StoredSeasonEntry> storedEntries,
     required Map<String, int> locked,
+    required Set<int> boundSeasons,
   }) async {
     final List<SourceScrapeIssue> warnings = <SourceScrapeIssue>[];
     // 按集展开 / 跨盘的原盘作品：集号就是成员在盘合集里的顺序（盘序 × 盘内集序），
@@ -3447,6 +3487,7 @@ class VideoSourceScrapeCoordinator
         fileKeys: keys,
         openGroups: judged.open,
         storedEntries: storedEntries,
+        boundSeasons: boundSeasons,
       );
       // 扩展只覆盖它真正折算过的成员；其余成员保留识别词纠正后的集号。
       overrides.addAll(expansion.episodeOverrides);
@@ -3624,6 +3665,9 @@ class VideoSourceScrapeCoordinator
   ///
   /// [openGroups] = 季号线索还没定的目录（[VideoSeasonJudgement.open]）：映射表认识那一季就对
   /// 整组下一个结论（[judgeMappedSeason]），不认识的照 [fileKeys] 里暂按的季号。
+  ///
+  /// [boundSeasons] = 位置不许动的绑定（[protectedVideoSlots]、[lockedVideoSeasons]）所在的卡片
+  /// 季号。文件名看不出它们在那一季，也照样要把那一季拉回来，否则绑定没有分集可落。
   Future<_SeasonExpansion> _expandMalSeasons({
     required VideoSourceScrapeWork localWork,
     required VideoMetadataWork primary,
@@ -3633,6 +3677,7 @@ class VideoSourceScrapeCoordinator
     List<OpenSeasonGroup> openGroups = const <OpenSeasonGroup>[],
     Map<int, StoredSeasonEntry> storedEntries =
         const <int, StoredSeasonEntry>{},
+    Set<int> boundSeasons = const <int>{},
   }) async {
     const _SeasonExpansion none = _SeasonExpansion();
     // 库里记着 [season] 是另一个条目：上一轮映射表展开成过，这一轮没有它是映射表的问题。
@@ -3661,14 +3706,16 @@ class VideoSourceScrapeCoordinator
           if (judgeByStored(group) case final bool asHinted)
             for (final String uid in group.movable) uid: asHinted,
       };
-      final bool lapsed = fileKeys.entries.any(
-        (MapEntry<String, LocalEpisodeKey> entry) =>
-            storedElsewhere(switch (judged[entry.key]) {
-              true => entry.value.hint!.season,
-              false => 1,
-              null => entry.value.season,
-            }),
-      );
+      final bool lapsed =
+          boundSeasons.any(storedElsewhere) ||
+          fileKeys.entries.any(
+            (MapEntry<String, LocalEpisodeKey> entry) =>
+                storedElsewhere(switch (judged[entry.key]) {
+                  true => entry.value.hint!.season,
+                  false => 1,
+                  null => entry.value.season,
+                }),
+          );
       return _SeasonExpansion(
         judgedMembers: judged,
         coverage: failed || lapsed
@@ -3685,7 +3732,8 @@ class VideoSourceScrapeCoordinator
     }
     final VideoMetadataProvider? provider = _registry.provider(namespace);
     final int? primaryId = int.tryParse(primaryLookup.externalId);
-    if (mapping == null || provider == null || primaryId == null) return none;
+    if (provider == null || primaryId == null) return none;
+    if (mapping == null) return withoutMapping();
     // 同一函数服务两套主源命名空间：条目在 MAL 侧要 malIds 唯一，在 AniDB 侧就是
     // anidbId。
     int? idOf(AnimeIdentityEntry entry) =>
@@ -3711,7 +3759,13 @@ class VideoSourceScrapeCoordinator
           primaryCount > 0 &&
           key.episode > primaryCount,
     );
-    if (!anySeasonHint && !anyBeyond) return none;
+    // 主源条目自己就是那一季的不用展开。
+    final bool anyBoundElsewhere = boundSeasons.any(
+      (int season) =>
+          storedElsewhere(season) ||
+          (season != 1 && storedEntries[season]?.id == null),
+    );
+    if (!anySeasonHint && !anyBeyond && !anyBoundElsewhere) return none;
 
     final List<AnimeIdentityEntry> seasonEntries;
     int? relationsMalId;
@@ -4007,6 +4061,14 @@ class VideoSourceScrapeCoordinator
       }
       overrides[entry.key] = (target.$1 + 1, target.$2);
       neededIndexes.add(target.$1);
+    }
+    for (final int season in boundSeasons) {
+      final int index = season - 1;
+      if (index < seasonEntries.length) {
+        neededIndexes.add(index);
+      } else if (storedElsewhere(season)) {
+        lapsed = true;
+      }
     }
 
     for (final int index in failedIndexes.difference(neededIndexes)) {
@@ -4840,6 +4902,9 @@ class VideoSourceScrapeCoordinator
         if (resolution.status == VideoMetadataResolutionStatus.matched) {
           work = resolution.work;
           lookup = resolution.lookup;
+        } else if (resolution.transient) {
+          // 搜索没发成（网络 / 限流）：不是 TMDB 没有这部。
+          return const _TmdbSupplementResult(complete: false);
         } else if (resolution.status ==
             VideoMetadataResolutionStatus.ambiguous) {
           final VideoMetadataWork? scored = await _pickTmdbCandidateBySeason(

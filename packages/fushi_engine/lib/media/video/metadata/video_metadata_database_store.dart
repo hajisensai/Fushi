@@ -234,29 +234,34 @@ class VideoMetadataDatabaseStore {
   ) async {
     final VideoMetadataWorkRow? row = await _workRow(localWork);
     if (row == null) return const <int, StoredSeasonEntry>{};
-    final Map<int, StoredSeasonEntry> entries = <int, StoredSeasonEntry>{};
-    for (final VideoMetadataSeasonEpisodes(
-          :VideoMetadataSeasonRow season,
-          :List<VideoMetadataEpisodeRow> episodes,
-        )
-        in await database.getVideoMetadataSeasonsWithEpisodes(row.id)) {
-      if (season.seasonNumber <= 0) continue;
-      final String? id =
-          (await database.getVideoMetadataProviderIdentities(
-                seasonId: season.id,
-              ))
-              .where(
+    final List<VideoMetadataSeasonEpisodes> regular =
+        <VideoMetadataSeasonEpisodes>[
+          for (final VideoMetadataSeasonEpisodes stored
+              in await database.getVideoMetadataSeasonsWithEpisodes(row.id))
+            if (stored.season.seasonNumber > 0) stored,
+        ];
+    final Map<int, List<VideoMetadataProviderIdentityRow>> identities =
+        await database.getVideoMetadataIdentitiesOfSeasons(<int>[
+          for (final VideoMetadataSeasonEpisodes stored in regular)
+            stored.season.id,
+        ]);
+    return <int, StoredSeasonEntry>{
+      for (final VideoMetadataSeasonEpisodes(
+            :VideoMetadataSeasonRow season,
+            :List<VideoMetadataEpisodeRow> episodes,
+          )
+          in regular)
+        season.seasonNumber: (
+          id: identities[season.id]
+              ?.where(
                 (VideoMetadataProviderIdentityRow value) =>
                     value.provider == provider.name,
               )
               .firstOrNull
-              ?.externalId;
-      entries[season.seasonNumber] = (
-        id: id,
-        episodes: season.episodeCount ?? episodes.length,
-      );
-    }
-    return entries;
+              ?.externalId,
+          episodes: season.episodeCount ?? episodes.length,
+        ),
+    };
   }
 
   /// [row] 这部已落库作品的全部可联网身份（主身份在前；[primaryOnly] 只要主身份）。
@@ -633,11 +638,15 @@ class VideoMetadataDatabaseStore {
         }
       } else if (identityChange == _IdentityChange.unknown) {
         // 说不清是不是同一部：只清这个资料源以前留在各季上的条目 id，别的源的还是那一季的。
+        final Map<int, List<VideoMetadataProviderIdentityRow>> stored =
+            await database.getVideoMetadataIdentitiesOfSeasons(
+              seasonIds.values,
+            );
         for (final int seasonId in seasonIds.values) {
-          final List<VideoMetadataProviderIdentityRow> ids = await database
-              .getVideoMetadataProviderIdentities(seasonId: seasonId);
           ownedIds[_RowOwner.season(seasonId)] = <VideoMetadataId>[
-            for (final VideoMetadataProviderIdentityRow id in ids)
+            for (final VideoMetadataProviderIdentityRow id
+                in stored[seasonId] ??
+                    const <VideoMetadataProviderIdentityRow>[])
               if (id.provider != metadata.provider.name)
                 VideoMetadataId(type: id.provider, value: id.externalId),
           ];
@@ -662,6 +671,11 @@ class VideoMetadataDatabaseStore {
           );
       await _unbindMovedBooks(
         localWork.members,
+        storedBindings: switch (identityChange) {
+          _IdentityChange.same => boundBefore,
+          _IdentityChange.unknown => await _boundRows(workId),
+          _ => const <(int, int), VideoMetadataEpisodeRow>{},
+        },
         localEpisodeBooks: localEpisodeBooks,
         episodeOverrides: episodeOverrides,
         staleBooks: staleBooks,
@@ -1190,9 +1204,12 @@ class VideoMetadataDatabaseStore {
 
   /// 写分集之前解开旧绑定：这一轮重新绑上的，和这一轮知道该在哪、却没绑上的（那一集给了别的
   /// 文件；资料取全了也没有那一集；[staleBooks]）。后一种不解开就会停在上一轮的结论里，说明却
-  /// 写着未绑定。资料没取全、又找不到那一集的不动：可能只是这一轮没拿到。
+  /// 写着未绑定。资料没取全、又找不到那一集的不动：可能只是这一轮没拿到。一文件多集逐集算：
+  /// 这一轮仍归它、资料里却没有的那一集（[storedBindings] 里的行）没有东西会重写，不能跟着
+  /// 别的集一起解开。
   Future<void> _unbindMovedBooks(
     Iterable<VideoBookRow> members, {
+    required Map<(int, int), VideoMetadataEpisodeRow> storedBindings,
     required Map<(int, int), VideoBookRow> localEpisodeBooks,
     required Map<String, (int, int)> episodeOverrides,
     required Set<String> staleBooks,
@@ -1216,7 +1233,16 @@ class VideoMetadataDatabaseStore {
             member.bookUid,
     };
     if (moved.isEmpty) return;
-    await database.unbindVideoMetadataEpisodes(moved);
+    await database.unbindVideoMetadataEpisodes(
+      moved,
+      keepEpisodeIds: <int>{
+        for (final MapEntry<(int, int), VideoMetadataEpisodeRow> stored
+            in storedBindings.entries)
+          if (!card.contains(stored.key) &&
+              localEpisodeBooks[stored.key]?.bookUid == stored.value.bookUid)
+            stored.value.id,
+      },
+    );
   }
 
   Future<void> updateCanonicalImagePaths({
