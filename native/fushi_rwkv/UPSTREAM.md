@@ -44,8 +44,11 @@
 上游 2026-11-25 起在 release 与 fork（`qt/aqt/rwkv_inference/WEIGHTS-NOTICE.md`）里写明：代码是 MIT，训练出的权重
 （`weights.*.bin` 等）**不在 MIT 下**、作者不另授许可，按训练数据 anki-revlogs-10k 的条款对待——只允许记忆研究与
 个人研究，**在应用里分发（商业与否）需要 Anki 的许可**；能否再分发在 srs-benchmark issue #353 未决。Fushi 镜像
-（上面的 `rwkv-models` release）并在用户启用 RWKV 时下发这些权重，风险与取舍登记在拍板台
-（`docs/agent/decision-board.md`「RWKV 小模型权重的分发许可」），等用户拍板。
+（上面的 `rwkv-models` release）并在用户启用 RWKV 时下发这些权重。
+
+**许可尚未取得。** 2026-12-25 拍板：维持现状（`rwkv-models` 镜像与 App 的下载来源都不动），同时向 Anki 申请分发
+许可，等答复。答复之前不新增公开分发的文件：`weights.f32.bin`、`architecture.json`、`*-vectors.json.gz` 等继续只从
+上游取，不放进镜像、release、CI artifact 或仓库（CI 只用仓库内部的 Actions 缓存，见 `.github/actions/rwkv-weights-cache`）。
 
 ## 搬了什么
 
