@@ -59,10 +59,17 @@ void main() {
         'favoriteSentence': '_toggleFavoriteSentenceForVideo',
       };
       wiring.forEach((String slot, String handler) {
-        final int at = actions.indexOf('slot: PopupHeaderButton.$slot');
-        expect(at, isNonNegative, reason: '缺少动作 $slot');
-        final String one = actions.substring(at, actions.indexOf('),', at));
-        expect(one, contains('onTap: $handler'), reason: slot);
+        expect(
+          actions,
+          matches(
+            RegExp(
+              'slot: PopupHeaderButton\\.$slot,'
+              r'(?:(?!slot:)[\s\S])*?'
+              'onTap: $handler\\b',
+            ),
+          ),
+          reason: '动作 $slot 要声明并接到 $handler',
+        );
       });
     });
 

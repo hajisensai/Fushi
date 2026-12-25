@@ -51,7 +51,8 @@ void main() {
   test('css styles the context picker stepper buttons and count', () {
     expect(css, contains('.sentence-context-picker'));
     // TODO-405: the picker is now a ➕➖ stepper, not fixed step buttons.
-    expect(css, contains('.context-stepper-btn'));
+    expect(js, contains("'inline-action-button context-stepper-btn "));
+    expect(css, contains('.fushi-more-adjust .inline-action-button {'));
     expect(css, contains('.context-count'));
     // Selected (n>0) count is highlighted green.
     expect(css, contains('.fushi-more-adjust .context-count.selected'));

@@ -12,7 +12,7 @@ import 'package:fushi/src/models/popup_header_buttons.dart';
 void main() {
   final String js = File('assets/popup/popup.js').readAsStringSync();
 
-  test('每颗内置按钮都有同名 addHeaderSlot，popup.js 没有多出管不到的槽位', () {
+  test('每颗内置按钮都有同名槽位，popup.js 没有多出管不到的槽位', () {
     final Set<String> inJs = <String>{
       for (final RegExpMatch m in RegExp(
         r"addHeaderSlot\('([A-Za-z]+)'",
@@ -23,6 +23,14 @@ void main() {
       for (final PopupHeaderButton b in PopupHeaderButton.values)
         if (!b.hostAction) b.wire,
     };
+    // 发音固定跟着词头、加减句画在「⋯」里，都不进按钮排，但档位照样要读。
+    for (final PopupHeaderButton b in <PopupHeaderButton>[
+      PopupHeaderButton.audio,
+      PopupHeaderButton.sentenceContext,
+    ]) {
+      expect(js, contains("__fushiHeadTierOf('${b.wire}')"), reason: b.wire);
+      inModel.remove(b.wire);
+    }
     expect(inJs, inModel);
   });
 

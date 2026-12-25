@@ -1,6 +1,10 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -10,13 +14,30 @@ import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show kLookupPopupMinWidth;
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/test_platform_services.dart';
 import '../widgets/widget_test_helpers.dart';
 
 /// 弹窗顶上那一行里归宿主的控件只有一份声明（[PopupChromeBridge]）：有网页词头时推给
 /// popup.js 画（行为见 test/dictionary/popup_entry_head_test.dart），没有时由
 /// [DictionaryPopupFallbackBar] 画。这里钉声明本身与兜底条。
+class _PopupAppModel extends AppModel {
+  _PopupAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _PopupTheme();
+  }
+}
+
+class _PopupTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
+}
+
 void main() {
+  // 搜索中也挂着 WebView（占位内容），平台层用假的。
+  setUpAll(installFakeInAppWebViewPlatform);
   // 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
 
@@ -174,27 +195,37 @@ void main() {
       List<DictionaryPopupHostAction> Function()? hostActions,
       Listenable? listenable,
     }) async {
+      final _PopupAppModel model = _PopupAppModel();
+      await ensureMemoryPrefs(model, tester: tester);
       await tester.pumpWidget(
-        buildTestApp(
-          Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: width,
-              height: 240,
-              child: DictionaryPopupLayer(
-                result: null,
-                isSearching: isSearching,
-                webViewKey: GlobalKey<DictionaryPopupWebViewState>(),
-                topBarScale: topBarScale,
-                onClose: onClose,
-                historyNav: historyNav,
-                hostActions: hostActions,
-                hostActionsListenable: listenable,
-                onDismiss: () {},
-                onTextSelected: (text, rect, _, _) {},
-                onLinkClick: (query, rect) {},
-                onMineEntry: (fields) async => const MinePopupResult(),
-                onDuplicateCheck: (expression, reading, _) async => false,
+        ProviderScope(
+          overrides: <Override>[
+            appProvider.overrideWith((ref) => model),
+            ...popupMiningTargetTestOverrides(),
+          ],
+          child: TranslationProvider(
+            child: buildTestApp(
+              Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: width,
+                  height: 240,
+                  child: DictionaryPopupLayer(
+                    result: null,
+                    isSearching: isSearching,
+                    webViewKey: GlobalKey<DictionaryPopupWebViewState>(),
+                    topBarScale: topBarScale,
+                    onClose: onClose,
+                    historyNav: historyNav,
+                    hostActions: hostActions,
+                    hostActionsListenable: listenable,
+                    onDismiss: () {},
+                    onTextSelected: (text, rect, _, _) {},
+                    onLinkClick: (query, rect) {},
+                    onMineEntry: (fields) async => const MinePopupResult(),
+                    onDuplicateCheck: (expression, reading, _) async => false,
+                  ),
+                ),
               ),
             ),
           ),

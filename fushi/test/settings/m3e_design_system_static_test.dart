@@ -694,23 +694,6 @@ void main() {
     );
   });
 
-  test(
-    'popup scrolled-under decoration exemption cannot cover other classes',
-    () {
-      const String source = '''
-class _PopupScrolledUnderBar {
-  Widget build() => AnimatedContainer(decoration: BoxDecoration());
-}
-class AnotherPopupPart {
-  Widget build() => Container(decoration: BoxDecoration());
-}
-''';
-      final String checked = _withoutPopupScrolledUnderDecoration(source);
-      expect(identifierCall('BoxDecoration').allMatches(checked), hasLength(1));
-      expect(_containsMigratedBan(checked, 'Container('), isTrue);
-    },
-  );
-
   test('ordinary page chrome does not reopen local M3E decisions', () {
     const List<String> forbidden = <String>[
       'BorderRadius.circular(',

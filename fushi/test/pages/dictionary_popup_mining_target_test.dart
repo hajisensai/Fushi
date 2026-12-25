@@ -226,7 +226,11 @@ void main() {
               child: SizedBox(
                 width: 400,
                 height: 240,
-                child: const Align(child: DictionaryPopupMiningTargetButton()),
+                child: const Align(
+                  child: DictionaryPopupMiningTargetButton(
+                    constraints: BoxConstraints.tightFor(width: 44, height: 44),
+                  ),
+                ),
               ),
             ),
           ),

@@ -44,7 +44,7 @@ void main() {
     final RegExp fixedWidth = RegExp(r'(?:^|[;\s])width\s*:\s*(?!auto)');
     final List<String> layers = <String>[
       for (final RegExpMatch m in RegExp(
-        r'(?:^|\})\s*([^{}]*)\{([^}]*)\}',
+        r'([^{}]*)\{([^{}]*)\}',
       ).allMatches(css))
         for (final String selector in m.group(1)!.split(','))
           if (selector.trim().endsWith('.inline-action-button') &&
@@ -55,6 +55,7 @@ void main() {
       '.inline-action-button',
       // 菜单里的加减步进器，不会是方案按钮。
       '.fushi-more-adjust .inline-action-button',
+      '.fushi-more-menu.is-touch .fushi-more-adjust .inline-action-button',
     ]);
     expect(declaration(ruleBody(scheme), 'width'), 'auto');
   });

@@ -420,7 +420,6 @@ test/pages/reader_navigation_dispose_guard_test.dart	1
 test/pages/reader_paginate_lyrics_guard_static_test.dart	1
 test/pages/reader_paging_width_tolerance_guard_static_test.dart	1
 test/pages/reader_panel_controller_independence_static_test.dart	1
-test/pages/reader_popup_focus_static_test.dart	1
 test/pages/reader_resumed_focus_reclaim_static_test.dart	2
 test/pages/reader_sentence_audio_cue_cache_reuse_guard_test.dart	2
 test/pages/reader_sentence_audio_payload_source_guard_test.dart	2
