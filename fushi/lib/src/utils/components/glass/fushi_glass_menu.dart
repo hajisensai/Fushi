@@ -68,7 +68,7 @@ LiquidGlassSettings fushiOverlayGlassSettings(
   final bool dark = cs.brightness == Brightness.dark;
   final Color color;
   if (!isGlassDesign(context)) {
-    color = dark ? cs.surfaceContainerHigh : cs.surfaceContainerLowest;
+    color = fushiOverlaySurface(cs);
   } else if (glassMaterialOf(context) == FushiGlassMaterial.off) {
     color = dark ? const Color(0xFF2C2C2E) : Colors.white;
   } else {

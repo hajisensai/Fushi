@@ -354,8 +354,8 @@ Future<T?> adaptiveModalSheet<T>({
     }
     final CapturedThemes themes = captureFor(useRootNavigator ?? false);
     final MaterialLocalizations l10n = MaterialLocalizations.of(context);
-    // Fushi 的弹层与对话框、宽屏 sheet 同一种中性底（[fushiDialogGlassSettings]
-    // 的实色档），模块色只落在里面的控件上。
+    // Fushi 的弹层与对话框、宽屏 sheet 同一个面（[fushiOverlaySurface]，
+    // 跟主题走），模块色只落在里面的控件上。
     final Color expanded = isGlassDesign(context)
         ? appleColorsOf(context).secondaryGroupedBackground
         : fushiGlassPlatformViewFallback(context);

@@ -495,8 +495,8 @@ class _GlassAlertActionSpec {
 
 /// 纯文字 alert：库的 [GlassDialog]（键盘让位、标题正文滚动、两个动作放不下转
 /// 竖排、Enter 触发默认动作都由它做）。这里补：倒计时动作（未到期禁用、标签带
-/// 剩余秒数）、手柄 A 触发默认动作（库只接 Enter），以及默认动作用中性洗色底而
-/// 不是强调色（用户 2026-11-24）。
+/// 剩余秒数）、手柄 A 触发默认动作（库只接 Enter），以及 Apple 外观的默认动作用
+/// 中性洗色底而不是强调色（用户 2026-11-24）；Fushi 外观的主操作铺主题色。
 class _FushiGlassAlert extends StatefulWidget {
   const _FushiGlassAlert({required this.dialog, required this.actions});
 
@@ -589,6 +589,10 @@ class _FushiGlassAlertState extends State<_FushiGlassAlert>
     final _GlassAlertActionSpec? defaultAction = _defaultAction;
     VoidCallback? callbackOf(_GlassAlertActionSpec spec) =>
         _remaining(spec) > 0 ? null : spec.onPressed;
+    // Fushi 设计的主操作铺主题色；Apple 照 iOS 27 只加粗、不着色。还在倒计时的不着色。
+    final bool themed = !isGlassDesign(context);
+    bool accented(_GlassAlertActionSpec spec) =>
+        themed && spec.primary && callbackOf(spec) != null;
     final double? maxWidth = dialog.constraints?.maxWidth;
     Widget alert = GlassDialog(
       title: nativeTitle ? titleText : null,
@@ -618,11 +622,15 @@ class _FushiGlassAlertState extends State<_FushiGlassAlert>
             onPressed: callbackOf(spec),
             isPrimary: identical(spec, defaultAction),
             isDestructive: spec.destructive,
-            tintColor: identical(spec, defaultAction)
+            tintColor: accented(spec)
+                ? apple.accent
+                : identical(spec, defaultAction)
                 ? fushiAppleActionWash(context)
                 : null,
             foregroundColor: spec.destructive
                 ? apple.destructive
+                : accented(spec)
+                ? apple.onAccent
                 : spec.foreground ?? apple.label,
           ),
       ],

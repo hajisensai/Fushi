@@ -444,10 +444,23 @@ LiquidShape fushiLiquidShapeOf(OutlinedBorder shape) {
 /// 它上面的 Flutter 层落在独立 overlay surface 里，着色器采到的是空纹理——不带
 /// 兜底就按透明黑合成，玻璃填充叠上去是一块灰矩形、高光是一团白斑（BUG-3055：
 /// 有声书歌词模式「⋯」菜单）。iOS / macOS 的原生视图同理。
+///
+/// Fushi 设计借用同一批外壳（对话框 / 弹层 / 提示条），但不画玻璃，这里就是它们的面：
+/// 取主题的浮层面 [fushiOverlaySurface]，不用 Apple 的系统灰。
 Color fushiGlassPlatformViewFallback(BuildContext context) {
-  final bool dark = Theme.of(context).colorScheme.brightness == Brightness.dark;
-  return dark ? const Color(0xFF1C1C1E) : const Color(0xFFF9F9F9);
+  final ColorScheme cs = Theme.of(context).colorScheme;
+  if (!isGlassDesign(context)) return fushiOverlaySurface(cs);
+  return cs.brightness == Brightness.dark
+      ? const Color(0xFF1C1C1E)
+      : const Color(0xFFF9F9F9);
 }
+
+/// Fushi 设计的浮层面（对话框 / 弹层 / 菜单共用）：深色取 surfaceContainerHigh、
+/// 浅色取最亮的面。
+Color fushiOverlaySurface(ColorScheme scheme) =>
+    scheme.brightness == Brightness.dark
+    ? scheme.surfaceContainerHigh
+    : scheme.surfaceContainerLowest;
 
 /// 压在平台视图（歌词插图 WebView 等）上的实色悬浮控件配色（悬浮面实色、不半
 /// 透明，Apple 2026-10-13 拍板）：Apple 取系统材质实色
