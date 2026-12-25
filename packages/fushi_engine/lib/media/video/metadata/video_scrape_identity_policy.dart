@@ -1008,10 +1008,15 @@ int? videoScrapeEntrySeason(
 /// [names] 是作品的正名。一季一个条目的资料源（MAL / AniDB / AniList / Bangumi），卡片的季号跟着
 /// 文件编、多季展开时续作也排进来，条目自己不一定是第 1 季。依次看：
 ///
-/// 1. 季行记着它的 id。两季记着同一个 id 时取作品名带着的那一季（`Show 2`），名字没说的取最早的；
+/// 1. 季行记着它的 id。两季记着同一个 id 时取作品名带着的那一季（`Show 2`），名字没说的取最早的。
+///    卡片只有这一季时，季号可能只是照文件名编的（条目 `Show`，库里只有 `Show S02E01`），id 是跟着
+///    写上去的：[written] 里有它、作品名又没带着它、也没有别的文件作证，就说不出；
 /// 2. 没有哪一季记着它（旧版本刮的、补充资料给的季行没有 id）：绑着作品自己的文件的那一季
 ///    （[holding]），没有就是作品名带着的那一季。记着别的条目的季不算；卡片上只有一季也不说明什么，
 ///    条目 `Show` 的库里可能只放了第 2 季的文件。
+///
+/// [holding] 是名字就是作品自己、没写季号的文件绑在哪几季；[written] 是写着「作品名 + 季号」的文件
+/// 绑在哪几季。
 ///
 /// null = 说不出。[videoScrapeEntrySeason] 是给新卡片定季号；这里读的是卡片定下来以后的结果，
 /// 刮削核对上一轮、下载认发布编号都问它。
@@ -1020,12 +1025,21 @@ int? videoEntrySeasonOf(
   String entryId,
   WorkNames names, {
   Set<int> holding = const <int>{},
+  Set<int> written = const <int>{},
 }) {
   final List<int> own = <int>[
     for (final MapEntry<int, String?> entry in entryIds.entries)
       if (entry.value == entryId) entry.key,
   ]..sort();
   if (own.isNotEmpty) {
+    final int first = own.first;
+    if (entryIds.length == 1 &&
+        first != 1 &&
+        written.contains(first) &&
+        !holding.contains(first) &&
+        !names.carries(first)) {
+      return null;
+    }
     return own.length == 1
         ? own.single
         : own.where(names.carries).firstOrNull ?? own.first;

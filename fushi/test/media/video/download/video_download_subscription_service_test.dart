@@ -734,6 +734,101 @@ void main() {
       });
     }
 
+    // 刮削时季号照文件名编、条目 id 跟着写上去：季行记着条目，也说明不了条目 Show 就是第 2 季。
+    for (final int? season in <int?>[null, 1]) {
+      for (final String file in <String>['Show S02E', r'Show\Season 02\']) {
+        test('条目 Show，库里只有 $file..，季行记着它（订阅季 $season）：Show - 01 照下', () async {
+          final result = await check(
+            title: 'Show',
+            name: 'Show',
+            season: season,
+            arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+              database,
+              sourceId,
+              title: 'Show',
+              entrySeason: 2,
+              files: <String, (int, int)>{
+                for (int e = 1; e <= 4; e++) '${file}0$e.mkv': (2, e),
+              },
+            ),
+          );
+          expect(result.enqueued, <String>[
+            'release-1',
+            'release-2',
+            'release-3',
+          ]);
+          expect(result.seasons, <int?>[1, 1, 1]);
+        });
+      }
+    }
+
+    for (final int? season in <int?>[null, 2]) {
+      test('同上，站上还有 Show S2 - 03（订阅季 $season）：第 2 季第 3 集不漏', () async {
+        final result = await check(
+          title: 'Show',
+          name: 'Show',
+          rival: 'Show S2',
+          season: season,
+          arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+            database,
+            sourceId,
+            title: 'Show',
+            entrySeason: 2,
+            files: const <String, (int, int)>{
+              'Show S02E01.mkv': (2, 1),
+              'Show S02E02.mkv': (2, 2),
+            },
+          ),
+        );
+        expect(result.enqueued, <String>[
+          if (season == null) ...<String>[
+            'release-1',
+            'release-2',
+            'release-3',
+          ],
+          'rival-3',
+        ]);
+        expect(result.seasons.last, 2);
+      });
+    }
+
+    for (final bool recorded in <bool>[true, false]) {
+      test(
+        '整理成 Show Second Arc S02E01 的：下载记录${recorded ? '在，不重下' : '没了，分不开，重下'}',
+        () async {
+          final result = await check(
+            title: 'Show Second Arc',
+            name: 'Show Second Arc',
+            arrange: (FushiDatabase database, int sourceId) async {
+              await scrapedWork(
+                database,
+                sourceId,
+                title: 'Show Second Arc',
+                entrySeason: 2,
+                files: const <String, (int, int)>{
+                  'Show Second Arc S02E01.mkv': (2, 1),
+                  'Show Second Arc S02E02.mkv': (2, 2),
+                },
+              );
+              if (recorded) {
+                await legacyJobs(
+                  database,
+                  sourceId,
+                  title: 'Show Second Arc',
+                  name: 'Show Second Arc',
+                  number: 2,
+                );
+              }
+            },
+          );
+          expect(result.enqueued, <String>[
+            if (!recorded) ...<String>['release-1', 'release-2'],
+            'release-3',
+          ]);
+        },
+      );
+    }
+
     test('整部剧叫 Show、要第 2 季：Show - 03 仍输给 Show S2 - 03', () async {
       final result = await check(
         title: 'Show',
