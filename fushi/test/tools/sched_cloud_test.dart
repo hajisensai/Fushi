@@ -187,6 +187,7 @@ void main() {
       forget: (DistWorkerConfig _) {},
       wake: () async => null,
       record: File('${tmp.path}/asked.json'),
+      arrivals: SchedCloudArrivals(File('${tmp.path}/arrivals.json')),
       changed: () => DateTime(2026),
     );
     const SchedSnapshot snapshot = SchedSnapshot(
@@ -347,6 +348,7 @@ void main() {
         forget: (DistWorkerConfig _) {},
         wake: () async => null,
         record: File('${tmp.path}/asked.json'),
+        arrivals: SchedCloudArrivals(File('${tmp.path}/arrivals.json')),
         changed: () => DateTime(2026),
       );
       expect(node.capabilities, containsAll(<String>['node', 'chrome']));
@@ -534,6 +536,9 @@ void main() {
       answer = null;
     });
 
+    SchedCloudArrivals arrivals(SchedCloudProvider p) =>
+        SchedCloudArrivals(File('${tmp.path}/arrivals-${p.name}.json'));
+
     CloudSchedRemote node(
       int k, {
       SchedCloudProvider provider = SchedCloudProvider.claude,
@@ -547,6 +552,7 @@ void main() {
         return answer;
       },
       record: File('${tmp.path}/asked-$k.json'),
+      arrivals: arrivals(provider),
       changed: () => changed,
       clock: () => now,
     );
@@ -566,7 +572,7 @@ void main() {
         for (int i = 1; i <= 5; i++) {
           await want(again(), work);
           expect(fired, i);
-          now = now.add(kSchedCloudWakePatience ~/ 2);
+          now = now.add(kSchedCloudArrival);
           expect(again().askable, isFalse);
           again().wanted(work, log: (String l) => fail(l));
           await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -608,6 +614,65 @@ void main() {
       expect(node(3).coming, isFalse);
     });
 
+    test('到场时间按每家实测：从叫到第一声算，来晚的也记；'
+        '别家的不受影响，叫了几次、被拒的不算（BUG-6874）', () async {
+      const Duration work = Duration(minutes: 1);
+      final CloudBox cloud = end('arrivals-cloud');
+      Future<void> comes(CloudSchedRemote n, int k, Duration after) async {
+        await want(n, work);
+        now = now.add(after);
+        await cloud.publish(cloudBranch(k, CloudLeg.outbox), <String, String>{
+          kCloudStateFile: await cloud.store(
+            CloudOut(
+              boot: '0123456789abcde$k',
+              beat: 1,
+              atMs: now.millisecondsSinceEpoch,
+            ).encode(),
+          ),
+        });
+        // The node itself is not driven here.
+        await n.probe().then((_) {}, onError: (Object _) {});
+      }
+
+      CloudSchedRemote codex(int k) =>
+          node(k, provider: SchedCloudProvider.codex);
+      final SchedCloudArrivals of = arrivals(SchedCloudProvider.codex);
+      expect((of.usual, of.late), (kSchedCloudStart, kSchedCloudArrival));
+
+      // 2026-12-25: 6 to 8 minutes, and none is given up meanwhile.
+      await comes(codex(1), 1, const Duration(minutes: 6));
+      await comes(codex(2), 2, const Duration(minutes: 8));
+      await comes(codex(3), 3, const Duration(minutes: 7));
+      expect(of.usual, const Duration(minutes: 7));
+      expect(of.late, const Duration(minutes: 12));
+      final CloudSchedRemote next = codex(4);
+      await want(next, work);
+      expect(next.start, const Duration(minutes: 7));
+      now = now.add(const Duration(minutes: 9));
+      expect((next.coming, next.missed), (true, null));
+      expect(next.arriving, Duration.zero);
+      now = now.add(const Duration(minutes: 3));
+      expect((next.coming, next.arriving), (false, null));
+      expect(next.missed!.why, contains('did not come'));
+
+      // Late, and there after all: the next is waited for longer.
+      now = now.subtract(const Duration(minutes: 12));
+      await comes(codex(5), 5, const Duration(minutes: 13));
+      expect(of.late, kSchedCloudWakePatience);
+
+      // Asked for twice, refused, or the other provider's: nothing learned.
+      final List<int> before = <int>[of.usual.inSeconds, of.late.inSeconds];
+      final CloudSchedRemote twice = codex(6);
+      await want(twice, work);
+      now = now.add(kSchedCloudWakePatience);
+      await comes(twice, 6, const Duration(minutes: 1));
+      await comes(node(7), 7, const Duration(minutes: 3));
+      expect(<int>[of.usual.inSeconds, of.late.inSeconds], before);
+      final SchedCloudArrivals claude = arrivals(SchedCloudProvider.claude);
+      expect(claude.usual, const Duration(minutes: 3));
+      expect(claude.late, const Duration(minutes: 6));
+    });
+
     test('掉线的依据：被拒、到期没来、信箱读不到；叫了还在路上的不算，主人改过配置重新来', () async {
       const Duration work = Duration(minutes: 1);
       final CloudSchedRemote n = node(1);
@@ -646,6 +711,7 @@ void main() {
         forget: (DistWorkerConfig _) {},
         wake: () async => fail('asked for without a mailbox'),
         record: File('${tmp.path}/asked-3.json'),
+        arrivals: arrivals(SchedCloudProvider.claude),
         changed: () => changed,
         clock: () => now,
       );
@@ -702,6 +768,7 @@ void main() {
         forget: (DistWorkerConfig _) {},
         wake: () async => null,
         record: File('${tmp.path}/codex/asked-1.json'),
+        arrivals: SchedCloudArrivals(File('${tmp.path}/arrivals.json')),
         changed: () => changed,
         clock: () => now,
       );
@@ -816,7 +883,7 @@ void main() {
         kSchedCloudStart - const Duration(minutes: 1),
         reason: '换个调度器也认',
       );
-      now = now.add(const Duration(minutes: 4));
+      now = now.add(kSchedCloudStart);
       expect(node(9).arriving, Duration.zero);
       now = now.add(kSchedCloudArrival);
       expect(node(9).arriving, isNull);

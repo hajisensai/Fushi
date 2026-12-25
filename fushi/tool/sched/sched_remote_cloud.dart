@@ -21,6 +21,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -80,6 +81,10 @@ abstract interface class SchedWakeable {
   /// it was not, and once it is late or refused: another may be asked for in
   /// its stead.
   Duration? get arriving;
+
+  /// How long one asked for now should take until it is there, as measured
+  /// lately.
+  Duration get start;
 
   /// One is up, whether or not it takes work.
   bool get there;
@@ -545,14 +550,72 @@ SchedCloudWake schedCloudFire(SchedCloudConfig config) => () async {
 /// cold one installs Flutter first.
 const Duration kSchedCloudWakePatience = Duration(minutes: 15);
 
-/// From asking for a machine to its first word (2026-12-24: 3 min 14 s and
-/// 3 min 38 s).
-const Duration kSchedCloudStart = Duration(seconds: 210);
+/// From asking for a machine to its first word, and after how long it is late
+/// ([SchedWakeable.coming], [SchedWakeable.missed]), of a provider none of
+/// whose machines was timed yet; on the slow side. Claude's took 3 min 14 s and
+/// 3 min 38 s (2026-12-24), Codex's 6 to 8 min (2026-12-25).
+const Duration kSchedCloudStart = Duration(minutes: 6);
+const Duration kSchedCloudArrival = Duration(minutes: 10);
 
-/// How long long work waits for a machine that was asked for before it starts
-/// elsewhere ([SchedWakeable.coming]). Measured 2026-12-24: 3 min 14 s and
-/// 3 min 38 s from asking to its first word.
-const Duration kSchedCloudArrival = Duration(minutes: 6);
+/// How long the machines of one provider took to come lately, kept in [file].
+/// 2026-12-25: with one figure for both providers, Claude's, Codex was said not
+/// to come at the sixth minute, while seven of its machines were on their way
+/// (BUG-6874).
+class SchedCloudArrivals {
+  SchedCloudArrivals(this.file);
+  final File file;
+
+  static const int _most = 9;
+
+  /// The shortest a machine is waited for: one that needs longer than the
+  /// others is no failure.
+  static const Duration _patience = Duration(minutes: 6);
+
+  /// In ms, the latest last. From the file each time: a scheduler taking over
+  /// writes it too.
+  List<int> _read() {
+    try {
+      if (jsonDecode(file.readAsStringSync()) case final List<Object?> l) {
+        return l.whereType<int>().toList();
+      }
+    } on Object {
+      // None yet.
+    }
+    return <int>[];
+  }
+
+  /// One came [took] after it was asked for, late or not: were a late one
+  /// left out, what is taken for late would never be corrected.
+  void came(Duration took) {
+    final List<int> all = _read()..add(took.inMilliseconds);
+    try {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(
+        jsonEncode(all.sublist(math.max(0, all.length - _most))),
+      );
+    } on FileSystemException {
+      // The next one counts.
+    }
+  }
+
+  /// The median.
+  Duration get usual {
+    final List<int> all = _read()..sort();
+    return all.isEmpty
+        ? kSchedCloudStart
+        : Duration(milliseconds: all[all.length ~/ 2]);
+  }
+
+  /// Half as long again as the slowest; never past when it may be asked for
+  /// again.
+  Duration get late {
+    final List<int> all = _read();
+    if (all.isEmpty) return kSchedCloudArrival;
+    final Duration d = Duration(milliseconds: all.reduce(math.max) * 3 ~/ 2);
+    if (d < _patience) return _patience;
+    return d > kSchedCloudWakePatience ? kSchedCloudWakePatience : d;
+  }
+}
 
 /// How often a call's answer is looked for.
 const Duration kSchedCloudPoll = Duration(seconds: 3);
@@ -1130,6 +1193,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     required this.forget,
     required SchedCloudWake wake,
     required this.record,
+    required this.arrivals,
     required this.changed,
     DateTime Function()? clock,
   }) : _fire = wake,
@@ -1146,6 +1210,9 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
 
   /// When machines were asked for: outlives this scheduler.
   final File record;
+
+  /// How long the machines of [provider] took to come.
+  final SchedCloudArrivals arrivals;
 
   /// When its owner last changed what asking goes by (the config, the
   /// token): what failed before that says nothing any more.
@@ -1430,19 +1497,19 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   String _asked() {
     final _Asked r = _read();
     if (r.tries == 0) return '';
-    final int min =
-        (_clock().millisecondsSinceEpoch - r.askedMs) ~/
-        Duration.millisecondsPerMinute;
-    return '; asked for $min min ago'
+    // When, not how long ago: the same as long as nothing new happens.
+    final DateTime at = DateTime.fromMillisecondsSinceEpoch(r.askedMs);
+    String two(int n) => '$n'.padLeft(2, '0');
+    return '; asked for at ${two(at.hour)}:${two(at.minute)}'
         '${r.why == null ? '' : ': ${r.why}'}';
   }
 
   @override
   bool get coming {
     if (_closing != null) return false;
+    final int lateMs = arrivals.late.inMilliseconds;
     bool within(int sinceMs) =>
-        _clock().millisecondsSinceEpoch - sinceMs <
-        kSchedCloudArrival.inMilliseconds;
+        _clock().millisecondsSinceEpoch - sinceMs < lateMs;
     // Up, and not known to be fit for work yet: one probe away from it.
     if (link.up != null) return _seenMs != null && within(_seenMs!);
     final _Asked last = _read();
@@ -1459,29 +1526,27 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   Duration? get arriving {
     if (_closing != null) return null;
     final int now = _clock().millisecondsSinceEpoch;
+    final int lateMs = arrivals.late.inMilliseconds;
     if (link.up != null) {
       final int? seen = _seenMs;
-      return seen != null && now - seen < kSchedCloudArrival.inMilliseconds
-          ? Duration.zero
-          : null;
+      return seen != null && now - seen < lateMs ? Duration.zero : null;
     }
     if (_waking) {
       if (_wantedMs case final int wantedMs) {
-        return now - wantedMs < kSchedCloudArrival.inMilliseconds
-            ? kSchedCloudStart
-            : null;
+        return now - wantedMs < lateMs ? start : null;
       }
     }
     final _Asked last = _read();
     final int since = now - last.askedMs;
-    if (last.tries == 0 ||
-        last.why != null ||
-        since >= kSchedCloudArrival.inMilliseconds) {
+    if (last.tries == 0 || last.why != null || since >= lateMs) {
       return null;
     }
-    final int left = kSchedCloudStart.inMilliseconds - since;
+    final int left = start.inMilliseconds - since;
     return Duration(milliseconds: left < 0 ? 0 : left);
   }
+
+  @override
+  Duration get start => arrivals.usual;
 
   @override
   bool get there => link.up != null;
@@ -1501,8 +1566,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   SchedCloudMissed? get missed {
     if (link.up != null) return null;
     final int now = _clock().millisecondsSinceEpoch;
-    bool late(int sinceMs) =>
-        now - sinceMs >= kSchedCloudArrival.inMilliseconds;
+    final int lateMs = arrivals.late.inMilliseconds;
+    bool late(int sinceMs) => now - sinceMs >= lateMs;
     final _Asked last = _read();
     if (last.tries > 0) {
       if (last.why case final String why) {
@@ -1540,7 +1605,19 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   void _answered(CloudOut up) {
     _wantedMs = null;
     _seenMs ??= _clock().millisecondsSinceEpoch;
-    if (_read().tries != 0) _write(askedMs: 0, tries: 0);
+    final _Asked last = _read();
+    if (last.tries == 0) return;
+    // Asked for more than once, which of them it answers is not known; longer
+    // ago than one is waited for at all, this scheduler was not there to see
+    // it come.
+    final int took = _seenMs! - last.askedMs;
+    if (last.tries == 1 &&
+        last.why == null &&
+        took > 0 &&
+        took < kSchedCloudWakePatience.inMilliseconds) {
+      arrivals.came(Duration(milliseconds: took));
+    }
+    _write(askedMs: 0, tries: 0);
   }
 
   @override
@@ -1720,6 +1797,9 @@ List<SchedRemoteEntry> createCloudRemotes(
       mirror.see(config.provider.name, now);
       return now;
     });
+    final SchedCloudArrivals arrivals = SchedCloudArrivals(
+      File('${dir.path}/arrivals.json'),
+    );
     CloudSchedRemote node(int k) {
       final CloudLink link = CloudLink(
         machine: k,
@@ -1740,6 +1820,7 @@ List<SchedRemoteEntry> createCloudRemotes(
                   log('${config.provider.nodeName(k)}: $message'),
             ),
         record: File('${dir.path}/asked-$k.json'),
+        arrivals: arrivals,
         changed: () => config.changed(configPath),
         make: (DistWorkerConfig c) => SshSchedRemote(
           c,

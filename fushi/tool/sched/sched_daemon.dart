@@ -94,7 +94,6 @@ import 'sched_remote_nodes.dart';
 import 'sched_remote_cloud.dart'
     show
         SchedWakeable,
-        kSchedCloudStart,
         createCloudRemotes,
         schedAssistRuns,
         schedCloudConfigPath,
@@ -1291,7 +1290,9 @@ class SchedDaemon {
           world,
           node,
           arrivingMs: arrivingMs,
-          startMs: kSchedCloudStart.inMilliseconds,
+          startMs: (_remotes[node.name]!.remote as SchedWakeable)
+              .start
+              .inMilliseconds,
           extras: _extras(),
         )) {
       final int had = all
@@ -2390,7 +2391,7 @@ class SchedDaemon {
           world,
           node,
           arrivingMs: arrivingMs,
-          startMs: kSchedCloudStart.inMilliseconds,
+          startMs: w.start.inMilliseconds,
           extras: _extras(),
         )) {
           continue;
