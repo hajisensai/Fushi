@@ -777,10 +777,25 @@ void main() {
         stickerPoolSize: kCappellaStickerCount,
       );
       final CappellaMessage first = msgs[1];
-      expect(cappellaMessageState(first, 1100, 0), CappellaMessageState.active);
-      expect(cappellaMessageState(first, 3600, 1), CappellaMessageState.passed);
       expect(
-        cappellaMessageState(msgs.first, 3600, 1),
+        cappellaMessageState(first, 1100, 0, 0),
+        CappellaMessageState.active,
+      );
+      expect(
+        cappellaMessageState(first, 3600, 1, 1),
+        CappellaMessageState.passed,
+      );
+      // BUG-6867：句间空隙没有当前行，唱过的仍是 passed，只有最新一句回到 idle。
+      expect(
+        cappellaMessageState(first, 3600, -1, 1),
+        CappellaMessageState.passed,
+      );
+      expect(
+        cappellaMessageState(first, 3600, -1, 0),
+        CappellaMessageState.idle,
+      );
+      expect(
+        cappellaMessageState(msgs.first, 3600, 1, 1),
         CappellaMessageState.idle,
       );
       expect(cappellaSentMessages(msgs, 500, -1), hasLength(1));
@@ -1110,6 +1125,56 @@ void main() {
       expect(scene.visibleIds, isNot(contains('title')));
       expect(scene.visibleIds.last, 'line-50000-25');
       expect(scene.visibleIds.length, greaterThanOrEqualTo(2));
+    });
+
+    testWidgets('BUG-6867 顺着播时滚走的消息不再回来；往回跳才重新出现', (WidgetTester tester) async {
+      // 长短句交替、句间留 0.9s 空隙：唱完缩小、换成短句都会空出高度。
+      final LyricTimeline timeline = LyricTimeline(
+        format: 'lrc',
+        lines: <LyricLine>[
+          for (int i = 0; i < 24; i++)
+            LyricLine(
+              startMs: i * 3000,
+              endMs: i * 3000 + 2100,
+              syllables: <LyricSyllable>[
+                LyricSyllable(
+                  text: i.isEven
+                      ? 'This is a fairly long lyric line that wraps, number $i'
+                      : 'Short $i',
+                  startMs: i * 3000,
+                  endMs: i * 3000 + 2100,
+                ),
+              ],
+            ),
+        ],
+      );
+      for (final Size size in const <Size>[Size(390, 844), Size(1280, 720)]) {
+        final CappellaScene scene = CappellaScene(
+          _sceneConfig(
+            buildCappellaLines(LyricVisualizerRuntime(timeline).lines),
+          ),
+        );
+        addTearDown(scene.dispose);
+        final Set<String> gone = <String>{};
+        List<String> before = const <String>[];
+        for (int t = 0; t <= 72000; t += 50) {
+          scene.advance(
+            size,
+            LyricVisualizerTick(timeMs: t, elapsed: t / 1000),
+          );
+          final List<String> now = scene.visibleIds;
+          expect(
+            now.where(gone.contains),
+            isEmpty,
+            reason: '$size 在 $t ms 又放回了滚走的消息',
+          );
+          gone.addAll(before.where((String id) => !now.contains(id)));
+          before = now;
+        }
+        expect(gone, isNotEmpty);
+        scene.advance(size, const LyricVisualizerTick(timeMs: 0, elapsed: 73));
+        expect(scene.visibleIds.first, 'title');
+      }
     });
   });
 
