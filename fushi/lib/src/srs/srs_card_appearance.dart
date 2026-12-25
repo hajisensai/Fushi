@@ -12,7 +12,13 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/cjk_font_families.dart'
+    show kWindowsJaContentFontAlias;
+import 'package:fushi/src/models/content_font_chain.dart'
+    show contentFontFaceCss;
 import 'package:fushi/src/reader/custom_font_file_serving.dart'
     show enabledFontFilePaths;
 
@@ -513,13 +519,15 @@ String srsCssString(String s) =>
 String _fmt(double v) =>
     v.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
 
-/// 模板默认字体链（与 styling.css 里 `--fc-font-*` 的默认值同一份；注入用户字体时把它们
-/// 接在后面，选的字体缺字时照常回落）。
+/// 模板默认字体链（与 styling.css 里 `--fc-font-*` 的默认值对应；注入用户字体时把它们
+/// 接在后面，选的字体缺字时照常回落；Windows 上用全宽假名 Medium 映射别名替代
+/// 压窄假名的 `Yu Gothic UI`）。
 const String kSrsCardDefaultFontJa =
-    '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", '
-    '"Meiryo", "Noto Sans CJK JP", "Noto Sans JP", sans-serif';
+    '"Hiragino Sans", "Hiragino Kaku Gothic ProN", '
+    '"$kWindowsJaContentFontAlias", "Yu Gothic", "Meiryo", '
+    '"Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic UI", sans-serif';
 const String kSrsCardDefaultFontZh =
-    '"PingFang SC", "Heiti SC", "Microsoft YaHei UI", "Microsoft YaHei", '
+    '"PingFang SC", "Heiti SC", "Microsoft YaHei", "Microsoft YaHei UI", '
     '"Noto Sans CJK SC", "Noto Sans SC", sans-serif';
 const String kSrsCardDefaultFontUi =
     'system-ui, -apple-system, "Segoe UI", "Roboto", $kSrsCardDefaultFontJa';
@@ -616,6 +624,7 @@ String srsCardAppearanceCss({
   srsCardShapeVars(
     tokens,
   ).forEach((String name, double px) => vars.write('$name:${_fmt(px)}px;'));
+  final String aliasFaces = contentFontFaceCss(platform: defaultTargetPlatform);
   if (chain.fontFamily.isNotEmpty) {
     vars
       ..write(
@@ -634,6 +643,13 @@ String srsCardAppearanceCss({
         '--fushi-srs-font-ui:'
         '${withChain(FontChainLanguage.anyContent, kSrsCardDefaultFontUi)};',
       );
+  } else if (aliasFaces.isNotEmpty) {
+    // Windows 未设自定义卡面字体时覆盖模板里的旧 --fc-font-ja / --fc-font-zh
+    // （原链首为 Yu Gothic UI / Microsoft YaHei UI），让日语假名与中文弯引号均为
+    // 全宽且保持正常视觉粗细；非 Windows 保持零注入。
+    vars
+      ..write('--fushi-srs-font-ja:$kSrsCardDefaultFontJa;')
+      ..write('--fushi-srs-font-zh:$kSrsCardDefaultFontZh;');
   }
   vars
     ..write(
@@ -679,7 +695,8 @@ String srsCardAppearanceCss({
   final String blur = a.showTranslation && a.blurTranslation
       ? kSrsCardTranslationBlurCss
       : '';
-  return '${chain.fontFaces}$vars$spacing$surface$ruby$blur';
+  final String facePrefix = aliasFaces.isEmpty ? '' : '$aliasFaces\n';
+  return '$facePrefix${chain.fontFaces}$vars$spacing$surface$ruby$blur';
 }
 
 /// 卡面圆角：模板 `--fc-radius` / `--fc-radius-small` / `--fc-radius-inner` 由当前设计系统的

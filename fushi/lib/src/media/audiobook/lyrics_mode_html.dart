@@ -9,7 +9,8 @@ import 'package:fushi/src/focus/webview_key_bridge.dart'
     show webViewMouseHoldRepeatScript;
 import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
-import 'package:fushi/src/models/cjk_font_families.dart' show CjkFontStyle;
+import 'package:fushi/src/models/cjk_font_families.dart'
+    show CjkFontStyle, kWindowsJaContentFontAlias;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
@@ -423,9 +424,10 @@ body.ly-themed .lyrics-container > .ly-gap {
     // 语言——英文 / 西语有声书（或语言未知的书）不能被塞进日文 CJK 链；只有内容
     // 语言确为 CJK 时才给 CJK 链，否则落回通用族（无主题 serif，与正文同；覆盖层
     // 主题保持无衬线的系统字体观感）。
+    final TargetPlatform effectivePlatform = platform ?? defaultTargetPlatform;
     final String lyricsFallbackFonts = _lyricsFallbackFonts(
       contentLanguage: contentLanguage,
-      platform: platform ?? defaultTargetPlatform,
+      platform: effectivePlatform,
       themed: theme != null,
     );
     final String chainFontFamily = fontFamilyCss.isEmpty
@@ -439,9 +441,19 @@ body.ly-themed .lyrics-container > .ly-gap {
     final String bodyFontFamily = verticalPunctuation
         ? ReaderVerticalPunctuationFont.prependTo(chainFontFamily)
         : chainFontFamily;
-    final String bodyFontFaceCss = verticalPunctuation
-        ? '${ReaderVerticalPunctuationFont.fontFace()}\n$fontFaceCss'
-        : fontFaceCss;
+    final String contentAliasFaces =
+        theme != null &&
+            lyricsFallbackFonts.contains(kWindowsJaContentFontAlias)
+        ? contentFontFaceCss(
+            platform: effectivePlatform,
+            style: CjkFontStyle.sansSerif,
+          )
+        : '';
+    final String bodyFontFaceCss = <String>[
+      if (verticalPunctuation) ReaderVerticalPunctuationFont.fontFace(),
+      if (contentAliasFaces.isNotEmpty) contentAliasFaces,
+      if (fontFaceCss.isNotEmpty) fontFaceCss,
+    ].join('\n');
     // 正文字体的手动可变轴（opsz / wdth / GRAD…）：歌词视图与正文同一条字体链，
     // 轴值也同一份。没有手动轴时不输出，与改动前逐字节相同。
     final String bodyFontVariationCss = fontVariationSettings.isEmpty

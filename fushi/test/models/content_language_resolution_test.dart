@@ -41,17 +41,15 @@ void main() {
       expect(kSubtitleCjkFontFallbacks, isNot(contains('Microsoft YaHei UI')));
     });
 
-    test('语言已知时按语言建链，日文不再落到中文字体', () {
+    test('语言已知时按语言建链，日文走全宽假名 Yu Gothic 而非中文字体或压窄的 Yu Gothic UI', () {
       final List<String> ja = contentFontFamilies(
         languageTag: 'ja',
         platform: TargetPlatform.windows,
       );
-      expect(ja.first, 'Yu Gothic UI');
+      expect(ja.first, 'Yu Gothic');
+      expect(ja.indexOf('Yu Gothic'), lessThan(ja.indexOf('Yu Gothic UI')));
       // 中文字体仍在链里（中日混排字幕的缺字续接），但必须排在日文之后。
-      expect(
-        ja.indexOf('Yu Gothic UI'),
-        lessThan(ja.indexOf('Microsoft YaHei UI')),
-      );
+      expect(ja.indexOf('Yu Gothic'), lessThan(ja.indexOf('Microsoft YaHei')));
     });
 
     test('语言未知 → 空链 → 调用方退回历史链（逐像素不变）', () {

@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/cjk_font_families.dart'
+    show kWindowsJaContentFontAlias;
 import 'package:fushi/src/reader/dictionary_language_css.dart';
 
 /// 生成的 CSS 里 [first] 规则必须出现在 [second] 之前。
@@ -28,8 +30,20 @@ void main() {
         dictionaries: noDictionaries,
         platform: TargetPlatform.windows,
       );
+      expect(css, contains('@font-face'));
+      expect(css, contains('local("Yu Gothic Medium")'));
       expect(css, contains('html, body'));
-      expect(css, contains('Yu Gothic UI'));
+      final String root = css
+          .split('\n')
+          .firstWhere((String l) => l.startsWith('html, body'));
+      expect(
+        root,
+        contains('font-family: "$kWindowsJaContentFontAlias", "Yu Gothic"'),
+      );
+      expect(
+        root.indexOf('"Yu Gothic"'),
+        lessThan(root.indexOf('"Yu Gothic UI"')),
+      );
     });
 
     test('BUG-6213 默认内容语言是英语时根链先给拉丁 face，CJK 兜底随后（Windows）', () {
@@ -47,7 +61,7 @@ void main() {
       expect(root.indexOf('"Segoe UI"'), greaterThan(0));
       expect(
         root.indexOf('"Segoe UI"'),
-        lessThan(root.indexOf('Yu Gothic UI')),
+        lessThan(root.indexOf('"$kWindowsJaContentFontAlias"')),
       );
       // 日语默认语言不受影响。
       final String ja = dictionaryLanguageFontCss(
@@ -109,10 +123,15 @@ void main() {
       // 中文黑体必须**排在**日文黑体之前。日文仍在链里是有意的（中文释义里夹
       // 日文例句时的缺字续接），所以这里不能断言「不含日文家族」——那会把正确的
       // 兜底段判成 bug。真正要守的是顺序：链首决定绝大多数字的字形。
-      expect(rule.indexOf('Microsoft YaHei UI'), isNonNegative);
+      expect(rule.indexOf('"Microsoft YaHei"'), isNonNegative);
       expect(
-        rule.indexOf('Microsoft YaHei UI'),
-        lessThan(rule.indexOf('Yu Gothic UI')),
+        rule.indexOf('"Microsoft YaHei"'),
+        lessThan(rule.indexOf('"Microsoft YaHei UI"')),
+        reason: '简中释义区应首选正文版 Microsoft YaHei（全宽弯引号）: $rule',
+      );
+      expect(
+        rule.indexOf('"Microsoft YaHei"'),
+        lessThan(rule.indexOf('"$kWindowsJaContentFontAlias"')),
         reason: '中文释义区的链首不该是日文黑体: $rule',
       );
     });
@@ -186,13 +205,16 @@ void main() {
         platform: TargetPlatform.windows,
       );
       for (final String line in css.split('\n')) {
-        if (!line.contains('font-family:')) continue;
+        if (!line.contains('font-family:') ||
+            line.contains('!important') == false) {
+          continue;
+        }
         final int mine = line.indexOf('"My Font"');
         expect(mine, isNonNegative, reason: '每条规则都该带上用户字体: $line');
-        if (line.contains('"Yu Gothic UI"')) {
+        if (line.contains('"$kWindowsJaContentFontAlias"')) {
           expect(
             mine,
-            lessThan(line.indexOf('"Yu Gothic UI"')),
+            lessThan(line.indexOf('"$kWindowsJaContentFontAlias"')),
             reason: '用户字体必须压过系统字体: $line',
           );
         }

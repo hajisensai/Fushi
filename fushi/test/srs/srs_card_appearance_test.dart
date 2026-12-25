@@ -3,6 +3,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -127,6 +129,26 @@ void main() {
         'fushi-srs-gloss-expanded',
         'fushi-srs-freq-aggregate',
       });
+    });
+
+    test('Windows 默认外观注入全宽假名 Medium 映射 @font-face 与正文版字体变量', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        final String css = _css(const SrsCardAppearance());
+        expect(css, contains('local("Yu Gothic Medium")'));
+        expect(css, contains('--fushi-srs-font-ja:$kSrsCardDefaultFontJa;'));
+        expect(css, contains('--fushi-srs-font-zh:$kSrsCardDefaultFontZh;'));
+        expect(
+          kSrsCardDefaultFontJa.indexOf('"Yu Gothic Content"'),
+          lessThan(kSrsCardDefaultFontJa.indexOf('"Yu Gothic UI"')),
+        );
+        expect(
+          kSrsCardDefaultFontZh.indexOf('"Microsoft YaHei"'),
+          lessThan(kSrsCardDefaultFontZh.indexOf('"Microsoft YaHei UI"')),
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
 
     test('跟随 app 主题 = ColorScheme 原样；自定义强调色 = 以它为种子', () {

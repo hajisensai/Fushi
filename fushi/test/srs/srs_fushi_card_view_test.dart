@@ -298,12 +298,12 @@ void main() {
         final TextStyle style = tester
             .widget<SrsRubyText>(find.byKey(ValueKey<String>(key)))
             .style;
-        expect(style.fontFamily, 'Yu Gothic UI', reason: key);
+        expect(style.fontFamily, 'Yu Gothic', reason: key);
         final List<String> fallback = style.fontFamilyFallback!;
         // 日文链完整排在任何中文字体之前：混进来的中文才落到受控的中文 face。
         expect(
           fallback.indexOf('Meiryo'),
-          lessThan(fallback.indexOf('Microsoft YaHei UI')),
+          lessThan(fallback.indexOf('Microsoft YaHei')),
           reason: key,
         );
         expect(style.locale, const Locale('ja'), reason: key);
