@@ -1223,6 +1223,11 @@ void _directLandingInvariants(_Harness Function() harness) {
         seasonNumber: 2,
         episodeNumber: 3,
       );
+      // book-1 还没绑上：它只是暂按文件名放，排在别的文件后面。
+      await h.db.customStatement(
+        "UPDATE video_metadata_episodes SET book_uid = NULL "
+        "WHERE book_uid = 'book-1'",
+      );
       await VideoMetadataDatabaseStore(h.db).apply(
         (await VideoSourceWorkPlanner(h.db).plan(source)).single,
         renumbered(),
