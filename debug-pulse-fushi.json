@@ -1,12 +1,43 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T01:47:13Z",
+ "generatedAt": "2026-12-25T02:17:46Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
   "seq": 40183
  },
  "builds": [
+  {
+   "seq": 40183,
+   "version": "3.4.2",
+   "sha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
+   "unknown": false,
+   "publishedAt": "2026-12-25T02:17:31Z",
+   "testflight": false,
+   "baseSeq": 39842,
+   "prs": [
+    5826
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
+    },
+    "macos": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
+    },
+    "ios": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
+    }
+   }
+  },
   {
    "seq": 39842,
    "version": "3.4.2",
@@ -106,19 +137,14 @@
    "unknown": false,
    "publishedAt": "2026-12-24T17:25:17Z",
    "testflight": false,
-   "baseSeq": 39550,
+   "baseSeq": 39578,
    "prs": [
-    5655,
-    5626
+    5655
    ],
    "direct": [
     {
      "sha": "362dd5f16891287625f21f4186c33cd5a8671aa3",
      "subject": "chore(bugs): settle BUG numbers and rebuild index on 1ca880160 [skip ci]"
-    },
-    {
-     "sha": "d495754c522e294350c28ca56d3f7ec18ee38d3a",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 13461163b [skip ci]"
     }
    ],
    "truncated": false,
@@ -137,103 +163,12 @@
     "ios": {
      "state": "built",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
-    }
-   }
-  },
-  {
-   "seq": 39550,
-   "version": "3.4.2",
-   "sha": "13461163bf841e4a00352fc013c5010d7df0e533",
-   "unknown": false,
-   "publishedAt": "2026-12-24T11:07:11Z",
-   "testflight": false,
-   "baseSeq": 39544,
-   "prs": [
-    5628,
-    5633
-   ],
-   "direct": [
-    {
-     "sha": "083320be65a1b280c145644e1f120be90d63f72c",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "3391aefda1d93e3d554ff736da837ff6a4b8dc9e",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 636907b69 [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "none"
-    },
-    "macos": {
-     "state": "none"
-    },
-    "ios": {
-     "state": "none"
     }
    }
   }
  ],
- "pending": {
-  "headSha": "14225f3a16fcb52ecf225e74cf2c5f14598d3b06",
-  "headSeq": 40183,
-  "prs": [
-   5826
-  ],
-  "direct": [],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837692"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51702837622"
-   }
-  }
- },
+ "pending": null,
  "prs": {
-  "5626": {
-   "number": 5626,
-   "title": "第三批集成：重开查词目录与词典翻阅、移除更新日志页、文案统一用词",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T07:25:24Z",
-   "additions": 5380,
-   "deletions": 5539,
-   "labels": []
-  },
-  "5628": {
-   "number": 5628,
-   "title": "fix: 调度器改配置按节点生效，不再等所有远程任务停下（BUG-6413）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T05:20:58Z",
-   "additions": 389,
-   "deletions": 83,
-   "labels": []
-  },
-  "5633": {
-   "number": 5633,
-   "title": "fix: 自动接活的云端机器也装 g++-14（BUG-6424）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-24T05:20:50Z",
-   "additions": 126,
-   "deletions": 6,
-   "labels": []
-  },
   "5655": {
    "number": 5655,
    "title": "第四批集成：桌面 GPU 加速、字幕整行排版与 14 个小 PR",
