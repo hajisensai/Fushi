@@ -1586,7 +1586,16 @@ final SettingsCliList popupHeaderButtonsCliList = SettingsCliList(
       help: 'true = 点按先打开高级制卡，确认后才制卡',
       required: false,
     ),
-    SettingsCliParam('hidden', help: 'true = 在词条头上隐藏', required: false),
+    SettingsCliParam(
+      'tier',
+      help: 'pinned = 常驻词头行 / more = 收进「⋯」/ hidden = 隐藏',
+      required: false,
+    ),
+    SettingsCliParam(
+      'hidden',
+      help: 'true = 隐藏（等于 tier=hidden），false = 放回「⋯」',
+      required: false,
+    ),
     SettingsCliParam(
       'position',
       help: '移到第几位（0 = 最前，只用于 set）',
