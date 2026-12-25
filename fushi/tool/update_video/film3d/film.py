@@ -139,10 +139,16 @@ def prep_clip(c, assets, work):
     return name, n, f'滚动步长最大突变 {j[0]:.0f} → {j[1]:.0f} 像素' if j else '已切好'
 
 
+def atlas_key(spec, assets):
+    """封面图集的指纹：清单、清单里的每张图、图标。换了同名图片也要重做（写法同 prep_clip）。"""
+    d = assets / spec['posters']; text = (d / 'posters.json').read_text(encoding='utf-8'); stamp = lambda f: (f.stat().st_size, f.stat().st_mtime_ns)
+    return digest('v2', text, [stamp(d / x['file']) for x in json.loads(text)], spec['icon'], stamp(assets / spec['icon']))
+
+
 def prep(spec, assets, work):
     work.mkdir(parents=True, exist_ok=True); jobs = []
     with ThreadPoolExecutor(4) as ex:
-        gk = digest('v1', spec['titles'], spec['wall']['word'], spec['outro']['word'], spec['lookup']['word']); ak = digest('v1', (assets / spec['posters'] / 'posters.json').read_text(encoding='utf-8'), (assets / spec['icon']).stat().st_mtime_ns)
+        gk = digest('v1', spec['titles'], spec['wall']['word'], spec['outro']['word'], spec['lookup']['word']); ak = atlas_key(spec, assets)
         for key, name, fn in ((gk, 'glyphs.json', lambda: prep_glyphs(spec, work)), (ak, 'atlas.jpg', lambda: prep_atlas(spec, assets, work))):
             if not ((work / name).exists() and (work / f'{name}.key').exists() and (work / f'{name}.key').read_text() == key): jobs.append(ex.submit(lambda fn=fn, name=name, key=key: (fn(), (work / f'{name}.key').write_text(key))[0]))
         clips = [ex.submit(prep_clip, c, assets, work) for c in clip_list(spec)]
