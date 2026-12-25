@@ -67,6 +67,19 @@ void main() {
     expect(spy.modesWhenWriting, <int>[0x180, 0x180]);
   });
 
+  test('改名换不上去（Docker 只挂了这一个文件时报 EBUSY）：就地写同一个文件，也收紧', () async {
+    old('x' * 100000);
+    chmod('644', file.path);
+    final int before = inode(file);
+    await IOOverrides.runWithIOOverrides(
+      () => config.save(File(file.path)),
+      ConfigTmpOverrides(ConfigTmpFailure.rename),
+    );
+    expectSaved();
+    expect(inode(file), before);
+    expect(mode(file), '600');
+  });
+
   test('0640（给了组、没给其他用户）是特意设的：保留', () async {
     old();
     chmod('640', file.path);

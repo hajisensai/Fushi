@@ -21,16 +21,8 @@ void main() {
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(adminToken: 'new-secret');
   });
-  tearDown(() async {
-    if (!Platform.isWindows) {
-      Process.runSync('chmod', <String>['-R', 'u+rwX', tmp.path]);
-    }
-    await tmp.delete(recursive: true);
-  });
+  tearDown(() => tmp.delete(recursive: true));
 
-  void chmod(String mode, String path) =>
-      expect(Process.runSync('chmod', <String>[mode, path]).exitCode, 0);
-  String mode(File f) => (f.statSync().mode & 0x1ff).toRadixString(8);
   void old([String text = 'old config\n']) => file
     ..parent.createSync(recursive: true)
     ..writeAsStringSync(text);
@@ -73,21 +65,14 @@ void main() {
     expect(file.parent.listSync(), hasLength(1));
   });
 
-  for (final ConfigTmpFailure step in <ConfigTmpFailure>[
-    ConfigTmpFailure.create,
-    if (!Platform.isWindows) ConfigTmpFailure.rename,
-  ]) {
-    test('替换不了（${step.name} 失败，如目录不可写 / 单文件挂载）：就地写，照样存得进去', () async {
-      old('x' * 100000);
-      if (!Platform.isWindows) chmod('644', file.path);
-      await IOOverrides.runWithIOOverrides(
-        () => config.save(File(file.path)),
-        ConfigTmpOverrides(step),
-      );
-      expectSaved();
-      if (!Platform.isWindows) expect(mode(file), '600');
-    });
-  }
+  test('建不出临时文件（目录不可写）：就地写，照样存得进去', () async {
+    old('x' * 100000);
+    await IOOverrides.runWithIOOverrides(
+      () => config.save(File(file.path)),
+      ConfigTmpOverrides(ConfigTmpFailure.create),
+    );
+    expectSaved();
+  });
 
   test('服务用另一个账户读配置、或设了 ACL 时不收紧', () {
     bool restrict(String line, int? serviceUid) => shouldRestrictServerConfig(
