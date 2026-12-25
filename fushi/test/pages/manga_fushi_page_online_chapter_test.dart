@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/utils/components/fushi_mine_notice_stack.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,6 +40,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import '../helpers/kavita_progress_dto.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/real_until.dart';
@@ -385,11 +387,11 @@ class _KavitaServer {
         case '/api/Plugin/authenticate':
           reply = <String, Object?>{'token': 'jwt'};
         case '/api/Reader/get-progress':
-          reply = <String, Object?>{
-            'chapterId': 201,
-            'pageNum': page,
-            'lastModifiedUtc': DateTime.now().toUtc().toIso8601String(),
-          };
+          reply = kavitaProgressDto(
+            chapterId: 201,
+            pageNum: page,
+            modifiedAt: DateTime.now(),
+          );
         case '/api/Reader/progress':
           page = (jsonDecode(body) as Map<String, Object?>)['pageNum']! as int;
           pushedPages.add(page);
@@ -736,7 +738,15 @@ void main() {
           }
 
           void dismiss(BuildContext context) => Navigator.of(context).pop();
+          final List<String> notices = <String>[];
+          final MineNoticeHost host = MineNoticeHost.claim(
+            isForeground: () => true,
+            showMine: (_) {},
+            show: (HostedNotice notice) => notices.add(notice.message),
+          );
+          addTearDown(host.release);
           await openAnd(dismiss);
+          expect(notices, contains(t.kavita_progress_conflict_paused));
           expect(tester.widget<Text>(currentPage).data, startsWith(c.landing));
           await closeBook();
 

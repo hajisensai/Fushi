@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -42,6 +43,9 @@ void main() {
         lastPulledAt: 6,
         lastPushedPage: 3,
         bookScrollId: 'x/y',
+        agreedSection: () => 4,
+        audioBehind: true,
+        unansweredPages: <int>{9, 7},
       );
       final String json = b.encode();
       expect(json, contains(kKavitaBookMarker));
@@ -55,6 +59,40 @@ void main() {
       expect(back.lastPushedPage, 3);
       expect(back.bookScrollId, 'x/y');
       expect(back.cachedOnly, isTrue);
+      expect(back.agreedSection, 4);
+      expect((back.pageAt(4), back.pageAt(5)), (3, 5));
+      expect(back.audioBehind, isTrue);
+      expect(back.unansweredPages, <int>{9, 7});
+    });
+
+    test('旧版写的 JSON（没有后来加的字段）照读，当空；不必写的字段不写', () {
+      const String old =
+          '{"type":"$kKavitaBookMarker","version":1,"serverConfigId":"srv",'
+          '"seriesId":42,"volumeId":11,"chapterId":9,"libraryId":1,"format":3,'
+          '"cachedOnly":true,"lastPushedAt":5,"lastPushedPage":3}';
+      final KavitaBookBinding b = KavitaBookBinding.tryParse(old)!;
+      expect(b.lastPushedPage, 3);
+      expect((b.agreedSection, b.audioBehind), (null, false));
+      expect(b.unansweredPages, isEmpty);
+      expect(b.pageAt(7), 7);
+      expect(jsonDecode(b.encode()), jsonDecode(old), reason: '来回一趟不多不少');
+    });
+
+    test('新字段是坏值时当空，不影响其余字段', () {
+      final Map<String, Object?> json =
+          jsonDecode(_binding().copyWith(lastPushedPage: 3).encode())
+              as Map<String, Object?>;
+      final KavitaBookBinding b = KavitaBookBinding.tryParse(
+        jsonEncode(<String, Object?>{
+          ...json,
+          'agreedSection': 'x',
+          'audioBehind': 1,
+          'unansweredPages': <Object?>[9, 'x', null],
+        }),
+      )!;
+      expect(b.lastPushedPage, 3);
+      expect((b.agreedSection, b.audioBehind), (null, false));
+      expect(b.unansweredPages, <int>{9});
     });
 
     test('foreign descriptors and garbage never parse as a binding', () {

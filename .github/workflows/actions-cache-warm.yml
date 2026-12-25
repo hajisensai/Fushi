@@ -1,0 +1,51 @@
+# 在 develop 上维持「PR 只读、别处又没人写」的小件 Actions 缓存。
+#
+# GitHub 的缓存按 ref 分桶：PR 只读得到自己的桶和 develop 的桶。main.yml / native-rwkv-gate.yml
+# 只在 PR 上跑，写进去的只有那条 PR 看得见，所以必须有一个在 develop 上跑的写入者。
+#
+# 为什么单独一个 workflow：
+# * native-cache-warm.yml 带路径过滤、每日定时，而且按「这次 push 改了什么」决定编哪些平台；
+#   去掉过滤会让无关 push 顶掉排队中的预热。它管的是持久库里的原生件，几十天才过期；这里管的是
+#   会被 LRU 驱逐的 Actions 缓存（整个 10 GB 约一小时换一轮），一天一次补不回来。
+# * release.yml 的 packages 分片也读权重，但它常被后一次 push 取消、前面还有几分钟准备。
+#
+# 每次 develop push + 每小时各跑一次：命中就只是一次还原（顺带刷新最近访问时间，推迟驱逐），
+# 被驱逐了就重新下载并存。整个 job 半分钟左右。只写 Actions 缓存，不产出 artifact / release。
+name: actions-cache-warm
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 * * * *'
+  push:
+    branches: ['develop']
+
+permissions:
+  contents: read
+
+# 内容寻址，跑哪次都一样：排队的那次被更新的 push 顶掉也不丢东西。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rwkv-weights:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/actions/rwkv-weights-cache/
+            /native/fushi_rwkv/fetch_model.sh
+          sparse-checkout-cone-mode: false
+      - name: Restore the RWKV weights cache, save it at the end when it was missing
+        if: ${{ success() }}
+        uses: ./.github/actions/rwkv-weights-cache
+        with:
+          seed: 'true'
+      # A complete hit downloads nothing.
+      - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
+        if: ${{ success() }}
+        run: bash native/fushi_rwkv/fetch_model.sh

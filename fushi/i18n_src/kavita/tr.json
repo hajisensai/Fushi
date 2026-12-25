@@ -41,6 +41,7 @@
   "kavita_name_hint": "İsteğe bağlı, varsayılan olarak sunucu adı",
   "kavita_name_label": "Ad",
   "kavita_progress_conflict_body": "Bu cihaz ${local}. bölümde, Kavita sunucusu ${server}. bölümde. Hangisini korumak istiyorsunuz?",
+  "kavita_progress_conflict_paused": "İlerleme bu kez Kavita ile eşitlenmeyecek. Bir sonraki açışınızda yeniden sorulacak",
   "kavita_progress_conflict_title": "Okuma ilerlemesi farklı",
   "kavita_progress_conflict_use_local": "Bu cihazı koru",
   "kavita_progress_conflict_use_server": "Kavita'yı kullan",

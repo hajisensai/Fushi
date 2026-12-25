@@ -41,6 +41,7 @@
   "kavita_name_hint": "선택 사항, 기본값은 호스트 이름",
   "kavita_name_label": "이름",
   "kavita_progress_conflict_body": "이 기기는 ${local}번째 섹션, Kavita 서버는 ${server}번째 섹션에 있습니다. 어느 쪽을 유지할까요?",
+  "kavita_progress_conflict_paused": "이번에는 진행 상황을 Kavita에 동기화하지 않습니다. 다음에 열 때 다시 묻습니다",
   "kavita_progress_conflict_title": "읽기 진행 상황이 다릅니다",
   "kavita_progress_conflict_use_local": "이 기기 유지",
   "kavita_progress_conflict_use_server": "Kavita 사용",

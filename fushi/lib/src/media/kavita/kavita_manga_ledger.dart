@@ -21,6 +21,13 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 /// （同步时刻只对这台设备的本地进度有意义，漂到别的设备会让决策基线错位）。
 const String kKavitaMangaSyncStatePref = 'kavita_manga_sync_state';
 
+/// 设备本地偏好：Kavita 漫画每章发给服务器、没收到答复的页（JSON 对象：
+/// `{"<书 uid>|<章 key>": [页, …]}`，与 [kKavitaMangaSyncStatePref] 同一套键）。
+///
+/// 收到答复或两侧再次一致就删掉那一项，平时是空的。没有这个键（旧数据）当空；旧版 app 不
+/// 认识它、不会动它。只对这台设备发出去的推送有意义，不随备份 / 同步走。
+const String kKavitaMangaUnansweredPagesPref = 'kavita_manga_unanswered_pages';
+
 /// 一章的同步基线：上次成功同步的本地时刻 + 那时两侧一致的页（未知为 null）。
 typedef KavitaMangaSyncStamp = ({int at, int? page});
 
@@ -38,6 +45,15 @@ abstract interface class KavitaMangaSyncStampStore {
 
   /// 一次记多章（语义逐项同 [record]），偏好实现只读写一次。不得抛错。
   Future<void> recordAll(String bookUid, List<KavitaMangaSyncRecord> records);
+
+  /// 发给服务器、没收到答复的页。
+  Set<int> unansweredPages(String bookUid, String chapterKey);
+
+  /// 马上要发 [page]。写不进去要抛错：没记下就不该发。
+  Future<void> noteSending(String bookUid, String chapterKey, int page);
+
+  /// 这几章收到了答复或又一致了。不得抛错。
+  Future<void> clearUnanswered(String bookUid, Iterable<String> chapterKeys);
 }
 
 /// [KavitaMangaSyncStampStore.recordAll] 的一项。
@@ -91,6 +107,27 @@ class InMemoryKavitaMangaSyncStampStore implements KavitaMangaSyncStampStore {
       await record(bookUid, r.chapterKey, r.at, page: r.page);
     }
   }
+
+  final Map<String, Set<int>> unanswered = <String, Set<int>>{};
+
+  @override
+  Set<int> unansweredPages(String bookUid, String chapterKey) =>
+      unanswered[_stampKey(bookUid, chapterKey)] ?? const <int>{};
+
+  @override
+  Future<void> noteSending(String bookUid, String chapterKey, int page) async {
+    (unanswered[_stampKey(bookUid, chapterKey)] ??= <int>{}).add(page);
+  }
+
+  @override
+  Future<void> clearUnanswered(
+    String bookUid,
+    Iterable<String> chapterKeys,
+  ) async {
+    for (final String key in chapterKeys) {
+      unanswered.remove(_stampKey(bookUid, key));
+    }
+  }
 }
 
 /// 落在 [kKavitaMangaSyncStatePref] 的实现：读写都经调用方给的偏好读写函数
@@ -103,13 +140,81 @@ class PrefKavitaMangaSyncStampStore implements KavitaMangaSyncStampStore {
   PrefKavitaMangaSyncStampStore({
     required String Function() read,
     required Future<void> Function(String value) write,
+    required String Function() readUnanswered,
+    required Future<void> Function(String value) writeUnanswered,
     this.maxEntries = 5000,
   }) : _read = read,
-       _write = write;
+       _write = write,
+       _readUnanswered = readUnanswered,
+       _writeUnanswered = writeUnanswered;
 
   final String Function() _read;
   final Future<void> Function(String value) _write;
+
+  /// 同上，读写 [kKavitaMangaUnansweredPagesPref]。
+  final String Function() _readUnanswered;
+  final Future<void> Function(String value) _writeUnanswered;
   final int maxEntries;
+
+  Map<String, Set<int>> _loadUnanswered() {
+    final String raw = _readUnanswered();
+    if (raw.isEmpty) return <String, Set<int>>{};
+    try {
+      return switch (jsonDecode(raw)) {
+        final Map<String, Object?> decoded => <String, Set<int>>{
+          for (final MapEntry<String, Object?> e in decoded.entries)
+            if (e.value case final List<Object?> pages)
+              e.key: pages.whereType<int>().toSet(),
+        },
+        _ => <String, Set<int>>{},
+      };
+    } on FormatException {
+      return <String, Set<int>>{};
+    }
+  }
+
+  Future<void> _saveUnanswered(Map<String, Set<int>> all) => _writeUnanswered(
+    all.isEmpty
+        ? ''
+        : jsonEncode(<String, Object?>{
+            for (final MapEntry<String, Set<int>> e in all.entries)
+              e.key: e.value.toList(),
+          }),
+  );
+
+  @override
+  Set<int> unansweredPages(String bookUid, String chapterKey) =>
+      _loadUnanswered()[_stampKey(bookUid, chapterKey)] ?? const <int>{};
+
+  @override
+  Future<void> noteSending(String bookUid, String chapterKey, int page) async {
+    final Map<String, Set<int>> all = _loadUnanswered();
+    if ((all[_stampKey(bookUid, chapterKey)] ??= <int>{}).add(page)) {
+      await _saveUnanswered(all);
+    }
+  }
+
+  @override
+  Future<void> clearUnanswered(
+    String bookUid,
+    Iterable<String> chapterKeys,
+  ) async {
+    try {
+      final Map<String, Set<int>> all = _loadUnanswered();
+      final int before = all.length;
+      for (final String key in chapterKeys) {
+        all.remove(_stampKey(bookUid, key));
+      }
+      if (all.length != before) await _saveUnanswered(all);
+    } on Object catch (e, stack) {
+      // 没清掉：下次开章多问一次。
+      ErrorLogService.instance.log(
+        'KavitaMangaSync.clearUnanswered',
+        redactCredentialsInText('$e'),
+        stack,
+      );
+    }
+  }
 
   Map<String, KavitaMangaSyncStamp> _load() {
     try {
@@ -296,12 +401,26 @@ class KavitaMangaLedger {
       }
     }
     await _record(pages);
+    // 只拿来当基线的页（[KavitaMangaLanding.fallbackPage]）不是答复，不清。
+    await _stamps.clearUnanswered(bookUid, <String>[
+      ...inSync.keys,
+      for (final KavitaMangaLanding l in landings)
+        if (l.agreedPage != null) l.chapterKey,
+    ]);
     return true;
   }
 
   /// 读到两侧都停在 [page]，或服务器答复收下了本机推的它。
-  Future<void> confirmAgreed(String chapterKey, int page) =>
-      _record(<String, int>{chapterKey: page});
+  Future<void> confirmAgreed(String chapterKey, int page) async {
+    await _record(<String, int>{chapterKey: page});
+    await _stamps.clearUnanswered(bookUid, <String>[chapterKey]);
+  }
+
+  Set<int> unansweredPages(String chapterKey) =>
+      _stamps.unansweredPages(bookUid, chapterKey);
+
+  Future<void> noteSending(String chapterKey, int page) =>
+      _stamps.noteSending(bookUid, chapterKey, page);
 
   Future<void> _record(Map<String, int> pages) async {
     if (pages.isEmpty) return;

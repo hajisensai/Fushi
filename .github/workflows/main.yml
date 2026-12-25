@@ -139,6 +139,7 @@ jobs:
           .github/actions/pdfium-hook-cache/**
           .github/actions/host-test-libs/**
           .github/actions/android-native-libs/**
+          .github/actions/rwkv-weights-cache/**
           # host-test-libs / android-native-libs 从这里读 Rust / cargo-ndk 钉版。
           .github/actions/setup-fushi-rust/**
           .github/actions/setup-fushi-flutter/**
@@ -538,18 +539,14 @@ jobs:
     # Android 验证构建要的 .so 由下面的 android-native-libs 备。
     # 从这一步到「Run package tests」只为包测试服务：快门下 packages/ 没改动就整段跳过
     # （plan 的 packages 输出；全量时恒为 true）。
-    # packages/fushi_rwkv 的端到端测试要真权重（缺了判红、不 skip）。只读 native-rwkv-gate 写的
-    # 同一个缓存条目（key 是五个钉死的 SHA-256，与 fetch_model.sh 一致），不另占配额；未命中时
-    # fetch_model.sh 按钉死 URL 下载并校验（~13 MB）。
+    # packages/fushi_rwkv 的端到端测试要真权重（缺了判红、不 skip）。缓存由 actions-cache-warm.yml
+    # 在 develop 上写，这里只读；未命中时按钉死 URL 下载并校验（~13 MB）。
     - name: Restore RWKV weights cache
       id: rwkv_cache
-      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' }}
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' }}
       env:
         FUSHI_CI_EFFECT: none
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-      with:
-        path: native/fushi_rwkv/model
-        key: fushi-rwkv-model-749ad1ad18d5b6ef8c4185802fa0c1e4a14e67cd7874f3efeaae355fffb1b9ec-87bce8dbb48a11dd599646547d241b39b6c881a8f7702aacd6284f6a9d1ecc54-d54978f43e1f89c75ef0f72dd438789d378ffddd96667eef0908c86a7813830e-24b39f61129bd9eb45156f45a32e749e1a0cf8d75e9271c2ed7038f9d6265771-19711eb2c0c4a4de84f36d66c3a829e748548be4e7b35dc8604e3ea795b7af3b
+      uses: ./.github/actions/rwkv-weights-cache
     - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
       id: rwkv
       if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}

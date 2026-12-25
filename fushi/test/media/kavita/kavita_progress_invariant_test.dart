@@ -3,7 +3,9 @@
 // 1. 别的设备写上去、本机没见过的进度，没经用户裁决不会被本机覆盖；
 // 2. 本机独有的进度（服务器上没有、也不是两侧上次一致的那一页）不会被静默盖掉或删除；
 // 3. 用户没选、或选了 Kavita 而阅读器跳不过去的，本会话什么都不推；
-// 4. 本机自己发出去、没得到答复的旧页，不会被静默采用回来。
+// 4. 本机自己发出去、没得到答复的旧页，不会被静默采用回来，应用重启过也一样；
+// 5. 采用了服务器的章、有声书没能跟过来（那一章没有句子）时，音频带出来的旧章没经用户裁决
+//    不会盖掉它。
 //
 // 阅读器也在模型里：它有自己停着的页，关书时会把那一页补报上来，命令它跳时可能拒绝或拖延。
 //
@@ -23,6 +25,7 @@ import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_book_service.dart';
 import 'package:fushi/src/media/kavita/kavita_epub_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
+import 'package:fushi/src/media/kavita/kavita_manual_mark.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_refresher.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
@@ -32,6 +35,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+import '../../helpers/kavita_progress_dto.dart';
 
 enum _Net { online, offline, losesReply }
 
@@ -75,6 +80,9 @@ class _Kavita {
   bool get replyPending => _held != null;
   bool get holding => holdNext || replyPending;
 
+  /// 下一次「标已读」请求失败一次。
+  bool failNextMarkRead = false;
+
   void releaseReply() {
     holdNext = false;
     _held?.complete();
@@ -103,14 +111,19 @@ class _Kavita {
           return json(<String, Object?>{'token': 'jwt'});
         case '/api/Reader/get-progress':
           deviceRead?.call();
-          return json(<String, Object?>{
-            'pageNum': raw,
-            if (modifiedAt != null)
-              'lastModifiedUtc': DateTime.fromMillisecondsSinceEpoch(
-                modifiedAt!,
-                isUtc: true,
-              ).toIso8601String(),
-          });
+          return json(
+            kavitaProgressDto(
+              chapterId: 9,
+              pageNum: raw,
+              modifiedAt: switch (modifiedAt) {
+                final int at => DateTime.fromMillisecondsSinceEpoch(
+                  at,
+                  isUtc: true,
+                ),
+                null => null,
+              },
+            ),
+          );
         case '/api/Reader/chapter-info':
           return json(<String, Object?>{
             'pages': pages,
@@ -123,6 +136,10 @@ class _Kavita {
               jsonDecode(r.body) as Map<String, Object?>;
           await _deviceWrite(body['pageNum']! as int, page: true);
         case '/api/Reader/mark-multiple-read':
+          if (failNextMarkRead) {
+            failNextMarkRead = false;
+            return http.Response('', 500);
+          }
           await _deviceWrite(pages);
         case '/api/Reader/mark-multiple-unread':
           await _deviceWrite(0);
@@ -180,6 +197,17 @@ class _Oracle {
   /// 本机写到服务器上、没得到答复的页。
   final Set<int> unanswered = <int>{};
 
+  /// 刚从服务器采用（或亲手标记）来的页，有声书还没过来；没有为 null。
+  int? behind;
+
+  /// 有声书把正文带离了 [behind]。
+  bool led = false;
+
+  void audioSettled() {
+    behind = null;
+    led = false;
+  }
+
   /// 本地停在 [page] 时没有独有的进度：两侧一致过的页，或从没一致过又停在书首。
   bool nothingToLose(int page) =>
       agreed.contains(page) || (agreed.isEmpty && page == 0);
@@ -215,6 +243,9 @@ class _Oracle {
     final int page = raw >= server.pages ? server.pages - 1 : raw;
     if (marking) foreign = null; // 用户亲手标的，就是裁决。
     if (declined && !marking) _violation ??= '用户没选，本会话却还在推';
+    if (led && !marking && page != server.index) {
+      _violation ??= '没问用户，音频带出来的旧章就盖掉了刚采用的第 $behind 页';
+    }
     if (foreign == null || page == server.index) return;
     log.add('    ^ violation');
     _violation ??= '没问用户就盖掉了别的设备写的 $foreign（共 ${server.pages} 页）';
@@ -245,9 +276,18 @@ class _Oracle {
     declined = true;
   }
 
-  /// 打开 / 对账之后：本地从 [before] 变成 [after]。
-  void localReplaced(int? before, int? after, {required bool asked}) {
+  /// 打开 / 对账之后：本地从 [before] 变成 [after]，有声书此刻在 [audioAt]。
+  void localReplaced(
+    int? before,
+    int? after, {
+    required bool asked,
+    int? audioAt,
+  }) {
     local = after;
+    if (after != before && after == server.index) {
+      behind = audioAt == null || audioAt == after ? null : after;
+      led = false;
+    }
     if (after != before && !asked && before != null && !nothingToLose(before)) {
       fail('没问用户就把本机独有的第 $before 页换成了 $after\n$this');
     }
@@ -259,6 +299,8 @@ class _Oracle {
     }
     // 没变的不在这里认：两侧是否同页由本机读服务器那一刻（deviceRead）定。
     if (after != null && after != before && after == server.index) {
+      // 又一致了：之前没答复的那次推送早有了结果，之后再出现那一页就是别的设备写的。
+      unanswered.clear();
       agreed = <int>{after};
       foreign = null;
     }
@@ -303,6 +345,14 @@ abstract class _Device {
   /// 下一次命令跳页时的反应，以及拒绝时告诉账本。
   _Jump Function() nextJump = () => _Jump.lands;
   void Function() onRefused = () {};
+
+  /// 有声书念到的章，没有有声书为 null；[cueless] 里的章没有句子，音频去不了。
+  int? audioAt;
+  Set<int> cueless = <int>{};
+  void Function() onAudioSettled = () {};
+
+  /// 音频把正文带到它念着的那一章。
+  Future<void> followAudio() async {}
 
   Future<bool> jump(int page) async {
     switch (nextJump()) {
@@ -476,29 +526,22 @@ class _Manga extends _Device {
 
   @override
   Future<void> mark({required bool read}) async {
-    bool confirmed = true;
-    try {
-      read
-          ? await server.api.markChaptersRead(
-              seriesId: 42,
-              chapterIds: <int>[201],
-            )
-          : await server.api.markChaptersUnread(
-              seriesId: 42,
-              chapterIds: <int>[201],
-            );
-    } on Object {
-      confirmed = false;
-    }
-    await alignKavitaMangaChapterMark(
-      db: db,
-      stamps: stamps,
-      bookUid: _uid,
-      chapterKey: '201',
+    await markKavitaChapters(
+      api: server.api,
+      seriesId: 42,
+      chapterIds: <int>[201],
       read: read,
-      totalPages: _pages,
-      serverConfirmed: confirmed,
-      knownServerPage: _known,
+      align: ({required bool confirmed}) async =>
+          (await alignKavitaMangaChapterMarks(
+            db: db,
+            stamps: stamps,
+            bookUid: _uid,
+            chapters: <KavitaChapterMarkTarget>[
+              (chapterKey: '201', totalPages: _pages, knownServerPage: _known),
+            ],
+            read: read,
+            serverConfirmed: confirmed,
+          )).map((String _, int page) => MapEntry<int, int>(201, page)),
     );
   }
 }
@@ -552,6 +595,22 @@ class _Epub extends _Device {
       (await db.getReaderPosition((await _row()).uid))?.sectionIndex;
 
   @override
+  Future<bool> jump(int page) async {
+    if (!await super.jump(page)) return false;
+    if (audioAt != null && !cueless.contains(page)) audioAt = page;
+    return true;
+  }
+
+  bool get audioLands => audioAt == null || audioAt == shown;
+
+  @override
+  Future<void> followAudio() async {
+    final int page = audioAt!;
+    session?.onAudioLed(page);
+    await _save(page);
+  }
+
+  @override
   Future<void> open(Future<KavitaSyncAction> Function() prompt) async {
     session = await KavitaEpubSyncSession.attach(
       db: db,
@@ -559,21 +618,36 @@ class _Epub extends _Device {
       servers: <KavitaServerConfig>[_config()],
       apiFor: (_) => server.api,
       promptConflict: (_, _) => prompt(),
-      jumpTo: jump,
+      jumpTo: (int page) async => await jump(page)
+          ? (audioLands
+                ? KavitaReaderLanding.landed
+                : KavitaReaderLanding.landedWithoutAudio)
+          : KavitaReaderLanding.refused,
       reachability: reach,
       debounce: Duration.zero,
       pullTimeout: _pullTimeout,
     );
     shown = await local() ?? 0;
+    // 阅读器开书时把没跟过来的音频定到正文那一章，那一章没有句子就定不过去。
+    if (session?.audioBehindSection case final int section) {
+      if (audioAt != null && !cueless.contains(section)) audioAt = section;
+      if (audioAt == null || audioAt == section) {
+        onAudioSettled();
+        await session!.settleLanding();
+      }
+    }
   }
 
   @override
-  Future<void> turn(int page) async {
+  Future<void> turn(int page) => _save(page);
+
+  Future<void> _save(int page) async {
     await db.upsertReaderPosition(
       ReaderPositionsCompanion(
         bookUid: Value<String>((await _row()).uid),
         sectionIndex: Value<int>(page),
-        normCharOffset: const Value<int>(0),
+        normCharOffset: const Value<int>(10),
+        charOffset: const Value<int>(1),
         updatedAt: Value<int>(DateTime.now().millisecondsSinceEpoch + _clock++),
       ),
     );
@@ -603,22 +677,22 @@ class _Epub extends _Device {
 
   @override
   Future<void> mark({required bool read}) async {
-    try {
-      read
-          ? await server.api.markChaptersRead(seriesId: 1, chapterIds: <int>[9])
-          : await server.api.markChaptersUnread(
-              seriesId: 1,
-              chapterIds: <int>[9],
-            );
-      await _service().alignLocalWithServerMark(
-        serverConfigId: 'srv',
-        chapterId: 9,
-        read: read,
-        totalPages: server.pages,
-      );
-    } on Object {
-      return; // 系列页上标失败：本地不动。
-    }
+    await markKavitaChapters(
+      api: server.api,
+      seriesId: 1,
+      chapterIds: <int>[9],
+      read: read,
+      align: ({required bool confirmed}) async => <int, int>{
+        // 系列页上标失败：本地不动。
+        if (confirmed)
+          9: ?await _service().alignLocalWithServerMark(
+            serverConfigId: 'srv',
+            chapterId: 9,
+            read: read,
+            totalPages: server.pages,
+          ),
+      },
+    );
   }
 
   @override
@@ -650,6 +724,14 @@ Future<void> _run(
   bool asked = false;
   bool refused = false;
   device
+    ..cueless = <int>{
+      for (int i = 0; i < 20; i++)
+        if (random.nextBool()) i,
+    }
+    ..audioAt = random.nextInt(server.pages);
+  device.cueless.remove(device.audioAt);
+  device
+    ..onAudioSettled = oracle.audioSettled
     ..nextJump = (() => _Jump.values[random.nextInt(_Jump.values.length)])
     ..onRefused = () {
       oracle.log.add('    reader refuses to jump');
@@ -673,6 +755,7 @@ Future<void> _run(
           return KavitaSyncAction.adoptServer;
         case 1:
           oracle.userRules();
+          oracle.audioSettled();
           return KavitaSyncAction.pushLocal;
         case 2:
           oracle.declined = true;
@@ -682,7 +765,12 @@ Future<void> _run(
       }
     });
     await idle();
-    oracle.localReplaced(before, await device.local(), asked: asked);
+    oracle.localReplaced(
+      before,
+      await device.local(),
+      asked: asked,
+      audioAt: device.audioAt,
+    );
   }
 
   Future<void> close() async {
@@ -705,7 +793,12 @@ Future<void> _run(
     asked = false;
     server.releaseReply();
     await idle();
-    oracle.localReplaced(before, await device.local(), asked: asked);
+    oracle.localReplaced(
+      before,
+      await device.local(),
+      asked: asked,
+      audioAt: device.audioAt,
+    );
   }
 
   for (int step = 0; step < 40; step++) {
@@ -740,14 +833,32 @@ Future<void> _run(
         server.holdNext = true;
       }
     } else if (device.isOpen && op < 72) {
-      final int page = random.nextBool()
+      final bool byAudio =
+          device is _Epub && device.audioAt != null && random.nextInt(3) == 0;
+      if (byAudio && random.nextBool()) {
+        // 念进后面有句子的一章。
+        device.audioAt = <int>[
+          for (int i = device.audioAt!; i < device.localPages; i++)
+            if (!device.cueless.contains(i)) i,
+          device.audioAt!,
+        ].elementAt(1);
+      }
+      final int page = byAudio
+          ? device.audioAt!
+          : random.nextBool()
           ? <int>[2, 3, device.localPages - 1][random.nextInt(3)]
           : random.nextInt(device.localPages);
       if (page == await device.local()) continue;
-      oracle.log.add('turn $page');
+      oracle.log.add(byAudio ? 'audio leads to $page' : 'turn $page');
       oracle.local = page;
       asked = refused = false;
-      await device.turn(page);
+      if (byAudio) {
+        oracle.led = oracle.behind != null;
+        await device.followAudio();
+      } else {
+        oracle.audioSettled();
+        await device.turn(page);
+      }
       await idle();
       if (refused && await device.local() != page) {
         fail('阅读器没跳过去，本地进度却被换掉了\n$oracle');
@@ -757,7 +868,12 @@ Future<void> _run(
         await idle();
       }
       // 推送被挡下时当场问，选了采用服务器本地就会变。
-      oracle.localReplaced(page, await device.local(), asked: asked);
+      oracle.localReplaced(
+        page,
+        await device.local(),
+        asked: asked,
+        audioAt: device.audioAt,
+      );
       if (server.net == _Net.online && server.index == page) {
         oracle.localReplaced(page, page, asked: false);
       }
@@ -766,30 +882,45 @@ Future<void> _run(
       if (random.nextInt(4) == 0) {
         await release();
         oracle.log.add('restart');
-        oracle.unanswered.clear();
         server.restartApp();
         device.reach = KavitaReachability();
       }
     } else if (op < 78) {
       await open(random.nextInt(4));
     } else if (op < 82) {
-      await release();
+      // 单设备那组断言从不弹窗；手动标记后按播放本来就要问，不混在一起。
+      if (alone) continue;
       final bool read = random.nextBool();
       oracle.log.add('user marks ${read ? 'read' : 'unread'}');
       oracle.marking = true;
-      await device.mark(read: read);
+      // 关书时挂着的推送可能还没答复：标记照样能点。
+      final Future<void> marked = device.mark(read: read);
+      await idle();
+      if (server.holding) {
+        oracle.log.add('reply arrives');
+        server.releaseReply();
+      }
+      await marked;
+      await idle();
       oracle.marking = false;
       oracle.local = await device.local();
       if (server.net == _Net.online) {
         // 服务器加过页时标已读的两侧末页不同，都是这次标记的结果。
         oracle.agreed = <int>{server.index, ?oracle.local};
+        oracle.behind = oracle.local == device.audioAt ? null : oracle.local;
+        oracle.led = false;
         oracle.foreign = null;
       }
     } else if (op < 89) {
       oracle.log.add('list refreshed');
       final int? before = await device.local();
       await device.refreshList();
-      oracle.localReplaced(before, await device.local(), asked: false);
+      oracle.localReplaced(
+        before,
+        await device.local(),
+        asked: false,
+        audioAt: device.audioAt,
+      );
     } else {
       await release();
       oracle.log.add('housekeeping');
@@ -805,7 +936,12 @@ Future<void> _run(
         }
         return;
       }
-      oracle.localReplaced(before, await device.local(), asked: false);
+      oracle.localReplaced(
+        before,
+        await device.local(),
+        asked: false,
+        audioAt: device.audioAt,
+      );
     }
   }
   await release();
@@ -1239,6 +1375,136 @@ void main() {
         expect((asks, server.raw), (0, 5));
       });
 
+      test('$kind：全新的第一次翻页：服务器没有记录，不弹，推 1 次', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        int asks = 0;
+        final List<int> pushed = <int>[];
+        server.beforeDeviceWrite = pushed.add;
+        await device.open(() async {
+          asks++;
+          return KavitaSyncAction.none;
+        });
+        await device.turn(1);
+        await pumpEventQueue();
+        await device.close();
+        expect(asks, 0);
+        expect(pushed, <int>[1]);
+      });
+
+      test('$kind：离线读过、服务器没有记录，再联网打开：不弹，推上去', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        int asks = 0;
+        Future<KavitaSyncAction> prompt() async {
+          asks++;
+          return KavitaSyncAction.none;
+        }
+
+        server.net = _Net.offline;
+        await device.open(prompt);
+        await device.turn(4);
+        await pumpEventQueue();
+        await device.close();
+        server.net = _Net.online;
+        device.reach = KavitaReachability();
+        await device.open(prompt);
+        await pumpEventQueue();
+        await device.close();
+        expect((asks, server.raw), (0, 4));
+      });
+
+      for (final bool read in <bool>[true, false]) {
+        test('$kind：推送还没答复就关书、手动标${read ? '已' : '未'}读：'
+            '迟到的答复不把一致的页记回去，没发出去的页作废', () async {
+          final _Kavita server = _Kavita(20);
+          final _Device device = await create(server);
+          Future<KavitaSyncAction> prompt() async => KavitaSyncAction.none;
+          await device.open(prompt);
+          server.holdNext = true;
+          await device.turn(5);
+          await pumpEventQueue();
+          expect(server.replyPending, isTrue);
+          await device.turn(6);
+          final Future<void> closed = device.close();
+          await pumpEventQueue();
+          final Future<void> marked = device.mark(read: read);
+          await pumpEventQueue();
+          server.releaseReply();
+          await marked;
+          await closed;
+          await pumpEventQueue();
+          final int end = read ? 19 : 0;
+          expect((await device.local(), server.index), (end, end));
+
+          // 别的设备读到那一页：本机标记之后没动过，采用它。
+          server.write(5);
+          await device.open(prompt);
+          await pumpEventQueue();
+          await device.close();
+          expect((await device.local(), server.index), (5, 5));
+        });
+      }
+
+      test('$kind：读到末页、标已读没成就关书，用户接着标未读：旧会话不再去标已读', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        await device.open(() async => KavitaSyncAction.none);
+        server
+          ..holdNext = true
+          ..failNextMarkRead = true;
+        await device.turn(19);
+        await pumpEventQueue();
+        final Future<void> closed = device.close();
+        final Future<void> marked = device.mark(read: false);
+        await pumpEventQueue();
+        server.releaseReply();
+        await marked;
+        await closed;
+        await pumpEventQueue();
+        expect((await device.local(), server.raw), (0, 0));
+      });
+
+      test('$kind：推送的答复丢了、翻回原来那一页，应用重启后再打开：要问，不采用自己发的旧页', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        await device.open(() async => KavitaSyncAction.none);
+        await device.turn(5);
+        await pumpEventQueue();
+        server.net = _Net.losesReply;
+        await device.turn(9);
+        await pumpEventQueue();
+        server.net = _Net.offline;
+        await device.turn(5);
+        await pumpEventQueue();
+        await device.close();
+        expect((await device.local(), server.raw), (5, 9));
+
+        server
+          ..restartApp()
+          ..net = _Net.online;
+        device.reach = KavitaReachability();
+        int asks = 0;
+        await device.open(() async {
+          asks++;
+          return KavitaSyncAction.pushLocal;
+        });
+        await pumpEventQueue();
+        await device.close();
+        expect((asks, await device.local(), server.raw), (1, 5, 5));
+
+        // 答复收到了，那一页的账就清了：别的设备真读到第 9 页，照常采用。
+        server
+          ..restartApp()
+          ..write(9);
+        await device.open(() async {
+          asks++;
+          return KavitaSyncAction.none;
+        });
+        await device.close();
+        expect((asks, await device.local()), (1, 9));
+      });
+
       test('$kind：从没一致过、服务器有第 0 页的记录：那是有人标了未读，要问', () async {
         final _Kavita server = _Kavita(20)
           ..write(6)
@@ -1287,5 +1553,265 @@ void main() {
         expect(server.raw, 7);
       });
     }
+  });
+
+  test('EPUB：标未读还没得到答复时清理缓存：不把标记之前的第 5 章推回去', () async {
+    final Directory tmp = Directory.systemTemp.createTempSync('kavita_inv_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final _Kavita server = _Kavita(20);
+    final _Epub device = await _Epub.create(server, db, tmp);
+    server.net = _Net.offline;
+    await device.open(() async => KavitaSyncAction.none);
+    await device.turn(5);
+    await pumpEventQueue();
+    await device.close();
+    server
+      ..net = _Net.online
+      ..holdNext = true;
+    final List<int> pushed = <int>[];
+    server.beforeDeviceWrite = pushed.add;
+    final Future<void> marked = device.mark(read: false);
+    await pumpEventQueue();
+    expect(server.replyPending, isTrue, reason: '前提：标记还没得到答复');
+    final Future<KavitaCacheCleanup> cleanup = device._service().clearCache();
+    await pumpEventQueue();
+    server.releaseReply();
+    await marked;
+    await cleanup;
+    expect((await device.local(), server.raw), (0, 0));
+    expect(pushed, <int>[0], reason: '只有标未读那一次写入');
+  });
+
+  // 本机读到第 4 章，别的设备读到第 9 章；第 9 章没有句子，有声书留在第 4 章。
+  group('EPUB：采用了服务器的章、有声书没能跟过来', () {
+    late FushiDatabase db;
+    late _Kavita server;
+    late _Epub device;
+    int asks = 0;
+    KavitaSyncAction answer = KavitaSyncAction.none;
+
+    Future<void> open() async {
+      await device.open(() async {
+        asks++;
+        return answer;
+      });
+      await pumpEventQueue();
+    }
+
+    /// 按播放：音频把正文带回第 4 章。
+    Future<void> play() async {
+      await device.followAudio();
+      await pumpEventQueue();
+    }
+
+    void restart({_Net net = _Net.online}) {
+      server
+        ..restartApp()
+        ..net = net;
+      device.reach = KavitaReachability();
+    }
+
+    setUp(() async {
+      final Directory tmp = Directory.systemTemp.createTempSync('kavita_inv_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+      server = _Kavita(20);
+      device = await _Epub.create(server, db, tmp)
+        ..audioAt = 4
+        ..cueless = <int>{9};
+      asks = 0;
+      answer = KavitaSyncAction.none;
+      await open();
+      await device.turn(4);
+      await pumpEventQueue();
+      await device.close();
+      expect(server.raw, 4);
+      server.write(9);
+    });
+    tearDown(() async {
+      if (device.isOpen) await device.close();
+      await db.close();
+    });
+
+    Future<void> expectAskedNotPushed() async {
+      expect((asks, server.raw), (1, 9));
+      await device.close();
+      expect(server.raw, 9);
+    }
+
+    test('在那一章读过、关书重开好几次（两侧同页）再按播放：先问', () async {
+      for (int i = 0; i < 3; i++) {
+        await open();
+        await device.turn(9); // 章内往下读：存下的位置带字符锚。
+        await device.close();
+        restart();
+      }
+      await open();
+      await play();
+      await expectAskedNotPushed();
+    });
+
+    test('采用后离线重开，联网后再按播放：先问', () async {
+      await open();
+      await device.close();
+      restart(net: _Net.offline);
+      await open();
+      expect(device.session!.audioBehindSection, 9);
+      server.net = _Net.online;
+      await play();
+      await expectAskedNotPushed();
+    });
+
+    test('离线时按播放、关书，联网重开：先问', () async {
+      await open();
+      await device.close();
+      restart(net: _Net.offline);
+      await open();
+      await play();
+      await device.close();
+      restart();
+      await open();
+      await expectAskedNotPushed();
+    });
+
+    test('后台对账采用的，反复重开后再按播放：先问', () async {
+      Future<void> refresh() => KavitaProgressRefresher().refresh(
+        db: db,
+        servers: <KavitaServerConfig>[_config()],
+        apiFor: (_) => server.api,
+        force: true,
+      );
+      await refresh();
+      expect(await device.local(), 9);
+      for (int i = 0; i < 2; i++) {
+        await open();
+        await device.turn(9);
+        await device.close();
+        await refresh();
+        restart();
+      }
+      await open();
+      await play();
+      await expectAskedNotPushed();
+    });
+
+    test('音频带回旧章就关书，清理缓存：不推，书留着', () async {
+      await open();
+      await play();
+      answer = KavitaSyncAction.none;
+      await device.close();
+      restart();
+      await device._service().clearCache();
+      expect(server.raw, 9);
+      expect(await db.getEpubBook('Book'), isNotNull);
+      expect(await device.local(), 4);
+    });
+
+    for (final int other in <int>[2, 11]) {
+      final String moved = other < 9 ? '翻回第 2 章' : '读到第 11 章';
+      for (final bool hasCues in <bool>[false, true]) {
+        test('标记还在时关书，别的设备$moved（${hasCues ? '有' : '没有'}句子），重开采用后按播放：'
+            '${hasCues ? '音频已经过去，不问' : '先问'}', () async {
+          device.cueless = <int>{9, if (!hasCues) other};
+          await open();
+          expect(device.session!.audioBehindSection, 9, reason: '前提：标记还在');
+          await device.close();
+          server.write(other);
+          restart();
+          await open();
+          expect((asks, await device.local()), (0, other));
+          if (hasCues) {
+            expect(device.audioAt, other);
+            expect(device.session!.audioBehindSection, isNull);
+            return;
+          }
+          expect(device.session!.audioBehindSection, other);
+          await play();
+          expect((asks, server.raw), (1, other));
+          await device.close();
+          expect(server.raw, other);
+        });
+      }
+
+      test('音频离线带回旧章后关书，别的设备$moved，重开：先问，旧章不推', () async {
+        await open();
+        await device.close();
+        restart(net: _Net.offline);
+        await open();
+        await play();
+        await device.close();
+        server.write(other);
+        restart();
+        await open();
+        await device.close();
+        expect((asks, server.raw, await device.local()), (1, other, 4));
+      });
+    }
+
+    test('音频把正文带走后，用户自己跳去别的章（跳章、点「下一句」跨章）：照常推，不问', () async {
+      server.net = _Net.online;
+      await open();
+      server.net = _Net.offline;
+      await play();
+      server.net = _Net.online;
+      device.session!.onUserJumped(5, withAudio: true);
+      device.audioAt = 5;
+      await play();
+      expect((asks, server.raw), (0, 5));
+    });
+
+    test('音频刚把正文带走、旧章还没推，用户就跳去别的章：不拿旧章来问', () async {
+      server.net = _Net.online;
+      await open();
+      await device.followAudio();
+      device.session!.onUserJumped(5, withAudio: true);
+      await pumpEventQueue();
+      expect((asks, server.raw), (0, 9));
+      device.audioAt = 5;
+      await play();
+      expect((asks, server.raw), (0, 5));
+    });
+
+    test('只把正文跳回采用的那一章：有声书仍没跟过来，再按播放照样先问', () async {
+      await open();
+      device.session!.onUserJumped(9);
+      await device.turn(9);
+      await play();
+      await expectAskedNotPushed();
+    });
+
+    test('当场选了本机：推上去，之后音频接着走不再问', () async {
+      answer = KavitaSyncAction.pushLocal;
+      await open();
+      await play();
+      await pumpEventQueue();
+      expect((asks, server.raw), (1, 4));
+      device.audioAt = 5;
+      await play();
+      expect((asks, server.raw), (1, 5));
+    });
+
+    test('用户自己从那一章翻走：照常推，重开后音频再带走也不问', () async {
+      await open();
+      await device.turn(10);
+      await pumpEventQueue();
+      expect((asks, server.raw), (0, 10));
+      await device.close();
+      restart();
+      await open();
+      await play();
+      expect((asks, server.raw), (0, 4));
+    });
+
+    test('那一章有句子：音频一起过去，接着念下一章照常推', () async {
+      device.cueless = <int>{};
+      await open();
+      expect((device.audioAt, device.session!.audioBehindSection), (9, null));
+      device.audioAt = 10;
+      await play();
+      expect((asks, server.raw), (0, 10));
+    });
   });
 }
