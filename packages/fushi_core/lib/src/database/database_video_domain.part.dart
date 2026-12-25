@@ -3,8 +3,15 @@
 // （extension 方案在此翻车过）；私有 mixin 不进公共 API 面。
 part of 'database.dart';
 
-/// 一个文件的一条刮削绑定：绑在第几季，凭什么绑的（`anidb_match_rating`）。
-typedef ScrapedVideoBinding = ({int season, int episode, String? rating});
+/// 一个文件的一条刮削绑定：绑在哪一集，凭什么绑的（`anidb_match_rating`），当时文件是 AniDB
+/// 的哪一集。
+typedef ScrapedVideoBinding = ({
+  int season,
+  int episode,
+  String? rating,
+  int? anidbEpisodeId,
+  String? anidbEpisodeNumber,
+});
 
 typedef _BoundVideoEpisode = ({
   int workId,
@@ -12,6 +19,8 @@ typedef _BoundVideoEpisode = ({
   int episode,
   String bookUid,
   String? rating,
+  int? anidbEpisodeId,
+  String? anidbEpisodeNumber,
 });
 
 /// 全量清理与仍在写入的来源刮削不能并行。
@@ -1303,6 +1312,8 @@ mixin _FushiDbVideoDomain
         season: row.season,
         episode: row.episode,
         rating: row.rating,
+        anidbEpisodeId: row.anidbEpisodeId,
+        anidbEpisodeNumber: row.anidbEpisodeNumber,
       ));
     }
     return bindings;
@@ -1329,6 +1340,8 @@ mixin _FushiDbVideoDomain
                 videoMetadataEpisodes.episodeNumber,
                 videoMetadataEpisodes.bookUid,
                 videoMetadataEpisodes.anidbMatchRating,
+                videoMetadataEpisodes.anidbEpisodeId,
+                videoMetadataEpisodes.anidbEpisodeNumber,
               ])
               ..where(
                 bookUids == null
@@ -1342,6 +1355,8 @@ mixin _FushiDbVideoDomain
         episode: row.read(videoMetadataEpisodes.episodeNumber)!,
         bookUid: row.read(videoMetadataEpisodes.bookUid)!,
         rating: row.read(videoMetadataEpisodes.anidbMatchRating),
+        anidbEpisodeId: row.read(videoMetadataEpisodes.anidbEpisodeId),
+        anidbEpisodeNumber: row.read(videoMetadataEpisodes.anidbEpisodeNumber),
       ),
   ];
 

@@ -2391,11 +2391,12 @@ class _Harness {
     AiVideoIdentityAdvisor? advisor,
     Map<String, int>? titleIndex,
     String title = 'Show',
+    bool? hashing,
   }) async {
     for (final _Provider provider in providers) {
       provider.log = log;
     }
-    final _HashService hash = _HashService(_hashes, malIds);
+    final _HashService hash = _HashService(_hashes, malIds, enabled: hashing);
     final VideoSourceScrapeCoordinator coordinator =
         VideoSourceScrapeCoordinator(
           database: db,
@@ -2642,9 +2643,9 @@ class _Provider
 }
 
 class _HashService extends AnidbHashIdentityService {
-  _HashService(this.identities, this.malIds)
+  _HashService(this.identities, this.malIds, {bool? enabled})
     : super(
-        enabled: identities.isNotEmpty,
+        enabled: enabled ?? identities.isNotEmpty,
         config: const AnidbUdpConfig(
           username: 'user',
           password: 'test',

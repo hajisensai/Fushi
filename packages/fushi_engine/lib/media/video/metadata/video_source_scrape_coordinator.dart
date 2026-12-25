@@ -231,6 +231,7 @@ class VideoSourceScrapeCoordinator
   final Map<String, Set<String>> _tentativeCache = <String, Set<String>>{};
   final Map<String, Set<String>> _verifiedCache = <String, Set<String>>{};
   final Map<String, Set<String>> _staleCache = <String, Set<String>>{};
+  final Map<String, Set<String>> _replacedCache = <String, Set<String>>{};
 
   /// 合并预处理已识别过的文件（视频路径 → 结果），主循环按文件消费一次即删。
   final Map<String, AnidbHashIdentityResult> _preIdentified =
@@ -1219,6 +1220,7 @@ class VideoSourceScrapeCoordinator
             verifiedBooks: resolved.verifiedBooks,
             tentativeBooks: resolved.tentativeBooks,
             staleBooks: resolved.staleBooks,
+            replacedBooks: resolved.replacedBooks,
           );
 
           cancellationToken.throwIfCancelled();
@@ -1439,6 +1441,7 @@ class VideoSourceScrapeCoordinator
         verifiedBooks: _verifiedCache[cacheKey] ?? const <String>{},
         tentativeBooks: _tentativeCache[cacheKey] ?? const <String>{},
         staleBooks: _staleCache[cacheKey] ?? const <String>{},
+        replacedBooks: _replacedCache[cacheKey] ?? const <String>{},
       );
     }
 
@@ -1526,11 +1529,10 @@ class VideoSourceScrapeCoordinator
     final List<String> memberUids = <String>[
       for (final VideoBookRow member in localWork.members) member.bookUid,
     ];
-    final Map<String, List<ScrapedVideoBinding>> bindings =
+    final Map<String, List<ScrapedVideoBinding>> storedBindings =
         canonical.changedIdentity
         ? const <String, List<ScrapedVideoBinding>>{}
         : await database.getScrapedVideoBindings(memberUids);
-    final Map<String, VideoHeldSeason> held = heldVideoSeasons(bindings);
     // 用户手动钉死的季集（Shoko `MatchRating.UserVerified`）：最高优先级，
     // AniDB 集级链接与文件名解析都不再动这些成员。
     final Map<String, VideoEpisodeBindingOverrideRow> userVerified =
@@ -1549,7 +1551,7 @@ class VideoSourceScrapeCoordinator
         fileKeys,
         VideoSeasonEvidence(
           localTitle: localWork.title,
-          held: held,
+          held: heldVideoSeasons(storedBindings),
           pins: pins,
         ),
       ).keys,
@@ -1976,6 +1978,19 @@ class VideoSourceScrapeCoordinator
       metadata,
       resolvedLookup,
     );
+    // 文件换过内容的，旧绑定说的是别的内容。
+    final Map<String, List<ScrapedVideoBinding>> bindings =
+        currentVideoBindings(storedBindings, hashEvidence);
+    final Map<String, VideoHeldSeason> held = heldVideoSeasons(
+      bindings,
+      identities: hashEvidence.identities,
+    );
+    final Set<String> replaced = <String>{
+      for (final String uid in storedBindings.keys)
+        if (hashEvidence.unlisted.contains(uid) &&
+            storedBindings[uid]!.length != (bindings[uid]?.length ?? 0))
+          uid,
+    };
     VideoSeasonJudgement judgeSeasons(List<VideoMetadataWork> resources) =>
         judgeVideoSeasons(
           fileKeys,
@@ -1988,11 +2003,11 @@ class VideoSourceScrapeCoordinator
           ),
         );
     // 换了作品的，库里记的是别的剧的条目。
-    final Map<int, String?> storedEntries =
+    final Map<int, StoredSeasonEntry> storedEntries =
         canonical.changedIdentity ||
             (metadata.provider != VideoMetadataProviderKind.mal &&
                 metadata.provider != VideoMetadataProviderKind.anidb)
-        ? const <int, String?>{}
+        ? const <int, StoredSeasonEntry>{}
         : await _store.storedSeasonEntries(localWork, resolvedLookup.provider);
     final Map<String, int> locked = lockedVideoSeasons(bindings, held, pins);
     _NumberedCard card = await _numberCard(
@@ -2341,6 +2356,65 @@ class VideoSourceScrapeCoordinator
         anidbAdditional = applied.additional;
       }
     }
+    // 这一轮没有新的核对结果的，身份与评级也照旧；换了编号的跟着文件走。
+    for (final String uid in verifiedKeys.keys) {
+      if (anidbLockedMembers.contains(uid)) continue;
+      final ScrapedVideoBinding row = held[uid]!.binding;
+      final AnidbFileIdentity? identity = hashEvidence.identities[uid];
+      if (identity?.episodeId ?? row.anidbEpisodeId case final int id) {
+        anidbXrefs = <String, AnidbEpisodeXref>{
+          ...anidbXrefs,
+          uid: AnidbEpisodeXref(
+            episodeId: id,
+            episodeNumber:
+                identity?.episodeNumber ?? row.anidbEpisodeNumber ?? '',
+            matchRating: row.rating,
+          ),
+        };
+      }
+    }
+    // 一文件多集：主集之外核对过的每一集也一样。
+    verifiedExtraVideoBindings(bindings, held).forEach((
+      String uid,
+      List<ScrapedVideoBinding> rows,
+    ) {
+      if (rows.isEmpty || pins.containsKey(uid)) return;
+      final Map<(int, int), AnidbEpisodeXref> extra =
+          <(int, int), AnidbEpisodeXref>{...?anidbAdditional[uid]};
+      final int? main = anidbXrefs[uid]?.episodeId;
+      final (int, int)? mainKey = localEpisodeKeyFor(
+        localWork.members.firstWhere(
+          (VideoBookRow member) => member.bookUid == uid,
+        ),
+        episodeOverrides,
+      )?.key;
+      for (final ScrapedVideoBinding row in rows) {
+        final int? id = row.anidbEpisodeId;
+        final (int, int)? key = currentKeyOf((row.season, row.episode));
+        if (id == null || id == main || key == null || key == mainKey) continue;
+        if (extra.values.any(
+          (AnidbEpisodeXref xref) =>
+              xref.episodeId == id &&
+              isVerifiedVideoMatchRating(xref.matchRating),
+        )) {
+          continue;
+        }
+        extra.removeWhere(
+          ((int, int) _, AnidbEpisodeXref xref) => xref.episodeId == id,
+        );
+        extra[key] = AnidbEpisodeXref(
+          episodeId: id,
+          episodeNumber: row.anidbEpisodeNumber ?? '',
+          matchRating: row.rating,
+        );
+      }
+      if (extra.isNotEmpty) {
+        anidbAdditional = <String, Map<(int, int), AnidbEpisodeXref>>{
+          ...anidbAdditional,
+          uid: extra,
+        };
+      }
+    });
     final Set<String> verified = <String>{
       ...anidbLockedMembers,
       ...verifiedKeys.keys,
@@ -2567,6 +2641,7 @@ class VideoSourceScrapeCoordinator
     _verifiedCache[cacheKey] = verified;
     _tentativeCache[cacheKey] = tentative;
     _staleCache[cacheKey] = stale;
+    _replacedCache[cacheKey] = replaced;
     return _ResolvedWork(
       metadata: metadata,
       seasonEpisodesAuthoritative: seasonEpisodesAuthoritative,
@@ -2577,6 +2652,7 @@ class VideoSourceScrapeCoordinator
       verifiedBooks: verified,
       tentativeBooks: tentative,
       staleBooks: stale,
+      replacedBooks: replaced,
     );
   }
 
@@ -3043,6 +3119,7 @@ class VideoSourceScrapeCoordinator
     final Set<String> titles = <String>{};
     final Map<String, AnidbFileIdentity> identities =
         <String, AnidbFileIdentity>{};
+    final Set<String> unlisted = <String>{};
     for (final VideoBookRow member in hashableMembers) {
       token.throwIfCancelled();
       // 合并预处理（[_mergeStandaloneByAnidbWork]）已经识别过的文件直接复用，
@@ -3113,6 +3190,9 @@ class VideoSourceScrapeCoordinator
           ),
         );
       } else if (result.status != AnidbHashIdentityStatus.disabled) {
+        if (result.status == AnidbHashIdentityStatus.notFound) {
+          unlisted.add(member.bookUid);
+        }
         warnings.add(
           SourceScrapeIssue(
             workTitle: work.title,
@@ -3133,6 +3213,7 @@ class VideoSourceScrapeCoordinator
       // 只有「成员分属不同 AniDB 作品」才是真冲突；MAL 映射一对多由候选确认消解。
       conflicting: animeIds.length > 1,
       identities: identities,
+      unlisted: unlisted,
     );
   }
 
@@ -3321,7 +3402,7 @@ class VideoSourceScrapeCoordinator
     required VideoMetadataLookup? tmdbLookupHint,
     required VideoSeasonJudgement judged,
     required Map<String, int> identifierOffsets,
-    required Map<int, String?> storedEntries,
+    required Map<int, StoredSeasonEntry> storedEntries,
     required Map<String, int> locked,
   }) async {
     final List<SourceScrapeIssue> warnings = <SourceScrapeIssue>[];
@@ -3451,19 +3532,21 @@ class VideoSourceScrapeCoordinator
   /// 上一轮展开成过，库里记着 [localSeason] 是另一个条目的，就不能把主源条目的分集盖上去：返回
   /// 它真正的季号——记着它自己 id 的那一季，没有就是最早那个没记条目的季。猜得没错返回 null。
   static int? _entrySeasonByStored(
-    Map<int, String?> storedEntries,
+    Map<int, StoredSeasonEntry> storedEntries,
     VideoMetadataLookup primaryLookup,
     int? localSeason,
   ) {
-    final String? stored = storedEntries[localSeason];
+    final String? stored = storedEntries[localSeason]?.id;
     if (stored == null || stored == primaryLookup.externalId) return null;
     final List<int> own = <int>[
-      for (final MapEntry<int, String?> entry in storedEntries.entries)
-        if (entry.value == primaryLookup.externalId) entry.key,
+      for (final MapEntry<int, StoredSeasonEntry> entry
+          in storedEntries.entries)
+        if (entry.value.id == primaryLookup.externalId) entry.key,
     ];
     final List<int> unnamed = <int>[
-      for (final MapEntry<int, String?> entry in storedEntries.entries)
-        if (entry.value == null) entry.key,
+      for (final MapEntry<int, StoredSeasonEntry> entry
+          in storedEntries.entries)
+        if (entry.value.id == null) entry.key,
     ];
     return own.isNotEmpty
         ? own.reduce(math.min)
@@ -3542,9 +3625,52 @@ class VideoSourceScrapeCoordinator
     required List<SourceScrapeIssue> warnings,
     required Map<String, LocalEpisodeKey> fileKeys,
     List<OpenSeasonGroup> openGroups = const <OpenSeasonGroup>[],
-    Map<int, String?> storedEntries = const <int, String?>{},
+    Map<int, StoredSeasonEntry> storedEntries =
+        const <int, StoredSeasonEntry>{},
   }) async {
     const _SeasonExpansion none = _SeasonExpansion();
+    // 库里记着 [season] 是另一个条目：上一轮映射表展开成过，这一轮没有它是映射表的问题。
+    bool storedElsewhere(int season) => switch (storedEntries[season]?.id) {
+      null => false,
+      final String id => id != primaryLookup.externalId,
+    };
+    // 映射表这一轮说不出线索上那一季时，用库里记着的条目与集数下同样的结论（[judgeMappedSeason]）；
+    // 库里也没有返回 null。
+    bool? judgeByStored(OpenSeasonGroup group) {
+      final int season = fileKeys[group.voters.first]!.hint!.season;
+      if (!storedElsewhere(season)) return null;
+      final int count = storedEntries[season]!.episodes;
+      return judgeMappedSeason(
+        <int>{
+          for (final String uid in group.voters) fileKeys[uid]!.episode,
+        }.map((int episode) => count <= 0 || episode <= count),
+        contested: group.contested,
+      );
+    }
+
+    // 映射表整个用不上：[failed] = 打不开；没打不开但库里有它以前给出的季，同样是这一轮缺了。
+    _SeasonExpansion withoutMapping({bool failed = false}) {
+      final Map<String, bool> judged = <String, bool>{
+        for (final OpenSeasonGroup group in openGroups)
+          if (judgeByStored(group) case final bool asHinted)
+            for (final String uid in group.movable) uid: asHinted,
+      };
+      final bool lapsed = fileKeys.entries.any(
+        (MapEntry<String, LocalEpisodeKey> entry) =>
+            storedElsewhere(switch (judged[entry.key]) {
+              true => entry.value.hint!.season,
+              false => 1,
+              null => entry.value.season,
+            }),
+      );
+      return _SeasonExpansion(
+        judgedMembers: judged,
+        coverage: failed || lapsed
+            ? _SeasonCoverage.failed
+            : _SeasonCoverage.complete,
+      );
+    }
+
     final AnimeIdentityMapping? mapping = identityMapping;
     final VideoMetadataProviderKind namespace = primaryLookup.provider;
     if (namespace != VideoMetadataProviderKind.mal &&
@@ -3605,7 +3731,7 @@ class VideoSourceScrapeCoordinator
                 '多季映射：$label $primaryId 在跨站映射表里没有唯一的 TMDB 剧 id，各季无法自动对齐；只保留当前季的分集资料。',
           ),
         );
-        return none;
+        return withoutMapping();
       }
       seasonEntries = <AnimeIdentityEntry>[
         for (final AnimeIdentityEntry entry in await mapping.entriesForTmdbTv(
@@ -3627,7 +3753,7 @@ class VideoSourceScrapeCoordinator
         ),
       );
       // 不知道还有哪些季，库里已有的不能当成多余的删掉。
-      return const _SeasonExpansion(coverage: _SeasonCoverage.failed);
+      return withoutMapping(failed: true);
     }
     final int primaryIndex = seasonEntries.indexWhere(
       (AnimeIdentityEntry entry) => idOf(entry) == primaryId,
@@ -3639,7 +3765,7 @@ class VideoSourceScrapeCoordinator
           message: '多季映射：$label $primaryId 不在其 TMDB 剧的季条目序列里，各季无法自动对齐。',
         ),
       );
-      return none;
+      return withoutMapping();
     }
     final int primarySeasonNumber = primaryIndex + 1;
 
@@ -3748,7 +3874,14 @@ class VideoSourceScrapeCoordinator
           places[uid] = place;
         }
       }
-      if (places.isEmpty) continue;
+      if (places.isEmpty) {
+        if (judgeByStored(group) case final bool asHinted) {
+          for (final String uid in group.movable) {
+            judgedMembers[uid] = asHinted;
+          }
+        }
+        continue;
+      }
       final bool asHinted = judgeMappedSeason(
         <int, bool>{
           for (final MapEntry<String, ({int? index, bool fits})> place
@@ -3801,10 +3934,7 @@ class VideoSourceScrapeCoordinator
         } else {
           uncertain = true;
           // 库里记着这一季是哪个条目：上一轮的映射表里有，这一轮缺了，不是没有这一季。
-          final String? stored = storedEntries[season];
-          if (stored != null && stored != primaryLookup.externalId) {
-            lapsed = true;
-          }
+          if (storedElsewhere(season)) lapsed = true;
           warnings.add(
             SourceScrapeIssue(
               workTitle: localWork.title,
@@ -6221,6 +6351,7 @@ class _ResolvedWork {
     this.verifiedBooks = const <String>{},
     this.tentativeBooks = const <String>{},
     this.staleBooks = const <String>{},
+    this.replacedBooks = const <String>{},
     this.transient = false,
   });
 
@@ -6252,6 +6383,9 @@ class _ResolvedWork {
   /// 季号暂按的那一季换了、新的一季又没有它那一集的成员 `bookUid`：上次绑在旧的一季凭的是已经
   /// 作废的结论，资料没取全（续作的集数对不上）也不留。
   final Set<String> staleBooks;
+
+  /// 内容换过、AniDB 又没收录新内容的成员 `bookUid`：行上记的 AniDB 身份与评级是旧内容的。
+  final Set<String> replacedBooks;
 
   /// `pending` 的一种特殊形态：成员分属不同 AniDB 作品，已拆成这些子单元
   /// （电影 / 新合集的剧集），调用方把它们接着刮而不是记一条待确认。

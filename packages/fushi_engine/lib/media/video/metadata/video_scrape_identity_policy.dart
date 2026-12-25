@@ -45,11 +45,15 @@ class VideoScrapeHashEvidence {
     this.titles = const <String>[],
     this.conflicting = false,
     this.identities = const <String, AnidbFileIdentity>{},
+    this.unlisted = const <String>{},
   });
 
   /// 成员 `bookUid` → 该文件的 AniDB 身份（集号 + 三语集标题），供 Shoko 式
   /// 「集标题 → TMDB 集」核对用。
   final Map<String, AnidbFileIdentity> identities;
+
+  /// 这一轮算过哈希、AniDB 确认没有收录这份内容的成员 `bookUid`。没算哈希、没问成的不在里面。
+  final Set<String> unlisted;
 
   /// 全部成员一致指向的 AniDB 作品；成员分属不同作品时为 null 且 [conflicting]。
   final int? animeId;
@@ -484,41 +488,98 @@ class VideoSeasonEvidence {
 /// 现有数据里只有 [verified] 能和「当时没证据、暂按的」区分开；季号是核对目录名得来还是暂按
 /// 得来，库里没有记。以后记了，就在 [heldVideoSeasons] 里并进 [verified]，判定规则不用动。
 class VideoHeldSeason {
-  const VideoHeldSeason(this.season, this.episode, {this.verified = false});
+  const VideoHeldSeason(this.binding);
+
+  final ScrapedVideoBinding binding;
 
   /// 只有 [verified] 的可能是 0（特典）。
-  final int season;
-  final int episode;
+  int get season => binding.season;
 
-  (int, int) get key => (season, episode);
+  (int, int) get key => (binding.season, binding.episode);
 
   /// 这个文件自己的 AniDB 身份与那一集逐集对上过（集名 / 播出日）。
-  final bool verified;
+  bool get verified => _isVerifiedBinding(binding);
 }
+
+/// 用户指定的不算：指定还在时走 [VideoSeasonEvidence.pins]，已经撤掉的不该再留着。
+bool _isVerifiedBinding(ScrapedVideoBinding row) =>
+    row.rating != kUserVerifiedMatchRating &&
+    isVerifiedVideoMatchRating(row.rating);
+
+/// 去掉 [bindings] 里已经不是这份内容的：绑定记着当时的 AniDB 集，这一轮识别出文件是别的集、
+/// 或 AniDB 没收录现在这份内容（[VideoScrapeHashEvidence.unlisted]），就是文件换过了，旧结论
+/// 不再作数。没算哈希、没问成的一轮说明不了什么，照留；用户指定跟着文件位置走，不看内容。
+Map<String, List<ScrapedVideoBinding>> currentVideoBindings(
+  Map<String, List<ScrapedVideoBinding>> bindings,
+  VideoScrapeHashEvidence evidence,
+) {
+  bool replaced(String uid, ScrapedVideoBinding row) {
+    if (row.rating == kUserVerifiedMatchRating) return false;
+    if (evidence.unlisted.contains(uid)) {
+      return row.anidbEpisodeId != null || _isVerifiedBinding(row);
+    }
+    final AnidbFileIdentity? identity = evidence.identities[uid];
+    return identity != null &&
+        row.anidbEpisodeId != null &&
+        row.anidbEpisodeId != identity.episodeId &&
+        !identity.otherEpisodes.any(
+          (AnidbEpisodeShare share) => share.episodeId == row.anidbEpisodeId,
+        );
+  }
+
+  return <String, List<ScrapedVideoBinding>>{
+    for (final MapEntry<String, List<ScrapedVideoBinding>> entry
+        in bindings.entries)
+      if (entry.value.where(
+            (ScrapedVideoBinding row) => !replaced(entry.key, row),
+          )
+          case final Iterable<ScrapedVideoBinding> rows when rows.isNotEmpty)
+        entry.key: rows.toList(),
+  };
+}
+
+/// 一个文件绑着几集（一文件多集）时，主集之外核对过的那些：`bookUid → 绑定`。[held] 是主集。
+Map<String, List<ScrapedVideoBinding>> verifiedExtraVideoBindings(
+  Map<String, List<ScrapedVideoBinding>> bindings,
+  Map<String, VideoHeldSeason> held,
+) => <String, List<ScrapedVideoBinding>>{
+  for (final MapEntry<String, List<ScrapedVideoBinding>> entry
+      in bindings.entries)
+    entry.key: <ScrapedVideoBinding>[
+      for (final ScrapedVideoBinding row in entry.value)
+        if (_isVerifiedBinding(row) && row != held[entry.key]?.binding) row,
+    ],
+};
 
 /// 把库里的绑定（[FushiDatabase.getScrapedVideoBindings]）读成判定要用的季号。
 ///
-/// 特典季只留核对过的：没核对的说明不了目录是第几季。用户指定过的不算：指定还在时走
-/// [VideoSeasonEvidence.pins]，已经撤掉的不该再留着。
+/// 特典季只留核对过的：没核对的说明不了目录是第几季。
+///
+/// 一个文件绑着几集时只取主集，其余见 [verifiedExtraVideoBindings]：[identities] 说得出主集是
+/// 哪个 AniDB 集就按它；说不出时，没核对上的那条是照文件名绑的主集（额外的集只能靠核对得来），
+/// 都核对过就取最早的正片集。
 Map<String, VideoHeldSeason> heldVideoSeasons(
-  Map<String, List<ScrapedVideoBinding>> bindings,
-) {
+  Map<String, List<ScrapedVideoBinding>> bindings, {
+  Map<String, AnidbFileIdentity> identities =
+      const <String, AnidbFileIdentity>{},
+}) {
   final Map<String, VideoHeldSeason> held = <String, VideoHeldSeason>{};
   bindings.forEach((String uid, List<ScrapedVideoBinding> rows) {
+    final int? main = identities[uid]?.episodeId;
+    int order(ScrapedVideoBinding row) =>
+        (main != null && row.anidbEpisodeId == main ? 0 : 1000000000) +
+        (_isVerifiedBinding(row) ? 100000000 : 0) +
+        (row.season > 0 ? 0 : 10000000) +
+        row.season * 10000 +
+        row.episode;
     for (final ScrapedVideoBinding row in rows) {
-      final bool verified = isVerifiedVideoMatchRating(row.rating);
-      if ((row.season <= 0 && !verified) ||
-          row.rating == kUserVerifiedMatchRating) {
+      if (row.rating == kUserVerifiedMatchRating ||
+          (row.season <= 0 && !_isVerifiedBinding(row))) {
         continue;
       }
-      final VideoHeldSeason next = VideoHeldSeason(
-        row.season,
-        row.episode,
-        verified: verified,
-      );
       final VideoHeldSeason? current = held[uid];
-      if (current == null || _heldOrder(next) < _heldOrder(current)) {
-        held[uid] = next;
+      if (current == null || order(row) < order(current.binding)) {
+        held[uid] = VideoHeldSeason(row);
       }
     }
   });
@@ -544,13 +605,6 @@ Map<String, int> lockedVideoSeasons(
         entry.value.season > 0)
       entry.key: entry.value.season,
 };
-
-/// 一个文件绑着几集时先看哪条：核对过的在前，正片在特典前，再按季集。
-int _heldOrder(VideoHeldSeason held) =>
-    (held.verified ? 0 : 1000000000) +
-    (held.season > 0 ? 0 : 100000000) +
-    held.season * 10000 +
-    held.episode;
 
 /// [judgeVideoSeasons] 的结果。
 typedef VideoSeasonJudgement = ({
@@ -606,7 +660,7 @@ bool judgeMappedSeason(Iterable<bool> fits, {required bool contested}) {
 ///    |---|---|---|
 ///    | 用户指定的季集 | 只管那个文件 | 用户 |
 ///    | 文件自己的 AniDB 身份核对过的绑定 | 只管那个文件 | 文件哈希 |
-///    | 跨站映射表里有 / 没有那一季 | 整个目录 | 映射表 + 各季集数（[judgeMappedSeason]） |
+///    | 跨站映射表里有 / 没有那一季 | 整个目录 | 映射表 + 各季集数（[judgeMappedSeason]）；映射表坏一轮时用库里记着的条目与集数 |
 ///    | 和合集里别的文件抢第 1 季的同一集：过半的集 → 按线索，不到一半 → 第 1 季 | 整个目录 | 合集里现有的文件 |
 ///    | 库里已有的绑定 | 只管那个文件 | 上一轮 |
 ///    | 都没有 → 第 1 季 | 整个目录 | 缺省 |

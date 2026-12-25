@@ -96,9 +96,27 @@ void main() {
     expect(
       bindings['both'],
       unorderedEquals(<ScrapedVideoBinding>[
-        (season: 0, episode: 1, rating: null),
-        (season: 2, episode: 4, rating: null),
-        (season: 3, episode: 1, rating: 'title'),
+        (
+          season: 0,
+          episode: 1,
+          rating: null,
+          anidbEpisodeId: null,
+          anidbEpisodeNumber: null,
+        ),
+        (
+          season: 2,
+          episode: 4,
+          rating: null,
+          anidbEpisodeId: null,
+          anidbEpisodeNumber: null,
+        ),
+        (
+          season: 3,
+          episode: 1,
+          rating: 'title',
+          anidbEpisodeId: null,
+          anidbEpisodeNumber: null,
+        ),
       ]),
     );
   });

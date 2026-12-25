@@ -141,10 +141,23 @@ extension on _Harness {
   Future<void> markVerified(Iterable<String> uids) async {
     for (final String uid in uids) {
       await db.customStatement(
-        "UPDATE video_metadata_episodes SET anidb_match_rating = 'title' "
-        'WHERE book_uid = ?',
+        "UPDATE video_metadata_episodes SET anidb_match_rating = 'title', "
+        'anidb_episode_id = 300 + episode_number, '
+        'anidb_episode_number = episode_number WHERE book_uid = ?',
         <Object?>[uid],
       );
+    }
+  }
+
+  /// 文件现在的内容是 AniDB 首季第 [episode] 集；null = AniDB 没收录。
+  Future<void> setContent(String uid, int? episode) async {
+    final String path = rootRegistry.localPathOrEmpty(
+      (await db.videoBooksByUids(<String>[uid])).values.single.videoPath,
+    );
+    if (episode == null) {
+      _hashes.remove(path);
+    } else {
+      _hashes[path] = _id(episode, '$episode', 'T1-$episode');
     }
   }
 
@@ -157,7 +170,11 @@ extension on _Harness {
 
 /// 三季、每季三集，外加两集特典；MAL / AniDB 拆成两个条目，Bangumi 一个条目一季。
 Future<void> Function(SourceLibraryRow, {String? fribb, bool automatic})
-_eventScrape(_Harness h, VideoMetadataProviderKind primary) {
+_eventScrape(
+  _Harness h,
+  VideoMetadataProviderKind primary, {
+  _LockedRound? round,
+}) {
   List<VideoMetadataSeason> seasons(String prefix, Iterable<int> numbers) =>
       <VideoMetadataSeason>[
         for (final int s in numbers)
@@ -177,7 +194,18 @@ _eventScrape(_Harness h, VideoMetadataProviderKind primary) {
     primary: primary,
     confirmed: automatic ? null : _lookup(primary, first, _tv),
     fribb: perSeason ? fribb : null,
+    malIds: round == null ? const <int>{} : const <int>{42},
+    hashing: round == null ? null : round != _LockedRound.noHash,
     providers: <_Provider>[
+      if (round != null && primary != _tmdb)
+        _Provider(
+          _tmdb,
+          <VideoMetadataWork>[
+            _work(_tmdb, '7', seasons: seasons('T', const <int>[0, 1, 2, 3])),
+          ],
+          worksDown: <String>{if (round == _LockedRound.hashNoTmdb) '7'},
+          episodesDown: <String>{if (round == _LockedRound.hashNoTmdb) '7'},
+        ),
       _Provider(
         primary,
         <VideoMetadataWork>[
@@ -234,8 +262,11 @@ void _seasonInvariants(_Harness Function() harness) {
   });
 }
 
+/// 一轮刮削拿得到哪些核对用的证据。
+enum _LockedRound { noHash, hash, hashNoTmdb }
+
 /// 用户指定的、文件自己的 AniDB 身份核对过的绑定，不论目录怎么写、之后放进来什么、刮几轮，
-/// 位置和评级都不变。库里全绑在首季：每个资料源的主源条目都有它。
+/// 位置和评级都不变；有哈希、有哈希但 TMDB 失败、没哈希的轮次按固定种子打乱。库里全绑在首季：每个资料源的主源条目都有它。
 void _lockedInvariants(_Harness Function() harness) {
   group('undecided：指定与核对过的绑定任何一轮都不丢不降级', () {
     for (final _MatrixLayout layout in _matrixLayouts) {
@@ -280,12 +311,12 @@ void _lockedInvariants(_Harness Function() harness) {
               } else {
                 await h.markVerified(keys.keys);
               }
-              final Future<void> Function(
-                SourceLibraryRow, {
-                String? fribb,
-                bool automatic,
-              })
-              scrape = _eventScrape(h, primary);
+              for (int e = 1; e <= 3; e++) {
+                await h.setContent('book-${e - 1}', e);
+              }
+              final math.Random random = math.Random(
+                Object.hash(layout.name.length, primary.index, pinned ? 1 : 0),
+              );
               final List<List<String>> batches = <List<String>>[
                 <String>[],
                 <String>['Show/[Sub] Show - 01v2.mkv'],
@@ -301,17 +332,22 @@ void _lockedInvariants(_Harness Function() harness) {
                 for (final String file in batch) {
                   await h.addFile(source, 'added-${added++}', file);
                 }
-                for (int round = 0; round < 2; round++) {
-                  await scrape(source);
+                for (final _LockedRound round in <_LockedRound>[
+                  ..._LockedRound.values,
+                ]..shuffle(random)) {
+                  await _eventScrape(h, primary, round: round)(source);
                   final Map<String, String> placed = await h.placed();
                   final Map<String, String> ratings = await h.ratings();
                   for (int e = 1; e <= 3; e++) {
                     final String uid = 'book-${e - 1}';
-                    final String reason = '$batch 第 $round 轮 $placed $ratings';
+                    final String reason =
+                        '$batch ${round.name} $placed $ratings';
                     expect(placed[uid], 'S1E$e', reason: reason);
                     expect(
                       ratings[uid],
-                      pinned ? kUserVerifiedMatchRating : 'title',
+                      pinned
+                          ? kUserVerifiedMatchRating
+                          : anyOf('title', 'dateAndTitle'),
                       reason: reason,
                     );
                   }
@@ -586,26 +622,26 @@ void _seasonRegressions(_Harness Function() harness) {
         ]),
     ],
   );
-  Future<void> tmdb(SourceLibraryRow source, {int count = 12, _Harness? on}) =>
-      (on ?? harness()).scrape(
-        source,
-        primary: _tmdb,
-        confirmed: _lookup(_tmdb, '60', _tv),
-        providers: <_Provider>[
-          _Provider(_tmdb, <VideoMetadataWork>[
-            _work(
-              _tmdb,
-              '60',
-              seasons: seasons('T', <int, int>{
-                0: 2,
-                1: count,
-                2: count,
-                3: count,
-              }),
-            ),
-          ]),
-        ],
-      );
+  Future<void> tmdb(
+    SourceLibraryRow source, {
+    int count = 12,
+    _Harness? on,
+    bool? hashing,
+  }) => (on ?? harness()).scrape(
+    source,
+    primary: _tmdb,
+    confirmed: _lookup(_tmdb, '60', _tv),
+    hashing: hashing,
+    providers: <_Provider>[
+      _Provider(_tmdb, <VideoMetadataWork>[
+        _work(
+          _tmdb,
+          '60',
+          seasons: seasons('T', <int, int>{0: 2, 1: count, 2: count, 3: count}),
+        ),
+      ]),
+    ],
+  );
   const String archive = 'Best Anime S02/[Sub] Show - ';
   const String short = 'AoT Season 2/[Sub] Show - ';
 
@@ -869,6 +905,217 @@ void _seasonRegressions(_Harness Function() harness) {
         });
         expect(await harness().ratings(), hasLength(3));
       }
+    });
+
+    for (final VideoMetadataProviderKind primary in <VideoMetadataProviderKind>[
+      _bangumi,
+      _mal,
+      _anidb,
+    ]) {
+      test('review-hash TMDB 失败的一轮不丢评级，之后也不丢绑定：${primary.name}', () async {
+        final SourceLibraryRow source = await library(<String>[
+          '${archive}01.mkv',
+          '${archive}02.mkv',
+        ]);
+        await harness().storeWith(
+          source,
+          _work(
+            primary,
+            primary == _anidb ? '100' : '42',
+            seasons: seasons('T', const <int, int>{1: 3}),
+          ),
+          const <String, (int, int)>{'book-0': (1, 1), 'book-1': (1, 2)},
+        );
+        await harness().markVerified(<String>['book-0', 'book-1']);
+        for (int e = 1; e <= 2; e++) {
+          await harness().setContent('book-${e - 1}', e);
+        }
+        Future<void> check(_LockedRound round) async {
+          await _eventScrape(harness(), primary, round: round)(source);
+          expect(
+            await harness().placed(),
+            allOf(
+              containsPair('book-0', 'S1E1'),
+              containsPair('book-1', 'S1E2'),
+            ),
+            reason: round.name,
+          );
+          expect(await harness().ratings(), <String, String>{
+            'book-0': 'title',
+            'book-1': 'title',
+          }, reason: round.name);
+        }
+
+        await check(_LockedRound.hashNoTmdb);
+        for (int e = 1; e <= 2; e++) {
+          await harness().addFile(
+            source,
+            'first-$e',
+            'Show/[Sub] Show - 0$e.mkv',
+          );
+        }
+        await check(_LockedRound.hashNoTmdb);
+        await check(_LockedRound.noHash);
+        await check(_LockedRound.noHash);
+      });
+    }
+
+    test('review-content 换成 AniDB 没收录的内容：旧核对作废；没算哈希的一轮照留', () async {
+      final SourceLibraryRow source = await library(<String>[
+        'Show/[Sub] Show - 01.mkv',
+      ]);
+      await harness().storeWith(
+        source,
+        _work(_tmdb, '42', seasons: seasons('T', const <int, int>{1: 12})),
+        const <String, (int, int)>{'book-0': (1, 4)},
+      );
+      await harness().markVerified(<String>['book-0']);
+      Future<void> scrape({required bool hashing}) => harness().scrape(
+        source,
+        primary: _tmdb,
+        confirmed: _lookup(_tmdb, '42', _tv),
+        hashing: hashing,
+        providers: <_Provider>[
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(_tmdb, '42', seasons: seasons('T', const <int, int>{1: 12})),
+          ]),
+        ],
+      );
+      await scrape(hashing: false);
+      expect(await harness().placed(), <String, String>{'book-0': 'S1E4'});
+      expect(await harness().ratings(), <String, String>{'book-0': 'title'});
+      for (final bool hashing in <bool>[true, false, true]) {
+        await scrape(hashing: hashing);
+        expect(await harness().placed(), <String, String>{'book-0': 'S1E1'});
+        expect(await harness().ratings(), isEmpty);
+      }
+      // 又换成认得出的内容。
+      await harness().setContent('book-0', 5);
+      await scrape(hashing: true);
+      expect(await harness().placed(), <String, String>{'book-0': 'S1E5'});
+      expect(await harness().ratings(), hasLength(1));
+    });
+
+    test('review-content 旧核对的正好是文件名那一集，换内容后评级也不留', () async {
+      final SourceLibraryRow source = await library(<String>[
+        'Show/[Sub] Show - 01.mkv',
+      ]);
+      await tmdb(source);
+      await harness().markVerified(<String>['book-0']);
+      await tmdb(source, hashing: true);
+      expect(await harness().placed(), <String, String>{'book-0': 'S1E1'});
+      expect(await harness().ratings(), isEmpty);
+    });
+
+    for (final bool named in <bool>[true, false]) {
+      test(
+        'review-multi 一文件多集：核对过的每一集都留着${named ? '' : '，主集只按文件名绑上的也是'}',
+        () async {
+          final SourceLibraryRow source = await library(<String>[
+            'Show/[Sub] Show - 01.mkv',
+          ]);
+          await harness().storeWith(
+            source,
+            _work(
+              _bangumi,
+              '42',
+              seasons: seasons('T', const <int, int>{1: 3}),
+            ),
+            const <String, (int, int)>{'book-0': (1, 1)},
+          );
+          await harness().db.customStatement(
+            "UPDATE video_metadata_episodes SET book_uid = 'book-0' "
+            'WHERE episode_number = 2',
+          );
+          await harness().markVerified(<String>['book-0']);
+          if (!named) {
+            await harness().db.customStatement(
+              'UPDATE video_metadata_episodes SET anidb_match_rating = NULL '
+              'WHERE episode_number = 1',
+            );
+          }
+          final String path = rootRegistry.localPathOrEmpty(
+            (await harness().db.videoBooksByUids(<String>[
+              'book-0',
+            ])).values.single.videoPath,
+          );
+          harness()._hashes[path] = _id(
+            1,
+            '1',
+            'T1-1',
+            others: <AnidbEpisodeShare>[
+              const AnidbEpisodeShare(
+                episodeId: 302,
+                percentage: 50,
+                episodeNumber: '2',
+                englishTitle: 'T1-2',
+              ),
+            ],
+          );
+          Future<Object?> stored() async => <String>[
+            for (final QueryRow row
+                in await harness().db
+                    .customSelect(
+                      'SELECT episode_number e, anidb_episode_id i, '
+                      'anidb_match_rating r FROM video_metadata_episodes '
+                      "WHERE book_uid = 'book-0' ORDER BY episode_number",
+                    )
+                    .get())
+              '${row.data['e']} ${row.data['i']} ${row.data['r']}',
+          ];
+          final Object? before = await stored();
+          for (final _LockedRound round in <_LockedRound>[
+            _LockedRound.noHash,
+            _LockedRound.hashNoTmdb,
+            _LockedRound.noHash,
+          ]) {
+            await _eventScrape(harness(), _bangumi, round: round)(source);
+            expect(await stored(), before, reason: round.name);
+          }
+          await harness().addFile(source, 'second', 'Show/[Sub] Show - 02.mkv');
+          for (final _LockedRound round in _LockedRound.values) {
+            await _eventScrape(harness(), _bangumi, round: round)(source);
+            // 查得到 TMDB 的那一轮，主集也核对上了。
+            expect(
+              await stored(),
+              round == _LockedRound.noHash
+                  ? before
+                  : <String>['1 301 title', '2 302 title'],
+              reason: round.name,
+            );
+          }
+        },
+      );
+    }
+
+    test('review-map-down 目录季号是映射表定的：映射表坏一轮，绑定不动、新加的先不绑', () async {
+      final SourceLibraryRow source = await library(<String>[
+        for (int e = 1; e <= 3; e++) 'Show/[Sub] Show - 0$e.mkv',
+        for (int e = 1; e <= 11; e++)
+          '$short${e.toString().padLeft(2, '0')}.mkv',
+      ]);
+      Future<void> scrape(String fribb) => mal(
+        source,
+        firstCount: 24,
+        sequelEpisodes: 12,
+        sequelCount: 12,
+        fribb: fribb,
+      );
+      await scrape(_fribbCours);
+      final List<String> rows = await harness().bindings();
+      expect(rows.where((String row) => row.startsWith('S2')), hasLength(12));
+      expect(await harness().placed(), containsPair('book-3', 'S2E1'));
+      for (final String fribb in <String>['not json', _fribbShow, '[]']) {
+        await scrape(fribb);
+        expect(await harness().bindings(), rows, reason: fribb);
+        expect(harness().seasonNotes.single, contains('11 个文件暂按第 2 季'));
+      }
+      await harness().addFile(source, 'added', '${short}12.mkv');
+      await scrape('not json');
+      expect(await harness().bindings(), rows);
+      expect(harness().seasonNotes.single, contains('1 个那一季的资料这一轮没拿到'));
+      await scrape(_fribbCours);
+      expect(await harness().placed(), containsPair('added', 'S2E12'));
     });
 
     test('review-keep 卡片换过编号时，核对过的绑定换到同一集并留着评级', () async {
