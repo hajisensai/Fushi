@@ -4,6 +4,7 @@
 - **根因**：
   - 改了调度器的 checkout 用私有守护进程，可外派的作业经 `delegate` 会话交给共用守护进程（`fushi/tool/sched/sched_client.dart` `SchedDelegateLink`）。hello 的 purpose 固定写成 `delegate`，丢了客户端自己的 ` +cloud`；共用守护进程据此认为这些作业不许上云（`_Session.cloudOk`），既不派，也不叫机器。
   - `heavy.dart` 见到 `--here` 或 `FUSHI_HEAVY_OFFLOAD=off` 就无条件留在本机，不问理由，也不留记录。
-- **[x] ① 已修复**：转交的 hello 带上许可（代数 70），共用守护进程还不认识时退回旧握手；可外派的命令要留在本机必须写理由（`--here=<理由>`），否则退 64、不跑，理由记进 `history.jsonl`。
+  - 命令里有一个测试文件名不存在，整条就改在本机跑，而且必然失败。
+- **[x] ① 已修复**：转交的 hello 带上许可（代数 70），共用守护进程还不认识时退回旧握手；可外派的命令要留在本机必须写理由（`--here=<理由>`），否则退 64、不跑；测试路径不存在也当场拒绝并指出是哪个。理由记进 `history.jsonl`。
 - **[x] ② 已加自动化测试**：`sched_daemon_test`（带许可才叫云端机器、不带不叫；旧守护进程退回）、`heavy_offload_test`（理由的解析）、`heavy_entry_test`（不写理由就拒绝）。
 - **备注**：要等带代数 70 的 develop 起了共用守护进程才生效。云端机器仍按「等着的活够它忙」才叫（BUG-6451），零散小测试照旧可能落在本机。

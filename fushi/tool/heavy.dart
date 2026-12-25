@@ -480,6 +480,10 @@ class _Heavy {
       checkOnly: own.contains('--check-only'),
       exists: (String p) =>
           FileSystemEntity.typeSync('$cwd/$p') != FileSystemEntityType.notFound,
+      missing: (String path) {
+        stderr.writeln('heavy: not run: there is no $path in $cwd');
+        exit(kHeavyUsageExit);
+      },
       whyHere: (String reason) {
         if (hereWhy != null) return;
         stderr.writeln(

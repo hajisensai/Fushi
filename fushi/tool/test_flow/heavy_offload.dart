@@ -452,6 +452,9 @@ String heavyAnalyzeScope(
 /// root ([heavyOffloadWhere]); [cwd]: the same, absolute (coverage lands
 /// under it). [checkOnly]: heavy.dart --check-only, so a build's output is
 /// not wanted here. [exists]: the path exists relative to [cwd].
+/// [missing] hears of a test path that does not exist: that run can only
+/// fail, wherever it goes.
+///
 /// [whyHere] hears, for a test / analyze / compile check that stays here,
 /// why (heavy.dart says it on stderr); other commands are never work for
 /// another machine and say nothing.
@@ -462,6 +465,7 @@ HeavyOffload? planHeavyOffload(
   required bool checkOnly,
   required bool Function(String path) exists,
   void Function(String reason)? whyHere,
+  void Function(String path)? missing,
 }) {
   if (command.length < 2) return null;
   final String exe = _base(command.first);
@@ -515,6 +519,7 @@ HeavyOffload? planHeavyOffload(
         cwd: cwd,
         dart: dart,
         whyHere: here,
+        missing: missing,
       );
   }
   return null;
@@ -591,6 +596,7 @@ HeavyOffload? _planTest(
   required String cwd,
   required bool dart,
   required HeavyOffload? Function(String reason) whyHere,
+  void Function(String path)? missing,
 }) {
   final DistTestArgs parsed;
   switch (parseDistTestArgs(args, dart: dart)) {
@@ -603,6 +609,8 @@ HeavyOffload? _planTest(
   for (final String raw in parsed.paths) {
     final String? path = _testPath(raw, exists);
     if (path == null) {
+      final String file = raw.split('?').first;
+      if (!exists(file)) missing?.call(file);
       return whyHere(
         'path $raw is not an existing test/ file or directory of $package',
       );

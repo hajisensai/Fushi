@@ -625,7 +625,7 @@ Future<SchedClient?> schedDelegateExisting(Directory heavyDir) async {
     Directory('${heavyDir.path}/sched'),
   );
   if (ep == null) return null;
-  return (await _helloDelegate(ep, null)).client;
+  return (await _helloDelegate(ep, null, cloudOk: false)).hello.client;
 }
 
 /// Whether [r] may run on another machine: it has a snapshot to send and

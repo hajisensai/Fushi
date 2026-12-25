@@ -477,6 +477,22 @@ void main() {
       }
     });
 
+    test('a test path that does not exist is named (BUG-6499)', () {
+      final List<String> missing = <String>[];
+      expect(
+        planHeavyOffload(
+          <String>[_flutter, 'test', 'test/no_such_test.dart?line=3'],
+          where: 'fushi',
+          cwd: 'D:/r/fushi',
+          checkOnly: false,
+          exists: (String p) => false,
+          missing: missing.add,
+        ),
+        isNull,
+      );
+      expect(missing, <String>['test/no_such_test.dart']);
+    });
+
     test('a test that stays here says why too; others say nothing', () {
       final List<String> why = <String>[];
       HeavyOffload? withWhy(String where, List<String> command) =>
