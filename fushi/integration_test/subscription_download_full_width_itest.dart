@@ -197,7 +197,10 @@ void main() {
       expect(subscriptionCard, findsOneWidget);
       expect(
         tester.getSize(subscriptionCard).width,
-        greaterThan(downloadsSize.width * 0.9),
+        // 订阅列表左边同样有状态筛选栏。
+        greaterThan(
+          (downloadsSize.width - kBrowseRailWidth - kBrowseRailGap) * 0.9,
+        ),
       );
       await _expectShot(
         tester,
@@ -214,7 +217,10 @@ void main() {
       expect(settings, findsOneWidget);
       expect(
         tester.getSize(settings).width,
-        greaterThan(downloadsSize.width * 0.9),
+        // 设置页左边是分类目录。
+        greaterThan(
+          (downloadsSize.width - kBrowseRailWidth - kBrowseRailGap) * 0.9,
+        ),
       );
       await _expectShot(tester, 'subscription-download-full-width-settings');
       Navigator.of(tester.element(settings)).pop();

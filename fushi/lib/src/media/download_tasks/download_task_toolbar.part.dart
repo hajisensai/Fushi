@@ -34,6 +34,7 @@ extension _DownloadTaskToolbar on _DownloadTaskBrowserState {
       offstage: !searchVisible,
       child: FushiSearchBar(
         fieldKey: const ValueKey<String>('download-task-search'),
+        size: FushiSearchFieldSize.page,
         controller: _search,
         focusNode: _searchFocus,
         escapeBehavior: FushiSearchEscapeBehavior.clearThenUnfocus,

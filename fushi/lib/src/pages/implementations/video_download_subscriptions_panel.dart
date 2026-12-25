@@ -750,6 +750,7 @@ class _VideoDownloadSubscriptionsViewState
         Expanded(
           child: FushiSearchBar(
             fieldKey: const ValueKey<String>('video-subscription-search'),
+            size: FushiSearchFieldSize.page,
             controller: _search,
             focusNode: _searchFocus,
             escapeBehavior: FushiSearchEscapeBehavior.clearThenUnfocus,
