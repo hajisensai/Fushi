@@ -321,12 +321,15 @@ void main() {
             t.srs_review_capped_note(total: 3, n: 1),
           );
           expect(
-            find.textContaining('≈'),
+            // Fushi 首页把「≈」写成小字「约」（用户 2026-12-25 定稿）；Apple 仍是「≈」。
+            apple
+                ? find.textContaining('≈')
+                : find.text(t.srs_home_count_approx),
             recall == null ? findsNothing : findsWidgets,
           );
           expect(
             find.textContaining('（估计）'),
-            recall == null ? findsNothing : findsWidgets,
+            apple && recall != null ? findsWidgets : findsNothing,
           );
           await _unmount(tester);
         },

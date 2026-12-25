@@ -30,6 +30,7 @@ class FushiStaticMasthead extends StatefulWidget {
     required this.title,
     this.actions = const <Widget>[],
     this.leading,
+    this.tabs,
     this.trailing,
     this.padding,
     super.key,
@@ -43,6 +44,9 @@ class FushiStaticMasthead extends StatefulWidget {
 
   /// 返回键等前导；非 null 时页名改画在一级切换位（见文件头）。
   final Widget? leading;
+
+  /// 页名旁的一级切换；有 [leading] 时那一位画页名，不出切换。
+  final Widget? tabs;
 
   /// 动作组右边的主按钮位（[FushiFloatingChromeBar.trailing]）。
   final Widget? trailing;
@@ -92,7 +96,7 @@ class _FushiStaticMastheadState extends State<FushiStaticMasthead> {
           child: FushiFloatingChromeBar(
             tabs: hasLeading
                 ? FushiFloatingChromeSoloTitle(title: widget.title)
-                : const SizedBox.shrink(),
+                : widget.tabs ?? const SizedBox.shrink(),
             slot: _slot,
             leading: widget.leading,
             trailing: widget.trailing,

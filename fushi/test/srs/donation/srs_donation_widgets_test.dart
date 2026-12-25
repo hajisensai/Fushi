@@ -124,16 +124,19 @@ void main() {
           find.byKey(const ValueKey<String>('srs-donation-banner')),
           findsOneWidget,
         );
+        final Finder body = find.text(switch (kind) {
+          SrsDonationPromptKind.donate => t.srs_donation_banner_body(n: 3200),
+          SrsDonationPromptKind.update => t.srs_donation_banner_update_body(
+            n: 2000,
+          ),
+          SrsDonationPromptKind.reformat => t.srs_donation_reformat_body,
+          SrsDonationPromptKind.content => t.srs_donation_content_prompt_body,
+        });
+        expect(body, findsOneWidget);
         expect(
-          find.text(switch (kind) {
-            SrsDonationPromptKind.donate => t.srs_donation_banner_body(n: 3200),
-            SrsDonationPromptKind.update => t.srs_donation_banner_update_body(
-              n: 2000,
-            ),
-            SrsDonationPromptKind.reformat => t.srs_donation_reformat_body,
-            SrsDonationPromptKind.content => t.srs_donation_content_prompt_body,
-          }),
-          findsOneWidget,
+          tester.renderObject<RenderBox>(body).constraints.maxWidth,
+          greaterThan(300),
+          reason: '按钮文字再长也不把正文挤成窄柱',
         );
         expect(
           find.text(switch (kind) {
