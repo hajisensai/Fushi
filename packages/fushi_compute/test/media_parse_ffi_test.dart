@@ -67,6 +67,45 @@ void main() {
       expect(r[3].secondaryTitle, '副标题');
     });
 
+    test('a season read off a bare trailing number is marked (BUG-6452)', () {
+      final List<FfcParsedName> r = MediaNameNative.instance.parseNames(
+        <String>[
+          '[Sub] Babylon 5 - 01.mkv',
+          '[Sub] Show 2nd Season - 01.mkv',
+          '[Sub] Show II - 01.mkv',
+          '[Sub] Area 88 - 01.mkv',
+          'Show 2 Movie 01.mkv',
+        ],
+        extensions: _exts,
+        currentYear: 2026,
+      );
+      expect(
+        r.map(
+          (FfcParsedName e) => (e.title, e.season, e.seasonIsTrailingNumber),
+        ),
+        <(String, int?, bool)>[
+          ('Babylon', 5, true),
+          ('Show', 2, false),
+          ('Show', 2, false),
+          ('Area 88', null, false),
+          ('Show', 2, true),
+        ],
+      );
+      expect(r.last.isMovieHint, isTrue, reason: '两个标志互不影响');
+    });
+
+    test('an all-digit title needs a release group (BUG-6452)', () {
+      final List<FfcParsedName> r = MediaNameNative.instance.parseNames(
+        <String>['[Sub] 86 - 01.mkv', '86 - 01.mkv'],
+        extensions: _exts,
+        currentYear: 2026,
+      );
+      expect(
+        r.map((FfcParsedName e) => (e.title, e.episode, e.season)),
+        <(String, int?, int?)>[('86', 1, null), ('', null, null)],
+      );
+    });
+
     test('current year is an input: a bare year after next year is title', () {
       List<int?> years(int now) => MediaNameNative.instance
           .parseNames(

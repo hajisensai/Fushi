@@ -169,6 +169,7 @@ class VideoScrapeDiagnosticExporter {
           'secondaryTitle': parsed.secondaryTitle,
           'episode': parsed.episode,
           'season': parsed.season,
+          'trailingSeason': parsed.trailingSeason,
           'year': parsed.year,
           'releaseGroup': parsed.releaseGroup,
           'resolution': parsed.resolution,

@@ -23,7 +23,7 @@ import 'package:path/path.dart' as p;
 
 /// 电脑上正在放的视频给在线字幕检索的默认值（与字幕工作台「本集」作用域同一组：
 /// `_jimakuQuery` / `_buildJimakuSeed` / `_jimakuEpisodeNumber` /
-/// `_jimakuSeasonNumber`）。
+/// 字幕路线的 `searchTerms`）。
 class RemoteOnlineSubtitleContext {
   const RemoteOnlineSubtitleContext({
     required this.seriesQuery,

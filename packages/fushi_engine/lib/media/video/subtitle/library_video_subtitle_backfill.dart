@@ -11,6 +11,8 @@
 /// （`alreadyHasSubtitle`）。要换字幕先 `DELETE .../subtitle` 清掉旧的。
 library;
 
+import 'package:fushi_engine/media/video/video_filename_parser.dart'
+    show LocalEpisodeKey;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart'
     show VideoMediaReference;
@@ -168,13 +170,13 @@ libraryVideoSubtitleTarget(
   );
   final ({int season, int episode, int? runtimeMinutes})? bound =
       await libraryVideoEpisodeBinding(database, book.bookUid);
-  final (int, int)? parsed = disc
+  final LocalEpisodeKey? parsed = disc
       ? null
-      : localEpisodeKeyFor(book, const <String, (int, int)>{})?.key;
+      : localEpisodeKeyFor(book, const <String, (int, int)>{});
   // 单文件电影没有集号（「Doraemon Movie 25」的 25 是系列序号），同
   // scrapedSubtitleTargets。
   final bool movie = single && work.mediaType == 'movie';
-  final int? episode = movie ? null : (bound?.episode ?? parsed?.$2);
+  final int? episode = movie ? null : (bound?.episode ?? parsed?.episode);
   if (episode == null && !single) {
     return (
       target: null,
@@ -183,7 +185,10 @@ libraryVideoSubtitleTarget(
           : 'cannot tell which episode this file is from its name',
     );
   }
-  final int? season = episode == null ? null : (bound?.season ?? parsed?.$1);
+  // 没绑定、路径上又只有没核对过的季号线索时不猜季号：暂按的第 1 季会把真正那一季的字幕滤掉。
+  final int? season = episode == null || (bound == null && parsed!.undecided)
+      ? null
+      : (bound?.season ?? parsed?.season);
   final String? series = collection?.name.trim().toLowerCase();
   final VideoMediaReference scraped = identityMediaReference(
     providerId: primary.provider,

@@ -1396,6 +1396,142 @@ void main() {
     });
   });
 
+  // BUG-6452：文件名末尾的裸数字可能是季号，也可能是作品名。落到哪个季目录要跟这部作品
+  // 已有的文件一致，重放同一条任务也不能换地方。
+  group('整理：文件名末尾的裸数字', () {
+    Future<String?> organized({
+      required String title,
+      required String name,
+      int? season,
+      List<String> existing = const <String>[],
+      String? intent,
+    }) async {
+      final String file = '[Sub] $name - 03.mkv';
+      final _FakeTorrentBackend backend = _FakeTorrentBackend(
+        files: <TorrentFileEntry>[
+          TorrentFileEntry(name: file, size: 4, progress: 1, index: 0),
+        ],
+      );
+      late _PipelineEnvironment environment;
+      environment = await _PipelineEnvironment.create(
+        backend: backend,
+        backendResolver: (_) async => VideoDownloadBackendBinding(
+          backend: backend,
+          identity: _expectedIdentity,
+          pathMappings: <VideoDownloadPathMapping>[
+            VideoDownloadPathMapping(
+              remoteRoot: '/media',
+              localRoot: environment.root.path,
+            ),
+          ],
+        ),
+      );
+      addTearDown(environment.close);
+      const String jobId = 'numbered-job';
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.organize,
+        observedSavePath: '/media',
+        subtitlePolicy: VideoDownloadSubtitlePolicy.none,
+      );
+      await (environment.database.update(
+        environment.database.videoDownloadJobs,
+      )..where((tbl) => tbl.jobId.equals(jobId))).write(
+        VideoDownloadJobsCompanion(
+          title: Value<String>(title),
+          season: Value<int?>(season),
+        ),
+      );
+      await environment.insertDownloadedFile(jobId: jobId, name: file, size: 4);
+      for (final String directory in existing) {
+        await Directory(
+          p.joinAll(<String>[environment.root.path, ...directory.split('/')]),
+        ).create(recursive: true);
+      }
+      if (intent != null) {
+        final VideoDownloadJobFileRow row =
+            (await environment.database.getVideoDownloadJobFiles(jobId)).single;
+        await environment.database.updateVideoDownloadJobFile(
+          row.id,
+          VideoDownloadJobFilesCompanion(
+            targetRelativePath: Value<String?>(intent),
+            finalAbsolutePath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(
+                p.joinAll(<String>[
+                  environment.root.path,
+                  ...intent.split('/'),
+                ]),
+              ),
+            ),
+            season: const Value<int?>(5),
+            episode: const Value<int?>(3),
+          ),
+        );
+      }
+      environment.service.wake();
+      await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.lifecycle == VideoDownloadJobLifecycle.completed ||
+            row.lifecycle == VideoDownloadJobLifecycle.needsAttention,
+      );
+      return (await environment.database.getVideoDownloadJobFiles(
+        jobId,
+      )).single.targetRelativePath;
+    }
+
+    const String season1 =
+        'Babylon 5 (2026)/Season 01/Babylon 5 (2026) - S01E03.mkv';
+    const String season5 =
+        'Babylon 5 (2026)/Season 05/Babylon 5 (2026) - S05E03.mkv';
+
+    for (final int? season in <int?>[null, 1]) {
+      test('作品就叫「Babylon 5」（任务要第 $season 季）：第 1 季', () async {
+        expect(
+          await organized(
+            title: 'Babylon 5',
+            name: 'Babylon 5',
+            season: season,
+          ),
+          season1,
+        );
+      });
+    }
+
+    test('作品叫「Show」的「Show 2」：第 2 季', () async {
+      expect(
+        await organized(title: 'Show', name: 'Show 2'),
+        'Show (2026)/Season 02/Show (2026) - S02E03.mkv',
+      );
+    });
+
+    test('旧版本已经把前几集放进 Season 05：新集仍放第 1 季，旧目录不动', () async {
+      expect(
+        await organized(
+          title: 'Babylon 5',
+          name: 'Babylon 5',
+          existing: <String>['Babylon 5 (2026)/Season 05'],
+        ),
+        season1,
+      );
+    });
+
+    test('升级前排队的任务要的就是第 5 季：照旧', () async {
+      expect(
+        await organized(title: 'Babylon 5', name: 'Babylon 5', season: 5),
+        season5,
+      );
+    });
+
+    test('崩溃重放：旧版本落过的整理意图走向同一组目标', () async {
+      expect(
+        await organized(title: 'Babylon 5', name: 'Babylon 5', intent: season5),
+        season5,
+      );
+    });
+  });
+
   test(
     'source and observed roots can use different backend path mappings',
     () async {

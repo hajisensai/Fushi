@@ -107,7 +107,7 @@ final class _LegacyVideoStages extends _VideoDownloadFormStages {
             rootRegistry.toStoredNullable(absolutePath),
           ),
           kind: Value<String>(isVideo ? 'video' : 'other'),
-          season: Value<int?>(parsed.season),
+          season: Value<int?>(parsed.presumedSeason),
           episode: Value<int?>(parsed.episode),
           sizeBytes: Value<int?>(backendFile.size),
           status: Value<String>(

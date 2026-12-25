@@ -398,7 +398,7 @@ Future<List<_Candidate>> _videoCandidates(
               : v.title,
           year: work?.year,
           folder: folder == '.' ? null : folder,
-          season: info.season,
+          season: info.presumedSeason,
           episode: info.episode,
         ),
       ),

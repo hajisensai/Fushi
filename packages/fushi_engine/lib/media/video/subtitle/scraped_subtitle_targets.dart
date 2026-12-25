@@ -6,6 +6,8 @@
 /// 不是埋在某个 service 的 200 行方法中间。
 library;
 
+import 'package:fushi_engine/media/video/video_filename_parser.dart'
+    show LocalEpisodeKey;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
@@ -41,14 +43,15 @@ List<SubtitleBackfillTarget> scrapedSubtitleTargets({
   final List<SubtitleBackfillTarget> out = <SubtitleBackfillTarget>[];
   for (final VideoBookRow book in members) {
     if (rootRegistry.localPathOrEmpty(book.videoPath).trim().isEmpty) continue;
-    final (int, int)? key = localEpisodeKeyFor(book, episodeOverrides)?.key;
+    final LocalEpisodeKey? key = localEpisodeKeyFor(book, episodeOverrides);
     // 单文件电影没有集号：「Doraemon Movie 25」里的 25 是系列序号，当成 S01E25 发给
     // 字幕源只会被按集过滤掉。
     final int? episode = single && metadata.kind == VideoMetadataMediaKind.movie
         ? null
-        : key?.$2;
+        : key?.episode;
     if (episode == null && !single) continue;
-    final int? season = episode == null ? null : key?.$1;
+    // 季号还没有结论的不猜，见 [libraryVideoSubtitleTarget]。
+    final int? season = episode == null || key!.undecided ? null : key.season;
     out.add(
       SubtitleBackfillTarget(
         bookUid: book.bookUid,

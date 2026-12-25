@@ -30,11 +30,12 @@ int? subtitleSeasonHint({
   return null;
 }
 
-/// 从文件名（或带 `S04E18` 的远端标题）解析季号；解析不出 null。纯函数。
+/// 从文件名（或带 `S04E18` 的远端标题）解析季号，作品名末尾的裸数字也算（只用来挑检索候选）；
+/// 解析不出 null。纯函数。
 int? subtitleSeasonFromName(String? name) {
   final String text = name?.trim() ?? '';
   if (text.isEmpty) return null;
-  final int? season = parseVideoFilename(text).season;
+  final int? season = parseVideoFilename(text).presumedSeason;
   return season != null && season > 0 ? season : null;
 }
 

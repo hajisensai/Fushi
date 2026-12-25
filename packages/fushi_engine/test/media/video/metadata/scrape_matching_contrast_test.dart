@@ -48,6 +48,7 @@ import 'scrape_season_matrix_baseline.dart';
 
 part 'scrape_season_evidence_matrix.part.dart';
 part 'scrape_season_invariants.part.dart';
+part 'scrape_trailing_number.part.dart';
 
 const VideoMetadataProviderKind _anidb = VideoMetadataProviderKind.anidb;
 const VideoMetadataProviderKind _mal = VideoMetadataProviderKind.mal;
@@ -81,6 +82,7 @@ void main() {
   _directLandingInvariants(() => h);
   _livePinInvariants(() => h);
   _seasonRegressions(() => h);
+  _trailingNumber(() => h);
 
   void contrast(String name, Future<void> Function() run) {
     test(name, () async {

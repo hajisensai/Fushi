@@ -18,6 +18,8 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/collections/collection_season_groups.dart';
+import 'package:fushi_engine/media/collections/collection_section_loader.dart'
+    show seasonFollowsScrape;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath;
 import 'package:fushi_engine/media/external_provider.dart';
@@ -40,6 +42,8 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart
 import 'package:fushi/src/media/video/subtitle/subtitle_version_groups.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_version_language_probe.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_archive.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
+    show subtitleNameNumbers;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
@@ -1053,7 +1057,18 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
     );
   }
 
+  /// 季号在成员路径上只是线索（`Babylon 5 - 01`）时，按分栏的结论（刮过的跟刮削结果）；
+  /// 路径明写着的、或根本没写的为 null。
+  int? _resolvedClueSeason(VideoBookRow member) {
+    final String? key = widget.sectionKeys[member.bookUid];
+    return key != null &&
+            seasonFollowsScrape(rootRegistry.localPathOrEmpty(member.videoPath))
+        ? seasonNumberOfGroupKey(key)
+        : null;
+  }
+
   int? _seasonOfMemberPathOrTitle(VideoBookRow member) {
+    if (_resolvedClueSeason(member) case final int season) return season;
     final int? fromPath = parseVideoPath(
       rootRegistry.localPathOrEmpty(member.videoPath),
     ).season;
@@ -1234,6 +1249,10 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
           filterSubtitleCandidatesForSeason(
             result.items,
             season: season,
+            nameNumbers: subtitleNameNumbers(<(String, int?)>[
+              for (final SubtitleBatchTarget target in _targets())
+                (target.videoPath, season),
+            ]),
             // 合集跨季时只配一季也不收季号未知的字幕，与批量同一判据
             // （[runSubtitleBatch] 的 collectionSpansSeasons，HBK-AUDIT-049）。
             allowUnseasoned: subtitleSeasonAllowsUnseasoned(
@@ -1359,7 +1378,7 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
       videoPath: rootRegistry.localPathOrEmpty(member.videoPath),
       sortIndex: index,
       isStream: isStreamVideoBook(member),
-      season: _sectionSeasonOverride,
+      season: _sectionSeasonOverride ?? _resolvedClueSeason(member),
     );
   }
 

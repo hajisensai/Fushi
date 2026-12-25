@@ -56,6 +56,7 @@ final class FfcParsedName {
     required this.resolution,
     required this.episode,
     required this.season,
+    required this.seasonIsTrailingNumber,
     required this.year,
     required this.isMovieHint,
   });
@@ -69,6 +70,10 @@ final class FfcParsedName {
   final String? resolution;
   final int? episode;
   final int? season;
+
+  /// [season] 只是标题末尾一个裸数字（`Show 2 - 01` / `Babylon 5 - 01`），没有季标记；[title]
+  /// 里已经去掉了它。
+  final bool seasonIsTrailingNumber;
   final int? year;
   final bool isMovieHint;
 }
@@ -280,6 +285,7 @@ final class MediaNameNative implements Finalizable {
 
     return List<FfcParsedName>.generate(n, (int i) {
       final int base = 4 + i * recordInts * 4;
+      final int flags = data.getInt32(base + 14 * 4, Endian.host);
       return FfcParsedName(
         inputIndex: data.getInt32(base, Endian.host),
         title: str(base, 1)!,
@@ -290,7 +296,8 @@ final class MediaNameNative implements Finalizable {
         episode: num(base, 11),
         season: num(base, 12),
         year: num(base, 13),
-        isMovieHint: data.getInt32(base + 14 * 4, Endian.host) & 1 == 1,
+        isMovieHint: flags & 1 != 0,
+        seasonIsTrailingNumber: flags & 2 != 0,
       );
     }, growable: false);
   }

@@ -822,7 +822,7 @@ int _compareVideoMembers(
   }
   final VideoNameInfo aInfo = nameOf(aRow);
   final VideoNameInfo bInfo = nameOf(bRow);
-  int result = (aInfo.season ?? 1).compareTo(bInfo.season ?? 1);
+  int result = (aInfo.presumedSeason ?? 1).compareTo(bInfo.presumedSeason ?? 1);
   if (result != 0) return result;
   result = (aInfo.episode ?? (1 << 30)).compareTo(bInfo.episode ?? (1 << 30));
   if (result != 0) return result;

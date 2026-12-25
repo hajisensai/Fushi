@@ -114,7 +114,7 @@ Future<_SectionOverrides> _loadSectionOverrides(
 
 /// 派生键与刮削结果不是同一季、而路径上的季号又只是线索的文件 → 刮削结果的季号。
 ///
-/// 季号写在文件名上、或目录就是以作品命名的，照派生键（刮削按另一套编号绑定时，分栏仍跟
+/// 季号明写在文件名上、或目录就是以作品命名的，照派生键（刮削按另一套编号绑定时，分栏仍跟
 /// 用户的文件走）。只绑着特典的不改（[FushiDatabase.getScrapedVideoSeasons] 不收它们）：那是
 /// 特典匹配，不是对这个季号的结论。
 Future<Map<String, int>> _scrapedSeasonsOfHinted(
@@ -139,7 +139,8 @@ Future<Map<String, int>> _scrapedSeasonsOfHinted(
   };
 }
 
-/// 这个文件的季号只写在目录上、又只是线索：有刮削结果时以刮削结果为准。
+/// 这个文件路径上的季号只是线索（写在对不上名字的目录上，或只是作品名末尾的裸数字）：有刮削
+/// 结果时以刮削结果为准。
 bool seasonFollowsScrape(String path) => localEpisodeOfPath(path)?.hint != null;
 
 /// 本机文件属于第几季，没写按第 1 季。[scrapedSeason] 是刮削绑到的季号

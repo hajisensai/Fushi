@@ -330,7 +330,7 @@ List<ResolvedSubtitleMatch> matchJimakuFilesToVideoNames(
 ///
 /// 复用 [parseVideoFilename] 的季号规则（与播放器/刮削同一套解析器，不另写一份）。
 int jimakuEntrySeason(String entryName) =>
-    parseVideoFilename(entryName).season ?? 1;
+    parseVideoFilename(entryName).presumedSeason ?? 1;
 
 /// 「自动选中的 Jimaku 条目」与种子包的季号是否冲突。纯函数。
 ///

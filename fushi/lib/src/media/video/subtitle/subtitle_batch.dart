@@ -22,7 +22,10 @@ import 'package:fushi/src/media/video/subtitle/subtitle_version_language_probe.d
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_archive.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
-    show subtitleFileNameSeason;
+    show
+        subtitleFileNameSeason,
+        subtitleFileNameSeasonClue,
+        subtitleNameNumbers;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:path/path.dart' as p;
@@ -158,11 +161,23 @@ int? resolveSubtitleBatchSeason(SubtitleBatchTarget target) {
 ///
 /// 文件名是这份字幕自己的事实，比来源给整批候选标的季号更具体：来源标签与文件名
 /// 冲突时信文件名，不让标签把 `S01E01` 的字幕说成第二季（HBK-AUDIT-049）。
-int? subtitleCandidateSeason(VideoSubtitleCandidate candidate) {
+///
+/// 作品名末尾的裸数字（`Show 2 - 01`）只是线索，来源没说时才采纳；[nameNumbers]
+/// （[subtitleNameNumbers]）里的数字已知是作品名的一部分，不当季号。
+int? subtitleCandidateSeason(
+  VideoSubtitleCandidate candidate, {
+  Set<int> nameNumbers = const <int>{},
+}) {
   final int? fromName = subtitleFileNameSeason(candidate.fileName);
   if (fromName != null) return fromName;
+  final int? clue = subtitleFileNameSeasonClue(candidate.fileName);
+  final bool clueIsName = clue != null && nameNumbers.contains(clue);
   final int? declared = candidate.season;
-  return declared != null && declared > 0 ? declared : null;
+  // 来源声明的季号也可能就是从这个文件名里读出来的。
+  if (declared != null && declared > 0 && !(clueIsName && declared == clue)) {
+    return declared;
+  }
+  return clueIsName ? null : clue;
 }
 
 /// 季号未知的候选能否配给 [season] 这一季。纯函数。
@@ -197,6 +212,7 @@ List<VideoSubtitleCandidate> filterSubtitleCandidatesForSeason(
   List<VideoSubtitleCandidate> candidates, {
   required int? season,
   bool allowUnseasoned = true,
+  Set<int> nameNumbers = const <int>{},
 }) {
   if (season == null) {
     return allowUnseasoned ? candidates : const <VideoSubtitleCandidate>[];
@@ -204,7 +220,7 @@ List<VideoSubtitleCandidate> filterSubtitleCandidatesForSeason(
   return <VideoSubtitleCandidate>[
     for (final VideoSubtitleCandidate c in candidates)
       if (_matchesSeason(
-        subtitleCandidateSeason(c),
+        subtitleCandidateSeason(c, nameNumbers: nameNumbers),
         season: season,
         allowUnseasoned: allowUnseasoned,
       ))
@@ -266,6 +282,7 @@ class _ArchivePackSplitter {
     required this.registry,
     required List<VideoSubtitleCandidate> candidates,
     this.preferredLanguage,
+    this.nameNumbers = const <int>{},
   }) : _packs =
            <VideoSubtitleCandidate>[
              for (final VideoSubtitleCandidate c in candidates)
@@ -281,6 +298,9 @@ class _ArchivePackSplitter {
 
   final VideoSubtitleRegistry registry;
   final String? preferredLanguage;
+
+  /// 见 [subtitleNameNumbers]。
+  final Set<int> nameNumbers;
   final List<VideoSubtitleCandidate> _packs;
   final List<VideoSubtitleCandidate> _unsupportedPacks;
   final Map<String, Future<VideoSubtitleDownload?>> _downloads =
@@ -289,13 +309,25 @@ class _ArchivePackSplitter {
   /// 下载失败的包（identityKey → 异常）。包的下载结果整批只取一次，不重试。
   final Map<String, Object> _errors = <String, Object>{};
 
+  /// 包里一个文件写明的季号；末尾裸数字在整包的季号也不知道时才采纳。
+  int? _entrySeason(String fileName, int? packSeason) {
+    final int? written = subtitleFileNameSeason(fileName);
+    if (written != null || packSeason != null) return written;
+    final int? clue = subtitleFileNameSeasonClue(fileName);
+    return nameNumbers.contains(clue) ? null : clue;
+  }
+
   static bool _packMayServeSeason(int? packSeason, int? targetSeason) =>
       targetSeason == null || packSeason == null || packSeason == targetSeason;
 
   List<VideoSubtitleCandidate> _packsForSeason(int? season) =>
       <VideoSubtitleCandidate>[
         for (final VideoSubtitleCandidate pack in _packs)
-          if (_packMayServeSeason(subtitleCandidateSeason(pack), season)) pack,
+          if (_packMayServeSeason(
+            subtitleCandidateSeason(pack, nameNumbers: nameNumbers),
+            season,
+          ))
+            pack,
       ];
 
   /// 对 [season] 可试的包中是否有下载失败。
@@ -333,8 +365,10 @@ class _ArchivePackSplitter {
       return 'season pack has no file for this episode';
     }
     if (_unsupportedPacks.any(
-      (VideoSubtitleCandidate pack) =>
-          _packMayServeSeason(subtitleCandidateSeason(pack), season),
+      (VideoSubtitleCandidate pack) => _packMayServeSeason(
+        subtitleCandidateSeason(pack, nameNumbers: nameNumbers),
+        season,
+      ),
     )) {
       return 'season pack format is not supported';
     }
@@ -348,11 +382,16 @@ class _ArchivePackSplitter {
     bool allowUnseasoned = true,
   }) async {
     bool sawSeasonMismatch = _packs.any(
-      (VideoSubtitleCandidate pack) =>
-          !_packMayServeSeason(subtitleCandidateSeason(pack), season),
+      (VideoSubtitleCandidate pack) => !_packMayServeSeason(
+        subtitleCandidateSeason(pack, nameNumbers: nameNumbers),
+        season,
+      ),
     );
     for (final VideoSubtitleCandidate pack in _packsForSeason(season)) {
-      final int? packSeason = subtitleCandidateSeason(pack);
+      final int? packSeason = subtitleCandidateSeason(
+        pack,
+        nameNumbers: nameNumbers,
+      );
       final VideoSubtitleDownload? download =
           await (_downloads[pack.identityKey] ??= _download(pack));
       if (download == null) continue;
@@ -388,7 +427,7 @@ class _ArchivePackSplitter {
       ArchivedSubtitle? fallbackUnseasoned;
       for (final ArchivedSubtitle entry in entries) {
         if (parseSubtitleEpisode(entry.fileName) != episode) continue;
-        final int? entrySeason = subtitleFileNameSeason(entry.fileName);
+        final int? entrySeason = _entrySeason(entry.fileName, packSeason);
         if (season != null && entrySeason != null && entrySeason != season) {
           sawSeasonMismatch = true;
           continue;
@@ -410,7 +449,7 @@ class _ArchivePackSplitter {
       ArchivedSubtitle? picked = exactSeason ?? fallbackUnseasoned;
       if (picked == null && soleTarget && entries.length == 1) {
         final ArchivedSubtitle only = entries.single;
-        final int? entrySeason = subtitleFileNameSeason(only.fileName);
+        final int? entrySeason = _entrySeason(only.fileName, packSeason);
         final bool conflict =
             season != null && entrySeason != null && entrySeason != season;
         final bool ambiguous =
@@ -543,8 +582,16 @@ Future<List<SubtitleBatchItem>> runSubtitleBatch({
         ),
       );
 
+  final Set<int> nameNumbers = subtitleNameNumbers(<(String, int?)>[
+    for (int i = 0; i < targets.length; i++)
+      (targets[i].videoPath, rawSeasons[i]),
+  ]);
+
   bool matchesTargetForProbe(VideoSubtitleCandidate c) {
-    final int? candSeason = subtitleCandidateSeason(c);
+    final int? candSeason = subtitleCandidateSeason(
+      c,
+      nameNumbers: nameNumbers,
+    );
     for (int i = 0; i < targets.length; i++) {
       if (!_matchesSeason(
         candSeason,
@@ -614,6 +661,7 @@ Future<List<SubtitleBatchItem>> runSubtitleBatch({
                 filterSubtitleCandidatesForSeason(
                   candidates,
                   season: entry.key,
+                  nameNumbers: nameNumbers,
                   allowUnseasoned: allowUnseasoned,
                 ),
                 preferredLanguage: preferredLanguage,
@@ -632,6 +680,7 @@ Future<List<SubtitleBatchItem>> runSubtitleBatch({
     registry: registry,
     candidates: candidates,
     preferredLanguage: preferredLanguage,
+    nameNumbers: nameNumbers,
   );
   for (int i = 0; i < targets.length; i++) {
     final SubtitleBatchTarget target = targets[i];
@@ -680,7 +729,7 @@ Future<List<SubtitleBatchItem>> runSubtitleBatch({
                   !c.isArchivePack &&
                   c.episode == item.episode &&
                   !_matchesSeason(
-                    subtitleCandidateSeason(c),
+                    subtitleCandidateSeason(c, nameNumbers: nameNumbers),
                     season: targetSeason,
                     allowUnseasoned: allowUnseasoned,
                   ),
