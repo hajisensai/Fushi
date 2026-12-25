@@ -16,6 +16,8 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../../helpers/real_until.dart';
+
 const int _min = 60 * 1000;
 final int _base = DateTime.utc(2026, 10, 26, 8).millisecondsSinceEpoch;
 
@@ -520,8 +522,15 @@ void main() {
       session.onPositionSaved(3);
       await session.close();
       expect(server.pushedPages, <int>[3]);
-      // recordSync 是 fire-and-forget，让出一轮事件循环。
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // 记账是 fire-and-forget，等它落库。
+      await untilRealAsync(
+        () async =>
+            KavitaBookBinding.tryParse(
+              (await db.getEpubBook('Book'))!.sourceMetadata,
+            )!.lastPushedPage ==
+            3,
+        what: 'the push was recorded',
+      );
       final KavitaBookBinding b = KavitaBookBinding.tryParse(
         (await db.getEpubBook('Book'))!.sourceMetadata,
       )!;
@@ -817,8 +826,7 @@ void main() {
     ))!;
     server.loseSaveResponse = true;
     first.onPositionSaved(9);
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    expect(server.pageNum, 9);
+    await untilReal(() => server.pageNum == 9, what: 'the push arrived');
     server.offline = true;
     first.onPositionSaved(11);
     await first.close();

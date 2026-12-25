@@ -17,6 +17,8 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../../helpers/real_until.dart';
+
 const int _min = 60 * 1000;
 final int _base = DateTime.utc(2026, 10, 26, 8).millisecondsSinceEpoch;
 const String _uid = 'book-uid-1';
@@ -1061,8 +1063,10 @@ void main() {
     await session.close();
     expect(server.pushedPages, <int>[9]);
     expect(server.markReadCalls, 1);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(stamps.lastSyncAt(_uid, _chapterKey), isNotNull);
+    await untilReal(
+      () => stamps.lastSyncAt(_uid, _chapterKey) != null,
+      what: 'the push was recorded',
+    );
   });
 
   test('pref stamp store round-trips and caps its size', () async {
@@ -1535,8 +1539,7 @@ void main() {
     final KavitaMangaSyncSession first = (await attach(server))!;
     server.loseSaveResponse = true;
     first.onPageSaved(_chapterKey, 7);
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    expect(server.pageNum, 7);
+    await untilReal(() => server.pageNum == 7, what: 'the push arrived');
     server.offline = true;
     first.onPageSaved(_chapterKey, 8);
     await first.close();
