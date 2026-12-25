@@ -589,6 +589,12 @@ class VideoDownloadSubscriptionService {
           ]))
         job.jobId: job.lifecycle,
     };
+    // 写着用户要的那一季的发布，按「那一季」读是哪几集。
+    final Set<String> requestedKeys = <String>{
+      for (final List<_SubscriptionRelease> releases in releasesByItem.values)
+        for (final _SubscriptionRelease release in releases)
+          ?release.logicalItem.requestedKey,
+    };
     final List<String> keys = releasesByItem.keys.toList()
       ..sort(_compareLogicalItemKeys);
     bool hasPersistentJob = false;
@@ -601,8 +607,17 @@ class VideoDownloadSubscriptionService {
         continue;
       }
       final List<_SubscriptionRelease> choices = releasesByItem[key]!;
+      final List<_SubscriptionRelease> numbered = _numberedReleases(
+        choices,
+        presence.releaseSeasons,
+      );
+      // 资料把两季并成一季时，`Show 2 - 03` 换算到了 S01E15；同一批里的 `Show - 03` 照缺省算成
+      // S02E03，说的是同一集，不另下一份。
+      if (existing == null && numbered.isEmpty && requestedKeys.contains(key)) {
+        continue;
+      }
       final _SubscriptionRelease? release = existing == null
-          ? _bestRelease(choices)
+          ? _bestRelease(numbered.isEmpty ? choices : numbered)
           : _findPersistedRelease(existing, choices, sameProvider);
       if (release == null) {
         firstError ??= ExternalProviderFailure(
@@ -1630,6 +1645,18 @@ int _compareRenumberPreference(
   if (byDiscovered != 0) return byDiscovered;
   return a.id.compareTo(b.id);
 }
+
+/// 同一集的候选里写明是哪一部的（[VideoReleaseSeasons.isNumbered]）。有它们就不要没写的：订阅第 2
+/// 季或条目 `Show 2` 时，同一批结果里的 `Show - 03` 只是照缺省算成了这一集，多半是第 1 季的。
+List<_SubscriptionRelease> _numberedReleases(
+  List<_SubscriptionRelease> releases,
+  VideoReleaseSeasons seasons,
+) => <_SubscriptionRelease>[
+  for (final _SubscriptionRelease release in releases)
+    if (release.logicalItem.episode != null &&
+        seasons.isNumbered(parseVideoFilename(release.candidate.title)))
+      release,
+];
 
 _SubscriptionRelease? _bestRelease(List<_SubscriptionRelease> releases) {
   if (releases.isEmpty) return null;

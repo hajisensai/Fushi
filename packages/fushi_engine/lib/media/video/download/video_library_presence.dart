@@ -326,7 +326,16 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   final List<VideoMetadataSeasonEpisodes> seasons = work == null
       ? const <VideoMetadataSeasonEpisodes>[]
       : await database.getVideoMetadataSeasonsWithEpisodes(work.id);
+  final WorkNames names = WorkNames(
+    main: <Iterable<String>>[
+      workTitles,
+      mainTitles,
+      <String>[for (final VideoDownloadJobRow job in jobs.values) job.title],
+    ],
+  );
   final _WorkNumbering facts = _WorkNumbering.of(
+    names: names,
+    ownFileSeasons: _ownFileSeasons(names, books, seasons),
     workIdentities: workIdentities,
     seasons: <VideoMetadataSeasonRow>[
       for (final VideoMetadataSeasonEpisodes season in seasons) season.season,
@@ -338,20 +347,8 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   );
 
   final VideoReleaseSeasons releaseSeasons = VideoReleaseSeasons(
-    names: WorkNames(
-      main: <Iterable<String>>[
-        workTitles,
-        mainTitles,
-        <String>[for (final VideoDownloadJobRow job in jobs.values) job.title],
-      ],
-    ),
+    names: names,
     ownSeason: facts.ownSeason,
-    hasFirstSeason:
-        facts.ownSeason != 1 &&
-        seasons.any(
-          (VideoMetadataSeasonEpisodes season) =>
-              season.season.seasonNumber == 1,
-        ),
   );
   final _LibraryNumbering library = _libraryNumbering(
     books: books,
@@ -446,6 +443,39 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
 String _releaseNameOf(VideoDownloadJobFileRow file) =>
     p.posix.basename(file.originalRelativePath.replaceAll(r'\', '/'));
 
+/// 名字写的就是作品自己的文件（`Babylon 5 - 04`）绑在哪几季。路径上写着它绑的那一季的不算：可能
+/// 就是照那个季号绑上的，说明不了作品自己是第几季。
+Set<int> _ownFileSeasons(
+  WorkNames names,
+  List<VideoBookRow> books,
+  List<VideoMetadataSeasonEpisodes> seasons,
+) {
+  final Map<String, Set<int>> bound = <String, Set<int>>{};
+  for (final VideoMetadataSeasonEpisodes season in seasons) {
+    if (season.season.seasonNumber <= 0) continue;
+    for (final VideoMetadataEpisodeRow episode in season.episodes) {
+      if (episode.bookUid case final String uid) {
+        (bound[uid] ??= <int>{}).add(season.season.seasonNumber);
+      }
+    }
+  }
+  final VideoReleaseSeasons releases = VideoReleaseSeasons(names: names);
+  final Set<int> own = <int>{};
+  for (final VideoBookRow book in books) {
+    final Set<int>? at = bound[book.bookUid];
+    if (at == null) continue;
+    final String path = normalizeVideoPath(
+      storedPathNamingText(book.videoPath),
+    );
+    if (!releases.namesWork(parseVideoFilename(p.posix.basename(path)))) {
+      continue;
+    }
+    final int? stated = localEpisodeOfPath(path)?.statedSeason;
+    own.addAll(at.where((int season) => season != stated));
+  }
+  return own;
+}
+
 /// 资料说得出的季号事实，用来核对文件路径上写着的季号。
 class _WorkNumbering {
   const _WorkNumbering._({
@@ -456,6 +486,8 @@ class _WorkNumbering {
   });
 
   factory _WorkNumbering.of({
+    required WorkNames names,
+    required Set<int> ownFileSeasons,
     required List<VideoMetadataProviderIdentityRow> workIdentities,
     required List<VideoMetadataSeasonRow> seasons,
     required Map<int, List<VideoMetadataProviderIdentityRow>> seasonIdentities,
@@ -493,16 +525,21 @@ class _WorkNumbering {
         .firstOrNull;
     final int? own = entry == null
         ? null
-        : videoEntrySeasonOf(<int, String?>{
-            for (final VideoMetadataSeasonRow season in regular)
-              season.seasonNumber: seasonIdentities[season.id]
-                  ?.where(
-                    (VideoMetadataProviderIdentityRow row) =>
-                        row.provider == entry.provider,
-                  )
-                  .firstOrNull
-                  ?.externalId,
-          }, entry.externalId);
+        : videoEntrySeasonOf(
+            <int, String?>{
+              for (final VideoMetadataSeasonRow season in regular)
+                season.seasonNumber: seasonIdentities[season.id]
+                    ?.where(
+                      (VideoMetadataProviderIdentityRow row) =>
+                          row.provider == entry.provider,
+                    )
+                    .firstOrNull
+                    ?.externalId,
+            },
+            entry.externalId,
+            names,
+            holding: ownFileSeasons,
+          );
     return _WorkNumbering._(
       ownSeason: own ?? 1,
       anidbIds: anidbOf(workIdentities),
@@ -530,7 +567,7 @@ class _WorkNumbering {
     VideoMetadataProviderKind.bangumi.name,
   };
 
-  /// 作品自己是卡片上的第几季；季行上没记着的按第 1 季。
+  /// 作品自己是卡片上的第几季（[videoEntrySeasonOf]）；说不出的按第 1 季。
   final int ownSeason;
 
   /// 作品自己的 AniDB 条目。
@@ -647,8 +684,9 @@ _LibraryNumbering _libraryNumbering({
     final int? season = key?.statedSeason;
     if (key == null || season == null || season <= 1) return false;
     if (season == seasons.ownSeason) return false;
-    if (at == (seasons.ownSeason, key.episode))
+    if (at == (seasons.ownSeason, key.episode)) {
       return seasons.names.mentions(season);
+    }
     if (at != key.key) return false;
     return releasedAs.contains(key.key) ||
         (facts.misread(

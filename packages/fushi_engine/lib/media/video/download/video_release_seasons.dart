@@ -15,7 +15,6 @@ class VideoReleaseSeasons {
     this.names = WorkNames.none,
     this.settled = const <(String, int), bool>{},
     this.ownSeason = 1,
-    this.hasFirstSeason = false,
   });
 
   final WorkNames names;
@@ -23,17 +22,9 @@ class VideoReleaseSeasons {
   /// 作品自己是卡片上的第几季（`videoEntrySeasonOf`）。
   final int ownSeason;
 
-  /// 卡片上另有第 1 季：[ownSeason] 不是 1，两季却都在。
-  final bool hasFirstSeason;
-
   /// 换上一条任务自己的 [settled]。
   VideoReleaseSeasons withSettled(Map<(String, int), bool> settled) =>
-      VideoReleaseSeasons(
-        names: names,
-        settled: settled,
-        ownSeason: ownSeason,
-        hasFirstSeason: hasFirstSeason,
-      );
+      VideoReleaseSeasons(names: names, settled: settled, ownSeason: ownSeason);
 
   /// 这条任务自己已经落过库的整理意图：(作品名, 末尾数字) → 当时当没当季号。崩溃重放要算出
   /// 同一组目标，所以盖过 [names]。
@@ -63,26 +54,29 @@ class VideoReleaseSeasons {
         _ => null,
       };
 
-  /// 没写季号的名字说的就是作品自己：末尾带着作品名里的数字，或整个就是正名。
-  bool _namesWork(VideoNameInfo info) =>
-      info.trailingSeason != null || names.isTitle(info.series);
+  /// 名字说的就是作品自己：末尾带着作品名里的数字，或整个就是正名。
+  bool namesWork(VideoNameInfo info) => switch (info.trailingSeason) {
+    final int number => !isSeason(info.series, number),
+    null => names.isTitle(info.series),
+  };
+
+  /// 名字里的数字说明了是哪一部：写着第 2 季以后的季号，或带着作品名里的数字。没写的只是照缺省的
+  /// 季算；写着第 1 季的与没写一样，不更可靠。
+  bool isNumbered(VideoNameInfo info) =>
+      info.trailingSeason != null || (info.season ?? 1) > 1;
 
   /// 用户 / 订阅要的第 [requested] 季，对没写季号的 [info] 来说是卡片上的第几季。一季一个条目的
   /// 资料源里，条目自己只有一季，「第 1 季」就是它自己。
   int requestedSeasonOf(VideoNameInfo info, int requested) =>
-      requested == 1 && writtenSeasonOf(info) == null && _namesWork(info)
+      requested == 1 && writtenSeasonOf(info) == null && namesWork(info)
       ? ownSeason
       : requested;
 
-  /// 最终按第几季：[writtenSeasonOf]，没有就按 [requested]，再没有按作品自己的那一季
-  /// （[ownSeason]）。卡片上另有第 1 季、名字又不是作品自己的（条目 `Show 2` 的卡片上，
-  /// `Show - 05`），是第 1 季的。
+  /// 最终按第几季：[writtenSeasonOf]，没有就按 [requested]，再没有：说的就是作品自己的按它自己那
+  /// 一季（[ownSeason]）；名字对不上正名的（条目 `Show 2nd Season`，发布 `Show - 05`）按第 1 季。
   int seasonOf(VideoNameInfo info, {int? requested}) {
     if (writtenSeasonOf(info) case final int written) return written;
     if (requested != null) return requestedSeasonOf(info, requested);
-    return _namesWork(info) ||
-            !hasFirstSeason && isSeason(info.series, ownSeason)
-        ? ownSeason
-        : 1;
+    return namesWork(info) ? ownSeason : 1;
   }
 }

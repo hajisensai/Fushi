@@ -663,7 +663,7 @@ bool judgeMappedSeason(Iterable<bool> fits, {required bool contested}) {
 ///    `Show 2nd Season`）、离线标题索引、作品赖以认出来的本地标题；或主源条目（一条 = 一季）
 ///    自己的标题就写着这个季号。末尾裸数字只认资料的正名（[WorkNames]，下载侧同一份）。
 /// 2. **确定不是**：带着数字的整串本身就是作品名（`Babylon 5`），只认主源条目的
-///    正名；正名对不上就是未定，别名列着哪一种都说明不了（续作的叫法常列在整部剧的别名里）。从属于年份的「第 N 季」、
+///    正名；正名是别的写法、里面有这个数（`怪獣8号`），而 TMDB 的季表里没有那一季的也是；正名对不上就是未定，别名列着哪一种都说明不了（续作的叫法常列在整部剧的别名里）。从属于年份的「第 N 季」、
 ///    隔着一层作品目录的数字在解析路径时就已经排除。
 /// 3. **未定**：名字对不上不等于第 1 季，缩写、收藏夹、归档目录看起来一样。线索不丢，搜索
 ///    照样带着它；暂按哪一季由强到弱：
@@ -729,10 +729,26 @@ VideoSeasonJudgement judgeVideoSeasons(
       ? inferredVideoWorkSeason(primary)
       : null;
 
+  // TMDB 的季表随作品详情一次给全；别的主源一个条目一季，说明不了没有哪一季。
+  final Set<int> listed = primary?.provider == VideoMetadataProviderKind.tmdb
+      ? <int>{
+          for (final VideoMetadataSeason season in primary!.seasons)
+            season.seasonNumber,
+        }
+      : const <int>{};
+
   /// true / false = 核对得出，null = 未定。
   bool? isSeason(VideoSeasonHint hint) {
     if (hint.season == 1 || entrySeason == hint.season) return true;
-    if (!hint.marked) return names.isSeasonNumber(hint.title, hint.season);
+    if (!hint.marked) {
+      return names.isSeasonNumber(hint.title, hint.season) ??
+          // 正名里就有这个数，资料里又根本没有那一季：没有别的可能了。
+          (listed.contains(1) &&
+                  !listed.contains(hint.season) &&
+                  names.mentions(hint.season)
+              ? false
+              : null);
+    }
     return owners.contains(TitleNormalizer.normalize(hint.title)) ? true : null;
   }
 
@@ -955,17 +971,40 @@ int? videoScrapeEntrySeason(
       : videoScrapeSearchSeason(work, filename, fileKeys).season;
 }
 
-/// 作品的条目 [entryId] 是卡片上的第几季：季行记着的条目 id 就是它的那一季。[entryIds] = 正片季 →
-/// 那一季的条目 id。一季一个条目的资料源（MAL / AniDB / AniList / Bangumi），卡片的季号跟着文件
-/// 编、多季展开时续作也排进来，条目自己不一定是第 1 季。null = 没有哪一季记着它。
+/// 作品的条目 [entryId] 是卡片上的第几季。[entryIds] = 正片季 → 那一季的条目 id，没记的为 null；
+/// [names] 是作品的正名。一季一个条目的资料源（MAL / AniDB / AniList / Bangumi），卡片的季号跟着
+/// 文件编、多季展开时续作也排进来，条目自己不一定是第 1 季。依次看：
 ///
-/// [videoScrapeEntrySeason] 是给新卡片定季号；这里读的是卡片定下来以后的结果，刮削核对上一轮、
-/// 下载认发布编号都问它。
-int? videoEntrySeasonOf(Map<int, String?> entryIds, String entryId) {
-  final Iterable<int> own = entryIds.entries
-      .where((MapEntry<int, String?> entry) => entry.value == entryId)
-      .map((MapEntry<int, String?> entry) => entry.key);
-  return own.isEmpty ? null : own.reduce(math.min);
+/// 1. 季行记着它的 id。两季记着同一个 id 时取作品名带着的那一季（`Show 2`），名字没说的取最早的；
+/// 2. 没有哪一季记着它（旧版本刮的、补充资料给的季行没有 id）：卡片只有一季就是那一季；否则是
+///    绑着作品自己的文件的那一季（[holding]），再没有才是作品名带着的那一季。记着别的条目的季不算。
+///
+/// null = 说不出。[videoScrapeEntrySeason] 是给新卡片定季号；这里读的是卡片定下来以后的结果，
+/// 刮削核对上一轮、下载认发布编号都问它。
+int? videoEntrySeasonOf(
+  Map<int, String?> entryIds,
+  String entryId,
+  WorkNames names, {
+  Set<int> holding = const <int>{},
+}) {
+  final List<int> own = <int>[
+    for (final MapEntry<int, String?> entry in entryIds.entries)
+      if (entry.value == entryId) entry.key,
+  ]..sort();
+  if (own.isNotEmpty) {
+    return own.length == 1
+        ? own.single
+        : own.where(names.carries).firstOrNull ?? own.first;
+  }
+  final List<int> unnamed = <int>[
+    for (final MapEntry<int, String?> entry in entryIds.entries)
+      if (entry.value == null) entry.key,
+  ]..sort();
+  if (entryIds.length == 1) return unnamed.firstOrNull;
+  final List<int> held = unnamed.where(holding.contains).toList();
+  return held.length == 1
+      ? held.single
+      : unnamed.where(names.carries).firstOrNull;
 }
 
 /// 补充资料合完之后，核对按文件编号的成员在卡片里有没有那一集，没有的换到真实位置：

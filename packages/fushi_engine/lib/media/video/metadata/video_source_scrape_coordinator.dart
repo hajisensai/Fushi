@@ -61,6 +61,7 @@ import 'package:fushi_engine/media/video/download/download_confirmed_identity.da
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
     show hasCanonicalVideoMetadataIdentity;
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
+import 'package:fushi_engine/media/video/scraper/work_names.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/strm_file.dart'
     show lacksLocalMediaFile;
@@ -3478,7 +3479,16 @@ class VideoSourceScrapeCoordinator
       );
       final int? knownSeason =
           expansion != null && expansion.primarySeasonNumber == null
-          ? _entrySeasonByStored(storedEntries, primaryLookup, localSeason)
+          ? _entrySeasonByStored(
+              storedEntries,
+              primaryLookup,
+              localSeason,
+              WorkNames(
+                main: <List<String>>[
+                  <String>[primary.title, ?primary.originalTitle],
+                ],
+              ),
+            )
           : null;
       entryMisplaced = knownSeason != null;
       metadata = remapStandaloneVideoMetadataSeason(
@@ -3535,19 +3545,24 @@ class VideoSourceScrapeCoordinator
 
   /// 多季展开没做成（映射表打不开、还没收录）时，主源条目是第几季只剩「本地写着第几季」可猜。
   /// 上一轮展开成过，库里记着 [localSeason] 是另一个条目的，就不能把主源条目的分集盖上去：返回
-  /// 它真正的季号——记着它自己 id 的那一季，没有就是最早那个没记条目的季。猜得没错返回 null。
+  /// 它真正的季号——[videoEntrySeasonOf]，说不出就是最早那个没记条目的季。猜得没错返回 null。
   static int? _entrySeasonByStored(
     Map<int, StoredSeasonEntry> storedEntries,
     VideoMetadataLookup primaryLookup,
     int? localSeason,
+    WorkNames names,
   ) {
     final String? stored = storedEntries[localSeason]?.id;
     if (stored == null || stored == primaryLookup.externalId) return null;
-    final int? own = videoEntrySeasonOf(<int, String?>{
-      for (final MapEntry<int, StoredSeasonEntry> entry
-          in storedEntries.entries)
-        entry.key: entry.value.id,
-    }, primaryLookup.externalId);
+    final int? own = videoEntrySeasonOf(
+      <int, String?>{
+        for (final MapEntry<int, StoredSeasonEntry> entry
+            in storedEntries.entries)
+          entry.key: entry.value.id,
+      },
+      primaryLookup.externalId,
+      names,
+    );
     final List<int> unnamed = <int>[
       for (final MapEntry<int, StoredSeasonEntry> entry
           in storedEntries.entries)

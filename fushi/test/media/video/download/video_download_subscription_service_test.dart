@@ -481,12 +481,14 @@ void main() {
       }
     }
 
-    /// 库里已刮好的作品：[files] 是文件路径 → 绑定的 (季, 集)。
+    /// 库里已刮好的作品：[files] 是文件路径 → 绑定的 (季, 集)。默认主源是 AniList（一季一个条目，
+    /// 季行没记条目 id）；[seriesCard] 时主源是 TMDB，一张卡片装下各季。
     Future<void> scrapedWork(
       FushiDatabase database,
       int sourceId, {
       required String title,
       required Map<String, (int, int)> files,
+      bool seriesCard = false,
     }) async {
       final int collectionId = await database.createMediaCollection(
         title,
@@ -507,9 +509,17 @@ void main() {
             identityKey: 'work:$workId:anilist',
             provider: 'anilist',
             externalId: 'media-numbered',
-            isPrimary: const Value<bool>(true),
+            isPrimary: Value<bool>(!seriesCard),
             updatedAt: _nowAt,
           ),
+          if (seriesCard)
+            VideoMetadataProviderIdentitiesCompanion.insert(
+              identityKey: 'work:$workId:tmdb',
+              provider: 'tmdb',
+              externalId: 'series-numbered',
+              isPrimary: const Value<bool>(true),
+              updatedAt: _nowAt,
+            ),
         ],
       );
       final Set<int> seasons = <int>{
@@ -625,7 +635,8 @@ void main() {
           },
         );
         expect(result.enqueued, <String>['release-3']);
-        expect(result.seasons, <int?>[title == 'Show' ? 2 : 1]);
+        // 一季一个条目的卡片上只有这一季，它就是作品自己；新集接着放这一季。
+        expect(result.seasons, <int?>[number]);
       });
     }
 
@@ -639,6 +650,7 @@ void main() {
             database,
             sourceId,
             title: 'Babylon 5',
+            seriesCard: true,
             files: <String, (int, int)>{
               for (int e = 1; e <= 22; e++)
                 'Babylon 5 S05E${'$e'.padLeft(2, '0')}.mkv': (5, e),
@@ -702,6 +714,7 @@ void main() {
             database,
             sourceId,
             title: 'Babylon 5',
+            seriesCard: true,
             files: const <String, (int, int)>{'Babylon 5 S05E01.mkv': (5, 1)},
           );
           await database.upsertVideoDownloadSubscriptionItem(

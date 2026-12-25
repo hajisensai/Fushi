@@ -125,31 +125,64 @@ void main() {
   for (final (
         String what,
         String provider,
+        String title,
         List<(int, String?)> seasons,
         Map<String, int> expected,
       )
-      in <(String, String, List<(int, String?)>, Map<String, int>)>[
+      in <(String, String, String, List<(int, String?)>, Map<String, int>)>[
         (
           '卡片上另有第 1 季',
           'mal',
+          'Second Arc',
           <(int, String?)>[(1, '10'), (2, '11')],
           <String, int>{'Second Arc - 03': 2, 'Show - 03': 1, 'Show S02E03': 2},
         ),
         (
-          '卡片上只有它',
+          '卡片上只有它，名字对不上的仍是第 1 季',
           'anilist',
+          'Second Arc',
           <(int, String?)>[(2, '11')],
-          <String, int>{'Second Arc - 03': 2, 'Show - 03': 2},
+          <String, int>{'Second Arc - 03': 2, 'Show - 03': 1},
         ),
         (
-          '季行没记条目',
+          '卡片上只有一季，季行没记条目',
           'anilist',
+          'Second Arc',
           <(int, String?)>[(2, null)],
+          <String, int>{'Second Arc - 03': 2, 'Show - 03': 1},
+        ),
+        (
+          '两季都没记条目：作品名带着的那一季',
+          'anilist',
+          'Show 2',
+          <(int, String?)>[(1, null), (2, null)],
+          <String, int>{'Show 2 - 03': 2, 'Show - 03': 1},
+        ),
+        (
+          '两季都没记条目，作品名也没说',
+          'anilist',
+          'Second Arc',
+          <(int, String?)>[(1, null), (2, null)],
           <String, int>{'Second Arc - 03': 1},
+        ),
+        (
+          '作品名带着的那一季是别的条目',
+          'anilist',
+          'Show 2',
+          <(int, String?)>[(1, null), (2, '12')],
+          <String, int>{'Show 2 - 03': 1},
+        ),
+        (
+          '两季记着同一个条目：作品名带着的那一季',
+          'anilist',
+          'Show 2',
+          <(int, String?)>[(1, '11'), (2, '11')],
+          <String, int>{'Show 2 - 03': 2},
         ),
         (
           '整部剧一个 id 的资料源：季行的 id 不是条目',
           'tmdb',
+          'Second Arc',
           <(int, String?)>[(1, '10'), (2, '11')],
           <String, int>{'Second Arc - 03': 1},
         ),
@@ -161,7 +194,7 @@ void main() {
             await db.createMediaCollection('c', collectionType: 'playlist'),
           ),
           mediaType: 'tv',
-          title: 'Second Arc',
+          title: title,
           updatedAt: 1,
         ),
       );

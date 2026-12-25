@@ -20,6 +20,10 @@ class WorkNames {
             numbers: <int>{
               for (final String title in titles) ..._numbersIn(title),
             },
+            marks: <int>{
+              for (final String title in titles)
+                ...detectVideoSeasonsInText(title),
+            },
           ),
       ]);
 
@@ -57,10 +61,15 @@ class WorkNames {
   /// 碰巧同一个数（`第2の人生`）。所以能核对的地方（刮削）只当线索，核对不了的（下载）才照它办。
   bool mentions(int number) =>
       _layers.any((_Layer layer) => layer.numbers.contains(number));
+
+  /// 正名说自己是第 [season] 季的：写着这个数，或写着它的季标记（`Show 2nd Season`）。
+  bool carries(int season) =>
+      mentions(season) ||
+      _layers.any((_Layer layer) => layer.marks.contains(season));
 }
 
-/// [titles] 已归一化；[numbers] 见 [_numbersIn]。
-typedef _Layer = ({Set<String> titles, Set<int> numbers});
+/// [titles] 已归一化；[numbers] 见 [_numbersIn]；[marks] 是季标记里的数。
+typedef _Layer = ({Set<String> titles, Set<int> numbers, Set<int> marks});
 
 /// [title] 里独立的数：半角、全角、汉字（`八号`）、罗马数字。季标记（`第2季` / `2nd Season`）里的
 /// 不算；小数、分数的一截（`2.5次元` / `らんま1/2`）、粘着字母的（`3D彼女`）、第几代的（`キン肉マンII世`）、词里的
