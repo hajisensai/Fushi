@@ -290,11 +290,9 @@ Future<bool> restoreVideoEpisodePin(
   // 读当前指定、比较、写回同一个事务（HBK-AUDIT-029）：事务外先读再写时，两步
   // 之间别处提交的新指定会被这份旧快照无声盖掉。
   final bool applies = await db.transaction(() async {
-    final VideoEpisodeBindingOverrideRow? pinned = await db
-        .getVideoEpisodeBindingOverride(bookUid);
-    final (int, int)? current = pinned == null
-        ? null
-        : (pinned.seasonNumber, pinned.episodeNumber);
+    final (int, int)? current = (await db.settleVideoEpisodePins(<String>[
+      bookUid,
+    ]))[bookUid];
     if (current != written) return false;
     // 重刮 / 整理可以改绑分集而不碰手动指定。先核对全部会写回的绑定，
     // 任意一条变更都不拆开恢复这组互相关联的行。清除指定没有动过绑定。
@@ -323,7 +321,16 @@ Future<bool> restoreVideoEpisodePin(
         }
       }
     }
-    final (int, int)? previous = _pairOf(before['override']);
+    // 执行后卡片换过编号：旧指定按内容找回那一集，那一集已不在卡片上就不恢复。
+    (int, int)? previous = _pairOf(before['override']);
+    final VideoEpisodeRef? ref = VideoEpisodeRef.fromJson(
+      before['overrideRef'],
+    );
+    if (previous != null && ref != null) {
+      final VideoEpisodePlace? found = await db.findVideoEpisode(ref);
+      if (found == null) return false;
+      previous = found.key;
+    }
     if (previous == null) {
       await db.clearVideoEpisodeBindingOverride(bookUid);
     } else {
@@ -823,10 +830,14 @@ class _VideoOrganizeCtl {
     // 这次写入实际覆盖掉的值。事务外先读时，读与写之间别处提交的指定 / 绑定会被记成
     // 「执行前」，撤销时把它们一并抹掉（与 HBK-AUDIT-029 同类，BUG-5143）。
     final Map<String, Object?> result = await _db.transaction(() async {
-      final VideoEpisodeBindingOverrideRow? existing = await _db
-          .getVideoEpisodeBindingOverride(bookUid);
+      final (int, int)? existing = (await _db.settleVideoEpisodePins(<String>[
+        bookUid,
+      ]))[bookUid];
       final List<VideoMetadataEpisodeRow> bound = await _db
           .getVideoMetadataEpisodesByBook(bookUid);
+      final VideoEpisodeRef? existingRef = (await _db.videoEpisodeRefs(
+        <int>[for (final VideoMetadataEpisodeRow row in bound) row.id],
+      )).values.where((VideoEpisodeRef ref) => ref.key == existing).firstOrNull;
       final List<Map<String, Object?>> episodes = <Map<String, Object?>>[
         for (final VideoMetadataEpisodeRow row in bound)
           _episodeBindingJson(row),
@@ -834,10 +845,8 @@ class _VideoOrganizeCtl {
       final Map<String, Object?> previous = <String, Object?>{
         'override': existing == null
             ? null
-            : <String, Object?>{
-                'season': existing.seasonNumber,
-                'episode': existing.episodeNumber,
-              },
+            : <String, Object?>{'season': existing.$1, 'episode': existing.$2},
+        'overrideRef': existingRef?.toJson(),
         'episodes': episodes,
       };
       if (clear) {

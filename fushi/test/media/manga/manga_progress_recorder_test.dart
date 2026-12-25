@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_progress_recorder.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 
 final class _Host implements MangaProgressHost {
   @override
@@ -20,11 +21,12 @@ final class _Host implements MangaProgressHost {
   @override
   bool get progressIsContinuous => true;
   @override
-  List<MangaSpreadEntry> get progressSpreads => const <MangaSpreadEntry>[];
+  List<MangaSpreadEntry> progressSpreads = const <MangaSpreadEntry>[];
   @override
   int get progressPageCount => 10;
   @override
-  (int, double) get progressCurrentPosition => (9, 0.0);
+  (int, double) get progressCurrentPosition => position;
+  (int, double) position = (9, 0.0);
   @override
   bool get progressPayloadEndCompletesBook => progressShelfChapterKey == 'b';
 
@@ -32,7 +34,8 @@ final class _Host implements MangaProgressHost {
   int reports = 0;
   final List<String> saved = <String>[];
   @override
-  void onChapterPageSaved(String key, int page) => saved.add(key);
+  void onChapterPageSaved(String key, int page, {bool readToEnd = false}) =>
+      saved.add(key);
   @override
   Future<void> markBookCompleted() async {
     completions++;
@@ -41,7 +44,8 @@ final class _Host implements MangaProgressHost {
   @override
   void reportTrackingProgress() => reports++;
   @override
-  void followProgressLanding(int page, double fraction) {}
+  void followProgressLanding(int page, double fraction) => followed.add(page);
+  final List<int> followed = <int>[];
 }
 
 void main() {
@@ -114,6 +118,53 @@ void main() {
     expect(host.saved, <String>['a', 'b']);
   });
 
+  // 双页展开、刚翻的页还压在防抖里时按命令跳到第 5 页（采用 Kavita 的进度）：旧页不能再落库，
+  // 随后落进来的那一行就是它，不再跳一次，停着不动也不把它改成一屏的首页。
+  test('按命令跳页：防抖里的旧页作废，停在落点不落库，翻走才落', () async {
+    host.progressSpreads = const <MangaSpreadEntry>[
+      MangaSpreadEntry(<int>[2, 3]),
+      MangaSpreadEntry(<int>[4, 5]),
+      MangaSpreadEntry(<int>[6, 7]),
+    ];
+    host.position = (2, 0);
+    await recorder.persist(2, 0);
+    Future<int?> stored() async => (await db.getMangaChapterState(
+      bookUid: 'u',
+      chapterKey: 'a',
+    ))?.lastPage;
+    expect(await stored(), 2);
+    host.position = (6, 0);
+    recorder.schedule(6, 0);
+    expect(
+      await recorder.jumpOnCommand(5, () async {
+        host.position = (4, 0);
+        recorder.schedule(4, 0);
+        return true;
+      }),
+      isTrue,
+    );
+    await MangaProgressStore(db).adoptChapters(
+      bookUid: 'u',
+      writes: <MangaChapterStateWrite>[
+        (
+          chapterKey: 'a',
+          lastPage: 5,
+          pageCount: 10,
+          readAt: null,
+          clearRead: false,
+        ),
+      ],
+    );
+    await pumpEventQueue();
+    expect(host.followed, isEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    await recorder.flush();
+    expect(await stored(), 5);
+    host.position = (6, 0);
+    await recorder.flush();
+    expect(await stored(), 6);
+  });
+
   test('切章前结清旧章末页，重开另一章时不带入旧页码', () async {
     recorder.schedule(9, 0);
     await recorder.saveCurrentChapter();
@@ -134,5 +185,73 @@ void main() {
     expect(current?.lastFraction, 650);
     expect(current?.readAt, isNull);
     expect(host.completions, 0);
+  });
+
+  group('读完的章从头看（落点与存着的页不同）', () {
+    Future<MangaChapterStateRow?> chapterA() =>
+        db.getMangaChapterState(bookUid: 'u', chapterKey: 'a');
+
+    Future<void> reopenFinished() async {
+      await recorder.persist(9, 0);
+      host.position = (0, 0.0);
+      await open('a');
+      recorder.markChapterPresented(presented: true, resumed: true);
+    }
+
+    test('没翻页就换章：存着的页不改成落点', () async {
+      await reopenFinished();
+      await recorder.saveCurrentChapter();
+      expect((await chapterA())?.lastPage, 9);
+      expect((await chapterA())?.readAt, isNotNull);
+    });
+
+    test('翻走再翻回落点：照常落库', () async {
+      await reopenFinished();
+      recorder
+        ..schedule(1, 0)
+        ..schedule(0, 0);
+      await recorder.saveCurrentChapter();
+      expect((await chapterA())?.lastPage, 0);
+    });
+
+    test('用户点名打开的页：不算落点，照常落库', () async {
+      await recorder.persist(9, 0);
+      host.position = (0, 0.0);
+      await open('a');
+      recorder.markChapterPresented(presented: true);
+      await recorder.saveCurrentChapter();
+      expect((await chapterA())?.lastPage, 0);
+    });
+  });
+
+  test('跟到别处写进来的页，双页展开停在那一屏的首页：不算翻页，不把存的页改掉', () async {
+    host
+      ..progressSpreads = const <MangaSpreadEntry>[
+        MangaSpreadEntry(<int>[0, 1]),
+        MangaSpreadEntry(<int>[2, 3]),
+        MangaSpreadEntry(<int>[4, 5]),
+      ]
+      ..position = (0, 0.0);
+    await recorder.persist(0, 0);
+    await MangaProgressStore(db).adoptChapters(
+      bookUid: 'u',
+      writes: <MangaChapterStateWrite>[
+        (
+          chapterKey: 'a',
+          lastPage: 3,
+          pageCount: 10,
+          readAt: null,
+          clearRead: false,
+        ),
+      ],
+    );
+    await pumpEventQueue();
+    expect(host.followed, <int>[3]);
+    host.position = (2, 0.0);
+    await recorder.saveCurrentChapter();
+    expect(
+      (await db.getMangaChapterState(bookUid: 'u', chapterKey: 'a'))?.lastPage,
+      3,
+    );
   });
 }

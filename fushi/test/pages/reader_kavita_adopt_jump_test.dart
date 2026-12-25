@@ -1,0 +1,319 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_session.dart';
+import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
+import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
+import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
+import 'package:fushi/src/media/kavita/kavita_server_config.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/startup/exit_flush_registry.dart';
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+import '../helpers/driven_reader_page.dart';
+import '../helpers/fake_just_audio.dart';
+
+/// 有声书正在跟读时采用 Kavita 的进度：正文过去了、音频还留在旧章的话，念到下一句就把正文
+/// 拉回旧章，再把旧章推上去，盖掉用户刚选的那一边。
+void main() {
+  late _Kavita server;
+
+  // 每句 10 秒；第 4 章（下标）是服务器那一侧停着的章。
+  List<AudioCue> cues({required bool serverChapterHasCues}) => <AudioCue>[
+    for (final (int i, (int section, int from)) in <(int, int)>[
+      (2, 0),
+      (2, 10),
+      (3, 0),
+      (3, 10),
+      (3, 20),
+      if (serverChapterHasCues) ...<(int, int)>[(4, 0), (4, 10), (4, 20)],
+    ].indexed)
+      AudioCue()
+        ..bookKey = 'k'
+        ..chapterHref = 'c$section.xhtml'
+        ..sentenceIndex = i
+        ..textFragmentId = SubtitleRematchCodec.encodeHit(
+          sectionIndex: section,
+          normCharStart: from,
+          normCharEnd: from + 10,
+        )
+        ..text = '字' * 10
+        ..startMs = i * 10000
+        ..endMs = (i + 1) * 10000
+        ..audioFileIndex = 0,
+  ];
+
+  Future<void> seed(
+    FushiDatabase db,
+    PreferencesRepository prefs, {
+    required bool serverChapterHasCues,
+  }) async {
+    server = await _Kavita.start(page: 2);
+    await prefs.setKavitaServers(<KavitaServerConfig>[server.config]);
+    await (db.update(db.epubBooks)..where((t) => t.bookKey.equals('k'))).write(
+      EpubBooksCompanion(
+        sourceMetadata: Value<String?>(
+          const KavitaBookBinding(
+            serverConfigId: 'srv',
+            seriesId: 1,
+            volumeId: 1,
+            chapterId: 9,
+            libraryId: 1,
+            lastPushedPage: 2,
+          ).encode(),
+        ),
+      ),
+    );
+    await db.upsertReaderPosition(
+      const ReaderPositionsCompanion(
+        bookUid: Value<String>('u'),
+        sectionIndex: Value<int>(2),
+        normCharOffset: Value<int>(0),
+        updatedAt: Value<int>(1000),
+      ),
+    );
+    final File audio = File(
+      '${Directory.systemTemp.createTempSync('kavita_audio_').path}/a.mp3',
+    )..writeAsBytesSync(const <int>[0]);
+    addTearDown(() => audio.parent.deleteSync(recursive: true));
+    final AudiobookRepository repo = AudiobookRepository(db);
+    await repo.replaceAudio(bookKey: 'k', audioPaths: <String>[audio.path]);
+    await repo.saveCues(
+      bookKey: 'k',
+      cues: cues(serverChapterHasCues: serverChapterHasCues),
+    );
+  }
+
+  void allowRealHttp() {
+    final HttpOverrides? overrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = overrides);
+    addTearDown(KavitaApiRegistry.instance.closeAll);
+    addTearDown(() => server.stop());
+  }
+
+  /// 播放器自己播到 [ms]，页面跟上。
+  Future<void> playTo(DrivenReaderPage reader, int ms) async {
+    playFakeAudioTo(ms);
+    await reader.settle(rounds: 4);
+  }
+
+  /// 翻走、落库、防抖上报都走完。
+  Future<void> flushSync(WidgetTester tester, DrivenReaderPage reader) async {
+    await reader.settle(rounds: 12);
+    await tester.pump(const Duration(seconds: 11));
+    await reader.settle(rounds: 12);
+  }
+
+  Future<void> closeReader(WidgetTester tester, DrivenReaderPage reader) async {
+    reader.appModel.audiobookHost.audiobookSession.controller?.pause().ignore();
+    await reader.settle();
+    await reader.close();
+    await tester.runAsync(ExitFlushRegistry.instance.flushAll);
+    await reader.settle(rounds: 5);
+  }
+
+  for (final bool hasCues in <bool>[true, false]) {
+    testWidgets(
+      '跟读中选「使用 Kavita」（那一章${hasCues ? '有' : '没有'}句子）：正文留在那一章，旧章不推回去',
+      (WidgetTester tester) async {
+        allowRealHttp();
+        installFakeJustAudio();
+        final DrivenReaderPage reader = await DrivenReaderPage.pump(
+          tester,
+          seed: (FushiDatabase db, PreferencesRepository prefs) =>
+              seed(db, prefs, serverChapterHasCues: hasCues),
+        );
+        await reader.completeRestore();
+        final AudiobookPlayerController ctrl =
+            reader.appModel.audiobookHost.audiobookSession.controller!;
+        ctrl.play().ignore();
+        await reader.settle();
+        expect(ctrl.shouldRevealCurrentCue, isTrue, reason: '前提：正在跟读');
+
+        // 别的设备读到第 4 章；本机跟读念进第 3 章，上报被挡下，当场问。
+        server.page = 4;
+        await playTo(reader, 21000);
+        await reader.completeRestore();
+        await playTo(reader, 31000);
+        await flushSync(tester, reader);
+        final Finder adopt = find.byKey(
+          const ValueKey<String>('kavita-progress-conflict-server'),
+        );
+        expect(adopt, findsOneWidget);
+        expect(server.pushed, isEmpty);
+
+        await tester.tap(adopt);
+        await reader.settle(rounds: 6);
+        await reader.completeRestore();
+        await reader.settle(rounds: 6);
+        // 接着往下念一句。
+        if (ctrl.isPlaying) {
+          await playTo(reader, ctrl.currentCue!.startMs + 11000);
+          await reader.completeRestore();
+        }
+        await flushSync(tester, reader);
+        expect(
+          (await tester.runAsync(
+            () => reader.db.getReaderPosition('u'),
+          ))!.sectionIndex,
+          4,
+        );
+        expect(ctrl.isPlaying, hasCues, reason: '那一章没有句子就停下音频');
+        await closeReader(tester, reader);
+        expect(server.pushed, isEmpty);
+        expect(server.page, 4);
+      },
+    );
+  }
+
+  // 歌词模式的阅读位置恒归当前句，不看是不是在播：暂停着也得把音频带过去。
+  testWidgets('上次停在歌词模式、开书 / 读到一半采用服务器的章：歌词跟着过去，旧章不推回去', (
+    WidgetTester tester,
+  ) async {
+    allowRealHttp();
+    installFakeJustAudio();
+    final DrivenReaderPage reader = await DrivenReaderPage.pump(
+      tester,
+      seed: (FushiDatabase db, PreferencesRepository prefs) async {
+        await seed(db, prefs, serverChapterHasCues: true);
+        server.page = 4;
+      },
+      beforeOpen: (_) =>
+          ReaderFushiSource.instance.setLyricsModeForBook('k', true),
+    );
+    await reader.completeRestore();
+    await reader.finishLoad();
+    await flushSync(tester, reader);
+    final AudiobookPlayerController ctrl =
+        reader.appModel.audiobookHost.audiobookSession.controller!;
+    expect(ctrl.readerDetached, isTrue, reason: '前提：已回到歌词模式');
+    expect(ctrl.currentCue?.chapterHref, 'c4.xhtml');
+    expect(server.pushed, isEmpty);
+
+    // 接着在歌词里听别处，别的设备翻回了第 2 章：选它，歌词跟着跳过去。
+    ctrl.play().ignore();
+    await reader.settle();
+    server.page = 2;
+    await playTo(reader, 25000);
+    await flushSync(tester, reader);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('kavita-progress-conflict-server')),
+    );
+    await reader.settle(rounds: 6);
+    await playTo(reader, ctrl.currentCue!.startMs + 11000);
+    await flushSync(tester, reader);
+    expect(ctrl.readerDetached, isTrue, reason: '仍在歌词模式');
+    expect(ctrl.currentCue?.chapterHref, 'c2.xhtml');
+    expect(
+      (await tester.runAsync(
+        () => reader.db.getReaderPosition('u'),
+      ))!.sectionIndex,
+      2,
+    );
+    await closeReader(tester, reader);
+    expect(server.pushed, isEmpty);
+    expect(server.page, 2);
+  });
+
+  testWidgets('后台还在念第 2 章时开书、采用了服务器的第 4 章：音频一起过去', (WidgetTester tester) async {
+    allowRealHttp();
+    installFakeJustAudio();
+    final DrivenReaderPage reader = await DrivenReaderPage.pump(
+      tester,
+      seed: (FushiDatabase db, PreferencesRepository prefs) async {
+        await seed(db, prefs, serverChapterHasCues: true);
+        server.page = 4;
+      },
+      beforeOpen: (AppModel appModel) async {
+        final AudiobookLaunchReady launch =
+            await appModel.newAudiobookSessionLauncher().resolve('k')
+                as AudiobookLaunchReady;
+        final AudiobookSessionStartRequest req = launch.request;
+        final AudiobookSession session =
+            appModel.audiobookHost.audiobookSession;
+        final AudiobookPlayerController ctrl = (await session.start(
+          info: req.info,
+          audioFiles: req.audioFiles,
+          prefs: req.prefs,
+          persist: req.persist,
+          cues: req.cues,
+        ))!;
+        ctrl.play().ignore();
+        await pumpEventQueue();
+      },
+    );
+    await reader.completeRestore();
+    final AudiobookPlayerController ctrl =
+        reader.appModel.audiobookHost.audiobookSession.controller!;
+    await playTo(reader, ctrl.currentCue!.startMs + 11000);
+    await reader.completeRestore();
+    await playTo(reader, ctrl.currentCue!.startMs + 11000);
+    await flushSync(tester, reader);
+    expect(ctrl.isPlaying, isTrue);
+    expect(ctrl.currentCue?.chapterHref, 'c4.xhtml');
+    expect(
+      (await tester.runAsync(
+        () => reader.db.getReaderPosition('u'),
+      ))!.sectionIndex,
+      4,
+    );
+    await closeReader(tester, reader);
+    expect(server.pushed, isEmpty);
+    expect(server.page, 4);
+  });
+}
+
+/// 五章的 Kavita EPUB：进度有状态，章标识 9。
+class _Kavita {
+  _Kavita._(this._http, this.page) {
+    _http.listen((HttpRequest request) async {
+      final String body = await utf8.decodeStream(request);
+      Object? reply;
+      switch (request.uri.path) {
+        case '/api/Plugin/authenticate':
+          reply = <String, Object?>{'token': 'jwt'};
+        case '/api/Reader/get-progress':
+          reply = <String, Object?>{
+            'chapterId': 9,
+            'pageNum': page,
+            'lastModifiedUtc': DateTime.now().toUtc().toIso8601String(),
+          };
+        case '/api/Reader/progress':
+          page = (jsonDecode(body) as Map<String, Object?>)['pageNum']! as int;
+          pushed.add(page);
+        case '/api/Reader/mark-multiple-read':
+          page = DrivenReaderPage.chapterCount;
+        case '/api/Reader/chapter-info':
+          reply = <String, Object?>{'pages': DrivenReaderPage.chapterCount};
+      }
+      request.response.headers.contentType = ContentType.json;
+      if (reply != null) request.response.write(jsonEncode(reply));
+      await request.response.close();
+    });
+  }
+
+  static Future<_Kavita> start({required int page}) async =>
+      _Kavita._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0), page);
+
+  final HttpServer _http;
+  int page;
+  final List<int> pushed = <int>[];
+
+  KavitaServerConfig get config => KavitaServerConfig(
+    id: 'srv',
+    name: 'Kavita',
+    serverUrl: Uri.parse('http://127.0.0.1:${_http.port}'),
+    apiKey: 'K',
+    allowInsecureHttp: true,
+  );
+
+  Future<void> stop() => _http.close(force: true);
+}

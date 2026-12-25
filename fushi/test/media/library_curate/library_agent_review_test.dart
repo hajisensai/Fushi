@@ -670,6 +670,58 @@ void main() {
       expect(prompts, isEmpty);
     });
 
+    test('复查正在跑时又触发：跑完补一次，把期间入库的也复查到', () async {
+      await addBook('旧书', now - day);
+      Future<void>? second;
+      late final LibraryAgentReviewer r;
+      r = LibraryAgentReviewer(
+        database: db,
+        prefs: prefs,
+        aiModuleEnabled: () => true,
+        agentAssigned: () => true,
+        providerKey: () => provider,
+        runSession: (String prompt) async {
+          prompts.add(prompt);
+          if (second == null) {
+            await addBook('新书', now + 1);
+            now += day;
+            second = r.review();
+          }
+          return const LibraryAgentReviewSessionResult();
+        },
+        clock: () => DateTime.fromMillisecondsSinceEpoch(now),
+      );
+      await r.review();
+      await second;
+      expect(prompts, hasLength(2));
+      expect(state().itemsSinceFull, 1);
+    });
+
+    test('用满一份额度期间又触发：补跑不接着花下一份，没走完的段留给下次触发', () async {
+      totals = <LibraryMapView, int>{
+        LibraryMapView.books: 0,
+        LibraryMapView.manga: 0,
+        LibraryMapView.video: 1308,
+        LibraryMapView.games: 0,
+        LibraryMapView.links: 0,
+      };
+      const int perSession = kLibraryAgentReviewSessionTokens;
+      const int perRun =
+          (kLibraryAgentReviewRunTokens + perSession - 1) ~/ perSession;
+      Future<void>? second;
+      result = () {
+        second ??= reviewer.review();
+        return const LibraryAgentReviewSessionResult(totalTokens: perSession);
+      };
+      await reviewer.review();
+      await second;
+      expect(prompts, hasLength(perRun));
+
+      now += hour;
+      await reviewer.review();
+      expect(prompts, hasLength(2 * perRun), reason: '新的触发照常往前推一份');
+    });
+
     test('自动路径：流水线关着也接着复查', () async {
       reviewer = realTotals();
       await addBook('书', now - day);

@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 
 import 'package:fushi/src/media/audiobook/remote/audiobookshelf_api_registry.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 
@@ -34,11 +35,12 @@ AudiobookshelfServerConfig _config({
   String url = 'https://abs.example.com',
   AudiobookshelfTokens? tokens = _a,
   bool enabled = true,
+  String username = 'me',
 }) => AudiobookshelfServerConfig(
   id: id,
   name: 'Home',
   serverUrl: Uri.parse(url),
-  username: 'me',
+  username: username,
   tokens: tokens,
   enabled: enabled,
 );
@@ -135,6 +137,29 @@ void main() {
     expect(same, api);
     expect(api.tokens, _d);
     expect(persisted, isEmpty, reason: '令牌本来就来自偏好，回写只会造成回声');
+  });
+
+  test('不退出直接换成另一个账号：换实例，旧账号留下的时长不会报到新账号', () async {
+    registry = build(<AudiobookshelfTokens>[_b]);
+    final AudiobookshelfApi old = registry.apiFor(_config())!;
+    RemoteProgressOwnership.take(
+      old,
+      'item',
+    ).leaveUnreported(const Duration(seconds: 20));
+    final AudiobookshelfApi other = registry.apiFor(
+      _config(tokens: _d, username: 'other'),
+    )!;
+    expect(
+      RemoteProgressOwnership.take(other, 'item').takeUnreported(),
+      Duration.zero,
+    );
+    expect(other, isNot(same(old)));
+    expect(other.tokens, _d);
+    expect(old.tokens, _a, reason: '还开着的旧会话不能拿新账号的令牌写');
+    // 旧实例在途的令牌刷新迟到：不能把旧账号的令牌写回这台服务器的配置。
+    await old.login('me', 'pw');
+    expect(persisted, isEmpty);
+    expect(other.tokens, _d);
   });
 
   test('retainOnly：删除 / 停用 / 登出的服务器丢掉实例', () {

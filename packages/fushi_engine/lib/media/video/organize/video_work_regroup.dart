@@ -19,6 +19,8 @@ library;
 
 import 'package:drift/drift.dart' show Batch, BooleanExpressionOperators, Value;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
+    show kUserVerifiedMatchRating;
 import 'package:fushi_engine/media/video/scraper/collection_member_policy.dart'
     show multiMemberCollectionIdByVideoUid;
 
@@ -102,13 +104,16 @@ Future<Map<String, int>> primaryVideoWorkCollections(FushiDatabase db) async {
   ]);
 }
 
-Map<String, Object?> _episodeSnapshot(VideoMetadataEpisodeRow row) =>
-    <String, Object?>{
-      'id': row.id,
-      'anidbEpisodeId': row.anidbEpisodeId,
-      'anidbEpisodeNumber': row.anidbEpisodeNumber,
-      'anidbMatchRating': row.anidbMatchRating,
-    };
+Map<String, Object?> _episodeSnapshot(
+  VideoMetadataEpisodeRow row,
+  VideoEpisodeRef? ref,
+) => <String, Object?>{
+  'id': row.id,
+  'ref': ref?.toJson(),
+  'anidbEpisodeId': row.anidbEpisodeId,
+  'anidbEpisodeNumber': row.anidbEpisodeNumber,
+  'anidbMatchRating': row.anidbMatchRating,
+};
 
 /// 把 [bookUids] 挪到 [target]。
 Future<VideoRegroupResult> regroupVideoFiles(
@@ -249,10 +254,16 @@ Future<VideoRegroupResult> regroupVideoFiles(
       .getVideoMetadataEpisodesOfBooks(<String>[
         for (final (String uid, int? _, MediaCollectionItemRow? _) in plan) uid,
       ]);
+  final Map<String, (int, int)> pins = await db.settleVideoEpisodePins(<String>[
+    for (final (String uid, int? _, MediaCollectionItemRow? _) in plan) uid,
+  ]);
+  final Map<int, VideoEpisodeRef> refs = await db.videoEpisodeRefs(<int>[
+    for (final List<VideoMetadataEpisodeRow> rows in boundByUid.values)
+      for (final VideoMetadataEpisodeRow row in rows) row.id,
+  ]);
   final List<Map<String, Object?>> undoItems = <Map<String, Object?>>[];
   for (final (String uid, int? from, MediaCollectionItemRow? row) in plan) {
-    final VideoEpisodeBindingOverrideRow? pin = await db
-        .getVideoEpisodeBindingOverride(uid);
+    final (int, int)? pin = pins[uid];
     final List<VideoMetadataEpisodeRow> bound =
         boundByUid[uid] ?? const <VideoMetadataEpisodeRow>[];
     undoItems.add(<String, Object?>{
@@ -261,12 +272,10 @@ Future<VideoRegroupResult> regroupVideoFiles(
       'sortIndex': row?.sortIndex,
       'override': pin == null
           ? null
-          : <String, Object?>{
-              'season': pin.seasonNumber,
-              'episode': pin.episodeNumber,
-            },
+          : <String, Object?>{'season': pin.$1, 'episode': pin.$2},
       'episodes': <Map<String, Object?>>[
-        for (final VideoMetadataEpisodeRow e in bound) _episodeSnapshot(e),
+        for (final VideoMetadataEpisodeRow e in bound)
+          _episodeSnapshot(e, refs[e.id]),
       ],
     });
     for (final VideoMetadataEpisodeRow e in bound) {
@@ -328,6 +337,8 @@ Future<VideoRegroupResult> regroupVideoFiles(
 /// 按 [regroupVideoFiles] 给的撤销载荷挪回去。逐文件判断：
 /// - 文件已不在这次挪到的位置（用户之后又挪过）→ superseded，保留现状；
 /// - 原作品合集已不存在 → failed，保留现状；
+/// - 挪走期间原作品的卡片换过编号：分集与指定都按内容找回那一集，不按旧编号；那一集已经不在
+///   卡片上的不绑回去；
 /// - 其余：移出目标合集（挪空的新建合集随之删除）、放回原合集的原位置、把当时解绑
 ///   的分集行绑回来（之后已被别的文件占用的行不抢）、恢复手动季集指定。
 Future<VideoRegroupRevert> revertVideoRegroup(
@@ -347,6 +358,18 @@ Future<VideoRegroupRevert> revertVideoRegroup(
     for (final Object? raw in payload['items'] as List)
       if (raw is Map && raw['uid'] is String) raw['uid'] as String,
   ]);
+  // 挪走之后用户又给它们指定过的季集。
+  final Map<String, (int, int)> pins = await db.settleVideoEpisodePins(
+    present.keys,
+  );
+  // 快照里的每一集现在在哪：null = 已经不在卡片上。旧版本的载荷没记是哪一集，按行 id 绑。
+  final Map<int, VideoEpisodePlace?> found = await db
+      .findVideoEpisodes(<VideoEpisodeRef>[
+        for (final Object? raw in payload['items'] as List)
+          if (raw is Map && raw['episodes'] is List)
+            for (final Object? e in raw['episodes'] as List)
+              if (e is Map) ?VideoEpisodeRef.fromJson(e['ref']),
+      ]);
   // 拆成独立作品的撤销：文件之后又被放进别的作品合集 = 不在「独立」这个位置了。
   final Map<String, int> primaryNow = target == null
       ? await primaryVideoWorkCollections(db)
@@ -395,42 +418,61 @@ Future<VideoRegroupRevert> revertVideoRegroup(
           ?.toInt();
     }
     final Object? episodes = raw['episodes'];
+    final Map<(int, int), (int, int)?> movedTo = <(int, int), (int, int)?>{
+      if (episodes is List)
+        for (final Object? e in episodes)
+          if (e is Map)
+            if (VideoEpisodeRef.fromJson(e['ref'])
+                case final VideoEpisodeRef ref)
+              ref.key: found[ref.rowId]?.key,
+    };
+    // 先定下指定再绑分集：挪走期间用户又指定过的以那条为准，绑回去的行就不能再标成按指定绑的。
+    final Object? pin = raw['override'];
+    (int, int)? pinned = pins[uid];
+    if (pinned == null &&
+        pin is Map &&
+        pin['season'] is num &&
+        pin['episode'] is num) {
+      final (int, int) old = (
+        (pin['season'] as num).toInt(),
+        (pin['episode'] as num).toInt(),
+      );
+      pinned = movedTo.containsKey(old) ? movedTo[old] : old;
+      if (pinned != null) {
+        await db.setVideoEpisodeBindingOverride(
+          uid,
+          seasonNumber: pinned.$1,
+          episodeNumber: pinned.$2,
+        );
+      }
+    }
     if (episodes is List) {
       for (final Object? e in episodes) {
         if (e is! Map || e['id'] is! num) continue;
+        final int id = (e['id'] as num).toInt();
+        final VideoEpisodePlace? place = found[id];
+        final int? rowId = found.containsKey(id) ? place?.rowId : id;
+        if (rowId == null) continue;
+        final String? rating = e['anidbMatchRating'] as String?;
+        final bool stalePin =
+            rating == kUserVerifiedMatchRating &&
+            place != null &&
+            place.key != pinned;
         // 只绑回仍然空着的行：之后的刮削可能已经把别的文件绑到这一集上。
-        await (db.update(db.videoMetadataEpisodes)..where(
-              (tbl) =>
-                  tbl.id.equals((e['id'] as num).toInt()) &
-                  tbl.bookUid.isNull(),
-            ))
-            .write(
-              VideoMetadataEpisodesCompanion(
-                bookUid: Value<String?>(uid),
-                anidbEpisodeId: Value<int?>(
-                  (e['anidbEpisodeId'] as num?)?.toInt(),
-                ),
-                anidbEpisodeNumber: Value<String?>(
-                  e['anidbEpisodeNumber'] as String?,
-                ),
-                anidbMatchRating: Value<String?>(
-                  e['anidbMatchRating'] as String?,
-                ),
-                updatedAt: Value<int>(now),
-              ),
-            );
+        await (db.update(
+          db.videoMetadataEpisodes,
+        )..where((tbl) => tbl.id.equals(rowId) & tbl.bookUid.isNull())).write(
+          VideoMetadataEpisodesCompanion(
+            bookUid: Value<String?>(uid),
+            anidbEpisodeId: Value<int?>((e['anidbEpisodeId'] as num?)?.toInt()),
+            anidbEpisodeNumber: Value<String?>(
+              e['anidbEpisodeNumber'] as String?,
+            ),
+            anidbMatchRating: Value<String?>(stalePin ? null : rating),
+            updatedAt: Value<int>(now),
+          ),
+        );
       }
-    }
-    final Object? pin = raw['override'];
-    if (pin is Map &&
-        pin['season'] is num &&
-        pin['episode'] is num &&
-        await db.getVideoEpisodeBindingOverride(uid) == null) {
-      await db.setVideoEpisodeBindingOverride(
-        uid,
-        seasonNumber: (pin['season'] as num).toInt(),
-        episodeNumber: (pin['episode'] as num).toInt(),
-      );
     }
     reverted++;
   }

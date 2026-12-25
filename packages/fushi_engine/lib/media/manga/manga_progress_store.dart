@@ -12,7 +12,7 @@
 ///   Kavita 采用都拒收这种书；作品页标已读 / 未读（[markChaptersRead]）按形态转交给它。
 /// - **章节式作品**没有书级进度，各章状态的一切写入都经本类：阅读器的章会话
 ///   （[openChapterSession]）、互联按章 LWW 落地（[landWhere]）、Kavita 采用服务器
-///   （[adoptChapter] / [adoptChapters]）、作品页标已读 / 未读（[markChaptersRead]）、备份
+///   （[adoptChapters]）、作品页标已读 / 未读（[markChaptersRead]）、备份
 ///   合并（[adoptBackupStates]，按形态分派，单章作品那一章转交书级进度仓）。每次
 ///   写进去都在 [landings] 上广播，开着的章会话据此判断要不要跟过去——与书级进度仓的会话
 ///   同一条裁决（fushi_core 的 [decideSessionWrite]）：阅读器在某章上没翻过，关书 flush 不会
@@ -398,42 +398,7 @@ final class MangaProgressStore {
     guard: guard,
   );
 
-  /// Kavita 采用服务器一章的进度（[clearRead] 同时撤掉已读标记，同一个事务）。只收章节式
-  /// 作品（Kavita 漫画条目恒是章节式）；书已删回 [MangaBookGone]。
-  Future<MangaChapterWriteResult> adoptChapter({
-    required String bookUid,
-    required String chapterKey,
-    required int lastPage,
-    int? pageCount,
-    int? readAt,
-    bool clearRead = false,
-  }) async {
-    if (bookUid.isEmpty || chapterKey.isEmpty) {
-      return const MangaChaptersWritten(<String>[]);
-    }
-    final bool present = await _db.transaction(() async {
-      if (!await _chapteredUnlessGone(bookUid)) return false;
-      await _db.saveMangaChapterState(
-        bookUid: bookUid,
-        chapterKey: chapterKey,
-        lastPage: lastPage,
-        pageCount: pageCount,
-        readAt: readAt,
-      );
-      if (clearRead) {
-        await _db.clearMangaChapterRead(
-          bookUid: bookUid,
-          chapterKey: chapterKey,
-        );
-      }
-      return true;
-    });
-    if (!present) return MangaBookGone(bookUid);
-    await _broadcast(bookUid, <String>[chapterKey], origin: null);
-    return MangaChaptersWritten(<String>[chapterKey]);
-  }
-
-  /// Kavita 对账 / 标记一批章（一个事务、同一个戳，`FushiDatabase.saveMangaChapterStates`）。
+  /// Kavita 采用服务器进度 / 对账 / 标记一批章（一个事务、同一个戳，`FushiDatabase.saveMangaChapterStates`）。
   /// 只收章节式作品；书已删回 [MangaBookGone]。
   Future<MangaChapterWriteResult> adoptChapters({
     required String bookUid,

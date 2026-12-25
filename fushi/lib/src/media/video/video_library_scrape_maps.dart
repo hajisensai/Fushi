@@ -25,6 +25,7 @@ class VideoLibraryScrapeMaps {
     required this.localExtraBookUids,
     required this.mediaImagesByCollection,
     required this.mediaImagesByBookUid,
+    required this.scrapedSeasonByUid,
   });
 
   /// 还没加载过（首轮整表读取落地前）。
@@ -39,6 +40,7 @@ class VideoLibraryScrapeMaps {
     localExtraBookUids: <String>{},
     mediaImagesByCollection: <int, List<MediaImageRow>>{},
     mediaImagesByBookUid: <String, List<MediaImageRow>>{},
+    scrapedSeasonByUid: <String, int>{},
   );
 
   /// 条目刮削年份（uid → 年份；无资料不入映射 = 「未知」桶）。
@@ -64,7 +66,10 @@ class VideoLibraryScrapeMaps {
   final Map<int, List<MediaImageRow>> mediaImagesByCollection;
   final Map<String, List<MediaImageRow>> mediaImagesByBookUid;
 
-  /// 整表读取：八个查询一次全部发出，交给 Drift 后台执行器流水线化。
+  /// 本地视频刮削后绑到的正片季号，与远端同一集配对用。
+  final Map<String, int> scrapedSeasonByUid;
+
+  /// 整表读取：九个查询一次全部发出，交给 Drift 后台执行器流水线化。
   static Future<VideoLibraryScrapeMaps> load(FushiDatabase db) async {
     final Future<List<VideoScrapeMetaRow>> scrapeMetaF = db
         .getAllVideoScrapeMeta();
@@ -82,6 +87,8 @@ class VideoLibraryScrapeMaps {
     final Future<List<VideoMetadataExtraRow>> extrasF = db
         .getAllVideoMetadataExtras();
     final Future<List<MediaImageRow>> mediaImagesF = db.getAllMediaImages();
+    final Future<Map<String, int>> scrapedSeasonsF = db
+        .getAllScrapedVideoSeasons();
     // 先挂上监听再逐个 await：某个查询失败时其余错误不会成为无人接的异常。
     await Future.wait<Object?>(<Future<Object?>>[
       scrapeMetaF,
@@ -92,6 +99,7 @@ class VideoLibraryScrapeMaps {
       seasonsF,
       extrasF,
       mediaImagesF,
+      scrapedSeasonsF,
     ]);
     final List<VideoMetadataImageRow> images = await imagesF;
     return VideoLibraryScrapeMaps.fromRows(
@@ -104,6 +112,7 @@ class VideoLibraryScrapeMaps {
       episodeImages: images,
       extras: await extrasF,
       mediaImages: await mediaImagesF,
+      scrapedSeasons: await scrapedSeasonsF,
     );
   }
 
@@ -119,6 +128,7 @@ class VideoLibraryScrapeMaps {
     required List<VideoMetadataImageRow> episodeImages,
     required List<VideoMetadataExtraRow> extras,
     required List<MediaImageRow> mediaImages,
+    required Map<String, int> scrapedSeasons,
   }) {
     final _FileEpisodes fileEpisodes = _buildFileEpisodes(
       episodes,
@@ -139,6 +149,7 @@ class VideoLibraryScrapeMaps {
       localExtraBookUids: videoLocalExtraBookUids(extras),
       mediaImagesByCollection: buckets.byCollection,
       mediaImagesByBookUid: buckets.byBook,
+      scrapedSeasonByUid: scrapedSeasons,
     );
   }
 
@@ -206,6 +217,11 @@ class VideoLibraryScrapeMaps {
         mediaImagesByBookUid,
         books,
         () => buckets.byBook,
+      ),
+      scrapedSeasonByUid: _replaceKeys(
+        scrapedSeasonByUid,
+        books,
+        () => rows.scrapedSeasons,
       ),
     );
   }

@@ -2,7 +2,7 @@
 // docs/specs/2026-11-30-compute-scheduler-redesign.md):
 //
 //   dart tool/heavy.dart [--wait-max-min=0] [--max-minutes=120]
-//                        [--cap-mb=N] [--here] [--check-only] [--no-cache]
+//                        [--cap-mb=N] [--check-only] [--no-cache]
 //                        -- <command...>
 //   dart tool/heavy.dart --status          the scheduler's live view
 //   dart tool/heavy.dart --stats[=days]    how long runs queued and ran,
@@ -35,8 +35,9 @@
 //     it ran elsewhere; placed here it runs as below). A compile check red
 //     elsewhere is built here once more (that machine's toolchain may be the
 //     cause).
-//   * Everything else -- and everything under --here or
-//     FUSHI_HEAVY_OFFLOAD=off -- runs here once the scheduler grants a local
+//   * Everything else -- and a test run with a project variable set that the
+//     tests read (`*_WRITE`, a real library's path: heavyEnvReadHere), which
+//     would not reach another machine -- runs here once the scheduler grants a local
 //     lease (a slot whose memory booking fits the 3/4-of-RAM budget next to
 //     the others'; the same command from the same directory submitted again
 //     while it queues takes the queued one's place). It runs at below-normal
@@ -456,15 +457,16 @@ class _Heavy {
 
   /// How the command may go to the other machines
   /// (test_flow/heavy_offload.dart), or null when it runs here (not
-  /// offloadable, --here, offloading off, no worker config, scheduler off).
+  /// offloadable, a variable of this machine, no worker config, scheduler
+  /// off). There is no switch for it: the command says it all.
   HeavyOffload? _offloadPlan() {
     final String? root = checkout;
     final Map<String, String> env = Platform.environment;
-    if (own.contains('--here') ||
-        root == null ||
-        heavyLeaseSkipReason(env) != null ||
-        heavyOffloadDisabled(env)) {
-      return null;
+    if (root == null || heavyLeaseSkipReason(env) != null) return null;
+    if (own.any((String a) => a == '--here' || a.startsWith('--here='))) {
+      stderr.writeln(
+        'heavy: --here does nothing any more: the scheduler picks the machine',
+      );
     }
     final String cwd = _cwd.replaceAll(r'\', '/');
     final String? where = heavyOffloadWhere(cwd, root);
@@ -478,9 +480,18 @@ class _Heavy {
       checkOnly: own.contains('--check-only'),
       exists: (String p) =>
           FileSystemEntity.typeSync('$cwd/$p') != FileSystemEntityType.notFound,
-      whyHere: (String reason) => stderr.writeln(
-        'heavy: no other machine can run this one ($reason); it runs here',
-      ),
+      missing: (String path) {
+        stderr.writeln('heavy: not run: there is no $path in $cwd');
+        exit(kHeavyUsageExit);
+      },
+      envReadHere: () =>
+          heavyEnvReadHere(env, (String name) => heavySourcesRead(root, name)),
+      whyHere: (String reason) {
+        _hereWhy = reason;
+        stderr.writeln(
+          'heavy: no other machine can run this one ($reason); it runs here',
+        );
+      },
     );
     if (plan == null) return null;
     final String appDir =
@@ -497,6 +508,9 @@ class _Heavy {
     return plan;
   }
 
+  /// Why [_offloadPlan] kept a test / analyze / compile check here.
+  String? _hereWhy;
+
   String get _repoRoot =>
       Directory(checkout!).absolute.path.replaceAll(r'\', '/');
 
@@ -506,7 +520,7 @@ class _Heavy {
   /// FUSHI_HEAVY_ANALYZE_SPLIT not `off`, and the scheduler naming another
   /// machine that could run at least one part (sched_client.dart
   /// placeable: its feasibility, memory measured on each node included).
-  /// A run that stays here (no other machine could take any part, --here)
+  /// A run that stays here (no other machine could take any part)
   /// is not split: each part resolves nearly the whole app, so all of them
   /// here take far more than the one whole run (review of #4794: the
   /// config listing remote workers decided it before).
@@ -691,6 +705,7 @@ class _Heavy {
         capMb: commandCapMb,
         cwd: checkout,
         scope: memScope,
+        hereWhy: _hereWhy,
       ),
     );
   }
@@ -808,8 +823,7 @@ class _Heavy {
     final Directory out = Directory('$_repoRoot/.codex-test/dist/$runId');
     stderr.writeln(
       'heavy: submitting this test run to the scheduler as a job other '
-      'machines may share (dist_test.dart ${t.distArgs.join(' ')}); --here '
-      'or FUSHI_HEAVY_OFFLOAD=off keeps it on this machine',
+      'machines may share (dist_test.dart ${t.distArgs.join(' ')})',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
         _watchJob();
@@ -867,8 +881,7 @@ class _Heavy {
     }
     stderr.writeln(
       'heavy: submitting this ${o.kind.name} to the scheduler; another '
-      'machine may run it (${o is HeavyOffloadNative ? o.work.label : 'dist_test.dart ${o.distArgs.join(' ')}'}); --here '
-      'or FUSHI_HEAVY_OFFLOAD=off keeps it on this machine',
+      'machine may run it (${o is HeavyOffloadNative ? o.work.label : 'dist_test.dart ${o.distArgs.join(' ')}'})',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
         _watchJob();

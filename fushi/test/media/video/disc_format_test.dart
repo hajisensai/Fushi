@@ -372,6 +372,29 @@ void main() {
       expect(resolver.isResolved(dvd), isTrue);
     });
 
+    test('BUG-6476 读盘抛出意外异常：算有结论（不成盘），不再重读也不再抛', () async {
+      int reads = 0;
+      final DiscFormatResolver resolver = DiscFormatResolver(
+        readFormat: (String _) async {
+          reads++;
+          throw RangeError('truncated image');
+        },
+      );
+      addTearDown(resolver.dispose);
+      final String member = p.join(
+        tmp.path,
+        'Broken',
+        'BDMV',
+        'PLAYLIST',
+        '00001.mpls',
+      );
+      await resolver.resolveAll(<String>[member]);
+      expect(resolver.isResolved(member), isTrue);
+      expect(resolver.peek(member), isNull);
+      await resolver.resolveAll(<String>[member]);
+      expect(reads, 1);
+    });
+
     test('汇总按盘根去重：一张盘多条标题算一张', () {
       final Map<DiscFormat, int> summary = summarizeDiscMembers(
         <String>[

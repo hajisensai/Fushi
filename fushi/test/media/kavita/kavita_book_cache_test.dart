@@ -12,6 +12,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_book_service.dart';
+import 'package:fushi/src/media/kavita/kavita_epub_sync.dart';
+import 'package:fushi/src/media/kavita/kavita_open_books.dart';
+import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
+import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
+import 'package:fushi/src/media/kavita/kavita_reachability.dart';
+import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
@@ -40,7 +46,16 @@ KavitaBookBinding _binding(
 
 /// 假 Kavita：记录推上来的页号；[offline] 时除鉴权外一律断网。
 class _Server {
-  _Server({this.offline = false, this.serverPage = 0, this.serverModifiedAt});
+  _Server({
+    this.offline = false,
+    this.serverPage = 0,
+    this.serverModifiedAt,
+    this.infoPages,
+  });
+
+  /// `Reader/chapter-info` 报的页数；null = 答了但给不出（0 页）。
+  int? infoPages;
+  int infoStatus = 200;
 
   bool offline;
   int serverPage;
@@ -51,7 +66,11 @@ class _Server {
   Completer<void>? gate;
   final Completer<void> pushStarted = Completer<void>();
 
-  KavitaApi api() => KavitaApi(
+  /// 同一台服务器始终是同一个协议层实例（生产里由 `KavitaApiRegistry` 保证）。
+  KavitaApi api() => _api ??= _newApi();
+  KavitaApi? _api;
+
+  KavitaApi _newApi() => KavitaApi(
     serverUrl: 'https://kavita.example.com',
     apiKey: 'K',
     client: MockClient((http.Request r) async {
@@ -73,13 +92,20 @@ class _Server {
           200,
         );
       }
+      if (r.url.path == '/api/Reader/chapter-info') {
+        return http.Response(
+          jsonEncode(<String, Object?>{'pages': infoPages ?? 0}),
+          infoStatus,
+        );
+      }
       if (r.url.path == '/api/Reader/progress') {
         if (!pushStarted.isCompleted) pushStarted.complete();
         final Completer<void>? g = gate;
         if (g != null) await g.future;
-        pushedPages.add(
-          (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int,
-        );
+        serverPage =
+            (jsonDecode(r.body) as Map<String, Object?>)['pageNum']! as int;
+        serverModifiedAt = 600000;
+        pushedPages.add(serverPage);
       }
       return http.Response('', 200);
     }),
@@ -130,13 +156,19 @@ void main() {
     _Server? server,
     int cacheLimit = kKavitaCachedBookLimit,
     Duration pushTimeout = const Duration(seconds: 2),
+    void Function()? onApi,
   }) => KavitaBookService(
     db: db,
     tempRoot: tmp,
     deleteBook: deleteBook,
     hasCustomization: (String _) => false,
     compactDatabase: () async => compactions++,
-    apiFor: server == null ? null : (String _) => server.api(),
+    apiFor: server == null
+        ? null
+        : (String _) {
+            onApi?.call();
+            return server.api();
+          },
     cacheLimit: cacheLimit,
     pushTimeout: pushTimeout,
     nowMs: () => _now,
@@ -317,6 +349,73 @@ void main() {
       expect(await db.getEpubBook('Victim'), isNotNull, reason: '已下载的书不能被删');
       expect((await svc.bindings.bindingFor('Victim'))!.cachedOnly, isFalse);
       expect(result.removed, 0);
+      expect(deleted, isEmpty);
+    });
+
+    test('正开着的书不推也不删', () async {
+      final _Server server = _Server();
+      await insertBook(
+        'Victim',
+        _binding(1, lastPushedPage: 2),
+        localSection: 7,
+      );
+      // 停在基线上、没有要推的书，开着时同样不能删。
+      await insertBook('Idle', _binding(2));
+      for (final String key in <String>['Victim', 'Idle']) {
+        KavitaOpenBooks.opened(key);
+        addTearDown(() => KavitaOpenBooks.closed(key));
+      }
+      final KavitaCacheCleanup result = await service(
+        server: server,
+      ).clearCache();
+      expect(server.pushedPages, isEmpty);
+      expect(deleted, isEmpty);
+      expect(result.keptUnsynced, 2);
+    });
+
+    test('推进度途中才打开的书不删', () async {
+      final _Server server = await blockedVictim();
+      final Future<KavitaCacheCleanup> trimming = slowService(
+        server,
+      ).trimCache();
+      await server.pushStarted.future;
+      KavitaOpenBooks.opened('Victim');
+      addTearDown(() => KavitaOpenBooks.closed('Victim'));
+      server.gate!.complete();
+      await trimming;
+      expect(deleted, isNot(contains('Victim')));
+    });
+
+    test('清理刚查完就打开的书：清理不抢写入，阅读中的翻页照常上传', () async {
+      final _Server server = _Server();
+      await insertBook(
+        'Victim',
+        _binding(1, lastPushedPage: 2),
+        localSection: 7,
+      );
+      late final KavitaProgressSync reading;
+      await service(
+        server: server,
+        onApi: () {
+          KavitaOpenBooks.opened('Victim');
+          addTearDown(() => KavitaOpenBooks.closed('Victim'));
+          reading = KavitaProgressSync(
+            api: server.api(),
+            target: const KavitaProgressTarget(
+              seriesId: 477,
+              volumeId: 4146,
+              chapterId: 1,
+              libraryId: 5,
+              totalPages: 12,
+            ),
+            ownership: KavitaProgressSync.takeOwnership(server.api(), 1),
+          );
+        },
+      ).clearCache();
+      addTearDown(reading.dispose);
+      reading.reportPage(9);
+      expect(await reading.flush(), isTrue);
+      expect(server.pushedPages, <int>[9]);
       expect(deleted, isEmpty);
     });
 
@@ -539,11 +638,167 @@ void main() {
       },
     );
 
-    test(
-      'a newer server position supersedes the local one: removed without pushing',
-      () async {
-        // 上次同步在 100；服务器 500 时被别处推进到第 9 章，本地停在第 7 章。
-        final _Server server = _Server(serverPage: 9, serverModifiedAt: 500000);
+    test('冲突（两侧都离开了上次一致的那一章）：不推也不删，计进保留数', () async {
+      // 上次同步在 100；服务器 500 时被别处推进到第 9 章，本地停在第 7 章。
+      final _Server server = _Server(serverPage: 9, serverModifiedAt: 500000);
+      await insertBook(
+        'C1',
+        _binding(1, lastPushedPage: 2, lastPushedAt: 100),
+        localSection: 7,
+      );
+      final KavitaCacheCleanup result = await service(
+        server: server,
+      ).clearCache();
+      expect(server.pushedPages, isEmpty, reason: '不覆盖更新的服务器进度');
+      expect(result.removed, 0);
+      expect(result.keptUnsynced, 1);
+      expect(deleted, isEmpty, reason: '删掉等于替用户选了服务器那份');
+    });
+  });
+
+  test('服务器在上次同步后两分钟内被推进：有页级基线就不看时钟，清理不把本地页推上去', () async {
+    final _Server server = _Server(serverPage: 9, serverModifiedAt: 60 * 1000);
+    await insertBook(
+      'C1',
+      _binding(1, lastPushedPage: 2, lastPushedAt: 100),
+      localSection: 7,
+    );
+    final KavitaCacheCleanup result = await service(
+      server: server,
+    ).clearCache();
+    expect(server.pushedPages, isEmpty);
+    expect(result.keptUnsynced, 1);
+    expect(deleted, isEmpty);
+  });
+
+  group('无法确认本地没有独有进度：保留', () {
+    test('自动淘汰遇到冲突的书也不删', () async {
+      final _Server server = _Server(serverPage: 9, serverModifiedAt: 500000);
+      await insertBook(
+        'C1',
+        _binding(1, lastPushedPage: 2, lastPushedAt: 100, lastOpenedAt: 1),
+        localSection: 7,
+      );
+      await insertBook('C2', _binding(2, lastOpenedAt: 500));
+      final KavitaCacheCleanup result = await service(
+        server: server,
+        cacheLimit: 1,
+      ).trimCache();
+      expect(result.keptUnsynced, 1);
+      expect(deleted, isEmpty);
+    });
+
+    test('移除下载遇到冲突：降回缓存副本', () async {
+      final _Server server = _Server(serverPage: 9, serverModifiedAt: 500000);
+      await insertBook(
+        'D',
+        _binding(3, cachedOnly: false, lastPushedPage: 2, lastPushedAt: 100),
+        localSection: 7,
+      );
+      expect(
+        await service(server: server).removeDownload('D'),
+        KavitaLocalRemoval.keptUnsynced,
+      );
+      expect(deleted, isEmpty);
+      expect((await service().bindings.bindingFor('D'))!.cachedOnly, isTrue);
+    });
+
+    test('从没对过账、服务器已有别的进度：不推也不删', () async {
+      final _Server server = _Server(serverPage: 9, serverModifiedAt: 500000);
+      await insertBook('C1', _binding(1), localSection: 7);
+      final KavitaCacheCleanup result = await service(
+        server: server,
+      ).clearCache();
+      expect(server.pushedPages, isEmpty);
+      expect(result.keptUnsynced, 1);
+      expect(deleted, isEmpty);
+    });
+
+    for (final KavitaSyncAction answer in <KavitaSyncAction>[
+      KavitaSyncAction.pushLocal,
+      KavitaSyncAction.adoptServer,
+    ]) {
+      test('旧记录（有同步时刻、没有一致的页）：先保留；打开时问，选 ${answer.name} 后就能清', () async {
+        // 旧版本给没裁决的冲突记下了同步时刻：按时刻看两侧都「没动过」。
+        final _Server server = _Server(serverPage: 9, serverModifiedAt: 10);
+        final EpubBookRow row = await insertBook(
+          'C1',
+          _binding(1, lastPushedAt: 1000),
+          localSection: 7,
+        );
+        final KavitaCacheCleanup before = await service(
+          server: server,
+        ).clearCache();
+        expect(server.pushedPages, isEmpty);
+        expect(before.keptUnsynced, 1);
+        expect(deleted, isEmpty);
+
+        bool asked = false;
+        final KavitaEpubSyncSession session =
+            (await KavitaEpubSyncSession.attach(
+              db: db,
+              row: row,
+              servers: <KavitaServerConfig>[
+                KavitaServerConfig(
+                  id: 'srv',
+                  name: 'n',
+                  serverUrl: Uri.parse('https://kavita.example.com'),
+                  apiKey: 'K',
+                ),
+              ],
+              apiFor: (KavitaServerConfig _) => server.api(),
+              promptConflict: (KavitaProgress _, ReaderPositionRow? _) async {
+                asked = true;
+                return answer;
+              },
+              reachability: KavitaReachability(),
+              nowMs: () => _now,
+            ))!;
+        await session.close();
+        await pumpEventQueue();
+        expect(asked, isTrue);
+        final KavitaCacheCleanup after = await service(
+          server: server,
+        ).clearCache();
+        expect(after.removed, 1);
+        expect(deleted, <String>['C1']);
+      });
+    }
+
+    test('旧记录但两侧其实停在同一章：服务器已包含，照常清', () async {
+      final _Server server = _Server(serverPage: 7, serverModifiedAt: 10);
+      await insertBook('C1', _binding(1, lastPushedAt: 1000), localSection: 7);
+      expect((await service(server: server).clearCache()).removed, 1);
+    });
+  });
+
+  test('读完后标过已读（服务器页 = 总页数）再重读：不是分叉，推上去就能清', () async {
+    final _Server server = _Server(
+      serverPage: 12,
+      serverModifiedAt: 500000,
+      infoPages: 12,
+    );
+    await insertBook(
+      'C1',
+      _binding(1, lastPushedPage: 11, lastPushedAt: 100),
+      localSection: 3,
+    );
+    final KavitaCacheCleanup result = await service(
+      server: server,
+    ).clearCache();
+    expect(server.pushedPages, <int>[3]);
+    expect(result.removed, 1);
+  });
+
+  group('服务器章数与本机副本对不上', () {
+    for (final int? modifiedAt in <int?>[null, 50]) {
+      test('清理不推错位的章号，也不擅自删'
+          '（服务器${modifiedAt == null ? '没有' : '有'}进度记录）', () async {
+        final _Server server = _Server(
+          serverPage: modifiedAt == null ? 0 : 2,
+          serverModifiedAt: modifiedAt,
+          infoPages: 13,
+        );
         await insertBook(
           'C1',
           _binding(1, lastPushedPage: 2, lastPushedAt: 100),
@@ -552,10 +807,84 @@ void main() {
         final KavitaCacheCleanup result = await service(
           server: server,
         ).clearCache();
-        expect(server.pushedPages, isEmpty, reason: '不覆盖更新的服务器进度');
-        expect(result.removed, 1);
-      },
-    );
+        expect(server.pushedPages, isEmpty);
+        expect(result.removed, 0);
+        expect(result.keptUnsyncable, 1);
+        expect(result.keptUnsynced, 0, reason: '打开这本书也同步不了，不能那样提示');
+        expect(deleted, isEmpty);
+
+        // 用户确认放弃这份进度：照样不推，删得掉。
+        final KavitaCacheCleanup discarded = await service(
+          server: server,
+        ).discardUnsyncable(result.unsyncable);
+        expect(server.pushedPages, isEmpty);
+        expect(discarded.removed, 1);
+        expect(deleted, <String>['C1']);
+      });
+    }
+
+    test('确认后只处理弹框列出的那批：这期间才变得对不上的书不动', () async {
+      final _Server server = _Server(infoPages: 13);
+      await insertBook('C1', _binding(1, lastPushedPage: 2), localSection: 7);
+      final KavitaCacheCleanup asked = await service(
+        server: server,
+      ).clearCache();
+      expect(asked.unsyncable, <String>['C1']);
+      await insertBook('C2', _binding(2, lastPushedPage: 2), localSection: 8);
+      final KavitaCacheCleanup discarded = await service(
+        server: server,
+      ).discardUnsyncable(asked.unsyncable);
+      expect(discarded.removed, 1);
+      expect(deleted, <String>['C1']);
+    });
+
+    for (final int status in <int>[500, 404]) {
+      test('章数没问到（$status）不等于未知：不推也不删', () async {
+        final _Server server = _Server()..infoStatus = status;
+        await insertBook('C1', _binding(1, lastPushedPage: 2), localSection: 7);
+        final KavitaCacheCleanup result = await service(
+          server: server,
+        ).clearCache();
+        expect(server.pushedPages, isEmpty);
+        expect(result.keptUnsynced, 1);
+        expect(deleted, isEmpty);
+      });
+    }
+
+    test('移除下载：先原样留着，用户确认放弃进度后才删', () async {
+      final _Server server = _Server(infoPages: 13);
+      await insertBook(
+        'D',
+        _binding(3, cachedOnly: false, lastPushedPage: 2),
+        localSection: 7,
+      );
+      expect(
+        await service(server: server).removeDownload('D'),
+        KavitaLocalRemoval.keptUnsyncable,
+      );
+      expect(deleted, isEmpty);
+      expect((await service().bindings.bindingFor('D'))!.cachedOnly, isFalse);
+      expect(
+        await service(
+          server: server,
+        ).removeDownload('D', discardUnsyncable: true),
+        KavitaLocalRemoval.removed,
+      );
+      expect(server.pushedPages, isEmpty);
+    });
+
+    test('确认放弃只对章数对不上的书生效：离线、分叉的照样保留', () async {
+      await insertBook('C1', _binding(1, lastPushedPage: 2), localSection: 7);
+      final KavitaCacheCleanup offline = await service(
+        server: _Server(offline: true, infoPages: 13),
+      ).discardUnsyncable(<String>['C1']);
+      expect(offline.keptUnsynced, 1);
+      final KavitaCacheCleanup diverged = await service(
+        server: _Server(serverPage: 9, serverModifiedAt: 500000, infoPages: 12),
+      ).discardUnsyncable(<String>['C1']);
+      expect(diverged.keptUnsynced, 1);
+      expect(deleted, isEmpty);
+    });
   });
 
   group('removeDownload', () {

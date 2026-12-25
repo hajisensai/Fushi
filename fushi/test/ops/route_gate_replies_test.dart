@@ -38,7 +38,7 @@ import 'package:fushi_core/fushi_core.dart'
 /// `ERR`。参数按库种类各试一遍（`kind` / `key` 取各种类的值），覆盖按参数判的门。
 /// 查库之后才能判的门（先按键读出条目再看它的种类）这里够不着，由各域自己的测试管。
 ///
-/// 有意改动时重写：`FUSHI_ROUTE_GATE_REPLIES_WRITE=1 dart tool/heavy.dart --here --
+/// 有意改动时重写：`FUSHI_ROUTE_GATE_REPLIES_WRITE=1 dart tool/heavy.dart --
 /// flutter test test/ops/route_gate_replies_test.dart --no-pub`，并在 PR 里说明哪条
 /// 线上回包变了、为什么；相对 develop 的新差异同时登记进 [_intendedVsDevelop]。
 const String _goldenPath = 'test/ops/goldens/route_gate_replies.json';

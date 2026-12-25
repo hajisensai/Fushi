@@ -44,6 +44,7 @@ import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
 import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart';
 import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart'
     show expandDownloadSelectionToWholeDiscs;
+import 'package:fushi_engine/media/video/download/due_work_round.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_organizer.dart';
@@ -1057,9 +1058,18 @@ class VideoDownloadPipelineService
   /// 种子快照总线：管线观察、任务面板、小组件读同一个后端绑定时共用一次拉取。
   late final TorrentObservationHub _snapshotHub;
 
-  /// 本轮 drain 的起点：观察阶段只复用不早于它的快照，于是一轮里同一后端只列
-  /// 一次、结果分给本轮各任务。
+  /// 本轮 drain 的起点。
   DateTime? _drainRoundStartedAt;
+
+  /// 观察阶段可复用的种子快照的最早时刻：不早于本轮起点（一轮里同一后端的列表分给
+  /// 各任务用），也不早于一个轮询间隔之前——一轮把到期的任务领到空为止，可能很久，
+  /// 排在后面的任务不能拿轮初的状态判断。
+  DateTime? get _reusableObservationSince {
+    final DateTime? startedAt = _drainRoundStartedAt;
+    if (startedAt == null) return null;
+    final DateTime recent = _now().subtract(pollInterval);
+    return recent.isAfter(startedAt) ? recent : startedAt;
+  }
 
   /// 一次性读取（[loadTaskSnapshots]）复用快照的窗口：任务页、小组件、打开目录
   /// 前后脚读同一后端时共用一次拉取。
@@ -1573,7 +1583,7 @@ class VideoDownloadPipelineService
           lifecycle: const Value<String>(VideoDownloadJobLifecycle.active),
           claimedBy: const Value<String?>(null),
           claimExpiresAt: const Value<int?>(null),
-          nextAttemptAt: Value<int?>(now),
+          nextAttemptAt: const Value<int?>(null),
           lastError: const Value<String?>(null),
           updatedAt: Value<int>(now),
         ),
@@ -2022,36 +2032,48 @@ class VideoDownloadPipelineService
   /// 文件、或整理 / 入库失败时抛（[VideoDownloadPipelineActionRequired] 等）；失败不
   /// 影响任务本身继续下载。
   Future<VideoDownloadEarlyImport> importWhileDownloading(String jobId) async {
-    if (_disposed) {
-      throw const VideoDownloadPipelineActionRequired(
-        'The download pipeline has stopped',
-      );
-    }
     final Completer<VideoDownloadEarlyImport>? pending =
         _earlyImportRequests[jobId];
     if (pending != null) return pending.future;
     await _requireCanImportWhileDownloading(
       await database.getVideoDownloadJob(jobId),
     );
-    final Completer<VideoDownloadEarlyImport> request =
-        _earlyImportRequests[jobId] ??= Completer<VideoDownloadEarlyImport>();
-    await database.updateVideoDownloadJob(
-      jobId,
-      VideoDownloadJobsCompanion(
-        nextAttemptAt: const Value<int?>(null),
-        updatedAt: Value<int>(_now().millisecondsSinceEpoch),
-      ),
-    );
-    // 登记之后再核一次：读与登记之间任务若被暂停 / 删除，那边的结算可能早于登记。
+    final Future<VideoDownloadEarlyImport> outcome =
+        _registerEarlyImportRequest(jobId);
     try {
+      await database.updateVideoDownloadJob(
+        jobId,
+        VideoDownloadJobsCompanion(
+          nextAttemptAt: const Value<int?>(null),
+          updatedAt: Value<int>(_now().millisecondsSinceEpoch),
+        ),
+      );
+      // 登记之后再核一次：读与登记之间任务若被暂停 / 删除，那边的结算可能早于登记。
       await _requireCanImportWhileDownloading(
         await database.getVideoDownloadJob(jobId),
       );
     } on VideoDownloadPipelineActionRequired catch (error) {
       _failEarlyImportRequest(jobId, error.message);
+    } on Object catch (error) {
+      // 库写不进去（多半是正在关库）：这条请求没人会来处理，同样要结算。
+      _failEarlyImportRequest(jobId, _safeError(error.toString()));
     }
     wake();
-    return request.future;
+    return outcome;
+  }
+
+  /// 登记一条等结局的请求。停下的管线不再领任务，也不会再来结算，所以停止判断与登记
+  /// 必须在同一步里：[stop] 要么在登记前（这里报错），要么在登记后（由它报错结算）。
+  Future<VideoDownloadEarlyImport> _registerEarlyImportRequest(String jobId) {
+    if (_disposed || _stopped) {
+      throw const VideoDownloadPipelineActionRequired(
+        'The download pipeline has stopped',
+      );
+    }
+    final Completer<VideoDownloadEarlyImport> request =
+        _earlyImportRequests[jobId] ??= Completer<VideoDownloadEarlyImport>();
+    // 登记方还要读写几次库才等到这个结局；期间就报错结算的不算没人处理。
+    return request.future..ignore();
   }
 
   Future<void> _requireCanImportWhileDownloading(
@@ -2751,31 +2773,34 @@ class VideoDownloadPipelineService
 
   Future<void> _drain() async {
     _drainRoundStartedAt = _now();
-    for (int processed = 0; processed < 8 && !_stopped; processed++) {
-      final int now = _now().millisecondsSinceEpoch;
-      final VideoDownloadJobRow? job = await database.claimNextVideoDownloadJob(
+    await runDueWorkRound<VideoDownloadJobRow>(
+      now: _now,
+      stopped: () => _stopped,
+      claim: (int nowAt, int dueAt) => database.claimNextVideoDownloadJob(
         workerId: workerId,
-        nowAt: now,
+        nowAt: nowAt,
+        dueAt: dueAt,
         leaseDurationMs: leaseDuration.inMilliseconds,
+      ),
+      process: _processClaimed,
+    );
+  }
+
+  Future<void> _processClaimed(VideoDownloadJobRow job) async {
+    if (job.stage != VideoDownloadJobStage.enqueue) return _process(job);
+    await _withJobHandoff(job.jobId, () async {
+      // claim 可能在用户动作读库之后才返回，不能拿已暂停 / 已删除的旧行投递。
+      final VideoDownloadJobRow? current = await database.getVideoDownloadJob(
+        job.jobId,
       );
-      if (job == null) return;
-      if (job.stage == VideoDownloadJobStage.enqueue) {
-        await _withJobHandoff(job.jobId, () async {
-          // claim 可能在用户动作读库之后才返回，不能拿已暂停 / 已删除的旧行投递。
-          final VideoDownloadJobRow? current = await database
-              .getVideoDownloadJob(job.jobId);
-          if (current == null ||
-              current.claimedBy != workerId ||
-              current.lifecycle != VideoDownloadJobLifecycle.active ||
-              current.stage != VideoDownloadJobStage.enqueue) {
-            return;
-          }
-          await _process(current);
-        });
-      } else {
-        await _process(job);
+      if (current == null ||
+          current.claimedBy != workerId ||
+          current.lifecycle != VideoDownloadJobLifecycle.active ||
+          current.stage != VideoDownloadJobStage.enqueue) {
+        return;
       }
-    }
+      await _process(current);
+    });
   }
 
   Future<void> _process(VideoDownloadJobRow job) async {

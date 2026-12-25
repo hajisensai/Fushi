@@ -252,7 +252,7 @@ VideoScrapeAnidbLinkSources excludeUserVerifiedAnidbSources(
   VideoScrapeAnidbLinkSources sources,
   VideoSourceScrapeWork localWork,
   VideoScrapeHashEvidence evidence,
-  Map<String, VideoEpisodeBindingOverrideRow> userVerified,
+  Set<String> userVerified,
 ) {
   if (userVerified.isEmpty || !sources.isNotEmpty) return sources;
   final Set<int> regular = <int>{};
@@ -266,7 +266,7 @@ VideoScrapeAnidbLinkSources excludeUserVerifiedAnidbSources(
   }
 
   for (final VideoBookRow member in localWork.members) {
-    if (!userVerified.containsKey(member.bookUid)) continue;
+    if (!userVerified.contains(member.bookUid)) continue;
     final AnidbFileIdentity? identity = evidence.identities[member.bookUid];
     if (identity == null) continue;
     collect(identity.episodeNumber);

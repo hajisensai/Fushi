@@ -532,6 +532,7 @@ List<RemoteVideoInfo> visibleHomeRemoteVideos({
   required List<RemoteVideoInfo> remote,
   required List<VideoBookRow> local,
   required Map<String, int> primaryCollectionByEntry,
+  required Map<String, int> scrapedSeasons,
   required MediaVisibility visibility,
   required bool showRemoteEntries,
 }) {
@@ -539,6 +540,7 @@ List<RemoteVideoInfo> visibleHomeRemoteVideos({
   final Set<String> mirrored = remoteEpisodesMirroredLocally(
     local: local,
     remote: remote,
+    scrapedSeasons: scrapedSeasons,
     collectionOfEntry: (String entryKey) =>
         primaryCollectionByEntry[MediaKind.video.compositeKey(entryKey)],
   );
@@ -559,6 +561,7 @@ class VideoContinueLibrary {
     required this.localExtraBookUids,
     required this.metadataWorkByCollection,
     required this.collectionScrapeMetaById,
+    required this.scrapedSeasonByUid,
   });
 
   final List<VideoBookRow> books;
@@ -573,6 +576,9 @@ class VideoContinueLibrary {
   final Set<String> localExtraBookUids;
   final Map<int, VideoMetadataWorkRow> metadataWorkByCollection;
   final Map<int, CollectionScrapeMetaRow> collectionScrapeMetaById;
+
+  /// 刮削后绑到的正片季号，与远端同一集配对用（[visibleHomeRemoteVideos]）。
+  final Map<String, int> scrapedSeasonByUid;
 
   VideoContinueInputs inputs() => VideoContinueInputs(
     collectionIdByUid: entriesOfKind<int>(
@@ -608,7 +614,10 @@ Future<VideoContinueLibrary> loadVideoContinueLibrary(
       .getAllVideoMetadataWorks();
   final Future<List<CollectionScrapeMetaRow>> collectionScrapeMetaF = db
       .getAllCollectionScrapeMeta();
+  final Future<Map<String, int>> scrapedSeasonsF = db
+      .getAllScrapedVideoSeasons();
   await Future.wait<Object?>(<Future<Object?>>[
+    scrapedSeasonsF,
     worksF,
     collectionScrapeMetaF,
     collectionsF,
@@ -634,6 +643,7 @@ Future<VideoContinueLibrary> loadVideoContinueLibrary(
     collectionScrapeMetaById: buildCollectionScrapeMetaById(
       await collectionScrapeMetaF,
     ),
+    scrapedSeasonByUid: await scrapedSeasonsF,
   );
 }
 

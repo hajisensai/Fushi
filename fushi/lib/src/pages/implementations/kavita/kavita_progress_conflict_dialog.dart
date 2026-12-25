@@ -1,8 +1,10 @@
-/// 打开 Kavita 书时本机与服务器进度分叉：问用户保留哪一边。
+/// Kavita 书的本机与服务器进度分叉（打开时，或读到一半被别的设备的进度挡下）：问用户保留
+/// 哪一边。
 ///
-/// 返回 [KavitaSyncAction.adoptServer] / [KavitaSyncAction.pushLocal]；点空白 /
-/// 返回键按 [KavitaSyncAction.none] 处理：本机进度与服务器进度都原样保留，本次不推
-/// 也不拉（下次打开再问）。
+/// 返回 [KavitaSyncAction.adoptServer] / [KavitaSyncAction.pushLocal]。点空白关不掉：读到
+/// 一半弹出来时，用户正要翻页的那一下就会落在遮罩上。用返回键关掉没选的按
+/// [KavitaSyncAction.none] 处理：两边进度都原样保留，这次打开期间不再推，下次打开再问；之后
+/// 翻页不算选择，本机进度照常保存。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +22,7 @@ Future<KavitaSyncAction> showKavitaProgressConflictDialog(
 }) async {
   final KavitaSyncAction? choice = await showAppDialog<KavitaSyncAction>(
     context: context,
+    barrierDismissible: false,
     builder: (BuildContext dialogContext) => FushiAlertDialog(
       key: const ValueKey<String>('kavita-progress-conflict'),
       title: Text(t.kavita_progress_conflict_title),

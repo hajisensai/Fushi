@@ -33,6 +33,12 @@ enum TmdbEpisodeMatchRating {
   none,
 }
 
+/// [rating]（`anidb_match_rating`）是不是逐集核对上的：兜底顺位硬配的不算。
+bool isVerifiedVideoMatchRating(String? rating) =>
+    rating != null &&
+    rating != TmdbEpisodeMatchRating.none.name &&
+    rating != TmdbEpisodeMatchRating.firstAvailable.name;
+
 /// 一条来源集：集号 + 可比较的标题（多语言都放进来）+ 播出日（`yyyy-MM-dd`）。
 class TmdbEpisodeMatchSource {
   const TmdbEpisodeMatchSource({

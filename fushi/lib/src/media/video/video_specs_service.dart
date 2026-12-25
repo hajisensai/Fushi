@@ -21,6 +21,12 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/media/video/bluray/bluray_probe.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart';
+import 'package:fushi_engine/media/video/intake/video_storage_presence.dart'
+    show videoStorageVolumeOnline, videoStorageVolumeRoot;
+import 'package:fushi_engine/media/video/strm_file.dart'
+    show lacksLocalMediaFile;
+import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
+    show videoFilesReplaced;
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart'
     show videoMemberPresencePath;
@@ -68,13 +74,38 @@ VideoSpecsProbe videoSpecsDefaultProbe = probeVideoFacts;
 
 /// 规格服务。挂在 [AppModel] 之下，库页与详情页共用一份缓存。
 class VideoSpecsService extends ChangeNotifier {
-  VideoSpecsService(this._db, {VideoSpecsProbe? probe})
-    : probe = probe ?? videoSpecsDefaultProbe;
+  VideoSpecsService(
+    this._db, {
+    VideoSpecsProbe? probe,
+    DateTime Function() now = DateTime.now,
+    Future<bool> Function(String volumeRoot) volumeOnline =
+        videoStorageVolumeOnline,
+    Timer Function(Duration, void Function()) startTimer = Timer.new,
+  }) : probe = probe ?? videoSpecsDefaultProbe,
+       _now = now,
+       _volumeOnline = volumeOnline,
+       _startTimer = startTimer {
+    _replacedSub = videoFilesReplaced(
+      _db,
+    ).listen((Set<String> paths) => unawaited(_invalidateAll(paths)));
+  }
 
   final FushiDatabase _db;
 
   /// 探测入口，可注入以便单测不真起 ffprobe。
   final VideoSpecsProbe probe;
+
+  /// 冷却用的时钟，可注入以便单测不真等。
+  final DateTime Function() _now;
+
+  /// 某个存储卷现在在不在线，可注入以便单测模拟拔盘。
+  final Future<bool> Function(String volumeRoot) _volumeOnline;
+
+  /// 起一次性定时器，可注入以便单测不真等。只给 [_armWake] 用。
+  final Timer Function(Duration, void Function()) _startTimer;
+
+  /// 文件在原地被换掉的通知（来源重扫等复查出来的）。
+  late final StreamSubscription<Set<String>> _replacedSub;
 
   /// 已知规格。**value 可为 null**：null = 已经查过、这个文件**确实**给不出规格
   /// （无视频流的容器 / 坏文件 / 流 URL），用来防止对同一个文件反复重探。
@@ -104,6 +135,30 @@ class VideoSpecsService extends ChangeNotifier {
   /// 将来还要再探。冷却只用来防止「立刻重排 → 立刻再超时」的空转风暴。
   final Map<String, DateTime> _retryAfter = <String, DateTime>{};
 
+  /// 上一次去探时文件读不到（盘离线 / 文件不在）的路径。它们**没有结论**：再读到时先
+  /// 看库里那行还新不新鲜，不直接起 ffprobe。
+  final Set<String> _unreadable = <String>{};
+
+  /// 查明不在线的存储卷 → 这个判断的有效期。有效期内同卷的文件不再逐个 stat。
+  final Map<String, DateTime> _offlineVolumes = <String, DateTime>{};
+
+  /// 有需求被它卡住的离线存储 → 下一次放一个文件去试的时刻，与到那时已经等了多久。
+  final Map<String, ({DateTime at, Duration wait})> _wakes =
+      <String, ({DateTime at, Duration wait})>{};
+
+  /// 等 [_wakes] 里最早那一刻的一次性定时器；没有在跑的需求就不设。见 [_armWake]。
+  Timer? _wakeTimer;
+
+  /// 正在探、还没下结论也没搁下的路径。见 [_start]。
+  final Set<String> _unsettled = <String>{};
+
+  /// 正在探的时候又被换掉的路径：这一趟的结果作废，接着重探。
+  final Set<String> _replacedInFlight = <String>{};
+
+  /// 还开着的成批需求（[openDemand]）。它们的路径不进 [_queue]：那是给视口用的栈，
+  /// 满了从栈底丢，而「全库筛一遍」的路径一条都不能丢。
+  final Set<VideoSpecsDemand> _demands = <VideoSpecsDemand>{};
+
   /// 真正在跑 ffprobe 的个数（**不含**还在栈里等的）。
   int _running = 0;
   bool _disposed = false;
@@ -118,9 +173,11 @@ class VideoSpecsService extends ChangeNotifier {
 
   /// 是否已经对这个路径有过结论（不论探到与否）。
   ///
-  /// 「这次没探成」不算结论——那条路径会在冷却后重探，所以这里仍是 false。
+  /// 「这次没探成」「这次读不到文件」不算结论——那条路径还会重探，所以这里仍是 false。
+  /// 本来就没有文件可探的（[isVideoSpecsProbeable] 为假）恒有结论：没有规格。
   bool isResolved(String? filePath) =>
-      filePath != null && _cache.containsKey(filePath);
+      filePath != null &&
+      (_cache.containsKey(filePath) || !isVideoSpecsProbeable(filePath));
 
   /// 这个路径上一次探测没得出结论，且冷却还没过。
   ///
@@ -129,7 +186,7 @@ class VideoSpecsService extends ChangeNotifier {
   bool _inRetryCooldown(String path) {
     final DateTime? until = _retryAfter[path];
     if (until == null) return false;
-    if (DateTime.now().isBefore(until)) return true;
+    if (_now().isBefore(until)) return true;
     _retryAfter.remove(path);
     return false;
   }
@@ -141,14 +198,40 @@ class VideoSpecsService extends ChangeNotifier {
     if (_disposed) return;
     final List<String> unknown = <String>[
       for (final String path in filePaths.toSet())
-        if (path.isNotEmpty &&
-            !_cache.containsKey(path) &&
+        if (!isResolved(path) &&
             !_inFlight.containsKey(path) &&
             !_inRetryCooldown(path))
           path,
     ];
     if (unknown.isEmpty) return;
+    // 库里没有、或已过期 → 压进探测栈。
+    for (final String path in await _loadStored(unknown)) {
+      unawaited(_schedule(path));
+    }
+  }
 
+  /// 开一份成批需求：调用方要一大批（可以是全库）路径的规格，而不只是眼前这一屏。
+  /// 用完必须 [VideoSpecsDemand.close]，没探到的随之撤掉。
+  ///
+  /// [onSettled]：需求里的路径得出了结论，连同规格一起给。[onDeferred]：有一条没探成，
+  /// 先搁下了。[onInvalidated]：有文件被换掉，之前的结论作废（不一定是需求里的）。
+  VideoSpecsDemand openDemand({
+    void Function(Map<String, VideoProbeFacts?> settled)? onSettled,
+    void Function(String path)? onDeferred,
+    VoidCallback? onInvalidated,
+  }) {
+    final VideoSpecsDemand demand = VideoSpecsDemand._(
+      this,
+      onSettled,
+      onDeferred,
+      onInvalidated,
+    );
+    if (!_disposed) _demands.add(demand);
+    return demand;
+  }
+
+  /// 用库里仍新鲜的行填缓存，返回还没有结论的那些（要真探的）。
+  Future<List<String>> _loadStored(List<String> unknown) async {
     // 先批量读库：绝大多数情况下这一步就够了，一条 IN 查询换掉几十次 ffprobe。
     //
     // 整段裹 try：本方法是从 widget 的 initState 里 fire-and-forget 调用的，抛出去
@@ -161,28 +244,33 @@ class VideoSpecsService extends ChangeNotifier {
     } catch (e) {
       debugPrint('[VideoSpecsService] prime read failed: $e');
     }
-    if (_disposed) return;
+    if (_disposed) return const <String>[];
 
-    bool changed = false;
+    final Map<String, VideoProbeFacts?> known = <String, VideoProbeFacts?>{};
+    final List<String> missing = <String>[];
     for (final String path in unknown) {
       final VideoFileSpecRow? row = rows[path];
-      if (row != null && await _rowIsFresh(row)) {
-        _cache[path] = videoProbeFactsFromRow(row);
-        changed = true;
+      final VideoProbeFacts? facts = row == null
+          ? null
+          : await _factsFromRow(path, row);
+      if (facts != null) {
+        known[path] = facts;
         continue;
       }
-      // 库里没有、或已过期 → 压进探测栈。
-      unawaited(_schedule(path));
+      missing.add(path);
     }
-    if (changed) notifyListeners();
+    if (_disposed) return const <String>[];
+    if (known.isNotEmpty) _conclude(known);
+    return missing;
   }
 
   /// 立刻探一个文件并等结果（详情页用：只有一个文件，值得等）。
   ///
   /// 与队列共用缓存、失效判据**和在途集合**，不会重复探。
   Future<VideoProbeFacts?> resolve(String filePath) async {
-    if (filePath.isEmpty) return null;
-    if (_cache.containsKey(filePath)) return _cache[filePath];
+    if (isResolved(filePath)) return _cache[filePath];
+    // 用户明示要这一个：盘可能刚接回来，不沿用「不在线」的旧判断。
+    _offlineVolumes.remove(videoStorageVolumeRoot(filePath));
 
     // 同一个文件很容易两条路径同时进来：集卡渲染 prime() 把它排进栈，用户紧接着
     // 打开该集的「媒体信息」弹窗触发 resolve()。共用在途表就只探一次——否则会起第二个
@@ -201,11 +289,13 @@ class VideoSpecsService extends ChangeNotifier {
       debugPrint('[VideoSpecsService] resolve read failed for "$filePath": $e');
     }
     if (_disposed) return null;
-    if (row != null && await _rowIsFresh(row)) {
-      final VideoProbeFacts facts = videoProbeFactsFromRow(row);
-      _cache[filePath] = facts;
-      notifyListeners();
-      return facts;
+    if (row != null) {
+      final VideoProbeFacts? facts = await _factsFromRow(filePath, row);
+      if (_disposed) return null;
+      if (facts != null) {
+        _conclude(<String, VideoProbeFacts?>{filePath: facts});
+        return facts;
+      }
     }
 
     // **不自己起探测**：压栈顶再等。栈顶意味着下一个空出来的槽就是它的，用户打开的
@@ -285,6 +375,8 @@ class VideoSpecsService extends ChangeNotifier {
   }
 
   /// 把栈跑到并发上限。每完成一个就再拉一个，不用定时器轮询。
+  ///
+  /// 视口的栈优先，栈空了才轮到成批需求：全库补探不能挡住用户正在看的那一屏。
   void _pump() {
     while (!_disposed &&
         _running < kVideoSpecsProbeConcurrency &&
@@ -303,23 +395,51 @@ class VideoSpecsService extends ChangeNotifier {
         continue;
       }
 
-      _running++;
-      unawaited(() async {
-        VideoProbeFacts? result;
-        try {
-          result = await _probeAndStore(path);
-        } catch (e) {
-          // _probeAndStore 自己已经分层兜住了探测与落库的异常；这里是最后一道，
-          // 保证无论如何都不会有未捕获异步错误，也不会把槽位漏掉。
-          debugPrint('[VideoSpecsService] probe task failed for "$path": $e');
-        } finally {
-          _running--;
-          _inFlight.remove(path);
-          if (!completer.isCompleted) completer.complete(result);
-          _pump();
-        }
-      }());
+      _start(path, completer);
     }
+    while (!_disposed && _running < kVideoSpecsProbeConcurrency) {
+      final String? path = _nextDemanded();
+      if (path == null) return;
+      final Completer<VideoProbeFacts?> completer =
+          Completer<VideoProbeFacts?>();
+      _inFlight[path] = completer.future;
+      _start(path, completer);
+    }
+  }
+
+  /// 成批需求里下一条该探的路径。
+  String? _nextDemanded() {
+    for (final VideoSpecsDemand demand in _demands) {
+      final String? path = demand._next();
+      if (path != null) return path;
+    }
+    return null;
+  }
+
+  /// 占一个槽真探 [path]。调用方已把它登记进 [_inFlight]。
+  void _start(String path, Completer<VideoProbeFacts?> completer) {
+    _running++;
+    unawaited(() async {
+      VideoProbeFacts? result;
+      try {
+        do {
+          _unsettled.add(path);
+          result = await _probeAndStore(path);
+        } while (!_disposed && _replacedInFlight.remove(path));
+      } catch (e) {
+        // _probeAndStore 自己已经分层兜住了探测与落库的异常；这里是最后一道，
+        // 保证无论如何都不会有未捕获异步错误，也不会把槽位漏掉。
+        debugPrint('[VideoSpecsService] probe task failed for "$path": $e');
+      } finally {
+        _running--;
+        // 走到这里仍没有着落（只有抛了意外异常才会）：当成没探成搁下。留在需求的待探里，
+        // 下面的 [_pump] 会马上再把它拉出来，变成空转。
+        if (_unsettled.remove(path) && !_disposed) _deferUnavailable(path);
+        _inFlight.remove(path);
+        if (!completer.isCompleted) completer.complete(result);
+        _pump();
+      }
+    }());
   }
 
   /// 等队列与在途探测全部落地。
@@ -342,35 +462,87 @@ class VideoSpecsService extends ChangeNotifier {
   }
 
   /// 丢弃一个文件的缓存（文件被删/被替换时）。
-  Future<void> invalidate(String filePath) async {
-    _cache.remove(filePath);
-    // 文件被删/被替换：连「上次没探成」的冷却一起作废，换了内容就该立刻能重探。
-    _retryAfter.remove(filePath);
-    try {
-      await _db.deleteVideoFileSpec(rootRegistry.toStored(filePath));
-    } catch (e) {
-      // 与 prime()/resolve() 同理：db 可能已在别处被关掉。内存缓存已经清了，
-      // 库里那行过期就过期，失效判据（大小+修改时刻+字段集版本）下次会兜住。
-      debugPrint('[VideoSpecsService] invalidate failed for "$filePath": $e');
+  Future<void> invalidate(String filePath) =>
+      _invalidateAll(<String>{filePath});
+
+  Future<void> _invalidateAll(Set<String> paths) async {
+    for (final String path in paths) {
+      _cache.remove(path);
+      _unreadable.remove(path);
+      // 换了内容就该立刻能重探：连「上次没探成」的冷却一起作废。
+      _retryAfter.remove(path);
+      if (_inFlight.containsKey(path) && !_queued.contains(path)) {
+        _replacedInFlight.add(path);
+      }
+      try {
+        await _db.deleteVideoFileSpec(rootRegistry.toStored(path));
+      } catch (e) {
+        // 与 prime()/resolve() 同理：db 可能已在别处被关掉。内存缓存已经清了，
+        // 库里那行过期就过期，失效判据（大小+修改时刻+字段集版本）下次会兜住。
+        debugPrint('[VideoSpecsService] invalidate failed for "$path": $e');
+      }
+      if (_disposed) return;
+    }
+    for (final String path in paths) {
+      for (final VideoSpecsDemand demand in _demands) {
+        demand._requeue(path);
+      }
+      // 屏幕上正显示着它：角标只在挂上时交一次，这里替它重排。
+      if (_holds.containsKey(path) && !isResolved(path)) {
+        unawaited(_schedule(path));
+      }
+    }
+    _pump();
+    for (final VideoSpecsDemand demand in _demands.toList()) {
+      demand.onInvalidated?.call();
     }
     if (!_disposed) notifyListeners();
   }
 
+  /// 记下结论并告诉所有在等的：成批需求、角标与规格面板。
+  void _conclude(Map<String, VideoProbeFacts?> settled) {
+    _cache.addAll(settled);
+    for (final String path in settled.keys) {
+      _unsettled.remove(path);
+      _retryAfter.remove(path);
+      _unreadable.remove(path);
+    }
+    for (final VideoSpecsDemand demand in _demands.toList()) {
+      demand._settle(settled);
+    }
+    notifyListeners();
+  }
+
   /// 真探一次并落库。
   ///
-  /// **探测失败与落库失败分开处理**：探测失败才在 [_cache] 里记 null（已问过，别再问）；
-  /// 落库失败只是丢了跨启动的缓存，本次会话探到的事实照样有效——把它一起判死会让角标
-  /// 在 ffprobe 明明成功的情况下消失，而且 `isResolved` 已为 true，再也不会重试。
+  /// **三种「没有规格」分开处理**：探完了、文件确实给不出（终局，记 null，别再问）；这次
+  /// 没探成（[_deferUnavailable]）；这次读不到文件（[_deferUnreadable]）——后两种都没有
+  /// 结论，只搁下。落库失败不算探测失败：只是丢了跨启动的缓存，本次会话探到的照样有效。
   Future<VideoProbeFacts?> _probeAndStore(String path) async {
-    final FileStat stat;
-    final VideoProbeFacts facts;
-    try {
-      // 原盘成员按它背后真实存在的文件判（蓝光分集 / DVD title 是虚拟路径）。
-      stat = await FileStat.stat(videoMemberPresencePath(path));
-      if (stat.type == FileSystemEntityType.notFound) {
-        _cache[path] = null;
-        return null;
+    final String? volume = videoStorageVolumeRoot(path);
+    if (volume != null && _knownOffline(volume)) {
+      _deferUnreadable(path, offlineVolume: volume);
+      return null;
+    }
+    final (:FileStat? stat, :bool offline) = await _look(path, volume);
+    if (_disposed) return null;
+    if (stat == null) {
+      _deferUnreadable(path, offlineVolume: offline ? volume : null);
+      return null;
+    }
+
+    if (_unreadable.contains(path)) {
+      final VideoProbeFacts? stored = await _storedFacts(path);
+      if (_disposed || _replacedInFlight.contains(path)) return null;
+      if (stored != null) {
+        _conclude(<String, VideoProbeFacts?>{path: stored});
+        return stored;
       }
+    }
+
+    VideoProbeFacts facts;
+    bool answered = true;
+    try {
       // 蓝光标题的规格直接从它自己的 MPLS 读：ffprobe 不认 `.mpls`，退而去探
       // `STREAM/*.m2ts` 既慢（BD 的 m2ts 实测一条 18~75 秒）又给不出多段正片的真实
       // 总时长。走注入的 [probe] 之外的一条路，所以单测注入的假探测器对 BD 无效——
@@ -380,31 +552,43 @@ class VideoSpecsService extends ChangeNotifier {
           : await probe(path);
     } catch (e) {
       debugPrint('[VideoSpecsService] probe failed for "$path": $e');
-      _cache[path] = null;
+      facts = VideoProbeFacts.empty;
+      answered = false;
+    }
+    if (_disposed || _replacedInFlight.contains(path)) return null;
+    // 什么都没探到，可能是探的时候盘被拔了：那不是这个文件的结论。
+    if (facts.isEmpty &&
+        (await _stat(path)).type == FileSystemEntityType.notFound) {
+      final (stat: FileStat? again, :bool offline) = await _look(path, volume);
+      if (!_disposed) {
+        // 转眼又读到了 = 刚才掉过线，与离线同样处理，等下一次试。
+        _deferUnreadable(
+          path,
+          offlineVolume: offline || again != null ? volume : null,
+        );
+      }
       return null;
     }
     if (_disposed) return null;
     if (facts.isUnavailable) {
-      // BUG-2571：**这次**没探成（超时 / 后端不回包 / 没有 ffprobe），不是这个文件
-      // 没有规格。绝不能写进 _cache——那是终局结论，写进去就等于把整库在最忙的那
-      // 几分钟里一次性判死，本次会话再也不重试，角标永远空着。只记冷却，过后重探。
-      _retryAfter[path] = DateTime.now().add(kVideoSpecsProbeRetryCooldown);
+      _deferUnavailable(path);
       return null;
     }
-    _retryAfter.remove(path);
-    if (facts.isEmpty) {
-      // 探完了，这文件确实给不出事实（无视频流的容器 / 坏文件）。这是终局结论，
-      // 记 null 防止反复重探；不落库——写一个空壳行会让失效判据也跟着失灵。
-      _cache[path] = null;
-      notifyListeners();
-      return null;
+    final VideoProbeFacts? conclusion = facts.isEmpty ? null : facts;
+    _conclude(<String, VideoProbeFacts?>{path: conclusion});
+    if (answered) {
+      // 有文件探出了结论 = 后端这会儿是通的：之前没探成、冷却也过了的那些值得再试。
+      for (final VideoSpecsDemand demand in _demands) {
+        demand._requeueUnavailable();
+      }
     }
-    _cache[path] = facts;
+    // 不落空壳行：它会让失效判据也跟着失灵。
+    if (conclusion == null) return null;
     try {
       await _db.upsertVideoFileSpec(
         videoFileSpecCompanion(
           filePath: path,
-          facts: facts,
+          facts: conclusion,
           fileSizeBytes: stat.size,
           fileModifiedAt: stat.modified.millisecondsSinceEpoch,
         ),
@@ -414,24 +598,174 @@ class VideoSpecsService extends ChangeNotifier {
       // 只是下次启动要重探一遍。
       debugPrint('[VideoSpecsService] persist failed for "$path": $e');
     }
-    if (!_disposed) notifyListeners();
-    return facts;
+    return conclusion;
   }
 
-  /// 缓存行是否仍代表磁盘上那个文件。
-  Future<bool> _rowIsFresh(VideoFileSpecRow row) async {
-    if (row.probeVersion != kVideoProbeFieldSetVersion) return false;
-    final FileStat stat = await FileStat.stat(
-      videoMemberPresencePath(rootRegistry.localPathOrEmpty(row.filePath)),
+  /// BUG-2571：**这次**没探成（超时 / 后端不回包 / 没有 ffprobe），不是这个文件没有规格。
+  /// 绝不能写进 [_cache]——那是终局结论，写进去就等于把整库在最忙的那几分钟里一次性判死。
+  void _deferUnavailable(String path) {
+    _unsettled.remove(path);
+    _retryAfter[path] = _now().add(kVideoSpecsProbeRetryCooldown);
+    for (final VideoSpecsDemand demand in _demands.toList()) {
+      demand._defer(path, _DeferCause.unavailable);
+    }
+  }
+
+  /// BUG-6484：这次读不到文件。[offlineVolume] 非 null = 它所在的存储不在线；null = 存储
+  /// 在线、文件不在原处（真删了，或挂在 `/` 下看不出来的网络挂载掉了）。两种都不是「没有
+  /// 规格」，也都不碰库里已有的那一行。
+  void _deferUnreadable(String path, {required String? offlineVolume}) {
+    _unsettled.remove(path);
+    _unreadable.add(path);
+    _retryAfter[path] = _now().add(kVideoSpecsProbeRetryCooldown);
+    for (final VideoSpecsDemand demand in _demands.toList()) {
+      demand._defer(path, _DeferCause.unreadable, offlineVolume: offlineVolume);
+    }
+    if (offlineVolume == null || _wakes.containsKey(offlineVolume)) return;
+    _wakes[offlineVolume] = (
+      at: _now().add(kVideoSpecsProbeRetryCooldown),
+      wait: kVideoSpecsProbeRetryCooldown,
     );
-    if (stat.type == FileSystemEntityType.notFound) return false;
-    return stat.size == row.fileSizeBytes &&
-        stat.modified.millisecondsSinceEpoch == row.fileModifiedAt;
+    _armWake();
+  }
+
+  /// 按 [_wakes] 重设唯一的那个定时器：响在最早一块存储该再试的那一刻。
+  ///
+  /// 断的只是几秒时，同一块存储剩下的文件已经全搁下了，没有人再去读它，「读到就重排」等不到
+  /// 第一个读的人；这个定时器就是去读第一下的人。没有在跑的需求（暂停 / 关掉 / 销毁）就撤掉。
+  void _armWake() {
+    _wakeTimer?.cancel();
+    _wakeTimer = null;
+    if (_disposed || _demands.isEmpty) _wakes.clear();
+    if (_wakes.isEmpty || _demands.every((VideoSpecsDemand d) => d._paused)) {
+      return;
+    }
+    final DateTime at = _wakes.values
+        .map((({DateTime at, Duration wait}) wake) => wake.at)
+        .reduce((DateTime a, DateTime b) => a.isBefore(b) ? a : b);
+    final Duration delay = at.difference(_now());
+    _wakeTimer = _startTimer(
+      delay.isNegative ? Duration.zero : delay,
+      _tryOfflineVolumes,
+    );
+  }
+
+  /// 到点的每块存储各放**一个**文件去试：读到了（或查明存储在线）[_volumeAnswered] 就放开
+  /// 其余的；仍不在线就把下一次的间隔翻倍。不设上限：一直离线时总次数按对数增长（一整天约
+  /// 十次），代价是离线越久、接回来后自动发现得越晚，最多再等已经离线的那么久——用户动一下
+  /// 筛选或回到本页都会立刻全部再试，不必等它。
+  void _tryOfflineVolumes() {
+    final DateTime now = _now();
+    for (final String volume in _wakes.keys.toList()) {
+      final ({DateTime at, Duration wait}) wake = _wakes[volume]!;
+      if (now.isBefore(wake.at)) continue;
+      final Duration wait = wake.wait * 2;
+      _wakes[volume] = (at: now.add(wait), wait: wait);
+      _offlineVolumes.remove(volume);
+      for (final VideoSpecsDemand demand in _demands) {
+        if (demand._requeueOneOf(volume)) break;
+      }
+    }
+    _armWake();
+    _pump();
+  }
+
+  /// 原盘成员按它背后真实存在的文件判（蓝光分集是虚拟路径）。
+  static Future<FileStat> _stat(String path) =>
+      FileStat.stat(videoMemberPresencePath(path));
+
+  /// 看一眼 [path]：读到给 [stat]，读不到时 [offline] 说是不是因为存储不在线。
+  ///
+  /// 存储一旦答话就放开因它离线而搁下的其余文件——哪怕这一个文件真的没了。
+  Future<({FileStat? stat, bool offline})> _look(
+    String path,
+    String? volume,
+  ) async {
+    FileStat stat = await _stat(path);
+    if (stat.type == FileSystemEntityType.notFound) {
+      if (await _storageOffline(volume)) return (stat: null, offline: true);
+      // 问存储的当口可能刚接回来：上面那次「不在」作不得数，再看一次。
+      stat = await _stat(path);
+    }
+    if (!_disposed) _volumeAnswered(volume);
+    return (
+      stat: stat.type == FileSystemEntityType.notFound ? null : stat,
+      offline: false,
+    );
+  }
+
+  /// [volume] 刚查明不在线，且判断还在有效期内。
+  bool _knownOffline(String volume) {
+    final DateTime? until = _offlineVolumes[volume];
+    if (until == null) return false;
+    if (_now().isBefore(until)) return true;
+    _offlineVolumes.remove(volume);
+    return false;
+  }
+
+  /// 文件不在时问一次它的存储在不在线（判不出是哪块存储按不在线算，口径同
+  /// `videoRowFilePresence`）。
+  Future<bool> _storageOffline(String? volume) async {
+    if (volume == null || _knownOffline(volume)) return true;
+    if (await _volumeOnline(volume)) return false;
+    _offlineVolumes[volume] = _now().add(kVideoSpecsProbeRetryCooldown);
+    return true;
+  }
+
+  /// [volume] 在线（有文件读到，或查明挂载在）：因它离线而搁下的重新排队。
+  void _volumeAnswered(String? volume) {
+    if (volume == null) return;
+    _offlineVolumes.remove(volume);
+    if (_wakes.remove(volume) != null) _armWake();
+    for (final VideoSpecsDemand demand in _demands) {
+      demand._requeueVolume(volume);
+    }
+    // 放开的这批没有别的唤醒了（定时器刚撤）：读库时发现存储恢复的那条路径不经过探测收尾。
+    _pump();
+  }
+
+  /// 库里存着的、现在能用的规格；没有 / 过期为 null。
+  Future<VideoProbeFacts?> _storedFacts(String path) async {
+    try {
+      final VideoFileSpecRow? row = await _db.videoFileSpec(
+        rootRegistry.toStored(path),
+      );
+      return row == null ? null : await _factsFromRow(path, row);
+    } catch (e) {
+      debugPrint('[VideoSpecsService] stored read failed for "$path": $e');
+      return null;
+    }
+  }
+
+  /// 库行 [row] 此刻能不能当 [path] 的规格：文件在就比大小与修改时刻；存储不在线时没法比，
+  /// 沿用上次探到的（离线的片子规格没变，只是此刻读不到）；存储在线而文件不在，不用。
+  /// 查不出来（文件系统抛异常）也不用，不往外抛：批量读库里的一条不能让整批没有下文。
+  Future<VideoProbeFacts?> _factsFromRow(
+    String path,
+    VideoFileSpecRow row,
+  ) async {
+    if (row.probeVersion != kVideoProbeFieldSetVersion) return null;
+    final String? volume = videoStorageVolumeRoot(path);
+    if (volume != null && _knownOffline(volume)) {
+      return videoProbeFactsFromRow(row);
+    }
+    try {
+      final (:FileStat? stat, :bool offline) = await _look(path, volume);
+      final bool usable = stat == null
+          ? offline
+          : stat.size == row.fileSizeBytes &&
+                stat.modified.millisecondsSinceEpoch == row.fileModifiedAt;
+      return usable ? videoProbeFactsFromRow(row) : null;
+    } catch (e) {
+      debugPrint('[VideoSpecsService] freshness check failed for "$path": $e');
+      return null;
+    }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_replacedSub.cancel());
     _queue.clear();
     _queued.clear();
     // 还在等的 resolve() 必须收到结果，否则详情页那个 await 永远挂着。
@@ -441,7 +775,191 @@ class VideoSpecsService extends ChangeNotifier {
     _pending.clear();
     _inFlight.clear();
     _holds.clear();
+    _demands.clear();
+    _armWake();
     super.dispose();
+  }
+}
+
+/// [filePath] 有没有本机媒体文件可探。流地址、`.strm` 指针与 DVD 标题（虚拟路径）没有，
+/// 给它们起 ffprobe 只会白起。角标、规格面板、筛选、控制通道都经服务问这一处。
+bool isVideoSpecsProbeable(String filePath) =>
+    filePath.isNotEmpty && !lacksLocalMediaFile(filePath);
+
+/// 需求里的一条为什么被搁下。
+enum _DeferCause {
+  /// 探了但没探成（[VideoProbeFacts.isUnavailable]）。
+  unavailable,
+
+  /// 读不到文件。
+  unreadable,
+}
+
+/// 一份成批的规格需求（[VideoSpecsService.openDemand]），给「按 4K / HDR 筛全库」这类
+/// 要一大批路径都有结论的调用方。
+///
+/// 「交过了」与「有结论了」是两件事：[contains] 说前者，[VideoSpecsService.isResolved] 说
+/// 后者。交进来的路径在得出结论前一直留在这里，不会被视口的栈挤掉；这一轮没得出结论的先
+/// 搁下，重新排队只由事件触发，没有周期轮询：
+///  * [retry]（用户又动了筛选 / 页面回到眼前）：全部重排，不看冷却——明示要结果就再试，
+///    与 [VideoSpecsService.resolve] 同一条纪律；
+///  * 别的文件探出了结论（说明后端又通了）：没探成的里冷却已过的重排；
+///  * 同一块存储答话了（说明盘接回来了）：因它离线而搁下的重排；
+///  * 离线存储的冷却到期：放**一个**文件去试，仍离线则间隔翻倍（只在需求没暂停时，见
+///    [VideoSpecsService._tryOfflineVolumes]）；
+///  * 文件被替换（[VideoSpecsService.invalidate]）。
+/// 于是后端一直不可用时每条只试一轮就停；盘一直离线时整块只问一次在不在，之后按翻倍的间隔
+/// 各问一次；有终局结论（确实没有规格）的不再探。
+class VideoSpecsDemand {
+  VideoSpecsDemand._(
+    this._service,
+    this.onSettled,
+    this.onDeferred,
+    this.onInvalidated,
+  );
+
+  final VideoSpecsService _service;
+
+  /// 见 [VideoSpecsService.openDemand]。
+  final void Function(Map<String, VideoProbeFacts?> settled)? onSettled;
+  final void Function(String path)? onDeferred;
+  final VoidCallback? onInvalidated;
+
+  /// 交进来了，还在查库。
+  final Set<String> _reading = <String>{};
+
+  /// 等着探，或正在探（按交进来的次序）。
+  final Set<String> _ready = <String>{};
+
+  /// 这一轮没得出结论，等上面几种事件。
+  final Map<String, ({_DeferCause cause, String? offlineVolume})> _deferred =
+      <String, ({_DeferCause cause, String? offlineVolume})>{};
+
+  bool _paused = false;
+  bool _closed = false;
+
+  bool get _dead => _closed || _service._disposed;
+
+  /// 这一轮没有还能推进的了（搁下的不算）。
+  bool get isIdle => _reading.isEmpty && _ready.isEmpty;
+
+  /// [path] 已经交进来、还没得出结论。
+  bool contains(String path) =>
+      _reading.contains(path) ||
+      _ready.contains(path) ||
+      _deferred.containsKey(path);
+
+  /// 交一批路径：先一条查询批量读库，仍缺的排队探。已交过的跳过；交进来时已经有结论的
+  /// 当场报给 [onSettled]（调用方判的时候还没有）。
+  Future<void> want(Iterable<String> paths) async {
+    if (_dead) return;
+    final Map<String, VideoProbeFacts?> known = <String, VideoProbeFacts?>{};
+    final List<String> added = <String>[];
+    for (final String path in paths.toSet()) {
+      if (_service.isResolved(path)) {
+        known[path] = _service.specsFor(path);
+      } else if (!contains(path)) {
+        added.add(path);
+      }
+    }
+    _reading.addAll(added);
+    if (known.isNotEmpty) onSettled?.call(known);
+    if (added.isEmpty || _dead) return;
+    final List<String> missing = await _service._loadStored(added);
+    if (_dead) return;
+    // 查库期间已经从别处得出结论的，[_settle] 已经拿掉。
+    _ready.addAll(missing.where(_reading.remove));
+    _service._pump();
+  }
+
+  /// 暂停：不再给它起新的探测（在跑的不打断）。交进来的照收。
+  void pause() {
+    _paused = true;
+    _service._armWake();
+  }
+
+  /// 从 [pause] 恢复，并把搁下的再试一次。
+  void resume() {
+    _paused = false;
+    retry();
+  }
+
+  /// 又明示要一次结果：搁下的全部重新排队。
+  void retry() {
+    if (_dead) return;
+    _service._offlineVolumes.clear();
+    _service._wakes.clear();
+    _service._armWake();
+    _ready.addAll(_deferred.keys);
+    _deferred.clear();
+    _service._pump();
+  }
+
+  /// 不再需要：还没轮到的全部撤掉（在跑的不打断，结果照样落库）。
+  void close() {
+    _closed = true;
+    _service._demands.remove(this);
+    _service._armWake();
+    _reading.clear();
+    _ready.clear();
+    _deferred.clear();
+  }
+
+  /// 下一条该探的；视口那边已在排队 / 在跑的先跳过——它若没探成或被栈挤掉，这里还得补。
+  String? _next() {
+    if (_paused) return null;
+    for (final String path in _ready) {
+      if (!_service._inFlight.containsKey(path)) return path;
+    }
+    return null;
+  }
+
+  void _settle(Map<String, VideoProbeFacts?> settled) {
+    final Map<String, VideoProbeFacts?> mine = <String, VideoProbeFacts?>{
+      for (final MapEntry<String, VideoProbeFacts?> entry in settled.entries)
+        if (contains(entry.key)) entry.key: entry.value,
+    };
+    if (mine.isEmpty) return;
+    _reading.removeAll(mine.keys);
+    _ready.removeAll(mine.keys);
+    mine.keys.forEach(_deferred.remove);
+    onSettled?.call(mine);
+  }
+
+  void _defer(String path, _DeferCause cause, {String? offlineVolume}) {
+    if (!_ready.remove(path)) return;
+    _deferred[path] = (cause: cause, offlineVolume: offlineVolume);
+    onDeferred?.call(path);
+  }
+
+  void _requeue(String path) {
+    if (_deferred.remove(path) != null) _ready.add(path);
+  }
+
+  void _requeueUnavailable() {
+    for (final String path in _deferred.keys.toList()) {
+      if (_deferred[path]!.cause == _DeferCause.unavailable &&
+          !_service._inRetryCooldown(path)) {
+        _requeue(path);
+      }
+    }
+  }
+
+  /// 从因 [volume] 离线而搁下的里放一条去试；暂停着或没有这样的返回 false。
+  bool _requeueOneOf(String volume) {
+    if (_paused) return false;
+    for (final String path in _deferred.keys) {
+      if (_deferred[path]!.offlineVolume != volume) continue;
+      _requeue(path);
+      return true;
+    }
+    return false;
+  }
+
+  void _requeueVolume(String volume) {
+    for (final String path in _deferred.keys.toList()) {
+      if (_deferred[path]!.offlineVolume == volume) _requeue(path);
+    }
   }
 }
 
