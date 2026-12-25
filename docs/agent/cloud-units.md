@@ -40,6 +40,8 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 4. 开会话时选这个环境，仓库选要写的那个**加上会话信箱**：git 代理只放行挂在会话上的仓库。
 5. 在自己电脑上运行一次 `powershell -ExecutionPolicy Bypass -File tool/cloud_session/install_handoff_task.ps1`（主 checkout 已有这份代码之后），见下一小节。要代 `fushi-layout` 做事的，在 `cloud.local.json` 加 `"repos": {"fushi-layout": "D:/APP/fushi-layout"}`。
 
+装好的盘会缓存约两天，所以每次会话开始先把 `/opt/fushi-cloud/seed` 更新到最新 `develop`，合进去的改动下一个会话就有。
+
 会话开头会有一行 `Fushi scheduler: on`；没有，或后面跟着 `But: …`，就是没配好，原因在那一行和 `/tmp/fushi-cloud-session.log`，重活照旧在那台机器上直接跑。
 
 ### 权限与干不了的事
