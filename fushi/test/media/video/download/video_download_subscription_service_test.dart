@@ -326,6 +326,7 @@ void main() {
     check({
       required String title,
       required String name,
+      String? rival,
       int? season,
       Future<void> Function(FushiDatabase database, int sourceId)? arrange,
     }) async {
@@ -365,6 +366,14 @@ void main() {
                 remoteId: 'release-$e',
                 mediaTitle: releaseTitle(name, e),
               ),
+            // 同一批结果里的另一种写法，做种少一些。
+            if (rival != null)
+              for (int e = 1; e <= 3; e++)
+                _candidate(
+                  remoteId: 'rival-$e',
+                  mediaTitle: releaseTitle(rival, e),
+                  seeders: 5,
+                ),
           ],
         ),
         enqueue: (VideoDownloadEnqueueRequest request) async {
@@ -481,20 +490,39 @@ void main() {
       }
     }
 
-    /// 库里已刮好的作品：[files] 是文件路径 → 绑定的 (季, 集)。
+    /// 库里已刮好的作品：[files] 是文件路径 → 绑定的 (季, 集)。默认主源是 AniList（一季一个条目，
+    /// 季行没记条目 id，[entrySeason] 除外）；[standalone] 时只有一个文件、没建合集；[seriesCard] 时主源是 TMDB，一张卡片装下各季。
     Future<void> scrapedWork(
       FushiDatabase database,
       int sourceId, {
       required String title,
       required Map<String, (int, int)> files,
+      bool seriesCard = false,
+      int? entrySeason,
+      bool standalone = false,
     }) async {
-      final int collectionId = await database.createMediaCollection(
-        title,
-        collectionType: 'playlist',
-      );
+      for (final String file in files.keys) {
+        await database.upsertVideoBook(
+          VideoBooksCompanion(
+            bookUid: Value<String>(file),
+            title: Value<String>(file),
+            videoPath: Value<StoredPath?>(
+              rootRegistry.toStored('D:\\Videos\\$file'),
+            ),
+            sourceId: Value<int?>(sourceId),
+          ),
+        );
+      }
+      final int? collectionId = standalone
+          ? null
+          : await database.createMediaCollection(
+              title,
+              collectionType: 'playlist',
+            );
       final int workId = await database.upsertVideoMetadataWork(
         VideoMetadataWorksCompanion.insert(
           collectionId: Value<int?>(collectionId),
+          bookUid: Value<String?>(standalone ? files.keys.single : null),
           mediaType: 'tv',
           title: title,
           updatedAt: _nowAt,
@@ -507,9 +535,17 @@ void main() {
             identityKey: 'work:$workId:anilist',
             provider: 'anilist',
             externalId: 'media-numbered',
-            isPrimary: const Value<bool>(true),
+            isPrimary: Value<bool>(!seriesCard),
             updatedAt: _nowAt,
           ),
+          if (seriesCard)
+            VideoMetadataProviderIdentitiesCompanion.insert(
+              identityKey: 'work:$workId:tmdb',
+              provider: 'tmdb',
+              externalId: 'series-numbered',
+              isPrimary: const Value<bool>(true),
+              updatedAt: _nowAt,
+            ),
         ],
       );
       final Set<int> seasons = <int>{
@@ -524,21 +560,27 @@ void main() {
                 updatedAt: _nowAt,
               ),
           ]);
-      for (final MapEntry<String, (int, int)> file in files.entries) {
-        await database.upsertVideoBook(
-          VideoBooksCompanion(
-            bookUid: Value<String>(file.key),
-            title: Value<String>(file.key),
-            videoPath: Value<StoredPath?>(
-              rootRegistry.toStored('D:\\Videos\\${file.key}'),
-            ),
-            sourceId: Value<int?>(sourceId),
-          ),
-        );
-        await database.addToCollection(collectionId, MediaKind.video, file.key);
+      if (collectionId != null) {
+        for (final String file in files.keys) {
+          await database.addToCollection(collectionId, MediaKind.video, file);
+        }
       }
       for (final VideoMetadataSeasonRow season
           in await database.getVideoMetadataSeasons(workId)) {
+        if (season.seasonNumber == entrySeason) {
+          await database.replaceVideoMetadataProviderIdentities(
+            seasonId: season.id,
+            identities: <VideoMetadataProviderIdentitiesCompanion>[
+              VideoMetadataProviderIdentitiesCompanion.insert(
+                identityKey: 'season:${season.id}:anilist',
+                seasonId: Value<int?>(season.id),
+                provider: 'anilist',
+                externalId: 'media-numbered',
+                updatedAt: _nowAt,
+              ),
+            ],
+          );
+        }
         await database.replaceVideoMetadataEpisodes(
           season.id,
           <VideoMetadataEpisodesCompanion>[
@@ -625,12 +667,39 @@ void main() {
           },
         );
         expect(result.enqueued, <String>['release-3']);
-        expect(result.seasons, <int?>[title == 'Show' ? 2 : 1]);
+        // 一季一个条目的卡片上只有这一季，它就是作品自己；新集接着放这一季。
+        expect(result.seasons, <int?>[number]);
       });
     }
 
     for (final int? season in <int?>[null, 1]) {
       test('库里有真的第 5 季 22 集（订阅季 $season）：Babylon 5 - 01 照下，放第 1 季', () async {
+        final result = await check(
+          title: 'Babylon 5',
+          name: 'Babylon 5',
+          season: season,
+          arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+            database,
+            sourceId,
+            title: 'Babylon 5',
+            seriesCard: true,
+            files: <String, (int, int)>{
+              for (int e = 1; e <= 22; e++)
+                'Babylon 5 S05E${'$e'.padLeft(2, '0')}.mkv': (5, e),
+            },
+          ),
+        );
+        expect(result.enqueued, <String>[
+          'release-1',
+          'release-2',
+          'release-3',
+        ]);
+        expect(result.seasons, <int?>[1, 1, 1]);
+      });
+
+      // 一季一个条目的资料源没有「第 5 季」：卡片上只有第 5 季、条目又叫 Babylon 5，它就是作品自己。
+      // 真是另一个条目的 22 集时会漏下，季行没记条目 id 就分不出来。
+      test('同上，主源是 AniList、季行没记条目（订阅季 $season）：当成已有，不下', () async {
         final result = await check(
           title: 'Babylon 5',
           name: 'Babylon 5',
@@ -645,6 +714,104 @@ void main() {
             },
           ),
         );
+        expect(result.enqueued, isEmpty);
+      });
+    }
+
+    // 名字就是条目名、条目又就是这一季的（有同名文件绑在第 2 季作证），和写明季号的一样可靠，照旧比做种数。
+    for (final int? season in <int?>[null, 2]) {
+      test('Show Second Arc - 03 不输给 Show S2 - 03（订阅季 $season）', () async {
+        final result = await check(
+          title: 'Show Second Arc',
+          name: 'Show Second Arc',
+          rival: 'Show S2',
+          season: season,
+          arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+            database,
+            sourceId,
+            title: 'Show Second Arc',
+            entrySeason: 2,
+            files: const <String, (int, int)>{
+              'Show Second Arc - 01.mkv': (2, 1),
+              'Show S02E02.mkv': (2, 2),
+            },
+          ),
+        );
+        expect(result.enqueued, <String>['release-3']);
+        expect(result.seasons, <int?>[2]);
+      });
+    }
+
+    // 刮削时季号照文件名编、条目 id 跟着写上去：季行记着条目，也说明不了条目 Show 就是第 2 季。
+    for (final int? season in <int?>[null, 1]) {
+      for (final String file in <String>['Show S02E', r'Show\Season 02\']) {
+        test('条目 Show，库里只有 $file..，季行记着它（订阅季 $season）：Show - 01 照下', () async {
+          final result = await check(
+            title: 'Show',
+            name: 'Show',
+            season: season,
+            arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+              database,
+              sourceId,
+              title: 'Show',
+              entrySeason: 2,
+              files: <String, (int, int)>{
+                for (int e = 1; e <= 4; e++) '${file}0$e.mkv': (2, e),
+              },
+            ),
+          );
+          expect(result.enqueued, <String>[
+            'release-1',
+            'release-2',
+            'release-3',
+          ]);
+          expect(result.seasons, <int?>[1, 1, 1]);
+        });
+      }
+    }
+
+    for (final int? season in <int?>[null, 1]) {
+      test(
+        '条目 Kyojin，文件用别名 Titan S02E01（订阅季 $season）：Kyojin - 01 照下',
+        () async {
+          final result = await check(
+            title: 'Kyojin',
+            name: 'Kyojin',
+            season: season,
+            arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+              database,
+              sourceId,
+              title: 'Kyojin',
+              entrySeason: 2,
+              files: const <String, (int, int)>{
+                'Titan S02E01.mkv': (2, 1),
+                'Titan S02E02.mkv': (2, 2),
+              },
+            ),
+          );
+          expect(result.enqueued, <String>[
+            'release-1',
+            'release-2',
+            'release-3',
+          ]);
+          expect(result.seasons, <int?>[1, 1, 1]);
+        },
+      );
+
+      test('条目 Show，只有一个文件 Show S02E01、没建合集（订阅季 $season）：放第 1 季', () async {
+        final result = await check(
+          title: 'Show',
+          name: 'Show',
+          season: season,
+          arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+            database,
+            sourceId,
+            title: 'Show',
+            entrySeason: 2,
+            standalone: true,
+            files: const <String, (int, int)>{'Show S02E01.mkv': (2, 1)},
+          ),
+        );
         expect(result.enqueued, <String>[
           'release-1',
           'release-2',
@@ -653,6 +820,100 @@ void main() {
         expect(result.seasons, <int?>[1, 1, 1]);
       });
     }
+
+    for (final int? season in <int?>[null, 2]) {
+      test(
+        '条目 Show，库里只有 Show S02E01、02，站上还有 Show S2 - 03（订阅季 $season）：第 2 季第 3 集不漏',
+        () async {
+          final result = await check(
+            title: 'Show',
+            name: 'Show',
+            rival: 'Show S2',
+            season: season,
+            arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+              database,
+              sourceId,
+              title: 'Show',
+              entrySeason: 2,
+              files: const <String, (int, int)>{
+                'Show S02E01.mkv': (2, 1),
+                'Show S02E02.mkv': (2, 2),
+              },
+            ),
+          );
+          expect(result.enqueued, <String>[
+            if (season == null) ...<String>[
+              'release-1',
+              'release-2',
+              'release-3',
+            ],
+            'rival-3',
+          ]);
+          expect(result.seasons.last, 2);
+        },
+      );
+    }
+
+    for (final (String file, bool recorded) in <(String, bool)>[
+      ('Show Second Arc', true),
+      ('Show Second Arc', false),
+      ('Show', false),
+    ]) {
+      test(
+        '条目 Show Second Arc，文件叫 $file S02E01：下载记录${recorded ? '在，不重下' : '没了，分不开，重下'}',
+        () async {
+          final result = await check(
+            title: 'Show Second Arc',
+            name: 'Show Second Arc',
+            arrange: (FushiDatabase database, int sourceId) async {
+              await scrapedWork(
+                database,
+                sourceId,
+                title: 'Show Second Arc',
+                entrySeason: 2,
+                files: <String, (int, int)>{
+                  '$file S02E01.mkv': (2, 1),
+                  '$file S02E02.mkv': (2, 2),
+                },
+              );
+              if (recorded) {
+                await legacyJobs(
+                  database,
+                  sourceId,
+                  title: 'Show Second Arc',
+                  name: 'Show Second Arc',
+                  number: 2,
+                );
+              }
+            },
+          );
+          expect(result.enqueued, <String>[
+            if (!recorded) ...<String>['release-1', 'release-2'],
+            'release-3',
+          ]);
+        },
+      );
+    }
+
+    test('整部剧叫 Show、要第 2 季：Show - 03 仍输给 Show S2 - 03', () async {
+      final result = await check(
+        title: 'Show',
+        name: 'Show',
+        rival: 'Show S2',
+        season: 2,
+        arrange: (FushiDatabase database, int sourceId) => scrapedWork(
+          database,
+          sourceId,
+          title: 'Show',
+          seriesCard: true,
+          files: const <String, (int, int)>{
+            'Show S02E01.mkv': (2, 1),
+            'Show S02E02.mkv': (2, 2),
+          },
+        ),
+      );
+      expect(result.enqueued, <String>['rival-3']);
+    });
 
     test('旧目录里有一集已重刮到第 1 季：只说明它自己，同目录没有依据的 01、02 按真的第 5 季算', () async {
       final result = await check(
@@ -702,6 +963,7 @@ void main() {
             database,
             sourceId,
             title: 'Babylon 5',
+            seriesCard: true,
             files: const <String, (int, int)>{'Babylon 5 S05E01.mkv': (5, 1)},
           );
           await database.upsertVideoDownloadSubscriptionItem(

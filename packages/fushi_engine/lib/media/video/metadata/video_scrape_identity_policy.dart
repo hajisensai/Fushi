@@ -8,6 +8,8 @@ library;
 import 'dart:math' as math;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/external_video.dart'
+    show normalizeVideoPath;
 import 'package:fushi_engine/media/video/metadata/anidb_udp_file_client.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart'
     show AniDbVideoMetadataProvider;
@@ -457,6 +459,29 @@ Map<String, LocalEpisodeKey> videoScrapeFileKeys(
   return keys;
 }
 
+/// 各成员写着的作品名（归一化后），文件名没写的取所在目录名。末尾带裸数字的不算：去掉数字的那
+/// 半截只是解析出来的，不是谁写着的。
+Set<String> videoScrapeFileTitles(VideoSourceScrapeWork work) {
+  final Set<String> titles = <String>{};
+  for (final VideoBookRow member in work.members) {
+    final String path = normalizeVideoPath(
+      storedPathNamingText(member.videoPath),
+    );
+    final ParsedMediaName file = FilenameParser.parse(p.posix.basename(path));
+    if (file.trailingSeason != null) continue;
+    titles.add(
+      TitleNormalizer.normalize(
+        file.title.trim().isEmpty
+            ? FilenameParser.parse(
+                p.posix.basename(p.posix.dirname(path)),
+              ).title
+            : file.title,
+      ),
+    );
+  }
+  return titles..remove('');
+}
+
 /// 判定季号线索用的证据。随刮削推进补全：搜索前只有本地标题与已有绑定，拿到主源资料、
 /// 续季条目、TMDB 补充之后各再判一次，每次都从文件原始编号重新判，结论只看当时的全部证据。
 class VideoSeasonEvidence {
@@ -466,6 +491,7 @@ class VideoSeasonEvidence {
     this.indexedTitles = const <String>{},
     this.held = const <String, VideoHeldSeason>{},
     this.pins = const <String, (int, int)>{},
+    this.fileTitles = const <String>{},
   });
 
   /// 作品就是凭这个名字认出来的。
@@ -482,6 +508,9 @@ class VideoSeasonEvidence {
 
   /// 用户指定了季集的文件 → 指定的 (季, 集)。
   final Map<String, (int, int)> pins;
+
+  /// 这一批文件自己写着的作品名，见 [videoScrapeFileTitles]。
+  final Set<String> fileTitles;
 }
 
 /// 一个文件现在绑在哪一季，以及那次绑定凭的是什么。
@@ -692,7 +721,8 @@ bool judgeMappedSeason(Iterable<bool> fits, {required bool contested}) {
 ///    `Show 2nd Season`）、离线标题索引、作品赖以认出来的本地标题；或主源条目（一条 = 一季）
 ///    自己的标题就写着这个季号。末尾裸数字只认资料的正名（[WorkNames]，下载侧同一份）。
 /// 2. **确定不是**：带着数字的整串本身就是作品名（`Babylon 5`），只认主源条目的
-///    正名；正名对不上就是未定，别名列着哪一种都说明不了（续作的叫法常列在整部剧的别名里）。从属于年份的「第 N 季」、
+///    正名；正名是别的写法、里面有这个数（`怪獣8号`），而 TMDB 的季表里没有那一季的也是——除非
+///    同一批文件里另有去掉数字的同名作品（`X` 与 `X 2`），那说的是两部；正名对不上就是未定，别名列着哪一种都说明不了（续作的叫法常列在整部剧的别名里）。从属于年份的「第 N 季」、
 ///    隔着一层作品目录的数字在解析路径时就已经排除。
 /// 3. **未定**：名字对不上不等于第 1 季，缩写、收藏夹、归档目录看起来一样。线索不丢，搜索
 ///    照样带着它；暂按哪一季由强到弱：
@@ -758,10 +788,29 @@ VideoSeasonJudgement judgeVideoSeasons(
       ? inferredVideoWorkSeason(primary)
       : null;
 
+  // TMDB 的季表随作品详情一次给全；别的主源一个条目一季，说明不了没有哪一季。
+  final Set<int> listed = primary?.provider == VideoMetadataProviderKind.tmdb
+      ? <int>{
+          for (final VideoMetadataSeason season in primary!.seasons)
+            season.seasonNumber,
+        }
+      : const <int>{};
+
   /// true / false = 核对得出，null = 未定。
   bool? isSeason(VideoSeasonHint hint) {
     if (hint.season == 1 || entrySeason == hint.season) return true;
-    if (!hint.marked) return names.isSeasonNumber(hint.title, hint.season);
+    if (!hint.marked) {
+      return names.isSeasonNumber(hint.title, hint.season) ??
+          // 正名里就有这个数，资料里又没有那一季，也没有去掉数字的另一部：没有别的可能了。
+          (listed.contains(1) &&
+                  !listed.contains(hint.season) &&
+                  !evidence.fileTitles.contains(
+                    TitleNormalizer.normalize(hint.title),
+                  ) &&
+                  names.mentions(hint.season)
+              ? false
+              : null);
+    }
     return owners.contains(TitleNormalizer.normalize(hint.title)) ? true : null;
   }
 

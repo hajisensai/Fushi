@@ -188,6 +188,20 @@ void _trailingNumber(_Harness Function() harness) {
       });
     }
 
+    // 正名里有这个数、季表里又没有那一季：确定是作品名，不参与撞号，写明第 1 季的那份也不把它推走。
+    for (final String title in <String>['怪獣8号', 'カイジュウ八号']) {
+      test('$title：Kaiju No. 8 - 01 与 S01E01 同时在库 → 不推到第 8 季', () async {
+        await scrape(
+          <String>['[Sub] Kaiju No. 8 - 01', 'Kaiju No. 8 S01E01'],
+          title: title,
+          seasonCount: 2,
+        );
+        final _Harness h = harness();
+        expect(await h.boundKeys(), <String>['S1E1 ← book-0']);
+        expect(h.notes.where((String n) => n.contains('写着第')), isEmpty);
+      });
+    }
+
     // 正名里碰巧有别的数、或碰巧同一个数：都只是线索，和第 1 季撞号就按写着的季号。
     for (final (String title, String name) in <(String, String)>[
       ('86―エイティシックス―', '86 EIGHTY-SIX'),
@@ -206,6 +220,27 @@ void _trailingNumber(_Harness Function() harness) {
           for (int e = 1; e <= 3; e++) 'S1E$e ← book-${e - 1}',
           for (int e = 1; e <= 3; e++) 'S2E$e ← book-${e + 2}',
         ]);
+      });
+    }
+
+    // 季表里还没有第 2 季，但同一批文件里另有去掉数字的 X：说的是两部，不能断定 2 是作品名。
+    for (final String first in <String>['[Sub] X - 0', 'X/0']) {
+      test('第2の人生（季表只有第 1 季）：$first 与 X 2 同时在库 → 第 1 季是 X 的', () async {
+        await scrape(
+          <String>[
+            for (int e = 1; e <= 3; e++) '[Sub] X 2 - 0$e',
+            for (int e = 1; e <= 3; e++) '$first$e',
+          ],
+          title: '第2の人生',
+          seasonCount: 1,
+        );
+        expect(await harness().boundKeys(), <String>[
+          for (int e = 1; e <= 3; e++) 'S1E$e ← book-${e + 2}',
+        ]);
+        expect(
+          harness().notes.where((String n) => n.contains('写着第')),
+          hasLength(1),
+        );
       });
     }
 

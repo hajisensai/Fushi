@@ -5,13 +5,12 @@
 /// 都说不上话才看号码。
 library;
 
-import 'dart:math' as math;
-
 import 'package:fushi_core/fushi_core.dart'
     show isGenericVideoEpisodeTitle, kMediaServerEpisodeIdProvider;
 import 'package:fushi_engine/media/video/metadata/video_metadata_merge.dart'
     show TmdbSeasonSlice;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_engine/media/video/scraper/work_names.dart';
 
 /// 库里的一个正片季：资料源那边的条目 id、集数（0 = 不知道）。
 typedef StoredSeasonEntry = ({String? id, int episodes});
@@ -23,15 +22,46 @@ Set<int> videoEntrySeasonsOf(Map<int, String?> entryIds, String entryId) =>
         if (entry.value == entryId) entry.key,
     };
 
-/// 作品的条目 [entryId] 是卡片上的第几季：[videoEntrySeasonsOf] 里最早的一季。一季一个条目的资料源
-/// （MAL / AniDB / AniList / Bangumi），卡片的季号跟着文件编、多季展开时续作也排进来，条目自己不
-/// 一定是第 1 季。null = 没有哪一季记着它。
+/// 作品的条目 [entryId] 是卡片上的第几季。[entryIds] = 正片季 → 那一季的条目 id，没记的为 null；
+/// [names] 是作品的正名。一季一个条目的资料源（MAL / AniDB / AniList / Bangumi），卡片的季号跟着
+/// 文件编、多季展开时续作也排进来，条目自己不一定是第 1 季。依次看：
 ///
-/// `videoScrapeEntrySeason` 是给新卡片定季号；这里读的是卡片定下来以后的结果，刮削核对上一轮、
-/// 下载认发布编号都问它。
-int? videoEntrySeasonOf(Map<int, String?> entryIds, String entryId) {
-  final Set<int> own = videoEntrySeasonsOf(entryIds, entryId);
-  return own.isEmpty ? null : own.reduce(math.min);
+/// 1. 季行记着它的 id。两季记着同一个 id 时取作品名带着的那一季（`Show 2`），名字没说的取最早的。
+///    卡片只有这一季、又不是第 1 季时，季号是照文件名编的（条目 `Show`，库里只有 `Show S02E01`），id
+///    是跟着写上去的：作品名没带着它、也没有文件作证（[holding]），就说不出；
+/// 2. 没有哪一季记着它（旧版本刮的、补充资料给的季行没有 id）：绑着作品自己的文件的那一季
+///    （[holding]），没有就是作品名带着的那一季。记着别的条目的季不算；卡片上只有一季也不说明什么，
+///    条目 `Show` 的库里可能只放了第 2 季的文件。
+///
+/// null = 说不出。`videoScrapeEntrySeason` 是给新卡片定季号；这里读的是卡片定下来以后的结果，
+/// 刮削核对上一轮、下载认发布编号都问它。
+int? videoEntrySeasonOf(
+  Map<int, String?> entryIds,
+  String entryId,
+  WorkNames names, {
+  Set<int> holding = const <int>{},
+}) {
+  final List<int> own = videoEntrySeasonsOf(entryIds, entryId).toList()..sort();
+  if (own.isNotEmpty) {
+    final int first = own.first;
+    if (entryIds.length == 1 &&
+        first != 1 &&
+        !holding.contains(first) &&
+        !names.carries(first)) {
+      return null;
+    }
+    return own.length == 1
+        ? own.single
+        : own.where(names.carries).firstOrNull ?? own.first;
+  }
+  final List<int> unnamed = <int>[
+    for (final MapEntry<int, String?> entry in entryIds.entries)
+      if (entry.value == null) entry.key,
+  ]..sort();
+  final List<int> held = unnamed.where(holding.contains).toList();
+  return held.length == 1
+      ? held.single
+      : unnamed.where(names.carries).firstOrNull;
 }
 
 /// [StoredVideoCard.locate] 的结果：[key] = 认得出来的新位置。[conflict] = 认不出来，而新卡片上
