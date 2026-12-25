@@ -87,6 +87,7 @@ Directory _distDir(
       jsonEncode(<String, Object?>{
         'batch': n,
         'node': b.node,
+        if (b.node.startsWith('win-')) 'platform': 'windows',
         'purpose': b.purpose,
         'paths': b.suites.keys.toList(),
         'exitCode': b.outcome == 'infra' ? null : (failed ? 1 : 0),
@@ -94,11 +95,9 @@ Directory _distDir(
         'ms': 10,
       }),
     );
-    if (b.outcome == 'ok' || b.outcome == 'failed') {
-      File(
-        '${dir.path}/${b.purpose == 'rerun' ? 'rerun' : 'batch'}-$n.${b.node}.jsonl',
-      ).writeAsStringSync('${_events(b.suites).join('\n')}\n');
-    }
+    File(
+      '${dir.path}/${b.purpose == 'rerun' ? 'rerun' : 'batch'}-$n.${b.node}.jsonl',
+    ).writeAsStringSync('${_events(b.suites).join('\n')}\n');
   }
   File('${dir.path}/batches.jsonl').writeAsStringSync(journal.toString());
   File('${dir.path}/run.log').writeAsStringSync(runLog);
@@ -573,6 +572,148 @@ void main() {
       expect(r.subject, 'packages/fushi_core/test/a_test.dart');
       expect(r.why, contains('node-dependent: green on self-mac'));
       expect(gateNeedsBaseRun(h, h.red.single), isFalse);
+    });
+
+    group('only its machine\'s fault (BUG-6861)', () {
+      const Map<String, String?> red = <String, String?>{'a1': 'x'};
+      const Map<String, String?> green = <String, String?>{'a1': null};
+      GateDistRun runs(
+        List<
+          (String node, String purpose, String outcome, Map<String, String?> t)
+        >
+        of,
+      ) => readGateDistRun(
+        _distDir(<
+          ({
+            String node,
+            String purpose,
+            String outcome,
+            Map<String, Map<String, String?>> suites,
+          })
+        >[
+          for (final (
+                String node,
+                String purpose,
+                String outcome,
+                Map<String, String?> t,
+              )
+              in of)
+            (
+              node: node,
+              purpose: purpose,
+              outcome: outcome,
+              suites: <String, Map<String, String?>>{'test/a_test.dart': t},
+            ),
+        ]),
+        filtered: false,
+      );
+      GateRedKind judged(GateDistRun head) => classifyTestReds(
+        item: 'tests',
+        head: head,
+        base: const <String, GateDistRun?>{},
+        absentAtBase: const <String>{},
+      ).single.kind;
+      final List<(String, String, String, Map<String, String?>)> cleared =
+          <(String, String, String, Map<String, String?>)>[
+            ('win-1', 'first', 'failed', red),
+            for (int i = 0; i < 3; i++) ('win-2', 'rerun', 'ok', green),
+          ];
+
+      test('three greens on the twin clear it, and it does not block', () {
+        final GateDistRun h = runs(cleared);
+        expect(judged(h), GateRedKind.machine);
+        final GateRed r = classifyTestReds(
+          item: 'tests',
+          head: h,
+          base: const <String, GateDistRun?>{},
+          absentAtBase: const <String>{},
+        ).single;
+        expect(GateRed.fromJson(r.toJson()).kind, GateRedKind.machine);
+        expect(
+          GateRed.fromJson(<String, Object?>{
+            ...r.toJson(),
+            'kind': 'of a later build',
+          }).kind,
+          GateRedKind.fresh,
+        );
+      });
+
+      test('red in the run this one stands in for: red at this commit', () {
+        const Set<String> again = <String>{'test/a_test.dart'};
+        final GateDistRun later = runs(cleared);
+        expect(
+          judged(
+            runs(<(String, String, String, Map<String, String?>)>[
+              ('cloud-1', 'first', 'failed', red),
+            ]).replaced(again, later),
+          ),
+          GateRedKind.fresh,
+        );
+        expect(
+          judged(
+            runs(<(String, String, String, Map<String, String?>)>[
+              ('cloud-1', 'first', 'failed', red),
+              ('self-mac', 'rerun', 'failed', red),
+            ]).replaced(again, runs(const [])).replaced(again, later),
+          ),
+          GateRedKind.fresh,
+        );
+        expect(
+          judged(
+            runs(<(String, String, String, Map<String, String?>)>[
+              ('cloud-1', 'first', 'ok', green),
+            ]).replaced(again, later),
+          ),
+          GateRedKind.machine,
+        );
+      });
+
+      test('a re-run the scheduler calls failed is no green, whatever its '
+          'events say', () {
+        expect(
+          judged(
+            runs(<(String, String, String, Map<String, String?>)>[
+              ...cleared,
+              ('win-2', 'rerun', 'failed', green),
+            ]),
+          ),
+          GateRedKind.fresh,
+        );
+      });
+
+      test('a run that broke off after the test had failed is red, one that '
+          'broke off before says nothing', () {
+        expect(
+          judged(
+            runs(<(String, String, String, Map<String, String?>)>[
+              ...cleared,
+              ('win-2', 'first', 'ignored', red),
+            ]),
+          ),
+          GateRedKind.fresh,
+          reason: 'a second copy',
+        );
+        for (final String purpose in <String>['rerun', 'first']) {
+          expect(
+            judged(
+              runs(<(String, String, String, Map<String, String?>)>[
+                ...cleared,
+                ('win-2', purpose, 'infra', red),
+              ]),
+            ),
+            GateRedKind.fresh,
+          );
+          expect(
+            judged(
+              runs(<(String, String, String, Map<String, String?>)>[
+                ...cleared,
+                ('win-2', purpose, 'infra', const <String, String?>{}),
+              ]),
+            ),
+            GateRedKind.machine,
+          );
+        }
+      });
     });
 
     test('a suite that never started is not attributable: new even when '

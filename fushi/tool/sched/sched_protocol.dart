@@ -580,7 +580,12 @@ const int kSchedProtocol = 1;
 /// 73: the small jobs of somebody writing code go before the merge gate's,
 /// within a share of the slots' time (sched_quick.dart). The scheduler tells
 /// them by their estimates; message fields unchanged.
-const int kSchedGeneration = 73;
+///
+/// 74: a dist job runs a red suite again on other
+/// machines, one at a time, until it is red once more or shown to be its
+/// machine's own (dist_node_fault.dart, BUG-6861). All on the client's side;
+/// message fields unchanged.
+const int kSchedGeneration = 74;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

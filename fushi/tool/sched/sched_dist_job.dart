@@ -20,6 +20,7 @@ import 'dart:io';
 import 'dart:math';
 
 import '../test_flow/dist_coverage.dart';
+import '../test_flow/dist_node_fault.dart';
 import '../test_flow/dist_plan.dart';
 import '../test_flow/dist_results.dart';
 import '../test_flow/dist_stall_recovery.dart';
@@ -48,6 +49,8 @@ import 'sched_model.dart';
 import 'sched_proc.dart' show kLocalMaxCommandChars;
 import 'sched_suites.dart';
 import 'sched_work.dart';
+import 'sched_worker_config.dart'
+    show DistConfigError, DistWorkerConfig, DistWorkerKind, readDistWorkers;
 
 export 'sched_suites.dart';
 
@@ -439,9 +442,13 @@ class SchedTestPlan {
     required this.units,
     required this.weights,
     this.excluded = const <String>[],
+    this.spawning = const <String>{},
   });
 
   final List<DistUnit> units;
+
+  /// The suites whose own source starts processes ([distSuiteSpawns]).
+  final Set<String> spawning;
 
   /// Suites the run's `--exclude-tags` leaves nothing of
   /// ([distSuiteExcludedWhole]): not placed, not requested.
@@ -587,8 +594,24 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
     ),
     weights: weights,
     excluded: excluded,
+    spawning: <String>{
+      for (final MapEntry<String, String> s in sources.entries)
+        if (distSuiteSpawns(s.value)) s.key,
+    },
   );
 }
+
+final RegExp _spawns = RegExp(
+  r'\bProcess\.(?:run|runSync|start)\b|\bStepProcesses\b|\bresolveBash\b|'
+  r'\bkillProcessTree\b|\bchrome\b',
+  caseSensitive: false,
+);
+
+/// Whether a suite of [source] starts processes itself: the class of tests a
+/// machine slow at starting them, or a session that may not do what their
+/// children need, gets wrong (DistNodeFault.spawns). By what it says, not
+/// through what it imports: a hint for placing it, never for judging it.
+bool distSuiteSpawns(String source) => _spawns.hasMatch(source);
 
 /// [DistEntryScan] over the checkout at [repoRoot].
 DistEntryScan schedEntryScan(String repoRoot) => DistEntryScan((String path) {
@@ -657,12 +680,14 @@ class _RunLog {
     required int? exitCode,
     required String outcome,
     int? peakMb,
+    DistPlatform? platform,
   }) {
     if (_closed) return;
     final Map<String, Object?> entry = <String, Object?>{
       'batch': batch,
       'task': task,
       'node': node,
+      if (platform != null) 'platform': platform.name,
       'purpose': purpose,
       'units': paths.length,
       'paths': paths,
@@ -770,6 +795,8 @@ Future<int> runSchedTestJob(
   void Function(String line)? err,
   SchedLocalExecutor? local,
   SchedSourceMaker source = schedJobSource,
+  Map<String, DistPlatform> platforms = const <String, DistPlatform>{},
+  File? faults,
 }) async {
   final String runId = schedRunId();
   final Directory dir = Directory(
@@ -842,6 +869,8 @@ Future<int> runSchedTestJob(
             capMb: heavyLocalJobCapMb(spec.localCapMb),
           ),
       log: log,
+      platforms: platforms,
+      faults: faults,
     ).run();
   } finally {
     log.close();
@@ -869,8 +898,41 @@ void _printPlan(_RunLog log, List<DistUnit> units) {
 
 enum _Purpose { first, retry, rerun }
 
+/// A red suite of the first runs, and what its re-runs said so far.
+class _Red {
+  _Red(this.unit, this.run);
+
+  final DistUnit unit;
+  final DistSuiteRun run;
+
+  /// Every other run of the suite that came to a verdict.
+  final List<DistSuiteRun> others = <DistSuiteRun>[];
+
+  /// Re-runs that said nothing: no fair run, or the failing test not run.
+  int wasted = 0;
+
+  /// The machines the re-run out now is kept off besides the red one.
+  Set<String> spared = <String>{};
+
+  /// No machine but one already green can take it: that one again.
+  bool sameAgain = false;
+
+  /// No other machine of its platform can take it.
+  bool noTwin = false;
+
+  /// Set once nothing more is asked for it, and why when that is not in
+  /// [judgeNodeRed]'s words.
+  bool closed = false;
+  String? gaveUp;
+
+  DistNodeVerdict get verdict => judgeNodeRed(run, others);
+}
+
+/// A red suite's re-runs that may come to nothing before it stays red.
+const int _kMaxWasted = 2;
+
 class _Unit {
-  _Unit(this.id, this.unit, this.purpose, {this.redOn, int? origin})
+  _Unit(this.id, this.unit, this.purpose, {this.red, int? origin})
     : origin = origin ?? id;
 
   final int id;
@@ -880,8 +942,8 @@ class _Unit {
   final DistUnit unit;
   final _Purpose purpose;
 
-  /// Rerun: the node the suite was red on.
-  final String? redOn;
+  /// Rerun: the red it is for.
+  final _Red? red;
 
   SchedUnit get sched => SchedUnit(
     id: id,
@@ -925,6 +987,8 @@ class _TestJob {
     required this.source,
     required this.local,
     required this.log,
+    required this.platforms,
+    required this.faults,
   }) : filtered = distTestFilterActive(spec.flutterArgs);
 
   final SchedClient client;
@@ -935,6 +999,12 @@ class _TestJob {
   final SchedLocalExecutor local;
   final _RunLog log;
   final bool filtered;
+
+  /// The platform of each other node, by name; one missing is not known.
+  final Map<String, DistPlatform> platforms;
+
+  /// The ledger of reds that were a machine's own; null: none is kept.
+  final File? faults;
 
   late final SchedJobHandle _handle;
   final Map<int, _Unit> _units = <int, _Unit>{};
@@ -973,7 +1043,14 @@ class _TestJob {
   /// Every local task's whole handling (run, localDone, journal, result).
   final Set<Future<void>> _localFlows = <Future<void>>{};
   Future<String?>? _prepared;
-  bool _rerunsAsked = false;
+
+  /// The red suites being looked into; null before the first runs are in.
+  List<_Red>? _reds;
+
+  /// By suite: its runs that are no result here but had a test of it fail
+  /// before they broke off ([_speaksAgainst]).
+  final Map<String, List<DistSuiteRun>> _broken =
+      <String, List<DistSuiteRun>>{};
   String? _lastQueued;
   final Stopwatch _wall = Stopwatch();
   final Completer<int> _end = Completer<int>();
@@ -1053,14 +1130,14 @@ class _TestJob {
     return code;
   }
 
-  _Unit _add(DistUnit u, _Purpose purpose, {String? redOn, int? origin}) {
-    final _Unit unit = _Unit(
-      _nextUnit++,
-      u,
-      purpose,
-      redOn: redOn,
-      origin: origin,
-    );
+  DistPlatform? _platformOf(String node) => node == kSchedLocalNode
+      ? distHostPlatform()
+      : SchedCloudProvider.ofNode(node) != null
+      ? DistPlatform.linux
+      : platforms[node];
+
+  _Unit _add(DistUnit u, _Purpose purpose, {_Red? red, int? origin}) {
+    final _Unit unit = _Unit(_nextUnit++, u, purpose, red: red, origin: origin);
     _units[unit.id] = unit;
     _pending.add(unit.id);
     return unit;
@@ -1128,6 +1205,28 @@ class _TestJob {
     final _RemoteTask? t = _remote.remove(e.task);
     if (t == null) return;
     log.say('[${e.node}] batch ${t.batch}: no result (${e.why})');
+    if (t.lines.isNotEmpty) {
+      final bool rerun = _isRerun(t.units);
+      File(
+        '${log.dir.path}/${rerun ? 'rerun' : 'batch'}-${t.batch}.${e.node}.jsonl',
+      ).writeAsStringSync('${t.lines.join('\n')}\n');
+      _speaksAgainst(
+        t.units,
+        DistBatchResult(
+          batchId: t.batch,
+          worker: e.node,
+          files: <String>[
+            for (final int id in t.units)
+              if (_units.containsKey(id)) _path(id),
+          ],
+          exitCode: -1,
+          lines: t.lines,
+          elapsed: DateTime.now().difference(t.start),
+          infraError: e.why,
+          filtered: filtered,
+        ),
+      );
+    }
     log.batch(
       batch: t.batch,
       task: e.task,
@@ -1141,8 +1240,27 @@ class _TestJob {
       end: DateTime.now(),
       exitCode: null,
       outcome: 'infra',
+      platform: _platformOf(e.node),
     );
     _owe(t.units);
+  }
+
+  /// Batch [r] is no result (it broke off, or is a second copy), but a test
+  /// that failed in it did fail at this commit: that suite's red is no
+  /// machine's own.
+  void _speaksAgainst(List<int> ids, DistBatchResult r) {
+    for (final int id in ids) {
+      final _Unit? u = _units[id];
+      if (u == null) continue;
+      if (DistSuiteRun.brokenOff(
+            r,
+            u.unit.path,
+            platform: _platformOf(r.worker),
+          )
+          case final DistSuiteRun run) {
+        (u.red?.others ?? (_broken[u.unit.path] ??= <DistSuiteRun>[])).add(run);
+      }
+    }
   }
 
   void _remoteDone(SchedRemoteDone e) {
@@ -1429,6 +1547,7 @@ class _TestJob {
       '$base.jsonl',
     ).writeAsStringSync(lines.isEmpty ? '' : '${lines.join('\n')}\n');
     final bool live = ids.any(_pending.contains);
+    if (!live || r.infraError != null) _speaksAgainst(ids, r);
     final String? failure = r.failure;
     log.batch(
       batch: batch,
@@ -1447,6 +1566,7 @@ class _TestJob {
           ? 'ok'
           : 'failed',
       peakMb: peakMb,
+      platform: _platformOf(node),
     );
     if (!live) {
       // A copy of units that already have a result (the daemon's
@@ -1480,22 +1600,18 @@ class _TestJob {
     if (rerun) {
       for (final int id in ids) {
         if (!_pending.remove(id)) continue;
-        final _Unit u = _units[id]!;
-        final DistRerunOutcome outcome = r.infraError != null
-            ? DistRerunOutcome.rerunInfra
-            : failure != null && failedSuitesOf(r).contains(u.unit.path)
-            ? DistRerunOutcome.redOnBoth
-            : DistRerunOutcome.onlyOriginal;
+        final _Red red = _units[id]!.red!;
+        final DistRerunOutcome outcome = _rerunSaid(red, r);
         _reruns.add(
           DistRerun(
-            path: u.unit.path,
-            redOn: u.redOn!,
+            path: red.run.suite,
+            redOn: red.run.node,
             rerunOn: node,
             outcome: outcome,
           ),
         );
         log.say(
-          '[$node] re-run of ${u.unit.path} (red on ${u.redOn}): '
+          '[$node] re-run of ${red.run.suite} (red on ${red.run.node}): '
           '${outcome.name}',
         );
       }
@@ -1640,11 +1756,7 @@ class _TestJob {
           }
           log.say('  ${u.unit.path}: no other node for its retry (${e.why})');
         case _Purpose.rerun:
-          _notRerun.add((
-            path: u.unit.path,
-            redOn: u.redOn!,
-            why: 'no other machine may run it (${e.why})',
-          ));
+          _noRerunNode(u.red!, e.why);
       }
     }
     _advance();
@@ -1654,48 +1766,214 @@ class _TestJob {
   /// first results are in, and ends the job once those are in too.
   void _advance() {
     if (_over || _pending.isNotEmpty || _localTasks.isNotEmpty) return;
-    if (!_rerunsAsked) {
-      _rerunsAsked = true;
-      if (_askReruns()) return;
-    }
+    if (_askReruns()) return;
     unawaited(_finish());
   }
 
-  /// Every red suite once more on another node, for the report only (the
-  /// verdict comes from the first run). False when none is asked for.
+  List<_Red> _firstReds() {
+    final List<_Red> reds = <_Red>[
+      for (final DistBatchResult r in _results)
+        for (final String path in failedSuitesOf(r))
+          if (_unitOf(r, path) case final DistUnit u)
+            _Red(u, DistSuiteRun.of(r, path, platform: _platformOf(r.worker))),
+    ];
+    // Red in two first runs (it runs on two platforms): each speaks against
+    // the other.
+    for (final _Red red in reds) {
+      red.others.addAll(<DistSuiteRun>[
+        for (final _Red o in reds)
+          if (!identical(o, red) && o.run.suite == red.run.suite) o.run,
+        ...?_broken[red.run.suite],
+      ]);
+    }
+    if (reds.length > kDistMaxReruns) {
+      final String why =
+          '${reds.length} red suites (re-runs only up to $kDistMaxReruns)';
+      for (final _Red red in reds) {
+        red
+          ..closed = true
+          ..gaveUp = why;
+        _notRerun.add((path: red.run.suite, redOn: red.run.node, why: why));
+      }
+    }
+    return reds;
+  }
+
+  /// One more run of every red suite not settled yet, away from the machine it
+  /// was red on: until it is red again, or green as often as it takes for the
+  /// red to be that machine's own (dist_node_fault.dart), or nobody can say.
+  /// One at a time per suite, so that each is a batch of its own, and a real
+  /// red costs one. False when none is asked for.
   bool _askReruns() {
-    final List<({DistUnit unit, String redOn})> red =
-        <({DistUnit unit, String redOn})>[];
-    for (final DistBatchResult r in _results) {
-      for (final String path in failedSuitesOf(r)) {
-        final DistUnit? u = _unitOf(r, path);
-        if (u != null) red.add((unit: u, redOn: r.worker));
-      }
-    }
-    if (red.isEmpty) return false;
-    if (red.length > kDistMaxReruns) {
-      for (final ({DistUnit unit, String redOn}) r in red) {
-        _notRerun.add((
-          path: r.unit.path,
-          redOn: r.redOn,
-          why: '${red.length} red suites (re-runs only up to $kDistMaxReruns)',
-        ));
-      }
-      return false;
-    }
+    final List<_Red> open = <_Red>[
+      for (final _Red red in _reds ??= _firstReds())
+        if (!red.closed && (red.others.isEmpty || red.verdict.open)) red,
+    ];
+    if (open.isEmpty) return false;
     final List<_Unit> asked = <_Unit>[
-      for (final ({DistUnit unit, String redOn}) r in red)
-        _add(r.unit, _Purpose.rerun, redOn: r.redOn),
+      for (final _Red red in open)
+        _add(
+          _pinRerun(red)
+              ? DistUnit(
+                  path: red.unit.path,
+                  weightMs: red.unit.weightMs,
+                  platform: red.run.platform,
+                  capabilities: red.unit.capabilities,
+                  memHeavy: red.unit.memHeavy,
+                  guessed: red.unit.guessed,
+                )
+              : red.unit,
+          _Purpose.rerun,
+          red: red,
+        ),
     ];
     log.say(
-      're-running ${asked.length} red suite(s) on another machine for '
-      'classification',
+      're-running ${asked.length} red suite(s) on another machine: is the red '
+      'the code\'s or the machine\'s',
     );
+    // A unit has one node to avoid per message: the others go ahead of it, so
+    // that they are known before it can be placed.
+    for (final _Unit u in asked) {
+      final _Red red = u.red!;
+      red.spared = red.sameAgain
+          ? <String>{}
+          : <String>{for (final DistSuiteRun g in red.verdict.greens) g.node};
+      for (final String node in red.spared) {
+        _handle.more(const <SchedUnit>[], avoid: <int, String>{u.id: node});
+      }
+    }
     _handle.more(
       <SchedUnit>[for (final _Unit u in asked) u.sched],
-      avoid: <int, String>{for (final _Unit u in asked) u.id: u.redOn!},
+      avoid: <int, String>{for (final _Unit u in asked) u.id: u.red!.run.node},
     );
     return true;
+  }
+
+  /// Whether [red]'s next run has to be on its own platform, where alone a
+  /// green counts. Not the first of a suite red here: the one other machine of
+  /// this platform may be off, and a real red need not wait for it to be found
+  /// red anywhere.
+  bool _pinRerun(_Red red) =>
+      red.run.platform != null &&
+      !red.noTwin &&
+      (red.others.isNotEmpty ||
+          (red.run.node != kSchedLocalNode &&
+              red.run.platform == distHostPlatform()));
+
+  DistRerunOutcome _rerunSaid(_Red red, DistBatchResult r) {
+    if (r.infraError != null) {
+      if (!red.verdict.open) return DistRerunOutcome.redOnBoth;
+      _wasted(red, 'the re-run on ${r.worker} came to nothing');
+      return DistRerunOutcome.rerunInfra;
+    }
+    final DistSuiteRun run = DistSuiteRun.of(
+      r,
+      red.run.suite,
+      platform: _platformOf(r.worker),
+    );
+    final int before = red.verdict.greens.length;
+    red.others.add(run);
+    // An integration test is minutes per run, and no merge waits on one.
+    if (spec.itest) red.closed = true;
+    if (!run.ok) return DistRerunOutcome.redOnBoth;
+    final DistNodeVerdict now = red.verdict;
+    if (now.open && now.greens.length == before) {
+      if (run.platform == red.run.platform) {
+        _wasted(red, 'the failing test did not run on ${r.worker}');
+      } else if (red.noTwin) {
+        red.closed = true;
+      }
+    }
+    return DistRerunOutcome.onlyOriginal;
+  }
+
+  void _wasted(_Red red, String why) {
+    if (++red.wasted < _kMaxWasted) return;
+    red
+      ..closed = true
+      ..gaveUp = why;
+  }
+
+  /// The scheduler has no node for [red]'s re-run: one it was green on again,
+  /// or, for the report, one of any platform; else it stays red.
+  void _noRerunNode(_Red red, String why) {
+    if (red.spared.isNotEmpty) {
+      red.sameAgain = true;
+      return;
+    }
+    if (!red.noTwin && red.run.platform != null && red.others.isEmpty) {
+      red
+        ..noTwin = true
+        ..gaveUp = 'no other ${red.run.platform!.name} machine may run it';
+      return;
+    }
+    red
+      ..closed = true
+      ..gaveUp ??= 'no other machine may run it ($why)';
+    if (red.others.isEmpty) {
+      _notRerun.add((
+        path: red.run.suite,
+        redOn: red.run.node,
+        why: 'no other machine may run it ($why)',
+      ));
+    }
+  }
+
+  /// What every red suite came to, for the report; the ones that were their
+  /// machine's own go into the ledger.
+  ({List<DistRedVerdict> verdicts, List<String> repeated}) _judgeReds() {
+    final List<_Red> reds = _reds ?? const <_Red>[];
+    final List<DistNodeFault> found = <DistNodeFault>[
+      for (final _Red red in reds)
+        if (red.verdict case final DistNodeVerdict v when v.nodeOnly)
+          DistNodeFault(
+            atUs: DateTime.now().microsecondsSinceEpoch,
+            commit: source?.snapshot.commit ?? '',
+            suite: distFaultSuite(spec.package, red.run.suite),
+            node: red.run.node,
+            kind: red.run.kind!.name,
+            error: red.run.error,
+            greenOn: <String>[for (final DistSuiteRun g in v.greens) g.node],
+            spawns: plan.spawning.contains(red.run.suite),
+          ),
+    ];
+    final File? ledger = faults;
+    List<String> repeated = const <String>[];
+    if (ledger != null && found.isNotEmpty) {
+      try {
+        appendNodeFaults(ledger, found);
+      } on FileSystemException catch (e) {
+        log.say('could not write ${ledger.path}: $e');
+      }
+      final Set<String> mine = <String>{
+        for (final DistNodeFault f in found) f.suite,
+      };
+      repeated = distRepeatedFaults(<DistNodeFault>[
+        for (final DistNodeFault f in readNodeFaults(
+          ledger,
+          sinceUs: DateTime.now()
+              .subtract(kDistFaultRepeatWindow)
+              .microsecondsSinceEpoch,
+        ))
+          if (mine.contains(f.suite)) f,
+      ]);
+    }
+    return (
+      verdicts: <DistRedVerdict>[
+        for (final _Red red in reds)
+          if (red.verdict case final DistNodeVerdict v)
+            (
+              path: red.run.suite,
+              redOn: red.run.node,
+              nodeOnly: v.nodeOnly,
+              why:
+                  '${v.why}'
+                  '${v.nodeOnly || !v.open || red.gaveUp == null ? '' : '; ${red.gaveUp}'}',
+              error: red.run.error,
+            ),
+      ],
+      repeated: repeated,
+    );
   }
 
   /// The placement of [path] that batch [r] ran.
@@ -1767,7 +2045,7 @@ class _TestJob {
       if (u.purpose == _Purpose.rerun) {
         _notRerun.add((
           path: u.unit.path,
-          redOn: u.redOn!,
+          redOn: u.red!.run.node,
           why: 'the job ended before the re-run came back',
         ));
       } else {
@@ -1803,6 +2081,8 @@ class _TestJob {
         ),
       );
     }
+    final ({List<DistRedVerdict> verdicts, List<String> repeated}) judged =
+        _judgeReds();
     final String summary =
         renderDistSummary(
           verdict: verdict,
@@ -1813,6 +2093,8 @@ class _TestJob {
         renderDistFollowUp(
           reruns: _reruns,
           notRerun: _notRerun,
+          verdicts: judged.verdicts,
+          repeated: judged.repeated,
           skips: <DistPlatformSkip>[
             for (final DistBatchResult r in _results) ...platformSkipsOf(r),
           ],
@@ -1831,6 +2113,13 @@ class _TestJob {
       );
     }
     final String? failure = verdict.failure;
+    final bool machineOnly =
+        verdict.notRun.isEmpty &&
+        judged.verdicts.isNotEmpty &&
+        judged.verdicts.every((DistRedVerdict v) => v.nodeOnly) &&
+        verdict.failedBatches.every(
+          (DistBatchResult r) => r.infraError == null,
+        );
     final int code = schedTestExitCode(verdict, stalled: _stalled);
     log.say(
       code == kSchedUnplaceableExit || code == kSchedHopelessExit
@@ -1850,7 +2139,8 @@ class _TestJob {
                 '${verdict.leftToCi.isEmpty ? '' : '; ${verdict.leftToCi.length} suite(s) not run here, no worker can run them (left to CI): '
                           '${verdict.leftToCi.take(5).map((DistNoWorker n) => '${n.unit.path} needs ${n.unit.label}').join(', ')}'}'
           : 'DIST TEST VERDICT: FAILED - $failure '
-                '(tests completed: ${verdict.testsCompleted})',
+                '(tests completed: ${verdict.testsCompleted})'
+                '${machineOnly ? '; every red is its machine\'s own, see "Red suites re-run on another machine"' : ''}',
     );
     _end.complete(code);
   }
@@ -2300,4 +2590,22 @@ Future<_SingleOutcome> _singleRound(
   handle.cancel();
   await sub.cancel();
   return outcome;
+}
+
+/// The platform of each other machine of the workers config at [path], by
+/// name; none without a config that can be read.
+Map<String, DistPlatform> distWorkerPlatforms(String? path) {
+  if (path == null) return const <String, DistPlatform>{};
+  try {
+    return <String, DistPlatform>{
+      for (final DistWorkerConfig w in readDistWorkers(
+        File(path).readAsStringSync(),
+      ))
+        if (w.kind != DistWorkerKind.local) w.name: w.platform,
+    };
+  } on DistConfigError {
+    return const <String, DistPlatform>{};
+  } on FileSystemException {
+    return const <String, DistPlatform>{};
+  }
 }
