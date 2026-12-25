@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T08:34:42Z",
+ "generatedAt": "2026-12-25T08:48:34Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "046a4d05296871042b4cbf0b38a6cf059a151516",
-  "seq": 40304
+  "sha": "04c4430a164cf4058231ee89227457f4e76e9792",
+  "seq": 40332
  },
  "builds": [
   {
@@ -136,9 +136,11 @@
   }
  ],
  "pending": {
-  "headSha": "046a4d05296871042b4cbf0b38a6cf059a151516",
-  "headSeq": 40304,
+  "headSha": "04c4430a164cf4058231ee89227457f4e76e9792",
+  "headSeq": 40332,
   "prs": [
+   5836,
+   5847,
    5841
   ],
   "direct": [
@@ -151,19 +153,19 @@
   "platforms": {
    "android": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51753797572"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51757849946"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51753797641"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51757849925"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51753797641"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51757849925"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51753797641"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51757849925"
    }
   }
  },
@@ -195,6 +197,15 @@
    "deletions": 2696,
    "labels": []
   },
+  "5836": {
+   "number": 5836,
+   "title": "集成第三批：调度器（Codex 备用、测速修正）与漫画 OCR",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T08:47:54Z",
+   "additions": 6888,
+   "deletions": 719,
+   "labels": []
+  },
   "5839": {
    "number": 5839,
    "title": "启用更新清单签名：内置主备公钥",
@@ -220,6 +231,15 @@
    "mergedAt": "2026-12-25T08:16:29Z",
    "additions": 1675,
    "deletions": 682,
+   "labels": []
+  },
+  "5847": {
+   "number": 5847,
+   "title": "子代理不再前台轮询、不再把活拆碎（BUG-6785）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T08:43:16Z",
+   "additions": 683,
+   "deletions": 112,
    "labels": []
   }
  }
