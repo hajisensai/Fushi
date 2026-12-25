@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "version": "3.4.2-debug.40369",
-  "tag": "v3.4.2-debug.40369+ba104f1",
+  "version": "3.4.2-debug.40390",
+  "tag": "v3.4.2-debug.40390+295e2d6",
   "channel": "debug",
   "prerelease": true,
-  "releaseSequence": 40369,
-  "notes": "Automated desktop debug-channel build from develop @ ba104f1. Push releases are always prerelease and never Latest.",
+  "releaseSequence": 40390,
+  "notes": "Automated desktop debug-channel build from develop @ 295e2d6. Push releases are always prerelease and never Latest.",
   "assets": [
     {
       "name": "fushi-3.4.2-debug.40343-62af789-debug.apk",
@@ -58,13 +58,13 @@
       "dbSchemaVersion": 192
     },
     {
-      "name": "fushi-3.4.2-debug.40369-windows-setup.exe",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40369-windows-setup.exe",
-      "releaseSequence": 40369,
-      "tag": "v3.4.2-debug.40369+ba104f1",
-      "version": "3.4.2-debug.40369",
-      "size": 316499408,
-      "sha256": "dbdbab1702b0c0aa97d86ed85e8fc95a0f09ac75f128075ef836b14ac3f7062b",
+      "name": "fushi-3.4.2-debug.40390-windows-setup.exe",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.40390-windows-setup.exe",
+      "releaseSequence": 40390,
+      "tag": "v3.4.2-debug.40390+295e2d6",
+      "version": "3.4.2-debug.40390",
+      "size": 316496304,
+      "sha256": "15735c71e5af6c8ab448c95b35b8a0eb09b40ffcd8bd14d2646c73325f1e678c",
       "dbSchemaVersion": 192
     }
   ]
