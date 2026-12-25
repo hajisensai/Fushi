@@ -1423,16 +1423,18 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   void _selectPlugins() => _selectSection(MusicLibrarySection.plugins);
 
   /// 顶栏行（页签 + 动作组 + 导入钮）；[secondary] 只在页头大字顶栏里给。
-  Widget _buildChromeBar({Widget? secondary}) => FushiFloatingChromeBar(
-    tabs: _buildTopTabs(),
-    slot: _actionsSlot,
-    secondary: secondary,
-    trailing: libraryImportChromeButton(
-      selected: _importOpen,
-      onTap: _toggleImport,
-      focusIdPrefix: 'music-library-view',
-    ),
-  );
+  Widget _buildChromeBar({Widget? secondary, bool secondaryInline = false}) =>
+      FushiFloatingChromeBar(
+        secondaryInline: secondaryInline,
+        tabs: _buildTopTabs(),
+        slot: _actionsSlot,
+        secondary: secondary,
+        trailing: libraryImportChromeButton(
+          selected: _importOpen,
+          onTap: _toggleImport,
+          focusIdPrefix: 'music-library-view',
+        ),
+      );
 
   /// 一级「曲库 / 在线」两组（与书 / 漫画 / 视频 / 游戏库壳同一分法）：在线组只有一个
   /// 成员时以它命名，否则叫「在线」（[LibrarySectionGroup.online]）。
@@ -1796,7 +1798,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       // 工具区），与改前逐像素相同。
       materialBuilder: (BuildContext context) {
         final Widget? groupTabs = _buildSubTabsBody();
-        final Widget? secondary = groupTabs != null && recommendTabs != null
+        // 封面网格：在线组的页签与来源下拉并成一排，放得下就跟在「曲库 / 在线」后面
+        // （2026-12-25 定稿）；拼贴布局照旧分两行排在大字下面。
+        final bool inline =
+            !_importOpen &&
+            musicLibrarySectionGroupOf(_section) ==
+                LibrarySectionGroup.online &&
+            !musicRecommendPosterMode(context);
+        final Widget? secondary = inline
+            ? _inlineOnlineTabs(groupTabs, sourceMenu: floats)
+            : groupTabs != null && recommendTabs != null
             ? Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1808,11 +1819,34 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           controller: _chrome,
           child: FushiFloatingChromeOverlay(
             masthead: true,
-            chrome: _buildChromeBar(secondary: secondary),
+            chrome: _buildChromeBar(
+              secondary: secondary,
+              secondaryInline: inline,
+            ),
             child: body,
           ),
         );
       },
+    );
+  }
+
+  /// 封面网格下在线组的一排：分区页签 + 推荐页的来源下拉（[sourceMenu]）。
+  Widget? _inlineOnlineTabs(Widget? groupTabs, {required bool sourceMenu}) {
+    final Widget? menu = sourceMenu
+        ? musicRecommendSourceMenu(
+            sources: _recommendSources,
+            selected: _recommendSource,
+            onSelect: _selectRecommendSource,
+          )
+        : null;
+    if (groupTabs == null || menu == null) return groupTabs ?? menu;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 12,
+      children: <Widget>[
+        Flexible(child: groupTabs),
+        menu,
+      ],
     );
   }
 

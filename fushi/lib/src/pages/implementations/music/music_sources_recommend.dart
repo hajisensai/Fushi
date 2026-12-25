@@ -121,6 +121,46 @@ Widget musicRecommendSourceTabs({
   );
 }
 
+/// 封面网格版式的来源筛选：一枚「全部来源 ▾」下拉，与「推荐 / 来源 / 插件」页签同排
+/// （[FushiFloatingChromeBar.secondaryInline]）。选项 key 与页签 / 胶囊同一套
+/// （`music-recommend-source-<key | all>`）。
+Widget musicRecommendSourceMenu({
+  required List<MusicOnlineSource> sources,
+  required String? selected,
+  required ValueChanged<String?> onSelect,
+}) {
+  final String current =
+      musicRecommendEffectiveSource(sources, selected) ??
+      kMusicRecommendAllSources;
+  final List<({String value, String label})> options =
+      <({String value, String label})>[
+        (value: kMusicRecommendAllSources, label: t.music_search_source_all),
+        for (final MusicOnlineSource s in sources)
+          (value: s.key, label: s.name),
+      ];
+  return FushiPopupMenuButton<String>.labeled(
+    key: const ValueKey<String>('music-recommend-source-menu'),
+    label: options
+        .firstWhere((({String value, String label}) o) => o.value == current)
+        .label,
+    initialValue: current,
+    onSelected: (String v) =>
+        onSelect(v == kMusicRecommendAllSources ? null : v),
+    itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+      for (final ({String value, String label}) o in options)
+        FushiPopupMenuItem<String>(
+          key: ValueKey<String>(
+            'music-recommend-source-'
+            '${o.value == kMusicRecommendAllSources ? 'all' : o.value}',
+          ),
+          value: o.value,
+          label: o.label,
+          selected: o.value == current,
+        ),
+    ],
+  );
+}
+
 /// Apple 版来源胶囊行（[AppleMusicSourcePills]）：全部 + 每个来源，胶囊 key 与
 /// M3E 页签同一套（`music-recommend-source-<key | all>`）；本机不跑插件、经互联
 /// 中继用别的设备的插件时，插件胶囊带「电脑」小标。
@@ -428,6 +468,7 @@ class _ServerShelfState extends State<_ServerShelf> {
         key: ValueKey<String>(
           'music-recommend-view-all-${widget.browser.serverId}',
         ),
+        quiet: !widget.sliver,
         kind: MusicSectionActionKind.viewAll,
         label: t.music_sources_view_all,
         onPressed: widget.onViewAll,
