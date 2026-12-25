@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/fushi_swipe_action_row.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -376,22 +377,25 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       Builder(
-                        builder: (BuildContext buttonContext) =>
-                            FushiIconButtonControl(
+                        builder: (BuildContext buttonContext) {
+                          void open() {
+                            final RenderBox box =
+                                buttonContext.findRenderObject()! as RenderBox;
+                            _showTagMenu(
+                              tag,
+                              box.localToGlobal(box.size.center(Offset.zero)),
+                            );
+                          }
+
+                          return FushiMenuPressHold(
+                            onOpen: open,
+                            child: FushiIconButtonControl(
                               tooltip: t.shelf_toolbar_more,
                               icon: const FushiIcon(FushiIcons.more),
-                              onPressed: () {
-                                final RenderBox box =
-                                    buttonContext.findRenderObject()!
-                                        as RenderBox;
-                                _showTagMenu(
-                                  tag,
-                                  box.localToGlobal(
-                                    box.size.center(Offset.zero),
-                                  ),
-                                );
-                              },
+                              onPressed: open,
                             ),
+                          );
+                        },
                       ),
                       if (!searching)
                         FushiReorderableDragHandle(

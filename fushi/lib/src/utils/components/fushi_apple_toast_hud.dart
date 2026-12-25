@@ -115,7 +115,10 @@ class FushiAppleNotice extends StatelessWidget {
     // 类型色走（中性就是灰字），带动作时改用 [_panel]。
     final bool plain =
         type == GlassToastType.info || type == GlassToastType.neutral;
+    // [GlassToast] 不能走系统模糊，弹在 WebView 上时也用 [_panel]。
+    final bool overPlatformView = FushiOverPlatformView.of(context);
     if (text == null ||
+        overPlatformView ||
         backgroundColor != null ||
         textColor != null ||
         (plain && action != null)) {
@@ -188,6 +191,7 @@ class FushiAppleNotice extends StatelessWidget {
       liveRegion: true,
       child: GlassContainer(
         useOwnLayer: true,
+        platformViewBackdrop: FushiOverPlatformView.of(context),
         quality: fushiGlassQuality(context, prominent: true),
         settings: fushiDialogGlassSettings(context, tint: backgroundColor),
         shape: const LiquidRoundedSuperellipse(borderRadius: 24),

@@ -136,7 +136,10 @@ Future<ExitCode> runCtlCommand({
   try {
     final CtlAction? action = spec.run;
     if (action != null && (spec.runWhen?.call(context) ?? true)) {
-      return await action(context, connect, io);
+      return await action(context, () {
+        context.rejectUnread();
+        return connect();
+      }, io);
     }
     request = spec.request(context);
     final CtlTransport transport = await connect();

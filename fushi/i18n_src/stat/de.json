@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "Gewählter Zeitraum",
   "stat_reading_speed": "Lesegeschwindigkeit",
+  "stat_reading_speed_basis": "Nur Lesen · $chars / $time",
   "stat_recent_active": "Aktive Tage (7T)",
   "stat_refresh": "Aktualisieren",
   "stat_session_delete": "Sitzung löschen",

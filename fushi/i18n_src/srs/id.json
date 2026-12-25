@@ -1941,6 +1941,7 @@
   "srs_trust_confirm_title": "Percayai $device?",
   "srs_trust_device_id": "ID perangkat $id",
   "srs_trust_first_seen": "Pertama terlihat $time",
+  "srs_trust_history_held": "Sampai Anda memercayainya, kartu dan riwayat ulasan yang dibawanya dari versi lama, beserta gambar dan audionya, tidak disinkronkan ke perangkat ini.",
   "srs_trust_pending_body": "Perangkat ini pertama kali menyinkronkan setelah pustaka ini sudah berisi data. Edit dan ulasannya diterapkan; ${deletes} penghapusan dan ${purges} penghapusan permanennya ditahan sampai Anda mengonfirmasi bahwa perangkat ini milik Anda.",
   "srs_trust_rejected_body": "Anda menolak perangkat ini. ${deletes} penghapusan dan ${purges} penghapusan permanennya tetap ditahan di perangkat ini; perubahan lainnya tetap disinkronkan.",
   "srs_trust_rejected_toast": "$device ditolak; penghapusannya tetap ditahan",

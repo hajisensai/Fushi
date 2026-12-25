@@ -17,6 +17,7 @@ import 'package:fushi_server/src/backup/server_backup_status.dart';
 import 'package:fushi_server/src/backup/server_backup_store.dart';
 import 'package:fushi_server/src/config/server_backup_config.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
@@ -58,8 +59,8 @@ class BackupModule extends CliModule {
         'yes',
         negatable: false,
         help: tr(
-          'restore：确认用备份替换当前数据（旧数据挪到 <data_dir>.pre-restore-<时间>/）',
-          'restore: confirm replacing the current data with the backup (old data is moved to <data_dir>.pre-restore-<time>/)',
+          'restore：确认用备份替换当前数据（旧数据挪到 <data_dir>/pre-restore/<时间>/）',
+          'restore: confirm replacing the current data with the backup (old data is moved to <data_dir>/pre-restore/<time>/)',
         ),
       )
       // 不能叫 `config`（可取反 flag）：子命令自己的同名项会盖住顶层的 `--config <路径>`，
@@ -124,11 +125,14 @@ class BackupModule extends CliModule {
   String get usage => tr(
     '''
 backup create -o <file> [--no-documents] [--force] [--json]
-    整机备份：数据库快照 + 配置 + 数据目录（serve 在跑时用 ctl backup create）
+    整机备份：数据库快照 + 配置 + 数据目录（serve 在跑时用 ctl backup create）；下载来的模型不进备份
 backup restore <file> --yes [--no-config] [--source-data-dir <dir>] [--json]
-    从备份还原（须先停服）；旧数据挪到 <data_dir>.pre-restore-<时间>/，不删除；backups/、设备复制来的备份、
-    以及备份不含 documents/ 时的 documents/ 原地留着（其中的词典、手动 .torrent 与续传状态换成包里的）。
-    回到旧版：先用当前程序还原「更新前」备份，再装回旧版
+    从备份还原（须先停服）；旧数据挪到 <data_dir>/pre-restore/<时间>/，不删除；backups/、设备复制来的备份、
+    以及备份不含 documents/ 时的 documents/ 原地留着（其中的词典、手动 .torrent 与续传状态换成包里的）；
+    设备复制来的备份在链接那头时拷一份过来，原件不动。
+    空间不够、或要挪开的目录自己是挂载点时拒绝，什么都不改；书放在另一块大盘上的完整还原：先把配置里的 data_dir
+    改成那块盘上的新目录
+    回到旧版：先用当前程序在原来的 data_dir 上还原「更新前」备份，别启动，再装回旧版
 backup status [--json]
     自动备份的计划、上次结果与 <data>/backups/ 里的备份（手动 / 自动 / 更新前）
 backup run [--if-due] [--json]
@@ -137,12 +141,17 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
     看 / 改自动备份计划（须先停服；serve 在跑时用 WebUI 或 ctl backup schedule）''',
     '''
 backup create -o <file> [--no-documents] [--force] [--json]
-    Full backup: database snapshot + config + data directory (use ctl backup create while serve is running)
+    Full backup: database snapshot + config + data directory (use ctl backup create while serve is running);
+    downloaded models are not included
 backup restore <file> --yes [--no-config] [--source-data-dir <dir>] [--json]
-    Restore from a backup (stop the server first); old data is moved to <data_dir>.pre-restore-<time>/ and not deleted;
+    Restore from a backup (stop the server first); old data is moved to <data_dir>/pre-restore/<time>/ and not deleted;
     backups/, backups copied by devices and (when the backup has no documents/) documents/ stay in place
-    (its dictionaries, manually added .torrent files and resume state are replaced by the archive's).
-    To go back to an older version: restore the pre-update backup with the current program, then reinstall the old one
+    (its dictionaries, manually added .torrent files and resume state are replaced by the archive's);
+    device backups behind a link are copied in and the originals left alone.
+    Refuses without changing anything when there is not enough space or a folder it has to move is a mount point;
+    for a full restore when the books live on a separate large disk, first set data_dir to a new folder on that disk
+    To go back to an older version: restore the pre-update backup into the same data_dir with the current program,
+    do not start it, then reinstall the old one
 backup status [--json]
     Automatic backup schedule, last result and the backups in <data>/backups/ (manual / automatic / pre-update)
 backup run [--if-due] [--json]
@@ -194,22 +203,18 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
       );
     }
     final File output = File(p.absolute(outPath));
-    if (output.existsSync() && !(command['force'] as bool)) {
-      return io.fail(
-        kExitFailure,
-        tr(
-          '已存在: ${output.path}（加 --force 覆盖）',
-          'Already exists: ${output.path} (add --force to overwrite)',
-        ),
-      );
-    }
+    final bool force = command['force'] as bool;
+    final ExitCode? refused = refuseCliOutputs(io, <String>[
+      output.path,
+    ], force: force);
+    if (refused != null) return refused;
     return ctx.withRuntime((ServerRuntime rt) async {
-      if (p.isWithin(rt.config.dataDir, output.path)) {
+      if (isInsideServerBackupSource(rt.config.dataDir, output.path)) {
         return io.fail(
           kExitUsage,
           tr(
-            '输出文件不能放在数据目录里: ${output.path}',
-            'The output file cannot be inside the data directory: ${output.path}',
+            '输出文件不能放在数据目录里（或它链接到的目录里）: ${output.path}',
+            'The output file cannot be inside the data directory (or a folder it links to): ${output.path}',
           ),
         );
       }
@@ -229,23 +234,49 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
           ),
         );
       }
-      final File written = await createServerBackup(
-        db: rt.db,
-        dataDir: rt.config.dataDir,
-        configFile: rt.configFile,
-        output: output,
-        includeDocuments: command['documents'] as bool,
+      final ExitCode? failed = await writeCliOutputs(
+        io,
+        <String>[output.path],
+        force: force,
+        produce: (List<File> drafts) async {
+          await createServerBackup(
+            db: rt.db,
+            dataDir: rt.config.dataDir,
+            configFile: rt.configFile,
+            output: drafts.single,
+            includeDocuments: command['documents'] as bool,
+          );
+          return null;
+        },
       );
-      final int bytes = await written.length();
+      if (failed != null) return failed;
+      final int bytes = await output.length();
+      final ServerBackupManifest manifest = readServerBackupManifest(output);
       if (io.json) {
-        io.writeJson(<String, Object?>{'file': written.path, 'bytes': bytes});
+        io.writeJson(<String, Object?>{
+          'file': output.path,
+          'bytes': bytes,
+          'omittedModels': manifest.omittedModels,
+          'skippedLinks': manifest.skippedLinks,
+        });
       } else {
         io.out.writeln(
           tr(
-            '已备份 → ${written.path}（$bytes 字节）',
-            'Backed up -> ${written.path} ($bytes bytes)',
+            '已备份 → ${output.path}（$bytes 字节）',
+            'Backed up -> ${output.path} ($bytes bytes)',
           ),
         );
+        if (manifest.omittedModels.isNotEmpty) {
+          io.out.writeln(
+            tr(
+              '没有带上能重新下载的模型：${manifest.omittedModels.join('、')}。',
+              'Models that can be downloaded again are not included: ${manifest.omittedModels.join(', ')}.',
+            ),
+          );
+        }
+        if (manifest.skippedLinks.isNotEmpty) {
+          io.out.writeln(_skippedLinksNotice(manifest));
+        }
         io.out.writeln(
           tr(
             '备份里有配置文件（admin_token / 凭据），请当密钥保管。',
@@ -324,6 +355,8 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
           '${x.describe()}\nStop serve before restoring.',
         ),
       );
+    } on ServerDataLockUnavailableException catch (x) {
+      return io.fail(kExitUnavailable, x.describe());
     }
     try {
       final ServerRestoreResult r = await restoreServerBackup(
@@ -341,6 +374,10 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
           'previousConfig': r.previousConfig?.path,
           'keptDocuments': r.keptDocuments,
           'keptDeviceBackups': r.keptDeviceBackups,
+          'deviceBackupsCopiedFrom': r.deviceBackupsCopiedFrom,
+          'missingModels': r.missingModels,
+          'skippedLinks': r.manifest.skippedLinks,
+          'replacedLinks': r.replacedLinks,
         });
       } else {
         io.out.writeln(
@@ -368,13 +405,20 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
         if (r.keptDocuments) {
           io.out.writeln(
             tr(
-              '这份备份不含 documents/：现有的 documents/（书 / 封面 / 有声书 / 下载）原地留着，没有挪走；'
-                  '其中的词典、手动添加的 .torrent 与续传状态换成了备份里的。',
+              '这份备份不含 documents/：现有的 documents/（书 / 封面 / 有声书 / 下载）原地留着，没有挪走。',
               'This backup does not contain documents/: the existing documents/ (books / covers / audiobooks / downloads) '
-                  'stays in place and was not moved; its dictionaries, manually added .torrent files and resume state '
-                  'were replaced by the ones in the backup.',
+                  'stays in place and was not moved.',
             ),
           );
+          // documents/ 整个没跟进去的包里连这些也没有。
+          if (!r.manifest.skippedLinks.contains('documents')) {
+            io.out.writeln(
+              tr(
+                '其中的词典、手动添加的 .torrent 与续传状态换成了备份里的。',
+                'Its dictionaries, manually added .torrent files and resume state were replaced by the ones in the backup.',
+              ),
+            );
+          }
         } else if (!r.manifest.includesDocuments) {
           io.out.writeln(
             tr(
@@ -383,11 +427,41 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
             ),
           );
         }
-        if (r.keptDeviceBackups) {
+        if (r.deviceBackupsCopiedFrom case final String from) {
+          io.out.writeln(
+            tr(
+              '已配对设备复制来的备份在链接那头，拷了一份进数据目录；原件还在 $from，确认无误后可删除。',
+              'Backups copied here by paired devices were behind a link and have been copied into the data folder; '
+                  'the originals are still in $from; delete them once you are sure.',
+            ),
+          );
+        } else if (r.keptDeviceBackups) {
           io.out.writeln(
             tr(
               '已配对设备复制来的备份留在数据目录里，没有挪走。',
               'Backups copied here by paired devices stay in the data folder and were not moved.',
+            ),
+          );
+        }
+        for (final MapEntry<String, String> link in r.replacedLinks.entries) {
+          io.out.writeln(
+            tr(
+              '${link.key} 原来是指向 ${link.value} 的链接，现在是数据目录里的真实目录；${link.value} 里的东西没有动。',
+              '${link.key} used to be a link to ${link.value} and is now a real folder in the data directory; '
+                  'nothing inside ${link.value} was touched.',
+            ),
+          );
+        }
+        if (r.manifest.skippedLinks.isNotEmpty) {
+          io.out.writeln(
+            '${_skippedLinksNotice(r.manifest)}${tr('本机现在还在的原样留着。', ' Whatever is there now was left as it is.')}',
+          );
+        }
+        if (r.missingModels.isNotEmpty) {
+          io.out.writeln(
+            tr(
+              '这些模型不在备份里，本机也没有，要用得重新下载：${r.missingModels.join('、')}。',
+              'These models are not in the backup and not on this machine; download them again to use them: ${r.missingModels.join(', ')}.',
             ),
           );
         }
@@ -580,6 +654,8 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
             '${x.describe()}\nWhile serve is running, use the WebUI Backups page or fushi_server ctl backup schedule.',
           ),
         );
+      } on ServerDataLockUnavailableException catch (x) {
+        return io.fail(kExitUnavailable, x.describe());
       }
       try {
         // 拿到锁之后重读一次，别盖掉期间别人写进去的改动。
@@ -672,3 +748,8 @@ void writeServerBackupStatus(StringSink o, ServerBackupStatus st) {
     );
   }
 }
+
+String _skippedLinksNotice(ServerBackupManifest manifest) => tr(
+  '这些链接没有跟进去，它们指向的内容不在备份里：${manifest.skippedLinks.join('、')}。',
+  'These links were not followed, so what they point to is not in the backup: ${manifest.skippedLinks.join(', ')}.',
+);

@@ -143,7 +143,7 @@ final int Function(Pointer<Utf16>, int) _setFileAttributes = _kernel32
 
 /// 文件属性；取不到返回 null（随后的删除自己会给出真实的失败原因）。
 int? _windowsAttributes(String path) {
-  final Pointer<Utf16> native = _windowsLiteralPath(path).toNativeUtf16();
+  final Pointer<Utf16> native = windowsLiteralPath(path).toNativeUtf16();
   try {
     final int attributes = _getFileAttributes(native);
     return attributes == _kInvalidFileAttributes ? null : attributes;
@@ -153,7 +153,7 @@ int? _windowsAttributes(String path) {
 }
 
 void _setWindowsAttributes(String path, int attributes) {
-  final Pointer<Utf16> native = _windowsLiteralPath(path).toNativeUtf16();
+  final Pointer<Utf16> native = windowsLiteralPath(path).toNativeUtf16();
   try {
     _setFileAttributes(native, attributes);
   } finally {
@@ -163,7 +163,7 @@ void _setWindowsAttributes(String path, int attributes) {
 
 /// 带扩展长度前缀的绝对路径：原盘常埋在很深的发布目录里，不带前缀的 Win32 调用到
 /// 260 字符为止，`dart:io` 自己的删除则没有这个限制。
-String _windowsLiteralPath(String path) {
+String windowsLiteralPath(String path) {
   if (path.startsWith(r'\\?\')) return path;
   final String absolute = p.windows.normalize(File(path).absolute.path);
   return absolute.startsWith(r'\\')

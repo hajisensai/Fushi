@@ -84,7 +84,8 @@ String galLineTtsErrorText(Object error) => switch (error) {
     'provider_unavailable' => t.audiobook_tts_failure_unsupported,
     _ => t.gal_line_tts_no_voice,
   },
-  _ => t.audiobook_tts_failure_bad_response,
+  // 播放器打不开、读写出错这类本机问题，不是服务返回了坏音频。
+  _ => t.audiobook_studio_failure_internal,
 };
 
 class GalHookTextOverlayController extends ChangeNotifier

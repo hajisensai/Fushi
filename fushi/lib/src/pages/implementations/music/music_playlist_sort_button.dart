@@ -29,6 +29,7 @@ FushiIconButton musicPlaylistSortButton({
     key: const ValueKey<String>('music-playlist-sort'),
     icon: FushiIcons.sort,
     tooltip: '${t.sort_by}: ${musicPlaylistSortLabel(current)}',
+    opensMenu: true,
     onTap: () async {
       final BuildContext? at = FushiActionOrigin.current;
       if (at == null) return;

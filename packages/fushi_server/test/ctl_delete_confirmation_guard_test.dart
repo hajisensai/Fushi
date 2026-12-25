@@ -1,8 +1,10 @@
 import 'package:args/args.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_server/src/cli.dart' show buildFushiServerCliParser;
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/cli_modules.dart';
+import 'package:fushi_server/src/commands/cli_positionals.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
 import 'package:test/test.dart';
 
@@ -97,7 +99,8 @@ void main() {
 
   test('离线命令：用法里带删除动词的每一条都写着 --yes', () {
     final RegExp verb = RegExp(
-      r'(?<![\w-])(rm|remove|delete|forget|purge|clear)(?= <)',
+      r'(?<![\w-])(rm|remove|delete|forget|revoke|purge|clear)(?= <)'
+      r'|(?<=leaderboard )logout',
     );
     final List<String> found = <String>[];
     for (final String language in <String>['zh', 'en']) {
@@ -112,6 +115,36 @@ void main() {
         }
       }
     }
-    expect(found, hasLength(greaterThanOrEqualTo(4)), reason: '$found');
+    expect(found, hasLength(greaterThanOrEqualTo(6)), reason: '$found');
+  });
+
+  test('离线的删除 / 吊销都登记成 CliPositionals.deletes，参数表里有 --yes', () {
+    final Set<String> deletes = <String>{
+      for (final MapEntry<String, CliPositionals> e in kCliPositionals.entries)
+        if (e.value.deletes) e.key,
+    };
+    expect(deletes, <String>{
+      'dict rm',
+      'leaderboard logout',
+      'pair revoke',
+      'sync forget',
+    });
+    final ArgParser root = buildFushiServerCliParser();
+    for (final String label in deletes) {
+      ArgParser parser = root;
+      for (final String word in label.split(' ')) {
+        parser = parser.commands[word] ?? parser;
+      }
+      expect(parser.options, contains('yes'), reason: label);
+    }
+    // 用法里的删除动词都要在上面那份里。
+    final RegExp verb = RegExp(
+      r'(\S+) (rm|remove|delete|forget|revoke|purge|clear) <',
+    );
+    for (final CliModule module in kCliModules) {
+      for (final RegExpMatch m in verb.allMatches(module.usage)) {
+        expect(deletes, contains('${m[1]} ${m[2]}'));
+      }
+    }
   });
 }

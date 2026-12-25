@@ -84,7 +84,7 @@ void main() {
 
   test('每条唤出 / 切换入口在栏关掉时都被拦住', () {
     for (final String sig in <String>[
-      'void _toggleChromeFromShortcut() {',
+      'void _toggleControlBar() {',
       'void _toggleChrome() {',
     ]) {
       expect(

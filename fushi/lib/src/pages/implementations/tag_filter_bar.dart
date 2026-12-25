@@ -553,6 +553,8 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
     // 菜单面板），不再手拼 MenuStyle。有「筛选 / 标签」组时升级成「排序与筛选」菜单：各组带小标题、组间分隔。
     return FushiMenuAnchor(
       controller: _sortMenu,
+      // 有「视图」面板时点按去的是面板，不是这份菜单。
+      pressToOpen: widget.onOpenViewSheet == null,
       menuChildren: _sortMenuChildren(tokens, selectedTagIds),
       builder: (BuildContext context, MenuController controller, Widget? _) {
         final String tooltip = hasFilter || hasTags

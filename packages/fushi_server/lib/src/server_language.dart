@@ -19,8 +19,8 @@ final RegExp _languageLine = RegExp(
 /// 定 CLI 的输出语言：`FUSHI_LANGUAGE` > 配置文件里的 `language`（文件在但没写这一行
 /// = 旧配置，按 [ServerConfig.legacyLanguage]）> 默认英文（还没有配置文件，如 `init`）。
 ///
-/// 在参数解析之前调用，所以自己从 [args] 里找 `--config` / `-c`（缺省
-/// [defaultConfigFileName]），只读 `language:` 一行：配置文件不存在、读不了或写坏了
+/// 在参数解析之前调用，所以自己从 [args] 里找 `--config` / `-c`（重复给时与参数解析一样取最后一个：容器里的包装
+/// 脚本总在最前面垫一个默认路径；缺省 [defaultConfigFileName]），只读 `language:` 一行：配置文件不存在、读不了或写坏了
 /// 都不影响这里，后面真正加载配置时再报错（那条报错也就按这里定的语言出）。
 String resolveServerLanguage(
   List<String> args, {
@@ -46,16 +46,17 @@ String resolveServerLanguage(
 }
 
 String? _configPathFromArgs(List<String> args) {
+  String? path;
   for (int i = 0; i < args.length; i++) {
     final String a = args[i];
-    if (a == '--') return null;
+    if (a == '--') break;
     if (a == '--config' || a == '-c') {
-      return i + 1 < args.length ? args[i + 1] : null;
-    }
-    if (a.startsWith('--config=')) return a.substring('--config='.length);
-    if (a.startsWith('-c') && a.length > 2 && !a.startsWith('--')) {
-      return a.substring(2);
+      if (++i < args.length) path = args[i];
+    } else if (a.startsWith('--config=')) {
+      path = a.substring('--config='.length);
+    } else if (a.startsWith('-c') && a.length > 2) {
+      path = a.substring(2);
     }
   }
-  return null;
+  return path;
 }

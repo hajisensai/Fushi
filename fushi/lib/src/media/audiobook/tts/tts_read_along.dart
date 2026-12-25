@@ -474,9 +474,8 @@ class TtsReadAlong extends ChangeNotifier {
     return (index: index < 0 ? 0 : index, offsetMs: 0);
   }
 
-  static List<File> _filesFor(TtsSynthesisScheduler scheduler) => <File>[
-    for (int i = 0; i < scheduler.length; i++) File(scheduler.audioPathOf(i)),
-  ];
+  static List<File> _filesFor(TtsSynthesisScheduler scheduler) =>
+      TtsSentenceFiles(scheduler);
 
   static List<TtsSentenceAudioSource> _sourcesFor(
     TtsSynthesisScheduler scheduler,

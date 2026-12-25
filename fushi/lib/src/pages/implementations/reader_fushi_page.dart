@@ -2508,8 +2508,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   bool get _topProgressFloating =>
       ReaderFushiSource.instance.topProgressFloating;
 
-  /// TODO-975 决策#3：底栏是否悬浮 == 「点空白处隐藏控制栏」开关。复用既有偏好，
-  /// 不另设开关（单一真相源、消除并列特例）。
+  /// 底栏是否悬浮 == 「悬浮控制栏」开关（偏好键沿用旧名 `tap_empty_hide_chrome`）。
+  /// 它只定栏浮在正文上还是占位置；点空白收放两种形态都响应（[_toggleControlBar]）。
   bool get _bottomBarFloating =>
       ReaderFushiSource.instance.tapEmptyToHideChrome;
 
@@ -4368,7 +4368,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       backgroundColor: _themeBackgroundColor(),
       textColor: _themeTextColor(),
       onTextSelected: _handleTextSelected,
-      onTapEmpty: _toggleChrome,
+      onTapEmpty: _toggleControlBar,
       onChapterChanged: (int section) {
         if (!mounted) return;
         if (section != _currentChapter) {

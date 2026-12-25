@@ -45,4 +45,39 @@ void main() {
       close(inherited);
     }
   }, testOn: 'linux');
+
+  test('BUG-6492：tryLockPosixDirectory 的 null 只表示有人持着，别的原因带错误码抛出', () {
+    final Directory root = Directory.systemTemp.createTempSync('posix_lock_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final String path = root.resolveSymbolicLinksSync();
+    final ProcessDirectoryLock lock = tryLockPosixDirectory(path)!;
+    expect(tryLockPosixDirectory(path), isNull);
+    expect(tryLockProcessDirectory(path), isNull);
+    lock.release();
+    tryLockPosixDirectory(path)!.release();
+    Matcher failsWith(int errno) => throwsA(
+      isA<FileSystemException>()
+          .having(
+            (FileSystemException e) => e.osError?.errorCode,
+            'errno',
+            errno,
+          )
+          .having(
+            (FileSystemException e) => e.osError?.message,
+            'message',
+            isNotEmpty,
+          ),
+    );
+    // ENOENT：不在，不是「有人持着」。
+    expect(() => tryLockPosixDirectory(p.join(path, 'gone')), failsWith(2));
+    final Directory closed = Directory(p.join(path, 'closed'))..createSync();
+    Process.runSync('chmod', <String>['000', closed.path]);
+    addTearDown(() => Process.runSync('chmod', <String>['700', closed.path]));
+    try {
+      closed.listSync();
+    } on FileSystemException {
+      // EACCES（root 不受权限位限制，读得了就不测这一条）。
+      expect(() => tryLockPosixDirectory(closed.path), failsWith(13));
+    }
+  }, testOn: '!windows');
 }

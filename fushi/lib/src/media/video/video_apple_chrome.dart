@@ -6,6 +6,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 // 视频播放器 chrome 的 Apple（iOS / macOS 26 Liquid Glass）形态：对照 AVKit
@@ -114,8 +115,8 @@ class VideoGlassSurface extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    return Stack(
+  Widget build(BuildContext context) => FushiMenuTriggerHost(
+    child: Stack(
       fit: StackFit.passthrough,
       clipBehavior: Clip.none,
       children: <Widget>[
@@ -133,8 +134,8 @@ class VideoGlassSurface extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
+    ),
+  );
 }
 
 /// 底栏玻璃胶囊的几何：距播放区左 / 右 / 底边的距离与高度（逻辑像素）。
@@ -335,28 +336,30 @@ class VideoGlassCircleButton extends StatelessWidget {
       excludeFromSemantics: true,
       child: FushiAppleDarkTier(
         child: Builder(
-          builder: (BuildContext context) => GlassButton.custom(
-            onTap: onPressed ?? () {},
-            enabled: onPressed != null,
-            width: size,
-            height: size,
-            shape: const LiquidOval(),
-            // 玻璃口径与 [VideoChromeGlass] 相同；isStationary 让磨砂档照样模糊
-            // 画面（库对可交互件默认省掉这层模糊）。
-            settings: videoChromeGlassSettings(context),
-            quality: fushiGlassQuality(context),
-            useOwnLayer: true,
-            platformViewBackdrop: fushiGlassOverPlatformView(context),
-            isStationary: true,
-            interactionScale: fushiMotionEnabled(context) ? null : 1,
-            label: tooltip,
-            child:
-                child ??
-                FushiIcon(
-                  icon,
-                  size: iconSize ?? size * 0.46,
-                  color: Colors.white,
-                ),
+          builder: (BuildContext context) => FushiMenuTriggerHost(
+            child: GlassButton.custom(
+              onTap: onPressed ?? () {},
+              enabled: onPressed != null,
+              width: size,
+              height: size,
+              shape: const LiquidOval(),
+              // 玻璃口径与 [VideoChromeGlass] 相同；isStationary 让磨砂档照样模糊
+              // 画面（库对可交互件默认省掉这层模糊）。
+              settings: videoChromeGlassSettings(context),
+              quality: fushiGlassQuality(context),
+              useOwnLayer: true,
+              platformViewBackdrop: fushiGlassOverPlatformView(context),
+              isStationary: true,
+              interactionScale: fushiMotionEnabled(context) ? null : 1,
+              label: tooltip,
+              child:
+                  child ??
+                  FushiIcon(
+                    icon,
+                    size: iconSize ?? size * 0.46,
+                    color: Colors.white,
+                  ),
+            ),
           ),
         ),
       ),

@@ -19,8 +19,10 @@ import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart'
     show FushiAddressRangeSet;
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_backup_config.dart';
+import 'package:fushi_server/src/config/server_config_file.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/config/server_torrent_session_config.dart';
+import 'package:fushi_server/src/config/yaml_scalars.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 import 'package:fushi_cli/cli_output.dart';
@@ -99,6 +101,11 @@ SourceLibraryKind parseServerLibraryRootKind(String raw) {
   );
 }
 
+/// [path] 自己就说得清是哪个目录，不看服务端此刻的工作目录：绝对路径，以及 Windows 上省略盘符的
+/// `\media`（按服务端所在盘解析）。新增库根只收这种；yaml 里已登记的相对路径照旧按工作目录用。
+bool isRootedServerPath(String path) =>
+    p.isAbsolute(path) || p.isRootRelative(path);
+
 /// 一条扫描根：服务端库的来源目录。
 class LibraryRootConfig {
   const LibraryRootConfig({
@@ -138,7 +145,7 @@ class LibraryRootConfig {
       id: raw['id']?.toString() ?? 'lib$index',
       path: path,
       kind: kind,
-      enabled: raw['enabled'] != false,
+      enabled: yamlBool(raw['enabled'], 'libraries[$index].enabled') ?? true,
     );
   }
 
@@ -531,9 +538,11 @@ class ServerConfig {
     return base.copyWith(
       port: _int(map['port']) ?? base.port,
       bind: map['bind']?.toString() ?? base.bind,
-      tls: _bool(map['tls']) ?? base.tls,
+      tls: yamlBool(map['tls'], 'tls') ?? base.tls,
       deviceName: map['device_name']?.toString() ?? base.deviceName,
-      lanRequiresPin: _bool(map['lan_requires_pin']) ?? base.lanRequiresPin,
+      lanRequiresPin:
+          yamlBool(map['lan_requires_pin'], 'lan_requires_pin') ??
+          base.lanRequiresPin,
       libraries: libraries,
       ffmpegPath: map['ffmpeg']?.toString(),
       ffprobePath: map['ffprobe']?.toString(),
@@ -560,15 +569,24 @@ class ServerConfig {
       torrentSession: ServerTorrentSessionConfig.fromYaml(torrentMap),
       publicUrls: _strings(map['public_urls']),
       trustedProxies: _trustedProxies(map['trusted_proxies']),
-      p2p: _bool(map['p2p']) ?? base.p2p,
+      p2p: yamlBool(map['p2p'], 'p2p') ?? base.p2p,
       p2pRelays: _strings(map['p2p_relays']),
-      scanPrune: _bool(map['scan_prune']) ?? base.scanPrune,
-      scanScrape: _bool(map['scan_scrape']) ?? base.scanScrape,
-      profileTransfer: _bool(map['profile_transfer']) ?? base.profileTransfer,
-      remoteUpdate: _bool(map['remote_update']) ?? base.remoteUpdate,
-      leaderboardLink: _bool(map['leaderboard_link']) ?? base.leaderboardLink,
+      scanPrune: yamlBool(map['scan_prune'], 'scan_prune') ?? base.scanPrune,
+      scanScrape:
+          yamlBool(map['scan_scrape'], 'scan_scrape') ?? base.scanScrape,
+      profileTransfer:
+          yamlBool(map['profile_transfer'], 'profile_transfer') ??
+          base.profileTransfer,
+      remoteUpdate:
+          yamlBool(map['remote_update'], 'remote_update') ?? base.remoteUpdate,
+      leaderboardLink:
+          yamlBool(map['leaderboard_link'], 'leaderboard_link') ??
+          base.leaderboardLink,
       lookupChineseScriptVariants:
-          _bool(map['lookup_chinese_script_variants']) ??
+          yamlBool(
+            map['lookup_chinese_script_variants'],
+            'lookup_chinese_script_variants',
+          ) ??
           base.lookupChineseScriptVariants,
       tmdbApiKey: map['tmdb_api_key']?.toString(),
       ai: ServerAiConfig.fromYaml(map['ai']),
@@ -697,7 +715,7 @@ class ServerConfig {
       b.writeln('  library: ${_q(torrentLibraryPath!)}');
     }
     b.writeln('  listen: ${_q(torrentListen)}');
-    torrentSession.writeYaml(b);
+    torrentSession.writeYaml(b, _q);
     if (torrentPeerRoots.isNotEmpty) {
       b.writeln('  peer_roots:');
       for (final String r in torrentPeerRoots) {
@@ -725,10 +743,9 @@ class ServerConfig {
     return b.toString();
   }
 
-  Future<void> save(File file) async {
-    await file.parent.create(recursive: true);
-    await file.writeAsString(toYaml(), flush: true);
-  }
+  /// 写回配置文件：原子替换并收紧权限，见 [writeServerConfigFile]。
+  Future<void> save(File file) =>
+      writeServerConfigFile(file, toYaml(), dataDir: dataDir);
 
   static int? _int(Object? v) => v is int ? v : int.tryParse('${v ?? ''}');
 
@@ -744,15 +761,5 @@ class ServerConfig {
     return s;
   }
 
-  static bool? _bool(Object? v) {
-    if (v is bool) return v;
-    final String s = '${v ?? ''}'.toLowerCase();
-    if (s == 'true') return true;
-    if (s == 'false') return false;
-    return null;
-  }
-
-  /// YAML 双引号字符串（转义反斜杠与引号）。
-  static String _q(String s) =>
-      '"${s.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
+  static String _q(String s) => yamlQuote(s);
 }

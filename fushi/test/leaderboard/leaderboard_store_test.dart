@@ -9,6 +9,8 @@ import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/pre_write_mode_spy.dart';
+
 void main() {
   late Directory root;
 
@@ -34,6 +36,17 @@ void main() {
     lastSyncAt: 999,
     isbnBackfilledAt: 42,
   );
+
+  test('私钥写下去的那一刻文件已经是 0600（BUG-6492）', () async {
+    final PreWriteModeSpy spy = PreWriteModeSpy(root);
+    final LeaderboardStore store = LeaderboardStore(
+      supportRoot: root,
+      profileId: 1,
+    );
+    await IOOverrides.runWithIOOverrides(() => store.write(account()), spy);
+    expect(spy.modesBeforeWrite, <int?>[0x180]);
+    expect((await store.read())!.recoveryCode, code);
+  }, testOn: '!windows');
 
   test('每 Profile 一个文件，写入后读回一致；原子写不留临时文件', () async {
     final LeaderboardStore s1 = LeaderboardStore(

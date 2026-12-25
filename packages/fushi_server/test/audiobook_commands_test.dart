@@ -91,6 +91,38 @@ void main() {
     }
   });
 
+  test('--audio 的路径里有逗号：不拆开；多个文件重复写 --audio（BUG-6486）', () async {
+    final String bookKey = await importBook();
+    final Directory dir = audioDir(const <String, String>{});
+    final Directory smith = Directory(p.join(dir.path, 'Smith, John'))
+      ..createSync();
+    final List<String> audio = <String>[
+      p.join(smith.path, 'Vol 1, part 1.mp3'),
+      p.join(smith.path, 'Vol 1, part 2.mp3'),
+    ];
+    for (final String path in audio) {
+      File(path).writeAsStringSync('fake audio');
+    }
+    final File sub = File(p.join(h.tmp.path, 'book.srt'))
+      ..writeAsStringSync(srt);
+    final int code = await h.run(module, <String>[
+      'audiobook',
+      'align',
+      bookKey,
+      for (final String path in audio) ...<String>['--audio', path],
+      '--srt',
+      sub.path,
+      '--json',
+    ]);
+    expect(code, 0, reason: '${h.err}');
+    expect(
+      (h.json()['audio']! as List<Object?>).map(
+        (Object? a) => p.basename('$a'),
+      ),
+      audio.map(p.basename),
+    );
+  });
+
   test('独立字幕书由字幕生成的正文：拒绝对齐（退出码 1），不给同一个书架条目再造身份', () async {
     final String bookKey = await importBook();
     final FushiDatabase seed = h.openDb();

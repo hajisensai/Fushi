@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_h
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken;
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
@@ -31,12 +32,21 @@ final List<CtlCommandGroup> kServerCtlGroups = <CtlCommandGroup>[
 
 const String _api = '/api/admin';
 
+/// 给了 `--url`（连远程服务端）时的 admin_token。`--token` 会留在进程列表与 shell 历史里。
+/// 只跟 `--url` 走：不给 `--url` 连的是配置里那台本机服务端，凭据就在同一份配置里，环境里
+/// 留着的远程令牌不能顶掉它。
+const String kAdminTokenEnv = 'FUSHI_ADMIN_TOKEN';
+
 String get kCtlUsage => [
-  'fushi_server ctl <action> [args] [--url u] [--token t] [--fingerprint fp] [--json]',
-  'fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --password <host token>',
+  'fushi_server ctl <action> [args] [--url u] [--fingerprint fp] [--json]',
   tr(
-    '  直连互联 host 也可用 FUSHI_HOST_URL / FUSHI_HOST_PASSWORD。仅信任指定地址的自签证书，给 --fingerprint 时按指纹钉扎。',
-    '  For a direct connection use FUSHI_HOST_URL / FUSHI_HOST_PASSWORD. Trust a self-signed certificate only at this address, or pin it with --fingerprint.',
+    '  远程（--url）的 admin_token 放环境变量 $kAdminTokenEnv；也可用 --token，但会留在进程列表与 shell 历史里。',
+    '  For a remote server (--url) put its admin_token in $kAdminTokenEnv; --token also works but stays in the process list and shell history.',
+  ),
+  'fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765',
+  tr(
+    '  直连互联 host 用 FUSHI_HOST_URL / FUSHI_HOST_PASSWORD（也可 --password，同样会留在命令行里）。仅信任指定地址的自签证书，给 --fingerprint 时按指纹钉扎。',
+    '  For a direct connection use FUSHI_HOST_URL / FUSHI_HOST_PASSWORD (--password also works, with the same exposure). Trust a self-signed certificate only at this address, or pin it with --fingerprint.',
   ),
   '',
   for (final CtlCommandGroup group in kServerCtlGroups) ...<String>[
@@ -88,8 +98,8 @@ ArgParser _buildBaseCtlParser() => ArgParser()
   ..addOption(
     'token',
     help: tr(
-      'admin_token（缺省读配置）',
-      'admin_token (defaults to the config value)',
+      'admin_token（缺省读配置）；远程时优先用环境变量 $kAdminTokenEnv，写在命令行会留在进程列表与 shell 历史里',
+      'admin_token (defaults to the config value); for a remote server prefer the $kAdminTokenEnv environment variable, a command-line token stays in the process list and shell history',
     ),
   )
   ..addOption(
@@ -259,6 +269,10 @@ Future<ExitCode> runCtl(
       client.close();
     }
   }
+  final String? token = _flagOrEnv(
+    command['token'] as String?,
+    url == null ? null : env[kAdminTokenEnv],
+  );
   final ServerConfig config;
   if (await configFile.exists()) {
     try {
@@ -272,15 +286,15 @@ Future<ExitCode> runCtl(
         ),
       );
     }
-  } else if (url != null && command['token'] != null) {
+  } else if (url != null && token != null) {
     // 远程用法：地址与凭据都显式给了，不需要本机配置。
     config = ServerConfig.defaults(dataDir: configFile.parent.path);
   } else {
     return io.fail(
       kExitNoInput,
       tr(
-        '找不到配置文件 ${configFile.path}；用 --config 指定，或同时给 --url 与 --token',
-        'Config file not found: ${configFile.path}; specify it with --config, or give both --url and --token',
+        '找不到配置文件 ${configFile.path}；用 --config 指定，或给 --url 并设环境变量 $kAdminTokenEnv（或 --token）',
+        'Config file not found: ${configFile.path}; specify it with --config, or give --url and set $kAdminTokenEnv (or --token)',
       ),
     );
   }
@@ -289,7 +303,7 @@ Future<ExitCode> runCtl(
     client = await AdminClient.fromConfig(
       config,
       url: url,
-      token: command['token'] as String?,
+      token: token,
       fingerprint: command['fingerprint'] as String?,
     );
   } on AdminApiException catch (ex) {
@@ -301,7 +315,13 @@ Future<ExitCode> runCtl(
     );
   }
   try {
-    return await runCtlAction(client, command, out: io.out, err: io.err);
+    return await runCtlAction(
+      client,
+      command,
+      out: io.out,
+      err: io.err,
+      localServer: url == null || url.trim().isEmpty,
+    );
   } finally {
     client.close();
   }
@@ -321,6 +341,8 @@ String? _flagOrEnv(String? flag, String? env) {
 ///
 /// [readSecret] 读机密（Anki 密码），缺省先看环境变量再读 stdin 一行；
 /// 机密绝不经 argv（会进 shell 历史与 `ps`）。
+///
+/// [localServer]：地址取自本机配置（没给 `--url`），服务端与这个命令看到的是同一个文件系统。
 Future<ExitCode> runCtlAction(
   AdminClient client,
   ArgResults command, {
@@ -331,6 +353,7 @@ Future<ExitCode> runCtlAction(
   Duration followInterval = const Duration(seconds: 2),
   bool Function()? keepFollowing,
   CtlTorrentFetcher? fetchTorrent,
+  bool localServer = false,
 }) async {
   // ctl 动作自己的入口（测试与 [runCtl] 都从这里进）：输出端照样从命令本身定 json 位。
   final CommandIo io = CommandIo.forCommand(command, out: out, err: err);
@@ -366,6 +389,7 @@ Future<ExitCode> runCtlAction(
       followInterval: followInterval,
       keepFollowing: keepFollowing ?? () => true,
       fetchTorrent: fetchTorrent,
+      localServer: localServer,
     ),
     io: io,
     connect: () async => client,
@@ -388,12 +412,16 @@ class _ServerContext extends CtlCommandContext {
     required this.followInterval,
     required this.keepFollowing,
     required this.fetchTorrent,
+    required this.localServer,
   }) : super(surface: CtlSurface.server);
 
   final int uploadChunkBytes;
   final Duration followInterval;
   final bool Function() keepFollowing;
   final CtlTorrentFetcher? fetchTorrent;
+
+  /// 见 [runCtlAction]。
+  final bool localServer;
 }
 
 /// `--grep`：列表响应（顶层数组）里只留 title / id / 文件名 / 路径包含 [needle] 的条目
@@ -467,6 +495,10 @@ Future<ExitCode> _upload(
       int offset = status is Map && status['received'] is int
           ? status['received'] as int
           : 0;
+      // 没落地的 `.part` 比这个文件还长：是别的文件留下的，从头传。
+      if (status is Map && status['partial'] == true && offset >= size) {
+        offset = 0;
+      }
       if (size == 0) {
         await client.sendBytes(
           AdminEndpoints.upload.method,
@@ -549,7 +581,8 @@ Future<ExitCode> _upload(
   return kExitOk;
 }
 
-/// `ctl logs -f`：轮询 `/logs`，只打印新出现的行。
+/// `ctl logs -f`：轮询 `/logs`，只打印新出现的行；`--json` 时一行一个 `{"line": …}`，断开时
+/// 最后一行是失败文档。
 Future<ExitCode> _followLogs(
   CtlCommandContext ctx,
   CtlConnect connect,
@@ -575,7 +608,9 @@ Future<ExitCode> _followLogs(
         ? raw.map((Object? l) => '$l').toList()
         : const <String>[];
     for (final String line in newLogLines(previous, current)) {
-      io.out.writeln(line);
+      io.out.writeln(
+        io.json ? jsonLine(<String, Object?>{'line': line}) : line,
+      );
     }
     previous = current;
     if (!options.keepFollowing()) return kExitOk;
@@ -658,7 +693,9 @@ CtlRequestSpec _rawRequest(CtlCommandContext ctx, {required bool host}) {
   return CtlRequestSpec(
     method,
     host ? '$kHostProxy/${parsed.path}' : parsed.path,
-    body: ctx.rest.length < 3 ? null : _jsonObject(ctx.rest[2]),
+    body: ctx.positionalCount < 3
+        ? null
+        : _jsonObject(ctx.positional(2, 'json')),
     query: parsed.queryParameters.isEmpty ? null : parsed.queryParameters,
   );
 }
@@ -667,7 +704,7 @@ CtlRequestSpec _rawRequest(CtlCommandContext ctx, {required bool host}) {
 
 String _scalar(Object? value) => switch (value) {
   null => '-',
-  String() || num() || bool() => '$value',
+  String() || num() || bool() => terminalCell(value),
   _ => jsonLine(value),
 };
 
@@ -798,7 +835,7 @@ void _renderSrsDevices(Object? response, StringSink out) {
     };
     final String name = '${d['name'] ?? ''}'.isEmpty
         ? tr('未命名设备', 'Unnamed device')
-        : '${d['name']}${'${d['app'] ?? ''}'.isEmpty ? '' : ' (Fushi ${d['app']})'}';
+        : '${terminalCell(d['name'])}${'${d['app'] ?? ''}'.isEmpty ? '' : ' (Fushi ${terminalCell(d['app'])})'}';
     final Object? since = d['trustSince'];
     out.writeln(
       '  ${d['device']}  [$trust]  $name  '
@@ -1029,7 +1066,7 @@ void _renderRows(
         if (v is bool) {
           return k == 'ready' ? (v ? 'ready' : 'missing') : (v ? k : 'no-$k');
         }
-        if (v != null) return '$v';
+        if (v != null) return terminalCell(v);
       }
       return null;
     }

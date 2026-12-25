@@ -206,7 +206,7 @@
   "settings_page_reset_value_on": "Nyala",
   "settings_profiles_summary": "Simpan beberapa set pengaturan untuk bahasa atau tujuan yang berbeda",
   "settings_reading_blur_images_hint": "Buramkan ilustrasi secara default dan tampilkan saat diketuk.",
-  "settings_reading_floating_chrome_hint": "Ketuk area kosong pada teks untuk menampilkan atau menyembunyikan bilah kontrol.",
+  "settings_reading_floating_chrome_hint": "Mengambang di atas teks tanpa memakan ruang. Ketuk area kosong pada teks untuk menampilkan atau menyembunyikan bilah kontrol.",
   "settings_reading_furigana_mode_hint": "Hanya memengaruhi furigana bawaan buku: tampilkan seperti biasa, tampilkan saat diketuk, sembunyikan, atau redupkan.",
   "settings_reading_prioritize_book_styles_hint": "Font, ukuran, dan spasi baris bawaan buku mengalahkan pengaturan tipografi di atas.",
   "settings_reading_reverse_bottom_bar_hint": "Tukar urutan tombol bilah bawah dari kiri ke kanan.",

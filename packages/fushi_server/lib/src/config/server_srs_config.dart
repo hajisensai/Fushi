@@ -20,6 +20,7 @@ library;
 
 import 'package:fushi_server/src/config/server_config.dart'
     show parseBindSetting;
+import 'package:fushi_server/src/config/yaml_scalars.dart';
 import 'package:fushi_cli/cli_output.dart';
 
 /// 互联制卡默认落到哪：[auto] = 选了复习库且没配 Anki 落地时进复习，否则进 Anki（老的 Anki 落地用户不变）。
@@ -149,9 +150,8 @@ class ServerAnkiConnectConfig {
         tr('ankiconnect.port 不合法：$port', 'Invalid ankiconnect.port: $port'),
       );
     }
-    final Object? enabled = raw['enabled'];
     return ServerAnkiConnectConfig(
-      enabled: enabled == true || '$enabled'.toLowerCase() == 'true',
+      enabled: yamlBool(raw['enabled'], 'ankiconnect.enabled') ?? false,
       bind: _text(raw['bind']).isEmpty ? '127.0.0.1' : _text(raw['bind']),
       port: port,
       apiKey: _text(raw['api_key']),
@@ -163,40 +163,48 @@ class ServerAnkiConnectConfig {
   /// 默认关（所有者 2026-11-06）。
   final bool enabled;
 
-  /// 默认只听本机；非回环地址必须配了 key 才起（[startProblem]）。
+  /// 默认只听本机；非回环地址必须配了生效的 key 才起（[startProblem]）。
   final String bind;
   final int port;
 
-  /// 共用 key：带它的请求落到默认 profile。
+  /// 共用 key：带它的请求落到默认 profile。只要有一个生效的 key（[hasAnyKey]），本机请求也必须带 key。
   final String apiKey;
 
-  /// profile uid → 它专用的 key（AnkiConnect 没有 profile 字段，按 key 选）。
+  /// profile uid → 它专用的 key（AnkiConnect 没有 profile 字段，按 key 选）。停止提供的 profile 的 key 会留在这里
+  /// （重新提供时接着用；同一个 key 又设给别处时删掉），但不生效；取生效的用 [servedProfileKeys]。
   final Map<String, String> profileKeys;
 
   /// 额外允许的浏览器来源；空 = 引擎默认清单。
   final List<String> corsOrigins;
 
-  bool get hasAnyKey =>
-      apiKey.isNotEmpty || profileKeys.values.any((String k) => k.isNotEmpty);
+  /// 提供中的 profile（[served] = `srs.profiles`）的专用 key。
+  Map<String, String> servedProfileKeys(List<String> served) =>
+      <String, String>{
+        for (final MapEntry<String, String> e in profileKeys.entries)
+          if (e.value.isNotEmpty && served.contains(e.key)) e.key: e.value,
+      };
+
+  /// 有没有生效的 key。「本机请求要不要带 key」与「能不能监听非本机地址」都只看它：两处判据不同就会对外裸开。
+  bool hasAnyKey(List<String> served) =>
+      apiKey.isNotEmpty || servedProfileKeys(served).isNotEmpty;
 
   /// 与互联监听同一份判据（[parseBindSetting]）：`::1`、`127.0.0.2` 等回环字面量也算。
   static bool isLoopback(String bind) =>
       parseBindSetting(bind).scope.isLoopbackOnly;
 
-  /// 不能起监听的原因（null = 可以起）：非回环却没有 key / key 重复。
-  String? get startProblem {
-    if (!isLoopback(bind) && !hasAnyKey) {
+  /// 不能起监听的原因（null = 可以起）：非回环却没有生效的 key / key 重复。
+  String? startProblem(List<String> served) {
+    if (!isLoopback(bind) && !hasAnyKey(served)) {
       return tr(
-        'ankiconnect.bind=$bind 不是本机地址，必须先设 api_key 或 profile_keys，'
+        'ankiconnect.bind=$bind 不是本机地址，必须先设 api_key，或给提供中的配置文件设 profile_keys，'
             '否则局域网里谁都能往复习库里加卡',
-        'ankiconnect.bind=$bind is not a local address; set api_key or profile_keys first, '
+        'ankiconnect.bind=$bind is not a local address; set api_key, or profile_keys for a served profile, first, '
             'otherwise anyone on the LAN can add cards to the review library',
       );
     }
     final List<String> keys = <String>[
       if (apiKey.isNotEmpty) apiKey,
-      for (final String k in profileKeys.values)
-        if (k.isNotEmpty) k,
+      ...servedProfileKeys(served).values,
     ];
     if (keys.toSet().length != keys.length) {
       return tr(
