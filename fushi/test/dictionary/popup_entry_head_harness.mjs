@@ -363,6 +363,17 @@ r.errors = w.__errors; return r;`, (r) => {
     if (name === 'scrolls') { eq([r.size, r.clipped, r.end], [18, true, false], '到下限后淡出，滚到头不淡'); ok(r.over > 0, '还能横滚'); }
   });
 }
+add('more-grows-short-popup', { entries: 1, dicts: 1, lines: 1, height: 520 }, `
+await ready(1); const sized = () => w.__calls.filter((c) => c[0] === 'popupContentResized').map((c) => c[1][0]);
+w.__fushiSetVisibleViewportHeight(150); await sleep(120); const rest = d.getElementById('entries-container').offsetHeight; w.__calls.length = 0;
+const m = await openMore(); const need = box(m).t + m.scrollHeight; const asked = sized().pop() || 0; const cut = m.scrollHeight - m.clientHeight;
+w.__fushiSetVisibleViewportHeight(asked); await sleep(200); const fits = m.scrollHeight - m.clientHeight; const again = sized().length;
+w.__fushiSetVisibleViewportHeight(asked); await sleep(200); const settled = sized().length === again;
+active().querySelector('.head-more').click(); await sleep(300);
+return { need, asked, cut, fits, settled, back: sized().pop() < asked, rest: d.getElementById('entries-container').offsetHeight === rest, errors: w.__errors };`, (r) => {
+  ok(r.cut > 0 && r.asked >= r.need, `矮弹窗要求长高 ${JSON.stringify(r)}`);
+  eq([r.fits, r.settled, r.back, r.rest, r.errors], [0, true, true, true, []], '长高后放得下、不来回伸缩、关掉缩回');
+});
 add('more-adjust-groups', {}, `
 await ready(3); await openMore(); const m = menu(); const rows = [...m.querySelectorAll('.fushi-more-adjust .context-row')].map(box);
 return { same: rows[0].t === rows[1].t, gap: rows[1].l - rows[0].r, inner: m.scrollWidth - m.clientWidth };`, (r) => {

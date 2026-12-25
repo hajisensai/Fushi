@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
+    show DictionaryPopupWebViewState;
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show HomePage, HomeTab;
@@ -74,6 +77,8 @@ void main() {
     expect(links, greaterThan(0), reason: '释义里必须渲染出交叉引用链接');
     expect(await _history(page), 'none', reason: '还没跳过：词条头不画后退');
 
+    await _shotPopup(page, 'web-01-rest');
+
     // 把弹窗滚到 300px（释义故意造得很长，滚得动）。
     final int scrollable = await _evalInt(
       page,
@@ -92,6 +97,8 @@ void main() {
     expect(scrollBefore, greaterThanOrEqualTo(290));
     ObserveShot shot = await captureFlutterFrame(tester, '01-root-popup');
     expect(shot.saved, isTrue);
+
+    await _shotPopup(page, 'web-02-stuck');
 
     // ② DOM 点链接：真实 popup.js onclick → onLinkClick 桥 → 原地跳转。
     await page.debugEvaluateTopPopup(
@@ -121,6 +128,32 @@ void main() {
     expect(scrollAfterNav, 0, reason: '新词从顶部开始');
     shot = await captureFlutterFrame(tester, '02-after-link-navigate');
     expect(shot.saved, isTrue);
+
+    await _shotPopup(page, 'web-03-back-button');
+    await _clickHead(page, '.head-more');
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(
+      await _evalInt(
+        page,
+        "document.querySelectorAll('.fushi-more-menu .fushi-more-tile').length",
+      ),
+      greaterThan(0),
+      reason: '「⋯」展开后要有按钮',
+    );
+    expect(
+      await _evalInt(
+        page,
+        "(function(){var m=document.querySelector('.fushi-more-menu');"
+        'return m.scrollHeight-m.clientHeight;})()',
+      ),
+      0,
+      reason: '释义很短时弹窗要跟着「⋯」长高，菜单不能被裁',
+    );
+    final ObserveShot grown = await captureFlutterFrame(tester, '02b-more');
+    expect(grown.saved, isTrue);
+    await _shotPopup(page, 'web-04-more');
+    await _clickHead(page, '.head-more');
+    await tester.pump(const Duration(milliseconds: 400));
 
     // ③ 后退：回到「足」，滚动位恢复到 300，前进出现。DOM `.click()` 走按钮的生产 onclick
     // → popupHostAction 桥 → 弹窗历史。
@@ -161,6 +194,17 @@ void main() {
     page.debugClosePopup();
     await tester.pump(const Duration(seconds: 1));
   });
+}
+
+/// 弹窗是原生 WebView，根 RenderView 的抓帧里没有它的像素，单独抓。
+Future<void> _shotPopup(HomeDictionarySearchDebug page, String name) async {
+  final Object? state = page.debugTopPopupWebViewState;
+  final ObserveShot shot = await captureWebViewWith(name, () async {
+    if (state is! DictionaryPopupWebViewState) return null;
+    final List<int>? png = await state.debugCaptureWebView();
+    return png == null ? null : Uint8List.fromList(png);
+  });
+  expect(shot.saved && shot.nonBlank, isTrue, reason: '弹窗截图 $name 为空');
 }
 
 /// 轮询顶层弹窗 WebView 的首个词头文本，直到等于 [expression]。
@@ -216,7 +260,7 @@ Future<int> _evalInt(HomeDictionarySearchDebug page, String source) async {
   return -1;
 }
 
-/// 造一本只为本用例服务的 yomitan 词典：「足」的释义先铺 60 行占位（让弹窗滚得动），
+/// 造一本只为本用例服务的 yomitan 词典：「足」的释义先铺 160 段占位（让弹窗滚得动），
 /// 末尾一条结构化内容带 `?query=揚げ足` 链接；「揚げ足」是跳转目标。
 Future<bool> _seedLinkDictionary(WidgetTester tester, AppModel appModel) async {
   final Directory cacheDir = await getTemporaryDirectory();
@@ -228,7 +272,7 @@ Future<bool> _seedLinkDictionary(WidgetTester tester, AppModel appModel) async {
     'sequenced': false,
   };
   final List<dynamic> ashiGloss = <dynamic>[
-    for (int i = 0; i < 60; i++) 'inplace probe filler line $i',
+    for (int i = 0; i < 160; i++) 'inplace probe filler line $i',
     <String, dynamic>{
       'type': 'structured-content',
       'content': <String, dynamic>{

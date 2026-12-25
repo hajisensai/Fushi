@@ -27,18 +27,25 @@ class DictionaryPopupHistoryNav {
 /// 宿主动作的图标：[jsName] 是 popup.js 图标表里的名字（各设计系统各有一份字形），[icon] 给
 /// 没有网页词头时的 Flutter 兜底条用。
 enum DictionaryPopupHostGlyph {
-  sentenceFavorite('sentFav', Icons.bookmark_border),
-  sentenceFavorited('sentFaved', Icons.bookmark),
-  replay('replay', Icons.replay),
-  play('play', Icons.play_arrow),
-  pause('pause', Icons.pause),
-  playFrom('playFrom', Icons.play_circle_outline),
+  sentenceFavorite('sentFav', FushiIcons.bookmark),
+  sentenceFavorited('sentFaved', FushiIcons.bookmark, filled: true),
+  replay('replay', FushiIcons.replay),
+  play('play', FushiIcons.play),
+  pause('pause', FushiIcons.pause),
+  playFrom('playFrom', FushiIcons.playCircle),
   miningTarget('deck', FushiIcons.ankiCard);
 
-  const DictionaryPopupHostGlyph(this.jsName, this.icon);
+  const DictionaryPopupHostGlyph(
+    this.jsName,
+    this._symbol, {
+    this.filled = false,
+  });
 
   final String jsName;
-  final IconData icon;
+  final IconData _symbol;
+  final bool filled;
+
+  IconData get icon => FushiIcons.resolve(_symbol, filled: filled);
 }
 
 /// 宿主放进词头行 / 「⋯」的一个动作。摆在哪一档由用户的按钮排布定，宿主只声明有什么、此刻
@@ -274,14 +281,14 @@ class DictionaryPopupFallbackBar extends StatelessWidget {
           if (chrome.canGoBack)
             _button(
               name: 'back',
-              icon: Icons.arrow_back,
+              icon: FushiIcons.back,
               label: t.popup_history_back,
               onTap: chrome.goBack,
             ),
           if (chrome.canGoForward)
             _button(
               name: 'forward',
-              icon: Icons.arrow_forward,
+              icon: FushiIcons.forward,
               label: t.popup_history_forward,
               onTap: chrome.history!.onForward,
             ),
@@ -298,13 +305,13 @@ class DictionaryPopupFallbackBar extends StatelessWidget {
                     if (zoom != null) ...<Widget>[
                       _button(
                         name: 'zoom-out',
-                        icon: Icons.text_decrease,
+                        icon: FushiIcons.textDecrease,
                         label: _zoomLabel(t.popup_font_size_decrease),
                         onTap: () => zoom(zoomIn: false),
                       ),
                       _button(
                         name: 'zoom-in',
-                        icon: Icons.text_increase,
+                        icon: FushiIcons.textIncrease,
                         label: _zoomLabel(t.popup_font_size_increase),
                         onTap: () => zoom(zoomIn: true),
                       ),
@@ -327,7 +334,7 @@ class DictionaryPopupFallbackBar extends StatelessWidget {
           if (chrome.onClose != null)
             _button(
               name: 'close',
-              icon: Icons.close,
+              icon: FushiIcons.close,
               label: t.dialog_close,
               onTap: chrome.onClose!,
             ),

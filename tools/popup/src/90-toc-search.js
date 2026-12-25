@@ -1486,12 +1486,19 @@ function __fushiTocCloseMenu() {
     const state = __fushiTocMenu;
     if (!state) return;
     __fushiTocMenu = null;
+    __fushiReserveMenuRoom(0);
     document.removeEventListener('pointerdown', state.onDocPointerDown, true);
     window.__fushiPopupModalDepth = Math.max(0, (window.__fushiPopupModalDepth || 1) - 1);
     if (state.anchor && state.anchor.setAttribute) state.anchor.setAttribute('aria-expanded', 'false');
     const menu = state.menu;
     menu.classList.remove('visible');
     setTimeout(() => { if (menu.parentNode) menu.parentNode.removeChild(menu); }, 180);
+}
+
+// 弹窗可见高度变了：开着的菜单按新的空间重摆。
+function __fushiReplaceOpenMenu() {
+    if (__fushiTocMenu) __fushiTocPositionMenu(__fushiTocMenu.menu, __fushiTocMenu.anchor);
+    else __fushiPlaceMoreMenu();
 }
 
 function __fushiTocMenuItems(menu) {
@@ -1626,7 +1633,7 @@ function __fushiTocRenderRows(list, rows, parentRow) {
 
 function __fushiTocPositionMenu(menu, anchor, maxWidth = 400) {
     const s = menu.style;
-    s.transform = 'none';
+    __fushiMenuHoldStill(menu);
     s.maxHeight = '';
     s.right = 'auto';
     s.bottom = 'auto';
@@ -1648,11 +1655,15 @@ function __fushiTocPositionMenu(menu, anchor, maxWidth = 400) {
         ? anchor.getBoundingClientRect()
         : { left: bounds.left + margin, right: bounds.right - margin, top: bounds.top, bottom: bounds.top + 4 };
     const place = computeAudioMenuPlacement(a, size.width, size.height, bounds, 6, margin);
+    const container = __fushiContainer();
+    if (size.height > place.maxHeight + 0.5 && container) {
+        __fushiReserveMenuRoom((a.bottom + 6 + size.height + margin - container.getBoundingClientRect().top) / sy);
+    }
     s.maxHeight = (place.maxHeight / sy) + 'px';
     s.left = ((place.left - origin.left) / sx) + 'px';
     s.top = ((place.top - origin.top) / sy) + 'px';
     s.transformOrigin = (place.originX / sx) + 'px ' + (place.placement === 'below' ? '0' : '100%');
-    s.transform = '';
+    __fushiMenuRelease(menu);
     menu.dataset.placement = place.placement;
 }
 

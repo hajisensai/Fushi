@@ -644,6 +644,7 @@ function __fushiOpenMoreMenu(header) {
     document.addEventListener('pointerdown', onDocPointerDown, true);
     window.__fushiPopupModalDepth = (window.__fushiPopupModalDepth || 0) + 1;
     head.more.setAttribute('aria-expanded', 'true');
+    window.addEventListener('resize', __fushiPlaceMoreMenu);
     __fushiMoreMenu = { menu, header, onDocPointerDown };
     __fushiRenderMoreMenu();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => menu.classList.add('visible'));
@@ -655,6 +656,8 @@ function __fushiCloseMoreMenu(instant) {
     const state = __fushiMoreMenu;
     if (!state) return;
     __fushiMoreMenu = null;
+    __fushiReserveMenuRoom(0);
+    window.removeEventListener('resize', __fushiPlaceMoreMenu);
     const { menu, header } = state;
     const hadFocus = menu.contains(__fushiActiveElementIn(menu));
     document.removeEventListener('pointerdown', state.onDocPointerDown, true);

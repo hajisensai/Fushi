@@ -8776,8 +8776,7 @@ function audioMenuBounds(menu, origin) {
 
 function positionAudioSourceMenu(menu, button) {
     const s = menu.style;
-    // 量的时候摘掉展开动画的 scale（transform 会改变 getBoundingClientRect）。
-    s.transform = 'none';
+    __fushiMenuHoldStill(menu);
     s.maxHeight = '';
     // fixed 的包含块与缩放都不一定是视口原样（宿主 zoom、带 filter 的祖先）：放到 (0,0)
     // 与 (100,100) 各量一次，得到包含块原点与「样式 px → 矩形 px」的比例，再换算回去。
@@ -8803,8 +8802,34 @@ function positionAudioSourceMenu(menu, button) {
     s.left = ((place.left - origin.left) / sx) + 'px';
     s.top = ((place.top - origin.top) / sy) + 'px';
     s.transformOrigin = (place.originX / sx) + 'px ' + (place.placement === 'below' ? '0' : '100%');
-    s.transform = '';
+    __fushiMenuRelease(menu);
     menu.dataset.placement = place.placement;
+}
+
+// 量菜单时摘掉展开动画的 scale（transform 会改变 getBoundingClientRect）。transform 自己带过渡：
+// 不先停掉它，已经画过一帧的菜单（宿主状态更新后重摆）从 scale 过渡到 none，量到的仍是缩小的框。
+function __fushiMenuHoldStill(menu) {
+    menu.style.transitionProperty = 'opacity';
+    menu.style.transform = 'none';
+}
+
+function __fushiMenuRelease(menu) {
+    menu.style.transform = '';
+    void menu.offsetHeight; // 先落到动画起点，再还回过渡
+    menu.style.transitionProperty = '';
+}
+
+// 弹窗随内容收短，菜单又只在弹窗里展开：短释义会把菜单压得要滚才看得全。菜单放不下时给内容
+// 容器垫一个最小高度，走「内容变高 → 宿主把弹窗长高」的现成通路，关菜单就撤。菜单开着期间只
+// 增不减：长高之后就放得下了，若随即撤掉会来回伸缩。
+var __fushiMenuRoomPx = 0;
+function __fushiReserveMenuRoom(px) {
+    const container = __fushiContainer();
+    if (!container || !container.style) return;
+    const next = px > 0 ? Math.max(__fushiMenuRoomPx, Math.ceil(px)) : 0;
+    if (next === __fushiMenuRoomPx) return;
+    __fushiMenuRoomPx = next;
+    container.style.minHeight = next ? next + 'px' : '';
 }
 
 // 菜单的挂载点。in-app / 嵌套子层（iframe 文档）挂 body：fixed 就是弹窗自己的视口。
@@ -12317,6 +12342,7 @@ window.__fushiSetVisibleViewportHeight = function(height){
     var v = Number(height);
     window.__fushiVisibleViewportHeightPx = (height != null && isFinite(v) && v > 0) ? v : null;
     if (window.__fushiVisibleViewportHeightPx != null) __fushiObserveContentResize();
+    if (typeof __fushiReplaceOpenMenu === 'function') __fushiReplaceOpenMenu();
     // 可见底边动了：跳转按钮排跟着贴过去。
     if (typeof window.__fushiNavUpdate === 'function') window.__fushiNavUpdate();
 };
@@ -16300,6 +16326,7 @@ function __fushiOpenMoreMenu(header) {
     document.addEventListener('pointerdown', onDocPointerDown, true);
     window.__fushiPopupModalDepth = (window.__fushiPopupModalDepth || 0) + 1;
     head.more.setAttribute('aria-expanded', 'true');
+    window.addEventListener('resize', __fushiPlaceMoreMenu);
     __fushiMoreMenu = { menu, header, onDocPointerDown };
     __fushiRenderMoreMenu();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => menu.classList.add('visible'));
@@ -16311,6 +16338,8 @@ function __fushiCloseMoreMenu(instant) {
     const state = __fushiMoreMenu;
     if (!state) return;
     __fushiMoreMenu = null;
+    __fushiReserveMenuRoom(0);
+    window.removeEventListener('resize', __fushiPlaceMoreMenu);
     const { menu, header } = state;
     const hadFocus = menu.contains(__fushiActiveElementIn(menu));
     document.removeEventListener('pointerdown', state.onDocPointerDown, true);
@@ -17944,12 +17973,19 @@ function __fushiTocCloseMenu() {
     const state = __fushiTocMenu;
     if (!state) return;
     __fushiTocMenu = null;
+    __fushiReserveMenuRoom(0);
     document.removeEventListener('pointerdown', state.onDocPointerDown, true);
     window.__fushiPopupModalDepth = Math.max(0, (window.__fushiPopupModalDepth || 1) - 1);
     if (state.anchor && state.anchor.setAttribute) state.anchor.setAttribute('aria-expanded', 'false');
     const menu = state.menu;
     menu.classList.remove('visible');
     setTimeout(() => { if (menu.parentNode) menu.parentNode.removeChild(menu); }, 180);
+}
+
+// 弹窗可见高度变了：开着的菜单按新的空间重摆。
+function __fushiReplaceOpenMenu() {
+    if (__fushiTocMenu) __fushiTocPositionMenu(__fushiTocMenu.menu, __fushiTocMenu.anchor);
+    else __fushiPlaceMoreMenu();
 }
 
 function __fushiTocMenuItems(menu) {
@@ -18084,7 +18120,7 @@ function __fushiTocRenderRows(list, rows, parentRow) {
 
 function __fushiTocPositionMenu(menu, anchor, maxWidth = 400) {
     const s = menu.style;
-    s.transform = 'none';
+    __fushiMenuHoldStill(menu);
     s.maxHeight = '';
     s.right = 'auto';
     s.bottom = 'auto';
@@ -18106,11 +18142,15 @@ function __fushiTocPositionMenu(menu, anchor, maxWidth = 400) {
         ? anchor.getBoundingClientRect()
         : { left: bounds.left + margin, right: bounds.right - margin, top: bounds.top, bottom: bounds.top + 4 };
     const place = computeAudioMenuPlacement(a, size.width, size.height, bounds, 6, margin);
+    const container = __fushiContainer();
+    if (size.height > place.maxHeight + 0.5 && container) {
+        __fushiReserveMenuRoom((a.bottom + 6 + size.height + margin - container.getBoundingClientRect().top) / sy);
+    }
     s.maxHeight = (place.maxHeight / sy) + 'px';
     s.left = ((place.left - origin.left) / sx) + 'px';
     s.top = ((place.top - origin.top) / sy) + 'px';
     s.transformOrigin = (place.originX / sx) + 'px ' + (place.placement === 'below' ? '0' : '100%');
-    s.transform = '';
+    __fushiMenuRelease(menu);
     menu.dataset.placement = place.placement;
 }
 

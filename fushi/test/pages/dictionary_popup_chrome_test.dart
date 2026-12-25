@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart'
     show FushiDividerControl;
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show kLookupPopupMinWidth;
 import 'package:material_ui/material_ui.dart';
@@ -267,7 +268,7 @@ void main() {
     testWidgets('不带控件的层（应用外查词窗的基础层）没有这一条', (WidgetTester tester) async {
       await pumpLayer(tester);
       expect(bar, findsNothing);
-      expect(find.byIcon(Icons.close), findsNothing);
+      expect(find.byIcon(FushiIcons.close), findsNothing);
     });
 
     testWidgets('宿主动作：通知一次重取一次，置灰的点了不执行', (WidgetTester tester) async {
@@ -324,12 +325,12 @@ void main() {
     testWidgets('随正文一起缩放，行高与网页词头一致', (WidgetTester tester) async {
       await pumpLayer(tester, onClose: () {});
       expect(tester.getSize(bar).height, kDictionaryPopupHeadHeight);
-      final Size at1 = tester.getRect(find.byIcon(Icons.close)).size;
+      final Size at1 = tester.getRect(find.byIcon(FushiIcons.close)).size;
       await pumpLayer(tester, onClose: () {}, topBarScale: 1.25);
       expect(tester.takeException(), isNull);
       expect(tester.getSize(bar).height, kDictionaryPopupHeadHeight * 1.25);
       expect(
-        tester.getRect(find.byIcon(Icons.close)).width,
+        tester.getRect(find.byIcon(FushiIcons.close)).width,
         moreOrLessEquals(at1.width * 1.25, epsilon: 0.5),
       );
     });

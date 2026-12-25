@@ -79,11 +79,16 @@ void main() {
       'assets/browser_extension/vendor/content.css',
     ]) {
       final String sheet = maskCssComments(File(path).readAsStringSync());
-      expect(
-        sheet.contains('mask-image'),
-        isFalse,
-        reason: '$path：跨源 image:// 的遮罩取不到，图片会整张消失',
-      );
+      // 渐变遮罩不取图，不受 CORS 影响（长词头右缘淡出用它）；凡要取图的一律不许。
+      final List<String> fetched = <String>[
+        for (final RegExpMatch m in RegExp(
+          r'(?<![\w-])(?:-webkit-)?mask(?:-image)?\s*:\s*([^;}]*)',
+        ).allMatches(sheet))
+          if (!m.group(1)!.trim().startsWith('linear-gradient(') ||
+              m.group(1)!.contains('url('))
+            m.group(0)!,
+      ];
+      expect(fetched, isEmpty, reason: '$path：跨源 image:// 的遮罩取不到，图片会整张消失');
     }
     final String fn = methodBody(
       js,
