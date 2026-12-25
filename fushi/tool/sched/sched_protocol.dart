@@ -564,7 +564,11 @@ const int kSchedProtocol = 1;
 /// unasked, but only the first of all is asked for with any work. And Codex's
 /// are the reserve of Claude's (sched_cloud_standing.dart): asked for, given
 /// work and counted on only while none of Claude's is there or comes when
-/// asked. Message fields unchanged.
+/// asked. A node is timed only by batches whose weights are measured
+/// (sched_work.dart schedSpeedWeightMs), a package's tests weigh what the
+/// app's do on average and say it is a guess (`guessed` of a unit, sent only
+/// when true), and only slots that can really be used at once count: those
+/// the node's memory has room for, and one here per worktree (BUG-6502). Message fields unchanged.
 const int kSchedGeneration = 71;
 
 /// The delegate wire's version: the part of the protocol
@@ -765,6 +769,7 @@ Map<String, Object?> schedUnitToJson(SchedUnit unit) => <String, Object?>{
   if (unit.capabilities.isNotEmpty)
     'capabilities': unit.capabilities.toList()..sort(),
   if (unit.memHeavy) 'memHeavy': true,
+  if (unit.guessed) 'guessed': true,
 };
 
 /// [units] as a daemon of [generation] can place them: without the
@@ -786,6 +791,7 @@ List<SchedUnit> schedUnitsKnownTo(Iterable<SchedUnit> units, int generation) {
               platforms: u.platforms,
               capabilities: u.capabilities.difference(unknown),
               memHeavy: u.memHeavy,
+              guessed: u.guessed,
             )
           : u,
   ];
@@ -806,6 +812,7 @@ SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
       ? const <String>{}
       : (j['capabilities']! as List<Object?>).cast<String>().toSet(),
   memHeavy: j['memHeavy'] == true,
+  guessed: j['guessed'] == true,
 );
 
 /// The `lease` message fields of a local lease request (sched_client.dart

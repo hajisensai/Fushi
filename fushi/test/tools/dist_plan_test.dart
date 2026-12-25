@@ -9,6 +9,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_model.dart' show SchedJobKind, SchedUnit;
+import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
 
 /// The sample sources are assembled from pieces so that this file's own text
@@ -1044,16 +1046,28 @@ void main() {
 
     test('remote startup is not a throughput sample for a tiny test', () {
       final DistSpeed speed = DistSpeed();
-      speed.record(wallMs: 67337, weightMs: 1600, remoteTest: true);
+      void batch({required int wallMs, required int weightMs}) => speed.record(
+        wallMs: wallMs,
+        weightMs:
+            schedSpeedSampleMs(
+              SchedJobKind.test,
+              const SchedTestWork(package: kDistAppPackage),
+              <SchedUnit>[
+                SchedUnit(id: 0, path: 'test/a_test.dart', weightMs: weightMs),
+              ],
+            ) ??
+            0,
+      );
+      batch(wallMs: 67337, weightMs: 1600);
       expect(speed.measured, isFalse);
-      speed.record(wallMs: 97000, weightMs: 119000, remoteTest: true);
+      batch(wallMs: 97000, weightMs: 119000);
       final double before = speed.factor;
       expect(before, closeTo(97000 / 119000, 1e-9));
       for (final int wall in <int>[68071, 67160, 67337]) {
-        speed.record(wallMs: wall, weightMs: 1600, remoteTest: true);
+        batch(wallMs: wall, weightMs: 1600);
       }
       expect(speed.factor, before);
-      speed.record(wallMs: 60000, weightMs: 20000, remoteTest: true);
+      batch(wallMs: 60000, weightMs: 20000);
       expect(speed.factor, greaterThan(before));
     });
 

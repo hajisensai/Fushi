@@ -12,6 +12,7 @@ import '../../tool/test_flow/heavy_history.dart' show heavyBookFromPeaks;
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart'
     show schedUnitFromJson, schedUnitToJson;
+import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart'
     show
         DistPlatform,
@@ -416,7 +417,16 @@ void main() {
           (1600, 69458),
           (1600, 100408),
         ]) {
-          measured.record(wallMs: wall, weightMs: weight, remoteTest: true);
+          measured.record(
+            wallMs: wall,
+            weightMs:
+                schedSpeedSampleMs(
+                  SchedJobKind.test,
+                  const SchedTestWork(package: 'fushi'),
+                  <SchedUnit>[_u(1, weight)],
+                ) ??
+                0,
+          );
           raw.record(wallMs: wall, weightMs: weight);
         }
         expect(raw.factor, greaterThan(40));
@@ -1944,6 +1954,135 @@ void main() {
       expect(asked(400), 16);
     });
 
+    group('what else could do the work (BUG-6502):', () {
+      // Two halves of a gate from one worktree, [suites] each, beside the
+      // machines of 2026-12-25 (their memory takes one batch of the app at a
+      // time, whatever their slots) and the one cloud machine up.
+      int gate(
+        int suites, {
+        required double local,
+        required double mac,
+        int macMb = 11200,
+      }) {
+        final SchedWorld w = _world(
+          <SchedNode>[
+            _local(speed: local),
+            _remote(
+              'mac',
+              speed: mac,
+              platform: DistPlatform.macos,
+              memBudgetMb: macMb,
+              measuredMb: const <String, int>{'test': 9500},
+            ),
+            _remote(
+              'linux',
+              speed: 0.76,
+              memBudgetMb: 16200,
+              measuredMb: const <String, int>{'test': 9500},
+            ),
+            _remote('mac2', speed: 0.81, slots: 1),
+            for (int i = 1; i <= 16; i++)
+              _remote(
+                'cloud-$i',
+                slots: 1,
+                speed: 1.27,
+                cloud: true,
+                healthy: i == 1,
+                freshPrepareMs: 90000,
+                overheadMs: 27000,
+              ),
+          ],
+          <SchedJob>[
+            for (int i = 1; i <= 2; i++)
+              _job(
+                'J$i',
+                remoteAllowed: true,
+                cloudOk: true,
+                worktreeExclusive: 'C:/wt',
+                pending: _units(suites, 2947),
+              ),
+          ],
+        );
+        final Map<String, int> arriving = <String, int>{};
+        for (final SchedNode n in w.nodes) {
+          if (!n.cloud || n.healthy) continue;
+          if (schedWorthAsking(w, n, arrivingMs: arriving, startMs: 210000)) {
+            arriving[n.name] = 210000;
+          }
+        }
+        return arriving.length;
+      }
+
+      test('a machine that 16 small suites made look 25 times as fast keeps '
+          'every cloud machine away; its real speed does not', () {
+        expect(gate(798, local: 2.43, mac: 0.04), 0);
+        expect(gate(798, local: 1.3, mac: 0.83), 7);
+        expect(gate(200, local: 1.3, mac: 0.83), 0, reason: 'a few minutes');
+      });
+
+      test('a slot whose batch does not fit beside the other is none', () {
+        expect(gate(798, local: 1.3, mac: 0.83, macMb: 20000), 4);
+      });
+
+      test('jobs of one worktree have one slot here, not three', () {
+        // Nothing but this machine and the clouds.
+        int here(String Function(int i) worktree, {int? runsMs}) {
+          final SchedWorld w = _world(
+            <SchedNode>[
+              _local(),
+              for (int i = 1; i <= 16; i++)
+                _remote(
+                  'cloud-$i',
+                  slots: 1,
+                  cloud: true,
+                  healthy: i == 1,
+                  freshPrepareMs: 90000,
+                ),
+            ],
+            <SchedJob>[
+              // Short enough each for this machine to take some.
+              for (int i = 1; i <= 120; i++)
+                _job(
+                  'J$i',
+                  remoteAllowed: true,
+                  cloudOk: true,
+                  worktreeExclusive: worktree(i),
+                  pending: _units(2, 10000),
+                ),
+            ],
+            running: <SchedRunning>[
+              if (runsMs != null)
+                _run(
+                  'r',
+                  'J1',
+                  kSchedLocalNode,
+                  0,
+                  estMs: runsMs,
+                  worktreeExclusive: worktree(1),
+                ),
+            ],
+          );
+          final Map<String, int> arriving = <String, int>{};
+          for (final SchedNode n in w.nodes) {
+            if (!n.cloud || n.healthy) continue;
+            if (schedWorthAsking(w, n, arrivingMs: arriving, startMs: 210000)) {
+              arriving[n.name] = 210000;
+            }
+          }
+          return arriving.length;
+        }
+
+        final int apart = here((int i) => 'C:/wt$i');
+        final int one = here((_) => 'C:/wt');
+        expect(
+          (apart, one, here((_) => 'C:/wt', runsMs: 1200000)),
+          (0, 4, 6),
+          reason:
+              'two slots less; and the one only once what runs there is over',
+        );
+      });
+    });
+
     test('those there count, slower ones need more, a longer start fewer', () {
       expect(asked(60, there: 4), 0);
       expect(asked(120, there: 4), 6);
@@ -2738,6 +2877,67 @@ void main() {
         schedExpectedEndUs(r, r.startedUs + 50 * _sec),
         r.startedUs + 100 * _sec,
       );
+    });
+
+    test('which batches time a node (BUG-6502)', () {
+      const SchedTestWork app = SchedTestWork(package: 'fushi');
+      SchedUnit unit(int ms, {bool guessed = false}) =>
+          SchedUnit(id: ms, path: 'a', weightMs: ms, guessed: guessed);
+      int? sample(
+        SchedWork? work, {
+        SchedJobKind kind = SchedJobKind.test,
+        List<SchedUnit>? units,
+      }) => schedSpeedSampleMs(kind, work, units ?? <SchedUnit>[unit(30000)]);
+
+      expect(sample(app), 30000);
+      expect(
+        sample(
+          const SchedTestWork(
+            package: 'fushi',
+            flutterArgs: <String>['--exclude-tags', 'golden'],
+          ),
+        ),
+        30000,
+        reason: 'as the timings were taken',
+      );
+      expect(sample(const SchedTestWork(package: 'packages/x')), isNull);
+      expect(
+        sample(const SchedTestWork(package: 'fushi', coverage: true)),
+        isNull,
+      );
+      expect(
+        sample(const SchedTestWork(package: 'fushi', concurrency: 1)),
+        isNull,
+      );
+      expect(
+        sample(
+          const SchedTestWork(
+            package: 'fushi',
+            flutterArgs: <String>['--exclude-tags=golden', '--name', 'x'],
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        sample(app, units: <SchedUnit>[unit(30000), unit(9000, guessed: true)]),
+        39000,
+      );
+      expect(
+        sample(
+          app,
+          units: <SchedUnit>[unit(30000), unit(11000, guessed: true)],
+        ),
+        isNull,
+      );
+      expect(sample(app, units: <SchedUnit>[unit(19999)]), isNull);
+      expect(
+        schedSpeedWeightMs(SchedJobKind.test, app, <SchedUnit>[unit(19999)]),
+        19999,
+        reason: 'one running still shows a load',
+      );
+      expect(sample(null), isNull);
+      expect(sample(null, kind: SchedJobKind.analyze), isNull);
+      expect(sample(app, kind: SchedJobKind.itest), 30000);
     });
 
     test('schedLiveSpeed: a running batch slower than the measured speed '

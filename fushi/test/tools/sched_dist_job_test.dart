@@ -23,6 +23,7 @@ import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
 import '../../tool/test_flow/hosted_queue.dart';
 import '../../tool/test_flow/local_gate_baseline.dart' show readGateDistRun;
+import '../../tool/test_flow/suite_timings.dart' show kSuiteTimingsPath;
 import '../helpers/real_until.dart';
 
 // ------------------------------------------------------------ fake client
@@ -466,6 +467,46 @@ void main() {
   });
 
   group('test plan', () {
+    test("a suite's weight is its measured time, or a guess on the same scale "
+        'that says it is one (BUG-6502)', () {
+      makeRepo();
+      File('$repo/fushi/$kSuiteTimingsPath')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'suites': <String, int>{
+              'test/known_test.dart': 1000,
+              'test/other_test.dart': 3000,
+            },
+          }),
+        );
+      for (final String name in <String>['known', 'new']) {
+        File('$repo/fushi/test/${name}_test.dart')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('void main() {}\n');
+      }
+      Map<String, (int, bool)> weights(String package) => <String, (int, bool)>{
+        for (final DistUnit u in planSchedTest(
+          SchedTestJobSpec(
+            repoRoot: repo,
+            package: package,
+            localBookMb: 4000,
+            localCapMb: 8000,
+            label: 'flutter test',
+            outputDir: '$repo/run',
+          ),
+        ).units)
+          u.path: (u.weightMs, u.guessed),
+      };
+      expect(weights('fushi'), <String, (int, bool)>{
+        'test/known_test.dart': (1000 + kDistSuiteOverheadMs, false),
+        'test/new_test.dart': (2000 + kDistSuiteOverheadMs, true),
+      });
+      expect(weights('packages/demo').values.toSet(), <(int, bool)>{
+        (2000 + kDistSuiteOverheadMs, true),
+      });
+    });
+
     test('a suite --exclude-tags leaves nothing of is not planned '
         '(2026-12-09: the golden suites "produced no events" and failed '
         'their batch)', () {

@@ -93,6 +93,8 @@
 //    Only for jobs whose verdict is a function of their snapshot
 //    ([schedKindSpeculates]): the first copy to finish stands for both.
 
+import 'dart:math' as math;
+
 import '../test_flow/dist_plan.dart'
     show
         DistBatch,
@@ -745,15 +747,18 @@ bool schedWorthAsking(
       }
       continue;
     }
-    final (SchedJob, SchedUnit)? first = work
-        .where(
-          ((SchedJob, SchedUnit) w) =>
-              _nodeBar(w.$1, n, now: true) == null &&
-              _unitBar(w.$1, w.$2, n) == null &&
-              _sparedBar(w.$1, w.$2, n, world.nodes) == null,
-        )
-        .firstOrNull;
-    if (first == null) continue;
+    final List<SchedJob> here = <SchedJob>[
+      for (final SchedJob j in jobs)
+        if (_nodeBar(j, n, now: true) == null &&
+            j.pending.any(
+              (SchedUnit u) =>
+                  _unitBar(j, u, node) == null &&
+                  _unitBar(j, u, n) == null &&
+                  _sparedBar(j, u, n, world.nodes) == null,
+            ))
+          j,
+    ];
+    if (here.isEmpty) continue;
     slots.addAll(
       _slotsFrom(
         n,
@@ -761,7 +766,8 @@ bool schedWorthAsking(
           for (final SchedRunning r in world.running) _runOf(r, world.nowUs),
         ],
         world.nowUs,
-        extras.jobCommit[first.$1.id],
+        extras.jobCommit[here.first.id],
+        here,
       ),
     );
   }
@@ -785,35 +791,95 @@ _Run _runOf(SchedRunning r, int nowUs) => _Run(
   worktreeExclusive: r.worktreeExclusive,
 );
 
-/// From when on each slot of [node] can work on [commit]'s tests: after what
-/// it runs now, or once it is ready.
+/// From when on each slot of [node] that [jobs]' work can really have works on
+/// [commit]'s tests: after what it runs now, or once it is ready. A slot
+/// somebody outside the scheduler holds is not theirs, and on this machine a
+/// worktree runs one job at a time ([_slotBar]): jobs of one worktree have one
+/// slot between them, however many are free, and it from when what that
+/// worktree runs now is over. Nor is a slot more than the node's memory can
+/// take beside the others, by what the job with the most to do books there:
+/// 2026-12-25 neither of the owner's machines with two slots ever ran two
+/// batches of the app at once, and both slots were counted.
 List<({double fromMs, double speed})> _slotsFrom(
   SchedNode node,
   List<_Run> runs,
   int nowUs,
   String? commit,
-) => <({double fromMs, double speed})>[
-  for (int i = 0; i < node.slots; i++)
-    if (!node.busySlots.contains(i))
-      (
-        fromMs:
-            (node.overheadMs ?? 0) +
-            (runs
-                        .where(
-                          (_Run r) =>
-                              r.node == node.name && !r.light && r.slot == i,
-                        )
-                        .map(
-                          (_Run r) => r.endUs <= nowUs
-                              ? 0.0
-                              : (r.endUs - nowUs) / 1000.0,
-                        )
-                        .lastOrNull ??
-                    schedPrepareMs(node, i, commit))
-                .toDouble(),
-        speed: node.speed,
-      ),
-];
+  Iterable<SchedJob> jobs,
+) {
+  if (jobs.isEmpty) return const <({double fromMs, double speed})>[];
+  double leftMs(_Run r) => r.endUs <= nowUs ? 0.0 : (r.endUs - nowUs) / 1000.0;
+  final double overhead = (node.overheadMs ?? 0).toDouble();
+  final List<double> running = <double>[];
+  final List<double> free = <double>[];
+  for (int i = 0; i < node.slots; i++) {
+    if (node.busySlots.contains(i)) continue;
+    final _Run? r = runs
+        .where((_Run r) => r.node == node.name && !r.light && r.slot == i)
+        .lastOrNull;
+    if (r == null) {
+      free.add(overhead + schedPrepareMs(node, i, commit));
+    } else {
+      running.add(overhead + leftMs(r));
+    }
+  }
+  // Which of those that run nothing of ours they hold is not known, nor
+  // until when.
+  free.sort();
+  final int ours = math.max(0, free.length - node.foreignSlots);
+  final int needMb = jobs
+      .reduce(
+        (SchedJob a, SchedJob b) =>
+            _weightOf(b.pending) > _weightOf(a.pending) ? b : a,
+      )
+      .bookMbOn(node);
+  int fit(int bookedMb) {
+    if (node.memRoomOrBudgetMb == null) return node.slots;
+    int n = 0;
+    while (n < node.slots &&
+        schedBudgetFits(
+          node,
+          bookedMb: bookedMb + n * needMb,
+          needMb: needMb,
+          reservedMb: 0,
+        )) {
+      n++;
+    }
+    return n;
+  }
+
+  final int now = fit(
+    runs
+        .where((_Run r) => r.node == node.name)
+        .fold<int>(0, (int mb, _Run r) => mb + r.memMb),
+  );
+  final List<double> from = (<double>[
+    ...running,
+    ...free.take(math.min(ours, now)),
+  ]..sort()).take(math.max(1, fit(0))).toList();
+  final Set<SchedWorktree?> worktrees = <SchedWorktree?>{
+    for (final SchedJob j in jobs)
+      if (_nodeBar(j, node, now: true) == null) j.worktreeExclusive,
+  };
+  if (!node.local || worktrees.contains(null)) {
+    return <({double fromMs, double speed})>[
+      for (final double ms in from) (fromMs: ms, speed: node.speed),
+    ];
+  }
+  final List<double> after = <double>[
+    for (final SchedWorktree? w in worktrees)
+      runs
+          .where((_Run r) => r.node == node.name && r.worktreeExclusive == w)
+          .fold<double>(
+            0,
+            (double ms, _Run r) => math.max(ms, overhead + leftMs(r)),
+          ),
+  ]..sort();
+  return <({double fromMs, double speed})>[
+    for (int i = 0; i < after.length && i < from.length; i++)
+      (fromMs: math.max(after[i], from[i]), speed: node.speed),
+  ];
+}
 
 /// Why [job] leaves [node] out by its own scope (its nodes, local / remote
 /// allowed).
@@ -1398,6 +1464,12 @@ class _Round {
   /// after [s]'s own tail.
   double drainMs(_JobState s, SchedNode here) {
     final String? commit = extras.jobCommit[s.job.id];
+    final List<_JobState> sharing = <_JobState>[
+      for (final _JobState o in states)
+        if (o.pending.isNotEmpty &&
+            (identical(o, s) || _nodeBar(o.job, here, now: true) == null))
+          o,
+    ];
     final List<({double fromMs, double speed})> slots =
         <({double fromMs, double speed})>[];
     for (final SchedNode n in world.nodes) {
@@ -1409,16 +1481,16 @@ class _Round {
       )) {
         continue;
       }
-      slots.addAll(_slotsFrom(n, runs, world.nowUs, commit));
+      slots.addAll(
+        _slotsFrom(n, runs, world.nowUs, commit, <SchedJob>[
+          for (final _JobState o in sharing) o.job,
+        ]),
+      );
     }
-    double left = 0;
-    for (final _JobState o in states) {
-      if (o.pending.isEmpty) continue;
-      if (identical(o, s) || _nodeBar(o.job, here, now: true) == null) {
-        left += o.pendingMs;
-      }
-    }
-    return _drainMs(left, slots);
+    return _drainMs(
+      sharing.fold<double>(0, (double ms, _JobState o) => ms + o.pendingMs),
+      slots,
+    );
   }
 
   /// Whether [slot] of [node], cold for [s], would be ready only after the

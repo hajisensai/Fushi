@@ -567,6 +567,115 @@ void main() {
       expect(await asked(400), 16);
     });
 
+    test("a package's small batches do not make a machine look fast, nor "
+        'does a slow start make it look slow: the whole suite after them '
+        'still has cloud machines asked for (BUG-6502)', () async {
+      final _FakeRemote mac = _FakeRemote('mac');
+      final List<_FakeCloud> clouds = <_FakeCloud>[
+        for (int i = 1; i <= 16; i++) _FakeCloud('cloud-$i')..away = true,
+      ];
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[mac, ...clouds],
+      );
+      d.debugProbeAll();
+      double speed(String node) => d
+          .debugWorld()
+          .nodes
+          .firstWhere((SchedNode n) => n.name == node)
+          .speed;
+      await _until(() => d.debugWorld().nodes[1].healthy);
+      Future<void> batch(
+        SchedWork work, {
+        required int weightMs,
+        required Duration ran,
+        bool guessed = false,
+      }) async {
+        final SchedClient c = await connect();
+        final List<SchedJobEvent> ev = collect(
+          c.submit(
+            jobReq(
+              0,
+              localAllowed: false,
+              work: work,
+              unitList: <SchedUnit>[
+                SchedUnit(
+                  id: 0,
+                  path: 'test/a_test.dart',
+                  weightMs: weightMs,
+                  guessed: guessed,
+                ),
+              ],
+            ),
+          ),
+        );
+        await _until(() => mac.running.isNotEmpty);
+        expect(speed('mac'), lessThan(1.5));
+        mac.finish(0, exitCode: 0, ran: ran);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      }
+
+      const SchedWork app = SchedTestWork(package: 'fushi');
+      // As a client before the estimates were on one scale sent them.
+      for (int i = 0; i < 3; i++) {
+        await batch(
+          const SchedTestWork(package: 'packages/fushi_anki'),
+          weightMs: 180000,
+          ran: const Duration(seconds: 5),
+        );
+      }
+      await batch(
+        app,
+        weightMs: 180000,
+        guessed: true,
+        ran: const Duration(seconds: 5),
+      );
+      await batch(app, weightMs: 1600, ran: const Duration(seconds: 67));
+      expect(speed('mac'), 1);
+      await batch(app, weightMs: 200000, ran: const Duration(seconds: 100));
+      expect(speed('mac'), 0.5);
+
+      final SchedClient c = await SchedClient.connect(
+        purpose: 'dist_test$kSchedCloudPurposeSuffix',
+        environment: env(),
+      );
+      clients.add(c);
+      collect(c.submit(jobReq(1600, localAllowed: false, weightMs: 2947)));
+      await _until(
+        () => clouds.where((_FakeCloud n) => n.asked > 0).length > 3,
+      );
+    });
+
+    test('nor does a batch on this machine', () async {
+      final SchedDaemon d = await startDaemon();
+      Future<void> batch(SchedWork work, int weightMs, Duration ran) async {
+        final SchedClient c = await connect();
+        final SchedJobHandle h = c.submit(
+          jobReq(1, remote: false, work: work, weightMs: weightMs),
+        );
+        final List<SchedJobEvent> ev = collect(h);
+        await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
+        h.localDone(
+          ev.whereType<SchedRunLocal>().single.task,
+          exitCode: 0,
+          ran: ran,
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      }
+
+      const SchedWork app = SchedTestWork(package: 'fushi');
+      double speed() => d.debugWorld().nodes.first.speed;
+      await batch(app, 1600, const Duration(seconds: 67));
+      await batch(
+        const SchedTestWork(package: 'packages/fushi_anki'),
+        180000,
+        const Duration(seconds: 5),
+      );
+      expect(speed(), 1);
+      await batch(app, 100000, const Duration(seconds: 120));
+      expect(speed(), closeTo(1.2, 1e-9));
+    });
+
     group('a cloud machine is asked for before the work is placed, so that '
         'long work is left to it and does not start here first:', () {
       // Nothing but the round itself asks.

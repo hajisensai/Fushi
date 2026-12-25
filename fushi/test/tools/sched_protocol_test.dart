@@ -1663,6 +1663,32 @@ void main() {
     expect(back.maxRun, const Duration(minutes: 30));
   });
 
+  test('a guessed weight says so on the wire, a measured one says nothing', () {
+    SchedUnit back(bool guessed) => schedUnitFromJson(
+      schedUnitToJson(
+        SchedUnit(id: 1, path: 'a', weightMs: 1, guessed: guessed),
+      ),
+    );
+    expect(back(true).guessed, isTrue);
+    expect(back(false).guessed, isFalse);
+    expect(
+      schedUnitToJson(const SchedUnit(id: 1, path: 'a', weightMs: 1)).keys,
+      <String>['id', 'path', 'weightMs'],
+    );
+    expect(
+      schedUnitsKnownTo(<SchedUnit>[
+        const SchedUnit(
+          id: 1,
+          path: 'a',
+          weightMs: 1,
+          capabilities: <String>{'dir-links'},
+          guessed: true,
+        ),
+      ], 0).single.guessed,
+      isTrue,
+    );
+  });
+
   test('a submit without priority (an older client) is normal; a priority '
       'that names no class fails the request', () {
     final String r = Directory.systemTemp.absolute.path.replaceAll(r'\', '/');

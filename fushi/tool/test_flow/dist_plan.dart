@@ -1349,6 +1349,24 @@ Set<String> distSuiteLibraryTags(String source) => <String>{
         if (t.string != null) t.string!,
 };
 
+/// `flutter test` / `dart test` options that select tests by name or tag.
+const Set<String> _kTestFilterOptions = <String>{
+  '--name',
+  '-n',
+  '--plain-name',
+  '--tags',
+  '-t',
+  '--exclude-tags',
+  '-x',
+};
+
+/// Whether [testArgs] select tests by name or tag, so a suite (and with it a
+/// batch) may legitimately run none of its tests.
+bool distTestFilterActive(List<String> testArgs) => testArgs.any((String a) {
+  final int eq = a.indexOf('=');
+  return _kTestFilterOptions.contains(eq < 0 ? a : a.substring(0, eq));
+});
+
 /// The tags `--exclude-tags` / `-x` in [testArgs] exclude (`a,b`, the
 /// option repeated, `--exclude-tags=a`). A value that is a boolean selector
 /// (`a && b`, `!a`) excludes no tag here: only a plain list says for certain
@@ -1793,6 +1811,7 @@ class DistUnit {
     this.platform,
     this.capabilities = const <String>{},
     this.memHeavy = false,
+    this.guessed = false,
   });
 
   /// Suite path relative to `fushi/` (`test/...`).
@@ -1806,6 +1825,9 @@ class DistUnit {
   /// [SuiteRequirement.memHeavy].
   final bool memHeavy;
 
+  /// [weightMs] is an estimate, not the suite's own measured time.
+  final bool guessed;
+
   bool get pinned => platform != null || capabilities.isNotEmpty;
 
   bool eligibleFor(DistPlatform workerPlatform, Set<String> workerCaps) =>
@@ -1818,9 +1840,11 @@ class DistUnit {
   ].join('+');
 }
 
-/// Every placement of every suite in [weights] (path → CI-measured ms).
+/// Every placement of every suite in [weights] (path → CI-measured ms, or
+/// an estimate for those in [guessed]).
 List<DistUnit> distUnits({
   required Map<String, int> weights,
+  Set<String> guessed = const <String>{},
   required Map<String, SuiteRequirement> requirements,
 }) => <DistUnit>[
   for (final String path in weights.keys)
@@ -1835,6 +1859,7 @@ List<DistUnit> distUnits({
         platform: platform,
         capabilities: requirements[path]?.capabilities ?? const <String>{},
         memHeavy: requirements[path]?.memHeavy ?? false,
+        guessed: guessed.contains(path),
       ),
 ];
 
@@ -1960,15 +1985,9 @@ class DistSpeed {
 
   double get factor => _factor ?? prior;
 
-  void record({
-    required int wallMs,
-    required int weightMs,
-    bool remoteTest = false,
-  }) {
-    // A short remote test pays a whole runner startup. A 1.6 s suite
-    // that took 67 s must not make the next full batch look 42x slower.
-    // Keep observing live work and timeouts; only omit this throughput sample.
-    if (remoteTest && weightMs < kDistMinBatchWall.inMilliseconds) return;
+  /// Takes in a batch of [weightMs] that took [wallMs]. Which batches say
+  /// something about a machine at all: sched_work.dart schedSpeedSampleMs.
+  void record({required int wallMs, required int weightMs}) {
     if (weightMs <= 0) return;
     final double ratio = wallMs / weightMs;
     final double? previous = _factor;

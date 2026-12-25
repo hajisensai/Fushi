@@ -489,6 +489,7 @@ class SchedUnit {
     this.platforms,
     this.capabilities = const <String>{},
     this.memHeavy = false,
+    this.guessed = false,
   });
 
   /// Unique within its job.
@@ -507,6 +508,11 @@ class SchedUnit {
   /// (DistUnit.memHeavy): a batch holds no more of them than its ceiling
   /// does (sched_policy.dart schedMemHeavyMost).
   final bool memHeavy;
+
+  /// [weightMs] is no measurement of this unit (dist_plan.dart
+  /// DistUnit.guessed): good enough to plan with, not to time a node by
+  /// (sched_work.dart schedSpeedWeightMs).
+  final bool guessed;
 
   /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
   bool get pinned => platforms != null || capabilities.isNotEmpty;

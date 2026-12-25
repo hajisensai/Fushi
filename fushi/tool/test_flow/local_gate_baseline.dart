@@ -46,6 +46,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../../tool/bug.dart' as bug;
+import 'dist_plan.dart' show distTestFilterActive;
 import 'dist_results.dart';
 import 'flutter_test_failure_filter.dart';
 import 'suite_timings.dart';

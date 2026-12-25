@@ -551,14 +551,14 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
     );
   }
   // Measured timings and manual pins exist for the app's suites only; a
-  // package's weights come from file sizes.
+  // package's weights are estimates on the same scale.
   final bool app = spec.package == kDistAppPackage;
-  final Map<String, int> weights = suiteShardWeights(
-    bytes,
-    app
-        ? readSuiteTimings(File('$fushiDir/$kSuiteTimingsPath'))
-        : <String, int>{},
+  final Map<String, int> timings = readSuiteTimings(
+    File('$fushiDir/$kSuiteTimingsPath'),
   );
+  final Map<String, int> weights = app
+      ? suiteShardWeights(bytes, timings)
+      : packageSuiteWeights(bytes, timings);
   final File affinity = File('$fushiDir/$kDistAffinityPath');
   final Map<String, Set<DistPlatform>> pins = app && affinity.existsSync()
       ? readDistAffinity(affinity.readAsStringSync())
@@ -572,7 +572,14 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
       ),
   };
   return SchedTestPlan(
-    units: distUnits(weights: weights, requirements: requirements),
+    units: distUnits(
+      weights: weights,
+      guessed: <String>{
+        for (final String p in weights.keys)
+          if (!app || !timings.containsKey(p)) p,
+      },
+      requirements: requirements,
+    ),
     weights: weights,
     excluded: excluded,
   );
@@ -872,6 +879,7 @@ class _Unit {
     platforms: unit.platform == null ? null : <DistPlatform>{unit.platform!},
     capabilities: unit.capabilities,
     memHeavy: unit.memHeavy,
+    guessed: unit.guessed,
   );
 }
 

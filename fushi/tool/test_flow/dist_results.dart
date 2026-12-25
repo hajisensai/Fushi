@@ -154,24 +154,6 @@ class DistBatchResult {
 /// pass it on): with a name / tag filter, "no test of these suites matched".
 const int kTestNoTestsRanExitCode = 79;
 
-/// `flutter test` / `dart test` options that select tests by name or tag.
-const Set<String> _kTestFilterOptions = <String>{
-  '--name',
-  '-n',
-  '--plain-name',
-  '--tags',
-  '-t',
-  '--exclude-tags',
-  '-x',
-};
-
-/// Whether [testArgs] select tests by name or tag, so a suite (and with it a
-/// batch) may legitimately run none of its tests.
-bool distTestFilterActive(List<String> testArgs) => testArgs.any((String a) {
-  final int eq = a.indexOf('=');
-  return _kTestFilterOptions.contains(eq < 0 ? a : a.substring(0, eq));
-});
-
 /// Splits a json-reporter stream holding several runs back to back at each
 /// run's `start` event. A stream with no `start` at all is one run.
 ///
