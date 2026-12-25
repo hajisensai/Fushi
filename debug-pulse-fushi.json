@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T15:59:52Z",
+ "generatedAt": "2026-12-25T16:09:38Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "f713a01d532649acff044ba03f0c1b892ff4f310",
-  "seq": 40387
+  "sha": "82114bb99b27f7b66861b94e1a3d806f227fec64",
+  "seq": 40392
  },
  "builds": [
   {
@@ -215,12 +215,18 @@
   }
  ],
  "pending": {
-  "headSha": "f713a01d532649acff044ba03f0c1b892ff4f310",
-  "headSeq": 40387,
+  "headSha": "82114bb99b27f7b66861b94e1a3d806f227fec64",
+  "headSeq": 40392,
   "prs": [
+   5875,
+   5873,
    5870
   ],
   "direct": [
+   {
+    "sha": "a23092f856e496332f7777bcec9e2d370638ef57",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on f713a01d5 [skip ci]"
+   },
    {
     "sha": "8e8bfdd3118cabbe100258b996048bfcf9bee970",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on ba104f194 [skip ci]"
@@ -230,19 +236,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51810828250"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51811526649"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51810828404"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51811526731"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51810828404"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51811526731"
    },
    "ios": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51810828404"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51811526731"
    }
   }
  },
@@ -362,6 +368,24 @@
    "mergedAt": "2026-12-25T15:58:16Z",
    "additions": 4841,
    "deletions": 136,
+   "labels": []
+  },
+  "5873": {
+   "number": 5873,
+   "title": "feat(cloud): 云端会话能处理反馈与拍板台",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T16:03:49Z",
+   "additions": 324,
+   "deletions": 13,
+   "labels": []
+  },
+  "5875": {
+   "number": 5875,
+   "title": "fix(cloud): 云端会话开始时更新缓存的检出",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T16:05:57Z",
+   "additions": 15,
+   "deletions": 0,
    "labels": []
   }
  }
