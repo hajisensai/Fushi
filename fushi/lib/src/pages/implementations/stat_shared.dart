@@ -29,6 +29,7 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
+import 'package:fushi/src/stats/stat_format.dart' show formatStatTime;
 import 'package:fushi_engine/stats/study_goal_language.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -425,10 +426,14 @@ class StatSectionCard extends StatelessWidget {
 
 /// 「所选范围」卡的一条额外指标（[label] + [value]）。
 class StatSummaryLine {
-  const StatSummaryLine({this.label, required this.value});
+  const StatSummaryLine({this.label, required this.value, this.note});
 
   final String? label;
   final String value;
+
+  /// 标签下的口径说明。这条指标的统计范围与同卡其他数不同时必填，否则用户会拿
+  /// 卡上的数互相验算、对不上。
+  final String? note;
 }
 
 /// 一个统计 tab 交给「统计设置」的东西（2026-10-09 统计中心精简）：页头不再有
@@ -916,7 +921,7 @@ String? formatStatCphOf(int chars, int ms) {
 /// 计字、游戏 hook 只计字不计时），「字/时」只对阅读域有意义，所以单独切片算。
 ///
 /// 统计中心总览不走它：总览拿的是加载时 Rust 一并算好的阅读域按日合计
-/// （[StatFacts.bookDayTotals]），用 [statBookCphOfTotals]，口径相同、不逐条遍历日面。
+/// （[StatFacts.bookDayTotals]），用 [statBookSpeedOfTotals]，口径相同、不逐条遍历日面。
 String? statBookCphOf(
   List<StatFact> daily,
   bool Function(String dateKey) contains,
@@ -934,7 +939,11 @@ String? statBookCphOf(
 /// [statBookCphOf] 的按日合计版本：[bookDays] 是阅读域日面的按日合计
 /// （[StatFacts.bookDayTotals]），只累加 [contains] 选中的统计日。统计中心总览用它，
 /// 改范围重建时只走天数级的循环。
-String? statBookCphOfTotals(
+///
+/// `basis` 是算出 `cph` 的那份阅读字数 / 时长（「仅阅读 · 3万 字 / 1 小时 30 分钟」）：
+/// 总览卡上的字数 / 时长是跨域总和，不写明依据，用户拿那两个数去除会以为速度算错
+/// （用户 2026-12-25）。两者出自同一次求和，不会各说各话。
+({String cph, String basis})? statBookSpeedOfTotals(
   List<StatDayTotal> bookDays,
   bool Function(String dateKey) contains,
 ) {
@@ -945,7 +954,15 @@ String? statBookCphOfTotals(
     chars += d.chars;
     ms += d.ms;
   }
-  return formatStatCphOf(chars, ms);
+  final String? cph = formatStatCphOf(chars, ms);
+  if (cph == null) return null;
+  return (
+    cph: cph,
+    basis: t.stat_reading_speed_basis(
+      chars: formatStatChars(chars),
+      time: formatStatTime(ms),
+    ),
+  );
 }
 
 /// 「今日按小时」单色柱状图区块（视频统计用：观看时长没有阅读面之分，只有一带）。

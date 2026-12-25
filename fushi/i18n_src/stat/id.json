@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "Rentang terpilih",
   "stat_reading_speed": "Kecepatan membaca",
+  "stat_reading_speed_basis": "Hanya membaca · $chars / $time",
   "stat_recent_active": "Hari Aktif (7h)",
   "stat_refresh": "Segarkan",
   "stat_session_delete": "Hapus sesi",
