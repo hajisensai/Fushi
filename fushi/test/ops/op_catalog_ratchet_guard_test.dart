@@ -40,7 +40,7 @@ class _UnusedRef implements WidgetRef {
 /// 目录即炸，不在这里；服务端目录（`server.*`）是同一条规则。
 ///
 /// 迁走一批后缩小基线：
-/// `FUSHI_OP_LEGACY_SURFACE_WRITE=1 dart tool/heavy.dart --here=write-baseline -- flutter test test/ops/op_catalog_ratchet_guard_test.dart --no-pub`
+/// `FUSHI_OP_LEGACY_SURFACE_WRITE=1 dart tool/heavy.dart -- flutter test test/ops/op_catalog_ratchet_guard_test.dart --no-pub`
 /// 重写只会缩小：实际存量有任何一项超出现有基线时拒绝写。
 const String _baselinePath = 'test/ops/goldens/op_legacy_surface.json';
 

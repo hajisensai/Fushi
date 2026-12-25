@@ -31,7 +31,7 @@ class _UnusedRef implements WidgetRef {
 ///
 /// 还没有行为测试的存量按 id 记在 [_baselinePath]，只许减：新加的可撤销操作没有这样的
 /// 测试 → 红；给存量补上测试后它仍在基线里 → 红（删掉那一行）。缩小基线：
-/// `FUSHI_OP_UNDO_COVERAGE_WRITE=1 dart tool/heavy.dart --here=write-baseline -- flutter test test/ops/op_undo_contract_coverage_test.dart --no-pub`
+/// `FUSHI_OP_UNDO_COVERAGE_WRITE=1 dart tool/heavy.dart -- flutter test test/ops/op_undo_contract_coverage_test.dart --no-pub`
 /// （实际缺口有任何一项不在现有基线里时拒绝写）。
 const String _baselinePath = 'test/ops/goldens/op_undo_contract_uncovered.json';
 

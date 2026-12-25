@@ -27,7 +27,7 @@ import '../test_flow/heavy_worktree_key.dart';
 /// elsewhere runs here only when this machine finishes it more than twice
 /// as fast as the best remote slot would, cold start included. This
 /// machine is the one the developer works on and the only node for what
-/// cannot leave it (builds, itests, `--here`), so its time is the dearest
+/// cannot leave it (builds, itests), so its time is the dearest
 /// -- but it has a price, not a rank: before generation 46 placement
 /// compared finish times alone (and this machine, usually the fastest,
 /// took most single-unit jobs); a strict "remotes first" order instead

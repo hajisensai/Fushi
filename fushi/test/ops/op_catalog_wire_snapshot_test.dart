@@ -20,7 +20,7 @@ class _UnusedRef implements WidgetRef {
 /// 重构声明方式时必须逐字节不变。
 ///
 /// 有意改动时重写快照：
-/// `FUSHI_OP_WIRE_SNAPSHOT_WRITE=1 dart tool/heavy.dart --here=write-baseline -- flutter test test/ops/op_catalog_wire_snapshot_test.dart --no-pub`
+/// `FUSHI_OP_WIRE_SNAPSHOT_WRITE=1 dart tool/heavy.dart -- flutter test test/ops/op_catalog_wire_snapshot_test.dart --no-pub`
 const String _snapshotPath = 'test/ops/goldens/op_catalog_wire.json';
 
 String _render() {

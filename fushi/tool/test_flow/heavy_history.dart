@@ -115,8 +115,8 @@ class HeavyHistoryEntry {
   /// the whole run.
   final String? scope;
 
-  /// Why it was kept on this machine (heavy_offload.dart heavyHereWhy): empty
-  /// without a reason; null when nothing asked for it. Written, never read
+  /// Why no other machine could take this test / analyze / compile check
+  /// (heavy_offload.dart whyHere); null for any other run. Written, never read
   /// back: for whoever looks at what this machine spent its time on.
   final String? hereWhy;
 

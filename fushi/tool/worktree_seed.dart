@@ -163,12 +163,8 @@ Future<int> _generate(
         '--no-pub',
       ],
       workingDirectory: app,
-      // The seed must be compiled on this machine: an offloaded run leaves its
-      // compile cache on the other one. (heavy only offloads test/ paths; this
-      // keeps it that way if that rule widens.)
-      environment: <String, String>{
-        'FUSHI_HEAVY_OFFLOAD': 'off:the compile cache is for this machine',
-      },
+      // Runs on this machine, where its compile cache is wanted: heavy only
+      // offloads test/ paths (heavy_offload_test.dart holds it to that).
       mode: ProcessStartMode.inheritStdio,
     );
     return proc.exitCode;
