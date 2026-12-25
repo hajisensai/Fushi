@@ -48,6 +48,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
         QueuedOverwriteReply,
         closePopupAfterAcceptedMine;
 import 'package:fushi/src/anki/advanced_mining_deck_section.dart';
+import 'package:fushi/src/pages/implementations/lookup_popup_settings_route.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_word_audio.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
@@ -244,12 +245,11 @@ mixin DictionaryPageMixin {
     });
   }
 
-  /// 查词浮层顶部可选的 header 行（如视频「收藏当前字幕句」星标）。默认 null（书内查词
-  /// 已有自己的 [BaseSourcePageState.buildPopupAudioControls]，不走 mixin；独立查词页 /
-  /// 词典页无句子概念，返回 null）。视频页覆写返回顶层（[index] == 0）的句子收藏星标，
-  /// 注入到 [DictionaryPopupLayer.headerWidget]——嵌套递归查词层（index > 0）不属于某条
-  /// 字幕句，覆写方应只对 index == 0 返回非 null。
-  Widget? buildPopupHeaderFor(int index) => null;
+  /// 第 [index] 层弹窗的词头行 / 「⋯」里由宿主执行的动作（视频的重播本句、跳到此句、收藏
+  /// 字幕句）。默认没有；嵌套递归查词层（index > 0）不属于某条字幕句，覆写方应只对 0 返回
+  /// 非 null。
+  List<DictionaryPopupHostAction> Function()? popupHostActionsFor(int index) =>
+      null;
 
   /// TODO-270 E「查词窗口多句合一制卡」(乙方案·视频车道)：弹窗「+句」追加当前正查句到
   /// 本表面会话级制卡草稿，返回累积句数（含本句）。默认 null = 不支持（纯查词页 / 首页
@@ -417,6 +417,23 @@ mixin DictionaryPageMixin {
         );
       }
     }
+  }
+
+  /// 「⋯」底部的「弹窗设置」：弹窗停靠到屏外期间推设置页，回来后按新设置重画。没有
+  /// Navigator 可推的宿主（悬浮歌词的根 builder）为 null，菜单里就没有这一行。
+  VoidCallback? _popupSettingsOpener(
+    GlobalKey<DictionaryPopupRealmState> webViewKey,
+  ) => Navigator.maybeOf(context) == null
+      ? null
+      : () => unawaited(_openPopupSettings(webViewKey));
+
+  Future<void> _openPopupSettings(
+    GlobalKey<DictionaryPopupRealmState> webViewKey,
+  ) async {
+    await runWithLookupPopupHidden<void>(
+      () => pushLookupPopupSettingsPage(context),
+    );
+    if (mounted) webViewKey.webViewState?.reapplySettings();
   }
 
   /// 词典翻阅的桥（spec §6.1 / §7.2）：非 null 时查词弹窗每张可翻阅词典的卡头画
@@ -1814,7 +1831,8 @@ mixin DictionaryPageMixin {
           // 跨应用语音缓存：应用外查词窗（Android `:popup`）在「+」旁给「调整句子音频」
           // 面板（拍板 design-cross-app-audio-trim-ui）；app 内表面为 null。
           crossAppAudio: miningAudioSnapshot,
-          headerWidget: buildPopupHeaderFor(index),
+          hostActions: popupHostActionsFor(index),
+          onOpenSettings: _popupSettingsOpener(entry.webViewKey),
           topBarScale: dictionaryPopupTopBarScale(
             appUiScale: mixinAppModel.popupDictionary.popupUiScale,
             dictionaryFontSize: _mixinPrefs.dictionaryFontSize,

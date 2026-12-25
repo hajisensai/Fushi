@@ -46,13 +46,10 @@ void main() {
       greaterThanOrEqualTo(0),
       reason: 'mine button element not found',
     );
-    // Bound the block at the header appendChild that follows the initial
+    // Bound the block at the header assembly that follows the initial
     // scheduled duplicateCheck, covering setMineState wiring + onclick + the
     // lookup-time detection call.
-    final int end = source.indexOf(
-      'header.appendChild(buttonsContainer)',
-      start,
-    );
+    final int end = source.indexOf('fushiAssembleEntryHead(header, ', start);
     expect(end, greaterThan(start));
     mineButtonBlock = source.substring(start, end);
   });

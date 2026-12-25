@@ -126,7 +126,7 @@ void main() {
       );
     });
 
-    test('多条音高用暗淡 " | " 分隔（Niratan 观感）', () {
+    test('多条音高用暗淡的间隔号分隔', () {
       expect(
         css.contains('.pitch-entries > li:not(:last-child)::after'),
         isTrue,
@@ -136,8 +136,8 @@ void main() {
         '.pitch-entries > li:not(:last-child)::after',
       );
       final String block = css.substring(idx, idx + 160);
-      expect(block.contains('content: " | "'), isTrue);
-      expect(block.contains('opacity: 0.6'), isTrue);
+      expect(block, contains("content: ' · '"));
+      expect(block, contains('color: var(--fushi-faint)'));
     });
   });
 

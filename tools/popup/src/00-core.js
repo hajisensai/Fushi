@@ -503,6 +503,7 @@ function applySrsStatusBadge(badge, status) {
         typeof status.cardId === 'string' && status.cardId !== '';
     badge.__fushiSrsStatus = ok ? status : null;
     badge.classList.toggle('srs-status-hidden', !ok);
+    __fushiScheduleHeadLayout(badge);
     for (const kind of ['new', 'learning', 'review', 'suspended']) {
         badge.classList.remove(`srs-status-${kind}`);
     }
@@ -887,15 +888,14 @@ let sentenceCtxNext = 0;
 // 兼容守卫/旧调用：保留镜像总数（上 N + 下 N）。
 let sentenceDraftCount = 0;
 
-// 刷新页面上所有句子上下文选择器的视觉态（多词条头共享同一对镜像标量）。
-// querySelectorAll 不可用时（极端 fake DOM）静默跳过，不影响制卡主流程。
+// 刷新「⋯」菜单里句子上下文选择器的视觉态（菜单没开就没有选择器）。
 function refreshAllSentenceContextPickers() {
     sentenceDraftCount = sentenceCtxPrev + sentenceCtxNext;
-    if (typeof document.querySelectorAll !== 'function') return;
-    __fushiRootNode().querySelectorAll('.sentence-context-picker')
-        .forEach(refreshSentenceContextPicker);
-    __fushiRootNode().querySelectorAll('.clear-draft-button')
-        .forEach(refreshClearDraftButton);
+    // 步进器只画在「⋯」菜单里；扩展的菜单挂在弹窗之外的 shadow 宿主，按菜单节点找。
+    const menu = __fushiMoreMenu && __fushiMoreMenu.menu;
+    if (!menu) return;
+    menu.querySelectorAll('.sentence-context-picker').forEach(refreshSentenceContextPicker);
+    menu.querySelectorAll('.clear-draft-button').forEach(refreshClearDraftButton);
 }
 
 // 把一个上下文步进器里两个方向的计数显示同步到镜像标量：更新计数文本、n>0 时给计数加
@@ -1175,6 +1175,23 @@ const ICON_PATHS = {
     navMore: 'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
     // unfold_more（矮视口里展开整排）
     navExpand: 'M12 5.83L15.17 9l1.41-1.41L12 3 7.41 7.59 8.83 9 12 5.83zm0 12.34L8.83 15l-1.41 1.41L12 21l4.59-4.59L15.17 15 12 18.17z',
+    // replay（重播这一句）
+    replay: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
+    // play_arrow / pause
+    play: 'M8 5v14l11-7z',
+    pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
+    // play_circle（从这句播放）
+    playFrom: 'M10 16.5l6-4.5-6-4.5v9zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z',
+    // arrow_back / chevron_right（查词历史后退、前进）
+    back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
+    forward: 'M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z',
+    // bookmark_border / bookmark（收藏句子）
+    sentFav: 'M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2zm0 15l-5-2.18L7 18V5h10v13z',
+    sentFaved: 'M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z',
+    // filter_none（切换牌组）
+    deck: 'M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z',
+    // check（「更多」网格里已制卡的制卡方案）
+    mined: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
     // search_off（查完为空的 M3E 空态色块图标；取代旧的彩色 emoji 放大镜）
     searchOff: 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3 6.08 3 3.28 5.64 3.03 9h2.02C5.3 6.75 7.18 5 9.5 5 11.99 5 14 7.01 14 9.5S11.99 14 9.5 14c-.17 0-.33-.03-.5-.05v2.02c.17.02.33.03.5.03 1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zM6.47 10.82L4 13.29 1.53 10.82l-.71.71L3.29 14 .82 16.47l.71.71L4 14.71l2.47 2.47.71-.71L4.71 14l2.47-2.47z',
 };
@@ -1225,6 +1242,28 @@ const APPLE_ICON_PATHS = {
     navBottom: { viewBox: '-98 -40 568 568', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z', badge: { transform: 'translate(0 0)', d: 'M37 402H335Q352 402 352 419Q352 436 335 436H37Q20 436 20 419Q20 402 37 402ZM169 324V69Q169 52 186 52Q203 52 203 69V324Z' } },
     navMore: { viewBox: '-98 -22 568 568', d: 'M18 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0zM152 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0zM286 262a34 34 0 1 0 68 0a34 34 0 1 0-68 0z' },
     navExpand: { viewBox: '-98 -22 568 568', d: 'M6 333 172 164Q179 157 186 157Q194 157 201 164L367 333Q372 337 372 347Q372 355 366.5 361Q361 367 353 367Q344 367 339 361L186 205L34 361Q29 367 20 367Q12 367 6 361Q0 355 0 347Q0 338 6 333Z', transform: 'translate(0 -110)', badge: { transform: 'translate(0 110)', d: 'M186 367Q178 367 172 361L6 191Q0 185 0 177Q0 169 6 163Q12 157 20 157Q26 157 34 163L186 319L339 163Q347 157 353 157Q361 157 366.5 163Q372 169 372 177Q372 186 367 191L201 361Q195 367 186 367Z' } },
+    // gobackward（重播这一句）
+    replay: { viewBox: '-65.5 38 568 568', d: 'M219 561Q129 561 64.5 497Q0 433 0 343Q0 290 24.5 243.5Q49 197 91 166Q98 161 106 162Q114 163 118 170Q127 184 112 196Q36 251 36 343Q36 419 89.5 472Q143 525 219 525Q295 525 347.5 472Q400 419 400 343Q400 278 360.5 228.5Q321 179 260 165V196Q260 207 253 210.5Q246 214 237 207L169 159Q152 147 169 135L238 87Q247 81 253.5 84Q260 87 260 98V128Q336 143 386.5 204Q437 265 437 343Q437 433 372.5 497Q308 561 219 561Z' },
+    // play
+    play: { viewBox: '-122 36 568 568', d: 'M26 501Q0 501 0 471V169Q0 139 26 139Q36 139 50 147L300 291Q324 304 324 320Q324 336 300 349L50 493Q36 501 26 501ZM37 460H39L276 322Q278 322 278 320L276 318L39 180Q38 179 37 179Q34 179 34 182V458Q34 460 37 460Z' },
+    // pause
+    pause: { viewBox: '-195 36 568 568', d: 'M0 479V161Q0 154 5 148.5Q10 143 18 143Q26 143 31.5 148.5Q37 154 37 161V479Q37 486 31.5 491.5Q26 497 18 497Q10 497 5 491.5Q0 486 0 479ZM142 479V161Q142 154 147 148.5Q152 143 160 143Q168 143 173 148.5Q178 154 178 161V479Q178 486 173 491.5Q168 497 160 497Q152 497 147 491.5Q142 486 142 479Z' },
+    // play.circle（从这句播放）
+    playFrom: { viewBox: '-65.5 36 568 568', d: 'M219 539Q129 539 64.5 474.5Q0 410 0 320Q0 230 64 165.5Q128 101 218 101Q307 101 372 166Q437 231 437 320Q437 410 372.5 474.5Q308 539 219 539ZM90 449Q143 502 219 502Q295 502 348 449Q401 396 401 320Q401 244 347.5 191Q294 138 218 138Q142 138 89.5 191Q37 244 37 320Q37 396 90 449ZM181 399Q174 404 167 400.5Q160 397 160 390V250Q160 243 167 240Q174 237 181 241L296 310Q302 314 302 320.5Q302 327 296 331Z' },
+    // chevron.left
+    back: { viewBox: '-188 36 568 568', d: 'M152 166Q158 160 171 160Q180 160 186 166Q192 172 192 182Q192 190 186 196L64 318L186 442Q192 448 192 458Q192 468 186 474Q180 480 171 480Q158 480 152 474L5 330Q0 325 0 319Q0 315 5 310Z' },
+    // chevron.right
+    forward: { viewBox: '-188 36 568 568', d: 'M40 166 187 310Q192 315 192 319Q192 325 187 330L40 474Q34 480 21 480Q12 480 6 474Q0 468 0 458Q0 448 6 442L128 318L6 196Q0 190 0 182Q0 172 6 166Q12 160 21 160Q34 160 40 166Z' },
+    // bookmark（收藏句子）
+    sentFav: { viewBox: '-114 36 568 568', d: 'M24 550Q0 550 0 522V157Q0 90 66 90H273Q340 90 340 157V522Q340 550 316 550Q304 550 277 523L173 419Q171 417 170 417Q169 417 167 419L63 523Q36 550 24 550ZM40 498 159 380Q164 375 170 375Q176 375 181 380L300 498Q305 503 305 496V158Q305 124 272 124H68Q34 124 34 158V496Q34 504 40 498Z' },
+    // bookmark.fill
+    sentFaved: { viewBox: '-114 36 568 568', d: 'M24 550Q0 550 0 522V157Q0 90 66 90H273Q340 90 340 157V522Q340 550 316 550Q306 550 290 536L180 430Q174 424 170 424Q166 424 159 430L63 523Q35 550 24 550Z' },
+    // rectangle.stack（切换牌组）
+    deck: { viewBox: '-54.5 36 568 568', d: 'M90 107Q92 79 121 79H339Q368 79 370 107ZM48 166Q52 136 82 136H378Q408 136 412 166ZM67 561Q0 561 0 495V267Q0 201 67 201H392Q459 201 459 267V495Q459 561 392 561ZM68 527H392Q425 527 425 493V269Q425 235 392 235H68Q34 235 34 269V493Q34 527 68 527Z' },
+    // clock（复习状态）
+    srs: { viewBox: '-65.5 36 568 568', d: 'M219 539Q129 539 64.5 474.5Q0 410 0 320Q0 230 64 165.5Q128 101 218 101Q307 101 372 166Q437 231 437 320Q437 410 372.5 474.5Q308 539 219 539ZM90 449Q143 502 219 502Q295 502 348 449Q401 396 401 320Q401 244 347.5 191Q294 138 218 138Q142 138 89.5 191Q37 244 37 320Q37 396 90 449ZM106 343Q91 343 91 328Q91 322 95.5 317.5Q100 313 106 313H204V184Q204 169 218 169Q224 169 228.5 173.5Q233 178 233 184V328Q233 343 218 343Z' },
+    // gear
+    settings: { viewBox: '-70.5 36.5 568 568', d: 'M280 499Q283 498 288 495.5Q293 493 295 492Q295 454 321.5 428Q348 402 385 402Q386 399 388.5 394Q391 389 392 387Q364 360 364.5 322Q365 284 393 258Q392 255 390.5 251Q389 247 388 244Q348 246 320.5 218Q293 190 295 150L296 148Q294 147 290 145.5Q286 144 284 143L283 145Q256 175 216.5 175Q177 175 150 145L147 141Q145 141 141.5 142.5Q138 144 137 145V150Q139 191 111.5 218.5Q84 246 43 244H38Q38 246 36 249Q34 252 34 253L38 257Q68 284 68 323.5Q68 363 38 390L36 391Q37 393 38.5 396.5Q40 400 41 402H43Q83 400 111 427.5Q139 455 137 495Q140 496 144 497.5Q148 499 151 500Q177 472 215 471.5Q253 471 280 499ZM166 534Q131 526 103 510L104 487Q106 464 90 449Q74 434 52 435L27 437Q10 410 1 377L21 360Q38 345 38 323Q38 301 21 286L0 268Q8 236 24 209L52 211Q74 212 90 197Q106 182 104 159L102 131Q129 115 161 107L180 127Q195 144 216.5 144Q238 144 253 127L270 108Q303 117 330 134L329 159Q328 182 343 197Q358 212 381 211L403 209Q419 237 427 272L412 286Q396 301 396 323Q396 345 412 360L426 373Q417 408 399 436L381 435Q358 434 343 449Q328 464 329 487L330 506Q302 524 266 533L253 519Q238 502 216.5 502Q195 502 180 519ZM174 358.5Q190 375 213 375Q236 375 252 358.5Q268 342 268 320Q268 298 252 281.5Q236 265 213 265Q190 265 174 281.5Q158 298 158 320Q158 342 174 358.5ZM271 378Q247 402 213 402Q179 402 155 378Q131 354 131 320Q131 286 155 262Q179 238 213 238Q247 238 271 262Q295 286 295 320Q295 354 271 378Z' },
     // search
     searchOff: { viewBox: '-82 -22 568 568', d: 'M165 388Q97 388 48.5 339.5Q0 291 0.0 223.0Q0 155 48.5 106.5Q97 58 165.0 58.0Q233 58 281.5 106.5Q330 155 330 223Q330 278 296 323L397 424Q404 431 404 441Q404 452 397.0 459.0Q390 466 380 466Q369 466 362 459L261 357Q217 388 165 388ZM74.0 314.0Q112 352 165.0 352.0Q218 352 256.0 314.0Q294 276 294.0 223.0Q294 170 256.0 132.0Q218 94 165.0 94.0Q112 94 74.0 132.0Q36 170 36.0 223.0Q36 276 74.0 314.0Z' },
     // checkmark
@@ -1702,20 +1741,6 @@ function segmentFurigana(expression, reading) {
     }
     
     return [[expression, reading]];
-}
-
-function buildFuriganaEl(parent, expression, reading) {
-    const segments = segmentFurigana(expression, reading);
-    for (const [text, furigana] of segments) {
-        if (furigana) {
-            const ruby = el('ruby', {}, [text]);
-            ruby.appendChild(el('rt', { textContent: furigana }));
-            parent.appendChild(ruby);
-        } else {
-            parent.appendChild(document.createTextNode(text));
-        }
-    }
-    return segments.length === 1 && segments[0][1];
 }
 
 function constructFuriganaPlain(expression, reading) {
@@ -3953,6 +3978,7 @@ function buildCrossAppAudioButton() {
         if (!ok || button.isConnected === false) return;
         button.style.display = '';
         button.classList.add('crossapp-audio-revealed');
+        __fushiScheduleHeadLayout(button);
     });
     return button;
 }
@@ -4631,7 +4657,7 @@ function showInlineHint(button, message) {
     if (stale) stale.remove();
     const hint = uiText(el('div', { className: 'inline-hint', textContent: message }));
     __fushiOverlayParent().appendChild(hint);
-    __fushiPositionAnchoredOverlay(hint, button.getBoundingClientRect(), {
+    __fushiPositionAnchoredOverlay(hint, __fushiHeadAnchorOf(button).getBoundingClientRect(), {
         prefer: 'above',
         gap: 6,
         margin: 4,
@@ -7890,9 +7916,8 @@ function createPitchGroup(pitchData, reading) {
             countPill.setAttribute('aria-expanded', expand ? 'true' : 'false');
             sourcePills.forEach((pill) => { pill.style.display = expand ? '' : 'none'; });
         });
-        container.appendChild(countPill);
+        sourcePills.unshift(countPill);
     }
-    sourcePills.forEach((pill) => container.appendChild(pill));
 
     const list = el('ul', { className: 'pitch-entries' });
     (pitchData.pitchPositions || []).forEach((pitch) => {
@@ -7920,6 +7945,8 @@ function createPitchGroup(pitchData, reading) {
     if (transcriptions) {
         container.appendChild(transcriptions);
     }
+    // 读音在前，来源跟在后面。
+    sourcePills.forEach((pill) => container.appendChild(pill));
 
     return container;
 }
@@ -8557,7 +8584,7 @@ function showNoAudioHint(button) {
     const hint = uiText(el('div', { className: 'audio-hint', textContent: message }));
     __fushiOverlayParent().appendChild(hint);
     // 先量尺寸再定位：置于按钮上方居中，空间不足翻到下方，并夹在视口内。
-    __fushiPositionAnchoredOverlay(hint, button.getBoundingClientRect(), {
+    __fushiPositionAnchoredOverlay(hint, __fushiHeadAnchorOf(button).getBoundingClientRect(), {
         prefer: 'above',
         gap: 6,
         margin: 4,
@@ -8749,8 +8776,7 @@ function audioMenuBounds(menu, origin) {
 
 function positionAudioSourceMenu(menu, button) {
     const s = menu.style;
-    // 量的时候摘掉展开动画的 scale（transform 会改变 getBoundingClientRect）。
-    s.transform = 'none';
+    __fushiMenuHoldStill(menu);
     s.maxHeight = '';
     // fixed 的包含块与缩放都不一定是视口原样（宿主 zoom、带 filter 的祖先）：放到 (0,0)
     // 与 (100,100) 各量一次，得到包含块原点与「样式 px → 矩形 px」的比例，再换算回去。
@@ -8776,8 +8802,34 @@ function positionAudioSourceMenu(menu, button) {
     s.left = ((place.left - origin.left) / sx) + 'px';
     s.top = ((place.top - origin.top) / sy) + 'px';
     s.transformOrigin = (place.originX / sx) + 'px ' + (place.placement === 'below' ? '0' : '100%');
-    s.transform = '';
+    __fushiMenuRelease(menu);
     menu.dataset.placement = place.placement;
+}
+
+// 量菜单时摘掉展开动画的 scale（transform 会改变 getBoundingClientRect）。transform 自己带过渡：
+// 不先停掉它，已经画过一帧的菜单（宿主状态更新后重摆）从 scale 过渡到 none，量到的仍是缩小的框。
+function __fushiMenuHoldStill(menu) {
+    menu.style.transitionProperty = 'opacity';
+    menu.style.transform = 'none';
+}
+
+function __fushiMenuRelease(menu) {
+    menu.style.transform = '';
+    void menu.offsetHeight; // 先落到动画起点，再还回过渡
+    menu.style.transitionProperty = '';
+}
+
+// 弹窗随内容收短，菜单又只在弹窗里展开：短释义会把菜单压得要滚才看得全。菜单放不下时给内容
+// 容器垫一个最小高度，走「内容变高 → 宿主把弹窗长高」的现成通路，关菜单就撤。菜单开着期间只
+// 增不减：长高之后就放得下了，若随即撤掉会来回伸缩。
+var __fushiMenuRoomPx = 0;
+function __fushiReserveMenuRoom(px) {
+    const container = __fushiContainer();
+    if (!container || !container.style) return;
+    const next = px > 0 ? Math.max(__fushiMenuRoomPx, Math.ceil(px)) : 0;
+    if (next === __fushiMenuRoomPx) return;
+    __fushiMenuRoomPx = next;
+    container.style.minHeight = next ? next + 'px' : '';
 }
 
 // 菜单的挂载点。in-app / 嵌套子层（iframe 文档）挂 body：fixed 就是弹窗自己的视口。
@@ -9067,73 +9119,6 @@ function favoriteGlossaryText(entryIndex) {
 // 都获得此按钮；落库/计入统计的来源由 Dart 侧 dictionarySourceType 决定。
 // 带上释义快照：此前只传 {expression, reading}，收藏夹里的词只剩词形。原句与
 // 定位锚点由宿主（阅读器 / 视频页）在 Dart 侧补，JS 不知道当前句。
-// 拍板台 b1JDe8McbS：把词条头按钮按用户排布挂进按钮组。
-// [slots]：createEntryHeader 按出厂顺序登记的 {slot, nodes}；[config]：宿主注入的
-// window.__fushiHeaderButtons（{order, hidden}）。order 里有的槽位按 order 排，没提到的
-// （宿主没注入 / 新加的按钮）按登记顺序跟在后面——什么都不配就是改动前的排布。
-// 隐藏的槽位照样进 DOM、只挂 .fushi-user-hidden：快捷键与「高级制卡」确认回点找的是
-// .mine-button，隐藏「+」不能让它们失效。
-function fushiArrangeHeaderButtons(container, slots, config) {
-    const order = config && Array.isArray(config.order) ? config.order : [];
-    const hidden = new Set(config && Array.isArray(config.hidden) ? config.hidden : []);
-    const bySlot = new Map();
-    for (const entry of slots) {
-        if (!bySlot.has(entry.slot)) bySlot.set(entry.slot, entry);
-    }
-    const placed = new Set();
-    const place = (entry) => {
-        placed.add(entry.slot);
-        for (const node of entry.nodes) {
-            if (!node) continue;
-            if (hidden.has(entry.slot)) node.classList.add('fushi-user-hidden');
-            container.appendChild(node);
-        }
-    };
-    for (const slot of order) {
-        const entry = bySlot.get(slot);
-        if (entry && !placed.has(slot)) place(entry);
-    }
-    for (const entry of slots) {
-        if (!placed.has(entry.slot)) place(entry);
-    }
-    fushiFoldMineOverflow(container, slots, hidden);
-}
-
-// 拍板台 b1JDe8McbS 设计图 A：制卡按钮（「+」与制卡方案按钮）一行最多露
-// FUSHI_MINE_BUTTONS_INLINE 颗，按排布顺序第 4 颗起收进「⋯」——点「⋯」就地展开（不开浮层：
-// 窄弹窗里浮层会被卡片裁掉）。只算用户没隐藏的；收起的只挂 .mine-overflow-item，仍在 DOM 里。
-const FUSHI_MINE_BUTTONS_INLINE = 3;
-function fushiIsMineSlot(slot) {
-    return slot === 'mine' || (typeof slot === 'string' && slot.startsWith('scheme:'));
-}
-function fushiFoldMineOverflow(container, slots, hidden) {
-    const visibleMine = [];
-    for (const node of container.children) {
-        const entry = slots.find((e) => e.nodes.includes(node));
-        if (!entry || !fushiIsMineSlot(entry.slot) || hidden.has(entry.slot)) continue;
-        visibleMine.push(node);
-    }
-    if (visibleMine.length <= FUSHI_MINE_BUTTONS_INLINE) return;
-    const overflow = visibleMine.slice(FUSHI_MINE_BUTTONS_INLINE);
-    const toggle = el('button', {
-        className: 'inline-action-button mine-overflow-toggle',
-        onclick: (e) => {
-            if (e) e.stopPropagation();
-            container.classList.add('mine-overflow-open');
-            toggle.setAttribute('aria-expanded', 'true');
-            try { overflow[0].focus({ preventScroll: true }); } catch (_) { /* no-op */ }
-        },
-    });
-    toggle.textContent = '⋯';
-    uiText(toggle);
-    toggle.setAttribute('aria-expanded', 'false');
-    const moreLabel = window.i18nMineMoreButtons || '更多制卡按钮';
-    toggle.setAttribute('aria-label', moreLabel);
-    setInlineButtonTip(toggle, moreLabel);
-    for (const node of overflow) node.classList.add('mine-overflow-item');
-    container.insertBefore(toggle, overflow[0]);
-}
-
 function createFavoriteButton(expression, reading, entryIndex) {
     const button = el('button', {
         className: 'inline-action-button favorite-button',
@@ -9266,14 +9251,8 @@ function createEntryHeader(entry, idx) {
     if (window.__fushiLookupLanguage) {
         expressionSpan.setAttribute('lang', window.__fushiLookupLanguage);
     }
-    if (reading && reading !== expression) {
-        buildFuriganaEl(expressionSpan, expression, reading);
-    } else {
-        expressionSpan.textContent = expression;
-        // 没有注音的词头（なんて / すたすた）不需要注音预留带：popup.css 据此收掉
-        // .expression 的 0.66em padding-top（用户 10-09「额头太高」）。
-        header.classList.add('no-ruby');
-    }
+    // 词头不叠振假名：读音写在第二行（带音调线），滚动后跟在词头后面。
+    expressionSpan.textContent = expression;
     expressionSpan.style.cursor = 'pointer';
     expressionSpan.addEventListener('click', (e) => {
         e.preventDefault();
@@ -9296,26 +9275,22 @@ function createEntryHeader(entry, idx) {
             height: rect.height
         });
     });
-    // 词头左簇：词头 + 词头右侧的元数据列（频率行 / 音调行，buildEntryElement 填入）。
-    // 用户 10-09：词头右边原本是一大片空白，频率与「音调 · N / 读音」两行却各占一整行
-    // 压在词头下面，顶部留白很多。改成左簇内 flex-wrap：宽度够时元数据列贴在词头右侧，
-    // 不够（窄弹窗 / 长词头）时整列自然换到词头下方——纯布局自适应，不量宽、不分支。
-    //
-    // 词头一律套 .expression-scroll（不折行、超长横向滚动）。曾经只有「整词一段注音」才套，
-    // 多段注音（手心を加える）与无注音词头是可逐字折行的裸 span：左簇的 min-content 下限
-    // （BUG-3320「词头本身永远不被挤压」）对它失效，按钮组挤上同一行把词头压到折行，频率
-    // chip 一枚一行（用户 10-24 录屏的那一态），还让 updateEntryHeaderMetaLayout 读到随
-    // 布局变化的词头宽而每帧来回切。
+    // 词头不折行，超长横向滚动；吸住之后读音（.entry-head-reading）跟在它后面。
     const headerMain = el('div', { className: 'entry-header-main' });
     const expressionScroll = el('div', { className: 'expression-scroll' });
     expressionScroll.appendChild(expressionSpan);
     headerMain.appendChild(expressionScroll);
+    if (reading && reading !== expression) {
+        const headReading = el('span', { className: 'entry-head-reading', textContent: reading });
+        if (window.__fushiLookupLanguage) headReading.setAttribute('lang', window.__fushiLookupLanguage);
+        headerMain.appendChild(headReading);
+    }
     header.appendChild(headerMain);
-    
-    const buttonsContainer = el('div', { className: 'header-buttons' });
-    // 拍板台 b1JDe8McbS：按钮先按槽位登记，末尾由 fushiArrangeHeaderButtons 按用户排布
-    // （设置 → 制卡 → 查词弹窗按钮）挂进按钮组。槽位名与 Dart PopupHeaderButton.wire 一致。
+
+    // 按钮先按槽位登记，末尾由 fushiAssembleEntryHead 按用户排布（常驻 / 更多 / 隐藏）挂上。
+    // 槽位名与 Dart PopupHeaderButton.wire 一致。
     const headerSlots = [];
+    let audioButton = null;
     const addHeaderSlot = (slot, ...nodes) => { headerSlots.push({ slot, nodes }); };
 
     // 「制卡」功能模块（Dart 侧 ModuleId.cardCreation）关掉时，词条头上的「+」制卡
@@ -9330,7 +9305,7 @@ function createEntryHeader(entry, idx) {
     const miningEnabled = window.__fushiMiningEnabled !== false && fushiHasBridge('mineEntry');
     
     if (window.audioSources?.length && fushiHasBridge('resolveWordAudio')) {
-        addHeaderSlot('audio', createAudioButton(entry, idx));
+        audioButton = createAudioButton(entry, idx);
     }
 
     if (fushiHasBridge('favoriteEntry')) {
@@ -9512,6 +9487,7 @@ function createEntryHeader(entry, idx) {
             // 显示、可制卡（+）时隐藏。与 mineButton 同源于 data-mined，绝不装饰。
             if (!scheme && openAnkiButton) {
                 openAnkiButton.classList.toggle('open-anki-hidden', !isMined);
+                __fushiScheduleHeadLayout(openAnkiButton);
             }
         };
         // BUG-932/1895：挂 `inline-action-button` 基类是**有意的**，与上面 TODO-1325
@@ -10036,48 +10012,15 @@ function createEntryHeader(entry, idx) {
         addHeaderSlot('openAnki', openAnkiButton);
     }
 
-    // TODO-393「查词窗口句子上下文制卡」：仅支持草稿的表面（书籍/有声书/视频；宿主接受
-    // setSentenceContext）渲染「上 N 句 / 下 N 句」上下文选择器。选「上 N」「下 N」把当前
-    // 句前/后 N 句作上下文整体设进宿主草稿；紧挨的「×」清空回到只制当前句。不碰 mineEntry
-    // 字段契约——只发上下文信号。
-    if (window.sentenceDraftEnabled && fushiHasBridge('setSentenceContext') && fushiHasBridge('mineEntry')) {
-        const picker = buildSentenceContextPicker();
-        refreshSentenceContextPicker(picker);
-        const contextNodes = [picker];
-
-        // TODO-382/393 可撤销：「清空已加句子」按钮（仅已选上下文时显示）。点一次把上下文
-        // 句数归零（回到只制当前句），所有选择器同步——明确、可见的撤销入口。
-        const clearButton = el('button', {
-            className: 'inline-action-button clear-draft-button',
-            onclick: async () => {
-                if (clearButton.dataset.busy === '1') return;
-                clearButton.dataset.busy = '1';
-                clearButton.disabled = true;
-                try {
-                    sentenceCtxPrev = 0;
-                    sentenceCtxNext = 0;
-                    sentenceDraftCount = await clearSentenceDraftOnHost();
-                    refreshAllSentenceContextPickers();
-                } finally {
-                    clearButton.dataset.busy = '';
-                    clearButton.disabled = false;
-                }
-            },
-        });
-        setButtonIcon(clearButton, 'close');
-        refreshClearDraftButton(clearButton);
-        if (fushiHasBridge('clearSentenceDraft')) contextNodes.push(clearButton);
-        addHeaderSlot('context', ...contextNodes);
-    }
-
-    // 「复制当前句」：与制卡无关，制卡模块关着也能用；默认被排布里的 hidden 藏起来。
+    // 「复制当前句」：与制卡无关，制卡模块关着也能用。
     if (window.__fushiCopySentenceHost === true && fushiHasBridge('copySentence')) {
         addHeaderSlot('copySentence', buildCopySentenceButton());
     }
 
-    // 「目录」：打开总目录（全部词条 × 词典）。功能开启时才渲染按钮（BUG-6244）。
+    // 「目录」：打开总目录（全部词条 × 词典）；「搜索释义」：打开搜索条。功能开启时才渲染（BUG-6244）。
     if (typeof __fushiIsTocFeatureEnabled === 'function' && __fushiIsTocFeatureEnabled()) {
         addHeaderSlot('toc', buildTocButton());
+        addHeaderSlot('find', buildFindButton());
     }
 
     // 「高级制卡」入口（原「调整上下文」按钮）：点开宿主的**原生**对话框，为这一张卡选
@@ -10102,7 +10045,7 @@ function createEntryHeader(entry, idx) {
     // 反馈 uEnwXmBIR0：应用外查词卡（宿主注入 __fushiPreMineSentenceEdit）给「编辑例句后
     // 制卡」。回点的是同一颗「+」，所以「+」不渲染时它也不渲染。
     if (miningEnabled && window.__fushiPreMineSentenceEdit === true) {
-        buttonsContainer.appendChild(buildSentenceEditButton());
+        addHeaderSlot('sentenceEdit', buildSentenceEditButton());
     }
 
     const advancedMining = advancedMiningAvailable();
@@ -10139,9 +10082,7 @@ function createEntryHeader(entry, idx) {
         addHeaderSlot('advanced', adjustBtn);
     }
 
-    fushiArrangeHeaderButtons(buttonsContainer, headerSlots, window.__fushiHeaderButtons);
-    header.appendChild(buttonsContainer);
-    
+    fushiAssembleEntryHead(header, { audio: audioButton, slots: headerSlots });
     return header;
 }
 
@@ -11208,24 +11149,23 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
 
     const deinflection = createDeinflectionSection(entry);
 
-    // 频率 / 音调 / 词形标签 / 变形链全部进词头旁的**同一条**元数据行（见 createEntryHeader
-    // 的 .entry-header-main 与 popup.css .entry-header-meta）。用户 2026-12-12 群反馈「整体
-    // 协调性极差」：元数据曾是竖排的列（频率一行、词形标签一行，左缘还差几 px），变形链
-    // （`descend on → descend on sb/sth`、redirect）却在词头下方另起一整行——同一页里
-    // 有的词条标签叠两层在右、有的单枚居中、有的掉在词头下面。现在所有 chip 按固定顺序
-    // （频率 → 音调 → 词形 → 变形）横排、可换行，放不下时整行换到词头下方（.meta-stacked）。
+    // 第二行：读音（音调线）→ 词频 → 词形 → 变形，纯文字，可换行。它是词条头的下一个兄弟，跟正文
+    // 滚走；弹窗够宽时由 __fushiLayoutEntryHeads 整行并进第一行（80-entry-head.js）。
+    const header = entryDiv.firstElementChild;
     const freqSection = createFrequencySection(entry.frequencies);
     const pitchSection = createPitchSection(entry.pitches, entry.reading);
-    if (freqSection || pitchSection || exprTags || deinflection) {
-        const meta = el('div', { className: 'entry-header-meta' });
-        if (freqSection) meta.appendChild(freqSection);
-        if (pitchSection) meta.appendChild(pitchSection);
-        if (exprTags) meta.appendChild(exprTags);
-        if (deinflection) meta.appendChild(deinflection);
-        const headerMain = entryDiv.querySelector('.entry-header-main');
-        (headerMain || entryDiv).appendChild(meta);
-        if (headerMain) observeEntryHeaderMetaLayout(headerMain.parentNode);
+    // 音调没画出读音（没有音调数据 / 只有 IPA）时，读音自己占一项。
+    const plainReading = entry.reading && entry.reading !== entry.expression &&
+        !(pitchSection && pitchSection.querySelector('.pronunciation-text'))
+        ? el('span', { className: 'entry-reading', textContent: entry.reading }) : null;
+    if (plainReading && window.__fushiLookupLanguage) plainReading.setAttribute('lang', window.__fushiLookupLanguage);
+    const metaItems = [plainReading, pitchSection, freqSection, exprTags, deinflection].filter(Boolean);
+    if (metaItems.length) {
+        const meta = el('div', { className: 'entry-header-meta' }, metaItems);
+        entryDiv.appendChild(meta);
+        header.__fushiHead.meta = meta;
     }
+    __fushiObserveEntryHead(header);
 
     const { details, body, grouped, dictNames } = glossaryWrapper;
     entryDiv.appendChild(details);
@@ -11254,47 +11194,6 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
     return entryDiv;
 }
 
-// 用户 10-23：元数据列放不进词头右侧、换到词头下方时，它仍住在左簇里，而左簇与按钮组
-// 共用词头那一行——按钮组下方那一截宽度被白白让掉，窄弹窗里元数据列只剩一百多 px，
-// 频率 chip 一枚一行、音调来源药丸与读音也各占一行，右侧整片空白。纯 CSS 拿不到
-// 「元数据列换行了没有」这个由内容宽度决定的状态，这里量一次：
-//   · 词头 + 元数据行（排成一行的整宽，至少 14em——与 .entry-header-meta 的 flex-basis
-//     一致）+ 按钮组放得进一行 → 维持原布局（元数据行贴词头右侧）；
-//   · 词头 + 按钮组放得下、元数据列放不下 → 挂 .meta-stacked：左簇 display:contents，
-//     元数据列独占词头行下方的整行宽（含按钮组下方）；
-//   · 词头 + 按钮组本身放不下 → 维持原布局（按钮组整组换行，见 BUG-3320）。
-// 判据只读词头 / 按钮组 / 词头行三者的宽度，挂不挂类名都不改变它们，不会来回振荡。
-// 由 ResizeObserver 驱动：content-visibility 跳过的尾批词条不渲染就不量（BUG-3274）。
-//
-// 「词头宽不随类名变」靠的是词头**必须**是 .expression-scroll（createEntryHeader 一律套）：
-// 用户 10-24 录屏里弹窗词头区每帧来回切、一直闪，就是因为多段注音词头曾是可折行的裸 span——
-// 不挂类时被左簇压到「行宽 − 按钮组 − gap」并折行，scrollWidth 报压缩宽 → 挂类；挂上后
-// 按整宽参与换行 → 摘类……压缩宽 + gap + 按钮组恰好等于行宽，翻不翻只看整数取整。
-// 不是滚动容器的词头（理论上不该出现）不判定，宁可不铺满也不振荡。
-//
-// 读写分两拍、写挪到下一帧（BUG-4106，反馈 3op205DyWN）：
-//   · ResizeObserver 回调里**同步**挂 / 摘类会改被观察的 .entry-header 自身尺寸（叠放与否
-//     改它的高）。它正是本轮投递里最浅的目标，规范规定这种变化只能留到下一帧，浏览器于是
-//     每次都抛「ResizeObserver loop completed with undelivered notifications」：弹窗宽度
-//     一变（每次查词按选区重定宽、拖尺寸）就一条，经 window.onerror 桥全部落进错误日志，
-//     把 200 条的上限整页挤满，同一时段真正的报错全被挤掉。
-//   · 回调里逐个 header「读宽 → 写类」交替，后一个 header 的读会强制把前一个的写同步
-//     重排（layout thrashing），N 个词条付 N 次强制回流。
-// 现在回调只登记脏 header；下一帧 rAF 里先把所有 header 量完、再统一写类——一次回流，且写
-// 发生在 ResizeObserver 投递之外，没有「未送达通知」。判据本身逐字不变。
-var __fushiHeaderMetaObserver = null;
-var __fushiHeaderMetaDirty = new Set();
-var __fushiHeaderMetaRaf = 0;
-
-function entryHeaderChildByClass(parent, className) {
-    const kids = parent && parent.children;
-    if (!kids) return null;
-    for (let i = 0; i < kids.length; i++) {
-        if (kids[i].classList && kids[i].classList.contains(className)) return kids[i];
-    }
-    return null;
-}
-
 // 元数据 section 排成一行的固有宽（只读）。section 里的 chip 行（频率 / 词形 / 变形的
 // .tag-row，音调的 .pitch-group）各自是「项宽之和 + 行 gap」；上下叠放的多行取最宽那行，
 // display:none 的行（宽 0，如调和频率的备用行）不计。项（chip）自身不会被 flex 压缩，所以
@@ -11304,7 +11203,10 @@ function metaSectionRowWidth(section) {
     const sectionWidth = section.offsetWidth || 0;
     if (sectionWidth <= 0) return 0;
     const rows = section.querySelectorAll('.tag-row, .pitch-group');
+    // 几组音调在 .pitch-list 里并排，其余分区的行是二选一（平均 / 逐本），取最宽的那行。
+    const sideBySide = section.classList.contains('pitch-section');
     let widest = 0;
+    let total = 0;
     for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
         if (!(row.offsetWidth > 0)) continue;
@@ -11322,99 +11224,10 @@ function metaSectionRowWidth(section) {
         }
         if (count > 1) sum += gap * (count - 1);
         if (sum > widest) widest = sum;
+        total += (total > 0 ? gap : 0) + sum;
     }
-    return widest > 0 ? Math.max(widest, 0) : sectionWidth;
-}
-
-// 只读：该 header 应不应挂 .meta-stacked；null = 不判定（未渲染 / 结构不符），保持原样。
-function measureEntryHeaderMetaStacked(header) {
-    if (!header || !header.isConnected) return null;
-    const main = entryHeaderChildByClass(header, 'entry-header-main');
-    const buttons = entryHeaderChildByClass(header, 'header-buttons');
-    const meta = entryHeaderChildByClass(main, 'entry-header-meta');
-    const headword = main && main.firstElementChild;
-    if (!buttons || !meta || !headword || headword === meta) return null;
-    if (!headword.classList.contains('expression-scroll')) return null;
-    const rowWidth = header.clientWidth;
-    if (!rowWidth) return null;
-    const headerGap = parseFloat(getComputedStyle(header).columnGap) || 0;
-    const mainGap = parseFloat(getComputedStyle(main).columnGap) || 0;
-    const metaMin = 14 * (parseFloat(getComputedStyle(meta).fontSize) || 16);
-    // 元数据行排成**一行**要多宽：各 section 的固有一行宽之和 + 行内 gap。不能读 section
-    // 自己的 offsetWidth：section 是换行 flex 行里的项，比容器宽时盒宽被封顶在容器宽，
-    // 求和会低估整行（单 section 内多枚频率 chip / 长变形链正是这种），长词头旁仍折成多层。
-    // 固有宽按 section 里 chip 行（.tag-row / .pitch-group）的各项宽度加行 gap 算——chip 本身
-    // 不被压缩，与元数据行此刻折没折行、挂没挂类都无关，不会来回振荡（见 metaSectionRowWidth）。
-    // 用户 2026-12-12 群反馈：只留 14em 就肯贴在词头右侧，长词头旁边的频率 / 词形 /
-    // 变形 chip 被折成两三层竖着叠，「上下排布、整体协调性极差」。现在一行放不下就整行
-    // 换到词头下方，词头右侧要么是完整的一行，要么没有。
-    const metaColumnGap = parseFloat(getComputedStyle(meta).columnGap) || 0;
-    let metaRow = 0;
-    let metaItems = 0;
-    const metaKids = meta.children || [];
-    for (let i = 0; i < metaKids.length; i++) {
-        const w = metaSectionRowWidth(metaKids[i]);
-        if (w <= 0) continue;
-        metaRow += w;
-        metaItems++;
-    }
-    if (metaItems > 1) metaRow += metaColumnGap * (metaItems - 1);
-    // 滚动容器的 scrollWidth 是词头完整单行宽：被压缩、被 100cqw 封顶、挂不挂类都一样。
-    const headwordWidth = headword.scrollWidth;
-    const buttonsWidth = buttons.offsetWidth;
-    const headwordRow = headwordWidth + headerGap + buttonsWidth;
-    return headwordRow <= rowWidth
-        && headwordRow + mainGap + Math.max(metaMin, metaRow) > rowWidth;
-}
-
-// 一批 header：先全部量（零写入，至多一次回流），再统一写类（只写真变了的）。
-function updateEntryHeaderMetaLayouts(headers) {
-    const decisions = [];
-    headers.forEach(header => {
-        const stacked = measureEntryHeaderMetaStacked(header);
-        if (stacked !== null) decisions.push([header, stacked]);
-    });
-    decisions.forEach(([header, stacked]) => {
-        if (header.classList.contains('meta-stacked') !== stacked) {
-            header.classList.toggle('meta-stacked', stacked);
-        }
-    });
-}
-
-function updateEntryHeaderMetaLayout(header) {
-    updateEntryHeaderMetaLayouts([header]);
-}
-
-function flushEntryHeaderMetaLayout() {
-    __fushiHeaderMetaRaf = 0;
-    const headers = __fushiHeaderMetaDirty;
-    __fushiHeaderMetaDirty = new Set();
-    updateEntryHeaderMetaLayouts(headers);
-}
-
-function observeEntryHeaderMetaLayout(header) {
-    if (!header || typeof ResizeObserver !== 'function') return;
-    if (!__fushiHeaderMetaObserver) {
-        __fushiHeaderMetaObserver = new ResizeObserver(records => {
-            records.forEach(record => {
-                const target = record.target;
-                const header = target.classList && target.classList.contains('entry-header')
-                    ? target
-                    : target.closest && target.closest('.entry-header');
-                if (header) __fushiHeaderMetaDirty.add(header);
-            });
-            // 投递期间绝不写布局：挪到下一帧（见上方说明）。已排上的那一帧会带上新登记的。
-            if (!__fushiHeaderMetaRaf && __fushiHeaderMetaDirty.size) {
-                __fushiHeaderMetaRaf = requestAnimationFrame(flushEntryHeaderMetaLayout);
-            }
-        });
-    }
-    const main = entryHeaderChildByClass(header, 'entry-header-main');
-    const buttons = entryHeaderChildByClass(header, 'header-buttons');
-    __fushiHeaderMetaObserver.observe(header);
-    // 词头字体晚到 / 按钮组增删会改它们的宽度而不改词头行宽，单独观察。
-    if (main && main.firstElementChild) __fushiHeaderMetaObserver.observe(main.firstElementChild);
-    if (buttons) __fushiHeaderMetaObserver.observe(buttons);
+    if (sideBySide && total > 0) return total;
+    return widest > 0 ? widest : sectionWidth;
 }
 
 function appendNextDeferredGlossaryBlock(entryDiv) {
@@ -11453,17 +11266,7 @@ function appendNextDeferredGlossaryBlock(entryDiv) {
 }
 
 function postProcessRuby(container) {
-    // BUG-2568: the entry HEADWORD (`.expression ruby`) is deliberately NOT in
-    // this selector. BUG-1098 had added it so the headword would inherit the
-    // vertical reserve, but the per-base unit below also imposes the glossary's
-    // COMPACT base — the base box never widens to its reading and the annotation
-    // hangs off it, start-aligned (measured in Blink: 入寮 base [10.0,62.0],
-    // reading [10.0,73.8]). Hoshi renders the headword with the engine's own
-    // ruby algorithm, which widens the base run to the annotation and centres
-    // them. So the headword keeps the bare <ruby>/<rt> buildFuriganaEl emits and
-    // popup.css's `.expression ruby` block gives it native ruby plus its own em
-    // padding-top reserve (the real content of BUG-1098's fix). Glossary bodies
-    // keep the compaction — BUG-345/1778 want it — and therefore keep this pass.
+    // Glossary bodies only: the headword carries no ruby (its reading is plain text in the head row).
     container.querySelectorAll('.glossary-content ruby').forEach(ruby => {
         // Wrap each base — a bare text node OR an element base like <rb>/<span>
         // (monolingual dicts such as 明鏡 emit element bases, not bare text) — in
@@ -12539,6 +12342,7 @@ window.__fushiSetVisibleViewportHeight = function(height){
     var v = Number(height);
     window.__fushiVisibleViewportHeightPx = (height != null && isFinite(v) && v > 0) ? v : null;
     if (window.__fushiVisibleViewportHeightPx != null) __fushiObserveContentResize();
+    if (typeof __fushiReplaceOpenMenu === 'function') __fushiReplaceOpenMenu();
     // 可见底边动了：跳转按钮排跟着贴过去。
     if (typeof window.__fushiNavUpdate === 'function') window.__fushiNavUpdate();
 };
@@ -12727,14 +12531,8 @@ function dictColumns() {
 }
 
 function masonryGap() {
-    // 与 popup.css `.glossary-section > .category-body { column-gap: 6px }` 同源。
-    return 6;
-}
-
-// 收起的卡片下方的纵向间距（用户 10-09「折叠状态紧凑一点」：一屏要能看到更多本词典）。
-// 只作用在「收起卡片之后」的行距，展开的卡片与列间距仍是 masonryGap()。
-function masonryCollapsedRowGap() {
-    return 4;
+    // 与 popup.css `.glossary-section > .category-body` 的列距同源；列间竖线画在它正中。
+    return 24;
 }
 
 function masonryBodies() {
@@ -12745,6 +12543,7 @@ function masonryBodies() {
 }
 
 function resetMasonryBody(body) {
+    body.style.removeProperty('--fushi-cols');
     body.style.position = '';
     body.style.display = '';
     body.style.height = '';
@@ -12916,7 +12715,6 @@ function layoutMasonry(targetBodies) {
             });
 
         const heights = new Array(cols).fill(0);
-        const lastGaps = new Array(cols).fill(0);
         items.forEach((item, index) => {
             let c;
             if (canReuse) {
@@ -12932,13 +12730,11 @@ function layoutMasonry(targetBodies) {
             setStyleIfChanged(item, 'top', `${heights[c]}px`);
             __fushiSetMasonryItemHidden(item, false); // BUG-1727：增量预藏的卡片定位完成即恢复可见
             item.__fushiMasonryHeight = itemHeights[index]; // 供 ResizeObserver 判「真变了没」
-            const rowGap = item.open === false ? masonryCollapsedRowGap() : gap;
-            heights[c] += itemHeights[index] + rowGap;
-            lastGaps[c] = rowGap;
+            if (heights[c] === 0) item.dataset.columnFirst = ''; else delete item.dataset.columnFirst;
+            heights[c] += itemHeights[index];
         });
         body.dataset.masonryCols = String(cols);
-        // 容器高 = 各列「末张卡底」的最大值（去掉各列最后一张卡后面那段行距）。
-        for (let i = 0; i < cols; i++) heights[i] -= lastGaps[i];
+        body.style.setProperty('--fushi-cols', String(cols));
         setStyleIfChanged(body, 'height', `${Math.max(...heights)}px`);
     });
 }
@@ -13486,25 +13282,17 @@ function __fushiIsDocScroller(scroller) {
     return scroller === document.scrollingElement || scroller === document.documentElement || scroller === document.body;
 }
 
-// 粘顶线（getBoundingClientRect 空间）：滚动容器可见区顶边，搜索条开着时再让到它下面。
+// 词典名的粘顶线（getBoundingClientRect 空间）：吸顶的词条头底边（80-entry-head.js）。
 function __fushiStickyLine() {
-    const scroller = __fushiPopupScroller();
-    const top = __fushiIsDocScroller(scroller) ? 0 : scroller.getBoundingClientRect().top;
-    const bar = __fushiFind && __fushiFind.bar;
-    return top + (bar && bar.isConnected ? bar.getBoundingClientRect().height : 0);
-}
-
-function __fushiStickyHeadersOn(body) {
-    const html = document.documentElement;
-    return !!body.dataset.masonryCols ||
-        !!(html && html.classList && html.classList.contains('fushi-toc-enabled'));
+    return __fushiHeadLine() + __fushiHeadHeight();
 }
 
 let __fushiStuckHeaders = new Set();
 function __fushiUpdateStuckHeaders() {
+    __fushiUpdateEntryHeads();
     const next = new Set();
     // 屏外被跳过渲染的词条不读几何（BUG-3274）。
-    const bodies = masonryBodies().filter(b => !__fushiBodyRenderSkipped(b) && __fushiStickyHeadersOn(b));
+    const bodies = masonryBodies().filter(b => !__fushiBodyRenderSkipped(b));
     if (bodies.length) {
         const line = __fushiStickyLine();
         const crosses = node => {
@@ -13547,7 +13335,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 // 照旧走浏览器默认行为。
 function __fushiToggleStuckDictionary(card, header) {
     const body = masonryBodyOf(card);
-    if (!body || !masonrySupported() || !__fushiStickyHeadersOn(body)) return false;
+    if (!body || !masonrySupported()) return false;
     const stuck = card.open === true && card.getBoundingClientRect().top < __fushiStickyLine() - 0.5;
     if (!stuck && !(card.open === false && card.__fushiCollapsedWhileStuck)) {
         body.__fushiKeepColumns = false;
@@ -13732,21 +13520,6 @@ function updateEffectiveDictColumns() {
     }
     const cols = effectiveDictColumns();
     doc.style.setProperty('--dict-columns-effective', String(cols));
-    // Apple 设计系统层（popup.css html.fushi-apple:not(.eink)）按「单列 = 一个 inset
-    // grouped 分组、多列 = 各自独立的圆角 cell」分两种卡片几何。判据必须是这里算好的有效
-    // 列数：data-masonry-cols 只在 masonry 接管后才有，CSS grid 回落（masonry 未跑 / 被跳过
-    // 渲染的词条）时多列也会被当成单列分组。
-    // app 内弹窗 / 桌面全局查词窗挂 documentElement（Dart 注入的 fushi-apple 在那里）；扩展挂弹窗容器
-    // （generate-content-css.mjs 把 html.fushi-apple:not(.eink) 重根成
-    // :where(#entries-container).fushi-apple:not(.eink)，.fushi-dict-multicol 跟在同一
-    // 复合选择器里）。扩展的 content script 里 documentElement 是宿主网页，绝不往上挂。
-    const container = __fushiContainer();
-    if (container && container.classList) {
-        container.classList.toggle('fushi-dict-multicol', cols > 1);
-    }
-    if (doc.classList && doc.classList.contains('fushi-apple')) {
-        doc.classList.toggle('fushi-dict-multicol', cols > 1);
-    }
 }
 if (typeof window.addEventListener === 'function'
     && !window.__fushiDictColsResizeHooked) {
@@ -14016,12 +13789,8 @@ window.renderPopup = function() {
     if (masonryObserver) {
         try { masonryObserver.disconnect(); } catch (_) { /* no-op */ }
     }
-    // 同理：词头元数据布局的观察目标随旧词条一起换代。
-    if (__fushiHeaderMetaObserver) {
-        try { __fushiHeaderMetaObserver.disconnect(); } catch (_) { /* no-op */ }
-    }
-    // 已排上的那一帧 flush 不该再量即将摘掉的旧词头（isConnected 也会挡掉，这里是不攒引用）。
-    __fushiHeaderMetaDirty.clear();
+    // 同理：词条头布局的观察目标随旧词条一起换代；「⋯」菜单属于旧词条，一起关。
+    __fushiResetEntryHeads();
     masonryDirtyBodies.clear();
     masonryDirtyAll = false;
     // 变形说明属于上一轮查词结果，不能独立于查询会话存活。它挂在 entries-container
@@ -14089,6 +13858,7 @@ window.renderPopup = function() {
             + '<div class="no-results-title"' + ui + '>' + title + '</div>'
             + (hint ? '<div class="no-results-hint"' + ui + '>' + hint + '</div>' : '')
             + '</div>';
+        __fushiMountBareHead(container);
         window._renderedGlossaryCounts = [];
         _firePopupRendered();
         _emitPopupRenderPerf('complete', t0, 0, { noResults: true });
@@ -14112,6 +13882,7 @@ window.renderPopup = function() {
         if (kanjiSection) {
             container.appendChild(kanjiSection);
         }
+        __fushiMountBareHead(container);
         applyCustomCSS();
         window._renderedGlossaryCounts = [];
         if (window.__fushiPopupDebug) { console.log('[popup-perf] renderPopup: ' + (performance.now() - t0).toFixed(1) + 'ms entries=0 kanji=1'); }
@@ -14124,16 +13895,19 @@ window.renderPopup = function() {
     try {
         container.innerHTML = '';
 
-        if (kanjiSection) {
-            container.appendChild(kanjiSection);
-        }
         // Only the first visible dictionary block belongs to the synchronous
         // reveal path. One entry can still contain many expensive blocks.
         firstEntry = buildEntryElement(entries[0], 0, 1);
         if (firstEntry) {
+            __fushiAdoptKanjiSection(firstEntry, kanjiSection);
             container.appendChild(firstEntry);
+            __fushiMountFirstEntryHead(firstEntry);
             postProcessRuby(firstEntry);
             entryDomIndex[0] = renderedDomCount++;
+        } else {
+            // 第一个词条被隐藏词典过滤空了：先只有控件（和汉字卡），后面有词条建成就由它接手。
+            if (kanjiSection) container.appendChild(kanjiSection);
+            __fushiMountBareHead(container);
         }
         applyCustomCSS();
     } catch (e) {
@@ -14252,9 +14026,14 @@ window.renderPopup = function() {
                         let separator = null;
                         // Only add a separator when a card precedes this one; hidden
                         // entries never create either a card or a separator.
-                        if (renderedDomCount > 0 || kanjiSection) {
+                        if (renderedDomCount > 0) {
                             separator = document.createElement('hr');
                             fragment.appendChild(separator);
+                        }
+                        const isFirstRendered = renderedDomCount === 0;
+                        if (isFirstRendered) {
+                            container.querySelector(':scope > .entry-header.is-bare')?.remove();
+                            __fushiAdoptKanjiSection(element, kanjiSection);
                         }
                         fragment.appendChild(element);
                         entryDomIndex[idx] = renderedDomCount++;
@@ -14267,6 +14046,7 @@ window.renderPopup = function() {
                         }
                         if (lazyActive) __fushiMarkLazyEntry(element);
                         container.appendChild(fragment);
+                        if (isFirstRendered) __fushiMountFirstEntryHead(element);
                         activeEntryElement = element;
                         activeEntryIndex = idx;
                         activeEntrySeparator = separator;
@@ -14401,10 +14181,16 @@ window.updatePopupIncremental = function() {
             if (!newElement) {
                 continue;
             }
-            if (container.children.length > 0) {
+            const bare = container.querySelector(':scope > .entry-header.is-bare');
+            const isFirstRendered = !container.querySelector(':scope > .entry');
+            if (isFirstRendered) {
+                if (bare) bare.remove();
+                __fushiAdoptKanjiSection(newElement, container.querySelector(':scope > .kanji-card-section'));
+            } else {
                 container.appendChild(document.createElement('hr'));
             }
             container.appendChild(newElement);
+            if (isFirstRendered) __fushiMountFirstEntryHead(newElement);
             postProcessRuby(newElement);
         }
     }
@@ -15061,8 +14847,11 @@ function scrollPopupToElementOffset(element, offsetY) {
     }
     const scroller = container && container !== document.body && container !== document.documentElement
         ? container : (document.scrollingElement || document.documentElement);
-    const viewportTop = scroller === (document.scrollingElement || document.documentElement)
-        ? 0 : scroller.getBoundingClientRect().top;
+    // 落点让到吸顶的词条头下面。
+    const viewportTop = scroller === __fushiPopupScroller()
+        ? __fushiStickyLine()
+        : (scroller === (document.scrollingElement || document.documentElement)
+            ? 0 : scroller.getBoundingClientRect().top);
     __fushiBeginReadingJump();
     // offsetY 是 element 自己的 px，滚动量是滚动容器自己的 px；两边都可能带缩放。
     const onDocument = scroller === (document.scrollingElement || document.documentElement);
@@ -15185,15 +14974,10 @@ function __fushiPopupClick(e) {
     if (target?.closest?.('#fushi-popup-resize-grip')) return;
     // 源文本条（应用外覆盖窗根卡）的字自带点字处理；条的留白同样不是「卡片外」。
     if (target?.closest('.fushi-source-strip')) return;
-    // TODO-1189 — audio/mine/favorite are per-entry action buttons; a click on any
-    // of them must NEVER reach the document dismiss path. .favorite-button was
-    // missing here, so tapping ☆ on a PARENT card fell through to the .entry
-    // branch below: with __hasChildPopup true it posted tapOutside ->
-    // dismissDescendantsOf(parent), wrongly closing the child sub-popup (app-in).
-    // It also hardens the app-OUT global overlay path (host frameIdAtPoint).
-    if (target?.closest(FUSHI_MINE_CONTROL_SELECTOR) || target?.closest('.mine-overflow-toggle') ||
-        target?.closest('.audio-button') ||
-        target?.closest('.favorite-button') || target?.closest('.fushi-audio-menu')) return;
+    // TODO-1189：词条头那一行的按钮（发音 / 制卡 / 收藏 / ⋯ / 关闭……）绝不落到关窗路径——父卡片上
+    // 点它们曾落进下面的 .entry 分支，__hasChildPopup 为真时误关子弹窗。没有词头的那一行同理。
+    if (target?.closest('.entry-header button') || target?.closest('.entry-header.is-bare') ||
+        target?.closest('.fushi-audio-menu')) return;
     // BUG-2041：语法说明浮层的钉住态是可交互的（选中复制 / 关闭按钮），且它挂在
     // __fushiOverlayParent() 顶层、**不在 .entry 内**——不豁免就会一路落到本函数末尾
     // 的 tapOutside，点说明正文直接关掉整个查词窗。被它取代的旧 `.overlay` 卡片同样

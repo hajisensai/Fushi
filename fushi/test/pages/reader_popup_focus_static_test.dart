@@ -7,40 +7,41 @@ import 'reader_fushi_page_source_corpus.dart';
 ///
 /// 阅读器整页含真实 InAppWebView，普通 widget 测试无法稳定挂载完整弹窗栈；
 /// 这里锁住最强可落地的源码契约：
-/// - 弹窗 header 工具栏按钮必须注册进 FushiFocusRoot，不能再用裸 IconButton；
+/// - 弹窗词头行的焦点归本页按层持有，键盘与手柄都转给 popup.js；
 /// - reader/popup 的 WebView 字级 caret 属于焦点导航，必须跟随全局焦点导航开关。
 void main() {
   final String source = readReaderPageSource();
-  // 注意：`source` 必须保持原文——下面 _functionSource 的**结束锚点就是一行注释**
-  // （`  // ── Helpers`），掩码后那个锚点会消失。只有做符号匹配的 `code` 走掩码。
   final String code = _collapse(maskCommentsAndScriptLines(source));
 
-  test('popup header toolbar uses Fushi focus-aware icon buttons', () {
-    final String popupHeader = _functionSource(
-      source,
-      '  Widget? buildPopupAudioControls()',
-      '  // ── Helpers',
-    );
-
+  // 弹窗的词头行在网页里：手柄 / 方向键的焦点由本页转给 popup.js（行为见
+  // test/dictionary/popup_entry_head_test.dart 的 headNav 场景）。键盘与手柄两条通道、
+  // 焦点归属按层、以及弹窗关掉 / 换内容时放手，缺一条都会留下一个没有主人的焦点环。
+  test('header row focus is routed for keyboard and gamepad and released', () {
     expect(
-      popupHeader,
-      contains('FushiIconButton('),
-      reason:
-          '查词弹窗 header 是 Flutter 兄弟层，手柄/键盘方向导航只走 '
-          'FushiFocusTarget；裸 IconButton 会被自定义焦点系统跳过。',
+      'if (_popupHeadActive) {'.allMatches(code).length,
+      2,
+      reason: '键盘与手柄各一处',
     );
-    // 原写法靠 replaceAll 抠掉 FushiIconButton 再做裸子串匹配——那是白名单，
-    // 白名单永远漏：仓内还有 `_RepeatIconButton(` / `_InBookIconButton(` /
-    // `_CompactSearchIconButton(` 没登记，header 用上任何一个都会假红。
-    // 反向也漏：裸子串匹配不到 `IconButton.filledTonal(`（本仓真实在用），而那
-    // 正是本守卫要拦的「未注册的裸 IconButton」。带标识符边界的匹配免白名单。
     expect(
-      containsIdentifierCall(popupHeader, 'IconButton'),
-      isFalse,
-      reason:
-          '查词弹窗 header 不得再使用未注册的裸 IconButton'
-          '（含 IconButton.filledTonal 等命名构造器）。',
+      code,
+      contains('identical(_popupHeadOwner, _caretTopPopupState)'),
+      reason: '每一层弹窗都有自己的词头行，焦点归属必须按层认',
     );
+    expect(code, contains("await popup.headNav('enter') != 'head'"));
+    expect(code, contains('await popup.caretEnter();'));
+    for (final String hook in <String>[
+      'void onDictionaryStackChanged() {',
+      'void onDictionaryPopupRendered(int index) {',
+      'void onAllPopupsDismissed() {',
+    ]) {
+      final int at = code.indexOf(hook);
+      expect(at, isNonNegative, reason: hook);
+      expect(
+        code.substring(at, at + 200),
+        contains('_releasePopupHead();'),
+        reason: '$hook 必须放掉词头行焦点（热槽 WebView 会被下一次查词复用）',
+      );
+    }
   });
 
   test('reader and popup caret focus navigation is gated by the global switch', () {
@@ -86,14 +87,6 @@ void main() {
       reason: 'TODO-700 T8：手柄 ↓ 把焦点塞进底栏的分支必须删除（底栏退出焦点遍历）。',
     );
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }
 
 /// 折叠连续空白，便于匹配被 dart format 折行的多行表达式。

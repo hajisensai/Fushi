@@ -270,9 +270,36 @@
     });
   }
 
+  // 词条头那一行与「⋯」菜单的按钮文案：popup.js 经 __fushiHeadLabel 读 window.__fushiHeaderLabels。
+  // app 内由 popup_settings_injection.dart 的 popupHeadLabels() 注入；扩展没有的宿主控件（关闭 /
+  // 前进后退 / 字号 / 弹窗设置）不列。派生方式同上。
+  var POPUP_HEAD_KEYS = {
+    favorite: 'popup_header_button_favorite',
+    srs: 'popup_header_button_srs',
+    openAnki: 'popup_header_button_open_anki',
+    copySentence: 'popup_header_button_copy_sentence',
+    crossAppAudio: 'popup_header_button_cross_app_audio',
+    sentenceEdit: 'popup_header_button_sentence_edit',
+    advanced: 'popup_header_button_advanced',
+    toc: 'popup_header_button_toc',
+    find: 'popup_header_button_find',
+    more: 'popup_header_button_more',
+  };
+  if (typeof window !== 'undefined' && g === window) {
+    var headLabels = {};
+    Object.keys(POPUP_HEAD_KEYS).forEach(function (name) {
+      Object.defineProperty(headLabels, name, {
+        enumerable: true,
+        get: function () { return t(POPUP_HEAD_KEYS[name]); },
+      });
+    });
+    g.__fushiHeaderLabels = headLabels;
+  }
+
   g.fushiI18n = {
     SUPPORTED: SUPPORTED.slice(),
     POPUP_TOC_KEYS: POPUP_TOC_KEYS,
+    POPUP_HEAD_KEYS: POPUP_HEAD_KEYS,
     t: t,
     get locale() { return current; },
     get setting() { return setting; },

@@ -20,3 +20,4 @@
   - 既有 `hibiki/test/pages/popup_glossary_ruby_lineheight_guard_test.dart`（释义体）与 `hibiki/test/build/browser_extension_popup_parity_guard_test.dart`（三镜像）同批跑通，无回归。
 - **备注**：ruby 几何在无头环境渲染不出来，守卫的是规则存在与作用域；**词头注音的最终观感仍需真机肉眼复测**（Windows 悬浮查词窗 + 浏览器扩展各一次）。
   另：`hibiki/windows/runner/global_lookup_window.cpp:1055-1069` 的 composition 路径设了 `put_RasterizationScale(dpi/96)` + `put_ShouldDetectMonitorScaleChanges(FALSE)`，而 windowed 回退路径 `:1126-1183` 两项都没设、全文也没有 `WM_DPICHANGED` 处理——多屏 / 非 100% 缩放下亚像素取整误差会被放大。这是**放大器不是根因**（本次 em 预留后即便有取整误差也只是几分之一像素的位移，不会再裁掉整行），且改动涉及 WebView2 控制器生命周期 + 必须 AMD/多屏真机验证，本轮不动，另开跟进。
+- **后续（2026-12-25，查词弹窗一行词头）**：词头不再带 `<ruby>`，读音是第二行（吸顶后跟在词头后面）的纯文字，注音被裁 / 贴边在词头上结构性不会再发生；词头注音的静态守卫与 `popup_headword_ruby_dom_itest.dart` 随之删除，由 `fushi/test/dictionary/popup_entry_head_harness.mjs` 的 `rest-*` 断言词头里没有 ruby。释义体的紧凑注音不变。

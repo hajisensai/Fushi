@@ -21,13 +21,15 @@ import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart'
-    show kPopupTocSearchFeatureEnabled;
+    show PopupHeaderButton, kPopupTocSearchFeatureEnabled;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/popup_mining_scheme_summary.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart'
     show CrossAppAudioCapture;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show isDesktopPlatform;
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
@@ -76,9 +78,9 @@ class PopupSettingsOptions {
   /// sets neither.
   final bool mobileExternal;
 
-  /// Whether popup.js should render the sentence-context picker. Currently gated
-  /// off in both paths (kSentenceContextPickerEnabled), but the in-app path
-  /// computes it from its host callbacks, so it stays a parameter.
+  /// Whether popup.js should offer the sentence-context stepper (under the
+  /// sentence in the More menu). The in-app path derives it from its host
+  /// callbacks; the desktop bare-WebView2 path passes false.
   final bool sentenceDraftEnabled;
 
   /// 本表面上「点＋制卡」真正响应的键盘动作，只用来给「＋」按钮写快捷键提示
@@ -1332,6 +1334,7 @@ $tocI18nJs
     // 浏览器扩展没有本注入通道 → undefined ⇒ popup.js 按 `!== false` 照旧渲染。
     window.__fushiMiningEnabled = $miningEnabled;
     window.__fushiHeaderButtons = $headerButtonsJson;
+    window.__fushiHeaderLabels = ${jsonEncode(popupHeadLabels())};
     // 复习模块开关：false ⇒ popup.js 不渲染复习词状态标记、不发 srsTermStatus 桥。
     // 浏览器扩展没有本注入通道 → undefined ⇒ 照问桥，由扩展 shim 按服务端 404 退避。
     window.__fushiSourceLanguages = $sourceLanguagesJson;
@@ -1435,4 +1438,32 @@ String popupTocI18nJs() {
     sb.writeln('    window.i18nToc$name = ${jsonEncode(value)};');
   });
   return sb.toString();
+}
+
+/// 词头行与「⋯」菜单的文案（popup.js `__fushiHeadLabel`）：键是槽位的 wire 名，外加几个
+/// 控件名。宿主动作的文案跟着状态走，由 `PopupChromeBridge` 自己带。
+Map<String, String> popupHeadLabels() {
+  // 桌面才提 Ctrl+滚轮：移动端没有滚轮，多这行只会让提示更长。
+  final String zoomHint = isDesktopPlatform
+      ? '\n${t.dictionary_font_size_zoom_hint}'
+      : '';
+  return <String, String>{
+    PopupHeaderButton.favorite.wire: t.popup_header_button_favorite,
+    PopupHeaderButton.srsStatus.wire: t.popup_header_button_srs,
+    PopupHeaderButton.openInAnki.wire: t.popup_header_button_open_anki,
+    PopupHeaderButton.copySentence.wire: t.popup_header_button_copy_sentence,
+    PopupHeaderButton.crossAppAudio.wire: t.popup_header_button_cross_app_audio,
+    PopupHeaderButton.advancedMining.wire: t.popup_header_button_advanced,
+    PopupHeaderButton.toc.wire: t.popup_header_button_toc,
+    PopupHeaderButton.sentenceEdit.wire: t.popup_header_button_sentence_edit,
+    PopupHeaderButton.find.wire: t.popup_header_button_find,
+    'more': t.popup_header_button_more,
+    'close': t.dialog_close,
+    'back': t.popup_history_back,
+    'forward': t.popup_history_forward,
+    'settings': t.popup_header_button_settings,
+    'font': t.popup_header_button_font_size,
+    'fontDown': '${t.popup_font_size_decrease}$zoomHint',
+    'fontUp': '${t.popup_font_size_increase}$zoomHint',
+  };
 }

@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
 import 'package:fushi/src/shortcuts/input_binding.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import '../helpers/memory_prefs.dart';
 
 /// BUG-1269 复诉「关词典的鼠标键无效」的守卫。
@@ -353,9 +354,7 @@ void main() {
       required LogicalKeyboardKey key,
     }) async {
       final List<String> tokens = <String>[];
-      final FocusNode headerButton = FocusNode(debugLabel: 'headerButton');
       final FocusNode body = FocusNode(debugLabel: 'webViewFocusNode');
-      addTearDown(headerButton.dispose);
       addTearDown(body.dispose);
       await tester.pumpWidget(
         MaterialApp(
@@ -375,10 +374,7 @@ void main() {
                   keyTokens: <String>['ArrowLeft', 'ArrowRight', 'Escape'],
                 ),
                 onHostInputToken: tokens.add,
-                headerWidget: Focus(
-                  focusNode: headerButton,
-                  child: const SizedBox(width: 24, height: 24),
-                ),
+                onClose: () {},
                 overlayWidget: Focus(
                   focusNode: body,
                   child: const SizedBox.shrink(),
@@ -387,6 +383,10 @@ void main() {
             ),
           ),
         ),
+      );
+      // 兜底条里真实的关闭按钮持焦。
+      final FocusNode headerButton = Focus.of(
+        tester.element(find.byIcon(FushiIcons.close)),
       );
       (focusHeader ? headerButton : body).requestFocus();
       await tester.pump();

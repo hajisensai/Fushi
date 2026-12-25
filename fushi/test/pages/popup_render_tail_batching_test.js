@@ -339,7 +339,7 @@ function drainFrames(sb) {
     body.appendChild(card);
     return card;
   });
-  // 收起态显式为 false（用户 10-09：收起卡片下方的 masonry 行距是 4px，展开卡是 6px）。
+  // 收起态显式为 false。
   cards.forEach((card) => { card.open = false; });
   cards[0].open = true;
   const cleanBody = makeBody(sb, container, 3);
@@ -349,8 +349,8 @@ function drainFrames(sb) {
   const columns = () => cards.map(card => Number(card.dataset.masonryCol));
   const positions = () => cards.map(card => `${card.style.left} ${card.style.top}`);
   assert.deepStrictEqual(columns(), [0, 1, 1, 1], 'initial shortest-column packing');
-  // 三张收起卡（40px）叠在第二列：40 + 4 + 40 + 4 + 40。
-  assert.strictEqual(body.style.height, '128px');
+  // 三本收起的词典（40px）叠在第二列；词典之间是细分隔线，没有行距。
+  assert.strictEqual(body.style.height, '120px');
   const initialPositions = positions();
   const initialNodes = [...body.children];
   const cleanPositions = cleanBody.children.map(card => `${card.style.left} ${card.style.top}`);
@@ -364,7 +364,7 @@ function drainFrames(sb) {
   assert.deepStrictEqual(columns(), [0, 1, 0, 0],
     'expanded second dictionary moves later cards into the newly shortest column');
   assert.strictEqual(body.style.height, '400px', 'expanded layout avoids the old 492px column');
-  assert.strictEqual(`${cards[2].style.left} ${cards[2].style.top}`, '0px 106px');
+  assert.strictEqual(`${cards[2].style.left} ${cards[2].style.top}`, '0px 100px');
   assert.ok(!log.some(event => event.op === 'read:height' && event.el.parentElement === cleanBody),
     'another term body is not remeasured for this disclosure');
   assert.deepStrictEqual(cleanBody.children.map(card => `${card.style.left} ${card.style.top}`), cleanPositions);
@@ -383,7 +383,7 @@ function drainFrames(sb) {
   assert.strictEqual(drainFrames(sb), 1);
   assert.deepStrictEqual(columns(), [0, 1, 1, 1], 'collapse redistributes using the smaller height');
   assert.deepStrictEqual(positions(), initialPositions, 'collapse restores the compact layout');
-  assert.strictEqual(body.style.height, '128px');
+  assert.strictEqual(body.style.height, '120px');
   assert.deepStrictEqual(body.children, initialNodes, 'relayout preserves the original DOM cards and order');
   assert.strictEqual(cards[0].open, true, 'another dictionary keeps its disclosure state');
   assert.strictEqual(cards[1].open, false, 'the changed dictionary stays collapsed');
@@ -417,7 +417,7 @@ function drainFrames(sb) {
   }];
   sb.window.renderPopup();
   const body = container.querySelector('.glossary-section > .category-body');
-  const expected = (600 - 2 * 6) / 3 + 'px';
+  const expected = (600 - 2 * 24) / 3 + 'px';
   assert.strictEqual(body.dataset.masonryCols, '3', '首帧就按最终本数进 masonry');
   assert.strictEqual(body.children[0].style.width, expected, '首卡直接落在最终列宽，不先占满整行');
 

@@ -50,8 +50,9 @@
   const native = (opts) => (host || w).scrollBy(opts);
   const settling = () => w.eval('__fushiRelazySettling');
   const topOf = (el) => el.getBoundingClientRect().top;
-  // 视口顶端的一行正文。
-  const lineAt = (dy = 60) => root().elementFromPoint(80, (host ? topOf(host) : 0) + dy);
+  // 视口顶端的一行正文：越过吸顶的词条头和粘住的词典名。
+  const lineAt = (dy = 60) => root().elementFromPoint(80,
+    root().querySelector('.entry-header.is-active').getBoundingClientRect().bottom + dy);
 
   async function open() {
     if (frame) frame.remove();
