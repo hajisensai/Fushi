@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T11:08:05Z",
+ "generatedAt": "2026-12-25T11:16:52Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "83e8a54855cc495b50e76af49d69b8da892c9037",
-  "seq": 40357
+  "sha": "ba104f194f73d290e80acf4dfd30568e8d81b463",
+  "seq": 40369
  },
  "builds": [
   {
@@ -41,7 +41,7 @@
    "sha": "f11094183e2239a91e615276b6eb53006ebef0f4",
    "unknown": false,
    "publishedAt": "2026-12-25T11:04:44Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 40303,
    "prs": [
     5853,
@@ -203,9 +203,10 @@
   }
  ],
  "pending": {
-  "headSha": "83e8a54855cc495b50e76af49d69b8da892c9037",
-  "headSeq": 40357,
+  "headSha": "ba104f194f73d290e80acf4dfd30568e8d81b463",
+  "headSeq": 40369,
   "prs": [
+   5859,
    5857,
    5855
   ],
@@ -222,20 +223,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51768944597"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51776182072"
    },
    "windows": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51768944626"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51776181951"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51768944626"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51776181951"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51768944626"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51776181951"
    }
   }
  },
@@ -337,6 +338,15 @@
    "mergedAt": "2026-12-25T10:15:26Z",
    "additions": 1885,
    "deletions": 64,
+   "labels": []
+  },
+  "5859": {
+   "number": 5859,
+   "title": "测试收尾不再被慢机器拖住，少误报；插图缓存与音视频实机测试修复",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T11:14:16Z",
+   "additions": 2951,
+   "deletions": 717,
    "labels": []
   }
  }
