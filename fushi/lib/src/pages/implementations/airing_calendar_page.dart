@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
+import 'package:fushi/src/utils/components/fushi_segment_widths.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
@@ -293,15 +294,14 @@ class _AiringCalendarPageState extends State<AiringCalendarPage> {
         children: <Widget>[
           _buildFilter(),
           const SizedBox(height: 8),
-          Row(
+          FushiSegmentRow(
+            fill: true,
             children: <Widget>[
               for (int i = 0; i < 7; i++)
-                Expanded(
-                  child: _DayTab(
-                    day: _dayAt(i),
-                    selected: i == _day,
-                    onTap: () => setState(() => _day = i),
-                  ),
+                _DayTab(
+                  day: _dayAt(i),
+                  selected: i == _day,
+                  onTap: () => setState(() => _day = i),
                 ),
             ],
           ),

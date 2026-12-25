@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
 import 'package:fushi/src/media/video/airing_calendar_loader.dart';
 import 'package:fushi/src/pages/implementations/discovery/airing_today_shelf.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_poster_card.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_scroll_top_fade.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
 import 'package:fushi/src/pages/implementations/discovery/video/video_discovery_filter_sheet.dart';
 import 'package:fushi/src/pages/implementations/discovery/video/video_hot_board.dart';

@@ -397,7 +397,6 @@
   "manga_global_search_hint": "Rechercher dans chaque source activée",
   "manga_global_search_no_sources": "Aucune source de manga activée pour l'instant. Ajoutez-en une dans l'onglet Parcourir.",
   "manga_global_search_open_sources": "Aller à Parcourir",
-  "manga_global_search_prompt": "Tapez un titre pour rechercher dans toutes les sources de manga activées à la fois.",
   "manga_global_search_title": "Rechercher dans toutes les sources",
   "manga_google_lens_disclosure_accept": "Accepter et lancer l'OCR",
   "manga_google_lens_disclosure_body": "La reconnaissance de ce manga envoie une copie JPEG réduite de chaque page sans texte OCR à Google. Les résultats sont mis en cache sur cet appareil. Ce point d'accès est non officiel et peut cesser de fonctionner. Rien n'est envoyé sans votre accord.",

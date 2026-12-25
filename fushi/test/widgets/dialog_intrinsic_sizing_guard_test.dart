@@ -463,7 +463,6 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   'lib/src/utils/components/apple/apple_bar_chart.dart': 1,
   // 屏幕底部的提示浮层，不在对话框里。
   'lib/src/utils/components/fushi_apple_toast_hud.dart': 1,
-  'lib/src/utils/components/fushi_carousel.dart': 1,
   'lib/src/utils/components/fushi_continue_blocks.dart': 3,
   'lib/src/utils/components/fushi_continue_card_row.dart': 1,
   'lib/src/utils/components/fushi_continue_hero.dart': 2,

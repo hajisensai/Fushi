@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "บทที่โหลดต่อจากนี้จะคงการขึ้นบรรทัดใหม่ตามต้นฉบับ",
   "novel_source_merge_line_breaks_on_hint": "บทที่โหลดต่อจากนี้จะรวมการขึ้นบรรทัดใหม่ที่อยู่กลางประโยค",
   "novel_source_no_results": "ไม่พบนิยาย",
-  "novel_source_search_hint": "ค้นหานิยาย",
   "novel_sources_state_load_failed": "อ่านแหล่งนิยายและคลังของคุณไม่ได้ (ดูรายละเอียดในบันทึกข้อผิดพลาด) จะเปลี่ยนแปลงอะไรไม่ได้จนกว่าจะอ่านได้",
   "novel_status_cancelled": "ยกเลิก",
   "novel_status_completed": "จบแล้ว",

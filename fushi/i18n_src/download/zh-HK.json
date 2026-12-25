@@ -257,7 +257,7 @@
   "download_task_import_early_ok": "已加入庫，沒下完的集先顯示為缺失，下完即可播放",
   "download_task_imported_early": "已入庫，可邊下邊播",
   "download_task_kind_label": "類型",
-  "download_task_kind_transcribe": "转录",
+  "download_task_kind_transcribe": "轉錄",
   "download_task_lifecycle_active": "進行中",
   "download_task_lifecycle_cancelled": "已取消",
   "download_task_lifecycle_completed": "已完成",

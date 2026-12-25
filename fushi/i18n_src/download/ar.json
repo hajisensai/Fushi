@@ -257,7 +257,7 @@
   "download_task_import_early_ok": "Added to the library. Episodes not downloaded yet show as missing until they finish",
   "download_task_imported_early": "In library · play while downloading",
   "download_task_kind_label": "النوع",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "التفريغ النصي",
   "download_task_lifecycle_active": "قيد التنفيذ",
   "download_task_lifecycle_cancelled": "مُلغى",
   "download_task_lifecycle_completed": "مكتمل",

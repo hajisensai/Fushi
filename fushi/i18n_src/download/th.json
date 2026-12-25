@@ -257,7 +257,7 @@
   "download_task_import_early_ok": "Added to the library. Episodes not downloaded yet show as missing until they finish",
   "download_task_imported_early": "In library · play while downloading",
   "download_task_kind_label": "ประเภท",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "ถอดเสียง",
   "download_task_lifecycle_active": "กำลังดำเนินการ",
   "download_task_lifecycle_cancelled": "ยกเลิกแล้ว",
   "download_task_lifecycle_completed": "เสร็จสิ้น",

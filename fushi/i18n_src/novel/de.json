@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "Ab jetzt geladene Kapitel behalten die ursprünglichen Zeilenumbrüche der Quelle",
   "novel_source_merge_line_breaks_on_hint": "In ab jetzt geladenen Kapiteln werden Zeilenumbrüche innerhalb von Sätzen zusammengeführt",
   "novel_source_no_results": "Keine Romane gefunden.",
-  "novel_source_search_hint": "Romane durchsuchen",
   "novel_sources_state_load_failed": "Deine Romanquellen und Repositorys konnten nicht gelesen werden (Details im Fehlerprotokoll). Bis sie gelesen sind, kann nichts geändert werden.",
   "novel_status_cancelled": "Abgebrochen",
   "novel_status_completed": "Abgeschlossen",

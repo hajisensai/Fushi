@@ -397,7 +397,6 @@
   "manga_global_search_hint": "搜索所有已启用来源",
   "manga_global_search_no_sources": "还没有已启用的漫画来源，去「浏览」添加一个。",
   "manga_global_search_open_sources": "去浏览",
-  "manga_global_search_prompt": "输入书名，一次搜索所有已启用的漫画来源。",
   "manga_global_search_title": "搜索全部来源",
   "manga_google_lens_disclosure_accept": "同意并开始识别",
   "manga_google_lens_disclosure_body": "识别本漫画会把尚无 OCR 文本的页面缩小为 JPEG 后发送给 Google，结果缓存在本设备。该接口并非官方公开 API，可能随时失效。只有同意后才会上传。",

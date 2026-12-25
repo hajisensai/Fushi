@@ -425,7 +425,7 @@ void main() {
         inputs,
         containsAll(<String>[
           'fushi/tool/test_flow/comprehensive_test_matrix.dart',
-          'fushi/test/helpers/glass_unwrap.dart',
+          'fushi/integration_test/helpers/focus_driver.dart',
           'fushi/tool/test_flow/flutter_sdk_executables.dart',
           'fushi/tool/test_flow/flutter_sdk_paths.dart',
         ]),
@@ -560,7 +560,8 @@ void main() {
       'fushi/tool/test_flow/ci_workflows.dart': <String>{},
       'fushi/tool/test_flow/test_file_shards.dart': <String>{},
       'fushi/test_driver/integration_test.dart': <String>{'windows', 'macos'},
-      'fushi/test/helpers/glass_unwrap.dart': <String>{'windows', 'macos'},
+      // 冒烟闭包已不经过它（焦点驱动只读公共外壳），不再开桌面 job。
+      'fushi/test/helpers/glass_unwrap.dart': <String>{},
       'fushi/integration_test/app_smoke_test.dart': <String>{
         'windows',
         'macos',

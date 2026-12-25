@@ -1530,11 +1530,6 @@ class AnotherPopupPart {
           'AI video acquisition chat: message bubbles (user primaryContainer / AI '
           'surfaceContainerHigh) and the 28 capsule composer are conversation '
           'content, not ordinary page chrome.',
-      'lib/src/pages/implementations/discovery/discovery_layout.dart':
-          'Discovery layout helpers own the cover-art geometry of the discovery '
-          'pages: cover radius (MD3 FushiRadii.posterValue / Apple TV 12 / 10), '
-          'hero banner radius and skeleton text-line bars — cover art and loading '
-          'skeleton content, same class as series_shelf_card.',
       'lib/src/pages/implementations/shortcut_settings/action_tile.part.dart':
           'Apple branch of the shortcut key-cap chip pins its label to 12 w500 '
           '(macOS key-cap label); the MD3 branch stays on the shared tag chip '
@@ -1913,9 +1908,6 @@ class AnotherPopupPart {
         'BorderRadius.circular(',
       },
       'lib/src/pages/implementations/ai_video_acquisition_page.dart': <String>{
-        'BorderRadius.circular(',
-      },
-      'lib/src/pages/implementations/discovery/discovery_layout.dart': <String>{
         'BorderRadius.circular(',
       },
       'lib/src/pages/implementations/shortcut_settings/action_tile.part.dart':

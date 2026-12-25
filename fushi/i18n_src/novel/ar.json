@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "الفصول المحمّلة من الآن فصاعدًا تحتفظ بفواصل الأسطر الأصلية للمصدر",
   "novel_source_merge_line_breaks_on_hint": "ستُدمج فواصل الأسطر داخل الجمل في الفصول المحمّلة من الآن فصاعدًا",
   "novel_source_no_results": "لم يُعثر على روايات.",
-  "novel_source_search_hint": "البحث في الروايات",
   "novel_sources_state_load_failed": "تعذّرت قراءة مصادر الروايات والمستودعات (التفاصيل في سجل الأخطاء). لا يمكن تغيير أي شيء حتى تتم قراءتها.",
   "novel_status_cancelled": "ملغاة",
   "novel_status_completed": "مكتملة",

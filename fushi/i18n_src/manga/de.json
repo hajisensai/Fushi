@@ -397,7 +397,6 @@
   "manga_global_search_hint": "Jede aktivierte Quelle durchsuchen",
   "manga_global_search_no_sources": "Noch keine aktivierten Manga-Quellen. Füge eine im Tab „Durchsuchen“ hinzu.",
   "manga_global_search_open_sources": "Zu „Durchsuchen“",
-  "manga_global_search_prompt": "Geben Sie einen Titel ein, um alle aktivierten Manga-Quellen gleichzeitig zu durchsuchen.",
   "manga_global_search_title": "Alle Quellen durchsuchen",
   "manga_google_lens_disclosure_accept": "Zustimmen und OCR starten",
   "manga_google_lens_disclosure_body": "Beim Erkennen dieses Manga wird eine reduzierte JPEG-Kopie jeder Seite ohne OCR-Text an Google gesendet. Ergebnisse werden auf diesem Gerät zwischengespeichert. Der Endpunkt ist inoffiziell und kann jederzeit aufhören zu funktionieren. Ohne Ihre Zustimmung wird nichts hochgeladen.",

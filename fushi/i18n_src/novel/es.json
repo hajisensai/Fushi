@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "Los capítulos que se carguen a partir de ahora conservarán los saltos de línea originales de la fuente",
   "novel_source_merge_line_breaks_on_hint": "En los capítulos que se carguen a partir de ahora se unirán los saltos de línea dentro de las oraciones",
   "novel_source_no_results": "No se encontraron novelas.",
-  "novel_source_search_hint": "Buscar novelas",
   "novel_sources_state_load_failed": "No se pudieron leer tus fuentes y repositorios de novelas (los detalles están en el registro de errores). No se puede cambiar nada hasta que se lean.",
   "novel_status_cancelled": "Cancelada",
   "novel_status_completed": "Completada",

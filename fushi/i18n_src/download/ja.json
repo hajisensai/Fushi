@@ -257,7 +257,7 @@
   "download_task_import_early_ok": "ライブラリに追加しました。まだダウンロードされていないエピソードは、完了するまで欠落として表示されます",
   "download_task_imported_early": "ライブラリに追加済み · ダウンロードしながら再生",
   "download_task_kind_label": "種類",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "文字起こし",
   "download_task_lifecycle_active": "進行中",
   "download_task_lifecycle_cancelled": "キャンセル済み",
   "download_task_lifecycle_completed": "完了",

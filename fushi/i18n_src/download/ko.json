@@ -257,7 +257,7 @@
   "download_task_import_early_ok": "Added to the library. Episodes not downloaded yet show as missing until they finish",
   "download_task_imported_early": "In library · play while downloading",
   "download_task_kind_label": "유형",
-  "download_task_kind_transcribe": "Transcription",
+  "download_task_kind_transcribe": "전사",
   "download_task_lifecycle_active": "진행 중",
   "download_task_lifecycle_cancelled": "취소됨",
   "download_task_lifecycle_completed": "완료됨",

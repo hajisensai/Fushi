@@ -180,8 +180,6 @@ const Map<String, int> _legacy = <String, int>{
   'lib/src/media/manga/reader/manga_reader_settings_sheet.dart|duration': 1,
   'lib/src/media/metadata/scrape_failure_view.dart|motion.spatialDefault.duration':
       1,
-  'lib/src/media/online/installed_online_source_row.dart|motion.spatialFast.duration':
-      1,
   'lib/src/media/tags/tag_picker_sheet.dart|fushiMotionDuration(context,FushiMotion.medium)':
       1,
   'lib/src/ocr/system_ocr_setup_dialog.dart|motion.spatialDefault.duration': 1,

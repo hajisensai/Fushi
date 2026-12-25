@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "I capitoli caricati da ora in poi mantengono gli a capo originali della fonte",
   "novel_source_merge_line_breaks_on_hint": "Gli a capo all'interno delle frasi verranno uniti nei capitoli caricati da ora in poi",
   "novel_source_no_results": "Nessun romanzo trovato.",
-  "novel_source_search_hint": "Cerca romanzi",
   "novel_sources_state_load_failed": "Impossibile leggere le fonti e i repository di romanzi (dettagli nel registro errori). Non è possibile modificare nulla finché non vengono letti.",
   "novel_status_cancelled": "Annullato",
   "novel_status_completed": "Completato",

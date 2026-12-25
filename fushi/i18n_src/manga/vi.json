@@ -397,7 +397,6 @@
   "manga_global_search_hint": "Tìm kiếm mọi nguồn đã bật",
   "manga_global_search_no_sources": "Chưa có nguồn truyện tranh nào được bật. Thêm một nguồn ở tab Duyệt.",
   "manga_global_search_open_sources": "Tới phần duyệt",
-  "manga_global_search_prompt": "Nhập tựa đề để tìm kiếm tất cả nguồn truyện tranh đã bật cùng lúc.",
   "manga_global_search_title": "Tìm kiếm tất cả nguồn",
   "manga_google_lens_disclosure_accept": "Đồng ý và bắt đầu OCR",
   "manga_google_lens_disclosure_body": "Nhận dạng truyện tranh này sẽ gửi bản JPEG thu nhỏ của mỗi trang (không kèm văn bản OCR) lên Google. Kết quả được lưu cache trên thiết bị. Đầu cuối này không chính thức và có thể ngừng hoạt động. Không gửi gì trừ khi bạn đồng ý.",

@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "Hoofdstukken die vanaf nu worden geladen behouden de oorspronkelijke regeleinden van de bron",
   "novel_source_merge_line_breaks_on_hint": "Regeleinden binnen zinnen worden samengevoegd in hoofdstukken die vanaf nu worden geladen",
   "novel_source_no_results": "Geen romans gevonden.",
-  "novel_source_search_hint": "Romans zoeken",
   "novel_sources_state_load_failed": "Kon je romanbronnen en repository's niet lezen (details staan in het foutenlogboek). Er kan niets worden gewijzigd totdat ze zijn gelezen.",
   "novel_status_cancelled": "Geannuleerd",
   "novel_status_completed": "Voltooid",

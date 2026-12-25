@@ -36,7 +36,6 @@
   "novel_source_merge_line_breaks_off_hint": "Les chapitres chargés désormais conservent les retours à la ligne d'origine de la source",
   "novel_source_merge_line_breaks_on_hint": "Les retours à la ligne au milieu des phrases seront fusionnés dans les chapitres chargés désormais",
   "novel_source_no_results": "Aucun roman trouvé.",
-  "novel_source_search_hint": "Rechercher des romans",
   "novel_sources_state_load_failed": "Impossible de lire vos sources et dépôts de romans (détails dans le journal des erreurs). Aucune modification n'est possible tant qu'ils ne sont pas lus.",
   "novel_status_cancelled": "Annulé",
   "novel_status_completed": "Terminé",
