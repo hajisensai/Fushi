@@ -264,6 +264,85 @@ void main() {
       expect(cappellaCoverCell(left), cappellaCoverCell(both[1].sender));
     });
 
+    test('合声的头像位里是每个人各一张脸，不超出头像位', () {
+      final CappellaSender joint = cappellaSenderOfAgent(4, right: false);
+      const Map<int, List<int>> members = <int, List<int>>{
+        4: <int>[2, 3],
+      };
+      expect(cappellaFacesOf(joint, members).map(cappellaAgentOf), <int>[2, 3]);
+      final CappellaSender solo = cappellaSenderOfAgent(2, right: true);
+      expect(cappellaFacesOf(solo, members), <CappellaSender>[solo]);
+      const Rect slot = Rect.fromLTWH(10, 20, 40, 40);
+      expect(cappellaFaceRects(slot, 1), <Rect>[slot]);
+      for (int n = 2; n <= kCappellaMaxFaces; n++) {
+        final List<Rect> rects = cappellaFaceRects(slot, n);
+        expect(rects, hasLength(n));
+        for (final Rect r in rects) {
+          expect(slot.inflate(1e-6).expandToInclude(r), slot.inflate(1e-6));
+        }
+      }
+    });
+
+    test('合声画出两个人各自的头像，点哪张就是谁', () {
+      const Size size = Size(800, 600);
+      final CappellaSceneConfig base = _sceneConfig(const <CappellaLine>[]);
+      final List<CappellaLine> lines = buildCappellaLines(
+        LyricVisualizerRuntime(
+          LyricTimeline(
+            format: 'audiobook',
+            lines: const <LyricLine>[
+              LyricLine(
+                startMs: 0,
+                endMs: 2000,
+                agent: 4,
+                syllables: <LyricSyllable>[
+                  LyricSyllable(text: 'お邪魔します', startMs: 0, endMs: 2000),
+                ],
+              ),
+            ],
+          ),
+        ).lines,
+      );
+      final CappellaScene scene = CappellaScene(
+        CappellaSceneConfig(
+          lines: lines,
+          messages: buildCappellaMessages(
+            lines: lines,
+            titleText: 'Book',
+            sequencing: base.intensity.sequencing,
+            showEmo: false,
+            stickerPoolSize: 0,
+            leadAgents: const <int>{2},
+          ),
+          intensity: base.intensity,
+          palette: base.palette,
+          avatarSource: base.avatarSource,
+          seed: base.seed,
+          fontScale: 1,
+          motionEnabled: false,
+          initials: const <CappellaSender, String>{},
+          agentMembers: const <int, List<int>>{
+            4: <int>[2, 3],
+          },
+        ),
+      );
+      final ui.PictureRecorder rec = ui.PictureRecorder();
+      scene.paint(
+        Canvas(rec),
+        size,
+        const LyricVisualizerTick(timeMs: 1900, dt: 0, elapsed: 0),
+      );
+      rec.endRecording().dispose();
+      final Set<int?> hit = <int?>{
+        for (double x = 0; x < size.width; x += 4)
+          for (double y = 0; y < size.height; y += 4)
+            if (scene.avatarAt(Offset(x, y)) case final CappellaSender s)
+              cappellaAgentOf(s),
+      };
+      expect(hit, containsAll(<int>[2, 3]));
+      expect(hit, isNot(contains(4)));
+    });
+
     test('歌曲（没有指定）照旧：先出场的在右，不标名字', () {
       final List<CappellaMessage> m = messagesOf(null);
       expect(m.first.right, isTrue);

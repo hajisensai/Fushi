@@ -632,6 +632,7 @@ class LyricVisualizerContext {
     this.illustrations = const <LyricVisualizerIllustration>[],
     this.lockedIllustrations = const <int>{},
     this.agentImages = const <int, ImageProvider>{},
+    this.agentMembers = const <int, List<int>>{},
     this.onOpenIllustration,
     this.onOpenPicture,
     this.onLookup,
@@ -698,6 +699,10 @@ class LyricVisualizerContext {
   /// 说话人（[LyricTimeline.agents] 下标）→ 用户给他设的头像；不在表里的由样式自己配。
   /// 同一段时间轴始终是同一个对象。
   final Map<int, ImageProvider> agentImages;
+
+  /// 几个人一起说的说话人 → 里面的每个人（都是 [LyricTimeline.agents] 下标）：头像画这几个人的。
+  /// 同一段时间轴始终是同一个对象。
+  final Map<int, List<int>> agentMembers;
 
   /// 点插画看大图（参数是插画 id）；null = 不可点。
   final ValueChanged<int>? onOpenIllustration;
@@ -782,6 +787,7 @@ class LyricVisualizerContext {
     List<LyricVisualizerIllustration>? illustrations,
     Set<int>? lockedIllustrations,
     Map<int, ImageProvider>? agentImages,
+    Map<int, List<int>>? agentMembers,
     ValueChanged<int>? onOpenIllustration,
     ValueChanged<Widget>? onOpenPicture,
     ValueChanged<LyricVisualizerTextHit>? onLookup,
@@ -811,6 +817,7 @@ class LyricVisualizerContext {
     illustrations: illustrations ?? this.illustrations,
     lockedIllustrations: lockedIllustrations ?? this.lockedIllustrations,
     agentImages: agentImages ?? this.agentImages,
+    agentMembers: agentMembers ?? this.agentMembers,
     onOpenIllustration: onOpenIllustration ?? this.onOpenIllustration,
     onOpenPicture: onOpenPicture ?? this.onOpenPicture,
     onLookup: onLookup ?? this.onLookup,
@@ -844,6 +851,7 @@ class LyricVisualizerContext {
       identical(other.illustrations, illustrations) &&
       setEquals(other.lockedIllustrations, lockedIllustrations) &&
       identical(other.agentImages, agentImages) &&
+      identical(other.agentMembers, agentMembers) &&
       other.onOpenIllustration == onOpenIllustration &&
       other.onOpenPicture == onOpenPicture &&
       other.onLookup == onLookup;

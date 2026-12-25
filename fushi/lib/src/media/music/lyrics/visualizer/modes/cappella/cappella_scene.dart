@@ -148,6 +148,7 @@ class CappellaSceneConfig {
     this.illustrationPool,
     this.lockedIllustrations = const <int>{},
     this.agentImagePool,
+    this.agentMembers = const <int, List<int>>{},
   });
 
   final List<CappellaLine> lines;
@@ -178,6 +179,9 @@ class CappellaSceneConfig {
 
   /// 用户给说话人设的头像（有声书，按说话人下标）；没设的照 [avatarSource] 画。
   final CappellaLazyImagePool? agentImagePool;
+
+  /// 合声的说话人 → 里面的每个人（按说话人下标），见 [cappellaFacesOf]。
+  final Map<int, List<int>> agentMembers;
 }
 
 /// 点中的一个歌词字。
@@ -598,23 +602,24 @@ class CappellaScene {
       );
     }
 
-    final Rect avatar = _avatarOf(r, vp);
-    paintCappellaAvatar(
-      canvas,
-      avatar,
-      source: c.avatarSource,
-      sender: m.sender,
-      seed: c.seed,
-      palette: c.palette,
-      opacity: avatarFade,
-      cover: cover,
-      initial: c.initials[m.sender],
-      customPool: c.avatarPool,
-      own: switch (cappellaAgentOf(m.sender)) {
-        final int agent => c.agentImagePool?.imageOf(agent),
-        null => null,
-      },
-    );
+    for (final (Rect rect, CappellaSender face) in _facesOf(r, vp)) {
+      paintCappellaAvatar(
+        canvas,
+        rect,
+        source: c.avatarSource,
+        sender: face,
+        seed: c.seed,
+        palette: c.palette,
+        opacity: avatarFade,
+        cover: cover,
+        initial: c.initials[face],
+        customPool: c.avatarPool,
+        own: switch (cappellaAgentOf(face)) {
+          final int agent => c.agentImagePool?.imageOf(agent),
+          null => null,
+        },
+      );
+    }
 
     final Rect box = _boxOf(r, vp);
 
@@ -650,6 +655,18 @@ class CappellaScene {
     r.avatarSize,
     r.avatarSize,
   );
+
+  /// 头像位里的每张脸和它的主人，按绘制顺序（合声有好几张）。
+  List<(Rect, CappellaSender)> _facesOf(_Row r, CappellaViewport vp) {
+    final List<CappellaSender> faces = cappellaFacesOf(
+      r.message.sender,
+      _config.agentMembers,
+    );
+    final List<Rect> rects = cappellaFaceRects(_avatarOf(r, vp), faces.length);
+    return <(Rect, CappellaSender)>[
+      for (int i = 0; i < faces.length; i++) (rects[i], faces[i]),
+    ];
+  }
 
   /// 文字在画布上的左上角。
   Offset _textOriginOf(Rect box, CappellaBubbleStyle style) =>
@@ -688,12 +705,12 @@ class CappellaScene {
     return item != null && _boxOf(r, vp).contains(local) ? item.id : null;
   });
 
-  /// [position] 处头像的主人（点开大图用）；不在头像上为 null。
+  /// [position] 处头像的主人（点开大图用，合声是点中的那个人）；不在头像上为 null。
   CappellaSender? avatarAt(Offset position) => _hit(position, (r, local, vp) {
-    final Rect avatar = _avatarOf(r, vp);
-    return (local - avatar.center).distance <= avatar.width / 2
-        ? r.message.sender
-        : null;
+    for (final (Rect rect, CappellaSender face) in _facesOf(r, vp).reversed) {
+      if ((local - rect.center).distance <= rect.width / 2) return face;
+    }
+    return null;
   });
 
   /// [position] 处的歌词字（查词用）；点在字外、标题、间奏点或还没出现的字上为 null。

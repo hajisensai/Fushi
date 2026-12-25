@@ -67,6 +67,32 @@ String? canonicalCastName(
   return null;
 }
 
+/// 合声的角色名用这些符号把几个人连在一起（「宮城・仙台」「海望+渚」）。
+final RegExp _kJointSpeakerSeparators = RegExp(r'[・･+＋&＆、/／]');
+
+/// 几个人一起说的台词，选角表里记成一个连起来的角色名：拆出每个人的规范名，按写的顺序。
+///
+/// 只有拆开的每一段都是另一个认识的人（角色表里有，或 [speakers] 里单独说过话）才算合声；
+/// 本来就带「・」的人名（「ジョン・スミス」，「ジョン」是他自己的别名）返回空表。
+List<String> castJointMembers(
+  String speaker,
+  Map<String, TtsCastCharacter> roster, {
+  Set<String> speakers = const <String>{},
+}) {
+  final List<String> parts = speaker.split(_kJointSpeakerSeparators);
+  if (parts.length < 2) return const <String>[];
+  final Set<String> members = <String>{};
+  for (final String part in parts) {
+    final String name = part.trim();
+    final String? who =
+        canonicalCastName(roster, name) ??
+        (speakers.contains(name) ? name : null);
+    if (who == null || who == speaker) return const <String>[];
+    members.add(who);
+  }
+  return members.length < 2 ? const <String>[] : members.toList();
+}
+
 class SeriesCastProfile {
   SeriesCastProfile({
     required this.seriesKey,
