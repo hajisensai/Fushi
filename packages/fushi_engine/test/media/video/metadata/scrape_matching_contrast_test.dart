@@ -27,6 +27,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_transport.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
@@ -34,6 +35,9 @@ import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart
 import 'package:fushi_engine/media/video/metadata/video_work_claim_snapshot.dart';
 import 'package:fushi_engine/media/video/organize/video_work_regroup.dart';
 import 'package:fushi_engine/media/video/scraper/scrape_identifier_words.dart';
+import 'package:fushi_engine/sync/video_metadata_manifest.dart';
+import 'package:fushi_engine/sync/video_metadata_pull_ledger.dart';
+import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
@@ -74,6 +78,7 @@ void main() {
   _lockedInvariants(() => h);
   _unseenSeasonInvariants(() => h);
   _renumberedInvariants(() => h);
+  _directLandingInvariants(() => h);
   _livePinInvariants(() => h);
   _seasonRegressions(() => h);
 

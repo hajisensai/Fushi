@@ -11,7 +11,14 @@ library;
 
 import 'dart:convert';
 
-import 'package:drift/drift.dart' show Expression, TypedResult;
+import 'package:drift/drift.dart'
+    show
+        BooleanExpressionOperators,
+        Expression,
+        Join,
+        OrderingTerm,
+        TypedResult,
+        innerJoin;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
@@ -138,7 +145,9 @@ final class VideoMetadataPullLedger {
 }
 
 /// [keys] 里本机现在有目标的那些 → 目标的本机标识：合集是自增行 id，视频是加入本机的
-/// 时刻。删掉再建 / 再下载，标识就变。最多两条查询，与 [keys] 多少无关。
+/// 时刻。删掉再建 / 再下载，标识就变。合集里有手动指定季集的文件时，标识还含那些指定：认不出
+/// 指定的季不落（见 `PersistedVideoMetadata.skippedSeasons`），指定清除或改过之后要再落一次。
+/// 查询条数与 [keys] 多少无关。
 Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
   FushiDatabase db,
   Iterable<VideoMetadataWorkKey> keys,
@@ -150,6 +159,7 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
   }
 
   if (wanted.any((VideoMetadataWorkKey k) => k.isCollection)) {
+    final Map<int, int> pins = await _pinFingerprints(db);
     final $MediaCollectionsTable t = db.mediaCollections;
     for (final TypedResult row
         in await (db.selectOnly(
@@ -161,7 +171,10 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
           name: row.read(t.name)!,
           collectionType: row.read(t.collectionType)!,
         ),
-        row.read(t.id)!,
+        switch (row.read(t.id)!) {
+          final int id when pins.containsKey(id) => _mix(pins[id]!, id),
+          final int id => id,
+        },
       );
     }
   }
@@ -182,3 +195,41 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
   }
   return out;
 }
+
+/// 合集 id → 它的成员此刻的手动指定的指纹；没有指定的合集不在表里。
+Future<Map<int, int>> _pinFingerprints(FushiDatabase db) async {
+  final $VideoEpisodeBindingOverridesTable pin =
+      db.videoEpisodeBindingOverrides;
+  final $MediaCollectionItemsTable item = db.mediaCollectionItems;
+  final Map<int, int> out = <int, int>{};
+  for (final TypedResult row
+      in await (db.selectOnly(pin)
+            ..join(<Join>[
+              innerJoin(
+                item,
+                item.entryKey.equalsExp(pin.bookUid) &
+                    item.mediaType.equals(MediaKind.video.dbValue),
+                useColumns: false,
+              ),
+            ])
+            ..addColumns(<Expression<Object>>[
+              item.collectionId,
+              pin.bookUid,
+              pin.seasonNumber,
+              pin.episodeNumber,
+            ])
+            ..orderBy(<OrderingTerm>[OrderingTerm(expression: pin.bookUid)]))
+          .get()) {
+    final int collection = row.read(item.collectionId)!;
+    int hash = out[collection] ?? 17;
+    for (final int unit in row.read(pin.bookUid)!.codeUnits) {
+      hash = _mix(hash, unit);
+    }
+    hash = _mix(hash, row.read(pin.seasonNumber)!);
+    out[collection] = _mix(hash, row.read(pin.episodeNumber)!);
+  }
+  return out;
+}
+
+/// 记进偏好、跨进程比较，所以不用 [Object.hash]（每个进程的种子不同）。
+int _mix(int hash, int value) => (hash * 31 + value) & 0x3fffffffffff;

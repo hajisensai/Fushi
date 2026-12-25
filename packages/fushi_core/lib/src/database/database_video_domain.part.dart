@@ -34,6 +34,30 @@ const String kReleasedVideoMatchRating = 'none';
 /// 一条指定从 [from] 改写到了 [to]（见 [FushiDatabase.settleVideoEpisodePins]）。
 typedef VideoEpisodePinMove = ({(int, int) from, (int, int) to});
 
+/// 补齐一条指定时给用户的说明。
+String videoEpisodePinRepairNote(VideoEpisodePinMove move) =>
+    '手动指定的季集记着第 ${move.from.$1} 季第 ${move.from.$2} 集，但以前的版本刮削时把这个文件'
+    '绑在了第 ${move.to.$1} 季第 ${move.to.$2} 集；现在按绑着的那一集算。如果前者才是你最后的'
+    '选择，请在分集里重新指定一次。';
+
+/// 运行记录里最多留这么多条指定说明。
+const int kVideoEpisodePinNoticesKept = 50;
+
+/// 与手动指定有关的说明记成一条运行记录时的 `scope`：刮削记录列表里看得到，不属于任何来源。
+const String kVideoEpisodePinNoticeScope = 'pins';
+
+/// 一条与手动指定有关的说明，见 [FushiDatabase.recordVideoEpisodePinNotices]。
+typedef VideoEpisodePinNotice = ({String work, String message, String? path});
+
+/// 媒体服务器给分集的 id 的来源名。它标识的是服务器上的条目，不是内容：重建索引、换文件都会给
+/// 同一集换一个，所以 id 相同能说明是同一集，不同什么也说明不了。
+const String kMediaServerEpisodeIdProvider = 'mediaserver';
+
+/// `Episode 5`、`第5話`、`5` 这种只是号码的集名，说明不了是哪一集。
+bool isGenericVideoEpisodeTitle(String title) => RegExp(
+  r'^(episode|ep\.?|第|#)?\s*\d+\s*(话|話|集|回)?$',
+).hasMatch(title.trim().toLowerCase());
+
 /// 一集现在在卡片上的位置；`rowId` 为 null = 卡片上现在没有那一行。
 typedef VideoEpisodePlace = ({int? rowId, (int, int) key});
 
@@ -46,6 +70,7 @@ class VideoEpisodeRef {
     required this.season,
     required this.episode,
     required this.ids,
+    this.title,
   });
 
   final int workId;
@@ -55,6 +80,9 @@ class VideoEpisodeRef {
 
   /// 各资料源给这一集的 (provider, id)。
   final Set<(String, String)> ids;
+
+  /// 当时的集名；旧版本的载荷没有。
+  final String? title;
 
   (int, int) get key => (season, episode);
 
@@ -66,6 +94,7 @@ class VideoEpisodeRef {
     'ids': <List<String>>[
       for (final (String provider, String id) in ids) <String>[provider, id],
     ],
+    'title': ?title,
   };
 
   /// 认不出来（旧版本的载荷没有这一段）返回 null。
@@ -87,6 +116,10 @@ class VideoEpisodeRef {
       ids: <(String, String)>{
         for (final Object? id in ids)
           if (id is List && id.length == 2) ('${id[0]}', '${id[1]}'),
+      },
+      title: switch (raw['title']) {
+        final String title => title,
+        _ => null,
       },
     );
   }
@@ -1022,8 +1055,9 @@ mixin _FushiDbVideoDomain
     int workId,
     List<VideoMetadataSeasonsCompanion> seasons, {
     bool prune = true,
+    Set<int> keepSeasons = const <int>{},
   }) async {
-    final Set<int> numbers = <int>{};
+    final Set<int> numbers = <int>{...keepSeasons};
     for (final VideoMetadataSeasonsCompanion season in seasons) {
       if (!season.seasonNumber.present) {
         throw ArgumentError('seasonNumber must be present');
@@ -1155,10 +1189,11 @@ mixin _FushiDbVideoDomain
   );
 
   /// [replaceVideoMetadataEpisodes] 的批量版：[episodesBySeason] 是 season_id → 该季
-  /// 全部分集，整批一次写完（[prune] 为 false 时只补不删）。
+  /// 全部分集，整批一次写完（[prune] 为 false 时只补不删；[keepEpisodeIds] 那几行不删）。
   Future<void> replaceVideoMetadataEpisodesOfSeasons(
     Map<int, List<VideoMetadataEpisodesCompanion>> episodesBySeason, {
     bool prune = true,
+    Set<int> keepEpisodeIds = const <int>{},
   }) async {
     for (final List<VideoMetadataEpisodesCompanion> episodes
         in episodesBySeason.values) {
@@ -1195,7 +1230,8 @@ mixin _FushiDbVideoDomain
           videoMetadataEpisodes,
           ($VideoMetadataEpisodesTable t) =>
               t.seasonId.equals(season.key) &
-              t.episodeNumber.isNotInKeys(numbers),
+              t.episodeNumber.isNotInKeys(numbers) &
+              t.id.isNotInKeys(keepEpisodeIds),
         );
       }
     });
@@ -1440,8 +1476,9 @@ mixin _FushiDbVideoDomain
   /// 指定的位置上不是它，而它有唯一一行标着「按指定绑的」，那一行就是指定现在的位置。
   ///
   /// 以前的版本里，刮削途中改过指定、之后又没再刮的，库里留下的样子和上面那种一模一样，会被改回
-  /// 旧的选择。两者分不出来，所以每补一条都经 [onMoved] 交代：[VideoEpisodePinMove.from] 是
-  /// 指定行原来写的，能告诉用户的调用方要说出来。
+  /// 旧的选择。两者分不出来，所以每补一条都要告诉用户：给了 [onMoved] 的由调用方说
+  /// （[VideoEpisodePinMove.from] 是指定行原来写的），没给的在同一个事务里记一条运行记录
+  /// （[recordVideoEpisodePinNotices]）。
   Future<Map<String, (int season, int episode)>> settleVideoEpisodePins(
     Iterable<String> bookUids, {
     void Function(Map<String, VideoEpisodePinMove> moved)? onMoved,
@@ -1469,13 +1506,104 @@ mixin _FushiDbVideoDomain
     };
     await moveVideoEpisodePins(moved);
     if (moved.isNotEmpty) {
-      onMoved?.call(<String, VideoEpisodePinMove>{
-        for (final MapEntry<String, (int, int)> entry in moved.entries)
-          entry.key: (from: pins[entry.key]!, to: entry.value),
-      });
+      final Map<String, VideoEpisodePinMove> moves =
+          <String, VideoEpisodePinMove>{
+            for (final MapEntry<String, (int, int)> entry in moved.entries)
+              entry.key: (from: pins[entry.key]!, to: entry.value),
+          };
+      if (onMoved != null) {
+        onMoved(moves);
+      } else {
+        final Map<String, VideoBookRow> books = <String, VideoBookRow>{
+          for (final VideoBookRow book in await (select(
+            videoBookEntries,
+          )..where((t) => t.bookUid.isInKeys(moves.keys))).get())
+            book.bookUid: book,
+        };
+        await recordVideoEpisodePinNotices(<VideoEpisodePinNotice>[
+          for (final MapEntry<String, VideoEpisodePinMove> move
+              in moves.entries)
+            (
+              work: books[move.key]?.title ?? move.key,
+              message: videoEpisodePinRepairNote(move.value),
+              path: rootRegistry.tryResolveNullable(books[move.key]?.videoPath),
+            ),
+        ]);
+      }
     }
     return <String, (int, int)>{...pins, ...moved};
   });
+
+  /// 把 [notices] 记成一条运行记录（scope = [kVideoEpisodePinNoticeScope]，与刮削共用
+  /// `summary_json` 的形状），刮削记录列表和命令行的刮削状态都看得到。刮削以外的入口（扫描、
+  /// 改绑、挪文件、迁移、媒体服务器、NFO、互联）没有自己的报告，都走这里。
+  ///
+  /// 记录里已经有一模一样的就不再记：同一个原因每次启动、每次同步都会再碰到。
+  Future<void> recordVideoEpisodePinNotices(
+    List<VideoEpisodePinNotice> notices,
+  ) async {
+    if (notices.isEmpty) return;
+    final String summary = jsonEncode(<String, Object?>{
+      'warnings': <Object?>[
+        for (final VideoEpisodePinNotice notice in notices)
+          <String, Object?>{
+            'work': notice.work,
+            'message': notice.message,
+            'path': ?notice.path,
+          },
+      ],
+    });
+    await transaction(() async {
+      final bool known =
+          await (select(videoSourceScrapeRuns)
+                ..where(
+                  ($VideoSourceScrapeRunsTable t) =>
+                      t.scope.equals(kVideoEpisodePinNoticeScope) &
+                      t.summaryJson.equals(summary),
+                )
+                ..limit(1))
+              .getSingleOrNull() !=
+          null;
+      if (known) return;
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      await insertVideoSourceScrapeRun(
+        VideoSourceScrapeRunsCompanion.insert(
+          scope: kVideoEpisodePinNoticeScope,
+          status: 'completed',
+          summaryJson: Value<String?>(summary),
+          lastError: Value<String?>(
+            '${notices.first.work}：${notices.first.message}',
+          ),
+          startedAt: now,
+          updatedAt: now,
+          finishedAt: Value<int?>(now),
+        ),
+      );
+      final List<int> kept = <int>[
+        for (final VideoSourceScrapeRunRow row
+            in await (select(videoSourceScrapeRuns)
+                  ..where(
+                    ($VideoSourceScrapeRunsTable t) =>
+                        t.scope.equals(kVideoEpisodePinNoticeScope),
+                  )
+                  ..orderBy(
+                    <OrderingTerm Function($VideoSourceScrapeRunsTable)>[
+                      ($VideoSourceScrapeRunsTable t) =>
+                          OrderingTerm.desc(t.id),
+                    ],
+                  )
+                  ..limit(kVideoEpisodePinNoticesKept))
+                .get())
+          row.id,
+      ];
+      await (delete(videoSourceScrapeRuns)..where(
+            ($VideoSourceScrapeRunsTable t) =>
+                t.scope.equals(kVideoEpisodePinNoticeScope) &
+                t.id.isNotIn(kept),
+          ))
+          .go();
+    });
+  }
 
   /// 卡片换了编号：把已有的指定改写成同一集的新编号。用户的选择没变，所以不动 `updated_at`；
   /// 没有指定的文件不会因此多出一条。

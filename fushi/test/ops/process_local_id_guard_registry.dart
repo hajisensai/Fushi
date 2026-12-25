@@ -959,7 +959,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // VideoDownloadJobStage 清单，落库的），构造时校验恰好覆盖、之后不可变。
   '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart#VideoDownloadPipelineService._stageRegistry':
       'static VideoDownloadJobStage catalog (persisted stage column)',
-  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_task.dart#VideoSourceScrapeBatchContext.resolvedWorks':
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_task.dart#VideoSourceScrapeBatchContext.works':
       'work stable key within one scrape batch',
   '../packages/fushi_engine/lib/media/video/organize/video_placement_audit.dart#_WorkSpecials.specials':
       'episode key of the metadata work (database)',
@@ -1104,16 +1104,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'video file path',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._aiIdentityCache':
       'scrape cache key derived from file names',
-  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._anidbAdditionalCache':
-      'AniDB anime id cache key',
-  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._anidbXrefCache':
-      'AniDB anime id cache key',
-  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._episodeOverridesCache':
-      'metadata work cache key',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._preIdentified':
       'video file path',
-  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._replacedCache':
-      'metadata work cache key',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._repairedPins':
+      'video book uid (database)',
   '../packages/fushi_engine/lib/media/video/scraper/cover_meta_store.dart#CoverMetaStore._states':
       'store file path',
   '../packages/fushi_engine/lib/media/video/video_fingerprint_store.dart#VideoFingerprintStore._entries':

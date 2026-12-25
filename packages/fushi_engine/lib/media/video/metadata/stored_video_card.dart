@@ -5,6 +5,8 @@
 /// 都说不上话才看号码。
 library;
 
+import 'package:fushi_core/fushi_core.dart'
+    show isGenericVideoEpisodeTitle, kMediaServerEpisodeIdProvider;
 import 'package:fushi_engine/media/video/metadata/video_metadata_merge.dart'
     show TmdbSeasonSlice;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -126,13 +128,15 @@ class StoredVideoCard {
 
   /// 同 [locate]，但没有把握就不照号码认。[locate] 认不出来时，协调器还有补充资料、各季在 TMDB
   /// 里的位置和「这一轮取没取全」可以接着判；直接落一张现成卡片的（NFO、媒体服务器、互联）只有
-  /// 这张卡片本身。所以号码只在有凭据时算数：id 对得上、集名相同，或两边都没记过 id 而且那个集名
-  /// 没有挪到别处。库里没有 [slot] 那一集时没有内容可比，号码就是全部。
+  /// 这张卡片本身。所以号码只在有凭据时算数：id 对得上、集名相同，或两边都没有说得上内容的 id 而且
+  /// 那个集名没有挪到别处。库里没有 [slot] 那一集时没有内容可比，号码就是全部。
+  ///
+  /// 集名在两张卡片上都只有这一个、又不只是号码时，比 id 和条目不同更可信：资料源会给同一集换 id。
   ///
   /// [conflict] = 卡片上同号的那一集说不清是不是它；两个都没有 = 卡片上没有那一集。
   StoredSlotLocation recognize((int, int) slot, VideoMetadataWork card) {
     final StoredSlotLocation at = locate(slot, card);
-    if (at.key != null || at.conflict) return at;
+    if (at.key != null) return at;
     final Map<(int, int), VideoMetadataEpisode> listed =
         <(int, int), VideoMetadataEpisode>{
           for (final VideoMetadataSeason season in card.seasons)
@@ -140,11 +144,21 @@ class StoredVideoCard {
               (season.seasonNumber, episode.episodeNumber): episode,
         };
     final VideoMetadataEpisode? episode = listed[slot];
-    if (episode == null) return (key: null, conflict: false);
+    if (episode == null) return at;
     final String? title = titles[slot]?.trim();
-    if (title == null) return (key: slot, conflict: false);
-    final Set<(String, String)> ids =
-        episodeIds[slot] ?? const <(String, String)>{};
+    if (title == null) return at.conflict ? at : (key: slot, conflict: false);
+    bool only(Iterable<String> names) =>
+        names.where((String name) => name.trim() == title).length == 1;
+    if (title == episode.title.trim() &&
+        _namesEpisode(title) &&
+        only(titles.values) &&
+        only(<String>[
+          for (final VideoMetadataEpisode other in listed.values) other.title,
+        ])) {
+      return (key: slot, conflict: false);
+    }
+    if (at.conflict) return at;
+    final Set<(String, String)> ids = _contentIds(slot);
     final bool same;
     if (isOtherEpisode(slot, episode)) {
       same = false;
@@ -156,7 +170,7 @@ class StoredVideoCard {
     } else {
       same =
           ids.isEmpty &&
-          episode.ids.isEmpty &&
+          !episode.ids.any(_isContentId) &&
           (title.isEmpty ||
               !listed.values.any(
                 (VideoMetadataEpisode other) => other.title.trim() == title,
@@ -165,10 +179,60 @@ class StoredVideoCard {
     return (key: same ? slot : null, conflict: !same);
   }
 
+  /// 库里的每一集在 [card] 里是哪一集，只列按内容（id 或独一份的集名）认得出来的。
+  Map<(int, int), (int, int)> placesIn(VideoMetadataWork card) {
+    final Map<(String, String), Set<(int, int)>> byId =
+        <(String, String), Set<(int, int)>>{};
+    final Map<String, Set<(int, int)>> byTitle = <String, Set<(int, int)>>{};
+    for (final VideoMetadataSeason season in card.seasons) {
+      for (final VideoMetadataEpisode episode in season.episodes) {
+        final (int, int) key = (season.seasonNumber, episode.episodeNumber);
+        for (final VideoMetadataId id in episode.ids) {
+          (byId[(id.type, id.value)] ??= <(int, int)>{}).add(key);
+        }
+        (byTitle[episode.title.trim()] ??= <(int, int)>{}).add(key);
+      }
+    }
+    final Map<String, int> named = <String, int>{};
+    for (final String title in titles.values) {
+      named.update(title.trim(), (int n) => n + 1, ifAbsent: () => 1);
+    }
+    final Map<(int, int), (int, int)> places = <(int, int), (int, int)>{};
+    titles.forEach(((int, int) slot, String value) {
+      final Set<(int, int)> found = <(int, int)>{
+        for (final (String, String) id
+            in episodeIds[slot] ?? const <(String, String)>{})
+          if (byId[id] case final Set<(int, int)> at when at.length == 1)
+            at.single,
+      };
+      final String title = value.trim();
+      if (found.length == 1) {
+        places[slot] = found.single;
+      } else if (found.isEmpty && _namesEpisode(title) && named[title] == 1) {
+        if (byTitle[title] case final Set<(int, int)> at when at.length == 1) {
+          places[slot] = at.single;
+        }
+      }
+    });
+    return places;
+  }
+
+  static bool _namesEpisode(String title) =>
+      title.isNotEmpty && !isGenericVideoEpisodeTitle(title);
+
+  /// [id] 说的是内容，不是媒体服务器上的条目：只有这种 id 不同才说明不是同一集。
+  static bool _isContentId(VideoMetadataId id) =>
+      id.type != kMediaServerEpisodeIdProvider;
+
+  Set<(String, String)> _contentIds((int, int) slot) => <(String, String)>{
+    for (final (String, String) id
+        in episodeIds[slot] ?? const <(String, String)>{})
+      if (id.$1 != kMediaServerEpisodeIdProvider) id,
+  };
+
   /// 新资料里排在 [slot] 的 [episode] 与库里那一行不是同一集：同一个资料源给的 id 不同。
   bool isOtherEpisode((int, int) slot, VideoMetadataEpisode episode) {
-    final Set<(String, String)> stored =
-        episodeIds[slot] ?? const <(String, String)>{};
+    final Set<(String, String)> stored = _contentIds(slot);
     final Set<String> types = <String>{
       for (final (String type, _) in stored) type,
     };

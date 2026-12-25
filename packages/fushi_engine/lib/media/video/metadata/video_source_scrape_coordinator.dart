@@ -70,6 +70,7 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_batch_work.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_episode_linker.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_identity_policy.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_pending_note.dart';
@@ -223,28 +224,13 @@ class VideoSourceScrapeCoordinator
   final AnimeEpisodeRelationsCatalog? episodeRelations;
   final bool _ownsEpisodeRelations;
 
-  /// 每个作品最近一次解析出的成员 (季, 集) 覆盖，与 resolvedWorkCache 同键。
-  final Map<String, AnidbAdditionalEpisodeBindings> _anidbAdditionalCache =
-      <String, AnidbAdditionalEpisodeBindings>{};
-  final Map<String, Map<String, AnidbEpisodeXref>> _anidbXrefCache =
-      <String, Map<String, AnidbEpisodeXref>>{};
-  final Map<String, Map<String, VideoEpisodePinPlacement>> _pinCache =
-      <String, Map<String, VideoEpisodePinPlacement>>{};
-
   /// 库里补齐过的指定（[FushiDatabase.settleVideoEpisodePins]），到那部作品落库为止每轮都说明。
   final Map<String, VideoEpisodePinMove> _repairedPins =
       <String, VideoEpisodePinMove>{};
-  final Map<String, Set<String>> _tentativeCache = <String, Set<String>>{};
-  final Map<String, Set<String>> _verifiedCache = <String, Set<String>>{};
-  final Map<String, Set<String>> _staleCache = <String, Set<String>>{};
-  final Map<String, Set<VideoBindingSlot>> _replacedCache =
-      <String, Set<VideoBindingSlot>>{};
 
   /// 合并预处理已识别过的文件（视频路径 → 结果），主循环按文件消费一次即删。
   final Map<String, AnidbHashIdentityResult> _preIdentified =
       <String, AnidbHashIdentityResult>{};
-  final Map<String, Map<String, (int, int)>> _episodeOverridesCache =
-      <String, Map<String, (int, int)>>{};
   final bool _ownsRegistry;
   final bool _ownsAssetDownloader;
   final bool _ownsIdentityMapping;
@@ -307,7 +293,11 @@ class VideoSourceScrapeCoordinator
 
   /// 刮削管线内部一律用这个 getter 取 provider，别直接用 [registry]——后者是
   /// 全局 locale 的那套，只留给不写库的手动搜索。
-  VideoMetadataProviderRegistry get _registry => _scopedRegistry ?? registry;
+  VideoMetadataProviderRegistry get _registry =>
+      _batchRegistry ?? _scopedRegistry ?? registry;
+
+  /// 正在刮的那一部用的资料源：这一批里问过的不再问。
+  VideoMetadataProviderRegistry? _batchRegistry;
 
   /// 本趟刮削的有效资料语言（来源级覆盖 > 全局）。
   String get _locale => _scopedLocale ?? config.locale;
@@ -1100,12 +1090,19 @@ class VideoSourceScrapeCoordinator
           failedWorks: failed,
           pendingConfirmations: pending,
         );
+        final VideoScrapeBatchWork batchWork =
+            effectiveBatch.works[localWork.stableKey] ?? VideoScrapeBatchWork();
+        // 单条作品只属于一个来源，不必替后面的来源留着。
+        if (localWork.collection != null) {
+          effectiveBatch.works[localWork.stableKey] = batchWork;
+        }
         try {
+          _batchRegistry = batchWork.cached(_scopedRegistry ?? registry);
           final _ResolvedWork resolved = await _resolveWork(
             localWork,
             settings.provider,
             warnings,
-            confirmedLookup: lookups[localWork.stableKey],
+            requestedLookup: lookups[localWork.stableKey],
             downloadLookups:
                 downloadEvidence[localWork.stableKey] ??
                 const <VideoMetadataLookup>[],
@@ -1123,9 +1120,7 @@ class VideoSourceScrapeCoordinator
                         'AniDB ED2K ${p.basename(path)}：$bytes / $totalBytes 字节',
                   ),
                 ),
-            resolvedWorkCache: effectiveBatch.resolvedWorks,
-            authoritativeSeasonEpisodesCache:
-                effectiveBatch.authoritativeSeasonEpisodes,
+            batch: batchWork,
             source: source,
             // 用户答过的记下来：落库前发现指定变了要重算一遍，不能为此再问一次。
             onConfirmation: onConfirmation == null
@@ -1242,13 +1237,6 @@ class VideoSourceScrapeCoordinator
             replacedBindings: resolved.replacedBindings,
           );
           resolved.pinPlacements.keys.forEach(_repairedPins.remove);
-          // 指定行已经改写成新编号；同一批里别的来源再落这份结果时按新编号核对。
-          _pinCache[localWork.stableKey] = <String, VideoEpisodePinPlacement>{
-            for (final MapEntry<String, VideoEpisodePinPlacement> pin
-                in resolved.pinPlacements.entries)
-              pin.key: (pin: pin.value.at, at: pin.value.at),
-          };
-
           cancellationToken.throwIfCancelled();
           await _publish(
             runId,
@@ -1318,10 +1306,10 @@ class VideoSourceScrapeCoordinator
           }
         } on VideoEpisodePinsChanged {
           // 取资料期间用户改了季集指定：库还没动过，按新的指定从头重算这一部。
-          effectiveBatch.resolvedWorks.remove(localWork.stableKey);
-          effectiveBatch.authoritativeSeasonEpisodes.remove(
-            localWork.stableKey,
-          );
+          // 作品还是那一部（可能是用户刚选的），资料重新取。
+          effectiveBatch.works[localWork.stableKey] = VideoScrapeBatchWork()
+            ..identity = batchWork.identity
+            ..nfo = batchWork.nfo;
           warnings.removeRange(warningsBefore, warnings.length);
           startedWorks--;
           index--;
@@ -1439,6 +1427,7 @@ class VideoSourceScrapeCoordinator
       if (_activeRunId == runId) _activeRunId = null;
       _forceFreshAiIdentity = false;
       _interruptedRunIds.remove(runId);
+      _batchRegistry = null;
       _scopedRegistry?.close();
       _scopedRegistry = null;
       _scopedLocale = null;
@@ -1449,39 +1438,17 @@ class VideoSourceScrapeCoordinator
     VideoSourceScrapeWork localWork,
     VideoMetadataProviderKind selectedProvider,
     List<SourceScrapeIssue> warnings, {
-    VideoMetadataLookup? confirmedLookup,
+    VideoMetadataLookup? requestedLookup,
     List<VideoMetadataLookup> downloadLookups = const <VideoMetadataLookup>[],
     required VideoSourceScrapeCancellationToken cancellationToken,
     required void Function(String, int, int) onHashProgress,
-    required Map<String, VideoMetadataWork> resolvedWorkCache,
-    required Map<String, bool> authoritativeSeasonEpisodesCache,
+    required VideoScrapeBatchWork batch,
     required SourceLibraryRow source,
     required VideoSourceScrapeConfirmationCallback? onConfirmation,
   }) async {
-    final String cacheKey = localWork.stableKey;
-    final VideoMetadataWork? cached = resolvedWorkCache[cacheKey];
-    if (cached != null && confirmedLookup == null) {
-      return _ResolvedWork(
-        metadata: cached,
-        seasonEpisodesAuthoritative:
-            authoritativeSeasonEpisodesCache[cacheKey] ?? false,
-        episodeOverrides:
-            _episodeOverridesCache[cacheKey] ?? const <String, (int, int)>{},
-        anidbEpisodeXrefs:
-            _anidbXrefCache[cacheKey] ?? const <String, AnidbEpisodeXref>{},
-        anidbAdditionalBindings:
-            _anidbAdditionalCache[cacheKey] ??
-            const <String, Map<(int, int), AnidbEpisodeXref>>{},
-        pinPlacements:
-            _pinCache[cacheKey] ?? const <String, VideoEpisodePinPlacement>{},
-        verifiedBooks: _verifiedCache[cacheKey] ?? const <String>{},
-        tentativeBooks: _tentativeCache[cacheKey] ?? const <String>{},
-        staleBooks: _staleCache[cacheKey] ?? const <String>{},
-        replacedBindings:
-            _replacedCache[cacheKey] ?? const <VideoBindingSlot>{},
-      );
-    }
-
+    // 同一批里别的来源已经认出这张卡片是哪一部：不再识别、不再问用户，资料也不再取。
+    final VideoMetadataLookup? confirmedLookup =
+        requestedLookup ?? batch.identity;
     final VideoNameInfo parsed = parseVideoFilename(
       p.basename(storedPathNamingText(localWork.members.first.videoPath)),
     );
@@ -1593,10 +1560,7 @@ class VideoSourceScrapeCoordinator
         SourceScrapeIssue(
           workTitle: localWork.title,
           path: rootRegistry.tryResolveNullable(cardBooks[pin.key]?.videoPath),
-          message:
-              '手动指定的季集记着第 ${move.from.$1} 季第 ${move.from.$2} 集，但以前的版本刮削时把这个文件'
-              '绑在了第 ${move.to.$1} 季第 ${move.to.$2} 集；这一轮按绑着的那一集算。如果前者才是你最后的'
-              '选择，请在分集里重新指定一次。',
+          message: videoEpisodePinRepairNote(move),
         ),
       );
     }
@@ -1762,7 +1726,7 @@ class VideoSourceScrapeCoordinator
         ? localWork.members.length
         : null;
     final VideoMetadataResolver resolver = VideoMetadataResolver(
-      registry: registry,
+      registry: _registry,
     );
     final List<VideoMetadataWork> mappedCandidates = hashMappingAmbiguous
         ? await _fetchMappedMalCandidates(
@@ -2142,16 +2106,19 @@ class VideoSourceScrapeCoordinator
 
       // Shoko：TMDB 恒为 AniDB 的补充（描述 / 图片 / 集标题源序）；MAL 主源仍按
       // 缺项才补；不许丢的绑定主源里没有那一集，也得去问。
-      final _TmdbSupplementResult tmdb =
+      final bool primaryAlone =
           metadata.provider == VideoMetadataProviderKind.mal &&
-              protectedSlots.every(inPrimary) &&
-              !videoScrapeNeedsTmdbSupplement(
-                metadata,
-                seasonEpisodesAuthoritative &&
-                    card.coverage == _SeasonCoverage.complete &&
-                    (card.expansion?.unresolvedEpisodes.isEmpty ?? true),
-              )
+          protectedSlots.every(inPrimary) &&
+          !videoScrapeNeedsTmdbSupplement(
+            metadata,
+            seasonEpisodesAuthoritative &&
+                card.coverage == _SeasonCoverage.complete &&
+                (card.expansion?.unresolvedEpisodes.isEmpty ?? true),
+          );
+      final _TmdbSupplementResult tmdb = primaryAlone
           ? const _TmdbSupplementResult()
+          : batch.supplement != null
+          ? _TmdbSupplementResult(metadata: batch.supplement!.metadata)
           : await _tmdbSupplement(
               metadata,
               canonical.changedIdentity || canonical.conflictingNfo
@@ -2165,6 +2132,9 @@ class VideoSourceScrapeCoordinator
               localYear: searchYear,
             );
       supplementComplete = tmdb.complete;
+      if (tmdb.complete && !primaryAlone) {
+        batch.supplement = (metadata: tmdb.metadata);
+      }
       supplementAnswered = tmdb.complete && tmdb.metadata != null;
       tmdbShow = tmdb.metadata;
       if (card.keys.values.any((LocalEpisodeKey key) => key.undecided)) {
@@ -2573,10 +2543,11 @@ class VideoSourceScrapeCoordinator
           }
         }
       }
-      final (int, int)? mainKey = localEpisodeKeyFor(
-        cardBooks[uid]!,
-        episodeOverrides,
-      )?.key;
+      // 主集确定不在了的，它就只剩其余那几集，不拿文件名编一个主集出来。
+      final (int, int)? mainKey =
+          memberUids.contains(uid) || episodeOverrides.containsKey(uid)
+          ? localEpisodeKeyFor(cardBooks[uid]!, episodeOverrides)?.key
+          : null;
       for (final ScrapedVideoBinding row in rows) {
         final int? id = row.anidbEpisodeId;
         final (int, int)? key = boundKeyOf((row.season, row.episode));
@@ -2838,22 +2809,21 @@ class VideoSourceScrapeCoordinator
       ],
     );
     metadata = _selectImages(metadata);
-    if (nfo != null) metadata = mergeNfoAuthority(nfo, metadata);
-    resolvedWorkCache[cacheKey] = metadata;
-    authoritativeSeasonEpisodesCache[cacheKey] = seasonEpisodesAuthoritative;
-    _episodeOverridesCache[cacheKey] = episodeOverrides;
-    _anidbXrefCache[cacheKey] = anidbXrefs;
-    _anidbAdditionalCache[cacheKey] = anidbAdditional;
+    if (nfo ?? batch.nfo case final VideoMetadataWork authority) {
+      metadata = mergeNfoAuthority(authority, metadata);
+    }
+    batch.identity = VideoMetadataLookup(
+      provider: resolvedLookup.provider,
+      externalId: resolvedLookup.externalId,
+      mediaKind: resolvedLookup.mediaKind,
+      episodeGroupId: metadata.episodeGroupId ?? resolvedLookup.episodeGroupId,
+    );
+    batch.nfo = nfo ?? batch.nfo;
     final Map<String, VideoEpisodePinPlacement> pinPlacements =
         <String, VideoEpisodePinPlacement>{
           for (final MapEntry<String, (int, int)> pin in pins.entries)
             pin.key: (pin: pin.value, at: pinnedKeys[pin.key]!),
         };
-    _pinCache[cacheKey] = pinPlacements;
-    _verifiedCache[cacheKey] = verified;
-    _tentativeCache[cacheKey] = tentative;
-    _staleCache[cacheKey] = stale;
-    _replacedCache[cacheKey] = replaced;
     return _ResolvedWork(
       metadata: metadata,
       seasonEpisodesAuthoritative: seasonEpisodesAuthoritative,
@@ -4886,8 +4856,10 @@ class VideoSourceScrapeCoordinator
             true) {
       // 把「为什么」说出来（BUG-2623）：302 身份被拒 / 封禁 / 没配身份 / 传输
       // 失败在用户眼里是四种不同的下一步，吞成一句固定文案谁也查不下去。
-      final String reason = provider is AniDbVideoMetadataProvider
-          ? provider.httpDetailUnavailableReason
+      final VideoMetadataProvider asked =
+          provider is CachedVideoMetadataProvider ? provider.source : provider;
+      final String reason = asked is AniDbVideoMetadataProvider
+          ? asked.httpDetailUnavailableReason
           : 'anime XML 未取到';
       warnings.add(
         SourceScrapeIssue(
@@ -5064,7 +5036,7 @@ class VideoSourceScrapeCoordinator
           ...rootTitles,
         ];
         final VideoMetadataResolution resolution =
-            await VideoMetadataResolver(registry: registry).resolve(
+            await VideoMetadataResolver(registry: _registry).resolve(
               VideoMetadataResolveRequest(
                 selectedProvider: VideoMetadataProviderKind.tmdb,
                 mediaKind: primary.kind,
