@@ -88,26 +88,35 @@ void main() {
 
     test('通道报 false → 不可用（Windows）/ 非 Windows 不查通道恒 true', () async {
       mock(() => false);
-      final bool available = await GamepadService.gameInputBackendAvailable();
-      if (Platform.isWindows) {
-        expect(available, isFalse, reason: 'Windows 上通道 false → 提示不可用');
-        expect(invoked, contains('gameInputAvailable'));
-      } else {
-        expect(available, isTrue, reason: '非 Windows 无此可选 DLL，恒可用');
-        expect(invoked, isEmpty, reason: '非 Windows 不应查询通道');
-      }
+      expect(
+        await GamepadService.gameInputBackendAvailable(isWindows: true),
+        isFalse,
+        reason: 'Windows 上通道 false → 提示不可用',
+      );
+      expect(invoked, contains('gameInputAvailable'));
+      invoked.clear();
+      expect(
+        await GamepadService.gameInputBackendAvailable(isWindows: false),
+        isTrue,
+        reason: '非 Windows 无此可选 DLL，恒可用',
+      );
+      expect(invoked, isEmpty, reason: '非 Windows 不应查询通道');
     });
 
     test('通道报 true → 可用（Windows）', () async {
       mock(() => true);
-      final bool available = await GamepadService.gameInputBackendAvailable();
-      expect(available, isTrue);
-    }, skip: !Platform.isWindows);
+      expect(
+        await GamepadService.gameInputBackendAvailable(isWindows: true),
+        isTrue,
+      );
+    });
 
     test('通道抛异常 → 回退可用（绝不因瞬时错误打扰）', () async {
       mock(() => throw PlatformException(code: 'boom'));
-      final bool available = await GamepadService.gameInputBackendAvailable();
-      expect(available, isTrue);
-    }, skip: !Platform.isWindows);
+      expect(
+        await GamepadService.gameInputBackendAvailable(isWindows: true),
+        isTrue,
+      );
+    });
   });
 }

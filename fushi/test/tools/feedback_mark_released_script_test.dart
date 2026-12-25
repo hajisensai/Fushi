@@ -7,7 +7,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:path/path.dart' as p;
+
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 
 /// 反馈发布回填脚本 `tool/feedback_mark_released.sh` 的离线测试。
 ///
@@ -279,24 +280,6 @@ void main() {
 String _io(ProcessResult r) =>
     'exit=${r.exitCode}\nstdout=${r.stdout}\nstderr=${r.stderr}';
 
-/// Windows 上 `Process.start('bash')` 先命中 System32 的 WSL bash（路径、git 全对不上），
-/// 所以顺着 git 的安装位置找 Git Bash。
-String _bashExecutable() {
-  if (!Platform.isWindows) return 'bash';
-  final ProcessResult where = Process.runSync('where', <String>['git']);
-  for (final String line in (where.stdout as String).split(RegExp(r'\r?\n'))) {
-    final String gitPath = line.trim();
-    if (gitPath.isEmpty) continue;
-    Directory dir = File(gitPath).parent;
-    for (int i = 0; i < 3; i++) {
-      final File bash = File(p.join(dir.path, 'bin', 'bash.exe'));
-      if (bash.existsSync()) return bash.path;
-      dir = dir.parent;
-    }
-  }
-  return 'bash';
-}
-
 Future<ProcessResult> _run(
   File script,
   _Repo repo,
@@ -308,7 +291,7 @@ Future<ProcessResult> _run(
   List<String> args = const <String>[],
 }) async {
   final Process process = await Process.start(
-    _bashExecutable(),
+    resolveBash(),
     <String>[script.path, ...args],
     workingDirectory: repo.dir.path,
     environment: <String, String>{

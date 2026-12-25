@@ -4,7 +4,7 @@ import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
-/// BUG-6471：控制栏「占位」时点正文空白没有反应，只有屏底那一条能收。
+/// BUG-6830：控制栏「占位」时点正文空白没有反应，只有屏底那一条能收。
 ///
 /// 收放入口各写一份「悬浮走这边、占位走那边」，正文那份多带了一个开关条件，占位形态下
 /// 就断了。现在所有入口共用 `_toggleControlBar`，本文件不许再分叉出第二份。

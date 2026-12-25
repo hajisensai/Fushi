@@ -400,7 +400,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
   }
 
   /// 种子已挪进来源根 [sourceRoot]：给 [rows] 记下落位路径。`finalAbsolutePath` 只在
-  /// 这里写——删除任务按它删文件，挪动成功之前那个位置上可能是别人的文件（BUG-6441）。
+  /// 这里写——删除任务按它删文件，挪动成功之前那个位置上可能是别人的文件（BUG-6799）。
   Future<void> _recordPlacedFiles(
     List<VideoDownloadJobFileRow> rows,
     String sourceRoot,

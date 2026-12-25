@@ -610,7 +610,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       }
 
       // 必须是 Anki 的真实 id：列表下标会随牌组增删整体错位，刷新后选中项变成
-      // 相邻的另一个（BUG-6451）。
+      // 相邻的另一个（BUG-6819）。
       final decks = <AnkiDeck>[
         for (final MapEntry<String, int> e in deckIds.entries)
           AnkiDeck(id: e.value, name: e.key),

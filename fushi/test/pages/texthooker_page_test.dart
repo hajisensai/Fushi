@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -445,7 +444,7 @@ void main() {
     );
   });
 
-  // BUG-6191 / BUG-6391：台词行按行整段塑形，方向取自该行内容（不继承界面方向）。
+  // BUG-6191 / BUG-6504：台词行按行整段塑形，方向取自该行内容（不继承界面方向）。
   // 阿拉伯语 / 希伯来语界面下英文台词不倒排；希伯来文 / 波斯文台词在任何界面下都从右往左，
   // 行里嵌的英文词词内仍从左往右。
   for (final TextDirection ui in TextDirection.values) {
@@ -1171,37 +1170,35 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Tracks for this line'), findsNothing);
-    if (Platform.isWindows) {
-      // 未开始捕获：下一步「启动并捕获 / 附着并捕获」必须同屏可点。2026-11 拼贴
-      // 改版（PR #3515）把两个起点做成会话状态色块里的大动作卡，空态只留一句指引、
-      // 不再重复一套同样的按钮（同屏两套会让人困惑），所以这里改钉状态块里的
-      // 起点，并反向钉住空态里不再有重复按钮。
-      final Finder card = find.byKey(
-        const ValueKey<String>('game-session-overview'),
-      );
-      expect(
-        find.descendant(
-          of: card,
-          matching: find.byKey(const ValueKey<String>('game-action-launch')),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: card,
-          matching: find.byKey(const ValueKey<String>('game-action-attach')),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('game-empty-launch')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('game-empty-attach')),
-        findsNothing,
-      );
-    }
+    // 未开始捕获：下一步「启动并捕获 / 附着并捕获」必须同屏可点。2026-11 拼贴
+    // 改版（PR #3515）把两个起点做成会话状态色块里的大动作卡，空态只留一句指引、
+    // 不再重复一套同样的按钮（同屏两套会让人困惑），所以这里改钉状态块里的
+    // 起点，并反向钉住空态里不再有重复按钮。
+    final Finder card = find.byKey(
+      const ValueKey<String>('game-session-overview'),
+    );
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.byKey(const ValueKey<String>('game-action-launch')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.byKey(const ValueKey<String>('game-action-attach')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('game-empty-launch')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('game-empty-attach')),
+      findsNothing,
+    );
   });
 
   test('attached lookup status enum is always localized', () {

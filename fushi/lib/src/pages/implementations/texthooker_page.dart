@@ -5721,7 +5721,7 @@ class _TexthookerLineTextState extends State<_TexthookerLineText> {
   @override
   Widget build(BuildContext context) {
     if (widget.presentation == TexthookerLinePresentation.interactive) {
-      // 按显式换行切分后，每行交单一 `Text.rich` 整段塑形（BUG-6191 / BUG-6391）：
+      // 按显式换行切分后，每行交单一 `Text.rich` 整段塑形（BUG-6191 / BUG-6504）：
       // 方向取自该行内容（不继承界面方向），阿拉伯 / 波斯文保持完整连写与 UAX#9 双向排布，
       // 逐字点击与悬停经 `RenderParagraph.getBoxesForSelection` 精确反查 UTF-16 偏移。
       final List<({int startOffset, String text})> rows = _indexedLineRows(
@@ -5922,7 +5922,7 @@ List<({int startOffset, String text})> _indexedLineRows(List<String> words) {
   return rows;
 }
 
-/// 单行整段塑形的可查词 Hook 台词行（BUG-1478 / BUG-6191 / BUG-6391）。
+/// 单行整段塑形的可查词 Hook 台词行（BUG-1478 / BUG-6191 / BUG-6504）。
 ///
 /// 整行放进单一 `Text.rich`，方向取自内容（[contentTextDirection]），连写脚本与
 /// UAX#9 双向混排交由 HarfBuzz / SkParagraph 完整塑形；点击与鼠标悬停经

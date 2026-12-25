@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 
 import '../../tool/flutter_sdk_store.dart';
 import '../../tool/test_flow/sha256_hex.dart';
+import '../helpers/host_commands.dart';
 
 /// 拍板台 design-flutter-sdk-per-patchset：每个 checkout 用全机 store 里按
 /// 「SDK revision + flutter-sdk 补丁集 + 引擎 overlay」内容寻址的 SDK 条目，
@@ -154,14 +155,7 @@ void main() {
   });
 
   tearDown(() {
-    // git object files are read-only on Windows.
-    try {
-      tmp.deleteSync(recursive: true);
-    } on FileSystemException {
-      if (Platform.isWindows) {
-        Process.runSync('cmd', <String>['/c', 'rd', '/s', '/q', tmp.path]);
-      }
-    }
+    deleteTreeWithReadOnlyFiles(tmp);
   });
 
   Future<String> ensure([FlutterSdkStoreEnv? env]) =>

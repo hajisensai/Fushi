@@ -372,7 +372,7 @@ void main() {
       expect(resolver.isResolved(dvd), isTrue);
     });
 
-    test('BUG-6476 读盘抛出意外异常：算有结论（不成盘），不再重读也不再抛', () async {
+    test('BUG-6835 读盘抛出意外异常：算有结论（不成盘），不再重读也不再抛', () async {
       int reads = 0;
       final DiscFormatResolver resolver = DiscFormatResolver(
         readFormat: (String _) async {

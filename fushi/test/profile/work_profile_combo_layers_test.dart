@@ -240,7 +240,7 @@ void main() {
     expect(decode(await store.read()).selectedDeckName, 'JP2');
   });
 
-  test('Anki：作品会话里刷新牌组清单，id 换代不算「改了」（BUG-6451）', () async {
+  test('Anki：作品会话里刷新牌组清单，id 换代不算「改了」（BUG-6819）', () async {
     final _MemoryAnkiStore live = _MemoryAnkiStore(
       const AnkiSettings(
         selectedDeckId: 1,

@@ -1,4 +1,4 @@
-// 真 Chrome 里把 WebUI 各页走一遍，再各做一次写操作（BUG-6489）：请求经 Dart 测试起的反代转发并记下请求头，
+// 真 Chrome 里把 WebUI 各页走一遍，再各做一次写操作（BUG-6855）：请求经 Dart 测试起的反代转发并记下请求头，
 // 断言在 Dart 那边。
 import fs from 'node:fs';
 import { launchChromeDriver } from '../../../../tool/reader_pitch_headless/cdp_client.mjs';

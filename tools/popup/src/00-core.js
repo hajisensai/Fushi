@@ -5544,7 +5544,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   window.addEventListener('resize', fitRoot);
   // 内容在根元素上占多宽 / 多高。frame 被父页面的 CSS zoom 放大时，WebKit 的 clientWidth /
   // clientHeight 多乘了一遍 zoom（innerWidth 没有），scrollWidth / scrollHeight 又不小于它：照它撑
-  // 大 frame，下一次量到的更大，一路涨到上限（BUG-6440）。这时改量内容自己的框。
+  // 大 frame，下一次量到的更大，一路涨到上限（BUG-6798）。这时改量内容自己的框。
   function contentExtent(horizontal) {
     var root = document.documentElement;
     var scroll = horizontal ? root.scrollWidth : root.scrollHeight;
@@ -6545,7 +6545,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
     __dictSandboxLastAction = now;
 
     const frameRect = typeof __fushiClientRect === 'function' ? __fushiClientRect(frame) : frame.getBoundingClientRect();
-    // frame 报的是它自己的 px；界面缩放、阅读字号都把整个 frame 放大过，要乘回去才是视口坐标（BUG-6439）。
+    // frame 报的是它自己的 px；界面缩放、阅读字号都把整个 frame 放大过，要乘回去才是视口坐标（BUG-6797）。
     const scale = frameRect.width > 0 && frame.offsetWidth > 0 ? frameRect.width / frame.offsetWidth : 1;
     const raw = data.rect && typeof data.rect === 'object' ? data.rect : {};
     const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);

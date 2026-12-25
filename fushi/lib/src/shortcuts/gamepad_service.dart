@@ -408,8 +408,10 @@ class GamepadService {
   /// Non-Windows platforms have no such optional DLL, so this returns `true`.
   /// Any query failure also returns `true` — the hint is only shown on a
   /// definitive `false`, so a transient channel error never nags the user.
-  static Future<bool> gameInputBackendAvailable() async {
-    if (!Platform.isWindows) return true;
+  ///
+  /// [isWindows]: tests only; null asks the host.
+  static Future<bool> gameInputBackendAvailable({bool? isWindows}) async {
+    if (!(isWindows ?? Platform.isWindows)) return true;
     try {
       final bool? available = await _windowsGamepadChannel.invokeMethod<bool>(
         'gameInputAvailable',

@@ -29,7 +29,11 @@ import '../../tool/sched/sched_work.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistMemShort;
 import '../../tool/test_flow/dist_plan.dart'
-    show DistPlatform, kDistHostExecutables, kDistRestartManager;
+    show
+        DistPlatform,
+        distHostPlatform,
+        kDistHostExecutables,
+        kDistRestartManager;
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_history.dart' show heavyPadMb;
 
@@ -163,8 +167,9 @@ void main() {
     String? runKey,
     Duration? waitMax,
     int bookMb = 1000,
+    HeavyKind kind = HeavyKind.test,
   }) => SchedLeaseRequest(
-    kind: HeavyKind.test,
+    kind: kind,
     label: label,
     cwd: tmp.path,
     worktreeRoot: null,
@@ -1476,7 +1481,7 @@ void main() {
       final SchedClient b = await connect();
       final SchedLease la = await a.lease(leaseReq('a'));
       final List<SchedJobEvent> normal = collect(
-        b.submit(jobReq(1, remote: false)),
+        b.submit(jobReq(1, remote: false, weightMs: 3600000)),
       );
       await _until(() => normal.whereType<SchedQueued>().isNotEmpty);
       final List<SchedJobEvent> gate = collect(
@@ -1497,6 +1502,67 @@ void main() {
       await _until(() => gate.whereType<SchedRunLocal>().isNotEmpty);
       expect(normal.whereType<SchedRunLocal>(), isEmpty);
       await b.close();
+      await a.close();
+      await _until(() => d.debugWorld().running.isEmpty);
+    });
+
+    test('a small job goes before the gate that waits, a big one of the same '
+        'checkout behind it; what a small one becomes and what it took '
+        'counts', () async {
+      final SchedDaemon d = await startDaemon(place: schedPlace);
+      final SchedClient a = await connect();
+      // A build: no small job, so it counts for nothing.
+      final SchedLease la = await a.lease(leaseReq('a', kind: HeavyKind.build));
+      final List<SchedJobEvent> gate = collect(
+        a.submit(jobReq(1, remote: false, priority: SchedPriority.gate)),
+      );
+      await _until(() => gate.whereType<SchedQueued>().isNotEmpty);
+      final SchedJobHandle small = a.submit(
+        jobReq(1, remote: false, weightMs: 240000),
+      );
+      final List<SchedJobEvent> smallEvents = collect(small);
+      final List<SchedJobEvent> second = collect(
+        a.submit(jobReq(2, remote: false, weightMs: 60000)),
+      );
+      await _until(
+        () =>
+            d
+                .statusLines()
+                .where((String l) => l.startsWith('queued'))
+                .length ==
+            3,
+      );
+      List<String> queued() => <String>[
+        for (final String l in d.statusLines())
+          if (l.startsWith('queued')) l,
+      ];
+      expect(queued().first, contains('small job, first'));
+      expect(queued()[1], contains('gate priority'));
+      expect(queued().last, contains('2 unit(s) pending'));
+      expect(queued().last, isNot(contains('small job')));
+      await la.release(exitCode: 0);
+      await _until(() => smallEvents.whereType<SchedRunLocal>().isNotEmpty);
+      expect(gate.whereType<SchedRunLocal>(), isEmpty);
+      // Over in no time: the next one is a small job again.
+      small.localDone(
+        smallEvents.whereType<SchedRunLocal>().single.task,
+        exitCode: 0,
+      );
+      await _until(() => gate.whereType<SchedRunLocal>().isNotEmpty);
+      final SchedJobHandle third = a.submit(
+        jobReq(1, remote: false, weightMs: 60000),
+      );
+      collect(third);
+      await _until(
+        () => queued().any((String l) => l.contains('small job, first')),
+      );
+      third.more(<SchedUnit>[
+        const SchedUnit(id: 9, path: 'test/big_test.dart', weightMs: 3600000),
+      ]);
+      await _until(
+        () => !queued().any((String l) => l.contains('small job, first')),
+      );
+      expect(second.whereType<SchedRunLocal>(), isEmpty);
       await a.close();
       await _until(() => d.debugWorld().running.isEmpty);
     });
@@ -4325,7 +4391,7 @@ void main() {
       // verdict was cached from before the failure and the re-check
       // ignored platforms.
       final DistPlatform elsewhere = DistPlatform.values.firstWhere(
-        (DistPlatform p) => p != _here(),
+        (DistPlatform p) => p != distHostPlatform(),
       );
       final _FakeRemote only = _FakeRemote('only', platform: elsewhere)
         ..autoInfra = 'take: PathNotFoundException';
@@ -4917,7 +4983,7 @@ void main() {
       // A platform this machine is not: on a Linux host (CI) a Linux-only
       // unit would simply run here and never be unplaceable.
       final DistPlatform elsewhere = DistPlatform.values.firstWhere(
-        (DistPlatform p) => p != _here(),
+        (DistPlatform p) => p != distHostPlatform(),
       );
       final _FakeRemote r1 = _FakeRemote('r1', platform: elsewhere)
         ..memTotalMb = 16384;
@@ -5667,13 +5733,6 @@ Duration? _noEta(
 }) => null;
 
 /// Polls [cond] until it holds (or fails the test after [timeout]).
-/// This machine's platform, as the daemon names its own node's.
-DistPlatform _here() => Platform.isWindows
-    ? DistPlatform.windows
-    : Platform.isMacOS
-    ? DistPlatform.macos
-    : DistPlatform.linux;
-
 Future<void> _until(
   bool Function() cond, {
   Duration timeout = const Duration(seconds: 10),

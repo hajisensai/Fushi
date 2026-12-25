@@ -138,7 +138,7 @@ GET    /api/jobs                       列表（admin）
 （PIN 打到 CLI 日志与 WebUI），不广播 v1（v1 需要 host 有 UI 点批准）。
 WebUI / admin API 用独立 admin token（首次启动生成写入配置文件，或
 `fushi_server admin reset-token`），与 peer token 分离；WebUI 登录 cookie 是
-用 admin token 换来的随机会话值（BUG-6489）。多用户账号不做。
+用 admin token 换来的随机会话值（BUG-6855）。多用户账号不做。
 
 ## 4. 分期
 

@@ -24,9 +24,8 @@ import '../../../../../packages/fushi_engine/test/support/pipeline_test_hooks.da
 /// 随视频发布的外挂字幕 / 外挂音轨跟视频一起整理（用户库实证：110 个 `.ass`、9 个
 /// `.mka` 停在原发布目录，视频已改名搬走；留下的整片 `.mka` 被当成「歌」收进音乐库）。
 
-final String _localRoot = Platform.isWindows
-    ? r'C:\Media\Downloads'
-    : '/Media/Downloads';
+/// 本机盘的根（Windows 是当前盘符，POSIX 是 `/`）下的绝对路径。
+final String _localRoot = p.join(p.rootPrefix(p.current), 'Media', 'Downloads');
 
 VideoOrganizationPlan _plan(
   List<String> names, {

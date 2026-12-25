@@ -103,7 +103,7 @@ function makeEnv({ innerWidth, clientWidth, zoom, withObserver }) {
   e.inject();
   assert.strictEqual(e.container.style.width, (385 / 1.25 - 20) + 'px');
 }
-// 3b. BUG-6436 翻阅整条阅读：字号倍数写在容器自己的 zoom 上，宽度要再除一次。
+// 3b. BUG-6794 翻阅整条阅读：字号倍数写在容器自己的 zoom 上，宽度要再除一次。
 {
   const e = makeEnv({ innerWidth: 400, clientWidth: 385, zoom: '1.25' });
   e.window.__fushiArticle = { scale: 1.75 };

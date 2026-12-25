@@ -11,8 +11,8 @@
 //   取号（`new`）只看「本地 `docs/bugs/` + 基线 ref（默认 origin/develop）的树」——一次
 //   `ls-tree`，不 fetch、不遍历其它分支 / 工作区。并发分支撞号是常态，代价只是改一个号；
 //   合并点上的 `settle` 收口：每组同号文件里**最早进入基线首父链**的那份保留原号，其余
-//   （后进来的、以及还没进基线的本地那份）依次改到下一个空号（复用 renumber 撞号态的作用域
-//   与自校验）。develop 收到 push 时 `.github/workflows/bug-number-settle.yml` 在**最新的
+//   （后进来的、以及还没进基线的本地那份）依次改到下一个空号（复用 renumber 撞号态的归属
+//   判定与自校验）。develop 收到 push 时 `.github/workflows/bug-number-settle.yml` 在**最新的
 //   develop 尖端**上跑并提交，推送被拒就重新 fetch、整轮重算。
 //
 //   判据是**无状态**的：先后只看 `git log --first-parent --diff-filter=A <基线> -- <文件>`，
@@ -65,11 +65,11 @@
 //     都指向这唯一一条，全仓改才是对的；缩范围反而会漏引用。
 //   · **撞号态**（≥2 个 bug 文件占 old——正是 integration rebase 后唯一需要改号的场景）：
 //     按「进入基线首父链的先后」排序，改**最晚进来**的那份（还没进基线的本地那份最晚）。
-//     替换范围**钉死**在「这份文件带进来的改动集」：已在基线上 → 它进入首父链的那个提交
-//     相对首父的改动（PR 合并提交 = 整个 PR）；还没进基线 → `git diff --name-only
-//     <merge-base>..工作区` + untracked。改号前后对**范围外每个文件**的 `BUG-<old>` 出现数
-//     做断言，一处变动即整体失败。两份同时进来（同一个提交 / 都还没进基线）判不出先后，
-//     它们的引用在文本上也分不开，直接报错交给人，绝不猜。
+//     同一个首父提交（集成 PR 的合并提交）带进来好几份时，沿合并往里走，按各自分支合进来的
+//     先后排。引用**逐行**归属：看写下那一行的提交是哪一份那边的（tool/bug_history.dart
+//     `RefAttribution`），所以两条 bug 的引用混在同一个文件里也各改各的。改完重扫全仓，每一处
+//     引用都必须恰好等于「归它的改了、其余一字未变」。同一个提交写下的两份、或某一行判不出
+//     归谁时整组不动、列出具体行交给人，绝不猜；`settle` 里别的组照收，最后以退出码 3 结束。
 //     不这么做的后果：撞号意味着 base 上**本来就有一条合法的同号 bug**，全仓盲替换会把它
 //     和所有指向它的引用一起改掉，制造「base 侧 bug 凭空消失 / 引用指向不存在的号」的
 //     二次破坏——而事后 `check` 仍然报通过（号仍唯一、索引仍同步），**不会报警**。
@@ -78,7 +78,7 @@
 //   FUSHI_BUG_REMOTE=origin              远端名
 //   FUSHI_BUG_SKIP_REMOTE_FETCH=1        跳过 git fetch（离线/急用；仍扫已缓存 remote-tracking 并警告）
 //   FUSHI_BUG_REMOTE_TIMEOUT=25          fetch 超时秒数
-//   FUSHI_BUG_BASE=origin/develop        基线 ref（取号、撞号态作用域；等价于 `--base`）
+//   FUSHI_BUG_BASE=origin/develop        基线 ref（取号、撞号态消歧；等价于 `--base`）
 //
 // 零外部依赖（只用 dart:*）。运行目录 = 仓库根（docs/ 在其下）。
 
@@ -87,6 +87,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
+
+import 'bug_history.dart';
 
 const String bugsDir = 'docs/bugs'; // 仓库根相对路径，文件读写用（经 [repoPath]）
 const String linkDir = 'bugs'; // docs/BUGS.md 相对链接用（BUGS.md 在 docs/ 下）
@@ -1592,34 +1594,6 @@ String sanitizeSlug(String s) {
 RegExp bugRefPattern(int number) =>
     RegExp('(?<![0-9A-Za-z])(BUG|Bug|bug)([-_])0*$number(?![0-9])');
 
-/// 一处待改的引用。
-class BugRefEdit {
-  BugRefEdit(this.path, this.line, this.before, this.after);
-
-  final String path;
-  final int line; // 1-based
-  final String before;
-  final String after;
-}
-
-/// 一次文件改名。
-class BugFileRename {
-  BugFileRename(this.from, this.to);
-
-  final String from;
-  final String to;
-}
-
-/// renumber 的完整计划（`--dry-run` 直接打印它）。
-class RenumberPlan {
-  RenumberPlan(this.oldNumber, this.newNumber, this.edits, this.renames);
-
-  final int oldNumber;
-  final int newNumber;
-  final List<BugRefEdit> edits;
-  final List<BugFileRename> renames;
-}
-
 /// 把 path 的**文件名部分**里的号换掉；文件名不含该号则返回 null。
 String? renameNumberInPath(String path, int oldNumber, int newNumber) {
   final sepIdx = math.max(path.lastIndexOf('/'), path.lastIndexOf(r'\'));
@@ -1790,9 +1764,7 @@ Future<List<String>> repoScanPaths() async {
   if (tracked != null && tracked.exitCode == 0) {
     for (final r in <ProcessResult?>[tracked, others]) {
       if (r == null || r.exitCode != 0) continue;
-      paths.addAll(
-        (r.stdout as String).split('\u0000').where((String p) => p.isNotEmpty),
-      );
+      paths.addAll(splitGitZ(r.stdout as String));
     }
   } else {
     paths.addAll(walkFallback());
@@ -1853,7 +1825,7 @@ Future<List<String>> residualScanPaths() async {
 }
 
 // ---------------------------------------------------------------------------
-// renumber 作用域：撞号态下把替换范围钉在「本次改动引入的文件集」
+// 基线与引用扫描
 // ---------------------------------------------------------------------------
 
 /// 路径统一成正斜杠（git 吐正斜杠，Dart 在 Windows 上可能拿到反斜杠；两边要能对上）。
@@ -1869,59 +1841,17 @@ const List<String> defaultBaseRefCandidates = <String>[
   'master',
 ];
 
-/// 「本次改动引入的文件集」——撞号态下 renumber 的替换范围。
-///
-/// 判据钉在**不可变事实**上：`merge-base(base, HEAD)` 之后我这条线新增/修改的文件，
-/// 加上未跟踪文件（`bug.dart new` 刚建出来还没 commit 的正是这一类）。
-/// 不钉在「文件里有没有 BUG-old」上——那正是会把 base 侧合法同号条目卷进来的错误判据。
-class RenumberScope {
-  RenumberScope({
-    required this.paths,
-    required this.baseRef,
-    required this.mergeBase,
-    required this.detail,
-    this.origin,
-  });
-
-  /// 解析失败时的空作用域（[detail] 说明原因）。
-  RenumberScope.unavailable(this.detail)
-    : paths = const <String>{},
-      baseRef = '',
-      mergeBase = '',
-      origin = null;
-
-  /// 相对仓库根、正斜杠的路径集合。
-  final Set<String> paths;
-  final String baseRef;
-
-  /// 作用域的起点提交：merge-base（还没进基线的改动），或该 bug 文件进入基线首父链的
-  /// 那个提交（已在基线上的改动，见 [scopeForArrival]）。
-  final String mergeBase;
-
-  /// 作用域来历的人话描述；不给时按 merge-base 口径描述。
-  final String? origin;
-
-  /// 输出里用的来历说明。
-  String get originNote => origin ?? '$baseRef@${shortSha(mergeBase)} 之后本改动引入的';
-
-  /// 解析失败原因；成功时是空串。
-  final String detail;
-
-  bool get available => detail.isEmpty;
-
-  /// 作用域可用**且非空**才能拿来消歧/限范围。空作用域（例如站在 base 分支本身、
-  /// 什么都没改）等同于「不知道哪些文件是我的」，绝不能当成「一个都不改」静默通过。
-  bool get usable => available && paths.isNotEmpty;
-
-  bool contains(String path) => paths.contains(normalizeRelPath(path));
-}
-
 /// 把 `-z` 分隔的 git 路径输出切成集合。
 Set<String> splitGitZ(String raw) => raw
     .split('\u0000')
     .where((String p) => p.isNotEmpty)
+    .map(gitUtf8)
     .map(normalizeRelPath)
     .toSet();
+
+/// [runGit] 的输出是按 latin1 解的字节；路径里有中日文时要解回 UTF-8 才对得上磁盘。
+String gitUtf8(String raw) =>
+    utf8.decode(latin1.encode(raw), allowMalformed: true);
 
 /// 解析基线 ref：显式 `--base` > `FUSHI_BUG_BASE` > [defaultBaseRefCandidates]。
 /// 返回第一个真实存在的 ref 名；都不存在返回 null。
@@ -1950,183 +1880,93 @@ Future<String?> resolveBaseRef(String? explicit) async {
   return null;
 }
 
-/// 算出本次改动引入的文件集。两个 git 调用：
-///   1. `git diff --name-only -z <merge-base>` —— merge-base 对比**工作区**，
-///      一把覆盖「已提交 + 已 stage + 未 stage」三种状态。
-///   2. `git ls-files -o --exclude-standard -z` —— 未跟踪（刚 `new` 出来的 bug 文件）。
-Future<RenumberScope> resolveRenumberScope({String? baseRef}) async {
-  final inRepo = await runGit(<String>[
-    'rev-parse',
-    '--is-inside-work-tree',
-  ], timeout: const Duration(seconds: 10));
-  if (inRepo == null || inRepo.exitCode != 0) {
-    return RenumberScope.unavailable('不在 git 仓库里，或找不到 git 可执行文件');
-  }
-  final resolved = await resolveBaseRef(baseRef);
-  if (resolved == null) {
-    final tried = (baseRef ?? Platform.environment['FUSHI_BUG_BASE'] ?? '')
-        .trim();
-    return RenumberScope.unavailable(
-      tried.isNotEmpty
-          ? 'base ref `$tried` 不存在'
-          : '找不到可用的 base ref（试过 ${defaultBaseRefCandidates.join(' / ')}）',
-    );
-  }
-  final mb = await runGit(<String>[
-    'merge-base',
-    resolved,
-    'HEAD',
-  ], timeout: const Duration(seconds: 30));
-  if (mb == null || mb.exitCode != 0 || (mb.stdout as String).trim().isEmpty) {
-    return RenumberScope.unavailable(
-      'git merge-base $resolved HEAD 失败（无共同祖先？）',
-    );
-  }
-  final mergeBase = (mb.stdout as String).trim();
-  final diff = await runGit(<String>[
-    'diff',
-    '--name-only',
-    '-z',
-    // 改名检测下只列目标路径：从别处改名进来 / 改名出去的一侧会漏出范围。
-    '--no-renames',
-    mergeBase,
-  ], timeout: const Duration(seconds: 60));
-  if (diff == null || diff.exitCode != 0) {
-    return RenumberScope.unavailable('git diff --name-only $mergeBase 失败');
-  }
-  final untracked = await runGit(<String>[
-    'ls-files',
-    '-o',
-    '--exclude-standard',
-    '-z',
-  ], timeout: const Duration(seconds: 60));
-  final paths = splitGitZ(diff.stdout as String);
-  if (untracked != null && untracked.exitCode == 0) {
-    paths.addAll(splitGitZ(untracked.stdout as String));
-  }
-  return RenumberScope(
-    paths: paths,
-    baseRef: resolved,
-    mergeBase: mergeBase,
-    detail: '',
+/// 仓库里的一处 `BUG-N`。[line] 为 0 表示它在文件名里。
+class BugRefToken {
+  BugRefToken(
+    this.path,
+    this.line,
+    this.start,
+    this.end,
+    this.number,
+    this.text,
   );
+
+  final String path;
+  final int line; // 1-based
+  final int start;
+  final int end;
+  final int number;
+
+  /// 整行文字（文件名里的那种是文件名）。
+  final String text;
+
+  String get where => line == 0 ? '$path（文件名）' : '$path:$line';
 }
 
-/// 某路径在 [ref] 那个 commit 上是否存在。撞号消歧的**首选判据**：
-/// 「我引入的那一份」＝ base 上还没有的那一份。
-Future<bool> pathExistsAtRef(String ref, String path) async {
-  final r = await runGit(<String>[
-    'cat-file',
-    '-e',
-    '$ref:${normalizeRelPath(path)}',
-  ], timeout: const Duration(seconds: 15));
-  return r != null && r.exitCode == 0;
-}
+/// 任意号的引用（判据与 [bugRefPattern] 相同，号在第 3 组）。
+final RegExp anyBugRefPattern = RegExp(
+  r'(?<![0-9A-Za-z])(BUG|Bug|bug)([-_])0*(\d+)(?![0-9])',
+);
 
-/// 范围外文件的指纹：`路径 → "内容命中数:文件名是否命中"`，只留有命中的项。
-/// 改号前后各取一次，任何差异都说明「碰到了不该碰的文件」。
-Map<String, String> bugRefFingerprint(int number, Iterable<String> paths) {
-  final re = bugRefPattern(number);
-  final out = <String, String>{};
+/// 一段文字里出现的号，一处一个。
+Iterable<int> bugNumbersIn(String text) => anyBugRefPattern
+    .allMatches(text)
+    .map((Match m) => int.tryParse(m[3]!))
+    .whereType<int>();
+
+/// 读出 [paths] 里全部 `BUG-N`（内容 + 文件名），按路径归好。所有号一遍读完。
+///
+/// 自己按字节判二进制、宽松解码（GBK 等非 UTF-8 文本里的 `BUG-NNN` 是纯 ASCII，照样算），
+/// 不看扩展名：替换侧的扫描器（[repoScanPaths]）漏掉什么，这里仍看得见（TODO-2669）。
+Map<String, List<BugRefToken>> scanBugRefs(Iterable<String> paths) {
+  final out = <String, List<BugRefToken>>{};
   for (final p in paths) {
-    final f = File(repoPath(p));
-    if (!f.existsSync()) continue;
-    String content;
-    try {
-      content = scanViewOf(p, f.readAsStringSync());
-    } on FileSystemException {
-      continue;
-    } on FormatException {
-      continue; // 非 UTF-8 文本，不可能是 BUG 引用载体
+    final tokens = <BugRefToken>[];
+    void scan(String text, int line) {
+      for (final m in anyBugRefPattern.allMatches(text)) {
+        final n = int.tryParse(m[3]!);
+        if (n == null) continue;
+        tokens.add(BugRefToken(p, line, m.start, m.end, n, text));
+      }
     }
-    final contentHits = re.allMatches(content).length;
-    final nameHit = re.hasMatch(baseName(p)) ? 1 : 0;
-    if (contentHits == 0 && nameHit == 0) continue;
-    out[normalizeRelPath(p)] = '$contentHits:$nameHit';
+
+    scan(baseName(p), 0);
+    try {
+      if (!fileLooksBinary(p)) {
+        final content = scanViewOf(
+          p,
+          utf8.decode(
+            File(repoPath(p)).readAsBytesSync(),
+            allowMalformed: true,
+          ),
+        );
+        if (anyBugRefPattern.hasMatch(content)) {
+          final lines = content.split('\n');
+          for (var i = 0; i < lines.length; i++) {
+            final l = lines[i];
+            scan(l.endsWith('\r') ? l.substring(0, l.length - 1) : l, i + 1);
+          }
+        }
+      }
+    } on FileSystemException {
+      // 读不了的文件没有可改的内容；文件名那份照算。
+    }
+    if (tokens.isNotEmpty) out[p] = tokens;
   }
   return out;
 }
 
 /// 扫出所有仍在引用 `number` 的位置（`path:line` 或 `path（文件名）`）。
-/// renumber 的自校验用这个，命中判据与替换一致（同一个 [bugRefPattern]），
-/// 但**文件枚举刻意各走各的**：不传 [paths] 时走 [residualScanPaths]，不是
-/// [repoScanPaths]。守卫和被守对象共用扫描器 = 守卫永远和 bug 同盲（TODO-2669）。
+/// 不传 [paths] 时枚举走 [residualScanPaths]，刻意不是 [repoScanPaths]：守卫和被守对象
+/// 共用扫描器 = 守卫永远和 bug 同盲（TODO-2669）。
 /// 只看工作区文件——git 历史里的旧号是历史，不算残留。
 Future<List<String>> findResidualRefs(int number, {List<String>? paths}) async {
-  final files = paths ?? await residualScanPaths();
-  final re = bugRefPattern(number);
-  final hits = <String>[];
-  for (final p in files) {
-    final f = File(repoPath(p));
-    if (!f.existsSync()) continue;
-    // 自校验自己判二进制（按字节，不看扩展名）：扩展名判据再退化，这里仍看得见。
-    if (fileLooksBinary(p)) {
-      if (re.hasMatch(baseName(p))) hits.add('$p（文件名）');
-      continue;
-    }
-    String content;
-    try {
-      // 宽松解码：GBK 等非 UTF-8 文本里的 `BUG-NNN` 是纯 ASCII，照样得算残留。
-      // 旧实现在 FormatException 上直接 `continue`，等于对这类文件也瞎。
-      content = scanViewOf(
-        p,
-        utf8.decode(f.readAsBytesSync(), allowMalformed: true),
-      );
-    } on FileSystemException {
-      continue;
-    }
-    if (re.hasMatch(content)) {
-      final lines = content.split('\n');
-      for (var i = 0; i < lines.length; i++) {
-        if (re.hasMatch(lines[i])) hits.add('$p:${i + 1}');
-      }
-    }
-    if (re.hasMatch(baseName(p))) hits.add('$p（文件名）');
-  }
-  return hits;
-}
-
-/// 组装 renumber 计划（不落盘）。
-/// [paths] 是**已经框定好的**替换范围；不传则退回全仓（只在 old 号唯一时才成立）。
-Future<RenumberPlan> buildRenumberPlan(
-  int oldNumber,
-  int newNumber, {
-  List<String>? paths,
-}) async {
-  paths ??= await repoScanPaths();
-  final re = bugRefPattern(oldNumber);
-  final newPad = padNum(newNumber);
-  final edits = <BugRefEdit>[];
-  final renames = <BugFileRename>[];
-  for (final p in paths) {
-    String content;
-    try {
-      content = scanViewOf(p, File(repoPath(p)).readAsStringSync());
-    } on FileSystemException {
-      continue;
-    } on FormatException {
-      continue; // 非 UTF-8 文本（GBK 等），不可能是我们要改的 BUG 引用载体，跳过
-    }
-    if (re.hasMatch(content)) {
-      final lines = content.split('\n');
-      for (var i = 0; i < lines.length; i++) {
-        if (!re.hasMatch(lines[i])) continue;
-        edits.add(
-          BugRefEdit(
-            p,
-            i + 1,
-            lines[i].trimRight(),
-            lines[i]
-                .replaceAllMapped(re, (Match m) => '${m[1]}${m[2]}$newPad')
-                .trimRight(),
-          ),
-        );
-      }
-    }
-    final renamed = renameNumberInPath(p, oldNumber, newNumber);
-    if (renamed != null && renamed != p) renames.add(BugFileRename(p, renamed));
-  }
-  return RenumberPlan(oldNumber, newNumber, edits, renames);
+  final refs = scanBugRefs(paths ?? await residualScanPaths());
+  return <String>{
+    for (final tokens in refs.values)
+      for (final t in tokens)
+        if (t.number == number) t.where,
+  }.toList();
 }
 
 /// 列出所有承载 `number` 的 bug 文件（正文 H2 或文件名任一命中即算——文件名与 H2 不一致
@@ -2167,18 +2007,22 @@ String locateBugFile(int number) {
 // 撞号消歧：谁先进入基线首父链，谁保留原号
 // ---------------------------------------------------------------------------
 
-/// 一份同号 bug 文件「何时进入基线首父链」。撞号态消歧的**唯一判据**。
+/// 一份同号 bug 文件「何时进来」。撞号态消歧的**唯一判据**，只看不可变的 git 历史。
 ///
-/// 为什么是首父链上的先后，而不是「push 前的 sha 上有没有它」：后者要靠一个外部给的
-/// 时间点，CI 的 run 会被 concurrency 取消、会乱序、两次 push 之间还会有人插进来——
-/// 实测相邻两次 push 后，一组撞号的两份都已在那个时间点之前的基线上，「谁是新的」从此
-/// 判不出来，develop 永久卡在撞号态。首父链上的先后是 develop 历史本身的不可变事实，
-/// 任何时刻、任何一次 run 算出来都一样。
+/// 为什么是历史里的先后，而不是「push 前的 sha 上有没有它」：后者要靠一个外部给的时间点，
+/// CI 的 run 会被 concurrency 取消、会乱序、两次 push 之间还会有人插进来——实测相邻两次
+/// push 后，一组撞号的两份都已在那个时间点之前的基线上，「谁是新的」从此判不出来，develop
+/// 永久卡在撞号态。
+///
+/// 先比基线首父链上的 [position]，相同再比 [inner]：同一个首父提交可以是一次合十几个分支的
+/// 集成合并，里面哪条分支先合、分支上哪个提交先写，合并内部的历史都有（[CommitGraph.introPath]）。
 class BugFileArrival {
   BugFileArrival({
     required this.path,
     required this.commit,
     required this.position,
+    this.inner = const <IntroStep>[],
+    this.origin = '',
   });
 
   /// 相对仓库根、正斜杠。
@@ -2190,100 +2034,45 @@ class BugFileArrival {
   /// 该提交在首父链上的序号（根提交为 0，越大越晚）；不在基线上为 null。
   final int? position;
 
+  /// 新增它的那个提交的完整进入路径。
+  final List<IntroStep> inner;
+
+  /// 真正新增它的提交（在它自己的分支上），还没提交为 [workingTree]；未知为空串。
+  final String origin;
+
   bool get onBase => position != null;
 
   /// 输出里用的人话描述。
-  String get note =>
-      onBase ? '第 $position 个首父提交 ${shortSha(commit)} 进入基线' : '还没进基线';
-}
-
-/// 基线首父链：提交 sha → 序号（根为 0，越大越晚）。读不到返回 null。
-Future<Map<String, int>?> firstParentPositions(String baseRef) async {
-  final r = await runGit(<String>[
-    'rev-list',
-    '--first-parent',
-    '--reverse',
-    baseRef,
-  ], timeout: const Duration(seconds: 60));
-  if (r == null || r.exitCode != 0) return null;
-  final positions = <String, int>{};
-  for (final line in (r.stdout as String).split('\n')) {
-    final sha = line.trim();
-    if (sha.isNotEmpty) positions[sha] = positions.length;
+  String get note {
+    final by = origin.isEmpty || origin == commit
+        ? ''
+        : origin == workingTree
+        ? '，还没提交'
+        : '，由 ${shortSha(origin)} 新增';
+    return onBase
+        ? '第 $position 个首父提交 ${shortSha(commit)} 进入基线$by'
+        : '还没进基线$by';
   }
-  return positions;
 }
 
-/// [path] 最近一次以「新增」进入 [baseRef] 首父链的提交；找不到返回 null。
-///
-/// · `--diff-merges=first-parent`：PR 合并提交按「相对首父」的改动算，PR 带进来的文件
-///   在合并提交上是新增（git ≥ 2.31）；
-/// · `--no-renames`：`renumber` 用 `git mv` 改号，改号后的新文件名必须算「这时才进来」，
-///   开着改名检测它会被算成 R，退回去找到旧号文件当年的提交，先后就错了。
-Future<String?> firstParentAddCommit(String baseRef, String path) async {
-  final r = await runGit(<String>[
-    'log',
-    '--first-parent',
-    '--diff-merges=first-parent',
-    '--no-renames',
-    '--diff-filter=A',
-    '--format=%H',
-    baseRef,
-    '--',
-    normalizeRelPath(path),
-  ], timeout: const Duration(seconds: 60));
-  if (r == null || r.exitCode != 0) return null;
-  for (final line in (r.stdout as String).split('\n')) {
-    final sha = line.trim();
-    if (sha.isNotEmpty) return sha;
-  }
-  return null;
-}
-
-/// 先后顺序：在基线上的按首父链序号升序，不在基线上的排最后；同一位置按路径排，只为输出稳定
-/// （同一位置本身是判不出先后的，见 [requireDistinctArrivals]）。
+/// 先后顺序：在基线上的按首父链序号升序，不在基线上的排最后；同一个首父提交里的按合并内部的
+/// 先后；再相同就按路径排，只为输出稳定（这时判不出先后，见 [requireDistinctArrivals]）。
 int compareArrivals(BugFileArrival a, BugFileArrival b) {
   if (a.onBase != b.onBase) return a.onBase ? -1 : 1;
   final byPosition = (a.position ?? 0).compareTo(b.position ?? 0);
-  return byPosition != 0 ? byPosition : a.path.compareTo(b.path);
+  if (byPosition != 0) return byPosition;
+  final byInner = compareIntroPaths(a.inner, b.inner);
+  return byInner != 0 ? byInner : a.path.compareTo(b.path);
 }
 
-/// 两份是否「同时进来」：同一个首父提交，或都还没进基线。
+/// 两份是否「同时进来」：由同一个提交新增。
 bool sameArrival(BugFileArrival a, BugFileArrival b) =>
-    a.onBase == b.onBase && a.position == b.position;
+    a.onBase == b.onBase &&
+    a.position == b.position &&
+    compareIntroPaths(a.inner, b.inner) == 0;
 
-/// 给一组同号文件按进入 [baseRef] 首父链的先后排好序（最早的在前）。
-Future<List<BugFileArrival>> rankBugFileArrivals(
-  int number,
-  List<String> candidates,
-  String baseRef,
-  Map<String, int> positions,
-) async {
-  final arrivals = <BugFileArrival>[];
-  for (final candidate in candidates) {
-    final path = normalizeRelPath(candidate);
-    if (!await pathExistsAtRef(baseRef, path)) {
-      arrivals.add(BugFileArrival(path: path, commit: '', position: null));
-      continue;
-    }
-    final commit = await firstParentAddCommit(baseRef, path);
-    final position = commit == null ? null : positions[commit];
-    if (commit == null || position == null) {
-      throw BugToolError(
-        'BUG-${padNum(number)} 撞号消歧失败：$path 在基线 $baseRef 上存在，'
-        '但在它的首父链上找不到新增它的提交（git 需 ≥ 2.31 才认 --diff-merges）。',
-      );
-    }
-    arrivals.add(
-      BugFileArrival(path: path, commit: commit, position: position),
-    );
-  }
-  arrivals.sort(compareArrivals);
-  return arrivals;
-}
-
-/// 排好序的一组里任意相邻两份同时进来就抛错，**绝不猜**：同一个提交带进来的两份同号文件，
-/// 它们的引用落在同一批文件里，文本上分不开，改哪一份都会把另一份的引用一起改掉。
+/// 排好序的一组里任意相邻两份同时进来就抛错，**绝不猜**：同一个提交写下的两份同号文件，
+/// 它们的引用也是同一个提交写的，历史里没有任何东西能把两者分开。
 void requireDistinctArrivals(
   int number,
   List<BugFileArrival> ranked,
@@ -2295,42 +2084,11 @@ void requireDistinctArrivals(
     if (!sameArrival(a, b)) continue;
     throw BugToolError(
       'BUG-${padNum(number)} 撞号：${a.path} 与 ${b.path} 是同时进来的'
-      '（${a.onBase ? '同一个首父提交 ${shortSha(a.commit)}' : '都还没进基线 $baseRef'}），'
-      '判不出谁先谁后，它们的引用在文本上也分不开——先人工归并（或手动 '
-      '`renumber <old> <new>` 后逐行核对），或用 `--base <ref>` 换一个能分出先后的基线。',
+      '（${a.origin == workingTree ? '都还没提交' : '同一个提交 ${shortSha(a.origin.isEmpty ? a.commit : a.origin)}'}，'
+      '基线 $baseRef），判不出谁先谁后，它们的引用在历史上也分不开——先人工把其中一份'
+      '连同引用改成别的号。',
     );
   }
-}
-
-/// 要改号的那份 bug 文件的替换范围——「这份文件带进来的改动集」：
-///   · 已在基线上：它进入首父链的那个提交相对首父的改动（PR 合并提交 = 整个 PR 的改动）；
-///   · 还没进基线：merge-base(基线, HEAD) 之后本改动引入的文件集 + untracked（[resolveRenumberScope]）。
-Future<RenumberScope> scopeForArrival(
-  BugFileArrival arrival,
-  String baseRef,
-) async {
-  if (!arrival.onBase) return resolveRenumberScope(baseRef: baseRef);
-  final diff = await runGit(<String>[
-    'diff',
-    '--name-only',
-    '-z',
-    '--no-renames',
-    '${arrival.commit}^1',
-    arrival.commit,
-  ], timeout: const Duration(seconds: 60));
-  if (diff == null || diff.exitCode != 0) {
-    return RenumberScope.unavailable(
-      'git diff --name-only ${shortSha(arrival.commit)}^1 ${shortSha(arrival.commit)} 失败',
-    );
-  }
-  return RenumberScope(
-    paths: splitGitZ(diff.stdout as String),
-    baseRef: baseRef,
-    mergeBase: arrival.commit,
-    detail: '',
-    origin:
-        '$baseRef 首父提交 ${shortSha(arrival.commit)}（${arrival.path} 进入基线的那次）带进来的',
-  );
 }
 
 /// 一组撞号的消歧结果：[ranked] 最早进来的在前，第一份保留原号，其余要改号。
@@ -2345,35 +2103,484 @@ class CollisionGroup {
   List<BugFileArrival> get movers => ranked.sublist(1);
 }
 
-/// 解析基线并给一组同号文件排序 + 校验可区分。基线拿不到时抛错（提示 `--base`）——
-/// 撞号态下作用域算不出来就绝不能退回全仓盲替换。
-Future<CollisionGroup> resolveCollisionGroup(
+/// 解析基线并钉成提交 sha；拿不到时抛错（提示 `--base`）——撞号态下判不出先后就绝不能退回
+/// 全仓盲替换。
+Future<String> requireBaseRef(
   int number,
-  List<String> candidates, {
+  List<String> candidates,
   String? baseRef,
-  Map<String, int>? positions,
-}) async {
+) async {
   final resolved = await resolveBaseRef(baseRef);
-  if (resolved == null) {
-    final tried = (baseRef ?? Platform.environment['FUSHI_BUG_BASE'] ?? '')
-        .trim();
+  final sha = resolved == null ? null : await commitSha(resolved);
+  if (sha != null) return sha;
+  final tried = (baseRef ?? Platform.environment['FUSHI_BUG_BASE'] ?? '')
+      .trim();
+  throw BugToolError(
+    'BUG-${padNum(number)} 撞号：$bugsDir/ 里有 ${candidates.length} 份同号文件'
+    '（${candidates.join('、')}）。撞号意味着基线上本来就有一条合法的同号 bug，'
+    '此时**必须**按历史消歧、只改属于要改号那份的引用，但'
+    '${tried.isNotEmpty ? '基线 ref `$tried` 不存在' : '找不到可用的基线 ref（试过 ${defaultBaseRefCandidates.join(' / ')}）'}。'
+    '用 `--base <ref>` 指定基线后重试（如 `--base origin/develop`）。',
+  );
+}
+
+/// 跑一条必须成功的 git，返回按 latin1 解的 stdout。
+Future<String> requireGit(List<String> args, {String? stdinData}) async {
+  final r = await runGit(
+    <String>['-c', 'core.quotePath=false', '--literal-pathspecs', ...args],
+    timeout: const Duration(minutes: 5),
+    stdinData: stdinData,
+  );
+  if (r == null || r.exitCode != 0) {
     throw BugToolError(
-      'BUG-${padNum(number)} 撞号：$bugsDir/ 里有 ${candidates.length} 份同号文件'
-      '（${candidates.join('、')}）。撞号意味着基线上本来就有一条合法的同号 bug，'
-      '此时**必须**按进入基线的先后消歧、把替换范围限定在要改号那份带进来的文件集里，但'
-      '${tried.isNotEmpty ? '基线 ref `$tried` 不存在' : '找不到可用的基线 ref（试过 ${defaultBaseRefCandidates.join(' / ')}）'}。'
-      '用 `--base <ref>` 指定基线后重试（如 `--base origin/develop`）。',
+      'git ${args.take(3).join(' ')} 失败：${r == null ? '超时或找不到 git' : firstLine(r.stderr as String)}',
     );
   }
-  final chain = positions ?? await firstParentPositions(resolved);
-  if (chain == null) {
-    throw BugToolError(
-      '读不到基线 $resolved 的首父链（git rev-list --first-parent 失败）——用 `--base <ref>` 换一个',
-    );
+  return r.stdout as String;
+}
+
+/// 每处引用归谁。[blocked]：号 → 判不出归属、而且可能属于要改号那份的引用。
+class RefOwners {
+  final Map<BugRefToken, Set<String>> _owners =
+      Map<BugRefToken, Set<String>>.identity();
+  final Map<int, List<String>> blocked = <int, List<String>>{};
+
+  /// 唯一归属的那份文档；判不出或不在撞号组里为 null。
+  String? ownerOf(BugRefToken t) {
+    final o = _owners[t];
+    return o != null && o.length == 1 ? o.single : null;
   }
-  final ranked = await rankBugFileArrivals(number, candidates, resolved, chain);
-  requireDistinctArrivals(number, ranked, resolved);
-  return CollisionGroup(number, resolved, ranked);
+}
+
+/// 几组同号文档的历史，**一次取齐**：无论几组、多少个引用它们的文件，git 只起固定的几个
+/// 进程（提交图、基线首父链上的新增、分支上的新增、带引用的补丁、各提交当时有哪些同号文档）。
+/// 只有补丁里查不到来历的行（合并时手改出来的）才对那个文件跑一次 blame。
+class BugHistory {
+  BugHistory._(this.groups, this.baseRef, this.graph, this._since);
+
+  /// 号 → 同号文档路径。
+  final Map<int, List<String>> groups;
+  final String baseRef;
+  final CommitGraph graph;
+
+  /// 只看这个提交之后的历史；空串 = 不限。它在这些文档里最早一份进来之前，那时写下的同号
+  /// 引用不可能指其中任何一份。
+  final String _since;
+
+  final Map<int, List<BugFileArrival>> _arrivals =
+      <int, List<BugFileArrival>>{};
+  final Map<int, List<DocOrigin>> _docs = <int, List<DocOrigin>>{};
+  final Map<int, BugToolError> _errors = <int, BugToolError>{};
+
+  /// 号 → 历史上出现过的同号文档路径（含后来改走的）。
+  final Map<int, Set<String>> _everNamed = <int, Set<String>>{};
+
+  static Future<BugHistory> load(
+    Map<int, List<String>> groups, {
+    required String baseRef,
+  }) async {
+    final head = await commitSha('HEAD');
+    if (head == null) throw BugToolError('读不到 HEAD');
+    final graph = CommitGraph.parse(
+      await requireGit(<String>['rev-list', '--parents', baseRef, 'HEAD']),
+      base: baseRef,
+      head: head,
+    );
+    // · `--diff-merges=first-parent`：合并提交按「相对首父」的改动算（git ≥ 2.31）；
+    // · 给整个目录，不按号写通配：git 有通配就没法跳过没动过这里的提交，慢几十倍。
+    // · `--no-renames`：`renumber` 用 `git mv` 改号，改号后的新文件名必须算「这时才进来」。
+    final firstParentAdds = _parseAdds(
+      await requireGit(<String>[
+        'log',
+        '--first-parent',
+        '--diff-merges=first-parent',
+        '--no-renames',
+        '--diff-filter=A',
+        '--name-only',
+        '--format=%x01C%H',
+        '--stdin',
+      ], stdinData: '$baseRef\n--\n$bugsDir\n'),
+    );
+    final baseNames =
+        await bugFileNamesAt(baseRef) ?? (throw BugToolError('读不到基线 $baseRef'));
+
+    final entered = <String, String>{}; // 在基线上的文档 → 进来的首父提交
+    final errors = <int, BugToolError>{};
+    var earliest = graph.baseChain.length;
+    for (final MapEntry(key: number, value: paths) in groups.entries) {
+      for (final path in paths) {
+        if (!baseNames.contains(baseName(path))) continue;
+        final commit = firstParentAdds[path]?.first; // log 从新到旧
+        if (commit == null) {
+          errors[number] = BugToolError(
+            'BUG-${padNum(number)} 撞号消歧失败：$path 在基线 $baseRef 上存在，'
+            '但在它的首父链上找不到新增它的提交（git 需 ≥ 2.31 才认 --diff-merges）。',
+          );
+          continue;
+        }
+        entered[path] = commit;
+        earliest = math.min(earliest, graph.basePosition(commit)!);
+      }
+    }
+    final h = BugHistory._(
+      groups,
+      baseRef,
+      graph,
+      earliest == 0 ? '' : graph.baseChain[earliest - 1],
+    );
+    h._errors.addAll(errors);
+
+    final adds = await h._addsOf(const <String>[bugsDir]);
+    for (final path in <String>{
+      ...adds.keys,
+      ...groups.values.expand((List<String> p) => p),
+    }) {
+      final n = fileNameBugNumber(baseName(path));
+      if (n != null) (h._everNamed[n] ??= <String>{}).add(path);
+    }
+    for (final MapEntry(key: number, value: paths) in groups.entries) {
+      (h._everNamed[number] ??= <String>{}).addAll(paths);
+      if (errors.containsKey(number)) continue;
+      final arrivals = <BugFileArrival>[];
+      for (final path in paths) {
+        final commit = entered[path] ?? '';
+        final position = commit.isEmpty ? null : graph.basePosition(commit);
+        // 新增过几次（改走又改回、两条分支各加一次）只认随这一次进来的。
+        final origins = <String>{
+          for (final c in adds[path] ?? const <String>[])
+            if (graph.basePosition(c) == position) c,
+        };
+        if (origins.isEmpty) {
+          origins.add(commit.isEmpty ? workingTree : commit);
+        }
+        final intros = <String, List<IntroStep>>{
+          for (final c in origins) c: graph.introPath(c),
+        };
+        final first = origins.reduce(
+          (String a, String b) =>
+              compareIntroPaths(intros[a]!, intros[b]!) <= 0 ? a : b,
+        );
+        arrivals.add(
+          BugFileArrival(
+            path: path,
+            commit: commit,
+            position: position,
+            inner: intros[first]!,
+            origin: first,
+          ),
+        );
+        (h._docs[number] ??= <DocOrigin>[]).add(
+          DocOrigin(path, origins, intros.values.toList()),
+        );
+      }
+      h._arrivals[number] = arrivals..sort(compareArrivals);
+    }
+    return h;
+  }
+
+  /// 排好先后的一组；判不出先后时抛 [BugToolError]。
+  CollisionGroup groupOf(int number) {
+    final error = _errors[number];
+    if (error != null) throw error;
+    final ranked = _arrivals[number]!;
+    requireDistinctArrivals(number, ranked, baseRef);
+    return CollisionGroup(number, baseRef, ranked);
+  }
+
+  /// 路径 → 新增它的提交（从新到旧），每个提交按它自己相对父提交的改动算，不认改名。
+  Future<Map<String, List<String>>> _addsOf(List<String> pathspecs) async =>
+      _parseAdds(
+        await requireGit(<String>[
+          'log',
+          '--full-history',
+          '-c',
+          '--no-renames',
+          '--diff-filter=A',
+          '--name-only',
+          '--format=%x01C%H',
+          '--stdin',
+        ], stdinData: _revsAnd(pathspecs)),
+      );
+
+  String _revsAnd(List<String> pathspecs) => <String>[
+    baseRef,
+    'HEAD',
+    if (_since.isNotEmpty) '^$_since',
+    '--',
+    ...pathspecs,
+    '',
+  ].join('\n');
+
+  static Map<String, List<String>> _parseAdds(String raw) {
+    final adds = <String, List<String>>{};
+    var commit = '';
+    for (final line in raw.split('\n')) {
+      if (line.startsWith('\x01C')) {
+        commit = line.substring(2).trim();
+      } else if (line.isNotEmpty) {
+        (adds[gitUtf8(line)] ??= <String>[]).add(commit);
+      }
+    }
+    return adds;
+  }
+
+  /// 给 [refs] 里 [movers]（号 → 要改号的文档）涉及的每处引用定归属。
+  Future<RefOwners> attribute(
+    Map<String, List<BugRefToken>> refs,
+    Map<int, Set<String>> movers,
+  ) async {
+    final result = RefOwners();
+    if (movers.isEmpty) return result;
+    bool isDoc(String path, int n) => groups[n]!.contains(path);
+
+    final contentPaths = <String>{};
+    final numberedFiles = <int, List<String>>{};
+    final wanted = <BugRefToken>[];
+    for (final MapEntry(key: path, value: tokens) in refs.entries) {
+      for (final t in tokens) {
+        if (!movers.containsKey(t.number)) continue;
+        wanted.add(t);
+        if (t.line > 0) {
+          contentPaths.add(path);
+        } else if (!isDoc(path, t.number)) {
+          (numberedFiles[t.number] ??= <String>[]).add(path);
+        }
+      }
+    }
+
+    // —— 一次取齐：写下 / 删掉这些引用的补丁、带号文件的新增、工作区里还没提交的改动。
+    final untracked = splitGitZ(
+      await requireGit(<String>['ls-files', '-o', '--exclude-standard', '-z']),
+    );
+    const patchArgs = <String>[
+      '-p',
+      '-U0',
+      '--text',
+      '--no-renames',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+    ];
+    final numbers = movers.keys.toList()..sort();
+    final hunks = <RefHunk>[
+      ...parseRefPatch(
+        await requireGit(<String>[
+          'log',
+          '--no-merges',
+          ...patchArgs,
+          '-G(BUG|Bug|bug)[-_]0*(${numbers.join('|')})([^0-9]|\$)',
+          '--format=%x01C%H',
+          '--stdin',
+        ], stdinData: _revsAnd(contentPaths.toList()..sort())),
+        anyBugRefPattern,
+      ),
+      ...parseRefPatch(
+        await requireGit(<String>['diff', ...patchArgs, 'HEAD']),
+        anyBugRefPattern,
+      ),
+    ];
+    for (final path in contentPaths.where(untracked.contains)) {
+      final hunk = RefHunk(workingTree, path);
+      for (final t in refs[path]!) {
+        if (t.line > 0) hunk.added[t.text] = 1;
+      }
+      hunks.add(hunk);
+    }
+    final fileAdds = numberedFiles.isEmpty
+        ? const <String, List<String>>{}
+        : await _addsOf(
+            <String>{for (final l in numberedFiles.values) ...l}.toList(),
+          );
+    final stagedAdds = splitGitZ(
+      await requireGit(<String>[
+        'diff',
+        '--name-only',
+        '--no-renames',
+        '--diff-filter=A',
+        '-z',
+        'HEAD',
+      ]),
+    );
+    Iterable<String> addersOf(String path) =>
+        untracked.contains(path) || stagedAdds.contains(path)
+        ? const <String>[workingTree]
+        : fileAdds[path] ?? const <String>[];
+
+    final attribution = RefAttribution(
+      graph: graph,
+      docs: _docs,
+      hunks: hunks,
+      numbersIn: bugNumbersIn,
+    );
+    await _loadVisible(attribution, <(String, int)>{
+      for (final h in hunks)
+        for (final line in <String>[...h.added.keys, ...h.removed.keys])
+          for (final n in bugNumbersIn(line))
+            if (movers.containsKey(n)) (h.commit, n),
+      for (final MapEntry(key: n, value: paths) in numberedFiles.entries)
+        for (final p in paths)
+          for (final c in addersOf(p)) (c, n),
+    });
+
+    // —— 带号的文件（测试文件名内嵌号）归谁：看新增它的提交。
+    final fileOwners = <(String, int), Set<String>>{
+      for (final MapEntry(key: n, value: paths) in numberedFiles.entries)
+        for (final p in paths)
+          (p, n): <String>{
+            for (final c in addersOf(p)) ...attribution.ownersOfCommit(n, c),
+          },
+    };
+
+    // —— 逐处判。写明了文件名的跟着那个文件走，其余按写下这一行的提交判。
+    final undecided = <BugRefToken>[];
+    for (final t in wanted) {
+      final named = _namedTarget(t, numberedFiles[t.number], fileOwners);
+      final Set<String> owners;
+      if (named != null) {
+        owners = named;
+      } else if (isDoc(t.path, t.number)) {
+        owners = <String>{t.path};
+      } else if (t.line == 0) {
+        owners = fileOwners[(t.path, t.number)]!;
+      } else {
+        owners = attribution.ownersOfLine(t.number, t.path, t.text);
+        if (owners.length != 1) undecided.add(t);
+      }
+      result._owners[t] = owners;
+    }
+
+    // —— 补丁里没有来历，或几个提交写过一模一样的行：问 blame 这一行到底是谁的。
+    final writers = await _blame(undecided);
+    await _loadVisible(attribution, <(String, int)>{
+      for (final MapEntry(key: t, value: c) in writers.entries) (c, t.number),
+    });
+    for (final MapEntry(key: t, value: c) in writers.entries) {
+      result._owners[t] = attribution.ownersOfLine(
+        t.number,
+        t.path,
+        t.text,
+        writer: c,
+      );
+    }
+
+    for (final t in wanted) {
+      final owners = result._owners[t]!;
+      if (owners.length == 1) continue;
+      final moving = movers[t.number]!;
+      // 只在不改号的几份之间分不清，跟这次改号无关。
+      if (owners.isNotEmpty && !owners.any(moving.contains)) continue;
+      if (extraScanPaths.contains(t.path) && !writers.containsKey(t)) {
+        logWarn('⚠ ${t.where} 不入库、没有历史可查，原样留着：${clipLine(t.text.trim())}');
+        continue;
+      }
+      final names =
+          (owners.isEmpty ? groups[t.number]! : owners.toList()
+                ..sort())
+              .map(baseName)
+              .join(' / ');
+      (result.blocked[t.number] ??= <String>[]).add(
+        '${t.where}: ${clipLine(t.text.trim())}\n      判不出指哪一份：$names',
+      );
+    }
+    return result;
+  }
+
+  /// 引用写明了目标：`BUG-N-<slug>` 就是那份文档，`…_bug_N_…_test.dart` 就是那个文件。
+  Set<String>? _namedTarget(
+    BugRefToken t,
+    List<String>? files,
+    Map<(String, int), Set<String>> fileOwners,
+  ) {
+    for (final doc in groups[t.number]!) {
+      final stem = baseName(doc).replaceFirst(RegExp(r'\.md$'), '');
+      if (!t.text.startsWith(stem, t.start)) continue;
+      final end = t.start + stem.length;
+      if (end == t.text.length ||
+          !RegExp(r'[0-9A-Za-z_-]').hasMatch(t.text[end])) {
+        return <String>{doc};
+      }
+    }
+    if (t.line == 0) return null;
+    for (final file in files ?? const <String>[]) {
+      final name = baseName(file);
+      final at = t.text.indexOf(name, math.max(0, t.end - name.length));
+      if (at >= 0 && at <= t.start) return fileOwners[(file, t.number)];
+    }
+    return null;
+  }
+
+  /// 填好 [RefAttribution.visible]：一个 `cat-file --batch-check` 问完所有（提交, 文档）对。
+  Future<void> _loadVisible(
+    RefAttribution attribution,
+    Set<(String, int)> wanted,
+  ) async {
+    final asks = <(String, int, String)>[];
+    for (final (commit, n) in wanted) {
+      if (attribution.visible.containsKey((commit, n))) continue;
+      final seen = attribution.visible[(commit, n)] = <String>{};
+      if (commit == workingTree) {
+        seen.addAll(groups[n]!);
+        continue;
+      }
+      for (final path in _everNamed[n]!) {
+        asks.add((commit, n, path));
+      }
+    }
+    if (asks.isEmpty) return;
+    final raw = await requireGit(
+      <String>['cat-file', '--batch-check'],
+      stdinData: <String>[
+        for (final (commit, _, path) in asks) '$commit:$path\n',
+      ].join(),
+    );
+    final answers = raw.trimRight().split('\n');
+    if (answers.length != asks.length) {
+      throw BugToolError('git cat-file --batch-check 回答数对不上');
+    }
+    for (var i = 0; i < asks.length; i++) {
+      final (commit, n, path) = asks[i];
+      if (!answers[i].endsWith(' missing')) {
+        attribution.visible[(commit, n)]!.add(path);
+      }
+    }
+  }
+
+  /// 每处引用所在的行最后由哪个提交写下（只对给到的文件各跑一次）。
+  Future<Map<BugRefToken, String>> _blame(List<BugRefToken> tokens) async {
+    final byPath = <String, List<BugRefToken>>{};
+    for (final t in tokens) {
+      (byPath[t.path] ??= <BugRefToken>[]).add(t);
+    }
+    final out = Map<BugRefToken, String>.identity();
+    for (final MapEntry(key: path, value: ts) in byPath.entries) {
+      final r = await runGit(<String>[
+        'blame',
+        '--porcelain',
+        for (final line in <int>{for (final t in ts) t.line}) ...<String>[
+          '-L',
+          '$line,$line',
+        ],
+        '--',
+        path,
+      ], timeout: const Duration(minutes: 5));
+      if (r == null || r.exitCode != 0) continue;
+      final writers = <int, String>{
+        for (final m in RegExp(
+          r'^([0-9a-f]{40}) \d+ (\d+)',
+          multiLine: true,
+        ).allMatches(r.stdout as String))
+          int.parse(m[2]!): m[1]!.startsWith('0000000000')
+              ? workingTree
+              : m[1]!,
+      };
+      for (final t in ts) {
+        final writer = writers[t.line];
+        if (writer != null) out[t] = writer;
+      }
+    }
+    return out;
+  }
 }
 
 /// [ref] 指向的提交 sha；解析不了返回 null。
@@ -2494,21 +2701,20 @@ Future<void> cmdRenumber(List<String> args, {BranchScanner? scanner}) async {
   }
   final collided = oldMatches.length > 1;
 
-  // —— 撞号态：按进入基线首父链的先后消歧，改最晚进来的那份；替换范围框在它带进来的改动集。
-  //    作用域算不出来时**必须停**：这时候全仓盲替换会改坏基线上那条合法同号 bug，
+  // —— 撞号态：按进来的先后消歧，改最晚进来的那份；引用逐行按写下它的提交归属。
+  //    历史取不到、或有哪一行判不出归谁时**必须停**：全仓盲替换会改坏另一条合法同号 bug，
   //    而事后 `check` 仍然报通过——静默的二次破坏，比直接失败糟得多。
   var oldPath = oldMatches.first;
-  RenumberScope? scope;
+  final List<String> scanPaths = await residualScanPaths();
+  final refs = scanBugRefs(scanPaths);
+  RefOwners? owners;
   if (collided) {
-    final group = await resolveCollisionGroup(
-      oldNumber,
-      oldMatches,
-      baseRef: baseOpt,
-    );
+    final history = await BugHistory.load(<int, List<String>>{
+      oldNumber: oldMatches,
+    }, baseRef: await requireBaseRef(oldNumber, oldMatches, baseOpt));
+    final group = history.groupOf(oldNumber);
     final mover = group.ranked.last;
     oldPath = mover.path;
-    scope = await scopeForArrival(mover, group.baseRef);
-    requireUsableScope(oldNumber, oldMatches, scope);
     if (group.ranked.length > 2) {
       logWarn(
         '⚠ BUG-${padNum(oldNumber)} 有 ${group.ranked.length} 份同号文件，本次只改最晚进来的'
@@ -2516,10 +2722,10 @@ Future<void> cmdRenumber(List<String> args, {BranchScanner? scanner}) async {
         '其余同号用 `dart run tool/bug.dart settle` 一把收口。',
       );
     }
+    owners = await history.attribute(refs, <int, Set<String>>{
+      oldNumber: <String>{oldPath},
+    });
   }
-  final List<String> foreignBugFiles = oldMatches
-      .where((String p) => p != oldPath)
-      .toList();
 
   if (localBugNumbers().contains(newNumber)) {
     throw BugToolError(
@@ -2547,198 +2753,238 @@ Future<void> cmdRenumber(List<String> args, {BranchScanner? scanner}) async {
     );
   }
 
-  await applyRenumber(
-    oldNumber: oldNumber,
-    newNumber: newNumber,
-    oldPath: oldPath,
-    foreignBugFiles: foreignBugFiles,
-    collisionScope: scope,
+  final blocked = <String>[
+    ...?owners?.blocked[oldNumber],
+    ...unreachableRefs(refs, (await repoScanPaths()).toSet(), (BugRefToken t) {
+      if (t.number != oldNumber) return false;
+      return owners == null || owners.ownerOf(t) == oldPath;
+    }),
+  ];
+  if (blocked.isNotEmpty) {
+    throw BugToolError(
+      'BUG-${padNum(oldNumber)} 一处未改：下面这些引用改不了，改号会留下残留——'
+      '人工处理后重跑：\n  ${blocked.join('\n  ')}',
+    );
+  }
+  await applyRenumbers(
+    <RenumberMove>[
+      RenumberMove(
+        oldNumber,
+        newNumber,
+        oldPath,
+        others: oldMatches.where((String p) => p != oldPath).toList(),
+      ),
+    ],
+    refs: refs,
+    scanPaths: scanPaths,
+    owners: owners,
     dryRun: dryRun,
   );
 }
 
-/// 撞号态下作用域必须可用且非空；否则抛错（提示 `--base`），绝不退回全仓盲替换。
-void requireUsableScope(
-  int number,
-  List<String> candidates,
-  RenumberScope scope,
-) {
-  if (scope.usable) return;
-  throw BugToolError(
-    'BUG-${padNum(number)} 撞号：$bugsDir/ 里有 ${candidates.length} 份同号文件'
-    '（${candidates.join('、')}）。撞号意味着基线上本来就有一条合法的同号 bug，'
-    '此时**必须**把替换范围限定在要改号那份带进来的文件集里，但算不出来：'
-    '${scope.available ? '作用域为空（相对 ${scope.baseRef} 没有任何改动？）' : scope.detail}。'
-    '用 `--base <ref>` 指定基线后重试（如 `--base origin/develop`）。',
-  );
+/// 一次改号：[docPath] 这份文档连同归它的引用从 [oldNumber] 改成 [newNumber]。
+/// [others] 是同号的其它文档（一律不碰），号唯一时为空。
+class RenumberMove {
+  RenumberMove(
+    this.oldNumber,
+    this.newNumber,
+    this.docPath, {
+    this.others = const <String>[],
+  });
+
+  final int oldNumber;
+  final int newNumber;
+  final String docPath;
+  final List<String> others;
 }
 
-/// renumber 的落盘部分（`renumber` 与 `settle` 共用）：在已经消歧好的前提下，把 [oldPath]
-/// 这份 bug 文件及其引用从 [oldNumber] 改到 [newNumber]，并做两道自校验。不写索引：
-/// 站在基线分支尖端的 `settle` 收口完再整体 reindex（见文件头）。
+/// [refs] 里该改（[mine]）但替换侧改不到的引用：替换侧的扫描器（[repoScanPaths]）跳过的
+/// 文件（不在 [reachable] 里），或不是 UTF-8 的文件。两套枚举各走各的，漏了就在动手前报出来。
+List<String> unreachableRefs(
+  Map<String, List<BugRefToken>> refs,
+  Set<String> reachable,
+  bool Function(BugRefToken) mine,
+) {
+  bool canRewrite(String path) {
+    if (!reachable.contains(path)) return false;
+    try {
+      File(repoPath(path)).readAsStringSync();
+      return true;
+    } on FileSystemException {
+      return false; // 非 UTF-8
+    }
+  }
+
+  return <String>[
+    for (final MapEntry(key: path, value: tokens) in refs.entries)
+      if (tokens.any((BugRefToken t) => t.line > 0 && mine(t)) &&
+          !canRewrite(path))
+        for (final t in tokens)
+          if (t.line > 0 && mine(t))
+            '${t.where}: ${clipLine(t.text.trim())}\n      替换侧读不了这个文件（按扩展名 / 编码跳过）',
+  ];
+}
+
+/// 落盘（`renumber` 与 `settle` 共用）：一批改号一起改、一起自校验，不写索引（站在基线分支
+/// 尖端的 `settle` 收口完再整体 reindex，见文件头）。
 ///
-/// [collisionScope] 非 null 即撞号态：替换范围限定在它里面，[foreignBugFiles]（同号的
-/// 其它 bug 文件）与范围外文件一律不碰、改号前后断言一字未变。null 表示 old 号唯一、全仓替换。
-/// 目标号是否已被占用由调用方校验。
-Future<void> applyRenumber({
-  required int oldNumber,
-  required int newNumber,
-  required String oldPath,
-  required List<String> foreignBugFiles,
-  required RenumberScope? collisionScope,
+/// [refs] 是动手前全部引用的扫描结果；[owners] 非 null 即撞号态，只改归属于各 [RenumberMove]
+/// 那份文档的引用，null 表示旧号唯一、它的引用全改。目标号是否已被占用由调用方校验。
+Future<void> applyRenumbers(
+  List<RenumberMove> moves, {
+  required Map<String, List<BugRefToken>> refs,
+  required List<String> scanPaths,
+  required RefOwners? owners,
   required bool dryRun,
 }) async {
-  final bool collided = collisionScope != null;
-  final RenumberScope scope =
-      collisionScope ?? RenumberScope.unavailable('old 号唯一，无需框范围');
-
-  // —— 框定替换范围。
-  //    · 索引 docs/BUGS.md 的生成区（marker 之间）永远不碰：它是派生物，只由 develop
-  //      尖端上的 settle 重建；撞号态下它同时含 base 侧那条的行。替换、范围外指纹、残留
-  //      校验三处都经 [scanViewOf]，同一份扫描面；索引头部手写说明照扫。
-  //    · 别人的同号 bug 文件永远排除：绝不改不是自己引入的那条。
-  final allPaths = await repoScanPaths();
-  final Set<String> foreignSet = foreignBugFiles.map(normalizeRelPath).toSet();
-  bool inScope(String p) => !collided || scope.contains(p);
-  bool isForeign(String p) => foreignSet.contains(normalizeRelPath(p));
-
-  final List<String> effectivePaths = allPaths
-      .where((String p) => inScope(p) && !isForeign(p))
-      .toList();
-  // 范围外文件（改号前后必须一字不变）。
-  // 刻意**不**由 effectivePaths 取反算出来——那样一旦替换范围被改宽，守卫会跟着一起
-  // 缩小、失去作用（变异实测抓到过）。两个集合各自独立地从 scope / foreign 判据算出，
-  // 互为补集，替换范围漏了什么，守卫就一定看得见。
-  final List<String> outsidePaths = allPaths
-      .where((String p) => !inScope(p) || isForeign(p))
-      .toList();
-
-  if (collided) {
-    logWarn(
-      '⚠ 撞号态：BUG-${padNum(oldNumber)} 在 $bugsDir/ 有 ${foreignBugFiles.length + 1} 份同号文件。'
-      '本次只改「$oldPath」以及 ${scope.originNote} ${scope.paths.length} 个文件；'
-      '${foreignBugFiles.join('、')} 及范围外 ${outsidePaths.length} 个文件一律不碰。',
-    );
-    logWarn(
-      '⚠ 范围内若有指向**别人那条** BUG-${padNum(oldNumber)} 的引用，工具无法从文本上分辨，'
-      '会一并改掉——先跑 `--dry-run` 逐行过一遍。',
-    );
+  final byDoc = <String, RenumberMove>{for (final m in moves) m.docPath: m};
+  final byNumber = <int, RenumberMove>{for (final m in moves) m.oldNumber: m};
+  RenumberMove? moveOf(BugRefToken t) {
+    if (owners == null) return byNumber[t.number];
+    final owner = owners.ownerOf(t);
+    return owner == null ? null : byDoc[owner];
   }
 
-  final plan = await buildRenumberPlan(
-    oldNumber,
-    newNumber,
-    paths: effectivePaths,
-  );
-  for (final r in plan.renames) {
-    if (File(repoPath(r.to)).existsSync()) {
-      throw BugToolError('目标文件已存在：${r.to}——换一个号');
+  String rewrite(String text, Iterable<BugRefToken> tokens) {
+    var out = text;
+    for (final t in tokens.toList().reversed) {
+      final to = moveOf(t);
+      if (to == null) continue;
+      out =
+          out.substring(0, t.start + 4) + // `BUG-` / `bug_` 原样留着
+          padNum(to.newNumber) +
+          out.substring(t.end);
+    }
+    return out;
+  }
+
+  // —— 计划：哪些文件的哪几行、哪些文件名要改；其余引用原样。
+  final edits = <String, Map<int, List<BugRefToken>>>{};
+  final renames = <String, String>{};
+  for (final MapEntry(key: path, value: tokens) in refs.entries) {
+    if (!tokens.any((BugRefToken t) => moveOf(t) != null)) continue;
+    for (final t in tokens.where((BugRefToken t) => t.line > 0)) {
+      if (moveOf(t) == null) continue;
+      ((edits[path] ??= <int, List<BugRefToken>>{})[t.line] ??= <BugRefToken>[])
+          .add(t);
+    }
+    final inName = tokens.where((BugRefToken t) => t.line == 0);
+    final name = rewrite(baseName(path), inName);
+    if (name != baseName(path)) {
+      renames[path] =
+          path.substring(0, path.length - baseName(path).length) + name;
     }
   }
-  if (plan.edits.isEmpty && plan.renames.isEmpty) {
-    throw BugToolError('没扫到任何 BUG-${padNum(oldNumber)} 引用（$oldPath 也没匹配？）——中止');
+  for (final to in renames.values) {
+    if (File(repoPath(to)).existsSync()) {
+      throw BugToolError('目标文件已存在：$to——换一个号');
+    }
   }
 
-  if (dryRun) {
-    logOut(
-      '[dry-run] BUG-${padNum(oldNumber)} → BUG-${padNum(newNumber)}：'
-      '${plan.edits.length} 处引用 / ${plan.renames.length} 个文件改名（未落盘）',
-    );
-    if (collided) {
-      logOut(
-        '[dry-run] 作用域：${scope.originNote} '
-        '${scope.paths.length} 个文件；不碰 ${foreignBugFiles.join('、')}',
+  for (final m in moves) {
+    final lines = <String>[];
+    var count = 0;
+    for (final MapEntry(key: path, value: byLine) in edits.entries) {
+      for (final MapEntry(key: line, value: tokens) in byLine.entries) {
+        final mine = tokens.where((BugRefToken t) => moveOf(t) == m);
+        if (mine.isEmpty) continue;
+        count += mine.length;
+        final text = tokens.first.text;
+        lines
+          ..add('  改内容 $path:$line')
+          ..add('    -${clipLine(text)}')
+          ..add('    +${clipLine(rewrite(text, tokens))}');
+      }
+    }
+    final renamed = <String>[
+      for (final MapEntry(key: from, value: to) in renames.entries)
+        if (refs[from]!.any((BugRefToken t) => t.line == 0 && moveOf(t) == m))
+          '  改名   $from  →  $to',
+    ];
+    if (count == 0 && renamed.isEmpty) {
+      throw BugToolError(
+        '没扫到任何 BUG-${padNum(m.oldNumber)} 引用（${m.docPath} 也没匹配？）——中止',
       );
     }
-    for (final r in plan.renames) {
-      logOut('  改名   ${r.from}  →  ${r.to}');
-    }
-    for (final e in plan.edits) {
-      logOut('  改内容 ${e.path}:${e.line}');
-      logOut('    -${clipLine(e.before)}');
-      logOut('    +${clipLine(e.after)}');
-    }
+    logOut(
+      '${dryRun ? '[dry-run] ' : ''}BUG-${padNum(m.oldNumber)} → BUG-${padNum(m.newNumber)}：'
+      '$count 处引用 / ${renamed.length} 个文件改名${dryRun ? '（未落盘）' : ''}'
+      '${m.others.isEmpty ? '' : '；不碰 ${m.others.join('、')} 及归它们的引用'}',
+    );
+    renamed.forEach(logOut);
+    if (dryRun) lines.forEach(logOut);
+  }
+  if (dryRun) {
     logOut('[dry-run] 未写任何文件；去掉 --dry-run 才真正执行');
     return;
   }
 
-  // —— 事后守卫的基线：范围外每个文件的 BUG-<old> 指纹。
-  final Map<String, String> outsideBefore = bugRefFingerprint(
-    oldNumber,
-    outsidePaths,
-  );
-
-  // —— 落盘：先改内容，再改名（改名后路径变了，内容已改完不受影响）。
-  final re = bugRefPattern(oldNumber);
-  final newPad = padNum(newNumber);
-  final touched = plan.edits.map((BugRefEdit e) => e.path).toSet();
-  for (final path in touched) {
+  // —— 落盘：先改内容，再改名。
+  for (final MapEntry(key: path, value: byLine) in edits.entries) {
     final f = File(repoPath(path));
-    final content = f.readAsStringSync();
-    f.writeAsStringSync(replaceRefsInScanView(path, content, re, newPad));
+    final lines = f.readAsStringSync().split('\n');
+    for (final MapEntry(key: line, value: tokens) in byLine.entries) {
+      final text = tokens.first.text;
+      final current = lines[line - 1];
+      if (!current.startsWith(text)) {
+        throw BugToolError('$path:$line 在改号期间被别人改过，中止');
+      }
+      lines[line - 1] = rewrite(text, tokens) + current.substring(text.length);
+    }
+    f.writeAsStringSync(lines.join('\n'));
   }
-  for (final r in plan.renames) {
-    await renameTracked(r.from, r.to);
+  for (final MapEntry(key: from, value: to) in renames.entries) {
+    await renameTracked(from, to);
   }
 
-  // —— 守卫①：范围外文件一字未变。撞号时 base 侧那条合法同号 bug 就在这里面；
-  //    这是把「静默的二次破坏」变成「显式失败」的那道断言。
-  final Map<String, String> outsideAfter = bugRefFingerprint(
-    oldNumber,
-    outsidePaths,
-  );
-  final drift = <String>[];
-  for (final key in <String>{...outsideBefore.keys, ...outsideAfter.keys}) {
-    final before = outsideBefore[key];
-    final after = outsideAfter[key];
-    if (before != after) drift.add('$key：$before → $after');
+  // —— 自校验：重新扫一遍，每个文件里每一处引用（含不归这次改号管的、别的号的）都必须恰好
+  //    等于「计划要改的改了、其余一字未变」。多一处是误伤，少一处是残留。
+  List<String> layout(
+    Iterable<BugRefToken> tokens,
+    int? Function(int, BugRefToken) numberOf,
+  ) {
+    final out = <String>[];
+    var i = 0;
+    for (final t in tokens) {
+      final where = t.line == 0 ? '文件名' : '第 ${t.line} 行';
+      out.add('$where BUG-${padNum(numberOf(i++, t)!)}');
+    }
+    return out;
   }
-  if (drift.isNotEmpty) {
-    throw BugToolError(
-      '🔴 改号误伤了范围外文件（本该一字不变），请立刻 `git checkout --` 回滚这些文件：\n  '
-      '${drift.join('\n  ')}',
+
+  final after = scanBugRefs(
+    scanPaths.map((String p) => renames[p] ?? p).toList(),
+  );
+  final wrong = <String>[];
+  for (final MapEntry(key: path, value: tokens) in refs.entries) {
+    final now = renames[path] ?? path;
+    final expected = layout(
+      tokens,
+      (int _, BugRefToken t) => moveOf(t)?.newNumber ?? t.number,
     );
+    final actual = layout(
+      after.remove(now) ?? const <BugRefToken>[],
+      (int _, BugRefToken t) => t.number,
+    );
+    for (var i = 0; i < math.max(expected.length, actual.length); i++) {
+      final e = i < expected.length ? expected[i] : '（无）';
+      final a = i < actual.length ? actual[i] : '（无）';
+      if (e != a) wrong.add('$now：应为 $e，实际 $a');
+    }
   }
-
-  // —— 守卫②：自校验旧号在**本次范围内**零残留。撞号态下范围外还留着别人那条的
-  //    BUG-<old>，那是合法的，不算残留。
-  //    范围里的路径要按改名结果映射一次，否则改完名的文件会因「旧路径已不存在」被跳过、
-  //    残留检查形同虚设。
-  //    🔴 范围**必须独立于 repoScanPaths 算**：effectivePaths ＝ repoScanPaths ∩ scope，
-  //    拿它当自校验范围就把扫描器的盲区一并继承过来，守卫又和 bug 同盲。这里直接取
-  //    git diff 出来的 scope.paths，只剔掉索引与别人那条 bug 文件。
-  final Map<String, String> renameMap = <String, String>{
-    for (final r in plan.renames) normalizeRelPath(r.from): r.to,
-  };
-  String afterRename(String p) => renameMap[normalizeRelPath(p)] ?? p;
-  final residual = await findResidualRefs(
-    oldNumber,
-    paths: collided
-        ? scope.paths
-              .where((String p) => !isForeign(p))
-              .map(afterRename)
-              .toList()
-        : null,
-  );
-  if (residual.isNotEmpty) {
+  for (final path in after.keys) {
+    wrong.add('$path：凭空多出 BUG 引用');
+  }
+  if (wrong.isNotEmpty) {
     throw BugToolError(
-      '改号后仍有 BUG-${padNum(oldNumber)} 残留，请人工处理：\n  '
-      '${residual.join('\n  ')}',
+      '🔴 改号后与计划不符（残留或误伤），请立刻 `git checkout --` 回滚：\n  '
+      '${wrong.join('\n  ')}',
     );
   }
   logOut(
-    'renumber 完成：BUG-${padNum(oldNumber)} → BUG-${padNum(newNumber)}'
-    '（${plan.edits.length} 处引用 / ${plan.renames.length} 个文件改名，自校验零残留）',
+    'renumber 完成：${moves.length} 份改号、${edits.length} 个文件改了内容、'
+    '${renames.length} 个文件改名，自校验零残留，其余引用一字未变',
   );
-  if (collided) {
-    logOut(
-      '  撞号态：范围外 ${outsidePaths.length} 个文件已断言一字未变'
-      '（其中 ${outsideBefore.length} 个仍合法引用 BUG-${padNum(oldNumber)}）',
-    );
-  }
-  for (final r in plan.renames) {
-    logOut('  ${r.from} → ${r.to}');
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2746,11 +2992,11 @@ Future<void> applyRenumber({
 // ---------------------------------------------------------------------------
 
 /// 守卫：校验 per-file 不变式；[index] 为 true 时另查索引与 docs/bugs/ 逐字同步。
-/// 返回非 0 表示有问题。
+/// 返回非 0 表示有问题。[unsettled] 是这次 settle 已经报过没收口的号，不重复判红。
 ///
 /// 索引同步只在 develop 尖端上有意义（settle 收口完自己查，`check --index`）：PR 分支上的
 /// 索引区按设计停在分叉点（见文件头），与分支上新增 / 改名的 bug 文件本来就对不上。
-int cmdCheck({bool index = false}) {
+int cmdCheck({bool index = false, Set<int> unsettled = const <int>{}}) {
   var ok = true;
   // 1) docs/BUGS.md 不应再含任何 `## BUG-` 标题（全部已 per-file）。
   final indexContent = File(repoPath(indexFile)).readAsStringSync();
@@ -2770,7 +3016,7 @@ int cmdCheck({bool index = false}) {
   for (final e in entries) {
     final prev = byNum[e.number];
     if (prev != null) {
-      if (index) {
+      if (index && !unsettled.contains(e.number)) {
         logWarn(
           '✗ 号撞了：BUG-${e.paddedNum} 出现在 $prev 与 ${e.fileName}'
           '（develop 尖端上 settle 收口后不应还有撞号）',
@@ -3022,14 +3268,15 @@ void requireDisjointGroups(Map<int, List<String>> groups) {
 /// 合并收口：每组同号文件里**最早进入基线首父链**的那份保留原号，其余依次改到下一个空号，
 /// 再重建索引。同一个号有几份就改几份，一次跑完。
 ///
-/// 判据只看 git 历史本身（[resolveCollisionGroup]），不依赖「push 之前是哪个 sha」：
+/// 判据只看 git 历史本身（[BugHistory]），不依赖「push 之前是哪个 sha」：
 ///   · 本地：把基线（默认 origin/develop）合进来或 rebase 之后跑；还没进基线的那份最晚，改它。
 ///     基线**自身**的撞号（两份都已在基线上）不在本地改——那归 develop 上的 settle，两边各改
 ///     一次同一个文件会在合并时撞成 rename/rename 冲突。
 ///   · CI：`bug-number-settle.yml` 站在最新的 develop 尖端上跑（HEAD == 基线），基线自身的
 ///     撞号一并收口；被 concurrency 取消、乱序的 run 留下的撞号也在这里收掉。
 /// 新号取「本地 + 基线 + （`--scan` 时）全部分支 / 工作区」已占最大号之后。
-/// 作用域与自校验全部复用 renumber 撞号态（[applyRenumber]），没有第二套逻辑。
+/// 引用归属与自校验全部复用 renumber 撞号态（[BugHistory.attribute] / [applyRenumbers]），
+/// 没有第二套逻辑。哪一组判不出来就那一组不动，返回 [settleIncompleteExitCode]。
 /// 索引只在站在基线分支（develop）尖端时重建（develop 上的 CI，见文件头）：PR 分支上 settle 不写索引。
 Future<int> cmdSettle(List<String> args, {BranchScanner? scanner}) async {
   String? baseOpt;
@@ -3071,26 +3318,63 @@ Future<int> cmdSettle(List<String> args, {BranchScanner? scanner}) async {
       '（试过 ${baseOpt ?? defaultBaseRefCandidates.join(' / ')}）——用 `--base <ref>` 指定',
     );
   }
-  final positions = await firstParentPositions(baseRef);
-  if (positions == null) {
-    throw BugToolError(
-      'settle：读不到基线 $baseRef 的首父链（git rev-list --first-parent 失败）',
-    );
-  }
-  // 先把每组的先后全部排好（只读 git 历史与磁盘现状），再动手改；任何一组判不出先后
-  // 就整体退出，不做半截收口。
-  final ordered = <CollisionGroup>[];
-  for (final entry in groups.entries) {
-    ordered.add(
-      await resolveCollisionGroup(
-        entry.key,
-        entry.value,
-        baseRef: baseRef,
-        positions: positions,
-      ),
-    );
-  }
   final atTip = await headIsAt(baseRef);
+  final history = await BugHistory.load(groups, baseRef: baseRef);
+
+  // 先把每组的先后和每处引用的归属全部判好（只读 git 历史与磁盘现状），再动手改。判不出的
+  // 那组整组不动、列出来，别的组照收：一组卡住不该让后面的撞号和索引一起停摆。
+  final failures = <int, String>{};
+  final ordered = <CollisionGroup>[];
+  final movers = <int, List<BugFileArrival>>{};
+  var deferred = 0;
+  for (final number in groups.keys) {
+    final CollisionGroup group;
+    try {
+      group = history.groupOf(number);
+    } on BugToolError catch (e) {
+      failures[number] = e.message;
+      continue;
+    }
+    ordered.add(group);
+    for (final mover in group.movers) {
+      if (mover.onBase && !atTip) {
+        deferred++;
+        logWarn(
+          '⚠ ${mover.path} 已在基线 $baseName 上（${mover.note}）：这是基线自身的撞号，'
+          '归 develop 上的 settle 收口，本地不改',
+        );
+        continue;
+      }
+      (movers[number] ??= <BugFileArrival>[]).add(mover);
+    }
+  }
+  final scanPaths = await residualScanPaths();
+  final refs = scanBugRefs(scanPaths);
+  final owners = await history.attribute(refs, <int, Set<String>>{
+    for (final MapEntry(key: n, value: ms) in movers.entries)
+      n: <String>{for (final m in ms) m.path},
+  });
+  final reachable = (await repoScanPaths()).toSet();
+  final moving = <String>{
+    for (final ms in movers.values)
+      for (final m in ms) m.path,
+  };
+  for (final number in movers.keys.toList()) {
+    final blocked = <String>[
+      ...?owners.blocked[number],
+      ...unreachableRefs(
+        refs,
+        reachable,
+        (BugRefToken t) =>
+            t.number == number && moving.contains(owners.ownerOf(t)),
+      ),
+    ];
+    if (blocked.isEmpty) continue;
+    movers.remove(number);
+    failures[number] =
+        'BUG-${padNum(number)} 整组未改：下面这些引用定不下来（把它写明成 `BUG-N-<slug>`、'
+        '或人工改成新号提交后，下一次 settle 就能收）：\n    ${blocked.join('\n    ')}';
+  }
 
   final base = await baseBugNumbers(baseRef: baseRef);
   final scan = (scanner != null || wantScan)
@@ -3108,27 +3392,15 @@ Future<int> cmdSettle(List<String> args, {BranchScanner? scanner}) async {
   logOut(
     'settle：${groups.length} 个号撞了（${groups.keys.map(padNum).join('、')}），'
     '基线 $baseName@${shortSha(baseRef)}${atTip ? '（HEAD 就在基线尖端）' : ''}；'
-    '每组最早进入基线首父链的保留，'
-    '其余从 BUG-${padNum(next)} 起依次改号',
+    '每组最早进来的保留，其余从 BUG-${padNum(next)} 起依次改号',
   );
 
-  var deferred = 0;
+  final moves = <RenumberMove>[];
   for (final group in ordered) {
     logOut(
       '  BUG-${padNum(group.number)}：保留 ${group.keeper.path}（${group.keeper.note}）',
     );
-    final paths = group.ranked.map((BugFileArrival a) => a.path).toList();
-    for (final mover in group.movers) {
-      if (mover.onBase && !atTip) {
-        deferred++;
-        logWarn(
-          '⚠ ${mover.path} 已在基线 $baseName 上（${mover.note}）：这是基线自身的撞号，'
-          '归 develop 上的 settle 收口，本地不改',
-        );
-        continue;
-      }
-      final scope = await scopeForArrival(mover, baseRef);
-      requireUsableScope(group.number, paths, scope);
+    for (final mover in movers[group.number] ?? const <BugFileArrival>[]) {
       // 改号的目标也走本机预留：否则会改到邻居工作区刚 `new` 出来、还没提交的号上。
       // 演练不写回计数：dry-run 打印的目标号与紧接着正式跑取到的号一致。
       final target = await allocateBugNumber(next - 1, reserve: !dryRun);
@@ -3136,15 +3408,27 @@ Future<int> cmdSettle(List<String> args, {BranchScanner? scanner}) async {
       logOut(
         '  BUG-${padNum(group.number)}：${mover.path}（${mover.note}）→ BUG-${padNum(target)}',
       );
-      await applyRenumber(
-        oldNumber: group.number,
-        newNumber: target,
-        oldPath: mover.path,
-        foreignBugFiles: paths.where((String p) => p != mover.path).toList(),
-        collisionScope: scope,
-        dryRun: dryRun,
+      moves.add(
+        RenumberMove(
+          group.number,
+          target,
+          mover.path,
+          others: <String>[
+            for (final a in group.ranked)
+              if (a.path != mover.path) a.path,
+          ],
+        ),
       );
     }
+  }
+  if (moves.isNotEmpty) {
+    await applyRenumbers(
+      moves,
+      refs: refs,
+      scanPaths: scanPaths,
+      owners: owners,
+      dryRun: dryRun,
+    );
   }
   if (deferred > 0) {
     logWarn(
@@ -3152,12 +3436,25 @@ Future<int> cmdSettle(List<String> args, {BranchScanner? scanner}) async {
       '等 develop 上的 settle 收口后再把 develop 合进来',
     );
   }
-  if (dryRun) return 0;
+  if (failures.isNotEmpty) {
+    logWarn(
+      '✗ ${failures.length} 组没收口（其余 ${movers.length} 组已处理）：\n'
+      '${failures.values.join('\n')}',
+    );
+  }
+  if (dryRun) return failures.isEmpty ? 0 : settleIncompleteExitCode;
   // 改号全部落盘后整体重建一次索引——只在基线分支的尖端（develop 上的 CI）；PR 分支不写索引。
+  // 有几组没收口也照建：索引按文件列，同号两行都在，不该让它们拖着别的条目进不了索引。
   final bool onBase = await standsOnBase(baseName);
   if (onBase) cmdReindex();
-  return cmdCheck(index: onBase);
+  final code = cmdCheck(index: onBase, unsettled: failures.keys.toSet());
+  if (code != 0) return code;
+  return failures.isEmpty ? 0 : settleIncompleteExitCode;
 }
+
+/// `settle` 收了能收的、还剩判不出的：工作区是自洽的，可以提交，但不算成功。
+/// 与 1（出错，结果不能用）分开，develop 上的 workflow 靠它先提交、再判红。
+const int settleIncompleteExitCode = 3;
 
 const String usage =
     '用法：dart run tool/bug.dart <new|settle|renumber|reindex|migrate|check> ...\n'
@@ -3181,10 +3478,10 @@ const String usage =
     '取号不加锁、默认也不遍历其它分支 / 工作区（那要 fetch + 扫上千个 ref，且仍防不住同一秒\n'
     '取号）。并发撞号在合并点收口：把基线合进来后跑 `settle`；develop 收到 push 时\n'
     '`.github/workflows/bug-number-settle.yml` 在最新的 develop 尖端上跑并提交（推送被拒就整轮重算）。\n'
-    '先后只看 `git log --first-parent --diff-filter=A`：最早进入基线首父链的那份保留原号，\n'
+    '先后只看 git 历史：最早进入基线首父链的那份保留原号，同一次集成合并带进来的按合并内部\n'
+    '各分支的先后；某组判不出来时别的组照收，退出码 3；\n'
     '不依赖 push 前的 sha，被取消 / 乱序的 run 留下的撞号由下一次一并收口。\n'
-    'renumber 在撞号态下改最晚进来的那份，替换范围框到它带进来的改动集（已在基线上 = 它进入\n'
-    '首父链的那个提交；还没进基线 = merge-base 之后本改动引入的文件集），并断言范围外文件\n'
+    'renumber 在撞号态下改最晚进来的那份；引用按写下那一行的提交逐行归属，并断言其余引用\n'
     '一字未变；base 默认取 origin/develop，用 --base 覆盖。';
 
 Future<void> main(List<String> args) => runZoned(

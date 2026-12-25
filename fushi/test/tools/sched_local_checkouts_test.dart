@@ -1,4 +1,5 @@
 // tests-for-changes: fushi/tool/sched/sched_local_checkouts.dart
+// tests-for-changes: fushi/tool/sched/sched_checkout_records.dart
 // The checkouts of this machine's own for local test batches: which one a
 // batch gets, when one has to be got ready, and above all what may be
 // deleted -- never a directory the pool did not make, nor anything a link in
@@ -9,6 +10,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_checkout_records.dart';
 import '../../tool/sched/sched_local_checkouts.dart';
 import '../../tool/sched/sched_local_runner.dart';
 

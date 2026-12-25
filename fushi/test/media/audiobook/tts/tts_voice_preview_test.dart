@@ -9,7 +9,7 @@ import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
-/// BUG-6472：试听时播放器打不开文件，界面却说「语音服务返回的音频无效」，日志里也
+/// BUG-6831：试听时播放器打不开文件，界面却说「语音服务返回的音频无效」，日志里也
 /// 什么都没有，把排查引向了合成引擎。
 
 class _MemoryPrefs implements PrefStore {

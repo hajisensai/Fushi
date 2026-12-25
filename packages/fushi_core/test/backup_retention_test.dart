@@ -55,7 +55,7 @@ void main() {
     expect(kept.length, lessThan(25));
   });
 
-  // BUG-6442：真实使用是「写一份、修剪一次」反复来，一次性给满 120 天的列表看不出周档 /
+  // BUG-6801：真实使用是「写一份、修剪一次」反复来，一次性给满 120 天的列表看不出周档 /
   // 月档攒不攒得下来。
   test('每天写一份、修剪一次，跑一年：每周档、每月档始终都有', () {
     Set<int> blocks(List<DateTime> kept, DateTime at, int days) => <int>{

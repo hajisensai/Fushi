@@ -18,7 +18,7 @@ import 'package:test/test.dart';
 
 import 'command_harness.dart';
 
-/// 整机备份 / 还原在几种常见部署下的缺口（BUG-6491）：受管区域是目录链接、`data_dir` 是挂载点、
+/// 整机备份 / 还原在几种常见部署下的缺口（BUG-6858）：受管区域是目录链接、`data_dir` 是挂载点、
 /// 大量 0600 文件、还原后装回旧版、下载来的模型。
 void main() {
   late CommandHarness h;
@@ -919,7 +919,7 @@ void main() {
       expect(Directory(data('pre-restore/x')).existsSync(), isFalse);
     });
 
-    // BUG-6440 × BUG-6491：回收器靠「库是什么时候被换掉的」放过原地留下的文件，旧数据换了位置也要认得出来。
+    // BUG-6440-managed-sweep-deletes-user-files × BUG-6858-server-backup-restore-gaps：回收器靠「库是什么时候被换掉的」放过原地留下的文件，旧数据换了位置也要认得出来。
     test('不带文档库的备份还原后：还原之前就在的文件不被当孤儿收走，之后的孤儿照收', () async {
       await create();
       final File zip = await create(args: <String>['--no-documents']);

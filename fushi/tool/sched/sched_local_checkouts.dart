@@ -40,6 +40,7 @@ import 'dart:io';
 import '../test_flow/heavy_worktree_key.dart' show heavyWorktreeKey;
 import '../test_flow/sha256_hex.dart';
 import '../test_flow/step_processes.dart';
+import 'sched_checkout_records.dart';
 import 'sched_launch.dart' show schedLockKey, schedProcessLocks, schedTryLock;
 import 'sched_local_runner.dart';
 import 'sched_proc.dart';
@@ -61,40 +62,6 @@ const int kSchedCheckoutFailures = 2;
 /// reports every 30 s); these only catch the watch itself hanging.
 const Duration kSchedCheckoutStall = Duration(minutes: 10);
 const Duration kSchedCheckoutCeiling = Duration(minutes: 100);
-
-/// What getting a checkout ready takes, here at 100 % CPU (2026-12-25): one
-/// made for another tree 46 to 90 s, a new one 320 to 390 s.
-const int kSchedCheckoutPrepareMs = 90 * 1000;
-const int kSchedCheckoutMakeMs = 380 * 1000;
-
-/// How long the next batch waits for its checkout of [tree] while [inUse] of
-/// those under [heavyDir] are taken: nothing when one that is ready is left.
-int schedCheckoutPrepareMs(
-  Directory heavyDir, {
-  required String tree,
-  required int inUse,
-}) {
-  int made = 0;
-  int ready = 0;
-  final Directory pools = Directory('${heavyDir.path}/checkouts');
-  if (pools.existsSync()) {
-    for (final FileSystemEntity pool in pools.listSync(followLinks: false)) {
-      if (pool is! Directory) continue;
-      for (final FileSystemEntity f in pool.listSync(followLinks: false)) {
-        if (f is! File || !f.path.endsWith('.json')) continue;
-        final _Record? r = _Record.read(f);
-        if (r == null) continue;
-        made++;
-        if (r.tree == tree) ready++;
-      }
-    }
-  }
-  return ready > inUse
-      ? 0
-      : made > inUse
-      ? kSchedCheckoutPrepareMs
-      : kSchedCheckoutMakeMs;
-}
 
 /// Getting a checkout ready failed.
 class SchedCheckoutError implements Exception {
@@ -143,55 +110,6 @@ typedef SchedCheckoutPreparer =
       required void Function(String line) log,
     });
 
-/// What <n>.json says.
-class _Record {
-  const _Record({
-    required this.root,
-    required this.tree,
-    required this.failed,
-    required this.used,
-  });
-
-  final String root;
-  final String? tree;
-  final int failed;
-  final DateTime used;
-
-  static _Record? read(File f) {
-    try {
-      final Object? j = jsonDecode(f.readAsStringSync());
-      if (j is! Map<String, Object?>) return null;
-      final Object? root = j['root'];
-      final Object? tree = j['tree'];
-      final Object? used = j['usedMs'];
-      if (root is! String || used is! int) return null;
-      return _Record(
-        root: root,
-        tree: tree is String ? tree : null,
-        failed: j['failed'] is int ? j['failed']! as int : 0,
-        used: DateTime.fromMillisecondsSinceEpoch(used),
-      );
-    } on FileSystemException {
-      return null;
-    } on FormatException {
-      return null;
-    }
-  }
-
-  void write(File f) {
-    final File next = File('${f.path}.new')
-      ..writeAsStringSync(
-        jsonEncode(<String, Object?>{
-          'root': root,
-          'tree': tree,
-          'failed': failed,
-          'usedMs': used.millisecondsSinceEpoch,
-        }),
-      );
-    next.renameSync(f.path);
-  }
-}
-
 /// The pool; see the file comment.
 class SchedLocalCheckouts implements SchedLocalCopies {
   SchedLocalCheckouts({
@@ -236,7 +154,7 @@ class SchedLocalCheckouts implements SchedLocalCopies {
   /// and there is a real directory at it (no link) or nothing.
   bool _isOurs(int n) {
     final String root = _root(n);
-    if (_Record.read(_record(n))?.root != root) return false;
+    if (SchedCheckoutRecord.read(_record(n))?.root != root) return false;
     return switch (FileSystemEntity.typeSync(root, followLinks: false)) {
       FileSystemEntityType.notFound || FileSystemEntityType.directory => true,
       _ => false,
@@ -258,12 +176,12 @@ class SchedLocalCheckouts implements SchedLocalCopies {
   /// The numbers to try, in order: the ones ready for [tree], the others by
   /// last use, then the ones still to be made.
   List<int> _order() {
-    final Map<int, _Record> made = <int, _Record>{
-      for (int n = 0; n < most; n++) n: ?_Record.read(_record(n)),
+    final Map<int, SchedCheckoutRecord> made = <int, SchedCheckoutRecord>{
+      for (int n = 0; n < most; n++) n: ?SchedCheckoutRecord.read(_record(n)),
     };
     int rank(int n) => switch (made[n]) {
       null => 2,
-      final _Record r => r.tree == tree ? 0 : 1,
+      final SchedCheckoutRecord r => r.tree == tree ? 0 : 1,
     };
     return <int>[for (int n = 0; n < most; n++) n]..sort((int a, int b) {
       final int c = rank(a).compareTo(rank(b));
@@ -296,7 +214,9 @@ class SchedLocalCheckouts implements SchedLocalCopies {
           continue;
         }
         // Read under the lock: another job may have used it meanwhile.
-        final _Record? was = ours ? _Record.read(_record(n)) : null;
+        final SchedCheckoutRecord? was = ours
+            ? SchedCheckoutRecord.read(_record(n))
+            : null;
         if (was?.tree != tree ||
             !Directory(root).existsSync() ||
             !await clean(root)) {
@@ -347,7 +267,7 @@ class SchedLocalCheckouts implements SchedLocalCopies {
     return null;
   }
 
-  void _write(int n, String? ready, {int failed = 0}) => _Record(
+  void _write(int n, String? ready, {int failed = 0}) => SchedCheckoutRecord(
     root: _root(n),
     tree: ready,
     failed: failed,
@@ -368,7 +288,7 @@ class SchedLocalCheckouts implements SchedLocalCopies {
       final void Function()? release = _lock(n);
       if (release == null) continue;
       try {
-        final _Record? r = _Record.read(e);
+        final SchedCheckoutRecord? r = SchedCheckoutRecord.read(e);
         if (r == null || !_isOurs(n)) continue;
         if (n < most && _now().difference(r.used) < kSchedCheckoutIdle) {
           continue;

@@ -349,7 +349,7 @@ mixin AnkiNoteComposer {
   }
 
   /// 刷新后把选中项对回新清单：真实 id 优先（Anki 里改名也跟得上），名字兜底；旧版存的
-  /// 列表下标不参与比较（[isAnkiListIndexId]，BUG-6451）。
+  /// 列表下标不参与比较（[isAnkiListIndexId]，BUG-6819）。
   @protected
   AnkiDeck selectDeckAfterFetch(List<AnkiDeck> decks, AnkiSettings current) {
     final int? id = current.selectedDeckId;

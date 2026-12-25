@@ -65,6 +65,20 @@ void main() {
       );
     });
 
+    // The suites that compile the app's Java sources lost their Windows pin
+    // on 2026-12-25; a node without a JDK would answer them red.
+    test('a suite that compiles Java needs a JDK, one that only names the '
+        'compiler does not', () {
+      const String compiler = "'java' 'c'";
+      expect(caps('void main() { $launch(jdkTool($compiler), []); }'), <String>{
+        'jdk',
+      });
+      expect(
+        caps('void main() { expect(text, contains($compiler)); }'),
+        isEmpty,
+      );
+    });
+
     test('a helper library import or an indirect marker', () {
       expect(
         caps("import '../helpers/node_runtime.dart'; void main() {}"),
@@ -108,7 +122,7 @@ void main() {
       }
     });
 
-    // BUG-6503: the suite writes none of the words, what it calls does.
+    // BUG-6861: the suite writes none of the words, what it calls does.
     test('what a suite reaches by its imports, by the names it uses', () {
       final Map<String, String> files = <String, String>{
         'fushi/tool/a.dart':
@@ -195,7 +209,7 @@ void main() {
         <String>{'dpapi'},
       );
       // The plugin engine's vault: by the plugin's JavaScript, directly, or
-      // through an engine that runs real ones (BUG-6503).
+      // through an engine that runs real ones (BUG-6861).
       final String set = <String>['fushi', 'credentials', 'set('].join('.');
       for (final String src in <String>[
         "const js = '''async login() { await $set'c', '1'); }''';",
@@ -484,6 +498,108 @@ void main() {
       expect(scanSuiteRequirement("$_testOn('vm')").platforms, isEmpty);
     });
 
+    // 2026-12-25: some 120 suites that run a node script were tied to Windows
+    // by the spelling of a program's file name alone, and a merge gate waited
+    // for the one machine that runs those.
+    group('a check that only spells the host\'s way', () {
+      Set<DistPlatform> pins(String body) =>
+          scanSuiteRequirement('void main() { $body }').platforms;
+      const Set<DistPlatform> win = <DistPlatform>{DistPlatform.windows};
+      const String w = '${_platform}isWindows';
+
+      test('pins to nothing: runInShell, the .exe of one program, the '
+          'separator of a PATH', () {
+        for (final String body in <String>[
+          "f('x', runInShell: $w);",
+          "final String a = $w ? 'tool.exe' : 'tool';",
+          "final String a = !$w ? 'tool' : 'tool.exe';",
+          "for (final n in $w ? <String>['tool.exe', 'tool'] : <String>['tool']) {}",
+          "final String a = $w ? r'C:\\x\\tool.exe' : '/usr/bin/tool';",
+          "final String a = '\$sdk/bin/tool\${$w ? '.exe' : ''}';",
+          "final String a = $w ? 'tool.exe' : ${_platform}isMacOS ? 'tool' : 'tool';",
+          "final String a = $w ? ';' : ':';",
+        ]) {
+          expect(pins(body), isEmpty, reason: body);
+        }
+      });
+
+      test('pins as before: what differs is what is tested', () {
+        for (final String body in <String>[
+          // Two programs, two paths, two codes.
+          "final String a = $w ? 'cmd.exe' : 'sh';",
+          "final String a = $w ? 'ping' : 'sleep';",
+          "final String a = $w ? r'C:\\Media' : '/Media';",
+          'final int a = $w ? 112 : 28;',
+          "final List<String> a = $w ? <String>['tool.exe', '-x'] : <String>['tool'];",
+          "final List<String> a = $w ? <String>['tool.exe', arg] : <String>['tool'];",
+          // More than the name hangs on it.
+          "final String a = b && $w ? 'tool.exe' : 'tool';",
+          "final String a = $w ? 'tool.exe' + b : 'tool';",
+          "final String a = $w ? 'tool.exe' : 'tool' + b;",
+          'f(runInShell: $w && b);',
+          'f(windows: $w);',
+          // What the code under test answers on this host.
+          "expect(name(), $w ? 'tool.exe' : 'tool');",
+          "expect(name(), equals($w ? 'tool.exe' : 'tool'));",
+          "expect(separator(), $w ? ';' : ':');",
+        ]) {
+          expect(pins(body), win, reason: body);
+        }
+      });
+
+      test('one spelling does not free another check of the file', () {
+        expect(
+          pins(
+            "final String a = $w ? 'tool.exe' : 'tool'; "
+            'if ($w) { expect(1, 1); }',
+          ),
+          win,
+        );
+      });
+    });
+
+    group('a check its own platform does nothing under', () {
+      Set<DistPlatform> pins(String body) =>
+          scanSuiteRequirement('void main() { $body }').platforms;
+      const Set<DistPlatform> win = <DistPlatform>{DistPlatform.windows};
+      const String w = '${_platform}isWindows';
+
+      test('pins to nothing', () {
+        for (final String body in <String>[
+          'if (!$w) { chmod(); }',
+          'if (!$w) chmod();',
+          'if (!$w) expect(mode, 384); expect(1, 1);',
+          'f(<Object>[if (!$w) x, y]);',
+          'if ($w) return; expect(1, 1);',
+          'if ($w) { return; } expect(1, 1);',
+        ]) {
+          expect(pins(body), isEmpty, reason: body);
+        }
+      });
+
+      test('pins as before: the platform has a side of its own', () {
+        for (final String body in <String>[
+          'if ($w) { expect(1, 1); }',
+          'if ($w) expect(1, 1);',
+          'if (!$w) { a(); } else { b(); }',
+          'if (!$w) a(); else b();',
+          'if (!$w) return; expect(1, 1);',
+          'if (!$w) { a(); return; } expect(1, 1);',
+          "if (!$w) markTestSkipped('x');",
+          "if (!$w) { throw StateError('x'); }",
+          'if ($w) { a(); return; } expect(1, 1);',
+          'if ($w) return f(); expect(1, 1);',
+          'if ($w) return; else a();',
+          'f(<Object>[if (!$w) x else y]);',
+          'f(<Object>[if ($w) x, y]);',
+          'if (!$w && b) a();',
+          'final bool a = !$w;',
+        ]) {
+          expect(pins(body), win, reason: body);
+        }
+      });
+    });
+
     // 2026-12-02: dist_worker_watch_test's `skip: <isWindows> ? '...' : null`
     // (runs off Windows) pinned the file to Windows, where exactly those
     // tests skip -- the Linux / macOS memory sampler ran nowhere but CI.
@@ -668,10 +784,10 @@ void main() {
       );
       expect(
         scanSuiteRequirement(
-          "void main() { if (${_platform}operatingSystem != 'windows') {} }",
+          "void main() { if (${_platform}operatingSystem != 'windows') f(); else g(); }",
         ).platforms,
         scanSuiteRequirement(
-          'void main() { if (!${_platform}isWindows) {} }',
+          'void main() { if (!${_platform}isWindows) f(); else g(); }',
         ).platforms,
       );
       expect(

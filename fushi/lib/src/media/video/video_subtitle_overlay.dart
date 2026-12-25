@@ -2461,7 +2461,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     );
   }
 
-  /// TODO-1312 / BUG-6391：渲染一条 cue 的字幕盒（背景盒 + 整行塑形 `Text.rich` +
+  /// TODO-1312 / BUG-6504：渲染一条 cue 的字幕盒（背景盒 + 整行塑形 `Text.rich` +
   /// 查词底色高亮 + 选词光标环 + 主层收藏角标）。
   ///
   /// 整行交给 `Text.rich` 一次塑形（不再逐字拆成独立 `Text(char)` 放进 `Wrap`/`Row`），
@@ -5240,7 +5240,7 @@ final class _ResolvedSubtitleGlyph {
   }
 }
 
-/// TODO-1312 / BUG-6391：一个已渲染字幕字符的登记项（[_VideoSubtitleOverlayState._charEntries]
+/// TODO-1312 / BUG-6504：一个已渲染字幕字符的登记项（[_VideoSubtitleOverlayState._charEntries]
 /// 一条）。按严格逻辑字素序预登记，渲染时绑定所属 [RenderParagraph] 的 [BuildContext]
 /// 与 UTF-16 区间 `[utf16Start, utf16End)`（或独立竖排字形的 [BuildContext]），按全局坐标
 /// 反查命中能回到「哪条 cue + 该 cue 内第几个 grapheme」。

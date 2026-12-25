@@ -169,7 +169,7 @@ void main() {
       );
     });
 
-    test('页面带来的音轨走一次性中继：引擎不管成败都要收掉它（BUG-6446）', () {
+    test('页面带来的音轨走一次性中继：引擎不管成败都要收掉它（BUG-6809）', () {
       final String segment = bilibiliSegment();
       final int engine = segment.indexOf('ImmersionMiningEngine().mine(');
       expect(engine, greaterThanOrEqualTo(0));

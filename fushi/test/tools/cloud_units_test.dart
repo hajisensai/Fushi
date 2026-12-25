@@ -13,6 +13,7 @@ import 'package:test/test.dart';
 
 import '../../tool/cloud_units.dart';
 import '../../tool/test_flow/ci_workflows.dart';
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 
 void main() {
   CloudUnitsOptions parse(String args) =>
@@ -118,7 +119,7 @@ void main() {
 
   group('cloud environment paths', () {
     test('the setup cache uses the current user on non-root images', () {
-      final ProcessResult result = Process.runSync(_bash(), <String>[
+      final ProcessResult result = Process.runSync(resolveBash(), <String>[
         '-ec',
         r'''
 unset FUSHI_CLOUD_BASE FUSHI_CLOUD_FLUTTER FUSHI_CLOUD_PACKAGES
@@ -140,7 +141,7 @@ test "$FUSHI_CLOUD_PACKAGES" = "$base/seed/.dart_tool/package_config.json"
     test('worker starts from a cached SDK without touching system paths', () {
       final Directory tmp = Directory.systemTemp.createTempSync('cloud cache ');
       addTearDown(() => tmp.deleteSync(recursive: true));
-      final ProcessResult result = Process.runSync(_bash(), <String>[
+      final ProcessResult result = Process.runSync(resolveBash(), <String>[
         '-ec',
         r'''
 unset FUSHI_CLOUD_FLUTTER FUSHI_CLOUD_PACKAGES CHROME_PATH
@@ -224,7 +225,7 @@ bash ../tool/cloud_worker/start.sh work
       List<String> run() {
         if (log.existsSync()) log.deleteSync();
         final ProcessResult r = Process.runSync(
-          _bash(),
+          resolveBash(),
           <String>[
             '-c',
             r'unset FUSHI_CLOUD_BASE; PATH=$(cd "$1" && pwd); export PATH; . "$2"',
@@ -279,15 +280,4 @@ bash ../tool/cloud_worker/start.sh work
       r'--suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"',
     );
   });
-}
-
-/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
-/// `bash` elsewhere.
-String _bash() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  // <Git>/mingw64/libexec/git-core -> <Git>/bin/bash.exe
-  final String root = File(exec).parent.parent.parent.path;
-  return '$root/bin/bash.exe';
 }

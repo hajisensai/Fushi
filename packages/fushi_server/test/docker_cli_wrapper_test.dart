@@ -69,7 +69,7 @@ void main() {
   String configUsed(List<String> args) =>
       buildFushiServerCliParser().parse(run(args).$3)['config'] as String;
 
-  test('当前目录原样交给程序（相对路径按用户所在目录补全），参数不改（BUG-6486）', () {
+  test('当前目录原样交给程序（相对路径按用户所在目录补全），参数不改（BUG-6850）', () {
     final (String cwd, _, List<String> args) = run(<String>[
       'ctl',
       'lib',

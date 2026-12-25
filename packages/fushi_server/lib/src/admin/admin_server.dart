@@ -225,7 +225,7 @@ Iterable<String> adminCookieValues(String? cookie) sync* {
 /// WebUI 自己的请求都带的头。跨源页面加不上它：自定义头要先过预检，而这里从不应答预检。
 const String kAdminWebUiHeader = 'x-fushi-admin';
 
-/// 靠 cookie 鉴权的请求是不是 WebUI 自己发的（BUG-6489）。`SameSite=Strict` 不分端口和子域，
+/// 靠 cookie 鉴权的请求是不是 WebUI 自己发的（BUG-6855）。`SameSite=Strict` 不分端口和子域，
 /// 同一台主机其他端口、同域其他子域上的页面发来的请求照样带着 cookie。
 ///
 /// 判据沿用 BUG-6160（`fushi_api_cors.dart`）：浏览器标明来自别处的拒绝，来源头一个都没有的
