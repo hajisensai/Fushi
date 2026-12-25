@@ -288,7 +288,7 @@ DownloadTaskEntry interconnectDownloadTaskEntry(
           ? task.error ?? t.download_task_status_error
           : null,
       metrics: <DownloadTaskMetric>[
-        if (_amount(task) case final String amount)
+        if (interconnectDownloadAmountLabel(task) case final String amount)
           DownloadTaskMetric(label: amount),
       ],
       subtitle: sectionTitle,
@@ -319,7 +319,7 @@ String _shortStatus(InterconnectDownloadTask task) => switch (task.status) {
 };
 
 /// 「已收 / 总」；书的传输原语只报比例、没有字节，返回 null（百分比由卡片画）。
-String? _amount(InterconnectDownloadTask task) {
+String? interconnectDownloadAmountLabel(InterconnectDownloadTask task) {
   final int? received = task.receivedBytes;
   final int? total = task.totalBytes;
   if (task.status == InterconnectDownloadStatus.completed) {
