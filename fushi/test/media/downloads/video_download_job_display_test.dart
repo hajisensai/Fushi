@@ -272,7 +272,13 @@ void main() {
     final String panel = File(
       'lib/src/pages/implementations/video_download_jobs_panel.dart',
     ).readAsStringSync();
-    expect(panel, contains('videoDownloadJobDisplay(job, snapshot)'));
+    // 列表条目与卡片各取一次，都走同一个函数。
+    expect(
+      RegExp(
+        r'videoDownloadJobDisplay\(\s*job,\s*_?snapshot,?\s*\)',
+      ).allMatches(panel).length,
+      2,
+    );
     expect('TorrentPhase.'.allMatches(panel).length, 2);
     expect(panel, isNot(contains('snapshot?.progress')));
     expect(panel, isNot(contains('.phase)')));

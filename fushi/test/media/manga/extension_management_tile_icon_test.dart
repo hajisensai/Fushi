@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/extension_management_tile.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_flat_list.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
@@ -23,7 +23,9 @@ void main() {
         home: Scaffold(
           body: MangaExtensionManagementTile(
             title: 'Fixture extension',
-            subtitle: const Text('ja · 1.0'),
+            index: 0,
+            count: 1,
+            subtitle: 'ja · 1.0',
             iconUrl: iconUrl,
           ),
         ),
@@ -55,10 +57,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('无 iconUrl 时用占位图标，不发任何请求', (WidgetTester tester) async {
+  testWidgets('无 iconUrl 时用首字标记，不发任何请求', (WidgetTester tester) async {
     await pumpTile(tester, iconUrl: null);
     expect(find.byType(Image), findsNothing);
-    expect(find.byIcon(FushiIcons.browserExtension), findsOneWidget);
+    expect(find.byType(FushiPolygonMark), findsOneWidget);
+    expect(find.text('F'), findsOneWidget);
   });
 
   test('AppHttpImage 以 url+scale 为缓存键：同 url 相等，异 url 不等', () {

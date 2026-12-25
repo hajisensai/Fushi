@@ -1,6 +1,6 @@
 // Apple 设计系统下的反馈类共享件（用户「所有组件都要遵循原有的 Cupertino」）：
 // 下拉刷新是 iOS 菊花而不是 Material 圆盘；按压 / 悬停照常缩放（所有者
-// 2026-10-13 拍板；切换设计系统不重建子 State）；轮播项不缩放不压暗；标签点击是按下变淡（无 InkWell）；滑动操作
+// 2026-10-13 拍板；切换设计系统不重建子 State）；标签点击是按下变淡（无 InkWell）；滑动操作
 // 底是满高、图标在上文字在下。MD3 路径保持原样。
 import 'dart:async';
 
@@ -9,7 +9,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/fushi_carousel.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -249,41 +248,6 @@ void main() {
       );
       expect(rectAfter.center.dx, closeTo(rectBefore.center.dx, 0.01));
     });
-  });
-
-  testWidgets('FushiCarouselItemTransform / FushiParallax：Apple 不缩放不压暗', (
-    WidgetTester tester,
-  ) async {
-    const Key item = Key('item');
-    await tester.pumpWidget(
-      _app(
-        const Center(
-          child: SizedBox(
-            width: 200,
-            height: 100,
-            child: FushiCarouselItemOffset(
-              offset: 0.6,
-              child: FushiCarouselItemTransform(
-                child: FushiParallax(child: SizedBox.expand(key: item)),
-              ),
-            ),
-          ),
-        ),
-        glass: true,
-      ),
-    );
-    expect(
-      find.ancestor(of: find.byKey(item), matching: find.byType(Opacity)),
-      findsNothing,
-    );
-    expect(tester.getSize(find.byKey(item)), const Size(200, 100));
-    expect(
-      find.descendant(
-        of: find.byType(FushiCarouselItemTransform),
-        matching: find.byType(Transform),
-      ),
-      findsNothing,
-    );
   });
 
   testWidgets('FushiTag：Apple 可点标签按下变淡，无 InkWell', (WidgetTester tester) async {

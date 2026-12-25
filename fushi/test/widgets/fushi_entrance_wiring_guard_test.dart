@@ -90,7 +90,6 @@ void main() {
       // 书库 Audiobookshelf 标签页：封面网格 + 「继续收听」行与条目 / 播客单集详情。
       'lib/src/pages/implementations/audiobookshelf/audiobookshelf_library_view.dart',
       'lib/src/pages/implementations/audiobookshelf/audiobookshelf_item_page.dart',
-      'lib/src/pages/implementations/video_discovery_page.dart',
       'lib/src/media/online/online_source_browse_page.dart',
       'lib/src/media/manga/discovery/manga_discovery_page.dart',
       'lib/src/media/manga/interconnect/interconnect_manga_browse_page.dart',
@@ -140,8 +139,6 @@ void main() {
       'lib/src/pages/implementations/discovery/video_work_acquisition_section.dart',
       // 2026-10-31 AI 助手多会话：会话列表（整页侧栏 / 弹出列表共用）。
       'lib/src/pages/implementations/ai_agent_sessions.dart',
-      // 2026-11-16 书 / 漫画 / 字幕书元数据详情页（视频作品详情同款海报面板）。
-      'lib/src/pages/implementations/book_detail_page.dart',
     ]) {
       final String src = read(path);
       expect(src, contains('FushiEntranceScope('), reason: path);
@@ -151,6 +148,42 @@ void main() {
         isTrue,
         reason: path,
       );
+    }
+  });
+
+  test('视频发现页的海报经共享海报排 / 网格错峰进场', () {
+    // 页面给进场窗口，逐项包装在共享的 DiscoveryPosterRow / DiscoveryPosterGrid 里。
+    const String root = 'lib/src/pages/implementations';
+    final String page = read('$root/video_discovery_page.dart');
+    expect(page, contains('FushiEntranceScope('));
+    expect(page, contains('DiscoveryPosterRow('));
+    expect(page, contains('DiscoveryPosterGrid('));
+    final String shared = read('$root/discovery/discovery_poster_card.dart');
+    expect(
+      'FushiStaggeredEntrance('.allMatches(shared),
+      hasLength(greaterThanOrEqualTo(2)),
+      reason: '海报排与海报网格都要逐项错峰',
+    );
+  });
+
+  test('书、漫画与在线作品详情页经共享版式接入错峰进场', () {
+    // 逐项包装都在 BookDetailLayout 与各区块里；页面给进场窗口、用这套版式。
+    for (final String path in <String>[
+      'lib/src/pages/implementations/book_detail_page.dart',
+      'lib/src/media/manga/library/manga_series_page.dart',
+      'lib/src/media/novel/online/lnreader_novel_detail_page.dart',
+      'lib/src/media/video/online/anime_source_detail_page.dart',
+    ]) {
+      final String src = read(path);
+      expect(src, contains('FushiEntranceScope('), reason: path);
+      expect(src, contains('BookDetailLayout('), reason: path);
+    }
+    for (final String path in <String>[
+      'lib/src/media/detail/book_detail_layout.dart',
+      'lib/src/media/detail/book_detail_sections.dart',
+      'lib/src/media/detail/work_detail_sections.dart',
+    ]) {
+      expect(read(path), contains('FushiStaggeredEntrance('), reason: path);
     }
   });
 

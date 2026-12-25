@@ -13,43 +13,38 @@ import 'package:test/test.dart';
 void main() {
   String read(String path) => File(path).readAsStringSync();
 
-  // 2026-11-16 拼贴改版二次定版：发现页媒体块与视频库「系列」同一个组件
-  // （FushiCoverBlock：竖海报斜放 + 横版剧照 + logo 代替标题），封面材质由
-  // 色块自己画，不再经 ShelfCoverFrame（用户「就该和视频媒体库的系列一样」）。
-  test('发现页媒体块走视频库系列同款拼贴色块，不再压角标', () {
-    final String src = read(
-      'lib/src/pages/implementations/discovery/discovery_layout.dart',
-    );
+  // 2026-12-25 浏览页定稿：封面正放、标题与副行直接落在页面底上，不铺取色块、不
+  // 斜放、封面上不压角标（docs/specs/2026-12-25-browse-redesign.md）。
+  test('发现页海报卡 / 书封卡用共享封面框，不铺色块、不压角标', () {
+    const String dir = 'lib/src/pages/implementations/discovery';
+    for (final String path in <String>[
+      '$dir/discovery_poster_card.dart',
+      '$dir/discovery_cover_tile.dart',
+      '$dir/apple/apple_discovery_media.dart',
+    ]) {
+      final String src = read(path);
+      expect(src, contains('ShelfCoverFrame('), reason: path);
+      expect(
+        src,
+        isNot(contains('FushiCoverBlock(')),
+        reason: '$path：颜色只来自封面和主题色，不做整块色块',
+      );
+      expect(src, isNot(contains('badge')), reason: '$path：封面上不压角标');
+    }
+    final String poster = read('$dir/discovery_poster_card.dart');
+    expect(poster, contains('shelfCoverCard('), reason: '卡壳透明、无状态层（库页同款）');
     expect(
-      src,
-      contains('FushiCoverBlock('),
-      reason: 'DiscoveryCoverCard / 首块必须交给拼贴色块画（与库页系列块同款）',
-    );
-    expect(
-      src,
-      contains('backdrop: backdropImage == null'),
-      reason: '有横版剧照时按系列块摆法铺在尾侧，竖海报完整斜放',
-    );
-    expect(src, contains('logo: logo,'), reason: '有 logo 时代替标题文字');
-    expect(src, contains('shelfCoverCard('), reason: '卡壳透明、无状态层（库页同款）');
-    expect(
-      src,
-      isNot(contains('List<Widget> badges')),
-      reason: '封面上不压任何角标：评分 / 语言并进副行',
-    );
-    expect(
-      src,
+      poster,
       contains('ShelfCoverMaterialScope('),
       reason: '「查看全部」是新路由，读不到发现页的 Scope，要自己给',
     );
   });
 
-  test('在线源浏览页卡片走发现页同款封面卡，材质由 catalog 决定', () {
+  test('在线源浏览页卡片用共享封面框，材质由 catalog 决定', () {
     final String src = read(
       'lib/src/media/online/online_source_browse_page.dart',
     );
-    expect(src, contains('DiscoveryCoverCard('));
-    expect(src, contains('DiscoverySkeletonCard('));
+    expect(src, contains('OnlineWorkCard('));
     expect(
       src,
       contains('ShelfCoverMaterialScope('),
@@ -59,16 +54,12 @@ void main() {
     expect(
       src,
       isNot(contains('childAspectRatio: 0.62')),
-      reason: '旧的整张色卡比例；行高改按封面比例 + 文字块精确给',
+      reason: '旧的整张色卡比例；行高按封面比例 + 文字块精确给',
     );
-    final String layout = read(
-      'lib/src/pages/implementations/discovery/discovery_layout.dart',
-    );
-    expect(
-      layout,
-      contains('FushiCoverBlock('),
-      reason: '在线源复用的 DiscoveryCoverCard 必须是拼贴色块',
-    );
+    final String card = read('lib/src/media/online/online_work_card.dart');
+    expect(card, contains('ShelfCoverFrame('));
+    expect(card, contains('shelfCoverCard('));
+    expect(card, isNot(contains('FushiCoverBlock(')));
   });
 
   test('各发现页 / 在线源 catalog 按域给材质', () {
@@ -90,7 +81,6 @@ void main() {
       'lib/src/media/manga/discovery/manga_discovery_page.dart': <String>[
         'ShelfCoverMaterialScope(',
         'ShelfCoverMaterial.glossyBook',
-        'DiscoveryCoverShape.book',
       ],
       'lib/src/media/manga/mihon/mihon_source_browse_page.dart': <String>[
         'MihonMediaKind.manga => ShelfCoverMaterial.glossyBook',

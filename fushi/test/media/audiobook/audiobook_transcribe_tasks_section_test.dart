@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_transcribe_tasks_section.dart';
+import 'package:fushi/src/media/download_tasks/download_task_browser.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
@@ -13,6 +14,7 @@ import 'package:fushi_engine/media/audiobook/audiobook_text_coverage.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:path/path.dart' as p;
 import '../../helpers/real_until.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 永不结束的转录（取消时按契约抛 Cancelled），让任务停在 running。
 class _HangingTranscriber implements AudiobookTranscriber {
@@ -201,7 +203,7 @@ void main() {
       'Waiting',
     ]);
     final DownloadTaskEntry running = entries.first;
-    expect(running.kind, DownloadTaskKind.audiobook);
+    expect(running.kind, DownloadTaskKind.transcribe);
     expect(running.status, DownloadTaskStatus.active);
     expect(running.progress, closeTo(0.42, 1e-9));
     expect(running.actions.cancel, isNotNull);
@@ -215,16 +217,19 @@ void main() {
         child: TranslationProvider(
           child: MaterialApp(
             home: Scaffold(
-              body: SingleChildScrollView(
-                child: Builder(builder: running.builder),
+              body: withShortcutScope(
+                DownloadTaskBrowser(tasks: <DownloadTaskEntry>[running]),
               ),
             ),
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    // 阶段轨在折叠时也可见（卡片摘要槽），不用点开。
+    await tester.pump(const Duration(seconds: 1));
+    // 阶段轨在详情里：点开那一行就看得到。
+    await tester.tap(find.text('Running'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
     expect(
       find.byKey(const ValueKey<String>('asr-pipeline-stage-2-active')),
       findsOneWidget,

@@ -131,14 +131,15 @@ void main() {
     // 行文字 / 控件的左基线：分组行的 16px 内边距（与普通设置行同一条）。
     final double rowBaseline = contentLeft + _kRowInset;
 
-    // 下载引擎是标准分段行（AdaptiveSettingsSegmentedRow）：标题与普通设置行
-    // 同一条 16px 基线，分段控件在同一张卡片里（行内靠右或下方撑满）。
-    final Finder backendTitle = find.text(t.download_backend_title);
-    expect(backendTitle, findsOneWidget);
+    // 下载引擎是一组单选卡：整组吃满正文，与分组卡同一条左边缘。
+    final Finder backends = find.byKey(
+      const ValueKey<String>('downloads.backend.embedded'),
+    );
+    expect(backends, findsOneWidget);
     expect(
-      tester.getTopLeft(backendTitle).dx,
-      moreOrLessEquals(rowBaseline, epsilon: 1.0),
-      reason: 'BUG-1278: 分段行与普通设置行同一条 16px 基线',
+      tester.getTopLeft(backends).dx,
+      lessThanOrEqualTo(rowBaseline + 1),
+      reason: 'BUG-1278: 单选卡不比设置行缩进更多',
     );
 
     final Finder switches = find.byType(AdaptiveSettingsSwitchRow);
@@ -157,11 +158,23 @@ void main() {
       findsWidgets,
       reason: 'embedded backend must render its input fields',
     );
+    final double right = contentLeft + paneWidth - _kRowInset;
+    int fullWidth = 0;
     for (final Element element in fields.evaluate()) {
+      // 2026-12-25 下载设置定稿：数字（端口 / 限速 / 连接数）是行尾同宽的短输入框，
+      // 与开关共用右边界；网址、文件夹等文字输入框仍独占一行吃满。
+      final Rect rect = tester.getRect(find.byWidget(element.widget));
       expect(
-        tester.getSize(find.byWidget(element.widget)).width,
-        moreOrLessEquals(expectedWidth, epsilon: 1.0),
+        rect.right,
+        moreOrLessEquals(right, epsilon: 1.0),
         reason: 'BUG-1858: 输入框与开关 / 分段按钮共用同一条右边界',
+      );
+      if ((rect.width - kTorrentNumberFieldWidth).abs() <= 1) continue;
+      fullWidth++;
+      expect(
+        rect.width,
+        moreOrLessEquals(expectedWidth, epsilon: 1.0),
+        reason: 'BUG-1858: 文字输入框吃满正文，不自设宽度',
       );
       expect(
         tester.getTopLeft(find.byWidget(element.widget)).dx,
@@ -169,6 +182,7 @@ void main() {
         reason: 'BUG-1278: 输入框与普通设置行同一条 16px 基线',
       );
     }
+    expect(fullWidth, greaterThan(0), reason: 'Tracker 订阅地址必须是整行输入框');
     expect(tester.takeException(), isNull);
   }
 

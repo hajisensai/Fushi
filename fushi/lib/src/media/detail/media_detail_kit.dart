@@ -29,6 +29,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiToolbarItem, FushiTopBarOverflowFit;
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -1118,6 +1119,7 @@ class MediaDetailMenuItem {
     required this.label,
     required this.onSelected,
     this.enabled = true,
+    this.busy = false,
     this.key,
   });
 
@@ -1125,6 +1127,9 @@ class MediaDetailMenuItem {
   final String label;
   final VoidCallback onSelected;
   final bool enabled;
+
+  /// 正在进行：图标位换成转圈、不可点（平铺的动作才显示，菜单里只是不可点）。
+  final bool busy;
   final Key? key;
 }
 
@@ -1368,7 +1373,7 @@ class _MediaDetailSynopsisState extends State<MediaDetailSynopsis> {
               : CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            AnimatedSize(
+            FushiAnimatedSize(
               duration: motion.spatialDefault.duration,
               curve: motion.spatialDefault.curve,
               alignment: Alignment.topCenter,
@@ -1602,12 +1607,12 @@ class MediaDetailItemRow extends StatelessWidget {
     final double? progress = this.progress;
     final bool? selected = this.selected;
     final Widget? leadingSlot = selected != null
-        ? _SelectionMark(selected: selected)
+        ? MediaDetailSelectionMark(selected: selected)
         : leading ??
               (number == null
                   ? null
                   : _NumberPill(number: number!, current: current));
-    final Widget? status = _buildStatus(context, cs, trailing != null);
+    final Widget? status = _buildStatus(context, trailing != null);
     // 已读 / 已看完：行首与文字整体降透明度（只降标题颜色时与未读几乎一样，
     // 行尾对勾又和「已下载」图标形似，反馈 wCgL364tgM）。状态图标不降，保持可读。
     final bool dimmed = completed && !current && selected == null;
@@ -1714,105 +1719,26 @@ class MediaDetailItemRow extends StatelessWidget {
     );
   }
 
-  /// 一枚带 tooltip 的状态图标：悬停 / 长按出说明，读屏读 [label]。
-  ///
-  /// 无障碍名称显式给成 [Semantics.label]（图标本身没有语义，只靠 tooltip
-  /// 的 `tooltip` 语义属性时部分读屏只报「图像」）；tooltip 自己的语义关掉，
-  /// 免得同一句读两遍。
-  static Widget _labelled(String label, Widget icon, {Key? key}) => Semantics(
-    key: key,
-    label: label,
-    image: true,
-    child: FushiTooltip(
-      message: label,
-      excludeFromSemantics: true,
-      child: ExcludeSemantics(child: icon),
-    ),
-  );
-
-  Widget? _buildStatus(BuildContext context, ColorScheme cs, bool hasTrailing) {
+  Widget? _buildStatus(BuildContext context, bool hasTrailing) {
     final List<Widget> icons = <Widget>[
       if (completed)
-        _labelled(
-          completedLabel ?? t.media_detail_status_completed,
-          FushiIcon(
+        MediaDetailStatusGlyph(
+          label: completedLabel ?? t.media_detail_status_completed,
+          child: FushiIcon(
             FushiIcons.filled(FushiIcons.success),
             key: const ValueKey<String>('media-detail-item-completed'),
             size: 20,
             color: FushiRoleColors.of(context).completion,
           ),
         ),
-      ...switch (downloadState) {
-        MediaDetailDownloadState.none => const <Widget>[],
-        MediaDetailDownloadState.queued => <Widget>[
-          _labelled(
-            t.media_detail_status_download_queued,
-            FushiIcon(FushiIcons.pending, size: 20, color: cs.onSurfaceVariant),
-          ),
-        ],
-        MediaDetailDownloadState.paused => <Widget>[
-          _labelled(
-            t.media_detail_status_download_paused,
-            FushiIcon(
-              FushiIcons.pause,
-              key: const ValueKey<String>('media-detail-item-download-paused'),
-              size: 20,
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-        ],
-        MediaDetailDownloadState.downloading => <Widget>[
-          // 下载中行尾的下载钮会被撤掉：进度圈要落在它原来的 48dp 命中区
-          // 中心（否则右偏 14dp 且只有 20dp 显得迷你）。有 trailing 时圈
-          // 仍排在状态位，只放大到 24dp。
-          _labelled(
-            t.media_detail_status_downloading,
-            SizedBox.square(
-              key: const ValueKey<String>('media-detail-item-downloading'),
-              dimension: hasTrailing ? 24 : 48,
-              child: Center(
-                child: SizedBox.square(
-                  dimension: 24,
-                  child: FushiCircularProgressIndicator(
-                    value: downloadProgress,
-                    strokeWidth: 3,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-        // 已下载是中性的存储状态，不是「完成」：描边、onSurfaceVariant。此前
-        // 实心 primary 的 download_done（对勾 + 底线）与「已读」实心对勾形近色
-        // 近，未读章看起来也像打了勾（反馈 wCgL364tgM）。
-        MediaDetailDownloadState.downloaded => <Widget>[
-          _labelled(
-            t.media_detail_status_downloaded,
-            FushiIcon(
-              FushiIcons.downloadDone,
-              key: const ValueKey<String>('media-detail-item-downloaded'),
-              size: 20,
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-        ],
-        MediaDetailDownloadState.failed => <Widget>[
-          _labelled(
-            t.media_detail_status_download_failed,
-            FushiIcon(FushiIcons.error, size: 20, color: cs.error),
-          ),
-        ],
-      },
-      for (final MediaDetailStatusIcon extra in statusIcons)
-        _labelled(
-          extra.label,
-          FushiIcon(
-            extra.icon,
-            size: 20,
-            color: extra.color ?? cs.onSurfaceVariant,
-          ),
-          key: extra.key,
+      if (downloadState != MediaDetailDownloadState.none)
+        MediaDetailDownloadGlyph(
+          state: downloadState,
+          progress: downloadProgress,
+          compact: hasTrailing,
         ),
+      for (final MediaDetailStatusIcon extra in statusIcons)
+        MediaDetailStatusGlyph.icon(extra),
     ];
     if (icons.isEmpty) return null;
     return Row(
@@ -1824,6 +1750,128 @@ class MediaDetailItemRow extends StatelessWidget {
         ],
       ],
     );
+  }
+}
+
+/// 一枚带 tooltip 的状态图标：悬停 / 长按出说明，读屏读 [label]。
+///
+/// 无障碍名称显式给成 [Semantics.label]（图标本身没有语义，只靠 tooltip 的
+/// `tooltip` 语义属性时部分读屏只报「图像」）；tooltip 自己的语义关掉，免得同一句
+/// 读两遍。
+class MediaDetailStatusGlyph extends StatelessWidget {
+  const MediaDetailStatusGlyph({
+    required this.label,
+    required Widget this.child,
+    super.key,
+  }) : _extra = null;
+
+  /// 由 [MediaDetailStatusIcon] 出图。
+  MediaDetailStatusGlyph.icon(MediaDetailStatusIcon extra)
+    : label = extra.label,
+      child = null,
+      _extra = extra,
+      super(key: extra.key);
+
+  final String label;
+  final Widget? child;
+  final MediaDetailStatusIcon? _extra;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: label,
+    image: true,
+    child: FushiTooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: ExcludeSemantics(
+        child:
+            child ??
+            FushiIcon(
+              _extra!.icon,
+              size: 20,
+              color:
+                  _extra.color ??
+                  Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+      ),
+    ),
+  );
+}
+
+/// 下载状态图标（排队 / 暂停 / 进度圈 / 已下载 / 失败）；[MediaDetailDownloadState.none]
+/// 不画。分集行与在线作品的章节行共用。
+class MediaDetailDownloadGlyph extends StatelessWidget {
+  const MediaDetailDownloadGlyph({
+    required this.state,
+    super.key,
+    this.progress,
+    this.compact = false,
+  });
+
+  final MediaDetailDownloadState state;
+
+  /// 0..1；null = 不确定进度。只对下载中有意义。
+  final double? progress;
+
+  /// 进度圈只占 24dp（旁边另有按钮）；否则占满 48dp 命中区，圈落在它替下的下载钮
+  /// 中心（不然右偏 14dp 且显得迷你）。
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return switch (state) {
+      MediaDetailDownloadState.none => const SizedBox.shrink(),
+      MediaDetailDownloadState.queued => MediaDetailStatusGlyph(
+        label: t.media_detail_status_download_queued,
+        child: FushiIcon(
+          FushiIcons.pending,
+          size: 20,
+          color: cs.onSurfaceVariant,
+        ),
+      ),
+      MediaDetailDownloadState.paused => MediaDetailStatusGlyph(
+        label: t.media_detail_status_download_paused,
+        child: FushiIcon(
+          FushiIcons.pause,
+          key: const ValueKey<String>('media-detail-item-download-paused'),
+          size: 20,
+          color: cs.onSurfaceVariant,
+        ),
+      ),
+      MediaDetailDownloadState.downloading => MediaDetailStatusGlyph(
+        label: t.media_detail_status_downloading,
+        child: SizedBox.square(
+          key: const ValueKey<String>('media-detail-item-downloading'),
+          dimension: compact ? 24 : 48,
+          child: Center(
+            child: SizedBox.square(
+              dimension: 24,
+              child: FushiCircularProgressIndicator(
+                value: progress,
+                strokeWidth: 3,
+              ),
+            ),
+          ),
+        ),
+      ),
+      // 已下载是中性的存储状态，不是「完成」：描边、onSurfaceVariant。此前实心
+      // primary 的 download_done（对勾 + 底线）与「已读」实心对勾形近色近，未读章
+      // 看起来也像打了勾（反馈 wCgL364tgM）。
+      MediaDetailDownloadState.downloaded => MediaDetailStatusGlyph(
+        label: t.media_detail_status_downloaded,
+        child: FushiIcon(
+          FushiIcons.downloadDone,
+          key: const ValueKey<String>('media-detail-item-downloaded'),
+          size: 20,
+          color: cs.onSurfaceVariant,
+        ),
+      ),
+      MediaDetailDownloadState.failed => MediaDetailStatusGlyph(
+        label: t.media_detail_status_download_failed,
+        child: FushiIcon(FushiIcons.error, size: 20, color: cs.error),
+      ),
+    };
   }
 }
 
@@ -1867,8 +1915,8 @@ class _NumberPill extends StatelessWidget {
 }
 
 /// 多选模式的行首选择标记（spring 缩放切换实心对勾）。
-class _SelectionMark extends StatelessWidget {
-  const _SelectionMark({required this.selected});
+class MediaDetailSelectionMark extends StatelessWidget {
+  const MediaDetailSelectionMark({required this.selected, super.key});
 
   final bool selected;
 

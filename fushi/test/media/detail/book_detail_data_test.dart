@@ -1,0 +1,172 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/detail/book_detail_actions.dart';
+import 'package:fushi/src/media/detail/book_detail_data.dart';
+import 'package:fushi/src/media/detail/media_detail_kit.dart';
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:path/path.dart' as p;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));
+
+  test('书名拆分：卷号与版本标注挪出书名', () {
+    final ({String title, num? volume, List<String> editions}) name =
+        splitBookDetailTitle('無職転生 ～異世界行ったら本気だす～ 24【電子限定特典付き】');
+    expect(name.title, '無職転生 ～異世界行ったら本気だす～');
+    expect(name.volume, 24);
+    expect(name.editions, <String>['電子限定特典付き']);
+
+    final ({String title, num? volume, List<String> editions}) plain =
+        splitBookDetailTitle('雪国');
+    expect(plain.title, '雪国');
+    expect(plain.volume, isNull);
+    expect(plain.editions, isEmpty);
+  });
+
+  group('目录', () {
+    final String chapters = jsonEncode(<Object?>[
+      for (int i = 0; i < 5; i++) <String, Object?>{'href': 'c$i.xhtml'},
+    ]);
+    // 第一話跨 c1、c2 两个文件。
+    final String toc = jsonEncode(<Object?>[
+      <String, Object?>{'title': '第一話', 'href': 'c1.xhtml'},
+      <String, Object?>{'title': '第二話', 'href': 'c3.xhtml'},
+      <String, Object?>{'title': '第三話', 'href': 'c4.xhtml'},
+    ]);
+    List<BookTocEntry> entries({int? current, bool completed = false}) =>
+        bookTocEntries(
+          chaptersJson: chapters,
+          tocJson: toc,
+          characters: const <int>[10, 100, 200, 300, 400],
+          currentSection: current,
+          completed: completed,
+        );
+    List<BookTocState> states(List<BookTocEntry> e) =>
+        e.map((BookTocEntry x) => x.state).toList();
+
+    test('一话跨多个文件时字数合计，读到中间仍是「读到这里」', () {
+      final List<BookTocEntry> e = entries(current: 2);
+      expect(e.map((BookTocEntry x) => x.characters), <int>[300, 300, 400]);
+      expect(states(e), <BookTocState>[
+        BookTocState.current,
+        BookTocState.unread,
+        BookTocState.unread,
+      ]);
+    });
+
+    test('没开始全未读，读完全已读', () {
+      expect(states(entries()).toSet(), <BookTocState>{BookTocState.unread});
+      expect(states(entries(completed: true)).toSet(), <BookTocState>{
+        BookTocState.read,
+      });
+    });
+  });
+
+  test('漫画只给读过的页：没读到的页不进数据（防剧透）', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.prefsCore.load();
+    final Directory dir = Directory.systemTemp.createTempSync('book_detail_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Directory(p.join(dir.path, 'images')).createSync();
+    for (int i = 0; i < 10; i++) {
+      File(p.join(dir.path, 'images', 'p$i.jpg')).writeAsBytesSync(<int>[i]);
+    }
+    File(p.join(dir.path, 'manga.json')).writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        'pages': <Object?>[
+          for (int i = 0; i < 10; i++)
+            <String, Object?>{
+              'url': 'images/p$i.jpg',
+              'width': 10,
+              'height': 15,
+              'blocks': <Object?>[],
+            },
+        ],
+      }),
+    );
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: 'k',
+        title: '漫画 1',
+        epubPath: 'manga.json',
+        extractDir: rootRegistry.toStored(dir.path),
+        chapterCount: 10,
+        chaptersJson: '[]',
+        importedAt: 1,
+        format: const Value<String>('manga'),
+        uid: const Value<String>('u'),
+      ),
+    );
+    Future<BookDetailExtras> load() =>
+        loadBookDetailExtras(db, bookKey: 'k', title: '漫画 1');
+    expect((await load()).readPages, isNull, reason: '没打开过');
+
+    await ReaderProgressStore(db).commit(
+      const LocalProgressWrite(
+        bookUid: 'u',
+        sectionIndex: 3,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.exact(0),
+      ),
+    );
+    final BookDetailExtras extras = await load();
+    expect(extras.currentPage, 4);
+    expect(
+      extras.readPages!.files.map((File f) => p.basename(f.path)),
+      <String>['p0.jpg', 'p1.jpg', 'p2.jpg', 'p3.jpg'],
+    );
+  });
+
+  test('小说与漫画的动作同序同图标，漫画只多「识别文字」「OCR 设置」', () {
+    final BookDetailActionHandler h = BookDetailActionHandler(() {});
+    List<MediaDetailMenuItem> table(BookDetailKind kind) {
+      final bool manga = kind != BookDetailKind.book;
+      return buildBookDetailActions(
+        kind: kind,
+        hasAudio: false,
+        scraped: false,
+        sourceLabel: null,
+        importAudio: h,
+        makeAudio: h,
+        recognizeText: manga ? h : null,
+        ocrSettings: manga ? h : null,
+        scrape: h,
+        banner: h,
+        track: h,
+        openSource: h,
+        manage: h,
+      );
+    }
+
+    final List<MediaDetailMenuItem> book = table(BookDetailKind.book);
+    final List<MediaDetailMenuItem> manga = table(BookDetailKind.mangaVolume);
+    expect(book.map((MediaDetailMenuItem i) => i.label).take(2), <String>[
+      '导入有声书',
+      '制作有声书',
+    ]);
+    expect(manga.map((MediaDetailMenuItem i) => i.label).take(2), <String>[
+      '导入有声漫画',
+      '制作有声漫画',
+    ]);
+    final List<MediaDetailMenuItem> shared = <MediaDetailMenuItem>[
+      ...manga.take(2),
+      ...manga.skip(4),
+    ];
+    expect(
+      shared.map((MediaDetailMenuItem i) => i.icon),
+      book.map((MediaDetailMenuItem i) => i.icon),
+    );
+    expect(
+      shared.skip(2).take(4).map((MediaDetailMenuItem i) => i.label),
+      book.skip(2).take(4).map((MediaDetailMenuItem i) => i.label),
+    );
+  });
+}

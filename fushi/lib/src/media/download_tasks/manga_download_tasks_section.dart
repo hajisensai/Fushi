@@ -19,11 +19,10 @@ import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/media/download_tasks/download_task_detail_view.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 「下载」页任务 tab 的漫画分区：读 `manga_download_jobs`（在线章节 +
@@ -281,7 +280,8 @@ DownloadTaskEntry recoverableMangaTaskEntry(
       key: ValueKey<String>(id),
       taskId: id,
       title: item.title,
-      status: status,
+      status: t.download_task_status_attention,
+      problem: status,
       progress: 1,
       tone: DownloadTaskTone.paused,
       leading: const FushiIcon(FushiIcons.manga),
@@ -306,7 +306,11 @@ DownloadTaskEntry recoverableMangaTaskEntry(
           onSelected: () => unawaited(discard(context)),
         ),
       ],
-      details: Text(item.directory),
+      details: DownloadTaskDetailRows(
+        rows: <(String, String?)>[
+          (t.download_detail_save_path_label, item.directory),
+        ],
+      ),
     ),
   );
 }
@@ -334,7 +338,6 @@ DownloadTaskEntry mangaDownloadTaskEntry(
       : live.fraction;
   final String? seriesName = mokuroMoeSeriesNameOf(job.bookKey);
   final String collectionTitle = seriesName ?? job.title;
-  final String status = _statusLabel(job, live);
   final ({DownloadTransferMethod method, bool external}) source =
       mangaDownloadSourceOf(job.runtime);
   // 源要过 Cloudflare 验证而失败的行：行上直接给「验证」（判据同作品页的验证
@@ -380,10 +383,19 @@ DownloadTaskEntry mangaDownloadTaskEntry(
       title: job.kind == MangaDownloadJobKind.mokuroVolume
           ? job.title
           : job.chapterTitle,
-      status: status,
+      status: _shortStatus(job),
       subtitle: collectionTitle,
       progress: progress,
       tone: _toneOf(job),
+      problem: job.status == MangaDownloadJobStatus.failed
+          ? mangaChapterDownloadFailedLabel(job.lastError)
+          : null,
+      metrics: <DownloadTaskMetric>[
+        if (job.status == MangaDownloadJobStatus.running ||
+            job.status == MangaDownloadJobStatus.paused)
+          if (mangaDownloadProgressLabel(live) case final String amount)
+            DownloadTaskMetric(label: amount),
+      ],
       leading: const FushiIcon(FushiIcons.manga),
       quickAction: verifiable
           ? DownloadTaskQuickAction(
@@ -435,14 +447,6 @@ DownloadTaskEntry mangaDownloadTaskEntry(
             onSelected: () => unawaited(downloads.remove(job.jobId)),
           ),
       ],
-      details: _MangaDownloadTaskRow(
-        job: job,
-        status: status,
-        progress: live.fraction,
-        downloads: downloads,
-        verifiable: verifiable,
-        verifying: verifying,
-      ),
     ),
   );
 }
@@ -527,187 +531,12 @@ DownloadTaskTone _toneOf(MangaDownloadJobRow job) => switch (job.status) {
 bool _isFinished(MangaDownloadJobRow job) =>
     !isMangaDownloadJobUnfinished(job.status);
 
-/// [progress] 带单位（字节 / 页），由 [MangaDownloadService.progressOf] 给出。
-String _statusLabel(MangaDownloadJobRow job, MangaDownloadProgress progress) =>
-    switch (job.status) {
-      MangaDownloadJobStatus.queued => t.download_status_queued,
-      MangaDownloadJobStatus.running =>
-        mangaDownloadProgressLabel(progress) ?? t.download_task_status_active,
-      MangaDownloadJobStatus.done => t.manga_online_downloaded,
-      MangaDownloadJobStatus.cancelled => t.download_status_cancelled,
-      MangaDownloadJobStatus.paused => t.download_task_status_paused,
-      // 2026-10 体验优化：lastError 为空时原写法留下「失败: 」尾冒号；与章节列表
-      // 共用同一个失败文案拼法。
-      _ => mangaChapterDownloadFailedLabel(job.lastError),
-    };
-
-/// 卡片展开后的详情行：状态图标 + 标题 + 状态文案 + 行内动作。
-class _MangaDownloadTaskRow extends StatelessWidget {
-  const _MangaDownloadTaskRow({
-    required this.job,
-    required this.status,
-    required this.progress,
-    required this.downloads,
-    this.verifiable = false,
-    this.verifying = false,
-  });
-
-  final MangaDownloadJobRow job;
-  final String status;
-
-  /// 失败原因是 Cloudflare 挑战且能解：「重试」旁多一个「验证」。
-  final bool verifiable;
-
-  /// 同站的验证正在进行（按钮置灰，不重复弹页）。
-  final bool verifying;
-
-  /// 0..1，null = 不定进度（单位无关，见 [MangaDownloadProgress.fraction]）。
-  final double? progress;
-  final MangaDownloadService downloads;
-
-  /// 2026-10 体验优化：20 号图标 + 默认 8 内边距只有 36dp 命中区，低于触摸
-  /// 最小 48dp；手机上重试 / 取消常点空。
-  static const BoxConstraints _actionTarget = BoxConstraints(
-    minWidth: 48,
-    minHeight: 48,
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final bool eink = isEinkTheme(context);
-    final Widget statusIcon = switch (job.status) {
-      MangaDownloadJobStatus.queued => FushiIcon(
-        Icons.schedule_outlined,
-        size: 20,
-        color: scheme.outline,
-      ),
-      MangaDownloadJobStatus.done => FushiIcon(
-        Icons.check_circle_outline,
-        size: 20,
-        color: scheme.primary,
-      ),
-      MangaDownloadJobStatus.failed => FushiIcon(
-        Icons.error_outline,
-        size: 20,
-        color: scheme.error,
-      ),
-      MangaDownloadJobStatus.cancelled => FushiIcon(
-        Icons.block_outlined,
-        size: 20,
-        color: scheme.outline,
-      ),
-      MangaDownloadJobStatus.paused => FushiIcon(
-        FushiIcons.pause,
-        size: 20,
-        color: scheme.outline,
-      ),
-      _ =>
-        eink
-            ? const FushiIcon(Icons.downloading_outlined, size: 20)
-            : SizedBox(
-                width: 20,
-                height: 20,
-                child: Padding(
-                  padding: const EdgeInsets.all(2),
-                  child: FushiCircularProgressIndicator(
-                    strokeWidth: 2,
-                    value: progress,
-                  ),
-                ),
-              ),
-    };
-    final bool errorTone = job.status == MangaDownloadJobStatus.failed;
-    final bool retryable =
-        job.status == MangaDownloadJobStatus.failed ||
-        job.status == MangaDownloadJobStatus.cancelled;
-    return FushiListItem(
-      density: FushiListDensity.compact,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      subtitleMaxLines: 2,
-      titleMaxLines: 2,
-      leading: statusIcon,
-      title: Text(
-        job.kind == MangaDownloadJobKind.mokuroVolume
-            ? job.title
-            : '${job.title} · ${job.chapterTitle}',
-      ),
-      subtitle: Text(
-        status,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: errorTone ? scheme.error : null,
-        ),
-      ),
-      trailing: retryable
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (verifiable)
-                  FushiIconButton(
-                    key: ValueKey<String>(
-                      'manga-download-row-verify-${job.jobId}',
-                    ),
-                    tooltip: t.manga_source_cloudflare_verify_title,
-                    icon: FushiIcons.verifiedUser,
-                    size: 20,
-                    constraints: _actionTarget,
-                    onTap: verifying
-                        ? null
-                        : () => unawaited(
-                            verifyMangaDownloadCloudflare(downloads, job.jobId),
-                          ),
-                  ),
-                FushiIconButton(
-                  key: ValueKey<String>(
-                    'manga-download-row-retry-${job.jobId}',
-                  ),
-                  tooltip: t.retry,
-                  icon: Icons.refresh,
-                  size: 20,
-                  constraints: _actionTarget,
-                  onTap: () => unawaited(downloads.retry(job.jobId)),
-                ),
-              ],
-            )
-          : job.status == MangaDownloadJobStatus.done
-          ? null
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (job.status == MangaDownloadJobStatus.paused)
-                  FushiIconButton(
-                    key: ValueKey<String>(
-                      'manga-download-row-resume-${job.jobId}',
-                    ),
-                    tooltip: t.download_task_resume,
-                    icon: FushiIcons.play,
-                    size: 20,
-                    constraints: _actionTarget,
-                    onTap: () => unawaited(downloads.resume(job.jobId)),
-                  )
-                else
-                  FushiIconButton(
-                    key: ValueKey<String>(
-                      'manga-download-row-pause-${job.jobId}',
-                    ),
-                    tooltip: t.download_task_pause,
-                    icon: FushiIcons.pause,
-                    size: 20,
-                    constraints: _actionTarget,
-                    onTap: () => unawaited(downloads.pause(job.jobId)),
-                  ),
-                FushiIconButton(
-                  tooltip: t.dialog_cancel,
-                  icon: Icons.close,
-                  size: 20,
-                  constraints: _actionTarget,
-                  onTap: () => unawaited(downloads.cancel(job.jobId)),
-                ),
-              ],
-            ),
-    );
-  }
-}
+/// 状态列里的短状态；已下字节 / 页数与失败原因各有自己的位置。
+String _shortStatus(MangaDownloadJobRow job) => switch (job.status) {
+  MangaDownloadJobStatus.queued => t.download_status_queued,
+  MangaDownloadJobStatus.running => t.download_task_status_downloading,
+  MangaDownloadJobStatus.done => t.manga_online_downloaded,
+  MangaDownloadJobStatus.cancelled => t.download_status_cancelled,
+  MangaDownloadJobStatus.paused => t.download_task_status_paused,
+  _ => t.download_task_status_error,
+};

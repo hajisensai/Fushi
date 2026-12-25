@@ -1,23 +1,36 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/online/online_source_browse_page.dart';
+import 'package:fushi/src/media/online/online_source_filters.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import '../../helpers/glass_unwrap.dart';
 
 /// 三域共用源浏览页（2026-09-27「浏览」阶段 2）的行为契约，用假适配器驱动：
 /// 列表切换 / 搜索 / 筛选落点 / 离底自动翻页 / 全重复页停翻 / 过期响应丢弃。
 void main() {
-  Future<void> pumpPage(WidgetTester tester, _FakeCatalog catalog) async {
-    await tester.binding.setSurfaceSize(const Size(800, 600));
+  Future<void> pumpPage(
+    WidgetTester tester,
+    _FakeCatalog catalog, {
+    Size size = const Size(800, 600),
+  }) async {
+    await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       MaterialApp(home: OnlineSourceBrowsePage<String>(catalog: catalog)),
     );
     await tester.pump();
     await tester.pump();
+  }
+
+  /// 窄屏：打开筛选面板并应用。
+  Future<void> applyFilters(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey<String>('fake_filters')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('fake_filters_apply')));
+    await tester.pumpAndSettle();
   }
 
   Finder field() => find.byKey(const ValueKey<String>('fake_search_field'));
@@ -125,9 +138,7 @@ void main() {
     await tester.pump();
     expect(catalog.calls.last.$1.isSearch, isTrue);
 
-    await tester.tap(find.byKey(const ValueKey<String>('fake_filters')));
-    await tester.pump();
-    await tester.pump();
+    await applyFilters(tester);
     expect(catalog.filterEdits, 1);
     final OnlineBrowseQuery query = catalog.calls.last.$1;
     expect(query.listingId, 'popular');
@@ -142,23 +153,42 @@ void main() {
     );
   });
 
-  // PR #1707 审查：合并成共用页后小说筛选按钮的提示变成了 Mihon 的「来源偏好」。
-  testWidgets('筛选按钮的提示由适配器给出', (WidgetTester tester) async {
+  // PR #1707 审查：小说筛选按钮的提示曾变成 Mihon 的「来源偏好」。筛选与来源设置现在是
+  // 两个入口，筛选按钮的提示三域同一句。
+  testWidgets('窄屏筛选按钮的提示是「筛选」', (WidgetTester tester) async {
+    await pumpPage(tester, _FakeCatalog());
+    expect(find.byTooltip(t.novel_source_filters_title), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('fake_filter_panel')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('窄屏面板：关掉不应用就什么都不变', (WidgetTester tester) async {
     final _FakeCatalog catalog = _FakeCatalog();
     await pumpPage(tester, catalog);
-    final IconButton button = tester.widget<IconButton>(
-      glassUnwrap<IconButton>(
-        find.byKey(const ValueKey<String>('fake_filters')),
-      ),
+    await tester.tap(find.byKey(const ValueKey<String>('fake_filters')));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(catalog.filterEdits, 0);
+    expect(catalog.calls, hasLength(1));
+  });
+
+  testWidgets('宽屏筛选固定在右侧，就地应用', (WidgetTester tester) async {
+    final _FakeCatalog catalog = _FakeCatalog();
+    await pumpPage(tester, catalog, size: const Size(1300, 800));
+    final Finder panel = find.byKey(
+      const ValueKey<String>('fake_filter_panel'),
     );
-    expect(button.tooltip, 'Fake filters');
-    expect(
-      File(
-        'lib/src/media/novel/online/lnreader_source_browse_page.dart',
-      ).readAsStringSync().replaceAll(RegExp(r'\s+'), ''),
-      contains('StringgetfiltersTooltip=>t.novel_source_filters_title;'),
-      reason: 'LNReader 的筛选按钮提示是「筛选」，不是 Mihon 的「来源偏好」。',
-    );
+    expect(panel, findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('fake_filters')), findsNothing);
+    expect(tester.getRect(panel).right, greaterThan(1200));
+    await tester.tap(find.byKey(const ValueKey<String>('fake_filters_apply')));
+    await tester.pumpAndSettle();
+    expect(catalog.filterEdits, 1);
+    expect(catalog.calls.last.$1.filtered, isTrue);
+    expect(panel, findsOneWidget);
   });
 
   testWidgets('筛选落到搜索时切成搜索查询并保留搜索词', (WidgetTester tester) async {
@@ -166,9 +196,7 @@ void main() {
       ..filterTarget = OnlineBrowseFilterTarget.search;
     await pumpPage(tester, catalog);
     await tester.enterText(field(), 'kept');
-    await tester.tap(find.byKey(const ValueKey<String>('fake_filters')));
-    await tester.pump();
-    await tester.pump();
+    await applyFilters(tester);
     final OnlineBrowseQuery query = catalog.calls.last.$1;
     expect(query.isSearch, isTrue);
     expect(query.text, 'kept');
@@ -330,7 +358,7 @@ class _FakeCatalog extends OnlineSourceCatalog<String> {
   @override
   final _FakeSession session;
 
-  OnlineBrowseFilterTarget? filterTarget;
+  OnlineBrowseFilterTarget filterTarget = OnlineBrowseFilterTarget.search;
   int filterEdits = 0;
   Future<void> Function()? retry;
 
@@ -352,13 +380,7 @@ class _FakeCatalog extends OnlineSourceCatalog<String> {
   String get keyPrefix => 'fake';
 
   @override
-  String get filtersTooltip => 'Fake filters';
-
-  @override
-  Future<OnlineBrowseFilterTarget?> editFilters(BuildContext context) async {
-    filterEdits++;
-    return filterTarget;
-  }
+  OnlineFilterDraft createFilterDraft() => _FakeDraft(this);
 
   @override
   ShelfCoverMaterial get coverMaterial => ShelfCoverMaterial.glossyBook;
@@ -378,6 +400,38 @@ class _FakeCatalog extends OnlineSourceCatalog<String> {
   }) {
     retry = onVerified;
     return const SizedBox.shrink();
+  }
+}
+
+class _FakeDraft extends OnlineFilterDraft {
+  _FakeDraft(this.catalog);
+
+  final _FakeCatalog catalog;
+  bool value = false;
+
+  @override
+  List<OnlineFilterField> get fields => <OnlineFilterField>[
+    OnlineFilterSwitch(
+      'Completed',
+      id: 'completed',
+      value: value,
+      onChanged: (bool next) {
+        value = next;
+        notifyListeners();
+      },
+    ),
+  ];
+
+  @override
+  void reset() {
+    value = false;
+    notifyListeners();
+  }
+
+  @override
+  OnlineBrowseFilterTarget apply() {
+    catalog.filterEdits++;
+    return catalog.filterTarget;
   }
 }
 

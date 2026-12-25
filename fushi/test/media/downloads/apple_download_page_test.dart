@@ -4,8 +4,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/download_tasks/apple/apple_download_list_parts.dart';
-import 'package:fushi/src/media/download_tasks/apple/apple_download_task_row.dart';
+import 'package:fushi/src/media/download_tasks/apple/apple_download_task_slice.dart';
 import 'package:fushi/src/media/download_tasks/download_task_browser.dart';
 import 'package:fushi/src/media/download_tasks/download_task_card.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
@@ -15,12 +14,11 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import '../../helpers/shortcut_scope.dart';
 
-/// 下载页 Apple（Cupertino 方案 A）外观：
-/// - `isGlassDesign` 为真时任务页走 Apple 版式：汇总行、默认按状态分组（需要处理
-///   在进行中之前）、行尾圆钮、长按 / Shift+F10 行菜单、焦点 + Enter 触发主操作、
-///   右滑暂停；macOS 宽窗分出右侧窗格；
-/// - M3E 主题下仍是原卡片布局（汇总 hero + 任务卡）；
-/// - 订阅页 Apple 下是 inset 行 + 行「⋯」菜单。
+/// 下载页在 Apple 外观下与别的外观共用一份版式，只有这些是 Apple 自己的：
+/// - 组里的行是 inset 分组（[AppleDownloadTaskSlice]），行可滑动（右滑暂停）；
+/// - 焦点 + Enter 触发主操作、Space 开详情、Shift+F10 / 长按出行菜单；
+/// - 左栏画成正文上方的分段；
+/// - 订阅页同样是 inset 行 + 行「⋯」菜单。
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -87,8 +85,8 @@ void main() {
     ),
   );
 
-  group('Apple download tasks (scheme A)', () {
-    testWidgets('summary row, status groups, round button', (
+  group('Apple download tasks', () {
+    testWidgets('total speed, status groups, inset rows', (
       WidgetTester tester,
     ) async {
       await pump(
@@ -115,12 +113,8 @@ void main() {
       );
 
       expect(
-        find.byKey(const ValueKey<String>('download-summary-apple')),
+        find.byKey(const ValueKey<String>('download-summary-down')),
         findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('download-summary-hero')),
-        findsNothing,
       );
       // 默认按状态分组，组按生命周期排：需要处理 → 进行中 → 已完成。
       final Finder attention = find.byKey(
@@ -143,15 +137,11 @@ void main() {
         tester.getTopLeft(active).dy,
         lessThan(tester.getTopLeft(completed).dy),
       );
-      expect(find.byType(AppleDownloadTaskRow), findsNWidgets(3));
+      expect(find.byType(AppleDownloadTaskSlice), findsNWidgets(3));
       expect(find.byKey(const ValueKey<String>('quick-a')), findsOneWidget);
+      // 状态分段（共用左栏组件的 Apple 画法）与「⋯」。
       expect(
-        tester.widget(find.byKey(const ValueKey<String>('quick-a'))),
-        isA<AppleDownloadRoundButton>(),
-      );
-      // 状态 pull-down 与「⋯」。
-      expect(
-        find.byKey(const ValueKey<String>('download-task-status-filter')),
+        find.byKey(const ValueKey<String>('download-task-segments')),
         findsOneWidget,
       );
       expect(
@@ -272,7 +262,9 @@ void main() {
       expect(paused, 1);
     });
 
-    testWidgets('macOS wide window gets the side pane', (
+    // 2026-12-25 浏览页重设计：右侧窗格去掉，筛选是正文上方的分段 + 类型
+    // pull-down，总速度在搜索行。
+    testWidgets('macOS wide window: filters above the list, no side pane', (
       WidgetTester tester,
     ) async {
       await pump(
@@ -286,30 +278,32 @@ void main() {
         platform: TargetPlatform.macOS,
         size: const Size(1280, 900),
       );
-      final Finder pane = find.byKey(
-        const ValueKey<String>('download-task-side-pane'),
+      expect(
+        find.byKey(const ValueKey<String>('download-task-side-pane')),
+        findsNothing,
       );
-      expect(pane, findsOneWidget);
+      final Rect filters = tester.getRect(
+        find.byKey(const ValueKey<String>('download-task-segments')),
+      );
       expect(
         find.descendant(
-          of: pane,
-          matching: find.byKey(
-            const ValueKey<String>('download-summary-apple'),
-          ),
+          of: find.byKey(const ValueKey<String>('download-task-segments')),
+          matching: find.byKey(const ValueKey<String>('download-task-kind')),
         ),
         findsOneWidget,
       );
       expect(
-        find.descendant(
-          of: pane,
-          matching: find.byType(AppleDownloadFilterRow),
-        ),
-        findsNWidgets(DownloadTaskStatusFilter.values.length),
+        tester
+            .getTopLeft(
+              find.byKey(const ValueKey<String>('download-summary-down')),
+            )
+            .dy,
+        greaterThan(filters.bottom),
       );
     });
   });
 
-  testWidgets('M3E theme keeps the original card layout', (
+  testWidgets('M3E theme shares the layout without Apple slices', (
     WidgetTester tester,
   ) async {
     await pump(
@@ -322,20 +316,12 @@ void main() {
       glass: false,
     );
     expect(
-      find.byKey(const ValueKey<String>('download-summary-hero')),
+      find.byKey(const ValueKey<String>('download-summary-down')),
       findsOneWidget,
     );
-    expect(
-      find.byKey(const ValueKey<String>('download-summary-apple')),
-      findsNothing,
-    );
-    expect(find.byType(AppleDownloadTaskRow), findsNothing);
     expect(find.byType(AppleDownloadTaskSlice), findsNothing);
-    // M3E 默认按合集分组（不是 Apple 的按状态）。
     expect(
-      find.byKey(
-        const ValueKey<String>('download-group-collection:unassigned'),
-      ),
+      find.byKey(const ValueKey<String>('download-group-status:active')),
       findsOneWidget,
     );
   });
@@ -395,18 +381,14 @@ void main() {
       find.byKey(const ValueKey<String>('video-subscription-card-s1')),
       findsOneWidget,
     );
-    expect(
-      tester.widget(
-        find.byKey(const ValueKey<String>('video-subscription-card-s1')),
-      ),
-      isA<AppleDownloadTaskSlice>(),
-    );
+    expect(find.byType(AppleDownloadTaskSlice), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('video-subscription-toggle-s1')),
       findsOneWidget,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('video-subscription-menu-s1')),
+    // 窄屏没有行尾「⋯」：长按那一行出同一份菜单。
+    await tester.longPress(
+      find.byKey(const ValueKey<String>('video-subscription-expand-s1')),
     );
     await settleMenu(tester);
     await tester.tap(find.text(t.download_subscription_check_now));

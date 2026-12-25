@@ -1,12 +1,7 @@
-import 'dart:async';
-
-import 'package:flutter/rendering.dart' show RenderSliverMultiBoxAdaptor;
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
@@ -15,9 +10,7 @@ import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart'
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 
@@ -46,15 +39,14 @@ String mangaChapterDownloadFailedLabel(String? lastError) {
   return '${t.manga_chapter_download_status_failed} · $reason';
 }
 
-/// 章节列表。
+/// 章节列表（sliver，懒建）：宿主直接放进 `CustomScrollView` 的 slivers。
 ///
-/// 作品页和阅读器里的「章节」弹层用**同一个** widget：两处对「已读怎么显示、
-/// 当前章怎么高亮、排序默认哪个方向、下载状态怎么标」的答案必须一致，各写一份
-/// 必然漂移。
+/// 作品页和阅读器里的「章节」抽屉用**同一个** widget：两处对「已读怎么显示、当前章
+/// 怎么高亮、排序默认哪个方向、下载状态怎么标」的答案必须一致，各写一份必然漂移。
+/// 行是三域共用的平铺行 [WorkItemRow]。
 ///
-/// 2026-10 M3E：行是作品详情骨架的分段列表行（[MediaDetailItemRow]）——话数
-/// 序号胶囊、已读 = tertiary 对勾 + 标题降调、读了一半 = 行内进度条、当前章整行
-/// primaryContainer、下载状态图标（排队 / 转圈 / 已下载 / 失败）；错峰进场。
+/// 必须懒建（#x2m35Gfrjh ANR）：上千话的在线源一次全建出来，每次重建 / 重排都要把上千
+/// 行文字全部排版、重绘，低端机主线程被吃满。
 class MangaChapterList extends StatelessWidget {
   const MangaChapterList({
     required this.entry,
@@ -64,7 +56,6 @@ class MangaChapterList extends StatelessWidget {
     required this.onChapterTap,
     super.key,
     this.currentChapterKey,
-    this.currentChapterAnchorKey,
     this.onSortToggled,
     this.onJumpToCurrent,
     this.onUnreadOnlyToggled,
@@ -89,22 +80,11 @@ class MangaChapterList extends StatelessWidget {
     this.onChapterSelectGesture,
     this.languageScope,
     this.onSiblingSourceTap,
-    this.sliver = false,
-    this.rowsKey,
+    this.listKey,
   });
 
-  /// `true` = 以 sliver 形态输出（标题 / 空态各一块 [SliverToBoxAdapter]，章节行是
-  /// **懒建**的 [SliverList]），宿主直接放进 `CustomScrollView` 的 slivers。
-  ///
-  /// 作品页必须用它（BUG：#x2m35Gfrjh ANR）：Box 形态是一个 [Column] 把每一话都建出来，
-  /// 上千话的在线源每次重建 / 重排都要把上千行的文字全部排版、全部重绘，低端机主线程
-  /// 被吃满（崩前 15 s 窗口主线程 13 s CPU、只 3 次 build），ANR 现场主线程停在
-  /// Skia `ParagraphImpl::layout`。懒列表只建视口附近的几十行。
-  final bool sliver;
-
-  /// [sliver] 形态下挂在章节行 [SliverList] 上的 key：[scrollToMangaChapter] 拿它读
-  /// 列表在滚动视图里的起点与已建行的行高，把还没建出来的当前章估到视口里。
-  final GlobalKey? rowsKey;
+  /// 列表的 state：[WorkItemListState.jumpTo] 按 [visibleChapters] 的下标滚到某一话。
+  final GlobalKey<WorkItemListState>? listKey;
 
   final OnlineMangaLibraryEntry? entry;
   final Map<String, MangaChapterStateRow> states;
@@ -113,11 +93,6 @@ class MangaChapterList extends StatelessWidget {
   final bool newestFirst;
   final bool unreadOnly;
   final String? currentChapterKey;
-
-  /// 挂在当前章那一行上的 key：宿主拿它 `FushiFocusScroll.ensureVisible` 定位到当前章
-  /// （阅读器章节抽屉打开即滚到当前章、作品页「跳到当前章节」）。当前章被筛掉
-  /// （只看未读）时不挂，`currentContext` 为 null。
-  final GlobalKey? currentChapterAnchorKey;
 
   final void Function(OnlineMangaChapter chapter) onChapterTap;
   final VoidCallback? onSortToggled;
@@ -202,41 +177,9 @@ class MangaChapterList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final OnlineMangaLibraryEntry? entry = this.entry;
     final List<OnlineMangaChapter> chapters =
         entry?.chapters ?? const <OnlineMangaChapter>[];
     final List<OnlineMangaChapter> visible = _visibleChapters(chapters);
-    if (sliver) return _buildSliver(context, chapters, visible);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        if (showHeader) _buildHeader(context, chapters.length),
-        if (chapters.isEmpty)
-          _buildEmptyChapters(context)
-        else if (visible.isEmpty)
-          _buildEmpty(
-            context,
-            t.manga_series_all_read,
-            icon: FushiIcons.success,
-          )
-        else
-          for (int i = 0; i < visible.length; i++)
-            _buildRow(context, visible[i], i, visible.length),
-      ],
-    );
-  }
-
-  Widget _buildSliver(
-    BuildContext context,
-    List<OnlineMangaChapter> chapters,
-    List<OnlineMangaChapter> visible,
-  ) {
-    // 行 key（`manga_chapter_<key>`）→ 下标：换序 / 筛选后已建的行按 key 找回自己的
-    // element（进场状态、菜单状态不丢），与 Box 形态里 Column 的 keyed diff 等价。
-    final Map<String, int> indexByRowKey = <String, int>{
-      for (int i = 0; i < visible.length; i++)
-        'manga_chapter_${visible[i].key}': i,
-    };
     return SliverMainAxisGroup(
       slivers: <Widget>[
         if (showHeader)
@@ -252,13 +195,17 @@ class MangaChapterList extends StatelessWidget {
             ),
           )
         else
-          SliverList.builder(
-            key: rowsKey,
+          WorkItemList(
+            key: listKey,
+            kind: WorkItemKind.manga,
             itemCount: visible.length,
+            currentIndex: visible.indexWhere(
+              (OnlineMangaChapter c) => c.key == currentChapterKey,
+            ),
+            expanded: selectedChapterKeys != null,
+            itemKey: (int i) => 'manga_chapter_${visible[i].key}',
             itemBuilder: (BuildContext context, int i) =>
-                _buildRow(context, visible[i], i, visible.length),
-            findChildIndexCallback: (Key key) =>
-                key is ValueKey<String> ? indexByRowKey[key.value] : null,
+                _buildRow(context, visible[i]),
           ),
       ],
     );
@@ -274,7 +221,7 @@ class MangaChapterList extends StatelessWidget {
   );
 
   /// 列表实际显示的章节与顺序（「只看未读」筛选 + 排序方向）。宿主要按下标定位某一话
-  /// （[scrollToMangaChapter]）时用同一份口径算下标。
+  /// （[WorkItemListState.jumpTo]）时用同一份口径算下标。
   static List<OnlineMangaChapter> visibleChapters({
     required List<OnlineMangaChapter> chapters,
     required Map<String, MangaChapterStateRow> states,
@@ -291,51 +238,30 @@ class MangaChapterList extends StatelessWidget {
     return ordered.reversed.toList(growable: false);
   }
 
-  /// 区块标题：「章节」+ 计数胶囊，行尾排序与只看未读。
-  Widget _buildHeader(BuildContext context, int total) {
-    return MediaDetailSectionHeader(
-      t.mihon_chapters_title,
-      count: total,
-      padding: const EdgeInsets.fromLTRB(0, 16, 0, 8),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          // 纯图标省出标题位：几百话的作品标题行本来就挤（计数胶囊 + 只看未读），
-          // 当前方向进 tooltip / 无障碍名称，列表本身的话数顺序一眼可见。
-          if (onSortToggled != null)
-            Semantics(
-              label: newestFirst
-                  ? t.manga_series_sort_newest
-                  : t.manga_series_sort_oldest,
-              child: FushiIconButtonControl(
-                key: const ValueKey<String>('manga_chapter_sort'),
-                tooltip: newestFirst
-                    ? t.manga_series_sort_newest
-                    : t.manga_series_sort_oldest,
-                onPressed: onSortToggled,
-                icon: const FushiIcon(FushiIcons.swapVert),
-              ),
-            ),
-          if (onJumpToCurrent != null)
-            FushiIconButtonControl(
-              key: const ValueKey<String>('manga_chapter_jump_current'),
-              tooltip: t.manga_chapter_list_jump_current,
-              onPressed: onJumpToCurrent,
-              icon: const FushiIcon(FushiIcons.myLocation),
-            ),
-          if (onUnreadOnlyToggled != null) ...<Widget>[
-            const SizedBox(width: 4),
-            FushiSelectableChip(
-              key: const ValueKey<String>('manga_chapter_unread_only'),
-              label: t.manga_series_unread_only,
-              selected: unreadOnly,
-              onSelected: (_) => onUnreadOnlyToggled!(),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  /// 区块标题：「章节  97 话，看到第 49 话」，行尾跳转、只看未读、排序。
+  Widget _buildHeader(BuildContext context, int total) => WorkItemsHeader(
+    title: t.mihon_chapters_title,
+    summary: total == 0
+        ? null
+        : WorkItemKind.manga.summary(
+            total,
+            at: workItemNumber(entry?.currentChapter?.number),
+          ),
+    newestFirst: newestFirst,
+    sortKey: const ValueKey<String>('manga_chapter_sort'),
+    onSortToggled: onSortToggled,
+    jumpToCurrentKey: const ValueKey<String>('manga_chapter_jump_current'),
+    onJumpToCurrent: onJumpToCurrent,
+    trailing: <Widget>[
+      if (onUnreadOnlyToggled != null)
+        FushiSelectableChip(
+          key: const ValueKey<String>('manga_chapter_unread_only'),
+          label: t.manga_series_unread_only,
+          selected: unreadOnly,
+          onSelected: (_) => onUnreadOnlyToggled!(),
+        ),
+    ],
+  );
 
   Widget _buildEmptyChapters(BuildContext context) {
     final OnlineMangaSourceLanguageScope? scope = languageScope;
@@ -392,158 +318,142 @@ class MangaChapterList extends StatelessWidget {
     IconData icon = FushiIcons.manga,
   }) => FushiPlaceholderMessage(icon: icon, message: message);
 
-  Widget _buildRow(
-    BuildContext context,
-    OnlineMangaChapter chapter,
-    int index,
-    int count,
-  ) {
+  Widget _buildRow(BuildContext context, OnlineMangaChapter chapter) {
     final MangaChapterStateRow? state = states[chapter.key];
     final bool read = state?.readAt != null;
-    final bool current = chapter.key == currentChapterKey;
-    // 「读了一半」= 有状态行、没读完、且真的翻过页。开了一下就退出（lastPage 0）
-    // 不算进度，显示成「读到 1/24 页」只会误导。
-    final int lastPage = state?.lastPage ?? 0;
-    final bool partial = !read && state != null && lastPage > 0;
-    final int? pageCount = state?.pageCount;
     final _ChapterDownloadState download = _downloadStateOf(chapter);
     final MangaDownloadJobRow? job = jobsByChapterKey[chapter.key];
     final int pagesTotal = job?.pagesTotal ?? 0;
-    // 相邻章节常有相同下载状态，列表身份必须取章节 key；状态探针放在每章内部，
-    // 避免重复 sibling key，且排序 / 下载状态变化时保留该章的进场状态。
-    final GlobalKey? anchor = current ? currentChapterAnchorKey : null;
     final Set<String>? selection = selectedChapterKeys;
     final bool ocrBusy =
         chapter.key == ocrRunningChapterKey ||
         ocrQueuedChapterKeys.contains(chapter.key);
     final void Function(OnlineMangaChapter chapter)? selectGesture =
         onChapterSelectGesture;
-    return FushiStaggeredEntrance(
-      key: ValueKey<String>('manga_chapter_${chapter.key}'),
-      index: index,
-      child: KeyedSubtree(
-        key: ValueKey<String>('manga_chapter_download_${download.name}'),
-        child: _anchored(
-          anchor,
-          MediaDetailItemRow(
-            index: index,
-            count: count,
-            title: chapter.name,
-            number: _numberLabel(chapter),
-            subtitle: _buildSubtitle(chapter, state, partial),
-            // 几百话的表里一个行尾小图标扫不到，整行底色才是能一眼定位的信号。
-            current: current,
-            completed: read,
-            progress: partial && pageCount != null && pageCount > 0
-                ? (lastPage + 1) / pageCount
-                : null,
-            downloadState: switch (download) {
-              _ChapterDownloadState.notDownloaded =>
-                MediaDetailDownloadState.none,
-              _ChapterDownloadState.queued => MediaDetailDownloadState.queued,
-              _ChapterDownloadState.downloading =>
-                MediaDetailDownloadState.downloading,
-              _ChapterDownloadState.paused => MediaDetailDownloadState.paused,
-              _ChapterDownloadState.downloaded =>
-                MediaDetailDownloadState.downloaded,
-              _ChapterDownloadState.failed => MediaDetailDownloadState.failed,
-            },
-            downloadProgress:
-                download == _ChapterDownloadState.downloading && pagesTotal > 0
-                ? ((job?.pagesDone ?? 0) / pagesTotal).clamp(0.0, 1.0)
-                : null,
-            completedLabel: t.manga_chapter_status_read,
-            statusIcons: <MediaDetailStatusIcon>[
-              // 正在识别 / 排队的章由副标题报进度，不同时挂「已识别」。
-              if (!ocrBusy && ocrCompletedChapterKeys.contains(chapter.key))
-                MediaDetailStatusIcon(
-                  key: const ValueKey<String>('manga_chapter_ocr_done'),
-                  icon: FushiIcons.ocr,
-                  label: t.manga_chapter_status_ocr_done,
+    // 行的身份取章节 key（[WorkItemList] 给），相邻章节常有相同下载状态，状态探针放在
+    // 每章内部。
+    return KeyedSubtree(
+      key: ValueKey<String>('manga_chapter_download_${download.name}'),
+      child: WorkItemRow(
+        title: chapter.name,
+        number: workItemNumber(chapter.number),
+        status: _status(chapter, state),
+        details: _details(chapter, download, job),
+        // 失败原因可能有两行（扩展抛的登录提示）。
+        detailMaxLines: 3,
+        current: chapter.key == currentChapterKey,
+        completed: read,
+        downloadState: switch (download) {
+          _ChapterDownloadState.notDownloaded => MediaDetailDownloadState.none,
+          _ChapterDownloadState.queued => MediaDetailDownloadState.queued,
+          _ChapterDownloadState.downloading =>
+            MediaDetailDownloadState.downloading,
+          _ChapterDownloadState.paused => MediaDetailDownloadState.paused,
+          _ChapterDownloadState.downloaded =>
+            MediaDetailDownloadState.downloaded,
+          _ChapterDownloadState.failed => MediaDetailDownloadState.failed,
+        },
+        downloadProgress: pagesTotal > 0
+            ? ((job?.pagesDone ?? 0) / pagesTotal).clamp(0.0, 1.0)
+            : null,
+        // 失败 / 暂停的章走行尾菜单的「重试」「继续」，不在这里重新入队。
+        download:
+            onDownload == null ||
+                download != _ChapterDownloadState.notDownloaded
+            ? null
+            : WorkItemDownload(
+                key: ValueKey<String>(
+                  'manga_chapter_download_button_${chapter.key}',
                 ),
-            ],
-            selected: selection?.contains(chapter.key),
-            trailing: selection == null ? _buildMenu(chapter, download) : null,
-            onTap: () => onChapterTap(chapter),
-            onLongPress: selectGesture == null
-                ? null
-                : () => selectGesture(chapter),
-            onSecondaryTap: selectGesture == null
-                ? null
-                : () => selectGesture(chapter),
-          ),
-        ),
+                tooltip: t.manga_chapter_download_action,
+                onPressed: () => onDownload!(chapter),
+              ),
+        statusIcons: <MediaDetailStatusIcon>[
+          // 正在识别 / 排队的章在标题下报进度，不同时挂「已识别」。
+          if (!ocrBusy && ocrCompletedChapterKeys.contains(chapter.key))
+            MediaDetailStatusIcon(
+              key: const ValueKey<String>('manga_chapter_ocr_done'),
+              icon: FushiIcons.ocr,
+              label: t.manga_chapter_status_ocr_done,
+            ),
+        ],
+        selected: selection?.contains(chapter.key),
+        trailing: _buildMenu(chapter, download),
+        onTap: () => onChapterTap(chapter),
+        onLongPress: selectGesture == null
+            ? null
+            : () => selectGesture(chapter),
+        onSecondaryTap: selectGesture == null
+            ? null
+            : () => selectGesture(chapter),
       ),
     );
   }
 
-  static Widget _anchored(GlobalKey? anchor, Widget child) =>
-      anchor == null ? child : KeyedSubtree(key: anchor, child: child);
-
-  /// 序号胶囊里的话数：整数话不带小数点；源没给（Mihon 用 -1 表示未知）就不画。
-  static String? _numberLabel(OnlineMangaChapter chapter) {
-    final double? number = chapter.number;
-    if (number == null || number < 0) return null;
-    if (number == number.truncateToDouble()) return '${number.toInt()}';
-    return '$number';
+  /// 「看过」/「读到第 12/24 页」/ 上传日期。
+  ///
+  /// 「读了一半」= 有状态行、没读完、且真的翻过页：开了一下就退出（lastPage 0）不算。
+  String? _status(OnlineMangaChapter chapter, MangaChapterStateRow? state) {
+    if (state?.readAt != null) return WorkItemKind.manga.doneLabel;
+    final int lastPage = state?.lastPage ?? 0;
+    if (lastPage > 0) {
+      final int? total = state?.pageCount;
+      return total == null
+          ? t.manga_series_read_progress_partial(page: '${lastPage + 1}')
+          : t.manga_series_read_progress(
+              page: '${lastPage + 1}',
+              total: '$total',
+            );
+    }
+    final int? uploadedAt = chapter.uploadedAt;
+    return uploadedAt == null ? null : _formatDate(uploadedAt);
   }
 
-  String? _buildSubtitle(
+  /// 标题下面：翻译组、进行中的下载 / 识别、失败原因。没下 / 已下载由行尾图标说。
+  List<String> _details(
     OnlineMangaChapter chapter,
-    MangaChapterStateRow? state,
-    bool partial,
-  ) {
-    final MangaDownloadJobRow? job = jobsByChapterKey[chapter.key];
-    final _ChapterDownloadState download = _downloadStateOf(chapter);
-    final List<String> parts = <String>[
-      if (chapter.scanlator?.isNotEmpty == true) chapter.scanlator!,
-      if (chapter.uploadedAt != null) _formatDate(chapter.uploadedAt!),
-      switch (download) {
-        _ChapterDownloadState.queued => t.manga_chapter_download_status_queued,
-        _ChapterDownloadState.downloading =>
-          t.manga_chapter_download_status_downloading(
-            done: '${job?.pagesDone ?? 0}',
-            total: '${job?.pagesTotal ?? 0}',
-          ),
-        _ChapterDownloadState.paused => t.manga_chapter_download_status_paused(
+    _ChapterDownloadState download,
+    MangaDownloadJobRow? job,
+  ) => <String>[
+    if (chapter.scanlator case final String s when s.isNotEmpty) s,
+    ...switch (download) {
+      _ChapterDownloadState.queued => <String>[
+        t.manga_chapter_download_status_queued,
+      ],
+      _ChapterDownloadState.downloading => <String>[
+        t.manga_chapter_download_status_downloading(
           done: '${job?.pagesDone ?? 0}',
           total: '${job?.pagesTotal ?? 0}',
         ),
-        _ChapterDownloadState.downloaded =>
-          t.manga_chapter_download_status_downloaded,
-        // 失败原因原样露出来：扩展抛的 `Log in via WebView ...` 之类正是用户要
-        // 知道的下一步；只写「下载失败」等于把答案藏起来（BUG-2479）。
-        _ChapterDownloadState.failed => mangaChapterDownloadFailedLabel(
-          job?.lastError,
+      ],
+      _ChapterDownloadState.paused => <String>[
+        t.manga_chapter_download_status_paused(
+          done: '${job?.pagesDone ?? 0}',
+          total: '${job?.pagesTotal ?? 0}',
         ),
-        _ChapterDownloadState.notDownloaded => t.manga_chapter_not_downloaded,
-      },
-      if (chapter.key == ocrRunningChapterKey &&
-          (ocrProgress?.uploading ?? false))
-        t.manga_remote_ocr_uploading(
-          done: ocrProgress?.done ?? 0,
-          total: ocrProgress?.total ?? 0,
-        )
-      else if (chapter.key == ocrRunningChapterKey)
-        t.manga_chapter_ocr_status_running(
-          done: '${ocrProgress?.done ?? 0}',
-          total: '${ocrProgress?.total ?? 0}',
-        )
-      else if (ocrQueuedChapterKeys.contains(chapter.key))
-        t.manga_chapter_ocr_status_queued,
-      if (partial)
-        state!.pageCount != null
-            ? t.manga_series_read_progress(
-                page: '${state.lastPage + 1}',
-                total: '${state.pageCount}',
-              )
-            : t.manga_series_read_progress_partial(
-                page: '${state.lastPage + 1}',
-              ),
-    ];
-    if (parts.isEmpty) return null;
-    return parts.join(' · ');
-  }
+      ],
+      // 失败原因原样露出来：扩展抛的 `Log in via WebView ...` 之类正是用户要知道的
+      // 下一步；只写「下载失败」等于把答案藏起来（BUG-2479）。
+      _ChapterDownloadState.failed => <String>[
+        mangaChapterDownloadFailedLabel(job?.lastError),
+      ],
+      _ChapterDownloadState.downloaded ||
+      _ChapterDownloadState.notDownloaded => const <String>[],
+    },
+    if (chapter.key == ocrRunningChapterKey &&
+        (ocrProgress?.uploading ?? false))
+      t.manga_remote_ocr_uploading(
+        done: ocrProgress?.done ?? 0,
+        total: ocrProgress?.total ?? 0,
+      )
+    else if (chapter.key == ocrRunningChapterKey)
+      t.manga_chapter_ocr_status_running(
+        done: '${ocrProgress?.done ?? 0}',
+        total: '${ocrProgress?.total ?? 0}',
+      )
+    else if (ocrQueuedChapterKeys.contains(chapter.key))
+      t.manga_chapter_ocr_status_queued,
+  ];
 
   /// 行尾溢出菜单（已读 / 下载 / 识别）；一个动作都没接（阅读器章节弹层）时不画。
   Widget? _buildMenu(
@@ -667,105 +577,6 @@ class MangaChapterList extends StatelessWidget {
     final String day = date.day.toString().padLeft(2, '0');
     return '${date.year}-$month-$day';
   }
-}
-
-/// 把挂了 [anchor]（[MangaChapterList.currentChapterAnchorKey]）的当前章行滚进
-/// 视口，停在视口偏上（30%）处，上下文各留几话。返回是否找到当前章行（被「只看
-/// 未读」筛掉 / 没有当前章时为 false，什么都不滚）。
-///
-/// 阅读器章节抽屉与作品页「跳到当前章节」共用；[duration] 为零时直接跳。
-bool scrollToMangaChapterAnchor(
-  GlobalKey anchor, {
-  Duration duration = Duration.zero,
-}) {
-  final BuildContext? target = anchor.currentContext;
-  if (target == null) return false;
-  unawaited(
-    FushiFocusScroll.ensureVisible(
-      target,
-      alignment: 0.3,
-      duration: fushiMotionDuration(target, duration),
-      curve: FushiMotion.standard,
-    ),
-  );
-  return true;
-}
-
-/// [MangaChapterList.sliver] 形态下「跳到当前章节」：当前章行（挂 [anchor]）已经建出来
-/// 就直接 [scrollToMangaChapterAnchor]；还没建（懒列表只建视口附近）就按 [rowsKey]
-/// 那个 [SliverList] 已建行的平均行高估出第 [index] 行的位置跳过去，等这一帧把那一带
-/// 的行建出来后再对锚点精确定位。行高不一（有无副标题）时一次估不准，就以新建出来
-/// 的那一带为样本再估，最多 [maxPasses] 轮——每轮样本都更靠近目标，收敛是确定的。
-///
-/// 返回是否发起了滚动（列表还没布局 / [index] 越界时为 false）。
-bool scrollToMangaChapter({
-  required GlobalKey anchor,
-  required GlobalKey rowsKey,
-  required int index,
-  Duration duration = Duration.zero,
-  int maxPasses = 4,
-}) {
-  if (scrollToMangaChapterAnchor(anchor, duration: duration)) return true;
-  final BuildContext? listContext = rowsKey.currentContext;
-  final RenderObject? render = listContext?.findRenderObject();
-  if (listContext == null || render is! RenderSliverMultiBoxAdaptor) {
-    return false;
-  }
-  final double? target = estimateMangaChapterRowOffset(render, index);
-  if (target == null) return false;
-  final ScrollPosition position = Scrollable.of(listContext).position;
-  position.jumpTo(
-    (target - position.viewportDimension * 0.3).clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    ),
-  );
-  if (maxPasses > 1) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      scrollToMangaChapter(
-        anchor: anchor,
-        rowsKey: rowsKey,
-        index: index,
-        duration: duration,
-        maxPasses: maxPasses - 1,
-      );
-    });
-  }
-  return true;
-}
-
-/// 估第 [index] 行在滚动视图里的起点（滚动偏移）：列表起点 +
-/// 已建行里离它最近一端的实际偏移 + 差几行 × 已建行平均行高。没有已建行返回 null。
-@visibleForTesting
-double? estimateMangaChapterRowOffset(
-  RenderSliverMultiBoxAdaptor list,
-  int index,
-) {
-  final RenderBox? first = list.firstChild;
-  final RenderBox? last = list.lastChild;
-  if (first == null || last == null) return null;
-  final int firstIndex = list.indexOf(first);
-  final int lastIndex = list.indexOf(last);
-  final double firstOffset = list.childScrollOffset(first) ?? 0;
-  final double lastEnd =
-      (list.childScrollOffset(last) ?? 0) +
-      (list.constraints.axis == Axis.vertical
-          ? last.size.height
-          : last.size.width);
-  final double average = (lastEnd - firstOffset) / (lastIndex - firstIndex + 1);
-  final double local = index < firstIndex
-      ? firstOffset - (firstIndex - index) * average
-      : index > lastIndex
-      ? lastEnd + (index - lastIndex - 1) * average
-      : list.childScrollOffset(_childAt(list, index)!) ?? firstOffset;
-  return list.constraints.precedingScrollExtent + local;
-}
-
-RenderBox? _childAt(RenderSliverMultiBoxAdaptor list, int index) {
-  for (RenderBox? c = list.firstChild; c != null; c = list.childAfter(c)) {
-    if (list.indexOf(c) == index) return c;
-  }
-  return null;
 }
 
 /// 长章节表的快速滚动条：一条可拖动的滚动条，几百话直接拖到想去的位置。

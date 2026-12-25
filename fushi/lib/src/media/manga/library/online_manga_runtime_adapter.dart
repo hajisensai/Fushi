@@ -383,6 +383,15 @@ abstract interface class OnlineMangaWebUrlCapable {
   Future<Uri?> webUrl(OnlineMangaLibraryEntry entry);
 }
 
+/// 可选能力：拿同一部作品去别的已启用源里搜（作品页「换个来源」）。
+abstract interface class OnlineMangaSourceSearchCapable {
+  /// 除了当前源还有没有别的源可搜；没有就不出入口。
+  bool hasOtherSources(OnlineMangaLibraryEntry entry);
+
+  /// 打开全部来源的搜索页，词预填成 [title]。
+  Future<void> searchOtherSources(BuildContext context, String title);
+}
+
 /// 同一扩展下另一种语言的已启用源（BUG-2510）。
 class OnlineMangaSiblingSource {
   const OnlineMangaSiblingSource({

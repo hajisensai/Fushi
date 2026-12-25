@@ -5,11 +5,14 @@
 /// 一致」），每处修复都要改三遍。现在页面只有这一份，差异全部收进
 /// [OnlineSourceCatalog] 适配器：
 /// - 浏览列表：Mihon / LNReader 是「热门 / 最新」；
-/// - 筛选：弹什么框、应用后落到搜索（Mihon）还是回到第一个列表（LNReader 的筛选作用
-///   在热门上）；
-/// - 封面取图、详情页、Cloudflare 验证入口。
+/// - 筛选：字段怎么来（[OnlineFilterDraft]）、应用后落到搜索（Mihon）还是回到第一个
+///   列表（LNReader 的筛选作用在热门上）；
+/// - 封面取图、详情页、登录 / Cloudflare 验证、来源设置。
 ///
-/// 交互以视频侧为准：页头搜索框回车搜、筛选按钮；列表分段；2~8 列封面网格；
+/// 版式（2026-12-25 重设计，板 s4 / q3）：宽屏「热门 / 最新」在标题行右侧、筛选固定在
+/// 右侧一栏；窄屏「热门 / 最新」是搜索框下的一行、筛选收进搜索框尾的图标打开的面板。
+///
+/// 交互：搜索框回车搜；封面网格；
 /// **滚到离底 600 以内自动加载下一页**（视频发现页的口径），末尾那格「加载更多」
 /// 保留作键盘 / 手柄可达的兜底。
 library;
@@ -17,12 +20,15 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/media/online/host/online_source_attention.dart';
 import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
+import 'package:fushi/src/media/online/online_source_filters.dart';
+import 'package:fushi/src/media/online/online_work_card.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -36,6 +42,12 @@ import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_layout.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_flat_list.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 export 'package:fushi/src/media/online/host/online_source_session.dart';
 
@@ -63,9 +75,49 @@ abstract class OnlineSourceCatalog<T> {
   /// 有没有筛选可调（[prepare] 之后有效）。
   bool get hasFilters => session.hasFilters;
 
-  /// 弹筛选框改 [session] 的筛选；返回 null = 取消，否则返回 [session] 的
-  /// [OnlineSourceSession.filterTarget]。
-  Future<OnlineBrowseFilterTarget?> editFilters(BuildContext context);
+  /// 从 [session] 现在的筛选开一份草稿；没有筛选（[hasFilters] 为 false）时不会被调。
+  OnlineFilterDraft createFilterDraft();
+
+  // ── 来源自己的事（登录 / 验证 / 设置）──────────────────────────────
+
+  /// 这个源在 [attentionBoard] 里的身份；空 = 不记（试用预览）。
+  String get sourceKey => '';
+
+  /// 语言（宿主给的原值），全源搜索的行说明用。
+  String get language => '';
+
+  OnlineSourceAttentionBoard? get attentionBoard => null;
+
+  /// [error]（null = 取数没抛错）说明这个源此刻要用户做什么；null = 不需要。
+  OnlineSourceAttention? attentionOf(Object? error) => null;
+
+  /// 带用户去做 [attention] 要的事；做完返回 true（调用方据此重新加载）。
+  Future<bool> resolveAttention(
+    BuildContext context,
+    OnlineSourceAttention attention,
+  ) async => false;
+
+  /// 一次取数的结果记进 [attentionBoard]，已装来源列表据此把「登录 / 去验证」放到这一
+  /// 行。与登录、验证无关的失败（超时、断网）不动已有的记录。
+  void reportOutcome(Object? error) {
+    final OnlineSourceAttentionBoard? board = attentionBoard;
+    if (board == null || sourceKey.isEmpty) return;
+    final OnlineSourceAttention? attention = attentionOf(error);
+    if (attention != null) {
+      board.raise(sourceKey, attention);
+    } else if (error == null) {
+      board.clear(sourceKey);
+    }
+  }
+
+  /// 源站首页，「在网站打开」用；null 不给入口。
+  Uri? get website => null;
+
+  /// 在 app 里登录这个源；返回是否登好了。null = 登录不了，不给入口。
+  Future<bool> Function(BuildContext context)? get login => null;
+
+  /// 打开来源设置；null = 这个源没有设置。
+  void Function(BuildContext context)? get openSettings => null;
 
   /// 条目的稳定身份（去重、控件 key）。
   String keyOf(T item) => session.keyOf(item);
@@ -82,6 +134,10 @@ abstract class OnlineSourceCatalog<T> {
 
   /// 点封面进详情；null = 只读（试用预览）。
   void Function(BuildContext context, T item)? get openDetail;
+
+  /// [openDetail] 的调用口。目录被当成 `OnlineSourceCatalog<Object?>` 用时（全源搜索）
+  /// 不能直接读 [openDetail]：函数的参数类型是逆变的，读出来就撞运行时类型检查。
+  void open(BuildContext context, T item) => openDetail?.call(context, item);
 
   /// 失败给用户看的一句话（行内错误与 toast 共用）。
   ///
@@ -121,10 +177,6 @@ abstract class OnlineSourceCatalog<T> {
 
   String get emptyText => t.mihon_source_no_results;
 
-  /// 筛选按钮的提示（各源沿用自己原来的叫法：Mihon 叫「来源偏好」，LNReader 叫
-  /// 「筛选」）。
-  String get filtersTooltip => t.mihon_source_preferences;
-
   void dispose() {}
 }
 
@@ -141,18 +193,26 @@ DiscoveryCoverShape onlineBrowseCoverShape(ShelfCoverMaterial material) =>
       ShelfCoverMaterial.gameCase => DiscoveryCoverShape.portrait,
     };
 
-/// 结果网格的列数（2~8 列，按 180 一列）；骨架与真网格共用。
-/// 列数按拼贴规整块的目标宽（与库页同档）排，至少 1 列。
-int _onlineBrowseColumns(double width) =>
-    fushiCoverBlockColumns(width, kFushiCoverBlockTargetWidthMedia, 12);
+/// 结果网格的列数：宽屏约 150 一列、手机 3 列，至少 2 列；骨架与真网格共用。
+int _onlineBrowseColumns(double width) {
+  final double target = width < 600 ? 104 : 144;
+  final int columns =
+      ((width + _kOnlineBrowseGridCrossSpacing) /
+              (target + _kOnlineBrowseGridCrossSpacing))
+          .floor();
+  return columns < 2 ? 2 : columns;
+}
 
-/// 网格四周内边距与列间距。
-const double _kOnlineBrowseGridPadding = 16;
-const double _kOnlineBrowseGridCrossSpacing = 12;
+/// 网格的列间距；四周内边距 = 页边。
+const double _kOnlineBrowseGridCrossSpacing = 14;
 
-/// 行间比列间多留一点：封面即卡片没有卡底，标题与下一排封面之间要留得开
-/// （与库页网格同一口径）。
 const double _kOnlineBrowseGridMainSpacing = 16;
+
+/// 内容区至少这么宽才把筛选固定在右侧。
+const double kOnlineBrowsePanelBreakpoint = 900;
+
+/// 右侧筛选栏的宽。
+const double kOnlineBrowsePanelWidth = 300;
 
 class OnlineSourceBrowsePage<T> extends StatefulWidget {
   const OnlineSourceBrowsePage({required this.catalog, super.key, this.footer});
@@ -185,6 +245,9 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
   int _generation = 0;
   Object? _error;
 
+  /// 右侧固定面板的草稿；准备好且有筛选时才有。
+  OnlineFilterDraft? _draft;
+
   OnlineSourceCatalog<T> get _catalog => widget.catalog;
 
   @override
@@ -197,6 +260,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
   void dispose() {
     _searchController.dispose();
     _searchFocus.dispose();
+    _draft?.dispose();
     _catalog.dispose();
     super.dispose();
   }
@@ -210,6 +274,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
       await _catalog.prepare();
       if (!mounted) return;
       _prepared = true;
+      _renewDraft();
       _listingId = _catalog.listings.isEmpty
           ? null
           : _catalog.listings.first.id;
@@ -223,6 +288,11 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
         });
       }
     }
+  }
+
+  void _renewDraft() {
+    _draft?.dispose();
+    _draft = _catalog.hasFilters ? _catalog.createFilterDraft() : null;
   }
 
   OnlineBrowseQuery _currentQuery() {
@@ -259,6 +329,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
         requestedPage,
       );
       if (!mounted || generation != _generation) return;
+      _catalog.reportOutcome(null);
       setState(() {
         final List<T> previous = reset ? <T>[] : _items;
         final Set<String> seen = previous.map(_catalog.keyOf).toSet();
@@ -278,6 +349,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('OnlineSourceBrowse.load', error, stack);
       if (!mounted || generation != _generation) return;
+      _catalog.reportOutcome(error);
       setState(() {
         _loading = false;
         _error = error;
@@ -323,22 +395,72 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
     unawaited(_submit());
   }
 
-  Future<void> _showFilters() async {
-    final OnlineBrowseFilterTarget? target = await _catalog.editFilters(
-      context,
-    );
-    if (target == null || !mounted) return;
-    _filtered = true;
-    switch (target) {
-      case OnlineBrowseFilterTarget.search:
-        _listingId = null;
-      case OnlineBrowseFilterTarget.firstListing:
-        _searchController.clear();
-        _listingId = _catalog.listings.isEmpty
-            ? null
-            : _catalog.listings.first.id;
-    }
+  /// 把 [draft] 写进会话并按它重新取数。
+  Future<void> _applyFilters(OnlineFilterDraft draft) async {
+    final OnlineBrowseFilterTarget target = draft.apply();
+    // 改列表 / 清搜索词都算一次新提交，同步重建分段与草稿。
+    setState(() {
+      _filtered = true;
+      switch (target) {
+        case OnlineBrowseFilterTarget.search:
+          _listingId = null;
+        case OnlineBrowseFilterTarget.firstListing:
+          _searchController.clear();
+          _listingId = _catalog.listings.isEmpty
+              ? null
+              : _catalog.listings.first.id;
+      }
+    });
     await _submit();
+  }
+
+  /// 窄屏：面板改的是一份新草稿，关掉不应用就什么都不变。
+  Future<void> _showFilterSheet() async {
+    final OnlineFilterDraft draft = _catalog.createFilterDraft();
+    final bool? applied = await adaptiveModalSheet<bool>(
+      context: context,
+      builder: (BuildContext sheetContext) => SafeArea(
+        top: false,
+        child: OnlineFilterPanel(
+          draft: draft,
+          keyPrefix: _catalog.keyPrefix,
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
+          inSheet: true,
+          onApply: () => Navigator.of(sheetContext).pop(true),
+        ),
+      ),
+    );
+    if (applied == true && mounted) {
+      final Future<void> loading = _applyFilters(draft);
+      _renewDraft();
+      await loading;
+    }
+    // 弹层退场动画期间还画着它。
+    WidgetsBinding.instance.addPostFrameCallback((_) => draft.dispose());
+  }
+
+  Future<void> _openWebsite(Uri url) async {
+    try {
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+    } on Object catch (error, stack) {
+      ErrorLogService.instance.log('OnlineSourceBrowse.website', error, stack);
+      FushiToast.show(
+        msg: describeOnlineSourceError(error),
+        severity: ToastSeverity.error,
+      );
+    }
+  }
+
+  Future<void> _login(Future<bool> Function(BuildContext) login) async {
+    if (!await login(context) || !mounted) return;
+    _catalog.attentionBoard?.clear(_catalog.sourceKey);
+    await _reload();
+  }
+
+  /// 「⋯ › 刷新」：按最近一次提交重新取第一页；还没准备好就从头来。
+  Future<void> _reload() {
+    if (_loading) return Future<void>.value();
+    return _prepared ? _submit() : _initialise();
   }
 
   /// 上一次自动翻页时的可滚动总高度。
@@ -361,118 +483,265 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
     return false;
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _searchField({List<Widget> trailing = const <Widget>[]}) {
     final String prefix = _catalog.keyPrefix;
-    final List<OnlineBrowseListing> listings = _prepared
-        ? _catalog.listings
-        : const <OnlineBrowseListing>[];
+    // 共享搜索栏（焦点登记 / 回车兜底 / Esc 清空 / 移动端收键盘与其它搜索框一致）。
+    // 仍是「提交才搜」，不挂 onQueryChanged。
+    return FushiSearchBar(
+      fieldKey: ValueKey<String>('${prefix}_search_field'),
+      focusId: FushiFocusId('$prefix-online-browse-search'),
+      size: FushiSearchFieldSize.page,
+      controller: _searchController,
+      focusNode: _searchFocus,
+      hintText: _catalog.searchHint,
+      trailing: trailing,
+      onSubmitted: _search,
+      onClear: () {
+        _searchController.clear();
+        _search('');
+      },
+    );
+  }
+
+  List<OnlineBrowseListing> get _listings =>
+      _prepared ? _catalog.listings : const <OnlineBrowseListing>[];
+
+  /// 宽屏标题行右侧的「热门 / 最新」分段。
+  Widget _listingSegments() => IntrinsicWidth(
+    child: FushiSegmentedStrip<String>(
+      key: ValueKey<String>('${_catalog.keyPrefix}_listing'),
+      segments: <ButtonSegment<String>>[
+        for (final OnlineBrowseListing listing in _listings)
+          ButtonSegment<String>(value: listing.id, label: Text(listing.label)),
+      ],
+      // 搜索态没有列表被选中；分段条仍停在最近的列表上，免得一片空白。
+      selected: _listingId ?? _listings.first.id,
+      onChanged: _selectListing,
+    ),
+  );
+
+  /// 窄屏搜索框下的「热门 / 最新」一行：搜索态哪个都不亮。
+  Widget _listingChips() => HorizontalDragScrollable(
+    child: SingleChildScrollView(
+      key: ValueKey<String>('${_catalog.keyPrefix}_listing'),
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        spacing: 8,
+        children: <Widget>[
+          for (final OnlineBrowseListing listing in _listings)
+            FushiFlatChip(
+              label: listing.label,
+              selected: listing.id == _listingId,
+              onTap: () => _selectListing(listing.id),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  List<Widget> _actions(BuildContext context, {required bool wide}) {
+    final String prefix = _catalog.keyPrefix;
+    final Uri? website = _catalog.website;
+    final Future<bool> Function(BuildContext)? login = _catalog.login;
+    final void Function(BuildContext)? settings = _catalog.openSettings;
+    return <Widget>[
+      if (wide && _listings.isNotEmpty) _listingSegments(),
+      if (website != null)
+        FushiIconButton(
+          key: ValueKey<String>('${prefix}_website'),
+          tooltip: t.mihon_source_website_open,
+          onTap: () => unawaited(_openWebsite(website)),
+          icon: FushiIcons.globe,
+        ),
+      FushiHeaderMoreButton(
+        buttonKey: ValueKey<String>('${prefix}_menu'),
+        keepEntriesInMenu: true,
+        entries: <FushiHeaderMoreEntry>[
+          FushiHeaderMoreEntry(
+            key: ValueKey<String>('${prefix}_refresh'),
+            label: t.refresh,
+            icon: FushiIcons.refresh,
+            enabled: !_loading,
+            onSelected: _reload,
+          ),
+          if (settings != null)
+            FushiHeaderMoreEntry(
+              key: ValueKey<String>('${prefix}_settings'),
+              label: t.mihon_source_preferences,
+              icon: FushiIcons.settings,
+              onSelected: () => settings(context),
+            ),
+          if (login != null)
+            FushiHeaderMoreEntry(
+              key: ValueKey<String>('${prefix}_login'),
+              label: t.mihon_source_login,
+              icon: FushiIcons.login,
+              onSelected: () => _login(login),
+            ),
+        ],
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) => ShelfCoverMaterialScope(
     // 条目材质由 catalog 决定（漫画 / 小说书皮、视频海报）；骨架与结果网格都在
     // 这一层下面，墨水屏时 [ShelfCoverFrame] 自动退回描边封面框。
-    return ShelfCoverMaterialScope(
-      material: _catalog.coverMaterial,
-      child: FushiPageScaffold(
-        title: _catalog.title,
-        // 列表分段条与验证入口原本固定在正文顶部：页头浮在正文上之后（脚手架默认
-        // extendBodyBehindHeader）会被胶囊盖住，所以随页头一起进 headerBottom，
-        // 按「搜索 → 分段 → 验证」纵向堆叠；网格自己让开顶部。
-        headerBottom: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(
-                children: <Widget>[
-                  // 共享 M3E 搜索栏（焦点登记 / 回车兜底 / Esc 清空 / 移动端收键盘与
-                  // 其它搜索框一致）。仍是「提交才搜」，不挂 onQueryChanged。
-                  Expanded(
-                    child: FushiSearchBar(
-                      fieldKey: ValueKey<String>('${prefix}_search_field'),
-                      focusId: FushiFocusId('$prefix-online-browse-search'),
-                      controller: _searchController,
-                      focusNode: _searchFocus,
-                      hintText: _catalog.searchHint,
-                      onSubmitted: _search,
-                      onClear: () {
-                        _searchController.clear();
-                        _search('');
-                      },
-                    ),
+    material: _catalog.coverMaterial,
+    child: LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) => _buildPage(
+        context,
+        wide: constraints.maxWidth >= kOnlineBrowsePanelBreakpoint,
+      ),
+    ),
+  );
+
+  Widget _buildPage(BuildContext context, {required bool wide}) {
+    final Widget? verify = _error != null && _items.isNotEmpty
+        ? _catalog.buildVerifyAction(
+            context,
+            error: _error,
+            onVerified: _retryAction(),
+          )
+        : null;
+    final Widget? footer = widget.footer;
+    return FushiPageScaffold(
+      title: _catalog.title,
+      actions: _actions(context, wide: wide),
+      // 窄屏：搜索、列表、验证入口随页头一起浮在网格上（脚手架默认
+      // extendBodyBehindHeader，正文顶部会被页头盖住）；宽屏它们在正文左列里。
+      headerBottom: wide
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _searchField(
+                    trailing: <Widget>[
+                      if (_prepared && _catalog.hasFilters)
+                        FushiIconButton(
+                          key: ValueKey<String>(
+                            '${_catalog.keyPrefix}_filters',
+                          ),
+                          icon: FushiIcons.settings,
+                          size: 20,
+                          tooltip: t.novel_source_filters_title,
+                          enabledColor: _filtered
+                              ? Theme.of(context).colorScheme.primary
+                              : null,
+                          onTap: () => unawaited(_showFilterSheet()),
+                        ),
+                    ],
                   ),
-                  if (_prepared && _catalog.hasFilters) ...<Widget>[
-                    const SizedBox(width: 8),
-                    FushiIconButtonControl.filledTonal(
-                      key: ValueKey<String>('${prefix}_filters'),
-                      tooltip: _catalog.filtersTooltip,
-                      onPressed: _showFilters,
-                      icon: const FushiIcon(FushiIcons.filter),
-                    ),
-                  ],
-                ],
-              ),
+                ),
+                if (_listings.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: _listingChips(),
+                  ),
+                ?verify,
+              ],
             ),
-            if (listings.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: FushiSegmentedStrip<String>(
-                  key: ValueKey<String>('${prefix}_listing'),
-                  segments: <ButtonSegment<String>>[
-                    for (final OnlineBrowseListing listing in listings)
-                      ButtonSegment<String>(
-                        value: listing.id,
-                        label: Text(listing.label),
-                      ),
-                  ],
-                  // 搜索态没有列表被选中；分段条仍停在最近的列表上，免得一片空白。
-                  selected: _listingId ?? listings.first.id,
-                  onChanged: _selectListing,
-                  alignment: Alignment.centerLeft,
+      // 正文用 body 子树里的 context 构建，才读得到脚手架下发的顶部让位。
+      body: Builder(
+        builder: (BuildContext context) {
+          Widget results(BuildContext context) =>
+              wide ? _buildWideBody(context, verify) : _buildResults(context);
+          if (footer == null) return results(context);
+          return Column(
+            children: <Widget>[
+              // BUG-2440：有 footer 时底部安全区归 footer 自己的 SafeArea 认领，
+              // 先从网格的 MediaQuery 里摘掉，免得两边各补一次。
+              Expanded(
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeBottom: true,
+                  child: Builder(builder: results),
                 ),
               ),
-            if (_error != null && _items.isNotEmpty)
-              _catalog.buildVerifyAction(
-                context,
-                error: _error,
-                onVerified: _retryAction(),
-              ),
-          ],
-        ),
-        // 正文用 body 子树里的 context 构建，才读得到脚手架下发的顶部让位。
-        body: widget.footer == null
-            ? Builder(builder: _buildResults)
-            : Column(
-                children: <Widget>[
-                  // BUG-2440：有 footer 时底部安全区归 footer 自己的 SafeArea 认领，
-                  // 先从网格的 MediaQuery 里摘掉，免得两边各补一次。
-                  Expanded(
-                    child: Builder(
-                      builder: (BuildContext context) =>
-                          MediaQuery.removePadding(
-                            context: context,
-                            removeBottom: true,
-                            child: Builder(builder: _buildResults),
-                          ),
-                    ),
-                  ),
-                  widget.footer!,
-                ],
-              ),
+              footer,
+            ],
+          );
+        },
       ),
     );
   }
+
+  /// 宽屏正文：左列搜索框 + 网格，右侧固定筛选。
+  Widget _buildWideBody(BuildContext context, Widget? verify) {
+    final double top = MediaQuery.paddingOf(context).top;
+    final double bottom = MediaQuery.paddingOf(context).bottom;
+    final double page = FushiDesignTokens.of(context).spacing.page;
+    final OnlineFilterDraft? draft = _prepared ? _draft : null;
+    return Padding(
+      padding: EdgeInsets.only(top: top + 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: page),
+                  child: _searchField(),
+                ),
+                if (verify != null)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(page, 8, page, 0),
+                    child: verify,
+                  ),
+                Expanded(
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeTop: true,
+                    child: Builder(builder: _buildResults),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (draft != null)
+            SizedBox(
+              width: kOnlineBrowsePanelWidth + page,
+              child: Padding(
+                padding: EdgeInsetsDirectional.only(
+                  end: page,
+                  bottom: 16 + bottom,
+                ),
+                child: FushiCard(
+                  key: ValueKey<String>('${_catalog.keyPrefix}_filter_panel'),
+                  padding: EdgeInsets.zero,
+                  borderRadius: const BorderRadius.all(Radius.circular(24)),
+                  child: OnlineFilterPanel(
+                    draft: draft,
+                    keyPrefix: _catalog.keyPrefix,
+                    onApply: () => unawaited(_applyFilters(draft)),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  double get _coverAspect =>
+      onlineBrowseCoverShape(_catalog.coverMaterial).aspectRatio;
 
   /// 给定可用宽度时一格卡片的高度（封面按材质比例 + 库页同款文字块）。
   double _gridItemExtent(BuildContext context, double maxWidth, int columns) {
     final double width =
         (maxWidth -
-            _kOnlineBrowseGridPadding * 2 -
+            FushiDesignTokens.of(context).spacing.page * 2 -
             _kOnlineBrowseGridCrossSpacing * (columns - 1)) /
         columns;
-    return DiscoveryCoverCard.extentFor(
+    return OnlineWorkCard.heightFor(
       context,
       width: width,
-      shape: onlineBrowseCoverShape(_catalog.coverMaterial),
+      aspectRatio: _coverAspect,
     );
   }
 
@@ -530,9 +799,9 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
     final void Function(BuildContext, T)? open = _catalog.openDetail;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final int columns = _onlineBrowseColumns(constraints.maxWidth);
-        final DiscoveryCoverShape shape = onlineBrowseCoverShape(
-          _catalog.coverMaterial,
+        final double page = FushiDesignTokens.of(context).spacing.page;
+        final int columns = _onlineBrowseColumns(
+          constraints.maxWidth - page * 2,
         );
         return NotificationListener<ScrollNotification>(
           onNotification: _onScroll,
@@ -543,10 +812,10 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
               padding: withBottomSafeInset(
                 context,
                 EdgeInsets.fromLTRB(
-                  _kOnlineBrowseGridPadding,
-                  _kOnlineBrowseGridPadding + MediaQuery.paddingOf(context).top,
-                  _kOnlineBrowseGridPadding,
-                  _kOnlineBrowseGridPadding,
+                  page,
+                  16 + MediaQuery.paddingOf(context).top,
+                  page,
+                  16,
                 ),
               ),
               // 行高 = 封面（材质比例）+ 库页同款文字块，按实际列宽精确给：
@@ -579,14 +848,12 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
                   );
                 }
                 final T item = _items[index];
-                // 库页同款封面卡（透明卡壳 + 材质封面 + 两行标题），与发现页同一个
-                // 组件；悬停抬升 / 扫光由它与材质负责。
-                return DiscoveryCoverCard(
+                return OnlineWorkCard(
                   key: ValueKey<String>(
                     '${prefix}_item_${_catalog.keyOf(item)}',
                   ),
                   title: _catalog.titleOf(item),
-                  shape: shape,
+                  aspectRatio: _coverAspect,
                   onTap: open == null ? null : () => open(context, item),
                   cover: _catalog.buildCover(context, item),
                 );
@@ -598,14 +865,13 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
     );
   }
 
-  /// 首屏加载骨架：与结果网格同列数、同几何的 [DiscoverySkeletonCard]（封面块 +
-  /// 两条标题条），数据到达时版面不跳。每张骨架卡自带有界闪光。
+  /// 首屏加载骨架：与结果网格同列数、同几何的封面块，数据到达时版面不跳。
   Widget _buildSkeleton() {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final int columns = _onlineBrowseColumns(constraints.maxWidth);
-        final DiscoveryCoverShape shape = onlineBrowseCoverShape(
-          _catalog.coverMaterial,
+        final double page = FushiDesignTokens.of(context).spacing.page;
+        final int columns = _onlineBrowseColumns(
+          constraints.maxWidth - page * 2,
         );
         return ExcludeSemantics(
           child: GridView.builder(
@@ -613,10 +879,10 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
             primary: false,
             physics: const NeverScrollableScrollPhysics(),
             padding: EdgeInsets.fromLTRB(
-              _kOnlineBrowseGridPadding,
-              _kOnlineBrowseGridPadding + MediaQuery.paddingOf(context).top,
-              _kOnlineBrowseGridPadding,
-              _kOnlineBrowseGridPadding,
+              page,
+              16 + MediaQuery.paddingOf(context).top,
+              page,
+              16,
             ),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,
@@ -629,8 +895,17 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
               mainAxisSpacing: _kOnlineBrowseGridMainSpacing,
             ),
             itemCount: columns * 3,
-            itemBuilder: (BuildContext context, int index) =>
-                DiscoverySkeletonCard(shape: shape),
+            itemBuilder: (BuildContext context, int index) => Align(
+              alignment: Alignment.topCenter,
+              child: AspectRatio(
+                aspectRatio: _coverAspect,
+                child: const FushiSkeletonShimmer(
+                  child: FushiSkeleton(
+                    borderRadius: BorderRadius.all(Radius.circular(12)),
+                  ),
+                ),
+              ),
+            ),
           ),
         );
       },

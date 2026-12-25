@@ -327,15 +327,12 @@ void main() {
       expect(task.receivedBytes, 5000);
       expect(task.totalBytes, isNull);
       expect(task.progress, closeTo(0.25, 1e-9));
-      expect(
-        interconnectDownloadStatusLabel(task),
-        '${t.download_task_status_downloading} · ${formatDiscoveryBytes(5000)}',
-      );
+      expect(interconnectDownloadAmountLabel(task), formatDiscoveryBytes(5000));
       release.complete();
       await running;
     });
 
-    test('下载中给「已收 / 总 (百分比)」，暂停给继续与删除，完成只给移出', () async {
+    test('下载中给「已收 / 总」与进度，暂停给继续与删除，完成只给移出', () async {
       final InterconnectDownloadManager manager = InterconnectDownloadManager();
       addTearDown(manager.dispose);
       final File file = dest('c.mp4');
@@ -366,9 +363,10 @@ void main() {
       expect(entry.actions.pause, isNotNull);
       expect(entry.actions.resume, isNull);
       expect(
-        interconnectDownloadStatusLabel(manager.taskFor('v1')!),
-        '${t.download_task_status_downloading} · 1.0 MiB / 2.0 MiB (50%)',
+        interconnectDownloadAmountLabel(manager.taskFor('v1')!),
+        '1.0 MiB / 2.0 MiB',
       );
+      expect(entry.progress, closeTo(0.5, 1e-9), reason: '百分比由卡片按进度画');
 
       await entry.actions.pause!();
       await running;

@@ -3,7 +3,17 @@ import 'package:fushi/src/media/download_tasks/download_batch.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 
 /// Presentation metadata only. The source service remains the owner of actions.
-enum DownloadTaskKind { video, novel, audiobook, game, manga, music }
+enum DownloadTaskKind {
+  video,
+  novel,
+  audiobook,
+  game,
+  manga,
+  music,
+
+  /// 本机的有声书「转录后入库」（不是下载，是一条计算任务）。
+  transcribe,
+}
 
 enum DownloadTaskStatus {
   attention,

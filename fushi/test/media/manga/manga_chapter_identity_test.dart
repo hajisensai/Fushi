@@ -40,15 +40,17 @@ void main() {
       MaterialApp(
         theme: ThemeData(splashFactory: NoSplash.splashFactory),
         home: Scaffold(
-          body: SingleChildScrollView(
-            child: MangaChapterList(
-              entry: entry,
-              states: const {},
-              newestFirst: newestFirst,
-              unreadOnly: false,
-              downloadedChapterKeys: downloaded,
-              onChapterTap: onChapterTap ?? (OnlineMangaChapter _) {},
-            ),
+          body: CustomScrollView(
+            slivers: <Widget>[
+              MangaChapterList(
+                entry: entry,
+                states: const {},
+                newestFirst: newestFirst,
+                unreadOnly: false,
+                downloadedChapterKeys: downloaded,
+                onChapterTap: onChapterTap ?? (OnlineMangaChapter _) {},
+              ),
+            ],
           ),
         ),
       ),

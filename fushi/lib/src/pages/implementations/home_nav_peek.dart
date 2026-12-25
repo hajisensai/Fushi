@@ -1129,7 +1129,7 @@ AdaptiveNavPeekEntry Function(DownloadTaskEntry task) navPeekDownloadEntry(
   );
 };
 
-/// 下载速览页头的概况，与下载页顶部概况卡（`DownloadSummaryHero`）同一组计数：
+/// 下载速览页头的概况，与下载页左栏的状态计数同一口径：
 /// 「下载中 2 · 排队 1 · 已完成 35」，需要处理的有才拼上。
 String? navPeekDownloadSummary(List<DownloadTaskEntry> tasks) {
   if (tasks.isEmpty) return null;

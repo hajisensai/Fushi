@@ -12,11 +12,11 @@ import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 
 /// 「下载」页任务 tab 的有声书「转录后入库」区：把
 /// [AudiobookTranscribeImportQueue] 的任务接进统一任务列表，与 torrent / 直链 /
@@ -76,7 +76,7 @@ class AudiobookTranscribeTasksSection extends ConsumerWidget {
       id: id,
       title: job.title,
       createdAt: job.createdAt,
-      kind: DownloadTaskKind.audiobook,
+      kind: DownloadTaskKind.transcribe,
       status: switch (job.status) {
         AudiobookTranscribeJobStatus.queued => DownloadTaskStatus.queued,
         AudiobookTranscribeJobStatus.running => DownloadTaskStatus.active,
@@ -103,12 +103,26 @@ class AudiobookTranscribeTasksSection extends ConsumerWidget {
         subtitle: t.audiobook_transcribe_task_subtitle,
         progress: progress,
         summary: _buildSummary(job),
-        details: _buildDetails(context, queue, job, status, retryable),
+        tone: switch (job.status) {
+          AudiobookTranscribeJobStatus.queued => DownloadTaskTone.neutral,
+          AudiobookTranscribeJobStatus.running => DownloadTaskTone.active,
+          AudiobookTranscribeJobStatus.done => DownloadTaskTone.completed,
+          AudiobookTranscribeJobStatus.failed => DownloadTaskTone.error,
+          AudiobookTranscribeJobStatus.cancelled => DownloadTaskTone.paused,
+        },
+        problem: job.status == AudiobookTranscribeJobStatus.failed
+            ? status
+            : null,
+        leading: const FushiIcon(FushiIcons.voice),
+        // 带细分步骤 / 覆盖率的完整一句；失败原因已经写在上面。
+        details: job.status == AudiobookTranscribeJobStatus.failed
+            ? null
+            : Text(status),
       ),
     );
   }
 
-  /// 折叠时也看得到的摘要：阶段轨（下载模型 → 加载模型 → 转录 → 匹配正文 →
+  /// 详情里进度条下的摘要：阶段轨（下载模型 → 加载模型 → 转录 → 匹配正文 →
   /// 入库）+ 完成后的覆盖情况。失败 / 取消时不知道停在哪一步（阶段已清掉），
   /// 阶段轨不画。
   static Widget? _buildSummary(AudiobookTranscribeJob job) {
@@ -124,92 +138,6 @@ class AudiobookTranscribeTasksSection extends ConsumerWidget {
         if (rails != null) AsrPipelineStageRail(states: rails, compact: true),
         if (coverage != null) AsrCoverageSummary(coverage: coverage),
       ],
-    );
-  }
-
-  static Widget _buildDetails(
-    BuildContext context,
-    AudiobookTranscribeImportQueue queue,
-    AudiobookTranscribeJob job,
-    String status,
-    bool retryable,
-  ) {
-    final ThemeData theme = Theme.of(context);
-    final bool failed = job.status == AudiobookTranscribeJobStatus.failed;
-    final String rowKey = 'audiobook-transcribe-${job.id}';
-    return FushiListItem(
-      key: ValueKey<String>(rowKey),
-      density: FushiListDensity.compact,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      titleMaxLines: 2,
-      subtitleMaxLines: 3,
-      // M3E：行首状态用形状色块（tonal）区分——运行中 primary cookie、完成
-      // tertiary、失败 error、排队 / 取消 neutral。
-      leading: FushiListLeadingIcon(
-        switch (job.status) {
-          AudiobookTranscribeJobStatus.queued => FushiIcons.schedule,
-          AudiobookTranscribeJobStatus.running => FushiIcons.voice,
-          AudiobookTranscribeJobStatus.done => FushiIcons.success,
-          AudiobookTranscribeJobStatus.failed => FushiIcons.error,
-          AudiobookTranscribeJobStatus.cancelled => FushiIcons.block,
-        },
-        shape: job.status == AudiobookTranscribeJobStatus.running
-            ? FushiLeadingShape.cookie
-            : FushiLeadingShape.circle,
-        tone: switch (job.status) {
-          AudiobookTranscribeJobStatus.queued => FushiCardTone.neutral,
-          AudiobookTranscribeJobStatus.running => FushiCardTone.primary,
-          AudiobookTranscribeJobStatus.done => FushiCardTone.tertiary,
-          AudiobookTranscribeJobStatus.failed => FushiCardTone.error,
-          AudiobookTranscribeJobStatus.cancelled => FushiCardTone.neutral,
-        },
-        size: 36,
-        iconSize: 20,
-      ),
-      title: Text(job.title),
-      subtitle: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            status,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: context.fushiType.bodySmall.copyWith(
-              color: failed ? theme.colorScheme.error : null,
-            ),
-          ),
-        ],
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (retryable)
-            FushiIconButton(
-              key: ValueKey<String>('$rowKey-retry'),
-              tooltip: t.retry,
-              icon: FushiIcons.refresh,
-              size: 20,
-              onTap: () => queue.retry(job.id),
-            ),
-          if (!job.isTerminal)
-            FushiIconButton(
-              key: ValueKey<String>('$rowKey-cancel'),
-              tooltip: t.dialog_cancel,
-              icon: FushiIcons.close,
-              size: 20,
-              onTap: () => queue.cancel(job.id),
-            ),
-          if (job.isTerminal)
-            FushiIconButton(
-              key: ValueKey<String>('$rowKey-clear'),
-              tooltip: t.download_clear_finished,
-              icon: FushiIcons.deleteSweep,
-              size: 20,
-              onTap: () => queue.remove(job.id),
-            ),
-        ],
-      ),
     );
   }
 

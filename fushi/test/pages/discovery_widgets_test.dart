@@ -4,6 +4,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_failure_notice.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 
@@ -95,9 +96,10 @@ void main() {
         TranslationProvider(
           child: MaterialApp(
             home: Scaffold(
-              body: DiscoveryProviderWarningBanner(
+              body: DiscoveryFailureNotice(
                 failures: failures,
                 displayNameFor: (String id) => id.toUpperCase(),
+                onRetry: () {},
               ),
             ),
           ),
@@ -141,8 +143,11 @@ void main() {
         message: 'provider request timed out',
       ),
     ]);
-    expect(find.text(t.video_discovery_provider_failed), findsOneWidget);
-    expect(find.text('A · B'), findsOneWidget);
+    expect(
+      find.text(t.discovery_source_failed_notice(source: 'A · B')),
+      findsOneWidget,
+    );
+    expect(find.text(t.retry), findsOneWidget);
   });
 
   // 三张发现页各自抄一份 350 / 600 / 横幅判据迟早漂开：守住它们都接的是共享件。
@@ -158,11 +163,7 @@ void main() {
     test('失败横幅与滚到底翻页判据只有共享这一份', () {
       for (final String path in <String>[video, media, manga]) {
         final String source = read(path);
-        expect(
-          source,
-          contains('DiscoveryProviderWarningBanner('),
-          reason: path,
-        );
+        expect(source, contains('DiscoveryFailureNotice('), reason: path);
         expect(source, contains('discoveryShouldLoadMore('), reason: path);
         expect(source, isNot(contains('extentAfter < 600')), reason: path);
       }
@@ -177,9 +178,9 @@ void main() {
       expect(mangaSource, contains('MangaGlobalSearchPage('));
     });
 
-    test('横滑行走共享 DiscoveryShelf', () {
-      expect(read(video), contains('return DiscoveryShelf('));
-      expect(read(manga), contains('return DiscoveryShelf('));
+    test('横滑行走共享组件，不各写一份横滑', () {
+      expect(read(video), contains('DiscoveryPosterRow('));
+      expect(read(manga), contains('return DiscoveryCoverStrip('));
     });
   });
 }
