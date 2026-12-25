@@ -173,7 +173,7 @@ class CtcColumnOcrRecognizer implements LineOcrRecognizer {
   /// 裁出 [region]（页面坐标）交行识别器。竖排先逆时针转 90°：列顶转到左边，
   /// 从上往下读的列变成从左往右读的横行（PaddleOCR 对竖行同样是 `np.rot90`）。
   ///
-  /// 逆时针转 90° 后行图的 x 就是原列图的 y（`copyRotate` 270°：
+  /// 逆时针转 90° 后行图的 x 就是原列图的 y（
   /// `dst(x, y) = src(w - 1 - y, x)`），所以 token 位置加上裁图上边就是页面 y。
   Future<_ReadLine> _readRegion(
     img.Image page,
@@ -190,10 +190,11 @@ class CtcColumnOcrRecognizer implements LineOcrRecognizer {
         cropY: 0,
       );
     }
-    // copyRotate 的正角是顺时针，-90 即逆时针 90°。
     final PpOcrPositionedLine read = await _lineRecognizer
         .recognizeLinePositioned(
-          vertical ? img.copyRotate(crop.image, angle: -90) : crop.image,
+          page,
+          crop: crop.bounds,
+          rotateCcw90: vertical,
         );
     return _ReadLine(
       text: read.text,

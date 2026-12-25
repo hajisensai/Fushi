@@ -6,6 +6,8 @@ import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi_engine/ocr/ppocr_line_detector.dart';
 import 'package:image/image.dart' as img;
 
+import 'support/ocr_region_image.dart';
+
 class _FakeSession implements OcrSession {
   _FakeSession(this.outputs);
 
@@ -266,8 +268,12 @@ class _RecordingDetector extends PpOcrLineDetector {
   final List<img.Image> crops = <img.Image>[];
 
   @override
-  Future<List<PpTextLine>> detect(img.Image crop) async {
-    crops.add(crop);
+  Future<List<PpTextLine>> detect(
+    img.Image image, {
+    OcrCropBounds? crop,
+  }) async {
+    final img.Image region = materializeOcrRegion(image, crop: crop);
+    crops.add(region);
     return lines;
   }
 }
