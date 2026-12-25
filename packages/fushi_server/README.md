@@ -311,7 +311,7 @@ fushi_server init [--language en|zh]  生成配置（--language 写进配置，�
 fushi_server serve [--scan] [--[no-]prune]   起服务（Ctrl-C / SIGTERM 优雅停）；--no-prune 对本进程所有扫描生效
 fushi_server scan [--[no-]prune] [--[no-]scrape]   扫描 libraries[] 入库，随后同步补刮（不起服务）
 fushi_server status                    打印库/配对概况
-fushi_server pair ls | revoke <peerId> 已配对设备（ls 里标 `[我的设备]`；revoke 同时清掉标记）
+fushi_server pair ls | revoke <peerId> --yes   已配对设备（ls 里标 `[我的设备]`；revoke 同时清掉标记）
 fushi_server admin reset-token         重生成 admin_token
 fushi_server admin reset-tls           重签 TLS 证书（须先停服；旧版证书 Chrome 报 ERR_CERT_INVALID 时用，已配对设备需重新配对）
 fushi_server models status | pull <lang|ocr>   模型状态 / 拉取
@@ -324,6 +324,7 @@ fushi_server backup settings [--interval …] [--time HH:MM] [--[no-]auto-docume
 ```
 
 所有子命令接受 `--config <path>`（默认当前目录 `fushi_server.yaml`）和 `--verbose`。
+多给的位置参数一律是用法错误（64），`ctl` 也一样：`ctl dl rm 12 13` 不会只删 12，要逐个执行。
 
 **写出的文件不会悄悄盖掉已有的**：`transcribe`、`video clip`、`export`、`backup create`、`subs download` / `sync -o` / `restore -o`、
 `ctl jobs submit` / `result -o` 的输出（`transcribe` 还有同名 `.tokens.jsonl`）已存在时退 1，确认要换加 `--force`
@@ -451,8 +452,10 @@ fushi_server ctl host <METHOD> <互联路径> ['<json>']       直调任意互�
 ```
 
 不能恢复的删除一律要 `--yes`，没给就按用法错误退出（64）、不发请求：删推送内容、备份、档案、词典、任务、下载、
-订阅、单向进度，吊销设备（含离线的 `sync forget <url>`），`lib rm --purge`、`anki logout --discard-unsynced`、
+订阅、单向进度，吊销设备（含离线的 `pair revoke <peerId>`、`sync forget <url>`），离线的 `leaderboard logout`、`dict rm`，`lib rm --purge`、`anki logout --discard-unsynced`、
 `srs retained delete`，以及 `raw` / `host` 的 `DELETE`。只移除库根（不带 `--purge`）能原样加回来，不用加。
+参数是空的（脚本里的变量没取到值）也按 64 拒绝。`ctl device-backups rm <设备键> <id>` 删一份，删整台设备的全部要写
+`ctl device-backups rm <设备键> --all --yes`。
 
 地址按配置的 `admin_bind` / `admin_port` / `tls` 推本机地址（通配 bind 换回环），token 读
 `admin_token`；TLS 下按数据目录里服务端证书的指纹钉扎。远程用 `--url` / `--fingerprint` 指定，令牌放环境变量

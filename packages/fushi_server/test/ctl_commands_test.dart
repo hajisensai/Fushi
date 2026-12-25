@@ -733,6 +733,34 @@ void main() {
       expect(await ctl(<String>['tasks', 'get']), 64);
       expect(admin.seen, isEmpty);
     });
+
+    test('多给的、空的位置参数 = 用法错误，不发请求（BUG-6481）', () async {
+      for (final List<String> args in <List<String>>[
+        <String>['pairing', 'revoke', 'phone', 'tablet', '--yes'],
+        <String>['pairing', 'revoke', '', '--yes'],
+        <String>['downloads', 'rm', '12', '13', '14', '--yes'],
+        <String>['backup', 'rm', ' ', '--yes'],
+        <String>['raw', 'DELETE', '/api/admin/x', '', '--yes'],
+        <String>['srs', 'rebuild-discard', '', '--yes'],
+        <String>['status', 'x'],
+        // 多请求命令：在连接之前拦下。
+        <String>['logs', '-f', 'x'],
+        <String>['jobs', 'get', 'j1', 'j2'],
+        <String>['jobs', 'result', 'j1', 'out.srt', 'x'],
+        <String>['downloads', 'add', 'm', 'n', '--title', 't'],
+        <String>[
+          'downloads',
+          'add',
+          '--torrent',
+          'x.torrent',
+          'y',
+          '--list-files',
+        ],
+      ]) {
+        expect(await ctl(args), 64, reason: '$args');
+      }
+      expect(admin.seen, isEmpty);
+    });
   });
 
   group('输出与退出码', () {

@@ -709,7 +709,7 @@ Future<ExitCode> _jobResult(
   CtlConnect connect,
   CommandIo io,
 ) async {
-  final String name = ctx.rest.length > 1 ? '/${_segment(ctx, 1)}' : '';
+  final String name = ctx.positionalCount > 1 ? '/${_segment(ctx, 1)}' : '';
   final String path = '$kHostProxy/jobs/${_segment(ctx)}/result$name';
   final ExitCode? refused = _refuseJobOutput(ctx, io);
   if (refused != null) return refused;
@@ -772,9 +772,10 @@ Future<ExitCode> _submitVideoSubtitleJob(
   CtlConnect connect,
   CommandIo io,
 ) async {
-  final List<String> args = ctx.rest;
   final ArgResults command = ctx.args;
-  final File? video = args.isEmpty ? null : File(args.first);
+  final File? video = ctx.positionalCount == 0
+      ? null
+      : File(ctx.positional(0, ctx.text('视频', 'video')));
   if (video != null && !video.existsSync()) {
     return io.fail(
       kExitNoInput,

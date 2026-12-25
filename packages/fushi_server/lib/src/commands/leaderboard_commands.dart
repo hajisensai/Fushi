@@ -8,7 +8,7 @@
 /// leaderboard register     --email E --nickname N [--consent]   验证码走环境变量 / stdin
 /// leaderboard login        --email E [--consent]                验证码走环境变量 / stdin
 /// leaderboard import       [--consent]                          恢复码走环境变量 / stdin
-/// leaderboard logout                                            删除本机账户文件
+/// leaderboard logout --yes                                      删除本机账户文件
 /// ```
 ///
 /// 装配与 app 的 `LeaderboardService` 对偶（那个类在 `fushi/` 里，服务端 import 不到）：
@@ -79,8 +79,8 @@ const Duration kServerLeaderboardIsbnBackfillInterval = Duration(days: 7);
       return (
         code: kExitNoPerm,
         message: tr(
-          '服务端已不认识这把设备钥匙（账户已在别处删除，或本设备已被解绑）；leaderboard logout 后重新 login / import',
-          'The server no longer recognizes this device key (the account was deleted elsewhere, or this device was unlinked); run leaderboard logout, then login / import again',
+          '服务端已不认识这把设备钥匙（账户已在别处删除，或本设备已被解绑）；leaderboard logout --yes 后重新 login / import',
+          'The server no longer recognizes this device key (the account was deleted elsewhere, or this device was unlinked); run leaderboard logout --yes, then login / import again',
         ),
       );
     }
@@ -210,7 +210,7 @@ leaderboard（排行榜账户与书架同步）:
   leaderboard register     --email E --nickname N [--consent] [--server URL] [--force] [--profile N]
   leaderboard login        --email E [--consent] [--server URL] [--force] [--profile N]
   leaderboard import       [--consent] [--server URL] [--force] [--profile N]
-  leaderboard logout       [--profile N]
+  leaderboard logout       --yes [--profile N]
   验证码取环境变量 $kLeaderboardEmailCodeEnv、恢复码取 $kLeaderboardRecoveryCodeEnv，没设就从 stdin 读一行
   （绝不收 argv）。--consent = 同意把本机书架公开上传到排行榜。每个子命令都支持 --json。''',
   '''
@@ -222,7 +222,7 @@ leaderboard (leaderboard account and shelf sync):
   leaderboard register     --email E --nickname N [--consent] [--server URL] [--force] [--profile N]
   leaderboard login        --email E [--consent] [--server URL] [--force] [--profile N]
   leaderboard import       [--consent] [--server URL] [--force] [--profile N]
-  leaderboard logout       [--profile N]
+  leaderboard logout       --yes [--profile N]
   The email code is read from the environment variable $kLeaderboardEmailCodeEnv and the recovery code from $kLeaderboardRecoveryCodeEnv; if unset, one line is read from stdin
   (never accepted via argv). --consent = agree to publicly upload this machine's shelf to the leaderboard. Every subcommand supports --json.''',
 );
@@ -376,7 +376,17 @@ class LeaderboardModule extends CliModule {
         ..addOption('email', help: tr('邮箱', 'Email')),
     );
     account(addJsonFlag(lb.addCommand('import')));
-    profile(addJsonFlag(lb.addCommand('logout')));
+    final ArgParser logout = addJsonFlag(lb.addCommand('logout'));
+    profile(logout);
+    logout.addFlag(
+      'yes',
+      abbr: 'y',
+      negatable: false,
+      help: tr(
+        '确认删除本机账户（设备钥匙与恢复码）',
+        'confirm deleting the local account (device key and recovery code)',
+      ),
+    );
   }
 
   @override
@@ -427,8 +437,8 @@ class LeaderboardModule extends CliModule {
         return io.fail(
           kExitDataError,
           tr(
-            '${e.message}；修不好就 leaderboard logout 后重新 import 恢复码',
-            '${e.message}; if it cannot be repaired, run leaderboard logout and import the recovery code again',
+            '${e.message}；修不好就 leaderboard logout --yes 后重新 import 恢复码',
+            '${e.message}; if it cannot be repaired, run leaderboard logout --yes and import the recovery code again',
           ),
         );
       }
@@ -927,9 +937,9 @@ class _Session {
       return io.fail(
         kExitFailure,
         tr(
-          'Profile $profileId 已有排行榜账户 ${existing.accountId}；要换账户先 leaderboard logout（或加 --force 覆盖，'
+          'Profile $profileId 已有排行榜账户 ${existing.accountId}；要换账户先 leaderboard logout --yes（或加 --force 覆盖，'
               '旧恢复码没备份就永远丢了）',
-          'Profile $profileId already has leaderboard account ${existing.accountId}; to switch accounts, run leaderboard logout first (or add --force to overwrite; '
+          'Profile $profileId already has leaderboard account ${existing.accountId}; to switch accounts, run leaderboard logout --yes first (or add --force to overwrite; '
               'the old recovery code is lost for good if not backed up)',
         ),
       );
