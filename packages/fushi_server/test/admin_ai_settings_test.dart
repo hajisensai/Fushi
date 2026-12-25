@@ -606,7 +606,7 @@ $script
 syncSecretNotes();
 console.log(JSON.stringify({ai: notes.ai.innerHTML, qb: notes.qb.innerHTML}));
 ''',
-  ]);
+  ], stdoutEncoding: utf8, stderrEncoding: utf8);
   expect(r.exitCode, 0, reason: '${r.stderr}');
   return Map<String, String>.from(jsonDecode('${r.stdout}') as Map);
 }
