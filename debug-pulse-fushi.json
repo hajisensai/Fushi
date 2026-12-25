@@ -1,12 +1,46 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T05:22:37Z",
+ "generatedAt": "2026-12-25T06:01:12Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "7be616067632bd1ddf813fc555d47acd2cc05def",
   "seq": 40245
  },
  "builds": [
+  {
+   "seq": 40245,
+   "version": "3.4.2",
+   "sha": "7be616067632bd1ddf813fc555d47acd2cc05def",
+   "unknown": false,
+   "publishedAt": "2026-12-25T06:00:53Z",
+   "testflight": false,
+   "baseSeq": 40234,
+   "prs": [
+    5831
+   ],
+   "direct": [
+    {
+     "sha": "2c4776e5524f6e88e7d9ecd58f535905bfa5d022",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401597"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 40234,
    "version": "3.4.2",
@@ -73,8 +107,8 @@
    "version": "3.4.2",
    "sha": "b2a2fd524e3e060d367ed9417287b6672f053789",
    "unknown": false,
-   "publishedAt": "2026-12-25T00:27:17Z",
-   "testflight": true,
+   "publishedAt": "2026-12-24T23:49:33Z",
+   "testflight": false,
    "baseSeq": 39774,
    "prs": [
     5808
@@ -86,49 +120,21 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51684384208"
     }
    }
   }
  ],
- "pending": {
-  "headSha": "7be616067632bd1ddf813fc555d47acd2cc05def",
-  "headSeq": 40245,
-  "prs": [
-   5831
-  ],
-  "direct": [
-   {
-    "sha": "2c4776e5524f6e88e7d9ecd58f535905bfa5d022",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   }
-  ],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401597"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "5808": {
    "number": 5808,
