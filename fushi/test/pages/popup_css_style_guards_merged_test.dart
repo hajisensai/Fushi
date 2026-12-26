@@ -135,4 +135,90 @@ void main() {
       );
     });
   });
+
+  // 反馈 fypA6aWBRE：Fushi（M3E）设计系统下跳转按钮排必须是悬浮胶囊（外层透明且
+  // pointer-events: none、胶囊带 M3E 投影），不得给整宽 .fushi-nav / .fushi-nav.is-m3e
+  // 铺不透明白底（会在 PC/手机卡面上拉出整宽白带并拦腰切断页面）；墨水屏保持实底加顶线。
+  group('popup_nav_m3e_floating_pill', () {
+    late String css;
+
+    setUpAll(() {
+      css = File('assets/popup/popup.css').readAsStringSync();
+    });
+
+    String? ruleBody(String selector) {
+      final RegExp rule = RegExp(
+        '(?:^|\\n)${RegExp.escape(selector)}\\s*\\{([^}]*)\\}',
+      );
+      return rule.firstMatch(css)?.group(1);
+    }
+
+    test('base .fushi-nav and .fushi-nav.is-m3e stay transparent and '
+        'pointer-events: none (fypA6aWBRE)', () {
+      for (final String selector in const <String>[
+        '.fushi-nav',
+        '.fushi-nav.is-m3e',
+      ]) {
+        final String? body = ruleBody(selector);
+        expect(body, isNotNull, reason: 'popup.css must declare $selector');
+        expect(
+          RegExp(r'background-color\s*:\s*transparent\s*;').hasMatch(body!),
+          isTrue,
+          reason:
+              '$selector must keep background-color: transparent instead of '
+              'painting a full-width opaque strip (fypA6aWBRE).',
+        );
+        expect(
+          RegExp(r'pointer-events\s*:\s*none\s*;').hasMatch(body),
+          isTrue,
+          reason:
+              '$selector must set pointer-events: none so taps outside the '
+              'floating pill pass through to the content.',
+        );
+      }
+    });
+
+    test('.fushi-nav.is-m3e .fushi-nav-pill takes pointer events and carries '
+        'M3E elevation shadow (fypA6aWBRE)', () {
+      final String? basePill = ruleBody('.fushi-nav-pill');
+      expect(basePill, isNotNull);
+      expect(
+        RegExp(r'pointer-events\s*:\s*auto\s*;').hasMatch(basePill!),
+        isTrue,
+      );
+
+      final String? m3ePill = ruleBody('.fushi-nav.is-m3e .fushi-nav-pill');
+      expect(m3ePill, isNotNull);
+      expect(
+        RegExp(
+          r'box-shadow\s*:\s*var\(--md-sys-elevation-level[23]\)',
+        ).hasMatch(m3ePill!),
+        isTrue,
+        reason:
+            'M3E floating jump bar pill must carry elevation shadow so it '
+            'separates cleanly from scrolling definitions.',
+      );
+    });
+
+    test('.fushi-nav.is-eink keeps solid bar + border-top without shadow', () {
+      final String? eink = ruleBody('.fushi-nav.is-eink');
+      expect(eink, isNotNull);
+      expect(
+        RegExp(
+          r'background\s*:\s*var\(--background-color\)\s*;',
+        ).hasMatch(eink!),
+        isTrue,
+      );
+      expect(
+        RegExp(
+          r'border-top\s*:\s*1px\s+solid\s+var\(--text-color\)\s*;',
+        ).hasMatch(eink),
+        isTrue,
+      );
+      expect(RegExp(r'pointer-events\s*:\s*auto\s*;').hasMatch(eink), isTrue);
+      final String? einkPill = ruleBody('.fushi-nav.is-eink .fushi-nav-pill');
+      expect(einkPill, isNotNull);
+      expect(RegExp(r'box-shadow\s*:\s*none\s*;').hasMatch(einkPill!), isTrue);
+    });
+  });
 }

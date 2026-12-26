@@ -235,6 +235,57 @@ await ready(3); const a = btn('top').innerHTML; d.documentElement.className = 'f
 return { changed: a !== btn('top').innerHTML, sf: !!btn('top').querySelector('.fushi-sf-icon') };`,
 (r) => eq(r, { changed: true, sf: true }, 'Apple 字形'));
 
+// 反馈 fypA6aWBRE：Fushi（M3E）下外层 .fushi-nav 必须透明且穿透事件（不铺整宽白底、两侧不留白边），
+// 悬浮胶囊 .fushi-nav-pill 接事件并带 M3E 阴影；墨水屏维持不透明实底加顶线。
+const SKIN_CHECK = `
+await ready(3);
+const b = bar();
+const p = b.querySelector('.fushi-nav-pill');
+const bs = w.getComputedStyle(b);
+const ps = w.getComputedStyle(p);
+const br = b.getBoundingClientRect();
+const pr = p.getBoundingClientRect();
+const sideX = Math.max(2, Math.floor((br.left + pr.left) / 2));
+const sideY = Math.floor((br.top + br.bottom) / 2);
+const pillX = Math.floor((pr.left + pr.right) / 2);
+const pillY = Math.floor((pr.top + pr.bottom) / 2);
+const hitSide = (w.__fushiRoot ? w.__fushiRoot : d).elementFromPoint(sideX, sideY);
+const hitPill = (w.__fushiRoot ? w.__fushiRoot : d).elementFromPoint(pillX, pillY);
+return {
+  barBg: bs.backgroundColor,
+  barPe: bs.pointerEvents,
+  barBorderTop: bs.borderTopWidth,
+  pillBg: ps.backgroundColor,
+  pillPe: ps.pointerEvents,
+  pillShadow: ps.boxShadow,
+  sideHitBar: !!hitSide && (hitSide === b || b.contains(hitSide)),
+  pillHitInside: !!hitPill && (hitPill === p || p.contains(hitPill)),
+  sideSpace: Math.round(pr.left - br.left),
+};`;
+const checkM3eFloating = (r) => {
+  eq(r.barBg, 'rgba(0, 0, 0, 0)', 'M3E 外层透明，不再铺整宽白底');
+  eq(r.barPe, 'none', 'M3E 外层事件穿透，不拦胶囊两侧正文');
+  eq(r.pillPe, 'auto', 'M3E 胶囊接收点击');
+  ok(r.pillBg !== 'rgba(0, 0, 0, 0)', `M3E 胶囊保持实色底: ${r.pillBg}`);
+  ok(r.pillShadow && r.pillShadow !== 'none', `M3E 胶囊带浮动投影: ${r.pillShadow}`);
+  ok(r.sideSpace > 10, `测试窗口需在胶囊两侧留出空位以验穿透，实际 ${r.sideSpace}`);
+  eq(r.sideHitBar, false, '点击胶囊左侧穿透到正文，不命中 .fushi-nav');
+  eq(r.pillHitInside, true, '点击胶囊本体命中 .fushi-nav-pill');
+};
+add('m3e-floating-pill-doc', { cls: 'fushi-m3e', width: 420 }, SKIN_CHECK, checkM3eFloating);
+add('m3e-floating-pill-shadow', { host: 'shadow', cls: 'fushi-m3e', width: 420 }, SKIN_CHECK, checkM3eFloating);
+add('eink-solid-bar', { cls: 'eink', width: 420 }, SKIN_CHECK, (r) => {
+  ok(r.barBg !== 'rgba(0, 0, 0, 0)', `墨水屏外层保持不透明实底: ${r.barBg}`);
+  eq(r.barPe, 'auto', '墨水屏实底条保持 pointer-events: auto');
+  eq(r.barBorderTop, '1px', '墨水屏顶边 1px 实线');
+  eq(r.pillShadow, 'none', '墨水屏无投影');
+});
+add('eink-folded-transparent', { cls: 'eink', width: 420, height: 260 }, SKIN_CHECK, (r) => {
+  eq(r.barBg, 'rgba(0, 0, 0, 0)', '墨水屏折叠态外层透明');
+  eq(r.barPe, 'none', '墨水屏折叠态外层穿透');
+  eq(r.pillPe, 'auto', '墨水屏折叠态单钮接点击');
+});
+
 const timer = setTimeout(() => { console.error('harness timed out after 170 s'); process.exit(2); }, 170000);
 const driver = await launchChromeDriver();
 let failed = 0;

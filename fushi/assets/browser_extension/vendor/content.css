@@ -6006,8 +6006,9 @@
 
 /* ===== 底部跳转按钮排（MDu3nqGVHc）=====
    上 / 下一个词典 | 上 / 下一个词条 | 到顶 / 到底。结构与尺寸由 popup.js 的 __fushiNavLayout 写
-   （--fushi-nav-btn / --fushi-nav-row / --fushi-nav-bottom），这里分三套外观：Material = 实底一行 +
-   实色胶囊，正文到它上边为止；Apple = 悬浮的玻璃胶囊，正文从下面滚过；墨水屏 = 黑白实线、无动画。 */
+   （--fushi-nav-btn / --fushi-nav-row / --fushi-nav-bottom），这里分三套外观：Material = M3E
+   悬浮实色胶囊（透明外层不铺整宽底板、正文从下面滚过，见反馈 fypA6aWBRE）；Apple = 悬浮玻璃胶囊；
+   墨水屏 = 黑白实底加顶线、无动画。末尾 .fushi-nav-spacer 照常垫高，滚到底时末行不被胶囊压住。 */
 .fushi-nav {
     position: fixed;
     left: 0;
@@ -6021,7 +6022,8 @@
     justify-content: center;
     direction: ltr;
     writing-mode: horizontal-tb;
-    background-color: var(--background-color);
+    background-color: transparent;
+    pointer-events: none;
     animation: fushi-nav-in 0.24s cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -6042,6 +6044,7 @@
     box-sizing: border-box;
     padding: 0 4px;
     border-radius: 999px;
+    pointer-events: auto;
     color: var(--text-color);
     background-color: var(--surface-container-high);
 }
@@ -6130,15 +6133,17 @@
 }
 
 .fushi-nav.is-m3e {
-    background-color: var(--md-sys-color-surface, var(--background-color));
+    background-color: transparent;
+    pointer-events: none;
 }
 
 .fushi-nav.is-m3e .fushi-nav-pill {
+    pointer-events: auto;
     color: var(--md-sys-color-on-secondary-container, var(--text-color));
     background-color: var(--md-sys-color-secondary-container, var(--surface-container-high));
+    box-shadow: var(--md-sys-elevation-level3);
 }
 
-.fushi-nav.is-m3e.is-folded,
 .fushi-nav.is-apple {
     background-color: transparent;
     pointer-events: none;
@@ -6173,16 +6178,19 @@
     animation: none;
     background: var(--background-color);
     border-top: 1px solid var(--text-color);
+    pointer-events: auto;
 }
 
 .fushi-nav.is-eink.is-folded {
     background: transparent;
     border-top: 0;
+    pointer-events: none;
 }
 
 .fushi-nav.is-eink .fushi-nav-pill {
     color: var(--text-color);
     background: var(--background-color);
+    box-shadow: none;
 }
 
 .fushi-nav.is-eink.is-folded .fushi-nav-pill {
