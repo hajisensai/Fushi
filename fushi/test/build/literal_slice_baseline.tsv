@@ -217,11 +217,9 @@ test/media/manga/manga_zoom_quick_controls_js_test.dart	1
 test/media/manga/manga_zoom_reset_js_test.dart	1
 test/media/manga/manga_zoomed_swipe_edge_js_test.dart	1
 test/media/manga/manga_zoomed_tap_zone_js_test.dart	1
-test/media/manga/online/mokuro_moe_catalog_page_header_guard_test.dart	1
 test/media/manga/reader/manga_audio_reader_wiring_static_test.dart	1
 test/media/metadata/scrape_all_entry_guard_test.dart	1
 test/media/mobile_clip_export_silent_hang_guard_test.dart	1
-test/media/novel/web/web_novel_library_isolate_guard_test.dart	1
 test/media/shelf_sort_test.dart	3
 test/media/sources/reader_fushi_source_test.dart	2
 test/media/torrent/embedded_torrent_android_runtime_test.dart	1
