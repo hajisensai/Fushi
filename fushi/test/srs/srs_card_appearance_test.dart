@@ -131,7 +131,7 @@ void main() {
       });
     });
 
-    test('Windows 默认外观注入全宽假名 Medium 映射 @font-face 与正文版字体变量', () {
+    test('Windows 默认外观注入 Noto Sans 优先 + 全宽假名 Medium 映射 @font-face 与正文版兜底', () {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       try {
         final String css = _css(const SrsCardAppearance());
@@ -139,12 +139,41 @@ void main() {
         expect(css, contains('--fushi-srs-font-ja:$kSrsCardDefaultFontJa;'));
         expect(css, contains('--fushi-srs-font-zh:$kSrsCardDefaultFontZh;'));
         expect(
+          css,
+          contains('--fushi-srs-font-zh-hant:$kSrsCardDefaultFontZhHant;'),
+        );
+        expect(css, contains('--fushi-srs-font-ko:$kSrsCardDefaultFontKo;'));
+        expect(
+          kSrsCardDefaultFontJa.indexOf('"Hiragino Sans"'),
+          lessThan(kSrsCardDefaultFontJa.indexOf('"Noto Sans CJK JP"')),
+        );
+        expect(
+          kSrsCardDefaultFontJa.indexOf('"Noto Sans CJK JP"'),
+          lessThan(kSrsCardDefaultFontJa.indexOf('"Yu Gothic Content"')),
+        );
+        expect(
           kSrsCardDefaultFontJa.indexOf('"Yu Gothic Content"'),
           lessThan(kSrsCardDefaultFontJa.indexOf('"Yu Gothic UI"')),
         );
         expect(
+          kSrsCardDefaultFontZh.indexOf('"PingFang SC"'),
+          lessThan(kSrsCardDefaultFontZh.indexOf('"Noto Sans CJK SC"')),
+        );
+        expect(
+          kSrsCardDefaultFontZh.indexOf('"Noto Sans CJK SC"'),
+          lessThan(kSrsCardDefaultFontZh.indexOf('"Microsoft YaHei"')),
+        );
+        expect(
           kSrsCardDefaultFontZh.indexOf('"Microsoft YaHei"'),
           lessThan(kSrsCardDefaultFontZh.indexOf('"Microsoft YaHei UI"')),
+        );
+        expect(
+          kSrsCardDefaultFontZhHant.indexOf('"Noto Sans CJK TC"'),
+          lessThan(kSrsCardDefaultFontZhHant.indexOf('"Microsoft JhengHei"')),
+        );
+        expect(
+          kSrsCardDefaultFontKo.indexOf('"Noto Sans CJK KR"'),
+          lessThan(kSrsCardDefaultFontKo.indexOf('"Malgun Gothic"')),
         );
       } finally {
         debugDefaultTargetPlatformOverride = null;
@@ -936,7 +965,7 @@ void main() {
     expect(
       css,
       contains(
-        '--fushi-srs-font-zh-hant:"Noto Serif SC", "Inter", "PingFang SC"',
+        '--fushi-srs-font-zh-hant:"Noto Serif SC", "Inter", "PingFang TC"',
       ),
     );
     // 界面文字跟显示语言，不看范围。

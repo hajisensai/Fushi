@@ -184,8 +184,8 @@
        语」——真正的分流由下面的 :lang() 规则和 Dart 注入的 per-dictionary 规则
        负责，它们特异性更高。根节点**不要**加 lang 属性，否则所有子树都会匹配同
        一条 :lang()，把分流全部压掉。 */
-    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic Content",
-        "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic UI", sans-serif !important;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP",
+        "Noto Sans JP", "Yu Gothic Content", "Yu Gothic", "Meiryo", "Yu Gothic UI", sans-serif !important;
     overscroll-behavior-y: contain;
     touch-action: auto;
     -webkit-user-select: text;
@@ -229,23 +229,23 @@
    顺序要求：:lang(zh) 按 BCP-47 前缀匹配会一并命中 zh-Hant/zh-TW，所以繁体规则
    必须写在简体之后，否则繁体子树被简体链接管。 */
 :where(#entries-container) :lang(ja) {
-    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic Content",
-        "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic UI", sans-serif !important;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP",
+        "Noto Sans JP", "Yu Gothic Content", "Yu Gothic", "Meiryo", "Yu Gothic UI", sans-serif !important;
 }
 
 :where(#entries-container) :lang(ko) {
-    font-family: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR",
-        "Noto Sans KR", sans-serif !important;
+    font-family: "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR",
+        "Malgun Gothic", sans-serif !important;
 }
 
 :where(#entries-container) :lang(zh) {
-    font-family: "PingFang SC", "Heiti SC", "Microsoft YaHei", "Microsoft YaHei UI",
-        "Noto Sans CJK SC", "Noto Sans SC", sans-serif !important;
+    font-family: "PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Noto Sans SC",
+        "Microsoft YaHei", "Microsoft YaHei UI", sans-serif !important;
 }
 
 :where(#entries-container) :lang(zh-Hant) {
-    font-family: "PingFang TC", "Heiti TC", "Microsoft JhengHei",
-        "Microsoft JhengHei UI", "Noto Sans CJK TC", "Noto Sans TC", sans-serif !important;
+    font-family: "PingFang TC", "Heiti TC", "Noto Sans CJK TC", "Noto Sans TC",
+        "Microsoft JhengHei", "Microsoft JhengHei UI", sans-serif !important;
 }
 
 :where(#entries-container) {

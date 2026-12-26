@@ -38,7 +38,9 @@ void main() {
           .firstWhere((String l) => l.startsWith('html, body'));
       expect(
         root,
-        contains('font-family: "$kWindowsJaContentFontAlias", "Yu Gothic"'),
+        contains(
+          'font-family: "Noto Sans CJK JP", "Noto Sans JP", "$kWindowsJaContentFontAlias", "Yu Gothic"',
+        ),
       );
       expect(
         root.indexOf('"Yu Gothic"'),
@@ -123,11 +125,22 @@ void main() {
       // 中文黑体必须**排在**日文黑体之前。日文仍在链里是有意的（中文释义里夹
       // 日文例句时的缺字续接），所以这里不能断言「不含日文家族」——那会把正确的
       // 兜底段判成 bug。真正要守的是顺序：链首决定绝大多数字的字形。
+      expect(rule.indexOf('"Noto Sans CJK SC"'), isNonNegative);
+      expect(
+        rule.indexOf('"Noto Sans CJK SC"'),
+        lessThan(rule.indexOf('"Microsoft YaHei"')),
+        reason: 'Windows 简中释义区应优先 Noto Sans SC: $rule',
+      );
       expect(rule.indexOf('"Microsoft YaHei"'), isNonNegative);
       expect(
         rule.indexOf('"Microsoft YaHei"'),
         lessThan(rule.indexOf('"Microsoft YaHei UI"')),
         reason: '简中释义区应首选正文版 Microsoft YaHei（全宽弯引号）: $rule',
+      );
+      expect(
+        rule.indexOf('"Microsoft YaHei"'),
+        lessThan(rule.indexOf('"Noto Sans CJK JP"')),
+        reason: '中文释义区的链首与兜底都不该被日文抢先: $rule',
       );
       expect(
         rule.indexOf('"Microsoft YaHei"'),

@@ -520,15 +520,22 @@ String _fmt(double v) =>
     v.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
 
 /// 模板默认字体链（与 styling.css 里 `--fc-font-*` 的默认值对应；注入用户字体时把它们
-/// 接在后面，选的字体缺字时照常回落；Windows 上用全宽假名 Medium 映射别名替代
-/// 压窄假名的 `Yu Gothic UI`）。
+/// 接在后面，选的字体缺字时照常回落；Windows 上在系统兜底前优先 Noto Sans，未装 Noto
+/// 时日语走全宽假名 Medium 映射别名、中文走正文版全宽黑体）。
 const String kSrsCardDefaultFontJa =
     '"Hiragino Sans", "Hiragino Kaku Gothic ProN", '
+    '"Noto Sans CJK JP", "Noto Sans JP", '
     '"$kWindowsJaContentFontAlias", "Yu Gothic", "Meiryo", '
-    '"Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic UI", sans-serif';
+    '"Yu Gothic UI", sans-serif';
 const String kSrsCardDefaultFontZh =
-    '"PingFang SC", "Heiti SC", "Microsoft YaHei", "Microsoft YaHei UI", '
-    '"Noto Sans CJK SC", "Noto Sans SC", sans-serif';
+    '"PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Noto Sans SC", '
+    '"Microsoft YaHei", "Microsoft YaHei UI", sans-serif';
+const String kSrsCardDefaultFontZhHant =
+    '"PingFang TC", "Heiti TC", "Noto Sans CJK TC", "Noto Sans TC", '
+    '"Microsoft JhengHei", "Microsoft JhengHei UI", sans-serif';
+const String kSrsCardDefaultFontKo =
+    '"Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", '
+    '"Malgun Gothic", sans-serif';
 const String kSrsCardDefaultFontUi =
     'system-ui, -apple-system, "Segoe UI", "Roboto", $kSrsCardDefaultFontJa';
 
@@ -637,19 +644,25 @@ String srsCardAppearanceCss({
       )
       ..write(
         '--fushi-srs-font-zh-hant:'
-        '${withChain(const FontChainLanguage.content('zh-Hant'), kSrsCardDefaultFontZh)};',
+        '${withChain(const FontChainLanguage.content('zh-Hant'), kSrsCardDefaultFontZhHant)};',
+      )
+      ..write(
+        '--fushi-srs-font-ko:'
+        '${withChain(const FontChainLanguage.content('ko'), kSrsCardDefaultFontKo)};',
       )
       ..write(
         '--fushi-srs-font-ui:'
         '${withChain(FontChainLanguage.anyContent, kSrsCardDefaultFontUi)};',
       );
   } else if (aliasFaces.isNotEmpty) {
-    // Windows 未设自定义卡面字体时覆盖模板里的旧 --fc-font-ja / --fc-font-zh
-    // （原链首为 Yu Gothic UI / Microsoft YaHei UI），让日语假名与中文弯引号均为
-    // 全宽且保持正常视觉粗细；非 Windows 保持零注入。
+    // Windows 未设自定义卡面字体时覆盖模板里的旧 --fc-font-*：
+    // 优先 Noto Sans，未安装时回落全宽假名 Medium 映射别名 / 正文版雅黑与正黑；
+    // 非 Windows 保持零注入。
     vars
       ..write('--fushi-srs-font-ja:$kSrsCardDefaultFontJa;')
-      ..write('--fushi-srs-font-zh:$kSrsCardDefaultFontZh;');
+      ..write('--fushi-srs-font-zh:$kSrsCardDefaultFontZh;')
+      ..write('--fushi-srs-font-zh-hant:$kSrsCardDefaultFontZhHant;')
+      ..write('--fushi-srs-font-ko:$kSrsCardDefaultFontKo;');
   }
   vars
     ..write(

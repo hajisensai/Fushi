@@ -131,6 +131,7 @@ void main() {
     void Function(double deltaY)? onZoomWheel,
     KanjiStrokeLibrary? kanji,
     bool nsfw = false,
+    bool? windowsHasNotoSansJa,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -142,6 +143,10 @@ void main() {
       overrides: <Override>[
         appProvider.overrideWith((Ref ref) => app),
         srsMediaStoreProvider.overrideWith((Ref ref) async => store),
+        if (windowsHasNotoSansJa != null)
+          windowsHasNotoSansJaProvider.overrideWith(
+            (Ref ref) async => windowsHasNotoSansJa,
+          ),
         if (kanji != null) kanjiStrokeLibraryProvider.overrideWithValue(kanji),
         srsCardFaceBuilderProvider.overrideWithValue((
           BuildContext context,
@@ -287,10 +292,12 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('Windows：日文内容走日文字体链（不交给引擎回落到微软雅黑）', (WidgetTester tester) async {
+  testWidgets('Windows：日文内容优先 Noto Sans，未装 Noto 时仍给兜底 Yu Gothic 提 w500 防发虚', (
+    WidgetTester tester,
+  ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
-      await pump(tester, answer: true);
+      await pump(tester, answer: true, windowsHasNotoSansJa: false);
       for (final String key in <String>[
         'srs-fushi-term',
         'srs-fushi-sentence',
@@ -298,20 +305,44 @@ void main() {
         final TextStyle style = tester
             .widget<SrsRubyText>(find.byKey(ValueKey<String>(key)))
             .style;
-        expect(style.fontFamily, 'Yu Gothic', reason: key);
+        expect(style.fontFamily, 'Noto Sans CJK JP', reason: key);
         final List<String> fallback = style.fontFamilyFallback!;
+        expect(fallback.take(2), <String>['Noto Sans JP', 'Yu Gothic']);
         // 日文链完整排在任何中文字体之前：混进来的中文才落到受控的中文 face。
+        expect(
+          fallback.indexOf('Meiryo'),
+          lessThan(fallback.indexOf('Noto Sans CJK SC')),
+          reason: key,
+        );
         expect(
           fallback.indexOf('Meiryo'),
           lessThan(fallback.indexOf('Microsoft YaHei')),
           reason: key,
         );
         expect(style.locale, const Locale('ja'), reason: key);
-        // 系统游ゴシック Regular 在自绘下过细：正文提到 Medium 与 WebView 视觉对齐。
+        // 未装 Noto 时落回系统游ゴシック Regular：正文提到 Medium 与 WebView 视觉对齐。
         if (key == 'srs-fushi-sentence') {
           expect(style.fontWeight, FontWeight.w500, reason: key);
         }
       }
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Windows：已安装 Noto Sans 日语族时不叠加 Yu Gothic 专用 w500 加粗', (
+    WidgetTester tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await pump(tester, answer: true, windowsHasNotoSansJa: true);
+      final TextStyle sentenceStyle = tester
+          .widget<SrsRubyText>(
+            find.byKey(const ValueKey<String>('srs-fushi-sentence')),
+          )
+          .style;
+      expect(sentenceStyle.fontFamily, 'Noto Sans CJK JP');
+      expect(sentenceStyle.fontWeight, isNull);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

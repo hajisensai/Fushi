@@ -29,8 +29,10 @@ import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:flutter/foundation.dart'
     show
         ChangeNotifier,
+        TargetPlatform,
         ValueListenable,
         ValueNotifier,
+        defaultTargetPlatform,
         mapEquals,
         visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -52,10 +54,13 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/srs/srs_mining_choices.dart';
 import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
     show readSrsMiningTargetOrNotify;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/cjk_font_families.dart'
+    show isWindowsJaNotoSansFamily;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
@@ -212,6 +217,24 @@ final Provider<List<String>> srsCardFontFamiliesProvider =
       );
       return (jsonDecode(joined) as List<Object?>).whereType<String>().toList();
     });
+
+/// 本机 Windows 是否已安装 Noto Sans 日语族（`Noto Sans CJK JP` / `Noto Sans JP`）。
+///
+/// Windows 原生 Fushi 卡片在未安装 Noto 时落回系统 `Yu Gothic` Regular，需要提
+/// `FontWeight.w500` 防发虚；已安装 Noto 时直接命中 Noto 常规字重，不再强行加粗。
+/// 仅查原生字体通道（不扫盘），在无通道的测试环境里确定性返回 false。
+final FutureProvider<bool> windowsHasNotoSansJaProvider = FutureProvider<bool>((
+  Ref ref,
+) async {
+  if (defaultTargetPlatform != TargetPlatform.windows) return false;
+  final SystemFontList list = await SystemFontCatalog.load(
+    allowDirectoryScan: false,
+  );
+  if (!list.namesReliable) return false;
+  return list.families.any(
+    (SystemFontFamily f) => isWindowsJaNotoSansFamily(f.family),
+  );
+});
 
 /// 复习页评分栏是否只留「重来 / 良好」（按 profile 的偏好，对齐 AnkiDroid
 /// hideHardAndEasy；键盘 2/4 仍有效）。

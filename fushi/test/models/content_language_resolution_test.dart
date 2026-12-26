@@ -33,22 +33,39 @@ void main() {
   });
 
   group('字幕回退链', () {
-    test('语言未知的通用链五端同一条、日文字体打头', () {
-      // Windows 曾有 Microsoft YaHei UI 打头的专用链（BUG-929 的字号度量基准）；
-      // 缺字体 ASS 改走系统回退后它失去依据，已删（拍板台
-      // design-sub-generic-chain-windows）。语言未知时日文汉字不再以中文字形渲染。
-      expect(kSubtitleCjkFontFallbacks.first, 'Yu Gothic');
-      expect(kSubtitleCjkFontFallbacks, isNot(contains('Microsoft YaHei UI')));
-    });
+    test(
+      '语言未知的通用链五端同一条、日文字体打头（Apple 优先 Hiragino，Windows 优先 Noto Sans 后兜底 Yu Gothic）',
+      () {
+        // Windows 曾有 Microsoft YaHei UI 打头的专用链（BUG-929 的字号度量基准）；
+        // 缺字体 ASS 改走系统回退后它失去依据，已删（拍板台
+        // design-sub-generic-chain-windows）。语言未知时日文汉字不再以中文字形渲染。
+        expect(kSubtitleCjkFontFallbacks.take(5), <String>[
+          'Hiragino Sans',
+          'Hiragino Kaku Gothic ProN',
+          'Noto Sans CJK JP',
+          'Noto Sans JP',
+          'Yu Gothic',
+        ]);
+        expect(
+          kSubtitleCjkFontFallbacks,
+          isNot(contains('Microsoft YaHei UI')),
+        );
+      },
+    );
 
-    test('语言已知时按语言建链，日文走全宽假名 Yu Gothic 而非中文字体或压窄的 Yu Gothic UI', () {
+    test('语言已知时按语言建链，Windows 日文优先 Noto Sans 后兜底全宽假名 Yu Gothic', () {
       final List<String> ja = contentFontFamilies(
         languageTag: 'ja',
         platform: TargetPlatform.windows,
       );
-      expect(ja.first, 'Yu Gothic');
+      expect(ja.take(3), <String>[
+        'Noto Sans CJK JP',
+        'Noto Sans JP',
+        'Yu Gothic',
+      ]);
       expect(ja.indexOf('Yu Gothic'), lessThan(ja.indexOf('Yu Gothic UI')));
       // 中文字体仍在链里（中日混排字幕的缺字续接），但必须排在日文之后。
+      expect(ja.indexOf('Yu Gothic'), lessThan(ja.indexOf('Noto Sans CJK SC')));
       expect(ja.indexOf('Yu Gothic'), lessThan(ja.indexOf('Microsoft YaHei')));
     });
 

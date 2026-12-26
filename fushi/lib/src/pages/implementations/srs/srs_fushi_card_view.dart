@@ -50,6 +50,8 @@ import 'package:fushi/src/anki/card_source_origin.dart'
 import 'package:fushi/src/anki/card_source_router.dart'
     show cardSourceOpenerProvider, openCardSource;
 import 'package:fushi/src/models/app_model.dart' show appProvider;
+import 'package:fushi/src/models/cjk_font_families.dart'
+    show isWindowsJaNotoSansFamily;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/font_face_weight.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_kanji_stroke_tiles.dart';
@@ -455,6 +457,8 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
       back: widget.back,
     );
     final List<String> families = ref.watch(srsCardFontFamiliesProvider);
+    final bool windowsHasNotoSansJa =
+        ref.watch(windowsHasNotoSansJaProvider).valueOrNull ?? false;
     final ThemeData base = Theme.of(context);
     final ColorScheme scheme = srsCardColorScheme(a, base.colorScheme);
     final _SrsCardStyle style = _SrsCardStyle(
@@ -464,6 +468,7 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
       dark: base.brightness == Brightness.dark,
       fontFamilies: families,
       languageCode: widget.face.languageCode,
+      windowsHasNotoSansJa: windowsHasNotoSansJa,
     );
     return Theme(
       data: base.copyWith(colorScheme: scheme),
@@ -1892,6 +1897,7 @@ class _SrsCardStyle {
     required this.dark,
     required this.fontFamilies,
     required this.languageCode,
+    required this.windowsHasNotoSansJa,
   });
 
   final SrsCardAppearance appearance;
@@ -1902,6 +1908,7 @@ class _SrsCardStyle {
   final bool dark;
   final List<String> fontFamilies;
   final String? languageCode;
+  final bool windowsHasNotoSansJa;
 
   Color get muted => scheme.onSurfaceVariant;
 
@@ -1934,11 +1941,24 @@ class _SrsCardStyle {
   /// Windows 的游ゴシック Regular 笔画极细：浏览器靠 DirectWrite hinting 把它画实，
   /// Flutter 自绘没有这一步，同一字体在原生区比旁边 WebView 释义区明显发虚。日文
   /// 网页对游ゴシック的通行做法就是正文用 Medium（500）；只在实际落到系统游ゴシック
-  /// （用户没从字体库选字体）时提，用户自选字体保持其原字重。
-  late final bool _thinSystemJaFace =
-      defaultTargetPlatform == TargetPlatform.windows &&
-      fontFamilies.isEmpty &&
-      (_contentFamilies.firstOrNull?.startsWith('Yu Gothic') ?? false);
+  /// （用户没从字体库选字体、日语内容链会跳过未安装的 Noto Sans 落到 Yu Gothic）时提，
+  /// 本机已安装 Noto Sans 日语族或用户自选字体时保持其原字重。
+  late final bool _thinSystemJaFace = _resolvesToThinWindowsYuGothic();
+
+  bool _resolvesToThinWindowsYuGothic() {
+    if (defaultTargetPlatform != TargetPlatform.windows ||
+        fontFamilies.isNotEmpty ||
+        windowsHasNotoSansJa) {
+      return false;
+    }
+    final int yuGothicIndex = _contentFamilies.indexWhere(
+      (String f) => f.startsWith('Yu Gothic'),
+    );
+    if (yuGothicIndex < 0) return false;
+    return _contentFamilies
+        .take(yuGothicIndex)
+        .every(isWindowsJaNotoSansFamily);
+  }
 
   /// 卡面文字：字号取字阶角色 [role]（当前设计系统）× 内容倍率 [scale]，字族走卡面字体链。
   TextStyle text(

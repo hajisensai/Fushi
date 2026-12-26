@@ -62,43 +62,80 @@ const String kWindowsJaContentFontFaceCss =
     '  font-weight: 700;\n'
     '}';
 
+/// Windows 日语无衬线链中排在 `Yu Gothic` 之前的 Noto Sans 候选族名。
+///
+/// 用于原生自绘表面（如 SRS 卡面）判断本机是否已安装 Noto Sans 日语族，避免
+/// 在已命中 Noto 时仍叠加 `Yu Gothic` 专用 `w500` 防发虚补偿。
+const List<String> kWindowsJaNotoSansFamilies = <String>[
+  'Noto Sans CJK JP',
+  'Noto Sans JP',
+];
+
+/// 判断系统字体族名 [family] 是否命中 [kWindowsJaNotoSansFamilies]（大小写不敏感）。
+bool isWindowsJaNotoSansFamily(String family) {
+  final String normalized = family.trim().toLowerCase();
+  return kWindowsJaNotoSansFamilies.any(
+    (String candidate) => candidate.toLowerCase() == normalized,
+  );
+}
+
 // ── 黑体（sans-serif）──────────────────────────────────────────────
 
 const Map<CjkScript, List<String>> _kWindowsUiSans = <CjkScript, List<String>>{
   CjkScript.japanese: <String>[
+    'Noto Sans CJK JP',
+    'Noto Sans JP',
     'Yu Gothic UI',
     'Yu Gothic',
     'Meiryo',
     'MS Gothic',
   ],
   CjkScript.simplifiedChinese: <String>[
+    'Noto Sans CJK SC',
+    'Noto Sans SC',
     'Microsoft YaHei UI',
     'Microsoft YaHei',
   ],
   CjkScript.traditionalChinese: <String>[
+    'Noto Sans CJK TC',
+    'Noto Sans TC',
     'Microsoft JhengHei UI',
     'Microsoft JhengHei',
   ],
-  CjkScript.korean: <String>['Malgun Gothic'],
+  CjkScript.korean: <String>[
+    'Noto Sans CJK KR',
+    'Noto Sans KR',
+    'Malgun Gothic',
+  ],
 };
 
 const Map<CjkScript, List<String>> _kWindowsContentSans =
     <CjkScript, List<String>>{
       CjkScript.japanese: <String>[
+        'Noto Sans CJK JP',
+        'Noto Sans JP',
         'Yu Gothic',
         'Meiryo',
         'MS Gothic',
         'Yu Gothic UI',
       ],
       CjkScript.simplifiedChinese: <String>[
+        'Noto Sans CJK SC',
+        'Noto Sans SC',
         'Microsoft YaHei',
         'Microsoft YaHei UI',
       ],
       CjkScript.traditionalChinese: <String>[
+        'Noto Sans CJK TC',
+        'Noto Sans TC',
         'Microsoft JhengHei',
         'Microsoft JhengHei UI',
       ],
-      CjkScript.korean: <String>['Malgun Gothic'],
+      CjkScript.korean: <String>[
+        'Noto Sans CJK KR',
+        'Noto Sans KR',
+        'Malgun Gothic',
+      ],
     };
 
 const Map<CjkScript, List<String>> _kAppleSans = <CjkScript, List<String>>{
