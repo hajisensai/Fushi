@@ -27,6 +27,8 @@ import 'dart:typed_data';
 import '../test_flow/dist_plan.dart' show DistPlatform;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import 'sched_cloud_box.dart';
+import 'sched_claude_accounts.dart';
+export 'sched_claude_accounts.dart' show schedCloudOwnersToFix;
 import 'sched_cloud_standing.dart'
     show SchedCloudMiss, SchedCloudMissed, schedCloudInUse;
 import 'sched_model.dart' show SchedCloudProvider;
@@ -114,7 +116,6 @@ abstract interface class CloudPool {
   String configPath(String workers);
   List<String> get wakeSpec;
   DateTime changed(String workers);
-  SchedCloudWake trigger(void Function(String) log);
 }
 
 /// Owner pools and coding sessions use the same placement policy. A desk
@@ -145,22 +146,20 @@ class SchedCloudConfig implements CloudPool {
   @override
   String configPath(String workers) => schedCloudConfigPath(workers);
   @override
-  List<String> get wakeSpec => <String>['$fireUrl', tokenFile];
+  // Credentials are hot-swapped on the per-daemon pool. A credential
+  // change must not retire a live worker or lose its pending wake.
+  List<String> get wakeSpec => const <String>[];
   @override
   DateTime changed(String workers) {
-    final DateTime a = File(configPath(workers)).statSync().modified;
-    final DateTime b = File(tokenFile).statSync().modified;
-    return a.isAfter(b) ? a : b;
+    final DateTime config = File(configPath(workers)).statSync().modified;
+    final DateTime token = accounts.first.tokenFile.statSync().modified;
+    return config.isAfter(token) ? config : token;
   }
-
-  @override
-  SchedCloudWake trigger(void Function(String) log) => schedCloudFire(this);
 
   const SchedCloudConfig({
     required this.machines,
     required this.box,
-    required this.fireUrl,
-    required this.tokenFile,
+    required this.accounts,
     this.countForCi = true,
     this.desk,
     this.sparing = false,
@@ -181,10 +180,8 @@ class SchedCloudConfig implements CloudPool {
   /// that as a commit status ([countForCi]).
   final String? sessionBox;
 
-  /// The routine's API trigger, and the file its token is in (never the
-  /// token itself: this config is read aloud in logs and status).
-  final Uri fireUrl;
-  final String tokenFile;
+  /// Ordered routine triggers sharing one mailbox and a total machine cap.
+  final List<SchedClaudeAccount> accounts;
 
   /// Whether this machine runs queued hosted unit shards on the cloud
   /// machines and posts the wholly green ones itself (tool/local_gate.dart
@@ -200,7 +197,7 @@ class SchedCloudConfig implements CloudPool {
   @override
   final bool sparing;
 
-  static SchedCloudConfig fromJson(Object? json) {
+  static SchedCloudConfig fromJson(Object? json, {void Function(String)? bad}) {
     if (json is! Map) throw DistConfigError('not a JSON object');
     final Object? machines = json['machines'];
     if (machines is! int || machines < 1 || machines > kCloudMachinesMost) {
@@ -214,20 +211,10 @@ class SchedCloudConfig implements CloudPool {
       return v.trim();
     }
 
-    final Uri? url = Uri.tryParse(text('fireUrl'));
-    // The token goes there: nowhere but to Anthropic.
-    if (url == null ||
-        url.scheme != 'https' ||
-        url.host != 'api.anthropic.com' ||
-        !url.path.endsWith('/fire')) {
-      throw DistConfigError(
-        '"fireUrl" must be the routine\'s https://api.anthropic.com/.../fire',
-      );
-    }
-    final String tokenFile = text('tokenFile');
-    if (!File(tokenFile).isAbsolute) {
-      throw DistConfigError('"tokenFile" must be an absolute path');
-    }
+    final List<SchedClaudeAccount> accounts = SchedClaudeAccount.read(
+      json,
+      bad: bad,
+    );
     final _CloudMode mode = _cloudMode(json);
     final String? sessionBox = json.containsKey('sessionBox')
         ? text('sessionBox')
@@ -243,18 +230,20 @@ class SchedCloudConfig implements CloudPool {
       countForCi: mode.countForCi,
       machines: machines,
       box: text('box'),
-      fireUrl: url,
-      tokenFile: tokenFile,
+      accounts: accounts,
     );
   }
 
   /// The config beside [workersConfig], null when there is none. Throws
   /// [FormatException] when it cannot be used.
-  static SchedCloudConfig? beside(String workersConfig) {
+  static SchedCloudConfig? beside(
+    String workersConfig, {
+    void Function(String)? bad,
+  }) {
     final File f = File(schedCloudConfigPath(workersConfig));
     if (!f.existsSync()) return null;
     try {
-      return fromJson(jsonDecode(f.readAsStringSync()));
+      return fromJson(jsonDecode(f.readAsStringSync()), bad: bad);
     } on DistConfigError catch (e) {
       throw FormatException('${f.path}: ${e.message}');
     }
@@ -268,7 +257,7 @@ class SchedCloudConfig implements CloudPool {
     void Function(String why)? bad,
   }) {
     try {
-      return beside(workersConfig);
+      return beside(workersConfig, bad: bad ?? (String _) {});
     } on FormatException catch (e) {
       bad?.call('$kSchedCloudConfigName cannot be used: ${e.message}');
     } on FileSystemException catch (e) {
@@ -386,9 +375,6 @@ class SchedCodexConfig implements CloudPool {
   @override
   DateTime changed(String workers) =>
       File(configPath(workers)).statSync().modified;
-  @override
-  SchedCloudWake trigger(void Function(String) log) =>
-      schedCodexFire(this, log);
 
   static SchedCodexConfig fromJson(Object? value) {
     if (value is! Map) throw const FormatException('expected object');
@@ -563,53 +549,6 @@ SchedCloudWake schedCodexFire(
     return (why: 'cannot launch codex; check PATH and login', again: true);
   } on IOException {
     return (why: 'Codex CLI stream unavailable', again: true);
-  }
-};
-
-/// Whether a trigger that answered [code] will go on refusing until its owner
-/// changes the token or the routine: only what says so. A spent quota may come
-/// as any other code, and is over by itself.
-bool schedCloudOwnersToFix(int code) =>
-    code == HttpStatus.unauthorized || code == HttpStatus.forbidden;
-
-/// The routine's API trigger. The answer's body is not read: it is not
-/// needed, and nothing of it belongs in a log.
-SchedCloudWake schedCloudFire(SchedCloudConfig config) => () async {
-  final String token;
-  try {
-    token = File(config.tokenFile).readAsStringSync().trim();
-  } on FileSystemException {
-    return (
-      why: 'cannot read the token file ${config.tokenFile}',
-      again: false,
-    );
-  }
-  final HttpClient http = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 20)
-    ..findProxy = HttpClient.findProxyFromEnvironment;
-  try {
-    final HttpClientRequest q = await http.postUrl(config.fireUrl);
-    q
-      ..followRedirects = false
-      ..headers.set(HttpHeaders.authorizationHeader, 'Bearer $token')
-      ..headers.set('anthropic-version', '2023-06-01')
-      ..headers.set('anthropic-beta', 'experimental-cc-routine-2026-04-01')
-      ..headers.contentType = ContentType.json
-      ..write('{}');
-    final HttpClientResponse r = await q.close().timeout(
-      const Duration(seconds: 60),
-    );
-    await r.drain<void>();
-    final int code = r.statusCode;
-    if (code == 200) return null;
-    return (
-      why: 'the trigger answered $code',
-      again: !schedCloudOwnersToFix(code),
-    );
-  } on Object catch (e) {
-    return (why: 'the trigger was not reached: ${e.runtimeType}', again: true);
-  } finally {
-    http.close(force: true);
   }
 };
 
@@ -956,6 +895,14 @@ class CloudLink {
     _wake = wake;
   });
 
+  /// Every account explicitly declined. The unclaimed offer must not
+  /// absorb a worker started by a later request in the same mailbox.
+  Future<void> withdraw() => _serial(() async {
+    if (_closed || up != null || _wake == null) return;
+    await _push(_calls.values.toList(), null);
+    _wake = null;
+  });
+
   /// SshSchedRemote's way to start a process ([SchedProcessStart]).
   Future<Process> start(
     String executable,
@@ -1216,11 +1163,13 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     this.sparing = false,
     required this.make,
     required this.forget,
-    required SchedCloudWake wake,
+    SchedCloudWake? wake,
+    this.accounts,
     required this.record,
     required this.changed,
     DateTime Function()? clock,
-  }) : _fire = wake,
+  }) : assert((accounts == null) != (wake == null)),
+       _fire = wake,
        _clock = clock ?? DateTime.now;
 
   final SchedCloudProvider provider;
@@ -1232,7 +1181,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   /// machine has on record of an earlier one's checkout.
   final SchedRemote Function(DistWorkerConfig config) make;
   final void Function(DistWorkerConfig config) forget;
-  final SchedCloudWake _fire;
+  final SchedCloudWake? _fire;
+  final SchedClaudeAccounts? accounts;
 
   /// When machines were asked for: outlives this scheduler.
   final File record;
@@ -1487,7 +1437,9 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
           askedMs: m['askedMs'] as int,
           tries: m['tries'] as int,
           why: m['why'] as String?,
-          owner: m['owner'] == true,
+          // Generation 79/80 persisted subscription 403s as six-hour
+          // owner failures. Reclassify them even before a token rotates.
+          owner: m['owner'] == true && m['why'] != 'the trigger answered 403',
         );
       }
     } on Object {
@@ -1578,7 +1530,11 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
 
   @override
   bool get askable =>
-      !_waking && _closing == null && link.up == null && !_resting(_read());
+      !_waking &&
+      _closing == null &&
+      link.up == null &&
+      accounts?.blocked == null &&
+      !_resting(_read());
 
   /// It was asked for just now, and may be slow to answer: another daemon, or
   /// the CLI that dropped out, is no reason to ask twice.
@@ -1590,6 +1546,15 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   @override
   SchedCloudMissed? get missed {
     if (link.up != null) return null;
+    // Per-account cooldown is enforced by the pool, not by a second
+    // provider-wide timer. As soon as one becomes eligible it may probe.
+    if (accounts?.blocked case final blocked?) {
+      return (
+        atMs: blocked.atMs,
+        why: blocked.why,
+        kind: SchedCloudMiss.unasked,
+      );
+    }
     final int now = _clock().millisecondsSinceEpoch;
     bool late(int sinceMs) =>
         now - sinceMs >= kSchedCloudArrival.inMilliseconds;
@@ -1635,7 +1600,11 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
 
   @override
   void wanted(Duration waiting, {required void Function(String line) log}) {
-    if (_waking || _closing != null || link.up != null) return;
+    if (_waking ||
+        _closing != null ||
+        link.up != null ||
+        accounts?.blocked != null)
+      return;
     _seenMs = null;
     final _Asked last = _read();
     if (_resting(last)) return;
@@ -1648,14 +1617,36 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
       try {
         // It may be up already: this scheduler only just started.
         await link.look();
-        if (link.up != null) return;
+        if (link.up != null || _closing != null || accounts?.blocked != null)
+          return;
         // On record before it is sent: a crash in between must not ask again
         // and again.
         _write(askedMs: now, tries: tries);
         recorded = true;
         _wantedMs = null;
         await link.offer();
-        final ({String why, bool again})? refused = await _fire();
+        bool current() => _closing == null && link.up == null;
+        if (!current()) return;
+        final SchedClaudeAccounts? pool = accounts;
+        if (pool != null) {
+          final bool sent = await pool.fire(current: current, log: log);
+          if (!current()) return;
+          if (!sent) {
+            // A definite refusal spends no slot. Credential replacement or
+            // another account need not wait for the stale offer timeout.
+            _write(askedMs: 0, tries: 0);
+            recorded = false;
+            await link.withdraw();
+            log('no cloud machine: ${pool.summary}');
+          } else {
+            log(
+              'asked for a cloud machine (${waiting.inMinutes} min of tests waiting)',
+            );
+          }
+          return;
+        }
+        final ({String why, bool again})? refused = await _fire!();
+        if (!current()) return;
         if (refused != null) {
           _write(
             askedMs: now,
@@ -1672,6 +1663,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
         );
       } on Object catch (e) {
         // Nothing was asked for: nothing is to wait for it.
+        if (_closing != null || link.up != null) return;
         if (recorded) _write(askedMs: now, tries: tries, why: '$e');
         log('asking for a cloud machine: $e');
       } finally {
@@ -1695,6 +1687,7 @@ List<SchedRemoteEntry> createCloudRemotes(
   required void Function(String line) log,
   SchedBatchLogs? batchLogs,
   SchedCloudWake? wake,
+  SchedClaudeAccounts? claudeAccounts,
 }) {
   List<SchedRemoteEntry> entries(CloudPool config) {
     final Directory dir = Directory(
@@ -1706,6 +1699,10 @@ List<SchedRemoteEntry> createCloudRemotes(
       scratch: dir,
     );
     final SchedCloudTips tips = SchedCloudTips(all.tips);
+    final SchedClaudeAccounts? pool = config is SchedCloudConfig && wake == null
+        ? ((claudeAccounts ?? SchedClaudeAccounts(dir))
+            ..configure(config.accounts))
+        : null;
     CloudSchedRemote node(int k) {
       final CloudLink link = CloudLink(
         machine: k,
@@ -1721,12 +1718,16 @@ List<SchedRemoteEntry> createCloudRemotes(
         link: link,
         provider: config.provider,
         sparing: config.sparing,
+        accounts: pool,
         wake:
             wake ??
-            config.trigger(
-              (String message) =>
-                  log('${config.provider.nodeName(k)}: $message'),
-            ),
+            (config is SchedCodexConfig
+                ? schedCodexFire(
+                    config,
+                    (String message) =>
+                        log('${config.provider.nodeName(k)}: $message'),
+                  )
+                : null),
         record: File('${dir.path}/asked-$k.json'),
         changed: () => config.changed(configPath),
         make: (DistWorkerConfig c) => SshSchedRemote(

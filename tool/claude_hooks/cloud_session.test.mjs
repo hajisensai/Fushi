@@ -2,7 +2,7 @@
 // tool/claude_hooks/*.test.mjs.
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync,
   writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -19,6 +19,11 @@ const ENV = {
   FUSHI_CLOUD_BOX: 'https://github.com/me/box.git',
   FUSHI_CLOUD_FIRE_URL: 'https://api.anthropic.com/v1/claude_code/routines/trig_1/fire',
   FUSHI_CLOUD_TOKEN: 'secret-token',
+};
+
+const SECOND = {
+  FUSHI_CLOUD_FIRE_URL_2: ENV.FUSHI_CLOUD_FIRE_URL.replace('trig_1', 'trig_2'),
+  FUSHI_CLOUD_TOKEN_2: 'private-trigger-2',
 };
 
 const CODEX = {
@@ -187,6 +192,87 @@ function mirrors(dir) {
   };
 }
 
+test('多账户共用一个 Claude 池，按编号选取有效触发器，保留旧版单账户格式', () => {
+  const at = { desk: 'd20261225xabcdef01', box: ENV.FUSHI_CLOUD_BOX, tokenFile: '/private/token' };
+  const { config: single } = cloudConfig(ENV, at);
+  assert.deepEqual(single, {
+    machines: 4, box: at.box, desk: at.desk, countForCi: false, sparing: true,
+    fireUrl: ENV.FUSHI_CLOUD_FIRE_URL, tokenFile: at.tokenFile,
+  });
+  const only = cloudConfig({ FUSHI_CLOUD_BOX: at.box, ...SECOND }, at);
+  assert.deepEqual(only.config, {
+    ...single, fireUrl: SECOND.FUSHI_CLOUD_FIRE_URL_2, tokenFile: '/private/token_2',
+  });
+  assert.deepEqual(only.warnings, []);
+  const ten = ENV.FUSHI_CLOUD_FIRE_URL.replace('trig_1', 'trig_10');
+  const { config, warnings } = cloudConfig({
+    ...ENV, FUSHI_CLOUD_MACHINES: '7', FUSHI_CLOUD_FIRE_URL_10: ten, FUSHI_CLOUD_TOKEN_10: 'ten-secret',
+    FUSHI_CLOUD_FIRE_URL_5: SECOND.FUSHI_CLOUD_FIRE_URL_2, FUSHI_CLOUD_TOKEN_5: 'duplicate-secret',
+    FUSHI_CLOUD_FIRE_URL_3: 'https://example.invalid/wrong/fire', FUSHI_CLOUD_TOKEN_3: 'invalid-secret',
+    FUSHI_CLOUD_TOKEN_4: 'missing-url', FUSHI_CLOUD_FIRE_URL_6: ten, FUSHI_CLOUD_TOKEN_6: 'bad\nvalue',
+    FUSHI_CLOUD_FIRE_URL_7: ten, FUSHI_CLOUD_TOKEN_7: '  ', ...SECOND,
+  }, at);
+  assert.deepEqual(config, {
+    ...single, machines: 7, accounts: [
+      { fireUrl: SECOND.FUSHI_CLOUD_FIRE_URL_2, tokenFile: '/private/token_2' },
+      { fireUrl: ten, tokenFile: '/private/token_10' },
+    ],
+  });
+  assert.equal(warnings.length, 5);
+  assert.match(warnings.join('\n'), /FUSHI_CLOUD_FIRE_URL_5 duplicates/);
+  assert.doesNotMatch(JSON.stringify({ config, warnings }), /secret|private-trigger|missing-url|bad\\nvalue/);
+});
+
+test('只落盘有效触发器，移除旧令牌且不碰旁边的文件，启动日志不打印值', (t) => {
+  const dir = temp(t);
+  const home = path.join(dir, 'home');
+  const work = path.join(dir, 'work');
+  mkdirSync(work);
+  const urls = mirrors(dir);
+  const run = (env) => {
+    const result = spawnSync(process.execPath, [SESSION, '--configure', 'codex'], {
+      cwd: work, env: sandbox(home, { ...urls, ...env }), encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /secret-token|private-trigger|bogus-key/);
+    return result;
+  };
+  const first = run({ ...ENV, ...SECOND, ...CODEX });
+  const config = path.dirname(keys(first.stdout).FUSHI_DIST_CONFIG);
+  const cloud = path.join(config, 'cloud.local.json');
+  const { tokenFile, accounts } = read(cloud);
+  assert.equal(accounts.length, 1);
+  assert.equal(readFileSync(tokenFile, 'utf8'), ENV.FUSHI_CLOUD_TOKEN);
+  const second = accounts[0].tokenFile;
+  assert.equal(readFileSync(second, 'utf8'), SECOND.FUSHI_CLOUD_TOKEN_2);
+  if (process.platform !== 'win32') {
+    for (const file of [tokenFile, second]) assert.equal(statSync(file).mode & 0o777, 0o600);
+  }
+  const modified = () => [cloud, tokenFile, second].map((file) => statSync(file).mtimeMs);
+  const before = modified();
+  run({ ...ENV, ...SECOND, ...CODEX });
+  assert.deepEqual(modified(), before, '相同配置不重置触发器退避');
+  for (const file of readdirSync(config).filter((f) => f.endsWith('.json'))) {
+    assert.doesNotMatch(readFileSync(path.join(config, file), 'utf8'), /private-trigger|secret-token/);
+  }
+  const keep = path.join(config, 'token_backup');
+  writeFileSync(keep, 'leave this');
+  // A prior config cannot authorize deleting files elsewhere.
+  writeFileSync(cloud, JSON.stringify({ ...read(cloud), accounts: [{ tokenFile: keep }] }));
+  const after = run({ ...ENV, ...SECOND, FUSHI_CLOUD_FIRE_URL: 'bogus-key', ...CODEX });
+  assert.match(after.stderr, /FUSHI_CLOUD_FIRE_URL/);
+  assert.equal(keys(after.stdout).FUSHI_SESSION_PROVIDERS, 'claude,codex');
+  assert.equal(read(cloud).tokenFile, second);
+  assert.ok(!('accounts' in read(cloud)));
+  assert.ok(!existsSync(tokenFile));
+  run({ ...ENV, ...SECOND, FUSHI_CLOUD_FIRE_URL_2: ENV.FUSHI_CLOUD_FIRE_URL });
+  assert.equal(read(cloud).tokenFile, tokenFile);
+  assert.ok(!existsSync(second));
+  run(CODEX);
+  assert.ok(!existsSync(cloud) && !existsSync(tokenFile));
+  assert.equal(readFileSync(keep, 'utf8'), 'leave this');
+});
+
 test('嵌套的外仓切换两家和单家，坏信箱只停一家，保留同一个位置和有效的空 workers 文件', (t) => {
   const dir = temp(t);
   const home = path.join(dir, 'home');
@@ -247,12 +333,13 @@ test('只有预装 seed 的执行器能恢复环境，保留 CI、worker、显�
   mkdirSync(path.dirname(sessionFile(home)), { recursive: true });
   writeFileSync(sessionWorkers(home), '{"workers": []}');
   writeFileSync(sessionFile(home), JSON.stringify({ base, flutter, PATH: 'wrong', FUSHI_CLOUD_TOKEN: 'wrong' }));
-  const env = { PATH: 'keep', FUSHI_HEAVY_BUDGET_MB: '6500', FUSHI_CLOUD_TOKEN: 'secret' };
+  const clean = { PATH: 'keep', FUSHI_HEAVY_BUDGET_MB: '6500' };
+  const env = { ...clean, FUSHI_CLOUD_TOKEN: 'secret', FUSHI_CLOUD_TOKEN_2: 'two', FUSHI_CLOUD_TOKEN_90: 'ninety' };
   for (const extra of [{ CI: 'true' }, { DIST_CHECKOUT: 'yes' }, { FUSHI_HEAVY_LEASE: '1' },
     { FUSHI_HEAVY: 'off' }, { FUSHI_DIST_CONFIG: '/own' }, { FUSHI_SCHED_SCOPE: 'private' }]) {
     const input = { ...env, ...extra };
     assert.equal(applySessionEnvironment(runner, input, home), false);
-    assert.deepEqual(input, { ...env, ...extra });
+    assert.deepEqual(input, { ...clean, ...extra }, '跳过调度也不把凭据交给命令');
   }
   for (const wrong of ['relative', path.join(home, 'seed/tool/claude_hooks/heavy_exec.mjs')]) {
     assert.equal(applySessionEnvironment(wrong, env, home), false);
@@ -264,7 +351,7 @@ test('只有预装 seed 的执行器能恢复环境，保留 CI、worker、显�
   assert.equal(env.FUSHI_DIST_CONFIG, sessionWorkers(home));
   assert.equal(env.FUSHI_HEAVY_BUDGET_MB, '6500');
   assert.equal(env.FUSHI_SCHED_SCOPE, 'shared');
-  assert.ok(!('FUSHI_CLOUD_TOKEN' in env));
+  assert.ok(!Object.keys(env).some((k) => k.startsWith('FUSHI_CLOUD_TOKEN')));
   assert.equal(env.PATH.split(path.delimiter)[0], path.join(flutter, 'bin'));
   assert.equal(env.PATH.split(path.delimiter).at(-1), 'keep');
 });
@@ -275,7 +362,8 @@ const bash = win
   : 'bash';
 
 test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一配置，Codex 单家不提示转交', (t) => {
-  const home = temp(t);
+  const home = path.join(temp(t), 'home');
+  mkdirSync(home);
   const urls = mirrors(home);
   const base = path.join(home, 'cloud cache');
   const seed = path.join(base, 'seed');
@@ -358,11 +446,26 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
   }
   assert.equal(run('start.sh', 'claude', ENV), '', '本机 Claude 会话不被云端启动脚本接管');
   run('setup.sh', 'claude');
-  const claude = run('start.sh', 'claude', { ...ENV, CLAUDE_CODE_REMOTE: 'true' });
+  // Force the dependency preparation child to run, and check what actually
+  // reaches it (the values themselves never go to a log).
+  writeFileSync(path.join(seed, 'pubspec.lock'), '');
+  writeFileSync(path.join(units, 'prepare.sh'), [
+    'set -eu',
+    '[ -z "${FUSHI_CLOUD_TOKEN+x}" ] && [ -z "${FUSHI_CLOUD_TOKEN_2+x}" ] || exit 77',
+    ': > "$2/.prepared"',
+    '',
+  ].join('\n'));
+  const claude = run('start.sh', 'claude', { ...ENV, ...SECOND, CLAUDE_CODE_REMOTE: 'true' });
+  assert.ok(existsSync(path.join(seed, '.prepared')), diagnostic());
   assert.match(claude, /Cloud pools: claude\./, diagnostic());
   assert.match(claude, /fushi-handoff/);
   assert.match(readFileSync(shellEnv, 'utf8'), /export FUSHI_DIST_CONFIG=/);
-  assert.ok(!readFileSync(shellEnv, 'utf8').includes(ENV.FUSHI_CLOUD_TOKEN));
+  assert.match(readFileSync(shellEnv, 'utf8'), /unset FUSHI_CLOUD_TOKEN_2/);
+  assert.doesNotMatch(claude + diagnostic() + readFileSync(shellEnv, 'utf8'), /secret-token|private-trigger/);
+  assert.equal(execFileSync(process.execPath, [runner, '--session-env', process.execPath, '-p',
+    'Object.keys(process.env).filter((k) => k.startsWith("FUSHI_CLOUD_TOKEN")).length'], {
+    cwd: home, env: sandbox(home, { ...ENV, ...SECOND }), encoding: 'utf8',
+  }).trim(), '0');
   rmSync(dart);
   const failed = JSON.parse(run('start.sh', 'codex', CODEX)).hookSpecificOutput.additionalContext;
   assert.match(failed, /could not activate/);

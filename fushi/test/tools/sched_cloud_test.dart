@@ -508,6 +508,19 @@ void main() {
     expect(await open(), <CloudPlace>[(desk: null, machine: 2)]);
   });
 
+  test('所有账户明确拒绝后撤销原信箱请求，新请求仍可被认领', () async {
+    final CloudLink l = link();
+    final CloudBox box = end('reader');
+    Future<int> waiting() async =>
+        (await box.open(nowMs: DateTime.now().millisecondsSinceEpoch)).length;
+    await l.offer();
+    expect(await waiting(), 1);
+    await l.withdraw();
+    expect(await waiting(), 0);
+    await l.offer();
+    expect(await waiting(), 1);
+  });
+
   test('过去的云端会话留下的分支，本机一周后删掉；别的不动', () async {
     final CloudBox box = end('pc');
     final List<String> kept = <String>[
@@ -1417,7 +1430,7 @@ void main() {
           500,
           529,
         ].where(schedCloudOwnersToFix),
-        <int>[401, 403],
+        <int>[401],
       );
     });
 
@@ -1931,7 +1944,13 @@ void main() {
         jsonEncode(<String, Object?>{...good, other.key: other.value}),
       );
       expect(specs().first, before.first, reason: other.key);
-      expect(specs().last, isNot(before.last), reason: other.key);
+      // The mailbox owns a worker. Updating the routine used for its
+      // successor must not stop the working machine.
+      expect(
+        specs().last,
+        other.key == 'box' ? isNot(before.last) : before.last,
+        reason: other.key,
+      );
     }
     cloud.writeAsStringSync(jsonEncode(good));
     for (final List<int> bad in <List<int>>[

@@ -623,7 +623,11 @@ const int kSchedProtocol = 1;
 /// 80: coding sessions share one cloud policy. Released schedulers take a
 /// private checkout's compatible native and guest jobs. Non-Cargo guests
 /// use distinct verbs on the same wire. Message fields unchanged.
-const int kSchedGeneration = 80;
+///
+/// 81: optional additional Claude routines share a mailbox, a total machine
+/// cap and independent cooldowns. Subscription 403 can recover without a
+/// configuration change. Message fields unchanged.
+const int kSchedGeneration = 81;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

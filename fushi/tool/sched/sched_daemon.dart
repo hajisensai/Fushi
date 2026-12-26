@@ -79,6 +79,7 @@ import '../test_flow/heavy_history.dart'
 import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import '../test_flow/heavy_job.dart'
     show heavyBudgetMb, heavySlotCount, readMemorySnapshot;
+import 'sched_claude_accounts.dart' show SchedClaudeAccounts;
 import 'sched_cloud_standing.dart';
 import 'sched_exes.dart';
 import 'sched_peaks.dart';
@@ -1094,6 +1095,11 @@ class SchedDaemon {
         'are injected',
       );
     }
+    // One trigger pool survives config refreshes and changes to the
+    // slot count. Existing and newly added nodes share its cooldowns.
+    final SchedClaudeAccounts accounts = SchedClaudeAccounts(
+      Directory('${heavyDir.path}/cloud'),
+    );
     // Every scheduler of this machine keeps them in one place, like the slot
     // records.
     final SchedBatchLogs batchLogs = SchedBatchLogs(
@@ -1114,6 +1120,7 @@ class SchedDaemon {
           ),
           ...createCloudRemotes(
             path,
+            claudeAccounts: accounts,
             log: log,
             stateDir: heavyDir,
             slotScript: resources.slotScript,
@@ -1373,6 +1380,9 @@ class SchedDaemon {
         'cloud ${p.name}: ${_cloudText(p)}, '
             '${_cloudNodes(p).where(((_RemoteNode, SchedWakeable) c) => c.$1.healthy && c.$2.there).length}'
             '/${_cloudNodes(p).length} machine(s) up',
+    if (_cloudNodes(SchedCloudProvider.claude).firstOrNull?.$2
+        case CloudSchedRemote(accounts: final accounts?))
+      'Claude accounts: ${accounts.summary}',
   ];
 
   String _cloudText(SchedCloudProvider p) {

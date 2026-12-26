@@ -9,6 +9,13 @@ export const sessionDir = (home) => path.join(home, '.config', 'fushi-cloud');
 export const sessionFile = (home) => path.join(sessionDir(home), 'session-env.json');
 export const sessionWorkers = (home) => path.join(sessionDir(home), 'workers.local.json');
 
+/** Strip even malformed numbered settings. Only session.mjs --configure consumes them. */
+export function clearCloudTokens(env) {
+  for (const key of Object.keys(env)) {
+    if (/^FUSHI_CLOUD_TOKEN(?:_|$)/i.test(key)) delete env[key];
+  }
+}
+
 export function bypassSession(env, home) {
   if (env.CI === 'true' || env.DIST_CHECKOUT || env.FUSHI_HEAVY_LEASE) return 'CI, a worker or an existing lease';
   if (env.FUSHI_HEAVY?.toLowerCase() === 'off') return 'FUSHI_HEAVY=off';
@@ -30,8 +37,10 @@ export function sessionPaths(runner, env) {
 
 /** Apply the seed's settings to a fresh shell, leaving unrelated installations alone. */
 export function applySessionEnvironment(runner, env = process.env, home = os.homedir()) {
-  if (!path.isAbsolute(runner) || runnerIn(path.resolve(runner, '../../../..')) !== runner ||
-      bypassSession(env, home) || !existsSync(sessionFile(home))) return false;
+  if (!path.isAbsolute(runner) || runnerIn(path.resolve(runner, '../../../..')) !== runner) return false;
+  // A seed may run a command directly even when the scheduler is disabled.
+  clearCloudTokens(env);
+  if (bypassSession(env, home) || !existsSync(sessionFile(home))) return false;
   let saved;
   try {
     saved = JSON.parse(readFileSync(sessionFile(home), 'utf8'));
@@ -54,7 +63,5 @@ export function applySessionEnvironment(runner, env = process.env, home = os.hom
   const cargo = path.join(env.CARGO_HOME || path.join(home, '.cargo'), 'bin');
   env.PATH = [...new Set([path.join(flutter, 'bin'), bin, cargo, ...(env.PATH || '').split(path.delimiter)])]
     .filter(Boolean).join(path.delimiter);
-  // Only the scheduler's credential file is needed from here on.
-  delete env.FUSHI_CLOUD_TOKEN;
   return true;
 }

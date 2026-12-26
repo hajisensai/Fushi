@@ -43,6 +43,15 @@ Codex 在 `$CODEX_HOME/hooks.json`（默认 `~/.codex/hooks.json`）登记 `Sess
 | Claude | `FUSHI_CLOUD_BOX=https://github.com/OWNER/claude-sessions.git`、`FUSHI_CLOUD_FIRE_URL=https://api.anthropic.com/v1/claude_code/routines/ID/fire`、`FUSHI_CLOUD_TOKEN`，可选 `FUSHI_CLOUD_MACHINES` | 照[自动接活](#主人要做的各一次)为会话另建信箱和任务。令牌只准触发该任务，环境仅限本人。 |
 | Codex | `FUSHI_CODEX_BOX=https://github.com/OWNER/codex-sessions.git`、`FUSHI_CODEX_ENV=WORKSPACE~asenvcfg_EXAMPLE`，可选 `FUSHI_CODEX_MACHINES` | 照[Codex 自动接活](#codex-自动接活)为会话**另建**信箱和已发布的环境。运行调度器的机器自身必须有可用且已登录的 Codex CLI。 |
 
+**多个 Claude 账号共用一个机器池。** 每个账号各建一条会话专用任务，让它们访问同一个 `FUSHI_CLOUD_BOX`。第一套仍用 `FUSHI_CLOUD_FIRE_URL` 和 `FUSHI_CLOUD_TOKEN`，第二套在两者后面都加 `_2`，后续依次加 `_3`、`_4` 等。编号可以跳过，也可以只配第二套。`FUSHI_CLOUD_MACHINES` 限制所有 Claude 账号合计的机器数。不要把本机 CI 的触发器或令牌用于写代码会话。
+
+```text
+FUSHI_CLOUD_FIRE_URL_2=https://api.anthropic.com/v1/claude_code/routines/SECOND_ID/fire
+FUSHI_CLOUD_TOKEN_2=<第二个账号的专用令牌>
+```
+
+启动时按编号升序处理。缺少配对项、触发地址无效或与前一条重复时，跳过该项并记录变量名。有效项中的第一套写入 `cloud.local.json` 的 `fireUrl` 和 `tokenFile`，其余放在 `accounts`。只有一套时沿用旧格式。令牌单独写入会话私有目录的 `token`、`token_2` 等文件，权限为 `0600`。移除一套环境变量后，下次启动清理对应令牌。运行中某账号暂时返回 403 时，调度器可选其他账号，之后有工作需求时再自动检查该账号是否恢复。
+
 开会话时，确保环境能读写各自的专用信箱。只允许访问已挂载仓库的环境还要选中这些仓库。Claude 信箱可沿用挂载检出的代理地址。Codex 信箱必须可通过所填 GitHub 地址访问。缺配置、信箱读取失败、找不到 Codex CLI 时，只有对应的机器池停用。两家都没配置仍可在当前机器上排队。
 
 会话开头的 `Cloud pools` 列出通过配置检查的机器池。登录状态、写权限和新机器到位要看实际运行、信箱心跳和日志。没有会话提示时先检查 hook 是否受信任、是否启用，再看 `$TMPDIR/fushi-cloud-session.log`（默认在 `/tmp`）。`CI=true`、工作节点、已有租约、`FUSHI_HEAVY=off`、显式自选调度配置和私有调度器都不会被接管。
@@ -104,11 +113,11 @@ Codex 是 Claude 云端的备用：Claude 掉线时顶上，不够用时补充�
   - 连着 1 分钟都这样才算不够；之后连着 10 分钟都不这样才算又够了，一两台忽忙忽闲不会来回切（`SchedCloudStanding.lacking`）。
   - 不够时再叫几台 Codex，也由同一条估算一台一台定，最多到 `machines`。叫的那一刻若有 Claude 还能叫却不值得叫，就不叫 Codex。
 - **派活**：已经在线的 Codex 有合适的活就接，不看掉没掉线、够不够。有 Claude 机器能马上开工时先给 Claude，哪怕 Codex 更快。Codex 没活了照闲置规则 20 分钟自己退，在跑的不杀。
-- **恢复**：有一台 Claude 真的来了、能接活才算，重叫一次还没到不算，所以不会来回切。掉线期间只要还有活在等，就一次叫一台去探，从叫得动的里挑最久没试过的，不为它留活。多久探一次按整家算，换一台不算绕过去（`schedCloudProbeDue`）：
-  - 会自己好的（429、对方 5xx、401 / 403 以外的其他状态码、网络不通、叫了没来、Codex CLI 没应答）固定每 20 分钟一次，不会越歇越久；额度恢复后半小时内就能发现。
-  - 要主人改的（令牌读不到、触发器回 401 / 403）歇 6 小时；`cloud.local.json` 或令牌文件一改，下一轮马上再试。
-  - 没有活在等就不探。Codex 自己掉线时也是这套规则。
-  恢复后掉线期间的失败一律作废，其余 Claude 机器按活的多少同一轮叫齐，不排队一台台试；6 小时前的失败也不再算。其余机器没到齐之前，在线的 Codex 继续接活，算力不断档。
+- **恢复**要等一台机器实际报到、能接活。Claude 和 Codex 都只在有适合的工作等着时才试探，不为查状态启动付费会话。
+  - 订阅到期可能返回 403。第 81 代起，403 的冷却期是 20 分钟，旧版已保存的 403 也按这个时长处理。冷却期满后，下次需要新机器时自动试用这个账号。续费后若原任务、令牌和权限仍有效，就不必重配。没有排队需求时不会按时钟轮询。
+  - 401、令牌文件缺失或无效时，该账号冷却 6 小时。更换这个账号的触发器或更新其令牌文件后可提前恢复。修改其他账号、调整顺序、重启调度器都不会清掉它的冷却。
+  - 明确的拒绝可以用同一份信箱请求尝试下一个账号。请求发出后若断线、超时或收到 5xx，可能已被受理，先等机器心跳，不为同一请求再发一次。叫了没来和 Codex CLI 无响应仍按机器池约 20 分钟的规则处理。
+  - `dart tool/sched.dart status` 的 `Claude accounts` 行按配置顺序显示各账号能否尝试、最近拒绝的状态码和剩余冷却时间。触发器接受请求不代表机器已经在线。
 - **按任务判断可用性**。没配 Claude、显式指定 Codex 或 Claude 不参与门禁时，照常用 Codex。同一作业中若某一项只剩 Codex 能做（例如 Claude 缺少相应工具、准备失败或被该项排除），不需要等整家 Claude 掉线。原生与外部仓库任务会先扣除已能立即开工的部分，再估算是否值得叫机器。
 - 带时间且仍有效的请求先按等待时长认领，旧版未写时间的请求排在它们之后。信箱写入失败不会触发机器。机器报告就绪后才开始计空闲时间。掉线时新的失败会更新状态原因，直到机器真正回到队列。
 - 叫不叫、派不派、本机要不要为它留活，用的是同一个判断（`sched_policy.dart` `_reserveBar`，判据 `schedCloudMayUse`；已在线或已在路上的不受它限制），不会再等一台没人去叫的机器（BUG-6500）。
@@ -200,6 +209,33 @@ Codex 是 Claude 云端的备用：Claude 掉线时顶上，不够用时补充�
    ```
 
    `machines` 是上限（1～16），平时只叫用得上的。存盘后不用重启，调度器几秒内生效，忙着也一样（只有条目变了的节点先做完手上的批次再换）；删掉这个文件就停用。写错了只是没有云端节点，ssh 节点照常，原因在调度器日志里。`dart tool/sched.dart status` 里能看到 `cloud-1` 等节点和它没来的原因。
+
+### 在本机添加第二个 Claude 账号
+
+**本机只运行一份调度器。** 每个账号各有一个[Claude Code API 触发器](https://code.claude.com/docs/en/routines#add-an-api-trigger)和专用令牌。两个账号都只给本人使用，两条任务按上一节设置相同的工作指令，并各自获得同一个私有信箱的读写权限。无需复制整套环境配置或切换本机 Claude 登录。只有两边都受信任、都允许接收同一份源码和提交结果时才共用信箱。云端写代码的会话继续与本机 CI 信箱隔离。
+
+在 Windows 的 Fushi 检出根目录运行以下命令。默认读取 `FUSHI_DIST_CONFIG` 旁的 `cloud.local.json`。也可以用 `-Config <配置路径>` 明确指定。添加时粘贴第二个账号的触发地址，再在隐藏输入中粘贴专用令牌。令牌写入仓库外的用户私有文件，JSON 只保存文件路径。
+
+```powershell
+.\tool\cloud_session\claude_accounts.ps1 -List
+.\tool\cloud_session\claude_accounts.ps1 -Add
+.\tool\cloud_session\claude_accounts.ps1 -Update 2
+```
+
+`-List` 只检查配置和文件可读性，不会启动云机。`-Update 2` 用于轮换第二套凭据，旧令牌文件会保留。手工配置时，原来的 `fireUrl` 和 `tokenFile` 仍是主账号。在同一对象内加入额外的 `accounts`，每项仅含 `fireUrl`、`tokenFile`。例如第二套可以写成以下字段。
+
+```json
+{
+  "accounts": [
+    {
+      "fireUrl": "https://api.anthropic.com/v1/claude_code/routines/trig_SECOND/fire",
+      "tokenFile": "D:/private/claude-2.token"
+    }
+  ]
+}
+```
+
+调度器首先使用主账号，主账号被拒绝或正在冷却时使用第二个。两个账号共享原有的 `box`、`machines`、`countForCi` 和 `sessionBox` 等配置。即使有多个账号，`machines: 16` 仍表示全池最多 16 台。新配置热加载，不打断原来正在干活的机器。旧版本只识别主账号。
 
 只配一台（`"machines": 1`）时有个已知代价：它正忙着跑分片，新来的开发测试也会等它，不拿空着的本机槽。
 

@@ -9,14 +9,14 @@
 
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync,
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync,
   writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { withHeavyHook } from '../claude_hooks/install_heavy_hooks.mjs';
-import { bypassSession, sessionDir, sessionFile, sessionPaths, sessionWorkers } from './environment.mjs';
+import { bypassSession, clearCloudTokens, sessionDir, sessionFile, sessionPaths, sessionWorkers } from './environment.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SEED = path.resolve(HERE, '..', '..');
@@ -58,6 +58,10 @@ export function withSession(settings, here = HERE, host = 'claude') {
 
 // The daemon notices changes by mtime. It must never read half a config.
 function writePrivate(file, text) {
+  // Reopening an unchanged session must not reset a trigger's cooldown.
+  const old = lstatSync(file, { throwIfNoEntry: false });
+  if (old?.isFile() && (process.platform === 'win32' || (old.mode & 0o777) === 0o600) &&
+      readFileSync(file, 'utf8') === text) return;
   const tmp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
   try {
     writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
@@ -131,19 +135,69 @@ function pool(env, prefix, required, { desk, box }) {
   return { config: { machines, box, desk, sparing: true, countForCi: false } };
 }
 
-/** The Claude trigger is the only consumer of the token. Mirror the scheduler's URL check. */
+// Numbering starts with the original unsuffixed pair. Gaps are intentional:
+// removing one credential never changes any of the other token paths.
+function triggerSuffixes(env) {
+  const suffixes = new Set();
+  for (const name of Object.keys(env)) {
+    const match = /^FUSHI_CLOUD_(?:FIRE_URL|TOKEN)(_\d+)?$/.exec(name);
+    if (match) suffixes.add(match[1] ?? '');
+  }
+  return [...suffixes].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+}
+
+/** The public config and the names of the variables to save, never their values. */
 export function cloudConfig(env, at) {
-  const base = pool(env, 'FUSHI_CLOUD', ['FUSHI_CLOUD_BOX', 'FUSHI_CLOUD_FIRE_URL', 'FUSHI_CLOUD_TOKEN'], at);
+  const base = pool(env, 'FUSHI_CLOUD', ['FUSHI_CLOUD_BOX'], at);
   if (base.why) return base;
   if (!/^(?:https:\/\/github\.com\/|(?:ssh:\/\/)?git@github\.com[/:])[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/*$/i
       .test(env.FUSHI_CLOUD_BOX.trim())) {
     return { why: 'FUSHI_CLOUD_BOX must name a dedicated GitHub repository' };
   }
-  const fireUrl = env.FUSHI_CLOUD_FIRE_URL.trim();
-  if (!/^https:\/\/api\.anthropic\.com\/[a-zA-Z0-9_/-]+\/fire$/.test(fireUrl)) {
-    return { why: 'FUSHI_CLOUD_FIRE_URL must be the Anthropic routine trigger' };
+  const warnings = [];
+  const accounts = [];
+  const tokenSources = new Map();
+  for (const suffix of triggerSuffixes(env)) {
+    const url = `FUSHI_CLOUD_FIRE_URL${suffix}`;
+    const key = `FUSHI_CLOUD_TOKEN${suffix}`;
+    const fireUrl = env[url]?.trim();
+    const token = env[key]?.trim();
+    if (suffix && (!/^_(?:[2-9]|[1-9]\d+)$/.test(suffix) || !Number.isSafeInteger(Number(suffix.slice(1))))) {
+      warnings.push(`${url} needs a number starting at 2`);
+    } else if (!fireUrl || !token) {
+      warnings.push(`the environment has no ${!fireUrl ? url : key}`);
+    } else if (!/^https:\/\/api\.anthropic\.com\/[a-zA-Z0-9_/-]+\/fire$/.test(fireUrl)) {
+      warnings.push(`${url} must be the Anthropic routine trigger`);
+    } else if (!/^[!-~]+$/.test(token)) {
+      warnings.push(`${key} must be a single token`);
+    } else if (accounts.some((account) => account.fireUrl === fireUrl)) {
+      warnings.push(`${url} duplicates an earlier trigger`);
+    } else {
+      const tokenFile = at.tokenFile + suffix;
+      accounts.push({ fireUrl, tokenFile });
+      tokenSources.set(tokenFile, key);
+    }
   }
-  return { config: { ...base.config, fireUrl, tokenFile: at.tokenFile } };
+  const [first, ...extra] = accounts;
+  if (!first) return { why: warnings.join(', ') || 'the environment has no FUSHI_CLOUD_FIRE_URL, FUSHI_CLOUD_TOKEN' };
+  const config = { ...base.config, ...first };
+  if (extra.length) config.accounts = extra;
+  return { config, tokenSources, warnings };
+}
+
+// Only remove our own generated files. Never take a deletion target from
+// a previous JSON config, even when that config says it came from here.
+function saveClaude(file, config, sources, env) {
+  if (config) {
+    for (const [target, key] of sources) writePrivate(target, env[key].trim());
+  }
+  writeConfig(file, config);
+  const dir = path.dirname(file);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^token(?:_(?:[2-9]|[1-9]\d+))?$/.test(entry.name)) continue;
+    const target = path.join(dir, entry.name);
+    if (!config || !sources.has(target)) rmSync(target, { force: true });
+  }
 }
 
 /** The Codex CLI identifies its repository by this exact GitHub URL, never a proxy's origin. */
@@ -225,14 +279,14 @@ function configure(env, home, from) {
     .find((d) => existsSync(path.join(d, 'fushi', 'tool', 'heavy.dart'))) ?? SEED;
   const wanted = env.FUSHI_CLOUD_BOX?.trim() ?? '';
   const gitEnv = { ...env, GIT_TERMINAL_PROMPT: '0' };
-  delete gitEnv.FUSHI_CLOUD_TOKEN;
+  clearCloudTokens(gitEnv);
   const attached = wanted && repos.map((dir) => originOf(dir, gitEnv))
     .find((o) => o && slug(o) === slug(wanted) && (/^https?:\/\//.test(o) || path.isAbsolute(o)));
-  const claude = usable('claude', cloudConfig(env, { desk, box: attached || wanted, tokenFile }), gitEnv);
+  const triggers = cloudConfig(env, { desk, box: attached || wanted, tokenFile });
+  for (const why of triggers.warnings ?? []) console.error(`claude: ${why}`);
+  const claude = usable('claude', triggers, gitEnv);
   const codex = usable('codex', codexConfig(env, { desk, box: env.FUSHI_CODEX_BOX?.trim() }), gitEnv);
-  if (claude) writePrivate(tokenFile, env.FUSHI_CLOUD_TOKEN.trim());
-  writeConfig(cloud, claude);
-  if (!claude) rmSync(tokenFile, { force: true });
+  saveClaude(cloud, claude, triggers.tokenSources, env);
   writeConfig(other, codex);
   writeConfig(sessionWorkers(home), { workers: [] });
   console.log(`FUSHI_SESSION_CHECKOUT=${checkout}`);

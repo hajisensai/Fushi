@@ -8,6 +8,18 @@ case "$host" in
   codex) ;;
   *) echo 'usage: start.sh [claude|codex]' >&2; exit 64 ;;
 esac
+# Only the trusted configuration step needs the token values. Keep them
+# shell-local while running git, status commands and dependency preparation.
+tokens=()
+for name in "${!FUSHI_CLOUD_TOKEN@}"; do
+  if [[ $name == FUSHI_CLOUD_TOKEN || $name == FUSHI_CLOUD_TOKEN_* ]]; then
+    tokens+=("$name")
+    export -n "$name"
+  fi
+done
+export_tokens() {
+  if (( ${#tokens[@]} )); then export "${tokens[@]}"; fi
+}
 status() {
   if [ "$host" = codex ]; then
     node -e 'console.log(JSON.stringify({hookSpecificOutput: {
@@ -30,14 +42,15 @@ log=${TMPDIR:-/tmp}/fushi-cloud-session.log
 
 # The cached disk may predate the last merge. Never pull in the working repo.
 if [ -z "${FUSHI_SESSION_FRESH:-}" ]; then
-  if ! env -u FUSHI_CLOUD_TOKEN timeout 90 git -C "$root" pull --quiet --ff-only < /dev/null > "$log" 2>&1; then
+  if ! timeout 90 git -C "$root" pull --quiet --ff-only < /dev/null > "$log" 2>&1; then
     export FUSHI_SESSION_CACHED=1
   fi
+  export_tokens
   FUSHI_SESSION_FRESH=1 exec bash "$here/start.sh" "$host"
 fi
 
 if [ -z "${FUSHI_SESSION_CACHED:-}" ]; then : > "$log"; fi
-if ! said=$(node "$here/session.mjs" --configure "$host" --hook 2>> "$log"); then
+if ! said=$(export_tokens; node "$here/session.mjs" --configure "$host" --hook 2>> "$log"); then
   status "Fushi scheduler: session configuration failed or overridden, see $log."
   exit 0
 fi
@@ -48,9 +61,7 @@ if [ -z "$checkout" ] || [ ! -f "$config" ]; then
   status "Fushi scheduler: missing checkout or worker configuration, see $log."
   exit 0
 fi
-# The token belongs only in the scheduler's file. Never hand it to a
-# checkout's dependency preparation or persist it in the shell bootstrap.
-unset FUSHI_CLOUD_TOKEN
+if (( ${#tokens[@]} )); then unset "${tokens[@]}"; fi
 for dir in "$root" "$checkout"; do
   if [ ! -f "$dir/.dart_tool/package_config.json" ] ||
     [ "$dir/pubspec.lock" -nt "$dir/.dart_tool/package_config.json" ]; then
@@ -74,7 +85,7 @@ if [ "$host" = claude ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
     printf 'export FUSHI_DIST_CONFIG=%q\n' "$config"
     echo 'export FUSHI_SCHED_SCOPE=shared'
     echo 'export FUSHI_HEAVY_BUDGET_MB="${FUSHI_HEAVY_BUDGET_MB:-12288}"'
-    echo 'unset FUSHI_CLOUD_TOKEN'
+    if (( ${#tokens[@]} )); then printf 'unset %q\n' "${tokens[@]}"; fi
   } >> "$CLAUDE_ENV_FILE"; then
     status 'Fushi scheduler: shell bootstrap failed, only the installed heavy command runner has the configuration.'
   fi
