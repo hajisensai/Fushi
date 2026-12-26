@@ -3,7 +3,8 @@
 // (sched_remote.dart). Plain data with a JSON form (it crosses the
 // client <-> daemon connection).
 
-import '../test_flow/heavy_commands.dart' show HeavyGuestRepo, heavyGuestRepo;
+import '../test_flow/heavy_commands.dart'
+    show HeavyGuestRepo, heavyGuestRepo, heavyGuestRunsTests, heavyGuestDisplay;
 import '../test_flow/dist_plan.dart'
     show
         DistAnalyze,
@@ -12,6 +13,7 @@ import '../test_flow/dist_plan.dart'
         distAnalyzeScope,
         kDistAppPackage,
         kDistCargo,
+        kDistGuestToolchains,
         distTestFilterActive,
         kDistMinBatchWall;
 import 'sched_model.dart' show SchedJobKind, SchedUnit;
@@ -355,10 +357,7 @@ class SchedNativeWork extends SchedWork {
   };
 }
 
-/// cargo in a checkout of another registered repository (heavy_commands.dart
-/// kHeavyGuestRepos), run on a Linux machine: only the log and the exit code
-/// come back. What of a command may go there: heavy_guest.dart
-/// heavyGuestCargo.
+/// A registered guest operation on Linux. Only the result comes back.
 class SchedGuestWork extends SchedWork {
   const SchedGuestWork({
     required this.repo,
@@ -370,15 +369,20 @@ class SchedGuestWork extends SchedWork {
   /// [HeavyGuestRepo.id].
   final String repo;
 
-  /// Where cargo works, from the root; empty: the root.
+  /// Where the guest command works, from the root; empty: the root.
   final String dir;
 
-  /// `test`, `clippy`, `check` or `build`.
+  /// One of the operations declared for this repository.
   final String verb;
   final List<String> args;
 
-  bool get runsTests =>
-      verb == 'test' && !args.contains('--no-run') && !args.contains('--list');
+  bool get runsTests => heavyGuestRunsTests(verb, args);
+
+  /// Unknown repositories must never be delegated.
+  bool knownTo(int generation) {
+    final HeavyGuestRepo? r = heavyGuestRepo(repo);
+    return r != null && generation >= r.since && r.allows(dir, verb, args);
+  }
 
   /// What its memory is measured and booked under.
   String get memScope => '$repo-$verb';
@@ -388,11 +392,9 @@ class SchedGuestWork extends SchedWork {
   List<String> request(String commit) {
     final HeavyGuestRepo? r = heavyGuestRepo(repo);
     if (r == null ||
-        !RegExp(r'^[0-9a-f]{40,64}$').hasMatch(commit) ||
-        !RegExp(r'^([A-Za-z0-9_][A-Za-z0-9_.-]*/?)*$').hasMatch(dir) ||
-        !const <String>{'test', 'clippy', 'check', 'build'}.contains(verb) ||
-        args.any((String a) => a.contains(RegExp(r'[\r\n]')))) {
-      throw FormatException('no work for another machine: $label');
+        !RegExp(r'^[0-9a-f]{40}(?:[0-9a-f]{24})?$').hasMatch(commit) ||
+        !r.allows(dir, verb, args)) {
+      throw const FormatException('invalid guest request');
     }
     return <String>[
       repo,
@@ -404,8 +406,9 @@ class SchedGuestWork extends SchedWork {
     ];
   }
 
-  String get label =>
-      'cargo $verb ${args.join(' ')} ($repo${dir.isEmpty ? '' : '/$dir'})';
+  String get label => heavyGuestRepo(repo)?.profile == null
+      ? '${heavyGuestDisplay(verb)} ${args.join(' ')} ($repo${dir.isEmpty ? '' : '/$dir'})'
+      : '${heavyGuestDisplay(verb)} ($repo)';
 
   @override
   Map<String, Object?> toJson() => <String, Object?>{
@@ -417,11 +420,31 @@ class SchedGuestWork extends SchedWork {
   };
 }
 
+/// What this operation needs only to reproduce a guest command on Linux.
+/// Derive it from the work even if a submitting client omitted its unit's
+/// capabilities. The original command here uses the caller's own environment.
+Set<String> schedGuestCloudTools(SchedWork? work) {
+  if (work is! SchedGuestWork) return const <String>{};
+  final String verb = work.verb;
+  return kDistGuestToolchains[verb] ??
+      kDistGuestToolchains[verb.split('-').first] ??
+      const <String>{};
+}
+
 /// The capabilities a node needs for [work] (dist_plan.dart).
 Set<String> schedWorkNeeds(SchedWork? work) => switch (work) {
   // Not the node of a guest's prepare scripts: only a cloud machine runs
   // those (worker_guest.sh, no verdict without it), and this machine must
   // take the run without it.
+  SchedGuestWork(:final verb)
+      when verb.startsWith('dart-') || verb.startsWith('flutter-') =>
+    const <String>{},
+  SchedGuestWork(:final verb)
+      when verb.startsWith('npm-') || verb == 'node-test' =>
+    const <String>{'node'},
+  SchedGuestWork(verb: 'python-unittest') => const <String>{'python3'},
+  SchedGuestWork() when schedGuestCloudTools(work).isNotEmpty =>
+    schedGuestCloudTools(work),
   SchedNativeWork() || SchedGuestWork() => const <String>{kDistCargo},
   _ => const <String>{},
 };

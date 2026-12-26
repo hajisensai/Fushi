@@ -28,6 +28,9 @@ if [ "${1:-}" = work ]; then
   # Also on a disk that an older setup.sh made. Without it every job sent here
   # fails after ten minutes of preparing: better not to serve at all.
   bash "$here/../cloud_units/toolchain.sh"
+  # Only a disposable Linux worker offers per-demand, pinned tool packages.
+  # Local scheduler clients and ordinary developer shells never opt in.
+  export FUSHI_CLOUD_GUEST_AUTO="${FUSHI_CLOUD_GUEST_AUTO:-1}"
   exec "$flutter/bin/dart" --packages="$packages" \
     "$here/../../fushi/tool/cloud_worker.dart" --box="$box" \
     --idle-minutes="${FUSHI_CLOUD_IDLE_MINUTES:-20}"

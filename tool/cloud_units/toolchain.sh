@@ -56,3 +56,25 @@ for tool in gcc-14 g++-14 cmake ninja; do
     break
   fi
 done
+
+# Reuse the native CTest next to the CMake from the wheel, including on
+# older cached images that only linked cmake. The worker already exports
+# this bin/ on PATH. Guest aliases must never block a normal Fushi build.
+if [[ -n ${FUSHI_CLOUD_BASE:-} ]]; then
+  link_guest_tool() {
+    local name=$1 source=$2 target="$FUSHI_CLOUD_BASE/bin/$1"
+    [[ -x "$source" && ! -e "$target" ]] || return 0
+    if ! mkdir -p "$FUSHI_CLOUD_BASE/bin" || ! ln -sfn "$source" "$target"; then
+      printf 'optional guest tool unavailable: %s\n' "$name" >&2
+    fi
+  }
+  if [[ $(command -v cmake) == "$FUSHI_CLOUD_BASE/bin/cmake" ]] || ! command -v ctest >/dev/null; then
+    wheel_ctest="$FUSHI_CLOUD_BASE/tools/cmake/cmake/data/bin/ctest"
+    if [[ -f "$wheel_ctest" && ! -L "$wheel_ctest" && ! -x "$wheel_ctest" ]]; then
+      chmod u+x "$wheel_ctest" || echo "could not make the wheel's CTest executable" >&2
+    fi
+    link_guest_tool ctest "$wheel_ctest"
+  fi
+  command -v cc >/dev/null || link_guest_tool cc "$(command -v gcc-14)"
+  command -v c++ >/dev/null || link_guest_tool c++ "$(command -v g++-14)"
+fi

@@ -1,78 +1,103 @@
 #!/usr/bin/env node
-// Makes a Claude cloud session that writes code use the scheduler
-// (docs/agent/cloud-units.md): heavy commands go through heavy.dart, and when
-// there is more than this machine gets done soon, it asks for further cloud
-// machines by itself.
+// A cloud environment's writing session (docs/agent/cloud-units.md).
+// The host chooses hooks, not the available machines. Each pool has its
+// own session mailbox. The owner's config and credentials never enter here.
 //
-//   node session.mjs --install         setup.sh: the hooks and permissions of
-//                                      this machine's user
-//   node session.mjs --configure       start.sh, at each session start: writes
-//                                      the scheduler's config from the
-//                                      environment, prints KEY=VALUE lines
-//
-// The hooks go into the user's settings of the cloud machine, not into the
-// repository's: a session with a second repository (the mailbox) does not read
-// the repository's hooks. Node built-ins only.
+//   session.mjs --install [claude|codex]      setup.sh, once per environment
+//   session.mjs --configure [claude|codex]    start.sh, on every SessionStart
+//   session.mjs --activate <checkout>          once the dependencies are ready
 
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync,
+  writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Everything the hooks run is in the checkout this file is in: the environment's own, never the one worked on.
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+import { withHeavyHook } from '../claude_hooks/install_heavy_hooks.mjs';
+import { bypassSession, clearCloudTokens, sessionDir, sessionFile, sessionPaths, sessionWorkers } from './environment.mjs';
 
-/** What the session need not ask about: the machine is thrown away afterwards, and holds no secret of the owner's. */
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SEED = path.resolve(HERE, '..', '..');
+const HOSTS = ['claude', 'codex'];
+
+// Preserve the existing policy of the disposable Claude environment only.
 export const ALLOWED = ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch'];
 
-/** A desk is replaced after this many days; sched_cloud_box.dart kCloudDeskKept deletes its branches after 7. */
-const DESK_DAYS = 4;
-
-/** [settings] with this machine's hooks and permissions, once however often it is called. */
-export function withSession(settings, here = HERE) {
-  const out = structuredClone(settings);
-  out.permissions ??= {};
-  out.permissions.allow = [...new Set([...(out.permissions.allow ?? []), ...ALLOWED])];
-  out.hooks ??= {};
-  const add = (event, file, entry) => {
-    const entries = (out.hooks[event] ??= []);
-    if (!entries.some((e) => (e.hooks ?? []).some((h) => String(h.command).includes(file)))) entries.push(entry);
-  };
-  const slashes = (p) => p.replaceAll('\\', '/');
-  const start = slashes(path.join(here, 'start.sh'));
-  const heavy = slashes(path.join(here, '..', 'claude_hooks', 'require_heavy_lease.mjs'));
-  add('SessionStart', 'cloud_session/start.sh', {
-    hooks: [{ type: 'command', command: `bash "${start}"`, timeout: 600 }],
-  });
-  add('PreToolUse', 'require_heavy_lease.mjs', {
-    matcher: 'Bash',
-    hooks: [{ type: 'command', command: `node "${heavy}"`, timeout: 10 }],
-  });
-  return out;
+function quoted(file) {
+  return '"' + file.replaceAll('\\', '/').replace(/["$`]/g, '\\$&') + '"';
 }
 
-function install(home) {
-  const file = path.join(home, '.claude', 'settings.json');
+/** Reinstall in place even when the cached seed changed paths, preserving unrelated hooks and settings. */
+export function withSession(settings, here = HERE, host = 'claude') {
+  if (!HOSTS.includes(host)) throw new Error('expected claude or codex');
+  const codex = host === 'codex';
+  const out = structuredClone(settings);
+  if (!codex) {
+    out.permissions ??= {};
+    out.permissions.allow = [...new Set([...(out.permissions.allow ?? []), ...ALLOWED])];
+  }
+  out.hooks ??= {};
+  const replace = (event, owned, command, timeout, matcher) => {
+    const entries = out.hooks[event] ?? [];
+    out.hooks[event] = entries.flatMap((entry) => {
+      const hooks = entry.hooks?.filter((h) => !owned.test(h.command));
+      if (hooks?.length === entry.hooks?.length) return [entry];
+      return hooks.length === 0 ? [] : [{ ...entry, hooks }];
+    });
+    const entry = { hooks: [{ type: 'command', command, timeout }] };
+    if (matcher) entry.matcher = matcher;
+    out.hooks[event].push(entry);
+  };
+  const start = quoted(path.join(here, 'start.sh'));
+  replace('SessionStart', /^bash ".*\/tool\/cloud_session\/start\.sh"(?: claude| codex)?$/,
+    `bash ${start} ${host}`, 600);
+  return withHeavyHook(out, host, path.join(here, '..', 'claude_hooks'));
+}
+
+// The daemon notices changes by mtime. It must never read half a config.
+function writePrivate(file, text) {
+  // Reopening an unchanged session must not reset a trigger's cooldown.
+  const old = lstatSync(file, { throwIfNoEntry: false });
+  if (old?.isFile() && (process.platform === 'win32' || (old.mode & 0o777) === 0o600) &&
+      readFileSync(file, 'utf8') === text) return;
+  const tmp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, file);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+function writeConfig(file, value) {
+  if (value) writePrivate(file, `${JSON.stringify(value, null, 2)}\n`);
+  else rmSync(file, { force: true });
+}
+
+function install(home, env, host) {
+  const file = host === 'codex'
+    ? path.join(env.CODEX_HOME || path.join(home, '.codex'), 'hooks.json')
+    : path.join(home, '.claude', 'settings.json');
   const old = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
-  const text = `${JSON.stringify(withSession(old), null, 2)}\n`;
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, text);
+  writeConfig(file, withSession(old, HERE, host));
+  if (host === 'codex') console.log('Review and trust the two Fushi hooks in Codex before using this environment.');
 }
 
 const slug = (url) =>
   url.trim().toLowerCase().replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).slice(-2).join('/');
 
-function originOf(dir) {
+function originOf(dir, env) {
   try {
-    return execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: 'pipe' }).trim();
+    return execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { env, encoding: 'utf8', stdio: 'pipe' }).trim();
   } catch {
     return null;
   }
 }
 
-/** The repositories of the session: [from], what is in it and what is beside it. */
+/** From a subdirectory or a worktree, start at its own Git root. Also handle the multi-repo parent as cwd. */
 export function checkouts(from) {
   const inside = (dir) => {
     try {
@@ -81,87 +106,219 @@ export function checkouts(from) {
       return [];
     }
   };
-  const all = [from, ...inside(from), ...inside(path.dirname(from))];
-  return [...new Set(all)].filter((d) => existsSync(path.join(d, '.git')));
+  const git = (dir) => existsSync(path.join(dir, '.git'));
+  const cwd = path.resolve(from);
+  for (let dir = cwd; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    if (git(dir)) return [...new Set([dir, ...inside(path.dirname(dir)), ...inside(dir)])].filter(git);
+  }
+  return [...new Set([...inside(cwd), ...inside(path.dirname(cwd))])].filter(git);
 }
 
-/** The desk to keep, or a new one (sched_cloud_box.dart kCloudDesk). */
+/** A desk is replaced before the 7 day cleanup in sched_cloud_box.dart. */
 export function deskFor(old, now = new Date(), random = randomBytes(4).toString('hex')) {
   const day = (d) => d.toISOString().slice(0, 10).replaceAll('-', '');
   const m = /^d(\d{8})x[0-9a-f]{8}$/.exec(old ?? '');
-  if (m !== null && m[1] > day(new Date(now.getTime() - DESK_DAYS * 86400000))) return old;
+  if (m && m[1] <= day(now) && m[1] > day(new Date(now.getTime() - 4 * 86400000))) return old;
   return `d${day(now)}x${random}`;
 }
 
-/** cloud.local.json from the environment, or why there is none. */
-export function cloudConfig(env, { desk, box, tokenFile }) {
-  const missing = ['FUSHI_CLOUD_BOX', 'FUSHI_CLOUD_FIRE_URL', 'FUSHI_CLOUD_TOKEN'].filter((k) => !env[k]?.trim());
-  if (missing.length > 0) return { why: `the environment has no ${missing.join(', ')}` };
-  const machines = Number(env.FUSHI_CLOUD_MACHINES ?? 4);
-  if (!Number.isInteger(machines) || machines < 1 || machines > 16) return { why: 'FUSHI_CLOUD_MACHINES must be 1..16' };
-  return {
-    config: {
-      machines,
-      box,
-      fireUrl: env.FUSHI_CLOUD_FIRE_URL.trim(),
-      tokenFile,
-      // Shards of other people's pull requests are the owner's machine's to hand out.
-      countForCi: false,
-      desk,
-      sparing: true,
-    },
-  };
+function pool(env, prefix, required, { desk, box }) {
+  const missing = required.filter((k) => !env[k]?.trim());
+  if (missing.length) return { why: `the environment has no ${missing.join(', ')}` };
+  const key = `${prefix}_MACHINES`;
+  const machines = Number(env[key] ?? 4);
+  if (!Number.isInteger(machines) || machines < 1 || machines > 16) return { why: `${key} must be 1..16` };
+  if (!box || box.startsWith('-') || /[\r\n]/.test(box) ||
+      /\/fushi-(?:cloud|codex)-box$/.test(slug(box))) {
+    return { why: `${prefix}_BOX must be a dedicated session mailbox` };
+  }
+  return { config: { machines, box, desk, sparing: true, countForCi: false } };
+}
+
+// Numbering starts with the original unsuffixed pair. Gaps are intentional:
+// removing one credential never changes any of the other token paths.
+function triggerSuffixes(env) {
+  const suffixes = new Set();
+  for (const name of Object.keys(env)) {
+    const match = /^FUSHI_CLOUD_(?:FIRE_URL|TOKEN)(_\d+)?$/.exec(name);
+    if (match) suffixes.add(match[1] ?? '');
+  }
+  return [...suffixes].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+}
+
+/** The public config and the names of the variables to save, never their values. */
+export function cloudConfig(env, at) {
+  const base = pool(env, 'FUSHI_CLOUD', ['FUSHI_CLOUD_BOX'], at);
+  if (base.why) return base;
+  if (!/^(?:https:\/\/github\.com\/|(?:ssh:\/\/)?git@github\.com[/:])[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/*$/i
+      .test(env.FUSHI_CLOUD_BOX.trim())) {
+    return { why: 'FUSHI_CLOUD_BOX must name a dedicated GitHub repository' };
+  }
+  const warnings = [];
+  const accounts = [];
+  const tokenSources = new Map();
+  for (const suffix of triggerSuffixes(env)) {
+    const url = `FUSHI_CLOUD_FIRE_URL${suffix}`;
+    const key = `FUSHI_CLOUD_TOKEN${suffix}`;
+    const fireUrl = env[url]?.trim();
+    const token = env[key]?.trim();
+    if (suffix && (!/^_(?:[2-9]|[1-9]\d+)$/.test(suffix) || !Number.isSafeInteger(Number(suffix.slice(1))))) {
+      warnings.push(`${url} needs a number starting at 2`);
+    } else if (!fireUrl || !token) {
+      warnings.push(`the environment has no ${!fireUrl ? url : key}`);
+    } else if (!/^https:\/\/api\.anthropic\.com\/[a-zA-Z0-9_/-]+\/fire$/.test(fireUrl)) {
+      warnings.push(`${url} must be the Anthropic routine trigger`);
+    } else if (!/^[!-~]+$/.test(token)) {
+      warnings.push(`${key} must be a single token`);
+    } else if (accounts.some((account) => account.fireUrl === fireUrl)) {
+      warnings.push(`${url} duplicates an earlier trigger`);
+    } else {
+      const tokenFile = at.tokenFile + suffix;
+      accounts.push({ fireUrl, tokenFile });
+      tokenSources.set(tokenFile, key);
+    }
+  }
+  const [first, ...extra] = accounts;
+  if (!first) return { why: warnings.join(', ') || 'the environment has no FUSHI_CLOUD_FIRE_URL, FUSHI_CLOUD_TOKEN' };
+  const config = { ...base.config, ...first };
+  // When Git uses a mounted proxy, keep the separately configured GitHub
+  // identity so the project consent check can verify that exact destination.
+  if (at.box !== env.FUSHI_CLOUD_BOX.trim()) {
+    config.projectRepository = slug(env.FUSHI_CLOUD_BOX);
+  }
+  if (extra.length) config.accounts = extra;
+  return { config, tokenSources, warnings };
+}
+
+// Only remove our own generated files. Never take a deletion target from
+// a previous JSON config, even when that config says it came from here.
+function saveClaude(file, config, sources, env) {
+  if (config) {
+    for (const [target, key] of sources) writePrivate(target, env[key].trim());
+  }
+  writeConfig(file, config);
+  const dir = path.dirname(file);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^token(?:_(?:[2-9]|[1-9]\d+))?$/.test(entry.name)) continue;
+    const target = path.join(dir, entry.name);
+    if (!config || !sources.has(target)) rmSync(target, { force: true });
+  }
+}
+
+/** The Codex CLI identifies its repository by this exact GitHub URL, never a proxy's origin. */
+export function codexConfig(env, at) {
+  const base = pool(env, 'FUSHI_CODEX', ['FUSHI_CODEX_BOX', 'FUSHI_CODEX_ENV'], at);
+  if (base.why) return base;
+  if (!/^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\.git$/.test(at.box)) {
+    return { why: 'FUSHI_CODEX_BOX must be https://github.com/OWNER/REPO.git' };
+  }
+  if (slug(at.box) === slug(env.FUSHI_CLOUD_BOX ?? '')) return { why: 'Codex needs a separate session mailbox' };
+  const id = env.FUSHI_CODEX_ENV.trim();
+  if (!/^(?:[a-zA-Z0-9_-]+~)?asenvcfg_[a-zA-Z0-9_-]+$/.test(id) || id.endsWith('asenvcfg_base')) {
+    return { why: 'FUSHI_CODEX_ENV must be a saved cloud environment ID' };
+  }
+  return { config: { ...base.config, env: id } };
+}
+
+function hasCodex(env) {
+  const exe = process.platform === 'win32' ? 'codex.exe' : 'codex';
+  return (env.PATH || '').split(path.delimiter).some((dir) => {
+    if (!path.isAbsolute(dir)) return false;
+    try {
+      accessSync(path.join(dir, exe), constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+function usable(provider, result, env) {
+  if (result.why) {
+    console.error(`${provider}: ${result.why}`);
+    return null;
+  }
+  if (provider === 'codex' && !hasCodex(env)) {
+    console.error('codex: no Codex CLI on PATH in this environment');
+    return null;
+  }
+  try {
+    execFileSync('git', ['ls-remote', '--', result.config.box, 'HEAD'], {
+      cwd: os.tmpdir(),
+      env,
+      stdio: 'pipe',
+      timeout: 30000,
+    });
+    return result.config;
+  } catch {
+    console.error(`${provider}: cannot read its session mailbox, check repository access`);
+    return null;
+  }
+}
+
+function oldDesk(file) {
+  if (!existsSync(file)) return undefined;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'))?.desk;
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) throw e;
+    return undefined;
+  }
 }
 
 function configure(env, home, from) {
-  const repos = checkouts(from);
-  // A session on another repository (fushi-layout) uses the scheduler of the checkout this file is in, as the hook
-  // beside it does (heavy_exec.mjs schedulerOf).
-  const checkout =
-    repos.find((d) => existsSync(path.join(d, 'fushi', 'tool', 'heavy.dart'))) ?? path.resolve(HERE, '..', '..');
-  const dir = path.join(home, '.config', 'fushi-cloud');
+  const bypass = bypassSession(env, home);
+  if (bypass) throw new Error(bypass);
+  const dir = sessionDir(home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const workers = path.join(dir, 'workers.local.json');
+  rmSync(sessionFile(home), { force: true });
   const cloud = path.join(dir, 'cloud.local.json');
+  const other = path.join(dir, 'codex.local.json');
   const tokenFile = path.join(dir, 'token');
-  let old;
-  try {
-    old = JSON.parse(readFileSync(cloud, 'utf8')).desk;
-  } catch {
-    // The first start.
-  }
-  // The attached checkout knows how git gets there.
+  const desk = deskFor(oldDesk(cloud) ?? oldDesk(other));
+  const repos = checkouts(from);
+  // A guest uses the installed seed, even when a Fushi checkout is a sibling.
+  const cwd = path.resolve(from);
+  const own = repos.find((d) => cwd === d || cwd.startsWith(d + path.sep));
+  const checkout = (own ? [own] : repos.filter((d) => path.dirname(d) === cwd))
+    .find((d) => existsSync(path.join(d, 'fushi', 'tool', 'heavy.dart'))) ?? SEED;
   const wanted = env.FUSHI_CLOUD_BOX?.trim() ?? '';
-  const attached = repos.map(originOf).find((o) => o !== null && wanted !== '' && slug(o) === slug(wanted));
-  const { config, why } = cloudConfig(env, { desk: deskFor(old), box: attached ?? wanted, tokenFile });
-  writeFileSync(workers, '{"workers": []}\n');
-  if (config === undefined) {
-    console.error(`heavy work stays on this machine: ${why}`);
-    writeFileSync(cloud, '{}\n');
-  } else {
-    writeFileSync(tokenFile, env.FUSHI_CLOUD_TOKEN.trim(), { mode: 0o600 });
-    chmodSync(tokenFile, 0o600);
-    writeFileSync(cloud, `${JSON.stringify(config, null, 2)}\n`);
-    try {
-      execFileSync('git', ['ls-remote', config.box, 'HEAD'], {
-        cwd: os.tmpdir(),
-        env: { ...env, GIT_TERMINAL_PROMPT: '0' },
-        stdio: 'pipe',
-        timeout: 30000,
-      });
-    } catch {
-      console.error(`the mailbox ${slug(wanted)} cannot be read: is it among the session's repositories?`);
-    }
-  }
+  const gitEnv = { ...env, GIT_TERMINAL_PROMPT: '0' };
+  clearCloudTokens(gitEnv);
+  const attached = wanted && repos.map((dir) => originOf(dir, gitEnv))
+    .find((o) => o && slug(o) === slug(wanted) && (/^https?:\/\//.test(o) || path.isAbsolute(o)));
+  const triggers = cloudConfig(env, { desk, box: attached || wanted, tokenFile });
+  for (const why of triggers.warnings ?? []) console.error(`claude: ${why}`);
+  const claude = usable('claude', triggers, gitEnv);
+  const codex = usable('codex', codexConfig(env, { desk, box: env.FUSHI_CODEX_BOX?.trim() }), gitEnv);
+  saveClaude(cloud, claude, triggers.tokenSources, env);
+  writeConfig(other, codex);
+  writeConfig(sessionWorkers(home), { workers: [] });
   console.log(`FUSHI_SESSION_CHECKOUT=${checkout}`);
-  console.log(`FUSHI_DIST_CONFIG=${workers}`);
+  console.log(`FUSHI_DIST_CONFIG=${sessionWorkers(home)}`);
+  console.log(`FUSHI_SESSION_PROVIDERS=${[claude && 'claude', codex && 'codex'].filter(Boolean).join(',')}`);
+}
+
+async function activate(env, home, checkout) {
+  const runner = path.join(HERE, '..', 'claude_hooks', 'heavy_exec.mjs');
+  const paths = sessionPaths(runner, env);
+  const { dartOf } = await import('../claude_hooks/heavy_exec.mjs');
+  if (!existsSync(sessionWorkers(home)) || !dartOf(SEED) || !dartOf(checkout)) {
+    throw new Error('the installed seed or active checkout has no usable Dart SDK');
+  }
+  writeConfig(sessionFile(home), paths);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] === '--install') install(os.homedir());
-  else if (process.argv[2] === '--configure') configure(process.env, os.homedir(), process.env.CLAUDE_PROJECT_DIR ?? process.cwd());
+  const [, , action, arg = 'claude'] = process.argv;
+  if (action === '--install' && HOSTS.includes(arg)) install(os.homedir(), process.env, arg);
+  else if (action === '--configure' && HOSTS.includes(arg)) {
+    const input = process.argv[4] === '--hook' && !process.stdin.isTTY ? readFileSync(0, 'utf8').trim() : '';
+    const cwd = (arg === 'claude' && process.env.CLAUDE_PROJECT_DIR) || (input && JSON.parse(input)?.cwd);
+    configure(process.env, os.homedir(), typeof cwd === 'string' && path.isAbsolute(cwd) ? cwd : process.cwd());
+  } else if (action === '--activate' && path.isAbsolute(arg)) await activate(process.env, os.homedir(), arg);
   else {
-    console.error('usage: session.mjs --install | --configure');
+    console.error('usage: session.mjs --install | --configure [claude|codex] | --activate <checkout>');
     process.exit(64);
   }
 }

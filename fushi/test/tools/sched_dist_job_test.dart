@@ -2552,6 +2552,49 @@ void main() {
         expect(schedWorkNeeds(tests), const <String>{'cargo'});
       });
 
+      test(
+        'a cloud test needs fresh positive evidence for this exact driver',
+        () async {
+          for (final String verb in const <String>[
+            'go-test',
+            'dotnet-test',
+            'cmake-test',
+            'gradle-test',
+            'gradlew-test',
+          ]) {
+            final String profile = verb == 'gradlew-test'
+                ? 'gradle'
+                : verb.split('-').first;
+            final SchedGuestWork work = SchedGuestWork(
+              repo: 'project-$profile-${'a' * 32}',
+              dir: '',
+              verb: verb,
+              args: profile == 'gradle'
+                  ? const <String>['test']
+                  : const <String>[],
+            );
+            expect(
+              await run(work, 0, <String>['::fushi-guest tests:: $verb 2']),
+              (code: 0, here: false),
+            );
+            expect(
+              await run(work, 0, <String>[
+                ran,
+                '::fushi-guest tests:: invalid-test 2',
+                '::fushi-guest tests:: $verb 0',
+                'log ::fushi-guest tests:: $verb 1',
+                '::fushi-guest tests:: $verb 1 cached',
+              ]),
+              (code: 5, here: true),
+            );
+            expect(
+              await run(work, 1, <String>['::fushi-guest tests:: $verb 2']),
+              (code: 5, here: true),
+            );
+          }
+        },
+      );
+
       test('green elsewhere is green, and says it is a Linux green', () async {
         expect(await run(tests, 0, <String>[none, ran]), (
           code: 0,
@@ -2565,6 +2608,86 @@ void main() {
         expect(await run(tests, 0, <String>[none]), (code: 5, here: true));
         expect(printed.join('\n'), contains('no test ran on cloud-1'));
       });
+
+      test(
+        'each guest operation needs its own positive summary on a cloud worker',
+        () async {
+          for (final (String repo, String verb, String passed)
+              in <(String, String, String)>[
+                (
+                  'fushi-subtitles',
+                  'dart-test',
+                  '00:03 +4 ~1: All tests passed!',
+                ),
+                ('fushi-subtitles', 'dart-analyze', 'No issues found!'),
+                ('fushi-moe', 'npm-verify', '# pass 8'),
+                ('fushi-moe', 'npm-verify', 'ℹ pass 8'),
+                ('project-node-${'1' * 32}', 'node-test', '# pass 2'),
+                ('project-npm-${'1' * 32}', 'npm-test', 'ℹ pass 2'),
+                (
+                  'project-flutter-${'1' * 32}',
+                  'flutter-test',
+                  '00:03 +2: All tests passed!',
+                ),
+                (
+                  'project-flutter-${'1' * 32}',
+                  'flutter-analyze',
+                  'No issues found! (ran in 1.3s)',
+                ),
+                (
+                  'project-python-${'1' * 32}',
+                  'python-unittest',
+                  'Ran 1 test in 0.019s',
+                ),
+              ]) {
+            final SchedGuestWork work = SchedGuestWork(
+              repo: repo,
+              dir: '',
+              verb: verb,
+              args: const <String>[],
+            );
+            expect(await run(work, 0, <String>[passed]), (
+              code: 0,
+              here: false,
+            ), reason: verb);
+            expect(
+              await run(work, 0, <String>[
+                ran,
+                '# pass 0',
+                'Ran 0 tests in 0.000s',
+                '00:00 +0: All tests passed!',
+              ]),
+              (code: 5, here: true),
+              reason: verb,
+            );
+            expect(await run(work, 1, <String>[passed]), (
+              code: 5,
+              here: true,
+            ), reason: verb);
+          }
+        },
+      );
+
+      test(
+        'unittest skips are deducted on the attempt that reported them',
+        () async {
+          final SchedGuestWork work = SchedGuestWork(
+            repo: 'project-python-${'a' * 32}',
+            dir: '',
+            verb: 'python-unittest',
+            args: const <String>[],
+          );
+          const String summary = 'Ran 2 tests in 0.009s';
+          expect(await run(work, 0, <String>[summary, 'OK (skipped=2)']), (
+            code: 5,
+            here: true,
+          ));
+          expect(await run(work, 0, <String>[summary, 'OK (skipped=1)']), (
+            code: 0,
+            here: false,
+          ));
+        },
+      );
 
       test('clippy runs no tests', () async {
         const SchedGuestWork clippy = SchedGuestWork(

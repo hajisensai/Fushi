@@ -10,8 +10,9 @@
 //     script in the repository starts one of these commands without being in
 //     [kHeavyScripts] -- which says how it gets to the scheduler.
 //
-// Plain data, no imports but the kinds.
+// Data and pure validators only. No checkout access in the scheduler.
 import 'heavy_budget.dart' show HeavyKind;
+import 'heavy_project_ops.dart';
 
 /// A tool whose runs are heavy.
 class HeavyCommand {
@@ -474,6 +475,247 @@ const List<HeavyScript> kHeavyScripts = <HeavyScript>[
   ),
 ];
 
+/// Portable command families admitted to the local queue, in any project.
+/// The keys are executable names without their platform suffix. A value
+/// matches the leading words verbatim, '*' stands for a task suffix. An
+/// empty list means the executable itself runs a build or test. None of
+/// this grants permission to send a checkout to another machine.
+const List<String> _packageTasks = <String>[
+  'build',
+  'test',
+  'check',
+  'typecheck',
+  'type-check',
+  'lint',
+  'verify',
+  'build:*',
+  'test:*',
+  'check:*',
+  'typecheck:*',
+  'lint:*',
+  'docs:build',
+];
+
+const List<String> _pythonTasks = <String>[
+  '-m pytest',
+  '-m unittest',
+  '-m build',
+  '-m mypy',
+  '-m tox',
+];
+
+const List<String> _mavenTasks = <String>[
+  'compile',
+  'test',
+  'test-compile',
+  'package',
+  'verify',
+  'install',
+];
+
+const Map<String, List<String>> kHeavyWorkspaceCommands =
+    <String, List<String>>{
+      'node': <String>['--test'],
+      'npm': _packageTasks,
+      'pnpm': _packageTasks,
+      'yarn': _packageTasks,
+      'bun': _packageTasks,
+      'npx': <String>[
+        'tsc',
+        'vitest',
+        'jest',
+        'playwright test',
+        'turbo run build',
+        'turbo run test',
+      ],
+      'tsc': <String>[],
+      'jest': <String>[],
+      'vitest': <String>['run'],
+      'pytest': <String>[],
+      'python': _pythonTasks,
+      'python3': _pythonTasks,
+      'py': _pythonTasks,
+      'uv': <String>['run pytest', 'run python -m pytest', 'run mypy', 'build'],
+      'poetry': <String>['run pytest', 'run python -m pytest', 'build'],
+      'go': <String>['build', 'test', 'vet'],
+      'swift': <String>['build', 'test'],
+      'dotnet': <String>['build', 'test', 'publish', 'msbuild'],
+      'msbuild': <String>[],
+      'ninja': <String>[],
+      'make': <String>[],
+      'mvn': _mavenTasks,
+      'mvnw': _mavenTasks,
+      'bazel': <String>['build', 'test', 'coverage'],
+    };
+
+/// Conventional build and check scripts in other checkouts. Treat the
+/// wrapper as a single local job. Actual Fushi scripts use kHeavyScripts.
+const Set<String> kHeavyWorkspaceScripts = <String>{
+  'build.cmd',
+  'build.bat',
+  'build.sh',
+  'build.ps1',
+  'check.sh',
+  'check.ps1',
+  'tools/check.py',
+  'run_tests.sh',
+  'run_tests.cmd',
+  'run_tests.bat',
+  'run_tests.ps1',
+};
+
+/// Existing scheduler clients need the session's environment in fresh
+/// cloud shells but must keep handling their own admission.
+const Set<String> kHeavyDartClients = <String>{
+  'heavy.dart',
+  'dist_test.dart',
+  'pre_push_check.dart',
+  'flutter_test_failures.dart',
+  'local_gate.dart',
+};
+
+/// Prefixes the chat hooks can cheaply recognize. Matching one grants no
+/// access. heavyProjectCandidate checks the checkout and the complete argv.
+const Map<String, List<String>> kHeavyProjectCommands = <String, List<String>>{
+  ...kHeavyProjectToolCommands,
+  'cargo': <String>['test', 't', 'check', 'c', 'clippy'],
+  'dart': <String>['test', 'analyze'],
+  'flutter': <String>['test', 'analyze'],
+  'npm': <String>['test', 'run test', 'run verify'],
+  'node': <String>['--test'],
+  'python': <String>['-m unittest'],
+  'python3': <String>['-m unittest'],
+  'py': <String>['-m unittest'],
+};
+
+/// A project id selects a runner and an isolated directory on a worker.
+/// Neither a project id nor a profile is evidence of the owner's consent.
+enum HeavyProjectProfile {
+  cargo(<String>{'Cargo.toml'}),
+  dart(<String>{'pubspec.yaml'}),
+  flutter(<String>{'pubspec.yaml'}),
+  npm(<String>{'package.json', 'package-lock.json'}),
+  node(<String>{'package.json'}),
+  python(<String>{'pyproject.toml'}),
+  // These can live in a subproject. The client resolves their exact
+  // markers from the argv and checks those paths on the finished tree.
+  go(<String>{}),
+  dotnet(<String>{}),
+  cmake(<String>{}),
+  gradle(<String>{});
+
+  const HeavyProjectProfile(this.markers);
+  final Set<String> markers;
+
+  bool get projectTool => kHeavyProjectOperations.containsKey(name);
+
+  List<String> get hereEnv => switch (this) {
+    go => const <String>[
+      'GOFLAGS',
+      'GOOS',
+      'GOARCH',
+      'GOEXPERIMENT',
+      'GOPRIVATE',
+      'GONOPROXY',
+      'GONOSUMDB',
+      'GOWORK',
+      'CGO_ENABLED',
+      'CGO_*',
+      'GOTOOLCHAIN',
+    ],
+    dotnet => const <String>[
+      'MSBUILD*',
+      'NUGET_CREDENTIALPROVIDERS_PATH',
+      'NUGETPACKAGESOURCECREDENTIALS*',
+      'VSS_NUGET_EXTERNAL_FEED_ENDPOINTS',
+      'DOTNET_ROLL_FORWARD*',
+      'DOTNET_STARTUP_HOOKS',
+    ],
+    gradle => const <String>[
+      'GRADLE_OPTS',
+      'ORG_GRADLE_PROJECT_*',
+      'JAVA_OPTS',
+      'JAVA_TOOL_OPTIONS',
+      '_JAVA_OPTIONS',
+    ],
+    cmake => const <String>[
+      'CMAKE_*',
+      'CTEST_*',
+      'CC',
+      'CXX',
+      'CFLAGS',
+      'CXXFLAGS',
+      'LDFLAGS',
+      'DESTDIR',
+      'VCPKG_*',
+    ],
+    cargo => const <String>[
+      'CARGO_TARGET_*',
+      'CARGO_HOME',
+      'CARGO_REGISTRIES_*',
+      'CARGO_REGISTRY_TOKEN',
+      'RUSTDOC',
+      'RUSTC_WRAPPER',
+    ],
+    dart || flutter => const <String>[
+      'DART_DEFINES',
+      'DART_VM_OPTIONS',
+      'PUB_HOSTED_URL',
+      'FLUTTER_TEST*',
+      'FLUTTER_ENGINE*',
+      'FLUTTER_STORAGE_BASE_URL',
+      'FVM_*',
+    ],
+    npm || node => const <String>[
+      'NODE_OPTIONS',
+      'NODE_AUTH_TOKEN',
+      'NODE_PATH',
+      'NODE_ENV',
+      'NODE_EXTRA_CA_CERTS',
+      'NODE_V8_COVERAGE',
+      'NPM_CONFIG_*',
+      'NPM_TOKEN',
+    ],
+    python => const <String>[
+      'VIRTUAL_ENV',
+      'PYTHONPATH',
+      'PYTHONHOME',
+      'PYTHONUSERBASE',
+      'PYTHONWARNINGS',
+      'PYTHONOPTIMIZE',
+      'PYTHONHASHSEED',
+      'PYTHONSTARTUP',
+      'PYTHONSAFEPATH',
+    ],
+  };
+
+  bool accepts(String verb) => switch (this) {
+    cargo => verb == 'test' || verb == 'check' || verb == 'clippy',
+    dart || flutter => verb == '$name-test' || verb == '$name-analyze',
+    npm => verb == 'npm-test' || verb == 'npm-verify',
+    node => verb == 'node-test',
+    python => verb == 'python-unittest',
+    go ||
+    dotnet ||
+    gradle ||
+    cmake => kHeavyProjectOperations[name]!.contains(verb),
+  };
+}
+
+final RegExp _projectKey = RegExp(r'^project-([a-z]+)-([0-9a-f]{32})$');
+
+({HeavyProjectProfile profile, String id})? _project(String repo) {
+  final RegExpMatch? key = _projectKey.firstMatch(repo);
+  if (key == null) return null;
+  for (final HeavyProjectProfile p in HeavyProjectProfile.values) {
+    if (p.name == key[1]) return (profile: p, id: key[2]!);
+  }
+  return null;
+}
+
+/// Null for static registrations, unrecognized profiles and malformed ids.
+String? heavyProjectId(String repoId) => _project(repoId)?.id;
+
 /// Another repository whose heavy work goes through this scheduler as well.
 /// The one place it is registered: the hook (heavy_commands.json), heavy.dart
 /// (heavy_guest.dart) and the worker's request (sched_work.dart
@@ -482,7 +724,12 @@ class HeavyGuestRepo {
   const HeavyGuestRepo({
     required this.id,
     required this.markers,
-    required this.cargo,
+    required this.since,
+    this.profile,
+    this.outputs = const <String>{},
+    this.cargo = const <String>{},
+    this.dart = const <String>{},
+    this.npm = const <String>{},
     this.scripts = const <String>{},
     this.prepare = const <String>[],
     this.hereEnv = const <String>[],
@@ -498,9 +745,63 @@ class HeavyGuestRepo {
   /// owns.
   final Set<String> markers;
 
+  /// First shared scheduler that can safely run this repository's work.
+  final int since;
+
+  /// Null for a statically registered checkout.
+  final HeavyProjectProfile? profile;
+
+  /// Verified generated directories in this checkout. Never serialized.
+  final Set<String> outputs;
+
   /// The cargo verbs that compile. All of them go through the scheduler, one
   /// with a test filter too: cold, a single test compiles the world.
   final Set<String> cargo;
+
+  /// Pure Dart package checks and root npm scripts with no local products.
+  final Set<String> dart;
+  final Set<String> npm;
+
+  /// The command vocabulary crossing the worker boundary. Workers never
+  /// execute arbitrary shell text or take an executable path from a job.
+  bool accepts(String verb) =>
+      profile?.accepts(verb) ??
+      ((cargo.contains(verb) &&
+              const <String>{
+                'test',
+                'check',
+                'build',
+                'clippy',
+              }.contains(verb)) ||
+          (verb.startsWith('dart-') && dart.contains(verb.substring(5))) ||
+          (verb.startsWith('npm-') && npm.contains(verb.substring(4))));
+
+  /// Checked when choosing a candidate, when delegating, and before the
+  /// worker request is serialized. A valid repository id alone never suffices.
+  bool allows(String dir, String verb, List<String> args) =>
+      accepts(verb) &&
+      (dir.isEmpty ||
+          (!verb.startsWith('npm-') &&
+              verb != 'node-test' &&
+              verb != 'python-unittest' &&
+              RegExp(r'^[\w][\w.-]*(?:/[\w][\w.-]*)*$').hasMatch(dir))) &&
+      heavyGuestPortableArgs(verb, args, project: profile != null);
+
+  String get lockFile => switch (profile) {
+    HeavyProjectProfile.python || HeavyProjectProfile.node => markers.single,
+    HeavyProjectProfile.go ||
+    HeavyProjectProfile.dotnet ||
+    HeavyProjectProfile.cmake ||
+    HeavyProjectProfile.gradle => markers.firstOrNull ?? '',
+    HeavyProjectProfile.dart || HeavyProjectProfile.flutter => 'pubspec.lock',
+    HeavyProjectProfile.npm => 'package-lock.json',
+    _ =>
+      dart.isNotEmpty
+          ? 'pubspec.lock'
+          : npm.isNotEmpty
+          ? 'package-lock.json'
+          : 'Cargo.lock',
+  };
 
   /// Node scripts that start cargo themselves, from the root. A gate holds its
   /// place as [HeavyKind.native] does, without queueing, and what it starts
@@ -522,6 +823,8 @@ class HeavyGuestRepo {
     'id': id,
     'markers': _sorted(markers),
     'cargo': _sorted(cargo),
+    'dart': _sorted(dart),
+    'npm': _sorted(npm),
     'scripts': _sorted(scripts),
   };
 }
@@ -529,6 +832,7 @@ class HeavyGuestRepo {
 const List<HeavyGuestRepo> kHeavyGuestRepos = <HeavyGuestRepo>[
   HeavyGuestRepo(
     id: 'fushi-layout',
+    since: 78,
     markers: <String>{
       'crates/fl_engine/Cargo.toml',
       'conformance/fonts/fetch_fonts.mjs',
@@ -551,14 +855,224 @@ const List<HeavyGuestRepo> kHeavyGuestRepos = <HeavyGuestRepo>[
     hereEnv: <String>['FL_*'],
     windowsFeatures: <String>{'windows-skia'},
   ),
+  HeavyGuestRepo(
+    id: 'fushi-subtitles',
+    since: 80,
+    markers: <String>{
+      'pubspec.yaml',
+      'packages/asr_core/pubspec.yaml',
+      'packages/asr_onnx_ffi/pubspec.yaml',
+      'packages/asr_subtitles/pubspec.yaml',
+    },
+    dart: <String>{'test', 'analyze'},
+    hereEnv: <String>['ASR_*', 'FUSHI_ASR_*', 'ORT_*', 'ONNXRUNTIME_*'],
+  ),
+  HeavyGuestRepo(
+    id: 'fushi-moe',
+    since: 80,
+    markers: <String>{
+      'package.json',
+      'package-lock.json',
+      'tool/verify-home.mjs',
+      'tool/verify-i18n-detect.mjs',
+      'tool/verify-wrapped.mjs',
+    },
+    npm: <String>{'verify'},
+    hereEnv: <String>['NODE_OPTIONS', 'NODE_PATH'],
+  ),
 ];
 
-/// The entry of [kHeavyGuestRepos] called [id], or null.
-HeavyGuestRepo? heavyGuestRepo(String id) {
+/// Literal relative names only. A raw option, another checkout, or a shell
+/// expression cannot be passed as a path or a test selector.
+bool _guestPath(String arg) =>
+    RegExp(r'^(?:\./)?[\w.][\w./-]*$').hasMatch(arg) &&
+    !arg.split('/').contains('..');
+
+/// The Cargo arguments after the client's normalizer. In particular, the
+/// tail after -- belongs to the test harness or Clippy, not to Cargo.
+bool _projectCargoArgs(String verb, List<String> args) {
+  const Set<String> flags = <String>{
+    '--all',
+    '--all-targets',
+    '--bins',
+    '--examples',
+    '--keep-going',
+    '--lib',
+    '--locked',
+    '--no-default-features',
+    '--quiet',
+    '--release',
+    '--tests',
+    '--verbose',
+    '--workspace',
+    '-q',
+    '-r',
+    '-v',
+    '-vv',
+  };
+  final int end = args.indexOf('--');
+  final RegExp filter = RegExp(r'^[\w][\w-]*(?:::[\w-]+)*$');
+  final RegExp option = RegExp(
+    r'^--(?:(?:test|package|exclude|bin|example)=\w[\w-]*|profile=(?:quick|dev|release|test)|'
+    r'features=\w[\w-]*(?:/\w[\w-]*)?(?:,\w[\w-]*(?:/\w[\w-]*)?)*|color=(?:auto|always|never))$',
+  );
+  final RegExp platform = RegExp(
+    r'(?:^|=|/|,|_|-)(?:windows|win32|msvc|macos|ios|android)(?:$|/|,|_|-)',
+    caseSensitive: false,
+  );
+  for (final String a in end < 0 ? args : args.take(end)) {
+    if (platform.hasMatch(a)) return false;
+    if (flags.contains(a)) continue;
+    if (verb == 'test' &&
+        (a == '--doc' || a == '--no-fail-fast' || filter.hasMatch(a)))
+      continue;
+    if (verb == 'clippy' && a == '--no-deps') continue;
+    if (!option.hasMatch(a)) return false;
+  }
+  if (end < 0) return true;
+  final List<String> tail = args.sublist(end + 1);
+  if (verb == 'clippy') {
+    return tail.length == 2 && tail[0] == '-D' && tail[1] == 'warnings' ||
+        tail.length == 1 && tail.single == '-Dwarnings';
+  }
+  return verb == 'test' &&
+      tail.isNotEmpty &&
+      tail.every(
+        (String a) =>
+            (filter.hasMatch(a) && !platform.hasMatch(a)) ||
+            const <String>{
+              '--nocapture',
+              '--no-capture',
+              '--exact',
+              '--show-output',
+              '--ignored',
+              '--include-ignored',
+            }.contains(a) ||
+            RegExp(r'^--(?:test-threads=[1-9]\d*|skip=[\w:-]+)$').hasMatch(a),
+      );
+}
+
+bool _unittestArgs(List<String> args) {
+  if (args.firstOrNull == 'discover') {
+    args = args.sublist(1);
+    if (args.firstOrNull == '-s') {
+      if (args.length < 2 || !_guestPath(args[1])) return false;
+      args = args.sublist(2);
+    }
+    return args.every(_unittestFlags.contains);
+  }
+  return args.every(
+    (String a) =>
+        _unittestFlags.contains(a) ||
+        RegExp(r'^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$').hasMatch(a) ||
+        (_guestPath(a) && a.endsWith('.py')),
+  );
+}
+
+const Set<String> _unittestFlags = <String>{
+  '-v',
+  '--verbose',
+  '-q',
+  '--quiet',
+  '-f',
+  '--failfast',
+  '-b',
+  '--buffer',
+};
+
+/// Narrow argument grammar used both at admission and by the scheduler.
+/// The runner receives a vector, never a command to evaluate.
+bool heavyGuestPortableArgs(
+  String verb,
+  List<String> args, {
+  bool project = false,
+}) {
+  if (args.any((String a) => a.contains(RegExp(r'[\x00\r\n]')))) return false;
+  if (project && heavyProjectToolProfile(verb.split('-').first) != null) {
+    return heavyProjectToolArgs(verb, args);
+  }
+  if (verb.startsWith('npm-')) return args.isEmpty;
+  if (verb == 'node-test')
+    return args.every(
+      (String a) => _guestPath(a) && RegExp(r'\.[cm]?js$').hasMatch(a),
+    );
+  if (verb == 'python-unittest') return _unittestArgs(args);
+  final bool flutter = verb.startsWith('flutter-');
+  if (!flutter && !verb.startsWith('dart-')) {
+    return !project || _projectCargoArgs(verb, args);
+  }
+  const Set<String> analyze = <String>{
+    '--fatal-infos',
+    '--fatal-warnings',
+    '--no-fatal-warnings',
+  };
+  const Set<String> test = <String>{
+    '--chain-stack-traces',
+    '--no-chain-stack-traces',
+    '--fail-fast',
+    '--run-skipped',
+    '--no-color',
+  };
+  final bool testing = verb.endsWith('-test');
+  for (final String arg in args) {
+    if (flutter && arg == '--no-pub') continue;
+    if (!testing && analyze.contains(arg)) continue;
+    if (testing && (flutter ? arg == '--fail-fast' : test.contains(arg)))
+      continue;
+    if (testing &&
+        RegExp(r'^(?:-j[1-9]\d*|--concurrency=[1-9]\d*)$').hasMatch(arg))
+      continue;
+    if (!_guestPath(arg)) return false;
+    if (project && testing && !RegExp(r'^(?:\./)?test(?:/|$)').hasMatch(arg))
+      return false;
+  }
+  return true;
+}
+
+bool heavyGuestRunsTests(String verb, List<String> args) =>
+    kHeavyProjectTestOps.contains(verb) ||
+    const <String>{
+      'dart-test',
+      'flutter-test',
+      'npm-test',
+      'npm-verify',
+      'node-test',
+      'python-unittest',
+    }.contains(verb) ||
+    (verb == 'test' && !args.contains('--no-run') && !args.contains('--list'));
+
+String heavyGuestDisplay(String verb) => switch (verb) {
+  'node-test' => 'node --test',
+  'cmake-test' => 'ctest',
+  'cmake-build' => 'cmake --build',
+  'python-unittest' => 'python -m unittest',
+  'npm-test' => 'npm test',
+  'npm-verify' => 'npm run verify',
+  _ => verb.contains('-') ? verb.replaceFirst('-', ' ') : 'cargo $verb',
+};
+
+/// Reconstitute a capability descriptor from an exact, versioned identity.
+/// Dynamic descriptors are never part of the automatic checkout registry.
+HeavyGuestRepo? heavyGuestRepo(
+  String id, {
+  Set<String>? projectMarkers,
+  Set<String> outputs = const <String>{},
+}) {
   for (final HeavyGuestRepo r in kHeavyGuestRepos) {
     if (r.id == id) return r;
   }
-  return null;
+  final HeavyProjectProfile? profile = _project(id)?.profile;
+  if (profile == null) return null;
+  return HeavyGuestRepo(
+    id: id,
+    profile: profile,
+    since: profile.projectTool ? kHeavyProjectToolsSince : 82,
+    markers: profile.projectTool
+        ? (projectMarkers ?? profile.markers)
+        : profile.markers,
+    outputs: profile.projectTool ? outputs : const <String>{},
+    hereEnv: profile.hereEnv,
+  );
 }
 
 /// The script a shell runs (`bash x.sh`, `powershell -File x.ps1`), or

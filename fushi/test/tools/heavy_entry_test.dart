@@ -46,6 +46,93 @@ void main() {
   );
 
   test(
+    'workspace labels never retain arbitrary options, task suffixes or paths',
+    () {
+      expect(heavyWorkspaceLabel(<String>['make', 'TOKEN=demo']), 'make');
+      expect(
+        heavyWorkspaceLabel(<String>[
+          r'D:\tools\dotnet.exe',
+          'publish',
+          '-p:Password=demo',
+        ]),
+        'dotnet publish',
+      );
+      expect(
+        heavyWorkspaceLabel(<String>['npm', 'run', 'test:private']),
+        'npm',
+      );
+      expect(
+        heavyWorkspaceLabel(<String>['npm.cmd', 'run', 'build', 'secret']),
+        'npm run build',
+      );
+      expect(
+        heavyWorkspaceLabel(<String>['flutter', 'test', 'secret']),
+        'flutter test',
+      );
+      expect(
+        heavyWorkspaceLabel(<String>['/private/build.sh', 'secret']),
+        'workspace',
+      );
+    },
+  );
+
+  test(
+    'workspace argv reaches the program unchanged and stays out of history',
+    () async {
+      await fx.startDaemon();
+      final String cwd = '${fx.tmp.path}/plain';
+      File('$cwd/show.dart').writeAsStringSync(
+        "import 'dart:convert'; import 'dart:io'; "
+        "void main(List<String> args) { print(jsonEncode(args)); exit(7); }",
+      );
+      const List<String> args = <String>[
+        'TOKEN=demo',
+        '--',
+        '--status',
+        'Foo|Bar',
+        'a&b',
+        'x^y',
+        '',
+        'two words',
+        'x"y|z',
+        r'folder name\',
+        '%TEST_ARG%',
+        '!TEST_ARG!',
+      ];
+      fx.env['TEST_ARG'] = 'expanded';
+      final ProcessResult r = await fx.run(<String>[
+        '--workspace',
+        '--',
+        fx.dart,
+        'show.dart',
+        ...args,
+      ], cwd);
+      expect(r.exitCode, 7, reason: '${r.stdout}\n${r.stderr}');
+      expect('${r.stdout}', contains(jsonEncode(args)));
+      for (final String log in <String>['history.jsonl', 'sched/tasks.jsonl']) {
+        final String line = File(
+          '${fx.tmp.path}/heavy/$log',
+        ).readAsLinesSync().last;
+        expect(line, isNot(contains('TOKEN=demo')));
+        expect(jsonDecode(line), containsPair('label', 'dart'));
+      }
+      if (!Platform.isWindows) return;
+      // As used by npm.cmd and flutter.bat: %* forwards the parsed argv.
+      final File wrapper = File('$cwd/check args.cmd')
+        ..writeAsStringSync('@"${fx.dart}" show.dart %*\r\n');
+      final ProcessResult cmd = await fx.run(<String>[
+        '--workspace',
+        '--',
+        wrapper.path,
+        ...args,
+      ], cwd);
+      expect(cmd.exitCode, 7, reason: '${cmd.stdout}\n${cmd.stderr}');
+      expect('${cmd.stdout}', contains(jsonEncode(args)));
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  test(
     'in another registered repository: runs there on a grant, gets nothing of '
     'this one ready, writes nothing there, and takes no place inside a run',
     () async {

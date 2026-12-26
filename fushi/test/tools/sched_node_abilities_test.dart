@@ -245,6 +245,104 @@ void main() {
       )!;
     }
 
+    test('only cloud workers advertise verified portable toolchains', () {
+      final List<String> extra = schedExeProbeSpecs(
+        cloud: true,
+      ).where((String s) => s.startsWith('guest-')).toList();
+      expect(
+        extra.map((String s) => s.split('=').first).toSet(),
+        kDistGuestToolTags,
+      );
+      expect(schedExeProbeSpecs().toSet().intersection(extra.toSet()), isEmpty);
+      final String tags = kDistGuestToolTags.join(',');
+      expect(schedExesOf(tags), kDistGuestToolTags);
+      expect(schedExesOf(tags, shim: true), isEmpty);
+      expect(schedConfiguredCaps(kDistGuestToolTags), isEmpty);
+
+      final Directory bin = Directory('${home.path}/bin')..createSync();
+      File(
+        'tool/dist_test/worker_proc.sh',
+      ).copySync('${bin.path}/worker_proc.sh');
+      const String tool = r'''
+#!/usr/bin/env bash
+tool=${0##*/}
+case "$tool" in
+  py|python|python3) [ "$BROKEN" != parser ] && [ "$1" = -c ] ;;
+  dotnet)
+    case "$1" in
+      --list-sdks)
+        case "$BROKEN" in
+          sdk) exit 0 ;;
+          runtime) echo 'Microsoft.NETCore.App 9.0.0 [/srv/runtime]' ;;
+          *) echo '9.0.101 [/srv/dotnet/sdk]' ;;
+        esac ;;
+      --version) [ "$BROKEN" != dotnet ] ;;
+      *) exit 1 ;;
+    esac ;;
+  go)
+    [ "$GOTOOLCHAIN" = local ] || exit 1
+    [ "$*" = version ] || { [ "$BROKEN" != compile ] && [ "$*" = 'tool compile -V' ]; } ;;
+  java) [ "$BROKEN" != java ] && [ "$*" = -version ] ;;
+  javac) [ "$BROKEN" != compiler ] && [ "$*" = -version ] ;;
+  gradle) [ "$BROKEN" != gradle ] && [ "$*" = '--offline --no-daemon --version' ] ;;
+  cmake|ctest|make) [ "$BROKEN" != "$tool" ] && [ "$*" = --version ] ;;
+  cc|c++)
+    [ "$BROKEN" != "$tool" ] && [ "$3" = -o ] || exit 1
+    cat >/dev/null
+    if [ "$BROKEN" != no-output ]; then echo linked > "$4"; fi ;;
+  *) exit 1 ;;
+esac
+''';
+      for (final String name
+          in 'py python python3 dotnet go java javac gradle cmake ctest make cc c++'
+              .split(' ')) {
+        File('${bin.path}/$name').writeAsStringSync(tool);
+      }
+      Set<String> probe(String broken, [String? only]) => found(
+        Process.runSync(
+          bash,
+          <String>[
+            '-c',
+            r'''
+set -eu
+bin=$(cd "$1" && pwd)
+shift
+chmod +x "$bin"/*
+export PATH="$bin:$PATH" DIST_SCRIPTS="$bin" TMPDIR="$bin" HOME="$bin"
+exec bash "$@"
+''',
+            'x',
+            bin.path.replaceAll(r'\', '/'),
+            slot,
+            'exes',
+            for (final String spec in extra)
+              if (only == null || spec.startsWith('${distGuestToolTag(only)}='))
+                spec,
+          ],
+          environment: <String, String>{...env(), 'BROKEN': broken},
+        ),
+      );
+      expect(probe(''), kDistGuestToolTags);
+      expect(probe('parser'), isEmpty);
+      for (final (String broken, String missing) in <(String, String)>[
+        ('sdk', 'dotnet-sdk'),
+        ('runtime', 'dotnet-sdk'),
+        ('dotnet', 'dotnet-sdk'),
+        ('compile', 'go'),
+        ('java', 'jdk'),
+        ('compiler', 'jdk'),
+        ('gradle', 'gradle'),
+        ('cmake', 'cmake'),
+        ('ctest', 'ctest'),
+        ('make', 'c-cpp'),
+        ('cc', 'c-cpp'),
+        ('c++', 'c-cpp'),
+        ('no-output', 'c-cpp'),
+      ]) {
+        expect(probe(broken, missing), isEmpty, reason: broken);
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
     test('worker_slot.sh and this machine\'s own probe agree', () async {
       final Set<String> worker = found(
         Process.runSync(bash, <String>[

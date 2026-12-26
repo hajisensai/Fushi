@@ -28,6 +28,7 @@ import '../test_flow/dist_snapshot.dart';
 import '../test_flow/heavy_budget.dart'
     show HeavyKind, heavyNeedFor, testMemScope;
 import '../test_flow/heavy_exit_codes.dart';
+import '../test_flow/heavy_project_ops.dart' show kHeavyProjectTestOps;
 import '../test_flow/heavy_job.dart'
     show
         HeavyWaitTimeout,
@@ -2510,7 +2511,9 @@ Future<int> runSchedSingleJob(
         first.node != kSchedLocalNode &&
         !first.ended) {
       final bool none =
-          first.code == 0 && work.runsTests && (first.tests ?? 0) == 0;
+          first.code == 0 &&
+          (work.runsTests || work.verb.endsWith('-analyze')) &&
+          (first.tests ?? 0) <= 0;
       if (first.code == 0 && !none) {
         log.say(
           'green on Linux (${first.node}): nothing about code for Windows only, '
@@ -2520,7 +2523,7 @@ Future<int> runSchedSingleJob(
       }
       if (!spec.localAllowed) return first.code == 0 ? 1 : first.code;
       log.say(
-        '${none ? 'no test ran' : 'red'} on ${first.node} (Linux); running it '
+        '${none ? (work.runsTests ? 'no test ran' : 'no analyzer summary') : 'red'} on ${first.node} (Linux); running it '
         'here once more, and this machine\'s result counts',
       );
       return (await _singleRound(
@@ -2572,10 +2575,57 @@ int cargoTestsRan(String line) {
   return m == null ? 0 : int.parse(m[1]!) + int.parse(m[2]!);
 }
 
+/// Evidence belongs to one operation and one attempt. An unrelated Cargo
+/// summary or a successful process with no tests is not a Dart/Node verdict.
+int guestEvidence(String verb, String line) {
+  if (kHeavyProjectTestOps.contains(verb)) {
+    final RegExpMatch? m = RegExp(
+      r'^::fushi-guest tests:: ([a-z]+-test) ([1-9][0-9]{0,8})$',
+    ).firstMatch(line.trimRight());
+    return m != null && m[1] == verb ? int.parse(m[2]!) : 0;
+  }
+  final String text = line
+      .replaceAll(RegExp(r'\x1b\[[0-9;]*[a-zA-Z]'), '')
+      .trim();
+  switch (verb) {
+    case 'dart-test' || 'flutter-test':
+      final RegExpMatch? m = RegExp(
+        r'(?:^|\s)\+(\d+)(?: ~\d+)?: All tests passed!$',
+      ).firstMatch(text);
+      return m == null ? 0 : int.parse(m[1]!);
+    case 'dart-analyze':
+      return text == 'No issues found!' ? 1 : 0;
+    case 'flutter-analyze':
+      return RegExp(
+            r'^No issues found!(?:\s+\(ran in [\d.]+s\))?$',
+          ).hasMatch(text)
+          ? 1
+          : 0;
+    case 'python-unittest':
+      // unittest includes skipped cases in "Ran N tests" and prints their
+      // number separately. An entirely skipped suite has no evidence.
+      final RegExpMatch? ran = RegExp(
+        r'^Ran (\d+) tests? in [\d.]+s$',
+      ).firstMatch(text);
+      if (ran != null) return int.tryParse(ran[1]!) ?? 0;
+      final RegExpMatch? skipped = RegExp(
+        r'^OK \(skipped=(\d+)(?:, .*)?\)$',
+      ).firstMatch(text);
+      return skipped == null ? 0 : -(int.tryParse(skipped[1]!) ?? 0);
+    case 'npm-verify' || 'npm-test' || 'node-test':
+      final RegExpMatch? m = RegExp(
+        r'^(?:#|ℹ)\s+pass\s+(\d+)$',
+      ).firstMatch(text);
+      return m == null ? 0 : int.parse(m[1]!);
+    default:
+      return cargoTestsRan(text);
+  }
+}
+
 class _SingleOutcome {
   const _SingleOutcome(this.code, {this.node, this.ended = false, this.tests});
 
-  /// How many tests cargo said it ran, on another machine.
+  /// Number of tests or analyzer summaries seen on the remote attempt.
   final int? tests;
   final int code;
 
@@ -2644,7 +2694,7 @@ Future<_SingleOutcome> _singleRound(
   final Completer<_SingleOutcome> done = Completer<_SingleOutcome>();
   final String what = tag.toLowerCase();
   String? lastQueued;
-  int tests = 0;
+  final Map<String, int> evidence = <String, int>{};
   final Map<String, ({String node, DateTime start, File file})> remote =
       <String, ({String node, DateTime start, File file})>{};
   // The local task from its grant until it is done (sched_local_task.dart).
@@ -2763,7 +2813,7 @@ Future<_SingleOutcome> _singleRound(
             start: DateTime.now(),
             file: File('${log.dir.path}/$what.${e.node}.log'),
           );
-          tests = 0;
+          evidence[e.task] = 0;
           final String? analyze = switch (work) {
             final SchedAnalyzeWork w => w.label,
             final SchedGuestWork w => w.label,
@@ -2771,7 +2821,10 @@ Future<_SingleOutcome> _singleRound(
           };
           log.say('[${e.node}] ${build?.label ?? analyze ?? 'analyze'}');
         case SchedRemoteLine():
-          tests += cargoTestsRan(e.line);
+          if (work is SchedGuestWork && remote.containsKey(e.task)) {
+            evidence[e.task] =
+                (evidence[e.task] ?? 0) + guestEvidence(work.verb, e.line);
+          }
           remote[e.task]?.file.writeAsStringSync(
             '${e.line}\n',
             mode: FileMode.append,
@@ -2799,8 +2852,15 @@ Future<_SingleOutcome> _singleRound(
             '${build == null ? '' : ' '}ran on ${e.node} in '
             '${e.ran.inSeconds}s -> exit ${e.exitCode}',
           );
-          finish(_SingleOutcome(e.exitCode, node: e.node, tests: tests));
+          finish(
+            _SingleOutcome(
+              e.exitCode,
+              node: e.node,
+              tests: evidence.remove(e.task),
+            ),
+          );
         case SchedRemoteLost():
+          evidence.remove(e.task);
           final ({String node, DateTime start, File file})? t = remote.remove(
             e.task,
           );
