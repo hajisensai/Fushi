@@ -284,7 +284,6 @@ test/media/video/web_video_shaders_test.dart	2
 test/media/video/web_video_subtitle_generation_test.dart	1
 test/media/video/web_video_unified_player_test.dart	1
 test/media/video/youtube_external_audio_before_play_guard_test.dart	1
-test/mining/advanced_mining/confirm_mine_choices_test.dart	1
 test/mining/gal_helper_bundled_as_plain_files_test.dart	3
 test/mining/gal_hook_launch_outcome_and_encoding_test.dart	1
 test/mining/gal_hook_session_controller_test.dart	3
@@ -305,10 +304,6 @@ test/mining/netflix_mine_diagnostics_guard_test.dart	1
 test/mining/netflix_mining_robustness_guard_test.dart	2
 test/mining/netflix_still_frame_mine_time_test.dart	1
 test/mining/netflix_todo1361_fixes_guard_test.dart	1
-test/mining/remote_mine_fields_media_ready_test.dart	1
-test/mining/remote_mining_bilibili_branch_guard_test.dart	1
-test/mining/remote_mining_image_mode_test.dart	1
-test/mining/video_mine_delegate_guard_test.dart	3
 test/model_assets/model_asset_provisioning_guard_test.dart	2
 test/native/gal_overlay_topmost_guard_static_test.dart	2
 test/native/inappwebview_orphan_hwnd_guard_static_test.dart	1
