@@ -479,8 +479,10 @@ enum FushiSystemOcr {
   }
 
   private static func primarySubtag(_ tag: String) -> String {
-    let lowered = tag.lowercased()
-    guard let first = lowered.split(separator: "-").first else { return lowered }
+    let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard let first = trimmed.split(whereSeparator: { $0 == "-" || $0 == "_" }).first else {
+      return trimmed
+    }
     return String(first)
   }
 }

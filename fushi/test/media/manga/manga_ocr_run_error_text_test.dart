@@ -2,7 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/external_mokuro_runner.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_run_error_text.dart';
+import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
+import 'package:fushi/src/utils/components/content_language_picker.dart'
+    show contentLanguageLabelOf;
 
 /// 整卷 OCR 失败文案只有一份映射：向导与阅读器的后台任务都按 code 出本地化句子，
 /// 不把 `MangaOcrRemoteException(no_host)` 这种 toString 给用户看。
@@ -38,6 +41,40 @@ void main() {
         const MokuroRunnerException(MokuroRunnerErrorCode.notFound),
       ),
       t.manga_ocr_mokuro_not_found,
+    );
+  });
+
+  test('系统 OCR 缺语言包（Windows LANGUAGE_UNAVAILABLE）给本地化安装引导', () {
+    expect(
+      mangaOcrRunErrorMessage(
+        const SystemOcrUnavailableException(
+          kSystemOcrLanguageUnavailableReason,
+        ),
+        language: 'hi',
+      ),
+      t.floating_ball_ocr_language_pack_missing(
+        language: contentLanguageLabelOf('hi'),
+      ),
+    );
+    expect(
+      mangaOcrRunErrorMessage(
+        const SystemOcrUnavailableException(
+          kSystemOcrLanguageUnavailableReason,
+        ),
+      ),
+      t.floating_ball_ocr_language_pack_missing(
+        language: contentLanguageLabelOf('ja'),
+      ),
+    );
+  });
+
+  test('系统 OCR 模型未就绪映射为本地化提示（不泄漏原始异常）', () {
+    expect(
+      mangaOcrRunErrorMessage(
+        const SystemOcrUnavailableException(kSystemOcrModelUnavailableReason),
+        language: 'hi',
+      ),
+      t.floating_ball_ocr_model_missing,
     );
   });
 

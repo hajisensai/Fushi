@@ -8305,11 +8305,29 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Google Lens 整卷 OCR 的识别语言（本地书/无源语言时的兜底）。在线阅读的
-  /// Lens OCR 优先用源自身声明的语言，本偏好只在源语言未知时回退。存主子标签
-  /// （`ja`/`en`/`zh`…），进请求前统一过 normalizeLensLanguage。
-  String get mangaOcrLensLanguage =>
-      prefOf<String>('manga_ocr_lens_language', 'ja');
+  /// 用户在「漫画 OCR 语言」偏好里显式写下的值；未显式设置时为空串。
+  String get explicitMangaOcrLensLanguage =>
+      prefOf<String>('manga_ocr_lens_language', '').trim();
+
+  /// 漫画整卷 / 在线直读 OCR（系统 OCR / Google Lens）的识别语言：
+  /// 显式设置的 `manga_ocr_lens_language` → 全局 [defaultContentLanguage] → `'ja'`。
+  /// 未显式设置且未设默认内容语言时保持 `'ja'`，对存量日语用户零变化；用户只设了
+  /// 默认内容语言（如 `hi`）时自动跟着走，无需再找第二处语言开关。
+  String get mangaOcrLensLanguage => resolveMangaOcrLanguage(
+    explicitOcrLanguage: explicitMangaOcrLensLanguage,
+    defaultContentLanguage: defaultContentLanguage,
+  );
+
+  /// 针对具体一本书 / 源解析的漫画 OCR 语言：
+  /// 显式设置的 `manga_ocr_lens_language` → [bookLanguage] → [mangaOcrLensLanguage]
+  ///（后者再回落到 [defaultContentLanguage] → `'ja'`）。
+  String mangaOcrLanguageFor({String? bookLanguage}) {
+    final String? explicit = usableOcrLanguageTag(explicitMangaOcrLensLanguage);
+    if (explicit != null) return explicit;
+    final String? book = usableOcrLanguageTag(bookLanguage);
+    if (book != null) return book;
+    return mangaOcrLensLanguage;
+  }
 
   Future<void> setMangaOcrLensLanguage(String value) async {
     await setPref('manga_ocr_lens_language', value);

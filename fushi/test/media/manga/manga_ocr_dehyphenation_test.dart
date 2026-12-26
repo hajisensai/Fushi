@@ -147,6 +147,7 @@ void main() {
       expect(mangaJoinOcrText(<String>['word-', '字']), 'word-字');
       expect(mangaJoinOcrText(<String>['сло-', 'во']), 'слово');
       expect(mangaJoinOcrText(<String>['caf-', 'e\u0301']), 'cafe\u0301');
+      expect(mangaJoinOcrText(<String>['विश्व-', 'विद्यालय']), 'विश्वविद्यालय');
     });
 
     test('连接符家族：U+2010 / U+2011 同样去掉', () {

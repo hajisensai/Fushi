@@ -1156,6 +1156,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
           entry: entry,
           chapter: chapter,
           onlyMissing: onlyMissing,
+          language: row.language,
         ),
       );
     }
@@ -1181,6 +1182,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         bookDir: bookDir,
         entry: entry,
         chapter: chapter,
+        language: row.language,
       );
       if (await readMangaOcrResultState(File(target.mangaJsonPath)) ==
           MangaOcrResultState.empty) {
@@ -3383,12 +3385,18 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       startPage: _localPosition?.sectionIndex ?? 0,
       engines:
           widget.ocrEnginesOverride ??
-          resolveMangaOcrWizardEngines(context: context, db: appModel.database),
+          resolveMangaOcrWizardEngines(
+            context: context,
+            db: appModel.database,
+            bookLanguage: row.language,
+          ),
       registry: ref.read(mangaOcrJobRegistryProvider),
       preference: MangaOcrEnginePreferenceKey.fromKey(
         appModel.prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLanguageFor(
+        bookLanguage: row.language,
+      ),
       confirmLensUpload: () async {
         if (!mounted) return false;
         return (widget.lensDisclosureOverride ?? ensureGoogleLensDisclosure)(

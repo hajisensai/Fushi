@@ -35,6 +35,7 @@ const List<(String, String)> kGoogleLensLanguageOptions = <(String, String)>[
   ('ru', 'Русский'),
   ('id', 'Bahasa Indonesia'),
   ('ar', 'العربية'),
+  ('hi', 'हिन्दी'),
 ];
 
 /// 把外部语言标签（Mihon `en`/`pt-BR`、Aidoku `zh-hans`、BCP-47 等）压成

@@ -94,6 +94,7 @@ MangaOcrTarget mangaChapterOcrTarget({
   required OnlineMangaLibraryEntry entry,
   required OnlineMangaChapter chapter,
   bool onlyMissing = true,
+  String? language,
 }) {
   final Directory chapterDir = mangaChapterDirectory(bookDir, chapter.key);
   return MangaOcrTarget(
@@ -102,6 +103,7 @@ MangaOcrTarget mangaChapterOcrTarget({
     mangaJsonPath: mangaChapterJsonFile(chapterDir).path,
     title: '${entry.series.title} ${mangaChapterDisplayName(chapter)}',
     onlyMissing: onlyMissing,
+    language: language,
   );
 }
 
@@ -165,6 +167,7 @@ class MangaBookOcrStatus {
             mangaJsonPath: unit.target.mangaJsonPath,
             title: unit.target.title,
             onlyMissing: false,
+            language: unit.target.language,
           ),
     ];
   }
@@ -200,6 +203,7 @@ List<_OcrUnitCandidate> _ocrUnitCandidates(EpubBookRow row) {
           directory: bookDir,
           mangaJsonPath: p.join(bookDir, row.epubPath),
           title: row.title,
+          language: row.language,
         ),
         bookDir: null,
         chapterKey: null,
@@ -214,6 +218,7 @@ List<_OcrUnitCandidate> _ocrUnitCandidates(EpubBookRow row) {
           bookDir: bookDir,
           entry: entry,
           chapter: chapter,
+          language: row.language,
         ),
         bookDir: bookDir,
         chapterKey: chapter.key,
