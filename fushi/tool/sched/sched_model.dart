@@ -60,7 +60,7 @@ extension type const SchedWorktree._(String key) {
 /// What a job is. [test] and [itest] split into units that run in batches on
 /// any eligible node; the others are a single unit.
 ///
-/// [guest]: cargo in another repository (heavy_commands.dart kHeavyGuestRepos).
+/// [guest]: a registered operation in another repository (heavy_commands.dart).
 enum SchedJobKind { test, itest, analyze, build, native, guest, other }
 
 /// A job's priority class. Placement orders jobs by class first (higher
@@ -346,6 +346,7 @@ class SchedNode {
     this.askable,
     this.reserveWhy,
     this.guestMost,
+    this.guestProbePending = false,
     this.guestWarm = const <String>{},
   });
 
@@ -354,6 +355,10 @@ class SchedNode {
   /// How many [SchedJobKind.guest] runs may have a regular slot here at once
   /// (heavy_budget.dart heavyGuestMost); null: as many as there are slots.
   final int? guestMost;
+
+  /// No worker has arrived yet. It can be asked to probe its tools, but no
+  /// source may be sent until this very machine reports them.
+  final bool guestProbePending;
 
   /// The prepare keys of the guest jobs that ran here to an end: the machine
   /// has their dependencies compiled.
@@ -887,6 +892,7 @@ class SchedJob {
     this.runningSpeculative = 0,
     this.localAllowed = true,
     this.remoteAllowed = false,
+    this.guestTools = const <String>{},
     this.remoteWhy,
     this.nodes,
     this.avoid = const <String, Set<int>>{},
@@ -939,6 +945,10 @@ class SchedJob {
 
   final bool localAllowed;
   final bool remoteAllowed;
+
+  /// The tools the daemon requires for the cloud reproduction of a guest
+  /// command. Local execution uses the caller's original command and PATH.
+  final Set<String> guestTools;
 
   /// With ![remoteAllowed]: why, when it is something other than the job's
   /// own (no snapshot): a private daemon's (sched_daemon.dart

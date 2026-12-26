@@ -15,3 +15,13 @@ export PATH="$FUSHI_CLOUD_FLUTTER/bin:$FUSHI_CLOUD_BASE/bin:${CARGO_HOME:-$HOME/
 if [ -x "$FUSHI_CLOUD_BASE/bin/google-chrome" ]; then
   export CHROME_PATH="${CHROME_PATH:-$FUSHI_CLOUD_BASE/bin/google-chrome}"
 fi
+
+# Worker probes and isolated builds both inherit PATH. Do not rely on shell
+# profiles, JAVA_HOME or DOTNET_ROOT being available inside a guest job.
+for guest_bin in go/bin dotnet-sdk jdk/bin gradle/bin make/usr/bin; do
+  guest_path="$FUSHI_CLOUD_BASE/tools/guest/$guest_bin"
+  if [[ -d "$guest_path" && ":$PATH:" != *":$guest_path:"* ]]; then
+    export PATH="$guest_path:$PATH"
+  fi
+done
+unset guest_bin guest_path

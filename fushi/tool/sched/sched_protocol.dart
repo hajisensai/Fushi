@@ -631,7 +631,11 @@ const int kSchedProtocol = 1;
 /// 82: project-scoped, opt-in guest work. Recheck local permission before
 /// dispatch and immediately before upload. Older shared schedulers never
 /// receive these jobs. Message fields unchanged.
-const int kSchedGeneration = 82;
+///
+/// 83: discover portable Go, .NET, CMake and Gradle project tasks and
+/// require the corresponding live cloud tools. Existing job shape.
+/// The mailbox optionally requests pinned tools for a fresh worker nonce.
+const int kSchedGeneration = 83;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

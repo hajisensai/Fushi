@@ -87,6 +87,8 @@ void main() {
     String name, {
     Duration idle = const Duration(seconds: 5),
     CloudBox Function(String checkout)? useBox,
+    String? guestInstaller,
+    String? scripts,
     StepProcesses? steps,
     Map<String, String> environment = const <String, String>{},
   }) {
@@ -100,7 +102,8 @@ void main() {
           useBox?.call(checkout) ??
           CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
       home: home,
-      scripts: '${Directory.current.path}/tool/dist_test',
+      guestInstaller: guestInstaller,
+      scripts: scripts ?? '${Directory.current.path}/tool/dist_test',
       idleFor: idle,
       tick: const Duration(milliseconds: 100),
       beat: const Duration(milliseconds: 300),
@@ -134,6 +137,83 @@ void main() {
     final Future<String> err = p.stderr.transform(utf8.decoder).join();
     return (code: await p.exitCode, out: await out, err: await err);
   }
+
+  test(
+    'a live worker prepares only named missing tools, keeps its heartbeat and re-probes',
+    () async {
+      final CloudLink l = link();
+      await l.offer();
+      final String base = tmp.path.replaceAll(r'\', '/');
+      final Directory tools = Directory('$base/bootstrap')..createSync();
+      final String installer = '${tools.path}/guest_tools.sh';
+      File(installer).writeAsStringSync(r'''
+set -eu
+test "$1" = install
+test -z "${FUSHI_CLOUD_TOKEN-}"
+shift
+printf '%s\n' "$*" >> "$FUSHI_CLOUD_BASE/installed"
+# Each probe reports actual availability, independent of installer exit.
+test "$1" = go
+: > "$FUSHI_CLOUD_BASE/ready"
+''');
+      File('${tools.path}/env.sh').writeAsStringSync('true\n');
+      File('${tools.path}/worker_slot.sh').writeAsStringSync(r'''
+if [ -f "$FUSHI_CLOUD_BASE/ready" ]; then
+  echo exes=python3,guest-go
+else
+  echo exes=python3
+fi
+''');
+      File('${tools.path}/worker_prepare.sh').writeAsStringSync('true\n');
+      final CloudWorker w = worker(
+        'provision',
+        scripts: tools.path,
+        guestInstaller: installer,
+        idle: const Duration(seconds: 60),
+        environment: <String, String>{
+          'FUSHI_CLOUD_BASE': base,
+          'FUSHI_CLOUD_TOKEN': 'fixture-only',
+          'PATH': Platform.isWindows
+              ? 'C:/Program Files/Git/bin;C:/Program Files/Git/usr/bin;C:/Windows/System32'
+              : '/usr/bin:/bin',
+        },
+      );
+      final Future<bool> serving = w.serve();
+      await up(l);
+      final int beat = l.up!.beat;
+      expect(l.up!.hello['exes'], isNot(contains('guest-go')));
+      expect(l.prepareGuestTools(<String>{'go', r'$(bad)'}), isTrue);
+      await l.settled();
+      for (int i = 0; i < 120; i++) {
+        await l.look();
+        if (l.up?.hello['exes']?.contains('guest-go') == true) break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(
+        l.up?.hello['exes'],
+        contains('guest-go'),
+        reason: said.join('\n'),
+      );
+      expect(l.up!.beat, greaterThan(beat));
+      expect(l.prepareGuestTools(<String>{'go'}), isFalse);
+      expect(File('$base/installed').readAsLinesSync(), <String>['go']);
+      await w.stop();
+      expect(await serving, isTrue);
+    },
+    skip:
+        Platform.isWindows &&
+            !Platform.environment.entries.any(
+              (MapEntry<String, String> e) =>
+                  e.key.toUpperCase() == 'PATH' &&
+                  e.value
+                      .replaceAll(r'\', '/')
+                      .toLowerCase()
+                      .contains('git/bin'),
+            )
+        ? 'requires a POSIX shell on PATH'
+        : false,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 
   group('机器与信箱（Linux，机器端用 bash 与 /proc）', () {
     test(
@@ -626,6 +706,72 @@ void main() {
         await box.read((await box.fetch(branch))[kCloudStateFile]!),
       );
     }
+
+    test(
+      'a tool request contains only fixed identifiers and belongs to one worker session',
+      () async {
+        final CloudLink l = link();
+        const String session = '0223456789abcdef';
+        await say(end('cloud'), machine());
+        await l.look();
+        expect(l.prepareGuestTools(<String>{'go'}), isFalse);
+        expect(await inbox(), isNull);
+        await say(
+          end('cloud'),
+          machine(
+            beat: 2,
+            hello: const <String, String>{'guestSession': session},
+          ),
+        );
+        await l.look();
+        expect(l.prepareGuestTools(<String>{'exec', '/unsafe'}), isFalse);
+        expect(
+          l.prepareGuestTools(<String>{
+            'dotnet-sdk',
+            'go',
+            'c-cpp',
+            'upload',
+            '../tool',
+          }),
+          isTrue,
+        );
+        expect(l.prepareGuestTools(<String>{'go'}), isFalse);
+        await l.settled();
+        final CloudIn request = (await inbox())!;
+        expect(request.wake, isNull);
+        expect(request.calls, isEmpty);
+        expect(request.guestTools, <String>{'dotnet-sdk', 'go', 'c-cpp'});
+        expect(request.guestPackages(session, <String>{'guest-go'}), <String>{
+          'dotnet-sdk',
+          'make',
+        });
+        expect(request.guestPackages('0123456789abcdef', <String>{}), isEmpty);
+        final Map<String, Object?> raw =
+            jsonDecode(request.encode()) as Map<String, Object?>;
+        raw['guestTools'] = <Object?>[
+          'go',
+          null,
+          1,
+          'https://example.invalid/',
+          r'$(anything)',
+        ];
+        expect(
+          CloudIn.decode(jsonEncode(raw))!.guestPackages(session, <String>{}),
+          <String>{'go'},
+        );
+        await say(
+          end('cloud'),
+          machine(
+            beat: 3,
+            hello: const <String, String>{'guestSession': '1123456789abcdef'},
+          ),
+        );
+        await l.look();
+        expect(l.prepareGuestTools(<String>{'go'}), isTrue);
+        await l.settled();
+        expect((await inbox())!.guestSession, '1123456789abcdef');
+      },
+    );
 
     test('有活要来：快走的机器被告知先别走，还早的、在干活的不去说（BUG-6491）', () async {
       final CloudLink l = link();

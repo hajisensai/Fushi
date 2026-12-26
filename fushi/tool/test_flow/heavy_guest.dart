@@ -17,6 +17,8 @@ import 'package:yaml/yaml.dart' show YamlException, loadYaml;
 
 import 'bounded_log.dart';
 import 'heavy_commands.dart';
+import 'heavy_project_ops.dart';
+import 'heavy_project_tools.dart';
 
 String _slash(String path) => path.replaceAll(r'\', '/');
 
@@ -60,6 +62,7 @@ class HeavyGuestTarget {
     required this.root,
     required this.dir,
     this.script,
+    this.tool,
   });
 
   final HeavyGuestRepo repo;
@@ -72,6 +75,9 @@ class HeavyGuestTarget {
 
   /// The entry of [HeavyGuestRepo.scripts] it runs, if it wraps a gate.
   final String? script;
+  // Keep the resolved argv local. Only spec.verb and spec.args are ever
+  // serialized, after checking that the actual launch still matches.
+  final ({HeavyToolSpec spec, List<String> original, bool checkOnly})? tool;
 }
 
 String _exe(String word) => p
@@ -168,7 +174,46 @@ HeavyGuestTarget? heavyProjectCandidate(
   List<String> command, {
   required String cwd,
   required String projectId,
+  bool checkOnly = false,
 }) {
+  if (heavyProjectToolCommand(command)) {
+    try {
+      final String? root = heavyProjectRoot(command, cwd: cwd);
+      if (root == null ||
+          heavyGuestRepoAt(root) != null ||
+          heavyIsOwnCheckout(root))
+        return null;
+      final HeavyToolSpec? spec = heavyProjectTool(
+        command,
+        cwd: cwd,
+        root: root,
+        checkOnly: checkOnly,
+      );
+      if (spec == null) return null;
+      final String? family = heavyProjectToolProfile(_exe(command.first));
+      final HeavyGuestRepo? repo = heavyGuestRepo(
+        'project-$family-$projectId',
+        projectMarkers: spec.markers,
+        outputs: spec.outputs,
+      );
+      if (repo == null || !repo.allows(spec.dir, spec.verb, spec.args))
+        return null;
+      return HeavyGuestTarget(
+        repo: repo,
+        root: root,
+        dir: spec.dir,
+        tool: (
+          spec: spec,
+          original: List<String>.unmodifiable(command),
+          checkOnly: checkOnly,
+        ),
+      );
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
   if (command.length < 2 || command.first != p.basename(_slash(command.first)))
     return null;
   final String exe = _exe(command.first);
@@ -265,6 +310,11 @@ bool _projectInputs(HeavyGuestTarget t, HeavyGuestCommand op) {
   }
 
   switch (t.repo.profile!) {
+    case HeavyProjectProfile.go ||
+        HeavyProjectProfile.dotnet ||
+        HeavyProjectProfile.gradle ||
+        HeavyProjectProfile.cmake:
+      return t.tool != null;
     case HeavyProjectProfile.cargo:
       if (!_regularFile('$dir/Cargo.toml') ||
           (op.args.contains('--locked') && !_regularFile('$root/Cargo.lock')) ||
@@ -561,6 +611,41 @@ HeavyGuestCommand heavyGuestCommand(
   required Map<String, String> environment,
   bool checkOnly = false,
 }) {
+  if (target.repo.profile?.projectTool == true) {
+    final resolved = target.tool;
+    final bool same =
+        resolved != null &&
+        resolved.checkOnly == checkOnly &&
+        command.length == resolved.original.length &&
+        command.indexed.every(
+          ((int, String) a) => a.$2 == resolved.original[a.$1],
+        );
+    if (!same ||
+        !target.repo.allows(
+          target.dir,
+          resolved.spec.verb,
+          resolved.spec.args,
+        )) {
+      return const HeavyGuestCommand(
+        verb: 'invalid-project',
+        args: <String>[],
+        filtered: false,
+        here: 'the project command changed',
+      );
+    }
+    final HeavyToolSpec spec = resolved.spec;
+    final bool local = environment.entries.any(
+      (MapEntry<String, String> e) =>
+          e.value.isNotEmpty &&
+          _named(e.key.toUpperCase(), target.repo.hereEnv),
+    );
+    return HeavyGuestCommand(
+      verb: spec.verb,
+      args: local ? const <String>[] : spec.args,
+      filtered: spec.args.isNotEmpty,
+      here: local ? 'the command uses the local environment' : null,
+    );
+  }
   final String exe = _exe(command.first);
   final bool pinned = command.first != p.basename(_slash(command.first));
   if (exe == 'cargo') {
@@ -894,7 +979,7 @@ void appendHeavyGuestRun(Directory stateDir, HeavyGuestRun r) {
 }) {
   final String build = heavyGuestBuildKey(t, cargo);
   if (!cargo.usesCargo) {
-    // A Rust target directory tells us nothing about a Dart or Node test.
+    // A Rust target directory tells us nothing about other toolchains.
     // Until measured, prefer an available cloud machine for whole suites.
     final List<int> measured = <int>[
       for (final HeavyGuestRun r in runs.reversed)

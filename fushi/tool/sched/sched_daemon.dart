@@ -2142,6 +2142,7 @@ class SchedDaemon {
         id: 'placeable/${ask.session.id}/${ask.id}',
         session: ask.session.id,
         kind: ask.kind,
+        guestTools: schedGuestCloudTools(work),
         submittedUs: now,
         pending: <SchedUnit>[
           SchedUnit(
@@ -2310,6 +2311,19 @@ class SchedDaemon {
     return (snapshot: snapshot, projectRoot: null);
   }
 
+  /// The worker may change after placement or during ready(). Recheck
+  /// against the live hello before publishing source, even if the client
+  /// omitted the requirements or a policy supplied a stale placement.
+  bool _guestToolsReady(_Job j, _RemoteNode node) {
+    final Set<String> tools = schedGuestCloudTools(j.work);
+    if (tools.isEmpty) return true;
+    final SchedRemote remote = node.remote;
+    return remote is SchedWakeable &&
+        (remote as SchedWakeable).there &&
+        node.healthy &&
+        schedGuestToolBar(tools, node.capabilities, remote.platform) == null;
+  }
+
   /// Refresh at admission, while queued and again at publication. The
   /// policy can propose a placement, but never grants upload permission.
   bool _mayUploadGuest(_Job j, [_RemoteNode? node]) {
@@ -2323,6 +2337,14 @@ class SchedDaemon {
             j.session.cloudProviders.contains(
               SchedCloudProvider.ofNode(node.name),
             ));
+    if (node != null && allowedNode && !_guestToolsReady(j, node)) {
+      _send(j, 'note', <String, Object?>{
+        'text':
+            'Guest snapshot withheld: ${node.name} has not confirmed '
+            'the required build tools.',
+      });
+      return false;
+    }
     if (allowedNode &&
         (root == null ||
             heavyProjectMayUpload(
@@ -2484,6 +2506,31 @@ class SchedDaemon {
       _spare = null;
       SchedCloudProvider.values.forEach(_lookAtShortage);
       return;
+    }
+    if (_jobs.values.any(
+      (_Job j) =>
+          j.remoteAllowed &&
+          j.pending.isNotEmpty &&
+          schedGuestCloudTools(j.work).isNotEmpty,
+    )) {
+      final Map<String, CloudSchedRemote> willing = <String, CloudSchedRemote>{
+        for (final _RemoteNode n in _remotes.values)
+          if (n.remote case final CloudSchedRemote cloud
+              when n.leaving == null && cloud.link.canPrepareGuestTools)
+            n.name: cloud,
+      };
+      if (willing.isNotEmpty) {
+        schedGuestPreparations(_world(_nowUs), willing.keys.toSet()).forEach((
+          String name,
+          Set<String> missing,
+        ) {
+          if (willing[name]!.link.prepareGuestTools(missing)) {
+            _log(
+              '$name: asked the cloud worker to prepare ${missing.join(', ')}',
+            );
+          }
+        });
+      }
     }
     SchedWorld demand() => schedCloudDemand(_world(_nowUs), extras: _extras());
     SchedWorld world = demand();
@@ -3217,6 +3264,10 @@ class SchedDaemon {
           standby: n.remote.standby,
           cloud: n.remote is SchedWakeable,
           guestWarm: n.guestWarmAt(now),
+          guestProbePending: switch (n.remote) {
+            final SchedWakeable w => !w.there,
+            _ => false,
+          },
           askable: _spare?.contains(n.name),
           coming: switch (n.remote) {
             final SchedWakeable w =>
@@ -3548,6 +3599,7 @@ class SchedDaemon {
       runningSpeculative: speculative,
       localAllowed: j.localAllowed,
       remoteAllowed: j.remoteAllowed,
+      guestTools: schedGuestCloudTools(j.work),
       remoteWhy: drivesRemotes ? null : kSchedPrivateRemoteWhy,
       nodes: j.nodes,
       avoid:
@@ -3845,6 +3897,11 @@ class SchedDaemon {
       return;
     }
     if (!local && j.snapshot!.guest && !_mayUploadGuest(j, remote!)) {
+      if (j.remoteAllowed) {
+        // Tool availability is specific to this node, unlike consent.
+        (j.avoid[p.node] ??= <int>{}).addAll(p.units);
+        _workCame = true;
+      }
       _kick();
       return;
     }
@@ -4563,7 +4620,7 @@ class SchedDaemon {
       if (snapshot.guest && !t.killed && !_mayUploadGuest(j, n)) {
         throw const SchedRemoteFailure(
           SchedRemoteFailureKind.lacks,
-          'guest upload authorization expired',
+          'guest upload authorization or worker eligibility changed',
         );
       }
       late.cancel();
@@ -5587,6 +5644,18 @@ class SchedDaemon {
     if (reachable) {
       _checkOfficialScripts();
       _maybeUpdateScripts(n);
+    }
+    // A worker may be up but unable to run the queued command. Reconsider
+    // which provider to ask as soon as its tool probes come back.
+    if (n.remote is SchedWakeable &&
+        (exesLine != null || n.unhealthyWhy != was) &&
+        _jobs.values.any(
+          (_Job j) =>
+              j.remoteAllowed &&
+              j.pending.isNotEmpty &&
+              schedGuestCloudTools(j.work).isNotEmpty,
+        )) {
+      _workCame = true;
     }
     _lookAtClouds();
     _kick();

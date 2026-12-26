@@ -42,6 +42,14 @@ Future<void> main(List<String> args) async {
   final CloudWorker w = CloudWorker(
     box: CloudBox(repo: box, remote: 'origin', scratch: scratch),
     home: Platform.environment['HOME']!,
+    guestInstaller:
+        Platform.isLinux &&
+            Platform.environment['FUSHI_CLOUD_GUEST_AUTO'] == '1' &&
+            Platform.environment['FUSHI_CLOUD_BASE']?.startsWith('/') == true
+        ? File.fromUri(
+            Platform.script.resolve('../../tool/cloud_units/guest_tools.sh'),
+          ).path
+        : null,
     scripts: '${File.fromUri(Platform.script).parent.path}/dist_test',
     idleFor: Duration(minutes: idle),
     log: (String l) => stdout.writeln('${DateTime.now().toUtc()} $l'),
@@ -59,6 +67,7 @@ class CloudWorker {
     required this.home,
     required this.scripts,
     required this.idleFor,
+    this.guestInstaller,
     required this.log,
     this.tick = const Duration(seconds: 2),
     this.beat = kCloudBeat,
@@ -73,6 +82,8 @@ class CloudWorker {
 
   /// develop's worker scripts (tool/dist_test).
   final String scripts;
+  final String? guestInstaller;
+  final String _guestSession = schedCloudId();
   final Duration idleFor;
   final Duration tick;
   final Duration beat;
@@ -118,7 +129,8 @@ class CloudWorker {
 
   Map<String, String> _fixed = const <String, String>{};
 
-  bool get _busy => _calls.values.any((_Call c) => !c.over);
+  bool get _busy =>
+      _installing != null || _calls.values.any((_Call c) => !c.over);
 
   /// The libraries another machine compiled, as a checkout
   /// worker_cache.sh can take them from (DIST_NATIVE_PEER).
@@ -140,6 +152,9 @@ class CloudWorker {
   bool _stopping = false;
 
   Future<bool> serve() => _serving ??= _serve().whenComplete(() async {
+    _stopping = true;
+    if (_installerProcess case final Process p) await _steps.end(p);
+    await _installing;
     await _sharing;
     await _steps.close();
     await box.close();
@@ -183,6 +198,7 @@ class CloudWorker {
         failed = true;
         log('mailbox read: $e');
       }
+      _prepareWhenIdle();
       // A slow ls-remote can consume the whole heartbeat interval. Even
       // when it failed, send buffered output and exits before the next read.
       try {
@@ -353,6 +369,7 @@ class CloudWorker {
         workingDirectory: home,
         environment: <String, String>{
           ...environment,
+          if (_guestPath != null) 'PATH': _guestPath!,
           'HOME': home,
           'FUSHI_CLOUD_BOX': box.repo,
           'DIST_NATIVE_PEER': _peer,
@@ -471,7 +488,11 @@ class CloudWorker {
           'bash',
           <String>['-c', script, 'bash', ...args],
           workingDirectory: home,
-          environment: <String, String>{...environment, 'HOME': home},
+          environment: <String, String>{
+            ...environment,
+            if (_guestPath != null) 'PATH': _guestPath!,
+            'HOME': home,
+          },
         );
         await p.stdin.close();
         final ({ProcessResult result, bool stalled, bool overran}) done =
@@ -484,15 +505,111 @@ class CloudWorker {
         return '${done.result.stdout}';
       });
 
-  /// What an ssh worker's probe asks (sched_remote_ssh.dart probe).
-  Future<Map<String, String>> _hello() async {
+  // Preparing an SDK is never a prerequisite for the heartbeat or for
+  // running an unrelated job. No caller can name a script, URL or version.
+  final Set<String> _attempted = <String>{};
+  Future<void>? _installing;
+  Process? _installerProcess;
+  String? _guestPath;
+  bool _newProbe = false;
+
+  void _prepareWhenIdle() {
+    if (_newProbe) {
+      _dirty = true;
+      _newProbe = false;
+    }
+    final String? installer = guestInstaller;
+    if (installer == null || _stopping || _busy) return;
+    final Set<String> needed = _want
+        .guestPackages(
+          _guestSession,
+          schedExesOf(_fixed['exes']) ?? const <String>{},
+        )
+        .difference(_attempted);
+    if (needed.isEmpty) return;
+    // Once per worker, including failed downloads. A later job can
+    // still run locally or elsewhere and the node keeps all other tools.
+    _attempted.addAll(needed);
+    _installing = _prepare(installer, needed)
+        .catchError((Object error) {
+          log('guest preparation unavailable (${error.runtimeType})');
+        })
+        .whenComplete(() {
+          _installing = null;
+          _newProbe = true;
+        });
+  }
+
+  Future<void> _prepare(String installer, Set<String> needed) async {
+    final Map<String, String> env = <String, String>{
+      ...Platform.environment,
+      ...environment,
+    };
+    log('preparing optional guest tools: ${needed.join(', ')}');
+    final Process child = await _steps.start(
+      'bash',
+      <String>[
+        '-c',
+        r'''
+bash "$1" install "${@:2}" >&2
+result=$?
+. "${1%/*}/env.sh" || exit 1
+printf %s "$PATH"
+exit "$result"
+''',
+        'bash',
+        installer,
+        ...needed,
+      ],
+      workingDirectory: home,
+      includeParentEnvironment: false,
+      environment: <String, String>{
+        'HOME': home,
+        'PATH': _guestPath ?? env['PATH']!,
+        'LANG': 'C.UTF-8',
+        'FUSHI_CLOUD_BASE': env['FUSHI_CLOUD_BASE']!,
+      },
+    );
+    _installerProcess = child;
+    try {
+      await child.stdin.close();
+      if (_stopping) await _steps.end(child);
+      final ({ProcessResult result, bool stalled, bool overran}) done =
+          await collectDistProcess(
+            child,
+            ceiling: const Duration(minutes: 10),
+            kill: () => _steps.end(child),
+            afterExit: () => _steps.end(child),
+          );
+      if (_stopping) return;
+      final String path = '${done.result.stdout}'.trim();
+      if (path.startsWith('/') && !path.contains(RegExp(r'[\r\n\x00]'))) {
+        _guestPath = path;
+      }
+      if (done.result.exitCode != 0)
+        log('some optional guest tools unavailable');
+    } finally {
+      _installerProcess = null;
+    }
+    // A successful download alone does not grant any new capability.
+    final String probed = await _probeExes();
+    _fixed = <String, String>{..._fixed, 'exes': probed};
+    log('guest tools probed again');
+  }
+
+  Future<String> _probeExes() async {
     final String exes = await _bash(
       'bash "\$1/worker_slot.sh" exes "\${@:2}"',
-      <String>[scripts, ...schedExeProbeSpecs()],
+      <String>[scripts, ...schedExeProbeSpecs(cloud: true)],
     );
-    final Set<String> found =
-        schedExesOf(parseDistHello(exes)['exes']) ?? <String>{};
+    return (schedExesOf(parseDistHello(exes)['exes']) ?? <String>{}).join(',');
+  }
+
+  /// What an ssh worker's probe asks (sched_remote_ssh.dart probe).
+  Future<Map<String, String>> _hello() async {
+    final String exes = await _probeExes();
     return <String, String>{
+      if (guestInstaller != null) 'guestSession': _guestSession,
       ...parseDistHello(
         await _bash(
           r'''
@@ -511,7 +628,7 @@ printf 'prepare_missing=%s\n' "$(bash "$1/worker_prepare.sh" --missing 2> /dev/n
           <String>[scripts],
         ),
       ),
-      'exes': found.join(','),
+      'exes': exes,
       // The allowance of a cloud disk is about 30 GB; a checkout with its
       // builds takes under 10.
       'min_free_disk_gb': '3',

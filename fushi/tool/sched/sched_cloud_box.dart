@@ -41,6 +41,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../test_flow/heavy_project_ops.dart' show kCloudGuestPackages;
 import '../test_flow/step_processes.dart' show StepProcesses;
 import 'sched_proc.dart' show collectDistProcess;
 
@@ -147,6 +148,8 @@ class CloudIn {
   const CloudIn({
     this.wake,
     this.wakeAtMs,
+    this.guestSession,
+    this.guestTools = const <String>{},
     this.calls = const <String>[],
     this.stay = Duration.zero,
     this.left = false,
@@ -159,6 +162,21 @@ class CloudIn {
   /// When it was asked for, by the scheduler's clock; null from one that does
   /// not say.
   final int? wakeAtMs;
+  // The worker chooses a fresh nonce per process. Replaying old inbox
+  // contents, even on the same disk, cannot trigger any installation.
+  final String? guestSession;
+  final Set<String> guestTools;
+
+  Set<String> guestPackages(String session, Set<String> available) =>
+      session != guestSession || !kCloudId.hasMatch(session) || left
+      ? const <String>{}
+      : <String>{
+          for (final String tool in guestTools)
+            if (!available.contains('guest-$tool') &&
+                kCloudGuestPackages.containsKey(tool))
+              kCloudGuestPackages[tool]!,
+        };
+
   final List<String> calls;
 
   /// Work for the machine waits here or is being sent: it does not leave for
@@ -173,6 +191,11 @@ class CloudIn {
     'protocol': kCloudBoxProtocol,
     'wake': wake,
     'wakeAtMs': ?wakeAtMs,
+    if (guestSession != null && guestTools.isNotEmpty) ...<String, Object?>{
+      'guestSession': guestSession,
+      'guestTools': guestTools.where(kCloudGuestPackages.containsKey).toList()
+        ..sort(),
+    },
     'calls': calls,
     if (stay > Duration.zero) 'stayMs': stay.inMilliseconds,
     if (left) 'left': true,
@@ -183,10 +206,19 @@ class CloudIn {
     if (m == null || m['protocol'] != kCloudBoxProtocol) return null;
     final Object? wake = m['wake'];
     final Object? wakeAt = m['wakeAtMs'];
+    final Object? session = m['guestSession'], tools = m['guestTools'];
     final Object? calls = m['calls'];
     return CloudIn(
       wake: wake is String && kCloudId.hasMatch(wake) ? wake : null,
       wakeAtMs: wakeAt is int ? wakeAt : null,
+      guestSession: session is String && kCloudId.hasMatch(session)
+          ? session
+          : null,
+      guestTools: <String>{
+        if (tools is List<Object?>)
+          for (final Object? name in tools)
+            if (name is String && kCloudGuestPackages.containsKey(name)) name,
+      },
       calls: <String>[
         if (calls is List<Object?>)
           for (final Object? c in calls)

@@ -98,7 +98,7 @@ String heavyCommandsTable() {
   for (final MapEntry<String, List<String>> e
       in kHeavyProjectCommands.entries) {
     out.writeln(
-      '| `${e.key}` | ${e.value.map((String s) => '`$s`').join('、')} |',
+      '| `${e.key}` | ${e.value.isEmpty ? '测试' : e.value.map((String s) => '`$s`').join('、')} |',
     );
   }
   out

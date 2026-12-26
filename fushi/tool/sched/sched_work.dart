@@ -13,6 +13,7 @@ import '../test_flow/dist_plan.dart'
         distAnalyzeScope,
         kDistAppPackage,
         kDistCargo,
+        kDistGuestToolchains,
         distTestFilterActive,
         kDistMinBatchWall;
 import 'sched_model.dart' show SchedJobKind, SchedUnit;
@@ -419,6 +420,17 @@ class SchedGuestWork extends SchedWork {
   };
 }
 
+/// What this operation needs only to reproduce a guest command on Linux.
+/// Derive it from the work even if a submitting client omitted its unit's
+/// capabilities. The original command here uses the caller's own environment.
+Set<String> schedGuestCloudTools(SchedWork? work) {
+  if (work is! SchedGuestWork) return const <String>{};
+  final String verb = work.verb;
+  return kDistGuestToolchains[verb] ??
+      kDistGuestToolchains[verb.split('-').first] ??
+      const <String>{};
+}
+
 /// The capabilities a node needs for [work] (dist_plan.dart).
 Set<String> schedWorkNeeds(SchedWork? work) => switch (work) {
   // Not the node of a guest's prepare scripts: only a cloud machine runs
@@ -431,6 +443,8 @@ Set<String> schedWorkNeeds(SchedWork? work) => switch (work) {
       when verb.startsWith('npm-') || verb == 'node-test' =>
     const <String>{'node'},
   SchedGuestWork(verb: 'python-unittest') => const <String>{'python3'},
+  SchedGuestWork() when schedGuestCloudTools(work).isNotEmpty =>
+    schedGuestCloudTools(work),
   SchedNativeWork() || SchedGuestWork() => const <String>{kDistCargo},
   _ => const <String>{},
 };

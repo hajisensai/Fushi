@@ -10,8 +10,9 @@
 //     script in the repository starts one of these commands without being in
 //     [kHeavyScripts] -- which says how it gets to the scheduler.
 //
-// Plain data, no imports but the kinds.
+// Data and pure validators only. No checkout access in the scheduler.
 import 'heavy_budget.dart' show HeavyKind;
+import 'heavy_project_ops.dart';
 
 /// A tool whose runs are heavy.
 class HeavyCommand {
@@ -576,6 +577,7 @@ const Set<String> kHeavyDartClients = <String>{
 /// Prefixes the chat hooks can cheaply recognize. Matching one grants no
 /// access. heavyProjectCandidate checks the checkout and the complete argv.
 const Map<String, List<String>> kHeavyProjectCommands = <String, List<String>>{
+  ...kHeavyProjectToolCommands,
   'cargo': <String>['test', 't', 'check', 'c', 'clippy'],
   'dart': <String>['test', 'analyze'],
   'flutter': <String>['test', 'analyze'],
@@ -594,12 +596,59 @@ enum HeavyProjectProfile {
   flutter(<String>{'pubspec.yaml'}),
   npm(<String>{'package.json', 'package-lock.json'}),
   node(<String>{'package.json'}),
-  python(<String>{'pyproject.toml'});
+  python(<String>{'pyproject.toml'}),
+  // These can live in a subproject. The client resolves their exact
+  // markers from the argv and checks those paths on the finished tree.
+  go(<String>{}),
+  dotnet(<String>{}),
+  cmake(<String>{}),
+  gradle(<String>{});
 
   const HeavyProjectProfile(this.markers);
   final Set<String> markers;
 
+  bool get projectTool => kHeavyProjectOperations.containsKey(name);
+
   List<String> get hereEnv => switch (this) {
+    go => const <String>[
+      'GOFLAGS',
+      'GOOS',
+      'GOARCH',
+      'GOEXPERIMENT',
+      'GOPRIVATE',
+      'GONOPROXY',
+      'GONOSUMDB',
+      'GOWORK',
+      'CGO_ENABLED',
+      'CGO_*',
+      'GOTOOLCHAIN',
+    ],
+    dotnet => const <String>[
+      'MSBUILD*',
+      'NUGET_CREDENTIALPROVIDERS_PATH',
+      'NUGETPACKAGESOURCECREDENTIALS*',
+      'VSS_NUGET_EXTERNAL_FEED_ENDPOINTS',
+      'DOTNET_ROLL_FORWARD*',
+      'DOTNET_STARTUP_HOOKS',
+    ],
+    gradle => const <String>[
+      'GRADLE_OPTS',
+      'ORG_GRADLE_PROJECT_*',
+      'JAVA_OPTS',
+      'JAVA_TOOL_OPTIONS',
+      '_JAVA_OPTIONS',
+    ],
+    cmake => const <String>[
+      'CMAKE_*',
+      'CTEST_*',
+      'CC',
+      'CXX',
+      'CFLAGS',
+      'CXXFLAGS',
+      'LDFLAGS',
+      'DESTDIR',
+      'VCPKG_*',
+    ],
     cargo => const <String>[
       'CARGO_TARGET_*',
       'CARGO_HOME',
@@ -646,6 +695,10 @@ enum HeavyProjectProfile {
     npm => verb == 'npm-test' || verb == 'npm-verify',
     node => verb == 'node-test',
     python => verb == 'python-unittest',
+    go ||
+    dotnet ||
+    gradle ||
+    cmake => kHeavyProjectOperations[name]!.contains(verb),
   };
 }
 
@@ -673,6 +726,7 @@ class HeavyGuestRepo {
     required this.markers,
     required this.since,
     this.profile,
+    this.outputs = const <String>{},
     this.cargo = const <String>{},
     this.dart = const <String>{},
     this.npm = const <String>{},
@@ -696,6 +750,9 @@ class HeavyGuestRepo {
 
   /// Null for a statically registered checkout.
   final HeavyProjectProfile? profile;
+
+  /// Verified generated directories in this checkout. Never serialized.
+  final Set<String> outputs;
 
   /// The cargo verbs that compile. All of them go through the scheduler, one
   /// with a test filter too: cold, a single test compiles the world.
@@ -732,6 +789,10 @@ class HeavyGuestRepo {
 
   String get lockFile => switch (profile) {
     HeavyProjectProfile.python || HeavyProjectProfile.node => markers.single,
+    HeavyProjectProfile.go ||
+    HeavyProjectProfile.dotnet ||
+    HeavyProjectProfile.cmake ||
+    HeavyProjectProfile.gradle => markers.firstOrNull ?? '',
     HeavyProjectProfile.dart || HeavyProjectProfile.flutter => 'pubspec.lock',
     HeavyProjectProfile.npm => 'package-lock.json',
     _ =>
@@ -927,6 +988,9 @@ bool heavyGuestPortableArgs(
   bool project = false,
 }) {
   if (args.any((String a) => a.contains(RegExp(r'[\x00\r\n]')))) return false;
+  if (project && heavyProjectToolProfile(verb.split('-').first) != null) {
+    return heavyProjectToolArgs(verb, args);
+  }
   if (verb.startsWith('npm-')) return args.isEmpty;
   if (verb == 'node-test')
     return args.every(
@@ -966,6 +1030,7 @@ bool heavyGuestPortableArgs(
 }
 
 bool heavyGuestRunsTests(String verb, List<String> args) =>
+    kHeavyProjectTestOps.contains(verb) ||
     const <String>{
       'dart-test',
       'flutter-test',
@@ -978,6 +1043,8 @@ bool heavyGuestRunsTests(String verb, List<String> args) =>
 
 String heavyGuestDisplay(String verb) => switch (verb) {
   'node-test' => 'node --test',
+  'cmake-test' => 'ctest',
+  'cmake-build' => 'cmake --build',
   'python-unittest' => 'python -m unittest',
   'npm-test' => 'npm test',
   'npm-verify' => 'npm run verify',
@@ -986,7 +1053,11 @@ String heavyGuestDisplay(String verb) => switch (verb) {
 
 /// Reconstitute a capability descriptor from an exact, versioned identity.
 /// Dynamic descriptors are never part of the automatic checkout registry.
-HeavyGuestRepo? heavyGuestRepo(String id) {
+HeavyGuestRepo? heavyGuestRepo(
+  String id, {
+  Set<String>? projectMarkers,
+  Set<String> outputs = const <String>{},
+}) {
   for (final HeavyGuestRepo r in kHeavyGuestRepos) {
     if (r.id == id) return r;
   }
@@ -995,8 +1066,11 @@ HeavyGuestRepo? heavyGuestRepo(String id) {
   return HeavyGuestRepo(
     id: id,
     profile: profile,
-    since: 82,
-    markers: profile.markers,
+    since: profile.projectTool ? kHeavyProjectToolsSince : 82,
+    markers: profile.projectTool
+        ? (projectMarkers ?? profile.markers)
+        : profile.markers,
+    outputs: profile.projectTool ? outputs : const <String>{},
     hereEnv: profile.hereEnv,
   );
 }

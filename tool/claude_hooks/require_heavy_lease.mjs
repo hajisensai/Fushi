@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { applySessionEnvironment } from '../cloud_session/environment.mjs';
 import { LIST, guestOperand, guestTarget, nativePath, rootOf, shellOnly } from './heavy_guest.mjs';
-import { reviewProjects, withProjectNotices } from './heavy_projects.mjs';
+import { projectCommand, reviewProjects, withProjectNotices } from './heavy_projects.mjs';
 import { commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
 import { SUBAGENT_FOREGROUND_TIMEOUT_MS, SUBAGENT_HEAVY_WAIT_MAX_MIN, slicedToolInput } from './subagent_wait_slice.mjs';
 
@@ -84,6 +84,15 @@ export function externalCargo(words, dir) {
   if (dir === null || shellOnly(operand.file)) return true;
   const root = rootOf(path.dirname(path.resolve(dir, nativePath(operand.file))));
   return root === null || !existsSync(path.join(root, 'fushi', 'tool', 'heavy.dart'));
+}
+
+/** The in-tree quick CTest loop stays quick. A test filter elsewhere
+ * can still need a full cloud configure/build/test from a cold checkout. */
+export function externalCTest(words, dir) {
+  if (exeName(words[0]) !== 'ctest' || !projectCommand(words)) return false;
+  if (!dir) return true;
+  const root = rootOf(dir);
+  return !!root && !existsSync(path.join(root, 'fushi', 'tool', 'heavy.dart'));
 }
 
 /** The heavy_commands.json entry the words run, or null. */
@@ -209,7 +218,7 @@ export function bareHeavyRuns(command, cwd = process.cwd(), session = false, pow
     if (!tool.length) continue;
     const envOnly = session && sessionClient(tool);
     if (!envOnly && heavyEntry(tool) === null && !workspaceRun(tool) &&
-        !workspaceScript(tool, dir) && !externalCargo(tool, dir) && !isGuestRun(tool, dir)) continue;
+        !workspaceScript(tool, dir) && !externalCargo(tool, dir) && !externalCTest(tool, dir) && !isGuestRun(tool, dir)) continue;
     const literal = !prefix.trim() && tool === said;
     found.push({ at: segment.start + words[0].start, text: segment.text, envOnly, dir, words: tool, literal });
   }

@@ -185,6 +185,29 @@ class DistHostExecutable {
 /// SchedNativeWork).
 const String kDistCargo = 'cargo';
 
+/// Toolchains used to reproduce guest operations on a cloud worker. Keep
+/// these separate from [kDistHostExecutables]: they are neither requirements
+/// of a Dart test that mentions a program nor promises about a local build
+/// directory. For example, ctest here can consume an existing build made
+/// with Visual Studio. The worker must build from scratch with Unix Makefiles.
+const Map<String, Set<String>> kDistGuestToolchains = <String, Set<String>>{
+  'go': <String>{'go'},
+  'dotnet': <String>{'dotnet-sdk'},
+  'cmake': <String>{'cmake', 'c-cpp'},
+  'cmake-test': <String>{'cmake', 'c-cpp', 'ctest'},
+  'gradle': <String>{'gradle', 'jdk'},
+  'gradlew': <String>{'jdk'},
+};
+
+/// Distinct probe results in the existing exes line. In particular a
+/// pre-83 worker's jdk (javac) is no proof it can launch the wrapper.
+String distGuestToolTag(String tool) => 'guest-$tool';
+
+final Set<String> kDistGuestToolTags = <String>{
+  for (final Set<String> tools in kDistGuestToolchains.values)
+    for (final String tool in tools) distGuestToolTag(tool),
+};
+
 /// Every host executable a test may need. The class of tests this keeps
 /// right: a suite that starts one is sent only to nodes whose probe found
 /// it (2026-11-30: a node script test started node on wight-mac, which has

@@ -670,7 +670,12 @@ void main() {
         final List<String> log = <String>[];
         final source = await heavyGuestSource(
           root(),
-          heavyGuestRepo(work.repo)!,
+          heavyGuestRepo(
+            work.repo,
+            projectMarkers: work.verb == 'go-test'
+                ? const <String>{'go.mod'}
+                : null,
+          )!,
           Directory('${tmp.path}/guest'),
           log.add,
           workersConfig: configPath(),
@@ -681,7 +686,7 @@ void main() {
 
       // A real checkout, consent store, anonymized snapshot and client wire.
       // Only the remote is simulated. No code leaves the test machine.
-      Future<void> start() async {
+      Future<void> start({bool go = false}) async {
         File(schedCloudConfigPath(configPath())).writeAsStringSync(
           jsonEncode(<String, Object?>{
             'machines': 1,
@@ -697,12 +702,15 @@ void main() {
           place: _GreedyPolicy(remoteFirst: true).call,
         );
         Directory(root()).createSync();
-        File('${root()}/Cargo.toml').writeAsStringSync('[workspace]\n');
+        final String marker = go ? 'go.mod' : 'Cargo.toml';
+        File('${root()}/$marker').writeAsStringSync(
+          go ? 'module example.invalid/probe\n\ngo 1.23\n' : '[workspace]\n',
+        );
         final GitCheckout checkout = GitCheckout(root());
         void ok(ProcessResult result) =>
             expect(result.exitCode, 0, reason: '${result.stderr}');
         ok(await checkout.git(<String>['init', '-q']));
-        ok(await checkout.git(<String>['add', '--', 'Cargo.toml']));
+        ok(await checkout.git(<String>['add', '--', marker]));
         ok(
           await checkout.git(<String>[
             '-c',
@@ -720,13 +728,13 @@ void main() {
         project = choices().notice(
           HeavyProject.at(root())!,
           pools,
-          'cargo test',
+          go ? 'go test' : 'cargo test',
         )!;
         decide(HeavyProjectChoice.allow);
         work = SchedGuestWork(
-          repo: 'project-cargo-${project.id}',
+          repo: 'project-${go ? 'go' : 'cargo'}-${project.id}',
           dir: '',
-          verb: 'test',
+          verb: go ? 'go-test' : 'test',
           args: const <String>[],
         );
         await prepareProject();
@@ -857,6 +865,63 @@ void main() {
           expect(next.whereType<SchedRemoteDone>().single.node, cloud.name);
           expect(cloud.runCount, 1);
           expect(cloud.prefetched, isEmpty);
+        },
+      );
+
+      test(
+        'tool availability is rechecked before the guest upload and '
+        'after ready, even with a stale placement or incomplete client',
+        () async {
+          // The fixture uses a live client, a real temporary checkout, and
+          // a deliberately naive policy. No source is sent off this machine.
+          await start(go: true);
+          Future<Set<String>> candidates() async => (await client.placeable(
+            SchedPlaceableRequest(
+              kind: SchedJobKind.guest,
+              works: <SchedWork>[work],
+              capMb: 1000,
+            ),
+          )).single;
+          int ready = 0;
+          cloud.readyFault = () {
+            ready++;
+            return null;
+          };
+          expect(await candidates(), isEmpty);
+          final SchedJobHandle missing = client.submit(request());
+          await finishHere(missing, collect(missing));
+          expect(
+            ready,
+            0,
+            reason: 'must not reach ready to discover a missing SDK',
+          );
+          expect(cloud.prefetched, isEmpty);
+          cloud.capabilities = const <String>{'guest-go'};
+          expect(await candidates(), <String>{cloud.name});
+          cloud.readyFault = () {
+            ready++;
+            cloud.capabilities = const <String>{};
+            return null;
+          };
+          final SchedJobHandle lost = client.submit(request());
+          await finishHere(lost, collect(lost));
+          expect(ready, 1);
+          expect(cloud.runCount, 0);
+          expect(
+            choices().read(project.id)!.allowed,
+            isTrue,
+            reason: 'a tool going away is not a change of authorization',
+          );
+          cloud.readyFault = null;
+          cloud.capabilities = const <String>{'guest-go'};
+          final List<SchedJobEvent> next = collect(client.submit(request()));
+          await _until(
+            () =>
+                next.whereType<SchedJobDone>().isNotEmpty ||
+                next.whereType<SchedRunLocal>().isNotEmpty,
+          );
+          expect(next.whereType<SchedRemoteDone>().single.node, cloud.name);
+          expect(cloud.runCount, 1);
         },
       );
 

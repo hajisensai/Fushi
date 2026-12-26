@@ -119,6 +119,7 @@ import '../test_flow/dist_plan.dart'
         DistSuiteQueue,
         DistUnit,
         distChunkBudgetMs,
+        distGuestToolTag,
         distLacking,
         kDistAppPackage,
         kDistMaxBatchWall,
@@ -127,6 +128,7 @@ import '../test_flow/dist_plan.dart'
 import '../test_flow/heavy_budget.dart' show kLightSlotBase, kNativeSlotBase;
 import 'sched_cloud_standing.dart' show schedCloudMayUse;
 import 'sched_model.dart';
+import '../test_flow/heavy_project_ops.dart' show kCloudGuestPackages;
 
 /// Whether a job of [kind] may get speculative copies. The first copy to
 /// come to a verdict stands for the units and the other stops, so only
@@ -713,7 +715,10 @@ SchedOutlet schedUnitOutlet(
 ) {
   final String? never = _never(job, unit, nodes, avoid: true);
   if (never != null) {
-    return SchedOutlet.never(never, noNode: schedNoConfiguredNode(unit, nodes));
+    return SchedOutlet.never(
+      never,
+      noNode: schedNoConfiguredNode(unit, nodes, guestTools: job.guestTools),
+    );
   }
   final List<String> why = <String>[];
   bool congested = true;
@@ -759,8 +764,13 @@ bool _congestedOnly(SchedJob job, SchedNode node) {
 /// config has no node for at all may be left to CI (sched_dist_job.dart,
 /// dist_plan.dart DistNoWorker.forUnit); a node that exists but is
 /// unavailable to this job, or right now, never makes it so.
-bool schedNoConfiguredNode(SchedUnit unit, List<SchedNode> nodes) =>
-    !nodes.any((SchedNode n) => _unitNeedsBar(unit, n) == null);
+bool schedNoConfiguredNode(
+  SchedUnit unit,
+  List<SchedNode> nodes, {
+  Set<String> guestTools = const <String>{},
+}) => !nodes.any(
+  (SchedNode n) => _unitNeedsBar(unit, n, guestTools: guestTools) == null,
+);
 
 /// The nodes that may run some pending unit of [job] now, by the same
 /// feasibility [schedPlace] uses (health, the job's nodes, local / remote
@@ -844,6 +854,7 @@ Set<String> schedRemoteCandidates(SchedJob job, List<SchedNode> nodes) =>
         if (!n.local &&
             n.healthy &&
             (job.kind == SchedJobKind.guest || n.flutterVersion != null) &&
+            (job.guestTools.isEmpty || !n.guestProbePending) &&
             _nodeBar(job, n, now: false) == null &&
             job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null))
           n.name,
@@ -953,6 +964,77 @@ bool _splits(SchedJobKind kind) =>
 
 int _endUs(SchedRunning r) => r.startedUs + r.estMs * 1000;
 
+/// Guest source can be sent only when the current machine has reported
+/// the complete toolchain. Also checked at publication, after any re-probe.
+String? schedGuestToolBar(
+  Set<String> tools,
+  Set<String> capabilities,
+  DistPlatform platform,
+) {
+  if (tools.isEmpty) return null;
+  if (platform != DistPlatform.linux) return 'guest builds need Linux';
+  final List<String> missing = <String>[
+    for (final String tool in tools)
+      if (!capabilities.contains(distGuestToolTag(tool))) tool,
+  ];
+  return missing.isEmpty
+      ? null
+      : 'unverified guest tools: ${missing.join(',')}';
+}
+
+/// An authorized pending guest can ask one already running cloud worker
+/// to prepare missing tools. No wake for setup alone, no broad prewarm
+/// across the pool, and no installation if a suitable worker is ready.
+Map<String, Set<String>> schedGuestPreparations(
+  SchedWorld world,
+  Set<String> willing,
+) {
+  final Map<String, Set<String>> out = <String, Set<String>>{};
+  if (willing.isEmpty) return out;
+  for (final SchedJob job in world.jobs) {
+    if (job.kind != SchedJobKind.guest ||
+        !job.remoteAllowed ||
+        job.pending.isEmpty ||
+        job.guestTools.isEmpty)
+      continue;
+    final List<SchedNode> candidates = <SchedNode>[
+      for (final SchedNode n in world.nodes)
+        if (n.cloud &&
+            n.healthy &&
+            !n.guestProbePending &&
+            n.platform == DistPlatform.linux &&
+            _nodeBar(job, n, now: true, preparing: true) == null &&
+            job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null))
+          n,
+    ];
+    if (candidates.any(
+      (SchedNode n) =>
+          schedGuestToolBar(job.guestTools, n.capabilities, n.platform) == null,
+    ))
+      continue;
+    SchedNode? best;
+    Set<String>? needs;
+    for (final SchedCloudProvider provider in SchedCloudProvider.values) {
+      for (final SchedNode n in candidates) {
+        if (SchedCloudProvider.ofNode(n.name) != provider ||
+            !willing.contains(n.name))
+          continue;
+        final Set<String> missing = <String>{
+          for (final String tool in job.guestTools)
+            if (!n.capabilities.contains(distGuestToolTag(tool))) tool,
+        };
+        if (!missing.every(kCloudGuestPackages.containsKey)) continue;
+        if (needs == null || missing.length < needs.length) {
+          best = n;
+          needs = missing;
+        }
+      }
+    }
+    if (best != null) (out[best.name] ??= <String>{}).addAll(needs!);
+  }
+  return out;
+}
+
 /// Why [node] cannot take any unit of [job]; [now] adds the conditions that
 /// may change by themselves (health, a failed prepare, an unprobed Flutter).
 String? _nodeBar(
@@ -960,11 +1042,26 @@ String? _nodeBar(
   SchedNode node, {
   required bool now,
   bool arriving = false,
+  bool preparing = false,
 }) {
   final String? scope = _scopeBar(job, node);
   if (scope != null) return scope;
   if (now && !arriving && !node.healthy) {
     return 'unhealthy${node.unhealthyWhy == null ? '' : ': ${node.unhealthyWhy}'}';
+  }
+  if (!preparing && node.cloud && job.guestTools.isNotEmpty) {
+    // A cold cloud slot is a potential outlet for asking and waiting only.
+    // A cached health record never substitutes for a worker's own probes.
+    if (node.guestProbePending && node.platform == DistPlatform.linux) {
+      if (now && !arriving) return 'waiting for guest tool probes';
+    } else {
+      final String? reason = schedGuestToolBar(
+        job.guestTools,
+        node.capabilities,
+        node.platform,
+      );
+      if (reason != null) return reason;
+    }
   }
   if (!node.local && job.kind != SchedJobKind.guest) {
     final String? v = node.flutterVersion;
@@ -1145,6 +1242,18 @@ bool _worthOneMore(
       continue;
     bool takes(SchedUnit u) {
       if (_unitBar(j, u, node) != null) return false;
+      // Ask one worker to verify a new toolchain before scaling its pool.
+      // A pending probe for a unit this job avoids there does not count.
+      if (node.guestProbePending && j.guestTools.isNotEmpty) {
+        bool samePool(SchedNode n) =>
+            SchedCloudProvider.ofNode(n.name) == provider && _canTake(j, u, n);
+        if (kin.any((SchedNode n) => n.guestProbePending && samePool(n)) &&
+            !kin.any(
+              (SchedNode n) => n.healthy && !n.guestProbePending && samePool(n),
+            )) {
+          return false;
+        }
+      }
       if (front == null) return _reserveBar(j, u, node, world.nodes) == null;
       return !_hasFront(
             j,
@@ -1524,7 +1633,11 @@ String? _memoryLimitBar(SchedJob job, SchedNode node) {
 }
 
 /// Why [node] lacks what [unit] itself needs (platform, capabilities).
-String? _unitNeedsBar(SchedUnit unit, SchedNode node) {
+String? _unitNeedsBar(
+  SchedUnit unit,
+  SchedNode node, {
+  required Set<String> guestTools,
+}) {
   if (node.cloud) {
     final String? unfit = kSchedCloudUnfit[unit.path];
     if (unfit != null) return 'not on a cloud machine: $unfit';
@@ -1533,8 +1646,13 @@ String? _unitNeedsBar(SchedUnit unit, SchedNode node) {
   if (ps != null && !ps.contains(node.platform)) {
     return 'platform ${node.platform.name}';
   }
+  // The guest reproduction's tools are checked by _nodeBar against
+  // dedicated probes. Only other requirements apply to the original
+  // command as well (e.g. ctest here does not need make or a compiler).
   final Set<String> lacking = distLacking(
-    unit.capabilities,
+    guestTools.isEmpty
+        ? unit.capabilities
+        : unit.capabilities.difference(guestTools),
     has: node.capabilities,
     platform: node.platform,
   );
@@ -1549,7 +1667,7 @@ String? _unitBar(
   SchedNode node, {
   bool avoid = true,
 }) {
-  final String? needs = _unitNeedsBar(unit, node);
+  final String? needs = _unitNeedsBar(unit, node, guestTools: job.guestTools);
   if (needs != null) return needs;
   if (avoid && (job.avoid[node.name]?.contains(unit.id) ?? false)) {
     return 'avoided (failed it there)';
@@ -2878,6 +2996,7 @@ SchedJob _jobWith(
   runningSpeculative: runningSpeculative,
   localAllowed: j.localAllowed,
   remoteAllowed: j.remoteAllowed,
+  guestTools: j.guestTools,
   remoteWhy: j.remoteWhy,
   nodes: j.nodes,
   avoid: j.avoid,

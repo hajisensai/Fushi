@@ -186,6 +186,7 @@ Future<void> main(List<String> args) async {
             File.fromUri(Platform.script).parent.parent.path,
           ),
           mayAsk: true,
+          checkOnly: own.contains('--check-only'),
         )
       : null;
   if (review?.notice case final r?) {

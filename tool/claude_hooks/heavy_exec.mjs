@@ -19,7 +19,7 @@ import { installedEntry } from './heavy_kernel.mjs';
 import { dartOf, installation, projectCli, projectCommand } from './heavy_projects.mjs';
 
 export { dartOf };
-import { externalCargo, heavyEntry, workspaceRun, workspaceScript } from './require_heavy_lease.mjs';
+import { externalCargo, externalCTest, heavyEntry, workspaceRun, workspaceScript } from './require_heavy_lease.mjs';
 import { exeName } from './shell_segments.mjs';
 
 /** The checkout [from] is in: the nearest directory above it with fushi/tool/heavy.dart; null outside one. */
@@ -52,7 +52,7 @@ export function routeFor(command, cwd, own = checkoutOf(path.dirname(fileURLToPa
   const local = checkoutOf(cwd);
   const fvm = exeName(command[0]) === 'fvm';
   const entry = heavyEntry(fvm ? command.slice(1) : command);
-  if (workspaceRun(command) || workspaceScript(command, cwd) || externalCargo(command, cwd) || (entry && !entry.path && (!local || fvm))) {
+  if (workspaceRun(command) || workspaceScript(command, cwd) || externalCargo(command, cwd) || externalCTest(command, cwd) || (entry && !entry.path && (!local || fvm))) {
     return { checkout: hasGuest ? own : null, workspace: true };
   }
   return { checkout: entry ? local : null, workspace: false };

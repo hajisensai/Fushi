@@ -28,6 +28,7 @@ import '../test_flow/dist_snapshot.dart';
 import '../test_flow/heavy_budget.dart'
     show HeavyKind, heavyNeedFor, testMemScope;
 import '../test_flow/heavy_exit_codes.dart';
+import '../test_flow/heavy_project_ops.dart' show kHeavyProjectTestOps;
 import '../test_flow/heavy_job.dart'
     show
         HeavyWaitTimeout,
@@ -2577,6 +2578,12 @@ int cargoTestsRan(String line) {
 /// Evidence belongs to one operation and one attempt. An unrelated Cargo
 /// summary or a successful process with no tests is not a Dart/Node verdict.
 int guestEvidence(String verb, String line) {
+  if (kHeavyProjectTestOps.contains(verb)) {
+    final RegExpMatch? m = RegExp(
+      r'^::fushi-guest tests:: ([a-z]+-test) ([1-9][0-9]{0,8})$',
+    ).firstMatch(line.trimRight());
+    return m != null && m[1] == verb ? int.parse(m[2]!) : 0;
+  }
   final String text = line
       .replaceAll(RegExp(r'\x1b\[[0-9;]*[a-zA-Z]'), '')
       .trim();

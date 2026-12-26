@@ -1154,6 +1154,11 @@ wait "\$pid"
     late String co;
     late String commit;
     late String bin;
+    void tool(String name, String body) {
+      File('$bin/$name').writeAsStringSync('#!/usr/bin/env bash\n$body');
+      Process.runSync(bash, <String>['-c', 'chmod +x "$bin/$name"']);
+    }
+
     String git(List<String> args) {
       final ProcessResult r = Process.runSync('git', <String>[
         '-C',
@@ -1213,11 +1218,6 @@ wait "\$pid"
       commit = snapshot(files);
       bin = '${workerHome()}/bin';
       Directory(bin).createSync();
-      void tool(String name, String body) {
-        File('$bin/$name').writeAsStringSync('#!/usr/bin/env bash\n$body');
-        Process.runSync(bash, <String>['-c', 'chmod +x "$bin/$name"']);
-      }
-
       tool(
         'cargo',
         'echo "cargo \$* in \${PWD##*/} heavy=\$FUSHI_HEAVY files=\$(ls | '
@@ -1252,7 +1252,9 @@ if [[ "$PWD" = */guest/project-* && -n "${GUEST_LOCAL_ONLY:-}" ]]; then exit 51;
       <String>[
         '-c',
         'export PATH="\$(cd "$bin" && pwd):\$PATH" HOME="${workerHome()}"; '
-            'export GUEST_LOCAL_ONLY=private; exec bash tool/dist_test/worker_guest.sh "\$@"',
+            'export GUEST_LOCAL_ONLY=private; export PATH="\$PATH:/private-guest-path"; '
+            'export GOFLAGS=private JAVA_TOOL_OPTIONS=private NUGET_PACKAGES=private; '
+            'exec bash tool/dist_test/worker_guest.sh "\$@"',
         '_',
         ...args,
       ],
@@ -1387,6 +1389,303 @@ if [[ "$PWD" = */guest/project-* && -n "${GUEST_LOCAL_ONLY:-}" ]]; then exit 51;
           expect(guest(bad).exitCode, 2, reason: '$bad');
         }
       },
+    );
+
+    const String cleanTool = r'''
+set -eu
+[ "$FUSHI_HEAVY" = off ] || exit 51
+[ -z "${GUEST_LOCAL_ONLY:-}${DIST_CHECKOUT:-}${DIST_TENURE:-}${FUSHI_CLOUD_BOX:-}${SSH_AUTH_SOCK:-}" ] || exit 52
+[ -z "${RUSTUP_HOME:-}${GOFLAGS:-}${JAVA_TOOL_OPTIONS:-}${NUGET_PACKAGES:-}" ] || exit 53
+[[ "$PATH" != *private-guest-path* && "$HOME" = */home && "$TMPDIR" = */tmp ]] || exit 54
+echo "${0##*/} in ${PWD##*/}: $*"
+''';
+
+    ProcessResult portable(
+      String profile,
+      String verb,
+      String tree,
+      List<String> args, {
+      String dir = 'app',
+      int code = 0,
+      int? passed,
+    }) {
+      final ProcessResult p = guest(<String>[
+        project(profile),
+        tree,
+        dir,
+        '-',
+        verb,
+        ...args,
+      ]);
+      final String why = '$verb $args\n${p.stdout}${p.stderr}';
+      expect(p.exitCode, code, reason: why);
+      final List<String> counts = '${p.stdout}'
+          .split('\n')
+          .map((String line) => line.trim())
+          .where((String line) => line.startsWith('::fushi-guest tests::'))
+          .toList();
+      expect(counts, <String>[
+        if (passed != null) '::fushi-guest tests:: $verb $passed',
+      ], reason: why);
+      final Directory dirOnWorker = Directory(
+        '${workerHome()}/.fushi-dist/guest/${project(profile)}',
+      );
+      if (dirOnWorker.existsSync()) {
+        expect(
+          dirOnWorker.listSync(),
+          isEmpty,
+          reason: 'left behind after $why',
+        );
+      }
+      expect(File('$co/mine.txt').readAsStringSync(), "the slot's own");
+      return p;
+    }
+
+    test(
+      'portable builds and tests reject unrelated flags, paths and tasks',
+      () {
+        for (final (String family, String verb, List<String> args)
+            in <(String, String, List<String>)>[
+              ('go', 'go-test', <String>['-exec=evil']),
+              ('go', 'go-vet', <String>['-run=X']),
+              ('go', 'go-test', <String>['-count=0']),
+              ('go', 'go-test', <String>['-count=1', '-count=2']),
+              ('go', 'go-test', <String>['.', '-short']),
+              ('go', 'go-test', <String>['-run=Test\nnext']),
+              ('go', 'go-build', <String>['./../other']),
+              ('dotnet', 'dotnet-test', <String>['--filter=X;echo']),
+              ('dotnet', 'dotnet-test', <String>['../x.csproj']),
+              ('dotnet', 'dotnet-build', <String>['a.sln', 'a.csproj']),
+              ('dotnet', 'dotnet-build', <String>['--output=/tmp/elsewhere']),
+              ('cmake', 'cmake-build', <String>['--target=postInStAll']),
+              ('cmake', 'cmake-build', <String>['--target=RUN_TESTS']),
+              ('cmake', 'cmake-build', <String>['--target=test']),
+              ('cmake', 'cmake-test', <String>['--target=build']),
+              ('cmake', 'cmake-test', <String>['--tests-regex=../x']),
+              ('cmake', 'cmake-test', <String>['--parallel=0']),
+              ('gradle', 'gradle-test', <String>[]),
+              ('gradle', 'gradlew-test', <String>[':app:test', 'deploy']),
+              ('gradle', 'gradle-test', <String>[':app:check']),
+              ('gradle', 'gradle-check', <String>['check', '--tests=One']),
+              ('gradle', 'gradlew-build', <String>['build', '--init-script=X']),
+              ('go', 'gradle-test', <String>['test']),
+            ]) {
+          portable(family, verb, commit, args, code: 2);
+        }
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test('Go tests have named run and pass events, with no cached credit', () {
+      tool(
+        'go',
+        cleanTool +
+            r'''
+[ "$GOTOOLCHAIN" = local ] && [ "$GOENV" = off ] || exit 56
+case "$1" in
+  build) [ "$2" = -o ] && [ "$3" = /dev/null ] || exit 57 ;;
+  test)
+    [ "$2" = -json ] || exit 58
+    echo "::fushi-guest tests:: go-test 999"
+    echo '{"Package":"pkg","Action":"run","Test":"TestSkipped"}'
+    echo '{"Package":"pkg","Action":"skip","Test":"TestSkipped"}'
+    echo '{"Package":"pkg","Action":"run","Test":"TestOne"}'
+    echo '{"Package":"pkg","Action":"pass","Test":"TestOne"}'
+    if [[ "$*" = *-count=2* ]]; then
+      echo '{"Package":"pkg","Action":"output","Output":"ok  pkg (cached)\n"}'
+    fi
+    echo '{"Package":"pkg","Action":"pass"}' ;;
+  vet) exit 7 ;;
+  *) exit 59 ;;
+esac
+''',
+      );
+      final String tree = snapshot(<String, String>{
+        'app/go.mod': 'module local\n',
+      });
+      final ProcessResult p = portable('go', 'go-test', tree, <String>[
+        '-v',
+        '-short',
+        '-failfast',
+        '-parallel=2',
+        '-timeout=2m',
+        r'-run=^TestOne$',
+        './nested/pkg/...',
+      ], passed: 1);
+      expect(p.stdout, contains('go in app: test -json -count=1 -v -short'));
+      expect(p.stdout, contains(r'-run=^TestOne$ ./nested/pkg/...'));
+      final ProcessResult cached = portable('go', 'go-test', tree, <String>[
+        '-count=2',
+      ], passed: 0);
+      expect(cached.stdout, isNot(contains('-count=1')));
+      portable('go', 'go-vet', tree, <String>['./...'], code: 7);
+      final String moduleRoot = snapshot(<String, String>{
+        'go.mod': 'module local\n',
+        'app/pkg.go': 'package pkg\n',
+      });
+      portable('go', 'go-build', moduleRoot, <String>['.']);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('.NET counts passed TRX cases only, and never reuses reports', () {
+      tool(
+        'dotnet',
+        cleanTool +
+            r'''
+[ "$DOTNET_CLI_UI_LANGUAGE" = en-US ] || exit 56
+[ "$1" = test ] || exit 0
+[[ "$*" = *--filter=Missing* ]] && exit 0
+while [ "$1" != --results-directory ]; do shift; done
+cat > "$2/answer.trx" <<'XML'
+<TestRun xmlns="urn:test"><Results>
+  <UnitTestResult testName="one" outcome="Passed" />
+  <UnitTestResult testName="two" outcome="NotExecuted" />
+</Results></TestRun>
+XML
+''',
+      );
+      final String tree = snapshot(<String, String>{
+        'app/Example.sln': 'solution',
+        'app/path/Example.csproj': '<Project/>',
+      });
+      final ProcessResult p = portable('dotnet', 'dotnet-test', tree, <String>[
+        'path/Example.csproj',
+        '--configuration=Release',
+        '--framework=net8.0',
+        '--verbosity=minimal',
+        '--nologo',
+        '--filter=Name~One',
+      ], passed: 1);
+      expect(p.stdout, contains('dotnet in app: test path/Example.csproj'));
+      expect(p.stdout, contains('--logger trx --results-directory'));
+      portable('dotnet', 'dotnet-test', tree, <String>[
+        '--filter=Missing',
+      ], passed: 0);
+      portable('dotnet', 'dotnet-build', tree, <String>['Example.sln']);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('CTest configures, builds and reports from a new build tree', () {
+      tool('make', 'exit 1\n');
+      tool(
+        'cmake',
+        cleanTool +
+            r'''
+if [ "$1" = -S ]; then
+  [ "$2" = . ] && [ "$3" = -B ] && [ "$5" = -G ] && [ "$6" = "Unix Makefiles" ] || exit 57
+  mkdir "$4" && touch "$4/configured"
+else
+  [ "$1" = --build ] && [ -f "$2/configured" ] && touch "$2/built" || exit 58
+fi
+''',
+      );
+      tool(
+        'ctest',
+        cleanTool +
+            r'''
+[ "$1" = --test-dir ] && [ -f "$2/built" ] && [ "$3" = --output-junit ] || exit 59
+cat > "$4" <<'XML'
+<testsuite tests="3">
+  <testcase name="one" status="run" />
+  <testcase name="two" status="run"><skipped /></testcase>
+  <testcase name="disabled" status="notrun" />
+</testsuite>
+XML
+''',
+      );
+      final String tree = snapshot(<String, String>{
+        'app/CMakeLists.txt': 'project(a)',
+      });
+      final ProcessResult p = portable('cmake', 'cmake-test', tree, <String>[
+        '--config=RelWithDebInfo',
+        '--parallel=3',
+        '--no-tests=error',
+        '--output-on-failure',
+        '--verbose',
+        r'--tests-regex=^one$',
+        '--timeout=15',
+      ], passed: 1);
+      expect(p.stdout, contains('-DCMAKE_BUILD_TYPE=RelWithDebInfo'));
+      expect(p.stdout, contains('--config RelWithDebInfo --parallel 3'));
+      expect(p.stdout, contains(r'--tests-regex ^one$ --timeout 15'));
+      final ProcessResult build = portable(
+        'cmake',
+        'cmake-build',
+        tree,
+        <String>['--target=a.lib'],
+      );
+      expect(build.stdout, contains('--target a.lib'));
+      expect(build.stdout, isNot(contains('CMAKE_BUILD_TYPE')));
+      expect(build.stdout, isNot(contains('ctest in')));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+      'Gradle counts new JUnit cases, with the wrapper as a Java entry point',
+      () {
+        const String script = r'''
+if [[ "${0##*/}" = java ]]; then
+  [ "$1" = -classpath ] && [ -s "$2" ] && [ "$3" = org.gradle.wrapper.GradleWrapperMain ] || exit 56
+  shift 3
+fi
+[ "$1" = --no-daemon ] && [ "$2" = --no-build-cache ] && [ "$3" = --rerun-tasks ] || exit 58
+[[ "$GRADLE_USER_HOME" = "$HOME/.gradle" ]] || exit 59
+[[ "$4" = *test ]] || exit 0
+mkdir -p module/build/test-results/test
+cat > module/build/test-results/test/TEST-app.xml <<'XML'
+<testsuite><testcase name="First"/><testcase name="Second"/>
+  <testcase name="Ignored"><skipped /></testcase>
+</testsuite>
+XML
+''';
+        tool('java', cleanTool + script);
+        tool('javac', 'exit 1\n');
+        tool('gradle', cleanTool + script);
+        String wrapper(
+          String url, {
+          String extra = '',
+          bool bat = false,
+        }) => snapshot(<String, String>{
+          'app/settings.gradle.kts': 'include("module")\n',
+          (bat ? 'app/gradlew.bat' : 'app/gradlew'): 'exit 99\n',
+          'app/gradle/wrapper/gradle-wrapper.jar': 'fixture',
+          'app/gradle/wrapper/gradle-wrapper.properties':
+              'distributionUrl=$url/distributions/gradle-8.11.1-bin.zip\n$extra',
+        });
+        final String tree = wrapper(r'https\://services.gradle.org');
+        for (final String tool in <String>['gradle', 'gradlew']) {
+          final ProcessResult p = portable(
+            'gradle',
+            '$tool-test',
+            tree,
+            <String>[
+              ':module:test',
+              '--tests=Example.*',
+              '--warning-mode=fail',
+            ],
+            passed: 2,
+          );
+          expect(p.stdout, contains(':module:test --tests=Example.*'));
+          portable('gradle', '$tool-check', tree, <String>[
+            'module:check',
+            '--stacktrace',
+          ]);
+          portable('gradle', '$tool-build', tree, <String>['build', '--info']);
+        }
+        portable(
+          'gradle',
+          'gradlew-check',
+          wrapper('https://downloads.gradle.org', bat: true),
+          <String>['check'],
+        );
+        for (final String bad in <String>[
+          wrapper('https://services.gradle.org.invalid'),
+          wrapper(
+            'https://services.gradle.org',
+            extra: 'distributionUrl=file:///tmp/root\n',
+          ),
+        ]) {
+          portable('gradle', 'gradlew-test', bad, <String>['test'], code: 78);
+        }
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
     );
 
     test('worker uses the project checkout and a clean tool environment', () {

@@ -43,7 +43,18 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 
 **只有可信且允许共享源码的项目才选上云**。云机将得到这个工作树的文件快照，包括未提交修改和未忽略的新文件。新项目使用独立的无父提交，不带原提交历史和作者信息。发现常见凭据文件、软链接或子模块时整次留在本机。文件名检查识别不了写在普通源码里的密钥。云端使用配置好的私有 GitHub 信箱，执行时清理宿主环境并隔离项目目录，仍然需要信任项目代码与测试。
 
-下表列出可申请的命令。还要能确认仓库身份、已有 Git 提交、项目清单、依赖及参数可移植，并配置可用的云端信箱。普通 Node 测试限无外部依赖的项目，npm 要有锁文件和明确的 `node --test` 脚本，Python 限标准库 unittest。依赖虚拟环境、设备、本机配置或本地产物的任务，以及尚无可用云端执行器的命令（如通用 CMake、Gradle、Go、.NET 构建），照常排本机队列，不为它们单独询问。已登记项目继续执行各自的规则。新项目要到共用调度器和 worker 支持第 82 代后才可外派，旧版本自动留在本机。
+下表列出可申请的命令。还要能确认仓库身份、已有 Git 提交、项目清单、依赖及参数可移植，并配置可用的云端信箱。普通 Node 测试限无外部依赖的项目，npm 要有锁文件和明确的 `node --test` 脚本，Python 限标准库 unittest。已登记的仓库继续执行各自的规则。一般项目从第 82 代起可以外派，第 83 代增加了以下任务。一个仓库的选择对各工具链通用。共用调度器、云端执行脚本或机器能力不匹配时自动回本机。
+
+| 工具 | 已授权项目可自动外派的任务 | 本机执行的例子 |
+|---|---|---|
+| Go | `go test ./...`、`go vet ./...`、单个已确认的库包编译、输出到本机空设备的编译检查 | 指定输出文件、覆盖率文件、外部工作区或目标平台 |
+| .NET | `dotnet test`、指定方案或项目的测试，支持标准配置、框架及筛选 | 发布、指定运行时、依赖已有编译产物或私有源 |
+| CMake | `ctest --test-dir build`、构建目录里的 CTest、`cmake --build build --target test`，保留可还原的构建类型和筛选条件 | 依赖本机 SDK、特殊生成器、无法还原的缓存选项、安装目标 |
+| Gradle | `gradle test`、`./gradlew :module:test`、`.\gradlew.bat check` 等 JVM 任务 | 发布、签名、设备测试或多个有副作用的任务 |
+
+**只验证能否编过**时，助手可把 `--check-only` 交给调度入口。例如 `node <安装目录>/tool/claude_hooks/heavy_exec.mjs --check-only dotnet build Demo.sln`。此模式也支持 `go build`、`cmake --build`、`gradle build` 和 Wrapper 的 `build`。普通构建需要在本机生成文件，即使用户允许上传也会保留这些输出。首次遇到这样的项目可以询问今后的测试和编译检查是否允许外派。发布、部署、安装等动作不因此获得许可。
+
+云机必须在当前实例中探测到所需工具。测试分别核对 Go 的测试事件、.NET 的 TRX、CTest 和 Gradle 的测试报告。缺失报告、实际通过数为零或云端失败时按本机复核结果判断。CMake 从源码重新配置和构建，排除已确认没有跟踪文件的独立构建目录。Gradle 和 .NET 的可识别生成目录也按同一规则处理。发现其他本地 CMake 缓存、用户预设、NuGet 私有配置或含凭据的 Gradle 属性，整次留在本机。空闲云机可按需准备缺少的工具，准备后仍须验证。工具链预装与复用见 [云端环境](cloud-units.md)。
 
 可选运行 `node tool/claude_hooks/install_heavy_hooks.mjs --prepare`，只在安装目录预编译本机队列和提醒入口。它不会修改两个客户端的设置。运行时核对入口源码、相对依赖、包配置、SDK 和编译产物，任何一项失配就使用源码。升级后可以再次预编译。
 
@@ -143,6 +154,12 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 
 | 未登记项目可申请上云的命令 | 仍需通过参数、依赖和快照检查 |
 |---|---|
+| `go` | `test`、`vet`、`build` |
+| `dotnet` | `test`、`build` |
+| `cmake` | `--build` |
+| `ctest` | 测试 |
+| `gradle` | `test`、`check`、`build` |
+| `gradlew` | `test`、`check`、`build` |
 | `cargo` | `test`、`t`、`check`、`c`、`clippy` |
 | `dart` | `test`、`analyze` |
 | `flutter` | `test`、`analyze` |

@@ -44,11 +44,15 @@ test('a precompiled entry depends on the actual sources, resolved graph and SDK'
 });
 
 test('only an exact portable prefix needs the extra inspection', () => {
-  for (const c of ['cargo test f', 'cargo clippy', 'dart analyze', 'flutter test', 'node --test',
+  for (const c of ['go test ./...', 'go vet ./...', 'go build', 'dotnet test core.sln',
+    'dotnet build', 'ctest', 'ctest -R foo', 'cmake --build out --target test',
+    'gradle check', './gradlew :lib:test', '.\\gradlew.bat --no-daemon build',
+    'cargo test f', 'cargo clippy', 'dart analyze', 'flutter test', 'node --test',
     'npm run verify', 'npm test', 'py -m unittest', 'python3 -m unittest discover']) {
     assert.ok(projectCommand(c.split(' ')), c);
   }
-  for (const c of ['cargo build', 'go test', 'dart compile', 'npm run verification', 'node script.js --test',
+  for (const c of ['cargo build', 'go get', 'dotnet publish', 'ctest -N', 'gradlew publish',
+    'gradlew assembleRelease', 'scripts/gradlew test', 'C:\\bin\\gradle.exe test', 'dart compile', 'npm run verification', 'node script.js --test',
     'python -m pytest', 'python unittest', './cargo test', 'C:\\sdk\\dart.exe test', 'constructor hi']) {
     assert.equal(projectCommand(c.split(' ')), false, c);
   }
@@ -176,5 +180,41 @@ test('real PreToolUse and project CLI share choices across agents with no upload
   const concurrent = await Promise.all([invoke(false), invoke(true)]);
   assert.equal(concurrent.filter((r) => r.systemMessage).length, 1);
   assert.ok(concurrent.every((r) => r.hookSpecificOutput.updatedInput.command.includes('--project-local')));
-
+  // Project selection is shared across languages. Only an operation
+  // without expected local products may reach the upload path.
+  const id = concurrent.find((r) => r.systemMessage).systemMessage.match(/[a-f0-9]{12}/)[0];
+  const put = (file, text) => writeFileSync(path.join(cwd, file), text);
+  put('go.mod', 'module example.invalid/sample\n');
+  put('Demo.csproj', '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>');
+  put('build.gradle', 'plugins { id "java" }\n');
+  put('CMakeLists.txt', 'project(example)\n');
+  mkdirSync(path.join(cwd, 'build'));
+  const gradle = path.join(cwd, 'gradle', 'wrapper');
+  mkdirSync(gradle, { recursive: true });
+  put('gradlew.bat', 'echo never-run\n');
+  put('gradlew', '#!/bin/sh\nexit 78\n');
+  put('gradle/wrapper/gradle-wrapper.jar', 'not executed');
+  put('gradle/wrapper/gradle-wrapper.properties', 'distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.2-bin.zip\n');
+  for (const [cmd, task] of [
+    ['go test ./...', 'go test'], ['dotnet test Demo.csproj', 'dotnet test'],
+    ['.\\gradlew.bat :app:test', 'gradlew test'], ['ctest --test-dir build -R fast', 'ctest'],
+    ['cmake --build build --target test', 'ctest'], ['go build ./...', 'go build'],
+  ]) {
+    cli('reset', id);
+    const p = ask(true, cmd);
+    assert.ok(p.systemMessage?.includes(task), cmd + ' ' + JSON.stringify(p));
+    assert.ok(p.systemMessage.includes(id));
+    assert.ok(p.hookSpecificOutput.updatedInput.command.endsWith('--project-local ' + cmd));
+    assert.match(p.hookSpecificOutput.additionalContext, /--check-only/);
+    assert.equal(ask(false, cmd).systemMessage, undefined);
+  }
+  cli('allow', id);
+  for (const cmd of ['go vet ./...', 'dotnet test', './gradlew test', 'gradle check', 'ctest']) {
+    const out = ask(false, cmd);
+    assert.doesNotMatch(out.hookSpecificOutput.updatedInput.command, /--project-local/, cmd);
+  }
+  for (const cmd of ['go build ./...', 'dotnet build', './gradlew build', 'cmake --build build']) {
+    assert.match(ask(true, cmd).hookSpecificOutput.updatedInput.command, /--project-local/, cmd);
+  }
+  assert.deepEqual(readdirSync(state), ['project-choices']);
 });

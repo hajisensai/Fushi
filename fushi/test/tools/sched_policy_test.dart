@@ -9,6 +9,8 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_model.dart';
 import '../../tool/test_flow/heavy_history.dart' show heavyBookFromPeaks;
+import '../../tool/test_flow/heavy_project_ops.dart'
+    show kHeavyProjectOperations;
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart'
     show schedUnitFromJson, schedUnitToJson;
@@ -18,6 +20,8 @@ import '../../tool/test_flow/dist_plan.dart'
         DistPlatform,
         DistSpeed,
         distAnalyzeScopeParent,
+        distGuestToolTag,
+        kDistGuestToolTags,
         kDistMemHeavySuiteMb,
         kDistTestBatchBaseMb;
 import '../../tool/test_flow/heavy_budget.dart'
@@ -72,8 +76,10 @@ SchedNode _remote(
   int? memRoomMb,
   Map<String, int> measuredMb = const <String, int>{},
   Set<String> guestWarm = const <String>{},
+  bool guestProbePending = false,
 }) => SchedNode(
   name: name,
+  guestProbePending: guestProbePending,
   guestWarm: guestWarm,
   platform: platform,
   capabilities: capabilities,
@@ -150,8 +156,10 @@ SchedJob _job(
   bool cloudOk = false,
   Set<SchedCloudProvider>? cloudProviders,
   bool quick = false,
+  Set<String> guestTools = const <String>{},
 }) => SchedJob(
   quick: quick,
+  guestTools: guestTools,
   cloudOk: cloudOk,
   cloudProviders: cloudProviders,
   id: id,
@@ -315,6 +323,259 @@ void main() {
       expect(where(<SchedNode>[cloud(capabilities: const {})]), 'local');
       expect(where(<SchedNode>[cloud()], cloudOk: false), 'local');
     });
+  });
+
+  group('cloud toolchains for portable project commands', () {
+    const String id = '0123456789abcdef0123456789abcdef';
+    SchedGuestWork work(String profile, String verb) => SchedGuestWork(
+      repo: 'project-$profile-$id',
+      verb: verb,
+      dir: '',
+      args: const <String>[],
+    );
+    SchedJob build(
+      SchedGuestWork w, {
+      String name = 'project',
+      bool local = true,
+      bool declare = true,
+      Set<String>? only,
+      int weight = 30000,
+    }) => _job(
+      name,
+      kind: SchedJobKind.guest,
+      pending: <SchedUnit>[
+        _u(
+          1,
+          weight,
+          capabilities: declare ? schedWorkNeeds(w) : const <String>{},
+        ),
+      ],
+      remoteAllowed: true,
+      localAllowed: local,
+      nodes: only,
+      cloudProviders: SchedCloudProvider.values.toSet(),
+      guestTools: schedGuestCloudTools(w),
+    );
+
+    test(
+      'every registered operation has probes and an independent local fallback',
+      () {
+        final Set<String> covered = <String>{};
+        for (final MapEntry<String, Set<String>> family
+            in kHeavyProjectOperations.entries) {
+          for (final String verb in family.value) {
+            final SchedGuestWork w = work(family.key, verb);
+            final Set<String> needs = schedWorkNeeds(w);
+            expect(needs, isNotEmpty, reason: verb);
+            expect(needs, schedGuestCloudTools(w), reason: verb);
+            final Set<String> tags = needs.map(distGuestToolTag).toSet();
+            covered.addAll(tags);
+            String where(Set<String> reported, {bool declare = true}) =>
+                schedPlace(
+                  _world(
+                    <SchedNode>[
+                      _local(),
+                      _remote('ssh', capabilities: tags),
+                      _remote('cloud-1', cloud: true, capabilities: reported),
+                    ],
+                    <SchedJob>[build(w, declare: declare)],
+                  ),
+                ).single.node;
+            expect(where(tags), 'cloud-1', reason: verb);
+            expect(
+              where(needs),
+              'local',
+              reason: 'ordinary command names: $verb',
+            );
+            expect(
+              where(const <String>{}, declare: false),
+              'local',
+              reason:
+                  'the daemon also checks $verb without client declarations',
+            );
+            for (final String tag in tags) {
+              expect(
+                where(tags.difference(<String>{tag})),
+                'local',
+                reason: '$verb without $tag',
+              );
+            }
+          }
+        }
+        expect(covered, kDistGuestToolTags);
+      },
+    );
+
+    test(
+      'a missing SDK can be prepared on one healthy authorized cloud, never an offline or ordinary node',
+      () {
+        final SchedJob go = build(work('go', 'go-test'));
+        final SchedJob gradle = build(work('gradle', 'gradlew-check'));
+        final SchedNode first = _remote('cloud-1', cloud: true);
+        final SchedNode other = _remote('codex-1', cloud: true);
+        final SchedNode ready = _remote(
+          'codex-2',
+          cloud: true,
+          capabilities: const <String>{'guest-go', 'guest-jdk'},
+        );
+        Map<String, Set<String>> hints(
+          List<SchedNode> nodes,
+          List<SchedJob> jobs,
+        ) => schedGuestPreparations(
+          _world(nodes, jobs),
+          nodes.map((SchedNode n) => n.name).toSet(),
+        );
+        expect(
+          hints(<SchedNode>[other, first], <SchedJob>[go, gradle]),
+          <String, Set<String>>{
+            'cloud-1': <String>{'go', 'jdk'},
+          },
+        );
+        expect(
+          hints(<SchedNode>[other, first, ready], <SchedJob>[go, gradle]),
+          isEmpty,
+        );
+        expect(
+          hints(
+            <SchedNode>[
+              _local(),
+              _remote('ssh'),
+              _remote('cloud-1', cloud: true, guestProbePending: true),
+            ],
+            <SchedJob>[go],
+          ),
+          isEmpty,
+        );
+        expect(
+          hints(
+            <SchedNode>[first],
+            <SchedJob>[
+              build(work('go', 'go-test'), only: <String>{'codex-1'}),
+            ],
+          ),
+          isEmpty,
+        );
+        expect(
+          hints(
+            <SchedNode>[first],
+            <SchedJob>[
+              _job(
+                'unapproved',
+                kind: SchedJobKind.guest,
+                guestTools: <String>{'go'},
+                pending: _units(1, 120000),
+                cloudOk: true,
+                remoteAllowed: false,
+              ),
+            ],
+          ),
+          isEmpty,
+        );
+        expect(
+          hints(
+            <SchedNode>[first],
+            <SchedJob>[build(work('cmake', 'cmake-test'))],
+          ),
+          isEmpty,
+          reason: 'no supported installation for CMake itself',
+        );
+      },
+    );
+
+    test('a stale health record cannot grant work or source, but a cold '
+        'worker can be asked to probe the queue', () {
+      final SchedGuestWork w = work('dotnet', 'dotnet-test');
+      final List<SchedJob> jobs = <SchedJob>[
+        for (int i = 0; i < 4; i++)
+          build(w, name: 'job$i', local: false, weight: 1200000),
+      ];
+      SchedNode cold(int index, {bool stale = false}) => _remote(
+        'cloud-$index',
+        cloud: true,
+        slots: 1,
+        healthy: stale,
+        guestProbePending: true,
+        capabilities: <String>{if (stale) 'guest-dotnet-sdk'},
+      );
+      final SchedNode stale = cold(1, stale: true);
+      expect(schedFeasibleNodes(jobs.first, <SchedNode>[stale]), isEmpty);
+      expect(schedRemoteCandidates(jobs.first, <SchedNode>[stale]), isEmpty);
+      final SchedNode a = cold(1);
+      final SchedNode b = cold(2);
+      final SchedWorld coldWorld = _world(<SchedNode>[a, b], jobs);
+      expect(schedPlace(coldWorld), isEmpty);
+      expect(
+        schedUnitOutlet(
+          jobs.first,
+          jobs.first.pending.single,
+          coldWorld.nodes,
+        ).never,
+        isNull,
+      );
+      expect(
+        schedWorthAsking(
+          coldWorld,
+          a,
+          arrivingMs: const <String, int>{},
+          startMs: 210000,
+        ),
+        isTrue,
+      );
+      expect(
+        schedWorthAsking(
+          coldWorld,
+          b,
+          arrivingMs: <String, int>{a.name: 210000},
+          startMs: 210000,
+        ),
+        isFalse,
+        reason: 'one probe before scaling',
+      );
+      final SchedNode ready = _remote(
+        'cloud-1',
+        cloud: true,
+        slots: 1,
+        capabilities: const <String>{'guest-dotnet-sdk'},
+      );
+      expect(
+        schedWorthAsking(
+          _world(<SchedNode>[ready, b], jobs),
+          b,
+          arrivingMs: const <String, int>{},
+          startMs: 210000,
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+      'only a wrapper can run with a JDK alone, worker lists still apply',
+      () {
+        final List<SchedNode> nodes = <SchedNode>[
+          _local(),
+          _remote(
+            'cloud-1',
+            cloud: true,
+            capabilities: const <String>{'guest-jdk'},
+          ),
+          _remote(
+            'codex-1',
+            cloud: true,
+            capabilities: const <String>{'guest-jdk', 'guest-gradle'},
+          ),
+        ];
+        String run(String verb, {Set<String>? only}) => schedPlace(
+          _world(nodes, <SchedJob>[build(work('gradle', verb), only: only)]),
+        ).single.node;
+        expect(run('gradlew-test'), 'cloud-1');
+        expect(run('gradle-test'), 'codex-1');
+        expect(
+          run('gradle-build', only: <String>{'cloud-1', 'local'}),
+          'local',
+        );
+        expect(run('gradlew-build', only: <String>{'local'}), 'local');
+      },
+    );
   });
 
   group('another repository\'s cargo', () {

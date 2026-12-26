@@ -2552,6 +2552,49 @@ void main() {
         expect(schedWorkNeeds(tests), const <String>{'cargo'});
       });
 
+      test(
+        'a cloud test needs fresh positive evidence for this exact driver',
+        () async {
+          for (final String verb in const <String>[
+            'go-test',
+            'dotnet-test',
+            'cmake-test',
+            'gradle-test',
+            'gradlew-test',
+          ]) {
+            final String profile = verb == 'gradlew-test'
+                ? 'gradle'
+                : verb.split('-').first;
+            final SchedGuestWork work = SchedGuestWork(
+              repo: 'project-$profile-${'a' * 32}',
+              dir: '',
+              verb: verb,
+              args: profile == 'gradle'
+                  ? const <String>['test']
+                  : const <String>[],
+            );
+            expect(
+              await run(work, 0, <String>['::fushi-guest tests:: $verb 2']),
+              (code: 0, here: false),
+            );
+            expect(
+              await run(work, 0, <String>[
+                ran,
+                '::fushi-guest tests:: invalid-test 2',
+                '::fushi-guest tests:: $verb 0',
+                'log ::fushi-guest tests:: $verb 1',
+                '::fushi-guest tests:: $verb 1 cached',
+              ]),
+              (code: 5, here: true),
+            );
+            expect(
+              await run(work, 1, <String>['::fushi-guest tests:: $verb 2']),
+              (code: 5, here: true),
+            );
+          }
+        },
+      );
+
       test('green elsewhere is green, and says it is a Linux green', () async {
         expect(await run(tests, 0, <String>[none, ran]), (
           code: 0,

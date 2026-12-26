@@ -362,6 +362,29 @@
     ]
   },
   "projects": {
+    "go": [
+      "test",
+      "vet",
+      "build"
+    ],
+    "dotnet": [
+      "test",
+      "build"
+    ],
+    "cmake": [
+      "--build"
+    ],
+    "ctest": [],
+    "gradle": [
+      "test",
+      "check",
+      "build"
+    ],
+    "gradlew": [
+      "test",
+      "check",
+      "build"
+    ],
     "cargo": [
       "test",
       "t",

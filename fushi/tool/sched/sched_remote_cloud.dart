@@ -25,6 +25,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../test_flow/dist_plan.dart' show DistPlatform;
+import '../test_flow/heavy_project_ops.dart' show kCloudGuestPackages;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import 'sched_cloud_box.dart';
 import 'sched_claude_accounts.dart';
@@ -635,6 +636,35 @@ class CloudLink {
   /// but for the machine that was up when they set out, and over with it.
   final Set<_CloudCall> _sending = <_CloudCall>{};
 
+  String? _guestSession;
+  final Set<String> _guestTools = <String>{};
+
+  /// Old workers do not advertise the optional, process-bound feature.
+  bool get canPrepareGuestTools {
+    final String? session = up?.hello['guestSession'];
+    return !_closed &&
+        _calls.isEmpty &&
+        _sending.isEmpty &&
+        session != null &&
+        kCloudId.hasMatch(session);
+  }
+
+  /// Offer the idle worker just the tool names. This cannot enqueue a
+  /// command, wake a machine or send a checkout. One offer per tool/boot.
+  bool prepareGuestTools(Set<String> missing) {
+    if (!canPrepareGuestTools) return false;
+    final String session = up!.hello['guestSession']!;
+    if (_guestSession != session) {
+      _guestSession = session;
+      _guestTools.clear();
+    }
+    final int n = _guestTools.length;
+    _guestTools.addAll(missing.where(kCloudGuestPackages.containsKey));
+    if (n == _guestTools.length) return false;
+    _publish();
+    return true;
+  }
+
   /// Only a guest's ready() can publish its exact snapshot. The SSH process
   /// interface carries the directory and commit but no authorization. Bind
   /// the daemon's live check to that pair for the duration of the call.
@@ -869,6 +899,10 @@ class CloudLink {
             CloudIn(
               wake: wake?.id,
               wakeAtMs: wake?.atMs,
+              guestSession: _guestSession == up?.hello['guestSession']
+                  ? _guestSession
+                  : null,
+              guestTools: _guestTools,
               calls: <String>[for (final _CloudCall c in calls) c.id],
               stay: calls.isNotEmpty || _sinceStay.isRunning
                   ? kCloudStay

@@ -210,6 +210,49 @@ Codex 是 Claude 云端的备用：Claude 掉线时顶上，不够用时补充�
 
    `machines` 是上限（1～16），平时只叫用得上的。存盘后不用重启，调度器几秒内生效，忙着也一样（只有条目变了的节点先做完手上的批次再换）；删掉这个文件就停用。写错了只是没有云端节点，ssh 节点照常，原因在调度器日志里。`dart tool/sched.dart status` 里能看到 `cloud-1` 等节点和它没来的原因。
 
+### 为外部仓库准备云端工具链
+
+Claude 和 Codex 工作节点共用 `tool/cloud_units/env.sh`、`toolchain.sh` 和 `guest_tools.sh`。**优先复用镜像与缓存，缺少工具时按获准的任务准备。** 当外部项目有尚未派出的任务，且没有现成的可用节点时，调度器可以请一台符合条件的空闲云机补齐 Go、.NET SDK、JDK、Gradle 或 Make。它只发送预先定义的工具名，不能指定下载地址、工具版本或安装命令。该请求绑定当前 worker 进程，旧信箱请求不能在新进程上重放。安装包按下文的固定版本和官方摘要校验。准备期间机器继续报告心跳，成功后重新探测；证实工具可用之前不发送项目快照。
+
+按需安装仅在专用 Linux 云端 worker 里启用，不会给开发机或普通 SSH 机器安装工具，也不为预装单独唤醒云机。把 worker 环境变量 `FUSHI_CLOUD_GUEST_AUTO` 设为 `0` 可停用按需安装。无法访问下载源、校验失败或缺少基础编译器时，该机器仍可跑其他任务。每个工具在一次 worker 运行中最多尝试一次。非 root CMake wheel 缺失的 `ctest` 入口和 `cc`、`c++` 名称由工具链脚本修复。
+
+下列命令只在工作节点的专用 Linux x86_64 云环境中运行。把它放进云环境的 Setup script，按项目删掉不需要的工具。`FUSHI_CLOUD_GUEST_TOOLS` 由 **setup 进程**读取，已经缓存过的镜像只在下次执行 setup 时才会应用变更。
+
+```bash
+set -eu
+if (( EUID == 0 )); then
+  base=/opt/fushi-cloud
+else
+  base=${XDG_CACHE_HOME:-$HOME/.cache}/fushi-cloud
+fi
+export FUSHI_CLOUD_BASE=${FUSHI_CLOUD_BASE:-$base}
+seed="$FUSHI_CLOUD_BASE/seed"
+if [ ! -d "$seed/.git" ]; then
+  mkdir -p "$FUSHI_CLOUD_BASE"
+  git clone --quiet --depth 1 --branch develop https://github.com/hajisensai/Fushi.git "$seed"
+fi
+FUSHI_CLOUD_GUEST_TOOLS="make go dotnet-sdk jdk" bash "$seed/tool/cloud_units/setup.sh"
+```
+
+如果已有包含这些脚本的 Fushi 检出，可直接在**该检出的根目录**单独补装或做离线检查。下面第一条适用于需要全局 Gradle 的项目，带有可用 `gradlew` 的项目只需装 `jdk`。项目 wrapper 自己要求的 Gradle 发行包与其他依赖仍须在缓存中或能按项目配置获取。
+
+```bash
+bash tool/cloud_units/guest_tools.sh install gradle
+bash tool/cloud_units/guest_tools.sh check python3 cmake ctest c-cpp go dotnet-sdk jdk gradle
+```
+
+- `check` 只做离线工具检查，可只指定本项目需要的几项。`c-cpp` 检查 `cc`、`c++` 和 `make`。只有 .NET 运行时而没有 SDK 的机器不能接 .NET 构建。工作节点上报能力时还有实际编译链接、Python 等检查，调度器以该轮上报为准。
+- `install` 只补缺项，`gradle` 会先检查并按需补齐 `jdk`。下载只走 HTTPS，按脚本内的官方摘要验证，通过后才解包到临时目录并试运行。成功后工具保存在 `$FUSHI_CLOUD_BASE/tools/guest/`，下次启动通过 `PATH` 生效。该步骤不需要 root，也不写 shell profile 或系统安装目录。
+- 单独执行时有缺项会返回非零并列明缺失项，其他工具继续处理。`setup.sh` 把这些错误记入日志，保留原本能运行的作业。镜像需自带 Python 3、Bash、curl、tar 和 GNU coreutils。补装 Make 还需 `dpkg-deb`。库依赖不全、网络受限或项目要求其他版本时，应在受信任的云镜像中提前准备。更换工具版本时建议使用新缓存。
+
+| 可选工具 | 固定发行包与官方校验来源 |
+|---|---|
+| `make` | [Debian Make 4.4.1-2 amd64，SHA-256](https://packages.debian.org/trixie/amd64/make/download) |
+| `go` | [Go 1.27.5 linux-amd64，SHA-256](https://go.dev/dl/#go1.27.5) |
+| `dotnet-sdk` | [Microsoft .NET SDK 10.0.405 linux-x64，SHA-512](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json) |
+| `jdk` | [Eclipse Temurin 21.0.13.1+2 Linux x64，SHA-256](https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz.sha256.txt) |
+| `gradle` | [Gradle 9.2.1 binary-only，SHA-256](https://gradle.org/release-checksums/#v9.2.1) |
+
 ### 在本机添加第二个 Claude 账号
 
 **本机只运行一份调度器。** 每个账号各有一个[Claude Code API 触发器](https://code.claude.com/docs/en/routines#add-an-api-trigger)和专用令牌。两个账号都只给本人使用，两条任务按上一节设置相同的工作指令，并各自获得同一个私有信箱的读写权限。无需复制整套环境配置或切换本机 Claude 登录。只有两边都受信任、都允许接收同一份源码和提交结果时才共用信箱。云端写代码的会话继续与本机 CI 信箱隔离。

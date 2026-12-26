@@ -144,11 +144,135 @@ bool heavyProjectPrivatePath(String name) {
               'node_modules',
               '.venv',
               '.dart_tool',
+              '.gradle',
+              '.nuget',
+              '.vs',
+              'cmakecache.txt',
+              'cmakeuserpresets.json',
+              'nuget.config',
+              'gradle-local.properties',
+              'keystore.properties',
+              'signing.properties',
+              'project.assets.json',
+              'project.nuget.cache',
+              'testresults',
             }.contains,
           ) ||
       RegExp(
-        r'(^|/)(?:\.git-credentials|\.envrc|\.pypirc|\.npmrc|auth\.json|secrets?(?:\..+)?|[^/]+\.(?:token|sqlite|sqlite3|db|kdbx|ovpn|mobileprovision))$',
+        r'(^|/)(?:\.git-credentials|\.envrc|\.pypirc|\.npmrc|auth\.json|secrets?(?:\..+)?|[^/]+\.(?:token|sqlite|sqlite3|db|kdbx|ovpn|mobileprovision|trx))$',
       ).hasMatch(path);
+}
+
+/// Build scripts often commit public Gradle options in the same file
+/// that can hold private repository credentials. Inspect the snapshotted
+/// blob, not the on-disk version that can change concurrently.
+Future<bool> _shareableProperties(
+  GitCheckout checkout,
+  String tree,
+  String name,
+) async {
+  final String path = '$tree:$name';
+  final ProcessResult size = await checkout.git(<String>[
+    'cat-file',
+    '-s',
+    path,
+  ]);
+  if (size.exitCode != 0 ||
+      (int.tryParse((size.stdout as String).trim()) ?? 65537) > 65536)
+    return false;
+  final ProcessResult blob = await checkout.git(<String>[
+    'cat-file',
+    'blob',
+    path,
+  ]);
+  if (blob.exitCode != 0) return false;
+  final RegExp private = RegExp(
+    r'password|passwd|secret|token|auth|credential|api[._-]?key|username|signing|storefile|keyfile|private|systemProp\.|\\u[0-9a-f]{4}|://[^/\s]+@',
+    caseSensitive: false,
+  );
+  return !(blob.stdout as String)
+      .split(RegExp(r'\r?\n'))
+      .any(
+        (String line) =>
+            !line.trimLeft().startsWith('#') &&
+            (line.trimRight().endsWith(r'\') || private.hasMatch(line)),
+      );
+}
+
+/// Build outputs left by the first (always local) run must not enter a
+/// later cloud snapshot. Only recognize known output layouts next to a
+/// resolved project file. createDistSnapshot refuses to exclude tracked
+/// content and the caller verifies the finished tree again.
+Set<String> _generatedOutputs(String root, HeavyGuestRepo repo) {
+  final Set<String> outputs = <String>{...repo.outputs};
+  bool directory(String rel) =>
+      FileSystemEntity.typeSync(p.join(root, rel), followLinks: false) ==
+      FileSystemEntityType.directory;
+  bool file(String rel) =>
+      FileSystemEntity.typeSync(p.join(root, rel), followLinks: false) ==
+      FileSystemEntityType.file;
+  void checkGradle(String dir) {
+    final String cache = p.posix.join(dir, '.gradle');
+    final String build = p.posix.join(dir, 'build');
+    if (directory(cache) &&
+        directory('$cache/buildOutputCleanup') &&
+        file('$cache/buildOutputCleanup/cache.properties')) {
+      outputs.add(cache);
+    }
+    if (directory(build) &&
+        (directory('$build/test-results') &&
+                directory('$build/test-results/test') ||
+            file('$build/tmp/compileJava/previous-compilation-data.bin')) &&
+        !file('$build/build.gradle') &&
+        !file('$build/build.gradle.kts') &&
+        !file('$build/CMakeLists.txt')) {
+      outputs.add(build);
+    }
+  }
+
+  for (final String marker in repo.markers) {
+    final String parent = p.posix.dirname(marker);
+    final String dir = parent == '.' ? '' : parent;
+    if (repo.profile == HeavyProjectProfile.gradle &&
+        RegExp(r'\.gradle(?:\.kts)?$').hasMatch(marker)) {
+      checkGradle(dir);
+    }
+    if (repo.profile != HeavyProjectProfile.dotnet || !marker.endsWith('proj'))
+      continue;
+    final String obj = p.posix.join(dir, 'obj');
+    final String asset = '$obj/project.assets.json';
+    if (!directory(obj) || !file(asset)) continue;
+    final File manifest = File(p.join(root, asset));
+    if (manifest.lengthSync() > 8 * 1024 * 1024) continue;
+    final Object? data = jsonDecode(manifest.readAsStringSync());
+    if (data is! Map || data['project'] is! Map) continue;
+    final Object? restore = (data['project'] as Map)['restore'];
+    if (restore is! Map ||
+        restore['projectPath'] is! String ||
+        !p.equals(
+          p.normalize(restore['projectPath'] as String),
+          p.normalize(p.join(root, marker)),
+        ))
+      continue;
+    outputs.add(obj);
+    final String bin = p.posix.join(dir, 'bin');
+    if (!directory(bin)) continue;
+    for (final String config in <String>['Debug', 'Release']) {
+      final String folder = '$bin/$config';
+      if (!directory(folder)) continue;
+      for (final Directory framework in Directory(
+        p.join(root, folder),
+      ).listSync(followLinks: false).whereType<Directory>()) {
+        final String name = p.basename(framework.path);
+        if (!RegExp(r'^net[0-9]+\.[0-9]+$').hasMatch(name)) continue;
+        final String prefix =
+            '$folder/$name/${p.posix.basenameWithoutExtension(marker)}';
+        if (file('$prefix.deps.json') && file('$prefix.dll'))
+          outputs.add('$folder/$name');
+      }
+    }
+  }
+  return outputs;
 }
 
 /// The snapshot of the checkout at [root] of [repo], for the other machines;
@@ -161,6 +285,10 @@ Future<SchedJobSource?> heavyGuestSource(
   String? workersConfig,
 }) async {
   final bool project = repo.profile != null;
+  if (project && repo.markers.isEmpty) {
+    log('no resolved project inputs; running here');
+    return null;
+  }
   final HeavyProjectRecord? grant = project
       ? HeavyProjectStore(stateDir.parent).read(heavyProjectId(repo.id) ?? '')
       : null;
@@ -192,9 +320,19 @@ Future<SchedJobSource?> heavyGuestSource(
       'GIT_ALTERNATE_OBJECT_DIRECTORIES': '${dirs.common}/objects',
       'GIT_OPTIONAL_LOCKS': '0',
     });
+    for (final String dir in repo.outputs) {
+      if (repo.profile != HeavyProjectProfile.cmake ||
+          !File('$root/$dir/CMakeCache.txt').existsSync() ||
+          File('$root/$dir/CMakeLists.txt').existsSync()) {
+        log('unverified build directory; running here');
+        return null;
+      }
+    }
+    final Set<String> generated = _generatedOutputs(root, repo);
     final DistSnapshot s = await createDistSnapshot(
       checkout,
       scratchDir: scratch,
+      generatedDirectories: generated,
     );
     final ProcessResult listing = await checkout.git(<String>[
       'ls-tree',
@@ -219,7 +357,13 @@ Future<SchedJobSource?> heavyGuestSource(
         return null;
       }
       final String name = row.substring(tab + 1);
-      if (project && heavyProjectPrivatePath(name)) {
+      if (project &&
+          (heavyProjectPrivatePath(name) ||
+              generated.any(
+                (String dir) => name == dir || name.startsWith('$dir/'),
+              ) ||
+              (p.posix.basename(name).toLowerCase() == 'gradle.properties' &&
+                  !await _shareableProperties(checkout, s.tree, name)))) {
         log(
           'project snapshot withheld: potentially private files; running here',
         );
@@ -305,6 +449,9 @@ Future<SchedJobSource?> heavyGuestSource(
           ? 'project snapshot not available; running here'
           : 'no snapshot of $root (${e.message}): this machine only',
     );
+    return null;
+  } on FormatException {
+    log('guest snapshot contains unreadable metadata; running here');
     return null;
   } on IOException catch (e) {
     log(
