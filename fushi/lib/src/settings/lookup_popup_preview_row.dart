@@ -34,10 +34,9 @@ Widget buildLookupPopupPreview(
     ),
     sharedHint: sharedHint,
     maxFrameHeight: maxFrameHeight,
-    onResized: (Size size) {
-      settingsContext.prefs
-        ..setPopupMaxWidth(size.width)
-        ..setPopupMaxHeight(size.height);
+    onResized: ({double? width, double? height}) {
+      if (width != null) settingsContext.prefs.setPopupMaxWidth(width);
+      if (height != null) settingsContext.prefs.setPopupMaxHeight(height);
       settingsContext.refresh();
     },
   );

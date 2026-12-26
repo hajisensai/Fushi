@@ -44,9 +44,9 @@ void main() {
   });
 
   test('两份扩展解码表逐项等于实际 Dart 描述（包括类型）', () {
-    final List<List<String>> expected = <List<String>>[
+    final List<List<Object>> expected = <List<Object>>[
       for (final PopupSetting<Object> s in kPopupDisplaySettings)
-        <String>[
+        <Object>[
           s.jsGlobal,
           s.themeKey,
           switch (s) {
@@ -55,6 +55,7 @@ void main() {
             PopupSetting<List<String>>() => 'List<String>',
             _ => fail('未定义的显示设置类型'),
           },
+          kPopupLayoutOnlyGlobals.contains(s.jsGlobal),
         ],
     ];
     for (final String path in <String>[

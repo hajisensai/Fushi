@@ -1414,6 +1414,7 @@
       revealSafetyTimer: null,
       route: cloneRoute(activeRoute),
       injectedStaticRevision: null,
+      injectedContentRevision: null,
       injectedEntriesJs: null,
       injectedRenderJs: null,
       injectedSettingsJs: null,
@@ -2480,6 +2481,7 @@
         win.eval(script);
       }
       record.injectedStaticRevision = revision;
+      record.injectedContentRevision = d.contentRevision;
       // 词条走异步取回时，根卡要等它渲染完才上报尺寸（见 measureAndReport）。
       record.awaitingAsyncEntries = d.entriesAsync === true;
       record.injectedEntriesJs = d.entriesJs;
@@ -2492,6 +2494,42 @@
     } catch (e) {
       return false;
     }
+  }
+
+  // 卡还开着、词条没变，只有设置（静态段）换了：装上新的一段，再让弹窗自己决定重画词条还是只重排
+  // （popup.js fushiSettingsChanged，应用内弹窗走的也是它）。整卡重注入会连「新查词」的复位一起跑，
+  // 已选词典、加减句、手动展开、滚动位置都会丢。返回是否接手了这次更新。
+  function applySettingsInPlace(record, revision) {
+    var d = record.descriptor;
+    if (revision == null ||
+        !record.contentReady || // 新的一次查词（beginLookup 收回了显示门）照旧整卡重来
+        record.injectedStaticRevision == null ||
+        record.injectedStaticRevision === revision ||
+        record.injectedEntriesJs !== d.entriesJs ||
+        record.injectedRenderJs !== d.renderJs ||
+        !hasContent(record)) {
+      return false;
+    }
+    var win = record.iframe.contentWindow;
+    var settings = staticSettingsByRevision.get(revision);
+    if (!settings || typeof win.fushiSettingsChanged !== 'function') {
+      return false;
+    }
+    var redraw = record.injectedContentRevision !== d.contentRevision;
+    try {
+      record.contentMeasureDirty = true;
+      win.eval(settings.head + settings.tail +
+          'window.__fushiRetoneDictColors && window.__fushiRetoneDictColors();' +
+          'window.fushiSettingsChanged(' + redraw + ');');
+    } catch (e) {
+      return false;
+    }
+    record.injectedStaticRevision = revision;
+    record.injectedContentRevision = d.contentRevision;
+    syncFrameShellChrome(record);
+    // 列数 / 字号变了卡会变高变矮；重画完的那次测量由 popupRendered 触发。
+    scheduleMeasure(record.route, true);
+    return true;
   }
 
   function ensureFrameChromeOwnerStyle(doc) {
@@ -2807,7 +2845,7 @@
       // strings. This keeps a custom data-URL font out of the hot descriptor and
       // still skips a parent re-render when only hasChildPopup changed.
       if (contentChanged) {
-        if (injectContent(record)) {
+        if (!applySettingsInPlace(record, revision) && injectContent(record)) {
           observeContent(record, record.route);
         }
       } else if (hasContent(record)) {

@@ -13,7 +13,6 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
@@ -663,15 +662,9 @@ class GlobalLookupController {
     try {
       final double dpr = _devicePixelRatio();
       // 弹窗尺寸精细化：app 外覆盖窗默认跟随 app 内，解锁后用 overlay 自己的键。
-      final LookupSize overlaySize = _clampToPhysicalCap(
-        _effectiveLookupSizeForCurrentRoute(model),
-        model,
-        dpr,
-      );
-      final int w = (overlaySize.width * model.themeNotifier.appUiScale * dpr)
-          .round();
-      final int h = (overlaySize.height * model.themeNotifier.appUiScale * dpr)
-          .round();
+      final Size card = _cardSizeForCurrentRoute(model, dpr);
+      final int w = (card.width * dpr).round();
+      final int h = (card.height * dpr).round();
       await GlobalLookupChannel.prewarmWebView(width: w, height: h);
       glog('start: overlay prewarm requested w=$w h=$h');
     } on Exception catch (e) {
@@ -1604,8 +1597,6 @@ class GlobalLookupController {
     _cursorWorkY = originY;
   }
 
-  /// 把逻辑尺寸夹到 [_physicalCap]。等比缩小而不是各轴独立裁剪：独立裁剪会改变
-  /// 卡片的宽高比，排版跟着变形；等比缩小只是变小。
   /// 当前 route 所属形态的「有效最大宽高」。
   ///
   /// 游戏内查词卡与 app 外覆盖窗是**两个形态**：前者贴在游戏客户区里、不能压住正文，
@@ -1631,22 +1622,28 @@ class GlobalLookupController {
   LookupSize debugEffectiveLookupSizeForCurrentRoute(AppModel model) =>
       _effectiveLookupSizeForCurrentRoute(model);
 
-  LookupSize _clampToPhysicalCap(LookupSize size, AppModel model, double dpr) {
-    // setPhysicalCap belongs to the galCard route. Desktop lookups, including
-    // attached hits, must not inherit a cap left behind by a previous game
-    // card session.
-    final ({int w, int h})? cap =
-        GlobalLookupChannel.currentRoute.source == 'galCard'
-        ? _physicalCap
+  /// 当前 route 的卡把设置里的宽高画成多大（逻辑像素）。真卡的盒子与「弹窗设置」面板里的缩小图都从
+  /// 这里换算。上限与画面只属于 galCard：桌面查词（含附着命中）不能继承上一场游戏留下的上限。
+  LookupPopupSurfaceGeometry _surfaceGeometry(AppModel model, double dpr) {
+    final bool game = GlobalLookupChannel.currentRoute.source == 'galCard';
+    final ({int w, int h})? cap = game ? _physicalCap : null;
+    final ({int w, int h, int x, int y})? work = game
+        ? _physicalLayoutWorkArea
         : null;
-    if (cap == null) return size;
-    final double factor = model.themeNotifier.appUiScale * dpr;
-    if (factor <= 0) return size;
-    final double physW = size.width * factor;
-    final double physH = size.height * factor;
-    if (physW <= cap.w && physH <= cap.h) return size;
-    final double scale = math.min(cap.w / physW, cap.h / physH);
-    return LookupSize(size.width * scale, size.height * scale);
+    return LookupPopupSurfaceGeometry(
+      uiScale: model.themeNotifier.appUiScale,
+      maxCard: cap == null ? null : Size(cap.w / dpr, cap.h / dpr),
+      screen: work == null ? null : Size(work.w / dpr, work.h / dpr),
+    );
+  }
+
+  /// 当前 route 的卡画出来的最大宽高（逻辑像素）。
+  Size _cardSizeForCurrentRoute(AppModel model, double dpr) {
+    final LookupSize setting = _effectiveLookupSizeForCurrentRoute(model);
+    return _surfaceGeometry(
+      model,
+      dpr,
+    ).cardOf(Size(setting.width, setting.height));
   }
 
   /// 制卡 `{sentence}` 兜底：调用方给的句子（UIA 前台句 / 台词行）优先；整段文字查词
@@ -2110,13 +2107,9 @@ class GlobalLookupController {
       // the window-local origin clamped into the work area (TODO-1231
       // computeRootShellOffset), so a single-frame lookup still reveals exactly
       // at the card size after the bbox trims the bounds — no regression.
-      final LookupSize overlaySize = _clampToPhysicalCap(
-        _effectiveLookupSizeForCurrentRoute(model),
-        model,
-        dpr,
-      );
-      final double cardW = overlaySize.width * model.themeNotifier.appUiScale;
-      final double cardH = overlaySize.height * model.themeNotifier.appUiScale;
+      final Size card = _cardSizeForCurrentRoute(model, dpr);
+      final double cardW = card.width;
+      final double cardH = card.height;
       _layoutBoundsW = cardW * kGlobalLookupLayoutBoundsWidthFactor;
       _layoutBoundsH = cardH * kGlobalLookupLayoutBoundsHeightFactor;
       final int w0 = (_layoutBoundsW * dpr).round();
@@ -2199,7 +2192,7 @@ class GlobalLookupController {
         'anchorSpace=${usePhysicalAnchor ? 'physical' : 'logical'} '
         'dpr=$dpr appUiScale=${model.themeNotifier.appUiScale} '
         'showAt=(${effectiveAnchor == null ? 'cursor' : '$showX,$showY'}) '
-        'cardCss=${overlaySize.width}x${overlaySize.height} '
+        'cardCss=${cardW}x$cardH '
         'cap=(${capW}x$capH @$capX,$capY) '
         'reply=(work=${shown.workWidth}x${shown.workHeight} '
         'origin=${shown.cursorWorkX},${shown.cursorWorkY} '
@@ -2878,6 +2871,10 @@ class GlobalLookupController {
       settingsSurface: GlobalLookupChannel.currentRoute.source == 'galCard'
           ? LookupPopupSettingsSurface.gameCard
           : LookupPopupSettingsSurface.overlay,
+      settingsGeometry: () => switch (_appModel) {
+        final AppModel model => _surfaceGeometry(model, _devicePixelRatio()),
+        null => null,
+      },
       onSettingsChanged: () => unawaited(_renderStack()),
     )) {
       return;
@@ -3496,13 +3493,9 @@ class GlobalLookupController {
     // maxWidth/maxHeight are the single card size; children cascade and D2 bbox
     // trims the window down to the real extent.
     final double dpr = _devicePixelRatio();
-    final LookupSize overlaySize = _clampToPhysicalCap(
-      _effectiveLookupSizeForCurrentRoute(model),
-      model,
-      dpr,
-    );
-    final double cardW = overlaySize.width * model.themeNotifier.appUiScale;
-    final double cardH = overlaySize.height * model.themeNotifier.appUiScale;
+    final Size card = _cardSizeForCurrentRoute(model, dpr);
+    final double cardW = card.width;
+    final double cardH = card.height;
     // TODO-893 — screenWidth/screenHeight MUST be the real monitor work area
     // (CSS px), NOT the off-screen measurement canvas (_layoutBounds*). The
     // canvas is only ~2x the card, so computeFrameRect's showBelow (spaceBelow

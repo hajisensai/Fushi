@@ -476,7 +476,7 @@ void main() {
   });
 
   testWidgets('拖右下角的圆点改最大宽高：在可滚动的面板里也跟手，松手存一次', (WidgetTester tester) async {
-    final List<Size> saved = <Size>[];
+    final List<(double?, double?)> saved = <(double?, double?)>[];
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -488,7 +488,8 @@ void main() {
               bottomDocked: false,
               verticalWriting: false,
               look: _look,
-              onResized: saved.add,
+              onResized: ({double? width, double? height}) =>
+                  saved.add((width, height)),
               screenOverride: const Size(1280, 800),
             ),
           ),
@@ -510,6 +511,44 @@ void main() {
     expect(tester.getSize(popup).width, closeTo(before.width - 25, 0.5));
     expect(tester.getSize(popup).height, closeTo(before.height - 20, 0.5));
     await drag.up();
-    expect(saved, <Size>[const Size((600 - 100) / 1.25, (400 - 80) / 1.25)]);
+    expect(saved, <(double?, double?)>[
+      ((600 - 100) / 1.25, (400 - 80) / 1.25),
+    ]);
+  });
+
+  testWidgets('只上下拖时不写宽度：上限比屏幕还大也原样留着', (WidgetTester tester) async {
+    final List<(double?, double?)> saved = <(double?, double?)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LookupPopupSizePreview(
+            maxWidth: 2000,
+            maxHeight: 300,
+            bottomDocked: false,
+            verticalWriting: false,
+            look: _look,
+            onResized: ({double? width, double? height}) =>
+                saved.add((width, height)),
+            screenOverride: const Size(1280, 800),
+          ),
+        ),
+      ),
+    );
+    final Rect popup = tester.getRect(
+      find.byKey(const ValueKey<String>('lookup_popup_size_preview_popup')),
+    );
+    final Offset grip = popup.bottomRight - const Offset(8, 2);
+    final TestGesture drag = await tester.startGesture(grip);
+    await drag.moveBy(const Offset(1, -20));
+    await drag.moveBy(const Offset(1, -5));
+    await drag.up();
+    expect(saved, hasLength(1));
+    expect(saved.single.$1, isNull);
+    expect(saved.single.$2, closeTo(300 - 100, 1));
+
+    // 只点一下没拖：什么都不写。
+    final TestGesture tap = await tester.startGesture(grip);
+    await tap.up();
+    expect(saved, hasLength(1));
   });
 }

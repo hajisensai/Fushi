@@ -655,7 +655,9 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.dictionaryUnifiedStyle,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleDictionaryUnifiedStyle();
+              settingsContext.appModel.prefsRepo.setDictionaryUnifiedStyle(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -702,7 +704,7 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.collapseDictionaries,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleCollapseDictionaries();
+              settingsContext.appModel.prefsRepo.setCollapseDictionaries(value);
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -778,7 +780,7 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.showExpressionTags,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleShowExpressionTags();
+              settingsContext.appModel.prefsRepo.setShowExpressionTags(value);
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -791,8 +793,9 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.deduplicatePitchAccents,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo
-                  .toggleDeduplicatePitchAccents();
+              settingsContext.appModel.prefsRepo.setDeduplicatePitchAccents(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -805,7 +808,7 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.harmonicFrequency,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleHarmonicFrequency();
+              settingsContext.appModel.prefsRepo.setHarmonicFrequency(value);
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -822,7 +825,7 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.compactGlossaries,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleCompactGlossaries();
+              settingsContext.appModel.prefsRepo.setCompactGlossaries(value);
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -1157,7 +1160,7 @@ SettingsSection _lookupPageSection() => SettingsSection(
       value: (SettingsContext settingsContext) =>
           settingsContext.appModel.prefsRepo.autoSearchEnabled,
       onChanged: (SettingsContext settingsContext, bool value) {
-        settingsContext.appModel.prefsRepo.toggleAutoSearchEnabled();
+        settingsContext.appModel.prefsRepo.setAutoSearchEnabled(value);
         settingsContext.refresh();
       },
       defaultValue: true,
@@ -1373,6 +1376,9 @@ SettingsSection _popupNavSection() {
           ),
         ],
         selected: (SettingsContext c) => c.prefs.popupNavDisplay,
+        // 这一行原来是开关：命令行 / 脚本里按 true / false 写的照旧能用。
+        fromSwitch: (bool shown) =>
+            shown ? PopupNavDisplay.folded : PopupNavDisplay.off,
         onChanged: (SettingsContext c, PopupNavDisplay value) async {
           await c.prefs.setPopupNavDisplay(value);
           c.refresh();

@@ -3412,7 +3412,7 @@ async function testMouseLongPressOnMinedButtonOpensChooser() {
 
   // 松手后内核补发的 click 不能再当单击制一张。
   mineButton.dispatchEvent(pointerEvent('pointerup'));
-  await mineButton.onclick();
+  await mineButton.onclick({ type: 'click', detail: 1 });
   await flush();
   assert.equal(calls.findMinedMatches.length, 1, 'the follow-up click is swallowed');
   assert.equal(calls.mineEntry.length, 0, 'nothing is mined by the release');
@@ -3485,7 +3485,7 @@ async function testMouseLongPressOnAudioButtonOpensSourceMenu() {
     'a mouse long-press on ♪ opens the source menu');
   assert.equal(button.dataset.fushiSuppressClick, '1',
     'the follow-up click must not also play the default source');
-  await button.onclick();
+  await button.onclick({ type: 'click', detail: 1 });
   assert.equal(button.dataset.fushiSuppressClick, undefined, 'the swallow is one-shot');
 
   // 右键与菜单键仍走同一入口。
@@ -6378,7 +6378,7 @@ async function testMiningSchemeButtonTipShowsWhatItDoes() {
   assert.equal(audio.__fushiTipDetails().rows[0].value, 'C');
   fire(audio, 'pointerleave', 'touch');
   assert.equal(pinned(), true, 'lifting the finger keeps the tip');
-  await audio.onclick();
+  await audio.onclick({ type: 'click', detail: 1 });
   assert.equal(mined, 0, 'the press that opened the tip does not mine');
   // 再点一下按钮：收起提示并制卡。
   fire(audio, 'pointerdown', 'touch');

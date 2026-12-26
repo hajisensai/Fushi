@@ -25,7 +25,8 @@ const DARK = '--background-color:#17191d;--text-color:#e6e6ea;--md-primary:#a8c7
 const LIGHT = '--background-color:#fbfaff;--text-color:#1b1b21;--md-primary:#3a5f9e;--md-on-primary:#fff;--md-surface-container-high:#e8e7ee;--md-surface-container:#efedf4;--md-outline-variant:#c5c6d0;--primary-color:#3a5f9e';
 const EINK = '--background-color:#fff;--text-color:#000;--md-primary:#000;--md-on-primary:#fff;--md-outline-variant:#000;--primary-color:#000';
 
-// 页面里的假宿主：一份设置、一份面板 JSON，形状与 lookup_popup_settings_service.dart 相同。
+// 页面里的假宿主：一份设置、一份面板 JSON，形状与 lookup_popup_settings_service.dart 相同，文案照抄
+// 设置行的真标题（真宿主直接用设置行的，面板自己不起名字）。
 const HOST = `
 window.__host = { columns: 3, open: 'folded', left: false, pos: 50, width: 480, height: 420, avg: true, font: 16,
   order: ['audio', 'mine', 'favorite', 'scheme:a', 'openAnki', 'copySentence', 'find', 'advanced', 'srs'],
@@ -45,14 +46,14 @@ window.__panel = (screen) => {
         items: [{ id: 'wrap', title: '常驻按钮放不下时', type: 'choice', value: 'more', options: [{ value: 'more', label: '进「更多」' }, { value: 'wrap', label: '换第二排' }] }] },
       { id: 'jump', label: '跳转', items: [
         { id: 'nav', title: '跳转按钮', type: 'choice', value: h.open, options: [{ value: 'folded', label: '收起' }, { value: 'open', label: '一直展开' }, { value: 'off', label: '不要' }] },
-        ...(h.open === 'off' ? [] : [{ id: 'side', title: '放在', type: 'choice', value: h.left ? 'left' : 'right', options: [{ value: 'left', label: '左边' }, { value: 'right', label: '右边' }] },
-          slider('lookup.popup_nav_position', '上下位置', h.pos, 0, 100, 5, '%', '也可以在弹窗里按住把手拖'),
-          { id: 'g1', title: '上 / 下一个词典', type: 'switch', value: true }])] },
+        ...(h.open === 'off' ? [] : [{ id: 'side', title: '跳转按钮放在', type: 'choice', value: h.left ? 'left' : 'right', options: [{ value: 'left', label: '左边' }, { value: 'right', label: '右边' }] },
+          slider('lookup.popup_nav_position', '跳转按钮的上下位置', h.pos, 0, 100, 5, '%', '0% 在最上面，100% 在最下面；也可以在弹窗里按住按钮上下拖'),
+          { id: 'g1', title: '上、下一本词典', type: 'switch', value: true }])] },
       { id: 'layout', label: '排版', items: [slider('lookup.popup_dictionary_columns', '词典最多列数', h.columns, 1, 4, 1, ''),
         { id: 'font', title: '词典字号', type: 'stepper', value: h.font, min: 0, suffix: '像素' },
-        { id: 'avg', title: '词频只显示平均值', type: 'switch', value: h.avg, hint: '多本词频词典合成一个数' }] },
-      { id: 'size', label: '大小', items: [slider('lookup.popup_max_width', '弹窗最大宽度', h.width, 250, 2000, 10, ' px'),
-        slider('lookup.popup_max_height', '弹窗最大高度', h.height, 200, 1600, 10, ' px')] }] };
+        { id: 'avg', title: '词频聚合', type: 'switch', value: h.avg, hint: '多本词频词典合成一个数' }] },
+      { id: 'size', label: '大小', items: [slider('lookup.popup_max_width', '查词窗口最大宽度', h.width, 250, 2000, 10, ' px'),
+        slider('lookup.popup_max_height', '查词窗口最大高度', h.height, 200, 1600, 10, ' px')] }] };
 };
 window.__preview = (screen, w, h) => {
   const width = Math.min(w, screen.width - 12); const height = Math.min(h, screen.height * 0.5);
@@ -71,7 +72,10 @@ window.__applyHost = () => {
 window.__settings = (r) => {
   const h = window.__host;
   if (r.op === 'read') return window.__panel(r.screen);
-  if (r.op === 'preview') return { preview: window.__preview(r.screen, r.maxWidth, r.maxHeight) };
+  // 只回 / 只换拖过的那一维，夹到设置行的上下限。
+  const fit = (v, min, max) => Math.min(max, Math.max(min, Math.round(v)));
+  if (r.op === 'preview') return { preview: window.__preview(r.screen,
+    r.width === undefined ? h.width : fit(r.width, 250, 2000), r.height === undefined ? h.height : fit(r.height, 200, 1600)) };
   if (r.op === 'all') return {};
   const v = r.value;
   if (r.id === 'card_creation.popup_buttons.list') {
@@ -84,12 +88,12 @@ window.__settings = (r) => {
   else if (r.id === 'lookup.popup_max_width') h.width = v; else if (r.id === 'lookup.popup_max_height') h.height = v;
   else if (r.id === 'lookup.popup_nav_position') h.pos = v; else return null;
   window.__applyHost();
-  window.fushiSettingsChanged(true);
+  window.fushiSettingsChanged(!window.__layoutOnly);
   return window.__panel(r.screen);
 };`;
 
 function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-m3e', theme = 'light', entries = 3,
-  dicts = 3, lines = 14, kind = 'embed', setup = '' }) {
+  dicts = 3, lines = 14, kind = 'embed', setup = '', tallPage = false }) {
   const data = Array.from({ length: entries }, (_, i) => ({
     expression: `見出し${i}`, reading: `みだし${i}`, matched: `見出し${i}`,
     deinflectionTrace: [], frequencies: [], pitches: [], rules: '',
@@ -104,7 +108,7 @@ function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-
   return `<!doctype html><html class="${host === 'doc' ? cls : ''}" data-theme="${theme}"><head><meta charset="utf-8">
 ${host === 'doc' ? `<style>${css}
 :root,html[data-theme]{${vars}}</style>` : ''}</head><body>
-${host === 'doc' ? '<div id="entries-container"></div>' : '<div id="fushi-popup-host"></div>'}
+${host === 'doc' ? '<div id="entries-container"></div>' : '<div id="fushi-popup-host"></div>'}${tallPage ? '<div style="height:4000px"></div>' : ''}
 <script>
 window.__errors = [];
 window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
@@ -115,7 +119,10 @@ window.__replies = { duplicateCheck: false, favoriteCheck: false,
   mineEntry: { status: 'success' }, miningDecks: { decks: ['动画', '小说', '默认'], current: '小说' } };
 window.flutter_inappwebview = { callHandler(name, ...args) {
   window.__calls.push([name, args]);
-  if (name === 'popupSettings') return Promise.resolve(window.__settings(args[0]));
+  if (name === 'popupSettings') return new Promise((resolve) => {
+    if (!window.__hostDelay) { resolve(window.__settings(args[0])); return; }
+    setTimeout(() => resolve(window.__settings(args[0])), window.__hostDelay);
+  });
   return Promise.resolve(name in window.__replies ? window.__replies[name] : null);
 } };
 window.collapseDictionaries = false;
@@ -168,9 +175,11 @@ const mid = (e) => { const r = e.getBoundingClientRect(); return [(r.left + r.ri
 const drag = async (node, to) => {
   const [x, y] = mid(node);
   const send = (t, type, cx, cy) => t.dispatchEvent(new PointerEvent(type, { pointerId: 3, button: 0, clientX: cx, clientY: cy, bubbles: true, composed: true, cancelable: true }));
-  send(node, 'pointerdown', x, y); send(w, 'pointermove', x + 10, y); send(w, 'pointermove', to[0], to[1]); await sleep(40);
+  send(node, 'pointerdown', x, y); send(w, 'pointermove', (x + to[0]) / 2, (y + to[1]) / 2); send(w, 'pointermove', to[0], to[1]); await sleep(40);
   send(w, 'pointerup', to[0], to[1]); await sleep(120);
 };
+// 拖圆点：每步之间宿主要回一次，等它们都落定。
+const drag2 = async (node, to) => { await drag(node, to); await sleep(80); };
 const key = (node, k) => { node.focus(); node.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true, cancelable: true })); return sleep(100); };
 `;
 const run = (body) => `(async () => { ${TOOLS} ${body} })()`;
@@ -262,6 +271,84 @@ return { live, now: panel().querySelector('.fushi-settings-preview .fushi-settin
   eq(r.writes, ['lookup.popup_max_width', 'lookup.popup_max_height'], '松手写宽高'); ok(r.smaller && r.live !== r.now, JSON.stringify(r));
 });
 
+// 只上下拖：宽度不写（上限可能比屏幕还大，不能顺手改成此刻画出来的宽）；拖过头停在设置行的上下限。
+add('resize-one-axis-and-limits', { height: 760 }, `
+await ready(3); await openPanel(); const grip = () => panel().querySelector('.fushi-settings-grip'); const r = {};
+let [x, y] = mid(grip()); await drag2(grip(), [x + 2, y - 30]); r.vertical = writes(); w.__calls.length = 0; r.width = w.__host.width;
+[x, y] = mid(grip()); await drag2(grip(), [x + 9000, y + 9000]); r.big = writes(); w.__calls.length = 0;
+[x, y] = mid(grip()); await drag2(grip(), [x - 9000, y - 9000]); r.small = writes(); w.__calls.length = 0;
+[x, y] = mid(grip()); await drag2(grip(), [x + 2, y + 2]); r.none = writes(); r.errors = w.__errors; return r;`, (r) => {
+  eq([r.vertical.length, r.vertical[0][0], r.width], [1, 'lookup.popup_max_height', 480], '只写高'); ok(r.vertical[0][1] < 420, `变矮 ${r.vertical}`);
+  eq(r.big, [['lookup.popup_max_width', 2000], ['lookup.popup_max_height', 1600]], '拖过头停在上限');
+  eq(r.small, [['lookup.popup_max_width', 250], ['lookup.popup_max_height', 200]], '拖过头停在下限');
+  eq([r.none, r.errors], [[], []], '没拖动不写');
+});
+
+// 宿主回得慢：连点每一下都从新值算起；回包到了也不换掉手底下正拖着的滑杆。
+add('slow-host-steps-and-slider', { height: 760, setup: 'window.__hostDelay = 120;' }, `
+await ready(3); await openPanel(); await tab(2); const r = {}; const more = row('font').querySelectorAll('button')[1];
+for (let i = 0; i < 4; i++) more.click(); r.shown = row('font').querySelector('.fushi-settings-value').textContent; r.same = more.isConnected;
+await until(() => w.__host.font === 20, 'four steps'); await sleep(200); r.after = row('font').querySelector('.fushi-settings-value').textContent;
+await tab(3); const width = row('lookup.popup_max_width').querySelector('input'); const height = row('lookup.popup_max_height').querySelector('input');
+width.value = '600'; width.dispatchEvent(new Event('input')); width.dispatchEvent(new Event('change'));
+height.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 5, bubbles: true, composed: true })); height.value = '700'; height.dispatchEvent(new Event('input'));
+await until(() => w.__host.width === 600, 'width written'); await sleep(200); r.held = height.isConnected && height.value === '700';
+w.dispatchEvent(new PointerEvent('pointerup', { pointerId: 5 })); height.dispatchEvent(new Event('change'));
+await until(() => w.__host.height === 700, 'height written'); await sleep(200);
+r.end = [row('lookup.popup_max_width'), row('lookup.popup_max_height')].map((n) => n.querySelector('.fushi-settings-value').textContent); r.errors = w.__errors; return r;`, (r) => {
+  eq([r.shown, r.same, r.after], ['20 像素', true, '20 像素'], '连点四下加四'); eq(r.held, true, '拖着的滑杆没被换掉');
+  eq([r.end, r.errors], [['600 px', '700 px'], []], '两条都写到了');
+});
+
+add('slider-pointer-cancel', { height: 760 }, `
+await ready(3); await openPanel(); await tab(3);
+const slider = () => row('lookup.popup_max_height').querySelector('input');
+const h = slider();
+h.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 5, bubbles: true, composed: true }));
+h.value = '700'; h.dispatchEvent(new Event('input'));
+w.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 6 }));
+const other = h.value;
+w.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 5 }));
+const cancelled = h.value;
+w.fushiSettingsChanged(false);
+return [other, cancelled, slider() !== h, writes(), w.__errors];`, (r) =>
+  eq(r, ['700', '420', true, [], []], '只响应本次手势的取消，复原数值并允许宿主刷新'));
+
+add('refused-write-snaps-back', {}, `
+await ready(3); await openPanel(); await tab(2); w.__settings = ((real) => (q) => q.op === 'write' ? null : real(q))(w.__settings);
+const b = row('avg').querySelector('[role=switch]'); b.click(); await sleep(150);
+return { value: row('avg').querySelector('[role=switch]').getAttribute('aria-checked'), open: !!panel() };`,
+(r) => eq(r, { value: 'true', open: true }, '写不进去回到真正的值'));
+
+// 改设置之后还是同一次查词：手动开合、长按选中的词典、加减句、滚动位置都在。
+for (const [name, opts] of [['doc', {}], ['shadow', { host: 'shadow', zoom: 1.25, width: 520, tallPage: true }]]) {
+  add(`keeps-lookup-state-${name}`, opts, `
+await ready(3); const groups = () => [...root().querySelectorAll('.glossary-group')]; const r = {};
+groups()[1].open = false; await sleep(60);
+const s = groups()[2].querySelector('summary'); selectedDictionaries[0] = { name: groups()[2].__fushiViewKey.slice(2), label: s }; s.classList.add('selected');
+sentenceCtxPrev = 2; scroller().scrollTop = 320; await sleep(80); const at = scroller().scrollTop; const first = entries()[0];
+w.fushiSettingsChanged(true); await until(() => entries()[0] !== first, 'redrawn'); await ready(3);
+r.redrawn = !first.isConnected; r.open = groups().slice(0, 3).map((g) => g.open);
+r.selected = selectedDictionaries[0] && selectedDictionaries[0].label === groups()[2].querySelector('summary') && groups()[2].querySelector('summary').classList.contains('selected');
+r.prev = sentenceCtxPrev; r.off = Math.round(scroller().scrollTop - at);
+// 真换词：一切从头。
+w.renderPopup(); await ready(3); r.fresh = [groups()[1].open, !!root().querySelector('summary.selected')]; r.errors = w.__errors; return r;`, (r) => {
+    eq([r.redrawn, r.open, r.selected, r.prev], [true, [true, false, true], true, 2], '状态留住'); ok(Math.abs(r.off) <= 1, `滚动 ${r.off}`);
+    eq([r.fresh, r.errors], [[true, false], []], '换词不留');
+  });
+}
+
+// 扩展里拖把手：弹窗滚到哪还在哪，网页一动不动——不论宿主那次要不要重画词条。
+for (const layoutOnly of [true, false]) {
+  add(`shadow-drag-keeps-scroll-${layoutOnly ? 'relayout' : 'redraw'}`, { host: 'shadow', zoom: 1.25, width: 520, tallPage: true, setup: `window.__layoutOnly = ${layoutOnly};` }, `
+await ready(3); w.scrollTo(0, 700); scroller().scrollTop = 300; await sleep(100); const at = scroller().scrollTop; const first = entries()[0];
+const b = root().querySelector('.fushi-nav-btn[data-nav=expand]'); const [x, y] = mid(b); await drag(b, [x, y + 60]); await sleep(400); await ready(3);
+return { writes: writes().map((c) => c[0]), moved: Math.round(scroller().scrollTop - at), at, page: w.scrollY, redrawn: !first.isConnected, errors: w.__errors };`, (r) => {
+    eq(r.writes, ['lookup.popup_nav_position'], '写了位置'); ok(r.at > 200, `先滚下去 ${r.at}`);
+    eq([Math.abs(r.moved) <= 1, r.page, r.redrawn, r.errors], [true, 700, !layoutOnly, []], '弹窗与网页都没滚');
+  });
+}
+
 add('escape-closes-panel-only', {}, `
 await ready(3); await openPanel(); await key(panel().querySelector('[role=tab]'), 'ArrowRight');
 const page2 = panel().querySelectorAll('[role=tab]')[1].getAttribute('aria-selected');
@@ -286,6 +373,23 @@ const sent = w.__calls.find((c) => c[0] === 'mineEntry')[1][0]; return { stopped
   eq([r.stopped, r.current, r.deck, r.menu], [true, ['小说'], true, false], '选牌组直接制到那里');
   eq(r.texts, ['动画', '小说', '默认', '看动画', r.texts[4]], '牌组、方案、高级制卡'); ok(r.texts.length === 5, '五行'); eq(r.errors, [], '页面报错');
 });
+// 触屏长按：有的内核抬手后根本不补发 click，选了就得真制出来；随后的真点按也不能被吃掉。
+for (const [name, pick, call] of [['deck', 0, 'mineEntry'], ['advanced', 4, 'openAdvancedMining']]) {
+  add(`mine-menu-touch-${name}`, { cls: 'fushi-m3e fushi-touch' }, `
+await ready(3); const b = ${plus}; const [x, y] = mid(b);
+const send = (t) => b.dispatchEvent(new PointerEvent(t, { pointerId: 9, pointerType: 'touch', button: 0, clientX: x, clientY: y, bubbles: true, composed: true }));
+send('pointerdown'); await until(() => w.__fushiTocDebug.menu(), 'menu'); await sleep(60); send('pointerup'); ${MENU}
+rows[${pick}].click(); await until(() => w.__calls.some((c) => c[0] === '${call}'), 'called'); await sleep(100);
+const sent = w.__calls.filter((c) => c[0] === '${call}');
+return { n: sent.length, body: JSON.stringify(sent[0][1]), errors: w.__errors };`, (r) => {
+    eq([r.n, r.errors], [1, []], '选了就制'); if (name === 'deck') ok(r.body.includes('动画'), `带上牌组 ${r.body}`);
+  });
+}
+add('mine-menu-touch-release-click', { cls: 'fushi-m3e fushi-touch' }, `
+await ready(3); const b = ${plus}; const [x, y] = mid(b);
+b.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9, pointerType: 'touch', button: 0, clientX: x, clientY: y, bubbles: true, composed: true }));
+await until(() => w.__fushiTocDebug.menu(), 'menu'); b.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true })); await sleep(120);
+return w.__calls.filter((c) => c[0] === 'mineEntry').length;`, (r) => eq(r, 0, '抬手补发的 click 不制卡'));
 add('mine-menu-nothing', { setup: "window.__replies.miningDecks = { decks: [], current: null }; window.advancedMiningEnabled = false; window.__host.order = ['audio', 'mine', 'favorite']; " }, `
 await ready(3); const b = ${plus}; b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); await sleep(250);
 const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true }); b.dispatchEvent(e); await sleep(100);

@@ -14,6 +14,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/lookup/lookup_popup_panel_spec.dart';
 import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
+import 'package:fushi/src/lookup/lookup_popup_settings_port.dart';
 import 'package:fushi/src/lookup/lookup_popup_settings_service.dart';
 import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -22,7 +23,10 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/ops/settings_index.dart';
 import 'package:fushi/src/pages/implementations/lookup_popup_settings_panel.dart';
+import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -115,6 +119,7 @@ void main() {
     Size screen = const Size(1000, 700),
     Rect popup = const Rect.fromLTWH(120, 80, 440, 420),
     VoidCallback? onOpenAll,
+    bool focusNavigation = true,
   }) async {
     tester.view.physicalSize = screen * 2;
     tester.view.devicePixelRatio = 2;
@@ -142,7 +147,8 @@ void main() {
             key: _screen,
             child: MaterialApp(
               navigatorKey: appModel.navigatorKey,
-              builder: (_, Widget? child) => FushiFocusRoot(child: child!),
+              builder: (_, Widget? child) =>
+                  FushiFocusRoot(enabled: focusNavigation, child: child!),
               debugShowCheckedModeBanner: false,
               theme: theme.theme,
               home: Scaffold(
@@ -376,11 +382,43 @@ void main() {
     expect(appModel.popupDictionary.popupDictionaryColumns, before + 1);
   });
 
+  testWidgets('实验焦点导航没开（出厂默认）：Tab 走到关闭按钮，Enter 关面板', (
+    WidgetTester tester,
+  ) async {
+    await pumpPanel(tester, focusNavigation: false);
+    final Finder close = find.byKey(
+      const ValueKey<String>('lookup_popup_settings_close'),
+    );
+    bool onClose() {
+      final BuildContext? focused = FocusManager.instance.primaryFocus?.context;
+      bool inside = false;
+      focused?.visitAncestorElements((Element e) {
+        inside = e == tester.element(close);
+        return !inside;
+      });
+      return inside;
+    }
+
+    for (int i = 0; i < 40 && !onClose(); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(onClose(), isTrue, reason: '关闭按钮要在 Tab 顺序里');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('lookup_popup_settings_panel')),
+      findsNothing,
+    );
+  });
+
   testWidgets('应用外查词窗与扩展用的同一份面板：值、可选项来自设置行，写入落同一份偏好', (
     WidgetTester tester,
   ) async {
     await pumpPanel(tester);
-    final LookupPopupSettingsService service = LookupPopupSettingsService(
+    LookupPopupSettingsService service([
+      LookupPopupSurfaceGeometry geometry = const LookupPopupSurfaceGeometry(),
+    ]) => LookupPopupSettingsService(
       context: settingsIndexContext(
         tester
             .state<ConsumerState<ConsumerStatefulWidget>>(
@@ -389,12 +427,16 @@ void main() {
             .ref,
       ),
       host: const OverlayPopupPanelHost(),
+      geometry: geometry,
     );
-    Future<Map<String, Object?>?> ask(Map<String, Object?> request) async {
+    Future<Map<String, Object?>?> ask(
+      Map<String, Object?> request, {
+      LookupPopupSurfaceGeometry geometry = const LookupPopupSurfaceGeometry(),
+    }) async {
       Map<String, Object?>? reply;
       bool done = false;
       unawaited(
-        service
+        service(geometry)
             .handle(<String, Object?>{
               'screen': <String, Object?>{'width': 1280, 'height': 800},
               ...request,
@@ -462,10 +504,116 @@ void main() {
     final double width = prefs.popupMaxWidth;
     final Map<String, Object?> preview = (await ask(<String, Object?>{
       'op': 'preview',
-      'maxWidth': 700,
-      'maxHeight': 500,
+      'width': 700,
     }))!;
     expect((preview['preview']! as Map<String, Object?>)['maxWidth'], 700);
+    expect(
+      (preview['preview']! as Map<String, Object?>)['maxHeight'],
+      prefs.popupMaxHeight,
+      reason: '没拖的那一维不动',
+    );
     expect(prefs.popupMaxWidth, width, reason: '拖动途中只算图，不落库');
+
+    // 界面缩放 150%：画出来 600 宽，设置里是 400；超出上下限夹回设置行的范围。
+    const LookupPopupSurfaceGeometry zoomed = LookupPopupSurfaceGeometry(
+      uiScale: 1.5,
+    );
+    final Map<String, Object?> scaled =
+        (await ask(<String, Object?>{
+              'op': 'preview',
+              'width': 600,
+              'height': 99999,
+            }, geometry: zoomed))!['preview']!
+            as Map<String, Object?>;
+    expect(scaled['maxWidth'], 400);
+    expect(scaled['maxHeight'], 1600);
+    // 拖过预览左上角时仍然是有输入的轴，不能被当成省略该轴。
+    final Map<String, Object?> smallest =
+        (await ask(<String, Object?>{
+              'op': 'preview',
+              'width': -300,
+              'height': 0,
+            }, geometry: zoomed))!['preview']!
+            as Map<String, Object?>;
+    expect(smallest['maxWidth'], 250);
+    expect(smallest['maxHeight'], 200);
+    expect((scaled['popup']! as Map<String, Object?>)['width'], 600);
+    final Map<String, Object?> written = (await ask(<String, Object?>{
+      'op': 'write',
+      'id': 'lookup.popup_max_width',
+      'value': scaled['maxWidth'],
+    }, geometry: zoomed))!;
+    expect(prefs.popupMaxWidth, 400);
+    final Map<String, Object?> after =
+        written['preview']! as Map<String, Object?>;
+    expect((after['popup']! as Map<String, Object?>)['width'], 600);
+  });
+
+  testWidgets('跳转按钮那一行原来是开关：按 true / false 写照旧有效', (WidgetTester tester) async {
+    await pumpPanel(tester);
+    final SettingsContext settings = settingsIndexContext(
+      tester
+          .state<ConsumerState<ConsumerStatefulWidget>>(
+            find.byType(LookupPopupSettingsPanel),
+          )
+          .ref,
+    );
+    final SettingsIndexEntry entry = buildSettingsIndex(
+      settings,
+    )['lookup.popup_nav_buttons']!;
+    for (final (String raw, PopupNavDisplay want)
+        in <(String, PopupNavDisplay)>[
+          ('false', PopupNavDisplay.off),
+          ('true', PopupNavDisplay.folded),
+          ('open', PopupNavDisplay.open),
+          ('off', PopupNavDisplay.off),
+          ('on', PopupNavDisplay.folded),
+        ]) {
+      await applySettingsIndexValue(entry, settings, raw);
+      expect(prefs.popupNavDisplay, want, reason: raw);
+      await tester.pumpAndSettle();
+    }
+    await expectLater(
+      applySettingsIndexValue(entry, settings, 'sideways'),
+      throwsA(isA<CtlFailure>()),
+    );
+  });
+
+  testWidgets('开关行写的是传进来的值，写两遍同一个值不会翻回去', (WidgetTester tester) async {
+    await pumpPanel(tester);
+    final SettingsContext settings = settingsIndexContext(
+      tester
+          .state<ConsumerState<ConsumerStatefulWidget>>(
+            find.byType(LookupPopupSettingsPanel),
+          )
+          .ref,
+    );
+    final Map<String, SettingsIndexEntry> index = buildSettingsIndex(settings);
+    final Set<String> panelIds = <String>{
+      for (final LookupPopupPanelPage page in LookupPopupPanelPage.values)
+        for (final LookupPopupPanelHost host in <LookupPopupPanelHost>[
+          const AppPopupPanelHost(),
+          const OverlayPopupPanelHost(),
+        ])
+          ...lookupPopupPanelItemIds(page, host: host, prefs: prefs),
+      'lookup.dictionary_unified_style',
+      'lookup.show_expression_tags',
+      'lookup.deduplicate_pitch_accents',
+      'lookup.compact_glossaries',
+      'lookup.auto_search',
+    };
+    int checked = 0;
+    for (final String id in panelIds) {
+      final SettingsItem? item = index[id]?.item;
+      if (item is! SettingsSwitchItem) continue;
+      checked++;
+      final bool before = item.value(settings);
+      for (final bool value in <bool>[!before, !before, before, before]) {
+        await item.onChanged(settings, value);
+        await tester.pumpAndSettle();
+        expect(item.value(settings), value, reason: id);
+      }
+    }
+    expect(checked, greaterThanOrEqualTo(9));
   });
 }

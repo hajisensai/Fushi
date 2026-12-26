@@ -218,6 +218,20 @@ test('三个渲染面（页面弹窗 / 侧边栏 / 嵌套层）都经同一个�
   }
 });
 
+test('弹窗开着改设置：只有词条本身会变样的那些才重画，把手 / 列数 / 颜色只重排', () => {
+  const realm = loadRealm();
+  const base = { theme: { '--fushi-harmonic-frequency': '0', '--dict-columns': '2', '--background-color': '#fff' }, headerButtons: { pinned: ['audio'] } };
+  const changed = (patch, extra) => realm.fushiPopupContentChanged(base, { ...base, ...extra, theme: { ...base.theme, ...patch } });
+  assert.strictEqual(changed({}), false);
+  assert.strictEqual(changed({ '--dict-columns': '3', '--background-color': '#000' }), false);
+  const layoutOnly = vm.runInContext('fushiPopupDisplaySettings', realm).filter((row) => row[3]);
+  assert.ok(layoutOnly.length >= 5, '跳转按钮的各项都在只重排名单里');
+  for (const [, themeKey] of layoutOnly) assert.strictEqual(changed({ [themeKey]: '77' }), false, themeKey);
+  assert.strictEqual(changed({ '--fushi-harmonic-frequency': '1' }), true);
+  assert.strictEqual(changed({}, { headerButtons: { pinned: [] } }), true);
+  assert.strictEqual(realm.fushiPopupContentChanged(null, base), true);
+});
+
 test('Dart 描述表生成解码表，不能无声略过重复或未知类型的设置', async () => {
   const {popupDisplaySettings, syncPopupDisplaySettings} = await import('./scripts/popup-display-settings.mjs');
   const repo = path.resolve(__dirname, '..', '..');

@@ -436,9 +436,9 @@ void main() {
   // ── round-trip persistence ───────────────────────────────────────────
 
   group('round-trip persistence', () {
-    test('toggleAutoSearchEnabled round-trips through DB', () async {
+    test('setAutoSearchEnabled round-trips through DB', () async {
       expect(repo.autoSearchEnabled, true);
-      repo.toggleAutoSearchEnabled();
+      repo.setAutoSearchEnabled(!repo.autoSearchEnabled);
       await Future<void>.delayed(Duration.zero);
 
       final repo2 = PreferencesRepository(db);
@@ -621,10 +621,10 @@ void main() {
 
     test('bool toggles cycle correctly (autoSearchEnabled)', () async {
       expect(repo.autoSearchEnabled, true);
-      repo.toggleAutoSearchEnabled();
+      repo.setAutoSearchEnabled(!repo.autoSearchEnabled);
       await Future<void>.delayed(Duration.zero);
       expect(repo.autoSearchEnabled, false);
-      repo.toggleAutoSearchEnabled();
+      repo.setAutoSearchEnabled(!repo.autoSearchEnabled);
       await Future<void>.delayed(Duration.zero);
       expect(repo.autoSearchEnabled, true);
     });
@@ -928,10 +928,10 @@ void main() {
   // ── listener notifications ───────────────────────────────────────────
 
   group('listener notifications', () {
-    test('toggleAutoSearchEnabled notifies listeners', () async {
+    test('setAutoSearchEnabled notifies listeners', () async {
       int count = 0;
       repo.addListener(() => count++);
-      repo.toggleAutoSearchEnabled();
+      repo.setAutoSearchEnabled(!repo.autoSearchEnabled);
       await Future<void>.delayed(Duration.zero);
       expect(count, greaterThan(0));
     });

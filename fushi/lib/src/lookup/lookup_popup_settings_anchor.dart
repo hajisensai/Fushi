@@ -10,6 +10,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/lookup/lookup_popup_panel_spec.dart'
     show AppPopupPanelHost;
 import 'package:fushi/src/models/module_id.dart';
@@ -313,6 +314,12 @@ class _LookupPopupSettingsRoute extends PopupRoute<void> {
   Duration get transitionDuration =>
       fushiRouteMotionDuration(this, FushiMotion.short);
 
+  @override
+  void install() {
+    super.install();
+    LookupOverlayNavigator.registerPanel(this);
+  }
+
   void _close() {
     if (isCurrent) navigator?.pop();
   }
@@ -388,6 +395,7 @@ class _LookupPopupSettingsRoute extends PopupRoute<void> {
 
   @override
   void dispose() {
+    LookupOverlayNavigator.unregisterPanel(this);
     popup.dispose();
     super.dispose();
   }

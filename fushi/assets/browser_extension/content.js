@@ -3800,14 +3800,16 @@ if (typeof fushiOnPopupFontSizeChange === 'function') {
   });
 }
 
-// 弹窗里改了设置（bridge-shim.js popupSettings）：换上新主题变量，尺寸盒重算落点，词条按新设置重画。
+// 弹窗里改了设置（bridge-shim.js popupSettings）：换上新主题变量，尺寸盒重算落点；动到词条本身的才重画。
 window.__fushiOnPopupSettings = function (data) {
   if (!fushiHost || !fushiContainer) return;
+  const contentChanged = fushiPopupContentChanged(
+    fushiLastBoxTheme && { headerButtons: window.__fushiHeaderButtons, theme: fushiLastBoxTheme }, data);
   window.__fushiHeaderButtons = data.headerButtons || null;
   fushiApplyTheme(fushiContainer, data.theme, true);
   try { fushiApplyPlacement(); } catch (_) { /* 弹窗已销毁 */ }
   fushiPositionResizeGrip();
-  if (typeof window.fushiSettingsChanged === 'function') window.fushiSettingsChanged(true);
+  if (typeof window.fushiSettingsChanged === 'function') window.fushiSettingsChanged(contentChanged);
 };
 
 function fushiApplyTheme(c, theme, applyBox) {

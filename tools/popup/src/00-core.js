@@ -3499,6 +3499,17 @@ function isPopupLongPressPointer(e) {
     return e.pointerType === 'mouse' && e.button === 0;
 }
 function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
+    // 长按打开菜单后，内核随抬手补发的那次 click 不算点按。只认指针点出来的 click 事件
+    // （detail ≥ 1）：程序回点（fushiPopupMineEntryByIndex 直接调 onclick、菜单里的 node.click()）
+    // 和键盘激活不是那次抬手，照常执行。触屏长按后有的内核根本不补发 click，标记会一直留到下次按下。
+    const activate = button.onclick;
+    button.onclick = function (e) {
+        if (e && e.detail !== 0 && button.dataset.fushiSuppressClick === '1') {
+            delete button.dataset.fushiSuppressClick;
+            return undefined;
+        }
+        return activate.call(button, e);
+    };
     const active = typeof isActive === 'function' ? isActive : () => true;
     const alreadyOpen = typeof isOpen === 'function' ? isOpen : () => false;
     const invokeOpen = async (options) => {
@@ -8611,11 +8622,6 @@ function createAudioButton(entry, entryIndex) {
     const button = el('button', {
         className: 'inline-action-button audio-button',
         onclick: async () => {
-            // 长按刚弹出音频源菜单：这次抬起带来的 click 不能再播默认源。
-            if (button.dataset.fushiSuppressClick === '1') {
-                delete button.dataset.fushiSuppressClick;
-                return;
-            }
             const audioUrl = await resolveCachedAudioUrl(request, entryIndex);
             if (!audioUrl) {
                 // TODO-1251: 无音频源 → 明确「暂无发音」提示，区别于播放失败。
@@ -9541,11 +9547,6 @@ function createEntryHeader(entry, idx) {
                 // 不能跟着消失）。先读后清：无论下面哪条早退，这个意图都只作用于这一次。
                 const openChooser = mineButton.__fushiOpenChooserOnce === true;
                 mineButton.__fushiOpenChooserOnce = false;
-                // 长按刚打开过「管理」选择单：内核随后补发的这次 click 不能再当单击制一张。
-                if (!openChooser && mineButton.dataset.fushiSuppressClick === '1') {
-                    delete mineButton.dataset.fushiSuppressClick;
-                    return;
-                }
                 // 「点按先打开高级制卡」的方案按钮（反馈 riEwJuzcZl）：这一下只开对话框，确认后宿主经
                 // fushiPopupMineEntryByIndex 回点本按钮（confirmed）才真正制卡。后台那张还在写入 /
                 // 等着重试时照常走下面的分支，不再开一次对话框。
@@ -10207,7 +10208,7 @@ function fushiPopupMatchAction(cfg, pressed, inputMatches) {
 // 事件——那条路挂着弹窗动作的滚轮绑定判定（__fushiPopupWheelBindings），纯滚动直接动
 // 文档滚动元素即可。
 window.fushiPopupScrollBy = function(dy) {
-    const el = document.scrollingElement || document.documentElement;
+    const el = __fushiPopupScroller();
     __fushiYieldReadingAnchor();
     el.scrollBy(0, dy);
     return true;
@@ -10910,6 +10911,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
     } else if (!perDictCollapsed && (autoExpanded || !window.collapseDictionaries)) {
         details.open = true;
     }
+    __fushiRestoreOpen(details, __fushiViewKey(entryIdx, dictName));
 
     const summary = el('summary', { className: 'dict-label' });
     summary.appendChild(el('span', { className: 'dict-name', textContent: __fushiDictDisplayName(dictName) }));
@@ -10937,6 +10939,10 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
         }
     };
     summary.__fushiToggleSelection = toggleSelection;
+    if (__fushiKeptView && __fushiKeptView.selected.get(entryIdx) === dictName) {
+        __fushiKeptView.selected.delete(entryIdx);
+        toggleSelection();
+    }
     window.__fushiDictLongPress = (summaryEl) => {
         const toggle = summaryEl?.__fushiToggleSelection;
         if (typeof toggle !== 'function') return false;
@@ -12181,6 +12187,7 @@ async function appendKanjiStrokes(body, character) {
         paths.forEach((path, i) => path.animate?.([{ opacity: 0.12 }, { opacity: 1 }],
             { duration: 220, delay: i * 220, fill: 'backwards' }));
     });
+    __fushiRestoreOpen(diagram, 'strokes ' + character);
     diagram.appendChild(svg);
     diagram.appendChild(el('div', { textContent: 'KanjiVG · CC BY-SA 3.0' }));
     body.prepend(diagram);
@@ -12205,6 +12212,7 @@ function buildKanjiCards() {
 
     const section = el('details', { className: 'kanji-card-section glossary-group' });
     section.open = kanjiSectionInitiallyOpen(dictNames);
+    __fushiRestoreOpen(section, 'kanji');
 
     const summary = el('summary', { className: 'dict-label kanji-card-summary' });
     const label = window.i18nKanjiSection || 'Kanji';
@@ -12427,17 +12435,13 @@ window.__fushiResetPopupScroll = function() {
     __fushiNavCursor = null;
     __fushiNavFollowBottom = false;
     __fushiYieldReadingAnchor();
-    window.scrollTo(0, 0);
-    const el = document.scrollingElement || document.documentElement;
-    if (el) el.scrollTop = 0;
-    if (document.body) document.body.scrollTop = 0;
+    __fushiPopupScroller().scrollTop = 0;
 };
 
 function __fushiApplyPendingScrollTop(isFinal) {
     const y = window.__fushiPendingScrollTop || 0;
     if (!(y > 0)) return;
-    const el = document.scrollingElement || document.documentElement;
-    if (!el) return;
+    const el = __fushiPopupScroller();
     if (!isFinal && (el.scrollHeight - el.clientHeight) < y) return;
     __fushiYieldReadingAnchor();
     el.scrollTop = y;
@@ -13751,6 +13755,55 @@ function __fushiInSourceStrip(e) {
     return !!(t && typeof t.closest === 'function' && t.closest('.fushi-source-strip'));
 }
 
+// ===== 改设置时留住当前查词的状态 =====
+// 换词的渲染一切从头开始；改设置的重渲染（fushiSettingsChanged）还是同一个词，用户手动开合过的
+// 词典、长按选中的词典、选过的发音要留着，句子草稿与滚动位置也不动。下一轮渲染建到哪张卡就把它的
+// 那一份取走，没被取走的（尾批还没建到就又改了一次设置）并进下一份快照。
+let __fushiKeptView = null;
+let __fushiKeptViewNext = null;
+let __fushiRenderedAudioSources = '';
+
+function __fushiViewKey(entryIdx, dictName) {
+    return entryIdx + ' ' + dictName;
+}
+
+// 开合的卡建好默认状态后调：记下默认值（和它不同才算用户动过），再套上留住的状态。
+function __fushiRestoreOpen(details, key) {
+    details.__fushiViewKey = key;
+    details.__fushiDefaultOpen = details.open === true;
+    if (!__fushiKeptView || !__fushiKeptView.open.has(key)) return;
+    details.open = __fushiKeptView.open.get(key);
+    __fushiKeptView.open.delete(key);
+}
+
+function __fushiSnapshotView() {
+    const view = {
+        open: new Map(__fushiKeptView ? __fushiKeptView.open : []),
+        selected: new Map(__fushiKeptView ? __fushiKeptView.selected : []),
+    };
+    const container = __fushiContainer();
+    if (container) {
+        for (const details of container.querySelectorAll('details')) {
+            if (details.__fushiViewKey === undefined) continue;
+            if (details.open !== details.__fushiDefaultOpen) view.open.set(details.__fushiViewKey, details.open);
+        }
+    }
+    for (const [idx, selected] of Object.entries(selectedDictionaries)) {
+        view.selected.set(Number(idx), selected.name);
+    }
+    return view;
+}
+
+// 当前查词原样重画一遍（设置变了）。面板整页盖着时滚动位置由面板记着，这里不碰。
+function __fushiRerenderKeepingView() {
+    __fushiKeptViewNext = __fushiSnapshotView();
+    window.resetSelectedDictionaries();
+    if (!__fushiSettingsIsOpen()) {
+        window.__fushiPendingScrollTop = window.__fushiPendingScrollTop || __fushiPopupScroller().scrollTop;
+    }
+    window.renderPopup();
+}
+
 window.renderPopup = function() {
     // 新的一次渲染 = 新的查词（或换了词条）：「有没有录到声音」重新问宿主。
     __fushiResetCrossAppAudioProbe();
@@ -13787,13 +13840,17 @@ window.renderPopup = function() {
     // returned before advancing this generation, so an old multi-entry timer
     // could append stale cards into the freshly-rendered empty state.
     const gen = ++window._renderGeneration;
+    __fushiKeptView = __fushiKeptViewNext;
+    __fushiKeptViewNext = null;
     __fushiResetRelazy();
     // 单色 SVG 外字的着色色值（dict-media.js fushiDictMediaInk）按本轮主题重新取。
     if (typeof fushiResetDictMediaInk === 'function') fushiResetDictMediaInk();
     // 上一轮解析出的单词音频 URL 随换代作废：音频源设置可能已改（BUG-6162）。
     resetAudioUrlCache();
-    // 上一轮明确选过的发音只属于上一轮的词。
-    resetSelectedWordAudio();
+    // 上一轮明确选过的发音只属于上一轮的词；改设置的重渲染还是这个词，除非音频源本身改了。
+    const audioSourcesKey = JSON.stringify(window.audioSources || null);
+    if (!__fushiKeptView || audioSourcesKey !== __fushiRenderedAudioSources) resetSelectedWordAudio();
+    __fushiRenderedAudioSources = audioSourcesKey;
     // 换词重渲染：上一个词的音频源菜单随旧 DOM 作废。
     if (typeof closeAudioSourceMenu === 'function') closeAudioSourceMenu(false);
     // 灯箱挂在 __fushiOverlayParent()（词条容器之外），换 innerHTML 摘不掉它：上一个词的

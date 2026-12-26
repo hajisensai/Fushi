@@ -911,8 +911,8 @@ class PreferencesRepository extends ChangeNotifier
 
   bool get autoSearchEnabled => prefOf<bool>('auto_search', true);
 
-  void toggleAutoSearchEnabled() async {
-    await setPref('auto_search', !autoSearchEnabled);
+  Future<void> setAutoSearchEnabled(bool value) async {
+    await setPref('auto_search', value);
     notifyListeners();
   }
 
@@ -2218,10 +2218,11 @@ class PreferencesRepository extends ChangeNotifier
       : PopupNavDisplay.folded;
 
   Future<void> setPopupNavDisplay(PopupNavDisplay value) async {
-    await setPref('popup_nav_buttons', value != PopupNavDisplay.off);
-    if (value != PopupNavDisplay.off) {
-      await set(kPopupNavAlwaysOpenPref, value == PopupNavDisplay.open);
-    }
+    await setPrefs(<String, dynamic>{
+      'popup_nav_buttons': value != PopupNavDisplay.off,
+      if (value != PopupNavDisplay.off)
+        kPopupNavAlwaysOpenPref.name: value == PopupNavDisplay.open,
+    });
     notifyListeners();
   }
 
@@ -6040,29 +6041,29 @@ class PreferencesRepository extends ChangeNotifier
   bool get deduplicatePitchAccents =>
       prefOf<bool>('deduplicate_pitch_accents', true);
 
-  void toggleDeduplicatePitchAccents() async {
-    await setPref('deduplicate_pitch_accents', !deduplicatePitchAccents);
+  Future<void> setDeduplicatePitchAccents(bool value) async {
+    await setPref('deduplicate_pitch_accents', value);
     notifyListeners();
   }
 
   bool get harmonicFrequency => prefOf<bool>('harmonic_frequency', true);
 
-  void toggleHarmonicFrequency() async {
-    await setPref('harmonic_frequency', !harmonicFrequency);
+  Future<void> setHarmonicFrequency(bool value) async {
+    await setPref('harmonic_frequency', value);
     notifyListeners();
   }
 
   bool get showExpressionTags => prefOf<bool>('show_expression_tags', false);
 
-  void toggleShowExpressionTags() async {
-    await setPref('show_expression_tags', !showExpressionTags);
+  Future<void> setShowExpressionTags(bool value) async {
+    await setPref('show_expression_tags', value);
     notifyListeners();
   }
 
   bool get collapseDictionaries => prefOf<bool>('collapse_dictionaries', true);
 
-  void toggleCollapseDictionaries() async {
-    await setPref('collapse_dictionaries', !collapseDictionaries);
+  Future<void> setCollapseDictionaries(bool value) async {
+    await setPref('collapse_dictionaries', value);
     notifyListeners();
   }
 
@@ -6096,8 +6097,8 @@ class PreferencesRepository extends ChangeNotifier
   // 保持现状（Android 那边默认 true，但改默认会让所有存量用户的弹窗观感突变）。
   bool get compactGlossaries => prefOf<bool>('popup_compact_glossaries', false);
 
-  void toggleCompactGlossaries() async {
-    await setPref('popup_compact_glossaries', !compactGlossaries);
+  Future<void> setCompactGlossaries(bool value) async {
+    await setPref('popup_compact_glossaries', value);
     notifyListeners();
   }
 
@@ -6108,8 +6109,8 @@ class PreferencesRepository extends ChangeNotifier
   bool get dictionaryUnifiedStyle =>
       prefOf<bool>('popup_dictionary_unified_style', false);
 
-  void toggleDictionaryUnifiedStyle() async {
-    await setPref('popup_dictionary_unified_style', !dictionaryUnifiedStyle);
+  Future<void> setDictionaryUnifiedStyle(bool value) async {
+    await setPref('popup_dictionary_unified_style', value);
     notifyListeners();
   }
 

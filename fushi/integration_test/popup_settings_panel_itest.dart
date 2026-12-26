@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/lookup/lookup_popup_panel_spec.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -23,7 +24,6 @@ import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'helpers/focus_driver.dart';
-import 'helpers/library_fixture.dart' show readyAppModel;
 import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
@@ -42,7 +42,8 @@ void main() {
     expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
     await tester.pump(const Duration(seconds: 2));
 
-    final AppModel appModel = await readyAppModel(tester);
+    // 真 App 的隔离配置默认拦截 Tab，先启用键盘焦点导航再走面板。
+    final AppModel appModel = await enableFocusNavigation(tester);
     expect(await _seedDictionary(tester, appModel), isTrue);
     final PreferencesRepository prefs = appModel.prefsRepo;
     final PopupNavDisplay oldDisplay = prefs.popupNavDisplay;
@@ -173,8 +174,9 @@ void main() {
     );
 
     // ④ 关面板：弹窗、当前查词、滚动位置都在。
+    // 关闭按钮自己的焦点节点不外露，Tab 走过去（requestFocusInside 找不到节点会退到祖先上）。
     expect(
-      await driver.requestFocusInside(
+      await driver.focusWidget(
         find.byKey(const ValueKey<String>('lookup_popup_settings_close')),
       ),
       isTrue,
@@ -190,6 +192,26 @@ void main() {
       reason: '改设置只重排，不重新渲染，也不回到顶部',
     );
     await _shotPopup(page, 'panel-06-closed');
+
+    // ⑤ 再打开，焦点在弹窗里按 Esc：只关面板，弹窗还在。弹窗的按键桥只认真键（isTrusted），这里从
+    // 它回传给 app 的那一步开始走。
+    await page.debugEvaluateTopPopup(
+      "document.querySelector('.entry-header.is-active .head-more').click(); true",
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await page.debugEvaluateTopPopup(
+      "document.querySelector('.fushi-more-menu .fushi-more-settings').click(); true",
+    );
+    expect(await _waitFor(tester, () => panel.evaluate().isNotEmpty), isTrue);
+    await tester.pump(const Duration(seconds: 1));
+    await page.debugEvaluateTopPopup(
+      "window.flutter_inappwebview.callHandler('${PopupBridge.hostInputToken.wireName}', 'Escape'); true",
+    );
+    expect(await _waitFor(tester, () => panel.evaluate().isEmpty), isTrue);
+    await tester.pump(const Duration(seconds: 1));
+    expect(page.debugPopupStackShape.depth, 1, reason: 'Esc 先关面板，不连弹窗一起关');
+    expect(identical(page.debugTopPopupWebViewState, webView), isTrue);
+    await _shotPopup(page, 'panel-07-escape');
 
     page.debugClosePopup();
     await tester.pump(const Duration(seconds: 1));

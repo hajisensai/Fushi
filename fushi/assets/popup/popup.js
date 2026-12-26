@@ -3499,6 +3499,17 @@ function isPopupLongPressPointer(e) {
     return e.pointerType === 'mouse' && e.button === 0;
 }
 function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
+    // 长按打开菜单后，内核随抬手补发的那次 click 不算点按。只认指针点出来的 click 事件
+    // （detail ≥ 1）：程序回点（fushiPopupMineEntryByIndex 直接调 onclick、菜单里的 node.click()）
+    // 和键盘激活不是那次抬手，照常执行。触屏长按后有的内核根本不补发 click，标记会一直留到下次按下。
+    const activate = button.onclick;
+    button.onclick = function (e) {
+        if (e && e.detail !== 0 && button.dataset.fushiSuppressClick === '1') {
+            delete button.dataset.fushiSuppressClick;
+            return undefined;
+        }
+        return activate.call(button, e);
+    };
     const active = typeof isActive === 'function' ? isActive : () => true;
     const alreadyOpen = typeof isOpen === 'function' ? isOpen : () => false;
     const invokeOpen = async (options) => {
@@ -8611,11 +8622,6 @@ function createAudioButton(entry, entryIndex) {
     const button = el('button', {
         className: 'inline-action-button audio-button',
         onclick: async () => {
-            // 长按刚弹出音频源菜单：这次抬起带来的 click 不能再播默认源。
-            if (button.dataset.fushiSuppressClick === '1') {
-                delete button.dataset.fushiSuppressClick;
-                return;
-            }
             const audioUrl = await resolveCachedAudioUrl(request, entryIndex);
             if (!audioUrl) {
                 // TODO-1251: 无音频源 → 明确「暂无发音」提示，区别于播放失败。
@@ -9541,11 +9547,6 @@ function createEntryHeader(entry, idx) {
                 // 不能跟着消失）。先读后清：无论下面哪条早退，这个意图都只作用于这一次。
                 const openChooser = mineButton.__fushiOpenChooserOnce === true;
                 mineButton.__fushiOpenChooserOnce = false;
-                // 长按刚打开过「管理」选择单：内核随后补发的这次 click 不能再当单击制一张。
-                if (!openChooser && mineButton.dataset.fushiSuppressClick === '1') {
-                    delete mineButton.dataset.fushiSuppressClick;
-                    return;
-                }
                 // 「点按先打开高级制卡」的方案按钮（反馈 riEwJuzcZl）：这一下只开对话框，确认后宿主经
                 // fushiPopupMineEntryByIndex 回点本按钮（confirmed）才真正制卡。后台那张还在写入 /
                 // 等着重试时照常走下面的分支，不再开一次对话框。
@@ -10207,7 +10208,7 @@ function fushiPopupMatchAction(cfg, pressed, inputMatches) {
 // 事件——那条路挂着弹窗动作的滚轮绑定判定（__fushiPopupWheelBindings），纯滚动直接动
 // 文档滚动元素即可。
 window.fushiPopupScrollBy = function(dy) {
-    const el = document.scrollingElement || document.documentElement;
+    const el = __fushiPopupScroller();
     __fushiYieldReadingAnchor();
     el.scrollBy(0, dy);
     return true;
@@ -10910,6 +10911,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
     } else if (!perDictCollapsed && (autoExpanded || !window.collapseDictionaries)) {
         details.open = true;
     }
+    __fushiRestoreOpen(details, __fushiViewKey(entryIdx, dictName));
 
     const summary = el('summary', { className: 'dict-label' });
     summary.appendChild(el('span', { className: 'dict-name', textContent: __fushiDictDisplayName(dictName) }));
@@ -10937,6 +10939,10 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
         }
     };
     summary.__fushiToggleSelection = toggleSelection;
+    if (__fushiKeptView && __fushiKeptView.selected.get(entryIdx) === dictName) {
+        __fushiKeptView.selected.delete(entryIdx);
+        toggleSelection();
+    }
     window.__fushiDictLongPress = (summaryEl) => {
         const toggle = summaryEl?.__fushiToggleSelection;
         if (typeof toggle !== 'function') return false;
@@ -12181,6 +12187,7 @@ async function appendKanjiStrokes(body, character) {
         paths.forEach((path, i) => path.animate?.([{ opacity: 0.12 }, { opacity: 1 }],
             { duration: 220, delay: i * 220, fill: 'backwards' }));
     });
+    __fushiRestoreOpen(diagram, 'strokes ' + character);
     diagram.appendChild(svg);
     diagram.appendChild(el('div', { textContent: 'KanjiVG · CC BY-SA 3.0' }));
     body.prepend(diagram);
@@ -12205,6 +12212,7 @@ function buildKanjiCards() {
 
     const section = el('details', { className: 'kanji-card-section glossary-group' });
     section.open = kanjiSectionInitiallyOpen(dictNames);
+    __fushiRestoreOpen(section, 'kanji');
 
     const summary = el('summary', { className: 'dict-label kanji-card-summary' });
     const label = window.i18nKanjiSection || 'Kanji';
@@ -12427,17 +12435,13 @@ window.__fushiResetPopupScroll = function() {
     __fushiNavCursor = null;
     __fushiNavFollowBottom = false;
     __fushiYieldReadingAnchor();
-    window.scrollTo(0, 0);
-    const el = document.scrollingElement || document.documentElement;
-    if (el) el.scrollTop = 0;
-    if (document.body) document.body.scrollTop = 0;
+    __fushiPopupScroller().scrollTop = 0;
 };
 
 function __fushiApplyPendingScrollTop(isFinal) {
     const y = window.__fushiPendingScrollTop || 0;
     if (!(y > 0)) return;
-    const el = document.scrollingElement || document.documentElement;
-    if (!el) return;
+    const el = __fushiPopupScroller();
     if (!isFinal && (el.scrollHeight - el.clientHeight) < y) return;
     __fushiYieldReadingAnchor();
     el.scrollTop = y;
@@ -13751,6 +13755,55 @@ function __fushiInSourceStrip(e) {
     return !!(t && typeof t.closest === 'function' && t.closest('.fushi-source-strip'));
 }
 
+// ===== 改设置时留住当前查词的状态 =====
+// 换词的渲染一切从头开始；改设置的重渲染（fushiSettingsChanged）还是同一个词，用户手动开合过的
+// 词典、长按选中的词典、选过的发音要留着，句子草稿与滚动位置也不动。下一轮渲染建到哪张卡就把它的
+// 那一份取走，没被取走的（尾批还没建到就又改了一次设置）并进下一份快照。
+let __fushiKeptView = null;
+let __fushiKeptViewNext = null;
+let __fushiRenderedAudioSources = '';
+
+function __fushiViewKey(entryIdx, dictName) {
+    return entryIdx + ' ' + dictName;
+}
+
+// 开合的卡建好默认状态后调：记下默认值（和它不同才算用户动过），再套上留住的状态。
+function __fushiRestoreOpen(details, key) {
+    details.__fushiViewKey = key;
+    details.__fushiDefaultOpen = details.open === true;
+    if (!__fushiKeptView || !__fushiKeptView.open.has(key)) return;
+    details.open = __fushiKeptView.open.get(key);
+    __fushiKeptView.open.delete(key);
+}
+
+function __fushiSnapshotView() {
+    const view = {
+        open: new Map(__fushiKeptView ? __fushiKeptView.open : []),
+        selected: new Map(__fushiKeptView ? __fushiKeptView.selected : []),
+    };
+    const container = __fushiContainer();
+    if (container) {
+        for (const details of container.querySelectorAll('details')) {
+            if (details.__fushiViewKey === undefined) continue;
+            if (details.open !== details.__fushiDefaultOpen) view.open.set(details.__fushiViewKey, details.open);
+        }
+    }
+    for (const [idx, selected] of Object.entries(selectedDictionaries)) {
+        view.selected.set(Number(idx), selected.name);
+    }
+    return view;
+}
+
+// 当前查词原样重画一遍（设置变了）。面板整页盖着时滚动位置由面板记着，这里不碰。
+function __fushiRerenderKeepingView() {
+    __fushiKeptViewNext = __fushiSnapshotView();
+    window.resetSelectedDictionaries();
+    if (!__fushiSettingsIsOpen()) {
+        window.__fushiPendingScrollTop = window.__fushiPendingScrollTop || __fushiPopupScroller().scrollTop;
+    }
+    window.renderPopup();
+}
+
 window.renderPopup = function() {
     // 新的一次渲染 = 新的查词（或换了词条）：「有没有录到声音」重新问宿主。
     __fushiResetCrossAppAudioProbe();
@@ -13787,13 +13840,17 @@ window.renderPopup = function() {
     // returned before advancing this generation, so an old multi-entry timer
     // could append stale cards into the freshly-rendered empty state.
     const gen = ++window._renderGeneration;
+    __fushiKeptView = __fushiKeptViewNext;
+    __fushiKeptViewNext = null;
     __fushiResetRelazy();
     // 单色 SVG 外字的着色色值（dict-media.js fushiDictMediaInk）按本轮主题重新取。
     if (typeof fushiResetDictMediaInk === 'function') fushiResetDictMediaInk();
     // 上一轮解析出的单词音频 URL 随换代作废：音频源设置可能已改（BUG-6162）。
     resetAudioUrlCache();
-    // 上一轮明确选过的发音只属于上一轮的词。
-    resetSelectedWordAudio();
+    // 上一轮明确选过的发音只属于上一轮的词；改设置的重渲染还是这个词，除非音频源本身改了。
+    const audioSourcesKey = JSON.stringify(window.audioSources || null);
+    if (!__fushiKeptView || audioSourcesKey !== __fushiRenderedAudioSources) resetSelectedWordAudio();
+    __fushiRenderedAudioSources = audioSourcesKey;
     // 换词重渲染：上一个词的音频源菜单随旧 DOM 作废。
     if (typeof closeAudioSourceMenu === 'function') closeAudioSourceMenu(false);
     // 灯箱挂在 __fushiOverlayParent()（词条容器之外），换 innerHTML 摘不掉它：上一个词的
@@ -16635,7 +16692,11 @@ async function __fushiOpenMineMenu(button) {
 // 新的面板，弹窗按新设置重画。
 //
 // 面板开着时词条仍在底下（藏起来、不销毁）：关掉就回到原来的词、原来的滚动位置。
-var __fushiSettings = null; // { node, data, page, scrollTop, anchor, restoreFocus }
+// { node, data, page, scrollTop, anchor, pending, holds, reply, refused }：
+//   data    画着的面板。控件一动就先改这里，连着点第二下从新值算起；
+//   pending 还没回来的写入；holds 正按着的滑杆 / 正拖着的按钮和圆点。两样都没有了才按宿主最后
+//           一次的回包整块重画——中途重画会退回旧值，或者把手底下的控件换掉。
+var __fushiSettings = null;
 var __fushiSettingsWrites = Promise.resolve();
 
 // 'embed' = 面板由这里画；'app' = 只接写值；其它 = 这个宿主改不了设置。
@@ -16665,36 +16726,77 @@ function __fushiSettingsScreen() {
 }
 
 function __fushiAskSettings(request) {
+    // scale：扩展弹窗整个按 CSS zoom 放大，偏好里的一个像素画出来是 scale 个；应用外查词窗的比例
+    // 宿主自己知道。
     return Promise.resolve(__fushiPopupBridge.callHandler('popupSettings',
-        Object.assign({ screen: __fushiSettingsScreen() }, request)));
+        Object.assign({ screen: __fushiSettingsScreen() },
+            window.__fushiRoot ? { scale: __fushiPopupContentZoom() } : null, request)));
 }
 
 // 改一项。按先后顺序写，回来的面板总是最后一次写入之后的样子。
 function __fushiWritePopupSetting(id, value) {
+    const state = __fushiSettings;
+    if (state) state.pending++;
     __fushiSettingsWrites = __fushiSettingsWrites
         .then(() => __fushiAskSettings({ op: 'write', id, value }))
-        .then((reply) => {
-            if (__fushiSettings && reply && reply.pages) __fushiSettings.data = reply;
-            // 写不进去（宿主回 null）也重画一遍：控件回到真正生效的值。
-            if (__fushiSettings) __fushiRenderSettings();
-        }, (e) => {
+        .catch((e) => {
             window.__fushiReportCaughtError('popupSettings', e);
+            return null;
+        })
+        .then((reply) => {
+            if (!state || __fushiSettings !== state) return undefined;
+            state.pending--;
+            if (reply && reply.pages) state.reply = reply;
+            else state.refused = true;
+            return __fushiSettleSettings();
         });
     return __fushiSettingsWrites;
 }
 
-// 宿主改过设置之后调：[contentChanged] = 词条本身要换样子（按钮、折叠、词频……），重渲染并留在
-// 原来的滚动位置；否则只重排列数和跳转按钮。
+// 写入都回来了、手也松开了：按宿主最后说的样子重画。有写不进去的（宿主回 null）先重读一份，
+// 控件回到真正生效的值。
+async function __fushiSettleSettings() {
+    const state = __fushiSettings;
+    const idle = () => __fushiSettings === state && !state.pending && !state.holds;
+    if (!state || !idle() || !(state.reply || state.refused)) return;
+    if (state.refused) {
+        state.refused = false;
+        const fresh = await __fushiAskSettings({ op: 'read' }).catch((e) => {
+            window.__fushiReportCaughtError('popupSettings', e);
+            return null;
+        });
+        if (fresh && fresh.pages) state.reply = fresh;
+        if (!idle() || !state.reply) return;
+    }
+    state.data = state.reply;
+    state.reply = null;
+    __fushiRenderSettings();
+}
+
+// 手按在控件上的这段时间不重画；返回松手。
+function __fushiHoldSettings() {
+    const state = __fushiSettings;
+    let held = true;
+    state.holds++;
+    return () => {
+        if (!held) return;
+        held = false;
+        state.holds--;
+        void __fushiSettleSettings();
+    };
+}
+
+// 宿主改过设置之后调（三个宿主同一条路）：[contentChanged] = 词条本身要换样子（按钮、折叠、词频……），
+// 当前查词原样重画；否则只重排列数和跳转按钮。
 window.fushiSettingsChanged = function (contentChanged) {
     if (!contentChanged) {
         window.fushiRelayoutDictionaries();
         __fushiNavUpdate();
-        return;
+    } else {
+        __fushiRerenderKeepingView();
     }
-    const scroller = __fushiPopupScroller();
-    if (!__fushiSettings) window.__fushiPendingScrollTop = scroller ? scroller.scrollTop : 0;
-    if (typeof window.resetSelectedDictionaries === 'function') window.resetSelectedDictionaries();
-    window.renderPopup();
+    // 缩小图照弹窗此刻的列数、把手画；还有写入没回来的由 __fushiSettleSettings 一起画。
+    if (__fushiSettings && !__fushiSettings.pending && !__fushiSettings.holds) __fushiRenderSettings();
 };
 
 // ---------- 开关 ----------
@@ -16722,12 +16824,15 @@ async function __fushiOpenSettings(anchor) {
         __fushiCloseSettings();
     });
     const scroller = __fushiPopupScroller();
-    __fushiSettings = { node, data, page: 'buttons', scrollTop: scroller ? scroller.scrollTop : 0, anchor };
+    __fushiSettings = { node, data, page: 'buttons',
+        scrollTop: window.__fushiPendingScrollTop || scroller.scrollTop, anchor,
+        pending: 0, holds: 0, reply: null, refused: false };
+    window.__fushiPendingScrollTop = 0;
     window.__fushiPopupModalDepth = (window.__fushiPopupModalDepth || 0) + 1;
     container.parentNode.insertBefore(node, container);
     container.classList.add('fushi-settings-open');
     __fushiRenderSettings();
-    if (scroller) scroller.scrollTop = 0;
+    scroller.scrollTop = 0;
     __fushiNavUpdate();
     const first = node.querySelector('button');
     if (first) first.focus({ preventScroll: true });
@@ -16745,8 +16850,9 @@ function __fushiCloseSettings() {
     if (container) container.classList.remove('fushi-settings-open');
     window.fushiRelayoutDictionaries();
     __fushiNavUpdate();
-    const scroller = __fushiPopupScroller();
-    if (scroller) scroller.scrollTop = state.scrollTop;
+    __fushiPopupScroller().scrollTop = state.scrollTop;
+    // 改完设置的词条还没全画出来，此刻可能不够高：画够了再回到这里。
+    if (window._renderInProgress) window.__fushiPendingScrollTop = state.scrollTop;
     if (state.anchor && state.anchor.isConnected) {
         try { state.anchor.focus({ preventScroll: true }); } catch (_) { /* no-op */ }
         __fushiHideButtonTip({ pinned: true });
@@ -16790,8 +16896,7 @@ function __fushiRenderSettings() {
         tab.addEventListener('click', () => {
             __fushiSettings.page = p.id;
             __fushiRenderSettings();
-            const scroller = __fushiPopupScroller();
-            if (scroller) scroller.scrollTop = 0;
+            __fushiPopupScroller().scrollTop = 0;
         });
         tabs.appendChild(tab);
     }
@@ -16866,6 +16971,7 @@ function __fushiSettingsSwitch(item) {
     button.addEventListener('click', () => {
         const next = button.getAttribute('aria-checked') !== 'true';
         button.setAttribute('aria-checked', next ? 'true' : 'false');
+        item.value = next;
         __fushiWritePopupSetting(item.id, next);
     });
     return [button];
@@ -16883,6 +16989,7 @@ function __fushiSettingsChoice(item) {
         button.dataset.focusKey = item.id + '=' + option.value;
         button.addEventListener('click', () => {
             for (const other of group.children) other.setAttribute('aria-checked', other === button ? 'true' : 'false');
+            item.value = option.value;
             __fushiWritePopupSetting(item.id, option.value);
         });
         group.appendChild(button);
@@ -16909,7 +17016,39 @@ function __fushiSettingsSlider(item, text) {
     };
     range.addEventListener('input', show);
     // 松手才写：拖动途中每一格都重画弹窗没有意义。
-    range.addEventListener('change', () => __fushiWritePopupSetting(item.id, Number(range.value)));
+    let release = null;
+    let pointerId = null;
+    const letGo = () => {
+        window.removeEventListener('pointerup', up, true);
+        window.removeEventListener('pointercancel', up, true);
+        if (release) release();
+        release = null;
+        pointerId = null;
+    };
+    range.addEventListener('change', () => {
+        item.value = Number(range.value);
+        __fushiWritePopupSetting(item.id, item.value);
+        letGo();
+    });
+    // change 排在 pointerup 之后：值动过就等它来放手，没动过不会有 change。
+    const up = (event) => {
+        if (event.pointerId !== pointerId) return;
+        // 手势被系统取消时可能没有 change，撤销未提交的拖动并释放面板刷新。
+        if (event.type === 'pointercancel') {
+            range.value = String(item.value);
+            show();
+            letGo();
+        } else if (Number(range.value) === Number(item.value)) {
+            letGo();
+        }
+    };
+    range.addEventListener('pointerdown', (event) => {
+        if (release) return;
+        pointerId = event.pointerId;
+        release = __fushiHoldSettings();
+        window.addEventListener('pointerup', up, true);
+        window.addEventListener('pointercancel', up, true);
+    });
     show();
     text.classList.add('has-value');
     text.insertBefore(readout, text.children[1] || null);
@@ -16922,14 +17061,20 @@ function __fushiSettingsStepper(item) {
         let next = Number(item.value) + dir;
         if (item.min !== undefined) next = Math.max(Math.max(1, item.min), next);
         if (item.max !== undefined) next = Math.min(item.max, next);
+        item.value = next;
+        show();
         __fushiWritePopupSetting(item.id, next);
     };
     const less = __fushiSettingsIconButton('remove', item.title + ' −', step(-1));
     const more = __fushiSettingsIconButton('add', item.title + ' +', step(1));
     less.dataset.focusKey = item.id + '-';
     more.dataset.focusKey = item.id + '+';
-    const value = String(Math.round(Number(item.value) * 100) / 100) + (item.suffix ? ' ' + item.suffix : '');
-    box.append(less, el('span', { className: 'fushi-settings-value', textContent: value }), more);
+    const readout = el('span', { className: 'fushi-settings-value' });
+    const show = () => {
+        readout.textContent = String(Math.round(Number(item.value) * 100) / 100) + (item.suffix ? ' ' + item.suffix : '');
+    };
+    show();
+    box.append(less, readout, more);
     return [box];
 }
 
@@ -16950,6 +17095,13 @@ function __fushiSettingsZones(zones) {
 }
 
 function __fushiPlaceHeadButton(slot, tier, before) {
+    const { zones } = __fushiSettings.data.pages.find((p) => p.zones);
+    const from = zones.find((z) => z.buttons.some((b) => b.slot === slot));
+    const [button] = from.buttons.splice(from.buttons.findIndex((b) => b.slot === slot), 1);
+    const to = zones.find((z) => z.tier === tier).buttons;
+    const at = before ? to.findIndex((b) => b.slot === before) : -1;
+    to.splice(at < 0 ? to.length : at, 0, button);
+    __fushiRenderSettings();
     __fushiWritePopupSetting('card_creation.popup_buttons.list', { slot, tier, before: before || null });
 }
 
@@ -16998,6 +17150,7 @@ function __fushiSettingsDragChip(e, chip, tiers) {
     const { clientX, clientY, pointerId } = e;
     const node = __fushiSettings.node;
     let target = null;
+    const release = __fushiHoldSettings();
     const mark = el('span', { className: 'fushi-settings-drop' });
     const move = (ev) => {
         if (ev.pointerId !== pointerId) return;
@@ -17023,12 +17176,14 @@ function __fushiSettingsDragChip(e, chip, tiers) {
         chip.classList.remove('is-dragging');
         chip.style.transform = '';
         mark.remove();
-        if (chip.dataset.dragged !== '1') return;
-        // 紧随其后的 click 不算点按；它没来（松手在别处）也别把下一次点按吃掉。
-        setTimeout(() => { chip.dataset.dragged = ''; }, 0);
-        if (ev.type === 'pointerup' && target) {
-            __fushiPlaceHeadButton(chip.dataset.slot, target.tier, target.before ? target.before.dataset.slot : null);
+        if (chip.dataset.dragged === '1') {
+            // 紧随其后的 click 不算点按；它没来（松手在别处）也别把下一次点按吃掉。
+            setTimeout(() => { chip.dataset.dragged = ''; }, 0);
+            if (ev.type === 'pointerup' && target) {
+                __fushiPlaceHeadButton(chip.dataset.slot, target.tier, target.before ? target.before.dataset.slot : null);
+            }
         }
+        release();
     };
     window.addEventListener('pointermove', move, true);
     window.addEventListener('pointerup', end, true);
@@ -17081,7 +17236,7 @@ function __fushiSettingsPreview(data) {
         put(word, p.word);
         put(popup, p.popup);
         // 弹窗缩窄到放不下那么多列时，真弹窗会减列，图里也跟着减。
-        const fits = Math.max(1, Math.floor(p.popup.width / __fushiDictColumnFloor()));
+        const fits = Math.max(1, Math.floor(p.popup.width / __fushiPopupContentZoom() / __fushiDictColumnFloor()));
         popup.querySelectorAll('.fushi-settings-mini-body > span').forEach((column, i) => {
             column.style.display = i < fits ? '' : 'none';
         });
@@ -17092,40 +17247,57 @@ function __fushiSettingsPreview(data) {
     return wrap;
 }
 
+// 拖出来的大小按画出来的像素交给宿主：换成设置里的数、夹到设置行的上下限、量落点都在宿主那边，和真
+// 弹窗同一套。只动真正拖过的那一维——上限可能比屏幕还大，只上下拖时不能顺手把宽度改成此刻画出来的宽。
 function __fushiSettingsDragSize(e, data, scaleOf, place) {
     if (e.button > 0) return;
     e.preventDefault();
     const start = data.preview;
     const zoom = __fushiPopupContentZoom();
-    let next = null;
-    let asking = false;
+    const release = __fushiHoldSettings();
+    const want = {};
+    let wide = false;
+    let tall = false;
+    let shown = start;
+    let asking = null;
+    let asked = '';
     const ask = async () => {
-        if (asking) return;
-        asking = true;
-        let shown = null;
-        while (next && next !== shown) {
-            shown = next;
-            const reply = await __fushiAskSettings(Object.assign({ op: 'preview' }, shown));
-            if (reply && reply.preview) place(reply.preview);
+        while (JSON.stringify(want) !== asked) {
+            asked = JSON.stringify(want);
+            const reply = await __fushiAskSettings(Object.assign({ op: 'preview' }, want));
+            if (reply && reply.preview) {
+                shown = reply.preview;
+                place(shown);
+            }
         }
-        asking = false;
+        asking = null;
     };
     const move = (ev) => {
+        const dx = ev.clientX - e.clientX;
+        const dy = ev.clientY - e.clientY;
+        wide = wide || Math.abs(dx) >= NAV_DRAG_SLOP;
+        tall = tall || Math.abs(dy) >= NAV_DRAG_SLOP;
         const k = scaleOf() * zoom;
-        // 从画出来的大小起拖：上限可能比屏幕还大，拖动要立刻看得到变化。
-        next = {
-            maxWidth: Math.max(250, Math.round(start.popup.width + (ev.clientX - e.clientX) / k)),
-            maxHeight: Math.max(200, Math.round(start.popup.height + (ev.clientY - e.clientY) / k)),
-        };
-        ask();
+        // 从画出来的大小起拖：拖动要立刻看得到变化。
+        if (wide) want.width = start.popup.width + dx / k;
+        if (tall) want.height = start.popup.height + dy / k;
+        if ((wide || tall) && !asking) asking = ask();
     };
-    const end = (ev) => {
+    const end = async (ev) => {
         window.removeEventListener('pointermove', move, true);
         window.removeEventListener('pointerup', end, true);
         window.removeEventListener('pointercancel', end, true);
-        if (!next || ev.type !== 'pointerup') { place(start); return; }
-        __fushiWritePopupSetting(data.size.widthId, next.maxWidth);
-        __fushiWritePopupSetting(data.size.heightId, next.maxHeight);
+        try {
+            await asking;
+            if (ev.type !== 'pointerup') { place(start); return; }
+            if (wide) __fushiWritePopupSetting(data.size.widthId, shown.maxWidth);
+            if (tall) __fushiWritePopupSetting(data.size.heightId, shown.maxHeight);
+        } catch (err) {
+            window.__fushiReportCaughtError('popupSettings', err);
+            place(start);
+        } finally {
+            release();
+        }
     };
     window.addEventListener('pointermove', move, true);
     window.addEventListener('pointerup', end, true);

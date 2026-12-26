@@ -204,6 +204,7 @@ bool maybeHandleOverlayDeferredBridge({
   OverlayLookupMined? onLookupMined,
   LookupPopupSettingsSurface settingsSurface =
       LookupPopupSettingsSurface.overlay,
+  LookupPopupSurfaceGeometry? Function()? settingsGeometry,
   VoidCallback? onSettingsChanged,
 }) {
   if (handler == null) return false;
@@ -341,6 +342,7 @@ bool maybeHandleOverlayDeferredBridge({
           final Map<String, Object?>? reply = await settings(
             request.cast<String, Object?>(),
             settingsSurface,
+            geometry: settingsGeometry?.call(),
           );
           if (reply != null && request['op'] == 'write') {
             onSettingsChanged?.call();

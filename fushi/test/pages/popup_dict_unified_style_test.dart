@@ -283,7 +283,11 @@ void main() {
       expect(schema, contains("id: 'lookup.dictionary_unified_style',"));
       expect(
         schema,
-        contains('appModel.prefsRepo.toggleDictionaryUnifiedStyle()'),
+        contains(
+          RegExp(
+            r'appModel\.prefsRepo\.setDictionaryUnifiedStyle\(\s*value\s*,?\s*\)',
+          ),
+        ),
       );
     });
 

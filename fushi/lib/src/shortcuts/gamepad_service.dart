@@ -559,6 +559,15 @@ class GamepadService {
     if (ctx == null) return;
     _onGamepadNav();
 
+    // 「弹窗设置」面板开着时返回只关面板：焦点可能还在弹窗 / 页面里，页面会把它当成关弹窗。
+    if (LookupOverlayNavigator.hasActivePanel &&
+        registry
+            .resolveAll(ShortcutSurface.appRoot, GamepadShortcutInput(button))
+            .contains(ShortcutAction.globalBack)) {
+      LookupOverlayNavigator.popActivePanel();
+      return;
+    }
+
     final bool handled =
         Actions.maybeInvoke<GamepadButtonIntent>(
           ctx,

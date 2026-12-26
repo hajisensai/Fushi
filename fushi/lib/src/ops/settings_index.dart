@@ -14,6 +14,8 @@ import 'package:fushi/src/ops/ctl_settings_values.dart';
 import 'package:fushi/src/ops/settings_flow_ops.dart';
 import 'package:fushi/src/settings/settings_actions.dart'
     show notifyReaderSettingsChanged;
+import 'package:fushi/src/settings/settings_cli_values.dart'
+    show tryParseSettingsCliBool;
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -823,8 +825,11 @@ Future<void> applySettingsIndexValue(
       final List<SettingsSegmentOption<Object>> choices = item.optionsFor(
         context,
       );
+      final bool? legacy = item.fromSwitch == null
+          ? null
+          : tryParseSettingsCliBool(raw);
       final int index = indexOfCtlSettingOption(
-        raw,
+        legacy == null ? raw : ctlSettingOptionToken(item.fromSwitch!(legacy)),
         tokens: <String>[
           for (final SettingsSegmentOption<Object> option in choices)
             ctlSettingOptionToken(option.value),

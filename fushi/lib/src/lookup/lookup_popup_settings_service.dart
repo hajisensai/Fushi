@@ -31,19 +31,33 @@ import 'package:fushi/src/ops/op_context.dart';
 void registerLookupPopupSettingsService() {
   registerLookupPopupSettingsHandler((
     Map<String, Object?> request,
-    LookupPopupSettingsSurface surface,
-  ) {
+    LookupPopupSettingsSurface surface, {
+    LookupPopupSurfaceGeometry? geometry,
+  }) {
     final OpContext? context = appOpContext;
     if (context == null) return Future<Map<String, Object?>?>.value();
-    return LookupPopupSettingsService(
-      context: settingsIndexContext(
+    final SettingsContext settings;
+    try {
+      settings = settingsIndexContext(
         context.ref,
         focusMainWindow: context.focusMainWindow,
-      ),
+      );
+    } on CtlFailure {
+      // 主窗口还没好：设置行要界面上下文，读写不了。
+      return Future<Map<String, Object?>?>.value();
+    }
+    return LookupPopupSettingsService(
+      context: settings,
       host: lookupPopupPanelHostOf(surface),
+      geometry:
+          geometry ??
+          LookupPopupSurfaceGeometry(uiScale: _scaleOf(request['scale'])),
     ).handle(request);
   });
 }
+
+double _scaleOf(Object? raw) =>
+    raw is num && raw.isFinite && raw > 0 ? raw.toDouble() : 1;
 
 LookupPopupPanelHost lookupPopupPanelHostOf(
   LookupPopupSettingsSurface surface,
@@ -54,29 +68,31 @@ LookupPopupPanelHost lookupPopupPanelHostOf(
 };
 
 class LookupPopupSettingsService {
-  const LookupPopupSettingsService({required this.context, required this.host});
+  const LookupPopupSettingsService({
+    required this.context,
+    required this.host,
+    this.geometry = const LookupPopupSurfaceGeometry(),
+  });
 
   final SettingsContext context;
   final LookupPopupPanelHost host;
+  final LookupPopupSurfaceGeometry geometry;
 
   PreferencesRepository get _prefs => context.appModel.prefsRepo;
 
   Future<Map<String, Object?>?> handle(Map<String, Object?> request) async {
-    final Size screen = _screenOf(request['screen']);
+    final Size screen = geometry.screen ?? _screenOf(request['screen']);
     switch (request['op']) {
       case 'read':
         return _panel(await loadSettingsIndex(context), screen);
       case 'write':
         return _write(request, screen);
       case 'preview':
-        final Object? width = request['maxWidth'];
-        final Object? height = request['maxHeight'];
-        if (width is! num || height is! num) return null;
         return <String, Object?>{
-          'preview': _preview(
+          'preview': _dragPreview(
             screen,
-            maxWidth: width.toDouble(),
-            maxHeight: height.toDouble(),
+            width: _dragExtent(request['width']),
+            height: _dragExtent(request['height']),
           ),
         };
       case 'all':
@@ -167,10 +183,50 @@ class LookupPopupSettingsService {
       'size': <String, Object?>{'widthId': widthId, 'heightId': heightId},
       'preview': _preview(
         screen,
-        maxWidth: _number(index[widthId]),
-        maxHeight: _number(index[heightId]),
+        Size(_number(index[widthId]), _number(index[heightId])),
       ),
     };
+  }
+
+  static double? _dragExtent(Object? raw) =>
+      raw is num && raw.isFinite ? raw.toDouble() : null;
+
+  /// 拖右下角途中：[width] / [height] 是想画成的大小（没拖的那一维为 null），换成设置里的数并夹到
+  /// 设置行自己的上下限。
+  Map<String, Object?> _dragPreview(
+    Size screen, {
+    required double? width,
+    required double? height,
+  }) {
+    final Map<String, SettingsIndexEntry> index = buildSettingsIndex(context);
+    final (String widthId, String heightId) = host.sizeIds(_prefs);
+    final Size current = Size(
+      _number(index[widthId]),
+      _number(index[heightId]),
+    );
+    final Size wanted = geometry.settingFor(
+      current,
+      width: width,
+      height: height,
+    );
+    return _preview(
+      screen,
+      Size(
+        width == null
+            ? current.width
+            : _withinBounds(index[widthId], wanted.width),
+        height == null
+            ? current.height
+            : _withinBounds(index[heightId], wanted.height),
+      ),
+    );
+  }
+
+  double _withinBounds(SettingsIndexEntry? entry, double value) {
+    final SettingsItem? item = entry?.item;
+    if (item is! SettingsSliderItem) return value;
+    final SettingsSliderBounds bounds = item.resolveBounds(context);
+    return value.roundToDouble().clamp(bounds.min, bounds.max);
   }
 
   double _number(SettingsIndexEntry? entry) => switch (entry?.item) {
@@ -261,15 +317,13 @@ class LookupPopupSettingsService {
     ];
   }
 
-  Map<String, Object?> _preview(
-    Size screen, {
-    required double maxWidth,
-    required double maxHeight,
-  }) {
+  /// [setting] 是设置里的最大宽高。
+  Map<String, Object?> _preview(Size screen, Size setting) {
+    final Size card = geometry.cardOf(setting);
     final Rect rect = lookupPopupPreviewRect(
       screen: screen,
-      maxWidth: maxWidth,
-      maxHeight: maxHeight,
+      maxWidth: card.width,
+      maxHeight: card.height,
       bottomDocked: false,
       verticalWriting: false,
     );
@@ -284,8 +338,8 @@ class LookupPopupSettingsService {
         'width': screen.width,
         'height': screen.height,
       },
-      'maxWidth': maxWidth,
-      'maxHeight': maxHeight,
+      'maxWidth': setting.width,
+      'maxHeight': setting.height,
       'popup': box(rect),
       'word': box(
         lookupPopupPreviewSelection(screen: screen, verticalWriting: false),

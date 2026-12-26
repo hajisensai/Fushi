@@ -143,6 +143,10 @@ class LookupPopupPreviewLook {
   );
 }
 
+/// 拖完右下角：只给拖动过的那一维（设置里的数），没拖的为 null——上限可能比屏幕还大，只上下拖时不能
+/// 顺手把宽度改成此刻画出来的宽。
+typedef LookupPopupResized = void Function({double? width, double? height});
+
 /// 缩小的屏幕 + 被查词 + 缩小版弹窗。随设置实时重建（schema 的 refresh 会重建本行），弹窗
 /// 矩形用 [AnimatedPositioned] 过渡，时长走 [fushiMotionDuration]（墨水屏 / 减弱动效归零）。
 /// 两套设计系统只换颜色、不换结构。
@@ -173,7 +177,7 @@ class LookupPopupSizePreview extends StatefulWidget {
   final LookupPopupPreviewLook look;
 
   /// 拖完圆点的新最大宽高（已除掉 [uiScale]，就是偏好里存的数）。null = 只看不拖。
-  final ValueChanged<Size>? onResized;
+  final LookupPopupResized? onResized;
 
   /// 界面缩放：弹窗盒子按它放大。
   final double uiScale;
@@ -195,40 +199,55 @@ class LookupPopupSizePreview extends StatefulWidget {
 
 class _LookupPopupSizePreviewState extends State<LookupPopupSizePreview> {
   /// 拖动途中的最大宽高（已乘界面缩放）；null = 没在拖。
-  Size? _dragging;
+  /// 拖动起点（画出来的大小）与走过的距离；null = 没在拖。
+  Size? _dragFrom;
+  Offset _dragged = Offset.zero;
+  double? _dragWidth;
+  double? _dragHeight;
 
   double _clamp(double value, double min, double max) =>
       value.clamp(min * widget.uiScale, max * widget.uiScale);
 
-  void _resizeBy(Offset delta) {
-    final Size now = _dragging!;
-    setState(
-      () => _dragging = Size(
-        _clamp(
-          now.width + delta.dx,
+  void _startResize(Size shown) => setState(() {
+    _dragFrom = shown;
+    _dragged = Offset.zero;
+    _dragWidth = _dragHeight = null;
+  });
+
+  /// [delta] 换算到屏幕尺度；哪一维离开起点超过 [slop]（指针走了手抖那么多）才算在拖它。
+  void _resizeBy(Offset delta, double slop) {
+    _dragged += delta;
+    final Size from = _dragFrom!;
+    setState(() {
+      if (_dragWidth != null || _dragged.dx.abs() >= slop) {
+        _dragWidth = _clamp(
+          from.width + _dragged.dx,
           kLookupPopupMinWidth,
           kLookupPopupMaxWidth,
-        ),
-        _clamp(
-          now.height + delta.dy,
+        );
+      }
+      if (_dragHeight != null || _dragged.dy.abs() >= slop) {
+        _dragHeight = _clamp(
+          from.height + _dragged.dy,
           kLookupPopupMinHeight,
           kLookupPopupMaxHeight,
-        ),
-      ),
-    );
+        );
+      }
+    });
   }
 
   void _finishResize() {
-    final Size? size = _dragging;
-    if (size == null) return;
-    setState(() => _dragging = null);
-    widget.onResized!(
-      Size(
-        (size.width / widget.uiScale).roundToDouble(),
-        (size.height / widget.uiScale).roundToDouble(),
-      ),
-    );
+    final double? width = _dragWidth;
+    final double? height = _dragHeight;
+    _endDrag();
+    if (width == null && height == null) return;
+    double? setting(double? shown) =>
+        shown == null ? null : (shown / widget.uiScale).roundToDouble();
+    widget.onResized!(width: setting(width), height: setting(height));
   }
+
+  void _endDrag() =>
+      setState(() => _dragFrom = _dragWidth = _dragHeight = null);
 
   @override
   Widget build(BuildContext context) {
@@ -242,8 +261,8 @@ class _LookupPopupSizePreviewState extends State<LookupPopupSizePreview> {
     );
     final Rect popup = lookupPopupPreviewRect(
       screen: screen,
-      maxWidth: _dragging?.width ?? widget.maxWidth,
-      maxHeight: _dragging?.height ?? widget.maxHeight,
+      maxWidth: _dragWidth ?? widget.maxWidth,
+      maxHeight: _dragHeight ?? widget.maxHeight,
       bottomDocked: widget.bottomDocked,
       verticalWriting: widget.verticalWriting,
       topReserve: topReserve,
@@ -262,7 +281,7 @@ class _LookupPopupSizePreviewState extends State<LookupPopupSizePreview> {
     final TextStyle? caption = Theme.of(
       context,
     ).textTheme.bodySmall?.copyWith(color: roles.secondaryLabel);
-    final Duration motion = _dragging != null
+    final Duration motion = _dragFrom != null
         ? Duration.zero
         : fushiMotionDuration(context, FushiMotion.short);
 
@@ -382,15 +401,16 @@ class _LookupPopupSizePreviewState extends State<LookupPopupSizePreview> {
                                 : SystemMouseCursors.resizeUpRightDownLeft,
                             onStart: () =>
                                 // 从看得见的尺寸拖起：上限比屏幕大时也立刻跟手。
-                                setState(() => _dragging = popup.size),
+                                _startResize(popup.size),
                             onUpdate: (Offset delta) => _resizeBy(
                               Offset(
                                 (gripLeft ? -delta.dx : delta.dx) / scale,
                                 (gripTop ? -delta.dy : delta.dy) / scale,
                               ),
+                              _kDragSlop / scale,
                             ),
                             onEnd: _finishResize,
-                            onCancel: () => setState(() => _dragging = null),
+                            onCancel: _endDrag,
                           ),
                         ),
                     ],
@@ -424,6 +444,9 @@ class _LookupPopupSizePreviewState extends State<LookupPopupSizePreview> {
     );
   }
 }
+
+/// 一维上走过这么多（图上的逻辑像素）才算在拖那一维。
+const double _kDragSlop = 4;
 
 /// 圆点的命中区边长。
 const double _kGripHit = 44;

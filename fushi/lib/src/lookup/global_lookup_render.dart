@@ -57,6 +57,7 @@ class GlobalLookupFrameSettingsJs {
     required this.staticHeadJs,
     required this.staticTailJs,
     required this.staticRevision,
+    required this.contentRevision,
     required this.entriesJs,
     required this.renderJs,
     this.entriesAsync = false,
@@ -65,6 +66,9 @@ class GlobalLookupFrameSettingsJs {
   final String staticHeadJs;
   final String staticTailJs;
   final int staticRevision;
+
+  /// [PopupStaticSettingsJs.contentRevision]：静态段换了而它没变 = 只需重排。
+  final int contentRevision;
   final String entriesJs;
   final String renderJs;
 
@@ -188,6 +192,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
       staticHeadJs: staticSettings.head,
       staticTailJs: staticSettings.tail,
       staticRevision: staticSettings.revision,
+      contentRevision: staticSettings.contentRevision,
       entriesJs: buildPopupEntriesJs(result, selection: selection),
       renderJs: renderJs,
     );
@@ -205,6 +210,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
       staticHeadJs: staticSettings.head,
       staticTailJs: staticSettings.tail,
       staticRevision: staticSettings.revision,
+      contentRevision: staticSettings.contentRevision,
       entriesJs: '$tokenJs${buildPopupEntriesJs(result, selection: selection)}',
       renderJs: renderJs,
     );
@@ -215,6 +221,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
     staticHeadJs: staticSettings.head,
     staticTailJs: staticSettings.tail,
     staticRevision: staticSettings.revision,
+    contentRevision: staticSettings.contentRevision,
     entriesJs:
         '$tokenJs${buildPopupFetchedEntriesJs(result: result, url: url, renderToken: token, pending: false, idle: false, afterEntriesJs: renderJs)}',
     renderJs: '',
@@ -656,6 +663,7 @@ StackRenderScript buildStackRenderScript({
       anchorVertical: i == 0 && rootAnchorVertical,
     );
     map['staticRevision'] = settings.staticRevision;
+    map['contentRevision'] = settings.contentRevision;
     map['entriesJs'] = settings.entriesJs;
     map['renderJs'] = settings.renderJs;
     if (settings.entriesAsync) map['entriesAsync'] = true;

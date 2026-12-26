@@ -410,7 +410,9 @@ void main() {
       expect(appModel.prefsRepo.autoSearchEnabled, isTrue);
       expect(debounce.isVisible(c), isTrue);
       await tester.runAsync(() async {
-        appModel.prefsRepo.toggleAutoSearchEnabled();
+        appModel.prefsRepo.setAutoSearchEnabled(
+          !appModel.prefsRepo.autoSearchEnabled,
+        );
         await untilReal(
           () => !appModel.prefsRepo.autoSearchEnabled,
           what: '自动搜索没关掉',
