@@ -23,7 +23,7 @@ void main() {
 
   test('log and editor panels use token typography for monospace text', () {
     final String source = File(
-      'lib/src/utils/components/fushi_material_components.dart',
+      'lib/src/utils/components/fushi_log_and_editor_panels.dart',
     ).readAsStringSync();
     final String logPanel = source.substring(
       source.indexOf('class FushiLogPanel'),
@@ -31,7 +31,6 @@ void main() {
     );
     final String editorPanel = source.substring(
       source.indexOf('class FushiEditorPanel'),
-      source.indexOf('class FushiPopupSurface'),
     );
 
     expect(logPanel, contains('tokens.type.metadata.copyWith'));

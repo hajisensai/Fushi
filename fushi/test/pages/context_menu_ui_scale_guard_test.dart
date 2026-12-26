@@ -326,7 +326,7 @@ void main() {
       // 菜单共用；调用点再换算一遍就成了双重换算。
       final String fn = stripComments(
         slice(
-          read('lib/src/utils/components/fushi_material_components.dart'),
+          read('lib/src/utils/components/fushi_log_and_editor_panels.dart'),
           'Widget _buildContextMenu(',
           'buttonItems: items,',
         ),
