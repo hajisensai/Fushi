@@ -766,8 +766,9 @@ class PlexVideoClient
     hasSubtitle: item.hasSubtitle,
     subtitleFileName: subtitleFileName,
     durationMs: item.durationMs,
-    hasCover: item.hasCover,
-    coverUrl: coverUrl(item),
+    hasCover:
+        item.hasCover || item.playbackImageKind == MediaServerImageKind.thumb,
+    coverUrl: coverUrl(item, kind: item.playbackImageKind),
     workBackdropItemId: mediaServerWorkImageItemId(
       item,
       MediaServerImageKind.backdrop,

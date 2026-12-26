@@ -670,7 +670,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// [videoPanelEpisodeThumbCandidates] → `videoEpisodeThumbCandidates`）：用户手动
   /// 设置的封面 > 这一集的刮削剧照（[videoFileEpisodeStillImage]，本地文件优先、
   /// 其次远程 URL）> 自动截图 > 合集段回落；首选图加载失败依次回落
-  /// （[VideoEpisodeEntry.coverFallbacks]）。远端集没有剧照，只有 host 封面。
+  /// （[VideoEpisodeEntry.coverFallbacks]）。未入库的远端集没有剧照，只有 host 封面。
   ///
   /// v68 Jellyfin 对齐三件套：
   /// * 集名：集级刮削集名优先（[_PlaylistEpisodeRef.displayTitle]），回落文件名；
@@ -716,16 +716,26 @@ extension _VideoEpisode on _VideoFushiPageState {
     };
     final Map<String, CoverMeta>? coverMeta = _playlistCoverMeta;
     List<ImageProvider> thumbs(_PlaylistEpisodeRef e) {
-      final String? uid = e.bookUid;
+      final String? uid = e.coverUid;
+      // 入库的媒体服务器集有两路图：鉴权 URL 是集剧照，不能盖过手动封面。
+      final bool fromLibrary = e.localCoverUid != null;
       return videoPanelEpisodeThumbCandidates(
         cover: resolveMediaCoverImage(
           kind: MediaKind.video,
           localPath: e.coverPath,
-          remoteUrl: e.coverUrl,
+          remoteUrl: fromLibrary ? null : e.coverUrl,
           remoteFetcher: fetcher,
           remoteCacheKey: e.coverCacheKey,
         ),
-        // 远端集（无 bookUid）没有封面来源表，host 封面就是唯一一张。
+        remoteStill: fromLibrary
+            ? resolveMediaCoverImage(
+                kind: MediaKind.video,
+                remoteUrl: e.coverUrl,
+                remoteFetcher: fetcher,
+                remoteCacheKey: e.coverCacheKey,
+              )
+            : null,
+        // 未入库的远端集没有封面来源表，host 封面就是唯一一张。
         coverIsUserChosen: uid == null
             ? false
             : switch (coverMeta) {
@@ -789,7 +799,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     List<_PlaylistEpisodeRef> refs,
   ) async {
     final List<String> uids = <String>[
-      for (final _PlaylistEpisodeRef e in refs) ?e.bookUid,
+      for (final _PlaylistEpisodeRef e in refs) ?e.coverUid,
     ];
     if (uids.isEmpty) return;
     final Future<Map<String, CoverMeta>> coverMeta = loadVideoCoverMetaByUid(
