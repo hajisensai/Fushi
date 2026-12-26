@@ -449,3 +449,38 @@ test('共用拼装口：queue 档默认不出 body；forceImmediate（app 内无
   assert.strictEqual(forced.clip.kind, 'youtube', 'app 侧据 clip 身份按视频 id 直裁');
   assert.strictEqual('clipSourceKind' in forced.body, false, 'queue 档不冒充 immediate 可裁流');
 });
+
+test('普通网页框选区域截图：body 带 screenshotBase64 与 pageOrigin=true，且不采无关视频帧', async () => {
+  const { call, sent, windowObj } = load({
+    mineContext: {
+      window: null, site: 'other', clip: null, pageOrigin: true,
+      pageSentence: '这是普通网页正文里的一句例句。',
+      youtubeId: null, netflixId: null, mineAtV: null, documentTitle: '',
+    },
+    frame: { base64: 'VklERU8=', width: 640, height: 360 },
+    title: '普通文章页',
+  });
+  windowObj.fushiConfirmedRegion = () => 'UkVHSU9O';
+  const req = windowObj.fushiImmediateMineRequest('');
+  assert.strictEqual(req.queue, false);
+  assert.strictEqual(req.body.screenshotBase64, 'UkVHSU9O');
+  assert.strictEqual(req.body.pageOrigin, true);
+  assert.strictEqual(req.body.sentence, '这是普通网页正文里的一句例句。');
+  await call('mineEntry', FIELDS);
+  assert.strictEqual(sent[0].screenshotBase64, 'UkVHSU9O');
+  assert.strictEqual(sent[0].pageOrigin, true);
+});
+
+test('即时制卡成功但回带音频警告（如例句 TTS 失败）：toast 显示警告原因', async () => {
+  const { call, toasts } = load({
+    mineContext: {
+      window: null, site: 'other', clip: null, pageOrigin: true,
+      pageSentence: 'Example sentence.',
+      youtubeId: null, netflixId: null, mineAtV: null, documentTitle: '',
+    },
+    mineResult: { ok: true, status: 200, data: { result: 'success', message: '语音服务不可用' } },
+  });
+  const ok = await call('mineEntry', FIELDS);
+  assert.strictEqual(ok, true);
+  assert.deepStrictEqual(toasts, ['✓ ' + FUSHI_T('mine_done') + '\n⚠ 语音服务不可用']);
+});

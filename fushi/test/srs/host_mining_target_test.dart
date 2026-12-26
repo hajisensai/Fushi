@@ -13,6 +13,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
+import 'package:fushi/src/anki/mining_loudness.dart';
+import 'package:fushi/src/anki/mining_sentence_tts_repository.dart';
+import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
@@ -27,6 +30,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
 import '../helpers/fake_platform_services.dart';
@@ -39,8 +43,10 @@ class _RecordingAnki extends BaseAnkiRepository {
   int sourceReads = 0;
 
   @override
-  Future<AnkiSettings> loadSettings() async =>
-      const AnkiSettings(tags: 'host-tag');
+  Future<AnkiSettings> loadSettings() async => const AnkiSettings(
+    tags: 'host-tag',
+    fieldMappings: <String, String>{'SentenceAudio': '{sentence-audio}'},
+  );
 
   @override
   Future<AnkiFetchResult> fetchConfiguration() async =>
@@ -171,6 +177,8 @@ void main() {
     final AppModel app = c.read(appProvider);
     app.hostMiningRepositoryReader = () =>
         c.read(hostMiningAnkiRepositoryProvider);
+    app.forwardedMiningRepositoryReader = () =>
+        c.read(forwardedMiningAnkiRepositoryProvider);
     // 游戏串流适配器工厂会读 gal 制卡偏好（图像模式 / 动图格式等）。
     app.wireLocalAudioForTesting(
       prefsRepo: prefs,
@@ -360,7 +368,21 @@ void main() {
       final AppModel app = wiredAppModel(srsEnabled: true, target: null);
       openBoundWork(SrsMiningTarget.srs);
       expect(app.prefsRepo.srsMiningTarget, SrsMiningTarget.srs);
-      expect(app.hostMiningAnkiRepository, same(anki), reason: '链上没有复习层');
+      expect(
+        app.forwardedMiningAnkiRepository,
+        same(anki),
+        reason: '转发链上没有复习层也不重复制备',
+      );
+      expect(
+        app.hostMiningAnkiRepository,
+        isA<MiningSentenceTtsRepository>().having(
+          (MiningSentenceTtsRepository r) =>
+              (r.inner as MiningLoudnessRepository).inner,
+          'inner',
+          same(anki),
+        ),
+        reason: '扩展/主机链只套媒体制备、不套复习层',
+      );
 
       final RemoteMineResult out = await app.syncHost
           .createRemoteMiningService()
@@ -385,11 +407,25 @@ void main() {
           srsEnabled: c.srsEnabled,
           target: c.target,
         );
-        expect(app.hostMiningAnkiRepository, same(anki), reason: '裸本机后端');
+        expect(
+          app.forwardedMiningAnkiRepository,
+          same(anki),
+          reason: '转发链是裸本机后端',
+        );
+        expect(
+          app.hostMiningAnkiRepository,
+          isA<MiningSentenceTtsRepository>().having(
+            (MiningSentenceTtsRepository r) =>
+                (r.inner as MiningLoudnessRepository).inner,
+            'inner',
+            same(anki),
+          ),
+          reason: '扩展/主机链经媒体制备落本机后端',
+        );
         expect(
           app.syncHost.createGameStreamMiningAdapter().repository(),
-          same(anki),
-          reason: '游戏串流卡与互联转发同走主机制卡仓库',
+          same(app.hostMiningAnkiRepository),
+          reason: '游戏串流卡走主机制卡仓库',
         );
         final FushiRemoteMiningService service = app.syncHost
             .createRemoteMiningService();
@@ -422,5 +458,136 @@ void main() {
         expect(await srsStatus('雨', 'あめ'), isNull);
       });
     }
+  });
+
+  group('例句 TTS 兜底：扩展 /api/mine 生效、/api/mine/forward 不重复合成（BUG-6879）', () {
+    test(
+      'mineEntry / mineEntryTo 触发例句 TTS 且不叠主窗口打开作品语言；mineForwarded / mineForwardedTo 跳过',
+      () async {
+        await prefs.setDefaultContentLanguage('en');
+        await setTtsLanguageVoice(
+          prefs,
+          'en',
+          const MiningTtsFallbackVoice.preset('missing-en-sentence-voice'),
+          use: TtsVoiceUse.sentence,
+        );
+        final AppModel app = wiredAppModel(
+          srsEnabled: false,
+          target: SrsMiningTarget.anki,
+        );
+        // 模拟主窗口正打开着日文书：替浏览器扩展制卡必须按激活配置的默认语言（en），不能被
+        // 主窗口的 currentLookupLanguage（ja）顶掉。
+        app.currentLookupLanguage = 'ja';
+        final FushiRemoteMiningService service = app.syncHost
+            .createRemoteMiningService();
+        final FushiRemoteMiningTargetService targeted =
+            service as FushiRemoteMiningTargetService;
+
+        final RemoteMineResult ext = await service.mineEntry(
+          fields: _fields('snow', 'snəʊ'),
+          sentence: 'Snow falls.',
+        );
+        expect(ext.result, MineResult.success.name);
+        expect(
+          ext.message,
+          isNotNull,
+          reason: '浏览器扩展 /api/mine 必须经过例句 TTS 链，并按激活配置语言（en）尝试合成所选预设',
+        );
+
+        final RemoteMineLanding extTo = await targeted.mineEntryTo(
+          fields: _fields('wind', 'wɪnd'),
+          sentence: 'Wind blows.',
+        );
+        expect(extTo.result.result, MineResult.success.name);
+        expect(extTo.result.message, isNotNull);
+
+        final RemoteMineResult fwd = await service.mineForwarded(
+          forwarded('雨', 'あめ'),
+        );
+        expect(fwd.result, MineResult.success.name);
+        expect(
+          fwd.message,
+          isNull,
+          reason: '互联转发 /api/mine/forward 已由来源设备制备过媒体，主机不得再合成例句 TTS',
+        );
+
+        final RemoteMineLanding fwdTo = await targeted.mineForwardedTo(
+          forwarded('霧', 'きり'),
+        );
+        expect(fwdTo.result.result, MineResult.success.name);
+        expect(fwdTo.result.message, isNull);
+      },
+    );
+
+    test('扩展选非激活配置视图：按视图自身的例句 TTS 偏好合成，转发仍跳过', () async {
+      final AppModel app = wiredAppModel(
+        srsEnabled: false,
+        target: SrsMiningTarget.anki,
+      );
+      final Map<String, String> viewPrefsMap = <String, String>{
+        'default_content_language': PrefCodec.encode('en'),
+        kSentenceTtsLanguageVoicesPref: PrefCodec.encode(
+          jsonEncode(<String, String>{
+            'en': const MiningTtsFallbackVoice.preset(
+              'missing-view-sentence-voice',
+            ).wire,
+          }),
+        ),
+      };
+      final ProfileSettingsView view = ProfileSettingsView(
+        profileId: 2,
+        profileName: 'English Profile',
+        prefsMap: viewPrefsMap,
+        prefs: PreferencesRepository.readOnlySnapshot(db, viewPrefsMap),
+        ankiSettings: const AnkiSettings(
+          fieldMappings: <String, String>{'SentenceAudio': '{sentence-audio}'},
+        ),
+        dictionaries: const <Dictionary>[],
+      );
+
+      expect(
+        app.syncHost.hostMiningRepositoryForView(view),
+        isA<MiningSentenceTtsRepository>().having(
+          (MiningSentenceTtsRepository r) => r.inner,
+          'inner',
+          isA<MiningLoudnessRepository>(),
+        ),
+      );
+      expect(
+        app.syncHost.forwardedMiningRepositoryForView(view),
+        isNot(isA<MiningSentenceTtsRepository>()),
+      );
+
+      final FushiRemoteMiningService activeService = app.syncHost
+          .createRemoteMiningService();
+      final FushiRemoteMiningService viewService = app.syncHost
+          .extensionRequestServicesForView(view)
+          .mining!;
+
+      // 激活配置没配例句声音 → 不合成；视图配了英文例句声音 → 经视图的例句 TTS 链触发。
+      final RemoteMineResult activeOut = await activeService.mineEntry(
+        fields: _fields('ice', 'aɪs'),
+        sentence: 'Ice melts.',
+      );
+      expect(activeOut.result, MineResult.success.name);
+      expect(activeOut.message, isNull);
+
+      final RemoteMineResult viewOut = await viewService.mineEntry(
+        fields: _fields('ice', 'aɪs'),
+        sentence: 'Ice melts.',
+      );
+      expect(viewOut.result, MineResult.success.name);
+      expect(
+        viewOut.message,
+        isNotNull,
+        reason: '非激活配置视图制卡必须按 view.prefs 走例句 TTS 兜底',
+      );
+
+      final RemoteMineResult viewFwd = await viewService.mineForwarded(
+        forwarded('霜', 'しも'),
+      );
+      expect(viewFwd.result, MineResult.success.name);
+      expect(viewFwd.message, isNull, reason: '非激活配置视图的转发链同样跳过例句 TTS');
+    });
   });
 }

@@ -246,14 +246,16 @@ void main() {
     HostRemoteMiningTargets targetsBlockedBy(Exception error, _Anki anki) =>
         HostRemoteMiningTargets(
           defaultKind: () => kRemoteMiningKindReview,
-          defaultRepository: () => SrsMiningAnkiRepository(
-            license: MiningChainLicense.forTesting,
-            inner: anki,
-            miner: () async => throw error,
-          ),
-          ankiRepository: () => anki,
+          defaultRepository: ({required bool prepared}) =>
+              SrsMiningAnkiRepository(
+                license: MiningChainLicense.forTesting,
+                inner: anki,
+                miner: () async => throw error,
+              ),
+          ankiRepository: ({required bool prepared}) => anki,
           reviewCatalog: () async => throw error,
-          reviewRepository: (String uid) async => null,
+          reviewRepository: (String uid, {required bool prepared}) async =>
+              null,
           reviewMiner: (String uid) async => throw error,
           toResult: remoteMineResultFromOutcome,
         );
