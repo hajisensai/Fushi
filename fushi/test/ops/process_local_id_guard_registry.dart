@@ -228,7 +228,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'library identity of the subtitle target',
   'lib/src/media/video/url_stream_video.dart#UrlStreamVideoClient._captionCueCache':
       'caption track url',
-  'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._tyranoDomVoiceGroups':
+  'lib/src/mining/tyrano_dom/gal_tyrano_dom_bridge.dart#GalTyranoDomBridge._voiceGroups':
       'line sequence number from the hook session',
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._loopbackFreezeTimers':
       'hook line id from the hook session',
