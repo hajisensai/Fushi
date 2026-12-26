@@ -19,13 +19,12 @@
   且 `_findMokuroCandidate` 收到 `null` 时无法区分「没有 manifest」与「这个容器根本
   没被解析过」—— 而这两者的正确行为不同（前者继续走纯图导入，后者应当补齐能力）。
 
-- **[ ] ① 未修复** —— 需要把 mokuro 发现从「吃 `Archive`」抽象成「吃条目清单 +
-  按名取字节」的容器无关接口，让 7-Zip 分支也能提供成员列表与内容读取；
-  旁挂 `.mokuro` 那半段（`_findMokuroCandidate` 里读磁盘 sidecar 的部分）与容器
-  无关，可以先行提取给两条分支共用。
-- **[ ] ② 未加自动化测试** —— 修复时应在
-  `fushi/test/media/manga/manga_archive_importer_test.dart` 补：
-  ① 假 7z runner 提供含 `.mokuro` 成员的 RAR 列表 → 断言导入结果带文字层；
-  ② `book.cbr` + 同名旁挂 `book.mokuro` → 断言 OCR 被采纳。
-- **备注**：现状是**静默退化**（导入成功、只是没有文字层），不是报错，所以用户不易
-  察觉。当前 PR 只做合流、不扩大范围；本条作为已知缺口单独记账。
+- **[x] ① 已修复** ——
+  - `packages/fushi_engine/lib/media/manga/manga_archive_importer.dart`：
+    1. `MangaSevenZipExtractor.extractImages` 传入 `includeExtensions: _kNativeMangaArchiveExtensions`（`kMangaImageExtensions` + `.mokuro`），解出内嵌 `.mokuro` 清单的同时仍不解无关文件，并统一校验符号链接与实际解出总字节预算。
+    2. 把 mokuro 候选汇集、旁挂 sidecar 读取、根推断与页图匹配抽象为容器无关的 `_resolveMokuroCandidate<T>` / `_matchArchivePages<T>` / `_ArchiveImageIndex<T>`，ZIP 流式分支（`_findZipMokuroCandidate`）与原生解包分支（`_findExtractedMokuroCandidate`，覆盖 `.rar` / `.cbr` / `.cb7` 及加密 `.cbz` / `.zip`）共用同一套打分、歧义拒绝、非法清单报错与 `img_path` 穿越检查；命中后经 `_stageExtractedMokuroCandidate` 挪入独立 `mokuroStaging` 再交 `MangaImporter.importMokuroDocument` 入库。
+  - `packages/fushi_engine/lib/media/manga/manga_folder_plan.dart`：`planMangaFolders` 的 sidecar 认领从 `kMangaZipContainerExtensions` 扩展到全部 `kMangaArchiveFileExtensions`（`.rar` / `.cbr` / `.cb7` 旁的精确同名 `.mokuro` 归压缩包卷，不再另算独立卷，远端来源扫描也会一并下载；`.pdf` 旁挂仍独立）。
+- **[x] ② 已加自动化测试** ——
+  - `fushi/test/media/manga/manga_archive_importer_test.dart`（`BUG-2018` 分组）：覆盖真 RAR5（`.rar` / `.cbr`）内嵌根/嵌套子目录/Windows 分隔符/`__MACOSX` 忽略/非法 JSON 显式报错/穿越拒绝与同名旁挂（`book.mokuro` / `book.cbr.mokuro` / 异名不误绑）、真 7z 夹具（`plain.7z` 与加密 `header_encrypted.7z` 作为 `.cb7`、加密 `aes256.zip` 作为 `.cbz`）旁挂 `.mokuro` 导入，以及 `.cb7` 内嵌 `.mokuro` 抽取与入库。
+  - `fushi/test/media/manga/manga_folder_plan_test.dart` 与 `fushi/test/media/source_library/source_library_scanner_test.dart`：同步断言 RAR/CBR/CB7 旁挂 `.mokuro` 被压缩包卷认领，PDF 旁与异名 `.mokuro` 仍独立。
+- **备注**：已由真 Rust `ffc_archive_extract` 端到端单测覆盖 RAR5 / 7z / 加密 ZIP 链路；仍建议合并后在实机导入路径肉眼复核一次真实 CBR/CB7 带 mokuro 文字层的翻页阅读体验。

@@ -6,11 +6,12 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi_engine/utils/archive/archive_passwords.dart';
+import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
@@ -1084,6 +1085,353 @@ void main() {
       page1Body: '<p>これは画像だけではない本文ページです。</p>',
     );
     expect(MangaArchiveImporter.looksLikeImageArchive(path), isFalse);
+  });
+
+  group('BUG-2018: RAR/CBR/CB7 & encrypted archive Mokuro OCR', () {
+    const String fixtures = '../packages/fushi_compute/test/fixtures/archive';
+
+    for (final String extension in <String>['.rar', '.cbr']) {
+      test(
+        'embedded root Mokuro OCR survives $extension import via native unpacker',
+        () async {
+          final Uint8List png = Uint8List.fromList(
+            img.encodePng(img.Image(width: 40, height: 80)),
+          );
+          final String archivePath = p.join(root.path, 'book$extension');
+          File(archivePath).writeAsBytesSync(
+            buildStoredRar5(<String, List<int>>{
+              'book.mokuro': utf8.encode(
+                _mokuroJson('images/001.png', 'RAR埋め込み'),
+              ),
+              'images/001.png': png,
+              'notes.txt': utf8.encode('ignored non-page entry'),
+            }),
+          );
+
+          final String key = await MangaArchiveImporter.importArchive(
+            db: db,
+            archivePath: archivePath,
+          );
+          final MokuroPayload payload = await _readImportedPayload(db, key);
+          expect(payload.images, hasLength(1));
+          expect(payload.images.single.url, 'images/001.png');
+          expect(payload.images.single.size.width, 40);
+          final MokuroBlock block = payload.images.single.blocks.single;
+          expect(block.lines, <String>['RAR埋め込み']);
+          expect(block.rectangle, const MokuroRect.fromLTRB(1, 2, 30, 40));
+          expect(block.isVertical, isTrue);
+          expect(block.fontSize, 17);
+          expect(block.linesCoords, isNotNull);
+
+          final EpubBookRow row = (await db.getEpubBook(key))!;
+          final List<String> bookFiles = <String>[
+            for (final FileSystemEntity e in Directory(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+            ).listSync(recursive: true))
+              if (e is File) p.basename(e.path),
+          ];
+          expect(bookFiles, isNot(contains('notes.txt')));
+          expect(_mangaStagingDirs(app), isEmpty);
+        },
+      );
+
+      test('exact sibling .mokuro supplies OCR for $extension', () async {
+        final Uint8List png = Uint8List.fromList(
+          img.encodePng(img.Image(width: 40, height: 80)),
+        );
+        final String archivePath = p.join(root.path, 'book$extension');
+        File(archivePath).writeAsBytesSync(
+          buildStoredRar5(<String, List<int>>{'001.png': png}),
+        );
+        File(
+          p.join(root.path, 'book.mokuro'),
+        ).writeAsStringSync(_mokuroJson('001.png', 'RARサイドカー'));
+
+        final String key = await MangaArchiveImporter.importArchive(
+          db: db,
+          archivePath: archivePath,
+        );
+        final MokuroPayload payload = await _readImportedPayload(db, key);
+        expect(payload.images.single.blocks.single.lines, <String>['RARサイドカー']);
+        expect(_mangaStagingDirs(app), isEmpty);
+      });
+    }
+
+    test('appended book.cbr.mokuro sidecar supplies OCR for .cbr', () async {
+      final Uint8List png = Uint8List.fromList(
+        img.encodePng(img.Image(width: 40, height: 80)),
+      );
+      final String archivePath = p.join(root.path, 'book.cbr');
+      File(archivePath).writeAsBytesSync(
+        buildStoredRar5(<String, List<int>>{'pages/001.png': png}),
+      );
+      File(
+        p.join(root.path, 'book.cbr.mokuro'),
+      ).writeAsStringSync(_mokuroJson('001.png', 'CBR追加拡張子'));
+
+      final String key = await MangaArchiveImporter.importArchive(
+        db: db,
+        archivePath: archivePath,
+      );
+      final MokuroPayload payload = await _readImportedPayload(db, key);
+      expect(payload.images.single.blocks.single.lines, <String>['CBR追加拡張子']);
+    });
+
+    test(
+      'nested manifest inside .cbr resolves its volume subdirectory without cross-binding',
+      () async {
+        final Uint8List wanted = Uint8List.fromList(
+          img.encodePng(img.Image(width: 41, height: 80)),
+        );
+        final Uint8List decoy = Uint8List.fromList(
+          img.encodePng(img.Image(width: 99, height: 80)),
+        );
+        final String archivePath = p.join(root.path, 'bundle.cbr');
+        File(archivePath).writeAsBytesSync(
+          buildStoredRar5(<String, List<int>>{
+            'Series/Vol.mokuro': utf8.encode(
+              _mokuroJson('001.png', '正しい巻', width: 41),
+            ),
+            'Series/Vol/001.png': wanted,
+            'Other/001.png': decoy,
+          }),
+        );
+
+        final String key = await MangaArchiveImporter.importArchive(
+          db: db,
+          archivePath: archivePath,
+        );
+        final MokuroPayload payload = await _readImportedPayload(db, key);
+        expect(payload.images, hasLength(1));
+        expect(payload.images.single.size.width, 41);
+        expect(payload.images.single.blocks.single.lines, <String>['正しい巻']);
+      },
+    );
+
+    test(
+      'Windows separators in embedded .cbr Mokuro manifest are normalized',
+      () async {
+        final Uint8List png = Uint8List.fromList(
+          img.encodePng(img.Image(width: 40, height: 80)),
+        );
+        final String archivePath = p.join(root.path, 'book.cbr');
+        File(archivePath).writeAsBytesSync(
+          buildStoredRar5(<String, List<int>>{
+            'book.mokuro': utf8.encode(
+              _mokuroJson(r'images\001.png', 'CBR Windows'),
+            ),
+            'images/001.png': png,
+          }),
+        );
+
+        final String key = await MangaArchiveImporter.importArchive(
+          db: db,
+          archivePath: archivePath,
+        );
+        final MokuroPayload payload = await _readImportedPayload(db, key);
+        expect(payload.images.single.url, isNot(contains(r'\')));
+        expect(payload.images.single.blocks.single.lines, <String>[
+          'CBR Windows',
+        ]);
+      },
+    );
+
+    test(
+      '__MACOSX junk .mokuro inside .cbr is ignored and plain pages still import',
+      () async {
+        final Uint8List png = Uint8List.fromList(
+          img.encodePng(img.Image(width: 40, height: 80)),
+        );
+        final String archivePath = p.join(root.path, 'book.cbr');
+        File(archivePath).writeAsBytesSync(
+          buildStoredRar5(<String, List<int>>{
+            '__MACOSX/._book.mokuro': <int>[0x00, 0x05, 0x16, 0x07],
+            '001.png': png,
+          }),
+        );
+
+        final String key = await MangaArchiveImporter.importArchive(
+          db: db,
+          archivePath: archivePath,
+        );
+        final MokuroPayload payload = await _readImportedPayload(db, key);
+        expect(payload.images, hasLength(1));
+        expect(payload.images.single.blocks, isEmpty);
+      },
+    );
+
+    test(
+      'invalid embedded .mokuro in .cbr fails loudly instead of silently dropping OCR',
+      () async {
+        final Uint8List png = Uint8List.fromList(
+          img.encodePng(img.Image(width: 40, height: 80)),
+        );
+        final String archivePath = p.join(root.path, 'bad.cbr');
+        File(archivePath).writeAsBytesSync(
+          buildStoredRar5(<String, List<int>>{
+            'bad.mokuro': utf8.encode('{not json'),
+            '001.png': png,
+          }),
+        );
+
+        await expectLater(
+          MangaArchiveImporter.importArchive(db: db, archivePath: archivePath),
+          throwsA(
+            isA<MangaImportException>().having(
+              (MangaImportException error) => error.message,
+              'message',
+              contains('Mokuro OCR metadata'),
+            ),
+          ),
+        );
+        expect(await db.getAllEpubBooks(), isEmpty);
+        expect(_mangaStagingDirs(app), isEmpty);
+      },
+    );
+
+    test(
+      'unrelated sibling .mokuro is not cross-bound to a .cbr archive',
+      () async {
+        final Uint8List png = Uint8List.fromList(
+          img.encodePng(img.Image(width: 40, height: 80)),
+        );
+        final String archivePath = p.join(root.path, 'vol1.cbr');
+        File(archivePath).writeAsBytesSync(
+          buildStoredRar5(<String, List<int>>{'001.png': png}),
+        );
+        File(
+          p.join(root.path, 'vol2.mokuro'),
+        ).writeAsStringSync(_mokuroJson('001.png', '別巻OCR'));
+
+        final String key = await MangaArchiveImporter.importArchive(
+          db: db,
+          archivePath: archivePath,
+        );
+        final MokuroPayload payload = await _readImportedPayload(db, key);
+        expect(payload.images, hasLength(1));
+        expect(payload.images.single.blocks, isEmpty);
+      },
+    );
+
+    test(
+      'real .cb7 fixture (plain.7z) adopts sibling .mokuro across wrapper dir',
+      () async {
+        final String archivePath = p.join(root.path, 'vol1.cb7');
+        File(p.join(fixtures, 'plain.7z')).copySync(archivePath);
+        File(
+          p.join(root.path, 'vol1.mokuro'),
+        ).writeAsStringSync(_mokuroJson('001.png', 'CB7サイドカー', width: 4));
+
+        final String key = await MangaArchiveImporter.importArchive(
+          db: db,
+          archivePath: archivePath,
+        );
+        final MokuroPayload payload = await _readImportedPayload(db, key);
+        expect(payload.images, hasLength(1));
+        expect(payload.images.single.blocks.single.lines, <String>['CB7サイドカー']);
+        expect(_mangaStagingDirs(app), isEmpty);
+      },
+    );
+
+    for (final (String fixture, String extension, String text)
+        in <(String, String, String)>[
+          ('header_encrypted.7z', '.cb7', '暗号化CB7'),
+          ('aes256.zip', '.cbz', '暗号化CBZ'),
+        ]) {
+      test(
+        'encrypted $fixture as $extension adopts sibling .mokuro after unlock',
+        () async {
+          final String archivePath = p.join(root.path, 'locked$extension');
+          File(p.join(fixtures, fixture)).copySync(archivePath);
+          File(
+            p.join(root.path, 'locked$extension.mokuro'),
+          ).writeAsStringSync(_mokuroJson('001.png', text, width: 4));
+
+          final String key = await MangaArchiveImporter.importArchive(
+            db: db,
+            archivePath: archivePath,
+            sevenZipExtractor: MangaSevenZipExtractor(
+              passwords: _AnswerPasswords(<String?>['fushi-pw']),
+            ),
+          );
+          final MokuroPayload payload = await _readImportedPayload(db, key);
+          expect(payload.images, hasLength(1));
+          expect(payload.images.single.blocks.single.lines, <String>[text]);
+          expect(_mangaStagingDirs(app), isEmpty);
+        },
+      );
+    }
+
+    test(
+      'CB7 embedded .mokuro requests .mokuro extraction and preserves OCR',
+      () async {
+        final Uint8List png = Uint8List.fromList(
+          img.encodePng(img.Image(width: 40, height: 80)),
+        );
+        final String archivePath = p.join(root.path, 'book.cb7');
+        File(archivePath).writeAsBytesSync(<int>[0x37, 0x7A, 0xBC, 0xAF]);
+        Set<String>? requestedExtensions;
+        final ArchiveUnpacker fakeUnpacker = ArchiveUnpacker(
+          probe: (_) async => const FfcArchiveInfo(
+            format: FfcArchiveFormat.sevenZip,
+            encryption: FfcArchiveEncryption.none,
+            entryCount: 2,
+            unpackedSize: 1024,
+            fingerprint: 'fake-cb7',
+          ),
+          nativeExtract:
+              (String _, String destDir, ArchiveNativeExtractOptions o) async {
+                requestedExtensions = o.includeExtensions;
+                File(p.join(destDir, 'book.mokuro'))
+                  ..parent.createSync(recursive: true)
+                  ..writeAsStringSync(_mokuroJson('pages/001.png', 'CB7埋め込み'));
+                File(p.join(destDir, 'pages', '001.png'))
+                  ..parent.createSync(recursive: true)
+                  ..writeAsBytesSync(png);
+                return const FfcArchiveExtractStats(files: 2, bytes: 1024);
+              },
+        );
+
+        final String key = await MangaArchiveImporter.importArchive(
+          db: db,
+          archivePath: archivePath,
+          sevenZipExtractor: MangaSevenZipExtractor(unpacker: fakeUnpacker),
+        );
+        expect(requestedExtensions, contains('.mokuro'));
+        final MokuroPayload payload = await _readImportedPayload(db, key);
+        expect(payload.images.single.blocks.single.lines, <String>['CB7埋め込み']);
+        expect(_mangaStagingDirs(app), isEmpty);
+      },
+    );
+
+    test(
+      'embedded .mokuro img_path traversal in native archive branch is rejected',
+      () async {
+        final Uint8List png = Uint8List.fromList(
+          img.encodePng(img.Image(width: 40, height: 80)),
+        );
+        final String archivePath = p.join(root.path, 'escape.cbr');
+        File(archivePath).writeAsBytesSync(
+          buildStoredRar5(<String, List<int>>{
+            'escape.mokuro': utf8.encode(
+              _mokuroJson('../outside.png', 'traversal'),
+            ),
+            '001.png': png,
+          }),
+        );
+
+        await expectLater(
+          MangaArchiveImporter.importArchive(db: db, archivePath: archivePath),
+          throwsA(isA<MangaImportException>()),
+        );
+        expect(await db.getAllEpubBooks(), isEmpty);
+        expect(
+          File(p.join(root.parent.path, 'outside.png')).existsSync(),
+          isFalse,
+        );
+        expect(_mangaStagingDirs(app), isEmpty);
+      },
+    );
   });
 }
 
