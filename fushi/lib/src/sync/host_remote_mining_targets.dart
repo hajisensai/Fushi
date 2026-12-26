@@ -59,10 +59,15 @@ typedef _HostLanding = ({
 class HostRemoteMiningTargets {
   HostRemoteMiningTargets({
     required String Function() defaultKind,
-    required BaseAnkiRepository Function() defaultRepository,
-    required BaseAnkiRepository Function() ankiRepository,
+    required BaseAnkiRepository Function({required bool prepared})
+    defaultRepository,
+    required BaseAnkiRepository Function({required bool prepared})
+    ankiRepository,
     required Future<HostReviewMiningCatalog?> Function() reviewCatalog,
-    required Future<BaseAnkiRepository?> Function(String profileUid)
+    required Future<BaseAnkiRepository?> Function(
+      String profileUid, {
+      required bool prepared,
+    })
     reviewRepository,
     required Future<SrsMiner?> Function(String profileUid) reviewMiner,
     required RemoteMineResult Function(MineOutcome outcome) toResult,
@@ -78,16 +83,21 @@ class HostRemoteMiningTargets {
   final String Function() _defaultKind;
 
   /// 主机默认那条链（本机挖词目标决定落 Anki 还是激活配置的复习）。
-  final BaseAnkiRepository Function() _defaultRepository;
+  /// [prepared]：true = 来源设备已做过例句 TTS / 响度统一（`/api/mine/forward`），跳过制备。
+  final BaseAnkiRepository Function({required bool prepared})
+  _defaultRepository;
 
-  /// 裸本机 Anki 后端（激活配置的 Anki 设置）。
-  final BaseAnkiRepository Function() _ankiRepository;
+  /// 本机 Anki 后端（激活配置的 Anki 设置）。[prepared] 语义同 [_defaultRepository]。
+  final BaseAnkiRepository Function({required bool prepared}) _ankiRepository;
 
   /// 复习不可用（模块关着 / 还没装配）时为 null；库在换代途中抛代际异常（[isSrsGenerationBlocked]）。
   final Future<HostReviewMiningCatalog?> Function() _reviewCatalog;
 
-  /// 落进 [profileUid] 那份复习的仓库（制卡 / 查重）；打不开时为 null。
-  final Future<BaseAnkiRepository?> Function(String profileUid)
+  /// 落进 [profileUid] 那份复习的仓库（制卡 / 查重）；打不开时为 null。[prepared] 语义同上。
+  final Future<BaseAnkiRepository?> Function(
+    String profileUid, {
+    required bool prepared,
+  })
   _reviewRepository;
 
   /// [profileUid] 那份复习的制卡器（列牌组、算默认牌组）；打不开时为 null，库在换代途中抛代际异常。
@@ -102,8 +112,9 @@ class HostRemoteMiningTargets {
   Future<List<String>> _ankiDecks() async {
     try {
       return <String>[
-        for (final AnkiDeck d
-            in (await _ankiRepository().loadSettings()).availableDecks)
+        for (final AnkiDeck d in (await _ankiRepository(
+          prepared: true,
+        ).loadSettings()).availableDecks)
           d.name,
       ];
     } catch (e, st) {
@@ -178,8 +189,13 @@ class HostRemoteMiningTargets {
 
   /// [target] 落到哪、用哪个仓库。不带 `target`（老客户端 / 浏览器扩展）照旧走主机默认那条链、不解析；落点就是
   /// 主机默认那一处（同一类；复习则同一份激活配置）时同样用那条链；否则按落点现建。
-  Future<_HostLanding> _landingFor(RemoteMiningTarget? target) async {
-    if (target == null) return (to: null, repository: _defaultRepository());
+  Future<_HostLanding> _landingFor(
+    RemoteMiningTarget? target, {
+    required bool prepared,
+  }) async {
+    if (target == null) {
+      return (to: null, repository: _defaultRepository(prepared: prepared));
+    }
     final (
       RemoteMiningResolution? to,
       HostReviewMiningCatalog? catalog,
@@ -187,27 +203,38 @@ class HostRemoteMiningTargets {
     ) = await _resolve(
       target,
     );
-    if (to == null) return (to: null, repository: _defaultRepository());
+    if (to == null) {
+      return (to: null, repository: _defaultRepository(prepared: prepared));
+    }
     final bool hostDefault =
         to.kind == hostKind &&
         (to.kind == kRemoteMiningKindAnki ||
             to.profile == catalog?.activeProfile);
-    if (hostDefault) return (to: to, repository: _defaultRepository());
-    if (to.kind == kRemoteMiningKindAnki) {
-      return (to: to, repository: _ankiRepository());
+    if (hostDefault) {
+      return (to: to, repository: _defaultRepository(prepared: prepared));
     }
-    return (to: to, repository: await _reviewRepository(to.profile!));
+    if (to.kind == kRemoteMiningKindAnki) {
+      return (to: to, repository: _ankiRepository(prepared: prepared));
+    }
+    return (
+      to: to,
+      repository: await _reviewRepository(to.profile!, prepared: prepared),
+    );
   }
 
   /// 按 [target] 落一张卡（[rawPayloadJson] 未渲染载荷，牌组经单卡覆盖写进去）。
+  ///
+  /// [prepared]：true = 来源设备已完成例句 TTS 与响度统一（`/api/mine/forward`），主机跳过
+  /// 媒体制备；false = 浏览器扩展等无本地制卡链的 `/api/mine`，由主机按落点配置制备。
   Future<RemoteMineLanding> mine(
     RemoteMiningTarget? target, {
     required String rawPayloadJson,
     required AnkiMiningContext context,
+    bool prepared = false,
   }) async {
     final _HostLanding landing;
     try {
-      landing = await _landingFor(target);
+      landing = await _landingFor(target, prepared: prepared);
     } on Object catch (e, st) {
       // 复习库在换代途中（BUG-5085）：回带分类码的失败（`errorCode` 上 wire，对端据此提示「那台设备上的复习要先
       // 升级」），与远程复习的 `migrating` / `migration_failed` 同一口径（srs_app_runtime.dart readRemoteStore）。
@@ -242,7 +269,10 @@ class HostRemoteMiningTargets {
   }) async {
     if (expression.isEmpty) return false;
     try {
-      final BaseAnkiRepository? repo = (await _landingFor(target)).repository;
+      final BaseAnkiRepository? repo = (await _landingFor(
+        target,
+        prepared: true,
+      )).repository;
       return repo != null && await repo.isDuplicate(expression, reading);
     } catch (e, st) {
       // 查重是每次查词都跑的高频探测：回「不重复」，真正制卡时会把原因报给用户。

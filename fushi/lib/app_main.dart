@@ -1078,6 +1078,8 @@ Future<void> _initialiseMain(
           container.read(ankiRepositoryProvider);
       appModel.hostMiningRepositoryReader = () =>
           container.read(hostMiningAnkiRepositoryProvider);
+      appModel.forwardedMiningRepositoryReader = () =>
+          container.read(forwardedMiningAnkiRepositoryProvider);
     })
     ..add(() async {
       // BUG-3439：原生 TtsChannelHandler 随 Activity 重建（引擎被保留），新 handler

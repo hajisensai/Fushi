@@ -194,7 +194,10 @@ window.fushiImmediateMineRequest = function (popupSelectionText, options) {
   if (frame && frame.base64) body.screenshotBase64 = frame.base64;
   if (pageOrigin && typeof window.fushiConfirmedRegion === 'function') {
     var region = window.fushiConfirmedRegion();
-    if (region) body.screenshotBase64 = region;
+    if (region) {
+      body.screenshotBase64 = region;
+      body.pageOrigin = true;
+    }
   }
   // 有当前字幕行 → 把时间窗一并带上：服务端据此从原始流裁句子音频/动图
   // （`immediate` 档的站点），没有流解析器时这些字段被忽略，不影响出卡。
@@ -256,7 +259,13 @@ window.flutter_inappwebview = {
                 var ok = !!(resp && resp.ok && resp.data && resp.data.result === 'success');
                 if (resp && resp.status === 409) toast(fushiShimT('mine_button_changed'));
                 else if (dup) toast('✓ ' + fushiShimT('mine_duplicate_exists'));
-                else if (ok) toast('✓ ' + fushiShimT('mine_done'));
+                else if (ok) {
+                  var warn = resp.data && typeof resp.data.message === 'string'
+                    ? resp.data.message.trim() : '';
+                  toast(warn
+                    ? ('✓ ' + fushiShimT('mine_done') + '\n⚠ ' + warn)
+                    : ('✓ ' + fushiShimT('mine_done')));
+                }
                 else toast('✗ ' + fushiShimT('mine_failed'));
                 // 一次性草稿：出卡即清（与入队路 / app 内同事件）。
                 if ((ok || dup) && typeof window.fushiClearSentenceDraft === 'function') {

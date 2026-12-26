@@ -151,6 +151,28 @@ void main() {
     expect(p.isImmersion, isFalse);
   });
 
+  test('pageOrigin defaults to false and parses true', () {
+    final ImmersionMinePayload plain = ImmersionMinePayload.fromJson(
+      <String, dynamic>{
+        'fields': <String, dynamic>{'expression': 'x'},
+        'sentence': 's',
+        'screenshotBase64': base64Encode(<int>[1, 2, 3]),
+      },
+    );
+    expect(plain.pageOrigin, isFalse);
+
+    final ImmersionMinePayload region = ImmersionMinePayload.fromJson(
+      <String, dynamic>{
+        'fields': <String, dynamic>{'expression': 'x'},
+        'sentence': 's',
+        'screenshotBase64': base64Encode(<int>[1, 2, 3]),
+        'pageOrigin': true,
+      },
+    );
+    expect(region.pageOrigin, isTrue);
+    expect(region.isImmersion, isTrue);
+  });
+
   test('valid clipBase64 decodes to clipBytes', () {
     final String clip = base64Encode(<int>[10, 20, 30, 40]);
     final ImmersionMinePayload p = ImmersionMinePayload.fromJson(

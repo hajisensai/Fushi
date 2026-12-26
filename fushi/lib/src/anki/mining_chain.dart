@@ -78,9 +78,14 @@ enum MiningChainRole {
   /// 本机制卡（查词 / 阅读器 / 视频）：带待发队列、跟着本机作品会话。
   local,
 
-  /// 替别的设备 / 浏览器扩展 / 游戏串流接收端制卡：裸本机后端，不套待发队列（对端有自己的
-  /// 队列，主机再排一次会让「送没送到」不确定），只按目标加复习层。
+  /// 替浏览器扩展（`/api/mine`）/ 游戏串流接收端等**无本地制卡链的对端**制卡：裸本机后端，
+  /// 不套待发队列（对端有自己的队列，主机再排一次会让「送没送到」不确定），只按目标加复习层，
+  /// 并走媒体制备（例句 TTS 兜底 + 响度统一）。
   host,
+
+  /// 替已配对 Fushi 设备落转发卡（`/api/mine/forward`）：底座与层同 [host]，但来源设备已在
+  /// 自己的 [local] 链上完成例句 TTS 与响度统一，主机跳过媒体制备，避免重复合成与二次重编码。
+  forwarded,
 
   /// 手机遥控本机视频页制卡：卡落在**本机**（不转发给已配对设备——遥控的就是这台），跟着本机
   /// 作品会话、带自动重排，但不进待发队列（失败要当场报回手机），按目标加复习层。目标由
@@ -121,6 +126,7 @@ MiningChainBase miningChainBase(
   },
   // 替对端制卡与遥控本机制卡的目标解析恒不转发；万一到了 PairedHost 也按本机处理。
   MiningChainRole.host ||
+  MiningChainRole.forwarded ||
   MiningChainRole.remoteControl => MiningChainBase.localBackend,
   // 复习目标的底座同样要能读出处笔记：复习层在复习里找不到时回退底座（切换前制进 Anki 的
   // 卡），本机后端读不了（AnkiMobile）就由已配对设备代读写，复习层仍包在外面。
@@ -170,7 +176,7 @@ List<MiningChainLayer> miningChainLayers(
         MiningChainLayer.destinationChoice,
       ],
   },
-  MiningChainRole.host => switch (destination) {
+  MiningChainRole.host || MiningChainRole.forwarded => switch (destination) {
     ReviewDestination() => const <MiningChainLayer>[MiningChainLayer.review],
     // 主机侧解析恒不转发（[MiningInputs.forwardToPairedHost] = false），PairedHost 到不了这里；
     // 万一到了按裸本机后端处理。
@@ -320,9 +326,10 @@ BaseAnkiRepository buildMiningChain({
   };
   final MiningAudioPolicy Function()? policy = deps.audioPolicy;
   BaseAnkiRepository prepare(BaseAnkiRepository inner) {
-    // Forwarded cards arrive with their media prepared on the source device.
-    if (role != MiningChainRole.local &&
-        role != MiningChainRole.remoteControl) {
+    // Forwarded cards arrive with their media prepared on the source device;
+    // sourceReview only reads/patches existing source notes.
+    if (role == MiningChainRole.forwarded ||
+        role == MiningChainRole.sourceReview) {
       return inner;
     }
     final BaseAnkiRepository leveled = policy == null

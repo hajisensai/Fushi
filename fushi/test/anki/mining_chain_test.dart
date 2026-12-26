@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/anki_auto_reposition.dart'
     show AnkiAutoRepositionScheduler;
 import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/anki/mining_loudness.dart';
 import 'package:fushi/src/anki/mining_sentence_tts_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
@@ -19,6 +20,7 @@ import 'package:fushi_anki/fushi_anki.dart'
         CardSourceLink;
 import 'package:fushi_core/fushi_core.dart' show ContractError, InvariantError;
 import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart';
 import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
 
 class _Repo implements BaseAnkiRepository {
@@ -172,15 +174,22 @@ void main() {
     }
   });
 
-  test('替对端制卡链：裸后端，只按目标加复习层', () {
-    expect(
-      miningChainLayers(const AnkiDestination(), MiningChainRole.host),
-      isEmpty,
-    );
-    expect(
-      miningChainLayers(const ReviewDestination(), MiningChainRole.host),
-      <MiningChainLayer>[MiningChainLayer.review],
-    );
+  test('替对端与转发制卡链：裸后端，只按目标加复习层', () {
+    for (final MiningChainRole role in <MiningChainRole>[
+      MiningChainRole.host,
+      MiningChainRole.forwarded,
+    ]) {
+      expect(
+        miningChainLayers(const AnkiDestination(), role),
+        isEmpty,
+        reason: '$role',
+      );
+      expect(
+        miningChainLayers(const ReviewDestination(), role),
+        <MiningChainLayer>[MiningChainLayer.review],
+        reason: '$role',
+      );
+    }
   });
 
   test('遥控本机制卡链：落本机、带自动重排、不进待发队列，复习目标有复习层', () {
@@ -225,6 +234,7 @@ void main() {
       for (final MiningChainRole role in <MiningChainRole>[
         MiningChainRole.local,
         MiningChainRole.host,
+        MiningChainRole.forwarded,
         MiningChainRole.remoteControl,
       ]) {
         for (final MiningDestination d in const <MiningDestination>[
@@ -261,6 +271,7 @@ void main() {
       }
       for (final MiningChainRole role in <MiningChainRole>[
         MiningChainRole.host,
+        MiningChainRole.forwarded,
         MiningChainRole.remoteControl,
       ]) {
         expect(
@@ -282,26 +293,50 @@ void main() {
       pairedHost: PairedHostBaseDeps(client: () => _Sender()),
     );
 
-    test('例句声音只接在本机发起的制卡链上：替对端制卡、来源回看不再合成一遍', () {
+    test('例句声音与响度统一接在本机、遥控与未制备主机链上：已配对转发与来源回看不再重复处理', () {
       final MiningSentenceTtsDeps sentenceTts = MiningSentenceTtsDeps(
         synthesizer: () => null,
         reportFailure: (Object e, StackTrace st, {required bool notify}) {},
       );
-      bool layered(MiningChainRole role) =>
-          buildMiningChain(
-                destination: const AnkiDestination(),
-                role: role,
-                localBackend: _Backend(readsSourceNotes: true),
-                deps: MiningLayerDeps(
-                  sentenceTts: sentenceTts,
-                  autoRepositionScheduler: (BaseAnkiRepository inner) =>
-                      _Scheduler(),
-                ),
-              )
-              is MiningSentenceTtsRepository;
-      expect(layered(MiningChainRole.remoteControl), isTrue);
-      expect(layered(MiningChainRole.host), isFalse);
-      expect(layered(MiningChainRole.sourceReview), isFalse);
+      MiningAudioPolicy policy() => const MiningAudioPolicy(
+        target: -16,
+        format: SentenceAudioFormat.aac,
+        tier: 1,
+      );
+      BaseAnkiRepository built(MiningChainRole role) => buildMiningChain(
+        destination: const AnkiDestination(),
+        role: role,
+        localBackend: _Backend(readsSourceNotes: true),
+        deps: MiningLayerDeps(
+          audioPolicy: policy,
+          sentenceTts: sentenceTts,
+          autoRepositionScheduler: (BaseAnkiRepository inner) => _Scheduler(),
+        ),
+      );
+      for (final MiningChainRole role in <MiningChainRole>[
+        MiningChainRole.remoteControl,
+        MiningChainRole.host,
+      ]) {
+        final BaseAnkiRepository repo = built(role);
+        expect(repo, isA<MiningSentenceTtsRepository>(), reason: '$role');
+        expect(
+          (repo as MiningSentenceTtsRepository).inner,
+          isA<MiningLoudnessRepository>(),
+          reason: '$role',
+        );
+      }
+      for (final MiningChainRole role in <MiningChainRole>[
+        MiningChainRole.forwarded,
+        MiningChainRole.sourceReview,
+      ]) {
+        final BaseAnkiRepository repo = built(role);
+        expect(
+          repo,
+          isNot(isA<MiningSentenceTtsRepository>()),
+          reason: '$role',
+        );
+        expect(repo, isNot(isA<MiningLoudnessRepository>()), reason: '$role');
+      }
     });
 
     test('复习目标的来源回看：复习层在外，底座按后端能否读出处笔记选', () {

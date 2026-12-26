@@ -44,7 +44,16 @@ import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi_engine/models/content_language.dart'
+    show resolveContentLanguage;
 import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/anki/mining_loudness.dart' show MiningAudioPolicy;
+import 'package:fushi/src/anki/mining_sentence_tts_repository.dart'
+    show MiningSentenceTtsDeps;
+import 'package:fushi/src/creator/mining_sentence_tts.dart'
+    show miningSentenceTtsSynthesizer;
+import 'package:fushi/src/creator/mining_tts_fallback.dart'
+    show WordAudioUnavailable;
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/startup/database_session.dart';
@@ -251,8 +260,11 @@ abstract interface class SyncHostContext
   /// 复习笔记写入器（替对端 / 扩展落复习）。
   SrsNoteWriter get srsNoteWriter;
 
-  /// 替别的设备制卡的仓库（main.dart 注入的读委托）。
+  /// 替浏览器扩展 / 游戏串流等无本地制卡链的对端制卡的仓库（main.dart 注入的读委托）。
   BaseAnkiRepository get hostMiningAnkiRepository;
+
+  /// 收已配对设备转发卡（`/api/mine/forward`）的仓库：跳过媒体制备（main.dart 注入的读委托）。
+  BaseAnkiRepository get forwardedMiningAnkiRepository;
 
   /// 替别的设备制卡时的落点（激活配置的挖词目标）。
   MiningDestination get hostMiningDestination;
@@ -1278,34 +1290,97 @@ class SyncHostAssembly extends ChangeNotifier
   final Set<String> extensionProfileViewDictionaryFontPaths = <String>{};
 
   /// 按 [view] 替浏览器扩展制卡 / 查重 / 在 Anki 中打开用的仓库：同一个本机 Anki 后端，
-  /// 设置（牌组 / 笔记类型 / 字段映射 / 标签 / 查重范围）读 [view] 的只读存储。
+  /// 设置（牌组 / 笔记类型 / 字段映射 / 标签 / 查重范围 / 例句 TTS / 响度）读 [view] 的只读存储。
   ///
-  /// 与 [hostMiningAnkiRepository] 一样不套待发队列（扩展自己有队列）。[view] 的挖词目标是
-  /// Fushi 复习（且复习模块开着，模块开关是整台设备的）时，与 `hostMiningAnkiRepositoryProvider`
-  /// 同形地包一层 [SrsMiningAnkiRepository]：制卡 / 查重 / 同词反查 / 在复习里打开都走**那份
-  /// 配置**的复习副本（[extensionSrsMinerForView]），不碰 App 激活配置的复习、也不改发 Anki。
+  /// 与 [hostMiningAnkiRepository] 一样不套待发队列（扩展自己有队列），并走媒体制备（例句 TTS
+  /// 兜底 + 响度统一）。[view] 的挖词目标是 Fushi 复习（且复习模块开着，模块开关是整台设备的）时，
+  /// 与 `hostMiningAnkiRepositoryProvider` 同形地包一层 [SrsMiningAnkiRepository]：制卡 / 查重 /
+  /// 同词反查 / 在复习里打开都走**那份配置**的复习副本（[extensionSrsMinerForView]），不碰 App
+  /// 激活配置的复习、也不改发 Anki。
   BaseAnkiRepository hostMiningRepositoryForView(ProfileSettingsView view) =>
       _hostMiningChainForView(
         view,
         _context.hostMiningDestinationForView(view),
       );
 
-  /// 不论 [view] 自己的挖词目标，落进它那份配置复习副本的仓库（Anki 设置同样读 [view]）。
-  BaseAnkiRepository _reviewMiningRepositoryForView(ProfileSettingsView view) =>
-      _hostMiningChainForView(view, const ReviewDestination());
+  /// 按 [view] 落已配对设备转发卡（`/api/mine/forward`）用的仓库：跳过媒体制备。
+  BaseAnkiRepository forwardedMiningRepositoryForView(
+    ProfileSettingsView view,
+  ) => _hostMiningChainForView(
+    view,
+    _context.hostMiningDestinationForView(view),
+    role: MiningChainRole.forwarded,
+  );
 
-  /// 按 [view] 替对端制卡的链（[MiningChainRole.host]，与 `hostMiningAnkiRepositoryProvider`
-  /// 同一个 [buildMiningChain]）：Anki 设置读 [view]，复习层落 [view] 那份配置的复习副本。
+  /// 不论 [view] 自己的挖词目标，落进它那份配置复习副本的仓库（Anki 设置同样读 [view]）。
+  BaseAnkiRepository _reviewMiningRepositoryForView(
+    ProfileSettingsView view, {
+    required MiningChainRole role,
+  }) => _hostMiningChainForView(view, const ReviewDestination(), role: role);
+
+  /// 主机侧媒体制备依赖（响度统一 + 例句 TTS 兜底）：按 [view] 或激活配置读偏好、默认内容语言
+  /// 与词典源语言，不叠主机主窗口当前打开的作品会话。
+  MiningLayerDeps _hostMiningLayerDeps({
+    ProfileSettingsView? view,
+    ReviewLayerDeps? review,
+  }) => MiningLayerDeps(
+    audioPolicy: () {
+      final PreferencesRepository prefs = view?.prefs ?? _prefs;
+      MiningAudioPolicy read() => MiningAudioPolicy(
+        target: prefs.miningTargetLufs,
+        format: prefs.miningAudioFormat,
+        tier: prefs.miningAudioQuality,
+      );
+      return view == null ? prefs.withoutWorkScope(read) : read();
+    },
+    sentenceTts: MiningSentenceTtsDeps(
+      synthesizer: () {
+        if (view != null) {
+          return miningSentenceTtsSynthesizer(
+            prefs: view.prefs,
+            contentLanguage: resolveContentLanguage(
+              globalDefault: view.prefs.defaultContentLanguage,
+            ),
+            dictionaryLanguages: () => <String?>[
+              for (final Dictionary d in view.dictionaries)
+                d.effectiveSourceLanguage,
+            ],
+          );
+        }
+        return _prefs.withoutWorkScope(
+          () => miningSentenceTtsSynthesizer(
+            prefs: _prefs,
+            contentLanguage: resolveContentLanguage(
+              globalDefault: _prefs.defaultContentLanguage,
+            ),
+            dictionaryLanguages: () => <String?>[
+              for (final Dictionary d in _context.dictRepo.dictionaries)
+                d.effectiveSourceLanguage,
+            ],
+          ),
+        );
+      },
+      reportFailure:
+          (WordAudioUnavailable e, StackTrace st, {required bool notify}) =>
+              ErrorLogService.instance.log('MiningSentenceTts', e, st),
+    ),
+    review: review,
+  );
+
+  /// 按 [view] 替对端制卡的链（与 `hostMiningAnkiRepositoryProvider` 同一个 [buildMiningChain]）：
+  /// Anki 设置与例句 TTS / 响度读 [view]，复习层落 [view] 那份配置的复习副本。
   BaseAnkiRepository _hostMiningChainForView(
     ProfileSettingsView view,
-    MiningDestination destination,
-  ) => buildMiningChain(
+    MiningDestination destination, {
+    MiningChainRole role = MiningChainRole.host,
+  }) => buildMiningChain(
     destination: destination,
-    role: MiningChainRole.host,
+    role: role,
     localBackend: _context.platformServices.createAnkiRepository(
       settingsStore: view.ankiSettingsStore,
     ),
-    deps: MiningLayerDeps(
+    deps: _hostMiningLayerDeps(
+      view: view,
       review: ReviewLayerDeps(
         miner: () => extensionSrsMinerForView(view),
         openNote: (String noteId) => extensionSrsOpenNote(view, noteId),
@@ -1321,8 +1396,15 @@ class SyncHostAssembly extends ChangeNotifier
         defaultKind: () => _context.hostMiningDestination.landsInLocalReview
             ? kRemoteMiningKindReview
             : kRemoteMiningKindAnki,
-        defaultRepository: () => _context.hostMiningAnkiRepository,
-        ankiRepository: () => _context.platformServices.createAnkiRepository(),
+        defaultRepository: ({required bool prepared}) => prepared
+            ? _context.forwardedMiningAnkiRepository
+            : _context.hostMiningAnkiRepository,
+        ankiRepository: ({required bool prepared}) => buildMiningChain(
+          destination: const AnkiDestination(),
+          role: prepared ? MiningChainRole.forwarded : MiningChainRole.host,
+          localBackend: _context.platformServices.createAnkiRepository(),
+          deps: _hostMiningLayerDeps(),
+        ),
         reviewCatalog: _hostReviewMiningCatalog,
         reviewRepository: _hostReviewMiningRepository,
         reviewMiner: _hostReviewMiningMiner,
@@ -1397,15 +1479,19 @@ class SyncHostAssembly extends ChangeNotifier
   /// 落进复习库 [profileUid] 的仓库：激活配置的库用激活配置的复习落点（不叠本机作品会话，与
   /// `hostMiningAnkiRepositoryProvider` 同口径）；别的库读它那份配置的设置视图。
   Future<BaseAnkiRepository?> _hostReviewMiningRepository(
-    String profileUid,
-  ) async {
+    String profileUid, {
+    required bool prepared,
+  }) async {
     if (_context.srsProfileStoresReader == null) return null;
+    final MiningChainRole role = prepared
+        ? MiningChainRole.forwarded
+        : MiningChainRole.host;
     if (profileUid == await resolveSrsLibraryUid(_context.database)) {
       return buildMiningChain(
         destination: const ReviewDestination(),
-        role: MiningChainRole.host,
+        role: role,
         localBackend: _context.platformServices.createAnkiRepository(),
-        deps: MiningLayerDeps(
+        deps: _hostMiningLayerDeps(
           review: ReviewLayerDeps(
             miner: () => _hostReviewMiningMiner(profileUid),
             openNote: (String noteId) async =>
@@ -1416,7 +1502,9 @@ class SyncHostAssembly extends ChangeNotifier
       );
     }
     final ProfileSettingsView? view = await _hostProfileViewForUid(profileUid);
-    return view == null ? null : _reviewMiningRepositoryForView(view);
+    return view == null
+        ? null
+        : _reviewMiningRepositoryForView(view, role: role);
   }
 
   /// [profileUid] 那份复习的制卡器（落点读那份配置的设置）。打不开时 null；库在换代途中原样抛出代际异常

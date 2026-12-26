@@ -15,7 +15,7 @@ import 'dart:io';
 
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
-    show miningAudioFormatOf;
+    show SentenceAudioFormat, miningAudioFormatOf;
 
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
@@ -31,21 +31,25 @@ import 'package:fushi/src/utils/misc/tts_channel.dart';
 Future<File?> Function(String text)? miningSentenceTtsSynthesizer({
   required PrefStore prefs,
   required String? contentLanguage,
-  required List<String?> dictionaryLanguages,
+  required List<String?> Function() dictionaryLanguages,
 }) {
   final MiningTtsFallbackVoice choice = miningSentenceTtsVoiceOf(
     prefs,
     contentLanguage: contentLanguage,
   );
   if (choice.kind == MiningTtsFallbackKind.none) return null;
+  final SentenceAudioFormat audioFormat = miningAudioFormatOf(prefs);
+  final double tempo = ttsFallbackSpeedOf(prefs);
   return (String text) async => synthesizeMiningTtsFallback(
     text: text,
     choice: choice,
-    audioFormat: miningAudioFormatOf(prefs),
-    languageTag: resolveSystemTtsLanguageTag(
-      text: text,
-      installedDictionaryLanguages: dictionaryLanguages,
-    ),
+    audioFormat: audioFormat,
+    languageTag: choice.kind == MiningTtsFallbackKind.system
+        ? resolveSystemTtsLanguageTag(
+            text: text,
+            installedDictionaryLanguages: dictionaryLanguages(),
+          )
+        : null,
     // 产物按「声音 + 文字」的缓存键命名：换声音不会改写已生成的文件。
     outputDir: await AppPaths.areaDirectory(AppStorageArea.miningTtsTemp),
     systemTts: (String text, String outputPath, String? languageTag) =>
@@ -55,6 +59,6 @@ Future<File?> Function(String text)? miningSentenceTtsSynthesizer({
           languageTag: languageTag,
         ),
     voices: () => miningTtsVoiceSourceOf(TtsServices.of(prefs)),
-    tempo: ttsFallbackSpeedOf(prefs),
+    tempo: tempo,
   );
 }

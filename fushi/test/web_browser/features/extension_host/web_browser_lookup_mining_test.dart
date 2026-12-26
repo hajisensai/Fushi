@@ -132,6 +132,17 @@ void main() {
     expect(p.sourceUrl, isNull);
   });
 
+  test('普通网页框选区域截图透传 pageOrigin=true，避免按视频来源打标或拦例句 TTS', () {
+    final ImmersionMinePayload p = _payload(
+      _reply(
+        body: <String, Object?>{'screenshotBase64': 'SU1H', 'pageOrigin': true},
+      ),
+    )!;
+    expect(p.isImmersion, isTrue);
+    expect(p.screenshotBytes, <int>[0x49, 0x4D, 0x47]);
+    expect(p.pageOrigin, isTrue);
+  });
+
   test('没有任何媒体（普通网页 / DRM 画面 / 页面没装整栈 / 超时）→ null，走纯文本制卡', () {
     expect(_payload(_reply()), isNull, reason: '普通网页：只有例句');
     expect(

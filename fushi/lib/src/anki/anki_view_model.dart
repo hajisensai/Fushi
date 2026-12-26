@@ -4,6 +4,9 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
+import 'package:fushi_engine/models/content_language.dart'
+    show resolveContentLanguage;
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi/src/anki/anki_auto_reposition.dart';
@@ -897,9 +900,10 @@ final Provider<BaseAnkiRepository> sourceReviewAnkiRepositoryProvider =
       );
     });
 
-/// 互联主机**替别的设备**制卡（收转发、浏览器扩展、读写出处笔记）用的仓库：裸本机后端，
-/// 不套待发队列 / 制卡到主机（[MiningChainRole.host]），但必须遵守本机的挖词目标——主机已迁到
-/// Fushi 复习时，替对端制的卡也落复习，再经复习同步回到各设备；否则会继续写进主机已弃用的 Anki。
+/// 主机**替浏览器扩展 / 游戏串流等无本地制卡链的对端**制卡用的仓库：裸本机后端，
+/// 不套待发队列 / 制卡到主机（[MiningChainRole.host]），但走媒体制备（例句 TTS 兜底 + 响度统一），
+/// 并遵守本机的挖词目标——主机已迁到 Fushi 复习时，替对端制的卡也落复习，再经复习同步回到各设备；
+/// 否则会继续写进主机已弃用的 Anki。
 ///
 /// 整条链读**激活配置**的设置、不叠主机本机的作品会话（反馈 kEFPY4cuKZ）：Anki 侧是裸 live
 /// 存储，复习侧的挖词目标 / 落点 / 复习副本同样按激活配置（[hostMiningDestinationProvider]、
@@ -917,6 +921,24 @@ final hostMiningAnkiRepositoryProvider = Provider<BaseAnkiRepository>((
     deps: _miningLayerDeps(ref, followWorkSession: false),
   );
 });
+
+/// 互联主机收已配对设备转发卡（`/api/mine/forward`，[MiningChainRole.forwarded]）用的仓库：
+/// 与 [hostMiningAnkiRepositoryProvider] 同一套目标与配置来源，但跳过媒体制备——来源设备已在
+/// 自己的本地链上合成过例句音频与统一过响度，主机不再重复处理。
+final Provider<BaseAnkiRepository> forwardedMiningAnkiRepositoryProvider =
+    Provider<BaseAnkiRepository>((Ref ref) {
+      final MiningDestination destination = ref.watch(
+        hostMiningDestinationProvider,
+      );
+      return buildMiningChain(
+        destination: destination,
+        role: MiningChainRole.forwarded,
+        localBackend: ref
+            .watch(platformServicesProvider)
+            .createAnkiRepository(),
+        deps: _miningLayerDeps(ref, followWorkSession: false),
+      );
+    });
 
 /// 手机遥控本机视频页制卡用的仓库（[MiningChainRole.remoteControl]）：卡落在本机、跟着本机作品
 /// 会话（[WorkScopedAnkiSettingsStore]，与普通制卡落同一个作品配置的牌组，反馈 kEFPY4cuKZ），
@@ -962,18 +984,40 @@ MiningLayerDeps _miningLayerDeps(
       final PreferencesRepository prefs = ref.read(
         preferencesRepositoryProvider,
       );
-      return MiningAudioPolicy(
+      MiningAudioPolicy read() => MiningAudioPolicy(
         target: prefs.miningTargetLufs,
         format: prefs.miningAudioFormat,
         tier: prefs.miningAudioQuality,
       );
+      return followWorkSession ? read() : prefs.withoutWorkScope(read);
     },
     sentenceTts: MiningSentenceTtsDeps(
-      synthesizer: () => miningSentenceTtsSynthesizer(
-        prefs: ref.read(preferencesRepositoryProvider),
-        contentLanguage: appModel.effectiveLookupLanguage(),
-        dictionaryLanguages: appModel.installedDictionarySourceLanguages,
-      ),
+      synthesizer: () {
+        final PreferencesRepository prefs = ref.read(
+          preferencesRepositoryProvider,
+        );
+        if (followWorkSession) {
+          return miningSentenceTtsSynthesizer(
+            prefs: prefs,
+            contentLanguage: appModel.effectiveLookupLanguage(),
+            dictionaryLanguages: () =>
+                appModel.installedDictionarySourceLanguages,
+          );
+        }
+        // 替对端 / 浏览器扩展制卡不叠本机作品会话的偏好、语言与作品级词典视图。
+        return prefs.withoutWorkScope(
+          () => miningSentenceTtsSynthesizer(
+            prefs: prefs,
+            contentLanguage: resolveContentLanguage(
+              globalDefault: prefs.defaultContentLanguage,
+            ),
+            dictionaryLanguages: () => <String?>[
+              for (final Dictionary d in appModel.dictRepo.dictionaries)
+                d.effectiveSourceLanguage,
+            ],
+          ),
+        );
+      },
       reportFailure:
           (WordAudioUnavailable e, StackTrace st, {required bool notify}) =>
               notify
