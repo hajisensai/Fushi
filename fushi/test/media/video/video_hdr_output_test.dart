@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -5,7 +6,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_hdr_output.dart';
+import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// Windows HDR / 10-bit 输出（`video_hdr_output.dart`）。
@@ -99,25 +104,28 @@ void main() {
       }
     });
 
-    // 宿主窗删除后的契约：没有第二个输出窗口，DV 也不再让判据改道。控制器的重判
+    // 宿主窗删除后的契约：没有第二个输出窗口，DV 也不再让判据改道。HDR 协调器的重判
     // 里不得再出现切 VO / 拿 HWND 的路径，DV 也不得把合成器 HDR 排除在外（BUG-2691
     // 的修法从「DV 改走 gpu-next 宿主窗」换成了「纹理渲染器自己重整」）。
-    test('控制器只走合成器 HDR：不切 vo、不建窗口、不按 DV 排除', () {
-      final String src = maskComments(
-        File(
-          'lib/src/media/video/video_player_controller.dart',
-        ).readAsStringSync(),
+    test('HDR 协调器只走合成器 HDR：不切 vo、不建窗口、不按 DV 排除', () {
+      final DartSource hdrLib = DartSource.library(
+        'lib/src/media/video/video_hdr_output.dart',
       );
-      final int start = src.indexOf('Future<void> _evaluateHdrOutputNow()');
-      expect(start, greaterThan(0));
-      final int end = src.indexOf('Future<bool> _isCompositorHdrSupported()');
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = hdrLib.bodyCode(
+        '_evaluateHdrOutputNow',
+        owner: 'VideoHdrOutputCoordinator',
+      );
       expect(body, contains('shouldUseHdrOutput('));
-      expect(body, isNot(contains('_hdrSourceIsDolbyVision &&')));
-      expect(body, isNot(contains('!_hdrSourceIsDolbyVision')));
-      for (final String forbidden in <String>["'vo'", 'gpu-next', "'wid'"]) {
-        expect(src, isNot(contains(forbidden)), reason: forbidden);
+      expect(body, isNot(contains('_sourceIsDolbyVision &&')));
+      expect(body, isNot(contains('!_sourceIsDolbyVision')));
+      for (final String path in <String>[
+        'lib/src/media/video/video_hdr_output.dart',
+        'lib/src/media/video/video_player_controller.dart',
+      ]) {
+        final String src = maskComments(File(path).readAsStringSync());
+        for (final String forbidden in <String>["'vo'", 'gpu-next', "'wid'"]) {
+          expect(src, isNot(contains(forbidden)), reason: '$path：$forbidden');
+        }
       }
     });
   });
@@ -289,14 +297,28 @@ void main() {
       );
     });
 
-    test('控制器只在 engineUnsupported 分支写进程级缓存', () {
-      final String src = File(
-        'lib/src/media/video/video_player_controller.dart',
-      ).readAsStringSync();
-      expect('_compositorHdrSupported = false'.allMatches(src), hasLength(1));
-      final int write = src.indexOf('_compositorHdrSupported = false');
-      final String before = src.substring(write - 120, write);
+    test('HDR 协调器只在 engineUnsupported 分支写进程级缓存', () {
+      final DartSource hdrLib = DartSource.library(
+        'lib/src/media/video/video_hdr_output.dart',
+      );
+      final String body = hdrLib.bodyCode(
+        '_enterOrUpdateHdrCompositor',
+        owner: 'VideoHdrOutputCoordinator',
+      );
+      expect('_compositorHdrSupported = false'.allMatches(body), hasLength(1));
+      final int write = body.indexOf('_compositorHdrSupported = false');
+      final String before = body.substring(write - 120, write);
       expect(before, contains('CompositorHdrFallback.engineUnsupported:'));
+      final String controllerSrc = maskComments(
+        File(
+          'lib/src/media/video/video_player_controller.dart',
+        ).readAsStringSync(),
+      );
+      expect(
+        controllerSrc,
+        isNot(contains('_compositorHdrSupported')),
+        reason: 'HDR 状态已迁入 VideoHdrOutputCoordinator，主控制器不再持有进程级缓存',
+      );
     });
   });
 
@@ -577,6 +599,739 @@ void main() {
       expect(fired, 1);
     });
   });
+
+  group('VideoHdrOutputCoordinator（订阅归属与生命周期，#5576 Batch 1）', () {
+    const HdrDisplayInfo hdrDisplay = HdrDisplayInfo(
+      colorSpace: kDxgiColorSpaceHdr10,
+      maxLuminance: 1000,
+      bitsPerColor: 10,
+      sdrWhiteNits: 240,
+    );
+    const HdrDisplayInfo sdrDisplay = HdrDisplayInfo(
+      colorSpace: kDxgiColorSpaceSdr,
+      maxLuminance: 300,
+      bitsPerColor: 8,
+      sdrWhiteNits: 0,
+    );
+    const VideoParams hdrParams = VideoParams(
+      primaries: 'bt.2020',
+      gamma: 'pq',
+    );
+    const VideoParams sdrParams = VideoParams(
+      primaries: 'bt.709',
+      gamma: 'bt.1886',
+    );
+    const VideoParams dvParams = VideoParams(
+      primaries: 'bt.2020',
+      gamma: 'pq',
+      colormatrix: 'dolbyvision',
+    );
+
+    setUp(VideoHdrOutputCoordinator.debugResetProcessStateForTesting);
+    tearDown(VideoHdrOutputCoordinator.debugResetProcessStateForTesting);
+
+    test('开片进入合成器 HDR，dispose 后彻底取消订阅与通道回调并关回 8-bit', () async {
+      final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
+      final Player player = Player(platformPlayer: fakePlatform);
+      final _FakePlatformVideoController texture = _FakePlatformVideoController(
+        player,
+      );
+      final _TrackingValueNotifier<PlatformVideoController?> textureNotifier =
+          _TrackingValueNotifier<PlatformVideoController?>(texture);
+      final _FakeHdrOutputChannel channel = _FakeHdrOutputChannel(
+        display: hdrDisplay,
+      );
+      int compositorNotifyCount = 0;
+
+      final VideoHdrOutputCoordinator coordinator = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => textureNotifier,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        onCompositorActiveChanged: () => compositorNotifyCount++,
+        channel: channel,
+        isWindows: true,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+
+      coordinator.attachPlayer(player);
+      expect(coordinator.hasVideoParamsSubscription, isTrue);
+      expect(fakePlatform.hasVideoParamsListener, isTrue);
+      expect(channel.onDisplayChanged, isNotNull);
+
+      fakePlatform.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+
+      expect(coordinator.sourceIsHdr, isTrue);
+      expect(coordinator.outputActive, isTrue);
+      expect(coordinator.compositorActive.value, isTrue);
+      expect(coordinator.displayInfo.value, hdrDisplay);
+      expect(compositorNotifyCount, 1);
+      expect(channel.setCalls, <(bool, double)>[(true, 240.0)]);
+      expect(texture.hdrCalls, <(bool, double, double)>[(true, 240.0, 1000.0)]);
+
+      coordinator.dispose();
+      await pumpEventQueue();
+
+      expect(coordinator.hasVideoParamsSubscription, isFalse);
+      expect(coordinator.debugHasTextureReadyListener, isFalse);
+      expect(fakePlatform.hasVideoParamsListener, isFalse);
+      expect(textureNotifier.hasActiveListeners, isFalse);
+      expect(channel.onDisplayChanged, isNull);
+      expect(channel.setCalls.last, (false, kScRgbWhiteNits));
+
+      // 幂等二次 dispose 与迟到事件均不抛错。
+      coordinator.dispose();
+      fakePlatform.emitVideoParams(sdrParams);
+      await pumpEventQueue();
+      textureNotifier.dispose();
+      texture.dispose();
+    });
+
+    test('同 Player 换集（HDR -> SDR -> HDR）不重复订阅并正确进出合成器 HDR', () async {
+      final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
+      final Player player = Player(platformPlayer: fakePlatform);
+      final _FakePlatformVideoController texture = _FakePlatformVideoController(
+        player,
+      );
+      final _TrackingValueNotifier<PlatformVideoController?> textureNotifier =
+          _TrackingValueNotifier<PlatformVideoController?>(texture);
+      final _FakeHdrOutputChannel channel = _FakeHdrOutputChannel(
+        display: hdrDisplay,
+      );
+
+      final VideoHdrOutputCoordinator coordinator = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => textureNotifier,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        channel: channel,
+        isWindows: true,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        textureNotifier.dispose();
+        texture.dispose();
+      });
+
+      coordinator.attachPlayer(player);
+      fakePlatform.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(coordinator.outputActive, isTrue);
+
+      // 换集复用同一 Player：再次 attachPlayer 不会重复挂订阅。
+      coordinator.attachPlayer(player);
+      expect(fakePlatform.hasVideoParamsListener, isTrue);
+      fakePlatform.emitVideoParams(sdrParams);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(coordinator.sourceIsHdr, isFalse);
+      expect(coordinator.outputActive, isFalse);
+      expect(texture.hdrCalls.last.$1, isFalse);
+      expect(channel.setCalls.last.$1, isFalse);
+
+      // 再切回 HDR 剧集。
+      fakePlatform.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(coordinator.sourceIsHdr, isTrue);
+      expect(coordinator.outputActive, isTrue);
+    });
+
+    test('换新 Player（detach / 直接切换）：旧流立即取消、旧纹理拒绝不污染新 Player', () async {
+      final _FakeHdrPlatformPlayer p1Platform = _FakeHdrPlatformPlayer();
+      final Player p1 = Player(platformPlayer: p1Platform);
+      final _FakePlatformVideoController tex1 = _FakePlatformVideoController(
+        p1,
+        acceptHdr: false,
+      );
+      final _TrackingValueNotifier<PlatformVideoController?> textureNotifier =
+          _TrackingValueNotifier<PlatformVideoController?>(tex1);
+      final _FakeHdrOutputChannel channel = _FakeHdrOutputChannel(
+        display: hdrDisplay,
+      );
+
+      final VideoHdrOutputCoordinator coordinator = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => textureNotifier,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        channel: channel,
+        isWindows: true,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        textureNotifier.dispose();
+        tex1.dispose();
+      });
+
+      // Player 1 的纹理拒绝 HDR：回退到 SDR，但引擎能力仍保持可用。
+      coordinator.attachPlayer(p1);
+      p1Platform.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(coordinator.outputActive, isFalse);
+      expect(channel.setCalls.last.$1, isFalse);
+
+      // 放句柄 / 换新 Player 2（纹理接受 HDR）：旧订阅归零，新 Player 重新尝试并成功。
+      coordinator.detachPlayer();
+      expect(p1Platform.hasVideoParamsListener, isFalse);
+      expect(coordinator.hasVideoParamsSubscription, isFalse);
+
+      final _FakeHdrPlatformPlayer p2Platform = _FakeHdrPlatformPlayer();
+      final Player p2 = Player(platformPlayer: p2Platform);
+      final _FakePlatformVideoController tex2 = _FakePlatformVideoController(
+        p2,
+        acceptHdr: true,
+      );
+      addTearDown(tex2.dispose);
+      textureNotifier.value = tex2;
+
+      coordinator.attachPlayer(p2);
+      expect(p2Platform.hasVideoParamsListener, isTrue);
+      p2Platform.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(coordinator.outputActive, isTrue);
+      expect(tex2.hdrCalls, <(bool, double, double)>[(true, 240.0, 1000.0)]);
+
+      // 不经 detachPlayer 直接切到 Player 3：旧 Player 2 订阅取消，新纹理同样收到 setHdrOutput。
+      final _FakeHdrPlatformPlayer p3Platform = _FakeHdrPlatformPlayer();
+      final Player p3 = Player(platformPlayer: p3Platform);
+      final _FakePlatformVideoController tex3 = _FakePlatformVideoController(
+        p3,
+        acceptHdr: true,
+      );
+      addTearDown(tex3.dispose);
+      textureNotifier.value = tex3;
+
+      coordinator.attachPlayer(p3);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(p2Platform.hasVideoParamsListener, isFalse);
+      expect(p3Platform.hasVideoParamsListener, isTrue);
+      expect(coordinator.outputActive, isTrue);
+      expect(tex3.hdrCalls, <(bool, double, double)>[(true, 240.0, 1000.0)]);
+    });
+
+    test('快速连续 seek / 参数抖动经串行链顺序收敛到最终状态', () async {
+      final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
+      final Player player = Player(platformPlayer: fakePlatform);
+      final _FakePlatformVideoController texture = _FakePlatformVideoController(
+        player,
+      );
+      final _TrackingValueNotifier<PlatformVideoController?> textureNotifier =
+          _TrackingValueNotifier<PlatformVideoController?>(texture);
+      final Completer<HdrDisplayInfo> slowFirstRead =
+          Completer<HdrDisplayInfo>();
+      final _FakeHdrOutputChannel channel = _FakeHdrOutputChannel(
+        display: hdrDisplay,
+        pendingDisplayInfo: slowFirstRead,
+      );
+
+      final VideoHdrOutputCoordinator coordinator = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => textureNotifier,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        channel: channel,
+        isWindows: true,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        textureNotifier.dispose();
+        texture.dispose();
+      });
+
+      coordinator.attachPlayer(player);
+      // 模拟快速连续 seek 期间解码器反复重吐 video-params（含空快照与 SDR/HDR 交替）。
+      for (int i = 0; i < 10; i++) {
+        fakePlatform.emitVideoParams(hdrParams);
+        fakePlatform.emitVideoParams(const VideoParams());
+        fakePlatform.emitVideoParams(sdrParams);
+      }
+      fakePlatform.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      expect(channel.displayInfoCalls, 1, reason: '第一轮尚未返回前，后续重判排在串行链里不并发抢跑');
+
+      slowFirstRead.complete(hdrDisplay);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(coordinator.sourceIsHdr, isTrue);
+      expect(coordinator.outputActive, isTrue);
+    });
+
+    test('纹理晚到（awaitTexture）：就绪后自动进入并摘监听；未就绪前 detach/dispose 零残留监听', () async {
+      final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
+      final Player player = Player(platformPlayer: fakePlatform);
+      final _TrackingValueNotifier<PlatformVideoController?> textureNotifier =
+          _TrackingValueNotifier<PlatformVideoController?>(null);
+      final _FakeHdrOutputChannel channel = _FakeHdrOutputChannel(
+        display: hdrDisplay,
+      );
+
+      final VideoHdrOutputCoordinator coordinator = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => textureNotifier,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        channel: channel,
+        isWindows: true,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+
+      coordinator.attachPlayer(player);
+      fakePlatform.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+
+      expect(coordinator.outputActive, isFalse);
+      expect(coordinator.debugHasTextureReadyListener, isTrue);
+      expect(textureNotifier.hasActiveListeners, isTrue);
+      expect(channel.setCalls.last.$1, isFalse);
+
+      // 纹理随后建好：自动重判进入 HDR，同时把一次性监听摘干净。
+      final _FakePlatformVideoController texture = _FakePlatformVideoController(
+        player,
+      );
+      textureNotifier.value = texture;
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+
+      expect(coordinator.outputActive, isTrue);
+      expect(coordinator.debugHasTextureReadyListener, isFalse);
+      expect(textureNotifier.hasActiveListeners, isFalse);
+
+      // 再验证：切到新 Player 且纹理未就绪时直接 dispose，监听必须零残留。
+      textureNotifier.value = null;
+      final _FakeHdrPlatformPlayer p2Platform = _FakeHdrPlatformPlayer();
+      final Player p2 = Player(platformPlayer: p2Platform);
+      coordinator.attachPlayer(p2);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(coordinator.outputActive, isFalse);
+      expect(coordinator.debugHasTextureReadyListener, isTrue);
+      expect(textureNotifier.hasActiveListeners, isTrue);
+
+      coordinator.dispose();
+      await pumpEventQueue();
+      expect(coordinator.debugHasTextureReadyListener, isFalse);
+      expect(textureNotifier.hasActiveListeners, isFalse);
+      expect(p2Platform.hasVideoParamsListener, isFalse);
+
+      textureNotifier.dispose();
+      texture.dispose();
+    });
+
+    test('engineUnsupported 只写一次进程级缓存并留在 SDR', () async {
+      final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
+      final Player player = Player(platformPlayer: fakePlatform);
+      final _FakePlatformVideoController texture = _FakePlatformVideoController(
+        player,
+      );
+      final _TrackingValueNotifier<PlatformVideoController?> textureNotifier =
+          _TrackingValueNotifier<PlatformVideoController?>(texture);
+      final _FakeHdrOutputChannel channel = _FakeHdrOutputChannel(
+        display: hdrDisplay,
+        supported: true,
+        engineAcceptsHdr: false,
+      );
+
+      final VideoHdrOutputCoordinator coordinator = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => textureNotifier,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        channel: channel,
+        isWindows: true,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        textureNotifier.dispose();
+        texture.dispose();
+      });
+
+      coordinator.attachPlayer(player);
+      fakePlatform.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(coordinator.outputActive, isFalse);
+      expect(channel.supportedCalls, 1);
+      final int setCallsAfterFirst = channel.setCalls.length;
+
+      // 再次触发重判（显示器事件）：因进程级缓存已记 false，不再尝试开引擎交换链。
+      channel.triggerDisplayChanged();
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(channel.supportedCalls, 1);
+      expect(channel.setCalls.length, setCallsAfterFirst);
+    });
+
+    test('多控制器所有权移交：旧控制器 dispose 不关闭新主人的引擎 HDR', () async {
+      final _FakeHdrPlatformPlayer pA = _FakeHdrPlatformPlayer();
+      final _FakeHdrPlatformPlayer pB = _FakeHdrPlatformPlayer();
+      final Player playerA = Player(platformPlayer: pA);
+      final Player playerB = Player(platformPlayer: pB);
+      final _FakePlatformVideoController texA = _FakePlatformVideoController(
+        playerA,
+      );
+      final _FakePlatformVideoController texB = _FakePlatformVideoController(
+        playerB,
+      );
+      final _TrackingValueNotifier<PlatformVideoController?> notifA =
+          _TrackingValueNotifier<PlatformVideoController?>(texA);
+      final _TrackingValueNotifier<PlatformVideoController?> notifB =
+          _TrackingValueNotifier<PlatformVideoController?>(texB);
+      final _FakeHdrOutputChannel chA = _FakeHdrOutputChannel(
+        display: hdrDisplay,
+      );
+      final _FakeHdrOutputChannel chB = _FakeHdrOutputChannel(
+        display: hdrDisplay,
+      );
+
+      final VideoHdrOutputCoordinator a = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => notifA,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        channel: chA,
+        isWindows: true,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+      final VideoHdrOutputCoordinator b = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => notifB,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        channel: chB,
+        isWindows: true,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+      addTearDown(() {
+        a.dispose();
+        b.dispose();
+        notifA.dispose();
+        notifB.dispose();
+        texA.dispose();
+        texB.dispose();
+      });
+
+      a.attachPlayer(playerA);
+      pA.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      await a.debugEvalIdle;
+      expect(a.outputActive, isTrue);
+
+      b.attachPlayer(playerB);
+      pB.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      await b.debugEvalIdle;
+      expect(b.outputActive, isTrue);
+      expect(a.outputActive, isFalse, reason: 'B 接管所有权后 A 退位');
+
+      final int aCallsBeforeDispose = chA.setCalls.length;
+      a.dispose();
+      await pumpEventQueue();
+      expect(
+        chA.setCalls.length,
+        aCallsBeforeDispose,
+        reason: 'A 已不是 owner，dispose 不得把 B 的引擎 HDR 关掉',
+      );
+
+      b.dispose();
+      await pumpEventQueue();
+      expect(chB.setCalls.last, (false, kScRgbWhiteNits));
+    });
+
+    test('进入 HDR 在途时被 dispose：回滚引擎交换链且不碰已销毁 Notifier', () async {
+      final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
+      final Player player = Player(platformPlayer: fakePlatform);
+      final _FakePlatformVideoController texture = _FakePlatformVideoController(
+        player,
+      );
+      final _TrackingValueNotifier<PlatformVideoController?> textureNotifier =
+          _TrackingValueNotifier<PlatformVideoController?>(texture);
+      final Completer<bool> pendingSetHdr = Completer<bool>();
+      final _FakeHdrOutputChannel channel = _FakeHdrOutputChannel(
+        display: hdrDisplay,
+        pendingSetCompositorHdr: pendingSetHdr,
+      );
+
+      final VideoHdrOutputCoordinator coordinator = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => textureNotifier,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        channel: channel,
+        isWindows: true,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+      addTearDown(() {
+        textureNotifier.dispose();
+        texture.dispose();
+      });
+
+      coordinator.attachPlayer(player);
+      fakePlatform.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      expect(channel.setCalls, <(bool, double)>[(true, 240.0)]);
+
+      coordinator.dispose();
+      pendingSetHdr.complete(true);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+
+      expect(channel.setCalls.last, (false, kScRgbWhiteNits));
+      expect(fakePlatform.hasVideoParamsListener, isFalse);
+    });
+
+    test('always 模式在 attachPlayer 前配置：SDR 片源也激活并在显示器变化时重下发亮度', () async {
+      final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
+      final Player player = Player(platformPlayer: fakePlatform);
+      final _FakePlatformVideoController texture = _FakePlatformVideoController(
+        player,
+      );
+      final _TrackingValueNotifier<PlatformVideoController?> textureNotifier =
+          _TrackingValueNotifier<PlatformVideoController?>(texture);
+      final _FakeHdrOutputChannel channel = _FakeHdrOutputChannel(
+        display: sdrDisplay,
+      );
+
+      final VideoHdrOutputCoordinator coordinator = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => textureNotifier,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        channel: channel,
+        isWindows: true,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        textureNotifier.dispose();
+        texture.dispose();
+      });
+
+      coordinator.configureMode(VideoHdrOutputMode.always);
+      coordinator.attachPlayer(player);
+      fakePlatform.emitVideoParams(sdrParams);
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(coordinator.outputActive, isTrue);
+      expect(texture.hdrCalls.last, (
+        true,
+        kMpvReferenceWhiteNits,
+        kMpvReferenceWhiteNits,
+      ));
+
+      // 用户打开 Windows HDR 并调高 SDR 内容亮度：onDisplayChanged 重下发目标。
+      channel.display = hdrDisplay;
+      channel.triggerDisplayChanged();
+      await pumpEventQueue();
+      await coordinator.debugEvalIdle;
+      expect(coordinator.displayInfo.value, hdrDisplay);
+      expect(texture.hdrCalls.last, (true, 240.0, 1000.0));
+    });
+
+    test(
+      'Apple target-peak 同步遵守 rawConf 覆盖，并在 resetTargetPeakForNewLoad 后重发',
+      () async {
+        final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
+        final Player player = Player(platformPlayer: fakePlatform);
+        final List<Map<String, String>> appliedProps = <Map<String, String>>[];
+        bool userOverride = false;
+
+        final VideoHdrOutputCoordinator coordinator = VideoHdrOutputCoordinator(
+          textureListenableProvider: () => null,
+          hasUserTargetPeakOverride: () => userOverride,
+          applyMpvProperties: (Map<String, String> props) async {
+            appliedProps.add(props);
+          },
+          isWindows: false,
+          isApplePlatform: true,
+          isAndroid: false,
+        );
+        addTearDown(coordinator.dispose);
+
+        coordinator.attachPlayer(player);
+        fakePlatform.emitVideoParams(hdrParams);
+        await pumpEventQueue();
+        expect(coordinator.appliedTargetPeakSourceHdr, isTrue);
+        expect(appliedProps, hasLength(1));
+        expect(appliedProps.single['target-peak'], isNot('auto'));
+
+        // 新开片复位后，即便仍是 HDR 也会重新下发。
+        coordinator.resetTargetPeakForNewLoad();
+        expect(coordinator.appliedTargetPeakSourceHdr, isFalse);
+        fakePlatform.emitVideoParams(hdrParams);
+        await pumpEventQueue();
+        expect(appliedProps, hasLength(2));
+
+        // 用户 mpv.conf 显式写了 target-peak 时不再覆盖。
+        userOverride = true;
+        coordinator.resetTargetPeakForNewLoad();
+        fakePlatform.emitVideoParams(hdrParams);
+        await pumpEventQueue();
+        expect(appliedProps, hasLength(2));
+      },
+    );
+
+    test('Linux 杜比视界提示位同时认 colormatrix 与服务器元数据提示', () async {
+      final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
+      final Player player = Player(platformPlayer: fakePlatform);
+      final VideoHdrOutputCoordinator coordinator = VideoHdrOutputCoordinator(
+        textureListenableProvider: () => null,
+        hasUserTargetPeakOverride: () => false,
+        applyMpvProperties: (_) async {},
+        isWindows: false,
+        isApplePlatform: false,
+        isAndroid: false,
+      );
+      addTearDown(coordinator.dispose);
+
+      coordinator.attachPlayer(player);
+      fakePlatform.emitVideoParams(dvParams);
+      await pumpEventQueue();
+      expect(coordinator.dolbyVisionColorsUnsupportedNotifier.value, isTrue);
+
+      fakePlatform.emitVideoParams(sdrParams);
+      await pumpEventQueue();
+      expect(coordinator.dolbyVisionColorsUnsupportedNotifier.value, isFalse);
+
+      coordinator.setSourceDolbyVisionHint(true);
+      fakePlatform.emitVideoParams(hdrParams);
+      await pumpEventQueue();
+      expect(coordinator.dolbyVisionColorsUnsupportedNotifier.value, isTrue);
+    });
+
+    test('反复打开与关闭 VideoPlayerController：每次 dispose 后零残留订阅', () async {
+      for (int i = 0; i < 5; i++) {
+        final _FakeHdrPlatformPlayer fakePlatform = _FakeHdrPlatformPlayer();
+        final _FakeHdrOutputChannel channel = _FakeHdrOutputChannel(
+          display: hdrDisplay,
+        );
+        final VideoPlayerController controller = VideoPlayerController()
+          ..debugHdrOutputChannel = channel;
+        controller.debugAttachPlaybackStreamsForTesting(
+          Player(platformPlayer: fakePlatform),
+        );
+        expect(controller.debugHasHdrVideoParamsSubscription, isTrue);
+        expect(fakePlatform.hasVideoParamsListener, isTrue);
+
+        fakePlatform.emitVideoParams(hdrParams);
+        await pumpEventQueue();
+        expect(controller.debugHdrSourceIsHdr, isTrue);
+
+        controller.dispose();
+        await pumpEventQueue();
+        expect(controller.debugHasHdrVideoParamsSubscription, isFalse);
+        expect(fakePlatform.hasVideoParamsListener, isFalse);
+        expect(channel.onDisplayChanged, isNull);
+      }
+    });
+  });
+}
+
+class _FakeHdrPlatformPlayer extends PlatformPlayer {
+  _FakeHdrPlatformPlayer() : super(configuration: const PlayerConfiguration());
+
+  bool get hasVideoParamsListener =>
+      // ignore: invalid_use_of_protected_member
+      videoParamsController.hasListener;
+
+  void emitVideoParams(VideoParams params) {
+    state = state.copyWith(videoParams: params);
+    // ignore: invalid_use_of_protected_member
+    videoParamsController.add(params);
+  }
+}
+
+class _FakePlatformVideoController extends PlatformVideoController {
+  _FakePlatformVideoController(Player player, {this.acceptHdr = true})
+    : super(player, const VideoControllerConfiguration());
+
+  final bool acceptHdr;
+  final List<(bool, double, double)> hdrCalls = <(bool, double, double)>[];
+
+  @override
+  Future<void> setSize({int? width, int? height}) async {}
+
+  @override
+  Future<bool> setHdrOutput({
+    required bool enabled,
+    required double referenceWhiteNits,
+    required double targetPeakNits,
+  }) async {
+    hdrCalls.add((enabled, referenceWhiteNits, targetPeakNits));
+    return enabled && acceptHdr;
+  }
+}
+
+class _TrackingValueNotifier<T> extends ValueNotifier<T> {
+  _TrackingValueNotifier(super.value);
+
+  bool get hasActiveListeners => hasListeners;
+}
+
+class _FakeHdrOutputChannel extends HdrOutputChannel {
+  _FakeHdrOutputChannel({
+    required this.display,
+    this.supported = true,
+    this.engineAcceptsHdr = true,
+    this.pendingDisplayInfo,
+    this.pendingSetCompositorHdr,
+  }) : super(isWindows: false);
+
+  HdrDisplayInfo display;
+  final bool supported;
+  final bool engineAcceptsHdr;
+  Completer<HdrDisplayInfo>? pendingDisplayInfo;
+  Completer<bool>? pendingSetCompositorHdr;
+
+  int displayInfoCalls = 0;
+  int supportedCalls = 0;
+  final List<(bool, double)> setCalls = <(bool, double)>[];
+
+  void triggerDisplayChanged() {
+    onDisplayChanged?.call();
+  }
+
+  @override
+  Future<HdrDisplayInfo> displayInfo() async {
+    displayInfoCalls++;
+    final Completer<HdrDisplayInfo>? pending = pendingDisplayInfo;
+    if (pending != null) {
+      pendingDisplayInfo = null;
+      return pending.future;
+    }
+    return display;
+  }
+
+  @override
+  Future<bool> compositorHdrSupported() async {
+    supportedCalls++;
+    return supported;
+  }
+
+  @override
+  Future<bool> setCompositorHdrOutput({
+    required bool enabled,
+    required double sdrWhiteNits,
+  }) async {
+    setCalls.add((enabled, sdrWhiteNits));
+    final Completer<bool>? pending = pendingSetCompositorHdr;
+    if (pending != null && enabled) {
+      pendingSetCompositorHdr = null;
+      return pending.future;
+    }
+    return enabled && engineAcceptsHdr;
+  }
 }
 
 double _pow(double base, double exponent) =>

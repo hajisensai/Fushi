@@ -245,7 +245,6 @@ test/media/video/video_disc_track_refresh_gate_test.dart	1
 test/media/video/video_drag_gesture_test.dart	1
 test/media/video/video_escape_dismiss_guard_test.dart	2
 test/media/video/video_existence_guard_test.dart	2
-test/media/video/video_hdr_output_test.dart	1
 test/media/video/video_hdr_tone_mapping_test.dart	1
 test/media/video/video_immersive_long_press_speed_test.dart	1
 test/media/video/video_import_cover_gate_guard_test.dart	1
