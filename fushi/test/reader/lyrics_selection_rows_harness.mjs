@@ -3,7 +3,7 @@
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { readPayload } from './reader_harness_support.js';
 
-const { html } = readPayload();
+const { html, positions } = readPayload();
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
   process.exit(77);
@@ -24,6 +24,26 @@ try {
     }
     const t = texts();
     const out = {};
+    if (${!!positions}) {
+      const tx = document.querySelectorAll('.cue .tx');
+      const base = tx[0].querySelector('ruby').firstChild;
+      const tail = tx[0].lastChild;
+      const gap = document.querySelector('.ly-gap-tx').firstChild;
+      const last = tx[1].firstChild;
+      out.repeated = select(tail, 1, tail, 3);
+      out.fromRuby = select(base, 0, tail, 3);
+      out.multi = select(tail, 1, last, 2);
+      out.inGap = select(gap, 1, gap, 3);
+      out.toGap = select(tail, 1, gap, 2);
+      out.fromGap = select(gap, 1, last, 2);
+      const engine = window.fushiSelection;
+      engine.selection = {
+        startNode: tail, startOffset: 1, text: tail.data.slice(1, 3),
+        ranges: [{node: tail, start: 1, end: 3}],
+      };
+      out.touch = engine.buildSelectionPayload(0, 0);
+      return out;
+    }
     out.twoLines = select(t[1], 0, t[2], t[2].length);
     out.partial = select(t[1], 4, t[2], 3);
     out.edgeOnly = select(t[1], 0, t[2], 0);

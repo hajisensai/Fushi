@@ -85,7 +85,12 @@ void main() {
     expect(body, contains('dispose()'));
     expect(body, contains('_actionBarEntry = null'));
     expect(body, contains('_actionBarData = null'));
-    expect(body, contains('_actionBarSectionIndex = null'));
+    expect(controller, contains('ReaderMenuSelection? _actionBarData;'));
+    expect(
+      controller,
+      isNot(contains('_actionBarSectionIndex')),
+      reason: '章号和选区共用同一份快照，撤掉时不能残留独立写入的旧章号',
+    );
   });
   test('all audio modal routes await the shared selection boundary', () {
     final String clock = File(

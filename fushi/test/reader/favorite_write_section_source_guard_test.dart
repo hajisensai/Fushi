@@ -56,27 +56,44 @@ void main() {
       final String mining = read(
         'lib/src/pages/implementations/reader_fushi/mining.part.dart',
       );
+      final String compact = chrome.replaceAll(RegExp(r'\s+'), '');
       expect(
-        chrome,
+        compact,
         contains(
-          'final int section = selectionSection ?? _favoriteSectionIndex;',
+          'finalint?section=selection==null?_favoriteSectionIndex:selection.sectionIndex;',
         ),
-        reason: '显式拖选必须使用菜单捕获的章号，查词收藏消费选区快照 getter',
+        reason: '显式拖选只用快照本身的章号，只有查词收藏取查词快照',
+      );
+      final int before = compact.indexOf(
+        'finalintbodySection=_currentChapter;',
+      );
+      final int capture = compact.indexOf(
+        '_menuSelectionFor(nativeSelection,bodySection)',
+      );
+      expect(before, isNonNegative);
+      expect(capture, greaterThan(before));
+      expect(
+        capture,
+        lessThan(compact.indexOf('awaitshowFushiContextMenu<String>(', before)),
       );
       expect(
-        chrome,
-        contains('final int favoriteSection = _lookupSectionIndex;'),
-        reason: '桌面右键必须在菜单接管焦点前捕获章号',
+        compact,
+        contains('_toggleFavoriteSentence(selection:favoriteSelection)'),
       );
       expect(
-        chrome,
-        contains('selectionSection: favoriteSection'),
-        reason: '桌面右键收藏传递本次捕获的章号',
+        compact,
+        contains(
+          '_selection.showActionBar(_menuSelectionFor(data,_currentChapter),',
+        ),
       );
+      expect(compact, contains('_toggleFavoriteSentence(selection:taken)'));
+      expect(compact, contains('finalint?section=selection.sectionIndex;'));
+      expect(compact, contains('finalint?offset=selection.offset;'));
       expect(
-        chrome,
-        contains('selectionSection: selectionSection'),
-        reason: '移动端收藏传递菜单创建时的选区章号',
+        compact,
+        contains(
+          'resolveLyricsStudySelection(rows:rows,window:_lyrics.cueList,text:data.text,',
+        ),
       );
       // 回看会话（BUG-2503）把卡片自带的章号放在前面：回写到原卡的 section 必须是
       // 那张卡的章，不是当前查词位置；普通制卡仍取选区快照 getter。
