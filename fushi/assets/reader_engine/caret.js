@@ -16,6 +16,9 @@ window.fushiCaret = {
   scopeSelector: null,
   instantScroll: false,
   _ring: null,
+  _graphemeSegmenter: undefined,
+  _segText: null,
+  _segs: null,
   _memNode: null,
   _memOffset: null,
 
@@ -50,19 +53,109 @@ window.fushiCaret = {
     return 'forward';
   },
 
-  // ── Character model ────────────────────────────────────────────────
+  // ── Character model (grapheme clusters) ────────────────────────────
+  _segmentsOf: function(text) {
+    if (this._graphemeSegmenter === undefined) {
+      this._graphemeSegmenter =
+        (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function')
+          ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+          : null;
+    }
+    if (!this._graphemeSegmenter) return null;
+    if (this._segText !== text) {
+      this._segText = text;
+      this._segs = this._graphemeSegmenter.segment(text);
+    }
+    return this._segs;
+  },
+  _isDevaConsonant: function(cp) {
+    return (cp >= 0x0915 && cp <= 0x0939) || (cp >= 0x0958 && cp <= 0x095F);
+  },
+  _isCombiningMark: function(text, i, step) {
+    return /^\p{M}$/u.test(text.slice(i, i + step));
+  },
+  // UAX #29 GB9c Devanagari conjunct linker immediately before [pos]: returns
+  // 1 for halant (U+094D), 2 for halant + ZWJ (U+200D, e.g. र्‍य), or 0.
+  // ZWNJ (U+200C) is deliberately excluded so explicit-halant sequences
+  // (e.g. क्‌ष) break before the following consonant, matching Intl.Segmenter.
+  _devaLinkBefore: function(text, pos) {
+    if (pos <= 0) return 0;
+    var prev = text.charCodeAt(pos - 1);
+    if (prev === 0x094D) return 1;
+    if (prev === 0x200D && pos >= 2 && text.charCodeAt(pos - 2) === 0x094D) {
+      return 2;
+    }
+    return 0;
+  },
+  _fallbackClusterStart: function(text, i) {
+    if (i <= 0) return 0;
+    if (i >= text.length) return text.length;
+    var j = i;
+    if (j > 0) {
+      var low = text.charCodeAt(j);
+      if (low >= 0xDC00 && low <= 0xDFFF) j -= 1;
+    }
+    while (j > 0) {
+      var cp = text.codePointAt(j);
+      var step = (cp !== undefined && cp > 0xFFFF) ? 2 : 1;
+      if (cp === 0x0A && text.charCodeAt(j - 1) === 0x0D) { j -= 1; continue; }
+      if (cp === 0x200C || cp === 0x200D || this._isCombiningMark(text, j, step)) {
+        j -= 1;
+        if (j > 0) {
+          var pc = text.charCodeAt(j);
+          if (pc >= 0xDC00 && pc <= 0xDFFF) j -= 1;
+        }
+        continue;
+      }
+      if (this._isDevaConsonant(cp)) {
+        var link = this._devaLinkBefore(text, j);
+        if (link > 0) { j -= link; continue; }
+      }
+      break;
+    }
+    return j;
+  },
+  _clusterStart: function(text, i) {
+    if (i <= 0) return 0;
+    if (i >= text.length) return text.length;
+    var segs = this._segmentsOf(text);
+    if (segs) {
+      var hit = segs.containing(i);
+      if (hit) return hit.index;
+    }
+    return this._fallbackClusterStart(text, i);
+  },
   _charLen: function(text, i) {
-    var cp = text.codePointAt(i);
-    return (cp !== undefined && cp > 0xFFFF) ? 2 : 1;
+    if (i < 0 || i >= text.length) return 0;
+    var segs = this._segmentsOf(text);
+    if (segs) {
+      var hit = segs.containing(i);
+      if (hit) return hit.index + hit.segment.length - i;
+    }
+    var cp0 = text.codePointAt(i);
+    var end = i + ((cp0 !== undefined && cp0 > 0xFFFF) ? 2 : 1);
+    if (cp0 === 0x0D && end < text.length && text.charCodeAt(end) === 0x0A) {
+      return 2;
+    }
+    while (end < text.length) {
+      var cp = text.codePointAt(end);
+      var step = (cp !== undefined && cp > 0xFFFF) ? 2 : 1;
+      if (cp === 0x200C || cp === 0x200D || this._isCombiningMark(text, end, step)) {
+        end += step;
+        continue;
+      }
+      if (this._isDevaConsonant(cp) && this._devaLinkBefore(text, end) > 0) {
+        end += step;
+        continue;
+      }
+      break;
+    }
+    return end - i;
   },
   _prevIndex: function(text, i) {
     if (i <= 0) return -1;
-    var j = i - 1;
-    if (j > 0) {
-      var c = text.charCodeAt(j);
-      if (c >= 0xDC00 && c <= 0xDFFF) j -= 1; // step over a low surrogate
-    }
-    return j;
+    var probe = Math.min(i, text.length) - 1;
+    return this._clusterStart(text, probe);
   },
   _isStop: function(node, offset) {
     var text = node.textContent;
@@ -339,7 +432,7 @@ window.fushiCaret = {
     }
     var self = this;
     var lineOf = function(i) {
-      var r = self._charRect(node, i);
+      var r = self._charRect(node, self._clusterStart(text, i));
       if (!r || r.width <= 0 || r.height <= 0) return -1;
       var best = -1, bestArea = 0;
       for (var j = 0; j < lines.length; j++) {
@@ -372,11 +465,10 @@ window.fushiCaret = {
       }
       end = lo2;
     }
-    // Never start on the low half of a surrogate pair: the scan steps by
-    // code point from [start].
+    // Never start mid-grapheme (surrogate pair, combining matra, or halant
+    // conjunct): the scan steps by grapheme cluster from [start].
     if (start > 0 && start < len) {
-      var c = text.charCodeAt(start);
-      if (c >= 0xDC00 && c <= 0xDFFF) start -= 1;
+      start = this._clusterStart(text, start);
     }
     return { start: start, end: end };
   },
@@ -775,6 +867,8 @@ window.fushiCaret = {
 
   exit: function() {
     this.active = false;
+    this._segText = null;
+    this._segs = null;
     this._hideRing();
     return true;
   },

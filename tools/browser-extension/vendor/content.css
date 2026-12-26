@@ -231,6 +231,17 @@
         "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", sans-serif !important;
 }
 
+:where(#entries-container) :lang(hi) {
+    font-family: "Kohinoor Devanagari", "Devanagari Sangam MN", "Devanagari MT",
+        "Nirmala UI", "Kokila", "Aparajita", "Noto Sans Devanagari",
+        "Noto Serif Devanagari", sans-serif !important;
+    letter-spacing: normal !important;
+}
+
+.expression:lang(hi) {
+    line-height: 1.6 !important;
+}
+
 :where(#entries-container) {
     overflow-x: hidden;
     padding: 0 10px 10px;

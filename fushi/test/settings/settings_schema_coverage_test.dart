@@ -2094,6 +2094,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'profiles/繁體中文 (zh-Hant)': _kLanguageBindingEvidence,
   'profiles/한국어 (ko)': _kLanguageBindingEvidence,
   'profiles/English (en)': _kLanguageBindingEvidence,
+  'profiles/हिन्दी (hi)': _kLanguageBindingEvidence,
   // 制卡字号写的是 SharedPreferences 里的 AnkiSettings JSON blob（与本表既有的
   // cardCreation 开关同因），消费点是 composeLapisCss(fontScalePercent:)。
   'cardCreation/Card font scale':

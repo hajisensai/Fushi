@@ -9213,7 +9213,7 @@ function wrapExpressionInlineKanji(container) {
         let offset = 0;
         for (const node of textNodes) {
             const frag = document.createDocumentFragment();
-            for (const ch of node.textContent) {
+            for (const ch of segmentExpressionText(node.textContent)) {
                 const span = document.createElement('span');
                 span.className = KANJI_PATTERN.test(ch)
                     ? 'expr-char kanji-inline'
@@ -9226,6 +9226,38 @@ function wrapExpressionInlineKanji(container) {
             node.replaceWith(frag);
         }
     });
+}
+
+// Contiguous complex-shaping runs (Arabic, Devanagari, Brahmic/Indic, Khmer,
+// Tibetan, Thai, Myanmar, Vedic/Devanagari Extended — excluding Devanagari
+// danda U+0964 `।` and double danda U+0965 `॥`) stay inside a single
+// `.expr-char` span so CoreText / HarfBuzz / DirectWrite shape conjuncts and
+// matras natively and keep the shirorekha bar unbroken; splitting code points
+// into separate spans turns matras/halants into dotted circles (◌). Other
+// scripts keep combining marks and ZWJ/ZWNJ attached to their base character
+// while preserving per-character CJK cells. Kept below
+// `wrapExpressionInlineKanji` so test slices anchored at
+// `function wrapExpressionInlineKanji(container) {` include it.
+const EXPRESSION_SHAPING_TOKEN_RE =
+    /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u0963\u0966-\u109F\u1700-\u17FF\u1CD0-\u1CFF\uA8E0-\uA8FF][\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u0963\u0966-\u109F\u1700-\u17FF\u1CD0-\u1CFF\uA8E0-\uA8FF\u200C\u200D\p{M}]*|[\s\S](?:\p{M}|[\u200C\u200D][\s\S])+/gu;
+
+function segmentExpressionText(text) {
+    const out = [];
+    if (!text) return out;
+    EXPRESSION_SHAPING_TOKEN_RE.lastIndex = 0;
+    let last = 0;
+    let match;
+    while ((match = EXPRESSION_SHAPING_TOKEN_RE.exec(text)) !== null) {
+        if (match.index > last) {
+            for (const ch of text.slice(last, match.index)) out.push(ch);
+        }
+        out.push(match[0]);
+        last = match.index + match[0].length;
+    }
+    if (last < text.length) {
+        for (const ch of text.slice(last)) out.push(ch);
+    }
+    return out;
 }
 
 // 词头上的一次点击落在哪个字格上、该查什么。

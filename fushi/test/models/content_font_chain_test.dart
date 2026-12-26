@@ -305,4 +305,145 @@ void main() {
       );
     });
   });
+
+  group('天城文 / 印地语（hi）五平台字体链', () {
+    test('isDevanagariLanguageTag 识别 hi/hin/Deva 并排除 hi-Latn', () {
+      expect(isDevanagariLanguageTag('hi'), isTrue);
+      expect(isDevanagariLanguageTag('hi-IN'), isTrue);
+      expect(isDevanagariLanguageTag('HI_IN'), isTrue);
+      expect(isDevanagariLanguageTag('hin'), isTrue);
+      expect(isDevanagariLanguageTag('hi-Deva'), isTrue);
+      expect(isDevanagariLanguageTag('sa-Deva'), isTrue);
+
+      expect(isDevanagariLanguageTag('hi-Latn'), isFalse);
+      expect(isDevanagariLanguageTag('en'), isFalse);
+      expect(isDevanagariLanguageTag('ja'), isFalse);
+      expect(isDevanagariLanguageTag(''), isFalse);
+      expect(isDevanagariLanguageTag(null), isFalse);
+      // 天城文不并入 CjkScript（保护 CJK 专属消费方）。
+      expect(cjkScriptForLanguageTag('hi'), isNull);
+    });
+
+    test('五平台 sans / serif 返回原生天城文字体链，且不混入 CJK 或 Windows 拉丁字体', () {
+      expect(
+        contentFontFamilies(
+          languageTag: 'hi',
+          platform: TargetPlatform.windows,
+          style: CjkFontStyle.sansSerif,
+        ),
+        <String>['Nirmala UI', 'Kokila', 'Aparajita'],
+      );
+      expect(
+        contentFontFamilies(
+          languageTag: 'hi',
+          platform: TargetPlatform.windows,
+          style: CjkFontStyle.serif,
+        ),
+        <String>['Kokila', 'Aparajita', 'Nirmala UI'],
+      );
+      for (final TargetPlatform apple in <TargetPlatform>[
+        TargetPlatform.macOS,
+        TargetPlatform.iOS,
+      ]) {
+        expect(
+          contentFontFamilies(
+            languageTag: 'hi-IN',
+            platform: apple,
+            style: CjkFontStyle.sansSerif,
+          ),
+          <String>[
+            'Kohinoor Devanagari',
+            'Devanagari Sangam MN',
+            'Devanagari MT',
+          ],
+          reason: '$apple sans',
+        );
+        expect(
+          contentFontFamilies(
+            languageTag: 'hi-IN',
+            platform: apple,
+            style: CjkFontStyle.serif,
+          ),
+          <String>[
+            'Devanagari MT',
+            'Kohinoor Devanagari',
+            'Devanagari Sangam MN',
+          ],
+          reason: '$apple serif',
+        );
+      }
+      for (final TargetPlatform noto in <TargetPlatform>[
+        TargetPlatform.android,
+        TargetPlatform.linux,
+      ]) {
+        expect(
+          contentFontFamilies(
+            languageTag: 'hi',
+            platform: noto,
+            style: CjkFontStyle.sansSerif,
+          ),
+          <String>['Noto Sans Devanagari', 'Noto Serif Devanagari'],
+          reason: '$noto sans',
+        );
+        expect(
+          contentFontFamilies(
+            languageTag: 'hi',
+            platform: noto,
+            style: CjkFontStyle.serif,
+          ),
+          <String>['Noto Serif Devanagari', 'Noto Sans Devanagari'],
+          reason: '$noto serif',
+        );
+      }
+
+      // Windows CSS 形态不把 Segoe UI / Times New Roman 塞到天城文前面。
+      expect(
+        contentFontFamilyCss(
+          languageTag: 'hi',
+          platform: TargetPlatform.windows,
+          style: CjkFontStyle.sansSerif,
+        ),
+        '"Nirmala UI", "Kokila", "Aparajita", sans-serif',
+      );
+      expect(
+        contentFontFamilyCss(
+          languageTag: 'hi',
+          platform: TargetPlatform.windows,
+          style: CjkFontStyle.serif,
+        ),
+        '"Kokila", "Aparajita", "Nirmala UI", serif',
+      );
+      // hi-Latn（罗马化印地语）仍按拉丁内容处理。
+      expect(
+        contentFontFamilyCss(
+          languageTag: 'hi-Latn',
+          platform: TargetPlatform.windows,
+          style: CjkFontStyle.serif,
+        ),
+        '"Times New Roman", serif',
+      );
+    });
+
+    test('自定义字体居首去重；fallbackWhenUnknown 时天城文排在 CJK 兜底之前', () {
+      final List<String> custom = contentFontFamilies(
+        languageTag: 'hi',
+        platform: TargetPlatform.windows,
+        customFamilies: const <String>['Tiro Devanagari Hindi', 'Nirmala UI'],
+      );
+      expect(custom, <String>[
+        'Tiro Devanagari Hindi',
+        'Nirmala UI',
+        'Kokila',
+        'Aparajita',
+      ]);
+
+      final List<String> withFallback = contentFontFamilies(
+        languageTag: 'hi',
+        platform: TargetPlatform.windows,
+        fallbackWhenUnknown: true,
+      );
+      expectOrdered(withFallback, 'Nirmala UI', 'Yu Gothic UI');
+      expectOrdered(withFallback, 'Aparajita', 'Yu Gothic UI');
+    });
+  });
 }

@@ -471,6 +471,7 @@ class DictionaryDownloader {
     'cs': 'Čeština',
     'el': 'Ελληνικά',
     'ms': 'Bahasa Melayu',
+    'hi': 'हिन्दी',
   };
 
   /// Language codes where a main wty-ja-{lang}.zip exists.
@@ -498,17 +499,30 @@ class DictionaryDownloader {
   /// Creates a Wiktionary bilingual entry for [langCode].
   /// Returns null if already in [catalog] or unsupported.
   static RecommendedDictionary? wtyDictForLang(String langCode) {
-    if (!_wtyMainLanguages.contains(langCode) || langCode == 'ja') return null;
-    final String prefix = 'wty-ja-$langCode';
-    if (catalog.any((d) => d.matchPrefix == prefix)) return null;
+    if (langCode == 'ja') return null;
+    final bool isMain = _wtyMainLanguages.contains(langCode);
+    // 仅有 `-gloss.zip` 的目标语言：若人工目录里还没有该释义语言的 jaOther 条目
+    // （如 hi；hu/sl/sv/mn 已有 JMdict / 日・モ辞典），动态补上对应 gloss 包。
+    final bool isGlossFallback =
+        !isMain &&
+        _wtyGlossOnlyTargets.contains(langCode) &&
+        !catalog.any(
+          (d) =>
+              d.category == DictionaryCategory.jaOther &&
+              d.langCode == langCode,
+        );
+    if (!isMain && !isGlossFallback) return null;
+    final ({String stem, String url, String sizeEstimate}) spec =
+        _wtyArchiveSpec('ja', langCode);
+    if (catalog.any((d) => d.matchPrefix == spec.stem)) return null;
     final String name = availableLanguages[langCode] ?? langCode.toUpperCase();
     return RecommendedDictionary(
       name: 'Wiktionary JA-${langCode.toUpperCase()} ($name)',
-      url: '$_wtyBase/ja/$langCode/wty-ja-$langCode.zip',
+      url: spec.url,
       description: 'Wiktionary Japanese–$name',
-      matchPrefix: prefix,
+      matchPrefix: spec.stem,
       category: DictionaryCategory.jaOther,
-      sizeEstimate: '~10 MB',
+      sizeEstimate: spec.sizeEstimate,
       langCode: langCode,
     );
   }
@@ -523,25 +537,59 @@ class DictionaryDownloader {
 
   // ── 学习语言维度（非日语） ──────────────────────────────────────────
   //
-  // wty-release 语言对矩阵实测快照（2026-07-31，逐语言枚举 HuggingFace tree API）：
-  // [availableLanguages] 的 23 种语言全部存在源语言目录；仅下述受限源缺少
-  // {hu, sl, sv, mn} 目标语言（含各自的单语包）。快照可能随上游再生成漂移，
-  // 下载失败路径由 UI 层既有错误提示兜底。
+  // wty-release 语言对矩阵实测快照（2026-12-22，逐语言枚举 HuggingFace tree API
+  // 并校验 zip / index 端点）：
+  // - [availableLanguages] 的 24 种语言全部存在源语言目录；
+  // - [_wtyGlossOnlyTargets]（hu/sl/sv/mn/hi）作为目标语言时上游只发布
+  //   `wty-<src>-<tgt>-gloss.zip`（无 `wty-<src>-<tgt>.zip`）；
+  // - [_wtyMissingTargetsBySource] 统一登记各受限源语言缺失的目标语言
+  //   （`hi` 仅发布 17 个主目标包，无 `hi-hi` 单语包，亦缺 hu/sl/sv/id/mn/cs）。
+  // 快照可能随上游再生成漂移，下载失败路径由 UI 层既有错误提示兜底。
 
-  /// wty 上目标语言覆盖不全的源语言（缺 [_wtyLimitedTargets]）。
-  static const Set<String> _wtyLimitedSources = {'hu', 'sl', 'sv', 'id', 'mn'};
+  /// wty 上只发布 `wty-<src>-<tgt>-gloss.zip`（无主包 `wty-<src>-<tgt>.zip`）的目标语言。
+  static const Set<String> _wtyGlossOnlyTargets = {
+    'hu',
+    'sl',
+    'sv',
+    'mn',
+    'hi',
+  };
 
-  /// 受限源语言缺失的目标语言集合。
-  static const Set<String> _wtyLimitedTargets = {'hu', 'sl', 'sv', 'mn'};
+  /// wty 上目标语言覆盖不全的源语言 → 缺失的目标语言集合。
+  static const Map<String, Set<String>> _wtyMissingTargetsBySource = {
+    'hu': _wtyGlossOnlyTargets,
+    'sl': _wtyGlossOnlyTargets,
+    'sv': _wtyGlossOnlyTargets,
+    'id': _wtyGlossOnlyTargets,
+    'mn': _wtyGlossOnlyTargets,
+    'hi': {'hi', 'hu', 'sl', 'sv', 'id', 'mn', 'cs'},
+  };
 
-  /// Whether wty publishes a `wty-<src>-<tgt>.zip` for this pair.
+  /// Derives the published wty archive stem, download URL, and size estimate
+  /// for ([srcLang], [tgtLang]), shared by [wtyDictForLang] and [wtyPairDict].
+  static ({String stem, String url, String sizeEstimate}) _wtyArchiveSpec(
+    String srcLang,
+    String tgtLang,
+  ) {
+    final bool glossOnly = _wtyGlossOnlyTargets.contains(tgtLang);
+    final String stem = glossOnly
+        ? 'wty-$srcLang-$tgtLang-gloss'
+        : 'wty-$srcLang-$tgtLang';
+    return (
+      stem: stem,
+      url: '$_wtyBase/$srcLang/$tgtLang/$stem.zip',
+      sizeEstimate: glossOnly ? '~1 MB' : '~10 MB',
+    );
+  }
+
+  /// Whether wty publishes a downloadable Yomitan zip for this pair.
   static bool wtyPairAvailable(String srcLang, String tgtLang) {
     if (!availableLanguages.containsKey(srcLang) ||
         !availableLanguages.containsKey(tgtLang)) {
       return false;
     }
-    return !(_wtyLimitedSources.contains(srcLang) &&
-        _wtyLimitedTargets.contains(tgtLang));
+    final Set<String>? missing = _wtyMissingTargetsBySource[srcLang];
+    return missing == null || !missing.contains(tgtLang);
   }
 
   /// Builds the wty entry for learning [srcLang] glossed in [tgtLang].
@@ -554,21 +602,23 @@ class DictionaryDownloader {
     final String srcName = availableLanguages[srcLang]!;
     final String tgtName = availableLanguages[tgtLang]!;
     final bool mono = srcLang == tgtLang;
+    final ({String stem, String url, String sizeEstimate}) spec =
+        _wtyArchiveSpec(srcLang, tgtLang);
     return RecommendedDictionary(
       name: mono
           ? 'Wiktionary ${srcLang.toUpperCase()}-${srcLang.toUpperCase()} '
                 '($srcName)'
           : 'Wiktionary ${srcLang.toUpperCase()}-${tgtLang.toUpperCase()} '
                 '($tgtName)',
-      url: '$_wtyBase/$srcLang/$tgtLang/wty-$srcLang-$tgtLang.zip',
+      url: spec.url,
       description: mono
           ? 'Wiktionary $srcName'
           : 'Wiktionary $srcName–$tgtName',
-      matchPrefix: 'wty-$srcLang-$tgtLang',
+      matchPrefix: spec.stem,
       category: mono
           ? DictionaryCategory.monolingual
           : DictionaryCategory.bilingual,
-      sizeEstimate: '~10 MB',
+      sizeEstimate: spec.sizeEstimate,
       langCode: tgtLang,
     );
   }
