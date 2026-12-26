@@ -1096,7 +1096,7 @@ void main() {
       expect(
         compactCode(read('lib/src/media/music/server/music_servers.dart')),
         contains(
-          'if(isYoutubeMusicSourceAvailable&&app.prefsRepo.musicYoutubeEnabled)'
+          'if(isYoutubeMusicSourceAvailable&&musicPrefs.musicYoutubeEnabled)'
           '{out.add(youtubeMusicFeature.required.createBrowser());',
         ),
         reason: '在线来源清单里的 YouTube 浏览器只在门后建。',
