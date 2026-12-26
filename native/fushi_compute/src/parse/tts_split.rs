@@ -16,10 +16,13 @@
 //! - 标点判定沿用旧实现的 `String.contains`：原子原文是常量串的**子串**即算（多字 ruby
 //!   底本也照此判定）。
 
+use crate::parse::{StudyCharClass, study_char_class};
 use crate::{guard, status};
 
-/// `。！？!?…\n`
-const SENTENCE_ENDERS: &[u16] = &[0x3002, 0xFF01, 0xFF1F, 0x21, 0x3F, 0x2026, 0x0A];
+/// `。！？!?…\n।॥`
+const SENTENCE_ENDERS: &[u16] = &[
+    0x3002, 0xFF01, 0xFF1F, 0x21, 0x3F, 0x2026, 0x0A, 0x0964, 0x0965,
+];
 /// `」』”’）)]】〉》»`
 const CLOSERS: &[u16] = &[
     0x300D, 0x300F, 0x201D, 0x2019, 0xFF09, 0x29, 0x5D, 0x3011, 0x3009, 0x300B, 0xBB,
@@ -98,6 +101,58 @@ struct Atom {
     closer: bool,
     quote: bool,
     soft: bool,
+}
+
+#[inline]
+fn decode_atom_cp(text: &[u16], atom: &Atom) -> u32 {
+    let start = atom.start as usize;
+    let end = atom.end as usize;
+    let u0 = u32::from(text[start]);
+    if end - start == 2 && (0xD800..=0xDBFF).contains(&u0) {
+        let u1 = u32::from(text[start + 1]);
+        if (0xDC00..=0xDFFF).contains(&u1) {
+            return 0x10000 + ((u0 - 0xD800) << 10) + (u1 - 0xDC00);
+        }
+    }
+    u0
+}
+
+/// Unicode 组合记号 `\p{M}` 或 ZWJ / ZWNJ：不得落在超长硬切后下一段的首位。
+/// 复用本 crate 已有的 [study_char_class] BMP 查表（`Transparent` = `\p{M} ∪ {ZWNJ, ZWJ, ' ’ ʼ}`）。
+#[inline]
+fn is_combining_or_joiner(cp: u32) -> bool {
+    study_char_class(cp) == StudyCharClass::Transparent && !matches!(cp, 0x0027 | 0x2019 | 0x02BC)
+}
+
+/// 天城文辅音（可经 Virama `्` U+094D 与前一个辅音构成连字音节簇，UAX #29 GB9c）。
+#[inline]
+fn is_devanagari_consonant(cp: u32) -> bool {
+    matches!(cp, 0x0915..=0x0939 | 0x0958..=0x095F | 0x0978..=0x097F)
+}
+
+/// 超长硬切点 `cut`（`first < cut < n`）是否会切进组合记号 / 天城文连字簇内部。
+fn is_mid_cluster_boundary(text: &[u16], atoms: &[Atom], cut: usize) -> bool {
+    if atoms[cut - 1].ruby != NO_RUBY || atoms[cut].ruby != NO_RUBY {
+        return false;
+    }
+    let next_cp = decode_atom_cp(text, &atoms[cut]);
+    if is_combining_or_joiner(next_cp) {
+        return true;
+    }
+    if is_devanagari_consonant(next_cp) {
+        let prev_cp = decode_atom_cp(text, &atoms[cut - 1]);
+        if prev_cp == 0x094D {
+            return true;
+        }
+        if (prev_cp == 0x200D || prev_cp == 0x200C)
+            && cut >= 2
+            && atoms[cut - 2].ruby == NO_RUBY
+            && decode_atom_cp(text, &atoms[cut - 2]) == 0x094D
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// 切一章。`breaks` 是块边界与场景分隔的并集（无序、可重复）。`max_length < 8` 由调用方拒绝。
@@ -232,6 +287,13 @@ pub fn split_tts_text(
         let overflowed = !ended && !hard_stop && i < n;
         let cut = if overflowed && last_soft > first as i64 {
             last_soft as usize
+        } else if overflowed {
+            // 超长硬切不切在组合记号 / 天城文连字簇中间；若单簇本身超过上限，退回 i 保证前进。
+            let mut safe = i;
+            while safe > first && is_mid_cluster_boundary(text, &atoms, safe) {
+                safe -= 1;
+            }
+            if safe > first { safe } else { i }
         } else {
             i
         };
@@ -402,7 +464,7 @@ mod tests {
 
     #[test]
     fn constants_match_dart_literals() {
-        assert_eq!(SENTENCE_ENDERS, u("。！？!?…\n").as_slice());
+        assert_eq!(SENTENCE_ENDERS, u("。！？!?…\n।॥").as_slice());
         assert_eq!(CLOSERS, u("」』”’）)]】〉》»").as_slice());
         assert_eq!(QUOTE_ENDERS, u("」』").as_slice());
         assert_eq!(SOFT_BREAKS, u("、，,；;：:").as_slice());
@@ -477,6 +539,74 @@ mod tests {
                 spoken: None
             }]
         );
+    }
+
+    #[test]
+    fn devanagari_danda_and_double_danda_split_sentences() {
+        let segs = split("यह पहला वाक्य है। यह दूसरा वाक्य है॥ तीसरा!", &[], &[], 120);
+        assert_eq!(
+            texts(&segs),
+            ["यह पहला वाक्य है।", "यह दूसरा वाक्य है॥", "तीसरा!"]
+        );
+        // 句末 danda 后紧跟收尾引号仍并入本句。
+        let segs = split("«यह सच है।» अगला वाक्य।", &[], &[], 120);
+        assert_eq!(texts(&segs), ["«यह सच है।»", "अगला वाक्य।"]);
+    }
+
+    #[test]
+    fn devanagari_overflow_hard_split_preserves_grapheme_clusters() {
+        // `आज नमस्ते` = 9 UTF-16 码元；max=8 若按码元硬切会把 `स्ते` 切出孤立元音符号 `े` / halant `्`。
+        // 安全退回整簇 `स्ते` 之前，下一段完整从 `स्ते` 起头。
+        let segs = split("आज नमस्ते", &[], &[], 8);
+        assert_eq!(texts(&segs), ["आज नम", "स्ते"]);
+        assert_eq!(
+            segs.iter().map(|s| s.text.as_str()).collect::<String>(),
+            "आज नमस्ते"
+        );
+
+        // Nukta + matra + anusvara 簇 (`ज़िं`) 与多辅音连字 (`स्त्री`, `अंतर्राष्ट्रीय`) 都不被切开。
+        let sample = "किताबें और ज़िंदगी अंतर्राष्ट्रीय स्त्री";
+        let segs = split(sample, &[], &[], 8);
+        assert!(segs.len() >= 4);
+        for seg in &segs {
+            assert!(seg.text.encode_utf16().count() <= 8, "{}", seg.text);
+            let first_cp = seg.text.chars().next().unwrap() as u32;
+            assert!(
+                !matches!(
+                    first_cp,
+                    0x0900..=0x0903
+                        | 0x093A..=0x093C
+                        | 0x093E..=0x094F
+                        | 0x0951..=0x0957
+                        | 0x0962..=0x0963
+                        | 0x200C
+                        | 0x200D
+                ),
+                "chunk starts with orphan combining mark/joiner: {:?}",
+                seg.text
+            );
+            let last_cp = seg.text.chars().last().unwrap() as u32;
+            assert_ne!(
+                last_cp, 0x094D,
+                "chunk ends with dangling halant: {:?}",
+                seg.text
+            );
+        }
+
+        // ZWJ 连字 (`र्‍य` = र + ् + ZWJ + य) 在边界不被拆开。
+        let zwj_segs = split("अआइईउर्\u{200D}य", &[], &[], 8);
+        assert_eq!(texts(&zwj_segs), ["अआइईउ", "र्\u{200D}य"]);
+
+        // 句首空白把连字挤出上限时，空白跳过后整簇完整落进下一句。
+        let ws_segs = split("   स्त्री", &[], &[], 8);
+        assert_eq!(texts(&ws_segs), ["स्त्री"]);
+
+        // 病理输入：单簇超过 max_length 时仍保证前进且不超过上限，不死循环。
+        let giant = format!("क{}", "\u{093E}".repeat(10));
+        let giant_segs = split(&giant, &[], &[], 8);
+        assert_eq!(giant_segs.len(), 2);
+        assert_eq!(giant_segs[0].text.encode_utf16().count(), 8);
+        assert_eq!(giant_segs[1].text.encode_utf16().count(), 3);
     }
 
     #[test]

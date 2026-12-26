@@ -189,6 +189,61 @@ test("text semantics are core's single copy: ヽ ヾ ゟ ヿ match in every mode
   assert.ok(!readEngineFile("mode_vn").includes("readerRegex"), "VN keeps no regex copy");
 });
 
+test("JS matchable whitelist + foldCodePoint + __fushiIsSkippable match Rust fold.rs over 0..0x10FFFF", async () => {
+  const foldRs = readFileSync(
+    new URL("../../native/fushi_compute/src/parse/fold.rs", import.meta.url),
+    "utf8",
+  );
+  const digestMatch = foldRs.match(/const\s+FOLD_FNV1A:\s*u32\s*=\s*0x([0-9a-fA-F_]+);/);
+  assert.ok(digestMatch, "FOLD_FNV1A constant must exist in fold.rs");
+  const expectedDigest = Number.parseInt(digestMatch[1].replaceAll("_", ""), 16) >>> 0;
+
+  const bridgeDart = readFileSync(
+    new URL("../../fushi/lib/src/media/audiobook/audiobook_bridge.dart", import.meta.url),
+    "utf8",
+  );
+  const skipMatch = bridgeDart.match(
+    /window\.__fushiIsSkippable\s*=\s*function\(c\)\s*\{([\s\S]*?)\n\};/,
+  );
+  assert.ok(skipMatch, "window.__fushiIsSkippable must exist in audiobook_bridge.dart");
+  const isSkippable = new Function("c", skipMatch[1]);
+
+  const { window } = await installEngine("paginated");
+  const T = window.__fushiReaderCore.textSemantics;
+  const reloc = window.fushiSentenceAudioRelocation;
+
+  let hash = 0x811c9dc5;
+  const mixI32 = (v) => {
+    const u = v >>> 0;
+    for (let k = 0; k < 4; k++) {
+      hash ^= (u >>> (8 * k)) & 0xff;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+  };
+
+  for (let cp = 0; cp < 0x110000; cp++) {
+    const isSurrogate = cp >= 0xd800 && cp <= 0xdfff;
+    const ch = isSurrogate ? String.fromCharCode(cp) : String.fromCodePoint(cp);
+    const keep = T.isMatchableChar(ch);
+    assert.equal(
+      !isSkippable(cp),
+      keep,
+      `__fushiIsSkippable disagrees with core.js readerRegex at U+${cp.toString(16).toUpperCase()}`,
+    );
+    assert.equal(
+      T.normalizeText(ch).length > 0,
+      keep,
+      `readerRegexNegated disagrees with readerRegex at U+${cp.toString(16).toUpperCase()}`,
+    );
+    mixI32(keep ? reloc.foldCodePoint(cp) : -1);
+  }
+  assert.equal(
+    hash.toString(16).padStart(8, "0"),
+    expectedDigest.toString(16).padStart(8, "0"),
+    "JS fold digest over 0..0x10FFFF must match Rust FOLD_FNV1A",
+  );
+});
+
 // 章节坐标映射表对账（G4）：引擎里每条自建的正文遍历建好时都把自己的总数报进
 // R.reconcileTextMap——install 在任何 mode 改动 DOM 之前按 core 的文本节点序列
 // （R.bodyTextWalker，跳过 ruby 注释与 script / style，判据 selection.js isNonBodyText；分页 / 连续的坐标都出自

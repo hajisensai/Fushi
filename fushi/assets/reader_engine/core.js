@@ -228,8 +228,10 @@ R.assertInterface = function(C) {
  * Dart `AudioTextNormalizer` 同口径（含 ゝ-ゟ、ー-ヿ：ヽ ヾ ヿ ゟ 都算可匹配）。
  */
 R.textSemantics = (function() {
-  var readerRegexNegated = /[^0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゟァ-ヺー-ヿ０-９Ａ-Ｚａ-ｚｦ-ﾝ\u{2E80}-\u{2EFF}\u{2F00}-\u{2FDF}\u{3400}-\u{4DBF}\u{4E00}-\u{9FFF}\u{F900}-\u{FAFF}\u{20000}-\u{2A6DF}\u{2A700}-\u{2EBE0}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]+/gimu;
-  var readerRegex = /[0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゟァ-ヺー-ヿ０-９Ａ-Ｚａ-ｚｦ-ﾝ\u{2E80}-\u{2EFF}\u{2F00}-\u{2FDF}\u{3400}-\u{4DBF}\u{4E00}-\u{9FFF}\u{F900}-\u{FAFF}\u{20000}-\u{2A6DF}\u{2A700}-\u{2EBE0}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]/iu;
+  // 不用 `i` 标志：大小写 A-Z / a-z / Ａ-Ｚ / ａ-ｚ 已显式列出，`/iu` 会按 Unicode 大小写折叠
+  // 额外吸进 U+017F (ſ) 与 U+212A (K)，与 Rust `fold.rs::is_keepable` 产生偏差。
+  var readerRegexNegated = /[^0-9A-Za-z\u{0900}-\u{0963}\u{0966}-\u{096F}\u{0971}-\u{097F}○◯々-〇〻ぁ-ゖゝ-ゟァ-ヺー-ヿ０-９Ａ-Ｚａ-ｚｦ-ﾝ\u{2E80}-\u{2EFF}\u{2F00}-\u{2FDF}\u{3400}-\u{4DBF}\u{4E00}-\u{9FFF}\u{F900}-\u{FAFF}\u{20000}-\u{2A6DF}\u{2A700}-\u{2EBE0}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]+/gu;
+  var readerRegex = /[0-9A-Za-z\u{0900}-\u{0963}\u{0966}-\u{096F}\u{0971}-\u{097F}○◯々-〇〻ぁ-ゖゝ-ゟァ-ヺー-ヿ０-９Ａ-Ｚａ-ｚｦ-ﾝ\u{2E80}-\u{2EFF}\u{2F00}-\u{2FDF}\u{3400}-\u{4DBF}\u{4E00}-\u{9FFF}\u{F900}-\u{FAFF}\u{20000}-\u{2A6DF}\u{2A700}-\u{2EBE0}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]/u;
   return Object.freeze({
     readerRegexNegated: readerRegexNegated,
     readerRegex: readerRegex,

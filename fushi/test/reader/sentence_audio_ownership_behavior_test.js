@@ -41,7 +41,7 @@ function el(tag) {
 function txt(value) {
   return {nodeType: 3, nodeValue: value};
 }
-const readerRegex = /[0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゟァ-ヺー-ヿ０-９Ａ-Ｚａ-ｚｦ-ﾝ\u{4E00}-\u{9FFF}\u{20000}-\u{2A6DF}]/iu;
+const readerRegex = /[0-9A-Za-z\u{0900}-\u{0963}\u{0966}-\u{096F}\u{0971}-\u{097F}○◯々-〇〻ぁ-ゖゝ-ゟァ-ヺー-ヿ０-９Ａ-Ｚａ-ｚｦ-ﾝ\u{4E00}-\u{9FFF}\u{20000}-\u{2A6DF}]/u;
 function isMatchable(ch) {
   return readerRegex.test(ch);
 }
@@ -160,6 +160,12 @@ const g4 = txt('あ。');
 const g5 = txt('「い」');
 el('body', el('p', g4), el('img'), el('p', g5));
 expectExtend('cue across blocks', [seg(g4, 'あ'), seg(g5, 'い')], 'あ。|「い」');
+
+// ⑨b 天城文句末 danda (।) 与 double danda (॥) 归属前一句。
+const tDeva = txt('नमस्ते दुनिया। अगला वाक्य॥');
+el('body', el('p', tDeva));
+expectExtend('devanagari trailing danda', [seg(tDeva, 'नमस्ते दुनिया')], 'नमस्ते दुनिया।');
+expectExtend('devanagari trailing double danda', [seg(tDeva, 'अगला वाक्य')], 'अगला वाक्य॥');
 
 // ⑨ 输入不被改写，空输入原样返回。
 const t9 = txt('あ。');

@@ -372,15 +372,27 @@ List<JimakuEntry> parseJimakuEntries(String body, {bool strict = false}) {
 /// 1. `*.<lang>.<ext>` 倒数第二段的语言后缀（asbplayer 同款），如 `ep01.ja.srt`；
 /// 2. 文件名里明确的语言标记，如 `[CHS]` / `简体` / `日本語` / `[JP]`。
 ///
-/// 归一到大类语言代码：`ja` / `zh` / `en` / `ko`。其它/认不出 → `null`。
+/// 归一到大类语言代码：`ja` / `zh` / `en` / `ko` / `hi`。其它/认不出 → `null`。
 String? detectSubtitleLanguage(String fileName) {
   final String lower = fileName.toLowerCase();
 
   // ① 倒数第二段后缀（`name.<lang>.<ext>`）。
   final List<String> parts = fileName.split('.');
   if (parts.length >= 3) {
-    final String? byTag = _languageFromToken(parts[parts.length - 2]);
-    if (byTag != null) return byTag;
+    final String penultimate = parts[parts.length - 2];
+    final String? byTag = _languageFromToken(penultimate);
+    if (byTag != null) {
+      // `*.en.hi.srt` / `*.fr.hi.srt` / `*.en.forced.hi.srt` / `Show [en].hi.srt` 里的 `.hi`
+      // 是 Hearing Impaired（听障）修饰，不是印地语：若前面（点分段跳过修饰词，或方/圆括号）
+      // 已经标了别的语言，以前面的语言为准（Jimaku 白名单外返回 null）。
+      if (byTag == 'hi' && _stripBracketSuffix(penultimate) == 'hi') {
+        final String? preceding = _precedingNonHindiLanguage(parts);
+        if (preceding != null) {
+          return _languageFromToken(preceding);
+        }
+      }
+      return byTag;
+    }
   }
 
   // ② 文件名里的显式语言标记（保守：只认明确标记）。
@@ -395,16 +407,52 @@ String? detectSubtitleLanguage(String fileName) {
     '英語': 'en',
     '英语': 'en',
     '한국어': 'ko',
+    'हिन्दी': 'hi',
+    'हिंदी': 'hi',
+    '印地语': 'hi',
   };
   for (final MapEntry<String, String> e in markers.entries) {
     if (fileName.contains(e.key)) return e.value;
   }
-  // 方括号 / 圆括号语言标记，如 [JP] / [CHS] / (ENG)。
+  // 方括号 / 圆括号语言标记，如 [JP] / [CHS] / (ENG) / [Hindi] / [HIN]。
+  // 括号里的裸 `[HI]` / `(HI)` 与 `[HI-CC]` 在外语字幕里常指 Hearing Impaired，不按印地语判。
   for (final RegExpMatch m in RegExp(
     r'[\[\(]([a-z\-]{2,5})[\]\)]',
   ).allMatches(lower)) {
-    final String? byBracket = _languageFromToken(m.group(1)!);
+    final String group = m.group(1)!;
+    if (group == 'hi') continue;
+    final String? byBracket = _languageFromToken(group);
     if (byBracket != null) return byBracket;
+  }
+  return null;
+}
+
+/// 当倒数第二段是裸 `.hi` 时，检查它前面的点分段（跳过 `forced`/`sdh`/`cc` 等修饰段）
+/// 或括号标记是否已声明其它语言（如 `Show.fr.hi.srt`、`Show.en.forced.hi.srt`、`Show [en].hi.srt`）。
+/// 只查倒数第二段之前的片段，避免把 `hi[cc]` 自身括号或 `TV`/`BD` 等非语言缩写当成前置语言。
+/// 返回声明的非印地语代码（可能不在 Jimaku 粗码表里，如 `'fr'`）；未发现返回 null。
+String? _precedingNonHindiLanguage(List<String> parts) {
+  for (int idx = parts.length - 3; idx >= 0; idx--) {
+    final String seg = _stripBracketSuffix(parts[idx]);
+    if (seg.isEmpty) continue;
+    if (isSubtitleFilenameModifierToken(seg)) continue;
+    final String? lang =
+        _languageFromToken(seg) ?? knownSubtitleLanguageCode(seg);
+    if (lang != null && lang != 'hi') return lang;
+    break;
+  }
+  final String prefixLower = parts
+      .sublist(0, parts.length - 2)
+      .join('.')
+      .toLowerCase();
+  for (final RegExpMatch m in RegExp(
+    r'[\[\(]([a-z\-]{2,5})[\]\)]',
+  ).allMatches(prefixLower)) {
+    final String group = m.group(1)!;
+    if (group == 'hi') continue;
+    final String? lang =
+        _languageFromToken(group) ?? knownSubtitleLanguageCode(group);
+    if (lang != null && lang != 'hi') return lang;
   }
   return null;
 }
@@ -450,16 +498,16 @@ int jimakuLanguageRank(String? language, {String? preferred}) {
   }
 }
 
-/// 把单个语言 token（如 `ja`/`chs`/`zh-cn`/`ja[cc]`）归一到大类代码；认不出返回 `null`。
+String _stripBracketSuffix(String rawToken) =>
+    rawToken.trim().toLowerCase().replaceAll(RegExp(r'\[[^\]]*\]$'), '').trim();
+
+/// 把单个语言 token（如 `ja`/`chs`/`zh-cn`/`ja[cc]`/`hi`/`hin`/`hindi`）归一到大类代码；
+/// 认不出返回 `null`。
 String? _languageFromToken(String rawToken) {
   // 尾部方括号修饰（Netflix 抽轨常见的 `ja[cc]` / `en[sdh]`）不是语言的一部分，
   // 剥掉再查表——否则整批 Netflix CC 日语字幕会被判成「语言未知」，既排不进
   // ja 优先，也筛不到「日本語」。
-  final String token = rawToken
-      .trim()
-      .toLowerCase()
-      .replaceAll(RegExp(r'\[[^\]]*\]$'), '')
-      .trim();
+  final String token = _stripBracketSuffix(rawToken);
   if (token.isEmpty) return null;
   const Map<String, String> table = <String, String>{
     'ja': 'ja',
@@ -476,12 +524,22 @@ String? _languageFromToken(String rawToken) {
     'eng': 'en',
     'ko': 'ko',
     'kor': 'ko',
+    'hi': 'hi',
+    'hin': 'hi',
+    'hindi': 'hi',
   };
   // 先整 token 命中（保留 chs/cht 这种连体码），再退到连字符前的主标签
-  // （zh-cn → zh，pt-br → pt）。
+  // （zh-cn → zh，hi-in → hi）；但 `hi-cc` / `hi-sdh` / `hi-forced` 是听障修饰组合，
+  // 不当印地语。
   final String? whole = table[token];
   if (whole != null) return whole;
-  return table[token.split('-').first];
+  final List<String> subtags = token.split('-');
+  if (subtags.first == 'hi' &&
+      subtags.length >= 2 &&
+      isSubtitleFilenameModifierToken(subtags[1])) {
+    return null;
+  }
+  return table[subtags.first];
 }
 
 /// 解析 Jimaku files 响应（JSON 数组）为 [JimakuFile] 列表。
