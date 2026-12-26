@@ -84,6 +84,7 @@ List<String> appUiFontChain({
   final Map<CjkScript, List<String>> fonts = cjkFontsFor(
     platform,
     CjkFontStyle.sansSerif,
+    role: CjkFontRole.ui,
   );
   final CjkScript? uiScript = cjkScriptForLocale(locale);
   if (uiScript != null) {

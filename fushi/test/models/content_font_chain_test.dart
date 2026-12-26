@@ -71,15 +71,25 @@ void main() {
       );
     });
 
-    test('fallbackWhenUnknown 打开时给受控顺序，日文在最前', () {
+    test('fallbackWhenUnknown 打开时给受控顺序，日文优先 Noto Sans 后兜底全宽假名正文版', () {
       final List<String> chain = contentFontFamilies(
         languageTag: null,
         platform: TargetPlatform.windows,
         fallbackWhenUnknown: true,
       );
       expect(chain, isNotEmpty);
-      // 日文家族必须排在中文家族之前，否则「无信息时」又回到中文字形。
-      expectOrdered(chain, 'Yu Gothic UI', 'Microsoft YaHei UI');
+      // Windows 日文内容链优先 Noto Sans JP，未安装时兜底全宽假名 Yu Gothic。
+      expect(chain.take(3), <String>[
+        'Noto Sans CJK JP',
+        'Noto Sans JP',
+        'Yu Gothic',
+      ]);
+      expectOrdered(chain, 'Yu Gothic', 'Yu Gothic UI');
+      // 日文家族必须完整排在中文家族之前，否则「无信息时」又回到中文字形。
+      expectOrdered(chain, 'Yu Gothic', 'Noto Sans CJK SC');
+      expectOrdered(chain, 'Noto Sans CJK SC', 'Microsoft YaHei');
+      // 中文内容链同样首选 Noto Sans SC，未安装时兜底正文版（全宽弯引号）。
+      expectOrdered(chain, 'Microsoft YaHei', 'Microsoft YaHei UI');
     });
 
     test('已知语言时该语言排在其余 CJK 兜底之前', () {
@@ -89,8 +99,15 @@ void main() {
       );
       // 繁体是内容语言 → 必须压过兜底段里排第一的日文。只断言「包含繁体家族」
       // 会漏掉「繁体被日文挤到后面」这种真回归。
-      expectOrdered(chain, 'Microsoft JhengHei UI', 'Yu Gothic UI');
-      expectOrdered(chain, 'Microsoft JhengHei UI', 'Microsoft YaHei UI');
+      expect(chain.take(3), <String>[
+        'Noto Sans CJK TC',
+        'Noto Sans TC',
+        'Microsoft JhengHei',
+      ]);
+      expectOrdered(chain, 'Microsoft JhengHei', 'Microsoft JhengHei UI');
+      expectOrdered(chain, 'Microsoft JhengHei', 'Noto Sans CJK JP');
+      expectOrdered(chain, 'Microsoft JhengHei', 'Yu Gothic');
+      expectOrdered(chain, 'Microsoft JhengHei', 'Microsoft YaHei');
     });
 
     test('用户自定义字体永远在系统字体之前', () {
@@ -100,7 +117,7 @@ void main() {
         customFamilies: <String>['My Font', '  ', 'Second Font'],
       );
       expect(chain.first, 'My Font');
-      expectOrdered(chain, 'Second Font', 'Yu Gothic UI');
+      expectOrdered(chain, 'Second Font', 'Yu Gothic');
       // 空白项被丢弃，不产生空家族名。
       expect(chain.contains(''), isFalse);
     });
@@ -274,19 +291,62 @@ void main() {
       );
     });
 
-    test('家族名加引号并以 generic family 收尾', () {
+    test(
+      '家族名加引号并以 generic family 收尾；Windows 无衬线 Noto 在前，Yu Gothic 前插 Medium 映射别名',
+      () {
+        final String css = contentFontFamilyCss(
+          languageTag: 'ja',
+          platform: TargetPlatform.windows,
+        );
+        expect(
+          css,
+          startsWith(
+            '"Noto Sans CJK JP", "Noto Sans JP", "$kWindowsJaContentFontAlias", "Yu Gothic"',
+          ),
+        );
+        expect(css, endsWith(', sans-serif'));
+        final String serifCss = contentFontFamilyCss(
+          languageTag: 'ja',
+          platform: TargetPlatform.windows,
+          style: CjkFontStyle.serif,
+        );
+        expect(serifCss, isNot(contains(kWindowsJaContentFontAlias)));
+        expect(serifCss, endsWith(', serif'));
+      },
+    );
+
+    test('用户显式选择系统 Yu Gothic 时不强行插入 Medium 映射别名', () {
       final String css = contentFontFamilyCss(
         languageTag: 'ja',
         platform: TargetPlatform.windows,
+        customFamilies: const <String>['Yu Gothic'],
       );
-      expect(css, startsWith('"Yu Gothic UI"'));
-      expect(css, endsWith(', sans-serif'));
-      final String serifCss = contentFontFamilyCss(
-        languageTag: 'ja',
+      expect(css, startsWith('"Yu Gothic",'));
+      expect(css, isNot(contains(kWindowsJaContentFontAlias)));
+    });
+
+    test('contentFontFaceCss 仅在 Windows 无衬线下产出 Medium/Bold 映射声明', () {
+      final String winSans = contentFontFaceCss(
         platform: TargetPlatform.windows,
-        style: CjkFontStyle.serif,
       );
-      expect(serifCss, endsWith(', serif'));
+      expect(winSans, contains('font-family: "$kWindowsJaContentFontAlias"'));
+      expect(winSans, contains('local("Yu Gothic Medium")'));
+      expect(winSans, contains('local("Yu Gothic Bold")'));
+      expect(
+        contentFontFaceCss(
+          platform: TargetPlatform.windows,
+          style: CjkFontStyle.serif,
+        ),
+        isEmpty,
+      );
+      for (final TargetPlatform p in <TargetPlatform>[
+        TargetPlatform.macOS,
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+        TargetPlatform.linux,
+      ]) {
+        expect(contentFontFaceCss(platform: p), isEmpty, reason: '$p');
+      }
     });
 
     test('用户字体名里的引号/反斜杠被转义（CSS 注入防线）', () {

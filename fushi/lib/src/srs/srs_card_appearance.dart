@@ -12,7 +12,13 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/cjk_font_families.dart'
+    show kWindowsJaContentFontAlias;
+import 'package:fushi/src/models/content_font_chain.dart'
+    show contentFontFaceCss;
 import 'package:fushi/src/reader/custom_font_file_serving.dart'
     show enabledFontFilePaths;
 
@@ -513,14 +519,23 @@ String srsCssString(String s) =>
 String _fmt(double v) =>
     v.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
 
-/// 模板默认字体链（与 styling.css 里 `--fc-font-*` 的默认值同一份；注入用户字体时把它们
-/// 接在后面，选的字体缺字时照常回落）。
+/// 模板默认字体链（与 styling.css 里 `--fc-font-*` 的默认值对应；注入用户字体时把它们
+/// 接在后面，选的字体缺字时照常回落；Windows 上在系统兜底前优先 Noto Sans，未装 Noto
+/// 时日语走全宽假名 Medium 映射别名、中文走正文版全宽黑体）。
 const String kSrsCardDefaultFontJa =
-    '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", '
-    '"Meiryo", "Noto Sans CJK JP", "Noto Sans JP", sans-serif';
+    '"Hiragino Sans", "Hiragino Kaku Gothic ProN", '
+    '"Noto Sans CJK JP", "Noto Sans JP", '
+    '"$kWindowsJaContentFontAlias", "Yu Gothic", "Meiryo", '
+    '"Yu Gothic UI", sans-serif';
 const String kSrsCardDefaultFontZh =
-    '"PingFang SC", "Heiti SC", "Microsoft YaHei UI", "Microsoft YaHei", '
-    '"Noto Sans CJK SC", "Noto Sans SC", sans-serif';
+    '"PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Noto Sans SC", '
+    '"Microsoft YaHei", "Microsoft YaHei UI", sans-serif';
+const String kSrsCardDefaultFontZhHant =
+    '"PingFang TC", "Heiti TC", "Noto Sans CJK TC", "Noto Sans TC", '
+    '"Microsoft JhengHei", "Microsoft JhengHei UI", sans-serif';
+const String kSrsCardDefaultFontKo =
+    '"Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", '
+    '"Malgun Gothic", sans-serif';
 const String kSrsCardDefaultFontUi =
     'system-ui, -apple-system, "Segoe UI", "Roboto", $kSrsCardDefaultFontJa';
 
@@ -616,6 +631,7 @@ String srsCardAppearanceCss({
   srsCardShapeVars(
     tokens,
   ).forEach((String name, double px) => vars.write('$name:${_fmt(px)}px;'));
+  final String aliasFaces = contentFontFaceCss(platform: defaultTargetPlatform);
   if (chain.fontFamily.isNotEmpty) {
     vars
       ..write(
@@ -628,12 +644,25 @@ String srsCardAppearanceCss({
       )
       ..write(
         '--fushi-srs-font-zh-hant:'
-        '${withChain(const FontChainLanguage.content('zh-Hant'), kSrsCardDefaultFontZh)};',
+        '${withChain(const FontChainLanguage.content('zh-Hant'), kSrsCardDefaultFontZhHant)};',
+      )
+      ..write(
+        '--fushi-srs-font-ko:'
+        '${withChain(const FontChainLanguage.content('ko'), kSrsCardDefaultFontKo)};',
       )
       ..write(
         '--fushi-srs-font-ui:'
         '${withChain(FontChainLanguage.anyContent, kSrsCardDefaultFontUi)};',
       );
+  } else if (aliasFaces.isNotEmpty) {
+    // Windows 未设自定义卡面字体时覆盖模板里的旧 --fc-font-*：
+    // 优先 Noto Sans，未安装时回落全宽假名 Medium 映射别名 / 正文版雅黑与正黑；
+    // 非 Windows 保持零注入。
+    vars
+      ..write('--fushi-srs-font-ja:$kSrsCardDefaultFontJa;')
+      ..write('--fushi-srs-font-zh:$kSrsCardDefaultFontZh;')
+      ..write('--fushi-srs-font-zh-hant:$kSrsCardDefaultFontZhHant;')
+      ..write('--fushi-srs-font-ko:$kSrsCardDefaultFontKo;');
   }
   vars
     ..write(
@@ -679,7 +708,8 @@ String srsCardAppearanceCss({
   final String blur = a.showTranslation && a.blurTranslation
       ? kSrsCardTranslationBlurCss
       : '';
-  return '${chain.fontFaces}$vars$spacing$surface$ruby$blur';
+  final String facePrefix = aliasFaces.isEmpty ? '' : '$aliasFaces\n';
+  return '$facePrefix${chain.fontFaces}$vars$spacing$surface$ruby$blur';
 }
 
 /// 卡面圆角：模板 `--fc-radius` / `--fc-radius-small` / `--fc-radius-inner` 由当前设计系统的

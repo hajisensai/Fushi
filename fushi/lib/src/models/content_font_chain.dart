@@ -119,7 +119,11 @@ List<String> contentFontFamilies({
     if (trimmed.isNotEmpty) chain.add(trimmed);
   }
 
-  final Map<CjkScript, List<String>> fonts = cjkFontsFor(platform, style);
+  final Map<CjkScript, List<String>> fonts = cjkFontsFor(
+    platform,
+    style,
+    role: CjkFontRole.content,
+  );
   final CjkScript? script = cjkScriptForLanguageTag(languageTag);
 
   final List<String> latin =
@@ -145,11 +149,31 @@ List<String> contentFontFamilies({
   return List<String>.unmodifiable(chain);
 }
 
+/// WebView 内容链配套的本地 `@font-face` 声明。
+///
+/// Windows 无衬线日语内容需要 [kWindowsJaContentFontAlias] 把 `400` 映射到
+/// `Yu Gothic Medium`、`700` 映射到 `Yu Gothic Bold`；其它平台与衬线风格无需
+/// 额外声明，返回空串。所有把 [contentFontFamilyCss] 写进 WebView 的调用方都应
+/// 把返回值放进文档级 `<style>`。
+String contentFontFaceCss({
+  required TargetPlatform platform,
+  CjkFontStyle style = CjkFontStyle.sansSerif,
+}) {
+  if (platform == TargetPlatform.windows && style == CjkFontStyle.sansSerif) {
+    return kWindowsJaContentFontFaceCss;
+  }
+  return '';
+}
+
 /// [contentFontFamilies] 的 CSS 形态：产出可直接拼进 `font-family: ...` 的值。
 ///
 /// 家族名一律加双引号（含空格的名字必须引，不含的引了也合法，统一比分支更不容易
 /// 出错），末尾追加 CSS generic family 作最终兜底。链为空时返回空串，调用方据此
 /// 决定「整条 `font-family` 声明都不要写」。
+///
+/// Windows 无衬线内容链里，只要用户没有显式自选 `Yu Gothic`，就会在系统段的
+/// `Yu Gothic` 之前插入 [kWindowsJaContentFontAlias]（需配合 [contentFontFaceCss]
+/// 声明 `@font-face`），让 400 正文走 `Yu Gothic Medium` 而非过细的 Regular。
 String contentFontFamilyCss({
   required String? languageTag,
   required TargetPlatform platform,
@@ -157,7 +181,7 @@ String contentFontFamilyCss({
   List<String> customFamilies = const <String>[],
   bool fallbackWhenUnknown = false,
 }) {
-  final List<String> families = contentFontFamilies(
+  final List<String> baseFamilies = contentFontFamilies(
     languageTag: languageTag,
     platform: platform,
     style: style,
@@ -165,7 +189,24 @@ String contentFontFamilyCss({
     fallbackWhenUnknown: fallbackWhenUnknown,
     latinFaceForNonCjk: true,
   );
-  if (families.isEmpty) return '';
+  if (baseFamilies.isEmpty) return '';
+
+  List<String> families = baseFamilies;
+  if (platform == TargetPlatform.windows && style == CjkFontStyle.sansSerif) {
+    final bool userExplicitYuGothic = customFamilies.any(
+      (String f) => f.trim() == 'Yu Gothic',
+    );
+    final int yuGothicIndex = baseFamilies.indexOf('Yu Gothic');
+    if (!userExplicitYuGothic &&
+        yuGothicIndex >= 0 &&
+        !baseFamilies.contains(kWindowsJaContentFontAlias)) {
+      families = <String>[
+        ...baseFamilies.sublist(0, yuGothicIndex),
+        kWindowsJaContentFontAlias,
+        ...baseFamilies.sublist(yuGothicIndex),
+      ];
+    }
+  }
 
   final String generic = style == CjkFontStyle.serif ? 'serif' : 'sans-serif';
   final String quoted = families
