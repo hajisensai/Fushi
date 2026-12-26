@@ -20,6 +20,7 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_audio_intake_port.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart'
     show musicPluginSourceKey;
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -733,7 +734,8 @@ void main() {
         _status(400),
       );
       // 「来源」页里它的顺序 / 开关条目：卸载（与设置页同一方法）才清，别的来源不动。
-      await prefs.setMusicOnlineSourcesRaw(
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
+      await musicPrefs.setMusicOnlineSourcesRaw(
         serializeLyricsProviders(<LyricsProviderEntry>[
           LyricsProviderEntry(id: musicPluginSourceKey('lyr'), enabled: false),
           const LyricsProviderEntry(id: 'server:s1', enabled: true),
@@ -747,7 +749,7 @@ void main() {
       );
       expect(plugins.enabled, isEmpty);
       expect(
-        parseLyricsProviders(prefs.musicOnlineSourcesRaw),
+        parseLyricsProviders(musicPrefs.musicOnlineSourcesRaw),
         const <LyricsProviderEntry>[
           LyricsProviderEntry(id: 'server:s1', enabled: true),
         ],

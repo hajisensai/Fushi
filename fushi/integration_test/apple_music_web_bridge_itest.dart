@@ -22,6 +22,7 @@ import 'package:fushi/src/media/music/apple_music/apple_music_web_bridge.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_web_login_page.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/models/app_model.dart';
 
@@ -81,8 +82,9 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     final AppModel app = await readyAppModel(tester);
 
-    final bool wasEnabled = app.prefsRepo.musicAppleMusicEnabled;
-    await app.prefsRepo.setMusicAppleMusicEnabled(true);
+    final MusicPreferences musicPrefs = MusicPreferences(app.prefsRepo);
+    final bool wasEnabled = musicPrefs.musicAppleMusicEnabled;
+    await musicPrefs.setMusicAppleMusicEnabled(true);
     try {
       final AppleMusicBridge? bridge = app.musicHost.appleMusicAccount.bridge;
       expect(bridge, isA<AppleMusicWebBridge>());
@@ -180,7 +182,7 @@ void main() {
       expect(await _await(tester, loginF), isFalse);
       catalog.close();
     } finally {
-      await app.prefsRepo.setMusicAppleMusicEnabled(wasEnabled);
+      await musicPrefs.setMusicAppleMusicEnabled(wasEnabled);
     }
   });
 }

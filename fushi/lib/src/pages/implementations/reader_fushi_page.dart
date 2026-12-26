@@ -66,6 +66,7 @@ import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider, activeStatCalendarReader;
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, deriveSurfaceRolesFrom;

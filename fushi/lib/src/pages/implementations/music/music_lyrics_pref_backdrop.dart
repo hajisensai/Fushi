@@ -9,7 +9,8 @@ import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/music_lyrics_backdrop_image.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
+import 'package:fushi/src/models/preferences_store.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
 
 /// 按 [prefs] 画歌词页背景；偏好或自选背景图变了就跟着重画。
@@ -23,7 +24,7 @@ class MusicLyricsPrefBackdrop extends StatefulWidget {
     super.key,
   });
 
-  final PreferencesRepository prefs;
+  final PreferencesStore prefs;
 
   /// 当前曲目的封面（见 [MusicLyricsBackdrop.coverPath]）。
   final String? coverPath;
@@ -59,19 +60,19 @@ class _MusicLyricsPrefBackdropState extends State<MusicLyricsPrefBackdrop> {
 
   @override
   Widget build(BuildContext context) {
-    final PreferencesRepository prefs = widget.prefs;
+    final MusicPreferences musicPrefs = MusicPreferences(widget.prefs);
     return ListenableBuilder(
-      listenable: Listenable.merge(<Listenable?>[prefs, _store?.image]),
+      listenable: Listenable.merge(<Listenable?>[musicPrefs, _store?.image]),
       builder: (BuildContext context, Widget? _) => MusicLyricsBackdrop(
         coverPath: widget.coverPath,
         embeddedFromPath: widget.embeddedFromPath,
         imagePath: _store?.image.value,
         style: MusicLyricsBackdropStyle.fromPref(
-          prefs.musicLyricsBackdropStyle,
+          musicPrefs.musicLyricsBackdropStyle,
         ),
-        animate: prefs.musicLyricsBackdropAnimate,
-        saturation: prefs.musicLyricsBackdropSaturation,
-        blur: prefs.musicLyricsBackdropBlur,
+        animate: musicPrefs.musicLyricsBackdropAnimate,
+        saturation: musicPrefs.musicLyricsBackdropSaturation,
+        blur: musicPrefs.musicLyricsBackdropBlur,
       ),
     );
   }

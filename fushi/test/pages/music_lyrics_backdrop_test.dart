@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -241,9 +242,10 @@ void main() {
     });
 
     test('defaults: flowing, pixi, 100% saturation', () {
-      expect(repo.musicLyricsBackdropAnimate, isTrue);
-      expect(repo.musicLyricsBackdropStyle, 'pixi');
-      expect(repo.musicLyricsBackdropSaturation, 1.0);
+      final MusicPreferences music = MusicPreferences(repo);
+      expect(music.musicLyricsBackdropAnimate, isTrue);
+      expect(music.musicLyricsBackdropStyle, 'pixi');
+      expect(music.musicLyricsBackdropSaturation, 1.0);
     });
 
     // BUG-5167：偏好只在手选时落库。老库里没有这一行 = 从没手选过 → 跟着新默认
@@ -253,14 +255,14 @@ void main() {
       () async {
         final PreferencesRepository untouched = PreferencesRepository(db);
         await untouched.loadFromDb();
-        expect(untouched.musicLyricsBackdropStyle, 'pixi');
+        expect(MusicPreferences(untouched).musicLyricsBackdropStyle, 'pixi');
         untouched.dispose();
 
         // 旧版设置页手选 mesh 走的就是这条 setter（同一 PrefCodec 编码落库）。
-        await repo.setMusicLyricsBackdropStyle('mesh');
+        await MusicPreferences(repo).setMusicLyricsBackdropStyle('mesh');
         final PreferencesRepository manual = PreferencesRepository(db);
         await manual.loadFromDb();
-        expect(manual.musicLyricsBackdropStyle, 'mesh');
+        expect(MusicPreferences(manual).musicLyricsBackdropStyle, 'mesh');
         manual.dispose();
       },
     );
@@ -268,12 +270,13 @@ void main() {
     test(
       'clear removes the row so the style follows the default again',
       () async {
-        await repo.setMusicLyricsBackdropStyle('mesh');
-        expect(repo.musicLyricsBackdropStyle, 'mesh');
-        expect(repo.hasStoredMusicLyricsBackdropStyle, isTrue);
-        await repo.clearMusicLyricsBackdropStyle();
-        expect(repo.hasStoredMusicLyricsBackdropStyle, isFalse);
-        expect(repo.musicLyricsBackdropStyle, 'pixi');
+        final MusicPreferences music = MusicPreferences(repo);
+        await music.setMusicLyricsBackdropStyle('mesh');
+        expect(music.musicLyricsBackdropStyle, 'mesh');
+        expect(music.hasStoredMusicLyricsBackdropStyle, isTrue);
+        await music.clearMusicLyricsBackdropStyle();
+        expect(music.hasStoredMusicLyricsBackdropStyle, isFalse);
+        expect(music.musicLyricsBackdropStyle, 'pixi');
         expect(repo.getPref('music_lyrics_backdrop_style'), isNull);
         final PreferencesRepository reloaded = PreferencesRepository(db);
         await reloaded.loadFromDb();
@@ -285,30 +288,33 @@ void main() {
     test(
       'explicit pixi counts as stored though it equals the default',
       () async {
-        expect(repo.hasStoredMusicLyricsBackdropStyle, isFalse);
-        await repo.setMusicLyricsBackdropStyle('pixi');
-        expect(repo.hasStoredMusicLyricsBackdropStyle, isTrue);
-        expect(repo.musicLyricsBackdropStyle, 'pixi');
+        final MusicPreferences music = MusicPreferences(repo);
+        expect(music.hasStoredMusicLyricsBackdropStyle, isFalse);
+        await music.setMusicLyricsBackdropStyle('pixi');
+        expect(music.hasStoredMusicLyricsBackdropStyle, isTrue);
+        expect(music.musicLyricsBackdropStyle, 'pixi');
       },
     );
 
     // 反馈 z4z3oO-4Il：静态铺图的模糊强度，默认 = 原来经典样式的模糊。
     test('blur defaults to 100% and round-trips', () async {
-      expect(repo.musicLyricsBackdropBlur, kMusicLyricsBackdropBlurDefault);
-      await repo.setMusicLyricsBackdropBlur(0.4);
+      final MusicPreferences music = MusicPreferences(repo);
+      expect(music.musicLyricsBackdropBlur, kMusicLyricsBackdropBlurDefault);
+      await music.setMusicLyricsBackdropBlur(0.4);
       final PreferencesRepository reloaded = PreferencesRepository(db);
       await reloaded.loadFromDb();
-      expect(reloaded.musicLyricsBackdropBlur, 0.4);
+      expect(MusicPreferences(reloaded).musicLyricsBackdropBlur, 0.4);
       reloaded.dispose();
     });
 
     test('values round-trip', () async {
-      await repo.setMusicLyricsBackdropAnimate(false);
-      await repo.setMusicLyricsBackdropStyle('pixi');
-      await repo.setMusicLyricsBackdropSaturation(1.7);
-      expect(repo.musicLyricsBackdropAnimate, isFalse);
-      expect(repo.musicLyricsBackdropStyle, 'pixi');
-      expect(repo.musicLyricsBackdropSaturation, 1.7);
+      final MusicPreferences music = MusicPreferences(repo);
+      await music.setMusicLyricsBackdropAnimate(false);
+      await music.setMusicLyricsBackdropStyle('pixi');
+      await music.setMusicLyricsBackdropSaturation(1.7);
+      expect(music.musicLyricsBackdropAnimate, isFalse);
+      expect(music.musicLyricsBackdropStyle, 'pixi');
+      expect(music.musicLyricsBackdropSaturation, 1.7);
     });
   });
 

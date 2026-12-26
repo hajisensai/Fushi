@@ -39,6 +39,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.d
     show MusicEmbeddedCoverCache;
 import 'package:fushi/src/media/music/metadata/music_video_service.dart';
 import 'package:fushi/src/media/music/music_local_video.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/mpv_music_output_backend.dart'
     show musicEdlUri;
 import 'package:fushi/src/media/music/plugin_client/music_online_mv_video_client.dart';
@@ -566,7 +567,9 @@ class MusicKaraokeStageLyrics extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final KaraokeLyricsDisplay display = ref.watch(
-      appProvider.select((AppModel m) => m.prefsRepo.musicLyricsDisplay),
+      appProvider.select(
+        (AppModel m) => MusicPreferences(m.prefsRepo).musicLyricsDisplay,
+      ),
     );
     return KaraokeLyricsView(
       timeline: timeline,
@@ -731,7 +734,7 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage>
         hasRawAss: assPath != null,
         hasEffects: timeline?.hasEffects ?? false,
         hasTimeline: timeline?.isSynced ?? false,
-        preference: _app.prefsRepo.musicKaraokeAssRender,
+        preference: MusicPreferences(_app.prefsRepo).musicKaraokeAssRender,
         picture: widget.picture,
       );
     });

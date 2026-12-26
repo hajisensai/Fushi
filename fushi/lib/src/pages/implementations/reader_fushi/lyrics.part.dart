@@ -728,6 +728,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       positionOf: _lyricsBookPositionOfCue,
     );
     final LyricsIllustrationController? illustrations = _lyrics.illustrations;
+    final MusicPreferences musicPrefs = MusicPreferences(prefs);
     final LyricVisualizerMode mode = _lyricsVisualizerMode(prefs);
     final Widget view = MusicLyricVisualizerView(
       key: const ValueKey<String>('audiobook_visualizer'),
@@ -745,20 +746,20 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       offsetMs: built.offsetMs(ctrl.delayMs.value),
       playing: ctrl.isPlaying,
       trackUid: widget.bookKey,
-      tunings: prefs.musicVisualizerTunings,
-      fontScale: prefs.musicVisualizerFontScale,
+      tunings: musicPrefs.musicVisualizerTunings,
+      fontScale: musicPrefs.musicVisualizerFontScale,
       intensity: LyricVisualizerIntensity.fromPref(
-        prefs.musicVisualizerIntensity,
+        musicPrefs.musicVisualizerIntensity,
       ),
-      backgroundId: prefs.musicVisualizerBackground,
+      backgroundId: musicPrefs.musicVisualizerBackground,
       subtitle: LyricVisualizerSubtitleSettings(
         content: LyricVisualizerSubtitleContent.fromPref(
-          prefs.musicVisualizerSubtitleContent,
+          musicPrefs.musicVisualizerSubtitleContent,
         ),
-        hideTranslation: prefs.musicVisualizerSubtitleHide,
-        fontScale: prefs.musicVisualizerSubtitleFontScale,
+        hideTranslation: musicPrefs.musicVisualizerSubtitleHide,
+        fontScale: musicPrefs.musicVisualizerSubtitleFontScale,
         font: LyricVisualizerSubtitleFont.fromPref(
-          prefs.musicVisualizerSubtitleFont,
+          musicPrefs.musicVisualizerSubtitleFont,
         ),
       ),
       cover: musicCoverSourceOrNull(coverPath: _session.coverFilePath),

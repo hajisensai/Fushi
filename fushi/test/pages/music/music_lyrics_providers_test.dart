@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
@@ -80,7 +81,9 @@ void main() {
     addTearDown(db.close);
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    if (stored != null) await prefs.setMusicLyricsProvidersRaw(stored);
+    if (stored != null) {
+      await MusicPreferences(prefs).setMusicLyricsProvidersRaw(stored);
+    }
     final Directory tmp = Directory.systemTemp.createTempSync('lyr_prov_');
     addTearDown(() {
       try {
@@ -127,8 +130,9 @@ void main() {
     'music-lyrics-provider-${MusicLyricsSource.lrclib}',
   );
 
-  List<LyricsProviderEntry> stored(AppModel app) =>
-      parseLyricsProviders(app.prefsRepo.musicLyricsProvidersRaw);
+  List<LyricsProviderEntry> stored(AppModel app) => parseLyricsProviders(
+    MusicPreferences(app.prefsRepo).musicLyricsProvidersRaw,
+  );
 
   testWidgets('LRCLIB 与插件同一列表：旧偏好（无 LRCLIB 项）补在最前，带开关', (
     WidgetTester tester,

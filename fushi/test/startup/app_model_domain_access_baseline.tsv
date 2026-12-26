@@ -80,7 +80,7 @@ lib/src/media/manga/reader/manga_fushi_page.dart	6
 lib/src/media/manga/web/web_comic_reader_launch.dart	1
 lib/src/media/music/plugin/music_plugin_login.dart	1
 lib/src/media/music/plugin/music_plugin_settings.dart	4
-lib/src/media/music/server/music_servers.dart	11
+lib/src/media/music/server/music_servers.dart	6
 lib/src/media/novel/online/lnreader_acquisition_backend.dart	1
 lib/src/media/novel/online/lnreader_ctl.dart	1
 lib/src/media/nsfw/media_nsfw_providers.dart	1
@@ -208,7 +208,7 @@ lib/src/pages/implementations/music/music_item_links.dart	2
 lib/src/pages/implementations/music/music_library_page.dart	2
 lib/src/pages/implementations/music/music_listen_from_video.dart	2
 lib/src/pages/implementations/music/music_local_playlist_page.dart	1
-lib/src/pages/implementations/music/music_lyrics_page.dart	40
+lib/src/pages/implementations/music/music_lyrics_page.dart	39
 lib/src/pages/implementations/music/music_lyrics_page_apple.part.dart	8
 lib/src/pages/implementations/music/music_lyrics_providers.dart	3
 lib/src/pages/implementations/music/music_mv_page.dart	10
@@ -219,8 +219,8 @@ lib/src/pages/implementations/music/music_plugin_login_entry.dart	1
 lib/src/pages/implementations/music/music_plugin_pages.dart	3
 lib/src/pages/implementations/music/music_server_item_actions.dart	2
 lib/src/pages/implementations/music/music_server_pages.dart	1
-lib/src/pages/implementations/music/music_server_settings.dart	4
-lib/src/pages/implementations/music/music_sources_page.dart	11
+lib/src/pages/implementations/music/music_server_settings.dart	3
+lib/src/pages/implementations/music/music_sources_page.dart	2
 lib/src/pages/implementations/music/music_subtitle_actions.dart	2
 lib/src/pages/implementations/music/music_track_list.dart	2
 lib/src/pages/implementations/music/music_unified_search.dart	2
@@ -312,9 +312,9 @@ lib/src/settings/settings_schema_manga.dart	45
 lib/src/settings/settings_schema_manga_ocr.dart	4
 lib/src/settings/settings_schema_media_privacy.dart	4
 lib/src/settings/settings_schema_models.dart	7
-lib/src/settings/settings_schema_music.dart	40
+lib/src/settings/settings_schema_music.dart	23
 lib/src/settings/settings_schema_reading.dart	16
-lib/src/settings/settings_schema_services.dart	31
+lib/src/settings/settings_schema_services.dart	26
 lib/src/settings/settings_schema_study_goals.dart	22
 lib/src/settings/settings_schema_system.dart	42
 lib/src/settings/settings_schema_video.dart	90

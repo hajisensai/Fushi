@@ -17,6 +17,7 @@ import 'package:fushi/src/pages/implementations/opds_server_settings_section.dar
 import 'package:fushi/src/pages/implementations/video_external_provider_settings_section.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
@@ -692,10 +693,11 @@ SettingsNavigationItem buildOpenServicesItem(String id) {
 /// Audiobookshelf 行同一种同步判据）。加过 OpenSubsonic、打开了 Apple Music，或已把
 /// 任一台服务器（含 Jellyfin 家族）混排进曲库，都算已配置。
 String musicServersSettingsStatus(SettingsContext c) {
+  final MusicPreferences musicPrefs = MusicPreferences(c.prefs);
   final bool configured =
-      c.appModel.prefsRepo.musicSubsonicServers.isNotEmpty ||
-      c.appModel.prefsRepo.musicAppleMusicEnabled ||
-      c.appModel.prefsRepo.musicServerLibraryMix.isNotEmpty;
+      musicPrefs.musicSubsonicServers.isNotEmpty ||
+      musicPrefs.musicAppleMusicEnabled ||
+      musicPrefs.musicServerLibraryMix.isNotEmpty;
   return configured
       ? t.settings_service_configured
       : t.settings_service_not_configured;
@@ -743,9 +745,9 @@ SettingsDestination buildMusicServersDestination() => SettingsDestination(
               SettingsSegmentOption<int>(value: kbps, label: '$kbps kbps'),
           ],
           selected: (SettingsContext c) =>
-              c.appModel.prefsRepo.musicServerMaxBitrate,
+              MusicPreferences(c.prefs).musicServerMaxBitrate,
           onChanged: (SettingsContext c, int v) =>
-              c.appModel.prefsRepo.setMusicServerMaxBitrate(v),
+              MusicPreferences(c.prefs).setMusicServerMaxBitrate(v),
         ),
       ],
     ),

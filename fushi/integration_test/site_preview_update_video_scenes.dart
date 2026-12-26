@@ -622,11 +622,12 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
   );
   final MusicPlayerEngine engine = c.appModel.musicHost.musicSession.engine;
 
-  final String userMode = c.appModel.prefsRepo.musicVisualizerMode;
-  final bool userRandom = c.appModel.prefsRepo.musicVisualizerRandom;
+  final MusicPreferences musicPrefs = MusicPreferences(c.appModel.prefsRepo);
+  final String userMode = musicPrefs.musicVisualizerMode;
+  final bool userRandom = musicPrefs.musicVisualizerRandom;
   final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   try {
-    await c.appModel.prefsRepo.setMusicVisualizerRandom(false);
+    await musicPrefs.setMusicVisualizerRandom(false);
     await engine.playQueue(<MusicPlayItem>[item]);
     await engine.play();
     await _waitFor(
@@ -697,7 +698,7 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
       // 停 → 开样式面板 → 选样式 → 跳到下一段续播：整段剪掉，成片里画面与歌声都接着上一段。
       final int cutFrom = _sinceStart(rec);
       await engine.pause();
-      await c.appModel.prefsRepo.setMusicVisualizerMode(mode);
+      await musicPrefs.setMusicVisualizerMode(mode);
       final Finder button = find.byKey(
         const ValueKey<String>('music_lyrics_visualizer'),
       );
@@ -758,8 +759,8 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
     );
   } finally {
     await engine.pause();
-    await c.appModel.prefsRepo.setMusicVisualizerMode(userMode);
-    await c.appModel.prefsRepo.setMusicVisualizerRandom(userRandom);
+    await musicPrefs.setMusicVisualizerMode(userMode);
+    await musicPrefs.setMusicVisualizerRandom(userRandom);
     c.nav.popUntil((Route<dynamic> r) => r.isFirst);
     await _hold(tester, const Duration(seconds: 1));
   }

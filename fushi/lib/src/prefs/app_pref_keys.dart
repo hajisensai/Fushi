@@ -211,7 +211,7 @@ const PrefKey<String> kSrsReviewTtsPref = PrefKey<String>(
 
 /// 歌词显示（设置 › 音乐 › 歌词「显示」分段，歌词页快捷面板同一组键）。与同组存量键
 /// （`music_lyrics_show_*` 等，[kKnownPreferenceKeys] 里按默认策略处理）同一策略：随 Profile、
-/// 可同步的观感设置。读取 / 规整在 `PreferencesRepository.musicLyricsDisplay`。
+/// 可同步的观感设置。读取 / 规整在 `MusicPreferences.musicLyricsDisplay`。
 ///
 /// 歌词主行字号倍数（0.7–1.6，乘在各布局自己的基准字号上）。
 const PrefKey<double> kMusicLyricsFontScalePref = PrefKey<double>(

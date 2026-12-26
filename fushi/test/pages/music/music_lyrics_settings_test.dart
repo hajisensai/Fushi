@@ -13,6 +13,7 @@ import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dar
     show kMusicLyricsFontScaleMax;
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
 import 'package:fushi/src/media/music/music_lyrics_backdrop_image.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
@@ -101,14 +102,15 @@ void main() {
     'line sweep is independent of syllable highlight and survives reload',
     () async {
       final PreferencesRepository prefs = await _prefs();
-      expect(prefs.musicLyricsLineSweep, isTrue);
-      await prefs.setMusicLyricsLineSweep(false);
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
+      expect(musicPrefs.musicLyricsLineSweep, isTrue);
+      await musicPrefs.setMusicLyricsLineSweep(false);
       await prefs.loadFromDb();
-      expect(prefs.musicLyricsDisplay.lineLevelSweep, isFalse);
-      expect(prefs.musicLyricsDisplay.syllableHighlight, isTrue);
+      expect(musicPrefs.musicLyricsDisplay.lineLevelSweep, isFalse);
+      expect(musicPrefs.musicLyricsDisplay.syllableHighlight, isTrue);
       expect(
         const KaraokeLyricsAppearance()
-            .withDisplay(prefs.musicLyricsDisplay)
+            .withDisplay(musicPrefs.musicLyricsDisplay)
             .lineLevelSweep,
         isFalse,
       );
@@ -122,33 +124,36 @@ void main() {
   group('偏好：非当前行三态取代旧布尔（旧值兼容读取）', () {
     test('新键没有行时按旧布尔读：false = 清晰，缺省 = 模糊', () async {
       final PreferencesRepository repo = await _prefs();
-      expect(repo.musicLyricsInactiveLines, KaraokeInactiveLines.blur);
+      final MusicPreferences music = MusicPreferences(repo);
+      expect(music.musicLyricsInactiveLines, KaraokeInactiveLines.blur);
       await repo.setPref('music_lyrics_blur_inactive', false);
-      expect(repo.musicLyricsInactiveLines, KaraokeInactiveLines.clear);
+      expect(music.musicLyricsInactiveLines, KaraokeInactiveLines.clear);
       await repo.setPref('music_lyrics_blur_inactive', true);
-      expect(repo.musicLyricsInactiveLines, KaraokeInactiveLines.blur);
+      expect(music.musicLyricsInactiveLines, KaraokeInactiveLines.blur);
     });
 
     test('写过新键就以新键为准，旧键不再被写', () async {
       final PreferencesRepository repo = await _prefs();
+      final MusicPreferences music = MusicPreferences(repo);
       await repo.setPref('music_lyrics_blur_inactive', false);
-      await repo.setMusicLyricsInactiveLines(KaraokeInactiveLines.hidden);
-      expect(repo.musicLyricsInactiveLines, KaraokeInactiveLines.hidden);
+      await music.setMusicLyricsInactiveLines(KaraokeInactiveLines.hidden);
+      expect(music.musicLyricsInactiveLines, KaraokeInactiveLines.hidden);
       expect(repo.getPref('music_lyrics_inactive_lines'), 'hidden');
       expect(repo.getPref('music_lyrics_blur_inactive'), false);
-      await repo.setMusicLyricsInactiveLines(KaraokeInactiveLines.blur);
-      expect(repo.musicLyricsInactiveLines, KaraokeInactiveLines.blur);
+      await music.setMusicLyricsInactiveLines(KaraokeInactiveLines.blur);
+      expect(music.musicLyricsInactiveLines, KaraokeInactiveLines.blur);
     });
 
     test('字号 / 对齐 / 逐字高亮进同一份显示快照，字号规整进范围', () async {
       final PreferencesRepository repo = await _prefs();
-      expect(repo.musicLyricsDisplay, const KaraokeLyricsDisplay());
-      await repo.setMusicLyricsFontScale(1.3);
-      await repo.setMusicLyricsAlign(KaraokeLyricsAlign.center);
-      await repo.setMusicLyricsSyllableHighlight(false);
-      await repo.setMusicLyricsShowRuby(false);
+      final MusicPreferences music = MusicPreferences(repo);
+      expect(music.musicLyricsDisplay, const KaraokeLyricsDisplay());
+      await music.setMusicLyricsFontScale(1.3);
+      await music.setMusicLyricsAlign(KaraokeLyricsAlign.center);
+      await music.setMusicLyricsSyllableHighlight(false);
+      await music.setMusicLyricsShowRuby(false);
       expect(
-        repo.musicLyricsDisplay,
+        music.musicLyricsDisplay,
         const KaraokeLyricsDisplay(
           fontScale: 1.3,
           align: KaraokeLyricsAlign.center,
@@ -156,8 +161,8 @@ void main() {
           showRuby: false,
         ),
       );
-      await repo.setMusicLyricsFontScale(9);
-      expect(repo.musicLyricsFontScale, kMusicLyricsFontScaleMax);
+      await music.setMusicLyricsFontScale(9);
+      expect(music.musicLyricsFontScale, kMusicLyricsFontScaleMax);
     });
   });
 
@@ -343,22 +348,24 @@ void main() {
           ),
         ),
       );
-      final PreferencesRepository prefs = c.appModel.prefsRepo;
+      final MusicPreferences musicPrefs = MusicPreferences(
+        c.appModel.prefsRepo,
+      );
       expect(kind.selected(c), MusicLyricsBackdropKind.mv);
 
       await tester.runAsync(
         () async => kind.onChanged(c, MusicLyricsBackdropKind.cover),
       );
-      expect(prefs.musicLyricsMvBackdrop, isFalse);
-      expect(prefs.musicLyricsBackdropStyle, 'classic');
+      expect(musicPrefs.musicLyricsMvBackdrop, isFalse);
+      expect(musicPrefs.musicLyricsBackdropStyle, 'classic');
       expect(kind.selected(c), MusicLyricsBackdropKind.cover);
 
       await tester.runAsync(
         () async => kind.onChanged(c, MusicLyricsBackdropKind.fluid),
       );
-      expect(prefs.musicLyricsMvBackdrop, isFalse);
+      expect(musicPrefs.musicLyricsMvBackdrop, isFalse);
       expect(
-        prefs.hasStoredMusicLyricsBackdropStyle,
+        musicPrefs.hasStoredMusicLyricsBackdropStyle,
         isFalse,
         reason: '从封面回到流体 = 回到出厂默认样式（删行，不钉成手选）',
       );
@@ -367,7 +374,7 @@ void main() {
       await tester.runAsync(
         () async => kind.onChanged(c, MusicLyricsBackdropKind.mv),
       );
-      expect(prefs.musicLyricsMvBackdrop, isTrue);
+      expect(musicPrefs.musicLyricsMvBackdrop, isTrue);
       expect(kind.selected(c), MusicLyricsBackdropKind.mv);
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -426,21 +433,22 @@ void main() {
       expect(stored, isNotNull);
       expect(added, <String, Object?>{'image': stored});
       expect(File(stored!).readAsBytesSync(), <int>[1, 2, 3]);
-      expect(prefs.musicLyricsMvBackdrop, isFalse);
-      expect(prefs.musicLyricsBackdropStyle, 'image');
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
+      expect(musicPrefs.musicLyricsMvBackdrop, isFalse);
+      expect(musicPrefs.musicLyricsBackdropStyle, 'image');
       expect(kind.selected(c), MusicLyricsBackdropKind.image);
       expect(blur.isVisible(c), isTrue);
 
       // 模糊强度：滑条按 % 读写。
       await tester.runAsync(() async => blur.onChanged(c, 40));
-      expect(prefs.musicLyricsBackdropBlur, 0.4);
+      expect(musicPrefs.musicLyricsBackdropBlur, 0.4);
       expect(blur.value(c), 40);
 
       // 切走再切回「图片」：库里有图，不用再选。
       await tester.runAsync(
         () async => kind.onChanged(c, MusicLyricsBackdropKind.fluid),
       );
-      expect(prefs.hasStoredMusicLyricsBackdropStyle, isFalse);
+      expect(musicPrefs.hasStoredMusicLyricsBackdropStyle, isFalse);
       expect(kind.selected(c), MusicLyricsBackdropKind.fluid);
       expect(blur.isVisible(c), isFalse);
       await tester.runAsync(
@@ -465,7 +473,7 @@ void main() {
       expect(removed, <String, Object?>{'image': null});
       expect(store.image.value, isNull);
       expect(File(stored).existsSync(), isFalse);
-      expect(prefs.hasStoredMusicLyricsBackdropStyle, isFalse);
+      expect(musicPrefs.hasStoredMusicLyricsBackdropStyle, isFalse);
       expect(kind.selected(c), MusicLyricsBackdropKind.fluid);
 
       // 不存在的文件：拒绝，不改设置。
@@ -546,13 +554,13 @@ void main() {
           .widget<KaraokeLyricsView>(find.byType(KaraokeLyricsView))
           .appearance;
       final double base = appearance().fontSize;
-      await tester.runAsync(
-        () => harness.appModel.prefsRepo.setMusicLyricsFontScale(1.5),
+      final MusicPreferences musicPrefs = MusicPreferences(
+        harness.appModel.prefsRepo,
       );
+      await tester.runAsync(() => musicPrefs.setMusicLyricsFontScale(1.5));
       await tester.runAsync(
-        () => harness.appModel.prefsRepo.setMusicLyricsInactiveLines(
-          KaraokeInactiveLines.hidden,
-        ),
+        () =>
+            musicPrefs.setMusicLyricsInactiveLines(KaraokeInactiveLines.hidden),
       );
       await tester.pump(const Duration(milliseconds: 100));
       expect(appearance().fontSize, closeTo(base * 1.5, 0.001));
