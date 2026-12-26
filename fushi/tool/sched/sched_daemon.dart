@@ -74,6 +74,8 @@ import '../test_flow/dist_plan.dart'
 import '../test_flow/bounded_log.dart';
 import '../test_flow/dist_fault_ledger.dart';
 import '../test_flow/heavy_budget.dart';
+import '../test_flow/heavy_commands.dart' show heavyProjectId;
+import '../test_flow/heavy_project_consent.dart' show heavyProjectMayUpload;
 import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
 import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
@@ -407,6 +409,7 @@ class _Job {
     required this.localCapMb,
     required this.localAllowed,
     required this.snapshot,
+    this.projectRoot,
     required this.flutterVersion,
     required this.prepareKey,
     required this.nodes,
@@ -445,6 +448,12 @@ class _Job {
   final int localCapMb;
   final bool localAllowed;
   final SchedSnapshot? snapshot;
+
+  /// An opt-in project's real checkout, distinct from snapshot.repoRoot
+  /// (the scheduler's temporary bare repository). A revoked job remains
+  /// local even if a later command receives a new authorization.
+  final String? projectRoot;
+  bool uploadWithheld = false;
 
   /// What its memory is measured and booked under (SchedJob.memScope,
   /// [_memScopeOf]).
@@ -558,7 +567,7 @@ class _Job {
   Timer? waitTimer;
   Timer? maxRunTimer;
 
-  bool get remoteAllowed => snapshot != null;
+  bool get remoteAllowed => snapshot != null && !uploadWithheld;
   bool get waiting => !started && !ended;
 
   void cancelTimers() {
@@ -2267,6 +2276,78 @@ class SchedDaemon {
     _admit(s, j);
   }
 
+  /// No guest is ever prefetched. In particular a missing flag, a new
+  /// operation from an old client or a project store presented as an ordinary
+  /// checkout must not reach the generic prefetch path below.
+  ({SchedSnapshot? snapshot, String? projectRoot}) _admittedSnapshot(
+    _Session s,
+    SchedSubmitWire r,
+  ) {
+    const local = (snapshot: null, projectRoot: null);
+    final SchedSnapshot? snapshot = r.snapshot;
+    if (!drivesRemotes || snapshot == null) return local;
+    final SchedWork work = r.work;
+    final bool guest = r.kind == SchedJobKind.guest;
+    if (guest != snapshot.guest || guest != (work is SchedGuestWork)) {
+      return local;
+    }
+    if (work is SchedGuestWork) {
+      if (!work.knownTo(math.min(s.generation, kSchedGeneration))) return local;
+      if (heavyProjectId(work.repo) != null) {
+        final String? root = r.worktreeRoot;
+        if (root == null) return local;
+        try {
+          // The worker would reject this too, but only after the upload.
+          work.request(snapshot.commit);
+        } on FormatException {
+          return local;
+        }
+        return (snapshot: snapshot, projectRoot: root);
+      }
+    }
+    final String store = snapshot.repoRoot.replaceAll(r'\', '/').toLowerCase();
+    if (RegExp(r'/guest/project-[^/]+\.git/?$').hasMatch(store)) return local;
+    return (snapshot: snapshot, projectRoot: null);
+  }
+
+  /// Refresh at admission, while queued and again at publication. The
+  /// policy can propose a placement, but never grants upload permission.
+  bool _mayUploadGuest(_Job j, [_RemoteNode? node]) {
+    if (!j.remoteAllowed) return false;
+    final String? root = j.projectRoot;
+    final SchedRemote? remote = node?.remote;
+    final bool allowedNode =
+        node == null ||
+        (remote is SchedWakeable &&
+            node.leaving == null &&
+            j.session.cloudProviders.contains(
+              SchedCloudProvider.ofNode(node.name),
+            ));
+    if (allowedNode &&
+        (root == null ||
+            heavyProjectMayUpload(
+              repoId: (j.work! as SchedGuestWork).repo,
+              root: root,
+              stateDir: heavyDir,
+              workersConfig: _configPath,
+              snapshotRepo: j.snapshot!.repoRoot,
+              snapshotCommit: j.snapshot!.commit,
+              snapshotTree: j.snapshot!.tree,
+              nodeName: node?.name,
+              mailbox: remote is CloudSchedRemote
+                  ? remote.link.box.remote
+                  : null,
+            ))) {
+      return true;
+    }
+    j.uploadWithheld = true;
+    _send(j, 'note', <String, Object?>{
+      'text':
+          'Guest snapshot withheld: upload is not authorized for this destination.',
+    });
+    return false;
+  }
+
   void _onSubmit(_Session s, SchedSubmitWire r) {
     if (_retiring) {
       s.wire.send(
@@ -2289,6 +2370,7 @@ class SchedDaemon {
       units[u.id] = u;
     }
     if (units.isEmpty) throw FormatException('job ${r.id} has no units');
+    final admission = _admittedSnapshot(s, r);
     final _Job j = _Job(
       key: '${s.id}/${r.id}',
       clientId: r.id,
@@ -2303,8 +2385,8 @@ class SchedDaemon {
       memMeasured: r.localBookMeasured,
       localCapMb: r.localCapMb,
       localAllowed: r.localAllowed,
-      // A private daemon sends nothing elsewhere ([drivesRemotes]).
-      snapshot: drivesRemotes ? r.snapshot : null,
+      snapshot: admission.snapshot,
+      projectRoot: admission.projectRoot,
       flutterVersion: r.flutterVersion,
       prepareKey: r.prepareKey,
       nodes: r.nodes,
@@ -2325,6 +2407,7 @@ class SchedDaemon {
       source: r.worktree?.key ?? r.cwd,
       priority: r.priority,
     );
+    if (j.projectRoot != null) _mayUploadGuest(j);
     _admit(s, j);
     _expectNodes();
     final SchedSnapshot? snap = j.snapshot;
@@ -3000,6 +3083,11 @@ class SchedDaemon {
   void _roundBody() {
     final int now = _nowUs;
     _expire(now);
+    for (final _Job j in _jobs.values) {
+      if (j.projectRoot != null && j.pending.isNotEmpty && j.remoteAllowed) {
+        _mayUploadGuest(j);
+      }
+    }
     _checkPlaceable(now);
     if (_workCame) {
       _workCame = false;
@@ -3756,6 +3844,10 @@ class SchedDaemon {
       _log('policy placed $p where the job may not run; skipped');
       return;
     }
+    if (!local && j.snapshot!.guest && !_mayUploadGuest(j, remote!)) {
+      _kick();
+      return;
+    }
     final List<int> units;
     final String? dup = p.duplicateOf;
     if (dup != null) {
@@ -4456,7 +4548,24 @@ class SchedDaemon {
       () => _guard('${t.id} not ready', () => _neverReady(t, n, j, limit)),
     );
     try {
-      await n.remote.ready(t.slot, j.snapshot!, log: say);
+      final SchedRemote remote = n.remote;
+      final SchedSnapshot snapshot = j.snapshot!;
+      if (remote is CloudSchedRemote && snapshot.guest) {
+        await remote.ready(
+          t.slot,
+          snapshot,
+          log: say,
+          mayUploadGuest: () => !t.killed && !j.ended && _mayUploadGuest(j, n),
+        );
+      } else {
+        await remote.ready(t.slot, snapshot, log: say);
+      }
+      if (snapshot.guest && !t.killed && !_mayUploadGuest(j, n)) {
+        throw const SchedRemoteFailure(
+          SchedRemoteFailureKind.lacks,
+          'guest upload authorization expired',
+        );
+      }
       late.cancel();
       // A guest's snapshot prepares nothing: no measure of what that takes.
       if (before != j.snapshot!.commit && !j.snapshot!.guest) {
@@ -4479,7 +4588,16 @@ class SchedDaemon {
           'its last ${said.length} line(s):\n${said.join('\n')}',
         );
       }
-      _guard('remote failure', () => _remoteFailed(t, n, f.kind, f.message));
+      // A withdrawn authorization says nothing about the node's health.
+      _guard(
+        'remote failure',
+        () => _remoteFailed(
+          t,
+          n,
+          j.uploadWithheld ? SchedRemoteFailureKind.lacks : f.kind,
+          f.message,
+        ),
+      );
       return;
     } on Object catch (e, st) {
       late.cancel();

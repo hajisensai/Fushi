@@ -620,6 +620,8 @@ class CloudBox {
   /// [heard]: git said how far it got. [stop]: nobody wants it any more; it
   /// ends, and none of it is running when this returns, so what is sent to
   /// [branch] next is not overtaken by it.
+  /// Guest branches require a live decision at the last local step. A
+  /// permission checked before resolving the base can be stale by then.
   Future<void> publishSnapshot(
     String branch,
     String tree, {
@@ -627,10 +629,12 @@ class CloudBox {
     required Duration within,
     Future<void>? stop,
     void Function()? heard,
+    bool Function()? mayUploadGuest,
   }) async => publishTree(
     branch,
     tree,
     parent: await _snapshotBase(branch, at: at),
+    mayUploadGuest: mayUploadGuest,
     at: at,
     within: within,
     stop: stop,
@@ -680,6 +684,7 @@ class CloudBox {
     String tree, {
     String? parent,
     String? expect,
+    bool Function()? mayUploadGuest,
     String? at,
     Duration? within,
     Future<void>? stop,
@@ -694,6 +699,10 @@ class CloudBox {
       at: at,
       input: '$branch\n',
     )).trim();
+    if (_placeBranch.firstMatch(branch)?[3] == 'guest' &&
+        mayUploadGuest?.call() != true) {
+      throw CloudBoxError('guest snapshot upload is not authorized');
+    }
     await git(
       <String>[
         'push',

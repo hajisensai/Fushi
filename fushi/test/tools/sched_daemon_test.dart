@@ -42,6 +42,10 @@ import '../../tool/test_flow/dist_plan.dart'
         kDistRestartManager;
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_history.dart' show heavyPadMb;
+import '../../tool/test_flow/dist_snapshot.dart' show GitCheckout;
+import '../../tool/test_flow/heavy_commands.dart' show heavyGuestRepo;
+import '../../tool/test_flow/heavy_guest_snapshot.dart' show heavyGuestSource;
+import '../../tool/test_flow/heavy_project_consent.dart';
 
 // The daemon runs in this process on a private FUSHI_HEAVY_DIR (never the
 // machine's real state directory), with an injected placement policy and
@@ -236,11 +240,13 @@ void main() {
     int bookMb = 1000,
     int capMb = 1000,
     int weightMs = 1000,
+    String? projectRoot,
+    SchedSnapshot? snapshot,
   }) => SchedJobRequest(
     kind: kind,
     label: 'job',
     cwd: tmp.path,
-    worktreeRoot: null,
+    worktreeRoot: projectRoot,
     units:
         unitList ??
         <SchedUnit>[
@@ -254,13 +260,14 @@ void main() {
     worktreeExclusive: false,
     nodes: nodes,
     snapshot: remote
-        ? SchedSnapshot(
-            repoRoot: tmp.path,
-            commit: 'c',
-            base: 'b',
-            tree: 't',
-            guest: kind == SchedJobKind.guest,
-          )
+        ? snapshot ??
+              SchedSnapshot(
+                repoRoot: tmp.path,
+                commit: 'c',
+                base: 'b',
+                tree: 't',
+                guest: kind == SchedJobKind.guest,
+              )
         : null,
     flutterVersion: '3.50.0',
     prepareKey: prepareKey,
@@ -625,6 +632,249 @@ void main() {
       }
       await _until(() => one.running.isNotEmpty);
       expect(await free(), isEmpty);
+    });
+
+    group('project upload authorization', () {
+      String root() => '${tmp.path}/checkout';
+      late _FakeCloud cloud;
+      late SchedClient client;
+      late SchedDaemon daemon;
+      late HeavyProjectRecord project;
+      late SchedGuestWork work;
+      late SchedSnapshot snapshot;
+      HeavyProjectStore choices() => HeavyProjectStore(tmp);
+      void decide(HeavyProjectChoice choice) =>
+          choices().decide(project.code, choice);
+
+      SchedJobRequest request({
+        SchedWork? operation,
+        SchedJobKind kind = SchedJobKind.guest,
+        bool includeRoot = true,
+      }) => jobReq(
+        1,
+        kind: kind,
+        work: operation ?? work,
+        weightMs: 360000,
+        projectRoot: includeRoot ? root() : null,
+        snapshot: kind == SchedJobKind.guest
+            ? snapshot
+            : SchedSnapshot(
+                repoRoot: snapshot.repoRoot,
+                commit: snapshot.commit,
+                tree: snapshot.tree,
+                base: snapshot.base,
+              ),
+      );
+
+      Future<void> prepareProject() async {
+        final List<String> log = <String>[];
+        final source = await heavyGuestSource(
+          root(),
+          heavyGuestRepo(work.repo)!,
+          Directory('${tmp.path}/guest'),
+          log.add,
+          workersConfig: configPath(),
+        );
+        expect(source, isNotNull, reason: log.join('\n'));
+        snapshot = source!.snapshot;
+      }
+
+      // A real checkout, consent store, anonymized snapshot and client wire.
+      // Only the remote is simulated. No code leaves the test machine.
+      Future<void> start() async {
+        File(schedCloudConfigPath(configPath())).writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'machines': 1,
+            'box': 'https://github.com/example/testbox.git',
+            'fireUrl':
+                'https://api.anthropic.com/v1/claude_code/routines/t/fire',
+            'tokenFile': File('${tmp.path}/token').absolute.path,
+          }),
+        );
+        cloud = _FakeCloud('cloud-1')..autoFinish = true;
+        daemon = await startDaemon(
+          remotes: <SchedRemote>[cloud],
+          place: _GreedyPolicy(remoteFirst: true).call,
+        );
+        Directory(root()).createSync();
+        File('${root()}/Cargo.toml').writeAsStringSync('[workspace]\n');
+        final GitCheckout checkout = GitCheckout(root());
+        void ok(ProcessResult result) =>
+            expect(result.exitCode, 0, reason: '${result.stderr}');
+        ok(await checkout.git(<String>['init', '-q']));
+        ok(await checkout.git(<String>['add', '--', 'Cargo.toml']));
+        ok(
+          await checkout.git(<String>[
+            '-c',
+            'user.name=t',
+            '-c',
+            'user.email=t@localhost',
+            '-c',
+            'commit.gpgsign=false',
+            'commit',
+            '-qm',
+            'fixture',
+          ]),
+        );
+        final HeavyProjectCloud pools = HeavyProjectCloud.read(configPath())!;
+        project = choices().notice(
+          HeavyProject.at(root())!,
+          pools,
+          'cargo test',
+        )!;
+        decide(HeavyProjectChoice.allow);
+        work = SchedGuestWork(
+          repo: 'project-cargo-${project.id}',
+          dir: '',
+          verb: 'test',
+          args: const <String>[],
+        );
+        await prepareProject();
+        client = await SchedClient.connect(
+          purpose: 'heavy$kSchedCloudPurposeSuffix',
+          environment: env(),
+        );
+        clients.add(client);
+        daemon.debugProbeAll();
+        await _until(
+          () => daemon.debugWorld().nodes.every((SchedNode n) => n.healthy),
+        );
+      }
+
+      Future<void> finishHere(
+        SchedJobHandle h,
+        List<SchedJobEvent> events,
+      ) async {
+        await _until(
+          () =>
+              events.whereType<SchedRunLocal>().isNotEmpty ||
+              events.whereType<SchedJobDone>().isNotEmpty,
+        );
+        expect(events.whereType<SchedRemoteStarted>(), isEmpty);
+        h.localDone(
+          events.whereType<SchedRunLocal>().single.task,
+          exitCode: 0,
+          ran: const Duration(seconds: 1),
+        );
+        await _until(() => events.whereType<SchedJobDone>().isNotEmpty);
+      }
+
+      test(
+        'old delegates, malformed ids and a different work kind are ineligible',
+        () {
+          const SchedGuestWork work = SchedGuestWork(
+            repo: 'project-cargo-0123456789abcdef0123456789abcdef',
+            dir: '',
+            verb: 'test',
+            args: <String>[],
+          );
+          expect(schedDelegateKnows(81, SchedJobKind.guest, work), isFalse);
+          expect(schedDelegateKnows(82, SchedJobKind.guest, work), isTrue);
+          expect(schedDelegateKnows(82, SchedJobKind.test, work), isFalse);
+          expect(
+            schedDelegateKnows(
+              82,
+              SchedJobKind.guest,
+              const SchedGuestWork(
+                repo: 'project-cargo-invalid',
+                dir: '',
+                verb: 'test',
+                args: <String>[],
+              ),
+            ),
+            isFalse,
+          );
+        },
+      );
+
+      test(
+        'an absent consent, missing checkout or mislabeled store never leaves',
+        () async {
+          await start();
+          decide(HeavyProjectChoice.pending);
+          for (final SchedJobRequest r in [
+            request(),
+            request(includeRoot: false),
+            request(
+              operation: const SchedGuestWork(
+                repo: 'fushi-layout',
+                dir: '',
+                verb: 'test',
+                args: <String>[],
+              ),
+            ),
+            request(
+              operation: const SchedTestWork(package: 'fushi'),
+              kind: SchedJobKind.test,
+            ),
+          ]) {
+            final SchedJobHandle h = client.submit(r);
+            await finishHere(h, collect(h));
+          }
+          expect(cloud.runCount, 0);
+          expect(cloud.prefetched, isEmpty);
+        },
+      );
+
+      test(
+        'revocation while queued sticks to that job, a new one can run remotely',
+        () async {
+          await start();
+          final SchedLease lease = await client.lease(
+            leaseReq('occupy local slot'),
+          );
+          cloud.away = true;
+          daemon.debugProbeAll();
+          await _until(() => !daemon.debugWorld().nodes.last.healthy);
+          final SchedJobHandle h = client.submit(request());
+          final List<SchedJobEvent> events = collect(h);
+          await _until(
+            () => daemon.debugWorld().jobs.any((SchedJob j) => j.remoteAllowed),
+          );
+          decide(HeavyProjectChoice.local);
+          cloud.away = false;
+          daemon.debugProbeAll();
+          await _until(
+            () =>
+                daemon.debugWorld().nodes.last.healthy &&
+                daemon.debugWorld().jobs.every(
+                  (SchedJob j) => !j.remoteAllowed,
+                ),
+          );
+          decide(HeavyProjectChoice.allow);
+          await lease.release(exitCode: 0);
+          await finishHere(h, events);
+          expect(cloud.runCount, 0);
+          final SchedJobHandle stale = client.submit(request());
+          await finishHere(stale, collect(stale));
+          await prepareProject();
+          final List<SchedJobEvent> next = collect(client.submit(request()));
+          await _until(
+            () =>
+                next.whereType<SchedJobDone>().isNotEmpty ||
+                next.whereType<SchedRunLocal>().isNotEmpty,
+          );
+          expect(next.whereType<SchedRemoteDone>().single.node, cloud.name);
+          expect(cloud.runCount, 1);
+          expect(cloud.prefetched, isEmpty);
+        },
+      );
+
+      test(
+        'a revocation during ready stops even a warm checkout before run',
+        () async {
+          await start();
+          cloud.readyFault = () {
+            decide(HeavyProjectChoice.local);
+            return null;
+          };
+          final SchedJobHandle h = client.submit(request());
+          await finishHere(h, collect(h));
+          expect(choices().read(project.id)!.allowed, isFalse);
+          expect(cloud.runCount, 0);
+          expect(cloud.prefetched, isEmpty);
+        },
+      );
     });
 
     test('the daemon remembers only current dependencies of a guest worker '

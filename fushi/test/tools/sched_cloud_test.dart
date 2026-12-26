@@ -42,7 +42,7 @@ void main() {
     }
   });
 
-  String git(List<String> args, {String? at}) {
+  String gitAt(List<String> args, {String? at}) {
     final ProcessResult r = Process.runSync(
       'git',
       args,
@@ -55,7 +55,7 @@ void main() {
   String mailbox() {
     final String path = '${tmp.path}/mailbox.git';
     if (!Directory(path).existsSync()) {
-      git(<String>['init', '--quiet', '--bare', path]);
+      gitAt(<String>['init', '--quiet', '--bare', path]);
     }
     return path;
   }
@@ -93,7 +93,7 @@ void main() {
     final String home = '${tmp.path}/home-$name';
     Directory(home).createSync();
     final String checkout = '${tmp.path}/box-$name';
-    git(<String>['clone', '--quiet', mailbox(), checkout]);
+    gitAt(<String>['clone', '--quiet', mailbox(), checkout]);
     final CloudWorker w = CloudWorker(
       steps: steps,
       box:
@@ -240,15 +240,15 @@ void main() {
 
     test('快照按原提交号到达，父提交留在本机', () async {
       final String repo = '${tmp.path}/repo';
-      git(<String>['init', '--quiet', repo]);
-      git(<String>['config', 'user.name', 't'], at: repo);
-      git(<String>['config', 'user.email', 't@localhost'], at: repo);
+      gitAt(<String>['init', '--quiet', repo]);
+      gitAt(<String>['config', 'user.name', 't'], at: repo);
+      gitAt(<String>['config', 'user.email', 't@localhost'], at: repo);
       File('$repo/a.txt').writeAsStringSync('一');
-      git(<String>['add', '.'], at: repo);
-      git(<String>['commit', '--quiet', '-m', '甲'], at: repo);
+      gitAt(<String>['add', '.'], at: repo);
+      gitAt(<String>['commit', '--quiet', '-m', '甲'], at: repo);
       File('$repo/a.txt').writeAsStringSync('二');
-      git(<String>['commit', '--quiet', '-am', '乙'], at: repo);
-      final String head = git(<String>['rev-parse', 'HEAD'], at: repo);
+      gitAt(<String>['commit', '--quiet', '-am', '乙'], at: repo);
+      final String head = gitAt(<String>['rev-parse', 'HEAD'], at: repo);
 
       final CloudLink l = link();
       await l.offer();
@@ -305,7 +305,7 @@ void main() {
       }
 
       late final CloudWorker a;
-      Set<String> there() => git(<String>[
+      Set<String> there() => gitAt(<String>[
         'ls-tree',
         '-r',
         '--name-only',
@@ -407,7 +407,7 @@ void main() {
       );
       expect((got.code, got.out), (0, 'one\n'), reason: said.join('\n'));
       expect(
-        git(<String>[
+        gitAt(<String>[
           'ls-tree',
           '-r',
           '--name-only',
@@ -535,7 +535,16 @@ void main() {
       cloudDidBranch('d20261210x0123abcd'),
     ];
     for (final String b in <String>[...kept, ...old]) {
-      await box.publish(b, <String, String>{'f': await box.store('x')});
+      if (b.endsWith('-guest')) {
+        // Seed an earlier desk's authorized guest snapshot.
+        await box.publishTree(
+          b,
+          (await box.git(<String>['mktree'], input: '')).trim(),
+          mayUploadGuest: () => true,
+        );
+      } else {
+        await box.publish(b, <String, String>{'f': await box.store('x')});
+      }
     }
     expect(await box.sweepDesks(DateTime.utc(2026, 12, 25)), old.length);
     expect((await box.tips()).keys, unorderedEquals(kept));
@@ -783,7 +792,7 @@ void main() {
       File at() => File('${tmp.path}/at');
       File open() => File('${tmp.path}/open');
       Future<Process> send() async {
-        final String commit = git(<String>['rev-parse', 'HEAD'], at: repo);
+        final String commit = gitAt(<String>['rev-parse', 'HEAD'], at: repo);
         final Process p = await l.start('git', <String>[
           'push',
           '--progress',
@@ -796,12 +805,12 @@ void main() {
 
       setUp(() async {
         repo = '${tmp.path}/repo';
-        git(<String>['init', '--quiet', repo]);
-        git(<String>['config', 'user.name', 't'], at: repo);
-        git(<String>['config', 'user.email', 't@localhost'], at: repo);
+        gitAt(<String>['init', '--quiet', repo]);
+        gitAt(<String>['config', 'user.name', 't'], at: repo);
+        gitAt(<String>['config', 'user.email', 't@localhost'], at: repo);
         File('$repo/a.txt').writeAsStringSync('一');
-        git(<String>['add', '.'], at: repo);
-        git(<String>['commit', '--quiet', '-m', '一'], at: repo);
+        gitAt(<String>['add', '.'], at: repo);
+        gitAt(<String>['commit', '--quiet', '-m', '一'], at: repo);
         l = link(gone: const Duration(seconds: 20));
         await say(end('cloud'), machine());
         await l.look();
@@ -864,16 +873,112 @@ void main() {
       });
     });
 
+    test(
+      'guest snapshots require a live grant right before every git push',
+      () async {
+        final CloudBox box = end('sender');
+        final String branch = cloudBranch(1, CloudLeg.guest);
+        final String tree = (await box.git(<String>[
+          'mktree',
+        ], input: '')).trim();
+        Future<void> send([bool Function()? allowed]) => box.publishSnapshot(
+          branch,
+          tree,
+          at: box.repo,
+          within: const Duration(minutes: 1),
+          mayUploadGuest: allowed,
+        );
+        await expectLater(send(), throwsA(isA<CloudBoxError>()));
+        await expectLater(send(() => false), throwsA(isA<CloudBoxError>()));
+        expect(await box.tips(), isNot(contains(branch)));
+        await send(() => true);
+        final String first = (await box.tips())[branch]!;
+        await expectLater(send(() => false), throwsA(isA<CloudBoxError>()));
+        expect((await box.tips())[branch], first);
+      },
+    );
+
+    test(
+      'the guest grant is scoped to ready and checked after commit-tree',
+      () async {
+        await say(end('cloud'), machine());
+        bool allowed = true;
+        final _RevokeAtCommit box = _RevokeAtCommit(
+          repo: '${tmp.path}/sender.git',
+          remote: mailbox(),
+          scratch: tmp,
+          revoke: () => allowed = false,
+        );
+        final CloudLink transport = CloudLink(machine: 1, box: box);
+        addTearDown(transport.close);
+        final String tree = (await box.git(<String>[
+          'mktree',
+        ], input: '')).trim();
+        final String commit = (await box.git(<String>[
+          'commit-tree',
+          tree,
+        ], input: 'fixture\n')).trim();
+        final SchedSnapshot guest = SchedSnapshot(
+          repoRoot: box.repo,
+          commit: commit,
+          tree: tree,
+          base: commit,
+          guest: true,
+        );
+        Future<void> send() async {
+          final Process process = await transport.start('git', <String>[
+            'push',
+            '--progress',
+            'cloud@cloud-1:co/1',
+            '+$commit:refs/dist-guest/example',
+          ], workingDirectory: box.repo);
+          final Future<String> err = process.stderr
+              .transform(utf8.decoder)
+              .join();
+          unawaited(process.stdout.drain<void>());
+          await process.stdin.close();
+          expect(
+            await process.exitCode.timeout(const Duration(seconds: 10)),
+            1,
+          );
+          expect(await err, contains('not authorized'));
+        }
+
+        final _Machine node = _Machine()..prepare = send;
+        final CloudSchedRemote cloud = over(transport, node);
+        await cloud.ready(
+          0,
+          guest,
+          log: said.add,
+          mayUploadGuest: () => allowed,
+        );
+        expect(allowed, isFalse, reason: 'reached the final local commit');
+        expect(
+          await box.tips(),
+          isNot(contains(cloudBranch(1, CloudLeg.guest))),
+        );
+        // The previous ready call must not authorize a replay, even when
+        // its callback would now answer true again.
+        allowed = true;
+        await send();
+        expect(allowed, isTrue, reason: 'refused before preparing the replay');
+        expect(
+          await box.tips(),
+          isNot(contains(cloudBranch(1, CloudLeg.guest))),
+        );
+      },
+    );
+
     test('快照挂在信箱里已有的那份上，只传差异，历史不变长（BUG-6439）', () async {
       final String repo = '${tmp.path}/repo';
-      git(<String>['init', '--quiet', repo]);
-      git(<String>['config', 'user.name', 't'], at: repo);
-      git(<String>['config', 'user.email', 't@localhost'], at: repo);
+      gitAt(<String>['init', '--quiet', repo]);
+      gitAt(<String>['config', 'user.name', 't'], at: repo);
+      gitAt(<String>['config', 'user.email', 't@localhost'], at: repo);
       String snapshot(String text) {
         File('$repo/a.txt').writeAsStringSync(text);
-        git(<String>['add', '.'], at: repo);
-        git(<String>['commit', '--quiet', '-m', text], at: repo);
-        return git(<String>['rev-parse', 'HEAD^{tree}'], at: repo);
+        gitAt(<String>['add', '.'], at: repo);
+        gitAt(<String>['commit', '--quiet', '-m', text], at: repo);
+        return gitAt(<String>['rev-parse', 'HEAD^{tree}'], at: repo);
       }
 
       final CloudBox box = end('here');
@@ -886,8 +991,8 @@ void main() {
           within: const Duration(minutes: 1),
         );
         final String tip = (await box.tips())[branch]!;
-        expect(git(<String>['rev-parse', '$tip^{tree}'], at: repo), tree);
-        return git(<String>['rev-list', tip], at: repo).split('\n');
+        expect(gitAt(<String>['rev-parse', '$tip^{tree}'], at: repo), tree);
+        return gitAt(<String>['rev-list', tip], at: repo).split('\n');
       }
 
       final List<String> first = await send(1, snapshot('一'));
@@ -904,11 +1009,12 @@ void main() {
       await box.publishSnapshot(
         guest,
         snapshot('别的仓库'),
+        mayUploadGuest: () => true,
         at: repo,
         within: const Duration(minutes: 1),
       );
       expect(
-        git(<String>[
+        gitAt(<String>[
           'rev-list',
           (await box.tips())[guest]!,
         ], at: repo).split('\n'),
@@ -917,20 +1023,20 @@ void main() {
 
       // 本机没有信箱里那份（别处推的，或已被清掉）：整份传，不报错。
       final String other = '${tmp.path}/other';
-      git(<String>['init', '--quiet', other]);
-      git(<String>['config', 'user.name', 't'], at: other);
-      git(<String>['config', 'user.email', 't@localhost'], at: other);
+      gitAt(<String>['init', '--quiet', other]);
+      gitAt(<String>['config', 'user.name', 't'], at: other);
+      gitAt(<String>['config', 'user.email', 't@localhost'], at: other);
       File('$other/b.txt').writeAsStringSync('五');
-      git(<String>['add', '.'], at: other);
-      git(<String>['commit', '--quiet', '-m', '五'], at: other);
+      gitAt(<String>['add', '.'], at: other);
+      gitAt(<String>['commit', '--quiet', '-m', '五'], at: other);
       await box.publishSnapshot(
         cloudBranch(1, CloudLeg.code),
-        git(<String>['rev-parse', 'HEAD^{tree}'], at: other),
+        gitAt(<String>['rev-parse', 'HEAD^{tree}'], at: other),
         at: other,
         within: const Duration(minutes: 1),
       );
       final String tip = (await box.tips())[cloudBranch(1, CloudLeg.code)]!;
-      expect(git(<String>['rev-list', tip], at: other), tip);
+      expect(gitAt(<String>['rev-list', tip], at: other), tip);
     });
 
     test('刚启动时看到的旧状态不算机器在', () async {
@@ -2256,16 +2362,60 @@ void main() {
 /// The node behind a cloud machine that is there.
 class _Machine implements SchedRemote {
   int readied = 0;
+  Future<void> Function()? prepare;
 
   @override
   Future<void> ready(
     int slot,
     SchedSnapshot snapshot, {
     required void Function(String line) log,
-  }) async => readied++;
+  }) async {
+    readied++;
+    await prepare?.call();
+  }
 
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Simulates a user revoking consent after a local commit is ready,
+/// before the Git process for the guest push has even started.
+class _RevokeAtCommit extends CloudBox {
+  _RevokeAtCommit({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+    required this.revoke,
+  });
+  final void Function() revoke;
+
+  @override
+  Future<String> git(
+    List<String> args, {
+    String? input,
+    String? index,
+    String? at,
+    Duration? within,
+    bool offline = false,
+    Future<void>? stop,
+    void Function()? heard,
+  }) async {
+    final String result = await super.git(
+      args,
+      input: input,
+      index: index,
+      at: at,
+      within: within,
+      offline: offline,
+      stop: stop,
+      heard: heard,
+    );
+    if (args.first == 'commit-tree' &&
+        input?.trim() == cloudBranch(1, CloudLeg.guest)) {
+      revoke();
+    }
+    return result;
+  }
 }
 
 /// The scheduler can read the mailbox, but cannot post work or an offer.

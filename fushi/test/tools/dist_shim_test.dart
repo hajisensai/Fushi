@@ -1223,10 +1223,27 @@ wait "\$pid"
         'echo "cargo \$* in \${PWD##*/} heavy=\$FUSHI_HEAVY files=\$(ls | '
             'tr "\\n" ,)"\nmkdir -p target\nexit 7\n',
       );
-      tool('node', 'echo "fetched \$1"\nmkdir -p fonts\ntouch fonts/a\n');
+      tool('node', r'''
+case "$1" in
+  -e) export PATH="${PATH#*:}"; exec node "$@" ;;
+  --test) echo "node $* in ${PWD##*/} heavy=$FUSHI_HEAVY" ;;
+  *) echo "fetched $1"; mkdir -p fonts; touch fonts/a ;;
+esac
+''');
       tool('rustc', 'echo rustc 1\n');
-      for (final String cmd in <String>['dart', 'npm']) {
-        tool(cmd, 'echo "$cmd \$* in \${PWD##*/} heavy=\$FUSHI_HEAVY"\n');
+      tool('cargo-clippy', 'echo clippy\n');
+      for (final String cmd in <String>['dart', 'npm', 'flutter', 'python3']) {
+        tool(
+          cmd,
+          r'''# Leave worker_proc.sh's Windows job helper to the real interpreter.
+if [[ "${0##*/}" = python3 && "${1:-}" != -E ]]; then
+  export PATH="${PATH#*:}"
+  exec python3 "$@"
+fi
+if [[ "$PWD" = */guest/project-* && -n "${GUEST_LOCAL_ONLY:-}" ]]; then exit 51; fi
+'''
+          'echo "$cmd \$* in \${PWD##*/} heavy=\$FUSHI_HEAVY"\n',
+        );
       }
     });
 
@@ -1235,7 +1252,7 @@ wait "\$pid"
       <String>[
         '-c',
         'export PATH="\$(cd "$bin" && pwd):\$PATH" HOME="${workerHome()}"; '
-            'exec bash tool/dist_test/worker_guest.sh "\$@"',
+            'export GUEST_LOCAL_ONLY=private; exec bash tool/dist_test/worker_guest.sh "\$@"',
         '_',
         ...args,
       ],
@@ -1274,6 +1291,231 @@ wait "\$pid"
         expect(guest(bad).exitCode, 2, reason: '$bad');
       }
     });
+
+    String project(String profile, [String c = '1']) =>
+        'project-$profile-${c * 32}';
+
+    test(
+      'project job requests cannot choose preparation or arbitrary program options',
+      () {
+        for (final List<String> bad in <List<String>>[
+          <String>['project-node-fake', commit, '.', '-', 'node-test'],
+          <String>[project('node'), commit, '.', '-', 'npm-test'],
+          <String>[project('cargo'), commit, '.', 'fetch.mjs', 'test'],
+          <String>[project('cargo'), commit, '.', '-', 'build'],
+          <String>[
+            project('cargo'),
+            commit,
+            '.',
+            '-',
+            'clippy',
+            '--',
+            '-o',
+            'out',
+          ],
+          <String>[
+            project('cargo'),
+            commit,
+            '.',
+            '-',
+            'test',
+            '--',
+            '--logfile=file',
+          ],
+          <String>[project('cargo'), commit, '.', '-', 'test', '--config=x'],
+          <String>[
+            project('flutter'),
+            commit,
+            '.',
+            '-',
+            'flutter-test',
+            'integration_test/t.dart',
+          ],
+          <String>[
+            project('flutter'),
+            commit,
+            '.',
+            '-',
+            'flutter-test',
+            '--device-id=1',
+          ],
+          <String>[
+            project('flutter'),
+            commit,
+            '.',
+            '-',
+            'flutter-analyze',
+            '--write=out',
+          ],
+          <String>[
+            project('node'),
+            commit,
+            '.',
+            '-',
+            'node-test',
+            '--require=outside',
+          ],
+          <String>[
+            project('node'),
+            commit,
+            '.',
+            '-',
+            'node-test',
+            'test/a.js\n../x.js',
+          ],
+          <String>[project('npm'), commit, '.', '-', 'npm-test', 'deploy'],
+          <String>[
+            project('python'),
+            commit,
+            '.',
+            '-',
+            'python-unittest',
+            'discover',
+            '-s',
+            '..',
+          ],
+          <String>[
+            project('python'),
+            commit,
+            '.',
+            '-',
+            'python-unittest',
+            '-c',
+            'print(1)',
+          ],
+        ]) {
+          expect(guest(bad).exitCode, 2, reason: '$bad');
+        }
+      },
+    );
+
+    test('worker uses the project checkout and a clean tool environment', () {
+      final String tree = snapshot(<String, String>{
+        'Cargo.toml': '[workspace]\n',
+        'a/Cargo.toml': '[package]\nname="a"\n',
+        'pubspec.yaml': 'name: a\n',
+        'pubspec.lock': 'locked\n',
+        'package.json': '{}\n',
+        'pyproject.toml': '[project]\nname="a"\n',
+      });
+      for (final (
+            String profile,
+            String verb,
+            List<String> args,
+            String expected,
+          )
+          in <(String, String, List<String>, String)>[
+            (
+              'flutter',
+              'flutter-test',
+              <String>['test/a_test.dart'],
+              'flutter test --reporter=expanded --no-pub test/a_test.dart',
+            ),
+            (
+              'flutter',
+              'flutter-analyze',
+              <String>['--no-pub', 'lib'],
+              'flutter analyze --no-pub lib',
+            ),
+            (
+              'dart',
+              'dart-test',
+              <String>['test/a_test.dart'],
+              'dart test --reporter=expanded test/a_test.dart',
+            ),
+            (
+              'node',
+              'node-test',
+              <String>['test/a.mjs'],
+              'node --test --test-reporter=tap test/a.mjs',
+            ),
+            (
+              'python',
+              'python-unittest',
+              <String>['discover', '-s', 'tests'],
+              'python3 -E -S -m unittest discover -s tests',
+            ),
+          ]) {
+        final ProcessResult p = guest(<String>[
+          project(profile),
+          tree,
+          '.',
+          '-',
+          verb,
+          ...args,
+        ]);
+        expect(p.exitCode, 0, reason: '${p.stdout}${p.stderr}');
+        expect(p.stdout, contains('$expected in w1 heavy=off'));
+        if (profile == 'dart' || profile == 'flutter') {
+          expect(
+            p.stderr,
+            contains('$profile pub get --enforce-lockfile in w1'),
+          );
+        }
+      }
+      for (final String c in <String>['1', '2']) {
+        final ProcessResult p = guest(<String>[
+          project('cargo', c),
+          tree,
+          'a',
+          '-',
+          'clippy',
+          '--',
+          '-D',
+          'warnings',
+        ]);
+        expect(p.exitCode, 7, reason: '${p.stdout}${p.stderr}');
+        expect(p.stdout, contains('cargo clippy -- -D warnings in a'));
+        expect(
+          Directory(
+            '${workerHome()}/.fushi-dist/guest/${project('cargo', c)}/w1/a/target',
+          ).existsSync(),
+          isTrue,
+        );
+      }
+      expect(
+        guest(<String>[
+          project('node'),
+          commit,
+          '.',
+          '-',
+          'node-test',
+        ]).exitCode,
+        78,
+      );
+    });
+
+    test(
+      'npm checks the actual script before install, including lifecycle hooks',
+      () {
+        String web(String scripts) => snapshot(<String, String>{
+          'package.json': '{"scripts":{$scripts}}',
+          'package-lock.json': '{"lockfileVersion":3,"packages":{"":{}}}',
+        });
+        ProcessResult run(String scripts) =>
+            guest(<String>[project('npm'), web(scripts), '.', '-', 'npm-test']);
+        final ProcessResult p = run('"test":"node --test test/a.mjs"');
+        expect(p.exitCode, 0, reason: '${p.stdout}${p.stderr}');
+        expect(
+          p.stderr,
+          contains('npm ci --ignore-scripts --no-audit --no-fund in w1'),
+        );
+        expect(p.stdout, contains('npm run --ignore-scripts test in w1'));
+        for (final String scripts in <String>[
+          '"test":"node --test && deploy"',
+          '"test":"node --test","posttest":"deploy"',
+          '"test":"node --test ../external.mjs"',
+        ]) {
+          final ProcessResult refused = run(scripts);
+          expect(
+            refused.exitCode,
+            78,
+            reason: '${refused.stdout}${refused.stderr}',
+          );
+          expect(refused.stderr, isNot(contains('npm ci')));
+        }
+      },
+    );
 
     test('Dart prepares the root, then checks the requested package', () {
       final ProcessResult p = guest(<String>[

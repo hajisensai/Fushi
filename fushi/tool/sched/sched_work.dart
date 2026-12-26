@@ -4,12 +4,7 @@
 // client <-> daemon connection).
 
 import '../test_flow/heavy_commands.dart'
-    show
-        HeavyGuestRepo,
-        heavyGuestRepo,
-        heavyGuestRunsTests,
-        heavyGuestPortableArgs,
-        heavyGuestDisplay;
+    show HeavyGuestRepo, heavyGuestRepo, heavyGuestRunsTests, heavyGuestDisplay;
 import '../test_flow/dist_plan.dart'
     show
         DistAnalyze,
@@ -385,7 +380,7 @@ class SchedGuestWork extends SchedWork {
   /// Unknown repositories must never be delegated.
   bool knownTo(int generation) {
     final HeavyGuestRepo? r = heavyGuestRepo(repo);
-    return r != null && generation >= r.since && r.accepts(verb);
+    return r != null && generation >= r.since && r.allows(dir, verb, args);
   }
 
   /// What its memory is measured and booked under.
@@ -396,13 +391,9 @@ class SchedGuestWork extends SchedWork {
   List<String> request(String commit) {
     final HeavyGuestRepo? r = heavyGuestRepo(repo);
     if (r == null ||
-        !RegExp(r'^[0-9a-f]{40,64}$').hasMatch(commit) ||
-        !RegExp(r'^([A-Za-z0-9_][A-Za-z0-9_.-]*/?)*$').hasMatch(dir) ||
-        !r.accepts(verb) ||
-        !heavyGuestPortableArgs(verb, args) ||
-        (verb.startsWith('npm-') && dir.isNotEmpty) ||
-        args.any((String a) => a.contains(RegExp(r'[\r\n]')))) {
-      throw FormatException('no work for another machine: $label');
+        !RegExp(r'^[0-9a-f]{40}(?:[0-9a-f]{24})?$').hasMatch(commit) ||
+        !r.allows(dir, verb, args)) {
+      throw const FormatException('invalid guest request');
     }
     return <String>[
       repo,
@@ -414,8 +405,9 @@ class SchedGuestWork extends SchedWork {
     ];
   }
 
-  String get label =>
-      '${heavyGuestDisplay(verb)} ${args.join(' ')} ($repo${dir.isEmpty ? '' : '/$dir'})';
+  String get label => heavyGuestRepo(repo)?.profile == null
+      ? '${heavyGuestDisplay(verb)} ${args.join(' ')} ($repo${dir.isEmpty ? '' : '/$dir'})'
+      : '${heavyGuestDisplay(verb)} ($repo)';
 
   @override
   Map<String, Object?> toJson() => <String, Object?>{
@@ -432,10 +424,13 @@ Set<String> schedWorkNeeds(SchedWork? work) => switch (work) {
   // Not the node of a guest's prepare scripts: only a cloud machine runs
   // those (worker_guest.sh, no verdict without it), and this machine must
   // take the run without it.
-  SchedGuestWork(:final verb) when verb.startsWith('dart-') => const <String>{},
-  SchedGuestWork(:final verb) when verb.startsWith('npm-') => const <String>{
-    'node',
-  },
+  SchedGuestWork(:final verb)
+      when verb.startsWith('dart-') || verb.startsWith('flutter-') =>
+    const <String>{},
+  SchedGuestWork(:final verb)
+      when verb.startsWith('npm-') || verb == 'node-test' =>
+    const <String>{'node'},
+  SchedGuestWork(verb: 'python-unittest') => const <String>{'python3'},
   SchedNativeWork() || SchedGuestWork() => const <String>{kDistCargo},
   _ => const <String>{},
 };

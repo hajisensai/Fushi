@@ -10,7 +10,7 @@
 
 > 代码见 `tool/cloud_session/`、`fushi/tool/sched/sched_remote_cloud.dart` 和 `fushi/tool/cloud_handoff.dart`。`tool/claude_hooks/cloud_session.test.mjs` 使用本地 Git 信箱和临时目录覆盖安装、启动和换 shell。两种云端写代码环境仍需真机验证，尤其是 hook 加载、信箱写权限和拉起新机器。
 
-**会话宿主和可用的算力分开配置。** 在 Claude 或 Codex 写代码，都可以只用当前机器、只接一家、或同时接两家。Fushi 项目用本仓库的调度器，其他项目用环境里预装的 Fushi 调度器。未登记的[外部仓库](heavy-lease.md)也能在写代码的机器上排队，只有登记且符合外派条件的仓库和命令才会发送代码快照。
+**会话宿主和可用的算力分开配置。** 在 Claude 或 Codex 写代码，都可以只用当前机器、只接一家、或同时接两家。Fushi 项目用本仓库的调度器，其他项目用环境里预装的 Fushi 调度器。未登记项目也在写代码的机器上排队。遇到合适的任务，助手会在[当前对话里询问是否允许该项目上云](heavy-lease.md#新项目在对话里选择一次)。首次任务留在本机。选择保存在当前机器的调度状态目录，临时云端环境不会继承开发机的许可。只有固定登记的项目或用户明确允许的项目才可按规则发送快照。Claude 会话使用本机代理时，还要核对挂载路径中的仓库和配置指定的 GitHub 仓库。
 
 - 受信任的 Codex hook 和 Claude hook 会把匹配的单条重活交给调度器，照常敲 `flutter test`、`cargo test` 即可。Codex 拦下复合命令时，按提示在正常权限下重新提交带调度入口的命令。
 - 两家都按工作量叫机器（`sparing: true`）。预计剩余时间超过新机器到位和准备时间的两倍时，才值得叫第一台，再逐台估算。两家都配置时沿用[Claude 优先、Codex 补位](#两家都配时claude-优先掉线或不够才叫-codex)的规则。闲置 20 分钟自行退出。

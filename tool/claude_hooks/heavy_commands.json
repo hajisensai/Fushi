@@ -361,6 +361,40 @@
       "coverage"
     ]
   },
+  "projects": {
+    "cargo": [
+      "test",
+      "t",
+      "check",
+      "c",
+      "clippy"
+    ],
+    "dart": [
+      "test",
+      "analyze"
+    ],
+    "flutter": [
+      "test",
+      "analyze"
+    ],
+    "npm": [
+      "test",
+      "run test",
+      "run verify"
+    ],
+    "node": [
+      "--test"
+    ],
+    "python": [
+      "-m unittest"
+    ],
+    "python3": [
+      "-m unittest"
+    ],
+    "py": [
+      "-m unittest"
+    ]
+  },
   "workspaceScripts": [
     "build.bat",
     "build.cmd",

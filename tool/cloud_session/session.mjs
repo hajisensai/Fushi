@@ -181,6 +181,11 @@ export function cloudConfig(env, at) {
   const [first, ...extra] = accounts;
   if (!first) return { why: warnings.join(', ') || 'the environment has no FUSHI_CLOUD_FIRE_URL, FUSHI_CLOUD_TOKEN' };
   const config = { ...base.config, ...first };
+  // When Git uses a mounted proxy, keep the separately configured GitHub
+  // identity so the project consent check can verify that exact destination.
+  if (at.box !== env.FUSHI_CLOUD_BOX.trim()) {
+    config.projectRepository = slug(env.FUSHI_CLOUD_BOX);
+  }
   if (extra.length) config.accounts = extra;
   return { config, tokenSources, warnings };
 }

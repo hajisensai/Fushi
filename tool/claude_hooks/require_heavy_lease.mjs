@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { applySessionEnvironment } from '../cloud_session/environment.mjs';
 import { LIST, guestOperand, guestTarget, nativePath, rootOf, shellOnly } from './heavy_guest.mjs';
+import { reviewProjects, withProjectNotices } from './heavy_projects.mjs';
 import { commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
 import { SUBAGENT_FOREGROUND_TIMEOUT_MS, SUBAGENT_HEAVY_WAIT_MAX_MIN, slicedToolInput } from './subagent_wait_slice.mjs';
 
@@ -209,7 +210,8 @@ export function bareHeavyRuns(command, cwd = process.cwd(), session = false, pow
     const envOnly = session && sessionClient(tool);
     if (!envOnly && heavyEntry(tool) === null && !workspaceRun(tool) &&
         !workspaceScript(tool, dir) && !externalCargo(tool, dir) && !isGuestRun(tool, dir)) continue;
-    found.push({ at: segment.start + words[0].start, text: segment.text, envOnly });
+    const literal = !prefix.trim() && tool === said;
+    found.push({ at: segment.start + words[0].start, text: segment.text, envOnly, dir, words: tool, literal });
   }
   return found;
 }
@@ -221,12 +223,17 @@ export function findBareHeavyCommand(command, cwd) {
 
 /** [command] with its bare heavy runs going through the scheduler, or null when it has none. */
 export function rerouted(command, { waitMaxMin, runner = RUNNER, cwd, session = false, powershell = false } = {}) {
-  const runs = bareHeavyRuns(command, cwd, session, powershell);
+  return wrapRuns(command, bareHeavyRuns(command, cwd, session, powershell), runner, waitMaxMin);
+}
+
+function wrapRuns(command, runs, runner, waitMaxMin, local) {
   if (runs.length === 0) return null;
   const wait = waitMaxMin === undefined ? '' : ` --wait-max-min=${waitMaxMin}`;
   let out = command;
-  for (const { at, envOnly } of runs.reverse()) {
-    out = `${out.slice(0, at)}node "${runner}"${envOnly ? ' --session-env' : wait} ${out.slice(at)}`;
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const { at, envOnly } = runs[i];
+    const pin = local?.has(i) ? ' --project-local' : '';
+    out = `${out.slice(0, at)}node "${runner}"${envOnly ? ' --session-env' : wait + pin} ${out.slice(at)}`;
   }
   return out;
 }
@@ -261,7 +268,7 @@ export function singleInvocation(command) {
 }
 
 /** The hook's answer to a PreToolUse payload, or null: the call stays as it is. */
-export function answer(payload, { codex = false, env = {} } = {}) {
+export function answer(payload, { codex = false, env = {}, inspect } = {}) {
   if (env.CI === 'true' || env.FUSHI_HEAVY?.toLowerCase() === 'off' ||
       env.FUSHI_HEAVY_LEASE || env.DIST_CHECKOUT) return null;
   if (payload?.hook_event_name && payload.hook_event_name !== 'PreToolUse') return null;
@@ -272,13 +279,19 @@ export function answer(payload, { codex = false, env = {} } = {}) {
   // operator (&) is required to run it. Codex calls Windows shell tools Bash.
   const powershell = payload.tool_name === 'PowerShell' || (codex && process.platform === 'win32');
   const subagent = typeof payload.agent_id === 'string' && payload.agent_id.length > 0;
-  const command = rerouted(input.command, {
-    powershell,
-    session: codex && applySessionEnvironment(RUNNER_PATH, { ...env }),
-    waitMaxMin: subagent ? SUBAGENT_HEAVY_WAIT_MAX_MIN : undefined,
-    cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
-  });
-  if (command === null) return null;
+  const effective = { ...env };
+  const session = codex && applySessionEnvironment(RUNNER_PATH, effective);
+  const cwd = typeof payload.cwd === 'string' ? payload.cwd : undefined;
+  const runs = bareHeavyRuns(input.command, cwd, session, powershell);
+  if (!runs.length) return null;
+  const review = inspect?.(runs, effective);
+  const command = wrapRuns(input.command, runs, RUNNER,
+    subagent ? SUBAGENT_HEAVY_WAIT_MAX_MIN : undefined, review?.local);
+  return withProjectNotices(rewrite(payload, codex, subagent, command), review?.notices, RUNNER, subagent);
+}
+
+function rewrite(payload, codex, subagent, command) {
+  const input = payload.tool_input;
   // This is exclusively a PreToolUse input rewrite. Codex requires
   // the decision with updatedInput. Never answer PermissionRequest.
   if (codex) {
@@ -318,7 +331,7 @@ async function main() {
   } catch {
     return; // Not ours to judge.
   }
-  const out = answer(payload, { codex: process.argv.includes('--codex'), env: process.env });
+  const out = answer(payload, { codex: process.argv.includes('--codex'), env: process.env, inspect: reviewProjects });
   if (out !== null) process.stdout.write(JSON.stringify(out));
 }
 

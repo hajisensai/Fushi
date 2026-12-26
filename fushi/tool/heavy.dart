@@ -123,6 +123,7 @@ import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_guest.dart';
 import 'test_flow/heavy_guest_snapshot.dart';
+import 'test_flow/heavy_project_review.dart';
 import 'test_flow/heavy_command_check.dart';
 import 'test_flow/dist_node_fault.dart' show kDistNodeFaultsFile;
 import 'test_flow/heavy_history.dart';
@@ -169,12 +170,36 @@ Future<void> main(List<String> args) async {
   // the command is about, not by where it was typed. Nothing below that gets
   // a checkout of this repository ready is for it, nor for any other
   // directory that is none of this repository's.
-  // Admission is independent of upload permission. A workspace command
-  // always uses the caller's tools, argv and directory, with no snapshot.
+  // Machine admission alone never grants upload permission. Only the
+  // installed agent runner enables review of an unregistered workspace.
   final bool workspace = own.contains('--workspace');
+  final List<String> original = args.sublist(sep + 1);
+  final HeavyProjectReview? review =
+      workspace && own.contains('--review-project')
+      ? heavyReviewProject(
+          original,
+          cwd: Directory.current.path,
+          environment: Platform.environment,
+          stateDir: heavyStateDir(),
+          workersConfig: heavyOffloadConfig(
+            Platform.environment,
+            File.fromUri(Platform.script).parent.parent.path,
+          ),
+          mayAsk: true,
+        )
+      : null;
+  if (review?.notice case final r?) {
+    stderr.writeln('heavy: ${heavyProjectNotice(r)}');
+    // A shell expansion may have hidden the real checkout at PreToolUse.
+    // This message is for the agent reading the tool's output.
+    stderr.writeln(
+      'heavy: 请把这个选择转给当前对话的用户。只有明确选择后才用同一 heavy_exec.mjs '
+      '--projects allow|local|later ${r.code}，不要替用户决定或重跑本次任务。',
+    );
+  }
   final HeavyGuestTarget? guest = workspace
-      ? null
-      : heavyGuestTarget(args.sublist(sep + 1), cwd: Directory.current.path);
+      ? review?.approved
+      : heavyGuestTarget(original, cwd: Directory.current.path);
   final String? around = !workspace && guest == null
       ? locateCheckoutRoot()
       : null;
@@ -1068,12 +1093,11 @@ class _Heavy {
           : 'recent runs here';
       here = '$why, about ${(est.ms / 1000).ceil()} s';
     }
-    if (here == null &&
-        heavyOffloadConfig(
-              Platform.environment,
-              File.fromUri(Platform.script).parent.parent.path,
-            ) ==
-            null) {
+    final String? config = heavyOffloadConfig(
+      Platform.environment,
+      File.fromUri(Platform.script).parent.parent.path,
+    );
+    if (here == null && config == null) {
       here = 'no workers config';
     }
     if (here == null) {
@@ -1083,11 +1107,14 @@ class _Heavy {
         here = e.message;
       }
     }
+    final String project = t.repo.profile == null
+        ? '${t.repo.id} (${t.root})'
+        : t.repo.id;
     stderr.writeln(
       here == null
-          ? 'heavy: ${t.repo.id} (${t.root}): a cloud machine may run this '
+          ? 'heavy: $project: a cloud machine may run this '
                 '(${est.heat.name} here, about ${(est.ms / 60000).ceil()} min)'
-          : 'heavy: ${t.repo.id} (${t.root}): on this machine: $here',
+          : 'heavy: $project: on this machine: $here',
     );
     final ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) w =
         _watchJob();
@@ -1115,7 +1142,7 @@ class _Heavy {
           outputDir: out.path,
         ),
         source: (String root, void Function(String line) log) =>
-            heavyGuestSource(root, t.repo, state, log),
+            heavyGuestSource(root, t.repo, state, log, workersConfig: config),
         runHere: (SchedRunLocal grant, SchedLocalTask task) async {
           w.watch?.cancel();
           ranHere = true;

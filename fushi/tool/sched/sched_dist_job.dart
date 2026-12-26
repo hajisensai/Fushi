@@ -2511,8 +2511,8 @@ Future<int> runSchedSingleJob(
         !first.ended) {
       final bool none =
           first.code == 0 &&
-          (work.runsTests || work.verb == 'dart-analyze') &&
-          (first.tests ?? 0) == 0;
+          (work.runsTests || work.verb.endsWith('-analyze')) &&
+          (first.tests ?? 0) <= 0;
       if (first.code == 0 && !none) {
         log.say(
           'green on Linux (${first.node}): nothing about code for Windows only, '
@@ -2581,14 +2581,31 @@ int guestEvidence(String verb, String line) {
       .replaceAll(RegExp(r'\x1b\[[0-9;]*[a-zA-Z]'), '')
       .trim();
   switch (verb) {
-    case 'dart-test':
+    case 'dart-test' || 'flutter-test':
       final RegExpMatch? m = RegExp(
         r'(?:^|\s)\+(\d+)(?: ~\d+)?: All tests passed!$',
       ).firstMatch(text);
       return m == null ? 0 : int.parse(m[1]!);
     case 'dart-analyze':
       return text == 'No issues found!' ? 1 : 0;
-    case 'npm-verify':
+    case 'flutter-analyze':
+      return RegExp(
+            r'^No issues found!(?:\s+\(ran in [\d.]+s\))?$',
+          ).hasMatch(text)
+          ? 1
+          : 0;
+    case 'python-unittest':
+      // unittest includes skipped cases in "Ran N tests" and prints their
+      // number separately. An entirely skipped suite has no evidence.
+      final RegExpMatch? ran = RegExp(
+        r'^Ran (\d+) tests? in [\d.]+s$',
+      ).firstMatch(text);
+      if (ran != null) return int.tryParse(ran[1]!) ?? 0;
+      final RegExpMatch? skipped = RegExp(
+        r'^OK \(skipped=(\d+)(?:, .*)?\)$',
+      ).firstMatch(text);
+      return skipped == null ? 0 : -(int.tryParse(skipped[1]!) ?? 0);
+    case 'npm-verify' || 'npm-test' || 'node-test':
       final RegExpMatch? m = RegExp(
         r'^(?:#|ℹ)\s+pass\s+(\d+)$',
       ).firstMatch(text);

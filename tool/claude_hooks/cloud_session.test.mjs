@@ -112,6 +112,7 @@ test('会话开始：用挂在会话上的信箱检出的地址，别的仓库�
   const cloud = path.join(path.dirname(said.FUSHI_DIST_CONFIG), 'cloud.local.json');
   const config = JSON.parse(readFileSync(cloud, 'utf8'));
   assert.equal(config.box, proxied);
+  assert.equal(config.projectRepository, 'me/box');
   assert.equal(readFileSync(config.tokenFile, 'utf8'), 'secret-token');
   run(ENV);
   assert.equal(JSON.parse(readFileSync(cloud, 'utf8')).desk, config.desk, '同一会话再开始，还是同一个位置');

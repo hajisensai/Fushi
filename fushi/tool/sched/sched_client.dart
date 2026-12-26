@@ -1121,7 +1121,7 @@ class _DaemonClient implements SchedClient {
         localBookMeasured: r.localBookMeasured,
         localCapMb: r.localCapMb,
         localAllowed: r.localAllowed,
-        snapshot: r.snapshot,
+        snapshot: _canSendSnapshot(r, generation) ? r.snapshot : null,
         flutterVersion: r.flutterVersion,
         prepareKey: r.prepareKey,
         nodes: r.nodes,
@@ -1528,8 +1528,15 @@ bool schedDelegateKnows(int? generation, SchedJobKind kind, SchedWork work) =>
       SchedJobKind.native => (generation ?? 0) >= 70 && work is SchedNativeWork,
       SchedJobKind.guest =>
         work is SchedGuestWork && work.knownTo(generation ?? 0),
-      _ => true,
+      _ => work is! SchedGuestWork,
     };
+
+/// A guest snapshot must never be mistaken for a normal checkout. Check on
+/// the last hop too, including a reconnected client using a different daemon.
+bool _canSendSnapshot(SchedJobRequest r, int? generation) =>
+    r.snapshot != null &&
+    r.snapshot!.guest == (r.kind == SchedJobKind.guest) &&
+    schedDelegateKnows(generation, r.kind, r.work);
 
 /// A private checkout's client ([SchedClient.privateScope]).
 class _PrivateScopeClient implements SchedClient {
@@ -1562,7 +1569,7 @@ class _PrivateScopeClient implements SchedClient {
         final SchedClient? shared = h.client;
         if (shared != null) {
           _shared = shared;
-          if (schedDelegateKnows(h.generation, r.kind, r.work)) {
+          if (_canSendSnapshot(r, h.generation)) {
             return (handle: shared.submit(r), note: null);
           }
         }

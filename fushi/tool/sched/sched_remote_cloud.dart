@@ -634,6 +634,11 @@ class CloudLink {
   /// Snapshots on their way to the mailbox: no call of the machine's yet,
   /// but for the machine that was up when they set out, and over with it.
   final Set<_CloudCall> _sending = <_CloudCall>{};
+
+  /// Only a guest's ready() can publish its exact snapshot. The SSH process
+  /// interface carries the directory and commit but no authorization. Bind
+  /// the daemon's live check to that pair for the duration of the call.
+  final Map<(String, String), bool Function()> _guestUploads = {};
   final Stopwatch _sinceBeat = Stopwatch();
   String? _outTip;
 
@@ -989,9 +994,19 @@ class CloudLink {
           .split(':');
       final String commit = spec.first;
       final String ref = spec.last;
-      final String branch = _branch(
-        ref.startsWith('$kSchedGuestRefs/') ? CloudLeg.guest : CloudLeg.code,
-      );
+      final bool guest = ref.startsWith('$kSchedGuestRefs/');
+      final String branch = _branch(guest ? CloudLeg.guest : CloudLeg.code);
+      final bool Function()? permit = guest
+          ? _guestUploads[(repoRoot, commit)]
+          : null;
+      bool mayUploadGuest() =>
+          !c.over &&
+          permit != null &&
+          identical(permit, _guestUploads[(repoRoot, commit)]) &&
+          permit();
+      if (guest && !mayUploadGuest()) {
+        throw CloudBoxError('guest snapshot upload is not authorized');
+      }
       final String tree = (await box.git(<String>[
         'rev-parse',
         '$commit^{tree}',
@@ -1003,6 +1018,7 @@ class CloudLink {
         within: const Duration(minutes: 30),
         stop: c.exitCode,
         heard: going,
+        mayUploadGuest: guest ? mayUploadGuest : null,
       );
       c
         ..command = schedCloudReceive(
@@ -1017,6 +1033,9 @@ class CloudLink {
           'commit',
           commit,
         ], at: repoRoot);
+      if (guest && !mayUploadGuest()) {
+        throw CloudBoxError('guest snapshot transfer is no longer authorized');
+      }
       if (!c.over) _submit(c);
     } on Object catch (e) {
       c
@@ -1307,6 +1326,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     int slot,
     SchedSnapshot snapshot, {
     required void Function(String line) log,
+    bool Function()? mayUploadGuest,
   }) async {
     final Object use = _use = Object();
     // The last use lets the slot go first.
@@ -1331,10 +1351,24 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
         why ?? link.downWhy,
       );
     }
+    final key = (snapshot.repoRoot, snapshot.commit);
+    bool permitted() =>
+        identical(_use, use) &&
+        !identical(_stopped, use) &&
+        mayUploadGuest?.call() == true;
+    if (snapshot.guest) {
+      if (!permitted() || link._guestUploads.containsKey(key)) {
+        throw const SchedRemoteFailure(
+          SchedRemoteFailureKind.lacks,
+          'guest snapshot upload is not authorized',
+        );
+      }
+      link._guestUploads[key] = permitted;
+    }
     _onNode = true;
     // The snapshot is on its way for minutes, and no call says so yet.
-    link.expect();
     try {
+      link.expect();
       await node.ready(slot, snapshot, log: log);
     } on SchedRemoteFailure catch (f) {
       if (link.up?.boot == _boot) rethrow;
@@ -1343,6 +1377,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
         SchedRemoteFailureKind.gone,
         '${link.up == null ? link.downWhy : CloudLink._replaced}: ${f.message}',
       );
+    } finally {
+      if (snapshot.guest) link._guestUploads.remove(key);
     }
   }
 

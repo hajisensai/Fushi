@@ -627,7 +627,11 @@ const int kSchedProtocol = 1;
 /// 81: optional additional Claude routines share a mailbox, a total machine
 /// cap and independent cooldowns. Subscription 403 can recover without a
 /// configuration change. Message fields unchanged.
-const int kSchedGeneration = 81;
+///
+/// 82: project-scoped, opt-in guest work. Recheck local permission before
+/// dispatch and immediately before upload. Older shared schedulers never
+/// receive these jobs. Message fields unchanged.
+const int kSchedGeneration = 82;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

@@ -4,17 +4,21 @@
 // code. Put in front of a bare heavy command by require_heavy_lease.mjs.
 //
 // Other projects use the installation's scheduler. Only a registered
-// guest may get a snapshot. All other work enters a local queue with
+// guest or an expressly approved project may get a snapshot. Other work runs locally with
 // its original cwd, executable and arguments. CI, workers, nested calls,
 // an explicit opt-out and an unbootstrapped scheduler run directly.
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { applySessionEnvironment } from '../cloud_session/environment.mjs';
 import { guestTarget } from './heavy_guest.mjs';
+import { installedEntry } from './heavy_kernel.mjs';
+import { dartOf, installation, projectCli, projectCommand } from './heavy_projects.mjs';
+
+export { dartOf };
 import { externalCargo, heavyEntry, workspaceRun, workspaceScript } from './require_heavy_lease.mjs';
 import { exeName } from './shell_segments.mjs';
 
@@ -24,17 +28,6 @@ export function checkoutOf(from) {
     if (existsSync(path.join(dir, 'fushi', 'tool', 'heavy.dart'))) return dir;
     if (existsSync(path.join(dir, '.git')) || path.dirname(dir) === dir) return null;
   }
-}
-
-/** The `dart` of the SDK the checkout was resolved with, or null. */
-export function dartOf(checkout) {
-  const config = path.join(checkout, '.dart_tool', 'package_config.json');
-  if (!existsSync(config)) return null;
-  const root = JSON.parse(readFileSync(config, 'utf8')).flutterRoot;
-  if (typeof root !== 'string') return null;
-  const dart = path.join(
-    fileURLToPath(root), 'bin', 'cache', 'dart-sdk', 'bin', process.platform === 'win32' ? 'dart.exe' : 'dart');
-  return existsSync(dart) ? dart : null;
 }
 
 /** Why [command] runs right here, or null: it goes through [checkout]'s scheduler. */
@@ -106,13 +99,30 @@ function run(exe, args) {
 
 function main(argv) {
   applySessionEnvironment(fileURLToPath(import.meta.url));
+  if (argv[0] === '--projects') {
+    const dart = dartOf(installation);
+    if (!dart || !existsSync(projectCli)) {
+      console.error('heavy_exec: the installed scheduler is not ready for project choices');
+      process.exit(69);
+    }
+    return run(dart, [installedEntry('heavy_projects', dart), ...argv.slice(1)]);
+  }
   const own = [];
-  while (argv[0]?.startsWith('--')) own.push(argv.shift());
+  let local = false;
+  while (argv[0]?.startsWith('--')) {
+    const option = argv.shift();
+    if (option === '--project-local') local = true;
+    else if (option !== '--review-project') own.push(option);
+  }
   if (argv.length === 0) {
     console.error('usage: node heavy_exec.mjs [--wait-max-min=N] <command...>');
     process.exit(64);
   }
-  const { checkout, workspace } = routeFor(argv, process.cwd());
+  // A checkout may have changed since the question. Its first task
+  // must stay local even if a newly present marker matches a known guest.
+  const { checkout, workspace } = local
+    ? { checkout: installation, workspace: true }
+    : routeFor(argv, process.cwd());
   if (process.platform === 'win32' && /\.ps1$/i.test(argv[0])) {
     // A PowerShell script is not a Win32 executable. Do not override execution policy.
     const shell = resolved('pwsh', process.env) === 'pwsh' ? 'powershell' : 'pwsh';
@@ -120,13 +130,19 @@ function main(argv) {
   }
   const command = [resolved(argv[0], process.env), ...argv.slice(1)];
   if (own.includes('--session-env')) return run(command[0], command.slice(1));
-  if (workspace) own.push('--workspace');
+  if (workspace) {
+    own.push('--workspace');
+    if (!local && projectCommand(argv)) own.push('--review-project');
+  }
   if (directReason(command, checkout, process.env) === null) {
     const dart = dartOf(checkout);
     if (dart !== null) {
       // A bare name stays one: heavy.dart picks the checkout's own SDK for `flutter` / `dart`.
       const first = /[\\/]/.test(argv[0]) ? command[0] : argv[0];
-      return run(dart, [path.join(checkout, 'fushi', 'tool', 'heavy.dart'), ...own, '--', first, ...argv.slice(1)]);
+      const entry = workspace && path.resolve(checkout) === path.resolve(installation)
+        ? installedEntry('heavy', dart)
+        : path.join(checkout, 'fushi', 'tool', 'heavy.dart');
+      return run(dart, [entry, ...own, '--', first, ...argv.slice(1)]);
     }
     console.error(`heavy_exec: ${checkout} has not been through pub get; running here without the scheduler`);
   }

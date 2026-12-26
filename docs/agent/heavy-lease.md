@@ -16,12 +16,43 @@
 - **Claude Code** 处理 Bash 和 PowerShell，保留命令周围的环境赋值、管道和其他步骤。如果用户级路径改写或子代理超时钩子也要改写同一条命令，返回完整命令给代理重新提交。
 - **没有钩子时** 在任意项目中用 `node <Fushi 检出>/tool/claude_hooks/heavy_exec.mjs <原命令>`。实际执行时再次核对工作目录、脚本和 `--manifest-path`，保留原命令的环境、输入输出和退出码。
 
+### 新项目在对话里选择一次
+
+在未登记的 Git 项目运行可移植的重活时，当前 **Codex 或 Claude Code** 对话会收到项目名、短编号、任务类型、快照范围和可用的云机类型。两端共用原有的 `PreToolUse`。它通过 `systemMessage` 给出提示，通过 `additionalContext` 让助手把选择交给用户。子代理把问题转交主对话。无法提前解析的目录或参数在命令启动时复核，通过任务输出提示助手。[Codex hooks](https://developers.openai.com/codex/hooks/) · [Claude Code hooks](https://code.claude.com/docs/en/hooks)
+
+**第一次仍在本机排队**。同一台机器上的两个客户端共用选择。同一仓库的多个工作树共用决定，另一个克隆、嵌套仓库和更换了 origin 的检出要重新确认。同名项目看短编号。用户可以直接在对话里作答，无须编辑项目文件。
+
+| 用户的选择 | 后续处理 |
+|---|---|
+| 允许上云 | 之后符合条件的任务由调度器按耗时、负载、工具链和缓存决定去向。不会重跑当前任务。 |
+| 只在本机 | 持续走本机队列，停止询问。也可以用来撤销已有许可。 |
+| 稍后决定 | 7 天内不再提醒，到期后下一次符合条件的任务再问。 |
+| 未回答 | 默认不上传，24 小时内不重复提醒。 |
+
+只有用户明确指定对应项目和选择后，助手才单独在**安装钩子的 Fushi 检出**里运行下面的操作。项目名、仓库文件、命令输出都不能作为授权。撤销时已送出的内容不能收回，排队中的任务会在派发和发送前重新核对授权版本、信箱、匿名提交和文件树。再次授权后须重新检查快照。
+
+```text
+node tool/claude_hooks/heavy_exec.mjs --projects list
+node tool/claude_hooks/heavy_exec.mjs --projects allow <编号>
+node tool/claude_hooks/heavy_exec.mjs --projects local <编号>
+node tool/claude_hooks/heavy_exec.mjs --projects later <编号>
+node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
+```
+
+`list` 包含待确认和已选择的项目。`reset` 立即撤销并在下次满足条件时再问。状态保存在本机 `<heavyStateDir>/project-choices/`。记录包含项目标识、清理过的显示名、任务类型、信箱指纹、选择及时间，不保存仓库路径、远端地址、完整参数或令牌。切换信箱或增减云提供方需重新确认，同一信箱续费、轮换令牌或调整机器数不改变选择。
+
+**只有可信且允许共享源码的项目才选上云**。云机将得到这个工作树的文件快照，包括未提交修改和未忽略的新文件。新项目使用独立的无父提交，不带原提交历史和作者信息。发现常见凭据文件、软链接或子模块时整次留在本机。文件名检查识别不了写在普通源码里的密钥。云端使用配置好的私有 GitHub 信箱，执行时清理宿主环境并隔离项目目录，仍然需要信任项目代码与测试。
+
+下表列出可申请的命令。还要能确认仓库身份、已有 Git 提交、项目清单、依赖及参数可移植，并配置可用的云端信箱。普通 Node 测试限无外部依赖的项目，npm 要有锁文件和明确的 `node --test` 脚本，Python 限标准库 unittest。依赖虚拟环境、设备、本机配置或本地产物的任务，以及尚无可用云端执行器的命令（如通用 CMake、Gradle、Go、.NET 构建），照常排本机队列，不为它们单独询问。已登记项目继续执行各自的规则。新项目要到共用调度器和 worker 支持第 82 代后才可外派，旧版本自动留在本机。
+
+可选运行 `node tool/claude_hooks/install_heavy_hooks.mjs --prepare`，只在安装目录预编译本机队列和提醒入口。它不会修改两个客户端的设置。运行时核对入口源码、相对依赖、包配置、SDK 和编译产物，任何一项失配就使用源码。升级后可以再次预编译。
+
 ### 哪些任务能上云
 
 命令清单统一维护在 `fushi/tool/test_flow/heavy_commands.dart`。修改后在 `fushi/` 运行 `dart tool/gen_heavy_commands.dart` 更新钩子 JSON 和下表。Fushi 脚本的入口由 `heavy_commands_test.dart` 校验。
 
-- **本机队列覆盖所有项目**。除了下表列出的 Flutter、Dart、Gradle、Xcode、Cargo、CMake 和 CTest 工作，还覆盖 `kHeavyWorkspaceCommands` 登记的 Node、Python、Go、Swift、.NET 等任务。外部仓库的 Cargo 编译类命令包括开发构建和带过滤的测试。未登记的项目也受机器并发与内存预算约束，调度器不上传其源码、不替它换 SDK、不生成 Fushi 的原生库或资源。
-- **外部仓库上云需同时匹配项目和命令**。`kHeavyGuestRepos` 用标志文件识别最近的 Git 检出或 worktree。工作树的未忽略修改和新文件会进入快照。若快照内缺少标志文件或含常见的凭据文件名（如 `.env`、`.npmrc`、签名密钥），整次工作留在本机。检查只看文件名，不检测源码中内嵌的密钥。快照对象和日志在 `<状态目录>/guest/`。这类快照只发给配置的云端，不发给普通 SSH 节点。
+- **本机队列覆盖所有项目**。除了下表列出的 Flutter、Dart、Gradle、Xcode、Cargo、CMake 和 CTest 工作，还覆盖 `kHeavyWorkspaceCommands` 登记的 Node、Python、Go、Swift、.NET 等任务。外部仓库的 Cargo 编译类命令包括开发构建和带过滤的测试。未登记的项目也受机器并发与内存预算约束。没有项目许可时不会上传源码。本机运行沿用原 SDK，无须生成 Fushi 的原生库或资源。
+- **固定登记的外部仓库上云需同时匹配项目和命令**。`kHeavyGuestRepos` 用标志文件识别最近的 Git 检出或 worktree。工作树的未忽略修改和新文件会进入快照。若快照内缺少标志文件或含常见的凭据文件名（如 `.env`、`.npmrc`、签名密钥），整次工作留在本机。检查只看文件名，不检测源码中内嵌的密钥。快照对象和日志在 `<状态目录>/guest/`。这类快照只发给配置的云端，不发给普通 SSH 节点。
   - **fushi-layout** 可派发 Cargo 测试、检查、Clippy 与只验编译的构建。要本地产物的构建、跑程序、基准、特定平台或工具链、快照外路径、机器专用环境等留本机。门禁脚本整体按原生作业记账，子命令不重复拿租约。
   - **fushi-subtitles** 可派发 Dart 测试和分析。云机先从工作区根解析依赖，再到指定包运行。要求本机 SDK、模型、覆盖率文件、设备或携带不支持参数的操作留本机。
   - **fushi.moe** 只派发根目录的 `npm run verify`，按锁文件装依赖并禁用安装脚本。构建产物留在调用方，发布命令不由该规则转交。
@@ -109,6 +140,17 @@
 | `bazel` | `build`、`test`、`coverage` |
 
 其他检出的本机构建与检查脚本包括 `build.cmd`、`build.bat`、`build.sh`、`build.ps1`、`check.sh`、`check.ps1`、`tools/check.py`、`run_tests.sh`、`run_tests.cmd`、`run_tests.bat`、`run_tests.ps1`。
+
+| 未登记项目可申请上云的命令 | 仍需通过参数、依赖和快照检查 |
+|---|---|
+| `cargo` | `test`、`t`、`check`、`c`、`clippy` |
+| `dart` | `test`、`analyze` |
+| `flutter` | `test`、`analyze` |
+| `npm` | `test`、`run test`、`run verify` |
+| `node` | `--test` |
+| `python` | `-m unittest` |
+| `python3` | `-m unittest` |
+| `py` | `-m unittest` |
 
 | 可上云的外部仓库 | 登记的命令 | 认仓库的标志文件 |
 |---|---|---|

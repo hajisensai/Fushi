@@ -10,13 +10,13 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../sched/sched_dist_job.dart' show SchedJobSource;
 import '../sched/sched_work.dart' show SchedSnapshot;
 import 'dist_snapshot.dart';
 import 'heavy_commands.dart';
+import 'heavy_project_consent.dart';
 
 /// Where git keeps the checkout at [root]: its own directory, and the one its
 /// worktrees share. Read from its files (gitrepository-layout).
@@ -66,10 +66,7 @@ const Duration _storeAge = Duration(days: 7);
 Future<Directory> _store(Directory stateDir, String id, String common) async {
   final int period =
       DateTime.now().millisecondsSinceEpoch ~/ _storeAge.inMilliseconds;
-  final String of = sha1
-      .convert(utf8.encode(common.toLowerCase()))
-      .toString()
-      .substring(0, 10);
+  final String of = heavyProjectStoreTag(common);
   stateDir.createSync(recursive: true);
   for (final Directory d in stateDir.listSync().whereType<Directory>()) {
     final RegExpMatch? m = RegExp(
@@ -127,17 +124,66 @@ bool heavyGuestPrivatePath(String name) {
       ).hasMatch(file);
 }
 
+/// Additional conservative checks for projects outside the fixed catalog.
+/// A detected risk leaves the *whole* run here, never a partial snapshot.
+bool heavyProjectPrivatePath(String name) {
+  final String path = name.replaceAll(r'\', '/').toLowerCase();
+  return path
+          .split('/')
+          .any(
+            const <String>{
+              '.ssh',
+              '.aws',
+              '.gnupg',
+              '.azure',
+              '.kube',
+              '.codex',
+              '.claude',
+              '.secrets',
+              '.credentials',
+              'node_modules',
+              '.venv',
+              '.dart_tool',
+            }.contains,
+          ) ||
+      RegExp(
+        r'(^|/)(?:\.git-credentials|\.envrc|\.pypirc|\.npmrc|auth\.json|secrets?(?:\..+)?|[^/]+\.(?:token|sqlite|sqlite3|db|kdbx|ovpn|mobileprovision))$',
+      ).hasMatch(path);
+}
+
 /// The snapshot of the checkout at [root] of [repo], for the other machines;
 /// null (said through [log]) when git cannot make one: the run stays here.
 Future<SchedJobSource?> heavyGuestSource(
   String root,
   HeavyGuestRepo repo,
   Directory stateDir,
-  void Function(String line) log,
-) async {
+  void Function(String line) log, {
+  String? workersConfig,
+}) async {
+  final bool project = repo.profile != null;
+  final HeavyProjectRecord? grant = project
+      ? HeavyProjectStore(stateDir.parent).read(heavyProjectId(repo.id) ?? '')
+      : null;
+  bool allowed({String? store, String? commit, String? tree}) =>
+      !project ||
+      heavyProjectMayUpload(
+        repoId: repo.id,
+        root: root,
+        stateDir: stateDir.parent,
+        workersConfig: workersConfig,
+        snapshotRepo: store,
+        snapshotCommit: commit,
+        snapshotTree: tree,
+      );
+  if ((project && grant?.allowed != true) || !allowed()) {
+    log('project upload not approved; running here');
+    return null;
+  }
   final Directory scratch = Directory.systemTemp.createTempSync('heavy_guest_');
   try {
-    final ({String own, String common}) dirs = guestGitDirs(root);
+    final ({String own, String common}) dirs = project
+        ? heavyProjectGit(root)
+        : guestGitDirs(root);
     final Directory store = await _store(stateDir, repo.id, dirs.common);
     final _GuestCheckout checkout = _GuestCheckout(root, <String, String>{
       'GIT_DIR': dirs.own,
@@ -154,13 +200,33 @@ Future<SchedJobSource?> heavyGuestSource(
       'ls-tree',
       '-r',
       '-z',
-      '--name-only',
       s.tree,
     ]);
     if (listing.exitCode != 0) {
       throw DistSnapshotError('cannot verify the guest tree');
     }
-    final Set<String> names = (listing.stdout as String).split('\x00').toSet();
+    final Set<String> names = <String>{};
+    for (final String row in (listing.stdout as String).split('\x00')) {
+      if (row.isEmpty) continue;
+      final int tab = row.indexOf('\t');
+      if (tab < 0 ||
+          (project &&
+              !row.startsWith('100644 blob ') &&
+              !row.startsWith('100755 blob '))) {
+        log(
+          'guest snapshot withheld: unverifiable file, symlink or submodule; running here',
+        );
+        return null;
+      }
+      final String name = row.substring(tab + 1);
+      if (project && heavyProjectPrivatePath(name)) {
+        log(
+          'project snapshot withheld: potentially private files; running here',
+        );
+        return null;
+      }
+      names.add(name);
+    }
     if (!names.containsAll(repo.markers) || names.any(heavyGuestPrivatePath)) {
       log(
         'guest snapshot withheld: missing project markers or local credential files; running here',
@@ -173,15 +239,59 @@ Future<SchedJobSource?> heavyGuestSource(
       '--quiet',
       '${s.tree}:${repo.lockFile}',
     ]);
+    // The cloud transport needs a commit object as well as the tree.
+    // Never send the original author's details, message or parent ids.
+    String commit = s.commit;
+    if (project) {
+      final ProcessResult anon = await checkout.git(
+        <String>['commit-tree', s.tree, '-m', 'project test snapshot'],
+        environment: const <String, String>{
+          'GIT_AUTHOR_NAME': 'scheduler',
+          'GIT_AUTHOR_EMAIL': 'scheduler@localhost',
+          'GIT_COMMITTER_NAME': 'scheduler',
+          'GIT_COMMITTER_EMAIL': 'scheduler@localhost',
+          'GIT_AUTHOR_DATE': '2026-01-01T00:00:00Z',
+          'GIT_COMMITTER_DATE': '2026-01-01T00:00:00Z',
+        },
+      );
+      commit = (anon.stdout as String).trim();
+      if (anon.exitCode != 0 ||
+          !RegExp(r'^[a-f0-9]{40}(?:[a-f0-9]{24})?$').hasMatch(commit)) {
+        log('project snapshot unavailable; running here');
+        return null;
+      }
+      final File checked = grant!.checkedSnapshot(
+        store.path,
+        repo.id,
+        commit,
+        s.tree,
+      );
+      if (!checked.existsSync()) {
+        try {
+          checked.createSync(exclusive: true);
+        } on FileSystemException {
+          // An identical snapshot may have completed concurrently.
+          if (!checked.existsSync()) rethrow;
+        }
+      }
+      if (!allowed(store: store.absolute.path, commit: commit, tree: s.tree)) {
+        log('project snapshot unavailable or approval withdrawn; running here');
+        return null;
+      }
+    }
     log(
-      'snapshot ${s.commit.substring(0, 12)} of ${repo.id}'
-      '${s.isHead ? ' (= HEAD)' : ' (HEAD + working tree)'}',
+      'snapshot ${commit.substring(0, 12)} of ${repo.id}'
+      '${project
+          ? ' (anonymous working tree)'
+          : s.isHead
+          ? ' (= HEAD)'
+          : ' (HEAD + working tree)'}',
     );
     return SchedJobSource(
       snapshot: SchedSnapshot(
         repoRoot: _slash(store.absolute.path),
-        commit: s.commit,
-        base: s.base,
+        commit: commit,
+        base: project ? commit : s.base,
         tree: s.tree,
         guest: true,
       ),
@@ -190,10 +300,18 @@ Future<SchedJobSource?> heavyGuestSource(
           '${lock.exitCode == 0 ? (lock.stdout as String).trim() : s.tree}',
     );
   } on DistSnapshotError catch (e) {
-    log('no snapshot of $root (${e.message}): this machine only');
+    log(
+      project
+          ? 'project snapshot not available; running here'
+          : 'no snapshot of $root (${e.message}): this machine only',
+    );
     return null;
   } on IOException catch (e) {
-    log('no snapshot of $root ($e): this machine only');
+    log(
+      project
+          ? 'project snapshot not available; running here'
+          : 'no snapshot of $root ($e): this machine only',
+    );
     return null;
   } finally {
     scratch.deleteSync(recursive: true);

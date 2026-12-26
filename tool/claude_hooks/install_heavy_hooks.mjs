@@ -64,8 +64,17 @@ export function install({ file, old, next, changed }) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const mode = process.argv[2] ?? '--check';
+  if (mode === '--prepare') {
+    const { dartOf, installation } = await import('./heavy_projects.mjs');
+    const { prepareEntries } = await import('./heavy_kernel.mjs');
+    const dart = dartOf(installation);
+    if (!dart) throw new Error('bootstrap this checkout first');
+    prepareEntries(dart);
+    console.log('Local scheduler entries prepared. No settings changed.');
+    process.exit(0);
+  }
   if (!['--check', '--install'].includes(mode)) {
-    console.error('usage: node tool/claude_hooks/install_heavy_hooks.mjs [--check | --install]');
+    console.error('usage: node tool/claude_hooks/install_heavy_hooks.mjs [--check | --install | --prepare]');
     process.exit(64);
   }
   if (mode === '--install') {

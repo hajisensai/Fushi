@@ -30,6 +30,7 @@ String heavyCommandsJson() {
     'scripts': <Object?>[for (final HeavyScript s in kHeavyScripts)
       if (s.entry == HeavyScriptEntry.inner && s.kind != null) s.toJson()],
     'workspace': kHeavyWorkspaceCommands,
+    'projects': kHeavyProjectCommands,
     'workspaceScripts': kHeavyWorkspaceScripts.toList()..sort(),
     'clients': kHeavyDartClients.toList()..sort(),
     'self': <Object?>[for (final HeavyScript s in kHeavyScripts)
@@ -91,6 +92,16 @@ String heavyCommandsTable() {
     ..writeln(
       '其他检出的本机构建与检查脚本包括 ${kHeavyWorkspaceScripts.map((String s) => '`$s`').join('、')}。',
     )
+    ..writeln()
+    ..writeln('| 未登记项目可申请上云的命令 | 仍需通过参数、依赖和快照检查 |')
+    ..writeln('|---|---|');
+  for (final MapEntry<String, List<String>> e
+      in kHeavyProjectCommands.entries) {
+    out.writeln(
+      '| `${e.key}` | ${e.value.map((String s) => '`$s`').join('、')} |',
+    );
+  }
+  out
     ..writeln()
     ..writeln('| 可上云的外部仓库 | 登记的命令 | 认仓库的标志文件 |')
     ..writeln('|---|---|---|');

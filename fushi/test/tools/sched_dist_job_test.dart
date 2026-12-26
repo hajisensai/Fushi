@@ -2567,7 +2567,7 @@ void main() {
       });
 
       test(
-        'Dart, Node and analysis need their own positive summary on a cloud worker',
+        'each guest operation needs its own positive summary on a cloud worker',
         () async {
           for (final (String repo, String verb, String passed)
               in <(String, String, String)>[
@@ -2579,6 +2579,23 @@ void main() {
                 ('fushi-subtitles', 'dart-analyze', 'No issues found!'),
                 ('fushi-moe', 'npm-verify', '# pass 8'),
                 ('fushi-moe', 'npm-verify', 'ℹ pass 8'),
+                ('project-node-${'1' * 32}', 'node-test', '# pass 2'),
+                ('project-npm-${'1' * 32}', 'npm-test', 'ℹ pass 2'),
+                (
+                  'project-flutter-${'1' * 32}',
+                  'flutter-test',
+                  '00:03 +2: All tests passed!',
+                ),
+                (
+                  'project-flutter-${'1' * 32}',
+                  'flutter-analyze',
+                  'No issues found! (ran in 1.3s)',
+                ),
+                (
+                  'project-python-${'1' * 32}',
+                  'python-unittest',
+                  'Ran 1 test in 0.019s',
+                ),
               ]) {
             final SchedGuestWork work = SchedGuestWork(
               repo: repo,
@@ -2594,6 +2611,7 @@ void main() {
               await run(work, 0, <String>[
                 ran,
                 '# pass 0',
+                'Ran 0 tests in 0.000s',
                 '00:00 +0: All tests passed!',
               ]),
               (code: 5, here: true),
@@ -2604,6 +2622,27 @@ void main() {
               here: true,
             ), reason: verb);
           }
+        },
+      );
+
+      test(
+        'unittest skips are deducted on the attempt that reported them',
+        () async {
+          final SchedGuestWork work = SchedGuestWork(
+            repo: 'project-python-${'a' * 32}',
+            dir: '',
+            verb: 'python-unittest',
+            args: const <String>[],
+          );
+          const String summary = 'Ran 2 tests in 0.009s';
+          expect(await run(work, 0, <String>[summary, 'OK (skipped=2)']), (
+            code: 5,
+            here: true,
+          ));
+          expect(await run(work, 0, <String>[summary, 'OK (skipped=1)']), (
+            code: 0,
+            here: false,
+          ));
         },
       );
 
