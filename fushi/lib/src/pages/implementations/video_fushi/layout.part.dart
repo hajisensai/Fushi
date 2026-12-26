@@ -646,19 +646,22 @@ extension _VideoLayout on _VideoFushiPageState {
                         Positioned.fill(
                           child: _hdrGraphicsWhiteLevel(
                             controller,
-                            VideoDanmakuOverlay(
-                              // TODO-1376：送屏蔽过滤后的可见弹幕 + 当前样式（字号/透明度/速度/区域）。
-                              items: _danmakuVisibleItems,
-                              enabled: appModel.prefsRepo.videoDanmakuEnabled,
-                              maxActive:
-                                  appModel.prefsRepo.videoDanmakuMaxActive,
-                              positionMs: () =>
-                                  controller.subtitleClockMs?.sinkMs ?? 0,
-                              // 播放器时钟 ~200ms 才更新，overlay 内按帧插值需知道是否在播放
-                              // 与当前速率，才能平滑外推且暂停时冻结、倍速时同步。
-                              isPlaying: () => controller.isPlaying,
-                              speed: () => controller.speed,
-                              style: _danmakuStyle,
+                            ListenableBuilder(
+                              listenable: _danmakuController,
+                              builder: (BuildContext context, Widget? _) =>
+                                  VideoDanmakuOverlay(
+                                    // TODO-1376：送屏蔽过滤后的可见弹幕 + 当前样式（字号/透明度/速度/区域）。
+                                    items: _danmakuController.visibleItems,
+                                    enabled: _danmakuController.enabled,
+                                    maxActive: _danmakuController.maxActive,
+                                    positionMs: () =>
+                                        controller.subtitleClockMs?.sinkMs ?? 0,
+                                    // 播放器时钟 ~200ms 才更新，overlay 内按帧插值需知道是否在播放
+                                    // 与当前速率，才能平滑外推且暂停时冻结、倍速时同步。
+                                    isPlaying: () => controller.isPlaying,
+                                    speed: () => controller.speed,
+                                    style: _danmakuController.style,
+                                  ),
                             ),
                           ),
                         ),

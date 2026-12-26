@@ -270,11 +270,10 @@ lib/src/pages/implementations/video_external_provider_settings_section.dart	9
 lib/src/pages/implementations/video_fushi/advanced_mining.part.dart	3
 lib/src/pages/implementations/video_fushi/clip_export.part.dart	4
 lib/src/pages/implementations/video_fushi/controller_lookup.part.dart	1
-lib/src/pages/implementations/video_fushi/danmaku.part.dart	11
 lib/src/pages/implementations/video_fushi/disc_menu.part.dart	2
 lib/src/pages/implementations/video_fushi/episode.part.dart	2
 lib/src/pages/implementations/video_fushi/flicker_notice.part.dart	2
-lib/src/pages/implementations/video_fushi/layout.part.dart	18
+lib/src/pages/implementations/video_fushi/layout.part.dart	16
 lib/src/pages/implementations/video_fushi/live_chat.part.dart	2
 lib/src/pages/implementations/video_fushi/mini_window.part.dart	1
 lib/src/pages/implementations/video_fushi/playback_remote.part.dart	1
@@ -284,7 +283,7 @@ lib/src/pages/implementations/video_fushi/remote_disc_buffering.part.dart	2
 lib/src/pages/implementations/video_fushi/sentence_audio_source.part.dart	2
 lib/src/pages/implementations/video_fushi/subtitle.part.dart	34
 lib/src/pages/implementations/video_fushi/web_source.part.dart	16
-lib/src/pages/implementations/video_fushi_page.dart	88
+lib/src/pages/implementations/video_fushi_page.dart	87
 lib/src/pages/implementations/video_remote/video_remote_control_editor.dart	1
 lib/src/pages/implementations/video_remote_page.dart	2
 lib/src/pages/implementations/web_video_fushi_page.dart	33

@@ -452,7 +452,6 @@ test/pages/video_center_controls_guard_test.dart	2
 test/pages/video_chapter_first_load_guard_test.dart	1
 test/pages/video_controls_cleanup_guard_test.dart	4
 test/pages/video_controls_size_parity_static_test.dart	5
-test/pages/video_danmaku_wiring_guard_test.dart	2
 test/pages/video_desktop_touch_swipe_test.dart	1
 test/pages/video_desktop_touch_tap_router_test.dart	2
 test/pages/video_disc_menu_and_stream_align_wiring_guard_test.dart	1

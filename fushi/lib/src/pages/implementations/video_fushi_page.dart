@@ -448,10 +448,10 @@ import 'package:fushi/src/floating_ball/floating_ball_lane.dart';
 import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderHeaderAction, ReaderPanelSwitcher, readerSideSheetWidth;
+import 'package:fushi/src/media/video/video_danmaku_controller.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_danmaku_overlay.dart';
 import 'package:fushi/src/media/video/video_backing_render_size.dart';
-import 'package:fushi/src/media/video/video_danmaku_source.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken;
@@ -2694,18 +2694,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// `{document-title}` 自动带上系列名；作品名标签与 Jimaku 检索种子也读它。
   /// 不影响播放器标题栏（仍是剧集名 [_title]）。
   String? _playlistTitle;
-  List<VideoDanmakuItem> _danmakuItems = const <VideoDanmakuItem>[];
 
-  /// TODO-1376：屏蔽规则过滤后、真正送进 overlay 的弹幕（[_danmakuItems] 为原始全集）。
-  /// 缓存而非每帧重算：overlay ticker 每帧 rebuild，过滤上千条会拖慢。规则或原始集
-  /// 变化时经 [_applyDanmakuItems] / [_setVideoDanmakuBlockRules] 重算一次。
-  List<VideoDanmakuItem> _danmakuVisibleItems = const <VideoDanmakuItem>[];
-
-  /// TODO-1376：弹幕样式（字号/不透明度/速度/显示区域）与屏蔽规则，源自全局偏好。
-  late VideoDanmakuStyle _danmakuStyle = appModel.prefsRepo.videoDanmakuStyle;
-  late VideoDanmakuBlockRules _danmakuBlockRules = parseVideoDanmakuBlockRules(
-    appModel.prefsRepo.videoDanmakuBlockRulesText,
-  );
+  /// 弹幕域独立控制器（#5572 Batch 1）：独立持有原始/过滤弹幕集、样式、屏蔽规则与
+  /// 在途加载代次；显式可空懒建，避免异常早退时在 dispose 里触发未初始化的 prefs 读。
+  VideoDanmakuController? _danmakuControllerField;
+  VideoDanmakuController get _danmakuController =>
+      _danmakuControllerField ??= VideoDanmakuController.forVideoPage(
+        prefs: appModel.prefsRepo,
+        playbackSettings: _playbackSettings,
+      );
 
   /// 库内 part 文件（extension）改状态的入口：扩展不被视作 State 子类实例成员，
   /// 直接调 @protected 的 setState 会报 invalid_use_of_protected_member。由本 State
@@ -8957,6 +8954,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _frameProbeRelease.release();
     // 没有哪一程起播还是当前的：在途任务的 `isCurrent` 从此恒 false。
     _episodeSlot.close();
+    _danmakuControllerField?.dispose();
+    _danmakuControllerField = null;
     _playlistStillExists.dispose();
     // 播放列表是进程内共享的（换页后的新页接着用），只摘本页的监听。
     _youtubePlaylist?.removeListener(_onYoutubePlaylistChanged);
@@ -14372,7 +14371,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       delayMs: () => _delayMs,
       speed: () => _playbackSpeed,
       subtitleStyle: () => _subtitleStyle,
-      danmakuStyle: () => _danmakuStyle,
+      danmakuStyle: () => _danmakuController.style,
       controlLayout: () => _controlLayout,
       customActionBindings: () => _customActionBindings,
       onCustomActionBindingsChanged: _setVideoCustomActionBindings,
