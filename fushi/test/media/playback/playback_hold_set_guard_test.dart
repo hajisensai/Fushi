@@ -191,7 +191,7 @@ void main() {
         ],
         <String>['lookupStarted'],
       );
-      expect(music, contains('_prefsRepo.musicLyricsLookupPause'));
+      expect(music, contains('_musicPrefs.musicLyricsLookupPause'));
       final String app = read('lib/src/models/app_model.dart');
       final String body = DartSource.library(
         'lib/src/models/app_model.dart',
@@ -324,9 +324,9 @@ void main() {
             'pause: ReaderFushiSource.instance.pauseOnLookup',
         'lib/src/media/manga/reader/manga_lookup_pause.dart': 'pause: enabled',
         'lib/src/pages/implementations/music/music_lyrics_page.dart':
-            'pause: appModel.prefsRepo.musicLyricsLookupPause',
+            'pause: MusicPreferences(appModel.prefsRepo).musicLyricsLookupPause',
         'lib/src/models/music_host.dart':
-            'pause: _prefsRepo.musicLyricsLookupPause',
+            'pause: _musicPrefs.musicLyricsLookupPause',
         'lib/src/sync/video_remote_host.dart': 'pause: pause',
         // 有声书悬浮字幕点词：会话把注入的「查词时暂停」传给控制器，控制器原样传给 acquire。
         'lib/src/media/audiobook/audiobook_session.dart':

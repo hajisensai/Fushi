@@ -24,6 +24,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ai/ai_music_visualizer_theme_assistant.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_store.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -113,7 +114,7 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
   }) => LyricVisualizerAiThemeController(
     resolveProvider: () =>
         prefs.resolveAiFeatureProvider(AiFeature.musicVisualizerTheme),
-    autoGenerate: () => prefs.musicVisualizerAiThemeAuto,
+    autoGenerate: () => MusicPreferences(prefs).musicVisualizerAiThemeAuto,
     aiEnabled: () => prefs.moduleEnabled(ModuleId.ai),
     privacyOf: (LyricVisualizerAiThemeTrack track) async =>
         switch (track.path) {

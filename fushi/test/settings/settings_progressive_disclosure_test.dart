@@ -12,6 +12,7 @@ import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/video_subtitle_mask_config.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -284,7 +285,7 @@ void main() {
         await appModel.prefsRepo.setShowFloatingLyric(true);
         await appModel.prefsRepo.setFloatingLyricBgOpacity(50);
         await appModel.prefsRepo.setNetworkProxyMode('direct');
-        await appModel.prefsRepo.setMusicReplayGain(false);
+        await MusicPreferences(appModel.prefsRepo).setMusicReplayGain(false);
         await appModel.prefsRepo.setVideoSubtitleObscureMode(
           VideoSubtitleObscureMode.blur,
         );
@@ -611,13 +612,18 @@ void main() {
       expect(replayGainPreamp.isVisible(c), isTrue);
 
       await tester.runAsync(() async {
-        await appModel.prefsRepo.setMusicCrossfadeMs(2000);
-        await appModel.prefsRepo.setMusicReplayGain(false);
+        final MusicPreferences musicPrefs = MusicPreferences(
+          appModel.prefsRepo,
+        );
+        await musicPrefs.setMusicCrossfadeMs(2000);
+        await musicPrefs.setMusicReplayGain(false);
       });
       expect(crossfadeContinuous.isVisible(c), isTrue);
       expect(replayGainPreamp.isVisible(c), isFalse);
 
-      await tester.runAsync(() => appModel.prefsRepo.setMusicReplayGain(true));
+      await tester.runAsync(
+        () => MusicPreferences(appModel.prefsRepo).setMusicReplayGain(true),
+      );
       expect(replayGainPreamp.isVisible(c), isTrue);
 
       final List<SettingsItem> visSubtitleChildren = <SettingsItem>[
@@ -629,7 +635,9 @@ void main() {
         expect(child.isVisible(c), isTrue);
       }
       await tester.runAsync(
-        () => appModel.prefsRepo.setMusicVisualizerSubtitleHide(true),
+        () => MusicPreferences(
+          appModel.prefsRepo,
+        ).setMusicVisualizerSubtitleHide(true),
       );
       for (final SettingsItem child in visSubtitleChildren) {
         expect(child.isVisible(c), isFalse);

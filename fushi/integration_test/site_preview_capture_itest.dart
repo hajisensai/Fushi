@@ -36,6 +36,7 @@ import 'package:fushi/src/asr_host/asr_model_catalog.dart' show AsrModelCatalog;
 import 'package:fushi/src/lookup/sentence_extraction.dart'
     show lookupQueryFromIndex;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/identity/pending_identity_widgets.dart'
     show PendingIdentityBanner;
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart'

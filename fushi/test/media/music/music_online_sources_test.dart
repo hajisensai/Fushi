@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -116,7 +117,8 @@ void main() {
     addTearDown(db.close);
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    await prefs.setMusicOnlineSourcesRaw(
+    final MusicPreferences musicPrefs = MusicPreferences(prefs);
+    await musicPrefs.setMusicOnlineSourcesRaw(
       serializeLyricsProviders(<LyricsProviderEntry>[
         _e('plugin:p', enabled: false),
         _e('server:s1'),
@@ -124,13 +126,13 @@ void main() {
     );
     await forgetMusicOnlineSource(prefs, 'plugin:p');
     expect(
-      parseLyricsProviders(prefs.musicOnlineSourcesRaw),
+      parseLyricsProviders(musicPrefs.musicOnlineSourcesRaw),
       <LyricsProviderEntry>[_e('server:s1')],
     );
     // 不在列表里：no-op。
     await forgetMusicOnlineSource(prefs, 'plugin:missing');
     expect(
-      parseLyricsProviders(prefs.musicOnlineSourcesRaw),
+      parseLyricsProviders(musicPrefs.musicOnlineSourcesRaw),
       <LyricsProviderEntry>[_e('server:s1')],
     );
   });

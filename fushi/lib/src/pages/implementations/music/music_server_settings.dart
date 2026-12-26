@@ -16,10 +16,11 @@ import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_account.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_bridge.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_catalog.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/preferences_store.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -48,7 +49,7 @@ class MusicServerSettingsBody extends StatefulWidget {
   final AppModel appModel;
 
   /// 本代的偏好仓库：由设置宿主传入。
-  final PreferencesRepository prefs;
+  final PreferencesStore prefs;
 
   @override
   State<MusicServerSettingsBody> createState() =>
@@ -56,6 +57,8 @@ class MusicServerSettingsBody extends StatefulWidget {
 }
 
 class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
+  MusicPreferences get _musicPrefs => MusicPreferences(widget.prefs);
+
   late Future<List<MusicServerBrowser>> _servers = loadMusicServerBrowsers(
     widget.appModel,
   );
@@ -73,27 +76,27 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
     if (server.kind == MusicServerKind.fushiHost) {
       // 已配对设备默认并进曲库，这里存的是关掉的那些。
       final Set<String> hidden = <String>{
-        ...widget.prefs.musicDeviceLibraryHidden,
+        ..._musicPrefs.musicDeviceLibraryHidden,
       };
       if (on) {
         hidden.remove(server.serverId);
       } else {
         hidden.add(server.serverId);
       }
-      await widget.prefs.setMusicDeviceLibraryHidden(hidden);
+      await _musicPrefs.setMusicDeviceLibraryHidden(hidden);
       final InterconnectMusicCatalog? catalog =
           InterconnectMusicCatalog.instance;
       if (catalog != null) unawaited(catalog.refresh(force: on));
       if (mounted) setState(() {});
       return;
     }
-    final Set<String> mix = <String>{...widget.prefs.musicServerLibraryMix};
+    final Set<String> mix = <String>{..._musicPrefs.musicServerLibraryMix};
     if (on) {
       mix.add(server.serverId);
     } else {
       mix.remove(server.serverId);
     }
-    await widget.prefs.setMusicServerLibraryMix(mix);
+    await _musicPrefs.setMusicServerLibraryMix(mix);
     if (mounted) setState(() {});
   }
 
@@ -105,8 +108,8 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
       destructive: true,
     );
     if (!ok) return;
-    await widget.prefs.setMusicSubsonicServers(<SubsonicServerConfig>[
-      for (final SubsonicServerConfig c in widget.prefs.musicSubsonicServers)
+    await _musicPrefs.setMusicSubsonicServers(<SubsonicServerConfig>[
+      for (final SubsonicServerConfig c in _musicPrefs.musicSubsonicServers)
         if (c.serverId != server.serverId) c,
     ]);
     // 明确删除才清它在「来源」页的顺序与开关（停用不清）。
@@ -116,12 +119,12 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
   }
 
   Future<void> _setAppleMusicEnabled(bool on) async {
-    await widget.prefs.setMusicAppleMusicEnabled(on);
+    await _musicPrefs.setMusicAppleMusicEnabled(on);
     _reload();
   }
 
   Future<void> _setAppleMusicStorefront(String storefront) async {
-    await widget.prefs.setMusicAppleMusicStorefront(storefront);
+    await _musicPrefs.setMusicAppleMusicStorefront(storefront);
     _reload();
   }
 
@@ -132,8 +135,8 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
           builder: (_) => const _AddSubsonicDialog(),
         );
     if (added == null) return;
-    await widget.prefs.setMusicSubsonicServers(<SubsonicServerConfig>[
-      ...widget.prefs.musicSubsonicServers,
+    await _musicPrefs.setMusicSubsonicServers(<SubsonicServerConfig>[
+      ..._musicPrefs.musicSubsonicServers,
       added,
     ]);
     FushiToast.show(
@@ -156,7 +159,7 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
                   in snap.data ?? const <MusicServerBrowser>[])
                 if (musicServerSupportsLibraryMix(s.kind)) s,
             ];
-            final bool appleMusicOn = widget.prefs.musicAppleMusicEnabled;
+            final bool appleMusicOn = _musicPrefs.musicAppleMusicEnabled;
             return FushiEntranceScope(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -247,6 +250,7 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
                   if (appleMusicOn)
                     _AppleMusicStorefrontRow(
                       appModel: widget.appModel,
+                      musicPrefs: _musicPrefs,
                       onChanged: (String v) =>
                           unawaited(_setAppleMusicStorefront(v)),
                     ),
@@ -264,10 +268,12 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
 class _AppleMusicStorefrontRow extends StatelessWidget {
   const _AppleMusicStorefrontRow({
     required this.appModel,
+    required this.musicPrefs,
     required this.onChanged,
   });
 
   final AppModel appModel;
+  final MusicPreferences musicPrefs;
   final ValueChanged<String> onChanged;
 
   @override
@@ -278,7 +284,7 @@ class _AppleMusicStorefrontRow extends StatelessWidget {
       final String? accountStorefront = account.state.storefront;
       final bool followsAccount =
           account.canPlayFullTracks && accountStorefront != null;
-      final String chosen = appModel.prefsRepo.musicAppleMusicStorefront;
+      final String chosen = musicPrefs.musicAppleMusicStorefront;
       return AnimatedSwitcher(
         duration: fushiMotionDuration(context, FushiMotion.medium),
         child: followsAccount

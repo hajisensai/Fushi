@@ -22,8 +22,9 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/music_host.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/preferences_store.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_pref_backdrop.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_appearance.dart';
@@ -56,7 +57,7 @@ class MusicLyricsSettingsPreview extends StatefulWidget {
   });
 
   /// 歌词显示 / 背景 / 全屏动画偏好（与歌词页同一份）。
-  final PreferencesRepository prefs;
+  final PreferencesStore prefs;
 
   /// 音乐宿主：只用来看会话是否已在放歌，不为预览建会话。
   final MusicHost music;
@@ -78,7 +79,9 @@ class _MusicLyricsSettingsPreviewState extends State<MusicLyricsSettingsPreview>
   /// 示例歌词只建一次：时间轴身份变了歌词视图会整页重排、滚动从头来。
   late final LyricTimeline _sample = musicLyricsSampleTimeline();
 
-  PreferencesRepository get _prefs => widget.prefs;
+  PreferencesStore get _prefs => widget.prefs;
+
+  MusicPreferences get _musicPrefs => MusicPreferences(_prefs);
 
   @override
   void initState() {
@@ -136,7 +139,7 @@ class _MusicLyricsSettingsPreviewState extends State<MusicLyricsSettingsPreview>
     };
     final bool mvNote =
         widget.mode == MusicLyricsPreviewMode.backdrop &&
-        _prefs.musicLyricsMvBackdrop;
+        _musicPrefs.musicLyricsMvBackdrop;
     return Stack(
       key: const ValueKey<String>('music_lyrics_settings_preview'),
       fit: StackFit.expand,
@@ -177,7 +180,7 @@ class _MusicLyricsSettingsPreviewState extends State<MusicLyricsSettingsPreview>
         clock: clock,
         playing: playing,
         offsetMs: timeline.offsetMs,
-        appearance: base.withDisplay(_prefs.musicLyricsDisplay),
+        appearance: base.withDisplay(_musicPrefs.musicLyricsDisplay),
       ),
     );
     return Stack(
@@ -208,7 +211,7 @@ class _MusicLyricsSettingsPreviewState extends State<MusicLyricsSettingsPreview>
     required bool playing,
     required MusicPlayItem? item,
   }) {
-    final PreferencesRepository prefs = _prefs;
+    final MusicPreferences prefs = _musicPrefs;
     return MusicLyricVisualizerView(
       key: const ValueKey<String>('music_lyrics_preview_visualizer'),
       interactive: false,

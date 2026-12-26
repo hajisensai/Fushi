@@ -42,6 +42,7 @@ import 'package:fushi_engine/media/music/server/music_server.dart'
         MusicServerTrack;
 import 'package:fushi_corpus/fushi_corpus.dart' show CorpusHit;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_labels.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
@@ -346,7 +347,7 @@ void _playSongs(
   final AppModel app = ref.read(appProvider);
   // 服务器曲目按设置的码率上限请转码。
   final int? serverBitrate = musicServerBitrateLimit(
-    app.prefsRepo.musicServerMaxBitrate,
+    MusicPreferences(app.prefsRepo).musicServerMaxBitrate,
   );
   final MusicTrackPathOf trackPathOf = musicTrackPathsOf(<MusicTrackRow>[
     for (final _Song s in songs)

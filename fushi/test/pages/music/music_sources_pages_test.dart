@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
@@ -142,9 +143,11 @@ class _GatedPrefs extends PreferencesRepository {
   final Completer<void> gate = Completer<void>();
 
   @override
-  Future<void> setMusicYoutubeEnabled(bool value) async {
-    await gate.future;
-    await super.setMusicYoutubeEnabled(value);
+  Future<void> setPref(String key, dynamic value) async {
+    if (key == 'music_youtube_enabled') {
+      await gate.future;
+    }
+    await super.setPref(key, value);
   }
 }
 
@@ -206,7 +209,7 @@ SubsonicServerConfig _subsonic(String id, {bool enabled = true}) =>
     );
 
 List<LyricsProviderEntry> _stored(PreferencesRepository prefs) =>
-    parseLyricsProviders(prefs.musicOnlineSourcesRaw);
+    parseLyricsProviders(MusicPreferences(prefs).musicOnlineSourcesRaw);
 
 bool _chipSelected(WidgetTester tester, String key) =>
     tester.widget<FushiChoiceChip>(find.byKey(ValueKey<String>(key))).selected;
@@ -280,12 +283,13 @@ void main() {
     final _Env env = await _env(tester);
     // b 被停用（这次加载不到），它在偏好里排最前且被隐藏。
     await tester.runAsync(() async {
-      await env.prefs.setMusicSubsonicServers(<SubsonicServerConfig>[
+      final MusicPreferences musicPrefs = MusicPreferences(env.prefs);
+      await musicPrefs.setMusicSubsonicServers(<SubsonicServerConfig>[
         _subsonic('a'),
         _subsonic('b', enabled: false),
         _subsonic('c'),
       ]);
-      await env.prefs.setMusicOnlineSourcesRaw(
+      await musicPrefs.setMusicOnlineSourcesRaw(
         serializeLyricsProviders(const <LyricsProviderEntry>[
           LyricsProviderEntry(id: 'server:subsonic-b', enabled: false),
           LyricsProviderEntry(id: 'server:subsonic-a', enabled: true),
@@ -336,11 +340,9 @@ void main() {
 
     // 重新启用 b：回到最前、仍隐藏。
     final List<MusicOrderedSource> back = (await tester.runAsync(() async {
-      await env.prefs.setMusicSubsonicServers(<SubsonicServerConfig>[
-        _subsonic('a'),
-        _subsonic('b'),
-        _subsonic('c'),
-      ]);
+      await MusicPreferences(env.prefs).setMusicSubsonicServers(
+        <SubsonicServerConfig>[_subsonic('a'), _subsonic('b'), _subsonic('c')],
+      );
       return loadOrderedMusicOnlineSources(env.app);
     }))!;
     expect(back.first.source.key, 'server:subsonic-b');
@@ -392,7 +394,8 @@ void main() {
     tester.view.physicalSize = const Size(1200, 1600);
     addTearDown(tester.view.reset);
     final _Env env = await _env(tester);
-    expect(env.prefs.musicYoutubeEnabled, isFalse, reason: '默认关（显式 opt-in）');
+    final MusicPreferences musicPrefs = MusicPreferences(env.prefs);
+    expect(musicPrefs.musicYoutubeEnabled, isFalse, reason: '默认关（显式 opt-in）');
     int changed = 0;
     await tester.pumpWidget(
       _host(env.app, MusicOnlineSourcesView(onChanged: () => changed++)),
@@ -410,7 +413,7 @@ void main() {
 
     await tester.tap(toggle);
     await _settle(tester);
-    expect(env.prefs.musicYoutubeEnabled, isTrue);
+    expect(musicPrefs.musicYoutubeEnabled, isTrue);
     expect(tester.widget<Switch>(toggle).value, isTrue);
     expect(changed, greaterThan(0), reason: '启用开关一变就告诉曲库页重读推荐 / 搜索来源');
     final List<MusicOrderedSource> loaded = (await tester.runAsync(
@@ -457,7 +460,7 @@ void main() {
     (env.prefs as _GatedPrefs).gate.complete();
     await _settle(tester);
 
-    expect(env.prefs.musicYoutubeEnabled, isTrue);
+    expect(MusicPreferences(env.prefs).musicYoutubeEnabled, isTrue);
     expect(changed, 1, reason: '写完必须告诉宿主，宿主才会按新来源重读');
     expect(tester.takeException(), isNull);
     await _teardown(tester);
@@ -638,10 +641,9 @@ void main() {
       addTearDown(tester.view.reset);
       final _Env env = await _env(tester);
       await tester.runAsync(() async {
-        await env.prefs.setMusicSubsonicServers(<SubsonicServerConfig>[
-          _subsonic('a'),
-          _subsonic('c'),
-        ]);
+        await MusicPreferences(env.prefs).setMusicSubsonicServers(
+          <SubsonicServerConfig>[_subsonic('a'), _subsonic('c')],
+        );
       });
       await tester.pumpWidget(
         _host(env.app, const MusicOnlineSourcesView(), glass: true),

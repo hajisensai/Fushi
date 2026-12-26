@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/server/jellyfin_music_client.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
@@ -422,12 +423,13 @@ void main() {
     addTearDown(db.close);
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    expect(prefs.musicServerLibraryMix, isEmpty);
-    await prefs.setMusicServerLibraryMix(<String>{'b', 'a'});
-    expect(prefs.musicServerLibraryMix, <String>{'a', 'b'});
-    await prefs.setMusicServerMaxBitrate(192);
-    expect(prefs.musicServerMaxBitrate, 192);
-    expect(prefs.musicSubsonicServers, isEmpty);
+    final MusicPreferences musicPrefs = MusicPreferences(prefs);
+    expect(musicPrefs.musicServerLibraryMix, isEmpty);
+    await musicPrefs.setMusicServerLibraryMix(<String>{'b', 'a'});
+    expect(musicPrefs.musicServerLibraryMix, <String>{'a', 'b'});
+    await musicPrefs.setMusicServerMaxBitrate(192);
+    expect(musicPrefs.musicServerMaxBitrate, 192);
+    expect(musicPrefs.musicSubsonicServers, isEmpty);
 
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
@@ -442,10 +444,11 @@ void main() {
     addTearDown(db.close);
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    expect(prefs.musicAppleMusicEnabled, isFalse);
+    final MusicPreferences musicPrefs = MusicPreferences(prefs);
+    expect(musicPrefs.musicAppleMusicEnabled, isFalse);
     // 没选过：跟系统地区（不在可选表里落 jp）。
     expect(
-      prefs.musicAppleMusicStorefront,
+      musicPrefs.musicAppleMusicStorefront,
       appleMusicStorefrontForCountry(
         PlatformDispatcher.instance.locale.countryCode,
         kAppleMusicStorefrontChoices,
@@ -454,12 +457,12 @@ void main() {
     expect(appleMusicStorefrontForCountry('US', <String>['jp', 'us']), 'us');
     expect(appleMusicStorefrontForCountry('ZZ', <String>['jp', 'us']), 'jp');
     expect(appleMusicStorefrontForCountry(null, <String>['jp', 'us']), 'jp');
-    await prefs.setMusicAppleMusicEnabled(true);
-    await prefs.setMusicAppleMusicStorefront('US');
-    expect(prefs.musicAppleMusicEnabled, isTrue);
-    expect(prefs.musicAppleMusicStorefront, 'us');
-    await prefs.setMusicAppleMusicStorefront('not-a-storefront');
-    expect(prefs.musicAppleMusicStorefront, 'jp');
+    await musicPrefs.setMusicAppleMusicEnabled(true);
+    await musicPrefs.setMusicAppleMusicStorefront('US');
+    expect(musicPrefs.musicAppleMusicEnabled, isTrue);
+    expect(musicPrefs.musicAppleMusicStorefront, 'us');
+    await musicPrefs.setMusicAppleMusicStorefront('not-a-storefront');
+    expect(musicPrefs.musicAppleMusicStorefront, 'jp');
 
     expect(musicServerSupportsLibraryMix(MusicServerKind.appleMusic), isFalse);
     expect(musicServerSupportsLibraryMix(MusicServerKind.jellyfin), isTrue);
@@ -495,7 +498,7 @@ void main() {
       (await loadMusicServerBrowsers(app)).whereType<YoutubeMusicClient>(),
       isEmpty,
     );
-    await prefs.setMusicYoutubeEnabled(true);
+    await MusicPreferences(prefs).setMusicYoutubeEnabled(true);
     final List<YoutubeMusicClient> on = (await loadMusicServerBrowsers(
       app,
     )).whereType<YoutubeMusicClient>().toList();
@@ -516,7 +519,7 @@ void main() {
       item.coverPath,
       'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
     );
-    await prefs.setMusicYoutubeEnabled(false);
+    await MusicPreferences(prefs).setMusicYoutubeEnabled(false);
     expect(
       (await loadMusicServerBrowsers(app)).whereType<YoutubeMusicClient>(),
       isEmpty,
@@ -546,14 +549,14 @@ void main() {
         )).whereType<AppleMusicCatalogClient>(),
         isEmpty,
       );
-      await prefs.setMusicAppleMusicEnabled(true);
-      await prefs.setMusicAppleMusicStorefront('us');
+      await MusicPreferences(prefs).setMusicAppleMusicEnabled(true);
+      await MusicPreferences(prefs).setMusicAppleMusicStorefront('us');
       final List<AppleMusicCatalogClient> on = (await loadMusicServerBrowsers(
         app,
       )).whereType<AppleMusicCatalogClient>().toList();
       expect(on, hasLength(1));
       expect(on.single.storefront, 'us');
-      await prefs.setMusicAppleMusicEnabled(false);
+      await MusicPreferences(prefs).setMusicAppleMusicEnabled(false);
       expect(
         (await loadMusicServerBrowsers(
           app,

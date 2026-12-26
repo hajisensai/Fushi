@@ -21,6 +21,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/server/jellyfin_music_client.dart';
@@ -108,8 +109,9 @@ void main() {
         expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
         final AppModel app = await enableFocusNavigation(tester);
         final FushiDatabase db = app.database;
-        await app.prefsRepo.setMusicReplayGain(true);
-        await app.prefsRepo.setMusicLoudnessScan(true);
+        final MusicPreferences musicPrefs = MusicPreferences(app.prefsRepo);
+        await musicPrefs.setMusicReplayGain(true);
+        await musicPrefs.setMusicLoudnessScan(true);
 
         // ── 经转发口登录并落配置（产品同一条 authenticateByName + upsert 路径）──
         final Uri real = Uri.parse(JellyfinApi.normalizeServerUrl(_serverUrl));

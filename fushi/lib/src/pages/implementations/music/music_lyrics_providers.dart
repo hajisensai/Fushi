@@ -11,6 +11,7 @@ import 'package:fushi/src/restricted/music_plugin_ui_feature.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/import/apple/apple_import_rows.dart'
@@ -91,7 +92,9 @@ class _MusicLyricsProvidersBodyState extends State<MusicLyricsProvidersBody>
         for (final InstalledMusicPlugin p in plugins) p.id: p,
       };
       _entries = mergeLyricsSourceList(
-        parseLyricsProviders(widget.appModel.prefsRepo.musicLyricsProvidersRaw),
+        parseLyricsProviders(
+          MusicPreferences(widget.appModel.prefsRepo).musicLyricsProvidersRaw,
+        ),
         plugins.map((InstalledMusicPlugin p) => p.id),
       );
     });
@@ -99,9 +102,9 @@ class _MusicLyricsProvidersBodyState extends State<MusicLyricsProvidersBody>
 
   Future<void> _commit(List<LyricsProviderEntry> next) async {
     setState(() => _entries = next);
-    await widget.appModel.prefsRepo.setMusicLyricsProvidersRaw(
-      serializeLyricsProviders(next),
-    );
+    await MusicPreferences(
+      widget.appModel.prefsRepo,
+    ).setMusicLyricsProvidersRaw(serializeLyricsProviders(next));
   }
 
   void _move(int from, int to) {

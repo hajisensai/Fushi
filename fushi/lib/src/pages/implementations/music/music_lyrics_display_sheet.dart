@@ -23,6 +23,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_sheet.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -270,9 +271,10 @@ class _MusicVisualizerPanelState extends ConsumerState<MusicVisualizerPanel>
   }
 
   Widget _build(PreferencesRepository prefs) {
+    final MusicPreferences musicPrefs = MusicPreferences(prefs);
     final Map<String, Map<String, Object?>> tunings =
-        prefs.musicVisualizerTunings;
-    final String backgroundId = prefs.musicVisualizerBackground;
+        musicPrefs.musicVisualizerTunings;
+    final String backgroundId = musicPrefs.musicVisualizerBackground;
     final ({
       LyricVisualizerEntry? style,
       LyricVisualizerBackgroundEntry? background,
@@ -312,7 +314,9 @@ class _MusicVisualizerPanelState extends ConsumerState<MusicVisualizerPanel>
                   tunings: tunings,
                   backgroundId: backgroundId,
                   onChanged: (String key, Map<String, Object?> values) =>
-                      unawaited(prefs.setMusicVisualizerTuning(key, values)),
+                      unawaited(
+                        musicPrefs.setMusicVisualizerTuning(key, values),
+                      ),
                 ),
           ),
         // 设置页「全屏动画」页签的分组，一组一页。

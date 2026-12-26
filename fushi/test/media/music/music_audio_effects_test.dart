@@ -4,6 +4,7 @@ import 'package:fushi/src/media/music/music_audio_effects.dart';
 import 'package:fushi/src/media/music/music_audio_effects_prefs.dart';
 import 'package:fushi/src/media/music/music_crossfade.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -363,31 +364,37 @@ void main() {
       expect(readMusicAudioEffectsPrefs(fresh), fx);
       expect(readMusicEqPresetPref(fresh), MusicEqPreset.vocal);
       // 旧键名不变：总开关与增益仍在 music_eq_enabled / music_eq_gains。
-      expect(fresh.musicEqEnabled, isTrue);
-      expect(fresh.musicEqGains, MusicAudioEffects.encodeGains(fx.gainsDb));
+      final MusicPreferences freshMusic = MusicPreferences(fresh);
+      expect(freshMusic.musicEqEnabled, isTrue);
+      expect(
+        freshMusic.musicEqGains,
+        MusicAudioEffects.encodeGains(fx.gainsDb),
+      );
     });
 
     test('越界值读时夹回范围；平直增益写空串', () async {
-      await prefs.setMusicEqPreampDb(40);
-      await prefs.setMusicEffectsWidth(9);
-      await prefs.setMusicEffectsBalance(-3);
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
+      await musicPrefs.setMusicEqPreampDb(40);
+      await musicPrefs.setMusicEffectsWidth(9);
+      await musicPrefs.setMusicEffectsBalance(-3);
       final MusicAudioEffects fx = readMusicAudioEffectsPrefs(prefs);
       expect(fx.preampDb, kMusicEffectsMaxPreampDb);
       expect(fx.width, kMusicStereoWidthMax);
       expect(fx.balance, -1);
-      await prefs.setMusicEqGains('1,0,0,0,0,0,0,0,0,0');
+      await musicPrefs.setMusicEqGains('1,0,0,0,0,0,0,0,0,0');
       await writeMusicAudioEffectsPrefs(prefs, const MusicAudioEffects());
-      expect(prefs.musicEqGains, '');
+      expect(musicPrefs.musicEqGains, '');
     });
 
     test('不在可选档位的转折频率读时回默认档', () async {
-      await prefs.setMusicEffectsBassHz(123);
-      await prefs.setMusicEffectsTrebleHz(7777);
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
+      await musicPrefs.setMusicEffectsBassHz(123);
+      await musicPrefs.setMusicEffectsTrebleHz(7777);
       final MusicAudioEffects fx = readMusicAudioEffectsPrefs(prefs);
       expect(fx.bassHz, kMusicBassDefaultHz);
       expect(fx.trebleHz, kMusicTrebleDefaultHz);
-      await prefs.setMusicEffectsBassHz(kMusicBassFrequenciesHz.first);
-      await prefs.setMusicEffectsTrebleHz(kMusicTrebleFrequenciesHz.last);
+      await musicPrefs.setMusicEffectsBassHz(kMusicBassFrequenciesHz.first);
+      await musicPrefs.setMusicEffectsTrebleHz(kMusicTrebleFrequenciesHz.last);
       final MusicAudioEffects ok = readMusicAudioEffectsPrefs(prefs);
       expect(ok.bassHz, kMusicBassFrequenciesHz.first);
       expect(ok.trebleHz, kMusicTrebleFrequenciesHz.last);

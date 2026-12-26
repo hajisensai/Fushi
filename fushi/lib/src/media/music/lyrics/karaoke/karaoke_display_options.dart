@@ -1,11 +1,11 @@
 /// 歌词显示偏好的值类型（设置 › 音乐 › 歌词 与歌词页快捷面板读写的同一组偏好，经
-/// `PreferencesRepository.musicLyricsDisplay` 读成 [KaraokeLyricsDisplay]，再由
+/// `MusicPreferences.musicLyricsDisplay` 读成 [KaraokeLyricsDisplay]，再由
 /// `KaraokeLyricsAppearance.withDisplay` 落到渲染层）。纯 Dart：偏好仓库与渲染层都依赖它，
 /// 它不依赖任何一方。
 library;
 
 /// 非当前行怎么显示（取代旧的「模糊非当前行」开关，旧布尔值的兼容读取见
-/// `PreferencesRepository.musicLyricsInactiveLines`）。
+/// `MusicPreferences.musicLyricsInactiveLines`）。
 enum KaraokeInactiveLines {
   /// 上一句 / 下一句保持清晰，只按距离变淡。
   clear('clear'),

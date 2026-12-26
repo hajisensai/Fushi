@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory;
-import 'dart:ui' show PlatformDispatcher;
 
 import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -16,6 +15,7 @@ import 'package:fushi/src/mining/metadata/galgame_source_credentials.dart';
 import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/untimed_sentence_audio.dart';
+import 'package:fushi/src/models/preferences_store.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show
@@ -26,14 +26,6 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kFloatingBallSizePref,
         kMiningUntimedAudioModePref,
         kMiningUntimedAudioWindowMsPref,
-        kMusicDeviceLibraryHiddenPref,
-        kMusicLyricsAlignPref,
-        kMusicLyricsBackdropBlurPref,
-        kMusicLyricsFontScalePref,
-        kMusicLyricsInactiveLinesPref,
-        kMusicLyricsSyllableHighlightPref,
-        kMusicPlayOpensPlayerPref,
-        kMusicLyricsLineSweepPref,
         kSrsReviewTtsPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
@@ -47,7 +39,6 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
         kMiningAudioFormatPrefKey,
         miningAudioFormatChoiceOf,
         miningAudioFormatOf;
-import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kBangumiAccessTokenPref;
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
@@ -106,8 +97,6 @@ import 'package:fushi/src/floating_ball/floating_ball_config.dart';
 import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/media/video/download/video_download_target_source.dart'
     show kVideoDownloadTargetSourceIdPrefKey;
-import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart';
-import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/listening_reminder.dart'
@@ -154,9 +143,6 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart'
     show kMangaOcrMaxSelectableTasks;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart'
     show kDefaultMangaOcrLocalModel, MangaOcrLocalModel;
-import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.dart'
-    show appleMusicStorefrontForCountry, normalizeAppleMusicStorefront;
-import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
 import 'package:fushi_engine/sync/ai_relay_routes.dart'
     show kInterconnectAiRelayEnabledPref, readInterconnectAiRelayEnabled;
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
@@ -187,8 +173,6 @@ import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
-import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
-    show MusicAssRenderPreference;
 import 'package:fushi/src/models/home_dashboard_panel.dart';
 import 'package:fushi/src/models/home_widget_layout.dart'
     show HomeWidgetLayout, decodeHomeWidgetLayout, encodeHomeWidgetLayout;
@@ -250,7 +234,6 @@ import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/ocr/screen_ocr_engine.dart';
 import 'package:fushi/src/ocr/screen_ocr_language.dart';
-import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/video/video_download_preferences.dart';
 // 类型化读（prefOf / prefOrNull）跟着仓库走：拿到 PreferencesRepository 的地方就能类型化读。
 export 'package:fushi_engine/foundation/pref_store.dart' show TypedPrefRead;
@@ -355,6 +338,7 @@ enum FloatingLyricColorRole {
 
 class PreferencesRepository extends ChangeNotifier
     implements
+        PreferencesStore,
         DurablePrefStore,
         AiSettingsSource,
         GalgameSourceCredentials,
@@ -393,6 +377,7 @@ class PreferencesRepository extends ChangeNotifier
   final bool _readOnly;
 
   /// 是否只读视图（见 [PreferencesRepository.readOnlySnapshot]）。
+  @override
   bool get isReadOnlySnapshot => _readOnly;
 
   void _ensureWritable(String operation) {
@@ -453,21 +438,25 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 偏好缓存本身：按键订阅（[PrefsCore.addKeyListener]）、类型化读写、快照替换事件、
   /// [PrefMirror] 登记都在它上面。
+  @override
   PrefsCore get core => _core;
 
   @override
   bool listensTo(String key) => !key.startsWith(kAppModelStateKeyPrefix);
 
   /// 类型化读（[PrefKey] 自带类型、默认值与编解码）。
+  @override
   T get<T>(PrefKey<T> key) => _core.get(key);
 
   /// 类型化写；只通知订阅了 [key] 的消费方，不做全局广播。
+  @override
   Future<void> set<T>(PrefKey<T> key, T value) {
     _ensureWritable('set');
     return _core.set(key, value);
   }
 
   /// [key] 生效值的精确订阅（单键写入 / 整表重载 / 作品叠加层进出，值真的变了才通知）。
+  @override
   ValueListenable<T> listenable<T>(PrefKey<T> key) =>
       PrefValueListenable<T>(_core, key);
 
@@ -703,6 +692,7 @@ class PreferencesRepository extends ChangeNotifier
   /// Deletes the row of [key] (cache and database), so it reads as never set.
   /// Unlike writing an empty value, a missing row is not exported by the
   /// interconnect service config snapshot (it means "never configured here").
+  @override
   Future<void> removePref(String key) async {
     _ensureWritable('removePref');
     if (_core.isOverlaid(key)) {
@@ -718,6 +708,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 消除「半个设置已落盘」的可观察窗口——:popup 进程不会读到 blur=true / hide 尚未写入
   /// 的中间态。同样重要的是**同步段**：返回的 Future 之前，缓存里所有 key 已是新值，故
   /// 调用方可以先刷 UI 再落盘，getter 立即返回一致的完整设置。
+  @override
   Future<void> setPrefs(Map<String, dynamic> values) {
     _ensureWritable('setPrefs');
     return _core.setRawMany(<String, String>{
@@ -726,7 +717,9 @@ class PreferencesRepository extends ChangeNotifier
     });
   }
 
-  /// 写完偏好后通知监听者：给写成扩展、不在本类里的读写口用（`bt_site_preferences.dart`）。
+  /// 写完偏好后通知监听者：给域偏好仓库与扩展里的读写口用（如 `MusicPreferences`、
+  /// `bt_site_preferences.dart`）。
+  @override
   void notifyPreferenceListeners() => notifyListeners();
 
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
@@ -812,6 +805,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// [key] 有没有值：键由调用方给（[rawPrefAccess]）。
+  @override
   @rawPrefAccess
   bool containsKey(String key) => _core.containsKey(key);
 
@@ -6918,831 +6912,6 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setGalIngameLookupEnabled(bool value) async {
     await setPref('gal_hook_ingame_lookup_enabled', value);
-    notifyListeners();
-  }
-
-  /// 音乐无缝播放（mpv `gapless-audio=weak` + 预取下一首，设计 §7.2）。默认开。
-  bool get musicGapless => getPref('music_gapless', defaultValue: true) == true;
-
-  Future<void> setMusicGapless(bool value) async {
-    await setPref('music_gapless', value);
-    notifyListeners();
-  }
-
-  /// 音乐逐曲断点续播（music_resume.dart）。默认只给长曲目续播。
-  MusicResumeMode get musicResumeMode => MusicResumeMode.fromWire(
-    prefOrNull<String>(
-      'music_resume_mode',
-      defaultValue: MusicResumeMode.longTracks.wire,
-    ),
-  );
-
-  Future<void> setMusicResumeMode(MusicResumeMode value) async {
-    await setPref('music_resume_mode', value.wire);
-    notifyListeners();
-  }
-
-  /// 音乐 ReplayGain（专辑顺序播 album / 其它 track，设计 §7.2）。默认开。
-  bool get musicReplayGain =>
-      getPref('music_replaygain', defaultValue: true) == true;
-
-  Future<void> setMusicReplayGain(bool value) async {
-    await setPref('music_replaygain', value);
-    notifyListeners();
-  }
-
-  /// 本地没有歌词时去 LRCLIB 精确匹配（设计 §5.4，D3 只装配 LRCLIB）。默认开。
-  bool get musicLyricsOnline =>
-      getPref('music_lyrics_online', defaultValue: true) == true;
-
-  Future<void> setMusicLyricsOnline(bool value) async {
-    await setPref('music_lyrics_online', value);
-    notifyListeners();
-  }
-
-  /// 歌词插件来源列表的原始 JSON（解析 / 与已装插件求并见 `lyrics_provider_list.dart`）。
-  String get musicLyricsProvidersRaw =>
-      prefOf<String>('music_lyrics_providers', '');
-
-  Future<void> setMusicLyricsProvidersRaw(String value) async {
-    await setPref('music_lyrics_providers', value);
-    notifyListeners();
-  }
-
-  /// AcoustID 应用 API key（音乐刮削 §8.1）。本仓不内置任何 key；空 = AcoustID 不可用。
-  String get musicAcoustidApiKey =>
-      (prefOrNull<String>('music_acoustid_api_key', defaultValue: '')) ?? '';
-
-  Future<void> setMusicAcoustidApiKey(String value) async {
-    await setPref('music_acoustid_api_key', value.trim());
-    notifyListeners();
-  }
-
-  /// 图示均衡器开关（P5，可选；开且不平直时即非 bit-perfect）。默认关。
-  bool get musicEqEnabled =>
-      getPref('music_eq_enabled', defaultValue: false) == true;
-
-  Future<void> setMusicEqEnabled(bool value) async {
-    await setPref('music_eq_enabled', value);
-    notifyListeners();
-  }
-
-  /// 图示均衡器各段增益（dB，逗号分隔，与 `kMusicEqualizerBandsHz` 一一对应）；空 = 平直。
-  String get musicEqGains =>
-      (prefOrNull<String>('music_eq_gains', defaultValue: '')) ?? '';
-
-  Future<void> setMusicEqGains(String value) async {
-    await setPref('music_eq_gains', value);
-    notifyListeners();
-  }
-
-  /// 选中的均衡预设（`MusicEqPreset.wire`；空 = 没选过，按增益认）。
-  String get musicEqPreset =>
-      (prefOrNull<String>('music_eq_preset', defaultValue: '')) ?? '';
-
-  Future<void> setMusicEqPreset(String value) async {
-    await setPref('music_eq_preset', value);
-    notifyListeners();
-  }
-
-  /// 音效前级（dB，±12）。
-  double get musicEqPreampDb =>
-      (prefOf<num>('music_eq_preamp_db', 0.0)).toDouble();
-
-  Future<void> setMusicEqPreampDb(double value) async {
-    await setPref('music_eq_preamp_db', value);
-    notifyListeners();
-  }
-
-  /// 低音搁架增益（dB，±12）。
-  double get musicEffectsBassDb =>
-      (prefOf<num>('music_effects_bass_db', 0.0)).toDouble();
-
-  Future<void> setMusicEffectsBassDb(double value) async {
-    await setPref('music_effects_bass_db', value);
-    notifyListeners();
-  }
-
-  /// 低音搁架转折频率（Hz）。
-  int get musicEffectsBassHz =>
-      (prefOf<num>('music_effects_bass_hz', 100)).toInt();
-
-  Future<void> setMusicEffectsBassHz(int value) async {
-    await setPref('music_effects_bass_hz', value);
-    notifyListeners();
-  }
-
-  /// 高音搁架增益（dB，±12）。
-  double get musicEffectsTrebleDb =>
-      (prefOf<num>('music_effects_treble_db', 0.0)).toDouble();
-
-  Future<void> setMusicEffectsTrebleDb(double value) async {
-    await setPref('music_effects_treble_db', value);
-    notifyListeners();
-  }
-
-  /// 高音搁架转折频率（Hz）。
-  int get musicEffectsTrebleHz =>
-      (prefOf<num>('music_effects_treble_hz', 8000)).toInt();
-
-  Future<void> setMusicEffectsTrebleHz(int value) async {
-    await setPref('music_effects_treble_hz', value);
-    notifyListeners();
-  }
-
-  /// 声道平衡（−1 左 … 0 居中 … 1 右）。
-  double get musicEffectsBalance =>
-      (prefOf<num>('music_effects_balance', 0.0)).toDouble();
-
-  Future<void> setMusicEffectsBalance(double value) async {
-    await setPref('music_effects_balance', value);
-    notifyListeners();
-  }
-
-  /// 立体声宽度（0 … 2，1 = 原样）。
-  double get musicEffectsWidth =>
-      (prefOf<num>('music_effects_width', 1.0)).toDouble();
-
-  Future<void> setMusicEffectsWidth(double value) async {
-    await setPref('music_effects_width', value);
-    notifyListeners();
-  }
-
-  /// 单声道下混。
-  bool get musicEffectsMono =>
-      getPref('music_effects_mono', defaultValue: false) == true;
-
-  Future<void> setMusicEffectsMono(bool value) async {
-    await setPref('music_effects_mono', value);
-    notifyListeners();
-  }
-
-  /// 左右声道互换。
-  bool get musicEffectsSwapChannels =>
-      getPref('music_effects_swap_channels', defaultValue: false) == true;
-
-  Future<void> setMusicEffectsSwapChannels(bool value) async {
-    await setPref('music_effects_swap_channels', value);
-    notifyListeners();
-  }
-
-  /// 音效防削波限幅器。
-  bool get musicEffectsLimiter =>
-      getPref('music_effects_limiter', defaultValue: false) == true;
-
-  Future<void> setMusicEffectsLimiter(bool value) async {
-    await setPref('music_effects_limiter', value);
-    notifyListeners();
-  }
-
-  /// 用户自配的 OpenSubsonic 服务器清单（服务器曲库，音乐方案 §13 P5；设备本地，条目里
-  /// 带 base64 的密码 / API key）。坏条目逐条丢弃（`decodeSubsonicServerConfigs`）。
-  List<SubsonicServerConfig> get musicSubsonicServers {
-    final String raw = prefOf<String>('music_subsonic_servers', '');
-    if (raw.trim().isEmpty) return const <SubsonicServerConfig>[];
-    try {
-      return decodeSubsonicServerConfigs(raw);
-    } on Object catch (error, stack) {
-      ErrorLogService.instance.log(
-        'PreferencesRepository.musicSubsonicServers.decode',
-        error,
-        stack,
-      );
-      return const <SubsonicServerConfig>[];
-    }
-  }
-
-  Future<void> setMusicSubsonicServers(
-    Iterable<SubsonicServerConfig> servers,
-  ) async {
-    await setPref(
-      'music_subsonic_servers',
-      encodeSubsonicServerConfigs(servers),
-    );
-    notifyListeners();
-  }
-
-  /// 混排进本地曲库的服务器（`MusicServerBrowser.serverId` 集合）：显式 opt-in，与视频
-  /// `jellyfin_show_in_library` 同模式。设备本地（服务器配置本身就是设备本地的）。
-  Set<String> get musicServerLibraryMix {
-    final Object? raw = getPref('music_server_library_mix', defaultValue: '');
-    if (raw is! String || raw.trim().isEmpty) return const <String>{};
-    try {
-      final Object? list = jsonDecode(raw);
-      return <String>{
-        if (list is List<Object?>)
-          for (final Object? id in list)
-            if (id is String && id.isNotEmpty) id,
-      };
-    } on FormatException {
-      return const <String>{};
-    }
-  }
-
-  Future<void> setMusicServerLibraryMix(Set<String> serverIds) async {
-    await setPref(
-      'music_server_library_mix',
-      jsonEncode((serverIds.toList()..sort())),
-    );
-    notifyListeners();
-  }
-
-  /// 不并进本机曲库的已配对设备（配对身份集合，默认空 = 全部并入）。
-  Set<String> get musicDeviceLibraryHidden {
-    final String raw = get(kMusicDeviceLibraryHiddenPref);
-    if (raw.trim().isEmpty) return const <String>{};
-    try {
-      final Object? list = jsonDecode(raw);
-      return <String>{
-        if (list is List<Object?>)
-          for (final Object? id in list)
-            if (id is String && id.isNotEmpty) id,
-      };
-    } on FormatException {
-      return const <String>{};
-    }
-  }
-
-  Future<void> setMusicDeviceLibraryHidden(Set<String> hostIds) async {
-    await set(
-      kMusicDeviceLibraryHiddenPref,
-      jsonEncode((hostIds.toList()..sort())),
-    );
-    notifyListeners();
-  }
-
-  /// 点播放时直接打开播放页（默认关）。
-  bool get musicPlayOpensPlayer => get(kMusicPlayOpensPlayerPref);
-
-  Future<void> setMusicPlayOpensPlayer(bool value) async {
-    await set(kMusicPlayOpensPlayerPref, value);
-    notifyListeners();
-  }
-
-  /// 本地歌单列表的排序（默认按名称）；手动次序本身在 `music_playlists.sort_order`。
-  MusicPlaylistSort get musicPlaylistSort =>
-      MusicPlaylistSort.fromWire(get(kMusicPlaylistSortPref));
-
-  Future<void> setMusicPlaylistSort(MusicPlaylistSort value) async {
-    await set(kMusicPlaylistSortPref, value.wire);
-    notifyListeners();
-  }
-
-  /// 音乐库生成字幕前「先分离人声」按条目记住的选择（拍板 W_wrz-ZPU8）：条目身份
-  /// （`AppVideoSubtitleTarget.settingScopes` 里的一项）→ 开 / 关。没记过的条目不在
-  /// map 里（按默认开）。解析失败回退空 map。设备本地。
-  Map<String, bool> get musicSubtitleVocalSeparation {
-    final Object? raw = getPref(
-      'music_subtitle_vocal_separation',
-      defaultValue: '',
-    );
-    if (raw is! String || raw.trim().isEmpty) return <String, bool>{};
-    try {
-      final Object? decoded = jsonDecode(raw);
-      return <String, bool>{
-        if (decoded is Map<String, Object?>)
-          for (final MapEntry<String, Object?> e in decoded.entries)
-            if (e.value case final bool on) e.key: on,
-      };
-    } on FormatException {
-      return <String, bool>{};
-    }
-  }
-
-  /// 记下条目 [scope] 的「先分离人声」选择（读改写整 map）。
-  Future<void> setMusicSubtitleVocalSeparation(String scope, bool on) async {
-    final Map<String, bool> map = musicSubtitleVocalSeparation;
-    if (map[scope] == on) return;
-    map[scope] = on;
-    await setPref('music_subtitle_vocal_separation', jsonEncode(map));
-    notifyListeners();
-  }
-
-  /// 服务器曲库的码率上限（kbps）：0 = 原样直出（direct play，缺省），其余请服务器转码。
-  int get musicServerMaxBitrate {
-    final Object? raw = getPref('music_server_max_bitrate', defaultValue: 0);
-    final int v = raw is num ? raw.toInt() : 0;
-    return v < 0 ? 0 : v;
-  }
-
-  Future<void> setMusicServerMaxBitrate(int kbps) async {
-    await setPref('music_server_max_bitrate', kbps < 0 ? 0 : kbps);
-    notifyListeners();
-  }
-
-  /// 在线插件取流音质档（`MusicPluginQuality.wire`：standard / high / lossless / hires）。
-  /// null = 没单独设过，由 [musicServerMaxBitrate] 反推（两者以前共用一个设置）。
-  String? get musicPluginQualityWire {
-    final Object? raw = getPref('music_plugin_quality', defaultValue: null);
-    return raw is String && raw.isNotEmpty ? raw : null;
-  }
-
-  Future<void> setMusicPluginQualityWire(String wire) async {
-    await setPref('music_plugin_quality', wire);
-    notifyListeners();
-  }
-
-  /// 服务器曲库里显示 Apple Music catalog 来源（只浏览 + 30 秒试听）。默认关（显式 opt-in：
-  /// 开了才会向 Worker 取 developer token、向 Apple 发请求）。
-  bool get musicAppleMusicEnabled =>
-      getPref('music_apple_music_enabled', defaultValue: false) == true;
-
-  Future<void> setMusicAppleMusicEnabled(bool value) async {
-    await setPref('music_apple_music_enabled', value);
-    notifyListeners();
-  }
-
-  /// 在线来源里显示 YouTube 内置音源（反馈 0tRY-D2JgG）。默认关（显式 opt-in：开了统一搜索才会
-  /// 向 YouTube 发请求）；iOS 上不论取值都不存在（合规门 `isYoutubeMusicSourceAvailable`）。
-  bool get musicYoutubeEnabled =>
-      getPref('music_youtube_enabled', defaultValue: false) == true;
-
-  Future<void> setMusicYoutubeEnabled(bool value) async {
-    await setPref('music_youtube_enabled', value);
-    notifyListeners();
-  }
-
-  /// 本机已把 Apple Music 账号连接到 Fushi（整曲播放 + 资料库）。设备本地。
-  bool get musicAppleMusicConnected =>
-      getPref('music_apple_music_connected', defaultValue: false) == true;
-
-  Future<void> setMusicAppleMusicConnected(bool value) async {
-    await setPref('music_apple_music_connected', value);
-    notifyListeners();
-  }
-
-  /// Apple Music catalog 的 storefront（两位小写国家码，缺省 `jp`）。
-  String get musicAppleMusicStorefront {
-    final Object? raw = getPref(
-      'music_apple_music_storefront',
-      defaultValue: '',
-    );
-    // 没选过：跟系统地区（不在可选表里就落 jp）。
-    if (raw is! String || raw.trim().isEmpty) {
-      return appleMusicStorefrontForCountry(
-        PlatformDispatcher.instance.locale.countryCode,
-      );
-    }
-    return normalizeAppleMusicStorefront(raw);
-  }
-
-  /// 音乐在线来源（插件音源 + 服务器）的顺序与「推荐 / 搜索里显示」开关（JSON `[{id, enabled}]`）。
-  String get musicOnlineSourcesRaw =>
-      prefOf<String>('music_online_sources', '');
-
-  Future<void> setMusicOnlineSourcesRaw(String value) async {
-    await setPref('music_online_sources', value);
-    notifyListeners();
-  }
-
-  Future<void> setMusicAppleMusicStorefront(String storefront) async {
-    await setPref(
-      'music_apple_music_storefront',
-      normalizeAppleMusicStorefront(storefront),
-    );
-    notifyListeners();
-  }
-
-  /// VGMdb 补充开关（社区镜像，无官方 API）。默认关。
-  bool get musicVgmdbEnabled =>
-      getPref('music_vgmdb_enabled', defaultValue: false) == true;
-
-  Future<void> setMusicVgmdbEnabled(bool value) async {
-    await setPref('music_vgmdb_enabled', value);
-    notifyListeners();
-  }
-
-  /// 歌词页查词时自动暂停（设计 §6.1「查词时自动暂停可配」）。默认开。
-  bool get musicLyricsLookupPause =>
-      getPref('music_lyrics_lookup_pause', defaultValue: true) == true;
-
-  Future<void> setMusicLyricsLookupPause(bool value) async {
-    await setPref('music_lyrics_lookup_pause', value);
-    notifyListeners();
-  }
-
-  /// 歌词非当前行清晰 / 模糊 / 隐藏（[KaraokeInactiveLines]，默认模糊）。取代存量布尔
-  /// `music_lyrics_blur_inactive`（GitHub #3354 的「模糊非当前行」开关）：新键没有行时按
-  /// 旧布尔读——旧版关掉模糊的用户升级后仍是「清晰」。旧键名冻结、只读不写：新键一旦
-  /// 写过就以新键为准。
-  KaraokeInactiveLines get musicLyricsInactiveLines {
-    if (containsKey(kMusicLyricsInactiveLinesPref.name)) {
-      return KaraokeInactiveLines.fromPref(get(kMusicLyricsInactiveLinesPref));
-    }
-    return getPref('music_lyrics_blur_inactive', defaultValue: true) == true
-        ? KaraokeInactiveLines.blur
-        : KaraokeInactiveLines.clear;
-  }
-
-  Future<void> setMusicLyricsInactiveLines(KaraokeInactiveLines value) async {
-    await set(kMusicLyricsInactiveLinesPref, value.prefValue);
-    notifyListeners();
-  }
-
-  /// 歌词主行字号倍数（规整进 [kMusicLyricsFontScaleMin]–[kMusicLyricsFontScaleMax]）。
-  double get musicLyricsFontScale =>
-      normalizeMusicLyricsFontScale(get(kMusicLyricsFontScalePref));
-
-  Future<void> setMusicLyricsFontScale(double value) async {
-    await set(kMusicLyricsFontScalePref, normalizeMusicLyricsFontScale(value));
-    notifyListeners();
-  }
-
-  /// 歌词对齐（[KaraokeLyricsAlign]，默认靠左）。
-  KaraokeLyricsAlign get musicLyricsAlign =>
-      KaraokeLyricsAlign.fromPref(get(kMusicLyricsAlignPref));
-
-  Future<void> setMusicLyricsAlign(KaraokeLyricsAlign value) async {
-    await set(kMusicLyricsAlignPref, value.prefValue);
-    notifyListeners();
-  }
-
-  /// 逐字高亮（有逐字时间轴时按字擦色；关 = 整行一起亮）。默认开。
-  bool get musicLyricsSyllableHighlight =>
-      get(kMusicLyricsSyllableHighlightPref);
-
-  Future<void> setMusicLyricsSyllableHighlight(bool value) async {
-    await set(kMusicLyricsSyllableHighlightPref, value);
-    notifyListeners();
-  }
-
-  bool get musicLyricsLineSweep => get(kMusicLyricsLineSweepPref);
-  Future<void> setMusicLyricsLineSweep(bool value) async {
-    await set(kMusicLyricsLineSweepPref, value);
-    notifyListeners();
-  }
-
-  /// 歌词显示偏好的一份快照：歌词页 / MV 页 / 卡拉 OK 页 / 设置页预览都经
-  /// `KaraokeLyricsAppearance.withDisplay` 消费它，不各自读单项。
-  KaraokeLyricsDisplay get musicLyricsDisplay => KaraokeLyricsDisplay(
-    fontScale: musicLyricsFontScale,
-    align: musicLyricsAlign,
-    inactiveLines: musicLyricsInactiveLines,
-    syllableHighlight: musicLyricsSyllableHighlight,
-    lineLevelSweep: musicLyricsLineSweep,
-    showTranslation: musicLyricsShowTranslation,
-    showRomanization: musicLyricsShowRomanization,
-    showRuby: musicLyricsShowRuby,
-  );
-
-  /// 歌词翻译副行（双语 / 单语，[KaraokeLyricsAppearance.showTranslation]）。默认开。
-  bool get musicLyricsShowTranslation =>
-      getPref('music_lyrics_show_translation', defaultValue: true) == true;
-
-  Future<void> setMusicLyricsShowTranslation(bool value) async {
-    await setPref('music_lyrics_show_translation', value);
-    notifyListeners();
-  }
-
-  /// 歌词罗马音副行（[KaraokeLyricsAppearance.showRomanization]）。默认开。
-  bool get musicLyricsShowRomanization =>
-      getPref('music_lyrics_show_romanization', defaultValue: true) == true;
-
-  Future<void> setMusicLyricsShowRomanization(bool value) async {
-    await setPref('music_lyrics_show_romanization', value);
-    notifyListeners();
-  }
-
-  /// 歌词注音（音节 ruby，[KaraokeLyricsAppearance.showRuby]）。默认开。
-  bool get musicLyricsShowRuby =>
-      getPref('music_lyrics_show_ruby', defaultValue: true) == true;
-
-  Future<void> setMusicLyricsShowRuby(bool value) async {
-    await setPref('music_lyrics_show_ruby', value);
-    notifyListeners();
-  }
-
-  /// 桌面歌词（设计 §6.2：Android 悬浮窗 / Windows 置顶穿透窗）。默认关。
-  bool get musicDesktopLyrics =>
-      getPref('music_desktop_lyrics', defaultValue: false) == true;
-
-  Future<void> setMusicDesktopLyrics(bool value) async {
-    await setPref('music_desktop_lyrics', value);
-    notifyListeners();
-  }
-
-  /// 锁屏 / 媒体通知副标题显示当前歌词行（设计 §6.2）。默认开。
-  bool get musicLyricsMediaSession =>
-      getPref('music_lyrics_media_session', defaultValue: true) == true;
-
-  Future<void> setMusicLyricsMediaSession(bool value) async {
-    await setPref('music_lyrics_media_session', value);
-    notifyListeners();
-  }
-
-  /// 「听歌计入学习」（决策 D4）：关着时只有歌词页上的学习动作之后才计时。默认关。
-  bool get musicListeningCountsAsStudy =>
-      getPref('music_listening_counts_as_study', defaultValue: false) == true;
-
-  Future<void> setMusicListeningCountsAsStudy(bool value) async {
-    await setPref('music_listening_counts_as_study', value);
-    notifyListeners();
-  }
-
-  /// 卡拉 OK 字幕页里 ASS 歌词的默认显示：`auto`（按特效检测）/ `original`（libass 原样）/
-  /// `structured`（逐字歌词）。默认 `auto`（音乐 P3，设计 §6.3）。
-  MusicAssRenderPreference get musicKaraokeAssRender =>
-      MusicAssRenderPreference.fromPref(
-        (prefOrNull<String>(
-              'music_karaoke_ass_render',
-              defaultValue: 'auto',
-            )) ??
-            'auto',
-      );
-
-  Future<void> setMusicKaraokeAssRender(MusicAssRenderPreference value) async {
-    await setPref('music_karaoke_ass_render', value.prefValue);
-    notifyListeners();
-  }
-
-  /// 歌词页流体背景是否动态流动（false = 静态，只渲染一次），默认 true。
-  bool get musicLyricsBackdropAnimate =>
-      getPref('music_lyrics_backdrop_animate', defaultValue: true) == true;
-
-  Future<void> setMusicLyricsBackdropAnimate(bool value) async {
-    await setPref('music_lyrics_backdrop_animate', value);
-    notifyListeners();
-  }
-
-  /// 曲目有本机 MV（绑定的 MV 或曲目本身是 MV 视频）时，歌词页与全屏歌词动画的背景放
-  /// MV 画面（静音，跟曲库音轨按偏移对齐），默认 true；false = 始终用动画背景。
-  bool get musicLyricsMvBackdrop =>
-      getPref('music_lyrics_mv_backdrop', defaultValue: true) == true;
-
-  Future<void> setMusicLyricsMvBackdrop(bool value) async {
-    await setPref('music_lyrics_mv_backdrop', value);
-    notifyListeners();
-  }
-
-  /// 歌词页流体背景算法（`pixi` / `mesh` / `classic`），默认 `pixi`（反馈
-  /// l1ERGmWxjF）。只在用户手选时落库：没有行 = 跟着出厂默认走，所以默认从 `mesh`
-  /// 改成 `pixi` 后，没手选过的老用户自动切过去，手选过 `mesh` 的保持不变。
-  String get musicLyricsBackdropStyle =>
-      (prefOrNull<String>(
-        'music_lyrics_backdrop_style',
-        defaultValue: 'pixi',
-      )) ??
-      'pixi';
-
-  Future<void> setMusicLyricsBackdropStyle(String value) async {
-    await setPref('music_lyrics_backdrop_style', value);
-    notifyListeners();
-  }
-
-  /// 库里是否存着显式选择（手选过，哪怕选的正是出厂默认）；没存 = 跟出厂默认走。
-  bool get hasStoredMusicLyricsBackdropStyle =>
-      containsKey('music_lyrics_backdrop_style');
-
-  /// 「恢复默认」：删掉这一行回到「跟着出厂默认走」，而不是把此刻的默认值钉死成
-  /// 显式选择（钉死后再改出厂默认就分不清「手选」与「默认」，BUG-5167）。
-  Future<void> clearMusicLyricsBackdropStyle() async {
-    await removePref('music_lyrics_backdrop_style');
-    notifyListeners();
-  }
-
-  /// 歌词页流体背景饱和度倍数（0.5–2.0），默认 1.0。
-  double get musicLyricsBackdropSaturation =>
-      (prefOf<num>('music_lyrics_backdrop_saturation', 1.0)).toDouble();
-
-  Future<void> setMusicLyricsBackdropSaturation(double value) async {
-    await setPref('music_lyrics_backdrop_saturation', value);
-    notifyListeners();
-  }
-
-  /// 歌词页静态铺图背景（封面 / 自选图片）的模糊强度倍数（0–2），默认 1.0。
-  double get musicLyricsBackdropBlur => get(kMusicLyricsBackdropBlurPref);
-
-  Future<void> setMusicLyricsBackdropBlur(double value) async {
-    await set(kMusicLyricsBackdropBlurPref, value);
-    notifyListeners();
-  }
-
-  /// 歌词页布局（`split` / `stage` / `disc`），默认 `split`。
-  String get musicLyricsLayout =>
-      (prefOrNull<String>('music_lyrics_layout', defaultValue: 'split')) ??
-      'split';
-
-  Future<void> setMusicLyricsLayout(String value) async {
-    await setPref('music_lyrics_layout', value);
-    notifyListeners();
-  }
-
-  /// 全屏歌词动画样式（`LyricVisualizerMode.prefValue`），默认 `classic`（流光）。
-  String get musicVisualizerMode =>
-      (prefOrNull<String>('music_visualizer_mode', defaultValue: 'classic')) ??
-      'classic';
-
-  Future<void> setMusicVisualizerMode(String value) async {
-    await setPref('music_visualizer_mode', value);
-    notifyListeners();
-  }
-
-  /// 每首歌随机换一个全屏歌词动画样式，默认关。
-  bool get musicVisualizerRandom =>
-      getPref('music_visualizer_random', defaultValue: false) == true;
-
-  Future<void> setMusicVisualizerRandom(bool value) async {
-    await setPref('music_visualizer_random', value);
-    notifyListeners();
-  }
-
-  /// 打开全屏歌词动画时给还没有 AI 主题的歌自动生成（`AiFeature.musicVisualizerTheme`），默认关。
-  bool get musicVisualizerAiThemeAuto =>
-      getPref('music_visualizer_ai_theme_auto', defaultValue: false) == true;
-
-  Future<void> setMusicVisualizerAiThemeAuto(bool value) async {
-    await setPref('music_visualizer_ai_theme_auto', value);
-    notifyListeners();
-  }
-
-  /// 全屏歌词动画字号倍数（0.6–2.0），默认 1.0。
-  double get musicVisualizerFontScale =>
-      (prefOf<num>('music_visualizer_font_scale', 1.0)).toDouble();
-
-  Future<void> setMusicVisualizerFontScale(double value) async {
-    await setPref('music_visualizer_font_scale', value);
-    notifyListeners();
-  }
-
-  /// 全屏歌词动画强度（`LyricVisualizerIntensity.prefValue`），默认 `normal`。
-  String get musicVisualizerIntensity =>
-      (prefOrNull<String>(
-        'music_visualizer_intensity',
-        defaultValue: 'normal',
-      )) ??
-      'normal';
-
-  Future<void> setMusicVisualizerIntensity(String value) async {
-    await setPref('music_visualizer_intensity', value);
-    notifyListeners();
-  }
-
-  /// 全屏歌词动画的副字幕内容（`LyricVisualizerSubtitleContent.prefValue`），默认 `translation`。
-  String get musicVisualizerSubtitleContent =>
-      (prefOrNull<String>(
-        'music_visualizer_subtitle_content',
-        defaultValue: 'translation',
-      )) ??
-      'translation';
-
-  Future<void> setMusicVisualizerSubtitleContent(String value) async {
-    await setPref('music_visualizer_subtitle_content', value);
-    notifyListeners();
-  }
-
-  /// 全屏歌词动画隐藏副字幕（folia `hideTranslationSubtitle`），默认关。
-  bool get musicVisualizerSubtitleHide =>
-      getPref('music_visualizer_subtitle_hide', defaultValue: false) == true;
-
-  Future<void> setMusicVisualizerSubtitleHide(bool value) async {
-    await setPref('music_visualizer_subtitle_hide', value);
-    notifyListeners();
-  }
-
-  /// 全屏歌词动画副字幕字号倍数（0.6–2.0），默认 1.0。
-  double get musicVisualizerSubtitleFontScale =>
-      (prefOf<num>('music_visualizer_subtitle_font_scale', 1.0)).toDouble();
-
-  Future<void> setMusicVisualizerSubtitleFontScale(double value) async {
-    await setPref('music_visualizer_subtitle_font_scale', value);
-    notifyListeners();
-  }
-
-  /// 全屏歌词动画副字幕字体（`LyricVisualizerSubtitleFont.prefValue`），默认 `inherit`。
-  String get musicVisualizerSubtitleFont =>
-      (prefOrNull<String>(
-        'music_visualizer_subtitle_font',
-        defaultValue: 'inherit',
-      )) ??
-      'inherit';
-
-  Future<void> setMusicVisualizerSubtitleFont(String value) async {
-    await setPref('music_visualizer_subtitle_font', value);
-    notifyListeners();
-  }
-
-  /// 全屏歌词动画的共享背景（`LyricVisualizerBackgroundEntry.id`），默认 `fluid`（歌词页背景）。
-  String get musicVisualizerBackground =>
-      (prefOrNull<String>(
-        'music_visualizer_background',
-        defaultValue: 'fluid',
-      )) ??
-      'fluid';
-
-  Future<void> setMusicVisualizerBackground(String value) async {
-    await setPref('music_visualizer_background', value);
-    notifyListeners();
-  }
-
-  /// 各样式的可调参数：`{样式 prefValue: {参数 key: 值}}`（JSON 串）。只存用户改过的项，
-  /// 读时按样式声明规整、缺的取默认。坏 JSON 当空表。
-  Map<String, Map<String, Object?>> get musicVisualizerTunings {
-    final Object? raw = getPref('music_visualizer_tunings', defaultValue: '');
-    if (raw is! String || raw.isEmpty) {
-      return const <String, Map<String, Object?>>{};
-    }
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is! Map) return const <String, Map<String, Object?>>{};
-      return <String, Map<String, Object?>>{
-        for (final MapEntry<Object?, Object?> e in decoded.entries)
-          if (e.key is String && e.value is Map)
-            e.key! as String: Map<String, Object?>.from(e.value! as Map),
-      };
-    } on FormatException {
-      return const <String, Map<String, Object?>>{};
-    }
-  }
-
-  /// 改某个样式的参数；[values] 为空 = 恢复该样式默认。
-  Future<void> setMusicVisualizerTuning(
-    String mode,
-    Map<String, Object?> values,
-  ) async {
-    final Map<String, Map<String, Object?>> all =
-        <String, Map<String, Object?>>{...musicVisualizerTunings};
-    if (values.isEmpty) {
-      all.remove(mode);
-    } else {
-      all[mode] = values;
-    }
-    await setPref('music_visualizer_tunings', jsonEncode(all));
-    notifyListeners();
-  }
-
-  /// ReplayGain 预放大（dB，-15…+15，设计 §7.3）。默认 0。
-  double get musicReplayGainPreampDb =>
-      (prefOf<num>('music_replaygain_preamp_db', 0.0)).toDouble();
-
-  Future<void> setMusicReplayGainPreampDb(double value) async {
-    await setPref('music_replaygain_preamp_db', value);
-    notifyListeners();
-  }
-
-  /// 缺 ReplayGain 标签时后台用 EBU R128 测响度写曲库（设计 §7.3，不改文件）。默认开。
-  bool get musicLoudnessScan =>
-      getPref('music_loudness_scan', defaultValue: true) == true;
-
-  Future<void> setMusicLoudnessScan(bool value) async {
-    await setPref('music_loudness_scan', value);
-    notifyListeners();
-  }
-
-  /// 独占 / bit-perfect 输出（设计 §7.4）。默认关：独占会让别的程序在播放期间没有声音。
-  bool get musicExclusiveOutput =>
-      getPref('music_exclusive_output', defaultValue: false) == true;
-
-  Future<void> setMusicExclusiveOutput(bool value) async {
-    await setPref('music_exclusive_output', value);
-    notifyListeners();
-  }
-
-  /// 音乐输出设备（mpv `audio-device` 名，`auto` = 系统默认）。
-  String get musicAudioDevice => prefOf<String>('music_audio_device', 'auto');
-
-  Future<void> setMusicAudioDevice(String value) async {
-    await setPref('music_audio_device', value);
-    notifyListeners();
-  }
-
-  /// 音乐软件音量（0–100；100 = 不改样本，bit-perfect 的前提）。
-  double get musicVolume => (prefOf<num>('music_volume', 100.0)).toDouble();
-
-  Future<void> setMusicVolume(double value) async {
-    await setPref('music_volume', value);
-    notifyListeners();
-  }
-
-  /// 音乐播放速度（变速不变调，scaletempo2）。
-  double get musicSpeed => (prefOf<num>('music_speed', 1.0)).toDouble();
-
-  Future<void> setMusicSpeed(double value) async {
-    await setPref('music_speed', value);
-    notifyListeners();
-  }
-
-  /// DSD → PCM 目标采样率（Hz，176400 / 352800，设计 §7.1）。
-  int get musicDsdPcmRate => prefOf<int>('music_dsd_pcm_rate', 176400);
-
-  Future<void> setMusicDsdPcmRate(int value) async {
-    await setPref('music_dsd_pcm_rate', value);
-    notifyListeners();
-  }
-
-  /// 交叉淡入时长（毫秒；0 = 关，默认关，设计 §7.2）。
-  int get musicCrossfadeMs => prefOf<int>('music_crossfade_ms', 0);
-
-  Future<void> setMusicCrossfadeMs(int value) async {
-    await setPref('music_crossfade_ms', value);
-    notifyListeners();
-  }
-
-  /// 专辑连续曲目 / CUE 拆轨也交叉淡入（默认关：真无缝优先，设计 §7.2）。
-  bool get musicCrossfadeContinuous =>
-      prefOf<bool>('music_crossfade_continuous', false);
-
-  Future<void> setMusicCrossfadeContinuous(bool value) async {
-    await setPref('music_crossfade_continuous', value);
     notifyListeners();
   }
 

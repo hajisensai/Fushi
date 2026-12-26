@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -668,7 +669,7 @@ void main() {
     await db.upsertMusicResumePoint('t2', positionMs: 60000, updatedAt: 1);
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    await prefs.setMusicResumeMode(MusicResumeMode.all);
+    await MusicPreferences(prefs).setMusicResumeMode(MusicResumeMode.all);
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wirePreferencesForTesting(prefs)
