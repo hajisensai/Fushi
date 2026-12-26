@@ -306,8 +306,7 @@
     return sorted;
   }
 
-  // 仅内置网页播放器：timedtext 失败时读站点「转写文稿」。面板没有可靠的
-  // 轨标识，因此只在整份清单恰好一条 ASR 时使用，不能把别的语言套上去。
+  // 仅在内置网页播放器 timedtext 失败时尝试站点转写文稿。
   var limited = null;
   var transcriptRun = null;
   // 用每段跳转目标的 videoId 排除 SPA 换片后残留的文稿。优先用带小数的
@@ -348,7 +347,73 @@
     return cues;
   }
 
-  async function readTranscript(id, response) {
+  // 只用播放器原始名称匹配站点菜单。trackLabel 会自行追加本地化后缀。
+  function transcriptName(track) {
+    return (track.name?.simpleText || track.name?.runs?.map(r => r.text).join('') || '').trim();
+  }
+
+  function sheetContent(command) {
+    return command?.showSheetCommand?.panelLoadingStrategy?.inlineContent?.sheetViewModel?.content;
+  }
+
+  function transcriptMenu(panel) {
+    var button = panel?.data?.header?.engagementPanelTitleHeaderRenderer?.actionButton?.buttonRenderer;
+    var settings = sheetContent(button?.command)?.transcriptSettingsViewModel?.settingsItems;
+    for (var setting of settings || []) {
+      var item = setting.listItemViewModel;
+      var command = item?.rendererContext?.commandContext?.onTap?.innertubeCommand;
+      var list = sheetContent(command)?.listViewModel?.listItems;
+      var selected = item?.selectionText?.content?.trim();
+      if (!list || !selected) continue;
+      var labels = list.map(o => o.listItemViewModel?.title?.content?.trim());
+      var checked = list.filter(o => o.listItemViewModel?.isSelected);
+      if (checked.length === 1 && checked[0].listItemViewModel.title.content.trim() === selected &&
+          labels.every(Boolean) && new Set(labels).size === labels.length) return { selected, labels };
+    }
+    return null;
+  }
+
+  // 切轨只操作本次打开的转写设置，等菜单和正文都切换后才读时间轴。
+  async function switchTranscript(panel, id, menu, name) {
+    var sheet = 'yt-sheet-view-model';
+    var visible = () => Array.from(document.querySelectorAll(sheet)).filter(s => s.offsetHeight);
+    var button = panel.querySelector('#action-button button');
+    if (!button || visible().length || !menu.labels.includes(name)) return false;
+    var before = panel.data.content;
+    button.click();
+    var step = 0;
+    for (var i = 0; i < 45 && videoId() === id; ++i) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (videoId() !== id || !panel.isConnected) return false;
+      var sheets = visible();
+      if (step === 2) {
+        if (!sheets.length && panel.data.content !== before && transcriptMenu(panel)?.selected === name) return true;
+      } else if (sheets.length === 1) {
+        if (step === 0) {
+          var language = sheets[0].querySelector('yt-transcript-settings-view-model yt-list-item-view-model');
+          if (!language || !language.textContent.trim().endsWith(menu.selected)) continue;
+          language.click();
+        } else {
+          var items = Array.from(sheets[0].querySelectorAll('yt-list-view-model > yt-list-item-view-model'));
+          if (items.length !== menu.labels.length || !items.every((el, j) =>
+            el.textContent.trim() === menu.labels[j] && !!el.querySelector('input:checked') === (menu.labels[j] === menu.selected))) continue;
+          items[menu.labels.indexOf(name)].click();
+        }
+        ++step;
+      }
+    }
+    // 菜单结构不匹配时只收起本次打开的转写设置。
+    if (videoId() === id && step < 2 && sheets?.length === 1 &&
+        (sheets[0].querySelector('yt-transcript-settings-view-model') ||
+         Array.from(sheets[0].querySelectorAll('yt-list-view-model > yt-list-item-view-model'))
+           .some(el => el.textContent.trim() === name))) {
+      sheets[0].closest('tp-yt-iron-dropdown')?.close?.();
+    }
+    return false;
+  }
+
+  async function readTranscript(id, response, name) {
+    var restore;
     var root, panel, opened = false;
     var selector = 'ytd-engagement-panel-section-list-renderer[target-id="PAmodern_transcript_view"]';
     var duration = Number(response.videoDetails.lengthSeconds) * 1000;
@@ -356,11 +421,18 @@
       for (var i = 0; i < 45 && videoId() === id; ++i) {
         root = document.querySelector('ytd-watch-flexy[video-id="' + id + '"]');
         if (root) {
-          panel = root.querySelector(selector);
-          var cues = transcriptRows(panel, id, duration);
-          if (cues.length) return cues;
           var expanded = root.querySelector('ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]');
+          // 部分页面保留隐藏的旧面板，真正的文稿在没有 target-id 的展开面板中。
+          panel = expanded?.querySelector?.('transcript-segment-view-model') ? expanded : root.querySelector(selector);
+          var cues = transcriptRows(panel, id, duration);
+          var menu = name && transcriptMenu(panel);
+          if (cues.length && (!name || menu?.selected === name)) return cues;
           if (!opened && expanded && expanded !== panel) return [];
+          if (expanded && expanded === panel && menu && cues.length) {
+            restore = menu.selected;
+            if (!await switchTranscript(panel, id, menu, name)) return [];
+            continue;
+          }
           if (!opened && !expanded) {
             var button = root.querySelector('ytd-video-description-transcript-section-renderer button');
             if (button) { opened = true; button.click(); }
@@ -371,6 +443,9 @@
     } catch (_) {
       return [];
     } finally {
+      if (restore && videoId() === id && transcriptMenu(panel)?.selected === name) {
+        await switchTranscript(panel, id, transcriptMenu(panel), restore);
+      }
       if (opened && videoId() === id && panel && panel.getAttribute('visibility') === 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED') {
         var close = panel.querySelector('#visibility-button button');
         if (close) close.click();
@@ -385,10 +460,18 @@
     var response = currentPlayerResponse(id);
     var renderer = captionRenderer(response);
     var tracks = renderer && renderer.captionTracks;
-    if (!tracks || tracks.length !== 1 || !isAsrTrack(tracks[0]) ||
-        !trackLanguageCode(track) || trackLanguageCode(track) !== trackLanguageCode(tracks[0])) return [];
-    if (!transcriptRun || transcriptRun.id !== id || Date.now() >= transcriptRun.until) {
-      transcriptRun = { id: id, until: Date.now() + 15000, promise: readTranscript(id, response) };
+    var code = trackLanguageCode(track);
+    if (!code || !tracks) return [];
+    var matches = tracks.filter(t => isAsrTrack(t) && trackLanguageCode(t) === code);
+    if (matches.length !== 1) return [];
+    var name = tracks.length > 1 ? transcriptName(matches[0]) : '';
+    if (tracks.length > 1 && (!name || tracks.filter(t => transcriptName(t) === name).length !== 1)) return [];
+    // 同一面板的不同语言请求串行执行，相同请求共享结果。
+    var key = JSON.stringify([id, code, name]);
+    if (!transcriptRun || transcriptRun.key !== key || Date.now() >= transcriptRun.until) {
+      var previous = transcriptRun?.promise || Promise.resolve();
+      var promise = previous.then(() => readTranscript(id, response, name)).catch(() => []);
+      transcriptRun = { key, until: Date.now() + 15000, promise };
     }
     return transcriptRun.promise;
   }
