@@ -720,10 +720,7 @@ void main() {
       final Directory bookDir = Directory(
         rootRegistry.localPathOrEmpty(row.extractDir),
       );
-      final List<String> files = <String>[
-        for (final FileSystemEntity entity in bookDir.listSync(recursive: true))
-          if (entity is File) p.basename(entity.path),
-      ];
+      final List<String> files = _listExtractedFileNames(bookDir);
       expect(files, containsAll(<String>['001.png', '002.png']));
       expect(files, isNot(contains('notes.txt')));
     });
@@ -1124,12 +1121,9 @@ void main() {
           expect(block.linesCoords, isNotNull);
 
           final EpubBookRow row = (await db.getEpubBook(key))!;
-          final List<String> bookFiles = <String>[
-            for (final FileSystemEntity e in Directory(
-              rootRegistry.localPathOrEmpty(row.extractDir),
-            ).listSync(recursive: true))
-              if (e is File) p.basename(e.path),
-          ];
+          final List<String> bookFiles = _listExtractedFileNames(
+            Directory(rootRegistry.localPathOrEmpty(row.extractDir)),
+          );
           expect(bookFiles, isNot(contains('notes.txt')));
           expect(_mangaStagingDirs(app), isEmpty);
         },
@@ -1838,3 +1832,8 @@ final class _AnswerPasswords implements ArchivePasswordProvider {
   @override
   Future<String?> remembered(String fingerprint) async => null;
 }
+
+List<String> _listExtractedFileNames(Directory bookDir) => <String>[
+  for (final FileSystemEntity entity in bookDir.listSync(recursive: true))
+    if (entity is File) p.basename(entity.path),
+];
