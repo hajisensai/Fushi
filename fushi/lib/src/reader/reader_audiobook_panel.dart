@@ -12,6 +12,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,6 +30,7 @@ import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
     show JumpProgressMarksPainter;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_row_selector.dart';
 import 'package:fushi/src/utils/components/nsfw_cover_blur.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -152,6 +154,8 @@ class ReaderAudiobookPanel extends StatefulWidget {
   State<ReaderAudiobookPanel> createState() => _ReaderAudiobookPanelState();
 }
 
+typedef _JumpMarks = ({List<double> back, List<double> forward});
+
 class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
     with StateResourceScope<ReaderAudiobookPanel> {
   /// 正在拖整书进度条时手指所在的位置（毫秒）；没在拖为 null。
@@ -168,19 +172,116 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
   bool _routeSettled = true;
   Animation<double>? _routeAnimation;
 
+  /// BUG-6400：一只钟通知当前句、时间轴和概览数字。各处只订阅要显示的值，
+  /// 没变就不请帧。暂停时仍需观察外部 seek、跳转记录、晚到的时长和 TTS 状态。
+  final FushiRowSignal _clock = FushiRowSignal();
+  bool _tickerEnabled = false;
+  bool _checkTimeline = false;
+  Record? _panelInputs;
+  int _positionMs = 0;
+  List<int?> _starts = const <int?>[];
+  List<File> _sourceFiles = const <File>[];
+  _JumpMarks _marks = (back: const <double>[], forward: const <double>[]);
+
+  /// 汇点：概览三格与时间轴的刷新判据用同一时刻的显示位置，避免各取一次跨过秒界。
+  void _samplePosition(AudiobookPlayerController? ctrl) {
+    _positionMs = ctrl?.globalPosition.sinkMs ?? 0;
+  }
+
+  /// 这些变化会改变进度分母、章节列表、倍速控件或来源卡。控制器不为所有变化
+  /// 发通知（例如整书 cue 换代），沿用秒级采样。来源文件列表可就地修改；
+  /// TTS 只显示声音和等待状态，不遍历它每句一个的音频文件。
+  Record _inputs(AudiobookPlayerController ctrl) {
+    final TtsReadAlong? tts = TtsReadAlong.forController(ctrl);
+    final List<File> files = tts == null ? ctrl.audioFiles : const <File>[];
+    if (!listEquals(files, _sourceFiles)) _sourceFiles = List<File>.of(files);
+    return (
+      duration: ctrl.totalDuration,
+      cues: ctrl.allBookCuesSnapshot,
+      hasChapterCues: ctrl.chapterCuesSnapshot.isNotEmpty,
+      speed: ctrl.selectedSpeed,
+      files: _sourceFiles,
+      alignment: tts == null ? ctrl.audiobook?.alignmentPath : null,
+      voice: tts?.preset,
+      waiting: tts?.isWaitingForCurrent,
+    );
+  }
+
+  _JumpMarks _readMarks() {
+    final _JumpMarks next =
+        widget.jumpMarks?.call() ??
+        (back: const <double>[], forward: const <double>[]);
+    // 跳转记录回调每次可给出新列表。值没变就保留身份，暂停时不为同一组刻度请帧。
+    if (!listEquals(next.back, _marks.back) ||
+        !listEquals(next.forward, _marks.forward)) {
+      _marks = (
+        back: List<double>.of(next.back),
+        forward: List<double>.of(next.forward),
+      );
+    }
+    return _marks;
+  }
+
+  void _onControllerChanged() {
+    // TTS refreshCueTimings 会原地校正 cue；即使全书总长没变，中间章节仍可能移动。
+    _checkTimeline = true;
+  }
+
+  bool _startsChanged(AudiobookPlayerController ctrl) {
+    if (_starts.length != widget.toc.length) return true;
+    for (int i = 0; i < _starts.length; i++) {
+      if (_entryStartMs(ctrl, i) != _starts[i]) return true;
+    }
+    return false;
+  }
+
+  void _tick(Timer _) {
+    final AudiobookPlayerController? ctrl = widget.controller;
+    if (ctrl == null) return;
+    final bool check = _checkTimeline;
+    _checkTimeline = false;
+    if (_panelInputs != _inputs(ctrl) || (check && _startsChanged(ctrl))) {
+      setState(() {});
+    } else {
+      _samplePosition(ctrl);
+      _clock.notify();
+    }
+  }
+
+  void _syncTimer() {
+    if (!_tickerEnabled || widget.controller == null) {
+      releaseSlot(#ticker);
+      return;
+    }
+    ownTimer(Timer.periodic(widget.tick, _tick), slot: #ticker);
+  }
+
   @override
   void initState() {
     super.initState();
-    ownTimer(
-      Timer.periodic(widget.tick, (_) {
-        if (mounted) setState(() {});
-      }),
-    );
+    onTeardown(_clock.dispose);
+    listenTo(widget.controller, _onControllerChanged, slot: #controller);
+  }
+
+  @override
+  void didUpdateWidget(ReaderAudiobookPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final bool changed = oldWidget.controller != widget.controller;
+    if (changed) {
+      _dragMs = null;
+      listenTo(widget.controller, _onControllerChanged, slot: #controller);
+    }
+    if (changed || oldWidget.tick != widget.tick) _syncTimer();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final bool enabled = TickerMode.valuesOf(context).enabled;
+    if (enabled != _tickerEnabled) {
+      _tickerEnabled = enabled;
+      _syncTimer();
+    }
     final Animation<double>? anim = ModalRoute.of(context)?.animation;
     if (identical(anim, _routeAnimation)) return;
     releaseSlot(#routeStatus);
@@ -213,7 +314,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
   static String _formatDuration(Duration d) => FushiTimeFormat.clockPadded(d);
 
   /// 目录各项的音频起点 cue（下标 = 目录下标），按 cue 列表与目录的身份失效：带锚点的
-  /// 条目要按锚点逐句换算偏移，面板每秒 tick 重建，不能每次重算。
+  /// 条目要按锚点逐句换算偏移，时间轴校正与面板重建时不能每次重算。
   List<AudioCue?> _entryStartCues = const <AudioCue?>[];
   Object? _entryStartCuesSource;
   Object? _entryStartCuesToc;
@@ -254,6 +355,14 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final AudiobookPlayerController? ctrl = widget.controller;
+    _panelInputs = ctrl == null ? null : _inputs(ctrl);
+    _samplePosition(ctrl);
+    _checkTimeline = false;
+    // 进度刻度与章节列表用同一份起点，走时和拖动都不重扫目录。
+    _starts = <int?>[
+      for (int i = 0; i < widget.toc.length; i++)
+        if (ctrl == null) null else _entryStartMs(ctrl, i),
+    ];
     final List<Widget> head = <Widget>[
       readerPanelStagger(0, _buildHero(theme, ctrl)),
       const SizedBox(height: 12),
@@ -350,7 +459,6 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
         ),
       );
     }
-    final String cueText = ctrl.currentCue?.text.trim() ?? '';
     return ReaderPanelCard(
       key: const ValueKey<String>('fushi_audiobook_now_playing'),
       tone: tone,
@@ -419,29 +527,40 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
                         ),
                       ),
                     const SizedBox(height: 4),
-                    AnimatedSwitcher(
-                      duration: fushiMotionDuration(context, FushiMotion.short),
-                      switchInCurve: FushiMotion.enter,
-                      switchOutCurve: FushiMotion.exit,
-                      layoutBuilder: (Widget? current, List<Widget> previous) =>
-                          Stack(
-                            alignment: AlignmentDirectional.topStart,
-                            children: <Widget>[
-                              ...previous,
-                              if (current != null) current,
-                            ],
+                    FushiRowSelector<String>(
+                      changes: _clock,
+                      select: () => ctrl.currentCue?.text.trim() ?? '',
+                      builder: (BuildContext context, String cueText) =>
+                          AnimatedSwitcher(
+                            duration: fushiMotionDuration(
+                              context,
+                              FushiMotion.short,
+                            ),
+                            switchInCurve: FushiMotion.enter,
+                            switchOutCurve: FushiMotion.exit,
+                            layoutBuilder:
+                                (Widget? current, List<Widget> previous) =>
+                                    Stack(
+                                      alignment: AlignmentDirectional.topStart,
+                                      children: <Widget>[
+                                        ...previous,
+                                        if (current != null) current,
+                                      ],
+                                    ),
+                            child: Text(
+                              cueText.isEmpty ? widget.title : cueText,
+                              key: ValueKey<String>(
+                                'fushi_audiobook_cue_$cueText',
+                              ),
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: fg,
+                                fontWeight: FontWeight.w600,
+                                height: 1.4,
+                              ),
+                            ),
                           ),
-                      child: Text(
-                        cueText.isEmpty ? widget.title : cueText,
-                        key: ValueKey<String>('fushi_audiobook_cue_$cueText'),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: fg,
-                          fontWeight: FontWeight.w600,
-                          height: 1.4,
-                        ),
-                      ),
                     ),
                   ],
                 ),
@@ -455,14 +574,15 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
     );
   }
 
-  /// **全书**进度条（[AudiobookPlayerController.globalPosition] /
-  /// [AudiobookPlayerController.totalDuration]，拖动经 `seekGlobalMs` 跨文件定位，
-  /// 松手才 seek）+ 大号当前时间 / 总时长 + 「-10s / 上一句 / 播放 / 下一句 / +10s」
-  /// + 倍速 / 跟随。
-  Widget _buildTransport(
+  /// 整书进度条与时间。拖动只刷新本段，松手才跨文件 seek。概览始终显示实际播放位置。
+  Widget _buildProgress(
     ThemeData theme,
     AudiobookPlayerController ctrl,
     Color fg,
+    List<double> ticks,
+    _JumpMarks jumps,
+    StateSetter update,
+    Widget jumpActions,
   ) {
     final Duration dur = ctrl.totalDuration;
     final int durMs = dur.inMilliseconds;
@@ -473,18 +593,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
     final double value = durMs > 0
         ? (pos.inMilliseconds / durMs).clamp(0.0, 1.0)
         : 0.0;
-    final List<double> ticks = <double>[
-      if (durMs > 0)
-        for (int i = 0; i < widget.toc.length; i++)
-          if (_entryStartMs(ctrl, i) case final int ms
-              when ms > 0 && ms < durMs)
-            ms / durMs,
-    ];
-    final ({List<double> back, List<double> forward}) jumps =
-        widget.jumpMarks?.call() ??
-        (back: const <double>[], forward: const <double>[]);
     final ColorScheme scheme = theme.colorScheme;
-    final ButtonStyle flat = IconButton.styleFrom(foregroundColor: fg);
     Widget slider(SliderThemeData data, {required bool? year2023}) =>
         SliderTheme(
           data: data,
@@ -495,14 +604,14 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
             year2023: year2023,
             label: _formatDuration(pos),
             onChangeStart: durMs > 0
-                ? (double v) => setState(() => _dragMs = (v * durMs).round())
+                ? (double v) => update(() => _dragMs = (v * durMs).round())
                 : null,
             onChanged: durMs > 0
-                ? (double v) => setState(() => _dragMs = (v * durMs).round())
+                ? (double v) => update(() => _dragMs = (v * durMs).round())
                 : null,
             onChangeEnd: durMs > 0
                 ? (double v) {
-                    setState(() => _dragMs = null);
+                    update(() => _dragMs = null);
                     unawaited(ctrl.seekGlobalMs((v * durMs).round()));
                   }
                 : null,
@@ -583,7 +692,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
                 ),
               ),
               const SizedBox(width: 8),
-              AudiobookJumpActions(controller: ctrl, color: fg),
+              jumpActions,
               // 右端：剩余（-m:ss，按原速）在上、总时长在下。
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -614,6 +723,49 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTransport(
+    ThemeData theme,
+    AudiobookPlayerController ctrl,
+    Color fg,
+  ) {
+    final int durMs = ctrl.totalDuration.inMilliseconds;
+    final List<double> ticks = <double>[
+      if (durMs > 0)
+        for (final int? ms in _starts)
+          if (ms != null && ms > 0 && ms < durMs) ms / durMs,
+    ];
+    final Widget jumpActions = AudiobookJumpActions(
+      controller: ctrl,
+      color: fg,
+    );
+    final ButtonStyle flat = IconButton.styleFrom(foregroundColor: fg);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        FushiRowSelector<({int ms, _JumpMarks marks})>(
+          changes: _clock,
+          // 拖动时滑块只跟手指，概览继续走。跳转记录在暂停时也可能变化。
+          select: () => (ms: _dragMs ?? _positionMs, marks: _readMarks()),
+          builder:
+              (BuildContext context, ({int ms, _JumpMarks marks}) progress) =>
+                  StatefulBuilder(
+                    builder: (BuildContext context, StateSetter update) =>
+                        _buildProgress(
+                          theme,
+                          ctrl,
+                          fg,
+                          ticks,
+                          progress.marks,
+                          update,
+                          jumpActions,
+                        ),
+                  ),
         ),
         const SizedBox(height: 4),
         // 五颗传输键（含 80 的播放 FAB）自然宽约 300：窄面板里整排等比缩小，
@@ -977,60 +1129,74 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
     AudiobookPlayerController ctrl, {
     required int? chapterEndMs,
   }) {
-    // 汇点：概览卡的剩余时长（显示）。
-    final int posMs = ctrl.globalPosition.sinkMs;
     final int durMs = ctrl.totalDuration.inMilliseconds;
     final double speed = ctrl.selectedSpeed > 0 ? ctrl.selectedSpeed : 1.0;
-    final int leftMs = durMs > posMs ? ((durMs - posMs) / speed).round() : 0;
-    final int? chapterLeftMs = chapterEndMs != null && chapterEndMs > posMs
-        ? ((chapterEndMs - posMs) / speed).round()
-        : null;
-    final List<Widget> stats = <Widget>[
+    double leftMs(int endMs) => endMs > _positionMs
+        ? ((endMs - _positionMs) / speed).roundToDouble()
+        : 0;
+    final List<Widget> bookStats = <Widget>[
       _OverviewStat(
         key: const ValueKey<String>('fushi_audiobook_overview_listened'),
         icon: FushiIcons.history,
-        target: durMs > 0 ? (posMs / durMs * 100).clamp(0, 100).toDouble() : 0,
+        changes: _clock,
+        target: () => durMs > 0
+            ? (_positionMs / durMs * 100).clamp(0, 100).toDouble()
+            : 0,
         format: (double v) => durMs > 0 ? '${v.toStringAsFixed(1)}%' : '—',
         label: t.reader_audiobook_overview_listened,
       ),
       _OverviewStat(
         key: const ValueKey<String>('fushi_audiobook_overview_left'),
         icon: FushiIcons.timer,
-        target: leftMs.toDouble(),
+        changes: _clock,
+        target: () => leftMs(durMs),
         format: _formatMsValue,
         label:
             '${t.reader_audiobook_overview_left} · '
             '${AudiobookSpeedSlider.format(speed)}',
       ),
-      if (chapterLeftMs != null)
-        _OverviewStat(
-          key: const ValueKey<String>('fushi_audiobook_overview_chapter_left'),
-          icon: FushiIcons.bulletList,
-          target: chapterLeftMs.toDouble(),
-          format: _formatMsValue,
-          label: t.reader_audiobook_overview_chapter_left,
-        ),
     ];
     return ReaderPanelCard(
       key: const ValueKey<String>('fushi_audiobook_overview_card'),
       padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          if (constraints.maxWidth >= 360) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                for (final Widget w in stats) Expanded(child: w),
-              ],
-            );
-          }
-          final double cell = (constraints.maxWidth - 8) / 2;
-          return Wrap(
-            spacing: 8,
-            runSpacing: 14,
-            children: <Widget>[
-              for (final Widget w in stats) SizedBox(width: cell, child: w),
-            ],
+      // 只在跨过章末（含往回 seek）时增减一格。走时只让各格里的数字补间。
+      child: FushiRowSelector<bool>(
+        changes: _clock,
+        select: () => chapterEndMs != null && chapterEndMs > _positionMs,
+        builder: (BuildContext context, bool showChapter) {
+          final List<Widget> stats = <Widget>[
+            ...bookStats,
+            if (showChapter && chapterEndMs != null)
+              _OverviewStat(
+                key: const ValueKey<String>(
+                  'fushi_audiobook_overview_chapter_left',
+                ),
+                icon: FushiIcons.bulletList,
+                changes: _clock,
+                target: () => leftMs(chapterEndMs),
+                format: _formatMsValue,
+                label: t.reader_audiobook_overview_chapter_left,
+              ),
+          ];
+          return LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              if (constraints.maxWidth >= 360) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    for (final Widget w in stats) Expanded(child: w),
+                  ],
+                );
+              }
+              final double cell = (constraints.maxWidth - 8) / 2;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 14,
+                children: <Widget>[
+                  for (final Widget w in stats) SizedBox(width: cell, child: w),
+                ],
+              );
+            },
           );
         },
       ),
@@ -1054,10 +1220,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
         ) ??
         -1;
     final int totalMs = ctrl?.totalDuration.inMilliseconds ?? 0;
-    final List<int?> starts = <int?>[
-      for (int i = 0; i < widget.toc.length; i++)
-        if (ctrl == null) null else _entryStartMs(ctrl, i),
-    ];
+    final List<int?> starts = _starts;
     int? durationFor(int i) {
       final int? start = starts[i];
       if (start == null) return null;
@@ -1498,6 +1661,7 @@ class _OverviewStat extends StatelessWidget {
   const _OverviewStat({
     super.key,
     required this.icon,
+    required this.changes,
     required this.target,
     required this.format,
     required this.label,
@@ -1506,7 +1670,8 @@ class _OverviewStat extends StatelessWidget {
   final IconData icon;
 
   /// 数值目标；首次出现从 0 计数到它（count-up），之后变化从当前值补间过去。
-  final double target;
+  final double Function() target;
+  final Listenable changes;
   final String Function(double) format;
   final String label;
 
@@ -1529,22 +1694,31 @@ class _OverviewStat extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: AlignmentDirectional.centerStart,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween<double>(begin: 0, end: target),
-              duration: fushiMotionDuration(context, FushiMotion.long * 2),
-              curve: FushiMotion.standard,
-              builder: (BuildContext context, double v, Widget? _) => Text(
-                format(v),
-                maxLines: 1,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  color: fg,
-                  fontWeight: FontWeight.w700,
-                  height: 1.2,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
-                ),
-              ),
+            child: FushiRowSelector<double>(
+              changes: changes,
+              select: target,
+              builder: (BuildContext context, double value) =>
+                  TweenAnimationBuilder<double>(
+                    tween: Tween<double>(begin: 0, end: value),
+                    duration: fushiMotionDuration(
+                      context,
+                      FushiMotion.long * 2,
+                    ),
+                    curve: FushiMotion.standard,
+                    builder: (BuildContext context, double v, Widget? _) =>
+                        Text(
+                          format(v),
+                          maxLines: 1,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            color: fg,
+                            fontWeight: FontWeight.w700,
+                            height: 1.2,
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                  ),
             ),
           ),
           const SizedBox(height: 4),
