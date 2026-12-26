@@ -215,14 +215,14 @@ class MineNoticeController extends ChangeNotifier {
 
   final List<MineNoticeEntry> _entries = <MineNoticeEntry>[];
   int _nextId = 0;
-  bool _paused = false;
+  final Set<Object> _pauseSources = <Object>{};
   bool _disposed = false;
 
   List<MineNoticeEntry> get entries =>
       List<MineNoticeEntry>.unmodifiable(_entries);
 
   bool get isEmpty => _entries.isEmpty;
-  bool get paused => _paused;
+  bool get paused => _pauseSources.isNotEmpty;
 
   /// 显示一条结果。非「处理中」的结果优先替换一张正在「处理中」的卡（同词优先，
   /// 否则最近的那张）——同一张卡原地变成结果。返回这张卡的 id。
@@ -280,9 +280,18 @@ class MineNoticeController extends ChangeNotifier {
   }
 
   /// 悬停 / 键盘聚焦在卡上：全部停表；离开时各卡从剩余时长接着走。
-  set paused(bool value) {
-    if (_paused == value) return;
-    _paused = value;
+  set paused(bool value) => _setPaused(this, value);
+
+  // 窗口与全屏可共用一条队列。旧浮层卸载时只放开自己的暂停，不能覆盖新浮层的悬停。
+  void _setPaused(Object source, bool value) {
+    if (_disposed) return;
+    final bool wasPaused = paused;
+    if (value) {
+      _pauseSources.add(source);
+    } else {
+      _pauseSources.remove(source);
+    }
+    if (wasPaused == paused) return;
     for (final MineNoticeEntry e in _entries) {
       if (value) {
         _pause(e);
@@ -312,7 +321,7 @@ class MineNoticeController extends ChangeNotifier {
   void _startTimer(MineNoticeEntry e, Duration duration) {
     e._timer?.cancel();
     e._remaining = duration;
-    if (_paused || e.expanded) {
+    if (paused || e.expanded) {
       e._timer = null;
       e._startedAt = null;
       return;
@@ -351,6 +360,7 @@ class MineNoticeController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _pauseSources.clear();
     for (final MineNoticeEntry e in _entries) {
       e._timer?.cancel();
     }
@@ -396,35 +406,54 @@ class _FushiMineNoticeStackState extends State<FushiMineNoticeStack>
   bool _hovering = false;
   bool _focused = false;
   bool _pinnedOpen = false;
+  late Object _pauseSource;
 
   MineNoticeController get _c => widget.controller;
 
   void _syncPause() {
-    _c.paused =
-        _hovering ||
-        _focused ||
-        _pinnedOpen ||
-        _c.entries.any((MineNoticeEntry e) => e.expanded);
+    _c._setPaused(
+      _pauseSource,
+      _hovering ||
+          _focused ||
+          _pinnedOpen ||
+          _c.entries.any((MineNoticeEntry e) => e.expanded),
+    );
+  }
+
+  void _bindController() {
+    final MineNoticeController controller = _c;
+    final Object source = _pauseSource = Object();
+    listenTo(controller, _onChanged, slot: #controller);
+    // 整个浮层被卸载时不会有 MouseRegion.onExit，等树解锁再通知剩余宿主。
+    onTeardown(() {
+      scheduleMicrotask(() => controller._setPaused(source, false));
+    }, slot: #pause);
   }
 
   @override
   void initState() {
     super.initState();
-    listenTo(_c, _onChanged, slot: #controller);
+    _bindController();
   }
 
   @override
   void didUpdateWidget(FushiMineNoticeStack oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      listenTo(widget.controller, _onChanged, slot: #controller);
+      _pinnedOpen = false;
+      _bindController();
+      // 同一个 MouseRegion 换了队列，鼠标仍在原地时不会再触发 onEnter。
+      schedulePostFrame((_) => _syncPause());
     }
   }
 
   void _onChanged() {
     if (!mounted) return;
     // 只剩一张时展开没有意义，收回。
-    if (_c.entries.length <= 1) _pinnedOpen = false;
+    if (_c.isEmpty || (_c.entries.length <= 1 && _pinnedOpen)) {
+      _pinnedOpen = false;
+      _syncPause();
+    }
     setState(() {});
   }
 
@@ -466,12 +495,13 @@ class _FushiMineNoticeStackState extends State<FushiMineNoticeStack>
   @override
   Widget build(BuildContext context) {
     final List<MineNoticeEntry> entries = _c.entries;
-    if (entries.isEmpty) return const SizedBox.shrink();
     final bool expanded = entries.length > 1 && (_hovering || _pinnedOpen);
-    final Widget content = expanded
-        ? _buildList(context, entries)
-        : _buildCollapsed(context, entries);
+    // 撤销最后一张时保持 MouseRegion 和 Focus 挂载，内容缩空才会收到离开和失焦。
+    // 直接卸载 MouseRegion 会把暂停留给下一张卡。
     return MouseRegion(
+      hitTestBehavior: entries.isEmpty
+          ? HitTestBehavior.deferToChild
+          : HitTestBehavior.opaque,
       onEnter: (_) {
         _hovering = true;
         _syncPause();
@@ -489,16 +519,20 @@ class _FushiMineNoticeStackState extends State<FushiMineNoticeStack>
           _focused = focused;
           _syncPause();
         },
-        child: FushiAnimatedSize(
-          duration: fushiMotionDuration(context, FushiMotion.medium),
-          curve: FushiMotion.standard,
-          // 卡片贴在起始侧（左下 / 视频左上，RTL 镜像）：展开 / 收起时起始边不动
-          // （反馈 RZpvO4Dl3y）。
-          alignment: widget.anchor == MineNoticeStackAnchor.bottom
-              ? AlignmentDirectional.bottomStart
-              : AlignmentDirectional.topStart,
-          child: content,
-        ),
+        child: entries.isEmpty
+            ? const SizedBox.shrink()
+            : FushiAnimatedSize(
+                duration: fushiMotionDuration(context, FushiMotion.medium),
+                curve: FushiMotion.standard,
+                // 卡片贴在起始侧（左下 / 视频左上，RTL 镜像）：展开 / 收起时起始边不动
+                // （反馈 RZpvO4Dl3y）。
+                alignment: widget.anchor == MineNoticeStackAnchor.bottom
+                    ? AlignmentDirectional.bottomStart
+                    : AlignmentDirectional.topStart,
+                child: expanded
+                    ? _buildList(context, entries)
+                    : _buildCollapsed(context, entries),
+              ),
       ),
     );
   }

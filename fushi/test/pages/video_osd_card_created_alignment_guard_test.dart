@@ -67,6 +67,16 @@ void main() {
     final String follow = _section(src, 'Widget _followTopChrome(');
     expect(follow.contains('_videoControlsVisible'), isTrue);
     expect(follow.contains('_videoControlsTransitionDuration'), isTrue);
+    expect(follow, contains('VideoTopChromeFollower('));
+    expect(follow, contains('holdControls: _holdTopChrome'));
+    final String hold = _section(src, 'VoidCallback _holdTopChrome(');
+    expect(hold, contains('_topChromeHolds.add(owner)'));
+    expect(hold, contains('_topChromeHolds.remove(owner)'));
+    expect(hold, contains('_pokeControlsVisible()'));
+    expect(
+      _section(src, 'void _syncControlsHold('),
+      contains('_topChromeHolds.isNotEmpty'),
+    );
     final String inset = _section(src, 'double _videoTopChromeInset(');
     expect(inset.contains('noticeTopOffset('), isTrue);
     expect(inset.contains('presence: presence'), isTrue);
