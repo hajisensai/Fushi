@@ -38,6 +38,7 @@ import 'package:fushi/src/models/home_tab.dart' show homeShellTabNotifier;
 import 'package:fushi/src/pages/base_module_tab_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
 import 'package:flutter/foundation.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dart';
 import 'package:fushi/src/pages/implementations/collection_management_page.dart';
@@ -893,6 +894,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   List<RemoteVideoInfo>? _mirrorMemoRemote;
   Map<String, int>? _mirrorMemoCollections;
   Map<String, int>? _mirrorMemoSeasons;
+  VideoEpisodeAssignments? _mirrorMemoDirectorySeasons;
   Set<String> _mirrorMemo = const <String>{};
 
   /// 条目自动刮削调度器（懒建，随页面 dispose 停）。见 [_maybeAutoScrape]。
@@ -2637,20 +2639,25 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         state?.videos ?? const <RemoteVideoInfo>[];
     final Map<String, int> collections = _primaryCollectionByEntry;
     final Map<String, int> seasons = _scrapeMaps.scrapedSeasonByUid;
+    final VideoEpisodeAssignments directorySeasons =
+        _scrapeMaps.directorySeasons;
     if (identical(local, _mirrorMemoLocal) &&
         identical(remote, _mirrorMemoRemote) &&
         identical(collections, _mirrorMemoCollections) &&
-        identical(seasons, _mirrorMemoSeasons)) {
+        identical(seasons, _mirrorMemoSeasons) &&
+        identical(directorySeasons, _mirrorMemoDirectorySeasons)) {
       return _mirrorMemo;
     }
     _mirrorMemoLocal = local;
     _mirrorMemoRemote = remote;
     _mirrorMemoCollections = collections;
     _mirrorMemoSeasons = seasons;
+    _mirrorMemoDirectorySeasons = directorySeasons;
     return _mirrorMemo = remoteEpisodesMirroredLocally(
       local: local,
       remote: remote,
       scrapedSeasons: seasons,
+      directorySeasons: directorySeasons,
       collectionOfEntry: (String entryKey) =>
           collections[MediaKind.video.compositeKey(entryKey)],
     );
@@ -6620,6 +6627,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                       local: all,
                       primaryCollectionByEntry: _primaryCollectionByEntry,
                       scrapedSeasons: _scrapeMaps.scrapedSeasonByUid,
+                      directorySeasons: _scrapeMaps.directorySeasons,
                       visibility: MediaVisibility.of(context),
                       showRemoteEntries: showRemoteEntries,
                     );
@@ -11944,6 +11952,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 分季与合集详情页同口径（手动分栏 / 手动季集指定优先）。
     final Map<String, String> sectionKeys =
         await loadCollectionSubtitleSectionKeys(db, members);
+    final Map<String, int> directorySeasons = await assignedDirectorySeasonsOf(
+      db,
+      members,
+    );
     if (!mounted) return;
     if (members.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -11961,6 +11973,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         collection: fresh,
         members: members,
         sectionKeys: sectionKeys,
+        directorySeasons: directorySeasons,
       ),
       initialScope: SubtitleWorkbenchScope.collection,
     );

@@ -209,6 +209,8 @@ int subtitleDirectoryEpisodeCount(List<String> fileNames) {
 ///    兄弟差分补齐（`1.ass … 12.ass` 这类不补零的命名，[parsedEpisodeNumbersOf]）。
 ///    集号相同、且两边季号都已知时季号也相同的才算候选。
 ///    [videoSeason] 是核对过的季号（刮削绑定），路径上没有明写季号时用它。
+///    [directorySeason] 是用户给视频所在目录指定的季号（`assignedDirectorySeasonsOf`），压过
+///    其余；没有为 null。
 /// 3. 候选按优先级分层，取最高一层：与 [templateFileName]（用户在这个文件夹里选过的
 ///    那份）骨架相同 > 与它语言标记相同 > 带学习语言 [langCode] 标记 > 无标记 >
 ///    其它语言。最高层里若不止一份不同的字幕（stem 或语言标记不同：不同字幕组 /
@@ -220,16 +222,23 @@ SubtitleDirectoryMatch matchEpisodeSubtitleInDirectory({
   required String langCode,
   String? templateFileName,
   int? videoSeason,
+  required int? directorySeason,
 }) {
-  final VideoNameInfo video = parseVideoPath(videoPath);
+  final VideoNameInfo video = parseVideoPath(
+    videoPath,
+    directorySeason: directorySeason,
+  );
   final int? episode = video.episode;
   if (episode == null || episode <= 0) {
     return const SubtitleDirectoryMatch.noEpisodeNumber();
   }
 
-  // 明写的 > 核对过的 > 路径上没核对过的线索。
+  // 用户给目录指定的 > 明写的 > 核对过的 > 路径上没核对过的线索。
   final int? season =
-      localEpisodeOfPath(videoPath)?.statedSeason ??
+      localEpisodeOfPath(
+        videoPath,
+        directorySeason: directorySeason,
+      )?.statedSeason ??
       videoSeason ??
       video.season;
 

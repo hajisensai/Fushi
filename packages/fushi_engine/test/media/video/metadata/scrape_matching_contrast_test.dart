@@ -21,6 +21,7 @@ import 'package:fushi_engine/media/video/metadata/anidb_udp_file_client.dart';
 import 'package:fushi_engine/media/video/metadata/anime_episode_relations.dart';
 import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
 import 'package:fushi_engine/media/video/metadata/anime_offline_identity_resolver.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
@@ -46,6 +47,7 @@ import 'package:test/test.dart';
 import 'scrape_matching_contrast_expected.dart';
 import 'scrape_season_matrix_baseline.dart';
 
+part 'scrape_directory_season.part.dart';
 part 'scrape_season_evidence_matrix.part.dart';
 part 'scrape_season_invariants.part.dart';
 part 'scrape_trailing_number.part.dart';
@@ -74,6 +76,7 @@ void main() {
   setUp(() async => h = await _Harness.create());
   tearDown(() => h.dispose());
 
+  _directorySeasonTests(() => h);
   _seasonEvidenceMatrix(() => h);
   _seasonInvariants(() => h);
   _lockedInvariants(() => h);

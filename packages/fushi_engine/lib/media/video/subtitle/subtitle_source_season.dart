@@ -55,17 +55,25 @@ Set<int> subtitleNameNumbers(
 typedef VideoSubtitleTerms = ({String series, int? season});
 
 /// 本地视频 [videoPath] 搜字幕用的作品名与季号。[bound] 是刮削绑到的 (季, 集)，没绑过为 null。
-/// 纯函数。
+/// [directorySeason] 是用户给所在目录指定的季号（`assignedDirectorySeasonsOf`），压过其余；没有
+/// 为 null。纯函数。
 ///
 /// 作品名末尾的裸数字是不是季号看绑定：绑在那一季的就是；绑在别的季的同一集，说明数字是作品
 /// 名（`Babylon 5 - 01` 在第 1 季），名字要带着它搜。没绑过、或集号对不上（资料另有一套编号）
 /// 时季号留空，名字照样带着数字，免得搜到去掉数字的另一部。
-VideoSubtitleTerms videoSubtitleTerms(String videoPath, {(int, int)? bound}) {
+VideoSubtitleTerms videoSubtitleTerms(
+  String videoPath, {
+  required int? directorySeason,
+  (int, int)? bound,
+}) {
   final VideoNameInfo info = parseVideoFilename(p.basename(videoPath));
   final int? number = info.trailingSeason;
-  if (number == null) return (series: info.series, season: info.season);
+  if (number == null) {
+    return (series: info.series, season: directorySeason ?? info.season);
+  }
   final int? season =
-      localEpisodeOfPath(videoPath)?.statedSeason ??
+      directorySeason ??
+      localEpisodeOfPath(videoPath, directorySeason: null)?.statedSeason ??
       (bound != null && bound.$2 == info.episode ? bound.$1 : null);
   return (
     series: season == number ? info.series : info.numberedSeries,

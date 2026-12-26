@@ -156,8 +156,8 @@ void main() {
   });
 
   test('前提：成员键解得出集号，且字典序与集号序不同', () {
-    expect(parseVideoPath(_uid(10)).episode, 10);
-    expect(parseVideoPath(_uid(10)).season, 1);
+    expect(parseVideoPath(_uid(10), directorySeason: null).episode, 10);
+    expect(parseVideoPath(_uid(10), directorySeason: null).season, 1);
     expect(List<String>.of(_episodeOrder)..sort(), isNot(_episodeOrder));
   });
 

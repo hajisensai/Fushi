@@ -1411,6 +1411,21 @@ mixin _FushiDbVideoDomain
   ) async {
     final Map<String, VideoEpisodeBindingOverrideRow> pins =
         await getVideoEpisodeBindingOverrides(bookUids);
+    return _resolvedVideoPins(pins);
+  }
+
+  /// 全库配对时只读有指定的行，不需要枚举全部视频。
+  Future<Map<String, (int, int)>> getAllPinnedVideoEpisodes() async =>
+      _resolvedVideoPins(<String, VideoEpisodeBindingOverrideRow>{
+        for (final VideoEpisodeBindingOverrideRow row in await select(
+          videoEpisodeBindingOverrides,
+        ).get())
+          row.bookUid: row,
+      });
+
+  Future<Map<String, (int, int)>> _resolvedVideoPins(
+    Map<String, VideoEpisodeBindingOverrideRow> pins,
+  ) async {
     if (pins.isEmpty) return const <String, (int, int)>{};
     final Map<String, List<((int, int), String?)>> bound =
         <String, List<((int, int), String?)>>{};
@@ -1780,6 +1795,51 @@ mixin _FushiDbVideoDomain
             .go();
         await _unmarkPinnedEpisodes(bookUid);
       });
+
+  // ── video_directory_seasons（v193）──
+
+  /// 用户给目录指定的全部季号。哪个文件归哪一条由引擎的 `VideoDirectorySeasons` 判，这里
+  /// 不按路径前缀查：同一个目录可能有不止一种库内写法。
+  Future<List<VideoDirectorySeasonRow>> getVideoDirectorySeasons() =>
+      (select(videoDirectorySeasons)
+            ..orderBy(<OrderingTerm Function($VideoDirectorySeasonsTable)>[
+              ($VideoDirectorySeasonsTable t) => OrderingTerm.asc(t.updatedAt),
+              ($VideoDirectorySeasonsTable t) =>
+                  OrderingTerm.asc(t.directoryPath),
+            ]))
+          .get();
+
+  /// 写 / 覆盖 [directory] 的季号。[aliases]：同一个目录已有的别种库内写法，同一事务里清掉。
+  Future<void> setVideoDirectorySeason(
+    StoredPath directory, {
+    required int seasonNumber,
+    Iterable<StoredPath> aliases = const <StoredPath>[],
+  }) => transaction(() async {
+    await clearVideoDirectorySeasons(<StoredPath>[
+      for (final StoredPath alias in aliases)
+        if (alias != directory) alias,
+    ]);
+    await into(videoDirectorySeasons).insertOnConflictUpdate(
+      VideoDirectorySeasonsCompanion.insert(
+        directoryPath: directory,
+        seasonNumber: seasonNumber,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  });
+
+  /// 取消这些目录（按库内写法点名）的季号指定。
+  Future<void> clearVideoDirectorySeasons(
+    Iterable<StoredPath> directories,
+  ) async {
+    for (final StoredPath directory in directories) {
+      await (delete(videoDirectorySeasons)..where(
+            ($VideoDirectorySeasonsTable t) =>
+                t.directoryPath.equalsValue(directory),
+          ))
+          .go();
+    }
+  }
 
   // ── video_collection_section_overrides（v167，拍板台 iR6ccUys9H）──
 

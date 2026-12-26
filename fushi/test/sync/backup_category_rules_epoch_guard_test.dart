@@ -110,7 +110,7 @@ const Map<BackupCategory, _Pinned> _pinned = <BackupCategory, _Pinned>{
     ],
   ),
   BackupCategory.videos: (
-    since: null,
+    since: 193,
     tables: <String>[
       'adaptation_progress_anchors',
       'anidb_file_identities',
@@ -124,6 +124,7 @@ const Map<BackupCategory, _Pinned> _pinned = <BackupCategory, _Pinned>{
       'person_identity_bridges',
       'series',
       'video_collection_section_overrides',
+      'video_directory_seasons',
       'video_episode_binding_overrides',
       'video_metadata_characters',
       'video_metadata_credits',

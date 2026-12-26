@@ -166,14 +166,23 @@ VideoNameInfo _videoNameInfoOf(
 /// 线索在这里不经核对就采纳，所以本函数只给没有刮削结果可问的显示 / 分组用：有结果的先问
 /// 结果（分栏见 `loadCollectionSections`）；要拿季集去绑分集、比对库存的一律用
 /// [localEpisodeOfPath]。
-VideoNameInfo parseVideoPath(String path) {
+///
+/// [directorySeason] 是用户给所在目录指定的季号（`AssignedDirectorySeasons.seasonOf`，没有为
+/// null）：有集号的文件，季号就是它。
+VideoNameInfo parseVideoPath(String path, {required int? directorySeason}) {
   final VideoNameInfo info = _fileNameInfoOf(path);
-  if (info.season != null || info.episode == null) return info;
-  final (:int? stated, :VideoSeasonHint? hint) = _directorySeasonOf(path);
-  final int? season =
-      stated ??
-      info.trailingSeason ??
-      (hint != null && hint.adjacent ? hint.season : null);
+  if (info.episode == null) return info;
+  if (directorySeason == null && info.season != null) return info;
+  final int? season;
+  if (directorySeason != null) {
+    season = directorySeason;
+  } else {
+    final (:int? stated, :VideoSeasonHint? hint) = _directorySeasonOf(path);
+    season =
+        stated ??
+        info.trailingSeason ??
+        (hint != null && hint.adjacent ? hint.season : null);
+  }
   if (season == null) return info;
   return VideoNameInfo(
     series: info.series,
@@ -330,6 +339,9 @@ enum VideoSeasonSource {
   /// 不是从路径解析的：用户指定，或刮削已经折算成卡片编号。
   assigned,
 
+  /// 用户给所在目录指定的季号；集号还是从文件名来的。
+  assignedDirectory,
+
   /// 文件名明写着，或文件名上的线索已经核对确认。
   fileName,
 
@@ -380,6 +392,7 @@ class LocalEpisodeKey {
   /// 有依据的季号；季号是缺省值或未定时为 null。
   int? get statedSeason => switch (source) {
     VideoSeasonSource.assigned ||
+    VideoSeasonSource.assignedDirectory ||
     VideoSeasonSource.fileName ||
     VideoSeasonSource.directory => season,
     VideoSeasonSource.hint || VideoSeasonSource.unspecified => null,
@@ -432,13 +445,24 @@ class LocalEpisodeKey {
 
 /// 从完整路径解析本地文件的 (季, 集) 键；解不出集号返回 null。纯函数，无 IO。
 ///
-/// 季号依次取：文件名明写的 → 目录名明写的 → 缺省第 1 季（还要核对的线索作为
+/// 季号依次取：用户给所在目录指定的（[directorySeason]，`AssignedDirectorySeasons.seasonOf`，
+/// 没有为 null）→ 文件名明写的 → 目录名明写的 → 缺省第 1 季（还要核对的线索作为
 /// [LocalEpisodeKey.hint] 带出来，文件名末尾的裸数字在前、目录上的在后，核对规则见
 /// `judgeVideoSeasons`）。
-LocalEpisodeKey? localEpisodeOfPath(String path) {
+LocalEpisodeKey? localEpisodeOfPath(
+  String path, {
+  required int? directorySeason,
+}) {
   final VideoNameInfo info = _fileNameInfoOf(path);
   final int? episode = info.episode;
   if (episode == null) return null;
+  if (directorySeason != null) {
+    return LocalEpisodeKey(
+      directorySeason,
+      episode,
+      VideoSeasonSource.assignedDirectory,
+    );
+  }
   if (info.season case final int season) {
     return LocalEpisodeKey(season, episode, VideoSeasonSource.fileName);
   }
@@ -519,7 +543,8 @@ String videoWorkRootDirectory(String path) {
 /// 顺位号在「前面几集没导入 / 缺集」时必然说谎——`S01E05` 排在列表第 3 位就被
 /// 标成 `03`。集号是文件名里写着的事实，不是列表下标的函数，故一律现场解析。
 int? parsedEpisodeNumberOf(String pathOrName) =>
-    parseVideoPath(pathOrName).episode;
+    // 只要集号，季号是哪来的不影响它。
+    parseVideoPath(pathOrName, directorySeason: null).episode;
 
 /// 一批路径的**显示集号**（BUG-2369）：先按单文件名规则解析，解不出的再用
 /// 同目录兄弟文件的差分定号补齐。返回值与 [pathsOrNames] 同序、同长。

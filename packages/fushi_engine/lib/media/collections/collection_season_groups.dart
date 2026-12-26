@@ -24,7 +24,7 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart';
 /// 指定，按优先级叠在派生键之上（[resolveCollectionSection]，拍板台 iR6ccUys9H）：
 /// ① 手动分栏（`video_collection_section_overrides`，稀疏行）→ ② 手动季集指定
 /// （`video_episode_binding_overrides`：第 0 季 = 特别篇 → PV·特典，第 N 季 → 第 N
-/// 季）→ ③ 文件名派生。没有指定的成员照旧派生，上面三条好处原样保留。
+/// 季）→ ③ 目录指定的季号（`video_directory_seasons`，同样换算，只管带集号的）→ ④ 文件名派生。没有指定的成员照旧派生，上面三条好处原样保留。
 /// 消费点：详情页顶部**季 tab**（切 tab 换该季剧集，单季合集不出 tab）、tracking
 /// 绕开结构性失真的合集级映射（改走季度感知的按集通道）。
 
@@ -51,7 +51,8 @@ String collectionGroupKeyForFilename(String filename) {
   // BUG-2835：纯音频（专辑曲目）不是任何一季的分集。`24. 悲愴.flac` 现在解不出
   // 集号只是因为刮削器不剥音频扩展名——这里显式判，不靠那个巧合。
   if (isAudioOnlyMediaPath(filename)) return kCollectionExtrasGroupKey;
-  final VideoNameInfo info = parseVideoPath(filename);
+  // 不看任何指定时的派生键；目录指定由 [resolveCollectionSection] 叠上去。
+  final VideoNameInfo info = parseVideoPath(filename, directorySeason: null);
   return collectionSeasonGroupKey(season: info.season, episode: info.episode);
 }
 
@@ -166,6 +167,9 @@ enum CollectionSectionSource {
   /// 手动季集指定（第 0 季 → PV·特典）。
   pinnedEpisode,
 
+  /// 用户给所在目录指定的季号（第 0 季 → PV·特典）。
+  assignedDirectory,
+
   /// 文件名 / 路径派生（默认）。
   filename,
 }
@@ -187,11 +191,13 @@ class CollectionSectionResolution {
   final String derivedKey;
 }
 
-/// 按优先级合成生效分栏：手动分栏（形状合法才算）→ 手动季集指定 → 派生键。纯函数。
+/// 按优先级合成生效分栏：手动分栏（形状合法才算）→ 手动季集指定 → 目录指定的
+/// 季号（[directorySeason]，调用方只给带集号的文件）→ 派生键。纯函数。
 CollectionSectionResolution resolveCollectionSection({
   required String derivedKey,
   String? manualKey,
   int? pinnedSeason,
+  int? directorySeason,
 }) {
   if (manualKey != null && isValidCollectionSectionKey(manualKey)) {
     return CollectionSectionResolution(
@@ -206,6 +212,15 @@ CollectionSectionResolution resolveCollectionSection({
           ? kCollectionExtrasGroupKey
           : 's$pinnedSeason',
       source: CollectionSectionSource.pinnedEpisode,
+      derivedKey: derivedKey,
+    );
+  }
+  if (directorySeason != null && directorySeason >= 0) {
+    return CollectionSectionResolution(
+      groupKey: directorySeason == 0
+          ? kCollectionExtrasGroupKey
+          : 's$directorySeason',
+      source: CollectionSectionSource.assignedDirectory,
       derivedKey: derivedKey,
     );
   }
@@ -306,7 +321,9 @@ CollectionSeasonRegroup<T> regroupMembersBySeason<T>({
   String? Function(T member)? sectionKeyOf,
 }) {
   final Map<T, VideoNameInfo> infoOf = <T, VideoNameInfo>{
-    for (final T m in members) m: parseVideoPath(filenameOf(m)),
+    // 指定过的季由 [sectionKeyOf] 给，这里只取集号。
+    for (final T m in members)
+      m: parseVideoPath(filenameOf(m), directorySeason: null),
   };
   final Map<T, String> keyOf = <T, String>{
     for (final T m in members)

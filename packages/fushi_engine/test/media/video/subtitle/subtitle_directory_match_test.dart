@@ -14,6 +14,7 @@ void main() {
     String? template,
   }) => matchEpisodeSubtitleInDirectory(
     videoPath: videoPath,
+    directorySeason: null,
     fileNames: names,
     langCode: langCode,
     templateFileName: template,

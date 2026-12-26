@@ -149,7 +149,11 @@ int resolveSubtitleBatchEpisode(SubtitleBatchTarget target) {
 int? resolveSubtitleBatchSeason(SubtitleBatchTarget target) {
   final int? explicit = target.season;
   if (explicit != null && explicit > 0) return explicit;
-  final int? fromPath = parseVideoPath(target.videoPath).season;
+  // 目录指定的季号由调用方放进 [SubtitleBatchTarget.season]。
+  final int? fromPath = parseVideoPath(
+    target.videoPath,
+    directorySeason: null,
+  ).season;
   if (fromPath != null && fromPath > 0) return fromPath;
   final int? fromTitle = parseVideoFilename(target.title).season;
   if (fromTitle != null && fromTitle > 0) return fromTitle;

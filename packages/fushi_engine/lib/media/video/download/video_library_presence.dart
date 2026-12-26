@@ -14,6 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_release_seasons.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/stored_video_card.dart'
     show videoEntrySeasonOf;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -312,6 +313,11 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   final List<VideoBookRow> books = collectionId == null
       ? const <VideoBookRow>[]
       : await database.getCollectionVideoBooks(collectionId);
+  // 用户给目录指定了季号的文件（逐文件指定过的不算），就算还没重新刮削也按那一季算。
+  final Map<String, int> assignedSeasons = await assignedDirectorySeasonsOf(
+    database,
+    books,
+  );
   final List<StoredPath> bookPaths = <StoredPath>[
     for (final VideoBookRow book in books) ?book.videoPath,
   ];
@@ -335,7 +341,7 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   );
   final _WorkNumbering facts = _WorkNumbering.of(
     names: names,
-    ownFileSeasons: _ownFileSeasons(names, books, seasons),
+    ownFileSeasons: _ownFileSeasons(names, books, seasons, assignedSeasons),
     workIdentities: workIdentities,
     seasons: <VideoMetadataSeasonRow>[
       for (final VideoMetadataSeasonEpisodes season in seasons) season.season,
@@ -352,6 +358,7 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   );
   final _LibraryNumbering library = _libraryNumbering(
     books: books,
+    assignedSeasons: assignedSeasons,
     episodes: seasons,
     seasons: releaseSeasons,
     releaseNames: releaseNames,
@@ -376,6 +383,9 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     },
   );
 
+  final AssignedDirectorySeasons directorySeasons =
+      await AssignedDirectorySeasons.load(database);
+  final Set<StoredPath> libraryPaths = bookPaths.toSet();
   for (final VideoDownloadJobFileRow file in jobFiles) {
     // 只有 active / completed 的任务才算「这一集的文件已经有人管」。
     //
@@ -396,6 +406,14 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
         file.status == VideoDownloadJobFileStatus.skipped ||
         (lifecycle != VideoDownloadJobLifecycle.active &&
             lifecycle != VideoDownloadJobLifecycle.completed)) {
+      continue;
+    }
+    // 下载时放在哪一季，被用户后来给目录指定的季号盖过。已经入库的以库里那一条为准。
+    if (directorySeasons.seasonOf(file.finalAbsolutePath)
+        case final int assigned) {
+      if (!libraryPaths.contains(file.finalAbsolutePath) && assigned > 0) {
+        library.claim(assigned, episode);
+      }
       continue;
     }
     final VideoNameInfo name = parseVideoFilename(_releaseNameOf(file));
@@ -449,6 +467,7 @@ Set<int> _ownFileSeasons(
   WorkNames names,
   List<VideoBookRow> books,
   List<VideoMetadataSeasonEpisodes> seasons,
+  Map<String, int> assignedSeasons,
 ) {
   final Map<String, Set<int>> bound = <String, Set<int>>{};
   for (final VideoMetadataSeasonEpisodes season in seasons) {
@@ -470,7 +489,10 @@ Set<int> _ownFileSeasons(
     if (!releases.namesWork(parseVideoFilename(p.posix.basename(path)))) {
       continue;
     }
-    final int? stated = localEpisodeOfPath(path)?.statedSeason;
+    final int? stated = localEpisodeOfPath(
+      path,
+      directorySeason: assignedSeasons[book.bookUid],
+    )?.statedSeason;
     own.addAll(at.where((int season) => season != stated));
   }
   return own;
@@ -622,6 +644,7 @@ class _LibraryNumbering {
 /// 的数字其实是作品名、只剩订阅条目记着的那些 `(数字, 集)`。
 _LibraryNumbering _libraryNumbering({
   required List<VideoBookRow> books,
+  required Map<String, int> assignedSeasons,
   required List<VideoMetadataSeasonEpisodes> episodes,
   required VideoReleaseSeasons seasons,
   required Map<StoredPath, String> releaseNames,
@@ -656,6 +679,7 @@ _LibraryNumbering _libraryNumbering({
         releaseName: releaseNames[book.videoPath],
         anidb: anidbFiles[book.videoPath],
         bound: regularBoundByBookUid[book.bookUid],
+        assignedSeason: assignedSeasons[book.bookUid],
       ),
   ];
 
@@ -670,6 +694,8 @@ _LibraryNumbering _libraryNumbering({
   /// 3. 任务记录删了，订阅条目还记着那条发布；
   /// 4. 文件的 AniDB 身份、资料的季表（[_WorkNumbering.misread]）。
   bool misplaced(_LibraryFile file) {
+    // 用户指定的位置不是误放。
+    if (file.assignedSeason != null) return false;
     final (int season, int episode)? at =
         file.canonical ?? (file.bound == null ? file.pathKey?.key : null);
     if (at == null) return false;
@@ -740,6 +766,8 @@ _LibraryNumbering _libraryNumbering({
         seasons.isSeason(clue.title, clue.season)) {
       continue;
     }
+    // 季号是用户指定的，发布名又没写：说明不了没写季号的发布都是那一季。
+    if (file.assignedSeason != null && hint == null && clue != null) continue;
     anchors.add((
       release: hint == null
           ? file.releaseSlot(seasons)!
@@ -798,8 +826,27 @@ class _LibraryFile {
     required this.path,
     required this.releaseName,
     required this.anidb,
-    required this.bound,
-  }) : pathKey = localEpisodeOfPath(path);
+    required List<(int, int)>? bound,
+    required this.assignedSeason,
+  }) : pathKey = localEpisodeOfPath(path, directorySeason: assignedSeason) {
+    this.bound = _boundWithin(assignedSeason, bound, pathKey);
+  }
+
+  /// 指定了季号的，绑在别的季上的旧结论不算；那一季里还没有绑定的按文件名上的集号算。第 0 季
+  /// 不是正片，没有。
+  static List<(int, int)>? _boundWithin(
+    int? season,
+    List<(int, int)>? bound,
+    LocalEpisodeKey? pathKey,
+  ) {
+    if (season == null) return bound;
+    final List<(int, int)> within = <(int, int)>[
+      for (final (int, int) slot in bound ?? const <(int, int)>[])
+        if (slot.$1 == season) slot,
+    ];
+    if (within.isNotEmpty || season <= 0 || pathKey == null) return within;
+    return pathKey.episode > 0 ? <(int, int)>[pathKey.key] : within;
+  }
 
   final String path;
 
@@ -810,7 +857,10 @@ class _LibraryFile {
   final AnidbFileIdentityRow? anidb;
 
   /// 绑到的正片集；没绑过分集为 null，只绑到特典时为空。
-  final List<(int, int)>? bound;
+  late final List<(int, int)>? bound;
+
+  /// 用户给所在目录指定的季号（没有逐文件指定时）；没有为 null。
+  final int? assignedSeason;
   final LocalEpisodeKey? pathKey;
 
   /// 发布名（没有记录时是文件名）末尾的裸数字。
@@ -821,9 +871,13 @@ class _LibraryFile {
 
   /// 文件按发布组的编号是哪一集。整理后的文件名是我们写的；当初的发布名末尾带裸数字时用它，
   /// 别的情况两者编号相同，照旧用路径。
-  late final LocalEpisodeKey? releaseKey = switch (releaseName == null
-      ? null
-      : localEpisodeOfPath(releaseName!)) {
+  ///
+  /// 指定了季号的路径键不再带文件名上的线索，没有发布名时从文件名上补回来。
+  late final LocalEpisodeKey? releaseKey = switch (switch (releaseName ??
+      (assignedSeason == null ? null : p.posix.basename(path))) {
+    final String name => localEpisodeOfPath(name, directorySeason: null),
+    null => null,
+  }) {
     final LocalEpisodeKey key when key.hint?.fromFileName ?? false => key,
     _ => pathKey,
   };

@@ -22,7 +22,7 @@ void main() {
         ('/v/[Sub] One Piece - 1100.mkv', (21, 200), 'One Piece', null),
       ]) {
     test('$path 绑在 $bound', () {
-      expect(videoSubtitleTerms(path, bound: bound), (
+      expect(videoSubtitleTerms(path, directorySeason: null, bound: bound), (
         series: series,
         season: season,
       ));
@@ -36,6 +36,7 @@ void main() {
           fileNames: names,
           langCode: 'ja',
           videoSeason: 1,
+          directorySeason: null,
         );
     expect(
       bound(<String>['Babylon 5 - 01.srt']).fileName,

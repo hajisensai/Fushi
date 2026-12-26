@@ -9,6 +9,7 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
 import 'package:fushi_engine/media/video/library/downloaded_collection_order.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
     show VideoContentFullHashUpgrader;
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
@@ -247,6 +248,10 @@ class VideoBookRepository {
   /// 一批文件刮削后绑到的正片季号（见 [FushiDatabase.getScrapedVideoSeasons]）。
   Future<Map<String, int>> scrapedSeasons(Iterable<String> bookUids) =>
       _db.getScrapedVideoSeasons(bookUids);
+
+  /// 用户给目录指定的季号，现读一份。
+  Future<VideoEpisodeAssignments> assignedDirectorySeasons() =>
+      VideoEpisodeAssignments.load(_db);
 
   /// 合集的视频成员行，按合集内顺序（见 [FushiDatabase.getCollectionVideoBooks]）。
   Future<List<VideoBookRow>> getCollectionVideos(int collectionId) =>

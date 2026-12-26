@@ -132,7 +132,11 @@ void main() {
       ]) {
         final String path = '/v/$archive/Show/[Sub] Show - 01.mkv';
         expect(directorySeasonOfVideoPath(path), isNull, reason: archive);
-        expect(parseVideoPath(path).season, isNull, reason: archive);
+        expect(
+          parseVideoPath(path, directorySeason: null).season,
+          isNull,
+          reason: archive,
+        );
       }
     });
 
@@ -143,7 +147,7 @@ void main() {
 
     test('季集键带着季号来源；裸数字只作线索、确认后才生效', () {
       VideoSeasonSource? sourceOf(String path) =>
-          localEpisodeOfPath(path)?.source;
+          localEpisodeOfPath(path, directorySeason: null)?.source;
       expect(sourceOf('/v/Show/Show S02E01.mkv'), VideoSeasonSource.fileName);
       expect(
         sourceOf('/v/Show Season 2/Show - 01.mkv'),
@@ -152,11 +156,15 @@ void main() {
       expect(sourceOf('/v/Show/Show - 01.mkv'), VideoSeasonSource.unspecified);
       final LocalEpisodeKey hinted = localEpisodeOfPath(
         '/v/Show 2/Show - 01.mkv',
+        directorySeason: null,
       )!;
       expect(hinted.source, VideoSeasonSource.hint);
       expect((hinted.key, hinted.statedSeason), ((1, 1), null));
       expect(hinted.withEpisode(4).confirmHint().key, (2, 4));
-      expect(localEpisodeOfPath('/v/Show Season 2/Movie.mkv'), isNull);
+      expect(
+        localEpisodeOfPath('/v/Show Season 2/Movie.mkv', directorySeason: null),
+        isNull,
+      );
     });
 
     test('文件名末尾的裸数字只作线索，排在目录明写的后面、目录线索的前面（BUG-6822）', () {
@@ -166,7 +174,8 @@ void main() {
       expect(info.numberedSeries, 'Babylon 5');
       expect(parseVideoFilename('Show S02E01.mkv').trailingSeason, isNull);
 
-      LocalEpisodeKey keyOf(String path) => localEpisodeOfPath(path)!;
+      LocalEpisodeKey keyOf(String path) =>
+          localEpisodeOfPath(path, directorySeason: null)!;
       final LocalEpisodeKey bare = keyOf('/v/Downloads/Babylon 5 - 01.mkv');
       expect((bare.key, bare.statedSeason), ((1, 1), null));
       expect(bare.hint!.fromFileName, isTrue);
@@ -186,17 +195,42 @@ void main() {
       expect(both.confirmHint(both.hint!.outer).key, (3, 1));
 
       // 只用来显示和分组的路径解析采纳线索。
-      expect(parseVideoPath('/v/Downloads/Show 2 - 01.mkv').season, 2);
-      expect(parseVideoPath('/v/Show S3/Show 2 - 01.mkv').season, isNot(3));
+      expect(
+        parseVideoPath(
+          '/v/Downloads/Show 2 - 01.mkv',
+          directorySeason: null,
+        ).season,
+        2,
+      );
+      expect(
+        parseVideoPath(
+          '/v/Show S3/Show 2 - 01.mkv',
+          directorySeason: null,
+        ).season,
+        isNot(3),
+      );
     });
 
     test('parseVideoPath 与它同一判据：祖父目录的季号也认，文件名季号优先', () {
-      expect(parseVideoPath('/v/Show Season 2/Disc 1/Show - 01.mkv').season, 2);
-      expect(parseVideoPath('/v/Show Season 2/Show S03E01.mkv').season, 3);
+      expect(
+        parseVideoPath(
+          '/v/Show Season 2/Disc 1/Show - 01.mkv',
+          directorySeason: null,
+        ).season,
+        2,
+      );
+      expect(
+        parseVideoPath(
+          '/v/Show Season 2/Show S03E01.mkv',
+          directorySeason: null,
+        ).season,
+        3,
+      );
     });
 
     test('名字对不上的季目录是未定的线索，不是没写；从属于年份的不是线索', () {
-      LocalEpisodeKey keyOf(String path) => localEpisodeOfPath(path)!;
+      LocalEpisodeKey keyOf(String path) =>
+          localEpisodeOfPath(path, directorySeason: null)!;
       final LocalEpisodeKey open = keyOf('/v/AoT Season 2/Show - 01.mkv');
       expect(open.undecided, isTrue);
       expect((open.key, open.statedSeason), ((1, 1), null));
@@ -224,25 +258,50 @@ void main() {
     test('Second / Third Season 目录给季号（文件名只有 [01]）', () {
       // 文件名不带季名的形态：季号只能来自目录。
       expect(
-        parseVideoPath('/pack/$vcb Second Season [Ma10p_1080p]/01.mkv').season,
+        parseVideoPath(
+          '/pack/$vcb Second Season [Ma10p_1080p]/01.mkv',
+          directorySeason: null,
+        ).season,
         2,
       );
       expect(
-        parseVideoPath('/pack/$vcb Third Season [Ma10p_1080p]/01.mkv').season,
+        parseVideoPath(
+          '/pack/$vcb Third Season [Ma10p_1080p]/01.mkv',
+          directorySeason: null,
+        ).season,
         3,
       );
     });
 
     test('Season Two 目录 / 大小写 / 点分隔都认', () {
-      expect(parseVideoPath('/v/Show Season Two/Show - 03.mkv').season, 2);
-      expect(parseVideoPath('/v/Show THIRD SEASON/Show - 03.mkv').season, 3);
-      expect(parseVideoPath('/v/Show.second.season/Show - 03.mkv').season, 2);
+      expect(
+        parseVideoPath(
+          '/v/Show Season Two/Show - 03.mkv',
+          directorySeason: null,
+        ).season,
+        2,
+      );
+      expect(
+        parseVideoPath(
+          '/v/Show THIRD SEASON/Show - 03.mkv',
+          directorySeason: null,
+        ).season,
+        3,
+      );
+      expect(
+        parseVideoPath(
+          '/v/Show.second.season/Show - 03.mkv',
+          directorySeason: null,
+        ).season,
+        2,
+      );
     });
 
     test('文件名自带 Second Season：季号来自文件名，系列名去掉季名', () {
       final VideoNameInfo info = parseVideoPath(
         '/pack/$vcb Second Season [Ma10p_1080p]/'
         '$vcb Second Season [05][Ma10p_1080p][x265_flac].mkv',
+        directorySeason: null,
       );
       expect(info.series, 'Yama no Susume');
       expect(info.season, 2);
@@ -251,10 +310,19 @@ void main() {
 
     test('负样本：不在 Season 词组里的序数词不算季', () {
       expect(
-        parseVideoPath('/v/Second Chance/Second Chance - 03.mkv').season,
+        parseVideoPath(
+          '/v/Second Chance/Second Chance - 03.mkv',
+          directorySeason: null,
+        ).season,
         isNull,
       );
-      expect(parseVideoPath('/v/Two Seasons Later/Ep - 03.mkv').season, isNull);
+      expect(
+        parseVideoPath(
+          '/v/Two Seasons Later/Ep - 03.mkv',
+          directorySeason: null,
+        ).season,
+        isNull,
+      );
     });
   });
 

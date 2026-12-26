@@ -48,7 +48,11 @@ final class StoredPathColumn {
     this.unique,
     this.rowFilter,
     this.ledger,
+    this.sinceSchema = 183,
   });
+
+  /// 路径清单从 v183 启用。后续新增列标明首次可用版本，旧迁移不能访问未来的列。
+  final int sinceSchema;
 
   /// 从库实例取这一列（按生成的列键控）。
   final GeneratedColumn<Object> Function(FushiDatabase db) of;
@@ -402,6 +406,17 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
     (FushiDatabase db) => db.anidbFileIdentities.filePath,
     _bare,
     empty: EmptyStoredPath.toNull,
+  ),
+  // ── 按目录指定的季号 ──
+  StoredPathColumn(
+    (FushiDatabase db) => db.videoDirectorySeasons.directoryPath,
+    _bare,
+    sinceSchema: 193,
+    empty: EmptyStoredPath.deleteRow,
+    unique: const UniquePathKey(
+      keepOrder: 'updated_at DESC, rowid DESC',
+      reason: '用户给同一个目录指定的季号：留最近一次的选择。',
+    ),
   ),
   // ── 最近打开 ──
   StoredPathColumn(

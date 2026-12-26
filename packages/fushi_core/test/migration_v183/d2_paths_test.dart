@@ -50,7 +50,7 @@ void main() {
       expect(ids.toSet().length, ids.length);
       final Set<String> tables = <String>{
         for (final StoredPathColumn c in kStoredPathColumns)
-          'd2/${c.of(db).tableName}',
+          if (c.sinceSchema <= 183) 'd2/${c.of(db).tableName}',
       };
       expect(ids.toSet(), <String>{
         ...tables,

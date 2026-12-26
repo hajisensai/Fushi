@@ -1624,6 +1624,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           await libraryVideoEpisodeBinding(appModel.database, _activeBookUid);
       return videoSubtitleTerms(
         videoPath,
+        directorySeason: await _librarySubtitleDirectorySeason(),
         bound: bound == null ? null : (bound.season, bound.episode),
       );
     } on Object catch (error) {
@@ -1632,8 +1633,19 @@ extension _VideoSubtitle on _VideoFushiPageState {
         'VideoFushiPage._librarySubtitleTerms',
         error,
       );
-      return videoSubtitleTerms(videoPath);
+      return videoSubtitleTerms(videoPath, directorySeason: null);
     }
+  }
+
+  /// 用户给本机视频所在目录指定的季号；没有、或逐文件指定过季集为 null。
+  Future<int?> _librarySubtitleDirectorySeason() async {
+    final VideoBookRow? book = await appModel.database.getVideoBookByBookUid(
+      _activeBookUid,
+    );
+    if (book == null) return null;
+    return (await assignedDirectorySeasonsOf(appModel.database, <VideoBookRow>[
+      book,
+    ]))[book.bookUid];
   }
 
   /// 远端视频的检索番名与季号：季号看来源给的标题（Jellyfin/Emby 单集标题拼了 `剧名 S04E18
@@ -1642,7 +1654,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String? query = _remoteSubtitleSearchQuery(remote);
     if (query == null) return null;
     final String title = remote.info.title;
-    final VideoSubtitleTerms terms = videoSubtitleTerms(title);
+    final VideoSubtitleTerms terms = videoSubtitleTerms(
+      title,
+      directorySeason: null,
+    );
     return (
       series: query == parseVideoFilename(title).series ? terms.series : query,
       season: terms.season,
@@ -1764,6 +1779,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
         collection: collection,
         members: members,
         sectionKeys: sectionKeys,
+        directorySeasons: await assignedDirectorySeasonsOf(
+          appModel.database,
+          members,
+        ),
         initialSeason: playing == null
             ? null
             : subtitleCollectionSeasonOfMember(
@@ -1941,6 +1960,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     return matchEpisodeSubtitleInDirectory(
       videoPath: videoPath,
       videoSeason: (await _librarySubtitleTerms(videoPath)).season,
+      directorySeason: await _librarySubtitleDirectorySeason(),
       fileNames: names,
       langCode: _subtitleLanguageTag,
       templateFileName: folder.templateFileName,
@@ -1986,6 +2006,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final SubtitleDirectoryMatch match = matchEpisodeSubtitleInDirectory(
       videoPath: videoPath,
       videoSeason: (await _librarySubtitleTerms(videoPath)).season,
+      directorySeason: await _librarySubtitleDirectorySeason(),
       fileNames: names,
       langCode: _subtitleLanguageTag,
       templateFileName: fileName,

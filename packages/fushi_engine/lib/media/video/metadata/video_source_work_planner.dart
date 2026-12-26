@@ -6,6 +6,7 @@ import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath, isDiscStreamFilePath;
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_web_download_classifier.dart';
@@ -182,6 +183,8 @@ class VideoSourceWorkPlanner {
             .where((VideoBookRow row) => videoBookInScrapeScope(row, source))
             .toList();
     if (sourceBooks.isEmpty) return const <VideoSourceScrapeWork>[];
+    final Map<String, (int, int?)> assigned =
+        await episodesInAssignedDirectories(_database, sourceBooks);
     // 蓝光盘的特典（正片集合之外、远短于正片的标题，以及没被选成标题的播放
     // 列表）：盘名就是片名，各自拿去识别只会把制作特辑认成整部电影。正片不在库时
     // 最长的那条特典顶上、照常进计划（[discMemberExtras]）。
@@ -273,7 +276,7 @@ class VideoSourceWorkPlanner {
         continue;
       }
       if (!hasDiscMember &&
-          _membersAreDifferentWorks(entry.value) &&
+          _membersAreDifferentWorks(entry.value, assigned) &&
           !await _collectionHasIdentity(collection.id)) {
         // 清单合集装的是几部不同的作品（「剧场版合集」「观看顺序」这类 m3u8：
         // 成员各在自己的作品目录、集位撞车）。把整个合集当一部作品去认，只能
@@ -336,7 +339,10 @@ class VideoSourceWorkPlanner {
   /// 不拿文件名解出的作品名文本当判据：`01.mkv`、`第01集.mp4`、`S01E01 - Pilot`、
   /// `第01話 旅立ち` 这类「作品名只在目录上」的集文件，解出的「作品名」是集号或
   /// 集标题，整部剧会两两不同。
-  static bool _membersAreDifferentWorks(List<VideoBookRow> members) {
+  static bool _membersAreDifferentWorks(
+    List<VideoBookRow> members,
+    Map<String, (int, int?)> assigned,
+  ) {
     if (members.length < 2) return false;
     final Set<String> roots = <String>{};
     final Set<(int, int)> slots = <(int, int)>{};
@@ -349,10 +355,12 @@ class VideoSourceWorkPlanner {
       }
       final VideoNameInfo info = parseVideoPath(
         rootRegistry.localPathOrEmpty(member.videoPath),
+        directorySeason: assigned[member.bookUid]?.$1,
       );
-      final int? episode = info.episode;
+      final int? episode = assigned[member.bookUid]?.$2 ?? info.episode;
       if (episode == null) continue;
-      if (!slots.add((info.season ?? 1, episode))) slotConflict = true;
+      final int season = assigned[member.bookUid]?.$1 ?? info.season ?? 1;
+      if (!slots.add((season, episode))) slotConflict = true;
     }
     return slotConflict;
   }

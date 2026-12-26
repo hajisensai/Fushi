@@ -402,6 +402,7 @@ class SubtitleCollectionPanel extends StatefulWidget {
     this.subtitleAligner,
     this.initialSeason,
     this.sectionKeys = const <String, String>{},
+    this.directorySeasons = const <String, int>{},
     super.key,
   });
 
@@ -412,6 +413,9 @@ class SubtitleCollectionPanel extends StatefulWidget {
   /// 成员的生效分栏（`book_uid → 键`，手动分栏 / 手动季集指定优先）；缺的成员按
   /// 文件名派生。见 [subtitleCollectionSeasonKeyOf]。
   final Map<String, String> sectionKeys;
+
+  /// 所在目录被用户指定过季号的成员（`book_uid → 季号`，`assignedDirectorySeasonsOf`）。
+  final Map<String, int> directorySeasons;
 
   /// 每集落盘前按该集视频的内嵌字幕轨对时间轴；null = 不对齐。
   final AutomaticSubtitleAligner? subtitleAligner;
@@ -1057,12 +1061,18 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
     );
   }
 
-  /// 季号在成员路径上只是线索（`Babylon 5 - 01`）时，按分栏的结论（刮过的跟刮削结果）；
+  /// 用户给所在目录指定过季号的就是那一季。季号在成员路径上只是线索（`Babylon 5 - 01`）时，按分栏的结论（刮过的跟刮削结果）；
   /// 路径明写着的、或根本没写的为 null。
   int? _resolvedClueSeason(VideoBookRow member) {
+    if (widget.directorySeasons[member.bookUid] case final int assigned) {
+      return assigned;
+    }
     final String? key = widget.sectionKeys[member.bookUid];
     return key != null &&
-            seasonFollowsScrape(rootRegistry.localPathOrEmpty(member.videoPath))
+            seasonFollowsScrape(
+              rootRegistry.localPathOrEmpty(member.videoPath),
+              directorySeason: null,
+            )
         ? seasonNumberOfGroupKey(key)
         : null;
   }
@@ -1071,6 +1081,7 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
     if (_resolvedClueSeason(member) case final int season) return season;
     final int? fromPath = parseVideoPath(
       rootRegistry.localPathOrEmpty(member.videoPath),
+      directorySeason: null,
     ).season;
     if (fromPath != null && fromPath > 0) return fromPath;
     return subtitleSeasonFromName(member.title);

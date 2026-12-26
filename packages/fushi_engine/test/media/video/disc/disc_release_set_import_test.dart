@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
 import 'package:fushi_engine/media/video/disc/disc_release_set.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
     show discOrdinalEpisodeOverrides;
@@ -807,6 +808,7 @@ void main() {
       ).plan(source)).single;
       final Map<String, (int, int)> overrides = discOrdinalEpisodeOverrides(
         work,
+        AssignedDirectorySeasons.none,
       );
       expect(
         <(int, int)?>[
@@ -1056,6 +1058,7 @@ void main() {
       )).singleWhere((VideoSourceScrapeWork w) => w.collection?.id == id);
       final Map<String, (int, int)> overrides = discOrdinalEpisodeOverrides(
         work,
+        AssignedDirectorySeasons.none,
       );
       expect(overrides.keys, isNot(contains('video/e03')));
       expect(overrides.values.toList(), <(int, int)>[
