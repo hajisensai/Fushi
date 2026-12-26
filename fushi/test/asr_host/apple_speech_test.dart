@@ -391,7 +391,22 @@ void main() {
         variant: AsrEncoderVariant.int8,
         preference: AsrAccelerationPreference.auto,
       );
-      final List<AsrTranscribeEvent> events = await running.run().toList();
+      final AppleSpeechRunningTranscription speech =
+          running as AppleSpeechRunningTranscription;
+      final List<AsrTranscribeEvent> events = <AsrTranscribeEvent>[];
+      final List<AsrCue> live = <AsrCue>[];
+      await for (final AsrTranscribeEvent event in running.run()) {
+        events.add(event);
+        if (event is AsrTranscribeProgressEvent) {
+          live.addAll(speech.cuesSince(live.length));
+        }
+      }
+      final AsrCue first = live.firstWhere((AsrCue c) => c.audioFileIndex == 0);
+      final AsrCue second = live.firstWhere(
+        (AsrCue c) => c.audioFileIndex == 1,
+      );
+      expect(second.startMs, first.startMs);
+      expect(speech.cuesSince(live.length), isEmpty);
       final AsrTranscribeFinishedEvent finished = events
           .whereType<AsrTranscribeFinishedEvent>()
           .single;

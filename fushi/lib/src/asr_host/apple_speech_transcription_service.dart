@@ -255,6 +255,24 @@ class AppleSpeechRunningTranscription implements AsrRunningTranscription {
   final AppleSpeechPlatform _platform;
   final List<String> audioPaths;
   final AsrLanguage language;
+  final List<AsrCue> _cues = <AsrCue>[];
+
+  final List<int> _fileDurationsMs = <int>[];
+
+  /// 每个文件完成后即可跟读。转回播放器使用的文件内时间，保留正式稿的全局时间。
+  List<AsrCue> cuesSince(int offset) {
+    final List<int> starts = asrFileOffsetsFromDurations(_fileDurationsMs);
+    return <AsrCue>[
+      for (final AsrCue c in _cues.skip(offset))
+        AsrCue(
+          audioFileIndex: c.audioFileIndex,
+          startMs: c.startMs - starts[c.audioFileIndex],
+          endMs: c.endMs - starts[c.audioFileIndex],
+          text: c.text,
+        ),
+    ];
+  }
+
   final Directory jobDir;
 
   bool _cancelled = false;
@@ -293,8 +311,7 @@ class AppleSpeechRunningTranscription implements AsrRunningTranscription {
 
   Future<void> _drive(StreamController<AsrTranscribeEvent> events) async {
     final Stopwatch clock = Stopwatch()..start();
-    final List<AsrCue> cues = <AsrCue>[];
-    final List<int> fileDurationsMs = <int>[];
+
     int offsetMs = 0;
     int currentIndex = 0;
 
@@ -308,7 +325,7 @@ class AppleSpeechRunningTranscription implements AsrRunningTranscription {
       processedMs: processedMs,
       totalMs: totalMs,
       speechMs: processedMs,
-      segmentsDone: cues.length,
+      segmentsDone: _cues.length,
       elapsed: clock.elapsed,
     );
 
@@ -338,7 +355,7 @@ class AppleSpeechRunningTranscription implements AsrRunningTranscription {
           if (_cancelled) break;
           rethrow;
         }
-        cues.addAll(
+        _cues.addAll(
           appleSpeechCues(
             result.segments,
             fileIndex: index,
@@ -346,7 +363,7 @@ class AppleSpeechRunningTranscription implements AsrRunningTranscription {
           ),
         );
         offsetMs += result.durationMs;
-        fileDurationsMs.add(result.durationMs);
+        _fileDurationsMs.add(result.durationMs);
         emit(AsrTranscribeProgressEvent(progressAt(index, offsetMs, offsetMs)));
       }
 
@@ -364,14 +381,14 @@ class AppleSpeechRunningTranscription implements AsrRunningTranscription {
       // 产物与 ONNX 后端同构：同一套序列化函数、同样的文件名。
       final File srt = File(p.join(jobDir.path, AsrJobFiles.srt));
       final File tokens = File(p.join(jobDir.path, AsrJobFiles.cueTokens));
-      await srt.writeAsString(serializeAsrCuesToSrt(cues), flush: true);
-      await tokens.writeAsString(serializeAsrCueTokens(cues), flush: true);
+      await srt.writeAsString(serializeAsrCuesToSrt(_cues), flush: true);
+      await tokens.writeAsString(serializeAsrCueTokens(_cues), flush: true);
       await File(p.join(jobDir.path, AsrJobFiles.state)).writeAsString(
         jsonEncode(
           AsrJobState(
             audioPaths: audioPaths,
             modelId: kAppleSpeechEngineId,
-            fileDurationsMs: fileDurationsMs,
+            fileDurationsMs: _fileDurationsMs,
             resumeSamples: List<int>.filled(audioPaths.length, 0),
             finished: true,
           ).toJson(),
@@ -384,10 +401,10 @@ class AppleSpeechRunningTranscription implements AsrRunningTranscription {
           AsrTranscribeResult(
             srtPath: srt.path,
             segmentsPath: p.join(jobDir.path, AsrJobFiles.segments),
-            cueCount: cues.length,
-            segmentCount: cues.length,
+            cueCount: _cues.length,
+            segmentCount: _cues.length,
             totalMs: offsetMs,
-            fileDurationsMs: fileDurationsMs,
+            fileDurationsMs: _fileDurationsMs,
           ),
         ),
       );
