@@ -114,6 +114,7 @@ class FloatingBallSceneRegistry extends ChangeNotifier {
 
   final List<_SceneEntry> _entries = <_SceneEntry>[];
   bool _notifyScheduled = false;
+  FloatingBallSceneSnapshot? _lastNotified;
 
   /// 根导航器上最上层的整页路由（对话框 / 弹层这类非整页路由不算）。
   Route<dynamic>? _topPage;
@@ -161,6 +162,16 @@ class FloatingBallSceneRegistry extends ChangeNotifier {
 
   Route<dynamic>? get _currentTopPage => _topPage;
 
+  /// 仅当当前生效场景相对上次通知确有可见变化时才发通知，避免后台标签页场景
+  /// 更新或无关路由回调触发宿主无变化重建（BUG-5583 / #5589）。
+  void _notifyIfChanged() {
+    final FloatingBallSceneSnapshot snap = current;
+    final FloatingBallSceneSnapshot? prev = _lastNotified;
+    if (prev != null && sameFloatingBallSceneSnapshot(prev, snap)) return;
+    _lastNotified = snap;
+    notifyListeners();
+  }
+
   /// 登记 / 撤销发生在页面 build 期（initState / didUpdateWidget / dispose），
   /// 此时宿主不能 setState。帧内推到本帧末尾；空闲期（无帧在跑）直接通知——
   /// idle 相位排的帧后回调在没有别的重建时永远不会跑。
@@ -169,13 +180,13 @@ class FloatingBallSceneRegistry extends ChangeNotifier {
     final SchedulerPhase phase = SchedulerBinding.instance.schedulerPhase;
     if (phase == SchedulerPhase.idle ||
         phase == SchedulerPhase.postFrameCallbacks) {
-      notifyListeners();
+      _notifyIfChanged();
       return;
     }
     _notifyScheduled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _notifyScheduled = false;
-      notifyListeners();
+      _notifyIfChanged();
     });
   }
 
@@ -183,6 +194,7 @@ class FloatingBallSceneRegistry extends ChangeNotifier {
   void debugReset() {
     _entries.clear();
     _notifyScheduled = false;
+    _lastNotified = null;
     _topPage = null;
   }
 }
@@ -277,13 +289,25 @@ class _FloatingBallSceneState extends State<FloatingBallScene> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    if (!identical(theme, _theme)) {
+    if (theme != _theme) {
       _theme = theme;
       _registry._scheduleNotify();
     }
     return widget.child;
   }
 }
+
+/// 两份场景快照对悬浮球呈现是否等价（不含仅点击时求值的 [FloatingBallSceneSnapshot.aiContext]）。
+bool sameFloatingBallSceneSnapshot(
+  FloatingBallSceneSnapshot a,
+  FloatingBallSceneSnapshot b,
+) =>
+    a.scope == b.scope &&
+    a.hidesBall == b.hidesBall &&
+    identical(a.owner, b.owner) &&
+    a.theme == b.theme &&
+    listEquals(a.pinnedIds, b.pinnedIds) &&
+    sameFloatingBallActions(a.actions, b.actions);
 
 /// 两组按钮在外观上是否一致（id、图标、文案、key、可用态）。闭包不参与比较：页面
 /// 每次重建都给新闭包，指向的却是同一个 State 方法。
