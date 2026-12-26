@@ -448,19 +448,26 @@ void main() {
       expect(plan.mangaArchives, isEmpty);
     });
 
-    test('包旁同名 .mokuro 归那个 ZIP 容器卷，不再另算一卷', () {
+    test('包旁同名 .mokuro 归那个压缩包卷（含 RAR/CBR/CB7），不再另算一卷', () {
       final String root = p.join('lib');
       final String cbz = p.join(root, 'vol1.cbz');
       final String zip = p.join(root, 'vol2.zip');
       final String rar = p.join(root, 'vol3.rar');
+      final String cb7 = p.join(root, 'vol4.cb7');
+      final String pdf = p.join(root, 'vol5.pdf');
       final ScanPlan plan = planScanFromFileList(<SourceFileEntry>[
         _file(cbz),
         _file(p.join(root, 'vol1.mokuro')),
         _file(zip),
         _file(p.join(root, 'vol2.zip.mokuro')),
-        // 7-Zip 分支不读 sidecar：rar 旁的 mokuro 照旧是独立一卷。
+        // BUG-2018：原生解包分支（RAR/CBR/CB7）同样读旁挂 sidecar。
         _file(rar),
         _file(p.join(root, 'vol3.mokuro')),
+        _file(cb7),
+        _file(p.join(root, 'vol4.cb7.mokuro')),
+        // PDF 栅格化路径不读 sidecar，旁挂 mokuro 照旧独立成卷。
+        _file(pdf),
+        _file(p.join(root, 'vol5.mokuro')),
       ], mangaRootPath: root);
 
       expect(plan.mangaArchives, <ScanMangaArchiveItem>[
@@ -472,10 +479,18 @@ void main() {
           archivePath: zip,
           mokuroSidecarPath: p.join(root, 'vol2.zip.mokuro'),
         ),
-        ScanMangaArchiveItem(archivePath: rar),
+        ScanMangaArchiveItem(
+          archivePath: rar,
+          mokuroSidecarPath: p.join(root, 'vol3.mokuro'),
+        ),
+        ScanMangaArchiveItem(
+          archivePath: cb7,
+          mokuroSidecarPath: p.join(root, 'vol4.cb7.mokuro'),
+        ),
+        ScanMangaArchiveItem(archivePath: pdf),
       ]);
       expect(plan.mangas.map((ScanMangaItem m) => m.mokuroPath), <String>[
-        p.join(root, 'vol3.mokuro'),
+        p.join(root, 'vol5.mokuro'),
       ]);
     });
 

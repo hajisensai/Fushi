@@ -103,7 +103,14 @@ class _MokuroSource {
   final int preference;
 }
 
-class _MokuroArchiveCandidate {
+class _NamedEntry<T> {
+  const _NamedEntry(this.name, this.value);
+
+  final String name;
+  final T value;
+}
+
+class _MokuroArchiveCandidate<T> {
   const _MokuroArchiveCandidate({
     required this.source,
     required this.payload,
@@ -117,14 +124,14 @@ class _MokuroArchiveCandidate {
 
   /// 清单顶层对象（标题 / 卷号），与 [payload] 出自同一次解析（manga-29b）。
   final Map<String, Object?> root;
-  final List<ArchiveFile> pageEntries;
+  final List<_NamedEntry<T>> pageEntries;
   final int score;
 }
 
-class _ArchivePageSet {
+class _ArchivePageSet<T> {
   const _ArchivePageSet(this.entries, this.score);
 
-  final List<ArchiveFile> entries;
+  final List<_NamedEntry<T>> entries;
   final int score;
 }
 
@@ -182,19 +189,21 @@ class _OpenedArchive {
 /// mokuro 页匹配之前对每个候选根、每一页都线性扫全部图片条目，且在最内层循环里
 /// 反复 `_normalizeArchiveName`（normalizeMangaUrl + 两个 RegExp + Uri.decode）：
 /// 约 12·N² 次归一化，2000 页的卷是几千万次。这里每个条目只归一化一次。
-class _ArchiveImageIndex {
-  _ArchiveImageIndex(List<ArchiveFile> images) {
-    for (final ArchiveFile image in images) {
+class _ArchiveImageIndex<T> {
+  _ArchiveImageIndex(List<_NamedEntry<T>> images) {
+    for (final _NamedEntry<T> image in images) {
       final String normalized = MangaArchiveImporter._normalizeArchiveName(
         image.name,
       );
-      (exact[normalized] ??= <ArchiveFile>[]).add(image);
-      (folded[normalized.toLowerCase()] ??= <ArchiveFile>[]).add(image);
+      (exact[normalized] ??= <_NamedEntry<T>>[]).add(image);
+      (folded[normalized.toLowerCase()] ??= <_NamedEntry<T>>[]).add(image);
     }
   }
 
-  final Map<String, List<ArchiveFile>> exact = <String, List<ArchiveFile>>{};
-  final Map<String, List<ArchiveFile>> folded = <String, List<ArchiveFile>>{};
+  final Map<String, List<_NamedEntry<T>>> exact =
+      <String, List<_NamedEntry<T>>>{};
+  final Map<String, List<_NamedEntry<T>>> folded =
+      <String, List<_NamedEntry<T>>>{};
 }
 
 const Set<String> _kSevenZipMangaArchiveExtensions = <String>{
@@ -203,8 +212,16 @@ const Set<String> _kSevenZipMangaArchiveExtensions = <String>{
   '.cb7',
 };
 
-/// 走 `package:archive` ZIP 容器分支的扩展名（带点、小写）：只有这一路读包内 /
-/// 包旁的 `.mokuro` 文字层，原生解包（RAR / 7z）分支不读（见 [MangaArchiveImporter.importArchive]）。
+/// 原生解包分支（RAR / CBR / CB7 与加密 ZIP / CBZ）一并解出的扩展名：页图外加
+/// 内嵌 `.mokuro` 文字层（BUG-2018），其它无关条目（`notes.txt` 等）仍不落盘。
+const Set<String> _kNativeMangaArchiveExtensions = <String>{
+  ...kMangaImageExtensions,
+  '.mokuro',
+};
+
+/// 走 `package:archive` ZIP 容器分支的扩展名（带点、小写）。ZIP 流式分支与原生解包
+/// 分支（RAR / CBR / CB7 及加密 ZIP / CBZ）均读包内与包旁的 `.mokuro` 文字层
+/// （BUG-2018，见 [MangaArchiveImporter.importArchive]）。
 const Set<String> kMangaZipContainerExtensions = <String>{
   '.cbz',
   '.zip',
@@ -227,9 +244,10 @@ const Set<String> kMangaArchiveFileExtensions = <String>{
 /// `book.cbz.mokuro`（追加扩展名，少数工具这么写），精确同名，不做模糊匹配——
 /// 否则一个批量目录会把第 1 卷绑到相邻第 2 卷的 manifest 上。
 ///
-/// 只对 [kMangaZipContainerExtensions] 有意义。导入器自己按这份列表找 sidecar；
-/// 扫描规划层用同一份列表把这些 `.mokuro` 划给包、不再另当一卷导入，两边才不会
-/// 一边说「它属于包」一边又没读到它。[context] 给网络来源传 `p.url`。
+/// 适用于全部 [kMangaArchiveFileExtensions]（ZIP 容器与 RAR / CBR / CB7 原生解包
+/// 两条分支均读它，见 BUG-2018）。导入器自己按这份列表找 sidecar；扫描规划层用同一份
+/// 列表把这些 `.mokuro` 划给包、不再另当一卷导入，两边才不会一边说「它属于包」一边又
+/// 没读到它。[context] 给网络来源传 `p.url`。
 List<String> mangaArchiveMokuroSidecarPaths(
   String archivePath, {
   p.Context? context,
@@ -266,11 +284,10 @@ const String _kYomitanIndexEntry = 'index.json';
 /// 漫画包的归档解包：RAR / CBR / CB7，以及**加密的** CBZ / ZIP。
 ///
 /// 交给导入链路唯一的解包点 [ArchiveUnpacker]：CB7 / RAR / CBR / 加密 zip 都由 Rust 胖核心解
-/// （五端都有）；加密包经 [ArchivePasswordProvider] 要口令（记住的 / 弹窗）。只解页图扩展名，
-/// 解出总量按 [mangaArchiveExpandedBudget] 限（Rust 按实际写出量强制），解完再逐个核对落盘
-/// 页图（链接 / 超限 / 没页图）。类名里的 SevenZip 是历史名（当初只为 7-Zip 命令行而建）。
-///
-/// 包内的 `.mokuro` 文字层只有未加密 ZIP 分支读（见 [MangaArchiveImporter.importArchive]）。
+/// （五端都有）；加密包经 [ArchivePasswordProvider] 要口令（记住的 / 弹窗）。只解页图与
+/// 内嵌 `.mokuro` 清单（[_kNativeMangaArchiveExtensions]），解出总量按
+/// [mangaArchiveExpandedBudget] 限（Rust 按实际写出量强制），解完再逐个核对落盘文件
+/// （链接 / 超限 / 没页图）。类名里的 SevenZip 是历史名（当初只为 7-Zip 命令行而建）。
 class MangaSevenZipExtractor {
   MangaSevenZipExtractor({
     ArchivePasswordProvider? passwords,
@@ -289,19 +306,23 @@ class MangaSevenZipExtractor {
     }
   }
 
-  /// 把 [archivePath] 里的页图解进 [staging]，返回解出的页图个数。
+  /// 把 [archivePath] 里的页图（及内嵌 `.mokuro`）解进 [staging]，返回解出的页图个数。
   Future<int> extractImages({
     required String archivePath,
     required Directory staging,
+    int? maxTotalBytes,
   }) async {
-    final int budget = mangaArchiveExpandedBudget(
-      await File(archivePath).length(),
-    );
+    final File archiveFile = File(archivePath);
+    if (!archiveFile.existsSync()) {
+      throw MangaImportException('Manga archive not found: $archivePath');
+    }
+    final int budget =
+        maxTotalBytes ?? mangaArchiveExpandedBudget(await archiveFile.length());
     try {
       await _unpacker.extract(
         archivePath,
         intoDir: staging.path,
-        includeExtensions: kMangaImageExtensions,
+        includeExtensions: _kNativeMangaArchiveExtensions,
         maxTotalBytes: budget,
       );
     } on ArchiveUnpackException catch (e) {
@@ -332,24 +353,28 @@ class MangaSevenZipExtractor {
 
   Future<int> _validateExtractedImages(Directory staging, int budget) async {
     int imageCount = 0;
-    int expandedImageBytes = 0;
+    int mokuroCount = 0;
+    int expandedBytes = 0;
     await for (final FileSystemEntity entity in listTree(staging.path)) {
       if (entity is Link) {
         throw MangaImportException('Unsafe manga archive link: ${entity.path}');
       }
-      if (entity is! File ||
-          !kMangaImageExtensions.contains(
-            p.extension(entity.path).toLowerCase(),
-          )) {
-        continue;
-      }
-      expandedImageBytes += await entity.length();
-      if (expandedImageBytes > budget) {
+      if (entity is! File) continue;
+      final String ext = p.extension(entity.path).toLowerCase();
+      final bool isImage = kMangaImageExtensions.contains(ext);
+      final bool isMokuro = ext == '.mokuro';
+      if (!isImage && !isMokuro) continue;
+      expandedBytes += await entity.length();
+      if (expandedBytes > budget) {
         throw const MangaImportException('Manga archive is too large');
       }
-      imageCount++;
+      if (isImage) {
+        imageCount++;
+      } else {
+        mokuroCount++;
+      }
     }
-    if (imageCount == 0) {
+    if (imageCount == 0 && mokuroCount == 0) {
       throw const MangaImportException('Manga archive has no images');
     }
     return imageCount;
@@ -518,6 +543,7 @@ abstract final class MangaArchiveImporter {
     final Directory staging = Directory(
       await EpubImporter.createStagingDir(db),
     );
+    Directory? mokuroStaging;
     Directory? epubExtraction;
     // 纯图 EPUB 的 OPF 系列声明（见 [MangaImporter.importFromImageFolder] 的
     // `sourceMetadata`）；其它载体没有 OPF，保持 null。
@@ -533,11 +559,47 @@ abstract final class MangaArchiveImporter {
       if (_kSevenZipMangaArchiveExtensions.contains(extension) ||
           ((extension == '.cbz' || extension == '.zip') &&
               await archiveExtractor.isEncrypted(archivePath))) {
-        // 一次调用解完，中途没有逐条进度；解完按页数一次推满解压段。
+        final File archiveFile = File(archivePath);
+        if (!archiveFile.existsSync()) {
+          throw MangaImportException('Manga archive not found: $archivePath');
+        }
+        // 一次调用解完页图与内嵌 `.mokuro`，中途没有逐条进度；解完后与 ZIP 分支走
+        // 同一套容器无关 mokuro 识别与匹配逻辑（BUG-2018）。
         final int extracted = await archiveExtractor.extractImages(
           archivePath: archivePath,
           staging: staging,
+          maxTotalBytes: limits.totalBudgetFor(await archiveFile.length()),
         );
+        final _MokuroArchiveCandidate<File>? mokuro =
+            await _findExtractedMokuroCandidate(staging, archivePath);
+        if (mokuro != null) {
+          progress.beginExtraction(
+            extracted,
+            expectedPages: mokuro.payload.images.length,
+          );
+          mokuroStaging = Directory(await EpubImporter.createStagingDir(db));
+          await _stageExtractedMokuroCandidate(mokuro, mokuroStaging);
+          progress.finishExtraction();
+          return await MangaImporter.importMokuroDocument(
+            db: db,
+            document: (payload: mokuro.payload, root: mokuro.root),
+            mokuroPath: p.join(
+              mokuroStaging.path,
+              '${p.basenameWithoutExtension(archivePath)}.mokuro',
+            ),
+            title: volumeTitle.isNotEmpty
+                ? volumeTitle
+                : p.basenameWithoutExtension(archivePath),
+            policy: policy,
+            onProgress: progress.ingest,
+            sourceId: sourceId,
+            pageSource: MangaPageSource.disposable,
+            rebuildInto: rebuildInto,
+          );
+        }
+        if (extracted == 0) {
+          throw const MangaImportException('Manga archive has no images');
+        }
         progress.beginExtraction(extracted, expectedPages: extracted);
         progress.finishExtraction();
       } else {
@@ -571,16 +633,8 @@ abstract final class MangaArchiveImporter {
         // containers. Once a manifest is present, malformed, missing-page,
         // and ambiguous layouts fail loudly instead of repeating the original
         // silent OCR data loss.
-        //
-        // 这一段**只在 ZIP 分支内**：`_findMokuroCandidate` 吃的是 `package:archive`
-        // 解出来的 `Archive`，而 RAR/CBR/CB7 走上面的原生解包分支、根本没有 `Archive`
-        // 对象。把它放在分支外对可空 `archive` 做隐式判断只会把「7z 包里的 mokuro
-        // 不被识别」这个能力空洞伪装成已支持（见 docs/bugs/BUG-2018）。
-        final _MokuroArchiveCandidate? mokuro = await _findMokuroCandidate(
-          archive,
-          archivePath,
-          entries,
-        );
+        final _MokuroArchiveCandidate<ArchiveFile>? mokuro =
+            await _findZipMokuroCandidate(archive, archivePath, entries);
         if (mokuro != null) {
           progress.beginExtraction(
             mokuro.pageEntries.length,
@@ -588,7 +642,7 @@ abstract final class MangaArchiveImporter {
           );
           await _extractMokuroCandidate(mokuro, staging, entries, progress);
           progress.finishExtraction();
-          // 清单在 [_findMokuroCandidate] 里已经解析过一次，直接把解析结果交下去
+          // 清单在 [_findZipMokuroCandidate] 里已经解析过一次，直接把解析结果交下去
           // （manga-29b）：此前要先写回 staging、再由 importFromMokuroPath 读盘重新
           // parseMokuro + jsonDecode 顶层，一份清单解析三遍。
           return await MangaImporter.importMokuroDocument(
@@ -668,6 +722,10 @@ abstract final class MangaArchiveImporter {
       opened?.close();
       if (staging.existsSync()) {
         await staging.delete(recursive: true);
+      }
+      final Directory? stagedMokuro = mokuroStaging;
+      if (stagedMokuro != null && stagedMokuro.existsSync()) {
+        await stagedMokuro.delete(recursive: true);
       }
       final Directory? extraction = epubExtraction;
       if (extraction != null && extraction.existsSync()) {
@@ -854,14 +912,22 @@ abstract final class MangaArchiveImporter {
     }
   }
 
-  static Future<_MokuroArchiveCandidate?> _findMokuroCandidate(
+  static bool _isMacOsJunkArchiveName(String normalizedName) {
+    final List<String> nameSegments = normalizedName.split('/');
+    return nameSegments.any(
+          (String segment) => segment.toLowerCase() == '__macosx',
+        ) ||
+        p.posix.basename(normalizedName).startsWith('._');
+  }
+
+  static Future<_MokuroArchiveCandidate<ArchiveFile>?> _findZipMokuroCandidate(
     Archive archive,
     String archivePath,
     _ZipEntryStreamer entries,
   ) async {
     final String archiveStem = p.basenameWithoutExtension(archivePath);
-    final List<_MokuroSource> sources = <_MokuroSource>[];
-    bool foundMokuro = false;
+    final List<_MokuroSource> embeddedSources = <_MokuroSource>[];
+    bool foundEmbeddedMokuro = false;
     for (final ArchiveFile entry in archive) {
       if (!entry.isFile || p.extension(entry.name).toLowerCase() != '.mokuro') {
         continue;
@@ -874,19 +940,13 @@ abstract final class MangaArchiveImporter {
       );
       if (content == null) continue;
       final String normalizedName = _normalizeArchiveName(entry.name);
-      final List<String> nameSegments = normalizedName.split('/');
-      if (nameSegments.any(
-            (String segment) => segment.toLowerCase() == '__macosx',
-          ) ||
-          p.posix.basename(normalizedName).startsWith('._')) {
-        continue;
-      }
-      foundMokuro = true;
+      if (_isMacOsJunkArchiveName(normalizedName)) continue;
+      foundEmbeddedMokuro = true;
       final String manifestStem = p.posix.basenameWithoutExtension(
         normalizedName,
       );
       try {
-        sources.add(
+        embeddedSources.add(
           _MokuroSource(
             name: normalizedName,
             json: utf8.decode(content),
@@ -900,11 +960,92 @@ abstract final class MangaArchiveImporter {
         // Reported below if no other valid manifest can represent the volume.
       }
     }
+    final List<_NamedEntry<ArchiveFile>> images = <_NamedEntry<ArchiveFile>>[
+      for (final ArchiveFile entry in archive)
+        if (entry.isFile &&
+            kMangaImageExtensions.contains(
+              p.extension(entry.name).toLowerCase(),
+            ))
+          _NamedEntry<ArchiveFile>(entry.name, entry),
+    ];
+    return _resolveMokuroCandidate<ArchiveFile>(
+      archivePath: archivePath,
+      embeddedSources: embeddedSources,
+      foundEmbeddedMokuro: foundEmbeddedMokuro,
+      images: images,
+    );
+  }
 
-    // Readers in the wild use both self-contained CBZs and the older
-    // `book.cbz` + `book.mokuro` sidecar layout. Only exact archive-name
+  static Future<_MokuroArchiveCandidate<File>?> _findExtractedMokuroCandidate(
+    Directory staging,
+    String archivePath,
+  ) async {
+    final String archiveStem = p.basenameWithoutExtension(archivePath);
+    final List<_MokuroSource> embeddedSources = <_MokuroSource>[];
+    final List<_NamedEntry<File>> images = <_NamedEntry<File>>[];
+    bool foundEmbeddedMokuro = false;
+    final PathContainment underStaging = PathContainment.local(staging.path);
+    await for (final FileSystemEntity entity in listTree(staging.path)) {
+      if (entity is! File) continue;
+      final List<String>? segments = underStaging.segmentsOf(entity.path);
+      if (segments == null || segments.isEmpty) {
+        throw MangaImportException(
+          'Unsafe manga archive entry: ${entity.path}',
+        );
+      }
+      final String relPath = segments.join('/');
+      final String ext = p.extension(relPath).toLowerCase();
+      if (ext == '.mokuro') {
+        final String normalizedName = _normalizeArchiveName(relPath);
+        if (_isMacOsJunkArchiveName(normalizedName)) continue;
+        if (await entity.length() > _maximumMokuroBytes) continue;
+        foundEmbeddedMokuro = true;
+        final String manifestStem = p.posix.basenameWithoutExtension(
+          normalizedName,
+        );
+        try {
+          final Uint8List content = await entity.readAsBytes();
+          embeddedSources.add(
+            _MokuroSource(
+              name: normalizedName,
+              json: utf8.decode(content),
+              manifestDir: _archiveDirname(normalizedName),
+              preference:
+                  manifestStem.toLowerCase() == archiveStem.toLowerCase()
+                  ? 1200
+                  : 100,
+            ),
+          );
+        } on FormatException {
+          // Reported below if no other valid manifest can represent the volume.
+        }
+      } else if (kMangaImageExtensions.contains(ext)) {
+        images.add(_NamedEntry<File>(relPath, entity));
+      }
+    }
+    return _resolveMokuroCandidate<File>(
+      archivePath: archivePath,
+      embeddedSources: embeddedSources,
+      foundEmbeddedMokuro: foundEmbeddedMokuro,
+      images: images,
+    );
+  }
+
+  /// 容器无关的 mokuro 清单汇集、旁挂 sidecar 读取与页图匹配：ZIP 流式分支与
+  /// 原生解包分支（RAR / CBR / CB7 / 加密 ZIP）共用同一套打分、歧义拒绝与报错口径。
+  static _MokuroArchiveCandidate<T>? _resolveMokuroCandidate<T>({
+    required String archivePath,
+    required List<_MokuroSource> embeddedSources,
+    required bool foundEmbeddedMokuro,
+    required List<_NamedEntry<T>> images,
+  }) {
+    final List<_MokuroSource> sources = <_MokuroSource>[...embeddedSources];
+    bool foundMokuro = foundEmbeddedMokuro;
+
+    // Readers in the wild use both self-contained archives and the older
+    // `book.<ext>` + `book.mokuro` sidecar layout. Only exact archive-name
     // sidecars are considered, so a batch directory cannot bind vol. 1 to a
-    // neighbouring vol. 2 manifest. Also accept `book.cbz.mokuro`, used by a
+    // neighbouring vol. 2 manifest. Also accept `book.<ext>.mokuro`, used by a
     // few tools that append rather than replace the extension.
     final List<String> sidecarPaths = mangaArchiveMokuroSidecarPaths(
       archivePath,
@@ -930,29 +1071,21 @@ abstract final class MangaArchiveImporter {
       }
     }
 
-    final List<ArchiveFile> images = <ArchiveFile>[
-      for (final ArchiveFile entry in archive)
-        if (entry.isFile &&
-            kMangaImageExtensions.contains(
-              p.extension(entry.name).toLowerCase(),
-            ))
-          entry,
-    ];
-    final List<_MokuroArchiveCandidate> candidates =
-        <_MokuroArchiveCandidate>[];
+    final List<_MokuroArchiveCandidate<T>> candidates =
+        <_MokuroArchiveCandidate<T>>[];
     for (final _MokuroSource source in sources) {
       try {
         final MokuroDocument document = parseMokuroDocument(source.json);
         final MokuroPayload payload = document.payload;
         if (payload.images.isEmpty) continue;
-        final _ArchivePageSet? pages = _matchArchivePages(
+        final _ArchivePageSet<T>? pages = _matchArchivePages<T>(
           images,
           source: source,
           payload: payload,
         );
         if (pages != null) {
           candidates.add(
-            _MokuroArchiveCandidate(
+            _MokuroArchiveCandidate<T>(
               source: source,
               payload: payload,
               root: document.root,
@@ -973,7 +1106,10 @@ abstract final class MangaArchiveImporter {
       }
       return null;
     }
-    candidates.sort((_MokuroArchiveCandidate a, _MokuroArchiveCandidate b) {
+    candidates.sort((
+      _MokuroArchiveCandidate<T> a,
+      _MokuroArchiveCandidate<T> b,
+    ) {
       final int byScore = b.score.compareTo(a.score);
       if (byScore != 0) return byScore;
       return a.source.name.compareTo(b.source.name);
@@ -986,8 +1122,8 @@ abstract final class MangaArchiveImporter {
     return candidates.first;
   }
 
-  static _ArchivePageSet? _matchArchivePages(
-    List<ArchiveFile> images, {
+  static _ArchivePageSet<T>? _matchArchivePages<T>(
+    List<_NamedEntry<T>> images, {
     required _MokuroSource source,
     required MokuroPayload payload,
   }) {
@@ -1012,7 +1148,7 @@ abstract final class MangaArchiveImporter {
     // the whole book. This supports repacks without ever matching each page
     // from a different volume directory.
     final String firstUrl = pageUrls.first;
-    for (final ArchiveFile image in images) {
+    for (final _NamedEntry<T> image in images) {
       final String name = _normalizeArchiveName(image.name);
       if (name == firstUrl) continue;
       final String suffix = '/$firstUrl';
@@ -1035,32 +1171,33 @@ abstract final class MangaArchiveImporter {
       }
     }
 
-    final List<_ArchivePageSet> matches = <_ArchivePageSet>[];
-    final _ArchiveImageIndex index = _ArchiveImageIndex(images);
+    final List<_ArchivePageSet<T>> matches = <_ArchivePageSet<T>>[];
+    final _ArchiveImageIndex<T> index = _ArchiveImageIndex<T>(images);
     uniqueRoots.forEach((String root, int rootScore) {
-      final List<ArchiveFile>? exact = _pagesAtRoot(
+      final List<_NamedEntry<T>>? exact = _pagesAtRoot<T>(
         index,
         root: root,
         pageUrls: pageUrls,
         caseSensitive: true,
       );
       if (exact != null) {
-        matches.add(_ArchivePageSet(exact, rootScore));
+        matches.add(_ArchivePageSet<T>(exact, rootScore));
         return;
       }
-      final List<ArchiveFile>? folded = _pagesAtRoot(
+      final List<_NamedEntry<T>>? folded = _pagesAtRoot<T>(
         index,
         root: root,
         pageUrls: pageUrls,
         caseSensitive: false,
       );
       if (folded != null) {
-        matches.add(_ArchivePageSet(folded, rootScore - 20));
+        matches.add(_ArchivePageSet<T>(folded, rootScore - 20));
       }
     });
     if (matches.isEmpty) return null;
     matches.sort(
-      (_ArchivePageSet a, _ArchivePageSet b) => b.score.compareTo(a.score),
+      (_ArchivePageSet<T> a, _ArchivePageSet<T> b) =>
+          b.score.compareTo(a.score),
     );
     if (matches.length > 1 && matches[0].score == matches[1].score) {
       return null;
@@ -1068,19 +1205,19 @@ abstract final class MangaArchiveImporter {
     return matches.first;
   }
 
-  static List<ArchiveFile>? _pagesAtRoot(
-    _ArchiveImageIndex index, {
+  static List<_NamedEntry<T>>? _pagesAtRoot<T>(
+    _ArchiveImageIndex<T> index, {
     required String root,
     required List<String> pageUrls,
     required bool caseSensitive,
   }) {
-    final List<ArchiveFile> matches = <ArchiveFile>[];
-    final Set<ArchiveFile> used = <ArchiveFile>{};
+    final List<_NamedEntry<T>> matches = <_NamedEntry<T>>[];
+    final Set<_NamedEntry<T>> used = <_NamedEntry<T>>{};
     for (final String pageUrl in pageUrls) {
       final String expected = root.isEmpty ? pageUrl : '$root/$pageUrl';
-      final List<ArchiveFile> found = caseSensitive
-          ? index.exact[expected] ?? const <ArchiveFile>[]
-          : index.folded[expected.toLowerCase()] ?? const <ArchiveFile>[];
+      final List<_NamedEntry<T>> found = caseSensitive
+          ? index.exact[expected] ?? <_NamedEntry<T>>[]
+          : index.folded[expected.toLowerCase()] ?? <_NamedEntry<T>>[];
       if (found.length != 1 || !used.add(found.single)) return null;
       matches.add(found.single);
     }
@@ -1088,14 +1225,14 @@ abstract final class MangaArchiveImporter {
   }
 
   static Future<void> _extractMokuroCandidate(
-    _MokuroArchiveCandidate candidate,
+    _MokuroArchiveCandidate<ArchiveFile> candidate,
     Directory staging,
     _ZipEntryStreamer entries,
     _ArchiveImportProgress progress,
   ) async {
     for (int index = 0; index < candidate.payload.images.length; index++) {
       final MokuroImage page = candidate.payload.images[index];
-      final ArchiveFile entry = candidate.pageEntries[index];
+      final ArchiveFile entry = candidate.pageEntries[index].value;
       // 铺出来的目录随后原样交给 importFromMokuroPath 解析，所以落盘名必须与那一侧
       // 的读取口径（MangaImporter.mokuroPageFile，纯按原始 img_path 拆段）逐字节
       // 同构。这里曾用 MangaStorage.sanitizeRelSegments —— 它是**书目录内**的
@@ -1112,6 +1249,30 @@ abstract final class MangaArchiveImporter {
       await output.parent.create(recursive: true);
       await entries.extractToFile(entry, output);
       progress.entryExtracted();
+    }
+  }
+
+  /// 原生解包分支的匹配页按 `img_path` 挪进独立的 [mokuroStaging]（同卷 rename），
+  /// 与 [_extractMokuroCandidate] 共用完全相同的路径穿越拒绝与 `mokuroPageFile` 落位口径，
+  /// 并避免同目录就地挪移在大小写不敏感文件系统（Windows / macOS）上与原路径碰撞。
+  static Future<void> _stageExtractedMokuroCandidate(
+    _MokuroArchiveCandidate<File> candidate,
+    Directory mokuroStaging,
+  ) async {
+    for (int index = 0; index < candidate.payload.images.length; index++) {
+      final MokuroImage page = candidate.payload.images[index];
+      final File source = candidate.pageEntries[index].value;
+      if (_hasTraversalSegment(page.url)) {
+        throw MangaImportException(
+          'Unsafe manga image path (traversal): ${page.url}',
+        );
+      }
+      final File output = MangaImporter.mokuroPageFile(
+        mokuroStaging.path,
+        page.url,
+      );
+      await output.parent.create(recursive: true);
+      await MangaImporter.movePageFile(source, output);
     }
   }
 

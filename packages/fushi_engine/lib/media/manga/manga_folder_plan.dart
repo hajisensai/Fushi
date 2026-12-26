@@ -8,8 +8,9 @@
 ///
 /// 规则（与 app 手动「选择漫画文件夹」的语义一致）：
 /// - 扩展名在载体表里的文件（缺省 [kMangaArchiveFileExtensions]）各自是一卷；
-///   包旁精确同名的 `.mokuro`（[mangaArchiveMokuroSidecarPaths]）是那个 ZIP 容器卷
-///   的文字层，划给它，不再另算一卷——否则同一卷会以 mokuro 卷与压缩包卷各入库一次；
+///   包旁精确同名的 `.mokuro`（[mangaArchiveMokuroSidecarPaths]）是那个压缩包卷
+///   （ZIP 容器及 RAR / CBR / CB7，见 BUG-2018）的文字层，划给它，不再另算一卷——
+///   否则同一卷会以 mokuro 卷与压缩包卷各入库一次；
 /// - 根目录直接有页图：根本身是一卷；
 /// - 根目录没有页图：每个含页图的**直接**子目录是一卷，因此选择这些卷的上级目录
 ///   也能批量导入；更深的章节/图片子目录仍归属于这个直接子目录，不会拆成多本；
@@ -41,10 +42,7 @@ import 'dart:io';
 import 'package:fushi_engine/media/collections/book_series_key.dart'
     show parseBookVolumeFolderName;
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart'
-    show
-        kMangaArchiveFileExtensions,
-        kMangaZipContainerExtensions,
-        mangaArchiveMokuroSidecarPaths;
+    show kMangaArchiveFileExtensions, mangaArchiveMokuroSidecarPaths;
 import 'package:fushi_engine/media/manga/manga_importer.dart'
     show kMangaImageExtensions;
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart'
@@ -239,12 +237,12 @@ MangaFolderPlan planMangaFolders({
     ).where(underRoot.containsOrIs),
   );
 
-  // 包旁 sidecar 划给 ZIP 容器卷。候选路径与导入器找 sidecar 用同一个函数，
-  // 「这里认领了」与「导入器真会读到」才是同一件事。
+  // 包旁 sidecar 划给压缩包卷（ZIP 容器及 RAR / CBR / CB7，BUG-2018；PDF 仍不认领）。
+  // 候选路径与导入器找 sidecar 用同一个函数，「这里认领了」与「导入器真会读到」才是同一件事。
   final Set<String> mokuroSet = allMokuroPaths.toSet();
   final Map<String, String> mokuroSidecars = <String, String>{};
   for (final String carrier in carrierPaths) {
-    if (!kMangaZipContainerExtensions.contains(
+    if (!kMangaArchiveFileExtensions.contains(
       ctx.extension(carrier).toLowerCase(),
     )) {
       continue;
