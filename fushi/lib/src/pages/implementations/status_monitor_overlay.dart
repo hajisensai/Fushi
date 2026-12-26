@@ -4,6 +4,7 @@ import 'package:fushi/src/diagnostics/status_monitor.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 全局状态悬浮小窗（设置 › 诊断 › 状态监测 › 显示悬浮小窗）：盖在所有页面之上的一小块
@@ -26,7 +27,10 @@ class StatusMonitorOverlayHost extends StatefulWidget {
       _StatusMonitorOverlayHostState();
 }
 
-class _StatusMonitorOverlayHostState extends State<StatusMonitorOverlayHost> {
+class _StatusMonitorOverlayHostState extends State<StatusMonitorOverlayHost>
+    with StateResourceScope<StatusMonitorOverlayHost> {
+  static const Object _monitorSlot = Object();
+
   late StatusMonitor _monitor;
   late bool _wasEnabled;
 
@@ -35,7 +39,7 @@ class _StatusMonitorOverlayHostState extends State<StatusMonitorOverlayHost> {
     super.initState();
     _monitor = widget.monitor ?? StatusMonitor.instance;
     _wasEnabled = _monitor.overlayEnabled;
-    _monitor.addListener(_onMonitorChanged);
+    listenTo(_monitor, _onMonitorChanged, slot: _monitorSlot);
   }
 
   @override
@@ -43,17 +47,10 @@ class _StatusMonitorOverlayHostState extends State<StatusMonitorOverlayHost> {
     super.didUpdateWidget(oldWidget);
     final StatusMonitor next = widget.monitor ?? StatusMonitor.instance;
     if (!identical(next, _monitor)) {
-      _monitor.removeListener(_onMonitorChanged);
       _monitor = next;
       _wasEnabled = _monitor.overlayEnabled;
-      _monitor.addListener(_onMonitorChanged);
+      listenTo(_monitor, _onMonitorChanged, slot: _monitorSlot);
     }
-  }
-
-  @override
-  void dispose() {
-    _monitor.removeListener(_onMonitorChanged);
-    super.dispose();
   }
 
   void _onMonitorChanged() {
