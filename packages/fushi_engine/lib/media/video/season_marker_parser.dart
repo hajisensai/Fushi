@@ -1,21 +1,26 @@
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 
+/// 标题里的季标记（`第2季` / `2nd Season` / `Season 2` / `Part 2`），捕获组是季号。
+final List<RegExp> videoSeasonMarkers = List<RegExp>.unmodifiable(<RegExp>[
+  RegExp('第\\s*([0-9]+|[一二三四五六七八九十])\\s*(?:季(?!度)|[期部])'),
+  RegExp(
+    r'(?:([0-9]+)\s*(?:st|nd|rd|th)\s+season)|(?:(?:season|part)\s*([0-9]+))',
+    caseSensitive: false,
+  ),
+]);
+
 /// 识别标题全文中的显式季度记号，不负责候选匹配或外部查询。
 Set<int> detectVideoSeasonsInText(String rawName) {
   final String text = TitleNormalizer.normalize(rawName);
   final Set<int> seasons = <int>{};
-  for (final RegExpMatch match in RegExp(
-    '第\\s*([0-9]+|[一二三四五六七八九十])\\s*(?:季(?!度)|[期部])',
-  ).allMatches(text)) {
-    final String digits = match.group(1)!;
-    final int? value = int.tryParse(digits) ?? _cjkDigits[digits];
-    if (value != null && value >= 1 && value <= 20) seasons.add(value);
-  }
-  for (final RegExpMatch match in RegExp(
-    r'(?:([0-9]+)\s*(?:st|nd|rd|th)\s+season)|(?:(?:season|part)\s*([0-9]+))',
-  ).allMatches(text)) {
-    final int? value = int.tryParse(match.group(1) ?? match.group(2) ?? '');
-    if (value != null && value >= 1 && value <= 20) seasons.add(value);
+  for (final RegExp marker in videoSeasonMarkers) {
+    for (final RegExpMatch match in marker.allMatches(text)) {
+      final String digits = <String>[
+        for (int i = 1; i <= match.groupCount; i++) ?match.group(i),
+      ].first;
+      final int? value = int.tryParse(digits) ?? _cjkDigits[digits];
+      if (value != null && value >= 1 && value <= 20) seasons.add(value);
+    }
   }
   for (final String token in TitleNormalizer.tokens(text)) {
     final int? roman = _romanTokens[token];

@@ -654,6 +654,7 @@ Future<NavPeekFeed> _loadVideos({
       local: visible,
       primaryCollectionByEntry: library.primaryCollectionByEntry,
       scrapedSeasons: library.scrapedSeasonByUid,
+      directorySeasons: library.directorySeasons,
       visibility: lockVisibility,
       showRemoteEntries: appModel.prefsRepo.showRemoteEntries,
     ),

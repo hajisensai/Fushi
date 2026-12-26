@@ -1,3 +1,4 @@
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart'
     show CollectionMemberVisibility;
@@ -175,6 +176,9 @@ Future<List<CollectionEpisodeSlot>> loadCollectionEpisodeSlots({
         : await repository.scrapedSeasons(<String>[
             for (final VideoBookRow row in localMembers) row.bookUid,
           ]),
+    directorySeasons: localMembers.isEmpty || remoteMembers.isEmpty
+        ? VideoEpisodeAssignments.none
+        : await repository.assignedDirectorySeasons(),
   );
   final Map<String, RemoteVideoInfo> mirrorByLocalUid =
       <String, RemoteVideoInfo>{
@@ -251,6 +255,7 @@ typedef CollectionEpisodeIdentity = ({int season, int episode});
 ///
 /// host 的分栏跟着它的刮削结果走，本机也得一样：[scrapedSeasons] 是本机刮削后绑到的季号
 /// （[FushiDatabase.getScrapedVideoSeasons]），目录上的季号只是线索时以它为准（BUG-6463）。
+/// 用户给目录指定过季号的（[directorySeasons]）就是那一季。
 /// 不能换成本机的生效分栏：那里面有用户手动拖过的分栏，说的是摆在哪，不是哪一集。
 ///
 /// 只配**两边各自唯一**的身份：同一身份在本地或远端出现多次（多版本、解析撞号）
@@ -259,6 +264,7 @@ Map<String, String> pairRemoteEpisodesWithLocal({
   required List<VideoBookRow> local,
   required List<RemoteVideoInfo> remote,
   required Map<String, int> scrapedSeasons,
+  required VideoEpisodeAssignments directorySeasons,
 }) {
   if (local.isEmpty || remote.isEmpty) return const <String, String>{};
   final List<int?> localEpisodes = parsedEpisodeNumbersOf(<String>[
@@ -268,13 +274,19 @@ Map<String, String> pairRemoteEpisodesWithLocal({
   final Map<CollectionEpisodeIdentity, String?> localByIdentity =
       <CollectionEpisodeIdentity, String?>{};
   for (int i = 0; i < local.length; i++) {
-    final int? episode = localEpisodes[i];
+    final (int, int)? pin = directorySeasons.pins[local[i].bookUid];
+    final int? episode = pin?.$2 ?? localEpisodes[i];
     if (episode == null) continue;
     final CollectionEpisodeIdentity identity = (
-      season: localVideoSeason(
-        rootRegistry.localPathOrEmpty(local[i].videoPath),
-        scrapedSeason: scrapedSeasons[local[i].bookUid],
-      ),
+      season:
+          pin?.$1 ??
+          localVideoSeason(
+            rootRegistry.localPathOrEmpty(local[i].videoPath),
+            scrapedSeason: scrapedSeasons[local[i].bookUid],
+            directorySeason: directorySeasons.directories.seasonOf(
+              local[i].videoPath,
+            ),
+          ),
       episode: episode,
     );
     // 撞号 → 记 null（该身份作废），不按先来后到挑一个。
@@ -296,6 +308,8 @@ Map<String, String> pairRemoteEpisodesWithLocal({
             final String key => seasonNumberOfGroupKey(key),
             null => null,
           } ??
+          // 来源没说在哪一季时才采纳末尾裸数字。
+          parsed.trailingSeason ??
           1,
       episode: episode,
     );
@@ -320,6 +334,7 @@ Set<String> remoteEpisodesMirroredLocally({
   required List<VideoBookRow> local,
   required List<RemoteVideoInfo> remote,
   required Map<String, int> scrapedSeasons,
+  required VideoEpisodeAssignments directorySeasons,
   required int? Function(String entryKey) collectionOfEntry,
 }) {
   if (local.isEmpty || remote.isEmpty) return const <String>{};
@@ -349,6 +364,7 @@ Set<String> remoteEpisodesMirroredLocally({
         local: locals,
         remote: members,
         scrapedSeasons: scrapedSeasons,
+        directorySeasons: directorySeasons,
       ).keys,
     );
   });

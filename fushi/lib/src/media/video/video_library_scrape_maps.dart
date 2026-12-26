@@ -1,5 +1,6 @@
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart'
     show VideoFileEpisodeStills, videoAirYear;
 
@@ -26,6 +27,7 @@ class VideoLibraryScrapeMaps {
     required this.mediaImagesByCollection,
     required this.mediaImagesByBookUid,
     required this.scrapedSeasonByUid,
+    required this.directorySeasons,
   });
 
   /// 还没加载过（首轮整表读取落地前）。
@@ -41,6 +43,7 @@ class VideoLibraryScrapeMaps {
     mediaImagesByCollection: <int, List<MediaImageRow>>{},
     mediaImagesByBookUid: <String, List<MediaImageRow>>{},
     scrapedSeasonByUid: <String, int>{},
+    directorySeasons: VideoEpisodeAssignments.none,
   );
 
   /// 条目刮削年份（uid → 年份；无资料不入映射 = 「未知」桶）。
@@ -69,7 +72,10 @@ class VideoLibraryScrapeMaps {
   /// 本地视频刮削后绑到的正片季号，与远端同一集配对用。
   final Map<String, int> scrapedSeasonByUid;
 
-  /// 整表读取：九个查询一次全部发出，交给 Drift 后台执行器流水线化。
+  /// 用户给目录指定的季号，同样用于与远端同一集配对。刮削不改它，[patched] 原样保留。
+  final VideoEpisodeAssignments directorySeasons;
+
+  /// 整表读取：十个查询一次全部发出，交给 Drift 后台执行器流水线化。
   static Future<VideoLibraryScrapeMaps> load(FushiDatabase db) async {
     final Future<List<VideoScrapeMetaRow>> scrapeMetaF = db
         .getAllVideoScrapeMeta();
@@ -89,6 +95,8 @@ class VideoLibraryScrapeMaps {
     final Future<List<MediaImageRow>> mediaImagesF = db.getAllMediaImages();
     final Future<Map<String, int>> scrapedSeasonsF = db
         .getAllScrapedVideoSeasons();
+    final Future<VideoEpisodeAssignments> directorySeasonsF =
+        VideoEpisodeAssignments.load(db);
     // 先挂上监听再逐个 await：某个查询失败时其余错误不会成为无人接的异常。
     await Future.wait<Object?>(<Future<Object?>>[
       scrapeMetaF,
@@ -100,6 +108,7 @@ class VideoLibraryScrapeMaps {
       extrasF,
       mediaImagesF,
       scrapedSeasonsF,
+      directorySeasonsF,
     ]);
     final List<VideoMetadataImageRow> images = await imagesF;
     return VideoLibraryScrapeMaps.fromRows(
@@ -113,6 +122,7 @@ class VideoLibraryScrapeMaps {
       extras: await extrasF,
       mediaImages: await mediaImagesF,
       scrapedSeasons: await scrapedSeasonsF,
+      directorySeasons: await directorySeasonsF,
     );
   }
 
@@ -129,6 +139,7 @@ class VideoLibraryScrapeMaps {
     required List<VideoMetadataExtraRow> extras,
     required List<MediaImageRow> mediaImages,
     required Map<String, int> scrapedSeasons,
+    required VideoEpisodeAssignments directorySeasons,
   }) {
     final _FileEpisodes fileEpisodes = _buildFileEpisodes(
       episodes,
@@ -150,6 +161,7 @@ class VideoLibraryScrapeMaps {
       mediaImagesByCollection: buckets.byCollection,
       mediaImagesByBookUid: buckets.byBook,
       scrapedSeasonByUid: scrapedSeasons,
+      directorySeasons: directorySeasons,
     );
   }
 
@@ -223,6 +235,7 @@ class VideoLibraryScrapeMaps {
         books,
         () => rows.scrapedSeasons,
       ),
+      directorySeasons: directorySeasons,
     );
   }
 }

@@ -7,6 +7,7 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
     show localEpisodeKeyFor;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -47,7 +48,11 @@ Map<String, (int, int)> resolveAbsoluteEpisodeOverrides({
     if (skip.contains(member.bookUid)) continue;
     final (int, int)? key =
         (fileKeys == null
-                ? localEpisodeKeyFor(member, const <String, (int, int)>{})
+                ? localEpisodeKeyFor(
+                    member,
+                    const <String, (int, int)>{},
+                    AssignedDirectorySeasons.none,
+                  )
                 : fileKeys[member.bookUid])
             ?.key;
     if (key != null && key.$1 == season.seasonNumber) {

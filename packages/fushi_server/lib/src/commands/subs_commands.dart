@@ -25,12 +25,17 @@ import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
+import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart'
+    show libraryVideoEpisodeBinding;
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
+    show VideoSubtitleTerms, videoSubtitleTerms;
 import 'package:fushi_engine/media/video/subtitle/subtitle_timing_check.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
@@ -370,8 +375,13 @@ Future<ExitCode> subsSearch(
   // 目标：现成的文件路径优先，其次库内视频 id（video_books.book_uid）。
   String? videoPath;
   String? libraryTitle;
+  (int, int)? bound;
+  int? directorySeason;
   if (File(target).existsSync()) {
     videoPath = p.absolute(target);
+    directorySeason = (await AssignedDirectorySeasons.load(
+      rt.db,
+    )).seasonOfLocal(videoPath);
   } else {
     final VideoBookRow? book = await rt.db.getVideoBookByBookUid(target);
     if (book == null) {
@@ -384,6 +394,16 @@ Future<ExitCode> subsSearch(
       );
     }
     libraryTitle = book.title;
+    directorySeason = (await assignedDirectorySeasonsOf(rt.db, <VideoBookRow>[
+      book,
+    ]))[book.bookUid];
+    if (await libraryVideoEpisodeBinding(rt.db, book.bookUid) case (
+      :final int season,
+      :final int episode,
+      runtimeMinutes: _,
+    )) {
+      bound = (season, episode);
+    }
     if (videoPathFileExistsSync(
       rootRegistry.localPathOrEmpty(book.videoPath),
     )) {
@@ -393,10 +413,17 @@ Future<ExitCode> subsSearch(
   final VideoNameInfo? parsed = videoPath == null
       ? null
       : parseVideoFilename(p.basename(videoPath));
+  final VideoSubtitleTerms? terms = videoPath == null
+      ? null
+      : videoSubtitleTerms(
+          videoPath,
+          directorySeason: directorySeason,
+          bound: bound,
+        );
   final String query = ((sub['query'] as String?)?.trim().isNotEmpty ?? false)
       ? (sub['query'] as String).trim()
-      : (parsed?.series.trim().isNotEmpty ?? false)
-      ? parsed!.series.trim()
+      : (terms?.series.trim().isNotEmpty ?? false)
+      ? terms!.series.trim()
       : (libraryTitle ?? '').trim();
   int? fileSize;
   String? movieHash;
@@ -417,10 +444,13 @@ Future<ExitCode> subsSearch(
     query: query,
     season:
         season ??
-        parsed?.season ??
+        terms?.season ??
         (videoPath == null
             ? null
-            : localEpisodeOfPath(videoPath)?.statedSeason),
+            : localEpisodeOfPath(
+                videoPath,
+                directorySeason: directorySeason,
+              )?.statedSeason),
     episode: episode ?? parsed?.episode,
     languages: splitLanguages(sub['language'] as List<String>),
     videoPath: videoPath,

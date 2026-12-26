@@ -303,16 +303,17 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     int? episode,
   ) async {
     final String series = _jimakuQuery() ?? '';
+    final VideoSubtitleTerms? terms = await _driver.subtitleRoute.searchTerms();
     final SubtitleSearchSeed seed = series.isEmpty
         ? const SubtitleSearchSeed()
-        : await _buildJimakuSeed(series);
+        : await _buildJimakuSeed(terms?.series ?? series);
     if (!mounted) throw const VideoRemoteException(409, 'no_video');
     return _remoteOnlineSubtitles.search(
       RemoteOnlineSubtitleContext(
         seriesQuery: series,
         seed: seed,
         episode: _jimakuEpisodeNumber(),
-        season: _jimakuSeasonNumber(),
+        season: terms?.season,
         videoPath: _driver.onlineSubtitleVideoPath,
       ),
       query: query,

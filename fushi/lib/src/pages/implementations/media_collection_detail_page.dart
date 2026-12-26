@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/components/library_reorder.dart';
 import 'package:fushi/src/media/collections/collection_owned_subscriptions.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_thumbnail_play_badge.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
@@ -1667,6 +1668,11 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     if (!mounted) return;
     final CollectionSeasonSection<CollectionEpisodeSlot>? selected =
         _selectedSection;
+    final Map<String, int> directorySeasons = await assignedDirectorySeasonsOf(
+      widget.database,
+      _members,
+    );
+    if (!mounted) return;
     await SubtitleWorkbenchPage.open(
       context,
       host: AppSubtitleWorkbenchHost(
@@ -1680,6 +1686,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
             ? null
             : seasonNumberOfGroupKey(selected.groupKey),
         sectionKeys: _groupKeyByEntry,
+        directorySeasons: directorySeasons,
       ),
       initialScope: SubtitleWorkbenchScope.collection,
     );
@@ -3446,9 +3453,10 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
                     group: DialogActionGroup.organize,
                     onPressed: () => pick(_EpisodeMenuAction.subtitleGlossary),
                   ),
-                // 集级 UserVerified（Shoko）：把这个文件钉到规范作品的某一季某一集，之后
-                // 每次刮削都保留。只对本地文件、且合集已刮出剧集作品时出现。
-                if (episode.local != null && _canonicalWork?.mediaType == 'tv')
+                // 本地剧集可指定单集或目录。尚未识别作品也能先给目录指定季号。
+                if (episode.local != null &&
+                    (_canonicalWork == null ||
+                        _canonicalWork?.mediaType == 'tv'))
                   DialogListAction(
                     label: t.collection_episode_link_manual,
                     icon: FushiIcons.pin,
@@ -3785,14 +3793,42 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   Future<void> _pinEpisodeBinding(CollectionEpisodeSlot episode) async {
     final VideoBookRow? local = episode.local;
     final VideoMetadataWorkRow? work = _canonicalWork;
-    if (local == null || work == null) return;
+    if (local == null) return;
     final bool changed = await pinVideoEpisodeBinding(
       context: context,
       database: widget.database,
-      workId: work.id,
+      workId: work?.id,
       bookUid: local.bookUid,
+      onDirectorySeasonChanged: (Set<String> bookUids) =>
+          unawaited(_rescrapeForSeasonChange(bookUids)),
     );
     if (!changed || !mounted) return;
+    widget.onChanged();
+    await _reload();
+  }
+
+  /// 目录季号变了：受影响的作品在后台重刮，完了把本页换成新的绑定。
+  Future<void> _rescrapeForSeasonChange(Set<String> bookUids) async {
+    bool updated;
+    try {
+      updated =
+          await _app.videoScrapeRuntime?.rescrapeForSeasonChange(bookUids) ??
+          false;
+    } on Object catch (e, stack) {
+      ErrorLogService.instance.log(
+        'CollectionDetail.directorySeason',
+        e,
+        stack,
+      );
+      updated = false;
+    }
+    if (!mounted) return;
+    if (!updated) {
+      FushiToast.show(
+        msg: t.collection_rescrape_failed,
+        severity: ToastSeverity.error,
+      );
+    }
     widget.onChanged();
     await _reload();
   }

@@ -11,6 +11,7 @@ class ParsedMediaName {
     this.secondaryTitle,
     this.episode,
     this.season,
+    this.trailingSeason,
     this.year,
     this.titleWithTrailingYear,
     this.releaseGroup,
@@ -27,8 +28,13 @@ class ParsedMediaName {
   /// 集数（`- 04` / `第04话` / `E04` / `[04]`），解析不出为 null。
   final int? episode;
 
-  /// 季度（`第三季` / `S3` / `Ⅲ` / `2nd Season` / `Part 2`），解析不出为 null。
+  /// 名字上**明写**的季度（`第三季` / `S3` / `Ⅲ` / `2nd Season` / `Part 2`），没写为 null。
   final int? season;
+
+  /// 标题末尾只有一个裸数字（`Show 2 - 01`）时的那个数字，[title] 里已经去掉它。它可能是季号，
+  /// 也可能是作品名的一部分（`Babylon 5 - 01`），光看名字分不出来（BUG-6822）：只是线索，要跟
+  /// 资料核对过才算数。与 [season] 不会同时有。
+  final int? trailingSeason;
 
   /// 年份（`(2026)` / `[2026]`，或标题尾部的裸年份 `Title 2023`），解析不出为 null。
   final int? year;

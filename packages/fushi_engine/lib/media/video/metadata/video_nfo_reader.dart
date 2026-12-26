@@ -2,6 +2,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/scraper/sidecar_scanner.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
@@ -18,6 +19,7 @@ class VideoNfoReader {
     required String sourceRoot,
     required String fallbackTitle,
     required List<String> videoPaths,
+    required AssignedDirectorySeasons directorySeasons,
   }) async {
     if (videoPaths.isEmpty) return null;
     final String root = p.normalize(p.absolute(sourceRoot));
@@ -45,12 +47,19 @@ class VideoNfoReader {
       final XmlDocument? document = await _readExternal(
         p.setExtension(videoPath, '.nfo'),
       );
-      if (document?.rootElement.name.local.toLowerCase() != 'episodedetails') {
+      if (document == null ||
+          document.rootElement.name.local.toLowerCase() != 'episodedetails') {
         continue;
       }
-      final LocalEpisodeKey? local = localEpisodeOfPath(videoPath);
+      final int? assignedSeason = directorySeasons.seasonOfLocal(videoPath);
+      final LocalEpisodeKey? local = localEpisodeOfPath(
+        videoPath,
+        directorySeason: assignedSeason,
+      );
+      // 用户给目录指定的季号压过旁边 NFO 写的：那份 NFO 可能就是按旧季号写出来的。
       final int? season =
-          _int(document!, 'season') ??
+          assignedSeason ??
+          _int(document, 'season') ??
           parseVideoFilename(p.basename(videoPath)).season ??
           local?.statedSeason;
       final int? episode = _int(document, 'episode') ?? local?.episode;

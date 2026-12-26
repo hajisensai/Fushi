@@ -45,6 +45,7 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart'
     show FilenameParser;
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
@@ -1436,6 +1437,8 @@ class DiscLibraryImporter {
     final Map<String, VideoBookRow> byUid = await _db.videoBooksByUids(<String>{
       for (final MediaCollectionItemRow item in items) item.entryKey,
     });
+    final AssignedDirectorySeasons directorySeasons =
+        await AssignedDirectorySeasons.load(_db);
     final List<({String uid, int volume, String root, String path})> members =
         <({String uid, int volume, String root, String path})>[];
     final List<({String uid, int episode, String path})> loose =
@@ -1448,7 +1451,10 @@ class DiscLibraryImporter {
       final String videoPath = rootRegistry.localPathOrEmpty(row.videoPath);
       final String? owner = discRootForMemberPath(videoPath);
       if (owner == null) {
-        final VideoNameInfo info = parseVideoPath(videoPath);
+        final VideoNameInfo info = parseVideoPath(
+          videoPath,
+          directorySeason: directorySeasons.seasonOf(row.videoPath),
+        );
         if (info.episode case final int episode
             when (info.season ?? 1) == 1 && !isAudioOnlyMediaPath(videoPath)) {
           loose.add((uid: row.bookUid, episode: episode, path: videoPath));

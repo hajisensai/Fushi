@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show OrderingTerm, TypedResult;
 import 'package:fushi_engine/foundation/isolating_commit.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -358,6 +359,8 @@ class VideoFolderGroupCoordinator {
         }, userIntent: false);
 
     // 全集自然顺序整理：只写顺序真变了的合集。
+    final Map<String, (int, int?)> assigned =
+        await episodesInAssignedDirectories(_database, booksByUid.values);
     final Map<int, List<CollectionMemberKey>> orders =
         <int, List<CollectionMemberKey>>{};
     for (final MapEntry<int, List<MediaCollectionItemRow>> e
@@ -372,7 +375,7 @@ class VideoFolderGroupCoordinator {
       final List<MediaCollectionItemRow> orderedVideos =
           List<MediaCollectionItemRow>.of(currentVideos)..sort(
             (MediaCollectionItemRow a, MediaCollectionItemRow b) =>
-                _compareVideoMembers(a, b, booksByUid, index.nameOf),
+                _compareVideoMembers(a, b, booksByUid, index.nameOf, assigned),
           );
       if (_sameMemberOrder(currentVideos, orderedVideos)) continue;
       orders[e.key] = <CollectionMemberKey>[
@@ -812,6 +815,7 @@ int _compareVideoMembers(
   MediaCollectionItemRow b,
   Map<String, VideoBookRow> booksByUid,
   VideoNameInfo Function(VideoBookRow row) nameOf,
+  Map<String, (int, int?)> assigned,
 ) {
   final VideoBookRow? aRow = booksByUid[a.entryKey];
   final VideoBookRow? bRow = booksByUid[b.entryKey];
@@ -822,9 +826,13 @@ int _compareVideoMembers(
   }
   final VideoNameInfo aInfo = nameOf(aRow);
   final VideoNameInfo bInfo = nameOf(bRow);
-  int result = (aInfo.season ?? 1).compareTo(bInfo.season ?? 1);
+  int seasonOf(VideoBookRow row, VideoNameInfo info) =>
+      assigned[row.bookUid]?.$1 ?? info.presumedSeason ?? 1;
+  int result = seasonOf(aRow, aInfo).compareTo(seasonOf(bRow, bInfo));
   if (result != 0) return result;
-  result = (aInfo.episode ?? (1 << 30)).compareTo(bInfo.episode ?? (1 << 30));
+  int episodeOf(VideoBookRow row, VideoNameInfo info) =>
+      assigned[row.bookUid]?.$2 ?? info.episode ?? (1 << 30);
+  result = episodeOf(aRow, aInfo).compareTo(episodeOf(bRow, bInfo));
   if (result != 0) return result;
   result = aRow.title.toLowerCase().compareTo(bRow.title.toLowerCase());
   if (result != 0) return result;

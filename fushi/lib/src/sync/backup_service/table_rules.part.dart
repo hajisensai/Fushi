@@ -138,6 +138,10 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'video_episode_binding_overrides': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.videos,
   }),
+  // v193：用户给目录指定的季号，同手动季集指定。
+  'video_directory_seasons': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.videos,
+  }),
   // v167：用户 / AI 钉死的合集分栏（拍板台 iR6ccUys9H），同手动季集指定。
   'video_collection_section_overrides': BackupTableRule.follows(
     <BackupCategory>{BackupCategory.videos},
@@ -563,6 +567,8 @@ const Map<BackupCategory, int> backupCategoryRulesSince = <BackupCategory, int>{
   BackupCategory.settings: 183,
   // v183（F5b）：media_play_coverage（取代 *_coverage_ 偏好键族）。
   BackupCategory.statistics: 183,
+  // v193: video_directory_seasons
+  BackupCategory.videos: 193,
 };
 
 /// 跟着 [category] 走的表（[backupTableRules] 里 `follows` 且含该类别），按规则表顺序

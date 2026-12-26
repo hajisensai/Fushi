@@ -9,6 +9,7 @@ import 'package:fushi/src/media/video/dandanplay_client.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart';
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
@@ -194,6 +195,7 @@ void main() {
           ),
         ],
         scrapedSeasons: const <String, int>{},
+        directorySeasons: VideoEpisodeAssignments.none,
       );
       expect(pairs, <String, String>{'remote-e2': 'local-e2'});
     });
