@@ -2566,6 +2566,47 @@ void main() {
         expect(printed.join('\n'), contains('no test ran on cloud-1'));
       });
 
+      test(
+        'Dart, Node and analysis need their own positive summary on a cloud worker',
+        () async {
+          for (final (String repo, String verb, String passed)
+              in <(String, String, String)>[
+                (
+                  'fushi-subtitles',
+                  'dart-test',
+                  '00:03 +4 ~1: All tests passed!',
+                ),
+                ('fushi-subtitles', 'dart-analyze', 'No issues found!'),
+                ('fushi-moe', 'npm-verify', '# pass 8'),
+                ('fushi-moe', 'npm-verify', 'ℹ pass 8'),
+              ]) {
+            final SchedGuestWork work = SchedGuestWork(
+              repo: repo,
+              dir: '',
+              verb: verb,
+              args: const <String>[],
+            );
+            expect(await run(work, 0, <String>[passed]), (
+              code: 0,
+              here: false,
+            ), reason: verb);
+            expect(
+              await run(work, 0, <String>[
+                ran,
+                '# pass 0',
+                '00:00 +0: All tests passed!',
+              ]),
+              (code: 5, here: true),
+              reason: verb,
+            );
+            expect(await run(work, 1, <String>[passed]), (
+              code: 5,
+              here: true,
+            ), reason: verb);
+          }
+        },
+      );
+
       test('clippy runs no tests', () async {
         const SchedGuestWork clippy = SchedGuestWork(
           repo: 'fushi-layout',

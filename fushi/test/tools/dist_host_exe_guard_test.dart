@@ -95,6 +95,11 @@ void main() {
     );
   });
 
+  test('模拟云机的能力列表是期望值，此套件可交给无浏览器与 Node 的 Linux 机器', () {
+    final Set<String> caps = _caps('test/tools/sched_cloud_test.dart');
+    expect(caps.intersection(<String>{'chrome', 'node'}), isEmpty);
+  });
+
   test('登记的辅助库都存在', () {
     for (final DistHostExecutable e in kDistHostExecutables) {
       for (final String h in e.helpers) {

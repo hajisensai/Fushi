@@ -8,6 +8,7 @@ void main() {
     String cwd = r'D:\repo\fushi',
     Set<String> files = const <String>{},
     String path = r'C:\Windows\System32;D:\sdk\bin',
+    bool resolveWindows = false,
   }) => checkHeavyCommandStarts(
     command,
     cwd: cwd,
@@ -16,6 +17,7 @@ void main() {
       'PATHEXT': '.COM;.EXE;.BAT;.CMD',
     },
     isWindows: true,
+    resolveWindows: resolveWindows,
     fileExists: files.contains,
   );
 
@@ -215,6 +217,35 @@ void main() {
       expect(posix(<String>['echo', 'hi']).error, contains('not found'));
     });
   });
+
+  test(
+    'agent work pins the actual Windows tool and avoids cmd for native argv',
+    () {
+      const Set<String> files = <String>{
+        r'D:\repo\fushi\go.cmd',
+        r'D:\sdk\bin\go.exe',
+        r'D:\sdk\bin\npm.cmd',
+        r'D:\sdk\bin\dart.bat',
+      };
+      for (final (String, String, bool) row in <(String, String, bool)>[
+        ('go', r'D:\sdk\bin\go.exe', false),
+        ('npm', r'D:\sdk\bin\npm.cmd', true),
+        ('dart', r'D:\sdk\bin\dart.bat', true),
+        (r'.\go.cmd', r'D:\repo\fushi\go.cmd', true),
+      ]) {
+        final HeavyCommandCheck c = windows(
+          <String>[row.$1],
+          files: files,
+          resolveWindows: true,
+        );
+        expect(c.error, isNull);
+        expect(c.executable, row.$2);
+        expect(heavyNeedsWindowsShell(c.executable), row.$3);
+      }
+      expect(heavyNeedsWindowsShell(r'C:\Tools\Go.EXE'), isFalse);
+      expect(heavyNeedsWindowsShell('echo'), isTrue);
+    },
+  );
 
   test('an empty command is an error', () {
     expect(windows(<String>[]).error, isNotNull);

@@ -65,7 +65,8 @@ class CloudWorker {
     this.idleTick = kCloudIdleTick,
     this.idleBeat = kCloudIdleBeat,
     this.environment = const <String, String>{},
-  });
+    StepProcesses? steps,
+  }) : _steps = steps ?? StepProcesses();
 
   final CloudBox box;
   final String home;
@@ -84,7 +85,7 @@ class CloudWorker {
   final Map<String, String> environment;
   final void Function(String line) log;
 
-  final StepProcesses _steps = StepProcesses();
+  final StepProcesses _steps;
   final Map<String, _Call> _calls = <String, _Call>{};
   late final int machine;
 
@@ -96,7 +97,9 @@ class CloudWorker {
   int _beats = 0;
   bool _dirty = false;
   final Stopwatch _sincePush = Stopwatch()..start();
-  final Stopwatch _idle = Stopwatch()..start();
+  // Booting, discovering the toolchain and publishing readiness are not
+  // idle time. Nobody can send work until the ready heartbeat is visible.
+  final Stopwatch _idle = Stopwatch();
 
   /// What the scheduler last wrote, and its word that work is on its way
   /// ([CloudIn.stay]), counted from when it was read.
@@ -133,7 +136,23 @@ class CloudWorker {
   Duration _shareWait = Duration.zero;
   final Stopwatch _shareRest = Stopwatch()..start();
 
-  Future<bool> serve() async {
+  Future<bool>? _serving;
+  bool _stopping = false;
+
+  Future<bool> serve() => _serving ??= _serve().whenComplete(() async {
+    await _sharing;
+    await _steps.close();
+    await box.close();
+  });
+
+  /// Stop taking work and release the current calls before the caller
+  /// removes this worker's checkout and mailbox.
+  Future<void> stop() async {
+    _stopping = true;
+    await _serving;
+  }
+
+  Future<bool> _serve() async {
     boot = _bootId();
     if (!await _claim()) return false;
     log('cloud machine $machine${desk == null ? '' : ' of $desk'}, disk $boot');
@@ -150,7 +169,7 @@ class CloudWorker {
     String? nativeTip = _nativeTip;
     int failures = 0;
     bool left = false;
-    while (true) {
+    while (!_stopping) {
       bool failed = false;
       try {
         final Map<String, String> tips = await box.tips();
@@ -187,7 +206,7 @@ class CloudWorker {
       }
       if (_busy) {
         _idle.reset();
-      } else if (_leavesIn == Duration.zero) {
+      } else if (_idle.isRunning && _leavesIn == Duration.zero) {
         // Not until the mailbox has agreed that nothing came meanwhile.
         try {
           if (await _leave(inTip)) {
@@ -207,7 +226,7 @@ class CloudWorker {
       await Future<void>.delayed(_busy ? tick : idleTick);
     }
     for (final _Call c in _calls.values) {
-      if (!c.over) await _steps.end(c.process!);
+      if (c.running case final Process p) await _steps.end(p);
     }
     if (!left) {
       try {
@@ -216,9 +235,6 @@ class CloudWorker {
         log('mailbox: $e');
       }
     }
-    await _sharing;
-    await _steps.close();
-    await box.close();
     return true;
   }
 
@@ -304,33 +320,55 @@ class CloudWorker {
     for (final _Call c in _calls.values.toList()) {
       if (want.calls.contains(c.id)) continue;
       _calls.remove(c.id);
-      if (!c.over) {
+      if (c.running case final Process p) {
         log('call ${c.id} given up');
-        await _steps.end(c.process!);
+        await _steps.end(p);
       }
     }
     for (final String id in want.calls) {
-      final String? cmd = files['$id/cmd'];
-      final String? input = files['$id/stdin'];
-      if (_calls.containsKey(id) || cmd == null || input == null) continue;
+      if (_calls.containsKey(id)) continue;
       _idle.reset();
-      final _Call c = _calls[id] = _Call(id);
-      await _start(c, await box.read(cmd), await box.read(input));
+      _calls[id] = await _start(id, files['$id/cmd'], files['$id/stdin']);
     }
   }
 
-  Future<void> _start(_Call c, String command, String input) async {
-    final Process p = c.process = await _steps.start(
-      'bash',
-      <String>['-c', command],
-      workingDirectory: home,
-      environment: <String, String>{
-        ...environment,
-        'HOME': home,
-        'FUSHI_CLOUD_BOX': box.repo,
-        'DIST_NATIVE_PEER': _peer,
-      },
-    );
+  /// A call is either running or has an exit to send. Do not let a failed
+  /// read or spawn leave a call that can neither finish nor be cancelled
+  /// (BUG-6879). An unmarked 255 lets the scheduler reassign its work.
+  Future<_Call> _start(String id, String? cmd, String? stdinBlob) async {
+    final Process p;
+    final String input;
+    try {
+      if (cmd == null || stdinBlob == null) {
+        throw CloudBoxError('missing command or stdin');
+      }
+      final String command = await box.read(cmd);
+      // On Linux the process launcher can truncate an argv word at NUL
+      // rather than rejecting it. Never run a prefix of a mailbox command.
+      if (command.contains('\x00')) throw CloudBoxError('invalid command');
+      input = await box.read(stdinBlob);
+      p = await _steps.start(
+        'bash',
+        <String>['-c', command],
+        workingDirectory: home,
+        environment: <String, String>{
+          ...environment,
+          'HOME': home,
+          'FUSHI_CLOUD_BOX': box.repo,
+          'DIST_NATIVE_PEER': _peer,
+        },
+      );
+    } on Object catch (e) {
+      // A ProcessException's full text includes the command and arguments.
+      final String why = switch (e) {
+        ProcessException() => e.message,
+        CloudBoxError() => e.message,
+        _ => e.runtimeType.toString(),
+      };
+      log('call $id could not start: $why');
+      return _Call.failed(id, why);
+    }
+    final _Call c = _Call(id, p);
     Future<void> gather(Stream<List<int>> s, StringBuffer into) => s
         .transform(const Utf8Decoder(allowMalformed: true))
         .forEach(into.write);
@@ -351,10 +389,9 @@ class CloudWorker {
         out,
         err,
       ]).timeout(const Duration(seconds: 10), onTimeout: () => <void>[]);
-      c
-        ..exit = code
-        ..over = true;
+      c.exit = code;
     }());
+    return c;
   }
 
   /// The last push ([CloudBox.leave]); false: there is work after all.
@@ -418,6 +455,7 @@ class CloudWorker {
     );
     files[kCloudStateFile] = await box.store(say.encode());
     await box.publish(_branch(CloudLeg.outbox), files);
+    if (!closed && !_idle.isRunning) _idle.start();
     for (final _Call c in ended) {
       c.told = true;
     }
@@ -720,14 +758,20 @@ Set<String> cloudNativeDrop(Set<String> theirs, Set<String> mine) {
 }
 
 class _Call {
-  _Call(this.id);
+  _Call(this.id, Process process) : _process = process;
+
+  _Call.failed(this.id, String why) : _process = null, exit = 255 {
+    err.writeln('fushi-cloud: call $id could not start: $why');
+  }
+
   final String id;
-  Process? process;
+  final Process? _process;
+  Process? get running => over ? null : _process;
   final StringBuffer out = StringBuffer();
   final StringBuffer err = StringBuffer();
   final Map<String, String> parts = <String, String>{};
   int? exit;
-  bool over = false;
+  bool get over => exit != null;
 
   /// Its end was pushed.
   bool told = false;

@@ -10,15 +10,20 @@ import { exeName } from './shell_segments.mjs';
 
 export const LIST = JSON.parse(readFileSync(new URL('./heavy_commands.json', import.meta.url), 'utf8'));
 
-/** The registered repository [from] is in a checkout or worktree of, with its root; null for any other. */
-export function guestAt(from) {
+/** The closest checkout, including a linked worktree. Never cross a nested repository. */
+export function rootOf(from) {
   for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
-    if (existsSync(path.join(dir, '.git'))) {
-      const repo = (LIST.guests ?? []).find((g) => g.markers.every((m) => existsSync(path.join(dir, m))));
-      return repo === undefined ? null : { repo, root: dir };
-    }
+    if (existsSync(path.join(dir, '.git'))) return dir;
     if (path.dirname(dir) === dir) return null;
   }
+}
+
+/** The registered repository [from] is in, or null for any other. */
+export function guestAt(from) {
+  const root = rootOf(from);
+  if (root === null) return null;
+  const repo = LIST.guests.find((g) => g.markers.every((m) => existsSync(path.join(root, m))));
+  return repo === undefined ? null : { repo, root };
 }
 
 /** `/d/x`, as Git Bash writes it, is D:/x to everything else. */
@@ -36,6 +41,11 @@ export function guestOperand(words) {
   const args = words.slice(1);
   if (args.some((a) => a === '--help' || a === '-h')) return null;
   const guests = LIST.guests ?? [];
+  if (exe === 'dart' || exe === 'npm') {
+    const verb = exe === 'dart' ? args[0] : args[0] === 'run' && args.length === 2 ? args[1] : null;
+    const any = guests.filter((g) => g[exe]?.includes(verb));
+    return any.length === 0 ? null : { any, file: exe === 'dart' ? 'pubspec.yaml' : 'package.json' };
+  }
   if (exe === 'cargo') {
     const verb = args.find((a) => !a.startsWith('-') && !a.startsWith('+'));
     const any = guests.filter((g) => g.cargo.includes(verb));
@@ -63,6 +73,8 @@ export function guestTarget(words, cwd) {
   const file = path.resolve(cwd, nativePath(operand.file));
   const at = guestAt(path.dirname(file));
   if (at === null || !operand.any.includes(at.repo)) return null;
-  if (exeName(words[0]) === 'cargo') return at;
+  const exe = exeName(words[0]);
+  if (exe === 'npm') return path.dirname(file) === at.root ? at : null;
+  if (exe !== 'node') return at;
   return at.repo.scripts.includes(path.relative(at.root, file).replace(/\\/g, '/')) ? at : null;
 }

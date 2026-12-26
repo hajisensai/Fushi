@@ -71,19 +71,25 @@ String _absolute(String cwd, String path, {required bool isWindows}) {
   );
 }
 
+/// Native executables must not reinterpret literal arguments as cmd syntax.
+/// Bare commands that still need shell lookup and builtins keep their usual path.
+bool heavyNeedsWindowsShell(String file) =>
+    !RegExp(r'\.(?:exe|com)$', caseSensitive: false).hasMatch(file);
+
 /// Finds the file [command]'s first word names, the way the shell that
 /// heavy.dart starts it through would: a word with a directory in it is that
 /// file under [cwd] (on Windows also with a PATHEXT extension appended), a
 /// bare word is looked up in [cwd] (Windows only) and on PATH. A word with a
 /// directory comes back as the absolute path of the file found; a bare word
-/// that resolves comes back unchanged. Nothing found is an error, except a
-/// cmd.exe builtin on Windows.
+/// that resolves comes back unchanged unless [resolveWindows] requests the
+/// actual file on Windows. Nothing found is an error, except a cmd.exe builtin.
 HeavyCommandCheck checkHeavyCommandStarts(
   List<String> command, {
   required String cwd,
   required Map<String, String> environment,
   required bool isWindows,
   required bool Function(String path) fileExists,
+  bool resolveWindows = false,
 }) {
   if (command.isEmpty) {
     return const HeavyCommandCheck(executable: '', error: 'heavy: no command');
@@ -119,16 +125,28 @@ HeavyCommandCheck checkHeavyCommandStarts(
     if (_cmdBuiltins.contains(first.toLowerCase())) {
       return HeavyCommandCheck(executable: first);
     }
-    // cmd.exe looks in the current directory before PATH.
-    for (final String c in spellings(_absolute(cwd, first, isWindows: true))) {
-      if (fileExists(c)) return HeavyCommandCheck(executable: first);
+    // The agents' native shells use PATH for a bare tool. Searching an
+    // unrelated checkout first could pick its same-named local launcher.
+    if (!resolveWindows) {
+      for (final String c in spellings(
+        _absolute(cwd, first, isWindows: true),
+      )) {
+        if (fileExists(c)) return HeavyCommandCheck(executable: first);
+      }
     }
   }
   final String path = environment['PATH'] ?? environment['Path'] ?? '';
   for (final String dir in path.split(isWindows ? ';' : ':')) {
     if (dir.isEmpty) continue;
-    for (final String c in spellings('$dir${isWindows ? r'\' : '/'}$first')) {
-      if (fileExists(c)) return HeavyCommandCheck(executable: first);
+    final String candidate = isWindows && resolveWindows
+        ? _absolute(cwd, p.windows.join(dir, first), isWindows: true)
+        : '$dir${isWindows ? r'\' : '/'}$first';
+    for (final String c in spellings(candidate)) {
+      if (fileExists(c)) {
+        return HeavyCommandCheck(
+          executable: isWindows && resolveWindows ? c : first,
+        );
+      }
     }
   }
   return HeavyCommandCheck(

@@ -1,57 +1,100 @@
 #!/usr/bin/env bash
-# SessionStart hook of a cloud machine that code is written on (installed by
-# setup.sh): the scheduler's config from the environment's variables, the
-# checkout's dependencies, and both for every later command of the session.
-# What it prints on stdout the session reads. A failure here costs the
-# scheduler, never the session.
+# SessionStart of an explicitly installed cloud writing environment. stdout
+# goes to the session. A startup failure must not prevent editing files.
 set -uo pipefail
-[ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0
+host=${1:-claude}
+case "$host" in
+  claude) [ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0 ;;
+  codex) ;;
+  *) echo 'usage: start.sh [claude|codex]' >&2; exit 64 ;;
+esac
+status() {
+  if [ "$host" = codex ]; then
+    node -e 'console.log(JSON.stringify({hookSpecificOutput: {
+      hookEventName: "SessionStart", additionalContext: process.argv.slice(1).join("\n")
+    }}))' "$@"
+  else
+    printf '%s\n' "$@"
+  fi
+}
+if [ "${CI:-}" = true ] || [ -n "${DIST_CHECKOUT:-}${FUSHI_HEAVY_LEASE:-}" ] ||
+  [ "${FUSHI_HEAVY:-}" = off ]; then
+  status 'Fushi scheduler: session setup skipped (CI, worker, existing lease or disabled).'
+  exit 0
+fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
 # shellcheck source=../cloud_units/env.sh
 . "$here/../cloud_units/env.sh"
-log=/tmp/fushi-cloud-session.log
+log=${TMPDIR:-/tmp}/fushi-cloud-session.log
 
-# The environment's disk is kept for days, and this checkout with it: what was
-# merged since is had here, then this file is run again as it is now.
+# The cached disk may predate the last merge. Never pull in the working repo.
 if [ -z "${FUSHI_SESSION_FRESH:-}" ]; then
-  root=$(cd "$here/../.." && pwd)
-  if ! timeout 90 git -C "$root" pull --quiet --ff-only 2> "$log"; then
-    echo "Fushi scheduler: its own checkout $root could not be updated ($(tail -n 1 "$log")), it is $(git -C "$root" log -1 --format=%cs)'s."
-  elif [ "$root/pubspec.lock" -nt "$root/.dart_tool/package_config.json" ]; then
-    bash "$here/../cloud_units/prepare.sh" deps "$root" > "$log" 2>&1 ||
-      echo "Fushi scheduler: preparing $root failed, see $log."
+  if ! env -u FUSHI_CLOUD_TOKEN timeout 90 git -C "$root" pull --quiet --ff-only < /dev/null > "$log" 2>&1; then
+    export FUSHI_SESSION_CACHED=1
   fi
-  FUSHI_SESSION_FRESH=1 exec bash "$here/start.sh"
+  FUSHI_SESSION_FRESH=1 exec bash "$here/start.sh" "$host"
 fi
 
-said=$(node "$here/session.mjs" --configure 2> "$log")
+if [ -z "${FUSHI_SESSION_CACHED:-}" ]; then : > "$log"; fi
+if ! said=$(node "$here/session.mjs" --configure "$host" --hook 2>> "$log"); then
+  status "Fushi scheduler: session configuration failed or overridden, see $log."
+  exit 0
+fi
 checkout=$(sed -n 's/^FUSHI_SESSION_CHECKOUT=//p' <<< "$said")
 config=$(sed -n 's/^FUSHI_DIST_CONFIG=//p' <<< "$said")
-if [ -z "$checkout" ] || [ -z "$config" ]; then
-  echo "Fushi scheduler: off in this session ($(tail -n 1 "$log"))."
+providers=$(sed -n 's/^FUSHI_SESSION_PROVIDERS=//p' <<< "$said")
+if [ -z "$checkout" ] || [ ! -f "$config" ]; then
+  status "Fushi scheduler: missing checkout or worker configuration, see $log."
+  exit 0
+fi
+# The token belongs only in the scheduler's file. Never hand it to a
+# checkout's dependency preparation or persist it in the shell bootstrap.
+unset FUSHI_CLOUD_TOKEN
+for dir in "$root" "$checkout"; do
+  if [ ! -f "$dir/.dart_tool/package_config.json" ] ||
+    [ "$dir/pubspec.lock" -nt "$dir/.dart_tool/package_config.json" ]; then
+    if ! bash "$here/../cloud_units/prepare.sh" deps "$dir" >> "$log" 2>&1; then
+      status "Fushi scheduler: preparing $dir failed, see $log."
+      exit 0
+    fi
+  fi
+  [ "$root" != "$checkout" ] || break
+done
+# A fresh shell need not inherit any of this hook's environment. The
+# installed heavy_exec.mjs reads only the seed's private path descriptor.
+if ! node "$here/session.mjs" --activate "$checkout" >> "$log" 2>&1; then
+  status "Fushi scheduler: could not activate the session, see $log."
   exit 0
 fi
 
-if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
-  {
+if [ "$host" = claude ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
+  if ! {
     printf '. %q\n' "$here/../cloud_units/env.sh"
     printf 'export FUSHI_DIST_CONFIG=%q\n' "$config"
-    # One checkout, its own scheduler: nothing here to share it with. And the
-    # machine's 16 GB less what the session itself takes, where /proc/meminfo
-    # may show the host's.
     echo 'export FUSHI_SCHED_SCOPE=shared'
-    echo 'export FUSHI_HEAVY_BUDGET_MB=12288'
-  } >> "$CLAUDE_ENV_FILE"
-fi
-
-why=$(tail -n 1 "$log")
-# heavy_exec.mjs needs a resolved checkout.
-if [ ! -f "$checkout/.dart_tool/package_config.json" ] ||
-  [ "$checkout/pubspec.lock" -nt "$checkout/.dart_tool/package_config.json" ]; then
-  if ! bash "$here/../cloud_units/prepare.sh" deps "$checkout" >> "$log" 2>&1; then
-    echo "Fushi scheduler: preparing $checkout failed, see $log; heavy commands run without it."
-    exit 0
+    echo 'export FUSHI_HEAVY_BUDGET_MB="${FUSHI_HEAVY_BUDGET_MB:-12288}"'
+    echo 'unset FUSHI_CLOUD_TOKEN'
+  } >> "$CLAUDE_ENV_FILE"; then
+    status 'Fushi scheduler: shell bootstrap failed, only the installed heavy command runner has the configuration.'
   fi
 fi
-echo "Fushi scheduler: on. Heavy commands typed as they are go through it, and it asks for more cloud machines when that is worth it.${why:+ But: $why.}"
-echo "What this session may not do itself (the merge gate's commit status, deleting a merged claude/ branch, everything of services/leaderboard/scripts/feedback.mjs and decisions.mjs): fushi-handoff hands it to the owner's machine; run it without arguments for its usage."
+messages=("Fushi scheduler: session configured for $host. Cloud pools: ${providers:-none (local only)}. See $log for unavailable pools.")
+if [ -n "${FUSHI_SESSION_CACHED:-}" ]; then
+  messages+=("Using the cached seed because its update failed.")
+fi
+if [ "$host" = codex ]; then
+  printf -v runner '%q' "$root/tool/claude_hooks/heavy_exec.mjs"
+  messages+=("Run a single heavy command as usual. The trusted hook routes matching commands through node $runner. If it rejects a compound command, resubmit the suggested scheduled command under normal permissions."
+    "Automatic checks require your trust in the Codex PreToolUse hook.")
+fi
+case ",$providers," in
+  *,codex,*) messages+=("Codex capacity requires an authenticated CLI here. A mailbox heartbeat confirms the machine.") ;;
+esac
+case ",$providers," in
+  *,claude,*)
+    printf -v handoff 'FUSHI_DIST_CONFIG=%q %q' "$config" "$FUSHI_CLOUD_BASE/bin/fushi-handoff"
+    messages+=("For the gate, merged claude/ branches and feedback, use $handoff.")
+    ;;
+esac
+status "${messages[@]}"

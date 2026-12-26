@@ -134,8 +134,16 @@ Process startProcessInJob(
     arguments,
     runInShell: runInShell,
   );
+  // Percent expansion is active inside quotes too. The one substitution
+  // made by cmd does not rescan its value.
+  final bool percent =
+      runInShell &&
+      _batchFile.hasMatch(executable) &&
+      commandLine.contains('%$_batchPercent%');
   final String? envBlock = _environmentBlock(
-    environment,
+    percent
+        ? <String, String>{...?environment, _batchPercent: '%'}
+        : environment,
     includeParentEnvironment,
   );
 
@@ -270,6 +278,9 @@ Process startProcessInJob(
   }
 }
 
+final RegExp _batchFile = RegExp(r'\.(?:bat|cmd)$', caseSensitive: false);
+const String _batchPercent = '_FUSHI_STEP_LITERAL_PERCENT';
+
 /// The command line Dart's Process.start builds on Windows for [executable]
 /// and [arguments] ([runInShell]: through `cmd.exe /c`).
 String windowsCommandLine(
@@ -277,6 +288,24 @@ String windowsCommandLine(
   List<String> arguments, {
   required bool runInShell,
 }) {
+  // A real batch launcher has two parsers: cmd, then (typically via %*)
+  // the launched program's CRT. Keep /c's outer quotes separate from argv.
+  // Shell builtins and raw cmd programs keep their existing invocation.
+  if (runInShell && _batchFile.hasMatch(executable)) {
+    final List<String> words = <String>[executable, ...arguments];
+    if (words.any((String w) => w.contains(RegExp(r'[\r\n]')))) {
+      throw ProcessException(
+        executable,
+        const <String>[],
+        'Windows batch files cannot safely receive multiline arguments',
+      );
+    }
+    final String line = words
+        .map((String w) => _windowsArgumentEscape(w, batch: true))
+        .join(' ')
+        .replaceAll('%', '%$_batchPercent%');
+    return 'cmd.exe /d /v:off /s /c "$line"';
+  }
   String path = executable;
   List<String> args = arguments;
   if (runInShell) {
@@ -289,11 +318,12 @@ String windowsCommandLine(
 
 /// Dart's `_windowsArgumentEscape`: what the C runtime parses back as
 /// [argument].
-String _windowsArgumentEscape(String argument) {
+String _windowsArgumentEscape(String argument, {bool batch = false}) {
   if (argument.isEmpty) return '""';
   if (!argument.contains('\t') &&
       !argument.contains(' ') &&
-      !argument.contains('"')) {
+      !argument.contains('"') &&
+      !(batch && argument.contains(RegExp(r'[&|<>^()!%]')))) {
     return argument;
   }
   const int backslash = 0x5c;
@@ -316,7 +346,9 @@ String _windowsArgumentEscape(String argument) {
     for (int k = 0; k < n; k++) {
       sb.write(r'\\');
     }
-    sb.write(r'\"');
+    // Finish the quoted section before an embedded literal quote. The
+    // caret survives the first parse so %* cannot unquote the next pipe.
+    sb.write(batch ? r'"\^^^""' : r'\"');
     next = quote + 1;
   }
   sb.write(argument.substring(next));

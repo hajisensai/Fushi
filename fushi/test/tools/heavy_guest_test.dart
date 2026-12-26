@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_client.dart' show schedDelegateKnows;
+import '../../tool/sched/sched_model.dart' show SchedJobKind;
 import '../../tool/sched/sched_dist_job.dart' show SchedJobSource;
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/heavy_commands.dart';
@@ -63,13 +65,13 @@ void main() {
 
   HeavyGuestTarget? target(List<String> command, {String? cwd}) =>
       heavyGuestTarget(command, cwd: cwd ?? repo);
-  HeavyGuestCargo cargo(
+  HeavyGuestCommand cargo(
     String command, {
     Map<String, String> env = const <String, String>{},
     bool checkOnly = false,
   }) {
     final List<String> words = command.split(' ');
-    return heavyGuestCargo(
+    return heavyGuestCommand(
       words,
       target(words)!,
       environment: env,
@@ -133,7 +135,7 @@ void main() {
 
   test('tests with a filter, clippy, check and a build that is only to compile '
       'may go to another machine', () {
-    final HeavyGuestCargo one = cargo(
+    final HeavyGuestCommand one = cargo(
       'cargo t -p fl_engine --test probe -j 4 case_a -- --nocapture',
     );
     expect(one.here, isNull);
@@ -155,6 +157,7 @@ void main() {
       expect(cargo(c).here, isNull, reason: c);
     }
     expect(cargo('cargo build', checkOnly: true).here, isNull);
+    expect(cargo('cargo.exe test').here, isNull);
     expect(cargo('cargo test -- case_a').filtered, isTrue);
     expect(cargo('cargo test -- --nocapture').filtered, isFalse);
   });
@@ -167,6 +170,9 @@ void main() {
       ('cargo bench', 'runs what it builds'),
       ('cargo nextest run', 'nextest'),
       ('cargo +nightly test', 'toolchain'),
+      ('/opt/custom/bin/cargo test', 'particular tool'),
+      ('./cargo check', 'particular tool'),
+      (r'D:\sdk\cargo.exe test', 'particular tool'),
       ('cargo test --target x86_64-pc-windows-msvc', 'for Windows'),
       ('cargo test --features fl_engine/windows-skia', 'Windows only'),
       ('cargo test --all-features', 'windows-skia'),
@@ -194,7 +200,7 @@ void main() {
   });
 
   test('every request of a command that may go is one the worker takes', () {
-    final HeavyGuestCargo c = cargo('cargo test -p fl_engine a::b');
+    final HeavyGuestCommand c = cargo('cargo test -p fl_engine a::b');
     final SchedGuestWork w = SchedGuestWork(
       repo: kHeavyGuestRepos.first.id,
       dir: '',
@@ -215,6 +221,110 @@ void main() {
     expect(back.toJson(), w.toJson());
     expect(() => w.request('main'), throwsFormatException);
   });
+
+  test(
+    'portable commands stay inside a registered checkout with their own toolchain',
+    () {
+      String makeGuest(String id) {
+        final String root = slash('${tmp.path}/$id');
+        put('$root/.git/HEAD', '');
+        for (final String m in heavyGuestRepo(id)!.markers) {
+          put('$root/$m', '');
+        }
+        return root;
+      }
+
+      final String asr = makeGuest('fushi-subtitles');
+      final String web = makeGuest('fushi-moe');
+      final String pkg = '$asr/packages/asr_subtitles';
+      HeavyGuestCommand plan(
+        List<String> args, {
+        Map<String, String> env = const <String, String>{},
+      }) => heavyGuestCommand(args, target(args, cwd: pkg)!, environment: env);
+      final List<String> tests = <String>[
+        'dart',
+        'test',
+        'test/sentence_test.dart',
+      ];
+      expect(target(tests, cwd: pkg)!.dir, 'packages/asr_subtitles');
+      expect(plan(tests).here, isNull);
+      expect(plan(tests).runsTests, isTrue);
+      expect(
+        plan(tests, env: const <String, String>{'ASR_MODEL': 'here'}).here,
+        isNotNull,
+      );
+      expect(
+        plan(<String>['dart', 'analyze', '--fatal-infos', 'lib']).here,
+        isNull,
+      );
+      for (final String arg in <String>[
+        '../x',
+        '/x',
+        r'C:\secret',
+        '--coverage=out',
+        '--platform=chrome',
+        '--define=KEY=x',
+        'x\ny',
+      ]) {
+        expect(
+          plan(<String>['dart', 'test', arg]).here,
+          isNotNull,
+          reason: arg,
+        );
+      }
+      expect(plan(<String>['/opt/bin/dart', 'test']).here, isNotNull);
+      expect(target(<String>['dart', 'run', 'foo'], cwd: pkg), isNull);
+      expect(target(<String>['dart', 'test'], cwd: web), isNull);
+      expect(target(<String>['cargo', 'test'], cwd: pkg), isNull);
+      final List<String> verify = <String>['npm', 'run', 'verify'];
+      expect(target(verify, cwd: '$web/edge'), isNull);
+      expect(target(<String>[...verify, '--', 'unsafe'], cwd: web), isNull);
+      expect(target(<String>['npm', 'run', 'deploy'], cwd: web), isNull);
+      final HeavyGuestCommand npm = heavyGuestCommand(
+        verify,
+        target(verify, cwd: web)!,
+        environment: const <String, String>{},
+      );
+      expect((npm.verb, npm.runsTests, npm.here), ('npm-verify', true, null));
+      expect(npm.args, isEmpty);
+      put('$pkg/nested/.git/HEAD', '');
+      expect(target(tests, cwd: '$pkg/nested'), isNull);
+    },
+  );
+
+  test(
+    'guest wire and delegate respect repository, generation, arguments and tool capabilities',
+    () {
+      SchedGuestWork work(
+        String repo,
+        String verb, [
+        List<String> args = const <String>[],
+      ]) => SchedGuestWork(repo: repo, dir: '', verb: verb, args: args);
+      final SchedGuestWork rust = work('fushi-layout', 'check');
+      final SchedGuestWork dart = work('fushi-subtitles', 'dart-test');
+      final SchedGuestWork npm = work('fushi-moe', 'npm-verify');
+      expect(schedDelegateKnows(77, SchedJobKind.guest, rust), isFalse);
+      expect(schedDelegateKnows(78, SchedJobKind.guest, rust), isTrue);
+      for (final SchedGuestWork w in <SchedGuestWork>[dart, npm]) {
+        expect(schedDelegateKnows(79, SchedJobKind.guest, w), isFalse);
+        expect(schedDelegateKnows(80, SchedJobKind.guest, w), isTrue);
+        expect(schedDelegateKnows(null, SchedJobKind.guest, w), isFalse);
+        expect(w.request('a' * 40).last, w.verb);
+        expect(SchedWork.fromJson(w.toJson()).toJson(), w.toJson());
+      }
+      expect(schedWorkNeeds(dart), isEmpty);
+      expect(schedWorkNeeds(npm), <String>{'node'});
+      for (final SchedGuestWork w in <SchedGuestWork>[
+        work('other', 'test'),
+        work('fushi-layout', 'dart-test'),
+        work('fushi-moe', 'npm-run'),
+        work('fushi-subtitles', 'dart-analyze', <String>['../../x']),
+        work('fushi-moe', 'npm-verify', <String>['deploy']),
+      ]) {
+        expect(() => w.request('a' * 40), throwsFormatException);
+      }
+    },
+  );
 
   group('how long it takes here', () {
     ({HeavyGuestHeat heat, int ms}) estimate(
@@ -315,7 +425,9 @@ void main() {
   group('the snapshot', () {
     setUp(() {
       Directory('$repo/.git').deleteSync();
-      put('$repo/.gitignore', 'target/\nfonts/\n');
+      // Match the real layout project: only downloaded fonts are ignored,
+      // not conformance/fonts/fetch_fonts.mjs, which is a required marker.
+      put('$repo/.gitignore', 'target/\n/conformance/fonts/files/\n');
       git(<String>['init', '--quiet']);
       git(<String>['add', '.']);
       git(<String>['commit', '--quiet', '-m', 'one']);
@@ -328,6 +440,36 @@ void main() {
         if (e is File) e.path: base64.encode(e.readAsBytesSync()),
     };
 
+    test(
+      'credential files or missing registration markers prevent the whole upload',
+      () async {
+        final Directory state = Directory('${tmp.path}/state');
+        final List<String> messages = <String>[];
+        Future<SchedJobSource?> source() =>
+            heavyGuestSource(repo, kHeavyGuestRepos.first, state, messages.add);
+        put('$repo/.env.example', 'PUBLIC_NAME=\n');
+        expect(await source(), isNotNull, reason: messages.join('\n'));
+        put('$repo/local/.env.production', 'SYNTHETIC=not-a-real-value');
+        git(<String>['add', '--force', '--', 'local/.env.production']);
+        expect(await source(), isNull);
+        expect(messages.last, contains('withheld'));
+        expect(messages.last, isNot(contains('.env.production')));
+        File('$repo/local/.env.production').deleteSync();
+        File('$repo/${kHeavyGuestRepos.first.markers.first}').deleteSync();
+        expect(await source(), isNull);
+        for (final String name in <String>[
+          '.npmrc',
+          'dir/KEY.PEM',
+          'local.properties',
+          'signing.keystore',
+          'id_rsa',
+          'secrets.local.json',
+        ]) {
+          expect(heavyGuestPrivatePath(name), isTrue, reason: name);
+        }
+      },
+    );
+
     test('has the untracked probe and the edits of the worktree it is of, not '
         'what is ignored, and leaves that repository alone', () async {
       final String wt = slash('${tmp.path}/wt');
@@ -335,7 +477,7 @@ void main() {
       put('$wt/crates/a/tests/probe.rs', '#[test] fn p() {}\n');
       put('$wt/Cargo.toml', '[workspace]\n# edited\n');
       put('$wt/target/x', 'x');
-      put('$wt/fonts/a.ttf', 'x');
+      put('$wt/conformance/fonts/files/a.ttf', 'x');
       final Map<String, String> before = files('$repo/.git');
       final List<String> said = <String>[];
       final Directory state = Directory('${tmp.path}/state');
@@ -360,7 +502,11 @@ void main() {
       ]).split('\n');
       expect(names, contains('crates/a/tests/probe.rs'));
       expect(names.where((String n) => n.startsWith('target')), isEmpty);
-      expect(names.where((String n) => n.startsWith('fonts')), isEmpty);
+      expect(names, containsAll(kHeavyGuestRepos.first.markers));
+      expect(
+        names.where((String n) => n.startsWith('conformance/fonts/files/')),
+        isEmpty,
+      );
       expect(
         gitInStore(<String>['show', '${s.snapshot.commit}:Cargo.toml']),
         contains('# edited'),

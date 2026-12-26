@@ -6,9 +6,13 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-import { checkoutOf, dartOf, directReason, schedulerOf } from './heavy_exec.mjs';
+import { checkoutOf, dartOf, directReason, routeFor, schedulerOf } from './heavy_exec.mjs';
 import { LIST } from './heavy_guest.mjs';
 import { answer, findBareHeavyCommand, rerouted, splitSegments } from './require_heavy_lease.mjs';
+
+// Model a fresh agent command, not a subprocess of this test's lease or CI.
+const agentEnv = Object.fromEntries(Object.entries(process.env)
+  .filter(([k]) => !/^(CI|FUSHI_HEAVY|FUSHI_HEAVY_LEASE|DIST_CHECKOUT)$/i.test(k)));
 
 test('bare heavy flutter / gradle runs are caught', () => {
   for (const cmd of [
@@ -151,6 +155,7 @@ test('the hook writes its answer for a payload on stdin, nothing otherwise', () 
   const hook = fileURLToPath(new URL('./require_heavy_lease.mjs', import.meta.url));
   const run = (command) =>
     spawnSync(process.execPath, [hook], {
+      env: agentEnv,
       input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
       encoding: 'utf8',
     });
@@ -160,6 +165,119 @@ test('the hook writes its answer for a payload on stdin, nothing otherwise', () 
   const left = run('dart tool/heavy.dart -- flutter test');
   assert.equal(left.status, 0);
   assert.equal(left.stdout, '');
+});
+
+test('Codex rewrites only literal single heavy commands and never answers permission requests', () => {
+  const hook = fileURLToPath(new URL('./require_heavy_lease.mjs', import.meta.url));
+  const payload = (command) => ({
+    tool_name: 'Bash', hook_event_name: 'PreToolUse', cwd: process.cwd(), tool_input: { command },
+  });
+  const run = (p) => {
+    const done = spawnSync(process.execPath, [hook, '--codex'], { env: agentEnv, input: JSON.stringify(p), encoding: 'utf8' });
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout && JSON.parse(done.stdout).hookSpecificOutput;
+  };
+  for (const cmd of ['cargo test', 'flutter test "test/a b.dart"', 'node --test', 'npm run build']) {
+    const result = run(payload(cmd));
+    assert.equal(result.permissionDecision, 'allow');
+    assert.equal(result.updatedInput.command, rerouted(cmd));
+    assert.equal(rerouted(result.updatedInput.command), null);
+  }
+  for (const cmd of [
+    'cd fushi && flutter test', 'flutter test; echo ok', 'flutter test | tail', 'flutter test >out',
+    'X=1 flutter test', 'time flutter test', 'flutter test $(echo a)', 'flutter test "$file"',
+    'flutter test\ncargo test', 'cargo test # comment', 'npm run build &', 'node --test *.js',
+    'flutter test @args', 'go test -run "Foo|Bar"',
+  ]) {
+    const result = answer(payload(cmd), { codex: true }).hookSpecificOutput;
+    assert.equal(result.permissionDecision, 'deny', cmd);
+    assert.equal(result.updatedInput, undefined, cmd);
+    assert.ok(result.permissionDecisionReason.endsWith(rerouted(cmd)), cmd);
+  }
+  assert.equal(run({ ...payload('cargo test'), hook_event_name: 'PermissionRequest' }), '');
+  assert.equal(run({ ...payload('cargo test'), tool_name: 'apply_patch' }), '');
+  assert.equal(run(payload('git status')), '');
+  assert.equal(run(payload('gradle --status')), '');
+  assert.equal(run(payload('gradlew --stop')), '');
+  if (process.platform === 'win32') assert.equal(run(payload('"make"')), '');
+  for (const command of ['"make"', "'pytest'", 'Write-Output ok; "make"']) {
+    assert.equal(answer({ ...payload(command),tool_name:'PowerShell' }), null);
+  }
+  for (const env of [{CI:'true'}, {FUSHI_HEAVY:'off'}, {DIST_CHECKOUT:'here'}, {FUSHI_HEAVY_LEASE:'1'}]) {
+    assert.equal(answer(payload('npm test && echo done'), {codex:true, env}), null);
+  }
+  for (const prefix of ['echo "FUSHI_HEAVY=off"; ', 'FUSHI_HEAVY=off npm test; ',
+    'export FUSHI_HEAVY=off; npm test; unset FUSHI_HEAVY; ']) {
+    assert.equal(rerouted(prefix + 'npm test', {runner:'R'}),prefix + 'node "R" npm test');
+  }
+  assert.equal(run(payload('git status # check; flutter test')), '');
+  assert.equal(run(payload('# cargo test && node --test')), '');
+  assert.equal(run(payload('dart tool/heavy.dart -- flutter test')), '');
+});
+
+test('builds and tests in unknown repositories queue with unchanged argv, without upload authority', (t) => {
+  const { other } = guestDirs(t);
+  const own = checkoutOf(path.dirname(fileURLToPath(import.meta.url)));
+  for (const cmd of [
+    'flutter analyze lib', 'dart test', 'fvm flutter test', 'cargo build', 'cargo test name',
+    'cargo clippy --all-targets', 'ctest --test-dir out', 'cmake --build build', './gradlew test',
+    'xcodebuild test', 'npm run typecheck', 'npm --workspace pkg run test', 'pnpm test:core',
+    'yarn build', 'node --test test/a.mjs', 'npx vitest run', 'npx playwright test', 'tsc --noEmit',
+    'python -I -m pytest -q', 'python3 -m unittest discover', 'py -3 -m pytest', 'pytest tests',
+    'uv run pytest', 'go test ./...', 'dotnet test', 'swift build', 'MSBuild.exe solution.sln',
+    'ninja -C out', 'make -j4', 'mvn clean package', './mvnw verify', 'bazel test //...',
+    '.\\build.cmd', 'cmd /d /c build.cmd', 'bash script/check.sh', './build.sh',
+    'pwsh -File tools/build.ps1', 'python tools/check.py --quick',
+  ]) {
+    const out = rerouted(cmd, { runner: 'R', cwd: other });
+    assert.equal(out, 'node "R" ' + cmd, cmd);
+    assert.equal(rerouted(out, { cwd: other }), null, cmd);
+    assert.deepEqual(routeFor(cmd.split(' '), other), { checkout: own, workspace: true }, cmd);
+  }
+  for (const cmd of ['node -e "test"', 'npm install', 'npm run deploy', 'npm run dev', 'npm run test --watch',
+    'node --test --test-reporter spec --watch', 'npx prettier file', 'go env', 'python tool.py test',
+    'echo npm test', 'yarn add build', 'pytest --collect-only', 'cargo fmt', 'git push', 'make --version',
+    'echo build.cmd', 'python tools/check.py --help', 'pwsh -Command "Get-Content build.ps1"']) {
+    assert.equal(rerouted(cmd, { cwd: other }), null, cmd);
+  }
+});
+
+test('cloud self-admitting tools get only the session environment, never a second admission', () => {
+  const runner = 'R';
+  for (const cmd of [
+    'dart tool/heavy.dart -- flutter test', 'dart tool/dist_test.dart test/a_test.dart',
+    'dart fushi/tool/local_gate.dart --pr=1', 'bash tool/rust_test.sh fushi_a',
+    'bash tool/native_libs.sh', 'bash ci/comprehensive-integration-test.sh',
+  ]) {
+    assert.equal(rerouted(cmd, { runner }), null, cmd);
+    const changed = rerouted(cmd, { runner, session: true });
+    assert.equal(changed, 'node "R" --session-env ' + cmd, cmd);
+    assert.equal(rerouted(changed, { runner, session: true }), null, cmd);
+  }
+  assert.equal(rerouted('dart tool/heavy.dart --status', { session: true }), null);
+  assert.equal(rerouted('flutter test test/foo.dart', { runner, session: true }), 'node "R" flutter test test/foo.dart');
+});
+
+test('each declared guest is recognized independently of its directory, stopping at a nested checkout', (t) => {
+  for (const repo of LIST.guests) {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'test guest '));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    for (const name of [...repo.markers, '.git', 'nested/.git']) {
+      const file = path.join(root, name);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, '');
+    }
+    for (const command of [
+      ...repo.dart.map((v) => ['dart', v]),
+      ...repo.npm.map((s) => ['npm', 'run', s]),
+      ...repo.cargo.map((v) => ['cargo', v]),
+    ]) {
+      assert.equal(routeFor(command, root).workspace, false);
+      assert.ok(routeFor(command, root).checkout);
+      assert.deepEqual(routeFor(command, path.join(root, 'nested')).workspace, true);
+      assert.notEqual(rerouted(command.join(' '), { cwd: root }), null);
+    }
+  }
 });
 
 // A checkout whose `dart` is a script that says how it was started.
@@ -240,7 +358,7 @@ function guestDirs(t) {
   return { main: at('main'), wt: at('wt'), other: at('other') };
 }
 
-test('all of cargo that compiles, and the gate scripts, are caught in a registered repository and only there', (t) => {
+test('every checkout admits Cargo builds, only registered ones admit gate scripts', (t) => {
   const { main, wt, other } = guestDirs(t);
   const heavy = (cmd, cwd) => findBareHeavyCommand(cmd, cwd) !== null;
   for (const cmd of [
@@ -255,7 +373,7 @@ test('all of cargo that compiles, and the gate scripts, are caught in a register
   ]) {
     assert.ok(heavy(cmd, main), cmd);
     assert.ok(heavy(cmd, wt), `worktree: ${cmd}`);
-    assert.ok(!heavy(cmd, other), `unregistered: ${cmd}`);
+    assert.equal(heavy(cmd, other), !cmd.startsWith('node '), `unregistered: ${cmd}`);
   }
   for (const cmd of ['cargo fmt --check', 'cargo --version', 'cargo test --help', 'node tools/other.mjs', 'node -e 1']) {
     assert.ok(!heavy(cmd, main), cmd);
@@ -273,8 +391,9 @@ test('all of cargo that compiles, and the gate scripts, are caught in a register
   ]) {
     assert.ok(heavy(cmd, other), cmd);
   }
-  assert.ok(!heavy(`cargo check --manifest-path ${other}/Cargo.toml`, main));
-  assert.ok(!heavy(`cd ${other} && cargo check`, main));
+  assert.ok(heavy(`cargo check --manifest-path ${other}/Cargo.toml`, main));
+  assert.ok(heavy(`cd ${other} && cargo check`, main));
+  assert.equal(routeFor(['cargo', 'check', '--manifest-path', `${other}/Cargo.toml`], main).workspace, true);
   if (process.platform === 'win32') {
     const msys = wt.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`);
     assert.ok(heavy(`cd ${msys} && cargo check`, other), 'as Git Bash writes a path');
@@ -283,14 +402,15 @@ test('all of cargo that compiles, and the gate scripts, are caught in a register
   assert.match(out.hookSpecificOutput.updatedInput.command, /^node ".*heavy_exec\.mjs" cargo check$/);
 });
 
-test('a registered repository goes to the scheduler of the checkout the hook is in; any other is as before', (t) => {
+test('only registered guests and Fushi may use the snapshot path', (t) => {
   const { main, wt, other } = guestDirs(t);
   const own = checkoutOf(path.dirname(fileURLToPath(import.meta.url)));
   assert.ok(own !== null);
   assert.equal(schedulerOf(['cargo', 'test', 'probe'], wt), own);
   assert.equal(schedulerOf(['cargo', 'check', '--manifest-path', `${main}/Cargo.toml`], own), own);
   assert.equal(schedulerOf(['node', 'tools/local_gate.mjs'], main), own);
-  assert.equal(schedulerOf(['cargo', 'test'], other), null);
+  assert.deepEqual(routeFor(['cargo', 'test'], other), { checkout: own, workspace: true });
+  assert.deepEqual(routeFor(['cargo', 'test'], wt), { checkout: own, workspace: false });
   assert.equal(schedulerOf(['cargo', 'test'], own), own);
   // Rewritten only in case it was about a registered one: an edit loop here stays one.
   assert.equal(schedulerOf(['cargo', 'check'], own), null);

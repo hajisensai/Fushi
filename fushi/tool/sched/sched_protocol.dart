@@ -619,7 +619,11 @@ const int kSchedProtocol = 1;
 /// waits for any more takes no machine. cloud.local.json may say `desk` and
 /// `sparing`: not even the first machine comes for a little work. Message
 /// fields unchanged.
-const int kSchedGeneration = 79;
+///
+/// 80: coding sessions share one cloud policy. Released schedulers take a
+/// private checkout's compatible native and guest jobs. Non-Cargo guests
+/// use distinct verbs on the same wire. Message fields unchanged.
+const int kSchedGeneration = 80;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

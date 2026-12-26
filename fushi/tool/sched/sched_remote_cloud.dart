@@ -117,6 +117,28 @@ abstract interface class CloudPool {
   SchedCloudWake trigger(void Function(String) log);
 }
 
+/// Owner pools and coding sessions use the same placement policy. A desk
+/// always belongs to a coding session, never to an owner publishing CI
+/// status, even if a hand-written file omits its restrictions.
+typedef _CloudMode = ({String? desk, bool sparing, bool countForCi});
+
+_CloudMode _cloudMode(Map<Object?, Object?> json) {
+  final Object? desk = json['desk'];
+  final Object? count = json['countForCi'] ?? true;
+  final Object? sparing = json['sparing'] ?? false;
+  if (count is! bool) {
+    throw DistConfigError('"countForCi" must be true or false');
+  }
+  if (sparing is! bool) {
+    throw DistConfigError('"sparing" must be true or false');
+  }
+  if (desk == null) return (desk: null, sparing: sparing, countForCi: count);
+  if (desk is! String || !kCloudDesk.hasMatch(desk)) {
+    throw DistConfigError('"desk" is not one of tool/cloud_session\'s');
+  }
+  return (desk: desk, sparing: true, countForCi: false);
+}
+
 class SchedCloudConfig implements CloudPool {
   @override
   SchedCloudProvider get provider => SchedCloudProvider.claude;
@@ -206,18 +228,7 @@ class SchedCloudConfig implements CloudPool {
     if (!File(tokenFile).isAbsolute) {
       throw DistConfigError('"tokenFile" must be an absolute path');
     }
-    final Object? count = json['countForCi'] ?? true;
-    if (count is! bool) {
-      throw DistConfigError('"countForCi" must be true or false');
-    }
-    final Object? desk = json['desk'];
-    if (desk != null && (desk is! String || !kCloudDesk.hasMatch(desk))) {
-      throw DistConfigError('"desk" is not one of tool/cloud_session\'s');
-    }
-    final Object? sparing = json['sparing'] ?? false;
-    if (sparing is! bool) {
-      throw DistConfigError('"sparing" must be true or false');
-    }
+    final _CloudMode mode = _cloudMode(json);
     final String? sessionBox = json.containsKey('sessionBox')
         ? text('sessionBox')
         : null;
@@ -227,9 +238,9 @@ class SchedCloudConfig implements CloudPool {
     }
     return SchedCloudConfig(
       sessionBox: sessionBox,
-      desk: desk as String?,
-      sparing: sparing,
-      countForCi: count,
+      desk: mode.desk,
+      sparing: mode.sparing,
+      countForCi: mode.countForCi,
       machines: machines,
       box: text('box'),
       fireUrl: url,
@@ -352,19 +363,20 @@ class SchedCodexConfig implements CloudPool {
     this.machines,
     this.box,
     this.environment,
-    this.countForCi,
+    this._mode,
   );
   @override
   final int machines;
   @override
   final String box;
   final String environment;
+  final _CloudMode _mode;
   @override
-  final bool countForCi;
+  bool get countForCi => _mode.countForCi;
   @override
-  String? get desk => null;
+  String? get desk => _mode.desk;
   @override
-  bool get sparing => false;
+  bool get sparing => _mode.sparing;
   @override
   SchedCloudProvider get provider => SchedCloudProvider.codex;
   @override
@@ -382,12 +394,10 @@ class SchedCodexConfig implements CloudPool {
     if (value is! Map) throw const FormatException('expected object');
     final Object? n = value['machines'],
         repo = value['box'],
-        env = value['env'],
-        ci = value['countForCi'] ?? true;
+        env = value['env'];
     if (n is! int ||
         n < 1 ||
         n > kCloudMachinesMost ||
-        ci is! bool ||
         repo is! String ||
         !RegExp(
           r'^https://github\.com/[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+\.git$',
@@ -402,7 +412,11 @@ class SchedCodexConfig implements CloudPool {
         'check machines, private GitHub box, saved env and countForCi',
       );
     }
-    return SchedCodexConfig._(n, repo, env, ci);
+    try {
+      return SchedCodexConfig._(n, repo, env, _cloudMode(value));
+    } on DistConfigError catch (e) {
+      throw FormatException(e.message);
+    }
   }
 }
 
@@ -687,8 +701,7 @@ class CloudLink {
   /// The machine was told to stay ([CloudIn.stay]); since when.
   final Stopwatch _sinceStay = Stopwatch();
   CloudOut? _out;
-  String? _wake;
-  int? _wakeAtMs;
+  ({String id, int atMs})? _wake;
   Timer? _timer;
   bool _closed = false;
 
@@ -886,20 +899,32 @@ class CloudLink {
     unawaited(
       _serial(() async {
         _publishQueued = false;
-        await _push();
+        final List<_CloudCall> calls = _calls.values.toList();
+        try {
+          await _push(calls, _wake);
+        } on Object catch (e) {
+          for (final _CloudCall c in calls) {
+            _finish(c, 255, 'fushi-cloud: the mailbox was not reached: $e');
+          }
+        }
       }),
     );
   }
 
-  Future<void> _push() async {
-    final List<_CloudCall> calls = _calls.values.toList();
+  /// A successful return means the inbox has this request. A failed step
+  /// ends its calls in [_publish]; a failed [offer] must stop the trigger
+  /// even when no calls are waiting yet (BUG-6878).
+  Future<void> _push(
+    List<_CloudCall> calls,
+    ({String id, int atMs})? wake,
+  ) async {
     for (int attempt = 1; ; attempt++) {
       try {
         final Map<String, String> files = <String, String>{
           kCloudStateFile: await box.store(
             CloudIn(
-              wake: _wake,
-              wakeAtMs: _wakeAtMs,
+              wake: wake?.id,
+              wakeAtMs: wake?.atMs,
               calls: <String>[for (final _CloudCall c in calls) c.id],
               stay: calls.isNotEmpty || _sinceStay.isRunning
                   ? kCloudStay
@@ -913,15 +938,9 @@ class CloudLink {
         }
         await box.publish(_branch(CloudLeg.inbox), files);
         return;
-      } on Object catch (e) {
-        if (attempt < 3) {
-          await Future<void>.delayed(Duration(seconds: attempt * 2));
-          continue;
-        }
-        for (final _CloudCall c in calls) {
-          _finish(c, 255, 'fushi-cloud: the mailbox was not reached: $e');
-        }
-        return;
+      } on Object {
+        if (attempt >= 3) rethrow;
+        await Future<void>.delayed(Duration(seconds: attempt * 2));
       }
     }
   }
@@ -931,11 +950,11 @@ class CloudLink {
 
   /// Asks for a machine: a new wake id on the `in` branch, which the next
   /// machine to start answers.
-  Future<void> offer() {
-    _wake = schedCloudId();
-    _wakeAtMs = _clock().millisecondsSinceEpoch;
-    return _serial(_push);
-  }
+  Future<void> offer() => _serial(() async {
+    final wake = (id: schedCloudId(), atMs: _clock().millisecondsSinceEpoch);
+    await _push(_calls.values.toList(), wake);
+    _wake = wake;
+  });
 
   /// SshSchedRemote's way to start a process ([SchedProcessStart]).
   Future<Process> start(

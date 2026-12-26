@@ -1225,6 +1225,9 @@ wait "\$pid"
       );
       tool('node', 'echo "fetched \$1"\nmkdir -p fonts\ntouch fonts/a\n');
       tool('rustc', 'echo rustc 1\n');
+      for (final String cmd in <String>['dart', 'npm']) {
+        tool(cmd, 'echo "$cmd \$* in \${PWD##*/} heavy=\$FUSHI_HEAVY"\n');
+      }
     });
 
     ProcessResult guest(List<String> args) => Process.runSync(
@@ -1255,10 +1258,74 @@ wait "\$pid"
         <String>['fushi-layout', commit, '../..', '-', 'test'],
         <String>['fushi-layout', commit, '.', '/etc/x.mjs', 'test'],
         <String>['fushi-layout', commit, '.', '-', 'run'],
+        <String>['fushi-subtitles', commit, '.', '-', 'dart-test', '../foo'],
+        <String>[
+          'fushi-subtitles',
+          commit,
+          '.',
+          '-',
+          'dart-test',
+          '--coverage=out',
+        ],
+        <String>['fushi-subtitles', commit, '.', 'fetch.mjs', 'dart-test'],
+        <String>['fushi-moe', commit, 'a', '-', 'npm-verify'],
+        <String>['fushi-moe', commit, '.', '-', 'npm-verify', 'extra'],
       ]) {
         expect(guest(bad).exitCode, 2, reason: '$bad');
       }
     });
+
+    test('Dart prepares the root, then checks the requested package', () {
+      final ProcessResult p = guest(<String>[
+        'fushi-subtitles',
+        commit,
+        'a',
+        '-',
+        'dart-test',
+        'test/a_test.dart',
+      ]);
+      expect(p.exitCode, 0, reason: '${p.stdout}${p.stderr}');
+      expect(p.stderr, contains('dart pub get in w1'));
+      expect(
+        p.stdout,
+        contains(
+          'dart test --reporter=expanded test/a_test.dart in a heavy=off',
+        ),
+      );
+      final ProcessResult a = guest(<String>[
+        'fushi-subtitles',
+        commit,
+        'a',
+        '-',
+        'dart-analyze',
+        '--fatal-infos',
+        'lib',
+      ]);
+      expect(a.exitCode, 0, reason: '${a.stdout}${a.stderr}');
+      expect(
+        a.stdout,
+        contains('dart analyze --fatal-infos lib in a heavy=off'),
+      );
+    });
+
+    test(
+      'npm uses the locked tree, with no install hooks or arbitrary task',
+      () {
+        final ProcessResult p = guest(<String>[
+          'fushi-moe',
+          commit,
+          '.',
+          '-',
+          'npm-verify',
+        ]);
+        expect(p.exitCode, 0, reason: '${p.stdout}${p.stderr}');
+        expect(
+          p.stderr,
+          contains('npm ci --ignore-scripts --no-audit --no-fund in w1'),
+        );
+        expect(p.stdout, contains('npm run verify in w1 heavy=off'));
+      },
+    );
 
     test('runs cargo in a checkout of its own with the fetched files, exits as '
         'it does, and keeps target/ for the next with the same lock file', () {

@@ -211,6 +211,246 @@
       "kind": "native"
     }
   ],
+  "workspace": {
+    "node": [
+      "--test"
+    ],
+    "npm": [
+      "build",
+      "test",
+      "check",
+      "typecheck",
+      "type-check",
+      "lint",
+      "verify",
+      "build:*",
+      "test:*",
+      "check:*",
+      "typecheck:*",
+      "lint:*",
+      "docs:build"
+    ],
+    "pnpm": [
+      "build",
+      "test",
+      "check",
+      "typecheck",
+      "type-check",
+      "lint",
+      "verify",
+      "build:*",
+      "test:*",
+      "check:*",
+      "typecheck:*",
+      "lint:*",
+      "docs:build"
+    ],
+    "yarn": [
+      "build",
+      "test",
+      "check",
+      "typecheck",
+      "type-check",
+      "lint",
+      "verify",
+      "build:*",
+      "test:*",
+      "check:*",
+      "typecheck:*",
+      "lint:*",
+      "docs:build"
+    ],
+    "bun": [
+      "build",
+      "test",
+      "check",
+      "typecheck",
+      "type-check",
+      "lint",
+      "verify",
+      "build:*",
+      "test:*",
+      "check:*",
+      "typecheck:*",
+      "lint:*",
+      "docs:build"
+    ],
+    "npx": [
+      "tsc",
+      "vitest",
+      "jest",
+      "playwright test",
+      "turbo run build",
+      "turbo run test"
+    ],
+    "tsc": [],
+    "jest": [],
+    "vitest": [
+      "run"
+    ],
+    "pytest": [],
+    "python": [
+      "-m pytest",
+      "-m unittest",
+      "-m build",
+      "-m mypy",
+      "-m tox"
+    ],
+    "python3": [
+      "-m pytest",
+      "-m unittest",
+      "-m build",
+      "-m mypy",
+      "-m tox"
+    ],
+    "py": [
+      "-m pytest",
+      "-m unittest",
+      "-m build",
+      "-m mypy",
+      "-m tox"
+    ],
+    "uv": [
+      "run pytest",
+      "run python -m pytest",
+      "run mypy",
+      "build"
+    ],
+    "poetry": [
+      "run pytest",
+      "run python -m pytest",
+      "build"
+    ],
+    "go": [
+      "build",
+      "test",
+      "vet"
+    ],
+    "swift": [
+      "build",
+      "test"
+    ],
+    "dotnet": [
+      "build",
+      "test",
+      "publish",
+      "msbuild"
+    ],
+    "msbuild": [],
+    "ninja": [],
+    "make": [],
+    "mvn": [
+      "compile",
+      "test",
+      "test-compile",
+      "package",
+      "verify",
+      "install"
+    ],
+    "mvnw": [
+      "compile",
+      "test",
+      "test-compile",
+      "package",
+      "verify",
+      "install"
+    ],
+    "bazel": [
+      "build",
+      "test",
+      "coverage"
+    ]
+  },
+  "workspaceScripts": [
+    "build.bat",
+    "build.cmd",
+    "build.ps1",
+    "build.sh",
+    "check.ps1",
+    "check.sh",
+    "run_tests.bat",
+    "run_tests.cmd",
+    "run_tests.ps1",
+    "run_tests.sh",
+    "tools/check.py"
+  ],
+  "clients": [
+    "dist_test.dart",
+    "flutter_test_failures.dart",
+    "heavy.dart",
+    "local_gate.dart",
+    "pre_push_check.dart"
+  ],
+  "self": [
+    {
+      "path": "tool/native_libs.ps1",
+      "kind": "native"
+    },
+    {
+      "path": "tool/native_libs.sh",
+      "kind": "native"
+    },
+    {
+      "path": "tool/rust_test.sh",
+      "kind": "native"
+    },
+    {
+      "path": "tool/cpp_test.sh",
+      "kind": "native"
+    },
+    {
+      "path": "fushi/tool/run_windows_itest.ps1",
+      "kind": "build"
+    },
+    {
+      "path": "fushi/tool/design_preview/render_previews.*",
+      "kind": "test"
+    },
+    {
+      "path": "fushi/tool/ios_background_download_host.sh",
+      "kind": "build"
+    },
+    {
+      "path": "fushi/integration_test/support/run_sim_touch_itest.sh",
+      "kind": "build"
+    },
+    {
+      "path": "fushi/integration_test/support/fake_ankimobile/run_sim_itest.sh",
+      "kind": "build"
+    },
+    {
+      "path": "tool/run_game_stream_android_qa.ps1",
+      "kind": "build"
+    },
+    {
+      "path": "ci/comprehensive-test.ps1",
+      "kind": "build"
+    },
+    {
+      "path": "tool/remote_adapt/build_packages.ps1",
+      "kind": null
+    },
+    {
+      "path": "ci/*integration-test.sh",
+      "kind": null
+    },
+    {
+      "path": "ci/emulator-test.sh",
+      "kind": null
+    },
+    {
+      "path": "script/build_and_run.sh",
+      "kind": null
+    },
+    {
+      "path": "tool/analyze_standalone.sh",
+      "kind": "analyze"
+    },
+    {
+      "path": "fushi/integration_test/support/*/run_probe.sh",
+      "kind": "build"
+    }
+  ],
   "guests": [
     {
       "id": "fushi-layout",
@@ -231,10 +471,44 @@
         "t",
         "test"
       ],
+      "dart": [],
+      "npm": [],
       "scripts": [
         "tools/local_gate.mjs",
         "tools/preverify.mjs"
       ]
+    },
+    {
+      "id": "fushi-subtitles",
+      "markers": [
+        "packages/asr_core/pubspec.yaml",
+        "packages/asr_onnx_ffi/pubspec.yaml",
+        "packages/asr_subtitles/pubspec.yaml",
+        "pubspec.yaml"
+      ],
+      "cargo": [],
+      "dart": [
+        "analyze",
+        "test"
+      ],
+      "npm": [],
+      "scripts": []
+    },
+    {
+      "id": "fushi-moe",
+      "markers": [
+        "package-lock.json",
+        "package.json",
+        "tool/verify-home.mjs",
+        "tool/verify-i18n-detect.mjs",
+        "tool/verify-wrapped.mjs"
+      ],
+      "cargo": [],
+      "dart": [],
+      "npm": [
+        "verify"
+      ],
+      "scripts": []
     }
   ]
 }

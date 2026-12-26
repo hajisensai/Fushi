@@ -28,6 +28,7 @@ import '../../tool/sched/sched_remote_cloud.dart';
 import '../../tool/sched/sched_work.dart' show SchedSnapshot;
 import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
 import '../../tool/test_flow/dist_plan.dart' show DistPlatform, kDistAppPackage;
+import '../../tool/test_flow/step_processes.dart' show StepProcesses;
 import '../helpers/real_until.dart';
 
 void main() {
@@ -81,20 +82,23 @@ void main() {
   }
 
   final List<String> said = <String>[];
+  setUp(said.clear);
   CloudWorker worker(
     String name, {
     Duration idle = const Duration(seconds: 5),
-    bool failRead = false,
+    CloudBox Function(String checkout)? useBox,
+    StepProcesses? steps,
     Map<String, String> environment = const <String, String>{},
   }) {
     final String home = '${tmp.path}/home-$name';
     Directory(home).createSync();
     final String checkout = '${tmp.path}/box-$name';
     git(<String>['clone', '--quiet', mailbox(), checkout]);
-    return CloudWorker(
-      box: failRead
-          ? _ReadFailureBox(repo: checkout, remote: 'origin', scratch: tmp)
-          : CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
+    final CloudWorker w = CloudWorker(
+      steps: steps,
+      box:
+          useBox?.call(checkout) ??
+          CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
       home: home,
       scripts: '${Directory.current.path}/tool/dist_test',
       idleFor: idle,
@@ -105,6 +109,8 @@ void main() {
       environment: environment,
       log: said.add,
     );
+    addTearDown(w.stop);
+    return w;
   }
 
   Future<void> up(CloudLink l) async {
@@ -137,7 +143,8 @@ void main() {
         await l.offer();
         final CloudWorker w = worker(
           'failed-read',
-          failRead: true,
+          useBox: (String checkout) =>
+              _ReadFailureBox(repo: checkout, remote: 'origin', scratch: tmp),
           idle: const Duration(seconds: 1),
         );
         final Future<bool> served = w.serve();
@@ -146,6 +153,56 @@ void main() {
         expect(box.sentWhileOffline, isTrue);
       },
     );
+
+    test('读不到输入或启动失败时交还步骤，同一台机器能接下一项（BUG-6879）', () async {
+      final CloudLink l = link();
+      // Stay for the exchange, then leave on release, regardless of how
+      // long probing and the local git calls take on a busy runner.
+      final String wake = schedCloudId();
+      Future<void> hold(Duration stay) async {
+        await l.settled();
+        await l.box.publish(cloudBranch(1, CloudLeg.inbox), <String, String>{
+          kCloudStateFile: await l.box.store(
+            CloudIn(wake: wake, stay: stay).encode(),
+          ),
+        });
+      }
+
+      await hold(kCloudStay);
+      final CloudWorker w = worker(
+        'failed-start',
+        steps: _FirstStartFails(),
+        idle: Duration.zero,
+        useBox: (String checkout) =>
+            _BadInputBox(repo: checkout, remote: 'origin', scratch: tmp),
+      );
+      final Future<bool> served = w.serve();
+      addTearDown(() async {
+        await hold(Duration.zero);
+        expect(await served, isTrue);
+      });
+      await up(l);
+      l.expect();
+      final String boot = l.up!.boot;
+      final read = await call(l, 'echo should-not-run', input: 'unreadable');
+      expect((read.code, read.out), (255, ''));
+      expect(read.err, contains('stdin unavailable'));
+      expect(l.up!.leavesIn, isNotNull);
+
+      final invalid = await call(l, 'echo should-not-run\x00');
+      expect((invalid.code, invalid.out), (255, ''));
+      expect(invalid.err, contains('invalid command'));
+
+      final start = await call(l, 'echo should-not-run');
+      expect((start.code, start.out), (255, ''));
+      expect(start.err, contains('synthetic spawn failure'));
+      expect(start.err, isNot(contains('should-not-run')));
+      expect(l.up!.leavesIn, isNotNull);
+
+      final next = await call(l, 'echo next');
+      expect((next.code, next.out, l.up!.boot), (0, 'next\n', boot));
+      expect(l.up!.leavesIn, isNotNull);
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('一台机器接连做几件活：输出、错误输出、退出码、标准输入都原样回来', () async {
       final CloudLink l = link();
@@ -428,8 +485,8 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 2)));
   }, skip: Platform.isLinux ? false : '机器端要 Linux');
 
-  test('没人等了的召唤不占机器；没写时间的（旧调度器）照旧算数', () async {
-    final DateTime now = DateTime.now();
+  test('过期的召唤不占机器，旧版无时间的请求排在有效请求之后（BUG-6882）', () async {
+    DateTime now = DateTime.now();
     final CloudBox box = end('reader');
     Future<List<CloudPlace>> open() async => <CloudPlace>[
       for (final o in await box.open(nowMs: now.millisecondsSinceEpoch))
@@ -444,9 +501,11 @@ void main() {
       kCloudStateFile: await box.store(CloudIn(wake: schedCloudId()).encode()),
     });
     expect(await open(), <CloudPlace>[
-      (desk: null, machine: 2),
       (desk: 'd20261225x0123abcd', machine: 1),
+      (desk: null, machine: 2),
     ]);
+    now = now.add(kCloudWakeKept + const Duration(seconds: 30));
+    expect(await open(), <CloudPlace>[(desk: null, machine: 2)]);
   });
 
   test('过去的云端会话留下的分支，本机一周后删掉；别的不动', () async {
@@ -487,6 +546,23 @@ void main() {
       beat: beat,
       atMs: (at ?? DateTime.now()).millisecondsSinceEpoch,
     );
+
+    test('写不进信箱的普通步骤仍按断线交还（BUG-6878）', () async {
+      final CloudLink l = CloudLink(
+        machine: 1,
+        box: _RejectRequestsBox(
+          repo: '${tmp.path}/pc.git',
+          remote: mailbox(),
+          scratch: tmp,
+        ),
+      );
+      addTearDown(l.close);
+      await say(end('cloud'), machine());
+      await l.look();
+      final result = await call(l, 'true');
+      expect(result.code, 255);
+      expect(result.err, contains('inbox refused'));
+    });
 
     test('机器没了音讯，进行中的步骤按断线（255）结束', () async {
       final CloudLink l = link(gone: const Duration(seconds: 10));
@@ -870,9 +946,10 @@ void main() {
     CloudSchedRemote node(
       int k, {
       SchedCloudProvider provider = SchedCloudProvider.claude,
+      CloudBox? box,
     }) => CloudSchedRemote(
       provider: provider,
-      link: CloudLink(machine: k, box: end('pc-$k'), clock: () => now),
+      link: CloudLink(machine: k, box: box ?? end('pc-$k'), clock: () => now),
       make: (DistWorkerConfig _) => throw StateError('no machine'),
       forget: (DistWorkerConfig _) {},
       wake: () async {
@@ -887,8 +964,35 @@ void main() {
     Future<void> want(CloudSchedRemote n, Duration waiting) async {
       final Completer<void> logged = Completer<void>();
       n.wanted(waiting, log: (String _) => logged.complete());
-      await logged.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+      // The wake finishes when its log event arrives. A slow git command
+      // is still in progress, and must not be mistaken for a refusal.
+      await logged.future;
     }
+
+    test('两家都要先写成召唤，读得到却写不进时不触发、不等机器（BUG-6878）', () async {
+      Future<void> check(SchedCloudProvider provider) async {
+        final int k = provider.index + 1;
+        final CloudSchedRemote n = node(
+          k,
+          provider: provider,
+          box: _RejectRequestsBox(
+            repo: '${tmp.path}/pc-$k.git',
+            remote: mailbox(),
+            scratch: tmp,
+          ),
+        );
+        addTearDown(n.close);
+        final Completer<String> logged = Completer<String>();
+        n.wanted(const Duration(minutes: 10), log: logged.complete);
+        expect(await logged.future, contains('inbox refused'));
+        expect(n.coming, isFalse);
+        expect(n.arriving, isNull);
+        expect(n.missed?.why, contains('inbox refused'));
+      }
+
+      await Future.wait<void>(SchedCloudProvider.values.map(check));
+      expect(fired, 0);
+    });
 
     test('叫过的这一台 15 分钟内不再叫，两家一样，换个调度器也认；没来几次都不长歇', () async {
       const Duration work = Duration(minutes: 1);
@@ -968,7 +1072,7 @@ void main() {
       final CloudSchedRemote cut = CloudSchedRemote(
         link: CloudLink(
           machine: 3,
-          box: CloudBox(
+          box: _UnavailableBox(
             repo: '${tmp.path}/cut.git',
             remote: '${tmp.path}/no-such-box.git',
             scratch: tmp,
@@ -1233,6 +1337,20 @@ void main() {
         isNotNull,
         reason: '再试一次不算恢复',
       );
+      expect(
+        see(140, <SchedCloudSight>[
+          failed,
+          sight(
+            'cloud-2',
+            missed: (atMs: 135, why: '403', kind: SchedCloudMiss.owner),
+          ),
+        ]).outage,
+        (sinceMs: 120, why: 'cloud-2: 403'),
+      );
+      expect(see(150, <SchedCloudSight>[failed]).outage, (
+        sinceMs: 120,
+        why: 'cloud-2: 403',
+      ));
       final SchedCloudSight busy = sight('cloud-2', healthy: true);
       expect(see(200, <SchedCloudSight>[failed, busy]).outage, isNull);
       expect(
@@ -1619,6 +1737,64 @@ void main() {
         ),
         isNull,
       );
+    },
+  );
+
+  test(
+    'coding sessions of either provider spare machines and never publish CI',
+    () {
+      final String workers = '${tmp.path}/workers.local.json';
+      const String desk = 'd20261226x0123abcd';
+      final Map<String, Object?> base = <String, Object?>{
+        'machines': 3,
+        'desk': desk,
+        // Even an inconsistent config cannot give the session owner powers.
+        'sparing': false,
+        'countForCi': true,
+      };
+      final File claude = File(schedCloudConfigPath(workers));
+      claude.writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          ...base,
+          'box': 'https://github.com/me/sessions.git',
+          'fireUrl': 'https://api.anthropic.com/v1/routines/a/fire',
+          'tokenFile': File('${tmp.path}/token').absolute.path,
+        }),
+      );
+      final File codex = File(schedCodexConfigPath(workers));
+      final Map<String, Object?> config = <String, Object?>{
+        ...base,
+        'box': 'https://github.com/me/other.git',
+        'env': 'WORKSPACE~asenvcfg_EXAMPLE',
+      };
+      codex.writeAsStringSync(jsonEncode(config));
+      expect(
+        schedCloudPools(
+          workers,
+        ).map((CloudPool p) => (p.desk, p.sparing, p.countForCi)),
+        <(String, bool, bool)>[(desk, true, false), (desk, true, false)],
+      );
+      expect(schedCloudAssistNodeNames(workers), isEmpty);
+      for (final Map<String, Object?> bad in <Map<String, Object?>>[
+        <String, Object?>{'desk': '../desk'},
+        <String, Object?>{'sparing': '1'},
+        <String, Object?>{'countForCi': 1},
+        <String, Object?>{'box': 'https://github.com/me/sessions.git'},
+      ]) {
+        codex.writeAsStringSync(
+          jsonEncode(<String, Object?>{...config, ...bad}),
+        );
+        final List<String> errors = <String>[];
+        expect(
+          schedCloudPools(workers, bad: errors.add).single.provider,
+          SchedCloudProvider.claude,
+        );
+        expect(errors, hasLength(1));
+      }
+      claude.deleteSync();
+      codex.writeAsStringSync(jsonEncode(config));
+      expect(schedCloudPools(workers).single.desk, desk);
+      expect(schedCloudAssistNodeNames(workers), isEmpty);
     },
   );
 
@@ -2071,6 +2247,87 @@ class _Machine implements SchedRemote {
 
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The scheduler can read the mailbox, but cannot post work or an offer.
+class _RejectRequestsBox extends CloudBox {
+  _RejectRequestsBox({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+  });
+
+  @override
+  Future<void> publish(
+    String branch,
+    Map<String, String> files, {
+    String? expect,
+  }) async {
+    final CloudIn? request = CloudIn.decode(
+      await read(files[kCloudStateFile]!),
+    );
+    if (request != null && (request.wake != null || request.calls.isNotEmpty)) {
+      throw CloudBoxError('inbox refused');
+    }
+    await super.publish(branch, files, expect: expect);
+  }
+}
+
+/// A missing mailbox should not depend on how a host git wrapper retries.
+class _UnavailableBox extends CloudBox {
+  _UnavailableBox({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+  });
+  @override
+  Future<Map<String, String>> tips() async =>
+      throw CloudBoxError('unreachable');
+}
+
+class _FirstStartFails extends StepProcesses {
+  bool first = true;
+  @override
+  Future<Process> start(
+    String executable,
+    List<String> arguments, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+    bool includeParentEnvironment = true,
+    bool shellOnWindows = false,
+    ProcessStartMode mode = ProcessStartMode.normal,
+  }) async {
+    if (first) {
+      first = false;
+      throw ProcessException(executable, arguments, 'synthetic spawn failure');
+    }
+    return super.start(
+      executable,
+      arguments,
+      workingDirectory: workingDirectory,
+      environment: environment,
+      includeParentEnvironment: includeParentEnvironment,
+      shellOnWindows: shellOnWindows,
+      mode: mode,
+    );
+  }
+}
+
+/// Only the first step's input is unreadable. The command and the rest of
+/// the mailbox are intact.
+class _BadInputBox extends CloudBox {
+  _BadInputBox({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+  });
+
+  @override
+  Future<String> read(String blob) async {
+    final String text = await super.read(blob);
+    if (text == 'unreadable') throw CloudBoxError('stdin unavailable');
+    return text;
+  }
 }
 
 /// The first read claims the slot. Every poll after that fails, while

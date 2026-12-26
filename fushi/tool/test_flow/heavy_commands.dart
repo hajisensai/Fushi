@@ -474,6 +474,105 @@ const List<HeavyScript> kHeavyScripts = <HeavyScript>[
   ),
 ];
 
+/// Portable command families admitted to the local queue, in any project.
+/// The keys are executable names without their platform suffix. A value
+/// matches the leading words verbatim, '*' stands for a task suffix. An
+/// empty list means the executable itself runs a build or test. None of
+/// this grants permission to send a checkout to another machine.
+const List<String> _packageTasks = <String>[
+  'build',
+  'test',
+  'check',
+  'typecheck',
+  'type-check',
+  'lint',
+  'verify',
+  'build:*',
+  'test:*',
+  'check:*',
+  'typecheck:*',
+  'lint:*',
+  'docs:build',
+];
+
+const List<String> _pythonTasks = <String>[
+  '-m pytest',
+  '-m unittest',
+  '-m build',
+  '-m mypy',
+  '-m tox',
+];
+
+const List<String> _mavenTasks = <String>[
+  'compile',
+  'test',
+  'test-compile',
+  'package',
+  'verify',
+  'install',
+];
+
+const Map<String, List<String>> kHeavyWorkspaceCommands =
+    <String, List<String>>{
+      'node': <String>['--test'],
+      'npm': _packageTasks,
+      'pnpm': _packageTasks,
+      'yarn': _packageTasks,
+      'bun': _packageTasks,
+      'npx': <String>[
+        'tsc',
+        'vitest',
+        'jest',
+        'playwright test',
+        'turbo run build',
+        'turbo run test',
+      ],
+      'tsc': <String>[],
+      'jest': <String>[],
+      'vitest': <String>['run'],
+      'pytest': <String>[],
+      'python': _pythonTasks,
+      'python3': _pythonTasks,
+      'py': _pythonTasks,
+      'uv': <String>['run pytest', 'run python -m pytest', 'run mypy', 'build'],
+      'poetry': <String>['run pytest', 'run python -m pytest', 'build'],
+      'go': <String>['build', 'test', 'vet'],
+      'swift': <String>['build', 'test'],
+      'dotnet': <String>['build', 'test', 'publish', 'msbuild'],
+      'msbuild': <String>[],
+      'ninja': <String>[],
+      'make': <String>[],
+      'mvn': _mavenTasks,
+      'mvnw': _mavenTasks,
+      'bazel': <String>['build', 'test', 'coverage'],
+    };
+
+/// Conventional build and check scripts in other checkouts. Treat the
+/// wrapper as a single local job. Actual Fushi scripts use kHeavyScripts.
+const Set<String> kHeavyWorkspaceScripts = <String>{
+  'build.cmd',
+  'build.bat',
+  'build.sh',
+  'build.ps1',
+  'check.sh',
+  'check.ps1',
+  'tools/check.py',
+  'run_tests.sh',
+  'run_tests.cmd',
+  'run_tests.bat',
+  'run_tests.ps1',
+};
+
+/// Existing scheduler clients need the session's environment in fresh
+/// cloud shells but must keep handling their own admission.
+const Set<String> kHeavyDartClients = <String>{
+  'heavy.dart',
+  'dist_test.dart',
+  'pre_push_check.dart',
+  'flutter_test_failures.dart',
+  'local_gate.dart',
+};
+
 /// Another repository whose heavy work goes through this scheduler as well.
 /// The one place it is registered: the hook (heavy_commands.json), heavy.dart
 /// (heavy_guest.dart) and the worker's request (sched_work.dart
@@ -482,7 +581,10 @@ class HeavyGuestRepo {
   const HeavyGuestRepo({
     required this.id,
     required this.markers,
-    required this.cargo,
+    required this.since,
+    this.cargo = const <String>{},
+    this.dart = const <String>{},
+    this.npm = const <String>{},
     this.scripts = const <String>{},
     this.prepare = const <String>[],
     this.hereEnv = const <String>[],
@@ -498,9 +600,30 @@ class HeavyGuestRepo {
   /// owns.
   final Set<String> markers;
 
+  /// First shared scheduler that can safely run this repository's work.
+  final int since;
+
   /// The cargo verbs that compile. All of them go through the scheduler, one
   /// with a test filter too: cold, a single test compiles the world.
   final Set<String> cargo;
+
+  /// Pure Dart package checks and root npm scripts with no local products.
+  final Set<String> dart;
+  final Set<String> npm;
+
+  /// The command vocabulary crossing the worker boundary. Workers never
+  /// execute arbitrary shell text or take an executable path from a job.
+  bool accepts(String verb) =>
+      (cargo.contains(verb) &&
+          const <String>{'test', 'check', 'build', 'clippy'}.contains(verb)) ||
+      (verb.startsWith('dart-') && dart.contains(verb.substring(5))) ||
+      (verb.startsWith('npm-') && npm.contains(verb.substring(4)));
+
+  String get lockFile => dart.isNotEmpty
+      ? 'pubspec.lock'
+      : npm.isNotEmpty
+      ? 'package-lock.json'
+      : 'Cargo.lock';
 
   /// Node scripts that start cargo themselves, from the root. A gate holds its
   /// place as [HeavyKind.native] does, without queueing, and what it starts
@@ -522,6 +645,8 @@ class HeavyGuestRepo {
     'id': id,
     'markers': _sorted(markers),
     'cargo': _sorted(cargo),
+    'dart': _sorted(dart),
+    'npm': _sorted(npm),
     'scripts': _sorted(scripts),
   };
 }
@@ -529,6 +654,7 @@ class HeavyGuestRepo {
 const List<HeavyGuestRepo> kHeavyGuestRepos = <HeavyGuestRepo>[
   HeavyGuestRepo(
     id: 'fushi-layout',
+    since: 78,
     markers: <String>{
       'crates/fl_engine/Cargo.toml',
       'conformance/fonts/fetch_fonts.mjs',
@@ -551,7 +677,72 @@ const List<HeavyGuestRepo> kHeavyGuestRepos = <HeavyGuestRepo>[
     hereEnv: <String>['FL_*'],
     windowsFeatures: <String>{'windows-skia'},
   ),
+  HeavyGuestRepo(
+    id: 'fushi-subtitles',
+    since: 80,
+    markers: <String>{
+      'pubspec.yaml',
+      'packages/asr_core/pubspec.yaml',
+      'packages/asr_onnx_ffi/pubspec.yaml',
+      'packages/asr_subtitles/pubspec.yaml',
+    },
+    dart: <String>{'test', 'analyze'},
+    hereEnv: <String>['ASR_*', 'FUSHI_ASR_*', 'ORT_*', 'ONNXRUNTIME_*'],
+  ),
+  HeavyGuestRepo(
+    id: 'fushi-moe',
+    since: 80,
+    markers: <String>{
+      'package.json',
+      'package-lock.json',
+      'tool/verify-home.mjs',
+      'tool/verify-i18n-detect.mjs',
+      'tool/verify-wrapped.mjs',
+    },
+    npm: <String>{'verify'},
+    hereEnv: <String>['NODE_OPTIONS', 'NODE_PATH'],
+  ),
 ];
+
+/// Narrow argument grammar used both at admission and by the scheduler.
+/// The runner receives a vector, never a command to evaluate.
+bool heavyGuestPortableArgs(String verb, List<String> args) {
+  if (verb.startsWith('npm-')) return args.isEmpty;
+  if (!verb.startsWith('dart-')) return true; // cargo has its own parser.
+  const Set<String> analyze = <String>{
+    '--fatal-infos',
+    '--fatal-warnings',
+    '--no-fatal-warnings',
+  };
+  const Set<String> test = <String>{
+    '--chain-stack-traces',
+    '--no-chain-stack-traces',
+    '--fail-fast',
+    '--run-skipped',
+    '--no-color',
+  };
+  for (final String arg in args) {
+    if ((verb == 'dart-test' ? test : analyze).contains(arg)) continue;
+    if (verb == 'dart-test' &&
+        RegExp(r'^(?:-j[1-9]\d*|--concurrency=[1-9]\d*)$').hasMatch(arg))
+      continue;
+    if (!RegExp(r'^[\w.][\w./-]*$').hasMatch(arg) ||
+        arg.split('/').contains('..'))
+      return false;
+  }
+  return true;
+}
+
+bool heavyGuestRunsTests(String verb, List<String> args) =>
+    verb == 'dart-test' ||
+    verb == 'npm-verify' ||
+    (verb == 'test' && !args.contains('--no-run') && !args.contains('--list'));
+
+String heavyGuestDisplay(String verb) => verb.startsWith('dart-')
+    ? 'dart ${verb.substring(5)}'
+    : verb.startsWith('npm-')
+    ? 'npm run ${verb.substring(4)}'
+    : 'cargo $verb';
 
 /// The entry of [kHeavyGuestRepos] called [id], or null.
 HeavyGuestRepo? heavyGuestRepo(String id) {

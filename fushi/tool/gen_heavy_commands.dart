@@ -29,6 +29,11 @@ String heavyCommandsJson() {
       if (c.hook) c.toJson()],
     'scripts': <Object?>[for (final HeavyScript s in kHeavyScripts)
       if (s.entry == HeavyScriptEntry.inner && s.kind != null) s.toJson()],
+    'workspace': kHeavyWorkspaceCommands,
+    'workspaceScripts': kHeavyWorkspaceScripts.toList()..sort(),
+    'clients': kHeavyDartClients.toList()..sort(),
+    'self': <Object?>[for (final HeavyScript s in kHeavyScripts)
+      if (s.entry == HeavyScriptEntry.self) s.toJson()],
     'guests': <Object?>[for (final HeavyGuestRepo g in kHeavyGuestRepos) g.toJson()],
   })}\n';
 }
@@ -73,12 +78,31 @@ String heavyCommandsTable() {
   }
   out
     ..writeln()
-    ..writeln('| 外部仓库 | 进调度器的命令 | 认仓库的标志文件 |')
+    ..writeln('| 所有项目的本机队列 | 任务（* 为任务名后缀） |')
+    ..writeln('|---|---|');
+  for (final MapEntry<String, List<String>> e
+      in kHeavyWorkspaceCommands.entries) {
+    out.writeln(
+      '| `${e.key}` | ${e.value.isEmpty ? '直接调用' : e.value.map((String s) => '`$s`').join('、')} |',
+    );
+  }
+  out
+    ..writeln()
+    ..writeln(
+      '其他检出的本机构建与检查脚本包括 ${kHeavyWorkspaceScripts.map((String s) => '`$s`').join('、')}。',
+    )
+    ..writeln()
+    ..writeln('| 可上云的外部仓库 | 登记的命令 | 认仓库的标志文件 |')
     ..writeln('|---|---|---|');
   for (final HeavyGuestRepo g in kHeavyGuestRepos) {
+    final List<String> commands = <String>[
+      if (g.cargo.isNotEmpty) '`cargo ${g.cargo.join(' / ')}`（带名字过滤的也算）',
+      for (final String s in g.scripts) '`node $s`',
+      for (final String v in g.dart) '`dart $v`',
+      for (final String s in g.npm) '`npm run $s`',
+    ];
     out.writeln(
-      '| ${g.id} | `cargo ${g.cargo.join(' / ')}`（带名字过滤的也算）；'
-      '${g.scripts.map((String s) => '`node $s`').join('、')} | '
+      '| ${g.id} | ${commands.join('、')} | '
       '${g.markers.map((String m) => '`$m`').join('、')} |',
     );
   }

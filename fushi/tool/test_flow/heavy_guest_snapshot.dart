@@ -99,6 +99,34 @@ Future<Directory> _store(Directory stateDir, String id, String common) async {
   return store;
 }
 
+/// A guest does not necessarily have Fushi's ignore rules. Check the
+/// *finished* tree, including tracked files and probes, before publishing
+/// it. Refuse the entire upload instead of testing an incomplete tree.
+/// This recognizes common local files, not secrets embedded in source.
+bool heavyGuestPrivatePath(String name) {
+  final String file = p.posix.basename(name).toLowerCase();
+  if (file == '.env.example' || file == '.env.sample') return false;
+  return const <String>{
+        '.env',
+        '.npmrc',
+        '.pypirc',
+        '.netrc',
+        '_netrc',
+        'local.properties',
+        'key.properties',
+        'credentials.json',
+        'credentials.toml',
+        'id_ed25519',
+        'id_rsa',
+        'id_ecdsa',
+        'service-account.json',
+      }.contains(file) ||
+      file.startsWith('.env.') ||
+      RegExp(
+        r'(?:_secret\.dart|\.local\.json|\.(?:key|p12|pfx|pem|jks|keystore))$',
+      ).hasMatch(file);
+}
+
 /// The snapshot of the checkout at [root] of [repo], for the other machines;
 /// null (said through [log]) when git cannot make one: the run stays here.
 Future<SchedJobSource?> heavyGuestSource(
@@ -122,11 +150,28 @@ Future<SchedJobSource?> heavyGuestSource(
       checkout,
       scratchDir: scratch,
     );
+    final ProcessResult listing = await checkout.git(<String>[
+      'ls-tree',
+      '-r',
+      '-z',
+      '--name-only',
+      s.tree,
+    ]);
+    if (listing.exitCode != 0) {
+      throw DistSnapshotError('cannot verify the guest tree');
+    }
+    final Set<String> names = (listing.stdout as String).split('\x00').toSet();
+    if (!names.containsAll(repo.markers) || names.any(heavyGuestPrivatePath)) {
+      log(
+        'guest snapshot withheld: missing project markers or local credential files; running here',
+      );
+      return null;
+    }
     final ProcessResult lock = await checkout.git(<String>[
       'rev-parse',
       '--verify',
       '--quiet',
-      '${s.tree}:Cargo.lock',
+      '${s.tree}:${repo.lockFile}',
     ]);
     log(
       'snapshot ${s.commit.substring(0, 12)} of ${repo.id}'
@@ -142,7 +187,7 @@ Future<SchedJobSource?> heavyGuestSource(
       ),
       guestKey:
           'guest:${repo.id}:'
-          '${lock.exitCode == 0 ? (lock.stdout as String).trim() : 'no-lock'}',
+          '${lock.exitCode == 0 ? (lock.stdout as String).trim() : s.tree}',
     );
   } on DistSnapshotError catch (e) {
     log('no snapshot of $root (${e.message}): this machine only');

@@ -1520,6 +1520,17 @@ class _DaemonJob implements SchedJobHandle {
   }
 }
 
+/// A shared daemon may speak the delegate protocol yet predate a work
+/// kind or a guest operation. Check its actual handshake before sending
+/// anything, including a placement query. No snapshots on a mismatch.
+bool schedDelegateKnows(int? generation, SchedJobKind kind, SchedWork work) =>
+    switch (kind) {
+      SchedJobKind.native => (generation ?? 0) >= 70 && work is SchedNativeWork,
+      SchedJobKind.guest =>
+        work is SchedGuestWork && work.knownTo(generation ?? 0),
+      _ => true,
+    };
+
 /// A private checkout's client ([SchedClient.privateScope]).
 class _PrivateScopeClient implements SchedClient {
   _PrivateScopeClient(this._own, this._link);
@@ -1545,22 +1556,23 @@ class _PrivateScopeClient implements SchedClient {
   @override
   SchedJobHandle submit(SchedJobRequest r) {
     if (!schedJobMayGoElsewhere(r)) return _own.submit(r);
-    // The released scheduler need not know these kinds yet.
-    if (r.kind == SchedJobKind.native || r.kind == SchedJobKind.guest) {
-      return _own.submit(schedJobHereOnly(r));
-    }
     return _DeferredJob(
       'd${++_seq}',
       _link.link().then((SchedDelegateHello h) {
         final SchedClient? shared = h.client;
         if (shared != null) {
           _shared = shared;
-          return (handle: shared.submit(r), note: null);
+          if (schedDelegateKnows(h.generation, r.kind, r.work)) {
+            return (handle: shared.submit(r), note: null);
+          }
         }
+        final String why =
+            h.why ??
+            'shared generation ${h.generation} cannot run ${r.kind.name} for this checkout';
         return (
           handle: _own.submit(schedJobHereOnly(r)),
           note:
-              'other machines are not used: ${h.why}; this job runs on this '
+              'other machines are not used: $why; this job runs on this '
               'machine only (a private scheduler gives other machines no '
               'work)',
         );
@@ -1582,13 +1594,12 @@ class _PrivateScopeClient implements SchedClient {
 
   @override
   Future<List<Set<String>>> placeable(SchedPlaceableRequest r) async {
-    // Native work starts here at once: it does not wait for a session with
-    // the shared daemon, which may have to be started and, released earlier,
-    // may not know the kind.
-    final SchedClient? shared = r.kind == SchedJobKind.native
-        ? null
-        : (await _link.link()).client;
-    if (shared == null) {
+    final SchedDelegateHello h = await _link.link();
+    final SchedClient? shared = h.client;
+    if (shared == null ||
+        r.works.any(
+          (SchedWork w) => !schedDelegateKnows(h.generation, r.kind, w),
+        )) {
       return <Set<String>>[for (final SchedWork _ in r.works) <String>{}];
     }
     _shared = shared;

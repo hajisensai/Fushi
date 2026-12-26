@@ -343,6 +343,7 @@ class SchedNode {
     this.cloud = false,
     this.coming = false,
     this.sparing = false,
+    this.askable,
     this.reserveWhy,
     this.guestMost,
     this.guestWarm = const <String>{},
@@ -371,9 +372,15 @@ class SchedNode {
   /// the first (sched_remote_cloud.dart SchedWakeable.sparing).
   final bool sparing;
 
+  /// Whether an absent [cloud] machine can still be asked for in this
+  /// round. A machine resting after a failed ask is no alternative to a
+  /// reserve for a unit that only these two could run. Null in a snapshot
+  /// without live wake information: follow [reserveWhy].
+  final bool? askable;
+
   /// A [cloud] machine that is a reserve not needed now
   /// ([SchedCloudProvider.standsInFor]), and why: it takes only jobs that may
-  /// not go to the machines it is the reserve of.
+  /// not go to the machines it is the reserve of, unit by unit.
   final String? reserveWhy;
   bool get local => name == kSchedLocalNode;
 

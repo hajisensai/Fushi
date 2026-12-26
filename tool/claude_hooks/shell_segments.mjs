@@ -58,6 +58,14 @@ export function segmentSpans(command) {
       i += 1;
       continue;
     }
+    // A comment beginning a new word hides everything until the next
+    // physical line, including separators and quoted text in the comment.
+    if (ch === '#' && (i === start || /\s/.test(command[i - 1]))) {
+      push(i);
+      const nl = command.indexOf('\n', i);
+      i = start = nl < 0 ? command.length : nl;
+      continue;
+    }
     if (ch === '<' && command.startsWith('<<', i) && !command.startsWith('<<<', i)) {
       const m = /^<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][\w]*))/.exec(command.slice(i));
       if (m) {
@@ -163,9 +171,10 @@ const PREFIX_WORDS = new Set([
  * `timeout <duration>` -- is dropped, and `fvm <tool>` is read as `<tool>`.
  *
  * @param {string} segment
+ * @param {{ keepFvm?: boolean }} [options] Keep a toolchain selector in the executed argv.
  * @returns {Span[]}
  */
-export function commandWords(segment) {
+export function commandWords(segment, { keepFvm = false } = {}) {
   const all = wordSpans(segment);
   let i = 0;
   if (all[i]?.text === '&') i += 1;
@@ -188,7 +197,7 @@ export function commandWords(segment) {
       break;
     }
   }
-  if (i < all.length - 1 && exeName(all[i].text) === 'fvm') i += 1;
+  if (!keepFvm && i < all.length - 1 && exeName(all[i].text) === 'fvm') i += 1;
   return all.slice(i);
 }
 

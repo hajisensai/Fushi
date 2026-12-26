@@ -6,20 +6,32 @@
 
 ## 1. 用法与规则
 
-- **本机重活自动进调度器，敲原命令就行**（2026-10-01 用户拍板「测试不能影响我正常用电脑、也不能互相冲突」；2026-12-25 拍板「应该进调度器的自动进」）。什么算重活只登记在 `fushi/tool/test_flow/heavy_commands.dart`（`kHeavyCommands` 命令、`kHeavyScripts` 脚本）；`heavy.dart` 的记账分类直接用它，hook 读的 `tool/claude_hooks/heavy_commands.json` 与下面三张表由 `dart tool/gen_heavy_commands.dart` 从它生成。加一个重活命令或脚本：改这一个文件，再跑一次生成；没登记、或登记成「自己进」却没接调度器的脚本，`fushi/test/tools/heavy_commands_test.dart` 会红。
-  - **代理敲的命令**：hook `tool/claude_hooks/require_heavy_lease.mjs` 在命令词前面补上 `node <hook 目录>/heavy_exec.mjs`，别的（`cd`、环境变量前缀、管道、重定向、同一行的其他命令）一字不动；子代理的另带 `--wait-max-min=10`。`heavy_exec.mjs` 在运行时按当前目录找到所在 checkout 的 `heavy.dart` 去跑，目录、环境、输入输出、退出码都不变；不在本仓库里、CI、`FUSHI_HEAVY=off`、已经在调度器作业内、没 pub get 过的 checkout，就地直接跑。在登记过的别的仓库里见下面「外部仓库」。只有一种情况仍会拒绝：同一条命令别的用户级 hook 也要改写（`bash_static_path_rewriter.py` 处理的行首赋值 / 多余的 `cd`、`subagent_wait_slice.mjs` 处理的 `timeout`）——并行的 hook 只有一份改写生效，这时给出改写好的命令让代理重发。
-  - **外部仓库**（2026-12-25 用户：「以后自动经调度器分发」「应该上云的上云」）：登记在 `heavy_commands.dart` `kHeavyGuestRepos`（下面第三张表），按标志文件认，任何 checkout / worktree 都算，不写路径、不问 git。没登记的仓库一切照旧。
-    - **看的是命令指向哪个 checkout**：`--manifest-path` 或脚本路径优先于当前目录，从本仓库里敲、指过去的也认，快照也取那一个。用的是 hook 所在那份 checkout 的 `heavy.dart`；工作目录、环境、输入输出、退出码不变。那边不备本仓库的 SDK、原生库、补丁包、i18n，日志和快照对象写在 `<状态目录>/guest/`，不往那边写任何东西。
-    - **cargo 的编译类命令全进**，带名字过滤的单个测试也进：冷编译的单个测试要编整个世界。作业种类 `guest`：有空闲云端就去云端；没有就在本机跑，本机同时最多 `heavyGuestMost` 个（16 核及以上 2 个，否则 1 个），多出的排队，云端先空出来就去云端。
-    - **本机很快就好的不上云**：按 `target/` 里 cargo 自己的完成标记、之后有没有改过源文件、同类运行的实测时长估计，不超过 60 秒的留本机走轻量道（`heavy_guest.dart` `heavyGuestEstimate`）。估计与理由开跑前打印。
-    - **必须留本机的**（`heavyGuestCargo`，打印原因）：`run` / `bench` / `nextest`、要产物的 `build`（只看编不编得过用 `check` 或 `--check-only`）、`--target`、`+工具链`、Windows 专有特性、开头写着 `#![cfg(windows)]` 的 `--test`、参数指向快照外、设了那个仓库登记的变量（`FL_*`）或 `RUSTFLAGS` 一类改变编译的变量、不认识的选项。
-    - **云端的结论只是 Linux 的**：绿了会打印这一句，不能顶要 Windows 的门禁。红了、或一个测试都没跑到，在本机再跑一次，以本机为准。
-    - 云端执行是 `worker_guest.sh`：每个仓库在 `~/.fushi-dist/guest/<仓库>/w<n>` 有自己的目录，`target/` 与锁定字体留着给下一次用，`Cargo.lock` 或工具链变了才清；调度器优先派给跑过同一份 `Cargo.lock` 的机器。只去云端机器，不去自有 / 朋友的 ssh 机器。
-    - `local_gate.mjs`、`preverify.mjs` 按 `native` 类立即开始、只记账（它有自己的锁和计时），里面起的 cargo 已带 `FUSHI_HEAVY_LEASE`，不再占位。代价：门禁里的 cargo 不上云。
-    - 云端要等主检出跑的是已合入 develop 的代码：未发布的 checkout 用自己的调度器，不给别的机器派活。
-  - **脚本**：自己 `source` `tool/heavy_enter.sh` / `tool/heavy_enter.ps1` 进调度器，不靠 hook；手敲、被别的脚本调、在 CI 里都是同一条路。`tool/native_libs.*` 只在真有库要编时才进，备好的直接过。
-  - **自己敲**：`dart tool/heavy.dart -- <原命令>`（在 `fushi/` 下；`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）照旧可用，写选项时也用它。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑整个 workspace 的 build hooks 去 GitHub 下 pdfium。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
-  - **原生编译（`native` 类）不排队**：cargo / cmake / ctest / 备原生库在本机立即开始，不占测试槽、不等内存，只记账、限内存、随作业一起收尾——它以前就直接跑，进调度器不该让它变慢，而且备库是在别的作业排队之前做的，让它排队会等自己。整套原生测试（`tool/rust_test.sh <crate>` 不带过滤、`tool/cpp_test.sh`、`native/<crate>` 下不带过滤的 `cargo test`）有空闲的云端 Linux 机器就去那边编和跑，没有就在本机立即跑。带着测试会读的 `FUSHI_*` / `SRS_*` 变量时只在本机。
+### 本机接入 Codex 和 Claude
+
+在准备好依赖、会长期保留的 Fushi 检出根目录运行 `node tool/claude_hooks/install_heavy_hooks.mjs --install`，再用 `--check` 读回。它只维护两端用户配置中本调度器的 `PreToolUse` 条目，保留其他钩子、权限和信任状态。迁移检出时，在移除旧目录之前用新路径再安装。重开会话，在 Codex 的 `/hooks` 查看并信任新增的钩子。安装器不会替你授信。[Codex 钩子说明](https://developers.openai.com/codex/hooks/)
+
+两端共享 `tool/claude_hooks/require_heavy_lease.mjs` 和 `heavy_exec.mjs`。运行原命令即可。子代理另带 `--wait-max-min=10`。CI、显式 `FUSHI_HEAVY=off`、已有租约和 dist worker 不重复调度。没有配置好 SDK 的检出会提示并直接执行。
+
+- **Codex** 只对确认是单条、字面量形式的重活返回带 `updatedInput` 的改写。管道、重定向、变量展开、串联等复杂命令由钩子拒绝，代理按提示在原目录、原权限下重新提交完整命令。钩子不处理 `PermissionRequest`。
+- **Claude Code** 处理 Bash 和 PowerShell，保留命令周围的环境赋值、管道和其他步骤。如果用户级路径改写或子代理超时钩子也要改写同一条命令，返回完整命令给代理重新提交。
+- **没有钩子时** 在任意项目中用 `node <Fushi 检出>/tool/claude_hooks/heavy_exec.mjs <原命令>`。实际执行时再次核对工作目录、脚本和 `--manifest-path`，保留原命令的环境、输入输出和退出码。
+
+### 哪些任务能上云
+
+命令清单统一维护在 `fushi/tool/test_flow/heavy_commands.dart`。修改后在 `fushi/` 运行 `dart tool/gen_heavy_commands.dart` 更新钩子 JSON 和下表。Fushi 脚本的入口由 `heavy_commands_test.dart` 校验。
+
+- **本机队列覆盖所有项目**。除了下表列出的 Flutter、Dart、Gradle、Xcode、Cargo、CMake 和 CTest 工作，还覆盖 `kHeavyWorkspaceCommands` 登记的 Node、Python、Go、Swift、.NET 等任务。外部仓库的 Cargo 编译类命令包括开发构建和带过滤的测试。未登记的项目也受机器并发与内存预算约束，调度器不上传其源码、不替它换 SDK、不生成 Fushi 的原生库或资源。
+- **外部仓库上云需同时匹配项目和命令**。`kHeavyGuestRepos` 用标志文件识别最近的 Git 检出或 worktree。工作树的未忽略修改和新文件会进入快照。若快照内缺少标志文件或含常见的凭据文件名（如 `.env`、`.npmrc`、签名密钥），整次工作留在本机。检查只看文件名，不检测源码中内嵌的密钥。快照对象和日志在 `<状态目录>/guest/`。这类快照只发给配置的云端，不发给普通 SSH 节点。
+  - **fushi-layout** 可派发 Cargo 测试、检查、Clippy 与只验编译的构建。要本地产物的构建、跑程序、基准、特定平台或工具链、快照外路径、机器专用环境等留本机。门禁脚本整体按原生作业记账，子命令不重复拿租约。
+  - **fushi-subtitles** 可派发 Dart 测试和分析。云机先从工作区根解析依赖，再到指定包运行。要求本机 SDK、模型、覆盖率文件、设备或携带不支持参数的操作留本机。
+  - **fushi.moe** 只派发根目录的 `npm run verify`，按锁文件装依赖并禁用安装脚本。构建产物留在调用方，发布命令不由该规则转交。
+- **放置和验收**。有适合的空闲云机优先派给它，本机能立即处理时不空叫机器。外部任务在本机最多并行 1 个（16 核及以上 2 个），不超过 60 秒的已知短任务走轻量道。估算包括本机实测时长、Cargo 编译记录和云机上最近的依赖缓存。第 80 代私有客户端也能把兼容的任务交给共用调度器，旧调度器不支持的操作自动回本机。云端测试必须有实际执行数，分析要有成功摘要，红或缺证据时按本机复跑结果判断。Linux 的结果不能代替 Windows 专项门禁。
+
+### Fushi 仓库内
+
+- **脚本**：自己 `source` `tool/heavy_enter.sh` / `tool/heavy_enter.ps1` 进调度器，不靠 hook；手敲、被别的脚本调、在 CI 里都是同一条路。`tool/native_libs.*` 只在真有库要编时才进，备好的直接过。
+- **自己敲**：`dart tool/heavy.dart -- <原命令>`（在 `fushi/` 下；`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）照旧可用，写选项时也用它。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑整个 workspace 的 build hooks 去 GitHub 下 pdfium。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
+- **原生编译（`native` 类）不排队**：cargo / cmake / ctest / 备原生库在本机立即开始，不占测试槽、不等内存，只记账、限内存、随作业一起收尾——它以前就直接跑，进调度器不该让它变慢，而且备库是在别的作业排队之前做的，让它排队会等自己。整套原生测试（`tool/rust_test.sh <crate>` 不带过滤、`tool/cpp_test.sh`、`native/<crate>` 下不带过滤的 `cargo test`）有空闲的云端 Linux 机器就去那边编和跑，没有就在本机立即跑。带着测试会读的 `FUSHI_*` / `SRS_*` 变量时只在本机。
 
 <!-- heavy-commands:begin（由 fushi/tool/gen_heavy_commands.dart 生成，勿手改） -->
 
@@ -69,9 +81,40 @@
 | `tool/linux/build_bundle.sh` | 只在没有调度器的地方跑 | inside a container (/src), or CI |
 | `.github/scripts/run_windows_only_tests.sh` | 只在没有调度器的地方跑 | CI |
 
-| 外部仓库 | 进调度器的命令 | 认仓库的标志文件 |
+| 所有项目的本机队列 | 任务（* 为任务名后缀） |
+|---|---|
+| `node` | `--test` |
+| `npm` | `build`、`test`、`check`、`typecheck`、`type-check`、`lint`、`verify`、`build:*`、`test:*`、`check:*`、`typecheck:*`、`lint:*`、`docs:build` |
+| `pnpm` | `build`、`test`、`check`、`typecheck`、`type-check`、`lint`、`verify`、`build:*`、`test:*`、`check:*`、`typecheck:*`、`lint:*`、`docs:build` |
+| `yarn` | `build`、`test`、`check`、`typecheck`、`type-check`、`lint`、`verify`、`build:*`、`test:*`、`check:*`、`typecheck:*`、`lint:*`、`docs:build` |
+| `bun` | `build`、`test`、`check`、`typecheck`、`type-check`、`lint`、`verify`、`build:*`、`test:*`、`check:*`、`typecheck:*`、`lint:*`、`docs:build` |
+| `npx` | `tsc`、`vitest`、`jest`、`playwright test`、`turbo run build`、`turbo run test` |
+| `tsc` | 直接调用 |
+| `jest` | 直接调用 |
+| `vitest` | `run` |
+| `pytest` | 直接调用 |
+| `python` | `-m pytest`、`-m unittest`、`-m build`、`-m mypy`、`-m tox` |
+| `python3` | `-m pytest`、`-m unittest`、`-m build`、`-m mypy`、`-m tox` |
+| `py` | `-m pytest`、`-m unittest`、`-m build`、`-m mypy`、`-m tox` |
+| `uv` | `run pytest`、`run python -m pytest`、`run mypy`、`build` |
+| `poetry` | `run pytest`、`run python -m pytest`、`build` |
+| `go` | `build`、`test`、`vet` |
+| `swift` | `build`、`test` |
+| `dotnet` | `build`、`test`、`publish`、`msbuild` |
+| `msbuild` | 直接调用 |
+| `ninja` | 直接调用 |
+| `make` | 直接调用 |
+| `mvn` | `compile`、`test`、`test-compile`、`package`、`verify`、`install` |
+| `mvnw` | `compile`、`test`、`test-compile`、`package`、`verify`、`install` |
+| `bazel` | `build`、`test`、`coverage` |
+
+其他检出的本机构建与检查脚本包括 `build.cmd`、`build.bat`、`build.sh`、`build.ps1`、`check.sh`、`check.ps1`、`tools/check.py`、`run_tests.sh`、`run_tests.cmd`、`run_tests.bat`、`run_tests.ps1`。
+
+| 可上云的外部仓库 | 登记的命令 | 认仓库的标志文件 |
 |---|---|---|
-| fushi-layout | `cargo test / t / nextest / clippy / check / c / build / b / run / r / bench`（带名字过滤的也算）；`node tools/local_gate.mjs`、`node tools/preverify.mjs` | `crates/fl_engine/Cargo.toml`、`conformance/fonts/fetch_fonts.mjs` |
+| fushi-layout | `cargo test / t / nextest / clippy / check / c / build / b / run / r / bench`（带名字过滤的也算）、`node tools/local_gate.mjs`、`node tools/preverify.mjs` | `crates/fl_engine/Cargo.toml`、`conformance/fonts/fetch_fonts.mjs` |
+| fushi-subtitles | `dart test`、`dart analyze` | `pubspec.yaml`、`packages/asr_core/pubspec.yaml`、`packages/asr_onnx_ffi/pubspec.yaml`、`packages/asr_subtitles/pubspec.yaml` |
+| fushi-moe | `npm run verify` | `package.json`、`package-lock.json`、`tool/verify-home.mjs`、`tool/verify-i18n-detect.mjs`、`tool/verify-wrapped.mjs` |
 
 <!-- heavy-commands:end -->
 
@@ -92,7 +135,7 @@
   - `dart tool/sched.dart stop`：让调度器退休（不再接新活、跑完在途的再退）；`dart tool/sched.dart ensure`：确保有一个在跑并打印 pid。
 - **关掉调度器**：`CI=true`、`FUSHI_HEAVY=off`、或进程环境里有父进程的授权（`FUSHI_HEAVY_LEASE`，嵌套在 heavy 底下的工具）时客户端进入 off 模式：不连、不起调度器，本机租约立即给（无槽），作业的每一批都交回本机跑。
 
-- **云端会话里也一样**（代数 79）：在云端写代码的会话跑自己的调度器，活多到值得时自己叫云端机器；云端没权限做的用 `fushi-handoff` 转交本机。装法见 [cloud-units.md](cloud-units.md#在云端写代码的会话)。
+- **云端写代码会话**（代数 80）可以使用任一家或两家云池。只在有 Claude 会话信箱时提供 `fushi-handoff` 转交。装法见 [cloud-units.md](cloud-units.md#在云端写代码的会话)。
 
 ## 2. 架构
 

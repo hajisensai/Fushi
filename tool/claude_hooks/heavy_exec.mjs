@@ -3,27 +3,26 @@
 // started in (fushi/tool/heavy.dart), with this process's directory, environment and streams, and exits with its
 // code. Put in front of a bare heavy command by require_heavy_lease.mjs.
 //
-// Runs the command itself, as it was typed, where the scheduler does not apply: CI, FUSHI_HEAVY=off, inside a
-// scheduled run (FUSHI_HEAVY_LEASE), on a dist worker, outside a checkout that has the scheduler -- unless it is about
-// a checkout of another registered repository (heavy_guest.mjs): that goes to the scheduler of the checkout this file is
-// in, still with the directory it was typed in -- in one that has not
-// been through pub get, and a native build in a checkout from before the scheduler knew them (it would be booked, and
-// wait, as an app build).
+// Other projects use the installation's scheduler. Only a registered
+// guest may get a snapshot. All other work enters a local queue with
+// its original cwd, executable and arguments. CI, workers, nested calls,
+// an explicit opt-out and an unbootstrapped scheduler run directly.
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { guestOperand, guestTarget } from './heavy_guest.mjs';
-import { heavyEntry } from './require_heavy_lease.mjs';
+import { applySessionEnvironment } from '../cloud_session/environment.mjs';
+import { guestTarget } from './heavy_guest.mjs';
+import { externalCargo, heavyEntry, workspaceRun, workspaceScript } from './require_heavy_lease.mjs';
 import { exeName } from './shell_segments.mjs';
 
 /** The checkout [from] is in: the nearest directory above it with fushi/tool/heavy.dart; null outside one. */
 export function checkoutOf(from) {
   for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
     if (existsSync(path.join(dir, 'fushi', 'tool', 'heavy.dart'))) return dir;
-    if (path.dirname(dir) === dir) return null;
+    if (existsSync(path.join(dir, '.git')) || path.dirname(dir) === dir) return null;
   }
 }
 
@@ -52,15 +51,22 @@ export function directReason(command, checkout, env) {
   return null;
 }
 
-/** The checkout whose scheduler runs [command] typed in [cwd]; null: none does. [own]: the one this file is in. */
-export function schedulerOf(command, cwd, own = checkoutOf(path.dirname(fileURLToPath(import.meta.url)))) {
-  if (guestTarget(command, cwd) !== null) {
-    const knows = own !== null && existsSync(path.join(own, 'fushi', 'tool', 'test_flow', 'heavy_guest.dart'));
-    return knows ? own : null;
+/** Only Fushi and known guest operations can enter their specialized
+ * paths. A workspace command cannot opt a directory into a snapshot. */
+export function routeFor(command, cwd, own = checkoutOf(path.dirname(fileURLToPath(import.meta.url)))) {
+  const hasGuest = own !== null && existsSync(path.join(own, 'fushi', 'tool', 'test_flow', 'heavy_guest.dart'));
+  if (guestTarget(command, cwd) !== null) return { checkout: hasGuest ? own : null, workspace: false };
+  const local = checkoutOf(cwd);
+  const fvm = exeName(command[0]) === 'fvm';
+  const entry = heavyEntry(fvm ? command.slice(1) : command);
+  if (workspaceRun(command) || workspaceScript(command, cwd) || externalCargo(command, cwd) || (entry && !entry.path && (!local || fvm))) {
+    return { checkout: hasGuest ? own : null, workspace: true };
   }
-  // Heavy only there, and it turned out not to be there.
-  if (heavyEntry(command) === null && guestOperand(command) !== null) return null;
-  return checkoutOf(cwd);
+  return { checkout: entry ? local : null, workspace: false };
+}
+
+export function schedulerOf(command, cwd, own) {
+  return routeFor(command, cwd, own).checkout;
 }
 
 /** On Windows a command word without its extension is the .bat / .cmd / .exe next to it or on PATH. */
@@ -99,14 +105,22 @@ function run(exe, args) {
 }
 
 function main(argv) {
+  applySessionEnvironment(fileURLToPath(import.meta.url));
   const own = [];
   while (argv[0]?.startsWith('--')) own.push(argv.shift());
   if (argv.length === 0) {
     console.error('usage: node heavy_exec.mjs [--wait-max-min=N] <command...>');
     process.exit(64);
   }
+  const { checkout, workspace } = routeFor(argv, process.cwd());
+  if (process.platform === 'win32' && /\.ps1$/i.test(argv[0])) {
+    // A PowerShell script is not a Win32 executable. Do not override execution policy.
+    const shell = resolved('pwsh', process.env) === 'pwsh' ? 'powershell' : 'pwsh';
+    argv = [shell, '-File', ...argv];
+  }
   const command = [resolved(argv[0], process.env), ...argv.slice(1)];
-  const checkout = schedulerOf(argv, process.cwd());
+  if (own.includes('--session-env')) return run(command[0], command.slice(1));
+  if (workspace) own.push('--workspace');
   if (directReason(command, checkout, process.env) === null) {
     const dart = dartOf(checkout);
     if (dart !== null) {

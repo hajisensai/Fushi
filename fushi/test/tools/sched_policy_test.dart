@@ -65,6 +65,8 @@ SchedNode _remote(
   int? freshPrepareMs,
   bool cloud = false,
   String? reserveWhy,
+  bool? askable,
+  bool coming = false,
   Set<int> busySlots = const <int>{},
   int? memBudgetMb,
   int? memRoomMb,
@@ -91,6 +93,8 @@ SchedNode _remote(
   freshPrepareMs: freshPrepareMs,
   cloud: cloud,
   reserveWhy: reserveWhy,
+  askable: askable,
+  coming: coming,
   busySlots: busySlots,
 );
 
@@ -344,6 +348,174 @@ void main() {
       capabilities: cargo,
       guestMost: 2,
     );
+
+    test('ETA keeps simulated guests booked when another slot frees first '
+        '(BUG-6881)', () {
+      final SchedWorld w = _world(
+        <SchedNode>[here],
+        <SchedJob>[for (int i = 0; i < 3; i++) guest('G$i', submittedUs: i)],
+        running: <SchedRunning>[_run('a', 'A', 'local', 0, estMs: 1000)],
+      );
+      expect(schedEta(w, 'G2'), const Duration(minutes: 6));
+    });
+
+    test('ETA warms a guest only after a prior run with that lock '
+        '(BUG-6881)', () {
+      final SchedNode n = cloud('cloud-1');
+      Duration? eta(String lock) => schedEta(
+        _world(
+          <SchedNode>[n],
+          <SchedJob>[
+            for (int i = 0; i < 3; i++)
+              _job(
+                'G$i',
+                submittedUs: i,
+                kind: SchedJobKind.guest,
+                pending: _units(1, 10000),
+                localAllowed: false,
+                remoteAllowed: true,
+                cloudOk: true,
+                prepareKey: 'guest:r:${i == 0 ? 'a' : lock}',
+              ),
+          ],
+        ),
+        'G2',
+      );
+      // Two 10 s units at speed 3, plus one cold (240 s) and one warm
+      // snapshot (20 s), or two cold snapshots for different dependencies.
+      expect(eta('a'), const Duration(seconds: 320));
+      expect(eta('b'), const Duration(seconds: 540));
+      expect(n.guestWarm, isEmpty);
+    });
+
+    test('only the backlog needs a wake, including projected local bookings '
+        '(BUG-6881)', () {
+      final SchedNode away = _remote(
+        'cloud-1',
+        slots: 1,
+        cloud: true,
+        healthy: false,
+        capabilities: cargo,
+      );
+      SchedWorld after(int count) => schedCloudDemand(
+        _world(
+          <SchedNode>[here, away],
+          <SchedJob>[
+            for (int i = 0; i < count; i++) guest('G$i', submittedUs: i),
+            guest('light', light: true),
+          ],
+        ),
+      );
+      bool worth(SchedWorld world, SchedNode n) => schedWorthAsking(
+        world,
+        n,
+        arrivingMs: const <String, int>{},
+        startMs: 210000,
+      );
+      expect(worth(after(2), away), isFalse);
+      final SchedWorld w = after(3);
+      expect(
+        w.running.where((SchedRunning r) => r.guest && !r.light),
+        hasLength(2),
+      );
+      expect(worth(w, away), isTrue);
+      final SchedWorld cloudNow = schedCloudDemand(
+        _world(
+          <SchedNode>[here, cloud('cloud-2'), away],
+          <SchedJob>[guest('G')],
+        ),
+      );
+      expect(cloudNow.running.single.node, 'cloud-2');
+      expect(worth(cloudNow, away), isFalse);
+    });
+
+    test('a guest uses its own cold start, warm dependencies and real slots '
+        'when adding capacity (BUG-6881)', () {
+      SchedNode machine(String name, {bool warm = false}) => _remote(
+        name,
+        cloud: true,
+        slots: 1,
+        healthy: name == 'cloud-1',
+        capabilities: cargo,
+        flutterVersion: null,
+        guestWarm: <String>{if (warm) 'guest:r:lock'},
+        freshPrepareMs: 900000,
+        overheadMs: 300000,
+      );
+      final SchedNode next = machine('cloud-2');
+      bool enoughToAsk({required bool warm}) {
+        final SchedWorld w = _world(
+          <SchedNode>[machine('cloud-1', warm: warm), next],
+          <SchedJob>[
+            for (int i = 0; i < 4; i++)
+              _job(
+                'G$i',
+                kind: SchedJobKind.guest,
+                localAllowed: false,
+                remoteAllowed: true,
+                cloudOk: true,
+                prepareKey: 'guest:r:lock',
+                pending: _units(1, 300000),
+              ),
+          ],
+          running: <SchedRunning>[_run('a', 'A', 'cloud-1', 0, estMs: 1000)],
+        );
+        return schedWorthAsking(
+          w,
+          next,
+          arrivingMs: const <String, int>{},
+          startMs: 210000,
+        );
+      }
+
+      // At 2 x (210 + 240) s: the new one does 450 s, the other
+      // 659 s cold or 879 s warm. Only the latter can drain all 1200 s.
+      expect(enoughToAsk(warm: false), isTrue);
+      expect(enoughToAsk(warm: true), isFalse);
+
+      bool asking(int most, {int count = 6, bool busy = false}) {
+        final SchedWorld w = _world(
+          <SchedNode>[
+            _local(
+              slots: 4,
+              capabilities: cargo,
+              memBudgetMb: 90000,
+              guestMost: most,
+            ),
+            machine('cloud-3'),
+            next,
+          ],
+          <SchedJob>[
+            for (int i = 0; i < count; i++) guest('G$i', submittedUs: i),
+          ],
+          running: <SchedRunning>[
+            if (busy)
+              const SchedRunning(
+                task: 't',
+                job: 'other',
+                node: 'local',
+                slot: 0,
+                units: <int>[1],
+                memMb: 8192,
+                startedUs: _now,
+                estMs: 900000,
+                guest: true,
+              ),
+          ],
+        );
+        return schedWorthAsking(
+          w,
+          next,
+          arrivingMs: const <String, int>{'cloud-3': 210000},
+          startMs: 210000,
+        );
+      }
+
+      expect(asking(1), isTrue);
+      expect(asking(4), isFalse);
+      expect(asking(1, count: 4), isFalse);
+      expect(asking(1, count: 4, busy: true), isTrue);
+    });
 
     test('goes to the cloud machine that has its dependencies, else to any, '
         'never to another remote', () {
@@ -2469,6 +2641,324 @@ void main() {
       }
       return arriving.length;
     }
+
+    test('the reserve is first for each unit with no usable primary '
+        '(BUG-6880)', () {
+      final SchedNode reserve = _remote(
+        'codex-1',
+        slots: 1,
+        cloud: true,
+        healthy: false,
+        reserveWhy: 'in reserve',
+        capabilities: const <String>{'cargo'},
+      );
+      SchedJob job({
+        Set<String>? nodes,
+        Map<String, Set<int>> avoid = const <String, Set<int>>{},
+        Map<String, String> short = const <String, String>{},
+        bool needsCargo = false,
+      }) => _job(
+        'j',
+        remoteAllowed: true,
+        localAllowed: false,
+        nodes: nodes,
+        prepareKey: 'key',
+        avoid: avoid,
+        memShortWhy: short,
+        cloudProviders: SchedCloudProvider.values.toSet(),
+        pending: <SchedUnit>[
+          _u(1, 1000, capabilities: <String>{if (needsCargo) 'cargo'}),
+          _u(2, 2000),
+        ],
+      );
+      int demand(SchedJob j, SchedNode primary, {bool coming = false}) {
+        final SchedWorld w = _world(
+          <SchedNode>[primary, reserve],
+          <SchedJob>[j],
+        );
+        final Duration waiting = schedWaitingFor(
+          reserve,
+          w.jobs,
+          nodes: w.nodes,
+        );
+        final Map<String, int> arrivals = <String, int>{
+          if (coming) primary.name: 100000,
+        };
+        expect(
+          schedWorthAsking(w, reserve, arrivingMs: arrivals, startMs: 210000),
+          waiting > Duration.zero,
+        );
+        expect(
+          schedFallsShort(w, reserve, arrivingMs: arrivals, startMs: 210000),
+          isFalse,
+        );
+        return waiting.inMilliseconds;
+      }
+
+      final SchedNode up = _remote('cloud-1', cloud: true);
+      expect(demand(job(), up), 0);
+      expect(demand(job(needsCargo: true), up), 1000);
+      expect(
+        demand(
+          job(
+            avoid: <String, Set<int>>{
+              'cloud-1': <int>{1},
+            },
+          ),
+          up,
+        ),
+        1000,
+        reason: 'another unit can still use Claude',
+      );
+      expect(demand(job(nodes: <String>{'cloud-2', 'codex-1'}), up), 3000);
+      expect(demand(job(nodes: <String>{'cloud-1'}), up), 0);
+      expect(
+        demand(job(short: <String, String>{'cloud-1': 'no room'}), up),
+        3000,
+      );
+      expect(
+        demand(
+          job(),
+          _remote('cloud-1', cloud: true, cannotPrepare: const <String>{'key'}),
+        ),
+        3000,
+      );
+      expect(
+        demand(
+          job(),
+          _remote('cloud-1', cloud: true, slots: 1, busySlots: const <int>{0}),
+        ),
+        3000,
+      );
+      expect(
+        demand(
+          job(),
+          _remote('cloud-1', cloud: true, healthy: false, askable: false),
+        ),
+        3000,
+      );
+      expect(
+        demand(
+          job(),
+          _remote('cloud-1', cloud: true, healthy: false, askable: true),
+        ),
+        0,
+      );
+      expect(
+        demand(
+          job(needsCargo: true),
+          _remote('cloud-1', cloud: true, healthy: false, coming: true),
+          coming: true,
+        ),
+        1000,
+      );
+      expect(
+        demand(
+          job(),
+          _remote(
+            'cloud-1',
+            cloud: true,
+            healthy: false,
+            coming: true,
+            cannotPrepare: const <String>{'key'},
+          ),
+          coming: true,
+        ),
+        3000,
+      );
+    });
+
+    test('an unusable arriving machine is neither the first for this unit '
+        'nor capacity for a further ask (BUG-6880)', () {
+      final SchedNode next = _remote(
+        'cloud-3',
+        cloud: true,
+        slots: 1,
+        healthy: false,
+        freshPrepareMs: 300000,
+      );
+      bool ask(int minutes, {bool blocked = false}) {
+        final SchedWorld w = _world(
+          <SchedNode>[
+            _remote(
+              'cloud-1',
+              slots: 1,
+              cloud: true,
+              healthy: false,
+              freshPrepareMs: 300000,
+              cannotPrepare: <String>{if (blocked) 'k'},
+            ),
+            if (minutes > 1)
+              _remote(
+                'cloud-2',
+                slots: 1,
+                cloud: true,
+                warm: const <int, String>{0: 'c'},
+              ),
+            next,
+          ],
+          <SchedJob>[
+            _job(
+              'j',
+              localAllowed: false,
+              remoteAllowed: true,
+              cloudOk: true,
+              prepareKey: 'k',
+              pending: _units(minutes, 60000),
+            ),
+          ],
+        );
+        return schedWorthAsking(
+          w,
+          next,
+          startMs: 210000,
+          arrivingMs: const <String, int>{'cloud-1': 210000},
+          extras: const SchedWorldExtras(jobCommit: <String, String>{'j': 'c'}),
+        );
+      }
+
+      expect(ask(1), isFalse);
+      expect(ask(1, blocked: true), isTrue);
+      expect(ask(30), isFalse);
+      expect(ask(30, blocked: true), isTrue);
+    });
+
+    test(
+      'one unrestricted test cannot contribute every slot to a restricted suite',
+      () {
+        final SchedNode spare = _remote(
+          'codex-1',
+          cloud: true,
+          slots: 1,
+          healthy: false,
+          freshPrepareMs: 300000,
+          capabilities: const <String>{'cargo', 'node'},
+          reserveWhy: 'standby',
+        );
+        bool short(
+          int minutes, {
+          bool both = false,
+          bool avoid = false,
+          bool mixed = true,
+        }) {
+          final SchedWorld w = _world(
+            <SchedNode>[
+              for (int n = 1; n <= 2; n++)
+                _remote(
+                  'cloud-$n',
+                  cloud: true,
+                  slots: 1,
+                  capabilities: <String>{'node', if (n == 2 || both) 'cargo'},
+                  warm: const <int, String>{0: 'same'},
+                ),
+              spare,
+            ],
+            <SchedJob>[
+              _job(
+                'J',
+                localAllowed: false,
+                remoteAllowed: true,
+                cloudProviders: SchedCloudProvider.values.toSet(),
+                avoid: <String, Set<int>>{
+                  if (avoid)
+                    'cloud-1': <int>{for (int i = 0; i < minutes; i++) i},
+                },
+                pending: <SchedUnit>[
+                  for (int i = 0; i < minutes; i++)
+                    _u(i, 60000, capabilities: const <String>{'cargo'}),
+                  if (mixed) _u(minutes, 1000),
+                ],
+              ),
+            ],
+          );
+          const SchedWorldExtras extras = SchedWorldExtras(
+            jobCommit: <String, String>{'J': 'same'},
+          );
+          final SchedWorld demand = schedCloudDemand(w, extras: extras);
+          expect(schedCloudDemand(demand, extras: extras), same(demand));
+          return schedFallsShort(
+            demand,
+            spare,
+            arrivingMs: const <String, int>{},
+            startMs: 210000,
+            extras: extras,
+          );
+        }
+
+        // The two slots able to run cargo provide 1020 + 510 seconds.
+        expect(short(25), isFalse);
+        expect(short(30, mixed: false), isTrue);
+        expect(short(30), isTrue);
+        expect(short(30, both: true), isFalse);
+        expect(short(30, both: true, avoid: true), isTrue);
+      },
+    );
+
+    test(
+      'assignments can be rearranged when two eligibility classes overlap',
+      () {
+        final SchedNode spare = _remote(
+          'codex-1',
+          cloud: true,
+          slots: 1,
+          healthy: false,
+          freshPrepareMs: 300000,
+          capabilities: const <String>{'cargo', 'node', 'python'},
+          reserveWhy: 'standby',
+        );
+        final SchedWorld w = _world(
+          <SchedNode>[
+            _remote(
+              'cloud-1',
+              cloud: true,
+              slots: 1,
+              capabilities: const <String>{'node', 'python'},
+              warm: const <int, String>{0: 'c'},
+            ),
+            _remote(
+              'cloud-2',
+              cloud: true,
+              slots: 1,
+              capabilities: const <String>{'cargo', 'node'},
+              warm: const <int, String>{0: 'c'},
+            ),
+            _remote(
+              'cloud-3',
+              cloud: true,
+              slots: 1,
+              capabilities: const <String>{'cargo', 'python'},
+              warm: const <int, String>{0: 'c'},
+            ),
+            spare,
+          ],
+          <SchedJob>[
+            _job(
+              'j',
+              localAllowed: false,
+              remoteAllowed: true,
+              cloudProviders: SchedCloudProvider.values.toSet(),
+              pending: <SchedUnit>[
+                _u(1, 1020000, capabilities: const <String>{'node'}),
+                _u(2, 1020000, capabilities: const <String>{'cargo'}),
+                _u(3, 1530000, capabilities: const <String>{'python'}),
+              ],
+            ),
+          ],
+        );
+        expect(
+          schedFallsShort(
+            w,
+            spare,
+            arrivingMs: const <String, int>{},
+            startMs: 210000,
+            extras: const SchedWorldExtras(
+              jobCommit: <String, String>{'j': 'c'},
+            ),
+          ),
+          isFalse,
+        );
+      },
+    );
 
     test('each works longer than it takes to be of use', () {
       expect(asked(1), 1, reason: 'the first comes with anything');

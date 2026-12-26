@@ -451,7 +451,9 @@ class CloudBox {
   /// The places a machine is asked for at and none has answered, the one
   /// that waits longest first, with the tip of its `out` branch (null: there
   /// is none) and what was last said there. [nowMs]: a wake older than
-  /// [kCloudWakeKept] is nobody's any more.
+  /// [kCloudWakeKept] is nobody's any more. Legacy undated offers are
+  /// still accepted when they are all that is left, but must not take a
+  /// worker from a known current request (BUG-6882).
   ///
   /// One fetch of all of them: with a desk for every session there are many.
   Future<
@@ -486,7 +488,7 @@ class CloudBox {
     }
 
     final List<
-      ({CloudPlace place, String wake, String? outTip, CloudOut? last, int at})
+      ({CloudPlace place, String wake, String? outTip, CloudOut? last, int? at})
     >
     found =
         <
@@ -495,7 +497,7 @@ class CloudBox {
             String wake,
             String? outTip,
             CloudOut? last,
-            int at,
+            int? at,
           })
         >[];
     for (final MapEntry<String, String> e in refs.entries) {
@@ -512,16 +514,11 @@ class CloudBox {
           refs[cloudBranch(place.machine, CloudLeg.outbox, desk: place.desk)];
       final CloudOut? last = CloudOut.decode(await state(outTip));
       if (last?.wake == wake) continue;
-      found.add((
-        place: place,
-        wake: wake,
-        outTip: outTip,
-        last: last,
-        at: at ?? 0,
-      ));
+      found.add((place: place, wake: wake, outTip: outTip, last: last, at: at));
     }
     found.sort((a, b) {
-      final int byAge = a.at.compareTo(b.at);
+      if ((a.at == null) != (b.at == null)) return a.at == null ? 1 : -1;
+      final int byAge = (a.at ?? 0).compareTo(b.at ?? 0);
       return byAge != 0 ? byAge : a.place.machine.compareTo(b.place.machine);
     });
     return <({CloudPlace place, String wake, String? outTip, CloudOut? last})>[
