@@ -12,7 +12,7 @@ import 'package:material_ui/material_ui.dart';
 /// 每秒刷新只重绘自己，不连带页面。
 ///
 /// 必须作为 [Stack] 的直接子节点（返回 [Positioned.fill]）。
-class StatusMonitorOverlayHost extends StatelessWidget {
+class StatusMonitorOverlayHost extends StatefulWidget {
   const StatusMonitorOverlayHost({super.key, this.monitor, this.onMark});
 
   /// 测试注入；默认 [StatusMonitor.instance]。
@@ -22,42 +22,84 @@ class StatusMonitorOverlayHost extends StatelessWidget {
   final VoidCallback? onMark;
 
   @override
+  State<StatusMonitorOverlayHost> createState() =>
+      _StatusMonitorOverlayHostState();
+}
+
+class _StatusMonitorOverlayHostState extends State<StatusMonitorOverlayHost> {
+  late StatusMonitor _monitor;
+  late bool _wasEnabled;
+
+  @override
+  void initState() {
+    super.initState();
+    _monitor = widget.monitor ?? StatusMonitor.instance;
+    _wasEnabled = _monitor.overlayEnabled;
+    _monitor.addListener(_onMonitorChanged);
+  }
+
+  @override
+  void didUpdateWidget(StatusMonitorOverlayHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final StatusMonitor next = widget.monitor ?? StatusMonitor.instance;
+    if (!identical(next, _monitor)) {
+      _monitor.removeListener(_onMonitorChanged);
+      _monitor = next;
+      _wasEnabled = _monitor.overlayEnabled;
+      _monitor.addListener(_onMonitorChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    _monitor.removeListener(_onMonitorChanged);
+    super.dispose();
+  }
+
+  void _onMonitorChanged() {
+    // 悬浮小窗关着时本层恒返回 SizedBox.shrink()；屏蔽状态监测在轻量档或
+    // 仅状态页打开时的周期通知，避免静止页被无意义重建（BUG-5583 / #5589）。
+    final bool enabled = _monitor.overlayEnabled;
+    if (!enabled && !_wasEnabled) return;
+    _wasEnabled = enabled;
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final StatusMonitor m = monitor ?? StatusMonitor.instance;
+    final StatusMonitor m = _monitor;
+    _wasEnabled = m.overlayEnabled;
     // Align / SafeArea 只在子节点范围内命中：小块之外的点击原样落到下层页面。
     return Positioned.fill(
-      child: ListenableBuilder(
-        listenable: m,
-        builder: (BuildContext context, Widget? _) {
-          if (!m.overlayEnabled) return const SizedBox.shrink();
-          return SafeArea(
-            child: Align(
-              alignment: switch (m.overlayCorner) {
-                StatusMonitorOverlayCorner.topLeft => Alignment.topLeft,
-                StatusMonitorOverlayCorner.topRight => Alignment.topRight,
-                StatusMonitorOverlayCorner.bottomLeft => Alignment.bottomLeft,
-                StatusMonitorOverlayCorner.bottomRight => Alignment.bottomRight,
-              },
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Semantics(
-                  button: true,
-                  label: t.status_monitor_mark_jank_hint,
-                  child: FushiPressScale(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onMark ?? markJankFromUser,
-                      child: RepaintBoundary(
-                        child: StatusMonitorReadout(sample: m.latest),
+      child: !m.overlayEnabled
+          ? const SizedBox.shrink()
+          : SafeArea(
+              child: Align(
+                alignment: switch (m.overlayCorner) {
+                  StatusMonitorOverlayCorner.topLeft => Alignment.topLeft,
+                  StatusMonitorOverlayCorner.topRight => Alignment.topRight,
+                  StatusMonitorOverlayCorner.bottomLeft => Alignment.bottomLeft,
+                  StatusMonitorOverlayCorner.bottomRight =>
+                    Alignment.bottomRight,
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Semantics(
+                    button: true,
+                    label: t.status_monitor_mark_jank_hint,
+                    child: FushiPressScale(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.onMark ?? markJankFromUser,
+                        child: RepaintBoundary(
+                          child: StatusMonitorReadout(sample: m.latest),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          );
-        },
-      ),
     );
   }
 }

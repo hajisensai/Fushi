@@ -737,7 +737,10 @@ class StatusMonitor extends ChangeNotifier {
     } else {
       _closeEpisode();
     }
-    notifyListeners();
+    // 轻量档（卡顿黑匣子常驻、状态页未开且悬浮小窗关闭）只靠
+    // onStutterEpisodeClosed 落盘，没有 UI 监听实时采样；此时每秒通知会唤醒
+    // 根层监听者在完全静止的页面上每 1 秒排一帧（BUG-5583 / #5589）。
+    if (fullSampling) notifyListeners();
   }
 
   /// 长延迟而期间几乎没用 CPU：进程被挂起（系统睡眠 / 调试器），不是卡顿。

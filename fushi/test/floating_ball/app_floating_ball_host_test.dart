@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -2700,6 +2701,30 @@ void main() {
       // 原生说不知道（方向未知）：两侧都避让。
       await pushEdge(tester, null);
       expect(ballRect(tester).left, greaterThan(inset - 20));
+    });
+  });
+
+  group('静止态零无变化重建（BUG-5583 / #5589）', () {
+    testWidgets('场景快照未变、无挂起请求清空回 false 时均不再触发额外排帧', (
+      WidgetTester tester,
+    ) async {
+      await pumpHost(tester);
+      await tester.pumpAndSettle();
+      expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+
+      // 1) 无变化的路由/场景通知不排帧。
+      FloatingBallSceneRegistry.instance.routeChanged();
+      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+      FloatingBallSceneRegistry.instance.notifyListeners();
+      expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+
+      // 2) pendingOpenLookupPage 置 true 排一次重建，帧后 _flushOpenLookupPage 把它
+      //    清回 false 时不应再触发多余的二次排帧。
+      pendingOpenLookupPage.value = true;
+      expect(SchedulerBinding.instance.hasScheduledFrame, isTrue);
+      await tester.pump();
+      expect(pendingOpenLookupPage.value, isFalse);
+      expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
     });
   });
 }

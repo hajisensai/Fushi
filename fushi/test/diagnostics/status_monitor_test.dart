@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/diagnostics/process_cpu_time.dart';
@@ -518,6 +519,97 @@ void main() {
       expect(marks, 1);
       await m.setOverlayEnabled(false);
       await tester.pump();
+    });
+
+    test('轻量档采样不触发 notifyListeners，完整档照常通知（BUG-5583 / #5589）', () async {
+      final _Fake f = _Fake();
+      final StatusMonitor m = f.monitor();
+      addTearDown(m.resetForTest);
+      int notifications = 0;
+      void onChange() => notifications++;
+      m.addListener(onChange);
+      addTearDown(() => m.removeListener(onChange));
+
+      m.acquireLight();
+      expect(m.running, isTrue);
+      expect(m.fullSampling, isFalse);
+      for (int i = 0; i < 5; i++) {
+        f.now += 1000000;
+        await m.sample();
+      }
+      expect(m.history, hasLength(5));
+      expect(
+        notifications,
+        0,
+        reason: '轻量档（卡顿黑匣子）没有 UI 监听实时采样，不应每秒广播 notifyListeners',
+      );
+
+      // 升到完整档后照常每秒通知状态页 / 悬浮小窗。
+      m.acquire();
+      f.now += 1000000;
+      await m.sample();
+      expect(notifications, 1);
+
+      // 退回轻量档后再次静默。
+      m.release();
+      f.now += 1000000;
+      await m.sample();
+      expect(notifications, 1);
+    });
+
+    testWidgets('悬浮小窗关闭时在轻量档与完整档采样下均不排帧、不重建（BUG-5583 / #5589）', (
+      WidgetTester tester,
+    ) async {
+      final _Fake f = _Fake();
+      final StatusMonitor m = f.monitor();
+      addTearDown(m.resetForTest);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Stack(
+            children: <Widget>[
+              const SizedBox.expand(),
+              StatusMonitorOverlayHost(monitor: m),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+
+      // 1) 轻量档（黑匣子默认常驻）：连续采样 5 次不触发任何帧调度。
+      m.acquireLight();
+      for (int i = 0; i < 5; i++) {
+        f.now += 1000000;
+        await m.sample();
+        expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+      }
+
+      // 2) 即使完整档打开（例如状态页打开但悬浮小窗仍关着），StatusMonitorOverlayHost
+      //    自身也不应因 notifyListeners 排帧重建 SizedBox.shrink()。
+      m.acquire();
+      for (int i = 0; i < 3; i++) {
+        f.now += 1000000;
+        await m.sample();
+        expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+      }
+      m.release();
+
+      // 3) 打开悬浮小窗后正常显示并随采样刷新；关闭后再次回到零空闲帧。
+      await m.setOverlayEnabled(true);
+      await tester.pump();
+      expect(find.byType(StatusMonitorReadout), findsOneWidget);
+
+      await m.setOverlayEnabled(false);
+      await tester.pump();
+      expect(find.byType(StatusMonitorReadout), findsNothing);
+      expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+
+      for (int i = 0; i < 3; i++) {
+        f.now += 1000000;
+        await m.sample();
+        expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+      }
     });
   });
 
