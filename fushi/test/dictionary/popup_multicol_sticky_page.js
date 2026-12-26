@@ -65,7 +65,8 @@
     const col = (c) => c.dataset.masonryCol;
     const rect = (n) => n.getBoundingClientRect();
     const byName = (name) => cards().find((c) => header(c).textContent.includes('one' + name));
-    const lineTop = () => (host ? rect(host).top : 0);
+    // 词典名的粘顶线：吸顶的词条头底边。
+    const lineTop = () => rect(root.querySelector('.entry-header.is-active')).bottom;
     const scroller = host || document.scrollingElement;
     const scrollBy = async (dy) => { (host || window).scrollBy(0, dy); await frames(); };
     const stuckNames = () => cards().filter((c) => header(c).classList.contains('fushi-stuck')).map((c) => header(c).textContent);

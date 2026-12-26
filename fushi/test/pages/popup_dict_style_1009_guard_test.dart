@@ -45,10 +45,10 @@ void main() {
   });
 
   test('dictionary name wraps instead of being ellipsised', () {
-    final String body = ruleBody('html.fushi-m3e .dict-label > .dict-name');
+    final String body = ruleBody('.dict-label > .dict-name');
     expect(body.contains('text-overflow: ellipsis'), isFalse);
     expect(body.contains('white-space: nowrap'), isFalse);
-    expect(body.contains('white-space: normal'), isTrue);
+    expect(body.contains('overflow-wrap: anywhere'), isTrue);
   });
 
   test('glossary furigana is not selectable / copyable', () {
@@ -79,11 +79,16 @@ void main() {
       'assets/browser_extension/vendor/content.css',
     ]) {
       final String sheet = maskCssComments(File(path).readAsStringSync());
-      expect(
-        sheet.contains('mask-image'),
-        isFalse,
-        reason: '$path：跨源 image:// 的遮罩取不到，图片会整张消失',
-      );
+      // 渐变遮罩不取图，不受 CORS 影响（长词头右缘淡出用它）；凡要取图的一律不许。
+      final List<String> fetched = <String>[
+        for (final RegExpMatch m in RegExp(
+          r'(?<![\w-])(?:-webkit-)?mask(?:-image)?\s*:\s*([^;}]*)',
+        ).allMatches(sheet))
+          if (!m.group(1)!.trim().startsWith('linear-gradient(') ||
+              m.group(1)!.contains('url('))
+            m.group(0)!,
+      ];
+      expect(fetched, isEmpty, reason: '$path：跨源 image:// 的遮罩取不到，图片会整张消失');
     }
     final String fn = methodBody(
       js,
@@ -102,85 +107,8 @@ void main() {
     expect(js.contains('fushiSvgIcon'), isFalse);
   });
 
-  test('frequency / pitch rows sit in the header meta column', () {
-    expect(js.contains("className: 'entry-header-main'"), isTrue);
-    expect(js.contains("className: 'entry-header-meta'"), isTrue);
-    final String fn = methodBody(
-      js,
-      'function buildEntryElement(',
-      lexicon: SourceLexicon.js,
-    );
-    expect(fn.contains('entryDiv.appendChild(freqSection)'), isFalse);
-    expect(fn.contains('entryDiv.appendChild(pitchSection)'), isFalse);
-    final String meta = ruleBody('.entry-header-meta');
-    expect(
-      meta.contains('flex: 1 1 14em'),
-      isTrue,
-      reason: '放不下时整列换到词头下方（自适应），而不是挤压词头',
-    );
-    expect(
-      ruleBody('.entry-header.no-ruby .expression'),
-      contains('padding-top: 0'),
-    );
-  });
-
-  // 用户 10-23：元数据列换到词头下方时铺满整行（含按钮组下方），词形标签也收进这一列。
-  // 判据的行为测试见 test/dictionary/popup_header_meta_stacked_test.js。
-  test('stacked header meta column spans the full header row', () {
-    expect(
-      ruleBody('.entry-header.meta-stacked > .entry-header-main'),
-      contains('display: contents'),
-      reason: '拆掉左簇，元数据列才能越过按钮组下方那一截',
-    );
-    expect(
-      ruleBody('.entry-header.meta-stacked .entry-header-meta'),
-      contains('flex: 1 1 100%'),
-    );
-    expect(ruleBody('.entry-header.meta-stacked'), contains('flex-wrap: wrap'));
-    final String fn = methodBody(
-      js,
-      'function buildEntryElement(',
-      lexicon: SourceLexicon.js,
-    );
-    expect(fn.contains('observeEntryHeaderMetaLayout('), isTrue);
-    expect(fn.contains('meta.appendChild(exprTags)'), isTrue);
-    expect(fn.contains('entryDiv.appendChild(exprTags)'), isFalse);
-    expect(
-      js.contains('__fushiHeaderMetaObserver.disconnect()'),
-      isTrue,
-      reason: '换代时断开旧词条的观察，热槽 WebView 不攒脱离文档的子树',
-    );
-  });
-
-  // BUG-3320（反馈 ICrzgr8FsV）：窄弹窗里按钮组压住词头。左簇 flex-basis 0 让换行判定永远
-  // 「放得下」，按钮组从不换行；min-content 下限恢复「放不下就整组换到下一行」，长词头由
-  // 词头行自身宽度（容器单位）封顶、仍横向滚动。前后对比截图见 PR。
-  // BUG-3782：这三件当初只写在 html.fushi-m3e 层，墨水屏 / Apple 设计系统走基础层，窄弹窗
-  // 里词头照样被压进滚动盒裁掉右半截——所以锁的是**基础层**规则（选择器锚到行首，不让
-  // `html.fushi-m3e .entry-header` / `.entry-current .entry-header` 冒充）。
-  test(
-    'narrow popup wraps the header buttons instead of covering the headword',
-    () {
-      expect(
-        ruleBody('\n.entry-header-main'),
-        contains('min-width: min-content'),
-        reason: '左簇要有「词头放得下」的下限，换行判定才会把按钮组挤到下一行',
-      );
-      final String header = ruleBody('\n.entry-header');
-      expect(header, contains('flex-wrap: wrap'));
-      expect(
-        header,
-        contains('container-type: inline-size'),
-        reason: '100cqw 要按词头行自身宽度解析',
-      );
-      expect(
-        ruleBody('\n.entry-header-main > .expression-scroll'),
-        contains('max-width: 100cqw'),
-        reason: '超长词头封顶在整行宽，不把卡片撑出横向溢出',
-      );
-    },
-  );
-
+  // 词头行的布局行为（读音 / 词频在第二行、宽了并进第一行、窄弹窗不压词头）在真 Chrome 里
+  // 跑生产脚本与样式验：test/dictionary/popup_entry_head_harness.mjs。
   test('pitch source list is not a native title tooltip', () {
     final String fn = methodBody(
       js,
@@ -226,40 +154,12 @@ void main() {
     expect(applyBody.contains('window.__fushiRelayoutPopupColumns'), isTrue);
   });
 
-  test('collapsed dictionary rows are compact; press layer follows the card '
-      'shape (user 10-09 / 11-27)', () {
-    // 11-27：桌面标题行 28px（收起 / 展开同高），触屏（html.fushi-touch）保留 36px。
+  test('dictionary rows are compact on desktop, 44 on touch', () {
+    expect(ruleBody('.dict-label'), contains('min-height: 32px'));
     expect(
-      ruleBody('html.fushi-m3e .dict-label'),
-      contains('min-height: 28px'),
-      reason: '桌面紧凑行',
-    );
-    expect(
-      ruleBody('html.fushi-m3e.fushi-touch .dict-label'),
-      contains('min-height: 36px'),
+      ruleBody('html.fushi-touch .dict-label'),
+      contains('min-height: 44px'),
       reason: '触屏保点按区',
-    );
-    expect(
-      css.contains('html.fushi-m3e .glossary-group:not([open]) > .dict-label'),
-      isFalse,
-      reason: '收起行不再单独加高，与展开行同高',
-    );
-    expect(js.contains('function masonryCollapsedRowGap()'), isTrue);
-    expect(
-      js.contains('item.open === false ? masonryCollapsedRowGap() : gap'),
-      isTrue,
-    );
-    final String label = ruleBody('html.fushi-m3e .dict-label');
-    // summary 在扁平树里的父节点是 details 影子树的 slot，inherit 拿到 0（直角按压层）。
-    expect(label.contains('border-radius: inherit'), isFalse);
-    expect(label.contains('margin: 0 -16px'), isTrue);
-    expect(css.contains('html.fushi-m3e .dict-label:active {'), isTrue);
-    expect(
-      css.contains(
-        'html.fushi-m3e .glossary-section > .category-body > '
-        '.glossary-group:first-child > .dict-label {',
-      ),
-      isTrue,
     );
   });
 }

@@ -263,12 +263,12 @@ void main() {
         ),
       );
       expect(inj, contains('window.__fushiApplyDictUnifiedStyle?.();'));
-      expect(inj, contains('listEquals(cached.key, memoKey)'));
+      expect(inj, contains('listEquals(cached.contentKey, contentKey)'));
       expect(
         inj,
         matches(
           RegExp(
-            r'memoKey\s*=\s*<Object>\[[^\]]*\bprefs\.dictionaryUnifiedStyle,',
+            r'contentKey\s*=\s*<Object>\[[^\]]*\bprefs\.dictionaryUnifiedStyle,',
           ),
         ),
         reason:
@@ -283,7 +283,11 @@ void main() {
       expect(schema, contains("id: 'lookup.dictionary_unified_style',"));
       expect(
         schema,
-        contains('appModel.prefsRepo.toggleDictionaryUnifiedStyle()'),
+        contains(
+          RegExp(
+            r'appModel\.prefsRepo\.setDictionaryUnifiedStyle\(\s*value\s*,?\s*\)',
+          ),
+        ),
       );
     });
 

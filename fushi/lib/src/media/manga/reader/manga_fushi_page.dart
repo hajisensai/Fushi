@@ -131,13 +131,10 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart'
     show leadingHeadwordOf;
 import 'package:fushi/src/media/manga/reader/page/manga_sentence_favorite.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show PopupHeaderButton;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
-    show
-        DictionaryPopupToolGroup,
-        dictionaryPopupTopActionConstraints,
-        kDictionaryPopupTopActionIconSize;
-import 'package:fushi/src/utils/components/fushi_icon_button.dart'
-    show FushiIconButton;
+    show DictionaryPopupHostAction, DictionaryPopupHostGlyph;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
     show DictionaryPopupInputSpec, dictionaryPopupInputSpecArrowPageTurn;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
@@ -1961,59 +1958,62 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   // ── 查词（L7）────────────────────────────────────────────────────────
 
   MangaSentenceFavorite? _lookupFavorite;
-  Future<bool?>? _lookupFavoriteStatus;
 
-  /// 根弹窗顶栏的句子收藏与词条旁的单词收藏各用自己的身份。
+  /// 根弹窗那一句收藏了没有；null = 还在读，或读不出来（[_lookupFavoriteReadable] 为假，不给
+  /// 按钮）。
+  bool? _lookupFavoriteSaved;
+  bool _lookupFavoriteReadable = true;
+
+  Future<void> _readLookupFavoriteStatus(MangaSentenceFavorite target) async {
+    bool? saved;
+    try {
+      saved = await target.readStatus(appModel.database);
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('MangaFushi.lookupFavoriteStatus', e, stack);
+    }
+    if (!mounted || !identical(target, _lookupFavorite)) return;
+    setState(() {
+      _lookupFavoriteSaved = saved;
+      _lookupFavoriteReadable = saved != null;
+    });
+  }
+
+  /// 根弹窗词头行 / 「⋯」里的句子收藏；与词条的单词收藏各用自己的身份。
   @override
-  Widget? buildPopupAudioControls() {
+  List<DictionaryPopupHostAction> Function()? popupHostActionsFor(int index) =>
+      index == 0 ? _mangaPopupHostActions : null;
+
+  List<DictionaryPopupHostAction> _mangaPopupHostActions() {
     final MangaSentenceFavorite? target = _lookupFavorite;
-    if (target == null) return null;
-    return FutureBuilder<bool?>(
-      key: ObjectKey(target),
-      future: _lookupFavoriteStatus,
-      builder: (BuildContext context, AsyncSnapshot<bool?> snapshot) {
-        if (snapshot.connectionState == ConnectionState.done &&
-            !snapshot.hasData) {
-          return const SizedBox.shrink();
-        }
-        final bool saved = snapshot.data ?? false;
-        return FittedBox(
-          fit: BoxFit.scaleDown,
-          child: DictionaryPopupToolGroup(
-            children: <Widget>[
-              FushiIconButton(
-                icon: FushiIcons.resolve(FushiIcons.star, filled: saved),
-                tooltip: saved
-                    ? t.video_remote_control_unfavorite
-                    : t.widget_activity_favorite_sentence,
-                size: kDictionaryPopupTopActionIconSize,
-                enabledColor: saved
-                    ? Theme.of(context).colorScheme.primary
-                    : null,
-                constraints: dictionaryPopupTopActionConstraints(),
-                padding: EdgeInsets.zero,
-                enabled: snapshot.connectionState == ConnectionState.done,
-                onTap: () async {
-                  final bool changed = await target.apply(
-                    appModel.database,
-                    save: !saved,
-                    headword: leadingHeadwordOf(rootLookupResult),
-                  );
-                  if (!mounted ||
-                      !identical(target, _lookupFavorite) ||
-                      !changed) {
-                    return;
-                  }
-                  setState(() {
-                    _lookupFavoriteStatus = Future<bool>.value(!saved);
-                  });
-                },
-              ),
-            ],
-          ),
-        );
-      },
+    if (target == null || !_lookupFavoriteReadable) {
+      return const <DictionaryPopupHostAction>[];
+    }
+    final bool saved = _lookupFavoriteSaved ?? false;
+    return <DictionaryPopupHostAction>[
+      DictionaryPopupHostAction(
+        slot: PopupHeaderButton.favoriteSentence,
+        glyph: saved
+            ? DictionaryPopupHostGlyph.sentenceFavorited
+            : DictionaryPopupHostGlyph.sentenceFavorite,
+        label: t.popup_header_button_favorite_sentence,
+        active: saved,
+        enabled: _lookupFavoriteSaved != null,
+        onTap: () => unawaited(_toggleLookupFavorite(target, save: !saved)),
+      ),
+    ];
+  }
+
+  Future<void> _toggleLookupFavorite(
+    MangaSentenceFavorite target, {
+    required bool save,
+  }) async {
+    final bool changed = await target.apply(
+      appModel.database,
+      save: save,
+      headword: leadingHeadwordOf(rootLookupResult),
     );
+    if (!mounted || !identical(target, _lookupFavorite) || !changed) return;
+    setState(() => _lookupFavoriteSaved = save);
   }
 
   /// 处理 OCR 文字命中后的选词 payload：查词与制卡上下文由
@@ -2034,7 +2034,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         data.mangaPageIndex,
         data.mangaSentenceGroup,
       );
-      _lookupFavoriteStatus = _lookupFavorite?.readStatus(appModel.database);
+      _lookupFavoriteSaved = null;
+      _lookupFavoriteReadable = true;
+      if (_lookupFavorite case final MangaSentenceFavorite target) {
+        unawaited(_readLookupFavoriteStatus(target));
+      }
     }
     int matched = 0;
     try {

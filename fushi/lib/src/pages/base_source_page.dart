@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
@@ -36,6 +37,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/pages/implementations/lookup_popup_settings_route.dart';
 import 'package:fushi/src/pages/implementations/popup_body_static_layer.dart';
 import 'package:fushi/src/anki/advanced_mining_deck_section.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
@@ -378,7 +380,15 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   @protected
   void onDismissBarrierTap(Offset globalPos) => clearDictionaryResult();
 
-  Widget? buildPopupAudioControls() => null;
+  /// 第 [index] 层弹窗的词头行 / 「⋯」里由本页执行的动作（收藏当前句、重播……）。默认没有；
+  /// 只有顶层（0）对应正文里的那一句，嵌套层应返回 null。
+  @protected
+  List<DictionaryPopupHostAction> Function()? popupHostActionsFor(int index) =>
+      null;
+
+  /// [popupHostActionsFor] 的状态来源：通知一次弹窗重取一次。
+  @protected
+  Listenable? get popupHostActionsListenable => null;
 
   /// Handles leaving a source page. All sources should
   /// use this and wrap their [build] function with a [PopScope].
@@ -1221,245 +1231,253 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         setState(() => item.entranceSettled = settled);
       },
       screen: screen,
-      child: DictionaryPopupLayer(
-        // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
-        shortcutRouting: DictionaryPopupShortcutRouting.stack,
-        onLookupMined: (Map<String, String> fields, MinePopupResult result) {
-          final LookupMinedCard? card = result.lookupMinedCard(fields);
-          if (card != null) _popup.noteLookupMined(item, card);
-        },
-        result: item.result,
-        restoreScrollTop: item.restoreScrollTop,
-        lookupSession: item.lookupSession,
-        webViewKey: item.webViewKey,
-        keepWebViewWarm: item.isWarmSlot,
-        // TODO-869：本层有后代弹窗时注入 __hasChildPopup，点卡片本体留白才能关子窗。
-        hasChildPopup: index < stack.length - 1,
-        isDark: isDark,
-        overrideFillColor: appModel.overrideDictionaryColor,
-        // dock 面板铺满屏幕左右缘时把圆角摊平，否则边缘露出背景（BUG-2439）。
-        bottomDocked: popupBottomDocked,
-        onDismiss: () => _dismissPopupAt(index),
-        // TODO-407②：平台/偏好级"滑动关闭"开关（Windows/Linux 默认 false）。
-        enableSwipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
-        // BUG-2770：触摸 / 触控笔滑关未设置时所有平台默认开（鼠标仍按上一行）。
-        enableTouchSwipeToClose:
-            ReaderFushiSource.instance.enableTouchSwipeToClose,
-        // TODO-407①：顶层仍渲染"X 关闭"并走既有关闭汇聚点 [_dismissPopupAt(0)]
-        // （不破坏 BUG-072 续播 / 清句 / 清栈）。
-        onClose: () => _dismissPopupAt(index),
-        // TODO-485：嵌套层即便禁用滑动关闭，也有显式返回父层入口。
-        onBack: null,
-        // Phase B：app 内弹窗右下角尺寸拖拽把手（全 5 平台）。拖动 = 可视化改「最大宽高」
-        // 偏好（与设置滑杆同一真值）。任意层都能拖（都编辑共享真值），预览态在宿主级。
-        showResizeGrip: true,
-        onResizeStart: _onPopupResizeStart,
-        onResizeUpdate: _onPopupResizeUpdate,
-        onResizeEnd: _onPopupResizeEnd,
-        onResizeCancel: _onPopupResizeCancel,
-        // TODO-834：点**某层弹窗本体的空白区**（非内容区）只关该层衍生的后代层，
-        // 保留本层 + 祖先（不关母代）。点顶层（无后代）= no-op 栈不变。
-        onTapOutside: () => dismissDescendantsOf(index),
-        onRendered: () => _onPopupLayerRendered(index, item),
-        webViewOverflowHeight: webViewOverflowHeight,
-        // 阅读器弹窗此前从不收缩：永远按「最大宽高」偏好铺满（默认约 1000×700），
-        // 一个词条 / 空结果也是一大块面板。按 WebView 上报的内容高度收外壳（mixin
-        // 家族 [buildNestedPopupLayer] 同一算法）。
-        onContentMetrics: (double contentHeight, double viewportHeight) {
-          if (!mounted ||
-              !_popup.entries.contains(item) ||
-              popupBottomDocked ||
-              _popupResizePreview != null) {
-            return;
-          }
-          final double nextHeight = resolveAutoFitPopupHeight(
-            currentPopupHeight: fullPopupHeight,
-            contentHeight: contentHeight,
-            viewportHeight: viewportHeight,
-            minHeight:
-                kLookupPopupMinHeight * appModel.themeNotifier.appUiScale,
-            maxHeight: popupMaxHeight,
-          );
-          if ((nextHeight - (item.autoFitHeight ?? pos.height)).abs() < 1) {
-            return;
-          }
-          // P1-D：只 notify controller——[buildDictionary] 的 AnimatedBuilder 本来就
-          // 监听它，局部重建弹窗层。此前整页 setState（每次渲染信号两次：首词条一次、
-          // 尾批一次），阅读器整页跟着重建。
-          _popup.setAutoFitHeight(item, nextHeight);
-        },
-        // TODO-058 fail-safe：弹窗 WebView 加载失败也走同一翻可见入口（加载失败
-        // 也显示，不卡死「点查词什么都不出」）。
-        onRenderError: () => _onPopupLayerRendered(index, item),
-        inputSpec: dictionaryPopupInputSpec,
-        // BUG-2627：与 [DictionaryPageMixin] 同一道门——对话框期间（选择句子上下文 /
-        // 已制卡动作 / 打开卡片）弹窗停靠屏外但仍挂载，它的 DOM 还可能拿着系统键盘
-        // 焦点，一个被绑的键就能把对话框背后的整条浮层栈关掉。与 `visible:` 的
-        // `_popupHidingDialogDepth == 0` 共用判据。
-        mineShortcutAction: dictionaryPopupMineShortcutAction,
-        onHostInputToken: (String token) {
-          if (_popupHidingDialogDepth != 0) return;
-          routeDictionaryPopupInputToken(
-            registry: appModel.shortcutRegistry,
-            token: token,
-            hostSurface: dictionaryPopupInputSurface,
-            onHostToken: onDictionaryPopupInputToken,
-          );
-        },
-        headerWidget: index == 0 ? buildPopupAudioControls() : null,
-        topBarScale: dictionaryPopupTopBarScale(
-          appUiScale: appModel.popupDictionary.popupUiScale,
-          dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
-        ),
-        overlayWidget: isTop ? buildDictionaryLoading() : null,
-        onTextSelected: (text, localRect, rubySpans, _) async {
-          final childRect = localRect == Rect.zero
-              ? item.selectionRect
-              : popupWordScreenRect(
-                  webViewKey: item.webViewKey,
-                  localRect: localRect,
-                  fallback: item.selectionRect,
+      child: _withPopupSettingsPanel(
+        visible: item.visible && _popupHidingDialogDepth == 0,
+        builder: (VoidCallback? openSettings) => DictionaryPopupLayer(
+          // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
+          shortcutRouting: DictionaryPopupShortcutRouting.stack,
+          onLookupMined: (Map<String, String> fields, MinePopupResult result) {
+            final LookupMinedCard? card = result.lookupMinedCard(fields);
+            if (card != null) _popup.noteLookupMined(item, card);
+          },
+          result: item.result,
+          restoreScrollTop: item.restoreScrollTop,
+          lookupSession: item.lookupSession,
+          webViewKey: item.webViewKey,
+          keepWebViewWarm: item.isWarmSlot,
+          // TODO-869：本层有后代弹窗时注入 __hasChildPopup，点卡片本体留白才能关子窗。
+          hasChildPopup: index < stack.length - 1,
+          isDark: isDark,
+          overrideFillColor: appModel.overrideDictionaryColor,
+          // dock 面板铺满屏幕左右缘时把圆角摊平，否则边缘露出背景（BUG-2439）。
+          bottomDocked: popupBottomDocked,
+          onDismiss: () => _dismissPopupAt(index),
+          // TODO-407②：平台/偏好级"滑动关闭"开关（Windows/Linux 默认 false）。
+          enableSwipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
+          // BUG-2770：触摸 / 触控笔滑关未设置时所有平台默认开（鼠标仍按上一行）。
+          enableTouchSwipeToClose:
+              ReaderFushiSource.instance.enableTouchSwipeToClose,
+          // TODO-407①：顶层仍渲染"X 关闭"并走既有关闭汇聚点 [_dismissPopupAt(0)]
+          // （不破坏 BUG-072 续播 / 清句 / 清栈）。
+          onClose: () => _dismissPopupAt(index),
+          // TODO-485：嵌套层即便禁用滑动关闭，也有显式返回父层入口。
+          onBack: null,
+          // Phase B：app 内弹窗右下角尺寸拖拽把手（全 5 平台）。拖动 = 可视化改「最大宽高」
+          // 偏好（与设置滑杆同一真值）。任意层都能拖（都编辑共享真值），预览态在宿主级。
+          showResizeGrip: true,
+          onResizeStart: _onPopupResizeStart,
+          onResizeUpdate: _onPopupResizeUpdate,
+          onResizeEnd: _onPopupResizeEnd,
+          onResizeCancel: _onPopupResizeCancel,
+          // TODO-834：点**某层弹窗本体的空白区**（非内容区）只关该层衍生的后代层，
+          // 保留本层 + 祖先（不关母代）。点顶层（无后代）= no-op 栈不变。
+          onTapOutside: () => dismissDescendantsOf(index),
+          onRendered: () => _onPopupLayerRendered(index, item),
+          webViewOverflowHeight: webViewOverflowHeight,
+          // 阅读器弹窗此前从不收缩：永远按「最大宽高」偏好铺满（默认约 1000×700），
+          // 一个词条 / 空结果也是一大块面板。按 WebView 上报的内容高度收外壳（mixin
+          // 家族 [buildNestedPopupLayer] 同一算法）。
+          onContentMetrics: (double contentHeight, double viewportHeight) {
+            if (!mounted ||
+                !_popup.entries.contains(item) ||
+                popupBottomDocked ||
+                _popupResizePreview != null) {
+              return;
+            }
+            final double nextHeight = resolveAutoFitPopupHeight(
+              currentPopupHeight: fullPopupHeight,
+              contentHeight: contentHeight,
+              viewportHeight: viewportHeight,
+              minHeight:
+                  kLookupPopupMinHeight * appModel.themeNotifier.appUiScale,
+              maxHeight: popupMaxHeight,
+            );
+            if ((nextHeight - (item.autoFitHeight ?? pos.height)).abs() < 1) {
+              return;
+            }
+            // P1-D：只 notify controller——[buildDictionary] 的 AnimatedBuilder 本来就
+            // 监听它，局部重建弹窗层。此前整页 setState（每次渲染信号两次：首词条一次、
+            // 尾批一次），阅读器整页跟着重建。
+            _popup.setAutoFitHeight(item, nextHeight);
+          },
+          // TODO-058 fail-safe：弹窗 WebView 加载失败也走同一翻可见入口（加载失败
+          // 也显示，不卡死「点查词什么都不出」）。
+          onRenderError: () => _onPopupLayerRendered(index, item),
+          inputSpec: dictionaryPopupInputSpec,
+          // BUG-2627：与 [DictionaryPageMixin] 同一道门——对话框期间（选择句子上下文 /
+          // 已制卡动作 / 打开卡片）弹窗停靠屏外但仍挂载，它的 DOM 还可能拿着系统键盘
+          // 焦点，一个被绑的键就能把对话框背后的整条浮层栈关掉。与 `visible:` 的
+          // `_popupHidingDialogDepth == 0` 共用判据。
+          mineShortcutAction: dictionaryPopupMineShortcutAction,
+          onHostInputToken: (String token) {
+            if (_popupHidingDialogDepth != 0) return;
+            routeDictionaryPopupInputToken(
+              registry: appModel.shortcutRegistry,
+              token: token,
+              hostSurface: dictionaryPopupInputSurface,
+              onHostToken: onDictionaryPopupInputToken,
+            );
+          },
+          hostActions: popupHostActionsFor(index),
+          hostActionsListenable: popupHostActionsListenable,
+          onOpenSettings: openSettings,
+          topBarScale: dictionaryPopupTopBarScale(
+            appUiScale: appModel.popupDictionary.popupUiScale,
+            dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
+          ),
+          overlayWidget: isTop ? buildDictionaryLoading() : null,
+          onTextSelected: (text, localRect, rubySpans, _) async {
+            final childRect = localRect == Rect.zero
+                ? item.selectionRect
+                : popupWordScreenRect(
+                    webViewKey: item.webViewKey,
+                    localRect: localRect,
+                    fallback: item.selectionRect,
+                    coordinateSpaceKey: _popupCoordinateSpaceKey,
+                  );
+            prunePopupStack(index + 1);
+            final count = await searchDictionaryResult(
+              searchTerm: text,
+              selectionRect: childRect,
+              origin: LookupOrigin.nested,
+              rubySpans: rubySpans,
+              verticalWriting:
+                  item.webViewKey.webViewState?.takeSelectionVertical() ??
+                  false,
+            );
+            if (count > 0) {
+              final int generation = activeLookupGeneration;
+              final Rect? wordRect = await item.webViewKey.webViewState
+                  ?.highlightSelection(count);
+              // BUG-2054：同一次高亮顺带取回整词 bbox，把刚 push 的子层从「点击的首
+              // 字符」重锚到整词矩形（跨行选区时首字符矩形只覆盖第一行，子弹窗会盖住
+              // 选区的第二行）。eval 往返期间可能已有更新的查词占住同一下标，故叠
+              // BUG-717② 的代次门 + expectedTerm 词形门两道身份校验。阅读器车道监听
+              // controller，reanchorEntry 的 notifyListeners 已触发重定位，无需 setState。
+              if (mounted && generation == activeLookupGeneration) {
+                reanchorNestedPopupToWord(
+                  controller: _popup,
+                  parentWebViewKey: item.webViewKey,
+                  parentIndex: index,
+                  expectedTerm: text,
+                  wordLocalRect: wordRect,
+                  fallback: childRect,
                   coordinateSpaceKey: _popupCoordinateSpaceKey,
                 );
-          prunePopupStack(index + 1);
-          final count = await searchDictionaryResult(
-            searchTerm: text,
-            selectionRect: childRect,
-            origin: LookupOrigin.nested,
-            rubySpans: rubySpans,
-            verticalWriting:
-                item.webViewKey.webViewState?.takeSelectionVertical() ?? false,
-          );
-          if (count > 0) {
-            final int generation = activeLookupGeneration;
-            final Rect? wordRect = await item.webViewKey.webViewState
-                ?.highlightSelection(count);
-            // BUG-2054：同一次高亮顺带取回整词 bbox，把刚 push 的子层从「点击的首
-            // 字符」重锚到整词矩形（跨行选区时首字符矩形只覆盖第一行，子弹窗会盖住
-            // 选区的第二行）。eval 往返期间可能已有更新的查词占住同一下标，故叠
-            // BUG-717② 的代次门 + expectedTerm 词形门两道身份校验。阅读器车道监听
-            // controller，reanchorEntry 的 notifyListeners 已触发重定位，无需 setState。
-            if (mounted && generation == activeLookupGeneration) {
-              reanchorNestedPopupToWord(
-                controller: _popup,
-                parentWebViewKey: item.webViewKey,
-                parentIndex: index,
-                expectedTerm: text,
-                wordLocalRect: wordRect,
-                fallback: childRect,
-                coordinateSpaceKey: _popupCoordinateSpaceKey,
-              );
+              }
             }
-          }
-        },
-        // 词头 / 交叉引用链接 / 汉字（onLinkClick 通道）：**原地跳转**而不是叠一层
-        // 子弹窗——对齐 Hoshi Reader iOS（`lookupRedirect` → `redirect(count)`：
-        // 同一个 WebView 换内容，← → 在历史页间来回）。释义正文点词（onTextSelected）
-        // 仍叠子层，也与 Hoshi 一致（那边 `textSelected` 走 `popups.append`）。
-        onLinkClick: (query, localRect) =>
-            navigatePopupInPlace(index: index, item: item, query: query),
-        // 拍板台 Um72dWD9Cz：「查不到」时点词块 / 改查询词，同一层原地换词。
-        onRefineQuery: (String query, String source) => navigatePopupInPlace(
-          index: index,
-          item: item,
-          query: query,
-          refineSource: source,
+          },
+          // 词头 / 交叉引用链接 / 汉字（onLinkClick 通道）：**原地跳转**而不是叠一层
+          // 子弹窗——对齐 Hoshi Reader iOS（`lookupRedirect` → `redirect(count)`：
+          // 同一个 WebView 换内容，← → 在历史页间来回）。释义正文点词（onTextSelected）
+          // 仍叠子层，也与 Hoshi 一致（那边 `textSelected` 走 `popups.append`）。
+          onLinkClick: (query, localRect) =>
+              navigatePopupInPlace(index: index, item: item, query: query),
+          // 拍板台 Um72dWD9Cz：「查不到」时点词块 / 改查询词，同一层原地换词。
+          onRefineQuery: (String query, String source) => navigatePopupInPlace(
+            index: index,
+            item: item,
+            query: query,
+            refineSource: source,
+          ),
+          refineSource: item.refineSource,
+          historyNav: item.hasNavigationHistory
+              ? DictionaryPopupHistoryNav(
+                  canGoBack: item.canGoBack,
+                  canGoForward: item.canGoForward,
+                  onBack: () => _navigatePopupHistory(item, forward: false),
+                  onForward: () => _navigatePopupHistory(item, forward: true),
+                )
+              : null,
+          // TODO-962：弹窗滚到底时若该层结果可能被截断（!allLoaded）就续查下一批词头
+          // （与 dictionary_page_mixin / home_dictionary_page 同构），webview 的
+          // _pushResults 据 searchTerm 不变 + entries 增多自动判 isLoadMore → 走
+          // window.updatePopupIncremental() 增量追加，不重渲染整页、保滚动位/热槽。
+          onScrolledToBottom: item.allLoaded
+              ? null
+              : () => loadMoreForLayer(index),
+          // 制卡模块关闭：制卡链路整条断开（不写卡、不问 Anki），点了给一句可见提示
+          // 说明为什么没反应——[DictionaryPopupLayer.onMineEntry] 是必填参数，
+          // popup.js 也无条件渲染这颗 + 按钮，所以此处只能落到「可点 + 反馈」这一档。
+          onMineEntry: cardCreationEnabled
+              ? closePopupAfterAcceptedMine(
+                  onMineFromPopup,
+                  action: () => afterMiningPopupAction,
+                  dropPauseMark: () {
+                    if (mounted) dropLookupPauseMark();
+                  },
+                  closeAll: () {
+                    if (mounted) clearDictionaryResult();
+                  },
+                )
+              : _mineBlockedByModuleGate,
+          onUpdateEntry: cardCreationEnabled ? onUpdateFromPopup : null,
+          // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
+          isSessionOnScreen: () => _popup.isEntryOnScreen(item),
+          // 用户建议 #fiwDIpFep7：顶栏就地切配置 / 牌组，随制卡模块开关。
+          showMiningTargetSwitch: cardCreationEnabled,
+          // TODO-948②：阅读器/有声书弹窗收藏按钮接线（视频走 mixin，不经此处）。
+          onFavoriteEntry: onFavoriteFromPopup,
+          onFavoriteCheck: onFavoriteCheckFromPopup,
+          // 制卡关掉时恒答「不重复」：既画不出撒谎的 ✓，也不会为一个用不了的按钮
+          // 每次查词都去问一遍 Anki（模块关掉 = 该模块的后台流量也一起停）。
+          onDuplicateCheck: cardCreationEnabled
+              ? (expression, reading, overrides) async {
+                  final repo = ref.read(ankiRepositoryProvider);
+                  return repo.isDuplicateFor(expression, reading, overrides);
+                }
+              : (String expression, String reading, _) async => false,
+          // TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在笔记句柄，让阅读器/
+          // 有声书/视频弹窗里更早制的卡也能点绿 ✓↩ 覆写（默认 latest 回 null）。
+          onOverwriteTargetNoteId: cardCreationEnabled
+              ? (expression, reading) async {
+                  final repo = ref.read(ankiRepositoryProvider);
+                  return repo.findOverwriteTargetNote(expression, reading);
+                }
+              : null,
+          // TODO-1007/1008：点 ✓（卡已存在）弹操作选择（覆写/新增重复卡/查看·在 Anki
+          // 中打开），命中多张让用户选哪张。reader 覆写 onMineFromPopup/onUpdateFromPopup
+          // 做真实制卡/覆盖（基类无操作）。
+          onMinedCardAction: cardCreationEnabled
+              ? onMinedCardActionFromPopup
+              : null,
+          // TODO-1360：已制卡的词旁「在 Anki 中打开卡片」按钮 → 反查命中卡直接跳转打开。
+          onOpenInAnki: cardCreationEnabled ? onOpenInAnkiFromPopup : null,
+          onCopySentence: PopupSentenceBridge.copyHandlerOf(
+            () => favoriteLookupContext?.sentence,
+          ),
+          // TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：仅支持草稿的表面（reader 覆写
+          // [supportsSentenceDraft]=true）传入回调；其余表面传 null，弹窗不渲染「+句」。
+          onAppendSentence: sentenceDraftEnabled
+              ? onAppendSentenceToDraft
+              : null,
+          onSetSentenceContext: sentenceDraftEnabled
+              ? onSetSentenceContextToDraft
+              : null,
+          onClearSentenceDraft: sentenceDraftEnabled
+              ? onClearSentenceDraftToDraft
+              : null,
+          // 「高级制卡」：点某词条的「高级制卡」→ 弹 app 原生顶层对话框（BUG-763/766：
+          // 不画在弹窗 WebView 内）；确认制卡回该层 WebView（item.webViewKey）精确点中该
+          // 词条的「+」并带上覆盖项。只跟制卡模块走——卡组分区所有表面都有，句子 / 音频 /
+          // 图片分区由页面的 [buildAdvancedMiningSections] 决定有无。
+          onOpenAdvancedMining: cardCreationEnabled
+              ? (
+                  int entryIndex,
+                  String matched,
+                  String expression,
+                  WordAudioRequest wordAudio,
+                  String slot,
+                ) => _openAdvancedMiningDialog(
+                  webViewKey: item.webViewKey,
+                  entryIndex: entryIndex,
+                  matched: matched,
+                  expression: expression,
+                  wordAudio: wordAudio,
+                  slot: slot,
+                )
+              : null,
         ),
-        refineSource: item.refineSource,
-        historyNav: item.hasNavigationHistory
-            ? DictionaryPopupHistoryNav(
-                canGoBack: item.canGoBack,
-                canGoForward: item.canGoForward,
-                onBack: () => _navigatePopupHistory(item, forward: false),
-                onForward: () => _navigatePopupHistory(item, forward: true),
-              )
-            : null,
-        // TODO-962：弹窗滚到底时若该层结果可能被截断（!allLoaded）就续查下一批词头
-        // （与 dictionary_page_mixin / home_dictionary_page 同构），webview 的
-        // _pushResults 据 searchTerm 不变 + entries 增多自动判 isLoadMore → 走
-        // window.updatePopupIncremental() 增量追加，不重渲染整页、保滚动位/热槽。
-        onScrolledToBottom: item.allLoaded
-            ? null
-            : () => loadMoreForLayer(index),
-        // 制卡模块关闭：制卡链路整条断开（不写卡、不问 Anki），点了给一句可见提示
-        // 说明为什么没反应——[DictionaryPopupLayer.onMineEntry] 是必填参数，
-        // popup.js 也无条件渲染这颗 + 按钮，所以此处只能落到「可点 + 反馈」这一档。
-        onMineEntry: cardCreationEnabled
-            ? closePopupAfterAcceptedMine(
-                onMineFromPopup,
-                action: () => afterMiningPopupAction,
-                dropPauseMark: () {
-                  if (mounted) dropLookupPauseMark();
-                },
-                closeAll: () {
-                  if (mounted) clearDictionaryResult();
-                },
-              )
-            : _mineBlockedByModuleGate,
-        onUpdateEntry: cardCreationEnabled ? onUpdateFromPopup : null,
-        // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
-        isSessionOnScreen: () => _popup.isEntryOnScreen(item),
-        // 用户建议 #fiwDIpFep7：顶栏就地切配置 / 牌组，随制卡模块开关。
-        showMiningTargetSwitch: cardCreationEnabled,
-        // TODO-948②：阅读器/有声书弹窗收藏按钮接线（视频走 mixin，不经此处）。
-        onFavoriteEntry: onFavoriteFromPopup,
-        onFavoriteCheck: onFavoriteCheckFromPopup,
-        // 制卡关掉时恒答「不重复」：既画不出撒谎的 ✓，也不会为一个用不了的按钮
-        // 每次查词都去问一遍 Anki（模块关掉 = 该模块的后台流量也一起停）。
-        onDuplicateCheck: cardCreationEnabled
-            ? (expression, reading, overrides) async {
-                final repo = ref.read(ankiRepositoryProvider);
-                return repo.isDuplicateFor(expression, reading, overrides);
-              }
-            : (String expression, String reading, _) async => false,
-        // TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在笔记句柄，让阅读器/
-        // 有声书/视频弹窗里更早制的卡也能点绿 ✓↩ 覆写（默认 latest 回 null）。
-        onOverwriteTargetNoteId: cardCreationEnabled
-            ? (expression, reading) async {
-                final repo = ref.read(ankiRepositoryProvider);
-                return repo.findOverwriteTargetNote(expression, reading);
-              }
-            : null,
-        // TODO-1007/1008：点 ✓（卡已存在）弹操作选择（覆写/新增重复卡/查看·在 Anki
-        // 中打开），命中多张让用户选哪张。reader 覆写 onMineFromPopup/onUpdateFromPopup
-        // 做真实制卡/覆盖（基类无操作）。
-        onMinedCardAction: cardCreationEnabled
-            ? onMinedCardActionFromPopup
-            : null,
-        // TODO-1360：已制卡的词旁「在 Anki 中打开卡片」按钮 → 反查命中卡直接跳转打开。
-        onOpenInAnki: cardCreationEnabled ? onOpenInAnkiFromPopup : null,
-        onCopySentence: PopupSentenceBridge.copyHandlerOf(
-          () => favoriteLookupContext?.sentence,
-        ),
-        // TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：仅支持草稿的表面（reader 覆写
-        // [supportsSentenceDraft]=true）传入回调；其余表面传 null，弹窗不渲染「+句」。
-        onAppendSentence: sentenceDraftEnabled ? onAppendSentenceToDraft : null,
-        onSetSentenceContext: sentenceDraftEnabled
-            ? onSetSentenceContextToDraft
-            : null,
-        onClearSentenceDraft: sentenceDraftEnabled
-            ? onClearSentenceDraftToDraft
-            : null,
-        // 「高级制卡」：点某词条的「高级制卡」→ 弹 app 原生顶层对话框（BUG-763/766：
-        // 不画在弹窗 WebView 内）；确认制卡回该层 WebView（item.webViewKey）精确点中该
-        // 词条的「+」并带上覆盖项。只跟制卡模块走——卡组分区所有表面都有，句子 / 音频 /
-        // 图片分区由页面的 [buildAdvancedMiningSections] 决定有无。
-        onOpenAdvancedMining: cardCreationEnabled
-            ? (
-                int entryIndex,
-                String matched,
-                String expression,
-                WordAudioRequest wordAudio,
-                String slot,
-              ) => _openAdvancedMiningDialog(
-                webViewKey: item.webViewKey,
-                entryIndex: entryIndex,
-                matched: matched,
-                expression: expression,
-                wordAudio: wordAudio,
-                slot: slot,
-              )
-            : null,
       ),
     );
   }
@@ -1493,6 +1511,25 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       }
     }
   }
+
+  /// 「⋯」底部的「弹窗设置」：面板开在弹窗旁边（放不下就叠在上面），弹窗不停靠、不重查。
+  /// 「全部查词设置」才推整页设置，那期间弹窗停靠到屏外。
+  Widget _withPopupSettingsPanel({
+    required bool visible,
+    required Widget Function(VoidCallback? openSettings) builder,
+  }) => withLookupPopupSettingsPanel(
+    visible: visible,
+    module: lookupHostModule,
+    openAllSettings: () => unawaited(
+      runWithLookupPopupHidden<void>(
+        () => pushLookupPopupSettingsPage(context),
+      ),
+    ),
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+    builder: builder,
+  );
 
   /// 「高级制卡」：弹窗点某词条的「高级制卡」→ 弹 **app 原生顶层对话框**
   /// （[showAdvancedMiningDialog]，BUG-763/766：不画在查词弹窗 WebView 内）。

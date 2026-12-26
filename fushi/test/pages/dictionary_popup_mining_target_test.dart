@@ -4,10 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
-import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_mining_target.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi_anki/fushi_anki.dart'
     show AnkiDeck, AnkiSettings, BaseAnkiRepository;
@@ -209,12 +206,9 @@ void main() {
     });
   });
 
-  Future<void> pumpLayer(
-    WidgetTester tester, {
-    required bool show,
-    required double width,
-    _MiningWorld? world,
-  }) async {
+  /// 应用外查词窗搜索条上的按钮；app 内弹窗词头行的同名动作弹的是同一份菜单
+  /// （`showDictionaryPopupMiningTargetMenu`）。
+  Future<void> pumpButton(WidgetTester tester, {_MiningWorld? world}) async {
     final _MiningWorld w =
         world ??
         _MiningWorld(
@@ -230,27 +224,12 @@ void main() {
             body: Align(
               alignment: Alignment.topLeft,
               child: SizedBox(
-                width: width,
+                width: 400,
                 height: 240,
-                child: DictionaryPopupLayer(
-                  result: null,
-                  isSearching: false,
-                  webViewKey: GlobalKey<DictionaryPopupWebViewState>(),
-                  headerWidget: const SizedBox(
-                    key: Key('test-popup-header'),
-                    width: 96,
-                    height: 40,
+                child: const Align(
+                  child: DictionaryPopupMiningTargetButton(
+                    constraints: BoxConstraints.tightFor(width: 44, height: 44),
                   ),
-                  showMiningTargetSwitch: show,
-                  onClose: () {},
-                  onDismiss: () {},
-                  onTextSelected:
-                      (String text, Rect rect, List<Object?> _, String __) {},
-                  onLinkClick: (String query, Rect rect) {},
-                  onMineEntry: (Map<String, String> fields) async =>
-                      const MinePopupResult(),
-                  onDuplicateCheck:
-                      (String expression, String reading, _) async => false,
                 ),
               ),
             ),
@@ -289,30 +268,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
   }
 
-  testWidgets('制卡宿主的顶栏出现切换键，且不压到居中 header', (WidgetTester tester) async {
-    for (final double width in <double>[
-      kLookupPopupMinWidth,
-      kDictionaryPopupTopBarCompactWidth + 40,
-    ]) {
-      await pumpLayer(tester, show: true, width: width);
-      expect(tester.takeException(), isNull);
-      expect(button, findsOneWidget, reason: 'width=$width');
-      final Rect header = tester.getRect(
-        find.byKey(const Key('test-popup-header')),
-      );
-      expect(
-        tester.getRect(button).right,
-        lessThanOrEqualTo(header.left + 0.5),
-        reason: 'width=$width：左簇不得压到居中 header',
-      );
-    }
-  });
-
-  testWidgets('不制卡的层（默认）不出现切换键', (WidgetTester tester) async {
-    await pumpLayer(tester, show: false, width: 400);
-    expect(button, findsNothing);
-  });
-
   const AnkiDeck mining = AnkiDeck(id: 10, name: 'Mining');
   const AnkiDeck audio = AnkiDeck(id: 11, name: 'Audio');
 
@@ -328,7 +283,7 @@ void main() {
       activeProfileId: 1,
       loaded: false,
     );
-    await pumpLayer(tester, show: true, width: 400, world: world);
+    await pumpButton(tester, world: world);
 
     // 装载中：按钮不可点，不会弹出缺节的菜单，更不会误报「没有可选项」。
     await openMenu(tester);
@@ -359,7 +314,7 @@ void main() {
       profiles: <ProfileRow>[_profile(1, 'Default'), _profile(2, 'Lapis')],
       activeProfileId: 1,
     );
-    await pumpLayer(tester, show: true, width: 400, world: world);
+    await pumpButton(tester, world: world);
     await openMenu(tester);
     expect(menuChecks(tester)[const DictionaryPopupDeckTarget(mining)], isTrue);
     await closeMenu(tester);

@@ -1,4 +1,5 @@
-/// 查词弹窗「最大宽 / 高」的实时预览（设置页与小说阅读器快捷设置共用）。
+/// 查词弹窗「最大宽 / 高」的实时预览：把当前设置下的弹窗缩小画在这块屏幕上（设置页、小说
+/// 阅读器快捷设置与「弹窗设置」面板共用）。
 ///
 /// 滑杆写的是**上限**，真实尺寸还要经 [resolvePopupRect] 按当前屏幕、底部停靠、
 /// 竖排避让夹一次——用户拖到 2000 但手机只有 400 宽时，只看滑杆读数会以为弹窗
@@ -8,13 +9,25 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart'
+    show GestureDisposition, PanGestureRecognizer;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/lookup/popup_nav_options.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
     show resolvePopupRect;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
+    show
+        kLookupPopupMaxHeight,
+        kLookupPopupMaxWidth,
+        kLookupPopupMinHeight,
+        kLookupPopupMinWidth;
 
 /// 预览里「被查的词」放在哪：横排取屏幕左中偏上的一个词，竖排取右侧一列里的
 /// 一个字。只是示意位置，但与真实阅读的典型落点同向，避让方向（上下 / 左右）
@@ -56,61 +69,221 @@ Rect lookupPopupPreviewRect({
   );
 }
 
-/// 缩小的屏幕 + 被查词 + 弹窗落点。随滑杆实时重建（schema 的 refresh 会重建
-/// 本行），弹窗矩形用 [AnimatedPositioned] 过渡，时长走 [fushiMotionDuration]
-/// （墨水屏 / 减弱动效归零）。两套设计系统只换颜色、不换结构。
-class LookupPopupSizePreview extends StatelessWidget {
+/// 缩小版弹窗长什么样：全部取自弹窗显示偏好，设置一改就跟着变。
+@immutable
+class LookupPopupPreviewLook {
+  const LookupPopupPreviewLook({
+    required this.columns,
+    required this.nav,
+    required this.navLeft,
+    required this.navPosition,
+    required this.navGroups,
+    required this.pinned,
+    required this.wrap,
+    this.background,
+  });
+
+  factory LookupPopupPreviewLook.of(
+    PreferencesRepository prefs, {
+    required int columns,
+    Color? background,
+  }) => LookupPopupPreviewLook(
+    columns: columns,
+    nav: prefs.popupNavDisplay,
+    navLeft: prefs.popupNavLeft,
+    navPosition: prefs.popupNavPosition / 100,
+    navGroups: PopupNavGroup.values.where(prefs.popupNavGroupEnabled).length,
+    pinned: prefs.popupHeaderButtons.zone(PopupHeaderButtonTier.pinned).length,
+    wrap: prefs.popupHeaderOverflowWrap,
+    background: background,
+  );
+
+  /// 释义最多几列。
+  final int columns;
+  final PopupNavDisplay nav;
+  final bool navLeft;
+
+  /// 跳转按钮的上下位置，0 = 最上，1 = 最下。
+  final double navPosition;
+
+  /// 留着几组跳转按钮；0 = 没有按钮。
+  final int navGroups;
+
+  /// 常驻词头行的按钮数（含跟在词头后面的发音）。
+  final int pinned;
+
+  /// 常驻按钮放不下时换第二排。
+  final bool wrap;
+
+  /// 用户自定的弹窗底色；null = 跟主题。
+  final Color? background;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LookupPopupPreviewLook &&
+      other.columns == columns &&
+      other.nav == nav &&
+      other.navLeft == navLeft &&
+      other.navPosition == navPosition &&
+      other.navGroups == navGroups &&
+      other.pinned == pinned &&
+      other.wrap == wrap &&
+      other.background == background;
+
+  @override
+  int get hashCode => Object.hash(
+    columns,
+    nav,
+    navLeft,
+    navPosition,
+    navGroups,
+    pinned,
+    wrap,
+    background,
+  );
+}
+
+/// 拖完右下角：只给拖动过的那一维（设置里的数），没拖的为 null——上限可能比屏幕还大，只上下拖时不能
+/// 顺手把宽度改成此刻画出来的宽。
+typedef LookupPopupResized = void Function({double? width, double? height});
+
+/// 缩小的屏幕 + 被查词 + 缩小版弹窗。随设置实时重建（schema 的 refresh 会重建本行），弹窗
+/// 矩形用 [AnimatedPositioned] 过渡，时长走 [fushiMotionDuration]（墨水屏 / 减弱动效归零）。
+/// 两套设计系统只换颜色、不换结构。
+///
+/// 给了 [onResized] 时，离被查词最远的那个角（通常是右下角）有一个可拖的圆点：拖动途中只动
+/// 预览，松手才回一次新的最大宽高。键盘用同一页的宽高滑杆。底部停靠的弹窗宽度铺满、高度从
+/// 下往上长，没有可拖的角，不画圆点。
+class LookupPopupSizePreview extends StatefulWidget {
   const LookupPopupSizePreview({
     required this.maxWidth,
     required this.maxHeight,
     required this.bottomDocked,
     required this.verticalWriting,
+    required this.look,
+    this.onResized,
+    this.uiScale = 1,
+    this.sharedHint = false,
+    this.maxFrameHeight = 200,
     this.screenOverride,
     super.key,
   });
 
-  /// 已乘界面缩放的最大宽 / 高（逻辑像素）。
+  /// 已乘 [uiScale] 的最大宽 / 高（逻辑像素）。
   final double maxWidth;
   final double maxHeight;
   final bool bottomDocked;
   final bool verticalWriting;
+  final LookupPopupPreviewLook look;
+
+  /// 拖完圆点的新最大宽高（已除掉 [uiScale]，就是偏好里存的数）。null = 只看不拖。
+  final LookupPopupResized? onResized;
+
+  /// 界面缩放：弹窗盒子按它放大。
+  final double uiScale;
+
+  /// 下面加一行「宽高是所有弹窗共用的」。
+  final bool sharedHint;
+
+  /// 缩小的屏幕最多画多高。
+  final double maxFrameHeight;
 
   /// 测试注入；null = 当前窗口（MediaQuery）。
   final Size? screenOverride;
 
   static const double _maxPreviewWidth = 320;
-  static const double _maxPreviewHeight = 200;
+
+  @override
+  State<LookupPopupSizePreview> createState() => _LookupPopupSizePreviewState();
+}
+
+class _LookupPopupSizePreviewState extends State<LookupPopupSizePreview> {
+  /// 拖动途中的最大宽高（已乘界面缩放）；null = 没在拖。
+  /// 拖动起点（画出来的大小）与走过的距离；null = 没在拖。
+  Size? _dragFrom;
+  Offset _dragged = Offset.zero;
+  double? _dragWidth;
+  double? _dragHeight;
+
+  double _clamp(double value, double min, double max) =>
+      value.clamp(min * widget.uiScale, max * widget.uiScale);
+
+  void _startResize(Size shown) => setState(() {
+    _dragFrom = shown;
+    _dragged = Offset.zero;
+    _dragWidth = _dragHeight = null;
+  });
+
+  /// [delta] 换算到屏幕尺度；哪一维离开起点超过 [slop]（指针走了手抖那么多）才算在拖它。
+  void _resizeBy(Offset delta, double slop) {
+    _dragged += delta;
+    final Size from = _dragFrom!;
+    setState(() {
+      if (_dragWidth != null || _dragged.dx.abs() >= slop) {
+        _dragWidth = _clamp(
+          from.width + _dragged.dx,
+          kLookupPopupMinWidth,
+          kLookupPopupMaxWidth,
+        );
+      }
+      if (_dragHeight != null || _dragged.dy.abs() >= slop) {
+        _dragHeight = _clamp(
+          from.height + _dragged.dy,
+          kLookupPopupMinHeight,
+          kLookupPopupMaxHeight,
+        );
+      }
+    });
+  }
+
+  void _finishResize() {
+    final double? width = _dragWidth;
+    final double? height = _dragHeight;
+    _endDrag();
+    if (width == null && height == null) return;
+    double? setting(double? shown) =>
+        shown == null ? null : (shown / widget.uiScale).roundToDouble();
+    widget.onResized!(width: setting(width), height: setting(height));
+  }
+
+  void _endDrag() =>
+      setState(() => _dragFrom = _dragWidth = _dragHeight = null);
 
   @override
   Widget build(BuildContext context) {
-    final Size screen = screenOverride ?? MediaQuery.sizeOf(context);
-    final double topReserve = screenOverride == null
+    final Size screen = widget.screenOverride ?? MediaQuery.sizeOf(context);
+    final double topReserve = widget.screenOverride == null
         ? MediaQuery.paddingOf(context).top
         : 0;
     final Rect selection = lookupPopupPreviewSelection(
       screen: screen,
-      verticalWriting: verticalWriting,
+      verticalWriting: widget.verticalWriting,
     );
     final Rect popup = lookupPopupPreviewRect(
       screen: screen,
-      maxWidth: maxWidth,
-      maxHeight: maxHeight,
-      bottomDocked: bottomDocked,
-      verticalWriting: verticalWriting,
+      maxWidth: _dragWidth ?? widget.maxWidth,
+      maxHeight: _dragHeight ?? widget.maxHeight,
+      bottomDocked: widget.bottomDocked,
+      verticalWriting: widget.verticalWriting,
       topReserve: topReserve,
     );
+    final double columnMin = switch (Theme.of(context).platform) {
+      TargetPlatform.android || TargetPlatform.iOS => _kColumnMinWidth * 1.5,
+      _ => _kColumnMinWidth,
+    };
+    final bool draggable = widget.onResized != null && !widget.bottomDocked;
+    // 拖的是离被查词最远的角：弹窗在词下面 / 右边时就是右下角。
+    final bool gripLeft = popup.right <= selection.left;
+    final bool gripTop = popup.bottom <= selection.top;
 
     final _PreviewPalette palette = _PreviewPalette.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
-    final Color frameFill = palette.frameFill;
-    final Color frameBorder = roles.separator;
-    final Color textLine = palette.textLine;
-    final Color accent = roles.accent;
-    final Color popupFill = palette.popupFill;
     final TextStyle? caption = Theme.of(
       context,
     ).textTheme.bodySmall?.copyWith(color: roles.secondaryLabel);
-    final Duration motion = fushiMotionDuration(context, FushiMotion.short);
+    final Duration motion = _dragFrom != null
+        ? Duration.zero
+        : fushiMotionDuration(context, FushiMotion.short);
 
     return Padding(
       key: const ValueKey<String>('lookup_popup_size_preview'),
@@ -120,11 +293,14 @@ class LookupPopupSizePreview extends StatelessWidget {
           final double safeW = math.max(1, screen.width);
           final double safeH = math.max(1, screen.height);
           final double available = constraints.maxWidth.isFinite
-              ? math.min(constraints.maxWidth, _maxPreviewWidth)
-              : _maxPreviewWidth;
+              ? math.min(
+                  constraints.maxWidth,
+                  LookupPopupSizePreview._maxPreviewWidth,
+                )
+              : LookupPopupSizePreview._maxPreviewWidth;
           final double scale = math.min(
             available / safeW,
-            _maxPreviewHeight / safeH,
+            widget.maxFrameHeight / safeH,
           );
           final Size box = Size(safeW * scale, safeH * scale);
           Rect scaled(Rect r) => Rect.fromLTWH(
@@ -147,17 +323,17 @@ class LookupPopupSizePreview extends StatelessWidget {
                   height: box.height,
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
-                    color: frameFill,
+                    color: palette.frameFill,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: frameBorder),
+                    border: Border.all(color: roles.separator),
                   ),
                   child: Stack(
                     children: <Widget>[
                       Positioned.fill(
                         child: CustomPaint(
                           painter: _TextLinesPainter(
-                            color: textLine,
-                            vertical: verticalWriting,
+                            color: palette.textLine,
+                            vertical: widget.verticalWriting,
                           ),
                         ),
                       ),
@@ -165,7 +341,7 @@ class LookupPopupSizePreview extends StatelessWidget {
                         rect: sel,
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: accent.withValues(alpha: 0.45),
+                            color: roles.accent.withValues(alpha: 0.45),
                             borderRadius: BorderRadius.circular(2),
                           ),
                         ),
@@ -180,14 +356,63 @@ class LookupPopupSizePreview extends StatelessWidget {
                         top: pop.top,
                         width: pop.width,
                         height: pop.height,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: popupFill,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: accent, width: 1.2),
+                        child: CustomPaint(
+                          painter: _MiniPopupPainter(
+                            look: widget.look,
+                            columns: math.min(
+                              widget.look.columns,
+                              math.max(
+                                1,
+                                popup.width / widget.uiScale ~/ columnMin,
+                              ),
+                            ),
+                            fill: widget.look.background ?? palette.popupFill,
+                            ink: roles.label,
+                            faint: roles.secondaryLabel,
+                            accent: roles.accent,
+                            navFill: palette.navFill,
                           ),
                         ),
                       ),
+                      if (draggable)
+                        AnimatedPositioned(
+                          duration: motion,
+                          curve: FushiMotion.standard,
+                          // 弹窗贴着屏幕边时圆点收进来一点，不被屏幕框裁掉。
+                          left:
+                              (gripLeft ? pop.left : pop.right).clamp(
+                                _kGripInset,
+                                math.max(_kGripInset, box.width - _kGripInset),
+                              ) -
+                              _kGripHit / 2,
+                          top:
+                              (gripTop ? pop.top : pop.bottom).clamp(
+                                _kGripInset,
+                                math.max(_kGripInset, box.height - _kGripInset),
+                              ) -
+                              _kGripHit / 2,
+                          width: _kGripHit,
+                          height: _kGripHit,
+                          child: _SizeGrip(
+                            color: roles.accent,
+                            ring: widget.look.background ?? palette.popupFill,
+                            cursor: gripLeft == gripTop
+                                ? SystemMouseCursors.resizeUpLeftDownRight
+                                : SystemMouseCursors.resizeUpRightDownLeft,
+                            onStart: () =>
+                                // 从看得见的尺寸拖起：上限比屏幕大时也立刻跟手。
+                                _startResize(popup.size),
+                            onUpdate: (Offset delta) => _resizeBy(
+                              Offset(
+                                (gripLeft ? -delta.dx : delta.dx) / scale,
+                                (gripTop ? -delta.dy : delta.dy) / scale,
+                              ),
+                              _kDragSlop / scale,
+                            ),
+                            onEnd: _finishResize,
+                            onCancel: _endDrag,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -204,18 +429,249 @@ class LookupPopupSizePreview extends StatelessWidget {
                 style: caption,
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 2),
-              Text(
-                t.lookup_popup_size_shared_hint,
-                style: caption,
-                textAlign: TextAlign.center,
-              ),
+              if (widget.sharedHint) ...<Widget>[
+                const SizedBox(height: 2),
+                Text(
+                  t.lookup_popup_size_shared_hint,
+                  style: caption,
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ],
           );
         },
       ),
     );
   }
+}
+
+/// 一维上走过这么多（图上的逻辑像素）才算在拖那一维。
+const double _kDragSlop = 4;
+
+/// 圆点的命中区边长。
+const double _kGripHit = 44;
+
+/// 圆点中心离屏幕框至少这么远（半径 6 + 描边 + 框线）。
+const double _kGripInset = 9;
+
+/// 真弹窗里一列词典至少这么宽，不够就减列（popup.js 的 `DICT_COLUMN_MIN_WIDTH`，触屏放宽到
+/// 1.5 倍）。
+const double _kColumnMinWidth = 170;
+
+class _SizeGrip extends StatelessWidget {
+  const _SizeGrip({
+    required this.color,
+    required this.ring,
+    required this.cursor,
+    required this.onStart,
+    required this.onUpdate,
+    required this.onEnd,
+    required this.onCancel,
+  });
+
+  final Color color;
+  final Color ring;
+  final MouseCursor cursor;
+  final VoidCallback onStart;
+  final ValueChanged<Offset> onUpdate;
+  final VoidCallback onEnd;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: MouseRegion(
+      cursor: cursor,
+      child: RawGestureDetector(
+        key: const ValueKey<String>('lookup_popup_size_preview_grip'),
+        behavior: HitTestBehavior.opaque,
+        gestures: <Type, GestureRecognizerFactory>{
+          _ImmediatePan: GestureRecognizerFactoryWithHandlers<_ImmediatePan>(
+            _ImmediatePan.new,
+            (_ImmediatePan pan) => pan
+              ..onStart = ((_) => onStart())
+              ..onUpdate = ((DragUpdateDetails d) => onUpdate(d.delta))
+              ..onEnd = ((_) => onEnd())
+              ..onCancel = onCancel,
+          ),
+        },
+        child: Center(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(color: ring, width: 1.5),
+            ),
+            child: const SizedBox.square(dimension: 12),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 按下就归它：预览常在可滚动的面板里，等位移过阈会先输给外层的竖向滚动。
+class _ImmediatePan extends PanGestureRecognizer {
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
+  }
+}
+
+/// 缩小版弹窗：词头行（词、按钮、「⋯」）、释义列、跳转按钮。只表达结构与配色，不画真字。
+class _MiniPopupPainter extends CustomPainter {
+  const _MiniPopupPainter({
+    required this.look,
+    required this.columns,
+    required this.fill,
+    required this.ink,
+    required this.faint,
+    required this.accent,
+    required this.navFill,
+  });
+
+  final LookupPopupPreviewLook look;
+
+  /// 这么宽的弹窗实际排几列。
+  final int columns;
+  final Color fill;
+  final Color ink;
+  final Color faint;
+  final Color accent;
+  final Color navFill;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 8 || size.height < 8) return;
+    final Rect box = Offset.zero & size;
+    final RRect shell = RRect.fromRectAndRadius(box, const Radius.circular(6));
+    canvas
+      ..drawRRect(shell, Paint()..color = fill)
+      ..save()
+      ..clipRRect(shell);
+    // 弹窗在预览里越大，里面的笔画也粗一点。
+    final double u = (size.shortestSide / 90).clamp(0.8, 1.6);
+    void bar(double left, double top, double width, double height, Color c) =>
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(left, top, math.max(0, width), height),
+            Radius.circular(height / 2),
+          ),
+          Paint()..color = c,
+        );
+    final double pad = 7 * u;
+
+    // 词头行：词 + 发音在左，常驻按钮和「⋯」在右。
+    final double headMid = 9 * u;
+    final double wordWidth = math.min(34 * u, size.width * 0.3);
+    bar(pad, headMid - 3 * u, wordWidth, 6 * u, ink);
+    final double dot = 2.6 * u;
+    final double step = 8 * u;
+    canvas.drawCircle(
+      Offset(pad + wordWidth + step * 0.8, headMid),
+      dot * 0.8,
+      Paint()..color = faint,
+    );
+    // 「⋯」占一格，发音跟在词头后面不占。
+    final int buttons = math.max(1, look.pinned - 1);
+    final double free = size.width - pad * 2 - wordWidth - step * 2;
+    final int fits = math.max(1, (free / step).floor() - 1);
+    final int inline = math.min(buttons, fits);
+    double x = size.width - pad - dot;
+    for (int i = -1; i <= 1; i++) {
+      canvas.drawCircle(
+        Offset(x + i * 2 * u, headMid),
+        0.8 * u,
+        Paint()..color = faint,
+      );
+    }
+    void dots(int count, double y, {required bool lead}) {
+      for (int i = 0; i < count; i++) {
+        x -= step;
+        final bool mine = lead && i == 0;
+        canvas.drawCircle(
+          Offset(x, y),
+          mine ? dot * 1.25 : dot,
+          Paint()..color = mine ? accent : faint.withValues(alpha: 0.55),
+        );
+      }
+    }
+
+    dots(inline, headMid, lead: true);
+    double bodyTop = headMid + 9 * u;
+    if (look.wrap && buttons > inline) {
+      x = size.width - pad + step - dot;
+      dots(math.min(buttons - inline, fits + 1), bodyTop, lead: false);
+      bodyTop += 8 * u;
+    }
+
+    // 跳转按钮：收起是边上的小把手，一直展开是一条竖胶囊，正文让出它的宽。
+    final bool navShown = look.nav != PopupNavDisplay.off && look.navGroups > 0;
+    final bool navOpen = navShown && look.nav == PopupNavDisplay.open;
+    final double navWidth = navOpen ? 7 * u : 3 * u;
+    final double navHeight = math.min(
+      navOpen ? 13.0 * u * look.navGroups : 11 * u,
+      size.height - 4,
+    );
+    final double gutter = navOpen ? navWidth + 3 * u : 0;
+    final double left = pad + (look.navLeft ? gutter : 0);
+    final double right = size.width - pad - (look.navLeft ? 0 : gutter);
+
+    // 释义：每列一个词典名加几行字。
+    final double gap = 7 * u;
+    final double width = (right - left - gap * (columns - 1)) / columns;
+    const List<double> lines = <double>[1, 0.86, 0.94, 0.6];
+    for (int c = 0; c < columns; c++) {
+      final double cx = left + c * (width + gap);
+      double y = bodyTop;
+      for (int block = 0; y < size.height; block++) {
+        bar(cx, y, width * (block.isEven ? 0.42 : 0.55), 3 * u, accent);
+        y += 6 * u;
+        for (final double w in lines.take(2 + (c + block) % 3)) {
+          bar(cx, y, width * w, 2 * u, faint.withValues(alpha: 0.45));
+          y += 4.6 * u;
+        }
+        y += 4 * u;
+      }
+    }
+
+    if (navShown) {
+      final double top = 2 + (size.height - 4 - navHeight) * look.navPosition;
+      final double nx = look.navLeft ? 1.5 : size.width - 1.5 - navWidth;
+      bar(nx, top, navWidth, navHeight, navOpen ? navFill : accent);
+      if (navOpen) {
+        for (int i = 0; i < look.navGroups * 2; i++) {
+          canvas.drawCircle(
+            Offset(
+              nx + navWidth / 2,
+              top + navHeight * (i + 0.5) / (look.navGroups * 2),
+            ),
+            1.2 * u,
+            Paint()..color = accent,
+          );
+        }
+      }
+    }
+    canvas
+      ..restore()
+      ..drawRRect(
+        shell.deflate(0.6),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..color = accent,
+      );
+  }
+
+  @override
+  bool shouldRepaint(_MiniPopupPainter old) =>
+      old.look != look ||
+      old.columns != columns ||
+      old.fill != fill ||
+      old.ink != ink ||
+      old.faint != faint ||
+      old.accent != accent ||
+      old.navFill != navFill;
 }
 
 /// 预览屏幕里的「正文」：横排画行、竖排画列，只是示意。
@@ -263,15 +719,14 @@ class _TextLinesPainter extends CustomPainter {
       oldDelegate.color != color || oldDelegate.vertical != vertical;
 }
 
-/// 预览缩略图里成对不齐的面色：MD3 surfaceContainerLow 框 / outlineVariant 文字线 /
-/// primaryContainer 弹窗；Apple secondaryGroupedBackground 框 / tertiaryFill 文字线 /
-/// fill 弹窗。
+/// 预览缩略图的面色：屏幕底、屏幕上的正文、弹窗卡面（与真弹窗同一底色）、跳转按钮条。
 @immutable
 class _PreviewPalette implements FushiSkinStyle {
   const _PreviewPalette({
     required this.frameFill,
     required this.textLine,
     required this.popupFill,
+    required this.navFill,
   });
 
   factory _PreviewPalette.of(BuildContext context) =>
@@ -282,15 +737,17 @@ class _PreviewPalette implements FushiSkinStyle {
           return _PreviewPalette(
             frameFill: scheme.surfaceContainerLow,
             textLine: scheme.outlineVariant,
-            popupFill: scheme.primaryContainer,
+            popupFill: scheme.surface,
+            navFill: scheme.primaryContainer,
           );
         },
         apple: () {
           final FushiAppleColors apple = appleColorsOf(context);
           return _PreviewPalette(
-            frameFill: apple.secondaryGroupedBackground,
+            frameFill: apple.groupedBackground,
             textLine: apple.tertiaryFill,
-            popupFill: apple.fill,
+            popupFill: apple.secondaryGroupedBackground,
+            navFill: apple.fill,
           );
         },
       );
@@ -298,4 +755,5 @@ class _PreviewPalette implements FushiSkinStyle {
   final Color frameFill;
   final Color textLine;
   final Color popupFill;
+  final Color navFill;
 }

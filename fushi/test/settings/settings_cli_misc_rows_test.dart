@@ -51,6 +51,30 @@ void main() {
       });
       expect(prefs.popupHeaderButtons.order.first, 'favorite');
       expect(prefs.popupHeaderButtons.isHidden('favorite'), isTrue);
+
+      await updatePopupHeaderButtonForCli(prefs, 'replay', <String, String>{
+        'tier': 'pinned',
+      });
+      expect(
+        prefs.popupHeaderButtons.tierOf('replay'),
+        PopupHeaderButtonTier.pinned,
+      );
+      expect(
+        listPopupHeaderButtonsForCli(
+          prefs,
+        ).singleWhere((Map<String, Object?> r) => r['id'] == 'replay')['tier'],
+        'pinned',
+      );
+      for (final Map<String, String> bad in <Map<String, String>>[
+        <String, String>{'tier': 'sideways'},
+        <String, String>{'tier': 'more'},
+      ]) {
+        expect(
+          () => updatePopupHeaderButtonForCli(prefs, 'mine', bad),
+          throwsArgumentError,
+          reason: '制卡固定显示，不分档',
+        );
+      }
     });
 
     test('add 新建制卡按钮；set 改方案字段；rm 只删制卡按钮', () async {

@@ -394,7 +394,6 @@ class _FavoriteBatchMiningPageState
                                 onRenderError: _onPopupRenderError,
                                 onTapOutside: null,
                                 onScrolledToBottom: null,
-                                onScrolledUnderChanged: null,
                                 forwardScrollToHost: false,
                                 onTopPullReleased: null,
                                 onContentMetrics: null,

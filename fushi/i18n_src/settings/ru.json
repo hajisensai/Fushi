@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "Поиск вне приложения",
   "settings_lookup_section_popup": "Всплывающее окно",
   "settings_lookup_section_popup_close": "Закрытие",
+  "settings_lookup_section_popup_nav": "Jumping through results",
   "settings_lookup_section_popup_position": "Положение",
   "settings_lookup_section_popup_scroll": "Прокрутка",
   "settings_lookup_section_popup_size": "Размер",

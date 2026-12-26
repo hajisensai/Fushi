@@ -21,7 +21,7 @@ part of '../video_fushi_page.dart';
 /// [_clearSentenceDraft]), so only their private targets moved here. The two
 /// `Future<MinePopupResult>` hooks became one-line forwarders in the shell
 /// delegating to the byte-exact bodies [_onMineEntryImpl] / [_onUpdateEntryImpl]
-/// living here. [buildPopupHeaderFor] stays in the shell (favourite header).
+/// living here. [_videoPopupHostActions] stays in the shell.
 ///
 /// Covers the sentence-context draft helpers ([_cueRange],
 /// [_setSentenceContextToDraft], [_clearSentenceDraft]), the mining range

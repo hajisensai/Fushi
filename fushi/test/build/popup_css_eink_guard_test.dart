@@ -27,7 +27,7 @@ void main() {
       close,
       reason:
           'popup.css 花括号不配平（$open 个 { vs $close 个 }）——缺闭合的'
-          '规则会静默吞掉下一条规则（见 .ctx-adjust-button 历史 bug）',
+          '规则会静默吞掉下一条规则',
     );
   });
 
@@ -43,36 +43,35 @@ void main() {
     expect(css, contains('html.eink ::selection'));
   });
 
-  // BUG-2434 ②：墨水屏块此前只压了圆角 / 阴影 / 过渡 / 顶部按钮那几个 opacity，
-  // **正文侧**十几处静息 opacity（0.4~0.9）与一处亚像素 transform 全部漏网。
-  // 半透明黑字在墨水屏上就是抖动灰——10px 的 `.dict-label` 尤其糊；0.5px 位移则把
-  // 字形推到半个物理像素上，墨水屏没有灰阶去表现，只能糊成两行。这两条都是「看起来
-  // 只是不够锐利」的静默失效，没有任何报错，故用守卫钉死。
-  test('html.eink flattens resting body opacity and subpixel transforms', () {
+  // BUG-2434 ②：半透明黑字在墨水屏上就是抖动灰，小字尤其糊。词条头、元信息行与词典名的
+  // 深浅全走 --fushi-dim / --fushi-faint / --fushi-hair，墨水屏把它们统一成正文色；这些部件
+  // 静息时不许自带 opacity（那会绕过变量）。
+  test('html.eink flattens dimmed text to solid black', () {
     for (final String path in <String>[
       popupCssPath,
       'assets/browser_extension/vendor/popup.css',
       '../tools/browser-extension/vendor/popup.css',
     ]) {
-      final String css = File(path).readAsStringSync();
-      // 正文/标签的静息半透明压平（抽查两条最典型的：10px 词典名标签、
-      // 折叠三角伪元素）。
-      expect(
-        css,
-        contains('html.eink .dict-label'),
-        reason: '$path 缺少词典名标签的 eink opacity 压平',
-      );
-      expect(
-        css,
-        contains('html.eink .glossary-group > summary::before'),
-        reason: '$path 缺少折叠三角的 eink opacity 压平',
-      );
-      // 亚像素位移归零。
-      expect(
-        css,
-        contains('html.eink .mine-button.duplicate'),
-        reason: '$path 缺少 0.5px 亚像素位移的 eink 归零',
-      );
+      final String css = maskCssComments(File(path).readAsStringSync());
+      final String? vars = RegExp(
+        r'html\.eink,\s*\.fushi-more-menu\.is-eink\s*\{([^}]*)\}',
+      ).firstMatch(css)?.group(1);
+      expect(vars, isNotNull, reason: path);
+      for (final String name in <String>['dim', 'faint', 'hair']) {
+        expect(vars, contains('--fushi-$name: var(--text-color)'));
+      }
+      for (final String selector in <String>[
+        '.dict-label',
+        '.entry-header-meta',
+        '.glossary-group > summary::before',
+        '.inline-action-button',
+      ]) {
+        final String? body = RegExp(
+          '\\}\\s*${RegExp.escape(selector)}\\s*\\{([^}]*)\\}',
+        ).firstMatch(css)?.group(1);
+        expect(body, isNotNull, reason: '$path 缺 $selector');
+        expect(body, isNot(contains('opacity')), reason: '$path $selector');
+      }
       // 状态反馈刻意不压平：:disabled 的弱化本身就是它要传达的信息，
       // 若哪天被一条通配 opacity 规则连坐，这里应当有人重新审。
       expect(

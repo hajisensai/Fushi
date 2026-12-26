@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "Recherche hors de l'application",
   "settings_lookup_section_popup": "Fenêtre contextuelle",
   "settings_lookup_section_popup_close": "Fermeture",
+  "settings_lookup_section_popup_nav": "Jumping through results",
   "settings_lookup_section_popup_position": "Position",
   "settings_lookup_section_popup_scroll": "Défilement",
   "settings_lookup_section_popup_size": "Taille",

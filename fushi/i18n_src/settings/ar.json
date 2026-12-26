@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "البحث خارج التطبيق",
   "settings_lookup_section_popup": "النافذة المنبثقة",
   "settings_lookup_section_popup_close": "الإغلاق",
+  "settings_lookup_section_popup_nav": "Jumping through results",
   "settings_lookup_section_popup_position": "الموضع",
   "settings_lookup_section_popup_scroll": "التمرير",
   "settings_lookup_section_popup_size": "الحجم",

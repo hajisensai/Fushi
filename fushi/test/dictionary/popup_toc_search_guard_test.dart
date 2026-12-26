@@ -100,7 +100,8 @@ void main() {
       );
     });
 
-    test('弹窗顶栏目录按钮与 T 键走同一个 JS 入口', () {
+    // 目录按钮本身在网页的词条头里（popup.js 的 toc 槽位）。
+    test('T 键走网页的目录入口', () {
       expect(js, contains('window.fushiPopupToggleToc = function'));
       final String webview = File(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
@@ -108,14 +109,6 @@ void main() {
       expect(
         webview,
         contains('window.fushiPopupToggleToc && window.fushiPopupToggleToc();'),
-      );
-      final String layer = File(
-        'lib/src/pages/implementations/dictionary_popup_layer.dart',
-      ).readAsStringSync();
-      expect(
-        RegExp('toggleTableOfContents\\(\\)').allMatches(layer).length,
-        2,
-        reason: '平铺按钮与紧凑档「⋯」菜单项各一处',
       );
     });
 
@@ -132,16 +125,8 @@ void main() {
       expect(js, contains('dictWrapper.__fushiTocItems = contents;'));
     });
 
-    test('BUG-6244：粘顶只在多列与目录启用时开，且 masonry 用布局坐标摆位', () {
+    test('BUG-6244：masonry 用布局坐标摆位，词典名粘顶才不会盖住正文', () {
       final String css = File('assets/popup/popup.css').readAsStringSync();
-      expect(
-        css,
-        contains(
-          '.glossary-section > .category-body[data-masonry-cols] > .glossary-group > .dict-label,\n'
-          'html.fushi-toc-enabled .glossary-section > .category-body > .glossary-group > .dict-label {\n'
-          '    position: sticky;',
-        ),
-      );
       // sticky 的偏移不看 transform：卡片一旦改回 translate 摆位，标题就被推下整个
       // scrollTop 盖住正文。真实几何由 popup_multicol_sticky_chrome_test 覆盖。
       final String js = File('assets/popup/popup.js').readAsStringSync();

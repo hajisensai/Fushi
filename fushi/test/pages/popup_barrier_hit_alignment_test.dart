@@ -18,7 +18,7 @@ import '../widgets/widget_test_helpers.dart';
 /// 用户因此感到「点击消失的位置和弹窗外边有差异」：明明点在弹窗可视范围内（顶栏
 /// 空白处）却把窗关了。
 ///
-/// 这里复刻生产 Stack：barrier 在下、弹窗在上，弹窗带顶栏（headerWidget + X）。
+/// 这里复刻生产 Stack：barrier 在下、弹窗在上，弹窗带顶栏（X）。
 /// 在弹窗矩形内的顶栏空白区点击，断言 barrier 的 onTap **不**触发——即关闭命中区
 /// 不越过弹窗可视边界。
 void main() {
@@ -26,7 +26,6 @@ void main() {
     required Rect popupRect,
     required Size screen,
     required VoidCallback onBarrierTap,
-    Widget? headerWidget,
     VoidCallback? onClose,
   }) {
     return buildTestApp(
@@ -54,8 +53,7 @@ void main() {
                 result: null,
                 isSearching: false,
                 webViewKey: GlobalKey<DictionaryPopupWebViewState>(),
-                // 顶栏存在（headerWidget / onClose），复刻 reader/video 顶层弹窗。
-                headerWidget: headerWidget,
+                // 顶栏存在（onClose），复刻 reader/video 顶层弹窗。
                 onClose: onClose,
                 // 桌面默认禁用滑动关闭，避免 SwipeDismissWrapper 干扰命中。
                 enableSwipeToClose: false,
@@ -87,7 +85,6 @@ void main() {
           screen: screen,
           onBarrierTap: () => barrierTaps++,
           // 顶栏放一个有左右空白的 header（音频控制条的简化版）。
-          headerWidget: const SizedBox(height: 40, width: 360),
           onClose: () {},
         ),
       );
@@ -117,7 +114,6 @@ void main() {
           popupRect: popupRect,
           screen: screen,
           onBarrierTap: () => barrierTaps++,
-          headerWidget: const SizedBox(height: 40, width: 360),
           onClose: () {},
         ),
       );
@@ -170,7 +166,6 @@ void main() {
           popupRect: popupRect,
           screen: screen,
           onBarrierTap: () => barrierTaps++,
-          headerWidget: const SizedBox(height: 40, width: 360),
           onClose: () {},
         ),
       );

@@ -259,7 +259,7 @@ void main() {
     }
   });
 
-  group('popup.css 材质宿主 / 强调色段', () {
+  group('popup.css 材质宿主', () {
     final String popupCss = File('assets/popup/popup.css').readAsStringSync();
 
     test('app 内宿主文档透明（玻璃卡面由 Flutter 画）', () {
@@ -272,20 +272,11 @@ void main() {
       );
     });
 
-    test('强调色段同时覆盖 app 内 Apple 设计系统与扩展 .fushi-glass', () {
-      expect(
-        popupCss.contains(
-          ':where(html.fushi-apple, .fushi-glass) .frequency-dict-label',
-        ),
-        isTrue,
-      );
-    });
-
     for (final String root in const <String>[
       'assets/browser_extension',
       '../tools/browser-extension',
     ]) {
-      test('[$root] content.css 丢弃 html.fushi-glass-host、保留强调色段', () {
+      test('[$root] content.css 丢弃 html.fushi-glass-host', () {
         final String content = File(
           '$root/vendor/content.css',
         ).readAsStringSync();
@@ -293,13 +284,6 @@ void main() {
           content.contains('html.fushi-glass-host body'),
           isFalse,
           reason: '透明文档宿主只属于 app 内弹窗，不能进扩展（会被重根到容器上）',
-        );
-        expect(
-          content.contains(
-            ':where(html.fushi-apple, .fushi-glass) .frequency-dict-label',
-          ),
-          isTrue,
-          reason: '扩展玻璃弹窗与 app 同一套强调色淡染',
         );
       });
     }

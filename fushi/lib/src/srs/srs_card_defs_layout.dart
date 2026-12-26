@@ -277,7 +277,7 @@ String srsDefsAppearanceCss(SrsCardAppearance a) {
 /// 每次排版先 `disconnect` 再只观察当前卡的分组，换卡后旧节点不再被持有。
 const String kSrsDefsLayoutScript = r'''
 (function(){
-  // 与 popup.js 同值：列间距 / 收起卡下方的行距 / 每列最小宽度（kSrsDefsMinColumnWidth）。
+  // 列间距 / 收起卡下方的行距；每列最小宽度与 popup.js 同值（kSrsDefsMinColumnWidth）。
   var GAP = 6, COLLAPSED_GAP = 4, MIN_COL = 170;
   // 主题变化会重跑本脚本：断开上一次留下的观察器（它的回调绑着旧闭包）。
   if (window.__fushiSrsDefsObserver) window.__fushiSrsDefsObserver.disconnect();

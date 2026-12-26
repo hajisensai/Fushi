@@ -754,13 +754,18 @@
         // events so it is always clickable even over the card content. Monochrome
         // Segoe glyph to match the overlay icon-font override; dark variant keyed
         // off the shell data-theme (same as the shadow variant above).
+        // 与词条头那一行的按钮对齐：同样 32×32、行高 48 里居中（popup.css 给它让出右边 44px）。
         '.global-lookup-frame-shell .global-lookup-close{' +
-        'position:absolute;top:2px;right:6px;z-index:5;' +
-        'width:22px;height:22px;line-height:22px;text-align:center;' +
+        'position:absolute;top:8px;right:8px;z-index:5;' +
+        'width:32px;height:32px;line-height:32px;text-align:center;' +
         'font-family:"Segoe UI Symbol","Segoe UI",sans-serif;' +
-        'font-size:17px;cursor:pointer;pointer-events:auto;' +
-        'color:rgba(60,60,67,0.6);border-radius:11px;' +
+        'font-size:20px;cursor:pointer;pointer-events:auto;' +
+        'color:rgba(60,60,67,0.6);border-radius:16px;' +
         'transition:background-color 120ms ease-out, color 120ms ease-out;}' +
+        // 开着窗口标题条（拖动 / 钉住）时，关闭跟着上移到标题条里。
+        '.global-lookup-frame-shell[data-window-controls] .global-lookup-close{' +
+        'top:2px;right:6px;width:22px;height:22px;line-height:22px;' +
+        'font-size:17px;border-radius:11px;}' +
         '.global-lookup-frame-shell .global-lookup-close:hover{' +
         'background:rgba(120,120,128,0.16);color:rgba(60,60,67,0.9);}' +
         '.global-lookup-frame-shell[data-theme="dark"] .global-lookup-close{' +
@@ -1103,6 +1108,7 @@
       if (record.handle) {
         record.handle.style.display = 'none';
         record.pin.style.display = 'none';
+        shell.removeAttribute('data-window-controls');
         iframe.style.marginTop = '0';
         iframe.style.height = '100%';
         resetCardPosition(record);
@@ -1154,6 +1160,7 @@
       record.handle = handle;
       record.pin = pin;
     }
+    shell.setAttribute('data-window-controls', '');
     record.handle.style.display = '';
     record.handle.title = windowControls.drag;
     record.pin.style.display = '';
@@ -1407,6 +1414,7 @@
       revealSafetyTimer: null,
       route: cloneRoute(activeRoute),
       injectedStaticRevision: null,
+      injectedContentRevision: null,
       injectedEntriesJs: null,
       injectedRenderJs: null,
       injectedSettingsJs: null,
@@ -2473,6 +2481,7 @@
         win.eval(script);
       }
       record.injectedStaticRevision = revision;
+      record.injectedContentRevision = d.contentRevision;
       // 词条走异步取回时，根卡要等它渲染完才上报尺寸（见 measureAndReport）。
       record.awaitingAsyncEntries = d.entriesAsync === true;
       record.injectedEntriesJs = d.entriesJs;
@@ -2485,6 +2494,42 @@
     } catch (e) {
       return false;
     }
+  }
+
+  // 卡还开着、词条没变，只有设置（静态段）换了：装上新的一段，再让弹窗自己决定重画词条还是只重排
+  // （popup.js fushiSettingsChanged，应用内弹窗走的也是它）。整卡重注入会连「新查词」的复位一起跑，
+  // 已选词典、加减句、手动展开、滚动位置都会丢。返回是否接手了这次更新。
+  function applySettingsInPlace(record, revision) {
+    var d = record.descriptor;
+    if (revision == null ||
+        !record.contentReady || // 新的一次查词（beginLookup 收回了显示门）照旧整卡重来
+        record.injectedStaticRevision == null ||
+        record.injectedStaticRevision === revision ||
+        record.injectedEntriesJs !== d.entriesJs ||
+        record.injectedRenderJs !== d.renderJs ||
+        !hasContent(record)) {
+      return false;
+    }
+    var win = record.iframe.contentWindow;
+    var settings = staticSettingsByRevision.get(revision);
+    if (!settings || typeof win.fushiSettingsChanged !== 'function') {
+      return false;
+    }
+    var redraw = record.injectedContentRevision !== d.contentRevision;
+    try {
+      record.contentMeasureDirty = true;
+      win.eval(settings.head + settings.tail +
+          'window.__fushiRetoneDictColors && window.__fushiRetoneDictColors();' +
+          'window.fushiSettingsChanged(' + redraw + ');');
+    } catch (e) {
+      return false;
+    }
+    record.injectedStaticRevision = revision;
+    record.injectedContentRevision = d.contentRevision;
+    syncFrameShellChrome(record);
+    // 列数 / 字号变了卡会变高变矮；重画完的那次测量由 popupRendered 触发。
+    scheduleMeasure(record.route, true);
+    return true;
   }
 
   function ensureFrameChromeOwnerStyle(doc) {
@@ -2800,7 +2845,7 @@
       // strings. This keeps a custom data-URL font out of the hot descriptor and
       // still skips a parent re-render when only hasChildPopup changed.
       if (contentChanged) {
-        if (injectContent(record)) {
+        if (!applySettingsInPlace(record, revision) && injectContent(record)) {
           observeContent(record, record.route);
         }
       } else if (hasContent(record)) {

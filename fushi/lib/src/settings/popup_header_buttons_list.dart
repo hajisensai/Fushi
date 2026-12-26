@@ -9,6 +9,10 @@ import 'package:fushi/src/mining/card_type_label.dart';
 import 'package:fushi/src/mining/popup_mining_scheme_summary.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
+import 'package:fushi/src/pages/implementations/dictionary_popup_chrome.dart'
+    show DictionaryPopupHostGlyph;
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
+    show adaptiveSegmentedButton;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -17,7 +21,6 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
@@ -36,7 +39,7 @@ import 'package:fushi_anki/fushi_anki.dart'
 import 'package:fushi_srs/fushi_srs.dart' show SrsNoteTypeView;
 
 /// 设置 → 制卡 → 查词弹窗按钮（拍板台 b1JDe8McbS）：词条头上每颗按钮一行，整块可拖动
-/// 排序（鼠标按下即拖、触屏长按拖），每行一个「在弹窗中显示」开关，外加「上移 / 下移」
+/// 排序（鼠标按下即拖、触屏长按拖），每行三档「常驻 / 更多 / 隐藏」，外加「上移 / 下移」
 /// 两颗可聚焦按钮与同名无障碍动作（手柄 / 键盘抓不住拖拽把手），与导航模块排序同一套。
 ///
 /// 额外的制卡按钮（制卡方案）也是这里的行：点行编辑，行尾可删；列表末尾「添加制卡按钮」。
@@ -119,6 +122,51 @@ class PopupHeaderButtonsList extends StatefulWidget {
     label: t.popup_header_button_toc,
     icon: FushiIcons.toc,
   ),
+  PopupHeaderButton.favoriteSentence => (
+    label: t.popup_header_button_favorite_sentence,
+    icon: DictionaryPopupHostGlyph.sentenceFavorite.icon,
+  ),
+  PopupHeaderButton.replaySentence => (
+    label: t.popup_header_button_replay,
+    icon: DictionaryPopupHostGlyph.replay.icon,
+  ),
+  PopupHeaderButton.playPause => (
+    label: t.popup_header_button_play_pause,
+    icon: DictionaryPopupHostGlyph.play.icon,
+  ),
+  PopupHeaderButton.playFromSentence => (
+    label: t.popup_header_button_play_from,
+    icon: DictionaryPopupHostGlyph.playFrom.icon,
+  ),
+  PopupHeaderButton.sentenceEdit => (
+    label: t.popup_header_button_sentence_edit,
+    icon: FushiIcons.edit,
+  ),
+  PopupHeaderButton.find => (
+    label: t.popup_header_button_find,
+    icon: FushiIcons.search,
+  ),
+  PopupHeaderButton.miningTarget => (
+    label: t.popup_header_button_mining_target,
+    icon: DictionaryPopupHostGlyph.miningTarget.icon,
+  ),
+};
+
+/// 按钮在面板里的名字：内置按钮取设置页的行标题，额外制卡按钮取用户起的名字。
+String popupHeaderSlotLabel(PopupHeaderButtonsConfig config, String slot) {
+  final PopupHeaderButton? builtin = PopupHeaderButton.fromWire(slot);
+  if (builtin != null) return popupHeaderButtonIdentity(builtin).label;
+  final PopupMiningScheme? scheme = config.schemeById(
+    slot.substring(kPopupMiningSchemeSlotPrefix.length),
+  );
+  return scheme == null ? slot : '+${scheme.label}';
+}
+
+/// 档位名。
+String popupHeaderButtonTierLabel(PopupHeaderButtonTier tier) => switch (tier) {
+  PopupHeaderButtonTier.pinned => t.popup_header_button_tier_pinned,
+  PopupHeaderButtonTier.more => t.popup_header_button_tier_more,
+  PopupHeaderButtonTier.hidden => t.popup_header_button_tier_hidden,
 };
 
 class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
@@ -205,11 +253,12 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
   }
 
   /// 当前在设置列表里展示的槽位下标（映射回 `_config.order`）。
-  /// 目录功能隐藏时过滤掉 [PopupHeaderButton.toc]，保留存量偏好顺序不删。
+  /// 目录与搜索功能关着时过滤掉这两颗，保留存量偏好顺序不删。
   List<int> _visibleOrderIndices(PopupHeaderButtonsConfig config) => <int>[
     for (int i = 0; i < config.order.length; i++)
       if (kPopupTocSearchFeatureEnabled ||
-          config.order[i] != PopupHeaderButton.toc.wire)
+          (config.order[i] != PopupHeaderButton.toc.wire &&
+              config.order[i] != PopupHeaderButton.find.wire))
         i,
   ];
 
@@ -299,7 +348,8 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final String slot = config.order[visibleIndices[visibleIndex]];
-    final bool shown = !config.isHidden(slot);
+    final PopupHeaderButtonTier tier = config.tierOf(slot);
+    final bool shown = tier != PopupHeaderButtonTier.hidden;
     final bool canMoveUp = visibleIndex > 0;
     final bool canMoveDown = visibleIndex < visibleIndices.length - 1;
 
@@ -320,7 +370,13 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
           popupHeaderButtonIdentity(builtin);
       label = identity.label;
       icon = identity.icon;
-      subtitle = null;
+      subtitle = builtin.fixed
+          ? (shown
+                ? t.popup_header_button_fixed
+                : t.popup_header_button_restore)
+          : builtin == PopupHeaderButton.sentenceContext
+          ? t.popup_header_button_context_hint
+          : null;
     } else {
       // normalized() 之后不会出现；防御性地不画。
       return const SizedBox.shrink();
@@ -348,10 +404,13 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
             color: shown ? scheme.onSurface : scheme.onSurfaceVariant,
           ),
         ),
-        subtitle: subtitle == null ? null : Text(subtitle),
+        subtitle: _buildRowDetail(context, config, slot, tier, subtitle),
         onTap: miningScheme != null
             ? () => unawaited(_editScheme(miningScheme))
-            : () => _commit(config.withHidden(slot, shown)),
+            // 固定显示的按钮不分档；早先隐藏过的，点一下放回来。
+            : (builtin?.fixed ?? false) && !shown
+            ? () => _commit(config.withTier(slot, PopupHeaderButtonTier.pinned))
+            : null,
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
@@ -364,15 +423,6 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
                 isWideTapArea: true,
                 onTap: () => unawaited(_deleteScheme(miningScheme)),
               ),
-            FushiTooltip(
-              message: t.popup_header_button_show,
-              child: FushiSwitch(
-                key: ValueKey<String>('popup-header-button-switch-$slot'),
-                value: shown,
-                onChanged: (bool value) =>
-                    _commit(config.withHidden(slot, !value)),
-              ),
-            ),
             FushiIconButton(
               key: ValueKey<String>('popup-header-button-up-$slot'),
               icon: FushiIcons.expandLess,
@@ -402,6 +452,45 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
           ],
         ),
       ),
+    );
+  }
+
+  /// 行标题下面：说明文字 + 三档分段。分段放在标题下而不是行尾：行尾还有上移 / 下移 / 拖动，
+  /// 窄屏上并排放不下。
+  Widget? _buildRowDetail(
+    BuildContext context,
+    PopupHeaderButtonsConfig config,
+    String slot,
+    PopupHeaderButtonTier tier,
+    String? subtitle,
+  ) {
+    final List<PopupHeaderButtonTier> tiers = PopupHeaderButtonsConfig.tiersFor(
+      slot,
+    );
+    if (tiers.length < 2) return subtitle == null ? null : Text(subtitle);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (subtitle != null) Text(subtitle),
+        const SizedBox(height: 6),
+        KeyedSubtree(
+          key: ValueKey<String>('popup-header-button-tier-$slot'),
+          child: adaptiveSegmentedButton<PopupHeaderButtonTier>(
+            context: context,
+            segments: <ButtonSegment<PopupHeaderButtonTier>>[
+              for (final PopupHeaderButtonTier value in tiers)
+                ButtonSegment<PopupHeaderButtonTier>(
+                  value: value,
+                  label: Text(popupHeaderButtonTierLabel(value)),
+                ),
+            ],
+            selected: <PopupHeaderButtonTier>{tier},
+            onSelectionChanged: (Set<PopupHeaderButtonTier> next) =>
+                _commit(config.withTier(slot, next.single)),
+          ),
+        ),
+      ],
     );
   }
 

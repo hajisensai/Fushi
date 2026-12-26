@@ -137,7 +137,7 @@ void main() {
 
   test('popup.css 有 M3E 视觉层，排在 eink 覆盖块之前、不写 @media', () {
     final String css = read(popupCssPath);
-    final int layer = css.indexOf('html.fushi-m3e .glossary-group {');
+    final int layer = css.indexOf('html.fushi-m3e .fushi-btn-tip {');
     final int eink = css.indexOf('html.eink *,');
     expect(layer, greaterThan(0), reason: '缺 M3E 视觉层');
     expect(eink, greaterThan(layer), reason: 'eink 覆盖必须排在 M3E 层之后');
@@ -147,12 +147,12 @@ void main() {
       reason: '扩展 content.css 生成器不处理嵌套 at-rule',
     );
     for (final String sel in const <String>[
-      'html.fushi-m3e .inline-action-button:where(:not(:disabled)):where(:not(.header-buttons > *)):active {',
+      'html.fushi-m3e .inline-action-button:where(:not(:disabled)):active {',
       'html.fushi-m3e .fushi-btn-tip {',
       'html.fushi-m3e .grammar-tooltip {',
       'html.fushi-m3e .fushi-audio-menu {',
       'html.fushi-m3e .no-results-icon {',
-      'html.fushi-m3e.fushi-reduced-motion .inline-action-button,',
+      'html.fushi-reduced-motion .inline-action-button,',
     ]) {
       expect(css, contains(sel), reason: 'M3E 视觉层缺 `$sel`');
     }
@@ -163,7 +163,7 @@ void main() {
     expect(content, contains(begin));
     expect(
       content,
-      contains(':where(#entries-container).fushi-m3e .glossary-group'),
+      contains(':where(#entries-container).fushi-m3e .inline-action-button'),
     );
   });
 }

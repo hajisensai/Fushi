@@ -76,12 +76,17 @@ void main() {
     if (divisor != 'DICT_COLUMN_MIN_WIDTH') {
       expect(
         RegExp(
-          '(?:const|let|var)\\s+$divisor\\s*=[^;]*DICT_COLUMN_MIN_WIDTH',
-        ).hasMatch(edcBody),
+              '(?:const|let|var)\\s+$divisor\\s*=\\s*'
+              r'__fushiDictColumnFloor\(\)\s*;',
+            ).hasMatch(edcBody) &&
+            RegExp(
+              r'function __fushiDictColumnFloor\(\) \{\s*'
+              r'return [^;]*DICT_COLUMN_MIN_WIDTH[^;]*;\s*\}',
+            ).hasMatch(js),
         isTrue,
         reason:
             '除数 $divisor 必须由 DICT_COLUMN_MIN_WIDTH 推出，'
-            '不能是另起炉灶的第二套门槛',
+            '不能是另起炉灶的第二套门槛（设置面板的缩小图也用这一个函数）',
       );
     }
     // dictColumns()（masonry 列数来源）必须委托给 effectiveDictColumns，而非读原始值。

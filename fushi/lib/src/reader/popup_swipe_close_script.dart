@@ -207,6 +207,10 @@ bool popupSideSwipeDismissAllowed({
 ///
 /// 只监听 `selectionchange`，不挂 touch 事件：Android WebView 拖选区柄由 Chromium 原生
 /// 处理，页面里不一定收到 touchmove，但选区变化一定派发 selectionchange。
+///
+/// 同一条作废通道也报「页面自己把这一划用来横向滚动了」（长词头、宽表格）：词头行归网页
+/// 之后，横滚词头与滑动关闭起手在同一处，滚动真的动了就不该再关弹窗。滚到头后再划不再派发
+/// scroll，照常滑关。
 const String kPopupSelectionChangeReportJs = '''
 (function(){
   if(window.__fushiSelectionReportInstalled) return;
@@ -222,10 +226,25 @@ const String kPopupSelectionChangeReportJs = '''
       window.flutter_inappwebview.callHandler('popupSelectionChanged');
     }
   });
+  var scrolled = new WeakMap();
+  var reportedAt = -1000;
+  document.addEventListener('scroll', function(e){
+    var box = e && e.target;
+    if(!box || box === document || typeof box.scrollLeft !== 'number') return;
+    var before = scrolled.has(box) ? scrolled.get(box) : 0;
+    if(box.scrollLeft === before) return;
+    scrolled.set(box, box.scrollLeft);
+    if(e.timeStamp - reportedAt < 100) return;
+    reportedAt = e.timeStamp;
+    if(window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+      window.flutter_inappwebview.callHandler('popupSelectionChanged');
+    }
+  }, true);
 })();
 ''';
 
-/// BUG-4925：查词弹窗 WebView 的选区变成一段新的非空选区时向上冒泡的通知。
+/// BUG-4925：查词弹窗 WebView 的选区变成一段新的非空选区、或页面自己横向滚动时向上冒泡的
+/// 通知。
 ///
 /// 由 `DictionaryPopupWebView` 收到 [kPopupSelectionChangeReportJs] 的
 /// `popupSelectionChanged` 后在自身 context 上派发；祖先 `_BodySwipeDismissDetector`

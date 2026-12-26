@@ -39,11 +39,6 @@ void main() {
             enableSwipeToClose: source.enableSwipeToClose,
             enableTouchSwipeToClose: source.enableTouchSwipeToClose,
             onClose: () {},
-            headerWidget: const SizedBox(
-              height: 44,
-              width: double.infinity,
-              child: Center(child: Text('HEADER')),
-            ),
             overlayWidget: const Align(
               alignment: Alignment.bottomCenter,
               child: SizedBox(key: bodyAnchorKey, height: 120, width: 200),
@@ -174,6 +169,10 @@ void main() {
     expect(out['collapsed'], isEmpty);
     expect(out['reselectAfterCollapse'], selected);
     expect(out['installOnce'], selected);
+    // 词头行 / 宽表格自己横滚了：这一划归页面，不滑关；纵向滚动不算。
+    expect(out['sideScroll'], selected);
+    expect(out['sideScrollBurst'], isEmpty);
+    expect(out['verticalScroll'], isEmpty);
 
     final List<Object?> pulled = <Object?>[
       <Object?>['topPullReleased', 'touch'],
@@ -240,6 +239,14 @@ run('extended', () => selChange('word more'));
 run('collapsed', () => selChange(''));
 run('reselectAfterCollapse', () => selChange('word more'));
 run('installOnce', () => { installReport(); selChange('other'); });
+const box = { scrollLeft: 0, scrollTop: 0 };
+function scrollTo(left, top, at) {
+  box.scrollLeft = left; box.scrollTop = top;
+  for (const fn of docListeners['scroll'] || []) fn({ target: box, timeStamp: at });
+}
+run('sideScroll', () => scrollTo(30, 0, 1000));
+run('sideScrollBurst', () => scrollTo(60, 0, 1016));
+run('verticalScroll', () => scrollTo(60, 90, 2000));
 // Top-pull: clear the selection without counting report calls.
 selChange('');
 run('pullPlain', () => touchPull());

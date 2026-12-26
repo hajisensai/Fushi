@@ -163,7 +163,7 @@ void main() {
         contains('origin:VideoLookupTextOrigin.chat'),
       );
       expect(
-        compactCode(methodBody(src, 'bool _copyLookupSentence(')),
+        compactCode(methodBody(src, 'String _lookupSentenceText(')),
         contains('_lastLookupOrigin==VideoLookupTextOrigin.subtitle&&'),
       );
     });

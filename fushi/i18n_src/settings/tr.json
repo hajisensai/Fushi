@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "Uygulama dışında arama",
   "settings_lookup_section_popup": "Açılır pencere",
   "settings_lookup_section_popup_close": "Kapatma",
+  "settings_lookup_section_popup_nav": "Jumping through results",
   "settings_lookup_section_popup_position": "Konum",
   "settings_lookup_section_popup_scroll": "Kaydırma",
   "settings_lookup_section_popup_size": "Boyut",

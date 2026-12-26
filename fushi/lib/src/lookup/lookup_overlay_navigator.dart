@@ -70,12 +70,37 @@ class LookupOverlayNavigator extends StatefulWidget {
     return null;
   }
 
-  /// 有菜单开着就 `maybePop` 最内层那一个并返回 true；否则什么都不做、返回 false，
+  /// 开着的「弹窗设置」面板。它推在弹窗所在的那个 Navigator 上——浮层自带的这层，或（阅读器、漫画
+  /// 这类页面内弹窗栈）根 Navigator；焦点却常留在弹窗里，那里的键照样回到宿主的「关弹窗」。
+  /// 所以由这里统一记着，返回类输入先问它。
+  static final List<ModalRoute<void>> _panels = <ModalRoute<void>>[];
+
+  static void registerPanel(ModalRoute<void> panel) => _panels.add(panel);
+
+  static void unregisterPanel(ModalRoute<void> panel) => _panels.remove(panel);
+
+  /// 有面板开着就关掉它（面板上还叠着下拉菜单时先关菜单）并返回 true。
+  static bool popActivePanel() {
+    for (final ModalRoute<void> panel in _panels.reversed) {
+      final NavigatorState? navigator = panel.navigator;
+      if (navigator == null || !panel.isActive) continue;
+      navigator.maybePop();
+      return true;
+    }
+    return false;
+  }
+
+  static bool get hasActivePanel => _panels.any(
+    (ModalRoute<void> panel) => panel.navigator != null && panel.isActive,
+  );
+
+  /// 有面板或菜单开着就 `maybePop` 最内层那一个并返回 true；否则什么都不做、返回 false，
   /// 调用方照旧走自己的返回逻辑（关浮层 / 退页）。
   ///
   /// 走 `maybePop` 而不是 `pop`：菜单路由自己的 `PopScope` / `barrierDismissible`
   /// 契约仍然先跑（内层只承载菜单，目前没有不可关闭的路由）。
   static bool popActiveMenu() {
+    if (popActivePanel()) return true;
     final NavigatorState? navigator = activeMenuNavigator;
     if (navigator == null) return false;
     navigator.maybePop();

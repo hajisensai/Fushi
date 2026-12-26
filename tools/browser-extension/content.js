@@ -3800,6 +3800,18 @@ if (typeof fushiOnPopupFontSizeChange === 'function') {
   });
 }
 
+// 弹窗里改了设置（bridge-shim.js popupSettings）：换上新主题变量，尺寸盒重算落点；动到词条本身的才重画。
+window.__fushiOnPopupSettings = function (data) {
+  if (!fushiHost || !fushiContainer) return;
+  const contentChanged = fushiPopupContentChanged(
+    fushiLastBoxTheme && { headerButtons: window.__fushiHeaderButtons, theme: fushiLastBoxTheme }, data);
+  window.__fushiHeaderButtons = data.headerButtons || null;
+  fushiApplyTheme(fushiContainer, data.theme, true);
+  try { fushiApplyPlacement(); } catch (_) { /* 弹窗已销毁 */ }
+  fushiPositionResizeGrip();
+  if (typeof window.fushiSettingsChanged === 'function') window.fushiSettingsChanged(contentChanged);
+};
+
 function fushiApplyTheme(c, theme, applyBox) {
   if (!theme || typeof theme !== 'object') return;
   for (const k in theme) {
@@ -3856,6 +3868,8 @@ function fushiApplyTheme(c, theme, applyBox) {
   // 折叠 / 展开名单……）随 theme 下发 → 落到 popup.js 读的同名全局（content/popup 同隔离世界
   // 共享 window）。解码收口在 vendor/dict-media.js，侧边栏 / 嵌套层走同一个函数。
   applyFushiPopupDisplayPrefs(theme);
+  // 「⋯」里的「弹窗设置」与拖侧边把手：app 说得出设置才给（旧 app / 无头服务端不下发这个键）。
+  window.__fushiPopupSettingsHost = theme['--fushi-popup-settings'] === '1' ? 'embed' : null;
   // 玻璃只在扩展风格 = 液态玻璃时上（与 app 设计系统选什么无关）；app 开墨水屏时随 theme 下发
   // --fushi-glass: '0'，两种风格都保持不透明；缺该 key（旧 app）按风格走。减少透明度 /
   // 不支持 backdrop-filter 的回落由 content.css 自己的 @media / @supports 负责。
@@ -3907,6 +3921,8 @@ function fushiPaintHostGutter(host, c) {
 
 function fushiRender(popupJson, termLen, theme, anchorRect) {
   const c = fushiEnsureContainer();
+  // 换了词：上一个词开着的「弹窗设置」不留到这个词上。
+  if (window.__fushiCloseSettings) window.__fushiCloseSettings();
   // BUG-530：查词响应带回当前 app 主题色（--md-*），套到弹窗容器上，弹窗实时跟随用户主题
   // （改主题下次查词即变）。无 theme 时用 popup.css 里的深色兜底。首次查词要建立弹窗几何，
   // 故连尺寸盒一并套上（applyBox=true）；嵌套查词走 fushiRenderNested，不碰尺寸盒。

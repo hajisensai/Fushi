@@ -12,7 +12,8 @@
 // selection survives and popup.js snapshots `window.getSelection().toString()`
 // into popupSelectionText → cloze-inside SelectionText.
 //
-// Fix (plan A, minimal): `.pitch-group { user-select:none }`. It is a sibling
+// Fix: `.entry-header-meta { user-select:none }` — the whole reading / frequency /
+// inflection line, which contains the pitch groups. It is a sibling
 // section to `.glossary-section`, so glossary body text stays selectable for
 // nested lookup. This is a pure-CSS change in a static asset, so a file-text
 // scan is the strongest landable guard.
@@ -57,21 +58,24 @@ void main() {
         css = file.readAsStringSync();
       });
 
-      test('.pitch-group blocks text selection (both standard + -webkit)', () {
-        final String body = _ruleBody(css, '.pitch-group');
-        expect(
-          body,
-          contains('user-select: none;'),
-          reason:
-              'pitch pronunciation area must set user-select:none, or the '
-              'katakana reading gets dragged into the mined SelectionText',
-        );
-        expect(
-          body,
-          contains('-webkit-user-select: none;'),
-          reason: 'WebKit/Blink WebView needs the -webkit- prefix too',
-        );
-      });
+      test(
+        'the meta line (pitch included) blocks text selection (both standard + -webkit)',
+        () {
+          final String body = _ruleBody(css, '\n.entry-header-meta');
+          expect(
+            body,
+            contains('user-select: none;'),
+            reason:
+                'pitch pronunciation area must set user-select:none, or the '
+                'katakana reading gets dragged into the mined SelectionText',
+          );
+          expect(
+            body,
+            contains('-webkit-user-select: none;'),
+            reason: 'WebKit/Blink WebView needs the -webkit- prefix too',
+          );
+        },
+      );
 
       test(
         'dictionary body keeps text selection (glossary lookup preserved)',

@@ -254,6 +254,10 @@ import 'package:fushi/src/media/library_curate/library_agent_review.dart'
     show registerAppLibraryAgentReviewer;
 import 'package:fushi/src/media/library_curate/library_curate_host.dart'
     show registerAppLibraryCurator;
+import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart'
+    show registerLookupPopupSettingsPanel;
+import 'package:fushi/src/lookup/lookup_popup_settings_service.dart';
+import 'package:fushi/src/pages/implementations/lookup_popup_settings_panel.dart';
 import 'package:fushi/src/ops/app_op_context.dart';
 import 'package:fushi/src/ops/ctl_library_import.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -1587,6 +1591,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       ),
       buildInProcessInvoker: buildInProcessOpInvoker,
     );
+    // 应用外查词窗与浏览器扩展里的「弹窗设置」面板读写设置都经这里。
+    registerLookupPopupSettingsService();
+    registerLookupPopupSettingsPanel(LookupPopupSettingsPanel.new);
     // AI 库管家：自动路径与设置页经这里拿进程级编排器（它依赖操作上下文，不能由
     // 大环里的 AppModel 直接 import）。
     registerAppLibraryCurator();

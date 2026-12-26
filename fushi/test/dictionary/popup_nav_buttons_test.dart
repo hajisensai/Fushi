@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/node_runtime.dart';
 
-/// 弹窗底部跳转按钮排（反馈 MDu3nqGVHc 方案 A）：真 Chrome 里跑生产 popup.js / popup.css
+/// 弹窗侧边跳转按钮排（反馈 MDu3nqGVHc）：真 Chrome 里跑生产 popup.js / popup.css
 /// 与扩展的 content.css（`popup_nav_buttons_harness.mjs`），核对出现条件、落点、可点状态、
 /// 窄 / 矮视口收起与触底加载后继续跟到底。
 void main() {
