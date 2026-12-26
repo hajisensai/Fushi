@@ -5470,7 +5470,10 @@ class VideoSourceScrapeCoordinator
 
     final Map<String, VideoMetadataDownloadedAsset> downloads =
         <String, VideoMetadataDownloadedAsset>{};
-    if (settings.writeImages) {
+    final Map<String, SidecarWriteResult> imageDirectoryFailures =
+        <String, SidecarWriteResult>{};
+    if (settings.writeImages &&
+        settings.imagePolicy != SidecarWritePolicy.skip) {
       // 规范库可以保留多张 backdrop 供应用内轮播，但 MoviePilot/Kodi 的
       // sidecar 命名对同一层级和图种只有一个稳定槽位。只把排序后的首选图
       // 写到媒体目录，避免后续候选覆盖首选图或因扩展名不同留下冲突副本。
@@ -5486,6 +5489,24 @@ class VideoSourceScrapeCoordinator
             '${image.seasonNumber ?? 'work'}:'
             '${image.episodeNumber ?? 'work'}:${image.kind.name}';
         if (!plannedImageSlots.add(imageSlot)) continue;
+        if (!downloads.containsKey(image.url)) {
+          // 扩展名未知，但季图片的两个目录、分集无目标的图种都已确定。
+          // 下载期间目录可能离线，每次新下载前重查，只记住失败（BUG-6876）。
+          final Set<String> directories = <String>{
+            for (final VideoSidecarTarget target in targets)
+              for (final String path in target.imagePaths(image.kind))
+                p.dirname(path),
+          };
+          for (final String directory in directories) {
+            if (imageDirectoryFailures.containsKey(directory)) continue;
+            final SidecarWriteResult? failure = await writer.preflightDirectory(
+              directory,
+            );
+            if (failure != null) imageDirectoryFailures[directory] = failure;
+          }
+          if (directories.every(imageDirectoryFailures.containsKey)) continue;
+          cancellationToken.throwIfCancelled();
+        }
         VideoMetadataDownloadedAsset asset;
         try {
           asset = downloads[image.url] ??= await assetDownloader.download(
@@ -5515,6 +5536,7 @@ class VideoSourceScrapeCoordinator
             image.kind,
             extension: asset.extension,
           )) {
+            if (imageDirectoryFailures.containsKey(p.dirname(path))) continue;
             plan(
               path: path,
               bytes: asset.bytes,
@@ -5533,11 +5555,25 @@ class VideoSourceScrapeCoordinator
     final SidecarWriteSummary summary = await writer.writeAll(
       planned.values.map((_PlannedArtifact value) => value.request),
     );
+    // 较早规划的文件在最终校验也失败时，优先报告具体文件，去掉同因的目录错误。
+    if (imageDirectoryFailures.isNotEmpty) {
+      for (final SidecarWriteResult result in summary.results) {
+        if (!result.isFailure) continue;
+        final String directory = p.dirname(result.targetPath);
+        final SidecarWriteResult? failure = imageDirectoryFailures[directory];
+        if (failure != null &&
+            failure.status == result.status &&
+            failure.error.toString() == result.error.toString()) {
+          imageDirectoryFailures.remove(directory);
+        }
+      }
+    }
     int nfoWritten = 0;
     int imagesWritten = 0;
     int protected = 0;
     final Map<String, String> localPathByUrl = <String, String>{};
-    for (final SidecarWriteResult result in summary.results) {
+    for (final SidecarWriteResult result
+        in imageDirectoryFailures.values.followedBy(summary.results)) {
       final _PlannedArtifact? artifact = planned[_pathKey(result.targetPath)];
       final VideoSidecarArtifactContext? context = artifact?.context;
       if (result.didWrite) {
