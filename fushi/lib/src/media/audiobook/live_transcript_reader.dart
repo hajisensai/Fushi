@@ -342,14 +342,15 @@ class _TranscriptLinesState extends State<TranscriptLines> {
   List<(int, double)> _rows(RenderViewport view) {
     List<(int, double)> of(GlobalKey key, int Function(int child) index) {
       final RenderSliverMultiBoxAdaptor? sliver = _sliver(key);
+      if (sliver == null) return const <(int, double)>[];
       return <(int, double)>[
         for (
-          RenderBox? row = sliver?.firstChild;
+          RenderBox? row = sliver.firstChild;
           row != null;
-          row = sliver!.childAfter(row)
+          row = sliver.childAfter(row)
         )
           (
-            index(sliver!.indexOf(row)),
+            index(sliver.indexOf(row)),
             row.localToGlobal(Offset.zero, ancestor: view).dy,
           ),
       ];
