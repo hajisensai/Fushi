@@ -635,7 +635,12 @@ const int kSchedProtocol = 1;
 /// 83: discover portable Go, .NET, CMake and Gradle project tasks and
 /// require the corresponding live cloud tools. Existing job shape.
 /// The mailbox optionally requests pinned tools for a fresh worker nonce.
-const int kSchedGeneration = 83;
+///
+/// 84: the native libraries that Claude's machines compile are copied to the
+/// mailbox of its reserve, Codex's (BUG-6873), by whichever schedulers have
+/// both. How long a machine takes to come is measured for each provider
+/// (BUG-6874). Message fields unchanged.
+const int kSchedGeneration = 84;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

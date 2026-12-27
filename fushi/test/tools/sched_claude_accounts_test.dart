@@ -338,6 +338,7 @@ void main() {
         make: (DistWorkerConfig c) => throw StateError('no worker'),
         forget: (DistWorkerConfig c) {},
         record: File('${root.path}/asked.json'),
+        arrivals: SchedCloudArrivals(File('${root.path}/arrivals.json')),
         changed: () => DateTime(2020),
         clock: () => now,
       );
@@ -408,6 +409,7 @@ void main() {
         make: (DistWorkerConfig c) => throw StateError('no worker'),
         forget: (DistWorkerConfig c) {},
         record: File('${root.path}/slot.json'),
+        arrivals: SchedCloudArrivals(File('${root.path}/arrivals.json')),
         changed: () => DateTime(2020),
         clock: () => now,
       );
@@ -436,6 +438,7 @@ void main() {
       make: (DistWorkerConfig c) => throw StateError('no worker'),
       forget: (DistWorkerConfig c) {},
       record: record,
+      arrivals: SchedCloudArrivals(File('${root.path}/arrivals.json')),
       changed: () => DateTime(2020),
       clock: () => now,
     );
