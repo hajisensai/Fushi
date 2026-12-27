@@ -164,7 +164,7 @@ lib/src/pages/implementations/audiobookshelf_server_settings_section.dart	3
 lib/src/pages/implementations/book_import_page.dart	1
 lib/src/pages/implementations/browse_moved_notice.dart	3
 lib/src/pages/implementations/browse_online_sources_view.dart	2
-lib/src/pages/implementations/browse_page.dart	16
+lib/src/pages/implementations/browse_page.dart	9
 lib/src/pages/implementations/browser_extension_page.dart	11
 lib/src/pages/implementations/bt_site_settings_section.dart	4
 lib/src/pages/implementations/collections_page.dart	1
