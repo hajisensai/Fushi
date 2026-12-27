@@ -65,13 +65,19 @@ Future<int> _seedCollection(FushiDatabase db, int episodes) async {
 
 void main() {
   test('合集快照的 SELECT 条数与集数无关', () async {
-    Future<int> selectsFor(int episodes) async {
+    Future<int> selectsFor(int episodes, {bool directorySeason = false}) async {
       final _SelectCounter counter = _SelectCounter();
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory().interceptWith(counter),
       );
       addTearDown(db.close);
       final int id = await _seedCollection(db, episodes);
+      if (directorySeason) {
+        await db.setVideoDirectorySeason(
+          rootRegistry.toStored('D:/Videos'),
+          seasonNumber: 2,
+        );
+      }
       counter.armed = true;
       final CollectionPlaybackSnapshot snap = await VideoBookRepository(
         db,
@@ -84,9 +90,13 @@ void main() {
     final int small = await selectsFor(2);
     final int large = await selectsFor(24);
     expect(large, small, reason: '24 集与 2 集的 SELECT 条数应相同（无逐集查询）');
-    // 6 条快照本体 + 3 条分栏批量查询（手动分栏 / 手动季集指定，拍板台
-    // iR6ccUys9H；刮削到的季号，BUG-6463），都与集数无关。
-    expect(small, lessThanOrEqualTo(9));
+    // 6 条快照本体 + 4 条分栏批量查询（手动分栏 / 手动季集指定，拍板台
+    // iR6ccUys9H；目录季号；刮削到的季号，BUG-6463），都与集数无关。
+    expect(small, lessThanOrEqualTo(10));
+
+    // 有目录指定时多读一次成员的路径，同样只多一条、与集数无关。
+    expect(await selectsFor(2, directorySeason: true), small + 1);
+    expect(await selectsFor(24, directorySeason: true), small + 1);
   });
 
   test('按成员顺序返回，滤掉非视频与孤儿成员，集级刮削按 uid 对上', () async {

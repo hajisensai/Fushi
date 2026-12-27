@@ -920,6 +920,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 换库租约表：键是规范化的库目录路径，值是本 isolate 持着的租约，不出进程。
   '../packages/fushi_core/lib/src/database/database_swap.dart#_heldLeases':
       'canonicalized database directory path',
+  // 目录季号快照：键是规范化后的目录路径，值是库里的行，不是进程发出去的 id。
+  '../packages/fushi_engine/lib/media/video/metadata/assigned_directory_seasons.dart#AssignedDirectorySeasons._byKey':
+      'normalized directory path of a persisted season assignment',
   // 视频集号映射：键是季号（元数据里的季），值是该季的映射锚点，不是发出去的 id。
   '../packages/fushi_engine/lib/media/video/download/video_library_presence.dart#VideoEpisodeNumbering._anchorsBySeason':
       'season number of the numbering anchors',
