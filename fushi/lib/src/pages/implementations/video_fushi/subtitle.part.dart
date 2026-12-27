@@ -1619,34 +1619,23 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 18`）的照用，番名末尾的裸数字按刮削绑定核对。季号解析不出为 null——面板会再从番名/合集
   /// 名里的季度记号推断，这里不猜。
   Future<VideoSubtitleTerms> _librarySubtitleTerms(String videoPath) async {
-    try {
-      final ({int season, int episode, int? runtimeMinutes})? bound =
-          await libraryVideoEpisodeBinding(appModel.database, _activeBookUid);
-      return videoSubtitleTerms(
-        videoPath,
-        directorySeason: await _librarySubtitleDirectorySeason(),
-        bound: bound == null ? null : (bound.season, bound.episode),
-      );
-    } on Object catch (error) {
-      // 绑定读不到只是少了核对，照旧按文件名搜（不挡住搜索）。
-      ErrorLogService.instance.logDiagnostic(
-        'VideoFushiPage._librarySubtitleTerms',
-        error,
-      );
-      return videoSubtitleTerms(videoPath, directorySeason: null);
-    }
+    final LibrarySubtitleSeasonFacts facts =
+        await _librarySubtitleSeasonFacts();
+    return videoSubtitleTerms(
+      videoPath,
+      directorySeason: facts.directorySeason,
+      bound: facts.bound,
+    );
   }
 
-  /// 用户给本机视频所在目录指定的季号；没有、或逐文件指定过季集为 null。
-  Future<int?> _librarySubtitleDirectorySeason() async {
-    final VideoBookRow? book = await appModel.database.getVideoBookByBookUid(
-      _activeBookUid,
-    );
-    if (book == null) return null;
-    return (await assignedDirectorySeasonsOf(appModel.database, <VideoBookRow>[
-      book,
-    ]))[book.bookUid];
-  }
+  /// 本机视频在库里的目录季号与刮削绑定。读不到只是少了核对，照旧按文件名来（不挡住搜索）。
+  Future<LibrarySubtitleSeasonFacts> _librarySubtitleSeasonFacts() =>
+      librarySubtitleSeasonFacts(
+        appModel.database,
+        _activeBookUid,
+        onReadFailed: (Exception error) => ErrorLogService.instance
+            .logDiagnostic('VideoFushiPage._librarySubtitleSeasonFacts', error),
+      );
 
   /// 远端视频的检索番名与季号：季号看来源给的标题（Jellyfin/Emby 单集标题拼了 `剧名 S04E18
   /// 集名`）。
@@ -1954,10 +1943,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
       folder.directory,
     );
     if (names == null) return null;
+    final LibrarySubtitleSeasonFacts facts =
+        await _librarySubtitleSeasonFacts();
     return matchEpisodeSubtitleInDirectory(
       videoPath: videoPath,
-      videoSeason: (await _librarySubtitleTerms(videoPath)).season,
-      directorySeason: await _librarySubtitleDirectorySeason(),
+      videoSeason: videoSubtitleTerms(
+        videoPath,
+        directorySeason: facts.directorySeason,
+        bound: facts.bound,
+      ).season,
+      directorySeason: facts.directorySeason,
       fileNames: names,
       langCode: _subtitleLanguageTag,
       templateFileName: folder.templateFileName,
@@ -2000,10 +1995,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
       directory: directory,
       templateFileName: fileName,
     );
+    final LibrarySubtitleSeasonFacts facts =
+        await _librarySubtitleSeasonFacts();
     final SubtitleDirectoryMatch match = matchEpisodeSubtitleInDirectory(
       videoPath: videoPath,
-      videoSeason: (await _librarySubtitleTerms(videoPath)).season,
-      directorySeason: await _librarySubtitleDirectorySeason(),
+      videoSeason: videoSubtitleTerms(
+        videoPath,
+        directorySeason: facts.directorySeason,
+        bound: facts.bound,
+      ).season,
+      directorySeason: facts.directorySeason,
       fileNames: names,
       langCode: _subtitleLanguageTag,
       templateFileName: fileName,
