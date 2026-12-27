@@ -20,6 +20,7 @@ import 'package:drift/drift.dart'
         TypedResult,
         innerJoin;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:meta/meta.dart';
@@ -145,7 +146,7 @@ final class VideoMetadataPullLedger {
 }
 
 /// [keys] 里本机现在有目标的那些 → 目标的本机标识：合集是自增行 id，视频是加入本机的
-/// 时刻。删掉再建 / 再下载，标识就变。有手动指定季集的文件时，标识还含那些指定：认不出
+/// 时刻。删掉再建 / 再下载，标识就变。有手动指定的季集或目录季号时，标识还含那些指定：认不出
 /// 指定的季不落（见 `PersistedVideoMetadata.skippedSeasons`），指定清除或改过之后要再落一次。
 /// 查询条数与 [keys] 多少无关。
 Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
@@ -158,8 +159,11 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
     if (wanted.contains(key)) out[key] = target;
   }
 
+  final AssignedDirectorySeasons assigned = await AssignedDirectorySeasons.load(
+    db,
+  );
   if (wanted.any((VideoMetadataWorkKey k) => k.isCollection)) {
-    final Map<int, int> pins = await _pinFingerprints(db);
+    final Map<int, int> pins = await _pinFingerprints(db, assigned);
     final $MediaCollectionsTable t = db.mediaCollections;
     for (final TypedResult row
         in await (db.selectOnly(
@@ -189,12 +193,24 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
     for (final TypedResult row
         in await (db.selectOnly(t)..addColumns(<Expression<Object>>[
               t.bookUid,
+              t.videoPath,
               t.localAddedAt,
               t.importedAt,
             ]))
             .get()) {
       final String uid = row.read(t.bookUid)!;
-      final int added = row.read(t.localAddedAt) ?? row.read(t.importedAt) ?? 0;
+      final int added = switch ((
+        row.read(t.localAddedAt) ?? row.read(t.importedAt) ?? 0,
+        assigned.seasonOf(
+          row.readWithConverter<StoredPath?, String>(t.videoPath),
+        ),
+      )) {
+        (final int at, null) => at,
+        (final int at, final int season) => _mix(
+          _mixAssigned(17, uid, season),
+          at,
+        ),
+      };
       note(VideoMetadataWorkKey.book(uid), switch (pins[uid]) {
         null => added,
         final VideoEpisodeBindingOverrideRow pin => _mix(
@@ -207,8 +223,11 @@ Future<Map<VideoMetadataWorkKey, int>> localVideoMetadataTargets(
   return out;
 }
 
-/// 合集 id → 它的成员此刻的手动指定的指纹；没有指定的合集不在表里。
-Future<Map<int, int>> _pinFingerprints(FushiDatabase db) async {
+/// 合集 id → 它的成员此刻的手动指定（逐文件、按目录）的指纹；没有指定的合集不在表里。
+Future<Map<int, int>> _pinFingerprints(
+  FushiDatabase db,
+  AssignedDirectorySeasons assigned,
+) async {
   final $VideoEpisodeBindingOverridesTable pin =
       db.videoEpisodeBindingOverrides;
   final $MediaCollectionItemsTable item = db.mediaCollectionItems;
@@ -239,8 +258,42 @@ Future<Map<int, int>> _pinFingerprints(FushiDatabase db) async {
       row.read(pin.episodeNumber)!,
     );
   }
+  if (assigned.isEmpty) return out;
+  final $VideoBooksTable book = db.videoBooks;
+  for (final TypedResult row
+      in await (db.selectOnly(item)
+            ..join(<Join>[
+              innerJoin(
+                book,
+                book.bookUid.equalsExp(item.entryKey),
+                useColumns: false,
+              ),
+            ])
+            ..addColumns(<Expression<Object>>[
+              item.collectionId,
+              item.entryKey,
+              book.videoPath,
+            ])
+            ..where(item.mediaType.equals(MediaKind.video.dbValue))
+            ..orderBy(<OrderingTerm>[OrderingTerm(expression: item.entryKey)]))
+          .get()) {
+    if (assigned.seasonOf(
+          row.readWithConverter<StoredPath?, String>(book.videoPath),
+        )
+        case final int season) {
+      final int collection = row.read(item.collectionId)!;
+      out[collection] = _mixAssigned(
+        out[collection] ?? 17,
+        row.read(item.entryKey)!,
+        season,
+      );
+    }
+  }
   return out;
 }
+
+int _mixAssigned(int hash, String uid, int season) =>
+    _mix(uid.codeUnits.fold(hash, _mix), season);
 
 int _mixPin(int hash, String uid, int season, int episode) =>
     _mix(_mix(uid.codeUnits.fold(hash, _mix), season), episode);

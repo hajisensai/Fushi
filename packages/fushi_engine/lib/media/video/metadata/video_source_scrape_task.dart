@@ -556,6 +556,15 @@ class VideoSourceScrapeManualRequest {
           : this.workTitle == workTitle);
 }
 
+/// 一批排队中的作品子集（[VideoSourceScrapeTaskController.enqueueWorkSubsets]）。
+class _QueuedBatch {
+  _QueuedBatch(this.worksBySource);
+
+  final Map<SourceLibraryRow, List<VideoSourceScrapeWork>> worksBySource;
+  final Completer<SourceScrapeReport> completer =
+      Completer<SourceScrapeReport>();
+}
+
 /// App/HomePage 生命周期级控制器：所有入口共用一把锁，保证同一时刻只有一个联网
 /// 批次。任务 Future 不属于弹窗，关闭弹窗或切换媒体库视图不会中止它。
 class VideoSourceScrapeTaskController extends EngineChangeNotifier {
@@ -573,6 +582,9 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
   /// 等待执行的手动重刮请求（FIFO）。批次跑着时也可以往里塞，批次结束后接棒。
   final List<VideoSourceScrapeManualRequest> _manualQueue =
       <VideoSourceScrapeManualRequest>[];
+
+  /// 等待执行的作品子集批次（FIFO），排在手动重刮之后。
+  final List<_QueuedBatch> _batchQueue = <_QueuedBatch>[];
 
   /// 正在执行的那一条手动重刮；批次刮削期间为 null。
   VideoSourceScrapeManualRequest? _activeManualRequest;
@@ -665,6 +677,21 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
     },
     runScope: 'sweep',
   );
+
+  /// [scrapeWorkSubsets] 的排队版：门被占着就等前面的跑完再接棒，返回的一定是自己这一批的结果。
+  /// 等门和提交都在控制器里同步完成；调用方自己等 [isBusy] 变 false 再提交，会被队列里的下一条
+  /// 抢先，拿到别人的结果。
+  Future<SourceScrapeReport> enqueueWorkSubsets(
+    Map<SourceLibraryRow, List<VideoSourceScrapeWork>> worksBySource,
+  ) {
+    if (_disposed) {
+      return Future<SourceScrapeReport>.error(StateError('视频来源任务控制器已释放'));
+    }
+    final _QueuedBatch batch = _QueuedBatch(worksBySource);
+    _batchQueue.add(batch);
+    _pumpQueue();
+    return batch.completer.future;
+  }
 
   /// 当前 runner 是否支持「AI 识别」单个作品。
   bool get supportsAiIdentify => _runner is VideoSourceScrapeAiIdentify;
@@ -785,20 +812,28 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
   ) {
     _manualQueue.add(request);
     if (!_disposed) notifyListeners();
-    _pumpManualQueue();
+    _pumpQueue();
     return request.completer.future;
   }
 
-  /// 队列泵：门空了就取队首执行；门被批次或扫描占着就什么也不做——它们的收尾
-  /// 会再调一次本方法接棒。
-  void _pumpManualQueue() {
-    if (_disposed || _manualQueue.isEmpty) return;
-    if (_active != null || _scanningSourceId != null) return;
+  /// 队列泵：门空了就取队首执行（手动重刮先于批次）；门被批次或扫描占着就什么也不做——它们的
+  /// 收尾会再调一次本方法接棒。
+  void _pumpQueue() {
+    if (_disposed || _active != null || _scanningSourceId != null) return;
+    if (_manualQueue.isNotEmpty) {
+      _startNextManual();
+    } else if (_batchQueue.isNotEmpty) {
+      final _QueuedBatch batch = _batchQueue.removeAt(0);
+      batch.completer.complete(scrapeWorkSubsets(batch.worksBySource));
+    }
+  }
+
+  void _startNextManual() {
     final VideoScrapeOperationLease? lease =
         VideoScrapeOperationGate.tryEnterOperation();
     if (lease == null) {
       // 资料清理期间整条队列都跑不了，逐条报错比让它们无限期挂着诚实。
-      _failQueuedManualRequests(VideoScrapeMaintenanceActiveError());
+      _failQueued(VideoScrapeMaintenanceActiveError());
       return;
     }
     final VideoSourceScrapeManualRequest request = _manualQueue.removeAt(0);
@@ -844,7 +879,7 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
         _clearPendingConfirmation();
         if (!_disposed) notifyListeners();
       }
-      _pumpManualQueue();
+      _pumpQueue();
     }
 
     future.then<void>(
@@ -863,7 +898,12 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
 
   /// 清空队列并把每条请求以 [error] 结束。取消、释放和门不可用都走这里，
   /// 保证调用方的 Future 不会永远挂着。
-  void _failQueuedManualRequests(Object error) {
+  void _failQueued(Object error) {
+    final List<_QueuedBatch> batches = List<_QueuedBatch>.of(_batchQueue);
+    _batchQueue.clear();
+    for (final _QueuedBatch batch in batches) {
+      batch.completer.completeError(error, StackTrace.current);
+    }
     if (_manualQueue.isEmpty) return;
     final List<VideoSourceScrapeManualRequest> pending =
         List<VideoSourceScrapeManualRequest>.of(_manualQueue);
@@ -916,7 +956,7 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
       if (_scanningSourceId == sourceId) _scanningSourceId = null;
       lease.release();
       if (!_disposed) notifyListeners();
-      _pumpManualQueue();
+      _pumpQueue();
     }
   }
 
@@ -986,7 +1026,7 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
       }
       // 批次占门期间用户可能已经手动指定了几个作品：门一空立刻接棒，
       // 不要等下一次用户交互才把队列跑起来。
-      _pumpManualQueue();
+      _pumpQueue();
     }
 
     future.then<void>((_) => clear(), onError: (_, __) => clear());
@@ -1218,9 +1258,9 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
   void cancel() {
     _token?.cancel();
     skipPendingConfirmation();
-    // 取消是「停下现在这批刮削」，还没轮到的手动请求一并作废，否则取消完
+    // 取消是「停下现在这批刮削」，还没轮到的请求一并作废，否则取消完
     // 队列会自己接着跑起来，用户看到的是「取消了个寂寞」。
-    _failQueuedManualRequests(const VideoSourceScrapeCancelled());
+    _failQueued(const VideoSourceScrapeCancelled());
   }
 
   /// 应用退出/数据库关闭前调用。网络请求无法保证立刻被底层 socket 取消，但下一阶段
@@ -1239,7 +1279,7 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
     _progressNotifyTimer?.cancel();
     _progressNotifyTimer = null;
     _token?.cancel();
-    _failQueuedManualRequests(StateError('视频来源任务控制器已释放'));
+    _failQueued(StateError('视频来源任务控制器已释放'));
     final Completer<VideoSourceScrapeConfirmationCandidate?>? completer =
         _confirmationCompleter;
     if (completer != null && !completer.isCompleted) completer.complete();

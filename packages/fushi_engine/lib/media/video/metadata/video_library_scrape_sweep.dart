@@ -160,6 +160,35 @@ Future<VideoPendingScrapeWork?> planScrapeWorkForVideoBook(
   return null;
 }
 
+/// 同 [planScrapeWorkForVideoBook]，一次问一批视频：含有其中任何一个的作品单元，各出现一次。
+/// 每个来源只规划一遍。
+Future<List<VideoPendingScrapeWork>> planScrapeWorksForVideoBooks(
+  FushiDatabase database,
+  Set<String> bookUids,
+) async {
+  if (bookUids.isEmpty) return const <VideoPendingScrapeWork>[];
+  final List<VideoBookRow> books = await database.getVideoBooksByBookUids(
+    bookUids,
+  );
+  return <VideoPendingScrapeWork>[
+    for (final SourceLibraryRow source in await localVideoScrapeScopes(
+      database,
+    ))
+      if (books.any(
+        (VideoBookRow b) =>
+            videoBookHasScrapePlan(b, source) &&
+            videoBookInScrapeScope(b, source),
+      ))
+        for (final VideoSourceScrapeWork work in await VideoSourceWorkPlanner(
+          database,
+        ).plan(source))
+          if (work.members.any(
+            (VideoBookRow m) => bookUids.contains(m.bookUid),
+          ))
+            VideoPendingScrapeWork(source: source, work: work),
+  ];
+}
+
 /// [book] 在它所属范围的刮削计划里有没有作品单元、且能被协调器真的刮
 /// （BUG-2737）：范围是本机视频来源（远端流 / 互联来源没有本机计划，协调器也只刮
 /// `transport == 'local'`；「仅此一次」导入的临时行不立项），或 `sourceId` 为 NULL

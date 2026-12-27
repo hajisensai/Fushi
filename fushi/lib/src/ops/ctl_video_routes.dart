@@ -15,8 +15,6 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_metadata_work_loader.dart'
     show lookupOfWork;
-import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart'
-    show kSelectableVideoMetadataProviders;
 import 'package:fushi_engine/media/video/metadata/video_collection_relation_sync.dart'
     show TmdbCollectionPartsRefreshResult, productionAniDbXmlDirectory;
 import 'package:fushi_engine/media/video/metadata/video_series_relation_refresh.dart';
@@ -440,12 +438,8 @@ class _VideoCtl {
         final VideoPendingScrapeWork unit = await _plannedWork(workId);
         final VideoMetadataLookup? confirmed = await VideoMetadataDatabaseStore(
           _db,
-        ).confirmedLookup(unit.work);
-        // 只有生产主源身份才按身份直取；历史 provider（AniList…）的
-        // 旧身份不得触发退役 provider 的网络请求，按未识别处理。
-        final bool byIdentity =
-            confirmed != null &&
-            kSelectableVideoMetadataProviders.contains(confirmed.provider);
+        ).reusableLookup(unit.work);
+        final bool byIdentity = confirmed != null;
         final Future<SourceScrapeReport> task;
         if (byIdentity) {
           task = runtime.observe(

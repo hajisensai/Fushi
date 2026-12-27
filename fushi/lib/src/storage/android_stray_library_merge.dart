@@ -7,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart'
         StorageRootId,
         StoredPath,
         filesHaveSameContent,
+        kFushiDbSchemaVersion,
         rewriteAllStoredPaths,
         runIsolateWithRoots;
 import 'package:fushi_engine/foundation/storage_area.dart'
@@ -215,8 +216,13 @@ class AndroidStrayLibraryMerge {
 
   /// 主库里归落选根的值（`fushi-root://androidAltDocuments/<rel>`）改成书库根下的同一 rel
   /// （`fushi-root://documents/<rel>`），一个事务。别的值一个不碰；已改过的再跑是空操作。
-  static Future<void> reassignStrayRootRows(FushiDatabase db) =>
-      db.transaction(() => rewriteAllStoredPaths(db, _reassignToLibraryRoot));
+  static Future<void> reassignStrayRootRows(FushiDatabase db) => db.transaction(
+    () => rewriteAllStoredPaths(
+      db,
+      _reassignToLibraryRoot,
+      schemaVersion: kFushiDbSchemaVersion,
+    ),
+  );
 
   static StoredPath _reassignToLibraryRoot(StoredPath stored) =>
       switch (stored) {

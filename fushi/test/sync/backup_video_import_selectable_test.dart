@@ -91,9 +91,12 @@ void main() {
   });
 
   group('summarizeBackupEntries video visibility', () {
-    BackupMeta metaWith({int? videoBookCount}) => BackupMeta(
+    BackupMeta metaWith({
+      int? videoBookCount,
+      int schemaVersion = kFushiDbSchemaVersion,
+    }) => BackupMeta(
       appVersion: '1.0.0',
-      schemaVersion: 1,
+      schemaVersion: schemaVersion,
       createdAt: DateTime(2026, 7, 7),
       bookCount: 0,
       statsCount: 0,
@@ -118,6 +121,22 @@ void main() {
             dbVideoBookCount: 9, // authoritative meta 0 must win over any peek
           );
       expect(s.has(BackupCategory.videos), isFalse);
+    });
+
+    test('meta counted under older category rules is ignored: the DB peek '
+        'decides', () {
+      final BackupContentSummary s =
+          BackupRestoreService.summarizeBackupEntries(
+            <String>['hibiki.db'],
+            metaWith(
+              videoBookCount: 0,
+              schemaVersion:
+                  backupCategoryRulesSince[BackupCategory.videos]! - 1,
+            ),
+            dbVideoBookCount: 2,
+          );
+      expect(s.has(BackupCategory.videos), isTrue);
+      expect(s.countFor(BackupCategory.videos), 2);
     });
 
     test('old backup (meta lacks the field) falls back to the DB peek', () {

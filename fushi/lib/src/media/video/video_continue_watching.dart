@@ -7,6 +7,7 @@ import 'package:fushi/src/media/collections/collection_continue.dart'
 import 'package:fushi/src/media/collections/collection_episode_slot.dart'
     show remoteEpisodesMirroredLocally;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/video_folder_collection_policy.dart'
     show applyVideoFolderCollectionPolicy;
 import 'package:fushi/src/media/video/video_home_layout.dart';
@@ -533,6 +534,7 @@ List<RemoteVideoInfo> visibleHomeRemoteVideos({
   required List<VideoBookRow> local,
   required Map<String, int> primaryCollectionByEntry,
   required Map<String, int> scrapedSeasons,
+  required VideoEpisodeAssignments directorySeasons,
   required MediaVisibility visibility,
   required bool showRemoteEntries,
 }) {
@@ -541,6 +543,7 @@ List<RemoteVideoInfo> visibleHomeRemoteVideos({
     local: local,
     remote: remote,
     scrapedSeasons: scrapedSeasons,
+    directorySeasons: directorySeasons,
     collectionOfEntry: (String entryKey) =>
         primaryCollectionByEntry[MediaKind.video.compositeKey(entryKey)],
   );
@@ -562,6 +565,7 @@ class VideoContinueLibrary {
     required this.metadataWorkByCollection,
     required this.collectionScrapeMetaById,
     required this.scrapedSeasonByUid,
+    required this.directorySeasons,
   });
 
   final List<VideoBookRow> books;
@@ -579,6 +583,9 @@ class VideoContinueLibrary {
 
   /// 刮削后绑到的正片季号，与远端同一集配对用（[visibleHomeRemoteVideos]）。
   final Map<String, int> scrapedSeasonByUid;
+
+  /// 用户给目录指定的季号，同上。
+  final VideoEpisodeAssignments directorySeasons;
 
   VideoContinueInputs inputs() => VideoContinueInputs(
     collectionIdByUid: entriesOfKind<int>(
@@ -616,8 +623,11 @@ Future<VideoContinueLibrary> loadVideoContinueLibrary(
       .getAllCollectionScrapeMeta();
   final Future<Map<String, int>> scrapedSeasonsF = db
       .getAllScrapedVideoSeasons();
+  final Future<VideoEpisodeAssignments> directorySeasonsF =
+      VideoEpisodeAssignments.load(db);
   await Future.wait<Object?>(<Future<Object?>>[
     scrapedSeasonsF,
+    directorySeasonsF,
     worksF,
     collectionScrapeMetaF,
     collectionsF,
@@ -644,6 +654,7 @@ Future<VideoContinueLibrary> loadVideoContinueLibrary(
       await collectionScrapeMetaF,
     ),
     scrapedSeasonByUid: await scrapedSeasonsF,
+    directorySeasons: await directorySeasonsF,
   );
 }
 

@@ -12,6 +12,7 @@ import 'package:sqlite3/common.dart' show SqliteException;
 
 import '../../database.dart';
 import '../../database_host_context.dart';
+import '../../db_schema_version.dart';
 import '../../drift_remote_cause.dart';
 import 'i1_audiobook_identity_sql.dart';
 import 'ledger.dart';
@@ -97,7 +98,11 @@ Future<void> runV183Upgrade({
 /// 新装库（`onCreate`）：建受管文件触发器，并把全部 v183 登记项记为完成（新库没有存量
 /// 可搬，段组也展开不出段；口径见 segments.dart 库文档）。
 Future<void> completeV183OnCreate(FushiDatabase db, Migrator migrator) async {
-  await createManagedFileTriggers(db, migrator);
+  await createManagedFileTriggers(
+    db,
+    migrator,
+    schemaVersion: kFushiDbSchemaVersion,
+  );
   await createAudiobookIdentityTriggers(migrator);
   final int now = DateTime.now().millisecondsSinceEpoch;
   await db.transaction(() async {

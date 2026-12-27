@@ -1,7 +1,7 @@
 /// v183 `d2/*` 段：库里的路径值改写成逻辑路径（第 3 批 D2-core，设计
 /// `docs/specs/2026-12-01-batch3-single-migration.md` §3.1「v183 改写规则」、§2.5 序 4）。
 ///
-/// 段组 `d2/paths` 按 [kStoredPathColumns] 展开成每张表一段 `d2/<表>`，再加
+/// 段组 `d2/paths` 按 [storedPathColumnsAt] 展开成每张表一段 `d2/<表>`，再加
 /// `d2/preferences` 与 `d2/profile_settings` 两段（路径类偏好键，`PrefKey.pathShape`），
 /// 各自一个事务。换算只有一份（[buildStoredPathMapper]：本次开库的根表 + 库里定义的根
 /// + 旧根提示），与运行期引擎根注册表同口径。
@@ -62,7 +62,7 @@ const String kD2ProfileSettingsSegmentId = 'd2/profile_settings';
 Future<List<DbSegment>> expandD2Paths(V183SegmentContext ctx) async {
   final Map<String, List<StoredPathColumn>> byTable =
       <String, List<StoredPathColumn>>{};
-  for (final StoredPathColumn column in kStoredPathColumns) {
+  for (final StoredPathColumn column in storedPathColumnsAt(183)) {
     final GeneratedColumn<Object> generated = column.of(ctx.db);
     byTable
         .putIfAbsent(generated.tableName, () => <StoredPathColumn>[])
