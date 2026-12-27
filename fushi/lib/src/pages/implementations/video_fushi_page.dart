@@ -603,7 +603,7 @@ import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfil
     show libraryVideoEpisodeBinding;
 import 'package:fushi_engine/media/video/subtitle/subtitle_directory_match.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
-    show VideoSubtitleTerms, videoSubtitleTerms;
+    show VideoSubtitleTerms, videoSubtitleTerms, videoSubtitleTermsOfTitle;
 import 'package:fushi_asr_subtitles/asr_subtitles.dart'
     show SubtitleSyncDecision, SubtitleSyncDecisionKind;
 import 'package:fushi_engine/media/video/video_duration_probe.dart'

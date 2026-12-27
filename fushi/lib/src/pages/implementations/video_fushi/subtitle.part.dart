@@ -1693,10 +1693,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String? query = _remoteSubtitleSearchQuery(remote);
     if (query == null) return null;
     final String title = remote.info.title;
-    final VideoSubtitleTerms terms = videoSubtitleTerms(
-      title,
-      directorySeason: null,
-    );
+    final VideoSubtitleTerms terms = videoSubtitleTermsOfTitle(title);
     return (
       series: query == parseVideoFilename(title).series ? terms.series : query,
       season: terms.season,
