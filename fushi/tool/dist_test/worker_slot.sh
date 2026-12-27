@@ -186,6 +186,49 @@ runnable() {
   esac
 }
 
+# Cloud-only probes for versions of worker_guest.sh that reproduce project
+# builds. A regular SSH hello never requests them. Keep the probe names
+# distinct from ordinary commands (e.g. the old javac-only JDK check).
+guest_parser() (
+  [ -r "$SCRIPTS/worker_proc.sh" ] || exit 1
+  # shellcheck source=worker_proc.sh
+  . "$SCRIPTS/worker_proc.sh"
+  wp_python >/dev/null
+)
+
+guest_compilers() (
+  # The worker configures Unix Makefiles from scratch. Check compilation
+  # and linking, including headers, not just the names of the compilers.
+  timeout 5 make --version >/dev/null || exit 1
+  local dir
+  dir=$(mktemp -d) || exit 1
+  trap 'rm -f "$dir/c" "$dir/cxx"; rmdir "$dir"' EXIT
+  printf '#include <stdio.h>\nint main(void) { return 0; }\n' |
+    timeout 10 cc -x c -o "$dir/c" - && [ -s "$dir/c" ] &&
+    printf '#include <vector>\nint main() { std::vector<int> v; return v.size(); }\n' |
+      timeout 10 c++ -x c++ -o "$dir/cxx" - && [ -s "$dir/cxx" ]
+)
+
+guest_tool() {
+  local sdks
+  case "$1" in
+    go)
+      GOTOOLCHAIN=local timeout 10 go version &&
+        GOTOOLCHAIN=local timeout 10 go tool compile -V ;;
+    dotnet-sdk)
+      # A runtime-only host can return success with an empty list.
+      sdks=$(timeout 10 dotnet --list-sdks) &&
+        grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+[^[:space:]]* +\[[^]]+\][[:space:]]*$' <<< "$sdks" &&
+        timeout 10 dotnet --version ;;
+    cmake) timeout 5 cmake --version ;;
+    ctest) timeout 5 ctest --version ;;
+    c-cpp) guest_compilers ;;
+    jdk) timeout 10 java -version && timeout 10 javac -version ;;
+    gradle) timeout 15 gradle --offline --no-daemon --version ;;
+    *) return 1 ;;
+  esac
+}
+
 # The installed worker_cache.sh: beside this file, or on a trusted machine
 # (this file on stdin) the scheduler's newest install there.
 start_sweep() {
@@ -211,6 +254,7 @@ start_sweep() {
 if [ "${1:-}" = exes ]; then
   shift
   found=()
+  parser=
   for spec in "$@"; do
     grep -Eq '^[a-z0-9_-]+=(:chrome|[A-Za-z0-9_.,-]+)$' <<< "$spec" ||
       die "bad exes spec '$spec'"
@@ -221,6 +265,16 @@ if [ "${1:-}" = exes ]; then
       continue
     fi
     case "$progs" in
+      .guest-*)
+        if [ -z "$parser" ]; then
+          parser=no
+          guest_parser </dev/null >/dev/null 2>&1 && parser=yes
+        fi
+        if [ "$parser" = yes ] && [ "$progs" = ".$cap" ] &&
+          guest_tool "${cap#guest-}" </dev/null >/dev/null 2>&1; then
+          found+=("$cap")
+        fi
+        continue ;;
       .dir-link) dir_link && found+=("$cap"); continue ;;
       .dpapi) windows_probe "$dpapi_probe" && found+=("$cap"); continue ;;
       .wmi) windows_probe "$wmi_probe" && found+=("$cap"); continue ;;

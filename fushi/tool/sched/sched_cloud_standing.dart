@@ -72,6 +72,8 @@ enum SchedCloudMiss {
 }
 
 /// [SchedCloudMiss], when (of an ask: when it was asked for) and in words.
+/// The words stay the same for as long as the failure does: a later failure in
+/// other words is news ([SchedCloudStanding.next]).
 typedef SchedCloudMissed = ({int atMs, String why, SchedCloudMiss kind});
 
 /// Whether a provider whose machines [missed] is due for another try at
@@ -203,7 +205,7 @@ class SchedCloudStanding {
         lackedMs: lackedMs,
       );
     }
-    if (outage != null || seen.isEmpty) return this;
+    if (seen.isEmpty) return this;
     // Healthy by the machine's record, but not looked for here yet.
     if (seen.any((SchedCloudSight s) => s.healthy || s.arriving)) return this;
     ({int atMs, String why})? last;
@@ -214,6 +216,15 @@ class SchedCloudStanding {
       }
       last = (atMs: m.atMs, why: '${s.node}: ${m.why}');
     }
+    // A later probe can have a different, actionable failure. Retain
+    // when the provider went out, and keep it out until it actually answers.
+    final SchedCloudOutage? previous = outage;
+    if (previous != null &&
+        (last == null ||
+            last.atMs <= previous.sinceMs ||
+            last.why == previous.why)) {
+      return this;
+    }
     if (last == null) {
       if (seen.any((SchedCloudSight s) => s.askable)) return this;
       last = (atMs: nowMs, why: 'none takes work, and none can be asked for');
@@ -221,7 +232,7 @@ class SchedCloudStanding {
     return SchedCloudStanding(
       answeredMs: answeredMs,
       backMs: backMs,
-      outage: (sinceMs: nowMs, why: last.why),
+      outage: (sinceMs: previous?.sinceMs ?? nowMs, why: last.why),
       short: short,
       lackMs: lackMs,
       lackedMs: lackedMs,
@@ -301,7 +312,7 @@ class SchedCloudStandings {
   }
 
   /// Takes what is seen of [p]'s machines now; true when that began or ended
-  /// an outage.
+  /// an outage or changed the reason for it.
   bool see(
     SchedCloudProvider p,
     List<SchedCloudSight> seen, {

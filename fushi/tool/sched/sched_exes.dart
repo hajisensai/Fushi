@@ -22,13 +22,17 @@ import '../test_flow/suite_load_stall.dart' show killProcessTree;
 
 /// The arguments of worker_slot.sh `exes`: `<capability>=<program>,...`
 /// for a PATH lookup, else `<capability>=<probe>` ([DistExeProbe.wire]).
-List<String> schedExeProbeSpecs() => <String>[
+/// Only a cloud worker probes guest toolchains. These probes must never
+/// delay a local daemon's startup or a regular SSH worker's hello.
+List<String> schedExeProbeSpecs({bool cloud = false}) => <String>[
   for (final DistHostExecutable e in kDistHostExecutables)
     switch (e.probe) {
       DistExeProbe.onPath =>
         '${e.capability}=${(e.programs.toList()..sort()).join(',')}',
       _ => '${e.capability}=${e.probe.wire}',
     },
+  if (cloud)
+    for (final String tag in kDistGuestToolTags) '$tag=.$tag',
 ];
 
 /// The PowerShell commands that ask Windows what this session may do: exit 0
@@ -49,6 +53,7 @@ Set<String>? schedExesOf(String? line, {bool shim = false}) {
   if (line == null) return null;
   final Set<String> known = <String>{
     for (final DistHostExecutable e in kDistHostExecutables) e.capability,
+    if (!shim) ...kDistGuestToolTags,
   };
   return <String>{
     for (final String c in line.split(','))
@@ -60,7 +65,8 @@ Set<String>? schedExesOf(String? line, {bool shim = false}) {
 /// [configured] without the host executables (see the file comment).
 Set<String> schedConfiguredCaps(Iterable<String> configured) => <String>{
   for (final String c in configured)
-    if (!kDistHostExecutables.any((DistHostExecutable e) => e.capability == c))
+    if (!kDistGuestToolTags.contains(c) &&
+        !kDistHostExecutables.any((DistHostExecutable e) => e.capability == c))
       c,
 };
 

@@ -384,7 +384,7 @@ kUnscopedListings = <String, UnscopedListing>{
         'Platform.script 求出的 fushi/tool，追不到（列的就是 fushi/tool/sched，本文件经 import '
         '闭包已随它变）；schedSweepBin 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
   ),
-  'fushi/tool/test_flow/dist_snapshot.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/test_flow/dist_snapshot.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/test_flow/heavy_analyze_path.dart': (
     sites: 3,
     reason: _toolRuntime,
@@ -401,6 +401,14 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         '别的仓库的 crates/ 与 cargo 产物目录、调度器状态目录下的 runs/，'
         '不列本仓库的树',
+  ),
+  'fushi/tool/test_flow/heavy_project_consent.dart': (
+    sites: 1,
+    reason: _toolRuntime,
+  ),
+  'fushi/tool/test_flow/heavy_project_tools.dart': (
+    sites: 2,
+    reason: '列的是被检查的外部项目目录（Go 包、.NET 工程，路径运行时给），不是本仓库树',
   ),
   'fushi/tool/test_flow/heavy_result_cache.dart': (
     sites: 1,

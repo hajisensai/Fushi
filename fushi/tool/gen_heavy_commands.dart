@@ -29,9 +29,20 @@ String heavyCommandsJson() {
       if (c.hook) c.toJson()],
     'scripts': <Object?>[for (final HeavyScript s in kHeavyScripts)
       if (s.entry == HeavyScriptEntry.inner && s.kind != null) s.toJson()],
+    'workspace': kHeavyWorkspaceCommands,
+    'endless': <String, Object?>{'tasks': kHeavyEndlessTasks, 'options': kHeavyEndlessOptions},
+    'goals': <String, Object?>{for (final MapEntry<String, HeavyGoalTool> e in kHeavyGoalTools.entries) e.key: e.value.toJson()},
+    'projects': kHeavyProjectCommands,
+    'workspaceScripts': kHeavyWorkspaceScripts.toList()..sort(),
+    'clients': kHeavyDartClients.toList()..sort(),
+    'self': <Object?>[for (final HeavyScript s in kHeavyScripts)
+      if (s.entry == HeavyScriptEntry.self) s.toJson()],
     'guests': <Object?>[for (final HeavyGuestRepo g in kHeavyGuestRepos) g.toJson()],
   })}\n';
 }
+
+String _code(List<String> words) =>
+    words.isEmpty ? '—' : words.map((String s) => '`$s`').join('、');
 
 String heavyCommandsTable() {
   final StringBuffer out = StringBuffer()
@@ -73,12 +84,73 @@ String heavyCommandsTable() {
   }
   out
     ..writeln()
-    ..writeln('| 外部仓库 | 进调度器的命令 | 认仓库的标志文件 |')
+    ..writeln('| 所有项目的本机队列 | 任务（* 为任务名后缀） |')
+    ..writeln('|---|---|');
+  for (final MapEntry<String, List<String>> e
+      in kHeavyWorkspaceCommands.entries) {
+    out.writeln(
+      '| `${e.key}` | ${e.value.isEmpty ? '直接调用' : e.value.map((String s) => '`$s`').join('、')} |',
+    );
+  }
+  out
+    ..writeln()
+    ..writeln('其中不会自己结束的（监听、开发服务器、交互界面）不进队列，照原样直接跑。带数字或 `false` 的选项不算。')
+    ..writeln()
+    ..writeln('| 范围 | 任务名里的词（按 `:`、`-` 切开）或子命令 | 选项 |')
+    ..writeln('|---|---|---|');
+  for (final String key in <String>{
+    ...kHeavyEndlessTasks.keys,
+    ...kHeavyEndlessOptions.keys,
+    ...kHeavyGoalTools.keys,
+  }) {
+    final List<String> tasks = <String>[
+      ...?kHeavyEndlessTasks[key],
+      ...?kHeavyGoalTools[key]?.endless,
+    ];
+    final List<String> options = kHeavyEndlessOptions[key] ?? const <String>[];
+    if (tasks.isEmpty && options.isEmpty) continue;
+    final String scope = switch (key) {
+      '*' => '全部',
+      'script' => '包管理器的脚本',
+      _ => '`$key`',
+    };
+    out.writeln('| $scope | ${_code(tasks)} | ${_code(options)} |');
+  }
+  out.writeln();
+  for (final MapEntry<String, HeavyGoalTool> e in kHeavyGoalTools.entries) {
+    if (e.value.idle.isEmpty) continue;
+    out.writeln(
+      '`${e.key}` 只有 ${_code(e.value.idle)} 这些目标，或带 '
+      '${_code(e.value.idleOptions)} 时，不算重活。',
+    );
+  }
+  out
+    ..writeln()
+    ..writeln(
+      '其他检出的本机构建与检查脚本包括 ${kHeavyWorkspaceScripts.map((String s) => '`$s`').join('、')}。',
+    )
+    ..writeln()
+    ..writeln('| 未登记项目可申请上云的命令 | 仍需通过参数、依赖和快照检查 |')
+    ..writeln('|---|---|');
+  for (final MapEntry<String, List<String>> e
+      in kHeavyProjectCommands.entries) {
+    out.writeln(
+      '| `${e.key}` | ${e.value.isEmpty ? '测试' : e.value.map((String s) => '`$s`').join('、')} |',
+    );
+  }
+  out
+    ..writeln()
+    ..writeln('| 可上云的外部仓库 | 登记的命令 | 认仓库的标志文件 |')
     ..writeln('|---|---|---|');
   for (final HeavyGuestRepo g in kHeavyGuestRepos) {
+    final List<String> commands = <String>[
+      if (g.cargo.isNotEmpty) '`cargo ${g.cargo.join(' / ')}`（带名字过滤的也算）',
+      for (final String s in g.scripts) '`node $s`',
+      for (final String v in g.dart) '`dart $v`',
+      for (final String s in g.npm) '`npm run $s`',
+    ];
     out.writeln(
-      '| ${g.id} | `cargo ${g.cargo.join(' / ')}`（带名字过滤的也算）；'
-      '${g.scripts.map((String s) => '`node $s`').join('、')} | '
+      '| ${g.id} | ${commands.join('、')} | '
       '${g.markers.map((String m) => '`$m`').join('、')} |',
     );
   }
