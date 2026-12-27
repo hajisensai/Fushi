@@ -14,6 +14,22 @@ List<String> releasePathSegments(String name) => name
     .where((String s) => s.trim().isNotEmpty)
     .toList(growable: false);
 
+/// 单根种子的发布目录名（所有 [names] 共享的第一段）；平铺种子返回 null。Extras 镜像时剥掉它，免得
+/// 多出一层 `[Group] Title [1080p]` 噪音目录。
+String? releaseSharedRoot(Iterable<String> names) {
+  String? root;
+  for (final String name in names) {
+    final List<String> segments = releasePathSegments(name);
+    if (segments.length < 2) return null;
+    if (root == null) {
+      root = segments.first;
+    } else if (segments.first != root) {
+      return null;
+    }
+  }
+  return root;
+}
+
 /// 发布组显式划为「非正片」的目录名（归一化后比较，见 [_normalizedSegment]）。
 ///
 /// 只用来判**目录段**，绝不拿这张宽词表去扫文件名：正片文件名天然带 `S3` `BD Rip`
