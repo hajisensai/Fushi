@@ -34,9 +34,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_mining_target.d
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/misc/popup_channel.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/swipe_dismiss_wrapper.dart';
@@ -1081,6 +1079,12 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   }
 
   Widget _buildSourceRegion({required double maxHeight}) {
+    // 禁止套 AnimatedSize / FushiAnimatedSize 逐帧改源文本区高度：下方是同列
+    // Expanded(WebView)，动画期每帧改 BoxConstraints 会向 Android `:popup` 的
+    // TLHC 平台视图（SurfaceAndroidViewController）连发多次 setSize，纹理表面重建
+    // 与 Chromium 排版排队滞后，表现为跳转按钮条消失数秒或分步跳变（反馈 fypA6aWBRE）。
+    // 展开 / 收起一次性切到终态高度，确保下方 WebView 最多只做 1 次 resize。
+    if (_sourceTextCollapsed) return const SizedBox.shrink();
     // key 只随请求代数变：同一原文的新请求（热复用）重建本条以重新露出被点的字；窗口
     // 尺寸变化不重建（本条订阅窗口尺寸自己重排 reveal），免得缩放窗口时逐帧重建整条。
     final Widget source = SourceLookupTextPanel(
@@ -1097,18 +1101,11 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       // 条上的整句与搜索框里的整句都留着，只有高亮跨度跟着挪。
       onLookup: _lookupFromSourceStrip,
     );
-    return FushiAnimatedSize(
-      duration: fushiMotionDuration(context, FushiMotion.short),
-      curve: context.fushiMotion.effectsFast.curve,
-      alignment: Alignment.topCenter,
-      child: _sourceTextCollapsed
-          ? const SizedBox.shrink()
-          : BoundedSourceLookupViewport(
-              controller: _sourceScrollController,
-              maxHeight: maxHeight,
-              scrollKey: const ValueKey<String>('popup_source_scroll'),
-              child: source,
-            ),
+    return BoundedSourceLookupViewport(
+      controller: _sourceScrollController,
+      maxHeight: maxHeight,
+      scrollKey: const ValueKey<String>('popup_source_scroll'),
+      child: source,
     );
   }
 
