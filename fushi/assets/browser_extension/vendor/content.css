@@ -4723,8 +4723,9 @@
 /* ===== 侧边跳转按钮排（MDu3nqGVHc）=====
    上 / 下一个词典 | 上 / 下一个词条 | 到顶 / 到底。平时是边缘的小把手（is-folded），
    点开成细竖条。尺寸由 popup.js 的 __fushiNavLayout 写，这里分三套外观：Material = 实色，Apple = 玻璃，
-   墨水屏 = 黑白实线、无动画。外层只定位，不铺底色、不挡点击；底色画在 ::before 上，命中区可以比看得见
-   的条宽（往弹窗里面外扩 --fushi-nav-bleed-left / -right）。默认在右边，is-left 在左边。 */
+   墨水屏 = 黑白实线、无动画。外层只定位，三套外观都不铺底色、不挡点击（反馈 fypA6aWBRE：铺了就在胶囊
+   两侧露出一条白带）；底色与投影画在 ::before 上，命中区可以比看得见的条宽（往弹窗里面外扩
+   --fushi-nav-bleed-left / -right）。默认在右边，is-left 在左边。 */
 .fushi-nav {
     position: fixed;
     right: var(--fushi-nav-inset, 2px);
@@ -4919,6 +4920,7 @@
 
 .fushi-nav.is-m3e .fushi-nav-pill::before {
     background-color: var(--md-sys-color-secondary-container, var(--surface-container-high));
+    box-shadow: var(--md-sys-elevation-level3);
 }
 
 .fushi-nav.is-apple .fushi-nav-pill {
@@ -4970,6 +4972,7 @@
 .fushi-nav.is-eink .fushi-nav-pill::before {
     background: var(--background-color);
     border: 1px solid var(--text-color);
+    box-shadow: none;
 }
 
 .fushi-nav.is-eink .fushi-nav-btn:where(:not([aria-disabled="true"])):active {

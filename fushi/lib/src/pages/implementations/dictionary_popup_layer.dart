@@ -44,7 +44,6 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
     show dispatchClaimedMouseAction;
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/lookup_refine.dart';
@@ -2257,28 +2256,25 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 结果页上方的一行词块（只在从词块 / 修改框点进来、且查到了的页上画）。
   /// 结构恒定：不画时是零尺寸的 [SizedBox]，下面的 WebView 永远在同一个树深度，
   /// 不会因为这一行的有无而被搬家重建（见 [popupWebViewOverflow] 同一条约束）。
+  ///
+  /// 出现 / 消失一次切到终态高度，不套尺寸动画：同列下方是 Expanded(WebView)，逐帧改
+  /// 高会让 Android 平台视图连发 setSize（BUG-6877）。进场动效由面板里的词块承担
+  /// （`FushiStaggeredEntrance` 只动透明度与位移）。
   Widget _buildRefineBar(BuildContext context) {
     final void Function(String query, String refineSource)? refine =
         onRefineQuery;
-    final bool show =
-        refine != null &&
-        refineSource.trim().isNotEmpty &&
-        _hasRenderableResults;
-    // 关动效时 duration 归零，SDK AnimatedSize 零时长会在布局中自我置脏，走 FushiAnimatedSize。
-    return FushiAnimatedSize(
-      duration: fushiMotionDuration(context, FushiMotion.short),
-      curve: FushiMotion.standard,
-      alignment: Alignment.topCenter,
-      child: show
-          ? LookupRefinePanel(
-              key: const ValueKey<String>('lookup-refine-bar'),
-              source: refineSource.trim(),
-              currentTerm: result?.searchTerm ?? '',
-              onQuery: refine,
-              compact: true,
-              tokenizer: refineTokenizer,
-            )
-          : const SizedBox(width: double.infinity),
+    if (refine == null ||
+        refineSource.trim().isEmpty ||
+        !_hasRenderableResults) {
+      return const SizedBox(width: double.infinity);
+    }
+    return LookupRefinePanel(
+      key: const ValueKey<String>('lookup-refine-bar'),
+      source: refineSource.trim(),
+      currentTerm: result?.searchTerm ?? '',
+      onQuery: refine,
+      compact: true,
+      tokenizer: refineTokenizer,
     );
   }
 

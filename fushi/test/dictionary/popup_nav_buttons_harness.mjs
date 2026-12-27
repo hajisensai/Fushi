@@ -51,7 +51,7 @@ Object.assign(window, ${JSON.stringify(prefs)});
 window.collapsedDictionaryNames = ${JSON.stringify(collapsed)};
 ${host === 'doc' ? `document.documentElement.style.zoom = '${zoom}';` : `
 const host = document.getElementById('fushi-popup-host');
-host.style.cssText = 'position:fixed;left:0;top:0;width:${width / zoom}px;height:${height / zoom}px;overflow-y:auto;zoom:${zoom};background:#fff';
+host.style.cssText = 'position:fixed;left:0;top:0;width:${width / zoom}px;height:${height / zoom}px;overflow-y:auto;zoom:${zoom};background:#fff;--background-color:#fff;--text-color:#222';
 const shadow = host.attachShadow({ mode: 'open' });
 shadow.innerHTML = '<style>' + ${esc(JSON.stringify(css))} + '#entries-container{position:static!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important;zoom:1!important}</style><div id="entries-container" class="${cls}"></div>';
 window.__fushiRoot = shadow;`}
@@ -305,6 +305,57 @@ add('icons-flip', {}, `
 await ready(3); const a = btn('top').innerHTML; d.documentElement.className = 'fushi-apple'; await sleep(80);
 return { changed: a !== btn('top').innerHTML, sf: !!btn('top').querySelector('.fushi-sf-icon') };`,
 (r) => eq(r, { changed: true, sf: true }, 'Apple 字形'));
+
+// 反馈 fypA6aWBRE：外层 .fushi-nav 在三套外观、把手与展开两种形态下都透明且穿透事件（胶囊两侧不留底色带），
+// 只有胶囊接事件。看得见的面在胶囊的 ::before 上：M3E 实色加投影，墨水屏黑白实底加一圈实线、无投影。
+const SKIN_CHECK = `
+await ready(3);
+const look = () => {
+  const b = bar();
+  const p = b.querySelector('.fushi-nav-pill');
+  const bs = w.getComputedStyle(b);
+  const face = w.getComputedStyle(p, '::before');
+  const pr = p.getBoundingClientRect();
+  const y = (pr.top + pr.bottom) / 2;
+  const hit = (x) => { const e = root().elementFromPoint(x, y); return !e ? 'nothing' : p.contains(e) ? 'pill' : b.contains(e) ? 'bar' : 'content'; };
+  return {
+    bar: [bs.backgroundColor, bs.pointerEvents, bs.borderTopWidth, bs.boxShadow],
+    pillPe: w.getComputedStyle(p).pointerEvents,
+    opacity: w.getComputedStyle(p).opacity,
+    bg: face.backgroundColor,
+    border: [face.borderTopWidth, face.borderRightWidth, face.borderBottomWidth, face.borderLeftWidth],
+    shadow: face.boxShadow,
+    room: Math.round(pr.left),
+    hits: [hit(pr.left / 2), hit(pr.left - 4), hit((pr.left + pr.right) / 2)],
+  };
+};
+const folded = look(); await open(); return { folded, open: look() };`;
+const skin = (name, opts, face) => add(name, Object.assign({ width: 420 }, opts), SKIN_CHECK, (r) => {
+  for (const state of ['folded', 'open']) {
+    const s = r[state];
+    eq(s.bar, ['rgba(0, 0, 0, 0)', 'none', '0px', 'none'], `${state}：外层不铺底、不画线、不接事件`);
+    eq(s.pillPe, 'auto', `${state}：胶囊接收点击`);
+    ok(s.room > 40, `${state}：胶囊旁边要有正文才验得出穿透，实际 ${s.room}`);
+    eq(s.hits, ['content', 'content', 'pill'], `${state}：胶囊旁边点到正文，胶囊上点到胶囊`);
+    face(s, state);
+  }
+});
+// 计算值可能是 rgb() 也可能是 color(srgb …)；带透明度的写成 rgba() 或 `/ alpha`。
+const opaque = (c) => !/^rgba|\/|^transparent$/.test(c);
+const m3eFace = (s, state) => {
+  ok(opaque(s.bg), `${state}：M3E 胶囊是不透明实色: ${s.bg}`);
+  ok(s.shadow !== 'none', `${state}：M3E 胶囊带浮动投影`);
+};
+const einkFace = (s, state) => {
+  ok(opaque(s.bg), `${state}：墨水屏胶囊是不透明实底: ${s.bg}`);
+  eq(s.border, ['1px', '1px', '1px', '1px'], `${state}：墨水屏胶囊一圈 1px 实线`);
+  eq([s.shadow, s.opacity], ['none', '1'], `${state}：墨水屏无投影、不半透明`);
+};
+for (const host of ['doc', 'shadow']) {
+  skin(`m3e-floating-pill-${host}`, { host, cls: 'fushi-m3e' }, m3eFace);
+  skin(`apple-floating-pill-${host}`, { host, cls: 'fushi-apple' }, () => {});
+  skin(`eink-solid-pill-${host}`, { host, cls: 'eink' }, einkFace);
+}
 
 const timer = setTimeout(() => { console.error('harness timed out after 170 s'); process.exit(2); }, 170000);
 const driver = await launchChromeDriver();
