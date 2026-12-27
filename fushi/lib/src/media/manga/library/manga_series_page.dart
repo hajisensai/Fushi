@@ -260,6 +260,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   /// 没有」。
   bool _refreshSucceeded = false;
   bool _busy = false;
+
+  /// 正在进行的入库（[_busy] 同时为 true）；这期间到的下载等同一次，见
+  /// [_ensureInLibrary]。
+  Future<void>? _addingToLibrary;
   Object? _fatalError;
   OnlineMangaUnavailable? _refreshError;
   Future<void> Function()? _challengeRetry;
@@ -676,7 +680,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   }
 
   /// 下载任务按 bookKey 记：未入库的作品先入库（与点章开读同一条规则）。返回能不能
-  /// 接着排任务。
+  /// 接着排任务。入库要走网络取封面，途中再点别的章就等同一次入库。
   Future<bool> _ensureInLibrary() async {
     if (_bookKey == null) await _addToLibrary();
     return mounted && _bookKey != null;
@@ -1524,11 +1528,22 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     }
   }
 
-  Future<void> _addToLibrary() async {
+  Future<void> _addToLibrary() {
+    final Future<void>? adding = _addingToLibrary;
+    if (adding != null) return adding;
     final OnlineMangaLibraryService? service = _service;
     final OnlineMangaLibraryEntry? entry = _entry;
-    if (service == null || entry == null || _busy || _row != null) return;
+    if (service == null || entry == null || _busy || _row != null) {
+      return Future<void>.value();
+    }
     setState(() => _busy = true);
+    return _addingToLibrary = _runAddToLibrary(service, entry);
+  }
+
+  Future<void> _runAddToLibrary(
+    OnlineMangaLibraryService service,
+    OnlineMangaLibraryEntry entry,
+  ) async {
     try {
       final EpubBookRow row = await service.add(entry);
       if (!mounted) return;
@@ -1546,6 +1561,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         );
       }
     } finally {
+      _addingToLibrary = null;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -2671,6 +2687,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
               ? null
               : (OnlineMangaChapter chapter) =>
                     unawaited(_enqueueChapter(chapter)),
+          downloadEnabled: !_busy || _addingToLibrary != null,
           onRetryDownload: _bookKey == null
               ? null
               : (OnlineMangaChapter chapter) =>
