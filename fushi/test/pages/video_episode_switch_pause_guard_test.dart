@@ -1,6 +1,7 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// BUG-823 守卫：本地换集前必须先 pause 旧 controller，杜绝过渡期双音轨。
@@ -28,7 +29,14 @@ void main() {
       'await _controller?.pause();',
     );
     final Expression push = callsNamed(local, 'pushReplacement').single;
-    expect((push as MethodInvocation).target?.toSource(), 'navigator');
+    expect(receiverOf(push)?.toSource(), 'navigator');
+    // 暂停必须是换集 try 块的直接语句：放进条件分支或没人等的闭包，双音轨照样回来。
+    final Statement flag = singleStatement(
+      local,
+      '_localEpisodeSwitchInFlight = true;',
+    );
+    final TryStatement guarded = statementsAfter(flag).first as TryStatement;
+    expect(pause.parent, same(guarded.body));
     expect(pause.offset, greaterThan(early.end), reason: '本地暂停应在原地换集早退之后');
     expect(pause.end, lessThan(push.offset), reason: '换页前必须停旧音轨（BUG-823）');
   });

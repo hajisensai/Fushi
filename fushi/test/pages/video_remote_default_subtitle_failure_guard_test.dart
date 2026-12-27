@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/video_fushi/**
+
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,7 +34,11 @@ void main() {
   final TryStatement local = nodesOf<TryStatement>(branch.thenStatement).single;
 
   test('默认字幕下载包在局部 try/catch 里，失败只 debugPrint', () {
-    expect(callsNamed(local.body, 'downloadDefaultSubtitle'), hasLength(1));
+    // 整个分支只下载这一次，而且就在 try 里：try 之外多一次，异常又会冒到外层 catch。
+    expect(
+      callsNamed(branch.thenStatement, 'downloadDefaultSubtitle').single,
+      same(callsNamed(local.body, 'downloadDefaultSubtitle').single),
+    );
     final CatchClause handler = local.catchClauses.single;
     expect(handler.exceptionType?.toSource(), anyOf(isNull, 'Exception'));
     expect(handler.exceptionParameter, isNotNull);
@@ -43,7 +49,13 @@ void main() {
   });
 
   test('字幕失败不置 _failed，只有解析成功才记录本集字幕路径', () {
-    expect(hasAssignment(branch, '_failed', 'true'), isFalse);
+    expect(
+      nodesOf<AssignmentExpression>(
+        branch,
+      ).where((node) => identifiersIn(node.leftHandSide).contains('_failed')),
+      isEmpty,
+      reason: '含 this._failed 等写法',
+    );
     final AssignmentExpression parse = nodesOf<AssignmentExpression>(local.body)
         .singleWhere(
           (node) =>

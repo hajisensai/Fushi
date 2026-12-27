@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/video_fushi/**
+
 /// BUG-4436 页面接线守卫：互联远端视频每一集载入时经
 /// `InterconnectRemotePlaybackSession.startPositionFor` 走与 sweep 同一份三方判定，
 /// 实时上报经同一个会话。播放页依赖 libmpv，widget test 起不来；行为本身由
@@ -8,6 +10,7 @@ library;
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 void main() {
@@ -52,7 +55,7 @@ void main() {
     final AwaitExpression start = choice.thenExpression as AwaitExpression;
     final MethodInvocation call = start.expression as MethodInvocation;
     expect(call.methodName.name, 'startPositionFor');
-    expect(call.target?.toSource(), '_remoteSessionFor(startHost)');
+    expect(receiverOf(call)?.toSource(), '_remoteSessionFor(startHost)');
   });
 
   test('互联分支的实时上报经同一个远端播放会话', () {
@@ -69,6 +72,6 @@ void main() {
     ).singleWhere((node) => node.expression.toSource() == 'reportHost != null');
     final MethodInvocation report =
         callsNamed(branch.thenStatement, 'report').single as MethodInvocation;
-    expect(report.target?.toSource(), '_remoteSessionFor(reportHost)');
+    expect(receiverOf(report)?.toSource(), '_remoteSessionFor(reportHost)');
   });
 }
