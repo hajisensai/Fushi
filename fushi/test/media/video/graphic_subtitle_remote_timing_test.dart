@@ -11,6 +11,8 @@ import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show debugScratchRootOverride, scratchSessionDirectory;
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_track.dart'
     show bitmapSubtitleTrackHeaderPath;
@@ -18,6 +20,7 @@ import 'package:fushi_engine/media/video/bitmap_subtitle/graphic_subtitle_track_
     show readGraphicSubtitleTrackInBackground;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:media_kit/media_kit.dart' show SubtitleTrack;
+import 'package:path/path.dart' as p;
 import '../../helpers/real_until.dart';
 
 /// 远端播放（互联 host / 媒体服务器 / 通用 http / 在线源）的图形字幕逐句时间表。
@@ -743,10 +746,22 @@ void main() {
           containerTrackOrdinal: 1,
         );
 
-    test('互联 host：给 host 整轨来源（按 host 流号 + 集下标下载），绝不退回整片读流', () async {
+    late Directory scratchRoot;
+
+    setUp(() {
+      scratchRoot = Directory.systemTemp.createTempSync('gfx_remote_scratch_');
+      debugScratchRootOverride = scratchRoot;
+    });
+
+    tearDown(() {
+      debugScratchRootOverride = null;
+      if (scratchRoot.existsSync()) {
+        scratchRoot.deleteSync(recursive: true);
+      }
+    });
+
+    test('互联 host：给 host 整轨来源（按 host 流号 + 集下标下载），独占会话目录且放下即整删', () async {
       final _FakeInterconnectClient client = _FakeInterconnectClient();
-      final Directory tmp = Directory.systemTemp.createTempSync('gfx_remote_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
       final GraphicSubtitleTimingInput? input =
           buildRemoteGraphicSubtitleTimingInput(
             client: client,
@@ -754,57 +769,141 @@ void main() {
             track: pgs,
             containerOrdinal: 1,
             episodeIndex: HostEpisodeIndex(3),
-            tempDirectory: () async => tmp,
           );
       expect(input, isA<GraphicSubtitleTimingHostTrack>());
       expect(input!.streamIndex, 1, reason: '播放器选轨用容器内序号');
-      final GraphicSubtitleHostTrackFiles? files =
-          await (input as GraphicSubtitleTimingHostTrack).download();
+      final GraphicSubtitleTimingHostTrack host =
+          input as GraphicSubtitleTimingHostTrack;
+      final GraphicSubtitleHostTrackFiles? files = await host.retain();
       expect(client.calls, <String>[
         'track video/show ep s7 e3',
         'header video/show ep s7 e3',
       ]);
-      expect(files!.payload.readAsBytesSync(), <int>[0x50, 0x47]);
+      expect(files, isNotNull);
+      final Directory workDir = files!.payload.parent;
+      expect(
+        p.dirname(workDir.path),
+        scratchSessionDirectory().path,
+        reason: '落在本进程会话工作目录下（createScratchTemp）',
+      );
+      expect(p.basename(workDir.path), startsWith('fushi_remote_graphic_'));
+      expect(files.payload.readAsBytesSync(), <int>[0x50, 0x47]);
       expect(files.header!.readAsStringSync(), '{"codec":"hdmv_pgs_subtitle"}');
+      host.release();
+      expect(workDir.existsSync(), isFalse, reason: '最后一个持有者放下时连目录一起删');
+      expect(scratchSessionDirectory().listSync(), isEmpty);
     });
 
-    test('轨头取不到（PGS 无轨头 / host 404）→ 只交载荷', () async {
+    test('轨头取不到（PGS 无轨头 / host 404）→ 只交载荷，放下连目录一起删', () async {
       final _FakeInterconnectClient client = _FakeInterconnectClient()
         ..headerFails = true;
-      final Directory tmp = Directory.systemTemp.createTempSync('gfx_remote_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
-      final GraphicSubtitleHostTrackFiles? files =
-          await (buildRemoteGraphicSubtitleTimingInput(
-                    client: client,
-                    videoId: 'v',
-                    track: pgs,
-                    containerOrdinal: 1,
-                    episodeIndex: HostEpisodeIndex.single,
-                    tempDirectory: () async => tmp,
-                  )!
-                  as GraphicSubtitleTimingHostTrack)
-              .download();
+      final GraphicSubtitleTimingHostTrack host =
+          buildRemoteGraphicSubtitleTimingInput(
+                client: client,
+                videoId: 'v',
+                track: pgs,
+                containerOrdinal: 1,
+                episodeIndex: HostEpisodeIndex.single,
+              )!
+              as GraphicSubtitleTimingHostTrack;
+      final GraphicSubtitleHostTrackFiles? files = await host.retain();
+      expect(files, isNotNull);
       expect(files!.header, isNull);
+      final Directory workDir = files.payload.parent;
+      host.release();
+      expect(workDir.existsSync(), isFalse);
     });
 
-    test('载荷下载失败（老 host 无端点）→ null，时间表退回边播边记', () async {
+    test('载荷下载失败（老 host 无端点 / 未落盘）→ null 且立即清掉临时目录不留残留', () async {
       final _FakeInterconnectClient client = _FakeInterconnectClient()
         ..trackFails = true;
-      final Directory tmp = Directory.systemTemp.createTempSync('gfx_remote_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      final GraphicSubtitleTimingHostTrack host =
+          buildRemoteGraphicSubtitleTimingInput(
+                client: client,
+                videoId: 'v',
+                track: pgs,
+                containerOrdinal: 1,
+                episodeIndex: HostEpisodeIndex.single,
+              )!
+              as GraphicSubtitleTimingHostTrack;
+      expect(await host.retain(), isNull);
+      host.release();
+      expect(scratchSessionDirectory().listSync(), isEmpty);
+
+      final _FakeInterconnectClient emptyClient = _FakeInterconnectClient()
+        ..skipWriteTrack = true;
+      final GraphicSubtitleTimingHostTrack emptyHost =
+          buildRemoteGraphicSubtitleTimingInput(
+                client: emptyClient,
+                videoId: 'v',
+                track: pgs,
+                containerOrdinal: 1,
+                episodeIndex: HostEpisodeIndex.single,
+              )!
+              as GraphicSubtitleTimingHostTrack;
+      expect(await emptyHost.retain(), isNull);
+      emptyHost.release();
+      expect(scratchSessionDirectory().listSync(), isEmpty);
+    });
+
+    test('并发两次下载同一条轨：各占独立会话目录、互不截断且各自放下互不影响（BUG-5824）', () async {
+      final Completer<void> firstPaused = Completer<void>();
+      final Completer<void> allowFirstResume = Completer<void>();
+      final _ConcurrentInterconnectClient client =
+          _ConcurrentInterconnectClient(
+            firstPaused: firstPaused,
+            allowFirstResume: allowFirstResume,
+          );
+      final GraphicSubtitleTimingHostTrack first =
+          buildRemoteGraphicSubtitleTimingInput(
+                client: client,
+                videoId: 'same-video',
+                track: pgs,
+                containerOrdinal: 1,
+                episodeIndex: HostEpisodeIndex.single,
+              )!
+              as GraphicSubtitleTimingHostTrack;
+      final GraphicSubtitleTimingHostTrack second =
+          buildRemoteGraphicSubtitleTimingInput(
+                client: client,
+                videoId: 'same-video',
+                track: pgs,
+                containerOrdinal: 1,
+                episodeIndex: HostEpisodeIndex.single,
+              )!
+              as GraphicSubtitleTimingHostTrack;
+
+      final Future<GraphicSubtitleHostTrackFiles?> firstFuture = first.retain();
+      await firstPaused.future;
+      final GraphicSubtitleHostTrackFiles? secondFiles = await second.retain();
+      allowFirstResume.complete();
+      final GraphicSubtitleHostTrackFiles? firstFiles = await firstFuture;
+
+      expect(firstFiles, isNotNull);
+      expect(secondFiles, isNotNull);
+      final Directory firstDir = firstFiles!.payload.parent;
+      final Directory secondDir = secondFiles!.payload.parent;
       expect(
-        await (buildRemoteGraphicSubtitleTimingInput(
-                  client: client,
-                  videoId: 'v',
-                  track: pgs,
-                  containerOrdinal: 1,
-                  episodeIndex: HostEpisodeIndex.single,
-                  tempDirectory: () async => tmp,
-                )!
-                as GraphicSubtitleTimingHostTrack)
-            .download(),
-        isNull,
+        firstDir.path,
+        isNot(secondDir.path),
+        reason: '两次下载各拿一个 createScratchTemp 独占目录',
       );
+      expect(firstFiles.payload.readAsBytesSync(), <int>[1, 2, 3, 4]);
+      expect(secondFiles.payload.readAsBytesSync(), <int>[9, 8]);
+      // 第 2 次先下完载荷所以先拉轨头（run=1），第 1 次恢复后拉轨头（run=2）。
+      expect(secondFiles.header!.readAsStringSync(), '{"run":1}');
+      expect(firstFiles.header!.readAsStringSync(), '{"run":2}');
+
+      // 第一份先放下：只删自己的目录，不伤正在用的第二份。
+      first.release();
+      expect(firstDir.existsSync(), isFalse);
+      expect(secondDir.existsSync(), isTrue);
+      expect(secondFiles.payload.readAsBytesSync(), <int>[9, 8]);
+
+      // 第二份再放下：连目录一起清光。
+      second.release();
+      expect(secondDir.existsSync(), isFalse);
+      expect(scratchSessionDirectory().listSync(), isEmpty);
     });
 
     test('媒体服务器 / URL 流（无整轨回传能力）→ null，交播放器按流地址抽取', () {
@@ -815,7 +914,6 @@ void main() {
           track: pgs,
           containerOrdinal: 1,
           episodeIndex: HostEpisodeIndex.single,
-          tempDirectory: () async => Directory.systemTemp,
         ),
         isNull,
       );
@@ -834,6 +932,7 @@ class _FakeInterconnectClient extends _FakePlainClient
     implements RemoteVideoGraphicSubtitleTrackFetch {
   final List<String> calls = <String>[];
   bool trackFails = false;
+  bool skipWriteTrack = false;
   bool headerFails = false;
 
   @override
@@ -845,6 +944,7 @@ class _FakeInterconnectClient extends _FakePlainClient
   }) async {
     calls.add('track $id s$embeddedStreamIndex e$episodeIndex');
     if (trackFails) throw const HttpException('404');
+    if (skipWriteTrack) return;
     dest.writeAsBytesSync(<int>[0x50, 0x47]);
   }
 
@@ -858,6 +958,49 @@ class _FakeInterconnectClient extends _FakePlainClient
     calls.add('header $id s$embeddedStreamIndex e$episodeIndex');
     if (headerFails) throw const HttpException('404');
     dest.writeAsStringSync('{"codec":"hdmv_pgs_subtitle"}');
+  }
+}
+
+/// 并发两次下载替身：第 1 次写一半暂停，让第 2 次穿插写完，再放行第 1 次写完。
+class _ConcurrentInterconnectClient extends _FakePlainClient
+    implements RemoteVideoGraphicSubtitleTrackFetch {
+  _ConcurrentInterconnectClient({
+    required this.firstPaused,
+    required this.allowFirstResume,
+  });
+
+  final Completer<void> firstPaused;
+  final Completer<void> allowFirstResume;
+  int _trackCalls = 0;
+  int _headerCalls = 0;
+
+  @override
+  Future<void> getRemoteVideoGraphicSubtitleTrack(
+    String id,
+    File dest, {
+    required int embeddedStreamIndex,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
+  }) async {
+    final int run = ++_trackCalls;
+    if (run == 1) {
+      dest.writeAsBytesSync(<int>[1, 2]);
+      firstPaused.complete();
+      await allowFirstResume.future;
+      dest.writeAsBytesSync(<int>[3, 4], mode: FileMode.append);
+      return;
+    }
+    dest.writeAsBytesSync(<int>[9, 8]);
+  }
+
+  @override
+  Future<void> getRemoteVideoGraphicSubtitleTrackHeader(
+    String id,
+    File dest, {
+    required int embeddedStreamIndex,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
+  }) async {
+    final int run = ++_headerCalls;
+    dest.writeAsStringSync('{"run":$run}');
   }
 }
 
