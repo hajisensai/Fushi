@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/lookup/lookup_popup_panel_spec.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
@@ -105,10 +106,10 @@ class _PopupHeaderButtonZonesState extends State<PopupHeaderButtonZones> {
     await WidgetsBinding.instance.endOfFrame;
     final BuildContext? chip = _chipKey(slot).currentContext;
     if (chip == null || !chip.mounted) return;
-    await Scrollable.ensureVisible(
+    await FushiFocusScroll.ensureVisible(
       chip,
       alignment: 0.4,
-      duration: fushiMotionDuration(chip, FushiMotion.short),
+      duration: FushiMotion.short,
       curve: FushiMotion.standard,
     );
   }
@@ -120,23 +121,31 @@ class _PopupHeaderButtonZonesState extends State<PopupHeaderButtonZones> {
     return box.localToGlobal(Offset.zero, ancestor: root) & box.size;
   }
 
-  void _startDrag(String slot, Offset local) {
+  /// 全局坐标 [global] 在本组件里的位置。拖动的两条手势（按下即拖、长按再拖）都直接报指针此刻在
+  /// 哪，不报位移：拖动途中每一步都重建，位移没有可靠的地方累加。
+  Offset? _localOf(Offset global) {
+    final RenderObject? root = context.findRenderObject();
+    return root is RenderBox ? root.globalToLocal(global) : null;
+  }
+
+  void _startDrag(String slot, Offset global) {
     final Rect? rect = _rectOf(_chipKey(slot));
-    if (rect == null) return;
+    final Offset? pointer = _localOf(global);
+    if (rect == null || pointer == null) return;
     setState(() {
       _dragging = slot;
       _selected = null;
-      _grab = local;
+      _grab = pointer - rect.topLeft;
       _chipSize = rect.size;
-      _pointer = rect.topLeft + local;
+      _pointer = pointer;
       _drop = null;
     });
   }
 
-  void _moveDrag(Offset delta) {
+  void _moveDrag(Offset global) {
     final String? slot = _dragging;
-    if (slot == null) return;
-    final Offset pointer = _pointer + delta;
+    final Offset? pointer = _localOf(global);
+    if (slot == null || pointer == null) return;
     setState(() {
       _pointer = pointer;
       _drop = _dropAt(slot, pointer);
@@ -314,7 +323,7 @@ class _PopupHeaderButtonZonesState extends State<PopupHeaderButtonZones> {
           selected: _selected == slot,
           onTap: () =>
               setState(() => _selected = _selected == slot ? null : slot),
-          onDragStart: (Offset local) => _startDrag(slot, local),
+          onDragStart: (Offset global) => _startDrag(slot, global),
           onDragUpdate: _moveDrag,
           onDragEnd: () => _endDrag(commit: true),
           onDragCancel: () => _endDrag(commit: false),
@@ -419,6 +428,8 @@ class _ChipGesture extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
+
+  /// 指针此刻的全局坐标。
   final ValueChanged<Offset> onDragStart;
   final ValueChanged<Offset> onDragUpdate;
   final VoidCallback onDragEnd;
@@ -427,7 +438,6 @@ class _ChipGesture extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Offset last = Offset.zero;
     return Actions(
       actions: <Type, Action<Intent>>{
         ActivateIntent: CallbackAction<ActivateIntent>(
@@ -450,14 +460,10 @@ class _ChipGesture extends StatelessWidget {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onTap,
-              onLongPressStart: (LongPressStartDetails d) {
-                last = Offset.zero;
-                onDragStart(d.localPosition);
-              },
-              onLongPressMoveUpdate: (LongPressMoveUpdateDetails d) {
-                onDragUpdate(d.offsetFromOrigin - last);
-                last = d.offsetFromOrigin;
-              },
+              onLongPressStart: (LongPressStartDetails d) =>
+                  onDragStart(d.globalPosition),
+              onLongPressMoveUpdate: (LongPressMoveUpdateDetails d) =>
+                  onDragUpdate(d.globalPosition),
               onLongPressEnd: (_) => onDragEnd(),
               onLongPressCancel: onDragCancel,
               child: GestureDetector(
@@ -466,8 +472,9 @@ class _ChipGesture extends StatelessWidget {
                   PointerDeviceKind.stylus,
                 },
                 onPanStart: (DragStartDetails d) =>
-                    onDragStart(d.localPosition),
-                onPanUpdate: (DragUpdateDetails d) => onDragUpdate(d.delta),
+                    onDragStart(d.globalPosition),
+                onPanUpdate: (DragUpdateDetails d) =>
+                    onDragUpdate(d.globalPosition),
                 onPanEnd: (_) => onDragEnd(),
                 onPanCancel: onDragCancel,
                 child: SizedBox(
