@@ -440,7 +440,10 @@ void main() {
         // 定稿版式：窄屏第一行是「发现 / 在线源 / 下载」分段，标题在第二行。
         expect(
           e.value.baselineY,
-          greaterThan(shelf.baselineY + m.peersFontSize),
+          inExclusiveRange(
+            shelf.baselineY + m.peersFontSize,
+            shelf.baselineY + m.peersFontSize * 2,
+          ),
           reason: '浏览的标题应在分段下面单独一行\n$table',
         );
       } else {

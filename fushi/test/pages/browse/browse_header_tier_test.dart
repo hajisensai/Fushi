@@ -154,6 +154,22 @@ void main() {
       );
     });
 
+    testWidgets('$skin 宽屏变窄屏：标题字号当帧到位，补间途中不越出', (WidgetTester tester) async {
+      // 窄屏字号恰好放得下、宽屏字号放不下的一组：字号若跟着颜色一起补间，头几帧会溢出。
+      const List<String> long = <String>['视频片', '漫画书', '小说书', '游戏'];
+      await pumpPage(tester, skin: skin, size: kBrowseWide, visible: long);
+      tester.view.physicalSize = kBrowseNarrow * tester.view.devicePixelRatio;
+      for (int i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.takeException(), isNull, reason: '第 $i 帧');
+        expect(
+          tester.getRect(find.text(long.last)).right,
+          lessThanOrEqualTo(kBrowseNarrow.width),
+          reason: '第 $i 帧',
+        );
+      }
+    });
+
     testWidgets('$skin 窄屏：第一行分段 + 动作，大标题换到第二行', (WidgetTester tester) async {
       await pumpPage(tester, skin: skin, size: kBrowseNarrow, badge: 4);
       final Rect tierRect = tester.getRect(tier);
