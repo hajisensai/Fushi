@@ -5530,11 +5530,8 @@ class VideoPlayerController extends ChangeNotifier
         return;
       }
       final int primary = _clockRepresentativeIndex(effectiveMs);
-      // 两拍之间画面可能已经换句。跳句在途时渲染时钟会预显目标句，实际位置仍
-      // 可能在它之后，不能据此提前武装；落地事件会立即按可信位置同步一次。
-      if (!_seekTracker.isInFlight(SeekKind.cue)) {
-        _trackLoopCue(primary, effectiveMs);
-      }
+      // 两拍之间画面可能已经换句。
+      _trackLoopCue(primary, effectiveMs);
       final List<int> nextActive = _activeRenderIndices(primary, effectiveMs);
       if (!_intListEquals(nextActive, _activeCueIndices)) {
         _activeCueIndices = nextActive;
@@ -6957,13 +6954,21 @@ class VideoPlayerController extends ChangeNotifier
   /// 时钟和 tick 使用相同的选句规则。开关未打开时连空白也跟踪，防止在空白里
   /// 打开循环仍追回前句。播放中已选的目标不会因下一句提前上屏或恰好踩在交界
   /// 而转移；暂停逐帧、显式跳走后则跟随新位置。
+  ///
+  /// 跳句（含回绕自己）在途时不武装：代表句已被快照钉在目标句，读到的却还是跳转前的
+  /// 旧位置，它走过句尾不是目标句播完；落地事件会立即按可信位置同步一次。
+  ///
+  /// 武装区间是半开的 `[startMs, endMs)`，与渲染集同口径，也与 [_loopCueToRewind] 的
+  /// `>= endMs` 互斥：停在 endMs 整点的旧位置不会刚回绕完又武装、再扣一次次数（没有
+  /// seek 回报的后端不登记在途记录，只能靠这一条）。
   void _trackLoopCue(int index, int effectiveMs) {
+    if (_seekTracker.isInFlight(SeekKind.cue)) return;
     final AudioCue? playing = _playingLoopCue;
     if (playing != null && effectiveMs >= playing.startMs) return;
     _loopArmedCueIndex =
         index >= 0 &&
             effectiveMs >= _cues[index].startMs &&
-            effectiveMs <= _cues[index].endMs
+            effectiveMs < _cues[index].endMs
         ? index
         : null;
   }
