@@ -1,45 +1,87 @@
 #!/usr/bin/env bash
-# No network, no actual timeout. Exercise the same Bash entry point used by CI.
+# No network, no actual timeout. Run the same functions, shell options and call
+# order as the CI smoke steps, against a real child process standing in for the
+# server.
 set -euo pipefail
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/serve.log" "$tmp/out" "$tmp/err"; rmdir "$tmp"' EXIT
-echo 'fixture startup message' > "$tmp/serve.log"
+trap 'rm -f "$tmp/serve.log" "$tmp/out" "$tmp/err" "$tmp/pid"; rmdir "$tmp"' EXIT
 
-# Stand in for the runner's curl and clock, scoped to each invocation.
-run_probe() (
-  local scenario=$1 pid=$2
-  curl() {
-    [[ " $* " == *' --max-time '* ]] || exit 99
-    if [[ ${!#} == */api/admin/status ]]; then
-      [[ $scenario == ready ]] || return 22
-      echo '{"downloads":{"backend":"embedded"}}'
-    else
-      [[ $scenario != timeout ]]
-    fi
-  }
-  sleep() { SECONDS=$((SECONDS + 31)); }
-  source ./server_smoke_status.sh "$pid" "$tmp/serve.log"
-)
+# Stand in for the runner's curl and clock.
+curl() {
+  [[ " $* " == *' --max-time '* ]] || return 99
+  case " $* " in
+    *'/api/admin/status '*)
+      [[ $scenario != status ]] || return 22
+      echo '{"downloads":{"backend":"embedded"}}' ;;
+    *'/api/admin/models '*)
+      [[ $scenario != models ]] || return 22
+      if [[ $scenario == crash ]]; then
+        # The server dies while handling the request: curl sees an empty reply.
+        kill -SEGV "$(cat "$tmp/pid")"
+        return 52
+      fi
+      echo '{"asr":[]}' ;;
+    *) [[ $scenario != timeout ]] ;;
+  esac
+}
+sleep() { SECONDS=$((SECONDS + 31)); }
+export -f curl sleep
+export tmp
 
-expect_failure() {
-  if run_probe "$1" "$2" > "$tmp/out" 2> "$tmp/err"; then
-    echo "unexpected success: $1" >&2
+step='
+  if [[ $scenario == early ]]; then
+    (echo "fixture startup message"; exit 3) > "$tmp/serve.log" 2>&1 &
+  elif [[ $scenario == silent ]]; then
+    (exec sleep 60) > "$tmp/serve.log" 2>&1 &
+  else
+    (echo "fixture startup message"; exec sleep 60) > "$tmp/serve.log" 2>&1 &
+  fi
+  pid=$!
+  echo "$pid" > "$tmp/pid"
+  source ./server_smoke_status.sh
+  server_smoke_watch "$pid" "$tmp/serve.log"
+  until [[ -s $tmp/serve.log || $scenario == silent ]]; do command sleep 0.05; done
+  if [[ $scenario == early ]]; then while kill -0 "$pid" 2>/dev/null; do command sleep 0.05; done; fi
+  status="$(server_smoke_status)"
+  echo "$status"
+  models="$(server_smoke_get /api/admin/models)"
+  echo "$models"
+  [[ $scenario != criterion && $scenario != silent ]] || { echo "::error::criterion failed"; exit 1; }
+'
+
+run_step() {
+  code=0
+  scenario=$1 bash -euo pipefail -c "$step" > "$tmp/out" 2> "$tmp/err" || code=$?
+  if kill -0 "$(cat "$tmp/pid")" 2>/dev/null; then
+    echo "$1: the server outlived the step" >&2
     exit 1
   fi
-  [[ ! -s $tmp/out ]]
-  grep -Fq "$3" "$tmp/err"
-  grep -Fq "pid=$2, $4" "$tmp/err"
-  grep -Fq 'fixture startup message' "$tmp/err"
 }
 
-run_probe ready "$$" > "$tmp/out" 2> "$tmp/err"
+# expect_failure <scenario> <exit code> <text printed at the failing stage> <state>
+expect_failure() {
+  run_step "$1"
+  if (( code != $2 )) \
+    || ! grep -Fq -- "$3" "$tmp/out" "$tmp/err" \
+    || ! grep -Eq -- "pid=$(cat "$tmp/pid"), $4" "$tmp/err" \
+    || [[ $(grep -Fc "${5:-serve.log | fixture startup message}" "$tmp/err") != 1 ]]; then
+    echo "$1: unexpected diagnostics (exit $code)" >&2
+    cat "$tmp/out" "$tmp/err" >&2
+    exit 1
+  fi
+}
+
+run_step ready
+(( code == 0 ))
 [[ ! -s $tmp/err ]]
-grep -Fxq '{"downloads":{"backend":"embedded"}}' "$tmp/out"
-expect_failure timeout "$$" 'did not become ready' running
-expect_failure status "$$" 'status request failed' running
-(true) &
-child=$!
-wait "$child"
-expect_failure ready "$child" 'exited before admin was ready' exited
-echo 'server smoke: ready, timeout, status failure and early exit passed'
+[[ $(cat "$tmp/out") == $'{"downloads":{"backend":"embedded"}}\n{"asr":[]}' ]]
+expect_failure timeout 1 'did not become ready' 'running'
+expect_failure early 1 'exited before admin was ready' 'exited, exit status 3'
+expect_failure status 22 '/api/admin/status failed' 'running'
+expect_failure models 22 '/api/admin/models failed' 'running'
+# 139 = 128 + SIGSEGV: its own crash, not the stop done by the exit handler.
+expect_failure crash 52 '/api/admin/models failed' '(running|exited), exit status 139'
+expect_failure criterion 1 '::error::criterion failed' 'running'
+expect_failure silent 1 '::error::criterion failed' 'running' 'serve.log is missing or empty'
+echo 'server smoke: every failure keeps its exit code and prints the server log once'
