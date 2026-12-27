@@ -849,6 +849,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.visualizerCast', e, stack);
     }
+    // 读选角表时可能已经退出页面：不再去加载字体。
+    if (!mounted || !_lyrics.mode) return;
     final LyricVisualizerFont? font = await _lyricsVisualizerFont();
     if (!mounted || !_lyrics.mode) return;
     _exitCaret();
@@ -861,7 +863,6 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   Future<LyricVisualizerFont?> _lyricsVisualizerFont() async {
     final String? language = _session.contentLanguage;
     final FontChainLanguage scope = FontChainLanguage.content(language);
-    final TargetPlatform platform = Theme.of(context).platform;
     final List<String> families =
         await AppFontLoader.resolveAndLoadAll(<Map<String, dynamic>>[
           for (final Map<String, dynamic> font
@@ -872,7 +873,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     return LyricVisualizerFont.ofChain(
       contentFontFamilies(
         languageTag: language,
-        platform: platform,
+        platform: defaultTargetPlatform,
         customFamilies: families,
       ),
     );
