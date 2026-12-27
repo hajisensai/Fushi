@@ -1823,6 +1823,7 @@ class FushiFloatingChromeBar extends StatefulWidget {
     this.leading,
     this.trailing,
     this.secondary,
+    this.secondaryInline = false,
     this.titleWrapper,
     this.tier,
     super.key,
@@ -1849,10 +1850,14 @@ class FushiFloatingChromeBar extends StatefulWidget {
   titleWrapper;
 
   /// 二级页签（库页壳当前组的 [LibrarySectionTabs]，不带外层页边 / 对齐）。
-  /// 只在页头大字顶栏里用：宽窗放得下时与页名同一行，否则排在大字行下方；
+  /// 只在页头大字顶栏里用：排在大字行下方（[secondaryInline] 时放得下就同一行）；
   /// 此时嵌套的 `FushiFloatingChromeOverlay(masthead: true)` 不再画自己那份。
   /// 不在页头大字顶栏里时忽略（二级行仍由嵌套 overlay 画）。
   final Widget? secondary;
+
+  /// 宽窗下 [secondary] 跟在一级切换后面排成一行（音乐「在线」的封面网格版式）；连同
+  /// 动作组的保底宽放不下时照旧排到大字行下方。Apple 导航栏与手机不生效。
+  final bool secondaryInline;
   final EdgeInsetsGeometry? padding;
 
   /// 页签胶囊左边的前导（独立 push 进来的页面的返回键，一枚圆胶囊）；与
@@ -2172,6 +2177,7 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                       motionEnabled: fushiMotionEnabled(context),
                       onGeometry: host == null ? null : _onMastheadGeometry,
                       apple: apple,
+                      secondaryInline: widget.secondaryInline,
                       children: <Widget>[
                         leading ?? const SizedBox.shrink(),
                         if (title != null)
@@ -2469,6 +2475,7 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
     required this.motionEnabled,
     required this.onGeometry,
     this.apple = false,
+    this.secondaryInline = false,
     required super.children,
   }) : assert(children.length == _kMastheadSlots);
 
@@ -2479,6 +2486,9 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
 
   /// Apple（Cupertino）导航栏形态（见 [FushiMastheadGeometry.apple]）。
   final bool apple;
+
+  /// 见 [FushiFloatingChromeBar.secondaryInline]。
+  final bool secondaryInline;
 
   /// 第一行挤的时候动作槽至少要留的宽（有这么多就给这么多）。
   final double minActionsExtent;
@@ -2514,6 +2524,7 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
         motionEnabled: motionEnabled,
         onGeometry: onGeometry,
         apple: apple,
+        secondaryInline: secondaryInline,
       );
 
   @override
@@ -2534,7 +2545,8 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
       ..scrollOffset = scrollOffset
       ..motionEnabled = motionEnabled
       ..onGeometry = onGeometry
-      ..apple = apple;
+      ..apple = apple
+      ..secondaryInline = secondaryInline;
   }
 }
 
@@ -2549,6 +2561,9 @@ const int _kSlotSecondary = 6;
 
 /// 页名组与右侧动作组之间至少留的空。
 const double _kMastheadMiddleGap = 20;
+
+/// 一级切换与同行的二级页签之间的空（比页名到一级切换宽，两级读得开）。
+const double _kMastheadInlineGap = 24;
 
 /// 页头里展开的搜索栏的宽（设计稿 `.tb .sr.open`）。
 const double _kMastheadSearchExtent = 320;
@@ -2573,8 +2588,10 @@ class _RenderMastheadLayout extends RenderBox
     required bool motionEnabled,
     required this.onGeometry,
     bool apple = false,
+    bool secondaryInline = false,
   }) : _apple = apple,
        _forceStacked = forceStacked,
+       _secondaryInline = secondaryInline,
        _compact = compact,
        _minActionsExtent = minActionsExtent,
        _textDirection = textDirection,
@@ -2603,6 +2620,17 @@ class _RenderMastheadLayout extends RenderBox
     _forceStacked = value;
     markNeedsLayout();
   }
+
+  bool get secondaryInline => _secondaryInline;
+  bool _secondaryInline;
+  set secondaryInline(bool value) {
+    if (value == _secondaryInline) return;
+    _secondaryInline = value;
+    markNeedsLayout();
+  }
+
+  /// 本次版面二级页签排在了一级切换后面（要求同行且放得下）。
+  bool _inlined = false;
 
   /// Apple 窄窗：上次版面按收起态（小标题居中）分配了动作组的宽。
   bool _appleLaidOutCollapsed = false;
@@ -2801,6 +2829,7 @@ class _RenderMastheadLayout extends RenderBox
     ]) {
       c[slot].layout(loose, parentUsesSize: true);
     }
+    _inlined = false;
     if (_apple) {
       _layoutApple(c, w);
       return;
@@ -2906,6 +2935,14 @@ class _RenderMastheadLayout extends RenderBox
       BoxConstraints(maxWidth: math.max(0.0, actionsMax)),
       parentUsesSize: true,
     );
+    // 动作组已按整段余宽排过（没被挤进「⋯」），剩下的空还放得下二级页签才并行。
+    final double secondaryW = c[_kSlotSecondary].size.width;
+    _inlined =
+        _secondaryInline &&
+        !_compact &&
+        secondaryW > 0 &&
+        c[_kSlotActions].size.width + _kMastheadInlineGap + secondaryW <=
+            actionsMax;
     _finishLayout(c, w);
   }
 
@@ -3040,6 +3077,7 @@ class _RenderMastheadLayout extends RenderBox
         actions: c[_kSlotActions].hasSize ? c[_kSlotActions].size : Size.zero,
         primary: c[_kSlotPrimary].size,
         secondary: c[_kSlotSecondary].size,
+        secondaryInline: _inlined,
         apple: _apple,
       );
 
@@ -3126,7 +3164,14 @@ class _RenderMastheadLayout extends RenderBox
       onCenter(g.actions, 1),
       1,
     );
-    place(_kSlotSecondary, 0, g.secondaryTopAt(p) + g.secondary.height, 1);
+    if (g.secondaryInline) {
+      if (g.switcher.width > 0) {
+        cursor += g.switcher.width * g.switchScaleAt(p) + _kMastheadInlineGap;
+      }
+      place(_kSlotSecondary, cursor, onCenter(g.secondary, 1), 1);
+    } else {
+      place(_kSlotSecondary, 0, g.secondaryTopAt(p) + g.secondary.height, 1);
+    }
     return out;
   }
 

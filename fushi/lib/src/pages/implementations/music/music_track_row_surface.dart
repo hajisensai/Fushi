@@ -43,7 +43,7 @@ import 'package:fushi/src/utils/components/fushi_poster_block.dart'
     show FushiPosterBlock, FushiPosterWatermarkEdge;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show FushiFilledButton;
+    show FushiFilledButton, FushiTextButton;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -125,27 +125,41 @@ enum MusicSectionActionKind {
 /// 音乐推荐 / 主页段标题右侧动作的统一样式（2026-11-13 用户：「播放」与「查看
 /// 全部」样式不统一）：一律是色调胶囊按钮（[FushiFilledButton.tonalIcon]）+ 按压
 /// 缩放。「播放」图标在前，「查看全部」箭头在后（[FushiIcons.chevronRight] 随阅读
-/// 方向镜像）。
+/// 方向镜像）。[quiet]：封面网格版式的推荐页画成文字按钮（2026-12-25 定稿）——同一
+/// 页里两种动作仍是同一种样式。
 Widget musicSectionAction({
   required MusicSectionActionKind kind,
   required String label,
   required VoidCallback? onPressed,
   Key? key,
-}) => FushiPressScale(
-  child: FushiFilledButton.tonalIcon(
-    key: key,
-    onPressed: onPressed,
-    icon: FushiIcon(
-      kind == MusicSectionActionKind.play
-          ? FushiIcons.play
-          : FushiIcons.chevronRight,
-    ),
-    label: Text(label),
-    iconAlignment: kind == MusicSectionActionKind.viewAll
-        ? IconAlignment.end
-        : IconAlignment.start,
-  ),
-);
+  bool quiet = false,
+}) {
+  final Widget icon = FushiIcon(
+    kind == MusicSectionActionKind.play
+        ? FushiIcons.play
+        : FushiIcons.chevronRight,
+  );
+  final IconAlignment alignment = kind == MusicSectionActionKind.viewAll
+      ? IconAlignment.end
+      : IconAlignment.start;
+  return FushiPressScale(
+    child: quiet
+        ? FushiTextButton.icon(
+            key: key,
+            onPressed: onPressed,
+            icon: icon,
+            label: Text(label),
+            iconAlignment: alignment,
+          )
+        : FushiFilledButton.tonalIcon(
+            key: key,
+            onPressed: onPressed,
+            icon: icon,
+            label: Text(label),
+            iconAlignment: alignment,
+          ),
+  );
+}
 
 /// 向曲目行广播「这一行排在曲目色块面板（[MusicTrackGridPanel]）里，面板配色是
 /// [colors]」：行静止时字用面板前景色，悬停 / 焦点 / 按下 / 正在播放时铺一层面板
