@@ -352,23 +352,19 @@ class TtsCast {
   );
 
   /// 某个角色用的声音：本书 → 系列；合声没单独配的用里面第一个配了声音的人；null = 任务默认声音。
-  String? voiceOf(String speaker) => ownAssignment.resolveOver(
-    speaker,
-    speaker == kTtsNarrator ? CastLineKind.narration : CastLineKind.spoken,
-    series,
-    members: castJointMembers(speaker, roster),
-  );
+  String? voiceOf(String speaker) => _locateVoice(speaker)?.voice;
 
-  /// 声音是不是从系列继承来的（本书没设）。
+  /// [voiceOf] 给出的这份声音是不是从系列继承来的。
   bool voiceInherited(String speaker) =>
-      !voices.containsKey(speaker) &&
-      series?.resolve(
-            speaker,
-            speaker == kTtsNarrator
-                ? CastLineKind.narration
-                : CastLineKind.spoken,
-          ) !=
-          null;
+      _locateVoice(speaker)?.fromBase ?? false;
+
+  ({String voice, bool fromBase})? _locateVoice(String speaker) =>
+      ownAssignment.locateOver(
+        speaker,
+        speaker == kTtsNarrator ? CastLineKind.narration : CastLineKind.spoken,
+        series,
+        members: castJointMembers(speaker, roster),
+      );
 
   /// 某个角色的全部头像：系列的在前、只用于本书的在后。
   List<CastAvatar> avatarsOf(String speaker) => <CastAvatar>[
