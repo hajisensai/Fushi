@@ -460,8 +460,6 @@ test/pages/video_discovery_option_row_alignment_guard_test.dart	1
 test/pages/video_discovery_production_wiring_guard_test.dart	2
 test/pages/video_double_click_button_gate_guard_test.dart	1
 test/pages/video_double_tap_seek_guard_test.dart	4
-test/pages/video_embedded_text_extract_cancel_guard_test.dart	2
-test/pages/video_embedded_text_full_load_guard_test.dart	1
 test/pages/video_episode_panel_entries_memo_guard_test.dart	2
 test/pages/video_episode_switch_pause_guard_test.dart	2
 test/pages/video_episode_switch_reentry_guard_test.dart	1
