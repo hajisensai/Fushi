@@ -75,6 +75,12 @@ class MiningDraftSentence {
   );
 }
 
+/// 草稿里前文 / 后文此刻各有几句（见 [MiningSentenceDraft.contextCounts]）。
+typedef SentenceContextCounts = ({int prev, int next});
+
+/// 没有任何上下文句。
+const SentenceContextCounts kNoSentenceContext = (prev: 0, next: 0);
+
 /// 会话级「查词窗口多句合一制卡」草稿缓冲（TODO-393 句子上下文再设计）。
 ///
 /// 数据模型语义（TODO-393 取代 TODO-382 的「单按钮逐句追加」；TODO-405 弹窗 UI 改➕➖
@@ -93,12 +99,6 @@ class MiningDraftSentence {
 /// 三表面（书籍/有声书/视频）共用同一套草稿模型。
 ///
 /// 纯状态容器：不持有任何 UI/平台句柄，可单测。
-/// 草稿里前文 / 后文此刻各有几句（见 [MiningSentenceDraft.contextCounts]）。
-typedef SentenceContextCounts = ({int prev, int next});
-
-/// 没有任何上下文句。
-const SentenceContextCounts kNoSentenceContext = (prev: 0, next: 0);
-
 class MiningSentenceDraft {
   List<MiningDraftSentence> _prev = const <MiningDraftSentence>[];
   List<MiningDraftSentence> _next = const <MiningDraftSentence>[];
