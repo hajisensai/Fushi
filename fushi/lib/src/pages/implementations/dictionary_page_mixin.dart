@@ -877,7 +877,17 @@ mixin DictionaryPageMixin {
     );
   }
 
-  Future<MinePopupResult> onMineEntry(Map<String, String> fields) async {
+  Future<MinePopupResult> onMineEntry(Map<String, String> fields) =>
+      mineTextEntry(fields);
+
+  /// 纯文本制卡（卡图 / 应用外声音按宿主来源补上）。[originalSentenceAudioMissed]：这句本来
+  /// 有原声但没取到（app 内浏览器的视频字幕行、画面受保护），原样写进 [AnkiMiningContext]，
+  /// 不拿合成音顶替（BUG-172）。
+  @protected
+  Future<MinePopupResult> mineTextEntry(
+    Map<String, String> fields, {
+    bool originalSentenceAudioMissed = false,
+  }) async {
     final repo = ref.read(ankiRepositoryProvider);
     MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(fields);
     // 拍板 EuOLprw_dV（选 b）：开了「制卡时框选截图」就先推出框选页，用户框好再制；
@@ -903,7 +913,13 @@ mixin DictionaryPageMixin {
     final ({String path, Directory dir})? audio =
         await _prepareMiningSentenceAudio(repo, overrides);
     try {
-      return await _mineEntryWithCover(repo, fields, cover?.path, audio?.path);
+      return await _mineEntryWithCover(
+        repo,
+        fields,
+        cover?.path,
+        audio?.path,
+        originalSentenceAudioMissed: originalSentenceAudioMissed,
+      );
     } finally {
       if (cover != null) unawaited(deleteScreenOcrCardDir(cover.dir));
       if (audio != null) unawaited(deleteCrossAppAudioDir(audio.dir));
@@ -917,12 +933,14 @@ mixin DictionaryPageMixin {
     Map<String, String> fields, {
     required String? coverPath,
     required String? sentenceAudioPath,
+    bool originalSentenceAudioMissed = false,
   }) {
     final CardSourceLink? sourceLink = miningCardSourceLink;
     return AnkiMiningContext(
       sentence: fields['sentence'] ?? '',
       coverPath: coverPath,
       sentenceAudioPath: sentenceAudioPath,
+      originalSentenceAudioMissed: originalSentenceAudioMissed,
       source: miningSource,
       // 有库内定位（回到出处）时标题取出处的标题；否则取宿主给的来源标题（app 内浏览器
       // = 当前网页标题，其余默认 null）。
@@ -938,12 +956,14 @@ mixin DictionaryPageMixin {
     BaseAnkiRepository repo,
     Map<String, String> fields,
     String? coverPath,
-    String? sentenceAudioPath,
-  ) async {
+    String? sentenceAudioPath, {
+    required bool originalSentenceAudioMissed,
+  }) async {
     final AnkiMiningContext miningContext = _cardMiningContext(
       fields,
       coverPath: coverPath,
       sentenceAudioPath: sentenceAudioPath,
+      originalSentenceAudioMissed: originalSentenceAudioMissed,
     );
     showMinePendingToast(fields);
     final MineOutcome outcome = await repo.mineEntry(

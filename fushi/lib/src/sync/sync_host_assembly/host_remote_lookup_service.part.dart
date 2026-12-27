@@ -21,12 +21,21 @@ class _HostRemoteLookupService
   /// 生效的设置（互联对端 / 未选配置的扩展请求，行为与引入前一致）。
   final ProfileSettingsView? _view;
 
-  /// 替对端 / 扩展制卡、查重、读写出处笔记、在 Anki 中打开用的仓库。
+  /// 替浏览器扩展等无本地制卡链的对端制卡、查重、读写出处笔记、在 Anki 中打开用的仓库。
   BaseAnkiRepository get _miningRepository {
     final ProfileSettingsView? view = _view;
     return view == null
         ? _host.hostMiningAnkiRepository
         : _assembly.hostMiningRepositoryForView(view);
+  }
+
+  /// 替已配对设备落转发卡（`/api/mine/forward`）用的仓库：来源设备已完成例句 TTS 与响度统一，
+  /// 主机跳过媒体制备，避免重复合成与二次重编码。
+  BaseAnkiRepository get _forwardedMiningRepository {
+    final ProfileSettingsView? view = _view;
+    return view == null
+        ? _host.forwardedMiningAnkiRepository
+        : _assembly.forwardedMiningRepositoryForView(view);
   }
 
   @override
@@ -49,6 +58,7 @@ class _HostRemoteLookupService
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
+    bool originalSentenceAudioMissed = false,
   }) async {
     // BUG-2190：扩展弹窗与 app 内同一份 popup.js、同样把外字登记进 fields.dictionaryMedia
     // 并渲染成 <img src="fushi_dict_N.ext">；app 内制卡入口（dictionary_popup_webview /
@@ -59,7 +69,10 @@ class _HostRemoteLookupService
     final BaseAnkiRepository repo = _miningRepository;
     final MineOutcome outcome = await repo.mineEntry(
       rawPayloadJson: jsonEncode(fields),
-      context: AnkiMiningContext(sentence: sentence),
+      context: AnkiMiningContext(
+        sentence: sentence,
+        originalSentenceAudioMissed: originalSentenceAudioMissed,
+      ),
     );
     // TODO-1303：回带诊断 + 失败写错误日志（单一真相：remoteMineResultFromOutcome）。
     return remoteMineResultFromOutcome(outcome);
@@ -101,10 +114,15 @@ class _HostRemoteLookupService
     required Map<String, String> fields,
     required String sentence,
     RemoteMiningTarget? target,
+    bool originalSentenceAudioMissed = false,
   }) async {
     if (_view != null) {
       return RemoteMineLanding(
-        await mineEntry(fields: fields, sentence: sentence),
+        await mineEntry(
+          fields: fields,
+          sentence: sentence,
+          originalSentenceAudioMissed: originalSentenceAudioMissed,
+        ),
       );
     }
     // BUG-2190：外字字节先落缓存（同 [mineEntry]）。
@@ -112,7 +130,11 @@ class _HostRemoteLookupService
     return _assembly.hostRemoteMiningTargets.mine(
       target,
       rawPayloadJson: jsonEncode(fields),
-      context: AnkiMiningContext(sentence: sentence),
+      context: AnkiMiningContext(
+        sentence: sentence,
+        originalSentenceAudioMissed: originalSentenceAudioMissed,
+      ),
+      prepared: false,
     );
   }
 
@@ -125,9 +147,13 @@ class _HostRemoteLookupService
     try {
       return await withMaterializedMiningContext<RemoteMineLanding>(
         payload,
-        (String raw, AnkiMiningContext context) => _assembly
-            .hostRemoteMiningTargets
-            .mine(target, rawPayloadJson: raw, context: context),
+        (String raw, AnkiMiningContext context) =>
+            _assembly.hostRemoteMiningTargets.mine(
+              target,
+              rawPayloadJson: raw,
+              context: context,
+              prepared: true,
+            ),
         // 同 [_withForwardedMiningContext]：客户端搬不来字节的插图由本机词典补齐。
         writeHostDictionaryMedia: writeDictionaryMediaCache,
       );
@@ -203,7 +229,7 @@ class _HostRemoteLookupService
     )
     action,
   ) {
-    final BaseAnkiRepository repo = _miningRepository;
+    final BaseAnkiRepository repo = _forwardedMiningRepository;
     return withMaterializedMiningContext<T>(
       payload,
       (String raw, AnkiMiningContext context) => action(repo, raw, context),

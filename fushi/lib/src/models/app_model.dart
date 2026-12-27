@@ -7498,11 +7498,20 @@ class AppModel
   /// 读 `hostMiningAnkiRepositoryProvider` 的委托，由 main.dart 注入（同上，未注入即装配错误）。
   late final BaseAnkiRepository Function() hostMiningRepositoryReader;
 
-  /// 替**别的设备**制卡的入口（互联主机收转发、浏览器扩展）用的仓库：裸本机后端，
-  /// 但遵守本机挖词目标（目标是 Fushi 复习时落复习）。
+  /// 替浏览器扩展（`/api/mine`）/ 游戏串流等无本地制卡链的对端制卡用的仓库：裸本机后端，
+  /// 走媒体制备（例句 TTS / 响度统一），并遵守本机挖词目标（目标是 Fushi 复习时落复习）。
   @override
   BaseAnkiRepository get hostMiningAnkiRepository =>
       hostMiningRepositoryReader();
+
+  /// 读 `forwardedMiningAnkiRepositoryProvider` 的委托，由 main.dart 注入（未注入即装配错误）。
+  late final BaseAnkiRepository Function() forwardedMiningRepositoryReader;
+
+  /// 互联主机收已配对设备转发卡（`/api/mine/forward`）用的仓库：来源设备已完成媒体制备，
+  /// 跳过例句 TTS 与响度统一，其余与 [hostMiningAnkiRepository] 相同。
+  @override
+  BaseAnkiRepository get forwardedMiningAnkiRepository =>
+      forwardedMiningRepositoryReader();
 
   /// 修复旧版本保存的临时缓存引用后再绑定，主入口与弹窗入口共用。
   Future<void> _prepareLocalAudioForPlayback() async {

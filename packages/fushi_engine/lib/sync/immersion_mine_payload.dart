@@ -24,6 +24,7 @@ class ImmersionMinePayload {
     this.clipSourcePlayurlBody,
     this.clipSourcePart,
     this.screenshotBytes,
+    this.pageOrigin = false,
     this.clipBytes,
     this.clipDurationMs,
     this.clipAnchorMs,
@@ -79,6 +80,10 @@ class ImmersionMinePayload {
   final int? clipSourcePart;
   final Uint8List? screenshotBytes;
 
+  /// true = 查词来自普通网页正文（如框选区域截图），并非视频帧/录屏片段；不按视频来源
+  /// 打标，也不拦例句 TTS 兜底。
+  final bool pageOrigin;
+
   /// TODO-1000：浏览器扩展在播放中录到的字幕片段（webm/mp4 字节，DRM 需关硬件加速才非黑）。
   /// 非空时服务端用 ffmpeg 转 GIF + 抽音频 → 组卡（Netflix 唯一「不回放」的 GIF 路径）。
   final Uint8List? clipBytes;
@@ -122,6 +127,13 @@ class ImmersionMinePayload {
           clipStartMs != null &&
           clipEndMs != null);
 
+  /// 这句出自视频字幕行（请求带着字幕时间）：句子本来有人声，没截到原声时不拿合成音顶替
+  /// （[AnkiMiningContext.originalSentenceAudioMissed]，BUG-172）。取不到解码帧、又没有可裁
+  /// 原始流的站点也会带字幕时间，那种请求 [isImmersion] 为 false、走纯文本落卡，所以与它分开判。
+  bool get fromVideoCue =>
+      !pageOrigin &&
+      (cueStartMs != null || (clipStartMs != null && clipEndMs != null));
+
   static ImmersionMinePayload fromJson(Map<String, dynamic> json) {
     final Object? rawFields = json['fields'];
     if (rawFields is! Map) {
@@ -158,6 +170,7 @@ class ImmersionMinePayload {
       // 截图 / clip 是**可选媒体**：base64 坏了就当没这个媒体（降级到截图/文本卡），
       // 绝不 throw 把整张卡 400 掉——只有 fields 缺失才是真正的坏请求。
       screenshotBytes: _tryDecodeBase64(json['screenshotBase64']),
+      pageOrigin: json['pageOrigin'] == true,
       clipBytes: _tryDecodeBase64(json['clipBase64']),
       clipDurationMs: (json['clipDurationMs'] as num?)?.round(),
       clipAnchorMs: (json['clipAnchorMs'] as num?)?.round(),
