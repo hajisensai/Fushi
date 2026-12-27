@@ -127,6 +127,23 @@ void main() {
       );
     });
 
+    test('样式不直接读主题字重：都经字体换算（fontWeightOr / themeFontWeight / weight）', () {
+      final RegExp raw = RegExp(
+        r'(?<!\.weight\(\s*)\btheme[?!]*\s*\.fontWeight\b',
+      );
+      for (final File f
+          in Directory('lib/src/media/music/lyrics/visualizer/modes')
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where((File f) => f.path.endsWith('.dart'))) {
+        expect(
+          raw.hasMatch(f.readAsStringSync()),
+          isFalse,
+          reason: '${f.path}：Windows 上正文字体是游ゴシック时 400 会画得极细',
+        );
+      }
+    });
+
     test('自己画字的样式都从 context 取字体，不直接读主题的字族', () {
       final Directory modes = Directory(
         'lib/src/media/music/lyrics/visualizer/modes',
@@ -221,19 +238,23 @@ void main() {
         fontWeight: FontWeight.w800,
       );
       expect(
-        LyricVisualizerSubtitleSettings.defaults.applyFont(base, theme),
+        LyricVisualizerSubtitleSettings.defaults.applyFont(
+          base,
+          theme,
+          LyricVisualizerFont.none,
+        ),
         base.copyWith(fontFamily: 'serif', fontWeight: FontWeight.w800),
       );
       expect(
         const LyricVisualizerSubtitleSettings(
           font: LyricVisualizerSubtitleFont.mono,
-        ).applyFont(base, theme),
+        ).applyFont(base, theme, LyricVisualizerFont.none),
         base.copyWith(fontFamily: 'monospace'),
       );
       expect(
         const LyricVisualizerSubtitleSettings(
           font: LyricVisualizerSubtitleFont.sans,
-        ).applyFont(base, theme),
+        ).applyFont(base, theme, LyricVisualizerFont.none),
         base,
       );
     });
