@@ -153,8 +153,13 @@ LyricsCueSelection resolveLyricsCueSelection({
 
 /// 收藏 / 批注只存选中的正文。导出用的 [LyricsCueSelection.normStart]、normEnd
 /// 会扩到整句，不能拿它们直接落库。两端先在可匹配坐标里裁去没选中的字，校对
-/// 真实章文本后再经 [ChapterTextMap] 换算到学习单位。无法唯一定位时不猜。
-({int sectionIndex, int offset, int length})? resolveLyricsStudySelection({
+/// 真实章文本后再经 [ChapterTextMap] 换算到学习单位。
+///
+/// 章号与章内位置分开给：章号来自 cue 本身（片段坐标 / SRT 的 cue→章映射），行身份对得
+/// 上且全在同一章就是已知的；`span` 只在能唯一定位并与正文校对一致时才有，否则为 null，
+/// 不猜。旧载荷、行身份对不上或跨章时连章号也说不清，整体返回 null。
+({int sectionIndex, ({int offset, int length})? span})?
+resolveLyricsStudySelection({
   required LyricsSelectionRows rows,
   required List<AudioCue> window,
   required String text,
@@ -185,13 +190,45 @@ LyricsCueSelection resolveLyricsCueSelection({
   final int section =
       fragment(anchors.first)?.sectionIndex ?? chapterOf(anchors.first);
   if (section < 0) return null;
+  if (anchors.any(
+    (AudioCue cue) =>
+        (fragment(cue)?.sectionIndex ?? chapterOf(cue)) != section,
+  )) {
+    return null;
+  }
   final ChapterTextMap? map = mapFor(section);
   if (map == null) return null;
+  return (
+    sectionIndex: section,
+    span: _lyricsStudySpan(
+      map: map,
+      anchors: anchors,
+      left: left,
+      right: right,
+      before: AudioTextNormalizer.normalize(rows.prefix!),
+      inside: AudioTextNormalizer.normalize(text),
+      after: AudioTextNormalizer.normalize(rows.suffix!),
+    ),
+  );
+}
+
+/// 同一章的 [anchors]（含灰显行外侧的邻句 [left] / [right]）里，选中文字 [inside] 的
+/// 学习单位区间；[before] / [after] 是首尾行里没选中的部分。定不出唯一位置返回 null。
+({int offset, int length})? _lyricsStudySpan({
+  required ChapterTextMap map,
+  required List<AudioCue> anchors,
+  required AudioCue? left,
+  required AudioCue? right,
+  required String before,
+  required String inside,
+  required String after,
+}) {
   int? first;
   int? last;
   for (final AudioCue cue in anchors) {
-    final SubtitleRematchFragment? f = fragment(cue);
-    if ((f?.sectionIndex ?? chapterOf(cue)) != section) return null;
+    final SubtitleRematchFragment? f = SubtitleRematchCodec.tryDecode(
+      cue.textFragmentId,
+    );
     final int start;
     final int end;
     if (f != null) {
@@ -214,9 +251,6 @@ LyricsCueSelection resolveLyricsCueSelection({
     first ??= left == null ? start : end;
     last = identical(cue, right) ? start : end;
   }
-  final String before = AudioTextNormalizer.normalize(rows.prefix!);
-  final String inside = AudioTextNormalizer.normalize(text);
-  final String after = AudioTextNormalizer.normalize(rows.suffix!);
   if (first == null ||
       last == null ||
       last <= first ||
@@ -229,9 +263,5 @@ LyricsCueSelection resolveLyricsCueSelection({
     MatchableOffset(last - after.length),
   );
   if (span == null || span.length <= 0) return null;
-  return (
-    sectionIndex: section,
-    offset: span.offset.value,
-    length: span.length,
-  );
+  return (offset: span.offset.value, length: span.length);
 }
