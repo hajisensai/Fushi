@@ -184,6 +184,7 @@ void main() {
       );
       expect(chain, isNotEmpty);
       expect(html, contains('body { font-family: $_vp$chain; }'));
+      expect(html, contains('local("Yu Gothic Medium")'));
       final String bodyFont = RegExp(
         r'body \{ font-family: ([^;]*); \}',
       ).firstMatch(html)!.group(1)!;
