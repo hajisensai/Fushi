@@ -10,6 +10,7 @@ import 'package:fushi/src/media/audiobook/live_transcript.dart';
 import 'package:fushi/src/media/audiobook/live_transcript_reader.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_silence.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_asr_core/asr_core.dart';
 
 import 'helpers/focus_driver.dart';
@@ -87,7 +88,7 @@ void main() {
           cueCount: 2,
           segmentCount: 2,
           totalMs: 30000,
-          fileDurationsMs: <int>[30000],
+          fileDurationsMs: const <int>[30000],
         ),
       );
       await until(
@@ -96,6 +97,14 @@ void main() {
       );
       expect(view().active, 1);
       expect(view().cues[1].text, 'Two');
+      // 键盘 / 手柄点句：焦点落到第一句，确认后从它的开头播。
+      final Finder first = find.ancestor(
+        of: find.text('One'),
+        matching: find.byType(FushiListItem),
+      );
+      expect(await driver.focusWidget(first), isTrue);
+      await driver.activate();
+      await until(() => view().active == 0, 'jumped to the focused line');
       final Finder close = find.byWidgetPredicate(
         (Widget w) => w is FushiIconButton && w.tooltip == t.dialog_close,
       );

@@ -58,7 +58,7 @@ void main() {
         cueCount: 2,
         segmentCount: 3,
         totalMs: 3000,
-        fileDurationsMs: <int>[2000, 1000],
+        fileDurationsMs: const <int>[2000, 1000],
       ),
     );
     await cursor.refresh(live);
@@ -66,6 +66,27 @@ void main() {
     expect(cursor.cues[cursor.active(1, 100)].text, '乙');
     expect(cursor.active(1, 900), -1);
     expect(cursor.cues.length, 2);
+  });
+
+  test('按时刻找句子：跨文件、句间空白、早于首句与空稿都有落点', () {
+    AsrCue cue(int file, int ms) => AsrCue(
+      audioFileIndex: file,
+      startMs: ms,
+      endMs: ms + 900,
+      text: '$file/$ms',
+    );
+    final List<AsrCue> cues = <AsrCue>[
+      cue(0, 500),
+      cue(0, 2000),
+      cue(1, 500),
+      cue(1, 2000),
+    ];
+    expect(transcriptIndexAt(cues, 0, 2000), 1);
+    expect(transcriptIndexAt(cues, 0, 9000), 1);
+    expect(transcriptIndexAt(cues, 1, 1500), 2);
+    expect(transcriptIndexAt(cues, 1, 0), 1);
+    expect(transcriptIndexAt(cues, 0, 0), 0);
+    expect(transcriptIndexAt(const <AsrCue>[], 3, 100), 0);
   });
 
   test('取消后不读下一轮重写的断点', () async {
@@ -96,6 +117,7 @@ void main() {
           cues: cues,
           active: 4000,
           anchor: 4000,
+          follow: true,
           onBrowse: () {},
           onSeek: (AsrCue c) => selected = c,
         ),
