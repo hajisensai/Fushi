@@ -12,18 +12,43 @@
 // Installed together with subagent_wait_slice.mjs, which refuses the polling this replaces:
 //   node tool/claude_hooks/subagent_wait_slice.mjs --install
 
-import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /**
- * One wait. Claude Code kills a subagent that shows no progress for 600 s ("Agent stalled"), and a hook that waits is no
- * progress; a subagent's prompt cache lives 5 minutes. So hand control back before both: the agent answers with one word
- * and is held again.
+ * One wait: until the command ends, at most an hour. Then the agent looks once whether the command hangs, and is held
+ * again. It used to be 270 s, to keep the 5-minute prompt cache warm: that woke every waiting agent every 4.5 minutes to
+ * say one word (1088 times in three days). The owner chose silence (2026-12-25) over the cache it saves: about 4 % more
+ * subagent quota, by those three days.
  */
-export const HOLD_MS = 270 * 1000;
+export const HOLD_MS = 60 * 60 * 1000;
+
+/**
+ * Claude Code kills a subagent that shows no progress for this long ("Agent stalled", 600 s unless set), and a hook that
+ * waits is no progress. --install raises it above [HOLD_MS].
+ */
+export const STALL_ENV = 'CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS';
+
+/** The flag --install registers together with a hook timeout above [HOLD_MS]. */
+export const FULL_HOLD_FLAG = '--full-hold';
+
+/**
+ * How long this process may wait. An agent that was running when --install changed the limits may still have the old hook
+ * timeout (330 s) and stall limit (600 s): there it has to hand control back before both, or the agent is cut off.
+ * @param {string[]} args
+ * @param {Record<string, string | undefined>} env
+ * @param {string} transcript The agent's.
+ * @param {string} settingsBackup Written by --install each time it changes the settings, so its time is that of the change.
+ */
+export function holdLimit(args, env, transcript, settingsBackup) {
+  const began = Date.parse(/"timestamp":\s*"([^"]+)"/.exec(transcript)?.[1] ?? '');
+  const raised = statSync(settingsBackup, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  return args.includes(FULL_HOLD_FLAG) && Number(env[STALL_ENV]) > HOLD_MS && began > raised ? HOLD_MS : 270 * 1000;
+}
+
 const POLL_MS = 1000;
 
 /** Where Claude Code keeps its task outputs: `<temp>/claude[-uid]/<project>/<session>/tasks/`. */
@@ -49,6 +74,11 @@ export function taskOutput(id, file) {
       /^[0-9a-f-]{36}$/i.test(inside[2]) && inside[3] === 'tasks' && inside[4] === `${id}.output`) return full;
   }
   return null;
+}
+
+/** What a tool_result block says. */
+function resultText(block) {
+  return typeof block.content === 'string' ? block.content : (block.content ?? []).map((part) => part?.text ?? '').join('\n');
 }
 
 const LAUNCH = String.raw`Command (?:running in background with ID: (\w+)|[^\n]*?moved to the background \(ID: (\w+)\)[^\n]*?)\. Output is being written to: ([^\n]+?\.output)\.`;
@@ -82,9 +112,7 @@ export function launched(transcript, running = new Set()) {
         shells.set(block.id, block.input);
       }
       if (row.type !== 'user' || block?.type !== 'tool_result' || !shells.has(block.tool_use_id)) continue;
-      const text = typeof block.content === 'string'
-        ? block.content
-        : (block.content ?? []).map((part) => part?.text ?? '').join('\n');
+      const text = resultText(block);
       const first = new RegExp(`^${LAUNCH}`).exec(text);
       // "running in background" is only ever said to a call that asked for it.
       const asked = first !== null && (first[1] === undefined || shells.get(block.tool_use_id)?.run_in_background === true);
@@ -149,6 +177,115 @@ export function handedIn(transcript) {
   return false;
 }
 
+/** The time of the last thing the agent was told: whatever was sent to it later, it has not seen. */
+function lastHeard(transcript) {
+  for (const line of transcript.trimEnd().split('\n').reverse()) {
+    if (!line.includes('"user"')) continue;
+    try {
+      const row = JSON.parse(line);
+      if (row.type === 'user' && row.timestamp) return Date.parse(row.timestamp);
+    } catch {
+      continue; // half written
+    }
+  }
+  return Date.now();
+}
+
+/**
+ * Whether the text of a SendMessage result says that the message went to agent [id]. Claude Code names there the agent it
+ * found (`pin.id`). What the sender wrote as `to` does not tell: an id, a name, a name with a [ref], or a name that a
+ * newer agent has taken since. A message that was refused has no such receipt.
+ */
+function reached(text, id) {
+  try {
+    const receipt = JSON.parse(text);
+    return receipt?.success === true && receipt.pin?.id === id;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads transcript [file] as it grows. Each call tells whether what was added holds a message to agent [id] after [since].
+ * @param {string} file
+ * @param {string} id
+ * @param {number} since
+ * @returns {() => boolean}
+ */
+function sentFrom(file, id, since) {
+  let at = -1;
+  let rest = Buffer.alloc(0);
+  /** SendMessage calls whose result has not been read yet. */
+  const calls = new Set();
+  const sent = (/** @type {string} */ line) => {
+    if (!line.includes('"SendMessage"') && !(calls.size > 0 && line.includes('"tool_result"'))) return false;
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      return false; // the start of the first line read may be missing
+    }
+    const content = row?.message?.content;
+    if (!Array.isArray(content)) return false;
+    let found = false;
+    for (const block of content) {
+      if (row.type === 'assistant' && block?.type === 'tool_use' && block.name === 'SendMessage') calls.add(block.id);
+      if (row.type !== 'user' || block?.type !== 'tool_result' || !calls.delete(block.tool_use_id)) continue;
+      if (Date.parse(row.timestamp) > since && reached(resultText(block), id)) found = true;
+    }
+    return found;
+  };
+  return () => {
+    const now = statSync(file, { throwIfNoEntry: false });
+    // Untouched since then (a second for a file system's coarser clock): most agents of a long session are long done.
+    if (now === undefined || now.size <= at || now.mtimeMs < since - 1000) return false;
+    let fd;
+    try {
+      fd = openSync(file, 'r');
+    } catch {
+      return false;
+    }
+    try {
+      const size = fstatSync(fd).size;
+      if (at === -1) at = Math.max(0, size - 4 * 1024 * 1024); // the turn that may have sent it, not a whole history
+      const added = Buffer.alloc(size - at);
+      const got = readSync(fd, added, 0, added.length, at);
+      at += got;
+      const lines = Buffer.concat([rest, added.subarray(0, got)]);
+      const end = lines.lastIndexOf(10) + 1;
+      rest = lines.subarray(end);
+      return lines.subarray(0, end).toString('utf8').split('\n').filter(sent).length > 0; // every line: calls are kept
+    } finally {
+      closeSync(fd);
+    }
+  };
+}
+
+/**
+ * Tells whether anyone has sent agent [id] a message after [since]. Such a message reaches the agent only when it goes on,
+ * so a long wait would sit on it. The sender's transcript has it: that of the main conversation ([main]), or that of
+ * another agent of the session, which lies next to the agent's [own].
+ * @param {string | undefined} main
+ * @param {string} own
+ * @param {string} id
+ * @param {number} since
+ * @returns {() => boolean}
+ */
+export function messageWatch(main, own, id, since) {
+  /** @type {Map<string, () => boolean>} */
+  const senders = new Map();
+  return () => {
+    const agents = readdirSync(path.dirname(own))
+      .filter((name) => /^agent-[\w-]+\.jsonl$/.test(name) && name !== path.basename(own))
+      .map((name) => path.join(path.dirname(own), name));
+    for (const file of main ? [main, ...agents] : agents) {
+      if (!senders.has(file)) senders.set(file, sentFrom(file, id, since));
+      if (senders.get(file)()) return true;
+    }
+    return false;
+  };
+}
+
 /** What to answer: null lets the agent stop, a string keeps it going. */
 export async function hold(payload, { holdMs = HOLD_MS, pollMs = POLL_MS } = {}) {
   if (typeof payload?.agent_id !== 'string' || !Array.isArray(payload.background_tasks)) return null;
@@ -168,13 +305,22 @@ export async function hold(payload, { holdMs = HOLD_MS, pollMs = POLL_MS } = {})
   const own = running.filter((t) => files.has(t.id) && existsSync(files.get(t.id)));
   if (own.length === 0) return null;
 
+  const ids = own.map((t) => t.id).join('、');
+  const messaged = messageWatch(payload.transcript_path, payload.agent_transcript_path, payload.agent_id, lastHeard(transcript));
   const until = Date.now() + holdMs;
   for (;;) {
     const done = own.map((t) => t.id).filter((id) => ending(files.get(id)) !== null);
     if (done.length > 0) return told(done);
+    if (messaged()) {
+      // Claude Code hands a queued message over after a tool call, not when a stop is blocked.
+      return '有新消息发给你，正文要等你调用一次工具后才送到：先用 Bash 跑一次 `date`，再按消息办。' +
+        `后台命令 ${ids} 仍在运行，办完直接结束本轮，会继续替你等。`;
+    }
     if (Date.now() >= until) {
-      return `后台命令 ${own.map((t) => t.id).join('、')} 仍在运行，会继续替你等：只回「续等」两个字结束本轮，不调用工具、不写进度。` +
-        '只有它已远超预期时长时，才看一眼输出是否卡死。';
+      return holdMs < HOLD_MS
+        ? `后台命令 ${ids} 仍在运行，会继续替你等：只回「续等」两个字结束本轮，不调用工具、不写进度。`
+        : `后台命令 ${ids} 已等满 1 小时仍在运行：看一次它的输出和进程，判断是否卡死。` +
+          '还在推进就直接结束本轮，会继续替你等；卡死就停掉它，查明原因再处理。';
     }
     await sleep(pollMs);
   }
@@ -185,7 +331,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for await (const chunk of process.stdin) raw += chunk;
   let reason = null;
   try {
-    reason = await hold(JSON.parse(raw));
+    const payload = JSON.parse(raw);
+    const transcript = existsSync(payload.agent_transcript_path ?? '') ? readFileSync(payload.agent_transcript_path, 'utf8') : '';
+    const backup = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'settings.json.bak-subagent-wait-slice');
+    reason = await hold(payload, { holdMs: holdLimit(process.argv, process.env, transcript, backup) });
   } catch (error) {
     process.stderr.write(`subagent_hold_stop: ${error?.message}\n`); // never keep an agent from stopping over our own fault
   }

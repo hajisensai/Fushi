@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-import { ending, hold, launched, taskOutput } from './subagent_hold_stop.mjs';
+import { ending, FULL_HOLD_FLAG, hold, HOLD_MS, holdLimit, launched, STALL_ENV, taskOutput } from './subagent_hold_stop.mjs';
 
 const SESSION = '00000000-0000-4000-8000-000000000000';
 const root = mkdtempSync(path.join(os.tmpdir(), 'hold-'));
@@ -84,6 +84,100 @@ test('a workflow agent that handed in its structured result is not held; one tha
 test('gives control back when the hold runs out', async (t) => {
   const { payload } = scene(t, ['b1']);
   assert.match(await hold(payload(['b1']), { holdMs: 50, pollMs: 10 }), /仍在运行/);
+});
+
+test('waits the full hour only where the session allows it', async (t) => {
+  const env = { [STALL_ENV]: String(HOLD_MS + 1) };
+  const args = ['node', FULL_HOLD_FLAG];
+  const backup = path.join(root, 'settings.bak');
+  const began = (/** @type {number} */ offset) => JSON.stringify({ type: 'user', timestamp: new Date(Date.now() + offset).toISOString() });
+  assert.equal(holdLimit(args, env, began(0), backup), HOLD_MS); // never changed by an install
+  writeFileSync(backup, '{}');
+  assert.equal(holdLimit(args, env, began(60000), backup), HOLD_MS);
+  assert.equal(holdLimit(args, env, began(-60000), backup), 270000); // was running when the limits were raised
+  assert.equal(holdLimit(['node'], env, began(60000), backup), 270000); // hook timeout still 330 s
+  assert.equal(holdLimit(args, {}, began(60000), backup), 270000); // killed as stalled at 600 s
+  const { payload } = scene(t, ['b1']);
+  t.mock.timers.enable({ apis: ['Date'] });
+  const answer = hold(payload(['b1']), { holdMs: HOLD_MS, pollMs: 10 });
+  let reason = null;
+  answer.then((r) => { reason = r; });
+  t.mock.timers.tick(HOLD_MS - 1000);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(reason, null);
+  t.mock.timers.tick(1000);
+  assert.match(await answer, /判断是否卡死/);
+});
+
+const at = (/** @type {number} */ s) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
+let calls = 0;
+/** A call and its result as Claude Code records them, two transcript lines. */
+const recorded = (/** @type {number} */ s, /** @type {string} */ name, /** @type {object} */ input, /** @type {string} */ text) => {
+  const id = `s${calls++}`;
+  return `${JSON.stringify({ type: 'assistant', timestamp: at(s), message: { content: [{ type: 'tool_use', id, name, input }] } })}\n` +
+    JSON.stringify({ type: 'user', timestamp: at(s), message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }] } });
+};
+/** What SendMessage answers once it has found the agent: `pin.id` is that agent, whatever `to` said. */
+const receipt = (/** @type {string} */ id, name = id) => JSON.stringify({ success: true,
+  message: `Message queued for delivery to ${name} at its next tool round.`, pin: { id, name, ref: '6fc3c1' } });
+const send = (/** @type {string} */ to, /** @type {number} */ s, reached = to, message = 'x') =>
+  recorded(s, 'SendMessage', { to, message }, receipt(reached, to));
+const told = (/** @type {string} */ transcript, /** @type {number} */ s) => appendFileSync(transcript,
+  `\n${JSON.stringify({ type: 'user', timestamp: at(s), message: { content: 'x' } })}\n`);
+
+test('a message from the main conversation ends the wait, once', async (t) => {
+  const { dir, payload, transcript } = scene(t, ['b1']);
+  const main = path.join(dir, 'main.jsonl');
+  told(transcript, 10);
+  writeFileSync(main, `${send('a1', 5)}\n${send('a2', 20)}\n`); // heard already; for another agent
+  const ask = () => hold({ ...payload(['b1']), transcript_path: main }, { holdMs: 300, pollMs: 10 });
+  assert.match(await ask(), /仍在运行，会继续/);
+  const waiting = ask();
+  const lines = send('a1', 30);
+  appendFileSync(main, lines.slice(0, -40)); // written in two parts
+  await new Promise((r) => setTimeout(r, 50));
+  appendFileSync(main, `${lines.slice(-40)}\n`);
+  assert.match(await waiting, /新消息/);
+  assert.match(await ask(), /新消息/); // sent before this wait began, still unheard
+  told(transcript, 40);
+  assert.match(await ask(), /仍在运行，会继续/);
+});
+
+test('a message counts for the agent it reached, however it was addressed', async (t) => {
+  const { dir, payload, transcript } = scene(t, ['b1']);
+  told(transcript, 10);
+  const main = path.join(dir, 'main.jsonl');
+  const ask = (/** @type {string} */ lines) => {
+    writeFileSync(main, `${lines}\n`);
+    return hold({ ...payload(['b1']), transcript_path: main }, { holdMs: 50, pollMs: 10 });
+  };
+  for (const to of ['a1', 'fix-kavita', 'fix-kavita [6fc3c1]']) assert.match(await ask(send(to, 20, 'a1')), /新消息/, to);
+  const refused = JSON.stringify({ success: false, message: 'Agent "a1" could not be resumed: it takes no messages.' });
+  for (const [what, lines] of [
+    ['another name', send('fix-komga', 20, 'a2')],
+    ['the name, since taken by a newer agent', send('fix-kavita', 20, 'a2')],
+    ['only named in the text', send('fix-komga', 20, 'a2', `tell fix-kavita (a1): ${receipt('a1')}`)],
+    ['never delivered', recorded(20, 'SendMessage', { to: 'a1', message: 'x' }, refused)],
+    ['a receipt some command printed', recorded(20, 'Bash', { command: 'cat log' }, receipt('a1'))],
+  ]) assert.match(await ask(lines), /仍在运行，会继续/, what);
+});
+
+test('a message from another agent ends the wait: its sender keeps it in its own transcript', async (t) => {
+  const { dir, payload, transcript } = scene(t, ['b1']);
+  told(transcript, 10);
+  const main = path.join(dir, 'main.jsonl');
+  writeFileSync(main, '');
+  const ask = () => hold({ ...payload(['b1']), transcript_path: main }, { holdMs: 300, pollMs: 10 });
+  const parent = path.join(dir, 'agent-a0.jsonl');
+  writeFileSync(parent, `${send('a2', 20)}\n`);
+  assert.match(await ask(), /仍在运行，会继续/);
+  const waiting = ask();
+  await new Promise((r) => setTimeout(r, 50));
+  appendFileSync(parent, `${send('fix-kavita', 30, 'a1')}\n`);
+  assert.match(await waiting, /新消息/);
+  rmSync(parent);
+  writeFileSync(path.join(dir, 'agent-a3.jsonl'), `${send('fix-kavita', 30, 'a1')}\n`); // one started during the wait
+  assert.match(await ask(), /新消息/);
 });
 
 test('an ending only at the very end; an id only from a launch', (t) => {
