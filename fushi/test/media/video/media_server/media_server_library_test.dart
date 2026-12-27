@@ -576,6 +576,19 @@ void main() {
     ]);
     expect(launch.startIndex, 1);
     expect(launch.info.id, 'e2');
+    // wM3vFDboGz：每一集都带自己的封面地址，不只起播那一集；多出来的几集不发请求
+    // （上面钉着详情只取一次）。
+    expect(launch.members.map((RemoteVideoInfo i) => i.coverUrl), <String?>[
+      for (final String id in <String>['e1', 'e2', 'e3'])
+        browser.coverUrl(
+          MediaServerItem(
+            id: id,
+            name: id,
+            type: MediaServerItemType.episode,
+            hasCover: true,
+          ),
+        ),
+    ]);
 
     await expectLater(
       buildMediaServerLaunch(

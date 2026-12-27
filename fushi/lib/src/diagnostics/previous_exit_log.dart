@@ -9,7 +9,8 @@
 // - 全平台：本模块自己的会话标记（`session_marker.json`）。启动时写入、每次生命周期
 //   变化同步覆写、正常退出（`exitApp` / `detached`）时标 clean；下次启动发现上次没
 //   标 clean，就记一条「上次未正常退出」+ 最后的生命周期状态与内存压力时刻——API < 30
-//   的 Android（没有 ApplicationExitInfo）靠的就是它。标记里还滚动保留最近几次内存采样
+//   的 Android（没有 ApplicationExitInfo）靠的就是它。Windows 上按程序路径各用一份
+//   （[windowsSessionMarkerFileName]）。标记里还滚动保留最近几次内存采样
 //   （[PreviousExitLog.startMemorySampling]：进程 RSS + 各子系统探针），不在任何长活动
 //   里的前台内存耗尽闪退（BUG-4075 `Eg5thU2wox`）也留得下崩前的内存曲线。
 // - Android 11+：`ActivityManager.getHistoricalProcessExitReasons`（原生
@@ -34,6 +35,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/diagnostics/diag_channels.dart';
@@ -478,6 +480,36 @@ class SessionMarker {
     } on FileSystemException catch (e) {
       debugPrint('[PreviousExitLog] session marker write failed: $e');
     }
+  }
+}
+
+/// Windows 程序路径的比对形式：不分大小写、不分正反斜杠。
+String _normalizeWindowsExePath(String path) =>
+    path.trim().replaceAll('/', r'\').toLowerCase();
+
+/// [exePath] 这份程序自己的会话标记文件名（BUG-6502）。没用测试根隔离的开发构建与安装版
+/// 共用同一个诊断目录，标记共用一份时，后启动的那份会把别人的会话当成自己的「上次进程」：
+/// 开发构建崩了，安装版报闪退。「上次怎么没的」其余证据（事件日志、会话结束记录）都按标记里
+/// 的 pid 认领，标记分开了它们也就跟着分开。
+///
+/// 只有 Windows 这样分：macOS 的 App Translocation、Linux 的 AppImage 每次启动路径都不同，
+/// 按路径分会找不到自己的上次会话。文件名只带路径的哈希（路径含用户名）。
+String windowsSessionMarkerFileName(String exePath) {
+  final String digest = sha256
+      .convert(utf8.encode(_normalizeWindowsExePath(exePath)))
+      .toString();
+  return 'session_marker_${digest.substring(0, 16)}.json';
+}
+
+/// 旧版各份程序共用的 [shared] 改名成这份程序自己的 [own]：升级后第一次启动仍判得出升级前
+/// 那次是怎么没的。旧标记里没有写是哪份程序，改名保证它只被认领一次；已经有自己的标记时不碰
+/// （旧版程序可能还在用它）。
+void _adoptSharedSessionMarker({required File shared, required File own}) {
+  try {
+    if (own.existsSync() || !shared.existsSync()) return;
+    shared.renameSync(own.path);
+  } on FileSystemException catch (e) {
+    debugPrint('[PreviousExitLog] adopt shared session marker failed: $e');
   }
 }
 
@@ -1102,31 +1134,80 @@ List<ExitReportEntry> formatAndroidExitReports(
 File? resolveWindowsCrashSummaryFile({
   required bool isWindows,
   required String? localAppData,
+  required String? testRoot,
 }) => resolveLocalAppDataFile(
   r'Fushi\crashdumps\crash_summary.log',
   isWindows: isWindows,
   localAppData: localAppData,
+  testRoot: testRoot,
 );
 
 /// 日志 source：Windows 会话结束（关机 / 注销 / Restart Manager）时进程被系统结束。
 const String kWindowsSessionEndSource = 'Process.windowsSessionEnd';
 
 /// `%LOCALAPPDATA%\Fushi\crashdumps\session_end.log`：runner 在 `WM_ENDSESSION`
-/// （wParam=TRUE）时同步覆写一行 `pid=<pid> lparam=0x<hex>`（与 `crash_dump.cpp` 的
-/// `RecordSessionEnd` 硬钉同一路径、同一格式）。
+/// （wParam=TRUE）时同步追加一行 `pid=<pid> lparam=0x<hex> at=<Unix 毫秒>`（与
+/// `crash_dump.cpp` 的 `RecordSessionEnd` 硬钉同一路径、同一格式）。
 File? resolveWindowsSessionEndFile({
   required bool isWindows,
   required String? localAppData,
+  required String? testRoot,
 }) => resolveLocalAppDataFile(
   r'Fushi\crashdumps\session_end.log',
   isWindows: isWindows,
   localAppData: localAppData,
+  testRoot: testRoot,
 );
 
 /// `WM_ENDSESSION` 的 lParam 位（winuser.h）。
 const int _kEndSessionCloseApp = 0x00000001;
 const int _kEndSessionCritical = 0x40000000;
 const int _kEndSessionLogoff = 0x80000000;
+
+/// 旧版 runner 整份覆写、不带 ` at=` 与行尾，新版追加在它后面时两条会连在一行里，所以按
+/// 记录匹配、不按行拆。
+final RegExp _sessionEndRecord = RegExp(
+  r'pid=(\d+)\s+lparam=0x([0-9a-fA-F]+)(?:\s+at=(\d+))?',
+);
+
+/// 从各份程序共用的 [file] 里取走 [previous] 那次会话的结束记录；没有返回 null，文件原样不动。
+/// 别的 pid 的记录留给它们自己的程序下次启动时认领（最多留 [kExitReportMaxPerSource] 条）。
+/// 早于那次会话启动的同 pid 记录是 pid 被复用，不算；没带时刻的旧格式按文件修改时间算。
+String? takeWindowsSessionEnd(File file, {required PreviousSession previous}) {
+  final String content;
+  final int modifiedMs;
+  try {
+    if (!file.existsSync()) return null;
+    modifiedMs = file.lastModifiedSync().millisecondsSinceEpoch;
+    content = utf8.decode(file.readAsBytesSync(), allowMalformed: true);
+  } on FileSystemException {
+    return null;
+  }
+  String? own;
+  final List<String> others = <String>[];
+  for (final RegExpMatch m in _sessionEndRecord.allMatches(content)) {
+    final int atMs = int.tryParse(m.group(3) ?? '') ?? modifiedMs;
+    // 时刻写实：留下的旧格式记录不会因为这次重写而变「新」。
+    final String record = 'pid=${m.group(1)} lparam=0x${m.group(2)} at=$atMs';
+    if (int.tryParse(m.group(1)!) != previous.pid) {
+      others.add(record);
+    } else if (atMs >= previous.startedAt) {
+      own = record;
+    }
+  }
+  if (own == null) return null;
+  final Iterable<String> kept = others.skip(
+    math.max(0, others.length - kExitReportMaxPerSource),
+  );
+  try {
+    file.writeAsStringSync(
+      <String>[for (final String record in kept) '$record\r\n'].join(),
+    );
+  } on FileSystemException catch (e) {
+    debugPrint('[PreviousExitLog] clear session end record failed: $e');
+  }
+  return own;
+}
 
 /// 把 `session_end.log` 的内容对上上次会话：pid 相同且上次没标 clean → 系统结束会话
 /// （[PreviousExitKind.systemSessionEnd]，不上报）；pid 不符（更早进程的残留）/ 解析不了
@@ -1136,9 +1217,7 @@ ExitReportEntry? formatWindowsSessionEnd(
   required PreviousSession? previous,
 }) {
   if (previous == null || previous.clean) return null;
-  final RegExpMatch? m = RegExp(
-    r'pid=(\d+)\s+lparam=0x([0-9a-fA-F]+)',
-  ).firstMatch(content);
+  final RegExpMatch? m = _sessionEndRecord.firstMatch(content);
   if (m == null) return null;
   final int? pidValue = int.tryParse(m.group(1)!);
   final int? lparam = int.tryParse(m.group(2)!, radix: 16);
@@ -1185,6 +1264,39 @@ List<ExitReportEntry> reclassifyBreadcrumbsForIntentionalExit(
     else
       e,
 ];
+
+/// `crash_summary.log` 行尾的 ` exe=<程序完整路径>`（`crash_dump.cpp` 写的最后一个字段）。
+final RegExp _crashSummaryExe = RegExp(r' exe=(.+)$');
+
+/// 开发构建与安装版共用一份 `crash_summary.log`：按行尾的程序路径分开（BUG-6502）。
+/// [own] 是 [exePath] 这份程序自己的崩溃（路径已去掉），没带路径的旧格式行也算；[others]
+/// 是别的构建的，原样留给它们自己下次启动时认领，最多留 [kExitReportMaxPerSource] 行。
+({String own, String others}) splitWindowsCrashSummary(
+  String content, {
+  required String exePath,
+}) {
+  final String self = _normalizeWindowsExePath(exePath);
+  final List<String> own = <String>[];
+  final List<String> others = <String>[];
+  for (final String line in content.split(RegExp(r'\r?\n'))) {
+    if (line.trim().isEmpty) continue;
+    final RegExpMatch? exe = _crashSummaryExe.firstMatch(line);
+    if (exe == null) {
+      own.add(line);
+    } else if (_normalizeWindowsExePath(exe.group(1)!) == self) {
+      own.add(line.substring(0, exe.start));
+    } else {
+      others.add(line);
+    }
+  }
+  final Iterable<String> kept = others.skip(
+    math.max(0, others.length - kExitReportMaxPerSource),
+  );
+  return (
+    own: own.join('\n'),
+    others: <String>[for (final String line in kept) '$line\r\n'].join(),
+  );
+}
 
 List<ExitReportEntry> formatWindowsCrashSummary(String content) {
   final List<String> lines = content
@@ -2279,8 +2391,10 @@ abstract final class PreviousExitLog {
     MethodChannel? androidChannel,
     MethodChannel? launchChannel,
     String? localAppData,
+    String? testRoot,
     WindowsEventQuery? windowsEventQuery,
     String? windowsExeName,
+    String? windowsExePath,
     Directory? macReportsDir,
     String? macProcessName,
     Directory? iosMetricKitDir,
@@ -2295,10 +2409,20 @@ abstract final class PreviousExitLog {
       diagnosticsDir,
     );
 
+    final String exePath = windowsExePath ?? Platform.resolvedExecutable;
+    File markerFile = File(
+      '${diagnosticsDir.path}${Platform.pathSeparator}session_marker.json',
+    );
+    if (isWindows ?? Platform.isWindows) {
+      final File own = File(
+        '${diagnosticsDir.path}${Platform.pathSeparator}'
+        '${windowsSessionMarkerFileName(exePath)}',
+      );
+      _adoptSharedSessionMarker(shared: markerFile, own: own);
+      markerFile = own;
+    }
     final SessionMarker marker = SessionMarker(
-      File(
-        '${diagnosticsDir.path}${Platform.pathSeparator}session_marker.json',
-      ),
+      markerFile,
       pid: pid,
       version: version,
     );
@@ -2370,16 +2494,31 @@ abstract final class PreviousExitLog {
       final File? file = resolveWindowsCrashSummaryFile(
         isWindows: true,
         localAppData: localAppData ?? Platform.environment['LOCALAPPDATA'],
+        testRoot: testRoot ?? Platform.environment[kNativeTestRootEnvironment],
       );
       final String? content = file == null ? null : readAndClearTextFile(file);
-      if (content != null) out.addAll(formatWindowsCrashSummary(content));
+      if (content != null) {
+        final ({String own, String others}) split = splitWindowsCrashSummary(
+          content,
+          exePath: exePath,
+        );
+        out.addAll(formatWindowsCrashSummary(split.own));
+        if (split.others.isNotEmpty) {
+          try {
+            file!.writeAsStringSync(split.others, mode: FileMode.append);
+          } on FileSystemException catch (e) {
+            debugPrint('[previous-exit] keep other builds\' crash lines: $e');
+          }
+        }
+      }
       final File? sessionEndFile = resolveWindowsSessionEndFile(
         isWindows: true,
         localAppData: localAppData ?? Platform.environment['LOCALAPPDATA'],
+        testRoot: testRoot ?? Platform.environment[kNativeTestRootEnvironment],
       );
-      final String? sessionEnd = sessionEndFile == null
+      final String? sessionEnd = sessionEndFile == null || previous == null
           ? null
-          : readAndClearTextFile(sessionEndFile);
+          : takeWindowsSessionEnd(sessionEndFile, previous: previous);
       if (sessionEnd != null) {
         final ExitReportEntry? ended = formatWindowsSessionEnd(
           sessionEnd,

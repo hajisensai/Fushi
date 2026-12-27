@@ -720,6 +720,22 @@ buildMediaServerLaunch({
       ..add(spec.info);
   }
   final MediaServerBrowser browser = config.buildBrowser();
+  // 规格里的成员快照剥掉了封面地址（带令牌，见 [MediaServerBookSpec.encode]）：按当前
+  // 服务器现拼，只拼地址、不发请求。此前只有起播那一集经详情拿到封面，选集面板里
+  // 其余各集全是占位图标。
+  for (int i = 0; i < members.length; i++) {
+    final RemoteVideoInfo member = members[i];
+    members[i] = member.copyWith(
+      coverUrl: browser.coverUrl(
+        MediaServerItem(
+          id: member.id,
+          name: member.title,
+          type: MediaServerItemType.episode,
+          hasCover: member.hasCover,
+        ),
+      ),
+    );
+  }
   int startIndex = members.indexWhere(
     (RemoteVideoInfo m) => m.id == spec.itemId,
   );
