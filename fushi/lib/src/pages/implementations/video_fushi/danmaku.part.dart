@@ -185,25 +185,13 @@ extension _VideoDanmaku on _VideoFushiPageState {
     _rebuild(() => _applyDanmakuItems(const <VideoDanmakuItem>[]));
   }
 
-  Future<void> _setVideoDanmakuEnabled(bool value) async {
-    await appModel.prefsRepo.setVideoDanmakuEnabled(value);
-    if (!mounted) return;
-    if (value) {
-      unawaited(_loadDanmakuForVideo(_currentVideoPath));
-    } else {
-      _clearDanmakuForCurrentVideo();
-    }
-  }
+  /// 只写偏好：加载或清空统一由 [_syncDanmakuPrefs] 响应，与切配置同一条路。
+  Future<void> _setVideoDanmakuEnabled(bool value) =>
+      _prefs.setVideoDanmakuEnabled(value);
 
-  Future<void> _setVideoDanmakuOnlineEnabled(bool value) async {
-    await appModel.prefsRepo.setVideoDanmakuOnlineEnabled(value);
-    if (!mounted) return;
-    if (appModel.prefsRepo.videoDanmakuEnabled) {
-      unawaited(_loadDanmakuForVideo(_currentVideoPath));
-    } else {
-      _rebuild(() {});
-    }
-  }
+  /// 同 [_setVideoDanmakuEnabled]，只写偏好。
+  Future<void> _setVideoDanmakuOnlineEnabled(bool value) =>
+      _prefs.setVideoDanmakuOnlineEnabled(value);
 
   Future<void> _setVideoDanmakuMaxActive(int value) async {
     await appModel.prefsRepo.setVideoDanmakuMaxActive(value);
@@ -231,6 +219,8 @@ extension _VideoDanmaku on _VideoFushiPageState {
       _prefs.setVideoDanmakuBlockRulesText(rulesText);
 
   /// 面板提交与切配置共用生效键通知。只在规则变化时重筛，保留原始全集以便解除屏蔽。
+  /// 开关关着时弹幕数据没有取过，所以变成开要按当前视频加载，不只是重建叠层；两个开关
+  /// 同一批变化只加载一次。
   void _syncDanmakuPrefs(Set<String> keys) {
     if (keys.contains('video_danmaku_style')) {
       _danmakuStyle = _prefs.videoDanmakuStyle;
@@ -240,6 +230,14 @@ extension _VideoDanmaku on _VideoFushiPageState {
         _prefs.videoDanmakuBlockRulesText,
       );
       _applyDanmakuItems(_danmakuItems);
+    }
+    final bool toggled = keys.contains('video_danmaku_enabled');
+    if (_prefs.videoDanmakuEnabled) {
+      if (toggled || keys.contains('video_danmaku_online_enabled')) {
+        unawaited(_loadDanmakuForVideo(_currentVideoPath));
+      }
+    } else if (toggled) {
+      _clearDanmakuForCurrentVideo();
     }
   }
 
@@ -292,7 +290,8 @@ extension _VideoDanmaku on _VideoFushiPageState {
         await appModel.prefsRepo.setVideoDanmakuEnabled(true);
       }
       if (!mounted) return;
-      // 让任何在途的自动加载作废，避免覆盖用户手动选定的这一集。
+      // 让任何在途的自动加载作废，避免覆盖用户手动选定的这一集。上面打开开关时
+      // [_syncDanmakuPrefs] 会起一次自动加载，所以必须排在写开关之后。
       _episodeSlot.cancelTask(VideoEpisodeTaskKind.danmakuLoad);
       _rebuild(() => _applyDanmakuItems(result.items));
       _hideVideoSidePanel();
