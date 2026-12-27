@@ -41,6 +41,8 @@ import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
 import 'package:fushi/src/media/video/metadata/video_collection_section_dialog.dart';
 import 'package:fushi/src/media/video/metadata/video_episode_binding_dialog.dart';
+import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart'
+    show VideoScrapeRuntime;
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi/src/media/collections/collection_ai_order.dart'
@@ -3794,13 +3796,15 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     final VideoBookRow? local = episode.local;
     final VideoMetadataWorkRow? work = _canonicalWork;
     if (local == null) return;
+    // 在页面还在时取：指定写完库时页面可能已关，那时再经 context 取会抛，重刮就没人发起了。
+    final VideoScrapeRuntime? runtime = _app.videoScrapeRuntime;
     final bool changed = await pinVideoEpisodeBinding(
       context: context,
       database: widget.database,
       workId: work?.id,
       bookUid: local.bookUid,
       onDirectorySeasonChanged: (Set<String> bookUids) =>
-          unawaited(_rescrapeForSeasonChange(bookUids)),
+          unawaited(_rescrapeForSeasonChange(runtime, bookUids)),
     );
     if (!changed || !mounted) return;
     widget.onChanged();
@@ -3808,12 +3812,13 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   }
 
   /// 目录季号变了：受影响的作品在后台重刮，完了把本页换成新的绑定。
-  Future<void> _rescrapeForSeasonChange(Set<String> bookUids) async {
+  Future<void> _rescrapeForSeasonChange(
+    VideoScrapeRuntime? runtime,
+    Set<String> bookUids,
+  ) async {
     bool updated;
     try {
-      updated =
-          await _app.videoScrapeRuntime?.rescrapeForSeasonChange(bookUids) ??
-          false;
+      updated = await runtime?.rescrapeForSeasonChange(bookUids) ?? false;
     } on Object catch (e, stack) {
       ErrorLogService.instance.log(
         'CollectionDetail.directorySeason',

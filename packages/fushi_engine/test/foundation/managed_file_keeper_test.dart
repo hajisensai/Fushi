@@ -994,7 +994,7 @@ void main() {
           final File original = await write(documents, userFiles.first);
           await srt('folder');
           await db.customStatement(
-            "UPDATE srt_books SET audio_root = "
+            'UPDATE srt_books SET audio_root = '
             "'fushi-root://documents/audiobooks/My Book', srt_path = "
             "'fushi-root://documents/audiobooks/My Book/a.srt'",
           );

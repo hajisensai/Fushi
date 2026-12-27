@@ -85,7 +85,7 @@ import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
-    show videoSeasonDirectoryName, videoEpisodeToken;
+    show videoEpisodeToken;
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
 import 'package:fushi_engine/updates/notice_sync_identity.dart';

@@ -398,7 +398,7 @@ void _trailingNumber(_Harness Function() harness) {
         },
       );
       await h.db.customStatement(
-        "UPDATE video_progress SET position_ms = 90000 "
+        'UPDATE video_progress SET position_ms = 90000 '
         "WHERE video_uid = 'book-0'",
       );
       await scrape(
