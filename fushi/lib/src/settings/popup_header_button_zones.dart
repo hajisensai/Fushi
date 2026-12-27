@@ -109,7 +109,7 @@ class _PopupHeaderButtonZonesState extends State<PopupHeaderButtonZones> {
     await FushiFocusScroll.ensureVisible(
       chip,
       alignment: 0.4,
-      duration: FushiMotion.short,
+      duration: fushiMotionDuration(chip, FushiMotion.short),
       curve: FushiMotion.standard,
     );
   }

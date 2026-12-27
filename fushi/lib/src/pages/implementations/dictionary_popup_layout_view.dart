@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveIndicator;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 基于 `fushi-layout` 交互引擎的查词弹窗内容宿主视图（纯词典光栅内容层，
@@ -70,7 +71,8 @@ class DictionaryPopupLayoutView extends ConsumerStatefulWidget {
 }
 
 class DictionaryPopupLayoutViewState
-    extends ConsumerState<DictionaryPopupLayoutView> {
+    extends ConsumerState<DictionaryPopupLayoutView>
+    with StateResourceScope<DictionaryPopupLayoutView> {
   static DictionaryPopupLayoutViewState? activeInstance;
 
   FlSession? _session;
@@ -112,7 +114,7 @@ class DictionaryPopupLayoutViewState
   /// 构建期里要重新排版时用：排版可能当场就画不了（词条过大、宿主不在）而回调
   /// [DictionaryPopupLayoutView.onFallbackToWebView]，祖先在构建期里不能 setState。
   void _loadAfterFrame(Size size, double dpr) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) unawaited(_loadDocument(size, dpr));
     });
   }
