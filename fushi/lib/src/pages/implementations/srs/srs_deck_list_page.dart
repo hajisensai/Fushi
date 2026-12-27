@@ -136,25 +136,25 @@ import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_input_memo.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show shellRedesignActive, shellShape;
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockColors, FushiCoverBlockSize, fushiCoverBlockShadows;
-import 'package:fushi/src/utils/components/fushi_poster_block.dart';
+    show shellRedesignActive;
+import 'package:fushi/src/utils/components/fushi_poster_block.dart'
+    show FushiMastheadCtaButton;
 import 'package:fushi/src/utils/components/fushi_static_masthead.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiRouteBackButton, fushiRouteImpliesBack;
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart'
-    show HomePosterRows, HomePosterSpread;
+    show HomePosterRows;
+import 'package:fushi/src/pages/implementations/home_widget_frame.dart'
+    show HomeAppleWidgetCard;
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart'
     show FushiBlockSectionTitle;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show kFushiCoverBlockSpacing;
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'srs_deck_home.dart';
+part 'srs_deck_home_cards.dart';
 part 'srs_deck_home_paired.dart';
 part 'srs_deck_home_rwkv.dart';
-part 'srs_deck_tree_band.dart';
+part 'srs_deck_table.dart';
 part 'apple/apple_srs_home.part.dart';
 part 'apple/apple_srs_cards.part.dart';
 part 'apple/apple_srs_deck_tree.part.dart';
@@ -993,7 +993,8 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
         final String title = focus?.deck.name ?? t.nav_srs;
         // 重设计外壳（墨水屏除外，两套设计系统都换）：页头换成页头大字。
         final bool masthead = shellRedesignActive(context);
-        final bool start = !nested && list?.firstRootWithWork != null;
+        // 宽屏的复习库切换排在页名旁；手机一行放不下，在正文最上面（见 [_buildBody]）。
+        final SrsLibraries? libraries = wide ? inputs.libraries : null;
         // 保活 tab 藏着时不拦系统返回、也不在背后退层（[SectionPopScope]）。
         return SectionPopScope(
           intercepting: nested,
@@ -1008,14 +1009,14 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
                       title,
                       nested,
                       conflicts,
-                      start,
+                      libraries,
                     ],
                     () => _buildMasthead(
                       context,
                       conflicts,
                       title: title,
                       nested: nested,
-                      start: start,
+                      libraries: libraries,
                     ),
                   )
                 : _buildTopBar(
@@ -1071,16 +1072,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
       onPressed: () => srsRunLogged('SrsDeckList.browse', _openBrowse),
     ),
     FushiToolbarItem(
-      key: const ValueKey<String>('srs_conflicts'),
-      icon: conflicts > 0 ? FushiIcons.syncProblem : FushiIcons.cloudSync,
-      label: conflicts > 0
-          ? t.srs_conflicts_title_count(n: conflicts)
-          : t.srs_conflicts_title,
-      // 有冲突时以选中态底色充当角标，一眼可见。
-      selected: conflicts > 0,
-      onPressed: () => srsRunLogged('SrsDeckList.conflicts', _openConflicts),
-    ),
-    FushiToolbarItem(
       key: const ValueKey<String>('srs_new_deck'),
       icon: FushiIcons.libraryAdd,
       label: t.srs_deck_new,
@@ -1091,6 +1082,16 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
       icon: FushiIcons.importFile,
       label: t.srs_import,
       onPressed: () => srsRunLogged('SrsDeckList.import', _openImport),
+    ),
+    FushiToolbarItem(
+      key: const ValueKey<String>('srs_conflicts'),
+      icon: conflicts > 0 ? FushiIcons.syncProblem : FushiIcons.cloudSync,
+      label: conflicts > 0
+          ? t.srs_conflicts_title_count(n: conflicts)
+          : t.srs_conflicts_title,
+      // 有冲突时以选中态底色充当角标，一眼可见。
+      selected: conflicts > 0,
+      onPressed: () => srsRunLogged('SrsDeckList.conflicts', _openConflicts),
     ),
   ];
 
@@ -1126,17 +1127,15 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
     );
   }
 
-  /// 重设计外壳的页头大字（设计稿复习页 `.cap-B`）：页名（进了牌组详情就是牌组名）
-  /// + 模块徽标；右侧动作组 = 原顶栏的全部动作（高频在前，放不下按列表倒序收进
-  /// 「⋯」）；主按钮 =「开始复习」，与今日计划条的按钮同一口径（第一个还有活的
-  /// 顶层牌组，[SrsDeckListData.firstRootWithWork]），今天没活时不出。进了牌组
-  /// 详情（手机）/ 被单独推出来时前导是返回键。
+  /// 重设计外壳的页头大字：页名（进了牌组详情就是牌组名），宽屏旁边是复习库切换；右侧动作组 = 原顶栏的全部动作
+  /// （高频在前，放不下按列表倒序收进「⋯」）。「开始复习」在今天剩余那张卡里、挨着张数（用户 2026-12-25）。
+  /// 进了牌组详情（手机）/ 被单独推出来时前导是返回键。
   FushiStaticMasthead _buildMasthead(
     BuildContext context,
     int conflicts, {
     required String title,
     required bool nested,
-    required bool start,
+    required SrsLibraries? libraries,
   }) {
     return FushiStaticMasthead(
       key: const ValueKey<String>('srs_home_masthead'),
@@ -1150,16 +1149,20 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
           ? const FushiRouteBackButton()
           : null,
       actions: _buildAppleActions(conflicts),
-      trailing: start
-          ? FushiMastheadCtaButton(
-              buttonKey: const ValueKey<String>('srs-masthead-start'),
-              icon: FushiIcons.play,
-              label: t.srs_home_start,
-              onPressed: _startReview,
-            )
+      tabs: libraries != null && libraries.switchable
+          ? _librarySwitcher(libraries, inline: true)
           : null,
     );
   }
+
+  Widget _librarySwitcher(SrsLibraries libraries, {bool inline = false}) =>
+      SrsLibrarySwitcher(
+        key: const ValueKey<String>('srs-library-switcher'),
+        libraries: libraries,
+        inline: inline,
+        onChoiceChanged: (String? choice) =>
+            ref.read(srsLibraryChoiceProvider.notifier).state = choice,
+      );
 
   List<Widget> _buildAppleActions(int conflicts) => <Widget>[
     for (final FushiToolbarItem item in <FushiToolbarItem>[
@@ -1234,13 +1237,11 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
       deleting: deleter.deleting,
       banners: <Widget>[
         // 有独立复习库时顶部多一个库切换（组合阶段 4，设计 §4.1）；只有共享库时不出现、不占位。
-        if (libraries != null && libraries.switchable)
-          SrsLibrarySwitcher(
-            key: const ValueKey<String>('srs-library-switcher'),
-            libraries: libraries,
-            onChoiceChanged: (String? choice) =>
-                ref.read(srsLibraryChoiceProvider.notifier).state = choice,
-          ),
+        // 重设计外壳的宽屏放在页名旁（[_buildMasthead]）。
+        if (libraries != null &&
+            libraries.switchable &&
+            !(wide && shellRedesignActive(context)))
+          _librarySwitcher(libraries),
         // 彻底清除的字节层收尾出错（内核 `scrub_state`）：清除的原文还在磁盘上。下方间距由提示自己带（列表在它
         // 后面不插间距，见 [_DeckList] 的 separatorBuilder）：没出错时零高度、不占一条空白，出现 / 消失连同间距
         // 一起展开 / 收起。
@@ -1350,6 +1351,7 @@ class _DeckList extends StatefulWidget {
     required this.onPlace,
     this.rootId,
     this.selectedId,
+    this.arrange,
   });
 
   final SrsDeckListData data;
@@ -1359,6 +1361,9 @@ class _DeckList extends StatefulWidget {
 
   /// 宽屏右栏正在显示的牌组：这一行高亮。
   final String? selectedId;
+
+  /// 牌组表版式里把整张牌组表（没有牌组时为 null）和别的卡排在一起（首页宽屏的两栏）；null = 牌组表单独占一项。
+  final Widget Function(BuildContext context, Widget? tree)? arrange;
 
   /// 首页统计（行内今日进度条）；还没读完时为 null。
   final SrsHomeStats? stats;
@@ -1534,7 +1539,6 @@ class _DeckListState extends State<_DeckList> {
     final Map<String, int> rootIndex = _srsDeckRootIndex(all);
 
     final List<Widget> items = <Widget>[...widget.header];
-    final int firstDeckItem = items.length;
     // 每个牌组的前 / 后一个同级（列表是先序，同级已排好）：拖到行下缘、上移 / 下移用。
     final Map<String, String> next = <String, String>{};
     final Set<String> hasPrev = <String>{};
@@ -1547,11 +1551,10 @@ class _DeckListState extends State<_DeckList> {
       }
       lastOfLevel[d.parentId] = d.deck.id;
     }
-    // 拼贴版式：每个顶层牌组连同子孙是一块按牌组取色的色块（见 srs_deck_tree_band.dart）；
-    // 墨水屏仍是一组分段卡。
+    // 牌组表：整棵树是一张卡（见 srs_deck_table.dart）；墨水屏仍是一组分段卡。
     final _DeckTreeSkin skin = _DeckTreeSkin.of(context);
-    final bool bands = skin.arrangement(context) == _DeckTreeArrangement.bands;
-    Widget rowAt(int i, {required int index, _DeckBand? band}) {
+    final bool table = skin.arrangement(context) == _DeckTreeArrangement.table;
+    Widget rowAt(int i, {required int index}) {
       final SrsDeckSummary d = decks[i];
       final String id = d.deck.id;
       final int? rootAt = rootIndex[id];
@@ -1587,7 +1590,7 @@ class _DeckListState extends State<_DeckList> {
           collapsed,
           canMoveUp,
           nextSibling,
-          band?.inputs,
+          table,
         ],
         builder: (BuildContext context) => FushiTreeReveal(
           key: ValueKey<String>('srs-deck-$id'),
@@ -1620,7 +1623,7 @@ class _DeckListState extends State<_DeckList> {
               onAction: _action,
               canMoveUp: canMoveUp,
               canMoveDown: nextSibling != null,
-              band: band,
+              table: table,
             ),
           ),
         ),
@@ -1629,16 +1632,28 @@ class _DeckListState extends State<_DeckList> {
 
     // items 里第 k 项与第 k+1 项连成一体（中间不留卡片间距）的 k。
     final Set<int> joined = <int>{};
-    if (bands) {
-      items.addAll(
-        _srsDeckBandGroups(
-          context,
-          decks: decks,
-          baseDepth: baseDepth,
-          keyPrefix: 'srs-band-',
-          rowAt: rowAt,
-        ),
-      );
+    // 排进 [_DeckList.arrange] 的那一项：入场错峰由里面的各张卡自己做，外面不再套一层。
+    int? arrangedAt;
+    if (table) {
+      final Widget? tree = decks.isEmpty
+          ? null
+          : _SrsDeckTable(
+              key: const ValueKey<String>('srs-home-decks'),
+              title: root == null
+                  ? t.srs_home_decks_header
+                  : t.srs_home_subdecks_header,
+              rows: <Widget>[
+                for (int i = 0; i < decks.length; i++) rowAt(i, index: i),
+              ],
+            );
+      final Widget Function(BuildContext context, Widget? tree)? arrange =
+          widget.arrange;
+      if (arrange != null) {
+        arrangedAt = items.length;
+        items.add(arrange(context, tree));
+      } else if (tree != null) {
+        items.add(tree);
+      }
     } else {
       int shown = 0;
       for (int i = 0; i < decks.length; i++) {
@@ -1649,7 +1664,6 @@ class _DeckListState extends State<_DeckList> {
         if (i < decks.length - 1) joined.add(items.length - 1);
       }
     }
-    final int lastDeckItem = items.length;
     items.addAll(widget.footer);
     final EdgeInsets padding = widget.padding;
     return Stack(
@@ -1658,21 +1672,18 @@ class _DeckListState extends State<_DeckList> {
           child: ListView.separated(
             padding: padding,
             itemCount: items.length,
-            // 同一组里的行不留缝；牌组色块之间是拼贴块间距，其余块之间留卡片间距。
+            // 同一组里的行不留缝，其余块之间留卡片间距。
             // 自己带下方间距的横幅（[SrsScrubErrorNotice]：没出错时零高度，间距随它一起收起）后面也不插。
             separatorBuilder: (BuildContext context, int index) => SizedBox(
               height:
                   joined.contains(index) || items[index] is SrsScrubErrorNotice
                   ? 0
-                  : skin.blockGap(
-                      context,
-                      inDeckRun:
-                          index >= firstDeckItem && index < lastDeckItem - 1,
-                    ),
+                  : skin.blockGap(context),
             ),
-            itemBuilder: fushiStaggeredItemBuilder(
-              (BuildContext context, int index) => items[index],
-            ),
+            itemBuilder: (BuildContext context, int index) =>
+                index == arrangedAt
+                ? items[index]
+                : FushiStaggeredEntrance(index: index, child: items[index]),
           ),
         ),
         // 「移到顶层」落点浮在列表顶上（列表滚到哪都够得着），只在拖着子牌组时出现。
@@ -1697,8 +1708,8 @@ class _DeckListState extends State<_DeckList> {
 /// 牌组行（方案 D）：行首层级细竖线 + 展开 / 收起箭头 + 顶层牌组的 M3E 形状徽章（首字）；
 /// 名字下一条进度条（今天的完成度）；行尾三个计数 + tonal 播放按钮（直接复习）。
 ///
-/// 两种外壳：[band] 非 null = 拼贴版式，行是牌组色块里的透明内层行（粗圆角进度条、语义色
-/// 计数 chip、圆形 tonal 播放钮，见 srs_deck_tree_band.dart）；null = 分段卡行（墨水屏）。
+/// 两种外壳：[table] = 牌组表里的一行（名字在最前、箭头跟在名字后面、计数按列，见 srs_deck_table.dart）；
+/// 否则是分段卡行（墨水屏）。
 /// 本机牌组树与「已配对设备」分区用的都是这一个行组件、同一套外壳判据。
 ///
 /// 点行（键盘 Enter 同）：今天有活 = 直接复习（[onReview]，与行尾播放钮同一入口），没活 =
@@ -1726,13 +1737,13 @@ class _DeckRow extends StatelessWidget {
     required this.canMoveUp,
     required this.canMoveDown,
     this.remote = false,
-    this.band,
+    this.table = false,
   });
 
   final SrsDeckSummary deck;
 
-  /// 所在的牌组色块（拼贴版式）；null = 分段卡行。
-  final _DeckBand? band;
+  /// 牌组表里的一行；false = 分段卡行。
+  final bool table;
 
   /// 已配对设备上的牌组（首页「已配对设备」分区）：菜单只有远程可做的几项（见 [_deckMenuItems]）。
   final bool remote;
@@ -1809,7 +1820,6 @@ class _DeckRow extends StatelessWidget {
   Widget? _leading({required _LeadingProbe probe, required bool compact}) {
     final RoundedPolygon? shape = badge;
     if (depth == 0 && !hasTree && shape == null) return null;
-    final FushiCoverBlockColors? colors = band?.colors;
     final bool done = !_srsDeckHasWork(deck);
     final Widget row = Row(
       mainAxisSize: MainAxisSize.min,
@@ -1819,8 +1829,6 @@ class _DeckRow extends StatelessWidget {
             key: ValueKey<String>('srs-deck-indent-${deck.deck.id}'),
             depth: depth,
             active: deck.reviewCount + deck.learnCount > 0,
-            color: colors?.onContainer.withValues(alpha: 0.22),
-            activeColor: colors?.accent,
           ),
         if (hasTree)
           _CollapseToggle(
@@ -1828,24 +1836,14 @@ class _DeckRow extends StatelessWidget {
             visible: hasChildren,
             collapsed: collapsed,
             compact: compact,
-            color: colors?.onContainer,
             onPressed: () => onSetCollapsed(!collapsed),
           ),
         if (shape != null)
           _SrsDeckBadge(
             shape: shape,
-            size: colors == null ? (compact ? 32 : 36) : (compact ? 34 : 42),
+            size: compact ? 32 : 36,
             label: _srsDeckInitial(deck),
             done: done,
-            // 色块里：徽章取块的强调色（与海报的徽章同配色），今天没事做时退成淡底。
-            fill: colors == null
-                ? null
-                : (done
-                      ? colors.onContainer.withValues(alpha: 0.14)
-                      : colors.accent),
-            ink: colors == null
-                ? null
-                : (done ? colors.onContainer : colors.container),
           ),
       ],
     );
@@ -1875,6 +1873,7 @@ class _DeckRow extends StatelessWidget {
                 _buildRow(
                   context,
                   compact: constraints.maxWidth < compactBelow,
+                  columns: constraints.maxWidth >= _kDeckTableColumnsMin,
                 ),
           ),
         ),
@@ -1889,14 +1888,6 @@ class _DeckRow extends StatelessWidget {
     if (remaining == 0 && !deck.rwkvPending) return null;
     final double value =
         srsTodayProgress(done: doneToday ?? 0, remaining: remaining) ?? 0;
-    final _DeckBand? band = this.band;
-    if (band != null) {
-      return _SrsDeckBandProgress(
-        key: ValueKey<String>('srs-deck-progress-${deck.deck.id}'),
-        value: value,
-        colors: band.colors,
-      );
-    }
     return _SrsDeckProgress(
       key: ValueKey<String>('srs-deck-progress-${deck.deck.id}'),
       value: value,
@@ -1939,126 +1930,125 @@ class _DeckRow extends StatelessWidget {
     );
   }
 
-  /// 色块版式的行：透明内层行（[_DeckBandTile]）里排行首（缩进 + 箭头 + 多边形徽章）、
-  /// 名字 + 粗圆角进度条 + 副标题、行尾语义色计数 chip + 圆形 tonal 播放钮。子牌组行顶上
-  /// 一条细分隔线、整行再往里缩一点，读作嵌在父色块里的内层行。
-  Widget _bandTile(
+  /// 牌组表里的一行：名字（按层级缩进）+ 紧跟着的展开箭头，行尾是计数、「牌组详情」与播放钮。
+  Widget _tableTile(
     BuildContext context, {
-    required _DeckBand band,
     required bool compact,
+    required bool columns,
     required Widget name,
-    required Widget? bar,
     required String? note,
-    required bool work,
     required _LeadingProbe probe,
     required VoidCallback onTap,
     required VoidCallback onMenu,
   }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final FushiCoverBlockColors colors = band.colors;
-    final Widget? leading = _leading(probe: probe, compact: compact);
+    final Color ink = Theme.of(context).colorScheme.onSurface;
     final Widget? subtitle = _subtitle(context, note);
-    final TextStyle nameStyle = tokens.type.listTitle.copyWith(
-      color: colors.onContainer,
-      fontWeight: band.inner ? FontWeight.w500 : FontWeight.w700,
+    final Widget label = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      spacing: 2,
+      children: <Widget>[
+        DefaultTextStyle.merge(
+          style: tokens.type.listTitle.copyWith(
+            color: ink,
+            fontWeight: depth == 0 ? FontWeight.w600 : FontWeight.w500,
+          ),
+          // 窄屏放宽到两行：列表高度自由，长牌组名换行而不是只剩省略号。
+          maxLines: compact ? 2 : 1,
+          overflow: TextOverflow.ellipsis,
+          child: name,
+        ),
+        if (subtitle != null)
+          DefaultTextStyle.merge(
+            style: context.fushiType.bodySmall.copyWith(
+              color: FushiRoleColors.of(context).secondaryLabel,
+            ),
+            child: subtitle,
+          ),
+      ],
     );
-    final double innerIndent = band.inner ? (compact ? 4 : 12) : 0;
-    final Widget body = Padding(
-      padding: EdgeInsetsDirectional.fromSTEB(
-        compact ? 2 : 6,
-        compact ? 2 : 6,
-        compact ? 6 : 10,
-        compact ? 2 : 6,
-      ),
+    return _DeckTableTile(
+      selected: selected,
+      onTap: onTap,
+      onMenu: onMenu,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
-        child: Row(
-          spacing: compact ? tokens.spacing.gap / 2 : tokens.spacing.gap,
-          children: <Widget>[
-            ?leading,
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                spacing: tokens.spacing.gap / 2,
-                children: <Widget>[
-                  DefaultTextStyle.merge(
-                    style: nameStyle,
-                    // 窄屏放宽到两行：列表高度自由，长牌组名换行而不是只剩省略号。
-                    maxLines: compact ? 2 : 1,
-                    overflow: TextOverflow.ellipsis,
-                    child: name,
-                  ),
-                  if (bar != null)
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: _SrsDeckBandProgress.maxWidth,
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(
+            start:
+                _kDeckTableTilePadding +
+                depth *
+                    (compact ? _kDeckTableIndentCompact : _kDeckTableIndent),
+            end: compact ? 4 : _kDeckTableTilePadding,
+          ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    Flexible(child: label),
+                    if (hasChildren)
+                      Builder(
+                        key: ValueKey<String>(
+                          'srs-deck-leading-toggle-${deck.deck.id}',
+                        ),
+                        builder: (BuildContext toggleContext) {
+                          probe.leading = toggleContext;
+                          return _CollapseToggle(
+                            deckId: deck.deck.id,
+                            visible: true,
+                            collapsed: collapsed,
+                            compact: false,
+                            onPressed: () => onSetCollapsed(!collapsed),
+                          );
+                        },
                       ),
-                      child: bar,
-                    ),
-                  if (subtitle != null)
-                    DefaultTextStyle.merge(
-                      style: context.fushiType.bodySmall.copyWith(
-                        color: colors.onContainer.withValues(alpha: 0.75),
-                      ),
-                      child: subtitle,
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: compact ? tokens.spacing.gap / 4 : tokens.spacing.gap,
-              children: <Widget>[
-                _countsTarget(
-                  SrsDeckCountChips(
-                    compact: compact,
-                    colors: colors,
-                    newCount: deck.newCount,
-                    learnCount: deck.learnCount,
-                    reviewCount: deck.reviewCount,
-                    reviewPending: deck.rwkvPending,
-                    reviewEstimated: SrsReviewCell.ofDeck(deck).estimated,
-                    reviewEligible: deck.reviewEligible,
+              _countsTarget(
+                SrsDeckCountCells(
+                  newCount: deck.newCount,
+                  learnCount: deck.learnCount,
+                  review: SrsReviewCell.ofDeck(deck),
+                  columns: columns,
+                ),
+              ),
+              if (columns)
+                SizedBox(
+                  width: _kDeckTableCountWidth,
+                  child: Text(
+                    _srsGrouped(deck.totalCards),
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    style: _srsHomeCaption(context),
                   ),
                 ),
-                // 没活时留位不画：各行的计数列照样对齐。
-                Visibility(
-                  visible: work,
-                  maintainSize: true,
-                  maintainAnimation: true,
-                  maintainState: true,
-                  child: _SrsDeckBandPlayButton(
-                    key: ValueKey<String>('srs-deck-review-${deck.deck.id}'),
-                    colors: colors,
-                    onTap: () => onReview(deck),
-                  ),
+              const SizedBox(width: 8),
+              // 窄屏不出详情钮，宽度让给名字：点计数区就是详情。
+              if (columns)
+                SizedBox.square(
+                  dimension: _kDeckTableButtonWidth,
+                  child: remote
+                      ? null
+                      : Center(
+                          child: FushiIconButton(
+                            key: ValueKey<String>(
+                              'srs-deck-details-${deck.deck.id}',
+                            ),
+                            icon: FushiIcons.statistics,
+                            tooltip: t.srs_deck_details,
+                            size: 20,
+                            onTap: () => onOpen(deck),
+                          ),
+                        ),
                 ),
-              ],
-            ),
-          ],
+              _DeckTablePlay(deck: deck, onReview: onReview),
+            ],
+          ),
         ),
       ),
-    );
-    final Widget tile = Padding(
-      padding: EdgeInsetsDirectional.only(start: innerIndent),
-      child: _DeckBandTile(
-        colors: colors,
-        selected: selected,
-        onTap: onTap,
-        onLongPress: onMenu,
-        onSecondaryTap: onMenu,
-        child: body,
-      ),
-    );
-    if (!band.inner) return tile;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        _DeckBandDivider(colors: colors, indent: innerIndent + 14),
-        tile,
-      ],
     );
   }
 
@@ -2092,7 +2082,11 @@ class _DeckRow extends StatelessWidget {
     );
   }
 
-  Widget _buildRow(BuildContext context, {required bool compact}) {
+  Widget _buildRow(
+    BuildContext context, {
+    required bool compact,
+    required bool columns,
+  }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool done =
         !_srsDeckHasWork(deck) && doneToday != null && doneToday! > 0;
@@ -2101,9 +2095,10 @@ class _DeckRow extends StatelessWidget {
         (done
             ? SrsReviewCell.ofDeck(deck).emptyTitle(t.srs_home_deck_done)
             : null);
-    final _LeadingProbe probe = _LeadingProbe();
+    final _LeadingProbe probe = _LeadingProbe(afterName: table);
     // 有子牌组时，从行的最左缘到行首块（缩进 + 箭头 + 徽章）的右缘、整行高度都是
     // 展开 / 收起（用户 2026-10-17：箭头左边的行内留白一点就开始复习，仍太容易误触）。
+    // 牌组表里箭头在名字后面，折叠区是箭头框连同两侧留白（[_LeadingProbe.afterName]）。
     // 按下点落在这片区域就折叠，否则有活就复习、没活看详情；键盘 Enter 没有按下点，同点行。
     void onRowTap() {
       if (hasChildren && probe.downInLeading()) {
@@ -2127,7 +2122,6 @@ class _DeckRow extends StatelessWidget {
           );
     final Widget? bar = _progress();
     final bool work = _srsDeckHasWork(deck);
-    final _DeckBand? band = this.band;
 
     return Actions(
       // 桌面手柄轮询路径先向焦点处派发 GamepadButtonIntent：D-pad ←/→ 同键盘。
@@ -2153,15 +2147,13 @@ class _DeckRow extends StatelessWidget {
                 onTap: onRowTap,
                 onMenu: () => unawaited(_showMenuFor(rowContext)),
               ),
-              material: (BuildContext _) => band != null
-                  ? _bandTile(
+              material: (BuildContext _) => table
+                  ? _tableTile(
                       context,
-                      band: band,
                       compact: compact,
+                      columns: columns,
                       name: name,
-                      bar: bar,
                       note: note,
-                      work: work,
                       probe: probe,
                       onTap: onRowTap,
                       onMenu: () => unawaited(_showMenuFor(rowContext)),
@@ -2564,8 +2556,14 @@ class _TopLevelDropZone extends StatelessWidget {
 }
 
 /// 牌组行一次构建内共享的命中探针：记下按下点（全局坐标）与行首块的 context，点按
-/// 时判断按下点是否在「行左缘 → 行首块右缘」这片折叠区里。
+/// 时判断按下点是否在折叠区里：行首块的行是「行左缘 → 行首块右缘」；[afterName]（牌组表，箭头跟在名字后面）是箭头框
+/// 左右各外扩 [_slop]，整行高度。
 class _LeadingProbe {
+  _LeadingProbe({this.afterName = false});
+
+  static const double _slop = 8;
+
+  final bool afterName;
   Offset? down;
   BuildContext? leading;
 
@@ -2574,6 +2572,10 @@ class _LeadingProbe {
     final RenderObject? box = leading?.findRenderObject();
     if (p == null || box is! RenderBox || !box.attached || !box.hasSize) {
       return false;
+    }
+    if (afterName) {
+      final double x = box.globalToLocal(p).dx;
+      return x >= -_slop && x <= box.size.width + _slop;
     }
     final double right = box.localToGlobal(Offset(box.size.width, 0)).dx;
     return p.dx <= right;
@@ -2611,7 +2613,6 @@ class _CollapseToggle extends StatelessWidget {
     required this.collapsed,
     required this.compact,
     required this.onPressed,
-    this.color,
   });
 
   static const double _extent = 48;
@@ -2625,9 +2626,6 @@ class _CollapseToggle extends StatelessWidget {
   final bool collapsed;
   final bool compact;
   final VoidCallback onPressed;
-
-  /// 箭头颜色（牌组色块里取块的前景色）；null = 图标按钮默认色。
-  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -2651,7 +2649,6 @@ class _CollapseToggle extends StatelessWidget {
                 icon: FushiIcons.chevronRight,
                 tooltip: label,
                 isWideTapArea: true,
-                enabledColor: color,
                 onTap: onPressed,
               ),
             ),
@@ -2672,8 +2669,6 @@ class SrsDeckIndentGuides extends StatelessWidget {
     super.key,
     required this.depth,
     required this.active,
-    this.color,
-    this.activeColor,
   });
 
   /// 每层的水平步长。
@@ -2687,11 +2682,6 @@ class SrsDeckIndentGuides extends StatelessWidget {
 
   final int depth;
   final bool active;
-
-  /// 竖线颜色 / 最深那条在有学习 / 到期卡时的颜色（牌组色块里取块的配色）；
-  /// null = 主题的 outlineVariant / primary。
-  final Color? color;
-  final Color? activeColor;
 
   /// 总宽：前 depth-1 层各占一步，最后一层只占线宽（后面 FushiListItem 自带行首间距）。
   static double widthFor(int depth) =>
@@ -2714,8 +2704,8 @@ class SrsDeckIndentGuides extends StatelessWidget {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: level == depth - 1 && active
-                      ? (activeColor ?? scheme.primary)
-                      : (color ?? scheme.outlineVariant),
+                      ? scheme.primary
+                      : scheme.outlineVariant,
                   borderRadius: const BorderRadius.all(
                     Radius.circular(stroke / 2),
                   ),
@@ -2728,8 +2718,8 @@ class SrsDeckIndentGuides extends StatelessWidget {
   }
 }
 
-/// 牌组树在两套设计系统下的取舍（页面级皮肤契约，[fushiStyleBySkin]）：M3E 树可按
-/// 拼贴版式排成按牌组取色的色块，块间距是拼贴 / 卡片间距；Apple（srs/apple/ 的
+/// 牌组树在两套设计系统下的取舍（页面级皮肤契约，[fushiStyleBySkin]）：M3E 树
+/// 是一张牌组表（墨水屏为分段卡），块间距是卡片间距；Apple（srs/apple/ 的
 /// Cupertino 外壳）行是 inset grouped 分组行，块间距取 Apple 分组间距。树的状态、
 /// 拖放、折叠两套是同一份。
 enum _DeckTreeSkin implements FushiSkinStyle {
@@ -2743,25 +2733,23 @@ enum _DeckTreeSkin implements FushiSkinStyle {
         apple: () => _DeckTreeSkin.apple,
       );
 
-  /// 树的排法：M3E 重设计外壳下是牌组色块（见 srs_deck_tree_band.dart），墨水屏 /
+  /// 树的排法：M3E 重设计外壳下是牌组表（见 srs_deck_table.dart），墨水屏 /
   /// 旧外壳是一组分段卡；Apple 恒为分组行。
   _DeckTreeArrangement arrangement(BuildContext context) => switch (this) {
     _DeckTreeSkin.material when shellRedesignActive(context) =>
-      _DeckTreeArrangement.bands,
+      _DeckTreeArrangement.table,
     _DeckTreeSkin.material ||
     _DeckTreeSkin.apple => _DeckTreeArrangement.segments,
   };
 
-  /// 列表里两块之间的间距：M3E 牌组块之间（[inDeckRun]）是拼贴块间距、其余块之间
-  /// 留卡片间距；Apple 一律取分组间距。
-  double blockGap(BuildContext context, {required bool inDeckRun}) =>
-      switch (this) {
-        _DeckTreeSkin.material =>
-          inDeckRun
-              ? kFushiCoverBlockSpacing
-              : FushiDesignTokens.of(context).spacing.gap * 1.5,
-        _DeckTreeSkin.apple => _appleSrsBlockGap(context),
-      };
+  /// 列表里两块之间的间距。
+  double blockGap(BuildContext context) => switch (this) {
+    _DeckTreeSkin.material =>
+      shellRedesignActive(context)
+          ? _kSrsHomeCardGap
+          : FushiDesignTokens.of(context).spacing.gap * 1.5,
+    _DeckTreeSkin.apple => _appleSrsBlockGap(context),
+  };
 
   /// 拖着子牌组时浮在列表顶上的「移到顶层」落点。
   Widget topLevelDropZone(_DeckPlace onPlace) => switch (this) {
@@ -2778,8 +2766,8 @@ enum _DeckTreeSkin implements FushiSkinStyle {
 
 /// 牌组树的排法（[_DeckTreeSkin.arrangement]）。
 enum _DeckTreeArrangement {
-  /// 拼贴版式：每个顶层牌组连同子孙是一块按牌组取色的色块。
-  bands,
+  /// 整棵树是一张卡里的表。
+  table,
 
   /// 一组分段卡 / 分组行。
   segments,
