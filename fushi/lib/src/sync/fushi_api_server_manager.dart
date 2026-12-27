@@ -31,6 +31,7 @@ class FushiApiServerManager {
     String Function()? appLocaleProvider,
     RemotePopupDictionaryCss Function()? popupDictionaryCssProvider,
     void Function(double maxWidth, double maxHeight)? onExtensionPopupSize,
+    ExtensionPopupSettingsHandler? onExtensionPopupSettings,
     void Function(BrowserVideoSample sample)? onExtensionStudy,
     BrowserVideoStudyActivitySink? onExtensionStudyActivity,
     ExtensionFavoriteHandler? onExtensionFavorite,
@@ -55,6 +56,7 @@ class FushiApiServerManager {
        _appLocaleProvider = appLocaleProvider,
        _popupDictionaryCssProvider = popupDictionaryCssProvider,
        _onExtensionPopupSize = onExtensionPopupSize,
+       _onExtensionPopupSettings = onExtensionPopupSettings,
        _onExtensionStudy = onExtensionStudy,
        _onExtensionStudyActivity = onExtensionStudyActivity,
        _onExtensionFavorite = onExtensionFavorite,
@@ -87,6 +89,7 @@ class FushiApiServerManager {
   final RemotePopupDictionaryCss Function()? _popupDictionaryCssProvider;
   // 弹窗尺寸精细化 Phase D：扩展弹窗拖角调整后回写尺寸的 sink，透传给 [FushiApiServer]。
   final void Function(double maxWidth, double maxHeight)? _onExtensionPopupSize;
+  final ExtensionPopupSettingsHandler? _onExtensionPopupSettings;
   // 扩展视频沉浸时间样本的 sink，透传给 [FushiApiServer]（app 侧进学习统计）。
   final void Function(BrowserVideoSample sample)? _onExtensionStudy;
   // 扩展查词 / 制卡归属网页视频的 sink，透传给 [FushiApiServer]（反馈 PtsjrnVmH9）。
@@ -149,6 +152,7 @@ class FushiApiServerManager {
       appLocaleProvider: _appLocaleProvider,
       popupDictionaryCssProvider: _popupDictionaryCssProvider,
       onExtensionPopupSize: _onExtensionPopupSize,
+      onExtensionPopupSettings: _onExtensionPopupSettings,
       onExtensionStudy: _onExtensionStudy,
       onExtensionStudyActivity: _onExtensionStudyActivity,
       onExtensionFavorite: _onExtensionFavorite,

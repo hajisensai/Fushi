@@ -13,6 +13,8 @@ import 'package:fushi/popup_main.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
+    show ShortcutBindingScope;
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 import 'package:drift/native.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -1026,6 +1028,30 @@ void main() {
       );
     },
   );
+
+  testWidgets('PopupDictApp hands its shortcut registry to the whole window', (
+    WidgetTester tester,
+  ) async {
+    // 查词窗不经 app 根的 wrapWithGlobalNavigation；「弹窗设置」面板外的按键从
+    // ShortcutBindingScope 取绑定，缺了就在按下的那一刻抛。
+    final _SourceLineAppModel appModel = _SourceLineAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appProvider.overrideWith((ref) => appModel),
+          ...popupMiningTargetTestOverrides(),
+        ],
+        child: const PopupDictApp(),
+      ),
+    );
+    await _settle(tester);
+    final NavigatorState navigator = tester.state(find.byType(Navigator).first);
+    expect(
+      ShortcutBindingScope.of(navigator.context),
+      same(appModel.shortcutRegistry),
+    );
+  });
 
   testWidgets(
     'BUG-2899: PopupDictApp hands the whole line from the native channel to '

@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "Pencarian di luar aplikasi",
   "settings_lookup_section_popup": "Popup",
   "settings_lookup_section_popup_close": "Penutupan",
+  "settings_lookup_section_popup_nav": "Jumping through results",
   "settings_lookup_section_popup_position": "Posisi",
   "settings_lookup_section_popup_scroll": "Gulir",
   "settings_lookup_section_popup_size": "Ukuran",

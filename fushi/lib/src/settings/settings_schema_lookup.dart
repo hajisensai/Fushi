@@ -20,7 +20,8 @@ import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
         kLookupPopupMinHeight,
         kLookupPopupMinWidth;
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
-import 'package:fushi/src/lookup/lookup_popup_size_preview.dart';
+import 'package:fushi/src/settings/lookup_popup_preview_row.dart';
+import 'package:fushi/src/lookup/popup_nav_options.dart';
 import 'package:fushi/src/lookup/popup_ui_scale.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
 import 'package:fushi/src/lookup/selection_capture_ffi.dart';
@@ -215,7 +216,7 @@ SettingsSwitchItem _popupBottomDockedModuleSwitch(ModuleId module) {
 /// 「查词弹窗」子页：弹窗盒子本身的尺寸、停靠位置、滚动方式与关闭手势。原来是
 /// 查词页末尾一个十九项的折叠分区，用户找不到；拆成四个小分区放进子页后，外层只
 /// 留一行入口。app 外查词窗与防截屏只在桌面有，归页面顶层的「应用外查词」。
-SettingsDestination _buildLookupPopupDestination() {
+SettingsDestination buildLookupPopupDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.lookup,
     title: t.settings_lookup_popup_title,
@@ -237,7 +238,7 @@ SettingsDestination _buildLookupPopupDestination() {
             // 用户 2026-10-05：小说阅读设置的查词里要能调宽高。真值仍是这一份全局
             // 偏好（与弹窗右下角拖拽把手、漫画 / 视频弹窗同源），只是投影进书内面板，
             // 不另立小说专属键——否则拖把手该写哪份就分叉了。
-            reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 0),
+            reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 1),
             min: kLookupPopupMinWidth,
             max: kLookupPopupMaxWidth,
             divisions: 175,
@@ -258,7 +259,7 @@ SettingsDestination _buildLookupPopupDestination() {
             // 步进保持 10px（1400/140）。
             title: t.popup_max_height,
             icon: Icons.height_outlined,
-            reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 1),
+            reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 2),
             min: kLookupPopupMinHeight,
             max: kLookupPopupMaxHeight,
             divisions: 140,
@@ -274,23 +275,13 @@ SettingsDestination _buildLookupPopupDestination() {
           // 宽高滑杆写的是「上限」，实际尺寸还要按当前屏幕 / 停靠 / 竖排夹一次：
           // 预览用宿主同一个 resolvePopupRect 画出小说里弹窗的真实落点与尺寸。
           SettingsCustomItem(
-            id: 'lookup.popup_size_preview',
-            reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 2),
+            id: kLookupPopupPreviewItemId,
+            reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 0),
             builder: (SettingsContext settingsContext) =>
-                LookupPopupSizePreview(
-                  maxWidth:
-                      settingsContext.appModel.prefsRepo.popupMaxWidth *
-                      settingsContext.appModel.themeNotifier.appUiScale,
-                  maxHeight:
-                      settingsContext.appModel.prefsRepo.popupMaxHeight *
-                      settingsContext.appModel.themeNotifier.appUiScale,
-                  bottomDocked: settingsContext.appModel.popupBottomDockedFor(
-                    ModuleId.books,
-                  ),
-                  verticalWriting: settingsContext
-                      .readerSource
-                      .readerWritingMode
-                      .startsWith('vertical'),
+                buildLookupPopupPreview(
+                  settingsContext,
+                  module: ModuleId.books,
+                  sharedHint: true,
                 ),
           ),
           // 弹窗尺寸精细化：浏览器扩展弹窗独立尺寸开关 + 仅在开启时展示的宽/高滑杆。
@@ -387,6 +378,7 @@ SettingsDestination _buildLookupPopupDestination() {
           ),
         ],
       ),
+      _popupNavSection(),
       SettingsSection(
         id: 'lookup.section.popup_scroll',
         presentation: SettingsSectionPresentation.alwaysExpanded,
@@ -411,21 +403,6 @@ SettingsDestination _buildLookupPopupDestination() {
               settingsContext.refresh();
             },
             defaultValue: 1.0,
-          ),
-          // 底部跳转按钮排：上 / 下一个词典、词条，到顶 / 到底（反馈 MDu3nqGVHc 方案 A）。
-          // 默认开；只有一个词条且内容放得下时本来就不出现。
-          SettingsSwitchItem(
-            id: 'lookup.popup_nav_buttons',
-            title: t.popup_nav_buttons,
-            subtitle: t.popup_nav_buttons_hint,
-            icon: FushiIcons.swapVert,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.prefs.popupNavButtons,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.prefs.setPopupNavButtons(value);
-              settingsContext.refresh();
-            },
-            defaultValue: true,
           ),
           // 墨水屏「瞬时滚动」+ 两个步长旋钮。同时经 ReaderPlacement 出现在阅读器快捷
           // 设置的查词段（墨水屏用户是在书里查词时才发现步长不合手，不该为此退出阅读器
@@ -678,7 +655,9 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.dictionaryUnifiedStyle,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleDictionaryUnifiedStyle();
+              settingsContext.appModel.prefsRepo.setDictionaryUnifiedStyle(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -725,7 +704,7 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.collapseDictionaries,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleCollapseDictionaries();
+              settingsContext.appModel.prefsRepo.setCollapseDictionaries(value);
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -775,6 +754,7 @@ SettingsDestination buildLookupDestination() {
             title: t.popup_dictionary_max_columns,
             subtitle: t.popup_dictionary_max_columns_hint,
             icon: Icons.view_column_outlined,
+            reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 4),
             min: 1,
             max: 4,
             divisions: 3,
@@ -800,7 +780,7 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.showExpressionTags,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleShowExpressionTags();
+              settingsContext.appModel.prefsRepo.setShowExpressionTags(value);
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -813,8 +793,9 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.deduplicatePitchAccents,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo
-                  .toggleDeduplicatePitchAccents();
+              settingsContext.appModel.prefsRepo.setDeduplicatePitchAccents(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -827,7 +808,7 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.harmonicFrequency,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleHarmonicFrequency();
+              settingsContext.appModel.prefsRepo.setHarmonicFrequency(value);
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -844,7 +825,7 @@ SettingsDestination buildLookupDestination() {
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.compactGlossaries,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.prefsRepo.toggleCompactGlossaries();
+              settingsContext.appModel.prefsRepo.setCompactGlossaries(value);
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -1026,7 +1007,7 @@ SettingsDestination buildLookupDestination() {
             title: t.settings_lookup_popup_title,
             subtitle: t.settings_lookup_popup_summary,
             icon: FushiIcons.pictureInPicture,
-            child: _buildLookupPopupDestination,
+            child: buildLookupPopupDestination,
           ),
         ],
       ),
@@ -1179,7 +1160,7 @@ SettingsSection _lookupPageSection() => SettingsSection(
       value: (SettingsContext settingsContext) =>
           settingsContext.appModel.prefsRepo.autoSearchEnabled,
       onChanged: (SettingsContext settingsContext, bool value) {
-        settingsContext.appModel.prefsRepo.toggleAutoSearchEnabled();
+        settingsContext.appModel.prefsRepo.setAutoSearchEnabled(value);
         settingsContext.refresh();
       },
       defaultValue: true,
@@ -1349,6 +1330,115 @@ SettingsSection _lookupPageSection() => SettingsSection(
     ),
   ],
 );
+
+/// 弹窗侧边的跳转按钮：上 / 下一本词典、词条，到顶 / 到底（反馈 MDu3nqGVHc）。只有一个词条且
+/// 内容放得下时本来就不出现；选「不要」时其余几行收起。
+SettingsSection _popupNavSection() {
+  bool shown(SettingsContext c) =>
+      c.prefs.popupNavDisplay != PopupNavDisplay.off;
+  SettingsSwitchItem group(PopupNavGroup group, String title, IconData icon) =>
+      SettingsSwitchItem(
+        id: group.settingId,
+        title: title,
+        icon: icon,
+        visibleParentId: 'lookup.popup_nav_buttons',
+        visible: shown,
+        value: (SettingsContext c) => c.prefs.popupNavGroupEnabled(group),
+        onChanged: (SettingsContext c, bool value) async {
+          await c.prefs.setPopupNavGroupEnabled(group, value);
+          c.refresh();
+        },
+        defaultValue: true,
+      );
+  return SettingsSection(
+    id: 'lookup.section.popup_nav',
+    presentation: SettingsSectionPresentation.alwaysExpanded,
+    title: t.settings_lookup_section_popup_nav,
+    items: <SettingsItem>[
+      SettingsSegmentedItem<PopupNavDisplay>(
+        id: 'lookup.popup_nav_buttons',
+        title: t.popup_nav_buttons,
+        subtitle: t.popup_nav_buttons_hint,
+        icon: FushiIcons.swapVert,
+        reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 8),
+        options: <SettingsSegmentOption<PopupNavDisplay>>[
+          SettingsSegmentOption<PopupNavDisplay>(
+            value: PopupNavDisplay.folded,
+            label: t.popup_nav_display_folded,
+          ),
+          SettingsSegmentOption<PopupNavDisplay>(
+            value: PopupNavDisplay.open,
+            label: t.popup_nav_display_open,
+          ),
+          SettingsSegmentOption<PopupNavDisplay>(
+            value: PopupNavDisplay.off,
+            label: t.popup_nav_display_off,
+          ),
+        ],
+        selected: (SettingsContext c) => c.prefs.popupNavDisplay,
+        // 这一行原来是开关：命令行 / 脚本里按 true / false 写的照旧能用。
+        fromSwitch: (bool shown) =>
+            shown ? PopupNavDisplay.folded : PopupNavDisplay.off,
+        onChanged: (SettingsContext c, PopupNavDisplay value) async {
+          await c.prefs.setPopupNavDisplay(value);
+          c.refresh();
+        },
+        defaultValue: PopupNavDisplay.folded,
+      ),
+      SettingsSegmentedItem<bool>(
+        id: 'lookup.popup_nav_left',
+        title: t.popup_nav_side,
+        icon: FushiIcons.sidebar,
+        reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 9),
+        visibleParentId: 'lookup.popup_nav_buttons',
+        visible: shown,
+        options: <SettingsSegmentOption<bool>>[
+          SettingsSegmentOption<bool>(
+            value: true,
+            label: t.popup_nav_side_left,
+          ),
+          SettingsSegmentOption<bool>(
+            value: false,
+            label: t.popup_nav_side_right,
+          ),
+        ],
+        selected: (SettingsContext c) => c.prefs.popupNavLeft,
+        onChanged: (SettingsContext c, bool value) async {
+          await c.prefs.setPopupNavLeft(value);
+          c.refresh();
+        },
+        defaultValue: false,
+      ),
+      // 弹窗里按住按钮上下拖改的也是它；这里给键盘与触屏一个不用拖把手的办法。
+      SettingsSliderItem(
+        id: kPopupNavPositionSettingId,
+        title: t.popup_nav_position,
+        subtitle: t.popup_nav_position_hint,
+        icon: FushiIcons.alignCenterVertical,
+        visibleParentId: 'lookup.popup_nav_buttons',
+        visible: shown,
+        min: 0,
+        max: 100,
+        divisions: 20,
+        titleReadout: true,
+        value: (SettingsContext c) => c.prefs.popupNavPosition.toDouble(),
+        label: (double value) => '${value.round()}%',
+        onChanged: (SettingsContext c, double value) async {
+          await c.prefs.setPopupNavPosition(value.round());
+          c.refresh();
+        },
+        defaultValue: kPopupNavPositionPref.defaultValue.toDouble(),
+      ),
+      group(
+        PopupNavGroup.dictionary,
+        t.popup_nav_group_dictionary,
+        FushiIcons.dictionary,
+      ),
+      group(PopupNavGroup.entry, t.popup_nav_group_entry, FushiIcons.listView),
+      group(PopupNavGroup.end, t.popup_nav_group_end, FushiIcons.swapVert),
+    ],
+  );
+}
 
 SettingsSection _lookupTriggerSection() => SettingsSection(
   id: 'lookup.section.trigger',

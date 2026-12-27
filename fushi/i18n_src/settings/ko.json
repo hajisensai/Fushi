@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "앱 밖에서 검색",
   "settings_lookup_section_popup": "팝업",
   "settings_lookup_section_popup_close": "닫기",
+  "settings_lookup_section_popup_nav": "Jumping through results",
   "settings_lookup_section_popup_position": "위치",
   "settings_lookup_section_popup_scroll": "스크롤",
   "settings_lookup_section_popup_size": "크기",

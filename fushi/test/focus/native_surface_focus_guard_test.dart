@@ -320,20 +320,6 @@ const Map<String, String> _ownerOwnDirModules = <String, String>{
 /// `FocusScope.of(context).requestFocus(x)`、经局部变量中转一律照样判红。
 const Map<String, Map<String, ({int count, String why})>>
 _intraPageFocusTransfer = <String, Map<String, ({int count, String why})>>{
-  'lib/src/pages/implementations/reader_fushi/caret.part.dart':
-      <String, ({int count, String why})>{
-        '_popupHeaderScope': (
-          count: 1,
-          why: '_focusPopupHeader：光标在弹窗顶部按上，焦点从正文搬到查词浮层顶栏（Flutter 按钮）',
-        ),
-        '_focusNode': (
-          count: 2,
-          why:
-              '_focusPopupHeader 顶栏无可聚焦按钮时撤销、_returnToPopupContent 从顶栏'
-              '搬回正文：光标正忙（caretBusy），PageFocusOwnership 的判据按设计拒绝'
-              '回收；这是 caret 域内的 Flutter 节点切换，不是从原生控件夺回',
-        ),
-      },
   'lib/src/pages/implementations/srs/srs_browse_page.dart':
       <String, ({int count, String why})>{
         '_queryFocus': (count: 1, why: 'Ctrl+F 聚焦顶部搜索框（页面内 Flutter 输入框）'),

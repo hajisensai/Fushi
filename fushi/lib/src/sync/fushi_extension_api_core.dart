@@ -53,6 +53,11 @@ typedef YoutubeCaptionsResolver =
       required String preferLang,
     });
 
+/// 扩展弹窗里的「弹窗设置」面板读写设置（[FushiExtensionApiCore.popupSettingsPath]）；认不出的
+/// 请求回 null。
+typedef ExtensionPopupSettingsHandler =
+    Future<Map<String, Object?>?> Function(Map<String, Object?> request);
+
 /// 浏览器扩展一组端点（YouTube 字幕 / 外挂字幕解析 / 在线字幕搜索下载 / 字体列表 /
 /// 弹窗尺寸回写 / 视频沉浸时间）与 HTTP 无关的核心逻辑。
 ///
@@ -64,6 +69,7 @@ class FushiExtensionApiCore {
     Future<VideoSubtitleRegistry?> Function()? subtitleRegistryProvider,
     ExtensionFontApi? fontApi,
     void Function(double maxWidth, double maxHeight)? onExtensionPopupSize,
+    ExtensionPopupSettingsHandler? onExtensionPopupSettings,
     void Function(BrowserVideoSample sample)? onExtensionStudy,
     ExtensionVideoFavoriteHandler? onVideoFavorite,
     YoutubeCaptionsResolver? youtubeCaptionsResolver,
@@ -73,6 +79,7 @@ class FushiExtensionApiCore {
        _onVideoFavorite = onVideoFavorite,
        _fontApi = fontApi,
        _onExtensionPopupSize = onExtensionPopupSize,
+       _onExtensionPopupSettings = onExtensionPopupSettings,
        _onExtensionStudy = onExtensionStudy,
        _youtubeCaptionsResolver =
            youtubeCaptionsResolver ?? _defaultYoutubeCaptionsResolver;
@@ -89,6 +96,10 @@ class FushiExtensionApiCore {
   static const String jimakuFetchPath = '/api/subtitle/jimaku/fetch';
   static const String fontsPath = '/api/extension/fonts';
   static const String popupSizePath = kExtensionPopupSizePath;
+
+  /// 扩展弹窗里的「弹窗设置」面板：请求与回包形状见 `lookup_popup_settings_port.dart`，回包另带
+  /// 写入之后的 `theme`，扩展据此把打开着的弹窗换成新样子。
+  static const String popupSettingsPath = '/api/extension/popup-settings';
   static const String studyPath = '/api/extension/study';
 
   /// 反馈 KGC1ifR1a3：看网页视频时收藏当前句 / 视频本身（写 App 收藏夹同一份收藏句）。
@@ -108,6 +119,7 @@ class FushiExtensionApiCore {
     jimakuFetchPath,
     fontsPath,
     popupSizePath,
+    popupSettingsPath,
     studyPath,
     videoFavoritePath,
     ocrImagePath,
@@ -116,6 +128,7 @@ class FushiExtensionApiCore {
   final Future<VideoSubtitleRegistry?> Function()? _subtitleRegistryProvider;
   final ExtensionFontApi? _fontApi;
   final void Function(double maxWidth, double maxHeight)? _onExtensionPopupSize;
+  final ExtensionPopupSettingsHandler? _onExtensionPopupSettings;
   final void Function(BrowserVideoSample sample)? _onExtensionStudy;
   final ExtensionVideoFavoriteHandler? _onVideoFavorite;
   final YoutubeCaptionsResolver _youtubeCaptionsResolver;
@@ -159,6 +172,13 @@ class FushiExtensionApiCore {
           return const FushiExtensionApiResponse.error(
             404,
             'Popup size sink off',
+          );
+        }
+      case popupSettingsPath:
+        if (_onExtensionPopupSettings == null) {
+          return const FushiExtensionApiResponse.error(
+            404,
+            'Popup settings off',
           );
         }
       case studyPath:
@@ -215,6 +235,16 @@ class FushiExtensionApiCore {
         return _fonts();
       case popupSizePath:
         return _popupSize(body);
+      case popupSettingsPath:
+        final Map<String, Object?>? reply = await _onExtensionPopupSettings!(
+          body,
+        );
+        return reply == null
+            ? const FushiExtensionApiResponse.error(
+                400,
+                'Unknown popup setting',
+              )
+            : FushiExtensionApiResponse.json(reply);
       case studyPath:
         return _study(body);
       case videoFavoritePath:

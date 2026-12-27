@@ -769,7 +769,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'popup_max_width',
   // bool：额外制卡按钮的提示写出牌组等详情（拍板台 pr5389b）。默认 true。
   'popup_mining_scheme_details',
-  // bool：查词弹窗 / 查词页底部的跳转按钮排（反馈 MDu3nqGVHc）。默认 true。
+  // bool：查词弹窗 / 查词页右侧的跳转按钮排（反馈 MDu3nqGVHc）。默认 true。
   'popup_nav_buttons',
   // double（默认 1.0，0.5–2.0）：查词弹窗独立缩放，乘在 app_ui_scale 之上（反馈
   // 2jGkpD-iD6，见 lookup/popup_ui_scale.dart）。阅读偏好，随 Profile 快照走。

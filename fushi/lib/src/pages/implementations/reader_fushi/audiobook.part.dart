@@ -141,7 +141,7 @@ List<int> imageOnlyChaptersToPauseBetween({
 /// (`onReaderCueChanged` / `onCueCrossChapter` / `onBoundarySkip` /
 /// `clearDictionaryResult` / `supportsSentenceDraft`), the open-book
 /// orchestrator (`_initBook`) and the audiobook chrome (`_buildAudiobookBar`
-/// / `buildPopupAudioControls` / `_currentChapterLabel`) remain in the shell,
+/// / `_readerPopupHostActions` / `_currentChapterLabel`) remain in the shell,
 /// reachable via the shared private class scope.
 extension _ReaderAudiobook on _ReaderFushiPageState {
   Future<void> _resolveAndApplyProfile(

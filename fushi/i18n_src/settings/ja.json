@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "アプリ外での辞書検索",
   "settings_lookup_section_popup": "ポップアップ",
   "settings_lookup_section_popup_close": "閉じ方",
+  "settings_lookup_section_popup_nav": "Jumping through results",
   "settings_lookup_section_popup_position": "位置",
   "settings_lookup_section_popup_scroll": "スクロール",
   "settings_lookup_section_popup_size": "サイズ",

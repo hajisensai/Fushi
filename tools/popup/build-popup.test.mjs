@@ -20,7 +20,7 @@ test('src 按字节拼装出 fushi/assets/popup/popup.js', () => {
   assert.equal(result.ok, true, `popup.js drifted: ${JSON.stringify(result)}`);
 });
 
-test('目录 + 内容内搜索、底部跳转按钮排各归各的模块', () => {
+test('目录 + 内容内搜索、侧边跳转按钮排各归各的模块', () => {
   const core = sourceOf('00-core.js');
   const toc = sourceOf('90-toc-search.js');
   const jump = sourceOf('95-jump-bar.js');
@@ -30,7 +30,7 @@ test('目录 + 内容内搜索、底部跳转按钮排各归各的模块', () =>
     assert.ok(toc.includes(marker), `90-toc-search.js must contain ${marker}`);
     assert.ok(!core.includes(marker) && !jump.includes(marker), `${marker} belongs to 90-toc-search.js only`);
   }
-  assert.ok(jump.startsWith('// ===== 底部跳转按钮排'));
+  assert.ok(jump.startsWith('// ===== 侧边跳转按钮排'));
   assert.ok(jump.includes('window.fushiPopupJump = function'));
   assert.ok(!core.includes('window.fushiPopupJump = function') && !toc.includes('window.fushiPopupJump = function'));
 });
