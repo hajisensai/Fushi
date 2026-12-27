@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/lookup/lookup_popup_size_preview.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show popupDictionaryEntryProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 
@@ -29,7 +31,9 @@ Widget buildLookupPopupPreview(
         settingsContext.readerSource.readerWritingMode.startsWith('vertical'),
     look: LookupPopupPreviewLook.of(
       settingsContext.prefs,
-      columns: settingsContext.appModel.popupDictionary.popupDictionaryColumns,
+      columns: settingsContext.ref
+          .read(popupDictionaryEntryProvider)
+          .popupDictionaryColumns,
       background: settingsContext.appModel.overrideDictionaryColor,
     ),
     sharedHint: sharedHint,

@@ -14,6 +14,7 @@ import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/lookup/lookup_popup_panel_spec.dart'
     show AppPopupPanelHost;
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
@@ -329,12 +330,15 @@ class _LookupPopupSettingsRoute extends PopupRoute<void> {
     valueListenable: popup,
     builder: (BuildContext context, Rect rect, _) => _BarrierAroundPopup(
       popup: rect,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        onTap: _close,
-        onSecondaryTap: _close,
-        child: const SizedBox.expand(),
+      // 右键走绑定表（默认绑的就是它）：用户把右键给了别的动作，这里就让位，不会一按两用。
+      child: ContextMenuTrigger(
+        onInvoke: (_) => _close(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: _close,
+          child: const SizedBox.expand(),
+        ),
       ),
     ),
   );

@@ -2218,11 +2218,15 @@ class PreferencesRepository extends ChangeNotifier
       : PopupNavDisplay.folded;
 
   Future<void> setPopupNavDisplay(PopupNavDisplay value) async {
-    await setPrefs(<String, dynamic>{
-      'popup_nav_buttons': value != PopupNavDisplay.off,
-      if (value != PopupNavDisplay.off)
-        kPopupNavAlwaysOpenPref.name: value == PopupNavDisplay.open,
-    });
+    if (value == PopupNavDisplay.off) {
+      // 不动展开方式：再打开时回到之前选的那种。
+      await setPref('popup_nav_buttons', false);
+    } else {
+      await setPrefs(<String, dynamic>{
+        'popup_nav_buttons': true,
+        'popup_nav_always_open': value == PopupNavDisplay.open,
+      });
+    }
     notifyListeners();
   }
 
