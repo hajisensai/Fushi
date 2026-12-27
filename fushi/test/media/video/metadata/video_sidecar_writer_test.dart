@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -14,42 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:transparent_image/transparent_image.dart';
 
 import '../../../helpers/cover_cache_test_helpers.dart';
-
-/// 仅模拟 dart:io 解析卷名失败，句柄解析、文件类型和写入仍走真实文件系统。
-class _UnresolvableDirectory implements Directory {
-  _UnresolvableDirectory(this.path, this.code);
-
-  @override
-  final String path;
-  final int code;
-
-  @override
-  Future<bool> exists() async => true;
-
-  @override
-  Future<String> resolveSymbolicLinks() async => throw FileSystemException(
-    'Cannot resolve symbolic links',
-    path,
-    OSError('test', code),
-  );
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-Future<T> _withResolutionError<T>(
-  String directory,
-  int code,
-  Future<T> Function() body,
-) {
-  final Zone outer = Zone.current;
-  return IOOverrides.runZoned(
-    body,
-    createDirectory: (String path) => path == directory
-        ? _UnresolvableDirectory(path, code)
-        : outer.run(() => Directory(path)),
-  );
-}
+import '../../../helpers/unresolvable_directory.dart';
 
 class _MemoryArtifactStore implements SidecarArtifactHashStore {
   final Map<String, SidecarArtifactRecord> records =
@@ -275,7 +239,7 @@ void main() {
   group('虚拟卷目录预检与最终校验（BUG-6876）', () {
     test('只有 Windows 1005 可切换真实路径解析，其他错误保留诊断', () async {
       for (final int code in <int>[5, 53, if (!Platform.isWindows) 1005]) {
-        await _withResolutionError(source.path, code, () async {
+        await withDirectoryResolutionError(source.path, code, () async {
           final SidecarWriteResult? failure = await writer.preflightDirectory(
             source.path,
           );
@@ -316,7 +280,7 @@ void main() {
       final Directory child = await source.createTemp('劇集');
       final String nfo = p.join(source.path, 'movie.nfo');
       final String jpg = p.join(child.path, 'poster.jpg');
-      await _withResolutionError(source.path, 1005, () async {
+      await withDirectoryResolutionError(source.path, 1005, () async {
         expect(await writer.preflightDirectory(source.path), isNull);
         expect(await writer.preflightDirectory(child.path), isNull);
         final SidecarWriteSummary results = await writer
@@ -329,7 +293,7 @@ void main() {
       expect(await File(nfo).readAsString(), 'nfo');
       expect(await File(jpg).readAsString(), 'jpg');
       await File(jpg).writeAsString('edited');
-      await _withResolutionError(child.path, 1005, () async {
+      await withDirectoryResolutionError(child.path, 1005, () async {
         expect(await writer.preflightDirectory(child.path), isNull);
         final SidecarWriteResult protected = await writer.write(
           SidecarWriteRequest(
@@ -349,7 +313,7 @@ void main() {
 
     test('1005 后目录句柄也打不开，拒绝以字符串边界放行', () async {
       final String missing = p.join(source.path, 'gone');
-      final SidecarWriteResult? failure = await _withResolutionError(
+      final SidecarWriteResult? failure = await withDirectoryResolutionError(
         missing,
         1005,
         () => writer.preflightDirectory(missing),
@@ -364,7 +328,7 @@ void main() {
       ).create();
       final String junction = p.join(source.path, 'linked');
       await Directory(junction).create();
-      await _withResolutionError(source.path, 1005, () async {
+      await withDirectoryResolutionError(source.path, 1005, () async {
         expect(await writer.preflightDirectory(junction), isNull);
       });
       await Directory(junction).delete();
@@ -377,7 +341,7 @@ void main() {
         outside.path,
       ]);
       expect(created.exitCode, 0, reason: '${created.stdout}${created.stderr}');
-      await _withResolutionError(source.path, 1005, () async {
+      await withDirectoryResolutionError(source.path, 1005, () async {
         for (final String target in <String>[
           p.join(junction, 'movie.nfo'),
           junction,

@@ -316,29 +316,11 @@ class VideoSidecarWriter {
         'sidecar 父目录不存在',
       );
     }
-    if (!await _isRealDirectoryWithinRoot(rootDirectory, parent)) {
+    if (!await isRealDirectoryWithinRoot(rootDirectory, parent)) {
       throw const _SidecarValidationException(
         SidecarWriteStatus.rejectedSymbolicLink,
         'sidecar 父目录经符号链接后越过来源根目录',
       );
-    }
-  }
-
-  static Future<bool> _isRealDirectoryWithinRoot(
-    Directory root,
-    Directory parent,
-  ) async {
-    try {
-      final String realRoot = await root.resolveSymbolicLinks();
-      final String realParent = parent.path == root.path
-          ? realRoot
-          : await parent.resolveSymbolicLinks();
-      return _isWithinOrEqual(realRoot, realParent);
-    } on FileSystemException catch (error) {
-      // BUG-6876：部分 WinFsp 卷没有 Dart 要求的 DOS 卷名。任一端遇到
-      // ERROR_UNRECOGNIZED_VOLUME 时，两端都改用含设备名的最终路径。
-      if (!Platform.isWindows || error.osError?.errorCode != 1005) rethrow;
-      return windowsDirectoryWithinRoot(root.path, parent.path);
     }
   }
 
