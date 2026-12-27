@@ -499,8 +499,6 @@ test/pages/video_popup_cue_actions_guard_test.dart	1
 test/pages/video_quick_settings_sheet_test.dart	2
 test/pages/video_rail_hover_flicker_guard_test.dart	4
 test/pages/video_rail_scale_theme_guard_test.dart	1
-test/pages/video_remote_backend_default_subtitle_listed_test.dart	1
-test/pages/video_remote_default_subtitle_failure_guard_test.dart	1
 test/pages/video_remote_playback_session_wiring_guard_test.dart	1
 test/pages/video_remote_resume_guard_test.dart	1
 test/pages/video_remote_startup_subtitle_pick_test.dart	3
