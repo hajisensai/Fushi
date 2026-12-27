@@ -237,6 +237,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// [forceReload] = true 时（导入新音频后重解析）先 stop 旧会话，逼 session 重新 load
   /// 新音频；首次开书 = false，优先复用既有后台会话。
   Future<void> _resolveAudioSlot({bool forceReload = false}) async {
+    // 早退、抛错都停在「没核对过」。
+    _recordingSlot = _RecordingSlot.unresolved;
     // 「听书」模块关闭：本函数是 reader 侧**唯一**会 initialiseAudioHandler +
     // 起/接管 [AudiobookSession]（媒体通知 + 后台播放）的地方，在这里早退即满足
     // 「模块专属后台下次启动不再拉起」——已在跑的会话不受影响（本函数只在开书 /
@@ -279,6 +281,14 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       // 后台朗读期间本书该用的声音可能在别处（设置页 / 同系列的另一卷）换过：
       // 接回时应用上，否则会话一直沿用开始朗读时的声音。
       if (mounted) await _applyMediaTtsVoiceToReading();
+      // 朗读占着会话，录音有声书没接上；有没有它仍要说清楚。
+      _recordingSlot = switch (await appModel
+          .newAudiobookSessionLauncher()
+          .resolve(bookKey)) {
+        AudiobookLaunchNoAudio() => _RecordingSlot.none,
+        AudiobookLaunchReady() ||
+        AudiobookLaunchAudioIncomplete() => _RecordingSlot.unavailable,
+      };
       return;
     }
 
@@ -296,12 +306,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         } else {
           await _startAndAttachSession(session, request);
         }
+        // 起动失败只提示、不抛：接没接上看控制器。
+        _recordingSlot = _audiobook.controller == null
+            ? _RecordingSlot.unavailable
+            : _RecordingSlot.attached;
       case AudiobookLaunchNoAudio():
-        break;
+        _recordingSlot = _RecordingSlot.none;
       case final AudiobookLaunchAudioIncomplete refusal:
         // 登记的音频缺文件：不起会话（BUG-6019），但要说清楚缺的是哪个、怎么修——
         // 以前这里静默，书打开了却不出声。
         _audiobookLaunchRefusal = refusal;
+        _recordingSlot = _RecordingSlot.unavailable;
         if (mounted) showAudiobookAudioIncomplete(refusal);
     }
 
@@ -939,7 +954,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       return;
     }
     // 从这里起正文由音频带着走：途中停留的插图章也不是用户翻到的，停下时就会存位置、上报。
-    _session.kavitaSync?.onAudioLed(newSection);
+    _noteAudioLed(newSection);
     // TODO-1037：cue 驱动的跨章会一步跳过「独立成章的纯图片页」（无 cue 故从不
     // 被推进看见），图片等待对它彻底失效。跨章落定前先把中间纯图片章逐个导航过去
     // 并停留 imagePauseSec 秒，让用户看见每张整章插图，再继续到目标文本章。

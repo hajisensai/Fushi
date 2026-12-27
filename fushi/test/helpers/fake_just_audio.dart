@@ -74,6 +74,12 @@ void playFakeAudioBy(int ms) {
 void failFakeAudioPlay(Exception? error) =>
     (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._playError =
         error;
+/// 播放器自己播到第 [index] 个音频文件的 [ms]（朗读会话每句一个文件）。
+void playFakeAudioToFile(int index, {int ms = 0}) =>
+    (JustAudioPlatform.instance as _FakeJustAudioPlatform).player!._emit(
+      ms,
+      index: index,
+    );
 
 class _FakeJustAudioPlatform extends JustAudioPlatform {
   _FakeJustAudioPlatform(this.duration);
@@ -114,9 +120,11 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
 
   int _lastMs = 0;
   Exception? _playError;
+  int _index = 0;
 
-  void _emit(int ms) {
+  void _emit(int ms, {int? index}) {
     _lastMs = ms;
+    _index = index ?? _index;
     _events.add(
       PlaybackEventMessage(
         processingState: ProcessingStateMessage.ready,
@@ -125,7 +133,7 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
         bufferedPosition: Duration(milliseconds: ms),
         duration: duration,
         icyMetadata: null,
-        currentIndex: 0,
+        currentIndex: _index,
         androidAudioSessionId: null,
       ),
     );
@@ -136,7 +144,10 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
-    _emit(request.initialPosition?.inMilliseconds ?? 0);
+    _emit(
+      request.initialPosition?.inMilliseconds ?? 0,
+      index: request.initialIndex,
+    );
     return LoadResponse(duration: duration);
   }
 
@@ -152,7 +163,7 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
 
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
-    _emit(request.position?.inMilliseconds ?? 0);
+    _emit(request.position?.inMilliseconds ?? 0, index: request.index);
     return SeekResponse();
   }
 
