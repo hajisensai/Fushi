@@ -29,6 +29,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
+import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
+    show buildRemoteMineResponse;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_srs/fushi_srs.dart';
@@ -589,5 +591,76 @@ void main() {
       expect(viewFwd.result, MineResult.success.name);
       expect(viewFwd.message, isNull, reason: '非激活配置视图的转发链同样跳过例句 TTS');
     });
+
+    // 扩展在视频字幕行制卡、取不到解码帧（受保护画面 / 跨源视频）又没有可裁原始流的站点，
+    // 请求里只剩字幕时间窗，走纯文本落卡；这句本来有人声，不能配合成音（BUG-172）。
+    for (final bool activeProfile in <bool>[true, false]) {
+      test('只有字幕时间窗、没有媒体的 /api/mine 不合成例句音'
+          '（${activeProfile ? '激活配置' : '非激活配置视图'}）', () async {
+        const MiningTtsFallbackVoice voice = MiningTtsFallbackVoice.preset(
+          'missing-sentence-voice',
+        );
+        final AppModel app = wiredAppModel(
+          srsEnabled: false,
+          target: SrsMiningTarget.anki,
+        );
+        final FushiRemoteMiningService service;
+        if (activeProfile) {
+          await prefs.setDefaultContentLanguage('en');
+          await setTtsLanguageVoice(
+            prefs,
+            'en',
+            voice,
+            use: TtsVoiceUse.sentence,
+          );
+          service = app.syncHost.createRemoteMiningService();
+        } else {
+          final Map<String, String> viewPrefs = <String, String>{
+            'default_content_language': PrefCodec.encode('en'),
+            kSentenceTtsLanguageVoicesPref: PrefCodec.encode(
+              jsonEncode(<String, String>{'en': voice.wire}),
+            ),
+          };
+          service = app.syncHost
+              .extensionRequestServicesForView(
+                ProfileSettingsView(
+                  profileId: 2,
+                  profileName: 'English Profile',
+                  prefsMap: viewPrefs,
+                  prefs: PreferencesRepository.readOnlySnapshot(db, viewPrefs),
+                  ankiSettings: const AnkiSettings(
+                    fieldMappings: <String, String>{
+                      'SentenceAudio': '{sentence-audio}',
+                    },
+                  ),
+                  dictionaries: const <Dictionary>[],
+                ),
+              )
+              .mining!;
+        }
+
+        final Map<String, dynamic> cue =
+            await buildRemoteMineResponse(<String, dynamic>{
+              'fields': _fields('snow', 'snəʊ'),
+              'sentence': 'Snow falls.',
+              'cueStartMs': 61000,
+              'clipStartMs': 60800,
+              'clipEndMs': 64700,
+            }, mining: service);
+        expect(cue['result'], MineResult.success.name);
+        expect(cue['message'], isNull, reason: '视频字幕行没截到原声时不拿合成音盖过去');
+
+        // 对照：同一份设置下，普通网页的纯文本请求照常配例句音。
+        final Map<String, dynamic> text = await buildRemoteMineResponse(
+          <String, dynamic>{
+            'fields': _fields('wind', 'wɪnd'),
+            'sentence': 'Wind blows.',
+          },
+          mining: service,
+        );
+        expect(text['result'], MineResult.success.name);
+        expect(text['message'], isNotNull);
+      });
+    }
   });
 }

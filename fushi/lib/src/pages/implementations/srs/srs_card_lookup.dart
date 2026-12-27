@@ -131,8 +131,9 @@ abstract interface class SrsCardLookupSurface {
 /// 照常走纯文本制卡。
 abstract interface class SrsCardLookupMediaSource {
   /// 本次制卡的沉浸素材。[fields] 已补过例句兜底；[documentTitle] / [sourceUrl] 是宿主的卡片
-  /// 来源（无痕标签页为 null）。返回 null = 此刻没有媒体可带（普通网页、DRM 画面、页面没回
-  /// 应），宿主改走纯文本制卡。
+  /// 来源（无痕标签页为 null）。返回 null = 此刻没有素材可带（普通网页、页面没回应），宿主改走
+  /// 纯文本制卡；返回的载荷不带媒体（[ImmersionMinePayload.isImmersion] 为 false：视频字幕行
+  /// 但画面受保护）时也走纯文本，并按 [ImmersionMinePayload.fromVideoCue] 标明这句本来有原声。
   Future<ImmersionMinePayload?> miningMediaPayload(
     Map<String, String> fields, {
     required String? documentTitle,
@@ -431,7 +432,12 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
         sourceUrl: miningSourceUrl,
       );
       if (payload != null) {
-        return mineEntryWithImmersionPayload(withSentence, payload);
+        return payload.isImmersion
+            ? mineEntryWithImmersionPayload(withSentence, payload)
+            : mineTextEntry(
+                withSentence,
+                originalSentenceAudioMissed: payload.fromVideoCue,
+              );
       }
     }
     return super.onMineEntry(withSentence);
