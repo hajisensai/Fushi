@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 弹窗 popup.css 的静态样式守卫。
 ///
 /// 反馈 fypA6aWBRE（BUG-6876）：跳转按钮排只有胶囊看得见、接得到点击，外层
@@ -13,9 +15,9 @@ void main() {
     late List<({String selector, String body})> rules;
 
     setUpAll(() {
-      final String css = File(
-        'assets/popup/popup.css',
-      ).readAsStringSync().replaceAll(RegExp(r'/\*.*?\*/', dotAll: true), '');
+      final String css = maskCssComments(
+        File('assets/popup/popup.css').readAsStringSync(),
+      );
       rules = <({String selector, String body})>[
         for (final RegExpMatch match in RegExp(
           r'([^{}]+)\{([^{}]*)\}',
