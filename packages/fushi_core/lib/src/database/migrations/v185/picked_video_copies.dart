@@ -169,12 +169,14 @@ Future<V185PickedCopyReport> adoptCachedPickedVideoCopies(
       () => rewriteAllStoredPaths(
         db,
         (StoredPath path) => moves[path.encode()] ?? path,
+        schemaVersion: 185,
       ),
     );
   }
   await ManagedFileLedger(
     db,
     roots.managedAreas,
+    schemaVersion: 185,
   ).syncOwners(ManagedFileOwnerKind.videoBook);
   return report;
 }
