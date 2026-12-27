@@ -774,6 +774,144 @@ void _renderPairLink(Object? response, StringSink out) {
   }
 }
 
+/// `pairing extensions add`：token 单独成行方便复制 / 管道，只在这一次显示。
+void _renderIssuedExtensionToken(Object? response, StringSink out) {
+  if (response is! Map || response['token'] == null) {
+    return _renderGeneric(response, out);
+  }
+  out.writeln(response['token']);
+  out.writeln(
+    tr(
+      '（${_scalar(response['name'])}，id ${response['id']}；只显示这一次，填进扩展的「Token（API 密钥）」）',
+      '(${_scalar(response['name'])}, id ${response['id']}; shown only once, paste it into "Token (API key)" in the extension)',
+    ),
+  );
+  out.writeln(
+    tr(
+      '填进「主机或地址」的地址、扩展此刻连不连得上、卡片去哪：fushi_server ctl pairing extensions',
+      'For the "Host or address" field, whether the extension can connect, and where cards go: fushi_server ctl pairing extensions',
+    ),
+  );
+}
+
+/// `pairing extensions`：一行一枚 token，再说扩展该填什么地址、此刻连不连得上、制的卡去哪（与 WebUI「连接
+/// 浏览器扩展」同一份事实）。
+void _renderExtensionTokens(Object? response, StringSink out) {
+  if (response is! Map) return _renderGeneric(response, out);
+  _renderList('tokens', response, out);
+  if (response['connection'] case final Map<Object?, Object?> c) {
+    _renderExtensionConnection(c, out);
+  }
+  if (response['mining'] case final Map<Object?, Object?> m) {
+    _renderExtensionMining(m, out);
+  }
+}
+
+void _renderExtensionConnection(Map<Object?, Object?> c, StringSink out) {
+  if (c['running'] == false) {
+    out.writeln(
+      tr(
+        '! 互联服务没在运行，扩展现在连不上',
+        '! The interconnect service is not running, so the extension cannot connect right now',
+      ),
+    );
+    return;
+  }
+  final Object? listed = c['publicUrls'];
+  final List<Object?> urls = listed is List ? listed : const <Object?>[];
+  final bool tls = c['tls'] == true;
+  final bool loopbackOnly = c['loopbackOnly'] == true;
+  if (urls.isNotEmpty) {
+    out.writeln(
+      '${tr('公网地址', 'Public addresses')}: ${urls.map(_scalar).join('  ')}',
+    );
+  }
+  if (!tls) {
+    final String host = loopbackOnly
+        ? '127.0.0.1'
+        : tr('<服务端 IP>', '<server IP>');
+    out.writeln(
+      '${tr('服务端地址', 'Server address')}: http://$host:${_scalar(c['port'])}'
+      '${tr('（不加密，只在可信的家庭网络里用）', ' (not encrypted, only for a trusted home network)')}',
+    );
+    if (c['inContainer'] == true) {
+      out.writeln(
+        tr(
+          '  容器里：改过端口映射的宿主机一侧（FUSHI_SYNC_PORT）就用那个端口',
+          '  In a container: if you changed the host side of the port mapping (FUSHI_SYNC_PORT), use that port',
+        ),
+      );
+    }
+  } else if (urls.isEmpty) {
+    out.writeln(
+      tr(
+        '! 本机用自签证书提供 HTTPS，浏览器扩展连不上：用反向代理换成浏览器信任的证书并填写公网地址，或只在可信的家庭网络里关掉 TLS',
+        '! This server uses a self-signed certificate, so the browser extension cannot connect: put a certificate the browser trusts in front with a reverse proxy and set the public address, or turn TLS off on a trusted home network only',
+      ),
+    );
+  }
+  if (loopbackOnly && urls.isEmpty) {
+    out.writeln(
+      tr(
+        '! 互联服务只监听本机，只有服务端那台机器上的浏览器连得上：要从别的电脑连，改绑定地址并重启',
+        '! The interconnect service only listens on this machine, so only a browser on the server itself can connect: to connect from another computer, change the bind address and restart',
+      ),
+    );
+  }
+  if (c['ignoredUrls'] case final List<Object?> ignored) {
+    for (final Object? u in ignored) {
+      if (u is! Map) continue;
+      out.writeln(
+        tr(
+          '! 扩展用不了公网地址 ${_scalar(u['url'])}：${_extensionUrlReason(u['reason'])}',
+          '! The extension cannot use the public address ${_scalar(u['url'])}: ${_extensionUrlReason(u['reason'])}',
+        ),
+      );
+    }
+  }
+}
+
+/// `ignoredUrls[].reason`（`ExtensionUrlProblem.code`）的说法；认不出的码原样打印。
+String _extensionUrlReason(Object? code) => switch (code) {
+  'path' => tr('扩展只认不带路径的地址', 'it needs an address without a path'),
+  'plain_http' => tr(
+    '服务端开着 TLS，不接受 http 连接',
+    'TLS is on, so the server does not accept http connections',
+  ),
+  'ip_certificate' => tr(
+    '用 IP 的 https 地址拿到的是服务端自己的自签证书，浏览器不信任',
+    'an https address with an IP gets the server\'s own self-signed certificate, which the browser does not trust',
+  ),
+  'invalid' => tr('不是 http / https 地址', 'it is not an http or https address'),
+  _ => _scalar(code),
+};
+
+void _renderExtensionMining(Map<Object?, Object?> m, StringSink out) {
+  final bool ready = m['ready'] == true;
+  out.writeln(switch (m['destination']) {
+    'anki' when ready => tr(
+      '制卡：写进这台服务端的 Anki，再随同步账号到桌面 Anki',
+      'Cards: saved to Anki on this server, then synced to desktop Anki through the sync account',
+    ),
+    'review' when ready => tr(
+      '制卡：加进这台服务端的 Fushi 复习',
+      'Cards: added to Fushi review on this server',
+    ),
+    'anki' => tr(
+      '! 制卡会失败：卡要进这台服务端的 Anki，而那边还没登录同步账号，或没选好牌组、笔记类型和字段（ctl anki）',
+      '! Saving cards fails for now: they go to Anki on this server, and it is not signed in to a sync account yet, or the deck, note type and fields are not chosen (ctl anki)',
+    ),
+    'review' => tr(
+      '! 制卡会失败：Fushi 复习的数据正在升级或升级没成功（ctl srs migration）',
+      '! Saving cards fails for now: Fushi review data is being upgraded, or the upgrade did not finish (ctl srs migration)',
+    ),
+    _ => tr(
+      '! 能查词，但制的卡还没有地方放：登录 Anki 同步账号并选好牌组（ctl anki），或勾选复习配置文件（ctl srs add）',
+      '! Lookups work, but cards have nowhere to go yet: sign in to an Anki sync account and choose a deck (ctl anki), or serve a review profile (ctl srs add)',
+    ),
+  });
+}
+
 void _renderPairing(Object? response, StringSink out) {
   if (response is! Map) return _renderGeneric(response, out);
   final Object? pending = response['pending'];

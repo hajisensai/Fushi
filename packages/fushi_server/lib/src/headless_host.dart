@@ -28,6 +28,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/extension_popup_appearance.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
+import 'package:fushi_engine/sync/interconnect_extension_tokens.dart';
 import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart';
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart'
@@ -286,6 +287,7 @@ class HeadlessHost {
   ServerDownloadHost? _downloads;
   ServerAgentHistoryPruner? _agentHistoryPruner;
   ServerAnkiLanding? _anki;
+  ServerRemoteMiningService? _mining;
   ServerSrs? _srs;
 
   /// 复习出处的系列名来源（服务端的视频库，BUG-6332）。
@@ -379,6 +381,19 @@ class HeadlessHost {
   /// 吊销一台已配对设备（连同「我的设备」标记与设备钥匙指纹），返回是否真的删了。删后服务器
   /// 重读凭据，旧 token 立刻失效。
   Future<bool> revokePeer(String peerId) => _runtime.revokePeer(peerId);
+
+  /// 签一枚浏览器扩展凭据，立即生效；token 只从这里返回一次。
+  Future<({BrowserExtensionToken entry, String token})> issueExtensionToken({
+    required String? name,
+  }) => _runtime.issueExtensionToken(name: name);
+
+  /// 吊销一枚浏览器扩展凭据，立即生效；返回是否真的删了。
+  Future<bool> revokeExtensionToken(String id) =>
+      _runtime.revokeExtensionToken(id);
+
+  /// 没点名落点的卡（浏览器扩展制的卡都是）此刻落到哪；互联 host 没起来时为 null。
+  Future<ServerMiningDestination?> miningDestination() async =>
+      _server == null ? null : await _mining?.defaultDestination();
 
   /// 因 PIN 失败过多而暂停配对的来源类别及解锁时刻（BUG-4391）；host 没跑时为空。
   Map<FushiPairOriginClass, DateTime> get pairingLockouts =>
@@ -687,7 +702,7 @@ class HeadlessHost {
       // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）或服务端复习库（`srs:` 段选的
       // profile），手机可挑落点；两样都没配时回 notConfigured。
       miningService: HostProvided<FushiRemoteMiningService>(
-        ServerRemoteMiningService.forHost(
+        _mining = ServerRemoteMiningService.forHost(
           landing: anki,
           srs: srs,
           srsConfig: () => config.srs,

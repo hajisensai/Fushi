@@ -131,6 +131,24 @@ void main() {
         'PUT',
         '/api/admin/pairing/peers/peer%201/owner',
       ),
+      <String>['pairing', 'extensions']: (
+        'GET',
+        '/api/admin/pairing/extensions',
+      ),
+      <String>['pairing', 'extensions', 'add']: (
+        'POST',
+        '/api/admin/pairing/extensions',
+      ),
+      <String>[
+        'pairing',
+        'extensions',
+        'revoke',
+        'legacy-extension-1',
+        '--yes',
+      ]: (
+        'DELETE',
+        '/api/admin/pairing/extensions/legacy-extension-1',
+      ),
       <String>['libraries', 'ls']: ('GET', '/api/admin/libraries'),
       <String>['libraries', 'contents']: ('GET', '/api/admin/library/contents'),
       <String>['libraries', 'contents', 'rm', 'book', 'Some Book', '--yes']: (
@@ -257,6 +275,7 @@ void main() {
     test('端点声明不可逆的删除：没给 --yes 退 64、不发请求', () async {
       for (final List<String> args in <List<String>>[
         <String>['pairing', 'revoke', 'p1'],
+        <String>['pairing', 'extensions', 'revoke', 'e1'],
         <String>['libraries', 'rm', 'lib1', '--purge'],
         <String>['libraries', 'contents', 'rm', 'book', 'b'],
         <String>['backup', 'rm', 'b.zip'],
@@ -789,6 +808,132 @@ void main() {
       };
       expect(await ctl(<String>['libraries']), 0);
       expect(out.toString(), contains('lib1  [video]  /srv/video'));
+    });
+
+    test('pairing extensions add：名字进 body，token 单独一行；列表给出连不上的原因', () async {
+      admin.nextBody = <String, Object?>{
+        'id': 'legacy-extension-1',
+        'name': 'Chrome',
+        'createdAtMs': 1,
+        'token': 'one-time-token',
+      };
+      expect(
+        await ctl(<String>['pairing', 'extensions', 'add', 'Chrome']),
+        0,
+        reason: '$err',
+      );
+      expect(admin.seen.single.body, <String, Object?>{'name': 'Chrome'});
+      final List<String> lines = const LineSplitter().convert('$out');
+      expect(lines.first, 'one-time-token');
+      expect(lines[1], contains('legacy-extension-1'));
+      // 只给 token 不给地址就连不上：说去哪看。
+      expect(lines[2], contains('ctl pairing extensions'));
+
+      out.clear();
+      admin.nextBody = <String, Object?>{
+        'tokens': <Object?>[
+          <String, Object?>{
+            'id': 'legacy-extension-1',
+            'name': 'Chrome',
+            'createdAtMs': 1,
+          },
+        ],
+        'connection': <String, Object?>{
+          'running': true,
+          'tls': true,
+          'publicUrls': <Object?>[],
+        },
+      };
+      expect(await ctl(<String>['pairing', 'extensions']), 0);
+      expect('$out', contains('legacy-extension-1'));
+      final RegExp selfSigned = RegExp('自签证书|self-signed');
+      expect('$out', contains(selfSigned));
+      out.clear();
+      admin.nextBody = <String, Object?>{
+        'tokens': <Object?>[],
+        'connection': <String, Object?>{
+          'running': true,
+          'tls': true,
+          'publicUrls': <Object?>['https://nas.example.com'],
+        },
+      };
+      expect(await ctl(<String>['pairing', 'extensions']), 0);
+      expect('$out', contains('https://nas.example.com'));
+      expect('$out', isNot(contains(selfSigned)));
+    });
+
+    test('pairing extensions：没在跑 / 只听本机 / 明文 / 用不了的公网地址 / 卡片去哪都说', () async {
+      Future<String> show(
+        Map<String, Object?> connection, {
+        Map<String, Object?>? mining,
+      }) async {
+        out.clear();
+        admin.nextBody = <String, Object?>{
+          'tokens': <Object?>[],
+          'connection': <String, Object?>{
+            'running': true,
+            'tls': false,
+            'loopbackOnly': false,
+            'port': 38765,
+            'inContainer': false,
+            'publicUrls': <Object?>[],
+            'ignoredUrls': <Object?>[],
+            ...connection,
+          },
+          'mining': mining,
+        };
+        expect(await ctl(<String>['pairing', 'extensions']), 0, reason: '$err');
+        return '$out';
+      }
+
+      final RegExp notRunning = RegExp('没在运行|is not running');
+      final RegExp localOnly = RegExp('只监听本机|only listens on this machine');
+      final String down = await show(<String, Object?>{'running': false});
+      expect(down, contains(notRunning));
+      expect(down, isNot(contains('http://')));
+
+      final String plain = await show(<String, Object?>{});
+      expect(plain, contains(RegExp(r'http://<[^>]+>:38765')));
+      expect(plain, contains(RegExp('不加密|not encrypted')));
+      expect(plain, isNot(contains(localOnly)));
+      expect(plain, isNot(contains(notRunning)));
+
+      final String local = await show(<String, Object?>{'loopbackOnly': true});
+      expect(local, contains('http://127.0.0.1:38765'));
+      expect(local, contains(localOnly));
+
+      expect(
+        await show(<String, Object?>{'inContainer': true}),
+        contains('FUSHI_SYNC_PORT'),
+      );
+      final String ignored = await show(<String, Object?>{
+        'tls': true,
+        'ignoredUrls': <Object?>[
+          <String, Object?>{
+            'url': 'https://example.com/fushi',
+            'reason': 'path',
+          },
+        ],
+      });
+      expect(ignored, contains('https://example.com/fushi'));
+      expect(ignored, contains(RegExp('不带路径|without a path')));
+
+      for (final (String? kind, bool ready, RegExp says)
+          in <(String?, bool, RegExp)>[
+            ('anki', true, RegExp('桌面 Anki|desktop Anki')),
+            ('anki', false, RegExp('还没登录|not signed in')),
+            ('review', true, RegExp('Fushi 复习|Fushi review')),
+            ('review', false, RegExp('正在升级|being upgraded')),
+            (null, false, RegExp('没有地方放|nowhere to go')),
+          ]) {
+        final String text = await show(
+          <String, Object?>{},
+          mining: <String, Object?>{'destination': kind, 'ready': ready},
+        );
+        expect(text, contains(says), reason: '$kind $ready');
+        final List<String> lines = const LineSplitter().convert(text.trim());
+        expect(lines.last.startsWith('!'), !ready, reason: '$kind $ready');
+      }
     });
 
     test('布尔状态渲染成词', () async {

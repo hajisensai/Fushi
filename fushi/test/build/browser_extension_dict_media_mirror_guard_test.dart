@@ -67,7 +67,7 @@ void main() {
             reason: '$root background.js does not handle dictMediaConfig',
           );
           expect(
-            src.contains('sendResponse({ ok: true, base, token })'),
+            src.contains('sendResponse({ ok: !!base, base, token })'),
             isTrue,
             reason:
                 '$root background.js dictMediaConfig must return base+token',

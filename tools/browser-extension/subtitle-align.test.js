@@ -190,6 +190,7 @@ function makeContent(opts) {
   };
   win.document = sandbox.document;
   vm.createContext(sandbox);
+  win.FUSHI_CONNECTION = require('./connection-diagnostics.js');
   vm.runInContext(SRC, sandbox, { filename: 'subtitle-align.js' });
   // 模拟播放 seconds 秒：每块 2048 样本 @48k，媒体时间随之前进。
   function play(seconds, amp) {

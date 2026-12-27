@@ -40,6 +40,7 @@ import 'package:fushi_server/src/admin/admin_config_write.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart';
 import 'package:fushi_server/src/admin/admin_device_backups.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/admin/admin_extension_tokens.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
 import 'package:fushi_server/src/admin/pair_link_qr.dart';
 import 'package:fushi_server/src/self_update/server_release.dart';
@@ -185,6 +186,9 @@ class AdminApi {
     uploads: uploads,
   );
 
+  /// 「连接浏览器扩展」端点（`/api/admin/pairing/extensions*`，见 admin_extension_tokens.dart）。
+  late final AdminExtensionTokens extensionTokens = AdminExtensionTokens(ctx);
+
   /// progress-only 记录端点（`/api/admin/progress-only*`，见 admin_progress_only.dart）：
   /// 与互联推送同一个库服务实例的同一个模块槽位。
   late final AdminProgressOnly progressOnly = AdminProgressOnly(
@@ -223,6 +227,7 @@ class AdminApi {
     t.engineOps(buildServerDictionaryBrowseOps(() => ctx.host.dictionaries));
     libraryContents.register(t);
     progressOnly.register(t);
+    extensionTokens.register(t);
     const AdminBody none = AdminBody.none;
     const AdminBody object = AdminBody.object;
     String id(CtlCall c) => c.params['id']!;
@@ -551,7 +556,9 @@ class AdminApi {
   // ── 状态 ─────────────────────────────────────────────────────────────
 
   Future<CtlReply> _status() async {
-    final List<FushiPairedPeerRow> peers = await ctx.db.getPairedPeers();
+    final List<FushiPairedPeerRow> peers = await pairedInterconnectDevices(
+      ctx.db,
+    );
     final int videos = (await ctx.db.allVideoBooks()).length;
     final int books = (await ctx.db.getAllEpubBooks()).length;
     final MangaOcrModelStatus? ocr = await ctx.host.ocrService?.modelStatus();
@@ -595,7 +602,9 @@ class AdminApi {
   // 谁在什么时候让 AI 做了什么；撤销 / 续接在发起的那台设备上做。
 
   Future<Map<String, String>> _peerNames() async => <String, String>{
-    for (final FushiPairedPeerRow peer in await ctx.db.getPairedPeers())
+    for (final FushiPairedPeerRow peer in await pairedInterconnectDevices(
+      ctx.db,
+    ))
       peer.peerId: peer.deviceName ?? '',
   };
 
@@ -707,7 +716,10 @@ class AdminApi {
         : pendingList.last;
     final Map<FushiPairOriginClass, DateTime> lockouts =
         ctx.host.pairingLockouts;
-    final List<FushiPairedPeerRow> peers = await ctx.db.getPairedPeers();
+    // 签给浏览器扩展的凭据不是设备，单独列在 pairing/extensions。
+    final List<FushiPairedPeerRow> peers = await pairedInterconnectDevices(
+      ctx.db,
+    );
     final Set<String> owners = await _ownerDevices.ownerDevicePeerIds();
     final Map<String, String> deviceKeys = await _ownerDevices
         .deviceKeyFingerprints();
@@ -767,9 +779,9 @@ class AdminApi {
   ) async {
     final Object? owner = body['owner'];
     if (owner is! bool) throw const FormatException('owner must be a boolean');
-    final bool paired = (await ctx.db.getPairedPeers()).any(
-      (FushiPairedPeerRow r) => r.peerId == peerId,
-    );
+    final bool paired = (await pairedInterconnectDevices(
+      ctx.db,
+    )).any((FushiPairedPeerRow r) => r.peerId == peerId);
     if (!paired) return _err(404, 'peer $peerId not found');
     final bool result = await _ownerDevices.setOwnerDevicePeer(peerId, owner);
     if (owner && !result) {

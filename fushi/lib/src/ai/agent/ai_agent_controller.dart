@@ -15,6 +15,7 @@ import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_config.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/sync/interconnect_peer_kind.dart';
 
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/ai/agent/ai_agent_in_process_ops.dart';
@@ -551,7 +552,9 @@ class AiAgentController extends ChangeNotifier
       return sessions;
     }
     final Map<String, String> names = <String, String>{
-      for (final FushiPairedPeerRow peer in await database.getPairedPeers())
+      for (final FushiPairedPeerRow peer in await pairedInterconnectDevices(
+        database,
+      ))
         if ((peer.deviceName ?? '').trim().isNotEmpty)
           peer.peerId: peer.deviceName!.trim(),
     };
