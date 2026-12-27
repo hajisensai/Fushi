@@ -60,13 +60,16 @@ double? _asDoubleOrNull(Object? v) {
 
 /// Kavita 的时间戳是不带时区后缀的 UTC ISO 串（`2026-10-26T08:00:00.123`）；
 /// 不带 `Z` 时 `DateTime.parse` 会当本地时间，所以这里强制按 UTC 解释。
+///
+/// 服务端 DTO 的时刻都是不可空的 `DateTime`：没有值时不缺字段，而是发 .NET 默认时刻
+/// `0001-01-01T00:00:00`（没有进度记录、从没读过）。它就是「没有」，解析成 null。
 DateTime? parseKavitaUtc(Object? v) {
   if (v is! String || v.isEmpty) return null;
   final String s = v.trim();
   final bool hasZone =
       s.endsWith('Z') || RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(s);
   final DateTime? parsed = DateTime.tryParse(hasZone ? s : '${s}Z');
-  return parsed?.toUtc();
+  return parsed == null || parsed.year <= 1 ? null : parsed.toUtc();
 }
 
 List<Map<String, Object?>> _asMapList(Object? v) {

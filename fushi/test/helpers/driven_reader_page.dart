@@ -34,6 +34,7 @@ class DrivenReaderPage {
   final WidgetTester tester;
   late final FushiDatabase db;
   late final AppModel appModel;
+  late final PlatformServices _platformServices;
 
   /// 正文 WebView 的事件口（[InAppWebViewPlatform] 上注册过 `onReaderScroll` 的那个）。
   _DrivenController? _body;
@@ -46,6 +47,9 @@ class DrivenReaderPage {
 
   /// 分页引擎 `pageInfo()` 的回答（当前页，总页数；1 起）。
   (int, int)? pageInfo;
+
+  /// 正文引擎在 `loadUrl` 返回之前就报恢复落定（页面生命周期比平台调用的答复走得快）。
+  bool restoresBeforeLoadReturns = false;
 
   /// 页面对正文 WebView 求值过的脚本。
   final List<String> evaluated = <String>[];
@@ -60,6 +64,7 @@ class DrivenReaderPage {
     List<({String label, String href})> toc =
         const <({String label, String href})>[],
     String chapterBody = '',
+    Set<int> imageChapters = const <int>{},
     ReaderViewMode viewMode = ReaderViewMode.paginated,
     Future<void> Function(FushiDatabase db, PreferencesRepository prefs)? seed,
     Future<void> Function(AppModel appModel)? beforeOpen,
@@ -100,10 +105,16 @@ class DrivenReaderPage {
     // 已关库的旧设置。
     ReaderFushiSource.readerSettings = null;
     addTearDown(() => ReaderFushiSource.readerSettings = null);
-    final PlatformServices platformServices = testPlatformServices();
+    final PlatformServices platformServices = driver._platformServices =
+        testPlatformServices();
     final PreferencesRepository prefsRepo = PreferencesRepository(db);
     final Directory book = Directory('${tmp.path}/book');
-    _writeBook(book, toc: toc, chapterBody: chapterBody);
+    _writeBook(
+      book,
+      toc: toc,
+      chapterBody: chapterBody,
+      imageChapters: imageChapters,
+    );
     await tester.runAsync(() async {
       await prefsRepo.loadFromDb();
       await db
@@ -132,35 +143,42 @@ class DrivenReaderPage {
     };
     appModel.themeNotifier = ThemeNotifier(db, () => appModel.textTheme);
     if (beforeOpen != null) await tester.runAsync(() => beforeOpen(appModel));
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: <Override>[
-          platformServicesProvider.overrideWithValue(platformServices),
-          ankiRepositoryProvider.overrideWithValue(FakeAnkiRepository()),
-          appProvider.overrideWith((Ref ref) => appModel),
-        ],
-        child: TranslationProvider(
-          child: const MaterialApp(home: ReaderFushiPage(bookKey: 'k')),
-        ),
-      ),
-    );
+    await driver.open(viewMode: viewMode);
+    return driver;
+  }
+
+  /// 打开阅读页。[closePage] 之后再调就是关书重开：同一个库、同一个进程级有声书会话。
+  Future<void> open({
+    ReaderViewMode viewMode = ReaderViewMode.paginated,
+  }) async {
+    _body = null;
+    await tester.pumpWidget(_app(const ReaderFushiPage(bookKey: 'k')));
     // 开书链的读盘 / isolate / 数据库都在真时间里跑：等到正文 WebView 装好为止。
-    for (int i = 0; i < 200 && driver._body == null; i++) {
-      await driver.settle(rounds: 1);
+    for (int i = 0; i < 200 && _body == null; i++) {
+      await settle(rounds: 1);
     }
-    expect(driver._body, isNotNull, reason: '正文 WebView 没有创建');
+    expect(_body, isNotNull, reason: '正文 WebView 没有创建');
     await tester.runAsync(
       () => ReaderFushiSource.readerSettings!.setViewMode(viewMode),
     );
     // 字数重算、目录锚点等开书后台任务落定。
-    await driver.settle(rounds: 10);
-    return driver;
+    await settle(rounds: 10);
   }
+
+  Widget _app(Widget home) => ProviderScope(
+    overrides: <Override>[
+      platformServicesProvider.overrideWithValue(_platformServices),
+      ankiRepositoryProvider.overrideWithValue(FakeAnkiRepository()),
+      appProvider.overrideWith((Ref ref) => appModel),
+    ],
+    child: TranslationProvider(child: MaterialApp(home: home)),
+  );
 
   static void _writeBook(
     Directory book, {
     required List<({String label, String href})> toc,
     required String chapterBody,
+    required Set<int> imageChapters,
   }) {
     Directory('${book.path}/META-INF').createSync(recursive: true);
     File('${book.path}/META-INF/container.xml').writeAsStringSync(
@@ -192,7 +210,11 @@ class DrivenReaderPage {
       File('${book.path}/c$i.xhtml').writeAsStringSync(
         '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title>'
         '</head><body>'
-        '${chapterBody.isEmpty ? '<p>${'字' * chapterChars}</p>' : chapterBody}'
+        '${imageChapters.contains(i)
+            ? '<img src="i.png"/>'
+            : chapterBody.isEmpty
+            ? '<p>${'字' * chapterChars}</p>'
+            : chapterBody}'
         '</body></html>',
       );
     }
@@ -269,9 +291,14 @@ class DrivenReaderPage {
     return null;
   }
 
-  /// 卸载页面并放掉它留下的定时器。
-  Future<void> close() async {
-    await tester.pumpWidget(const SizedBox.shrink());
+  /// 关书：页面没了，app 还在，可以再 [open]。
+  Future<void> closePage() => _unmountTo(_app(const SizedBox.shrink()));
+
+  /// 连 app 一起卸载，并放掉页面留下的定时器。
+  Future<void> close() => _unmountTo(const SizedBox.shrink());
+
+  Future<void> _unmountTo(Widget rest) async {
+    await tester.pumpWidget(rest);
     await settle();
     await tester.pump(const Duration(seconds: 30));
   }
@@ -371,7 +398,11 @@ class _DrivenController extends PlatformInAppWebViewController {
     required URLRequest urlRequest,
     @Deprecated('unused') Uri? iosAllowingReadAccessTo,
     WebUri? allowingReadAccessTo,
-  }) async {}
+  }) async {
+    if (identical(driver._body, this) && driver.restoresBeforeLoadReturns) {
+      driver._emit('onRestoreComplete');
+    }
+  }
 
   @override
   Future<void> loadData({

@@ -2139,6 +2139,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 听书按钮 / B 键据此先告诉用户缺的是哪个文件，再给朗读 / 导入入口。
   AudiobookLaunchAudioIncomplete? _audiobookLaunchRefusal;
 
+  /// 本书的录音有声书这次怎么样了（[_resolveAudioSlot] 写，朗读不改它）。控制器为空说明
+  /// 不了「没有有声书」：也可能是缺文件、起动失败、「听书」关着。
+  _RecordingSlot _recordingSlot = _RecordingSlot.unresolved;
+
+  /// 与正文同在一处的那次朗读：从正文这里起的、已定到采用来的那一章，或用户自己挪过去的。它
+  /// 往下念就是用户在往下读，不算「有声书把正文带走」。
+  TtsReadAlong? _narrationWithText;
+
   /// 歌词模式子域（G6）：模式与切换、歌词 WebView（复用 / 停放 / renderer 死亡换代）、
   /// 文档代次、cue 窗口、歌词阅读位置、插图与「弹出停留」、歌词主题都归它；编排在
   /// lyrics.part.dart。
@@ -2904,7 +2912,16 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       if (_popInProgress) return;
       _popInProgress = true;
       Navigator.of(context).pop();
+    } finally {
+      _markSectionLayoutReady(); // 中途退出的也放行等它的对账。
     }
+  }
+
+  /// 双页 / 图片合并的拼合表建好了（或不会再建）：Kavita 对账等它，才知道哪些章显示在同一屏。
+  final Completer<void> _sectionLayoutReady = Completer<void>();
+
+  void _markSectionLayoutReady() {
+    if (!_sectionLayoutReady.isCompleted) _sectionLayoutReady.complete();
   }
 
   /// BUG-898：打开书时从 Drift 灌入本书已揭开的图片 key（跨 app 重启持久 + 图片库双向
@@ -3121,7 +3138,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       _openTrace.markLate('audioSlot');
     });
     await Future.wait(<Future<void>>[
-      _initSpreadMap(appModelNoUpdate.database),
+      _initSpreadMap(
+        appModelNoUpdate.database,
+      ).whenComplete(_markSectionLayoutReady),
       _loadRevealedImageKeys(db),
     ]);
     if (!mounted) return;
@@ -3239,7 +3258,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         _mining.review == null &&
         ReaderFushiSource.instance.lyricsModeForBook(widget.bookKey);
 
-    await _alignAudioToAdoptedKavitaSection();
+    await _settleKavitaLandingOnOpen();
     if (!mounted) return;
 
     _audioCues.markSlotResolved();
@@ -4746,6 +4765,9 @@ $liveConfigJs
   /// audiobook.part.dart 的 [_handleExplicitCueJump]。
   @override
   void onExplicitCueJump(AudioCue cue) => _handleExplicitCueJump(cue);
+
+  @override
+  void onUserAudioSeek(AudioCue? target) => _handleUserAudioSeek(target);
 
   /// 大跨度音频跳转的出发点 → 「跳转回退」历史（jump_history.part.dart）。
   @override

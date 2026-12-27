@@ -3263,6 +3263,13 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.local,
       kind: PrefKind.state,
     ),
+    // Kavita 漫画每章发出去、没收到答复的页：说的是这台设备自己的推送，别的设备没发过。
+    PrefKey<String>(
+      'kavita_manga_unanswered_pages',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 同形：Audiobookshelf 服务器清单，条目里带 base64 令牌（refresh token 会轮换，
     // 两台设备共用一枚只会互相把对方挤下线）。
     // 同形：Audiobookshelf 服务器清单里的 base64 access / refresh token。

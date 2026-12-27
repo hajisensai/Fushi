@@ -500,6 +500,11 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 控制器只报事件不做统计判断，与 [onBoundarySkip] 同样保持与 reader 解耦。
   void Function(AudioCue cue)? onExplicitCueJump;
 
+  /// 用户挪动收听位置（点句 / 上下句 / 章节 / 拖进度 / 快进快退），在下发 seek **之前**带上
+  /// 目标处的那一句（全书 cue 里按位置找，找不到为 null）。应用替他跳的（`automatic`）、恢复
+  /// 位置、单句试听不报。reader 据此分清「用户挑的」与「音频自己念过去的」。
+  void Function(AudioCue? target)? onUserAudioSeek;
+
   /// 大跨度音频跳转回调：一次显式 seek（拖进度 / 系统媒体控件拖动 / 点句播放 /
   /// 章节定位，即 [seekGlobalMs] / [seekMs] / [skipToCue] 三个漏斗）要把全书位置
   /// 挪动至少 [audioJumpThresholdSec] 时，在物理 seek **之前**带上出发点的全书
@@ -1658,6 +1663,9 @@ class AudiobookPlayerController extends ChangeNotifier {
     bool sameFile = false,
     bool userJump = false,
   }) async {
+    if (userJump) {
+      onUserAudioSeek?.call(cue ?? _bookCueAt(fileIndex, positionMs));
+    }
     // 登记新 seek 之前读：登记后最佳已知位置就是新目标了。
     final _FilePosition? departure = userJump ? _departure() : null;
     _coord.onSeekIssued();
@@ -2176,6 +2184,17 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// cue 时基的毫秒 → 音频时基（加音画偏移，下界 0）。
   int _audioMsForCueMs(int cueMs) =>
       AudiobookCueIndex.cueMsToAudioMs(cueMs: cueMs, delayMs: delayMs.value);
+
+  /// 音频第 [fileIndex] 个文件 [positionMs] 处的那一句（全书 cue）；没有为 null。
+  AudioCue? _bookCueAt(int fileIndex, int positionMs) {
+    final List<AudioCue> cues = _coord.allBookCues;
+    final int at = AudiobookCueIndex.cueIndexAtFilePosition(
+      cues: cues,
+      audioFileIndex: fileIndex,
+      positionMs: (positionMs - delayMs.value).clamp(0, 1 << 30),
+    );
+    return at < 0 ? null : cues[at];
+  }
 
   /// 当前播放位置换算到 cue 时基（减音画偏移，下界 0），供按位置查句的导航用。
   int get _cueTimePositionMs =>
