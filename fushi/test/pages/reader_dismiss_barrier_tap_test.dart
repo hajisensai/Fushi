@@ -13,6 +13,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import 'reader_fushi_page_source_corpus.dart';
@@ -335,15 +336,10 @@ void main() {
 
     test('reader overrides onDismissBarrierTap and forwards the tap to lookup '
         'via globalToLocal + _selectTextAt', () {
-      final int idx = corpus.indexOf(
-        'void onDismissBarrierTap(Offset globalPos)',
-      );
-      expect(
-        idx,
-        greaterThan(0),
-        reason: 'reader must override the barrier-tap hook (TODO-1027)',
-      );
-      final String body = corpus.substring(idx, corpus.indexOf('\n  }\n', idx));
+      // 找不到这个 override（TODO-1027）时 bodyCode 自己 fail。
+      final String body = DartSource.library(
+        'lib/src/pages/implementations/reader_fushi_page.dart',
+      ).bodyCode('onDismissBarrierTap', owner: '_ReaderFushiPageState');
       // BUG-6783：全屏歌词动画盖着时歌词 WebView 停在屏外，落点必须先交给动画判，
       // 不能按屏幕坐标去看不见的页面上取词；取词面此时也为 null（悬停等同一出口）。
       final int visualizer = body.indexOf('if (_lyrics.visualizerShown) {');
