@@ -456,8 +456,6 @@ test/pages/video_double_tap_seek_guard_test.dart	4
 test/pages/video_embedded_text_extract_cancel_guard_test.dart	2
 test/pages/video_embedded_text_full_load_guard_test.dart	1
 test/pages/video_episode_panel_entries_memo_guard_test.dart	2
-test/pages/video_episode_switch_pause_guard_test.dart	2
-test/pages/video_episode_switch_reentry_guard_test.dart	1
 test/pages/video_fullscreen_episode_guard_static_test.dart	1
 test/pages/video_fullscreen_gamepad_wiring_static_test.dart	1
 test/pages/video_fullscreen_switch_flatten_guard_test.dart	3
