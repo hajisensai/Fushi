@@ -2535,13 +2535,16 @@ class AnkiErrorCode {
   ///
   /// `connectionRefused`：**建连**就没成（AnkiConnect 没在监听 / Anki 没开 / 地址不通）。
   /// `connectionTimeout`：**连上了但不应答**——TCP 握手成功、请求已发出，却等不到
-  ///   AnkiConnect 的回复。连接工厂把一切建连失败标成 `AnkiConnectPreDeliveryException`
+  ///   AnkiConnect 的回复。连接工厂把建连期 TCP / 握手超时标成 `AnkiConnectPreDeliveryException`
   ///   并归到 `connectionRefused`，所以这个码只剩这一种含义：那个端口上有程序在监听，
   ///   但它不是 AnkiConnect（端口被别的程序占了），或者 Anki 卡住了。
+  /// `tlsError`：HTTPS / TLS 握手失败（证书不受信任、域名不匹配、对明文端口误开 HTTPS 等）。
+  ///   与 `connectionRefused` 分开，既不误报「Anki 没开」，也不把它当临时离线塞进待发队列。
   /// `httpError`：HTTP 层错误（http.ClientException，非超时非 socket）。
   /// `connectionUnknown`：其余无法分类的连接异常。
   static const String connectionRefused = 'ANKI_CONNECTION_REFUSED';
   static const String connectionTimeout = 'ANKI_CONNECTION_TIMEOUT';
+  static const String tlsError = 'ANKI_TLS_ERROR';
   static const String httpError = 'ANKI_HTTP_ERROR';
   static const String connectionUnknown = 'ANKI_CONNECTION_UNKNOWN';
 

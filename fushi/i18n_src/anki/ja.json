@@ -134,6 +134,7 @@
   "anki_error_permission_permanently_denied": "AnkiDroid のカードアクセスが完全に拒否されたため、システムの許可ダイアログは表示されません。アプリ設定で AnkiDroid の権限を許可してから、もう一度お試しください。",
   "anki_error_sync_signed_out": "先に Anki 同期サーバーにサインインしてください（設定 › カード作成 › Anki 同期）。",
   "anki_error_sync_unavailable": "このデバイスには fushi-anki-sync がないため、Anki に直接同期できません。",
+  "anki_error_tls": "Could not connect to Anki over HTTPS: TLS handshake failed. Check the server certificate and HTTPS configuration.",
   "anki_existing_card_mode": "カードが既にある場合",
   "anki_existing_card_mode_append": "文脈を追加",
   "anki_existing_card_mode_append_hint": "今回の例文・画像・音声を、次の空いている番号付きフィールド（Sentence2、Picture2…）に書き込みます。カードにある内容は変更しません",
