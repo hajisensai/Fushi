@@ -319,8 +319,6 @@ test/native/macos_hidden_test_mode_window_guard_test.dart	1
 test/native/windows_single_instance_guard_static_test.dart	1
 test/pages/advanced_mining_dialog_zorder_guard_test.dart	1
 test/pages/ai_video_acquire_entry_guard_test.dart	2
-test/pages/anki_deck_refresh_label_todo400_test.dart	1
-test/pages/anki_overwrite_scope_wiring_static_test.dart	1
 test/pages/audiobookshelf_ui_helpers_test.dart	1
 test/pages/base_source_popup_layer_key_guard_test.dart	1
 test/pages/book_manga_import_view_guard_test.dart	1

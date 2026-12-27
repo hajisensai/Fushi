@@ -1,7 +1,9 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 // TODO-400: a user could not find the "ひびき" deck in the Anki settings. Root
 // cause was UX, not a missing API: ひびき is an Anki *deck*, not a note type, so
@@ -59,60 +61,54 @@ void main() {
   });
 
   group('TODO-400 deck dropdown renders every fetched deck', () {
-    late String deckDropdownBlock;
+    late DartSource controls;
+    late FunctionBody build;
 
     setUpAll(() {
       // BUG-1902：牌组/笔记类型选择行搬进共享组件 `anki/anki_config_controls.dart`，
       // 好让新手引导用**同一份**实现（此前它们是设置页 State 的私有方法，跨文件不可见，
       // 引导页只能显示三行只读文本）。守卫跟着实现走——本不变量（列出全部 fetch 回来的
       // 牌组、不过滤）说的是那段渲染代码，它现在住在共享组件里。
-      final String source = File(
-        'lib/src/anki/anki_config_controls.dart',
-      ).readAsStringSync();
-      final int start = source.indexOf('class AnkiDeckPickerRow');
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: 'AnkiDeckPickerRow not found',
-      );
-      final int end = source.indexOf('class AnkiNoteTypePickerRow', start);
-      expect(end, greaterThan(start));
-      deckDropdownBlock = source.substring(start, end);
-      // 设置页仍必须挂着它（否则「搬走了但没接回来」也会静默通过）。
-      final String page = File(
+      controls = DartSource.file('lib/src/anki/anki_config_controls.dart');
+      build = controls.body('build', owner: 'AnkiDeckPickerRow');
+      final DartSource page = DartSource.file(
         'lib/src/pages/implementations/anki_settings_page.dart',
-      ).readAsStringSync();
+      );
       expect(
-        page.contains('AnkiDeckPickerRow('),
-        isTrue,
+        callsNamed(page.body('_buildDeckDropdown'), 'AnkiDeckPickerRow'),
+        isNotEmpty,
         reason: '制卡设置页必须挂载共享的牌组选择行',
       );
     });
 
     test('options come straight from settings.availableDecks', () {
-      // The picker options must be built by mapping availableDecks directly —
-      // the deck list the fetch wrote — so any deck Anki returned (including
-      // ひびき) is selectable.
       expect(
-        deckDropdownBlock.contains('settings.availableDecks'),
-        isTrue,
-        reason: 'deck dropdown must read from settings.availableDecks',
+        variableInitializerIn(build, 'decks').toSource(),
+        'settings.availableDecks',
       );
+      final Expression options = namedArgumentIn(build, 'options');
       expect(
-        RegExp(r'decks\s*\.\s*map\s*\(').hasMatch(deckDropdownBlock),
+        nodesOf<MethodInvocation>(options).any(
+          (MethodInvocation call) =>
+              call.methodName.name == 'map' &&
+              receiverOf(call)?.toSource() == 'decks',
+        ),
         isTrue,
-        reason: 'deck dropdown must map the full deck list into options',
+        reason: '选项必须映射完整的已获取牌组列表',
       );
     });
 
     test('no filtering hides any fetched deck', () {
-      // A .where(...) on the deck list would let a deck Anki returned silently
-      // vanish from the dropdown — exactly the failure this task addresses.
-      expect(
-        RegExp(r'decks\s*\.\s*where\s*\(').hasMatch(deckDropdownBlock),
-        isFalse,
-        reason: 'deck dropdown must not filter out any fetched deck',
-      );
+      final AstNode picker = controls.typeDeclaration('AnkiDeckPickerRow');
+      for (final MethodInvocation call in nodesOf<MethodInvocation>(picker)) {
+        if (call.methodName.name == 'where') {
+          expect(
+            receiverOf(call)?.toSource(),
+            isNot('decks'),
+            reason: '牌组选择器不能过滤已获取的牌组',
+          );
+        }
+      }
     });
   });
 }
