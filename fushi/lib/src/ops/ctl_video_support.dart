@@ -149,15 +149,7 @@ Future<VideoPendingScrapeWork> planCtlVideoWork(
 Future<VideoMetadataLookup?> ctlVideoRescrapeIdentity(
   FushiDatabase db,
   VideoSourceScrapeWork work,
-) async {
-  final VideoMetadataLookup? confirmed = await VideoMetadataDatabaseStore(
-    db,
-  ).confirmedLookup(work);
-  return confirmed != null &&
-          kSelectableVideoMetadataProviders.contains(confirmed.provider)
-      ? confirmed
-      : null;
-}
+) => VideoMetadataDatabaseStore(db).reusableLookup(work);
 
 /// 这次刮削会不会走到识别作品（AI 只在那一步用到）：整个来源要；单部作品已有能直取的身份
 /// 就不要。目标不成立时也回 false，让处理器报出真正的原因，不先问一遍 AI 由谁做。
