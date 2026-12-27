@@ -22,11 +22,11 @@ class LyricVisualizerTick {
   /// 歌词显示时间（毫秒，含偏移）。
   final int timeMs;
 
-  /// 宿主挂上以来的墙钟秒数（暂停时也走，给漂移 / 粒子之类的闲置动画用；
+  /// 逐帧驱动累计走过的秒数（暂停时闲置动画照走，给漂移 / 粒子之类用；驱动停着时不走，
   /// 减弱动态效果时恒为 0）。
   final double elapsed;
 
-  /// 距上一帧的墙钟秒数（钳在 0–0.1，防切后台回来一大步；第一帧、减弱动态效果时为 0）。
+  /// 距上一帧的秒数（钳在 0–0.1，防切后台回来一大步；第一帧、减弱动态效果时为 0）。
   /// 给按帧积分的物理 / 平滑用，不用自己记上一帧时间。
   final double dt;
 }
@@ -80,7 +80,7 @@ class LyricVisualizerFrame extends StatefulWidget {
 
   final LyricVisualizerContext context;
 
-  /// 画面是否用到墙钟（[LyricVisualizerTick.elapsed] / [LyricVisualizerTick.dt]：暂停时也走的漂移、粒子）。
+  /// 画面是否用到闲置时间（[LyricVisualizerTick.elapsed] / [LyricVisualizerTick.dt]：暂停时也走的漂移、粒子）。
   /// false = 画面只由歌词时间决定，暂停时 Ticker 停掉、不再逐帧要帧——不然整窗照刷新率重合成，
   /// 重样式（如花火）暂停时的 GPU 占用和播放中一样高。
   final bool idleAnimation;
@@ -98,7 +98,11 @@ class _LyricVisualizerFrameState extends State<LyricVisualizerFrame>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_onTick);
   late final LyricVisualizerTicks _ticks = LyricVisualizerTicks(_read(0));
-  final Stopwatch _wall = Stopwatch()..start();
+
+  /// 本次开走之前累计的秒数、到上一帧为止的秒数。时间取自 [Ticker] 的帧时间戳：与屏幕刷新
+  /// 对齐，widget 测试里由 `pump` 推进（真实秒表不听测试时钟，动画走到哪全看机器快慢）。
+  double _base = 0;
+  double _elapsed = 0;
   double _lastElapsed = -1;
 
   LyricVisualizerTick _read(double elapsed) {
@@ -114,8 +118,9 @@ class _LyricVisualizerFrameState extends State<LyricVisualizerFrame>
     );
   }
 
-  void _onTick(Duration _) {
-    _ticks.value = _read(_wall.elapsedMicroseconds / 1e6);
+  void _onTick(Duration sinceStart) {
+    _elapsed = _base + sinceStart.inMicroseconds / 1e6;
+    _ticks.value = _read(_elapsed);
   }
 
   bool get _wantsTicker =>
@@ -123,10 +128,13 @@ class _LyricVisualizerFrameState extends State<LyricVisualizerFrame>
 
   void _sync() {
     if (_wantsTicker) {
-      if (!_ticker.isActive) unawaited(_ticker.start());
+      if (!_ticker.isActive) {
+        _base = _elapsed;
+        unawaited(_ticker.start());
+      }
     } else {
       if (_ticker.isActive) _ticker.stop();
-      _onTick(Duration.zero);
+      _ticks.value = _read(_elapsed);
     }
   }
 
@@ -140,7 +148,7 @@ class _LyricVisualizerFrameState extends State<LyricVisualizerFrame>
   void didUpdateWidget(covariant LyricVisualizerFrame oldWidget) {
     super.didUpdateWidget(oldWidget);
     _sync();
-    _ticks.forceNotify(_read(_wall.elapsedMicroseconds / 1e6));
+    _ticks.forceNotify(_read(_elapsed));
   }
 
   @override
