@@ -149,16 +149,21 @@ class _AdvancedMiningLayoutEditorState
         ),
         footer: Row(
           children: <Widget>[
-            Flexible(
-              child: adaptiveDialogAction(
-                context: context,
-                onPressed: _layout.isDefault
-                    ? null
-                    : () => _set(AdvancedMiningLayout.defaults),
-                child: Text(t.popup_advanced_mining_layout_reset),
+            Expanded(
+              child: Row(
+                children: <Widget>[
+                  Flexible(
+                    child: adaptiveDialogAction(
+                      context: context,
+                      onPressed: _layout.isDefault
+                          ? null
+                          : () => _set(AdvancedMiningLayout.defaults),
+                      child: Text(t.popup_advanced_mining_layout_reset),
+                    ),
+                  ),
+                ],
               ),
             ),
-            const Spacer(),
             adaptiveDialogAction(
               context: context,
               isDefaultAction: true,

@@ -331,65 +331,74 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
       child: Row(
         children: <Widget>[
-          // Apple：Apple Music 队列头的循环 / 随机是裸字形开关（开 = 实心 + label，
-          // 关 = secondaryLabel 描边），不画玻璃选中圆钮。
-          FushiSkinSwitch(
-            apple: (BuildContext context) => FushiAppleGlyphButton(
-              key: const ValueKey<String>('music_queue_repeat'),
-              icon: glyph,
-              selected: repeat != MusicRepeatMode.off,
-              tooltip: label,
-              onPressed: modes
-                  ? () => unawaited(_engine.setRepeatMode(nextRepeat))
-                  : null,
-            ),
-            material: (BuildContext context) => FushiPressScale(
-              child: FushiIconButtonControl(
-                key: const ValueKey<String>('music_queue_repeat'),
-                isSelected: repeat != MusicRepeatMode.off,
-                tooltip: label,
-                onPressed: modes
-                    ? () => unawaited(_engine.setRepeatMode(nextRepeat))
-                    : null,
-                icon: AnimatedSwitcher(
-                  duration: fushiMotionDuration(context, FushiMotion.short),
-                  child: FushiIcon(glyph, key: ValueKey<IconData>(glyph)),
+          Expanded(
+            child: Row(
+              children: <Widget>[
+                // Apple：Apple Music 队列头的循环 / 随机是裸字形开关（开 = 实心 + label，
+                // 关 = secondaryLabel 描边），不画玻璃选中圆钮。
+                FushiSkinSwitch(
+                  apple: (BuildContext context) => FushiAppleGlyphButton(
+                    key: const ValueKey<String>('music_queue_repeat'),
+                    icon: glyph,
+                    selected: repeat != MusicRepeatMode.off,
+                    tooltip: label,
+                    onPressed: modes
+                        ? () => unawaited(_engine.setRepeatMode(nextRepeat))
+                        : null,
+                  ),
+                  material: (BuildContext context) => FushiPressScale(
+                    child: FushiIconButtonControl(
+                      key: const ValueKey<String>('music_queue_repeat'),
+                      isSelected: repeat != MusicRepeatMode.off,
+                      tooltip: label,
+                      onPressed: modes
+                          ? () => unawaited(_engine.setRepeatMode(nextRepeat))
+                          : null,
+                      icon: AnimatedSwitcher(
+                        duration: fushiMotionDuration(
+                          context,
+                          FushiMotion.short,
+                        ),
+                        child: FushiIcon(glyph, key: ValueKey<IconData>(glyph)),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.fushiType.labelLarge,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                FushiSkinSwitch(
+                  apple: (BuildContext context) => FushiAppleGlyphButton(
+                    key: const ValueKey<String>('music_queue_shuffle'),
+                    icon: FushiIcons.shuffle,
+                    selected: _engine.shuffled,
+                    tooltip: t.music_play_mode_shuffle,
+                    onPressed: modes
+                        ? () => unawaited(_engine.setShuffle(!_engine.shuffled))
+                        : null,
+                  ),
+                  material: (BuildContext context) => FushiPressScale(
+                    child: FushiIconButtonControl(
+                      key: const ValueKey<String>('music_queue_shuffle'),
+                      isSelected: _engine.shuffled,
+                      tooltip: t.music_play_mode_shuffle,
+                      onPressed: modes
+                          ? () =>
+                                unawaited(_engine.setShuffle(!_engine.shuffled))
+                          : null,
+                      icon: const FushiIcon(FushiIcons.shuffle),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.fushiType.labelLarge,
-            ),
-          ),
-          const SizedBox(width: 4),
-          FushiSkinSwitch(
-            apple: (BuildContext context) => FushiAppleGlyphButton(
-              key: const ValueKey<String>('music_queue_shuffle'),
-              icon: FushiIcons.shuffle,
-              selected: _engine.shuffled,
-              tooltip: t.music_play_mode_shuffle,
-              onPressed: modes
-                  ? () => unawaited(_engine.setShuffle(!_engine.shuffled))
-                  : null,
-            ),
-            material: (BuildContext context) => FushiPressScale(
-              child: FushiIconButtonControl(
-                key: const ValueKey<String>('music_queue_shuffle'),
-                isSelected: _engine.shuffled,
-                tooltip: t.music_play_mode_shuffle,
-                onPressed: modes
-                    ? () => unawaited(_engine.setShuffle(!_engine.shuffled))
-                    : null,
-                icon: const FushiIcon(FushiIcons.shuffle),
-              ),
-            ),
-          ),
-          const Spacer(),
           FushiPressScale(
             child: FushiTextButton(
               key: const ValueKey<String>('music_queue_clear'),
