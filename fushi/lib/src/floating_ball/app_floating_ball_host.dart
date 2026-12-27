@@ -544,16 +544,16 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         }),
       );
     }
-    listenTo(_registry, _onChanged);
-    listenTo(pendingExternalLookup, _onChanged);
-    listenTo(pendingOpenLookupPage, _onChanged);
-    listenTo(pendingCameraOcr, _onChanged);
-    listenTo(pendingClipboardLookup, _onChanged);
-    listenTo(pendingSync, _onChanged);
-    listenTo(pendingOpenAi, _onChanged);
-    listenTo(pendingProfileSwitch, _onChanged);
-    listenTo(pendingSystemOcrSetup, _onChanged);
-    listenTo(feedbackWindowCaptureActive, _onChanged);
+    listenTo(_registry, _onSceneChanged);
+    listenTo(pendingExternalLookup, _onPendingChanged);
+    listenTo(pendingOpenLookupPage, _onPendingChanged);
+    listenTo(pendingCameraOcr, _onPendingChanged);
+    listenTo(pendingClipboardLookup, _onPendingChanged);
+    listenTo(pendingSync, _onPendingChanged);
+    listenTo(pendingOpenAi, _onPendingChanged);
+    listenTo(pendingProfileSwitch, _onPendingChanged);
+    listenTo(pendingSystemOcrSetup, _onPendingChanged);
+    listenTo(feedbackWindowCaptureActive, _onFeedbackCaptureChanged);
     // 「图标跟随主题色」开关一变，桌面系统球球面要重画。
     listenTo(appLogoFollowsAccent, _onLogoTintChanged);
     if (Platform.isIOS ||
@@ -633,9 +633,42 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     super.dispose();
   }
 
-  void _onChanged() {
+  bool get _hasPendingRequest =>
+      pendingExternalLookup.value != null ||
+      pendingOpenLookupPage.value ||
+      pendingCameraOcr.value ||
+      pendingClipboardLookup.value ||
+      pendingSync.value ||
+      pendingOpenAi.value ||
+      pendingProfileSwitch.value ||
+      pendingSystemOcrSetup.value;
+
+  void _onSceneChanged() {
+    final FloatingBallSceneSnapshot? drawn = _drawnScene;
+    if (drawn != null &&
+        sameFloatingBallSceneSnapshot(drawn, _registry.current)) {
+      return;
+    }
     if (mounted) setState(() {});
   }
+
+  void _onPendingChanged() {
+    // _flush* 在帧后把挂起标记清回 false / null 时不再触发一次多余重建（BUG-5583 / #5589）。
+    if (!mounted || !_hasPendingRequest) return;
+    setState(() {});
+  }
+
+  void _onFeedbackCaptureChanged() {
+    if (!mounted ||
+        feedbackWindowCaptureActive.value == _drawnFeedbackCaptureActive) {
+      return;
+    }
+    setState(() {});
+  }
+
+  /// 上次 build 画的场景快照与反馈截屏隐藏态。
+  FloatingBallSceneSnapshot? _drawnScene;
+  bool? _drawnFeedbackCaptureActive;
 
   void _onLogoTintChanged() {
     if (mounted) _syncSystemBall();
@@ -2127,6 +2160,8 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     _flushSystemOcrSetup();
 
     final FloatingBallSceneSnapshot scene = _registry.current;
+    _drawnScene = scene;
+    _drawnFeedbackCaptureActive = feedbackWindowCaptureActive.value;
     // 页面把必需入口托付给了球（阅读器关掉顶栏和底栏）：球必须在，本页不能被
     // 「关闭」——哪怕是之前在这页的弹层上点的关闭（那时场景不是当前，关闭键还在）。
     final bool pinned = scene.pinnedIds.isNotEmpty;
