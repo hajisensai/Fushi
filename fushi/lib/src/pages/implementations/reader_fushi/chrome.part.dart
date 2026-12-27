@@ -4478,13 +4478,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   // ── Popup Audio Controls ───────────────────────────────────────────
 
+  /// 第 [section] 章的收藏变了，重画歌词页与正文上的标记。正文只画给 [_controller]
+  /// 装着的那一章（[_currentChapter]，读完库再核对）：歌词模式下收藏的句子、查词的 cue
+  /// 都可以在别的章，把那一章的收藏下发过去会清掉正文原有的高亮。
+  ///
   /// [freshId]：刚收藏的那条，笔触样式下给它放一次落笔动画（只有收藏动作传）。
   Future<void> _refreshSectionHighlights(int section, {String? freshId}) async {
     if (_controller == null) return;
     if (_lyrics.mode) await _applyLyricsFavorites();
     final List<FavoriteSentence> chapterFavs = await _mining
         .favoritesForSection(section);
-    if (!mounted || _controller == null || section != _lookupSectionIndex) {
+    if (!mounted || _controller == null || section != _currentChapter) {
       return;
     }
     await HighlightBridge.applyHighlights(
