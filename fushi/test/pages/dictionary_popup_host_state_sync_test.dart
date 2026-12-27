@@ -7,7 +7,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../helpers/fake_dictionary_lookup.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/memory_prefs.dart';
 import 'dictionary_popup_push_dedup_test.dart'
@@ -16,7 +15,6 @@ import 'dictionary_popup_push_dedup_test.dart'
         RecordingInAppWebViewPlatform,
         RecordingWebViewHarness,
         makeResult,
-        wireTempAppDirectory,
         wrapPopup;
 
 /// 归宿主的状态（上下文草稿的句数、词头行里的控件）只有宿主一份真值：弹窗订阅它、变了就推，
