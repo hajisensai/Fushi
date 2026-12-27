@@ -11,6 +11,7 @@ import 'package:fushi/src/media/discovery/discovery_download_inline_status.dart'
 import 'package:fushi/src/media/discovery/discovery_download_tasks_section.dart'
     show discoveryDownloadProgress, discoveryDownloadStatusLabel;
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
+import 'package:fushi/src/media/discovery/discovery_result_pages.dart';
 import 'package:fushi/src/media/discovery/discovery_search_relevance.dart';
 import 'package:fushi/src/media/discovery/download_gateway_challenge_page.dart'
     show openDownloadGatewayChallengeInBrowser;
@@ -231,7 +232,15 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
   /// 草稿与已提交分开后，「有没有在搜索」不再取决于用户此刻框里打了什么。
   String _query = '';
 
-  final List<DiscoveryEntry> _entries = <DiscoveryEntry>[];
+  /// 本轮查询拿到的结果，按来源 × 页存放；条目、失败、有没有下一页都由它派生。首页、
+  /// 翻页与单源重试各写各的那一份，谁先回来都不覆盖别人的。
+  late final DiscoveryResultPages _results = DiscoveryResultPages(
+    sourceOrder: (String id) => _host.mediaDiscoveryService.sources.indexWhere(
+      (MediaDiscoverySource source) => source.id == id,
+    ),
+  );
+
+  List<DiscoveryEntry> get _entries => _results.entries;
 
   /// BUG-1910：游戏汉化状态筛选，默认「全部」。
   ///
@@ -443,21 +452,24 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     unawaited(_load());
   }
 
-  /// 本轮还有没有下一页。
-  bool _hasMore = false;
+  /// 本轮还有没有下一页：看最后加载完的那一页。
+  bool get _hasMore => _results.hasMoreAfter(_page);
 
   /// 首页一个来源都没成功且有失败：不是「没有结果」（BUG-1770）。
-  bool _totalFailure = false;
+  bool get _totalFailure => !_loading && _results.isTotalFailure;
   bool _loading = false;
   Object? _error;
+
+  /// 最后加载完的一页。
   int _page = 1;
 
   /// CoreAudio 需要在点击后下载并解析 `.torrent`；按条目去重，避免连点产生多个
   /// 同 hash durable 任务。
   final Set<String> _resolvingTorrentIds = <String>{};
 
-  /// 竞态哨兵：晚到的旧请求结果不覆盖新状态。
-  int _loadSeq = 0;
+  /// 查询代次：关键词 / 来源 / 域 / 目录 / 过滤变了或刷新时递增，在途请求（首页、翻页、
+  /// 单源重试）据此作废。翻页不动它——同一轮查询里的请求由 [_results] 各归各位。
+  int _generation = 0;
 
   /// 本轮首批结果上屏的时刻：此后 [_kResultsEntranceWindow] 内挂载的结果块播
   /// 错峰进场，之后滚动带出来的直接出现。
@@ -473,8 +485,9 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
   /// 正在单独重试的来源。
   final Set<String> _retrying = <String>{};
 
-  /// 本轮（首页 + 已追加的各页）累计的来源失败，去重后喂提示条与左栏。
-  List<ExternalProviderFailure> _failures = const <ExternalProviderFailure>[];
+  /// 本轮各页里还没补上的来源失败，去重后喂提示条与左栏。
+  List<ExternalProviderFailure> get _failures =>
+      deduplicateDiscoveryFailures(_results.failures);
 
   /// 追加页失败：保留已有条目，页尾换成重试，且不再自动翻页（否则每滚一下就
   /// 重打一次坏掉的那页）。下一轮非追加加载时复位。
@@ -550,27 +563,20 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     // 挡下），只支持搜索的单源也只会换回一块 unsupported 牌坊。这两态一个请求
     // 都不发，正文改成引导态。
     if (_idleMode() != _DiscoveryIdle.none) {
-      _loadSeq++; // 作废在途请求：晚到的结果不许回填引导态
+      _generation++; // 作废在途请求：晚到的结果不许回填引导态
       setState(() {
         _loading = false;
         _error = null;
         _page = 1;
-        _entries.clear();
-        _hasMore = false;
-        _totalFailure = false;
+        _results.clear();
         _retrying.clear();
-        _failures = const <ExternalProviderFailure>[];
         _loadMoreFailed = false;
       });
       return;
     }
-    // 下钻比「产生这个目录的那次搜索」更具体：路径栈非空就必须走 browse。
-    // 反过来（关键词压过路径，BUG-1768 的旧行为）会让「进文件夹」退化成重发
-    // 同一次搜索。两者在这里就地互斥，请求出口只有这一个（`DiscoveryRequest`
-    // 的断言把这条不变式钉死）。
-    final String? path = _pathStack.isNotEmpty ? _pathStack.last.$1 : null;
-    final String? query = path == null && _query.isNotEmpty ? _query : null;
-    final int seq = ++_loadSeq;
+    if (!append) _generation++;
+    final int generation = _generation;
+    final int page = append ? _page + 1 : 1;
     // 新一轮（非追加）结果从顶部开始，不停在上一轮列表的位置。
     if (!append && _resultsScroll.hasClients) _resultsScroll.jumpTo(0);
     setState(() {
@@ -578,12 +584,9 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
       _error = null;
       if (!append) {
         _page = 1;
-        _entries.clear();
-        _hasMore = false;
-        _totalFailure = false;
+        _results.clear();
         _retrying.clear();
         _revealHidden = false;
-        _failures = const <ExternalProviderFailure>[];
         _loadMoreFailed = false;
         _firstBatchAt = null;
         _appendedEntries.clear();
@@ -591,72 +594,43 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
       }
     });
     try {
-      final int page = _page;
-      // 追加页（加载更多）不做渐进：旧条目要保序，等整页齐了再接尾。
-      final List<DiscoveryEntry> base = append
-          ? List<DiscoveryEntry>.of(_entries)
-          : const <DiscoveryEntry>[];
-      final DiscoveryAggregateResult
-      result = await _host.mediaDiscoveryService.loadKinds(
-        _activeKinds,
-        (DiscoveryMediaKind kind) =>
-            DiscoveryRequest(kind: kind, query: query, path: path, page: page),
-        preferKind: _preferredKind,
-        sourceId: _sourceId == kDiscoveryAllSourcesId ? null : _sourceId,
-        disabledSourceIds: _sourceId == kDiscoveryAllSourcesId
+      final int request = _results.beginRequest();
+      final bool all = _sourceId == kDiscoveryAllSourcesId;
+      final DiscoveryAggregateResult result = await _fetch(
+        page,
+        sourceId: all ? null : _sourceId,
+        disabledSourceIds: all
             ? _host.discoveryDisabledSourceIds
             : const <String>{},
-        // 渐进交付：快源先上屏，不等慢源（模式与漫画全源搜索一致）。
+        // 渐进交付：快源先上屏，不等慢源（模式与漫画全源搜索一致）。追加页不做
+        // 渐进：等整页齐了再接尾，不在用户眼前一截一截地长。
         onUpdate: append
             ? null
             : (DiscoveryAggregateResult partial) {
-                if (!mounted || seq != _loadSeq) return;
+                if (!mounted || generation != _generation) return;
                 setState(() {
-                  _failures = deduplicateDiscoveryFailures(partial.failures);
-                  _entries
-                    ..clear()
-                    ..addAll(partial.entries);
+                  _results.write(request, page, partial);
                   if (_entries.isNotEmpty) _firstBatchAt ??= DateTime.now();
                 });
               },
       );
-      if (!mounted || seq != _loadSeq) return;
-      // 几个域一起翻页时，已经到底的那个域会把最后一页再给一遍。
-      final Set<String> known = <String>{
-        for (final DiscoveryEntry e in base) _entryKey(e),
-      };
-      final List<DiscoveryEntry> fresh = <DiscoveryEntry>[
-        for (final DiscoveryEntry e in result.entries)
-          if (known.add(_entryKey(e))) e,
-      ];
+      if (!mounted || generation != _generation) return;
       setState(() {
-        _hasMore = result.hasMore;
-        _totalFailure = !append && result.isTotalFailure;
-        _failures = deduplicateDiscoveryFailures(<ExternalProviderFailure>[
-          if (append) ..._failures,
-          ...result.failures,
-        ]);
-        _entries
-          ..clear()
-          ..addAll(base)
-          ..addAll(fresh);
         _loading = false;
+        _page = page;
         if (append) {
-          _appendedEntries
-            ..clear()
-            ..addAll(fresh);
-          _appendedAt = DateTime.now();
-        } else if (_entries.isNotEmpty) {
-          _firstBatchAt ??= DateTime.now();
+          _writeAppended(request, page, result);
+        } else {
+          _results.write(request, page, result);
+          if (_entries.isNotEmpty) _firstBatchAt ??= DateTime.now();
         }
       });
     } on Exception catch (e) {
-      if (!mounted || seq != _loadSeq) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _loading = false;
         if (append) {
-          // 追加页失败不推翻已经显示的结果：页码退回、页尾给重试。
-          _page--;
+          // 追加页失败不推翻已经显示的结果：页尾给重试。
           _loadMoreFailed = true;
         } else {
           _error = e;
@@ -665,11 +639,46 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     }
   }
 
+  /// 向 [sourceId]（null = 全部来源）发本轮查询的第 [page] 页。首页、翻页、单源重试的
+  /// 唯一请求出口。
+  ///
+  /// 下钻比「产生这个目录的那次搜索」更具体：路径栈非空就必须走 browse。反过来
+  /// （关键词压过路径，BUG-1768 的旧行为）会让「进文件夹」退化成重发同一次搜索。两者
+  /// 在这里就地互斥（`DiscoveryRequest` 的断言把这条不变式钉死）。
+  Future<DiscoveryAggregateResult> _fetch(
+    int page, {
+    required String? sourceId,
+    Set<String> disabledSourceIds = const <String>{},
+    void Function(DiscoveryAggregateResult partial)? onUpdate,
+  }) {
+    final String? path = _pathStack.isNotEmpty ? _pathStack.last.$1 : null;
+    final String? query = path == null && _query.isNotEmpty ? _query : null;
+    return _host.mediaDiscoveryService.loadKinds(
+      _activeKinds,
+      (DiscoveryMediaKind kind) =>
+          DiscoveryRequest(kind: kind, query: query, path: path, page: page),
+      preferKind: _preferredKind,
+      sourceId: sourceId,
+      disabledSourceIds: disabledSourceIds,
+      onUpdate: onUpdate,
+    );
+  }
+
+  /// 写入翻页 / 单源重试的结果，并记下这次新冒出来的条目（只给它们播进场）。
+  void _writeAppended(int request, int page, DiscoveryAggregateResult result) {
+    final Set<DiscoveryEntry> before = Set<DiscoveryEntry>.identity()
+      ..addAll(_entries);
+    _results.write(request, page, result);
+    _appendedEntries
+      ..clear()
+      ..addAll(_entries.where((DiscoveryEntry e) => !before.contains(e)));
+    _appendedAt = DateTime.now();
+  }
+
   /// 翻下一页（滚到底自动触发 / 页尾按钮）。在途请求、没有下一页、上一次追加
   /// 失败未重试时都不发。
   void _loadMore() {
     if (_loading || _loadMoreFailed || !_hasMore) return;
-    _page++;
     unawaited(_load(append: true));
   }
 
@@ -677,11 +686,6 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     setState(() => _loadMoreFailed = false);
     _loadMore();
   }
-
-  static String _entryKey(DiscoveryEntry e) => switch (e) {
-    DiscoveryFolder() => '${e.sourceId}\u0000dir\u0000${e.path}',
-    DiscoveryResourceItem() => '${e.sourceId}\u0000${e.id}\u0000${e.kind.name}',
-  };
 
   /// 同一个文件被小说与有声书两个域都列出来时算哪个：看扩展名是不是音频。
   DiscoveryMediaKind _preferredKind(DiscoveryResourceItem item) {
@@ -694,53 +698,31 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
         : DiscoveryMediaKind.novel;
   }
 
-  /// 只重试一个连不上的来源：它的结果并回当前列表，别的来源不重拉。
+  /// 只重试一个连不上的来源：把它失败的那几页各补一次，别的来源、它已经拿到的页都
+  /// 不动。首页整轮失败时没有可保留的东西，直接重来一轮。
   Future<void> _retrySource(String sourceId) async {
-    if (_sourceId != kDiscoveryAllSourcesId || _totalFailure) return _load();
+    if (_totalFailure) return _load();
     if (!_retrying.add(sourceId)) return;
-    final int seq = _loadSeq;
-    final String query = _query;
+    final int generation = _generation;
     setState(() {});
-    final MediaDiscoveryService service = _host.mediaDiscoveryService;
-    final DiscoveryAggregateResult result = await service.loadKinds(
-      _activeKinds,
-      (DiscoveryMediaKind kind) => DiscoveryRequest(kind: kind, query: query),
-      sourceId: sourceId,
-      preferKind: _preferredKind,
-    );
-    if (!mounted) return;
-    // 期间换了关键词 / 来源：那一轮自己会带上这个来源。
-    if (seq != _loadSeq) return;
-    final Map<String, int> order = <String, int>{
-      for (int i = 0; i < service.sources.length; i++) service.sources[i].id: i,
-    };
-    setState(() {
-      _retrying.remove(sourceId);
-      _failures = deduplicateDiscoveryFailures(<ExternalProviderFailure>[
-        for (final ExternalProviderFailure f in _failures)
-          if (f.providerId != sourceId) f,
-        ...result.failures,
-      ]);
-      if (result.entries.isEmpty) return;
-      _hasMore = _hasMore || result.hasMore;
-      final List<DiscoveryEntry> merged = <DiscoveryEntry>[
-        for (final DiscoveryEntry e in _entries)
-          if (e.sourceId != sourceId) e,
-        ...result.entries,
-      ];
-      mergeSort<DiscoveryEntry>(
-        merged,
-        compare: (DiscoveryEntry a, DiscoveryEntry b) =>
-            (order[a.sourceId] ?? 0).compareTo(order[b.sourceId] ?? 0),
-      );
-      _entries
-        ..clear()
-        ..addAll(merged);
-      _appendedEntries
-        ..clear()
-        ..addAll(result.entries);
-      _appendedAt = DateTime.now();
-    });
+    try {
+      // 逐页补，不并发：失败的来源多半在限流或刚恢复。
+      for (final int page in _results.failedPagesOf(sourceId)) {
+        final int request = _results.beginRequest();
+        final DiscoveryAggregateResult result = await _fetch(
+          page,
+          sourceId: sourceId,
+        );
+        // 期间换了关键词 / 来源：那一轮自己会带上这个来源。
+        if (!mounted || generation != _generation) return;
+        setState(() => _writeAppended(request, page, result));
+      }
+    } finally {
+      // 换了代次的那一轮已经清过 [_retrying]，里面若有同名来源也是它自己的。
+      if (mounted && generation == _generation) {
+        setState(() => _retrying.remove(sourceId));
+      }
+    }
   }
 
   void _retryFailedSources() {
@@ -794,7 +776,7 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
   /// 输入一变就作废在途请求（与视频发现页 `_scheduleSearch` 同一条纪律）：等防抖
   /// 触发才作废的话，上一个关键词晚到的结果会在用户已经在打下一个词时顶掉列表。
   void _scheduleSearch(String _) {
-    _loadSeq++;
+    _generation++;
     _searchDebounce.schedule(() {
       if (mounted) _submitSearch();
     });

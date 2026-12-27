@@ -34,13 +34,18 @@ class DiscoveryAggregateResult {
     Iterable<DiscoverySourceSlice> slices = const <DiscoverySourceSlice>[],
     Iterable<ExternalProviderFailure> failures =
         const <ExternalProviderFailure>[],
-    this.successfulSourceCount = 0,
+    Iterable<String> successfulSourceIds = const <String>[],
   }) : slices = List<DiscoverySourceSlice>.unmodifiable(slices),
-       failures = List<ExternalProviderFailure>.unmodifiable(failures);
+       failures = List<ExternalProviderFailure>.unmodifiable(failures),
+       successfulSourceIds = Set<String>.unmodifiable(successfulSourceIds);
 
   final List<DiscoverySourceSlice> slices;
   final List<ExternalProviderFailure> failures;
-  final int successfulSourceCount;
+
+  /// 至少有一个媒体域应答成功的来源（空结果也算）。
+  final Set<String> successfulSourceIds;
+
+  int get successfulSourceCount => successfulSourceIds.length;
 
   /// 平铺视图（保持源 priority 顺序）。
   List<DiscoveryEntry> get entries => <DiscoveryEntry>[
@@ -252,11 +257,10 @@ class MediaDiscoveryService {
       failures: <ExternalProviderFailure>[
         for (final DiscoveryAggregateResult part in parts) ...part.failures,
       ],
-      successfulSourceCount: parts.fold(
-        0,
-        (int sum, DiscoveryAggregateResult part) =>
-            sum + part.successfulSourceCount,
-      ),
+      successfulSourceIds: <String>{
+        for (final DiscoveryAggregateResult part in parts)
+          ...part.successfulSourceIds,
+      },
     );
   }
 
@@ -267,7 +271,7 @@ class MediaDiscoveryService {
   ) {
     final List<DiscoverySourceSlice> slices = <DiscoverySourceSlice>[];
     final List<ExternalProviderFailure> failures = <ExternalProviderFailure>[];
-    int successfulSourceCount = 0;
+    final Set<String> successfulSourceIds = <String>{};
     for (int i = 0; i < candidates.length; i++) {
       final ProviderBatchResult<DiscoveryResultPage>? result = results[i];
       if (result == null) continue;
@@ -277,12 +281,14 @@ class MediaDiscoveryService {
         );
       }
       failures.addAll(result.failures);
-      if (result.successfulProviderCount > 0) successfulSourceCount++;
+      if (result.successfulProviderCount > 0) {
+        successfulSourceIds.add(candidates[i].id);
+      }
     }
     return DiscoveryAggregateResult(
       slices: slices,
       failures: failures,
-      successfulSourceCount: successfulSourceCount,
+      successfulSourceIds: successfulSourceIds,
     );
   }
 

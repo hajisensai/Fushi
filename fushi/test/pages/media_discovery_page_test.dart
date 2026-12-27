@@ -1,6 +1,5 @@
+import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
@@ -35,7 +34,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 
-import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/memory_prefs.dart';
@@ -1028,6 +1026,193 @@ void main() {
     );
   });
 
+  group('单源重试与翻页 / 渐进加载同时进行', () {
+    late _ScriptedSource a;
+    late _ScriptedSource b;
+
+    /// 两个来源各自的应答由用例逐个放行；搜索已发出、两边的第 1 页都在途。
+    Future<void> search(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      a = _ScriptedSource('a', 1);
+      b = _ScriptedSource('b', 2);
+      service = MediaDiscoveryService(sources: <MediaDiscoverySource>[a, b]);
+      appModel = _FakeAppModel(service);
+      await pumpPage(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('discovery_search_field')),
+        'hit',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      expect(a.pages, <int>[1]);
+      expect(b.pages, <int>[1]);
+    }
+
+    // 有请求在途时转圈不停，pumpAndSettle 等不到静止。
+    Future<void> settle(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Future<void> retryA(WidgetTester tester) async {
+      await tester.tap(
+        find.byKey(const ValueKey<String>('discovery-source-game-a-action')),
+      );
+      await settle(tester);
+    }
+
+    Future<void> loadMore(WidgetTester tester) async {
+      await tester.tap(
+        find.byKey(const ValueKey<String>('discovery_load_more')),
+      );
+      await settle(tester);
+    }
+
+    final Finder warning = find.byKey(
+      const ValueKey<String>('discovery_provider_warning'),
+    );
+    void expectTitles(List<String> titles) {
+      for (final String title in titles) {
+        expect(find.text(title), findsOneWidget, reason: title);
+      }
+    }
+
+    testWidgets('重试在途时翻页：重试的结果照样并入', (WidgetTester tester) async {
+      await search(tester);
+      a.fail(0);
+      b.succeed(0, hasMore: true);
+      await settle(tester);
+      expect(warning, findsOneWidget);
+
+      await retryA(tester);
+      expect(a.pages, <int>[1, 1]);
+      await loadMore(tester);
+      expect(a.pages, <int>[1, 1, 2]);
+      expect(b.pages, <int>[1, 2]);
+
+      a.succeed(1);
+      await settle(tester);
+      expectTitles(<String>['a-hit-1', 'b-hit-1']);
+
+      a.succeed(2);
+      b.succeed(1);
+      await settle(tester);
+      expectTitles(<String>['a-hit-1', 'b-hit-1', 'a-hit-2', 'b-hit-2']);
+      expect(warning, findsNothing);
+      expect(find.text(t.discovery_source_load_failed), findsNothing);
+    });
+
+    testWidgets('重试在途时翻页、重试又失败：提示回来，还能再重试', (WidgetTester tester) async {
+      await search(tester);
+      a.fail(0);
+      b.succeed(0, hasMore: true);
+      await settle(tester);
+      await retryA(tester);
+      await loadMore(tester);
+      a.fail(1);
+      a.succeed(2);
+      b.succeed(1);
+      await settle(tester);
+      expect(warning, findsOneWidget);
+
+      await retryA(tester);
+      expect(a.pages, <int>[1, 1, 2, 1]);
+      a.succeed(3);
+      await settle(tester);
+      expectTitles(<String>['a-hit-1', 'a-hit-2']);
+      expect(warning, findsNothing);
+    });
+
+    testWidgets('翻页在途时重试先返回：翻页回来不抹掉它', (WidgetTester tester) async {
+      await search(tester);
+      a.fail(0);
+      b.succeed(0, hasMore: true);
+      await settle(tester);
+      await loadMore(tester);
+      await retryA(tester);
+      expect(a.pages, <int>[1, 2, 1]);
+
+      a.succeed(2);
+      await settle(tester);
+      expectTitles(<String>['a-hit-1', 'b-hit-1']);
+      a.succeed(1);
+      b.succeed(1);
+      await settle(tester);
+      expectTitles(<String>['a-hit-1', 'b-hit-1', 'a-hit-2', 'b-hit-2']);
+      expect(warning, findsNothing);
+    });
+
+    testWidgets('首页渐进中重试成功，慢来源随后返回：不抹掉结果、不写回失败', (WidgetTester tester) async {
+      await search(tester);
+      a.fail(0);
+      await settle(tester);
+      await retryA(tester);
+      a.succeed(1);
+      await settle(tester);
+      expectTitles(<String>['a-hit-1']);
+
+      b.succeed(0);
+      await settle(tester);
+      expectTitles(<String>['a-hit-1', 'b-hit-1']);
+      expect(warning, findsNothing);
+      expect(find.text(t.discovery_source_load_failed), findsNothing);
+    });
+
+    testWidgets('第 2 页失败后重试：只补第 2 页，已加载的第 1 页留着', (WidgetTester tester) async {
+      await search(tester);
+      a.succeed(0, hasMore: true);
+      b.succeed(0);
+      await settle(tester);
+      await loadMore(tester);
+      a.fail(1);
+      b.succeed(1, entries: false);
+      await settle(tester);
+      expect(warning, findsOneWidget);
+
+      await retryA(tester);
+      expect(a.pages, <int>[1, 2, 2]);
+      expect(b.pages, <int>[1, 2], reason: '别的来源不重拉');
+      a.succeed(2, hasMore: true);
+      await settle(tester);
+      expectTitles(<String>['a-hit-1', 'b-hit-1', 'a-hit-2']);
+      expect(warning, findsNothing);
+
+      await loadMore(tester);
+      expect(a.pages, <int>[1, 2, 2, 3], reason: '补上的那页还有下一页');
+      a.succeed(3);
+      b.succeed(2, entries: false);
+      await settle(tester);
+      expectTitles(<String>['a-hit-3']);
+    });
+
+    testWidgets('只看一个来源时第 2 页失败：重试也只补第 2 页', (WidgetTester tester) async {
+      await search(tester);
+      a.succeed(0);
+      b.succeed(0);
+      await settle(tester);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('discovery-source-game-a')),
+      );
+      await settle(tester);
+      a.succeed(1, hasMore: true);
+      await settle(tester);
+      await loadMore(tester);
+      a.fail(2);
+      await settle(tester);
+      expect(warning, findsOneWidget);
+
+      await retryA(tester);
+      expect(a.pages, <int>[1, 1, 2, 2]);
+      expectTitles(<String>['a-hit-1']);
+      a.succeed(3);
+      await settle(tester);
+      expectTitles(<String>['a-hit-1', 'a-hit-2']);
+      expect(warning, findsNothing);
+    });
+  });
+
   testWidgets('一个来源都没有：整页说怎么添加，不画左栏与搜索框', (WidgetTester tester) async {
     int manage = 0;
     service = MediaDiscoveryService(sources: const <MediaDiscoverySource>[]);
@@ -1610,6 +1795,70 @@ class _PagedSource extends MediaDiscoverySource {
       ],
     );
   }
+}
+
+/// 每次搜索都挂起、由用例按调用序号放行（成功 / 失败）的来源。
+class _ScriptedSource extends MediaDiscoverySource {
+  _ScriptedSource(this.id, this.priority);
+
+  @override
+  final String id;
+
+  @override
+  final int priority;
+
+  @override
+  String get displayName => id.toUpperCase();
+
+  @override
+  DiscoveryCapabilities get capabilities => DiscoveryCapabilities(
+    kinds: <DiscoveryMediaKind>{DiscoveryMediaKind.game},
+  );
+
+  /// 逐次请求的页码。
+  final List<int> pages = <int>[];
+  final List<Completer<ProviderBatchResult<DiscoveryResultPage>>> _calls =
+      <Completer<ProviderBatchResult<DiscoveryResultPage>>>[];
+
+  void succeed(int call, {bool hasMore = false, bool entries = true}) {
+    final int page = pages[call];
+    _calls[call].complete(
+      ProviderBatchResult<DiscoveryResultPage>.success(<DiscoveryResultPage>[
+        DiscoveryResultPage(
+          entries: <DiscoveryEntry>[
+            if (entries)
+              DiscoveryResourceItem(
+                sourceId: id,
+                title: '$id-hit-$page',
+                id: '$id-$page',
+                kind: DiscoveryMediaKind.game,
+                payloadKind: DiscoveryPayloadKind.httpFile,
+              ),
+          ],
+          page: page,
+          hasMore: hasMore,
+        ),
+      ]),
+    );
+  }
+
+  void fail(int call) => _calls[call].completeError(StateError('down'));
+
+  @override
+  Future<ProviderBatchResult<DiscoveryResultPage>> search(
+    DiscoveryRequest request,
+  ) {
+    pages.add(request.page);
+    final Completer<ProviderBatchResult<DiscoveryResultPage>> call =
+        Completer<ProviderBatchResult<DiscoveryResultPage>>();
+    _calls.add(call);
+    return call.future;
+  }
+
+  @override
+  Future<ProviderBatchResult<DiscoveryResultPage>> browse(
+    DiscoveryRequest request,
+  ) => throw UnimplementedError();
 }
 
 /// 小说 / 有声书两个域都返回同一批文件的源，记下收到的关键词。
