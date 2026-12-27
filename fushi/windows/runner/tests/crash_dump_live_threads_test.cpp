@@ -248,15 +248,36 @@ std::string ReadAll(const std::wstring& path) {
   return text;
 }
 
-// 摘要里 thread=<tid> 那一行记的 dump 文件名；没有这一行、或这个线程记了不止一行，返回空。
-std::string SummaryDumpName(const std::string& summary, DWORD thread_id) {
+// 本测试程序的完整路径，编码与摘要文件一致（UTF-8）；取不到返回空。
+std::string ExePathUtf8() {
+  wchar_t path[MAX_PATH];
+  const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) return "";
+  char utf8[MAX_PATH * 3];  // 一个 UTF-16 单元最多占 3 字节
+  const int bytes = WideCharToMultiByte(CP_UTF8, 0, path, static_cast<int>(length), utf8,
+                                        sizeof(utf8), nullptr, nullptr);
+  return bytes > 0 ? std::string(utf8, static_cast<size_t>(bytes)) : std::string();
+}
+
+// 摘要里 thread=<tid> 那一行记的 dump 文件名。没有这一行、这个线程记了不止一行，或文件名
+// 后面到行尾不正好是 ` pid=<pid> exe=<exe>`（下次启动靠它认领自己的行），都返回空。
+std::string SummaryDumpName(const std::string& summary, DWORD thread_id, DWORD process_id,
+                            const std::string& exe) {
   const std::string key = " thread=" + std::to_string(thread_id) + " ";
   const size_t at = summary.find(key);
   if (at == std::string::npos || summary.find(key, at + 1) != std::string::npos) return "";
-  const size_t name = summary.find(" dump=", at);
   const size_t end = summary.find("\r\n", at);
-  if (name == std::string::npos || end == std::string::npos || name > end) return "";
-  return summary.substr(name + 6, end - name - 6);
+  if (end == std::string::npos) return "";
+  const std::string line = summary.substr(at, end - at);
+  const size_t dump = line.find(" dump=");
+  if (dump == std::string::npos) return "";
+  const size_t name = dump + 6;
+  const size_t pid = line.find(" pid=", name);
+  if (pid == std::string::npos) return "";
+  if (exe.empty() || line.substr(pid) != " pid=" + std::to_string(process_id) + " exe=" + exe) {
+    return "";
+  }
+  return line.substr(name, pid - name);
 }
 
 // 两个线程同时崩溃，卡顿监视又在崩溃收尾期间来抓一份。要最后跑：崩溃 filter 占着的锁
@@ -291,9 +312,10 @@ bool CrashesThroughFilter(const std::wstring& dumps, DWORD main_thread) {
 
   const std::wstring summary_path = dumps + L"\\crash_summary.log";
   const std::string summary = ReadAll(summary_path);
+  const std::string exe = ExePathUtf8();
   std::string names[2];
   for (int i = 0; i < 2; ++i) {
-    names[i] = SummaryDumpName(summary, ids[i]);
+    names[i] = SummaryDumpName(summary, ids[i], GetCurrentProcessId(), exe);
     const std::wstring path = dumps + L"\\" + std::wstring(names[i].begin(), names[i].end());
     if (names[i].empty() || !HasThreadsAndModules(path.c_str(), ids[i]) ||
         !HasException(path.c_str(), ids[i])) {
