@@ -71,7 +71,8 @@ class _SrsHomeCardHeader extends StatelessWidget {
   }
 }
 
-/// 今天剩余：张数大字（估计值前加小字「约」）+「开始复习」+ 构成进度条与图例；全部完成时换成完成态。
+/// 今天剩余：张数大字（估计值前加小字「约」）+「开始复习」+ 构成进度条与图例；没有剩余张数时换成状态大字（准备中
+/// 仍可「开始复习」：复习页显示准备进度、就绪后自动出卡；全部完成则没有按钮）。
 class _SrsTodayCard extends StatelessWidget {
   const _SrsTodayCard({
     required this.data,
@@ -103,6 +104,9 @@ class _SrsTodayCard extends StatelessWidget {
 
   static const double _wideMin = 520;
 
+  /// 宽屏张数一行的高度（系统字号 1 倍时）：字阶里最大的一档不够大，整行按这个高度放大。
+  static const double _wideCountHeight = 84;
+
   @override
   Widget build(BuildContext context) => _SrsHomeCard(
     child: LayoutBuilder(
@@ -111,13 +115,10 @@ class _SrsTodayCard extends StatelessWidget {
     ),
   );
 
+  /// 两种状态同一套排法：左边（窄屏在上）是状态大字或张数，「开始复习」有就排在右边（窄屏在最下面）。
   Widget _content(BuildContext context, {required bool wide}) {
     final TextStyle caption = _srsHomeCaption(context);
-    final Color ink = Theme.of(context).colorScheme.onSurface;
-    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final String? headline = title;
-    final int done = stats?.doneToday ?? 0;
-    final bool allDone = remaining == 0 && !pending;
     final String? note = review.note;
     final Widget? noteLine = note == null
         ? null
@@ -126,142 +127,9 @@ class _SrsTodayCard extends StatelessWidget {
             key: const ValueKey<String>('srs-home-today-review-note'),
             style: caption,
           );
-
-    if (headline != null) {
-      final List<int> forecast = stats?.forecast ?? const <int>[];
-      final List<String> facts = <String>[
-        if (done > 0) t.srs_home_done_count(n: done),
-        if (allDone && forecast.length > 1)
-          t.srs_home_forecast_tomorrow(n: forecast[1]),
-      ];
-      final Color accent = Theme.of(context).colorScheme.primary;
-      return Row(
-        spacing: 18,
-        children: <Widget>[
-          if (allDone)
-            SizedBox.square(
-              dimension: 56,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: accent,
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: FushiIcon(
-                    FushiIcons.check,
-                    size: 30,
-                    color: Theme.of(context).colorScheme.onPrimary,
-                  ),
-                ),
-              ),
-            ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 2,
-              children: <Widget>[
-                Text(
-                  headline,
-                  key: const ValueKey<String>('srs-home-today-title'),
-                  style: context.fushiType.headlineSmallEmphasized.copyWith(
-                    color: ink,
-                  ),
-                ),
-                if (facts.isNotEmpty) Text(facts.join(' · '), style: caption),
-                ?noteLine,
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-
-    final TextStyle unit = context.fushiType.titleMedium.copyWith(
-      color: muted,
-      fontWeight: FontWeight.w600,
-    );
-    final Widget figure = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      spacing: 6,
-      children: <Widget>[
-        Text(t.srs_home_left_today, style: caption),
-        Semantics(
-          label: review.describe(t.srs_home_deck_cards(n: remaining)),
-          excludeSemantics: true,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: AlignmentDirectional.centerStart,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              spacing: 6,
-              children: <Widget>[
-                if (review.showsEstimate)
-                  Text(t.srs_home_count_approx, style: unit),
-                Text(
-                  _srsGrouped(remaining),
-                  key: const ValueKey<String>('srs-home-today-count'),
-                  style: context.fushiType.displayLarge.copyWith(
-                    color: ink,
-                    fontSize: wide ? 80 : 58,
-                    height: 1.05,
-                    letterSpacing: -2,
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
-                  ),
-                ),
-                Text(t.widget_settings_unit_cards, style: unit),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-
-    final ({Color fresh, Color learn, Color review}) colors = srsCountColors(
-      context,
-    );
-    final Widget bar = _SrsTodayBar(
-      done: done,
-      review: data.todayReview,
-      learn: data.todayLearn,
-      fresh: data.todayNew,
-      doneColor: muted,
-      track: ink.withValues(alpha: 0.12),
-      colors: colors,
-      height: 14,
-      remainingAlpha: 1,
-    );
-    final Widget legend = Wrap(
-      spacing: 22,
-      runSpacing: 6,
-      children: <Widget>[
-        if (data.todayReview > 0 || pending)
-          _SrsDotLabel(
-            color: colors.review,
-            label: pending && data.todayReview == 0
-                ? t.srs_home_meta_pending
-                : t.srs_home_meta_due(n: _srsGrouped(data.todayReview)),
-          ),
-        if (data.todayLearn > 0)
-          _SrsDotLabel(
-            color: colors.learn,
-            label: t.srs_home_meta_learning(n: data.todayLearn),
-          ),
-        if (data.todayNew > 0)
-          _SrsDotLabel(
-            color: colors.fresh,
-            label: t.srs_home_meta_new(n: data.todayNew),
-          ),
-        _SrsDotLabel(
-          color: muted,
-          label: t.srs_home_done_count(n: done),
-        ),
-      ],
-    );
+    final Widget figure = headline == null
+        ? _countFigure(context, wide: wide)
+        : _statusFigure(context, headline: headline, noteLine: noteLine);
 
     final SrsDeckSummary? go = target;
     final int? about = minutes;
@@ -314,12 +182,175 @@ class _SrsTodayCard extends StatelessWidget {
           )
         else
           figure,
-        bar,
-        legend,
-        ?noteLine,
+        if (headline == null) ...<Widget>[..._breakdown(context), ?noteLine],
         if (!wide) ...<Widget>[?start, ?hint],
       ],
     );
+  }
+
+  /// 没有剩余张数时：状态大字（全部完成时前面打勾）+ 今天做了多少、明天多少。
+  Widget _statusFigure(
+    BuildContext context, {
+    required String headline,
+    required Widget? noteLine,
+  }) {
+    final int done = stats?.doneToday ?? 0;
+    final bool allDone = remaining == 0 && !pending;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final List<String> facts = <String>[
+      if (done > 0) t.srs_home_done_count(n: done),
+      if (allDone)
+        if (stats?.dueTomorrow case final int n)
+          t.srs_home_forecast_tomorrow(n: n),
+    ];
+    return Row(
+      spacing: 18,
+      children: <Widget>[
+        if (allDone)
+          SizedBox.square(
+            dimension: 56,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                shape: BoxShape.circle,
+              ),
+              child: Center(
+                child: FushiIcon(
+                  FushiIcons.check,
+                  size: 30,
+                  color: scheme.onPrimary,
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 2,
+            children: <Widget>[
+              Text(
+                headline,
+                key: const ValueKey<String>('srs-home-today-title'),
+                style: context.fushiType.headlineSmallEmphasized.copyWith(
+                  color: scheme.onSurface,
+                ),
+              ),
+              if (facts.isNotEmpty)
+                Text(facts.join(' · '), style: _srsHomeCaption(context)),
+              ?noteLine,
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 剩余张数大字。宽屏把「约 N 张」整行（基线已对齐）按 [_wideCountHeight] 一起放大，两旁小字因此取小一档的
+  /// 字阶，放大后与窄屏同大；放不下时整行缩小。
+  Widget _countFigure(BuildContext context, {required bool wide}) {
+    final FushiTypography type = context.fushiType;
+    final TextStyle unit = (wide ? type.labelMedium : type.titleMedium)
+        .copyWith(
+          color: FushiRoleColors.of(context).secondaryLabel,
+          fontWeight: FontWeight.w600,
+        );
+    final Widget line = Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      spacing: wide ? 4 : 6,
+      children: <Widget>[
+        if (review.showsEstimate) Text(t.srs_home_count_approx, style: unit),
+        Text(
+          _srsGrouped(remaining),
+          key: const ValueKey<String>('srs-home-today-count'),
+          style: type.displayLarge.copyWith(
+            color: Theme.of(context).colorScheme.onSurface,
+            height: 1.05,
+            letterSpacing: wide ? -1.4 : -2,
+            fontWeight: FontWeight.w800,
+            fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+          ),
+        ),
+        Text(t.widget_settings_unit_cards, style: unit),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      spacing: 6,
+      children: <Widget>[
+        Text(t.srs_home_left_today, style: _srsHomeCaption(context)),
+        Semantics(
+          label: review.describe(t.srs_home_deck_cards(n: remaining)),
+          excludeSemantics: true,
+          child: wide
+              ? SizedBox(
+                  height: MediaQuery.textScalerOf(
+                    context,
+                  ).scale(_wideCountHeight),
+                  child: FittedBox(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: line,
+                  ),
+                )
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: line,
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// 剩余张数的构成：进度条 + 图例。
+  List<Widget> _breakdown(BuildContext context) {
+    final int done = stats?.doneToday ?? 0;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
+    final ({Color fresh, Color learn, Color review}) colors = srsCountColors(
+      context,
+    );
+    return <Widget>[
+      _SrsTodayBar(
+        done: done,
+        review: data.todayReview,
+        learn: data.todayLearn,
+        fresh: data.todayNew,
+        doneColor: muted,
+        track: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12),
+        colors: colors,
+        height: 14,
+        remainingAlpha: 1,
+      ),
+      Wrap(
+        spacing: 22,
+        runSpacing: 6,
+        children: <Widget>[
+          if (data.todayReview > 0 || pending)
+            _SrsDotLabel(
+              color: colors.review,
+              label: pending && data.todayReview == 0
+                  ? t.srs_home_meta_pending
+                  : t.srs_home_meta_due(n: _srsGrouped(data.todayReview)),
+            ),
+          if (data.todayLearn > 0)
+            _SrsDotLabel(
+              color: colors.learn,
+              label: t.srs_home_meta_learning(n: data.todayLearn),
+            ),
+          if (data.todayNew > 0)
+            _SrsDotLabel(
+              color: colors.fresh,
+              label: t.srs_home_meta_new(n: data.todayNew),
+            ),
+          _SrsDotLabel(
+            color: muted,
+            label: t.srs_home_done_count(n: done),
+          ),
+        ],
+      ),
+    ];
   }
 }
 
@@ -367,9 +398,10 @@ class _SrsWeekCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final List<int> past = stats.recentCounts();
-    final List<int> ahead = stats.showsForecast && stats.forecast.length > 1
-        ? stats.forecast.sublist(1)
-        : const <int>[];
+    final int? tomorrow = stats.dueTomorrow;
+    final List<int> ahead = tomorrow == null
+        ? const <int>[]
+        : stats.forecast.sublist(1);
     final int todayAt = past.length - 1;
     final List<int> values = <int>[...past, ...ahead];
     final int top = values.fold<int>(1, math.max);
@@ -424,7 +456,7 @@ class _SrsWeekCard extends StatelessWidget {
                       ? Border.all(color: accent.withValues(alpha: 0.65))
                       : null,
                   borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(4),
+                    top: Radius.circular(FushiM3eShape.extraSmall),
                   ),
                 ),
               ),
@@ -446,10 +478,10 @@ class _SrsWeekCard extends StatelessWidget {
       );
     }
 
-    final String? due = ahead.isEmpty
+    final String? due = tomorrow == null
         ? null
         : anyAhead
-        ? t.srs_home_forecast_tomorrow(n: ahead.first)
+        ? t.srs_home_forecast_tomorrow(n: tomorrow)
         : t.srs_home_week_no_due;
     final int reviewed = past.fold<int>(0, (int a, int n) => a + n);
     final String title = ahead.isEmpty
@@ -528,7 +560,9 @@ class _SrsBarKey extends StatelessWidget {
           decoration: BoxDecoration(
             color: filled ? color : null,
             border: Border.all(color: color),
-            borderRadius: BorderRadius.circular(2),
+            borderRadius: const BorderRadius.all(
+              Radius.circular(FushiM3eShape.extraSmall),
+            ),
           ),
         ),
       ),
@@ -824,9 +858,9 @@ class _SrsRetentionMeter extends StatelessWidget {
               children: <Widget>[
                 Container(
                   height: _height,
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: scheme.onSurface.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(_height / 2),
+                    shape: const StadiumBorder(),
                   ),
                 ),
                 TweenAnimationBuilder<double>(
@@ -838,9 +872,9 @@ class _SrsRetentionMeter extends StatelessWidget {
                         widthFactor: f,
                         child: Container(
                           height: _height,
-                          decoration: BoxDecoration(
+                          decoration: ShapeDecoration(
                             color: scheme.primary,
-                            borderRadius: BorderRadius.circular(_height / 2),
+                            shape: const StadiumBorder(),
                           ),
                         ),
                       ),
