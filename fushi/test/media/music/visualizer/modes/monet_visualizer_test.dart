@@ -977,9 +977,8 @@ void main() {
           ),
         ),
       );
-      // 入场与弹簧按真实墙钟走（`LyricVisualizerFrame` 的 Stopwatch）：等歌词栏淡入（0.65 秒延迟）
-      // 画出第一帧，它才知道有哪些行。
-      await _waitWall(tester, 1500);
+      // 等歌词栏淡入（0.65 秒延迟）画出第一帧，它才知道有哪些行。
+      await _pumpFor(tester, 1500);
       return tester.widget<CustomPaint>(_railFinder).painter!
           as MonetRailPainter;
     }
@@ -992,10 +991,10 @@ void main() {
       await tester.sendEventToBinding(mouse.scroll(const Offset(0, 80)));
       await tester.pump(const Duration(milliseconds: 16));
       expect(painter.controller.isManualScrolling, isTrue);
-      // 停手计时也是墙钟：1.8 秒内还在手动，过了回到当前句。
-      await _waitWall(tester, 600);
+      // 停手计时按帧时间走：1.8 秒内还在手动，过了回到当前句。
+      await _pumpFor(tester, 600);
       expect(painter.controller.isManualScrolling, isTrue);
-      await _waitWall(tester, 1600);
+      await _pumpFor(tester, 1600);
       expect(painter.controller.isManualScrolling, isFalse);
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -1016,13 +1015,9 @@ void main() {
   });
 }
 
-/// 让真实墙钟走 [ms] 毫秒并推帧。
-Future<void> _waitWall(WidgetTester tester, int ms) async {
-  final Stopwatch sw = Stopwatch()..start();
-  while (sw.elapsedMilliseconds < ms) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
+/// 逐帧推进 [ms] 毫秒（驱动器的时间取自 Ticker 帧时间戳，由 `pump` 决定）。
+Future<void> _pumpFor(WidgetTester tester, int ms) async {
+  for (int passed = 0; passed < ms; passed += 50) {
     await tester.pump(const Duration(milliseconds: 50));
   }
 }

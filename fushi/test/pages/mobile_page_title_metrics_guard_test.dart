@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
@@ -225,6 +226,7 @@ class _PeersRow {
   const _PeersRow({
     required this.specFontSize,
     required this.titles,
+    required this.wrapped,
     required this.tier,
   });
 
@@ -233,6 +235,9 @@ class _PeersRow {
 
   /// 各内容域标题画出来的框并在一起。
   final Rect titles;
+
+  /// 各项不在同一行，或某一项自己按词折了行。
+  final bool wrapped;
 
   /// 第一行的页签分段。
   final Rect tier;
@@ -315,6 +320,7 @@ _TitleRow _measure(WidgetTester tester, Finder row, HomeTab tab) {
       matching: find.byWidgetPredicate((Widget w) => w is FushiTierTabs),
     );
     Rect? titles;
+    double firstLineBottom = double.infinity;
     for (final Element e in candidates) {
       if (!FushiMastheadSwitchHeadline.peersOf(e)) continue;
       final RenderBox box = e.renderObject! as RenderBox;
@@ -323,10 +329,12 @@ _TitleRow _measure(WidgetTester tester, Finder row, HomeTab tab) {
         Offset.zero & box.size,
       );
       titles = titles?.expandToInclude(r) ?? r;
+      firstLineBottom = math.min(firstLineBottom, r.bottom);
     }
     peers = _PeersRow(
       specFontSize: fushiMastheadPeersStyle(titleContext).fontSize!,
       titles: titles!,
+      wrapped: titles.bottom > firstLineBottom + 1,
       tier: tester.getRect(tier),
     );
   }
@@ -348,14 +356,28 @@ Future<void> _expectLongLocaleRow(
   const FushiPageTitleMetrics m = FushiPageTitleMetrics.phone;
   final Finder row = _visibleMastheadRow(tester)!;
   final _TitleRow measured = _measure(tester, row, tab);
-  if (measured.peers case final _PeersRow peers) {
-    // 并列标题独占第二行：整排等比缩小，不藏、不折行；只许缩到刚好放得下为止。
+  final _PeersRow? peers = measured.peers;
+  final double specFont = peers?.specFontSize ?? m.titleFontSize;
+  final double minFont = specFont * FushiPageTitleMetrics.minTitleScale;
+  expect(
+    measured.drawnFontSize,
+    greaterThanOrEqualTo(minFont - 0.01),
+    reason: '$tag：主标题缩过了规格的 85%：$measured',
+  );
+  if (peers != null) {
+    // 并列标题与页名同一套让位：先缩到刚好放得下，缩到 85% 还放不下才折行。
     expect(
       measured.drawnFontSize,
-      lessThanOrEqualTo(peers.specFontSize + 0.01),
+      lessThanOrEqualTo(specFont + 0.01),
       reason: '$tag：$measured',
     );
-    if (measured.drawnFontSize < peers.specFontSize - 0.01) {
+    if (peers.wrapped) {
+      expect(
+        measured.drawnFontSize,
+        moreOrLessEquals(minFont, epsilon: 0.01),
+        reason: '$tag：没缩到 85% 就折了行：$measured',
+      );
+    } else if (measured.drawnFontSize < specFont - 0.01) {
       expect(
         peers.titles.width,
         moreOrLessEquals(tester.getRect(row).width, epsilon: 2),
@@ -366,14 +388,6 @@ Future<void> _expectLongLocaleRow(
       peers.titles.top,
       greaterThanOrEqualTo(peers.tier.bottom - 8),
       reason: '$tag：大标题与页签分段挤在一行',
-    );
-  } else {
-    expect(
-      measured.drawnFontSize,
-      greaterThanOrEqualTo(
-        m.titleFontSize * FushiPageTitleMetrics.minTitleScale - 0.01,
-      ),
-      reason: '$tag：主标题缩过了规格的 85%：$measured',
     );
   }
   final Rect? primary = measured.primary;
@@ -447,6 +461,7 @@ void main() {
     const FushiPageTitleMetrics m = FushiPageTitleMetrics.phone;
     expect(m.titleFontSize, 34);
     expect(FushiPageTitleMetrics.titleWeight, FontWeight.w900);
+    expect(m.peersFontSize, 26);
     expect(m.badgeExtent, 22);
     expect(FushiPageTitleMetrics.actionExtent, 48);
     expect(FushiPageTitleMetrics.actionIconSize, 24);
