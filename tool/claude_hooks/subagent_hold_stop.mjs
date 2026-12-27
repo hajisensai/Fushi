@@ -12,7 +12,7 @@
 // Installed together with subagent_wait_slice.mjs, which refuses the polling this replaces:
 //   node tool/claude_hooks/subagent_wait_slice.mjs --install
 
-import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -76,6 +76,11 @@ export function taskOutput(id, file) {
   return null;
 }
 
+/** What a tool_result block says. */
+function resultText(block) {
+  return typeof block.content === 'string' ? block.content : (block.content ?? []).map((part) => part?.text ?? '').join('\n');
+}
+
 const LAUNCH = String.raw`Command (?:running in background with ID: (\w+)|[^\n]*?moved to the background \(ID: (\w+)\)[^\n]*?)\. Output is being written to: ([^\n]+?\.output)\.`;
 
 /**
@@ -107,9 +112,7 @@ export function launched(transcript, running = new Set()) {
         shells.set(block.id, block.input);
       }
       if (row.type !== 'user' || block?.type !== 'tool_result' || !shells.has(block.tool_use_id)) continue;
-      const text = typeof block.content === 'string'
-        ? block.content
-        : (block.content ?? []).map((part) => part?.text ?? '').join('\n');
+      const text = resultText(block);
       const first = new RegExp(`^${LAUNCH}`).exec(text);
       // "running in background" is only ever said to a call that asked for it.
       const asked = first !== null && (first[1] === undefined || shells.get(block.tool_use_id)?.run_in_background === true);
@@ -189,46 +192,97 @@ function lastHeard(transcript) {
 }
 
 /**
- * Tells whether the main conversation has sent agent [id] a message after [since]. Such a message reaches the agent only
- * when it goes on, so a long wait would sit on it. Each call reads what was added to the main transcript [file].
- * @param {string | undefined} file
+ * Whether the text of a SendMessage result says that the message went to agent [id]. Claude Code names there the agent it
+ * found (`pin.id`). What the sender wrote as `to` does not tell: an id, a name, a name with a [ref], or a name that a
+ * newer agent has taken since. A message that was refused has no such receipt.
+ */
+function reached(text, id) {
+  try {
+    const receipt = JSON.parse(text);
+    return receipt?.success === true && receipt.pin?.id === id;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads transcript [file] as it grows. Each call tells whether what was added holds a message to agent [id] after [since].
+ * @param {string} file
  * @param {string} id
  * @param {number} since
  * @returns {() => boolean}
  */
-export function messageWatch(file, id, since) {
+function sentFrom(file, id, since) {
   let at = -1;
   let rest = Buffer.alloc(0);
+  /** SendMessage calls whose result has not been read yet. */
+  const calls = new Set();
+  const sent = (/** @type {string} */ line) => {
+    if (!line.includes('"SendMessage"') && !(calls.size > 0 && line.includes('"tool_result"'))) return false;
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      return false; // the start of the first line read may be missing
+    }
+    const content = row?.message?.content;
+    if (!Array.isArray(content)) return false;
+    let found = false;
+    for (const block of content) {
+      if (row.type === 'assistant' && block?.type === 'tool_use' && block.name === 'SendMessage') calls.add(block.id);
+      if (row.type !== 'user' || block?.type !== 'tool_result' || !calls.delete(block.tool_use_id)) continue;
+      if (Date.parse(row.timestamp) > since && reached(resultText(block), id)) found = true;
+    }
+    return found;
+  };
   return () => {
+    const now = statSync(file, { throwIfNoEntry: false });
+    // Untouched since then (a second for a file system's coarser clock): most agents of a long session are long done.
+    if (now === undefined || now.size <= at || now.mtimeMs < since - 1000) return false;
     let fd;
     try {
-      fd = openSync(file ?? '', 'r');
+      fd = openSync(file, 'r');
     } catch {
       return false;
     }
     try {
       const size = fstatSync(fd).size;
       if (at === -1) at = Math.max(0, size - 4 * 1024 * 1024); // the turn that may have sent it, not a whole history
-      if (size <= at) return false;
       const added = Buffer.alloc(size - at);
       const got = readSync(fd, added, 0, added.length, at);
       at += got;
       const lines = Buffer.concat([rest, added.subarray(0, got)]);
       const end = lines.lastIndexOf(10) + 1;
       rest = lines.subarray(end);
-      return lines.subarray(0, end).toString('utf8').split('\n').some((line) => {
-        if (!line.includes('"SendMessage"') || !line.includes(id)) return false;
-        try {
-          const row = JSON.parse(line);
-          return row.type === 'assistant' && Date.parse(row.timestamp) > since && (row.message?.content ?? []).some(
-            (b) => b?.type === 'tool_use' && b.name === 'SendMessage' && b.input?.to === id);
-        } catch {
-          return false;
-        }
-      });
+      return lines.subarray(0, end).toString('utf8').split('\n').filter(sent).length > 0; // every line: calls are kept
     } finally {
       closeSync(fd);
     }
+  };
+}
+
+/**
+ * Tells whether anyone has sent agent [id] a message after [since]. Such a message reaches the agent only when it goes on,
+ * so a long wait would sit on it. The sender's transcript has it: that of the main conversation ([main]), or that of
+ * another agent of the session, which lies next to the agent's [own].
+ * @param {string | undefined} main
+ * @param {string} own
+ * @param {string} id
+ * @param {number} since
+ * @returns {() => boolean}
+ */
+export function messageWatch(main, own, id, since) {
+  /** @type {Map<string, () => boolean>} */
+  const senders = new Map();
+  return () => {
+    const agents = readdirSync(path.dirname(own))
+      .filter((name) => /^agent-[\w-]+\.jsonl$/.test(name) && name !== path.basename(own))
+      .map((name) => path.join(path.dirname(own), name));
+    for (const file of main ? [main, ...agents] : agents) {
+      if (!senders.has(file)) senders.set(file, sentFrom(file, id, since));
+      if (senders.get(file)()) return true;
+    }
+    return false;
   };
 }
 
@@ -252,14 +306,14 @@ export async function hold(payload, { holdMs = HOLD_MS, pollMs = POLL_MS } = {})
   if (own.length === 0) return null;
 
   const ids = own.map((t) => t.id).join('、');
-  const messaged = messageWatch(payload.transcript_path, payload.agent_id, lastHeard(transcript));
+  const messaged = messageWatch(payload.transcript_path, payload.agent_transcript_path, payload.agent_id, lastHeard(transcript));
   const until = Date.now() + holdMs;
   for (;;) {
     const done = own.map((t) => t.id).filter((id) => ending(files.get(id)) !== null);
     if (done.length > 0) return told(done);
     if (messaged()) {
       // Claude Code hands a queued message over after a tool call, not when a stop is blocked.
-      return '主会话给你发了新消息，正文要等你调用一次工具后才送到：先用 Bash 跑一次 `date`，再按消息办。' +
+      return '有新消息发给你，正文要等你调用一次工具后才送到：先用 Bash 跑一次 `date`，再按消息办。' +
         `后台命令 ${ids} 仍在运行，办完直接结束本轮，会继续替你等。`;
     }
     if (Date.now() >= until) {
