@@ -228,6 +228,11 @@ test('builds and tests in unknown repositories queue with unchanged argv, withou
     'ninja -C out', 'make -j4', 'mvn clean package', './mvnw verify', 'bazel test //...',
     '.\\build.cmd', 'cmd /d /c build.cmd', 'bash script/check.sh', './build.sh',
     'pwsh -File tools/build.ps1', 'python tools/check.py --quick',
+    'make', 'make test', 'make -j 4 clean all', 'make -C run', 'make -Crun', 'make -Otarget', 'make run-tests',
+    'make CC=gcc', 'make install', 'ninja', 'ninja -C out test', 'gradle :app:build -x run', 'gradle -Pname=x test',
+    'npm run build:prod', 'npm run build:ui', 'npm run build:server', 'npm run test:unit', 'npm -w pkg run test',
+    'npm run test -w pkg', 'npm test -- --watch=false', 'npm test -- -w 4', 'npx jest -w 4', 'npx turbo run build --ui=stream',
+    'mvn -pl run package',
   ]) {
     const out = rerouted(cmd, { runner: 'R', cwd: other });
     assert.equal(out, 'node "R" ' + cmd, cmd);
@@ -237,6 +242,13 @@ test('builds and tests in unknown repositories queue with unchanged argv, withou
   for (const cmd of ['node -e "test"', 'npm install', 'npm run deploy', 'npm run dev', 'npm run test --watch',
     'node --test --test-reporter spec --watch', 'npx prettier file', 'go env', 'python tool.py test',
     'echo npm test', 'yarn add build', 'pytest --collect-only', 'cargo fmt', 'git push', 'make --version',
+    'npm run test:watch', 'npm run build:watch', 'pnpm build:watch', 'npm run test:ui', 'yarn test:e2e:ui', 'npm run test-watch',
+    'npm run build:serve', 'npm run build -- -w', 'pnpm build -w', 'npm test -- --ui', 'npx tsc -w', 'tsc -w', 'tsc --watch',
+    'npx vitest watch', 'npx vitest --ui', 'npx playwright test --ui', 'npx playwright test --debug', 'npx jest --watchAll',
+    'node --test --watch-path=src', './run_tests.sh --watch',
+    'make run', 'make serve', 'make dev', 'make -j4 dev', 'make docs-serve', 'make run-server', 'make build run',
+    'make clean', 'make -n', 'make -Bn all', 'make --dry-run all', 'make clean >out', 'ninja -t clean', 'ninja -C out clean',
+    'gradle -t test', './gradlew --continuous test', './gradlew :app:bootRun', 'mvn package spring-boot:run',
     'echo build.cmd', 'python tools/check.py --help', 'pwsh -Command "Get-Content build.ps1"']) {
     assert.equal(rerouted(cmd, { cwd: other }), null, cmd);
   }
@@ -311,6 +323,19 @@ test('heavy_exec finds the checkout from where it runs, and runs the command its
   assert.notEqual(directReason(['cargo', 'test'], root, {}), null);
   writeFileSync(path.join(root, 'fushi', 'tool', 'test_flow', 'heavy_commands.dart'), '');
   assert.equal(directReason(['cargo', 'test'], root, {}), null);
+});
+
+test('fvm in a Fushi checkout goes the way of the command without it', (t) => {
+  const root = fakeCheckout(t);
+  const inside = path.join(root, 'fushi');
+  const { other } = guestDirs(t);
+  const own = checkoutOf(path.dirname(fileURLToPath(import.meta.url)));
+  for (const cmd of ['flutter test a_test.dart', 'flutter analyze', 'dart analyze', 'dart test']) {
+    const words = cmd.split(' ');
+    assert.deepEqual(routeFor(words, inside), { checkout: root, workspace: false }, cmd);
+    assert.deepEqual(routeFor(['fvm', ...words], inside), { checkout: root, workspace: false }, `fvm ${cmd}`);
+    assert.deepEqual(routeFor(['fvm', ...words], other), { checkout: own, workspace: true }, `outside: fvm ${cmd}`);
+  }
 });
 
 test('heavy_exec keeps the arguments, directory, environment, streams and exit code', (t) => {

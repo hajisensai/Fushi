@@ -150,6 +150,26 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
 | `mvnw` | `compile`、`test`、`test-compile`、`package`、`verify`、`install` |
 | `bazel` | `build`、`test`、`coverage` |
 
+其中不会自己结束的（监听、开发服务器、交互界面）不进队列，照原样直接跑。带数字或 `false` 的选项不算。
+
+| 范围 | 任务名里的词（按 `:`、`-` 切开）或子命令 | 选项 |
+|---|---|---|
+| 全部 | `watch`、`serve`、`start`、`open` | `--watch`、`--watchAll` |
+| `test` | `ui`、`dev`、`debug` | — |
+| `run` | `server`、`dev` | — |
+| `dev` | `server`、`up` | — |
+| `vitest` | `watch`、`dev` | `-w`、`--ui` |
+| 包管理器的脚本 | — | `-w`、`--ui` |
+| `tsc` | — | `-w` |
+| `playwright` | — | `--ui`、`--debug` |
+| `node` | — | `--watch-path` |
+| `gradle` | `run`、`bootRun`、`appRun`、`jettyRun`、`quarkusDev` | `-t`、`--continuous` |
+| `make` | `run`、`dev`、`server`、`ui`、`preview`、`up`、`logs`、`shell`、`livehtml` | — |
+| `mvn` | `run`、`dev` | — |
+
+`make` 只有 `clean`、`distclean`、`mostlyclean`、`help`、`format`、`fmt` 这些目标，或带 `-n`、`--dry-run`、`--just-print`、`--recon`、`-q`、`--question`、`-t`、`--touch` 时，不算重活。
+`ninja` 只有 `clean`、`help` 这些目标，或带 `-n`、`-t` 时，不算重活。
+
 其他检出的本机构建与检查脚本包括 `build.cmd`、`build.bat`、`build.sh`、`build.ps1`、`check.sh`、`check.ps1`、`tools/check.py`、`run_tests.sh`、`run_tests.cmd`、`run_tests.bat`、`run_tests.ps1`。
 
 | 未登记项目可申请上云的命令 | 仍需通过参数、依赖和快照检查 |
