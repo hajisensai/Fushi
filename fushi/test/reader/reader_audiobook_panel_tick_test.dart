@@ -9,6 +9,7 @@ import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/reader/reader_audiobook_panel.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
@@ -38,6 +39,10 @@ class _Controller extends AudiobookPlayerController {
   int chapterReads = 0;
   int? sought;
   int cue = 0;
+  int pauses = 0;
+
+  @override
+  Future<void> pause() async => pauses++;
 
   @override
   double selectedSpeed = 1;
@@ -222,6 +227,58 @@ void main() {
     await tester.pump();
     expect(_textIn('overview_left', '00:55'), findsOneWidget);
     expect(_textIn('overview_chapter_left', '00:25'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('睡眠定时 chip 自己跟着定时器倒数，到点熄灭，不带着面板重建', (WidgetTester tester) async {
+    AudiobookSleepTimer.now = tester.binding.clock.now;
+    addTearDown(() => AudiobookSleepTimer.now = DateTime.now);
+    final _Controller ctrl = await _mount(tester);
+    final AudiobookSleepTimer timer = AudiobookSleepTimer.of(ctrl);
+    void expectChip(int? minutes) {
+      expect(
+        tester.widget<FushiChoiceChip>(_part('sleep_timer')).selected,
+        minutes != null,
+      );
+      expect(
+        _textIn(
+          'sleep_timer',
+          minutes == null
+              ? t.reader_audiobook_sleep_timer
+              : t.reader_audiobook_sleep_remaining(n: minutes),
+        ),
+        findsOneWidget,
+      );
+    }
+
+    expectChip(null);
+    int panels = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (Element e, bool built) {
+      if (e.widget is ReaderAudiobookPanel) panels++;
+    };
+    try {
+      timer.start(2);
+      await tester.pump();
+      expectChip(2);
+      await tester.pump(const Duration(minutes: 1, milliseconds: 1));
+      expectChip(1);
+      expect(ctrl.pauses, 0);
+      await tester.pump(const Duration(minutes: 1));
+      expect(ctrl.pauses, 1);
+      expectChip(null);
+      // 手动关掉同样立刻熄灭。
+      timer.start(15);
+      await tester.pump();
+      expectChip(15);
+      timer.start(null);
+      await tester.pump();
+      expectChip(null);
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+      timer.start(null);
+    }
+    expect(panels, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

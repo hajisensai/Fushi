@@ -1791,9 +1791,9 @@ const List<double> kReaderAudiobookSpeedPresets = <double>[
 /// 换书（换控制器）自然失效。
 ///
 /// 是 [Listenable]：开 / 关 / 到点，以及运行中剩余分钟每跨一分钟都通知一次。
-/// 歌词覆盖层只随控制器通知重建，暂停时控制器不再通知，之前睡眠按钮的剩余分钟
-/// 提示就停在开定时那一刻；暂停中到点时 `pause()` 也不会再通知，按钮一直亮着
-/// 「剩余 1 分钟」。现在覆盖层同时监听它。
+/// 显示剩余分钟的控件要直接监听它，不能靠控制器通知或面板走时顺带刷新：暂停时
+/// 控制器不通知，暂停中到点 `pause()` 也不会再通知，面板走时也不重建控件，读数
+/// 会停在开定时那一刻、到点后仍亮着。
 class AudiobookSleepTimer extends ChangeNotifier {
   AudiobookSleepTimer._(this._onExpire);
 
@@ -1880,6 +1880,7 @@ class AudiobookSleepTimer extends ChangeNotifier {
 }
 
 /// 睡眠定时 chip：点开选 关闭 / 15 / 30 / 45 / 60 分钟；开着时显示剩余分钟。
+/// 面板走时不重建，读数与选中态由它自己订阅 [AudiobookSleepTimer]。
 class _SleepTimerChip extends StatelessWidget {
   const _SleepTimerChip({required this.controller});
 
@@ -1890,7 +1891,6 @@ class _SleepTimerChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AudiobookSleepTimer timer = AudiobookSleepTimer.of(controller);
-    final int? remaining = timer.remainingMinutes;
     Future<void> open(BuildContext anchor) async {
       final int? choice = await showFushiMenu<int>(
         context: anchor,
@@ -1909,11 +1909,12 @@ class _SleepTimerChip extends StatelessWidget {
       );
       if (choice == null) return;
       timer.start(choice == 0 ? null : choice);
-      // 面板每秒 tick 重建，chip 读数随之刷新。
     }
 
-    return Builder(
-      builder: (BuildContext anchor) => FushiMenuPressHold(
+    return FushiRowSelector<int?>(
+      changes: timer,
+      select: () => timer.remainingMinutes,
+      builder: (BuildContext anchor, int? remaining) => FushiMenuPressHold(
         onOpen: () => unawaited(open(anchor)),
         child: FushiChoiceChip(
           key: const ValueKey<String>('fushi_audiobook_sleep_timer'),
