@@ -1,89 +1,73 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
+List<Statement> _statements(FunctionBody body) =>
+    (body as BlockFunctionBody).block.statements;
+
 void main() {
-  // BUG-121: 退出视频/退全屏闪红屏。根因 = 查词浮层 entry 插在根 Overlay（跨路由生存），
-  // 退出当帧本 State 先 deactivate，但同帧 layout 阶段根 Overlay 的 LayoutBuilder 仍重建
-  // entry，内层经 appModel(ref.read) / mixinTheme(Theme.of) 做祖先查找，而 deactivated
-  // element 上的查找不安全 → 抛异常红屏。根因修=deactivate 置 _overlayInert（早于同帧
-  // layout），LayoutBuilder builder 起始据此空渲染。deactivate↔layout 同帧时序 headless
-  // 难稳定复现，用源码守卫锁住生命周期拦截。
-  final String pageSource = File(
+  // BUG-121：根 Overlay 的 entry 可能在页面 deactivate 后重建，LayoutBuilder
+  // 还可能更晚才执行。两层都要在读取 appModel 或查找祖先前独立拦截。
+  final DartSource page = DartSource.library(
     'lib/src/pages/implementations/video_fushi_page.dart',
-  ).readAsStringSync();
+  );
+  const String owner = '_VideoFushiPageState';
+  FunctionBody body(String name) => page.body(name, owner: owner);
 
   test('_overlayInert flag is set on deactivate and cleared on activate', () {
+    final VariableDeclaration field =
+        page.declaration('_overlayInert', owner: owner, kind: DeclKind.field)
+            as VariableDeclaration;
+    expect((field.parent as VariableDeclarationList).type?.toSource(), 'bool');
+
+    Iterable<String> statements(String method) =>
+        _statements(body(method)).map((Statement s) => s.toSource());
+
     expect(
-      pageSource,
-      contains('bool _overlayInert'),
-      reason: '需销毁期标志拦截浮层 builder（BUG-121）',
-    );
-    final String deactivate = _functionSource(
-      pageSource,
-      '  void deactivate() {',
-      '  void activate() {',
-    );
-    expect(
-      deactivate,
-      contains('_overlayInert = true'),
-      reason: 'deactivate 必须置位（早于同帧 layout 阶段）',
-    );
-    final String activate = _functionSource(
-      pageSource,
-      '  void activate() {',
-      '  late final PageFocusOwnership _focusOwnership',
+      statements('deactivate'),
+      containsAllInOrder(<String>[
+        '_overlayInert = true;',
+        'super.deactivate();',
+      ]),
     );
     expect(
-      activate,
-      contains('_overlayInert = false'),
-      reason: 'activate 必须复位 _overlayInert，重挂后恢复浮层',
+      statements('activate'),
+      containsAllInOrder(<String>[
+        'super.activate();',
+        '_overlayInert = false;',
+      ]),
     );
-    // 防呆：deactivate/activate 都调 super。
-    expect(deactivate, contains('super.deactivate()'));
-    expect(activate, contains('super.activate()'));
   });
 
   test(
     'popup overlay LayoutBuilder bails out during teardown before lookups',
     () {
-      final String fn = _functionSource(
-        pageSource,
-        '  Widget _buildPopupOverlay(BuildContext overlayContext) {',
-        '  /// 制卡（覆写',
-      );
-      // 外层与内层 LayoutBuilder 都要有 _overlayInert 早返回守卫。
+      const String guard =
+          'if (!mounted || _overlayInert) return const SizedBox.shrink();';
+      final FunctionBody overlay = body('_buildPopupOverlay');
       expect(
-        '_overlayInert) return const SizedBox.shrink();'.allMatches(fn).length,
-        greaterThanOrEqualTo(2),
-        reason: '外层 + 内层 LayoutBuilder builder 都要在访问 appModel 前空渲染兜底',
+        _statements(overlay).first.toSource(),
+        guard,
+        reason: '外层必须在读取 appModel 前空渲染',
       );
 
-      // 内层守卫必须出现在 LayoutBuilder 的 screen 计算（首个 appModel 失效查找前）之前。
-      final int layoutIdx = fn.indexOf(
-        'builder: (BuildContext context, BoxConstraints constraints) {',
-      );
-      expect(layoutIdx, isNonNegative);
-      final int guardIdx = fn.indexOf(
-        '_overlayInert) return const SizedBox.shrink();',
-        layoutIdx,
-      );
-      final int screenIdx = fn.indexOf('final Size screen', layoutIdx);
-      expect(guardIdx, isNonNegative);
-      expect(screenIdx, isNonNegative);
-      expect(
-        guardIdx,
-        lessThan(screenIdx),
-        reason: '守卫必须在 LayoutBuilder 体内 screen/子层构建之前',
-      );
+      final Expression layout = callsNamed(overlay, 'LayoutBuilder').single;
+      final FunctionExpression builder =
+          namedArgumentOf(layout, 'builder') as FunctionExpression;
+      final List<Statement> inner = _statements(builder.body);
+      expect(inner.first.toSource(), guard, reason: '布局阶段必须重新检查销毁标志');
+      final VariableDeclarationList screen = inner
+          .whereType<VariableDeclarationStatement>()
+          .map((VariableDeclarationStatement s) => s.variables)
+          .singleWhere(
+            (VariableDeclarationList list) => list.variables.any(
+              (VariableDeclaration v) => v.name.lexeme == 'screen',
+            ),
+          );
+      expect(screen.keyword?.lexeme, 'final');
+      expect(screen.type?.toSource(), 'Size');
+      expect(screen.offset, greaterThan(inner.first.end));
     },
   );
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }
