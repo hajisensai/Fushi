@@ -1125,8 +1125,8 @@ class SyncOrchestrator {
   /// 取消会被记成一条阶段错误、流水线接着往下跑。
   void _checkpoint() => cancellation.throwIfCancelled();
 
-  /// 收藏词 / 收藏句是否参与聚合同步。互联通道由「共享收藏夹」开关驱动，与
-  /// [syncStats] 互相独立；云通道两者同源（见 [ChannelSyncFlags.syncFavorites]）。
+  /// 收藏词 / 收藏句是否参与聚合同步（BUG-2421 起云通道与互联通道均与 [syncStats]
+  /// 互相独立，见 [ChannelSyncFlags.syncFavorites]）。
   /// 默认 true：省略该参数的既有调用点行为不变。
   bool get syncFavorites => enabled.contains(SyncToggle.favorites);
 

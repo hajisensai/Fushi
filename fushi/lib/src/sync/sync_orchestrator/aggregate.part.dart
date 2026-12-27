@@ -21,6 +21,7 @@ extension _SyncOrchestratorAggregate on SyncOrchestrator {
       store: _backend,
       deviceId: deviceId,
       shareStats: syncStats,
+      shareFavorites: syncFavorites,
       shareWebHistory: syncWebHistory,
     );
   }

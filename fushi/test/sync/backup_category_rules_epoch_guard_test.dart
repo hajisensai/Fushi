@@ -20,7 +20,7 @@ typedef _Pinned = ({int? since, List<String> tables});
 
 const Map<BackupCategory, _Pinned> _pinned = <BackupCategory, _Pinned>{
   BackupCategory.books: (
-    since: 183,
+    since: 192,
     tables: <String>[
       'adaptation_progress_anchors',
       'book_custom_css',
@@ -28,6 +28,7 @@ const Map<BackupCategory, _Pinned> _pinned = <BackupCategory, _Pinned>{
       'collection_book_aliases',
       'collection_member_tombstones',
       'favorite_sentences',
+      'favorite_words',
       'manga_reader_overrides',
       'media_links',
       'media_tracking_ignored',
@@ -91,10 +92,9 @@ const Map<BackupCategory, _Pinned> _pinned = <BackupCategory, _Pinned>{
     ],
   ),
   BackupCategory.statistics: (
-    since: 183,
+    since: 192,
     tables: <String>[
       'activity_events',
-      'favorite_words',
       'galgame_sessions',
       'lookup_mining_counters',
       'media_play_coverage',

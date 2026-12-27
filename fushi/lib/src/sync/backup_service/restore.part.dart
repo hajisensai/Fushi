@@ -870,21 +870,24 @@ class BackupRestoreService {
           table: 'preferences',
           where: 'key IN ($inList)',
         );
-        // v166 起收藏句是表（偏好键只剩旧库）：整表换回本机的。
-        if (reapplyFavorites &&
-            await db
+        // v166 起收藏句与收藏词都是表、同归 `books`（BUG-2421）：整表换回本机的。
+        if (reapplyFavorites) {
+          for (final String table in const <String>[
+            _favoriteSentencesTable,
+            _favoriteWordsTable,
+          ]) {
+            final bool exists = await db
                 .customSelect(
                   'SELECT 1 FROM crbak.sqlite_master '
-                  "WHERE type = 'table' AND name = 'favorite_sentences'",
+                  "WHERE type = 'table' AND name = ?",
+                  variables: <Variable<Object>>[Variable.withString(table)],
                 )
                 .get()
-                .then((List<QueryRow> r) => r.isNotEmpty)) {
-          await db.customStatement('DELETE FROM favorite_sentences');
-          await _reapplyTableFromSnapshot(
-            db,
-            schema: 'crbak',
-            table: 'favorite_sentences',
-          );
+                .then((List<QueryRow> r) => r.isNotEmpty);
+            if (!exists) continue;
+            await db.customStatement('DELETE FROM $table');
+            await _reapplyTableFromSnapshot(db, schema: 'crbak', table: table);
+          }
         }
       });
       if (localLayerPath != null) {

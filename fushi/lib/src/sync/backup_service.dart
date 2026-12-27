@@ -127,14 +127,15 @@ enum BackupCategory {
   /// carries the library WITHOUT any position/bookmark. Included by default.
   progress,
 
-  /// Reading / video / mining statistics + favorite words. Covers
+  /// Reading / video / mining statistics. Covers
   /// `reading_statistics`, `reading_hourly_logs`, `video_watch_statistics`,
   /// `video_hourly_logs`, `mining_statistics`, `lookup_mining_counters`,
-  /// `mined_sentences`, `favorite_words`, plus the two fact streams
+  /// `mined_sentences`, plus the two fact streams
   /// `activity_events` (home Activity timeline) and `galgame_sessions`
   /// (play-session facts; the `galgames` library rows themselves are content,
-  /// not statistics, and always travel). Stripped from the DB copy when
-  /// unticked. Included by default.
+  /// not statistics, and always travel). `favorite_words` is user favorites
+  /// content gated on [books] alongside `favorite_sentences` (BUG-2421).
+  /// Stripped from the DB copy when unticked. Included by default.
   statistics,
 
   /// App + reader settings -- the `preferences` table's pure-settings rows
@@ -982,7 +983,6 @@ const List<String> _statisticsTables = <String>[
   'mining_statistics',
   'lookup_mining_counters',
   'mined_sentences',
-  'favorite_words',
   'activity_events',
   'galgame_sessions',
   'study_segments',
@@ -1559,7 +1559,7 @@ class BackupService {
   /// reported "0 statistics" for every post-v92 library.
   ///
   /// 数的是 `_statisticsTables` 整份清单——与 `_stripExcludedDataCategories` 裁掉的
-  /// 完全同一组表。原来只数其中 4 张，于是「只有 favorite_words / mined_sentences /
+  /// 完全同一组表。原来只数其中 4 张，于是「只有 mined_sentences /
   /// activity_events 的库」会被算成 0 → statistics 类别不出现在导入 UI 上 →
   /// 不进 chosen set → 覆盖导入把包里这些行裁掉。判据面与裁剪面必须是同一份清单。
   Future<int> _countStatisticsRows() async {

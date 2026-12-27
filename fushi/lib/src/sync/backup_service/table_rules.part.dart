@@ -60,6 +60,7 @@ const Set<BackupCategory> _bookOrVideo = <BackupCategory>{
 
 /// 收藏句表名：分类表登记它，「保留本机内容」回灌面也列它（整表换回本机的），名字只写这一处。
 const String _favoriteSentencesTable = 'favorite_sentences';
+const String _favoriteWordsTable = 'favorite_words';
 
 /// **每张表**在备份导出里的去向——唯一真相源。
 ///
@@ -334,8 +335,9 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'mined_glossary_styles': BackupTableRule.rowLevel(
     '随 mined_glossary_style_refs 的回收触发器',
   ),
-  'favorite_words': BackupTableRule.follows(<BackupCategory>{
-    BackupCategory.statistics,
+  // 收藏词与收藏句同属用户收藏内容（BUG-2421），归「书籍」类别而非「统计」。
+  _favoriteWordsTable: BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.books,
   }),
   // v166：收藏句（原偏好 `favorite_sentences`，BUG-816 起归「书籍」类别）。
   _favoriteSentencesTable: BackupTableRule.follows(<BackupCategory>{
@@ -554,15 +556,16 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
 /// 改某类别的表集合时必须把它登记成那一版的 schema（守卫
 /// `test/sync/backup_category_rules_epoch_guard_test.dart` 钉住各类别的表集合，变了就红）。
 const Map<BackupCategory, int> backupCategoryRulesSince = <BackupCategory, int>{
-  // v183（设计 §3.9）：manga_chapter_states 从「书」改随「进度」——漫画进度只在章状态上。
-  BackupCategory.books: 183,
+  // v183（设计 §3.9）：manga_chapter_states 从「书」改随「进度」；
+  // v192（BUG-2421）：favorite_words 从「统计」迁至「书」（与 favorite_sentences 同档）。
+  BackupCategory.books: 192,
   // v183：+ manga_chapter_states（L1）、audiobook_progress / video_progress /
   // tts_resume_points（偏好键族搬表）。
   BackupCategory.progress: 183,
   // v183（F5b）：偏好键族搬成的播放设置表、galgame 捕获记忆 / 查词面。
   BackupCategory.settings: 183,
-  // v183（F5b）：media_play_coverage（取代 *_coverage_ 偏好键族）。
-  BackupCategory.statistics: 183,
+  // v183（F5b）：media_play_coverage；v192（BUG-2421）：移出 favorite_words。
+  BackupCategory.statistics: 192,
 };
 
 /// 跟着 [category] 走的表（[backupTableRules] 里 `follows` 且含该类别），按规则表顺序
@@ -589,6 +592,7 @@ Set<String> get backupLocalReapplySurfaceForTesting => <String>{
   ...BackupRestoreService._settingsLayerTables,
   ...BackupRestoreService._dictionaryLayerTables,
   _favoriteSentencesTable,
+  _favoriteWordsTable,
 };
 
 /// 回灌时按语义身份改指外键的表（`BackupRestoreService._snapshotRebinders`）。

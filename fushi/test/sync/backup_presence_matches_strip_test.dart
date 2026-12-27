@@ -59,9 +59,6 @@ void main() {
       'mined_sentences':
           'INSERT INTO mined_sentences (source, date_key, created_at) '
           "VALUES ('book', '2026-09-12', 1)",
-      'favorite_words':
-          'INSERT INTO favorite_words (expression, source_type, date_key, '
-          "created_at) VALUES ('猫', 'book', '2026-09-12', 1)",
       'activity_events':
           'INSERT INTO activity_events (event_type, media_type, title, '
           'date_key, timestamp_ms) '
@@ -85,6 +82,22 @@ void main() {
         expect(summary.present, contains(BackupCategory.statistics));
       });
     });
+
+    test(
+      '只有 favorite_words 时不算 statistics（BUG-2421：收藏词归 books 不归统计）',
+      () async {
+        final BackupContentSummary summary = await summarizeWith((
+          FushiDatabase db,
+        ) async {
+          await db.customStatement(
+            'INSERT INTO favorite_words (expression, source_type, date_key, '
+            "created_at) VALUES ('猫', 'book', '2026-09-12', 1)",
+          );
+        });
+        expect(summary.countFor(BackupCategory.statistics), 0);
+        expect(summary.present, isNot(contains(BackupCategory.statistics)));
+      },
+    );
   });
 
   test('progress：只有有声书进度行 → progress 仍算 present', () async {
