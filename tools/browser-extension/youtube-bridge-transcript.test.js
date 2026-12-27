@@ -35,11 +35,19 @@ function setup(opts = {}) {
     tracks[2] = { ...track, languageCode: 'en', name: { simpleText: labels[2] },
       baseUrl: 'https://www.youtube.com/api/timedtext?lang=en' };
   }
+  // 日语自动轨 + 英语人工轨，两条都有自己的 timedtext 地址，运行态与播放器响应一致。
+  if (opts.manual) {
+    track.name = { simpleText: labels[1] };
+    tracks.push({ languageCode: 'en', name: { simpleText: labels[2] },
+      baseUrl: 'https://www.youtube.com/api/timedtext?lang=en' });
+  }
+  if (opts.manualOnly) tracks.shift();
   const response = {
     videoDetails: { videoId: id, lengthSeconds: '12' },
     captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } },
   };
-  let clicks = 0, closes = 0, requests = 0;
+  let clicks = 0, closes = 0, now = 1000000;
+  const urls = [], held = [];
   const events = [];
   const panel = {
     getAttribute: () => 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED',
@@ -83,21 +91,29 @@ function setup(opts = {}) {
       buttonRenderer: { command: sheet({ transcriptSettingsViewModel: { settingsItems } }) },
     } } };
   }
+  // 点击后展开、但一直没渲染出分段的面板。
+  let blankOpen = false;
+  const blank = {
+    getAttribute: () => 'ENGAGEMENT_PANEL_VISIBILITY_' + (blankOpen ? 'EXPANDED' : 'HIDDEN'),
+    querySelector: sel => sel.includes('visibility-button') ? { click() { closes++; blankOpen = false; } } : null,
+  };
+  const hidden = { getAttribute: () => 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN', querySelector: () => null };
   if (opts.opened) fill();
   let placeholder = opts.placeholder;
   const root = {
     querySelector(sel) {
-      if (sel.includes('target-id')) return opts.hiddenOriginal ? {} : panel;
+      if (sel.includes('target-id')) return opts.hiddenOriginal ? hidden : panel;
       if (sel.includes('visibility=')) {
+        if (opts.blank) return blankOpen ? blank : null;
         if (clicks && placeholder) { placeholder = false; return {}; }
         return opts.otherPanel ? {} : opts.opened || clicks ? panel : null;
       }
-      if (sel.includes('transcript-section')) return { click() { clicks++; fill(); } };
+      if (sel.includes('transcript-section')) return { click() { clicks++; blankOpen = true; fill(); } };
     },
   };
   const player = {
     getPlayerResponse: () => response,
-    getAudioTrack: () => ({ captionTracks: opts.twoAsr ? tracks : [track] }),
+    getAudioTrack: () => ({ captionTracks: opts.twoAsr || opts.manual ? tracks : [track] }),
   };
   const listeners = [];
   const window = {
@@ -105,28 +121,48 @@ function setup(opts = {}) {
     postMessage: m => events.push(m),
     addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
   };
+  if (opts.android) window.ytcfg = { get: key => key === 'INNERTUBE_API_KEY' ? 'KEY' : 'WEB' };
   const document = {
     addEventListener() {},
     querySelectorAll: () => step ? [menuSheet] : [],
     querySelector: s => s === '#movie_player' ? player : root,
   };
   const location = { pathname: '/watch', search: '?v=' + id, href: 'https://www.youtube.com/watch?v=' + id };
+  const timers = [];
+  // opts.respond(url) → 'ok' / 'empty' / 429；默认一律 429（opts.ok 时一律正常）。
+  const respond = opts.respond || (() => opts.ok ? 'ok' : 429);
   vm.runInNewContext(bridge, {
-    document, window, location, URL, URLSearchParams,
-    setTimeout: fn => queueMicrotask(fn), setInterval() {},
-    fetch: async () => {
-      requests++;
-      if (!opts.ok) return { status: 429, ok: false };
-      const events = [{ tStartMs: 1500, dDurationMs: 500, segs: [{ utf8: 'native' }] }];
+    document, window, location, URL, URLSearchParams, Date: { now: () => now },
+    setTimeout: fn => opts.hold ? held.push(fn) : queueMicrotask(fn),
+    setInterval: fn => timers.push(fn),
+    fetch: async (url, init) => {
+      if (init.method === 'POST') {
+        const captionTracks = tracks.map(t => ({ ...t, baseUrl: t.baseUrl + '&src=android' }));
+        return { ok: true, json: async () => ({
+          captions: { playerCaptionsTracklistRenderer: { captionTracks } },
+        }) };
+      }
+      urls.push(url);
+      const result = respond(url);
+      if (result === 429) return { status: 429, ok: false, headers: { get: () => opts.retryAfter ?? null } };
+      const text = url.includes('src=android') ? 'android' : 'native';
+      const events = result === 'ok' ? [{ tStartMs: 1500, dDurationMs: 500, segs: [{ utf8: text }] }] : [];
       return { ok: true, json: async () => ({ events }) };
     },
   });
-  if (opts.twoAsr) for (const fn of listeners) {
-    fn({ source: window, data: { __fushiStream: 'fetchTrack', videoKey: 'yt-' + id, lang: labels[2] } });
-  }
-  return new Promise(resolve => setImmediate(() => resolve({
-    changes, clicks, closes, requests, tracks: events.filter(x => x.__fushiStream === 'cues'),
+  const select = lang => {
+    for (const fn of listeners) fn({ source: window, data: { __fushiStream: 'fetchTrack', videoKey: 'yt-' + id, lang } });
+  };
+  if (opts.twoAsr) select(labels[2]);
+  const settled = () => new Promise(resolve => setImmediate(() => resolve({
+    changes, clicks, closes, requests: urls.length, urls,
+    tracks: events.filter(x => x.__fushiStream === 'cues'),
+    failed: events.filter(x => x.__fushiStream === 'cuesFailed'),
+    select(lang) { select(lang); return settled(); },
+    advance(ms) { now += ms; for (const fn of timers) fn(); return settled(); },
+    release() { opts.hold = false; held.splice(0).forEach(fn => fn()); return settled(); },
   })));
+  return settled();
 }
 
 test('429 时单条自动字幕用转写文稿，保留小数时间并收起自己打开的面板', async () => {
@@ -203,4 +239,59 @@ test('同一视频的日英自动轨不会共享另一语言的读取结果', as
 test('合并面板没有语言选项时不把默认稿当作目标轨', async () => {
   const r = await setup({ menu: true, noMenu: true, hiddenOriginal: true });
   assert.deepEqual([r.closes, r.tracks.length], [1, 0]);
+});
+
+test('运行态字幕取空而 Android 有字幕时，直接用 Android 的 JSON3，不点开文稿', async () => {
+  const r = await setup({ android: true, respond: url => url.includes('src=android') ? 'ok' : 'empty' });
+  assert.equal(r.clicks, 0);
+  assert.deepEqual(r.tracks.map(t => t.cues[0].text), ['android']);
+});
+
+test('所有来源的 JSON3 都取空后才点开一次文稿', async () => {
+  const r = await setup({ android: true, respond: () => 'empty' });
+  assert.ok(r.urls.some(url => url.includes('src=android')));
+  assert.deepEqual([r.clicks, r.closes, r.tracks.length], [1, 1, 1]);
+  assert.equal(r.tracks[0].cues[0].text, '前');
+});
+
+test('读取文稿期间点选人工轨立即取轨，不等文稿读完；轮询也不重入', async () => {
+  let r = await setup({ manual: true, blank: true, hold: true, respond: url => url.includes('lang=en') ? 'ok' : 'empty' });
+  assert.equal(r.clicks, 1);
+  const before = r.requests;
+  r = await r.advance(60000);
+  assert.equal(r.requests, before);
+  r = await r.select('英语');
+  assert.deepEqual(r.tracks.map(t => t.languageCode), ['en']);
+  assert.equal(r.failed.length, 0);
+  assert.equal((await r.release()).closes, 1);
+});
+
+test('自动轨 429 后点选人工轨仍会请求并显示', async () => {
+  let r = await setup({ manual: true, otherPanel: true, retryAfter: '3600', respond: url => url.includes('lang=en') ? 'ok' : 429 });
+  assert.equal(r.tracks.length, 0);
+  r = await r.select('英语');
+  assert.deepEqual(r.tracks.map(t => t.languageCode), ['en']);
+  assert.equal(r.failed.length, 0);
+});
+
+test('只有人工轨且运行态 429 时，仍请求 Android 的字幕地址', async () => {
+  const r = await setup({ manual: true, manualOnly: true, android: true, respond: url => url.includes('src=android') ? 'ok' : 429 });
+  assert.deepEqual(r.tracks.map(t => t.cues[0].text), ['android']);
+  assert.equal(r.clicks, 0);
+});
+
+test('返回过 429 的地址在 Retry-After 到期前不再请求，到期后恢复', async () => {
+  let r = await setup({ otherPanel: true, retryAfter: '90' });
+  assert.equal(r.requests, 1);
+  r = await r.select('ja (自动)');
+  assert.deepEqual([r.requests, r.failed.length], [1, 1]);
+  r = await r.advance(89000);
+  assert.equal(r.requests, 1);
+  r = await r.advance(4000);
+  assert.equal(r.requests, 2);
+});
+
+test('自己打开的面板始终没有分段时也收起', async () => {
+  const r = await setup({ hiddenOriginal: true, blank: true });
+  assert.deepEqual([r.clicks, r.closes, r.tracks.length], [1, 1, 0]);
 });
