@@ -449,7 +449,6 @@ test/pages/video_background_mine_refreshes_popup_guard_test.dart	3
 test/pages/video_background_resume_guard_test.dart	1
 test/pages/video_bottom_bar_tooltips_guard_test.dart	2
 test/pages/video_center_controls_guard_test.dart	2
-test/pages/video_chapter_first_load_guard_test.dart	1
 test/pages/video_controls_cleanup_guard_test.dart	4
 test/pages/video_controls_size_parity_static_test.dart	5
 test/pages/video_danmaku_wiring_guard_test.dart	2
