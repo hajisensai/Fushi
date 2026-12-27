@@ -422,7 +422,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       motionEnabled: c.motion,
       initials: cappellaAgentInitials(_lines, c),
       fontWeight: c.theme?.fontWeight ?? kCappellaBubbleFontWeight,
-      fontFamily: c.theme?.fontFamily,
+      font: c.font,
       avatarPool: _avatarPack,
       emojiPool: book
           ? CappellaFixedImagePool([
@@ -434,6 +434,11 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       illustrationPool: _illustrations,
       lockedIllustrations: c.lockedIllustrations,
       agentImagePool: c.agentImages.isEmpty ? null : _agentImages,
+      agentMembers: <int, List<int>>{
+        // 用户给合声单独设了头像就用那张。
+        for (final MapEntry<int, List<int>> e in c.agentMembers.entries)
+          if (!c.agentImages.containsKey(e.key)) e.key: e.value,
+      },
     );
   }
 
@@ -505,6 +510,7 @@ class _AvatarPainter extends CustomPainter {
     palette: config.palette,
     opacity: 1,
     initial: config.initials[sender],
+    font: config.font,
   );
 
   @override
@@ -532,12 +538,19 @@ Map<CappellaSender, String> cappellaAgentInitials(
   );
   if (senders == null) return const <CappellaSender, String>{};
   final Map<CappellaSender, String> out = <CappellaSender, String>{};
-  senders.forEach((int agent, CappellaSender sender) {
+  void add(int agent, CappellaSender sender) {
     if (agent < 0 || agent >= c.timeline.agents.length) return;
     final String? initial = cappellaAvatarInitial(
       c.timeline.agents[agent].name,
     );
     if (initial != null) out.putIfAbsent(sender, () => initial);
+  }
+
+  senders.forEach((int agent, CappellaSender sender) {
+    add(agent, sender);
+    for (final int member in c.agentMembers[agent] ?? const <int>[]) {
+      add(member, cappellaSenderOfAgent(member, right: sender.right));
+    }
   });
   return out;
 }

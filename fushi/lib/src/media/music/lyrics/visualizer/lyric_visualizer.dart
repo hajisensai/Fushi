@@ -17,6 +17,7 @@ import 'package:fushi_engine/media/music/music_cover_source.dart'
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_font.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_audio.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_background.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
@@ -28,6 +29,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.d
 // （`LyricVisualizerTheme` / `LyricVisualizerIntensity`）各在自己的文件里，这里一并导出：
 // 样式与实现方只 import 本文件即可。
 export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_audio.dart';
+export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_font.dart';
 export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_background.dart';
 export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_asset_placement.dart';
 export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_subtitle_settings.dart';
@@ -632,6 +634,8 @@ class LyricVisualizerContext {
     this.illustrations = const <LyricVisualizerIllustration>[],
     this.lockedIllustrations = const <int>{},
     this.agentImages = const <int, ImageProvider>{},
+    this.agentMembers = const <int, List<int>>{},
+    this.hostFont = LyricVisualizerFont.none,
     this.onOpenIllustration,
     this.onOpenPicture,
     this.onLookup,
@@ -699,6 +703,13 @@ class LyricVisualizerContext {
   /// 同一段时间轴始终是同一个对象。
   final Map<int, ImageProvider> agentImages;
 
+  /// 几个人一起说的说话人 → 里面的每个人（都是 [LyricTimeline.agents] 下标）：头像画这几个人的。
+  /// 同一段时间轴始终是同一个对象。
+  final Map<int, List<int>> agentMembers;
+
+  /// 宿主处的字体（音乐 = 界面字体，有声书 = 正文字体）；样式取 [font]，不直接用它。
+  final LyricVisualizerFont hostFont;
+
   /// 点插画看大图（参数是插画 id）；null = 不可点。
   final ValueChanged<int>? onOpenIllustration;
 
@@ -717,13 +728,22 @@ class LyricVisualizerContext {
   /// 音频时间 → 歌词显示时间。
   int displayTimeOfAudio(int audioMs) => audioMs + offsetMs;
 
-  /// 主题字重 / 字体提示套到 [base] 上（没有主题时原样返回）。
+  /// 画歌词用的字体：主题指定的字族在前，宿主的字体（[hostFont]）接在后面。自己画字的样式
+  /// 一律用它。
+  LyricVisualizerFont get font => hostFont.withFamily(theme?.fontFamily);
+
+  /// 主题字重 / 字体套到 [base] 上；[base] 没带字体、主题也没指定时用宿主的字体。
   TextStyle applyThemeFont(TextStyle base) {
+    final TextStyle own = base.fontFamily == null
+        ? base.merge(hostFont.style)
+        : base;
     final LyricVisualizerTheme? t = theme;
     if (t == null || (t.fontWeight == null && t.fontFamily == null)) {
-      return base;
+      return own;
     }
-    return base.copyWith(fontWeight: t.fontWeight, fontFamily: t.fontFamily);
+    return own
+        .copyWith(fontWeight: t.fontWeight)
+        .merge(LyricVisualizerFont.ofStyle(own).withFamily(t.fontFamily).style);
   }
 
   /// 歌词显示时间 [displayMs] 这一帧的音频信号：[audio] 包络就绪时是真音频；否则用歌词起字包络
@@ -782,6 +802,8 @@ class LyricVisualizerContext {
     List<LyricVisualizerIllustration>? illustrations,
     Set<int>? lockedIllustrations,
     Map<int, ImageProvider>? agentImages,
+    Map<int, List<int>>? agentMembers,
+    LyricVisualizerFont? hostFont,
     ValueChanged<int>? onOpenIllustration,
     ValueChanged<Widget>? onOpenPicture,
     ValueChanged<LyricVisualizerTextHit>? onLookup,
@@ -811,6 +833,8 @@ class LyricVisualizerContext {
     illustrations: illustrations ?? this.illustrations,
     lockedIllustrations: lockedIllustrations ?? this.lockedIllustrations,
     agentImages: agentImages ?? this.agentImages,
+    agentMembers: agentMembers ?? this.agentMembers,
+    hostFont: hostFont ?? this.hostFont,
     onOpenIllustration: onOpenIllustration ?? this.onOpenIllustration,
     onOpenPicture: onOpenPicture ?? this.onOpenPicture,
     onLookup: onLookup ?? this.onLookup,
@@ -844,6 +868,8 @@ class LyricVisualizerContext {
       identical(other.illustrations, illustrations) &&
       setEquals(other.lockedIllustrations, lockedIllustrations) &&
       identical(other.agentImages, agentImages) &&
+      identical(other.agentMembers, agentMembers) &&
+      other.hostFont == hostFont &&
       other.onOpenIllustration == onOpenIllustration &&
       other.onOpenPicture == onOpenPicture &&
       other.onLookup == onLookup;

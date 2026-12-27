@@ -158,6 +158,7 @@ class _PendoloStageState extends State<_PendoloStage>
         o.fontScale != _c.fontScale ||
         o.tuning != _c.tuning ||
         o.theme != _c.theme ||
+        o.hostFont != _c.hostFont ||
         o.intensity != _c.intensity) {
       _clearBlocks();
     }
@@ -306,6 +307,7 @@ class _PendoloStageState extends State<_PendoloStage>
       fillColor: Color.lerp(primary, accent, look.accentMix)!,
       secondary: secondary,
       baseStyle: _baseStyle,
+      hostFont: _c.hostFont,
       theme: _c.theme,
       glowAccent: accent,
       chorusGlow: look.glow,
@@ -332,8 +334,8 @@ class _PendoloStageState extends State<_PendoloStage>
     final TextStyle base = _baseStyle;
     final String key =
         '${measureWidth.round()}|${_c.fontScale}|${_tuning.activeScale}|'
-        '${base.fontFamily}|${base.fontWeight?.value}|${_c.subtitle.hashCode}|'
-        '${_c.theme?.fontFamily}|${_c.theme?.fontWeight?.value}';
+        '${_c.font.key}|${base.fontWeight?.value}|${_c.subtitle.hashCode}|'
+        '${_c.theme?.fontWeight?.value}';
     if (key != _heightsKey) {
       _heights.clear();
       _heightsKey = key;
@@ -351,6 +353,7 @@ class _PendoloStageState extends State<_PendoloStage>
               measureWidth: measureWidth,
               activeScale: _tuning.activeScale,
               baseStyle: base,
+              hostFont: _c.hostFont,
               subtitle: _c.subtitle,
               theme: _c.theme,
             ),
