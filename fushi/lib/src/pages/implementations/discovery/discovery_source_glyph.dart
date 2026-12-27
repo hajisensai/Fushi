@@ -6,11 +6,9 @@
 library;
 
 import 'dart:async' show unawaited;
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'

@@ -50,13 +50,13 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show FushiAdjustableSegmented;
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 内容区至少这么宽才画成左栏，否则画成正文上方的 chip。
 const double kBrowseRailBreakpoint = 840;
@@ -754,7 +754,8 @@ class _RailStrip extends StatefulWidget {
   State<_RailStrip> createState() => _RailStripState();
 }
 
-class _RailStripState extends State<_RailStrip> {
+class _RailStripState extends State<_RailStrip>
+    with StateResourceScope<_RailStrip> {
   final ScrollController _scroll = ScrollController();
   final Map<String, GlobalKey> _keys = <String, GlobalKey>{};
 
@@ -783,7 +784,7 @@ class _RailStripState extends State<_RailStrip> {
   /// 会一路带动外层的页签翻页。
   void _reveal(Set<String> ids, {required bool animate}) {
     if (ids.isEmpty) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted || !_scroll.hasClients) return;
       final RenderObject? target = _keys[ids.first]?.currentContext
           ?.findRenderObject();

@@ -156,7 +156,7 @@ void main() {
 OnlineSearchRun<_FakeSession> _run(
   String name,
   List<String> items, {
-  Object? error,
+  Error? error,
   void Function()? onFetch,
 }) => OnlineSearchRun<_FakeSession>(
   session: _FakeSession(items, error: error, onFetch: onFetch),
@@ -167,7 +167,7 @@ class _FakeSession extends Fake implements OnlineSourceSession<String> {
   _FakeSession(this.items, {this.error, this.onFetch});
 
   final List<String> items;
-  final Object? error;
+  final Error? error;
   final void Function()? onFetch;
   int fetches = 0;
 
@@ -181,7 +181,7 @@ class _FakeSession extends Fake implements OnlineSourceSession<String> {
   ) async {
     fetches++;
     onFetch?.call();
-    if (error case final Object error) throw error;
+    if (error case final Error error) throw error;
     return (items: items, hasNextPage: false);
   }
 }

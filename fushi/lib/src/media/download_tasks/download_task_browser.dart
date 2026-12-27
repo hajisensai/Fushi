@@ -1528,7 +1528,8 @@ class _DownloadTaskDetailPage extends StatefulWidget {
       _DownloadTaskDetailPageState();
 }
 
-class _DownloadTaskDetailPageState extends State<_DownloadTaskDetailPage> {
+class _DownloadTaskDetailPageState extends State<_DownloadTaskDetailPage>
+    with StateResourceScope<_DownloadTaskDetailPage> {
   double? _windowWidth;
 
   @override
@@ -1538,7 +1539,7 @@ class _DownloadTaskDetailPageState extends State<_DownloadTaskDetailPage> {
     final bool changed = _windowWidth != null && _windowWidth != width;
     _windowWidth = width;
     if (!changed) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) widget.onWindowWidth(width);
     });
   }

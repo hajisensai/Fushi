@@ -32,7 +32,6 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleRow, settingsAppleRowInset;
 import 'package:fushi/src/utils/components/settings_shared.dart';

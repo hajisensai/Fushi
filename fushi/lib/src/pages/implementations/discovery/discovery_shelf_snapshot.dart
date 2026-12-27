@@ -3,11 +3,9 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:transparent_image/transparent_image.dart';
 
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
-import 'package:fushi_engine/privacy/media_nsfw.dart';
 import 'package:fushi/src/media/collections/book_continue.dart';
 import 'package:fushi/src/media/collections/book_next_volume.dart';
 import 'package:fushi/src/media/discovery/discovery_shelf_match.dart';

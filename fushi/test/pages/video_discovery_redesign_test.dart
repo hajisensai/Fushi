@@ -64,13 +64,13 @@ AniListAiringEpisode _episode(int id, DateTime day, int hour, String title) =>
 
 class _Calendar {
   final List<AiringCalendarRequest> requests = <AiringCalendarRequest>[];
-  Object? error;
+  Error? error;
   Completer<void>? gate;
 
   Future<AiringCalendarSnapshot> load(AiringCalendarRequest request) async {
     requests.add(request);
     await gate?.future;
-    if (error case final Object error) throw error;
+    if (error case final Error error) throw error;
     final DateTime start = request.weekStart;
     return AiringCalendarSnapshot(
       libraryAnilistIds: const <int>{1},

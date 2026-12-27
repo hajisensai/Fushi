@@ -17,7 +17,6 @@ import 'package:fushi/src/pages/implementations/discovery/video/airing_date_labe
 import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -29,6 +28,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
 import 'package:fushi/src/utils/net/app_http_image.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 /// 发现页「今日放送」时间线：今天的番剧按放送时刻排在一条横轴上，已播的一段是
@@ -58,7 +58,8 @@ class AiringTodayShelf extends StatefulWidget {
 
 enum _AiringTodayPhase { loading, error, empty, data }
 
-class _AiringTodayShelfState extends State<AiringTodayShelf> {
+class _AiringTodayShelfState extends State<AiringTodayShelf>
+    with StateResourceScope<AiringTodayShelf> {
   _AiringTodayPhase _phase = _AiringTodayPhase.loading;
   List<AniListAiringEpisode> _today = const <AniListAiringEpisode>[];
 
@@ -67,7 +68,6 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
 
   /// 轴上「当前时刻」的取值，逐分钟走。
   DateTime _now = DateTime.now();
-  Timer? _minute;
   ScrollController? _strip;
 
   @override
@@ -84,20 +84,22 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
 
   @override
   void dispose() {
-    _minute?.cancel();
     _strip?.dispose();
     super.dispose();
   }
 
   /// 在下一个整分把当前时刻推进一格；跨过零点时换成新一天的放送。
   void _scheduleMinute() {
-    _minute = Timer(Duration(seconds: 60 - DateTime.now().second), () {
-      if (!mounted) return;
-      final DateTime before = _now;
-      setState(() => _now = DateTime.now());
-      if (daysBetweenLocalDates(before, _now) != 0) unawaited(_load());
-      _scheduleMinute();
-    });
+    ownTimer(
+      Timer(Duration(seconds: 60 - DateTime.now().second), () {
+        if (!mounted) return;
+        final DateTime before = _now;
+        setState(() => _now = DateTime.now());
+        if (daysBetweenLocalDates(before, _now) != 0) unawaited(_load());
+        _scheduleMinute();
+      }),
+      slot: 'minute',
+    );
   }
 
   Future<void> _load() async {

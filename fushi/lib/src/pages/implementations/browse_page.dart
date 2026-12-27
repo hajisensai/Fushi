@@ -87,8 +87,6 @@ import 'package:fushi/src/utils/adaptive/apple_sidebar_library_host.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -908,6 +906,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 第二行（[FushiFloatingChromeBar.tier]）。独立 push 进来（无 home 壳）时左边多一枚
   /// 返回键。
   ///
+  /// 只给 M3E 外壳用，Apple 外壳的导航栏动作由 [_appleClaimActions] 登记。
+  ///
   /// 页头动作只有窄屏「下载」页签的下载设置由本页给（宽屏时「添加任务」与设置都在
   /// 列表的搜索行里，见 [DownloadTaskBrowser]）；发现各域的动作由各
   /// 发现页登记进同一个 [_actionsSlot]。
@@ -930,15 +930,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             // 扩展的「扩展仓库」不在顶栏：它和导入 APK 一起排在扩展目录批量安装那一行
             // （2026-10-25 用户拍板，顶栏那颗无字图标与正文按钮重复）。
             final List<Widget> actions = <Widget>[
-              // Apple 的「添加任务」与设置都在导航栏；其它外观宽屏时它们在列表的搜索行。
-              if (onDownloads && isGlassDesign(context))
-                FushiIconButton(
-                  key: const ValueKey<String>('download-task-add'),
-                  icon: FushiIcons.add,
-                  tooltip: t.download_task_add,
-                  onTap: _openManualTaskDialog,
-                ),
-              if (onDownloads && (narrow || isGlassDesign(context)))
+              if (onDownloads && narrow)
                 FushiIconButton(
                   key: const ValueKey<String>('browse-download-settings'),
                   icon: Icons.settings_outlined,

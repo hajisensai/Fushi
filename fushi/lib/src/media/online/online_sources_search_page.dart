@@ -11,7 +11,6 @@ import 'package:fushi/src/media/online/online_source_browse_page.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/media/online/online_sources_search_runner.dart';
 import 'package:fushi/src/media/online/online_work_card.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_flat_list.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
