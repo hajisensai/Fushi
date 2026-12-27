@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
 import 'package:fushi_engine/media/audiobook/audiobook_text_coverage.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/download_task_browser_actions.dart';
 import '../../helpers/real_until.dart';
 import '../../helpers/shortcut_scope.dart';
 
@@ -231,16 +232,23 @@ void main() {
       ),
     );
     await tester.pump(const Duration(seconds: 1));
+    // 已出第一段文本：行尾主操作是边转边读。
+    expect(find.byKey(ValueKey<String>('${running.id}-read')), findsOneWidget);
     // 阶段轨在详情里：点开那一行就看得到。
     await tester.tap(find.text('Running'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    // 详情里主操作仍是边转边读，取消另有一颗。
     expect(
-      find.byKey(
-        ValueKey<String>('audiobook-transcribe:${queue.jobs.first.id}-read'),
+      find.descendant(
+        of: find.byKey(
+          ValueKey<String>('download-task-detail-quick-${running.id}'),
+        ),
+        matching: find.text(t.audiobook_transcribe_read),
       ),
       findsOneWidget,
     );
+    expect(downloadDetailAction(running.id, 'cancel'), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('asr-pipeline-stage-2-active')),
       findsOneWidget,

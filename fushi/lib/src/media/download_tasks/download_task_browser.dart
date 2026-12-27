@@ -345,23 +345,18 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
       );
     }
 
-    final List<DownloadTaskMenuAction> transport = <DownloadTaskMenuAction>[
-      ?of(DownloadBatchAction.pause, FushiIcons.pause, t.download_task_pause),
-      ?of(DownloadBatchAction.resume, FushiIcons.play, t.download_task_resume),
-      ?of(DownloadBatchAction.retry, FushiIcons.refresh, t.retry),
-    ];
-    final DownloadTaskMenuAction? cancel = of(
-      DownloadBatchAction.cancel,
-      FushiIcons.close,
-      t.dialog_cancel,
-    );
-    // 不能暂停的来源（直链、转录……）：行尾主操作就是取消，不藏进菜单。
     return DownloadTaskFallbackActions(
-      transport: transport.isEmpty
-          ? <DownloadTaskMenuAction>[?cancel]
-          : transport,
+      transport: <DownloadTaskMenuAction>[
+        ?of(DownloadBatchAction.pause, FushiIcons.pause, t.download_task_pause),
+        ?of(
+          DownloadBatchAction.resume,
+          FushiIcons.play,
+          t.download_task_resume,
+        ),
+        ?of(DownloadBatchAction.retry, FushiIcons.refresh, t.retry),
+      ],
+      cancel: of(DownloadBatchAction.cancel, FushiIcons.close, t.dialog_cancel),
       manage: <DownloadTaskMenuAction>[
-        if (transport.isNotEmpty) ?cancel,
         ?of(
           DownloadBatchAction.clear,
           FushiIcons.remove,
