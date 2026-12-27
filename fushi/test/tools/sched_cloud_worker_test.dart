@@ -55,9 +55,16 @@ void main() {
   CloudBox end(String name) =>
       CloudBox(repo: '${tmp.path}/$name.git', remote: mailbox(), scratch: tmp);
 
-  CloudLink link({Duration gone = kCloudGone, String name = 'pc'}) {
+  CloudLink link({
+    Duration gone = kCloudGone,
+    String name = 'pc',
+    String? desk,
+    DateTime Function()? clock,
+  }) {
     final CloudLink l = CloudLink(
       machine: 1,
+      desk: desk,
+      clock: clock,
       box: end(name),
       poll: const Duration(milliseconds: 100),
       gone: gone,
@@ -477,6 +484,52 @@ void main() {
     expect((await call(l, 'echo ok')).out, 'ok\n');
     unawaited(served);
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  group('几台调度器共用一个信箱', () {
+    const String desk = 'd20261225x0123abcd';
+
+    test('各叫各的机器，各干各的活，互不覆盖', () async {
+      final CloudLink pc = link();
+      final CloudLink session = link(name: 'session', desk: desk);
+      await pc.offer();
+      await session.offer();
+      final List<Future<bool>> served = <Future<bool>>[
+        worker('a', idle: const Duration(minutes: 1)).serve(),
+        worker('b', idle: const Duration(minutes: 1)).serve(),
+      ];
+      await Future.wait(<Future<void>>[up(pc), up(session)]);
+      expect(pc.up!.boot, isNot(session.up!.boot));
+      final List<({int code, String out, String err})> got = await Future.wait(
+        <Future<({int code, String out, String err})>>[
+          call(pc, 'echo pc; exit 3'),
+          call(session, 'echo session; exit 4'),
+        ],
+      );
+      expect(got.map((r) => (r.code, r.out)), <(int, String)>[
+        (3, 'pc\n'),
+        (4, 'session\n'),
+      ]);
+      // Given work, a machine stays for more ([kCloudStay]).
+      served.forEach(unawaited);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('等得最久的先有机器', () async {
+      final DateTime now = DateTime.now();
+      final CloudLink pc = link();
+      final CloudLink session = link(
+        name: 'session',
+        desk: desk,
+        clock: () => now.subtract(const Duration(minutes: 2)),
+      );
+      await pc.offer();
+      await session.offer();
+      final Future<bool> served = worker('a').serve();
+      await up(session);
+      await pc.look();
+      expect(pc.up, isNull);
+      expect(await served, isTrue);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  });
 }
 
 class _ReadFailureBox extends CloudBox {

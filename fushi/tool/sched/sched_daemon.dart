@@ -257,6 +257,7 @@ const Map<HeavyKind, Duration> _kDefaultLeaseRun = <HeavyKind, Duration>{
   HeavyKind.analyze: Duration(minutes: 2),
   HeavyKind.build: Duration(minutes: 5),
   HeavyKind.native: Duration(minutes: 5),
+  HeavyKind.guest: Duration(minutes: 5),
   HeavyKind.other: Duration(minutes: 2),
 };
 
@@ -305,6 +306,7 @@ class _Session {
 String? _memScopeOf(SchedWork? work) => switch (work) {
   final SchedAnalyzeWork w => w.memScope,
   final SchedTestWork w => w.memScope,
+  final SchedGuestWork w => w.memScope,
   _ => null,
 };
 
@@ -668,6 +670,9 @@ class _RemoteNode {
     sync();
   }
   final SchedRemote remote;
+
+  /// [SchedNode.guestWarm], as this daemon saw it.
+  final Set<String> guestWarm = <String>{};
 
   /// The config entry it was made from ([SchedRemoteEntry.spec]).
   final String spec;
@@ -2193,6 +2198,7 @@ class SchedDaemon {
         HeavyKind.analyze => SchedJobKind.analyze,
         HeavyKind.build => SchedJobKind.build,
         HeavyKind.native => SchedJobKind.native,
+        HeavyKind.guest => SchedJobKind.guest,
         HeavyKind.other => SchedJobKind.other,
       },
       label: r.label,
@@ -2282,7 +2288,7 @@ class SchedDaemon {
     _admit(s, j);
     _expectNodes();
     final SchedSnapshot? snap = j.snapshot;
-    if (snap != null) {
+    if (snap != null && !snap.guest) {
       // Ahead of placement, only to the nodes the policy would give this
       // job (schedFeasibleNodes: the same feasibility as placement), not
       // every friend's machine on every submission.
@@ -2399,6 +2405,16 @@ class SchedDaemon {
             : a,
       );
       if (out.contains(p)) {
+        if (next.$2.sparing &&
+            !schedWorthAsking(
+              world,
+              next.$1,
+              arrivingMs: arrivingMs,
+              startMs: next.$2.start.inMilliseconds,
+              extras: _extras(),
+            )) {
+          return;
+        }
         want(next.$1, next.$2);
         _trying[p] = next.$1.name;
       } else {
@@ -3041,6 +3057,7 @@ class SchedDaemon {
     memBudgetMb: budgetMb,
     speed: _liveSpeed(kSchedLocalNode, now),
     measuredMb: _measuredOn(kSchedLocalNode),
+    guestMost: heavyGuestMost(Platform.numberOfProcessors),
     foreignBookedMb: _foreign.fold<int>(0, (int s, _Foreign f) => s + f.mb),
     foreignSlots: <int>{
       for (final _Foreign f in _foreign)
@@ -3070,6 +3087,10 @@ class SchedDaemon {
             final SchedWakeable w =>
               w.coming &&
                   !_clouds.out.contains(SchedCloudProvider.ofNode(n.name)),
+            _ => false,
+          },
+          sparing: switch (n.remote) {
+            final SchedWakeable w => w.sparing,
             _ => false,
           },
           reserveWhy: switch ((n.remote, SchedCloudProvider.ofNode(n.name))) {
@@ -3500,6 +3521,7 @@ class SchedDaemon {
           light: t.light,
           worktreeExclusive: t.worktreeExclusive,
           duplicateOf: t.duplicateOf,
+          guest: t.kind == SchedJobKind.guest,
           preparing: t.preparing && t.duplicateOf == null
               ? (
                   estMs: t.prepareEstMs,
@@ -3902,6 +3924,7 @@ class SchedDaemon {
     SchedJobKind.analyze => HeavyKind.analyze.name,
     SchedJobKind.build => HeavyKind.build.name,
     SchedJobKind.native => HeavyKind.native.name,
+    SchedJobKind.guest => HeavyKind.guest.name,
     SchedJobKind.other => HeavyKind.other.name,
     SchedJobKind.test || SchedJobKind.itest => HeavyKind.test.name,
   };
@@ -4281,7 +4304,10 @@ class SchedDaemon {
           if (!n.local) unavailable.add(n.name);
         case SchedWaitKind.slots:
           if (n.local) {
-            localWhy = 'all $slots local slots busy';
+            // Or as many runs of other repositories as it takes at once.
+            localWhy = w.why == 'all ${n.slots} slots busy'
+                ? 'all $slots local slots busy'
+                : w.why;
           } else {
             remoteSlots.add(n.name);
             remoteMayFree = true;
@@ -4346,7 +4372,7 @@ class SchedDaemon {
       case SchedJobKind.analyze:
       case SchedJobKind.other:
         return kSchedAnalyzeTimeout;
-      case SchedJobKind.build || SchedJobKind.native:
+      case SchedJobKind.build || SchedJobKind.native || SchedJobKind.guest:
         return kSchedBuildTimeout;
     }
   }
@@ -4369,7 +4395,7 @@ class SchedDaemon {
 
     final String? before = n.remote.warmCommit(t.slot);
     final int readyFrom = _nowUs;
-    t.fresh = before == null;
+    t.fresh = before == null && !j.snapshot!.guest;
     final Duration limit = schedPrepareLimit(
       t.prepareEstMs,
       again: n.neverReady[t.slot] ?? 0,
@@ -4382,7 +4408,8 @@ class SchedDaemon {
     try {
       await n.remote.ready(t.slot, j.snapshot!, log: say);
       late.cancel();
-      if (before != j.snapshot!.commit) {
+      // A guest's snapshot prepares nothing: no measure of what that takes.
+      if (before != j.snapshot!.commit && !j.snapshot!.guest) {
         final int ms = (_nowUs - readyFrom) ~/ 1000;
         t.prepareMs = ms;
         _noteMs(t.fresh ? _freshPrepares : _prepares, n.name, ms);
@@ -4430,7 +4457,9 @@ class SchedDaemon {
         for (final int id in t.units) j.units[id]!.path,
       ],
       SchedAnalyzeWork(:final List<String> paths) => paths,
-      SchedBuildWork() || SchedNativeWork() => const <String>[],
+      SchedBuildWork() ||
+      SchedNativeWork() ||
+      SchedGuestWork() => const <String>[],
     };
     final SchedRemoteResult r;
     String? lastEvent;
@@ -4616,6 +4645,9 @@ class SchedDaemon {
       }
       // A verdict: whatever failed there before, the node works.
       _noteNodeHealth(t, n, _NodeHealth.verdict);
+      if (j.kind == SchedJobKind.guest) {
+        n.guestWarm.addAll(<String>{?j.prepareKey});
+      }
       if (j.kind == SchedJobKind.test) {
         final int? overhead = schedBatchOverheadMs(r.ran, lastEvent);
         if (overhead != null) {
@@ -4896,6 +4928,7 @@ class SchedDaemon {
       // stall clocks going on across the backoffs (_Job.ran is called
       // only for a batch that ran).
       case SchedRemoteFailureKind.unreachable || SchedRemoteFailureKind.gone:
+        n.guestWarm.clear();
         n.update(
           (SchedRemoteNodeState s) => s.unhealthyWhy = '${kind.name}: $message',
         );

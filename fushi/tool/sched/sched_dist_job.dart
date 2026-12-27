@@ -104,6 +104,7 @@ bool schedJobWritesWorktree(SchedJobKind kind) => heavyNeedFor(switch (kind) {
   SchedJobKind.analyze => HeavyKind.analyze,
   SchedJobKind.build => HeavyKind.build,
   SchedJobKind.native => HeavyKind.native,
+  SchedJobKind.guest => HeavyKind.guest,
   SchedJobKind.other => HeavyKind.other,
 }).worktreeExclusive;
 
@@ -262,7 +263,11 @@ class SchedSingleJobSpec {
 /// What remote batches of a job run: the snapshot, the Flutter version it
 /// pins and the identity of all inputs to remote preparation.
 class SchedJobSource {
-  const SchedJobSource({required this.snapshot, this.flutterVersion});
+  const SchedJobSource({
+    required this.snapshot,
+    this.flutterVersion,
+    this.guestKey,
+  });
 
   final SchedSnapshot snapshot;
   final String? flutterVersion;
@@ -270,7 +275,11 @@ class SchedJobSource {
   /// A prepare also compiles native code and generates sources. Keep a failed
   /// tree off the node, without penalizing its fix or crediting another tree's
   /// success to this one. The prefix separates old persisted pub hashes.
-  String get prepareKey => 'tree:${snapshot.tree}';
+  String get prepareKey => guestKey ?? 'tree:${snapshot.tree}';
+
+  /// Of another repository's snapshot (heavy_guest_snapshot.dart): what its
+  /// compiled dependencies go by, the same for every tree with one lock file.
+  final String? guestKey;
 }
 
 /// Makes the snapshot of [repoRoot]'s working tree (createDistSnapshot) with
@@ -2404,6 +2413,7 @@ String _tagOf(SchedSingleJobSpec spec) => switch (spec.kind) {
   SchedJobKind.analyze => 'ANALYZE',
   SchedJobKind.build => 'BUILD',
   SchedJobKind.native => 'NATIVE',
+  SchedJobKind.guest => 'GUEST',
   _ => 'RUN',
 };
 
@@ -2495,6 +2505,35 @@ Future<int> runSchedSingleJob(
       );
       return again.code;
     }
+    if (work is SchedGuestWork &&
+        first.node != null &&
+        first.node != kSchedLocalNode &&
+        !first.ended) {
+      final bool none =
+          first.code == 0 && work.runsTests && (first.tests ?? 0) == 0;
+      if (first.code == 0 && !none) {
+        log.say(
+          'green on Linux (${first.node}): nothing about code for Windows only, '
+          'and no stand-in for a gate that asks for Windows',
+        );
+        return first.code;
+      }
+      if (!spec.localAllowed) return first.code == 0 ? 1 : first.code;
+      log.say(
+        '${none ? 'no test ran' : 'red'} on ${first.node} (Linux); running it '
+        'here once more, and this machine\'s result counts',
+      );
+      return (await _singleRound(
+        client,
+        spec,
+        log,
+        tag: tag,
+        build: null,
+        source: null,
+        localAllowed: true,
+        runHere: runHere,
+      )).code;
+    }
     return first.code;
   } finally {
     log.close();
@@ -2524,8 +2563,20 @@ String? schedLocalRecheckBar(
   return null;
 }
 
+/// The tests a line of cargo's says were run: `test result: ok. 3 passed; 1
+/// failed; ...`, once per test binary. 0 for any other line.
+int cargoTestsRan(String line) {
+  final RegExpMatch? m = RegExp(
+    r'^test result: \w+\. (\d+) passed; (\d+) failed;',
+  ).firstMatch(line.trimLeft());
+  return m == null ? 0 : int.parse(m[1]!) + int.parse(m[2]!);
+}
+
 class _SingleOutcome {
-  const _SingleOutcome(this.code, {this.node, this.ended = false});
+  const _SingleOutcome(this.code, {this.node, this.ended = false, this.tests});
+
+  /// How many tests cargo said it ran, on another machine.
+  final int? tests;
   final int code;
 
   /// Where it ran; null when it did not.
@@ -2563,7 +2614,7 @@ Future<_SingleOutcome> _singleRound(
           path: spec.label,
           weightMs: spec.weightMs,
           capabilities: schedWorkNeeds(work),
-          platforms: work is SchedNativeWork
+          platforms: work is SchedNativeWork || work is SchedGuestWork
               ? <DistPlatform>{DistPlatform.linux, distHostPlatform()}
               : build == null || DistPlatform.values.every(build.runsOn)
               ? null
@@ -2593,6 +2644,7 @@ Future<_SingleOutcome> _singleRound(
   final Completer<_SingleOutcome> done = Completer<_SingleOutcome>();
   final String what = tag.toLowerCase();
   String? lastQueued;
+  int tests = 0;
   final Map<String, ({String node, DateTime start, File file})> remote =
       <String, ({String node, DateTime start, File file})>{};
   // The local task from its grant until it is done (sched_local_task.dart).
@@ -2711,9 +2763,15 @@ Future<_SingleOutcome> _singleRound(
             start: DateTime.now(),
             file: File('${log.dir.path}/$what.${e.node}.log'),
           );
-          final String? analyze = work is SchedAnalyzeWork ? work.label : null;
+          tests = 0;
+          final String? analyze = switch (work) {
+            final SchedAnalyzeWork w => w.label,
+            final SchedGuestWork w => w.label,
+            _ => null,
+          };
           log.say('[${e.node}] ${build?.label ?? analyze ?? 'analyze'}');
         case SchedRemoteLine():
+          tests += cargoTestsRan(e.line);
           remote[e.task]?.file.writeAsStringSync(
             '${e.line}\n',
             mode: FileMode.append,
@@ -2741,7 +2799,7 @@ Future<_SingleOutcome> _singleRound(
             '${build == null ? '' : ' '}ran on ${e.node} in '
             '${e.ran.inSeconds}s -> exit ${e.exitCode}',
           );
-          finish(_SingleOutcome(e.exitCode, node: e.node));
+          finish(_SingleOutcome(e.exitCode, node: e.node, tests: tests));
         case SchedRemoteLost():
           final ({String node, DateTime start, File file})? t = remote.remove(
             e.task,

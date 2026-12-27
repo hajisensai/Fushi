@@ -4,7 +4,8 @@
 // remember the prefix. The hook puts `node <here>/heavy_exec.mjs` in front of it and changes nothing else: `cd`,
 // environment prefixes, pipes, redirections, the other commands of the line. heavy_exec.mjs finds the checkout the
 // command runs in, starts its heavy.dart with the same directory, environment and streams, and exits with its code;
-// outside a checkout, and where the scheduler does not apply (CI, FUSHI_HEAVY=off, inside a scheduled run), it runs
+// in a checkout or worktree of another repository registered there (heavy_guest.mjs) it starts the heavy.dart of the
+// checkout this hook is in. In any other directory, and where the scheduler does not apply (CI, FUSHI_HEAVY=off, inside a scheduled run), it runs
 // the command itself.
 //
 // What is heavy comes from heavy_commands.json, written by fushi/tool/gen_heavy_commands.dart from the one list in
@@ -18,15 +19,15 @@
 // losing would let the bare command run. That case alone is refused, with the command to send instead. A subagent's
 // wait limit is put on here, so the common case is not one.
 
-import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { LIST, guestOperand, guestTarget, nativePath, shellOnly } from './heavy_guest.mjs';
 import { commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
 import { SUBAGENT_FOREGROUND_TIMEOUT_MS, SUBAGENT_HEAVY_WAIT_MAX_MIN, slicedToolInput } from './subagent_wait_slice.mjs';
 
 export { splitSegments };
 
-const LIST = JSON.parse(readFileSync(new URL('./heavy_commands.json', import.meta.url), 'utf8'));
 const RUNNER = fileURLToPath(new URL('./heavy_exec.mjs', import.meta.url)).replace(/\\/g, '/');
 
 const bare = (word) => word.replace(/^['"]|['"]$/g, '').replace(/\)+$/, '');
@@ -60,7 +61,7 @@ function runsVerb(entry, verb) {
 }
 
 /** The heavy_commands.json entry the words run, or null. */
-function heavyEntry(words) {
+export function heavyEntry(words) {
   const exe = exeName(words[0]);
   const args = words.slice(1);
   const redirect = args.findIndex((a) => /^\d*[<>]/.test(a) || a === '&>');
@@ -100,30 +101,53 @@ function heavyEntry(words) {
 
 const escapeRegExp = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
 
-/** The spans in [command] of the command words of its bare heavy runs. */
-export function bareHeavyRuns(command) {
+/** Where [segment]'s words leave the shell that was in [dir] (null: not known). */
+function dirAfter(words, dir) {
+  if (!['cd', 'pushd', 'set-location', 'sl', 'chdir'].includes(words[0].toLowerCase())) return dir;
+  const to = words.slice(1).find((w) => !/^-/.test(w));
+  if (to === undefined || shellOnly(to)) return null;
+  const native = nativePath(to);
+  if (path.isAbsolute(native)) return native;
+  return dir === null ? null : path.resolve(dir, native);
+}
+
+/** Whether [words] in [dir] is heavy work of another registered repository. One that only the shell can place counts:
+ * heavy_exec.mjs is there when it runs, and runs what is none itself. */
+function isGuestRun(words, dir) {
+  const operand = guestOperand(words);
+  if (operand === null) return false;
+  const placed = path.isAbsolute(nativePath(operand.file));
+  if (shellOnly(operand.file) || (dir === null && !placed)) return true;
+  return guestTarget(words, dir ?? '/') !== null;
+}
+
+/** The spans in [command], started in [cwd], of the command words of its bare heavy runs. */
+export function bareHeavyRuns(command, cwd = process.cwd()) {
   if (typeof command !== 'string' || command.length === 0) return [];
   // An explicit opt-out; a heavy.dart run is judged per segment (its command word is `dart` and its first argument
   // the script, never a verb), so a mention such as `grep heavy.dart x; flutter test` does not hide what follows it.
   if (/FUSHI_HEAVY\s*=\s*['"]?off/i.test(command)) return [];
   const found = [];
+  let dir = cwd;
   for (const segment of segmentSpans(command)) {
     const words = commandWords(segment.text);
     if (words.length === 0) continue;
-    if (heavyEntry(words.map((w) => bare(w.text))) === null) continue;
+    const said = words.map((w) => bare(w.text));
+    dir = dirAfter(said, dir);
+    if (heavyEntry(said) === null && !isGuestRun(said, dir)) continue;
     found.push({ at: segment.start + words[0].start, text: segment.text });
   }
   return found;
 }
 
 /** The first command segment that is a bare heavy run, or null. */
-export function findBareHeavyCommand(command) {
-  return bareHeavyRuns(command)[0]?.text ?? null;
+export function findBareHeavyCommand(command, cwd) {
+  return bareHeavyRuns(command, cwd)[0]?.text ?? null;
 }
 
 /** [command] with its bare heavy runs going through the scheduler, or null when it has none. */
-export function rerouted(command, { waitMaxMin, runner = RUNNER } = {}) {
-  const runs = bareHeavyRuns(command);
+export function rerouted(command, { waitMaxMin, runner = RUNNER, cwd } = {}) {
+  const runs = bareHeavyRuns(command, cwd);
   if (runs.length === 0) return null;
   const wait = waitMaxMin === undefined ? '' : ` --wait-max-min=${waitMaxMin}`;
   let out = command;
@@ -150,7 +174,10 @@ export function answer(payload) {
   if (input === null || typeof input !== 'object') return null;
   if (payload.tool_name !== 'Bash' && payload.tool_name !== 'PowerShell') return null;
   const subagent = typeof payload.agent_id === 'string' && payload.agent_id.length > 0;
-  const command = rerouted(input.command, subagent ? { waitMaxMin: SUBAGENT_HEAVY_WAIT_MAX_MIN } : {});
+  const command = rerouted(input.command, {
+    waitMaxMin: subagent ? SUBAGENT_HEAVY_WAIT_MAX_MIN : undefined,
+    cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
+  });
   if (command === null) return null;
   if (!anotherHookMayRewrite(payload)) {
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...input, command } } };

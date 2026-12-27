@@ -46,6 +46,94 @@ void main() {
   );
 
   test(
+    'in another registered repository: runs there on a grant, gets nothing of '
+    'this one ready, writes nothing there, and takes no place inside a run',
+    () async {
+      final String repo = '${fx.tmp.path}/layout';
+      for (final String f in <String>[
+        'crates/fl_engine/Cargo.toml',
+        'conformance/fonts/fetch_fonts.mjs',
+        '.git/HEAD',
+        'Cargo.toml',
+        'crates/a/x.rs',
+      ]) {
+        File('$repo/$f').createSync(recursive: true);
+      }
+      // cargo, as far as this is about: says where it runs, what it is given,
+      // and exits 7.
+      final String cargo = Platform.isWindows
+          ? '${fx.tmp.path}/bin/cargo.bat'
+          : '${fx.tmp.path}/bin/cargo';
+      File(cargo)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          Platform.isWindows
+              ? '@echo in %CD% with %* lease %FUSHI_HEAVY_LEASE% var %MINE%\r\n'
+                    '@exit /b 7\r\n'
+              : '#!/bin/sh\necho in \$PWD with "\$@" lease '
+                    '\$FUSHI_HEAVY_LEASE var \$MINE\nexit 7\n',
+        );
+      if (!Platform.isWindows) Process.runSync('chmod', <String>['+x', cargo]);
+      fx.env['MINE'] = 'kept';
+      List<String> files() =>
+          Directory(repo)
+              .listSync(recursive: true)
+              .map((FileSystemEntity e) => e.path)
+              .toList()
+            ..sort();
+      final List<String> before = files();
+      await fx.startDaemon();
+      final ProcessResult r = await fx.run(<String>[
+        '--',
+        cargo,
+        'test',
+        '-p',
+        'a',
+        'one',
+      ], '$repo/crates/a');
+      final String all = '${r.stdout}\n${r.stderr}';
+      expect(r.exitCode, 7, reason: all);
+      expect(
+        '${r.stdout}'.replaceAll(r'\', '/'),
+        allOf(
+          contains('layout/crates/a with test -p a one'),
+          contains('var kept'),
+        ),
+      );
+      expect(all, contains('fushi-layout'));
+      expect(all, matches(RegExp(r'-> exit 7, slot \d+, waited')));
+      expect(files(), before);
+      expect(
+        jsonDecode(
+          File('${fx.tmp.path}/heavy/history.jsonl').readAsLinesSync().last,
+        ),
+        allOf(containsPair('exit', 7), containsPair('kind', 'guest')),
+      );
+
+      // Not registered for anything there: run as it is, and nothing of this
+      // repository's is looked for (the exit 255 of 2026-12-25).
+      final ProcessResult plain = await fx.run(<String>[
+        '--',
+        'dart',
+        '--version',
+      ], repo);
+      expect(plain.exitCode, 0, reason: '${plain.stderr}');
+
+      // Inside a run it has its place already.
+      fx.env[kHeavyLeaseEnv] = '1';
+      final ProcessResult inner = await fx.run(<String>[
+        '--',
+        cargo,
+        'test',
+      ], repo);
+      expect(inner.exitCode, 7);
+      expect('${inner.stderr}', contains('no lease'));
+      expect(files(), before);
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  test(
     'analyze labels count paths, preserve split names, and avoid guessing unsupported flags',
     () {
       expect(

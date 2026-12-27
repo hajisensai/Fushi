@@ -95,6 +95,15 @@ void main() {
       expect(refusal(pull(author: 'x')), isNotNull);
       expect(refusal(pull(state: 'closed')), isNotNull);
       expect(refusal(pull(base: 'main')), isNotNull);
+      expect(
+        cloudUnitsRefusal(
+          pull(base: 'main'),
+          repo: 'hajisensai/Fushi',
+          allowlist: <String>['hajisensai'],
+          base: 'main',
+        ),
+        isNull,
+      );
     });
 
     test('never a fork, whatever else is true of it', () {

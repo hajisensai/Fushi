@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5842 条。点号进各自文件。
+> 共 5843 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6875](bugs/BUG-6875-heavy-foreign-repo-exit-255.md) | ✅ | ✅ | 在别的仓库目录里跑 heavy.dart 以 255 崩溃（FormatException: Missing extension byte） |
 | [BUG-6873](bugs/BUG-6873-real-libmpv-tests-skipped-everywhere.md) | ✅ | ✅ | 依赖真 libmpv 的实机测试在所有机器上一直跳过 |
 | [BUG-6872](bugs/BUG-6872-gnu-touch-in-worker-tests-red-on-mac.md) | ✅ | ✅ | 调度脚本的测试用了 Mac 不认的 touch 写法，派到 Mac 上必红 |
 | [BUG-6871](bugs/BUG-6871-worker-javac-stand-in-counted-as-jdk.md) | ✅ | ✅ | Mac 没装 JDK 却被当成能编译 Java，合并门在它上面必红 |

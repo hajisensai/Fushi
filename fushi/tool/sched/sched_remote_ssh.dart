@@ -426,6 +426,9 @@ class _Slot {
   DateTime? confirmed;
   final Set<String> have = <String>{};
   String? warm;
+
+  /// The snapshot of another repository it was last given ([kSchedGuestRefs]).
+  String? guest;
   Process? process;
 
   /// A run() is in flight on the slot: set on its first (synchronous) line,
@@ -1079,6 +1082,11 @@ class SshSchedRemote implements SchedRemote {
       if (_closed) throw _closedFailure(s);
     }
     if (!s.have.contains(snapshot.commit)) await _push(s, snapshot, log);
+    if (snapshot.guest) {
+      // worker_guest.sh checks it out, in a directory of its own.
+      s.guest = snapshot.commit;
+      return;
+    }
     if (s.warm != snapshot.commit) await _onto(s, snapshot.commit, log);
   }
 
@@ -1902,6 +1910,7 @@ class SshSchedRemote implements SchedRemote {
             exitLineSent: exitLine != null,
             printed: printed,
             noTestEvents: work is SchedTestWork && !events,
+            guest: work is SchedGuestWork,
             stray: stray.toString(),
             stderr: errors.toString(),
             transcript: transcript,
@@ -1966,6 +1975,7 @@ class SshSchedRemote implements SchedRemote {
     required bool exitLineSent,
     required bool printed,
     required bool noTestEvents,
+    required bool guest,
     required String stray,
     required String stderr,
     required SchedBatchLog? transcript,
@@ -2085,7 +2095,11 @@ class SshSchedRemote implements SchedRemote {
       return infra('refused by the worker: $tail');
     }
     if (code == kDistToolchainMissing) {
-      return infra(tail.isEmpty ? 'toolchain missing' : tail);
+      return infra(
+        tail.isEmpty ? 'toolchain missing' : tail,
+        // What another repository needs is no fault of the machine.
+        guest ? SchedRemoteFailureKind.lacks : null,
+      );
     }
     if (distWorkerSaidStalled(code, stderr) && !printed) {
       return infra('stalled: $tail');
@@ -2205,6 +2219,27 @@ class SshSchedRemote implements SchedRemote {
               '$cap${env.isEmpty ? '' : 'env $env '}'
               '${_trustedScript(s, 'worker_native.sh')} '
               '${work.request.map(shellQuote).join(' ')}',
+          input: '',
+        );
+      case SchedGuestWork():
+        final String? commit = s.guest;
+        if (_shim || commit == null) {
+          throw DistWorkerError(
+            'work of another repository needs its snapshot, and never goes '
+            'through the shim',
+          );
+        }
+        final String env = _envWords(config.prepareEnv);
+        return (
+          remote:
+              '${_prefix(s)}${_ownerCheck(tenure)}'
+              // A machine from before this script has none of it.
+              '{ [ -f ${schedTrustedScriptsDir(s.scripts!)}/worker_guest.sh ] '
+              '|| { echo "toolchain: worker_guest.sh" >&2; '
+              'exit $kDistToolchainMissing; }; } && '
+              '$cap${env.isEmpty ? '' : 'env $env '}'
+              '${_trustedScript(s, 'worker_guest.sh')} '
+              '${work.request(commit).map(shellQuote).join(' ')}',
           input: '',
         );
     }
@@ -2443,9 +2478,17 @@ class SshSchedRemote implements SchedRemote {
 /// forced update is accepted by every installed shim.
 List<String> schedPushRefspecs(SchedSnapshot snapshot, String tenure) =>
     <String>[
-      '+${snapshot.commit}:refs/dist/$tenure',
-      '+${snapshot.base}:$kDistBaseRef',
+      if (snapshot.guest)
+        '+${snapshot.commit}:$kSchedGuestRefs/$tenure'
+      else ...<String>[
+        '+${snapshot.commit}:refs/dist/$tenure',
+        '+${snapshot.base}:$kDistBaseRef',
+      ],
     ];
+
+/// Where the snapshots of other repositories go on a slot: never the refs its
+/// own checkout is made from.
+const String kSchedGuestRefs = 'refs/dist-guest';
 
 /// Test processes per batch on a node configured for [configured] (null:
 /// the worker's default) when the job asked for at most [cap].

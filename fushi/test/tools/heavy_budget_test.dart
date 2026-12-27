@@ -124,18 +124,23 @@ void main() {
       expect(kind(<String>['dart', 'run', 'slang']), HeavyKind.build);
     });
 
-    test('only analyze and native may share a worktree; every kind has a '
-        'ceiling', () {
-      for (final HeavyKind k in HeavyKind.values) {
-        final HeavyNeed n = heavyNeedFor(k);
-        expect(
-          n.worktreeExclusive,
-          k != HeavyKind.analyze && k != HeavyKind.native,
-          reason: '$k',
-        );
-        expect(n.capMb, greaterThanOrEqualTo(8192), reason: '$k');
-      }
-    });
+    test(
+      'only analyze, native and another repository\'s may share a worktree; every kind has a '
+      'ceiling',
+      () {
+        for (final HeavyKind k in HeavyKind.values) {
+          final HeavyNeed n = heavyNeedFor(k);
+          expect(
+            n.worktreeExclusive,
+            k != HeavyKind.analyze &&
+                k != HeavyKind.native &&
+                k != HeavyKind.guest,
+            reason: '$k',
+          );
+          expect(n.capMb, greaterThanOrEqualTo(8192), reason: '$k');
+        }
+      },
+    );
 
     // 2026-10-25: analyze is mostly memory and under one core; holding a
     // regular slot at its full ceiling made tests queue behind it.
@@ -145,6 +150,11 @@ void main() {
       for (final HeavyKind k in HeavyKind.values) {
         final HeavyNeed n = heavyNeedFor(k);
         final bool native = k == HeavyKind.native;
+        // Another repository's: at its prior until measured.
+        if (k == HeavyKind.guest) {
+          expect(n.light, isFalse);
+          continue;
+        }
         expect(n.light, k == HeavyKind.analyze || native, reason: '$k');
         // Native work does not queue: what it books holds back others only.
         expect(n.bookedMb, native ? lessThan(n.capMb) : n.capMb, reason: '$k');
