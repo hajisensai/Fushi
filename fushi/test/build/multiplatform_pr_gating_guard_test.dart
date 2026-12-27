@@ -1,4 +1,4 @@
-// tests-for-changes: .github/workflows/** fushi/tool/**/*.dart fushi/integration_test/** fushi/test_driver/** fushi/test/helpers/**
+// tests-for-changes: .github/scripts/server_smoke_status.sh .github/scripts/server_smoke_status_test.sh .github/workflows/** fushi/tool/**/*.dart fushi/integration_test/** fushi/test_driver/** fushi/test/helpers/**
 
 import 'dart:io';
 
@@ -601,6 +601,7 @@ void main() {
       '.github/actions/provide-baked-secrets/action.yml': apps,
       '.github/scripts/verify_torrent_abi.sh': <String>{'macos', 'server'},
       '.github/scripts/check_glibc_baseline.sh': <String>{'server'},
+      '.github/scripts/server_smoke_status.sh': <String>{'server'},
       // 原生库登记表与它的读取实现：每个平台 job 的随包清单 / 缺库语义 / 持久库件名都从它派生。
       'native/crates.json': all,
       'tool/native_crates.py': all,
@@ -1150,6 +1151,7 @@ unzip() {
       // #4998：冒烟判据按 JSON 结构判（jq -e），不按 CLI 的紧凑排版 grep。
       "jq -e '.lookup.dictionary == true'",
       'fushi_server serve --config',
+      'source .github/scripts/server_smoke_status.sh',
       "jq -e '.downloads.backend == \"embedded\"'",
     ]) {
       expect(server, contains(needle), reason: 'linux-server 丢了：$needle');
@@ -1173,6 +1175,93 @@ unzip() {
     ).readAsStringSync();
     expect(gate, contains('dart analyze'));
     expect(gate, contains('fushi_server --help'));
+  });
+
+  test('服务端冒烟：任何阶段失败都保留退出码，并输出进程状态与日志（BUG-6398）', () {
+    final ProcessResult result = Process.runSync(resolveBash(), <String>[
+      '../.github/scripts/server_smoke_status_test.sh',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+    expect(result.stdout, contains('prints the server log once'));
+  });
+
+  test('起服务端的冒烟步骤：失败诊断只在退出处理一处，请求都有时限（BUG-6398）', () {
+    // 诊断写在各判据分支里时，`x="$(curl …)"` 这类直接退出的语句会绕过它。
+    // 从全部 CI YAML 枚举，新增的冒烟步骤没接上共用处理就红。
+    final RegExp serve = RegExp(r"\bserve\b[', ]+--config");
+    int linux = 0;
+    int windows = 0;
+    for (final String file in ciYamlFiles()) {
+      final YamlMap document =
+          loadYaml(ciYamlFile(file).readAsStringSync()) as YamlMap;
+      final Iterable<YamlMap> steps = <Object?>[
+        document['runs']?['steps'],
+        for (final Object? job
+            in (document['jobs'] as YamlMap?)?.values ?? const <Object?>[])
+          (job! as YamlMap)['steps'],
+      ].whereType<YamlList>().expand((YamlList list) => list.cast<YamlMap>());
+      for (final YamlMap step in steps) {
+        final String run = step['run'] as String? ?? '';
+        if (!serve.hasMatch(run)) continue;
+        final String where = '$file「${step['name']}」';
+        final List<String> lines = run.split('\n');
+        if (step['shell'] == 'pwsh') {
+          windows++;
+          final Iterable<String> diagnostics = lines
+              .skipWhile((String line) => line != '} catch {')
+              .skip(1)
+              .takeWhile((String line) => !line.startsWith('}'));
+          expect(diagnostics, isNotEmpty, reason: '$where：没有共用的 catch');
+          for (final String needle in <String>[
+            r'$proc.HasExited',
+            r'$cfg/serve.log',
+            r'$cfg/serve.err',
+          ]) {
+            expect(diagnostics.join('\n'), contains(needle), reason: where);
+          }
+          expect(diagnostics.last, '  throw', reason: where);
+          expect(
+            lines
+                .takeWhile((String line) => line != '} catch {')
+                .where((String line) => line.contains('Get-Content')),
+            isEmpty,
+            reason: '$where：日志只由 catch 输出',
+          );
+          expect(
+            lines.where(
+              (String line) =>
+                  RegExp(r'Invoke-(WebRequest|RestMethod)').hasMatch(line) &&
+                  !line.contains('-TimeoutSec '),
+            ),
+            isEmpty,
+            reason: '$where：请求没有时限',
+          );
+          continue;
+        }
+        linux++;
+        expect(
+          run,
+          contains('source .github/scripts/server_smoke_status.sh'),
+          reason: where,
+        );
+        expect(
+          run,
+          contains(r'server_smoke_watch "$pid" "$cfg/serve.log"'),
+          reason: where,
+        );
+        expect(
+          lines.where(
+            (String line) =>
+                RegExp(r'\bcurl\b|^\s*trap\b').hasMatch(line) ||
+                line.contains('serve.log') && line.contains('exit 1'),
+          ),
+          isEmpty,
+          reason: '$where：请求走 server_smoke_get，日志由退出处理输出',
+        );
+      }
+    }
+    expect(linux, isNonZero);
+    expect(windows, isNonZero);
   });
 
   test('macOS 包带内置 torrent 引擎 dylib（BUG-2865）', () {

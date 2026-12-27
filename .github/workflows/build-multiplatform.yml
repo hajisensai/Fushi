@@ -80,6 +80,7 @@ on:
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/scripts/run_windows_only_tests.sh'
       - '.github/scripts/check_glibc_baseline.sh'
+      - '.github/scripts/server_smoke_status.sh'
       - '.github/scripts/server_path_filter.py'
       - '.github/scripts/fetch_onnxruntime_nuget.py'
       - 'pubspec.yaml'
@@ -225,7 +226,7 @@ jobs:
           if [ "$all" != true ]; then
             server_deps="$(python3 .github/scripts/server_path_filter.py .)"
           fi
-          server_only='^(\.github/actions/jammy-gcc14/|pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|fushi/assets/transforms/|fushi/\.fvmrc$|\.github/actions/setup-fushi-flutter/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+          server_only='^(\.github/actions/jammy-gcc14/|pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|fushi/assets/transforms/|fushi/\.fvmrc$|\.github/actions/setup-fushi-flutter/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/server_smoke_status\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
 
           # 改到的测试文件里有 Windows 专属的（文件头 `@TestOn(...windows...)`）也开 Windows
           # job：它们只在那里的 run_windows_only_tests.sh 执行（BUG-5651 返修）。判据看文件
@@ -1018,34 +1019,33 @@ jobs:
           build/fushi_server_linux/bundle/bin/fushi_server serve --config "$cfg/fushi_server.yaml" \
             > "$cfg/serve.log" 2>&1 &
           pid=$!
-          trap 'kill $pid 2>/dev/null || true' EXIT
-          for _ in $(seq 1 60); do
-            curl -fsS -o /dev/null http://127.0.0.1:48780/ && break
-            sleep 0.5
-          done
-          status="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/status)"
+          # 从这里起任何一条语句失败，都由退出处理输出进程状态与 serve.log（BUG-6398）；
+          # 下面各判据只报自己的结论与响应正文。
+          source .github/scripts/server_smoke_status.sh
+          server_smoke_watch "$pid" "$cfg/serve.log"
+          status="$(server_smoke_status)"
           echo "$status"
           # here-string 而不是 `echo "$x" | grep -q`：pipefail 下写端吃 SIGPIPE 会把命中读成
           # 未命中（BUG-2804）。
           jq -e '.downloads.backend == "embedded"' <<< "$status" > /dev/null \
-            || { echo "::error::embedded torrent engine not resolved (bundled .so not loaded)"; cat "$cfg/serve.log"; exit 1; }
-          models="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/models)"
+            || { echo "::error::embedded torrent engine not resolved (bundled .so not loaded)"; exit 1; }
+          models="$(server_smoke_get /api/admin/models)"
           jq -e '.asr | type == "array"' <<< "$models" > /dev/null \
-            || { echo "::error::models endpoint failed"; echo "$models"; cat "$cfg/serve.log"; exit 1; }
+            || { echo "::error::models endpoint failed"; echo "$models"; exit 1; }
           jq -e '[(.asr[]?, .ocrModels[]?) | objects | select(has("error"))] | length == 0' <<< "$models" > /dev/null \
-            || { echo "::error::an ASR / OCR model failed to plan (onnxruntime not loadable?)"; echo "$models"; cat "$cfg/serve.log"; exit 1; }
+            || { echo "::error::an ASR / OCR model failed to plan (onnxruntime not loadable?)"; echo "$models"; exit 1; }
           # 词典引擎在 serve 里也加载成功：互联能力位 lookup.dictionary=true（加载失败时
           # 查词路由不接线、这里是 false），再经 admin 代理真查一次——「食べた」要靠随包
           # 变形表去屈折才命中「食べる」，同时验 .so 与 share/fushi/transforms 两样随包件。
-          caps="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/host/capabilities)"
+          caps="$(server_smoke_get /api/admin/host/capabilities)"
           jq -e '.lookup.dictionary == true' <<< "$caps" > /dev/null \
-            || { echo "::error::dictionary engine not loaded in serve (bundled libfushidicts_ffi.so)"; echo "$caps"; cat "$cfg/serve.log"; exit 1; }
-          lookup="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' -H 'Content-Type: application/json' \
-            -d '{"term":"食べた"}' http://127.0.0.1:48780/api/admin/host/lookup/dictionary)"
+            || { echo "::error::dictionary engine not loaded in serve (bundled libfushidicts_ffi.so)"; echo "$caps"; exit 1; }
+          lookup="$(server_smoke_get /api/admin/host/lookup/dictionary \
+            -H 'Content-Type: application/json' -d '{"term":"食べた"}')"
           # 词典里只有「食べる」一条、查询串是「食べた」：响应里出现「食べる」只能是命中
           # （不去屈折时前缀扫描只会试「食べた / 食べ / 食」，全落空）。
           jq -e '[.. | strings | select(contains("食べる"))] | length > 0' <<< "$lookup" > /dev/null \
-            || { echo "::error::lookup of 食べた did not deinflect to 食べる (transforms not bundled?)"; echo "$lookup"; cat "$cfg/serve.log"; exit 1; }
+            || { echo "::error::lookup of 食べた did not deinflect to 食べる (transforms not bundled?)"; echo "$lookup"; exit 1; }
           kill $pid; wait $pid || true
           cat "$cfg/serve.log"
       # README 声明的 glibc 基线（BUG-4843）：bundle 里每个 ELF 的最大 GLIBC_ 符号版本都不得
