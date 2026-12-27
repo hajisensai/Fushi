@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
+import 'package:fushi/src/media/audiobook/audiobook_volume_slider.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -152,7 +153,7 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_typography_panel.
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_av_sync_panel.dart'
     show showLyricsAvSyncPanel;
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_speed_panel.dart'
-    show showLyricsSpeedPanel;
+    show showLyricsAnchoredPanel, showLyricsSpeedPanel;
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
 import 'package:fushi/src/media/audiobook/audiobook_subtitle_export_flow.dart';

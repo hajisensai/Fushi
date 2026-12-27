@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_volume_slider.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/global_navigation.dart';
@@ -51,6 +52,32 @@ void main() {
           ),
     );
   }
+
+  testWidgets('阅读器与歌词音量弹层打开后可用方向键调整，读数跟随播放器', (WidgetTester tester) async {
+    double value = 1;
+    await tester.pumpWidget(
+      buildTestApp(
+        Center(
+          child: SizedBox(
+            width: 280,
+            child: StatefulBuilder(
+              builder: (BuildContext context, StateSetter update) =>
+                  AudiobookVolumePanel(
+                    volume: value,
+                    onChanged: (double next) => update(() => value = next),
+                  ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('100%'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(value, closeTo(0.95, 0.001));
+    expect(find.text('95%'), findsOneWidget);
+  });
 
   group('AudiobookVolumeRow granularity', () {
     testWidgets('slider snaps drags to 1% of the 0–200% range', (

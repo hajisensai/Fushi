@@ -1,3 +1,7 @@
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show gamepadSeekableSlider;
@@ -54,6 +58,94 @@ class AudiobookVolumeSlider extends StatelessWidget {
       step: keyStep,
       autofocus: autofocus,
       onChanged: onChanged,
+    );
+  }
+}
+
+/// 阅读器与歌词模式共用的浮层，读数由当前播放器驱动。
+class AudiobookVolumePanel extends StatelessWidget {
+  const AudiobookVolumePanel({
+    required this.volume,
+    required this.onChanged,
+    super.key,
+  });
+  final double volume;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    scopesRoute: true,
+    namesRoute: true,
+    explicitChildNodes: true,
+    label: t.audio_volume,
+    child: FushiFloatingPanelSurface.elevated(
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: AudiobookVolumeControl(
+            volume: volume,
+            onChanged: onChanged,
+            autofocus: true,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 播放面板与漫画播放条共用的音量滑条及实时读数。
+class AudiobookVolumeControl extends StatelessWidget {
+  const AudiobookVolumeControl({
+    required this.volume,
+    required this.onChanged,
+    this.color,
+    this.sliderKey,
+    this.readoutKey,
+    this.autofocus = false,
+    super.key,
+  });
+
+  final Color? color;
+  final Key? sliderKey;
+  final Key? readoutKey;
+  final bool autofocus;
+  final double volume;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: <Widget>[
+        FushiIcon(
+          volume <= 0 ? FushiIcons.volumeOff : FushiIcons.volumeUp,
+          size: 20,
+          color: color,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: AudiobookVolumeSlider(
+            key: sliderKey,
+            autofocus: autofocus,
+            volume: volume,
+            onChanged: onChanged,
+          ),
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48),
+          child: Text(
+            AudiobookVolumeSlider.format(volume),
+            key: readoutKey,
+            textAlign: TextAlign.end,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: color,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -1171,6 +1171,16 @@ Widget? _md3ControlButton(
         onPressed: callbacks.onOpenJumpHistory,
         icon: FushiIcons.history,
       );
+    case LyricsControlItem.volume:
+      final ValueChanged<LyricsMenuAnchor>? onVolume = callbacks.onVolumePanel;
+      if (onVolume == null) return null;
+      return _AnchoredIconButton(
+        buttonKey: const ValueKey<String>('lyrics_volume_button'),
+        icon: FushiIcons.volumeUp,
+        tooltip: t.audio_volume,
+        onPressed: onVolume,
+        tonal: tonal,
+      );
     case LyricsControlItem.avSync:
       final ValueChanged<LyricsMenuAnchor>? onAvSync = callbacks.onAvSyncPanel;
       if (onAvSync == null) return null;
