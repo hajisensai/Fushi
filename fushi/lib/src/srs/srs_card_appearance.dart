@@ -12,8 +12,7 @@ library;
 
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/cjk_font_families.dart'
     show kWindowsJaContentFontAlias;
