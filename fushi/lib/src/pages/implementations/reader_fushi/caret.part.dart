@@ -9,9 +9,8 @@ part of '../reader_fushi_page.dart';
 /// `setState(` calls (in `_enterCaret` x2 and `_exitCaret`) forwarded through
 /// the main shell `_rebuild(` helper (extensions cannot call the @protected
 /// `State.setState` directly), plus the @protected popup-stack members
-/// `topPopupState` / `topVisiblePopupIndex` / `dismissTopPopup` (same
-/// invalid_use_of_protected_member restriction) routed through the shell
-/// forwarders `_caretTopPopupState` / `_caretTopVisiblePopupIndex` /
+/// `topPopupState` / `dismissTopPopup` (same invalid_use_of_protected_member
+/// restriction) routed through the shell forwarders `_caretTopPopupState` /
 /// `_caretDismissTopPopup`. The two class statics moved with this domain
 /// (`_isReaderDirectCaretShortcut` / `_isRepeatableCaretMove`) and all of
 /// their call sites live entirely inside this extension, so they are declared
