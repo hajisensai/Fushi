@@ -25,60 +25,71 @@ pub fn lineages(t: &Truth<'_>, col: i64, cards: &[String]) -> Result<Vec<Vec<Str
     }
     snapshot(t, |t| {
         let mut ix = Index::new(t, col);
-        let want: Vec<String> = cards
-            .iter()
-            .map(|c| Ok(ix.canonical(&ref_of(c))?.text()))
-            .collect::<Result<_, String>>()?;
-        // 卡（规范 ID 文本）→ 它活着的 `historyFrom/` 修改行（行 JSON, 服务器时刻）。
-        let mut edits: BTreeMap<String, Vec<(String, Option<i64>)>> = BTreeMap::new();
-        let mut next: BTreeSet<String> = want.iter().cloned().collect();
-        for _ in 0..MAX_DEPTH {
-            if next.is_empty() {
-                break;
-            }
-            let mut preds: BTreeSet<String> = BTreeSet::new();
-            for id in std::mem::take(&mut next) {
-                // 只判、只拼 `historyFrom/` 键（[Index::class_lines_picked]）：血统只看这些行。
-                let lines = ix.class_lines_picked(
-                    EntKind::Card,
-                    &ref_of(&id),
-                    &|k: &str| k.starts_with(HISTORY_FROM),
-                    &|k: &str| k.starts_with(HISTORY_FROM),
-                    "",
-                )?;
-                let mut mine = Vec::new();
-                for (key, json, st) in lines {
-                    let Some(p) = key.strip_prefix(HISTORY_FROM) else {
-                        continue;
-                    };
-                    if !edits.contains_key(p) && p != id {
-                        preds.insert(p.to_owned());
-                    }
-                    mine.push((json, st));
-                }
-                edits.insert(id, mine);
-            }
-            next = preds
-                .into_iter()
-                .filter(|p| !edits.contains_key(p))
-                .collect();
-        }
-        let all: Vec<(String, Vec<StoredEdit<'_>>)> = edits
-            .iter()
-            .map(|(id, es)| {
-                (
-                    id.clone(),
-                    es.iter().map(|(j, s)| (j.as_str(), *s, None)).collect(),
-                )
-            })
-            .collect();
-        let want3: Vec<(String, Option<String>, String)> = want
-            .iter()
-            .map(|id| (id.clone(), None, String::new()))
-            .collect();
-        Ok(registers::card_lineage_flags(&all, &want3)?
-            .into_iter()
-            .map(|(l, _)| l)
-            .collect())
+        lineages_in(&mut ix, cards)
     })
+}
+
+/// 在调用方已打开的读快照与 [Index] 内算一组卡的血统（[lineages] 与 `cmd/reads.rs` 的聚合查询共用）。
+pub(super) fn lineages_in(
+    ix: &mut Index<'_, '_>,
+    cards: &[String],
+) -> Result<Vec<Vec<String>>, String> {
+    if cards.is_empty() {
+        return Ok(Vec::new());
+    }
+    let want: Vec<String> = cards
+        .iter()
+        .map(|c| Ok(ix.canonical(&ref_of(c))?.text()))
+        .collect::<Result<_, String>>()?;
+    // 卡（规范 ID 文本）→ 它活着的 `historyFrom/` 修改行（行 JSON, 服务器时刻）。
+    let mut edits: BTreeMap<String, Vec<(String, Option<i64>)>> = BTreeMap::new();
+    let mut next: BTreeSet<String> = want.iter().cloned().collect();
+    for _ in 0..MAX_DEPTH {
+        if next.is_empty() {
+            break;
+        }
+        let mut preds: BTreeSet<String> = BTreeSet::new();
+        for id in std::mem::take(&mut next) {
+            // 只判、只拼 `historyFrom/` 键（[Index::class_lines_picked]）：血统只看这些行。
+            let lines = ix.class_lines_picked(
+                EntKind::Card,
+                &ref_of(&id),
+                &|k: &str| k.starts_with(HISTORY_FROM),
+                &|k: &str| k.starts_with(HISTORY_FROM),
+                "",
+            )?;
+            let mut mine = Vec::new();
+            for (key, json, st) in lines {
+                let Some(p) = key.strip_prefix(HISTORY_FROM) else {
+                    continue;
+                };
+                if !edits.contains_key(p) && p != id {
+                    preds.insert(p.to_owned());
+                }
+                mine.push((json, st));
+            }
+            edits.insert(id, mine);
+        }
+        next = preds
+            .into_iter()
+            .filter(|p| !edits.contains_key(p))
+            .collect();
+    }
+    let all: Vec<(String, Vec<StoredEdit<'_>>)> = edits
+        .iter()
+        .map(|(id, es)| {
+            (
+                id.clone(),
+                es.iter().map(|(j, s)| (j.as_str(), *s, None)).collect(),
+            )
+        })
+        .collect();
+    let want3: Vec<(String, Option<String>, String)> = want
+        .iter()
+        .map(|id| (id.clone(), None, String::new()))
+        .collect();
+    Ok(registers::card_lineage_flags(&all, &want3)?
+        .into_iter()
+        .map(|(l, _)| l)
+        .collect())
 }

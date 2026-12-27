@@ -3574,9 +3574,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     Map<String, Object?> args = const <String, Object?>{},
   ]) async {
     final SrsReadResult res = await _read(q, args);
-    final SrsColumns t = res.table;
     final SrsColumns? e = res.tables['e'];
     if (e == null) throw InvariantError('$q: reply has no edit table');
+    return (views: _decodeConfigViews(res.table, e), json: res.json);
+  }
+
+  /// 把内核 `config_views` / `deck_new_cards` 交回的两张列式表（视图表 + 修改行表）解码成 [SrsKernelView]。
+  List<SrsKernelView> _decodeConfigViews(SrsColumns t, SrsColumns e) {
     final SrsStringColumn id = t.strings('id');
     final SrsStringColumn v = t.strings('v');
     final SrsIntColumn n = t.ints('n');
@@ -3602,7 +3606,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       );
       at = end;
     }
-    return (views: views, json: res.json);
+    return views;
   }
 
   /// 一组笔记类型的物化（内核 `read note_type_views`，一跳；[ids] 为 null = 全部）。不存在 / 不是笔记类型的 ID
@@ -3995,19 +3999,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     return out;
   }
 
-  /// 在带预读 [pre] 的 Zone 里跑一段**只读**的物化（与缓存刷新同一套预读：[_entityRow] /
-  /// [_entityEdits] / [_historyOf] / [_serverTimesFor] 先查预读、没预读的照常查库）。预读是开始
-  /// 时刻的快照：body 里不得写库，也不得调会写库的方法。
-  Future<T> _readWith<T>(_RefreshPrefetch pre, Future<T> Function() body) =>
-      runZoned(
-        body,
-        zoneValues: <Object, Object>{_RefreshPrefetch.zoneKey: pre},
-      );
-
   // ------------------------------------------------------------------ 缓存
-
-  /// 批量读（历史、血统）每块的卡数：块内的读各合成几次往返。
-  static const int _refreshChunk = 200;
 
   /// 一组实体的全部修改记录**原文**（canonical JSON 的 UTF-8 字节）+ 这些记录的服务器时刻（同一条
   /// 语句 LEFT JOIN 出来）：物化整块交给字段寄存器内核，修改记录不在 Dart 侧解析。
@@ -4036,38 +4028,6 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       keysAsked = true;
       for (final MapEntry<String, List<SrsEditItem>> e in byId.entries) {
         pre.edits['${kind.wire}/${e.key}']!.addAll(e.value);
-      }
-    }
-  }
-
-  static void _noteServerTime(_RefreshPrefetch pre, String id, int? s) {
-    pre.serverTimesKnown.add(id);
-    if (s != null) pre.serverTimes[id] = s;
-  }
-
-  /// 一组卡的全部复习日志 + 日志的服务器时刻（同一条语句 LEFT JOIN，见 [_prefetchEdits]）。
-  Future<void> _prefetchLogs(
-    _RefreshPrefetch pre,
-    Iterable<String> cardIds,
-  ) async {
-    for (final List<String> chunk in _chunks(cardIds)) {
-      for (final String id in chunk) {
-        pre.logsByCard[id] = <String>[];
-      }
-      final SrsColumns c = await _readTable('logs', <String, Object?>{
-        'cards': chunk,
-      });
-      final SrsStringColumn id = c.strings('id');
-      final SrsStringColumn card = c.strings('card_id');
-      final SrsStringColumn json = c.strings('json');
-      final SrsIntColumn st = c.ints('st');
-      // 别名归一前的原值日志 ID（native/fushi_fsrs/src/store/gen4/cmd/reads.rs `logs`，BUG-5476）。
-      final SrsStringColumn? oid = c.has('oid') ? c.strings('oid') : null;
-      for (int i = 0; i < c.rows; i++) {
-        pre.logsByCard[card[i]]!.add(json[i]);
-        _noteServerTime(pre, id[i], st.at(i));
-        final String? orderId = oid?.at(i);
-        if (orderId != null) pre.orderIds[id[i]] = orderId;
       }
     }
   }
@@ -4160,26 +4120,6 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final Map<String, List<String>> out = <String, List<String>>{};
     for (int i = 0; i < c.rows; i++) {
       (out[key[i].substring(prefix.length)] ??= <String>[]).add(entity[i]);
-    }
-    return out;
-  }
-
-  /// 一组卡各自的血统（自己在前，再按广度优先列出全部前身，防环），与输入同序：内核按卡 id 解析
-  /// （store/caches.rs `lineage_ids`，只读前身链接那几条修改记录），一块一次命令。看得见本机写事务里还没提交的行。
-  Future<List<List<String>>> _lineages(List<String> cardIds) async {
-    final List<List<String>> out = <List<String>>[];
-    for (int i = 0; i < cardIds.length; i += 2000) {
-      final Object? r = (await _sync2Raw(
-        SrsKernelOp.lineages,
-        <String, Object?>{
-          'cards': cardIds.sublist(i, min(i + 2000, cardIds.length)),
-        },
-      )).json;
-      for (final Object? l in r! as List<Object?>) {
-        out.add(<String>[
-          for (final Object? id in l! as List<Object?>) id! as String,
-        ]);
-      }
     }
     return out;
   }
@@ -4302,109 +4242,86 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 一张卡的复习历史：自己的日志 + 全部前身卡（更改笔记类型继承来的）的日志。
   @override
-  Future<SrsCardHistory> history(String cardId) async {
-    return _historyOf((await _lineages(<String>[cardId])).single);
-  }
+  Future<SrsCardHistory> history(String cardId) async =>
+      (await histories(<String>[cardId]))[cardId]!;
 
   /// 复习日志的归属：前身卡 → 继承它历史的可见卡（与 [history] 合并前身日志同一条血统规则）。
   ///
   /// 更改笔记类型 / 旧 Lapis 迁到 Fushi 卡片后，日志仍记在前身卡（已没有缓存行）名下；按卡读日志的地方
   /// （统计）要把它们算到继承它们的那张可见卡上，否则那张卡在牌组统计里一条复习都没有。一张前身被
   /// 几张可见卡继承时（极少）归 id 最小的那张，不重复计数。
-  Future<Map<String, String>> historyOwnerIndex() async {
-    final Map<String, List<String>> successors = await _successorIndex();
-    if (successors.isEmpty) return const <String, String>{};
-    final Set<String> candidates = <String>{
-      for (final List<String> l in successors.values) ...l,
-    };
-    final List<String> visible = <String>[
-      for (final SrsCardCacheRow c in await cardRows(candidates))
-        if (!c.hidden) c.id,
-    ]..sort();
-    final Map<String, String> out = <String, String>{};
-    for (int i = 0; i < visible.length; i += _refreshChunk) {
-      final List<String> chunk = visible.sublist(
-        i,
-        min(i + _refreshChunk, visible.length),
-      );
-      final List<List<String>> lineages = await _lineages(chunk);
-      for (int k = 0; k < chunk.length; k++) {
-        for (final String id in lineages[k].skip(1)) {
-          out.putIfAbsent(id, () => chunk[k]);
-        }
-      }
-    }
-    // 前身自己还可见（没被换掉）时它的日志仍归它自己。
-    for (final SrsCardCacheRow c in await cardRows(out.keys.toList())) {
-      if (!c.hidden) out.remove(c.id);
-    }
-    return out;
-  }
+  /// 由内核 `read history_owners` 在一次读快照内完成（#5571）。
+  Future<Map<String, String>> historyOwnerIndex() => _historyOwners(null);
 
   /// [cardIds] 里各卡此刻继承它历史的可见卡（血统里含它的可见卡，不含它自己；几张时取 id 最小的，与
   /// [historyOwnerIndex] 同一条规则）。没有可见后继的卡不在结果里。只沿 [cardIds] 的后继链接扩，不建全表归属。
   Future<Map<String, String>> visibleHeirsOf(Iterable<String> cardIds) async {
-    final Set<String> wanted = cardIds.toSet();
+    final List<String> wanted = cardIds.toSet().toList();
     if (wanted.isEmpty) return const <String, String>{};
-    final Map<String, List<String>> successors = await _successorIndex();
-    // 链接表是超集，这里只收候选；真正的血统下面按 [_lineages]（修改记录的生效值）判。
-    final Set<String> candidates = <String>{};
-    final List<String> frontier = wanted.toList();
-    while (frontier.isNotEmpty) {
-      for (final String next
-          in successors[frontier.removeLast()] ?? const <String>[]) {
-        if (candidates.add(next)) frontier.add(next);
-      }
-    }
-    if (candidates.isEmpty) return const <String, String>{};
-    final List<String> visible = <String>[
-      for (final SrsCardCacheRow c in await cardRows(candidates))
-        if (!c.hidden) c.id,
-    ]..sort();
-    final Map<String, String> out = <String, String>{};
-    final List<List<String>> lineages = await _lineages(visible);
-    for (int k = 0; k < visible.length; k++) {
-      for (final String id in lineages[k].skip(1)) {
-        if (wanted.contains(id)) out.putIfAbsent(id, () => visible[k]);
-      }
-    }
-    return out;
+    return _historyOwners(wanted);
   }
 
-  /// 一组卡各自的复习历史（同 [history]；按输入顺序去重）。按块预读整条血统的修改记录、日志与
-  /// 服务器时刻（每块几次往返），批量重置 / 设置到期 / 撤销 / 立即重排 / 导出 / 优化器取数不再每张卡
-  /// 各查四五次（BUG-3543）。
+  Future<Map<String, String>> _historyOwners(List<String>? cards) async {
+    final SrsColumns c = await _readTable('history_owners', <String, Object?>{
+      'cards': ?cards,
+    });
+    final SrsStringColumn pred = c.strings('pred');
+    final SrsStringColumn heir = c.strings('heir');
+    return <String, String>{for (int i = 0; i < c.rows; i++) pred[i]: heir[i]};
+  }
+
+  /// 一组卡各自的复习历史（同 [history]；按输入顺序去重）。由内核 `read card_histories` 在一次读快照内
+  /// 算出整批血统并一次性取回全部去重后的重放日志，再整批一次经卡片历史内核选取（#5571）。
   Future<Map<String, SrsCardHistory>> histories(
     Iterable<String> cardIds,
   ) async {
     final List<String> ids = cardIds.toSet().toList();
-    final Map<String, SrsCardHistory> out = <String, SrsCardHistory>{};
-    for (int i = 0; i < ids.length; i += _refreshChunk) {
-      final List<String> chunk = ids.sublist(
-        i,
-        min(i + _refreshChunk, ids.length),
+    if (ids.isEmpty) return <String, SrsCardHistory>{};
+    final SrsReadResult res = await _read('card_histories', <String, Object?>{
+      'cards': ids,
+    });
+    final List<Object?> rawLineages = res.json['lineages']! as List<Object?>;
+    final SrsColumns c = res.table;
+    final SrsStringColumn idCol = c.strings('id');
+    final SrsStringColumn cardCol = c.strings('card_id');
+    final SrsStringColumn jsonCol = c.strings('json');
+    final SrsIntColumn stCol = c.ints('st');
+    // 别名归一前的原值日志 ID（native/fushi_fsrs/src/store/gen4/cmd/reads.rs `logs`，BUG-5476）。
+    final SrsStringColumn? oidCol = c.has('oid') ? c.strings('oid') : null;
+    final Map<String, List<SrsReviewLog>> logsByCard =
+        <String, List<SrsReviewLog>>{};
+    final Map<String, int> serverTimes = <String, int>{};
+    final Map<String, String> orderIds = <String, String>{};
+    for (int i = 0; i < c.rows; i++) {
+      final String logId = idCol[i];
+      (logsByCard[cardCol[i]] ??= <SrsReviewLog>[]).add(
+        SrsReviewLog.fromJson(
+          (jsonDecode(jsonCol[i]) as Map).cast<String, Object?>(),
+        ),
       );
-      final List<List<String>> lineages = await _lineages(chunk);
-      // 整块血统的日志 + 服务器时刻一次预读（每块一两次往返），不逐卡查。
-      final _RefreshPrefetch pre = _RefreshPrefetch();
-      await _prefetchLogs(pre, <String>{
-        for (final List<String> l in lineages) ...l,
-      });
-      await _readWith(pre, () async {
-        final List<SrsHistoryInput> inputs = <SrsHistoryInput>[
-          for (final List<String> l in lineages) await _historyInput(l),
-        ];
-        // 整块一次 FFI 调用（卡片历史内核），不逐卡跨边界。
-        final List<SrsCardHistory> hs = SrsCardHistory.many(
-          inputs,
-          orderIdOf: pre.orderIdOf,
-        );
-        for (int k = 0; k < chunk.length; k++) {
-          out[chunk[k]] = hs[k];
-        }
-      });
+      final int? st = stCol.at(i);
+      if (st != null) serverTimes[logId] = st;
+      final String? oid = oidCol?.at(i);
+      if (oid != null) orderIds[logId] = oid;
     }
-    return out;
+    int? serverTimeOf(String logId) => serverTimes[logId];
+    final List<SrsHistoryInput> inputs = <SrsHistoryInput>[
+      for (final Object? raw in rawLineages)
+        (
+          <SrsReviewLog>[
+            for (final Object? cid in raw! as List<Object?>)
+              ...?logsByCard[cid! as String],
+          ],
+          serverTimeOf,
+        ),
+    ];
+    final List<SrsCardHistory> hs = SrsCardHistory.many(
+      inputs,
+      orderIdOf: (String logId) => orderIds[logId],
+    );
+    return <String, SrsCardHistory>{
+      for (int k = 0; k < ids.length; k++) ids[k]: hs[k],
+    };
   }
 
   // ------------------------------------------------------------------ P6 直读命令（统计 / 优化器 / RWKV）
@@ -4541,43 +4458,6 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       incremental,
     ),
   );
-
-  Future<SrsCardHistory> _historyOf(List<String> cardIds) async {
-    final _RefreshPrefetch p = await _logsPrefetch(cardIds);
-    final (List<SrsReviewLog> logs, int? Function(String)? s) =
-        _historyInputFrom(p, cardIds);
-    return SrsCardHistory(logs, serverTimeOf: s, orderIdOf: p.orderIdOf);
-  }
-
-  /// 一组卡（一张卡的血统）的全部日志与服务器时刻：[SrsCardHistory] 的输入。
-  Future<SrsHistoryInput> _historyInput(List<String> cardIds) async =>
-      _historyInputFrom(await _logsPrefetch(cardIds), cardIds);
-
-  /// 已预读了 [cardIds] 日志的预读（本 zone 的 [_RefreshPrefetch.current]），没有就为它们读一次。
-  Future<_RefreshPrefetch> _logsPrefetch(List<String> cardIds) async {
-    final _RefreshPrefetch? current = _RefreshPrefetch.current;
-    if (current != null && cardIds.every(current.logsByCard.containsKey)) {
-      return current;
-    }
-    // 没预读：这几张卡的日志与服务器时刻一条读命令取回（同 [_prefetchLogs]）。
-    final _RefreshPrefetch pre = _RefreshPrefetch();
-    await _prefetchLogs(pre, cardIds);
-    return pre;
-  }
-
-  SrsHistoryInput _historyInputFrom(_RefreshPrefetch p, List<String> cardIds) {
-    final List<SrsReviewLog> logs = <SrsReviewLog>[
-      for (final String c in cardIds)
-        for (final String json in p.logsByCard[c]!)
-          SrsReviewLog.fromJson(
-            (jsonDecode(json) as Map).cast<String, Object?>(),
-          ),
-    ];
-    return (
-      logs,
-      (String id) => p.serverTimesKnown.contains(id) ? p.serverTimes[id] : null,
-    );
-  }
 
   // ------------------------------------------------------------------ 修改记录
 
@@ -6409,45 +6289,53 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 搁置的：位置与它们无关），按 [compareNewCardOrder] 排好。笔记已删 / 类型缺失的卡跳过。
   /// 「按词频重排新卡」的取卡步，对应 AnkiConnect 的 `deck:… is:new` + `cardsInfo`。
   ///
-  /// [fieldsOf] 按笔记类型给出调用方要的字段（名字 → 字段 ID，null = 没有对应字段），原文记进 [SrsNewCardEntry.fields]
-  /// （没给 = 空表）。每个类型问一次；笔记只读类型与这几个字段（[noteStates] / [noteFieldTexts]），不物化视图。
+  /// 由内核 `read deck_new_cards` 在一次读快照内按常驻牌组树找子树、`cards JOIN notes` 筛活笔记新卡并按
+  /// [compareNewCardOrder] 排好、连同涉及的笔记类型视图一次交回；[fieldsOf] 请求了字段时再做一次
+  /// [noteFieldTexts]（不物化笔记视图，#5571）。
   Future<List<SrsNewCardEntry>> newCardsInDeck(
     String deckFullName, {
     Map<String, String?> Function(SrsNoteTypeView type)? fieldsOf,
   }) async {
-    final Set<String> sub = await _deckSubtreeByFullName(deckFullName);
-    if (sub.isEmpty) return const <SrsNewCardEntry>[];
-    final List<SrsCardCacheRow> rows =
-        await cardRowsWhere(_visibleNewCardIn(sub))
-          ..sort(compareNewCardOrder);
-    if (rows.isEmpty) return const <SrsNewCardEntry>[];
-    final Map<String, SrsNoteState> states = await noteStates(<String>[
-      for (final SrsCardCacheRow c in rows) c.noteId,
-    ]);
-    final Map<String, SrsNoteTypeView?> typesById = await noteTypesById(
-      <String>{for (final SrsNoteState n in states.values) n.noteTypeId},
-    );
+    final SrsReadResult res = await _read('deck_new_cards', <String, Object?>{
+      'deck': deckFullName,
+    });
+    final SrsColumns cardTable = res.table;
+    if (cardTable.rows == 0) return const <SrsNewCardEntry>[];
+    final List<SrsCardCacheRow> rows = _cardRowsOf(cardTable);
+    final SrsStringColumn noteTypeIds = cardTable.strings('note_type_id');
+    final SrsColumns? ntTable = res.tables['nt'];
+    final SrsColumns? ntEdits = res.tables['nte'];
+    if (ntTable == null || ntEdits == null) {
+      throw InvariantError('deck_new_cards: reply has no note type tables');
+    }
+    final Map<String, SrsNoteTypeView> typesById = <String, SrsNoteTypeView>{
+      for (final SrsKernelView v in _decodeConfigViews(ntTable, ntEdits))
+        v.id: v.noteType,
+    };
     final Map<String, Map<String, String?>> wanted =
         <String, Map<String, String?>>{
           if (fieldsOf != null)
-            for (final SrsNoteTypeView t in typesById.values.nonNulls)
-              t.id: fieldsOf(t),
+            for (final SrsNoteTypeView t in typesById.values) t.id: fieldsOf(t),
         };
-    final Map<String, Map<String, String>> texts =
-        await noteFieldTexts(states.keys, <String>[
-          for (final Map<String, String?> fields in wanted.values)
-            ...fields.values.nonNulls,
-        ]);
+    final List<String> wantedFieldIds = <String>[
+      for (final Map<String, String?> fields in wanted.values)
+        ...fields.values.nonNulls,
+    ];
+    final Map<String, Map<String, String>> texts = wantedFieldIds.isEmpty
+        ? const <String, Map<String, String>>{}
+        : await noteFieldTexts(<String>{
+            for (final SrsCardCacheRow c in rows) c.noteId,
+          }, wantedFieldIds);
     int next = 0;
     for (final SrsCardCacheRow c in rows) {
       final int? pos = c.newPosition;
       if (pos != null && pos > next) next = pos;
     }
     final List<SrsNewCardEntry> out = <SrsNewCardEntry>[];
-    for (final SrsCardCacheRow c in rows) {
-      final SrsNoteState? n = states[c.noteId];
-      if (n == null || n.deletedAt != null) continue;
-      final SrsNoteTypeView? t = typesById[n.noteTypeId];
+    for (int i = 0; i < rows.length; i++) {
+      final SrsCardCacheRow c = rows[i];
+      final String noteTypeId = noteTypeIds[i];
+      final SrsNoteTypeView? t = typesById[noteTypeId];
       if (t == null) continue;
       final Map<String, String>? text = texts[c.noteId];
       final int ord = t.isCloze
@@ -6463,7 +6351,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
           noteId: c.noteId,
           fields: <String, String>{
             for (final MapEntry<String, String?> f
-                in (wanted[n.noteTypeId] ?? const <String, String?>{}).entries)
+                in (wanted[noteTypeId] ?? const <String, String?>{}).entries)
               f.key: text?[f.value] ?? '',
           },
           noteType: t,
@@ -6476,30 +6364,17 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// [deckFullName]（含子牌组）里此刻可见新卡的 cardId——[newCardsInDeck] 的只读 ID 版：
-  /// 不读笔记、不物化，供写回前重校验「还是不是新卡」。比 [newCardsInDeck] 宽（不排除笔记
-  /// 已删 / 类型缺失的卡）：它只用来过滤，真正写入时 [setNewCardPositions] 还会再校验一次。
+  /// 由内核 `read deck_new_cards {idsOnly: true}` 一次读快照内完成，不读笔记、不传牌组树，供写回前重校验
+  /// 「还是不是新卡」。比 [newCardsInDeck] 宽（不排除笔记已删 / 类型缺失的卡）：它只用来过滤，真正写入时
+  /// [setNewCardPositions] 还会再校验一次。
   Future<Set<String>> newCardIdsInDeck(String deckFullName) async {
-    final Set<String> sub = await _deckSubtreeByFullName(deckFullName);
-    if (sub.isEmpty) return const <String>{};
-    return (await _cardIdsWhere(_visibleNewCardIn(sub))).toSet();
+    final SrsColumns c = await _readTable('deck_new_cards', <String, Object?>{
+      'deck': deckFullName,
+      'idsOnly': true,
+    });
+    final SrsStringColumn id = c.strings('id');
+    return <String>{for (int i = 0; i < c.rows; i++) id[i]};
   }
-
-  /// 全名为 [deckFullName] 的牌组（同名的全部算上）及其子孙的 ID；没有为空。
-  Future<Set<String>> _deckSubtreeByFullName(String deckFullName) async {
-    final SrsDeckTree tree = await deckTree();
-    return <String>{
-      for (final SrsDeckView d in tree.decks)
-        if (tree.fullName(d.id) == deckFullName) ...tree.subtree(d.id),
-    };
-  }
-
-  /// 本 profile、牌组在 [decks] 里的可见新卡（`read` 的 `cards` 的条件）。
-  Map<String, Object?> _visibleNewCardIn(Set<String> decks) =>
-      <String, Object?>{
-        'decks': decks.toList(),
-        'visibleOnly': true,
-        'queue': SrsQueue.newCard.wire,
-      };
 
   /// 写新卡位置（cardId → 位置）：一个事务、一次发件箱批次，每张卡一条 `newPos` 修改记录
   /// （值没变的不写）。**只写此刻仍是可见新卡的那些**——学过的卡位置不起作用，写了只是
@@ -7922,18 +7797,6 @@ class _RefreshPrefetch {
 
   /// `<kind>/<entityId>` → 修改记录原文 + 服务器时刻（[SrsDbStore._prefetchEdits]）。
   final Map<String, List<SrsEditItem>> edits = <String, List<SrsEditItem>>{};
-
-  /// 卡 → 它的复习日志原文（canonical JSON；[SrsDbStore._prefetchLogs]）。
-  final Map<String, List<String>> logsByCard = <String, List<String>>{};
-
-  final Map<String, int> serverTimes = <String, int>{};
-  final Set<String> serverTimesKnown = <String>{};
-
-  /// 日志 ID → 别名归一前的原值日志 ID（只记与 ID 不同的；[SrsDbStore._prefetchLogs]）。
-  final Map<String, String> orderIds = <String, String>{};
-
-  /// [SrsCardHistory] 的 `orderIdOf`：同一事件的副本按原值 ID 选代表，与内核同序（BUG-5476）。
-  String? orderIdOf(String logId) => orderIds[logId];
 }
 
 // ------------------------------------------------------------------ 内核命令的后台 isolate 入口
