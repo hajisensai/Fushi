@@ -1176,7 +1176,11 @@ wait "\$pid"
     }
 
     /// The commit of a tree with [files], beside the slot's own checkout.
-    String snapshot(Map<String, String> files) {
+    /// [modes]: of those that are no ordinary file.
+    String snapshot(
+      Map<String, String> files, {
+      Map<String, String> modes = const <String, String>{},
+    }) {
       git(<String>['read-tree', '--empty']);
       for (final MapEntry<String, String> f in files.entries) {
         File('${workerHome()}/blob').writeAsStringSync(f.value);
@@ -1189,7 +1193,7 @@ wait "\$pid"
           'update-index',
           '--add',
           '--cacheinfo',
-          '100644,$blob,${f.key}',
+          '${modes[f.key] ?? '100644'},$blob,${f.key}',
         ]);
       }
       final String c = git(<String>[
@@ -1475,6 +1479,31 @@ echo "${0##*/} in ${PWD##*/}: $*"
       },
       timeout: const Timeout(Duration(minutes: 2)),
     );
+
+    test('a project tree of anything but ordinary files is not run', () {
+      tool('go', 'echo "go ran"\n');
+      for (final (String mode, int code) in <(String, int)>[
+        ('100755', 0),
+        ('120000', 78), // a link
+        ('160000', 78), // a submodule
+      ]) {
+        final String tree = snapshot(
+          <String, String>{
+            'app/go.mod': 'module local\n',
+            'app/odd': '../../outside',
+            'app/z.go': 'package z\n',
+          },
+          modes: <String, String>{'app/odd': mode},
+        );
+        final ProcessResult p = portable('go', 'go-build', tree, <String>[
+          '.',
+        ], code: code);
+        final Matcher ran = contains('go ran');
+        expect(p.stdout, code == 0 ? ran : isNot(ran), reason: mode);
+        final Matcher refused = contains('unsupported project tree');
+        expect(p.stderr, code == 0 ? isNot(refused) : refused, reason: mode);
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('Go tests have named run and pass events, with no cached credit', () {
       tool(

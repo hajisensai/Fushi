@@ -549,7 +549,7 @@ void main() {
     () async {
       init();
       cache();
-      final String cmd = 'ctest --test-dir build';
+      const String cmd = 'ctest --test-dir build';
       final HeavyProjectRecord r = review(cmd).notice!;
       HeavyProjectStore(state).decide(r.code, HeavyProjectChoice.allow);
       final HeavyGuestRepo repo = review(cmd).approved!.repo;

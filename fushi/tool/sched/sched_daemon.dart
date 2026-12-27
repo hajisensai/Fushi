@@ -1288,8 +1288,9 @@ class SchedDaemon {
       // Recovery is visible on every tick. Only a wake result or a new
       // round of probes needs to reread the files for a newer reason for
       // an ongoing outage (BUG-6884).
-      if (!refreshOutages && up.isEmpty && _clouds.of(p).outage != null)
+      if (!refreshOutages && up.isEmpty && _clouds.of(p).outage != null) {
         continue;
+      }
       if (!_clouds.see(p, <SchedCloudSight>[
         for (final (_RemoteNode n, SchedWakeable w) in up.isEmpty ? all : up)
           (
@@ -1364,8 +1365,9 @@ class SchedDaemon {
         for (final SchedUnit u in j.pending) {
           if (active.any(
             (SchedNode n) => schedWouldTake(j, u, n, nodes: world.nodes),
-          ))
+          )) {
             ms += u.weightMs;
+          }
         }
       }
       why =

@@ -67,8 +67,9 @@ heavyProjectCmake(
       // CMakeLists.txt here could itself be a subproject rather than output.
       if (p.equals(build, home) ||
           p.isWithin(build, home) ||
-          _exists(p.join(build, 'CMakeLists.txt')))
+          _exists(p.join(build, 'CMakeLists.txt'))) {
         return null;
+      }
       outputs.add(project.relative(build));
     } else {
       source ??= _conventionalSource(build, project);
@@ -79,8 +80,10 @@ heavyProjectCmake(
       return null;
     }
     final String manifest = p.join(source, 'CMakeLists.txt');
-    if (!_regular(manifest) || _exists(p.join(source, 'CMakeUserPresets.json')))
+    if (!_regular(manifest) ||
+        _exists(p.join(source, 'CMakeUserPresets.json'))) {
       return null;
+    }
 
     final String verb = testing ? 'cmake-test' : 'cmake-build';
     final List<String> args = <String>[
@@ -161,8 +164,9 @@ class _Project {
       );
       if (type == FileSystemEntityType.notFound) break;
       if (type != FileSystemEntityType.directory ||
-          _exists(p.join(current, '.git')))
+          _exists(p.join(current, '.git'))) {
         _local();
+      }
       if (Platform.isWindows &&
           !p.equals(
             Directory(current).resolveSymbolicLinksSync(),
@@ -181,15 +185,17 @@ class _Project {
 String _conventionalSource(String build, _Project project) {
   if (_regular(p.join(build, 'CMakeLists.txt'))) return build;
   if (_exists(p.join(build, 'CTestTestfile.cmake')) ||
-      _exists(p.join(build, 'CMakeFiles')))
+      _exists(p.join(build, 'CMakeFiles'))) {
     _local();
+  }
   // Never guess an arbitrary ancestor in a monorepo. The caller checks
   // that the resulting path and CMakeLists.txt are in this checkout.
   if (p.basename(build) == 'build') {
     final String parent = project.directory(p.dirname(build));
     if (p.basename(parent) == 'out' &&
-        !_regular(p.join(parent, 'CMakeLists.txt')))
+        !_regular(p.join(parent, 'CMakeLists.txt'))) {
       return project.directory(p.dirname(parent));
+    }
     return parent;
   }
   _local();
@@ -208,8 +214,9 @@ _Options _parse(List<String> args, bool ctest) {
     final String word = args[at++];
     if (word.isEmpty ||
         word.startsWith('-') ||
-        word.contains(RegExp(r'[\x00\r\n]')))
+        word.contains(RegExp(r'[\x00\r\n]'))) {
       _local();
+    }
     return word;
   }
 
@@ -224,8 +231,9 @@ _Options _parse(List<String> args, bool ctest) {
     String value() {
       if (eq < 0) return take();
       final String v = word.substring(eq + 1);
-      if (v.isEmpty || v.startsWith('-') || v.contains(RegExp(r'[\x00\r\n]')))
+      if (v.isEmpty || v.startsWith('-') || v.contains(RegExp(r'[\x00\r\n]'))) {
         _local();
+      }
       return v;
     }
 
@@ -281,8 +289,9 @@ String _cache(String file, _Options options, _Project project) {
     cache[key] = value;
     if (type == 'STATIC' && RegExp(r'_(SOURCE|BINARY)_DIR$').hasMatch(key)) {
       if (!p.isAbsolute(value) ||
-          !(p.equals(project.root, value) || p.isWithin(project.root, value)))
+          !(p.equals(project.root, value) || p.isWithin(project.root, value))) {
         _local();
+      }
     }
     if (key == 'CMAKE_FIND_PACKAGE_REDIRECTS_DIR' &&
         (!p.isAbsolute(value) ||
@@ -302,8 +311,9 @@ String _cache(String file, _Options options, _Project project) {
   final String? location = cache['CMAKE_CACHEFILE_DIR'];
   if (location != null &&
       (!p.isAbsolute(location) ||
-          !p.equals(p.normalize(location), p.dirname(file))))
+          !p.equals(p.normalize(location), p.dirname(file)))) {
     _local();
+  }
   final String? generator = cache['CMAKE_GENERATOR'];
   final String? multi = cache['CMAKE_CONFIGURATION_TYPES'];
   final bool visual =
@@ -322,16 +332,18 @@ String _cache(String file, _Options options, _Project project) {
         (visual &&
             (multi == null ||
                 multi.isEmpty ||
-                (cache['CMAKE_GENERATOR_INSTANCE'] ?? '').isEmpty)))
+                (cache['CMAKE_GENERATOR_INSTANCE'] ?? '').isEmpty))) {
       _local();
+    }
   }
   if (!visual) _generator(generator);
   if (generator == 'Ninja Multi-Config' ||
       (multi != null && multi.isNotEmpty)) {
     if (options['config'] == null ||
         multi == null ||
-        !multi.split(';').contains(options['config']))
+        !multi.split(';').contains(options['config'])) {
       _local();
+    }
   }
   _configuration(options, cache['CMAKE_BUILD_TYPE']);
   return cache['CMAKE_HOME_DIRECTORY'] ?? _local();
@@ -341,8 +353,9 @@ void _generator(Object? name) {
   if (name != null &&
       name != 'Ninja' &&
       name != 'Unix Makefiles' &&
-      name != 'Ninja Multi-Config')
+      name != 'Ninja Multi-Config') {
     _local();
+  }
 }
 
 void _configuration(_Options options, String? config) {
@@ -354,21 +367,24 @@ void _configuration(_Options options, String? config) {
 // project with no compile options. Translate the configuration name only.
 // Paths, MSVC command lines, SDK choices and user flags never go on the wire.
 bool _windowsGenerated(String key, String value) {
-  if (key == 'CMAKE_INSTALL_PREFIX')
+  if (key == 'CMAKE_INSTALL_PREFIX') {
     return RegExp(
       r'^[a-z]:/Program Files(?: \(x86\))?/[^/]+$',
       caseSensitive: false,
     ).hasMatch(value);
-  if (key == 'CMAKE_MAKE_PROGRAM')
+  }
+  if (key == 'CMAKE_MAKE_PROGRAM') {
     return RegExp(
       r'^[a-z]:/[^:\r\n]+/ninja\.exe$',
       caseSensitive: false,
     ).hasMatch(value);
-  if (key == 'CMAKE_GENERATOR_INSTANCE')
+  }
+  if (key == 'CMAKE_GENERATOR_INSTANCE') {
     return RegExp(
       r'^[a-z]:/Program Files(?: \(x86\))?/Microsoft Visual Studio/[0-9]+/(?:Community|Professional|Enterprise|BuildTools)$',
       caseSensitive: false,
     ).hasMatch(value);
+  }
   if (const <String>{
     'CMAKE_AR',
     'CMAKE_LINKER',
@@ -421,8 +437,9 @@ bool _generated(String key, String type, String value) {
   if (type == 'INTERNAL') {
     if (key == 'CMAKE_LIST_FILE_NAME') return value == 'CMakeLists.txt';
     if (key == 'CMAKE_EDIT_COMMAND') return true;
-    if (key == 'CMAKE_EXECUTABLE_FORMAT')
+    if (key == 'CMAKE_EXECUTABLE_FORMAT') {
       return const <String>{'Unknown', 'ELF', 'MACHO'}.contains(value);
+    }
     if (key == 'CMAKE_RANLIB' && value == ':') return true;
     if (key == 'CMAKE_RC_COMPILER_WORKS' && value == '1') return true;
   }
@@ -449,8 +466,9 @@ bool _generated(String key, String type, String value) {
     'CTEST_SUBMIT_RETRY_COUNT',
     'COVERAGE_COMMAND', 'COVERAGE_EXTRA_FLAGS', 'MEMORYCHECK_COMMAND',
     'GITCOMMAND', 'SVNCOMMAND', 'HGCOMMAND', 'CVSCOMMAND',
-  }.contains(key))
+  }.contains(key)) {
     return true;
+  }
   if (key == 'DART_TESTING_TIMEOUT') return value == '1500';
   if (key == 'CMAKE_INSTALL_PREFIX') return value == '/usr/local';
   if (RegExp(
@@ -509,8 +527,9 @@ _Json _resolve(Object? raw, String name, Set<String> allowed) {
     if (key is! String ||
         key.isEmpty ||
         byName.containsKey(key) ||
-        (entry.containsKey('hidden') && entry['hidden'] is! bool))
+        (entry.containsKey('hidden') && entry['hidden'] is! bool)) {
       _local();
+    }
     byName[key] = entry;
   }
   if (byName[name]?['hidden'] == true) _local();
@@ -534,8 +553,9 @@ _Json _resolve(Object? raw, String name, Set<String> allowed) {
         'description',
         'hidden',
         'vendor',
-      }.contains(e.key))
+      }.contains(e.key)) {
         continue;
+      }
       if (!allowed.contains(e.key)) _local();
       // All accepted nested objects have only the scalar options below.
       if (e.value is _Json && result[e.key] is _Json) {
@@ -560,8 +580,9 @@ String _preset(String source, String name, bool ctest, _Options options) {
   );
   if (file['version'] is! int ||
       (file['version']! as int) < 2 ||
-      file.containsKey('include'))
+      file.containsKey('include')) {
     _local();
+  }
   final _Json action = _resolve(
     file[ctest ? 'testPresets' : 'buildPresets'],
     name,
@@ -605,16 +626,18 @@ String _preset(String source, String name, bool ctest, _Options options) {
   option('config', action['configuration']);
   _configuration(options, type as String?);
   if (config['generator'] == 'Ninja Multi-Config' &&
-      !options.containsKey('config'))
+      !options.containsKey('config')) {
     _local();
+  }
   if (ctest) {
     final _Json output = _fields(action['output'], const <String>{
       'verbosity',
       'outputOnFailure',
     });
     if (output.containsKey('outputOnFailure') &&
-        output['outputOnFailure'] is! bool)
+        output['outputOnFailure'] is! bool) {
       _local();
+    }
     if (output['outputOnFailure'] == true) options['output-on-failure'] = '';
     if (output['verbosity'] == 'verbose') {
       options['verbose'] = '';

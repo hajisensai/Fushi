@@ -88,8 +88,9 @@ bool _go(String verb, List<String> args) {
       packages = true;
       continue;
     }
-    if (packages || verb != 'go-test' || !options.add(a.split('=').first))
+    if (packages || verb != 'go-test' || !options.add(a.split('=').first)) {
       return false;
+    }
     if (const <String>{'-v', '-short', '-failfast'}.contains(a)) continue;
     if (RegExp(r'^-(?:count|parallel)=[1-9][0-9]*$').hasMatch(a)) continue;
     if (RegExp(r'^-timeout=[1-9][0-9]*(?:ms|s|m|h)$').hasMatch(a)) continue;
@@ -102,12 +103,15 @@ bool _go(String verb, List<String> args) {
 bool _cmake(String verb, String a) {
   if (RegExp(
     r'^--config=(?:Debug|Release|RelWithDebInfo|MinSizeRel)$',
-  ).hasMatch(a))
+  ).hasMatch(a)) {
     return true;
-  if (a.startsWith('--parallel=') && _positive.hasMatch(a.substring(11)))
+  }
+  if (a.startsWith('--parallel=') && _positive.hasMatch(a.substring(11))) {
     return true;
-  if (verb == 'cmake-build')
+  }
+  if (verb == 'cmake-build') {
     return a.startsWith('--target=') && heavyProjectCmakeTarget(a.substring(9));
+  }
   if (a.startsWith('--tests-regex=')) return _simpleSelector(a.substring(14));
   if (a.startsWith('--timeout=')) return _positive.hasMatch(a.substring(10));
   return const <String>{
@@ -138,18 +142,21 @@ bool _gradleOption(String verb, String a) =>
 bool heavyProjectToolArgs(String verb, List<String> args) {
   if (args.any(
     (String s) => s.isEmpty || s.contains(RegExp(r'[\x00-\x20\x7f]')),
-  ))
+  )) {
     return false;
+  }
   final String? profile = heavyProjectToolProfile(verb.split('-').first);
   if (profile == null ||
-      kHeavyProjectOperations[profile]?.contains(verb) != true)
+      kHeavyProjectOperations[profile]?.contains(verb) != true) {
     return false;
+  }
   if (profile == 'go') return _go(verb, args);
   int start = 0;
   if (profile == 'gradle') {
     if (args.isEmpty ||
-        heavyProjectGradleTask(args.first) != verb.split('-').last)
+        heavyProjectGradleTask(args.first) != verb.split('-').last) {
       return false;
+    }
     start = 1;
   } else if (profile == 'dotnet' &&
       args.isNotEmpty &&
@@ -159,8 +166,9 @@ bool heavyProjectToolArgs(String verb, List<String> args) {
   final Set<String> seen = <String>{};
   for (final String a in args.skip(start)) {
     if (!seen.add(a.split('=').first) &&
-        !(profile == 'gradle' && a.startsWith('--tests=')))
+        !(profile == 'gradle' && a.startsWith('--tests='))) {
       return false;
+    }
     final bool ok = switch (profile) {
       'dotnet' => _dotnetOption(verb, a),
       'cmake' => _cmake(verb, a),

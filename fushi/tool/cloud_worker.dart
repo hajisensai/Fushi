@@ -586,8 +586,9 @@ exit "$result"
       if (path.startsWith('/') && !path.contains(RegExp(r'[\r\n\x00]'))) {
         _guestPath = path;
       }
-      if (done.result.exitCode != 0)
+      if (done.result.exitCode != 0) {
         log('some optional guest tools unavailable');
+      }
     } finally {
       _installerProcess = null;
     }

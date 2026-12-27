@@ -36,8 +36,9 @@ String _read(String file) {
 bool _inside(String root, String path) {
   final String real = Directory(root).resolveSymbolicLinksSync();
   final String rel = _relative(root, path);
-  if (rel.isEmpty)
+  if (rel.isEmpty) {
     return p.equals(real, Directory(path).resolveSymbolicLinksSync());
+  }
   if (!p.isWithin(root, path)) return false;
   String at = root;
   for (final String part in rel.split('/')) {
@@ -45,8 +46,9 @@ bool _inside(String root, String path) {
     if (FileSystemEntity.typeSync(at, followLinks: false) !=
             FileSystemEntityType.directory ||
         FileSystemEntity.typeSync(p.join(at, '.git'), followLinks: false) !=
-            FileSystemEntityType.notFound)
+            FileSystemEntityType.notFound) {
       return false;
+    }
   }
   return p.equals(
     p.join(real, rel),
@@ -60,8 +62,9 @@ bool _ancestorHas(String root, String cwd, Set<String> names) {
       (String name) =>
           FileSystemEntity.typeSync(p.join(dir, name), followLinks: false) !=
           FileSystemEntityType.notFound,
-    ))
+    )) {
       return true;
+    }
     if (p.equals(root, dir)) return false;
     if (!p.isWithin(root, dir)) return true;
   }
@@ -112,14 +115,16 @@ HeavyToolSpec? heavyProjectTool(
   if (spec == null ||
       spec.markers.isEmpty ||
       !heavyProjectToolArgs(spec.verb, spec.args) ||
-      !_inside(base, p.join(base, spec.dir)))
+      !_inside(base, p.join(base, spec.dir))) {
     return null;
+  }
   for (final String marker in spec.markers) {
     final String file = p.normalize(p.join(base, marker));
     if (!_plain(file) ||
         !_inside(base, p.dirname(file)) ||
-        _relative(base, file) != marker)
+        _relative(base, file) != marker) {
       return null;
+    }
   }
   return spec;
 }
@@ -144,8 +149,9 @@ class _Args {
 /// Never infer this from a wildcard, a build tag or the directory name.
 /// A source with an unfamiliar package clause stays local too.
 bool _isGoLibrary(String dir, List<String> packages) {
-  if (packages.length > 1 || packages.firstOrNull?.endsWith('/...') == true)
+  if (packages.length > 1 || packages.firstOrNull?.endsWith('/...') == true) {
     return false;
+  }
   final Directory folder = Directory(p.join(dir, packages.firstOrNull ?? '.'));
   if (!folder.existsSync()) return false;
   String? library;
@@ -155,8 +161,9 @@ bool _isGoLibrary(String dir, List<String> packages) {
     if (!name.endsWith('.go') ||
         name.endsWith('_test.go') ||
         name.startsWith('.') ||
-        name.startsWith('_'))
+        name.startsWith('_')) {
       continue;
+    }
     if (entry is! File || (remaining -= entry.lengthSync()) < 0) return false;
     final String text = entry.readAsStringSync();
     // Only plain leading line comments (including build tags). Decline
@@ -167,16 +174,18 @@ bool _isGoLibrary(String dir, List<String> packages) {
     final String? current = clause?[1];
     if (current == null ||
         current == 'main' ||
-        (library != null && library != current))
+        (library != null && library != current)) {
       return false;
+    }
     library = current;
   }
   return library != null;
 }
 
 HeavyToolSpec? _go(String root, String dir, List<String> args, bool checkOnly) {
-  if (args.isEmpty || !kHeavyProjectToolCommands['go']!.contains(args.first))
+  if (args.isEmpty || !kHeavyProjectToolCommands['go']!.contains(args.first)) {
     return null;
+  }
   final String verb = 'go-${args.first}';
   String module = dir;
   while (!p.equals(root, module) &&
@@ -184,12 +193,14 @@ HeavyToolSpec? _go(String root, String dir, List<String> args, bool checkOnly) {
     module = p.dirname(module);
   }
   final String mod = p.join(module, 'go.mod');
-  if (!_plain(mod) || _ancestorHas(root, dir, const <String>{'go.work'}))
+  if (!_plain(mod) || _ancestorHas(root, dir, const <String>{'go.work'})) {
     return null;
+  }
   final String data = _read(mod);
   if (!RegExp(r'^\s*module\s+\S+', multiLine: true).hasMatch(data) ||
-      RegExp(r'^\s*replace\s', multiLine: true).hasMatch(data))
+      RegExp(r'^\s*replace\s', multiLine: true).hasMatch(data)) {
     return null;
+  }
   final _Args rest = _Args(args.sublist(1));
   final List<String> out = <String>[];
   bool discarded = false;
@@ -200,8 +211,9 @@ HeavyToolSpec? _go(String root, String dir, List<String> args, bool checkOnly) {
       final String? file = rest.value(a);
       if (Platform.isWindows
           ? file?.toLowerCase() != 'nul'
-          : file != '/dev/null')
+          : file != '/dev/null') {
         return null;
+      }
       discarded = true;
       continue;
     }
@@ -227,8 +239,12 @@ HeavyToolSpec? _go(String root, String dir, List<String> args, bool checkOnly) {
         : arg;
     if (!_inside(root, p.normalize(p.join(dir, path)))) return null;
   }
-  if (verb == 'go-build' && !checkOnly && !discarded && !_isGoLibrary(dir, out))
+  if (verb == 'go-build' &&
+      !checkOnly &&
+      !discarded &&
+      !_isGoLibrary(dir, out)) {
     return null;
+  }
   return (
     dir: _relative(root, dir),
     verb: verb,
@@ -271,8 +287,9 @@ HeavyToolSpec? _dotnet(
 ) {
   if (args.isEmpty ||
       !kHeavyProjectToolCommands['dotnet']!.contains(args.first) ||
-      (args.first == 'build' && !checkOnly))
+      (args.first == 'build' && !checkOnly)) {
     return null;
+  }
   final String verb = 'dotnet-${args.first}';
   final List<String> options = <String>[];
   final _Args rest = _Args(args.sublist(1));
@@ -291,8 +308,9 @@ HeavyToolSpec? _dotnet(
       final String rel = _slash(a);
       if (rel.split('/').contains('..') ||
           p.isAbsolute(rel) ||
-          rel.contains(':'))
+          rel.contains(':')) {
         return null;
+      }
       target = p.normalize(p.join(dir, rel));
     }
   }
@@ -306,8 +324,9 @@ HeavyToolSpec? _dotnet(
   final String path = _relative(dir, file);
   if (!heavyProjectDotnetFile(path) ||
       !_plain(file) ||
-      !_inside(root, p.dirname(file)))
+      !_inside(root, p.dirname(file))) {
     return null;
+  }
   final Set<String> markers = <String>{_relative(root, file)};
   final String project = _read(file);
   if (path.endsWith('.sln') || path.endsWith('.slnx')) {
@@ -319,8 +338,9 @@ HeavyToolSpec? _dotnet(
       final String child = p.normalize(p.join(p.dirname(file), _slash(m[1]!)));
       if (!p.isWithin(root, child) ||
           !_inside(root, p.dirname(child)) ||
-          !_plain(child))
+          !_plain(child)) {
         return null;
+      }
       markers.add(_relative(root, child));
     }
     if (markers.length < 2) return null;
@@ -331,16 +351,18 @@ HeavyToolSpec? _dotnet(
       'NuGet.Config',
       'NuGet.config',
       'nuget.config',
-    }))
+    })) {
       return null;
+    }
     if (!name.endsWith('proj')) continue;
     final String text = _read(location);
     if (!RegExp(r'<Project\b', caseSensitive: false).hasMatch(text) ||
         RegExp(
           r'(?:net[0-9.]+-(?:windows|ios|macos|android)|WindowsDesktop|<(?:RuntimeIdentifiers?|TargetFrameworkVersion|RestoreSources|UseWPF|UseWindowsForms|UseMaui)\b)',
           caseSensitive: false,
-        ).hasMatch(text))
+        ).hasMatch(text)) {
       return null;
+    }
   }
   return (
     dir: _relative(root, dir),
@@ -363,15 +385,19 @@ HeavyToolSpec? _gradle(
     'local.properties',
     'init.gradle',
     'init.gradle.kts',
-  }))
+  })) {
     return null;
+  }
   final _Args rest = _Args(args);
   final List<String> options = <String>[];
   String? task;
   while (rest.more) {
     final String a = rest.next();
-    if (a == '--no-daemon' || a == '--console=plain' || a == '--no-build-cache')
+    if (a == '--no-daemon' ||
+        a == '--console=plain' ||
+        a == '--no-build-cache') {
       continue;
+    }
     if (a == '--tests' || a == '--warning-mode') {
       if (!rest.more) return null;
       options.add('$a=${rest.next()}');
@@ -396,8 +422,9 @@ HeavyToolSpec? _gradle(
     if (!_plain(file)) continue;
     if (RegExp(
       r'com\.android\.(?:application|library|test|dynamic-feature)\b|org\.jetbrains\.kotlin\.android',
-    ).hasMatch(_read(file)))
+    ).hasMatch(_read(file))) {
       return null;
+    }
     markers.add(_relative(root, file));
   }
   if (markers.isEmpty) return null;
@@ -413,8 +440,9 @@ HeavyToolSpec? _gradle(
         File(jar).lengthSync() == 0 ||
         !_plain(script) ||
         !_plain(props) ||
-        !_inside(root, p.dirname(props)))
+        !_inside(root, p.dirname(props))) {
       return null;
+    }
     if (!heavyProjectWrapper(_read(props))) return null;
     markers.addAll(<String>[
       _relative(root, props),

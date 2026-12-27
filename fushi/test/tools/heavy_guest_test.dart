@@ -486,6 +486,12 @@ void main() {
       },
     );
 
+    test('a pubspec that does not parse is no candidate', () {
+      expect(candidate('dart test'), isNotNull);
+      put('$root/pubspec.yaml', 'name: sample\ndependencies: {a: [\n');
+      expect(candidate('dart test'), isNull);
+    });
+
     test(
       'a Cargo manifest selects its own worktree without leaking its path',
       () {

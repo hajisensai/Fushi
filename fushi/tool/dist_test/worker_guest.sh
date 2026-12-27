@@ -313,8 +313,9 @@ if [ -n "$isolated" ]; then
   work="$scratch/src"
   # An anonymous snapshot contains ordinary files only. Check the actual
   # commit before any checkout or build tool follows a link.
-  git ls-tree -r "$commit" | awk '$1 != "100644" && $1 != "100755" { bad=1 } END { exit bad }' ||
-    lack "unsupported project tree"
+  odd=$(git ls-tree -r "$commit" | awk '$1 != "100644" && $1 != "100755"') ||
+    lack "cannot read the project tree"
+  [ -z "$odd" ] || lack "unsupported project tree"
 fi
 
 # Its tree, by an index of its own. What is ignored stays: target/, the

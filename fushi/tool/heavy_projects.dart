@@ -22,14 +22,16 @@ Future<void> main(List<String> args) async {
       final Object? data = jsonDecode(
         await stdin.transform(utf8.decoder).join(),
       );
-      if (data is! List || data.length > 12)
+      if (data is! List || data.length > 12) {
         throw const FormatException('invalid input');
+      }
       final List<Object?> answers = <Object?>[];
       final List<int> local = <int>[];
       for (int i = 0; i < data.length; i++) {
         final Object? row = data[i];
-        if (row is! Map || row['cwd'] is! String || row['words'] is! List)
+        if (row is! Map || row['cwd'] is! String || row['words'] is! List) {
           continue;
+        }
         final String cwd = row['cwd'] as String;
         if (!Directory(cwd).isAbsolute) continue;
         final List<Object?> words = (row['words'] as List).cast<Object?>();
@@ -85,8 +87,9 @@ Future<void> main(List<String> args) async {
           'later': HeavyProjectChoice.later,
           'reset': HeavyProjectChoice.pending,
         };
-    if (args.length != 2 || !commands.containsKey(args.first))
+    if (args.length != 2 || !commands.containsKey(args.first)) {
       throw const FormatException('usage');
+    }
     final HeavyProjectChoice choice = commands[args.first]!;
     final String code = args.last.toLowerCase();
     if (choice == HeavyProjectChoice.allow) {

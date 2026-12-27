@@ -13,7 +13,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
-import 'package:yaml/yaml.dart' show YamlException, loadYaml;
+import 'package:yaml/yaml.dart' show loadYaml;
 
 import 'bounded_log.dart';
 import 'heavy_commands.dart';
@@ -181,8 +181,9 @@ HeavyGuestTarget? heavyProjectCandidate(
       final String? root = heavyProjectRoot(command, cwd: cwd);
       if (root == null ||
           heavyGuestRepoAt(root) != null ||
-          heavyIsOwnCheckout(root))
+          heavyIsOwnCheckout(root)) {
         return null;
+      }
       final HeavyToolSpec? spec = heavyProjectTool(
         command,
         cwd: cwd,
@@ -196,8 +197,9 @@ HeavyGuestTarget? heavyProjectCandidate(
         projectMarkers: spec.markers,
         outputs: spec.outputs,
       );
-      if (repo == null || !repo.allows(spec.dir, spec.verb, spec.args))
+      if (repo == null || !repo.allows(spec.dir, spec.verb, spec.args)) {
         return null;
+      }
       return HeavyGuestTarget(
         repo: repo,
         root: root,
@@ -214,8 +216,10 @@ HeavyGuestTarget? heavyProjectCandidate(
       return null;
     }
   }
-  if (command.length < 2 || command.first != p.basename(_slash(command.first)))
+  if (command.length < 2 ||
+      command.first != p.basename(_slash(command.first))) {
     return null;
+  }
   final String exe = _exe(command.first);
   final List<String> args = command.sublist(1);
   final List<String>? prefixes = kHeavyProjectCommands[exe];
@@ -224,8 +228,9 @@ HeavyGuestTarget? heavyProjectCandidate(
         final List<String> words = prefix.split(' ');
         return args.length >= words.length &&
             words.indexed.every(((int, String) w) => args[w.$1] == w.$2);
-      }))
+      })) {
     return null;
+  }
   final String family = exe == 'python3' || exe == 'py' ? 'python' : exe;
   final HeavyGuestRepo? repo = heavyGuestRepo('project-$family-$projectId');
   if (repo == null) return null;
@@ -233,14 +238,17 @@ HeavyGuestTarget? heavyProjectCandidate(
     final String? root = heavyProjectRoot(command, cwd: cwd);
     if (root == null ||
         heavyGuestRepoAt(root) != null ||
-        heavyIsOwnCheckout(root))
+        heavyIsOwnCheckout(root)) {
       return null;
+    }
     final String? manifest = exe == 'cargo' ? _manifest(args) : null;
     final String at = manifest == null
         ? p.normalize(p.absolute(cwd))
         : p.dirname(p.normalize(p.join(p.absolute(cwd), _slash(manifest))));
-    if (manifest != null && p.posix.basename(_slash(manifest)) != 'Cargo.toml')
+    if (manifest != null &&
+        p.posix.basename(_slash(manifest)) != 'Cargo.toml') {
       return null;
+    }
     final String rel = _slash(p.relative(at, from: root));
     final HeavyGuestTarget target = HeavyGuestTarget(
       repo: repo,
@@ -253,24 +261,25 @@ HeavyGuestTarget? heavyProjectCandidate(
       environment: const <String, String>{},
     );
     if (operation.here != null ||
-        !repo.allows(target.dir, operation.verb, operation.args))
+        !repo.allows(target.dir, operation.verb, operation.args)) {
       return null;
+    }
     // A junction under one checkout can lead into a different project.
     final String realRoot = Directory(root).resolveSymbolicLinksSync();
     if (!p.equals(
       Directory(at).resolveSymbolicLinksSync(),
       p.join(realRoot, target.dir),
-    ))
+    )) {
       return null;
-    if (!repo.markers.every((String m) => _regularFile('$root/$m')))
+    }
+    if (!repo.markers.every((String m) => _regularFile('$root/$m'))) {
       return null;
+    }
     if (!_projectInputs(target, operation)) return null;
     return target;
   } on FileSystemException {
     return null;
   } on FormatException {
-    return null;
-  } on YamlException {
     return null;
   }
 }
@@ -300,8 +309,9 @@ bool _projectInputs(HeavyGuestTarget t, HeavyGuestCommand op) {
         (String name) =>
             FileSystemEntity.typeSync('$base/$name', followLinks: false) !=
             FileSystemEntityType.notFound,
-      ))
+      )) {
         return true;
+      }
       if (p.equals(root, base)) return false;
       final String parent = p.dirname(base);
       if (parent == base) return true;
@@ -323,8 +333,9 @@ bool _projectInputs(HeavyGuestTarget t, HeavyGuestCommand op) {
             'rust-toolchain.toml',
             '.cargo/config',
             '.cargo/config.toml',
-          ]))
+          ])) {
         return false;
+      }
       for (final String base in <String>{root, dir}) {
         final String manifest = _projectText('$base/Cargo.toml');
         if (RegExp(r'\b(?:git|registry)\s*=').hasMatch(manifest)) return false;
@@ -343,8 +354,9 @@ bool _projectInputs(HeavyGuestTarget t, HeavyGuestCommand op) {
         for (final String f in <String>['src/main.rs', 'src/lib.rs']) {
           final File source = File('$base/$f');
           if (source.existsSync() &&
-              (_platformOnly.hasMatch(_projectText(source.path))))
+              (_platformOnly.hasMatch(_projectText(source.path)))) {
             return false;
+          }
         }
       }
       return true;
@@ -355,14 +367,17 @@ bool _projectInputs(HeavyGuestTarget t, HeavyGuestCommand op) {
             '.fvm/fvm_config.json',
             'pubspec_overrides.yaml',
           ]) ||
-          (op.args.contains('--no-pub') && !_regularFile('$root/pubspec.lock')))
+          (op.args.contains('--no-pub') &&
+              !_regularFile('$root/pubspec.lock'))) {
         return false;
+      }
       for (final String base in <String>{root, dir}) {
         final Object? spec = loadYaml(_projectText('$base/pubspec.yaml'));
         if (spec is! Map<Object?, Object?> ||
             spec['name'] is! String ||
-            (base != root && spec['resolution'] != 'workspace'))
+            (base != root && spec['resolution'] != 'workspace')) {
           return false;
+        }
         for (final String key in <String>[
           'dependencies',
           'dev_dependencies',
@@ -378,8 +393,9 @@ bool _projectInputs(HeavyGuestTarget t, HeavyGuestCommand op) {
                     dep.containsKey('hosted') ||
                     (dep.containsKey('sdk') &&
                         (dep['sdk'] != 'flutter' ||
-                            t.repo.profile != HeavyProjectProfile.flutter))))
+                            t.repo.profile != HeavyProjectProfile.flutter)))) {
               return false;
+            }
           }
         }
       }
@@ -390,14 +406,16 @@ bool _projectInputs(HeavyGuestTarget t, HeavyGuestCommand op) {
         '.nvmrc',
         '.node-version',
         'npm-shrinkwrap.json',
-      ]))
+      ])) {
         return false;
+      }
       final Object? package = jsonDecode(_projectText('$root/package.json'));
       if (package is! Map<String, Object?> ||
           package.containsKey('workspaces') ||
           package.containsKey('os') ||
-          package.containsKey('cpu'))
+          package.containsKey('cpu')) {
         return false;
+      }
       if (t.repo.profile == HeavyProjectProfile.node) {
         return const <String>[
           'dependencies',
@@ -415,21 +433,25 @@ bool _projectInputs(HeavyGuestTarget t, HeavyGuestCommand op) {
       if (scripts is! Map<String, Object?> ||
           scripts.containsKey('pre$task') ||
           scripts.containsKey('post$task') ||
-          scripts[task] is! String)
+          scripts[task] is! String) {
         return false;
+      }
       final List<String> words = (scripts[task]! as String).split(' ');
       if (words.length < 2 ||
           words[0] != 'node' ||
           words[1] != '--test' ||
-          !heavyGuestPortableArgs('node-test', words.sublist(2)))
+          !heavyGuestPortableArgs('node-test', words.sublist(2))) {
         return false;
+      }
       final Object? lock = jsonDecode(_projectText('$root/package-lock.json'));
       if (lock is! Map<String, Object?> ||
-          !const <int>{2, 3}.contains(lock['lockfileVersion']))
+          !const <int>{2, 3}.contains(lock['lockfileVersion'])) {
         return false;
+      }
       final Object? packages = lock['packages'];
-      if (packages is! Map<String, Object?> || !packages.containsKey(''))
+      if (packages is! Map<String, Object?> || !packages.containsKey('')) {
         return false;
+      }
       return packages.entries.every((MapEntry<String, Object?> e) {
         final Object? dep = e.value;
         return dep is Map<String, Object?> &&
@@ -452,8 +474,9 @@ bool _projectInputs(HeavyGuestTarget t, HeavyGuestCommand op) {
         'setup.py',
         'unittest.py',
         'unittest',
-      ]))
+      ])) {
         return false;
+      }
       final String py = _projectText('$root/pyproject.toml');
       return RegExp(r'^\s*\[project\]', multiLine: true).hasMatch(py) &&
           !RegExp(
@@ -854,8 +877,9 @@ bool _isWindowsTest(HeavyGuestTarget t, String name) {
 
 /// Its name in --status and the logs: what is run, and of which checkout.
 String heavyGuestLabel(HeavyGuestTarget t, HeavyGuestCommand cargo) {
-  if (t.repo.profile != null)
+  if (t.repo.profile != null) {
     return '${heavyGuestDisplay(cargo.verb)} (${t.repo.id})';
+  }
   final String what = '${heavyGuestDisplay(cargo.verb)} ${cargo.args.join(' ')}'
       .trim();
   return '${what.length <= 90 ? what : '${what.substring(0, 90)}...'} '
@@ -904,8 +928,9 @@ typedef HeavyGuestRun = ({
 /// What [cargo] builds, whichever tests of it then run: two runs alike in it
 /// use each other's output.
 String heavyGuestBuildKey(HeavyGuestTarget t, HeavyGuestCommand cargo) {
-  if (!cargo.usesCargo)
+  if (!cargo.usesCargo) {
     return jsonEncode(<String>[cargo.verb, t.dir, ...cargo.args]);
+  }
   final int end = cargo.args.indexOf('--');
   final List<String> built = <String>[
     for (final String a in end < 0 ? cargo.args : cargo.args.sublist(0, end))

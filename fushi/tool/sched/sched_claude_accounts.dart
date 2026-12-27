@@ -214,7 +214,7 @@ class SchedClaudeAccounts {
       if (a.until <= now) return null;
       if (a.failure!.at > latest) latest = a.failure!.at;
     }
-    return (atMs: latest, why: 'no Claude account ready (${summary})');
+    return (atMs: latest, why: 'no Claude account ready ($summary)');
   }
 
   String get summary {

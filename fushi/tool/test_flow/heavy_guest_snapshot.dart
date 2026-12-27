@@ -178,8 +178,9 @@ Future<bool> _shareableProperties(
     path,
   ]);
   if (size.exitCode != 0 ||
-      (int.tryParse((size.stdout as String).trim()) ?? 65537) > 65536)
+      (int.tryParse((size.stdout as String).trim()) ?? 65537) > 65536) {
     return false;
+  }
   final ProcessResult blob = await checkout.git(<String>[
     'cat-file',
     'blob',
@@ -237,8 +238,10 @@ Set<String> _generatedOutputs(String root, HeavyGuestRepo repo) {
         RegExp(r'\.gradle(?:\.kts)?$').hasMatch(marker)) {
       checkGradle(dir);
     }
-    if (repo.profile != HeavyProjectProfile.dotnet || !marker.endsWith('proj'))
+    if (repo.profile != HeavyProjectProfile.dotnet ||
+        !marker.endsWith('proj')) {
       continue;
+    }
     final String obj = p.posix.join(dir, 'obj');
     final String asset = '$obj/project.assets.json';
     if (!directory(obj) || !file(asset)) continue;
@@ -252,8 +255,9 @@ Set<String> _generatedOutputs(String root, HeavyGuestRepo repo) {
         !p.equals(
           p.normalize(restore['projectPath'] as String),
           p.normalize(p.join(root, marker)),
-        ))
+        )) {
       continue;
+    }
     outputs.add(obj);
     final String bin = p.posix.join(dir, 'bin');
     if (!directory(bin)) continue;
@@ -267,8 +271,9 @@ Set<String> _generatedOutputs(String root, HeavyGuestRepo repo) {
         if (!RegExp(r'^net[0-9]+\.[0-9]+$').hasMatch(name)) continue;
         final String prefix =
             '$folder/$name/${p.posix.basenameWithoutExtension(marker)}';
-        if (file('$prefix.deps.json') && file('$prefix.dll'))
+        if (file('$prefix.deps.json') && file('$prefix.dll')) {
           outputs.add('$folder/$name');
+        }
       }
     }
   }

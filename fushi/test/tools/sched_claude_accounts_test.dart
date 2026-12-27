@@ -294,8 +294,9 @@ void main() {
           log: (String msg) {
             log.add(msg);
             if (msg.startsWith('asked for') ||
-                msg.startsWith('no cloud machine'))
+                msg.startsWith('no cloud machine')) {
               done.complete();
+            }
           },
         );
         return done.future;
