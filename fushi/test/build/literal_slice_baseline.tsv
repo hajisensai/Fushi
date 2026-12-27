@@ -695,8 +695,6 @@ test/tools/test_source_path_exists_guard_test.dart	1
 test/tools/url_input_keyboard_guard_test.dart	1
 test/tools/voice_hook_ipc_contract_test.dart	7
 test/tools/voice_hook_reader_write_access_guard_test.dart	1
-test/utils/background_keyed_derivation_test.dart	1
-test/utils/collection_exporter_platform_guard_test.dart	1
 test/utils/misc/ios_update_landing_test.dart	1
 test/utils/misc/local_audio_query_offload_test.dart	1
 test/utils/misc/lookup_word_audio_native_route_test.dart	5

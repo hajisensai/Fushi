@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/foundation.dart'
     show FlutterError, FlutterErrorDetails, FlutterExceptionHandler;
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +9,9 @@ import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
 import 'package:fushi_core/fushi_core.dart' show CollectionScrapeMetaRow;
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show parsedEpisodeNumbersOf;
+
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 计算函数在**本 isolate** 里被调用的次数。派生值在后台 isolate 算时，那边改的是
 /// 它自己那份全局变量，这里的计数保持 0——借此证明计算没落在调用方（UI）isolate。
@@ -177,25 +179,34 @@ void main() {
   });
 
   test('源码守卫：视频库卡片 build 不再就地调用解析函数', () {
-    final String page = File(
+    final DartSource page = DartSource.library(
       'lib/src/pages/implementations/home_video_page.dart',
-    ).readAsStringSync();
-    String body(String signature) {
-      final int start = page.indexOf(signature);
-      expect(start, isNonNegative, reason: '找不到 $signature');
-      final int end = page.indexOf('\n  }\n', start);
-      return page.substring(start, end);
+    );
+    void checkLookup(String method, String cache, List<String> forbidden) {
+      final FunctionBody body = page.body(method, owner: '_HomeVideoPageState');
+      for (final String name in forbidden) {
+        expect(
+          callsNamed(body, name),
+          isEmpty,
+          reason: '$method 不应在 UI 线程调用 $name',
+        );
+      }
+      expect(
+        nodesOf<MethodInvocation>(body).any(
+          (MethodInvocation call) =>
+              call.methodName.name == 'lookup' &&
+              receiverOf(call)?.toSource() == cache,
+        ),
+        isTrue,
+        reason: '$method 应读取 $cache.lookup',
+      );
     }
 
-    final String blockMeta = body('FushiSeriesMeta _videoBlockMeta(');
-    expect(blockMeta, isNot(contains('videoSeriesMeta(')));
-    expect(blockMeta, contains('_seriesPlans.lookup('));
-    final String progress = body(
-      '_collectionProgress(CollectionGroup<_VideoSlot> group)',
-    );
-    expect(progress, isNot(contains('collectionMemberEpisodeNumber(')));
-    expect(progress, isNot(contains('parsedEpisodeNumbersOf(')));
-    expect(progress, contains('_episodeNumbers.lookup('));
+    checkLookup('_videoBlockMeta', '_seriesPlans', <String>['videoSeriesMeta']);
+    checkLookup('_collectionProgress', '_episodeNumbers', <String>[
+      'collectionMemberEpisodeNumber',
+      'parsedEpisodeNumbersOf',
+    ]);
   });
 
   test('计算抛错：同批其它键照常出结果，失败键报一次错、同一输入不再派活、换输入重算', () async {
