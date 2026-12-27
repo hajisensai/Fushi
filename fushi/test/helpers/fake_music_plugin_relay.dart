@@ -13,11 +13,15 @@ class FakeMusicPluginRelay extends Fake implements MusicPluginRelay {
   final List<MusicPluginRelayedPlugin> plugins;
   Completer<void>? gate;
 
+  /// [list] 被调了几次（含此刻卡在 [gate] 上的那次）。
+  int listCalls = 0;
+
   @override
   Stream<void> get changes => controller.stream;
 
   @override
   Future<List<MusicPluginRelayedPlugin>> list() async {
+    listCalls++;
     await gate?.future;
     return plugins;
   }
