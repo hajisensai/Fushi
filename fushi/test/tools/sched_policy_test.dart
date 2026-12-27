@@ -407,6 +407,57 @@ void main() {
     );
 
     test(
+      'what the reproduction needs binds other machines only: here the command runs as typed',
+      () {
+        for (final (String profile, String verb, String tool)
+            in <(String, String, String)>[
+              ('python', 'python-unittest', 'python3'),
+              ('node', 'node-test', 'node'),
+              ('npm', 'npm-test', 'node'),
+              ('cargo', 'test', 'cargo'),
+            ]) {
+          final SchedGuestWork w = work(profile, verb);
+          expect(schedWorkNeeds(w), <String>{tool}, reason: verb);
+          final SchedNode here = _local(capabilities: const <String>{});
+          final SchedNode bare = _remote(
+            'cloud-1',
+            cloud: true,
+            capabilities: const <String>{},
+          );
+          final SchedNode fit = _remote(
+            'cloud-1',
+            cloud: true,
+            capabilities: <String>{tool},
+          );
+          String where(List<SchedNode> nodes, SchedJob job) =>
+              schedPlace(_world(nodes, <SchedJob>[job])).single.node;
+          SchedOutlet outlet(List<SchedNode> nodes, SchedJob job) =>
+              schedUnitOutlet(job, job.pending.single, nodes);
+
+          final SchedJob anywhere = build(w);
+          expect(outlet(<SchedNode>[here], anywhere).open, isTrue);
+          expect(where(<SchedNode>[here, bare], anywhere), 'local');
+          expect(where(<SchedNode>[here, fit], anywhere), 'cloud-1');
+          // After a red run there, or with no way out of this machine.
+          final SchedJob only = _job(
+            'here',
+            kind: SchedJobKind.guest,
+            pending: anywhere.pending,
+          );
+          expect(outlet(<SchedNode>[here, fit], only).open, isTrue);
+          expect(where(<SchedNode>[here, fit], only), 'local');
+          final SchedJob away = build(w, local: false);
+          final SchedOutlet none = outlet(<SchedNode>[here, bare], away);
+          expect(none.never, contains('cloud-1: missing $tool'));
+          expect(outlet(<SchedNode>[here, fit], away).open, isTrue);
+          // A test of ours starts the program itself: it needs it here too.
+          final SchedJob ours = _job('ours', pending: anywhere.pending);
+          expect(outlet(<SchedNode>[here], ours).never, contains(tool));
+        }
+      },
+    );
+
+    test(
       'a missing SDK can be prepared on one healthy authorized cloud, never an offline or ordinary node',
       () {
         final SchedJob go = build(work('go', 'go-test'));

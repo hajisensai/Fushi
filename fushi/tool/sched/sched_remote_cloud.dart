@@ -1655,7 +1655,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     if (link.lostFor case final Duration lost) {
       return (
         atMs: now - lost.inMilliseconds,
-        why: link.downWhy,
+        // Not CloudLink.downWhy: that says for how long, another each second.
+        why: 'the cloud machine went silent',
         kind: SchedCloudMiss.unasked,
       );
     }

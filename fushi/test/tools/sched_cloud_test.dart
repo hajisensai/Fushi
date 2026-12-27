@@ -691,6 +691,24 @@ fi
       tree: 't',
     );
 
+    test('没了音讯的原因不随秒数变：同一次失联只算一次掉线变化', () async {
+      // Its first word is fresh however long the mailbox takes here.
+      final DateTime at = DateTime.now();
+      final CloudLink l = link(
+        gone: const Duration(milliseconds: 200),
+        clock: () => at,
+      );
+      final CloudSchedRemote n = over(l, _Machine());
+      await say(end('cloud'), machine(at: at));
+      await l.look();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final SchedCloudMissed first = n.missed!;
+      final String told = l.downWhy;
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      expect(l.downWhy, isNot(told), reason: '给人看的那句照报多久了');
+      expect(n.missed!.why, first.why);
+    });
+
     test('刚启动、还没读过信箱：先看一眼再说机器在不在', () async {
       await say(end('cloud'), machine());
       final _Machine m = _Machine();
