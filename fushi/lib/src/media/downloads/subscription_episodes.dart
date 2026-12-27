@@ -275,45 +275,67 @@ Future<Map<String, SubscriptionSeasonFacts>> loadSubscriptionSeasonFacts(
   FushiDatabase database,
   List<VideoDownloadSubscriptionRow> subscriptions,
 ) async {
-  final Map<String, SubscriptionSeasonFacts> out =
-      <String, SubscriptionSeasonFacts>{};
-  for (final VideoDownloadSubscriptionRow subscription in subscriptions) {
-    if (subscription.mediaKind == 'movie') continue;
-    VideoMetadataWorkRow? work;
-    if ((subscription.metadataProvider, subscription.externalId) case (
-      final String provider,
-      final String externalId,
-    )) {
-      work = await database.getVideoMetadataWorkByProviderIdentity(
-        provider: provider,
-        externalId: externalId,
-      );
-    }
-    if (work == null) {
-      if (subscription.collectionId case final int collectionId) {
-        work = await database.getVideoMetadataWorkByCollection(collectionId);
-      }
-    }
-    if (work == null) continue;
-    final int seasonNumber = subscription.season ?? 1;
-    for (final VideoMetadataSeasonRow season
-        in await database.getVideoMetadataSeasons(work.id)) {
-      if (season.seasonNumber != seasonNumber) continue;
-      out[subscription.subscriptionId] = SubscriptionSeasonFacts(
-        episodeCount: season.episodeCount,
-        episodes: <int, SubscriptionEpisodeFact>{
-          for (final VideoMetadataEpisodeRow episode
-              in await database.getVideoMetadataEpisodes(season.id))
-            episode.episodeNumber: SubscriptionEpisodeFact(
-              airDate: episode.airDate,
-              inLibrary: episode.bookUid != null,
-            ),
-        },
-      );
-      break;
-    }
-  }
-  return out;
+  final List<VideoDownloadSubscriptionRow> series =
+      <VideoDownloadSubscriptionRow>[
+        for (final VideoDownloadSubscriptionRow subscription in subscriptions)
+          if (subscription.mediaKind != 'movie') subscription,
+      ];
+  (String, String)? identityOf(VideoDownloadSubscriptionRow subscription) =>
+      switch ((subscription.metadataProvider, subscription.externalId)) {
+        (final String provider, final String externalId) => (
+          provider,
+          externalId,
+        ),
+        _ => null,
+      };
+  final Map<(String, String), VideoMetadataWorkRow> byIdentity = await database
+      .getVideoMetadataWorksByProviderIdentities(<(String, String)>[
+        for (final VideoDownloadSubscriptionRow subscription in series)
+          ?identityOf(subscription),
+      ]);
+  final Set<int> fallbackCollections = <int>{
+    for (final VideoDownloadSubscriptionRow subscription in series)
+      if (!byIdentity.containsKey(identityOf(subscription)))
+        ?subscription.collectionId,
+  };
+  final Map<int?, VideoMetadataWorkRow> byCollection =
+      <int?, VideoMetadataWorkRow>{
+        if (fallbackCollections.isNotEmpty)
+          for (final VideoMetadataWorkRow work
+              in await database.getVideoMetadataWorksFor(
+                collectionIds: fallbackCollections,
+                bookUids: const <String>[],
+              ))
+            work.collectionId: work,
+      };
+  final Map<String, VideoMetadataWorkRow> works =
+      <String, VideoMetadataWorkRow>{
+        for (final VideoDownloadSubscriptionRow subscription in series)
+          subscription.subscriptionId:
+              ?byIdentity[identityOf(subscription)] ??
+              byCollection[subscription.collectionId],
+      };
+  final Map<int, List<VideoMetadataSeasonEpisodes>> seasons = await database
+      .getVideoMetadataSeasonsWithEpisodesOfWorks(<int>{
+        for (final VideoMetadataWorkRow work in works.values) work.id,
+      });
+  return <String, SubscriptionSeasonFacts>{
+    for (final VideoDownloadSubscriptionRow subscription in series)
+      for (final VideoMetadataSeasonEpisodes stored
+          in seasons[works[subscription.subscriptionId]?.id] ??
+              const <VideoMetadataSeasonEpisodes>[])
+        if (stored.season.seasonNumber == (subscription.season ?? 1))
+          subscription.subscriptionId: SubscriptionSeasonFacts(
+            episodeCount: stored.season.episodeCount,
+            episodes: <int, SubscriptionEpisodeFact>{
+              for (final VideoMetadataEpisodeRow episode in stored.episodes)
+                episode.episodeNumber: SubscriptionEpisodeFact(
+                  airDate: episode.airDate,
+                  inLibrary: episode.bookUid != null,
+                ),
+            },
+          ),
+  };
 }
 
 /// 全部订阅跟踪到的集，按订阅分组；随表变化重发。只读。

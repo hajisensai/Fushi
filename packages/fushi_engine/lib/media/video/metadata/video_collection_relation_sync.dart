@@ -89,7 +89,7 @@ final class VideoRelationOwner {
 /// 用 [related]（[source] 这个源给出的完整关系列表）整体替换起点 [owner] 来自该源
 /// 的关系行。返回写入的行数。
 ///
-/// - 目标按外部 id 反查本机作品（[FushiDatabase.getVideoMetadataWorkByProviderIdentity]），
+/// - 目标按外部 id 反查本机作品（[FushiDatabase.getVideoMetadataWorksByProviderIdentities]），
 ///   命中就按它的归属填 `targetCollectionId` / `targetBookUid`（已绑定）；指回
 ///   自己的跳过；TMDB 的电影与剧集 id 不同命名空间，`tmdb` 关系只认电影作品；
 /// - 本轮反查不到、但旧行已绑定（用户手动绑过 / 之前反查到过）的保留旧绑定；
@@ -109,16 +109,17 @@ Future<int> syncScrapedCollectionRelations(
         for (final CollectionRelationRow r in existing)
           if (r.source == source) r.subjectId: VideoRelationOwner.targetOf(r),
       };
+  final Map<(String, String), VideoMetadataWorkRow> works = await db
+      .getVideoMetadataWorksByProviderIdentities(<(String, String)>[
+        for (final VideoRelatedWork r in related)
+          if (r.provider == source) (source, r.externalId),
+      ]);
   final List<CollectionRelationsCompanion> rows =
       <CollectionRelationsCompanion>[];
   final Set<String> seen = <String>{};
   for (final VideoRelatedWork r in related) {
     if (r.provider != source || !seen.add(r.externalId)) continue;
-    VideoMetadataWorkRow? target = await db
-        .getVideoMetadataWorkByProviderIdentity(
-          provider: source,
-          externalId: r.externalId,
-        );
+    VideoMetadataWorkRow? target = works[(source, r.externalId)];
     if (source == 'tmdb' && target != null && target.mediaType != 'movie') {
       target = null;
     }
