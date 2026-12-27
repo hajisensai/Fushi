@@ -244,10 +244,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
       // Capture before the Flutter menu takes focus. Favorite must consume
       // this immutable selection, never a later WebView selection or lookup cache.
-      final int favoriteSection = _lookupSectionIndex;
-      final ReaderSelectionData? favoriteSelection =
+      final int bodySection = _currentChapter;
+      final ReaderSelectionData? nativeSelection =
           await _fillLookupStateFromNativeSelection();
       if (!mounted) return;
+      final ReaderMenuSelection? favoriteSelection = nativeSelection == null
+          ? null
+          : _menuSelectionFor(nativeSelection, bodySection);
 
       // A native WebView2 popup surface is above Flutter routes on Windows. Move
       // it back to the warm slot before opening the Flutter context menu; pruning
@@ -281,8 +284,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             icon: FushiIcons.star,
             label: t.action_favorite,
           ),
-          if (_session.uid != null &&
-              favoriteSelection?.normalizedOffset != null)
+          if (_session.uid != null && favoriteSelection?.offset != null)
             FushiPopupMenuItem<String>(
               value: 'annotate',
               icon: FushiIcons.edit,
@@ -343,7 +345,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           return;
         case 'annotate':
           if (favoriteSelection != null) {
-            await _annotateSelection(favoriteSelection, favoriteSection);
+            await _annotateSelection(favoriteSelection);
           }
           return;
         case 'favorite':
@@ -354,10 +356,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             );
             return;
           }
-          await _toggleFavoriteSentence(
-            selection: favoriteSelection,
-            selectionSection: favoriteSection,
-          );
+          await _toggleFavoriteSentence(selection: favoriteSelection);
           await _clearReaderAppSelection();
           return;
         case 'export':
@@ -398,16 +397,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // BUG-1236：这里必须是非模态 OverlayEntry。showMenu 会 push 带全屏
     // ModalBarrier 的 PopupRoute，菜单在场时 WebView 里的选区手柄收不到触摸。
     _selection.showActionBar(
-      data,
-      sectionIndex: _lookupSectionIndex,
+      _menuSelectionFor(data, _currentChapter),
       overlay: () => Overlay.maybeOf(context),
       builder: _buildSelectionActionBar,
     );
   }
 
   Widget _buildSelectionActionBar(BuildContext overlayContext) {
-    final ReaderSelectionData? data = _selection.actionBarData;
-    if (data == null) return const SizedBox.shrink();
+    final ReaderMenuSelection? selection = _selection.actionBarSelection;
+    if (selection == null) return const SizedBox.shrink();
+    final ReaderSelectionData data = selection.data;
 
     final RenderBox? overlayBox =
         Overlay.of(overlayContext).context.findRenderObject() as RenderBox?;
@@ -485,7 +484,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       if (isAndroidPlatform)
         item(FushiIcons.travelExplore, t.selection_web_search, 'webSearch'),
       item(FushiIcons.star, t.action_favorite, 'favorite'),
-      if (_session.uid != null)
+      if (_session.uid != null && selection.canAnnotateInActionBar)
         item(FushiIcons.edit, t.reader_annotation_add, 'annotate'),
       // 反馈 C9wcnKaPq_：触屏的「跳到这句播放」入口（鼠标走中键）。排在「收藏」后、
       // 「导出片段」前；操作条按宽度降级时前 3 颗常驻不受影响。
@@ -547,11 +546,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   Future<void> _runSelectionAction(String action) async {
-    final ({ReaderSelectionData data, int? sectionIndex})? taken = _selection
-        .takeActionBar();
+    final ReaderMenuSelection? taken = _selection.takeActionBar();
     if (taken == null) return;
     final ReaderSelectionData data = taken.data;
-    final int? selectionSection = taken.sectionIndex;
     if (!mounted) return;
     switch (action) {
       case 'search':
@@ -597,16 +594,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
         await _clearReaderAppSelection();
         return;
       case 'annotate':
-        await _annotateSelection(
-          data,
-          selectionSection ?? _favoriteSectionIndex,
-        );
+        await _annotateSelection(taken);
         return;
       case 'favorite':
-        await _toggleFavoriteSentence(
-          selection: data,
-          selectionSection: selectionSection,
-        );
+        await _toggleFavoriteSentence(selection: taken);
         await _clearReaderAppSelection();
         return;
       case 'playFromSentence':
@@ -723,6 +714,35 @@ extension _ReaderChrome on _ReaderFushiPageState {
         : null;
     cue ??= _audioCues.srtCueForSentence(data.sentence, _currentChapter);
     return cue;
+  }
+
+  /// BUG-6394：在菜单接管选区前确定位置。歌词文档与正文可以不在同一章。
+  ReaderMenuSelection _menuSelectionFor(
+    ReaderSelectionData data,
+    int bodySection,
+  ) {
+    final LyricsSelectionRows? rows = data.lyricsRows;
+    if (!_lyrics.mode && rows == null) {
+      return ReaderMenuSelection.body(data, bodySection);
+    }
+    final EpubBook? book = _session.book;
+    if (rows == null || book == null || !_lyrics.mode) {
+      return ReaderMenuSelection.lyrics(data, null);
+    }
+    return ReaderMenuSelection.lyrics(
+      data,
+      resolveLyricsStudySelection(
+        rows: rows,
+        window: _lyrics.cueList,
+        text: data.text,
+        mapFor: (int section) => section >= 0 && section < book.chapters.length
+            ? _chapterTextMapFor(section)
+            : null,
+        chapterOf: (AudioCue cue) =>
+            _audioCues.srtChapterOf(cue.sentenceIndex) ??
+            _chapterIndexForCue(cue),
+      ),
+    );
   }
 
   /// 歌词页选区盖住的 cue；不在歌词模式 / payload 不带行信息时为 null。
@@ -4458,13 +4478,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   // ── Popup Audio Controls ───────────────────────────────────────────
 
+  /// 第 [section] 章的收藏变了，重画歌词页与正文上的标记。正文只画给 [_controller]
+  /// 装着的那一章（[_currentChapter]，读完库再核对）：歌词模式下收藏的句子、查词的 cue
+  /// 都可以在别的章，把那一章的收藏下发过去会清掉正文原有的高亮。
+  ///
   /// [freshId]：刚收藏的那条，笔触样式下给它放一次落笔动画（只有收藏动作传）。
   Future<void> _refreshSectionHighlights(int section, {String? freshId}) async {
     if (_controller == null) return;
     if (_lyrics.mode) await _applyLyricsFavorites();
     final List<FavoriteSentence> chapterFavs = await _mining
         .favoritesForSection(section);
-    if (!mounted || _controller == null || section != _lookupSectionIndex) {
+    if (!mounted || _controller == null || section != _currentChapter) {
       return;
     }
     await HighlightBridge.applyHighlights(
@@ -4479,14 +4503,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  Future<void> _annotateSelection(
-    ReaderSelectionData selection,
-    int section,
-  ) async {
+  Future<void> _annotateSelection(ReaderMenuSelection selection) async {
     final String? uid = _session.uid;
-    final int? offset = selection.normalizedOffset;
-    final String excerpt = selection.text.trim();
-    if (uid == null || offset == null || offset < 0 || excerpt.isEmpty) {
+    final int? section = selection.sectionIndex;
+    final int? offset = selection.offset;
+    final String excerpt = selection.data.text.trim();
+    if (uid == null ||
+        section == null ||
+        offset == null ||
+        offset < 0 ||
+        excerpt.isEmpty) {
       FushiToast.show(
         msg: t.no_sentence_selected,
         severity: ToastSeverity.error,
@@ -4521,13 +4547,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  Future<void> _toggleFavoriteSentence({
-    ReaderSelectionData? selection,
-    int? selectionSection,
-  }) async {
+  Future<void> _toggleFavoriteSentence({ReaderMenuSelection? selection}) async {
     if (_controller == null || _session.book == null) return;
     final String sentence =
-        selection?.text ??
+        selection?.data.text ??
         appModel.currentMediaSource?.currentSentence.text ??
         '';
     if (sentence.isEmpty) {
@@ -4538,19 +4561,25 @@ extension _ReaderChrome on _ReaderFushiPageState {
       return;
     }
 
-    final int section = selectionSection ?? _favoriteSectionIndex;
+    final int? section = selection == null
+        ? _favoriteSectionIndex
+        : selection.sectionIndex;
     final sentenceRange = selection != null
-        ? (selection.normalizedOffset != null &&
-                  selection.normalizedLength != null
-              ? (
-                  offset: selection.normalizedOffset!,
-                  length: selection.normalizedLength!,
-                )
+        ? (selection.offset != null && selection.length != null
+              ? (offset: selection.offset!, length: selection.length!)
               : null)
         : _selection.studySpan;
     final FavoriteSentenceRepository repo = FavoriteSentenceRepository(
       appModel.database,
     );
+    Future<void> refreshHighlights({String? freshId}) async {
+      if (!mounted) return;
+      if (section != null) {
+        await _refreshSectionHighlights(section, freshId: freshId);
+      } else if (_lyrics.mode) {
+        await _applyLyricsFavorites();
+      }
+    }
 
     // Resolve identity for this action; cached lookup favorite state can belong
     // to another sentence, including when a right-click selection is used.
@@ -4564,9 +4593,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       await repo.removeById(matchedId);
       _mining.invalidateFavorites();
       _rebuild(() => _mining.currentSentenceFavorited = false);
-      if (mounted) {
-        await _refreshSectionHighlights(section);
-      }
+      await refreshHighlights();
       FushiToast.show(msg: t.favorite_removed, severity: ToastSeverity.success);
       return;
     }
@@ -4579,10 +4606,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final FavoriteSentence fav = FavoriteSentence(
       text: sentence,
       bookTitle: _session.book!.title,
-      chapterLabel: _currentChapterLabelFor(
-        section,
-        charOffset: sentenceRange?.offset,
-      ),
+      chapterLabel: section == null
+          ? null
+          : _currentChapterLabelFor(section, charOffset: sentenceRange?.offset),
       createdAt: DateTime.now(),
       bookKey: widget.bookKey,
       sectionIndex: section,
@@ -4599,9 +4625,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     await repo.add(fav);
     _mining.invalidateFavorites();
     _rebuild(() => _mining.currentSentenceFavorited = true);
-    if (mounted) {
-      await _refreshSectionHighlights(section, freshId: fav.id);
-    }
+    await refreshHighlights(freshId: fav.id);
     FushiToast.show(msg: t.favorite_added, severity: ToastSeverity.success);
   }
 

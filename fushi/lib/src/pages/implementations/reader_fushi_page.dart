@@ -4650,9 +4650,10 @@ $liveConfigJs
 
   Future<void> _applyChapterHighlights() async {
     if (_controller == null) return;
+    final int section = _currentChapter;
     final List<FavoriteSentence> chapterFavs = await _mining
-        .favoritesForSection(_currentChapter);
-    if (!mounted || _controller == null) return;
+        .favoritesForSection(section);
+    if (!mounted || _controller == null || section != _currentChapter) return;
     if (chapterFavs.isEmpty) return;
     await _controller!.evaluateJavascript(
       source: _chapterHighlightsScript(chapterFavs),
