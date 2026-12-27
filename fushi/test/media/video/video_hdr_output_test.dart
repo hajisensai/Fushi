@@ -210,11 +210,11 @@ void main() {
       restore,
       contains('for (final VoidCallback read in _playbackPrefReaders.values)'),
     );
-    final int table = src.indexOf('_playbackPrefReaders =');
-    expect(table, greaterThanOrEqualTo(0));
     expect(
-      src.substring(table, src.indexOf('};', table)),
-      contains("'video_fit_mode': () => _videoFitMode = _prefs.videoFitMode"),
+      DartSource.file('lib/src/pages/implementations/video_fushi_page.dart')
+          .initializer('_playbackPrefReaders', owner: '_VideoFushiPageState')
+          .toSource(),
+      contains("'video_fit_mode' : () => _videoFitMode = _prefs.videoFitMode"),
     );
     expect(
       containsIdentifierCall(
