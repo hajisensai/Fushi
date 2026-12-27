@@ -1,3 +1,5 @@
+import 'package:fushi/src/media/audiobook/live_transcript.dart';
+import 'package:fushi/src/media/audiobook/live_transcript_reader.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -99,6 +101,16 @@ class AudiobookTranscribeTasksSection extends ConsumerWidget {
         status: audiobookTranscribeJobStatusLabel(job, compact: true),
         subtitle: t.audiobook_transcribe_task_subtitle,
         progress: progress,
+        quickAction: switch (LiveTranscript.forJob(job)) {
+          final LiveTranscript live when live.count > 0 =>
+            DownloadTaskQuickAction(
+              key: ValueKey<String>('$id-read'),
+              icon: FushiIcons.books,
+              tooltip: t.audiobook_transcribe_read,
+              onPressed: () => showLiveTranscript(context, live),
+            ),
+          _ => null,
+        },
         summary: _buildSummary(job),
         tone: switch (job.status) {
           AudiobookTranscribeJobStatus.queued => DownloadTaskTone.neutral,

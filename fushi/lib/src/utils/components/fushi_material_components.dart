@@ -579,7 +579,8 @@ enum FushiListDensity { standard, compact }
 
 /// 选中态高亮形状：fill = 满宽方角（平铺列表），pill = 内缩圆角（导航列表），
 /// tonalPill = 形状同 pill、底色一律用柔和的 secondaryContainer（紧挨着正文长时间
-/// 停留的列表：强调色实底太抢眼）。
+/// 停留的列表：强调色实底太抢眼），对话框里也铺：选中的是「现在到了哪一行」，不是
+/// 菜单式单选，不改成行尾对勾。
 enum FushiListItemSelectedShape { fill, pill, tonalPill }
 
 /// 行所在的「分段卡」（每行自成一张圆角卡，见 `AdaptiveSettingsSection` 的 MD3
@@ -907,7 +908,8 @@ class _FushiListItemState extends State<FushiListItem> {
   /// secondaryLabel。选中按列表性质分两种（与设置侧栏 / 菜单同一口径）：
   /// - 导航型（[FushiListItemSelectedShape.pill]，不在对话框里）= 强调色实底 +
   ///   onAccent 图标 / 文字，圆角桌面 8 / 移动 12；
-  ///   [FushiListItemSelectedShape.tonalPill] 同形，底 / 字换成 secondaryContainer 一对；
+  ///   [FushiListItemSelectedShape.tonalPill] 同形，底 / 字换成 secondaryContainer 一对，
+  ///   在对话框里也是这一种；
   /// - 选择型（平铺列表、对话框里的单选）= 不铺底、不加粗，行尾强调色对勾
   ///   （调用点没给 trailing 时自动补 [FushiAppleCheckmark]，给了就把它染成
   ///   强调色）。
@@ -921,11 +923,11 @@ class _FushiListItemState extends State<FushiListItem> {
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final bool compact = widget.density == FushiListDensity.compact;
     final bool inDialog = FushiDialogScope.of(context);
-    final bool navSelected = widget.selected && pill && !inDialog;
-    final bool checkSelected = widget.selected && !navSelected;
-    // 导航型选中行上的前景一律 onAccent（强调色实底上的反色）。
     final bool tonal =
         widget.selectedShape == FushiListItemSelectedShape.tonalPill;
+    final bool navSelected = widget.selected && (tonal || (pill && !inDialog));
+    final bool checkSelected = widget.selected && !navSelected;
+    // 导航型选中行上的前景一律 onAccent（强调色实底上的反色）。
     final Color? navForeground = !navSelected
         ? null
         : tonal

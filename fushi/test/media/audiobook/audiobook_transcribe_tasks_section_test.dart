@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:fushi/src/media/audiobook/live_transcript.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,6 +26,10 @@ class _HangingTranscriber implements AudiobookTranscriber {
     onProgress,
     required AudiobookTranscribeCancelToken cancel,
   }) {
+    LiveTranscript.jobs[job] = LiveTranscript(
+      job.audioPaths,
+      (int _) => throw StateError('unexpected read'),
+    )..update(1);
     onProgress(AudiobookTranscribeJobPhase.transcribing, 0.42);
     final Completer<String> c = Completer<String>();
     cancel.onCancel(() {
@@ -230,6 +235,12 @@ void main() {
     await tester.tap(find.text('Running'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    expect(
+      find.byKey(
+        ValueKey<String>('audiobook-transcribe:${queue.jobs.first.id}-read'),
+      ),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const ValueKey<String>('asr-pipeline-stage-2-active')),
       findsOneWidget,

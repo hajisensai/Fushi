@@ -294,6 +294,12 @@ abstract final class PlaybackPlaySites {
         '会话把控制器的句子变化转给阅读器（文字领读按屏续播）',
       ),
       Allowance(
+        'fushi/lib/src/media/audiobook/live_transcript_reader.dart',
+        justAudioPlay,
+        2,
+        '边听边读窗口的播放键与点句跳播（用户点）',
+      ),
+      Allowance(
         'fushi/lib/src/media/audiobook/now_listening_mini_bar.dart',
         audiobookToggle,
         1,
