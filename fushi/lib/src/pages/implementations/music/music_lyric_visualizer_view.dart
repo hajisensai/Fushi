@@ -360,9 +360,12 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
   Widget build(BuildContext context) {
     final LyricVisualizerEntry entry = lyricVisualizerEntryOf(widget.mode);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final TextStyle textStyle = DefaultTextStyle.of(
-      context,
-    ).style.merge(widget.contentFont?.style);
+    final TextStyle hostStyle = DefaultTextStyle.of(context).style;
+    final LyricVisualizerFont hostFont =
+        widget.contentFont ?? LyricVisualizerFont.ofStyle(hostStyle);
+    final TextStyle textStyle = hostFont.applyWeight(
+      hostStyle.merge(hostFont.style),
+    );
     // 宿主让场景铺满整窗（含桌面顶栏拖动条 / 系统安全区）；浮在场景上的
     // 控件与字幕按安全区内缩，免得压到窗口按钮 / 刘海。
     final EdgeInsets safe = MediaQuery.paddingOf(context);
@@ -413,7 +416,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         lockedIllustrations: widget.lockedIllustrations,
         agentImages: widget.agentImages,
         agentMembers: widget.agentMembers,
-        hostFont: LyricVisualizerFont.ofStyle(textStyle),
+        hostFont: hostFont,
         onOpenIllustration: widget.onOpenIllustration,
         onOpenPicture: widget.interactive ? _openPicture : null,
         onLookup: widget.onLookup == null ? null : _lookup,
@@ -473,10 +476,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
       );
     }
     // 用控件排字的样式与字幕继承这里；自己画字的取 [LyricVisualizerContext.font]，同一份。
-    body = DefaultTextStyle.merge(
-      style: widget.contentFont?.style,
-      child: body,
-    );
+    body = DefaultTextStyle.merge(style: textStyle, child: body);
     if (!widget.interactive) return IgnorePointer(child: body);
     final Widget bar = _HoverBar(
       label: entry.label(),

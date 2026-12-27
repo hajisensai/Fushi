@@ -872,12 +872,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                   const <Map<String, dynamic>>[])
             if (scope.admitsEntry(font)) font,
         ]);
-    return LyricVisualizerFont.ofChain(
-      contentFontFamilies(
-        languageTag: language,
-        platform: defaultTargetPlatform,
-        customFamilies: families,
-      ),
+    return LyricVisualizerFont.ofContent(
+      languageTag: language,
+      platform: defaultTargetPlatform,
+      coverage: await SystemFontCatalog.ensureCoverage(),
+      customFamilies: families,
     );
   }
 
