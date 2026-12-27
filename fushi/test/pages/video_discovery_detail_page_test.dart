@@ -4,9 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
-import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiCard;
 import '../helpers/glass_unwrap.dart';
 
 VideoDiscoveryItem _item(String id, String title) {
@@ -32,28 +32,22 @@ Widget _harness(VideoDiscoveryDetailPage page) {
   );
 }
 
-/// hero 里的作品名。重设计外壳（PR #3397 海报面板版式）下页头大字标题
-/// （`fushi-masthead-title-*`）也画同一个名字，故把查找收窄到 hero 本体。
-Finder _heroTitle(String title) => find.descendant(
-  of: find.byType(MediaPosterDetailHero),
-  matching: find.text(title),
-);
-
-/// 次按钮的文案：紧凑 hero 下是图标钮（文案进 tooltip），海报面板 hero 宽度
-/// 够时是带字 tonal 按钮（文案是按钮上的 Text）。两种版式都只认一处。
-Finder _secondaryActionLabel(String label) => find.byWidgetPredicate(
+/// 正文里的作品名（页头滚动后也会淡入同一个名字，收窄到正文那一处）。
+Finder _heroTitle(String title) => find.byWidgetPredicate(
   (Widget w) =>
-      (w is Tooltip && w.message == label) || (w is Text && w.data == label),
+      w is Text &&
+      w.key == const ValueKey<String>('video-discovery-detail-title') &&
+      w.data == title,
 );
 
-/// 次按钮（[FushiIconButtonControl] 图标钮或 [FushiFilledButton] 带字钮）的
-/// 点按回调——null = 禁用。
-VoidCallback? _secondaryOnPressed(WidgetTester tester, Key key) {
-  final Widget w = tester.widget(find.byKey(key));
-  if (w is FushiIconButtonControl) return w.onPressed;
-  if (w is FushiFilledButton) return w.onPressed;
-  fail('未知的次按钮类型：${w.runtimeType}');
-}
+Finder _secondaryActionLabel(String label) => find.text(label);
+
+/// 海报下平铺的次要动作的点按回调——null = 禁用。
+VoidCallback? _secondaryOnPressed(WidgetTester tester, Key key) => tester
+    .widget<FushiCard>(
+      find.descendant(of: find.byKey(key), matching: find.byType(FushiCard)),
+    )
+    .onTap;
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));
@@ -120,8 +114,7 @@ void main() {
     );
     expect(find.text('字幕处理中'), findsOneWidget);
     expect(statusWatches, 1);
-    // 已订阅：订阅次按钮换成「管理订阅」（紧凑 hero 进 tooltip，海报面板 hero
-    // 是按钮文案）。
+    // 已订阅：订阅换成「管理订阅」。
     expect(
       _secondaryActionLabel(t.video_discovery_subscription_manage),
       findsOneWidget,
@@ -212,8 +205,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    // M3E 详情骨架：「找资源」是主按钮（filled）；字幕 / 订阅是 tonal 次按钮
-    // （紧凑 hero 为图标钮，海报面板 hero 为带字钮）。
+    // 「找资源」是主按钮（filled）；字幕 / 订阅是海报下平铺的图标文字动作。
     final FilledButton resource = tester.widget<FilledButton>(
       glassUnwrap<FilledButton>(
         find.byKey(const ValueKey<String>('video-discovery-search-resource')),
@@ -275,11 +267,16 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey<String>('video-discovery-search-subtitle')),
+      find.byKey(const ValueKey<String>('video-discovery-subscribe')),
       findsOneWidget,
     );
+    // 窄窗只平铺两颗主按钮，字幕在页头「⋯」里。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('video-discovery-detail-more')),
+    );
+    await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey<String>('video-discovery-subscribe')),
+      find.byKey(const ValueKey<String>('video-discovery-search-subtitle')),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);

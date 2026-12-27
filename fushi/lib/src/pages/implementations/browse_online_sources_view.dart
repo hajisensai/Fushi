@@ -33,10 +33,38 @@ String onlineSourcesDomainLabel(OnlineSourceKind domain) => switch (domain) {
   OnlineSourceKind.anime => t.nav_video,
 };
 
-/// push [domain] 的扩展仓库管理（与扩展目录同一组组件的仓库形态）。
+/// 宿主自己就能在 来源 / 扩展目录 / 仓库 之间切换（「浏览 › 在线源」的左栏）：挂在正文
+/// 外面，正文里「去扩展」「去仓库」的动作就地切节，不再 push 一页一模一样的内容。
+class OnlineSourcesSectionScope extends InheritedWidget {
+  const OnlineSourcesSectionScope({
+    required this.onSelect,
+    required super.child,
+    super.key,
+  });
+
+  final ValueChanged<OnlineSourcesSection> onSelect;
+
+  /// 动作触发时读一次，不建立依赖。
+  static ValueChanged<OnlineSourcesSection>? maybeOf(BuildContext context) =>
+      context
+          .getInheritedWidgetOfExactType<OnlineSourcesSectionScope>()
+          ?.onSelect;
+
+  @override
+  bool updateShouldNotify(OnlineSourcesSectionScope oldWidget) => false;
+}
+
+/// 打开 [domain] 的扩展仓库管理（与扩展目录同一组组件的仓库形态）：宿主能就地切节
+/// （[OnlineSourcesSectionScope]）就切，否则 push 一页。
 ///
 /// 「浏览 › 扩展」与各库页「扩展」子标签的「仓库」动作共用这一处。
 void openOnlineSourceStores(BuildContext context, OnlineSourceKind domain) {
+  final ValueChanged<OnlineSourcesSection>? select =
+      OnlineSourcesSectionScope.maybeOf(context);
+  if (select != null) {
+    select(OnlineSourcesSection.stores);
+    return;
+  }
   Navigator.of(context).push(
     adaptivePageRoute<void>(
       context: context,
@@ -55,9 +83,16 @@ void openOnlineSourceStores(BuildContext context, OnlineSourceKind domain) {
 
 /// 从「来源」空态去 [domain] 的「扩展」。
 ///
-/// 在库页壳里（壳声明了「扩展」视图）就地切过去，与库页顶栏点「扩展」等价；
-/// 不在壳里（浏览模块、被单独 push 的来源页）push 一页扩展目录，不留死按钮。
+/// 在浏览模块（[OnlineSourcesSectionScope]）或库页壳里（壳声明了「扩展」视图）就地切
+/// 过去，与左栏 / 库页顶栏点「扩展」等价；都不在（被单独 push 的来源页）时 push 一页
+/// 扩展目录，不留死按钮。
 void openOnlineSourceExtensions(BuildContext context, OnlineSourceKind domain) {
+  final ValueChanged<OnlineSourcesSection>? selectSection =
+      OnlineSourcesSectionScope.maybeOf(context);
+  if (selectSection != null) {
+    selectSection(OnlineSourcesSection.extensions);
+    return;
+  }
   final VoidCallback? select = MediaLibraryShellScope.maybeOf(
     context,
   )?.actionFor(MediaLibraryViewKind.extensions);
@@ -146,17 +181,7 @@ class _BrowseOnlineSourcesViewState
       ? _appModel.onlineSourcesHost.novelSourceHost
       : null;
 
-  Widget _hint(String text) => SliverToBoxAdapter(
-    child: Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Text(text, style: Theme.of(context).textTheme.bodySmall),
-    ),
-  );
-
   List<Widget> _videoSlivers(MihonExtensionHost manager) => <Widget>[
-    // 仓库页顶部自带信任提示，不再叠这段域说明。
-    if (widget.section != OnlineSourcesSection.stores)
-      _hint(t.video_online_sources_hint),
     mihonPagesFeature.required.animeSourcesSliver(
       section: widget.section,
       host: manager,
@@ -164,9 +189,6 @@ class _BrowseOnlineSourcesViewState
   ];
 
   List<Widget> _novelSlivers(OnlineNovelHost host) => <Widget>[
-    // 仓库页顶部自带信任提示，不再叠这段域说明。
-    if (widget.section != OnlineSourcesSection.stores)
-      _hint(t.novel_online_sources_hint),
     if (widget.section == OnlineSourcesSection.sources)
       onlineNovelFeature.required.installedSourcesSliver(
         context,
@@ -178,7 +200,9 @@ class _BrowseOnlineSourcesViewState
       onlineNovelFeature.required.extensionsSliver(
         host: host,
         stores: widget.section == OnlineSourcesSection.stores,
-        onOpenStores: widget.section == OnlineSourcesSection.extensions
+        onOpenStores:
+            widget.section == OnlineSourcesSection.extensions &&
+                OnlineSourcesSectionScope.maybeOf(context) == null
             ? () => openOnlineSourceStores(context, OnlineSourceKind.novel)
             : null,
       ),

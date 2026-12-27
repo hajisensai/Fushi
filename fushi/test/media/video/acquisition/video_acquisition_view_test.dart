@@ -178,6 +178,56 @@ void main() {
       'x://y',
     );
   });
+
+  test('已定下的条件：只投影状态里有的，JSON 往返无损；旧 host 不带时为 null', () {
+    expect(
+      projectVideoAcquisitionView(const VideoAcquisitionState()).selection,
+      isNull,
+    );
+    final VideoAcquisitionView view = roundTrip(
+      projectVideoAcquisitionView(
+        VideoAcquisitionState(
+          stage: VideoAcquisitionStage.awaitingResourceConfirm,
+          chosenItem: _item(),
+          workCandidates: <VideoDiscoveryItem>[_item()],
+          slots: const VideoAcquisitionSlots(
+            mode: VideoAcquisitionMode.subscribe,
+            quality: VideoAcquisitionQuality.p1080,
+            subtitleLanguage: 'ja',
+            targetSourceId: 7,
+          ),
+          transcript: const <VideoAcquisitionMessage>[
+            VideoAcquisitionAssistantMessage(
+              VideoAcquisitionSay(VideoAcquisitionSayKind.question),
+              question: VideoAcquisitionQuestion(
+                slot: VideoAcquisitionSlot.targetSource,
+                options: <VideoAcquisitionOption>[
+                  VideoAcquisitionOption(id: '6', label: 'Movies'),
+                  VideoAcquisitionOption(id: '7', label: 'Anime'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    final VideoAcquisitionSelectionView selection = view.selection!;
+    expect(selection.title, 'Show');
+    expect(selection.mode, VideoAcquisitionMode.subscribe);
+    expect(selection.quality, '1080p');
+    expect(selection.subtitleLanguage, 'ja');
+    expect(selection.targetLabel, 'Anime');
+    expect(selection.releaseGroup, isNull);
+    expect(selection.bytesPerEpisode, isNull);
+    expect(view.workCandidatePosters, <String?>[null]);
+
+    final Map<String, Object?> old = view.toJson()
+      ..remove('selection')
+      ..remove('workCandidatePosters');
+    final VideoAcquisitionView fromOldHost = VideoAcquisitionView.fromJson(old);
+    expect(fromOldHost.selection, isNull);
+    expect(fromOldHost.workCandidatePosters, isEmpty);
+  });
 }
 
 VideoDiscoveryItem _item() => VideoDiscoveryItem(

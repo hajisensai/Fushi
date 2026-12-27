@@ -93,9 +93,9 @@ void main() {
       reason: '目录条目必须无条件保留',
     );
     // 换筛选不得重新发起请求。
-    final int start = page.indexOf('Widget? _buildHeaderLeading()');
+    final int start = page.indexOf('Widget _buildFilterRow(');
     expect(start, greaterThanOrEqualTo(0));
-    final int end = page.indexOf('/// 目录下钻面包屑', start);
+    final int end = page.indexOf('/// 面包屑：', start);
     expect(end, greaterThan(start));
     final String body = page.substring(start, end);
     expect(body.contains('setState(() => _gameTypeFilter = f)'), isTrue);

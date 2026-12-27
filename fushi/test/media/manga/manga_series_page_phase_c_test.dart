@@ -10,7 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/online_sources_host.dart';
-import 'package:fushi/src/media/detail/media_detail_kit.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/media/download_tasks/manga_download_tasks_section.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
@@ -332,15 +332,11 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-/// 作品页 hero 的「⋯」更多操作（M3E 详情骨架：原 AppBar 动作、自动识别、
-/// 识别全部已下载都在这里）。
-const ValueKey<String> _moreKey = ValueKey<String>('online_work_more');
-
 /// 某一章行尾的溢出菜单按钮。
 Finder _chapterMenu(String chapterName) => find.descendant(
   of: find.ancestor(
     of: find.text(chapterName),
-    matching: find.byType(MediaDetailItemRow),
+    matching: find.byType(WorkItemRow),
   ),
   matching: find.byType(FushiOverflowMenu<String>),
 );
@@ -460,11 +456,12 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       await tester.pumpWidget(_harness(appModel, bookKey, registry: registry));
-      await _pumpUntil(tester, find.byKey(_moreKey));
+      await _pumpUntil(
+        tester,
+        find.byKey(const ValueKey<String>('manga_series_auto_ocr_chip')),
+      );
       expect(appModel.prefsRepo.mangaDownloadAutoOcr, isFalse);
 
-      await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_auto_ocr_chip')),
       );
@@ -642,8 +639,6 @@ void main() {
         findsNWidgets(2),
       );
 
-      await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_ocr_all_downloaded')),
       );
@@ -658,7 +653,7 @@ void main() {
     expect(registry.records.single.bookKey, bookKey);
   });
 
-  testWidgets('订阅：书签开 → subscribed+autoDownload；菜单关自动下载；书签关两位都关', (
+  testWidgets('订阅：书签开 → subscribed+autoDownload；开关关自动下载；书签关两位都关', (
     WidgetTester tester,
   ) async {
     sizeView(tester);
@@ -683,16 +678,11 @@ void main() {
         find.byKey(const ValueKey<String>('manga_series_subscribe')),
       );
       expect(find.byIcon(FushiIcons.bookmarkAdd), findsOneWidget);
-      // 没订阅时「⋯」里没有「新章自动下载」。
-      await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
+      // 没订阅时右栏没有「新章自动下载」开关。
       expect(
         find.byKey(const ValueKey<String>('manga_series_auto_download')),
         findsNothing,
       );
-      // 点遮罩关菜单。
-      await tester.tapAt(const Offset(4, 4));
-      await _settle(tester);
 
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_subscribe')),
@@ -706,8 +696,6 @@ void main() {
     expect(find.byIcon(FushiIcons.filled(FushiIcons.bookmark)), findsOneWidget);
 
     await tester.runAsync(() async {
-      await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_auto_download')),
       );
@@ -727,10 +715,6 @@ void main() {
     expect(entry.subscribed, isFalse);
     expect(entry.autoDownload, isFalse, reason: '关订阅把两位一起关');
     expect(find.byIcon(FushiIcons.bookmarkAdd), findsOneWidget);
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
-    });
     expect(
       find.byKey(const ValueKey<String>('manga_series_auto_download')),
       findsNothing,
@@ -774,7 +758,7 @@ void main() {
       find.descendant(
         of: find.ancestor(
           of: find.text('Chapter 2'),
-          matching: find.byType(MediaDetailItemRow),
+          matching: find.byType(WorkItemRow),
         ),
         matching: done,
       ),

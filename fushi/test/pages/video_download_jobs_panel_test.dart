@@ -9,11 +9,13 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/media/video/download/video_download_error_presentation.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show FushiOutlinedButton;
+import 'package:fushi/src/media/download_tasks/download_task_browser.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 
+import '../helpers/download_task_browser_actions.dart';
 import '../helpers/fake_task_snapshot_source.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/shortcut_scope.dart';
 
 final class _MemoryJobsStore implements VideoDownloadJobsPanelStore {
   final StreamController<List<VideoDownloadJobRow>> controller =
@@ -90,15 +92,17 @@ Future<void> _pumpPanel(
   });
   await tester.pumpWidget(
     TranslationProvider(
-      child: MaterialApp(
-        theme: ThemeData.dark(useMaterial3: true),
-        // MD3 Expressive 波浪进度在确定态（0<value<1）也持续推相位，pumpAndSettle
-        // 永远等不到静止；「减少动态效果」下它退回静止直线，面板行为不受影响。
-        builder: (BuildContext context, Widget? child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
-          child: child!,
+      child: withShortcutScope(
+        MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          // MD3 Expressive 波浪进度在确定态（0<value<1）也持续推相位，pumpAndSettle
+          // 永远等不到静止；「减少动态效果」下它退回静止直线，面板行为不受影响。
+          builder: (BuildContext context, Widget? child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: Scaffold(body: panel),
         ),
-        home: Scaffold(body: panel),
       ),
     ),
   );
@@ -235,18 +239,18 @@ void main() {
     await tester.pumpAndSettle();
 
     final Finder pairButton = find.byKey(
-      const ValueKey<String>('video-download-job-pair-audiobook-lonely-audio'),
+      const ValueKey<String>('video-download-job-quick-pair-lonely-audio'),
     );
     expect(pairButton, findsOneWidget);
     expect(
       find.byKey(
-        const ValueKey<String>('video-download-job-pair-audiobook-plain-video'),
+        const ValueKey<String>('video-download-job-quick-pair-plain-video'),
       ),
       findsNothing,
     );
     // 说明为什么还差一步的提示只跟着那条任务走。
     expect(
-      find.text(t.download_task_audiobook_needs_alignment),
+      find.textContaining(t.download_task_audiobook_needs_alignment),
       findsOneWidget,
     );
 
@@ -283,9 +287,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Downloading show'), findsOneWidget);
-    expect(find.text(t.download_task_status_downloading), findsOneWidget);
-    expect(find.text(t.download_task_stage_download), findsOneWidget);
-    expect(find.text('37%'), findsOneWidget);
+    expect(
+      find.textContaining('37%'),
+      findsOneWidget,
+      reason: '状态列一格写「状态 + 百分比」',
+    );
     // BUG-1540：卡片上不再整句铺原始错误串，只显示分类后的一行摘要。
     expect(
       find.text('Subtitle quota exhausted; credentials were redacted.'),
@@ -293,13 +299,18 @@ void main() {
     );
     expect(find.text(t.download_task_error_summary_subtitle), findsOneWidget);
     expect(
-      find.text(t.download_task_lifecycle_needs_attention),
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('download-entry-done')),
+        matching: find.text(t.download_task_status_completed),
+      ),
       findsOneWidget,
     );
+
+    // 详情里才有步骤与大号百分比。
+    await openDownloadDetail(tester, 'attention');
     expect(find.text(t.download_task_stage_subtitle), findsOneWidget);
     expect(find.text('72%'), findsOneWidget);
-    expect(find.text(t.download_task_status_completed), findsOneWidget);
-    expect(find.text('100%'), findsOneWidget);
+    expect(find.text(t.download_task_error_summary_subtitle), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 
@@ -354,38 +365,54 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.byKey(const ValueKey<String>('video-download-job-cancel-active')),
+      find.byKey(
+        const ValueKey<String>('video-download-job-quick-pause-active'),
+      ),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey<String>('video-download-job-retry-attention')),
+      find.byKey(
+        const ValueKey<String>('video-download-job-quick-retry-attention'),
+      ),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey<String>('video-download-job-retry-failed')),
+      find.byKey(
+        const ValueKey<String>('video-download-job-quick-retry-failed'),
+      ),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey<String>('video-download-job-retry-done')),
+      find.byKey(const ValueKey<String>('video-download-job-quick-retry-done')),
       findsNothing,
     );
     expect(
-      find.byKey(const ValueKey<String>('video-download-job-resume-paused')),
+      find.byKey(
+        const ValueKey<String>('video-download-job-quick-resume-paused'),
+      ),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey<String>('video-download-job-resume-active')),
+      find.byKey(
+        const ValueKey<String>('video-download-job-quick-resume-active'),
+      ),
       findsNothing,
     );
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('video-download-job-cancel-active')),
+      find.byKey(
+        const ValueKey<String>('video-download-job-quick-pause-active'),
+      ),
     );
     await tester.tap(
-      find.byKey(const ValueKey<String>('video-download-job-retry-attention')),
+      find.byKey(
+        const ValueKey<String>('video-download-job-quick-retry-attention'),
+      ),
     );
     await tester.tap(
-      find.byKey(const ValueKey<String>('video-download-job-resume-paused')),
+      find.byKey(
+        const ValueKey<String>('video-download-job-quick-resume-paused'),
+      ),
     );
     await tester.pump();
     expect(cancelled, <String>['active']);
@@ -420,6 +447,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('A very long anime title'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await openDownloadDetail(tester, 'narrow');
     expect(find.text(t.download_task_stage_organize), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -455,19 +484,11 @@ void main() {
         find.text(t.download_task_error_summary_backend_unconfirmed),
         findsOneWidget,
       );
-      final Text summary = tester.widget<Text>(
-        find.text(t.download_task_error_summary_backend_unconfirmed),
-      );
-      expect(summary.maxLines, 1);
-      expect(summary.overflow, TextOverflow.ellipsis);
       expect(tester.takeException(), isNull);
 
-      // 点击错误行弹出详情对话框，原始错误完整可见且可复制。
-      await tester.tap(
-        find.byKey(
-          const ValueKey<String>('video-download-job-error-attention'),
-        ),
-      );
+      // 详情里点「错误详情」弹出对话框，原始错误完整可见且可复制。
+      await openDownloadDetail(tester, 'attention');
+      await tester.tap(downloadDetailAction('attention', 'error-detail'));
       await tester.pumpAndSettle();
       expect(
         find.byKey(
@@ -475,7 +496,15 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text(t.download_task_error_detail_title), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(
+            const ValueKey<String>('video-download-job-error-detail-dialog'),
+          ),
+          matching: find.text(t.download_task_error_detail_title),
+        ),
+        findsOneWidget,
+      );
       expect(
         find.descendant(
           of: find.byType(SelectableText),
@@ -515,11 +544,10 @@ void main() {
 
     expect(find.text('ENOSPC: no space left on device, write'), findsNothing);
     expect(find.text(t.download_task_error_summary_generic), findsOneWidget);
-    expect(find.text(t.download_task_lifecycle_failed), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('wide download task cards fill the available page width', (
+  testWidgets('wide download task rows fill the width right of the rail', (
     WidgetTester tester,
   ) async {
     final _MemoryJobsStore store = _MemoryJobsStore();
@@ -537,7 +565,9 @@ void main() {
     final Finder card = find.byKey(
       const ValueKey<String>('video-download-job-wide'),
     );
-    expect(tester.getSize(card).width, greaterThan(1300));
+    // 1400 宽：左栏占 288，其余全归列表。
+    expect(tester.getSize(card).width, greaterThan(1050));
+    expect(tester.getRect(card).right, greaterThan(1360));
     expect(tester.takeException(), isNull);
   });
 
@@ -582,15 +612,29 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text(t.download_task_status_downloading), findsOneWidget);
-    expect(find.text('2.0 GB'), findsOneWidget);
-    expect(find.text('3 (20)'), findsOneWidget);
-    expect(find.text('7 (42)'), findsOneWidget);
-    expect(find.text('1.0 MB/s'), findsOneWidget);
-    expect(find.text('512.0 KB/s'), findsOneWidget);
-    expect(find.text('10s'), findsOneWidget);
-    expect(find.text('0.50'), findsOneWidget);
-    expect(find.text('50%'), findsOneWidget);
+    // 状态、速度、剩余时间各占一列；大小在副行；总速度在搜索行。
+    final Finder row = find.byKey(
+      const ValueKey<String>('download-entry-metrics'),
+    );
+    Finder inRow(Finder matching) =>
+        find.descendant(of: row, matching: matching);
+    expect(inRow(find.textContaining('50%')), findsOneWidget);
+    expect(inRow(find.textContaining('2.0 GB')), findsOneWidget);
+    expect(inRow(find.text('1.0 MB/s')), findsOneWidget);
+    expect(inRow(find.textContaining('10')), findsWidgets);
+    for (final (String key, String speed) in <(String, String)>[
+      ('download-summary-down', '1.0 MB/s'),
+      ('download-summary-up', '512.0 KB/s'),
+    ]) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey<String>(key)),
+          matching: find.text(speed, findRichText: true),
+        ),
+        findsOneWidget,
+        reason: key,
+      );
+    }
     expect(tester.takeException(), isNull);
   });
 
@@ -637,10 +681,16 @@ void main() {
 
     expect(find.text(t.download_task_status_needs_recheck), findsOneWidget);
     expect(find.text(t.download_task_status_downloading), findsNothing);
-    expect(find.text('100%'), findsOneWidget);
-    expect(find.text('4%'), findsNothing);
-    // 已完成任务不显示下行速度 / 剩余时间。
-    expect(find.text('1.0 MB/s'), findsNothing);
+    expect(find.textContaining('4%'), findsNothing);
+    // 已完成任务不显示下行速度 / 剩余时间（搜索行的总速度照算）。
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('download-entry-regressed')),
+        matching: find.textContaining('MB/s'),
+      ),
+      findsNothing,
+    );
+    await openDownloadDetail(tester, 'regressed');
     expect(
       find.byKey(
         const ValueKey<String>('video-download-job-needs-recheck-regressed'),
@@ -673,8 +723,14 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('629.2 MB'), findsOneWidget);
-    expect(find.text(t.download_task_status_completed), findsOneWidget);
+    expect(find.textContaining('629.2 MB'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('download-entry-history')),
+        matching: find.text(t.download_task_status_completed),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -707,9 +763,8 @@ void main() {
     await tester.pump();
 
     Future<void> openDialog() async {
-      await tester.tap(
-        find.byKey(const ValueKey<String>('video-download-job-delete-gone')),
-      );
+      await openDownloadRowMenu(tester, 'gone');
+      await tester.tap(downloadRowMenuItem('gone', 'delete'));
       await tester.pumpAndSettle();
     }
 
@@ -786,6 +841,7 @@ void main() {
     ]);
     await tester.pumpAndSettle();
 
+    await openDownloadDetail(tester, 'active');
     await tester.tap(
       find.byKey(const ValueKey<String>('video-download-job-priority-active')),
     );
@@ -823,6 +879,7 @@ void main() {
       ),
     ]);
     await tester.pumpAndSettle();
+    await openDownloadDetail(tester, 'done');
 
     expect(
       find.byKey(const ValueKey<String>('video-download-job-priority-done')),
@@ -871,21 +928,27 @@ void main() {
       ]);
       await tester.pumpAndSettle();
 
-      Finder entry(String id) =>
-          find.byKey(ValueKey<String>('video-download-job-import-early-$id'));
-      expect(entry('downloading'), findsOneWidget);
-      expect(entry('early'), findsNothing);
-      expect(entry('domain'), findsNothing);
-      expect(entry('queued'), findsNothing);
-      expect(
-        find.byKey(
-          const ValueKey<String>('video-download-job-imported-early-early'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text(t.download_task_imported_early), findsOneWidget);
+      for (final String id in <String>[
+        'downloading',
+        'early',
+        'domain',
+        'queued',
+      ]) {
+        await openDownloadDetail(tester, id);
+        expect(
+          downloadDetailAction(id, 'import-early'),
+          id == 'downloading' ? findsOneWidget : findsNothing,
+          reason: id,
+        );
+        expect(
+          find.byKey(ValueKey<String>('video-download-job-imported-early-$id')),
+          id == 'early' ? findsOneWidget : findsNothing,
+          reason: id,
+        );
+      }
 
-      await tester.tap(entry('downloading'));
+      await openDownloadDetail(tester, 'downloading');
+      await tester.tap(downloadDetailAction('downloading', 'import-early'));
       await tester.pumpAndSettle();
       expect(requested, <String>['downloading']);
       expect(tester.takeException(), isNull);
@@ -921,33 +984,36 @@ void main() {
       await tester.pumpAndSettle();
 
       Finder byKey(String key) => find.byKey(ValueKey<String>(key));
+      await openDownloadDetail(tester, 'admitted');
       expect(
         byKey('video-download-job-imported-early-admitted'),
         findsOneWidget,
       );
-      expect(byKey('video-download-job-import-early-admitted'), findsNothing);
+      expect(find.text(t.download_task_imported_early), findsOneWidget);
+      expect(downloadDetailAction('admitted', 'import-early'), findsNothing);
+
+      await openDownloadDetail(tester, 'stuck');
       expect(byKey('video-download-job-imported-early-stuck'), findsNothing);
       expect(
         byKey('video-download-job-placed-in-source-stuck'),
         findsOneWidget,
       );
-      expect(find.text(t.download_task_imported_early), findsOneWidget);
       expect(find.text(t.download_task_placed_in_source), findsOneWidget);
       expect(
-        byKey('video-download-job-import-early-stuck'),
+        downloadDetailAction('stuck', 'import-early'),
         findsOneWidget,
         reason: '库里没有条目，入口必须保留以便重试入库',
       );
 
-      await tester.tap(byKey('video-download-job-import-early-stuck'));
+      await tester.tap(downloadDetailAction('stuck', 'import-early'));
       await tester.pumpAndSettle();
       expect(requested, <String>['stuck']);
       expect(tester.takeException(), isNull);
     },
   );
 
-  // 改名 / 移动（videoDownloadJobCanRelocate）：完整卡按钮、紧凑卡「⋯」菜单与展开详情里的
-  // 图标三处入口，只给已完成的受管视频任务；按域入库、仅下载、未完成的都不给；busy 时禁用。
+  // 改名 / 移动（videoDownloadJobCanRelocate）：行「⋯」菜单与详情里的按钮
+  // 两处入口，只给已完成的受管视频任务；按域入库、仅下载、未完成的都不给；busy 时整组动作撤下。
   group('relocate entries', () {
     VideoDownloadJobRow done(String id, {String policy = 'library'}) => _job(
       id: id,
@@ -968,10 +1034,9 @@ void main() {
       done('dlonly', policy: 'download-only-audiobook'),
     ];
 
-    Finder relocateKey(String id) =>
-        find.byKey(ValueKey<String>('video-download-job-relocate-$id'));
+    Finder relocateKey(String id) => downloadDetailAction(id, 'relocate');
 
-    testWidgets('full card: only completed managed jobs, disabled while busy', (
+    testWidgets('detail: only completed managed jobs, withdrawn while busy', (
       WidgetTester tester,
     ) async {
       final _MemoryJobsStore store = _MemoryJobsStore();
@@ -992,29 +1057,31 @@ void main() {
       store.emit(jobs());
       await tester.pumpAndSettle();
 
-      expect(relocateKey('managed'), findsOneWidget);
-      expect(relocateKey('active'), findsNothing);
-      expect(relocateKey('domain'), findsNothing);
-      expect(relocateKey('dlonly'), findsNothing);
+      for (final String id in <String>[
+        'active',
+        'domain',
+        'dlonly',
+        'managed',
+      ]) {
+        await openDownloadDetail(tester, id);
+        expect(
+          relocateKey(id),
+          id == 'managed' ? findsOneWidget : findsNothing,
+          reason: id,
+        );
+      }
 
       await tester.tap(relocateKey('managed'));
       await tester.pump();
       expect(relocated, <String>['managed']);
-      expect(
-        tester.widget<FushiOutlinedButton>(relocateKey('managed')).onPressed,
-        isNull,
-        reason: 'busy 时不能再点第二次',
-      );
+      expect(relocateKey('managed'), findsNothing, reason: 'busy 时不能再点第二次');
 
       gate.complete();
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<FushiOutlinedButton>(relocateKey('managed')).onPressed,
-        isNotNull,
-      );
+      expect(relocateKey('managed'), findsOneWidget);
     });
 
-    testWidgets('compact card: overflow menu and expanded details agree', (
+    testWidgets('row overflow menu lists it only for managed jobs', (
       WidgetTester tester,
     ) async {
       final _MemoryJobsStore store = _MemoryJobsStore();
@@ -1024,7 +1091,6 @@ void main() {
         size: const Size(1100, 1600),
         panel: VideoDownloadJobsPanel(
           store: store,
-          unified: true,
           onRelocate: (VideoDownloadJobRow job) async {},
           // 删除让每张卡都有「⋯」菜单（没有任何菜单项时不画菜单按钮）。
           onDelete:
@@ -1052,89 +1118,31 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
       }
-
-      for (final String id in <String>['managed', 'domain']) {
-        // 点行里的标题：行中心可能正落在标题旁可点的方式 / 来源标签上（标签点按
-        // 弹说明，不展开行），同 unified_download_jobs_panel_test。
-        await tester.tap(
-          find.descendant(
-            of: find.byKey(ValueKey<String>('download-task-toggle-$id')),
-            matching: find.text('Show $id'),
-          ),
-        );
-        await tester.pumpAndSettle();
-      }
-      expect(relocateKey('managed'), findsOneWidget);
-      expect(relocateKey('domain'), findsNothing);
     });
   });
 
   // 任务列表搜索 + 排序（2026-08-21 用户点名：任务缺排序、缺搜索）。
   group('sort & search', () {
-    test('sortedVideoDownloadJobs 四个维度各按预期排序', () {
-      final List<VideoDownloadJobRow> jobs = <VideoDownloadJobRow>[
-        _job(
-          id: 'a',
-          title: 'Beta',
-          progress: 0.2,
-        ).copyWith(createdAt: 100, priority: 0),
-        _job(
-          id: 'b',
-          title: 'Alpha',
-          lifecycle: VideoDownloadJobLifecycle.completed,
-          progress: 1,
-        ).copyWith(createdAt: 50),
-        _job(
-          id: 'c',
-          title: 'Gamma',
-          lifecycle: VideoDownloadJobLifecycle.needsAttention,
-          progress: 0.7,
-        ).copyWith(createdAt: 75),
+    test('发布名与归一化后的标题都能搜到（全角 / 大小写不挡命中）', () {
+      final List<DownloadTaskEntry> tasks = <DownloadTaskEntry>[
+        for (final (String id, String title) in <(String, String)>[
+          ('a', 'Fate／stay night'),
+          ('b', 'Other Show'),
+        ])
+          videoDownloadJobTaskEntry(
+            _job(id: id, title: title),
+            builder: (_) => const SizedBox.shrink(),
+          ),
       ];
-      List<String> ids(VideoDownloadJobSort sort) => sortedVideoDownloadJobs(
-        jobs,
-        sort,
-      ).map((VideoDownloadJobRow row) => row.jobId).toList();
-
-      expect(ids(VideoDownloadJobSort.createdDesc), <String>[
-        'a',
-        'c',
-        'b',
-      ], reason: '默认最新添加在前');
-      expect(ids(VideoDownloadJobSort.titleAsc), <String>[
-        'b',
-        'a',
-        'c',
-      ], reason: '名称字典序');
-      expect(ids(VideoDownloadJobSort.progressDesc), <String>[
-        'b',
-        'c',
-        'a',
-      ], reason: '完成恒 1 排最前，其余按阶段进度');
-      expect(ids(VideoDownloadJobSort.statusGroup), <String>[
-        'c',
-        'a',
-        'b',
-      ], reason: 'needsAttention 最需要用户看、排最前，完成最后');
-    });
-
-    test('filterVideoDownloadJobs 与库页同一套归一化（全角/大小写不挡命中）', () {
-      final List<VideoDownloadJobRow> jobs = <VideoDownloadJobRow>[
-        _job(id: 'a', title: 'Fate／stay night'),
-        _job(id: 'b', title: 'Other Show'),
+      List<String> hit(String query) => <String>[
+        for (final DownloadTaskEntry task in selectDownloadTasks(
+          tasks,
+          query: query,
+        ))
+          task.id,
       ];
-      expect(filterVideoDownloadJobs(jobs, ''), hasLength(2), reason: '空查询不过滤');
-      final List<VideoDownloadJobRow> hit = filterVideoDownloadJobs(
-        jobs,
-        'fate stay',
-      );
-      expect(hit, hasLength(1));
-      expect(hit.single.jobId, 'a');
-      // resourceTitle 也可搜（用户记得住的常是发布名）。
-      expect(
-        filterVideoDownloadJobs(jobs, 'A-Rather-Long-Release-Group'),
-        hasLength(2),
-      );
+      expect(hit('fate stay'), <String>['a']);
+      expect(hit('A-Rather-Long-Release-Group'), hasLength(2));
     });
 
     testWidgets('搜索框过滤任务卡片，无命中给空态', (WidgetTester tester) async {
@@ -1156,7 +1164,7 @@ void main() {
       );
 
       await tester.enterText(
-        find.byKey(const ValueKey<String>('video-download-job-search')),
+        find.byKey(const ValueKey<String>('download-task-search')),
         'alpha',
       );
       await tester.pumpAndSettle();
@@ -1170,7 +1178,7 @@ void main() {
       );
 
       await tester.enterText(
-        find.byKey(const ValueKey<String>('video-download-job-search')),
+        find.byKey(const ValueKey<String>('download-task-search')),
         'zzz-no-match',
       );
       await tester.pumpAndSettle();
@@ -1197,12 +1205,7 @@ void main() {
           .dy;
       expect(topOf('new') < topOf('old'), isTrue, reason: '默认按添加时间倒序，最新在上');
 
-      await tester.tap(
-        find.byKey(const ValueKey<String>('video-download-job-sort')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(t.sort_title).last);
-      await tester.pumpAndSettle();
+      await tapDownloadView(tester, 'sort-title');
       expect(
         topOf('old') < topOf('new'),
         isTrue,
@@ -1213,109 +1216,59 @@ void main() {
   });
 
   group('kind filter (BUG-1937)', () {
-    test('filterVideoDownloadJobsByKind：非发现域一律算视频，发现域按名精确匹配', () {
-      final List<VideoDownloadJobRow> jobs = <VideoDownloadJobRow>[
-        _job(id: 'tv', title: 'TV').copyWith(mediaKind: 'tv'),
-        _job(id: 'movie', title: 'Movie').copyWith(mediaKind: 'movie'),
-        _job(id: 'legacy', title: 'Legacy').copyWith(mediaKind: 'unknown-x'),
-        _job(id: 'game', title: 'Game').copyWith(mediaKind: 'game'),
-        _job(id: 'novel', title: 'Novel').copyWith(mediaKind: 'novel'),
-        _job(id: 'audiobook', title: 'AB').copyWith(mediaKind: 'audiobook'),
-        _job(id: 'manga', title: 'Manga').copyWith(mediaKind: 'manga'),
-      ];
-      List<String> ids(VideoDownloadJobKindFilter filter) =>
-          filterVideoDownloadJobsByKind(
-            jobs,
-            filter,
-          ).map((VideoDownloadJobRow row) => row.jobId).toList();
-
-      expect(ids(VideoDownloadJobKindFilter.all), hasLength(7));
-      expect(ids(VideoDownloadJobKindFilter.video), <String>[
-        'tv',
-        'movie',
-        'legacy',
-      ], reason: 'movie/tv 与历史未知值都不是发现域 → 视频；不写白名单免得漏成幽灵');
-      expect(ids(VideoDownloadJobKindFilter.game), <String>['game']);
-      expect(ids(VideoDownloadJobKindFilter.novel), <String>['novel']);
-      expect(ids(VideoDownloadJobKindFilter.audiobook), <String>['audiobook']);
-      expect(ids(VideoDownloadJobKindFilter.manga), <String>['manga']);
-      // 六档标签各不相同（菜单里不能出现两条同名项）。
-      expect(
-        VideoDownloadJobKindFilter.values
-            .map(videoDownloadJobKindFilterLabel)
-            .toSet(),
-        hasLength(VideoDownloadJobKindFilter.values.length),
-      );
+    test('非发现域一律算视频，发现域按名精确匹配', () {
+      DownloadTaskKind kindOf(String mediaKind) => videoDownloadJobTaskEntry(
+        _job(id: mediaKind, title: mediaKind).copyWith(mediaKind: mediaKind),
+        builder: (_) => const SizedBox.shrink(),
+      ).kind;
+      for (final String value in <String>['tv', 'movie', 'unknown-x']) {
+        expect(
+          kindOf(value),
+          DownloadTaskKind.video,
+          reason: '$value：不写白名单免得漏成幽灵',
+        );
+      }
+      expect(kindOf('game'), DownloadTaskKind.game);
+      expect(kindOf('novel'), DownloadTaskKind.novel);
+      expect(kindOf('audiobook'), DownloadTaskKind.audiobook);
+      expect(kindOf('manga'), DownloadTaskKind.manga);
     });
 
-    testWidgets('类型菜单选「游戏」只剩游戏任务，切回全部恢复', (WidgetTester tester) async {
+    testWidgets('左栏选「游戏」只剩游戏任务，叠加筛到空给「没有匹配」，再点恢复', (WidgetTester tester) async {
       final _MemoryJobsStore store = _MemoryJobsStore();
       addTearDown(store.close);
-      await _pumpPanel(tester, panel: VideoDownloadJobsPanel(store: store));
+      await _pumpPanel(
+        tester,
+        size: const Size(1280, 900),
+        panel: VideoDownloadJobsPanel(store: store),
+      );
       store.emit(<VideoDownloadJobRow>[
         _job(id: 'tv', title: 'Some Show').copyWith(mediaKind: 'tv'),
         _job(id: 'game', title: 'Some Game').copyWith(mediaKind: 'game'),
       ]);
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey<String>('video-download-job-tv')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('video-download-job-game')),
-        findsOneWidget,
-      );
+      Finder job(String id) =>
+          find.byKey(ValueKey<String>('video-download-job-$id'));
+      Finder rail(String id) =>
+          find.byKey(ValueKey<String>('download-task-$id'));
+      expect(job('tv'), findsOneWidget);
+      expect(job('game'), findsOneWidget);
 
-      await tester.tap(
-        find.byKey(const ValueKey<String>('video-download-job-kind')),
-      );
+      await tester.tap(rail('kind-games'));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find
-            .text(
-              videoDownloadJobKindFilterLabel(VideoDownloadJobKindFilter.game),
-            )
-            .last,
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey<String>('video-download-job-tv')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('video-download-job-game')),
-        findsOneWidget,
-      );
+      expect(job('tv'), findsNothing);
+      expect(job('game'), findsOneWidget);
 
-      // 筛到空：给「没有匹配」空态而不是「没有任务」，工具条仍在可切回。
-      await tester.tap(
-        find.byKey(const ValueKey<String>('video-download-job-kind')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find
-            .text(
-              videoDownloadJobKindFilterLabel(VideoDownloadJobKindFilter.novel),
-            )
-            .last,
-      );
+      await tester.tap(rail('status-completed'));
       await tester.pumpAndSettle();
       expect(find.text(t.download_task_no_match), findsOneWidget);
 
-      await tester.tap(
-        find.byKey(const ValueKey<String>('video-download-job-kind')),
-      );
+      await tester.tap(rail('status-all'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(t.download_task_kind_all).last);
+      await tester.tap(rail('kind-games'));
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey<String>('video-download-job-tv')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('video-download-job-game')),
-        findsOneWidget,
-      );
+      expect(job('tv'), findsOneWidget);
+      expect(job('game'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -1329,10 +1282,6 @@ void main() {
       );
       store.emit(<VideoDownloadJobRow>[_job(id: 'a', title: 'A')]);
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey<String>('video-download-job-kind')),
-        findsOneWidget,
-      );
       expect(tester.takeException(), isNull);
     });
   });

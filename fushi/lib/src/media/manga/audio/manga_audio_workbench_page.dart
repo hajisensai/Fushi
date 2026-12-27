@@ -114,7 +114,7 @@ void registerMangaAudioWorkbenchEntry() {
   );
 }
 
-/// 书卡菜单「有声漫画工作台」的副行：本地化的一行进度；还没开始（没标注、没生成、
+/// 书卡菜单「制作有声漫画」的副行：本地化的一行进度；还没开始（没标注、没生成、
 /// 没成品、没有任务）或这本不能做有声（在线章节 / 读不出）返回 null，由菜单显示
 /// [Translations.manga_audio_workbench_not_started]。
 Future<String?> mangaAudioWorkbenchStatusLine(

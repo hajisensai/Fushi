@@ -16,7 +16,9 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart'
     show VideoDiscoveryActions;
 import 'package:fushi/src/pages/implementations/video_discovery_page.dart';
-import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
+import 'package:fushi/src/pages/implementations/discovery/video/video_hot_board.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiSelectableChip;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import '../helpers/glass_unwrap.dart';
 
@@ -424,18 +426,32 @@ void main() {
       find.byKey(const ValueKey<String>('video-discovery-seasonal-anime')),
       findsOneWidget,
     );
-    expect(find.text('热门作品'), findsOneWidget);
+    // 榜单一行 + 左侧特写各写一次作品名。
+    expect(find.text('热门作品'), findsNWidgets(2));
     expect(find.text('本季动画'), findsOneWidget);
+    // 「全部作品」在榜单、今日放送与本季动漫之后，滚下去才建出来。
+    await tester.scrollUntilVisible(
+      find.text('全部作品条目'),
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byKey(
+              const PageStorageKey<String>('video-discovery-scroll'),
+            ),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     expect(find.text('全部作品条目'), findsOneWidget);
     expect(
-      find.byKey(const ValueKey<String>('video-discovery-category-all')),
+      find.byKey(const ValueKey<String>('video-discovery-filter-category')),
       findsOneWidget,
     );
   });
 
   // 2026-10-05 移动端截图：筛选 chip 下方一条空的暗色胶囊。热门没有数据时
   // Hero 位必须整块不渲染（骨架只在首屏加载中出现），不能留一张空卡壳。
-  testWidgets('热门无数据时 Hero 不渲染空壳', (WidgetTester tester) async {
+  testWidgets('热门无数据时热门榜不渲染空壳', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(400, 860);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -453,16 +469,107 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('全部作品条目'), findsWidgets);
-    expect(find.byType(DiscoveryHeroCarousel), findsNothing);
-    expect(find.byType(DiscoveryHeroBanner), findsNothing);
-    expect(find.byType(DiscoveryHeroSkeleton), findsNothing);
+    expect(find.byType(VideoHotBoard), findsNothing);
+    expect(find.byType(VideoHotBoardSkeleton), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('video-discovery-popular')),
       findsNothing,
     );
   });
 
-  testWidgets('热门有多条时 Hero 是轮播，滚动后顶缘渐隐、回顶收起', (WidgetTester tester) async {
+  testWidgets('热门榜：宽窗选中哪条左侧就换哪部，再点一次才打开', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final List<String> opened = <String>[];
+    await tester.pumpWidget(
+      _harness(
+        _FakeDiscoveryController(
+          (discovery.VideoDiscoveryRequest request) async =>
+              _result(<discovery.VideoDiscoveryItem>[
+                for (int i = 0; i < 8; i++)
+                  _item('${request.feed.name}-$i', '${request.feed.name} $i'),
+              ]),
+        ),
+        onOpenItem: (discovery.VideoDiscoveryItem item) =>
+            opened.add(item.reference.title),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final Finder board = find.byType(VideoHotBoard);
+    expect(board, findsOneWidget);
+    // 五条榜单 + 左侧特写里的第 1 名；第 6 名起在「热门推荐」那一排里。
+    expect(
+      find.descendant(of: board, matching: find.text('trending 0')),
+      findsNWidgets(2),
+    );
+    expect(
+      find.descendant(of: board, matching: find.text('trending 4')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: board, matching: find.text('trending 5')),
+      findsNothing,
+    );
+
+    final Finder third = find.descendant(
+      of: board,
+      matching: find.text('trending 2'),
+    );
+    await tester.tap(third);
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty, reason: '选中只换特写，不跳走');
+    expect(third, findsNWidgets(2));
+    expect(
+      find.descendant(of: board, matching: find.text('trending 0')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('video-discovery-hero-open')),
+    );
+    await tester.pumpAndSettle();
+    expect(opened, <String>['trending 2']);
+  });
+
+  testWidgets('热门榜：窄窗没有特写，点一行直接打开', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final List<String> opened = <String>[];
+    await tester.pumpWidget(
+      _harness(
+        _FakeDiscoveryController(
+          (discovery.VideoDiscoveryRequest request) async =>
+              _result(<discovery.VideoDiscoveryItem>[
+                for (int i = 0; i < 8; i++)
+                  _item('${request.feed.name}-$i', '${request.feed.name} $i'),
+              ]),
+        ),
+        embedded: true,
+        onOpenItem: (discovery.VideoDiscoveryItem item) =>
+            opened.add(item.reference.title),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('video-discovery-hero-open')),
+      findsNothing,
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(VideoHotBoard),
+        matching: find.text('trending 1'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(opened, <String>['trending 1']);
+  });
+
+  testWidgets('窄窗滚动后顶缘渐隐、回顶收起', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(400, 860);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -478,14 +585,6 @@ void main() {
     await tester.pumpWidget(_harness(controller, embedded: true));
     await tester.pumpAndSettle();
 
-    expect(
-      find.byKey(const ValueKey<String>('video-discovery-hero-carousel')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('discovery-hero-dot-4')),
-      findsOneWidget,
-    );
     double fadeOpacity() => tester
         .widget<AnimatedOpacity>(
           find.descendant(
@@ -620,7 +719,7 @@ void main() {
       find.byKey(const ValueKey<String>('video-discovery-filter-sort')),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text(t.search).last);
+    await tester.tap(find.text(t.video_discovery_sort_relevance).last);
     await tester.pumpAndSettle();
     expect(
       controller.requests.last.sort,
@@ -840,6 +939,10 @@ void main() {
     );
 
     await tester.tap(
+      find.byKey(const ValueKey<String>('video-discovery-filter-category')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
       find.byKey(const ValueKey<String>('video-discovery-category-movie')),
     );
     await tester.pumpAndSettle();
@@ -855,7 +958,7 @@ void main() {
     );
   });
 
-  testWidgets('手机保留分类和排序，高级筛选在底部面板统一应用', (WidgetTester tester) async {
+  testWidgets('手机筛选收进面板，五组条件一次应用', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -869,76 +972,54 @@ void main() {
     await tester.pumpWidget(_harness(controller));
     await tester.pumpAndSettle();
 
-    expect(
-      find.byKey(const ValueKey<String>('video-discovery-search')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('video-discovery-filter-year')),
-      findsNothing,
-    );
     final Finder search = find.byKey(
       const ValueKey<String>('video-discovery-search'),
     );
-    final Finder sort = find.byKey(
-      const ValueKey<String>('video-discovery-filter-sort'),
-    );
-    final Finder category = find.byKey(
-      const ValueKey<String>('video-discovery-category-all'),
-    );
-    expect(
-      tester.getCenter(sort).dy,
-      closeTo(tester.getCenter(category).dy, 1),
-    );
-    // 窄屏：搜索框独占整行；日历 / AI / 筛选入口并进分类 chip 行行尾、与排序
-    // 同排，不再单占一行（2026-10-05：那一行左半边恒空，白占纵向空间）。
-    final Finder openFiltersButton = find.byKey(
+    final Finder openFilters = find.byKey(
       const ValueKey<String>('video-discovery-open-filters'),
     );
+    expect(search, findsOneWidget);
+    for (final String id in <String>[
+      'category',
+      'year',
+      'region',
+      'genre',
+      'sort',
+    ]) {
+      expect(
+        find.byKey(ValueKey<String>('video-discovery-filter-$id')),
+        findsNothing,
+      );
+    }
+    // 窄屏只有一行：搜索框，筛选钮在它的行尾。
     expect(
-      tester.getTopLeft(openFiltersButton).dy,
-      greaterThanOrEqualTo(tester.getBottomLeft(search).dy),
-      reason: '窄屏搜索框应独占一整行',
-    );
-    expect(
-      tester.getCenter(openFiltersButton).dy,
-      closeTo(tester.getCenter(category).dy, 1),
-      reason: '筛选入口与分类 chip、排序同一行',
-    );
-    expect(
-      tester.getTopLeft(openFiltersButton).dx,
-      lessThan(tester.getTopLeft(sort).dx),
-    );
-    expect(
-      tester.getBottomRight(sort).dy - tester.getTopLeft(search).dy,
-      lessThan(120),
+      tester.getCenter(openFilters).dy,
+      closeTo(tester.getCenter(search).dy, 2),
     );
     final int originalRequests = controller.requests.length;
-    await tester.tap(
-      find.byKey(const ValueKey<String>('video-discovery-open-filters')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('video-discovery-filter-year')),
-    );
+    await tester.tap(openFilters);
     await tester.pumpAndSettle();
     final int year = DateTime.now().year + 1;
-    await tester.tap(find.text('$year').last);
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('video-discovery-filter-region')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('JP').last);
-    await tester.pumpAndSettle();
+    for (final String id in <String>[
+      'video-discovery-category-anime',
+      'video-discovery-filter-sort-rating',
+      'video-discovery-filter-year-$year',
+      'video-discovery-filter-region-JP',
+    ]) {
+      await tester.tap(find.byKey(ValueKey<String>(id)));
+      await tester.pumpAndSettle();
+    }
     expect(controller.requests, hasLength(originalRequests));
     await tester.tap(
       find.byKey(const ValueKey<String>('video-discovery-apply-filters')),
     );
     await tester.pumpAndSettle();
     expect(controller.requests, hasLength(originalRequests + 1));
-    expect(controller.requests.last.year, year);
-    expect(controller.requests.last.region, 'JP');
+    final discovery.VideoDiscoveryRequest applied = controller.requests.last;
+    expect(applied.category, discovery.VideoDiscoveryCategory.anime);
+    expect(applied.sort, discovery.VideoDiscoverySort.rating);
+    expect(applied.year, year);
+    expect(applied.region, 'JP');
     expect(
       find.byKey(const ValueKey<String>('video-discovery-filter-sheet')),
       findsNothing,
@@ -946,8 +1027,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('手机筛选重置可取消，再次打开保留已应用值', (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(320, 640);
+  testWidgets('手机筛选划走不改，再次打开保留已应用值，重置要应用才生效', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(320, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -961,8 +1042,8 @@ void main() {
     final Finder openFilters = find.byKey(
       const ValueKey<String>('video-discovery-open-filters'),
     );
-    final Finder region = find.byKey(
-      const ValueKey<String>('video-discovery-filter-region'),
+    final Finder japan = find.byKey(
+      const ValueKey<String>('video-discovery-filter-region-JP'),
     );
     final Finder apply = find.byKey(
       const ValueKey<String>('video-discovery-apply-filters'),
@@ -972,33 +1053,30 @@ void main() {
     );
     await tester.tap(openFilters);
     await tester.pumpAndSettle();
-    await tester.tap(region);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('JP').last);
+    await tester.ensureVisible(japan);
+    await tester.tap(japan);
     await tester.pumpAndSettle();
     await tester.tap(apply);
     await tester.pumpAndSettle();
     final int appliedRequests = controller.requests.length;
+    expect(controller.requests.last.region, 'JP');
 
     await tester.tap(openFilters);
     await tester.pumpAndSettle();
     await tester.tap(reset);
     await tester.pumpAndSettle();
-    await tester.tap(find.text(t.dialog_cancel));
+    // 点面板外的遮罩 = 不改。
+    await tester.tapAt(const Offset(160, 8));
     await tester.pumpAndSettle();
+    expect(apply, findsNothing);
     expect(controller.requests, hasLength(appliedRequests));
+
     await tester.tap(openFilters);
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<PopupMenuButton<String>>(
-            glassUnwrap<PopupMenuButton<String>>(region),
-          )
-          .initialValue,
-      'JP',
-    );
+    expect(tester.widget<FushiSelectableChip>(japan).selected, isTrue);
     await tester.tap(reset);
     await tester.pumpAndSettle();
+    expect(tester.widget<FushiSelectableChip>(japan).selected, isFalse);
     await tester.tap(apply);
     await tester.pumpAndSettle();
     expect(controller.requests.last.region, isNull);
@@ -1176,9 +1254,17 @@ void main() {
     );
     // BUG-2430：横幅印的是用户可见来源名，不是接线用的 provider id。
     expect(find.text('bangumi'), findsNothing);
-    expect(find.text('BANGUMI'), findsOneWidget);
-    // timeout 属于「暂时失败」，不该说成「暂不可用」。
-    expect(find.text(t.video_discovery_provider_failed), findsOneWidget);
+    // timeout 属于「暂时失败」，说「连不上」并给重试，不该说成「暂不可用」。
+    expect(
+      find.text(t.discovery_source_failed_notice(source: 'BANGUMI')),
+      findsOneWidget,
+    );
+    final int before = controller.requests.length;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('discovery_warning_retry')),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.requests.length, greaterThan(before));
   });
 
   testWidgets('限流失败说的是稍后再试，不是来源不可用', (WidgetTester tester) async {

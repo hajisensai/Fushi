@@ -2,10 +2,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:fushi/src/media/manga/manga_global_search_page.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_installed_sources_section.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
+import 'package:fushi/src/media/online/host/online_installed_sources_section.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
+import 'package:fushi/src/media/online/installed_online_source_row.dart'
+    show InstalledRowPlace;
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_catalog_view.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_source_row.dart';
@@ -93,6 +98,20 @@ class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
     );
   }
 
+  void _searchAll() {
+    final MihonManager? manager = _manager;
+    if (manager == null) return;
+    Navigator.of(context).push(
+      adaptivePageRoute<void>(
+        context: context,
+        builder: (BuildContext context) => MangaGlobalSearchPage(
+          mihonManager: manager,
+          mihonSources: enabledMangaOnlineSources(manager),
+        ),
+      ),
+    );
+  }
+
   /// 点内置的 mokuro.moe 行进它的目录（与漫画发现页的入口同一个视图）。
   void _openMokuro() {
     final AppModel appModel = ref.read(appProvider);
@@ -123,24 +142,11 @@ class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
     final MihonManager? manager = _manager;
     final bool onlineSourcesAvailable =
         StoreRestrictedCapability.onlineMangaSource.isAvailable;
-    // 域说明讲的是 Mihon 扩展：只在宿主真可用时出（组合门）。合规允许但本平台没有
-    // 宿主时这一域照样出现（内置 mokuro.moe），扩展相关的节换成 [_unavailableNote]，
-    // 顶部不再介绍一个用不了的扩展生态。
-    final bool hostAvailable = OnlineSourceKind.manga.isAvailable;
+    final bool mokuroEnabled = ref.watch(
+      appProvider.select(isMokuroMoeSourceEnabled),
+    );
     final OnlineSourcesSection section = widget.section;
     final List<Widget> slivers = <Widget>[
-      // 与视频（Aniyomi）/ 小说（LNReader）同一行域说明：讲清扩展是哪个生态的。
-      // 仓库页顶部自带信任提示，不再叠这段。
-      if (hostAvailable && section != OnlineSourcesSection.stores)
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Text(
-              t.manga_online_sources_hint,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        ),
       if (section == OnlineSourcesSection.sources)
         if (onlineSourcesAvailable && manager != null)
           MihonInstalledSourcesSection(
@@ -148,12 +154,19 @@ class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
             manager: manager,
             // 内置在线源与扩展提供的源同节同级：mokuro.moe 是个网站，不是本地
             // 扫描根（BUG-1431）。
-            leading: <Widget>[
-              MokuroMoeSourceRow(onOpen: _openMokuro),
-              const SizedBox(height: 8),
+            builtins: <BuiltinOnlineSource>[
+              BuiltinOnlineSource(
+                name: MokuroMoeSourceRow.sourceName,
+                language: MokuroMoeSourceRow.sourceLanguage,
+                enabled: mokuroEnabled,
+                builder: (BuildContext context, InstalledRowPlace place) =>
+                    MokuroMoeSourceRow(place: place, onOpen: _openMokuro),
+              ),
             ],
             onOpenSource: _openMihonSource,
-            emptyLabel: t.manga_online_sources_empty,
+            onSearchAll: _searchAll,
+            emptyLabel:
+                '${t.manga_online_sources_empty}\n${t.manga_online_sources_hint}',
             onBrowseExtensions: () =>
                 openOnlineSourceExtensions(context, OnlineSourceKind.manga),
           )
@@ -162,8 +175,10 @@ class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                MokuroMoeSourceRow(onOpen: _openMokuro),
-                const SizedBox(height: 8),
+                MokuroMoeSourceRow(
+                  place: (index: 0, count: 1),
+                  onOpen: _openMokuro,
+                ),
                 _unavailableNote(),
               ],
             ),
@@ -174,7 +189,9 @@ class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
         MihonExtensionsPage(
           key: ValueKey<String>('manga_mihon_extensions_${section.name}'),
           embedded: true,
-          onOpenStores: section == OnlineSourcesSection.extensions
+          onOpenStores:
+              section == OnlineSourcesSection.extensions &&
+                  OnlineSourcesSectionScope.maybeOf(context) == null
               ? () => openOnlineSourceStores(context, OnlineSourceKind.manga)
               : null,
           sections: <MihonExtensionsSection>[

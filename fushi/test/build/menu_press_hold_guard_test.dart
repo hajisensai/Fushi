@@ -18,7 +18,7 @@ import '../helpers/source_corpus.dart';
 const Map<String, String> _exempt = <String, String>{
   'lib/src/controls/control_layout_zone_editor_kit.dart → onChipActivate':
       '布局编辑器的按钮块触摸长按是拖动换位，菜单只由点按打开',
-  'lib/src/media/download_tasks/apple/apple_download_task_browser.dart → _appleOnMenu':
+  'lib/src/media/download_tasks/download_task_toolbar.part.dart → _onCommand':
       '选完「⋯」菜单里的一项之后打开的第二层，「⋯」自己已经按住即开',
   'lib/src/pages/implementations/reader_fushi/lyrics.part.dart → _showLyricsSpeedPanel':
       '歌词页「⋯」菜单里的一项，选中后才打开面板',

@@ -251,7 +251,7 @@ MangaAudioImportResult? mangaManifestVolumeMismatch(
   return null;
 }
 
-/// 一份成品清单对某一卷的校验结论（界面「导入漫画有声」与控制通道 `tts import` 共用）。
+/// 一份成品清单对某一卷的校验结论（界面「导入有声漫画」与控制通道 `tts import` 共用）。
 class MangaAudioManifestCheck {
   const MangaAudioManifestCheck._({
     this.failure,
@@ -341,7 +341,7 @@ Future<MangaAudioManifestCheck> checkMangaAudioManifest(
   );
 }
 
-/// 漫画卡「导入漫画有声」：校验清单（[checkMangaAudioManifest]）后登记。
+/// 漫画卡「导入有声漫画」：校验清单（[checkMangaAudioManifest]）后登记。
 /// 生成端（制作台）直接调 [registerMangaAudio]，不走这里。
 Future<MangaAudioImportResult> importMangaAudioManifest(
   FushiDatabase db, {

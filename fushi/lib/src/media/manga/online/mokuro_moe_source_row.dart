@@ -2,8 +2,8 @@
 //
 // BUG-1431：它此前挂在「本地扫描根」一节里（和 Fushi 互联并排），但 mokuro.moe
 // 是个网站、不是扫描根。用户口径：「mokuro 不应该单独显示，应该和漫画扩展同一
-// 层级」。现在它和扩展提供的在线源同处「漫画源」一节，长得也一样（左开关 + 名字 +
-// 地址），开关语义也一样：**关掉就不出现在「浏览」里**。
+// 层级」。现在它和扩展提供的在线源同处一张列表，长得也一样（名字、地址、行尾
+// 开关），开关语义也一样：**关掉就不出现在「浏览」里**。
 //
 // 值走偏好 `manga_online_catalog_enabled`（默认 true，保持既有行为）。
 // `PreferencesRepository` 写完会 notifyListeners，`AppModel` 转发，所以这里
@@ -21,16 +21,21 @@ import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart'
     show normalizeMokuroMoeBaseUrl;
 import 'package:fushi/src/media/online/installed_online_source_row.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 
 /// mokuro.moe 是否参与漫画浏览（偏好已装载：漫画浏览只在初始化完成后的界面里出现）。
 bool isMokuroMoeSourceEnabled(AppModel appModel) =>
     appModel.prefsRepo.mangaOnlineCatalogEnabled;
 
-/// 见文件头：与扩展源行同一形态（[InstalledOnlineSourceRow]，M3E 分段列表行），
-/// 放在「漫画源」一节最前，自成一组（内置源，没有排序 / 置顶 / 清数据）。
+/// 见文件头：与扩展源行同一形态（[InstalledOnlineSourceRow]），排在「其他」最前
+/// （内置源，没有排序 / 置顶 / 清数据）。
 class MokuroMoeSourceRow extends ConsumerWidget {
-  const MokuroMoeSourceRow({super.key, this.onOpen});
+  const MokuroMoeSourceRow({required this.place, super.key, this.onOpen});
+
+  /// 源名与语言：列表的搜索 / 筛选也用它们。
+  static const String sourceName = 'Mokuro.moe';
+  static const String sourceLanguage = 'ja';
+
+  final InstalledRowPlace place;
 
   /// 点行进 mokuro.moe 的目录；为 null 时行不可点。与扩展源行同一口径：
   /// 关掉的源不可点。
@@ -46,24 +51,20 @@ class MokuroMoeSourceRow extends ConsumerWidget {
         (PreferencesRepository p) => p.mangaOnlineCatalogBaseUrl,
       ),
     );
-    // mokuro.moe 只有日文漫画：语言 tag 固定 JA，与扩展源行同一副标题形态。
-    return FushiStaggeredEntrance(
-      index: 0,
-      child: InstalledOnlineSourceRow(
-        index: 0,
-        count: 1,
-        rowKey: const ValueKey<String>('mokuro_moe_source_row'),
-        title: 'Mokuro.moe',
-        enabled: enabled,
-        onEnabledChanged: (bool value) => unawaited(
-          ref
-              .read(preferencesRepositoryProvider)
-              .setMangaOnlineCatalogEnabled(value),
-        ),
-        language: 'ja',
-        detail: _siteLabel(normalizeMokuroMoeBaseUrl(baseUrl)),
-        onOpen: onOpen,
+    return InstalledOnlineSourceRow(
+      index: place.index,
+      count: place.count,
+      rowKey: const ValueKey<String>('mokuro_moe_source_row'),
+      title: sourceName,
+      enabled: enabled,
+      onEnabledChanged: (bool value) => unawaited(
+        ref
+            .read(preferencesRepositoryProvider)
+            .setMangaOnlineCatalogEnabled(value),
       ),
+      language: onlineSourceLanguageLabel(sourceLanguage),
+      detail: _siteLabel(normalizeMokuroMoeBaseUrl(baseUrl)),
+      onOpen: onOpen,
     );
   }
 

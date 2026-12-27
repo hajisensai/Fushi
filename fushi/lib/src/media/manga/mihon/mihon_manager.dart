@@ -21,7 +21,9 @@ import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_source_group.dart';
 import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
+import 'package:fushi/src/media/online/host/online_source_attention.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/online/host/online_store_refresh_coordinator.dart';
@@ -444,10 +446,29 @@ class MihonManager extends ChangeNotifier
   /// 重新拉取所有启用仓库的索引。并发调用共用在途那一轮；期间仓库集合变了
   /// （[addStore] / [editStore] / [removeStore]），同一个 future 里再跑一轮。
   @override
-  Future<void> refreshStores() => _refreshCoordinator.refreshUntilStable(
-    () => _guarded(_refreshStores),
-    isDisposed: () => _disposed,
-  );
+  Future<void> refreshStores() => _refresh(null);
+
+  @override
+  Future<void> refreshStore(String indexUrl) => _refresh(<String>{indexUrl});
+
+  Future<void> _refresh(Set<String>? only) =>
+      _refreshCoordinator.refreshUntilStable(
+        (Set<String>? scope) => _guarded(() => _refreshStores(scope)),
+        isDisposed: () => _disposed,
+        only: only,
+      );
+
+  @override
+  final OnlineSourceAttentionBoard attention = OnlineSourceAttentionBoard();
+
+  @override
+  OnlineSourceTally get sourceTally {
+    final List<MihonSourceGroup> groups = groupMihonSources(sources);
+    return (
+      total: groups.length,
+      enabled: groups.where((MihonSourceGroup group) => group.enabled).length,
+    );
+  }
 
   /// 一轮刷新：先按开始那一刻的仓库表联网，再把结果合并回**此刻**的仓库表
   /// （BUG-6311）。联网期间用户可以删 / 改仓库，按旧快照整行写回会把刚删的仓库
@@ -455,13 +476,18 @@ class MihonManager extends ChangeNotifier
   ///
   /// 合并在一个数据库事务里重读再写，不拿 [onlineWriteGate]：持闸的操作会等
   /// [initialise]（ctl 撤销经 `_mihon` 就是），刷新再去等闸就互相等死。
-  Future<void> _refreshStores() async {
+  ///
+  /// [only] 非 null 时只拉这几个仓库，其余沿用现有目录。
+  Future<void> _refreshStores(Set<String>? only) async {
     final List<MangaExtensionStoreRow> rows = await database
         .getMangaExtensionStores(mediaKind: kind.dbValue);
     final List<_MihonStoreRefresh> results = <_MihonStoreRefresh>[];
     for (final MangaExtensionStoreRow row in rows) {
       if (_disposed) return;
-      if (row.enabled) results.add(await _fetchForRefresh(row, rows));
+      if (!row.enabled || (only != null && !only.contains(row.indexUrl))) {
+        continue;
+      }
+      results.add(await _fetchForRefresh(row, rows));
     }
     if (_disposed) return;
     final Map<String, List<MihonAvailableExtension>> fetched =
@@ -2108,6 +2134,7 @@ class MihonManager extends ChangeNotifier
     }
     _storeClient.close();
     unawaited(shutdownRuntimeForExit());
+    attention.dispose();
     super.dispose();
   }
 
