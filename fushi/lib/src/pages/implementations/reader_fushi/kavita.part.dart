@@ -1,5 +1,20 @@
 part of '../reader_fushi_page.dart';
 
+/// 本书的录音有声书这次怎么样了（朗读另算）。
+enum _RecordingSlot {
+  /// 还没核对，或没核对成（「听书」模块关着、解析抛错）。
+  unresolved,
+
+  /// 本书没有录音有声书。
+  none,
+
+  /// 有，但这次没接上：缺文件、起动失败，或会话正被朗读占着。
+  unavailable,
+
+  /// 接上了。
+  attached,
+}
+
 /// 阅读器侧的 Kavita 进度同步接线：全部逻辑在 `media/kavita/kavita_epub_sync.dart`，
 /// 本扩展只负责拿到阅读器的上下文（服务器清单、冲突弹窗、dispose 时机）。
 extension _ReaderKavitaExtension on _ReaderFushiPageState {
@@ -81,7 +96,9 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
         if (!mounted) return KavitaReaderLanding.refused;
         if (_readingPositionFromCurrentCue()?.section == index) {
           _syncPositionFromCurrentCue();
-          return KavitaReaderLanding.landed;
+          return _recordingSettled(audioThere: true)
+              ? KavitaReaderLanding.landed
+              : KavitaReaderLanding.landedWithoutAudio;
         }
       }
       // 歌词里没有这一章（或那一句定不出阅读位置）：只有正文到得了。
@@ -98,15 +115,35 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
       if (!landed) ctrl?.releaseCallerSeekHold();
     }
     if (!landed || !mounted) return KavitaReaderLanding.refused;
-    final bool audioLanded =
-        ctrl == null ||
+    final bool audioThere =
+        ctrl != null &&
         await _bringAudioToSection(ctrl, index, audioLeads: audioLeads);
     if (!mounted || _currentChapter != index) {
       return KavitaReaderLanding.refused;
     }
-    return audioLanded
+    return _recordingSettled(audioThere: audioThere)
         ? KavitaReaderLanding.landed
         : KavitaReaderLanding.landedWithoutAudio;
+  }
+
+  /// 正文定在采用来的那一章之后，录音有声书是不是不用再安置了；[audioThere] = 此刻接着的
+  /// 音频也在那一章。只有本书确实没有、或它自己确实到了才算：这次没装上的仍停在旧章，朗读
+  /// 到了也替不了它。
+  bool _recordingSettled({required bool audioThere}) {
+    final TtsReadAlong? narration = _ttsReadAlong;
+    _narrationWithText = audioThere ? narration : null;
+    return switch (_recordingSlot) {
+      _RecordingSlot.none => narration == null || audioThere,
+      _RecordingSlot.attached => narration == null && audioThere,
+      _RecordingSlot.unresolved || _RecordingSlot.unavailable => false,
+    };
+  }
+
+  /// 音频把阅读位置带到了第 [section] 章。
+  void _noteAudioLed(int section) {
+    final TtsReadAlong? narration = _ttsReadAlong;
+    if (narration != null && identical(narration, _narrationWithText)) return;
+    _session.kavitaSync?.onAudioLed(section);
   }
 
   /// 正文此刻跟着音频走：正在跟读，或只是被查词按住、关掉弹窗就续播。
@@ -174,18 +211,21 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
     if (sync == null || section == null) return;
     final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null || _audioIsInSection(ctrl, section)) {
-      await sync.settleLanding();
+      if (_recordingSettled(audioThere: ctrl != null)) {
+        await sync.settleLanding();
+      }
       return;
     }
     if (_lyrics.pendingRestore && _firstCueOfSection(section) == null) {
       _lyrics.pendingRestore = false; // 歌词里没有这一章，留在正文。
     }
     final bool audioLeads = _audioLeadsReading(ctrl);
-    final Future<void> settled = _bringAudioToSection(
-      ctrl,
-      section,
-      audioLeads: audioLeads,
-    ).then((bool landed) => landed ? sync.settleLanding() : null);
+    final Future<void> settled =
+        _bringAudioToSection(ctrl, section, audioLeads: audioLeads).then((
+          bool landed,
+        ) async {
+          if (_recordingSettled(audioThere: landed)) await sync.settleLanding();
+        });
     // 暂停着的不挡开书：有声书在网络上时，定位要等它载入。
     if (audioLeads || _lyrics.pendingRestore) {
       await settled;

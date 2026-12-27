@@ -1698,7 +1698,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     final ({int section, double progress, int charOffset})? position =
         _readingPositionFromCurrentCue();
     if (position == null) return;
-    _session.kavitaSync?.onAudioLed(position.section);
+    _noteAudioLed(position.section);
     _dispatchPosition(
       CueSampled(
         anchor: ReadingAnchor(

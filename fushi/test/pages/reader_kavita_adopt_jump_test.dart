@@ -8,11 +8,16 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_read_along.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -22,6 +27,11 @@ import 'package:fushi/src/utils/components/fushi_mine_notice_stack.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/tts/tts_provider.dart';
+import 'package:fushi_engine/tts/tts_resume_store.dart';
+import 'package:fushi_engine/tts/tts_types.dart';
+import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
 import '../helpers/kavita_progress_dto.dart';
 import '../helpers/driven_reader_page.dart';
@@ -31,6 +41,7 @@ import '../helpers/fake_just_audio.dart';
 /// 拉回旧章，再把旧章推上去，盖掉用户刚选的那一边。
 void main() {
   late _Kavita server;
+  late File audio;
 
   // 每句 10 秒；第 4 章（下标）是服务器那一侧停着的章。
   // 一句十分钟：在播时 just_audio 按真实时钟往前推位置，句子短了，慢机器上两步之间音频就自己
@@ -65,6 +76,7 @@ void main() {
     PreferencesRepository prefs, {
     required bool serverChapterHasCues,
     int at = 2,
+    bool withAudiobook = true,
   }) async {
     server = await _Kavita.start(page: at);
     await prefs.setKavitaServers(<KavitaServerConfig>[server.config]);
@@ -90,7 +102,8 @@ void main() {
         updatedAt: const Value<int>(1000),
       ),
     );
-    final File audio = File(
+    if (!withAudiobook) return;
+    audio = File(
       '${Directory.systemTemp.createTempSync('kavita_audio_').path}/a.mp3',
     )..writeAsBytesSync(const <int>[0]);
     addTearDown(() => audio.parent.deleteSync(recursive: true));
@@ -129,10 +142,14 @@ void main() {
     await reader.settle(rounds: 12);
   }
 
-  Future<void> closeReader(WidgetTester tester, DrivenReaderPage reader) async {
+  Future<void> closeReader(
+    WidgetTester tester,
+    DrivenReaderPage reader, {
+    bool reopening = false,
+  }) async {
     reader.appModel.audiobookHost.audiobookSession.controller?.pause().ignore();
     await reader.settle();
-    await reader.close();
+    await (reopening ? reader.closePage() : reader.close());
     await tester.runAsync(ExitFlushRegistry.instance.flushAll);
     await reader.settle(rounds: 5);
   }
@@ -150,6 +167,36 @@ void main() {
   ) async => (await tester.runAsync(
     () => reader.db.getReaderPosition('u'),
   ))!.sectionIndex;
+
+  Future<bool> audioBehind(
+    WidgetTester tester,
+    DrivenReaderPage reader,
+  ) async => KavitaBookBinding.tryParse(
+    (await tester.runAsync(() => reader.db.getEpubBook('k')))!.sourceMetadata,
+  )!.audioBehind;
+
+  /// 音频文件回来了（外置盘插上），关书重开后按播放、念一句。
+  Future<AudiobookPlayerController> reopenWithAudioAndPlay(
+    WidgetTester tester,
+    DrivenReaderPage reader, {
+    required ReaderViewMode mode,
+  }) async {
+    await closeReader(tester, reader, reopening: true);
+    expect(server.pushed, isEmpty);
+    audio.writeAsBytesSync(const <int>[0]);
+    await reader.open(viewMode: mode);
+    await reader.completeRestore();
+    await flushSync(tester, reader);
+    final AudiobookPlayerController ctrl =
+        reader.appModel.audiobookHost.audiobookSession.controller!;
+    expect(await localSection(tester, reader), 4);
+    ctrl.play().ignore();
+    await reader.settle();
+    await playOn(reader, kSentenceMs * 11 ~/ 10);
+    await reader.completeRestore();
+    await flushSync(tester, reader);
+    return ctrl;
+  }
 
   /// 跟读念进第 3 章、别的设备读到第 [other] 章：上报被挡下，弹窗已开着。
   Future<(DrivenReaderPage, AudiobookPlayerController)> readIntoConflict(
@@ -282,6 +329,78 @@ void main() {
         expect(server.page, 4);
       });
     }
+
+    for (final bool hasCues in <bool>[true, false]) {
+      testWidgets('${mode.storedName}：开书采用服务器的第 4 章'
+          '（${hasCues ? '有' : '没有'}句子）时音频文件不在，文件回来后重开、按播放：'
+          '${hasCues ? '从那一章念起' : '正文被带回旧章也先问，不静默推'}', (
+        WidgetTester tester,
+      ) async {
+        allowRealHttp();
+        installFakeJustAudio(duration: const Duration(hours: 2));
+        final DrivenReaderPage reader = await DrivenReaderPage.pump(
+          tester,
+          viewMode: mode,
+          seed: (FushiDatabase db, PreferencesRepository prefs) async {
+            await seed(db, prefs, serverChapterHasCues: hasCues);
+            audio.deleteSync();
+            server.page = 4;
+          },
+        );
+        await reader.completeRestore();
+        await flushSync(tester, reader);
+        expect(
+          reader.appModel.audiobookHost.audiobookSession.controller,
+          isNull,
+          reason: '前提：这次没装上',
+        );
+        expect(await localSection(tester, reader), 4, reason: '前提：已采用');
+        expect(await audioBehind(tester, reader), isTrue);
+
+        await reopenWithAudioAndPlay(tester, reader, mode: mode);
+        expect(await localSection(tester, reader), hasCues ? 4 : 2);
+        expect(conflict, hasCues ? findsNothing : findsOneWidget);
+        expect(server.pushed, isEmpty);
+        if (!hasCues) Navigator.of(tester.element(conflict)).pop();
+        await closeReader(tester, reader);
+        expect(server.pushed, isEmpty);
+        expect(server.page, 4);
+      });
+    }
+
+    testWidgets('${mode.storedName}：音频文件不在时读到一半选「使用 Kavita」，'
+        '文件回来后重开、按播放：从那一章念起', (WidgetTester tester) async {
+      allowRealHttp();
+      installFakeJustAudio(duration: const Duration(hours: 2));
+      final DrivenReaderPage reader = await DrivenReaderPage.pump(
+        tester,
+        viewMode: mode,
+        seed: (FushiDatabase db, PreferencesRepository prefs) async {
+          await seed(db, prefs, serverChapterHasCues: true);
+          audio.deleteSync();
+        },
+      );
+      await reader.completeRestore();
+      server.page = 4;
+      ReaderFushiPage.debugJumpSection!(3).ignore();
+      await reader.settle();
+      await reader.completeRestore();
+      await flushSync(tester, reader);
+      expect(adopt, findsOneWidget);
+      await tester.tap(adopt);
+      await reader.settle(rounds: 6);
+      await reader.completeRestore();
+      await flushSync(tester, reader);
+      expect(await localSection(tester, reader), 4, reason: '前提：已采用');
+      expect(await audioBehind(tester, reader), isTrue);
+
+      await reopenWithAudioAndPlay(tester, reader, mode: mode);
+      expect(await localSection(tester, reader), 4);
+      expect(conflict, findsNothing);
+      await closeReader(tester, reader);
+      expect(server.pushed, isEmpty);
+      expect(server.page, 4);
+    });
 
     testWidgets('${mode.storedName}：采用了没有句子的第 1 章，按播放：'
         '音频带正文回第 3 章，途中停在第 2 章整页插图时先问，不推', (WidgetTester tester) async {
@@ -427,6 +546,40 @@ void main() {
     });
   }
 
+  for (final (String what, bool withAudiobook) in <(String, bool)>[
+    ('「听书」模块关着：有声书没核对过，标记留着', true),
+    ('没有有声书的书：没有什么要跟过来，标记清掉', false),
+  ]) {
+    testWidgets('开书采用服务器的第 4 章，$what', (WidgetTester tester) async {
+      allowRealHttp();
+      installFakeJustAudio(duration: const Duration(hours: 2));
+      final DrivenReaderPage reader = await DrivenReaderPage.pump(
+        tester,
+        seed: (FushiDatabase db, PreferencesRepository prefs) async {
+          await seed(
+            db,
+            prefs,
+            serverChapterHasCues: true,
+            withAudiobook: withAudiobook,
+          );
+          await prefs.setModuleEnabled(ModuleId.listening, !withAudiobook);
+          server.page = 4;
+        },
+      );
+      await reader.completeRestore();
+      await flushSync(tester, reader);
+      expect(
+        reader.appModel.audiobookHost.audiobookSession.controller,
+        isNull,
+        reason: '前提',
+      );
+      expect(await localSection(tester, reader), 4, reason: '前提：已采用');
+      expect(await audioBehind(tester, reader), withAudiobook);
+      await closeReader(tester, reader);
+      expect(server.pushed, isEmpty);
+    });
+  }
+
   testWidgets('冲突没选就关掉：说明这次不再同步', (WidgetTester tester) async {
     final (DrivenReaderPage reader, _) = await readIntoConflict(
       tester,
@@ -542,6 +695,113 @@ void main() {
     expect(server.pushed, isEmpty);
     expect(server.page, 4);
   });
+
+  testWidgets('音频文件不在、后台朗读着，开书采用服务器的第 1 章：'
+      '朗读跟过去、念进第 2 章照常推不问，有声书没到就一直记着', (WidgetTester tester) async {
+    allowRealHttp();
+    installFakeJustAudio(duration: const Duration(hours: 2));
+    late final TtsReadAlong reading;
+    final DrivenReaderPage reader = await DrivenReaderPage.pump(
+      tester,
+      seed: (FushiDatabase db, PreferencesRepository prefs) async {
+        await seed(db, prefs, serverChapterHasCues: true, at: 3);
+        audio.deleteSync();
+        server.page = 1;
+      },
+      beforeOpen: (AppModel appModel) async {
+        final EpubBook book = (await loadEpubForStudio(
+          appModel.database,
+          'k',
+        ))!.book;
+        reading = await TtsReadAlong.start(
+          session: appModel.audiobookHost.audiobookSession,
+          services: TtsServices.of(appModel.prefsRepo),
+          book: book,
+          info: SessionBookInfo(
+            bookKey: 'k',
+            audiobook: Audiobook()
+              ..bookKey = 'k'
+              ..alignmentFormat = 'tts'
+              ..alignmentPath = '',
+            title: 't',
+            mediaIdentifier: 'fushi://book/k',
+            isTtsSource: true,
+            statsMediaKey: 'k',
+          ),
+          startPoint: const TtsStartAtReader(section: 3, studyOffset: 0),
+          voice: (
+            preset: const TtsVoicePreset(
+              id: 'v',
+              providerId: 'silent',
+              name: 'v',
+            ),
+            descriptor: const _SilentVoice(),
+          ),
+          autoplay: false,
+          resume: TtsResumeStore(appModel.database),
+        );
+      },
+    );
+    await reader.completeRestore();
+    await flushSync(tester, reader);
+    final AudiobookSession session =
+        reader.appModel.audiobookHost.audiobookSession;
+    final AudiobookPlayerController ctrl = session.controller!;
+    expect(TtsReadAlong.forController(ctrl), same(reading), reason: '前提');
+    expect(await localSection(tester, reader), 1, reason: '前提：已采用');
+    expect(reading.currentSentence!.section, 1, reason: '朗读跟过来了');
+    expect(await audioBehind(tester, reader), isTrue);
+
+    ctrl.play().ignore();
+    await reader.settle();
+    playFakeAudioToFile(
+      reading.plan.sentences.indexWhere((TtsPlanSentence s) => s.section == 2),
+    );
+    await reader.settle(rounds: 4);
+    await reader.completeRestore();
+    await flushSync(tester, reader);
+    expect(await localSection(tester, reader), 2);
+    expect(conflict, findsNothing);
+    await closeReader(tester, reader);
+    expect(server.page, 2);
+  });
+}
+
+/// 什么也合成不出来的声音：用例只推播放位置，不听声音。
+class _SilentVoice extends TtsProviderDescriptor {
+  const _SilentVoice();
+
+  @override
+  String get id => 'silent';
+
+  @override
+  TtsCapabilities get capabilities => const TtsCapabilities(
+    timing: TtsTimingGranularity.sentence,
+    online: false,
+    needsCredential: false,
+    maxConcurrency: 1,
+  );
+
+  @override
+  List<TtsParamSpec> get params => const <TtsParamSpec>[];
+
+  @override
+  TtsProvider create(TtsVoicePreset preset, TtsHost host) => _SilentProvider();
+}
+
+class _SilentProvider extends TtsProvider {
+  @override
+  TtsCapabilities get capabilities => const _SilentVoice().capabilities;
+
+  @override
+  Future<TtsResult> synthesize(
+    String text, {
+    required String outputPath,
+    required TtsCancelToken cancel,
+  }) async {
+    await File(outputPath).writeAsBytes(const <int>[0]);
+    return const TtsResult(format: TtsAudioFormat.wav);
+  }
 }
 
 /// 五章的 Kavita EPUB：进度有状态，章标识 9。
