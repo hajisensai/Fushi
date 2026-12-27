@@ -600,7 +600,7 @@ import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
     show SrtBlock;
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart'
-    show libraryVideoEpisodeBinding;
+    show LibrarySubtitleSeasonFacts, librarySubtitleSeasonFacts;
 import 'package:fushi_engine/media/video/subtitle/subtitle_directory_match.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
     show VideoSubtitleTerms, videoSubtitleTerms, videoSubtitleTermsOfTitle;
