@@ -25,7 +25,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, usesAppleContentLayer;
+    show isEinkTheme;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -180,9 +180,6 @@ String downloadSaveRootIssueMessage(DownloadSaveRootIssue issue) {
       return t.download_save_root_not_writable;
   }
 }
-
-/// 数字行右侧输入框的宽。
-const double kTorrentNumberFieldWidth = 120;
 
 /// 当前下载器的显示名（单选卡与左栏副标题共用）。
 String torrentBackendLabel(String backend) => switch (backend) {
@@ -589,7 +586,6 @@ class _TorrentSettingsSectionState
     );
   }
 
-  /// 数字行：标题在左、窄输入框在右（Apple 下仍是系统表单行，标题交给字段）。
   Widget _numRow({
     required String id,
     required String label,
@@ -599,27 +595,17 @@ class _TorrentSettingsSectionState
     bool decimal = false,
     required ValueChanged<String> onChanged,
   }) {
-    final Widget field = AdaptiveSettingsTextField(
-      initialValue: initial,
-      keyboardType: TextInputType.numberWithOptions(decimal: decimal),
-      // 0 显示成空框：没有专门的占位时也要看得出当前是 0。
-      hintText: hint ?? '0',
-      onChanged: onChanged,
-    );
-    final bool apple = usesAppleContentLayer(context);
-    // 墨水屏的输入框自带边框与软键盘按钮，同宽就只剩半个占位字。
-    final double width = isEinkTheme(context)
-        ? kTorrentNumberFieldWidth + 48
-        : kTorrentNumberFieldWidth;
     return SettingsSearchTarget(
       key: ValueKey<String>(id),
       id: id,
-      child: AdaptiveSettingsRow(
+      child: AdaptiveSettingsNumberFieldRow(
         title: label,
         subtitle: subtitle,
-        controlBelow: apple,
-        trailingWidth: width,
-        trailing: apple ? field : SizedBox(width: width, child: field),
+        initialValue: initial,
+        // 0 显示成空框：没有专门的占位时也要看得出当前是 0。
+        hintText: hint ?? '0',
+        decimal: decimal,
+        onChanged: onChanged,
       ),
     );
   }

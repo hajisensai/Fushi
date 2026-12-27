@@ -30,6 +30,7 @@ void main() {
   Widget host({
     BrowseRailCompactStyle style = BrowseRailCompactStyle.chip,
     bool empty = false,
+    bool collapseRail = false,
     String initial = 'all',
   }) {
     String selected = initial;
@@ -61,6 +62,7 @@ void main() {
           return BrowseRailScaffold(
             focusIdPrefix: 'rail',
             compactStyle: style,
+            collapseRail: collapseRail,
             sections: empty
                 ? const <BrowseRailSection>[]
                 : <BrowseRailSection>[
@@ -234,6 +236,37 @@ void main() {
     );
     expect(column, findsNothing);
     expect(tester.getTopLeft(find.text('正文')), const Offset(20, 0));
+  });
+
+  testWidgets('收起左栏：宽屏什么都不画；chip 与 Apple 分段不占宽，照常在', (
+    WidgetTester tester,
+  ) async {
+    for (final (BrowseSkin skin, Size size, Finder? shown)
+        in <(BrowseSkin, Size, Finder?)>[
+          (BrowseSkin.fushi, kBrowseWide, null),
+          (BrowseSkin.eink, kBrowseWide, null),
+          (BrowseSkin.fushi, kBrowseNarrow, strip),
+          (BrowseSkin.apple, kBrowseWide, segments),
+        ]) {
+      await pumpBrowseShell(
+        tester,
+        KeyedSubtree(
+          key: ValueKey<(BrowseSkin, Size)>((skin, size)),
+          child: host(collapseRail: true),
+        ),
+        skin: skin,
+        size: size,
+      );
+      for (final Finder form in <Finder>[column, strip, segments]) {
+        expect(
+          form,
+          identical(form, shown) ? findsOneWidget : findsNothing,
+          reason: '$skin $size',
+        );
+      }
+      expect(tester.getTopLeft(find.text('正文')).dx, 20);
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('宽窄切换不重挂正文', (WidgetTester tester) async {

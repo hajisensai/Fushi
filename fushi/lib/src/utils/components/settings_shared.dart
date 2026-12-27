@@ -3843,6 +3843,64 @@ class SettingsGroupField extends StatelessWidget
   }
 }
 
+/// [AdaptiveSettingsNumberFieldRow] 行尾输入框的宽。
+const double kSettingsNumberFieldWidth = 120;
+
+/// 填一个数字的设置行（端口、限速、连接数）。
+///
+/// @design dual
+/// 内容层是 Apple 的外观（[usesAppleContentLayer]）：系统表单行，标题交给输入框；
+/// 其它（墨水屏）：标题在左、[kSettingsNumberFieldWidth] 宽的输入框在行尾。
+class AdaptiveSettingsNumberFieldRow extends StatelessWidget
+    implements SettingsGroupRow {
+  const AdaptiveSettingsNumberFieldRow({
+    required this.title,
+    required this.initialValue,
+    required this.onChanged,
+    super.key,
+    this.subtitle,
+    this.hintText,
+    this.decimal = false,
+  });
+
+  final String title;
+  final String? subtitle;
+  final String initialValue;
+  final String? hintText;
+
+  /// 收不收小数点。
+  final bool decimal;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget field = AdaptiveSettingsTextField(
+      initialValue: initialValue,
+      keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+      hintText: hintText,
+      onChanged: onChanged,
+    );
+    if (usesAppleContentLayer(context)) {
+      return AdaptiveSettingsRow(
+        title: title,
+        subtitle: subtitle,
+        controlBelow: true,
+        trailing: field,
+      );
+    }
+    // 墨水屏的输入框自带边框与软键盘按钮，同宽就只剩半个占位字。
+    final double width = isEinkTheme(context)
+        ? kSettingsNumberFieldWidth + 48
+        : kSettingsNumberFieldWidth;
+    return AdaptiveSettingsRow(
+      title: title,
+      subtitle: subtitle,
+      trailingWidth: width,
+      trailing: SizedBox(width: width, child: field),
+    );
+  }
+}
+
 class AdaptiveSettingsStepperRow extends StatelessWidget
     implements SettingsGroupRow {
   const AdaptiveSettingsStepperRow({

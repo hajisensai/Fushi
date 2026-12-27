@@ -185,6 +185,7 @@ class BrowseRailScaffold extends StatefulWidget {
     required this.child,
     required this.focusIdPrefix,
     this.compactStyle = BrowseRailCompactStyle.chip,
+    this.collapseRail = false,
     this.headerBuilder,
     super.key,
   });
@@ -196,6 +197,10 @@ class BrowseRailScaffold extends StatefulWidget {
   /// 条目焦点停靠点 / key 的前缀：`<前缀>-<条目 id>`。
   final String focusIdPrefix;
   final BrowseRailCompactStyle compactStyle;
+
+  /// 左栏暂时让出来（正文右侧开着详情面板）：够宽画左栏的地方什么都不画，正文占满。
+  /// 窄屏 chip 与 Apple 分段在正文上方、不占宽，照常画。
+  final bool collapseRail;
 
   /// 页面自己的头部（搜索框），`rail` = 此刻左栏是否画着。画左栏时它落在正文里的
   /// [BrowseRailHeaderSlot]、随内容滚；没有左栏时画在工具区里 chip 条 / 分段的上方。
@@ -231,12 +236,13 @@ class _BrowseRailScaffoldState extends State<BrowseRailScaffold> {
     final Widget body = LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool apple = isGlassDesign(context);
-        final bool rail =
+        final bool wide =
             !apple &&
             sections.isNotEmpty &&
             constraints.maxWidth >= kBrowseRailBreakpoint;
+        final bool rail = wide && !widget.collapseRail;
         final double page = FushiDesignTokens.of(context).spacing.page;
-        final Widget strip = sections.isEmpty || rail
+        final Widget strip = sections.isEmpty || wide
             ? const SizedBox.shrink()
             : apple
             ? _AppleRailBar(

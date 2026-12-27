@@ -168,7 +168,7 @@ void main() {
         moreOrLessEquals(right, epsilon: 1.0),
         reason: 'BUG-1858: 输入框与开关 / 分段按钮共用同一条右边界',
       );
-      if ((rect.width - kTorrentNumberFieldWidth).abs() <= 1) continue;
+      if ((rect.width - kSettingsNumberFieldWidth).abs() <= 1) continue;
       fullWidth++;
       expect(
         rect.width,

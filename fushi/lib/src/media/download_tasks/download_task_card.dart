@@ -13,7 +13,7 @@ import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show ContextMenuTrigger;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, isGlassDesign;
+    show isEinkTheme;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -486,11 +486,9 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
     final DownloadTaskColumns columns =
         scope?.columns ?? DownloadTaskColumns.medium;
     final bool compact = columns == DownloadTaskColumns.compact;
-    final bool apple = isGlassDesign(context);
+    final DownloadPageSkin skin = DownloadPageSkin.of(context);
     final bool eink = isEinkTheme(context);
-    final double inset = apple
-        ? FushiAppleMetrics.of(context).rowHorizontal
-        : kDownloadTaskRowInset;
+    final double inset = skin.rowInset(context);
     final VoidCallback? open = scope?.onOpen;
     final bool selected = scope?.selected ?? false;
     final DownloadTaskQuickAction? quick = _quickAction;
@@ -519,9 +517,7 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
         ),
       ),
     );
-    final BorderRadius radius = apple
-        ? BorderRadius.zero
-        : const BorderRadius.all(Radius.circular(16));
+    final BorderRadius radius = skin.rowRadius;
     final Key tapKey = ValueKey<String>(
       'download-task-toggle-${widget.taskId}',
     );
@@ -554,9 +550,7 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
               key: tapKey,
               focusable: false,
               selected: selected,
-              selectedBackground: apple
-                  ? null
-                  : Theme.of(context).colorScheme.surfaceContainerHigh,
+              selectedBackground: skin.selectedRowColor(context),
               borderRadius: radius,
               onTap: open,
               onLongPress: () => unawaited(_openMenu()),
@@ -576,21 +570,12 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
               const _OpenMenuIntent(),
           const SingleActivator(LogicalKeyboardKey.f10, shift: true):
               const _OpenMenuIntent(),
-          // Apple 整行一个停靠点（行尾按钮不收焦点）：Space 留给详情。别的外观
-          // 行尾按钮自己可聚焦，Space 是它们的激活键，不在这里截。
-          if (apple)
-            const SingleActivator(LogicalKeyboardKey.space):
-                const _OpenDetailIntent(),
+          ...skin.rowShortcuts(const _OpenDetailIntent()),
         },
         actions: <Type, Action<Intent>>{
           ActivateIntent: CallbackAction<ActivateIntent>(
             onInvoke: (_) {
-              final VoidCallback? primary = quick?.onPressed;
-              if (apple && primary != null) {
-                primary();
-              } else {
-                open?.call();
-              }
+              skin.rowActivation(primary: quick?.onPressed, open: open)?.call();
               return null;
             },
           ),
@@ -741,42 +726,44 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
     DownloadTaskQuickAction? quick,
   ) {
     final List<DownloadTaskMenuAction> actions = _menuActions;
-    final bool apple = isGlassDesign(context);
-    final List<Widget> children = <Widget>[
+    final DownloadPageSkin skin = DownloadPageSkin.of(context);
+    return <Widget>[
       if (quick == null)
         const SizedBox(width: 40)
       else if (_labelled(quick))
-        FushiFilledButton.tonalIcon(
-          key: quick.key,
-          size: FushiButtonSize.s,
-          onPressed: quick.onPressed,
-          icon: FushiIcon(quick.icon, size: 18),
-          label: Text(quick.tooltip, maxLines: 1),
+        skin.rowAction(
+          FushiFilledButton.tonalIcon(
+            key: quick.key,
+            size: FushiButtonSize.s,
+            onPressed: quick.onPressed,
+            icon: FushiIcon(quick.icon, size: 18),
+            label: Text(quick.tooltip, maxLines: 1),
+          ),
         )
       else
-        FushiIconButton(
-          key: quick.key,
-          tooltip: quick.tooltip,
-          icon: quick.icon,
-          size: 20,
-          enabled: quick.onPressed != null,
-          onTap: quick.onPressed,
+        skin.rowAction(
+          FushiIconButton(
+            key: quick.key,
+            tooltip: quick.tooltip,
+            icon: quick.icon,
+            size: 20,
+            enabled: quick.onPressed != null,
+            onTap: quick.onPressed,
+          ),
         ),
       const SizedBox(width: 4),
       if (actions.isEmpty)
         const SizedBox(width: 40)
       else
-        FushiOverflowMenu<String>(
-          key: ValueKey<String>('download-task-menu-${widget.taskId}'),
-          tooltip: t.common_more_actions,
-          iconSize: 20,
-          onSelected: _dispatchMenuAction,
-          items: _menuItems(actions),
+        skin.rowAction(
+          FushiOverflowMenu<String>(
+            key: ValueKey<String>('download-task-menu-${widget.taskId}'),
+            tooltip: t.common_more_actions,
+            iconSize: 20,
+            onSelected: _dispatchMenuAction,
+            items: _menuItems(actions),
+          ),
         ),
-    ];
-    if (!apple) return children;
-    return <Widget>[
-      for (final Widget child in children) ExcludeFocus(child: child),
     ];
   }
 
@@ -808,7 +795,7 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
             enabled: quick.onPressed != null,
             onTap: quick.onPressed,
           );
-    return isGlassDesign(context) ? ExcludeFocus(child: button) : button;
+    return DownloadPageSkin.of(context).rowAction(button);
   }
 }
 
@@ -831,7 +818,9 @@ class DownloadTaskGlyph extends StatelessWidget {
       height: width * 10 / 7,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: isEinkTheme(context) ? cs.surface : cs.surfaceContainerHighest,
+        color: isEinkTheme(context)
+            ? cs.surface
+            : DownloadPageSkin.of(context).emptyCoverFill(context),
         border: isEinkTheme(context) ? Border.all(color: cs.outline) : null,
         borderRadius: const BorderRadius.all(Radius.circular(6)),
       ),

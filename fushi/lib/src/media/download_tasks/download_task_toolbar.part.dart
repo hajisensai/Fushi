@@ -45,10 +45,6 @@ extension _DownloadTaskToolbar on _DownloadTaskBrowserState {
         onEscape: () => _update(() => _searchOpen = false),
       ),
     );
-    // 浏览页外壳的导航栏（Apple）已经有「＋」与设置，页内不重复。
-    final bool shellTools =
-        isGlassDesign(context) &&
-        FushiShellTitleScope.maybeActionsSlotOf(context) != null;
     final List<Widget> tools = _selectionMode
         ? <Widget>[
             FushiTextButton(
@@ -75,24 +71,26 @@ extension _DownloadTaskToolbar on _DownloadTaskBrowserState {
                   }
                 },
               ),
-            if (widget.onAddTask != null && !shellTools)
-              FushiFilledButton.icon(
-                key: const ValueKey<String>('download-task-add'),
-                size: compact ? FushiButtonSize.s : null,
-                onPressed: widget.onAddTask,
-                icon: const FushiIcon(FushiIcons.add, size: 20),
-                label: Text(
-                  compact ? t.dialog_add : t.download_task_add,
-                  maxLines: 1,
+            ...DownloadPageSkin.of(context).pageTools(context, <Widget>[
+              if (widget.onAddTask != null)
+                FushiFilledButton.icon(
+                  key: const ValueKey<String>('download-task-add'),
+                  size: compact ? FushiButtonSize.s : null,
+                  onPressed: widget.onAddTask,
+                  icon: const FushiIcon(FushiIcons.add, size: 20),
+                  label: Text(
+                    compact ? t.dialog_add : t.download_task_add,
+                    maxLines: 1,
+                  ),
                 ),
-              ),
-            if (widget.onOpenSettings != null && inlineTools && !shellTools)
-              FushiIconButton(
-                key: const ValueKey<String>('browse-download-settings'),
-                tooltip: t.download_settings,
-                icon: FushiIcons.settings,
-                onTap: widget.onOpenSettings,
-              ),
+              if (widget.onOpenSettings != null && inlineTools)
+                FushiIconButton(
+                  key: const ValueKey<String>('browse-download-settings'),
+                  tooltip: t.download_settings,
+                  icon: FushiIcons.settings,
+                  onTap: widget.onOpenSettings,
+                ),
+            ]),
             _moreMenu(visible, rendered, compact: compact),
           ];
     final Widget? speeds = widget.tasks.isEmpty || widget.loading
