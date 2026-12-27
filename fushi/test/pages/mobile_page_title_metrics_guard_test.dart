@@ -189,6 +189,12 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
+/// [tab] 主标题的规格字号。「浏览」（2026-12-25 定稿）的标题是几个并列的内容域，
+/// 各项同字号、比单个页名小一档；其余页都是页名字号。
+double _specTitleFont(HomeTab tab) => tab == HomeTab.browse
+    ? FushiPageTitleMetrics.phone.peersFontSize
+    : FushiPageTitleMetrics.phone.titleFontSize;
+
 /// 一页大标题行的量值。
 class _TitleRow {
   const _TitleRow({
@@ -291,13 +297,12 @@ Future<void> _expectLongLocaleRow(
   String tag,
 ) async {
   const FushiPageTitleMetrics m = FushiPageTitleMetrics.phone;
+  final double specFont = _specTitleFont(tab);
   final Finder row = _visibleMastheadRow(tester)!;
   final _TitleRow measured = _measure(tester, row, tab);
   expect(
     measured.drawnFontSize,
-    greaterThanOrEqualTo(
-      m.titleFontSize * FushiPageTitleMetrics.minTitleScale - 0.01,
-    ),
+    greaterThanOrEqualTo(specFont * FushiPageTitleMetrics.minTitleScale - 0.01),
     reason: '$tag：主标题缩过了规格的 85%：$measured',
   );
   final Rect? primary = measured.primary;
@@ -371,6 +376,7 @@ void main() {
     const FushiPageTitleMetrics m = FushiPageTitleMetrics.phone;
     expect(m.titleFontSize, 34);
     expect(FushiPageTitleMetrics.titleWeight, FontWeight.w900);
+    expect(m.peersFontSize, 26);
     expect(m.badgeExtent, 22);
     expect(FushiPageTitleMetrics.actionExtent, 48);
     expect(FushiPageTitleMetrics.actionIconSize, 24);
@@ -427,14 +433,23 @@ void main() {
     for (final MapEntry<HomeTab, _TitleRow> e in rows.entries) {
       expect(
         e.value.drawnFontSize,
-        moreOrLessEquals(m.titleFontSize, epsilon: 0.01),
+        moreOrLessEquals(_specTitleFont(e.key), epsilon: 0.01),
         reason: '${e.key.name} 的大标题字号不是规格值\n$table',
       );
-      expect(
-        e.value.baselineY,
-        moreOrLessEquals(shelf.baselineY, epsilon: 0.5),
-        reason: '${e.key.name} 的标题基线与书架不在同一条线\n$table',
-      );
+      if (e.key == HomeTab.browse) {
+        // 定稿版式：窄屏第一行是「发现 / 在线源 / 下载」分段，标题在第二行。
+        expect(
+          e.value.baselineY,
+          greaterThan(shelf.baselineY + m.peersFontSize),
+          reason: '浏览的标题应在分段下面单独一行\n$table',
+        );
+      } else {
+        expect(
+          e.value.baselineY,
+          moreOrLessEquals(shelf.baselineY, epsilon: 0.5),
+          reason: '${e.key.name} 的标题基线与书架不在同一条线\n$table',
+        );
+      }
       final Rect? primary = e.value.primary;
       if (primary != null) {
         expect(
