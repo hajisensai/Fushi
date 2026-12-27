@@ -451,7 +451,6 @@ test/pages/video_desktop_touch_tap_router_test.dart	2
 test/pages/video_disc_menu_and_stream_align_wiring_guard_test.dart	1
 test/pages/video_discovery_option_row_alignment_guard_test.dart	1
 test/pages/video_discovery_production_wiring_guard_test.dart	2
-test/pages/video_double_click_button_gate_guard_test.dart	1
 test/pages/video_double_tap_seek_guard_test.dart	4
 test/pages/video_embedded_text_extract_cancel_guard_test.dart	2
 test/pages/video_embedded_text_full_load_guard_test.dart	1
@@ -523,7 +522,6 @@ test/pages/video_subtitle_resize_handle_cursor_guard_test.dart	2
 test/pages/video_theme_color_static_test.dart	1
 test/pages/video_volume_and_settings_dedupe_guard_test.dart	4
 test/pages/video_volume_osd_guard_test.dart	2
-test/pages/video_wheel_volume_guard_test.dart	1
 test/reader/audiobook_follow_scroll_settle_guard_test.dart	2
 test/reader/book_open_perf_wiring_guard_test.dart	2
 test/reader/chapter_jump_late_load_reanchor_test.dart	1
