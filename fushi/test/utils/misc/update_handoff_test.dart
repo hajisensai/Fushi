@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_handoff.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 
 import '../../helpers/source_guard.dart' show compactCode;
 
@@ -13,6 +14,7 @@ Future<File> _markerFile() async {
     'fushi-update-handoff-test',
   );
   addTearDown(() async {
+    await HeldMarkerFile.closeAllForTesting();
     if (dir.existsSync()) await dir.delete(recursive: true);
   });
   return WindowsUpdateHandoff.markerFile(dir);
