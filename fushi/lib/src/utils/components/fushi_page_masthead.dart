@@ -1121,6 +1121,9 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
     List<Widget> items(FushiTitleFit fit) => <Widget>[
       for (final LibrarySectionTab<T> tab in tabs)
         _MastheadSwitchItem(
+          // 宽窄档字号不同（[FushiPageTitleMetrics.peersFontSize]）：换档时字号要当帧
+          // 到位，跟着颜色一起补间会比上面算好的宽更大、越出。
+          key: ValueKey<(T, double?)>((tab.value, style.fontSize)),
           label: tab.label,
           labelKey: tab.labelKey,
           selected: tab.value == selected,
@@ -1317,6 +1320,7 @@ class _MastheadSwitchItem extends StatefulWidget {
     this.fitScale = 1,
     this.idleColor,
     this.underline = false,
+    super.key,
   });
 
   /// 未选中项的颜色；null = 正文色 26%（悬停 60%）。
