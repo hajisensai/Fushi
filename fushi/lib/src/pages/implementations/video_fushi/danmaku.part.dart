@@ -219,23 +219,28 @@ extension _VideoDanmaku on _VideoFushiPageState {
 
   /// TODO-1376：提交并持久化弹幕样式（拖动结束时）。
   Future<void> _setVideoDanmakuStyle(VideoDanmakuStyle style) async {
-    final VideoDanmakuStyle normalized = style.normalized();
-    await appModel.prefsRepo.setVideoDanmakuStyle(normalized);
-    if (!mounted) return;
-    _rebuild(() => _danmakuStyle = normalized);
+    await _prefs.setVideoDanmakuStyle(style);
+    // 预览后又提交原值时，仓库没有键变化。仍要让画面退出预览，且不能把
+    // 等待落盘期间已经换过的配置覆盖回去。
+    if (mounted && _danmakuStyle != _prefs.videoDanmakuStyle) {
+      _previewVideoDanmakuStyle(_prefs.videoDanmakuStyle);
+    }
   }
 
-  /// TODO-1376：保存屏蔽规则原文并重算可见弹幕（即改即生效）。
-  Future<void> _setVideoDanmakuBlockRules(String rulesText) async {
-    await appModel.prefsRepo.setVideoDanmakuBlockRulesText(rulesText);
-    if (!mounted) return;
-    _rebuild(() {
-      _danmakuBlockRules = parseVideoDanmakuBlockRules(rulesText);
-      _danmakuVisibleItems = filterVideoDanmaku(
-        _danmakuItems,
-        _danmakuBlockRules,
+  Future<void> _setVideoDanmakuBlockRules(String rulesText) =>
+      _prefs.setVideoDanmakuBlockRulesText(rulesText);
+
+  /// 面板提交与切配置共用生效键通知。只在规则变化时重筛，保留原始全集以便解除屏蔽。
+  void _syncDanmakuPrefs(Set<String> keys) {
+    if (keys.contains('video_danmaku_style')) {
+      _danmakuStyle = _prefs.videoDanmakuStyle;
+    }
+    if (keys.contains('video_danmaku_block_rules')) {
+      _danmakuBlockRules = parseVideoDanmakuBlockRules(
+        _prefs.videoDanmakuBlockRulesText,
       );
-    });
+      _applyDanmakuItems(_danmakuItems);
+    }
   }
 
   /// TODO-1376：打开手动搜索/选集侧栏（自动匹配失败或匹配错集时的兜底入口）。
