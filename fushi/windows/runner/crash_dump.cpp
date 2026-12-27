@@ -408,13 +408,24 @@ namespace fushi
     if (!ResolveCrashDumpDirectory(path)) return;
     size_t p = wcsnlen(path, MAX_PATH);
     if (!AppendSegmentW(path, &p, L"\\session_end.log")) return;
+    // Unix 毫秒：读取端据此排除 pid 复用。FILETIME 是 1601 年起的 100 纳秒数。
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    const unsigned long long ticks =
+      (static_cast<unsigned long long>(now.dwHighDateTime) << 32) |
+      now.dwLowDateTime;
+    const unsigned long long unix_ms = (ticks - 116444736000000000ull) / 10000;
     char line[96];
-    const int n = std::snprintf(line, sizeof(line), "pid=%lu lparam=0x%llx",
+    const int n = std::snprintf(line, sizeof(line),
+      "pid=%lu lparam=0x%llx at=%llu\r\n",
       static_cast<unsigned long>(GetCurrentProcessId()),
-      static_cast<unsigned long long>(static_cast<ULONG_PTR>(lparam)));
+      static_cast<unsigned long long>(static_cast<ULONG_PTR>(lparam)), unix_ms);
     if (n <= 0 || n >= static_cast<int>(sizeof(line))) return;
-    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
-      CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+    // 追加、允许别的进程同时写：开发构建与安装版共用这个文件，关机时两边几乎同时收到
+    // WM_ENDSESSION，整份覆写会只剩后写的那条（BUG-6502）。
+    HANDLE file = CreateFileW(path, FILE_APPEND_DATA,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
     if (file == INVALID_HANDLE_VALUE) return;
     DWORD written = 0;
     WriteFile(file, line, static_cast<DWORD>(n), &written, nullptr);

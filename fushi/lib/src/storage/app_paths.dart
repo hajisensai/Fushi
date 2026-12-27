@@ -1556,7 +1556,7 @@ class AppPaths {
   // ---- 诊断目录（错误日志 / 崩溃面包屑 / 诊断日志） ----
 
   /// 诊断文件（`error_log.txt`、各 `*_breadcrumb.txt`、`crash_report_state.json`、
-  /// `previous_exit_state.json`、`session_marker.json`、`activity_*`、视频 / 学习诊断
+  /// `previous_exit_state.json`、`session_marker*.json`、`activity_*`、视频 / 学习诊断
   /// 日志）的唯一落点。
   ///
   /// 4w_veZGiQ7：这些文件曾由 `ErrorLogService` / `VideoDiagLog` / `StudyDiagLog` 各自直连
