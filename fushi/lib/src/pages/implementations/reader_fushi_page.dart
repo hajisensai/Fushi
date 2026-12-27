@@ -2143,8 +2143,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 不了「没有有声书」：也可能是缺文件、起动失败、「听书」关着。
   _RecordingSlot _recordingSlot = _RecordingSlot.unresolved;
 
-  /// 与正文同在一处的那次朗读：从正文这里起的，或已定到采用来的那一章。它往下念就是用户在
-  /// 往下读，不算「有声书把正文带走」。
+  /// 与正文同在一处的那次朗读：从正文这里起的、已定到采用来的那一章，或用户自己挪过去的。它
+  /// 往下念就是用户在往下读，不算「有声书把正文带走」。
   TtsReadAlong? _narrationWithText;
 
   /// 歌词模式子域（G6）：模式与切换、歌词 WebView（复用 / 停放 / renderer 死亡换代）、

@@ -126,9 +126,9 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
         : KavitaReaderLanding.landedWithoutAudio;
   }
 
-  /// 正文定在采用来的那一章之后，录音有声书是不是不用再安置了；[audioThere] = 此刻接着的
-  /// 音频也在那一章。只有本书确实没有、或它自己确实到了才算：这次没装上的仍停在旧章，朗读
-  /// 到了也替不了它。
+  /// 正文定在采用来的那一章、或用户把音频挪去某一章之后，录音有声书是不是不用再安置了；
+  /// [audioThere] = 此刻接着的音频也在那一章。只有本书确实没有、或它自己确实到了才算：这次没
+  /// 装上的仍停在旧章，朗读到了也替不了它（只记成与正文同在一处，[_narrationWithText]）。
   bool _recordingSettled({required bool audioThere}) {
     final TtsReadAlong? narration = _ttsReadAlong;
     _narrationWithText = audioThere ? narration : null;

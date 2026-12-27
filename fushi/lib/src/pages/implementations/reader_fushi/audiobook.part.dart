@@ -1072,14 +1072,18 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   /// 用户把音频挪到了另一章（面板跳章、上下句跨章、拖进度）：那是他挑的地方，正文跟过去不算
-  /// 「音频带走的」。还在音频原来那一章里挪的不算挑章，等同接着播。
+  /// 「音频带走的」。还在音频原来那一章里挪的不算挑章，等同接着播。挪的可能是朗读，录音有声书
+  /// 到没到另算（[_recordingSettled]）。
   void _handleUserAudioSeek(AudioCue? target) {
     final AudiobookPlayerController? controller = _audiobook.controller;
     final KavitaEpubSyncSession? sync = _session.kavitaSync;
     if (target == null || controller == null || sync == null) return;
     final int? section = _sectionOfCue(target);
     if (section == null || _audioIsInSection(controller, section)) return;
-    sync.onUserJumped(section, withAudio: true);
+    sync.onUserJumped(
+      section,
+      recordingSettled: _recordingSettled(audioThere: true),
+    );
   }
 
   Future<void> _handleBoundarySkip(int delta) async {
