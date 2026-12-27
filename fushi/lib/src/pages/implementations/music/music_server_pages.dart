@@ -28,6 +28,7 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show musicServerKindStorable;
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -193,7 +194,7 @@ List<MusicPlayItem> musicServerPlayItems(
 }) {
   final AppModel app = ref.read(appProvider);
   final int? limit = musicServerBitrateLimit(
-    app.prefsRepo.musicServerMaxBitrate,
+    MusicPreferences(app.prefsRepo).musicServerMaxBitrate,
   );
   final String? cover = album == null
       ? null

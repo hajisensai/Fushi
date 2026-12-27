@@ -91,6 +91,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/i18n/strings.g.dart' show t;
 import 'package:fushi/src/asr_host/asr_host.dart'
     show appMusicAsrAudioProfile, resolveAppVideoSubtitleRecognizer;
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_model_ports.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_types.dart';
@@ -178,11 +179,11 @@ class PrefsVideoSubtitleSettings implements AppVideoSubtitleSettings {
 
   @override
   bool? musicVocalSeparation(String scope) =>
-      prefs.musicSubtitleVocalSeparation[scope];
+      MusicPreferences(prefs).musicSubtitleVocalSeparation[scope];
 
   @override
   Future<void> setMusicVocalSeparation(String scope, bool on) =>
-      prefs.setMusicSubtitleVocalSeparation(scope, on);
+      MusicPreferences(prefs).setMusicSubtitleVocalSeparation(scope, on);
 }
 
 /// 视频库落点：产物按管线默认落点写（视频旁；原盘成员写进任务根下的 `disc_out`，见

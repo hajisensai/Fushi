@@ -18,6 +18,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/music_online_sources.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart'
     show isMusicPluginRelayClient;
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommend_widgets.dart';
@@ -221,9 +222,9 @@ class _MusicSourcesRecommendViewState
   }
 
   Future<void> _setStorefront(String sf) async {
-    await ref
-        .read(preferencesRepositoryProvider)
-        .setMusicAppleMusicStorefront(sf);
+    await MusicPreferences(
+      ref.read(preferencesRepositoryProvider),
+    ).setMusicAppleMusicStorefront(sf);
     widget.onSourcesChanged();
   }
 
@@ -326,9 +327,9 @@ class _MusicSourcesRecommendViewState
             embedded: true,
             trailing: browser.kind == MusicServerKind.appleMusic
                 ? _AppleMusicRegionButton(
-                    storefront: ref
-                        .read(preferencesRepositoryProvider)
-                        .musicAppleMusicStorefront,
+                    storefront: MusicPreferences(
+                      ref.read(preferencesRepositoryProvider),
+                    ).musicAppleMusicStorefront,
                     onChanged: (String v) => unawaited(_setStorefront(v)),
                   )
                 : null,

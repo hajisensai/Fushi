@@ -12,6 +12,7 @@ import 'package:fushi/src/media/music/music_local_video.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/music/music_resume_points_watch.dart';
@@ -1281,8 +1282,11 @@ MusicTrackCoverSource musicLocalTrackCoverOf(
 );
 
 /// 当前的断点续播模式（设置 `music_resume_mode`）；设置里切档时调用方跟着重建。
-MusicResumeMode watchMusicResumeMode(WidgetRef ref) =>
-    ref.watch(appProvider.select((AppModel a) => a.prefsRepo.musicResumeMode));
+MusicResumeMode watchMusicResumeMode(WidgetRef ref) => ref.watch(
+  appProvider.select(
+    (AppModel a) => MusicPreferences(a.prefsRepo).musicResumeMode,
+  ),
+);
 
 /// [track] 点开会从哪接着放（与打开时同一判据）；null = 从头（不显示进度）。
 Duration? musicTrackResumeOf(

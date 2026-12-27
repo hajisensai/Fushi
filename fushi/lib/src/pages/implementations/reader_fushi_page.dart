@@ -69,6 +69,7 @@ import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider, activeStatCalendarReader;
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart'
     show PopupHeaderButton;

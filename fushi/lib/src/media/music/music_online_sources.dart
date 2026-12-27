@@ -2,7 +2,8 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginManifest;
 
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
+import 'package:fushi/src/models/preferences_store.dart';
 
 /// 音乐模块的一个在线来源：插件音源或服务器（Jellyfin / Emby、OpenSubsonic、Apple Music）。
 ///
@@ -121,15 +122,13 @@ List<LyricsProviderEntry> applyMusicOnlineSourceEdits(
 }
 
 /// 用户明确删除了来源（卸载插件 / 删除服务器）：从顺序与开关偏好里清掉它的条目。
-Future<void> forgetMusicOnlineSource(
-  PreferencesRepository prefs,
-  String key,
-) async {
+Future<void> forgetMusicOnlineSource(PreferencesStore prefs, String key) async {
+  final MusicPreferences musicPrefs = MusicPreferences(prefs);
   final List<LyricsProviderEntry> stored = parseLyricsProviders(
-    prefs.musicOnlineSourcesRaw,
+    musicPrefs.musicOnlineSourcesRaw,
   );
   if (!stored.any((LyricsProviderEntry e) => e.id == key)) return;
-  await prefs.setMusicOnlineSourcesRaw(
+  await musicPrefs.setMusicOnlineSourcesRaw(
     serializeLyricsProviders(<LyricsProviderEntry>[
       for (final LyricsProviderEntry e in stored)
         if (e.id != key) e,

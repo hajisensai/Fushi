@@ -69,6 +69,7 @@ import 'package:fushi/src/media/music/music_audio_effects_host.dart';
 import 'package:fushi/src/media/music/music_audio_effects_prefs.dart';
 import 'package:fushi/src/media/music/music_study_tracker.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_plugin_quality_host.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart'
@@ -165,6 +166,8 @@ class MusicHost extends ChangeNotifier
 
   PreferencesRepository get _prefsRepo => _context.prefsRepo;
 
+  MusicPreferences get _musicPrefs => MusicPreferences(_prefsRepo);
+
   AudioController get _audioCtrl => _context.audioCtrl;
 
   /// Test seam：注入插件管理器（音乐页一初始化就读插件列表；只接了数据库、没有
@@ -181,8 +184,8 @@ class MusicHost extends ChangeNotifier
     _context.processLifetime,
     () => AppleMusicAccount(
       bridge: _context.platformServices.appleMusicBridgeFactory,
-      connected: () => _prefsRepo.musicAppleMusicConnected,
-      setConnected: (bool v) => _prefsRepo.setMusicAppleMusicConnected(v),
+      connected: () => _musicPrefs.musicAppleMusicConnected,
+      setConnected: (bool v) => _musicPrefs.setMusicAppleMusicConnected(v),
     ),
   );
   late final OwnedSlot<AppleMusicAccount> _appleMusicAccountSlot =
@@ -232,12 +235,12 @@ class MusicHost extends ChangeNotifier
           () => SyncRepository(_context.database),
           // 与服务器曲库同一个「码率上限」设置：设了就请 host 转码（design-imusic-q6）。
           maxBitrateKbps: () =>
-              musicServerBitrateLimit(_prefsRepo.musicServerMaxBitrate),
+              musicServerBitrateLimit(_musicPrefs.musicServerMaxBitrate),
         );
     // 已配对设备的曲库并进本机曲库显示（反馈 OS0rqfT2Yf）；页面打开时才刷新。
     InterconnectMusicCatalog.instance ??= InterconnectMusicCatalog(
       musicHosts,
-      hidden: () => _prefsRepo.musicDeviceLibraryHidden,
+      hidden: () => _musicPrefs.musicDeviceLibraryHidden,
     );
     musicFushiHostTrackOpener ??= musicHosts.openTrackPath;
     // 服务器曲目没随播放项带来的响度（音乐库 / 歌单还原的、Jellyfin 的专辑增益）起播时补查。
@@ -264,8 +267,8 @@ class MusicHost extends ChangeNotifier
       capabilitiesOf: (MusicPlayItem item) =>
           musicBackendCapabilitiesFor(backendRoutes, item),
       refreshOnEnqueue: _withLatestLoudness,
-      gaplessEnabled: () => _prefsRepo.musicGapless,
-      replayGainEnabled: () => _prefsRepo.musicReplayGain,
+      gaplessEnabled: () => _musicPrefs.musicGapless,
+      replayGainEnabled: () => _musicPrefs.musicReplayGain,
       baseSettings: _musicBaseOutputSettings,
     );
     final MusicSession session = MusicSession(
@@ -285,7 +288,7 @@ class MusicHost extends ChangeNotifier
         _context.preferenceChanges,
         () => _prefsRepo.blurNsfwCovers,
       ),
-      resumeMode: () => _prefsRepo.musicResumeMode,
+      resumeMode: () => _musicPrefs.musicResumeMode,
       // 歌曲收藏 = 平台账号的「喜欢」（插件 `like`）：首次被问到才拉喜欢集合。
       favorites: _musicFavorites = isMusicPluginSourcesUsable
           ? MusicPluginFavorites(
@@ -297,7 +300,7 @@ class MusicHost extends ChangeNotifier
       // Apple Music 整曲的「喜欢」= Apple Music 评分（要已连接账号）；iOS 上同样可用。
       appleMusicFavorites: AppleMusicFavorites(
         available: () =>
-            _prefsRepo.musicAppleMusicEnabled &&
+            _musicPrefs.musicAppleMusicEnabled &&
             appleMusicAccount.canPlayFullTracks,
         client: () => _appleMusicRatingsClient ??= AppleMusicPersonalClient(
           credentials: appleMusicAccount.userCredentials,
@@ -318,7 +321,7 @@ class MusicHost extends ChangeNotifier
     final PlaybackHoldSet lookupHolds = session.holds;
     void lookupStarted() => lookupHolds.acquire(
       PlaybackHoldReason.desktopLyricsLookup,
-      pause: _prefsRepo.musicLyricsLookupPause,
+      pause: _musicPrefs.musicLyricsLookupPause,
     );
     void lookupClosed() =>
         lookupHolds.release(PlaybackHoldReason.desktopLyricsLookup);
@@ -356,13 +359,13 @@ class MusicHost extends ChangeNotifier
         onNext: () => unawaited(engine.skipNext()),
         onClose: () => unawaited(setMusicDesktopLyrics(false)),
       ),
-      desktopEnabled: () => _prefsRepo.musicDesktopLyrics,
+      desktopEnabled: () => _musicPrefs.musicDesktopLyrics,
       // 与有声书悬浮字幕同一个「同时显示句数」：自动 = 填满窗口（拖高看到更多行）。
       desktopSpan: () => floatingLyricVisibleSpan(
         _prefsRepo.floatingLyricVisibleLines,
         autoFillsWindow: !Platform.isAndroid,
       ),
-      mediaSessionEnabled: () => _prefsRepo.musicLyricsMediaSession,
+      mediaSessionEnabled: () => _musicPrefs.musicLyricsMediaSession,
       sessionOwnerChanged: _audioCtrl.sessionOwner,
       musicOwnsSession: () =>
           _audioCtrl.sessionOwner.value == MediaSessionOwner.music,
@@ -417,7 +420,7 @@ class MusicHost extends ChangeNotifier
     session.serverLoudnessMeasurer = MusicServerLoudnessMeasurer(
       database: () => _context.isDatabaseReady ? _context.database : null,
       serverLoudness: _musicServerLoudness.serverLoudness,
-      enabled: () => _prefsRepo.musicLoudnessScan,
+      enabled: () => _musicPrefs.musicLoudnessScan,
     );
     // 「正在播放」里服务器曲目的收藏。
     session.serverFavorites = MusicServerTrackFavorites(
@@ -450,7 +453,7 @@ class MusicHost extends ChangeNotifier
       engine: engine,
       database: () => _context.isDatabaseReady ? _context.database : null,
       statCalendar: () => _prefsRepo.statCalendar,
-      listeningCountsAsStudy: () => _prefsRepo.musicListeningCountsAsStudy,
+      listeningCountsAsStudy: () => _musicPrefs.musicListeningCountsAsStudy,
       idleTimeout: () => _prefsRepo.readingIdleTimeout,
       lyricsFor: live.timelineFor,
       setLyricsWanted: live.setStudyWanted,
@@ -475,33 +478,33 @@ class MusicHost extends ChangeNotifier
   }
 
   Future<void> setMusicDesktopLyrics(bool value) async {
-    await _prefsRepo.setMusicDesktopLyrics(value);
+    await _musicPrefs.setMusicDesktopLyrics(value);
     musicLyricsLive.onSettingsChanged();
   }
 
   Future<void> setMusicLyricsMediaSession(bool value) async {
-    await _prefsRepo.setMusicLyricsMediaSession(value);
+    await _musicPrefs.setMusicLyricsMediaSession(value);
     musicLyricsLive.onSettingsChanged();
     musicSession.refreshMediaSession();
   }
 
   Future<void> setMusicListeningCountsAsStudy(bool value) async {
-    await _prefsRepo.setMusicListeningCountsAsStudy(value);
+    await _musicPrefs.setMusicListeningCountsAsStudy(value);
     musicStudy.onSettingChanged();
   }
 
   Future<void> setMusicGapless(bool value) async {
-    await _prefsRepo.setMusicGapless(value);
+    await _musicPrefs.setMusicGapless(value);
     await musicSession.engine.reapplySettings();
   }
 
   Future<void> setMusicResumeMode(MusicResumeMode value) async {
-    await _prefsRepo.setMusicResumeMode(value);
+    await _musicPrefs.setMusicResumeMode(value);
     notifyListeners();
   }
 
   Future<void> setMusicReplayGain(bool value) async {
-    await _prefsRepo.setMusicReplayGain(value);
+    await _musicPrefs.setMusicReplayGain(value);
     await musicSession.engine.reapplySettings();
   }
 
@@ -543,7 +546,7 @@ class MusicHost extends ChangeNotifier
           mediaPath: audioPath,
           path: path,
         ),
-    onlineEnabled: () => _prefsRepo.musicLyricsOnline,
+    onlineEnabled: () => _musicPrefs.musicLyricsOnline,
     serverLyrics: (String trackUid, String path) async {
       final MusicServerResolvedTrack? ref = await musicServerTracks.resolve(
         trackUid: trackUid,
@@ -584,7 +587,7 @@ class MusicHost extends ChangeNotifier
     providers: isMusicPluginSourcesUsable
         ? () async => enabledLyricsProviderIds(
             mergeLyricsSourceList(
-              parseLyricsProviders(_prefsRepo.musicLyricsProvidersRaw),
+              parseLyricsProviders(_musicPrefs.musicLyricsProvidersRaw),
               <String>[
                 for (final InstalledMusicPlugin p
                     in await musicPluginManager.list())
@@ -675,24 +678,24 @@ class MusicHost extends ChangeNotifier
   late final MusicScrapeService musicScrape = MusicScrapeService(
     database: () => _context.isDatabaseReady ? _context.database : null,
     acoustidApiKey: () =>
-        resolveMusicAcoustidApiKey(_prefsRepo.musicAcoustidApiKey),
-    vgmdbEnabled: () => _prefsRepo.musicVgmdbEnabled,
+        resolveMusicAcoustidApiKey(_musicPrefs.musicAcoustidApiKey),
+    vgmdbEnabled: () => _musicPrefs.musicVgmdbEnabled,
   );
 
   /// 本地 MV 后台自动匹配（音乐来源扫完后跑；「有 MV 时背景放 MV」关着不跑）。
   late final MusicVideoAutoMatcher musicVideoAutoMatch = MusicVideoAutoMatcher(
     database: () => _context.isDatabaseReady ? _context.database : null,
-    enabled: () => _prefsRepo.musicLyricsMvBackdrop,
+    enabled: () => _musicPrefs.musicLyricsMvBackdrop,
   );
 
   /// 后台响度扫描（缺 ReplayGain 标签的曲目，设计 §7.3）。
   late final MusicLoudnessScanner musicLoudness = MusicLoudnessScanner(
     database: () => _context.isDatabaseReady ? _context.database : null,
-    enabled: () => _prefsRepo.musicLoudnessScan,
+    enabled: () => _musicPrefs.musicLoudnessScan,
   );
 
   Future<void> setMusicLoudnessScan(bool value) async {
-    await _prefsRepo.setMusicLoudnessScan(value);
+    await _musicPrefs.setMusicLoudnessScan(value);
     if (value) unawaited(musicLoudness.schedule());
   }
 
@@ -708,20 +711,21 @@ class MusicHost extends ChangeNotifier
   /// 音乐输出偏好（设计 §7.4）。直接读偏好：音乐会话首次播放才建，那时偏好早已装载；
   /// 换库窗口里读到的是上一代已装载的值（见 [_prefsRepo]），不给出厂值。
   MusicOutputSettings _musicBaseOutputSettings() {
+    final MusicPreferences musicPrefs = _musicPrefs;
     return MusicOutputSettings(
-      gapless: _prefsRepo.musicGapless,
+      gapless: musicPrefs.musicGapless,
       replayGain: MusicReplayGainMode.off,
-      replayGainPreampDb: _prefsRepo.musicReplayGainPreampDb,
-      exclusive: _prefsRepo.musicExclusiveOutput,
-      audioDevice: _prefsRepo.musicAudioDevice,
-      speed: _prefsRepo.musicSpeed,
-      volume: _prefsRepo.musicVolume,
+      replayGainPreampDb: musicPrefs.musicReplayGainPreampDb,
+      exclusive: musicPrefs.musicExclusiveOutput,
+      audioDevice: musicPrefs.musicAudioDevice,
+      speed: musicPrefs.musicSpeed,
+      volume: musicPrefs.musicVolume,
       dsdPcmRate: MusicDsdPcmRate.values.firstWhere(
-        (MusicDsdPcmRate r) => r.hz == _prefsRepo.musicDsdPcmRate,
+        (MusicDsdPcmRate r) => r.hz == musicPrefs.musicDsdPcmRate,
         orElse: () => MusicDsdPcmRate.khz176,
       ),
-      crossfade: Duration(milliseconds: _prefsRepo.musicCrossfadeMs),
-      crossfadeContinuous: _prefsRepo.musicCrossfadeContinuous,
+      crossfade: Duration(milliseconds: musicPrefs.musicCrossfadeMs),
+      crossfadeContinuous: musicPrefs.musicCrossfadeContinuous,
       effects: musicAudioEffects,
     );
   }
@@ -759,9 +763,10 @@ class MusicHost extends ChangeNotifier
   /// 在线插件默认取流音质。没单独设过时沿用旧行为：由服务器码率上限反推。
   @override
   MusicPluginQuality get musicPluginQuality {
-    final String? wire = _prefsRepo.musicPluginQualityWire;
+    final MusicPreferences musicPrefs = _musicPrefs;
+    final String? wire = musicPrefs.musicPluginQualityWire;
     return wire == null
-        ? musicPluginQualityForBitrate(_prefsRepo.musicServerMaxBitrate)
+        ? musicPluginQualityForBitrate(musicPrefs.musicServerMaxBitrate)
         : MusicPluginQuality.fromWire(wire);
   }
 
@@ -780,7 +785,7 @@ class MusicHost extends ChangeNotifier
   @override
   Future<void> setMusicPluginQuality(MusicPluginQuality quality) async {
     _musicPluginQualityOverrides.clear();
-    await _prefsRepo.setMusicPluginQualityWire(quality.wire);
+    await _musicPrefs.setMusicPluginQualityWire(quality.wire);
     await musicSession.engine.reopenCurrent(
       where: (MusicPlayItem item) => isMusicPluginPath(item.path),
     );
@@ -804,42 +809,42 @@ class MusicHost extends ChangeNotifier
   }
 
   Future<void> setMusicReplayGainPreampDb(double value) async {
-    await _prefsRepo.setMusicReplayGainPreampDb(value);
+    await _musicPrefs.setMusicReplayGainPreampDb(value);
     await musicSession.engine.reapplySettings();
   }
 
   Future<void> setMusicExclusiveOutput(bool value) async {
-    await _prefsRepo.setMusicExclusiveOutput(value);
+    await _musicPrefs.setMusicExclusiveOutput(value);
     await musicSession.engine.reapplySettings();
   }
 
   Future<void> setMusicAudioDevice(String value) async {
-    await _prefsRepo.setMusicAudioDevice(value);
+    await _musicPrefs.setMusicAudioDevice(value);
     await musicSession.engine.reapplySettings();
   }
 
   Future<void> setMusicVolume(double value) async {
-    await _prefsRepo.setMusicVolume(value);
+    await _musicPrefs.setMusicVolume(value);
     await musicSession.engine.reapplySettings();
   }
 
   Future<void> setMusicSpeed(double value) async {
-    await _prefsRepo.setMusicSpeed(value);
+    await _musicPrefs.setMusicSpeed(value);
     await musicSession.engine.reapplySettings();
   }
 
   Future<void> setMusicDsdPcmRate(int value) async {
-    await _prefsRepo.setMusicDsdPcmRate(value);
+    await _musicPrefs.setMusicDsdPcmRate(value);
     await musicSession.engine.reapplySettings();
   }
 
   Future<void> setMusicCrossfadeMs(int value) async {
-    await _prefsRepo.setMusicCrossfadeMs(value);
+    await _musicPrefs.setMusicCrossfadeMs(value);
     await musicSession.engine.reapplySettings();
   }
 
   Future<void> setMusicCrossfadeContinuous(bool value) async {
-    await _prefsRepo.setMusicCrossfadeContinuous(value);
+    await _musicPrefs.setMusicCrossfadeContinuous(value);
     await musicSession.engine.reapplySettings();
   }
 

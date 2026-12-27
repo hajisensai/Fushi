@@ -49,6 +49,7 @@ import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/music/music_disc_art.dart'
     show MusicDiscArtIndex, isLocalMusicTrackPath;
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_range_preview.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/range_playback.dart';
@@ -492,7 +493,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     engine: _engine,
     clock: _clock,
     database: appModelNoUpdate.database,
-    enabled: appModelNoUpdate.prefsRepo.musicLyricsMvBackdrop,
+    enabled: MusicPreferences(appModelNoUpdate.prefsRepo).musicLyricsMvBackdrop,
   )..addListener(_onMvBackdrop);
   bool _mvBackdropShowing = false;
   bool _cleanMv = false;
@@ -816,12 +817,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  MusicLyricsLayout get _layout =>
-      MusicLyricsLayout.fromPref(appModelNoUpdate.prefsRepo.musicLyricsLayout);
+  MusicLyricsLayout get _layout => MusicLyricsLayout.fromPref(
+    MusicPreferences(appModelNoUpdate.prefsRepo).musicLyricsLayout,
+  );
 
   void _setLayout(MusicLyricsLayout layout) {
     if (layout == _layout) return;
-    unawaited(appModel.prefsRepo.setMusicLyricsLayout(layout.prefValue));
+    unawaited(
+      MusicPreferences(
+        appModel.prefsRepo,
+      ).setMusicLyricsLayout(layout.prefValue),
+    );
     setState(() {});
   }
 
@@ -840,10 +846,11 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
 
   /// 本首实际用的样式：开了「每首随机」时按曲目种子挑。
   LyricVisualizerMode _visualizerModeFor(MusicPlayItem? item) {
-    if (appModel.prefsRepo.musicVisualizerRandom && item != null) {
+    final MusicPreferences musicPrefs = MusicPreferences(appModel.prefsRepo);
+    if (musicPrefs.musicVisualizerRandom && item != null) {
       return lyricVisualizerRandomModeFor(item.trackUid);
     }
-    return LyricVisualizerMode.fromPref(appModel.prefsRepo.musicVisualizerMode);
+    return LyricVisualizerMode.fromPref(musicPrefs.musicVisualizerMode);
   }
 
   /// 工具栏「歌词动画」：进全屏，并打开设置面板的样式页（背后就是正在动的画面）。
@@ -919,10 +926,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             // 换歌（随机时换样式）与改偏好。
             changes: Listenable.merge(<Listenable>[_engine, prefs]),
             mode: () => _visualizerModeFor(_engine.current),
-            random: () => prefs.musicVisualizerRandom,
+            random: () => MusicPreferences(prefs).musicVisualizerRandom,
             setMode: (LyricVisualizerMode mode) =>
-                prefs.setMusicVisualizerMode(mode.prefValue),
-            setRandom: prefs.setMusicVisualizerRandom,
+                MusicPreferences(prefs).setMusicVisualizerMode(mode.prefValue),
+            setRandom: MusicPreferences(prefs).setMusicVisualizerRandom,
           ),
         ),
       ),
@@ -1033,6 +1040,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     PreferencesRepository prefs,
     LyricVisualizerAudio? audio,
   ) {
+    final MusicPreferences musicPrefs = MusicPreferences(prefs);
     return MusicLyricVisualizerView(
       key: const ValueKey<String>('music_visualizer'),
       audio: audio,
@@ -1046,21 +1054,21 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       trackUid: item?.trackUid ?? '',
       trackPath: item?.path,
       albumUid: item?.albumUid,
-      tunings: prefs.musicVisualizerTunings,
-      fontScale: prefs.musicVisualizerFontScale,
+      tunings: musicPrefs.musicVisualizerTunings,
+      fontScale: musicPrefs.musicVisualizerFontScale,
       intensity: LyricVisualizerIntensity.fromPref(
-        prefs.musicVisualizerIntensity,
+        musicPrefs.musicVisualizerIntensity,
       ),
-      backgroundId: prefs.musicVisualizerBackground,
+      backgroundId: musicPrefs.musicVisualizerBackground,
       mvBackdrop: _mvBackdrop.showing,
       subtitle: LyricVisualizerSubtitleSettings(
         content: LyricVisualizerSubtitleContent.fromPref(
-          prefs.musicVisualizerSubtitleContent,
+          musicPrefs.musicVisualizerSubtitleContent,
         ),
-        hideTranslation: prefs.musicVisualizerSubtitleHide,
-        fontScale: prefs.musicVisualizerSubtitleFontScale,
+        hideTranslation: musicPrefs.musicVisualizerSubtitleHide,
+        fontScale: musicPrefs.musicVisualizerSubtitleFontScale,
         font: LyricVisualizerSubtitleFont.fromPref(
-          prefs.musicVisualizerSubtitleFont,
+          musicPrefs.musicVisualizerSubtitleFont,
         ),
       ),
       cover: item?.coverSource,
@@ -1215,7 +1223,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     if (!mounted) return;
     _lookupHolds.acquire(
       reason,
-      pause: appModel.prefsRepo.musicLyricsLookupPause,
+      pause: MusicPreferences(appModel.prefsRepo).musicLyricsLookupPause,
     );
   }
 
@@ -2212,7 +2220,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
 
   Future<void> _toggleDesktopLyrics() async {
     await appModel.musicHost.setMusicDesktopLyrics(
-      !appModel.prefsRepo.musicDesktopLyrics,
+      !MusicPreferences(appModel.prefsRepo).musicDesktopLyrics,
     );
     if (mounted) setState(() {});
   }
@@ -2224,7 +2232,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     // 歌词区中间、什么都不托（用户截图里那块空的大深色面板）。流体背景两套设计
     // 系统共用（样式 / 动效 / 饱和度见 设置 › 音乐 › 歌词页背景）。
     // 有本机 MV 时 MV 画面盖在流体背景上（设置可关；开关在这里同步，切换推迟到微任务）。
-    _mvBackdrop.enabled = appModel.prefsRepo.musicLyricsMvBackdrop;
+    _mvBackdrop.enabled = MusicPreferences(
+      appModel.prefsRepo,
+    ).musicLyricsMvBackdrop;
     final Widget background = Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -2888,10 +2898,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               key: const ValueKey<String>('music_lyrics_desktop'),
               icon: glyph(
                 FushiIcons.pictureInPicture,
-                appModel.prefsRepo.musicDesktopLyrics,
+                MusicPreferences(appModel.prefsRepo).musicDesktopLyrics,
               ),
               label: t.music_desktop_lyrics_title,
-              selected: appModel.prefsRepo.musicDesktopLyrics,
+              selected: MusicPreferences(appModel.prefsRepo).musicDesktopLyrics,
               onPressed: () => unawaited(_toggleDesktopLyrics()),
             ),
           if ((_lyrics?.timeline.lines.isNotEmpty ?? false) &&
@@ -3643,7 +3653,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             hasRawAss: true,
             hasEffects: _lyrics?.timeline.hasEffects ?? false,
             hasTimeline: _lyrics?.timeline.isSynced ?? false,
-            preference: appModel.prefsRepo.musicKaraokeAssRender,
+            preference: MusicPreferences(
+              appModel.prefsRepo,
+            ).musicKaraokeAssRender,
           ) ==
           MusicKaraokeOverlay.original;
 
@@ -3810,13 +3822,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           // 系统的基准外观上：设置页、快捷面板改的都是这一份。
           child: FushiSkinSwitch(
             apple: (BuildContext context) => view(
-              musicAppleLyricsAppearance(
-                appleColorsOf(context),
-              ).withDisplay(appModel.prefsRepo.musicLyricsDisplay),
+              musicAppleLyricsAppearance(appleColorsOf(context)).withDisplay(
+                MusicPreferences(appModel.prefsRepo).musicLyricsDisplay,
+              ),
             ),
             material: (BuildContext context) => view(
               const KaraokeLyricsAppearance().withDisplay(
-                appModel.prefsRepo.musicLyricsDisplay,
+                MusicPreferences(appModel.prefsRepo).musicLyricsDisplay,
               ),
             ),
           ),

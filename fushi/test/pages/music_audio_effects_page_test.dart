@@ -14,6 +14,7 @@ import 'package:fushi/src/media/music/music_audio_effects.dart';
 import 'package:fushi/src/media/music/music_audio_effects_prefs.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -242,7 +243,8 @@ void main() {
         find.byKey(const ValueKey<String>('music-effects-enabled')),
       );
       await settle(tester);
-      expect(prefs.musicEqEnabled, isTrue);
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
+      expect(musicPrefs.musicEqEnabled, isTrue);
 
       await tester.ensureVisible(
         find.byKey(const ValueKey<String>('music-eq-preset-rock')),
@@ -251,9 +253,9 @@ void main() {
         find.byKey(const ValueKey<String>('music-eq-preset-rock')),
       );
       await settle(tester);
-      expect(prefs.musicEqPreset, 'rock');
+      expect(musicPrefs.musicEqPreset, 'rock');
       expect(
-        MusicAudioEffects.parseGains(prefs.musicEqGains),
+        MusicAudioEffects.parseGains(musicPrefs.musicEqGains),
         MusicEqPreset.rock.gainsDb,
       );
       expect(backend.applied?.effects.gainsDb, MusicEqPreset.rock.gainsDb);
@@ -284,8 +286,11 @@ void main() {
       await tester.ensureVisible(fader);
       await tester.drag(fader, const Offset(0, -60));
       await settle(tester);
-      expect(prefs.musicEqPreset, 'custom');
-      final double g1k = MusicAudioEffects.parseGains(prefs.musicEqGains)[5];
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
+      expect(musicPrefs.musicEqPreset, 'custom');
+      final double g1k = MusicAudioEffects.parseGains(
+        musicPrefs.musicEqGains,
+      )[5];
       expect(g1k, greaterThan(MusicEqPreset.pop.gainsDb![5]));
       expect(backend.applied?.effects.gainsDb[5], g1k);
 
@@ -298,7 +303,7 @@ void main() {
       final MusicAudioEffects after = readMusicAudioEffectsPrefs(prefs);
       expect(after.enabled, isTrue, reason: '复位不动总开关');
       expect(after.isNeutral, isTrue);
-      expect(prefs.musicEqPreset, 'flat');
+      expect(musicPrefs.musicEqPreset, 'flat');
       expect(backend.applied?.effects.isActive, isFalse);
       expect(musicAudioEffectsAf(backend.applied!.effects), isNull);
       expect(
@@ -338,21 +343,22 @@ void main() {
       await g.moveBy(const Offset(0, -30));
       await g.up();
       await settle(tester);
+      final MusicPreferences musicPrefs = MusicPreferences(prefs);
       final List<double> gains = MusicAudioEffects.parseGains(
-        prefs.musicEqGains,
+        musicPrefs.musicEqGains,
       );
       expect(gains[5], greaterThan(0));
       for (int i = 0; i < gains.length; i++) {
         if (i != 5) expect(gains[i], 0, reason: '只改抓住的那一段');
       }
-      expect(prefs.musicEqPreset, 'custom');
+      expect(musicPrefs.musicEqPreset, 'custom');
 
       await tester.tap(
         find.byKey(const ValueKey<String>('music-eq-preset-vocal')),
       );
       await settle(tester);
       expect(
-        MusicAudioEffects.parseGains(prefs.musicEqGains),
+        MusicAudioEffects.parseGains(musicPrefs.musicEqGains),
         MusicEqPreset.vocal.gainsDb,
       );
     });
@@ -386,7 +392,8 @@ void main() {
           find.byKey(const ValueKey<String>('music-effects-enabled')),
         );
         await settle(tester);
-        expect(prefs.musicEqEnabled, isTrue);
+        final MusicPreferences musicPrefs = MusicPreferences(prefs);
+        expect(musicPrefs.musicEqEnabled, isTrue);
 
         await tester.ensureVisible(
           find.byKey(const ValueKey<String>('music-eq-preset-vocal')),
@@ -395,7 +402,7 @@ void main() {
           find.byKey(const ValueKey<String>('music-eq-preset-vocal')),
         );
         await settle(tester);
-        expect(prefs.musicEqPreset, 'vocal');
+        expect(musicPrefs.musicEqPreset, 'vocal');
         expect(backend.applied?.effects.gainsDb, MusicEqPreset.vocal.gainsDb);
         expect(find.text(t.music_effects_panel_active), findsOneWidget);
 
@@ -415,7 +422,7 @@ void main() {
           find.byKey(const ValueKey<String>('music-effects-reset')),
         );
         await settle(tester);
-        expect(prefs.musicEqPreset, 'flat');
+        expect(musicPrefs.musicEqPreset, 'flat');
         expect(backend.applied?.effects.mono, isFalse);
         expect(backend.applied?.effects.isActive, isFalse);
         expect(find.text(t.music_effects_panel_bitperfect), findsOneWidget);

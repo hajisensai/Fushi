@@ -14,10 +14,11 @@ import 'package:fushi/src/media/music/music_crossfade.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_platform_output.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_preferences.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/utils/components/fushi_skin_glyph.dart';
 import 'package:fushi/src/models/music_host.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/preferences_store.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_signal_path_labels.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -52,7 +53,7 @@ class MusicSignalPathPanel extends StatefulWidget {
   });
 
   final MusicHost host;
-  final PreferencesRepository prefs;
+  final PreferencesStore prefs;
 
   @override
   State<MusicSignalPathPanel> createState() => _MusicSignalPathPanelState();
@@ -230,7 +231,7 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel>
   }
 
   List<Widget> _controls(BuildContext context, MusicSignalPathSnapshot? s) {
-    final PreferencesRepository prefs = widget.prefs;
+    final MusicPreferences prefs = MusicPreferences(widget.prefs);
     final bool androidBitPerfect =
         s?.androidBitPerfect?.state == MusicBitPerfectState.enabled;
     return <Widget>[
