@@ -1354,7 +1354,7 @@ class SyncHostAssembly extends ChangeNotifier
               globalDefault: _prefs.defaultContentLanguage,
             ),
             dictionaryLanguages: () => <String?>[
-              for (final Dictionary d in _context.dictRepo.dictionaries)
+              for (final Dictionary d in _dictRepo.dictionaries)
                 d.effectiveSourceLanguage,
             ],
           ),
