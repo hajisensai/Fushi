@@ -157,7 +157,11 @@ void main() {
       'Future<void> _refreshSectionHighlights(int section, {String? freshId})',
     );
     expect(
-      containsCodeLine(applyBody, '.favoritesForSection(_currentChapter)'),
+      containsCodeLine(applyBody, 'final int section = _currentChapter;'),
+      isTrue,
+    );
+    expect(
+      containsCodeLine(applyBody, '.favoritesForSection(section)'),
       isTrue,
     );
     expect(
@@ -174,6 +178,25 @@ void main() {
       isFalse,
       reason: '_refreshSectionHighlights 也应复用缓存并只按 section 筛',
     );
+    for (final String body in <String>[applyBody, refreshBody]) {
+      final int read = body.indexOf('.favoritesForSection(');
+      final int check = body.indexOf('section != _currentChapter');
+      expect(
+        check,
+        greaterThan(read),
+        reason: '正文高亮只画给 WebView 装着的那一章，等读库期间换章也要拦住',
+      );
+      expect(
+        check,
+        lessThan(body.indexOf('_controller!')),
+        reason: '章号要在下发给正文之前核对',
+      );
+      expect(
+        containsIdentifier(body, '_lookupSectionIndex'),
+        isFalse,
+        reason: '歌词模式下查词 cue 的章可以不是正文装着的章',
+      );
+    }
   });
 
   test('收藏新增删除会失效缓存再刷新高亮', () {
