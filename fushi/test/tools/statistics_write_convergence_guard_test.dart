@@ -103,6 +103,8 @@ const List<String> kStatPages = <String>[
   'lib/src/reader/reader_statistics_sheet.dart',
   // 库页条目右键 / 长按「查看统计」：今日 / 近 7 天 / 近 30 天按 StatWindow 切片。
   'lib/src/pages/implementations/media_item_stats_dialog.dart',
+  // 书 / 漫画详情页「阅读记录」：近 14 天每日时长按 StatWindow.lastDayKeys 切片。
+  'lib/src/media/detail/book_detail_data.dart',
   // 统计历法按值传入后，阅读器 / 漫画 / 视频页的统计浮层与游戏首页在调用点用所用
   // 配置的历法建 StatWindow（拍板 design-widget-profile-stat-window）。
   'lib/src/media/manga/reader/page/manga_statistics_controller.dart',

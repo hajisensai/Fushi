@@ -7,14 +7,19 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
+import 'package:fushi_engine/media/collections/shelf_sort.dart'
+    show kShelfReadFinishedFraction;
 import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart'
+    show computeBookProgress;
 import 'package:fushi/src/pages/implementations/media_item_stats_dialog.dart'
     show MediaItemStatsSummary, MediaItemStatsTarget, summarizeMediaItemStats;
 import 'package:fushi/src/stats/stat_window.dart';
@@ -143,6 +148,50 @@ class BookDetailExtras {
   final bool hasAudio;
 }
 
+/// 读完过的书此刻重读到哪（0..1）；null = 没在重读：没读完过、没有保存位置，或保存
+/// 位置还停在开头 / 末尾。
+///
+/// 「读完」标记不因重读清除（它记的是读完过），所以「刚读完」与「重读到一半」只能看保存
+/// 位置。详情页的主按钮、进度条、目录都从这一个判据取：为 null 的读完书写「重读」并从头
+/// 开，否则从保存位置接着读——从头开会把重读到的位置盖掉。
+double? bookRereadFraction(EpubBookRow row, ReaderPosition? position) {
+  if (row.completedAt == null || position == null) return null;
+  final int section = position.sectionIndex;
+  if (BookFormat.parseOrEpub(row.format).isPagedImageBook) {
+    final int page = section + 1;
+    // 双页展开停在最后一屏时存的是那一屏的首页，比末页少一页。
+    return page <= 1 || page >= row.chapterCount - 1
+        ? null
+        : page / row.chapterCount;
+  }
+  final List<int> chars = _sectionCharacters(row.chaptersJson);
+  // 与阅读器写读完标记同一条件：末章、章内到底。末屏的字符偏移是屏首那个字，短书 /
+  // 没有字数的旧书只看比例会判成没到底。
+  if (section >= chars.length - 1 && position.normCharOffset >= 9990) {
+    return null;
+  }
+  final ({int position, int duration}) at = computeBookProgress(
+    sectionChars: chars,
+    sectionIndex: section,
+    charOffset: position.charOffset ?? -1,
+    normCharOffset: position.normCharOffset,
+  );
+  final double fraction = at.position / at.duration;
+  return fraction <= 0 || fraction > kShelfReadFinishedFraction
+      ? null
+      : fraction;
+}
+
+/// 按库里此刻的书行与保存位置算 [bookRereadFraction]。
+Future<double?> loadBookRereadFraction(FushiDatabase db, String bookKey) async {
+  final EpubBookRow? row = await db.getEpubBook(bookKey);
+  if (row == null || row.completedAt == null || row.uid.isEmpty) return null;
+  return bookRereadFraction(
+    row,
+    await ReaderProgressStore(db).findByBookUid(row.uid),
+  );
+}
+
 /// 估时长至少要的阅读样本：再短的样本算出来的速度不可信。
 const int _kMinPaceSampleMs = 10 * 60 * 1000;
 
@@ -172,7 +221,10 @@ Future<BookDetailExtras> loadBookDetailExtras(
     },
     title: title,
   );
-  final bool paged = row != null && row.format != 'epub';
+  final BookFormat? format = row == null
+      ? null
+      : BookFormat.parseOrEpub(row.format);
+  final bool paged = format?.isPagedImageBook ?? false;
   final _Pace own = _Pace();
   final _Pace overall = _Pace();
   final List<String> dayKeys = window.lastDayKeys(14);
@@ -211,7 +263,9 @@ Future<BookDetailExtras> loadBookDetailExtras(
   final ReaderPosition? position = row.uid.isEmpty
       ? null
       : await ReaderProgressStore(db).findByBookUid(row.uid);
-  final bool completed = row.completedAt != null;
+  // 重读到一半按「在读」算：目录、剩余时长、读过的页都跟着保存位置走。
+  final bool completed =
+      row.completedAt != null && bookRereadFraction(row, position) == null;
   final List<int> chars = paged
       ? const <int>[]
       : _sectionCharacters(row.chaptersJson);
@@ -260,10 +314,11 @@ Future<BookDetailExtras> loadBookDetailExtras(
         if (f.bookKey == bookKey && f.text.trim().isNotEmpty) f,
     ],
     series: await _loadSeries(db, row),
-    readPages: row.format == 'manga' && position != null
+    readPages: format == BookFormat.manga && position != null
         ? await _loadReadPages(row, completed ? row.chapterCount : done)
         : null,
-    hasAudio: await db.getAudiobookByBookKey(bookKey) != null,
+    hasAudio:
+        await AudiobookRepository(db).registrationForBook(bookKey) != null,
   );
 }
 
@@ -388,19 +443,28 @@ Future<List<BookSeriesVolume>> _loadSeries(
       if (m.uid == row.uid || !visibility.hidesBook(m.bookKey)) m.uid: m,
   };
   final ReaderProgressStore progress = ReaderProgressStore(db);
+  final bool manga = BookFormat.parseOrEpub(row.format) == BookFormat.manga;
   final List<BookSeriesVolume> out = <BookSeriesVolume>[];
   for (final String uid in uids) {
     final EpubBookMeta? m = metas[uid];
     // 小说与漫画混在一个合集里时只列同一种：「第 N 卷」要能接着读。
-    if (m == null || (m.format == 'manga') != (row.format == 'manga')) continue;
+    if (m == null ||
+        (BookFormat.parseOrEpub(m.format) == BookFormat.manga) != manga) {
+      continue;
+    }
     final EpubBookShelfRow? shelf = (await db.getEpubBookShelfRows(
       bookKey: m.bookKey,
     )).firstOrNull;
+    // 改名是覆盖层，不写 `epub_books.title`：卷名、卷号都从显示名取，与页头一致。
+    final String shown = displayTitleForBook(
+      bookKey: m.bookKey,
+      rawTitle: m.title,
+    );
     out.add(
       BookSeriesVolume(
         bookKey: m.bookKey,
-        title: m.title,
-        volume: parseBookSeriesKey(m.title)?.volume,
+        title: shown,
+        volume: parseBookSeriesKey(shown)?.volume,
         state: m.completedAt != null
             ? BookTocState.read
             : await progress.findByBookUid(uid) != null
@@ -436,11 +500,12 @@ Future<BookReadPages?> _loadReadPages(EpubBookRow row, int readCount) async {
 }
 
 /// 书名拆成大标题 / 卷号 / 版本标签：「〇〇 24【特典版】」→ 〇〇、24、特典版。
-/// 认不出卷号就整个书名当大标题，只摘掉【】。
+/// 认不出卷号就整个书名当大标题，只摘掉【】。前面没有书名主干的【…】是书名自己的
+/// （「【推しの子】 1」），原样留下。
 ({String title, num? volume, List<String> editions}) splitBookDetailTitle(
   String raw,
 ) {
-  final RegExp brackets = RegExp(r'【([^】]*)】');
+  final RegExp brackets = RegExp(r'(?<=\S\s*)【([^】]*)】');
   final List<String> editions = <String>[
     for (final RegExpMatch m in brackets.allMatches(raw))
       if (m.group(1)!.trim().isNotEmpty) m.group(1)!.trim(),
@@ -449,9 +514,6 @@ Future<BookReadPages?> _loadReadPages(EpubBookRow row, int readCount) async {
       .replaceAll(brackets, ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
-  if (bare.isEmpty) {
-    return (title: raw.trim(), volume: null, editions: const <String>[]);
-  }
   final num? volume = parseBookSeriesKey(bare)?.volume;
   final String name = deriveSeriesDefaultName(<String>[bare], fallback: bare);
   return volume == null || name == bare

@@ -96,6 +96,7 @@ class BookDetailPage extends StatefulWidget {
     required this.onOpen,
     this.shelfActions,
     this.loadExtras,
+    this.loadRereadFraction,
     this.exists,
     this.onScrape,
     this.onBanner,
@@ -105,6 +106,7 @@ class BookDetailPage extends StatefulWidget {
     this.volumeCover,
     this.links,
     this.changes = const <Stream<void>>[],
+    this.shelfChanges,
     this.launchLink,
     super.key,
   });
@@ -113,9 +115,13 @@ class BookDetailPage extends StatefulWidget {
   final Future<ItemScrapeDetail> Function() loadDetail;
   final Future<void> Function() onOpen;
 
-  /// 有声书 / 追踪 / 管理；每次构建现取（导入有声书后要换成「更换」）。
+  /// 有声书 / 追踪 / 管理；每次构建现取（导入有声书后换成「更换」，见 [shelfChanges]）。
   final BookDetailShelfActions Function()? shelfActions;
   final Future<BookDetailExtras> Function()? loadExtras;
+
+  /// 读完的书此刻重读到哪（`bookRereadFraction`）；null = 没有书行的字幕书，
+  /// 没有保存位置可接。
+  final Future<double?> Function()? loadRereadFraction;
 
   /// 这本书还在不在库里；false = 从「管理本书」删掉了，页面自己退出。
   final Future<bool> Function()? exists;
@@ -138,6 +144,10 @@ class BookDetailPage extends StatefulWidget {
   /// 任何一条流发事件就重读。
   final List<Stream<void>> changes;
 
+  /// 书架侧状态换了新值（书单 / 字幕书单 / 读完集重载完）：重取 [snapshot] 与
+  /// [shelfActions]。[changes] 是写库那一刻发的，早于书架重载，只用来重读库。
+  final Listenable? shelfChanges;
+
   /// 「查看条目」打开外链（测试接缝；null = 系统浏览器）。
   final Future<void> Function(Uri uri)? launchLink;
 
@@ -149,6 +159,11 @@ class _BookDetailPageState extends State<BookDetailPage>
     with StateResourceScope<BookDetailPage> {
   ItemScrapeDetail _detail = ItemScrapeDetail.empty;
   BookDetailExtras _extras = BookDetailExtras.empty;
+
+  /// 读完的书重读到哪；null = 没在重读。[_rereadKnown] 为 false 时还没读出来，主按钮
+  /// 先按保存位置开（从头开会盖掉重读到的位置）。
+  double? _rereadFraction;
+  late bool _rereadKnown = widget.loadRereadFraction == null;
   bool _opening = false;
   bool _scraping = false;
   bool _bannerOpen = false;
@@ -164,6 +179,9 @@ class _BookDetailPageState extends State<BookDetailPage>
     for (final Stream<void> change in widget.changes) {
       ownSubscription(change.listen((_) => unawaited(_reload())));
     }
+    if (widget.shelfChanges case final Listenable shelf) {
+      listenTo(shelf, () => setState(() {}));
+    }
   }
 
   Future<void> _reload() async {
@@ -176,7 +194,11 @@ class _BookDetailPageState extends State<BookDetailPage>
       do {
         _reloadAgain = false;
         if (!await _stillExists()) return;
-        await Future.wait(<Future<void>>[_reloadDetail(), _reloadExtras()]);
+        await Future.wait(<Future<void>>[
+          _reloadReread(),
+          _reloadDetail(),
+          _reloadExtras(),
+        ]);
       } while (_reloadAgain && mounted);
     } finally {
       _reloading = false;
@@ -204,6 +226,21 @@ class _BookDetailPageState extends State<BookDetailPage>
     }
   }
 
+  Future<void> _reloadReread() async {
+    final Future<double?> Function()? load = widget.loadRereadFraction;
+    if (load == null) return;
+    try {
+      final double? fraction = await load();
+      if (!mounted) return;
+      setState(() {
+        _rereadFraction = fraction;
+        _rereadKnown = true;
+      });
+    } on Exception catch (e, st) {
+      ErrorLogService.instance.log('book_detail', 'reread failed: $e', st);
+    }
+  }
+
   Future<void> _reloadExtras() async {
     final Future<BookDetailExtras> Function()? load = widget.loadExtras;
     if (load == null) return;
@@ -211,7 +248,7 @@ class _BookDetailPageState extends State<BookDetailPage>
       final BookDetailExtras extras = await load();
       if (!mounted) return;
       setState(() => _extras = extras);
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('book_detail', 'extras failed: $e', st);
     }
   }
@@ -221,6 +258,8 @@ class _BookDetailPageState extends State<BookDetailPage>
     setState(() => _opening = true);
     try {
       await open();
+      // 按钮重新可点之前先知道刚才读到哪，不拿旧判据再从头开一次。
+      await _reloadReread();
     } finally {
       // 从阅读器回来：进度 / 读完状态经 [BookDetailPage.snapshot] 重取。
       if (mounted) setState(() => _opening = false);
@@ -228,11 +267,15 @@ class _BookDetailPageState extends State<BookDetailPage>
     if (mounted) await _reload();
   }
 
-  /// 主按钮：读完的书写「重读」，从头开；其余从保存位置接着读。
+  /// 读完了、也没有重读到一半的位置可接：主按钮写「重读」，从头开。
+  bool _startsOver(BookDetailSnapshot snap) =>
+      snap.completed && _rereadKnown && _rereadFraction == null;
+
+  /// 主按钮：[_startsOver] 从头开，其余从保存位置接着读。
   Future<void> _open() {
     final Future<void> Function(int)? section = widget.onOpenSection;
     return _run(
-      widget.snapshot().completed && section != null
+      _startsOver(widget.snapshot()) && section != null
           ? () => section(0)
           : widget.onOpen,
     );
@@ -314,7 +357,8 @@ class _BookDetailPageState extends State<BookDetailPage>
     final String? time = remaining == null
         ? null
         : formatStudyGoalDuration(remaining.inMilliseconds, roundUp: true);
-    if (snap.completed) {
+    final double? reread = snap.completed ? _rereadFraction : null;
+    if (snap.completed && reread == null) {
       final DateTime? at = _extras.completedAt;
       return BookDetailProgress(
         value: 1,
@@ -324,7 +368,8 @@ class _BookDetailPageState extends State<BookDetailPage>
             : MaterialLocalizations.of(context).formatShortMonthDay(at),
       );
     }
-    if (!snap.started) {
+    final double progress = reread ?? snap.progress;
+    if (progress <= 0) {
       return BookDetailProgress(
         value: 0,
         label: t.book_detail_not_started,
@@ -333,9 +378,9 @@ class _BookDetailPageState extends State<BookDetailPage>
     }
     final int? page = _extras.currentPage;
     final String? chapter = _extras.currentSectionTitle;
-    final int percent = (snap.progress * 100).floor().clamp(1, 99);
+    final int percent = (progress * 100).floor().clamp(1, 99);
     return BookDetailProgress(
-      value: snap.progress,
+      value: progress,
       label: page != null
           ? t.book_detail_progress_page(page: page, total: _extras.pageCount)
           : <String>[
@@ -361,9 +406,11 @@ class _BookDetailPageState extends State<BookDetailPage>
     final ({String title, num? volume, List<String> editions}) name =
         splitBookDetailTitle(snap.title);
     final num? volume = name.volume;
-    final String primaryLabel = snap.completed
+    final bool startsOver = _startsOver(snap);
+    final bool started = snap.started || snap.completed;
+    final String primaryLabel = startsOver
         ? t.book_detail_read_again
-        : MediaDetailResumeFab.labelFor(watching: false, started: snap.started);
+        : MediaDetailResumeFab.labelFor(watching: false, started: started);
     final VoidCallback? open = _opening ? null : () => unawaited(_open());
     final Widget typeset = BookDetailTypesetCover(
       title: snap.title,
@@ -403,7 +450,7 @@ class _BookDetailPageState extends State<BookDetailPage>
             ),
       primaryAction: MediaDetailPrimaryButton(
         buttonKey: const ValueKey<String>('book-detail-open'),
-        icon: snap.completed ? FushiIcons.replay : FushiIcons.play,
+        icon: startsOver ? FushiIcons.replay : FushiIcons.play,
         label: primaryLabel,
         busy: _opening,
         onPressed: open,
@@ -442,8 +489,8 @@ class _BookDetailPageState extends State<BookDetailPage>
       fab: MediaDetailResumeFab(
         buttonKey: const ValueKey<String>('book-detail-resume-fab'),
         watching: false,
-        started: snap.started,
-        labelOverride: snap.completed ? primaryLabel : null,
+        started: started,
+        labelOverride: startsOver ? primaryLabel : null,
         onPressed: open,
       ),
     );
