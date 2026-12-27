@@ -852,6 +852,187 @@
       "coverage"
     ]
   },
+  "endless": {
+    "tasks": {
+      "*": [
+        "watch",
+        "serve",
+        "start",
+        "open"
+      ],
+      "test": [
+        "ui",
+        "dev",
+        "debug"
+      ],
+      "run": [
+        "server",
+        "dev"
+      ],
+      "dev": [
+        "server",
+        "up"
+      ],
+      "vitest": [
+        "watch",
+        "dev"
+      ]
+    },
+    "options": {
+      "*": [
+        "--watch",
+        "--watchAll"
+      ],
+      "script": [
+        "-w",
+        "--ui"
+      ],
+      "tsc": [
+        "-w"
+      ],
+      "vitest": [
+        "-w",
+        "--ui"
+      ],
+      "playwright": [
+        "--ui",
+        "--debug"
+      ],
+      "node": [
+        "--watch-path"
+      ],
+      "gradle": [
+        "-t",
+        "--continuous"
+      ]
+    }
+  },
+  "goals": {
+    "make": {
+      "endless": [
+        "run",
+        "dev",
+        "server",
+        "ui",
+        "preview",
+        "up",
+        "logs",
+        "shell",
+        "livehtml"
+      ],
+      "idle": [
+        "clean",
+        "distclean",
+        "mostlyclean",
+        "help",
+        "format",
+        "fmt"
+      ],
+      "idleOptions": [
+        "-n",
+        "--dry-run",
+        "--just-print",
+        "--recon",
+        "-q",
+        "--question",
+        "-t",
+        "--touch"
+      ],
+      "valueOptions": [
+        "-C",
+        "--directory",
+        "-f",
+        "--file",
+        "--makefile",
+        "-I",
+        "--include-dir",
+        "-o",
+        "--old-file",
+        "--assume-old",
+        "-W",
+        "--what-if",
+        "--new-file",
+        "--assume-new"
+      ],
+      "attachedOptions": [
+        "-j",
+        "-l",
+        "-O"
+      ]
+    },
+    "ninja": {
+      "endless": [],
+      "idle": [
+        "clean",
+        "help"
+      ],
+      "idleOptions": [
+        "-n",
+        "-t"
+      ],
+      "valueOptions": [
+        "-C",
+        "-f",
+        "-j",
+        "-k",
+        "-l",
+        "-d",
+        "-w"
+      ],
+      "attachedOptions": []
+    },
+    "gradle": {
+      "endless": [
+        "run",
+        "bootRun",
+        "appRun",
+        "jettyRun",
+        "quarkusDev"
+      ],
+      "idle": [],
+      "idleOptions": [],
+      "valueOptions": [
+        "-x",
+        "--exclude-task",
+        "-p",
+        "--project-dir",
+        "-b",
+        "--build-file",
+        "-c",
+        "--settings-file",
+        "-I",
+        "--init-script",
+        "-g",
+        "--gradle-user-home",
+        "--tests"
+      ],
+      "attachedOptions": [
+        "-P",
+        "-D"
+      ]
+    },
+    "mvn": {
+      "endless": [
+        "run",
+        "dev"
+      ],
+      "idle": [],
+      "idleOptions": [],
+      "valueOptions": [
+        "-f",
+        "-pl",
+        "-P",
+        "-rf",
+        "-s",
+        "-gs",
+        "-t",
+        "-T"
+      ],
+      "attachedOptions": [
+        "-D"
+      ]
+    }
+  },
   "projects": {
     "go": [
       "test",
