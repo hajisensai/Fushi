@@ -5189,6 +5189,7 @@ html.fushi-solid-backdrop .fushi-nav.is-apple .fushi-nav-pill::before {
 .fushi-settings-opt {
     flex: 1 1 auto;
     box-sizing: border-box;
+    min-width: var(--fushi-set-control);
     min-height: var(--fushi-set-control);
     padding: 4px 12px;
     border: 0;

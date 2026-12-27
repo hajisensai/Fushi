@@ -17050,6 +17050,7 @@ function __fushiSettingsSlider(item, text) {
     // 松手才写：拖动途中每一格都重画弹窗没有意义。
     let release = null;
     let pointerId = null;
+    let pressed = null;
     const letGo = () => {
         window.removeEventListener('pointerup', up, true);
         window.removeEventListener('pointercancel', up, true);
@@ -17062,7 +17063,8 @@ function __fushiSettingsSlider(item, text) {
         __fushiWritePopupSetting(item.id, item.value);
         letGo();
     });
-    // change 排在 pointerup 之后：值动过就等它来放手，没动过不会有 change。
+    // change 排在 pointerup 之后：滑块动过就等它来放手，没动过不会有 change。与按下那一刻的滑块比，
+    // 不与 item.value 比：真值可以不在档位上（拖把手 / 拖圆点写任意整数），滑块画的是吸附后的那一档。
     const up = (event) => {
         if (event.pointerId !== pointerId) return;
         // 手势被系统取消时可能没有 change，撤销未提交的拖动并释放面板刷新。
@@ -17070,13 +17072,14 @@ function __fushiSettingsSlider(item, text) {
             range.value = String(item.value);
             show();
             letGo();
-        } else if (Number(range.value) === Number(item.value)) {
+        } else if (range.value === pressed) {
             letGo();
         }
     };
     range.addEventListener('pointerdown', (event) => {
         if (release) return;
         pointerId = event.pointerId;
+        pressed = range.value;
         release = __fushiHoldSettings();
         window.addEventListener('pointerup', up, true);
         window.addEventListener('pointercancel', up, true);
