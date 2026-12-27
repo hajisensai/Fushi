@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "選択した期間",
   "stat_reading_speed": "読書速度",
+  "stat_reading_speed_basis": "読書のみ · $chars / $time",
   "stat_recent_active": "アクティブ日数（7日）",
   "stat_refresh": "更新",
   "stat_session_delete": "セッションを削除",

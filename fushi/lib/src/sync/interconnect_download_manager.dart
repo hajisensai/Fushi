@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/video/online/anime_episode_downloader.dart'
+import 'package:fushi/src/media/video/anime_episode_downloader.dart'
     show deleteAnimeEpisodeDownloadLeftovers;
 import 'package:fushi/src/platform/mobile/android_download_keep_alive.dart';
 import 'package:fushi/src/platform/mobile/download_keep_alive_hub.dart';

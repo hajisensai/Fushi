@@ -7,12 +7,12 @@
 ///
 /// 做种不能断：文件若属于下载后端里的种子，改名 / 搬动**必须走引擎**
 /// （libtorrent `rename_file` / qBittorrent `renameFile`，即
-/// [TorrentBackend.renameFile]，种子内相对路径可以带目录）——引擎自己知道数据换了
+/// `TorrentBackend.renameFile`，种子内相对路径可以带目录）——引擎自己知道数据换了
 /// 位置，继续从新位置读盘上传；直接改磁盘会让下一次校验判文件缺失、整个种子停掉。
 /// 引擎只能在种子保存目录**之内**改相对路径，要搬出保存目录的条目判
 /// [VideoFilenamePlanStatus.torrentOutsideSaveRoot]，不做。种子可能在配置容得下的
 /// **任何一台**后端上（`auto` 的新任务落点会在内置引擎与外接 qB 之间翻转，旧任务仍在
-/// 原来那台做种），所以核对问的是 [RoutedTorrentBackend]：全部持有者的种子合并核对，
+/// 原来那台做种），所以核对问的是 [VideoFilenameTorrentPort]：全部持有者的种子合并核对，
 /// 每台按它自己配置档的路径映射换坐标，改名分派到种子所在的那台。查不清文件是否在
 /// 做种（有持有者连不上、可能有内容的后端此刻不可用、后端保存位置映射不到本机）时，
 /// 计划上标
@@ -48,11 +48,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
-import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
     show isBlurayPlaylistPath;
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart' show isDvdTitlePath;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
@@ -334,6 +331,80 @@ class VideoFilenameOrganizeResult {
   }
 }
 
+/// 「整理文件名」向下载引擎要的那几件事。实现在 `media/torrent/video_filename_torrent_port.dart`；
+/// 没有下载中心的构建不提供（那里没有种子要保护）。
+abstract interface class VideoFilenameTorrentPort {
+  /// 向全部可能持有种子的后端核对 [sources] 里哪些文件属于种子。
+  Future<VideoFilenameTorrentScan> scan(List<String> sources);
+
+  /// 让引擎把种子里第 [fileIndex] 个文件改名；成功回 null，否则回原因。
+  Future<String?> renameFile(
+    String infoHash,
+    int fileIndex,
+    String newRelativePath,
+  );
+
+  void close();
+}
+
+/// 一个文件在某颗种子里的位置。
+class VideoFilenameTorrentSeed {
+  const VideoFilenameTorrentSeed(
+    this.infoHash,
+    this.fileIndex,
+    this.relativePath,
+    this.root,
+  );
+
+  final String infoHash;
+  final int fileIndex;
+  final String relativePath;
+
+  /// 种子保存目录（本机坐标）。
+  final String root;
+}
+
+/// [VideoFilenameTorrentPort.scan] 的结果。
+class VideoFilenameTorrentScan {
+  const VideoFilenameTorrentScan(
+    this.check, {
+    this.error,
+    this.links = const <String, VideoFilenameTorrentSeed>{},
+  });
+
+  final VideoFilenameTorrentCheck check;
+  final String? error;
+  final Map<String, VideoFilenameTorrentSeed> links;
+
+  /// [source] 在种子里时，搬到 [target] 的引擎侧改名（种子内相对路径，可以
+  /// 换目录）；[target] 在保存目录之外时标 [VideoFilenameTorrentResolution.outsideSaveRoot]。
+  VideoFilenameTorrentResolution resolve(String source, String target) {
+    final VideoFilenameTorrentSeed? seed = links[platformPathKey(source)];
+    if (seed == null) return const VideoFilenameTorrentResolution();
+    if (!p.isWithin(platformPathKey(seed.root), platformPathKey(target))) {
+      return const VideoFilenameTorrentResolution(outsideSaveRoot: true);
+    }
+    final String abs = p.normalize(p.absolute(target));
+    final String rootAbs = p.normalize(p.absolute(seed.root));
+    // 大小写只差在根上（Windows）时 `p.relative` 会绕出 `..`，按长度截取。
+    final String relative =
+        (p.isWithin(rootAbs, abs)
+                ? p.relative(abs, from: rootAbs)
+                : abs
+                      .substring(rootAbs.length)
+                      .replaceFirst(RegExp(r'^[\\/]+'), ''))
+            .replaceAll(r'\', '/');
+    return VideoFilenameTorrentResolution(
+      link: VideoFilenameTorrentLink(
+        infoHash: seed.infoHash,
+        fileIndex: seed.fileIndex,
+        currentRelativePath: seed.relativePath,
+        newRelativePath: relative,
+      ),
+    );
+  }
+}
+
 /// 计划要求先确认「说不清是否在做种」却没确认就执行。
 class VideoFilenameUnverifiedTorrentsException implements Exception {
   const VideoFilenameUnverifiedTorrentsException();
@@ -347,14 +418,11 @@ class VideoFilenameUnverifiedTorrentsException implements Exception {
 class VideoFilenameOrganizeService {
   VideoFilenameOrganizeService({
     required FushiDatabase database,
-    RoutedTorrentBackend Function()? backendFactory,
-    Future<List<VideoDownloadPathMapping>> Function(String backend)?
-    pathMappings,
+    VideoFilenameTorrentPort Function()? torrentPort,
     Future<bool> Function(Directory directory)? directoryIsEmpty,
   }) : _directoryIsEmpty = directoryIsEmpty ?? _isEmpty,
        _db = database,
-       _backendFactory = backendFactory,
-       _pathMappings = pathMappings;
+       _torrentPort = torrentPort;
 
   final FushiDatabase _db;
   final Future<bool> Function(Directory directory) _directoryIsEmpty;
@@ -362,11 +430,7 @@ class VideoFilenameOrganizeService {
       directory.list(followLinks: false).isEmpty;
 
   /// null = 本平台没有下载中心（iOS 商店合规）。
-  final RoutedTorrentBackend Function()? _backendFactory;
-
-  /// 某台后端（具体后端名）配置档的显式下载路径映射；种子的坐标只能用它所在那台的。
-  final Future<List<VideoDownloadPathMapping>> Function(String backend)?
-  _pathMappings;
+  final VideoFilenameTorrentPort Function()? _torrentPort;
 
   /// 为 [bookUids] 排计划（只读：不动磁盘、不动库、不动引擎）。
   ///
@@ -510,12 +574,12 @@ class VideoFilenameOrganizeService {
         for (final VideoFileMove m in d.moves) m.from,
       for (final _ArtifactMove a in artifacts) a.move.from,
     ];
-    final _TorrentScan scan = await _scanTorrents(sources);
+    final VideoFilenameTorrentScan scan = await _scanTorrents(sources);
     final Map<String, VideoFilenameTorrentLink?> links =
         <String, VideoFilenameTorrentLink?>{};
     for (final _Draft d in drafts) {
       for (final VideoFileMove m in d.moves) {
-        final _TorrentResolution r = scan.resolve(m.from, m.to);
+        final VideoFilenameTorrentResolution r = scan.resolve(m.from, m.to);
         if (r.outsideSaveRoot) {
           d.block(VideoFilenamePlanStatus.torrentOutsideSaveRoot);
           break;
@@ -535,7 +599,10 @@ class VideoFilenameOrganizeService {
     };
     for (final _ArtifactMove a in artifacts) {
       if (!a.ownerBooks.every(readyUids.contains)) continue;
-      final _TorrentResolution r = scan.resolve(a.move.from, a.move.to);
+      final VideoFilenameTorrentResolution r = scan.resolve(
+        a.move.from,
+        a.move.to,
+      );
       if (r.outsideSaveRoot) continue;
       links[platformPathKey(a.move.from)] = r.link;
       final _Draft? host = drafts.lastWhereOrNull(
@@ -583,8 +650,8 @@ class VideoFilenameOrganizeService {
     final bool needsBackend = ready.any(
       (VideoFilenameItemPlan item) => item.isSeeding,
     );
-    final TorrentBackend? backend = needsBackend
-        ? _backendFactory?.call()
+    final VideoFilenameTorrentPort? backend = needsBackend
+        ? _torrentPort?.call()
         : null;
     final VideoBookRepository repo = VideoBookRepository(_db);
     final List<VideoFilenameItemOutcome> outcomes =
@@ -638,7 +705,7 @@ class VideoFilenameOrganizeService {
 
   Future<VideoFilenameItemOutcome> _applyItem(
     VideoFilenameItemPlan item,
-    TorrentBackend? backend,
+    VideoFilenameTorrentPort? backend,
     VideoBookRepository repo,
   ) async {
     // 已做步骤的逆向（同序），带着搬完那一刻在目标上量到的指纹：回滚与撤销
@@ -743,7 +810,7 @@ class VideoFilenameOrganizeService {
   /// 与进程内其他步骤互斥（本机搬动同样登记，两条路径不会撞进同一个目标）。
   Future<String?> _move(
     VideoFilenamePlannedMove step,
-    TorrentBackend? backend,
+    VideoFilenameTorrentPort? backend,
   ) async {
     final VideoFileMove move = step.move;
     // 大小写不同的同名（Windows 上是同一个文件）：改的就是它自己，不算占用。
@@ -774,14 +841,11 @@ class VideoFilenameOrganizeService {
         }
         if (backend == null) return 'download backend is unavailable';
         try {
-          final TorrentStorageResult result = await backend.renameFile(
+          return await backend.renameFile(
             torrent.infoHash,
             torrent.fileIndex,
             torrent.newRelativePath,
           );
-          return result.ok
-              ? null
-              : (result.error ?? 'backend refused the rename');
         } catch (e) {
           return '$e';
         }
@@ -1149,94 +1213,18 @@ class VideoFilenameOrganizeService {
     );
   }
 
-  /// 向配置容得下的全部持有者核对 [sources] 里哪些文件属于种子。
-  Future<_TorrentScan> _scanTorrents(List<String> sources) async {
-    final RoutedTorrentBackend Function()? factory = _backendFactory;
-    if (factory == null) {
-      return const _TorrentScan(VideoFilenameTorrentCheck.noBackend);
+  Future<VideoFilenameTorrentScan> _scanTorrents(List<String> sources) async {
+    final VideoFilenameTorrentPort? port = _torrentPort?.call();
+    if (port == null) {
+      return const VideoFilenameTorrentScan(
+        VideoFilenameTorrentCheck.noBackend,
+      );
     }
-    final Set<String> wanted = <String>{
-      for (final String source in sources) platformPathKey(source),
-    };
-    final Map<String, _LinkSeed> links = <String, _LinkSeed>{};
-    final List<String> unmapped = <String>[];
-    final List<String> unreachable = <String>[];
-    final RoutedTorrentBackend backend = factory();
     try {
-      if (backend.holders.isEmpty && backend.unreachable.isEmpty) {
-        return const _TorrentScan(VideoFilenameTorrentCheck.noBackend);
-      }
-      if (sources.isEmpty) {
-        return const _TorrentScan(VideoFilenameTorrentCheck.verified);
-      }
-      unreachable.addAll(backend.unreachable);
-      final RoutedTorrentListing listing = await backend
-          .listTorrentsByBackend();
-      // 连不上的那台不能替自己作证：它上面有没有做种的文件是未知的。
-      for (final RoutedTorrentUnreachable miss in listing.unreachable) {
-        unreachable.add('${miss.backend} (${miss.reason})');
-      }
-      final Map<String, List<VideoDownloadPathMapping>> configuredFor =
-          <String, List<VideoDownloadPathMapping>>{};
-      for (final RoutedTorrentSnapshot entry in listing.torrents) {
-        final TorrentSnapshot torrent = entry.torrent;
-        final String remote = torrent.savePath.trim();
-        if (remote.isEmpty) continue;
-        final List<VideoDownloadPathMapping> configured =
-            configuredFor[entry.backend] ??=
-                await _pathMappings?.call(entry.backend) ??
-                const <VideoDownloadPathMapping>[];
-        final String? local = videoDownloadRemoteToLocal(
-          effectiveVideoDownloadPathMappings(
-            configured,
-            sameMachineAnchors: <String?>[remote],
-          ),
-          remote,
-        );
-        if (local == null) {
-          unmapped.add(torrent.name.isEmpty ? torrent.hash : torrent.name);
-          continue;
-        }
-        final String root = p.normalize(p.absolute(local));
-        if (!sources.any((String s) => p.isWithin(root, s))) {
-          continue;
-        }
-        for (final TorrentFileEntry file in await backend.listFiles(
-          torrent.hash,
-        )) {
-          final String relative = file.name.replaceAll(r'\', '/');
-          final String key = platformPathKey(
-            p.joinAll(<String>[root, ...p.posix.split(relative)]),
-          );
-          if (wanted.contains(key)) {
-            links[key] = _LinkSeed(torrent.hash, file.index, relative, root);
-          }
-        }
-      }
-    } catch (e) {
-      return _TorrentScan(
-        VideoFilenameTorrentCheck.unverified,
-        error: '$e',
-        links: links,
-      );
+      return await port.scan(sources);
     } finally {
-      backend.close();
+      port.close();
     }
-    if (unreachable.isNotEmpty) {
-      return _TorrentScan(
-        VideoFilenameTorrentCheck.unverified,
-        error: 'download backend unavailable: ${unreachable.join(', ')}',
-        links: links,
-      );
-    }
-    if (unmapped.isNotEmpty) {
-      return _TorrentScan(
-        VideoFilenameTorrentCheck.unverified,
-        error: 'not reachable on this device: ${unmapped.join(', ')}',
-        links: links,
-      );
-    }
-    return _TorrentScan(VideoFilenameTorrentCheck.verified, links: links);
   }
 }
 
@@ -1281,62 +1269,14 @@ class _ArtifactMove {
   final String hostUid;
 }
 
-class _LinkSeed {
-  const _LinkSeed(this.infoHash, this.fileIndex, this.relativePath, this.root);
-
-  final String infoHash;
-  final int fileIndex;
-  final String relativePath;
-
-  /// 种子保存目录（本机坐标）。
-  final String root;
-}
-
-class _TorrentResolution {
-  const _TorrentResolution({this.link, this.outsideSaveRoot = false});
+class VideoFilenameTorrentResolution {
+  const VideoFilenameTorrentResolution({
+    this.link,
+    this.outsideSaveRoot = false,
+  });
 
   final VideoFilenameTorrentLink? link;
   final bool outsideSaveRoot;
-}
-
-class _TorrentScan {
-  const _TorrentScan(
-    this.check, {
-    this.error,
-    this.links = const <String, _LinkSeed>{},
-  });
-
-  final VideoFilenameTorrentCheck check;
-  final String? error;
-  final Map<String, _LinkSeed> links;
-
-  /// [source] 在种子里时，搬到 [target] 的引擎侧改名（种子内相对路径，可以
-  /// 换目录）；[target] 在保存目录之外时标 [_TorrentResolution.outsideSaveRoot]。
-  _TorrentResolution resolve(String source, String target) {
-    final _LinkSeed? seed = links[platformPathKey(source)];
-    if (seed == null) return const _TorrentResolution();
-    if (!p.isWithin(platformPathKey(seed.root), platformPathKey(target))) {
-      return const _TorrentResolution(outsideSaveRoot: true);
-    }
-    final String abs = p.normalize(p.absolute(target));
-    final String rootAbs = p.normalize(p.absolute(seed.root));
-    // 大小写只差在根上（Windows）时 `p.relative` 会绕出 `..`，按长度截取。
-    final String relative =
-        (p.isWithin(rootAbs, abs)
-                ? p.relative(abs, from: rootAbs)
-                : abs
-                      .substring(rootAbs.length)
-                      .replaceFirst(RegExp(r'^[\\/]+'), ''))
-            .replaceAll(r'\', '/');
-    return _TorrentResolution(
-      link: VideoFilenameTorrentLink(
-        infoHash: seed.infoHash,
-        fileIndex: seed.fileIndex,
-        currentRelativePath: seed.relativePath,
-        newRelativePath: relative,
-      ),
-    );
-  }
 }
 
 extension<T> on List<T> {

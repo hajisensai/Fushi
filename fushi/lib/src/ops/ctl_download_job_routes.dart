@@ -24,6 +24,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
@@ -45,7 +46,7 @@ import 'package:fushi/src/ops/op_context.dart';
 List<FushiOp> buildDownloadJobOps(OpContext context) => <FushiOp>[
   ...buildDownloadOps(DownloadOpMount.app, appDownloadOpHost(context)),
   ...buildDownloadJobPipelineOpsFor(
-    () => context.appModel.downloadCenter.videoDownloadPipelineService,
+    () => context.appModel.downloadCenter.full.videoDownloadPipelineService,
     availability: context.gates.downloadCenter,
   ),
 ];
@@ -99,7 +100,7 @@ class _LocalDownloadFacade implements DownloadOpFacade {
     required this.followExecutionPreference,
     required this.undoable,
   }) : _pipeline = HostDownloadOpFacade(
-         _appModel.downloadCenter.appDownloadHost,
+         _appModel.downloadCenter.full.appDownloadHost,
          device: 'local',
        ),
        _direct = _DirectDownloadFacade(_appModel);

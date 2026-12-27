@@ -9,22 +9,16 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
+import '../helpers/real_until.dart';
+import '../helpers/touch_ago.dart';
+
 const String _slot = 'tool/dist_test/worker_slot.sh';
 final String _absSlot = File(_slot).absolute.path.replaceAll(r'\', '/');
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261115-120000-aaaa';
 const String _runB = '20261115-120001-bbbb';
 const String _runC = '20261115-120002-cccc';
-
-/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
-/// `bash` elsewhere.
-String _bash() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  final String root = File(exec).parent.parent.parent.path;
-  return '$root/bin/bash.exe';
-}
 
 void main() {
   late Directory home;
@@ -43,7 +37,7 @@ void main() {
       : 0;
 
   setUp(() {
-    bash = _bash();
+    bash = resolveBash();
     home = Directory.systemTemp.createTempSync('dist_slot_');
     checkout = '${home.path.replaceAll(r'\', '/')}/work';
     Directory(checkout).createSync();
@@ -90,11 +84,13 @@ void main() {
   ], environment: slotEnv(env));
 
   /// Sets the lock's heartbeat [seconds] back.
-  void idle(int seconds) => Process.runSync(bash, <String>[
-    '-c',
-    'touch -d "@\$(( \$(date +%s) - $seconds ))" '
-        '"$checkout/.git/fushi-dist/lock"',
-  ]);
+  void idle(int seconds) {
+    final ProcessResult r = Process.runSync(bash, <String>[
+      '-c',
+      touchAgo('"$checkout/.git/fushi-dist/lock"', seconds),
+    ]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+  }
 
   Directory queue() => Directory('$checkout/.git/fushi-dist/queue');
   void age(String path) =>
@@ -112,29 +108,44 @@ void main() {
       if (e.path.contains('lock.aside')) e.path,
   ];
 
+  /// `exes` with a home of its own: it starts the cache sweep there, not in
+  /// the account the tests run under.
+  ProcessResult exes(List<String> specs) => Process.runSync(
+    bash,
+    <String>[_slot, 'exes', ...specs],
+    environment: slotEnv(<String, String>{
+      'HOME': home.path.replaceAll(r'\', '/'),
+    }),
+  );
+
   test('exes: a capability counts when one of its programs is on PATH; '
       'arguments are checked', () {
-    final ProcessResult r = Process.runSync(bash, <String>[
-      _slot,
-      'exes',
+    final ProcessResult r = exes(<String>[
       'shell=no-such-program-x,bash',
       'gone=no-such-program-y',
       'tool=git',
     ]);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect('${r.stdout}'.trim(), 'exes=shell,tool');
-    final ProcessResult none = Process.runSync(bash, <String>[
-      _slot,
-      'exes',
-      'gone=no-such-program-y',
-    ]);
+    final ProcessResult none = exes(<String>['gone=no-such-program-y']);
     expect('${none.stdout}'.trim(), 'exes=');
-    final ProcessResult bad = Process.runSync(bash, <String>[
-      _slot,
-      'exes',
-      r'x=$(touch y)',
-    ]);
-    expect(bad.exitCode, 2);
+    expect(exes(<String>[r'x=$(touch y)']).exitCode, 2);
+  });
+
+  // 2026-12-24 (BUG-6402): the caches were only cleaned by a prepare, which a
+  // worker short of disk never gets.
+  test('exes starts the cache sweep, and does not wait for it', () async {
+    final File ran = File('${home.path}/swept');
+    File('$scripts/worker_cache.sh').writeAsStringSync(
+      'sleep 2; echo "\$*" > "${ran.path.replaceAll(r'\', '/')}"\n',
+    );
+    expect('${exes(<String>['tool=git']).stdout}'.trim(), 'exes=tool');
+    expect(ran.existsSync(), isFalse, reason: '探测不等清理');
+    await untilReal(
+      () => ran.existsSync() && ran.readAsStringSync().endsWith('\n'),
+      what: '后台清理写完它的参数',
+    );
+    expect(ran.readAsStringSync().trim(), 'sweep');
   });
 
   test('a free checkout is taken at once; no queue is kept', () {
@@ -271,7 +282,7 @@ void main() {
       '-c',
       '. tool/dist_test/worker_proc.sh; '
           'cd "$checkout" && wp_holder .git/fushi-dist run && '
-          'touch -d "@\$(( \$(date +%s) - 600 ))" .git/fushi-dist/lock && '
+          '${touchAgo('.git/fushi-dist/lock', 600)} && '
           'bash "$_absSlot" take "$checkout" $_runB 0; echo "rc=\$?"',
     ], environment: slotEnv());
     expect('${r.stdout}', contains('rc=75'), reason: '${r.stderr}');

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../tool/heavy_enter.sh"
+
 script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repository_root="$(cd "$script_directory/.." && pwd)"
 flutter_project="$repository_root/fushi"
@@ -55,7 +57,7 @@ if [[ "$verify_only" == false ]]; then
   pkill -x fushi >/dev/null 2>&1 || true
   (
     cd "$flutter_project"
-    "$flutter" build macos "--$configuration"
+    heavy_run "$flutter" build macos "--$configuration"
   )
 
   mihon_cache="$repository_root/.dart_tool/mihon_bridge"

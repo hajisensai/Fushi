@@ -891,6 +891,74 @@ void main() {
       expect(export(confirm: true).needsConfirmation, isTrue);
     });
 
+    test('execTarget 参数（决定 app 之后启动什么程序）的操作必须先确认', () {
+      OpSpec link({bool confirm = false}) => OpSpec(
+        id: 'thing.link',
+        method: 'POST',
+        pattern: '/api/admin/link',
+        summary: 'Link.',
+        risk: OpRisk.write,
+        confirm: confirm,
+        params: const <OpParam>[
+          OpParam.execTarget('dir', description: 'Absolute program folder.'),
+        ],
+      );
+      expect(() => validateOpSpec(link()), throwsArgumentError);
+      expect(() => validateOpSpec(link(confirm: true)), returnsNormally);
+    });
+
+    test('程序 / 命令 / 启动参数类名字留在 plain：拒（BUG-6457）', () {
+      OpSpec withParam(OpParam param) => OpSpec(
+        id: 'thing.set',
+        method: 'POST',
+        pattern: '/api/admin/set',
+        summary: 'Set.',
+        risk: OpRisk.write,
+        params: <OpParam>[param],
+      );
+      for (final String name in <String>[
+        'command',
+        'launchArgs',
+        'program',
+        'mpvConf',
+        'startScript',
+      ]) {
+        expect(
+          () =>
+              validateOpSpec(withParam(OpParam.string(name, description: 'x'))),
+          throwsArgumentError,
+          reason: name,
+        );
+      }
+      for (final String name in <String>['conflict', 'describe', 'scripted']) {
+        expect(
+          () =>
+              validateOpSpec(withParam(OpParam.string(name, description: 'x'))),
+          returnsNormally,
+          reason: name,
+        );
+      }
+    });
+
+    test('网络共享路径的各种写法都认得出，本机路径放行', () {
+      for (final String share in <String>[
+        r'\\nas\share',
+        '//nas/share',
+        r'  \/nas\share',
+        r'\\?\UNC\nas\share',
+        r'\??\UNC\nas\share',
+      ]) {
+        expect(networkShareNotForModel(share), isNotNull, reason: share);
+      }
+      for (final String local in <String>[
+        r'D:\Games\a.exe',
+        '/opt/game/run',
+        '-fullscreen --lang=ja',
+      ]) {
+        expect(networkShareNotForModel(local), isNull, reason: local);
+      }
+    });
+
     test('旧名与别的参数的正式名 / 旧名撞名：bind 抛错', () {
       OpSpec withParams(List<OpParam> params) => OpSpec(
         id: 'thing.peek',

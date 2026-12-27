@@ -263,9 +263,12 @@ class RoutingOcrRecognizer
     }
     final int x = crop.x;
     final int y = crop.y;
-    final int w = crop.image.width;
-    final int h = crop.image.height;
-    final List<PpTextLine> raw = await _lineDetector.detect(crop.image);
+    final int w = crop.width;
+    final int h = crop.height;
+    final List<PpTextLine> raw = await _lineDetector.detect(
+      page,
+      crop: crop.bounds,
+    );
     final List<PpTextLine> detected = filterThinLines(raw);
     // 排版要看到全部检出行（方向投票、注音判定），交回未过滤的原始结果。
     final List<OcrRect> lineHints = <OcrRect>[
@@ -311,15 +314,16 @@ class RoutingOcrRecognizer
       } else {
         final int lx = r.left.floor();
         final int ly = r.top.floor();
-        final img.Image lineCrop = img.copyCrop(
-          crop.image,
-          x: lx,
-          y: ly,
-          width: math.min(math.max(1, r.width.ceil()), w - lx),
-          height: math.min(math.max(1, r.height.ceil()), h - ly),
-        );
         final PpOcrPositionedLine positioned = await _lineRecognizer
-            .recognizeLinePositioned(lineCrop);
+            .recognizeLinePositioned(
+              page,
+              crop: (
+                x: x + lx,
+                y: y + ly,
+                width: math.min(math.max(1, r.width.ceil()), w - lx),
+                height: math.min(math.max(1, r.height.ceil()), h - ly),
+              ),
+            );
         lineRead = (text: positioned.text, confidence: positioned.confidence);
         lineGlyphs = ocrLineGlyphBoxes(
           text: positioned.text,

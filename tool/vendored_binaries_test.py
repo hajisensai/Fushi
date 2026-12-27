@@ -265,6 +265,26 @@ print(vb.materialize(entry, Path(sys.argv[3])), flush=True)
 """
 
 
+class LinkTest(unittest.TestCase):
+    def test_a_link_to_the_cache_only_when_asked_for(self) -> None:
+        for asked in ("", "1"):
+            with tempfile.TemporaryDirectory(prefix="vendored-link-test-") as tmp:
+                cache = Path(tmp) / "cache"
+                cache.mkdir()
+                (cache / PAYLOAD_SHA).write_bytes(PAYLOAD)
+                entry = _entry("http://127.0.0.1:9")
+                child = subprocess.run(
+                    [sys.executable, "-c", _CHILD, str(HERE), str(Path(tmp) / "root"), str(cache),
+                     json.dumps(entry)],
+                    capture_output=True,
+                    env={**os.environ, "FUSHI_VENDORED_LINK": asked},
+                )
+                self.assertEqual(child.returncode, 0, child.stderr.decode("utf-8", "replace"))
+                target = Path(tmp) / "root" / entry["path"]
+                self.assertEqual(target.read_bytes(), PAYLOAD)
+                self.assertEqual(os.path.samefile(target, cache / PAYLOAD_SHA), asked == "1")
+
+
 class SharedCacheTest(unittest.TestCase):
     def test_parallel_processes_download_once_and_all_succeed(self) -> None:
         workers = 4

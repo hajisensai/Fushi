@@ -107,18 +107,22 @@ export function imageDimensions(b, ext) {
     return { width: u32be(b, 16), height: u32be(b, 20) };
   }
   if (ext === 'jpg') {
-    // 扫段直到 SOFn（C0..CF，除去 C4 DHT / C8 / CC DAC）。
+    // 扫段直到 SOFn（C0..CF，除去 C4 DHT / C8 / CC DAC）。SOF 之前只认带长度的已知段：解码器（libjpeg）
+    // 遇到别的标记会按自己的规则跳字节（`FF 00` 当垃圾续扫、RSTn / TEM 无长度），这里照长度跳就会和它看到
+    // 两个不同的 SOF——声明 64x64、实际解出 16000x16000。解释有分歧的文件一律当读不出。
     let i = 2;
     while (i + 9 < b.length) {
       if (b[i] !== 0xff) return null;
       const marker = b[i + 1];
       if (marker === 0xff) { i += 1; continue; }
-      if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) { i += 2; continue; }
       const len = u16be(b, i + 2);
-      if (len < 2) return null;
+      if (len < 2 || i + 2 + len > b.length) return null;
       if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
         return { height: u16be(b, i + 5), width: u16be(b, i + 7) };
       }
+      const skippable = marker === 0xc4 || marker === 0xcc || marker === 0xdb || marker === 0xdd ||
+        (marker >= 0xe0 && marker <= 0xef) || marker === 0xfe;
+      if (!skippable) return null;
       i += 2 + len;
     }
     return null;
@@ -137,10 +141,10 @@ export function imageDimensions(b, ext) {
   return null;
 }
 
-/** 宽高是否在可接受范围（0 宽高同样拒收）。 */
-export function acceptableDimensions(d) {
+/** 宽高是否在可接受范围（0 宽高同样拒收）。maxSide = 单边上限，缺省按反馈截图。 */
+export function acceptableDimensions(d, maxSide = IMAGE_MAX_SIDE) {
   return Boolean(d) && d.width > 0 && d.height > 0 &&
-    d.width <= IMAGE_MAX_SIDE && d.height <= IMAGE_MAX_SIDE &&
+    d.width <= maxSide && d.height <= maxSide &&
     d.width * d.height <= IMAGE_MAX_PIXELS;
 }
 

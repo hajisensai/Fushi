@@ -102,7 +102,7 @@ void main() {
       expect(crates.length, greaterThanOrEqualTo(7));
       for (final String crate in crates) {
         final RegExp after = RegExp(
-          'native/$crate/verify_abi\\.sh"? (--no-plugin )?"\\\$runner" nm',
+          'native/$crate/verify_abi\\.sh"? (--ios )?"\\\$runner" nm',
         );
         final int pos = prepare.indexOf(after);
         expect(pos, greaterThan(strip), reason: '$crate 没在 strip 后复核');

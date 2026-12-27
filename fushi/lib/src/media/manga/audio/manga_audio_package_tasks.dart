@@ -22,7 +22,7 @@ import 'package:fushi_cli/fushi_cli.dart'
     show ProcessLocalId, ProcessLocalTable;
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
+import 'package:fushi/src/media/package/media_package_io.dart';
 
 enum MangaAudioPackageTaskKind { export, import }
 
@@ -45,7 +45,7 @@ class MangaAudioPackageTask extends ChangeNotifier {
   /// 导出的目标文件 / 导入的包文件。
   final String path;
   final int createdAt;
-  final MangaPackageCancelToken cancelToken = MangaPackageCancelToken();
+  final MediaPackageCancelToken cancelToken = MediaPackageCancelToken();
 
   /// 导出 / 导入任务占住的卷（[mangaPackageBookClaim] / [mangaPackageContentClaim]）。
   final Set<String> _claims = <String>{};
@@ -240,16 +240,16 @@ class MangaAudioPackageTasks extends ChangeNotifier {
   }
 
   /// 起一个任务并立即返回；[run] 的返回值落 [MangaAudioPackageTask.result]。
-  /// [run] 抛 [MangaAudioPackageCancelled] = 取消；[MangaAudioPackageException] = 失败
+  /// [run] 抛 [MediaPackageCancelled] = 取消；[MediaPackageException] = 失败
   /// （带原因码）；别的异常 = 失败（`internal`）。
   ///
   /// 同一个目标文件已有导出在写、或要导出的卷正被别的导出 / 导入占住时同步抛
-  /// [MangaAudioPackageException]（`export_running` / `import_running`）：判据与占卷
+  /// [MediaPackageException]（`export_running` / `import_running`）：判据与占卷
   /// 在同一个同步段里，不会并发写同一个 `.part` 或在导出时改动源文件（BUG-6322）。
   ///
   /// 导入任务带上它要写的卷 [claims]（`mangaPackageImportClaims`）：与在跑的导入是
   /// 同一个包、或与在跑的导入 / 导出占住的卷有重叠时同步抛
-  /// [MangaAudioPackageException]（`import_running` / `export_running`）——判据与占卷
+  /// [MediaPackageException]（`import_running` / `export_running`）——判据与占卷
   /// 在同一个同步段里，两次导入不会都判成可以，也不会和导出抢同一卷。
   MangaAudioPackageTask start({
     required MangaAudioPackageTaskKind kind,
@@ -265,12 +265,9 @@ class MangaAudioPackageTasks extends ChangeNotifier {
       );
       if (conflict != null) {
         if (conflict.kind == MangaAudioPackageTaskKind.import) {
-          throw const MangaAudioPackageException(
-            'import_running',
-            '导出里的卷正在导入，等它结束',
-          );
+          throw const MediaPackageException('import_running', '导出里的卷正在导入，等它结束');
         }
-        throw MangaAudioPackageException(
+        throw MediaPackageException(
           'export_running',
           p.equals(conflict.path, path) ? '已经在往 $path 导出' : '导出里的卷正在导出，等它结束',
         );
@@ -283,12 +280,9 @@ class MangaAudioPackageTasks extends ChangeNotifier {
       );
       if (conflict != null) {
         if (conflict.kind == MangaAudioPackageTaskKind.export) {
-          throw const MangaAudioPackageException(
-            'export_running',
-            '包里的卷正在导出，等它结束',
-          );
+          throw const MediaPackageException('export_running', '包里的卷正在导出，等它结束');
         }
-        throw const MangaAudioPackageException(
+        throw const MediaPackageException(
           'import_running',
           '这个包或包里的卷已经在导入，等它结束',
         );
@@ -310,9 +304,9 @@ class MangaAudioPackageTasks extends ChangeNotifier {
       try {
         task.result = await run(task);
         task.status = MangaAudioPackageTaskStatus.done;
-      } on MangaAudioPackageCancelled {
+      } on MediaPackageCancelled {
         task.status = MangaAudioPackageTaskStatus.cancelled;
-      } on MangaAudioPackageException catch (e) {
+      } on MediaPackageException catch (e) {
         task
           ..status = MangaAudioPackageTaskStatus.failed
           ..errorCode = e.code

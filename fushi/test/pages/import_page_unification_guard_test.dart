@@ -170,6 +170,9 @@ void main() {
     final String online = _read(
       'lib/src/pages/implementations/browse_online_sources_view.dart',
     );
+    final String anime = _read(
+      'lib/src/media/video/online/anime_sources_sliver.dart',
+    );
     final String mangaOnline = _read(
       'lib/src/media/manga/manga_online_sources_view.dart',
     );
@@ -207,9 +210,13 @@ void main() {
     });
 
     test('视频源扩展内嵌在浏览模块里，独立页与入口卡已删', () {
-      expect(online, contains('MihonExtensionsPage('));
-      expect(online, contains('MihonInstalledSourcesSection('));
-      expect(online, contains('onOpenSource: _openAnimeSource'));
+      expect(
+        online,
+        contains('mihonPagesFeature.required.animeSourcesSliver('),
+      );
+      expect(anime, contains('MihonExtensionsPage('));
+      expect(anime, contains('MihonInstalledSourcesSection('));
+      expect(anime, contains('_openSource(context, source)'));
       expect(online, isNot(contains('VideoOnlineSourcesPage')));
       expect(online, isNot(contains('video_online_sources_entry')));
       expect(
@@ -223,10 +230,8 @@ void main() {
 
     test('扩展节 widget key 固定、浏览页按域保活，切页签 / 切域不丢状态', () {
       expect(
-        online,
-        contains(
-          r"ValueKey<String>('video_mihon_extensions_${widget.section.name}')",
-        ),
+        anime,
+        contains(r"ValueKey<String>('video_mihon_extensions_${section.name}')"),
       );
       expect(
         mangaOnline,

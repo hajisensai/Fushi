@@ -58,6 +58,10 @@ abstract class PlatformUpdater {
   /// 应用已下载到 [file] 的更新。仅在 [supportsInAppInstall] 为 true 时被调用。
   Future<void> apply(File file, String version);
 
+  /// 系统安装更新时是否自己核对发布者签名（Android：同包名必须同签名才能覆盖安装）。true 时
+  /// 没有可信哈希的包也能走第三方镜像下载，被换掉的包装不上来。
+  bool get systemVerifiesPackage => false;
+
   /// 安装是否要本进程退出、由安装器 / 换包脚本 / 包管理器把新版拉起来（Windows /
   /// macOS / Flatpak）。false = 安装交给系统确认，app 照常运行（Android 系统安装器）。
   /// 调用方据此告诉用户「app 会重启」还是「去设备上点安装」，不按平台猜。

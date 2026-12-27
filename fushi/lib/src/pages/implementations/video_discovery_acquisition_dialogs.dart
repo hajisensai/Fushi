@@ -2,11 +2,12 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:collection/collection.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/pages/implementations/download_notice.dart';
 import 'package:fushi/src/pages/implementations/bt_site_settings_route.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -14,7 +15,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/media/torrent/nyaa_resource_provider.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
-import 'package:fushi_engine/media/video/acquisition/host_video_acquisition_assembly.dart'
+import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart'
     show videoDiscoveryIdentityKeys, videoDiscoveryIdentityMatches;
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/subscription_release_scope.dart';
@@ -23,7 +24,7 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/download/video_discovery_selection.dart';
 import 'package:fushi_engine/media/video/download/video_resource_version_groups.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'

@@ -192,19 +192,19 @@ void main() {
     final String delegate = File(
       'ios/Runner/AppDelegate.swift',
     ).readAsStringSync();
-    final int keyAt = plist.indexOf(
-      '<key>BGTaskSchedulerPermittedIdentifiers</key>',
-    );
-    expect(keyAt, isNonNegative);
+    final RegExpMatch? permitted = RegExp(
+      r'<key>BGTaskSchedulerPermittedIdentifiers</key>\s*<array>([\s\S]*?)</array>',
+    ).firstMatch(plist);
+    expect(permitted, isNotNull);
     expect(
-      plist.substring(keyAt, plist.indexOf('</array>', keyAt)),
+      permitted!.group(1),
       contains('<string>$kFeedbackReplyTaskName</string>'),
     );
-    final int modesAt = plist.indexOf('<key>UIBackgroundModes</key>');
-    expect(
-      plist.substring(modesAt, plist.indexOf('</array>', modesAt)),
-      contains('<string>fetch</string>'),
-    );
+    final RegExpMatch? modes = RegExp(
+      r'<key>UIBackgroundModes</key>\s*<array>([\s\S]*?)</array>',
+    ).firstMatch(plist);
+    expect(modes, isNotNull);
+    expect(modes!.group(1), contains('<string>fetch</string>'));
     expect(delegate, contains('withIdentifier: "$kFeedbackReplyTaskName"'));
     expect(delegate, contains('WorkmanagerPlugin.setPluginRegistrantCallback'));
   });

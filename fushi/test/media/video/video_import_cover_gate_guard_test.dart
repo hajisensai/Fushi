@@ -42,7 +42,7 @@ void main() {
     dialogSource = File(
       'lib/src/media/video/video_import_dialog.dart',
     ).readAsStringSync();
-    mainSource = File('lib/main.dart').readAsStringSync();
+    mainSource = File('lib/app_main.dart').readAsStringSync();
     externalIngestSource = File(
       'lib/src/media/video/external_video_ingest.dart',
     ).readAsStringSync();

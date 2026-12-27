@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 
 class _ChallengeRuntime implements ChallengeMihonRuntime {

@@ -160,7 +160,7 @@ void main() {
     );
   });
 
-  test('弹窗的六个动作都绕开「先关浮层」，且与视频键同键时弹窗赢（BUG-5968）', () {
+  test('弹窗的动作都绕开「先关浮层」，且与视频键同键时弹窗赢（BUG-5968）', () {
     pushVisiblePopup();
     // 用户把弹窗动作分别绑到视频页已占用的键上（D = 快进、空格 = 播放暂停、
     // Esc = 返回上一级、Ctrl+Enter 出厂制卡）：弹窗可见时视频页覆盖层排在页面层之前，
@@ -173,6 +173,22 @@ void main() {
           // 目录 / 内容内搜索：同样要绕开「先关浮层」，不然 Ctrl+F 之类的键被吃成关浮层。
           ShortcutAction.popupToggleToc: seekBack,
           ShortcutAction.popupOpenFind: arrowLeft,
+          ShortcutAction.popupPrevDictionary: down(
+            LogicalKeyboardKey.arrowRight,
+            PhysicalKeyboardKey.arrowRight,
+          ),
+          ShortcutAction.popupNextDictionary: down(
+            LogicalKeyboardKey.keyS,
+            PhysicalKeyboardKey.keyS,
+          ),
+          ShortcutAction.popupScrollTop: down(
+            LogicalKeyboardKey.arrowUp,
+            PhysicalKeyboardKey.arrowUp,
+          ),
+          ShortcutAction.popupScrollBottom: down(
+            LogicalKeyboardKey.arrowDown,
+            PhysicalKeyboardKey.arrowDown,
+          ),
         };
     final FushiShortcutRegistry registry = defaults();
     for (final MapEntry<ShortcutAction, KeyDownEvent> e in keyFor.entries) {

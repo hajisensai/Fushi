@@ -84,7 +84,7 @@ final class _EnqueueStage extends _VideoDownloadStage {
         .database
         .getVideoDownloadJobFiles(job.jobId);
     _pipeline._ensureLeaseHeld();
-    if (_hasUserFileSelection(persistedFiles)) {
+    if (hasUserVideoDownloadFileSelection(persistedFiles)) {
       await _addSelectedTorrentPaused(
         job: job,
         backend: binding.backend,

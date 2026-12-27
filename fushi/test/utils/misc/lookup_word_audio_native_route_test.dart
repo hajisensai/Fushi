@@ -197,7 +197,7 @@ void main() {
   group('wiring guards', () {
     test('main() declares the native player (only the main engine has it)', () {
       expect(
-        _read('lib/main.dart'),
+        _read('lib/app_main.dart'),
         contains('TtsChannel.markHostPlaybackRegistered();'),
       );
       for (final String entry in <String>['lib/popup_main.dart']) {

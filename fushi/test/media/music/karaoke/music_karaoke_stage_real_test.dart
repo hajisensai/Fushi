@@ -9,6 +9,7 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:image/image.dart' as img;
 import 'package:media_kit/media_kit.dart';
+import '../../../helpers/bundled_libmpv.dart';
 import '../../../helpers/real_until.dart';
 
 /// 卡拉 OK 字幕页（音乐 P3）对**真 libmpv** 的验收（设计 §13 P3 退出标准）：
@@ -28,14 +29,7 @@ import '../../../helpers/real_until.dart';
 /// 尺寸排字）不在这里量。
 ///
 /// 样本全部由本测试生成（ASS 手写、音频 / 视频 / CD+G 程序合成），不依赖外部素材。
-/// 需要真实 libmpv：`FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll（其依赖 DLL 所在目录要在 PATH 上），
-/// 或先构建 Windows Debug；生成视频需要 ffmpeg（`FUSHI_FFMPEG` 或捆绑 / PATH）。
-String? _libmpvPath() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final String path = override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll';
-  return File(path).existsSync() ? File(path).absolute.path : null;
-}
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 Future<void> _ff(List<String> args) async {
   final FfmpegRunResult r = await resolveFfmpegBackend().run(<String>[
     '-y',
@@ -202,16 +196,15 @@ class _Shot {
 }
 
 void main() {
-  final String? libmpv = _libmpvPath();
-  final String? skip = libmpv == null
-      ? 'Set FUSHI_TEST_LIBMPV to libmpv-2.dll (or build Windows Debug)'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
   late Directory dir;
   String at(String name) => '${dir.path}${Platform.pathSeparator}$name';
 
   setUpAll(() async {
-    if (libmpv == null) return;
-    MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip != null) return;
+    ensureBundledLibmpv();
     dir = Directory.systemTemp.createTempSync('karaoke_stage_');
     File(
       at('song.wav'),
@@ -230,7 +223,7 @@ void main() {
     );
   });
   tearDownAll(() {
-    if (libmpv != null) dir.deleteSync(recursive: true);
+    if (skip == null) dir.deleteSync(recursive: true);
   });
 
   /// 画布 PNG（与页面同一个函数、同一个尺寸规则）。

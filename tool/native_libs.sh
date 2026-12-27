@@ -6,10 +6,14 @@
 #   bash tool/native_libs.sh            prepare: for each crate
 #                                         1) the stamps beside its libraries name the current source
 #                                            (`key <crate> --features`) -> skip;
-#                                         2) a sibling worktree (or the main checkout) has libraries whose
-#                                            stamps do -> copy them (temp name + mv, rechecked after copying);
+#                                         2) this machine's store ($FUSHI_NATIVE_CACHE, ~/.cache/fushi-native-cache)
+#                                            or a sibling worktree (or the main checkout) has libraries of
+#                                            that key -> copy them (temp name + mv);
 #                                         3) otherwise build with the registry's build.<platform> script
-#                                            (with `build-env`: test features, id_audit variant) and stamp.
+#                                            (with `build-env`: test features, id_audit variant), stamp, and
+#                                            store. What has to be built is built at the same time, through
+#                                            this machine's scheduler (tool/heavy_enter.sh); a key is built by
+#                                            one worktree at a time, the others wait for it and copy.
 #                                         A crate with uncommitted changes is built from the work tree and
 #                                         left unstamped (no stamp can name that source). Outside a git work
 #                                         tree (a source copy: the Docker volume of tool/linux/*_in_docker.sh)
@@ -43,6 +47,7 @@ esac
 mode="${1:-prepare}"
 case "$mode" in
   prepare | --check | --release) ;;
+  --compile) [ $# -eq 2 ] || { echo "usage: native_libs.sh --compile <crate>" >&2; exit 2; } ;;
   *)
     echo "usage: bash tool/native_libs.sh [--check | --release]" >&2
     exit 2
@@ -138,55 +143,126 @@ if ! git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 0
 fi
 
-for crate in $(nc list --host-local "$platform"); do
-  libs="$(crate_libs "$crate")"
-  # `key --require-clean` exits 3 (and only then) for uncommitted changes; any other failure (git, the
-  # registry) is an error, not a reason to build an unstamped library.
-  if tree="$(nc key "$crate" --require-clean --features)"; then
-    :
-  else
-    rc=$?
-    if [ "$rc" -ne 3 ]; then
-      echo "error: tool/native_crates.py key $crate failed (exit $rc)" >&2
-      exit "$rc"
-    fi
-    tree=""
+# The machine's store of compiled libraries, by source key: <store>/<directory of the library>/<key>/<name>, the
+# layout of tool/native_libs.ps1. Only libraries built from a clean source go in.
+store="${FUSHI_NATIVE_CACHE:-$HOME/.cache/fushi-native-cache}"
+keep_trees=16
+stored() { echo "$store/$(dirname "$1")/$2/$(basename "$1")"; }
+store_put() {
+  local rel="$1" tree="$2" dst tmp old
+  dst="$(stored "$rel" "$tree")"
+  [ ! -s "$dst" ] || return 0
+  mkdir -p "$(dirname "$dst")"
+  tmp="$dst.$$.$RANDOM.tmp"
+  cp "$rel" "$tmp"
+  mv -f "$tmp" "$dst"
+  ls -t "$store/$(dirname "$rel")" | sed "1,${keep_trees}d" | while IFS= read -r old; do
+    rm -rf "${store:?}/$(dirname "$rel")/$old"
+  done
+}
+store_take() {
+  local rel="$1" tree="$2" src tmp
+  src="$(stored "$rel" "$tree")"
+  [ -s "$src" ] || return 1
+  mkdir -p "$(dirname "$rel")"
+  tmp="$rel.$$.$RANDOM.tmp"
+  cp "$src" "$tmp"
+  mv -f "$tmp" "$rel"
+  # Used now: the store keeps the latest.
+  touch "$(dirname "$src")"
+}
+
+# The source key of <crate>, empty with uncommitted changes. `key --require-clean` exits 3 (and only then) for those;
+# any other failure (git, the registry) is an error, not a reason to build an unstamped library.
+crate_key() {
+  local rc=0 tree
+  tree="$(nc key "$1" --require-clean --features)" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+    echo "error: tool/native_crates.py key $1 failed (exit $rc)" >&2
+    return "$rc"
   fi
-  if [ -z "$tree" ]; then
-    echo "native/$crate has uncommitted changes: building it from the work tree (not stamped)"
-    build_crate "$crate"
-    for rel in $libs; do
-      [ -f "$rel" ] || { echo "error: native/$crate built without $rel" >&2; exit 1; }
-      nc stamp-write "$rel"
-    done
-    continue
-  fi
-  missing=""
+  [ "$rc" -eq 3 ] || echo "$tree"
+}
+
+# Everything short of compiling: 0 when the libraries of <crate> are in place, 1 when it has to be compiled.
+restore_crate() {
+  local crate="$1" tree="$2" libs="$3" rel src_wt missing="" from=""
+  [ -n "$tree" ] || return 1
   for rel in $libs; do
     nc stamp-check "$tree" "$rel" >/dev/null || missing="$missing $rel"
   done
   if [ -z "$missing" ]; then
+    for rel in $libs; do store_put "$rel" "$tree"; done
     echo "OK native/$crate is built from this source; skipped"
-    continue
+    return 0
   fi
-  still=""
-  from=""
   for rel in $missing; do
-    if src_wt="$(copy_from_sibling "$rel" "$tree")"; then
-      nc stamp-write "$rel" "$tree"
+    if store_take "$rel" "$tree"; then
+      from="this machine's store"
+    elif src_wt="$(copy_from_sibling "$rel" "$tree")"; then
       from="$src_wt"
+      store_put "$rel" "$tree"
     else
-      still="$still $rel"
+      return 1
     fi
+    nc stamp-write "$rel" "$tree"
   done
-  if [ -z "$still" ]; then
-    echo "OK native/$crate copied from $from (same source ${tree:0:10}); not built"
-    continue
-  fi
+  echo "OK native/$crate copied from $from (same source ${tree:0:10}); not built"
+}
+
+if [ "$mode" = --compile ]; then
+  # One crate, holding its key's lock: whoever held it before may have left the libraries in the store.
+  crate="$2"
+  libs="$(crate_libs "$crate")"
+  tree="$(crate_key "$crate")"
+  if restore_crate "$crate" "$tree" "$libs"; then exit 0; fi
+  [ -n "$tree" ] || echo "native/$crate has uncommitted changes: building it from the work tree (not stamped)"
   build_crate "$crate"
   for rel in $libs; do
     [ -f "$rel" ] || { echo "error: native/$crate built without $rel" >&2; exit 1; }
-    nc stamp-write "$rel" "$tree"
+    if [ -n "$tree" ]; then
+      nc stamp-write "$rel" "$tree"
+      store_put "$rel" "$tree"
+    else
+      nc stamp-write "$rel"
+    fi
   done
   echo "OK native/$crate built"
+  exit 0
+fi
+
+todo=()
+crates="$(nc list --host-local "$platform")"
+for crate in $crates; do
+  tree="$(crate_key "$crate")"
+  restore_crate "$crate" "$tree" "$(crate_libs "$crate")" || todo+=("$crate")
 done
+[ "${#todo[@]}" -gt 0 ] || exit 0
+
+# Compiling goes through this machine's scheduler, once, for all of them.
+. "$SCRIPT_DIR/heavy_enter.sh"
+heavy_enter "$SCRIPT_DIR/native_libs.sh"
+
+# Independent of each other, a target directory each: at the same time. One process per source key on this machine
+# compiles; another worktree that wants the same key waits for it and copies (`lock`).
+logs="$(mktemp -d)"
+pids=()
+trap 'for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2> /dev/null || true; done; rm -rf "$logs"' EXIT
+[ "${#todo[@]}" -eq 1 ] || echo "==> building ${#todo[@]} at the same time: ${todo[*]}"
+for crate in "${todo[@]}"; do
+  tree="$(crate_key "$crate")"
+  mkdir -p "$store/building"
+  # This very bash: python on Windows starts a bare `bash` from System32 before PATH, which is WSL's.
+  "$py" tool/native_crates.py lock "$store/building/$platform-$crate-${tree:-$$}.lock" \
+    "$(heavy_native_path "$BASH")" "$SCRIPT_DIR/native_libs.sh" --compile "$crate" > "$logs/$crate" 2>&1 &
+  pids+=("$!")
+done
+failed=()
+for i in "${!todo[@]}"; do
+  rc=0
+  wait "${pids[$i]}" || rc=$?
+  echo "---- native/${todo[$i]}: exit $rc"
+  cat "$logs/${todo[$i]}"
+  [ "$rc" -eq 0 ] || failed+=("native/${todo[$i]}")
+done
+[ "${#failed[@]}" -eq 0 ] || { echo "error: failed: ${failed[*]}" >&2; exit 1; }

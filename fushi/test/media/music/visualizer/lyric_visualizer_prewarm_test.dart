@@ -49,7 +49,7 @@ void main() {
           tunings: const <String, Map<String, Object?>>{},
           fontScale: 1,
           onExit: () {},
-          onPickStyle: () {},
+          onOpenSettings: () {},
         ),
       ),
     );

@@ -17,6 +17,7 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         AnkiRenderedCard,
         AnkiTemplateError,
         FushiCardItem,
+        ankiTagsMarkNsfw,
         templateIdsToNames;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsRenderedCard;
@@ -100,6 +101,7 @@ SrsTemplatePreview srsRenderNotePreview({
 typedef SrsPreviewNativeFushiCard = ({
   Map<String, String> fieldsByName,
   String definitionsHtml,
+  bool nsfw,
   List<FushiCardItem> front,
   List<FushiCardItem> back,
 });
@@ -163,6 +165,7 @@ SrsPreviewNativeFushiCard? srsNotePreviewNativeFushiCard({
   return (
     fieldsByName: fieldsByName,
     definitionsHtml: native.definitions,
+    nsfw: ankiTagsMarkNsfw(tags),
     front: native.front,
     back: native.back,
   );
@@ -222,6 +225,7 @@ class SrsStablePreviewFace extends ConsumerWidget {
             face: face,
             fields: native.fieldsByName,
             definitionsHtml: native.definitionsHtml,
+            nsfw: native.nsfw,
             front: native.front,
             back: native.back,
           )

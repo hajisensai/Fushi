@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:test/test.dart';
 import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
@@ -171,6 +173,60 @@ void main() {
     expect(decoded.volumeSwipeGesture, isFalse);
     expect(decoded.holdSeekForwardSpeed, isFalse);
     expect(decoded.subtitleLookupTrigger, VideoSubtitleLookupTrigger.longPress);
+  });
+
+  test('双击区域宽度：旧档与不在档位表里的值都是 33，其余档位原样往返', () {
+    expect(VideoAsbplayerConfig.defaults.doubleTapZonePercent, 33);
+    expect(VideoAsbplayerConfig.decode('{}').doubleTapZonePercent, 33);
+    for (final Object? bad in <Object?>[
+      0,
+      50,
+      '25',
+      <int>[25],
+      true,
+      null,
+    ]) {
+      expect(
+        VideoAsbplayerConfig.decode(
+          jsonEncode(<String, Object?>{'doubleTapZonePercent': bad}),
+        ).doubleTapZonePercent,
+        33,
+        reason: '$bad',
+      );
+    }
+    for (final int percent in <int>[15, 20, 25, 33]) {
+      final VideoAsbplayerConfig config = VideoAsbplayerConfig.defaults
+          .copyWith(doubleTapZonePercent: percent);
+      expect(
+        VideoAsbplayerConfig.decode(
+          VideoAsbplayerConfig.encode(config),
+        ).doubleTapZonePercent,
+        percent,
+      );
+    }
+  });
+
+  test('上滑进字幕浏览器：旧档与脏值都是开，关态原样往返', () {
+    expect(
+      VideoAsbplayerConfig.decode('{}').subtitleBrowserSwipeGesture,
+      isTrue,
+    );
+    expect(
+      VideoAsbplayerConfig.decode(
+        '{"subtitleBrowserSwipeGesture":"no"}',
+      ).subtitleBrowserSwipeGesture,
+      isTrue,
+    );
+    expect(
+      VideoAsbplayerConfig.decode(
+        VideoAsbplayerConfig.encode(
+          VideoAsbplayerConfig.defaults.copyWith(
+            subtitleBrowserSwipeGesture: false,
+          ),
+        ),
+      ).subtitleBrowserSwipeGesture,
+      isFalse,
+    );
   });
 
   test('触摸查词手势：旧档与不认识的值都是单击', () {

@@ -162,29 +162,8 @@ void main() {
     ]);
     expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
     expect('${r.stderr}', contains('OK'));
-    if (Platform.isWindows) {
-      // Windows 上有 PowerShell：native_libs.ps1 -PrintKeys 那条必须真跑，不能以 skip 过关。
-      // Assert the actual Windows probes ran. A summary like OK (skipped=4)
-      // can refer to the unrelated Linux shell fixtures on a Windows host.
-      final List<String> lines = r.stderr.toString().split('\n');
-      for (final String probe in <String>[
-        'test_native_libs_ps1_prints_the_same_keys',
-        'test_concurrent_sibling_copies_run_with_file',
-        'test_concurrent_sibling_copies_called_from_another_script',
-        'test_stamp_written_by_powershell_is_read_back',
-      ]) {
-        expect(
-          lines.singleWhere((String l) => l.startsWith('$probe (')).trim(),
-          endsWith(' ... ok'),
-        );
-      }
-      for (final String line in lines.where(
-        (String l) => l.contains(' ... skipped'),
-      )) {
-        expect(line, contains('NativeLibsShTest.'));
-        expect(line, contains('no bash on this host'));
-      }
-    }
+    // PowerShell 那几条（native_libs.ps1）在非 Windows 上由脚本自己跳过，真跑它们的是
+    // native_libs_ps1_windows_test.dart。
   });
 
   group('派生的消费方不手写 crate 名单', () {
@@ -685,7 +664,7 @@ void main() {
       );
       expect(
         libs,
-        contains("Get-NativeCrateList -Filter @('--android-local')"),
+        contains("Select-NativeCrates -Filter @('--android-local')"),
       );
       expect(libs, contains("'build-env'"));
     });
@@ -1092,7 +1071,7 @@ void main() {
         test('${c.name}：macOS 包里那份的导出符号核对', () {
           final RegExp verify = RegExp(
             'native/${RegExp.escape(c.name)}'
-            r'/verify_abi\.sh(?: --no-plugin)? "\$dylib" nm',
+            r'/verify_abi\.sh "\$dylib" nm',
           );
           for (final String name in desktop) {
             final NativeWorkflowJob job = entries[name]!['macos']!;
@@ -1118,7 +1097,7 @@ void main() {
         test('${c.name}：iOS Runner 的符号核对', () {
           expect(
             RegExp(
-              'native/${c.name}/verify_abi\\.sh(?: --no-plugin)? fushi/build/ios/iphoneos/Runner\\.app/Runner nm',
+              'native/${c.name}/verify_abi\\.sh${c.platform('ios')!.without.isEmpty ? '' : ' --ios'} fushi/build/ios/iphoneos/Runner\\.app/Runner nm',
             ).hasMatch(entries['release-desktop.yml']!['ios']!.runs),
             isTrue,
             reason: 'release-desktop.yml 没核对 iOS Runner 里 ${c.name} 的符号',
@@ -1753,12 +1732,18 @@ final class _Platform {
     : artifact = raw['artifact'] as String?,
       required = raw['required']! as String,
       bundledBy = raw['bundled_by'] as String?,
-      via = raw['via'] as String?;
+      via = raw['via'] as String?,
+      without = <String>[
+        ...?(raw['without'] as List<Object?>?)?.cast<String>(),
+      ];
 
   final String? artifact;
   final String required;
   final String? bundledBy;
   final String? via;
+
+  /// 绑定包 lib/ 下、该平台不链入原生实现的部分（iOS 上由 `verify_abi.sh --ios` 核对符号不在）。
+  final List<String> without;
 }
 
 final class _Crate {

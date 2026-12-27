@@ -37,6 +37,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -204,13 +205,16 @@ class _HomeProfileChipState extends State<HomeProfileChip>
         child: Builder(
           builder: (BuildContext anchor) {
             void open() => unawaited(_openMenu(anchor, shown.id));
-            return skin.button(
-              context,
-              onTap: open,
-              fill: buttonFill,
-              extent: extent,
-              floating: widget.floating,
-              child: content,
+            return FushiMenuPressHold(
+              onOpen: open,
+              child: skin.button(
+                context,
+                onTap: open,
+                fill: buttonFill,
+                extent: extent,
+                floating: widget.floating,
+                child: content,
+              ),
             );
           },
         ),

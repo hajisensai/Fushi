@@ -218,7 +218,7 @@
   "media_lock_verify_blocked_title": "Impossibile verificare su questo dispositivo",
   "media_lock_verify_failed": "Impossibile verificare: ${reason}",
   "media_nsfw_cleared_toast": "Non più NSFW",
-  "media_nsfw_hint": "Con «Sfoca le copertine NSFW» attivo (Impostazioni › Aspetto), le copertine NSFW vengono sfocate nella libreria e nelle schede «Continua». Con «Sfoca anche le immagini delle carte» attivo, le carte create da questo titolo usano un’immagine sfocata.",
+  "media_nsfw_hint": "Con «Sfoca le copertine NSFW» attivo (Impostazioni › Aspetto), le copertine NSFW vengono sfocate nella libreria e nelle schede «Continua». Con «Sfoca anche le immagini delle carte» attivo, le immagini delle carte create da questo titolo restano sfocate finché non le tocchi.",
   "media_nsfw_inherited_note": "È NSFW perché si trova nella raccolta NSFW «${collections}». Per cambiarlo, disattiva NSFW su quella raccolta.",
   "media_nsfw_marked_toast": "Segnato come NSFW",
   "media_nsfw_save_failed": "Impossibile modificare NSFW: ${reason}",

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart' show buildPlugin, manifest, testVaultKey;
@@ -11,7 +12,7 @@ import 'plugin_host_test.dart' show buildPlugin, manifest, testVaultKey;
 /// 校验失败）按新插件处理、清掉旧插件的凭据与存储，别人不能靠同一个 id 继承用户的登录态。
 void main() {
   late Directory root;
-  late MusicPluginManager m;
+  late LocalMusicPluginManager m;
 
   const String js = r'''
 module.exports = {
@@ -24,7 +25,7 @@ module.exports = {
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('fmp-signer-');
-    m = MusicPluginManager(
+    m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,

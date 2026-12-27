@@ -1,3 +1,4 @@
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi/src/media/music/music_remote_media.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
@@ -5,7 +6,6 @@ import 'package:fushi/src/media/source_library/source_library_credential_store.d
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 
 /// 移除一个扫描根（source library），连带处理视频下载对它的引用（BUG-2755）。
 ///
@@ -33,7 +33,7 @@ Future<void> removeSourceLibrary({
   required int sourceId,
   int? migrateVideoDownloadsTo,
   bool disableVideoDownloadSubscriptions = false,
-  VideoDownloadPipelineService? videoDownloadPipeline,
+  VideoDownloadJobController? videoDownloadPipeline,
   bool recordAutoSourceDismissal = true,
 }) async {
   final SourceLibraryRow? row = await database.getMediaSourceById(sourceId);

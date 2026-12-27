@@ -32,7 +32,7 @@ Widget _host(LyricVisualizerMode mode, {bool mv = false}) => MaterialApp(
       tunings: const <String, Map<String, Object?>>{},
       fontScale: 1,
       onExit: () {},
-      onPickStyle: () {},
+      onOpenSettings: () {},
     ),
   ),
 );

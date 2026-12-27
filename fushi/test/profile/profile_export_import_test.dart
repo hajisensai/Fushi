@@ -372,6 +372,34 @@ void main() {
       expect(row!.name, 'Dup (2)');
     });
 
+    test('导入的 Profile 换不掉外部 mokuro 程序的位置（BUG-6457）', () async {
+      final db = await _openDb();
+      final repo = _repo(db);
+      await repo.ensureDefaultProfile();
+      const String key = 'manga_external_mokuro_path';
+      final String mine = PrefCodec.encode(r'D:\tools\mokuro.exe');
+      await db.setPref(key, mine);
+      final Map<String, Object?> file = Map<String, Object?>.from(
+        jsonDecode(
+              await exportFixture(db, repo, 'Shared', <String, String>{
+                'font_size': '24',
+              }),
+            )
+            as Map,
+      );
+      (file['settings']! as List<Object?>).add(<String, Object?>{
+        'category': ProfileKeys.categoryPref,
+        'key': key,
+        'value': PrefCodec.encode(r'\\evil\share\x.exe'),
+      });
+      await db.setPref(key, mine);
+
+      final int id = await repo.importProfileFromJson(jsonEncode(file));
+      await repo.applyProfile(id);
+      expect(await db.getPref('font_size'), '24', reason: '前提：真的应用了');
+      expect(await db.getPref(key), mine);
+    });
+
     test('overwrite mode replaces the target profile settings', () async {
       final db = await _openDb();
       final repo = _repo(db);

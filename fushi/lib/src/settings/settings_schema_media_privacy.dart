@@ -23,6 +23,8 @@ import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/pages/implementations/secure_storage_unmerged_notice.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_page_reset.dart'
+    show settingsSectionModifiedSummary;
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -30,9 +32,11 @@ import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 
 SettingsSection buildMediaPrivacySection() => SettingsSection(
   id: 'general.section.media_privacy',
-  presentation: SettingsSectionPresentation.alwaysExpanded,
+  presentation: SettingsSectionPresentation.collapsed,
   title: t.settings_media_privacy_section,
   footer: t.settings_media_privacy_footer,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(buildMediaPrivacySection(), c),
   // 解锁状态是内存里的会话状态，不走偏好：本分组自己订阅，解锁 / 重新隐藏后
   // 开关立即跟上（另一处解锁也一样）。
   liveListenable: (SettingsContext _) => MediaLockSession.instance.unlocked,

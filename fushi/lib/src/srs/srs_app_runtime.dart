@@ -57,6 +57,8 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart';
 import 'package:fushi_engine/srs/srs_optimization_scheduler.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/donation/srs_donation_providers.dart'
+    show srsDonationExclusionsProvider;
 import 'package:fushi/src/srs/srs_rebuild_app.dart';
 import 'package:fushi/src/srs/srs_sync_scheduler.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -177,6 +179,14 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
     (AsyncValue<Object?>? previous, AsyncValue<Object?> next) {},
     fireImmediately: true,
   );
+  // 捐赠的排除名单改过、服务端旧内容还没删掉的（上次离线 / 被杀）：启动与每次回到前台都补删，没有待办时不联网。
+  void purgeDonation() =>
+      unawaited(ref.read(srsDonationExclusionsProvider).flush());
+  final AppLifecycleListener purgeOnResume = AppLifecycleListener(
+    onResume: purgeDonation,
+  );
+  ref.onDispose(purgeOnResume.dispose);
+  purgeDonation();
   runtime.install();
   ref.onDispose(runtime.dispose);
   return runtime;

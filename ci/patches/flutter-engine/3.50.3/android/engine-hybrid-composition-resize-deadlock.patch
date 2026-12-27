@@ -1,0 +1,1097 @@
+[Android] Fix Hybrid Composition resize deadlock (BUG-6484)
+
+Verbatim cherry-pick of flutter/flutter 48f037491753a4df5bbe870e4afb825cdf5e18a9
+(#196255, in 3.52.0-0.1.pre and later), unit tests included. Delete it when
+fushi/.fvmrc moves to a release that contains that commit.
+
+The line below is read by tool/flutter_engine/build_patched_android_engine.sh:
+a libflutter.so without this symbol was built without the patch.
+
+Fushi-verify-symbol: flutter::AndroidExternalViewEmbedder::ReleaseOverlayLayers()
+
+diff --git a/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder.cc b/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder.cc
+index 236272a9f5b5..1f6c649f1195 100644
+--- a/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder.cc
++++ b/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder.cc
+@@ -44,7 +44,7 @@ AndroidExternalViewEmbedder::AndroidExternalViewEmbedder(
+       jni_facade_(std::move(jni_facade)),
+       surface_factory_(std::move(surface_factory)),
+       surface_pool_(
+-          std::make_unique<SurfacePool>(/*use_new_surface_methods=*/false)),
++          std::make_shared<SurfacePool>(/*use_new_surface_methods=*/false)),
+       task_runners_(task_runners) {}
+ 
+ // |ExternalViewEmbedder|
+@@ -150,7 +150,7 @@ void AndroidExternalViewEmbedder::SubmitFlutterView(
+                               slices_.at(view_id).get(),  //
+                               overlay->second             //
+         );
+-    if (should_submit_current_frame) {
++    if (frame && should_submit_current_frame) {
+       frame->Submit();
+     }
+   }
+@@ -167,6 +167,9 @@ AndroidExternalViewEmbedder::CreateSurfaceIfNeeded(GrDirectContext* context,
+ 
+   std::unique_ptr<SurfaceFrame> frame =
+       layer->surface->AcquireFrame(frame_size_);
++  if (!frame) {
++    return nullptr;
++  }
+   // Display the overlay surface. If it's already displayed, then it's
+   // just positioned and sized.
+   jni_facade_->FlutterViewDisplayOverlaySurface(layer->id,        //
+@@ -245,10 +248,14 @@ void AndroidExternalViewEmbedder::PrepareFlutterView(
+     double device_pixel_ratio) {
+   Reset();
+ 
+-  // The surface size changed. Therefore, destroy existing surfaces as
+-  // the existing surfaces in the pool can't be recycled.
++  // Overlay layers are allocated for the current frame size, so the layers in
++  // the pool can't be recycled after the size changes. Release them without
++  // waiting for the platform thread: this runs on the raster thread, which is
++  // only merged into the platform thread while platform views are in the
++  // scene, and the platform thread may be waiting for the raster thread, for
++  // example in `PlatformViewAndroid::NotifyChanged` during `surfaceChanged`.
+   if (frame_size_ != frame_size) {
+-    DestroySurfaces();
++    ReleaseOverlayLayers();
+ 
+     // This should not block to prevent deadlocks with
+     // setViewportMetrics.
+@@ -292,7 +299,7 @@ void AndroidExternalViewEmbedder::Teardown() {
+ 
+ // |ExternalViewEmbedder|
+ void AndroidExternalViewEmbedder::DestroySurfaces() {
+-  if (!surface_pool_->HasLayers()) {
++  if (!surface_pool_->HasLayers() && !surface_pool_->HasPendingDestroy()) {
+     return;
+   }
+   fml::AutoResetWaitableEvent latch;
+@@ -304,4 +311,28 @@ void AndroidExternalViewEmbedder::DestroySurfaces() {
+   latch.Wait();
+ }
+ 
++void AndroidExternalViewEmbedder::ReleaseOverlayLayers() {
++  std::vector<std::shared_ptr<OverlayLayer>> layers =
++      surface_pool_->TakeLayers();
++  if (layers.empty()) {
++    return;
++  }
++  // Release the rendering surfaces on the thread that renders into them.
++  layers.clear();
++
++  // Destroy the stale Java overlay surfaces on the platform thread without
++  // waiting. If an earlier-queued raster task runs on the platform thread after
++  // a dynamic thread merge ahead of this task, |SurfacePool::GetLayer| flushes
++  // the pending destroy before allocating a new overlay surface, turning this
++  // posted call into a no-op.
++  fml::TaskRunner::RunNowOrPostTask(
++      task_runners_.GetPlatformTaskRunner(),
++      [jni_facade = jni_facade_,
++       pool = std::weak_ptr<SurfacePool>(surface_pool_)]() {
++        if (std::shared_ptr<SurfacePool> locked_pool = pool.lock()) {
++          locked_pool->DestroyPendingLayers(jni_facade);
++        }
++      });
++}
++
+ }  // namespace flutter
+diff --git a/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder.h b/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder.h
+index c1ccc00da567..cac3ca380ad4 100644
+--- a/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder.h
++++ b/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder.h
+@@ -5,7 +5,9 @@
+ #ifndef FLUTTER_SHELL_PLATFORM_ANDROID_EXTERNAL_VIEW_EMBEDDER_EXTERNAL_VIEW_EMBEDDER_H_
+ #define FLUTTER_SHELL_PLATFORM_ANDROID_EXTERNAL_VIEW_EMBEDDER_EXTERNAL_VIEW_EMBEDDER_H_
+ 
++#include <memory>
+ #include <unordered_map>
++#include <vector>
+ 
+ #include "flutter/common/task_runners.h"
+ #include "flutter/flow/embedded_views.h"
+@@ -102,7 +104,7 @@ class AndroidExternalViewEmbedder final : public ExternalViewEmbedder {
+   const std::shared_ptr<AndroidSurfaceFactory> surface_factory_;
+ 
+   // Holds surfaces. Allows to recycle surfaces or allocate new ones.
+-  const std::unique_ptr<SurfacePool> surface_pool_;
++  const std::shared_ptr<SurfacePool> surface_pool_;
+ 
+   // The task runners.
+   const TaskRunners task_runners_;
+@@ -132,17 +134,26 @@ class AndroidExternalViewEmbedder final : public ExternalViewEmbedder {
+ 
+   // Destroys the surfaces created from the surface factory.
+   // This method schedules a task on the platform thread, and waits for
+-  // the task until it completes.
++  // the task until it completes. Only call it where the platform thread can't
++  // be waiting for the caller, such as from |Teardown|, which the shell calls
++  // on the platform thread. Never call it from the raster thread.
+   void DestroySurfaces();
+ 
++  // Takes the overlay layers out of the pool and releases them without waiting
++  // for the platform thread. The rendering surfaces are released on the
++  // calling thread, and the overlay views are destroyed on the platform
++  // thread.
++  void ReleaseOverlayLayers();
++
+   // Resets the state.
+   void Reset();
+ 
+   // Whether the layer tree in the current frame has platform layers.
+   bool FrameHasPlatformLayers();
+ 
+-  // Creates a Surface when needed or recycles an existing one.
+-  // Finally, draws the picture on the frame's canvas.
++  // Creates a Surface when needed or recycles an existing one, and draws the
++  // picture on the frame's canvas. Returns nullptr if acquiring a frame from
++  // the overlay surface fails.
+   std::unique_ptr<SurfaceFrame> CreateSurfaceIfNeeded(GrDirectContext* context,
+                                                       int64_t view_id,
+                                                       EmbedderViewSlice* slice,
+diff --git a/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder_unittests.cc b/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder_unittests.cc
+index 57443b8ecdbc..06bbb447bd72 100644
+--- a/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder_unittests.cc
++++ b/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder_unittests.cc
+@@ -4,6 +4,7 @@
+ 
+ #define FML_USED_ON_EMBEDDER
+ 
++#include <atomic>
+ #include <memory>
+ 
+ #include "flutter/shell/platform/android/external_view_embedder/external_view_embedder.h"
+@@ -32,6 +33,7 @@ namespace testing {
+ 
+ using ::testing::_;
+ using ::testing::ByMove;
++using ::testing::InSequence;
+ using ::testing::Return;
+ 
+ constexpr int64_t kImplicitViewId = 0;
+@@ -921,6 +923,9 @@ TEST(AndroidExternalViewEmbedder, DestroyOverlayLayersOnSizeChange) {
+   // Change the frame size.
+   embedder->BeginFrame(nullptr, raster_thread_merger);
+   embedder->PrepareFlutterView(DlISize(30, 40), 1.0);
++  // `PrepareFlutterView` posts `MaybeResizeSurfaceView` to the platform runner,
++  // keeping `jni_mock` alive past the end of the test, so verify here.
++  ::testing::Mock::VerifyAndClearExpectations(jni_mock.get());
+ }
+ 
+ TEST(AndroidExternalViewEmbedder, DoesNotDestroyOverlayLayersOnSizeChange) {
+@@ -1014,6 +1019,9 @@ TEST(AndroidExternalViewEmbedder, DoesNotDestroyOverlayLayersOnSizeChange) {
+   embedder->BeginFrame(nullptr,
+                        GetThreadMergerFromRasterThread(&platform_thread));
+   embedder->PrepareFlutterView(DlISize(30, 40), 1.0);
++  // `PrepareFlutterView` posts `MaybeResizeSurfaceView` to the platform runner,
++  // keeping `jni_mock` alive past the end of the test, so verify here.
++  ::testing::Mock::VerifyAndClearExpectations(jni_mock.get());
+ }
+ 
+ TEST(AndroidExternalViewEmbedder, SupportsDynamicThreadMerging) {
+@@ -1170,6 +1178,549 @@ TEST(AndroidExternalViewEmbedder, TeardownDoesNotCallJNIMethod) {
+   embedder->Teardown();
+ }
+ 
++namespace {
++
++// Shared multi-thread harness for Hybrid Composition (HC) resize tests.
++struct HcResizeTestFixture {
++  // Initial and post-resize viewport dimensions in physical pixels.
++  static constexpr int kInitialViewportPx = 1000;
++  static constexpr int kResizedViewportPx = 800;
++  // Logical platform view size and intersecting Flutter overlay rect.
++  static constexpr DlScalar kPlatformViewLogicalSize = 200;
++  static constexpr DlScalar kOverlayOriginLogical = 50;
++  static constexpr DlScalar kOverlaySizeLogical = 200;
++  // Physical view size (200 * 1.5 dpr) and clipped overlay size (200 - 50).
++  static constexpr int kPhysicalViewSizePx = 300;
++  static constexpr int kClippedOverlaySizePx = 150;
++  static constexpr double kDevicePixelRatio = 1.5;
++  static constexpr int64_t kTestPlatformViewId = 0;
++  static constexpr int kFirstOverlayId = 0;
++  static constexpr int kSecondOverlayId = 1;
++  // Timeout used when checking that PrepareFlutterView does not block 1.raster.
++  static constexpr int64_t kDeadlockTimeoutSeconds = 10;
++  // 1-frame merge lease used to enter merged mode on the initial HC frame.
++  static constexpr size_t kInitialMergeLease = 1;
++
++  const DlISize frame_size1{kInitialViewportPx, kInitialViewportPx};
++  const DlISize frame_size2{kResizedViewportPx, kResizedViewportPx};
++  SurfaceFrame::FramebufferInfo framebuffer_info;
++  std::shared_ptr<JNIMock> jni_mock = std::make_shared<JNIMock>();
++  std::shared_ptr<AndroidContext> android_context =
++      std::make_shared<AndroidContext>(AndroidRenderingAPI::kSoftware);
++  ThreadHost thread_host{"io.flutter.test." + GetCurrentTestName() + ".",
++                         ThreadHost::Type::kPlatform | ThreadHost::Type::kIo |
++                             ThreadHost::Type::kUi | ThreadHost::Type::kRaster};
++  TaskRunners task_runners{"test", thread_host.platform_thread->GetTaskRunner(),
++                           thread_host.raster_thread->GetTaskRunner(),
++                           thread_host.ui_thread->GetTaskRunner(),
++                           thread_host.io_thread->GetTaskRunner()};
++  fml::RefPtr<AndroidNativeWindow> window =
++      fml::MakeRefCounted<AndroidNativeWindow>(nullptr);
++  MutatorsStack stack;
++  std::shared_ptr<TestAndroidSurfaceFactory> surface_factory;
++  std::unique_ptr<AndroidExternalViewEmbedder> embedder;
++
++  HcResizeTestFixture() {
++    auto info = framebuffer_info;
++    surface_factory = std::make_shared<TestAndroidSurfaceFactory>([info]() {
++      auto surface_mock = std::make_unique<SurfaceMock>();
++      EXPECT_CALL(*surface_mock, AcquireFrame(_))
++          .WillRepeatedly([info](const DlISize& size) {
++            return std::make_unique<SurfaceFrame>(
++                SkSurfaces::Null(size.width, size.height), info,
++                [](const SurfaceFrame&, DlCanvas*) { return true; },
++                [](const SurfaceFrame&) { return true; }, size);
++          });
++      auto android_surface = std::make_unique<AndroidSurfaceMock>();
++      EXPECT_CALL(*android_surface, IsValid()).WillRepeatedly(Return(true));
++      EXPECT_CALL(*android_surface, SetNativeWindow(_, _))
++          .WillRepeatedly(Return(true));
++      EXPECT_CALL(*android_surface, CreateGPUSurface(_))
++          .WillRepeatedly(Return(ByMove(std::move(surface_mock))));
++      return android_surface;
++    });
++    embedder = std::make_unique<AndroidExternalViewEmbedder>(
++        *android_context, jni_mock, surface_factory, task_runners);
++  }
++
++  void DrawMergedOverlayFrame(const DlISize& size) {
++    PostTaskSync(task_runners.GetPlatformTaskRunner(), [&]() {
++      embedder->PrepareFlutterView(size, kDevicePixelRatio);
++      embedder->PrerollCompositeEmbeddedView(
++          kTestPlatformViewId,
++          std::make_unique<EmbeddedViewParams>(
++              DlMatrix(),
++              DlSize(kPlatformViewLogicalSize, kPlatformViewLogicalSize),
++              stack));
++      embedder->CompositeEmbeddedView(kTestPlatformViewId)
++          ->DrawRect(
++              DlRect::MakeXYWH(kOverlayOriginLogical, kOverlayOriginLogical,
++                               kOverlaySizeLogical, kOverlaySizeLogical),
++              DlPaint());
++      embedder->SubmitFlutterView(
++          kImplicitViewId, nullptr, nullptr,
++          std::make_unique<SurfaceFrame>(
++              SkSurfaces::Null(size.width, size.height), framebuffer_info,
++              [](const SurfaceFrame&, DlCanvas*) { return true; },
++              [](const SurfaceFrame&) { return true; }, size));
++    });
++    PostTaskSync(task_runners.GetPlatformTaskRunner(), []() {});
++  }
++};
++
++}  // namespace
++
++// Regression test for a raster/platform thread deadlock with Hybrid
++// Composition (HC).
++//
++// HC only merges the raster thread into the platform thread while platform
++// views are in the scene. After the last platform view leaves and the merge
++// lease expires, frames are rasterized on the raster thread again, but the
++// surface pool still holds the overlay layers. When the frame size then changes
++// (for example, on rotation), `PrepareFlutterView` runs on the raster thread
++// and must release those layers without blocking on the platform thread, which
++// may itself be waiting on the raster thread (e.g. `NotifyChanged`).
++TEST(AndroidExternalViewEmbedder, ResizeDoesNotBlockRasterOnPlatformThread) {
++  HcResizeTestFixture h;
++
++  // The first frame allocates overlay 0.
++  EXPECT_CALL(*h.jni_mock, MaybeResizeSurfaceView(_, _))
++      .Times(::testing::AnyNumber());
++  EXPECT_CALL(*h.jni_mock,
++              FlutterViewOnDisplayPlatformView(
++                  HcResizeTestFixture::kTestPlatformViewId, 0, 0,
++                  HcResizeTestFixture::kPlatformViewLogicalSize,
++                  HcResizeTestFixture::kPlatformViewLogicalSize,
++                  HcResizeTestFixture::kPhysicalViewSizePx,
++                  HcResizeTestFixture::kPhysicalViewSizePx, h.stack));
++  EXPECT_CALL(*h.jni_mock, FlutterViewCreateOverlaySurface())
++      .WillOnce(Return(
++          ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++              HcResizeTestFixture::kFirstOverlayId, h.window))));
++  EXPECT_CALL(*h.jni_mock, FlutterViewDisplayOverlaySurface(
++                               HcResizeTestFixture::kFirstOverlayId,
++                               HcResizeTestFixture::kOverlayOriginLogical,
++                               HcResizeTestFixture::kOverlayOriginLogical,
++                               HcResizeTestFixture::kClippedOverlaySizePx,
++                               HcResizeTestFixture::kClippedOverlaySizePx));
++  h.DrawMergedOverlayFrame(h.frame_size1);
++  ::testing::Mock::VerifyAndClearExpectations(h.jni_mock.get());
++
++  // Occupy the platform thread, standing in for a platform thread that is
++  // waiting for the raster thread.
++  fml::AutoResetWaitableEvent platform_occupied;
++  fml::AutoResetWaitableEvent release_platform;
++  h.task_runners.GetPlatformTaskRunner()->PostTask([&]() {
++    platform_occupied.Signal();
++    release_platform.Wait();
++  });
++  platform_occupied.Wait();
++
++  // Without platform views, the next frame is rasterized on the raster thread.
++  // Its frame-size change must not wait for the platform thread.
++  EXPECT_CALL(*h.jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(0);
++  fml::AutoResetWaitableEvent resize_done;
++  h.task_runners.GetRasterTaskRunner()->PostTask([&]() {
++    h.embedder->PrepareFlutterView(h.frame_size2,
++                                   HcResizeTestFixture::kDevicePixelRatio);
++    resize_done.Signal();
++  });
++  const bool timed_out =
++      resize_done.WaitWithTimeout(fml::TimeDelta::FromSeconds(
++          HcResizeTestFixture::kDeadlockTimeoutSeconds));
++  if (timed_out) {
++    release_platform.Signal();
++    resize_done.Wait();
++    PostTaskSync(h.task_runners.GetPlatformTaskRunner(), []() {});
++    ADD_FAILURE() << "PrepareFlutterView blocked the raster thread on the "
++                     "platform thread";
++  } else {
++    ::testing::Mock::VerifyAndClearExpectations(h.jni_mock.get());
++
++    // The overlay views of the old size are destroyed on the platform thread
++    // once it is free.
++    EXPECT_CALL(*h.jni_mock, MaybeResizeSurfaceView(_, _))
++        .Times(::testing::AnyNumber());
++    EXPECT_CALL(*h.jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++
++    release_platform.Signal();
++    PostTaskSync(h.task_runners.GetPlatformTaskRunner(), []() {});
++  }
++  ::testing::Mock::VerifyAndClearExpectations(h.jni_mock.get());
++
++  // The next frame with an overlay allocates a new overlay for the new size
++  // without destroying again.
++  EXPECT_CALL(*h.jni_mock, MaybeResizeSurfaceView(_, _))
++      .Times(::testing::AnyNumber());
++  EXPECT_CALL(*h.jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(0);
++  EXPECT_CALL(*h.jni_mock,
++              FlutterViewOnDisplayPlatformView(
++                  HcResizeTestFixture::kTestPlatformViewId, 0, 0,
++                  HcResizeTestFixture::kPlatformViewLogicalSize,
++                  HcResizeTestFixture::kPlatformViewLogicalSize,
++                  HcResizeTestFixture::kPhysicalViewSizePx,
++                  HcResizeTestFixture::kPhysicalViewSizePx, h.stack));
++  EXPECT_CALL(*h.jni_mock, FlutterViewCreateOverlaySurface())
++      .WillOnce(Return(
++          ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++              HcResizeTestFixture::kSecondOverlayId, h.window))));
++  EXPECT_CALL(*h.jni_mock, FlutterViewDisplayOverlaySurface(
++                               HcResizeTestFixture::kSecondOverlayId,
++                               HcResizeTestFixture::kOverlayOriginLogical,
++                               HcResizeTestFixture::kOverlayOriginLogical,
++                               HcResizeTestFixture::kClippedOverlaySizePx,
++                               HcResizeTestFixture::kClippedOverlaySizePx));
++  h.DrawMergedOverlayFrame(h.frame_size2);
++  ::testing::Mock::VerifyAndClearExpectations(h.jni_mock.get());
++
++  // Teardown on the platform thread destroys the new overlay.
++  EXPECT_CALL(*h.jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++  PostTaskSync(h.task_runners.GetPlatformTaskRunner(),
++               [&]() { h.embedder->Teardown(); });
++  h.embedder.reset();
++}
++
++TEST(AndroidExternalViewEmbedder,
++     MergedTaskAheadOfPostedResizeDestroyDestroysOldBeforeCreatingNew) {
++  HcResizeTestFixture h;
++  auto raster_thread_merger = fml::MakeRefCounted<fml::RasterThreadMerger>(
++      h.task_runners.GetPlatformTaskRunner()->GetTaskQueueId(),
++      h.task_runners.GetRasterTaskRunner()->GetTaskQueueId());
++
++  EXPECT_CALL(*h.jni_mock, MaybeResizeSurfaceView(_, _))
++      .Times(::testing::AnyNumber());
++  EXPECT_CALL(*h.jni_mock, FlutterViewBeginFrame())
++      .Times(::testing::AnyNumber());
++  EXPECT_CALL(*h.jni_mock, FlutterViewEndFrame()).Times(::testing::AnyNumber());
++  EXPECT_CALL(*h.jni_mock,
++              FlutterViewOnDisplayPlatformView(_, _, _, _, _, _, _, _))
++      .Times(::testing::AnyNumber());
++
++  auto run_hc_frame = [&](const DlISize& size) -> PostPrerollResult {
++    h.embedder->BeginFrame(nullptr, raster_thread_merger);
++    h.embedder->PrepareFlutterView(size,
++                                   HcResizeTestFixture::kDevicePixelRatio);
++    h.embedder->PrerollCompositeEmbeddedView(
++        HcResizeTestFixture::kTestPlatformViewId,
++        std::make_unique<EmbeddedViewParams>(
++            DlMatrix(),
++            DlSize(HcResizeTestFixture::kPlatformViewLogicalSize,
++                   HcResizeTestFixture::kPlatformViewLogicalSize),
++            h.stack));
++    h.embedder->CompositeEmbeddedView(HcResizeTestFixture::kTestPlatformViewId)
++        ->DrawRect(DlRect::MakeXYWH(HcResizeTestFixture::kOverlayOriginLogical,
++                                    HcResizeTestFixture::kOverlayOriginLogical,
++                                    HcResizeTestFixture::kOverlaySizeLogical,
++                                    HcResizeTestFixture::kOverlaySizeLogical),
++                   DlPaint());
++    PostPrerollResult preroll =
++        h.embedder->PostPrerollAction(raster_thread_merger);
++    if (preroll != PostPrerollResult::kSkipAndRetryFrame) {
++      h.embedder->SubmitFlutterView(
++          kImplicitViewId, nullptr, nullptr,
++          std::make_unique<SurfaceFrame>(
++              SkSurfaces::Null(size.width, size.height), h.framebuffer_info,
++              [](const SurfaceFrame&, DlCanvas*) { return true; },
++              [](const SurfaceFrame&) { return true; }, size));
++    }
++    h.embedder->EndFrame(preroll != PostPrerollResult::kSuccess,
++                         raster_thread_merger);
++    return preroll;
++  };
++
++  // Allocate overlay 0 at frame_size1, then expire the merge lease so threads
++  // unmerge while overlay 0 remains cached in SurfacePool.
++  EXPECT_CALL(*h.jni_mock, FlutterViewCreateOverlaySurface())
++      .WillOnce(Return(
++          ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++              HcResizeTestFixture::kFirstOverlayId, h.window))));
++  EXPECT_CALL(*h.jni_mock,
++              FlutterViewDisplayOverlaySurface(
++                  HcResizeTestFixture::kFirstOverlayId, _, _, _, _))
++      .Times(::testing::AtLeast(1));
++  PostTaskSync(h.task_runners.GetPlatformTaskRunner(), [&]() {
++    raster_thread_merger->MergeWithLease(
++        HcResizeTestFixture::kInitialMergeLease);
++    run_hc_frame(h.frame_size1);
++    run_hc_frame(h.frame_size1);
++    h.embedder->BeginFrame(nullptr, raster_thread_merger);
++    h.embedder->PrepareFlutterView(h.frame_size1,
++                                   HcResizeTestFixture::kDevicePixelRatio);
++    h.embedder->EndFrame(false, raster_thread_merger);
++    while (raster_thread_merger->IsMerged()) {
++      raster_thread_merger->DecrementLease();
++    }
++  });
++  // Drain the MaybeResizeSurfaceView task queued by PrepareFlutterView before
++  // clearing and updating JNIMock expectations on the test thread.
++  PostTaskSync(h.task_runners.GetPlatformTaskRunner(), []() {});
++  ASSERT_FALSE(raster_thread_merger->IsMerged());
++  ::testing::Mock::VerifyAndClearExpectations(h.jni_mock.get());
++
++  EXPECT_CALL(*h.jni_mock, MaybeResizeSurfaceView(_, _))
++      .Times(::testing::AnyNumber());
++  EXPECT_CALL(*h.jni_mock, FlutterViewBeginFrame())
++      .Times(::testing::AnyNumber());
++  EXPECT_CALL(*h.jni_mock, FlutterViewEndFrame()).Times(::testing::AnyNumber());
++  EXPECT_CALL(*h.jni_mock,
++              FlutterViewOnDisplayPlatformView(_, _, _, _, _, _, _, _))
++      .Times(::testing::AnyNumber());
++  {
++    // Even though Draw 2 runs on the merged platform queue ahead of the
++    // platform task posted by Draw 1's ReleaseOverlayLayers(), SurfacePool
++    // flushes the pending destroy before creating overlay 1 and turns the
++    // delayed platform task into a no-op.
++    InSequence sequence;
++    EXPECT_CALL(*h.jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++    EXPECT_CALL(*h.jni_mock, FlutterViewCreateOverlaySurface())
++        .WillOnce(Return(
++            ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++                HcResizeTestFixture::kSecondOverlayId, h.window))));
++    EXPECT_CALL(*h.jni_mock,
++                FlutterViewDisplayOverlaySurface(
++                    HcResizeTestFixture::kSecondOverlayId, _, _, _, _))
++        .Times(::testing::AtLeast(1));
++  }
++
++  fml::AutoResetWaitableEvent platform_held;
++  fml::AutoResetWaitableEvent release_platform;
++  h.task_runners.GetPlatformTaskRunner()->PostTask([&]() {
++    platform_held.Signal();
++    release_platform.Wait();
++  });
++  platform_held.Wait();
++
++  fml::AutoResetWaitableEvent draw1_entered;
++  fml::AutoResetWaitableEvent draw2_queued;
++  fml::AutoResetWaitableEvent draw1_finished;
++  h.task_runners.GetRasterTaskRunner()->PostTask([&]() {
++    draw1_entered.Signal();
++    draw2_queued.Wait();
++    EXPECT_EQ(PostPrerollResult::kSkipAndRetryFrame,
++              run_hc_frame(h.frame_size2));
++    h.task_runners.GetRasterTaskRunner()->PostTask([&]() {
++      if (raster_thread_merger->IsOnRasterizingThread()) {
++        run_hc_frame(h.frame_size2);
++      }
++    });
++    draw1_finished.Signal();
++  });
++
++  draw1_entered.Wait();
++  // Queued before Draw 1 posts ReleaseOverlayLayers() to platform_queue, giving
++  // this raster task an earlier MessageLoopTaskQueues order_ stamp.
++  h.task_runners.GetRasterTaskRunner()->PostTask([&]() {
++    if (!raster_thread_merger->IsOnRasterizingThread()) {
++      return;
++    }
++    if (run_hc_frame(h.frame_size2) == PostPrerollResult::kResubmitFrame) {
++      h.task_runners.GetRasterTaskRunner()->PostTask([&]() {
++        if (raster_thread_merger->IsOnRasterizingThread()) {
++          run_hc_frame(h.frame_size2);
++        }
++      });
++    }
++  });
++  draw2_queued.Signal();
++  draw1_finished.Wait();
++
++  release_platform.Signal();
++  PostTaskSync(h.task_runners.GetPlatformTaskRunner(), []() {});
++  PostTaskSync(h.task_runners.GetPlatformTaskRunner(), []() {});
++  ::testing::Mock::VerifyAndClearExpectations(h.jni_mock.get());
++
++  EXPECT_CALL(*h.jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++  PostTaskSync(h.task_runners.GetPlatformTaskRunner(), [&]() {
++    h.embedder->Teardown();
++    while (raster_thread_merger->IsMerged()) {
++      raster_thread_merger->DecrementLease();
++    }
++  });
++  h.embedder.reset();
++}
++
++TEST(AndroidExternalViewEmbedder, TeardownDrainsPendingAsyncOverlayDestroy) {
++  HcResizeTestFixture h;
++
++  EXPECT_CALL(*h.jni_mock, MaybeResizeSurfaceView(_, _))
++      .Times(::testing::AnyNumber());
++  EXPECT_CALL(*h.jni_mock,
++              FlutterViewOnDisplayPlatformView(_, _, _, _, _, _, _, _))
++      .Times(1);
++  EXPECT_CALL(*h.jni_mock, FlutterViewCreateOverlaySurface())
++      .WillOnce(Return(
++          ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++              HcResizeTestFixture::kFirstOverlayId, h.window))));
++  EXPECT_CALL(*h.jni_mock, FlutterViewDisplayOverlaySurface(_, _, _, _, _))
++      .Times(1);
++  h.DrawMergedOverlayFrame(h.frame_size1);
++  ::testing::Mock::VerifyAndClearExpectations(h.jni_mock.get());
++
++  EXPECT_CALL(*h.jni_mock, MaybeResizeSurfaceView(_, _))
++      .Times(::testing::AnyNumber());
++  std::atomic<int> destroy_calls{0};
++  ON_CALL(*h.jni_mock, FlutterViewDestroyOverlaySurfaces())
++      .WillByDefault([&]() { destroy_calls.fetch_add(1); });
++  EXPECT_CALL(*h.jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++
++  int destroy_calls_upon_teardown_return = -1;
++  PostTaskSync(h.task_runners.GetPlatformTaskRunner(), [&]() {
++    // While the platform thread is in this Looper turn, 1.raster finishes
++    // PrepareFlutterView(frame_size2) and queues its async destroy behind us.
++    PostTaskSync(h.task_runners.GetRasterTaskRunner(), [&]() {
++      h.embedder->PrepareFlutterView(h.frame_size2,
++                                     HcResizeTestFixture::kDevicePixelRatio);
++    });
++    h.embedder->Teardown();
++    destroy_calls_upon_teardown_return = destroy_calls.load();
++  });
++
++  // Drain the queued platform task and verify no JNI call runs after Teardown.
++  PostTaskSync(h.task_runners.GetPlatformTaskRunner(), []() {});
++  EXPECT_EQ(1, destroy_calls_upon_teardown_return);
++  EXPECT_EQ(1, destroy_calls.load());
++  h.embedder.reset();
++}
++
++TEST(AndroidExternalViewEmbedder,
++     NullOverlaySurfaceFrameSkipsDisplayAndSubmit) {
++  auto jni_mock = std::make_shared<JNIMock>();
++  auto android_context =
++      std::make_shared<AndroidContext>(AndroidRenderingAPI::kSoftware);
++  ThreadHost thread_host("io.flutter.test." + GetCurrentTestName() + ".",
++                         ThreadHost::Type::kPlatform | ThreadHost::Type::kIo |
++                             ThreadHost::Type::kUi | ThreadHost::Type::kRaster);
++  TaskRunners task_runners("test", thread_host.platform_thread->GetTaskRunner(),
++                           thread_host.raster_thread->GetTaskRunner(),
++                           thread_host.ui_thread->GetTaskRunner(),
++                           thread_host.io_thread->GetTaskRunner());
++  const DlISize frame_size(HcResizeTestFixture::kInitialViewportPx,
++                           HcResizeTestFixture::kInitialViewportPx);
++  SurfaceFrame::FramebufferInfo framebuffer_info;
++  MutatorsStack stack;
++
++  auto surface_mock = std::make_unique<SurfaceMock>();
++  // Frame 1 succeeds so Frame 2 enters SubmitFlutterView with
++  // previous_frame_view_count_ > 0 (should_submit_current_frame == true);
++  // Frame 2 returns nullptr from AcquireFrame.
++  EXPECT_CALL(*surface_mock, AcquireFrame(frame_size))
++      .WillOnce([framebuffer_info, frame_size](const DlISize&) {
++        return std::make_unique<SurfaceFrame>(
++            SkSurfaces::Null(frame_size.width, frame_size.height),
++            framebuffer_info,
++            [](const SurfaceFrame&, DlCanvas*) { return true; },
++            [](const SurfaceFrame&) { return true; }, frame_size);
++      })
++      .WillOnce(Return(ByMove(std::unique_ptr<SurfaceFrame>())));
++
++  auto surface_factory = std::make_shared<TestAndroidSurfaceFactory>(
++      fml::MakeCopyable([surface_mock = std::move(surface_mock)]() mutable {
++        auto android_surface = std::make_unique<AndroidSurfaceMock>();
++        EXPECT_CALL(*android_surface, IsValid()).WillRepeatedly(Return(true));
++        EXPECT_CALL(*android_surface, SetNativeWindow(_, _))
++            .WillRepeatedly(Return(true));
++        EXPECT_CALL(*android_surface, CreateGPUSurface(_))
++            .WillOnce(Return(ByMove(std::move(surface_mock))));
++        return android_surface;
++      }));
++
++  fml::RefPtr<AndroidNativeWindow> window =
++      fml::MakeRefCounted<AndroidNativeWindow>(nullptr);
++  auto raster_thread_merger = fml::MakeRefCounted<fml::RasterThreadMerger>(
++      task_runners.GetPlatformTaskRunner()->GetTaskQueueId(),
++      task_runners.GetRasterTaskRunner()->GetTaskQueueId());
++  auto embedder = std::make_unique<AndroidExternalViewEmbedder>(
++      *android_context, jni_mock, surface_factory, task_runners);
++
++  EXPECT_CALL(*jni_mock, MaybeResizeSurfaceView(_, _))
++      .Times(::testing::AnyNumber());
++  EXPECT_CALL(*jni_mock, FlutterViewEndFrame()).Times(1);
++  EXPECT_CALL(*jni_mock, FlutterViewCreateOverlaySurface())
++      .WillOnce(Return(
++          ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++              HcResizeTestFixture::kFirstOverlayId, window))));
++  EXPECT_CALL(*jni_mock,
++              FlutterViewOnDisplayPlatformView(_, _, _, _, _, _, _, _))
++      .Times(1);
++  EXPECT_CALL(*jni_mock, FlutterViewDisplayOverlaySurface(_, _, _, _, _))
++      .Times(1);
++
++  PostTaskSync(task_runners.GetPlatformTaskRunner(), [&]() {
++    embedder->PrepareFlutterView(frame_size,
++                                 HcResizeTestFixture::kDevicePixelRatio);
++    embedder->PrerollCompositeEmbeddedView(
++        HcResizeTestFixture::kTestPlatformViewId,
++        std::make_unique<EmbeddedViewParams>(
++            DlMatrix(),
++            DlSize(HcResizeTestFixture::kPlatformViewLogicalSize,
++                   HcResizeTestFixture::kPlatformViewLogicalSize),
++            stack));
++    embedder->CompositeEmbeddedView(HcResizeTestFixture::kTestPlatformViewId)
++        ->DrawRect(DlRect::MakeXYWH(HcResizeTestFixture::kOverlayOriginLogical,
++                                    HcResizeTestFixture::kOverlayOriginLogical,
++                                    HcResizeTestFixture::kOverlaySizeLogical,
++                                    HcResizeTestFixture::kOverlaySizeLogical),
++                   DlPaint());
++    embedder->SubmitFlutterView(
++        kImplicitViewId, nullptr, nullptr,
++        std::make_unique<SurfaceFrame>(
++            SkSurfaces::Null(frame_size.width, frame_size.height),
++            framebuffer_info,
++            [](const SurfaceFrame&, DlCanvas*) { return true; },
++            [](const SurfaceFrame&) { return true; }, frame_size));
++    embedder->EndFrame(false, raster_thread_merger);
++  });
++  PostTaskSync(task_runners.GetPlatformTaskRunner(), []() {});
++  ::testing::Mock::VerifyAndClearExpectations(jni_mock.get());
++
++  // Frame 2 has previous_frame_view_count_ == 1, so root_submitted becomes
++  // true while the null overlay SurfaceFrame skips both
++  // FlutterViewDisplayOverlaySurface and overlay Submit().
++  bool root_submitted = false;
++  EXPECT_CALL(*jni_mock, FlutterViewEndFrame()).Times(1);
++  EXPECT_CALL(*jni_mock,
++              FlutterViewOnDisplayPlatformView(_, _, _, _, _, _, _, _))
++      .Times(1);
++  EXPECT_CALL(*jni_mock, FlutterViewDisplayOverlaySurface(_, _, _, _, _))
++      .Times(0);
++
++  PostTaskSync(task_runners.GetPlatformTaskRunner(), [&]() {
++    embedder->PrepareFlutterView(frame_size,
++                                 HcResizeTestFixture::kDevicePixelRatio);
++    embedder->PrerollCompositeEmbeddedView(
++        HcResizeTestFixture::kTestPlatformViewId,
++        std::make_unique<EmbeddedViewParams>(
++            DlMatrix(),
++            DlSize(HcResizeTestFixture::kPlatformViewLogicalSize,
++                   HcResizeTestFixture::kPlatformViewLogicalSize),
++            stack));
++    embedder->CompositeEmbeddedView(HcResizeTestFixture::kTestPlatformViewId)
++        ->DrawRect(DlRect::MakeXYWH(HcResizeTestFixture::kOverlayOriginLogical,
++                                    HcResizeTestFixture::kOverlayOriginLogical,
++                                    HcResizeTestFixture::kOverlaySizeLogical,
++                                    HcResizeTestFixture::kOverlaySizeLogical),
++                   DlPaint());
++    embedder->SubmitFlutterView(
++        kImplicitViewId, nullptr, nullptr,
++        std::make_unique<SurfaceFrame>(
++            SkSurfaces::Null(frame_size.width, frame_size.height),
++            framebuffer_info,
++            [&](const SurfaceFrame&, DlCanvas*) {
++              root_submitted = true;
++              return true;
++            },
++            [](const SurfaceFrame&) { return true; }, frame_size));
++    embedder->EndFrame(false, raster_thread_merger);
++  });
++  EXPECT_TRUE(root_submitted);
++  ::testing::Mock::VerifyAndClearExpectations(jni_mock.get());
++
++  EXPECT_CALL(*jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++  PostTaskSync(task_runners.GetPlatformTaskRunner(),
++               [&]() { embedder->Teardown(); });
++  embedder.reset();
++}
++
+ TEST(AndroidExternalViewEmbedder2,
+      SwapsTransactionsAfterDisplayingPlatformViews) {
+   auto jni_mock = std::make_shared<JNIMock>();
+diff --git a/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool.cc b/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool.cc
+index c0b91116a826..c658668b512a 100644
+--- a/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool.cc
++++ b/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool.cc
+@@ -28,6 +28,13 @@ std::shared_ptr<OverlayLayer> SurfacePool::GetLayer(
+     const std::shared_ptr<PlatformViewAndroidJNI>& jni_facade,
+     const std::shared_ptr<AndroidSurfaceFactory>& surface_factory) {
+   std::lock_guard lock(mutex_);
++  if (pending_java_destroy_) {
++    // Flush any Java overlay surfaces orphaned by an earlier |TakeLayers| call
++    // before allocating a new overlay surface. During a dynamic thread merge,
++    // an earlier-queued raster task can run on the platform thread ahead of the
++    // cleanup task posted by |ReleaseOverlayLayers|.
++    DestroyJavaLayersLocked(jni_facade);
++  }
+   if (requested_frame_size_ != current_frame_size_) {
+     if (use_new_surface_methods_) {
+       // The overlay surface is persistent, so resize it in place. Nothing else
+@@ -104,18 +111,49 @@ void SurfacePool::DestroyLayers(
+   DestroyLayersLocked(jni_facade);
+ }
+ 
++void SurfacePool::DestroyPendingLayers(
++    const std::shared_ptr<PlatformViewAndroidJNI>& jni_facade) {
++  std::lock_guard lock(mutex_);
++  if (!pending_java_destroy_) {
++    return;
++  }
++  DestroyJavaLayersLocked(jni_facade);
++}
++
++std::vector<std::shared_ptr<OverlayLayer>> SurfacePool::TakeLayers() {
++  std::lock_guard lock(mutex_);
++  std::vector<std::shared_ptr<OverlayLayer>> layers;
++  layers.swap(layers_);
++  available_layer_index_ = 0;
++  if (!layers.empty()) {
++    pending_java_destroy_ = true;
++  }
++  return layers;
++}
++
++bool SurfacePool::HasPendingDestroy() {
++  std::lock_guard lock(mutex_);
++  return pending_java_destroy_;
++}
++
+ void SurfacePool::DestroyLayersLocked(
+     const std::shared_ptr<PlatformViewAndroidJNI>& jni_facade) {
+-  if (layers_.empty()) {
++  if (layers_.empty() && !pending_java_destroy_) {
+     return;
+   }
++  DestroyJavaLayersLocked(jni_facade);
++  layers_.clear();
++  available_layer_index_ = 0;
++}
++
++void SurfacePool::DestroyJavaLayersLocked(
++    const std::shared_ptr<PlatformViewAndroidJNI>& jni_facade) {
++  pending_java_destroy_ = false;
+   if (use_new_surface_methods_) {
+     jni_facade->destroyOverlaySurface2();
+   } else {
+     jni_facade->FlutterViewDestroyOverlaySurfaces();
+   }
+-  layers_.clear();
+-  available_layer_index_ = 0;
+ }
+ 
+ std::vector<std::shared_ptr<OverlayLayer>> SurfacePool::GetUnusedLayers() {
+diff --git a/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool.h b/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool.h
+index 29fa93062219..4d9257caf173 100644
+--- a/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool.h
++++ b/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool.h
+@@ -49,7 +49,10 @@ class SurfacePool {
+ 
+   ~SurfacePool();
+ 
+-  // Gets a layer from the pool if available, or allocates a new one.
++  // Gets a layer from the pool if available, or allocates a new one. If
++  // |TakeLayers| left stale Java overlay surfaces pending destruction, flushes
++  // them first via `jni_facade` (requiring the platform thread whenever
++  // |HasPendingDestroy| is true or a new/resized HC layer must be created).
+   // Finally, it marks the layer as used. That is, it increments
+   // `available_layer_index_`.
+   std::shared_ptr<OverlayLayer> GetLayer(
+@@ -65,9 +68,27 @@ class SurfacePool {
+   // Marks the layers in the pool as available for reuse.
+   void RecycleLayers();
+ 
+-  // Destroys all the layers in the pool.
++  // Destroys all the layers in the pool and any taken layers still awaiting
++  // destruction on the platform thread. Must be called on the platform thread
++  // when |HasLayers| or |HasPendingDestroy| is true.
+   void DestroyLayers(const std::shared_ptr<PlatformViewAndroidJNI>& jni_facade);
+ 
++  // Destroys any Java overlay surfaces whose layers were removed by
++  // |TakeLayers| if they have not already been destroyed. Must be called on the
++  // platform thread.
++  void DestroyPendingLayers(
++      const std::shared_ptr<PlatformViewAndroidJNI>& jni_facade);
++
++  // Removes all the layers from the pool and returns them without calling into
++  // Java, marking their Java overlay surfaces as pending destruction on the
++  // platform thread (via |DestroyPendingLayers|, |GetLayer|, or
++  // |DestroyLayers|).
++  std::vector<std::shared_ptr<OverlayLayer>> TakeLayers();
++
++  // Returns true if |TakeLayers| removed layers whose Java overlay surfaces
++  // have not yet been destroyed on the platform thread.
++  bool HasPendingDestroy();
++
+   // Sets the frame size used by the layers in the pool.
+   // If the current layers in the pool have a different frame size,
+   // then they are deallocated as soon as |GetLayer| is called.
+@@ -108,9 +129,12 @@ class SurfacePool {
+   // Used to guard public methods.
+   std::mutex mutex_;
+   bool use_new_surface_methods_ = false;
++  bool pending_java_destroy_ = false;
+ 
+   void DestroyLayersLocked(
+       const std::shared_ptr<PlatformViewAndroidJNI>& jni_facade);
++  void DestroyJavaLayersLocked(
++      const std::shared_ptr<PlatformViewAndroidJNI>& jni_facade);
+ };
+ 
+ }  // namespace flutter
+diff --git a/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool_unittests.cc b/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool_unittests.cc
+index dd07b3ee5cc0..554278b9fc3b 100644
+--- a/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool_unittests.cc
++++ b/engine/src/flutter/shell/platform/android/external_view_embedder/surface_pool_unittests.cc
+@@ -259,6 +259,221 @@ TEST(SurfacePool, DestroyLayers) {
+   ASSERT_TRUE(pool->GetUnusedLayers().empty());
+ }
+ 
++TEST(SurfacePool, TakeLayers) {
++  constexpr int kFirstOverlayId = 0;
++  constexpr int kSecondOverlayId = 1;
++  auto pool = std::make_unique<SurfacePool>(/*use_new_surface_methods=*/false);
++  auto jni_mock = std::make_shared<JNIMock>();
++  EXPECT_FALSE(pool->HasPendingDestroy());
++  EXPECT_TRUE(pool->TakeLayers().empty());
++  EXPECT_FALSE(pool->HasPendingDestroy());
++
++  auto gr_context = GrDirectContext::MakeMock(nullptr);
++  auto android_context =
++      std::make_shared<AndroidContext>(AndroidRenderingAPI::kSoftware);
++
++  auto window = fml::MakeRefCounted<AndroidNativeWindow>(nullptr);
++  EXPECT_CALL(*jni_mock, FlutterViewCreateOverlaySurface())
++      .WillOnce(Return(
++          ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++              kFirstOverlayId, window))));
++
++  auto surface_factory =
++      std::make_shared<TestAndroidSurfaceFactory>([gr_context, window]() {
++        auto android_surface_mock = std::make_unique<AndroidSurfaceMock>();
++        EXPECT_CALL(*android_surface_mock, CreateGPUSurface(gr_context.get()))
++            .Times(1);
++        EXPECT_CALL(*android_surface_mock, SetNativeWindow(window, _)).Times(1);
++        EXPECT_CALL(*android_surface_mock, IsValid()).WillOnce(Return(true));
++        return android_surface_mock;
++      });
++  auto layer = pool->GetLayer(gr_context.get(), *android_context, jni_mock,
++                              surface_factory);
++
++  // Taking the layers leaves destroying the Java overlay surfaces pending for
++  // the platform thread.
++  EXPECT_CALL(*jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(0);
++  std::vector<std::shared_ptr<OverlayLayer>> layers = pool->TakeLayers();
++
++  ASSERT_EQ(1UL, layers.size());
++  EXPECT_EQ(layer, layers[0]);
++  EXPECT_FALSE(pool->HasLayers());
++  EXPECT_TRUE(pool->HasPendingDestroy());
++  EXPECT_TRUE(pool->GetUnusedLayers().empty());
++
++  // Destroying pending layers flushes once and becomes a no-op thereafter.
++  EXPECT_CALL(*jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++  pool->DestroyPendingLayers(jni_mock);
++  EXPECT_FALSE(pool->HasPendingDestroy());
++  pool->DestroyPendingLayers(jni_mock);
++  ::testing::Mock::VerifyAndClearExpectations(jni_mock.get());
++
++  // If GetLayer runs before DestroyPendingLayers, GetLayer flushes the pending
++  // destroy before allocating a new overlay surface.
++  EXPECT_CALL(*jni_mock, FlutterViewCreateOverlaySurface())
++      .WillOnce(Return(
++          ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++              kFirstOverlayId, window))));
++  pool->GetLayer(gr_context.get(), *android_context, jni_mock, surface_factory);
++  ASSERT_EQ(1UL, pool->TakeLayers().size());
++  ASSERT_TRUE(pool->HasPendingDestroy());
++
++  {
++    ::testing::InSequence sequence;
++    EXPECT_CALL(*jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++    EXPECT_CALL(*jni_mock, FlutterViewCreateOverlaySurface())
++        .WillOnce(Return(
++            ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++                kSecondOverlayId, window))));
++  }
++  pool->GetLayer(gr_context.get(), *android_context, jni_mock, surface_factory);
++  EXPECT_FALSE(pool->HasPendingDestroy());
++  pool->DestroyPendingLayers(jni_mock);
++  ::testing::Mock::VerifyAndClearExpectations(jni_mock.get());
++
++  // If DestroyLayers runs while layers_ is empty and pending_java_destroy_ is
++  // true (for example, during Teardown), it flushes the pending destroy once.
++  ASSERT_EQ(1UL, pool->TakeLayers().size());
++  EXPECT_FALSE(pool->HasLayers());
++  EXPECT_TRUE(pool->HasPendingDestroy());
++
++  EXPECT_CALL(*jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++  pool->DestroyLayers(jni_mock);
++  EXPECT_FALSE(pool->HasPendingDestroy());
++  pool->DestroyLayers(jni_mock);
++  pool->DestroyPendingLayers(jni_mock);
++}
++
++TEST(SurfacePool,
++     GetLayerFlushesPendingDestroyOnceAcrossMultipleOverlaysInFrame) {
++  // Overlay IDs assigned sequentially across initial and post-resize frames.
++  constexpr int kStaleOverlayId = 0;
++  constexpr int kFirstNewOverlayId = 1;
++  constexpr int kSecondNewOverlayId = 2;
++  // Distinct pre-resize and post-resize viewport dimensions in physical pixels.
++  constexpr int kInitialSizePx = 100;
++  constexpr int kResizedSizePx = 200;
++
++  auto pool = std::make_unique<SurfacePool>(/*use_new_surface_methods=*/false);
++  auto jni_mock = std::make_shared<JNIMock>();
++  auto gr_context = GrDirectContext::MakeMock(nullptr);
++  auto android_context =
++      std::make_shared<AndroidContext>(AndroidRenderingAPI::kSoftware);
++  auto window = fml::MakeRefCounted<AndroidNativeWindow>(nullptr);
++
++  auto surface_factory =
++      std::make_shared<TestAndroidSurfaceFactory>([gr_context, window]() {
++        auto android_surface_mock = std::make_unique<AndroidSurfaceMock>();
++        EXPECT_CALL(*android_surface_mock, CreateGPUSurface(gr_context.get()))
++            .Times(1);
++        EXPECT_CALL(*android_surface_mock, SetNativeWindow(window, _)).Times(1);
++        EXPECT_CALL(*android_surface_mock, IsValid()).WillOnce(Return(true));
++        return android_surface_mock;
++      });
++
++  pool->SetFrameSize(DlISize(kInitialSizePx, kInitialSizePx));
++  EXPECT_CALL(*jni_mock, FlutterViewCreateOverlaySurface())
++      .WillOnce(Return(
++          ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++              kStaleOverlayId, window))));
++  pool->GetLayer(gr_context.get(), *android_context, jni_mock, surface_factory);
++  ::testing::Mock::VerifyAndClearExpectations(jni_mock.get());
++
++  pool->SetFrameSize(DlISize(kResizedSizePx, kResizedSizePx));
++  ASSERT_EQ(1UL, pool->TakeLayers().size());
++  ASSERT_TRUE(pool->HasPendingDestroy());
++
++  // Acquiring two overlays in the same frame must flush the stale Java overlay
++  // once before the first allocation and leave the first new overlay intact
++  // when allocating the second.
++  {
++    ::testing::InSequence sequence;
++    EXPECT_CALL(*jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++    EXPECT_CALL(*jni_mock, FlutterViewCreateOverlaySurface())
++        .WillOnce(Return(
++            ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++                kFirstNewOverlayId, window))));
++    EXPECT_CALL(*jni_mock, FlutterViewCreateOverlaySurface())
++        .WillOnce(Return(
++            ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++                kSecondNewOverlayId, window))));
++  }
++  auto layer_1 = pool->GetLayer(gr_context.get(), *android_context, jni_mock,
++                                surface_factory);
++  auto layer_2 = pool->GetLayer(gr_context.get(), *android_context, jni_mock,
++                                surface_factory);
++
++  ASSERT_NE(nullptr, layer_1);
++  ASSERT_NE(nullptr, layer_2);
++  EXPECT_NE(layer_1, layer_2);
++  EXPECT_EQ(kFirstNewOverlayId, layer_1->id);
++  EXPECT_EQ(kSecondNewOverlayId, layer_2->id);
++  EXPECT_FALSE(pool->HasPendingDestroy());
++  EXPECT_TRUE(pool->HasLayers());
++}
++
++TEST(SurfacePool,
++     TakeLayersPreservesPendingDestroyAcrossResizeBackToOriginalSize) {
++  // Overlay IDs before and after an unmerged size1 -> size2 -> size1 resize.
++  constexpr int kStaleOverlayId = 0;
++  constexpr int kReplacementOverlayId = 1;
++  // Original and intermediate viewport dimensions in physical pixels.
++  constexpr int kOriginalSizePx = 100;
++  constexpr int kIntermediateSizePx = 200;
++
++  auto pool = std::make_unique<SurfacePool>(/*use_new_surface_methods=*/false);
++  auto jni_mock = std::make_shared<JNIMock>();
++  auto gr_context = GrDirectContext::MakeMock(nullptr);
++  auto android_context =
++      std::make_shared<AndroidContext>(AndroidRenderingAPI::kSoftware);
++  auto window = fml::MakeRefCounted<AndroidNativeWindow>(nullptr);
++
++  auto surface_factory =
++      std::make_shared<TestAndroidSurfaceFactory>([gr_context, window]() {
++        auto android_surface_mock = std::make_unique<AndroidSurfaceMock>();
++        EXPECT_CALL(*android_surface_mock, CreateGPUSurface(gr_context.get()))
++            .Times(1);
++        EXPECT_CALL(*android_surface_mock, SetNativeWindow(window, _)).Times(1);
++        EXPECT_CALL(*android_surface_mock, IsValid()).WillOnce(Return(true));
++        return android_surface_mock;
++      });
++
++  pool->SetFrameSize(DlISize(kOriginalSizePx, kOriginalSizePx));
++  EXPECT_CALL(*jni_mock, FlutterViewCreateOverlaySurface())
++      .WillOnce(Return(
++          ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++              kStaleOverlayId, window))));
++  pool->GetLayer(gr_context.get(), *android_context, jni_mock, surface_factory);
++  ::testing::Mock::VerifyAndClearExpectations(jni_mock.get());
++
++  // First unmerged resize empties layers_ and marks pending_java_destroy_.
++  pool->SetFrameSize(DlISize(kIntermediateSizePx, kIntermediateSizePx));
++  ASSERT_EQ(1UL, pool->TakeLayers().size());
++  EXPECT_TRUE(pool->HasPendingDestroy());
++
++  // Second unmerged resize back to kOriginalSizePx finds layers_ already empty;
++  // pending_java_destroy_ must remain set even though requested_frame_size_ now
++  // equals current_frame_size_.
++  pool->SetFrameSize(DlISize(kOriginalSizePx, kOriginalSizePx));
++  EXPECT_TRUE(pool->TakeLayers().empty());
++  EXPECT_TRUE(pool->HasPendingDestroy());
++
++  {
++    ::testing::InSequence sequence;
++    EXPECT_CALL(*jni_mock, FlutterViewDestroyOverlaySurfaces()).Times(1);
++    EXPECT_CALL(*jni_mock, FlutterViewCreateOverlaySurface())
++        .WillOnce(Return(
++            ByMove(std::make_unique<PlatformViewAndroidJNI::OverlayMetadata>(
++                kReplacementOverlayId, window))));
++  }
++  auto replacement = pool->GetLayer(gr_context.get(), *android_context,
++                                    jni_mock, surface_factory);
++  ASSERT_NE(nullptr, replacement);
++  EXPECT_EQ(kReplacementOverlayId, replacement->id);
++  EXPECT_FALSE(pool->HasPendingDestroy());
++  pool->DestroyPendingLayers(jni_mock);
++}
++
+ TEST(SurfacePool, DestroyLayersFrameSizeChanged) {
+   auto pool = std::make_unique<SurfacePool>(/*use_new_surface_methods=*/false);
+   auto jni_mock = std::make_shared<JNIMock>();

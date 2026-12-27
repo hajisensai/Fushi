@@ -6,37 +6,18 @@
 /// 任何一行，这里自动同步出现。音乐设置全是全局偏好（无需播放器能力槽），改动经
 /// 偏好仓库落盘、即时生效。
 ///
-/// 外壳走 [showMusicFloatingPanel]（宽屏浮起卡片 / 窄屏底部弹层，与音效、音质、队列
-/// 同一外壳）；设计系统分支在渲染器里（MD3 / Apple 玻璃）。
+/// 这里只有正文；外壳与页签在歌词页的播放设置面板（[MusicPlayerSettingsPanel]，
+/// music_lyrics_display_sheet.dart），与「歌词」页并排。设计系统分支在渲染器里。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/pages/implementations/music/music_floating_panel.dart';
 import 'package:fushi/src/settings/settings_context.dart';
-import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_renderer.dart';
 import 'package:fushi/src/settings/settings_schema_music.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 打开音乐设置面板。[ref] 取自播放页，保证 [SettingsContext] 读到同一个 AppModel。
-Future<void> showMusicSettingsPanel(
-  BuildContext context, {
-  required WidgetRef ref,
-}) {
-  return showMusicFloatingPanel(
-    context: context,
-    maxWidth: 640,
-    height: (MediaQuery.sizeOf(context).height * 0.8)
-        .clamp(360, 760)
-        .toDouble(),
-    scrollable: false,
-    builder: (BuildContext _) => MusicSettingsPanel(ref: ref),
-  );
-}
-
+/// 「音乐」分类的正文（自己滚动，放在定高的壳里）。[ref] 取自播放页，保证 [SettingsContext]
+/// 读到同一个 AppModel。
 class MusicSettingsPanel extends StatefulWidget {
   const MusicSettingsPanel({required this.ref, super.key});
 
@@ -50,36 +31,9 @@ class _MusicSettingsPanelState extends State<MusicSettingsPanel>
     with SettingsContextHost<MusicSettingsPanel> {
   @override
   Widget build(BuildContext context) {
-    final SettingsContext settingsContext = createSettingsContext(
-      ref: widget.ref,
-    );
-    final SettingsDestination destination = buildMusicDestination();
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final SettingsRenderer renderer = resolveSettingsRenderer(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            tokens.spacing.gap * 2,
-            tokens.spacing.gap * 1.5,
-            tokens.spacing.gap * 2,
-            tokens.spacing.gap / 2,
-          ),
-          child: Text(
-            '${t.nav_music} · ${t.settings}',
-            style: context.fushiType.titleLarge.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        Expanded(
-          child: renderer.buildDetailContent(
-            settingsContext: settingsContext,
-            destination: destination,
-          ),
-        ),
-      ],
+    return resolveSettingsRenderer(context).buildDetailContent(
+      settingsContext: createSettingsContext(ref: widget.ref),
+      destination: buildMusicDestination(),
     );
   }
 }

@@ -611,7 +611,7 @@ class _MusicPluginCollectionPageState
       FushiPressScale(
         child: FushiOutlinedButton.icon(
           onPressed: c.tracks.isEmpty ? null : () => play(shuffle: true),
-          icon: const FushiIcon(FushiIcons.repeat),
+          icon: const FushiIcon(FushiIcons.shuffle),
           label: Text(t.music_shuffle_play),
         ),
       ),
@@ -1133,7 +1133,7 @@ class _MusicPluginArtistPageState
         FushiPressScale(
           child: FushiOutlinedButton.icon(
             onPressed: () => play(shuffle: true),
-            icon: const FushiIcon(FushiIcons.repeat),
+            icon: const FushiIcon(FushiIcons.shuffle),
             label: Text(t.music_shuffle_play),
           ),
         ),
@@ -1286,7 +1286,7 @@ class _MusicPluginArtistPageState
                       FushiPressScale(
                         child: FushiOutlinedButton.icon(
                           onPressed: () => play(shuffle: true),
-                          icon: const FushiIcon(FushiIcons.repeat),
+                          icon: const FushiIcon(FushiIcons.shuffle),
                           label: Text(t.music_shuffle_play),
                         ),
                       ),

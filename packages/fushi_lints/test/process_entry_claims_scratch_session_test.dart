@@ -123,6 +123,44 @@ void popupMain() {
 }
 ''');
       },
+      'mainCallingSharedAppMain_clean': (AppEntryTest t) async {
+        t.writePackageFile('lib/app_main.dart', '''
+import 'src/engine_bindings.dart';
+
+void runFushiApp() {
+  installEntryPointHostBindings();
+}
+''');
+        await t.assertNoDiagnostics('''
+import '../app_main.dart';
+
+void prepare() {}
+
+void main() {
+  prepare();
+  runFushiApp();
+}
+''');
+      },
+      'sharedAppMain_withoutInstaller_reported': (AppEntryTest t) async {
+        const String src = 'void runFushiApp() {}\n';
+        final String path = t.writePackageFile('lib/app_main.dart', src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, '()'),
+        ]);
+      },
+      'mainCallingSameNameElsewhere_reported': (AppEntryTest t) async {
+        const String src = '''
+void runFushiApp() {}
+
+void main() {
+  runFushiApp();
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, "()", occurrence: 1),
+        ]);
+      },
       'forwarderToPlainFunction_reported': (AppEntryTest t) async {
         const String src = '''
 void helper() {}

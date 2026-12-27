@@ -178,6 +178,27 @@ void main() {
     expect((await repo.getByBookUid(book.bookUid))!.coverPath, isNotNull);
   });
 
+  test('一轮在跑时送来的新快照由补的一轮处理，不丢', () async {
+    final VideoBookRow first = await seedLocal('first');
+    late final Future<void> second;
+    late final VideoScrapeAutoService auto;
+    auto = VideoScrapeAutoService(
+      repository: repo,
+      serviceFactory: () async {
+        // 第一轮已经定好要处理哪些书，此刻新书入库。
+        final VideoBookRow late = await seedLocal('late');
+        second = auto.sweep(<VideoBookRow>[first, late]);
+        return serviceFactory();
+      },
+      perBookDelay: Duration.zero,
+    );
+
+    await auto.sweep(<VideoBookRow>[first]);
+    await second;
+    expect(auto.attemptedCount, 2);
+    expect(factoryCalls, 1);
+  });
+
   test('兼容总闸每轮读取，关到开无需重建调度器', () async {
     final VideoBookRow book = await seedLocal('toggle');
     await writePoster();

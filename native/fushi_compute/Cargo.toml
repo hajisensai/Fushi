@@ -89,6 +89,15 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 [target.'cfg(target_os = "android")'.dependencies]
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "alternative-backend", "api-23", "xnnpack"] }
 
+[features]
+# iOS 伞形库以 default-features = false 引用本 crate：App Store 不收的两项能力不进二进制
+# （docs/agent/ios-store-split.md）。Dart 绑定在 packages/fushi_compute/lib/{aacs,torrent}.dart。
+default = ["aacs", "torrent"]
+# 蓝光 AACS 内容解密（ffc_crypto_aacs_*）。
+aacs = []
+# 种子元数据 bencode 解析（ffc_parse_bencode_*）。
+torrent = []
+
 [lints.rust]
 # aes_armv8 / aes_force_soft 是 aes 0.8 的 cfg；src/crypto.rs 用它们在 aarch64 丢 cfg 时 compile_error。
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(aes_armv8)", "cfg(aes_force_soft)"] }

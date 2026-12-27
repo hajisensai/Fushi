@@ -13,11 +13,12 @@
 /// 据此决定投不投。
 library;
 
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart'
     show VideoResourceProvider;

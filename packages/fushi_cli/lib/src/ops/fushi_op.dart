@@ -84,13 +84,34 @@ enum OpParamRole {
   writePath,
 
   /// 调用方给的本机路径，操作只**读取**它或把它登记下来（导入文件、封面图、库根文件夹、
-  /// 备份包、可执行文件）：不往那个位置写新文件。
+  /// 备份包）：不往那个位置写新文件。app 之后会执行它的选 [execTarget]。
   readPath,
+
+  /// 决定 app 之后**启动哪个程序、怎么启动**的值（可执行文件、引擎目录、工作目录、启动
+  /// 参数），以及**装着这类值的文件**（Profile 导入）：存下来的那一刻不执行，但之后点一下
+  /// 「启动」甚至朗读一句就会跑起来，改掉它等于换掉那个程序。用户要先看到完整的值——声明了它的操作必须先确认（[validateOpSpec]）；
+  /// 模型给不了网络共享上的程序（[networkShareNotForModel]）。
+  execTarget,
 
   /// 限定在 app 自己管理的根之内的相对路径（库根内的目标文件夹）：实现保证落不到根外，
   /// 调用方选不了任意位置（对应地址类的 [fixedHostUrl]）。
   scopedPath,
 }
+
+/// 指到别的机器上的 Windows 路径：`\\server\share`、`//server/share`，以及绕写法
+/// `\\?\UNC\…` / `\??\UNC\…`。两个斜杠开头的一律算（设备命名空间也没有模型用得上的）。
+final RegExp _networkSharePath = RegExp(r'^\s*(?:[\\/]{2}|\\\?\?\\)');
+
+/// 要被执行的程序放在网络共享上时，内容由那台机器说了算，确认卡片上看过的路径保证不了
+/// 之后跑的还是同一个程序；而且光是检查它存不存在就会带着本机账号去连对方。所以模型给的
+/// 直接拒（在出确认卡片、碰文件系统之前）；用户自己在 app / `fushi_cli` 里给的照常。
+CtlFailure? networkShareNotForModel(String path) =>
+    _networkSharePath.hasMatch(path)
+    ? const CtlFailure.rejected(
+        'network_share_not_for_model: programs on a network share cannot be '
+        'set here; the user can choose it in the app',
+      )
+    : null;
 
 /// 一个参数。
 class OpParam {
@@ -215,6 +236,21 @@ class OpParam {
          description: description,
          required: required,
          role: OpParamRole.readPath,
+       );
+
+  /// app 之后会执行的程序位置 / 启动方式（[OpParamRole.execTarget]）：声明即要求操作先
+  /// 确认，模型给的网络共享路径直接拒。
+  const OpParam.execTarget(
+    String name, {
+    required String description,
+    bool required = false,
+  }) : this(
+         name,
+         OpParamType.string,
+         description: description,
+         required: required,
+         role: OpParamRole.execTarget,
+         modelGuard: networkShareNotForModel,
        );
 
   /// 限定在 app 管理的根之内的相对路径（[OpParamRole.scopedPath]）。

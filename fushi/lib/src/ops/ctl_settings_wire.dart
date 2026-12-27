@@ -392,11 +392,15 @@ List<AiApiKey> mergeCtlAiKeys(
 ///
 /// [secretSources] 标出哪些键的值来自 stdin / 环境变量：secret 参数**只**收这两
 /// 个来源，不收命令行明文。
+///
+/// [fromModel]：AI 助手 / 外部 MCP 发起的调用。引擎声明成 [TtsParamSpec.execTarget] 的参数
+/// （合成时会启动的程序）它写不进：保存时不执行，但之后朗读一句就会跑起来（BUG-6457）。
 TtsVoicePreset applyCtlTtsParams(
   TtsVoicePreset preset,
   TtsProviderDescriptor descriptor,
   Map<String, String> values, {
   Set<String> secretSources = const <String>{},
+  bool fromModel = false,
 }) {
   final Map<String, TtsParamSpec> specs = <String, TtsParamSpec>{
     for (final TtsParamSpec spec in descriptor.params) spec.key: spec,
@@ -409,6 +413,11 @@ TtsVoicePreset applyCtlTtsParams(
       throw CtlFailure.badRequest(
         '引擎 ${descriptor.id} 没有参数「${entry.key}」；可选：'
         '${<String>[...specs.keys, kTtsConcurrencyParam].join(' | ')}',
+      );
+    }
+    if (fromModel && (spec?.execTarget ?? false)) {
+      throw CtlFailure.rejected(
+        'user_only_setting：「${entry.key}」是合成时会启动的程序，只能由用户在朗读声音设置里改',
       );
     }
     if (spec != null && spec.kind == TtsParamKind.choice) {

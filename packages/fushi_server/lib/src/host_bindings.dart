@@ -9,6 +9,8 @@ import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart';
 import 'package:fushi_audio/fushi_audio_core.dart' show AudiobookStorage;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/bluray/aacs_stream_decryption.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_stream_decryption.dart';
 import 'package:fushi_engine/asr/fushi_asr_ffmpeg_backend.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
@@ -61,7 +63,9 @@ EngineHostBindings serverEngineHostBindings({
     ffprobePathOverride: _configuredPath(config.ffprobePath, 'ffprobe'),
     ffmpegRemoteInputRoute: const HostNotApplicable('服务端没有在线视频源的本机中继：远端输入直连'),
     // 服务端不受商店合规门约束（iOS 上没有服务端）。
-    aacsDecryptionAvailable: true,
+    blurayStreamDecryption: const HostProvided<BlurayStreamDecryptionFactory>(
+      createAacsStreamDecryption,
+    ),
     // PDF（导入 / 栅格化 / 文本层）在引擎里，服务端只交 PDFium 的加载（bundle/lib 里的那份）。
     pdfium: const HostProvided<PdfiumInitializer>(initServerPdfium),
     // 漫画 OCR 整卷任务的后台 isolate：FFI ONNX Runtime 工厂 + ORT 库路径引导。

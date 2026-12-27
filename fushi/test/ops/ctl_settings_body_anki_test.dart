@@ -15,7 +15,8 @@ import 'package:fushi/src/ops/ctl_settings_body_anki.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
-import 'package:fushi/src/ops/settings_index.dart' show guardSettingsCliInput;
+import 'package:fushi/src/ops/settings_index.dart'
+    show guardSettingsCliInput, isModelWritableSetting;
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -130,6 +131,15 @@ void main() {
           expect(p.secret, isFalse, reason: '${action.id}.${p.name}');
         }
       }
+    });
+
+    test('制卡时会自动启动的 Anki 程序位置：AI 助手写不进（BUG-6457）', () {
+      final SettingsTextItem exe = _allItems()
+          .whereType<SettingsTextItem>()
+          .singleWhere(
+            (SettingsTextItem i) => _name(i) == 'desktop_executable',
+          );
+      expect(isModelWritableSetting(exe.id, exe), isFalse);
     });
 
     test('自绘行恰好声明 cliValue 或 cliList 之一，并带搜索标题', () {

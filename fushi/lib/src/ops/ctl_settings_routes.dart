@@ -268,7 +268,9 @@ void refuseModelUserOnlyListWrite(
   required SettingsItem? item,
 }) {
   if (!call.fromModel || isModelWritableSetting(key, item)) return;
-  throw CtlFailure.rejected('「$title」只能由用户自己改（用户亲手写的内容）；请用户在设置页或 fushi_cli 里改');
+  throw CtlFailure.rejected(
+    '「$title」只能由用户自己改（用户亲手写的内容 / app 会执行的脚本）；请用户在设置页或 fushi_cli 里改',
+  );
 }
 
 /// [refuseModelCredentialEndpointWrite] 守的是哪种写入。
@@ -280,19 +282,22 @@ Future<Object?> _setSetting(OpContext context, CtlCall call) async {
     kind: CtlCredentialEndpointWrite.value,
   );
   final SettingsContext settings = _settingsContext(context);
+  final Map<String, SettingsIndexEntry> index = await loadSettingsIndex(
+    settings,
+  );
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    await loadSettingsIndex(settings),
+    index,
     call.params['key']!,
   );
   final Object? rawValue = call.body['value'] ?? call.query['value'];
   if (rawValue == null) throw const CtlFailure.badRequest('value 缺失');
   final String raw = '$rawValue';
   if (!entry.visible && !entry.offPage) {
-    throw CtlFailure.rejected('设置项「${entry.key}」在当前平台 / 模块 / 状态下不可见，设置页里也改不了');
+    throw settingsHiddenRejection(entry, index);
   }
   if (call.fromModel && !isModelWritableSetting(entry.key, entry.item)) {
     throw CtlFailure.rejected(
-      '「${entry.title}」只能由用户自己改（授权开关 / 凭据 / 带凭据服务的地址：'
+      '「${entry.title}」只能由用户自己改（授权开关 / 凭据 / app 会启动的程序 / 带凭据服务的地址：'
       '改地址会把已存的凭据发去新地址）；请用户在设置页或 fushi_cli 里改',
     );
   }
@@ -379,8 +384,11 @@ Future<
 >
 _requireListEntry(OpContext context, CtlCall call, {bool write = false}) async {
   final SettingsContext settings = _settingsContext(context);
+  final Map<String, SettingsIndexEntry> index = await loadSettingsIndex(
+    settings,
+  );
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    await loadSettingsIndex(settings),
+    index,
     call.params['key']!,
   );
   final SettingsCliList? list = entry.cliList;
@@ -391,7 +399,7 @@ _requireListEntry(OpContext context, CtlCall call, {bool write = false}) async {
     );
   }
   if (!entry.visible && !entry.offPage) {
-    throw CtlFailure.rejected('设置项「${entry.key}」在当前平台 / 模块 / 状态下不可见，设置页里也改不了');
+    throw settingsHiddenRejection(entry, index);
   }
   if (write) {
     refuseModelUserOnlyListWrite(
@@ -611,12 +619,15 @@ Future<Map<String, Object?>> _requireListItem(
 /// （开关 / 滑条 / 步进 / 分段 / 声明了 [SettingsCustomReset] 的自绘行）。
 Future<Object?> _resetSetting(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
+  final Map<String, SettingsIndexEntry> index = await loadSettingsIndex(
+    settings,
+  );
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    await loadSettingsIndex(settings),
+    index,
     call.params['key']!,
   );
   if (!entry.visible) {
-    throw CtlFailure.rejected('设置项「${entry.key}」在当前平台 / 模块 / 状态下不可见，设置页里也改不了');
+    throw settingsHiddenRejection(entry, index);
   }
   // 恢复默认也是一次写：模型写不进的项（userOnly 等）同样恢复不了。
   if (call.fromModel && !isModelWritableSetting(entry.key, entry.item)) {
@@ -653,8 +664,11 @@ Future<Object?> _runSetting(OpContext context, CtlCall call) async {
     kind: CtlCredentialEndpointWrite.action,
   );
   final SettingsContext settings = _settingsContext(context);
+  final Map<String, SettingsIndexEntry> index = await loadSettingsIndex(
+    settings,
+  );
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    await loadSettingsIndex(settings),
+    index,
     call.params['key']!,
   );
   final SettingsItem? item = entry.item;
@@ -673,7 +687,7 @@ Future<Object?> _runSetting(OpContext context, CtlCall call) async {
     );
   }
   if (!entry.visible && !entry.offPage) {
-    throw CtlFailure.rejected('设置项「${entry.key}」在当前平台 / 模块 / 状态下不可见，设置页里也点不到');
+    throw settingsHiddenRejection(entry, index, pageVerb: '点不到');
   }
   Object? result;
   switch (item) {

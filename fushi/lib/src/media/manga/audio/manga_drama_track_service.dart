@@ -40,7 +40,7 @@ import 'package:fushi_engine/tts/render/tts_render_queue.dart'
 import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart'
+import 'package:fushi_engine/media/audio/mp4_presentation_duration.dart'
     show readMp4PresentationDurationMs;
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_backend.dart';

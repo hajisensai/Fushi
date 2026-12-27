@@ -2,7 +2,7 @@
 // `entityViews`（同一批笔记一条命令）、`histories`（这些笔记的可见卡的历史重放）——各要多久。内核一侧的分段见
 // native/fushi_fsrs/src/store/gen4/cmd/views_realdb_bench_tests.rs。
 //
-// 手动跑（库复制一份再开，原件不动；FUSHI_FSRS_ID_AUDIT=0 用 release 库，FUSHI_HEAVY_OFFLOAD=off 留在本机）：
+// 手动跑（库复制一份再开，原件不动；FUSHI_FSRS_ID_AUDIT=0 用 release 库；设了库路径就自动留在本机）：
 //   FUSHI_SRS_BULK_BENCH_DB=<新代库目录> [FUSHI_SRS_BULK_BENCH_PROFILE=<uid>] [FUSHI_FSRS_LIB=<fushi_fsrs.dll>] \
 //     dart ../../fushi/tool/heavy.dart -- dart test test/srs/srs_bulk_reads_real_db_bench_test.dart
 // 不设环境变量时跳过。

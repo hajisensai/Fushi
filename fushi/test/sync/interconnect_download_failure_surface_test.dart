@@ -2,6 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        Expression,
+        FunctionBody,
+        GuardedPattern,
+        SwitchCase,
+        SwitchMember,
+        SwitchPatternCase;
 import 'package:drift/native.dart';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -19,7 +28,28 @@ import 'package:fushi_engine/sync/downloads/download_ops.dart'
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
 import '../helpers/source_guard.dart';
+
+SwitchMember _switchCaseFor(AstNode scope, String patternSource) {
+  final List<SwitchMember> found = <SwitchMember>[
+    for (final SwitchMember member in nodesOf<SwitchMember>(scope))
+      if (switch (member) {
+        SwitchPatternCase(:final GuardedPattern guardedPattern) => sameCode(
+          guardedPattern.toSource(),
+          patternSource,
+        ),
+        SwitchCase(:final Expression expression) => sameCode(
+          expression.toSource(),
+          patternSource,
+        ),
+        _ => false,
+      })
+        member,
+  ];
+  expect(found, hasLength(1), reason: 'switch case $patternSource 应恰有 1 处');
+  return found.single;
+}
 
 /// BUG-1561：互联下载的失败态**只写进内存、永远不上屏**，且任务表只增不减。
 ///
@@ -265,28 +295,19 @@ void main() {
       // 2026-10-25 材质定版（2abfd1327b）：封面角标撤掉，下载态改由
       // `_remoteDownloadMeta` 产出副行（文字 + 进度 / 错误色）。契约不变：失败态
       // 必须单独分流出来，否则失败永远没有卡片出口（旧实现只看 isRunning）。
-      final String meta = methodBody(
-        pageSource(),
-        '  _CardDownloadMeta? _remoteDownloadMeta(',
+      final DartSource pageAst = DartSource.library(
+        'lib/src/pages/implementations/home_video_page.dart',
       );
-      final String code = compactCode(meta);
-      expect(
-        containsCodeLine(meta, 'case InterconnectDownloadStatus.failed:'),
-        isTrue,
-        reason: '失败态不分流 = 失败永远没有卡片出口（旧实现只看 isRunning）',
+      final FunctionBody metaBody = pageAst.body(
+        '_remoteDownloadMeta',
+        owner: '_HomeVideoPageState',
       );
-      expect(
-        containsCodeLine(meta, 'case InterconnectDownloadStatus.running:'),
-        isTrue,
-        reason: '进行中仍要显示进度',
-      );
-      final int failedAt = code.indexOf(
-        'caseInterconnectDownloadStatus.failed:',
-      );
-      final int nextCaseAt = code.indexOf('case', failedAt + 1);
-      final String failedBranch = code.substring(
-        failedAt,
-        nextCaseAt < 0 ? code.length : nextCaseAt,
+      // 验证 running 与 failed 两个分支均独立存在。
+      _switchCaseFor(metaBody, 'InterconnectDownloadStatus.running');
+      final String failedBranch = compactCode(
+        pageAst.code(
+          _switchCaseFor(metaBody, 'InterconnectDownloadStatus.failed'),
+        ),
       );
       expect(
         failedBranch.contains('failed:true'),

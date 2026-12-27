@@ -16,8 +16,8 @@ import 'support/reentry_harness.dart';
 /// 1. 升级后的账本与运行期按全部属主行重建（[ManagedFileLedger.syncAll]）、排空升级期间
 ///    入队的值（[ManagedFileLedger.drainIntake]）的结果逐行相同——迁移与运行期是同一个
 ///    实现、同一个口径；
-/// 2. fixture 里 Windows 设备的封面、游戏封面、有声书目录与音频、字幕副本都进了账本，
-///    外部路径（`E:\Audiobooks\…`、`D:\Media\…`）不进；
+/// 2. fixture 里 Windows 设备的封面、游戏封面、有声书派生目录、字幕副本都进了账本；证明不了
+///    归 Fushi 的有声书目录（`audiobooks/b-audio-epub`）与外部路径（`E:\Audiobooks\…`、`D:\Media\…`）不进；
 /// 3. `d3/*` 段在提交前 / 提交后崩溃再重开，与一次跑完相同。
 void main() {
   late Directory tmp;
@@ -39,12 +39,21 @@ void main() {
         'documents/video_covers/v-src-playlist.jpg [video_covers] live',
         'documents/video_subtitles/v-win-local.ass [video_subtitles] live',
         'documents/game_covers/g-1.jpg [game_covers] live',
-        'documents/audiobooks/b-audio-epub [audiobooks] dir live',
-        'documents/audiobooks/b-audio-epub/01.m4a [audiobooks] live',
-        'documents/audiobooks/b-audio-epub/align.srt [audiobooks] live',
-        'documents/audiobooks/m-audio-manga/align.srt [audiobooks] live',
+        'documents/audiobooks/3a044c3f [audiobooks] dir live',
+        'documents/audiobooks/6e69844e [audiobooks] dir live',
+        'documents/audiobooks/ad383f24 [audiobooks] dir live',
+        'documents/audiobooks/fa2b8cab [audiobooks] dir live',
         'documents/video_subtitles/v-src-ep.ass [video_subtitles] live',
       ]),
+    );
+    expect(
+      files.where(
+        (String f) =>
+            f.contains('audiobooks/b-audio-epub') ||
+            f.contains('audiobooks/m-audio-manga'),
+      ),
+      isEmpty,
+      reason: '不是 Fushi 派生名的有声书目录证明不了归属，不登记也就不会被删（BUG-6440）',
     );
     expect(
       files.where((String f) => f.contains('Audiobooks/MangaDrama')),

@@ -37,6 +37,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
         GlassSheetState,
         LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 
 Widget adaptiveDialogAction({
   required BuildContext context,
@@ -280,7 +281,10 @@ Future<T?> adaptiveModalSheet<T>({
   final FushiPopupOrigin? origin = fushiPopupOriginFor(context);
   final WidgetBuilder sourceBuilder = builder;
   builder = (BuildContext sheetContext) {
-    final Widget sheet = sourceBuilder(sheetContext);
+    // 按住按钮打开的弹层（手机上的筛选）：手指不抬滑到某个控件松开就等于点它。
+    final Widget sheet = FushiHeldFingerSurface(
+      child: sourceBuilder(sheetContext),
+    );
     return origin == null ? sheet : origin.wrap(sheet);
   };
   Widget themed(Widget child) =>
@@ -672,6 +676,8 @@ Widget adaptiveSegmentedButton<T extends Object>({
   required Set<T> selected,
   required ValueChanged<Set<T>> onSelectionChanged,
   ButtonStyle? style,
+  // 只影响 MD3 胶囊（见 [FushiPillSegmentedButton.tonal]）；Apple 分段的滑块本来就不着强调色。
+  bool tonal = false,
 }) {
   if (usesAppleControls(context)) {
     // Apple 设计系统：委托给 FushiSegmentedButton 的 iOS 分段（systemFill 灰轨 +
@@ -702,6 +708,7 @@ Widget adaptiveSegmentedButton<T extends Object>({
     // 否则 SegmentedButton 的断言直接把宿主打崩。
     emptySelectionAllowed: selected.isEmpty,
     style: style,
+    tonal: tonal,
   );
 }
 

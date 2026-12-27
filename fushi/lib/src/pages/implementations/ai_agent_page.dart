@@ -31,11 +31,6 @@ import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
-import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart'
-    show
-        kHostAssistantReasonDisabled,
-        kHostAssistantReasonNoProvider,
-        kHostAssistantReasonNotReady;
 import 'package:fushi/src/ai/agent/ai_agent_in_process_ops.dart';
 import 'package:fushi/src/ai/ai_agent_web_search_policy.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
@@ -78,6 +73,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/fushi_latest_list.dart';
 
 /// 侧栏 / 浮层判宽阈值：宽于它的窗口用靠边侧栏，窄的用底部半屏面板。
 const double kAiAgentSidePanelBreakpoint = 840;
@@ -914,7 +910,7 @@ class _AiAgentConversationState extends State<AiAgentConversation>
     with StateResourceScope<AiAgentConversation> {
   final TextEditingController _input = TextEditingController();
   final FocusNode _inputFocus = FocusNode(debugLabel: 'ai-agent-input');
-  final ScrollController _scroll = ScrollController();
+  final FushiLatestListController _scroll = FushiLatestListController();
 
   /// 用户点掉了上下文 chip：这一场不再带页面上下文。
   bool _contextDropped = false;
@@ -953,8 +949,6 @@ class _AiAgentConversationState extends State<AiAgentConversation>
     // addPostFrameCallback 本身不调度帧，补一次 ensureVisualUpdate。
     schedulePostFrame((Duration _) {
       if (!mounted) return;
-      // 打开（快捷键呼出 / 浮层展开）就停在最新一条，不是第一条；不做动画。
-      _jumpToLatest();
       if (prompt != null) _send();
       _collectSendReports();
     });
@@ -972,28 +966,13 @@ class _AiAgentConversationState extends State<AiAgentConversation>
     super.dispose();
   }
 
-  /// 把对话列表直接摆到末尾（最新一条）；首帧后调用，此时列表已有滚动位置。
-  void _jumpToLatest() {
-    if (!_scroll.hasClients) return;
-    _scroll.jumpTo(_scroll.position.maxScrollExtent);
-  }
-
   void _onChanged() {
     if (!mounted) return;
     setState(_collectSendReports);
-    final bool refocus = _refocusWhenIdle && !_controller.busy;
-    if (refocus) _refocusWhenIdle = false;
+    if (!_refocusWhenIdle || _controller.busy) return;
+    _refocusWhenIdle = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (refocus) _inputFocus.requestFocus();
-      if (!_scroll.hasClients) return;
-      unawaited(
-        _scroll.animateTo(
-          _scroll.position.maxScrollExtent,
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          curve: FushiMotion.standard,
-        ),
-      );
+      if (mounted) _inputFocus.requestFocus();
     });
   }
 
@@ -1008,6 +987,8 @@ class _AiAgentConversationState extends State<AiAgentConversation>
     if (text.isEmpty || _controller.busy) return;
     _input.clear();
     _refocusWhenIdle = true;
+    // 自己发的一句要看得见，哪怕刚才正往上翻着看。
+    _scroll.showLatest(context);
     _controller.submit((
       text: text,
       attachments: _screenText.take(),
@@ -1102,6 +1083,14 @@ class _AiAgentConversationState extends State<AiAgentConversation>
     List<AgentEntry> entries, {
     required bool tight,
   }) {
+    final bool busy = _controller.busy && !_awaitingUser;
+    const Key transcriptKey = ValueKey<String>('ai-agent-transcript');
+    final EdgeInsets padding = EdgeInsets.fromLTRB(
+      tokens.spacing.page,
+      tokens.spacing.gap,
+      tokens.spacing.page,
+      tokens.spacing.gap,
+    );
     return Column(
       children: <Widget>[
         if (widget.compact && !tight) _compactHeader(context),
@@ -1111,35 +1100,45 @@ class _AiAgentConversationState extends State<AiAgentConversation>
             (_controller.undoableCount > 0 || _controller.totalTokens > 0))
           _summaryBar(context),
         Expanded(
-          child: ListView(
-            key: const ValueKey<String>('ai-agent-transcript'),
-            controller: _scroll,
-            padding: EdgeInsets.fromLTRB(
-              tokens.spacing.page,
-              tokens.spacing.gap,
-              tokens.spacing.page,
-              tokens.spacing.gap,
-            ),
-            children: <Widget>[
-              if (entries.isEmpty) _emptyState(context),
-              for (final AgentEntry entry in entries) _entry(context, entry),
-              if (_controller.busy && !_awaitingUser)
-                FushiStaggeredEntrance(
-                  index: 0,
-                  child: Padding(
-                    padding: EdgeInsets.only(top: tokens.spacing.gap),
-                    child: const FushiLinearProgressIndicator(
-                      key: ValueKey<String>('ai-agent-busy'),
-                    ),
-                  ),
+          child: entries.isEmpty
+              // 还没开始说话：引导内容从头看起，不套「停在最新」的列表。
+              ? ListView(
+                  key: transcriptKey,
+                  primary: false,
+                  padding: padding,
+                  children: <Widget>[
+                    _emptyState(context),
+                    if (busy) _busyIndicator(tokens),
+                  ],
+                )
+              : FushiLatestList(
+                  key: transcriptKey,
+                  controller: _scroll,
+                  padding: padding,
+                  itemCount: entries.length + (busy ? 1 : 0),
+                  idAt: (int i) => i < entries.length
+                      ? entries[i].id
+                      : const ValueKey<String>('ai-agent-busy'),
+                  itemBuilder: (BuildContext context, int i) =>
+                      i < entries.length
+                      ? _entry(context, entries[i])
+                      : _busyIndicator(tokens),
                 ),
-            ],
-          ),
         ),
         _composer(context, tight: tight),
       ],
     );
   }
+
+  Widget _busyIndicator(FushiDesignTokens tokens) => FushiStaggeredEntrance(
+    index: 0,
+    child: Padding(
+      padding: EdgeInsets.only(top: tokens.spacing.gap),
+      child: const FushiLinearProgressIndicator(
+        key: ValueKey<String>('ai-agent-busy'),
+      ),
+    ),
+  );
 
   bool get _awaitingUser =>
       _controller.awaitingConfirm || _controller.awaitingChoice;
@@ -1615,11 +1614,10 @@ class _AiAgentConversationState extends State<AiAgentConversation>
               Text(entry.toolName ?? '', style: text.labelLarge),
               for (final MapEntry<String, Object?> arg
                   in entry.arguments.entries)
+                // 不截断：用户批准的就是这里写的，路径 / 启动参数藏掉一截等于没看过。
                 Text(
                   '${arg.key}: ${arg.value is String ? arg.value : jsonEncode(arg.value)}',
                   style: text.bodySmall,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
                 ),
               const SizedBox(height: 6),
               Text(

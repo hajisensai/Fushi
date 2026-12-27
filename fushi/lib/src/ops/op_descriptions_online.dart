@@ -8,10 +8,10 @@ import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_task_status.dart';
 
-/// 在线源（扩展仓库 / 扩展 / 在线漫画·小说·视频源 / 发现源）以及同一路由文件里的
-/// 播放遥控、顶层导航的操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md`
+/// 在线源（扩展仓库 / 扩展 / 在线漫画·小说·视频源 / 发现源）的
+/// 操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md`
 /// §4、§5.2、D9）。路由在 `ctl_online_routes.dart`；在线源的两个下载队列（漫画章节 /
-/// 视频源剧集）与 CLI 小说下载任务归 `op_descriptions_downloads.dart`。
+/// 视频源剧集）与 CLI 小说下载任务归 `op_descriptions_online_downloads.dart`。
 ///
 /// - 装扩展、更新扩展、添加仓库一律 `confirm: true`（D9）。
 /// - 一条路由服务三个生态（`kind`），风险级按最坏的那个生态定。卸载扩展三个生态都
@@ -447,104 +447,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         ),
       ],
     ),
-    // ── 播放遥控 ──────────────────────────────────────────────────────────
-    const OpDescription(
-      id: 'playback.status',
-      method: 'GET',
-      pattern: '/api/admin/playback',
-      summary:
-          'Current playback state of the video player page or the audiobook '
-          '(title, playing, position, duration, speed, current cue).',
-      params: <OpParam>[_target],
-    ),
-    OpDescription(
-      id: 'playback.control',
-      method: 'POST',
-      pattern: '/api/admin/playback/control',
-      summary:
-          'Pause / resume / toggle playback or jump to the next / previous cue. '
-          'Undo restores only the affected position or play state.',
-      risk: OpRisk.write,
-      params: const <OpParam>[
-        OpParam.string(
-          'action',
-          description: 'What to do.',
-          required: true,
-          enumValues: <String>['pause', 'resume', 'toggle', 'next', 'prev'],
-        ),
-        _target,
-      ],
-      undo: u.playbackPositionUndo(control: true),
-    ),
-    OpDescription(
-      id: 'playback.seek',
-      method: 'POST',
-      pattern: '/api/admin/playback/seek',
-      summary:
-          'Seek to an absolute position in seconds, or relative (+/-) with '
-          'relative=true. Undo returns to the previous position.',
-      risk: OpRisk.write,
-      params: const <OpParam>[
-        OpParam.number(
-          'seconds',
-          description: 'Target position (or offset when relative) in seconds.',
-          required: true,
-        ),
-        OpParam.boolean(
-          'relative',
-          description: 'Treat seconds as an offset from the current position.',
-        ),
-        _target,
-      ],
-      undo: u.playbackPositionUndo(control: false),
-    ),
-    OpDescription(
-      id: 'playback.rate',
-      method: 'POST',
-      pattern: '/api/admin/playback/rate',
-      summary:
-          'Set the playback speed (0.25–4; video speed is remembered per video). '
-          'Undo restores the previous speed.',
-      risk: OpRisk.write,
-      params: const <OpParam>[
-        OpParam.number(
-          'rate',
-          description: 'Speed multiplier 0.25–4.',
-          required: true,
-        ),
-        _target,
-      ],
-      undo: u.playbackRateUndo(),
-    ),
-    // ── 顶层导航 ──────────────────────────────────────────────────────────
-    const OpDescription(
-      id: 'nav.list',
-      method: 'GET',
-      pattern: '/api/admin/navigation',
-      summary:
-          'List the top-level pages (home, books, manga, video, music, browse, '
-          'dictionaries, srs, games, web, settings), which are available and '
-          'which is current.',
-    ),
-    const OpDescription(
-      id: 'nav.go',
-      method: 'POST',
-      pattern: '/api/admin/navigation',
-      summary:
-          'Switch the app to a top-level page (pop=true first closes the reader / '
-          'player on top). Navigation only; changes no data.',
-      params: <OpParam>[
-        OpParam.string(
-          'page',
-          description: 'Page name from nav.list.',
-          required: true,
-        ),
-        OpParam.boolean(
-          'pop',
-          description: 'Close pages stacked on top (reader, player) first.',
-        ),
-      ],
-    ),
   ];
 }
 
@@ -582,13 +484,6 @@ const OpParam _domainOptional = OpParam.string(
   enumValues: <String>['book', 'audiobook', 'manga', 'game'],
 );
 
-const OpParam _target = OpParam.string(
-  'target',
-  description:
-      'Which player: video page or audiobook; default auto (video page if open).',
-  enumValues: <String>['auto', 'video', 'audiobook'],
-);
-
 // ── 私有助手（可能值得提进 OpDescribeKit） ───────────────────────────────
 
 /// 撤销读写时要带的「作用域」：路径参数 + 原调用 body 里的若干字段（如 `kind`）。
@@ -623,11 +518,10 @@ class _OnlineUndo {
   final OpDescribeKit kit;
 
   ConditionalRestore _guarded(
-    Future<OpUndoOutcome> Function(Map<String, Object?>, Set<String>) restore, {
-    String? queue,
-  }) => ConditionalRestore((Map<String, Object?> payload, Set<String> fields) {
+    Future<OpUndoOutcome> Function(Map<String, Object?>, Set<String>) restore,
+  ) => ConditionalRestore((Map<String, Object?> payload, Set<String> fields) {
     final Object? rawKind = payload['kind'] ?? _map(payload['body'])['kind'];
-    final String key = queue ?? parseOnlineSourceKind('$rawKind').name;
+    final String key = parseOnlineSourceKind('$rawKind').name;
     return onlineWriteGate.runAllReentrant(<String>{
       key,
       if (fields.contains('jobIds') && key == 'manga') 'mangaDownloads',
@@ -1380,150 +1274,6 @@ class _OnlineUndo {
         ? const OpUndoOutcome.done()
         : OpUndoOutcome.done('already downloaded, kept: ${kept.join(', ')}');
   }
-
-  // ── 播放 ────────────────────────────────────────────────────────────────
-
-  Future<Map<String, Object?>> _playback(Object? target) async => _map(
-    await kit.callRoute(
-      'GET',
-      '/api/admin/playback',
-      body: <String, Object?>{if (target != null) 'target': target},
-    ),
-  );
-
-  static Map<String, Object?> _playbackGuard(
-    Map<String, Object?> status,
-    String field,
-  ) => <String, Object?>{
-    'kind': status['kind'],
-    'bookUid': status['bookUid'],
-    'bookKey': status['bookKey'],
-    field: status[field],
-  };
-
-  /// 播放器身份：视频看 bookUid，有声书看 bookKey。
-  static String _identity(Map<String, Object?> status) =>
-      '${status['kind']}:${status['bookUid'] ?? status['bookKey'] ?? ''}';
-
-  /// 控制 / 跳转的撤销：回到执行前的位置与播放状态。换了视频 / 书 → superseded。
-  OpUndo playbackPositionUndo({required bool control}) => OpUndo(
-    aroundRun: (Future<Object?> Function() run, Map<String, Object?> before) =>
-        onlineWriteGate.runReentrant('playback', run),
-    ownedFields: control
-        ? const <String>{'positionMs', 'playing'}
-        : const <String>{'positionMs'},
-    capture: (CtlCall call) async => <String, Object?>{
-      'status': await _playback(call.body['target']),
-    },
-    record: (CtlCall call, Map<String, Object?> before, Object? result) {
-      final Map<String, Object?> status = _map(before['status']);
-      return OpUndoRecord(
-        payload: <String, Object?>{
-          ...before,
-          'field':
-              control &&
-                  !const <String>{'next', 'prev'}.contains(call.body['action'])
-              ? 'playing'
-              : 'positionMs',
-          'new': <String, Object?>{
-            'positionMs': _map(result)['positionMs'],
-            'playing': _map(result)['playing'],
-          },
-        },
-        before: '${status['positionMs']} ms',
-        after: '${_map(result)['positionMs']} ms',
-      );
-    },
-    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
-      final Map<String, Object?> old = _map(payload['status']);
-      if (old['active'] != true || old['positionMs'] is! num) {
-        return const OpUndoOutcome.failed('nothing was playing');
-      }
-      try {
-        final String target = '${old['kind']}';
-        final Map<String, Object?> now = await _playback(target);
-        if (now['active'] != true || _identity(now) != _identity(old)) {
-          return const OpUndoOutcome.superseded('a different item is playing');
-        }
-        final String field = '${payload['field']}';
-        if (!fields.contains(field) ||
-            _map(payload['new'])[field] != now[field]) {
-          return const OpUndoOutcome.superseded();
-        }
-        if (now[field] == old[field]) return const OpUndoOutcome.done();
-        if (field == 'positionMs') {
-          await kit.callRoute(
-            'POST',
-            '/api/admin/playback/seek',
-            body: <String, Object?>{
-              'target': target,
-              'expected': _playbackGuard(now, field),
-              'seconds': (old['positionMs']! as num) / 1000,
-            },
-          );
-        } else {
-          await kit.callRoute(
-            'POST',
-            '/api/admin/playback/control',
-            body: <String, Object?>{
-              'target': target,
-              'expected': _playbackGuard(now, field),
-              'action': old['playing'] == true ? 'resume' : 'pause',
-            },
-          );
-        }
-        return const OpUndoOutcome.done();
-      } on CtlFailure catch (failure) {
-        return failure.status == 409
-            ? OpUndoOutcome.superseded(failure.message)
-            : _failure(failure);
-      }
-    }, queue: 'playback'),
-  );
-
-  OpUndo playbackRateUndo() => OpUndo(
-    aroundRun: (Future<Object?> Function() run, Map<String, Object?> before) =>
-        onlineWriteGate.runReentrant('playback', run),
-    ownedFields: const <String>{'speed'},
-    capture: (CtlCall call) async => <String, Object?>{
-      'status': await _playback(call.body['target']),
-    },
-    record: (CtlCall call, Map<String, Object?> before, Object? result) =>
-        OpUndoRecord(
-          payload: <String, Object?>{...before, 'new': _map(result)['speed']},
-          before: '${_map(before['status'])['speed']}x',
-          after: '${_map(result)['speed']}x',
-        ),
-    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
-      final Map<String, Object?> old = _map(payload['status']);
-      if (old['active'] != true || old['speed'] is! num) {
-        return const OpUndoOutcome.failed('nothing was playing');
-      }
-      try {
-        final String target = '${old['kind']}';
-        final Map<String, Object?> now = await _playback(target);
-        if (now['active'] != true ||
-            _identity(now) != _identity(old) ||
-            !OpDescribeKit.sameJson(now[fields.single], payload['new'])) {
-          return const OpUndoOutcome.superseded();
-        }
-        await kit.callRoute(
-          'POST',
-          '/api/admin/playback/rate',
-          body: <String, Object?>{
-            'target': target,
-            'rate': old['speed'],
-            'expected': _playbackGuard(now, fields.single),
-          },
-        );
-        return const OpUndoOutcome.done();
-      } on CtlFailure catch (failure) {
-        return failure.status == 409
-            ? OpUndoOutcome.superseded(failure.message)
-            : _failure(failure);
-      }
-    }, queue: 'playback'),
-  );
 }
 
 /// 源偏好看起来是凭据（标题 / 键名带 password / token / 密码…）。

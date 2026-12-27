@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/media/downloads/torrent_download_actions.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -8,7 +9,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.dart';
-import 'package:fushi/src/media/downloads/download_start_result.dart';
+import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
@@ -225,7 +226,7 @@ void main() {
     expect(download, isNot(contains('catch')));
 
     final String actions = File(
-      'lib/src/pages/implementations/download_actions.dart',
+      'lib/src/media/downloads/torrent_download_actions.dart',
     ).readAsStringSync();
     final String enqueue = actions.substring(
       actions.indexOf(

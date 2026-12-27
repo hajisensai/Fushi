@@ -40,7 +40,8 @@
 
 ```
 package.json                      包清单（§3.1）
-series/<sid>.series-cast.json     每个涉及到的系列一份（原文件原样，seriesKey 见 §5）
+series/<sid>.series-cast.json     每个涉及到的系列一份（seriesKey、members 与头像的 book 换成包内 id，§5）
+cast/avatars/a<n>.<png|jpg|jpeg|webp>  各系列用到的角色头像（可选；2026-12-24 之前的包没有，§10）
 volumes/<vid>/
   pages/…                         页图，按 manga.json 里 images[].path 原相对路径
   manga.json                      MokuroPayload 原样
@@ -141,7 +142,8 @@ CLI `fushi tts import-package`（§6）；操作目录 `tts.manga.import-package
    + `registerMangaAudio` 登记。这一步与 `tts import` 共用同一套校验与登记，导出包只是多了
    「先把文件放到规范位置」。
 4. **系列**：`seriesKey` 在本机重建——目标卷所在合集已有系列档案就**合并**（`mergeCastRoster`
-   同名合并别名、声音指派只补本机没设的、用词替换按 `from` 去重追加），没有就以
+   同名合并别名、声音指派只补本机没设的、头像按「角色 × 起点」只补本机没有的、用词替换按
+   `from` 去重追加），没有就以
    `collection:<本机合集 id>` 新建；新导入的卷进合集并按包里 `members` 顺序加入 `members`
    （与现有系列关联规则一致，书 → 系列写 `series-links.json`）。
 5. **声音缺失检查**：导入不需要声音就能播放；只在用户之后要「继续重配 / 单句重生成」时，
@@ -192,11 +194,12 @@ fushi tts import-package <file.fushi-manga-audio> [--as-new] [--yes] [--dry-run]
 
 代码位置：
 
-- 引擎：`packages/fushi_engine/lib/tts/manga_audio/manga_audio_package.dart`（包清单、路径安全、
-  文件摘要、卷匹配、系列合并）；`MangaImporter.importFromMangaJson` 加 `pageSource`（包里解出的
+- 引擎：`packages/fushi_engine/lib/tts/manga_audio/manga_audio_package.dart`（包清单、卷匹配、
+  系列合并）、`lib/utils/archive/media_package.dart`（包内路径安全、文件摘要，与有声书包共用）；`MangaImporter.importFromMangaJson` 加 `pageSource`（包里解出的
   页图是一次性的，按 `disposable` 移入书目录）。
 - App：`fushi/lib/src/media/manga/audio/manga_audio_package_{io,tasks,export,import,page}.dart`
-  （isolate 流式写包 / 解包、进程级后台任务表、导出 / 导入服务、导出 / 导入页）；工作台第 4 步
+  （包清单读写、进程级后台任务表、导出 / 导入服务、导出 / 导入页），zip 流式读写 / 取消 / 逐组
+  校验在通用底层 `fushi/lib/src/media/package/media_package_io.dart`（与有声书包共用）；工作台第 4 步
   「有声漫画包」一节；漫画导入框识别 `.fushi-manga-audio`（`ImportCarrier.mangaAudioPackage`）后
   转交导入页。
 - 路由：`fushi/lib/src/ops/ctl_tts_package_routes.dart`（`POST /api/admin/tts/manga-packages/export`、
@@ -224,3 +227,26 @@ fushi tts import-package <file.fushi-manga-audio> [--as-new] [--yes] [--dry-run]
 
 待定项的取舍（按本稿默认）：扩展名用 `.fushi-manga-audio`；系列合并「本机已设的优先，包里的只补空」，
 不做逐条选择。
+
+## 10. 角色头像（2026-12-24，BUG-6436）
+
+系列档案的 `voices.avatars` 记 `file` / `book` / `section`。此前导出把记录原样写出（带着源设备的
+文件名与 bookKey）却不带图片，导入合并又整个漏掉头像，撤销也不还原它。现在：
+
+- 图片进 `cast/avatars/`，名字重编成 `a1.png`…；记录的 `file` 换成包内名、`book` 换成包内卷 id。
+  本机图片已经丢失或打不开的头像不导出。
+- 从没一起导出的卷起用的头像也带上：`book` 为空，多一项
+  `"origin": { "title": "…", "content": "…" }`。`content` 对漫画是 OCR 内容签名（没有识别块时不写），
+  对 EPUB 是书脊各章路径与字节的摘要。包里有、但这次没导入成的卷，导入后同样这样记。
+- 带 `origin` 的头像留在档案里但不参与选择（`castAvatarAt` 跳过）。那一卷进了同一个系列后对上：
+  书名一致，且两边都有 `content` 时也要一致。时机是导入这个包时，以及制作台 / 全屏歌词读系列
+  各卷时（`loadTtsCastVolumes`），所以那一卷从哪个入口进书库都行。用户也可以在制作台直接改起点。
+- 导入时图片另起文件名。包内名只认 `a<n>` 加上面四种扩展名，必须能识别为图片、边长不超过 4096、
+  单张不超过 8 MB、最多 4096 张、合计不超过 512 MB；不合格的图片连同记录一起丢掉。
+- 只有合并后真正用到的图片才落盘，先图片后档案；档案没存成就删掉图片。新文件名记进撤销日志的
+  `avatarFiles`，撤销后不再被引用的删掉。
+- 包版本仍是 1：旧版 app 读新包会忽略头像和多出来的目录；旧包没有图片，它的头像记录不写进本机。
+
+换写 / 合并 / 对卷的纯逻辑在 `packages/fushi_engine/lib/tts/cast/cast_avatar_package.dart` 与
+`cast_avatar.dart`，落盘在 `fushi/lib/src/media/audiobook/tts/cast/cast_avatar_package.dart` 与
+`cast_avatar_origins.dart`。

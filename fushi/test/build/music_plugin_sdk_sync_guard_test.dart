@@ -164,7 +164,7 @@ void main() {
     );
     expect(
       jsList('APP_URL_SCHEMES'),
-      dartSet('$plugin/plugin_source.dart', 'kMusicPluginAppSchemes'),
+      dartSet('${plugin}_client/plugin_source.dart', 'kMusicPluginAppSchemes'),
     );
   });
 }

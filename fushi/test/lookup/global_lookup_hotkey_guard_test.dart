@@ -83,7 +83,7 @@ void main() {
 
   group('hotkey_manager init unregisterAll is on the unconditional path', () {
     late String main;
-    setUpAll(() => main = read('lib/main.dart'));
+    setUpAll(() => main = read('lib/app_main.dart'));
 
     test('main.dart calls hotKeyManager.unregisterAll() on startup', () {
       expect(

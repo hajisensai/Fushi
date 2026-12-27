@@ -5,6 +5,7 @@
 /// 只存在于测试目录，`lib` 里没有对应的入口。
 library;
 
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:fushi_engine/foundation/host_slot.dart';
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart'
     show DiscCollectionReadyHook;

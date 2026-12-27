@@ -255,7 +255,7 @@ void main() {
       expect(advanced.stageProgress, 0.25);
       expect(advanced.attemptCount, 0, reason: '成功推进到新阶段后，应重置该阶段的错误重试预算');
       expect(advanced.claimedBy, isNull);
-      expect(advanced.nextAttemptAt, 22);
+      expect(advanced.nextAttemptAt, isNull, reason: '立即可领下一阶段');
       expect(
         await db.findVideoDownloadJobByFingerprintAndTorrentHash(
           advanced.fingerprint,

@@ -20,6 +20,8 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.d
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
+    show FushiSlider;
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock;
@@ -267,7 +269,7 @@ void main() {
               tunings: const <String, Map<String, Object?>>{},
               fontScale: 1,
               onExit: () {},
-              onPickStyle: () {},
+              onOpenSettings: () {},
               backgroundId: backgroundId,
               theme: theme,
             ),
@@ -323,79 +325,69 @@ void main() {
   });
 
   group('通用参数面板', () {
-    Future<List<Map<String, Object?>?>> pumpPanel(
+    /// 返回面板交出来的每一次落库值（改了立即交，没有「确定」）。
+    Future<List<Map<String, Object?>>> pumpPanel(
       WidgetTester tester, {
       Map<String, Object?> stored = const <String, Object?>{},
       List<LyricVisualizerTuningPreset> presets =
           const <LyricVisualizerTuningPreset>[],
     }) async {
-      final List<Map<String, Object?>?> results = <Map<String, Object?>?>[];
-      await tester.binding.setSurfaceSize(const Size(800, 1400));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (BuildContext ctx) => Scaffold(
-              body: Center(
-                child: GestureDetector(
-                  key: const ValueKey<String>('open'),
-                  onTap: () async {
-                    results.add(
-                      await Navigator.of(ctx).push(
-                        MaterialPageRoute<Map<String, Object?>>(
-                          builder: (_) => Scaffold(
-                            body: LyricVisualizerTuningPanel.specs(
-                              title: _l,
-                              specs: _specs,
-                              stored: stored,
-                              presets: presets,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                  child: const Text('open'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.byKey(const ValueKey<String>('open')));
-      await tester.pumpAndSettle();
-      return results;
-    }
-
-    testWidgets('带预览时每项参数一动预览就按工作值重画', (WidgetTester tester) async {
-      final List<Map<String, Object?>> seen = <Map<String, Object?>>[];
+      final List<Map<String, Object?>> results = <Map<String, Object?>>[];
       await tester.binding.setSurfaceSize(const Size(800, 1400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: LyricVisualizerTuningPanel.specs(
-              title: _l,
-              specs: _specs,
-              stored: const <String, Object?>{},
-              preview: (BuildContext context, Map<String, Object?> values) {
-                seen.add(Map<String, Object?>.of(values));
-                return const SizedBox.expand();
-              },
+            body: SingleChildScrollView(
+              child: LyricVisualizerTuningPanel.specs(
+                title: _l,
+                specs: _specs,
+                stored: stored,
+                presets: presets,
+                onChanged: results.add,
+              ),
             ),
           ),
         ),
       );
-      expect(
-        find.byKey(const ValueKey<String>('music_visualizer_tuning_preview')),
-        findsOneWidget,
-      );
-      expect(seen.last, isEmpty);
+      await tester.pumpAndSettle();
+      return results;
+    }
+
+    testWidgets('开关一动立即交出去；恢复默认交空表', (WidgetTester tester) async {
+      final List<Map<String, Object?>> results = await pumpPanel(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('music_visualizer_tuning_show')),
       );
+      expect(results, <Map<String, Object?>>[
+        <String, Object?>{'show': false},
+      ]);
       await tester.pumpAndSettle();
-      expect(seen.last, <String, Object?>{'show': false});
+      await tester.tap(
+        find.byKey(const ValueKey<String>('music_visualizer_tuning_reset')),
+      );
+      expect(results.last, isEmpty);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('连续输入合并落库；没等到就关掉面板，最后一个值也补交', (WidgetTester tester) async {
+      final List<Map<String, Object?>> results = await pumpPanel(tester);
+      final FushiSlider slider = tester.widget<FushiSlider>(
+        find.byKey(const ValueKey<String>('music_visualizer_tuning_size')),
+      );
+      final double a = slider.min;
+      final double b = slider.max;
+      slider.onChanged!(a);
+      slider.onChanged!(b);
+      expect(results, isEmpty);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(results, <Map<String, Object?>>[
+        <String, Object?>{'size': b},
+      ]);
+      slider.onChanged!(a);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(results, hasLength(2));
+      expect(results.last, <String, Object?>{'size': a});
     });
 
     testWidgets('条件显隐', (WidgetTester tester) async {
@@ -433,7 +425,7 @@ void main() {
     });
 
     testWidgets('颜色十六进制 + 文本落库只存改动项', (WidgetTester tester) async {
-      final List<Map<String, Object?>?> results = await pumpPanel(tester);
+      final List<Map<String, Object?>> results = await pumpPanel(tester);
       await tester.tap(find.text('Advanced'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Deeper'));
@@ -455,18 +447,15 @@ void main() {
         'abc',
       );
       await tester.pump();
-      await tester.tap(
-        find.byKey(const ValueKey<String>('music_visualizer_tuning_done')),
-      );
-      await tester.pumpAndSettle();
-      expect(results.single, <String, Object?>{
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(results.last, <String, Object?>{
         'tint': 0xFFFF0000,
         'title': 'abc',
       });
     });
 
     testWidgets('预设一键套用', (WidgetTester tester) async {
-      final List<Map<String, Object?>?> results = await pumpPanel(
+      final List<Map<String, Object?>> results = await pumpPanel(
         tester,
         presets: const <LyricVisualizerTuningPreset>[
           LyricVisualizerTuningPreset(
@@ -480,11 +469,8 @@ void main() {
         find.byKey(const ValueKey<String>('music_visualizer_preset_p1')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey<String>('music_visualizer_tuning_done')),
-      );
-      await tester.pumpAndSettle();
-      expect(results.single, <String, Object?>{'show': false, 'size': 0.9});
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(results.last, <String, Object?>{'show': false, 'size': 0.9});
     });
 
     test('预设的保留项取用户当前值，其余照预设；没给当前值时取默认', () {
@@ -504,7 +490,7 @@ void main() {
     });
 
     testWidgets('面板套带保留项的预设：保留项不被覆盖', (WidgetTester tester) async {
-      final List<Map<String, Object?>?> results = await pumpPanel(
+      final List<Map<String, Object?>> results = await pumpPanel(
         tester,
         stored: const <String, Object?>{'show': false},
         presets: const <LyricVisualizerTuningPreset>[
@@ -520,11 +506,8 @@ void main() {
         find.byKey(const ValueKey<String>('music_visualizer_preset_p1')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey<String>('music_visualizer_tuning_done')),
-      );
-      await tester.pumpAndSettle();
-      expect(results.single, <String, Object?>{'show': false, 'size': 0.9});
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(results.last, <String, Object?>{'show': false, 'size': 0.9});
     });
   });
 
@@ -637,6 +620,7 @@ void main() {
               title: _l,
               specs: specs,
               stored: const <String, Object?>{},
+              onChanged: (_) {},
               assetStore: () async => store,
             ),
           ),

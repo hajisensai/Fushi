@@ -94,7 +94,7 @@ void main() {
     expect(gate, lessThan(overlay), reason: '开关判断要在任何绘制之前');
 
     for (final String entry in <String>[
-      'lib/main.dart',
+      'lib/app_main.dart',
       'lib/popup_main.dart',
     ]) {
       expect(

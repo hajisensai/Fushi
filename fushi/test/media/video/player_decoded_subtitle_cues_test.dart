@@ -344,7 +344,12 @@ void main() {
       expect(h.contains("_getMpvProperty('secondary-sub-end')"), isTrue);
       expect(h.contains("_getMpvProperty('secondary-sub-text')"), isTrue);
       expect(h.contains("_getMpvProperty('sub-text')"), isFalse);
-      expect(h.contains('mergePlayerDecodedCue(_secondaryCues, cue)'), isTrue);
+      expect(
+        RegExp(
+          r'mergePlayerDecodedCue\(\s*_chosenSecondaryCues,\s*cue,?\s*\)',
+        ).hasMatch(h),
+        isTrue,
+      );
     });
 
     test('换副字幕源 / 关副字幕 / 换片 / 销毁都结束副轨回流', () {

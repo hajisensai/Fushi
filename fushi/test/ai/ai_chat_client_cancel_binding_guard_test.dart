@@ -187,7 +187,8 @@ const Map<String, String> _pendingBinding = <String, String>{
   'packages/fushi_engine/lib/ai/ai_video_placement_assistant.dart::PreferencesAiVideoPlacementAdvisor.judge':
       '由库管家调用（同上）；现状：只在请求之间生效',
   'packages/fushi_engine/lib/media/video/subtitle/video_subtitle_backfill.dart::aiSubtitleBackfillReorder':
-      '补字幕任务可取消，但重排闭包的签名不带取消；现状：重排请求跑完才看取消',
+      '补字幕任务可取消，但重排闭包的签名不带取消；现状：关库时即时（经后台库工作的'
+      '取消信号 close()），任务自己的取消仍要等重排请求跑完',
   'packages/fushi_engine/lib/ocr/manga_ai_ocr_refiner.dart::MangaAiOcrRefiner.new':
       '已即时：实例自己的 cancel() 关掉共享客户端；待改成同一机制（工厂换成 '
       'AiCancellableClientFactory，测试里约 27 处注入点要跟着改）',

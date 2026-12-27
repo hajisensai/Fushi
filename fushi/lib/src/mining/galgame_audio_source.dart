@@ -1575,7 +1575,9 @@ class EngineHookGalAudioSource implements GalAudioSource {
     Duration readyTimeout = const Duration(seconds: 30),
     Duration pollInterval = const Duration(milliseconds: 200),
     Duration nativeLoopbackPolicyTimeout = const Duration(seconds: 5),
-  }) : _channel = channel ?? FushiChannels.voiceHook,
+    bool? voiceDumpSupported,
+  }) : _voiceDumpSupported = voiceDumpSupported ?? Platform.isWindows,
+       _channel = channel ?? FushiChannels.voiceHook,
        _processStarter = processStarter ?? _startGalHookProcess,
        _capabilitiesProbe = capabilitiesProbe ?? _probeGalHookCapabilities,
        _processOutputSink = processOutputSink ?? _logGalHookProcessOutput,
@@ -1586,6 +1588,10 @@ class EngineHookGalAudioSource implements GalAudioSource {
        _pollInterval = pollInterval,
        _nativeLoopbackPolicyTimeout = nativeLoopbackPolicyTimeout,
        _nativeLoopbackPolicy = nativeLoopbackPolicy;
+
+  /// 本机有没有 hook 落盘的语音目录（只有 Windows 上跑得了 hook DLL）。没有就不找、不
+  /// 写、不清理。目录里的配对 / 落盘 / 清理逻辑与系统无关，测试传 true 在任何机器上验。
+  final bool _voiceDumpSupported;
 
   /// **attach 模式**目标游戏进程 PID（注入对象）。仅 [launchExe] 为空时用；<=0 且无
   /// [launchExe] 视为无目标 -> 源不可用。
@@ -2682,7 +2688,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     int? textEventId,
     bool allowLatestSessionFallback = true,
   }) {
-    if (!Platform.isWindows) return const <File>[];
+    if (!_voiceDumpSupported) return const <File>[];
     _voiceDumpIndex.requestFreshness();
     final GalVoiceDumpSnapshot snapshot = _voiceDumpIndex.snapshot;
     if (_voicePairingCacheRevision != snapshot.revision) {
@@ -2819,7 +2825,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     int textTsMs, {
     required int textEventId,
   }) {
-    if (!Platform.isWindows) return null;
+    if (!_voiceDumpSupported) return null;
     _voiceDumpIndex.requestFreshness();
     final List<String> names = _voiceDumpIndex.findEventOwnedResourceNames(
       textTsMs: textTsMs,
@@ -2829,7 +2835,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
   }
 
   File? _voiceFileForResourceId(String resourceId) {
-    if (!Platform.isWindows ||
+    if (!_voiceDumpSupported ||
         resourceId.isEmpty ||
         _fileBaseName(resourceId) != resourceId) {
       return null;
@@ -2884,7 +2890,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     String? resourceId,
     bool allowLatestSessionFallback = true,
   }) async {
-    if (Platform.isWindows) {
+    if (_voiceDumpSupported) {
       _voiceDumpIndex.requestFreshness();
       await _voiceDumpIndex.synchronize();
     }
@@ -2918,7 +2924,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     int keepNewest = 5000,
     Duration maxAge = const Duration(hours: 24),
   }) async {
-    if (!Platform.isWindows) {
+    if (!_voiceDumpSupported) {
       return;
     }
     try {
@@ -2970,7 +2976,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     required String fileName,
     required Uint8List bytes,
   }) async {
-    if (!Platform.isWindows ||
+    if (!_voiceDumpSupported ||
         fileName.isEmpty ||
         _fileBaseName(fileName) != fileName ||
         parseGalVoiceResourceName(fileName)?.domVoiceGroup == null) {

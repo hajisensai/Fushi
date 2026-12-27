@@ -7,17 +7,9 @@ import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi/src/utils/net/transient_fetch_retry.dart';
-
-/// 在线漫画封面磁盘缓存保留天数的偏好边界（`manga_cover_cache_max_age_days`）。
-///
-/// 用户诉求是「缓存失效时间拉长」（BUG-2450）：封面几乎不变，旧默认 30 天让常翻的
-/// 源每月整批重下一遍。默认 180 天；下限 30 天保住「封面真换了也能在一个月内跟上」，
-/// 上限 360 天配合 512 条 / 64 MB 的容量整理，条目不会真的永驻。
-const int kMangaCoverCacheMinDays = 30;
-const int kMangaCoverCacheMaxDays = 360;
-const int kMangaCoverCacheDefaultMaxAgeDays = 180;
+import 'package:fushi/src/media/manga/manga_online_defaults.dart';
 
 /// Mihon 在线漫画封面的可丢弃磁盘缓存。
 ///

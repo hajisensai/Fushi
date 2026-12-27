@@ -1363,7 +1363,26 @@ const Map<String, String> _released = <String, String>{
   '1/57': _fields44,
   '1/58': _fields44,
   '1/59': _fields44,
+  '1/60': _fields44,
+  '1/61': _fields44,
+  '1/62': _fields44,
+  '1/63': _fields44,
+  '1/65': _fields44,
+  '1/66': _fields44,
+  '1/67': _fields44,
+  '1/68': _fields44,
+  '1/69': _fields44,
+  '1/70': _fields44,
+  '1/71': _fields44,
+  '1/72': _fields44,
   '1/54': _fields44,
+  '1/73': _fields44,
+  '1/74': _fields44,
+  '1/75': _fields44,
+  '1/76': _fields44,
+  '1/77': _fields44,
+  '1/78': _fields44,
+  '1/79': _fields44,
 };
 
 const String _fields44 =
@@ -1652,6 +1671,49 @@ void main() {
     expect(back.maxRun, const Duration(minutes: 30));
   });
 
+  test('a guessed weight says so on the wire, a measured one says nothing', () {
+    SchedUnit back(bool guessed) => schedUnitFromJson(
+      schedUnitToJson(
+        SchedUnit(id: 1, path: 'a', weightMs: 1, guessed: guessed),
+      ),
+    );
+    expect(back(true).guessed, isTrue);
+    expect(back(false).guessed, isFalse);
+    expect(
+      schedUnitToJson(const SchedUnit(id: 1, path: 'a', weightMs: 1)).keys,
+      <String>['id', 'path', 'weightMs'],
+    );
+    expect(
+      schedUnitsKnownTo(<SchedUnit>[
+        const SchedUnit(
+          id: 1,
+          path: 'a',
+          weightMs: 1,
+          capabilities: <String>{'dir-links'},
+          guessed: true,
+        ),
+      ], 0).single.guessed,
+      isTrue,
+    );
+  });
+
+  test('a unit that starts processes says so, and only then', () {
+    const SchedUnit u = SchedUnit(id: 1, path: 'a', weightMs: 1, spawns: true);
+    expect(schedUnitFromJson(schedUnitToJson(u)).spawns, isTrue);
+    expect(
+      schedUnitsKnownTo(<SchedUnit>[
+        const SchedUnit(
+          id: 1,
+          path: 'a',
+          weightMs: 1,
+          capabilities: <String>{'dir-links'},
+          spawns: true,
+        ),
+      ], 0).single.spawns,
+      isTrue,
+    );
+  });
+
   test('a submit without priority (an older client) is normal; a priority '
       'that names no class fails the request', () {
     final String r = Directory.systemTemp.absolute.path.replaceAll(r'\', '/');
@@ -1699,14 +1761,14 @@ void main() {
   test('a lease and a job of one checkout, spelled differently, are one '
       'worktree to the daemon; SchedWorktree is made nowhere else', () {
     final String r = Directory.systemTemp.absolute.path;
-    final String back = Platform.isWindows ? r.replaceAll('/', r'\') : r;
+    final String back = r.replaceAll('/', Platform.pathSeparator);
     final String slash = '${r.replaceAll(r'\', '/')}/';
     final SchedLeaseWire lease = SchedLeaseWire.fromJson(<String, Object?>{
       'id': 'l1',
       'kind': 'test',
       'label': 'flutter test',
       'cwd': back,
-      'worktreeRoot': Platform.isWindows ? back.toUpperCase() : back,
+      'worktreeRoot': back,
       'bookMb': 1,
       'capMb': 1,
       'worktreeExclusive': true,

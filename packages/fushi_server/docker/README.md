@@ -68,10 +68,27 @@ downloads, WebUI) in a container. Commands below run from this directory
 
 ## Updating
 
+Source build:
+
 ```bash
 git pull
 docker compose up -d --build
 ```
+
+Release bundle:
+
+```bash
+git pull
+docker compose -f docker-compose.bundle.yml build --no-cache
+docker compose -f docker-compose.bundle.yml up -d
+```
+
+`up -d --build` alone is not enough here: Docker cannot tell that a newer
+release exists and reuses the cached download, so the container stays on the old
+version without any message. Setting `FUSHI_SERVER_TAG` to the new release, or
+putting its tarball in `dist/`, also works; then `up -d --build` is enough.
+
+Prebuilt image: `docker compose pull fushi-server`, then `docker compose up -d`.
 
 The database schema only moves forward: once a newer server has opened your
 data, an older image refuses it. Back up first (copy `FUSHI_CONFIG_DIR` with the
@@ -120,7 +137,10 @@ so there is no arm64 image (Raspberry Pi, ARM NAS) yet.
 - **Host networking** (Linux hosts only): uncomment `network_mode: host` in
   `docker-compose.yml` and remove `ports:`. Still no mDNS; pair by address.
 - **CLI.** Any server command runs inside the container as `PUID`:
-  `docker compose exec fushi-server fushi_server ctl status`.
+  `docker compose exec fushi-server fushi_server ctl status`. It uses
+  `/config/fushi_server.yaml` unless you pass `-c`. Relative paths mean the
+  directory you run it in: `docker compose exec -w /media fushi-server
+  fushi_server ctl lib add ./anime` adds `/media/anime`.
 
 ## NAS
 
@@ -145,6 +165,7 @@ bundle or a prebuilt image is lighter.
 
 | Symptom | Fix |
 |---|---|
+| Release-bundle container still runs the old version after `up -d --build` | Docker reused the cached download. Rebuild with `--no-cache`, see [Updating](#updating). |
 | `port is already allocated` | Another program (often a desktop Fushi) uses 38765 / 38780. Set `FUSHI_SYNC_PORT` / `FUSHI_WEBUI_PORT` and pair with the new port. |
 | `/config is not writable by uid …` | The config folder belongs to another user (often root, when Docker created it). Run `sudo chown -R <PUID>:<PGID> <config folder>`, or set `PUID`/`PGID` in `.env` to the folder's owner, then `docker compose up -d`. |
 | Container `unhealthy` | `docker compose logs fushi-server`. The health check calls `https://127.0.0.1:38765/api/ping` inside the container. |

@@ -2,11 +2,12 @@ import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/commands/music_import_commands.dart';
+import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
 
 /// `fushi_cli music …`：音乐库：列表 / 刮削 / 指定录音 / 歌单 / 播放（app 侧路由见 `fushi/lib/src/ops/ctl_music_routes.dart`）。
 ///
 /// 音乐扫描根也在这里（`sources` / `source-add` / `source-rm` / `scan`）：`library`
-/// 组的来源命令刻意不认 music。歌单只读（app 没有歌单编辑）。
+/// 组的来源命令刻意不认 music。歌单能列、能排序（`playlist-sort`）；改内容在 app 里做。
 const List<CtlCommandGroup> musicCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
     name: 'music',
@@ -59,8 +60,17 @@ const List<CtlCommandGroup> musicCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'playlists',
-        summary: '列出歌单（只读）',
+        summary: '列出歌单（按 app 里选的排序）',
         build: _buildPlaylists,
+        render: _renderPlaylists,
+      ),
+      CtlCommandSpec(
+        name: 'playlist-sort',
+        summary: '歌单列表按什么排：name / created / updated / manual；--order 直接给手动次序',
+        usage: '[name|created|updated|manual]',
+        configure: _configurePlaylistSort,
+        op: MusicPlaylistOps.setOrder,
+        call: _callPlaylistSort,
         render: _renderPlaylists,
       ),
       CtlCommandSpec(
@@ -216,6 +226,26 @@ CtlRequestSpec _buildTrack(CtlCommandContext c) =>
 
 CtlRequestSpec _buildPlaylists(CtlCommandContext c) =>
     const CtlRequestSpec.get('$_root/playlists');
+
+void _configurePlaylistSort(ArgParser parser) =>
+    parser.addMultiOption('order', help: '歌单 uid，按想要的先后给（可重复 / 逗号分隔）；没列到的排在后面');
+
+CtlOpCall _callPlaylistSort(CtlCommandContext c) {
+  final List<String> order = c.multiOption('order');
+  final String? sort = c.optionalPositional(0);
+  if (sort == null && order.isEmpty) {
+    throw const CtlUsageError(
+      '给一种排序（name / created / updated / manual）或 --order',
+    );
+  }
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      MusicPlaylistOps.sort.name: ?sort,
+      if (order.isNotEmpty) MusicPlaylistOps.order.name: order,
+    },
+  );
+}
 
 final RegExp _mbid = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',

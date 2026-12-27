@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi/src/mining/card_type_label.dart';
+import 'package:fushi/src/mining/popup_mining_scheme_summary.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
@@ -48,6 +50,7 @@ class PopupHeaderButtonsList extends StatefulWidget {
     required this.prefs,
     required this.onChanged,
     required this.loadSchemeTarget,
+    this.loadSchemeDecks,
     super.key,
   });
 
@@ -60,6 +63,13 @@ class PopupHeaderButtonsList extends StatefulWidget {
   /// 按当前「卡落进哪」读制卡方案编辑器的落点（Anki / 本机复习）。null = 落点读不出来、调用方已经提示过
   /// 原因（复习库在换代途中，BUG-6357），不开编辑器。
   final Future<PopupMiningSchemeTarget?> Function() loadSchemeTarget;
+
+  /// 问每颗制卡按钮（槽位）的卡此刻写进哪个牌组（行说明里的牌组名）。null = 不问，跟随设置的
+  /// 按钮只写「跟随设置」。
+  final Future<Map<String, PopupMiningSchemeDeck>> Function(
+    PopupHeaderButtonsConfig config,
+  )?
+  loadSchemeDecks;
 
   @override
   State<PopupHeaderButtonsList> createState() => _PopupHeaderButtonsListState();
@@ -118,6 +128,53 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
 
   PopupHeaderButtonsConfig get _config =>
       _pending ?? widget.prefs.popupHeaderButtons;
+
+  /// 上次问到的牌组（槽位 → 牌组）；没问到的按钮照它自己写的显示。
+  Map<String, PopupMiningSchemeDeck> _decks =
+      const <String, PopupMiningSchemeDeck>{};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_reloadDecks());
+  }
+
+  @override
+  void didUpdateWidget(PopupHeaderButtonsList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    unawaited(_reloadDecks());
+  }
+
+  int _decksGeneration = 0;
+
+  Future<void> _reloadDecks() async {
+    final Future<Map<String, PopupMiningSchemeDeck>> Function(
+      PopupHeaderButtonsConfig,
+    )?
+    load = widget.loadSchemeDecks;
+    if (load == null) return;
+    final int generation = ++_decksGeneration;
+    final Map<String, PopupMiningSchemeDeck> decks;
+    try {
+      decks = await load(widget.prefs.popupHeaderButtons);
+    } on Exception catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'settings',
+          context: ErrorDescription('while reading the mining button decks'),
+        ),
+      );
+      return;
+    }
+    if (!mounted ||
+        generation != _decksGeneration ||
+        mapEquals(decks, _decks)) {
+      return;
+    }
+    setState(() => _decks = decks);
+  }
 
   Future<void> _save(PopupHeaderButtonsConfig next) async {
     setState(() => _pending = next);
@@ -348,16 +405,10 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
     );
   }
 
-  String _schemeSummary(PopupMiningScheme s) => <String>[
-    t.popup_mining_scheme_subtitle,
-    if (s.deckName != null) s.deckName!,
-    if (s.noteTypeName != null) s.noteTypeName!,
-    if (s.cardType != null) cardTypeLabel(s.cardType!),
-    if (s.fieldTemplates.isNotEmpty)
-      t.popup_mining_scheme_summary_fields(count: s.fieldTemplates.length),
-    if (s.omitAudio) t.popup_mining_scheme_omit_audio,
-    if (s.omitImage) t.popup_mining_scheme_omit_image,
-  ].join(' · ');
+  String _schemeSummary(PopupMiningScheme s) => popupMiningSchemeLine(
+    s,
+    _decks[s.slot] ?? PopupMiningSchemeDeck.unresolved(s),
+  );
 }
 
 /// 制卡方案编辑器里的一个字段：方案按 [name] 记模板，[template] 是不覆盖时继承的模板。
@@ -502,6 +553,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
   late String _cardType = widget.existing?.cardType?.wire ?? '';
   late bool _omitAudio = widget.existing?.omitAudio ?? false;
   late bool _omitImage = widget.existing?.omitImage ?? false;
+  late bool _openAdvanced = widget.existing?.openAdvanced ?? false;
 
   bool _customLabel = false;
 
@@ -590,6 +642,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
         cardType: CardType.tryParse(_cardType),
         omitAudio: _omitAudio,
         omitImage: _omitImage,
+        openAdvanced: _openAdvanced,
       ),
     );
   }
@@ -667,6 +720,14 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
             title: Text(t.popup_mining_scheme_omit_image),
             value: _omitImage,
             onChanged: (bool v) => setState(() => _omitImage = v),
+          ),
+          FushiSwitchListTile(
+            key: const ValueKey<String>('popup-mining-scheme-open-advanced'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(t.popup_mining_scheme_open_advanced),
+            subtitle: Text(t.popup_mining_scheme_open_advanced_hint),
+            value: _openAdvanced,
+            onChanged: (bool v) => setState(() => _openAdvanced = v),
           ),
           const SizedBox(height: 8),
           Text(t.popup_mining_scheme_fields, style: text.labelLarge),

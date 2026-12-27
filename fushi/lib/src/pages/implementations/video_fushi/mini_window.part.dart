@@ -127,6 +127,7 @@ extension _VideoMiniWindow on _VideoFushiPageState {
   /// 进小窗。桌面走主窗变形，移动端走系统画中画。
   Future<void> _enterVideoMiniWindow() async {
     if (_inMiniWindow || !_miniWindowAvailable) return;
+    _subtitleBrowser.close();
     final double aspectRatio = _miniWindowAspectRatio();
     if (isDesktopPlatform) {
       // 小窗与全屏互斥：[DesktopMiniWindowMode.enter] 内部会先退全屏（它持有那条

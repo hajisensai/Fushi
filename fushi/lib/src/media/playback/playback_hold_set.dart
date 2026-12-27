@@ -36,6 +36,9 @@ enum PlaybackHoldReason {
   /// 字级选词光标会话。
   caret,
 
+  /// 全屏字幕浏览器（从开始拉起到收起）。
+  subtitleBrowser,
+
   /// 应用进后台。
   background,
 

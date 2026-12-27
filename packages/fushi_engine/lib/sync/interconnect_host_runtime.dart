@@ -99,10 +99,13 @@ Future<bool> revokeInterconnectPairedPeer(
     );
     final int deleted = await db.revokePairedPeer(peerId);
     if (deleted > 0 && !peerId.startsWith(kFushiLegacyPeerIdPrefix)) {
+      // 没有钥匙就没有可核对的身份：不留退役记录，否则这台设备再也证明不了自己、永远配不回来。
       final String? key = (await owners.deviceKeyFingerprints())[peerId];
-      final Map<String, String> records = await owners.retiredDeviceKeys();
-      records[peerId] = key ?? '';
-      await owners.saveRetiredDeviceKeys(records);
+      if (key != null) {
+        final Map<String, String> records = await owners.retiredDeviceKeys();
+        records[peerId] = key;
+        await owners.saveRetiredDeviceKeys(records);
+      }
     }
     await owners.forgetPeer(peerId);
     return deleted > 0;

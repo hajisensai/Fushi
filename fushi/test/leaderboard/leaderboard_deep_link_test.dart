@@ -104,7 +104,7 @@ void main() {
     });
 
     test('main.dart routes the link from every desktop / mobile entry', () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = File('lib/app_main.dart').readAsStringSync();
       // 所有入口（argv 冷启动、单实例转交 Win / Linux、Android / iOS / macOS 的
       // handleIncomingUrl）都只经 FushiIncomingLink.classify 认；排行榜链接由它分类成
       // LeaderboardIncomingLink，main 不再自己解析。

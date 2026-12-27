@@ -1318,14 +1318,14 @@ void main() {
     test('发现域装配：nyaa.si 源按当前偏好现读过滤三态', () {
       // 按空白归一后比：断行随格式化变，不是装配变了。
       final String source = File(
-        'lib/src/models/discovery_host.dart',
+        'lib/src/restricted/full/discovery_install.dart',
       ).readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
       expect(
         source.contains('qualityFilter: () => NyaaQualityFilter.fromIndex('),
         isTrue,
         reason: '偏好可随时改而源实例常驻，必须按次读，不能构造时定死',
       );
-      expect(source.contains('_prefs.discoveryNyaaQualityFilter'), isTrue);
+      expect(source.contains('prefs.discoveryNyaaQualityFilter'), isTrue);
     });
   });
 }

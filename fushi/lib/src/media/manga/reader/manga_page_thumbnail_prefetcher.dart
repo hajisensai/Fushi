@@ -16,8 +16,8 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
+import 'package:fushi/src/media/manga/reader/online_manga_reader_session.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_page_grid.dart';
 
 /// 同一页在一次面板里最多试几次。

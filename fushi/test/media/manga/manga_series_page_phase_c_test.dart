@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,10 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
-import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart';
-import 'package:fushi/src/pages/implementations/browse_page.dart'
-    show BrowseNavigationRequest, BrowseTab, externalBrowseRequest;
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/manga_download_tasks_section.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show FushiDialogAction;
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
@@ -1193,7 +1192,7 @@ void main() {
       );
       await _settle(tester);
 
-      // 旧一轮这时才落地。刷新是串行合并的（CoalescedRefresh）：暂停全部请求的
+      // 旧一轮这时才落地。刷新是串行合并的（CoalescedAsyncRunner）：暂停全部请求的
       // 那一轮排在旧一轮之后补跑，最终必须停在暂停态。
       release.complete();
       await _pumpUntil(

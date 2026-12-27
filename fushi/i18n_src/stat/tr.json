@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "Seçilen aralık",
   "stat_reading_speed": "Okuma hızı",
+  "stat_reading_speed_basis": "Yalnızca okuma · $chars / $time",
   "stat_recent_active": "Aktif günler (7g)",
   "stat_refresh": "Yenile",
   "stat_session_delete": "Oturumu sil",

@@ -160,6 +160,57 @@ void main() {
     );
   });
 
+  test('官网的更新清单：包镜像成功之后才换，两条 workflow 对上限一致', () {
+    String yaml(String name) =>
+        File('../.github/workflows/$name').readAsStringSync();
+    final String mirror = yaml('mirror-releases.yml');
+    final String official = yaml('publish-official-manifest.yml');
+    final String publisher = File(
+      '../tool/publish_official_manifest.mjs',
+    ).readAsStringSync();
+
+    final String job = _jobs(mirror)['official-manifest']!;
+    expect(job, contains('\n    needs: mirror\n'));
+    expect(job, contains("needs.mirror.outputs.upload == 'success'"));
+    expect(job, contains('gh workflow run publish-official-manifest.yml'));
+    expect(job, contains('actions: write'));
+    expect(job, contains('-f channel=stable'));
+    expect(mirror, contains(r'upload: ${{ steps.upload.outcome }}'));
+    expect(
+      _step(mirror, 'Upload assets and commit ledger'),
+      contains('id: upload'),
+    );
+
+    // 清单只有一个写入者，按通道串行、读分支最新提交，并发发布才不会旧盖新。
+    expect(
+      official,
+      contains(r'group: official-update-manifest-${{ inputs.channel }}'),
+    );
+    expect(official, contains('cancel-in-progress: false'));
+    expect(official, contains('origin update-manifest'));
+    expect(
+      mirror,
+      isNot(contains('releases/update-manifest/')),
+      reason: '清单只由 publish_official_manifest.mjs 写',
+    );
+
+    String limit(String text) =>
+        RegExp(r"MAX_ASSET_MB: '(\d+)'").firstMatch(text)!.group(1)!;
+    expect(limit(official), limit(mirror));
+    expect(
+      RegExp(r'BUCKET: (\S+)').firstMatch(official)!.group(1),
+      RegExp(r'BUCKET: (\S+)').firstMatch(mirror)!.group(1),
+    );
+
+    // 发布端写的 R2 键就是客户端请求的那个：Worker 把 /releases/v/<tag>/<name> 映射到
+    // releases/<tag>/<name>。
+    expect(publisher, contains("KEY_PREFIX = 'releases/update-manifest/'"));
+    expect(
+      File('lib/src/utils/misc/update_checker_net.dart').readAsStringSync(),
+      contains("kOfficialManifestTag = 'update-manifest'"),
+    );
+  });
+
   test('调用 publish_update_manifest.sh 的发布 job 必须有 actions: write', () {
     // 唤醒镜像走 `gh workflow run`，GitHub 要 token 带 actions: write。发布 job 都是
     // job 级显式 `permissions:`，没列出的 scope 一律置 none——只写 contents: write

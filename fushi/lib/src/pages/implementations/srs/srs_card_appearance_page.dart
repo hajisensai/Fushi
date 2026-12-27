@@ -559,6 +559,7 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
       back: mine ? _mine!.fushiCardBack : _sampleNativeCard?.back,
       fields: mine ? _mine!.fields : srsSampleCardFields(),
       definitionsHtml: defs,
+      nsfw: mine && _mine!.nsfw,
     );
   }
 

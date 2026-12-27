@@ -44,14 +44,21 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
       'media_sources row id (database primary key)',
   'lib/src/ops/ctl_library_entries.dart#LibraryCtlImportResult.jobId':
       'persisted transcribe import queue job id',
-  // WebUI 内容页（#5051）：下载来源的 media_sources 行 id（库里的主键）。
-  '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._downloadSourceId':
-      'media_sources row id (database primary key)',
 };
 
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 角色头像进出导出包：一次导出 / 导入里的对照表，键是书、图片名、包内卷标，不是发的号。
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarExport._origins':
+      'bookKey of a volume not exported together',
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._sources':
+      'image file name in the avatar directory',
+  'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarImport._volumes':
+      'volume label written in the package manifest',
+  // 词典翻阅的分类条：代码里写死的几类专门辞书（漢和 / 古語 / 発音 / 文法 …）的书名判据。
+  'lib/src/pages/implementations/dict_browse/dict_browse_group.dart#DictBrowseGroups._kinds':
+      'static dictionary category id',
   // 归档前批量解析真实路径的结果：键是调用方给的磁盘路径归一后的文本（platformPathKey）。
   '../packages/fushi_engine/lib/storage/real_path_resolver.dart#RealPathResolver._identities':
       'normalized absolute file path (platformPathKey)',
@@ -81,9 +88,18 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'EPUB spine section index assigned by the source book, never a process-issued handle',
   'lib/src/reader/font_file_health.dart#FontFileHealth._cache':
       'canonical file path from the font catalog',
-  // WebUI 内容页（#5051）：media_sources 行按库主键索引。
-  '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._sources':
-      'media_sources rows keyed by their database id',
+  // WebUI 内容页（#5051）：来源归属按 media_sources 的库主键索引。
+  '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._bySource':
+      'content origins keyed by media_sources database id',
+  // 按句存储：编一章时的对照表，键是句子的渲染键 / 声音预设 id，编完就丢。
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuilder._stable':
+      'persisted TTS voice preset ids',
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuild._segments':
+      'content hash of a rendered sentence, stored in the chapter manifest',
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuild._legacy':
+      'content hash of a rendered sentence, stored in the chapter manifest',
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuild._gains':
+      'persisted TTS voice preset ids',
   // 有声书制作台（#5060）：声音预设 id（持久化的设置值）→ 该预设支持的演出指令。
   'lib/src/media/audiobook/tts/studio/tts_render_keying.dart#TtsRenderKeying._support':
       'persisted TTS voice preset ids',
@@ -122,6 +138,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'media_sources primary key of rows inserted in this import',
   'lib/src/ops/settings_index.dart#settingsIndexVirtuals':
       'static catalog of virtual settings ids',
+  // WebUI 登录会话：随表落盘，重启后同一个键仍指同一个会话。
+  '../packages/fushi_server/lib/src/admin/admin_sessions.dart#AdminSessions._expiry':
+      'HMAC of a random session value, persisted in admin_sessions.json',
   '../packages/fushi_server/lib/src/admin/admin_context.dart#AdminContext._environment':
       'process environment variable names',
   '../packages/fushi_server/lib/src/admin/subtitle_provider_settings.dart#SubtitleProviderSettingsUpdate._writes':
@@ -167,6 +186,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'store directory path',
   'lib/src/media/metadata/book_art_store.dart#BookArtStore._records':
       'persistent book key',
+  'lib/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart#LyricVisualizerAiThemeController._untraced':
+      'persistent track uid (database)',
   'lib/src/media/music/metadata/music_video_auto_match.dart#MusicVideoAutoMatcher._finished':
       'track directory path',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._deviceTracksByArtist':
@@ -257,6 +278,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 有声书与各 host 的对齐记录：键是 `book:<bookKey>` / `srt:<uid>`，整张表存在偏好里。
   'lib/src/sync/remote_audiobook_revision.dart#RemoteAudiobookRevisionTable._byKey':
       'library audiobook key (book:<bookKey> / srt:<uid>), persisted in a preference',
+  // 本次运行里被拒的 SSH 主机密钥，键是用户配置的服务器地址。
+  'lib/src/sync/ssh_connection.dart#_refused':
+      'SSH server host:port from user configuration',
   'lib/src/sync/sync_auto_trigger.dart#_exitChannelReruns': 'sync channel name',
   // 等待令牌是调用方手里的对象身份（Object），只在进程内比较，不出进程。
   'lib/src/sync/sync_task_board.dart#SyncTaskHandle._waits':
@@ -300,7 +324,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'Audiobookshelf server config id (persisted setting)',
   'lib/src/media/audiobook/tts/tts_read_along.dart#TtsReadAlong._slotVoices':
       'voice slot name',
-  'lib/src/media/kavita/kavita_manga_sync.dart#InMemoryKavitaMangaSyncStampStore.stamps':
+  'lib/src/media/kavita/kavita_manga_ledger.dart#InMemoryKavitaMangaSyncStampStore.stamps':
       'Kavita chapter key (remote)',
   'lib/src/media/kavita/kavita_open_books.dart#KavitaOpenBooks._books':
       'persistent book key',
@@ -326,7 +350,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'image request id paired with the sidecar of this run',
   'lib/src/media/manga/mihon/mihon_cover_cache.dart#MihonCoverCache._inFlight':
       'cover url / source key',
-  'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession._cached':
+  'lib/src/media/manga/reader/online_manga_reader_session.dart#OnlineMangaReaderSession._cached':
       'page index of the chapter',
   'lib/src/media/manga/ocr/google_lens_protocol.dart#_ProtobufMessage._fields':
       'protobuf field number',
@@ -481,15 +505,15 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persistent track key',
   'lib/src/media/music/music_routing_backend.dart#MusicRoutingBackend._children':
       'static output backend ids',
-  'lib/src/media/music/plugin/music_plugin_favorites.dart#MusicPluginFavorites._playlists':
+  'lib/src/media/music/plugin_client/music_plugin_favorites.dart#MusicPluginFavorites._playlists':
       'music plugin id',
-  'lib/src/media/music/plugin/music_plugin_favorites.dart#MusicPluginFavorites._plugins':
+  'lib/src/media/music/plugin_client/music_plugin_favorites.dart#MusicPluginFavorites._plugins':
       'music plugin id',
-  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelay._catalog':
+  'lib/src/media/music/plugin_client/music_plugin_relay_client.dart#InterconnectMusicPluginRelay._catalog':
       'plugin id from the paired host',
-  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._channels':
+  'lib/src/media/music/plugin_client/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._channels':
       'paired host key',
-  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._refs':
+  'lib/src/media/music/plugin_client/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._refs':
       'paired host key',
   'lib/src/media/music/server/interconnect_music_client.dart#InterconnectMusicHosts._browsers':
       'paired host key',
@@ -499,7 +523,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'LNReader plugin id',
   'lib/src/media/novel/online/lnreader_runtime.dart#LnReaderPluginLedger._loaded':
       'LNReader plugin id',
-  'lib/src/media/novel/online/online_novel_chapter_loader.dart#SerialOnlineNovelChapterLoader._jobs':
+  'lib/src/media/novel/online_book/online_novel_chapter_loader.dart#SerialOnlineNovelChapterLoader._jobs':
       'chapter index of the open book',
   'lib/src/media/panorama/panorama_stage.dart#_PanoramaPainter._pagePaints':
       'page index of the open book',
@@ -657,7 +681,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'source primary key (database)',
   'lib/src/pages/implementations/music/music_plugin_browse_pages.dart#_browseSchemaCache':
       'music plugin id + page key',
-  'lib/src/pages/implementations/music/music_plugin_login.dart#_MusicPluginLoginPageState._fields':
+  'lib/src/media/music/plugin/music_plugin_login.dart#_MusicPluginLoginPageState._fields':
       'form field ids from the plugin manifest',
   'lib/src/pages/implementations/music/music_unified_search.dart#_MusicSearchOverviewState._best':
       'music plugin id',
@@ -935,7 +959,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // VideoDownloadJobStage 清单，落库的），构造时校验恰好覆盖、之后不可变。
   '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart#VideoDownloadPipelineService._stageRegistry':
       'static VideoDownloadJobStage catalog (persisted stage column)',
-  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_task.dart#VideoSourceScrapeBatchContext.resolvedWorks':
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_task.dart#VideoSourceScrapeBatchContext.works':
       'work stable key within one scrape batch',
   '../packages/fushi_engine/lib/media/video/organize/video_placement_audit.dart#_WorkSpecials.specials':
       'episode key of the metadata work (database)',
@@ -1080,14 +1104,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'video file path',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._aiIdentityCache':
       'scrape cache key derived from file names',
-  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._anidbAdditionalCache':
-      'AniDB anime id cache key',
-  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._anidbXrefCache':
-      'AniDB anime id cache key',
-  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._episodeOverridesCache':
-      'metadata work cache key',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._localeRegistries':
+      'metadata language tag',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._preIdentified':
       'video file path',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._repairedPins':
+      'video book uid (database)',
   '../packages/fushi_engine/lib/media/video/scraper/cover_meta_store.dart#CoverMetaStore._states':
       'store file path',
   '../packages/fushi_engine/lib/media/video/video_fingerprint_store.dart#VideoFingerprintStore._entries':
@@ -1294,7 +1316,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
   'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_active(interpolated)':
       'diagnostic gauge (in-flight page requests), printed in a memory timeline line',
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
-  'lib/src/media/manga/library/online_manga_runtime_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
+  'lib/src/media/manga/mihon/mihon_library_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
       'request id pairing page requests with the source runtime, in process',
   // hook 事件流的序号：界面按它去重 / 排序，操作层回包不带它。
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._record:_eventId(id)':
@@ -1330,7 +1352,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'persisted render job id is <milliseconds>-<seq>: time-based',
   '../packages/fushi_music/lib/src/plugin/plugin_instance.dart#MusicPluginInstance._storageWrite:_storageWrites(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#MusicPluginManager._writeEnabled:_stateWrites(interpolated)':
+  '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#LocalMusicPluginManager._writeEnabled:_stateWrites(interpolated)':
       'temporary file name suffix',
   '../packages/fushi_music/lib/src/scan_wire.dart#_Reader._need:_pos(interpolated)':
       'byte offset of a parser, printed in an error message',
@@ -1391,11 +1413,11 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'image request id paired with the Mihon runtime, in process',
   'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#DesktopMihonRuntime.fetchImage:_imageRequestSequence(interpolated)':
       'image request id paired with the Mihon sidecar of this run',
-  'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession.open:_sessionSequence(interpolated)':
+  'lib/src/media/manga/reader/online_manga_reader_session.dart#OnlineMangaReaderSession.open:_sessionSequence(interpolated)':
       'temporary chapter cache directory name suffix',
   'lib/src/media/manga/web/web_comic_scanner.dart#WebComicScanDriver.scan:_counter(interpolated)':
       'scan request id paired with the page script in one webview',
-  'lib/src/media/novel/online/online_novel_chapter_loader.dart#writeOnlineNovelFileAtomically:_tempSeq(interpolated)':
+  'lib/src/media/novel/online_book/online_novel_chapter_loader.dart#writeOnlineNovelFileAtomically:_tempSeq(interpolated)':
       'temporary file name suffix',
   'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#TrackingPluginManager._writeState:_stateWrites(interpolated)':
       'temporary file name suffix',
@@ -1525,6 +1547,6 @@ const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
       'spine position of a fallback chapter, derived from the extracted book directory; same book -> same ids across restarts',
   'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(length id)':
       'series ordinal inside one exported package manifest',
-  'lib/src/media/novel/online/lnreader_epub_assembler.dart#LnReaderEpubAssembler.build(length id)':
+  'lib/src/media/novel/online_book/lnreader_epub_assembler.dart#LnReaderEpubAssembler.build(length id)':
       'OPF image manifest ordinal scoped to the assembled EPUB file',
 };

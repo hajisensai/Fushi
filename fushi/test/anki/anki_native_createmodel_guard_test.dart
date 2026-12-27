@@ -1,5 +1,8 @@
 import 'dart:io';
-import 'package:test/test.dart';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   final java = File(
@@ -95,26 +98,17 @@ void main() {
     test('Dart 侧不再自带第二份存在性判据', () {
       // 判据只留 native 一处；Dart 再查一遍就会与 native 分歧，分歧时
       // 「Dart 要求创建 → native 静默跳过 → 报成功」是本 bug 的第二段根因。
-      final int createDeckStart = repo.indexOf('Future<bool> createDeck(');
-      expect(createDeckStart, greaterThan(-1));
-      final String createDeckBody = repo.substring(
-        createDeckStart,
-        createDeckStart + 500,
+      final DartSource repoAst = DartSource.library(
+        '../packages/fushi_anki/lib/src/ankidroid/anki_repository.dart',
       );
+      final String createDeckBody = repoAst.bodyCode('createDeck');
       expect(
         createDeckBody.contains("invokeMethod('getDecks')"),
         isFalse,
         reason: 'createDeck 不该自己再查一遍牌组清单',
       );
 
-      final int createNoteTypeStart = repo.indexOf(
-        'Future<bool> createNoteType(',
-      );
-      expect(createNoteTypeStart, greaterThan(-1));
-      final String createNoteTypeBody = repo.substring(
-        createNoteTypeStart,
-        createNoteTypeStart + 700,
-      );
+      final String createNoteTypeBody = repoAst.bodyCode('createNoteType');
       expect(
         createNoteTypeBody.contains("invokeMethod('getModelList')"),
         isFalse,
@@ -126,13 +120,12 @@ void main() {
   // BUG-2380：「创建并选用 Lapis」在回读清单里看不到 Lapis 时必须失败，
   // 绝不退而选清单里的第一个牌组/笔记类型。
   group('BUG-2380 createLapisSetup has no silent fallback', () {
-    final vm = File('lib/src/anki/anki_view_model.dart').readAsStringSync();
+    final DartSource vmAst = DartSource.library(
+      'lib/src/anki/anki_view_model.dart',
+    );
 
     test('不再用 orElse 退到清单第一个', () {
-      final int start = vm.indexOf('Future<LapisSetupResult> createLapisSetup');
-      expect(start, greaterThan(-1));
-      final int end = vm.indexOf('_lapisSetupFailure(Object e)', start);
-      final String body = vm.substring(start, end > start ? end : vm.length);
+      final String body = vmAst.bodyCode('createLapisSetup');
       // 钉的是「取清单第一个」（`.first` / `.firstOrNull`），不是子串：
       // `(?!Where)` 只放过合法的按条件查找 `firstWhere*(...)`（其 orElse 里再写
       // `.first` 仍会被抓到），`\s*` 容忍 dart format 在 `.` 前后换行（format 前

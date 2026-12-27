@@ -10,10 +10,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
-import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart'
-    show guardLnReaderConnections;
 import 'package:fushi/src/media/video/video_chapter.dart';
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
+import 'package:fushi/src/utils/net/local_host_guard.dart';
 import 'package:fushi/src/webview/untrusted_page_urls.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken;

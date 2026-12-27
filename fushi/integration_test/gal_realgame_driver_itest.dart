@@ -53,6 +53,9 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/torrent_download_actions.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:material_ui/material_ui.dart';
@@ -70,7 +73,6 @@ import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/download_actions.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
@@ -839,7 +841,7 @@ void main() {
               out('#$seq dlt outcome=${tOutcome.name} title=${tItem.title}');
             case 'tstat':
               final AppModel sModel = readAppModel();
-              final TorrentBackend sBackend = sModel.downloadCenter
+              final TorrentBackend sBackend = sModel.downloadCenter.full
                   .createTorrentBackend(
                     effectiveTorrentConfig(sModel.prefsRepo.qbConnectionConfig),
                   );

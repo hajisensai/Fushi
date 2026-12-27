@@ -108,3 +108,77 @@ alert 的两个按钮并排还是竖排，由库按**当前**文字宽逐次判�
 `fushi/test/media/tracking/tracking_page_test.dart`（keyboard only）。
 
 **删除条件**：上游登记带类型的动作后，升级并删除这处与本节。
+
+# Fushi：界面缩放下菜单 / 弹层不伸出窗口
+
+库用 `localToGlobal`（窗口坐标）记触发器位置，再拿去和 `MediaQuery` 的屏幕尺寸比。应用整体
+缩放（`FushiAppUiScale`）时 `MediaQuery` 是缩放后的画布，两者差一个倍数：界面小于 100% 时
+库以为右边 / 下边还放得下，菜单伸出窗口；大于 100% 时又提前往回夹。
+
+改法：`shared/glass_menu_internal.dart`、`shared/glass_popover_internal.dart` 里
+`_triggerGlobalPosition` 改记 `MediaQuery` 坐标系里的位置（`_viewportPosition`：浮层内位置 +
+浮层原点 ÷ 浮层的缩放）；真正要和指针比的地方（`_restingMenuGlobalRect`、`_glideTo`）改用浮层
+的变换换算。没有缩放时与上游数值相同。
+
+影响范围：两套设计系统的全部库菜单与弹层，仅在界面大小不是 100% 时有变化。无原生改动。
+
+回归测试：`fushi/test/widgets/glass/fushi_glass_menu_ui_scale_test.dart`。
+
+**删除条件**：上游在同一坐标系里算屏幕边界后，升级并删除这处与本节。
+
+# Fushi：带 frost 的玻璃在平台视图上也用兜底色
+
+iOS 27 一档的玻璃先跑一遍 frost（系统模糊），着色器再从结果里取样。玻璃压在原生平台视图（阅读器的
+WebView）上时引擎采不到底下的像素，得到的是透明黑。`uBackgroundFallback`
+（`platformViewFallbackColor`）本来就是给这种情况垫底的，但 frost 的两条取样路径没有用它，透明黑被当成
+黑色背景，菜单与面板变成一块脏灰。
+
+改法：`shaders/liquid_glass_render.frag` 把取样收进 `backdropRgb()`，两条路径都先与兜底色混合再用。
+frost 会把 `frostWeight` 写进 alpha，真背景的 alpha 落在 `[min(w, 1/w), 1]`，低于下限的部分才算没采到，
+所以采得到背景时颜色不变。权重由 `lib/src/engine/rendering/liquid_glass_render_object.dart` 经原先空着的
+53 号 uniform 传入。
+
+影响范围：设了 `platformViewFallbackColor` 且带 frost 的玻璃。没有平台视图时输出与上游一致。无原生改动。
+
+**删除条件**：上游 frost 取样也与 `uBackgroundFallback` 混合后，升级并删除这两个文件与本节。
+
+# Fushi：外部滑选在长菜单里也高亮、停在边缘自动滚动
+
+`GlassMenuController.glideTo` 让菜单外面的手势接着滑选（按住按钮打开菜单，手指不抬滑到某一项）。上游只在
+放得下的菜单里显示滑选的高亮；要滚动的菜单里手指滑过去没有反馈，也够不着屏外的项。iOS 的菜单会高亮，
+手指停在上下边缘时继续滚。
+
+改法：`lib/widgets/overlays/shared/glass_menu_internal.dart` 让外部滑选在可滚动的菜单里也画高亮，停在上下
+边缘 44 px 内时匀速滚动，手指离开边缘、抬起或菜单关闭就停。`lib/widgets/overlays/glass_menu.dart` 只更新
+`glideTo` 的说明。菜单自己的手势（点按、拖动滚动）不变。
+
+影响范围：调用 `glideTo` 的菜单，即 `FushiGlassMenu` 里按住打开的滑选。无原生改动。
+
+回归测试：`fushi/test/widgets/glass/fushi_menu_press_hold_test.dart`。
+
+**删除条件**：上游的外部滑选支持可滚动菜单后，升级并删除这处与本节。
+
+# Fushi：对话框也能走平台视图的系统模糊
+
+菜单、弹层、确认气泡、底部面板都有 `platformViewBackdrop`，只有 `GlassDialog` 没有：弹在 WebView 上时
+正文不模糊、原样透出来，高级画质下圆角外还漏出一圈系统模糊。
+
+改法：`lib/widgets/overlays/glass_dialog.dart` 与 `lib/src/widgets/overlays/glass_alert_platter.dart` 加同名参数
+（默认 false），原样传给里面的 `GlassContainer`。`GlassContainer.card` 不收这个参数，两处改用
+`GlassContainer`，其余取值与 `.card` 的默认值相同。
+
+影响范围：显式传 true 的对话框。无原生改动。
+
+**删除条件**：上游 `GlassDialog` 支持该参数后，升级并删除这处与本节。
+
+# Fushi：平台视图上的系统模糊盖掉底下的原字
+
+`platformViewBackdrop` 走 `BackdropFilter`。画在平台视图之上的 Flutter 内容（阅读器顶栏的标题）落在一层
+透明底的叠层里，模糊出来是半透明的，默认的 `srcOver` 把它叠在清晰的原字上，菜单底下仍看得见一层字影。
+
+改法：`lib/widgets/shared/adaptive_glass.dart` 的兜底模糊在 `platformViewBackdrop` 时用 `BlendMode.src`，
+裁剪范围内直接换成模糊结果。没有平台视图时不变。
+
+影响范围：显式传 `platformViewBackdrop: true` 的玻璃。无原生改动。
+
+**删除条件**：上游在平台视图上替换（而不是叠加）模糊结果后，升级并删除这处与本节。

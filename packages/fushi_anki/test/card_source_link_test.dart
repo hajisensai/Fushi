@@ -73,8 +73,9 @@ class _SourceRepository extends BaseAnkiRepository {
   @override
   Future<void> writeSourceNoteFields(
     AnkiNoteHandle note,
-    Map<String, String> fields,
-  ) async {
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) async {
     writtenTo = note;
     written = fields;
     saved.addAll(fields);
@@ -84,8 +85,12 @@ class _SourceRepository extends BaseAnkiRepository {
     }
   }
 
-  List<String> tags(String userTags) =>
-      buildNoteTags(userTags, includeHibiki: false, includeCategory: false);
+  List<String> tags(String userTags) => buildNoteTags(
+    userTags,
+    nsfwCover: false,
+    includeHibiki: false,
+    includeCategory: false,
+  );
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

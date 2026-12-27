@@ -39,7 +39,6 @@ Pod::Spec.new do |s|
     'ffmpeg_kit_next_flutter/Frameworks/libavfilter.xcframework',
     'ffmpeg_kit_next_flutter/Frameworks/libavformat.xcframework',
     'ffmpeg_kit_next_flutter/Frameworks/libavutil.xcframework',
-    'ffmpeg_kit_next_flutter/Frameworks/libdvdcss.xcframework',
     'ffmpeg_kit_next_flutter/Frameworks/libdvdread.xcframework',
     'ffmpeg_kit_next_flutter/Frameworks/libdvdnav.xcframework',
     'ffmpeg_kit_next_flutter/Frameworks/libswresample.xcframework',

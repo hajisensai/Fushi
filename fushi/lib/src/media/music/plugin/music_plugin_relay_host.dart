@@ -15,13 +15,14 @@ import 'dart:io';
 
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 
 /// 取流请求的建连 / 等响应头时限。
 const Duration kMusicPluginRelayUpstreamTimeout = Duration(seconds: 20);
 
 class AppMusicPluginRelayHost implements InterconnectPluginRelayHost {
   AppMusicPluginRelayHost({
-    required MusicPluginManager Function() manager,
+    required LocalMusicPluginManager Function() manager,
     required Future<bool> Function() enabled,
     required Future<bool> Function(String peerToken) isOwnerDevicePeer,
     required MusicPluginHttpClientFactory httpClientFactory,
@@ -36,7 +37,7 @@ class AppMusicPluginRelayHost implements InterconnectPluginRelayHost {
        _resolver = resolver,
        _addressBlocker = addressBlocker;
 
-  final MusicPluginManager Function() _manager;
+  final LocalMusicPluginManager Function() _manager;
   final Future<bool> Function() _enabled;
   final Future<bool> Function(String peerToken) _isOwnerDevicePeer;
 

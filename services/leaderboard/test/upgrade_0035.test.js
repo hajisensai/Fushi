@@ -14,8 +14,8 @@ describe('已运行初版 0035 的生产库', () => {
         db.exec(sql(name));
       }
       db.exec('CREATE INDEX idx_install_days_version_first ON install_days(version, day) WHERE verified = 1');
-      for (const name of ['0036_srs_donation_content.sql', '0037_srs_donation_side_objects.sql',
-        '0038_install_days_verified_day.sql']) db.exec(sql(name));
+      for (const name of ['0035_srs_donation_content.sql', '0036_srs_donation_side_objects.sql',
+        '0037_install_days_verified_day.sql']) db.exec(sql(name));
       const plan = db.prepare('EXPLAIN QUERY PLAN SELECT day FROM install_days INDEXED BY idx_install_days_verified_day WHERE verified = 1 ORDER BY day LIMIT 1').all();
       expect(plan.map((p) => p.detail).join(' ')).toContain('idx_install_days_verified_day');
       const fields = new Map(db.prepare("PRAGMA table_info('srs_donations')").all().map((c) => [c.name, c]));

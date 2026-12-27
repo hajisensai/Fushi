@@ -38,6 +38,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -206,6 +207,7 @@ class FushiAppleDialogPanel extends StatelessWidget {
     }
     return GlassContainer(
       useOwnLayer: true,
+      platformViewBackdrop: FushiOverPlatformView.of(context),
       quality: fushiGlassQuality(context, prominent: true),
       settings: fushiDialogGlassSettings(context, tint: explicitTint),
       shape: LiquidRoundedSuperellipse(borderRadius: radius),
@@ -602,6 +604,7 @@ class _FushiGlassAlertState extends State<_FushiGlassAlert>
             : null,
       ),
       quality: fushiGlassQuality(context, prominent: true),
+      platformViewBackdrop: FushiOverPlatformView.of(context),
       actions: <GlassDialogAction>[
         for (final _GlassAlertActionSpec spec in widget.actions)
           GlassDialogAction(
@@ -1515,9 +1518,6 @@ Future<T?> showFushiMenu<T>({
       FocusManager.instance.highlightMode == FocusHighlightMode.traditional &&
       returnFocus != null &&
       returnFocus is! FocusScopeNode;
-  // 任何时刻至多一个菜单：平台视图（macOS WebView）吞掉点击时旧菜单的遮罩收不到
-  // 事件，不先关掉就会一层层叠上去（反馈 U_8sCB0h_f）。
-  FushiMenuPresence.instance.dismissAll();
   final _FushiMenuRoute<T> route = _FushiMenuRoute<T>(
     apple: apple,
     triggerHost: apple
@@ -1547,6 +1547,9 @@ Future<T?> showFushiMenu<T>({
   );
   // 在场登记由路由自己按生命周期管（install 登记，didComplete / dispose 注销），
   // 不靠 push 返回的 future：菜单开着时整个 Navigator 被销毁，future 不会完成。
+  // 任何时刻至多一个菜单：平台视图（macOS WebView）吞掉点击时旧菜单的遮罩收不到
+  // 事件，不先关掉就会一层层叠上去（反馈 U_8sCB0h_f）。
+  FushiMenuPresence.instance.dismissAll();
   return navigator.push(route).then<T?>((T? value) {
     // 取消（Esc / B / 点外面）后把焦点还给打开前的节点：路由出栈时
     // 下层作用域只会恢复「它记得的」焦点，触发器若是被代码 / 手柄聚焦的，
@@ -1744,7 +1747,12 @@ class _FushiMenuRoute<T> extends PopupRoute<T>
         final Widget content = FadeTransition(
           opacity: _opacity!,
           child: capturedThemes.wrap(
-            _FushiMenuBody<T>(route: this, constraints: menuConstraints),
+            FushiHeldFingerSurface(
+              child: _FushiMenuBody<T>(
+                route: this,
+                constraints: menuConstraints,
+              ),
+            ),
           ),
         );
         return _FushiMenuLayout(
@@ -2563,7 +2571,12 @@ class _FushiPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiMenuPressHold(
+    onOpen: widget.enabled ? showButtonMenu : null,
+    child: _buildTrigger(context),
+  );
+
+  Widget _buildTrigger(BuildContext context) {
     if (!isGlassDesign(context)) {
       final ShapeBorder? shape = _materialTriggerShape(context);
       // 外壳让菜单能带走 / 顶回这枚按钮（流体形变）。
@@ -2642,7 +2655,13 @@ class FushiMenuAnchor extends StatelessWidget {
     this.builder,
     this.child,
     this.appleTrigger,
+    this.pressToOpen = true,
   });
+
+  /// [builder] 画的是打开菜单的按钮，触摸按住即开（[FushiMenuPressHold]）。按钮此刻
+  /// 不能打开菜单（禁用、点按另有去处）时传 false。[child] 是菜单的定位物、不是按钮，
+  /// 不受影响。
+  final bool pressToOpen;
 
   /// Apple：真按钮不在 [builder] / [child] 里时（页头排序菜单）指出它，菜单从它
   /// 身上长出来。
@@ -2686,10 +2705,9 @@ class FushiMenuAnchor extends StatelessWidget {
           menuChildren: menuChildren,
           builder: (BuildContext context, MenuController menu, Widget? child) =>
               MenuOverlayScrollBoundary.anchor(
-                child:
-                    builder?.call(context, menu, child) ??
-                    child ??
-                    const SizedBox.shrink(),
+                child: builder != null
+                    ? _pressable(menu, builder!(context, menu, child))
+                    : child ?? const SizedBox.shrink(),
               ),
           child: child,
         ),
@@ -2719,12 +2737,24 @@ class FushiMenuAnchor extends StatelessWidget {
       useRootOverlay: useRootOverlay,
       animated: animated,
       onAnimationStatusChanged: onAnimationStatusChanged,
-      menuChildren: menuChildren,
+      // 整张菜单是一块滑选范围；排法与 [MenuAnchor] 自己的那一列相同。
+      menuChildren: <Widget>[
+        FushiHeldFingerSurface(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: menuChildren,
+          ),
+        ),
+      ],
       builder: anchorBuilder == null
           ? null
           : (BuildContext context, MenuController controller, Widget? child) =>
                 MenuOverlayScrollBoundary.anchor(
-                  child: anchorBuilder(context, controller, child),
+                  child: _pressable(
+                    controller,
+                    anchorBuilder(context, controller, child),
+                  ),
                 ),
       child: anchorBuilder == null && child != null
           ? MenuOverlayScrollBoundary.anchor(child: child!)
@@ -2732,6 +2762,15 @@ class FushiMenuAnchor extends StatelessWidget {
     );
     return MenuOverlayScrollBoundary(child: menu);
   }
+
+  Widget _pressable(MenuController menu, Widget trigger) => FushiMenuPressHold(
+    onOpen: pressToOpen
+        ? () {
+            if (!menu.isOpen) menu.open();
+          }
+        : null,
+    child: trigger,
+  );
 }
 
 // ===========================================================================
@@ -2786,23 +2825,26 @@ Widget _glassDropdownField(
       child: chevron,
     );
   }
-  return FushiPlainButton(
-    onPressed: onTap,
-    focusNode: focusNode,
-    autofocus: autofocus,
-    borderRadius: FushiApplePopUpButtonFace.radiusOf(context, height),
-    fill: FushiApplePopUpButtonFace.fillOf(context),
-    semanticLabel: semanticLabel.isEmpty ? null : semanticLabel,
-    child: FushiApplePopUpButtonFace(
-      labelWidget: value,
-      leading: leading,
-      chevron: chevron,
-      style: style,
-      contentAlignment: alignment,
-      expand: expanded,
-      height: height,
-      enabled: enabled,
-      paintFill: false,
+  return FushiMenuPressHold(
+    onOpen: onTap,
+    child: FushiPlainButton(
+      onPressed: onTap,
+      focusNode: focusNode,
+      autofocus: autofocus,
+      borderRadius: FushiApplePopUpButtonFace.radiusOf(context, height),
+      fill: FushiApplePopUpButtonFace.fillOf(context),
+      semanticLabel: semanticLabel.isEmpty ? null : semanticLabel,
+      child: FushiApplePopUpButtonFace(
+        labelWidget: value,
+        leading: leading,
+        chevron: chevron,
+        style: style,
+        contentAlignment: alignment,
+        expand: expanded,
+        height: height,
+        enabled: enabled,
+        paintFill: false,
+      ),
     ),
   );
 }

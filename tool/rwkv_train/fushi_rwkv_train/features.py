@@ -32,6 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from .content import SCRIPT_BITS, SCRIPT_KANJI, scripts_of
+from .jmdict import JmdictIndex, fold_kana
 from .history import KIND_NAMES, KIND_WORD, SOURCE_NAMES, SOURCE_SRS_REVIEW, CardContent, Lookups, UserHistory
 
 CORE_DIM = 19
@@ -65,9 +66,12 @@ class AttributeTables:
 
     word_freq: dict[str, int] = field(default_factory=dict)
     kanji_grade: dict[str, int] = field(default_factory=dict)
+    jmdict: JmdictIndex = field(default_factory=JmdictIndex)
 
     @staticmethod
-    def load(word_freq_tsv: Path | None, kanji_grade_tsv: Path | None) -> "AttributeTables":
+    def load(
+        word_freq_tsv: Path | None, kanji_grade_tsv: Path | None, jmdict_tsv: Path | None = None
+    ) -> "AttributeTables":
         def read(p: Path | None) -> dict[str, int]:
             out: dict[str, int] = {}
             if p is None:
@@ -78,7 +82,14 @@ class AttributeTables:
                     out.setdefault(parts[0], int(parts[1]))
             return out
 
-        return AttributeTables(word_freq=read(word_freq_tsv), kanji_grade=read(kanji_grade_tsv))
+        return AttributeTables(
+            word_freq=read(word_freq_tsv), kanji_grade=read(kanji_grade_tsv), jmdict=JmdictIndex.load(jmdict_tsv)
+        )
+
+    def word_key(self, headword: str, reading: str | None) -> str:
+        """One key per word: the JMdict entry when the pair names exactly one, else headword + reading."""
+        entry = self.jmdict.entry(headword, norm_reading(reading))
+        return word_key(headword, reading) if entry is None else f"\x1ejmdict\x1f{entry}"
 
 
 @dataclass
@@ -100,11 +111,6 @@ class FeatureTable:
 
 def _stable_hash(text: str) -> int:
     return int.from_bytes(hashlib.blake2b(text.encode("utf-8"), digest_size=8).digest(), "little")
-
-
-def fold_kana(s: str) -> str:
-    """Katakana ァ..ヶ -> hiragana (same rule as ``_foldKana`` / ``katakanaToHiragana`` in fushi/lib)."""
-    return "".join(chr(o - 0x60) if 0x30A1 <= o <= 0x30F6 else ch for ch in s for o in (ord(ch),))
 
 
 def norm_reading(reading: str | None) -> str | None:
@@ -264,7 +270,7 @@ def _content_features(
                     vec[base + 2] = 1.0
                     vec[base + 3] = max(grades) / 10.0
                 ch = _char_ids(hw, rd)
-                key = word_key(hw, rd)
+                key = tables.word_key(hw, rd)
                 bk = 1 + _stable_hash(key) % bucket_n
             cached = (vec, ch, bk, key)
             per_card[ci] = cached
@@ -273,15 +279,20 @@ def _content_features(
     return feats, chars, bucket, has, keys
 
 
-def _lookup_matches(u: UserHistory) -> dict[int, np.ndarray]:
-    """card id -> indices of lookups that concern it (same word key, or the card was made in that popup)."""
+def _lookup_matches(u: UserHistory, tables: AttributeTables) -> dict[int, np.ndarray]:
+    """card id -> indices of lookups that concern it: same headword (and reading, when both have one), the same
+    JMdict entry under another spelling, or the card was made in that popup."""
     c, lk = u.content, u.lookups
     assert lk is not None
     by_hw: dict[str, list[tuple[int, str | None]]] = {}
+    by_entry: dict[int, list[int]] = {}
     if c is not None:
         for card, kind, hw, rd in zip(c.card.tolist(), c.kind.tolist(), c.headword, c.reading):
             if kind == KIND_WORD and hw:
                 by_hw.setdefault(hw, []).append((card, norm_reading(rd)))
+                entry = tables.jmdict.entry(hw, norm_reading(rd))
+                if entry is not None:
+                    by_entry.setdefault(entry, []).append(card)
     out: dict[int, list[int]] = {}
     for i in range(len(lk)):
         hw, rd = lk.headword[i], norm_reading(lk.reading[i])
@@ -289,13 +300,19 @@ def _lookup_matches(u: UserHistory) -> dict[int, np.ndarray]:
             for card, crd in by_hw.get(hw, ()):
                 if rd is None or crd is None or rd == crd:
                     out.setdefault(card, []).append(i)
+            entry = tables.jmdict.entry(hw, rd)
+            if entry is not None:
+                for card in by_entry.get(entry, ()):
+                    out.setdefault(card, []).append(i)
         made = int(lk.card[i])
         if made >= 0:
             out.setdefault(made, []).append(i)
     return {card: np.unique(np.asarray(ix, dtype=np.int64)) for card, ix in out.items()}
 
 
-def _lookup_features(u: UserHistory, order: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _lookup_features(
+    u: UserHistory, order: np.ndarray, tables: AttributeTables
+) -> tuple[np.ndarray, np.ndarray]:
     n = order.shape[0]
     f = np.zeros((n, LOOKUP_DIM), dtype=np.float32)
     has = np.zeros(n, dtype=np.float32)
@@ -306,7 +323,7 @@ def _lookup_features(u: UserHistory, order: np.ndarray) -> tuple[np.ndarray, np.
     r = u.reviews
     card_s = r.card[order]
     t_s = r.t_ms[order]
-    matches = _lookup_matches(u)
+    matches = _lookup_matches(u, tables)
     starts = np.nonzero(_group_starts(card_s))[0]
     ends = np.append(starts[1:], n)
     for s, e in zip(starts.tolist(), ends.tolist()):
@@ -377,7 +394,7 @@ def build_features(
             continue
         order, core, k_label = _core_features(u)
         cfeat, chars, bucket, has_c, keys = _content_features(u, order, tables, bucket_n)
-        lfeat, has_l = _lookup_features(u, order)
+        lfeat, has_l = _lookup_features(u, order, tables)
         n = order.shape[0]
         parts["uidx"].append(np.full(n, ui, dtype=np.int32))
         parts["kidx"].append(k_label[:, 0].astype(np.int32))
@@ -392,7 +409,7 @@ def build_features(
         lk = u.lookups
         kset: set[str] = set()
         if lk is not None:
-            kset = {word_key(hw, rd) for hw, rd in zip(lk.headword, lk.reading) if hw}
+            kset = {tables.word_key(hw, rd) for hw, rd in zip(lk.headword, lk.reading) if hw}
         user_key_sets.append(kset)
 
     if not parts["label"]:

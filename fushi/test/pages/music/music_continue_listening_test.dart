@@ -16,7 +16,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_library_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
@@ -95,7 +95,7 @@ class _AppModel extends AppModel {
     wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir);
     wireDatabaseForTesting(db);
     musicHost.wireMusicPluginManagerForTesting(
-      MusicPluginManager(
+      LocalMusicPluginManager(
         ensureWritable: (String _) {},
         rootDir: Directory('${dir.path}/no-plugins'),
         httpClientFactory: HttpClient.new,

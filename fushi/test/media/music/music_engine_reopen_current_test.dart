@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginQuality;
 
 /// 只记 openPair（当前 / 下一首 / 播放态 / 起点）与 replaceNext 的后端替身。[hold] 非空

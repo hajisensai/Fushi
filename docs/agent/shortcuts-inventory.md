@@ -123,6 +123,9 @@
 >   在快捷键设置页与屏幕自定义按钮里由用户自配（反馈提议的 Ctrl+C / Ctrl+Shift+C / Ctrl+R
 >   不设为默认）。
 
+> **2026-12-25 增补（视频页，拍板 3g6YdW5W91-rest）：** 新增 `videoOpenSubtitleBrowser`（打开 / 收起全屏字幕
+> 浏览器），默认空绑定，由用户自配；返回上一级先收制卡卡片、再收浏览器。
+
 > ⚠️ **2026-08-02 增补：「返回上一级」已统一，本文与之冲突的行以本段为准。**
 >
 > Esc / Alt+← / 手柄 B 现在全部绑在**唯一一个**可改键动作
@@ -352,6 +355,8 @@ Alt+滚轮下/上 = 下/上一个词条，鼠标按钮不配默认。
 | `popup_play_audio` | 手柄 Y | 点当前词条的发音按钮（键盘 / 滚轮 / 鼠标键可绑，默认不绑） |
 | `popup_toggle_toc` | T / 手柄 Select（Xbox View / PS Create / Switch −） | 开关总目录（全部词条 × 词典）。弹窗关着时 T 归阅读器 `readerOpenMenu` |
 | `popup_open_find` | Ctrl+F（macOS ⌘F） | 打开内容内搜索，并把键盘焦点交进弹窗 WebView（Windows / Android / macOS 的原生侧与 Linux 的 Flutter 焦点请求都答 `moveFocusIntoWebView`，入口 `webview_keyboard_focus.dart`；iOS 受 WebKit 限制没有，要点一下搜索框，BUG-6225）。弹窗关着时 Ctrl+F 归页面 |
+| `popup_prev_dictionary` / `popup_next_dictionary` | 默认不绑 | 滚到上 / 下一个词典标题，跨词条接续（popup.js `fushiPopupJump`，与弹窗底部跳转按钮排同一个执行体） |
+| `popup_scroll_top` / `popup_scroll_bottom` | 默认不绑 | 到结果最顶 / 最底；到底会等后续结果加载完 |
 
 **目录 / 搜索键的落点（2026-12-16）**：
 - 单一消费者按宿主分：**app 内**是 Dart——弹窗可见时 T / Ctrl+F / Select 经分派计划的弹窗覆盖层解析成

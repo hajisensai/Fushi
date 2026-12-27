@@ -1,8 +1,17 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart';
+
+/// [scope] 里 `_字段 = 值` 赋值的左侧字段名。
+Set<String> _assignedFields(AstNode scope) => <String>{
+  for (final AssignmentExpression a in nodesOf<AssignmentExpression>(scope))
+    if (a.operator.lexeme == '=')
+      if (a.leftHandSide case SimpleIdentifier(
+        :final String name,
+      ) when name.startsWith('_'))
+        name,
+};
 
 /// 首帧前的字体装载（`AppModel.initialise` 里那一段）必须覆盖 `refreshAppFont` 填的
 /// **每一个**字体字段。
@@ -14,45 +23,42 @@ import '../helpers/dart_decl_ast.dart' show DartSource;
 /// 其中一处是静默的（编译、单测都绿），所以用源码扫描把两处钉成同一份字段集合。
 void main() {
   test('init 的字体装载覆盖 refreshAppFont 写的全部字段', () {
-    final String src = File('lib/src/models/app_model.dart').readAsStringSync();
-
     // 按语法树取（BUG-5876），找不到就红。
-    final String refreshBody = DartSource.library(
+    final DartSource appModel = DartSource.library(
       'lib/src/models/app_model.dart',
-    ).declarationCode('refreshAppFont', owner: 'AppModel');
-
-    final Set<String> refreshFields = <String>{
-      for (final RegExpMatch m in RegExp(
-        r'^\s*(_\w+)\s*=\s',
-        multiLine: true,
-      ).allMatches(refreshBody))
-        m.group(1)!,
-    };
+    );
+    final Set<String> refreshFields = _assignedFields(
+      appModel.body('refreshAppFont', owner: 'AppModel'),
+    );
     expect(
       refreshFields,
       containsAll(<String>['_appFontFamilies', '_srsCardFonts']),
       reason: 'refreshAppFont 的字段赋值没扫到，守卫退化成空壳',
     );
 
-    // init 那一段：从首帧前注册字体的注释起，到把 readerSettings 交给阅读源为止。
-    final int initStart = src.indexOf(
-      "Register the user's custom app-wide fonts",
+    // init 那一段：主进程步骤体里，从字体文件体检起，到把 readerSettings 交给阅读源为止。
+    final FunctionBody init = appModel.body(
+      '_initialiseOnce',
+      owner: 'AppModel',
     );
-    expect(initStart, isNonNegative, reason: '找不到 init 的字体装载段');
-    final int initEnd = src.indexOf(
-      'ReaderFushiSource.readerSettings = readerSettings;',
-      initStart,
+    final List<Statement> afterStart = statementsAfter(
+      singleStatement(init, '_warmFontFileHealth(readerSettings);'),
     );
-    expect(initEnd, greaterThan(initStart));
-    final String initBody = src.substring(initStart, initEnd);
+    final int end = afterStart.indexOf(
+      singleStatement(
+        init,
+        'ReaderFushiSource.readerSettings = readerSettings;',
+      ),
+    );
+    expect(end, isPositive, reason: '找不到 init 的字体装载段');
+    final Set<String> initFields = <String>{
+      for (final Statement s in afterStart.take(end)) ..._assignedFields(s),
+    };
 
     for (final String field in refreshFields) {
       expect(
-        RegExp(
-          '^\\s*${RegExp.escape(field)}\\s*=\\s',
-          multiLine: true,
-        ).hasMatch(initBody),
-        isTrue,
+        initFields,
+        contains(field),
         reason:
             'refreshAppFont 会写 $field，但首帧前的 init 没写：启动后这个字体用途'
             '一直是空的，要等用户改一次字体设置才生效',

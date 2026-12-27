@@ -12,8 +12,10 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_lookup.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
-import '../helpers/test_platform_services.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/source_guard.dart';
+import '../helpers/test_platform_services.dart';
 
 /// 阶段 E：查词设置页「防截屏」开关。守卫：
 /// 1) 查词 destination 确有此开关，且 Windows 门控；
@@ -119,15 +121,9 @@ void main() {
       final String fw = File(
         'windows/runner/flutter_window.cpp',
       ).readAsStringSync();
-      final int globalStart = fw.indexOf(
-        'void FlutterWindow::RegisterGlobalLookupChannel()',
+      final String globalChannel = maskComments(
+        methodBody(fw, 'void FlutterWindow::RegisterGlobalLookupChannel()'),
       );
-      final int nextStart = fw.indexOf(
-        'void FlutterWindow::RegisterForegroundSelectionChannel()',
-      );
-      expect(globalStart, greaterThan(0));
-      expect(nextStart, greaterThan(globalStart));
-      final String globalChannel = fw.substring(globalStart, nextStart);
       expect(
         globalChannel.contains('"setBlockCapture"'),
         isTrue,
@@ -186,17 +182,26 @@ void main() {
 
   test('storage key stays frozen at clipboard_panel_block_capture', () {
     // 面板已删，但用户已存的开关值不能丢：存储键冻结不追改。
-    final String prefsSrc = File(
+    final DartSource prefsAst = DartSource.library(
       'lib/src/models/preferences_repository.dart',
-    ).readAsStringSync();
-    final int at = prefsSrc.indexOf('bool get lookupBlockCapture');
-    expect(at, greaterThan(0));
+    );
+    final String getterSrc = prefsAst.declarationCode(
+      'lookupBlockCapture',
+      kind: DeclKind.getter,
+    );
+    final String setterSrc = prefsAst.declarationCode(
+      'setLookupBlockCapture',
+      kind: DeclKind.method,
+    );
     expect(
-      prefsSrc
-          .substring(at, at + 400)
-          .contains("'clipboard_panel_block_capture'"),
+      getterSrc.contains("'clipboard_panel_block_capture'"),
       isTrue,
-      reason: 'lookupBlockCapture 必须继续读写历史存储键',
+      reason: 'lookupBlockCapture 必须继续读取历史存储键',
+    );
+    expect(
+      setterSrc.contains("'clipboard_panel_block_capture'"),
+      isTrue,
+      reason: 'setLookupBlockCapture 必须继续写入历史存储键',
     );
   });
 }

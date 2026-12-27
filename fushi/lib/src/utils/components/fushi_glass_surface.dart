@@ -29,15 +29,23 @@ double fushiGlassOverlayOpacity(Brightness brightness) =>
 double fushiGlassContainerOpacity(Brightness brightness) =>
     brightness == Brightness.dark ? 0.7 : 0.78;
 
-/// 承载正文的浮层（对话框 / sheet / 提示条）的玻璃参数：着色器档同菜单的厚玻璃
-/// （[fushiOverlayGlassSettings]）；精简档没有着色器压背景，用厚材质
-/// （[fushiThickMaterialSettings]）保证可读；实色档不透明。[tint] = 调用方底色。
+/// 承载正文的浮层（对话框 / sheet / 提示条）的玻璃参数：着色器档是菜单的厚玻璃
+/// （[fushiOverlayGlassSettings]，边缘折射与高光都在）加厚材质的强模糊；精简档没有
+/// 着色器压背景，用厚材质（[fushiThickMaterialSettings]）；实色档不透明。[tint] =
+/// 调用方底色。
+///
+/// 库预设给的是控件用的薄玻璃：几乎不模糊，靠一层小半径的「霜」半透明叠上去，底下的
+/// 标题和按钮文字仍认得出来，和对话框正文叠成一团（BUG-6469）。
 LiquidGlassSettings fushiDialogGlassSettings(
   BuildContext context, {
   Color? tint,
 }) {
   if (glassMaterialOf(context).usesShader) {
-    return fushiOverlayGlassSettings(context, thick: true, tint: tint);
+    return fushiOverlayGlassSettings(
+      context,
+      thick: true,
+      tint: tint,
+    ).copyWith(blur: kFushiThickMaterialBlur, frost: 0);
   }
   return fushiThickMaterialSettings(context, tint: tint);
 }

@@ -69,7 +69,7 @@ build_target() {
 # （缺 abi_symbol 就退 1）。这里只抽导出名，不 sort / comm（shell 的 sort 按 locale 排、期望集按码位排，
 # macOS en_US.UTF-8 上 comm 会把导出了的符号报成缺失）。
 verify_archive() {
-  local archive="$1" py candidate crate abi count exported without
+  local archive="$1" py candidate crate abi count exported
   py=""
   for candidate in python3 python; do
     if "$candidate" -c '' 2>/dev/null; then py="$candidate"; break; fi
@@ -83,12 +83,11 @@ verify_archive() {
   members="$("$py" "$SCRIPT_DIR/../../tool/native_crates.py" ios-checks)"
   [[ -n "$members" ]] || { echo "::error::tool/native_crates.py ios-checks listed no umbrella member" >&2; exit 1; }
   while IFS=$'\t' read -r crate abi; do
-    # fushi_music 在伞形库里按 default-features = false 编（本 crate 的 Cargo.toml：不带 plugin 特性，
-    # 在线音源插件的 JS 运行时 iOS 合规不上），期望集不含插件绑定 lib/src/plugin/（同 verify_abi.sh --no-plugin）。
-    without=()
-    [[ "$crate" == fushi_music ]] && without=(--without src/plugin)
-    # 缺符号时 abi-verify 打 ::error（点名 crate 与缺的符号）并退 1，set -e 随之退出。
-    count="$("$py" "$SCRIPT_DIR/../../tool/native_crates.py" abi-verify "$crate" ${without[@]+"${without[@]}"} --artifact "$archive" <<< "$exported")"
+    # fushi_music / fushi_compute 在伞形库里按 default-features = false 编（本 crate 的 Cargo.toml：App Store
+    # 不收的插件 JS 运行时、蓝光解密、种子解析不编进来）。少哪些绑定登记在 native/crates.json 的
+    # platforms.ios.without；--platform ios 时那些符号必须**不在**归档里（同 verify_abi.sh --ios）。
+    # 缺符号（或多出上述符号）时 abi-verify 打 ::error（点名 crate 与缺的符号）并退 1，set -e 随之退出。
+    count="$("$py" "$SCRIPT_DIR/../../tool/native_crates.py" abi-verify "$crate" --platform ios --artifact "$archive" <<< "$exported")"
     echo "OK: $archive exports all $count $crate symbols (abi_symbol $abi)"
   done <<< "$members"
 }

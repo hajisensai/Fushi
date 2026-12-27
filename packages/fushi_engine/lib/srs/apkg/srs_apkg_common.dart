@@ -8,28 +8,55 @@ const String srsFushiExtFormat = 'fushi-ext';
 const int srsFushiExtVersion = 1;
 
 /// fushi-ext 里每个牌组随附的设置键（按 Fushi 原值写出 / 恢复）。
-const List<String> srsFushiExtDeckKeys = <String>[
-  SrsFieldKeys.deckParamsMode,
-  SrsFieldKeys.deckAlgorithm,
-  SrsFieldKeys.deckFsrs6Params,
-  SrsFieldKeys.deckFsrs7Params,
-  SrsFieldKeys.deckRetention,
-  SrsFieldKeys.deckAutoOptimize,
-  SrsFieldKeys.deckSteps,
-  SrsFieldKeys.deckLimits,
-  SrsFieldKeys.deckLimitUnit,
-  SrsFieldKeys.deckAdditionalReviewLimits,
-  SrsFieldKeys.deckMinimumReviewUnit,
-  SrsFieldKeys.deckMaxInterval,
-  SrsFieldKeys.deckAutoplay,
-  SrsFieldKeys.deckReplayQuestion,
-  SrsFieldKeys.deckTtsFill,
-  SrsFieldKeys.deckRwkvQueue,
-  SrsFieldKeys.deckNewPlan,
-  SrsFieldKeys.deckNewOrder,
-  SrsFieldKeys.deckReviewOrder,
-  SrsFieldKeys.deckNewMix,
-];
+Iterable<String> get srsFushiExtDeckKeys => _extDeckValueTypes.keys;
+
+/// 导入时 fushi-ext 里牌组设置 [key] 的 [value] 类型对不对。包是外来数据：类型不对的值写进日志就会随同步
+/// 扩散、删了牌组也收不回，所以在这里就丢掉（BUG-6458）。只看类型，不认识的取值（更新的版本写的）照旧保留；
+/// null = 没写过。
+bool srsFushiExtDeckValueValid(String key, Object? value) =>
+    value == null || (_extDeckValueTypes[key]?.call(value) ?? false);
+
+/// 每个键收什么类型。与 [srsFushiExtDeckKeys] 是同一张表：登记一个键就得写明它的类型。
+const Map<String, bool Function(Object value)>
+_extDeckValueTypes = <String, bool Function(Object value)>{
+  SrsFieldKeys.deckParamsMode: _isString,
+  SrsFieldKeys.deckAlgorithm: _isAlgorithm,
+  SrsFieldKeys.deckFsrs6Params: _isParamSet,
+  SrsFieldKeys.deckFsrs7Params: _isParamSet,
+  SrsFieldKeys.deckRetention: _isNum,
+  SrsFieldKeys.deckAutoOptimize: _isBool,
+  SrsFieldKeys.deckSteps: _isMapOfNumLists,
+  SrsFieldKeys.deckLimits: _isMapOfInts,
+  SrsFieldKeys.deckLimitUnit: _isString,
+  SrsFieldKeys.deckAdditionalReviewLimits: _isMapOfInts,
+  SrsFieldKeys.deckMinimumReviewUnit: _isString,
+  SrsFieldKeys.deckMaxInterval: _isInt,
+  SrsFieldKeys.deckAutoplay: _isBool,
+  SrsFieldKeys.deckReplayQuestion: _isBool,
+  SrsFieldKeys.deckTtsFill: _isStringList,
+  // 这两项的读取方逐项回落 / 夹取（`SrsRwkvQueueSettings.fromValue` / `SrsNewCardPlan.fromValue`）。
+  SrsFieldKeys.deckRwkvQueue: _isMap,
+  SrsFieldKeys.deckNewPlan: _isMap,
+  SrsFieldKeys.deckNewOrder: _isString,
+  SrsFieldKeys.deckReviewOrder: _isString,
+  SrsFieldKeys.deckNewMix: _isString,
+};
+
+bool _isString(Object v) => v is String;
+bool _isBool(Object v) => v is bool;
+bool _isInt(Object v) => v is int;
+bool _isNum(Object v) => v is num;
+bool _isMap(Object v) => v is Map;
+bool _isNumList(Object? v) => v is List && v.every((Object? x) => x is num);
+bool _isStringList(Object v) =>
+    v is List && v.every((Object? x) => x is String);
+bool _isMapOfInts(Object v) =>
+    v is Map && v.values.every((Object? x) => x == null || x is int);
+bool _isMapOfNumLists(Object v) =>
+    v is Map && v.values.every((Object? x) => x == null || _isNumList(x));
+bool _isParamSet(Object v) => v is Map && _isNumList(v['params']);
+bool _isAlgorithm(Object v) =>
+    v is Map && v['alg'] is String? && v['auto'] is bool?;
 
 /// 不进 fushi-ext 的牌组键 → 不带的理由。[SrsFieldKeys] 里每个牌组键必须在 [srsFushiExtDeckKeys] 或这里登记
 /// 一处，两处都没有就是漏了（`fushi/test/srs/srs_apkg_deck_keys_guard_test.dart`）。

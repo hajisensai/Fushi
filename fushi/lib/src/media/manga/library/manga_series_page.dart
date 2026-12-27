@@ -1,13 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
@@ -25,11 +24,9 @@ import 'package:fushi/src/media/manga/library/manga_book_ocr.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_download_verdicts.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/manga_series_download_banner.dart';
-import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart'
+import 'package:fushi/src/media/download_tasks/manga_download_tasks_section.dart'
     show mangaDownloadTaskFocus;
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/pages/implementations/browse_page.dart'
-    show BrowseNavigationRequest, BrowseTab, externalBrowseRequest;
 import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart'
@@ -48,6 +45,8 @@ import 'package:fushi/src/media/banner/book_banner_sources.dart'
     show loadBookBannerPickerTarget;
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
+import 'package:fushi_engine/media/kavita/kavita_models.dart'
+    show kavitaPageIndex;
 import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart'
     show ItemScrapeKey;
@@ -110,6 +109,7 @@ import 'package:fushi/src/media/links/media_links_section.dart'
     show MediaLinksSection;
 import 'package:fushi/src/media/tracking/book_tracking_dialog.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_open.dart';
+import 'package:fushi/src/media/manga/library/online_manga_challenge_action.dart';
 
 /// 作品页要显示**哪一部**作品。
 ///
@@ -279,7 +279,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   String? _jobsWatchBookKey;
   final MangaChapterDownloadVerdicts _downloadVerdicts =
       MangaChapterDownloadVerdicts();
-  late final CoalescedRefresh _downloadRefresh = CoalescedRefresh(
+  late final CoalescedAsyncRunner<void> _downloadRefresh = CoalescedAsyncRunner(
     _refreshDownloadStateOnce,
   );
 
@@ -336,9 +336,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     bookKey,
   );
 
-  Widget _challengeAction(Object? error) => MihonCloudflareAction(
-    runtime: switch (_adapter) {
-      MihonLibraryAdapter(:final manager) => manager.runtime,
+  Widget _challengeAction(Object? error) => OnlineMangaChallengeAction(
+    solver: switch (_adapter) {
+      final OnlineMangaChallengeSolver solver => solver,
       _ => null,
     },
     error: error,
@@ -583,7 +583,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   /// 重算下载状态位并（首次）订阅任务表。只对在库条目有意义：未入库的作品既没有
   /// 任务也没有章目录。
   ///
-  /// 串行合并（[CoalescedRefresh]）：任务表的每个信号、用户动作都会请求，在跑的
+  /// 串行合并（[CoalescedAsyncRunner]）：任务表的每个信号、用户动作都会请求，在跑的
   /// 那一轮结束后最多再补一轮。[invalidate] 的章 / [full] 全量下一轮必重判磁盘。
   Future<void> _refreshDownloadState({
     Iterable<String> invalidate = const <String>[],
@@ -591,7 +591,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   }) {
     _downloadVerdicts.invalidate(invalidate);
     if (full) _downloadVerdicts.invalidateAll();
-    return _downloadRefresh.request();
+    return _downloadRefresh.trigger();
   }
 
   Future<void> _refreshDownloadStateOnce() async {
@@ -1093,12 +1093,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   }
 
   Future<void> _loginToSource(OnlineMangaLoginTarget target) async {
-    final bool saved = await openMihonWebLogin(
-      context,
-      runtime: target.runtime,
-      sourceName: target.sourceName,
-      baseUrl: target.baseUrl,
-    );
+    final Object? adapter = _adapter;
+    if (adapter is! OnlineMangaLoginCapable) return;
+    final bool saved = await adapter.logIn(context, target);
     if (!mounted || !saved) return;
     FushiToast.show(msg: t.mihon_source_login_saved);
     // 登录态变了，章节的锁位跟着变：立刻从源重取，用户不用自己想到去点刷新。
@@ -1424,6 +1421,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         });
         return;
       }
+      final int fetchedAt = DateTime.now().millisecondsSinceEpoch;
       final OnlineMangaLibraryEntry updated = await service.refreshFromSource(
         bookKey: bookKey,
         entry: entry,
@@ -1438,6 +1436,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
                 bookUid: row.uid,
                 chapters: updated.chapters,
                 stamps: _kavitaStamps(),
+                fetchedAt: fetchedAt,
               ) >
               0) {
         reconciled = await _readChapterStates(row);
@@ -1870,9 +1869,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     final int pages = _asPages(chapter.raw['pages']);
     final Object? rawRead = chapter.raw['pagesRead'];
     if (rawRead == null) return null;
-    final int pagesRead = _asPages(rawRead);
-    if (pages > 0 && pagesRead >= pages) return pages - 1;
-    return pagesRead;
+    return kavitaPageIndex(_asPages(rawRead), totalPages: pages);
   }
 
   static int _asPages(Object? v) => switch (v) {

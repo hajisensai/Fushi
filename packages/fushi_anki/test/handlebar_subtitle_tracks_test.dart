@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
@@ -151,10 +153,95 @@ void main() {
     });
   });
 
-  test('两个占位符在字段映射候选里、不是弃用别名', () {
+  group('{subtitle-timings}', () {
+    const List<SubtitleCueTiming> cues = <SubtitleCueTiming>[
+      SubtitleCueTiming(text: '前の文', startMs: 8000, endMs: 9500),
+      SubtitleCueTiming(text: '一行目', startMs: 9800, endMs: 11000),
+      SubtitleCueTiming(text: 'A & <b>\n"二"', startMs: 11250, endMs: 12600),
+      SubtitleCueTiming(text: '次の文', startMs: 13000, endMs: 14000),
+    ];
+
+    test('相对片段开头的秒数，裁到片段内，片段外的句子不写', () {
+      final String json = AnkiHandlebarRenderer.encodeSubtitleTimings(
+        cues,
+        clipStartMs: 10000,
+        clipEndMs: 12500,
+      );
+      expect(jsonDecode(json), <Object>[
+        <String, Object>{'text': '一行目', 'start': 0, 'end': 1},
+        <String, Object>{'text': 'A & <b>\n"二"', 'start': 1.25, 'end': 2.5},
+      ]);
+      // 字段值是 HTML：文本里的标签字符不能裸露。
+      expect(json, isNot(matches(RegExp('[<>&]'))));
+    });
+
+    test('没有片段 / 没有字幕 → 空串', () {
+      expect(
+        AnkiHandlebarRenderer.encodeSubtitleTimings(
+          cues,
+          clipStartMs: 0,
+          clipEndMs: 0,
+        ),
+        '',
+      );
+      expect(
+        AnkiHandlebarRenderer.encodeSubtitleTimings(
+          const <SubtitleCueTiming>[],
+          clipStartMs: 0,
+          clipEndMs: 9000,
+        ),
+        '',
+      );
+    });
+
+    test('落卡路径（重建 context 后）原样写进字段；是落卡时才有值的占位符', () {
+      const String json = '[{"text":"一行目","start":0.0,"end":1.0}]';
+      const AnkiMiningContext context = AnkiMiningContext(
+        sentence: '一行目',
+        subtitleTimings: json,
+      );
+      final RenderedMinedFields out = _RenderPathRepo().renderFor(
+        settings: AnkiSettings(
+          fieldMappings: <String, String>{'Timings': '{subtitle-timings}'},
+        ),
+        payload: payload,
+        context: context,
+      );
+      expect(out.fields['Timings'], json);
+      expect(context.withSourceLink(null).subtitleTimings, json);
+      expect(
+        AnkiNoteComposer.isLateBoundTemplate('{subtitle-timings}'),
+        isTrue,
+      );
+    });
+
+    test('wire：逐句时间往返；坏条目跳过；withoutCues 只留原文', () {
+      const SubtitleTrackTexts t = SubtitleTrackTexts(primary: 'p', cues: cues);
+      expect(
+        SubtitleTrackTexts.fromJson(jsonDecode(jsonEncode(t.toJson()))),
+        t,
+      );
+      expect(t.withoutCues, const SubtitleTrackTexts(primary: 'p'));
+      expect(const SubtitleTrackTexts(cues: cues).withoutCues, isNull);
+      expect(
+        SubtitleCueTiming.listFromJson(<Object?>[
+          <String, Object?>{'text': 'a', 'startMs': 1, 'endMs': 2.4},
+          <String, Object?>{'text': 'a', 'startMs': 2, 'endMs': 2},
+          <String, Object?>{'text': 3, 'startMs': 1, 'endMs': 2},
+          'x',
+        ]),
+        const <SubtitleCueTiming>[
+          SubtitleCueTiming(text: 'a', startMs: 1, endMs: 2),
+        ],
+      );
+    });
+  });
+
+  test('占位符在字段映射候选里、不是弃用别名', () {
     for (final String wire in <String>[
       '{primary-subtitle}',
       '{secondary-subtitle}',
+      '{subtitle-timings}',
     ]) {
       expect(AnkiHandlebarOptions.coreOptions, contains(wire));
       expect(AnkiHandlebarOptions.deprecatedAliases, isNot(contains(wire)));

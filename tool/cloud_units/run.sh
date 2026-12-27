@@ -18,13 +18,15 @@ for field in "$@"; do
     exit 64
   fi
 done
-flutter=${FUSHI_CLOUD_FLUTTER:-/opt/fushi-cloud/flutter}
-if [ ! -x "$flutter/bin/dart" ]; then
+# shellcheck source=env.sh
+. ../tool/cloud_units/env.sh
+flutter=$FUSHI_CLOUD_FLUTTER
+if [ ! -x "$flutter/bin/dart" ] || [ ! -f "$FUSHI_CLOUD_PACKAGES" ]; then
   echo "no Flutter at $flutter: the environment's setup script did not run" >&2
   bash ../tool/cloud_units/setup.sh
 fi
 # This checkout has had no pub get; the seed's packages are the ones the tool
 # itself needs (its own code is found by relative path).
 exec "$flutter/bin/dart" \
-  --packages=/opt/fushi-cloud/seed/.dart_tool/package_config.json \
+  --packages="$FUSHI_CLOUD_PACKAGES" \
   tool/cloud_units.dart "${args[@]}"

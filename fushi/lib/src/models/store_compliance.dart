@@ -88,7 +88,7 @@ enum StoreRestrictedCapability {
   ///
   /// 解除光盘的复制保护属于审核指南不允许的形态。iOS 上加密盘的表现与接入解密前
   /// 一致：报「码流仍是 AACS 加密」，不读取、不下载任何播放配置；已解密的副本与
-  /// 未加密的原盘照常播放。引擎侧开关是 `aacsDecryptionAvailable`
+  /// 未加密的原盘照常播放。引擎侧装配点是 `EngineHostBindings.blurayStreamDecryption`
   /// （`installEngineHostBindings()` 用本值赋值）。
   aacsDecryption,
 
@@ -178,17 +178,12 @@ bool interconnectMusicLibraryAvailableOn({required bool isIOS}) => true;
 bool get interconnectMusicLibraryAvailable =>
     interconnectMusicLibraryAvailableOn(isIOS: hostPlatform.isIOS);
 
-/// DVD CSS 解密（随包 libdvdcss，`tool/dvd`）**不是**受限能力：所有者 2026-10-24
-/// 拍板五端一致随包，iOS 也链接 libdvdcss（见
-/// `docs/specs/2026-10-24-dvd-original-menu.md`「风险」）。
+/// DVD CSS 解密（随包 libdvdcss，`tool/dvd`）：iOS 不带（所有者 2026-12-22 拍板，推翻
+/// 2026-10-24 的「五端一致」）——能解加密 DVD 会被审核视为绕过复制保护。
 ///
-/// 这里是预留判据，不是散落的开关：若 App Store 审核以「绕过复制保护」拒绝，回退
-/// 办法是 ① 本函数改成 `!isIOS`（或并入 [StoreRestrictedCapability] 作为新值）；
-/// ② iOS 的 DVD 库改用 `DVD_MESON_ARGS=-Dlibdvdcss=disabled` 构建
-/// （`tool/dvd/build_dvd_libs.sh` 届时放开对 libdvdcss 的硬检查），只播未加密 /
-/// 已解密的 ISO。消费端（加密盘的报错文案、能力提示）一律问这里，不另写
-/// `Platform.isIOS`。
-bool dvdCssDecryptionAvailableOn({required bool isIOS}) => true;
+/// iOS 的 libdvdread 既不链接也不 dlopen libdvdcss（`tool/dvd/README.md`「iOS 不带
+/// libdvdcss」），只播未加密 / 已解密的镜像。消费端一律问这里，不另写 `Platform.isIOS`。
+bool dvdCssDecryptionAvailableOn({required bool isIOS}) => !isIOS;
 
 /// 真实平台上的 [dvdCssDecryptionAvailableOn]。
 bool get dvdCssDecryptionAvailable =>

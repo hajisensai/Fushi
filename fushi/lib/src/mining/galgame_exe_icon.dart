@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:fushi/src/mining/pe_resources.dart';
-import 'package:image/image.dart' as img;
+import 'package:fushi_compute/fushi_compute.dart' show FushiComputeImage;
 
 /// 从 Windows PE 可执行文件（`.exe` / `.dll`）里**纯 Dart** 解析内嵌图标资源
 /// （`RT_ICON`），供游戏库「自动获取封面」在游戏目录里找不到封面图时兜底。
@@ -87,11 +87,9 @@ Uint8List? extractLargestIconPng(Uint8List exeBytes, {int minSize = 48}) {
   return _dibIconToPng(best);
 }
 
-/// DIB 图标 → PNG：包一层最小 `.ico` 容器再走 [img.IcoDecoder]。
+/// DIB 图标 → PNG：包一层最小 `.ico` 容器再走原生 `FushiComputeImage.toPng`。
 ///
-/// 刻意**只塞这一帧**：`IcoDecoder.decodeImageLargest` 按 ICONDIRENTRY 的宽高字节挑帧，
-/// 而 256px 图标在该字段里编码为 0（规范如此），会被它当成最小帧丢掉。我们已经在
-/// PE 层知道真实尺寸，自己挑完只交一帧，绕开那个坑。
+/// 刻意**只塞这一帧**：在 PE 层已经知道真实尺寸并挑好最大一帧，直接交给 Rust ICO 解码与 PNG 编码。
 Uint8List? _dibIconToPng(PeIconEntry icon) {
   try {
     final BytesBuilder builder = BytesBuilder();
@@ -110,10 +108,8 @@ Uint8List? _dibIconToPng(PeIconEntry icon) {
     header.setUint32(18, 22, Endian.little); // 数据偏移 = 6 + 16
     builder.add(header.buffer.asUint8List());
     builder.add(icon.bytes);
-    final img.Image? decoded = img.IcoDecoder().decode(builder.toBytes());
-    if (decoded == null) return null;
-    return img.encodePng(decoded);
-  } catch (_) {
+    return FushiComputeImage.instance.toPng(builder.toBytes());
+  } on Exception {
     return null;
   }
 }

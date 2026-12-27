@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -86,7 +87,7 @@ void main() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
 
-  MusicPluginManager newManager() => MusicPluginManager(
+  LocalMusicPluginManager newManager() => LocalMusicPluginManager(
     ensureWritable: (String _) {},
     rootDir: root,
     vaultKey: testVaultKey,
@@ -96,7 +97,7 @@ void main() {
     log: (_, _, _) {},
   );
 
-  Future<(MusicPluginManager, MusicPluginSource)> install({
+  Future<(LocalMusicPluginManager, MusicPluginSource)> install({
     List<String> caps = const <String>[
       'search',
       'login',
@@ -111,7 +112,7 @@ void main() {
       'collect',
     ],
   }) async {
-    final MusicPluginManager m = newManager();
+    final LocalMusicPluginManager m = newManager();
     final Uint8List zip = buildPlugin(
       manifest(
         caps: caps,
@@ -135,7 +136,7 @@ void main() {
   }
 
   test('playlistEdit：create 返回新歌单（封面越权清空、editable），增删改参数原样下发', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final MusicPluginPlaylist p = await src.createPlaylist(
       '新歌单',
       description: '说明',
@@ -203,7 +204,7 @@ void main() {
   });
 
   test('radio：next 截断到 100 首、坏项丢弃、封面核对、标题修剪；空批；trash 下发 id', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final MusicPluginRadioBatch fm = await src.radioNext();
     expect(fm.title, '私人 FM');
     expect(fm.tracks, hasLength(MusicPluginRadioBatch.maxTracks));
@@ -244,7 +245,7 @@ void main() {
   });
 
   test('artistSimilar：最多 50 位、坏项丢弃、封面核对；缺 items 抛错', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final List<MusicPluginArtist> list = await src.similarArtists('a1');
     expect(list, hasLength(MusicPluginSource.maxSimilarArtists));
     expect(list.first.id, 's0');
@@ -258,7 +259,7 @@ void main() {
   });
 
   test('collect：三种对象的收藏 / 取消参数原样下发，插件抛错转成异常', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     await src.setCollected(MusicPluginCollectType.playlist, 'p1', on: true);
     await src.setCollected(MusicPluginCollectType.album, 'al1', on: false);
     await src.setCollected(MusicPluginCollectType.artist, 'ar1', on: true);
@@ -289,7 +290,8 @@ void main() {
   test(
     'editable / collected：bool 才认，缺省 editable=false、collected=null',
     () async {
-      final (MusicPluginManager m, MusicPluginSource src) = await install();
+      final (LocalMusicPluginManager m, MusicPluginSource src) =
+          await install();
       final MusicPluginPlaylist mine = (await src.playlist('mine')).playlist;
       expect(mine.editable, isTrue);
       expect(mine.collected, isFalse);
@@ -330,7 +332,7 @@ void main() {
   );
 
   test('未声明的新能力：调用一律抛 MusicPluginException', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install(
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install(
       caps: const <String>['search', 'album', 'stream', 'lyrics'],
     );
     for (final Future<Object?> Function() call in <Future<Object?> Function()>[
@@ -356,7 +358,7 @@ void main() {
       <String>['search', 'artistSimilar'],
       <String>['search', 'collect'],
     ]) {
-      final MusicPluginManager m = newManager();
+      final LocalMusicPluginManager m = newManager();
       final Uint8List zip = buildPlugin(
         manifest(
           caps: caps,

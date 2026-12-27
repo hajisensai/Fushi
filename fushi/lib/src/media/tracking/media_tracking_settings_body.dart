@@ -1,13 +1,11 @@
 import 'dart:async';
 
+import 'package:fushi/src/restricted/tracking_plugin_feature.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/tracking/bangumi_api_client.dart';
 import 'package:fushi/src/media/tracking/tracking_token_paste_button.dart';
-import 'package:fushi/src/media/tracking/plugin/plugin_tracking_provider.dart';
-import 'package:fushi/src/media/tracking/plugin/tracking_plugin_manager.dart';
-import 'package:fushi/src/media/tracking/plugin/tracking_plugins_section.dart';
 import 'package:fushi/src/media/tracking/tracking_sites_section.dart';
 import 'package:fushi/src/media/tracking/bangumi_watched_dialog.dart';
 import 'package:fushi/src/media/tracking/media_tracking_labels.dart';
@@ -187,16 +185,10 @@ class _MediaTrackingSettingsBodyState extends State<MediaTrackingSettingsBody> {
   /// "Tracking plugins", where the platform has plugins: the sites besides
   /// Bangumi are plugins only.
   List<Widget> _trackingSiteSections() {
-    final AppModel appModel = widget.appModel;
-    final TrackingPluginManager? manager = appModel.trackingPluginManager;
-    final PluginTrackingProviders? providers = appModel.trackingPluginProviders;
-    if (manager == null || providers == null) return const <Widget>[];
+    final TrackingPluginsHost? plugins = widget.appModel.trackingPlugins;
+    if (plugins == null) return const <Widget>[];
     return <Widget>[
-      TrackingPluginsSection(
-        manager: manager,
-        providers: providers,
-        service: appModel.mediaTrackingService,
-      ),
+      plugins.settingsSection(service: widget.appModel.mediaTrackingService),
     ];
   }
 

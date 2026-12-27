@@ -227,7 +227,7 @@ void main() {
   group('接线（源码守卫）', () {
     String read(String path) =>
         File(path).readAsStringSync().replaceAll('\r\n', '\n');
-    final String main = read('lib/main.dart');
+    final String main = read('lib/app_main.dart');
 
     test('用户发起的退出都过闸门，退出链只剩闸门后面的两个调用点', () {
       final String code = maskComments(main);

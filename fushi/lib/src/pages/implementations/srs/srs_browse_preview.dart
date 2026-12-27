@@ -207,6 +207,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
               face: cardFace,
               fields: rendered.fields,
               definitionsHtml: rendered.fushiCardDefinitions!,
+              nsfw: rendered.nsfw,
               front: rendered.fushiCardFront,
               back: rendered.fushiCardBack,
             )

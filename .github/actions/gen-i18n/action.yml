@@ -12,6 +12,11 @@ inputs:
   seed:
     description: Populate the platform cache from one trusted develop job.
     default: 'false'
+  entry:
+    description: >-
+      Root library (relative to fushi/) whose reachable code decides which keys are kept
+      (gen_i18n.dart --entry; the iOS build passes lib/main_ios.dart). Empty = every key.
+    default: ''
 runs:
   using: composite
   steps:
@@ -20,10 +25,11 @@ runs:
       shell: bash
       env:
         FUSHI_CI_EFFECT: none
+        ENTRY: ${{ inputs.entry }}
         SEED: ${{ inputs.seed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
       run: |
         set -euo pipefail
-        digest="$("$(dirname "$(command -v flutter)")/dart" fushi/tool/gen_i18n.dart --input-hash)"
+        digest="$("$(dirname "$(command -v flutter)")/dart" fushi/tool/gen_i18n.dart --input-hash ${ENTRY:+"--entry=$ENTRY"})"
         digest="${digest%$'\r'}"
         [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
         echo "key=i18n-v1-$RUNNER_OS-$RUNNER_ARCH-$digest" >> "$GITHUB_OUTPUT"
@@ -58,7 +64,8 @@ runs:
       if: ${{ success() }}
       env:
         FUSHI_CI_EFFECT: none
+        ENTRY: ${{ inputs.entry }}
       shell: bash
       run: |
         set -euo pipefail
-        "$(dirname "$(command -v flutter)")/dart" fushi/tool/gen_i18n.dart
+        "$(dirname "$(command -v flutter)")/dart" fushi/tool/gen_i18n.dart ${ENTRY:+"--entry=$ENTRY"}

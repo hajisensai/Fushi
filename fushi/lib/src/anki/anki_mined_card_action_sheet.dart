@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/mining/popup_mining_scheme_summary.dart'
+    show miningDeckPath;
 import 'package:fushi_anki/fushi_anki.dart';
 
 import 'package:fushi/src/anki/anki_field_value_view.dart';
@@ -81,6 +83,8 @@ class AnkiMinedCardActionResult {
 ///
 /// [popupFields]：查词弹窗的制卡载荷，给卡片详情里的「换主释义」用
 /// （[AnkiMainDefinitionSwapper]）；不给就不出那一行。
+///
+/// [target]：从哪颗制卡方案按钮来的（名字 + 它写进的牌组），标题下多一行（拍板台 pr5389b）。
 Future<AnkiMinedCardActionResult> showAnkiMinedCardActionSheet({
   required BuildContext context,
   required List<MinedNoteRef> matches,
@@ -90,6 +94,7 @@ Future<AnkiMinedCardActionResult> showAnkiMinedCardActionSheet({
   overwrite,
   String? expression,
   Map<String, String>? popupFields,
+  MinedCardButtonTarget? target,
 }) async {
   final result = await showAppDialog<AnkiMinedCardActionResult>(
     context: context,
@@ -104,10 +109,18 @@ Future<AnkiMinedCardActionResult> showAnkiMinedCardActionSheet({
       overwrite: overwrite,
       expression: expression,
       popupFields: popupFields,
+      target: target,
     ),
   );
   return result ?? const AnkiMinedCardActionResult.unchanged();
 }
+
+/// 制卡载荷里的伴随键：这次点的是哪颗制卡方案按钮（弹窗桥 `minedCardAction` 的意图参数
+/// `buttonLabel` 带来）。制卡后端不认它、原样忽略。
+const String kMinedCardButtonLabelField = 'miningButtonLabel';
+
+/// 操作单从哪颗制卡方案按钮来：按钮名 + 它写进的牌组全名（不知道时 null）。
+typedef MinedCardButtonTarget = ({String label, String? deckName});
 
 class _MinedCardActionDialog extends StatefulWidget {
   const _MinedCardActionDialog({
@@ -117,8 +130,10 @@ class _MinedCardActionDialog extends StatefulWidget {
     required this.overwrite,
     this.expression,
     this.popupFields,
+    this.target,
   });
 
+  final MinedCardButtonTarget? target;
   final List<MinedNoteRef> matches;
   final String? expression;
   final Map<String, String>? popupFields;
@@ -331,6 +346,23 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.target case final MinedCardButtonTarget target)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text.rich(
+                  TextSpan(
+                    text: target.label,
+                    style: theme.textTheme.titleSmall,
+                    children: <InlineSpan>[
+                      if (target.deckName case final String deck)
+                        TextSpan(
+                          text: '\n${t.anki_deck}  ${miningDeckPath(deck)}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             Text(
               matches.length > 1
                   ? t.anki_mined_multiple_matches(count: matches.length)
@@ -1103,6 +1135,16 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
   if (!context.mounted) {
     return const (ankiConnect: false, note: null);
   }
+  final String? buttonLabel = popupFields?[kMinedCardButtonLabelField];
+  final MinedCardButtonTarget? target = buttonLabel == null
+      ? null
+      : (
+          label: buttonLabel,
+          deckName: await repo.miningTargetDeckName(overrides),
+        );
+  if (!context.mounted) {
+    return const (ankiConnect: false, note: null);
+  }
   final LookupPopupHiddenRunner hide = runHidden ?? _runDirect;
   final result = await hide<AnkiMinedCardActionResult>(
     () => showAnkiMinedCardActionSheet(
@@ -1113,6 +1155,7 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
       overwrite: overwrite,
       expression: expression,
       popupFields: popupFields,
+      target: target,
     ),
   );
   return (ankiConnect: result.ankiConnect, note: result.note);

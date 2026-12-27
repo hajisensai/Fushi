@@ -56,6 +56,7 @@ const Set<String> _kDomainServices = <String>{
   'AppUpdatesHost',
   'DictionaryLookupService',
   'DictionaryMaintenanceService',
+  'DownloadCenter',
   'DownloadCenterHost',
   'DiscoveryHost',
   'BrowserExtensionHost',

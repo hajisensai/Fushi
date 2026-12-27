@@ -24,8 +24,7 @@ import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
 import 'package:fushi_engine/media/torrent/custom_bt_site.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 import 'package:fushi_engine/media/torrent/public_video_index_client.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show isSafeExternalProviderEndpoint;
+import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 
 /// 探测用的测试关键词：拉丁字母、各站都会有结果（没有结果也不影响识别）。
 const String kBtSiteProbeQuery = 'test';

@@ -2,11 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' show QueryRow, Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import 'temp_dir_cleanup.dart';
 
@@ -269,6 +271,158 @@ void main() {
       unorderedEquals(<String>['srv-a', 'srv-b', 'srv-c']),
     );
     expect(await _count(cur, 'music_tracks'), 0, reason: '曲库目录是设备本地，不随备份来');
+  });
+
+  test('合并导入：歌单列表的手动次序按自己的戳取较新的一方，与歌单内容分开（v192）', () async {
+    Future<void> seed(
+      FushiDatabase db,
+      Map<String, ({int at, int? order, int? orderAt})> rows,
+      String side,
+    ) async {
+      for (final MapEntry<String, ({int at, int? order, int? orderAt})> r
+          in rows.entries) {
+        await db
+            .into(db.musicPlaylists)
+            .insert(
+              MusicPlaylistsCompanion.insert(
+                playlistUid: r.key,
+                name: '${r.key}@$side',
+                createdAt: 1,
+                updatedAt: r.value.at,
+                sortOrder: Value<int?>(r.value.order),
+                sortOrderAt: Value<int?>(r.value.orderAt),
+              ),
+            );
+      }
+    }
+
+    final Directory srcRoot = await Directory.systemTemp.createTemp('mus_ord_');
+    addTearDown(() => cleanupTempDir(srcRoot));
+    final String srcDir = p.join(srcRoot.path, 'support');
+    Directory(srcDir).createSync(recursive: true);
+    final FushiDatabase src = FushiDatabase(srcDir);
+    await seed(src, <String, ({int at, int? order, int? orderAt})>{
+      'contentOnly': (at: 200, order: 9, orderAt: 10),
+      'orderOnly': (at: 50, order: 8, orderAt: 300),
+      'unsorted': (at: 200, order: null, orderAt: null),
+      'firstOrder': (at: 50, order: 7, orderAt: 20),
+      'fresh': (at: 50, order: 6, orderAt: 20),
+    }, 'backup');
+    final String zip = p.join(srcRoot.path, 'order.zip');
+    await BackupService(
+      db: src,
+      dbDirectory: srcDir,
+      appVersion: '3.0.0',
+    ).createBackup(zip);
+    await src.close();
+
+    final Directory curRoot = await Directory.systemTemp.createTemp('mus_orc_');
+    addTearDown(() => cleanupTempDir(curRoot));
+    final String curDir = p.join(curRoot.path, 'support');
+    Directory(curDir).createSync(recursive: true);
+    final FushiDatabase local = FushiDatabase(curDir);
+    await seed(local, <String, ({int at, int? order, int? orderAt})>{
+      'contentOnly': (at: 100, order: 1, orderAt: 100),
+      'orderOnly': (at: 100, order: 2, orderAt: 100),
+      'unsorted': (at: 100, order: 3, orderAt: 100),
+      'firstOrder': (at: 100, order: null, orderAt: null),
+    }, 'local');
+    await local.close();
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDir,
+      zipPath: zip,
+    );
+
+    final FushiDatabase cur = FushiDatabase(curDir);
+    addTearDown(cur.close);
+    expect(
+      <String, (String, int?, int?)>{
+        for (final MusicPlaylistRow r in await cur.listMusicPlaylists())
+          r.playlistUid: (r.name, r.sortOrder, r.sortOrderAt),
+      },
+      <String, (String, int?, int?)>{
+        'contentOnly': ('contentOnly@backup', 1, 100),
+        'orderOnly': ('orderOnly@local', 8, 300),
+        'unsorted': ('unsorted@backup', 3, 100),
+        'firstOrder': ('firstOrder@local', 7, 20),
+        'fresh': ('fresh@backup', 6, 20),
+      },
+    );
+  });
+
+  test('合并导入 v192 之前的旧备份（没有次序列）：歌单内容照合，本机手动次序不动', () async {
+    final Directory srcRoot = await Directory.systemTemp.createTemp('mus_old_');
+    addTearDown(() => cleanupTempDir(srcRoot));
+    final String srcDir = p.join(srcRoot.path, 'support');
+    Directory(srcDir).createSync(recursive: true);
+    final FushiDatabase src = FushiDatabase(srcDir);
+    final String shared = (await src.createMusicPlaylist(
+      'Backup',
+      at: 200,
+    )).playlistUid;
+    await src.createMusicPlaylist('Only in backup', at: 200);
+    await src.close();
+    // 倒回 v191 的形状：次序列还没有，备份自报 v191。
+    final String dbPath = p.join(srcDir, fushiDatabaseFileName);
+    final sqlite.Database raw = sqlite.sqlite3.open(dbPath);
+    raw
+      ..execute('ALTER TABLE music_playlists DROP COLUMN sort_order')
+      ..execute('ALTER TABLE music_playlists DROP COLUMN sort_order_at')
+      ..execute('PRAGMA user_version = 191')
+      ..execute('PRAGMA wal_checkpoint(TRUNCATE)')
+      ..close();
+    final Uint8List dbBytes = File(dbPath).readAsBytesSync();
+    final List<int> meta = utf8.encode(
+      jsonEncode(
+        BackupMeta(
+          appVersion: '2.0.0',
+          schemaVersion: 191,
+          createdAt: DateTime(2026, 12, 20),
+          bookCount: 0,
+          statsCount: 0,
+        ).toJson(),
+      ),
+    );
+    final String zip = p.join(srcRoot.path, 'old.zip');
+    File(zip).writeAsBytesSync(
+      ZipEncoder().encode(
+        Archive()
+          ..addFile(ArchiveFile(fushiDatabaseFileName, dbBytes.length, dbBytes))
+          ..addFile(ArchiveFile('backup_meta.json', meta.length, meta)),
+      )!,
+    );
+
+    final Directory curRoot = await Directory.systemTemp.createTemp('mus_olc_');
+    addTearDown(() => cleanupTempDir(curRoot));
+    final String curDir = p.join(curRoot.path, 'support');
+    Directory(curDir).createSync(recursive: true);
+    final FushiDatabase local = FushiDatabase(curDir);
+    await local
+        .into(local.musicPlaylists)
+        .insert(
+          MusicPlaylistsCompanion.insert(
+            playlistUid: shared,
+            name: 'Local',
+            createdAt: 1,
+            updatedAt: 100,
+            sortOrder: const Value<int?>(4),
+            sortOrderAt: const Value<int?>(100),
+          ),
+        );
+    await local.close();
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDir,
+      zipPath: zip,
+    );
+    final FushiDatabase cur = FushiDatabase(curDir);
+    addTearDown(cur.close);
+    expect(
+      <String, int?>{
+        for (final MusicPlaylistRow r in await cur.listMusicPlaylists())
+          r.name: r.sortOrder,
+      },
+      <String, int?>{'Backup': 4, 'Only in backup': null},
+    );
   });
 
   test('合并导入后按本机曲目 uid 别名改指（v145）：备份里挂着本机已并掉的重复曲目 uid '

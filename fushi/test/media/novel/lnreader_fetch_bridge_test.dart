@@ -10,6 +10,7 @@ import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart'
     show browserSessionWebViewSettings;
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
+import 'package:fushi/src/utils/net/local_host_guard.dart';
 
 /// 宿主桥是插件全部网络的唯一出口：这里用本机真实 HTTP 服务器验证它把插件的
 /// 头 / 体原样送出、会话 cookie 回带、重定向逐跳过拦截。

@@ -2,7 +2,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/video_path_migration.dart';
 
 /// TODO-1961-c+d：把「引擎侧改名/移动」与「库路径迁移」绑成**一个**用户操作。

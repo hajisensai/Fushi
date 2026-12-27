@@ -121,11 +121,22 @@ class RemoteListingBuilder {
 /// 不可逆的事。同轮本机上传的条目由 [noteUploaded] 补进来。
 class BookFolderListingObservations {
   final Map<String, Set<String>> _namesByFolderId = <String, Set<String>>{};
+  final Map<String, Map<String, int>> _sizesByFolderId =
+      <String, Map<String, int>>{};
 
-  /// 记下 [folderId] 这次列举看到的完整文件名清单。
-  void record(String folderId, Set<String> fileNames) {
+  /// 记下 [folderId] 这次列举看到的完整文件名清单，以及其中列出了大小的文件。
+  void record(
+    String folderId,
+    Set<String> fileNames, {
+    Map<String, int> sizes = const <String, int>{},
+  }) {
     _namesByFolderId[folderId] = Set<String>.of(fileNames);
+    _sizesByFolderId[folderId] = Map<String, int>.of(sizes);
   }
+
+  /// 本轮列举看到的 [folderId] 下 [name] 的字节数；没列过或列举方没给大小返回 null。
+  int? sizeOf(String folderId, String name) =>
+      _sizesByFolderId[folderId]?[name];
 
   /// [folderId] 本轮见过的文件名；没列过（或列举不完整）返回 null。
   Set<String>? namesOf(String folderId) => _namesByFolderId[folderId];
@@ -140,6 +151,7 @@ class BookFolderListingObservations {
   /// 本机本轮往 [folderId] 传了 [name]。
   void noteUploaded(String folderId, String name) {
     _namesByFolderId[folderId]?.add(name);
+    _sizesByFolderId[folderId]?.remove(name);
   }
 
   int get folderCount => _namesByFolderId.length;

@@ -52,7 +52,7 @@ void main() {
   });
 
   test('macOS 交通灯落在自绘顶栏的留位里，而不是浮在内容上（BUG-869 根因消除）', () {
-    final String main = File('lib/main.dart').readAsStringSync();
+    final String main = File('lib/app_main.dart').readAsStringSync();
     final int block = main.indexOf('Platform.isWindows || Platform.isMacOS');
     expect(
       block,

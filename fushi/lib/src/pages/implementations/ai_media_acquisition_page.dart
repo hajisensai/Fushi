@@ -11,8 +11,8 @@ import 'dart:async';
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'package:fushi/src/media/downloads/download_start_result.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
@@ -20,6 +20,7 @@ import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
+import 'package:fushi/src/restricted/online_novel_acquisition_feature.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -33,6 +34,7 @@ import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 
 /// 按域组装后端。[includeOnlineSources] 由浏览页按「来源」页签同一门
 /// （模块开关 + 平台 / 合规）算好传入；漫画在线源另需 Mihon 运行时。
@@ -49,12 +51,11 @@ List<MediaAcquisitionBackend> mediaAcquisitionBackendsFor({
         DiscoveryMediaKind.audiobook,
       ],
     ),
-    if (includeOnlineSources)
-      LnReaderNovelAcquisitionBackend(appModel: appModel),
+    if (includeOnlineSources) onlineNovelAcquisitionBackend.required(appModel),
   ],
   AiMediaAcquisitionDomain.manga => <MediaAcquisitionBackend>[
     if (includeOnlineSources && OnlineSourceKind.manga.isAvailable)
-      MihonMangaAcquisitionBackend(appModel: appModel),
+      mihonPagesFeature.required.mangaAcquisitionBackend(appModel),
     DiscoveryAcquisitionBackend(
       appModel: appModel,
       kinds: const <DiscoveryMediaKind>[DiscoveryMediaKind.manga],

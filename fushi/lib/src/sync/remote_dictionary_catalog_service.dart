@@ -423,7 +423,9 @@ class RemoteDictionaryCatalogService {
     });
     // 目录列（lastSeenAt / 版本 …）每次都会刷新，改动广播不只看差异：仓库重读一张
     // 几十行的表很便宜，漏掉一次版本变化不划算。
-    catalogRevision.value++;
+    // 经 afterCommit：调用方（updateHostKeyedState）外面还开着一层事务，这里还没提交；
+    // 直接广播会让监听者读到旧目录，并把重读发进即将结束的事务（BUG-6429）。
+    db.afterCommit(() => catalogRevision.value++);
     return diff;
   }
 

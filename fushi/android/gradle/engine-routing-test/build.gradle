@@ -1,5 +1,7 @@
 // From android/: gradlew --offline -p gradle/engine-routing-test verifyRouting
 // Repeat with -Plocal-engine-repo=build/local to exercise the local SDK path.
+// Needs android/local.properties (flutter.sdk: its dart runs the store tool) and
+// FUSHI_FLUTTER_SDK_STORE pointing at a scratch directory.
 def fixture = { String repo, String group, String text ->
     def dir = file("$repo/${group.replace('.', '/')}/probe/1")
     dir.mkdirs()
@@ -14,19 +16,59 @@ def engine = findProperty('local-engine-repo') ?: 'build/realm/download.flutter.
 assert engine in ['build/local', 'build/realm/download.flutter.io']
 fixture(engine, 'io.flutter', 'engine')
 
+
+// A checkout that publishes a patched arm64 release engine, and nothing for
+// arm64 profile. -Pno-patched-engine=true leaves its artifacts.json out.
+def official = '1.0.0-0123456789abcdef'
+def patchedEngine = !hasProperty('no-patched-engine') && !hasProperty('local-engine-repo')
+['release', 'profile'].each { mode ->
+    def dir = file("$engine/io/flutter/arm64_v8a_$mode/$official")
+    dir.mkdirs()
+    new File(dir, "arm64_v8a_$mode-${official}.pom").text = """<project><modelVersion>4.0.0</modelVersion>
+        <groupId>io.flutter</groupId><artifactId>arm64_v8a_$mode</artifactId><version>$official</version></project>"""
+    new File(dir, "arm64_v8a_$mode-${official}.jar").text = "official-$mode"
+}
+def repo = file('build/repo')
+delete repo
+new File(repo, 'fushi').mkdirs()
+new File(repo, 'fushi/.fvmrc').text = '{"flutter": "9.9.9"}'
+if (patchedEngine) {
+    assert System.getenv('FUSHI_FLUTTER_SDK_STORE'), 'point FUSHI_FLUTTER_SDK_STORE at a scratch directory'
+    def published = new File(repo, 'published')
+    def android = new File(repo, 'ci/patches/flutter-engine/9.9.9/android')
+    [published, android]*.mkdirs()
+    def jar = new File(published, 'arm64_v8a_release.jar')
+    jar.text = 'patched-release'
+    def sha = java.security.MessageDigest.getInstance('SHA-256').digest(jar.bytes).encodeHex().toString()
+    new File(android, 'artifacts.json').text = groovy.json.JsonOutput.toJson([
+        engineVersion: '0123456789abcdef', patchVersion: 'probe-1', baseUrl: published.toURI().toString(),
+        modules: [arm64_v8a_release: [sha256: sha, size: jar.length()]]])
+}
+file('local.properties').bytes = file('../../local.properties').bytes
+ext.fushiRepoRoot = repo
+
 repositories.maven { url = uri('build/central') }
 apply from: '../flutter_engine_repositories.gradle'
+apply from: '../flutter_engine_patched.gradle'
 repositories.maven { url = uri('build/late') }
 repositories.maven { url = uri(engine) }
 
-configurations { probe }
+configurations {
+    probe
+    flutterEngine
+}
 dependencies {
     probe 'io.flutter:probe:1'
     probe 'org.example:probe:1'
+    flutterEngine "io.flutter:arm64_v8a_release:$official"
+    flutterEngine "io.flutter:arm64_v8a_profile:$official"
 }
 tasks.register('verifyRouting') {
     def artifacts = configurations.probe
+    def engines = configurations.flutterEngine
     doLast {
         assert artifacts.files.collect { it.text }.sort() == ['central', 'engine']
+        assert engines.files.collect { it.text }.sort() ==
+            ['official-profile', patchedEngine ? 'patched-release' : 'official-release']
     }
 }

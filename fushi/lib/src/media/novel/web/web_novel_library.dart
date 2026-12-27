@@ -19,23 +19,16 @@ import 'package:fushi/src/media/manga/web/web_comic_chapter.dart'
     show webComicCookieHeader;
 import 'package:fushi/src/media/manga/web/web_comic_scanner.dart'
     show readWebComicCookies;
-import 'package:fushi/src/media/novel/online/lnreader_book_download.dart'
-    show lnReaderSafeFileName;
-import 'package:fushi/src/media/novel/online/lnreader_epub_assembler.dart';
-import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart'
-    show LnReaderFetchBridge, guardLnReaderConnections, isLnReaderBlockedHost;
-import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
-import 'package:fushi/src/media/novel/online/lnreader_online_book.dart'
-    show
-        kLnReaderPendingChapterAttribute,
-        lnReaderOnlineChapterFile,
-        lnReaderPendingChapterBody,
-        readLnReaderLoadedChapter;
-import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_epub_assembler.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_chapter_loader.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';
 import 'package:fushi/src/media/novel/web/web_novel_gate.dart';
 import 'package:fushi/src/media/novel/web/web_novel_page_fetcher.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/net/desktop_browser_user_agent.dart';
+import 'package:fushi/src/utils/net/local_host_guard.dart';
 
 /// 一章要写进 EPUB 的内容：正文 XHTML（图片已换成书内文件名）+ 图片字节。
 typedef WebNovelChapterContent = ({
@@ -577,10 +570,7 @@ Future<Uint8List?> fetchWebNovelImage(
           .timeout(const Duration(seconds: 30));
       request.followRedirects = false;
       request.headers
-        ..set(
-          HttpHeaders.userAgentHeader,
-          userAgent ?? LnReaderFetchBridge.defaultUserAgent,
-        )
+        ..set(HttpHeaders.userAgentHeader, userAgent ?? kDesktopChromeUserAgent)
         ..set(HttpHeaders.acceptHeader, 'image/*,*/*;q=0.8')
         ..set(HttpHeaders.refererHeader, referer.toString());
       if (cookieHeader != null && hop == 0) {

@@ -650,6 +650,11 @@ void main() {
             marker: 'window.showExpressionTags = true',
           ),
           (
+            name: 'popupNavButtons（底部跳转按钮排）',
+            mutate: (MemoAppModel m) => m.popupNavButtonsValue = false,
+            marker: 'window.popupNavButtons = false',
+          ),
+          (
             name: 'popupInstantScroll（BUG-2284 瞬时滚动）',
             mutate: (MemoAppModel m) => m.popupInstantScrollValue = true,
             marker: 'window.__fushiPopupInstantScroll = true',
@@ -1228,6 +1233,7 @@ class MemoAppModel extends AppModel {
   bool deduplicatePitchAccentsValue = false;
   bool harmonicFrequencyValue = false;
   bool showExpressionTagsValue = false;
+  bool popupNavButtonsValue = true;
   bool collapseDictionariesValue = false;
   // BUG-2284：这两个是 buildPopupStaticSettingsJs 新读的 prefsRepo-backed getter。
   // 本 fake 从不跑 initialise()，prefsRepo 为 null，不覆写就是 build 时 null check 抛。
@@ -1326,6 +1332,9 @@ class _MemoAppModelPrefs extends PreferencesRepository {
 
   @override
   bool get showExpressionTags => _app.showExpressionTagsValue;
+
+  @override
+  bool get popupNavButtons => _app.popupNavButtonsValue;
 
   @override
   bool get collapseDictionaries => _app.collapseDictionariesValue;

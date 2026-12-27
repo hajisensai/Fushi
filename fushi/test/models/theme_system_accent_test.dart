@@ -1,8 +1,8 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-090: on Windows (and macOS/Linux) `getCorePalette()` is null, so
 /// `system-theme` must seed its ColorScheme from the OS accent color rather
@@ -86,15 +86,15 @@ void main() {
   });
 
   group('refreshSystemPalette source guard', () {
-    test('falls back to getAccentColor when the core palette is absent', () {
-      final String src = File(
-        'lib/src/models/theme_notifier.dart',
-      ).readAsStringSync();
+    final DartSource src = DartSource.library(
+      'lib/src/models/theme_notifier.dart',
+    );
 
-      final int start = src.indexOf('Future<void> refreshSystemPalette()');
-      expect(start, isNonNegative, reason: 'refreshSystemPalette must exist');
-      final int end = src.indexOf('\n  }', start);
-      final String body = src.substring(start, end);
+    test('falls back to getAccentColor when the core palette is absent', () {
+      final String body = src.bodyCode(
+        'refreshSystemPalette',
+        owner: 'ThemeNotifier',
+      );
 
       expect(body.contains('getCorePalette'), isTrue);
       expect(
@@ -107,12 +107,12 @@ void main() {
     });
 
     test('buildColorScheme routes system-theme through the resolver', () {
-      final String src = File(
-        'lib/src/models/theme_notifier.dart',
-      ).readAsStringSync();
       expect(
-        src.contains('buildSystemThemeColorScheme('),
-        isTrue,
+        callsNamed(
+          src.body('buildColorScheme', owner: 'ThemeNotifier'),
+          'buildSystemThemeColorScheme',
+        ),
+        isNotEmpty,
         reason: 'system-theme must delegate to the accent-aware resolver.',
       );
     });

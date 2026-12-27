@@ -1,3 +1,6 @@
+import 'dart:ui' show FlutterView;
+
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -5,6 +8,7 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart' show FushiShellTheme;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
     show fushiMotionEnabled;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:liquid_glass_widgets/theme/glass_theme_helpers.dart';
 
@@ -208,6 +212,64 @@ bool fushiGlassOverPlatformView(BuildContext context) {
   return platform == TargetPlatform.iOS || platform == TargetPlatform.macOS;
 }
 
+/// 此刻屏幕上有没有原生平台视图（正文 WebView 等），而且系统能替玻璃模糊它。
+///
+/// 菜单与弹层不知道自己会压在什么上面，打开时问一次：是，就走 `platformViewBackdrop`
+/// （引擎在平台视图上叠系统模糊），不是，就照常用着色器玻璃。只有 iOS 引擎会叠系统
+/// 模糊；macOS / Android 上 [BackdropFilter] 模糊不到平台视图，正文会原样透出来，那里
+/// 用着色器加实色兜底（[fushiGlassPlatformViewFallback]）。
+bool fushiPlatformViewOnScreen(BuildContext context) {
+  if (Theme.of(context).platform != TargetPlatform.iOS) return false;
+  final Rect screen = Offset.zero & MediaQuery.sizeOf(context);
+  bool visit(RenderObject node) {
+    if (node is RenderUiKitView) {
+      return node.hasSize &&
+          MatrixUtils.transformRect(
+            node.getTransformTo(null),
+            Offset.zero & node.size,
+          ).overlaps(screen);
+    }
+    bool found = false;
+    void next(RenderObject child) => found = found || visit(child);
+    // 按语义遍历会跳过没显示的子树（盖住的路由、Offstage、没选中的页签）；但被排除
+    // 语义的子树照样看得见，要进去。
+    if (node is RenderExcludeSemantics) {
+      node.visitChildren(next);
+    } else {
+      node.visitChildrenForSemantics(next);
+    }
+    return found;
+  }
+
+  final FlutterView? view = View.maybeOf(context);
+  return RendererBinding.instance.renderViews.any(
+    (RenderView root) => root.flutterView == view && visit(root),
+  );
+}
+
+/// 这棵子树弹在原生平台视图上面。对话框与提示条的唯一入口在弹出那一刻用
+/// [fushiPlatformViewOnScreen] 判一次写在这里，里面的玻璃面据此走
+/// `platformViewBackdrop`；页面里的件没有它，照常用着色器玻璃。
+class FushiOverPlatformView extends InheritedWidget {
+  const FushiOverPlatformView({
+    required this.over,
+    required super.child,
+    super.key,
+  });
+
+  final bool over;
+
+  static bool of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<FushiOverPlatformView>()
+          ?.over ??
+      false;
+
+  @override
+  bool updateShouldNotify(FushiOverPlatformView oldWidget) =>
+      over != oldWidget.over;
+}
+
 /// 查词浮层背后的正文（阅读器 / 漫画 / 上一层查词卡，都是 WebView 平台视图）
 /// 能否被 Flutter 采样做真模糊。
 ///
@@ -299,6 +361,9 @@ ShapeDecoration fushiAppleSolidFloatingDecoration(
 /// [thick] = 承载成片正文的内容面板（视频设置 / 选集 / 章节 / 字幕面板、面板切换
 /// 竖条）：取厚材质 [fushiThickMaterialSettings]，而不是控件级的薄玻璃。null =
 /// 读祖先 [FushiThickMaterialScope]（默认薄）。
+///
+/// 自带 [FushiMenuTriggerHost]：里面只有一枚弹菜单的按钮时，菜单从整枚胶囊变形展开。
+/// 只把图标交出去的话，胶囊的圆底会留在菜单底下、从圆角外露出一条边。
 class FushiAppleFloatingSurface extends StatelessWidget {
   const FushiAppleFloatingSurface({
     super.key,
@@ -314,7 +379,10 @@ class FushiAppleFloatingSurface extends StatelessWidget {
   final Widget? child;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FushiMenuTriggerHost(child: _surface(context));
+
+  Widget _surface(BuildContext context) {
     if (glassMaterialOf(context) == FushiGlassMaterial.off) {
       return DecoratedBox(
         decoration: fushiAppleSolidFloatingDecoration(
@@ -348,6 +416,9 @@ class FushiAppleFloatingSurface extends StatelessWidget {
 const double kFushiThickMaterialDarkAlpha = 0.86;
 const double kFushiThickMaterialLightAlpha = 0.90;
 
+/// 厚材质的模糊半径（sigma）：底下的文字糊成色块，认不出字形。
+const double kFushiThickMaterialBlur = 30;
+
 /// 厚材质（macOS `.regularMaterial` / `.thickMaterial`、iOS systemThickMaterial）
 /// 的填充色：系统材质实色（深 #1C1C1E / 浅 #F9F9F9，[tint] 覆盖色相）按
 /// [kFushiThickMaterialDarkAlpha] / [kFushiThickMaterialLightAlpha] 铺不透明度；
@@ -378,7 +449,7 @@ LiquidGlassSettings fushiThickMaterialSettings(
   final bool off = glassMaterialOf(context) == FushiGlassMaterial.off;
   return LiquidGlassSettings(
     glassColor: fushiThickMaterialFill(context, tint: tint),
-    blur: off ? 0 : 30,
+    blur: off ? 0 : kFushiThickMaterialBlur,
     thickness: 8,
     lightIntensity: 0,
     ambientStrength: 0,

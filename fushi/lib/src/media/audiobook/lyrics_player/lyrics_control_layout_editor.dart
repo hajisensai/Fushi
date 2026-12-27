@@ -11,26 +11,24 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/controls/control_layout.dart';
 import 'package:fushi/src/controls/control_layout_editor.dart';
-import 'package:fushi/src/controls/drag_auto_scroll_region.dart';
+import 'package:fushi/src/controls/control_layout_zone_editor_kit.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart'
     show lyricsPlayerIsWide;
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderSideSheet, ReaderSideSheetSide, showReaderSideSheet;
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiRoleColors;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
-import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 歌词按钮的代表图标（编辑器 chip / 预览 / ⋯ 菜单，语义图标层 [FushiIcons]）。
 IconData lyricsControlItemIcon(LyricsControlItem item) => switch (item) {
@@ -143,69 +141,51 @@ class LyricsControlLayoutEditor extends StatelessWidget {
     final LyricsControlSlot current = layout.core.slotOf(item);
     final List<LyricsControlItem> siblings = _itemsIn(current);
     final int at = siblings.indexOf(item);
-    final String? choice = await showFushiMenu<String>(
-      context: chipContext,
-      positionBuilder: fushiMenuAnchorPosition(chipContext),
-      items: <PopupMenuEntry<String>>[
-        if (current != LyricsControlSlot.hidden && at > 0)
-          PopupMenuItem<String>(
-            value: 'earlier',
-            child: _MenuRow(
-              icon: FushiIcons.arrowUp,
-              label: t.reader_control_move_earlier,
-            ),
-          ),
-        if (current != LyricsControlSlot.hidden &&
-            at >= 0 &&
-            at < siblings.length - 1)
-          PopupMenuItem<String>(
-            value: 'later',
-            child: _MenuRow(
-              icon: FushiIcons.arrowDown,
-              label: t.reader_control_move_later,
-            ),
-          ),
-        const PopupMenuDivider(),
-        for (final LyricsControlSlot slot in LyricsControlSlot.editableSlots)
-          if (slot != current)
-            PopupMenuItem<String>(
-              value: slot.storageValue,
-              enabled: item.canMoveToSlot(slot),
-              child: _MenuRow(
-                icon: _zoneIcon(slot),
-                label: '${t.reader_control_move_to} · ${_zoneLabel(slot)}',
-              ),
-            ),
-      ],
+    await showControlLayoutMoveMenu<LyricsControlSlot>(
+      chipContext: chipContext,
+      current: current,
+      hiddenSlot: LyricsControlSlot.hidden,
+      itemIndex: at,
+      siblingCount: siblings.length,
+      editableSlots: LyricsControlSlot.editableSlots,
+      allSlots: LyricsControlSlot.values,
+      canMoveToSlot: item.canMoveToSlot,
+      slotStorageValue: (LyricsControlSlot s) => s.storageValue,
+      zoneIcon: _zoneIcon,
+      zoneLabel: _zoneLabel,
+      onMove: (LyricsControlSlot target, {int? index}) =>
+          _move(item, target, index: index),
     );
-    if (choice == null || !chipContext.mounted) return;
-    if (choice == 'earlier') {
-      _move(item, current, index: at - 1);
-    } else if (choice == 'later') {
-      _move(item, current, index: at + 1);
-    } else {
-      for (final LyricsControlSlot s in LyricsControlSlot.values) {
-        if (s.storageValue == choice) _move(item, s);
-      }
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    Widget zone(LyricsControlSlot slot, ReaderPanelCardTone tone) => _ZoneCard(
-      title: _zoneLabel(slot),
-      hint: _zoneHint(slot),
-      tone: tone,
-      child: _ZoneRow(
-        key: ValueKey<String>('lyrics-control-edit-slot-${slot.storageValue}'),
-        slot: slot,
-        items: _itemsIn(slot),
-        touch: isTouchControls,
-        onDrop: (LyricsControlItem item, int? index) =>
-            _move(item, slot, index: index),
-        onChipActivate: _showMoveMenu,
-      ),
-    );
+    Widget zone(LyricsControlSlot slot, ReaderPanelCardTone tone) =>
+        ControlLayoutZoneCard(
+          title: _zoneLabel(slot),
+          hint: _zoneHint(slot),
+          tone: tone,
+          children: <Widget>[
+            ControlLayoutZoneRow<LyricsControlSlot, LyricsControlItem>(
+              key: ValueKey<String>(
+                'lyrics-control-edit-slot-${slot.storageValue}',
+              ),
+              slot: slot,
+              items: _itemsIn(slot),
+              touch: isTouchControls,
+              chipKeyPrefix: 'lyrics-control-chip-',
+              canMoveToSlot: (LyricsControlItem item, LyricsControlSlot s) =>
+                  item.canMoveToSlot(s),
+              itemStorageValue: (LyricsControlItem item) => item.storageValue,
+              itemIcon: lyricsControlItemIcon,
+              itemLabel: lyricsControlItemLabel,
+              isRequired: (LyricsControlItem item) => item.pinnedRequired,
+              onDrop: (LyricsControlItem item, int? index) =>
+                  _move(item, slot, index: index),
+              onChipActivate: _showMoveMenu,
+            ),
+          ],
+        );
     final List<Widget> sections = <Widget>[
       _LyricsControlsPreview(
         key: const ValueKey<String>('lyrics-control-editor-preview'),
@@ -231,349 +211,7 @@ class LyricsControlLayoutEditor extends StatelessWidget {
           ),
         ),
     ];
-    // Wn1SZdlyhl：拖拽时外层设置列表收不到滚动手势，拖到视口边缘自动滚。
-    return DragAutoScrollRegion(
-      child: DefaultTextStyle.merge(
-        style: TextStyle(color: FushiRoleColors.of(context).label),
-        child: FushiEntranceScope(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              for (int i = 0; i < sections.length; i++) ...<Widget>[
-                if (i > 0) const SizedBox(height: 12),
-                readerPanelStagger(i, sections[i]),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MenuRow extends StatelessWidget {
-  const _MenuRow({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: <Widget>[
-      FushiIcon(icon, size: 20),
-      const SizedBox(width: 12),
-      Flexible(child: Text(label)),
-    ],
-  );
-}
-
-/// 一个区（标题 + 说明 + 放置区）。
-class _ZoneCard extends StatelessWidget {
-  const _ZoneCard({
-    required this.title,
-    required this.hint,
-    required this.tone,
-    required this.child,
-  });
-
-  final String title;
-  final String hint;
-  final ReaderPanelCardTone tone;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final Color fg = ReaderPanelCard.foregroundFor(context, tone);
-    return ReaderPanelCard(
-      tone: tone,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            title,
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: fg,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          Text(
-            hint,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: fg.withValues(alpha: 0.72),
-            ),
-          ),
-          const SizedBox(height: 8),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
-/// 一个区的放置面：胶囊 chip 流。落在 chip 上 = 插到它前面；落在空白 = 追加到末尾。
-/// 拖动悬停时区底高亮（动画）。
-class _ZoneRow extends StatelessWidget {
-  const _ZoneRow({
-    super.key,
-    required this.slot,
-    required this.items,
-    required this.touch,
-    required this.onDrop,
-    required this.onChipActivate,
-  });
-
-  final LyricsControlSlot slot;
-  final List<LyricsControlItem> items;
-  final bool touch;
-  final void Function(LyricsControlItem item, int? index) onDrop;
-  final Future<void> Function(BuildContext chipContext, LyricsControlItem item)
-  onChipActivate;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final Color accent = FushiRoleColors.of(context).accent;
-    return DragTarget<LyricsControlItem>(
-      onWillAcceptWithDetails: (DragTargetDetails<LyricsControlItem> d) =>
-          d.data.canMoveToSlot(slot),
-      onAcceptWithDetails: (DragTargetDetails<LyricsControlItem> d) =>
-          onDrop(d.data, null),
-      builder:
-          (
-            BuildContext context,
-            List<LyricsControlItem?> candidates,
-            List<dynamic> rejected,
-          ) {
-            final bool hovering = candidates.isNotEmpty;
-            return AnimatedContainer(
-              duration: fushiMotionDuration(context, FushiMotion.short),
-              curve: FushiMotion.standard,
-              padding: const EdgeInsets.all(6),
-              decoration: ShapeDecoration(
-                color: hovering
-                    ? accent.withValues(alpha: 0.14)
-                    : accent.withValues(alpha: 0),
-                shape: RoundedRectangleBorder(
-                  borderRadius: const BorderRadius.all(Radius.circular(16)),
-                  side: BorderSide(
-                    color: rejected.isNotEmpty
-                        ? theme.colorScheme.error
-                        : hovering
-                        ? accent
-                        : accent.withValues(alpha: 0),
-                    width: 1.5,
-                  ),
-                ),
-              ),
-              child: FushiAnimatedSize(
-                duration: fushiMotionDuration(context, FushiMotion.short),
-                curve: FushiMotion.standard,
-                alignment: Alignment.topLeft,
-                child: items.isEmpty
-                    ? SizedBox(
-                        height: 40,
-                        child: Center(
-                          child: FushiIcon(
-                            FushiIcons.add,
-                            color: accent.withValues(alpha: 0.5),
-                          ),
-                        ),
-                      )
-                    : Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: <Widget>[
-                          for (int i = 0; i < items.length; i++)
-                            DragTarget<LyricsControlItem>(
-                              onWillAcceptWithDetails:
-                                  (DragTargetDetails<LyricsControlItem> d) =>
-                                      d.data != items[i] &&
-                                      d.data.canMoveToSlot(slot),
-                              onAcceptWithDetails:
-                                  (DragTargetDetails<LyricsControlItem> d) =>
-                                      onDrop(d.data, i),
-                              builder:
-                                  (
-                                    BuildContext context,
-                                    List<LyricsControlItem?> c,
-                                    List<dynamic> r,
-                                  ) => _DraggableChip(
-                                    key: ValueKey<String>(
-                                      'lyrics-control-chip-${items[i].storageValue}',
-                                    ),
-                                    item: items[i],
-                                    touch: touch,
-                                    insertMarker: c.isNotEmpty,
-                                    onActivate: onChipActivate,
-                                  ),
-                            ),
-                        ],
-                      ),
-              ),
-            );
-          },
-    );
-  }
-}
-
-/// 一颗可拖动、可聚焦（Enter / 点击弹菜单）的按钮胶囊。
-class _DraggableChip extends StatelessWidget {
-  const _DraggableChip({
-    super.key,
-    required this.item,
-    required this.touch,
-    required this.insertMarker,
-    required this.onActivate,
-  });
-
-  final LyricsControlItem item;
-  final bool touch;
-  final bool insertMarker;
-  final Future<void> Function(BuildContext chipContext, LyricsControlItem item)
-  onActivate;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double maxWidth = constraints.maxWidth;
-        final Widget chip = _ChipFace(item: item, insertMarker: insertMarker);
-        // 拖动反馈画在 Overlay 里，拿到的是无界宽度：套上源胶囊同样的最大宽度。
-        final Widget feedback = Material(
-          type: MaterialType.transparency,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: maxWidth.isFinite ? maxWidth : 320,
-            ),
-            child: Transform.scale(
-              scale: 1.06,
-              child: _ChipFace(item: item, lifted: true),
-            ),
-          ),
-        );
-        final Widget ghost = Opacity(opacity: 0.35, child: chip);
-        final DragAutoScrollRegionState? autoScroll =
-            DragAutoScrollRegion.maybeOf(context);
-        final Widget draggable = touch
-            ? LongPressDraggable<LyricsControlItem>(
-                data: item,
-                feedback: feedback,
-                childWhenDragging: ghost,
-                onDragUpdate: (DragUpdateDetails d) =>
-                    autoScroll?.updateDrag(d.globalPosition),
-                onDragEnd: (DraggableDetails _) => autoScroll?.endDrag(),
-                onDraggableCanceled: (Velocity _, Offset __) =>
-                    autoScroll?.endDrag(),
-                child: chip,
-              )
-            : Draggable<LyricsControlItem>(
-                data: item,
-                feedback: feedback,
-                childWhenDragging: ghost,
-                onDragUpdate: (DragUpdateDetails d) =>
-                    autoScroll?.updateDrag(d.globalPosition),
-                onDragEnd: (DraggableDetails _) => autoScroll?.endDrag(),
-                onDraggableCanceled: (Velocity _, Offset __) =>
-                    autoScroll?.endDrag(),
-                child: chip,
-              );
-        return Builder(
-          builder: (BuildContext chipContext) => FushiPressScale(
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                customBorder: const StadiumBorder(),
-                onTap: () => unawaited(onActivate(chipContext, item)),
-                child: Semantics(
-                  button: true,
-                  label: lyricsControlItemLabel(item),
-                  child: draggable,
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _ChipFace extends StatelessWidget {
-  const _ChipFace({
-    required this.item,
-    this.insertMarker = false,
-    this.lifted = false,
-  });
-
-  final LyricsControlItem item;
-  final bool insertMarker;
-  final bool lifted;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme cs = theme.colorScheme;
-    final FushiRoleColors roles = FushiRoleColors.of(context);
-    final Color bg = roles.chipSurface;
-    final Color fg = roles.onChipSurface;
-    final Color marker = roles.accent;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        AnimatedContainer(
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          width: insertMarker ? 3 : 0,
-          height: 28,
-          margin: EdgeInsets.only(right: insertMarker ? 4 : 0),
-          decoration: ShapeDecoration(
-            color: marker,
-            shape: const StadiumBorder(),
-          ),
-        ),
-        Flexible(
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 36),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: ShapeDecoration(
-              color: bg,
-              shape: StadiumBorder(
-                side: item.pinnedRequired
-                    ? BorderSide(color: marker.withValues(alpha: 0.6))
-                    : BorderSide.none,
-              ),
-              shadows: lifted
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: cs.shadow.withValues(alpha: 0.25),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ]
-                  : const <BoxShadow>[],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                FushiIcon(lyricsControlItemIcon(item), size: 18, color: fg),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    lyricsControlItemLabel(item),
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelLarge?.copyWith(color: fg),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
+    return ControlLayoutZoneEditorScaffold(sections: sections);
   }
 }
 
@@ -710,7 +348,7 @@ class _LyricsControlsPreview extends StatelessWidget {
 
 /// 完整编辑器：顶部「手机 / 平板与桌面」目标切换（默认按当前窗口的单栏 / 双栏
 /// 判据），分别读写两份布局；下面是 [LyricsControlLayoutEditor]。
-class LyricsControlLayoutTargetEditor extends StatefulWidget {
+class LyricsControlLayoutTargetEditor extends StatelessWidget {
   const LyricsControlLayoutTargetEditor({
     super.key,
     required this.read,
@@ -726,61 +364,24 @@ class LyricsControlLayoutTargetEditor extends StatefulWidget {
   final bool isTouchControls;
 
   @override
-  State<LyricsControlLayoutTargetEditor> createState() =>
-      _LyricsControlLayoutTargetEditorState();
-}
-
-class _LyricsControlLayoutTargetEditorState
-    extends State<LyricsControlLayoutTargetEditor> {
-  bool? _compact;
-
-  @override
   Widget build(BuildContext context) {
-    final bool compact = _compact ??= !lyricsPlayerIsWide(
-      MediaQuery.sizeOf(context),
-    );
-    final LyricsControlLayout layout = widget.read(compact);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        ReaderPanelTabs<bool>(
-          padding: const EdgeInsets.only(bottom: 12),
-          tabs: <ReaderPanelTab<bool>>[
-            ReaderPanelTab<bool>(
-              value: true,
-              label: t.reader_control_layout_target_compact,
-              icon: FushiIcons.phone,
-              key: const ValueKey<String>('lyrics-control-target-compact'),
-            ),
-            ReaderPanelTab<bool>(
-              value: false,
-              label: t.reader_control_layout_target_wide,
-              icon: FushiIcons.laptop,
-              key: const ValueKey<String>('lyrics-control-target-wide'),
-            ),
-          ],
-          selected: compact,
-          onChanged: (bool v) => setState(() => _compact = v),
-        ),
-        AnimatedSwitcher(
-          duration: fushiMotionDuration(context, FushiMotion.medium),
-          switchInCurve: FushiMotion.enter,
-          switchOutCurve: FushiMotion.exit,
-          child: LyricsControlLayoutEditor(
+    return ControlLayoutTargetSwitcher(
+      initialCompact: (Size size) => !lyricsPlayerIsWide(size),
+      keyPrefix: 'lyrics-control-target',
+      builder: (BuildContext context, bool compact, VoidCallback refresh) =>
+          LyricsControlLayoutEditor(
             key: ValueKey<bool>(compact),
-            layout: layout,
+            layout: read(compact),
             compact: compact,
-            isTouchControls: widget.isTouchControls,
+            isTouchControls: isTouchControls,
             defaults: compact
                 ? LyricsControlLayout.compactDefaults
                 : LyricsControlLayout.defaults,
             onLayoutChanged: (LyricsControlLayout next) async {
-              await widget.write(compact, next);
-              if (mounted) setState(() {});
+              await write(compact, next);
+              refresh();
             },
           ),
-        ),
-      ],
     );
   }
 }

@@ -90,7 +90,7 @@ void main() {
         );
         expect(
           js.contains(
-            "{ entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))) }",
+            "{ entryIndex: entryDomIndexOf(button), matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))), slot: slot }",
           ),
           isTrue,
           reason:
@@ -194,7 +194,10 @@ void main() {
         reason: '草稿门控必须仍然 AND 上「该表面支持草稿」，不能只剩模块闸',
       );
       expect(src.contains('showAdvancedMiningDialog('), isTrue);
-      expect(src.contains('loadAdvancedMiningDeckSection(ref)'), isTrue);
+      expect(
+        src.contains('loadAdvancedMiningDeckSection(ref, preset: preset)'),
+        isTrue,
+      );
       expect(
         _buildSectionsWithMatched.hasMatch(compactCode(src)),
         isTrue,

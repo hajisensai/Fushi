@@ -78,6 +78,7 @@ class PopupMiningScheme {
     this.cardType,
     this.omitAudio = false,
     this.omitImage = false,
+    this.openAdvanced = false,
   });
 
   /// 稳定 id（槽位名 `scheme:<id>` 的后半段），创建后不变。
@@ -106,6 +107,10 @@ class PopupMiningScheme {
   /// 不要卡图。
   final bool omitImage;
 
+  /// 点这颗按钮先打开「高级制卡」（以本方案为默认值），确认后才制卡（反馈 riEwJuzcZl）。只
+  /// 在能打开「高级制卡」的表面生效；浏览器扩展等没有它的地方照常直接制卡。
+  final bool openAdvanced;
+
   /// 弹窗词条头上的槽位名。
   String get slot => '$kPopupMiningSchemeSlotPrefix$id';
 
@@ -130,6 +135,7 @@ class PopupMiningScheme {
     bool clearCardType = false,
     bool? omitAudio,
     bool? omitImage,
+    bool? openAdvanced,
   }) => PopupMiningScheme(
     id: id,
     label: label ?? this.label,
@@ -141,6 +147,7 @@ class PopupMiningScheme {
     cardType: clearCardType ? null : (cardType ?? this.cardType),
     omitAudio: omitAudio ?? this.omitAudio,
     omitImage: omitImage ?? this.omitImage,
+    openAdvanced: openAdvanced ?? this.openAdvanced,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -153,6 +160,7 @@ class PopupMiningScheme {
     if (cardType != null) 'cardType': cardType!.wire,
     if (omitAudio) 'omitAudio': true,
     if (omitImage) 'omitImage': true,
+    if (openAdvanced) 'openAdvanced': true,
   };
 
   /// 坏项返回 null（id / 名字缺失）。
@@ -184,6 +192,7 @@ class PopupMiningScheme {
       cardType: CardType.tryParse(cardType is String ? cardType : null),
       omitAudio: raw['omitAudio'] == true,
       omitImage: raw['omitImage'] == true,
+      openAdvanced: raw['openAdvanced'] == true,
     );
   }
 
@@ -197,6 +206,7 @@ class PopupMiningScheme {
       other.cardType == cardType &&
       other.omitAudio == omitAudio &&
       other.omitImage == omitImage &&
+      other.openAdvanced == openAdvanced &&
       _mapEquals(other.fieldTemplates, fieldTemplates);
 
   @override
@@ -208,6 +218,7 @@ class PopupMiningScheme {
     cardType,
     omitAudio,
     omitImage,
+    openAdvanced,
     Object.hashAllUnordered(
       fieldTemplates.entries.map(
         (MapEntry<String, String> e) => Object.hash(e.key, e.value),
@@ -439,17 +450,33 @@ class PopupHeaderButtonsConfig {
 
   String encode() => jsonEncode(toJson());
 
+  /// 槽位名对应的制卡方案的覆盖项；一键「+」与认不出的槽位（方案刚被删）为 null。
+  MiningRequestOverrides? overridesForSlot(String slot) =>
+      slot.startsWith(kPopupMiningSchemeSlotPrefix)
+      ? schemeById(
+          slot.substring(kPopupMiningSchemeSlotPrefix.length),
+        )?.overrides
+      : null;
+
   /// 注入 popup.js 的 `window.__fushiHeaderButtons`：顺序、隐藏、方案（槽位 → 按钮名
   /// 与单次制卡覆盖项，覆盖项形态与 `MiningRequestOverrides.toJson` 一致，popup.js
   /// 原样塞进 payload 的 `miningOverrides`）。
-  Map<String, Object?> toPopupJson() => <String, Object?>{
+  ///
+  /// [detailsOf]：按钮提示里名字下面的各行（这颗按钮做什么，已按界面语言写好；
+  /// 本模型层不碰界面文字，由注入方传 `popupMiningSchemeTipJson`）。null = 提示只写名字
+  /// （用户关了 [kPopupMiningSchemeDetailsPrefKey]）。
+  Map<String, Object?> toPopupJson({
+    Map<String, Object?> Function(PopupMiningScheme scheme)? detailsOf,
+  }) => <String, Object?>{
     'order': order,
     'hidden': hidden.toList(),
     'schemes': <String, Object?>{
       for (final PopupMiningScheme s in schemes)
         s.slot: <String, Object?>{
           'label': s.label,
+          'details': ?detailsOf?.call(s),
           'overrides': s.overrides.toJson(),
+          if (s.openAdvanced) 'openAdvanced': true,
         },
     },
   };
@@ -469,6 +496,9 @@ class PopupHeaderButtonsConfig {
     Object.hashAll(schemes),
   );
 }
+
+/// 额外制卡按钮的提示要不要分行写出牌组等详情（拍板台 pr5389b），默认开。持久化名冻结。
+const String kPopupMiningSchemeDetailsPrefKey = 'popup_mining_scheme_details';
 
 /// 偏好键名（JSON，见 [PopupHeaderButtonsConfig.encode]），持久化名冻结。
 const String kPopupHeaderButtonsPrefKey = 'popup_header_buttons';

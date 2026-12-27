@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_cli/owner_only_file.dart';
 import 'package:fushi_cli/src/ctl_paths.dart';
 
 /// 控制通道发现文件的内容：app 进程写、CLI 读。
@@ -99,11 +100,12 @@ Future<File> writeCtlEndpoint(String stateDir, CtlEndpoint endpoint) async {
   final Directory dir = Directory(stateDir);
   await dir.create(recursive: true);
   if (!Platform.isWindows) await _chmod('700', dir.path);
-  final File target = ctlEndpointFile(stateDir);
-  final File temp = File('${target.path}.${endpoint.pid}.tmp');
-  await temp.writeAsString(jsonEncode(endpoint.toJson()), flush: true);
-  if (!Platform.isWindows) await _chmod('600', temp.path);
-  return temp.rename(target.path);
+  // 后缀带 pid：两个实例同时启动时各写各的临时文件。
+  return replaceOwnerOnlyFile(
+    ctlEndpointFile(stateDir),
+    jsonEncode(endpoint.toJson()),
+    temporarySuffix: '.${endpoint.pid}.tmp',
+  );
 }
 
 /// 删除发现文件——仅当它仍属于 [ownerPid]（新实例已接管时不动它的文件）。

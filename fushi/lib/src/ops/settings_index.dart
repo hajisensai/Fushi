@@ -754,9 +754,30 @@ SettingsIndexEntry requireSettingsIndexEntry(
   return entry;
 }
 
+/// 写一行此刻不可见的设置时的拒绝。声明了 [SettingsItem.visibleParentId]、父项本身
+/// 可见的行，点名要先改哪一项——控制通道 / AI 看不到设置页，光说「不可见」分不清是
+/// 平台没有还是父开关没开。[pageVerb] = 设置页里同样做不了的事（改 / 点）。
+CtlFailure settingsHiddenRejection(
+  SettingsIndexEntry entry,
+  Map<String, SettingsIndexEntry> index, {
+  String pageVerb = '改不了',
+}) {
+  final SettingsIndexEntry? parent = index[entry.item?.visibleParentId];
+  if (parent != null && parent.visible) {
+    return CtlFailure.rejected(
+      '设置项「${entry.key}」现在不可见：它取决于「${parent.title}」（${parent.key}），'
+      '先打开 / 改好那一项再来；改了仍不可见就是当前平台 / 模块不支持',
+    );
+  }
+  return CtlFailure.rejected(
+    '设置项「${entry.key}」在当前平台 / 模块 / 状态下不可见，设置页里也$pageVerb',
+  );
+}
+
 /// 模型（AI 助手的 `settings.set`）能不能写这一行：
 /// - [SettingsSwitchItem.userOnly] 的授权开关只能由用户拨；
-/// - [SettingsCustomItem.userOnly] 的自绘行（用户亲手写的内容）只能由用户改；
+/// - [SettingsCustomItem.userOnly] / [SettingsTextItem.userOnly] 的行（用户亲手写的内容，
+///   以及 `execTarget`：app 之后会执行的程序位置 / 脚本 / 原始播放器配置）只能由用户改；
 /// - 带凭据服务的地址（[ctlCredentialEndpoints]）：改了就把已存凭据发去新地址；
 /// - 机密项本身（spec §10：AI 不读写凭据）。
 /// 用户自己（设置页、`fushi_cli`、撤销）不受影响。
@@ -767,6 +788,7 @@ bool isModelWritableSetting(
 }) {
   if (item is SettingsSwitchItem && item.userOnly) return false;
   if (item is SettingsCustomItem && item.userOnly) return false;
+  if (item is SettingsTextItem && item.userOnly) return false;
   if (item is SettingsTextItem &&
       isCtlSecretSetting(key, declaredSecret: item.secret)) {
     return false;

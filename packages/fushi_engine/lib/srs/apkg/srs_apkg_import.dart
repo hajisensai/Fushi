@@ -1366,7 +1366,12 @@ class _Importer {
       final Map<String, Object?>? ext = _extDecks[full];
       if (ext != null) {
         for (final String k in srsFushiExtDeckKeys) {
-          if (ext.containsKey(k)) values[k] = ext[k];
+          if (!ext.containsKey(k) || !wanted(k)) continue;
+          if (srsFushiExtDeckValueValid(k, ext[k])) {
+            values[k] = ext[k];
+          } else {
+            (report.invalidDeckSettings[full] ??= <String>[]).add(k);
+          }
         }
       }
       values.removeWhere((String k, Object? _) => !wanted(k));

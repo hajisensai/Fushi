@@ -88,9 +88,11 @@ def capabilities() -> dict:
 REQUIRE_STAGED = False
 # tool/dvd: the shared libraries libmpv and libavformat both link (one copy).
 DVD_LIBS = ("libdvdcss", "libdvdread", "libdvdnav")
+# iOS ships no CSS decryption (App Store, tool/dvd/README.md).
+IOS_FORBIDDEN_LIBS = ("libdvdcss",)
 
 
-def check_capabilities(label: str, blobs: dict[str, bytes], failures: list[str]) -> None:
+def check_capabilities(platform: str, label: str, blobs: dict[str, bytes], failures: list[str]) -> None:
     caps = capabilities()
     for key, lib in CAPABILITY_LIBS.items():
         for name in caps.get(key, []):
@@ -117,6 +119,10 @@ def check_capabilities(label: str, blobs: dict[str, bytes], failures: list[str])
         if not re.search(pattern, blobs["libavformat"]):
             failures.append(f"{label}: libavformat does not link the shared {dvd}")
     for dvd in DVD_LIBS:
+        if platform == "ios" and dvd in IOS_FORBIDDEN_LIBS:
+            if dvd in blobs:
+                failures.append(f"{label}: {dvd} must not ship on iOS")
+            continue
         if dvd not in blobs:
             failures.append(f"{label}: {dvd} is not shipped next to libavformat")
 
@@ -161,7 +167,7 @@ def check_lib_blobs(platform: str, label: str, blobs: dict[str, bytes], failures
     for lib, marker, meaning in LIB_PROOFS:
         if marker not in blobs[lib]:
             failures.append(f"{label}: {meaning}: {marker!r} not in {lib}")
-    check_capabilities(label, blobs, failures)
+    check_capabilities(platform, label, blobs, failures)
 
 
 def verify_android(out: pathlib.Path) -> list[str]:

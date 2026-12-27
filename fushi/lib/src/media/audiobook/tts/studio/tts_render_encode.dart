@@ -1,26 +1,19 @@
-/// 「制作有声书」的分章与编码：章节分组、ffconcat 清单、cue 时间轴、续跑用的章清单
-/// sidecar，以及一章逐句音频 → 一个 m4a 的 ffmpeg 调用。
-///
-/// 除 [encodeTtsChapterAudio] 外都是纯函数，单测直接覆盖。
+/// 「制作有声书」的分章与清单：章节分组、停顿、cue 时间轴、续跑用的章清单 sidecar。
+/// 句段的编码与拼章在 `tts_chapter_segments.dart`。
 library;
 
-import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_chapter_manifest.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
-import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_cast_timing.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
-import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
-import 'package:fushi_engine/tts/tts_silence.dart';
-import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_segments.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 
 /// 成品里的一章 = 一个音频文件。
@@ -187,55 +180,10 @@ int ttsChapterFileDurationMs(List<int> durationsMs, List<int> gapsMs) {
   return total;
 }
 
-/// 句音频之间插入静音：[gapsMs] 为 0 的位置不插。[silenceFor] 给出某个时长的静音
-/// 文件路径。
-List<({String path, int durationMs})> interleaveTtsPauses({
-  required List<({String path, int durationMs})> sentences,
-  required List<int> gapsMs,
-  required String Function(int ms) silenceFor,
-}) {
-  if (gapsMs.length != sentences.length + 1) {
-    throw ArgumentError.value(gapsMs.length, 'gapsMs');
-  }
-  final List<({String path, int durationMs})> out =
-      <({String path, int durationMs})>[];
-  void gap(int ms) {
-    if (ms > 0) out.add((path: silenceFor(ms), durationMs: ms));
-  }
-
-  for (int k = 0; k < sentences.length; k++) {
-    gap(gapsMs[k]);
-    out.add(sentences[k]);
-  }
-  gap(gapsMs[sentences.length]);
-  return out;
-}
-
-/// 工作目录里按（时长, 采样率, 声道）缓存的静音文件（同步写：一章最多几种时长）。
-String ttsSilenceFile(
-  Directory dir, {
-  required int ms,
-  required int sampleRate,
-  required int channels,
-}) {
-  final File f = File(
-    p.join(dir.path, 'silence_${ms}_${sampleRate}_$channels.wav'),
-  );
-  if (!f.existsSync()) {
-    dir.createSync(recursive: true);
-    final File part = File('${f.path}.part');
-    part.writeAsBytesSync(
-      buildTtsSilenceWav(ms: ms, sampleRate: sampleRate, channels: channels),
-      flush: true,
-    );
-    part.renameSync(f.path);
-  }
-  return f.path;
-}
-
 /// 一章的 cue（时间相对本章文件）。[durationsMs] 与 [TtsRenderChapter.planIndices]
 /// 一一对应；[gapsMs]（见 [ttsChapterGapsMs]）给出章首 / 句间 / 章尾的停顿，cue 只
-/// 覆盖句音频本身，不含停顿。省略 = 首尾相接无停顿。[timings] 是各句的逐字时间（没有的句子
+/// 覆盖句音频本身，不含停顿。省略 = 首尾相接无停顿。给了 [segments]（按句存储的章）时句首
+/// 时刻按帧布局算，不按毫秒累加。[timings] 是各句的逐字时间（没有的句子
 /// 为 null，见 [TtsChapterManifest.timings]）。
 List<AudioCue> buildTtsChapterCues({
   required String bookKey,
@@ -243,6 +191,7 @@ List<AudioCue> buildTtsChapterCues({
   required TtsRenderChapter chapter,
   required List<int> durationsMs,
   List<int>? gapsMs,
+  TtsChapterSegments? segments,
   List<CueTokenTiming?>? timings,
 }) {
   if (durationsMs.length != chapter.planIndices.length) {
@@ -258,11 +207,16 @@ List<AudioCue> buildTtsChapterCues({
   if (timings != null && timings.length != durationsMs.length) {
     throw ArgumentError.value(timings.length, 'timings');
   }
+  final List<int>? starts = segments?.startsMs;
+  if (starts != null && starts.length != durationsMs.length) {
+    throw ArgumentError.value(starts.length, 'segments');
+  }
   final List<AudioCue> cues = <AudioCue>[];
   int cursor = gapsMs?[0] ?? 0;
   for (int k = 0; k < chapter.planIndices.length; k++) {
     final int index = chapter.planIndices[k];
     final TtsPlanSentence s = sentences[index];
+    if (starts != null) cursor = starts[k];
     final int end = cursor + durationsMs[k];
     cues.add(
       AudioCue()
@@ -335,9 +289,14 @@ class TtsChapterManifest {
     this.presetId,
     this.verification,
     this.timings,
+    this.segments,
   });
 
-  static const int _version = 2;
+  /// 没有 [segments] 的旧章：整章一次编码，换不了单句。
+  static const int _wholeVersion = 2;
+
+  /// 带 [segments]。版本要升：旧版 app 按时长累加 cue，看不懂句段自带的垫音会逐句漂。
+  static const int _version = 3;
 
   final int section;
   final List<String> keys;
@@ -364,8 +323,12 @@ class TtsChapterManifest {
   /// 整份 null = 一句都没有，或旧 sidecar。
   final List<CueTokenTiming?>? timings;
 
+  /// 各句在章文件里占的帧（`tts_chapter_segments.dart`）；null = 旧章。
+  final TtsChapterSegments? segments;
+
   /// 这章成品文件的总时长（句音频 + 停顿）；旧 sidecar 没记停顿时为 null。
   int? get fileDurationMs {
+    if (segments case final TtsChapterSegments s) return s.fileDurationMs;
     final List<int>? gaps = gapsMs;
     return gaps == null ? null : ttsChapterFileDurationMs(durationsMs, gaps);
   }
@@ -393,7 +356,22 @@ class TtsChapterManifest {
     presetId: presetId,
     verification: verification,
     timings: timings,
+    segments: segments,
   );
+
+  /// 各句声音的开始时刻；旧 sidecar 没记停顿时为 null。
+  List<int>? get startsMs {
+    if (segments case final TtsChapterSegments s) return s.startsMs;
+    final List<int>? gaps = gapsMs;
+    if (gaps == null) return null;
+    final List<int> out = <int>[];
+    int at = gaps.first;
+    for (int k = 0; k < durationsMs.length; k++) {
+      out.add(at);
+      at += durationsMs[k] + gaps[k + 1];
+    }
+    return out;
+  }
 
   /// [gapsMs] 是这次要插的停顿；[legacyGapsMs] 是只按预设算的停顿，用来认旧 sidecar
   /// （它没记停顿，编码时插的就是这一份）。
@@ -423,7 +401,7 @@ class TtsChapterManifest {
   }
 
   String encode() => jsonEncode(<String, Object?>{
-    'v': _version,
+    'v': segments == null ? _wholeVersion : _version,
     'section': section,
     'keys': keys,
     'durationsMs': durationsMs,
@@ -433,6 +411,7 @@ class TtsChapterManifest {
     if (gapsMs != null) 'gaps': gapsMs,
     if (presetId != null) 'preset': presetId,
     if (verification != null) 'asr': verification!.toJson(),
+    if (segments != null) 'seg': segments!.toJson(),
     if (timings != null)
       'timings': <String?>[
         for (final CueTokenTiming? t in timings!) t?.toJson(),
@@ -451,7 +430,7 @@ class TtsChapterManifest {
     final Object? v = json['v'], section = json['section'];
     final Object? keys = json['keys'], durations = json['durationsMs'];
     final Object? pause = json['pause'], loudnorm = json['loudnorm'];
-    if (v != _version ||
+    if ((v != _wholeVersion && v != _version) ||
         section is! int ||
         keys is! List ||
         durations is! List ||
@@ -479,6 +458,10 @@ class TtsChapterManifest {
       ];
       if (g.length != gaps.length || g.length != k.length + 1) return null;
     }
+    final TtsChapterSegments? segments = v == _version
+        ? TtsChapterSegments.fromJson(json['seg'], sentences: k.length)
+        : null;
+    if (v == _version && segments == null) return null;
     final Object? preset = json['preset'];
     // 逐字时间是派生数据：坏了按没有处理，不让整章作废重编。
     final Object? timings = json['timings'];
@@ -492,6 +475,7 @@ class TtsChapterManifest {
       gapsMs: g,
       presetId: preset is String && preset.isNotEmpty ? preset : null,
       verification: TtsChapterVerification.fromJson(json['asr']),
+      segments: segments,
       timings: timings is List && timings.length == k.length
           ? <CueTokenTiming?>[
               for (final Object? t in timings)
@@ -531,131 +515,18 @@ const String kTtsPersistedManifestSuffix = kAudiobookChapterManifestSuffix;
 /// 任务工作目录里一章清单的后缀（`<stem>.json`）。
 const String kTtsWorkManifestSuffix = '.json';
 
-/// 成品统一的采样率 / 声道。每章都一样，导出 M4B 时才能 `-c copy` 直接拼（多声优
-/// 时各章的中间采样率可能不同）；44.1 kHz 单声道也是 ACX 接受的有声书格式。
-const int kTtsOutputSampleRate = 44100;
-
-/// 单遍响度归一化（ACX 口径：RMS −23..−18 dB、峰值 ≤ −3 dB）。
-const String kTtsLoudnormFilter = 'loudnorm=I=-19:TP=-3:LRA=11';
-
-/// 编码滤镜链：先按清单时间戳补静音 / 丢样本（`aresample=async`，成品时间轴贴住
-/// [buildTtsConcatList] 的 `duration`），可选 loudnorm（它内部重采样到 192 kHz），
-/// 最后按目标编码重采样，AAC 用 [kTtsOutputSampleRate]，Opus 用 48 kHz。
-String buildTtsChapterFilter({required bool loudnorm, bool opus = false}) =>
-    <String>[
-      'aresample=async=1:min_hard_comp=0.010:first_pts=0',
-      if (loudnorm) kTtsLoudnormFilter,
-      'aresample=${opus ? 48000 : kTtsOutputSampleRate}',
-    ].join(',');
-
-/// `ffmpeg -filters` 的输出里有没有某个滤镜（行形如 ` ... loudnorm   A->A  …`）。
+/// `ffmpeg -filters` 的输出里有没有某个滤镜（行形如 ` ... ebur128   A->N  …`）。
 bool ffmpegFiltersListHas(String filtersOutput, String filter) => RegExp(
   '(^|\\s)${RegExp.escape(filter)}\\s',
   multiLine: true,
 ).hasMatch(filtersOutput);
 
-/// 本机 ffmpeg 有没有 loudnorm（桌面捆绑的精简版可能没编进去）。制作流程据此决定实际
-/// 做不做响度归一化（记进章清单），制作台据此判断已有的章是否还是最新的。
-Future<bool> ttsFfmpegHasLoudnorm(FfmpegBackend backend) async {
+/// 本机 ffmpeg 能不能量响度（`ebur128`；统一 FFmpeg 都带，用户指定的外部 ffmpeg 可能没有）。
+/// 制作流程据此决定实际做不做响度归一化（记进章清单），制作台据此判断已有的章是否还是最新的。
+Future<bool> ttsFfmpegCanMeasureLoudness(FfmpegBackend backend) async {
   final FfmpegRunResult result = await backend.runQuery(const <String>[
     '-hide_banner',
     '-filters',
   ], const Duration(seconds: 20));
-  return result.isSuccess && ffmpegFiltersListHas(result.output, 'loudnorm');
-}
-
-/// 一章编码的 ffmpeg 参数。旧桌面 ffmpeg-min 没有 ipod 封装器，`.m4a` 显式
-/// `-f mp4`（统一 FFmpeg 已含 ipod；该写法也兼容 Linux 系统 ffmpeg / 用户指定的外部 ffmpeg，保留）。
-List<String> buildTtsChapterEncodeArgs({
-  required String listPath,
-  required String outputPath,
-  bool loudnorm = false,
-  bool opus = false,
-}) => <String>[
-  '-y',
-  '-f',
-  'concat',
-  '-safe',
-  '0',
-  '-i',
-  listPath,
-  '-vn',
-  '-af',
-  buildTtsChapterFilter(loudnorm: loudnorm, opus: opus),
-  '-ac',
-  '1',
-  '-c:a',
-  opus ? 'libopus' : 'aac',
-  '-b:a',
-  opus ? '48k' : '96k',
-  '-f',
-  'mp4',
-  outputPath,
-];
-
-/// 一章编码没进度多久算卡死。
-const Duration kTtsEncodeStallTimeout = Duration(seconds: 90);
-
-/// 把 [entries] 编码成 [outputPath]（先写同目录临时文件，成功后改名）。
-///
-/// 取消抛 [TtsRenderCancelled]；失败抛 `TtsRenderFailure('encode_failed')`，
-/// 失败摘要（退出码 + stderr 摘要）先交给 [onFailure] 记日志。
-Future<void> encodeTtsChapterAudio({
-  required FfmpegBackend backend,
-  required List<({String path, int durationMs})> entries,
-  required String outputPath,
-  required TtsRenderCancelToken cancel,
-  required void Function(String summary) onFailure,
-  bool loudnorm = false,
-  bool opus = false,
-}) async {
-  cancel.throwIfCancelled();
-  final String listPath = p.setExtension(outputPath, '.ffconcat');
-  final String partPath = '${p.withoutExtension(outputPath)}.part.m4a';
-  final File list = File(listPath);
-  final File part = File(partPath);
-  await list.parent.create(recursive: true);
-  await list.writeAsString(buildTtsConcatList(entries), flush: true);
-
-  final Completer<void> cancelled = Completer<void>();
-  cancel.onCancel(() {
-    if (!cancelled.isCompleted) cancelled.complete();
-  });
-  final List<String> args = buildTtsChapterEncodeArgs(
-    listPath: listPath,
-    outputPath: partPath,
-    opus: opus,
-    loudnorm: loudnorm,
-  );
-  int totalMs = 0;
-  for (final ({String path, int durationMs}) e in entries) {
-    totalMs += e.durationMs;
-  }
-  try {
-    final FfmpegRunResult result = switch (backend) {
-      final FfmpegWatchedRunner watched => await watched.runWatched(
-        args,
-        FfmpegWatch(
-          stallTimeout: kTtsEncodeStallTimeout,
-          cancel: cancelled.future,
-        ),
-      ),
-      // 不支持观察式运行的后端（测试替身 / 未知后端）：按时长给总预算。
-      final FfmpegBackend plain => await plain.run(
-        args,
-        kTtsEncodeStallTimeout + Duration(milliseconds: totalMs ~/ 2),
-      ),
-    };
-    cancel.throwIfCancelled();
-    if (!result.isSuccess || !await part.exists() || await part.length() == 0) {
-      onFailure(result.failureSummary);
-      throw const TtsRenderFailure('encode_failed');
-    }
-    final File out = File(outputPath);
-    if (await out.exists()) await out.delete();
-    await part.rename(outputPath);
-  } finally {
-    if (await part.exists()) await part.delete();
-    if (await list.exists()) await list.delete();
-  }
+  return result.isSuccess && ffmpegFiltersListHas(result.output, 'ebur128');
 }

@@ -781,6 +781,15 @@ Future<ExitCode> runSubgen(
       io.err.writeln(
         tr('\n识别失败：${e.message}', '\nRecognition failed: ${e.message}'),
       );
+      _reportFailedGroup(
+        io,
+        report,
+        total,
+        work,
+        'recognize_failed',
+        null,
+        extra: <String, Object?>{'reason': e.message},
+      );
       failures++;
     } finally {
       client?.close();

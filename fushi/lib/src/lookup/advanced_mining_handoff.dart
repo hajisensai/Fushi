@@ -24,6 +24,7 @@ class AdvancedMiningHandoff {
     required this.reading,
     required this.matched,
     required this.wordAudio,
+    this.slot = 'mine',
   });
 
   /// 词条表记（popup.js 词条的 `expression`）。
@@ -39,6 +40,10 @@ class AdvancedMiningHandoff {
   /// 一起交给主窗，主窗的对话框按它列音源、做 TTS 兜底（含词条的词典）。两边是同一个
   /// app、同一套词典，词典名在主窗同样有效。
   final WordAudioRequest wordAudio;
+
+  /// 从哪颗制卡按钮进来的（一键「+」= `mine`，绑了方案的按钮是它的槽位名）：主窗读同一份
+  /// 按钮配置，对话框以那套方案为默认值。
+  final String slot;
 
   /// 解析 popup.js `callHandler('openAdvancedMining', {entryIndex, matched,
   /// expression, reading, wordAudio})` 的参数（宿主收到的是 `args` 列表，首项是那个对象）。
@@ -58,6 +63,7 @@ class AdvancedMiningHandoff {
       reading: field('reading').trim(),
       matched: field('matched'),
       wordAudio: WordAudioRequest.fromJson(first['wordAudio']),
+      slot: field('slot').isEmpty ? 'mine' : field('slot'),
     );
   }
 
@@ -67,15 +73,17 @@ class AdvancedMiningHandoff {
       other.expression == expression &&
       other.reading == reading &&
       other.matched == matched &&
-      other.wordAudio == wordAudio;
+      other.wordAudio == wordAudio &&
+      other.slot == slot;
 
   @override
-  int get hashCode => Object.hash(expression, reading, matched, wordAudio);
+  int get hashCode =>
+      Object.hash(expression, reading, matched, wordAudio, slot);
 
   @override
   String toString() =>
       'AdvancedMiningHandoff(expression: $expression, reading: $reading, '
-      'matched: $matched, wordAudio: $wordAudio)';
+      'matched: $matched, wordAudio: $wordAudio, slot: $slot)';
 }
 
 /// 覆盖窗把哪段文本、哪份上下文交给主窗查词页。

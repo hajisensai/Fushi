@@ -32,6 +32,7 @@ import 'package:fushi_music/fushi_music.dart' show LyricTimeline;
 import 'package:fushi/src/media/music/lyrics/music_lyrics_learning.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/media/video/video_watch_tracker.dart'
     show
         isContinuousPlaybackAdvance,
@@ -206,9 +207,17 @@ class MusicStudyTracker {
   @visibleForTesting
   Future<void> get debugCoverageLoaded => _coverageLoad ?? Future<void>.value();
 
+  /// 要计时的曲目：互联临时授权的曲目不在本机留痕，当作没在放。
+  MusicPlayItem? get _item {
+    final MusicPlayItem? item = _engine.current;
+    return item == null || !MusicTrackPrivacy.pathMayLeaveTrace(item.path)
+        ? null
+        : item;
+  }
+
   /// 歌词页上发生了学习动作（查词 / 制卡 / AB 循环）：本曲开始计入学习、喂空闲门。
   void noteLearningAction() {
-    if (_engine.current == null) return;
+    if (_item == null) return;
     // 先按旧状态结算（换曲在这里清掉旧曲的「已投入」），再记这次动作。
     _sync();
     _lastLearningActionAt = _now();
@@ -225,7 +234,7 @@ class MusicStudyTracker {
   }
 
   void _sync() {
-    final MusicPlayItem? item = _engine.current;
+    final MusicPlayItem? item = _item;
     // 先用旧曲的钟结算离开的那一句，再换曲封段。
     _trackLyricLine(item);
     if (item?.trackUid != _trackUid) _onTrackChanged(item?.trackUid);

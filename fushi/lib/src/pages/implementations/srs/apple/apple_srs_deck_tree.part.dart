@@ -646,45 +646,13 @@ class _AppleSrsPairedDeviceGroup extends StatelessWidget {
   final _SrsPairedHosts paired;
 
   @override
-  Widget build(BuildContext context) {
-    final SrsRemoteSession? session = host.session;
-    if (session == null) return _group(context, null);
-    return SrsRemoteCollectionScope(
-      key: ObjectKey(session),
-      store: session.store,
-      media: session.media,
-      child: Consumer(
-        builder: (BuildContext context, WidgetRef ref, Widget? _) =>
-            _group(context, ref),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      _SrsPairedSessionScope(host: host, builder: _group);
 
   Widget _group(BuildContext context, WidgetRef? ref) {
     final FushiAppleMetrics m = FushiAppleMetrics.of(context);
-    final List<SrsDeckSummary> decks = host.decks ?? const <SrsDeckSummary>[];
-    final bool open = host.expanded && ref != null && host.decks != null;
-    final Map<String, SrsDeckSummary> byId = <String, SrsDeckSummary>{
-      for (final SrsDeckSummary d in decks) d.deck.id: d,
-    };
-    final List<bool> visible = <bool>[
-      for (final SrsDeckSummary d in decks)
-        !_srsDeckHiddenByCollapse(
-          d,
-          byId,
-          rootId: null,
-          collapsed: host.isCollapsed,
-        ),
-    ];
-    final int visibleRows = visible.where((bool v) => v).length;
-    final bool empty = decks.isEmpty;
-    // 组头是分组的第 0 行，可见的牌组行（或「没有牌组」）接在后面。
-    final int count = 1 + visibleRows + (empty ? 1 : 0);
-    final Set<String> parents = <String>{
-      for (final SrsDeckSummary d in decks)
-        if (d.parentId != null) d.parentId!,
-    };
-    final String hostId = host.target.hostId;
+    final _PairedHostDeckTree tree = _PairedHostDeckTree.of(host, ref);
+    final String hostId = tree.hostId;
     final List<Widget> rows = <Widget>[];
     if (ref != null) {
       final _PairedDeckActions actions = _PairedDeckActions(
@@ -694,34 +662,14 @@ class _AppleSrsPairedDeviceGroup extends StatelessWidget {
         paired: paired,
       );
       int shown = 1;
-      for (int i = 0; i < decks.length; i++) {
-        final SrsDeckSummary d = decks[i];
-        final int index = visible[i] ? shown++ : shown;
+      for (int i = 0; i < tree.decks.length; i++) {
         rows.add(
-          FushiTreeReveal(
-            key: ValueKey<String>('srs-paired-deck-$hostId-${d.deck.id}'),
-            visible: visible[i],
-            child: _DeckRow(
-              deck: d,
-              depth: d.depth,
-              badge: null,
-              doneToday: null,
-              selected: false,
-              deleting: null,
-              index: index,
-              count: count,
-              isDefault: false,
-              hasTree: parents.isNotEmpty,
-              hasChildren: parents.contains(d.deck.id),
-              collapsed: host.isCollapsed(d),
-              onSetCollapsed: (bool c) => paired.setCollapsed(host, d, c),
-              onOpen: actions.review,
-              onReview: actions.review,
-              onAction: actions.run,
-              canMoveUp: false,
-              canMoveDown: false,
-              remote: true,
-            ),
+          tree.buildRow(
+            i,
+            paired: paired,
+            actions: actions,
+            index: tree.visible[i] ? shown++ : shown,
+            rowCount: tree.count,
           ),
         );
       }
@@ -734,16 +682,16 @@ class _AppleSrsPairedDeviceGroup extends StatelessWidget {
           host: host,
           paired: paired,
           ref: ref,
-          last: !open,
+          last: !tree.open,
         ),
         FushiTreeReveal.section(
           key: ValueKey<String>('srs-paired-section-$hostId'),
-          visible: open,
+          visible: tree.open,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               ...rows,
-              if (empty)
+              if (tree.empty)
                 FushiAppleGroupSurface(
                   key: ValueKey<String>('srs-paired-empty-$hostId'),
                   borderRadius: BorderRadius.vertical(bottom: r),
@@ -797,27 +745,18 @@ class _AppleSrsPairedHeader extends StatelessWidget {
   /// 组里只有组头（收起 / 没连上）：底边也圆角。
   final bool last;
 
-  void _retry() => srsRunLogged('SrsPairedHosts.load', () => paired.load(host));
-
   @override
   Widget build(BuildContext context) {
     final FushiAppleMetrics m = FushiAppleMetrics.of(context);
     final double s = m.scale;
-    final List<SrsDeckSummary>? decks = host.decks;
-    final _PairedDeckTotals? totals = decks == null
-        ? null
-        : _PairedDeckTotals.of(decks);
-    final String? error = host.error;
-    final String hostId = host.target.hostId;
-    final String status = _srsPairedStatus(
+    final _PairedHeaderViewModel vm = _PairedHeaderViewModel.of(
       context,
-      host,
-      paired,
-      totals,
-      error,
+      host: host,
+      paired: paired,
     );
+    final _PairedDeckTotals? totals = vm.totals;
+    final String hostId = vm.hostId;
     final WidgetRef? scoped = ref;
-    final bool canExpand = totals != null && host.session != null;
     final Radius r = Radius.circular(m.groupRadius);
     final BorderRadius radius = BorderRadius.vertical(
       top: r,
@@ -830,13 +769,9 @@ class _AppleSrsPairedHeader extends StatelessWidget {
         child: FushiAppleRow(
           key: ValueKey<String>('srs-paired-header-$hostId'),
           borderRadius: radius,
-          onTap: error != null
-              ? _retry
-              : canExpand
-              ? () => paired.toggleExpanded(host)
-              : null,
+          onTap: vm.onTap,
           child: Semantics(
-            expanded: canExpand ? host.expanded : null,
+            expanded: vm.canExpand ? host.expanded : null,
             child: Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: m.rowHorizontal,
@@ -876,8 +811,8 @@ class _AppleSrsPairedHeader extends StatelessWidget {
                             host.target.displayName,
                             style: m.titleStyle(context),
                           ),
-                          if (status.isNotEmpty)
-                            Text(status, style: m.footnoteStyle(context)),
+                          if (vm.status.isNotEmpty)
+                            Text(vm.status, style: m.footnoteStyle(context)),
                         ],
                       ),
                     ),
@@ -890,24 +825,20 @@ class _AppleSrsPairedHeader extends StatelessWidget {
                         reviewEstimated: totals.review.estimated,
                         reviewEligible: totals.review.eligible,
                       ),
-                    if (error != null)
+                    if (vm.error != null)
                       FushiIconButton(
                         key: ValueKey<String>('srs-paired-retry-$hostId'),
                         icon: FushiIcons.refresh,
                         tooltip: t.retry,
-                        onTap: _retry,
+                        onTap: vm.retry,
                       ),
                     if (scoped != null)
                       FushiPopupMenuButton<_PairedHostAction>(
                         key: ValueKey<String>('srs-paired-menu-$hostId'),
                         tooltip: t.srs_deck_menu,
                         icon: const FushiIcon(FushiIcons.more),
-                        onSelected: (_PairedHostAction a) => _PairedDeckActions(
-                          context: context,
-                          ref: scoped,
-                          host: host,
-                          paired: paired,
-                        ).runHost(a),
+                        onSelected: (_PairedHostAction a) =>
+                            vm.runHostAction(context, scoped, a),
                         itemBuilder: (BuildContext context) =>
                             <PopupMenuEntry<_PairedHostAction>>[
                               FushiPopupMenuItem<_PairedHostAction>(
@@ -927,7 +858,7 @@ class _AppleSrsPairedHeader extends StatelessWidget {
                               ),
                             ],
                       ),
-                    if (canExpand)
+                    if (vm.canExpand)
                       _appleTreeChevron(context, expanded: host.expanded),
                   ],
                 ),

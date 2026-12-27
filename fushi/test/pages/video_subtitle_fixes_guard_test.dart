@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart' show methodBody;
+import '../helpers/dart_decl_ast.dart';
 import 'reader_history_source_corpus.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -17,25 +17,19 @@ import 'video_fushi_page_source_corpus.dart';
 /// - BUG-133: 视频画面拖入字幕无反应（窗口模式缺页级拖放目标）。
 void main() {
   final String src = readVideoFushiSource();
-  final String homeVideoSrc = File(
+  final DartSource videoAst = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
+  final DartSource homeVideoAst = DartSource.library(
     'lib/src/pages/implementations/home_video_page.dart',
-  ).readAsStringSync();
+  );
+  final DartSource shelfDropAst = DartSource.library(
+    'lib/src/media/drag_drop/reader_shelf_drop_router.dart',
+  );
   final String shelfSrc = readReaderHistorySource();
 
-  String region(String startSig, String endSig, {String? source}) {
-    final String haystack = source ?? src;
-    final int start = haystack.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = haystack.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return haystack.substring(start, end);
-  }
-
   test('BUG-130: 桌面控制条启用单击播放/暂停', () {
-    final String body = region(
-      'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
-      'MaterialVideoControlsThemeData _mobileControlsTheme(',
-    );
+    final String body = videoAst.bodyCode('_desktopControlsTheme');
     // 单击画面的开/关现在是用户设置（`_asbConfig.tapTogglesPlayback`），**默认 true**
     // ——BUG-130「不设这个字段 → media_kit 默认 false → 点画面毫无反应」的保护由两半
     // 组成：这里锁「桌面主题必须显式设该字段且接用户配置」，默认值 true 由
@@ -53,10 +47,7 @@ void main() {
   });
 
   test('BUG-131: 关闭字幕加载遮罩后归还焦点给视频', () {
-    final String body = region(
-      'void _hideSubtitleLoadingOverlay() {',
-      'Future<bool> _selectSubtitleSource(',
-    );
+    final String body = videoAst.bodyCode('_hideSubtitleLoadingOverlay');
     expect(
       body.contains(
         '_focusOwnership.reclaimAfterFrame(FocusReclaimCause.overlayClosed)',
@@ -71,10 +62,7 @@ void main() {
   });
 
   test('BUG-132: 恢复字幕源时对导入的外挂文件按路径直接加载', () {
-    final String body = region(
-      'Future<({String persisted, List<AudioCue> cues, int? graphicStreamIndex})?>',
-      'SubtitleSource? _firstMatching(',
-    );
+    final String body = videoAst.bodyCode('_restorePersistedSubtitle');
     expect(
       body.contains('hasParseableExtension: true'),
       isTrue,
@@ -100,10 +88,7 @@ void main() {
   });
 
   test('BUG-165: 别的集的导入字幕不经恢复捷径搬到本集（沿用兄弟集选择走描述匹配）', () {
-    final String restore = region(
-      'Future<({String persisted, List<AudioCue> cues, int? graphicStreamIndex})?>',
-      'SubtitleSource? _firstMatching(',
-    );
+    final String restore = videoAst.bodyCode('_restorePersistedSubtitle');
     // 持久化恢复只恢复**本行自己**的选择：精确匹配同一源，不再有「换集」分支——别的集
     // 的选择由 _restoreInheritedSubtitle 按描述翻译（BUG-5464）。
     expect(
@@ -114,10 +99,7 @@ void main() {
     expect(restore.contains('_firstMatching(sources, persisted)'), isTrue);
     // 捷径条件仍要确认文件在磁盘上（async，BUG-3756）。
     expect(restore.contains('await File(path).exists()'), isTrue);
-    final String inherit = region(
-      '  _restoreInheritedSubtitle({',
-      '_loadChosenSubtitleForLoad(SubtitleSource chosen',
-    );
+    final String inherit = videoAst.bodyCode('_restoreInheritedSubtitle');
     expect(
       inherit.contains('resolveInheritedSubtitleSource('),
       isTrue,
@@ -133,25 +115,33 @@ void main() {
   });
 
   test('TODO-016: 字幕菜单只补入当前持久化的导入字幕源', () {
-    final String menu = region(
-      'Future<void> _showSubtitleSourceMenu(',
-      'Future<SubtitleCollectionSpec?> _subtitleCollectionSpec(',
+    // 菜单入口打开设置面板「字幕」分类，分类展示回调触发
+    // `_ensureSubtitleMenuSourcesLoaded` 再调 `_subtitleSourcesForMenu`（BUG-939 / TODO-1350）。
+    final String menu = videoAst.bodyCode('_showSubtitleSourceMenu');
+    expect(
+      menu.contains("initialCategory: 'subtitle'"),
+      isTrue,
+      reason: '字幕菜单入口须打开设置面板字幕分类以驱动源枚举',
     );
     expect(
-      menu.contains('_subtitleSourcesForMenu('),
+      src.contains('onSubtitleCategoryShown: _ensureSubtitleMenuSourcesLoaded'),
+      isTrue,
+      reason: '字幕分类展示回调必须接通 _ensureSubtitleMenuSourcesLoaded',
+    );
+
+    final String ensure = videoAst.bodyCode('_ensureSubtitleMenuSourcesLoaded');
+    expect(
+      ensure.contains('_subtitleSourcesForMenu('),
       isTrue,
       reason: '菜单不能只用 listAllSubtitleSources；重进后还要补入当前视频持久化的导入字幕',
     );
     expect(
-      menu.contains('currentSubtitleSource: _currentSubtitleSource'),
+      ensure.contains('currentSubtitleSource: _currentSubtitleSource'),
       isTrue,
       reason: '只允许把当前视频持久化的字幕源补进菜单，不能扫描历史导入目录',
     );
 
-    final String helper = region(
-      'Future<List<SubtitleSource>> _subtitleSourcesForMenu(',
-      'SubtitleSource? _firstMatching(',
-    );
+    final String helper = videoAst.bodyCode('_subtitleSourcesForMenu');
     expect(
       RegExp(r'listAllSubtitleSources\s*\(\s*videoPath\s*,').hasMatch(helper),
       isTrue,
@@ -194,10 +184,6 @@ void main() {
       reason: '已恢复的副字幕 cues 要作为「这个档能用」的证据传下去（BUG-2094）',
     );
 
-    final String ensure = region(
-      'Future<void> _ensureSubtitleMenuSourcesLoaded()',
-      'void _registerImportedSubtitleSource(',
-    );
     expect(
       ensure.contains(
         'currentSecondarySubtitleSource: _currentSecondarySubtitleSource',
@@ -214,23 +200,12 @@ void main() {
 
   test('BUG-133: 视频页有页级拖放目标 + 导入去重防护', () {
     // 页级拖放目标（窗口模式可靠收拖放；内层那个供全屏用）。
-    expect(
-      src.contains('Widget _pageDropTarget('),
-      isTrue,
-      reason: '窗口模式需在页面顶层挂拖放目标，内层 media_kit controls 里的实测无反应（BUG-133）',
-    );
-    final String pageDrop = region(
-      'Widget _pageDropTarget(',
-      'Widget _buildVideoBody(',
-    );
+    final String pageDrop = videoAst.bodyCode('_pageDropTarget');
     expect(pageDrop.contains('FushiFileDropTarget('), isTrue);
     expect(pageDrop.contains('_handlePlaybackDrop('), isTrue);
 
     // 去重防护：页级 + 内层两个目标可能对同一次拖放都触发。
-    final String importOuter = region(
-      'Future<void> _importExternalSubtitle(',
-      'Future<void> _importExternalSubtitleInner(',
-    );
+    final String importOuter = videoAst.bodyCode('_importExternalSubtitle');
     expect(
       importOuter.contains('_subtitleImportsInFlight'),
       isTrue,
@@ -239,14 +214,8 @@ void main() {
   });
 
   test('视频播放页拖放提示使用当前视频语义', () {
-    final String playbackDrop = region(
-      'void _handlePlaybackDrop(',
-      'String _trackLabel(',
-    );
-    final String pageDrop = region(
-      'Widget _pageDropTarget(',
-      'Widget _buildVideoBody(',
-    );
+    final String playbackDrop = videoAst.bodyCode('_handlePlaybackDrop');
+    final String pageDrop = videoAst.bodyCode('_pageDropTarget');
     expect(
       playbackDrop.contains('classifyDroppedFiles('),
       isTrue,
@@ -275,11 +244,7 @@ void main() {
   });
 
   test('被视频播放页覆盖的库页不再响应同一次文件拖放', () {
-    final String videoDrop = region(
-      'Future<void> _handleVideoDrop(',
-      'Future<void> _openVideoImportPrefilled(',
-      source: homeVideoSrc,
-    );
+    final String videoDrop = homeVideoAst.bodyCode('_handleVideoDrop');
     expect(videoDrop.contains('ModalRoute.of(context)'), isTrue);
     expect(
       videoDrop.contains('!route.isCurrent'),
@@ -290,13 +255,7 @@ void main() {
     // 书架的落点只把参数交给共用分发 routeReaderShelfDrop（IM2：书 / 漫画导入
     // 视图同一份），路由门在分发入口。
     expect(shelfSrc.contains('routeReaderShelfDrop('), isTrue);
-    final String shelfDrop = region(
-      'Future<void> routeReaderShelfDrop({',
-      'class _ReaderShelfDropActions',
-      source: File(
-        'lib/src/media/drag_drop/reader_shelf_drop_router.dart',
-      ).readAsStringSync(),
-    );
+    final String shelfDrop = shelfDropAst.bodyCode('routeReaderShelfDrop');
     expect(shelfDrop.contains('ModalRoute.of(context)'), isTrue);
     expect(
       shelfDrop.contains('!route.isCurrent'),
@@ -316,13 +275,7 @@ void main() {
       isFalse,
       reason: '视频页不应再有 showSnackBar(...) 调用——通知统一走 _showOsd（mpv 式角标）',
     );
-    final int osdStart = src.indexOf('Widget _buildOsdOverlay() {');
-    expect(
-      osdStart,
-      greaterThanOrEqualTo(0),
-      reason: 'OSD 层 _buildOsdOverlay 必须存在并挂进 controls overlay',
-    );
-    final String osd = src.substring(osdStart);
+    final String osd = videoAst.bodyCode('_buildOsdOverlay');
     expect(
       osd.contains('IgnorePointer'),
       isTrue,
@@ -336,7 +289,7 @@ void main() {
   });
 
   test('TODO-446: 自动文本内封字幕抽取失败必须走 OSD 提示', () {
-    final String applyLoad = methodBody(src, '  Future<void> _applyLoad({');
+    final String applyLoad = videoAst.bodyCode('_applyLoad');
     expect(
       applyLoad.contains('onEmbeddedSubtitleAutoLoad:'),
       isTrue,
@@ -348,10 +301,7 @@ void main() {
       reason: '自动抽取结果应统一交给页面处理成功/失败提示',
     );
 
-    final String handler = methodBody(
-      src,
-      '  void _handleEmbeddedSubtitleAutoLoad(',
-    );
+    final String handler = videoAst.bodyCode('_handleEmbeddedSubtitleAutoLoad');
     expect(
       handler.contains('DefaultEmbeddedSubtitleLoadStatus.loaded'),
       isTrue,
@@ -373,11 +323,23 @@ void main() {
     // 入口门控不再是 `!_isRemote`，否则远端视频整条 Jimaku 入口消失（用户报：
     // 远端视频字幕轨里没有「自动获取字幕」）。改为只要能算出非空番名 query 就显示。
     // TODO-1351：字幕源侧栏收进设置面板「字幕」分类，字幕轨切换区行由
-    // _buildSubtitleTrackRows 构建（Jimaku 入口就在其中）。
-    final String panel = region(
-      'Widget _buildSubtitleTrackRows(',
-      'Future<void> _showSubtitleSourceMenu(',
+    // _buildSubtitleTrackRows → _driver.subtitleTrackRows → _buildPlayerSubtitleTrackRows
+    // 构建（Jimaku 入口就在其中）。
+    expect(
+      videoAst
+          .bodyCode('_buildSubtitleTrackRows')
+          .contains('_driver.subtitleTrackRows('),
+      isTrue,
+      reason: '_buildSubtitleTrackRows 须委托当前播放驱动构建字幕轨行',
     );
+    expect(
+      videoAst
+          .bodyCode('subtitleTrackRows', owner: '_PlayerVideoPlaybackDriver')
+          .contains('_buildPlayerSubtitleTrackRows('),
+      isTrue,
+      reason: '本机/远端播放器驱动须把字幕轨行委托到 _buildPlayerSubtitleTrackRows',
+    );
+    final String panel = videoAst.bodyCode('_buildPlayerSubtitleTrackRows');
     expect(
       panel.contains('if (_jimakuQuery() != null)'),
       isTrue,
@@ -418,10 +380,7 @@ void main() {
       ),
       isTrue,
     );
-    final String query = region(
-      'String? _librarySubtitleSearchQuery() {',
-      'String? _remoteSubtitleSearchQuery(',
-    );
+    final String query = videoAst.bodyCode('_librarySubtitleSearchQuery');
     expect(
       query.contains('_currentVideoPath'),
       isTrue,
@@ -434,10 +393,7 @@ void main() {
     );
     // BUG-2626（PR #1595）起远端分支经 remoteSubtitleSeriesQuery 选词，标题取
     // **当前**条目（后端的 info）——widget.remoteInfo 是首播那一集，换集后已陈旧。
-    final String remoteQuery = region(
-      'String? _remoteSubtitleSearchQuery(',
-      'int? _jimakuEpisodeNumber()',
-    );
+    final String remoteQuery = videoAst.bodyCode('_remoteSubtitleSearchQuery');
     expect(
       remoteQuery.contains('remote.info.title'),
       isTrue,
@@ -451,25 +407,31 @@ void main() {
 
     // 下载应用按字幕路线分：远端内存应用（_applyRemoteSubtitle，不写本地 DB），
     // 本地走 _selectSubtitleSource 持久化。
-    final String dialog = region(
-      'Future<SubtitleCollectionSpec?> _subtitleCollectionSpec(',
-      'Future<void> _pickAndImportSubtitle(',
-    );
+    final String workbench = videoAst.bodyCode('_openSubtitleWorkbench');
     expect(
-      dialog.contains('_jimakuQuery()'),
+      workbench.contains('_jimakuQuery()'),
       isTrue,
       reason: '对话框 query 复用 _jimakuQuery，不再直接读 _currentVideoPath',
     );
-    expect(dialog.contains('_driver.subtitleRoute.applyDownloaded('), isTrue);
+    expect(
+      workbench.contains('_applyDownloadedSubtitles('),
+      isTrue,
+      reason: '工作台下载后须经 _applyDownloadedSubtitles 按字幕路线分流应用',
+    );
+    expect(
+      videoAst
+          .bodyCode('_applyDownloadedSubtitles')
+          .contains('_driver.subtitleRoute.applyDownloaded('),
+      isTrue,
+    );
     expect(
       route.contains('_state._applyDownloadedRemoteSubtitle(') &&
           route.contains('_state._applyDownloadedLibrarySubtitle('),
       isTrue,
       reason: '远端没有本地 DB 行，不能走持久化链路：下载应用按字幕路线分流',
     );
-    final String remoteApply = region(
-      'Future<void> _applyDownloadedRemoteSubtitle(',
-      'Future<void> _applyDownloadedLibrarySubtitle(',
+    final String remoteApply = videoAst.bodyCode(
+      '_applyDownloadedRemoteSubtitle',
     );
     expect(
       remoteApply.contains('_applyRemoteSubtitle(controller, downloaded)'),
@@ -480,10 +442,9 @@ void main() {
     );
     expect(remoteApply.contains('_selectSubtitleSource('), isFalse);
     expect(
-      region(
-        'Future<void> _applyDownloadedLibrarySubtitle(',
-        'Future<void> _pickAndImportSubtitle(',
-      ).contains('_selectSubtitleSource(controller, source)'),
+      videoAst
+          .bodyCode('_applyDownloadedLibrarySubtitle')
+          .contains('_selectSubtitleSource(controller, source)'),
       isTrue,
       reason: '本地视频仍走 _selectSubtitleSource 持久化外挂字幕源',
     );

@@ -8,6 +8,22 @@ library;
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 
+/// 源在服务端支持的一档质量过滤（发现页「⋯」列出）。
+class DiscoveryQualityFilter {
+  const DiscoveryQualityFilter({required this.index, required this.label});
+
+  /// 选中时持久化的档位（`discoveryNyaaQualityFilter`）。
+  final int index;
+
+  /// 菜单文案（已本地化）。
+  final String label;
+}
+
+/// 种子里挑不出要的那个文件（合集种子只下其中一卷时）。
+class DiscoveryTorrentSelectionException extends FormatException {
+  const DiscoveryTorrentSelectionException(super.message);
+}
+
 abstract class MediaDiscoverySource {
   const MediaDiscoverySource();
 
@@ -34,6 +50,10 @@ abstract class MediaDiscoverySource {
   bool get isUserConfigured => false;
 
   DiscoveryCapabilities get capabilities;
+
+  /// 服务端质量过滤的各档（第一档 = 默认）；空 = 本源不支持。
+  List<DiscoveryQualityFilter> get qualityFilters =>
+      const <DiscoveryQualityFilter>[];
 
   /// 关键词搜索。[DiscoveryCapabilities.supportsSearch] 为 false 的源不会被调到。
   Future<ProviderBatchResult<DiscoveryResultPage>> search(

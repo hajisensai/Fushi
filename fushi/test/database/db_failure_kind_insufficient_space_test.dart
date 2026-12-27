@@ -166,7 +166,7 @@ void main() {
         throw FileSystemException(
           'Cannot copy file',
           destPath,
-          OSError('No space left on device', Platform.isWindows ? 112 : 28),
+          OSError('No space left on device', outOfSpaceErrorCodes().first),
         );
       };
 
@@ -204,30 +204,35 @@ void main() {
       ),
       FushiDatabaseFailureKind.insufficientSpace,
     );
-    final int enospc = Platform.isWindows ? 112 : 28;
-    expect(
-      classifyFushiDatabaseOpenFailure(
-        FileSystemException(
-          'Cannot copy file',
-          dbPath,
-          OSError('No space left on device', enospc),
+    expect(outOfSpaceErrorCodes(windows: true), <int>[112, 39]);
+    expect(outOfSpaceErrorCodes(windows: false), <int>[28]);
+    for (final int enospc in outOfSpaceErrorCodes()) {
+      expect(
+        classifyFushiDatabaseOpenFailure(
+          FileSystemException(
+            'Cannot copy file',
+            dbPath,
+            OSError('No space left on device', enospc),
+          ),
+          dbPath: dbPath,
         ),
-        dbPath: dbPath,
-      ),
-      FushiDatabaseFailureKind.insufficientSpace,
-    );
-    // 非空间类 OS 错误（权限）不归空间。
-    expect(
-      classifyFushiDatabaseOpenFailure(
-        FileSystemException(
-          'Cannot copy file',
-          dbPath,
-          OSError('Permission denied', Platform.isWindows ? 5 : 13),
+        FushiDatabaseFailureKind.insufficientSpace,
+      );
+    }
+    // 非空间类 OS 错误（权限：Windows 5，POSIX 13）不归空间。
+    for (final int denied in <int>[5, 13]) {
+      expect(
+        classifyFushiDatabaseOpenFailure(
+          FileSystemException(
+            'Cannot copy file',
+            dbPath,
+            OSError('Permission denied', denied),
+          ),
+          dbPath: dbPath,
         ),
-        dbPath: dbPath,
-      ),
-      FushiDatabaseFailureKind.corrupt,
-    );
+        FushiDatabaseFailureKind.corrupt,
+      );
+    }
   });
 
   test('真实卷探测：有空间的目录不误报，探测文件用完即删', () {

@@ -11,7 +11,7 @@ import 'package:http/testing.dart';
 
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
-import 'package:fushi/src/media/discovery/sources/opds_discovery_source.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds_discovery_source.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 
 OpdsServerConfig _config({

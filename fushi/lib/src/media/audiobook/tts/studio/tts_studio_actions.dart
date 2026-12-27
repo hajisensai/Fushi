@@ -18,6 +18,8 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart'
+    show TtsChapterManifest;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
@@ -156,6 +158,18 @@ Future<TtsExistingAudiobook> readTtsStudioExistingAudiobook(
   }
 }
 
+/// 这本书上一次制作用的默认声音：先看任务记录 [job]，没有（任务已清掉、成品是从别的设备
+/// 装来的）就看现有成品 [existing] 里最后一章的清单；都没有为 null。
+String? ttsStudioLastPresetId(
+  TtsRenderJob? job,
+  TtsExistingAudiobook existing,
+) =>
+    job?.presetId ??
+    existing.chapters
+        .map((TtsStoredChapter c) => c.manifest.presetId)
+        .nonNulls
+        .lastOrNull;
+
 /// 制作台选中的声音：[preferredPresetId]（打开制作台时 = 这本书上一次任务的声音；
 /// 之后 = 当前选中的）→ 当前朗读声音 → 清单里第一个；不在 [presets] 里的跳过。
 /// 清单为空时为 null。
@@ -261,6 +275,22 @@ class TtsStudioRenderOptions {
           sentenceGapMs: job.sentenceGapMs,
           rateLimitAction: job.rateLimitAction,
         );
+
+  /// 这本书沿用的选择：有任务记录 [job] 用它；没有就从现有成品 [existing] 的章清单里读
+  /// （停顿、响度、编码），这样从别的设备装来的有声书接着改时，没动的章仍是最新的。
+  factory TtsStudioRenderOptions.forBook(
+    TtsRenderJob? job,
+    TtsExistingAudiobook existing,
+  ) {
+    final TtsChapterManifest? chapter = existing.chapters.lastOrNull?.manifest;
+    return job != null || chapter == null
+        ? TtsStudioRenderOptions.fromLastJob(job)
+        : TtsStudioRenderOptions(
+            pause: TtsPausePreset.parse(chapter.pausePreset),
+            normalizeLoudness: chapter.loudnorm,
+            opus: chapter.opus,
+          );
+  }
 
   final TtsPausePreset pause;
   final bool normalizeLoudness;

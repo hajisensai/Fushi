@@ -12,17 +12,18 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_favorites.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show musicPluginTrackPath, musicPluginTrackUid;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_music_host.dart';
@@ -148,7 +149,7 @@ class _Source extends MusicPluginSource {
   }) async => log.add('collect:${type.wire}:$id:$on');
 }
 
-class _Manager extends MusicPluginManager {
+class _Manager extends LocalMusicPluginManager {
   _Manager(Directory root)
     : super(
         ensureWritable: (String _) {},

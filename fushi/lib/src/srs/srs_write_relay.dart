@@ -56,6 +56,7 @@ abstract final class SrsWriteRelayWire {
   static const String payloadPath = 'payloadPath';
   static const String noteId = 'noteId';
   static const String fields = 'fields';
+  static const String nsfwCover = 'nsfwCover';
   static const String lookupEvent = 'lookupEvent';
   static const String minedNoteHandle = 'minedNoteHandle';
 
@@ -207,11 +208,13 @@ final class RelaySrsNoteWriter implements SrsNoteWriter {
   Future<void> writeFieldsByName(
     SrsMiner miner,
     String noteId,
-    Map<String, String> fields,
-  ) => _forwardWrite(<String, Object?>{
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) => _forwardWrite(<String, Object?>{
     ..._target(SrsWriteRelayWire.opWriteFields, miner),
     SrsWriteRelayWire.noteId: noteId,
     SrsWriteRelayWire.fields: fields,
+    if (nsfwCover) SrsWriteRelayWire.nsfwCover: true,
   });
 
   @override
@@ -352,8 +355,10 @@ final class SelectingSrsNoteWriter implements SrsNoteWriter {
   Future<void> writeFieldsByName(
     SrsMiner miner,
     String noteId,
-    Map<String, String> fields,
-  ) => _select().writeFieldsByName(miner, noteId, fields);
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) =>
+      _select().writeFieldsByName(miner, noteId, fields, nsfwCover: nsfwCover);
 
   @override
   Future<void> deleteNote(SrsMiner miner, String noteId) =>
@@ -515,7 +520,7 @@ final class SrsWriteRelayHost {
       await _writer.writeFieldsByName(miner, noteId, <String, String>{
         for (final MapEntry<Object?, Object?> e in fields.entries)
           '${e.key}': '${e.value}',
-      });
+      }, nsfwCover: request[SrsWriteRelayWire.nsfwCover] == true);
     } else {
       await _writer.deleteNote(miner, noteId);
     }

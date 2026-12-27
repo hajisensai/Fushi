@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
-import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
+import 'package:fushi/src/media/manga/reader/online_manga_reader_session.dart';
 
 import '../../helpers/source_guard.dart';
 

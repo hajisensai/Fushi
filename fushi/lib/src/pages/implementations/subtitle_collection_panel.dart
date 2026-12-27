@@ -24,7 +24,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/media/video/anilist_failure_notice.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart'
     show jimakuLanguageLabel, jimakuLanguageRank;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';

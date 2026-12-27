@@ -107,6 +107,7 @@
   （DMCA 1201）。iPhone 没有光驱，只会遇到 ISO。所有者要求五端随包；若审核被拒，
   回退办法是 iOS 构建不链 libdvdcss（只播无加密 / 已解密的 ISO），判据写进
   `store_compliance.dart`，不在各处散写 `Platform.isIOS`。
+  **2026-12-22 起已执行回退**：iOS 不带 libdvdcss（`tool/dvd/README.md`）。
 - 高亮渲染正确性：mpv 当年删 DVD 菜单就是因为高亮画不对，验收必须逐张截图对拍。
 
 ## 落地：原生依赖与导航快照 v2（2026-10-24）

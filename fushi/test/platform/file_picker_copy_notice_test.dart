@@ -244,7 +244,7 @@ void main() {
   test('生产入口 main() 装了它（源码守卫）', () {
     // main() 无法在 host 测试里跑；漏装 = 大文件复制期间页面又毫无反应。
     expect(
-      File('lib/main.dart').readAsStringSync(),
+      File('lib/app_main.dart').readAsStringSync(),
       contains('installFilePickerCopyNotice();'),
     );
   });

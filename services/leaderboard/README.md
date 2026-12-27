@@ -66,7 +66,8 @@ npx wrangler deploy
 > **以目录名新建一个 Worker 并把某个子目录（实测是 `docs/`）当公开静态资源上传**，还会顺手写
 > `wrangler.jsonc` / 改 `.gitignore`（2026-09-29 实际发生过一次，已删除，上传的只是公开仓库里已入库的文档）。
 
-当前线上部署（2026-10-16 更新）：Worker `fushi-leaderboard`（`https://rank.fushi.moe`）、D1 `fushi-leaderboard`、
+线上跑的是哪个提交、应用了哪些迁移，只以 `wrangler deployments status` 与 D1 的 `d1_migrations` 为准，别照文档或旧部署分支推断。
+2026-10-16 的部署记录：Worker `fushi-leaderboard`（`https://rank.fushi.moe`）、D1 `fushi-leaderboard`、
 R2 `fushi-leaderboard-media`；D1 迁移已应用到 `0010_feedback_push_tokens.sql`，代码为 develop `f56c6aa`（Worker
 版本 `23314599`；APNs 的 `APNS_*` secrets 尚未设置，推送按设计静默跳过）（本机按
 `leaderboard-worker-deploy.yml` 同样的步骤先跑测试再部署——该 workflow 只在 develop 上、不在默认分支，GitHub
@@ -77,14 +78,15 @@ Workers Paid 账户用 Cloudflare Email Service（在 `wrangler.toml` 加 `[[sen
 dashboard 的 Email Sending 里 Onboard 发件域名），否则用 Resend（`wrangler secret put RESEND_API_KEY`）。
 
 > ⚠️ **新增迁移的版本必须先迁移再部署**（Actions 部署每次都会自动先迁移再部署；本机部署则先跑上面的 `d1 migrations apply --remote`）。
+> **已上线的迁移文件不许改名 / 改号**：D1 按文件名记账，改名后会当新迁移重跑。号撞了就让它撞（已有两个 0022 / 0033 / 0035）。
 > `0007_feedback_video_mine.sql`（`feedback.has_video` + 两个索引）：没迁移就部署时视频补传、`GET /v1/feedback/mine` 与定时清理会 500。
 > `0008_media_video_pool.sql`（`media_usage.video_bytes`，反馈视频配额池）：没迁移就部署时视频补传与视频到期清理会 500。
 > `0027_srs_donations.sql`（SRS 捐赠四张新表 + `media_usage.donation_bytes` 捐赠配额池）：没迁移就部署时捐赠上传 / 撤回 / 统计会 500（其余接口不受影响）——**先迁移**。
 > `0033_srs_donation_format.sql`（`srs_donations.format`，捐赠改交 `.revlog`）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；迁移后旧 Worker 照常（列有默认值）。
 > `0034_srs_donation_extras.sql`（`srs_donations.extras_bytes` / `extras_updated_at`，捐赠附加文件）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；只加可空列，迁移后旧 Worker 照常。
-> `0036_srs_donation_content.sql`（`srs_donations.content_bytes` / `content_updated_at`，捐赠内容密文）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；只加可空列，迁移后旧 Worker 照常。
-> `0037_srs_donation_side_objects.sql`（附加文件与内容文件的对象名、撤回代号）：先迁移，旧键仍可读取。
-> `0038_install_days_verified_day.sql`：早期已执行 0035 的库缺少第二个索引，先补齐才能部署使用 INDEXED BY 的统计查询。
+> `0035_srs_donation_content.sql`（`srs_donations.content_bytes` / `content_updated_at`，捐赠内容密文）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；只加可空列，迁移后旧 Worker 照常。
+> `0036_srs_donation_side_objects.sql`（附加文件与内容文件的对象名、撤回代号）：先迁移，旧键仍可读取。
+> `0037_install_days_verified_day.sql`：早期已执行 0035 的库缺少第二个索引，先补齐才能部署使用 INDEXED BY 的统计查询。
 > `0029_srs_donation_feeds.sql`（新表 `srs_donation_feeds`；删 `srs_donation_batches` 与 `srs_donation_withdrawals.reported_batch`）：没迁移就部署时 feed 下载 / 管理与撤回会 500——**先迁移**；迁移后、部署前旧 Worker 的撤回会 500（只有一次部署的窗口）。
 > 例如 `0006_feedback_dev_notes.sql`：新代码的处理台列表显式选 `ai_summary` 列，没迁移就部署时 `/v1/dev/feedback` 与网页 `/dev` 会整页 500（反馈人接口不受影响）。迁移只加列，先迁移、旧代码照跑不受影响。
 > `0011_install_stats.sql`（`installs` / `install_days` 两张表 + `feedback.install_id`）：没迁移就部署时 `POST /v1/ping`、反馈提交、处理台详情与定时清理都会 500——**这条迁移碰了反馈提交，务必先迁移**。
@@ -118,7 +120,11 @@ dashboard 的 Email Sending 里 Onboard 发件域名），否则用 Resend（`wr
 `.github/workflows/leaderboard-worker-deploy.yml`，**只能手动触发**（Actions → leaderboard-worker-deploy →
 Run workflow），push / PR 永远不会部署。维护者不需要在自己机器上 `wrangler login`。
 
-- 输入：`ref`（要部署的分支 / tag / 提交，默认 `develop`）。没有迁移开关：每次部署都先执行
+- 输入：`ref`（要部署的分支 / tag / 提交，默认 `develop`）；`allow_regress`（默认关，只在有意回滚时勾）。
+  迁移之前先跑前置门 `scripts/deploy_preflight.mjs`：要部署的版本必须含线上正在跑的提交和线上已应用的全部迁移，
+  否则拒绝（BUG-6430：从旧部署分支发一行 CORS，把线上更新的改动全退掉了）。热修也从 `develop` 发，或从线上提交切分支。
+  本机部署先跑同一个脚本（设 `GITHUB_REPOSITORY`），且部署消息必须以 `deploy <提交 SHA>` 开头，下次才认得出线上是什么。
+  没有迁移开关：每次部署都先执行
   `d1 migrations apply fushi-leaderboard --remote`（幂等，无待执行迁移时为空操作；迁移失败则不部署）。
   原先的 `apply_migrations` 开关默认关，漏勾就是「先部署、后迁移」，心跳等接口 500（#2433），已移除。
 - 步骤：checkout `ref` → `npm ci` → `npm test`（**测试不过不部署**）→ 校验 Cloudflare token（只打状态，不用会泄露账户邮箱的 `wrangler whoami`）并打印将要部署的
@@ -215,7 +221,7 @@ Run workflow），push / PR 永远不会部署。维护者不需要在自己机�
 gzip JSON，存为同一 donorId 的第二个对象 `srs-donations/<donorId>.<obj>.extras.json.gz`，同占捐赠池。它逐条对齐当时那份 `.revlog`：
 上传必须带那份的 `updatedAt`，`.revlog` 重传时旧附加文件删掉；撤回一并删。可选：旧客户端没有它，照常。
 
-内容文件（迁移 0036，设计 `docs/specs/2026-12-11-srs-rwkv-content-lookup.md`「C」）：卡片的词与查词事件由客户端本机 age（ML-KEM-768 + X25519 混合收件人）加密后上传，存为
+内容文件（迁移 0035，设计 `docs/specs/2026-12-11-srs-rwkv-content-lookup.md`「C」）：卡片的词与查词事件由客户端本机 age（ML-KEM-768 + X25519 混合收件人）加密后上传，存为
 `srs-donations/<donorId>.<obj>.content.age`，同占捐赠池；服务端只见密文。每次上传使用独立对象名；另须传 `x-donation-content-gen`（状态返回的 `contentGen`）。对齐规则同附加文件（带 `.revlog` 的 `updatedAt`，`.revlog` 重传 / 撤回时删）；用户在捐赠页关掉「词与查词数据」时 app 立即调
 `DELETE …/content` 单独删掉它。
 **不进 anki-rwkv feed**（清单、下载路径都不认它），只给 Fushi 自用：管理端清单 + 逐个下载，脚本 `scripts/srs_content_pull.mjs` 增量拉到本机目录
@@ -263,6 +269,7 @@ HTTP Basic Auth（`ADMIN_USER` / `ADMIN_PASS`，未配置时 503 fail-closed）�
 | POST | `/admin/api/reports/:id/resolve` | 标记已处理 |
 | GET | `/admin/api/email-conflicts` | 邮箱别名归一时没能惰性升级的账户对 `{count, rows: [{accountId, holderId, firstSeenAt, lastSeenAt, seenCount}]}`（同一收件箱在旧规则下注册过多个账户；不含邮箱） |
 | POST | `/admin/api/accounts/:id` `{hidden}` | 隐藏 / 恢复账户 |
+| POST | `/admin/api/accounts/:id/clear-avatar` | 清掉账户当前头像（其余数据不动，用户可重新上传） |
 | POST | `/admin/api/works/:id` `{title?, author?, nsfw?, clearCover?}` | 改作品（改标题/作者即锁定） |
 | POST | `/admin/api/snapshots/refresh` | 立刻重算榜单快照（部署后第一次、或不想等定时任务时） |
 | POST | `/admin/api/accounts/:id/devices/clear` | 清空账户全部设备（用户设备名额满又没有一台还登录着时；之后用邮箱验证码重新登录） |

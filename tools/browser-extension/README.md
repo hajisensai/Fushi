@@ -53,13 +53,17 @@ Anki 能力——一切经本机 Fushi 桌面 App 内置的 Fushi API 服务器�
 ## 三份镜像与同步（改代码必读）
 
 ```
-fushi/assets/popup/  ──(手动 cp，方向固定)──▶  vendor/popup.js 等四件套
+tools/popup/src/（popup.js 的真源） ──(node tools/popup/build-popup.mjs)──▶ fushi/assets/popup/popup.js
+fushi/assets/popup/  ──(node scripts/sync-mirrors.mjs --sync-popup，方向固定)──▶  vendor/popup.js 等四件套
 tools/browser-extension/（真源，本目录） ──(node scripts/sync-mirrors.mjs)──▶ fushi/assets/browser_extension/（Flutter asset）
 scripts/generate-content-css.mjs ──▶ 两处 vendor/content.css
 ```
 
 - **任何改动后跑 `node scripts/sync-mirrors.mjs`**（或 `--check` 只校验）。`*.test.js`、
   `scripts/`、`README.md` 不进 bundle；`THIRD_PARTY_LICENSES.md` 必须进入 bundle 与安装目录。
+- **popup.js 只改 `tools/popup/src/`**，改完跑 `node scripts/sync-mirrors.mjs --sync-popup`：它先拼装 popup.js，
+  再同步两处 vendor。直接改了 popup.js 时它会拒绝覆盖并给出搬回 src 的命令，见
+  [tools/popup/README.md](../popup/README.md)。
 - Dart 守卫（`fushi/test/build/browser_extension_*` 等 30+ 个）会把「两镜像字节一致」当
   最后防线，漏同步 CI 必红。
 - 新增文件放本目录**平级**（或 `vendor/`）——`fushi/pubspec.yaml` 只声明了这两层 asset 目录。

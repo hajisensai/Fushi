@@ -58,7 +58,57 @@ DistBatchResult retry(
   paths: <String>[path],
 );
 
+/// [stream] as a run that went on without b.dart, whose process died.
+List<String> goneStream({
+  String why = 'Connection closed before test suite loaded.',
+}) => <String>[
+  ...stream()..removeLast(),
+  jsonEncode(<String, Object?>{
+    'type': 'error',
+    'testID': 11,
+    'error': 'Failed to load "/project/test/b.dart": $why',
+    'isFailure': false,
+  }),
+  '{"type":"testDone","testID":11,"result":"error","hidden":false,"skipped":false}',
+  '{"type":"suite","suite":{"id":2,"path":"test/c.dart"}}',
+  '{"type":"group","group":{"suiteID":2,"parentID":null,"testCount":1}}',
+  '{"type":"testStart","test":{"id":12,"suiteID":2,"name":"c"}}',
+  '{"type":"testDone","testID":12,"result":"success","hidden":false,"skipped":false}',
+  '{"type":"done","success":false}',
+];
+
 void main() {
+  test('a suite whose process died before it loaded is no verdict: only it is '
+      'run again; one that does not compile, or a red beside it, is red', () {
+    final DistBatchResult gone = batch(goneStream(), infra: null);
+    expect(gone.infraError, startsWith(kTesterGonePrefix));
+    expect(gone.failure, gone.infraError, reason: 'still no green');
+    final StallRecovery plan = StallRecovery.plan(gone)!;
+    expect(files.where(plan.needsRetry), <String>['test/b.dart']);
+    expect(plan.returned(files[1], retry(files[1]))!.files, <String>[
+      files[0],
+      files[2],
+    ]);
+
+    final DistBatchResult broken = batch(
+      goneStream(why: 'Compilation failed for testPath=/project/test/b.dart'),
+      infra: null,
+    );
+    expect(broken.infraError, isNull);
+    expect(broken.failure, isNotNull);
+    expect(failedSuitesOf(broken), <String>['test/b.dart']);
+
+    final DistBatchResult beside = batch(<String>[
+      for (final String l in goneStream())
+        if (l.contains('"testDone","testID":12')) ...<String>[
+          '{"type":"error","testID":12,"error":"Expected: 1","isFailure":true}',
+          '{"type":"testDone","testID":12,"result":"failure","hidden":false,"skipped":false}',
+        ] else
+          l,
+    ], infra: null);
+    expect(beside.infraError, isNull);
+    expect(failedSuitesOf(beside), containsAll(<String>[files[1], files[2]]));
+  });
   test(
     'partial log alone is red; every retry must finish before it can contribute',
     () {

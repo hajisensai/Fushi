@@ -50,6 +50,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import 'fake_asset_store.dart';
 import '../support/app_host_test_assembly.dart';
+import 'local_audio_db_fixture.dart';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -504,17 +505,11 @@ void main() {
       hostDb = _memDb();
 
       // 准备 host 音频文件：exportLocalAudio 需要一个存在的文件（exportLocalAudioPackage
-      // 只 zip 文件内容，不解析 SQLite 格式）。写入最小 SQLite 文件头即可。
+      // 只 zip 文件内容）；没有读得开的库就不会被列给对端。
       hostAudioDir = Directory(p.join(work.path, 'host_audio'))
         ..createSync(recursive: true);
       hostDbFile = File(p.join(hostAudioDir.path, 'nhk_radio.db'));
-      // SQLite 文件头 magic（前 16 字节）：足以让文件非空并通过 existsSync 检查。
-      hostDbFile.writeAsBytesSync(
-        <int>[
-          0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, // "SQLite f"
-          0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0x00,
-        ], // "ormat 3\0"
-      );
+      writeLocalAudioDbFixture(hostDbFile.path);
 
       final List<LocalAudioDbEntry> hostEntries = <LocalAudioDbEntry>[
         LocalAudioDbEntry(
@@ -633,29 +628,12 @@ void main() {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
 
-      // 本地音频来源：写最小 SQLite 文件头（exportLocalAudioPackage 只 zip，不解析）
+      // 本地音频来源：一份最小的真实库
       final Directory localAudioDir = Directory(
         p.join(work.path, 'local_audio'),
       )..createSync();
       final File localDbFile = File(p.join(localAudioDir.path, 'local_lib.db'));
-      localDbFile.writeAsBytesSync(<int>[
-        0x53,
-        0x51,
-        0x4c,
-        0x69,
-        0x74,
-        0x65,
-        0x20,
-        0x66,
-        0x6f,
-        0x72,
-        0x6d,
-        0x61,
-        0x74,
-        0x20,
-        0x33,
-        0x00,
-      ]);
+      writeLocalAudioDbFixture(localDbFile.path);
 
       final List<LocalAudioDbEntry> localEntries = <LocalAudioDbEntry>[
         LocalAudioDbEntry(
@@ -2892,6 +2870,41 @@ void main() {
       expect(report.localAudioExported, 0, reason: '同一份库不该再推一份');
       expect(imported, isEmpty);
       expect(hostImported, isEmpty);
+    });
+
+    test('BUG-6481: 本端那份残缺 → 拉 host 的好库，坏的不推', () async {
+      final String localPath = p.join(work.path, 'client', 'torn.db');
+      _writeAudioDb(localPath, <String>['犬', '猫']);
+      final String? id = computeLocalAudioContentId(localPath);
+      final List<int> whole = File(localPath).readAsBytesSync();
+      File(localPath).writeAsBytesSync(whole.sublist(0, whole.length ~/ 2));
+      final List<LocalAudioPackageContents> imported =
+          <LocalAudioPackageContents>[];
+      final SyncRunReport report = await runLive(<LocalAudioDbEntry>[
+        LocalAudioDbEntry(
+          path: localPath,
+          displayName: 'Japanese audio',
+          contentId: id,
+        ),
+      ], imported);
+      expect(report.errors, isEmpty, reason: '${report.errors}');
+      expect(imported, hasLength(1));
+      expect(hostImported, isEmpty);
+    });
+
+    test('BUG-6481: host 那份残缺 → 不拉坏的，把本端好库推过去', () async {
+      final String localPath = p.join(work.path, 'client', 'android.db');
+      _writeAudioDb(localPath, <String>['犬', '猫']);
+      final List<int> whole = File(hostLibPath).readAsBytesSync();
+      File(hostLibPath).writeAsBytesSync(whole.sublist(0, whole.length ~/ 2));
+      final List<LocalAudioPackageContents> imported =
+          <LocalAudioPackageContents>[];
+      final SyncRunReport report = await runLive(<LocalAudioDbEntry>[
+        LocalAudioDbEntry(path: localPath, displayName: 'Japanese audio'),
+      ], imported);
+      expect(report.errors, isEmpty, reason: '${report.errors}');
+      expect(imported, isEmpty);
+      expect(hostImported, hasLength(1));
     });
 
     test('名字相同、内容不同 → 两份库都传（拉按 contentId 取 host 那份）', () async {

@@ -9,19 +9,13 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:media_kit/media_kit.dart';
+import '../../helpers/bundled_libmpv.dart';
 import '../../helpers/real_until.dart';
 
 /// 音乐输出后端对**真 libmpv** 的验证：FLAC 播放、CUE 拆轨（逐文件 start/end）切换时的
 /// 时间连续性、两首文件的 gapless 衔接、ReplayGain 属性生效、Advanced 事件时序。
 ///
-/// 需要真实 libmpv：`FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll（其依赖的 FFmpeg DLL 所在目录要在
-/// PATH 里），或先构建 Windows Debug（runner 目录自带 libmpv-2.dll）。`ao=null` 不出声。
-String? _libmpvPath() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final String path = override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll';
-  return File(path).existsSync() ? File(path).absolute.path : null;
-}
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 Future<String> _ffmpegTone(
   Directory dir,
   String name,
@@ -193,10 +187,9 @@ MpvMusicOutputBackend _backend({MPVLogLevel log = MPVLogLevel.error}) =>
     );
 
 void main() {
-  final String? libmpv = _libmpvPath();
-  final String? skip = libmpv == null
-      ? 'Build Windows Debug or set FUSHI_TEST_LIBMPV to libmpv-2.dll'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
   Directory? tempDir;
   late String a;
   late String b;
@@ -205,8 +198,8 @@ void main() {
   late String cdQuality;
 
   setUpAll(() async {
-    if (libmpv == null) return;
-    MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip != null) return;
+    ensureBundledLibmpv();
     final Directory dir = tempDir = Directory.systemTemp.createTempSync(
       'fushi_music_mpv_',
     );

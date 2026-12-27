@@ -3,68 +3,36 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show MusicPluginLock;
-
+import '../plugin_client/plugin_manager.dart';
+import '../plugin_client/plugin_models.dart';
+import '../plugin_client/plugin_runtime.dart';
 import 'plugin_ffi.dart';
 import 'plugin_instance.dart';
-import 'plugin_models.dart';
-import 'plugin_result_cache.dart';
 import 'plugin_net_guard.dart';
-import 'plugin_runtime.dart';
 import 'plugin_package_pack.dart';
-import 'plugin_source.dart';
 
-/// 一个已安装插件：校验摘要 + 启用状态；[error] 非空表示已装文件校验失败（被改过 / 不完整）。
-class InstalledMusicPlugin {
-  const InstalledMusicPlugin({
-    required this.id,
-    required this.enabled,
-    this.info,
-    this.error,
-    this.relayedVia,
-  });
-
-  final String id;
-  final bool enabled;
-  final MusicPluginPackageInfo? info;
-  final String? error;
-
-  /// 经互联中继用的插件（本机没装，由这台设备代跑）：值是那台设备的展示名。本机已装的为 null。
-  /// 中继插件不能在本机启停 / 卸载 / 打包，管理页只列本机已装的。
-  final String? relayedVia;
-
-  bool get isRelayed => relayedVia != null;
-
-  bool get usable => enabled && info != null;
-
-  /// 可作为音乐来源（搜索 / 首页 / 曲库入口）：可用且声明了歌词来源以外的能力。
-  /// 纯歌词插件为 false。
-  bool get isMusicSource => usable && info!.manifest.providesMusicSource;
-
-  /// 可作为歌词来源（可用且声明了 `lyricsSearch` + `lyricsFetch`）。
-  bool get isLyricsSource => usable && info!.manifest.providesLyricsSource;
-}
-
-/// 插件目录管理：安装 / 启停 / 卸载 / 按需开实例（docs/specs/2026-10-28-music-plugins.md §5）。
+/// 本机跑插件的 [MusicPluginManager]：安装 / 启停 / 卸载 / 按需开实例
+/// （docs/specs/2026-10-28-music-plugins.md §5）。商店受限实现，不进 iOS 二进制
+/// （docs/agent/ios-store-split.md）。
 ///
 /// 目录布局（全部在 [rootDir] 下，不进 Drift——删掉整个目录就是彻底卸载）：
 /// - `<id>/`：已安装的插件包（含 `files.json` / `signature.json`）；
 /// - `.storage/<id>.json`：插件的 `fushi.storage`；
 /// - `.state.json`：`{"enabled": {"<id>": bool}}`（缺省启用）。
-class MusicPluginManager {
-  MusicPluginManager({
-    required this.rootDir,
+class LocalMusicPluginManager extends MusicPluginManager {
+  LocalMusicPluginManager({
+    required super.rootDir,
     required void Function(String what) ensureWritable,
     required MusicPluginHttpClientFactory httpClientFactory,
-    required MusicPluginLogSink log,
+    required super.log,
     this.budgetMs = 2000,
     MusicPluginVaultKeyProvider? vaultKey,
     MusicPluginHttpPerformer? httpPerformer,
     MusicPluginResolver? resolver,
     MusicPluginAddressBlocker? addressBlocker,
     MusicPluginMediaProbe? mediaProbe,
-    this.relay,
-    this.sessionUnlocked,
+    super.relay,
+    super.sessionUnlocked,
     this.onLockChanged,
   }) : _ensureWritable = ensureWritable,
        _vaultKey = vaultKey,
@@ -72,27 +40,12 @@ class MusicPluginManager {
        _httpPerformer = httpPerformer,
        _resolver = resolver,
        _addressBlocker = addressBlocker,
-       _mediaProbe = mediaProbe,
-       _log = log {
-    _relayChanges = relay?.changes.listen((_) => _changes.add(null));
-  }
-
-  /// 本机没有插件运行时时，经互联用别的设备上的插件（拍板台 wOMR4_Er7s 方案 b）。null =
-  /// 只用本机装的。本机已装的同 id 插件优先于中继的。
-  final MusicPluginRelay? relay;
-  StreamSubscription<void>? _relayChanges;
-
-  final Directory rootDir;
+       _mediaProbe = mediaProbe;
 
   /// 插件目录是宿主数据目录里的受管文件：安装 / 启停 / 卸载在动手之前调它（宿主的存储
   /// 只读门；只读时抛，本类不认识那个异常类型，原样上抛）。
   final void Function(String what) _ensureWritable;
   final MusicPluginHttpClientFactory _httpClientFactory;
-  final MusicPluginLogSink _log;
-
-  /// 宿主侧给插件日志记一行（[MusicPluginSource] 记缓存读写失败等）。
-  void hostLog(String pluginId, String level, String message) =>
-      _log(pluginId, level, message);
   final MusicPluginHttpPerformer? _httpPerformer;
 
   /// 凭据保险库数据密钥来源（见 [MusicPluginVaultKeyProvider]）。
@@ -106,50 +59,15 @@ class MusicPluginManager {
 
   final Map<String, Future<MusicPluginInstance>> _instances =
       <String, Future<MusicPluginInstance>>{};
-  final StreamController<void> _changes = StreamController<void>.broadcast();
-
-  /// 安装 / 卸载 / 启停后触发（设置页与浏览入口据此刷新）。
-  Stream<void> get changes => _changes.stream;
 
   /// 本平台是否带插件运行时。
   static bool get isSupported => MusicPluginNative.isSupported;
 
-  /// 与 Rust `manifest::valid_id` 同一判据：首尾字母或数字、不得有连续的点。
-  static final RegExp _idPattern = RegExp(
-    r'^(?!.*\.\.)[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$',
-  );
-
-  /// 缺少会话时一律按已上锁处理。单独的本机标记独立于启停、升级、卸载和包导出，
-  /// 避免并发修改启停状态覆盖隐私设置。标记只看是否存在，不依赖解析 JSON。
-  final bool Function()? sessionUnlocked;
+  /// 上锁状态变了（宿主据此让依赖隐私标记的查询重跑）。
   final void Function()? onLockChanged;
 
-  File _marker(String id) => MusicPluginLock.marker(rootDir, id);
-
-  bool isLocked(String id) =>
-      _idPattern.hasMatch(id) && _marker(id).existsSync();
-
-  /// 此刻藏着（上了锁、本次会话没解锁）：不列出、不开实例。界面上已经画着的来源也
-  /// 按它撤下，不另拼一份判据。
-  bool isHidden(String id) => isLocked(id) && sessionUnlocked?.call() != true;
-
-  /// 此刻藏着的全部插件 id（含没装 / 停用的），口径同 [isHidden]。
-  Set<String> get hiddenIds => sessionUnlocked?.call() == true
-      ? const <String>{}
-      : MusicPluginLock.lockedIdsIn(rootDir);
-
-  void _requireVisible(String id) {
-    if (isHidden(id)) {
-      throw MusicPluginUnavailableException(
-        '插件未安装',
-        pluginId: id,
-        reason: MusicPluginUnavailableReason.notInstalled,
-      );
-    }
-  }
-
   Future<void> setLocked(String id, bool locked) async {
-    if (!_idPattern.hasMatch(id)) throw ArgumentError.value(id);
+    if (!MusicPluginManager.isValidId(id)) throw ArgumentError.value(id);
     if (!locked && sessionUnlocked?.call() != true) {
       throw StateError('请先解锁');
     }
@@ -157,31 +75,26 @@ class MusicPluginManager {
     if (isLocked(id) == locked) return;
     // 标记变更与会话检查间不得让出执行权。
     if (locked) {
-      _marker(id).createSync(recursive: true);
+      lockMarker(id).createSync(recursive: true);
     } else {
-      _marker(id).deleteSync();
+      lockMarker(id).deleteSync();
     }
     onLockChanged?.call();
-    _changes.add(null);
+    notifyChanged();
     if (locked) await _dropInstance(id);
   }
 
+  @override
   void sessionChanged() {
-    if (_changes.isClosed) return;
     for (final String id in _instances.keys.toList()) {
       if (isHidden(id)) unawaited(_dropInstance(id));
     }
-    _changes.add(null);
+    super.sessionChanged();
   }
 
   File get _stateFile => File('${rootDir.path}/.state.json');
 
   File storageFileFor(String id) => File('${rootDir.path}/.storage/$id.json');
-
-  /// 只读能力结果的磁盘缓存（[MusicPluginSource] 读写；见 [MusicPluginResultCache]）。
-  late final MusicPluginResultCache resultCache = MusicPluginResultCache(
-    Directory('${rootDir.path}/.cache'),
-  );
 
   /// 启停状态的内存副本（首次读盘后常驻；[setEnabled] / [uninstall] 先改它再写盘，
   /// [instance] 据此同步判可用，不会在读盘的空档里放过刚停用的插件）。
@@ -241,35 +154,23 @@ class MusicPluginManager {
   }
 
   /// 列出可用插件：本机已装的（逐个重新哈希校验），再加上经 [relay] 可用、本机没装的。
+  @override
   Future<List<InstalledMusicPlugin>> list() async {
-    final List<InstalledMusicPlugin> local = await listInstalled();
-    final MusicPluginRelay? r = relay;
-    if (r == null) {
-      return local.where((InstalledMusicPlugin p) => !isHidden(p.id)).toList();
+    final List<InstalledMusicPlugin> out = List<InstalledMusicPlugin>.of(
+      await listInstalled(),
+    );
+    if (relay != null) {
+      final Set<String> mine = <String>{
+        for (final InstalledMusicPlugin p in out) p.id,
+      };
+      for (final InstalledMusicPlugin p in await super.list()) {
+        if (mine.add(p.id)) out.add(p);
+      }
+      out.sort(MusicPluginManager.compareByName);
     }
-    final Set<String> mine = <String>{
-      for (final InstalledMusicPlugin p in local) p.id,
-    };
-    final List<InstalledMusicPlugin> out = <InstalledMusicPlugin>[
-      ...local,
-      for (final MusicPluginRelayedPlugin p in await r.list())
-        if (_idPattern.hasMatch(p.id) &&
-            p.info.manifest.isMusic &&
-            mine.add(p.id))
-          InstalledMusicPlugin(
-            id: p.id,
-            enabled: true,
-            info: p.info,
-            relayedVia: p.via,
-          ),
-    ];
     out.removeWhere((InstalledMusicPlugin p) => isHidden(p.id));
-    out.sort(_byName);
     return out;
   }
-
-  static int _byName(InstalledMusicPlugin a, InstalledMusicPlugin b) =>
-      (a.info?.manifest.name ?? a.id).compareTo(b.info?.manifest.name ?? b.id);
 
   /// 只列本机已安装的插件（管理页、来源共享打包用；不含中继的）。
   Future<List<InstalledMusicPlugin>> listInstalled() async {
@@ -282,7 +183,7 @@ class MusicPluginManager {
       final String id = e.uri.pathSegments
           .where((String s) => s.isNotEmpty)
           .last;
-      if (!_idPattern.hasMatch(id) || isHidden(id)) continue;
+      if (!MusicPluginManager.isValidId(id) || isHidden(id)) continue;
       final Map<String, Object?> r = await MusicPluginNativeAsync.verify(
         e.path,
       );
@@ -302,7 +203,7 @@ class MusicPluginManager {
       );
     }
     out.removeWhere((InstalledMusicPlugin p) => isHidden(p.id));
-    out.sort(_byName);
+    out.sort(MusicPluginManager.compareByName);
     return out;
   }
 
@@ -328,7 +229,7 @@ class MusicPluginManager {
   /// 登录凭据与存储，不让别人用同一个 id 继承用户的登录态。
   Future<bool> signerChanged(MusicPluginPackageInfo info) async {
     final String id = info.manifest.id;
-    if (!_idPattern.hasMatch(id)) return false;
+    if (!MusicPluginManager.isValidId(id)) return false;
     final Directory dir = Directory('${rootDir.path}/$id');
     if (!dir.existsSync()) return false;
     final Map<String, Object?> r = await MusicPluginNativeAsync.verify(
@@ -347,9 +248,9 @@ class MusicPluginManager {
     _ensureWritable('music plugin install');
     final MusicPluginPackageInfo pending = await inspect(zip);
     final String id = pending.manifest.id;
-    _requireVisible(id);
+    requireVisible(id);
     final bool reset = await signerChanged(pending);
-    _requireVisible(id);
+    requireVisible(id);
     if (reset) _uninstalling.add(id);
     try {
       if (reset) await _dropInstance(id);
@@ -364,10 +265,10 @@ class MusicPluginManager {
       // 新版本插件的返回内容可能不同：旧结果作废。
       await resultCache.clear(info.manifest.id);
       if (reset) {
-        _log(id, 'warn', '签名者与已安装版本不同：按新插件处理，已清除旧凭据与存储');
+        hostLog(id, 'warn', '签名者与已安装版本不同：按新插件处理，已清除旧凭据与存储');
         await _clearData(id);
       }
-      _changes.add(null);
+      notifyChanged();
       return info;
     } finally {
       if (reset) _uninstalling.remove(id);
@@ -414,17 +315,17 @@ class MusicPluginManager {
   Future<void> _setEnabled(String id, bool enabled) async {
     _ensureWritable('music plugin enable $id');
     final Map<String, bool> state = await _enabledState();
-    _requireVisible(id);
+    requireVisible(id);
     state[id] = enabled;
     await _writeEnabled(state);
     if (!enabled) await _dropInstance(id);
-    _changes.add(null);
+    notifyChanged();
   }
 
   /// 已装插件 [id] 打回安装包（互联「来源共享」用）。只含包目录：插件存储与加密凭据在
   /// 包目录之外，不随包出去。没装返回 null。
   Future<Uint8List?> exportPackage(String id) async {
-    if (!_idPattern.hasMatch(id) || isLocked(id)) return null;
+    if (!MusicPluginManager.isValidId(id) || isLocked(id)) return null;
     final Uint8List? zip = await packInstalledPluginDirectory(
       Directory('${rootDir.path}/$id'),
     );
@@ -435,8 +336,8 @@ class MusicPluginManager {
   Future<void> uninstall(String id) => _mutate(() => _uninstall(id));
 
   Future<void> _uninstall(String id) async {
-    if (!_idPattern.hasMatch(id)) return;
-    _requireVisible(id);
+    if (!MusicPluginManager.isValidId(id)) return;
+    requireVisible(id);
     _ensureWritable('music plugin uninstall $id');
     _uninstalling.add(id);
     try {
@@ -450,13 +351,13 @@ class MusicPluginManager {
     } finally {
       _uninstalling.remove(id);
     }
-    _changes.add(null);
+    notifyChanged();
   }
 
   /// 取（必要时打开）某插件的实例。已作废的实例自动重建。没装 / 已停用 / 正在卸载抛
   /// [MusicPluginUnavailableException]（不碰插件代码）。
   Future<MusicPluginInstance> instance(String id) async {
-    if (!_idPattern.hasMatch(id)) {
+    if (!MusicPluginManager.isValidId(id)) {
       throw MusicPluginException('插件 id 不合法', pluginId: id);
     }
     final Map<String, bool> enabled = await _enabledState();
@@ -486,7 +387,7 @@ class MusicPluginManager {
     final Future<MusicPluginInstance> opening = _openMusic(id);
     _instances[id] = opening;
     final MusicPluginInstance opened = await opening;
-    _requireVisible(id);
+    requireVisible(id);
     return opened;
   }
 
@@ -502,7 +403,7 @@ class MusicPluginManager {
       storageFile: storageFileFor(id),
       httpClientFactory: _httpClientFactory,
       log: (String plugin, String level, String message) {
-        if (!isLocked(id)) _log(plugin, level, message);
+        if (!isLocked(id)) hostLog(plugin, level, message);
       },
       vaultRoot: rootDir.path,
       vaultKey: _vaultKey,
@@ -521,7 +422,7 @@ class MusicPluginManager {
   }
 
   void _requireUsable(String id, Map<String, bool> enabled) {
-    _requireVisible(id);
+    requireVisible(id);
     if (_uninstalling.contains(id) ||
         !Directory('${rootDir.path}/$id').existsSync()) {
       throw MusicPluginUnavailableException(
@@ -540,22 +441,17 @@ class MusicPluginManager {
   }
 
   /// 某插件此刻的可调用实例：本机装了就开本机的（[instance]），否则经 [relay]。
+  @override
   Future<MusicPluginRuntime> runtime(String id) async {
-    _requireVisible(id);
-    final MusicPluginRelay? r = relay;
-    if (r != null &&
-        _idPattern.hasMatch(id) &&
+    requireVisible(id);
+    if (relay != null &&
+        MusicPluginManager.isValidId(id) &&
         !_uninstalling.contains(id) &&
         !Directory('${rootDir.path}/$id').existsSync()) {
-      final MusicPluginRuntime opened = await r.open(id);
-      _requireVisible(id);
-      return opened;
+      return super.runtime(id);
     }
     return instance(id);
   }
-
-  /// 某插件的类型化能力入口。
-  MusicPluginSource source(String id) => MusicPluginSource(this, id);
 
   Future<void> _dropInstance(String id) async {
     final Future<MusicPluginInstance>? f = _instances.remove(id);
@@ -567,11 +463,11 @@ class MusicPluginManager {
     }
   }
 
+  @override
   Future<void> dispose() async {
-    await _relayChanges?.cancel();
     for (final String id in _instances.keys.toList()) {
       await _dropInstance(id);
     }
-    await _changes.close();
+    await super.dispose();
   }
 }

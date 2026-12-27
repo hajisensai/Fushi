@@ -158,25 +158,29 @@ class NarInput {
 }
 
 /// 上游 `preprocess`：保持比例缩放、贴左上、其余填边缘中位色，归一化后切格子。
-NarInput narPreprocess(img.Image crop) {
-  final NarGrid grid = narGrid(crop.height, crop.width);
+/// 给了 [crop] 就只取 [image] 的那一块。
+NarInput narPreprocess(img.Image image, {OcrCropBounds? crop}) {
+  final int width = crop?.width ?? image.width;
+  final int height = crop?.height ?? image.height;
+  final NarGrid grid = narGrid(height, width);
   final int canvasWidth = grid.cols * kNarPatch;
   final int canvasHeight = grid.rows * kNarPatch;
   final int rw = math.max(
     1,
-    math.min(canvasWidth, pythonRound(crop.width * grid.scale)),
+    math.min(canvasWidth, pythonRound(width * grid.scale)),
   );
   final int rh = math.max(
     1,
-    math.min(canvasHeight, pythonRound(crop.height * grid.scale)),
+    math.min(canvasHeight, pythonRound(height * grid.scale)),
   );
   final img.Image resized = resizeImageExact(
-    crop,
+    image,
+    crop: crop,
     width: rw,
     height: rh,
     interpolation: charspotInterpolation(
-      fromWidth: crop.width,
-      fromHeight: crop.height,
+      fromWidth: width,
+      fromHeight: height,
       toWidth: rw,
       toHeight: rh,
     ),
@@ -286,9 +290,9 @@ class NarOcrRecognizer
 
   Future<void> close() => _session.close();
 
-  Future<NarText> _read(img.Image crop) async {
+  Future<NarText> _read(img.Image page, OcrBlockCrop crop) async {
     final Map<String, OcrTensor> outputs = await _session.run(
-      narPreprocess(crop).toTensors(),
+      narPreprocess(page, crop: crop.bounds).toTensors(),
     );
     final OcrTensor? ids = outputs['ids'];
     if (ids == null) {
@@ -333,7 +337,7 @@ class NarOcrRecognizer
       ),
       vertical: blockVertical,
     );
-    final double scale = narGrid(crop.image.height, crop.image.width).scale;
+    final double scale = narGrid(crop.height, crop.width).scale;
     if (scale < 1 && !charspotLinesReadableAt(detected.lines, scale)) {
       return _recognizeByLines(
         page,
@@ -342,7 +346,7 @@ class NarOcrRecognizer
         tilt: detected.tilt,
       );
     }
-    final NarText read = await _read(crop.image);
+    final NarText read = await _read(page, crop);
     if (read.truncated && lines.length > 1) {
       return _recognizeByLines(
         page,
@@ -390,7 +394,7 @@ class NarOcrRecognizer
         ),
       );
       if (crop == null) continue;
-      final String text = (await _read(crop.image)).text;
+      final String text = (await _read(page, crop)).text;
       if (text.isEmpty) continue;
       texts.add(text);
       boxes.add(line);

@@ -171,17 +171,76 @@ void main() {
     expect(c.selectedSpeed, 2.05);
   });
 
-  test('偏好默认开，写入跨 reload 持久化', () async {
+  test('重听中关掉开关：下一次位置回报就恢复倍速', () async {
+    bool enabled = true;
+    final (:AudiobookPlayerController c, persisted: _) = await open();
+    c.relistenAtNormalSpeed = () => enabled;
+    await c.seekGlobalMs(590000);
+    expect(c.actualSpeed, 1.0);
+    enabled = false;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(c.actualSpeed, 1.95);
+  });
+
+  test('快捷键 / 播放键暂停再续播：倍速不变', () async {
+    // 开关开着也不该动：暂停不是往回跳。
+    final (:AudiobookPlayerController c, :List<double> persisted) =
+        await open();
+    await c.togglePlayPause();
+    expect(c.isPlaying, isFalse);
+    expect(c.actualSpeed, 1.95);
+    unawaited(c.togglePlayPause());
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(c.isPlaying, isTrue);
+    expect(c.actualSpeed, 1.95);
+    expect(persisted, isEmpty);
+  });
+
+  test('开关关着：往回跳之后暂停再续播，倍速一直不变', () async {
+    final (:AudiobookPlayerController c, persisted: _) = await open(
+      enabled: false,
+    );
+    await c.skipToCue(cueAt(590000));
+    expect(c.actualSpeed, 1.95);
+    await c.togglePlayPause();
+    unawaited(c.togglePlayPause());
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(c.isPlaying, isTrue);
+    expect(c.actualSpeed, 1.95);
+  });
+
+  test('暂停后点当前句续播不算重听；点更早的句子算', () async {
+    final (:AudiobookPlayerController c, persisted: _) = await open();
+    final AudioCue earlier = cueAt(590000);
+    final AudioCue current = cueAt(599000)
+      ..sentenceIndex = 1
+      ..endMs = 640000;
+    c.setChapterCues(<AudioCue>[earlier, current]);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(c.currentCue?.startMs, 599000);
+    await c.pause();
+    await c.playCueAndContinue(current);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(c.isPlaying, isTrue);
+    expect(bestKnownMs(c.globalPosition)!, lessThan(600000));
+    expect(c.actualSpeed, 1.95);
+
+    await c.pause();
+    await c.playCueAndContinue(earlier);
+    expect(c.actualSpeed, 1.0);
+  });
+
+  test('偏好默认关，写入跨 reload 持久化', () async {
     final FushiDatabase db = FushiDatabase.forTesting(
       DatabaseConnection(NativeDatabase.memory()),
     );
     addTearDown(db.close);
     final PreferencesRepository repo = PreferencesRepository(db);
     await repo.loadFromDb();
-    expect(repo.audiobookRelistenNormalSpeed, isTrue);
-    await repo.setAudiobookRelistenNormalSpeed(value: false);
+    expect(repo.audiobookRelistenNormalSpeed, isFalse);
+    await repo.setAudiobookRelistenNormalSpeed(value: true);
     final PreferencesRepository reloaded = PreferencesRepository(db);
     await reloaded.loadFromDb();
-    expect(reloaded.audiobookRelistenNormalSpeed, isFalse);
+    expect(reloaded.audiobookRelistenNormalSpeed, isTrue);
   });
 }

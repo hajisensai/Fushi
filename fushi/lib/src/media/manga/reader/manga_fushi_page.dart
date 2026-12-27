@@ -54,9 +54,9 @@ import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/media/manga/manga_panel_navigation.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
-import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
+import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/library/manga_adjacent_chapter.dart';
-import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
+import 'package:fushi/src/media/manga/reader/online_manga_reader_session.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
@@ -591,8 +591,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// 章进度落库后转发给 Kavita 同步（防抖上报；非 Kavita 条目为空操作）。
   @override
-  void onChapterPageSaved(String shelfChapterKey, int page) =>
-      _kavita.onChapterPageSaved(shelfChapterKey, page);
+  void onChapterPageSaved(
+    String shelfChapterKey,
+    int page, {
+    bool readToEnd = false,
+  }) => _kavita.onChapterPageSaved(shelfChapterKey, page, readToEnd: readToEnd);
 
   @override
   Future<void> markBookCompleted() => appModel.database
@@ -1378,6 +1381,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   MokuroPayload? get kavitaHostPayload => _payload;
+
+  @override
+  Future<bool> kavitaHostJumpOnCommand(
+    int page,
+    Future<bool> Function() jump,
+  ) => _progress.jumpOnCommand(page, jump);
 
   @override
   bool get upscaleHostAlive => mounted;

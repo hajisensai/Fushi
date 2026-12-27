@@ -266,10 +266,14 @@ class SyncAssetPackageService {
   ///
   /// [bookKey] 可省略：省略时从 [srtBookUid] 对应 SrtBook 的 bookKey 派生（standalone
   /// 该 bookKey 为空 → 纯 SRT 分支）。
+  ///
+  /// [relativePaths]：清单里的路径只写包内名字，不写本机绝对路径（要分享给别人的包：绝对路径
+  /// 里有系统用户名）。读端只拿它当 `resources` 的键，两种写法都认。
   Future<File> exportAudioDatabasePackage({
     required String srtBookUid,
     required File outputFile,
     String? bookKey,
+    bool relativePaths = false,
   }) async {
     final SrtBookRow srtBook = (await _db.getSrtBookByUid(srtBookUid))!;
     final String effectiveBookKey = (bookKey != null && bookKey.isNotEmpty)
@@ -381,7 +385,7 @@ class SyncAssetPackageService {
       audiobook: audiobook,
       srtBook: srtBook,
     )).revision;
-    final String manifestJson = jsonEncode(<String, Object?>{
+    final Map<String, Object?> manifest = <String, Object?>{
       'schemaVersion': 1,
       'kind': 'audioDatabase',
       'contentRevision': contentRevision,
@@ -403,7 +407,10 @@ class SyncAssetPackageService {
       // 旧导入端忽略未知键 → 旧包/新包互通（BUG-2551）。
       if (unresolvedAudioRoots.isNotEmpty)
         'unresolvedAudioRoots': unresolvedAudioRoots,
-    });
+    };
+    final String manifestJson = jsonEncode(
+      relativePaths ? _withPackagePaths(manifest, resourceNames) : manifest,
+    );
 
     outputFile.parent.createSync(recursive: true);
     // 音频/字幕/封面已是压缩格式或很小，STORE 既流式（不整大文件入内存）又不浪费 CPU。
@@ -452,12 +459,16 @@ class SyncAssetPackageService {
   /// 播放器正装着这本书时抛 [AudiobookInUseException]；[stopPlayback] 为 true（用户自己
   /// 点的更新）则在新文件就绪之后、切换之前停掉会话。[expected] 非 null 时，切换那一刻
   /// 本机这本书已不是那一版就抛 [AudiobookChangedException]。
+  ///
+  /// [keepMissing] 只给「放回本机自己打的备份」用：打包时就已经缺的文件照样登记（仍指着原来
+  /// 的路径，与备份前一样是缺失），不因为缺一个文件让其余的都放不回去。
   Future<void> importAudioDatabasePackage({
     required File packageFile,
     required Directory audioDatabaseRoot,
     String? bookKeyOverride,
     AudiobookExpectedContent? expected,
     bool stopPlayback = false,
+    bool keepMissing = false,
   }) async {
     final String manifestJson = await _readManifestInIsolate(packageFile.path);
     final Map<String, Object?> manifest = _typedMap(jsonDecode(manifestJson));
@@ -524,6 +535,7 @@ class SyncAssetPackageService {
         bookKey: bookKey,
         expected: expected,
         stopPlayback: stopPlayback,
+        keepMissing: keepMissing,
       ),
     );
   }
@@ -602,28 +614,34 @@ class SyncAssetPackageService {
     required String bookKey,
     required AudiobookExpectedContent? expected,
     required bool stopPlayback,
+    required bool keepMissing,
   }) async {
     final Directory targetDir = staged.dir;
+    // [keepMissing]：打包时就缺的照旧指着原来那个路径（外接盘接回来还能用）。
+    final Set<String> missing = <String>{};
+    String resourcePath(String source) {
+      if (keepMissing && _resourceName(resources, source) == null) {
+        missing.add(source);
+        return source;
+      }
+      return _requiredResourcePath(
+        targetDir,
+        resources,
+        source,
+        missingAtExport,
+      );
+    }
 
     // 先把**必需**资源（对齐文件 / 音频 / 字幕）解析成落地路径：包里没有登记的
     // 立刻抛 [SyncAssetPackageIncompleteException]，且抛在解压与写 DB **之前**——
     // 既不往 DB 写不存在的路径，也不留下「解压了一半、DB 无行」的残迹。
-    final String alignmentPath = _requiredResourcePath(
-      targetDir,
-      resources,
+    final String alignmentPath = resourcePath(
       _stringValue(audiobook, 'alignmentPath'),
-      missingAtExport,
     );
-    final List<String> audioPaths = _stringList(audiobook, 'audioPaths')
-        .map(
-          (String path) => _requiredResourcePath(
-            targetDir,
-            resources,
-            path,
-            missingAtExport,
-          ),
-        )
-        .toList();
+    final List<String> audioPaths = _stringList(
+      audiobook,
+      'audioPaths',
+    ).map((String path) => resourcePath(path)).toList();
     // BUG-2551：srt-backed 有声书的不变式是「EPUB + 音频 + 对齐」——零个音频不是
     // 一本安静的书，是一本坏书。上面的必需资源校验是 `.map()` 里的**逐元素**检查，
     // 空列表一次都不执行，于是「导出端一个音频都没解析出来」的包一路静默落库：
@@ -632,7 +650,7 @@ class SyncAssetPackageService {
     // 对空列表返回 false），连红徽章都不亮——用户只看到「字幕同步了、音频没有」。
     // 更糟的是它是个吸收态：host 一旦有了这行，下一轮 sweep 的 `remoteKeys` 就命中，
     // client 永远不再重推。必须在写 DB 前抛出，让调用方把失败报出来。
-    if (audioPaths.isEmpty) {
+    if (audioPaths.isEmpty && !keepMissing) {
       throw SyncAssetPackageIncompleteException(
         sourcePath: unresolvedAudioRoots.isNotEmpty
             ? unresolvedAudioRoots.first
@@ -640,12 +658,7 @@ class SyncAssetPackageService {
         missingAtExport: missingAtExport,
       );
     }
-    final String srtPath = _requiredResourcePath(
-      targetDir,
-      resources,
-      _stringValue(srtBook, 'srtPath'),
-      missingAtExport,
-    );
+    final String srtPath = resourcePath(_stringValue(srtBook, 'srtPath'));
     // 封面是装饰性资源：缺了降级为无封面，不阻断整本书导入。
     final String? coverPath = _optionalResourcePath(
       targetDir,
@@ -659,15 +672,20 @@ class SyncAssetPackageService {
       targetDirPath: targetDir.path,
       prefix: 'resources',
     );
-    await _requireExtracted(targetDir, <String>[
-      ...audioPaths,
-      alignmentPath,
-      srtPath,
-    ], missingAtExport);
+    await _requireExtracted(
+      targetDir,
+      <String>[
+        ...audioPaths,
+        alignmentPath,
+        srtPath,
+      ].where((String path) => !missing.contains(path)).toList(),
+      missingAtExport,
+    );
     // 发送端「引用原文件」导入的 AIFF 书会原样进包；Android 播放器不认 AIFF，落库前
     // 转成 FLAC（与本机复制导入同一条规则，BUG-3312）。
-    final List<String> playableAudioPaths =
-        await AudiobookStorage.transcodePersistedAiff(audioPaths);
+    final List<String> playableAudioPaths = keepMissing
+        ? audioPaths
+        : await AudiobookStorage.transcodePersistedAiff(audioPaths);
 
     // 写库段必须原子（BUG-2551）：这三张表是**一本书**，分三次 await 写下去时，
     // 任何一步抛出（磁盘满、标签表冲突、cue 批量写失败）都会把前面写下的行留在库里。
@@ -1854,6 +1872,40 @@ String _uniqueFileName(File file, Set<String> usedNames) {
     index++;
   }
   return candidate;
+}
+
+/// [manifest] 里的本机路径换成包内名字（[names]：路径 → 名字）；没进包的文件写成
+/// `missing/<文件名>`，不会与包里别的资源重名。
+Map<String, Object?> _withPackagePaths(
+  Map<String, Object?> manifest,
+  Map<String, String> names,
+) {
+  Object? label(Object? path) => path is String && path.isNotEmpty
+      ? names[path] ?? 'missing/${p.basename(path)}'
+      : path;
+  Object? labels(Object? paths) =>
+      paths is List ? <Object?>[for (final Object? e in paths) label(e)] : null;
+  Object? section(Object? raw) => raw is! Map
+      ? raw
+      : <String, Object?>{
+          for (final MapEntry<Object?, Object?> e in raw.entries)
+            '${e.key}': switch (e.key) {
+              'audioPaths' => labels(e.value),
+              'alignmentPath' || 'srtPath' || 'coverPath' => label(e.value),
+              _ => e.value,
+            },
+        };
+  return <String, Object?>{
+    for (final MapEntry<String, Object?> e in manifest.entries)
+      e.key: switch (e.key) {
+        'audiobook' || 'srtBook' => section(e.value),
+        'resources' => <String, Object?>{
+          for (final String name in names.values) name: name,
+        },
+        'missingResources' || 'unresolvedAudioRoots' => labels(e.value),
+        _ => e.value,
+      },
+  };
 }
 
 /// manifest `resources` 里登记的包内文件名；没登记返回 null。

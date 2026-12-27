@@ -1,20 +1,12 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
-import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/manga/library/online_manga_challenge_action.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_solver.dart';
 
-// 判型 helper 住在适配器契约文件里（下载服务的失败分型也要用，不该为此 import
-// 一个 widget 文件），这里转出口，既有调用方的 import 不变。
-export 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart'
-    show
-        mihonCloudflareChallenge,
-        canSolveMihonCloudflare,
-        solveMihonCloudflare;
-
-/// A challenge is opened only by this explicit user action, never by a fetch.
-class MihonCloudflareAction extends StatefulWidget {
+/// 手上只有扩展运行时（没有书架适配器）的页面用的「去验证」按钮：源浏览、全源搜索、
+/// 封面失败位、视频作品页。按钮本体是 [OnlineMangaChallengeAction]。
+class MihonCloudflareAction extends StatelessWidget {
   const MihonCloudflareAction({
     required this.runtime,
     required this.error,
@@ -30,70 +22,31 @@ class MihonCloudflareAction extends StatefulWidget {
 
   /// [error] 里有没有可解的 Cloudflare 挑战（= 这个按钮显不显示）。与别的按钮
   /// 并排进 `Wrap` 时按它决定要不要放进去：零尺寸的子项照样占 `spacing`。
-  /// 判据本体是 [canSolveMihonCloudflare]（下载中心的任务行也用它）。
   static bool shows({required Object? runtime, required Object? error}) =>
       canSolveMihonCloudflare(runtime: runtime, error: error);
 
   @override
-  State<MihonCloudflareAction> createState() => _MihonCloudflareActionState();
+  Widget build(BuildContext context) => OnlineMangaChallengeAction(
+    solver: _RuntimeChallengeSolver(runtime),
+    error: error,
+    onVerified: onVerified,
+    compact: compact,
+  );
 }
 
-class _MihonCloudflareActionState extends State<MihonCloudflareAction> {
-  bool _busy = false;
-  Object? _failure;
+class _RuntimeChallengeSolver implements OnlineMangaChallengeSolver {
+  const _RuntimeChallengeSolver(this._runtime);
 
-  Future<void> _verify() async {
-    if (_busy ||
-        !MihonCloudflareAction.shows(
-          runtime: widget.runtime,
-          error: widget.error,
-        )) {
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
-      final bool solved = await solveMihonCloudflare(
-        runtime: widget.runtime,
-        error: widget.error,
-      );
-      if (solved && mounted) await widget.onVerified();
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = error);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  final Object? _runtime;
 
   @override
-  Widget build(BuildContext context) {
-    if (!MihonCloudflareAction.shows(
-      runtime: widget.runtime,
-      error: widget.error,
-    )) {
-      return const SizedBox.shrink();
-    }
-    final String label = t.manga_source_cloudflare_verify_title;
-    final Widget action = widget.compact
-        ? FushiIconButtonControl(
-            tooltip: label,
-            onPressed: _busy ? null : _verify,
-            icon: const FushiIcon(Icons.verified_user_outlined),
-          )
-        : FushiTextButton.icon(
-            onPressed: _busy ? null : _verify,
-            icon: const FushiIcon(Icons.verified_user_outlined),
-            label: Text(label),
-          );
-    if (_failure == null) return action;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        action,
-        Text('$_failure', maxLines: 3, overflow: TextOverflow.ellipsis),
-      ],
-    );
-  }
+  Object get challengeRuntime => _runtime ?? this;
+
+  @override
+  bool canSolveChallenge(Object? error) =>
+      canSolveMihonCloudflare(runtime: _runtime, error: error);
+
+  @override
+  Future<bool> solveChallenge(Object? error) =>
+      solveMihonCloudflare(runtime: _runtime, error: error);
 }

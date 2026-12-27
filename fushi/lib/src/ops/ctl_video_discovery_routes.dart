@@ -1,3 +1,4 @@
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:collection/collection.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
@@ -28,8 +29,6 @@ import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart'
     show downloadJobAddUndo;
 
-import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
-    show videoDiscoveryScrapeConfig;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -41,6 +40,7 @@ import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_task_status.dart';
+import 'package:fushi/src/media/video/discovery/video_discovery_scrape_config.dart';
 
 /// 视频发现「搜作品 → 搜资源（种子）→ 入队下载」的操作实现（拍板台 q0otHl9KCO：CLI 与
 /// 控制通道补番）。声明在 `packages/fushi_cli/lib/src/ops/specs/video_discovery_ops.dart`
@@ -208,7 +208,8 @@ class _VideoDiscoveryCtl {
   PreferencesRepository get _prefs =>
       context.ref.read(preferencesRepositoryProvider);
 
-  DownloadCenterHost get _downloads => context.ref.read(downloadCenterProvider);
+  DownloadCenterHost get _downloads =>
+      context.ref.read(downloadCenterProvider).full;
 
   /// 与视频发现页同一装配（[videoDiscoveryScrapeConfig] + 合规门）；每次请求自建、
   /// 用完即关（互联 host 的助手会话同一做法）。

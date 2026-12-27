@@ -53,9 +53,9 @@ extension _VideoCompanion on _HomeVideoPageState {
           .asNameMap()[id];
       if (filter == null || filter == VideoWatchStatusFilter.all) return;
       if (selected) {
-        _rebuild(() => _watchStatusFilter = filter);
-      } else if (_watchStatusFilter == filter) {
-        _rebuild(() => _watchStatusFilter = VideoWatchStatusFilter.all);
+        _filters.setWatchStatusFilter(filter);
+      } else if (_filters.watchStatusFilter == filter) {
+        _filters.setWatchStatusFilter(VideoWatchStatusFilter.all);
       }
     },
     onOpenHighlighted: () => _videoCompanionHighlight()?.open(),
@@ -97,7 +97,8 @@ extension _VideoCompanion on _HomeVideoPageState {
               ],
               id: (VideoWatchStatusFilter f) => f.name,
               label: _watchStatusFilterLabel,
-              selected: (VideoWatchStatusFilter f) => f == _watchStatusFilter,
+              selected: (VideoWatchStatusFilter f) =>
+                  f == _filters.watchStatusFilter,
             )
           : const <CompanionLibraryOption>[],
     );

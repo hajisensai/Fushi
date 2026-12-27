@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/media/downloads/torrent_acquisition_backend.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_backends.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';

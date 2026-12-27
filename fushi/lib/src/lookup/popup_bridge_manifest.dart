@@ -135,6 +135,11 @@ enum PopupBridge {
     PopupBridgeGroup.mining,
     PopupExtensionRoute.none,
   ),
+  miningSchemeDecks(
+    'miningSchemeDecks',
+    PopupBridgeGroup.mining,
+    PopupExtensionRoute.none,
+  ),
   minedCardAction(
     'minedCardAction',
     PopupBridgeGroup.mining,

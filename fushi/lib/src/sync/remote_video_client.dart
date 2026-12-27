@@ -331,6 +331,9 @@ abstract interface class RemoteVideoReopenSpec {
   String? reopenSpecFor(String videoId);
 }
 
+/// 「画面来自在线视频源（扩展）」的标记：默认外挂字幕行据此写来源。
+abstract interface class RemoteVideoOnlineSourceOrigin {}
+
 /// 「播放真正结束」的可选能力。
 ///
 /// 只有 Jellyfin/Emby 这类有会话生命周期端点的来源需要它；周期断点上报仍由

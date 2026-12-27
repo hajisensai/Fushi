@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/collections/collection_detail_layout.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_section.dart';
 import 'package:fushi/src/pages/implementations/video_resource_version_group_list.dart';

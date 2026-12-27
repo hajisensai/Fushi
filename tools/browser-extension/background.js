@@ -1077,10 +1077,11 @@ const FUSHI_YT_KEEPALIVE_MS = 20000;
 
 // All three transports consume the same frozen mining context. No scheme values
 // are trusted on the wire: the host resolves this opaque ID in the active profile.
-function fushiSubtitleTracksBody(primary, secondary) {
+function fushiSubtitleTracksBody(primary, secondary, cues) {
   const subtitleTracks = {};
   if (typeof primary === 'string' && primary) subtitleTracks.primary = primary;
   if (typeof secondary === 'string' && secondary) subtitleTracks.secondary = secondary;
+  if (Array.isArray(cues) && cues.length) subtitleTracks.cues = cues;
   return Object.keys(subtitleTracks).length ? { subtitleTracks } : {};
 }
 
@@ -1108,7 +1109,7 @@ async function fushiMineYoutubeItem(q) {
         fields: q.fields, sentence: q.sentence || '',
         youtubeVideoId: q.youtubeId,
         clipStartMs: q.startV, clipEndMs: q.endV,
-        ...fushiSubtitleTracksBody(q.primarySubtitle, q.secondarySubtitle),
+        ...fushiSubtitleTracksBody(q.primarySubtitle, q.secondarySubtitle, q.subtitleCues),
         ...fushiMiningButtonBody(q.fields),
         // 入队那一刻冻结的统计身份（content.js fushiEnqueue）：批量生成时不在视频页，
         // 只能靠它把成功的卡记到那条视频名下（反馈 PtsjrnVmH9）。旧队列项没有就不带。
@@ -2105,7 +2106,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             ...(typeof msg.clipSourcePart === 'number'
               ? { clipSourcePart: msg.clipSourcePart } : {}),
             ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
-            ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle),
+            ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle, msg.subtitleCues),
             ...fushiMiningButtonBody(msg.fields),
             // 成功的卡记到这条网页视频名下（反馈 PtsjrnVmH9；旧 app 忽略）。
             ...(mineStudy ? { study: mineStudy } : {}),
@@ -2240,7 +2241,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               ? { clipStartMs: msg.clipStartMs, clipEndMs: msg.clipEndMs } : {}),
             ...(typeof msg.mineAtMs === 'number' ? { mineAtMs: msg.mineAtMs } : {}),
             ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
-            ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle),
+            ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle, msg.subtitleCues),
             ...fushiMiningButtonBody(msg.fields),
             ...(clipStudy ? { study: clipStudy } : {}),
           }),

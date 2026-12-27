@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show EnumConstantDeclaration, SwitchExpressionCase;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -15,6 +17,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/combo_fixtures.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -222,31 +225,43 @@ void main() {
   // 重装推给下一次查词，在 UI isolate 上一口气装完）。
   // Tests run with CWD = `fushi/`.
   test('作品会话变化时按需异步重排引擎，不走同步排期', () {
-    final String src = File('lib/src/models/app_model.dart').readAsStringSync();
+    final DartSource appAst = DartSource.library(
+      'lib/src/models/app_model.dart',
+    );
     // 作品叠加层进出时重放的镜像：登记项在 AppPrefMirror，做什么在
     // AppModel._prefMirrorApply 的同名分支里。
-    final int start = src.indexOf(
-      'AppPrefMirror.dictionaryLookupViewLoadSet =>',
-    );
-    expect(start, greaterThan(0));
-    final int end = src.indexOf('},', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
+    final List<SwitchExpressionCase> loadSetCases = <SwitchExpressionCase>[
+      for (final SwitchExpressionCase c in nodesOf<SwitchExpressionCase>(
+        appAst.body('_prefMirrorApply', owner: 'AppModel'),
+      ))
+        if (sameCode(
+          c.guardedPattern.pattern.toSource(),
+          'AppPrefMirror.dictionaryLookupViewLoadSet',
+        ))
+          c,
+    ];
+    expect(loadSetCases, hasLength(1));
+    final String body = appAst.code(loadSetCases.single.expression);
     expect(
       body.contains('await dictionaryLookup.rescheduleForLookupView()'),
       isTrue,
     );
-    final String mirrors = File(
+    final DartSource mirrorsAst = DartSource.library(
       'lib/src/models/app_pref_mirrors.dart',
-    ).readAsStringSync();
-    final int entry = mirrors.indexOf("'dictionary.lookupViewLoadSet',");
-    expect(entry, greaterThan(0));
+    );
+    final EnumConstantDeclaration entry =
+        nodesOf<EnumConstantDeclaration>(
+          mirrorsAst.typeDeclaration('AppPrefMirror'),
+        ).singleWhere(
+          (EnumConstantDeclaration c) =>
+              c.name.lexeme == 'dictionaryLookupViewLoadSet',
+        );
+    final String entryCode = mirrorsAst.code(entry);
+    expect(entryCode.contains("'dictionary.lookupViewLoadSet'"), isTrue);
     expect(
-      mirrors
-          .substring(entry, entry + 120)
-          .contains(
-            'causes: <PrefsSnapshotCause>{PrefsSnapshotCause.workOverlay}',
-          ),
+      entryCode.contains(
+        'causes: <PrefsSnapshotCause>{PrefsSnapshotCause.workOverlay}',
+      ),
       isTrue,
       reason: '这条镜像只在作品叠加层进出时重放',
     );

@@ -18,15 +18,25 @@
 /// 更大的文件把压缩结果流式写进临时文件，再从临时文件流式拷进 zip）。
 library;
 
+import 'dart:convert' show utf8;
 import 'dart:io'
-    show Directory, File, FileMode, FileSystemEntity, RandomAccessFile;
+    show
+        Directory,
+        File,
+        FileMode,
+        FileSystemEntity,
+        FileSystemException,
+        RandomAccessFile;
 import 'dart:io' as io show ZLibCodec, ZLibOption;
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show fnv1a32Hex, scratchSessionDirectory;
 import 'package:fushi_engine/storage/long_path_tree.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show replaceFileAtomicallySync;
 import 'package:path/path.dart' as p;
 
 /// 读 / 写的分块大小：每块的堆峰值。
@@ -233,7 +243,19 @@ void _checkEntrySize(ArchiveFile file, int written) {
   }
 }
 
+/// [destPath] 还没解完时内容所在的同目录暂存文件。名字固定（同一个目标每次都一样）：上次
+/// 解到一半进程被杀留下的那份会被下一次覆盖，几 GB 的残留不会越积越多。只取短哈希、不接在
+/// 原名后面：原名已经接近文件名长度上限时，加后缀就建不出来了。
+String zipEntryStagingPath(String destPath) => p.join(
+  p.dirname(destPath),
+  '.part-${fnv1a32Hex(utf8.encode(p.basename(destPath)))}',
+);
+
 /// 把 [file] 流式解压到磁盘 [destPath]（父目录自动创建）。返回写出的字节数。
+///
+/// 先写 [zipEntryStagingPath]，写完、核对过大小才改名成 [destPath]：中途出错或进程被杀时
+/// [destPath] 保持原样（不存在，或仍是旧文件）。直接写最终路径会留下半截文件，而「同名已
+/// 存在就跳过」的恢复 / 续传把它当成好的，坏文件从此修不好（BUG-6481）。
 int extractZipEntryToFile(
   ArchiveFile file,
   String destPath, {
@@ -242,17 +264,30 @@ int extractZipEntryToFile(
   ZipExtractionCap? cap,
 }) {
   File(destPath).parent.createSync(recursive: true);
-  final OutputFileStream out = OutputFileStream(destPath);
+  final File staged = File(zipEntryStagingPath(destPath));
   try {
-    return writeZipEntryStreaming(
-      file,
-      out,
-      onBytes: onBytes,
-      verifyCrc32: verifyCrc32,
-      cap: cap,
-    );
-  } finally {
-    out.closeSync();
+    final OutputFileStream out = OutputFileStream(staged.path);
+    final int written;
+    try {
+      written = writeZipEntryStreaming(
+        file,
+        out,
+        onBytes: onBytes,
+        verifyCrc32: verifyCrc32,
+        cap: cap,
+      );
+    } finally {
+      out.closeSync();
+    }
+    replaceFileAtomicallySync(staged, File(destPath));
+    return written;
+  } on Object {
+    try {
+      if (staged.existsSync()) staged.deleteSync();
+    } on FileSystemException {
+      // 删不掉就留着，下次解同一个目标会覆盖它；要抛出去的是上面真正的错误。
+    }
+    rethrow;
   }
 }
 
@@ -263,6 +298,22 @@ String? zipEntryOutputPath(String outputDir, String entryName) {
     return null;
   }
   return target;
+}
+
+/// 读 zip 的中央目录（[ZipDecoder.decodeBuffer]）；坏包一律抛 [FormatException]。
+///
+/// 目录里缺一段 / 有乱字节时，archive 按乱掉的偏移去切缓冲，抛的是 [RangeError]。它是 Error：按 [Exception]
+/// 收坏文件的调用方（逐本导入、扫描、代下载）接不住，一个坏包就停下整批。这一步只有纯 Dart 解析，没有原生调用，
+/// [RangeError] 只能来自文件内容；别的 Error 照旧上抛。
+Archive decodeZip(InputStreamBase input, {ZipDecoder? decoder}) {
+  try {
+    return (decoder ?? ZipDecoder()).decodeBuffer(input);
+  } on RangeError catch (e, stack) {
+    Error.throwWithStackTrace(
+      FormatException('Corrupt zip directory: $e'),
+      stack,
+    );
+  }
 }
 
 /// 把磁盘上的 zip [zipPath] 整包流式解到 [outputDir]：只读中央目录，条目逐个
@@ -279,7 +330,7 @@ void extractZipFileToDirectory(
   Directory(outputDir).createSync(recursive: true);
   final InputFileStream input = InputFileStream(zipPath);
   try {
-    final Archive archive = ZipDecoder().decodeBuffer(input);
+    final Archive archive = decodeZip(input);
     for (final ArchiveFile file in archive.files) {
       final String? target = zipEntryOutputPath(outputDir, file.name);
       if (target == null) continue;

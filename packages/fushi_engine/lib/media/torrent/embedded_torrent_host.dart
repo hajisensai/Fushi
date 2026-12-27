@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/anti_leech.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/storage/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_memory.dart';
@@ -42,7 +42,7 @@ class EmbeddedTorrentHost {
   EmbeddedTorrentHost._({
     required EmbeddedTorrentEngine engine,
     required EmbeddedTorrentSession session,
-    required TorrentSaveRoots saveRoots,
+    required DownloadSaveRoots saveRoots,
     required String resumeDir,
     required int Function() clockMs,
     required bool initialDhtEnabled,
@@ -113,11 +113,11 @@ class EmbeddedTorrentHost {
   /// 本会话是否已记过一条「首次保存成功」日志（避免每分钟刷屏）。
   bool _loggedFirstResumeSave = false;
 
-  /// 下载根集合：[TorrentSaveRoots.active] 收新任务，历史根只参与列表过滤。
+  /// 下载根集合：[DownloadSaveRoots.active] 收新任务，历史根只参与列表过滤。
   /// TODO-1961：**非 final** —— 用户在设置里改下载目录时 [setActiveSaveRoot] 就地
   /// 换活动根，旧根降级为历史根。不能重建 host 来换根：重建 = 销毁 session =
   /// 掐断当前所有下载与做种，正是「只影响新增任务」要避免的。
-  TorrentSaveRoots _saveRoots;
+  DownloadSaveRoots _saveRoots;
 
   /// 全局反吸血引擎（共享连坐段，见 anti_leech.dart 类 doc 建议）。用户在设置里
   /// 调开关/阈值时 [applyAntiLeechConfig] 会用新 [AntiLeechConfig] 重建它。
@@ -249,7 +249,7 @@ class EmbeddedTorrentHost {
     final EmbeddedTorrentHost host = EmbeddedTorrentHost._(
       engine: engine,
       session: session,
-      saveRoots: TorrentSaveRoots(
+      saveRoots: DownloadSaveRoots(
         active: baseSavePath,
         legacy: legacySavePaths,
       ),
@@ -282,7 +282,7 @@ class EmbeddedTorrentHost {
     return EmbeddedTorrentHost._(
       engine: engine,
       session: session,
-      saveRoots: TorrentSaveRoots(active: baseSavePath),
+      saveRoots: DownloadSaveRoots(active: baseSavePath),
       resumeDir: resumeDir,
       clockMs: clockMs ?? _defaultClockMs,
       initialDhtEnabled: false,
@@ -913,7 +913,7 @@ class EmbeddedTorrentHost {
   }
 
   /// 当前下载根集合（活动根 + 历史根）。诊断/设置页展示用。
-  TorrentSaveRoots get saveRoots => _saveRoots;
+  DownloadSaveRoots get saveRoots => _saveRoots;
 
   /// TODO-1961：用户在设置里改下载目录时就地换活动根 —— **只影响之后新增的任务**。
   /// 已在跑的种子保持各自的 savePath 不动（不 move_storage、不重建 session），

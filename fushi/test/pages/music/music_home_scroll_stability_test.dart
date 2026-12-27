@@ -24,8 +24,9 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_focus_ring.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_music/fushi_music.dart'
-    show MusicPluginManager, MusicPluginRelayedPlugin;
+import 'package:fushi_music/fushi_music.dart' show MusicPluginRelayedPlugin;
+import 'package:fushi_music/music_plugin_host.dart'
+    show LocalMusicPluginManager;
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/fake_music_plugin_relay.dart';
@@ -47,7 +48,7 @@ class _AppModel extends AppModel {
     wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir);
     wireDatabaseForTesting(db);
     musicHost.wireMusicPluginManagerForTesting(
-      MusicPluginManager(
+      LocalMusicPluginManager(
         ensureWritable: (String _) {},
         relay: relay,
         // 与生产同一处目录、同一份会话（MusicHost.musicPluginManager）。
@@ -58,6 +59,9 @@ class _AppModel extends AppModel {
       ),
     );
   }
+
+  LocalMusicPluginManager get localPlugins =>
+      musicHost.musicPluginManager as LocalMusicPluginManager;
 }
 
 class _Theme extends Fake implements ThemeNotifier {
@@ -122,11 +126,11 @@ Future<({FushiDatabase db, _AppModel app})> _pumpHome(
     await prefs.loadFromDb();
     app = _AppModel(db: db, prefs: prefs, dir: dir, relay: relay);
     if (lockedPlugin != null) {
-      await app.musicHost.musicPluginManager.setLocked(lockedPlugin, true);
+      await app.localPlugins.setLocked(lockedPlugin, true);
     }
   });
   // 生产装配：管理器先于页面订阅会话（MusicHost.musicPluginManager）。
-  final MusicPluginManager manager = app.musicHost.musicPluginManager;
+  final LocalMusicPluginManager manager = app.localPlugins;
   MediaLockSession.instance.unlocked.addListener(manager.sessionChanged);
   addTearDown(
     () => MediaLockSession.instance.unlocked.removeListener(
@@ -454,7 +458,7 @@ void main() {
         );
       }
       await tester.runAsync(
-        () => app.musicHost.musicPluginManager.setLocked('locked-one', true),
+        () => app.localPlugins.setLocked('locked-one', true),
       );
       await tester.pump();
       final Finder shown = search ? chip('locked-one') : recommend;
@@ -480,7 +484,7 @@ void main() {
     final VoidCallback release = await _holdDatabase(tester, db);
     expect(find.byType(FushiCoverBlock), findsWidgets);
     await tester.runAsync(
-      () => app.musicHost.musicPluginManager.setLocked('demo-plugin', true),
+      () => app.localPlugins.setLocked('demo-plugin', true),
     );
     expect(await _blocksVanish(tester), isTrue, reason: '上锁的内容要先撤下再重读');
     release();

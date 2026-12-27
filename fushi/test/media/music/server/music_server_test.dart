@@ -17,6 +17,7 @@ import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi_engine/media/music/youtube/youtube_music_client.dart';
+import 'package:fushi_engine/media/music/youtube_music_identity.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_library_page.dart';
@@ -31,7 +32,7 @@ import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
+import 'package:fushi_music/music_plugin_host.dart';
 
 import '../../../helpers/test_platform_services.dart';
 import '../../../helpers/shell_layout.dart';
@@ -164,7 +165,7 @@ Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
 }
 
 /// 没装任何插件的插件管理器：根目录不存在，列表恒空，不碰磁盘。
-MusicPluginManager _noPlugins() => MusicPluginManager(
+LocalMusicPluginManager _noPlugins() => LocalMusicPluginManager(
   ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-server-test-no-plugins',

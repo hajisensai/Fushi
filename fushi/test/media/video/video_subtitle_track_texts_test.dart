@@ -3,7 +3,8 @@
 // （两条流各按自己的调轴）、重叠至少占较短者一半、同时显示的多行合一句、多句换行。
 import 'package:test/test.dart';
 import 'package:fushi/src/media/video/video_subtitle_track_texts.dart';
-import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show SubtitleCueTiming, SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart';
 
 int _seq = 0;
@@ -122,9 +123,34 @@ void main() {
         windowEndMs: 14000,
       );
       expect(
-        texts,
+        texts?.withoutCues,
         const SubtitleTrackTexts(primary: '日本語の文', secondary: '中文句子'),
       );
+    });
+
+    test('逐句时间：主字幕流、已计入字幕延迟，比窗宽一段供引擎按最终片段裁', () {
+      List<SubtitleCueTiming>? cues({List<AudioCue>? primary}) =>
+          subtitleTrackTextsInWindow(
+            primaryCues:
+                primary ??
+                <AudioCue>[
+                  _cue('前', 7000, 9000),
+                  _cue(' 今 ', 9500, 13500),
+                  _cue('遠', 500000, 501000),
+                ],
+            primaryDelayMs: 500,
+            secondaryCues: <AudioCue>[_cue('译', 9500, 13500)],
+            secondaryDelayMs: 0,
+            windowStartMs: 10000,
+            windowEndMs: 14000,
+          )?.cues;
+      expect(cues(), const <SubtitleCueTiming>[
+        SubtitleCueTiming(text: '前', startMs: 7500, endMs: 9500),
+        SubtitleCueTiming(text: '今', startMs: 10000, endMs: 14000),
+      ]);
+      expect(cues(primary: const <AudioCue>[]), const <SubtitleCueTiming>[
+        SubtitleCueTiming(text: '译', startMs: 9500, endMs: 13500),
+      ], reason: '没有主字幕才取副字幕流');
     });
 
     test('只开了主字幕 → secondary 为 null；两条都取不到 → 整体 null', () {
@@ -136,12 +162,12 @@ void main() {
           secondaryDelayMs: 0,
           windowStartMs: 0,
           windowEndMs: 1000,
-        ),
+        )?.withoutCues,
         const SubtitleTrackTexts(primary: '主'),
       );
       expect(
         subtitleTrackTextsInWindow(
-          primaryCues: <AudioCue>[_cue('主', 5000, 6000)],
+          primaryCues: <AudioCue>[_cue('主', 500000, 501000)],
           primaryDelayMs: 0,
           secondaryCues: const <AudioCue>[],
           secondaryDelayMs: 0,

@@ -14,11 +14,13 @@ import 'sched/sched_model.dart'
         kSchedLocalNode,
         kSchedPriorityEnv;
 import 'sched/sched_work.dart';
-import 'sched/sched_remote_cloud.dart' show CloudSchedRemote, SchedCloudConfig;
+import 'sched/sched_remote_cloud.dart' show CloudPool, schedCloudPools;
 import 'sched/sched_worker_config.dart';
+import 'test_flow/dist_node_fault.dart' show kDistNodeFaultsFile;
 import 'test_flow/dist_plan.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
+import 'test_flow/analyze_two_step.dart' show twoStepAnalyzeCommand;
 import 'test_flow/heavy_i18n.dart' show heavyCommandAnalyzesApp, heavyI18nDart;
 import 'test_flow/heavy_job.dart';
 import 'test_flow/heavy_offload.dart'
@@ -26,7 +28,9 @@ import 'test_flow/heavy_offload.dart'
         DistTestArgs,
         DistTestArgsParse,
         DistTestArgsRejected,
+        heavyEnvReadHere,
         heavyOffloadConfig,
+        heavySourcesRead,
         parseDistTestArgs;
 import 'test_flow/path_list_file.dart';
 import 'test_flow/step_processes.dart';
@@ -169,6 +173,12 @@ Future<void> main(List<String> args) async {
           nodes: nodes,
           noLocal: o.noLocal,
           remoteAllowed: remote,
+          worktreeOnly:
+              remote &&
+              heavyEnvReadHere(
+                Platform.environment,
+                (String name) => heavySourcesRead(repoRoot, name),
+              ).isNotEmpty,
           localBookMb: need.bookedMb,
           localCapMb: need.capMb,
           label: 'dist_test ${o.itest ? 'itest' : o.package}',
@@ -220,7 +230,17 @@ Future<void> main(List<String> args) async {
 
   final int code;
   if (test != null) {
-    code = await entry.runJob((SchedClient c) => runSchedTestJob(c, test));
+    final Map<String, DistPlatform> platforms = distWorkerPlatforms(
+      heavyOffloadConfig(Platform.environment, '${test.repoRoot}/fushi'),
+    );
+    code = await entry.runJob(
+      (SchedClient c) => runSchedTestJob(
+        c,
+        test,
+        platforms: platforms,
+        faults: File('${heavyStateDir().path}/$kDistNodeFaultsFile'),
+      ),
+    );
   } else {
     final DistBuild? build = o.build;
     final DistAnalyze? analyze = o.analyzeJob;
@@ -295,9 +315,25 @@ Future<void> main(List<String> args) async {
                     return genCode;
                   }
                 }
+                // The plugin after the analyzer, as heavy.dart and
+                // worker_analyze.sh run it (test_flow/analyze_two_step.dart).
+                final List<String> here =
+                    (build != null
+                        ? null
+                        : twoStepAnalyzeCommand(
+                            argv,
+                            checkout: repoRoot,
+                            dart: heavyI18nDart(
+                              argv,
+                              checkout: repoRoot,
+                              fallback: Platform.resolvedExecutable,
+                              isWindows: Platform.isWindows,
+                            ),
+                          )) ??
+                    argv;
                 final Process p = await steps.start(
-                  argv.first,
-                  argv.skip(1).toList(),
+                  here.first,
+                  here.skip(1).toList(),
                   workingDirectory: cwd,
                   environment: grant.childEnvironment,
                   shellOnWindows: true,
@@ -341,15 +377,13 @@ Set<String>? _nodesOf(Set<String>? workers, String repoRoot) {
     for (final DistWorkerConfig w in config) w.name: w,
   };
   String? noClouds;
-  final int clouds = path == null
-      ? 0
-      : SchedCloudConfig.usableBeside(
-              path,
-              bad: (String why) => noClouds = why,
-            )?.machines ??
-            0;
   final Set<String> cloud = <String>{
-    for (int k = 1; k <= clouds; k++) CloudSchedRemote.nodeName(k),
+    if (path != null)
+      for (final CloudPool pool in schedCloudPools(
+        path,
+        bad: (String why) => noClouds = why,
+      ))
+        for (int k = 1; k <= pool.machines; k++) pool.provider.nodeName(k),
   };
   return <String>{
     for (final String w in workers)

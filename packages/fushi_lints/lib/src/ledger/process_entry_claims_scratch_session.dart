@@ -18,6 +18,11 @@ abstract final class ProcessEntries {
   static const String appInstallerPath = 'src/engine_bindings.dart';
   static const String appInstaller = 'installEntryPointHostBindings';
 
+  /// app 各平台根库的 `main` 共用的入口体（`package:fushi/app_main.dart` 的 `runFushiApp`）：
+  /// 它按 [mainKind] 受查，转调它的 `main` 因此算已认领。
+  static const String appMainPath = 'app_main.dart';
+  static const String appMain = 'runFushiApp';
+
   /// 别处（各包的 `bin/`、`lib/`）的入口必须调的认领。
   static const String claimLibrary =
       'package:fushi_core/src/utils/scratch_root.dart';

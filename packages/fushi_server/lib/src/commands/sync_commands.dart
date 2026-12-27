@@ -30,12 +30,14 @@ import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKindId, syncLiveEndpointPath;
 import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
+import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/owner_only_file.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -140,33 +142,13 @@ class SyncPeerCredentialStore {
     return null;
   }
 
-  Future<void> save(List<SyncPeerCredential> peers) async {
-    await file.parent.create(recursive: true);
-    final File tmp = File('${file.path}.tmp');
-    await tmp.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(<String, Object?>{
-        'peers': <Object?>[
-          for (final SyncPeerCredential c in peers) c.toJson(),
-        ],
-      }),
-      flush: true,
-    );
-    if (!Platform.isWindows) {
-      // token 等同密码：只给属主读写。chmod 失败就不落盘（宁可报错也不留可读的凭据）。
-      final ProcessResult r = await Process.run('chmod', <String>[
-        '600',
-        tmp.path,
-      ]);
-      if (r.exitCode != 0) {
-        await tmp.delete();
-        throw FileSystemException(
-          tr('chmod 600 失败: ${r.stderr}', 'chmod 600 failed: ${r.stderr}'),
-          tmp.path,
-        );
-      }
-    }
-    await tmp.rename(file.path);
-  }
+  /// token 等同密码：只给属主读写，收紧失败就不落盘。
+  Future<void> save(List<SyncPeerCredential> peers) => writeOwnerOnlyFile(
+    file,
+    const JsonEncoder.withIndent('  ').convert(<String, Object?>{
+      'peers': <Object?>[for (final SyncPeerCredential c in peers) c.toJson()],
+    }),
+  );
 
   Future<void> upsert(SyncPeerCredential credential) async {
     final List<SyncPeerCredential> peers =
@@ -826,6 +808,15 @@ sync peers [--json] | sync forget <url> --yes''',
         return kExitOk;
       } on SyncRemoteException catch (x) {
         return io.fail(x.exitCode, x.message);
+      } on FormatException catch (x) {
+        // 没写长度的响应在对端断开时只是「正文到此为止」，读到的是半截 JSON。
+        return io.fail(
+          kExitProtocol,
+          tr(
+            'host 回的内容不完整或不是合法 JSON: ${x.message}',
+            'The host replied with incomplete or invalid JSON: ${x.message}',
+          ),
+        );
       } finally {
         remote.close();
       }
@@ -869,6 +860,10 @@ sync peers [--json] | sync forget <url> --yes''',
           'Pairing with $url, please approve on the host …',
         ),
       );
+      final SyncPeerCredentialStore store = SyncPeerCredentialStore.under(
+        rt.paths.support,
+      );
+      final SyncPeerCredential? saved = await store.find(url.toString());
       final FushiPairV2Outcome outcome =
           await FushiPairV2Client(
             baseUrl: url.toString(),
@@ -876,6 +871,14 @@ sync peers [--json] | sync forget <url> --yes''',
           ).pair(
             deviceName: rt.config.deviceName,
             clientDeviceId: rt.identity.deviceId,
+            // host 上这个 deviceId 已有配对行时，重配要证明是同一台：旧凭据或设备钥匙。
+            deviceKey: await loadOrCreateInterconnectDeviceKey(rt.db),
+            // 证书换了的地址不再是签发旧凭据的那台，不把旧凭据交给它。
+            previousCredential:
+                saved != null &&
+                    fingerprintEquals(saved.fingerprint ?? '', fingerprint)
+                ? saved.token
+                : null,
             pinProvider:
                 readPin ??
                 () async {
@@ -906,7 +909,7 @@ sync peers [--json] | sync forget <url> --yes''',
               ),
             );
           }
-          await SyncPeerCredentialStore.under(rt.paths.support).upsert(
+          await store.upsert(
             SyncPeerCredential(
               url: url.toString(),
               token: token,

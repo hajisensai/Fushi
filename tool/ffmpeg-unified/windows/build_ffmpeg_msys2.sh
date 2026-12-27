@@ -17,7 +17,10 @@
 #                      plus the DVD libraries (tool/dvd): libmpv resolves dvdnav /
 #                      dvdread from this same prefix, so the player and the
 #                      dvdvideo demuxer link ONE copy of them
+#                      and the patched libbluray (tool/bluray/libbluray), which
+#                      FFmpeg and libmpv both link instead of MSYS2's
 #   <work-dir>/dvd     DVD library tarballs and build trees
+#   <work-dir>/bluray  libbluray tarball and build tree
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,6 +62,10 @@ bash "${ROOT}/prepare_ffmpeg_src.sh" "${SRC}"
 # 2026-10-24-dvd-original-menu.md): one shared libdvdcss / libdvdread /
 # libdvdnav for the dvdvideo demuxer and libmpv's dvd:// navigation.
 bash "${ROOT}/../dvd/build_dvd_libs.sh" "${WORK}/dvd" "${PREFIX_NATIVE}"
+
+# Patched libbluray, into the same prefix: MSYS2's package tears down the
+# libxml2 DLL it shares with the DASH demuxer (BUG-6483).
+bash "${ROOT}/../bluray/libbluray/build_libbluray_msys2.sh" "${WORK}/bluray" "${PREFIX_NATIVE}"
 
 git clone --quiet --depth 1 --branch "${NV_CODEC_HEADERS_TAG}" \
   https://github.com/FFmpeg/nv-codec-headers.git "${WORK}/nv-codec-headers"

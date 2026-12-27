@@ -22,7 +22,7 @@ import 'package:fushi_engine/media/identity/curator_pending_identity.dart'
 import 'package:fushi_engine/media/identity/pending_identity.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';
@@ -38,6 +38,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/prefs/decoded_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preference_keys.dart';
+import 'package:fushi/src/ops/op_gates.dart' show gameOpsPlatformSupported;
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
@@ -135,6 +136,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -854,7 +856,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     // 语言声明可读，所以这里用的就是用户在卡菜单里指定的值；没指定则落全局默认。
     _appModel.enterGameLookupLanguage(game.language);
     try {
-      if (!Platform.isWindows) {
+      if (!gameOpsPlatformSupported()) {
         FushiToast.show(
           msg: t.game_launch_unsupported,
           severity: ToastSeverity.error,
@@ -1089,6 +1091,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
                 : FushiIcons.filter,
             badge: filtered,
             overflowPriority: 30,
+            opensMenu: true,
             onTap: () => unawaited(_showFilterSheet()),
           ),
         ],
@@ -1385,13 +1388,16 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     // 用户标签筛选已并进筛选面板，生效判据同页头筛选钮：持久化筛选或用户标签。
     final bool active =
         _view.hasActiveFilter || ref.watch(selectedTagIdsProvider).isNotEmpty;
-    return FushiIconButtonControl(
-      tooltip: t.game_filter,
-      onPressed: () => unawaited(_showFilterSheet()),
-      // 有筛选生效：实心字形 + 强调色（M3E 的「激活」= FILL 1）。
-      icon: FushiIcon(
-        active ? FushiIcons.filled(FushiIcons.filter) : FushiIcons.filter,
-        color: active ? colors.primary : null,
+    return FushiMenuPressHold(
+      onOpen: () => unawaited(_showFilterSheet()),
+      child: FushiIconButtonControl(
+        tooltip: t.game_filter,
+        onPressed: () => unawaited(_showFilterSheet()),
+        // 有筛选生效：实心字形 + 强调色（M3E 的「激活」= FILL 1）。
+        icon: FushiIcon(
+          active ? FushiIcons.filled(FushiIcons.filter) : FushiIcons.filter,
+          color: active ? colors.primary : null,
+        ),
       ),
     );
   }
@@ -1700,7 +1706,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 本机 Hook 会话（只在 Windows：galgame Hook 只做 Windows）；独立使用 /
   /// 非 Windows 时为 null。
   GalHookSessionController? get _windowsSession =>
-      Platform.isWindows ? widget.sessionController : null;
+      gameOpsPlatformSupported() ? widget.sessionController : null;
 
   /// 下载块（与库内容段并列，见 [_buildBody]）：排在最前——用户刚点完下载，第
   /// 一眼要能确认「加进来了」。只在有任务时出现；块内逐项是「标题 + 真实状态」

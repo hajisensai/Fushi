@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/media/download_tasks/download_execution_host_pref.dart';
 import 'package:clipboard/clipboard.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
@@ -100,7 +101,6 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi/src/sync/interconnect_link_pairing.dart';
-import 'package:fushi/src/media/downloads/download_execution_target.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/windows_interconnect_firewall.dart';
 import 'package:fushi/src/sync/interconnect_dictionary_lookup_section.dart';
@@ -126,6 +126,8 @@ import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/pairing/fushi_ping_client.dart';
 import 'package:fushi_engine/sync/pairing/discovered_pairing_probe.dart';
 import 'package:fushi/src/sync/sftp_sync_backend.dart';
+import 'package:fushi/src/sync/ssh_connection.dart';
+import 'package:fushi/src/sync/ssh_host_key_prompt.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart'
     show fingerprintEquals;
 import 'package:fushi_engine/sync/tls/fushi_tofu_probe.dart';

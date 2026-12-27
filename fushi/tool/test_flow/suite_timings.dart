@@ -307,6 +307,24 @@ Map<String, int> suiteShardWeights(
   };
 }
 
+/// Weights in milliseconds for the suites of another package ([fileBytes]):
+/// the mean over the app's [timings] for each. None of them is measured, and
+/// their paths say nothing about the app's suites of the same name; but the
+/// estimate is on the scale of the app's weights, so that the two add up and
+/// compare. File sizes are not: 2026-12-25 a package's 16 small suites
+/// weighed 180 "seconds", ran 5, and made their machine look 25 times as
+/// fast as it is (BUG-6502). On the same machine a package's suites take
+/// 1.1 to 1.6 s of wall time each, the app's 1.4 (tasks.jsonl of that week).
+Map<String, int> packageSuiteWeights(
+  Map<String, int> fileBytes,
+  Map<String, int> timings,
+) {
+  if (timings.isEmpty) return suiteShardWeights(fileBytes, timings);
+  final int sum = timings.values.fold<int>(0, (int s, int ms) => s + ms);
+  final int mean = (sum / timings.length).round();
+  return <String, int>{for (final String path in fileBytes.keys) path: mean};
+}
+
 /// Every `*_test.dart` under `test/` of the app package (run from `fushi/`)
 /// → its byte size, keyed by the path relative to the package with `/`
 /// separators (`test/a/b_test.dart`).

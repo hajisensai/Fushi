@@ -15,6 +15,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show md5, sha256;
 import 'package:test/test.dart';
 
+import '../helpers/vendored_patch_lag.dart';
 import '../helpers/workflow_yaml.dart';
 
 const String _lib = '../third_party/media_kit_libs_windows_video';
@@ -142,6 +143,12 @@ void main() {
               .convert(f.readAsBytesSync())
               .toString(),
       };
+      // Patches merged ahead of the rebuild are declared, not silently ignored
+      // (vendored_patch_lag_guard_test keeps the declaration exact).
+      repoPatches.removeWhere(
+        (String name, String _) =>
+            laggingPatches('ffmpeg', 'windows').contains(name),
+      );
       expect(
         (unified['patches'] as Map<String, dynamic>).cast<String, String>(),
         repoPatches,

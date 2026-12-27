@@ -1,17 +1,14 @@
 import 'dart:async';
 
-import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 
-/// 关掉一只播放页自建的远端客户端：持有连接的（[RemoteVideoClientConnections]）`close`，
-/// 在线视频源客户端 `dispose`；什么都不持有的（测试替身等）忽略。
+/// 关掉一只播放页自建的远端客户端：持有连接的（[RemoteVideoClientConnections]）`close`；
+/// 什么都不持有的（测试替身等）忽略。
 void closeOwnedRemoteVideoClient(RemoteVideoClient client) {
   // 能力接口与 RemoteVideoClient 不在同一继承链上，按 Object 判才能提升类型。
   final Object owned = client;
   if (owned is RemoteVideoClientConnections) {
     owned.close();
-  } else if (owned is AnimeSourceVideoClient) {
-    owned.dispose();
   }
 }
 

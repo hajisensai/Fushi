@@ -6,6 +6,7 @@
 /// - **文件时间**：音频文件里的毫秒（= 曲目时间 + CUE 段首），截音频片段用它。
 library;
 
+import 'package:fushi_anki/fushi_anki.dart' show SubtitleCueTiming;
 import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_progress.dart';
@@ -154,6 +155,20 @@ MusicLyricLineWindow? musicLyricLineWindow(
     translation: l.primaryTranslation,
   );
 }
+
+/// 整首歌每个**主行**（跳过伴唱 / 空行）的曲目时间窗，供 `{subtitle-timings}` 裁进制卡片段；
+/// 起止与 [musicLyricLineWindow] 同一份，零长的行不列。无时间歌词为空表。
+List<SubtitleCueTiming> musicLyricCueTimings(
+  LyricTimeline t, {
+  int? trackDurationMs,
+}) => <SubtitleCueTiming>[
+  for (int i = 0; i < t.lines.length; i++)
+    if (!t.lines[i].isBackground)
+      if (musicLyricLineWindow(t, i, trackDurationMs: trackDurationMs)
+          case final MusicLyricLineWindow w
+          when w.text.isNotEmpty && w.durationMs > 0)
+        SubtitleCueTiming(text: w.text, startMs: w.startMs, endMs: w.endMs),
+];
 
 /// 当前（播放位置下）主行下标；没有当前行（还没开始 / 无时间）为 -1。
 int musicLyricCurrentLine(LyricTimeline t, int positionMs) {

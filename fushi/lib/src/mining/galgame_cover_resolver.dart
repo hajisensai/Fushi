@@ -1,12 +1,15 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcImageFormat, FushiComputeImage;
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show copyCoverFileAtomically, writeCoverBytesAtomically;
+import 'package:fushi_engine/media/manga/import/image_size_probe.dart'
+    show probeOrientedImageSize;
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi/src/mining/galgame_exe_icon.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:fushi_core/fushi_core.dart'
     show GalgameCoverOrigin, runIsolateWithRoots;
@@ -45,7 +48,8 @@ class GameCoverCandidate {
 
 /// 允许作为封面来源的图片扩展名（小写，含点）＝图片扩展名基集显式增删：
 /// − `.gif`（动图不作封面，落盘归一化也不认它，维持既有行为）；
-/// ＋ `.ico`（galgame 目录常见现成图标文件，可作候选并原样落盘）。
+/// ＋ `.ico`（galgame 目录常见现成图标文件，可作候选；真是 ICO 字节的过不了落盘校验
+///   `isDecodableImageBytes`，会跳到下一个候选，扩展名是 `.ico` 而内容是 PNG 等的能用）。
 final Set<String> kGameCoverImageExtensions = Set<String>.unmodifiable(
   <String>{...kImageExtensionsBase, '.ico'}..remove('.gif'),
 );
@@ -147,7 +151,7 @@ List<GameCoverCandidate> rankGameCoverCandidates({
 String _normalizeName(String value) =>
     value.toLowerCase().replaceAll(RegExp(r'[\s_\-\.\(\)\[\]（）【】]'), '').trim();
 
-/// 读 [path] 的图像宽高（只读文件头部，避免把 20MB 的图整个读进内存）。
+/// 读 [path] 的图像显示宽高（已按 EXIF 方向换算；只读文件头部，避免把 20MB 的图整个读进内存）。
 /// 解不出返回 null。
 Future<(int width, int height)?> probeImageSize(String path) async {
   RandomAccessFile? handle;
@@ -159,12 +163,15 @@ Future<(int width, int height)?> probeImageSize(String path) async {
     // 128KB 足够覆盖 PNG/BMP/ICO 的头，以及绝大多数 JPEG 的 SOF 段。
     final int readLength = length < 131072 ? length : 131072;
     final Uint8List head = await handle.read(readLength);
-    final img.Decoder? decoder = img.findDecoderForData(head);
-    if (decoder == null) return null;
-    final img.DecodeInfo? info = decoder.startDecode(head);
+    // 先按各格式的头部规范直接读：截断的 WebP 带 EXIF / XMP 标志时，原生解码器会因为找不到排在
+    // 像素之后的那两个块而整个拒收。读不出的（GIF 等）再交给原生探测。
+    final ({int width, int height})? size = probeOrientedImageSize(head);
+    if (size != null) return (size.width, size.height);
+    final ({int width, int height, FfcImageFormat format})? info =
+        FushiComputeImage.instance.probe(head);
     if (info == null || info.width <= 0 || info.height <= 0) return null;
     return (info.width, info.height);
-  } catch (_) {
+  } on Exception {
     return null;
   } finally {
     await handle?.close();
@@ -210,7 +217,7 @@ const int kGameExeIconMaxBytes = 128 * 1024 * 1024;
 Future<Uint8List?> extractExeIconPng(String exePath) async {
   try {
     return await runIsolateWithRoots(() => _readExeIconSync(exePath));
-  } catch (_) {
+  } on Exception {
     return null;
   }
 }
@@ -222,7 +229,7 @@ Uint8List? _readExeIconSync(String exePath) {
     if (!file.existsSync()) return null;
     if (file.lengthSync() > kGameExeIconMaxBytes) return null;
     return extractLargestIconPng(file.readAsBytesSync(), minSize: 48);
-  } catch (_) {
+  } on Exception {
     return null;
   }
 }

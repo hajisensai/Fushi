@@ -4,14 +4,13 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart';
 
-/// 翻阅的「词典组」（spec §4.7、待决 D2 先派生）：查词此刻可见的词典（与
-/// `DictionarySelection` 同源的可见性 + 顺序）里，词头语言 = 所选语言的那些；不建分组实体。
+/// 翻阅的词典分类（物書堂式的顶部分类条）：查词此刻可见的词典（与 `DictionarySelection`
+/// 同源的可见性 + 顺序）按 [categoryOf] 归到「日语 / 英语・日语 / 汉字 / 语法 …」，不建分组
+/// 实体、不落偏好。只列有词典的分类；默认是第一本可见词典所在的那一类。
 ///
-/// 语言默认取顺序里第一本可见词典的词头语言；页脚的「日语 · 9 本 ▾」可在已装词典的语言
-/// 之间换（会话内记住，不落偏好）。词典是否可翻阅由引擎的 `headwordStates` 判：不能
-/// 按 `formatKey` 认 MDX——本机导入（MDX / DSL / Yomitan 一律走 native 导入器）都以
-/// `formatKey: 'yomichan'` 落库。引擎对 Yomitan 这类非简单词典回 `unsupported`，
-/// [resolve] 把这些名字排除，组里就只剩可翻阅 / 建索引中的。
+/// 词典是否可翻阅由引擎的 `headwordStates` 判：不能按 `formatKey` 认 MDX——本机导入
+/// （MDX / DSL / Yomitan 一律走 native 导入器）都以 `formatKey: 'yomichan'` 落库。引擎对
+/// Yomitan 词典、没有词条记录的词典回 `unsupported`，[resolve] 把这些名字排除。
 class DictBrowseGroups {
   DictBrowseGroups({required this.dictionaries, required this.selection});
 
@@ -21,10 +20,80 @@ class DictBrowseGroups {
   /// 此刻查词的可见性与顺序（`AppModel.lookupSelection`）。
   final DictionarySelection Function() selection;
 
-  /// 用户在页脚选的语言；null = 跟默认。`''` = 全部词典（不分语言）。
-  String? chosenLanguage;
+  /// 用户选的分类；null = 跟默认。本次运行内记住。
+  String? chosenCategory;
 
-  static const String allLanguages = '';
+  static const String all = 'all';
+  static const String other = 'other';
+
+  /// 语言类的分类 id 前缀：`lang:ja`、`lang:en-ja`（两种语言按字母序，不分方向）。
+  static const String _languagePrefix = 'lang:';
+
+  /// 专门辞书按书名认：元数据里没有这一项。命中不止一类的（合订本）按语言归。
+  static final Map<String, RegExp> _kinds = <String, RegExp>{
+    'kanji': RegExp('漢和|漢字|汉字|字典|漢検|字源|漢語林|漢辞海'),
+    'classical': RegExp('古語|古语'),
+    'pronunciation': RegExp(
+      r'アクセント|発音|发音|\bpitch\b|pronunciation',
+      caseSensitive: false,
+    ),
+    'grammar': RegExp(r'文法|文型|语法|\bgrammar\b|\busage\b', caseSensitive: false),
+    'thesaurus': RegExp(
+      r'類語|類義|类义|シソーラス|コロケーション|連語|thesaurus|collocation',
+      caseSensitive: false,
+    ),
+    'idioms': RegExp(
+      r'ことわざ|慣用句|四字熟語|成句|\bidioms?\b|phrasal verb',
+      caseSensitive: false,
+    ),
+  };
+
+  /// 没有语言元数据时按书名认语言，先到先得。
+  static final List<(RegExp, List<String>)>
+  _titleLanguages = <(RegExp, List<String>)>[
+    (RegExp('英和|和英'), <String>['en', 'ja']),
+    (RegExp('日中|中日|日汉|汉日|日漢|漢日'), <String>['ja', 'zh']),
+    (RegExp('日韓|韓日|日韩|韩日|朝鮮語|韓国語'), <String>['ja', 'ko']),
+    (RegExp('英汉|汉英|英漢|漢英|英中|中英'), <String>['en', 'zh']),
+    (RegExp('英英'), <String>['en']),
+    (RegExp('漢語|汉语|现代中文|現代中文'), <String>['zh']),
+    (RegExp('[\u3041-\u30ff]|国語|日本|日语|辞林|辞苑|辞泉|辞典|事典|明解'), <String>['ja']),
+    (
+      RegExp(
+        r'\benglish\b|\boxford\b|\blongman\b|\bcambridge\b|webster|\bcollins\b',
+        caseSensitive: false,
+      ),
+      <String>['en'],
+    ),
+  ];
+
+  static String categoryOf(Dictionary d) {
+    final String title = '${d.name}\n${d.effectiveDisplayName}';
+    final List<String> kinds = <String>[
+      for (final MapEntry<String, RegExp> k in _kinds.entries)
+        if (k.value.hasMatch(title)) k.key,
+    ];
+    if (kinds.length == 1) return kinds.single;
+    final Set<String> languages = <String>{
+      ?_primarySubtag(d.effectiveSourceLanguage),
+      ?_primarySubtag(d.effectiveTargetLanguage),
+    };
+    if (d.effectiveSourceLanguage == null) {
+      for (final (RegExp pattern, List<String> langs) in _titleLanguages) {
+        if (pattern.hasMatch(title)) {
+          languages.addAll(langs);
+          break;
+        }
+      }
+    }
+    if (languages.isEmpty) return other;
+    return '$_languagePrefix${(languages.toList()..sort()).join('-')}';
+  }
+
+  static String? _primarySubtag(String? tag) {
+    final String primary = (tag ?? '').split(RegExp('[-_]')).first;
+    return primary.isEmpty ? null : primary.toLowerCase();
+  }
 
   /// 引擎说不能翻阅的词典（`HeadwordIndexState.unsupported`）：最近一次 [resolve] 的结果。
   Set<String> _unsupported = const <String>{};
@@ -66,61 +135,71 @@ class DictBrowseGroups {
     return ordered;
   }
 
-  static String _languageOf(Dictionary d) => d.effectiveSourceLanguage ?? '';
-
-  /// 已装可见词典里出现过的词头语言（按首次出现顺序；未声明语言的不列）。
-  List<String> languages() {
-    final List<String> out = <String>[];
-    for (final Dictionary d in _visible()) {
-      final String lang = _languageOf(d);
-      if (lang.isNotEmpty && !out.contains(lang)) out.add(lang);
-    }
-    return out;
+  /// 此刻有词典的分类：「全部」在最前，其余按各自第一本词典的顺序，「其他」垫底。只有一类
+  /// 时就那一类。
+  List<String> categories() {
+    final Set<String> found = <String>{
+      for (final Dictionary d in _visible()) categoryOf(d),
+    };
+    if (found.length <= 1) return found.toList();
+    final bool hasOther = found.remove(other);
+    return <String>[all, ...found, if (hasOther) other];
   }
 
-  /// 生效的语言：用户选的（仍存在时），否则第一本可见词典的词头语言；都没有 = 全部。
-  String get language {
-    final List<String> langs = languages();
-    final String? chosen = chosenLanguage;
-    if (chosen != null && (chosen == allLanguages || langs.contains(chosen))) {
-      return chosen;
-    }
-    return langs.isEmpty ? allLanguages : langs.first;
+  /// 生效的分类：用户选的（仍有词典时），否则第一本可见词典的那一类。
+  String get category {
+    final String? chosen = chosenCategory;
+    if (chosen != null && categories().contains(chosen)) return chosen;
+    final List<Dictionary> visible = _visible();
+    return visible.isEmpty ? all : categoryOf(visible.first);
   }
 
   List<DictBrowseDictionary> group() {
-    final String lang = language;
+    final String current = category;
     return <DictBrowseDictionary>[
       for (final Dictionary d in _visible())
-        if (lang == allLanguages ||
-            _languageOf(d) == lang ||
-            _languageOf(d).isEmpty)
-          DictBrowseDictionary(
-            name: d.name,
-            displayName: d.effectiveDisplayName,
-            language: d.effectiveSourceLanguage,
-          ),
+        if (current == all || categoryOf(d) == current) _entryOf(d),
     ];
   }
 
-  /// 全部可见的本机词条词典（不分语言）：查词结果里的翻阅桥用（卡片属于哪本就在哪本
-  /// 里翻，与页脚选了哪种语言无关）。
+  /// [dictionary] 所在的分类；不可见时为 null。
+  String? categoryOfName(String dictionary) {
+    for (final Dictionary d in _visible(includeUnsupported: true)) {
+      if (d.name == dictionary) return categoryOf(d);
+    }
+    return null;
+  }
+
+  /// 全部可见的本机词条词典（不分类）：查词结果里的翻阅桥用（卡片属于哪本就在哪本里翻，
+  /// 与选了哪个分类无关）。
   List<DictBrowseDictionary> allVisible() => <DictBrowseDictionary>[
-    for (final Dictionary d in _visible())
-      DictBrowseDictionary(
-        name: d.name,
-        displayName: d.effectiveDisplayName,
-        language: d.effectiveSourceLanguage,
-      ),
+    for (final Dictionary d in _visible()) _entryOf(d),
   ];
 
-  static String languageLabel(String tag) => tag == allLanguages
-      ? t.dict_browse_group_all
-      : contentLanguageLabelOf(tag);
-
-  /// 页脚文案：「日语 · 9 本」（[browseable] = 组里可翻阅 / 建索引中的本数）。
-  String label(int browseable) => t.dict_browse_group_label(
-    language: languageLabel(language),
-    count: browseable,
+  static DictBrowseDictionary _entryOf(Dictionary d) => DictBrowseDictionary(
+    name: d.name,
+    displayName: d.effectiveDisplayName,
+    language: d.effectiveSourceLanguage,
   );
+
+  static String labelOf(String category) => switch (category) {
+    all => t.dict_browse_category_all,
+    'kanji' => t.dict_browse_category_kanji,
+    'classical' => t.dict_browse_category_classical,
+    'grammar' => t.dict_browse_category_grammar,
+    'pronunciation' => t.dict_browse_category_pronunciation,
+    'thesaurus' => t.dict_browse_category_thesaurus,
+    'idioms' => t.dict_browse_category_idioms,
+    _ when category.startsWith(_languagePrefix) => _languagesLabel(
+      category.substring(_languagePrefix.length).split('-'),
+    ),
+    _ => t.dict_browse_category_other,
+  };
+
+  static String _languagesLabel(List<String> languages) => languages.length < 2
+      ? contentLanguageLabelOf(languages.first)
+      : t.dict_browse_category_pair(
+          first: contentLanguageLabelOf(languages[0]),
+          second: contentLanguageLabelOf(languages[1]),
+        );
 }

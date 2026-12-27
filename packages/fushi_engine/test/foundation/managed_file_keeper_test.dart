@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show max;
 
-import 'package:drift/drift.dart' show QueryRow, Variable;
+import 'package:drift/drift.dart' show Value, QueryRow, Variable;
 import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart' show AudiobookStorage;
 import 'package:fushi_core/fushi_core.dart';
@@ -467,19 +467,19 @@ void main() {
   });
 
   test('目录：先改名成墓碑再递归删，账本行收掉', () async {
-    await write(documents, 'audiobooks/s1/01.mp3');
+    await write(documents, 'audiobooks/0a1b2c3d/01.mp3');
     await db.customStatement(
       'INSERT INTO srt_books (uid, title, audio_root, srt_path, imported_at, '
       "book_key, audiobook_id) VALUES ('s1', 's1', "
-      "'fushi-root://documents/audiobooks/s1', 'fushi-ext:E:/s.srt', 1, '', "
+      "'fushi-root://documents/audiobooks/0a1b2c3d', 'fushi-ext:E:/s.srt', 1, '', "
       "'srt:s1')",
     );
     await keeper.runPass();
-    expect(await state('audiobooks/s1'), 'live');
+    expect(await state('audiobooks/0a1b2c3d'), 'live');
     await db.customStatement("DELETE FROM srt_books WHERE uid = 's1'");
     await keeper.runPass();
     expect(
-      Directory(p.join(documents, 'audiobooks', 's1')).existsSync(),
+      Directory(p.join(documents, 'audiobooks', '0a1b2c3d')).existsSync(),
       isFalse,
     );
     expect(
@@ -491,7 +491,7 @@ void main() {
   });
 
   test('目录与它里面的文件一起待删：目录登记得晚也先处理，没登记的文件跟着目录走', () async {
-    const String rel = 'audiobooks/b/rev-1';
+    const String rel = 'audiobooks/0a1b2c3d/old';
     final File audio = await write(documents, '$rel/a.mp3');
     final File sidecar = await write(documents, '$rel/a.tokens.jsonl');
     await db.customStatement(
@@ -627,8 +627,8 @@ void main() {
         b.customStatement(
           'INSERT INTO managed_files (root_id, rel_path, area_id, state, '
           "state_since, created_at) VALUES ('androidAltDocuments', ?, "
-          "'audiobooks', 'pending_delete', 1, 1)",
-          <Object>['audiobooks/x$i'],
+          "'epub_books', 'pending_delete', 1, 1)",
+          <Object>['fushi_books/x$i'],
         );
       }
     });
@@ -772,7 +772,7 @@ void main() {
       expect(await rows(), isEmpty);
     });
 
-    test('对账：没登记、里面也没有登记文件的旧目录与散文件交给回收器；在册的、暂存的、刚写的留着', () async {
+    test('对账：没登记的持久目录与同步版本目录交给回收器；在册的、证明不了归属的、暂存的、刚写的留着', () async {
       // 账本时钟比墙钟晚两天：此刻写下的都已过了孤儿最小年龄（一小时）。
       final int future = DateTime.now().millisecondsSinceEpoch + 2 * 86400000;
       final ManagedFileKeeper sweeper = ManagedFileKeeper(
@@ -781,7 +781,12 @@ void main() {
       );
       addTearDown(sweeper.stop);
       // 导入失败没落库的持久目录 / 被同名覆盖作废后再没人认领的目录、散文件。
-      await write(documents, 'audiobooks/orphan/01.mp3');
+      final File orphan = await write(documents, '${home('orphan')}/01.mp3');
+      final File deadRevision = await write(
+        documents,
+        'audiobooks/Plain Title/rev-hmrw3k9x2a-1/01.mp3',
+      );
+      final File plain = await write(documents, 'audiobooks/My Folder/01.mp3');
       final File stray = await write(documents, 'audiobooks/stray.mp3');
       // 在册：持久目录（按键派生）、同步来的明文目录（目录本身没登记，里面的音频登记了）。
       await write(documents, '${home('keep')}/01.mp3');
@@ -793,19 +798,18 @@ void main() {
       );
       // 导入暂存，与正在慢慢写的目录（里面的文件比孤儿最小年龄新）。
       await write(documents, 'audiobooks/.staging/x.part');
-      await write(
+      final File importing = await write(
         documents,
-        'audiobooks/importing/sub/01.mp3',
+        '${home('importing')}/sub/01.mp3',
         modified: DateTime.fromMillisecondsSinceEpoch(future),
       );
 
       final ManagedReconcileReport report = await sweeper.reconcile();
       expect(report.orphans, 2);
-      expect(
-        Directory(p.join(documents, 'audiobooks', 'orphan')).existsSync(),
-        isFalse,
-      );
-      expect(stray.existsSync(), isFalse);
+      expect(orphan.parent.existsSync(), isFalse);
+      expect(deadRevision.parent.existsSync(), isFalse);
+      expect(plain.existsSync(), isTrue, reason: '证明不了是 Fushi 建的');
+      expect(stray.existsSync(), isTrue, reason: '证明不了是 Fushi 建的');
       expect(Directory(p.join(documents, home('keep'))).existsSync(), isTrue);
       expect(
         Directory(p.join(documents, 'audiobooks', 'Plain Title')).existsSync(),
@@ -815,11 +819,411 @@ void main() {
         Directory(p.join(documents, 'audiobooks', '.staging')).existsSync(),
         isTrue,
       );
-      expect(
-        Directory(p.join(documents, 'audiobooks', 'importing')).existsSync(),
-        isTrue,
-        reason: '按整棵树最新的修改时间判年龄',
+      expect(importing.existsSync(), isTrue, reason: '按整棵树最新的修改时间判年龄');
+    });
+
+    /// 换上另一种布局的根表：[shared] = documents 根是用户的「文档」（桌面老安装），
+    /// [server] = 无头服务端（登记了 hostData）。
+    void registerLayout({bool shared = false, bool server = false}) =>
+        rootRegistry.registerRoots(
+          StorageRootTable(
+            <StorageRootId, String>{
+              StorageRootId.support: support,
+              StorageRootId.documents: documents,
+              if (server) StorageRootId.hostData: p.join(tmp.path, 'host'),
+            },
+            scopes: <StorageRootId, Set<String>>{
+              if (shared)
+                StorageRootId.documents: <String>{'audiobooks', 'game_covers'},
+            },
+            managedAreas: _areas,
+          ),
+        );
+
+    Future<int> audiobookSource(String path) => db.insertMediaSource(
+      MediaSourcesCompanion.insert(
+        label: 'mine',
+        mediaKind: 'audiobook',
+        transport: const Value<String>('local'),
+        rootPath: path,
+        createdAt: 1,
+      ),
+    );
+
+    /// 时钟晚两天的回收器：此刻写下的都已过了孤儿最小年龄。
+    ManagedFileKeeper laterKeeper({
+      Future<DateTime?> Function()? replacedLibraryAt,
+    }) {
+      final int future = DateTime.now().millisecondsSinceEpoch + 2 * 86400000;
+      final ManagedFileKeeper later = ManagedFileKeeper(
+        db,
+        now: () => future,
+        replacedLibraryAt: replacedLibraryAt,
       );
+      addTearDown(later.stop);
+      return later;
+    }
+
+    test('根与用户共享（桌面老安装的 documents 就是用户的「文档」）：只收派生持久目录，用户自己的不碰', () async {
+      registerLayout(shared: true);
+      final File users = await write(documents, 'audiobooks/My Book/01.mp3');
+      final File dated = await write(documents, 'audiobooks/20240315/01.mp3');
+      final File loose = await write(documents, 'audiobooks/loose.m4b');
+      final File orphan = await write(documents, '${home('gone')}/01.mp3');
+      final File tomb = await write(
+        documents,
+        'audiobooks/12345678${kManagedReclaimTombstoneMarker}1000/01.mp3',
+      );
+      final File picture = await write(documents, 'game_covers/holiday.jpg');
+      final File cover = await write(
+        documents,
+        'game_covers/1764000000000000.jpg',
+      );
+
+      final ManagedReconcileReport report = await laterKeeper().reconcile();
+      expect(users.existsSync(), isTrue);
+      expect(dated.existsSync(), isTrue, reason: '按日期命名的目录也是 8 位数字，不是证明');
+      expect(loose.existsSync(), isTrue);
+      expect(picture.existsSync(), isTrue, reason: '不是游戏 id 命名的图片');
+      expect(orphan.existsSync(), isFalse, reason: 'Fushi 自己的孤儿照收');
+      expect(tomb.existsSync(), isFalse, reason: '墓碑是回收器自己改的名');
+      expect(cover.existsSync(), isFalse, reason: '没人引用的游戏封面照收');
+      expect(report.orphans, 3);
+    });
+
+    for (final bool shared in <bool>[true, false]) {
+      group('用户的原件（${shared ? '根与用户共享' : '专属根'}）', () {
+        setUp(() => registerLayout(shared: shared));
+
+        const List<String> userFiles = <String>[
+          'audiobooks/My Book/01.mp3',
+          'audiobooks/20240315/01.mp3',
+        ];
+
+        test('按引用导入后删书：原件不登记、不删；复制进来的照收', () async {
+          final List<File> originals = <File>[
+            for (final String rel in userFiles) await write(documents, rel),
+          ];
+          final File copied = await write(documents, '${home('ref')}/s.srt');
+          await srt(
+            'ref',
+            audioPaths: jsonEncode(<String>[
+              for (final String rel in userFiles) 'fushi-root://documents/$rel',
+            ]),
+          );
+          await keeper.runPass();
+          expect(await rows(), <String>['${home('ref')}:live']);
+
+          await db.customStatement("DELETE FROM srt_books WHERE uid = 'ref'");
+          await keeper.runPass();
+          await laterKeeper().reconcile();
+          expect(<bool>[
+            for (final File f in originals) f.existsSync(),
+          ], everyElement(isTrue));
+          expect(copied.existsSync(), isFalse);
+          expect(await rows(), isEmpty);
+        });
+
+        test('旧版已登记的原件（书还在 / 已经待删）：只清账本行，不删', () async {
+          final List<File> originals = <File>[
+            for (final String rel in <String>[
+              ...userFiles,
+              'audiobooks/Pending/01.mp3',
+            ])
+              await write(documents, rel),
+          ];
+          final File copied = await write(documents, '${home('old')}/s.srt');
+          await srt(
+            'old',
+            audioPaths: jsonEncode(<String>[
+              for (final String rel in userFiles) 'fushi-root://documents/$rel',
+            ]),
+          );
+          await db.customStatement('DELETE FROM managed_file_intake');
+          for (final (String rel, String state, int isDir)
+              in <(String, String, int)>[
+                for (final String rel in userFiles) (rel, 'live', 0),
+                ('audiobooks/My Book', 'live', 1),
+                ('audiobooks/20240315', 'live', 1),
+                ('audiobooks/Pending/01.mp3', 'pending_delete', 0),
+                ('audiobooks/Pending', 'pending_delete', 1),
+                (home('old'), 'live', 1),
+              ]) {
+            await db.customStatement(
+              'INSERT INTO managed_files (root_id, rel_path, area_id, is_dir, '
+              "state, state_since, created_at) VALUES ('documents', ?, "
+              "'audiobooks', ?, ?, ?, 1)",
+              <Object>[rel, isDir, state, clock],
+            );
+            if (state != 'live') continue;
+            await db.customStatement(
+              'INSERT INTO managed_file_refs (root_id, rel_path, owner_kind, '
+              "owner_id, created_at) VALUES ('documents', ?, ?, '1', 1)",
+              <Object>[
+                rel,
+                if (rel == home('old')) 'srt_book_persist_dir' else 'srt_book',
+              ],
+            );
+          }
+          // 删书赶在第一次回收之前：引用由触发器释放，原件此刻全是待删。
+          await db.customStatement("DELETE FROM srt_books WHERE uid = 'old'");
+          await laterKeeper().reconcile();
+          expect(<bool>[
+            for (final File f in originals) f.existsSync(),
+          ], everyElement(isTrue));
+          expect(copied.existsSync(), isFalse);
+          expect(await rows(), isEmpty);
+        });
+
+        test('回收前复核：账本里混进来的原件也只删账本行', () async {
+          final File original = await write(documents, userFiles.first);
+          await keeper.runPass(); // 存量已整理过。
+          await db.customStatement(
+            'INSERT INTO managed_files (root_id, rel_path, area_id, is_dir, '
+            "state, state_since, created_at) VALUES ('documents', ?, "
+            "'audiobooks', 0, 'pending_delete', ?, 1)",
+            <Object>[userFiles.first, clock],
+          );
+          await keeper.runPass();
+          expect(original.existsSync(), isTrue);
+          expect(await rows(), isEmpty);
+        });
+
+        test('旧目录模式记下的用户文件夹（audio_root）：删书不删文件夹', () async {
+          final File original = await write(documents, userFiles.first);
+          await srt('folder');
+          await db.customStatement(
+            "UPDATE srt_books SET audio_root = "
+            "'fushi-root://documents/audiobooks/My Book', srt_path = "
+            "'fushi-root://documents/audiobooks/My Book/a.srt'",
+          );
+          await keeper.runPass();
+          await db.customStatement('DELETE FROM srt_books');
+          await keeper.runPass();
+          await laterKeeper().reconcile();
+          expect(original.existsSync(), isTrue);
+        });
+
+        test('这个文件夹登记成来源、扫进书、再删来源、再删书：原件一直在', () async {
+          final File original = await write(documents, userFiles.first);
+          final File unimported = await write(
+            documents,
+            'audiobooks/Audio Only/01.mp3',
+          );
+          final File orphan = await write(documents, '${home('gone')}/1.mp3');
+          await srt(
+            'src',
+            audioPaths: '["fushi-root://documents/${userFiles.first}"]',
+          );
+          final int id = await audiobookSource(p.join(documents, 'audiobooks'));
+          expect(
+            (await db
+                    .customSelect('SELECT audio_paths_json AS j FROM srt_books')
+                    .getSingle())
+                .read<String>('j'),
+            '["fushi-src://$id/My Book/01.mp3"]',
+            reason: '用户自己的文件照常归来源',
+          );
+          await laterKeeper().reconcile();
+          expect(unimported.existsSync(), isTrue, reason: '来源里没入库的也是用户的');
+          expect(orphan.existsSync(), isFalse, reason: 'Fushi 自己的孤儿照收');
+
+          await db.deleteMediaSource(id);
+          await keeper.runPass();
+          await db.customStatement('DELETE FROM srt_books');
+          await keeper.runPass();
+          await laterKeeper().reconcile();
+          expect(original.existsSync(), isTrue);
+          expect(unimported.existsSync(), isTrue);
+        });
+
+        test('调用方交来的路径证明不了归属：留着，并告诉调用方已处理（不让它自己删）', () async {
+          final File original = await write(documents, userFiles.first);
+          expect(
+            await discardIntoManagedReclaim(db, original.path, isDir: false),
+            isTrue,
+          );
+          // 登记成来源后写法变成 fushi-src，结论不变；Fushi 自己的照样交得进去。
+          final int id = await audiobookSource(p.join(documents, 'audiobooks'));
+          rootRegistry.registerDatabaseRoots(
+            DatabaseDefinedRoots(
+              sources: <int, String>{id: p.join(documents, 'audiobooks')},
+            ),
+          );
+          final File revision = await write(
+            documents,
+            'audiobooks/My Book/rev-hmrw3k9x2a-1/01.mp3',
+          );
+          expect(
+            await discardIntoManagedReclaim(db, original.path, isDir: false),
+            isTrue,
+          );
+          expect(
+            await discardIntoManagedReclaim(
+              db,
+              revision.parent.path,
+              isDir: true,
+            ),
+            isTrue,
+          );
+          await keeper.runPass();
+          expect(original.existsSync(), isTrue);
+          expect(revision.parent.existsSync(), isFalse);
+        });
+      });
+    }
+
+    test('同步安装的书：删书整个版本目录一起收；书目录里有用户的文件就留着书目录', () async {
+      Future<void> synced(String uid) async {
+        await write(documents, 'audiobooks/$uid/rev-hmrw3k9x2a-1/01.mp3');
+        await write(documents, 'audiobooks/$uid/rev-hmrw3k9x2a-1/a.srt');
+        await write(
+          documents,
+          'audiobooks/$uid/rev-hmrw3k9x2a-1/a.tokens.jsonl',
+        );
+        await srt(
+          uid,
+          audioPaths:
+              '["fushi-root://documents/audiobooks/$uid/rev-hmrw3k9x2a-1/01.mp3"]',
+        );
+        await db.customStatement(
+          'UPDATE srt_books SET audio_root = ?, srt_path = ? WHERE uid = ?',
+          <Object>[
+            'fushi-root://documents/audiobooks/$uid',
+            'fushi-root://documents/audiobooks/$uid/rev-hmrw3k9x2a-1/a.srt',
+            uid,
+          ],
+        );
+      }
+
+      await synced('Alone');
+      await synced('Mixed');
+      final File users = await write(documents, 'audiobooks/Mixed/mine.txt');
+      await keeper.runPass();
+      expect(await state('audiobooks/Alone/rev-hmrw3k9x2a-1'), 'live');
+      expect(await state('audiobooks/Alone'), isNull);
+
+      // 只清封面这类改值会让触发器误放目录键：核对后复活并接回属主，删书时照样收。
+      await db.customStatement("UPDATE srt_books SET cover_path = 'x:y'");
+      await db.customStatement('UPDATE srt_books SET cover_path = NULL');
+      await keeper.runPass();
+      expect(await state('audiobooks/Alone/rev-hmrw3k9x2a-1'), 'live');
+
+      await db.customStatement('DELETE FROM srt_books');
+      await keeper.runPass();
+      expect(
+        Directory(p.join(documents, 'audiobooks', 'Alone')).existsSync(),
+        isFalse,
+        reason: '没登记的逐词时间文件随目录走，空了的书目录也收掉',
+      );
+      expect(users.existsSync(), isTrue);
+      expect(users.parent.listSync(), hasLength(1));
+      expect(await rows(), isEmpty);
+    });
+
+    test('早期同步平铺在书名目录里的书：没有目录模式的宿主（服务端）照收，落在来源里的不收', () async {
+      registerLayout(server: true);
+      Future<File> flat(String uid) async {
+        final File audio = await write(documents, 'audiobooks/$uid/01.mp3');
+        await srt(
+          uid,
+          audioPaths: '["fushi-root://documents/audiobooks/$uid/01.mp3"]',
+        );
+        await db.customStatement(
+          'UPDATE srt_books SET audio_root = ? WHERE uid = ?',
+          <Object>['fushi-root://documents/audiobooks/$uid', uid],
+        );
+        return audio;
+      }
+
+      final File flatSync = await flat('Flat');
+      // 来源扫描按引用登记的文件没有 audio_root：服务端也不认。
+      final File scanned = await write(documents, 'audiobooks/Scan/01.mp3');
+      await srt(
+        'Scan',
+        audioPaths: '["fushi-root://documents/audiobooks/Scan/01.mp3"]',
+      );
+      final File inSource = await flat('Source');
+      await audiobookSource(p.join(documents, 'audiobooks', 'Source'));
+      await keeper.runPass();
+      await db.customStatement('DELETE FROM srt_books');
+      await keeper.runPass();
+      expect(flatSync.parent.existsSync(), isFalse);
+      expect(scanned.existsSync(), isTrue);
+      expect(inSource.existsSync(), isTrue);
+    });
+
+    test('整库替换之前就在的目录留着（撤销替换要靠它），之后写下的孤儿照收', () async {
+      // 不改目录的修改时刻（Windows 上 Dart 改不了），改注入的替换时刻。
+      final File kept = await write(documents, '${home('before')}/01.mp3');
+      final DateTime written = DateTime.now();
+      DateTime? replaced = written.add(const Duration(minutes: 1));
+      final ManagedFileKeeper sweeper = laterKeeper(
+        replacedLibraryAt: () async => replaced,
+      );
+      await sweeper.reconcile();
+      expect(kept.existsSync(), isTrue, reason: '替换之前就在盘上');
+
+      replaced = written.subtract(const Duration(minutes: 1));
+      await sweeper.reconcile();
+      expect(kept.existsSync(), isFalse, reason: '替换之后写下的孤儿');
+
+      // 替换前的库不再保留：照常收。
+      final File later = await write(documents, '${home('after')}/01.mp3');
+      replaced = null;
+      await sweeper.reconcile();
+      expect(later.existsSync(), isFalse);
+    });
+
+    test('把持久目录所在文件夹登记成来源：文件仍归 Fushi，不释放、不删', () async {
+      final File audio = await write(documents, '${home('u3')}/01.mp3');
+      await srt(
+        'u3',
+        audioPaths: '["fushi-root://documents/${home('u3')}/01.mp3"]',
+      );
+      await keeper.runPass();
+      await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'mine',
+          mediaKind: 'audiobook',
+          transport: const Value<String>('local'),
+          rootPath: p.join(documents, 'audiobooks'),
+          createdAt: 1,
+        ),
+      );
+      await keeper.runPass();
+      await keeper.reconcile();
+      expect(audio.existsSync(), isTrue);
+      expect(await state('${home('u3')}/01.mp3'), 'live');
+    });
+
+    test('权威核对认同一位置的别的写法：fushi-src 指着的待删文件复活', () async {
+      final File audio = await write(documents, 'audiobooks/Src Book/01.mp3');
+      final int id = await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'mine',
+          mediaKind: 'audiobook',
+          transport: const Value<String>('local'),
+          rootPath: p.join(documents, 'audiobooks'),
+          createdAt: 1,
+        ),
+      );
+      await srt('src', audioPaths: '["fushi-src://$id/Src Book/01.mp3"]');
+      const ManagedFileKey key = ManagedFileKey(
+        StorageRootId.documents,
+        'audiobooks/Src Book',
+      );
+      expect(
+        await keeper.ledger.referencedAnywhere(<(ManagedFileKey, bool)>[
+          (key, true),
+        ]),
+        <ManagedFileKey>{key},
+      );
+      await keeper.ledger.adoptOrphans(<(ManagedFileKey, String)>[
+        (key, 'audiobooks'),
+      ], isDir: true);
+      await keeper.runPass();
+      expect(audio.existsSync(), isTrue);
     });
 
     test('存储页的账本快照：待测条目经 requestMeasure 唤醒一轮测量补上字节（BUG-5818）', () async {

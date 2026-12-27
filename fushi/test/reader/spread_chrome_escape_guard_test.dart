@@ -135,10 +135,9 @@ void main() {
 
       expect(
         body,
-        contains('_handleFloatingChromeReveal()'),
-        reason: '悬浮态必须走唤出/收起状态机',
+        contains('_toggleControlBar();'),
+        reason: '悬浮 / 占位两种形态都要能收放，走全页唯一的入口',
       );
-      expect(body, contains('_toggleChrome()'), reason: '挤压态必须能翻转底栏');
       expect(
         body,
         contains('FocusReclaimCause.gesture'),

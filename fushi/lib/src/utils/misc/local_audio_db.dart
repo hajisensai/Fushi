@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:fushi_core/fushi_core.dart'
     show fnv1a32Hex, runIsolateWithRoots;
+import 'package:fushi_engine/models/local_audio_library_health.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -21,6 +22,16 @@ enum LocalAudioUnavailableReason {
   /// 调用方的查询预算先于库自己的 `busy_timeout` 到点——库还在忙，
   /// 只是我们不等了。**预算耗尽不是「这个词没有发音」的判据。**
   timedOut,
+
+  /// 库文件不在本机。
+  missing,
+
+  /// 库文件不完整 / 已损坏 / 不是数据库（`SQLITE_CORRUPT` / `SQLITE_NOTADB`）。不会自己
+  /// 好，用户得重新选择或重新导入（BUG-6481）。
+  damaged,
+
+  /// 其它读取失败（没有权限、IO 错误、缺表）。
+  unreadable,
 }
 
 /// 一次本地音频库读操作没能给出答案：忙 / 预算耗尽。
@@ -90,47 +101,36 @@ class LocalAudioDb {
   /// 非 SQLite（zip/文本）→ `sqlite3.open` 惰性、首个 query 抛 `SqliteException` → 捕获
   /// 返回 false；缺表 / 空库同样 false。只读打开绝不修改被校验文件。
   static bool isUsableAudioSource(String dbPath) {
-    if (dbPath.isEmpty || !File(dbPath).existsSync()) return false;
-    Database? db;
-    try {
-      db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
-      final ResultSet tables = db.select(
-        "SELECT name FROM sqlite_master WHERE type = 'table' "
-        "AND name IN ('entries', 'android')",
-      );
-      final Set<String> names = <String>{
-        for (final Row r in tables)
-          if (r['name'] is String) r['name'] as String,
-      };
-      if (!names.contains('entries') || !names.contains('android')) {
-        return false;
-      }
-      // 至少一行音频字节，否则是「结构对但没内容」的空库 = 用不了。
-      return db.select('SELECT 1 FROM android LIMIT 1').isNotEmpty;
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'LocalAudioDb.isUsableAudioSource',
-        e,
-        stack,
-      );
-      return false;
-    } finally {
-      db?.dispose();
+    final (:LocalAudioLibraryHealth health, :Object? error) =
+        probeLocalAudioLibrary(dbPath);
+    if (error != null) {
+      ErrorLogService.instance.log('LocalAudioDb.isUsableAudioSource', error);
     }
+    return health == LocalAudioLibraryHealth.usable;
   }
 
   /// 枚举库内全部子来源名（`SELECT DISTINCT source`），用于「编辑来源」UI。
-  /// 返回空表示库为空 / 读失败。
+  /// 返回空只表示库里真的没有来源；没读成一律抛 [LocalAudioUnavailableError]（原因见
+  /// [LocalAudioUnavailableReason]）。以前读失败也返回空列表，文件坏了的用户看到的是「没有
+  /// 来源」（BUG-6481）。
   ///
   /// `source` 上没有能单独用的索引，这句是整表扫描（GB 级库可达数百 ms 以上），
   /// 所以只有这一个异步入口、固定在后台 isolate 里跑：调用方 isolate 上写不出
   /// 同步扫描。失败在调用方 isolate 记日志（后台 isolate 的日志服务不落主日志）。
   static Future<List<String>> listSources(String dbPath) async {
-    if (dbPath.isEmpty || !File(dbPath).existsSync()) return const <String>[];
+    if (dbPath.isEmpty || !File(dbPath).existsSync()) {
+      throw LocalAudioUnavailableError(
+        reason: LocalAudioUnavailableReason.missing,
+        dbPath: dbPath,
+      );
+    }
+    // 绑定期自己开的建索引连接持写锁，排在它后面（同查询路径，BUG-1365）。
+    await waitForPendingIndexing(dbPath);
     try {
       return await runIsolateWithRoots<List<String>>(() {
         final Database db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
         try {
+          db.execute('PRAGMA busy_timeout = 3000');
           return <String>[
             for (final Row r in db.select(
               'SELECT DISTINCT source FROM entries',
@@ -141,9 +141,17 @@ class LocalAudioDb {
           db.dispose();
         }
       });
-    } catch (e, stack) {
+    } on SqliteException catch (e, stack) {
       ErrorLogService.instance.log('LocalAudioDb.listSources', e, stack);
-      return const <String>[];
+      throw LocalAudioUnavailableError(
+        reason: _isBusy(e)
+            ? LocalAudioUnavailableReason.busy
+            : isDamagedSqliteError(e)
+            ? LocalAudioUnavailableReason.damaged
+            : LocalAudioUnavailableReason.unreadable,
+        dbPath: dbPath,
+        detail: '$e',
+      );
     }
   }
 
@@ -478,8 +486,10 @@ class LocalAudioDb {
           detail: '$e',
         );
       }
-      // 其余 sqlite 错误（缺表 / 损坏 / 无权限）是**稳定**故障，不是瞬态：库要么
-      // 一直答不了要么导入时就被 [isUsableAudioSource] 拦下。保持既有 log + null。
+      // 库坏了同样不是「没有这个词」（BUG-6481）：导入时校验过也会坏（恢复写了一半）。
+      if (isDamagedSqliteError(e)) throw _damagedError(dbPath, e);
+      // 其余 sqlite 错误（缺表 / 无权限）是**稳定**故障，不是瞬态：导入时就被
+      // [isUsableAudioSource] 拦下。保持既有 log + null。
       ErrorLogService.instance.log('LocalAudioDb.queryMeta', e, stack);
       return none;
     } catch (e, stack) {
@@ -489,6 +499,15 @@ class LocalAudioDb {
       db?.dispose();
     }
   }
+
+  static LocalAudioUnavailableError _damagedError(
+    String dbPath,
+    SqliteException e,
+  ) => LocalAudioUnavailableError(
+    reason: LocalAudioUnavailableReason.damaged,
+    dbPath: dbPath,
+    detail: '$e',
+  );
 
   /// Extracts the audio blob for `(file, source)` from [dbPath] into [cacheDir]
   /// and returns the written file path (`.opus`/`.mp3`), or null.
@@ -552,6 +571,7 @@ class LocalAudioDb {
           detail: '$e',
         );
       }
+      if (isDamagedSqliteError(e)) throw _damagedError(dbPath, e);
       ErrorLogService.instance.log('LocalAudioDb.extractBlob', e, stack);
       return null;
     } catch (e, stack) {

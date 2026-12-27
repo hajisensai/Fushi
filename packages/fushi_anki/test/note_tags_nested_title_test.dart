@@ -10,8 +10,10 @@ class _TagRepository extends BaseAnkiRepository {
     bool nest = false,
     String? titleTag,
     String? collectionTag,
+    bool nsfwCover = false,
   }) => buildNoteTags(
     userTags,
+    nsfwCover: nsfwCover,
     source: source,
     includeHibiki: false,
     includeCategory: includeCategory,
@@ -25,6 +27,36 @@ class _TagRepository extends BaseAnkiRepository {
 }
 
 void main() {
+  test('nsfwCover 追加 NSFW 标签；用户已配同名标签（不分大小写）不重复', () {
+    final repo = _TagRepository();
+    expect(repo.tags('a', nsfwCover: true), <String>['a', 'NSFW']);
+    expect(repo.tags('a nsfw', nsfwCover: true), <String>['a', 'nsfw']);
+    expect(repo.tags('a'), <String>['a']);
+  });
+
+  test('nsfwCover 跟着 context 的两种复制走', () {
+    const ctx = AnkiMiningContext(sentence: 's', nsfwCover: true);
+    expect(ctx.withSourceLink(null).nsfwCover, isTrue);
+    expect(
+      ctx.withMediaRefs(coverRef: null, sentenceAudioRef: null).nsfwCover,
+      isTrue,
+    );
+  });
+
+  test('两套模板：NSFW 图悬停不揭开，点开的大图不在打码范围内', () {
+    final String lapis = LapisNoteType.template.css;
+    final int reveal = lapis.indexOf('filter: blur(0px)');
+    expect(reveal, greaterThan(0));
+    expect(
+      lapis.indexOf('.NSFW img:hover', reveal),
+      greaterThan(reveal),
+      reason: '覆盖规则要排在上游揭开规则之后',
+    );
+    expect(kFushiCardStylingCss, contains('.fc-media.NSFW img'));
+    expect(kFushiCardStylingCss, isNot(contains('.fc-media.NSFW img:hover')));
+    expect(LapisNoteType.back, contains('<div class="img-popup"></div>'));
+  });
+
   test(
     'work tags are opt-in and preserve hierarchy without duplicates',
     () async {

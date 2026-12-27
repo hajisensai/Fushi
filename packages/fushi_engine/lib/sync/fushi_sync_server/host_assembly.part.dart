@@ -103,13 +103,13 @@ final class FushiHostAssembly {
   final HostSlot<HostJobManager> hostJobs;
 
   /// 订阅。
-  final HostSlot<HostSubscriptionHost> subscriptions;
+  final HostSlot<InterconnectHostModule> subscriptions;
 
   /// 代下载。
-  final HostSlot<HostDownloadHost> downloads;
+  final HostSlot<InterconnectHostModule> downloads;
 
   /// BT 引擎后端。
-  final HostSlot<HostTorrentEngine> torrentEngine;
+  final HostSlot<PeerTorrentEngineModuleFactory> torrentEngine;
 
   /// 助手。
   final HostSlot<HostAssistantProvider> assistant;

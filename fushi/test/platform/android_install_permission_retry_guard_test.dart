@@ -1,6 +1,8 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// BUG-427/TODO-852: Android 安装权限授予后无法续接/重试安装。
 ///
@@ -23,14 +25,8 @@ void main() {
     ).readAsStringSync();
   });
 
-  String installApkHandlerBody() {
-    final int idx = src.indexOf('if ("installApk".equals(call.method))');
-    expect(idx, greaterThan(0), reason: 'installApk handler 必须存在。');
-    // 取到 else { result.notImplemented(); } 之前为 handler 主体。
-    final int end = src.indexOf('} else {', idx);
-    expect(end, greaterThan(idx));
-    return src.substring(idx, end);
-  }
+  String installApkHandlerBody() =>
+      maskComments(methodBody(src, 'if ("installApk".equals(call.method))'));
 
   test('安装权限门用 startActivityForResult，而非裸 startActivity(settings)', () {
     final String body = installApkHandlerBody();
@@ -67,12 +63,16 @@ void main() {
 
   test('设置 intent 段不带 FLAG_ACTIVITY_NEW_TASK（否则回调链断）', () {
     final String body = installApkHandlerBody();
-    // 精确限定到设置段：从 ACTION_MANAGE_UNKNOWN_APP_SOURCES 到该段的 return。
-    final int settingsIdx = body.indexOf('ACTION_MANAGE_UNKNOWN_APP_SOURCES');
-    expect(settingsIdx, greaterThan(0));
-    final int settingsEnd = body.indexOf('return;', settingsIdx);
-    expect(settingsEnd, greaterThan(settingsIdx));
-    final String settingsSegment = body.substring(settingsIdx, settingsEnd);
+    // 精确限定到权限门分支（Build.VERSION.SDK_INT >= Build.VERSION_CODES.O）。
+    final String settingsSegment = methodBody(
+      body,
+      'if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O',
+    );
+    expect(
+      settingsSegment,
+      contains('ACTION_MANAGE_UNKNOWN_APP_SOURCES'),
+      reason: '权限门分支必须构造 ACTION_MANAGE_UNKNOWN_APP_SOURCES 设置 intent。',
+    );
     expect(
       settingsSegment.contains('FLAG_ACTIVITY_NEW_TASK'),
       isFalse,
@@ -81,11 +81,9 @@ void main() {
   });
 
   test('onActivityResult 新增 INSTALL_PERMISSION_REQUEST 分支并续接安装', () {
-    final int idx = src.indexOf(
-      'protected void onActivityResult(int requestCode',
+    final String oar = maskComments(
+      methodBody(src, 'protected void onActivityResult(int requestCode'),
     );
-    expect(idx, greaterThan(0));
-    final String oar = src.substring(idx);
     expect(
       oar,
       contains('if (requestCode == INSTALL_PERMISSION_REQUEST)'),
@@ -103,10 +101,9 @@ void main() {
   });
 
   test('SAF 分支仍存在且独立（向后兼容）', () {
-    final int idx = src.indexOf(
-      'protected void onActivityResult(int requestCode',
+    final String oar = maskComments(
+      methodBody(src, 'protected void onActivityResult(int requestCode'),
     );
-    final String oar = src.substring(idx);
     expect(
       oar,
       contains('if (requestCode == SAF_PICK_DIR_REQUEST)'),
@@ -126,14 +123,9 @@ void main() {
   });
 
   test('onResume 兜底续接悬挂 pending（OEM 不回调 onActivityResult）', () {
-    expect(
-      src,
-      contains('protected void onResume()'),
-      reason: '某些 OEM 不回调 onActivityResult，需 onResume 兜底续接。',
+    final String body = maskComments(
+      methodBody(src, 'protected void onResume()'),
     );
-    final int idx = src.indexOf('protected void onResume()');
-    final int end = src.indexOf('\n    }', idx);
-    final String body = src.substring(idx, end);
     expect(body, contains('pendingInstallResult != null'));
     expect(body, contains('resumePendingInstall()'));
   });

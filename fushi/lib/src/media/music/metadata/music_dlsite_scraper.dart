@@ -10,6 +10,7 @@ library;
 import 'dart:io';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/metadata/dlsite/dlsite_client.dart';
@@ -145,7 +146,7 @@ class MusicDlsiteScraper {
     if (db == null) return null;
     final MusicAlbumRow? album = await db.getMusicAlbum(albumUid);
     if (album == null ||
-        await db.isMediaLocked(TagHostKind.musicAlbum, albumUid)) {
+        !(await MusicTrackPrivacy.albumsMayAutoShare(db))(albumUid)) {
       return null;
     }
     final List<MusicTrackRow> tracks = await db.listMusicTracks(
@@ -300,10 +301,11 @@ class MusicDlsiteScraper {
         <DlsiteWorkId, List<_AlbumTracks>>{};
     final Map<DlsiteWorkId, DlsiteWork?> cachedWorks =
         <DlsiteWorkId, DlsiteWork?>{};
-    final Set<String> locked = await db.lockedEntryKeys(TagHostKind.musicAlbum);
+    final bool Function(String? albumUid) mayAutoShare =
+        await MusicTrackPrivacy.albumsMayAutoShare(db);
     for (final MusicAlbumRow album in await db.listMusicAlbums()) {
       if (isCancelled()) return report;
-      if (locked.contains(album.albumUid)) continue;
+      if (!mayAutoShare(album.albumUid)) continue;
       final List<MusicTrackRow> tracks = await db.listMusicTracks(
         albumUid: album.albumUid,
       );

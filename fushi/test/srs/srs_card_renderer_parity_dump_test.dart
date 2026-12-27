@@ -607,6 +607,7 @@ void main() {
                                 face: face,
                                 fields: r.fields,
                                 definitionsHtml: r.fushiCardDefinitions!,
+                                nsfw: r.nsfw,
                                 front: r.fushiCardFront,
                                 back: r.fushiCardBack,
                               ),

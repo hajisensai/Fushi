@@ -23,9 +23,9 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart'
     show MangaSpreadEntry;
 import 'package:fushi/src/media/manga/manga_spread_position.dart';
-import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart'
+import 'package:fushi/src/media/manga/reader/manga_page_provider.dart'
     show MangaReaderSession;
-import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
+import 'package:fushi/src/media/manga/reader/online_manga_reader_session.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_chrome.dart'
     show MangaChromeSkin;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';

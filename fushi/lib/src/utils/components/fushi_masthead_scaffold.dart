@@ -80,6 +80,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
 import 'package:fushi/src/utils/components/title_overflow_tooltip.dart'
     show ShelfTitleOverflowTooltip;
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/visual_scroll_metrics.dart';
 import 'package:window_manager/window_manager.dart' show DragToMoveArea;
 
 /// 页头在「展开态」（内容在顶）的判据：只在这时记正文让位高度，滚动中页名收缩
@@ -822,7 +823,7 @@ class _FushiMastheadFrameState extends State<FushiMastheadFrame>
     // 比主滚动区更深的嵌套竖向列表（正文里自带滚动的小框）不驱动页头。
     if (depth > _owner.depth) return false;
     if (source != null && FushiPinnedPageChromeScope.pins(source)) {
-      _panes[source] = (depth: depth, offset: metrics.extentBefore);
+      _panes[source] = (depth: depth, offset: metrics.extentAbove);
       final int ownerDepth = _owner.depth;
       _panes.removeWhere(
         (BuildContext pane, ({int depth, double offset}) entry) =>
@@ -835,7 +836,7 @@ class _FushiMastheadFrameState extends State<FushiMastheadFrame>
       );
     } else {
       _panes.clear();
-      _rawOffset = metrics.extentBefore;
+      _rawOffset = metrics.extentAbove;
     }
     final double tracked = _rawOffset.clamp(0.0, kFushiMastheadTrackedOffset);
     if (tracked != _offset.value) _offset.value = tracked;

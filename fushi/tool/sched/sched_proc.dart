@@ -86,6 +86,7 @@ const Duration kDistPipeDrain = Duration(seconds: 10);
 /// Once [p] exited, [afterExit] (StepProcesses.end) ends what it left
 /// behind, so no survivor holds its pipes open; they then get
 /// [kDistPipeDrain] to close, and what came by then is the output.
+/// [heard] is called for every bit of output as it comes.
 Future<({ProcessResult result, bool stalled, bool overran})> collectDistProcess(
   Process p, {
   Duration? stallAfter,
@@ -93,6 +94,7 @@ Future<({ProcessResult result, bool stalled, bool overran})> collectDistProcess(
   Duration? ceiling,
   required Future<void> Function() kill,
   Future<void> Function()? afterExit,
+  void Function()? heard,
 }) async {
   final Stopwatch quiet = Stopwatch()..start();
   bool stalled = false;
@@ -130,6 +132,7 @@ Future<({ProcessResult result, bool stalled, bool overran})> collectDistProcess(
         quiet.reset();
         streaming = true;
         into.write(chunk);
+        heard?.call();
       });
   final Future<void> outDone = drain(p.stdout, out);
   final Future<void> errDone = drain(p.stderr, err);

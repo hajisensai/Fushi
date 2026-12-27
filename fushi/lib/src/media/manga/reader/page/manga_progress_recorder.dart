@@ -44,7 +44,11 @@ abstract interface class MangaProgressHost {
   bool get progressPayloadEndCompletesBook;
 
   /// 一章的位置已落库：转发给 Kavita 等外部进度同步。
-  void onChapterPageSaved(String shelfChapterKey, int page);
+  void onChapterPageSaved(
+    String shelfChapterKey,
+    int page, {
+    bool readToEnd = false,
+  });
 
   /// 整本读完：写书行「已读完」。
   Future<void> markBookCompleted();
@@ -105,6 +109,51 @@ final class MangaProgressRecorder {
   /// 没翻过的位置在下一次提交时照样让位给外部落地），屏上的页码也还不属于这一章。
   bool _chapterPresented = false;
 
+  /// 开章时库里那一行的页（没有行为 null）。
+  int? _openedChapterPage;
+
+  /// 阅读器自己挑的落点与库里存的页不同（读完的章从头看、双页展开落到一屏的首页）时，
+  /// 那个落点页：用户离开它之前不落库——站着没动不是进度，写下去会把存着的页改成落点，
+  /// 下次同步再把它推出去。
+  int? _landingPage;
+
+  /// [jumpOnCommand] 刚跳到的页：随后落库的那一行就是它。
+  int? _commandedPage;
+
+  /// 按命令跳到当前章第 [page] 页（用户选了采用 Kavita 的进度），[jump] 确认到位返回 true，
+  /// 调用方随后把这一页写进库。这不是用户翻的页：防抖里还没落库的旧位置作废，停着不动不落库
+  /// （双页展开停在一屏的首页，写下去会把库里的页改掉）。没跳成则恢复原样。
+  Future<bool> jumpOnCommand(int page, Future<bool> Function() jump) async {
+    final int? landingBefore = _landingPage;
+    _debounce?.cancel();
+    _commandedPage = page;
+    _landingPage = _shownFor(page);
+    bool landed = false;
+    try {
+      return landed = await jump();
+    } finally {
+      if (!landed) {
+        _commandedPage = null;
+        _landingPage = landingBefore;
+      }
+    }
+  }
+
+  /// 跳到 [page] 之后屏上报的页：双页展开报那一屏的首页。
+  int _shownFor(int page) {
+    final List<MangaSpreadEntry> spreads = _host.progressSpreads;
+    return spreads.isEmpty
+        ? page
+        : spreads[mangaSpreadIndexForPage(spreads, page)].pageIndices.first;
+  }
+
+  bool _stillAtLanding(int page) {
+    if (_landingPage == null) return false;
+    if (_landingPage == page) return true;
+    _landingPage = null;
+    return false;
+  }
+
   /// 防抖和在途写入只属于发起时的进度会话。换章后即使又回到同一章也已换了会话。
   Object? get _session => _volumeSession ?? _chapterSession;
 
@@ -151,6 +200,9 @@ final class MangaProgressRecorder {
     unawaited(_chapterSession?.close());
     _chapterSession = null;
     _chapterPresented = false;
+    _openedChapterPage = null;
+    _landingPage = null;
+    _commandedPage = null;
     if (bookUid.isEmpty || shape is! MangaChapteredProgress) return;
     final MangaProgressStore store = MangaProgressStore(_database());
     MangaChapterProgress? opened;
@@ -160,6 +212,7 @@ final class MangaProgressRecorder {
       ErrorLogService.instance.log('MangaFushiPage.openChapter', e, stack);
     }
     if (!_host.progressAlive) return;
+    _openedChapterPage = opened?.page;
     _chapterSession = store.openChapterSession(
       bookUid: bookUid,
       chapterKey: chapterKey,
@@ -171,8 +224,13 @@ final class MangaProgressRecorder {
   }
 
   /// 章会话那一章的载荷呈现了（或没能呈现）：呈现之后外部落地才跳页、当前位置才提交。
-  void markChapterPresented({required bool presented}) {
+  /// [resumed] = 落点是阅读器按续读规则挑的，不是用户点名的页。
+  void markChapterPresented({required bool presented, bool resumed = false}) {
     _chapterPresented = presented;
+    final int? opened = _openedChapterPage;
+    if (!presented || !resumed || opened == null || opened < 0) return;
+    final int landed = _host.progressCurrentPosition.$1;
+    if (landed != opened) _landingPage = landed;
   }
 
   /// 开书 / 换章恢复位置后对齐「已落盘」基线：有存档时记下存档位置（站着不动退出不
@@ -193,6 +251,7 @@ final class MangaProgressRecorder {
     _debounce?.cancel();
     final Object? session = _session;
     if (session == null || _host.progressSuspended) return;
+    _stillAtLanding(page); // 离开过落点就记下，翻回来也算翻过。
     _debounce = Timer(const Duration(milliseconds: 600), () {
       if (_owns(session)) unawaited(persist(page, fraction));
     });
@@ -214,6 +273,10 @@ final class MangaProgressRecorder {
     if (_host.progressSuspended) return;
     final Object? session = _session;
     if (session == null || !_owns(session)) return;
+    if (_stillAtLanding(page)) {
+      _reportTracking(reachedEnd: false);
+      return;
+    }
     // 翻到最后一页 → 幂等写「已读完」（判据用总页数；双页展开看整屏，见
     // [mangaSpreadReachesLastPage]）。
     final int pageCount = _host.progressPageCount;
@@ -254,7 +317,7 @@ final class MangaProgressRecorder {
     if (_debounce?.isActive ?? false) {
       _debounce?.cancel();
       await persist(page, fraction);
-    } else {
+    } else if (!_stillAtLanding(page)) {
       await _writeChapter(page: page, fraction: fraction);
     }
   }
@@ -270,6 +333,7 @@ final class MangaProgressRecorder {
         page: page,
         fraction: fraction,
         readAt: DateTime.now().millisecondsSinceEpoch,
+        readToEnd: true,
       );
       if (saved) _reportTracking(reachedEnd: true);
     }
@@ -281,6 +345,7 @@ final class MangaProgressRecorder {
     required int page,
     required double fraction,
     int? readAt,
+    bool readToEnd = false,
   }) async {
     final String? bookUid = _host.progressBookUid;
     final Object? session = _session;
@@ -302,7 +367,7 @@ final class MangaProgressRecorder {
     if (!inPlace || !_owns(session)) return false;
     final String? shelfChapterKey = _host.progressShelfChapterKey;
     if (shelfChapterKey != null) {
-      _host.onChapterPageSaved(shelfChapterKey, page);
+      _host.onChapterPageSaved(shelfChapterKey, page, readToEnd: readToEnd);
     }
     return true;
   }
@@ -411,6 +476,14 @@ final class MangaProgressRecorder {
       return;
     }
     final (int page, double fraction) = _host.progressCurrentPosition;
+    if (landed.page == _commandedPage) {
+      _commandedPage = null;
+      if (_stillAtLanding(page)) {
+        // 已经按命令停在这一页了，不必再跳。
+        _followTo(session, landed);
+        return;
+      }
+    }
     final ReaderSessionVerdict verdict = session.reconcile(
       landed,
       page: page,
@@ -418,13 +491,21 @@ final class MangaProgressRecorder {
     );
     if (verdict != ReaderSessionVerdict.keepCurrent) return;
     if (landed.page < 0 || landed.page >= _host.progressPageCount) return;
-    final double landedFraction = _host.progressIsContinuous
+    _host.followProgressLanding(landed.page, _followTo(session, landed));
+  }
+
+  /// 会话跟到外部落地的 [landed]，返回它在当前模式下的页内滚动比例。
+  double _followTo(MangaChapterSession session, MangaChapterProgress landed) {
+    final double fraction = _host.progressIsContinuous
         ? mangaCharOffsetToWebtoonFraction(landed.fraction)
         : 0;
     session.follow(landed);
+    // 双页展开跳过去停在那一屏的首页：和开章落点一样，不是用户翻的。
+    final int shown = _shownFor(landed.page);
+    _landingPage = shown == landed.page ? null : shown;
     _lastSavedPage = landed.page;
-    _lastSavedFraction = landedFraction;
-    _host.followProgressLanding(landed.page, landedFraction);
+    _lastSavedFraction = fraction;
+    return fraction;
   }
 
   /// Tells tracking about the read state after a page save: once when reading

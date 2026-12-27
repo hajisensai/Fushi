@@ -172,7 +172,9 @@ TorrentSettingsSection()
     expect(
       RegExp(
         r'enum BrowseTab \{ discover, sources, extensions, downloads \}',
-      ).hasMatch(downloadsCode),
+      ).hasMatch(
+        _code(source('lib/src/pages/implementations/browse_navigation.dart')),
+      ),
       isTrue,
       reason: '顶部页签里不得再有 settings',
     );

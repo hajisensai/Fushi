@@ -15,9 +15,10 @@ import 'package:fushi/src/media/manga/manga_ocr_service_factory.dart'
     show createMangaOcrService;
 import 'package:fushi/src/ocr/local_screen_ocr.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FushiComputeImage;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_burned_in_evidence.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
-import 'package:image/image.dart' as img;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 生产实现：[modelKey] 现读设置里的本机 OCR 模型（换了模型下一次调用就跟着换）。
@@ -69,7 +70,7 @@ class AppBurnedInSubtitleOcr implements SubtitleFrameTextReader {
   }
 }
 
-/// 字幕带裁剪结果：[bytes] 是裁出的 BMP，[top] 是裁剪上沿（整帧像素），[frameWidth]
+/// 字幕带裁剪结果：[bytes] 是裁出的无损 PNG，[top] 是裁剪上沿（整帧像素），[frameWidth]
 /// / [frameHeight] 是整帧尺寸。
 class SubtitleBandCrop {
   const SubtitleBandCrop({
@@ -87,23 +88,28 @@ class SubtitleBandCrop {
 
 /// 解码一帧、裁出 [kSubtitleBurnedInBandTop] 以下的字幕带；解不了返回 null。
 SubtitleBandCrop? cropSubtitleBand(Uint8List frame) {
-  final img.Image? image;
-  try {
-    image = img.decodeImage(frame);
-  } on Object {
-    return null;
-  }
+  if (frame.isEmpty) return null;
+  final FushiComputeImage kernel = FushiComputeImage.instance;
+  final FfcDecodedImage? image = kernel.decode(frame);
   if (image == null || image.width <= 0 || image.height <= 0) return null;
   final int top = (image.height * kSubtitleBurnedInBandTop).floor();
-  final img.Image band = img.copyCrop(
-    image,
-    x: 0,
-    y: top,
-    width: image.width,
-    height: image.height - top,
+  final int bandHeight = image.height - top;
+  if (bandHeight <= 0) return null;
+  final int rowStride = image.width * image.channels;
+  final Uint8List bandPixels = Uint8List.sublistView(
+    image.pixels,
+    top * rowStride,
+    image.height * rowStride,
   );
+  final Uint8List? encoded = kernel.rawToPng(
+    bandPixels,
+    width: image.width,
+    height: bandHeight,
+    channels: image.channels,
+  );
+  if (encoded == null) return null;
   return SubtitleBandCrop(
-    bytes: img.encodeBmp(band),
+    bytes: encoded,
     top: top,
     frameWidth: image.width,
     frameHeight: image.height,

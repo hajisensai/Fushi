@@ -9,8 +9,7 @@ import '../helpers/source_guard.dart';
 /// 不得回到那句 `media_source_no_sources`（「暂无来源」）。
 ///
 /// 为什么必须是源码守卫、而不是再写一条 widget 测试：bug 的原始路径在
-/// `home_page.dart` 的 `_openVideoDiscoveryResourceSearch` / `_openVideoDiscovery
-/// Subscription` 里，两者都要真 `AppModel`（Drift + 下载后端 + 资源注册表）才能跑到
+/// `video_discovery_download_flows.dart` 的 `searchResource` / `subscribe` 里，两者都要真 `AppModel`（Drift + 下载后端 + 资源注册表）才能跑到
 /// 那个分支。`managed_video_source_prompt_test.dart` 只覆盖了新对话框组件本身——把
 /// 这两处接线改回旧的 `sources.isEmpty → snackbar` 写法，那些测试全绿。接线本身
 /// 因此零覆盖，只能在源码层钉。
@@ -20,21 +19,29 @@ import '../helpers/source_guard.dart';
 /// 静默返回等于整个流程无声消失，比修前那句 snackbar 还糟。
 void main() {
   late String src;
+  late String flows;
 
   setUpAll(() {
     final File file = File('lib/src/pages/implementations/home_page.dart');
     expect(file.existsSync(), isTrue, reason: '文件不存在');
     src = file.readAsStringSync();
+    flows = File(
+      'lib/src/media/downloads/video_discovery_download_flows.dart',
+    ).readAsStringSync();
   });
 
   test('两个入口都走 _managedVideoDownloadSourcesOrPrompt', () {
+    expect(
+      compactCode(src),
+      contains('managedSourcesOrPrompt:_managedVideoDownloadSourcesOrPrompt,'),
+    );
     for (final String signature in <String>[
-      'Future<void> _openVideoDiscoveryResourceSearch(',
-      'Future<void> _openVideoDiscoverySubscription(',
+      'Future<void> searchResource(',
+      'Future<void> subscribe(',
     ]) {
-      final String body = methodBody(src, signature);
+      final String body = methodBody(flows, signature);
       expect(
-        containsIdentifierCall(body, '_managedVideoDownloadSourcesOrPrompt'),
+        containsIdentifierCall(body, 'managedSourcesOrPrompt'),
         isTrue,
         reason:
             '$signature 必须经统一出口拿来源清单（缺来源时弹引导），'
@@ -61,13 +68,15 @@ void main() {
     // 只钉这条路径上的三个方法体：同一个 key 在 `_scrapeAllVideosFromSources`
     // 里是**对的**（那里缺的真是本地扫描根），全文件禁用会把它一起误伤。
     for (final String signature in <String>[
-      'Future<void> _openVideoDiscoveryResourceSearch(',
-      'Future<void> _openVideoDiscoverySubscription(',
+      'Future<void> searchResource(',
+      'Future<void> subscribe(',
       'Future<List<MediaSourceRow>> _managedVideoDownloadSourcesOrPrompt(',
     ]) {
       expect(
         containsIdentifier(
-          maskCommentsAndStrings(methodBody(src, signature)),
+          maskCommentsAndStrings(
+            methodBody(signature.contains('_managed') ? src : flows, signature),
+          ),
           'media_source_no_sources',
         ),
         isFalse,

@@ -3,7 +3,7 @@
 
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { BASE, call, lastCode, makeEnv, nextIp, pngHeader, registerUser } from './harness.js';
+import { BASE, ambiguousJpeg, call, jpegHeader, lastCode, makeEnv, nextIp, pngHeader, registerUser } from './harness.js';
 import { FEEDBACK_LIMITS } from '../src/feedback.js';
 import {
   IMAGE_MAX_SIDE,
@@ -91,6 +91,26 @@ describe('纯函数', () => {
     expect(acceptableDimensions({ width: 8000, height: 8000 })).toBe(false); // 6400 万像素
     expect(acceptableDimensions({ width: 0, height: 10 })).toBe(false);
     expect(acceptableDimensions(null)).toBe(false);
+  });
+
+  it('JPEG 宽高：SOF 之前出现解码器会另作解释的标记一律读不出（BUG-6459）', () => {
+    const header = [...jpegHeader(800, 600)];
+    const before = (...bytes) => new Uint8Array([0xff, 0xd8, ...bytes, ...header.slice(2)]);
+    expect(imageDimensions(ambiguousJpeg(16000), 'jpg')).toBeNull();
+    for (const marker of [0x00, 0x01, 0x02, 0xbf, 0xc8, 0xd0, 0xd7, 0xd8, 0xd9, 0xda, 0xdc, 0xde, 0xdf, 0xf0, 0xfd]) {
+      expect(imageDimensions(before(0xff, marker, 0, 4, 1, 2), 'jpg'), marker.toString(16)).toBeNull();
+      expect(imageDimensions(before(0xff, marker), 'jpg'), marker.toString(16)).toBeNull();
+    }
+    // 段长越过文件末尾。
+    expect(imageDimensions(before(0xff, 0xfe, 0xff, 0xff), 'jpg')).toBeNull();
+    // 正常文件里会出现的段（EXIF / 量化表 / 哈夫曼表 / DRI / 注释）与填充字节照收；渐进式是 SOF2。
+    for (const marker of [0xc4, 0xcc, 0xdb, 0xdd, 0xe1, 0xef, 0xfe]) {
+      expect(imageDimensions(before(0xff, 0xff, marker, 0, 4, 1, 2), 'jpg'), marker.toString(16))
+        .toEqual({ width: 800, height: 600 });
+    }
+    const progressive = jpegHeader(800, 600);
+    progressive[21] = 0xc2;
+    expect(imageDimensions(progressive, 'jpg')).toEqual({ width: 800, height: 600 });
   });
 
   it('截流：超过上限截断、注明并结束', async () => {

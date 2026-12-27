@@ -5,7 +5,8 @@
 ///
 /// ```text
 /// package.json                      包清单（[MangaAudioPackageManifest]）
-/// series/<sid>.series-cast.json     系列档案原样（key 与 members 改写成包内 id）
+/// series/<sid>.series-cast.json     系列档案原样（key、members、头像的 book 改写成包内 id）
+/// cast/avatars/a<n>.png             各系列用到的角色头像（可选；旧包没有）
 /// volumes/<vid>/pages/…             页图，按 manga.json 里各页 url 的原相对路径
 /// volumes/<vid>/manga.json          MokuroPayload 原样
 /// volumes/<vid>/script.json         演出稿原样（MangaAudioScript）
@@ -19,15 +20,15 @@ library;
 
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart' show sha256;
-
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/tts/cast/cast_avatar_package.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaOcrSignature;
+import 'package:fushi_engine/utils/archive/media_package.dart';
 
 /// `package.json` 的 `format`。
 const String kMangaAudioPackageFormat = 'fushi-manga-audio';
@@ -73,20 +74,6 @@ String mangaPayloadContentSignature(MokuroPayload payload) => mangaOcrSignature(
   ],
 );
 
-/// 一卷文件的整体摘要：按包内路径排序后逐个 `path\0sha256\n` 拼起来再取 sha256。
-String mangaAudioPackageFilesDigest(Map<String, String> sha256ByPath) {
-  final List<String> paths = sha256ByPath.keys.toList()..sort();
-  final StringBuffer canon = StringBuffer();
-  for (final String path in paths) {
-    canon
-      ..write(path)
-      ..write('\u0000')
-      ..write(sha256ByPath[path])
-      ..write('\n');
-  }
-  return sha256.convert(utf8.encode(canon.toString())).toString();
-}
-
 /// 一卷里的一份成品（逐句合成 `audio/` 或广播剧 `drama/`）。
 class MangaAudioPackagePart {
   const MangaAudioPackagePart({
@@ -120,7 +107,7 @@ class MangaAudioPackagePart {
   static MangaAudioPackagePart? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final Object? manifest = raw['manifest'];
-    if (manifest is! String || !isSafeMangaAudioPackagePath(manifest)) {
+    if (manifest is! String || !isSafeMediaPackagePath(manifest)) {
       return null;
     }
     final Object? lines = raw['lines'];
@@ -131,34 +118,6 @@ class MangaAudioPackagePart {
       durationMs: ms is int ? ms : 0,
       active: raw['active'] == true,
     );
-  }
-}
-
-/// 一卷文件的数量、字节与整体摘要（[mangaAudioPackageFilesDigest]）。
-class MangaAudioPackageFiles {
-  const MangaAudioPackageFiles({
-    required this.count,
-    required this.bytes,
-    required this.sha256,
-  });
-
-  final int count;
-  final int bytes;
-  final String sha256;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'count': count,
-    'bytes': bytes,
-    'sha256': sha256,
-  };
-
-  static MangaAudioPackageFiles? fromJson(Object? raw) {
-    if (raw is! Map) return null;
-    final Object? count = raw['count'];
-    final Object? bytes = raw['bytes'];
-    final Object? digest = raw['sha256'];
-    if (count is! int || bytes is! int || digest is! String) return null;
-    return MangaAudioPackageFiles(count: count, bytes: bytes, sha256: digest);
   }
 }
 
@@ -207,7 +166,7 @@ class MangaAudioPackageVolume {
 
   /// 清单与演出稿里出现过的声音 id（只用于「继续重配」前的缺失检查）。
   final List<String> voices;
-  final MangaAudioPackageFiles files;
+  final MediaPackageFiles files;
 
   String get dir => mangaAudioPackageVolumeDir(id);
   String get manga => '$dir/manga.json';
@@ -222,6 +181,24 @@ class MangaAudioPackageVolume {
     if (drama?.active ?? false) return drama;
     return audio ?? drama;
   }
+
+  /// 换上写包时算出的文件汇总。
+  MangaAudioPackageVolume withFiles(MediaPackageFiles files) =>
+      MangaAudioPackageVolume(
+        id: id,
+        title: title,
+        series: series,
+        pageCount: pageCount,
+        blocks: blocks,
+        ocr: ocr,
+        content: content,
+        script: script,
+        scriptStale: scriptStale,
+        audio: audio,
+        drama: drama,
+        voices: voices,
+        files: files,
+      );
 
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
@@ -246,9 +223,7 @@ class MangaAudioPackageVolume {
     final Object? id = raw['id'];
     final Object? pageCount = raw['pageCount'];
     final Object? content = raw['content'];
-    final MangaAudioPackageFiles? files = MangaAudioPackageFiles.fromJson(
-      raw['files'],
-    );
+    final MediaPackageFiles? files = MediaPackageFiles.fromJson(raw['files']);
     if (id is! String ||
         !_isPackageId(id) ||
         pageCount is! int ||
@@ -265,7 +240,7 @@ class MangaAudioPackageVolume {
     final Object? voices = raw['voices'];
     final String? scriptPath = script is String ? script : null;
     if (script != null &&
-        (scriptPath == null || !isSafeMangaAudioPackagePath(scriptPath))) {
+        (scriptPath == null || !isSafeMediaPackagePath(scriptPath))) {
       return null;
     }
     final MangaAudioPackagePart? audio = MangaAudioPackagePart.fromJson(
@@ -472,18 +447,6 @@ class MangaAudioPackageManifest {
   }
 }
 
-/// 包内路径是否安全：正斜杠相对路径、没有 `..` / 空段 / 盘符 / 反斜杠。
-bool isSafeMangaAudioPackagePath(String path) {
-  if (path.isEmpty || path.startsWith('/') || path.contains('\\')) {
-    return false;
-  }
-  if (path.contains(':')) return false;
-  for (final String segment in path.split('/')) {
-    if (segment.isEmpty || segment == '.' || segment == '..') return false;
-  }
-  return true;
-}
-
 bool _isPackageId(String id) => RegExp(r'^[a-z][0-9]{1,6}$').hasMatch(id);
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -595,6 +558,9 @@ MangaPackageVolumeMatch matchMangaAudioPackageVolume(
 /// - 用词替换 / 人名读法：按原文（`source` + 类型）去重追加；
 /// - 默认种子、展示名：本机没有才用包里的。
 ///
+/// - 角色头像：同一角色同一起点本机已有的优先，只补没有的起点（[mergeCastAvatars]）。
+///   [incoming] 的头像要先经 [unpackCastAvatars] 换成本机写法。
+///
 /// 成员顺序不在这里处理（要先把包内卷 id 换成本机 bookKey）。
 void mergeImportedSeriesProfile(
   SeriesCastProfile local,
@@ -626,6 +592,7 @@ void mergeImportedSeriesProfile(
   for (final String voice in theirs.retryVoices) {
     if (!mine.retryVoices.contains(voice)) mine.retryVoices.add(voice);
   }
+  mergeCastAvatars(mine.avatars, theirs.avatars, canonical: canonical);
   final Set<String> known = <String>{
     for (final CastTextSubstitution s in local.substitutions)
       '${s.kind.name}\u0000${s.source}',
@@ -647,7 +614,11 @@ void mergeSeriesMemberOrder(List<String> members, List<String> ordered) {
     if (!members.contains(key)) {
       final int at = previous == null ? -1 : members.indexOf(previous);
       if (at < 0) {
-        members.add(key);
+        // 前面没有认识的卷：插在后面第一个已在的卷之前（先导入第 2 卷、再导入第 1 卷）。
+        final int next = members.indexWhere(
+          ordered.sublist(ordered.indexOf(key) + 1).contains,
+        );
+        members.insert(next < 0 ? members.length : next, key);
       } else {
         members.insert(at + 1, key);
       }

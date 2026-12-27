@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show immutable;
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart'
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart'
     show VideoSubtitleRegistry;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart'
     show VideoSubtitleCandidate;

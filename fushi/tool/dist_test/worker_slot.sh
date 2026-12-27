@@ -33,7 +33,10 @@
 #       The run is over here: its ref and its lock (if it has it) go.
 #   exes <capability>=<program>,... ...
 #       Which host executables this machine has (the scheduler's probe;
-#       below, before any checkout is looked at).
+#       below, before any checkout is looked at). Starts the sweep of what
+#       this machine's caches no longer use (worker_cache.sh `sweep`) in the
+#       background: the probe is what also reaches a worker that is short of
+#       disk and so gets no work.
 #
 # State, all under <checkout>/.git/fushi-dist/:
 #   lock/handover    present: the owner consented to hand the lock over
@@ -115,6 +118,7 @@ headless_chrome() {
     [ -x "$c" ] || continue
     dir=$(mktemp -d 2>/dev/null) || return 1
     "$c" --headless=new --disable-gpu --no-sandbox \
+      --do-not-de-elevate --disable-features=MacAppCodeSignClone \
       --user-data-dir="$dir" --dump-dom about:blank \
       > "$dir/out" 2>/dev/null &
     pid=$!
@@ -134,11 +138,76 @@ headless_chrome() {
   return 1
 }
 
+# What the system lets this very session do, asked of a native program (Git
+# Bash follows a junction by itself, whatever the session enforces). Windows
+# only: a machine of any other system has them all, and the scheduler knows
+# (dist_plan.dart DistHostExecutable.onlyOn).
+on_windows() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) return 1 ;; esac; }
+
+# A directory link made here can be read through here: under RedirectionGuard
+# it cannot (errno 448, BUG-5805).
+dir_link() {
+  on_windows || return 1
+  local dir ok=1
+  dir=$(mktemp -d 2>/dev/null) || return 1
+  mkdir "$dir/to" && echo fushi > "$dir/to/f"
+  (
+    cd "$dir" && cmd.exe //c 'mklink /J via to' &&
+      grep -q fushi < <(cmd.exe //c 'type via\f')
+  ) > /dev/null 2>&1 && ok=0
+  # The link first, so the delete cannot go through it.
+  (cd "$dir" && cmd.exe //c 'rmdir via') > /dev/null 2>&1
+  rm -rf "$dir"
+  return $ok
+}
+
+# The same commands as sched_exes.dart kSchedWindowsProbes
+# (dist_host_exe_guard_test.dart keeps them equal).
+windows_probe() {
+  on_windows &&
+    timeout 20 powershell.exe -NoProfile -NonInteractive -Command "$1" \
+      > /dev/null 2>&1 < /dev/null
+}
+dpapi_probe='Add-Type -AssemblyName System.Security -ErrorAction Stop; [void][Security.Cryptography.ProtectedData]::Protect([byte[]](1), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)'
+wmi_probe='if (-not (Get-CimInstance Win32_Process -ErrorAction Stop)) { exit 1 }'
+
+# Program $1 is a command here that starts. Windows puts stand-ins that only
+# open the Store under WindowsApps, beside programs that do come from there;
+# every Mac has a /usr/bin/javac that only says there is no Java (BUG-6871).
+runnable() {
+  local at
+  at=$(command -v "$1" 2>/dev/null) || return 1
+  if [ "$1" = javac ]; then
+    javac -version > /dev/null 2>&1 < /dev/null
+    return
+  fi
+  case "$at" in
+    */WindowsApps/*) "$1" --version > /dev/null 2>&1 < /dev/null ;;
+  esac
+}
+
+# The installed worker_cache.sh: beside this file, or on a trusted machine
+# (this file on stdin) the scheduler's newest install there.
+start_sweep() {
+  local cache="$SCRIPTS/worker_cache.sh"
+  [ -f "$cache" ] ||
+    cache=$(ls -1t "$HOME"/.fushi-dist/scripts/*/worker_cache.sh 2>/dev/null | sed -n 1p)
+  [ -n "$cache" ] || return 0
+  # Every shell in between lets go of the probe's output first, or the ssh
+  # session waits for the sweep.
+  (
+    exec < /dev/null > /dev/null 2>&1
+    cd "$HOME" || exit 0
+    nohup bash "$cache" sweep &
+  )
+}
+
 #   exes <capability>=<program>[,<program>...] | <capability>=:chrome ...
 #       Prints `exes=<capability>,...`: the host executables this machine
 #       has (the scheduler daemon's probe, tool/test_flow/dist_plan.dart
 #       kDistHostExecutables builds the arguments). A program counts when
-#       it is a command on PATH; :chrome when a Chrome renders headless.
+#       it is a command on PATH; :chrome when a Chrome renders headless;
+#       .dir-link / .dpapi / .wmi when this session may do that (above).
 if [ "${1:-}" = exes ]; then
   shift
   found=()
@@ -151,15 +220,21 @@ if [ "${1:-}" = exes ]; then
       headless_chrome && found+=("$cap")
       continue
     fi
+    case "$progs" in
+      .dir-link) dir_link && found+=("$cap"); continue ;;
+      .dpapi) windows_probe "$dpapi_probe" && found+=("$cap"); continue ;;
+      .wmi) windows_probe "$wmi_probe" && found+=("$cap"); continue ;;
+    esac
     IFS=, read -r -a names <<< "$progs"
     for name in "${names[@]}"; do
-      if command -v "$name" > /dev/null 2>&1; then
+      if runnable "$name"; then
         found+=("$cap")
         break
       fi
     done
   done
   (IFS=,; echo "exes=${found[*]+"${found[*]}"}")
+  start_sweep
   exit 0
 fi
 

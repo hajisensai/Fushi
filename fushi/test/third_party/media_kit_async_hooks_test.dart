@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../helpers/bundled_libmpv.dart';
+
 /// BUG-3507 收尾：media_kit 补丁把 `on_load` / `on_unload` 钩子体与
 /// `observeProperty`（FORMAT_NONE）的取值都挪出了事件循环、改走 `mpv_*_async`，
 /// 钩子的注册 / 放行（`mpv_hook_add` / `mpv_hook_continue`，libmpv 没有异步版、
@@ -14,13 +16,7 @@ import 'package:media_kit/media_kit.dart';
 /// - `Media.start` 仍在 on_load 里生效（钩子放行之后才开始播放）；
 /// - `observeProperty` 的监听仍收到值，且不在事件分发的同一同步段里读（异步回包）。
 ///
-/// 需要真实 libmpv：`FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll，或先构建 Windows Debug。
-String? _libmpvPath() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final String path = override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll';
-  return File(path).existsSync() ? File(path).absolute.path : null;
-}
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 /// 8 kHz 单声道 16 位静音 WAV，[seconds] 秒。
 Uint8List _silentWav(int seconds) {
   const int rate = 8000;
@@ -49,13 +45,12 @@ Uint8List _silentWav(int seconds) {
 }
 
 void main() {
-  final String? libmpv = _libmpvPath();
-  final String? skip = libmpv == null
-      ? 'Build Windows Debug or set FUSHI_TEST_LIBMPV to libmpv-2.dll'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
 
   setUpAll(() {
-    if (libmpv != null) MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip == null) ensureBundledLibmpv();
   });
 
   Future<(Player, dynamic)> openPlayer() async {

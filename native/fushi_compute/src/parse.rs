@@ -18,6 +18,8 @@ use crate::{guard, status};
 
 pub mod anidb;
 pub mod anki_media;
+/// 种子元数据（cargo 特性 `torrent`，iOS 伞形库不编）。
+#[cfg(feature = "torrent")]
 pub mod bencode;
 pub mod danmaku;
 pub mod dart_lower;

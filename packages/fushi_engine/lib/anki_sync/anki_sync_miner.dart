@@ -168,6 +168,7 @@ class AnkiSyncMiner with AnkiNoteComposer {
           nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
           titleTag: context.bookTitleTag,
           collectionTag: context.collectionTag,
+          nsfwCover: context.nsfwCover,
         ),
         media: media,
         allowDuplicate: allowDuplicate,

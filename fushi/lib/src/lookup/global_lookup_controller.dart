@@ -471,6 +471,9 @@ class GlobalLookupController {
               key: (_lookupEventEpoch, frame.id),
               source: _lookupEventSource,
               result: r,
+              sentence: identical(frame, _stack.frames.first)
+                  ? () => (sentence: _currentSentence, shownMs: null)
+                  : null,
             ),
     ]);
   }

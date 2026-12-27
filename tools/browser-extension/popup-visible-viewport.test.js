@@ -50,6 +50,7 @@ function makeEl(tag) {
   el.classList = {
     add(c) { el.className = (el.className + ' ' + c).trim(); },
     remove(c) { el.className = el.className.split(/\s+/).filter((x) => x && x !== c).join(' '); },
+    toggle(c, on) { el.classList.remove(c); if (on) el.classList.add(c); },
   };
   return el;
 }
@@ -108,7 +109,7 @@ function load({ innerHeight = 450, visibleHeight, zoom = 1, tipSize } = {}) {
     sliceFunction('function __fushiVisibleViewportHeight(){'),
     sliceFunction('function closeImageLightbox() {'),
     sliceFunction('function openImageLightbox(imageUrl, alt) {'),
-    sliceBetween('let __fushiBtnTipEl = null;', 'function __fushiHideButtonTip() {'),
+    sliceBetween('let __fushiBtnTipEl = null;', 'function __fushiHideButtonTip('),
     sliceBetween('var __fushiContentResizeObserver = null;', '// popupRendered 的 args[0]'),
   ].join('\n');
   // 切片里的 let / function 声明在 vm 里要能从外面读到，统一挂到 globalThis 上。

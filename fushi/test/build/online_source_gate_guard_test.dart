@@ -26,6 +26,7 @@ void main() {
   /// 列进来是防有人在别处再写一份同名 / 同义的 LNReader 平台门。
   final RegExp platformGate = RegExp(
     r'MihonRuntimeFactory\s*\.\s*(isSupported|usesDesktopSidecar)|'
+    r'mihonFeature\s*\.\s*(?:orNull|required)\s*\??\s*\.\s*hostSupported|'
     r'isLnReaderRuntimeSupported|_lnReaderRuntimeSupported',
   );
 
@@ -36,7 +37,7 @@ void main() {
       3,
       '唯一组合处（含私有 LNReader 门的定义）',
     ),
-    'media/manga/library/online_manga_runtime_adapter.dart': (
+    'media/manga/mihon/mihon_library_adapter.dart': (
       1,
       'Mihon 宿主适配器陈述「本平台能不能自己造运行时」（预置上下文时不适用）',
     ),
@@ -44,9 +45,9 @@ void main() {
       3,
       '宿主内部：桌面 sidecar 的退出关停 / 安装与卸载走 sidecar 重启的分支',
     ),
-    'models/online_sources_host.dart': (
-      2,
-      '工厂装配：没有宿主时不造共享运行时；桌面 sidecar 登记退出关停（F7 第二轮从 AppModel 拆出）',
+    'restricted/full/mihon_install.dart': (
+      3,
+      'MihonFeature 的实现：报告有没有宿主 / 装 Cloudflare 解题 / 共享运行时要不要退出关停',
     ),
   };
 

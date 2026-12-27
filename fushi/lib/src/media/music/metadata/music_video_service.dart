@@ -22,6 +22,7 @@ import 'package:fushi_engine/media/music/host/engine_music_library_host.dart'
     show MusicHostVideoMatcher;
 import 'package:fushi_engine/sync/remote_music_dto.dart'
     show RemoteMusicVideoCandidate, RemoteMusicVideoCandidateSource;
+import 'package:fushi_engine/media/video/youtube_search.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;

@@ -34,19 +34,11 @@ void main() {
   group('制卡侧 pitch 字段用 <ul>（BUG-2151）', () {
     final String src = File('assets/popup/popup.js').readAsStringSync();
 
-    /// 取顶层函数体：`function <name>(` 到下一个列首 `}`。用 [maskJsComments] 而不是
-    /// [maskComments]——后者不认模板串/正则，扫 JS 会把内容吃错。
-    String functionBody(String name) {
-      final int start = src.indexOf('function $name(');
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: 'popup.js 缺少 function $name',
-      );
-      final int end = src.indexOf('\n}', start);
-      expect(end, greaterThan(start), reason: '$name 函数体未闭合？');
-      return maskJsComments(src.substring(start, end + 2));
-    }
+    /// 按花括号配平取顶层函数体。用 [maskJsComments] 而不是 [maskComments]——
+    /// 后者不认模板串/正则，扫 JS 会把内容吃错。
+    String functionBody(String name) => maskJsComments(
+      methodBody(src, 'function $name(', lexicon: SourceLexicon.js),
+    );
 
     for (final String name in <String>[
       'constructPitchPositionHtml',
@@ -95,26 +87,12 @@ void main() {
   group('Lapis CSS：#pitch-tags 的列表与尺寸契约', () {
     /// 把 CSS 切成 `(选择器, 声明块)` 对。够用：Lapis CSS 里 `#pitch-tags` 相关规则
     /// 都是平铺的，没有嵌套 at-rule 包着它们。
-    List<List<String>> rules(String css) {
-      final List<List<String>> out = <List<String>>[];
-      int cursor = 0;
-      while (true) {
-        final int open = css.indexOf('{', cursor);
-        if (open < 0) {
-          break;
-        }
-        final int close = css.indexOf('}', open);
-        if (close < 0) {
-          break;
-        }
-        out.add(<String>[
-          css.substring(cursor, open).trim(),
-          css.substring(open + 1, close),
-        ]);
-        cursor = close + 1;
-      }
-      return out;
-    }
+    List<List<String>> rules(String css) => <List<String>>[
+      for (final RegExpMatch m in RegExp(
+        r'([^{}]+)\{([^{}]*)\}',
+      ).allMatches(css))
+        <String>[m.group(1)!.trim(), m.group(2)!],
+    ];
 
     // 断言目标必须是 `template.css`（= vendored `css` + `fushiCssOverride`），
     // 不是裸的 `css`：Fushi 的 delta 按 lapis_note_type.dart 文件头的规矩只能写在

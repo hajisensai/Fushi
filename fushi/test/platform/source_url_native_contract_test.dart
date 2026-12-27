@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:xml/xml.dart';
 
 import 'package:fushi/src/anki/ankimobile_repository.dart'
@@ -11,6 +11,8 @@ import 'package:fushi/src/platform/incoming_fushi_link.dart';
 import 'package:fushi/src/platform/source_url_channel.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
+
+import '../helpers/source_guard.dart';
 
 /// 每类外部链接一条真实样例（由各自的生成端 / 解析器的格式造出）。switch 穷尽
 /// [FushiIncomingLinkKind]：新增一类链接不补样例就编不过，host 也就逃不出下面的对齐。
@@ -251,13 +253,8 @@ void main() {
       // The redundant marker tag is gone: no tag query, no tag emission.
       expect(handler, isNot(contains('fushi_source_')));
       expect(handler, isNot(contains('findNotesBySourceMarker')));
-      final int start = handler.indexOf(
-        'private List<Long> findNotesBySourceId(',
-      );
-      expect(start, greaterThan(-1));
-      final String body = handler.substring(
-        start,
-        handler.indexOf('private boolean openNote(', start),
+      final String body = maskComments(
+        methodBody(handler, 'private List<Long> findNotesBySourceId('),
       );
       final String uris = File(
         'android/app/src/main/java/app/fushi/reader/AnkiUris.java',

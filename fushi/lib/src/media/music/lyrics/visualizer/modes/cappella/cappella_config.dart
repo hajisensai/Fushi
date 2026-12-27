@@ -73,6 +73,9 @@ const double kCappellaPanelMaxWidth = 896;
 /// 底部给共享字幕 / 播放栏让出的高度与顶部留白的总和（folia `viewportHeight - 240`）。
 const double kCappellaReservedHeight = 240;
 
+/// 最少留两条消息时，两条合起来也不能超过「视口高 − 这个值」（顶部留白的上限）。
+const double kCappellaFitMargin = 80;
+
 /// 时间戳字号与不透明度。
 const double kCappellaTimestampFontSize = 11;
 

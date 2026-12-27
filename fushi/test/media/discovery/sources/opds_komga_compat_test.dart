@@ -17,10 +17,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
-import 'package:fushi/src/media/discovery/sources/opds/opds_atom_parser.dart';
-import 'package:fushi/src/media/discovery/sources/opds/opds_feed.dart';
-import 'package:fushi/src/media/discovery/sources/opds/opds_json_parser.dart';
-import 'package:fushi/src/media/discovery/sources/opds_discovery_source.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds/opds_atom_parser.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds/opds_feed.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds/opds_json_parser.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds_discovery_source.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 

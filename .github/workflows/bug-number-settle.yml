@@ -10,7 +10,9 @@
 # origin/develop。并发分支各自取到同一个号是常态；它们先后合进 develop 后，这里在
 # **最新的 develop 尖端**上跑 `bug.dart settle`：每组同号文件里最早进入 develop 首父链
 # （`git log --first-parent --diff-filter=A`）的那份保留原号，其余依次改到下一个空号
-# （文件名 / 正文 H2 / 它进入 develop 那次合并改动里的引用一起改，范围外文件断言一字未变），
+# （文件名 / 正文 H2 / 归它的引用一起改，其余引用断言一字未变）；同一个集成合并一次带进来的
+# 几份，沿合并往里看各自分支的先后，引用按写下那一行的提交归属（tool/bug_history.dart）。
+# 有的组判不出来时别的组照收、照提交，末尾再判红并列出剩下的（settle 退出码 3）。
 # 再重建 docs/BUGS.md 索引并 `check --index`（索引与 docs/bugs/ 逐字同步——这是 develop 上的
 # 索引一致性检查；PR 上不查，PR 的索引区按设计停在分叉点）。旧流程留下、改过索引区的 PR
 # 合进来后留下的乱序 / 重复行也在这里一并理顺。
@@ -41,6 +43,7 @@ on:
       - 'docs/bugs/**'
       - 'docs/BUGS.md'
       - 'tool/bug.dart'
+      - 'tool/bug_history.dart'
 
 permissions:
   contents: read
@@ -100,15 +103,18 @@ jobs:
             git clean --quiet -fd
             # --scan：新号同时避开其它在飞分支上已占的号，少一轮连环改号。
             # HEAD 就在 origin/develop 上：settle 收口撞号后重建索引并 check --index（不同步退非 0）。
-            dart tool/bug.dart settle --base origin/develop --scan
+            # 3 = 能收的都收了、还剩判不出归属的几组：照样提交推送，最后以 3 结束让人来看。
+            left=0
+            dart tool/bug.dart settle --base origin/develop --scan || left=$?
+            if [ "$left" -ne 0 ] && [ "$left" -ne 3 ]; then exit "$left"; fi
             if [ -z "$(git status --porcelain)" ]; then
-              echo "没有撞号，索引已同步"
-              exit 0
+              echo "没有可提交的改动"
+              exit "$left"
             fi
             git add -A
             git commit --quiet -m "chore(bugs): settle BUG numbers and rebuild index on $(git rev-parse --short=9 origin/develop) [skip ci]"
             if git push "$remote" HEAD:refs/heads/develop; then
-              exit 0
+              exit "$left"
             fi
             echo "::notice::第 ${attempt} 次推送被拒：develop 在收口期间前进了，丢弃本轮结果，按新尖端整轮重算"
           done

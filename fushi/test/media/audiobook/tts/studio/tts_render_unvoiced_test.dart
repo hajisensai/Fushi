@@ -138,27 +138,7 @@ void main() {
     });
   });
 
-  group('placeholder durations', () {
-    test('voiced keep measured time, placeholders get the estimate', () {
-      final List<int> durations = ttsChapterDurationsWithPlaceholders(
-        placeholder: const <bool>[false, true, false],
-        voicedDurationsMs: const <int>[1200, 900],
-        texts: const <String>['a', 'あいうえお', 'b'],
-      );
-      expect(durations, <int>[1200, estimatePlaceholderMs('あいうえお'), 900]);
-    });
-
-    test('mismatched mask is a programming error', () {
-      expect(
-        () => ttsChapterDurationsWithPlaceholders(
-          placeholder: const <bool>[true],
-          voicedDurationsMs: const <int>[100],
-          texts: const <String>['a'],
-        ),
-        throwsArgumentError,
-      );
-    });
-
+  group('placeholder keys', () {
     test('placeholder keys never match the expected chapter keys', () {
       const TtsChapterManifest manifest = TtsChapterManifest(
         section: 1,
@@ -363,17 +343,6 @@ void main() {
           gapsMs: const <int>[0, 0, 0, 0, 0],
         ),
         isTrue,
-      );
-    });
-
-    test('停顿长度按占位估算（纯标点 = 最短 0.8 秒）', () {
-      expect(
-        ttsChapterDurationsWithPlaceholders(
-          placeholder: const <bool>[false, true],
-          voicedDurationsMs: const <int>[1200],
-          texts: const <String>['あいう', '「！」'],
-        ),
-        <int>[1200, 800],
       );
     });
   });

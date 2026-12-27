@@ -3,6 +3,8 @@
 //
 // 段排在 `d2/paths` 之后，种子直接写 `StoredPath` 文本（行用原始 SQL 插，不依赖列的运行期
 // 类型）。
+import 'dart:convert';
+
 import 'package:drift/drift.dart' show GeneratedColumn, QueryRow, Variable;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -225,7 +227,10 @@ void main() {
       's1',
       audioRoot: 'fushi-root://documents/audiobooks/s1',
       audioPaths:
-          '["fushi-root://documents/audiobooks/s1/01.mp3",'
+          '["fushi-root://documents/${_home('s1')}/01.mp3",'
+          '"fushi-root://documents/audiobooks/s1/rev-hmrw3k9x2a-0/01.mp3",'
+          '"fushi-root://documents/audiobooks/s1/rev-hmrw3k9x2a-0/02.mp3",'
+          '"fushi-root://documents/audiobooks/s1/users.mp3",'
           '"fushi-src://3/book/02.mp3"]',
     );
 
@@ -238,6 +243,11 @@ void main() {
     expect(details['d3/video_books']!['outsideArea'], 1);
     expect(details['d3/video_books']!['refsAdded'], 3);
     expect(details['d3/srt_books/persist_dir']!['refsAdded'], 1);
+    expect(
+      details['d3/srt_books']!['outsideArea'],
+      2,
+      reason: '证明不了归 Fushi 的 audio_root 与音频只计数（BUG-6440）',
+    );
     expect(await _files(db), <Map<String, Object?>>[
       <String, Object?>{
         'root_id': 'documents',
@@ -249,17 +259,17 @@ void main() {
       },
       <String, Object?>{
         'root_id': 'documents',
-        'rel_path': 'audiobooks/s1',
+        'rel_path': '${_home('s1')}/01.mp3',
         'area_id': 'audiobooks',
-        'is_dir': 1,
+        'is_dir': 0,
         'state': 'live',
         'bytes': null,
       },
       <String, Object?>{
         'root_id': 'documents',
-        'rel_path': 'audiobooks/s1/01.mp3',
+        'rel_path': 'audiobooks/s1/rev-hmrw3k9x2a-0',
         'area_id': 'audiobooks',
-        'is_dir': 0,
+        'is_dir': 1,
         'state': 'live',
         'bytes': null,
       },
@@ -282,8 +292,8 @@ void main() {
     ]);
     expect(await _refs(db), <String>[
       'srt_book_persist_dir:1->documents/${_home('s1')}',
-      'srt_book:1->documents/audiobooks/s1',
-      'srt_book:1->documents/audiobooks/s1/01.mp3',
+      'srt_book:1->documents/${_home('s1')}/01.mp3',
+      'srt_book:1->documents/audiobooks/s1/rev-hmrw3k9x2a-0',
       'video_book:v1->support/video_covers/a.jpg',
       'video_book:v2->support/video_covers/a.jpg',
       'video_book:v2->support/video_subtitles/v2.ja.srt',
@@ -389,22 +399,22 @@ void main() {
       db,
       's1',
       audioPaths:
-          '["fushi-root://documents/audiobooks/s1/01.mp3",'
-          '"fushi-root://documents/audiobooks/s1/02.mp3"]',
+          '["fushi-root://documents/${_home('s1')}/01.mp3",'
+          '"fushi-root://documents/${_home('s1')}/02.mp3"]',
     );
     await ledger.syncAll();
     // 两个音频 + 按 uid 派生的持久目录（BUG-5825）。
     expect(await _refs(db), hasLength(3));
     await db.customStatement(
       'UPDATE srt_books SET audio_paths_json = '
-      '\'["fushi-root://documents/audiobooks/s1/02.mp3"]\' '
-      "WHERE uid = 's1'",
+      "? WHERE uid = 's1'",
+      <Object>['["fushi-root://documents/${_home('s1')}/02.mp3"]'],
     );
     expect(await _refs(db), <String>[
       'srt_book_persist_dir:1->documents/${_home('s1')}',
-      'srt_book:1->documents/audiobooks/s1/02.mp3',
+      'srt_book:1->documents/${_home('s1')}/02.mp3',
     ]);
-    expect(await _state(db, 'audiobooks/s1/01.mp3'), 'pending_delete');
+    expect(await _state(db, '${_home('s1')}/01.mp3'), 'pending_delete');
   });
 
   test('全表重建：不在表里的属主的残留引用释放；无引用的 live 行置待删', () async {
@@ -473,6 +483,58 @@ void main() {
       ]),
       <ManagedFileKey>{cover, dir},
     );
+  });
+
+  group('回收前权威核对：目录里面的值写成根外路径', () {
+    // 根名里的 emoji：按长度截前缀会因 Dart（UTF-16）与 SQLite（码点）计长不同而认不出。
+    for (final (String style, String root, String external)
+        in <(String, String, String)>[
+          ('Windows', r'D:\lib\docs', r'D:\lib\docs\audiobooks\X\01.mp3'),
+          ('POSIX', '/lib/docs', '/lib/docs/audiobooks/X/01.mp3'),
+          (
+            'Windows + emoji',
+            'D:\\\u{1F4DA}\\docs',
+            'D:\\\u{1F4DA}\\docs\\audiobooks\\X\\01.mp3',
+          ),
+        ]) {
+      for (final bool json in <bool>[false, true]) {
+        test('$style，${json ? 'JSON 列' : '整值列'}', () async {
+          rootRegistry.registerRoots(
+            StorageRootTable(<StorageRootId, String>{
+              StorageRootId.documents: root,
+            }, managedAreas: _areas),
+          );
+          addTearDown(rootRegistry.reset);
+          final String value = ExternalPath(external).encode();
+          await _srt(
+            db,
+            'x',
+            audioPaths: json ? jsonEncode(<String>[value]) : null,
+          );
+          if (!json) {
+            await db.customStatement(
+              'UPDATE srt_books SET srt_path = ?',
+              <Object>[value],
+            );
+          }
+          const ManagedFileKey dir = ManagedFileKey(
+            StorageRootId.documents,
+            'audiobooks/X',
+          );
+          const ManagedFileKey sibling = ManagedFileKey(
+            StorageRootId.documents,
+            'audiobooks/X/0',
+          );
+          expect(
+            await ledger.referencedAnywhere(<(ManagedFileKey, bool)>[
+              (dir, true),
+              (sibling, true),
+            ]),
+            <ManagedFileKey>{dir},
+          );
+        });
+      }
+    }
   });
 
   group('待分类队列（属主写入的同一事务里入队）', () {
@@ -934,12 +996,21 @@ void main() {
     await ledger.drainIntake();
     expect(
       await ledger.discard(
-        RootedPath(StorageRootId.documents, 'audiobooks/orphan'),
+        RootedPath(StorageRootId.documents, _home('orphan')),
         isDir: true,
       ),
       isTrue,
     );
-    expect(await _state(db, 'audiobooks/orphan'), 'pending_delete');
+    expect(await _state(db, _home('orphan')), 'pending_delete');
+    expect(
+      await ledger.discard(
+        RootedPath(StorageRootId.documents, 'audiobooks/users'),
+        isDir: true,
+      ),
+      isTrue,
+      reason: '证明不了归 Fushi：留着，也不让调用方自己删',
+    );
+    expect(await _state(db, 'audiobooks/users'), isNull);
     expect(
       await ledger.discard(
         RootedPath(StorageRootId.documents, _home('B')),

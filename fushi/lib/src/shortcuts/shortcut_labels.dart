@@ -202,6 +202,8 @@ extension ShortcutActionLabel on ShortcutAction {
         return t.shortcut_action_video_toggle_subtitle_list;
       case ShortcutAction.videoSearchSubtitleList:
         return t.shortcut_action_video_search_subtitle_list;
+      case ShortcutAction.videoOpenSubtitleBrowser:
+        return t.shortcut_action_video_open_subtitle_browser;
       case ShortcutAction.videoToggleImmersiveLock:
         return t.shortcut_action_video_toggle_immersive_lock;
       case ShortcutAction.videoToggleSubtitleBlur:
@@ -404,6 +406,14 @@ extension ShortcutActionLabel on ShortcutAction {
         return t.shortcut_action_popup_toggle_toc;
       case ShortcutAction.popupOpenFind:
         return t.shortcut_action_popup_open_find;
+      case ShortcutAction.popupPrevDictionary:
+        return t.shortcut_action_popup_prev_dictionary;
+      case ShortcutAction.popupNextDictionary:
+        return t.shortcut_action_popup_next_dictionary;
+      case ShortcutAction.popupScrollTop:
+        return t.shortcut_action_popup_scroll_top;
+      case ShortcutAction.popupScrollBottom:
+        return t.shortcut_action_popup_scroll_bottom;
       case ShortcutAction.controllerLookupCursorLeft:
         return t.shortcut_action_controller_lookup_cursor_left;
       case ShortcutAction.controllerLookupCursorRight:
@@ -629,6 +639,8 @@ extension ShortcutActionIcon on ShortcutAction {
         return FushiIcons.listView;
       case ShortcutAction.videoSearchSubtitleList:
         return FushiIcons.search;
+      case ShortcutAction.videoOpenSubtitleBrowser:
+        return FushiIcons.subtitles;
       case ShortcutAction.videoToggleSubtitleBlur:
         return FushiIcons.blur;
       case ShortcutAction.videoCycleSubtitleObscure:

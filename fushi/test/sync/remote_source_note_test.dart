@@ -60,12 +60,16 @@ class _Service
     return <String, String>{'Sentence': payload.sentence};
   }
 
+  bool? patchedNsfw;
+
   @override
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   }) async {
     patch = fields;
+    patchedNsfw = nsfwCover;
   }
 
   @override
@@ -236,6 +240,27 @@ void main() {
       () => decoded.fields['Sentence'] = 'changed',
       throwsUnsupportedError,
     );
+  });
+
+  test('patch 带上 NSFW 标记；老客户端不带键按 false', () async {
+    final _Service service = _Service();
+    Map<String, dynamic> body({required bool nsfw}) => <String, dynamic>{
+      'original': encodeRemoteSourceNote(original),
+      'fields': <String, String>{'Sentence': 'new'},
+      if (nsfw) 'nsfwCover': true,
+    };
+    await buildSourceNoteResponse(
+      '/api/anki/source/patch',
+      body(nsfw: true),
+      mining: service,
+    );
+    expect(service.patchedNsfw, isTrue);
+    await buildSourceNoteResponse(
+      '/api/anki/source/patch',
+      body(nsfw: false),
+      mining: service,
+    );
+    expect(service.patchedNsfw, isFalse);
   });
 
   test('prepare rechecks existence and never creates a new note', () async {

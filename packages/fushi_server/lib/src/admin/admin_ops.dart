@@ -53,9 +53,12 @@ import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
+import 'package:fushi_server/src/config/server_config.dart'
+    show isRootedServerPath;
 import 'package:fushi_server/src/dictionary_host.dart'
     show ServerDictionaryHost;
 import 'package:fushi_server/src/server_srs.dart';
+import 'package:path/path.dart' as p;
 
 export 'package:fushi_server/src/admin/admin_endpoints.dart'
     show ServerOps, kServerAgentSettingKeys, kServerOpConfirmGate;
@@ -341,6 +344,11 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
         'libraries.id',
         'libraries.path',
         'libraries.kind',
+        'libraries.enabled',
+      },
+      // 加 enabled 之前记下的凭据只有前三个字段，照样能撤销。
+      affectedFields: (Map<String, Object?> payload) => <String>{
+        for (final String key in payload.keys) 'libraries.$key',
       },
       aroundRun: _captureConfig,
       capture: (OpArgs call) async {
@@ -355,6 +363,7 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
           'id': lib['id'],
           'path': lib['path'],
           'kind': lib['kind'],
+          'enabled': lib['enabled'],
         };
       },
       record: (OpArgs call, Map<String, Object?> before, Object? result) =>
@@ -371,6 +380,11 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
           body: <String, Object?>{
             for (final String field in fields)
               field.split('.').last: payload[field.split('.').last],
+            // 手写在 yaml 里的相对库根：按服务端工作目录加回（一直就是这么解析的），新增入口只收绝对路径。
+            if (payload['path'] case final String path
+                when fields.contains('libraries.path') &&
+                    !isRootedServerPath(path))
+              'path': p.absolute(path),
           },
         );
         return const OpUndoOutcome.done();

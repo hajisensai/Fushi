@@ -2951,3 +2951,33 @@ fn a_purge_of_the_rebuilt_note_reaches_the_kept_library_that_never_merged_it() {
         "{row}"
     );
 }
+
+/// 查词的原句是本机附表、不在集合内容里：换到重建的那一份时跟着查词过去。
+#[test]
+fn lookup_sentences_follow_the_switch() {
+    let a = device("rbctx");
+    run(
+        a.h,
+        "lookup_record",
+        T1 + 2,
+        json!({"event": {"id": "0193a1b2-0000-7000-8000-0000000000e7", "at": T1 + 1, "headword": "語", "reading": "ご",
+            "keySrc": "local", "source": "reader", "dwellMs": 900, "cardId": null, "candidates": [],
+            "context": {"sentence": "語を学ぶ", "offset": 0, "shownMs": null}}}),
+    );
+    let v = begin_ok(a.h, T1 + 7);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 8);
+    switch_ok(a.h, T1 + 9, &v["digest"]);
+    let read = run(
+        a.h,
+        "lookup_read",
+        T1 + 10,
+        json!({"headword": "語", "context": true}),
+    );
+    let kept = read["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["context"]["sentence"] == json!("語を学ぶ"));
+    assert!(kept, "{read}");
+}

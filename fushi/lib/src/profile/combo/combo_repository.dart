@@ -79,14 +79,22 @@ class ComboRepository {
     this._db, {
     required ComboLiveSettingsReader liveSettings,
     required Future<int> Function() activeProfileId,
+    Future<Map<SettingKey, String>> Function(Map<SettingKey, String> rows)?
+    normalizeStored,
     SettingsTree? tree,
   }) : _liveSettings = liveSettings,
+       _normalizeStored = normalizeStored,
        _activeProfileId = activeProfileId,
        tree = tree ?? fushiSettingsTree;
 
   final FushiDatabase _db;
   final ComboLiveSettingsReader _liveSettings;
   final Future<int> Function() _activeProfileId;
+
+  /// 读出来的行对到活设置此刻的口径（`ProfileKeys.reconcileStoredAnkiIds`）：库里的值与活偏好
+  /// 的每一次比较都从 [rowsOf] 取，在这一处对过，哪条比较都不会把口径差当成改动。
+  final Future<Map<SettingKey, String>> Function(Map<SettingKey, String> rows)?
+  _normalizeStored;
   final SettingsTree tree;
 
   /// [profileId] 的全部 `profile_settings` 行（只按 [categories] 过滤，null = 全部）。
@@ -110,7 +118,11 @@ class ComboRepository {
       }
       (identical(k, raw) ? modern : legacy)[k] = row.value;
     }
-    return <SettingKey, String>{...legacy, ...modern};
+    final Map<SettingKey, String> rows = <SettingKey, String>{
+      ...legacy,
+      ...modern,
+    };
+    return await _normalizeStored?.call(rows) ?? rows;
   }
 
   /// 默认组合（有 `combo/role = default` 行的那份）的 id；还没迁移成组合格式（全是存量整份

@@ -12,7 +12,10 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// Every Dart source under tool/, path (with `/`) -> text.
 Map<String, String> _toolSources() => <String, String>{
@@ -152,5 +155,35 @@ void main() {
         reason: '$start outside withHeavyWorktreeForRun in sched_dist_job',
       );
     }
+    // Any other start is in a checkout of its own, held for it
+    // (sched_local_checkouts.dart); SchedLocalCheckouts gives that out under
+    // its lock.
+    expect(
+      <String?>{
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(
+          DartSource(job).unit,
+        ))
+          if (call.methodName.name == 'start' &&
+              call.argumentList.toSource() == '(r)')
+            call.target?.toSource(),
+      },
+      <String>{'local', 'at.executor'},
+    );
+    expect(
+      job,
+      matches(
+        RegExp(r'at\.executor\.start\([\s\S]{0,80}at\.checkout\.release\('),
+      ),
+    );
+    // And one line decides which test jobs may.
+    expect(
+      job,
+      contains(
+        RegExp(
+          r'final bool apart =\s+src != null &&\s+!spec\.itest &&'
+          r'[\s\S]*?!spec\.worktreeOnly &&',
+        ),
+      ),
+    );
   });
 }

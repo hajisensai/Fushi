@@ -1,7 +1,7 @@
+import 'package:fushi/src/restricted/downloads_ops_feature.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/ops/ctl_settings_body_anki.dart';
 import 'package:fushi/src/ops/ctl_settings_body_anki_sync.dart';
-import 'package:fushi/src/ops/ctl_settings_body_downloads.dart';
 import 'package:fushi/src/ops/ctl_settings_body_music_effects.dart';
 import 'package:fushi/src/ops/ctl_settings_body_video_providers.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -48,7 +48,7 @@ class CtlBodyPage {
 List<CtlBodyPage> buildCtlBodyPages() => <CtlBodyPage>[
   ...buildCtlAnkiBodyPages(),
   ...buildCtlAnkiSyncBodyPages(),
-  ...buildCtlDownloadsBodyPages(),
+  ...?downloadsOpsFeature.orNull?.settingsBodyPages(),
   ...buildCtlVideoProvidersBodyPages(),
   ...buildCtlMusicEffectsBodyPages(),
 ];

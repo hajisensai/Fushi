@@ -10,14 +10,19 @@ import 'package:fushi_cli/cli_output.dart' show kExitUnavailable;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart'
     show kFushiDictsLibEnv;
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/commands/import_commands.dart';
+import 'package:fushi_server/src/config/server_config.dart';
+import 'package:fushi_server/src/serve_stop_deadline.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
+import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'command_harness.dart';
 import 'support/built_cli.dart';
+import 'support/poll_until.dart';
 
 void main() {
   late Directory build;
@@ -283,4 +288,125 @@ void main() {
     }
     expect(await runFushiServerCli(cli(<String>['status'])), 0);
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  // 输出管道的对端一开始就关掉，等同重定向到写满的盘：每一行都写失败。
+  test(
+    'stdout / stderr 写不进去：serve 照常应答，收到停机信号正常退 0',
+    () async {
+      final CommandHarness h = await harness();
+      final String exe = await installFushiServerCli(
+        await template,
+        p.join(h.tmp.path, 'cli'),
+      );
+      await _useFreePorts(h);
+      final File code = File(p.join(h.tmp.path, 'code'));
+      final Future<ProcessResult> shell = Process.run('/bin/sh', <String>[
+        '-c',
+        r'{ "$0" -c "$1" serve --no-scan; echo $? > "$2"; } 2>&1 | true',
+        exe,
+        h.configFile.path,
+        code.path,
+      ]);
+      final int pid = await _untilServing(
+        h,
+        failed: () => code.existsSync() ? code.readAsStringSync() : null,
+      );
+      addTearDown(() {
+        if (!code.existsSync()) Process.killPid(pid, ProcessSignal.sigkill);
+      });
+      Process.killPid(pid);
+      await shell.timeout(const Duration(minutes: 1));
+      expect(code.readAsStringSync().trim(), '0');
+    },
+    testOn: '!windows',
+    timeout: const Timeout(Duration(minutes: 10)),
+  );
+
+  // 翻阅键表换成没人写的命名管道：启动后的补写打开它就再不返回，停机又要等补写做完。
+  test(
+    '停机卡住：serve 到总时限强退，退出码不变',
+    () async {
+      final CommandHarness h = await dictHarness();
+      final String exe = await installFushiServerCli(
+        await template,
+        p.join(h.tmp.path, 'cli'),
+      );
+      final File dsl = File(p.join(h.tmp.path, 'Stuck.dsl'))
+        ..writeAsStringSync('#NAME "Stuck"\n\nword\n\t[m1]meaning[/m]\n');
+      final ProcessResult added = await dict(h, exe, <String>['add', dsl.path]);
+      expect(added.exitCode, 0, reason: '${added.stderr}');
+      final File index = File(
+        p.join(
+          h.dataDir,
+          'documents',
+          'dictionaryResources',
+          'Stuck',
+          'headwords.index',
+        ),
+      )..deleteSync();
+      expect(Process.runSync('mkfifo', <String>[index.path]).exitCode, 0);
+      await _useFreePorts(h);
+      final Process serve = await Process.start(
+        exe,
+        <String>['-c', h.configFile.path, 'serve', '--no-scan'],
+        environment: <String, String>{kServeStopDeadlineOverrideEnv: '500'},
+      );
+      addTearDown(() => serve.kill(ProcessSignal.sigkill));
+      final Future<String> err = serve.stderr.transform(utf8.decoder).join();
+      unawaited(serve.stdout.drain<void>());
+      await _untilServing(h, failed: () => null);
+      serve.kill();
+      expect(
+        await serve.exitCode.timeout(const Duration(seconds: 30)),
+        0,
+        reason: await err,
+      );
+      expect(await err, contains('forcing exit'));
+    },
+    testOn: '!windows',
+    timeout: const Timeout(Duration(minutes: 10)),
+  );
+}
+
+/// 互联端口随系统挑，WebUI 换到一个空闲端口（0 是关掉，不能随系统挑）。
+Future<void> _useFreePorts(CommandHarness h) async {
+  final ServerSocket probe = await ServerSocket.bind(
+    InternetAddress.loopbackIPv4,
+    0,
+  );
+  final int admin = probe.port;
+  await probe.close();
+  final ServerConfig config = await ServerConfig.load(h.configFile);
+  await config.copyWith(port: 0, adminPort: admin).save(h.configFile);
+}
+
+/// 等 serve 起好、能应答 WebUI；返回它的 pid。[failed] 给出提前退出的原因时直接判失败。
+///
+/// 停机信号要在锁文件写上 WebUI 地址之后才有人接，所以先等地址、再走一个来回。
+Future<int> _untilServing(
+  CommandHarness h, {
+  required String? Function() failed,
+}) async {
+  final File holder = File(ServerStorageArea.lockHolder.pathUnder(h.dataDir));
+  ServerLockHolder? serve;
+  await pollUntil(
+    () async {
+      if (failed() case final String reason) fail('serve 提前退出：$reason');
+      serve = await ServerDataLock.readHolder(holder);
+      return serve?.admin != null;
+    },
+    reason: 'serve 起好 WebUI',
+    interval: const Duration(milliseconds: 200),
+  );
+  final HttpClient client = HttpClient()
+    ..badCertificateCallback = (_, _, _) => true;
+  try {
+    final HttpClientRequest request = await client.getUrl(
+      Uri.parse(serve!.admin!),
+    );
+    await (await request.close()).drain<void>();
+  } finally {
+    client.close(force: true);
+  }
+  return serve!.pid!;
 }

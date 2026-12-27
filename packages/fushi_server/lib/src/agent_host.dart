@@ -27,7 +27,6 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
-import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
     show HostDownloadHost;
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart'

@@ -9,6 +9,9 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+/// 图上一块整像素矩形，左上角 (x, y)。
+typedef OcrCropBounds = ({int x, int y, int width, int height});
+
 /// 一张已在内存里的**不透明** RGBA 图（行优先、紧排，`width * height * 4` 字节，alpha
 /// 恒 255）：给已经拿到像素的调用方（视频暂停 OCR 的播放器截帧、字幕位图）直接交给 OCR
 /// 引擎，不经 PNG / JPEG 编码、落盘与再解码。

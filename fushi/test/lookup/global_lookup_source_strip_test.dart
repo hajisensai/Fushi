@@ -139,6 +139,9 @@ class _LookupAppModelPrefs extends PreferencesRepository {
   bool get showExpressionTags => false;
 
   @override
+  bool get popupNavButtons => true;
+
+  @override
   bool get collapseDictionaries => false;
 
   @override

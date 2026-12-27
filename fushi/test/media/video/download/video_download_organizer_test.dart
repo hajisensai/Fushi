@@ -1,9 +1,10 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/library/release_file_roles.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_organizer.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:path/path.dart' as p;
 
 /// 本机侧根目录，按**当前平台**给。
@@ -13,9 +14,7 @@ import 'package:path/path.dart' as p;
 /// Linux CI 上它不是绝对路径，`p.absolute` 会给它前置 CWD 变成
 /// `/…/cwd/C:\Media\Downloads`，拼出来的结果与期望值必然不等——「本机 Windows 绿、
 /// CI 必红」。本机路径按平台原生给才是这个类的真实用法，所以修的是用例的平台假设。
-final String _localRoot = Platform.isWindows
-    ? r'C:\Media\Downloads'
-    : '/Media/Downloads';
+final String _localRoot = p.join(p.rootPrefix(p.current), 'Media', 'Downloads');
 
 void main() {
   group('非法字符替身：新任务全角，旧任务沿用 _（ZDYNkAP3Ln）', () {

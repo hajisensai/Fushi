@@ -40,7 +40,7 @@ void main() {
   test(
     'main.dart routes every external lookup through queueExternalLookup',
     () {
-      final String source = File('lib/main.dart').readAsStringSync();
+      final String source = File('lib/app_main.dart').readAsStringSync();
       expect(
         RegExp(
           r'DesktopLookupService\.instance\.triggerLookup\(',

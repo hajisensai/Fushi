@@ -23,6 +23,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/glass_unwrap.dart';
@@ -96,6 +97,15 @@ class _LoginAdapter extends _FakeAdapter implements OnlineMangaLoginCapable {
     OnlineMangaLibraryEntry entry,
     OnlineMangaChapter chapter,
   ) => loginUnlocksChapters ? loginTarget(entry) : null;
+
+  @override
+  Future<bool> logIn(BuildContext context, OnlineMangaLoginTarget target) =>
+      openMihonWebLogin(
+        context,
+        runtime: target.runtime,
+        sourceName: target.sourceName,
+        baseUrl: target.baseUrl,
+      );
 }
 
 class _BrowserCookieRuntime implements BrowserCookieMihonRuntime {}

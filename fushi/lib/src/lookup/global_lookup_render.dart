@@ -252,7 +252,12 @@ class GlobalLookupEntriesStore {
     : fetchSupported = fetchSupported ?? globalLookupEntriesFetchSupported;
 
   /// 本进程的应用外宿主能否拦截 [urlPrefix] 取回：只有 Windows（见类注释）。
-  static bool get globalLookupEntriesFetchSupported => Platform.isWindows;
+  static bool get globalLookupEntriesFetchSupported =>
+      globalLookupEntriesFetchSupportedOn(Platform.operatingSystem);
+
+  /// [operatingSystem]（[Platform.operatingSystem] 的拼写）上的宿主能否拦截。
+  static bool globalLookupEntriesFetchSupportedOn(String operatingSystem) =>
+      operatingSystem == 'windows';
 
   /// 这个宿主的原生层能否接住 [urlPrefix] 地址；false 时 [register] 恒走字面量。
   final bool fetchSupported;

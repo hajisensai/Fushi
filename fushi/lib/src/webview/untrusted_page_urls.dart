@@ -4,7 +4,7 @@
 /// Fushi 去下载。不校验的话，页面可以往库里写任意条目、让 app 去拉本机 / 任意地址。
 library;
 
-import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart'
+import 'package:fushi/src/utils/net/local_host_guard.dart'
     show isLnReaderBlockedHost;
 
 /// 页面上报的 [reported] 地址只在与 WebView 自己报的 [webViewUrl]（导航回调给的，

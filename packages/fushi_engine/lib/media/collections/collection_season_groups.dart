@@ -4,6 +4,8 @@ import 'package:fushi_engine/media/video/bluray/bluray_episode.dart'
     show isBlurayEpisodePath;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
+import 'package:fushi_engine/media/video/disc/disc_release_set.dart'
+    show discVolumePosition;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 
 /// 合集内分季分组的**单一真相源**：键派生规则、多组判定、分节构建、按季重排。
@@ -60,14 +62,17 @@ String collectionGroupKeyForFilename(String filename) {
 /// 整条标题一律降为特典）同一判据。原盘成员路径里的数字是播放列表号，逐个派生解不出
 /// 集号，全落进 PV·特典组，正片与特典混排、特典占集号。
 ///
+/// 同一发布里只有一集、切不出集的那一卷（`Vol.1`，整条播放列表就是第 1 集）也是正片，
+/// 见 [_DiscEpisodeShape]。
+///
 /// 只看本批里的路径（纯函数，无 IO）：没有分集成员的盘、非原盘成员照旧逐个派生。
 /// 返回值与 [paths] 同序、同长。手动分栏 / 季集指定照样叠在它上面
 /// （[resolveCollectionSection]）。
 List<String> collectionGroupKeysForPaths(List<String> paths) {
-  final Set<String> splitDiscs = _splitDiscRoots(paths);
+  final _DiscEpisodeShape shape = _DiscEpisodeShape.of(paths);
   return <String>[
     for (final String path in paths)
-      switch (_splitDiscRole(path, splitDiscs)) {
+      switch (shape.roleOf(path)) {
         true => 's1',
         false => kCollectionExtrasGroupKey,
         null => collectionGroupKeyForFilename(path),
@@ -80,27 +85,61 @@ List<String> collectionGroupKeysForPaths(List<String> paths) {
 /// `discOrdinalEpisodeOverrides` 按合集顺序编号同一口径）；同盘特典、别的成员（用户
 /// 自己加进来的普通视频按文件名定号）为 null。返回值与 [paths] 同序、同长。
 List<int?> discEpisodeOrdinalsOf(List<String> paths) {
-  final Set<String> splitDiscs = _splitDiscRoots(paths);
+  final _DiscEpisodeShape shape = _DiscEpisodeShape.of(paths);
   int next = 0;
   return <int?>[
-    for (final String path in paths)
-      _splitDiscRole(path, splitDiscs) == true ? ++next : null,
+    for (final String path in paths) shape.roleOf(path) == true ? ++next : null,
   ];
 }
 
-/// [paths] 里带分集成员的盘根（小写、`/` 分隔）。
-Set<String> _splitDiscRoots(List<String> paths) => <String>{
-  for (final String path in paths)
-    if (isBlurayEpisodePath(path))
-      if (discRootForMemberPath(path) case final String root) _rootKey(root),
-};
+/// 一批成员路径里哪些盘是剧集盘。
+///
+/// - 切了集的盘：带分集成员（`00001.p03.mpls`）；
+/// - 单集卷：与某张切了集的盘同一发布目录、盘目录写着第几卷、本批里只有一条整条标题
+///   ——入库时 `isSingleEpisodeVolume` 并进来的那一卷，整条播放列表就是一集（BUG-6422）。
+class _DiscEpisodeShape {
+  _DiscEpisodeShape._(this._split, this._singles);
 
-/// [path] 在切了集的盘上时：分集 → true、整条标题 → false；否则 null。
-bool? _splitDiscRole(String path, Set<String> splitDiscs) {
-  if (splitDiscs.isEmpty) return null;
-  final String? root = discRootForMemberPath(path);
-  if (root == null || !splitDiscs.contains(_rootKey(root))) return null;
-  return isBlurayEpisodePath(path);
+  factory _DiscEpisodeShape.of(List<String> paths) {
+    final Map<String, String> rootByKey = <String, String>{};
+    final Map<String, int> members = <String, int>{};
+    final Set<String> split = <String>{};
+    for (final String path in paths) {
+      final String? root = discRootForMemberPath(path);
+      if (root == null) continue;
+      final String key = _rootKey(root);
+      rootByKey[key] = root;
+      members[key] = (members[key] ?? 0) + 1;
+      if (isBlurayEpisodePath(path)) split.add(key);
+    }
+    if (split.isEmpty) return _DiscEpisodeShape._(split, const <String>{});
+    final Set<String> releases = <String>{
+      for (final String key in split)
+        discVolumePosition(rootByKey[key]!).release,
+    };
+    return _DiscEpisodeShape._(split, <String>{
+      for (final MapEntry<String, String> entry in rootByKey.entries)
+        if (!split.contains(entry.key) && members[entry.key] == 1)
+          if (discVolumePosition(entry.value) case (
+            :final String release,
+            volume: int(),
+          ) when releases.contains(release))
+            entry.key,
+    });
+  }
+
+  final Set<String> _split;
+  final Set<String> _singles;
+
+  /// [path] 在剧集盘上时：一集 → true、切了集的盘上的整条标题 → false；否则 null。
+  bool? roleOf(String path) {
+    if (_split.isEmpty) return null;
+    final String? root = discRootForMemberPath(path);
+    if (root == null) return null;
+    final String key = _rootKey(root);
+    if (_singles.contains(key)) return true;
+    return _split.contains(key) ? isBlurayEpisodePath(path) : null;
+  }
 }
 
 String _rootKey(String root) => root.replaceAll(r'\', '/').toLowerCase();

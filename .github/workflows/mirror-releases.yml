@@ -80,6 +80,9 @@ jobs:
     if: ${{ (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      # success = 这一轮真的把包传上了 R2（跳过 / 容量不够 / 失败都不是）。
+      upload: ${{ steps.upload.outcome }}
     steps:
       - name: Checkout
         id: checkout
@@ -353,6 +356,7 @@ jobs:
           fi
 
       - name: Upload assets and commit ledger
+        id: upload
         if: ${{ success() && steps.capacity.outputs.allowed == 'true' }}
         env:
           FUSHI_CI_EFFECT: deploy
@@ -419,3 +423,20 @@ jobs:
                 "$MAX_ASSET_MB" "$(tr '\n' ' ' < oversize-assets.txt)"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # 包都在官网上了，才让官网的正式版更新清单指向它们。没镜像成就不动，官网继续给上一版。
+  official-manifest:
+    needs: mirror
+    if: ${{ needs.mirror.result == 'success' && needs.mirror.outputs.upload == 'success' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the official manifest publisher
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: notify
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref_name }}
+        run: gh workflow run publish-official-manifest.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f channel=stable

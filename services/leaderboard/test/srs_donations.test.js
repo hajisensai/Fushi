@@ -64,7 +64,7 @@ const donationBytes = (env) => env.DB.raw.prepare('SELECT donation_bytes FROM me
 const otherPools = (env) => env.DB.raw.prepare('SELECT bytes, video_bytes FROM media_usage').get();
 const row = (env, id) => env.DB.raw.prepare('SELECT * FROM srs_donations WHERE donor_id = ?').get(id);
 const withdrawal = (env, id) => env.DB.raw.prepare('SELECT * FROM srs_donation_withdrawals WHERE donor_id = ?').get(id);
-/** R2 里这个捐赠者某种侧文件的全部对象（每次上传一个新对象，迁移 0037）。 */
+/** R2 里这个捐赠者某种侧文件的全部对象（每次上传一个新对象，迁移 0036）。 */
 const sideObjects = (env, id, suffix) =>
   [...env.MEDIA.store.keys()].filter((k) => k.startsWith(`srs-donations/${id}.`) && k.endsWith(`.${suffix}`));
 /** 行上当前附加文件 / 内容文件对象的键。 */
@@ -464,7 +464,7 @@ function putContent(env, d, bytes, revlogUpdatedAt, opts = {}) {
 const adminContent = (env, path = '', opts = {}) =>
   call(env, 'GET', `/v1/admin/srs-donations/content${path}`, { headers: { ...basic, ...(opts.headers || {}) }, now: opts.now ?? NOW + 10 });
 
-describe('内容文件（迁移 0036）', () => {
+describe('内容文件（迁移 0035）', () => {
   it('对齐 .revlog 上传：存第三个对象、状态带 content*、占池；feed 清单与下载都不认它', async () => {
     const env = makeEnv();
     const d = donor(200);
@@ -671,7 +671,7 @@ function holdSidePut(env, suffix) {
   return { written: writtenP, release: () => release() };
 }
 
-describe('内容文件与撤回交错（迁移 0037）', () => {
+describe('内容文件与撤回交错（迁移 0036）', () => {
   const del = (env, d, now) => call(env, 'DELETE', `/v1/srs-donations/${d.id}/content`, {
     headers: { Authorization: `Bearer ${d.key}` }, now,
   });

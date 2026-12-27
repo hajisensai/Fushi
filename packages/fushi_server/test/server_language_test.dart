@@ -58,6 +58,14 @@ void main() {
     expect(resolve(<String>['-c$cfg', 'status']), 'zh');
   });
 
+  test('--config 给了两次：取最后一个，与参数解析一致（容器包装脚本会先垫一个）', () {
+    final String first = writeConfig('first.yaml', 'language: en\n');
+    final String last = writeConfig('last.yaml', 'language: zh\n');
+    expect(resolve(<String>['--config', first, '-c', last, 'status']), 'zh');
+    expect(resolve(<String>['--config', first, 'ctl', '-c$last']), 'zh');
+    expect(resolve(<String>['--config', first, '--', '-c', last]), 'en');
+  });
+
   test('FUSHI_LANGUAGE 优先于配置；非法值忽略', () {
     writeConfig('fushi_server.yaml', 'language: zh\n');
     expect(

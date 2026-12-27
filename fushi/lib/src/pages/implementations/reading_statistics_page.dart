@@ -29,6 +29,7 @@ import 'package:fushi/src/pages/implementations/study_goal_visuals.dart'
     show StudyGoalRing;
 import 'package:fushi/src/pages/implementations/stat_session_list.dart';
 import 'package:fushi/src/pages/implementations/stat_manual_entry_dialog.dart';
+import 'package:fushi/src/pages/implementations/stat_domain_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
 import 'package:fushi/src/pages/implementations/stat_source_totals.dart';
 import 'package:fushi/src/pages/implementations/stat_summary.dart';
@@ -97,13 +98,24 @@ final AppModelScope _readingStatisticsScope = AppModelScope.select(
 );
 
 class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
-    with MediaVisibilityDependent<ReadingStatisticsPage> {
+    with
+        MediaVisibilityDependent<ReadingStatisticsPage>,
+        StatDomainPageMixin<ReadingStatisticsPage> {
   @override
   AppModelScope get appModelScope => _readingStatisticsScope;
 
-  /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品不进统计，[MediaVisibility]）。
   @override
-  void onMediaVisibilityChanged() => unawaited(_loadFromDatabase());
+  ValueNotifier<StatRangeSelection>? get externalRangeSelection =>
+      widget.rangeSelection;
+
+  @override
+  Future<void> reloadStatDomain() => _loadFromDatabase();
+
+  @override
+  void onStatRangeChanged() => _onRangeChanged();
+
+  @override
+  void onStatInitialPostFrame() => _syncAndLoad();
 
   bool _loading = true;
   String? _error;
@@ -123,11 +135,6 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   Map<StatBreakdownSource, StatSourceTotals> _breakdownTotals =
       <StatBreakdownSource, StatSourceTotals>{};
 
-  /// 范围选择：统计中心传进来的共享那份，或独立页自持的一份。
-  late final ValueNotifier<StatRangeSelection> _rangeSelection =
-      widget.rangeSelection ??
-      ValueNotifier<StatRangeSelection>(const StatRangeSelection());
-
   /// 阅读域逐日合计（范围图表 / 趋势 / 速度 / 所选范围卡 / 学习日历共用）。
   Map<String, StatDayData> _byDay = <String, StatDayData>{};
 
@@ -144,7 +151,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
 
   /// 当前范围：共享选择 × 本轮今日 × 阅读域最早有数据的一天。
   StatRange get _range => StatRange.resolve(
-    _rangeSelection.value,
+    rangeSelection.value,
     todayKey: _window.todayKey,
     calendar: _window.calendar,
     earliestKey: earliestStatDateKey(_byDay.keys),
@@ -232,22 +239,13 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   @override
   void initState() {
     super.initState();
-    // 激活配置的统计历法变了（统计设置里改日界 / 周起始日、开复习补写默认 4 点）：
-    // 窗口与聚合按新历法整页重来，不停在加载时的历法上。
-    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
-      StatCalendar? previous,
-      StatCalendar next,
-    ) {
-      if (previous != next && mounted) unawaited(_loadFromDatabase());
-    });
-    listenTo(_rangeSelection, _onRangeChanged);
-    schedulePostFrame((_) => _syncAndLoad());
+    initStatDomainLifecycle();
   }
 
   @override
   void dispose() {
     _midnightReload?.cancel();
-    if (widget.rangeSelection == null) _rangeSelection.dispose();
+    disposeStatDomainRange();
     super.dispose();
   }
 
@@ -635,9 +633,9 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
           titleOf: _sessionTitle,
           collectionOf: _sessionCollectionName,
           coverOf: _sessionCover,
-          onDelete: _deleteSession,
-          onEdit: _editSession,
-          onClearAll: _clearSessions,
+          onDelete: deleteStatSession,
+          onEdit: editStatSession,
+          onClearAll: clearStatSessions,
         ),
         Padding(
           padding: EdgeInsets.only(
@@ -662,7 +660,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     context,
     byDay: _byDay,
     window: _window,
-    onDaySelected: (String dateKey) => _rangeSelection.value =
+    onDaySelected: (String dateKey) => rangeSelection.value =
         StatRangeSelection(mode: StatRangeMode.day, anchorKey: dateKey),
   );
 
@@ -671,10 +669,8 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   /// 就是范围条的 [StatRange.contains]（周 = 自然周，与所选范围卡同口径）。
   Future<void> _showRangeDetail(StatRange range) async {
     final FushiDatabase db = appModelNoUpdate.database;
-    final bool deleted = await showStatPeriodDetailSheet(
-      context,
-      periodLabel: formatStatRange(range),
-      contains: range.contains,
+    await openStatRangeDetail(
+      range,
       facts: _bookFacts,
       resolvers: StatPeriodDetailResolvers(
         titleOf: _statFactDisplayTitle,
@@ -686,7 +682,6 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
             : const <String>{},
       ),
     );
-    if (deleted && mounted) await _loadFromDatabase();
   }
 
   /// 事实行 → 显示名（[_bookDisplayTitle] 的事实行版：override 书名上屏生效，
@@ -721,7 +716,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     return <Widget>[
       StatRangeBar(
         range: range,
-        onChanged: (StatRangeSelection s) => _rangeSelection.value = s,
+        onChanged: (StatRangeSelection s) => rangeSelection.value = s,
         trailing: StatRangeActions(
           settings: _statSettings,
           onOpenDetail: () => unawaited(_showRangeDetail(range)),
@@ -1438,26 +1433,6 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
           _collectionNamesById,
         );
 
-  /// 删一次会话：段写零（同步安全），再从 DB 重新聚合。
-  Future<void> _deleteSession(StudySession s) async {
-    await deleteStudySession(appModelNoUpdate.database, s);
-    if (mounted) await _loadFromDatabase();
-  }
-
-  /// 改一次会话（日期 / 字数）：走会话编辑的唯一入口（先在 StudyClock 上退役 uid
-  /// 再写库），再整页重聚合——改完日期的会话要重新按 gap 归并、重新排序。
-  Future<void> _editSession(StudySession s, StudySessionEdit edit) async {
-    await applyStudySessionEdit(appModelNoUpdate.database, s, edit);
-    if (mounted) await _loadFromDatabase();
-  }
-
-  /// 清除这一批会话记录（防呆确认已在按钮里做掉）：只清会话事实，收藏 / 制卡历史 /
-  /// 查词计数一个都不动（与逐条删同一边界）。
-  Future<void> _clearSessions(List<StudySession> batch) async {
-    await deleteStudySessions(appModelNoUpdate.database, batch);
-    if (mounted) await _loadFromDatabase();
-  }
-
   /// 点按书 tile → 这本书的会话列表 sheet（legacy 无身份 tile 按 title 反查；
   /// 反查不到就没有会话——legacy 日行本来也没有会话）。
   Future<void> _showBookSessions(_BookData book) async {
@@ -1472,9 +1447,9 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       titleOf: _sessionTitle,
       collectionOf: _sessionCollectionName,
       coverOf: _sessionCover,
-      onDelete: _deleteSession,
-      onEdit: _editSession,
-      onClearAll: _clearSessions,
+      onDelete: deleteStatSession,
+      onEdit: editStatSession,
+      onClearAll: clearStatSessions,
     );
   }
 

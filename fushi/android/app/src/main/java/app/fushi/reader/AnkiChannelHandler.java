@@ -1009,10 +1009,8 @@ public class AnkiChannelHandler {
                 merged[i] = "";
             }
         }
-        boolean ok = api.updateNoteFields(noteId, merged);
-        if (!ok) {
-            return "AnkiDroid rejected the field update for note " + noteId;
-        }
+        // Tags first: a failure in between must not leave an NSFW picture
+        // without the tag that masks it.
         if (tags != null && !tags.isEmpty()) {
             Set<String> mergedTags = new HashSet<>(note.getTags());
             if (mergedTags.addAll(tags)) {
@@ -1020,6 +1018,10 @@ public class AnkiChannelHandler {
                     return "AnkiDroid rejected the tag update for note " + noteId;
                 }
             }
+        }
+        boolean ok = api.updateNoteFields(noteId, merged);
+        if (!ok) {
+            return "AnkiDroid rejected the field update for note " + noteId;
         }
         return null;
     }

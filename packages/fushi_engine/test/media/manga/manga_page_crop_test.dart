@@ -155,6 +155,26 @@ void main() {
       expect(p.b, lessThan(60));
     });
 
+    test('带透明通道的 RGBA PNG 裁切缩放后保留 alpha 通道', () {
+      final img.Image rgba = img.Image(width: 200, height: 100, numChannels: 4);
+      img.fill(rgba, color: img.ColorRgba8(50, 160, 210, 120));
+      final MangaPageCropResult? out = cropMangaPage(
+        Uint8List.fromList(img.encodePng(rgba)),
+        left: 0.25,
+        top: 0,
+        right: 0.75,
+        bottom: 1,
+        maxLongEdge: 50,
+        quality: 90,
+      );
+      expect(out, isNotNull);
+      expect(out!.encoding, MangaCropEncoding.png);
+      expect((out.width, out.height), (50, 50));
+      final img.Image decoded = img.decodePng(out.bytes)!;
+      expect(decoded.numChannels, 4);
+      expect(decoded.getPixel(25, 25).a, 120);
+    });
+
     test('解码失败返回 null（调用方退回整页原图）', () {
       final Uint8List junk = Uint8List.fromList(List<int>.filled(64, 7));
       expect(

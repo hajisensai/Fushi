@@ -285,6 +285,15 @@ class MusicPlaylists extends Table {
   IntColumn get updatedAt => integer()();
   IntColumn get deletedAt => integer().nullable()();
 
+  /// 歌单列表里手动拖出来的位置（v192，反馈 E6JyQQf6Qy）；NULL = 没排过（新建的歌单），
+  /// 排在排过的前面、新建的在先（与书架手动排序同一口径）。
+  IntColumn get sortOrder => integer().nullable()();
+
+  /// [sortOrder] 最后一次写入的时刻（毫秒），备份合并按它单独 LWW。不并进 [updatedAt]：
+  /// 拖一次要改写整张列表的位置，并进去「最近修改」就全变成刚刚，改名 / 加歌也会在合并时
+  /// 被一次拖动盖掉。
+  IntColumn get sortOrderAt => integer().nullable()();
+
   @override
   Set<Column> get primaryKey => <Column>{playlistUid};
 }

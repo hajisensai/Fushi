@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 原生证据通道登记表（`diag_channels.dart`）：定位、读后清、按严重度折入只有一份实现，
 /// 每种原生证据只是登记表里的一项。这里钉路径（与 native 端硬钉一致）、读后清语义与
 /// 严重度路由。
@@ -62,11 +64,8 @@ void main() {
       // L"\\<段>" 的出现顺序取出目录段，各写入端必须调用它、不得自建目录段。
       const String resolver = 'ResolveCrashDumpDirectory';
       final String crashSrc = read('windows/runner/crash_dump.cpp');
-      final int resolverAt = crashSrc.indexOf('bool $resolver(wchar_t* dir)');
-      expect(resolverAt, isNonNegative, reason: '$resolver 定义找不到');
-      final String resolverBody = crashSrc.substring(
-        resolverAt,
-        crashSrc.indexOf('\n  }', resolverAt),
+      final String resolverBody = maskComments(
+        methodBody(crashSrc, 'bool $resolver(wchar_t* dir)'),
       );
       final String crashDumpDir = RegExp(
         r'L"\\\\([A-Za-z0-9_.]+)"',

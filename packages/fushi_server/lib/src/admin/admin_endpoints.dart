@@ -477,7 +477,7 @@ abstract final class AdminEndpoints {
     pattern: '/api/admin/library/contents/books/:id',
     paths: CtlPathStyle.span,
     summary:
-        'Delete one book, manga, PDF or subtitle book that a paired device sent (id = bookKey from server.library.contents). Paired devices delete it too on their next sync. Items from library roots or downloads answer 409.',
+        'Delete one book, manga, PDF or subtitle book that a paired device sent or that a removed library root left behind (id = bookKey from server.library.contents). Paired devices delete it too on their next sync. Files inside a removed library root are kept; if the same book is still in a current root (for example after moving the folder), the next scan adds it again with reading progress starting over. Items from configured library roots or downloads answer 409.',
     risk: OpRisk.irreversible,
     params: <OpParam>[_id],
     exposeToAgent: false,
@@ -488,7 +488,7 @@ abstract final class AdminEndpoints {
     pattern: '/api/admin/library/contents/videos/:id',
     paths: CtlPathStyle.span,
     summary:
-        'Delete one video that a paired device sent (id from server.library.contents). Paired devices delete it too on their next sync. Items from library roots or downloads answer 409.',
+        'Delete one video that a paired device sent or that a removed library root left behind (id from server.library.contents). Paired devices delete it too on their next sync. Files inside a removed library root are kept; if the same video is still in a current root (for example after moving the folder), the next scan adds it again. Items from configured library roots or downloads answer 409.',
     risk: OpRisk.irreversible,
     params: <OpParam>[_id],
     exposeToAgent: false,

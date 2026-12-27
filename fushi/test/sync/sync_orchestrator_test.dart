@@ -22,6 +22,7 @@ import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'fake_asset_store.dart';
+import 'local_audio_db_fixture.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -719,9 +720,10 @@ void main() {
     );
 
     LocalAudioDbEntry seedDb(Directory dir, String name) {
-      final File db = File('${dir.path}/local_audio_${name.hashCode}.db')
-        ..createSync(recursive: true)
-        ..writeAsStringSync('sqlite-bytes-$name');
+      final File db = writeLocalAudioDbFixture(
+        '${dir.path}/local_audio_${name.hashCode}.db',
+        mark: name,
+      );
       return LocalAudioDbEntry(
         path: db.path,
         displayName: name,

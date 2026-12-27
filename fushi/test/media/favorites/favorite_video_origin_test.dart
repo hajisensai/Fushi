@@ -1,16 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/favorites/favorite_video_origin.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
-import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
-import 'package:fushi/src/media/video/online/anime_source_launch.dart';
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:fushi_engine/sync/video_remote_service.dart'
     show videoRemoteFavoriteSourceReasons;
+import 'package:fushi/src/media/video/anime_source_launch_errors.dart';
 
 /// 只当身份用的播放客户端（解析器不调它的任何方法）。
 class _Client implements RemoteVideoClient {

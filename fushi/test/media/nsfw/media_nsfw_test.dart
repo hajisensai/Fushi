@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart' show Value;
@@ -18,16 +16,14 @@ import 'package:fushi/src/utils/components/nsfw_cover_blur.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/nsfw_image_blur.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
-import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
 /// 作品级 NSFW（拍板台 w04vrhUAaX：所有媒体都支持是否 NSFW）：
 /// - 判定口径：自己被标，或在 NSFW 合集里（书按 uid 入合集也认）；
 /// - 快照随表变更重载（封面消费端不用各自 invalidate）；
 /// - 封面框在 [ShelfCoverNsfw] 下把封面打模糊（材质 / 非材质两条路径）；
-/// - 制卡图片：开关关 / 非 NSFW 原样；NSFW + 开 → 模糊副本；解不开 → 不带图（fail-closed）。
+/// - 制卡图片：NSFW + 开关开 → 卡面要遮（存原图、打标签）；判定出错按要遮处理。
 void main() {
   late FushiDatabase db;
   setUp(() => db = FushiDatabase.forTesting(NativeDatabase.memory()));
@@ -372,99 +368,42 @@ void main() {
   });
 
   group('制卡图片', () {
-    late Directory dir;
-    late String cover;
-    setUp(() {
-      dir = Directory.systemTemp.createTempSync('nsfw_card_image_');
-      final img.Image src = img.Image(width: 60, height: 90);
-      for (int y = 0; y < 90; y++) {
-        for (int x = 0; x < 60; x++) {
-          // 棋盘格：模糊后高频细节必须消失。
-          final bool on = ((x ~/ 3) + (y ~/ 3)).isEven;
-          src.setPixelRgb(x, y, on ? 255 : 0, on ? 255 : 0, on ? 255 : 0);
-        }
-      }
-      cover = '${dir.path}/cover.png';
-      File(cover).writeAsBytesSync(img.encodePng(src));
-    });
-    tearDown(() => dir.deleteSync(recursive: true));
+    Future<bool> mask(
+      String? entryKey, {
+      String? path = 'cover.png',
+      bool on = true,
+      FushiDatabase? from,
+    }) => shouldMaskNsfwCardImage(
+      db: from ?? db,
+      path: path,
+      maskCardImages: on,
+      kind: TagHostKind.epub,
+      entryKey: entryKey,
+    );
 
-    test('开关关 / 非 NSFW：原样返回', () async {
+    test('只有开关开、有卡图、作品是 NSFW 才遮', () async {
       await book('B');
       await db.setMediaNsfw(TagHostKind.epub, 'B', true);
-      expect(
-        await resolveNsfwCardImagePath(
-          db: db,
-          path: cover,
-          blurCardImages: false,
-          kind: TagHostKind.epub,
-          entryKey: 'B',
-        ),
-        cover,
-      );
       await book('C');
-      expect(
-        await resolveNsfwCardImagePath(
-          db: db,
-          path: cover,
-          blurCardImages: true,
-          kind: TagHostKind.epub,
-          entryKey: 'C',
+      expect(await mask('B'), isTrue);
+      expect(await mask('B', on: false), isFalse);
+      expect(await mask('B', path: null), isFalse);
+      expect(await mask('C'), isFalse);
+      expect(await mask(null), isFalse);
+    });
+
+    test('判定出错按要遮处理', () async {
+      final FushiDatabase broken = FushiDatabase.forTesting(
+        NativeDatabase.memory(
+          setup: (raw) => raw.execute('PRAGMA user_version = 1'),
         ),
-        cover,
       );
-    });
-
-    test('NSFW + 开：换成模糊副本，原图的高频细节消失', () async {
-      await book('B');
-      await db.setMediaNsfw(TagHostKind.epub, 'B', true);
-      final String? out = await resolveNsfwCardImagePath(
-        db: db,
-        path: cover,
-        blurCardImages: true,
-        kind: TagHostKind.epub,
-        entryKey: 'B',
-      );
-      expect(out, isNotNull);
-      expect(out, isNot(cover));
-      expect(out, endsWith('.jpg'));
-      final img.Image blurred = img.decodeJpg(File(out!).readAsBytesSync())!;
-      expect(blurred.height, greaterThan(blurred.width), reason: '保持竖版比例');
-      // 棋盘格原图相邻像素黑白交替；模糊后相邻像素差应该很小。
-      int maxStep = 0;
-      for (int x = 1; x < blurred.width; x++) {
-        final int a = blurred.getPixel(x - 1, blurred.height ~/ 2).r.toInt();
-        final int b = blurred.getPixel(x, blurred.height ~/ 2).r.toInt();
-        if ((a - b).abs() > maxStep) maxStep = (a - b).abs();
-      }
-      expect(maxStep, lessThan(40));
-    });
-
-    test('副本文件名带模糊参数：参数一变旧副本不再复用', () {
-      final String name = nsfwCardImageFileName(
-        Uint8List.fromList(<int>[1, 2, 3]),
-      );
-      expect(
-        name,
-        endsWith('_s${kNsfwBlurSampleEdge}o$kNsfwBlurOutputEdge.jpg'),
-      );
-    });
-
-    test('图解不开：fail-closed，不带图', () async {
-      await book('B');
-      await db.setMediaNsfw(TagHostKind.epub, 'B', true);
-      final String bad = '${dir.path}/bad.jpg';
-      File(bad).writeAsBytesSync(<int>[1, 2, 3, 4]);
-      expect(
-        await resolveNsfwCardImagePath(
-          db: db,
-          path: bad,
-          blurCardImages: true,
-          kind: TagHostKind.epub,
-          entryKey: 'B',
-        ),
-        isNull,
-      );
+      addTearDown(() async {
+        try {
+          await broken.close();
+        } on Object catch (_) {}
+      });
+      expect(await mask('B', from: broken), isTrue);
     });
   });
 

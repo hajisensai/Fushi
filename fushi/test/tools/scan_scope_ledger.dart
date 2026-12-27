@@ -22,6 +22,12 @@ const String _toolRuntime =
 const Map<String, UnscopedListing>
 kUnscopedListings = <String, UnscopedListing>{
   'fushi/test/asr/gpu_runtime_pack_test.dart': (sites: 1, reason: _fixture),
+  'fushi/test/build/android_engine_patch_guard_test.dart': (
+    sites: 1,
+    reason:
+        '补丁目录名带 .fvmrc 里的 Flutter 版本（运行时读出），在本文件声明的 '
+        'ci/patches/flutter-engine/** 之内',
+  ),
   'fushi/test/build/apple_pods_offline_guard_test.dart': (
     sites: 1,
     reason:
@@ -84,6 +90,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/media/audiobook/package/audiobook_package_roundtrip_test.dart': (
+    sites: 3,
+    reason: _fixture,
+  ),
   'fushi/test/media/audiobook/srt_book_reimport_test.dart': (
     sites: 1,
     reason: _fixture,
@@ -105,7 +115,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/media/manga/audio/manga_audio_package_roundtrip_test.dart': (
-    sites: 1,
+    sites: 2,
     reason: _fixture,
   ),
   'fushi/test/media/manga/audio/manga_audio_render_backend_prepare_test.dart': (
@@ -241,6 +251,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: '通过模拟的 Android SAF 通道列出用户备份文件夹，验证授权失效时的异常',
   ),
+  'fushi/test/sync/backup_torn_file_restore_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/sync/fushi_library_host_service_audio_test.dart': (
     sites: 1,
     reason: _fixture,
@@ -266,6 +280,8 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
+  'fushi/test/tools/dist_worker_watch_test.dart': (sites: 1, reason: _fixture),
+  'fushi/test/tools/heavy_entry_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/sched_batch_logs_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
@@ -332,8 +348,17 @@ kUnscopedListings = <String, UnscopedListing>{
         '子进程日志目录（<调度器状态>/auto-gate）清 14 天前的旧文件：路径运行时给，不是仓库树',
   ),
   'fushi/tool/sched/sched_batch_logs.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_checkout_records.dart': (
+    sites: 2,
+    reason: _toolRuntime,
+  ),
+  'fushi/tool/sched/sched_local_checkouts.dart': (
+    sites: 1,
+    reason: _toolRuntime,
+  ),
   'fushi/tool/sched/sched_remote_claims.dart': (sites: 1, reason: _toolRuntime),
-  'fushi/tool/cloud_worker.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/cloud_handoff.dart': (sites: 3, reason: _toolRuntime),
+  'fushi/tool/cloud_worker.dart': (sites: 3, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
     sites: 1,
@@ -341,7 +366,12 @@ kUnscopedListings = <String, UnscopedListing>{
         '行 1481 dirSize 递归列命令行 --out 给的输出目录（运行时参数）算产物体积，'
         '不是仓库树；这是抓取官网预览素材的命令行入口，不被测试 import',
   ),
-  'fushi/tool/sched/sched_dist_job.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/sched/sched_dist_job.dart': (
+    sites: 2,
+    reason:
+        '一处是运行时快照的索引（git read-tree 到临时索引再 ls-files），不是仓库树；'
+        'schedRepoScripts 列调用方给的仓库根下的 *.sh，本文件已声明 **/*.sh',
+  ),
   'fushi/tool/sched/sched_suites.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_worker_scripts.dart': (
     sites: 1,
@@ -356,10 +386,27 @@ kUnscopedListings = <String, UnscopedListing>{
   ),
   'fushi/tool/test_flow/dist_snapshot.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/test_flow/heavy_analyze_path.dart': (
-    sites: 2,
+    sites: 3,
     reason: _toolRuntime,
   ),
+  'fushi/tool/test_flow/heavy_analyze_split.dart': (
+    sites: 2,
+    reason:
+        'heavyAnalyzeParts 列 fushi/ 的顶层（经 tool/analyze.dart 引进来、没有调用方的程序里'
+        '形参追不到根），_holdsDart 递归列它列出的各顶层目录：都在本文件声明的 fushi/* 与 '
+        'fushi/*/** 之内；被测时另有临时目录',
+  ),
+  'fushi/tool/test_flow/heavy_guest.dart': (
+    sites: 8,
+    reason:
+        '别的仓库的 crates/ 与 cargo 产物目录、调度器状态目录下的 runs/，'
+        '不列本仓库的树',
+  ),
   'fushi/tool/test_flow/heavy_result_cache.dart': (
+    sites: 1,
+    reason: _toolRuntime,
+  ),
+  'fushi/tool/test_flow/lints_host_store.dart': (
     sites: 1,
     reason: _toolRuntime,
   ),
@@ -407,6 +454,12 @@ kUnscopedListings = <String, UnscopedListing>{
 };
 
 const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
+  'fushi/tool/sched/sched_dist_job.dart': (
+    globs: <String>{'**/*.sh'},
+    reason:
+        '测试要哪些宿主程序随它起的脚本走（schedRepoScripts 读仓库里的全部 *.sh），'
+        '改任何一个脚本都可能改变单元派给谁',
+  ),
   'fushi/test/tools/local_gate_reuse_test.dart': (
     globs: <String>{'fushi/**', 'packages/**'},
     reason:
@@ -485,6 +538,17 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
     reason:
         '登记面扫全仓库被跟踪的脚本 / 构建配置 / 代码文件（git ls-files 不带 pathspec）：'
         '哪里新增起 git、写 git 配置的写法都要查；tool/git_hooks/ 是其中的入口目录',
+  ),
+  'fushi/test/tools/heavy_commands_test.dart': (
+    globs: <String>{
+      '**/*.bat',
+      '**/*.cmd',
+      '**/*.mjs',
+      '**/*.ps1',
+      '**/*.py',
+      '**/*.sh',
+    },
+    reason: '仓库里任何脚本起了重活都要登记进 heavy_commands.dart（git ls-files 按扩展名跨目录匹配）',
   ),
   'fushi/test/tools/host_native_libs_entry_guard_test.dart': (
     globs: <String>{'**/*.mjs', '**/*.ps1', '**/*.py', '**/*.sh'},

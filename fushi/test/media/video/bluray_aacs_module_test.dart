@@ -5,7 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 import 'package:fushi/src/media/video/bluray_aacs_module.dart';
 import 'package:fushi/src/media/video/video_disc_menu.dart';
-import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
+import 'package:fushi/src/restricted/disc_decryption_feature.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_stream_decryption.dart';
 import 'package:path/path.dart' as p;
 
 import '../../sync/temp_dir_cleanup.dart';

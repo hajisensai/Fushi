@@ -150,7 +150,7 @@ void main() {
     );
     expect(
       snapshot.preferences['manga_online_catalog_base_url'],
-      PrefCodec.encode('https://mokuro.moe'),
+      PrefCodec.encode(''),
     );
     expect(
       snapshot.preferences['manga_online_catalog_enabled'],

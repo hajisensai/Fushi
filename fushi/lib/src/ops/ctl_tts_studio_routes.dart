@@ -28,7 +28,7 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 ///
 /// 每个实现走制作台页面背后的同一份非界面代码（`tts_studio_actions.dart`）：章节清单
 /// [ttsStudioChapters]、默认声音 [ttsStudioDefaultPresetId]、声音判据 [ttsVoiceCheck]、
-/// 沿用上次选项 [TtsStudioRenderOptions.fromLastJob]、发起入口
+/// 沿用上次选项 [TtsStudioRenderOptions.forBook]、发起入口
 /// [enqueueTtsStudioRender]（与「开始」按钮同一套校验）、未配音列表
 /// [ttsUnvoicedLineViews]；取消 / 重试是制作队列自己的方法（任务卡上的两个按钮）。
 ///
@@ -281,20 +281,21 @@ class _TtsStudioCtl {
     final TtsStudioBook book = await _book(bookKey);
     final TtsRenderJob? last = await _latest(bookKey);
     final List<TtsVoicePreset> presets = deps.presets();
+    final TtsExistingAudiobook existing = await deps.existingAudiobook(bookKey);
     final String? voice = ttsStudioDefaultPresetId(
       presets: presets,
-      preferredPresetId: last?.presetId,
+      preferredPresetId: ttsStudioLastPresetId(last, existing),
       activePresetId: deps.activePresetId(),
     );
-    final TtsStudioRenderOptions options = TtsStudioRenderOptions.fromLastJob(
+    final TtsStudioRenderOptions options = TtsStudioRenderOptions.forBook(
       last,
+      existing,
     );
     int sentences = 0, chars = 0;
     for (final TtsStudioChapter c in book.chapters) {
       sentences += c.sentences;
       chars += c.chars;
     }
-    final TtsExistingAudiobook existing = await deps.existingAudiobook(bookKey);
     final Set<int> withAudio = existing.sections;
     return <String, Object?>{
       'key': _wire(bookKey),
@@ -417,9 +418,14 @@ class _TtsStudioCtl {
   static List<int> _sorted(Set<int> sections) => sections.toList()..sort();
 
   /// 给出的选项盖在上一次任务的选项上（与制作台打开时沿用上次选择同一规则）。
-  TtsStudioRenderOptions _options(OpArgs args, TtsRenderJob? last) {
-    final TtsStudioRenderOptions base = TtsStudioRenderOptions.fromLastJob(
+  TtsStudioRenderOptions _options(
+    OpArgs args,
+    TtsRenderJob? last,
+    TtsExistingAudiobook existing,
+  ) {
+    final TtsStudioRenderOptions base = TtsStudioRenderOptions.forBook(
       last,
+      existing,
     );
     final String? pause = args.text(TtsStudioOps.pause);
     final String? onRateLimit = args.text(TtsStudioOps.onRateLimit);
@@ -445,6 +451,7 @@ class _TtsStudioCtl {
     final TtsRenderJob? last = await _latest(bookKey);
     final List<TtsVoicePreset> presets = deps.presets();
     final String? voiceId = args.text(TtsStudioOps.voice);
+    final TtsExistingAudiobook existing = await deps.existingAudiobook(bookKey);
     final TtsVoicePreset? preset;
     if (voiceId != null) {
       preset = presets.where((TtsVoicePreset p) => p.id == voiceId).firstOrNull;
@@ -454,7 +461,7 @@ class _TtsStudioCtl {
     } else {
       final String? id = ttsStudioDefaultPresetId(
         presets: presets,
-        preferredPresetId: last?.presetId,
+        preferredPresetId: ttsStudioLastPresetId(last, existing),
         activePresetId: deps.activePresetId(),
       );
       preset = presets.where((TtsVoicePreset p) => p.id == id).firstOrNull;
@@ -462,7 +469,6 @@ class _TtsStudioCtl {
         throw const CtlFailure.rejected('没有可用于制作的声音（先在朗读设置里添加一个）');
       }
     }
-    final TtsExistingAudiobook existing = await deps.existingAudiobook(bookKey);
     final Set<int> selected = _sections(args, book, existing);
     final TtsRenderJob job;
     try {
@@ -475,7 +481,7 @@ class _TtsStudioCtl {
         selected: selected,
         verify: args.boolean(TtsStudioOps.verify) ?? true,
         verifySupported: deps.verifySupported(),
-        options: _options(args, last),
+        options: _options(args, last, existing),
       );
     } on TtsStudioStartRejected catch (e) {
       throw _startFailure(e);

@@ -218,7 +218,7 @@
   "media_lock_verify_blocked_title": "이 기기에서 인증할 수 없음",
   "media_lock_verify_failed": "인증할 수 없습니다: ${reason}",
   "media_nsfw_cleared_toast": "NSFW 표시를 해제했습니다",
-  "media_nsfw_hint": "\"NSFW 표지 흐리게\"가 켜져 있으면(설정 › 모양) NSFW 작품의 표지가 라이브러리와 \"이어서\" 카드에서 흐리게 표시됩니다. \"카드 이미지도 흐리게\"가 켜져 있으면 이 작품으로 만든 카드에 흐린 이미지가 사용됩니다.",
+  "media_nsfw_hint": "\"NSFW 표지 흐리게\"가 켜져 있으면(설정 › 모양) NSFW 작품의 표지가 라이브러리와 \"이어서\" 카드에서 흐리게 표시됩니다. \"카드 이미지도 흐리게\"가 켜져 있으면 이 작품으로 만든 카드의 이미지가 흐리게 표시되고, 탭하면 원본이 열립니다.",
   "media_nsfw_inherited_note": "NSFW 컬렉션 \"${collections}\"에 들어 있어 NSFW입니다. 바꾸려면 그 컬렉션에서 NSFW를 끄세요.",
   "media_nsfw_marked_toast": "NSFW로 표시했습니다",
   "media_nsfw_save_failed": "NSFW를 바꾸지 못했습니다: ${reason}",

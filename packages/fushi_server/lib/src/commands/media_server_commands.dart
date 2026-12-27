@@ -25,6 +25,7 @@ import 'package:fushi_engine/media/video/media_server/plex/plex_api.dart';
 import 'package:fushi_engine/media/video/media_server/plex/plex_tv_auth.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/owner_only_file.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -108,28 +109,10 @@ class PlexCredentialStore {
     return fresh;
   }
 
-  Future<void> save(PlexAccountCredential credential) async {
-    await file.parent.create(recursive: true);
-    final File tmp = File('${file.path}.tmp');
-    await tmp.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(credential.toJson()),
-      flush: true,
-    );
-    if (!Platform.isWindows) {
-      final ProcessResult r = await Process.run('chmod', <String>[
-        '600',
-        tmp.path,
-      ]);
-      if (r.exitCode != 0) {
-        await tmp.delete();
-        throw FileSystemException(
-          tr('chmod 600 失败: ${r.stderr}', 'chmod 600 failed: ${r.stderr}'),
-          tmp.path,
-        );
-      }
-    }
-    await tmp.rename(file.path);
-  }
+  Future<void> save(PlexAccountCredential credential) => writeOwnerOnlyFile(
+    file,
+    const JsonEncoder.withIndent('  ').convert(credential.toJson()),
+  );
 }
 
 /// 按 `--server`（名字或 machineIdentifier，大小写不敏感）选账号下的服务器；

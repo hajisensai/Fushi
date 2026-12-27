@@ -22,15 +22,14 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/anime_release_descriptor.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
-import 'package:fushi_engine/media/torrent/download_timeouts.dart';
+import 'package:fushi_engine/utils/net/download_timeouts.dart';
 import 'package:fushi_engine/media/torrent/public_video_index_client.dart'
     show buildPublicVideoIndexMagnet, normalizePublicVideoIndexInfoHash;
 import 'package:fushi_engine/media/torrent/public_video_index_provider.dart'
     show publicVideoIndexResult;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show isSafeExternalProviderEndpoint;
+import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';

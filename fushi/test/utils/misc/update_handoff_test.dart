@@ -1092,7 +1092,7 @@ void main() {
     test(
       'main schedules Windows update handoff through navigatorKey context',
       () {
-        final String source = File('lib/main.dart').readAsStringSync();
+        final String source = File('lib/app_main.dart').readAsStringSync();
         final int navigatorContext = source.indexOf(
           'appModel.navigatorKey.currentContext',
         );

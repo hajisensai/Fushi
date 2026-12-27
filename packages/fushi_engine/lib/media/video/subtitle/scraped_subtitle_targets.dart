@@ -7,12 +7,12 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
-import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
+    show localEpisodeKeyFor;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
-import 'package:fushi_engine/media/video/video_filename_parser.dart';
 
 /// 从刮削出的 [metadata] 与本地 [members] 生成待补字幕目标。
 ///
@@ -41,19 +41,14 @@ List<SubtitleBackfillTarget> scrapedSubtitleTargets({
   final List<SubtitleBackfillTarget> out = <SubtitleBackfillTarget>[];
   for (final VideoBookRow book in members) {
     if (rootRegistry.localPathOrEmpty(book.videoPath).trim().isEmpty) continue;
-    final VideoNameInfo parsed = parseVideoFilename(
-      p.basename(storedPathNamingText(book.videoPath)),
-    );
-    final (int, int)? override = episodeOverrides[book.bookUid];
+    final (int, int)? key = localEpisodeKeyFor(book, episodeOverrides)?.key;
     // 单文件电影没有集号：「Doraemon Movie 25」里的 25 是系列序号，当成 S01E25 发给
     // 字幕源只会被按集过滤掉。
     final int? episode = single && metadata.kind == VideoMetadataMediaKind.movie
         ? null
-        : (override?.$2 ?? parsed.episode);
+        : key?.$2;
     if (episode == null && !single) continue;
-    final int? season = episode == null
-        ? null
-        : (override?.$1 ?? parsed.season ?? 1);
+    final int? season = episode == null ? null : key?.$1;
     out.add(
       SubtitleBackfillTarget(
         bookUid: book.bookUid,

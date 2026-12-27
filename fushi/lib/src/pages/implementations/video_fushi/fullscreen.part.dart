@@ -68,6 +68,8 @@ extension _VideoFullscreen on _VideoFushiPageState {
     // 全屏路由会带来「退全屏弹回竖屏」与「全屏 PopScope 吞第一次返回的两段式退出」。桌面
     // 不受影响（窗口全屏走 native window，返回行为本就合理）。
     if (isMobilePlatform) return;
+    // 全屏字幕浏览器挂在当前宿主上，换宿主前先收起。
+    _subtitleBrowser.close();
     // 全屏与小窗互斥，两个方向都要收口：`DesktopMiniWindowMode.enter` 做了「进小窗先退
     // 全屏」，这里做另一个方向——小窗里按 F11 / 双击画面，先退小窗再进全屏。否则 runner
     // 全屏（巨窗 + TOPMOST）叠在小窗态之上，密度判据对小窗表面恒回 mini：整屏只有居中
@@ -398,6 +400,7 @@ extension _VideoFullscreen on _VideoFushiPageState {
     _videoFullscreenRoute = null;
     _companionHook.setFullscreenRoute(null);
     if (!mounted) return;
+    _subtitleBrowser.close();
     _rebuild(() => _videoFullscreenActive = false);
     _focusOwnership.reclaimAfterFrame(FocusReclaimCause.surfaceRemounted);
   }

@@ -163,7 +163,7 @@ void main() {
   });
 
   test('Dart 侧：处理器注册后发 ready，退出链在隐藏窗口前发 exiting', () {
-    final String dartMain = read('lib/main.dart');
+    final String dartMain = read('lib/app_main.dart');
     final int handler = dartMain.indexOf(
       '_externalVideoChannel.setMethodCallHandler(_handleExternalVideoChannel);',
     );
@@ -208,7 +208,7 @@ void main() {
   });
 
   test('Dart 侧在 Linux 也注册 external_video 处理器', () {
-    final String dartMain = read('lib/main.dart');
+    final String dartMain = read('lib/app_main.dart');
     expect(
       dartMain,
       contains(

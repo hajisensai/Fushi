@@ -1,5 +1,5 @@
-/// 播放队列面板（设计稿 ③）：正文只有一份 [MusicQueuePanel]，窄屏装进底部弹层，宽屏装进
-/// 浮在右下角的卡片（[showMusicQueue]）。
+/// 播放队列面板（设计稿 ③）：播放界面侧边栏的一块（`musicPlaybackPanels`，
+/// music_playback_panels.dart），标题与关闭键由侧边栏的外壳画。
 ///
 /// 队列状态全在 [MusicPlayerEngine]（顺序、当前曲、「下一首播放」标记）；面板只读引擎、发
 /// 编辑命令，不存镜像。唯一的本地状态是「刚移出、可撤销」的那一首（撤销 = 放回原位置）与
@@ -11,13 +11,13 @@
 library;
 
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/pages/implementations/music/music_play_mode_face.dart';
 import 'package:fushi/src/utils/components/fushi_swipe_action_row.dart';
 import 'package:fushi/src/utils/components/fushi_apple_toast_hud.dart'
     show FushiAppleNotice;
@@ -28,7 +28,6 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
-import 'package:fushi/src/pages/implementations/music/music_floating_panel.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_card.dart'
@@ -42,28 +41,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
-
-/// 宽屏浮层卡片的宽度。
-const double kMusicQueuePanelWidth = 400;
-
-/// 打开播放队列：宽屏是浮在右下角的卡片（不挤压播放页，用户 2026-11-08「侧边栏推出
-/// 很丑」），窄屏底部弹层（[showMusicFloatingPanel]）。
-Future<void> showMusicQueue(BuildContext context, MusicPlayerEngine engine) {
-  final Size screen = MediaQuery.sizeOf(context);
-  return showMusicFloatingPanel(
-    context: context,
-    alignment: AlignmentDirectional.bottomEnd,
-    maxWidth: kMusicQueuePanelWidth,
-    margin: const EdgeInsets.fromLTRB(24, 24, 24, 96),
-    height: math.min(screen.height * 0.72, 640),
-    scrollable: false,
-    builder: (BuildContext _) => MusicQueuePanel(
-      key: const ValueKey<String>('music_queue_floating'),
-      engine: engine,
-      sidebar: musicFloatingPanelFloats(context),
-    ),
-  );
-}
 
 /// `m:ss`（与曲目列表的 `formatMusicDuration` 同格式；不 import 曲目列表，免得本面板经
 /// 播放条接进 AppModel 的大 import 环，见 `import_cycle_guard_test.dart`）。
@@ -83,16 +60,9 @@ String musicQueueDurationLabel(Duration d) {
 
 /// 队列正文。
 class MusicQueuePanel extends StatefulWidget {
-  const MusicQueuePanel({
-    super.key,
-    required this.engine,
-    this.sidebar = false,
-  });
+  const MusicQueuePanel({super.key, required this.engine});
 
   final MusicPlayerEngine engine;
-
-  /// 装在侧栏里（宽屏）：标题字号收一档、桌面下底部给操作提示。
-  final bool sidebar;
 
   @override
   State<MusicQueuePanel> createState() => _MusicQueuePanelState();
@@ -195,7 +165,7 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              _header(context, queue),
+              _summary(context, queue),
               _modeRow(context, editable, queue.length),
               if (!editable && queue.isNotEmpty)
                 Padding(
@@ -266,7 +236,7 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
                       ),
                 ),
               ),
-              if (widget.sidebar && isDesktopPlatform && editable)
+              if (isDesktopPlatform && editable)
                 DecoratedBox(
                   decoration: BoxDecoration(
                     border: Border(
@@ -318,7 +288,7 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
     },
   );
 
-  Widget _header(BuildContext context, List<MusicPlayItem> queue) {
+  Widget _summary(BuildContext context, List<MusicPlayItem> queue) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final int totalMs = queue.fold<int>(
       0,
@@ -336,30 +306,13 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
             source: source,
           );
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, widget.sidebar ? 20 : 4, 20, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Semantics(
-            header: true,
-            child: Text(
-              t.music_queue_title,
-              style: widget.sidebar
-                  ? context.fushiType.titleLargeEmphasized
-                  : context.fushiType.headlineSmallEmphasized,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            summary,
-            key: const ValueKey<String>('music_queue_summary'),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: context.fushiType.bodySmall.copyWith(
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-        ],
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+      child: Text(
+        summary,
+        key: const ValueKey<String>('music_queue_summary'),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: context.fushiType.bodySmall.copyWith(color: cs.onSurfaceVariant),
       ),
     );
   }
@@ -368,14 +321,7 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
   Widget _modeRow(BuildContext context, bool editable, int count) {
     final MusicRepeatMode repeat = _engine.repeatMode;
     final bool modes = _engine.canShuffleOrRepeat;
-    final (IconData glyph, String label) = switch (repeat) {
-      MusicRepeatMode.off => (FushiIcons.repeat, t.music_play_mode_sequential),
-      MusicRepeatMode.all => (FushiIcons.repeat, t.music_play_mode_repeat_all),
-      MusicRepeatMode.one => (
-        FushiIcons.repeatOne,
-        t.music_play_mode_repeat_one,
-      ),
-    };
+    final (icon: IconData glyph, :String label) = musicRepeatModeFace(repeat);
     final MusicRepeatMode nextRepeat = switch (repeat) {
       MusicRepeatMode.off => MusicRepeatMode.all,
       MusicRepeatMode.all => MusicRepeatMode.one,

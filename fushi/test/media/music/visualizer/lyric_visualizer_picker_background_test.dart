@@ -7,7 +7,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 
-Future<void> _openPicker(
+Future<void> _pumpTuningPage(
   WidgetTester tester,
   LyricVisualizerMode current,
   String backgroundId,
@@ -15,27 +15,15 @@ Future<void> _openPicker(
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
-        body: Builder(
-          builder: (BuildContext context) => Center(
-            child: GestureDetector(
-              key: const ValueKey<String>('open'),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => showLyricVisualizerPicker(
-                context: context,
-                current: current,
-                random: false,
-                tunings: const <String, Map<String, Object?>>{},
-                onTuningsChanged: (_, _) async {},
-                backgroundId: backgroundId,
-              ),
-              child: const SizedBox(width: 40, height: 40),
-            ),
-          ),
+        body: LyricVisualizerTuningPage(
+          mode: current,
+          tunings: const <String, Map<String, Object?>>{},
+          backgroundId: backgroundId,
+          onChanged: (_, _) {},
         ),
       ),
     ),
   );
-  await tester.tap(find.byKey(const ValueKey<String>('open')));
   await tester.pumpAndSettle();
 }
 
@@ -43,7 +31,7 @@ void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   testWidgets('莫奈样式：背景设置调莫奈背景，不管用户选了哪个共享背景', (WidgetTester tester) async {
-    await _openPicker(tester, LyricVisualizerMode.monet, 'solid');
+    await _pumpTuningPage(tester, LyricVisualizerMode.monet, 'solid');
     final Finder button = find.byKey(
       const ValueKey<String>('music_visualizer_background_tuning'),
     );
@@ -58,7 +46,7 @@ void main() {
   });
 
   testWidgets('跟随共享背景的样式：背景设置调用户选的那个', (WidgetTester tester) async {
-    await _openPicker(tester, LyricVisualizerMode.luminous, 'monet');
+    await _pumpTuningPage(tester, LyricVisualizerMode.luminous, 'monet');
     expect(
       find.descendant(
         of: find.byKey(

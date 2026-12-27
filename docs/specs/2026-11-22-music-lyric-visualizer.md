@@ -1,8 +1,12 @@
 # 音乐歌词页：全屏歌词动画（移植 folia-major 的歌词动画样式）
 
 - 日期：2026-11-22。所有者拍板：照 [folia-major](https://github.com/chthollyphile/folia-major)（commit `a772a97`）的
-  全屏歌词动画做，**18 套样式全做**，「缺的能补齐就补齐」；全屏动画里**纯观赏、不点词查词**，点一下 / Esc / 返回键
-  退出回原布局；**镜台（Diorama）用 flutter_gpu 做真 3D**（「大不了 fork」），拿不到 GPU 上下文的平台退回 CPU 版。
+  全屏歌词动画做，**18 套样式全做**，「缺的能补齐就补齐」；全屏动画里纯观赏、不点词查词，点一下 / Esc / 返回键
+  退出回原布局（群唱除外，见下条）；**镜台（Diorama）用 flutter_gpu 做真 3D**（「大不了 fork」），拿不到 GPU 上下文的平台退回 CPU 版。
+- 2026-12-24 所有者改口（PR #5766，推翻上条「不点词查词」对群唱的约束与更早的两处面板形态）：
+  - **群唱可以点字查词、点头像看大图**，单击别处只唤出控制条；其余样式仍是纯观赏。
+  - 播放页的歌词、搜索、歌词动画、队列、声音、设置统一成一条可切换的侧边栏（窄屏是底部弹层）；Apple 外观右上角的
+    「⋯」下拉菜单（2026-11-24 的要求）与队列浮卡（2026-11-08 的要求）都去掉，不再恢复。标题旁的「⋯」保留。
 - 许可：folia 是 AGPL-3.0，本仓是 GPL-3.0。各样式是读懂 folia 算法后用 Dart 重写的移植（衍生作品），
   folia 的图片（头像 / 表情 / 纹理 / 图标）与字体一律没有搬进来，用封面、程序绘制、用户素材包和 Material 图标代替。
 
@@ -20,8 +24,8 @@
 | `.../lyric_visualizer_frame.dart` | 唯一的逐帧驱动（Ticker → `LyricVisualizerTicks`，带 dt） |
 | `.../modes/<样式>/` | 各样式实现（测试在 `fushi/test/media/music/visualizer/modes/`）；镜台另有 flutter_gpu 管线与 `shaders/diorama.shaderbundle.json` |
 | `fushi/lib/src/media/music/analysis/` + `native/fushi_compute/src/music_analysis/` | 整首离线音频分析（Rust，`ffc_mana_*`）：DSP 退路 + Beat This! 节拍 / htdemucs 鼓与人声（ONNX，模型按需下载，GPU 执行器同漫画超分），结果 `.fma`（v3）缓存 |
-| `fushi/lib/src/pages/implementations/music/music_lyric_visualizer_view.dart` | 宿主：背景 → 样式 → 共享字幕，悬停条（换样式 / AI 主题 / 退出）、选择面板、通用参数面板 |
-| 歌词页 `music_lyrics_page.dart` | 工具栏「歌词动画」→ 选择面板 → 页内全屏层；进入时请求本首分析并预取下一首，退出即取消 |
+| `fushi/lib/src/pages/implementations/music/music_lyric_visualizer_view.dart` | 宿主：背景 → 样式 → 共享字幕，悬停条（样式名 + 设置 / 退出）、动画设置面板的「样式」「调整」两页 |
+| 歌词页 `music_lyrics_page.dart` | 工具栏「歌词动画」→ 页内全屏层 + 侧边栏的「歌词动画」面板（播放页所有面板共用一条可切换的侧边栏，`music_side_panel.dart`；有声书并在阅读器侧边栏里）；进入时请求本首分析并预取下一首，退出即取消 |
 | 设置 › 音乐 | 样式、每首随机、强度、背景、字号、字幕、自动 AI 主题、分析模型下载 / 删除 |
 
 偏好键：`music_visualizer_mode` / `_random` / `_font_scale` / `_intensity` / `_background` / `_tunings`（JSON，
@@ -35,7 +39,7 @@
 - **分词没有词典**：功能黑名单禁止形态素分析，词级分组按文字类别（汉字 + 送假名、片假名串、拉丁词、中文逐字），
   与 folia 的 `Intl.Segmenter` 在中文多字词上不完全一致。
 - **不搬 folia 素材**：内置头像 / 表情 / 装饰件 / 图标用程序绘制或 Material 图标代替，用户可用素材包替换。
-- **按设计不做**：拖动 / 点句跳转等交互（纯观赏；莫奈除外，见莫奈小节）；OBS / mod 钩子、设置页内预览模式；渲染分辨率 / 抗锯齿参数
+- **按设计不做**：拖动 / 点句跳转等交互（纯观赏；莫奈除外，见莫奈小节；群唱的点字查词 / 点头像除外）；OBS / mod 钩子、设置页内预览模式；渲染分辨率 / 抗锯齿参数
   （由宿主管）。
 - **动画近似**：framer-motion 弹簧按解析曲线近似；动画按歌曲时间推进（拖进度结果确定）；换歌时场景重建，
   没有 folia 的 songHandoff 过渡。

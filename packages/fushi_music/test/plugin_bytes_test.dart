@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -40,7 +40,7 @@ module.exports = {
   });
 
   test('请求体以字节交给宿主，响应体原样交回插件', () async {
-    final MusicPluginManager m = MusicPluginManager(
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,

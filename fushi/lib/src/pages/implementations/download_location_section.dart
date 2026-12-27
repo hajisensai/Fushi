@@ -177,7 +177,7 @@ class _DownloadLocationSectionState
     );
     final bool embedded =
         config.resolveBackend(
-          embeddedSupported: app.downloadCenter.supportsEmbeddedTorrent,
+          embeddedSupported: app.downloadCenter.full.supportsEmbeddedTorrent,
         ) ==
         QbConnectionConfig.backendEmbedded;
     return <({String title, String path})>[

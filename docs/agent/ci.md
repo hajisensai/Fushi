@@ -123,7 +123,7 @@ Linux 静态 torrent bridge。规则：
 | 层 | 跑什么 | 什么时候 |
 |---|---|---|
 | 快门 | `build`：analyze + JS 测试（`packages/` 有改动时加包测试）；`affected-tests`：目录枚举守卫整批 + 点名改动文件的守卫（整条路径，或目录常量拼文件名）+ 直接 import 改动库的测试 + 改动的测试文件 | 进 `develop` 的 PR，每次 push |
-| 全量 | `unit-tests` 9 片 + 独立包测试 + 按路径运行 R8 / JVM 校验 | 改了原生 / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；fork PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到 |
+| 全量 | `unit-tests` 9 片 + 独立包测试 + 按路径运行 R8 / JVM 校验 | 改了原生 / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到（本机门对 fork PR 另外一律跑全量） |
 | 合并后 | `release.yml` 的 9 片单测 + analyze + 包测试 | `develop` / `main` 每次 push（PR 上已在同一内容跑绿的部分除外） |
 
 - **合并后不重跑 PR 已跑绿的内容（2026-12-22）**：`release.yml` 的 `suite-timings-pick` 跑 `tool/ci_reuse_pr_results.py`。

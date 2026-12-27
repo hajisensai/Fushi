@@ -100,7 +100,19 @@ class ProfileRepository {
     _db,
     liveSettings: currentSettings,
     activeProfileId: getActiveProfileId,
+    normalizeStored: _reconcileStoredAnkiIds,
   );
+
+  /// 库里 / 导入文件里的 Anki id 对到此刻的牌组清单（[ProfileKeys.reconcileStoredAnkiIds]）。
+  Future<Map<SettingKey, String>> _reconcileStoredAnkiIds(
+    Map<SettingKey, String> values,
+  ) async =>
+      values.keys.any((SettingKey k) => k.category == ProfileKeys.categoryAnki)
+      ? ProfileKeys.reconcileStoredAnkiIds(
+          values,
+          await _ankiRepo.loadSettings(),
+        )
+      : values;
 
   /// 「这本词典**真的装着**吗」的唯一真值源：磁盘上有没有
   /// `dictionaryResourceDirectory/<name>/`。元数据行的存在性**不是**这个判据——
@@ -1056,7 +1068,7 @@ class ProfileRepository {
         final ComboDocument document = comboDocumentFromShared(
           tree: combos.tree,
           localDefaults: await _defaultComboValues(defaultId),
-          values: _importedValues(export),
+          values: await _importedValues(export),
           splitNodes: export.splitNodes ?? const <String>[],
         );
         return _db.transaction(() async {
@@ -1099,7 +1111,7 @@ class ProfileRepository {
           final ComboDocument imported = comboDocumentFromShared(
             tree: combos.tree,
             localDefaults: await _defaultComboValues(defaultId),
-            values: _importedValues(export),
+            values: await _importedValues(export),
             splitNodes: export.splitNodes ?? const <String>[],
           );
           final Map<String, Map<SettingKey, String>>? library =
@@ -2289,7 +2301,7 @@ class ProfileRepository {
   }
 
   /// 导入文件里的设置值（准入过滤 + 旧 category 归一），diff 用。
-  Map<SettingKey, String> _importedValues(ProfileExport export) {
+  Future<Map<SettingKey, String>> _importedValues(ProfileExport export) async {
     final Map<SettingKey, String> modern = <SettingKey, String>{};
     final Map<SettingKey, String> legacy = <SettingKey, String>{};
     for (final ProfileSettingEntry e in export.settings) {
@@ -2298,7 +2310,7 @@ class ProfileRepository {
       final SettingKey k = normalizeLegacySettingKey(raw);
       (identical(k, raw) ? modern : legacy)[k] = e.value;
     }
-    return <SettingKey, String>{...legacy, ...modern};
+    return _reconcileStoredAnkiIds(<SettingKey, String>{...legacy, ...modern});
   }
 
   /// 把 [newDefaultId] 提升成默认组合（原默认 [previousDefaultId] 要被删掉）：新默认的行 = 它

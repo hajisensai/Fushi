@@ -49,20 +49,13 @@ extension _FushiSyncServerPairing on FushiSyncServer {
           await (lanRequiresPinProvider?.call() ?? Future<bool>.value(false)),
     );
     if (v1PinRequired) return _pairDenied('upgrade_required');
-    String? name;
     final Map<String, dynamic>? body = await readJsonObjectBody(
       request,
       maxBytes: kPairingBodyMaxBytes,
     );
-    final String? reported = body?['name']?.toString().trim();
-    // Reject a "localhost"/loopback advertisement so it is never stored as this
-    // peer's device name — the paired-devices list would otherwise show
-    // "localhost" instead of a real name (TODO-1356).
-    if (reported != null &&
-        reported.isNotEmpty &&
-        !isMeaninglessDeviceName(reported)) {
-      name = reported;
-    }
+    // Also drops a "localhost"/loopback advertisement so it is never stored as
+    // this peer's device name (TODO-1356).
+    final String? name = sanitizePeerDeviceName(body?['name']);
     final bool approved = await approve(
       FushiPairRequest(
         deviceName: name,
@@ -110,15 +103,9 @@ extension _FushiSyncServerPairing on FushiSyncServer {
     if (clientNonce == null || clientNonce.trim().isEmpty) {
       return shelf.Response(400, body: 'Missing clientNonce');
     }
-    final String? reportedName = body?['name']?.toString().trim();
-    // Drop a "localhost"/loopback advertisement (never a real device name) so it
-    // is not persisted as the peer's name in the paired-devices list (TODO-1356).
-    final String? deviceName =
-        (reportedName != null &&
-            reportedName.isNotEmpty &&
-            !isMeaninglessDeviceName(reportedName))
-        ? reportedName
-        : null;
+    // Also drops a "localhost"/loopback advertisement (never a real device name)
+    // so it is not persisted in the paired-devices list (TODO-1356).
+    final String? deviceName = sanitizePeerDeviceName(body?['name']);
     // TODO-961 M1b: client 自报稳定 deviceId（per-peer token 落库的 UNIQUE 身份）。
     // 旧 client 不带此字段 → null → confirm 回退共享 token（兼容）。
     final String? reportedDeviceId = body?['clientDeviceId']?.toString().trim();

@@ -191,6 +191,27 @@ void main() {
     },
   );
 
+  test('BUG-6481: a registered DB that is truncated on disk is replaced by the '
+      'synced copy, not skipped', () async {
+    await appModel.importSyncedLocalAudioDb(stagedContents(displayName: 'NHK'));
+    final String before = appModel.audioSourceConfigs
+        .singleWhere(
+          (AudioSourceConfig s) => s.kind == AudioSourceKind.localAudio,
+        )
+        .path!;
+    await LocalAudioDb.waitForPendingIndexing();
+    final List<int> whole = File(before).readAsBytesSync();
+    File(before).writeAsBytesSync(whole.sublist(0, whole.length ~/ 2));
+    expect(await appModel.localAudioManager.isAvailable(before), isFalse);
+
+    await appModel.importSyncedLocalAudioDb(stagedContents(displayName: 'NHK'));
+    final AudioSourceConfig after = appModel.audioSourceConfigs.singleWhere(
+      (AudioSourceConfig s) => s.kind == AudioSourceKind.localAudio,
+    );
+    expect(await appModel.localAudioManager.isAvailable(after.path!), isTrue);
+    expect(await LocalAudioDb.listSources(after.path!), <String>['nhk16']);
+  });
+
   test('BUG-3702: same-name entry whose DB is not on this device is re-pointed '
       'in place (order / enabled / sub-sources kept), not skipped', () async {
     // 导入别的设备的配置方案后的样子：同名本地库条目在，路径是那台设备的内部副本

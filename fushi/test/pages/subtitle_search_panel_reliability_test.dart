@@ -15,7 +15,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi_core/fushi_core.dart'
     show FushiDatabase, MediaCollectionRow, VideoBookRow;
 import 'package:fushi_engine/media/external_provider.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart'
     show jimakuLanguageLabel;
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart'

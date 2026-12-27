@@ -11,7 +11,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
@@ -192,9 +191,9 @@ Stream<int> _installKanjiStrokeData({
     }
     if (await staging.exists()) await staging.delete(recursive: true);
     final String zipPath = zip.path;
-    final String stagingSvgDir = p.join(staging.path, _svgDirName);
+    final String stagingPath = staging.path;
     final int extracted = await runIsolateWithRoots(
-      () => _extractKanjiSvgs(zipPath, stagingSvgDir),
+      () => _extractKanjiSvgs(zipPath, stagingPath),
     );
     if (extracted == 0) {
       throw StateError('KanjiVG archive contains no stroke files');
@@ -212,26 +211,32 @@ Stream<int> _installKanjiStrokeData({
   }
 }
 
-final RegExp _entryName = RegExp(r'^kanji/([0-9a-f]{5}\.svg)$');
+final RegExp _svgFileName = RegExp(r'^[0-9a-f]{5}\.svg$');
 
-/// 后台 isolate：从 [zipPath] 解出 `kanji/<5 位码位>.svg` 到 [outDir]，返回解出的个数。
-int _extractKanjiSvgs(String zipPath, String outDir) {
-  final InputFileStream input = InputFileStream(zipPath);
-  try {
-    final Archive archive = ZipDecoder().decodeBuffer(input);
-    Directory(outDir).createSync(recursive: true);
-    int count = 0;
-    for (final ArchiveFile f in archive.files) {
-      if (!f.isFile) continue;
-      final Match? m = _entryName.firstMatch(f.name);
-      if (m == null) continue;
-      File(
-        p.join(outDir, m.group(1)!),
-      ).writeAsBytesSync(f.content as List<int>, flush: false);
-      count++;
-    }
-    return count;
-  } finally {
-    input.closeSync();
+/// 后台 isolate：经原生 `ffcArchiveExtractSync` 从 [zipPath] 就地解出 `.svg` 条目到
+/// [stagingDir]，再只清理 `kanji/<5 位码位>.svg` 之外的异体字或多余条目，避免逐文件搬移
+/// 数千个 SVG。返回保留的单字 SVG 个数。
+int _extractKanjiSvgs(String zipPath, String stagingDir) {
+  ffcArchiveExtractSync(
+    zipPath,
+    stagingDir,
+    includeExtensions: const <String>{'.svg'},
+  );
+  final Directory root = Directory(stagingDir);
+  if (!root.existsSync()) return 0;
+  for (final FileSystemEntity top in root.listSync(followLinks: false)) {
+    if (top is Directory && p.basename(top.path) == _svgDirName) continue;
+    top.deleteSync(recursive: true);
   }
+  final Directory kanjiDir = Directory(p.join(stagingDir, _svgDirName));
+  if (!kanjiDir.existsSync()) return 0;
+  int count = 0;
+  for (final FileSystemEntity entity in kanjiDir.listSync(followLinks: false)) {
+    if (entity is File && _svgFileName.hasMatch(p.basename(entity.path))) {
+      count++;
+    } else {
+      entity.deleteSync(recursive: true);
+    }
+  }
+  return count;
 }

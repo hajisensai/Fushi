@@ -118,7 +118,7 @@ void main() {
 
   group('desktop startup wiring', () {
     test('main applies and saves desktop window placement', () {
-      final String source = File('lib/main.dart').readAsStringSync();
+      final String source = File('lib/app_main.dart').readAsStringSync();
 
       expect(
         source,

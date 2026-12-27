@@ -1,6 +1,6 @@
 # DVD 原生依赖（libdvdcss / libdvdread / libdvdnav）
 
-设计依据：`docs/specs/2026-10-24-dvd-original-menu.md`（D6：libdvdcss 随包，五端一致）。
+设计依据：`docs/specs/2026-10-24-dvd-original-menu.md`（D6：libdvdcss 随包；iOS 自 2026-12-22 起不带，见「iOS 不带 libdvdcss」）。
 
 | 文件 | 作用 |
 | --- | --- |
@@ -135,5 +135,14 @@ Android 整包（Gradle + AAR）没在本机编，留给 CI。
   链接与字符串校验；Darwin 的 host probe 不含 DVD 段）。
 - **Linux**：用系统 libmpv / FFmpeg（Debian 的 libmpv2 已带 dvdnav）；加密盘需要系统装
   libdvdcss（Debian 走 contrib 的 `libdvd-pkg`）。以 `probe_libmpv.py` 的探测结果为准。
-- **iOS 上架风险**：判据预留在 `fushi/lib/src/models/store_compliance.dart` 的
-  `dvdCssDecryptionAvailableOn`（现为五端 true）。
+
+## iOS 不带 libdvdcss（2026-12-22，所有者拍板）
+
+App Store 审核风险（绕过复制保护）。iOS 只播无加密 / 已解密的 DVD 镜像，其余平台不变；app 侧判据是
+`fushi/lib/src/models/store_compliance.dart` 的 `dvdCssDecryptionAvailableOn`。
+
+- `platforms/build_cross.sh ios-*` 设 `DVD_WITHOUT_DVDCSS=1` 与 `-DFUSHI_NO_DVDCSS`：不编 libdvdcss，
+  libdvdread 用 `-Dlibdvdcss=disabled` 编，并由 `patches/libdvdread/0001-no-dvdcss.patch` 去掉上游的
+  `dlopen("libdvdcss…")` 回退；`build_dvd_libs.sh` 编完检查 libdvdread 里没有任何 libdvdcss 引用。
+- 只重编这两个库（ABI 不变，FFmpeg / libmpv 不用动）：`gh workflow run ffmpeg-unified-mobile.yml
+  -f build_android=false -f build_ios=true -f ios_dvd_only=true`，产物 `dvd-ios-xcframeworks.zip`。

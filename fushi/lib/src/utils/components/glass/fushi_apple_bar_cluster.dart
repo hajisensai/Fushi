@@ -68,11 +68,9 @@ class FushiAppleBarCluster extends StatelessWidget {
         spacing: kFushiAppleBarItemGap,
         children: <Widget>[
           for (final Widget item in items)
-            FushiMenuTriggerHost(
-              child: FushiAppleFloatingSurface(
-                shape: const StadiumBorder(),
-                child: wrap(item),
-              ),
+            FushiAppleFloatingSurface(
+              shape: const StadiumBorder(),
+              child: wrap(item),
             ),
         ],
       );

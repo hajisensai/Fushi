@@ -454,6 +454,7 @@ sealed class SettingsItem {
     this.subtitleBuilder,
     this.icon,
     this.visible,
+    this.visibleParentId,
     this.applicability,
     this.requiresModules = const <ModuleId>[],
     this.reader,
@@ -493,6 +494,12 @@ sealed class SettingsItem {
 
   final IconData? icon;
   final SettingsVisibility? visible;
+
+  /// [visible] 取决于哪一行（父开关 / 父选项）的 id：父项关着时本行隐藏。
+  ///
+  /// 只供说明，不参与求值：页面上父项就在旁边，控制通道（`config set` / AI）看不到
+  /// 上下文，靠它在拒绝写隐藏行时报出要先改哪一项（`settingsHiddenRejection`）。
+  final String? visibleParentId;
 
   /// 这一行在这台设备上起不起作用（[SettingApplicability]）：显隐由它派生，再叠 [visible]
   /// （纯展示条件）。声明了它的设置，运行时一律经 [SettingApplicability.effective] 读生效值，
@@ -557,6 +564,7 @@ class SettingsNavigationItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -601,6 +609,7 @@ class SettingsStatusItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -642,6 +651,7 @@ class SettingsActionItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -876,6 +886,7 @@ class SettingsSwitchItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -950,6 +961,7 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -1028,6 +1040,7 @@ class SettingsSliderItem extends SettingsItem {
     super.subtitleBuilder,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -1110,6 +1123,7 @@ class SettingsStepperItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -1148,14 +1162,17 @@ class SettingsTextItem extends SettingsItem {
     this.resetValue,
     this.placeholder,
     this.keyboardType,
+    bool userOnly = false,
+    this.execTarget = false,
     super.subtitle,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
     super.video,
-  });
+  }) : userOnly = userOnly || execTarget;
 
   final SettingsValueGetter<String> value;
   final SettingsValueChanged<String> onChanged;
@@ -1177,6 +1194,15 @@ class SettingsTextItem extends SettingsItem {
 
   /// null 时按 [secret] 取 visiblePassword / text。
   final TextInputType? keyboardType;
+
+  /// 只能由用户自己改（同 [SettingsSwitchItem.userOnly]）；[execTarget] 蕴含它。
+  final bool userOnly;
+
+  /// 值会变成 app 之后执行的东西：程序位置、启动参数、脚本、能让播放器起外部程序的原始
+  /// 配置（例如 Anki 桌面程序位置）。操作参数侧的同一约束是 `OpParamRole.execTarget`；
+  /// 设置行没有「先给用户看一眼」的步骤，所以直接只许用户自己改。新增文本类设置漏判这一条
+  /// 由 `settings_exec_target_guard_test.dart` 拦。
+  final bool execTarget;
 }
 
 /// 一等数字输入项：文本框输入 int/double，镜像 [SettingsNumberField] 行为
@@ -1196,6 +1222,7 @@ class SettingsNumberItem extends SettingsItem {
     super.subtitle,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
@@ -1235,15 +1262,18 @@ class SettingsCustomItem extends SettingsItem {
     this.cliList,
     this.cliAction,
     this.child,
-    this.userOnly = false,
+    bool userOnly = false,
+    this.execTarget = false,
     super.subtitle,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
     super.video,
-  }) : rowsBuilder = null;
+  }) : rowsBuilder = null,
+       userOnly = userOnly || execTarget;
 
   /// 可增删的记录列表（自定义站点、仓库地址…）：schema 的 item 树表达不了「条数
   /// 随数据变」，但每条记录仍该是分组里的一行。[rowsBuilder] 返回的每个 widget
@@ -1259,15 +1289,18 @@ class SettingsCustomItem extends SettingsItem {
     this.cliValue,
     this.cliList,
     this.cliAction,
-    this.userOnly = false,
+    bool userOnly = false,
+    this.execTarget = false,
     super.subtitle,
     super.icon,
     super.visible,
+    super.visibleParentId,
     super.applicability,
     super.requiresModules,
     super.reader,
     super.video,
-  }) : reset = null,
+  }) : userOnly = userOnly || execTarget,
+       reset = null,
        child = null,
        builder = ((SettingsContext context) => Column(
          mainAxisSize: MainAxisSize.min,
@@ -1320,8 +1353,12 @@ class SettingsCustomItem extends SettingsItem {
 
   /// 只能由用户自己改（同 [SettingsSwitchItem.userOnly]）：AI 助手经控制通道读得到、
   /// 写不进也恢复不了默认（`settings.set` / `settings.reset` 按 `CtlCall.fromModel` 拒）。
-  /// 给用户亲手写的内容用（例如卡片字段 AI 的提示词）。
+  /// 给用户亲手写的内容用（例如卡片字段 AI 的提示词）；[execTarget] 蕴含它。
   final bool userOnly;
+
+  /// 值会变成 app 之后执行的东西（同 [SettingsTextItem.execTarget]；例如 mpv Lua 脚本列表、
+  /// 原始 mpv.conf）。
+  final bool execTarget;
 }
 
 /// [SettingsCustomItem.reset]：自绘行改没改过默认值、怎么恢复、恢复确认框里

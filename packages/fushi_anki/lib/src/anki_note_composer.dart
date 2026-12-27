@@ -326,8 +326,12 @@ mixin AnkiNoteComposer {
   AnkiDeck? resolveTargetDeck(
     AnkiSettings settings,
     AnkiMiningPayload payload,
-  ) {
-    final String? requested = payload.overrides?.deckName;
+  ) => resolveRequestedDeck(settings, payload.overrides?.deckName);
+
+  /// [resolveTargetDeck] 的判据本体：只看点名的卡组 [requested]，没有载荷时
+  /// （提示里显示「这颗按钮写进哪」）也用它。
+  @protected
+  AnkiDeck? resolveRequestedDeck(AnkiSettings settings, String? requested) {
     if (requested == null || requested.isEmpty) {
       return resolveSelectedDeck(settings);
     }
@@ -344,30 +348,42 @@ mixin AnkiNoteComposer {
     return fallback;
   }
 
+  /// 刷新后把选中项对回新清单：真实 id 优先（Anki 里改名也跟得上），名字兜底；旧版存的
+  /// 列表下标不参与比较（[isAnkiListIndexId]，BUG-6819）。
   @protected
-  AnkiDeck selectDeckAfterFetch(List<AnkiDeck> decks, AnkiSettings current) =>
-      decks.firstWhereOrNull((d) => d.id == current.selectedDeckId) ??
-      (current.selectedDeckName != null
-          ? decks.firstWhereOrNull((d) => d.name == current.selectedDeckName)
-          : null) ??
-      decks.firstWhereOrNull(
-        (d) => !d.name.toLowerCase().startsWith('default'),
-      ) ??
-      decks.first;
+  AnkiDeck selectDeckAfterFetch(List<AnkiDeck> decks, AnkiSettings current) {
+    final int? id = current.selectedDeckId;
+    final bool idIsIndex = isAnkiListIndexId(
+      id,
+      current.availableDecks.map((AnkiDeck d) => d.id),
+    );
+    final String? name =
+        resolveSelectedDeck(current)?.name ?? current.selectedDeckName;
+    return (idIsIndex ? null : decks.firstWhereOrNull((d) => d.id == id)) ??
+        decks.firstWhereOrNull((d) => d.name == name) ??
+        decks.firstWhereOrNull(
+          (d) => !d.name.toLowerCase().startsWith('default'),
+        ) ??
+        decks.first;
+  }
 
   @protected
   AnkiNoteType selectNoteTypeAfterFetch(
     List<AnkiNoteType> noteTypes,
     AnkiSettings current,
-  ) =>
-      noteTypes.firstWhereOrNull((t) => t.id == current.selectedNoteTypeId) ??
-      (current.selectedNoteTypeName != null
-          ? noteTypes.firstWhereOrNull(
-              (t) => t.name == current.selectedNoteTypeName,
-            )
-          : null) ??
-      NoteTypePresets.preferred(noteTypes) ??
-      noteTypes.first;
+  ) {
+    final int? id = current.selectedNoteTypeId;
+    final bool idIsIndex = isAnkiListIndexId(
+      id,
+      current.availableNoteTypes.map((AnkiNoteType t) => t.id),
+    );
+    final String? name =
+        current.selectedNoteType?.name ?? current.selectedNoteTypeName;
+    return (idIsIndex ? null : noteTypes.firstWhereOrNull((t) => t.id == id)) ??
+        noteTypes.firstWhereOrNull((t) => t.name == name) ??
+        NoteTypePresets.preferred(noteTypes) ??
+        noteTypes.first;
+  }
 
   @protected
   Map<String, String> fieldMappingsAfterFetch(
@@ -467,11 +483,14 @@ mixin AnkiNoteComposer {
   ///   `<分类>::<作品名>`（如 `video::<番名>`，同 GameSentenceMiner 的 `game::<名>`），
   ///   Anki 标签树里作品名挂在分类下。与 [includeCategory] 互不依赖：后者只管要不要
   ///   **另外**单独打一个分类标签。[source] 为 `null`（无分类）时照旧输出平级作品名。
+  /// - [nsfwCover]（[AnkiMiningContext.nsfwCover]）为 `true` 时追加 [kAnkiNsfwTag]，卡片模板
+  ///   据此遮住卡图。必传：漏传的后端会把没遮的 NSFW 图直接亮在卡面上。
   /// - 所有后端（AnkiConnect / AnkiDroid / AnkiMobile / Anki 同步）与 SRS 制卡共用
   ///   同一逻辑，避免一端漏加或漂移。
   @protected
   List<String> buildNoteTags(
     String userTags, {
+    required bool nsfwCover,
     AnkiMiningSource? source,
     bool includeHibiki = true,
     bool includeCategory = true,
@@ -507,6 +526,7 @@ mixin AnkiNoteComposer {
     if (cleanCollection != null && seen.add(cleanCollection)) {
       result.add(cleanCollection);
     }
+    if (nsfwCover && !ankiTagsMarkNsfw(result)) result.add(kAnkiNsfwTag);
     return result;
   }
 
@@ -876,6 +896,7 @@ mixin AnkiNoteComposer {
     '{sentence-audio}',
     '{source-link}',
     '{clip-timestamp}',
+    '{subtitle-timings}',
     '{document-title}',
   ];
 

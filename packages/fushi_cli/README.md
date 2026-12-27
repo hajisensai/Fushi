@@ -61,9 +61,9 @@ fushi_cli mcp               # MCP server（stdio）：让外部 AI 客户端调�
 app 侧路由在 `fushi/lib/src/ops/ctl_*.dart`，CLI 侧命令在 `lib/src/commands/*_commands.dart`；
 每条路由都调用 app 里 UI 按钮背后的同一个方法，不另写业务逻辑。破坏性操作（删除、恢复备份、覆盖）必须加
 `--yes`：其中不能恢复的删除由操作声明的风险级派生（`OpSpec.irreversibleDelete`），在 `CtlCommandSpec.request`
-一处判定，命令里不各自写；能撤销的删除（移出合集、摘标签、清除已获取封面、删单个网页书签）不用加；需要用户同意的上传 / LLM 处理用显式参数（`--consent-upload` / `--consent-llm`）表态，不在 app 里弹框；
+一处判定，命令里不各自写，参数给了空串也按用法错误拒绝；能撤销的删除（移出合集、摘标签、清除已获取封面、删单个网页书签）不用加；需要用户同意的上传 / LLM 处理用显式参数（`--consent-upload` / `--consent-llm`）表态，不在 app 里弹框；
 凭据只经 stdin 或环境变量传入。长任务立即返回任务 id，用对应的 `job` / `task get --wait` 查进度、`cancel` 取消，
-进入写盘阶段后拒绝取消。
+进入写盘阶段后拒绝取消。多给的位置参数一律是用法错误（64），不会只处理前面的。
 
 **新增 UI 操作必须同时接 ctl 路由与 CLI 命令**：`fushi/test/ops/ctl_cli_route_coverage_guard_test.dart`
 双向钉死「每条路由都有 CLI 命令、每条 CLI 请求都落到路由」；设置页动作由

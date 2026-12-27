@@ -17,7 +17,10 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
   double subtitleScale = 1,
 }) {
   final double s =
-      fontScale.clamp(0.6, 2.0) *
+      fontScale.clamp(
+        kLyricVisualizerMinFontScale,
+        kLyricVisualizerMaxFontScale,
+      ) *
       subtitleScale.clamp(
         LyricVisualizerSubtitleSettings.minFontScale,
         LyricVisualizerSubtitleSettings.maxFontScale,

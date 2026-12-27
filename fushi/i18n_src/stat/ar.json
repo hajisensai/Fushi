@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "النطاق المحدد",
   "stat_reading_speed": "سرعة القراءة",
+  "stat_reading_speed_basis": "القراءة فقط · $chars / $time",
   "stat_recent_active": "أيام النشاط (7 أيام)",
   "stat_refresh": "تحديث",
   "stat_session_delete": "حذف الجلسة",

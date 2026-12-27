@@ -24,6 +24,7 @@ import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show kNotEnoughSpaceError;
+import 'package:fushi_server/src/admin/admin_config_write.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
@@ -168,7 +169,10 @@ class AdminBackups {
     );
   }
 
-  Future<CtlReply> _putSchedule(Map<String, Object?> body) async {
+  Future<CtlReply> _putSchedule(Map<String, Object?> body) =>
+      adminConfigMutation(() => _putScheduleLocked(body));
+
+  Future<CtlReply> _putScheduleLocked(Map<String, Object?> body) async {
     final ServerBackupConfig current = ctx.config.backup;
     final Object? docs = body['documents'];
     if (docs != null && docs is! bool) {

@@ -2,10 +2,13 @@ import 'dart:convert';
 
 import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show LemmaToken, kLemmaTokensMaxChars, lemmaTokensFor;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_models.dart';
 import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
+import 'package:fushi_engine/srs/srs_lookup_exposures.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
 import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart';
 import 'package:fushi_srs/fushi_srs.dart';
@@ -778,6 +781,70 @@ Iterable<FushiOp> srsDeckOrderOps(
     ),
   );
 }
+
+/// 「看到了、没查」的词与切词核对（`srs_lookup_exposures.dart`）。原句不出现在回包里。
+FushiOp srsLookupExposuresOp(
+  SrsCtlHost host, {
+  required String idPrefix,
+  required List<OpParam> scopeParams,
+  OpAvailability Function()? availability,
+  Future<List<List<LemmaToken>>?> Function(List<String> texts) tokenize =
+      lemmaTokensFor,
+}) => srsScopedSpec(SrsLookupOps.exposures, idPrefix, scopeParams).bind(
+  availability: availability,
+  handler: (OpArgs args) async {
+    final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+    final int days = args.integer(SrsLookupOps.days) ?? 30;
+    final int fromMs = DateTime.now()
+        .subtract(Duration(days: days))
+        .millisecondsSinceEpoch;
+    final List<SrsLookupEvent> events = await store
+        .lookupEventsAll(fromMs: fromMs, withContext: true)
+        .toList();
+    final List<String> sentences = <String>{
+      for (final SrsLookupEvent e in events) ?e.context?.sentence,
+    }.toList();
+    final Map<String, List<LemmaToken>> tokensOf = <String, List<LemmaToken>>{};
+    for (int i = 0; i < sentences.length;) {
+      final List<String> batch = <String>[];
+      int chars = 0;
+      while (i < sentences.length &&
+          (batch.isEmpty ||
+              chars + sentences[i].length <= kLemmaTokensMaxChars)) {
+        chars += sentences[i].length;
+        batch.add(sentences[i++]);
+      }
+      final List<List<LemmaToken>>? tokens = await tokenize(batch);
+      if (tokens == null) {
+        throw const CtlFailure.rejected('没有可用的词典，切不了词');
+      }
+      for (int k = 0; k < batch.length; k++) {
+        tokensOf[batch[k]] = tokens[k];
+      }
+    }
+    final SrsColumns notes = await store.noteColumns(const <String>[
+      'term_key',
+    ]);
+    final SrsStringColumn term = notes.strings('term_key');
+    final SrsLookupExposures out = inferSrsLookupExposures(
+      events,
+      tokensOf: tokensOf,
+      cardWords: <String>{for (int r = 0; r < notes.rows; r++) term[r]},
+    );
+    final Map<String, int> counts = <String, int>{};
+    for (final ({String word, int atMs}) u in out.unlooked) {
+      counts.update(u.word, (int n) => n + 1, ifAbsent: () => 1);
+    }
+    return <String, Object?>{
+      'days': days,
+      'lookups': events.length,
+      'sentences': out.sentences,
+      'splitChecked': out.checked,
+      'splitAgreed': out.agreed,
+      'unlooked': counts,
+    };
+  },
+);
 
 /// 与 AnkiConnect 共用字段转换和事务，按控制通道当前库记入既有撤销账本。
 Iterable<FushiOp> srsModelOps(

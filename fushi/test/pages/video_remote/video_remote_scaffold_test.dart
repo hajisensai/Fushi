@@ -7,7 +7,7 @@ import 'package:fushi/src/pages/implementations/video_remote/video_remote_models
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_scaffold.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_transcript_view.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
-    show FushiChromeReveal;
+    show FushiBareToolbarScope, FushiChromeReveal, FushiFloatingPill;
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -299,6 +299,27 @@ void main() {
       expect(hit.height, greaterThanOrEqualTo(48), reason: id);
     }
   });
+
+  for (final bool apple in <bool>[false, true]) {
+    for (final Size size in const <Size>[Size(390, 844), Size(844, 390)]) {
+      testWidgets('顶栏不套胶囊（${apple ? 'Apple' : 'Fushi'} $size）', (
+        WidgetTester tester,
+      ) async {
+        await _pumpAt(tester, size, _app(recorder: _Recorder(), apple: apple));
+        final List<Element> pills = find
+            .descendant(
+              of: find.byKey(const ValueKey<String>('video-remote-top-bar')),
+              matching: find.byType(FushiFloatingPill),
+            )
+            .evaluate()
+            .toList();
+        expect(pills, isNotEmpty);
+        for (final Element pill in pills) {
+          expect(FushiBareToolbarScope.of(pill), isTrue, reason: '$pill 画了底');
+        }
+      });
+    }
+  }
 
   testWidgets('横屏：左栏信息 + 控制，右栏列表', (WidgetTester tester) async {
     final _Recorder recorder = _Recorder();

@@ -17,6 +17,9 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # 用解析这些包的同一个 dart：SDK 选择只在 pub_get_standalone.sh 里写一次，这里经 --print-dart 取。
+. "$root/tool/heavy_enter.sh"
+heavy_enter "${BASH_SOURCE[0]}" "$@"
+
 dart="$(bash "$root/tool/pub_get_standalone.sh" --print-dart)"
 
 bash "$root/tool/pub_get_standalone.sh" --enforce-lockfile

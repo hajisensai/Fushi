@@ -11,12 +11,6 @@ library;
 
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 
-/// `/api/capabilities` 里本能力的键。
-const String kTorrentEngineCapability = 'torrentEngine';
-
-/// 路由前缀。
-const String kTorrentEngineRoutePrefix = '/api/torrent-engine';
-
 /// 逐种子路由的 404 回包里的 `error` 码：这颗种子不是发请求这台设备的远程任务（没有
 /// 租约 / 租约属于别的设备 / 是 host 自己的种子）。client 只凭这个码把 404 读成「后端
 /// 里没有这颗」；其余失败一律是「此刻答不上来」。

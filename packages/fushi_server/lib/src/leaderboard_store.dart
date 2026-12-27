@@ -19,6 +19,7 @@ import 'package:fushi_engine/leaderboard/local_shelf.dart'
 import 'package:path/path.dart' as p;
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_server/src/owner_only_file.dart';
 
 /// 本机排行榜账户（字段语义见 app 侧同名类）。
 class ServerLeaderboardAccount implements LeaderboardUploadProfile {
@@ -208,28 +209,9 @@ class ServerLeaderboardStore {
     }
   }
 
-  /// 原子写：同目录临时文件 flush 后 rename 覆盖；POSIX 上先收紧到 0600，收紧失败
-  /// 就不落盘（宁可报错也不留可读的私钥）。
-  Future<void> write(ServerLeaderboardAccount account) async {
-    final File target = file;
-    await target.parent.create(recursive: true);
-    final File tmp = File('${target.path}.tmp');
-    await tmp.writeAsString(jsonEncode(account.toJson()), flush: true);
-    if (!Platform.isWindows) {
-      final ProcessResult r = await Process.run('chmod', <String>[
-        '600',
-        tmp.path,
-      ]);
-      if (r.exitCode != 0) {
-        await tmp.delete();
-        throw FileSystemException(
-          tr('chmod 600 失败: ${r.stderr}', 'chmod 600 failed: ${r.stderr}'),
-          tmp.path,
-        );
-      }
-    }
-    await tmp.rename(target.path);
-  }
+  /// 原子写，只给属主读（[writeOwnerOnlyFile]）：收紧权限失败就不落盘。
+  Future<void> write(ServerLeaderboardAccount account) =>
+      writeOwnerOnlyFile(file, jsonEncode(account.toJson()));
 
   /// 删除本机账户文件（服务端账户不受影响）。返回是否真的删了东西。
   Future<bool> delete() async {

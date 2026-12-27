@@ -1369,6 +1369,13 @@ class AudiobookPlaybackCoordinator {
     _ownership = const CallerPositionsReader();
   }
 
+  /// 调用方跳章没成、不会再跳句：正文交还音频。
+  void releaseCallerSeekHold() {
+    if (_ownership is CallerPositionsReader) {
+      _ownership = const AudioLeadsReader();
+    }
+  }
+
   /// reader 跨章导航落地（成功或失败都必须调）：放守卫，用当前位置重算并通知。
   void notifySectionRestoreCompleted({required bool success}) {
     // TODO-1037：图片章停留序列的中间章载入不是序列终点，保持守卫不放、不重算。

@@ -7,8 +7,12 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
+import '../../tool/sched/sched_launch.dart'
+    show SchedReleased, kSchedGenerationFile;
 import '../../tool/sched/sched_model.dart'
     show SchedPriority, kLocalGatePriorityEnv;
+import '../../tool/sched/sched_protocol.dart' show kSchedGeneration;
+import '../../tool/test_flow/cloud_credit.dart' show CloudUnproven;
 import '../../tool/test_flow/local_gate_baseline.dart';
 
 void main() {
@@ -515,6 +519,203 @@ void main() {
     });
   });
 
+  group('云端跑过的一轮：证不了的不带云端重跑，以重跑为准', () {
+    GateSuiteRun run(String suite, String node, {bool ok = true}) =>
+        GateSuiteRun(
+          suite: suite,
+          node: node,
+          ok: ok,
+          failing: ok ? const <String>{} : const <String>{'test: t'},
+        );
+    GateDistRun dist(
+      List<GateSuiteRun> runs, {
+      Set<String> noFairRun = const <String>{},
+    }) => GateDistRun(
+      suites: <String, GateSuiteRun>{
+        for (final GateSuiteRun r in runs) r.suite: r,
+      },
+      reruns: const <String, List<GateSuiteRun>>{},
+      noFairRun: noFairRun,
+      leftToCi: const <String>{},
+    );
+    const List<String> files = <String>['a', 'b', 'c'];
+    final GateDistRun first = dist(<GateSuiteRun>[
+      run('a', 'cloud-1'),
+      run('b', 'cloud-1', ok: false),
+    ]);
+    const CloudUnproven unproven = CloudUnproven(
+      used: true,
+      ran: true,
+      why: <String, List<String>>{
+        'b': <String>['red'],
+      },
+    );
+
+    test('重跑哪些：证不了的，加上没有一次算数的；没用过云端就一个不多跑', () {
+      expect(gateSuitesAgain(first, unproven, files, finished: true), <String>{
+        'b',
+        'c',
+      });
+      expect(
+        gateSuitesAgain(
+          first,
+          const CloudUnproven.none(),
+          files,
+          finished: false,
+        ),
+        isEmpty,
+      );
+      expect(
+        gateSuitesAgain(
+          first,
+          const CloudUnproven(
+            used: true,
+            ran: true,
+            why: <String, List<String>>{},
+            unreadable: true,
+          ),
+          files,
+          finished: true,
+        ),
+        files.toSet(),
+      );
+    });
+
+    test('首轮没跑到底：双平台套件可能只跑了一个平台，全部重跑（BUG-6438）', () {
+      final Directory dir = Directory.systemTemp.createTempSync('gate_cut');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      // a 在一个平台上绿了，另一个平台的那份还没派出去：流水里没有它的任何一行。
+      File('${dir.path}/batches.jsonl').writeAsStringSync(
+        '{"batch":1,"node":"cloud-1","purpose":"first","outcome":"ok",'
+        '"exitCode":0,"ms":1,"paths":["a"]}\n',
+      );
+      final GateDistRun cut = readGateDistRun(dir, filtered: false);
+      expect(cut.unaccounted(<String>['a']), isEmpty);
+      const CloudUnproven green = CloudUnproven(
+        used: true,
+        ran: true,
+        why: <String, List<String>>{},
+      );
+      Set<String> again() => gateSuitesAgain(cut, green, <String>[
+        'a',
+      ], finished: gateRunFinished(dir));
+      expect(again(), <String>{'a'});
+      File('${dir.path}/summary.md').writeAsStringSync('done');
+      expect(again(), isEmpty);
+    });
+
+    test('整份只有 golden 的套件不进清单：它不会跑，等它就必红（BUG-6438）', () {
+      final Directory dir = Directory.systemTemp.createTempSync('gate_golden');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      File('${dir.path}/g_test.dart').writeAsStringSync(
+        "@Tags(<String>['gold"
+        "en'])\nlibrary;\nvoid main() {}\n",
+      );
+      File('${dir.path}/a_test.dart').writeAsStringSync('void main() {}\n');
+      List<String> kept(List<String> files) =>
+          gateRunnableSuites(dir.path, files);
+      expect(kept(<String>['a_test.dart', 'g_test.dart']), <String>[
+        'a_test.dart',
+      ]);
+      expect(kept(<String>['a_test.dart', 'gone_test.dart']), hasLength(2));
+      expect(kept(<String>['g_test.dart']), <String>['g_test.dart']);
+    });
+
+    test('重跑全绿才绿；红的、没跑成的都不放过', () {
+      const Set<String> again = <String>{'b', 'c'};
+      GateVerdict judge(GateDistRun second, GateVerdict later) => judgeRunAgain(
+        first.replaced(again, second),
+        later,
+        files: files,
+        again: again,
+      );
+      const GateVerdict pass = GateVerdict.pass('2 tests passed');
+      final GateDistRun green = dist(<GateSuiteRun>[
+        run('b', 'local'),
+        run('c', 'local'),
+      ]);
+      expect(judge(green, pass).ok, isTrue);
+      expect(judge(green, const GateVerdict.fail('exit 71')).ok, isFalse);
+      expect(judge(green, const GateVerdict.fail(kNoTestsRan)).ok, isTrue);
+      expect(judge(dist(<GateSuiteRun>[run('b', 'local')]), pass).ok, isFalse);
+      final GateDistRun red = dist(<GateSuiteRun>[
+        run('b', 'local', ok: false),
+        run('c', 'local'),
+      ]);
+      expect(judge(red, const GateVerdict.fail('FAILED')).ok, isFalse);
+      expect(first.replaced(again, red).red.single.node, 'local');
+      expect(
+        judgeRunAgain(
+          dist(<GateSuiteRun>[for (final String f in files) run(f, 'local')]),
+          const GateVerdict.fail(kNoTestsRan),
+          files: files,
+          again: files.toSet(),
+        ).ok,
+        isFalse,
+        reason: '一条都没跑不算结果',
+      );
+    });
+  });
+
+  test('被验提交的调度器比 develop 旧：连共用的，才上得了云；没发布的不连', () {
+    final Directory dir = Directory.systemTemp.createTempSync('gate_head');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    bool uses(int? head, {int? released = 60}) {
+      final File record = File('${dir.path}/$kSchedGenerationFile');
+      record.parent.createSync(recursive: true);
+      record.writeAsStringSync(
+        head == null ? '{}' : '{"generation": $head, "behaviourHash": "x"}',
+      );
+      return gateHeadUsesShared(
+        dir.path,
+        released: (String _) => released == null
+            ? null
+            : (generation: released, behaviourHash: 'y'),
+      );
+    }
+
+    expect(uses(59), isTrue);
+    expect(uses(58), isTrue);
+    expect(uses(57), isFalse, reason: '那时替 GitHub 跑的分片还不会说可以上云');
+    expect(uses(60), isFalse, reason: '同一代：发布的自己就连共用的');
+    expect(uses(61), isFalse);
+    expect(uses(null), isFalse);
+    expect(uses(59, released: null), isFalse);
+  });
+
+  test('替 GitHub 跑分片：提交自己改了调度器、或旧到不会说可以上云，就不接', () {
+    const SchedReleased now = (generation: 60, behaviourHash: 'y');
+    const List<String> nodes = <String>['cloud-1', 'codex-1'];
+    bool takes(int head, {String hash = 'x'}) =>
+        assistReachesCloud((generation: head, behaviourHash: hash), now, nodes);
+    expect(takes(60, hash: 'y'), isTrue);
+    expect(takes(59), isTrue);
+    expect(takes(57), isFalse);
+    expect(takes(60), isFalse);
+    expect(takes(61), isFalse);
+    expect(assistReachesCloud(null, now, nodes), isFalse);
+    expect(assistReachesCloud(now, null, nodes), isFalse);
+  });
+
+  test('被验检出不认识的云端节点不点它的名；一台都不认识就不接分片', () {
+    const List<String> nodes = <String>['mac', 'cloud-1', 'codex-1'];
+    expect(gateNodesKnownTo(null, nodes), <String>['mac']);
+    expect(gateNodesKnownTo(57, nodes), <String>['mac']);
+    for (final int older in <int>[68, 69, 70]) {
+      expect(gateNodesKnownTo(older, nodes), <String>['mac', 'cloud-1']);
+    }
+    expect(gateNodesKnownTo(71, nodes), nodes);
+    expect(gateNodesKnownTo(kSchedGeneration, nodes), nodes);
+
+    bool takes(int head) => assistReachesCloud(
+      (generation: head, behaviourHash: 'x'),
+      (generation: 72, behaviourHash: 'y'),
+      <String>['codex-1'],
+    );
+    expect(takes(70), isFalse, reason: '会全压在本机上跑');
+    expect(takes(71), isTrue);
+  });
+
   group('judgeDistAnalyze', () {
     test('exit 0 and -> exit 0 is green', () {
       expect(
@@ -551,6 +752,47 @@ void main() {
       expect(v.ok, isFalse);
       expect(v.summary, contains('1 issue(s)'));
       expect(judgeDistAnalyze(1, 'No issues found!\n').ok, isFalse);
+    });
+
+    test('in parts: green only when every part is clean where it ran', () {
+      ({int exitCode, String output}) run(
+        String node, {
+        int exit = 0,
+        String said = 'No issues found! (ran in 9s)',
+      }) => (
+        exitCode: exit,
+        output: '$said\nDIST ANALYZE: ran on $node in 9s -> exit $exit\n',
+      );
+      final green = judgeAnalyzeParts(<String, ({int exitCode, String output})>{
+        'lib': run('cloud-6'),
+        'test': run('self-linux'),
+      });
+      expect(green.green!.ok, isTrue);
+      expect(green.green!.summary, contains('lib on cloud-6'));
+      expect(green.green!.summary, contains('test on self-linux'));
+
+      for (final ({int exitCode, String output}) bad
+          in <({int exitCode, String output})>[
+            run('cloud-1', exit: 1, said: '2 issues found. (ran in 9s)'),
+            run('self-linux', exit: 1, said: '2 issues found. (ran in 9s)'),
+            // Killed for its memory; no summary although it says 0; never ran.
+            run('cloud-1', exit: 247, said: ''),
+            run('cloud-1', said: ''),
+            (exitCode: 75, output: 'NOT RUN'),
+          ]) {
+        final r = judgeAnalyzeParts(<String, ({int exitCode, String output})>{
+          'lib': run('cloud-6'),
+          'test': bad,
+        });
+        expect(r.green, isNull, reason: bad.output);
+        expect(r.why, startsWith('test: '));
+      }
+      expect(
+        judgeAnalyzeParts(
+          const <String, ({int exitCode, String output})>{},
+        ).green,
+        isNull,
+      );
     });
 
     test('the node it ran on: the DIST ANALYZE line, else this machine', () {

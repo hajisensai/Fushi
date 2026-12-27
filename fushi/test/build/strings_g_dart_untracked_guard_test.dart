@@ -111,7 +111,7 @@ void main() {
     expect(steps.last['run'], contains(genScript));
     expect(steps.last['run'], isNot(contains('--input-hash')));
     final String gen = read(genScript);
-    expect(gen, contains('stdout.writeln(inputsHash(fushiAppDir()))'));
+    expect(gen, contains('stdout.writeln(inputsHash(app, keep: keep))'));
     expect(gen, contains("saved['inputs'] == inputs"));
     expect(gen, contains("saved['output'] == _fileHash(output)"));
   });

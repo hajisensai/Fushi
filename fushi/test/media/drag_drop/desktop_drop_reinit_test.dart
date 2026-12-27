@@ -198,7 +198,7 @@ void main() {
   });
 
   test('DesktopDropRouteObserver is wired into the root navigator', () {
-    final String main = File('lib/main.dart').readAsStringSync();
+    final String main = File('lib/app_main.dart').readAsStringSync();
     expect(
       main,
       contains('desktopDropRouteObserver'),

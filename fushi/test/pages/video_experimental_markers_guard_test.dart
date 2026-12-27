@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../../tool/i18n_source.dart';
 
@@ -53,7 +55,7 @@ void main() {
     final String navSrc = _read(
       'lib/src/utils/adaptive/adaptive_navigation.dart',
     );
-    final String homeSrc = _read(
+    final DartSource homeAst = DartSource.library(
       'lib/src/pages/implementations/home_page.dart',
     );
 
@@ -74,17 +76,27 @@ void main() {
     });
 
     test('视频 tab 导航项不再带实验性小圆点徽标（底栏小红点已移除）', () {
-      // 锚定到 HomeTab.video 分支：截取该 case 到下一个 case 之间，确保断言落在
-      // 视频项而非别的 tab。用户要求去掉视频底栏小红点。
-      final int videoAt = homeSrc.indexOf('case HomeTab.video:');
-      expect(videoAt, greaterThan(0), reason: '应有 HomeTab.video 导航项');
-      final int nextCaseAt = homeSrc.indexOf('case HomeTab.', videoAt + 10);
-      final String videoCase = homeSrc.substring(
-        videoAt,
-        nextCaseAt > 0 ? nextCaseAt : homeSrc.length,
-      );
+      // 锚定到 _homeNavItemBase 的 HomeTab.video 分支，确保断言落在视频项而非别的
+      // tab。用户要求去掉视频底栏小红点。
+      final FunctionBody baseBody = homeAst.body('_homeNavItemBase');
+      final List<SwitchMember> videoCases = <SwitchMember>[
+        for (final SwitchMember m in nodesOf<SwitchMember>(baseBody))
+          if (switch (m) {
+            SwitchCase(:final Expression expression) => sameCode(
+              expression.toSource(),
+              'HomeTab.video',
+            ),
+            SwitchPatternCase(:final GuardedPattern guardedPattern) => sameCode(
+              guardedPattern.toSource(),
+              'HomeTab.video',
+            ),
+            _ => false,
+          })
+            m,
+      ];
+      expect(videoCases, hasLength(1), reason: '应有 HomeTab.video 导航项');
       expect(
-        videoCase.contains('experimentalBadge'),
+        homeAst.code(videoCases.single).contains('experimentalBadge'),
         isFalse,
         reason: '视频 tab 不应再带实验性徽标（底栏小红点已移除）',
       );

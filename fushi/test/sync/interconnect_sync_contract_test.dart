@@ -1058,7 +1058,8 @@ void main() {
           }
           expect(await _segmentUids(peer.db), await _segmentUids(current));
         }
-      });
+        // 60 步真 HTTP + 真库，慢机器上单条要 23～31 秒，默认 30 秒上限正好卡在边上。
+      }, timeout: const Timeout(Duration(minutes: 2)));
     }
   });
 

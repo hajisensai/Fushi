@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "Plage sélectionnée",
   "stat_reading_speed": "Vitesse de lecture",
+  "stat_reading_speed_basis": "Lecture uniquement · $chars / $time",
   "stat_recent_active": "Jours actifs (7j)",
   "stat_refresh": "Actualiser",
   "stat_session_delete": "Supprimer la session",

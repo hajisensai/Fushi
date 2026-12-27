@@ -47,7 +47,7 @@ void main() {
           app,
           reason:
               'tools/browser-extension/vendor/$rel drifted from assets/popup/$rel — '
-              're-run: cp fushi/assets/popup/$rel into both extension vendor dirs '
+              're-run: node tools/browser-extension/scripts/sync-mirrors.mjs --sync-popup '
               '(and content.css via generate-content-css.mjs).',
         );
         expect(

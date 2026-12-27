@@ -22,7 +22,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show ProcessDirectoryLock, tryLockProcessDirectory;
+    show ProcessDirectoryLock, tryLockPosixDirectory;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -120,6 +120,46 @@ class ServerDataLockedException implements Exception {
   String toString() => describe();
 }
 
+/// 数据目录锁不了，但不是被占着：文件系统不支持锁（部分网络盘 / FUSE）、没权限打开……
+/// 与 [ServerDataLockedException] 分开，不让用户去找一个不存在的占用进程。
+class ServerDataLockUnavailableException implements Exception {
+  const ServerDataLockUnavailableException({
+    required this.dataDir,
+    required this.cause,
+  });
+
+  final String dataDir;
+  final FileSystemException cause;
+
+  /// 给用户的一句话提示。
+  String describe() {
+    final String? path = cause.path;
+    final String reason =
+        '${path == null || path.isEmpty ? '' : '$path: '}'
+        '${cause.osError ?? cause.message}';
+    return tr(
+      '锁不了数据目录 $dataDir（$reason）：所在的文件系统可能不支持文件锁，或本用户没有权限；'
+          '没有锁就防不住两个进程同开一份库，请把 data_dir 放到支持锁的本地磁盘上，或修好权限',
+      'Cannot lock the data directory $dataDir ($reason): its file system may not support file locks, '
+          'or this user lacks permission; without the lock two processes could open the same library. '
+          'Put data_dir on a local disk that supports locks, or fix the permissions',
+    );
+  }
+
+  @override
+  String toString() => describe();
+}
+
+/// 文件区间锁失败是不是因为别人持着：POSIX `fcntl(F_SETLK)` 是 `EACCES` 或 `EAGAIN`，Windows
+/// `LockFileEx` 是 `ERROR_LOCK_VIOLATION`。
+bool _heldByAnother(OSError? error) => switch (error?.errorCode) {
+  33 => Platform.isWindows,
+  13 => !Platform.isWindows,
+  11 => Platform.isLinux,
+  35 => Platform.isMacOS,
+  _ => false,
+};
+
 /// 一把已持有的数据目录锁；[release] 之前本进程独占该数据目录。
 class ServerDataLock {
   ServerDataLock._(
@@ -139,13 +179,28 @@ class ServerDataLock {
   final String? command;
   bool _released = false;
 
-  /// 非阻塞拿 `<dataDir>/fushi_server.lock` 的排他锁；被占时抛 [ServerDataLockedException]。
+  /// 非阻塞拿 `<dataDir>/fushi_server.lock` 的排他锁；被占时抛 [ServerDataLockedException]，
+  /// 锁不了（不是被占）时抛 [ServerDataLockUnavailableException]。
   ///
   /// [mode] 是 `serve` 或 `offline`；[command] 写进锁文件给被拒的一方看。
   static Future<ServerDataLock> acquire(
     String dataDir, {
     required String mode,
     String? command,
+  }) async {
+    try {
+      return await _acquire(dataDir, mode: mode, command: command);
+    } on FileSystemException catch (e) {
+      // 建目录、打开锁文件、加锁、写持有者提示，哪一步被系统拒绝都是锁不了（被占的已经在里面
+      // 认出来了）；典型的是用 sudo 跑过一次，留下别的用户的锁文件。
+      throw ServerDataLockUnavailableException(dataDir: dataDir, cause: e);
+    }
+  }
+
+  static Future<ServerDataLock> _acquire(
+    String dataDir, {
+    required String mode,
+    required String? command,
   }) async {
     final File file = File(ServerStorageArea.dataLock.pathUnder(dataDir));
     await file.parent.create(recursive: true);
@@ -155,7 +210,7 @@ class ServerDataLock {
       // 目录锁按 inode 判定，数据根可经符号链接配置。
       final String root = await file.parent.resolveSymbolicLinks();
       hint = File(ServerStorageArea.lockHolder.pathUnder(root));
-      directory = tryLockProcessDirectory(root);
+      directory = tryLockPosixDirectory(root);
       if (directory == null) {
         // 不能打开旧锁文件读取提示：持有者可能就在同进程的另一个 isolate，
         // 关闭该文件的任何 fd 都会撤掉它与旧版互斥的 fcntl 锁。
@@ -176,7 +231,8 @@ class ServerDataLock {
           _kLockRegionStart,
           _kLockRegionStart + 1,
         );
-      } on FileSystemException {
+      } on FileSystemException catch (e) {
+        if (!_heldByAnother(e.osError)) rethrow;
         throw ServerDataLockedException(
           dataDir: dataDir,
           lockPath: file.path,

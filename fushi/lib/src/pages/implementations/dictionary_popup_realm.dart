@@ -24,7 +24,7 @@ abstract class DictionaryPopupRealmState<W extends ConsumerStatefulWidget>
   Future<void> scrollContentBy(double dy);
 
   /// 经 popup.js 统一执行体 `fushiPopupRunAction` 执行一个弹窗动作（`next` / `prev` /
-  /// `mine` / `audio` / `toc` / `find`，Dart 侧登记源 `popupScopeJsActionIds`）；返回是否
+  /// `mine` / `audio` / `toc` / `find` / `dictprev` / `dictnext` / `top` / `bottom`，Dart 侧登记源 `popupScopeJsActionIds`）；返回是否
   /// 真的执行了。目录菜单 / 搜索条开着时上 / 下一个词条改走菜单移动 / 跳命中，就靠这一处。
   Future<bool> runPopupAction(String actionId);
 

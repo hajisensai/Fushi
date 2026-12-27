@@ -118,26 +118,11 @@ void main() {
     // flutter test cwd 是 fushi 包根。
     final String src = File('assets/popup/popup.js').readAsStringSync();
 
-    /// 取顶层函数体：从 `function <name>(` 到下一个列首 `}`。锚定函数体而不是
-    /// 全文件，防止别处注释里出现同名字面量假绿；再用共享 [maskComments] 把注释
-    /// 换成**等长空白**，防「把代码注释掉但字面量还在」的假绿（变异实测过：
-    /// 注释掉 forEach 本守卫必红）。
-    ///
-    /// 旧写法是「丢掉整行以 `//` 开头的行」，只堵住了行注释一种形态：
-    /// `/* items += ... */` 这样的块注释、以及 `foo(); // pitchGroup.transcriptions`
-    /// 这样的行尾注释都一概放行。[maskComments] 是词法扫描，三种形态一并吃掉，
-    /// 且模板串 / 引号串内容原样保留（本文件断言里的 `` `<ul>${items}</ul>` `` 不受影响）。
-    String functionBody(String name) {
-      final int start = src.indexOf('function $name(');
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: 'popup.js 缺少 function $name',
-      );
-      final int end = src.indexOf('\n}', start);
-      expect(end, greaterThan(start), reason: '$name 函数体未闭合？');
-      return maskComments(src.substring(start, end + 2));
-    }
+    /// 按花括号配平取顶层函数体，并用 [maskJsComments] 把注释换成等长空白，
+    /// 保留模板串 / 引号串内容，防「把代码注释掉但字面量还在」的假绿。
+    String functionBody(String name) => maskJsComments(
+      methodBody(src, 'function $name(', lexicon: SourceLexicon.js),
+    );
 
     test('constructPitchPositionHtml folds transcriptions into '
         '{pitch-accent-positions}（英语默认路径）', () {

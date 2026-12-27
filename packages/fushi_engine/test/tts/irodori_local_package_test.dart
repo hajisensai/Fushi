@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
@@ -1450,6 +1451,40 @@ void main() {
       writeState(posix);
       _fakeVenv(posix, home: link);
       expect(posix.environmentIssue(f.catalog), isNull);
+    });
+
+    test('tar.gz 解包可按 basename 提取嵌套目录中的 uv 二进制并拒绝截断流', () {
+      final Archive tarArc = Archive()
+        ..addFile(
+          ArchiveFile('uv-aarch64-apple-darwin/uvx', 3, utf8.encode('uvx')),
+        )
+        ..addFile(
+          ArchiveFile(
+            'uv-aarch64-apple-darwin/uv',
+            9,
+            utf8.encode('uv-binary'),
+          ),
+        );
+      final List<int> tarGz = GZipEncoder().encode(
+        TarEncoder().encode(tarArc),
+      )!;
+      final List<int> rawTar = gzip.decode(tarGz);
+      final List<int>? extracted = extractIrodoriTarEntryByBasename(
+        Uint8List.fromList(rawTar),
+        'uv',
+      );
+      expect(extracted, utf8.encode('uv-binary'));
+      expect(
+        extractIrodoriTarEntryByBasename(Uint8List.fromList(rawTar), 'missing'),
+        isNull,
+      );
+      expect(
+        () => extractIrodoriTarEntryByBasename(
+          Uint8List.fromList(rawTar.sublist(0, 513)),
+          'uv',
+        ),
+        throwsFormatException,
+      );
     });
   });
 }

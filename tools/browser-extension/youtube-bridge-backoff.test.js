@@ -13,7 +13,7 @@ const SOURCE = fs.readFileSync(path.join(__dirname, 'youtube-bridge.js'), 'utf8'
 
 // 起一个「该视频没有任何字幕轨」的宿主页：#movie_player 不存在、ytInitialPlayerResponse 不存在、
 // Innertube 返回 !ok —— 正是线上最常见的无字幕视频形态。
-function loadBridge(initialId) {
+function loadBridge(initialId, pathname = '/watch') {
   let now = 1000000;
   const fetches = [];
   const intervals = [];
@@ -33,9 +33,9 @@ function loadBridge(initialId) {
       addEventListener(type, fn) { (docListeners[type] = docListeners[type] || []).push(fn); },
     },
     location: {
-      get pathname() { return '/watch'; },
+      get pathname() { return pathname; },
       get search() { return '?v=' + videoParam; },
-      get href() { return 'https://www.youtube.com/watch?v=' + videoParam; },
+      get href() { return 'https://www.youtube.com' + pathname + '?v=' + videoParam; },
     },
     URL, URLSearchParams,
     Date: { now() { return now; } },
@@ -104,4 +104,14 @@ test('换视频（yt-navigate-finish）重置退避账本：上个视频的失�
 test('cue 存档有容量上限（SPA 连刷视频不得无界增长）', () => {
   assert.match(SOURCE, /var CACHE_LIMIT = \d+;/);
   assert.match(SOURCE, /while \(cache\.size > CACHE_LIMIT\)/);
+});
+
+test('弹出式聊天窗口（/live_chat?v=…）不是视频页：一次取轨请求都不发（BUG-6479）', async () => {
+  for (const pathname of ['/live_chat', '/live_chat_replay']) {
+    const h = loadBridge('vid', pathname);
+    await h.flush();
+    h.advance(60000);
+    await h.tick();
+    assert.strictEqual(h.fetches.length, 0, pathname);
+  }
 });

@@ -27,6 +27,9 @@ int _clampU32(int v) => v < 0 ? 0 : (v > 0xFFFFFFFF ? 0xFFFFFFFF : v);
 
 HeadwordRow _headwordRowOf(FfiHeadwordRow r) {
   final String via = _utf8OrEmpty(r.viaAlias);
+  final String text = _utf8OrEmpty(r.text);
+  final String anchor = _utf8OrEmpty(r.anchor);
+  final String title = _utf8OrEmpty(r.title);
   return HeadwordRow(
     key: _utf8OrEmpty(r.key),
     rank: r.rank,
@@ -35,6 +38,9 @@ HeadwordRow _headwordRowOf(FfiHeadwordRow r) {
     isAlias: (r.flags & 1) != 0,
     foldFallback: (r.flags & 2) != 0,
     viaAlias: via.isEmpty ? null : via,
+    text: text.isEmpty ? null : text,
+    anchor: anchor.isEmpty ? null : anchor,
+    title: title.isEmpty ? null : title,
   );
 }
 
@@ -62,6 +68,7 @@ extension _HeadwordEngine on FushiDictsEngine {
       final FfiHeadwordGroups r = b.search(
         _handle!,
         c.query.toNativeUtf8(allocator: arena),
+        c.scope,
         c.match,
         _utf8Array(c.dictionaries, arena),
         c.dictionaries.length,
@@ -171,6 +178,7 @@ extension _HeadwordEngine on FushiDictsEngine {
             for (int i = 0; i < r.count; i++)
               SpecialKeyGroup(
                 name: _utf8OrEmpty(r.groups[i].name),
+                isContents: r.groups[i].contents != 0,
                 pages: <SpecialKeyPage>[
                   if (r.groups[i].pages != nullptr)
                     for (int j = 0; j < r.groups[i].count; j++)
@@ -223,6 +231,18 @@ extension _HeadwordEngine on FushiDictsEngine {
       } finally {
         b.freeString(text);
       }
+    });
+  }
+
+  Map<String, HeadwordTraits> headwordTraits(_CmdHeadwordTraits c) {
+    final FushidictsHeadwordBindings b = _headwordBindings;
+    return using((Arena arena) {
+      return <String, HeadwordTraits>{
+        for (final String dict in c.dictionaries)
+          dict: HeadwordTraits.fromMask(
+            b.traits(_handle!, dict.toNativeUtf8(allocator: arena)),
+          ),
+      };
     });
   }
 

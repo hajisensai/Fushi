@@ -37,14 +37,14 @@ import 'package:fushi_engine/media/music/server/music_server.dart'
         parseFushiHostMusicCoverPath,
         parseFushiHostMusicTrackPath,
         musicServerTrackUid;
-import 'package:fushi_engine/media/music/youtube/youtube_music_client.dart'
+import 'package:fushi_engine/media/music/youtube_music_identity.dart'
     show
         kYoutubeMusicServerId,
         youtubeMusicTrackPath,
         youtubeMusicVideoIdFromPath;
 
 import 'package:fushi/src/media/music/music_output_backend.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show
         musicPluginAlbumUid,
         musicPluginTrackPath,

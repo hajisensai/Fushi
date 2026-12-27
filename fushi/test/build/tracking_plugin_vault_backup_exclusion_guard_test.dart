@@ -16,7 +16,7 @@ void main() {
     expect(
       read('lib/src/models/app_model.dart').replaceAll(RegExp(r'\s+'), ''),
       contains(
-        'AppStorageArea.trackingPlugins.pathUnder(databaseDirectory.path,)',
+        'AppStorageArea.trackingPlugins.pathUnder(databaseDirectory.path)',
       ),
     );
     expect(AppStorageArea.trackingPlugins.root, StorageRootId.support);

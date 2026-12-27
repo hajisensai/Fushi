@@ -4,7 +4,8 @@
 #   MINGW64> tool/ffmpeg-unified/windows/build_ffmpeg_msys2.sh <ffmpeg-work-dir>
 # That prefix also holds the DVD libraries (tool/dvd: libdvdcss, libdvdread
 # linked against it, libdvdnav); libmpv's dvd:// navigation links the same
-# copies as the FFmpeg dvdvideo demuxer.
+# copies as the FFmpeg dvdvideo demuxer. The patched libbluray
+# (tool/bluray/libbluray) comes from that prefix too, never from MSYS2.
 # Audio CD (cdda://, -Dcdda=enabled) links libcdio / libcdio-paranoia from the
 # pinned MSYS2 packages in tool/cdda/recipe.env, unpacked (hash-checked) into a
 # private prefix under the output directory - never installed into MSYS2.
@@ -26,7 +27,8 @@ $ffmpegPrefix = Join-Path $ffmpegWork 'prefix'
 $ffmpegSource = Join-Path $ffmpegWork 'src'
 foreach ($required in @("$ffmpegPrefix\bin\ffmpeg.exe", "$ffmpegPrefix\bin\ffprobe.exe",
     "$ffmpegPrefix\lib\pkgconfig\libavcodec.pc", "$ffmpegPrefix\lib\pkgconfig\dvdnav.pc",
-    "$ffmpegPrefix\lib\pkgconfig\dvdread.pc", "$ffmpegPrefix\lib\pkgconfig\libdvdcss.pc")) {
+    "$ffmpegPrefix\lib\pkgconfig\dvdread.pc", "$ffmpegPrefix\lib\pkgconfig\libdvdcss.pc",
+    "$ffmpegPrefix\lib\pkgconfig\libbluray.pc")) {
   if (-not (Test-Path $required)) { throw "Unified FFmpeg is not built: missing $required" }
 }
 # The unified FFmpeg must win over MSYS2's own ffmpeg package for both meson's

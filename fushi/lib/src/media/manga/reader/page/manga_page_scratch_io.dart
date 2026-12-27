@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
+import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 // 阅读页取页图 / 收临时目录的两个小工具：制卡（`MangaLookupMiningController`）与朗读

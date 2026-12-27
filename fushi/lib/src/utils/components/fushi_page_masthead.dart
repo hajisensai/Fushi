@@ -27,6 +27,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show fushiMenuAnchorPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiSegmentedButton;
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
@@ -1965,19 +1966,22 @@ class _AppleSegmentsMoreButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FushiTooltip(
-      message: t.common_more_actions,
-      excludeFromSemantics: true,
-      child: FushiPlainButton(
-        onPressed: onTap,
-        semanticLabel: t.common_more_actions,
-        borderRadius: BorderRadius.circular(_kAppleSegmentsMoreWidth / 2),
-        child: SizedBox.square(
-          dimension: _kAppleSegmentsMoreWidth,
-          child: Icon(
-            CupertinoIcons.chevron_down,
-            size: 17,
-            color: appleColorsOf(context).secondaryLabel,
+    return FushiMenuPressHold(
+      onOpen: onTap,
+      child: FushiTooltip(
+        message: t.common_more_actions,
+        excludeFromSemantics: true,
+        child: FushiPlainButton(
+          onPressed: onTap,
+          semanticLabel: t.common_more_actions,
+          borderRadius: BorderRadius.circular(_kAppleSegmentsMoreWidth / 2),
+          child: SizedBox.square(
+            dimension: _kAppleSegmentsMoreWidth,
+            child: Icon(
+              CupertinoIcons.chevron_down,
+              size: 17,
+              color: appleColorsOf(context).secondaryLabel,
+            ),
           ),
         ),
       ),

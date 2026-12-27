@@ -12,6 +12,12 @@ import 'dist_plan.dart';
 import 'flutter_test_failure_filter.dart';
 import 'suite_timings.dart';
 
+/// Purpose and outcome of a row of batches.jsonl that ran nothing itself: the
+/// earlier lost runs of its suites are made up for by the batch it names, whose
+/// own row comes before it (sched_dist_job.dart; read by
+/// local_gate_baseline.dart readGateDistRun).
+const String kDistSettled = 'settled';
+
 /// What came back from running one batch to the end on one worker.
 class DistBatchResult {
   DistBatchResult({
@@ -42,7 +48,8 @@ class DistBatchResult {
   /// Set when the batch never got a fair run (ssh dropped, timed out, the
   /// worker died) and retries were exhausted -- or its event stream was cut
   /// on the way ([streamCut]).
-  late final String? infraError = _infraGiven ?? streamCut ?? runAborted;
+  late final String? infraError =
+      _infraGiven ?? streamCut ?? runAborted ?? testerGone;
   final String? _infraGiven;
 
   /// Why the batch is no verdict although nothing failed in it: the runner
@@ -62,6 +69,23 @@ class DistBatchResult {
       ? 'the test runner exited $exitCode before the harness reported a '
             'result (no done event; ${summary.testsCompleted} test(s) '
             'completed, none failed): the run aborted, no verdict'
+      : null;
+
+  /// Why the batch is no verdict although it reported errors: every one is a
+  /// test process that was gone before its suite loaded, so none is of a test
+  /// (2026-12-25: 1 of 4 suites, a commit whose own re-run was green, called a
+  /// new red). Run once more; one that dies again is not green either. A suite
+  /// that does not compile says so in other words and is a red as before, and
+  /// so is a batch with any other error beside it.
+  late final String? testerGone =
+      exitCode != 0 &&
+          summary.errors.isNotEmpty &&
+          summary.errors.every(
+            (FlutterTestErrorEvent e) =>
+                e.testName == 'loading ${e.suitePath}' &&
+                e.error.contains(_kTesterGone),
+          )
+      ? '$kTesterGonePrefix (${<String>{for (final FlutterTestErrorEvent e in summary.errors) e.suitePath}.join(', ')}): the test process was gone before it loaded, no verdict'
       : null;
 
   static bool _isEvent(String line) => line.startsWith('{');
@@ -144,27 +168,16 @@ class DistBatchResult {
   }
 }
 
+/// package:test (test_core platform_helpers.dart) when the process that was to
+/// run a suite closed its connection before the suite said what it holds.
+const String _kTesterGone = 'Connection closed before test suite loaded.';
+
+/// How [DistBatchResult.testerGone] begins.
+const String kTesterGonePrefix = 'suite never started';
+
 /// package:test's exit code when no test ran (`flutter test` / `dart test`
 /// pass it on): with a name / tag filter, "no test of these suites matched".
 const int kTestNoTestsRanExitCode = 79;
-
-/// `flutter test` / `dart test` options that select tests by name or tag.
-const Set<String> _kTestFilterOptions = <String>{
-  '--name',
-  '-n',
-  '--plain-name',
-  '--tags',
-  '-t',
-  '--exclude-tags',
-  '-x',
-};
-
-/// Whether [testArgs] select tests by name or tag, so a suite (and with it a
-/// batch) may legitimately run none of its tests.
-bool distTestFilterActive(List<String> testArgs) => testArgs.any((String a) {
-  final int eq = a.indexOf('=');
-  return _kTestFilterOptions.contains(eq < 0 ? a : a.substring(0, eq));
-});
 
 /// Splits a json-reporter stream holding several runs back to back at each
 /// run's `start` event. A stream with no `start` at all is one run.
@@ -627,17 +640,18 @@ enum DistRerunOutcome {
   /// Red again on the other machine: a real red.
   redOnBoth,
 
-  /// Green on the other machine: red only where it first ran. Still red for
-  /// the verdict; classify it per docs/agent/fast-workflow.md (concurrency
-  /// false reds) before calling it flaky.
+  /// Green on the other machine: red only where it first ran. One green
+  /// proves nothing yet: whether the red is that machine's own is
+  /// dist_node_fault.dart judgeNodeRed's to say, from every run of the suite.
   onlyOriginal,
 
   /// The re-run itself never got a fair run (ssh dropped, timed out).
   rerunInfra,
 }
 
-/// One red suite and what its re-run on another machine said. Only for the
-/// report: the run's verdict never changes because of a re-run.
+/// One red suite and what a re-run of it on another machine said. The run's
+/// own verdict never changes because of a re-run; the merge gate's may
+/// (dist_node_fault.dart judgeNodeRed).
 class DistRerun {
   const DistRerun({
     required this.path,
@@ -736,12 +750,25 @@ List<DistPlatformSkip> platformSkipsOf(DistBatchResult result) {
   return skips;
 }
 
-/// The report sections for [reruns] and [skips] (empty when there is nothing
-/// to say), appended to `summary.md`.
+/// What the re-runs of one red suite come to (dist_node_fault.dart
+/// judgeNodeRed).
+typedef DistRedVerdict = ({
+  String path,
+  String redOn,
+  bool nodeOnly,
+  String why,
+  String error,
+});
+
+/// The report sections for [reruns], their [verdicts], the tests [repeated]
+/// in the ledger and [skips] (empty when there is nothing to say), appended to
+/// `summary.md`.
 String renderDistFollowUp({
   required List<DistRerun> reruns,
   required List<DistNotRerun> notRerun,
   required List<DistPlatformSkip> skips,
+  List<DistRedVerdict> verdicts = const <DistRedVerdict>[],
+  List<String> repeated = const <String>[],
 }) {
   final StringBuffer out = StringBuffer();
   if (reruns.isNotEmpty || notRerun.isNotEmpty) {
@@ -750,8 +777,8 @@ String renderDistFollowUp({
       ..writeln('## Red suites re-run on another machine')
       ..writeln()
       ..writeln(
-        'For classification only; the verdict above stands. "only red on" '
-        'still needs the false-red triage of docs/agent/fast-workflow.md.',
+        'The verdict above stands. The merge gate lets a red pass that is '
+        'its machine\'s own (docs/agent/fast-workflow.md).',
       )
       ..writeln()
       ..writeln('| suite | red on | re-run on | result |')
@@ -766,6 +793,24 @@ String renderDistFollowUp({
     }
     for (final DistNotRerun n in notRerun) {
       out.writeln('| `${n.path}` | ${n.redOn} | - | not re-run: ${n.why} |');
+    }
+  }
+  if (verdicts.isNotEmpty) {
+    out.writeln();
+    for (final DistRedVerdict v in verdicts) {
+      out.writeln(
+        '- `${v.path}`: ${v.nodeOnly ? 'MACHINE FAULT' : 'RED'} - ${v.why}'
+        '${v.error.isEmpty ? '' : ' -- ${v.error}'}',
+      );
+    }
+  }
+  if (repeated.isNotEmpty) {
+    out
+      ..writeln()
+      ..writeln('## Excused again and again')
+      ..writeln();
+    for (final String line in repeated) {
+      out.writeln('- $line');
     }
   }
   if (skips.isNotEmpty) {

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:media_kit/media_kit.dart';
+import '../helpers/bundled_libmpv.dart';
 import '../helpers/real_until.dart';
 
 /// BUG-3315：media_kit 补丁 `NativePlayer.observePropertyChanges` 的真 libmpv 行为。
@@ -16,13 +17,7 @@ import '../helpers/real_until.dart';
 /// 用 `frame-drop-count`（TICK 通知、`vo=null` 下恒为 0）做对照：旧订阅回调次数随帧数
 /// 增长，新订阅只在初值时来一次。
 ///
-/// 需要真实 libmpv：`FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll，或先构建 Windows Debug。
-String? _libmpvPath() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final String path = override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll';
-  return File(path).existsSync() ? File(path).absolute.path : null;
-}
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 /// 60 fps 的本地测试片。
 Future<File> _makeClip(Directory dir) async {
   final String out = '${dir.path}${Platform.pathSeparator}tick_probe.mp4';
@@ -98,7 +93,9 @@ int? _selectedSubtitleId(String trackListJson) {
 }
 
 void main() {
-  final String? libmpv = _libmpvPath();
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
 
   // 原盘导航采样只在「轨道变脏」时重读已解析轨道（VideoDiscTrackRefreshGate），脏源是
   // 比值订阅。字幕切到「无」时 `current-tracks/sub/id` 变为不可用，比值订阅对「变为
@@ -107,7 +104,7 @@ void main() {
   test(
     'selection going to "none" reaches a track-list observer, not current-tracks',
     () async {
-      MediaKit.ensureInitialized(libmpv: libmpv);
+      ensureBundledLibmpv();
       final Directory dir = Directory.systemTemp.createTempSync(
         'fushi_observe_track_list_',
       );
@@ -177,16 +174,14 @@ void main() {
         dir.deleteSync(recursive: true);
       }
     },
-    skip: libmpv == null
-        ? 'Build Windows Debug or set FUSHI_TEST_LIBMPV to libmpv-2.dll'
-        : null,
+    skip: skip,
     timeout: const Timeout(Duration(seconds: 60)),
   );
 
   test(
     'observePropertyChanges only fires when the value changes',
     () async {
-      MediaKit.ensureInitialized(libmpv: libmpv);
+      ensureBundledLibmpv();
       final Directory dir = Directory.systemTemp.createTempSync(
         'fushi_observe_changes_',
       );
@@ -202,9 +197,7 @@ void main() {
         dir.deleteSync(recursive: true);
       }
     },
-    skip: libmpv == null
-        ? 'Build Windows Debug or set FUSHI_TEST_LIBMPV to libmpv-2.dll'
-        : null,
+    skip: skip,
     timeout: const Timeout(Duration(seconds: 60)),
   );
 }

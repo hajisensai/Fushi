@@ -106,6 +106,10 @@ class _UnloadedSection {
 /// （[_UnloadedSection]），重新建出来时认回去。只认「已挂载」的话，跳转条会随滚动
 /// 出现 / 消失；而它一出现就把正文往下推，刚好卡在加载边缘的分组又被推出去回收，
 /// 跳转条再消失——停在那里也会无休止地重排。
+///
+/// 反过来，切换过渡（[AnimatedSwitcher] 等）里正在淡出的旧内容虽然还挂着，已经不是
+/// 页面的内容：不算进分组（[_SettingsSectionAnchorState.leaving]），否则新旧两份的
+/// 分组同时在册，跳转条会在过渡期间弹出来又收起。
 class SettingsSectionSpy extends ChangeNotifier {
   SettingsSectionSpy({this.activationOffset = 72});
 
@@ -218,6 +222,7 @@ class SettingsSectionSpy extends ChangeNotifier {
     _unloaded.removeWhere((_UnloadedSection s) => !s.place.scrollable.mounted);
     final List<(double, String, String)> placed = <(double, String, String)>[];
     for (final _SettingsSectionAnchorState anchor in _anchors.values.toList()) {
+      if (anchor.leaving) continue;
       final double? top = _topOf(anchor);
       if (top == null) continue;
       final ScrollableState scrollable = Scrollable.of(anchor.context);
@@ -413,6 +418,27 @@ class _SettingsSectionAnchorState extends State<_SettingsSectionAnchor> {
 
   /// 在懒加载列表里：滚远了会被回收，卸载不代表分组没了。
   late final bool lazy;
+
+  /// 在一段倒放的过渡里（到 [SettingsSectionSpyScope] 为止）：旧内容正在退场。
+  /// 整页路由的退场过渡在 scope 之外，不算。
+  bool get leaving {
+    if (!mounted) return true;
+    bool found = false;
+    context.visitAncestorElements((Element element) {
+      final Widget ancestor = element.widget;
+      if (ancestor is SettingsSectionSpyScope) return false;
+      final Listenable? transition = switch (ancestor) {
+        FadeTransition(:final Animation<double> opacity) => opacity,
+        AnimatedWidget(:final Listenable listenable) => listenable,
+        _ => null,
+      };
+      found =
+          transition is Animation<Object?> &&
+          transition.status == AnimationStatus.reverse;
+      return !found;
+    });
+    return found;
+  }
 
   @override
   void initState() {

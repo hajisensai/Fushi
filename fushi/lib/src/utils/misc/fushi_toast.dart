@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_mine_notice_card.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_stack.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/notice_dwell.dart';
 import 'package:fushi/src/utils/misc/notice_placement.dart';
@@ -360,9 +361,15 @@ abstract final class FushiToast {
     _removeMineEntry();
 
     final _FushiToastHandle handle = _FushiToastHandle();
+    final bool overPlatformView = fushiPlatformViewOnScreen(overlay.context);
     final entry = OverlayEntry(
-      builder: (BuildContext context) =>
-          _FushiToastExitScope(handle: handle, child: builder(context)),
+      builder: (BuildContext context) => _FushiToastExitScope(
+        handle: handle,
+        child: FushiOverPlatformView(
+          over: overPlatformView,
+          child: builder(context),
+        ),
+      ),
     );
     _currentEntry = entry;
     overlay.insert(entry);

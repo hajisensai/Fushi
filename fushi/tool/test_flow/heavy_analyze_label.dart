@@ -4,6 +4,21 @@
 // tests the label (heavy_entry_test.dart) does not import a directory walk.
 
 import 'dist_plan.dart' show kDistAnalyzeOptions;
+import 'heavy_commands.dart' show heavyScriptOperand;
+
+/// Any other run: its first three words, a script by its own name rather than
+/// by the shell and the options that start it.
+String heavyRunLabel(List<String> command) {
+  final ({String path, int args})? script = heavyScriptOperand(command);
+  return <String>[
+    if (script == null || script.args == 1)
+      ...command
+    else ...<String>[
+      script.path.split('/').last,
+      ...command.sublist(script.args),
+    ],
+  ].take(3).join(' ');
+}
 
 /// A compact queue/history label. A prefix of three words alone made an
 /// analyze of 29 paths look like one file. Count only arguments we know

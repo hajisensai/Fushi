@@ -51,6 +51,7 @@ abstract class RemoteSourceNoteSender {
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   });
 }
 
@@ -376,6 +377,7 @@ class FushiRemoteMiningClient
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   }) async {
     if (fields.isEmpty) return;
     await _postBoundSource(
@@ -384,6 +386,7 @@ class FushiRemoteMiningClient
       body: <String, dynamic>{
         'original': encodeRemoteSourceNote(original),
         'fields': fields,
+        if (nsfwCover) 'nsfwCover': true,
       },
     );
   }

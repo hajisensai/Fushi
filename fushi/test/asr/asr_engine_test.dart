@@ -649,8 +649,7 @@ void main() {
 
   test('currentAsrPlatform 与宿主一致', () {
     final AsrPlatform platform = currentAsrPlatform();
-    if (Platform.isWindows) expect(platform, AsrPlatform.windows);
-    if (Platform.isMacOS) expect(platform, AsrPlatform.macos);
-    if (Platform.isLinux) expect(platform, AsrPlatform.linux);
+    // 枚举名与 [Platform.operatingSystem] 同一套拼写：在哪个系统上跑就核哪个。
+    expect(platform.name, Platform.operatingSystem);
   });
 }

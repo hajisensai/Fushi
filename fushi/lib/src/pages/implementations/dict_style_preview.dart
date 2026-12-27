@@ -278,6 +278,7 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
   bool supports(PopupBridge bridge) => switch (bridge) {
     PopupBridge.mineEntry ||
     PopupBridge.duplicateCheck ||
+    PopupBridge.miningSchemeDecks ||
     PopupBridge.favoriteEntry ||
     PopupBridge.favoriteCheck ||
     PopupBridge.openInAnki => true,

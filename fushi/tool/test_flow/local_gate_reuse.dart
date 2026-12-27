@@ -124,6 +124,10 @@ const String kSuiteLeftToCi = 'leftToCi';
 const String kSuitePreexisting = 'preexisting';
 const String kSuiteRed = 'red';
 
+/// Red on one machine alone (GateRedKind.machine): does not block the commit
+/// it was found at, and is no result for another: never reused.
+const String kSuiteMachine = 'machine';
+
 /// One item's result in a record.
 class GateItemRecord {
   const GateItemRecord({

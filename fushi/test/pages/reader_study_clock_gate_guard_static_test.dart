@@ -316,7 +316,7 @@ void main() {
       // 的模态路由（整页 / 对话框 / 侧板 / 菜单）即停表，新入口不必各自接线。旧实现
       // 只认 PageRoute（RouteAware），对话框 / 侧板从页面外弹上来就照计。
       final String main = maskComments(
-        File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n'),
+        File('lib/app_main.dart').readAsStringSync().replaceAll('\r\n', '\n'),
       );
       final String observers = _functionSource(
         main,

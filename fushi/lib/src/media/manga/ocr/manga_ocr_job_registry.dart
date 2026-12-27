@@ -25,7 +25,7 @@ import 'package:fushi/src/diagnostics/manga_ocr_diag.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart' show VideoDiagLog;
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
-import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
+import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart'
     show isSystemOcrModelUnavailableFailure;

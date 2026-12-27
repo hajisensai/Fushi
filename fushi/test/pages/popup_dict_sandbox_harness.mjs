@@ -76,14 +76,27 @@ async function evalOnServedPage(html, expr) {
 const PNG_RED = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 const PNG_BLUE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==';
 const FONT_STUB = 'd09GRgABAAA=';
+// 真字体，只有一个字形：x，宽 3em。
+const FONT_X = 'd09GRgABAAAAAAIUAAoAAAAAAkAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABYAAAACMAAABgQW9GkmNtYXAAAAGMAAAAKQAAADQADADLZ2x5ZgAAAcAAAAAYAAAAGCaLRchoZWFkAAAA9AAAADYAAAA2OXH68mhoZWEAAAEsAAAAHAAAACQO2grzaG10eAAAAYQAAAAIAAAACA2sAABsb2NhAAABuAAAAAYAAAAGAAwAAG1heHAAAAFIAAAAFgAAACAABAAGbmFtZQAAAdgAAAAtAAAAPACZXMhwb3N0AAACCAAAAAwAAAAgAAMAAAABAAAAAQAAKEK9f18PPPUAAwPoAAAAAOdR26sAAAAA51HbqwAAAAALuAK8AAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwL2DgQFMMjKgAiYASm4C5XicY2BkYGBgYmBhANEgFhoAAAESAAsAAHicY2Bmu8Y4gYGVgYWBMGBE5tgDAZCqAEJcQIGBAQDItQOHAAH0AAALuAAAeJxjYGBgYmBgYAZiESDJCKZZGBSANAsQgvgV//9DyP+dYD4DAFcaBtQAAAAAAAAAAAwAAAABAAAAAAu4ArwAAwAAMREhEQu4Arz9RHicY2BgYGEwY2BkAAFGMA1hM4F5zAyMLJxAmgkIIWwQiyUkiCGEIQgAFi8BvgAAAHicY2BmwAsAAH0ABA==';
 const SHEET = '.btn{display:inline-block;width:20px;height:20px;border-radius:50%;' +
   'background:url("../img/bg.png")}\n' +
   '@font-face{font-family:DictF;src:url(fonts/f.woff?#iefix) format("woff")}\n' +
-  ".big{background-image:url('big.png')}\n";
+  // 用不到的字体不取回：字不在这一条里的 unicode-range 分片（脚本后来写进来才取）、没人提到的字体名。
+  '@font-face{font-family:DictF;src:url(fonts/kanji.woff);unicode-range:U+4E00-4E0F, U+3???}\n' +
+  '@font-face{font-family:DictF;src:url(fonts/x.woff);unicode-range:U+0070-007A}\n' +
+  '@font-face{font-family:Nobody;src:url(fonts/nobody.woff)}\n' +
+  // 样式表全书共用：这条里没有的元素用的字体不必带上。
+  '@font-face{font-family:Elsewhere;src:url(fonts/elsewhere.woff)}\n' +
+  '.not-in-this-entry, table .nor-this{font-family:Elsewhere}\n' +
+  ".big{font-family:DictF;background-image:url('big.png')}\n";
 const MEDIA_FIXTURE = {
+  'image://?dictionary=D&path=css%2Ffonts%2Fused.woff': { mime: 'font/woff', data: FONT_STUB },
+  // 取得到、但这条用不上的字体：不许取回。
+  'image://?dictionary=D&path=css%2Ffonts%2Felsewhere.woff': { mime: 'font/woff', data: FONT_STUB },
   'image://?dictionary=D&path=img%2Fa.png': { mime: 'image/png', data: PNG_RED },
   'image://?dictionary=D&path=img%2Fbg.png': { mime: 'image/png', data: PNG_BLUE },
   'image://?dictionary=D&path=css%2Ffonts%2Ff.woff': { mime: 'font/woff', data: FONT_STUB },
+  'image://?dictionary=D&path=css%2Ffonts%2Fx.woff': { mime: 'font/woff', data: FONT_X },
   'image://?dictionary=D&path=css%2Fbig.png': { tooLarge: true, size: 9 * 1024 * 1024 },
   'dictmedia://css%2Fs.css?dictionary=D': { mime: 'text/css', data: Buffer.from(SHEET).toString('base64') },
 };
@@ -183,6 +196,7 @@ function renderExpr(content, { until, observeMs } = {}) {
         height: f.style.height, srcdoc: f.getAttribute('srcdoc') || '' })),
       documentCsp: (document.querySelector('meta[data-fushi-popup-csp]') || {}).content || null,
       calls: window.__calls.map((c) => c.name),
+      assetUrls: window.__calls.filter((c) => c.name === 'getDictAsset').map((c) => c.args[0].url || ''),
       lookups: window.__calls.filter((c) => c.name === 'onLinkClick').map((c) => c.args[0]),
       storageCalls: window.__calls.filter((c) => c.name === 'dictStorage').map((c) => c.args[0]),
       reports: window.__calls.filter((c) => c.name === 'reportJsError')
@@ -908,13 +922,18 @@ try {
   //     沙箱里样式真的生效、图真的画出来（这个 Chrome 不认 image://，不内联就是裂图、没样式）。
   {
     const content = '<link rel="stylesheet" href="css/s.css"><img id="a" src="img/a.png">' +
-      '<span class="btn" id="b">\u2315</span><span class="big">x</span>' +
+      '<span class="btn" id="b">\u2315</span><span class="big" id="x">x</span>' +
       '<script>(function () {' +
       'var img = document.getElementById("a");' +
       'function done() { var cs = getComputedStyle(document.getElementById("b"));' +
       'parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "media:" + img.naturalWidth + ":" +' +
       ' cs.borderTopLeftRadius + ":" + (cs.backgroundImage.indexOf("data:image/png") >= 0 ? "bg" : cs.backgroundImage) }, "*");' +
-      `parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "${SANDBOX_DONE}" }, "*"); }` +
+      'var x = document.getElementById("x"), em = parseFloat(getComputedStyle(x).fontSize), tries = 0;' +
+      '(function wait() { var wide = Math.round(x.getBoundingClientRect().width / em);' +
+      ' if (wide !== 3 && tries++ < 150) { setTimeout(wait, 20); return; }' +
+      ' parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "font:" + wide }, "*");' +
+      ' x.append("\u4e00"); setTimeout(function () {' +
+      ` parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "${SANDBOX_DONE}" }, "*"); }, 400); })(); }` +
       'if (img.complete) done(); else { img.onload = done; img.onerror = done; }' +
       '})();</script>';
     const r = await driver.evalOnPage(page(LOCKED), renderExpr(content, { until: sandboxDone }));
@@ -925,15 +944,25 @@ try {
     // 资源根前缀常量 image://dict/ 不算，其余自定义 scheme 引用一个都不能剩。
     const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])
       .filter((u) => u !== 'image://dict/' && u !== `image://dict/${encodeURIComponent('D')}/`);
-    assert.deepEqual(custom, ['image://?dictionary=D&path=css%2Fbig.png'],
-      `only the over-limit file keeps a (resolved) image:// URL (${custom})`);
+    assert.deepEqual(custom, [
+      'image://?dictionary=D&path=css%2Ffonts%2Ff.woff',
+      'image://?dictionary=D&path=css%2Ffonts%2Fkanji.woff',
+      'image://?dictionary=D&path=css%2Ffonts%2Fx.woff',
+      'image://?dictionary=D&path=css%2Ffonts%2Fnobody.woff',
+      'image://?dictionary=D&path=css%2Ffonts%2Felsewhere.woff',
+      'image://?dictionary=D&path=css%2Fbig.png',
+    ], `only fonts and the over-limit file keep a (resolved) image:// URL (${custom})`);
+    // 字体不随 srcdoc 走，浏览器排版真要用哪一片才取哪一片；脚本后来写进来的字也算。
+    const fonts = r.assetUrls.filter((u) => u.endsWith('.woff')).map((u) => u.slice(u.lastIndexOf('%2F') + 3));
+    assert.deepEqual([...fonts].sort(), ['f.woff', 'kanji.woff', 'x.woff'],
+      `only the slices layout reaches for are fetched, once each (${fonts})`);
+    assert.ok(fonts.indexOf('kanji.woff') === 2, `the kanji slice waits for its character (${fonts})`);
+    assert.ok(r.reports.some((m) => m.includes('font:3')), `the fetched font really renders (${r.reports})`);
     assert.ok(!/<link\b/i.test(srcdoc), 'stylesheet <link> replaced by an inline <style>');
     assert.ok(srcdoc.includes(`src="data:image/png;base64,${PNG_RED}"`), 'img inlined as a data: URL');
     assert.ok(srcdoc.includes(`url(&quot;data:image/png;base64,${PNG_BLUE}&quot;)`) ||
       srcdoc.includes(`url("data:image/png;base64,${PNG_BLUE}")`),
       'stylesheet ../img/bg.png resolved against css/ and inlined');
-    assert.ok(srcdoc.includes(`data:font/woff;base64,${FONT_STUB}`),
-      'stylesheet font resolved against css/ (query and fragment dropped) and inlined');
     assert.equal(r.frames[0].sandbox, 'allow-scripts', 'sandbox stays without allow-same-origin');
     assert.ok(!/https?:/i.test(r.frames[0].csp), 'sandbox CSP stays without network sources');
     const probe = r.reports.find((m) => m.includes('media:'));
@@ -1062,7 +1091,7 @@ try {
   //     image://）。父侧要把三处都内联成 data:，沙箱里的脚本一开始就读到 data: 背景。
   {
     const content = '<style>.s{width:20px;height:20px;background:url(img/a.png)}</style>' +
-      '<div class="s" id="s"></div>' +
+      '<div class="s" id="s">s</div>' +
       '<div id="p" style="width:20px;height:20px;background-image:url(\'img/bg.png\')"></div>' +
       '<div class="d" id="d"></div>' +
       '<script>(function () {' +
@@ -1072,13 +1101,21 @@ try {
       ' message: "css:" + bg("s") + "|" + bg("p") + "|" + bg("d") }, "*");' +
       `parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "${SANDBOX_DONE}" }, "*");` +
       '})();</script>';
-    const dictStyles = { D: '.d{width:20px;height:20px;background:url("img/bg.png")}' };
-    const r = await driver.evalOnPage(page(LOCKED, dictStyles), renderExpr(content, { until: sandboxDone }));
+    // 随词典导入的样式表同样只带这条用得上的字体：Used 有字用到，Elsewhere 的规则没有命中。
+    const dictStyles = { D: '.d{width:20px;height:20px;background:url("img/bg.png")}' +
+      '@font-face{font-family:Used;src:url("css/fonts/used.woff")}.s{font-family:Used}' +
+      '@font-face{font-family:Elsewhere;src:url("css/fonts/elsewhere.woff")}.nowhere{font-family:Elsewhere}' };
+    const fontAsked = "window.__calls.some((c) => c.name === 'getDictAsset' && String(c.args[0].url).endsWith('.woff'))";
+    const r = await driver.evalOnPage(page(LOCKED, dictStyles),
+      renderExpr(content, { until: `${sandboxDone} && ${fontAsked}`, observeMs: 100 }));
     assert.equal(r.frames.length, 1, 'scripted block mounted into one iframe');
     const srcdoc = r.frames[0].srcdoc;
     const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])
       .filter((u) => u !== 'image://dict/' && u !== `image://dict/${encodeURIComponent('D')}/`);
-    assert.deepEqual(custom, [], `no image:// reference left in any CSS text (${custom})`);
+    assert.deepEqual(custom.map((u) => u.slice(u.lastIndexOf('%2F') + 3)), ['used.woff', 'elsewhere.woff'],
+      `only fonts keep an image:// reference (${custom})`);
+    assert.deepEqual(r.assetUrls.filter((u) => u.endsWith('.woff')), ['image://?dictionary=D&path=css%2Ffonts%2Fused.woff'],
+      'only the font an element uses is fetched');
     const probe = r.reports.find((m) => m.includes('css:'));
     assert.ok(probe && probe.includes('css:data|data|data'),
       `<style>, style attribute and dictionary styles.css url() are data: at startup (${r.reports})`);
@@ -1205,6 +1242,405 @@ try {
       { op: 'apply', dictionary: 'D', clear: false, changes: [['cfg', 'zh-hans'], ['extra', null]] },
     ]);
     assert.equal(r.frames[0].sandbox, 'allow-scripts', 'the frame is still an opaque-origin sandbox');
+    passed++;
+  }
+
+  step('28');
+  // 28. 翻阅的竖排整条阅读，界面缩小（<html> zoom 0.8）时：正文仍占满视口高度；跳到锚点后目标列
+  //     贴在右沿，前面的内容晚到（字体、图片）把它推走也跟着归位；用户动手滚过就不再拉回。
+  {
+    const content = '<style>.capped{height:min(40em,80vh);max-height:80vh;margin:4px 0}</style>' +
+      '<div style="display:contents"><div class="capped" style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
+      '<div id="late"></div>' + '前の語釈。'.repeat(900) + '<p id="t9" style="margin:0">目標</p>' +
+      '後の語釈。'.repeat(1200) + '</div></div><script>setTimeout(function () { parent.postMessage({ __fushiDictSandbox: 1, type: "error",' +
+      'message: "body:" + document.querySelector(".capped").offsetHeight + ":" + innerHeight + ":" + getComputedStyle(document.documentElement).overflowX }, "*"); }, 600);' +
+      'setTimeout(function () {' +
+      'document.getElementById("late").textContent = new Array(400).join("遅れて来た。"); }, 1200);</script>';
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const wait = (ms) => new Promise((f) => setTimeout(f, ms));
+      document.body.replaceChildren();
+      document.body.style.margin = '0';
+      document.documentElement.style.zoom = '0.8';
+      const box = document.createElement('div');
+      box.id = 'entries-container';
+      document.body.appendChild(box);
+      window.__fushiSetArticle({ dictionary: 'D', vertical: true });
+      box.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(content)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      const frame = () => document.querySelector('iframe');
+      for (let i = 0; i < 300 && !(frame() && parseFloat(frame().style.width) > 2000); i++) await wait(20);
+      window.__fushiArticleScrollTo('t9');
+      await wait(300);
+      // 目标列右沿离视口右沿多远：frame 里报的 right 是到 frame 右沿的距离。
+      const off = () => new Promise((resolve) => {
+        const onMessage = (e) => {
+          if (e.source !== frame().contentWindow || !e.data || e.data.type !== 'anchor') return;
+          removeEventListener('message', onMessage);
+          const rect = frame().getBoundingClientRect();
+          const scale = rect.width / frame().offsetWidth;
+          resolve(Math.round(box.getBoundingClientRect().right - (rect.right - e.data.right * scale)));
+        };
+        addEventListener('message', onMessage);
+        window.__fushiArticleScrollTo('t9');
+      });
+      const before = box.scrollLeft;
+      const width = frame().offsetWidth;
+      for (let i = 0; i < 300 && frame().offsetWidth <= width; i++) await wait(20);
+      await wait(300);
+      const moved = box.scrollLeft;
+      const landed = await off();
+      const out = { body: window.__calls.filter((c) => c.name === 'reportJsError').map((c) => JSON.stringify(c.args)).join(),
+        height: Math.round(frame().getBoundingClientRect().height), view: innerHeight,
+        before, moved, grown: frame().offsetWidth > width, landed, after: box.scrollLeft };
+      document.documentElement.style.zoom = '';
+      window.__fushiSetArticle(null);
+      return out;
+    })()`);
+    assert.ok(r.height > r.view * 0.94 && r.height <= r.view,
+      `the vertical frame fills the viewport whatever the interface zoom (${JSON.stringify(r)})`);
+    assert.ok(/body:\d+:\d+:hidden/.test(r.body), `only the reader itself scrolls sideways, the frame does not (${JSON.stringify(r)})`);
+    const capped = /body:(\d+):(\d+)/.exec(r.body);
+    assert.ok(capped && Math.abs(capped[1] - capped[2]) <= 10,
+      `a height cap in the dictionary's own stylesheet does not shorten the columns (${JSON.stringify(r)})`);
+    assert.ok(r.grown && r.moved < r.before - 100, `late content moves the held anchor along (${JSON.stringify(r)})`);
+    assert.ok(Math.abs(r.moved - r.after) <= 2 && Math.abs(r.landed) <= 40,
+      `the anchor sits at the right edge (${JSON.stringify(r)})`);
+    passed++;
+  }
+
+  step('29');
+  // 29. 词典给整条正文铺的整页底色不透出来（弹窗 / 阅读区自己有背景）：与宿主同明暗的中性底才清，
+  //     切主题跟着变；彩色底、与宿主明暗相反的底、正文里的标签和例句块都原样。
+  {
+    const report = '<script>const say = (k) => parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: k + ":" +' +
+      '["page", "inner", "box"].map((id) => getComputedStyle(document.getElementById(id)).backgroundColor.replace(/ /g, "")).join("|") }, "*");' +
+      'setTimeout(() => say("a"), 500); new MutationObserver(() => setTimeout(() => say("b"), 100))' +
+      '.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });</script>';
+    const content = (css) => `<style>${css}</style><div id="page" class="page"><div id="inner"><p>本文</p>` +
+      `<p id="box" style="background:#1e1e1e">例</p></div></div>${report}`;
+    const cases = {
+      own: content('.page{background-color:#1e1e1e!important;color:#eee}#inner{background:#222}' +
+        '@media (prefers-color-scheme: light){.page{background-color:#fff!important}#inner{background:#fafafa}}'),
+      other: content('.page{background:#fff;color:#000}#inner{background:#633}'),
+    };
+    const clear = 'rgba(0,0,0,0)';
+    const box = 'rgb(30,30,30)';
+    for (const [name, want] of Object.entries({
+      own: [`a:${clear}|${clear}|${box}`, `b:${clear}|${clear}|${box}`],
+      other: [`a:rgb(255,255,255)|rgb(102,51,51)|${box}`, `b:${clear}|rgb(102,51,51)|${box}`],
+    })) {
+      const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+        const wait = (ms) => new Promise((f) => setTimeout(f, ms));
+        document.documentElement.setAttribute('data-theme', 'dark');
+        document.body.replaceChildren(createGlossarySection('D', [{ content: ${JSON.stringify(cases[name])},
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        const seen = () => window.__calls.filter((c) => c.name === 'reportJsError')
+          .map((c) => (/[ab]:rgb.*?(?=")/.exec(JSON.stringify(c.args)) || [''])[0]).filter(Boolean);
+        for (let i = 0; i < 200 && seen().length < 1; i++) await wait(20);
+        document.documentElement.setAttribute('data-theme', 'light');
+        for (let i = 0; i < 200 && seen().length < 2; i++) await wait(20);
+        document.documentElement.removeAttribute('data-theme');
+        return seen();
+      })()`);
+      assert.deepEqual(r.map((v) => v.replace(/\\+$/, '')), want, `page background: ${name} (${JSON.stringify(r)})`);
+    }
+    // 纸面清掉后：靠混合模式去底的图改成真透明；深色下写死的纯蓝链接提亮，浅色块里的不动；换回浅色还原。
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const host = document.createElement('div');
+      host.innerHTML = '<div style="background:#1e1e1e;color:#eee"><img id="ink" style="mix-blend-mode:screen;filter:invert(1)">' +
+        '<img id="plain"><a id="blue" href="#x" style="color:#00f">1</a><a id="sky" href="#x" style="color:#6cf">2</a>' +
+        '<p style="background:#fff"><a id="paper" href="#x" style="color:#00f">3</a></p></div>';
+      document.body.replaceChildren(host);
+      const cleared = [];
+      const read = () => ['ink', 'plain'].map((id) => getComputedStyle(document.getElementById(id)).filter.replace(/"/g, ''))
+        .concat(['blue', 'sky', 'paper'].map((id) => getComputedStyle(document.getElementById(id)).color));
+      __dictClearPageBackground(host, 'dark', cleared);
+      const dark = read();
+      __dictRestorePageBackground(cleared);
+      return { dark, back: read(), defs: document.querySelectorAll('#fushi-dict-screen').length };
+    })()`);
+    const blue = 'rgb(0, 0, 255)';
+    const sky = 'rgb(102, 204, 255)';
+    assert.deepEqual(r, {
+      dark: ['invert(1) url(#fushi-dict-screen)', 'none', 'rgb(153, 153, 255)', sky, blue],
+      back: ['invert(1)', 'none', blue, sky, blue],
+      defs: 1,
+    }, `blended images and dark links (${JSON.stringify(r)})`);
+    passed++;
+  }
+
+  step('30');
+  // 30. 整条阅读：两万多 px 的大词条也按内容撑高，不在 frame 里再滚一层；不套查词弹窗的词典卡片。
+  {
+    const content = '<div style="height:26000px">長い</div><script>void 0</script>';
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const wait = (ms) => new Promise((f) => setTimeout(f, ms));
+      const card = document.createElement('style');
+      card.textContent = 'html .glossary-group { background: #1e242b; border: 1px solid; border-radius: 24px; padding: 16px; }';
+      document.head.appendChild(card);
+      const out = {};
+      for (const article of [false, true]) {
+        window.__fushiSetArticle(article ? { dictionary: 'D', vertical: false } : null);
+        const host = document.createElement('div');
+        host.id = 'entries-container';
+        host.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(content)},
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        document.body.replaceChildren(host);
+        const height = () => parseFloat(host.querySelector('iframe.dict-script-sandbox')?.style.height) || 0;
+        for (let i = 0; i < 250 && height() < 20000; i++) await wait(20);
+        const group = getComputedStyle(host.querySelector('.glossary-group'));
+        out[article] = [height(), group.backgroundColor.replace(/ /g, ''), group.borderTopWidth, group.borderTopLeftRadius, group.paddingLeft];
+      }
+      window.__fushiSetArticle(null);
+      card.remove();
+      return out;
+    })()`);
+    assert.deepEqual(r.false, [20000, 'rgb(30,36,43)', '1px', '24px', '16px'], JSON.stringify(r));
+    assert.ok(r.true[0] >= 26000, JSON.stringify(r));
+    assert.deepEqual(r.true.slice(1), ['rgba(0,0,0,0)', '0px', '0px', '0px'], JSON.stringify(r));
+    passed++;
+  }
+
+  step('31');
+  // 31. 切换词条不闪：整条阅读从挂上到定稿，每一帧看得见的正文都没有词典的整页底色，竖排的 frame
+  //     不与静态副本并排露面；没有脚本的词典同样清底色，换主题跟着重算。
+  {
+    const page31 = (script) => '<style>.page{background-color:#1e1e1e;color:#eee}</style>' +
+      `<div class="page"><p>本文</p></div>${script ? '<script>void 0</script>' : ''}`;
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const frameTick = () => new Promise((f) => requestAnimationFrame(f));
+      const root = document.documentElement;
+      root.setAttribute('data-theme', 'dark');
+      const out = {};
+      for (const [name, html, vertical] of ${JSON.stringify([
+        ['script', page31(true), true], ['plain', page31(false), false]])}) {
+        window.__fushiSetArticle({ dictionary: 'D', vertical });
+        const host = document.createElement('div');
+        host.id = 'entries-container';
+        const seen = new Set();
+        host.appendChild(createGlossarySection('D', [{ content: html,
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        document.body.replaceChildren(host);
+        for (let i = 0; i < 90; i++) {
+          await frameTick();
+          const visible = (node) => node && getComputedStyle(node).visibility === 'visible';
+          const pageEl = host.querySelector('.page');
+          const frame = host.querySelector('iframe.dict-script-sandbox');
+          if (visible(pageEl)) seen.add('static:' + getComputedStyle(pageEl).backgroundColor.replace(/ /g, ''));
+          if (visible(frame)) seen.add(visible(pageEl) ? 'both' : 'frame');
+        }
+        out[name] = [...seen];
+        if (name === 'plain') {
+          root.setAttribute('data-theme', 'light');
+          await frameTick(); await frameTick();
+          out.light = getComputedStyle(host.querySelector('.page')).backgroundColor.replace(/ /g, '');
+        }
+      }
+      window.__fushiSetArticle(null);
+      root.removeAttribute('data-theme');
+      return out;
+    })()`);
+    assert.deepEqual(r, { script: ['frame'], plain: ['static:rgba(0,0,0,0)'], light: 'rgb(30,30,30)' }, JSON.stringify(r));
+    passed++;
+  }
+
+  step('32');
+  // 32. 字体不闪：这条用到的词典字体 400 ms 后才到，正文等它换好了才露面；字体要不来时 1 秒封顶。
+  {
+    const content = '<p class="s">abc</p><script>void 0</script>';
+    const r = await driver.evalOnPage(page(LOCKED, {
+      D: '@font-face{font-family:Used;src:url("css/fonts/used.woff")}.s{font-family:Used}' }), `(async () => {
+      const real = window.fetchDictMediaInline;
+      const out = {};
+      for (const delay of [400, 5000]) {
+        let asked = 0;
+        window.fetchDictMediaInline = async (url) => {
+          if (!String(url).endsWith('.woff')) return real(url);
+          asked = asked || performance.now();
+          await new Promise((f) => setTimeout(f, delay));
+          return real(url);
+        };
+        window.__fushiSetArticle({ dictionary: 'D', vertical: false });
+        const host = document.createElement('div');
+        host.id = 'entries-container';
+        host.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(content)},
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        document.body.replaceChildren(host);
+        let shown = 0;
+        for (let i = 0; i < 400 && !shown; i++) {
+          await new Promise((f) => requestAnimationFrame(f));
+          const node = host.querySelector('iframe.dict-script-sandbox') || host.querySelector('.s');
+          if (node && getComputedStyle(node).visibility === 'visible') shown = performance.now();
+        }
+        out[delay] = { asked: asked > 0, waited: Math.round(shown - asked), frame: !!host.querySelector('iframe') };
+      }
+      window.fetchDictMediaInline = real;
+      window.__fushiSetArticle(null);
+      return out;
+    })()`);
+    const [late, never] = [r[400], r[5000]];
+    assert.ok(late.asked && late.frame && late.waited >= 380 && late.waited < 900, JSON.stringify(r));
+    assert.ok(never.asked && never.frame && never.waited < 1600, JSON.stringify(r));
+    passed++;
+  }
+
+  step('34');
+  // 34. 词典 styles.css 里按字切片的字体声明：每份 srcdoc 只带正文用得上的；脚本后来写进新字时按字补上，
+  //     下一条提前要上次真用过的；没有 unicode-range 的、@media 里的照旧。
+  {
+    const slice = (name, range) => `@font-face{font-family:F;src:url("css/fonts/${name}.woff")${range ? ';unicode-range:' + range : ''}}`;
+    const css = slice('any') + slice('a', 'U+4E00-4E0F') + slice('b', 'U+5F??') + slice('c', 'U+3042, U+6C34') +
+      Array.from({ length: 24 }, (_, n) => slice('fill', `U+E${100 + n}`)).join('') +
+      '@font-face{font-family:G;src:url("css/fonts/g.woff");unicode-range:U+E200}' +
+      `@media print{${slice('print', 'U+4E00')}}` + '.s{font-family:F}/* 弓 */ .水{color:red}';
+    const r = await driver.evalOnPage(page(LOCKED, { D: css }), `(async () => {
+      const real = window.fetchDictMediaInline;
+      const asked = [];
+      window.fetchDictMediaInline = async (url) => {
+        if (!String(url).endsWith('.woff')) return real(url);
+        asked.push(String(url).match(/fonts%2F(\\w+)/)[1]);
+        return real('image://?dictionary=D&path=css%2Ffonts%2Fx.woff');
+      };
+      // 等到该要的字体都要了再看（机器忙时要几秒），多留一会儿好让不该要的也露出来。
+      const show = async (content, want) => {
+        const host = document.createElement('div');
+        host.appendChild(createGlossarySection('D', [{ content, definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        document.body.replaceChildren(host);
+        asked.length = 0;
+        for (let i = 0; i < 400 && !want.every((w) => asked.includes(w)); i++) await new Promise((f) => setTimeout(f, 20));
+        await new Promise((f) => setTimeout(f, 300));
+        const doc = (host.querySelector('iframe') || {}).srcdoc || '';
+        const given = (doc.match(/<style data-fushi-faces="([^"]*)" data-fushi-eager="([^"]*)">/) || []).slice(1);
+        return { given, asked: [...new Set(asked)].sort() };
+      };
+      const out = [];
+      out.push(await show('<p class="s">&#x4e00;</p><script>void 0</' + 'script>', ['a']));
+      out.push(await show('<p class="s">&#x4e01;</p><script>setTimeout(function () {' +
+        "document.querySelector('.s').textContent += String.fromCharCode(0x5f13);}, 100)</" + 'script>', ['b']));
+      window.fetchDictMediaInline = real;
+      return out;
+    })()`);
+    // 序号：0 = 没有范围的，1 = 一，2 = 弓，3 = あ / 水，4～27 是凑成大族的切片，28 =
+    // 只有一条的小族（整组留着：WebKit 挑后备字体要看它）。选择器与注释里的字不算正文。
+    assert.equal(r[0].given[0], '0,1,28', JSON.stringify(r));
+    assert.equal(r[0].given[1], '', JSON.stringify(r));
+    assert.ok(r[0].asked.includes('a') && !r[0].asked.includes('b') && !r[0].asked.includes('c'), JSON.stringify(r));
+    assert.equal(r[1].given[0], '0,1,28', JSON.stringify(r));
+    assert.ok(r[1].given[1].split(',').includes('1'), JSON.stringify(r));
+    assert.ok(r[1].asked.includes('b') && !r[1].asked.includes('c'), JSON.stringify(r));
+    passed++;
+  }
+
+  step('33');
+  // 33. 切换词条没有空白：上一条留在原位（连同滚动位置）直到新的一条亮出来，任何一帧都恰好看得见
+  //     一条；连着切几次也一样；新的一条没有正文时上一条立刻撤掉。
+  {
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const tick = () => new Promise((f) => requestAnimationFrame(f));
+      const make = document.createElement('div');
+      make.id = 'entries-container';
+      document.body.replaceChildren(make);
+      const box = () => document.getElementById('entries-container');
+      const show = (word, script, vertical) => {
+        window.__fushiSetArticle({ dictionary: 'D', vertical });
+        window.__fushiArticleHold();
+        box().innerHTML = '';
+        if (!word) return;
+        box().appendChild(createGlossarySection('D', [{ content: '<div id="' + word + '"' +
+          (vertical ? ' style="writing-mode:vertical-rl"' : '') + '>' +
+          '<p>本文本文本文</p>'.repeat(120) + '</div>' + (script ? '<script>void 0</script>' : ''),
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      };
+      const bodies = () => [...document.querySelectorAll('.glossary-content')].filter((n) => {
+        const shown = n.querySelector('iframe') || n.querySelector('p');
+        return shown && getComputedStyle(shown).visibility === 'visible' && shown.getBoundingClientRect().height > 0;
+      });
+      const held = () => document.querySelector('.fushi-article-held');
+      const out = {};
+      for (const [name, script, vertical] of [['script', true, true], ['plain', false, false]]) {
+        const counts = new Set();
+        show('a', script, vertical);
+        for (let i = 0; i < 60; i++) await tick();
+        const first = bodies()[0];
+        const scroller = vertical ? box() : document.scrollingElement;
+        if (vertical) scroller.scrollLeft = -300; else scroller.scrollTop = 300;
+        await tick();
+        const before = first.getBoundingClientRect();
+        show('b', script, vertical);
+        window.scrollTo(0, 0);
+        const after = first.getBoundingClientRect();
+        const kept = !!held() && held().contains(first);
+        for (let i = 0; i < 90; i++) {
+          if (i === 1 || i === 3) show('c' + i, script, vertical);
+          await tick();
+          counts.add(bodies().length);
+        }
+        out[name] = { kept, moved: Math.round(Math.abs(after.left - before.left) + Math.abs(after.top - before.top)),
+          scrolled: Math.round(Math.abs(vertical ? before.right - innerWidth : before.top)) > 100,
+          counts: [...counts], left: !!held(), old: first.isConnected };
+        show('', script, vertical);
+        await tick();
+        out[name].empty = !!held();
+      }
+      window.__fushiSetArticle(null);
+      return out;
+    })()`);
+    assert.deepEqual(r.script, { kept: true, moved: 0, scrolled: true, counts: [1], left: false, old: false, empty: false }, JSON.stringify(r));
+    // 没有脚本、字体已就绪的词典当场就亮出来，用不着留。
+    assert.deepEqual([r.plain.counts, r.plain.left, r.plain.empty], [[1], false, false], JSON.stringify(r));
+    assert.equal(r.plain.moved, 0, JSON.stringify(r));
+    passed++;
+  }
+
+  step('35');
+  // 35. 竖排词典里的横排页（附录、索引、扫描页）：正文自己是横排或什么都没写，就占满宽度按横排呈现、
+  //     上下滚；换回竖排的词条又是竖排；只改字号不把横排页变回竖排。有脚本、没脚本两条路都一样。
+  {
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const wait = (ms) => new Promise((f) => setTimeout(f, ms));
+      const make = document.createElement('div');
+      make.id = 'entries-container';
+      document.body.replaceChildren(make);
+      const box = () => document.getElementById('entries-container');
+      const look = () => {
+        const shown = box().querySelector('iframe') || box().querySelector('.glossary-content');
+        return { v: __fushiArticle.vertical, cls: box().classList.contains('fushi-article-vertical'),
+          root: document.documentElement.classList.contains('fushi-article-vertical'),
+          wide: shown.getBoundingClientRect().width > innerWidth * 0.8,
+          tall: document.documentElement.scrollHeight > innerHeight * 1.5, held: !!document.querySelector('.fushi-article-held') };
+      };
+      const out = {};
+      for (const script of [true, false]) {
+        const rows = [];
+        for (const style of ['writing-mode:vertical-rl', 'writing-mode:horizontal-tb', '', 'writing-mode:vertical-rl']) {
+          window.__fushiSetArticle({ dictionary: 'D', vertical: true, scale: 1 });
+          window.__fushiArticleHold();
+          box().innerHTML = '';
+          box().appendChild(createGlossarySection('D', [{ content: '<div style="' + style + '">' +
+            '<p>本文本文本文</p>'.repeat(200) + '</div>' + (script ? '<script>void 0</script>' : ''),
+            definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+          for (let i = 0; i < 100 && (i < 5 || document.querySelector('.fushi-article-held') ||
+            [...box().querySelectorAll('.glossary-content')].some((n) => n.style.visibility === 'hidden')); i++) await wait(20);
+          await wait(50);
+          rows.push(look());
+          window.__fushiSetArticle({ dictionary: 'D', vertical: true, scale: 1.5 });
+          rows.push(look().v);
+        }
+        out[script ? 'script' : 'plain'] = rows;
+        window.__fushiSetArticle(null);
+        box().innerHTML = '';
+      }
+      return out;
+    })()`);
+    for (const name of ['script', 'plain']) {
+      const rows = r[name];
+      [true, false, false, true].forEach((vertical, i) => {
+        const at = rows[i * 2];
+        assert.deepEqual([at.v, at.cls, at.root, at.held], [vertical, vertical, vertical, false], `${name} ${i} ${JSON.stringify(r)}`);
+        if (!vertical) assert.ok(at.wide && at.tall, `${name} ${i} ${JSON.stringify(r)}`);
+        assert.equal(rows[i * 2 + 1], vertical, `${name} ${i}: 只改字号不改排向 ${JSON.stringify(r)}`);
+      });
+    }
     passed++;
   }
 

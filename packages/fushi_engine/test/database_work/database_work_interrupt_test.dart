@@ -11,6 +11,8 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 
+import '../../../../fushi/test/helpers/host_commands.dart';
+
 FushiDatabase _memoryDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
 void main() {
@@ -198,17 +200,15 @@ void main() {
 
   test('后台工作里的 FFmpeg 子进程，关库时被杀掉并回收', () async {
     // 用一个会跑很久的系统命令代替 ffmpeg：进程模型与 ffmpeg 抽帧一致。
-    final (String exe, List<String> args) = Platform.isWindows
-        ? ('ping', <String>['-n', '60', '127.0.0.1'])
-        : ('sleep', <String>['60']);
+    final HostCommand long = longRunningCommand(seconds: 60);
     final FushiDatabase db = _memoryDb();
     final Completer<void> started = Completer<void>();
     final Future<FfmpegRunResult> work = db.runBackgroundWork<FfmpegRunResult>(
       'test.coverFrame',
       (DatabaseWorkToken _) {
         final Future<FfmpegRunResult> run = runFfmpegProcess(
-          exe,
-          args,
+          long.program,
+          long.args,
           const Duration(minutes: 5),
         );
         started.complete();

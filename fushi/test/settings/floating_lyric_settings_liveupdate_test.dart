@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/dart_decl_ast.dart';
 import '../../tool/i18n_source.dart';
@@ -36,14 +37,20 @@ void main() {
       '设置页总开关 onChanged 委托 setFloatingLyricEnabled，不再裸写 setShowFloatingLyric',
       () {
         // 定位到 floating_lyric（非 font_size）那条 SwitchItem 的 onChanged 块。
-        final int idx = schema.indexOf("id: 'listening.floating_lyric'");
-        expect(idx, greaterThanOrEqualTo(0));
-        final int fontIdx = schema.indexOf(
-          "id: 'listening.floating_lyric_font_size'",
-          idx,
+        final DartSource listeningAst = DartSource.library(
+          'lib/src/settings/settings_schema_listening.dart',
         );
-        expect(fontIdx, greaterThan(idx));
-        final String switchBlock = schema.substring(idx, fontIdx);
+        final List<Expression> matches =
+            callsNamed(listeningAst.unit, 'SettingsSwitchItem')
+                .where(
+                  (Expression e) => sameCode(
+                    namedArgumentsOf(e)['id']?.toSource() ?? '',
+                    "'listening.floating_lyric'",
+                  ),
+                )
+                .toList();
+        expect(matches, hasLength(1));
+        final String switchBlock = listeningAst.code(matches.single);
 
         expect(
           switchBlock.contains('setFloatingLyricEnabled(value)'),

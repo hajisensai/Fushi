@@ -16,6 +16,9 @@ import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
+import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart'
+    show musicSubtitleAsrSupported;
 import 'package:fushi/src/pages/implementations/music/music_album_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart'
     show MusicViewKind, MusicViewStyle, MusicViewStyleStore;
@@ -258,6 +261,32 @@ void main() {
     expect(liveUids(await db.listMusicTracks()), <String>{'a', 'b', 'c'});
     expect((await db.getMusicTrack('a'))!.hiddenAt, isNull);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('多选栏「生成字幕」：本机能转录时才有', (WidgetTester tester) async {
+    addTearDown(() => musicSubtitleAsrSupported = () => isAsrSupported);
+    final Finder generate = find.byKey(
+      const ValueKey<String>('music-selection-generate-subtitles'),
+    );
+    for (final bool supported in <bool>[false, true]) {
+      musicSubtitleAsrSupported = () => supported;
+      await pumpList(
+        tester,
+        MusicTrackList(
+          key: ValueKey<bool>(supported),
+          tracks: await tracks(),
+          albums: const <String, MusicAlbumRow>{},
+          context: MusicQueueContext.mixed,
+        ),
+      );
+      await selectViaMenu(
+        tester,
+        find.byKey(const ValueKey<String>('music-track-a')),
+      );
+      expect(bar(), findsOneWidget);
+      expect(generate, supported ? findsOneWidget : findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
   });
 
   testWidgets('全选后「加入队列」：按列表顺序整批入队', (WidgetTester tester) async {

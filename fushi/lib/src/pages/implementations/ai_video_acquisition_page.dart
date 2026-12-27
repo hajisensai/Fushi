@@ -30,8 +30,6 @@ import 'package:fushi_engine/media/video/acquisition/video_acquisition_view.dart
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi/src/pages/implementations/ai_provider_settings_section.dart'
     show aiFailureText;
-import 'package:fushi/src/pages/implementations/video_discovery_acquisition_dialogs.dart'
-    show VideoDownloadBackendSetupPrompt;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/acquisition/remote_video_acquisition_session.dart'
     show
@@ -53,6 +51,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/components/fushi_latest_list.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
     show subtitleLanguageNativeName;
 import 'package:fushi_engine/media/video/video_library_naming.dart'
@@ -73,7 +72,7 @@ class AiVideoAcquisitionPage extends StatefulWidget {
   final String? initialQuery;
 
   /// 「去配置下载后端」端口；宿主没接线时失败态只报事实、不渲染按不动的按钮。
-  final VideoDownloadBackendSetupPrompt? onConfigureBackend;
+  final Future<bool> Function(BuildContext context)? onConfigureBackend;
 
   /// 会话交给了哪台设备执行（远端代办时非空）；null = 本机。
   final String? executorLabel;
@@ -86,7 +85,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
     with StateResourceScope<AiVideoAcquisitionPage> {
   final TextEditingController _input = TextEditingController();
   final FocusNode _inputFocus = FocusNode(debugLabel: 'ai-video-acquire-input');
-  final ScrollController _scroll = ScrollController();
+  final FushiLatestListController _scroll = FushiLatestListController();
 
   /// 浮在底部的输入栏占的高度（胶囊 + 上下留白）：对话列表底部留出这么多，
   /// 滚到底时最后一条消息落在输入栏上方。
@@ -124,10 +123,6 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
     if (!mounted) return;
     setState(() => _state = state);
     _reportNewFailure(state);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      _scroll.jumpTo(_scroll.position.maxScrollExtent);
-    });
   }
 
   /// 失败气泡已经在记录里；SnackBar 只为给一颗**能解决它**的按钮（配置后端 / 重试）。
@@ -169,7 +164,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
   }
 
   SnackBarAction? _backendSetupAction() {
-    final VideoDownloadBackendSetupPrompt? configure =
+    final Future<bool> Function(BuildContext context)? configure =
         widget.onConfigureBackend;
     if (configure == null) return null;
     return SnackBarAction(
@@ -181,7 +176,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
   /// 配完后**自动重试提交**（与资源搜索页同一姿态）：用户点这个按钮的意图是「把这次
   /// 下载办成」；返回 false（没配完）或页面已卸载时不重试。
   Future<void> _configureBackendAndRetry(
-    VideoDownloadBackendSetupPrompt configure,
+    Future<bool> Function(BuildContext context) configure,
   ) async {
     final bool configured = await configure(context);
     if (!configured || !mounted) return;
@@ -192,6 +187,8 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
     final String text = _input.text.trim();
     if (text.isEmpty || _state.busy) return;
     _input.clear();
+    // 自己发的一句要看得见，哪怕刚才正往上翻着看。
+    _scroll.showLatest(context);
     await widget.service.submitText(text);
     if (mounted) _inputFocus.requestFocus();
   }
@@ -586,9 +583,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
               // 从 body 子树的 context 读（State 的 context 在脚手架之上）。
               Positioned.fill(
                 child: Builder(
-                  builder: (BuildContext bodyContext) => ListView(
-                    key: const ValueKey<String>('ai-video-acquire-transcript'),
-                    controller: _scroll,
+                  builder: (BuildContext bodyContext) => _transcriptList(
                     padding: EdgeInsets.fromLTRB(
                       tokens.spacing.page,
                       tokens.spacing.gap +
@@ -596,65 +591,8 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
                       tokens.spacing.page,
                       _kComposerReserve + bottomSafeInsetOf(context),
                     ),
-                    children: <Widget>[
-                      if (_state.transcript.isEmpty) ...<Widget>[
-                        _greetingHeader(context),
-                        _assistantBubble(
-                          context,
-                          Text(t.ai_video_acquire_greeting),
-                        ),
-                      ],
-                      for (final VideoAcquisitionMessage message
-                          in _state.transcript)
-                        switch (message) {
-                          VideoAcquisitionUserMessage(:final String text) =>
-                            _userBubble(context, text),
-                          VideoAcquisitionAssistantMessage(
-                            :final VideoAcquisitionSay say,
-                            question: final VideoAcquisitionQuestion? q,
-                          ) =>
-                            _assistantBubble(
-                              context,
-                              Text(
-                                q != null &&
-                                        say.kind ==
-                                            VideoAcquisitionSayKind.question
-                                    ? _questionText(q)
-                                    : _sayText(say),
-                              ),
-                            ),
-                        },
-                      if (_state.franchise.isNotEmpty) _franchiseCard(context),
-                      if (question != null && !finished)
-                        _questionChips(context, question),
-                      if (_state.workActions.isNotEmpty) _workActions(context),
-                      if (finished)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: FushiActionChipControl(
-                              key: const ValueKey<String>(
-                                'ai-video-acquire-restart',
-                              ),
-                              avatar: const FushiIcon(FushiIcons.add, size: 16),
-                              label: Text(t.ai_video_acquire_restart),
-                              onPressed: () =>
-                                  unawaited(widget.service.restart()),
-                            ),
-                          ),
-                        ),
-                      if (_state.busy)
-                        FushiStaggeredEntrance(
-                          index: 0,
-                          child: Padding(
-                            padding: EdgeInsets.only(top: tokens.spacing.gap),
-                            child: const FushiLinearProgressIndicator(
-                              key: ValueKey<String>('ai-video-acquire-busy'),
-                            ),
-                          ),
-                        ),
-                    ],
+                    question: finished ? null : question,
+                    finished: finished,
                   ),
                 ),
               ),
@@ -671,6 +609,93 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
       ),
     );
   }
+
+  /// 对话流：消息在前，当前要用户处理的卡片 / 按钮 / 进度跟在后面。
+  Widget _transcriptList({
+    required EdgeInsets padding,
+    required VideoAcquisitionQuestion? question,
+    required bool finished,
+  }) {
+    const Key listKey = ValueKey<String>('ai-video-acquire-transcript');
+    final List<VideoAcquisitionMessage> transcript = _state.transcript;
+    // 消息只追加，下标就是稳定身份；后面几块各有固定名字。
+    final List<(Object, Widget)> items = <(Object, Widget)>[
+      if (transcript.isEmpty) ...<(Object, Widget)>[
+        ('greeting', _greetingHeader(context)),
+        (
+          'greeting-bubble',
+          _assistantBubble(context, Text(t.ai_video_acquire_greeting)),
+        ),
+      ],
+      for (final (int i, VideoAcquisitionMessage message) in transcript.indexed)
+        (i, _message(context, message)),
+      if (_state.franchise.isNotEmpty) ('franchise', _franchiseCard(context)),
+      if (question != null) ('question', _questionChips(context, question)),
+      if (_state.workActions.isNotEmpty) ('actions', _workActions(context)),
+      if (finished) ('restart', _restartChip()),
+      if (_state.busy) ('busy', _busyIndicator(context)),
+    ];
+    if (transcript.isEmpty) {
+      // 还没开始说话：引导内容从头看起，不套「停在最新」的列表。
+      return ListView(
+        key: listKey,
+        primary: false,
+        padding: padding,
+        children: <Widget>[for (final (_, Widget child) in items) child],
+      );
+    }
+    return FushiLatestList(
+      key: listKey,
+      controller: _scroll,
+      padding: padding,
+      itemCount: items.length,
+      idAt: (int i) => items[i].$1,
+      itemBuilder: (BuildContext _, int i) => items[i].$2,
+    );
+  }
+
+  Widget _message(BuildContext context, VideoAcquisitionMessage message) =>
+      switch (message) {
+        VideoAcquisitionUserMessage(:final String text) => _userBubble(
+          context,
+          text,
+        ),
+        VideoAcquisitionAssistantMessage(
+          :final VideoAcquisitionSay say,
+          question: final VideoAcquisitionQuestion? q,
+        ) =>
+          _assistantBubble(
+            context,
+            Text(
+              q != null && say.kind == VideoAcquisitionSayKind.question
+                  ? _questionText(q)
+                  : _sayText(say),
+            ),
+          ),
+      };
+
+  Widget _restartChip() => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: FushiActionChipControl(
+        key: const ValueKey<String>('ai-video-acquire-restart'),
+        avatar: const FushiIcon(FushiIcons.add, size: 16),
+        label: Text(t.ai_video_acquire_restart),
+        onPressed: () => unawaited(widget.service.restart()),
+      ),
+    ),
+  );
+
+  Widget _busyIndicator(BuildContext context) => FushiStaggeredEntrance(
+    index: 0,
+    child: Padding(
+      padding: EdgeInsets.only(top: FushiDesignTokens.of(context).spacing.gap),
+      child: const FushiLinearProgressIndicator(
+        key: ValueKey<String>('ai-video-acquire-busy'),
+      ),
+    ),
+  );
 
   Widget _userBubble(BuildContext context, String text) =>
       _bubble(context, fromUser: true, child: Text(text));

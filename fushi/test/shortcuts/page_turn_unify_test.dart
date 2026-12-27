@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -27,6 +29,9 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// ④ 「反转方向键翻页」两边各一个开关（漫画新增，小说原有的不动）。
 void main() {
   const Set<ModifierKey> none = <ModifierKey>{};
+  late final DartSource readerAst = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
 
   ShortcutAction? readerTakeover({
     required LogicalKeyboardKey key,
@@ -148,9 +153,7 @@ void main() {
 
     test('小说键盘解析接上有声切句（源码守卫）', () {
       final String src = maskComments(readReaderPageSource());
-      final int start = src.indexOf('ShortcutAction? _resolveReaderArrowKey(');
-      expect(start, greaterThanOrEqualTo(0));
-      final String body = src.substring(start, src.indexOf('\n  }\n', start));
+      final String body = readerAst.bodyCode('_resolveReaderArrowKey');
       expect(body, contains('resolveReaderArrowPageTurn('));
       expect(body, contains('resolveAudioArrowTakeover('));
       expect(body, contains('audioActive: _hasActiveAudiobook'));
@@ -429,17 +432,34 @@ void main() {
 
     test('小说执行体：← → 触发的翻页先关弹窗；弹窗回传接回翻页链（源码守卫）', () {
       final String src = maskComments(readReaderPageSource());
-      final int exec = src.indexOf('KeyEventResult _executeShortcutAction(');
-      final String forward = src.substring(
-        src.indexOf('case ShortcutAction.readerPageForward:', exec),
-        src.indexOf('case ShortcutAction.readerDismissDict:', exec),
-      );
-      expect(
-        '_dismissDictionaryForArrowPageTurn(keyboardTriggerKey);'
-            .allMatches(forward)
-            .length,
-        2,
-      );
+      final FunctionBody execBody = readerAst.body('_executeShortcutAction');
+      for (final String actionName in <String>[
+        'ShortcutAction.readerPageForward',
+        'ShortcutAction.readerPageBackward',
+      ]) {
+        final List<SwitchMember> cases = <SwitchMember>[
+          for (final SwitchMember m in nodesOf<SwitchMember>(execBody))
+            if (switch (m) {
+              SwitchCase(:final Expression expression) => sameCode(
+                expression.toSource(),
+                actionName,
+              ),
+              SwitchPatternCase(:final GuardedPattern guardedPattern) =>
+                sameCode(guardedPattern.toSource(), actionName),
+              _ => false,
+            })
+              m,
+        ];
+        expect(cases, hasLength(1), reason: '应恰有 1 处 $actionName 分支');
+        expect(
+          hasStatement(
+            cases.single,
+            '_dismissDictionaryForArrowPageTurn(keyboardTriggerKey);',
+          ),
+          isTrue,
+          reason: '$actionName 分支在翻页前必须先关闭查词弹窗',
+        );
+      }
       expect(src, contains('get dictionaryPopupInputSpec =>'));
       expect(src, contains('withPopupArrowPageTurnKeys('));
       expect(src, contains('bool onDictionaryPopupInputToken(String token)'));

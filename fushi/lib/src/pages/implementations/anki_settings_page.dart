@@ -2241,6 +2241,7 @@ String _ankiHandlebarBaseLabel(String option) {
     AnkiHandlebar.phoneticTranscriptions => t.handlebar_phonetic_transcriptions,
     AnkiHandlebar.documentTitle => t.handlebar_document_title,
     AnkiHandlebar.clipTimestamp => t.handlebar_clip_timestamp,
+    AnkiHandlebar.subtitleTimings => t.handlebar_subtitle_timings,
     AnkiHandlebar.sourceLink => t.handlebar_source_link,
     AnkiHandlebar.cardImage => t.handlebar_card_image,
     AnkiHandlebar.bookCover => t.handlebar_book_cover,

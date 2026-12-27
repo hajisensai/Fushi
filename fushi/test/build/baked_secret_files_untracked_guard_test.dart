@@ -24,21 +24,12 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../../tool/baked_secrets.dart';
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../helpers/source_corpus.dart';
 import '../helpers/source_corpus_ast.dart';
 
 /// 仓库根（本测试从 `fushi/` 下跑）。
 final Directory _repo = Directory.current.parent;
-
-/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
-/// `bash` elsewhere.
-String _bash() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  final String root = File(exec).parent.parent.parent.path;
-  return '$root/bin/bash.exe';
-}
 
 ProcessResult _git(Directory dir, List<String> args) =>
     Process.runSync('git', args, workingDirectory: dir.path);
@@ -90,7 +81,7 @@ String _ignoreRule() {
 /// 跑一次守卫；返回退出码与合在一起的输出（本机写 stderr，GitHub Actions 里写
 /// stdout 的 `::error`，两处都看）。
 ({int code, String out}) _run(Directory dir, List<String> args) {
-  final ProcessResult r = Process.runSync(_bash(), <String>[
+  final ProcessResult r = Process.runSync(resolveBash(), <String>[
     'tool/git_hooks/secret_guard.sh',
     ...args,
   ], workingDirectory: dir.path);
@@ -128,7 +119,7 @@ final String _fakeGoogleSecret = 'GOCSPX-${'a1B2' * 7}';
 void main() {
   group('本仓现状', () {
     test('没有被跟踪的 *_secret.dart，模板全空，目标全被忽略（secret_guard.sh tree）', () {
-      final ProcessResult r = Process.runSync(_bash(), <String>[
+      final ProcessResult r = Process.runSync(resolveBash(), <String>[
         'tool/git_hooks/secret_guard.sh',
         'tree',
       ], workingDirectory: _repo.path);
@@ -710,7 +701,7 @@ void main() {
         );
         final File trace = File(p.join(clone.path, '.git', 'trace.json'));
         final ProcessResult result = Process.runSync(
-          _bash(),
+          resolveBash(),
           <String>['tool/git_hooks/secret_guard.sh', 'ci', base],
           workingDirectory: clone.path,
           environment: <String, String>{
@@ -772,7 +763,7 @@ void main() {
       _ok(_git(dir, <String>['add', 'main.txt']), 'git add');
       _ok(_git(dir, <String>['commit', '-q', '-m', 'main']), 'commit main');
 
-      final ProcessResult install = Process.runSync(_bash(), <String>[
+      final ProcessResult install = Process.runSync(resolveBash(), <String>[
         'tool/git_hooks/install.sh',
       ], workingDirectory: dir.path);
       _ok(install, 'install.sh');

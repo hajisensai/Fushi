@@ -1525,7 +1525,7 @@ void main() {
       expect(code, 0, reason: '基线自身的撞号归 develop 上的 settle 收口，分支上只提示、不判红');
     });
 
-    repoTest('同一个提交带进来两份同号：判不出先后 → 整体报错，一个文件都不动', () async {
+    repoTest('同一个提交带进来两份同号：判不出先后 → 那组不动、列出来、退出码 3', () async {
       final root = makeDevelopFixture();
       writeFile(root, 'docs/bugs/BUG-101-p.md', bugDoc(101, 'p'));
       writeFile(root, 'docs/bugs/BUG-101-q.md', bugDoc(101, 'q'));
@@ -1533,16 +1533,11 @@ void main() {
       git(root, <String>['add', '-A']);
       git(root, <String>['commit', '-qm', 'two at once']);
 
-      await expectLater(
-        runBug(() => bug.cmdSettle(<String>['--base', 'main'])),
-        throwsA(
-          isA<bug.BugToolError>().having(
-            (bug.BugToolError e) => e.message,
-            'message',
-            contains('同时进来'),
-          ),
-        ),
+      expect(
+        await runBug(() => bug.cmdSettle(<String>['--base', 'main'])),
+        bug.settleIncompleteExitCode,
       );
+      expect(warn.join('\n'), contains('同时进来'));
       expect(exists(root, 'docs/bugs/BUG-101-p.md'), isTrue);
       expect(exists(root, 'docs/bugs/BUG-101-q.md'), isTrue);
     });

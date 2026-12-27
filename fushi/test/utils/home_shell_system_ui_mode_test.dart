@@ -84,7 +84,7 @@ void main() {
     final String utils = File(
       'lib/src/utils/misc/platform_utils.dart',
     ).readAsStringSync();
-    final String main = File('lib/main.dart').readAsStringSync();
+    final String main = File('lib/app_main.dart').readAsStringSync();
     final String appModel = File(
       'lib/src/models/app_model.dart',
     ).readAsStringSync();

@@ -460,14 +460,17 @@ void main() {
   );
 
   test(
-    'only a full gate overlaps shards, idle assistance rechecks before the next one',
+    'units overlap, a helper takes more at once and rechecks the queue for each',
     () async {
       for (final assist in [true, false]) {
-        final queued = <int>{0, 1, 2};
+        final width = assist ? 3 : kLocalGateUnitConcurrency;
+        final total = width + 2;
+        final queued = <int>{for (int i = 0; i < total; i++) i};
         final queue = LocalUnitQueue(
-          total: 3,
+          total: total,
           digest: digest,
           queuedOnly: assist,
+          width: width,
           readStatuses: () async => <CommitStatus>[],
           readPlacement: () async => (running: <int>{}, queued: {...queued}),
         );
@@ -482,7 +485,7 @@ void main() {
             claims.add(claim.index);
             live++;
             if (live > peak) peak = live;
-            if (!started.isCompleted && claims.length == (assist ? 1 : 2)) {
+            if (!started.isCompleted && claims.length == width) {
               started.complete();
             }
             await release.future;
@@ -490,12 +493,15 @@ void main() {
           }
         });
         await started.future;
-        // The hosted queue takes shard 1 while shard 2 is still running.
+        // GitHub starts shard 1 while the first ones still run here.
         queued.remove(1);
         release.complete();
         await done;
-        expect(peak, assist ? 1 : 2);
-        expect(claims, assist ? [2, 0] : [2, 1, 0]);
+        expect(peak, width);
+        expect(claims, <int>[
+          for (int i = total - 1; i >= 0; i--)
+            if (!assist || i != 1) i,
+        ]);
       }
     },
   );
@@ -633,6 +639,36 @@ void main() {
       expect(q.hasWork, isFalse);
     },
   );
+
+  test('a helper waits for more to be queued only while a unit of it runs, '
+      'and an unreadable queue does not end that one', () async {
+    Set<int> queued = <int>{3};
+    bool readable = true;
+    final LocalUnitQueue q = LocalUnitQueue(
+      total: 4,
+      digest: digest,
+      queuedOnly: true,
+      readStatuses: () async => const <CommitStatus>[],
+      readPlacement: () async {
+        if (!readable) throw StateError('offline');
+        return (running: <int>{}, queued: queued);
+      },
+    );
+    const Duration soon = Duration(milliseconds: 5);
+    expect((await q.next(every: soon))!.index, 3);
+    readable = false;
+    final Future<({int index, bool hosted})?> second = q.next(every: soon);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    readable = true;
+    queued = <int>{1};
+    expect((await second)!.index, 1);
+    q
+      ..finished()
+      ..finished();
+    expect(await q.next(every: soon), isNull);
+    readable = false;
+    await expectLater(q.next(every: soon), throwsA(isA<Error>()));
+  });
 
   test('a complete alternative partition stops outstanding claims', () async {
     final LocalUnitQueue q = LocalUnitQueue(

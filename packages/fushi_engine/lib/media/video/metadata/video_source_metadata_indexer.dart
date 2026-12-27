@@ -22,7 +22,6 @@ import 'package:fushi_engine/media/video/metadata/video_sidecar_artifact_store.d
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
-import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -257,6 +256,19 @@ class VideoSourceMetadataIndexer {
     for (int i = 0; i < works.length; i++) {
       if (settled[i] != null) continue;
       final VideoMetadataWork metadata = works[i].nfoMetadata!;
+      // 有季因为手动指定落不下去：整份先不落，作品行的 updatedAt 不动，指定清除或改过之后
+      // 下一次索引还会读到它。落一半会每次启动都重写一遍。
+      if (known.of(works[i].work) case final VideoMetadataWorkRow existing) {
+        final Set<int> unclear = await store.unclearSeasons(
+          works[i].work,
+          metadata,
+        );
+        if (unclear.isNotEmpty) {
+          await store.recordSkippedSeasons(metadata.title, unclear);
+          settled[i] = (workId: existing.id, written: false);
+          continue;
+        }
+      }
       settled[i] = (
         workId: (await store.apply(
           works[i].work,
@@ -429,17 +441,18 @@ class VideoSourceMetadataIndexer {
     final Map<int, List<VideoMetadataEpisode>> episodes =
         <int, List<VideoMetadataEpisode>>{};
     for (final VideoBookRow member in work.members) {
-      final VideoNameInfo parsed = parseVideoFilename(
-        p.basename(storedPathNamingText(member.videoPath)),
-      );
-      if (parsed.episode == null) continue;
-      final int season = parsed.season ?? 1;
+      final (int, int)? key = localEpisodeKeyFor(
+        member,
+        const <String, (int, int)>{},
+      )?.key;
+      if (key == null) continue;
+      final (int season, int episode) = key;
       episodes
           .putIfAbsent(season, () => <VideoMetadataEpisode>[])
           .add(
             VideoMetadataEpisode(
               seasonNumber: season,
-              episodeNumber: parsed.episode!,
+              episodeNumber: episode,
               title: member.title,
             ),
           );

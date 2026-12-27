@@ -7,7 +7,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 
 Map<String, dynamic> _json(String path) =>
     jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
@@ -15,16 +19,17 @@ Map<String, dynamic> _json(String path) =>
 void main() {
   final Map<String, dynamic> registry =
       _json('tool/site_previews/scenes.json')['scenes'] as Map<String, dynamic>;
-  final String itest = File(
+  final DartSource itest = DartSource.file(
     'integration_test/site_preview_capture_itest.dart',
-  ).readAsStringSync();
+  );
 
   test('测试里派发的场景与登记一一对应', () {
     final Set<String> dispatched = <String>{
-      for (final RegExpMatch m in RegExp(
-        r"if \((?:_wants|uv)\('([\w-]+)'\)\)",
-      ).allMatches(itest))
-        m.group(1)!,
+      for (final IfStatement s in nodesOf<IfStatement>(itest.unit))
+        if (s.expression case final MethodInvocation call
+            when isBareCall(call) &&
+                const <String>{'_wants', 'uv'}.contains(call.methodName.name))
+          stringValue(call.argumentList.arguments.single as Expression),
     };
     expect(dispatched, isNotEmpty);
     expect(dispatched, registry.keys.toSet());

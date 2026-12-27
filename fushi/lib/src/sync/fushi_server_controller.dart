@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:bonsoir/bonsoir.dart' show BonsoirBroadcast, BonsoirService;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/platform/desktop/desktop_device_info_service.dart';
@@ -939,13 +940,13 @@ class FushiSyncServerController extends ChangeNotifier {
         (Future<HostJobManager> Function() _) => hostJobs!,
       ),
       downloads: services.downloadsFactory.map(
-        (HostDownloadHost Function() make) => make(),
+        (InterconnectHostModule Function() make) => make(),
       ),
       subscriptions: services.subscriptionsFactory.map(
-        (HostSubscriptionHost Function() make) => make(),
+        (InterconnectHostModule Function() make) => make(),
       ),
       torrentEngine: services.torrentEngineFactory.map(
-        (HostTorrentEngine Function() make) => make(),
+        (PeerTorrentEngineModuleFactory Function() make) => make(),
       ),
       assistant: services.assistantFactory.map(
         (HostAssistantProvider Function() make) => make(),

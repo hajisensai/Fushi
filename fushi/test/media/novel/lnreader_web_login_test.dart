@@ -7,14 +7,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
+import 'package:fushi/src/media/manga/cookie/source_web_login_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_installed_sources_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_web_login.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 
 import 'fake_lnreader_runtime.dart';
 import 'lnreader_test_store.dart';
@@ -36,7 +36,7 @@ void main() {
     runtime = FakeLnReaderRuntime();
     (:db, :store) = newLnReaderTestStore();
     await seedLnReaderState(
-      store,
+      db,
       plugins: <LnReaderInstalledPlugin>[
         testInstalledLnReaderPlugin(
           'syosetu',

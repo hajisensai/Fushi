@@ -12,7 +12,7 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/video/organize/video_work_regroup.dart'
+import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart'
     show primaryVideoWorkCollections;
 
 /// 清单里的一个文件。

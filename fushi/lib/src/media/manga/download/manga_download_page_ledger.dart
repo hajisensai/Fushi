@@ -22,7 +22,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fushi/src/media/manga/mihon/manga_page_files.dart'
+import 'package:fushi/src/media/manga/reader/manga_page_files.dart'
     show mangaPageFileStem;
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;

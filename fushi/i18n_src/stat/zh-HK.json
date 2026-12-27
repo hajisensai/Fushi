@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "所選範圍",
   "stat_reading_speed": "閱讀速度",
+  "stat_reading_speed_basis": "僅閱讀 · $chars / $time",
   "stat_recent_active": "近 7 日活躍",
   "stat_refresh": "重新整理",
   "stat_session_delete": "刪除會話",

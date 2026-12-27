@@ -2,7 +2,7 @@
 // docs/agent/cloud-units.md): takes a place among the machines the
 // scheduler asked for, then runs what it is sent -- the same worker scripts
 // an ssh worker runs -- one job after another, until nothing came for a
-// while. Started by tool/cloud_worker/start.sh, inside a Claude cloud
+// while. Started by tool/cloud_worker/start.sh, inside a cloud
 // session that only waits for it.
 //
 //   dart tool/cloud_worker.dart --box=<checkout of the mailbox>
@@ -62,6 +62,8 @@ class CloudWorker {
     required this.log,
     this.tick = const Duration(seconds: 2),
     this.beat = kCloudBeat,
+    this.idleTick = kCloudIdleTick,
+    this.idleBeat = kCloudIdleBeat,
     this.environment = const <String, String>{},
   });
 
@@ -74,6 +76,10 @@ class CloudWorker {
   final Duration tick;
   final Duration beat;
 
+  /// [tick] and [beat] while nothing runs here.
+  final Duration idleTick;
+  final Duration idleBeat;
+
   /// Added to the environment of every call.
   final Map<String, String> environment;
   final void Function(String line) log;
@@ -81,65 +87,136 @@ class CloudWorker {
   final StepProcesses _steps = StepProcesses();
   final Map<String, _Call> _calls = <String, _Call>{};
   late final int machine;
+
+  /// The scheduler it serves ([kCloudDesk]); null: the owner's.
+  late final String? desk;
+  String _branch(CloudLeg leg) => cloudBranch(machine, leg, desk: desk);
   late final String boot;
   String? _wake;
   int _beats = 0;
   bool _dirty = false;
   final Stopwatch _sincePush = Stopwatch()..start();
   final Stopwatch _idle = Stopwatch()..start();
+
+  /// What the scheduler last wrote, and its word that work is on its way
+  /// ([CloudIn.stay]), counted from when it was read.
+  CloudIn _want = const CloudIn();
+  final Stopwatch _sinceStay = Stopwatch();
+
+  /// How long until this machine leaves with nothing new; null while it
+  /// works.
+  Duration? get _leavesIn {
+    if (_busy) return null;
+    final Duration idle = idleFor - _idle.elapsed;
+    final Duration stay = _want.stay - _sinceStay.elapsed;
+    final Duration left = idle > stay ? idle : stay;
+    return left > Duration.zero ? left : Duration.zero;
+  }
+
   Map<String, String> _fixed = const <String, String>{};
+
+  bool get _busy => _calls.values.any((_Call c) => !c.over);
 
   /// The libraries another machine compiled, as a checkout
   /// worker_cache.sh can take them from (DIST_NATIVE_PEER).
   String get _peer => '$home/fushi-native';
   Set<String> _nativeKept = <String>{};
 
+  /// Where this machine's kind of libraries is ([cloudNativeBranch]).
+  late final String nativeBranch;
+
+  /// The tip of [nativeBranch] that [_peer] holds.
+  String? _nativeTip;
+
+  /// [_shareNative] at work, and how long it rests after a failure.
+  Future<void>? _sharing;
+  Duration _shareWait = Duration.zero;
+  final Stopwatch _shareRest = Stopwatch()..start();
+
   Future<bool> serve() async {
     boot = _bootId();
     if (!await _claim()) return false;
-    log('cloud machine $machine, disk $boot');
-    await _fetchNative();
+    log('cloud machine $machine${desk == null ? '' : ' of $desk'}, disk $boot');
+    nativeBranch = cloudNativeBranch(await _toolchain());
+    try {
+      await _fetchNative((await box.tips())[nativeBranch]);
+    } on Object catch (e) {
+      log('native libraries from the mailbox: $e');
+    }
     _fixed = await _hello();
     log('ready: ${_fixed.entries.map((e) => '${e.key}=${e.value}').join(' ')}');
     _dirty = true;
     String? inTip;
+    String? nativeTip = _nativeTip;
     int failures = 0;
+    bool left = false;
     while (true) {
+      bool failed = false;
       try {
-        final String? tip = (await box
-            .tips())[cloudBranch(machine, CloudLeg.inbox)];
+        final Map<String, String> tips = await box.tips();
+        nativeTip = tips[nativeBranch];
+        final String? tip = tips[_branch(CloudLeg.inbox)];
         if (tip != null && tip != inTip) {
-          await _take(await box.fetch(cloudBranch(machine, CloudLeg.inbox)));
+          await _take(await box.fetch(_branch(CloudLeg.inbox)));
           inTip = tip;
         }
-        final bool ended = _calls.values.any((_Call c) => c.over && !c.told);
-        if (_dirty || ended || _sincePush.elapsed >= beat) await _push();
-        failures = 0;
       } on Object catch (e) {
+        failed = true;
+        log('mailbox read: $e');
+      }
+      // A slow ls-remote can consume the whole heartbeat interval. Even
+      // when it failed, send buffered output and exits before the next read.
+      try {
+        final bool ended = _calls.values.any((_Call c) => c.over && !c.told);
+        if (_dirty ||
+            ended ||
+            _sincePush.elapsed >= (_busy ? beat : idleBeat)) {
+          await _push();
+        }
+      } on Object catch (e) {
+        failed = true;
+        log('mailbox write: $e');
+      }
+      if (failed) {
         failures++;
-        log('mailbox: $e');
         // The scheduler took this machine for gone long ago.
         if (failures > 60) break;
         await Future<void>.delayed(const Duration(seconds: 5));
-      }
-      if (_calls.values.any((_Call c) => !c.over)) {
-        _idle.reset();
-      } else if (_idle.elapsed >= idleFor) {
-        log('nothing for ${idleFor.inMinutes} min');
-        break;
       } else {
-        await _keepNative();
+        failures = 0;
       }
-      await Future<void>.delayed(tick);
+      if (_busy) {
+        _idle.reset();
+      } else if (_leavesIn == Duration.zero) {
+        // Not until the mailbox has agreed that nothing came meanwhile.
+        try {
+          if (await _leave(inTip)) {
+            log('nothing for ${idleFor.inMinutes} min');
+            left = true;
+            break;
+          }
+          log('work came while leaving: staying');
+          continue;
+        } on Object catch (e) {
+          failures++;
+          log('leaving: $e');
+          if (failures > 60) break;
+        }
+      }
+      _shareNative(nativeTip);
+      await Future<void>.delayed(_busy ? tick : idleTick);
     }
     for (final _Call c in _calls.values) {
       if (!c.over) await _steps.end(c.process!);
     }
-    try {
-      await _push(closed: true);
-    } on Object catch (e) {
-      log('mailbox: $e');
+    if (!left) {
+      try {
+        await _push(closed: true);
+      } on Object catch (e) {
+        log('mailbox: $e');
+      }
     }
+    await _sharing;
     await _steps.close();
     await box.close();
     return true;
@@ -157,38 +234,39 @@ class CloudWorker {
     return id;
   }
 
-  /// Takes the first place that was asked for and not answered. Two machines
+  /// Takes the place that has waited longest for a machine. Two machines
   /// starting together cannot both have it: the push goes through only on
   /// the tip it was judged by.
   Future<bool> _claim() async {
-    for (int k = 1; k <= kCloudMachinesMost; k++) {
-      final Map<String, String> tips = await box.tips();
-      final String inbox = cloudBranch(k, CloudLeg.inbox);
-      final String outbox = cloudBranch(k, CloudLeg.outbox);
-      if (tips[inbox] == null) continue;
-      final CloudIn? want = CloudIn.decode(await _stateOf(inbox));
-      final CloudOut? last = tips[outbox] == null
-          ? null
-          : CloudOut.decode(await _stateOf(outbox));
-      if (want?.wake == null || want!.wake == last?.wake) continue;
-      _wake = want.wake;
+    // Lost to another machine, a place is looked for anew: each loss is a
+    // place taken, so there are no more tries than machines could be coming.
+    for (int i = 0; i < 2 * kCloudMachinesMost; i++) {
+      final open = await box.open(nowMs: DateTime.now().millisecondsSinceEpoch);
+      if (open.isEmpty) return false;
+      final (
+        :CloudPlace place,
+        :String wake,
+        :String? outTip,
+        :CloudOut? last,
+      ) = open.first;
+      _wake = wake;
       _beats = (last?.beat ?? 0) + 1;
       try {
-        await box.publish(outbox, <String, String>{
-          kCloudStateFile: await box.store(_say(closed: false).encode()),
-        }, expect: tips[outbox] ?? '');
-        machine = k;
+        await box.publish(
+          cloudBranch(place.machine, CloudLeg.outbox, desk: place.desk),
+          <String, String>{
+            kCloudStateFile: await box.store(_say(closed: false).encode()),
+          },
+          expect: outTip ?? '',
+        );
+        machine = place.machine;
+        desk = place.desk;
         return true;
       } on CloudBoxError catch (e) {
-        log('place $k went to another machine ($e)');
+        log('place ${place.machine} went to another machine ($e)');
       }
     }
     return false;
-  }
-
-  Future<String?> _stateOf(String branch) async {
-    final String? blob = (await box.fetch(branch))[kCloudStateFile];
-    return blob == null ? null : box.read(blob);
   }
 
   /// Before [_hello] has run it says no Flutter version, and the scheduler
@@ -199,6 +277,7 @@ class CloudWorker {
     atMs: DateTime.now().millisecondsSinceEpoch,
     wake: _wake,
     closed: closed,
+    leavesIn: closed ? null : _leavesIn,
     hello: _fixed,
     exits: <String, int?>{
       for (final _Call c in _calls.values) c.id: c.over ? c.exit : null,
@@ -213,6 +292,15 @@ class CloudWorker {
         ? null
         : CloudIn.decode(await box.read(state));
     if (want == null) return;
+    _want = want;
+    _sinceStay
+      ..reset()
+      ..start();
+    // Asked for anew while still here (it was thought gone): this is it.
+    if (want.wake != null && want.wake != _wake) {
+      _wake = want.wake;
+      _dirty = true;
+    }
     for (final _Call c in _calls.values.toList()) {
       if (want.calls.contains(c.id)) continue;
       _calls.remove(c.id);
@@ -269,6 +357,20 @@ class CloudWorker {
     }());
   }
 
+  /// The last push ([CloudBox.leave]); false: there is work after all.
+  Future<bool> _leave(String? inTip) async {
+    _beats++;
+    return box.leave(
+      machine,
+      desk: desk,
+      inTip: inTip,
+      read: _want,
+      said: <String, String>{
+        kCloudStateFile: await box.store(_say(closed: true).encode()),
+      },
+    );
+  }
+
   Future<void> _push({bool closed = false}) async {
     final Map<String, String> files = <String, String>{};
     final List<_Call> ended = <_Call>[
@@ -307,6 +409,7 @@ class CloudWorker {
       atMs: DateTime.now().millisecondsSinceEpoch,
       wake: _wake,
       closed: closed,
+      leavesIn: closed ? null : _leavesIn,
       hello: _fixed,
       exits: <String, int?>{
         for (final _Call c in _calls.values)
@@ -314,7 +417,7 @@ class CloudWorker {
       },
     );
     files[kCloudStateFile] = await box.store(say.encode());
-    await box.publish(cloudBranch(machine, CloudLeg.outbox), files);
+    await box.publish(_branch(CloudLeg.outbox), files);
     for (final _Call c in ended) {
       c.told = true;
     }
@@ -356,7 +459,15 @@ class CloudWorker {
         await _bash(
           r'''
 printf 'flutter=%s\n' "$(flutter --version 2> /dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | sed -n 1p)"
-awk '/^MemTotal:/ { printf "mem_total_mb=%d\n", $2 / 1024 }' /proc/meminfo
+# /proc/meminfo can report the host's total instead of the container's
+# allowance. The scheduler applies its memory budget share to this number.
+limit=max
+if [ -r /sys/fs/cgroup/memory.max ]; then read -r limit < /sys/fs/cgroup/memory.max; fi
+awk -v limit="$limit" '/^MemTotal:/ {
+  total = $2 / 1024
+  if (limit ~ /^[0-9]+$/ && limit / 1048576 < total) total = limit / 1048576
+  printf "mem_total_mb=%d\n", total
+}' /proc/meminfo
 printf 'prepare_missing=%s\n' "$(bash "$1/worker_prepare.sh" --missing 2> /dev/null < /dev/null)"
 ''',
           <String>[scripts],
@@ -382,73 +493,230 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
 
   // --------------------------------------------------------------- native
 
+  /// The whole sets of [checkout] (`crate/key`); one still being copied has a
+  /// name that starts with a dot (worker_cache.sh copy_into).
   Set<String> _nativeSets(String checkout) {
     final Directory d = Directory('$checkout/.git/fushi-dist/native');
     if (!d.existsSync()) return <String>{};
     return <String>{
       for (final Directory crate in d.listSync().whereType<Directory>())
         for (final Directory key in crate.listSync().whereType<Directory>())
-          key.path.substring(d.path.length + 1),
+          if (!_nameOf(key).startsWith('.'))
+            '${_nameOf(crate)}/${_nameOf(key)}',
     };
   }
 
-  /// Brings what an earlier machine compiled: ten minutes of a cold start.
-  Future<void> _fetchNative() async {
+  static String _nameOf(Directory d) => d.path.split('/').last;
+
+  /// What this machine's compiled libraries depend on besides what their key
+  /// says: the system and the C and C++ tools.
+  Future<String> _toolchain() async {
+    final String id = (await _bash(r'''
+{
+  uname -sm
+  grep -E '^(ID|VERSION_ID)=' /etc/os-release
+  ldd --version | sed -n 1p
+  for t in gcc-14 g++-14 gcc g++ clang ld cmake ninja; do
+    if command -v "$t" > /dev/null; then "$t" --version | sed -n 1p; fi
+  done
+} 2> /dev/null | sha256sum | cut -c1-16
+''')).trim();
+    if (!RegExp(r'^[0-9a-f]{16}$').hasMatch(id)) {
+      throw StateError('no toolchain id: "$id"');
+    }
+    return id;
+  }
+
+  /// Brings what the others compiled and leaves what this machine did, beside
+  /// whatever runs here: a crate just built is there for every machine while
+  /// this one is still at the next crate, or at its tests (BUG-6448). One at a
+  /// time; [tip]: the branch as it is now.
+  void _shareNative(String? tip) {
+    if (_sharing != null || _shareRest.elapsed < _shareWait) return;
+    _sharing = _share(tip).whenComplete(() => _sharing = null);
+  }
+
+  Future<void> _share(String? tip) async {
     try {
-      if ((await box.tips())[kCloudNativeBranch] == null) return;
-      await box.fetch(kCloudNativeBranch);
-      final String into = '$_peer/.git/fushi-dist/native';
-      await _bash(
-        'mkdir -p "\$2" && git -C "\$1" archive "refs/cloud/\$3" | '
-        'tar -x -C "\$2"',
-        <String>[box.repo, into, kCloudNativeBranch],
-      );
-      _nativeKept = _nativeSets(_peer);
-      log('native libraries from the mailbox: ${_nativeKept.length} set(s)');
+      if (tip != _nativeTip) await _fetchNative(tip);
+      if (_haveNew()) await _keepNative();
+      _shareWait = Duration.zero;
     } on Object catch (e) {
-      log('native libraries from the mailbox: $e');
+      log('sharing the native libraries: $e');
+      _shareWait = const Duration(seconds: 20);
+      _shareRest.reset();
     }
   }
 
-  /// Leaves this machine's compiled libraries for the next one, while it has
-  /// nothing to do.
+  String get _checkout => '$home/fushi-dist/$boot';
+  bool _haveNew() => !_nativeKept.containsAll(_nativeSets(_checkout));
+
+  /// Brings what the other machines compiled ([tip]: their branch as it is
+  /// now): ten minutes of a cold start, and of every changed crate after it.
+  /// Each set appears whole, and none goes while a call may be reading it.
+  Future<void> _fetchNative(String? tip) async {
+    final Set<String> theirs = tip == null
+        ? <String>{}
+        : await _setsOf(nativeBranch);
+    if (tip != null) {
+      final String done = await _bash(
+        r'''
+set -euo pipefail
+rm -rf "$2.in" && mkdir -p "$2.in" "$2"
+git -C "$1" archive "refs/cloud/$3" | tar -x -C "$2.in"
+cd "$2.in"
+for set in */*/; do
+  set=${set%/}
+  [ ! -e "$2/$set" ] || continue
+  mkdir -p "$2/${set%/*}"
+  mv "$set" "$2/$set"
+done
+rm -rf "$2.in"
+echo whole
+''',
+        <String>[box.repo, '$_peer/.git/fushi-dist/native', nativeBranch],
+      );
+      if (done.trim() != 'whole') {
+        throw StateError('the sets from the mailbox did not unpack');
+      }
+    }
+    // Without a pause: no call starts in between.
+    if (!_busy) {
+      for (final String set in _nativeSets(_peer).difference(theirs)) {
+        Directory(
+          '$_peer/.git/fushi-dist/native/$set',
+        ).deleteSync(recursive: true);
+      }
+    }
+    _nativeTip = tip;
+    _nativeKept = theirs;
+    log('native libraries from the mailbox: ${theirs.length} set(s)');
+  }
+
+  Future<Set<String>> _setsOf(String branch) async => <String>{
+    for (final String path in (await box.fetch(branch)).keys)
+      path.split('/').take(2).join('/'),
+  };
+
+  /// The files of [sets] under [from], with their sizes.
+  Set<String> _filesOf(String from, Iterable<String> sets) => <String>{
+    for (final String set in sets)
+      for (final FileSystemEntity e
+          in Directory('$from/$set').existsSync()
+              ? Directory('$from/$set').listSync(recursive: true)
+              : const <FileSystemEntity>[])
+        if (e is File)
+          '${e.path.substring(from.length + 1)} ${e.statSync().size}',
+  };
+
+  /// Leaves this machine's compiled libraries for the others, beside theirs:
+  /// machines work on different branches, so none has every set in use.
   Future<void> _keepNative() async {
-    final String checkout = '$home/fushi-dist/$boot';
-    final Set<String> have = _nativeSets(checkout);
-    if (have.isEmpty || _nativeKept.containsAll(have)) return;
-    _nativeKept = <String>{..._nativeKept, ...have};
-    final String index = '${box.scratch.path}/native.index';
+    final Set<String> have = _nativeSets(_checkout);
+    final String index = '${box.scratch.path}/native-$boot.index';
     try {
-      final String from = '$checkout/.git/fushi-dist/native';
+      final String from = '$_checkout/.git/fushi-dist/native';
       final String gitDir = (await box.git(<String>[
         'rev-parse',
         '--absolute-git-dir',
       ])).trim();
+      final String? tip = (await box.tips())[nativeBranch];
+      Set<String> theirs = <String>{};
+      if (tip != null) {
+        theirs = await _setsOf(nativeBranch);
+        await box.git(<String>[
+          'read-tree',
+          'refs/cloud/$nativeBranch',
+        ], index: index);
+        final Set<String> drop = cloudNativeDrop(theirs, have);
+        if (drop.isNotEmpty) {
+          await box.git(<String>[
+            'rm',
+            '-r',
+            '--force',
+            '--cached',
+            '--quiet',
+            '--',
+            ...drop,
+          ], index: index);
+          theirs = theirs.difference(drop);
+        }
+      }
+      final Set<String> mine = have.difference(theirs);
+      if (mine.isEmpty) {
+        // Another machine left the same ones first.
+        _nativeKept = <String>{...theirs, ...have};
+        return;
+      }
+      final Set<String> before = _filesOf(from, mine);
       await box.git(
         <String>[
           '--git-dir=$gitDir',
           '--work-tree=.',
           'add',
-          '--all',
           '--force',
-          '.',
+          '--',
+          ...mine,
         ],
         at: from,
         index: index,
         within: const Duration(minutes: 5),
       );
+      // The checkout keeps a few sets only and may just have dropped one
+      // (worker_cache.sh prune): half a set goes nowhere.
+      if (before.isEmpty ||
+          !_filesOf(from, mine).containsAll(before) ||
+          mine.any(
+            (String s) => !before.any((String f) => f.startsWith('$s/')),
+          )) {
+        throw StateError('a set changed while it was read');
+      }
+      // Another machine's push in between: this one is refused, and the next
+      // round starts from what is there then.
       await box.publishTree(
-        kCloudNativeBranch,
+        nativeBranch,
         (await box.git(<String>['write-tree'], index: index)).trim(),
+        expect: tip ?? '',
         within: const Duration(minutes: 10),
       );
-      log('left ${have.length} native library set(s) in the mailbox');
-    } on Object catch (e) {
-      log('leaving the native libraries: $e');
+      _nativeKept = <String>{...theirs, ...have};
+      log(
+        'left ${mine.length} native library set(s) in the '
+        'mailbox, ${_nativeKept.length} there now',
+      );
     } finally {
       if (File(index).existsSync()) File(index).deleteSync();
     }
   }
+}
+
+/// How many library sets of one crate the mailbox keeps: the branches in
+/// work at one time, about 10 MB each.
+const int kCloudNativePerCrate = 8;
+
+/// Which of [theirs] (`crate/key`, what the mailbox has) make room for
+/// [mine]. Which are in use is not known here: a set dropped too early is
+/// compiled once more.
+Set<String> cloudNativeDrop(Set<String> theirs, Set<String> mine) {
+  final Map<String, int> room = <String, int>{};
+  int left(String set) => room.putIfAbsent(
+    set.split('/').first,
+    () =>
+        kCloudNativePerCrate -
+        mine
+            .where((String m) => m.split('/').first == set.split('/').first)
+            .length,
+  );
+  final Set<String> drop = <String>{};
+  for (final String set in theirs.difference(mine)) {
+    final int n = left(set);
+    if (n > 0) {
+      room[set.split('/').first] = n - 1;
+    } else {
+      drop.add(set);
+    }
+  }
+  return drop;
 }
 
 class _Call {

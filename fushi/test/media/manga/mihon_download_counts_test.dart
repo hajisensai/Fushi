@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fushi/src/media/manga/mihon/mihon_download_counts.dart';
+import 'package:fushi/src/media/manga/extension_catalog_controls.dart';
 
 void main() {
   group('gitHubReleasesApiForApkUrl', () {
@@ -111,18 +112,18 @@ void main() {
     });
   });
 
-  group('formatMihonDownloadCount', () {
+  group('formatExtensionDownloadCount', () {
     test('keeps sub-1000 counts exact', () {
       // ja 这类小语种的源普遍两三位数，压成 0.6k 会把唯一的区分度抹掉。
-      expect(formatMihonDownloadCount(0), '0');
-      expect(formatMihonDownloadCount(599), '599');
-      expect(formatMihonDownloadCount(999), '999');
+      expect(formatExtensionDownloadCount(0), '0');
+      expect(formatExtensionDownloadCount(599), '599');
+      expect(formatExtensionDownloadCount(999), '999');
     });
 
     test('abbreviates thousands and millions', () {
-      expect(formatMihonDownloadCount(1172), '1.2k');
-      expect(formatMihonDownloadCount(12000), '12k');
-      expect(formatMihonDownloadCount(1500000), '1.5M');
+      expect(formatExtensionDownloadCount(1172), '1.2k');
+      expect(formatExtensionDownloadCount(12000), '12k');
+      expect(formatExtensionDownloadCount(1500000), '1.5M');
     });
   });
 

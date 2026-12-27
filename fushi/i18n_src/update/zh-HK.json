@@ -13,6 +13,7 @@
   "update_channel_stable": "穩定版",
   "update_check_failed": "檢查更新失敗",
   "update_checking_now": "正在檢查更新…",
+  "update_confirm_on_device": "这次只有第三方镜像返回了新版本信息，请在本机上手动更新。",
   "update_connecting": "正在連接更新來源…",
   "update_debug_channel": "偵錯更新頻道",
   "update_debug_channel_warning": "偵錯頻道的建置版本可能不穩定。使用風險自負。",

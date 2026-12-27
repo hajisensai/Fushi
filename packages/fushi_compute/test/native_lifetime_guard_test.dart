@@ -181,6 +181,7 @@ void main() {
         'FfcEnergyEnvelope',
         'FushiComputeCrypto',
         'AacsNativeDecoder',
+        'FushiComputeAacs',
         'AudioTextFoldNative',
         'FfcStreamingHash',
       ]),

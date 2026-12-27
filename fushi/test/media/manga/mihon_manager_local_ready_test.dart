@@ -15,6 +15,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 
 const String _kRepo = 'https://repo.example/index.pb';
 const String _kPackage = 'org.example.mangadex';

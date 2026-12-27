@@ -104,15 +104,47 @@ void main() {
     // 永远收不到字幕。镜像轨的接线点任何一处断掉都是静默失效。
     group('Lua 字幕镜像', () {
       test('换主字幕（setCues）即重挂镜像', () {
-        // setCues 的本体在 _replaceCues：内封轨抽完换装完整列表
-        // （completeEmbeddedTextBridge）走的也是它，两条入口都要重挂。
+        // 整份换装都落到 _installPrimaryCues：换源（setCues）、同源补全
+        // （updateCuesInSameSource）、内封轨抽完换装（completeEmbeddedTextBridge）经
+        // _replaceCues；双语拆分换档 / 拆开后重套手改经 _reinstallPrimaryCues。
         expect(
           memberBody('setCues'),
           contains('_replaceCues(cues, newSource: true);'),
         );
+        for (final String entry in <String>[
+          'updateCuesInSameSource',
+          'completeEmbeddedTextBridge',
+        ]) {
+          expect(
+            memberBody(entry),
+            contains('_replaceCues(cues, newSource: false);'),
+            reason: entry,
+          );
+        }
+        expect(memberBody('_replaceCues'), contains('_installPrimaryCues('));
         expect(
-          memberBody('_replaceCues'),
+          memberBody('setBilingualSplit'),
+          contains('_reinstallPrimaryCues();'),
+        );
+        expect(
+          memberBody('_reinstallPrimaryCues'),
+          contains('_installPrimaryCues('),
+        );
+        expect(
+          memberBody('_installPrimaryCues'),
           contains('_scheduleLuaSubtitleMirrorSync();'),
+        );
+        // 就地换列表（套手改）自己重挂。
+        expect(
+          memberBody('setCueOverrides'),
+          contains('_scheduleLuaSubtitleMirrorSync();'),
+        );
+        // 除此之外只有 libmpv 回流逐句并入会改 _cues（回流中不挂镜像）；多出一处赋值
+        // 就是新的换字幕路径，先接上重挂再改这个数。
+        expect(
+          RegExp(r'(?<![\w.])_cues = ').allMatches(src).length,
+          5,
+          reason: '字段初值 + _installPrimaryCues 两支 + setCueOverrides + 回流并入',
         );
       });
 

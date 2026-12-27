@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' hide isNotNull;
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+import 'package:drift/drift.dart' hide Expression, isNotNull;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,7 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/shortcut_scope.dart';
@@ -241,14 +243,20 @@ void main() {
 
   group('source guard (anti-regression)', () {
     test('schema keeps the fine-grained lookup volume contract', () {
-      final String source = File(
+      final DartSource lookupAst = DartSource.library(
         'lib/src/settings/settings_schema_lookup.dart',
-      ).readAsStringSync();
-      final int start = source.indexOf("id: 'lookup.audio_volume'");
-      expect(start, isNonNegative);
-      final int end = source.indexOf("id: 'lookup.pause_on_lookup'", start);
-      expect(end, greaterThan(start));
-      final String block = source.substring(start, end);
+      );
+      final List<Expression> matches =
+          callsNamed(lookupAst.unit, 'SettingsSliderItem')
+              .where(
+                (Expression e) => sameCode(
+                  namedArgumentsOf(e)['id']?.toSource() ?? '',
+                  "'lookup.audio_volume'",
+                ),
+              )
+              .toList();
+      expect(matches, hasLength(1));
+      final String block = lookupAst.code(matches.single);
 
       expect(
         block,

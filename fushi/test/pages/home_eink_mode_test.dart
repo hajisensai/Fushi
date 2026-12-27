@@ -460,14 +460,8 @@ void main() {
       final String src = read(
         'lib/src/pages/implementations/home_dashboard_page.dart',
       );
-      expect(src, contains('Widget _sectionCard('));
-      expect(
-        RegExp(
-          r'Widget _sectionCard\([\s\S]*?isEinkTheme\(context\)',
-        ).hasMatch(src),
-        isTrue,
-        reason: '分区卡的 group 面层塌成底色后必须描边',
-      );
+      // 分区卡描边在共用外框里，行为断言见 home_widget_frame_apple_test.dart。
+      expect(src, isNot(contains('_sectionCard(')));
       expect(src, contains('Widget _bookCoverImage('));
       expect(
         'FadeInImage('.allMatches(src).length,
@@ -518,7 +512,9 @@ void main() {
       expect(
         read('lib/src/pages/implementations/library_filter_panel.dart'),
         matches(
-          RegExp(r'class LibraryActiveFilterChip[\s\S]*?return FushiTagChip\('),
+          RegExp(
+            r'class LibraryActiveFilterChip(?:(?!\nclass )[\s\S])*?\bFushiTagChip\(',
+          ),
         ),
       );
       expect(

@@ -20,6 +20,11 @@
 #     worker_kill.sh ends exactly those processes; worker_slot.sh reads the
 #     file to tell a run who has the checkout.
 
+# What the work writes has the modes it would have on any other machine:
+# Codex's cloud machines start with umask 077, and a hook that `chmod +x` made
+# executable was so for its owner only (BUG-6870).
+umask 022
+
 WP_ALIVE='::fushi-dist alive::'
 
 # wp_python: the Python 3 this machine has, as a command line on stdout --
@@ -52,6 +57,10 @@ WP_PEAK_NONE='::fushi-dist peak-none::'
 # WP_MEM_SHORT_EXIT before it starts anything (wp_mem_admit).
 WP_MEM_SHORT='::fushi-dist mem-short::'
 WP_MEM_SHORT_EXIT=77
+# The machine admitted the work (kDistMemRoomMarker): `<marker> <MB>`, what
+# it could have granted at that moment (available - held - floor), this
+# work not counted.
+WP_MEM_ROOM='::fushi-dist mem-room::'
 # Another work is still at work on the checkout (wp_claim): turned away
 # before anything started, `busy: ` on stderr -- the scheduler's
 # kDistShimBusy, a "for now", never a verdict on the work.
@@ -409,7 +418,10 @@ wp_mem_renew() {
 
 # Admits this work by DIST_MEM_NEED_MB (none given, or the machine's memory
 # unreadable: admitted, the scheduler's own booking stands), or says on
-# stderr why not and returns 1.
+# stderr why not and returns 1. An admission says how much it could have
+# granted: whoever held the memory at an earlier refusal -- another
+# scheduler, another machine's, the owner's programs -- this is how the
+# scheduler learns that it came back (BUG-6441).
 wp_mem_admit() {
   local need=${DIST_MEM_NEED_MB:-0} floor=${DIST_MEM_FLOOR_MB:-1024} d avail held
   case "$need" in ''|*[!0-9]*) need=0 ;; esac
@@ -435,6 +447,7 @@ wp_mem_admit() {
   wp_mem_need=$need
   wp_mem_renew 0
   rmdir "$d/lock" 2>/dev/null
+  echo "$WP_MEM_ROOM $((avail - held - floor))" >&2
   return 0
 }
 
@@ -899,6 +912,18 @@ wp_exit() {
 # whatever ran after that is no verdict, so a script with more steps stops.
 wp_over() { [ -n "${wp_peak_file:-}" ] && [ -s "$wp_peak_file.over" ]; }
 
+# wp_rm_tmp <path>: removes what a batch left there. A suite that ended on a
+# directory it had closed to itself (chmod 000: what a disk's lost+found looks
+# like) leaves one that rm cannot enter, and each such batch another; then it
+# is opened first and removed again (BUG-6861). Never through <path> being a
+# link itself: chmod -R follows that one.
+wp_rm_tmp() {
+  rm -rf "$1" 2> /dev/null && return 0
+  [ -L "$1" ] && return 1
+  chmod -R u+rwX "$1" 2> /dev/null
+  rm -rf "$1"
+}
+
 # wp_sweep_dead <dir> <prefix> [report]: removes what a work that is gone
 # left in <dir> under its own name, `<prefix><pid>[...]` (peak.<pid>,
 # peak.<pid>.over, worker_run.sh's tmp-<pid>), and never what a work that is
@@ -930,7 +955,7 @@ wp_sweep_dead() {
     [ -z "${3:-}" ] ||
       wp_report "$WP_SWEPT $e (by pid $$; ${stamp:-no stamp}; its process is gone)"
     [ "$2" != tmp- ] || [ -L "$e" ] || [ ! -d "$e" ] || wp_end_users_of "$e"
-    rm -rf "$e"
+    wp_rm_tmp "$e"
   done
 }
 

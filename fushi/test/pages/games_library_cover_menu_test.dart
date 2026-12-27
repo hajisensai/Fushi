@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
@@ -36,6 +37,9 @@ void main() {
     LocaleSettings.setLocale(AppLocale.en);
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
+
+  final bool Function() hostSupport = gameOpsPlatformSupported;
+  tearDown(() => gameOpsPlatformSupported = hostSupport);
 
   Future<AppModel> buildModel(List<GalgameEntry> games) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -86,8 +90,8 @@ void main() {
   /// 'remove' 在长按对话框落危险区，但文案仍必须在场。
   ///
   /// 「窗口超分 · <当前档>」是 Windows-only（galgame hook 与 Magpie 都只做 Windows），
-  /// 所以两个分支都要断言：Windows 上必须在场，非 Windows 上必须不在场——后者正是
-  /// Linux CI 会跑到的分支，它守的是「平台门没被顺手删掉」。
+  /// 所以两个分支都要断言：Windows 上必须在场，非 Windows 上必须不在场。平台判据可
+  /// 替换（[gameOpsPlatformSupported]），两种都在每台机器上跑。
   List<String> menuLabels() => <String>[
     t.game_view_detail,
     t.game_play_status,
@@ -110,14 +114,15 @@ void main() {
     // 标签同属「每游戏配置」，紧随其后。
     t.book_language_action,
     // #4b 工作台入口「文本 Hook 与制卡」：galgame Hook 只做 Windows。
-    if (Platform.isWindows) t.item_menu_game_workbench,
-    if (Platform.isWindows) '${t.game_upscaling} · ${t.game_upscaling_off}',
+    if (gameOpsPlatformSupported()) t.item_menu_game_workbench,
+    if (gameOpsPlatformSupported())
+      '${t.game_upscaling} · ${t.game_upscaling_off}',
     // BUG-1477：每游戏「日语区域（转区）」档，与超分同为「启动期配置」，
     // 故紧邻它排在删除之前。未设过的游戏显示默认档——BUG-2253 起默认档是
     // `off` 而不再是 `auto`（判错的代价不对称：该转没转只是乱码、用户看得见
     // 且能来这个菜单改；不该转却转了会让汉化版直接闪退），于是这一行与紧邻的
     // 超分行同形，两个「启动期配置」默认都不替用户动游戏的启动方式。
-    if (Platform.isWindows)
+    if (gameOpsPlatformSupported())
       '${t.game_japanese_locale} · ${t.game_japanese_locale_off}',
     // 「打开文件位置」：与书架书卡 / 视频卡同一条动作、同一份文案。门控是
     // 「有没有文件管理器契约」（桌面恒有，移动端恒无），不是 galgame 的 Windows
@@ -126,86 +131,94 @@ void main() {
     t.game_remove,
   ];
 
-  testWidgets('列表行溢出菜单项齐全（含设置封面 / 自动获取封面 / 加入合集）', (WidgetTester tester) async {
-    final AppModel appModel = await buildModel(<GalgameEntry>[
-      GalgameEntry(
-        id: 'g1',
-        name: 'テスト',
-        exePath: r'Z:\missing\game.exe',
-        workdir: r'Z:\missing',
-        addedAt: DateTime(2026),
-      ),
-    ]);
-    // 2026-10-25 卡盒定版：网格卡封面上不再放 ⋯ 按钮（菜单走长按 / 右键，见下一
-    // 条）；鼠标点按的溢出菜单留在列表布局的行尾，菜单项同一份 galgameItemMenuItems。
-    await appModel.prefsRepo.setGamesLibraryListLayout(true);
-    await pumpPage(tester, appModel);
-
-    // 设计系统包装 FushiPopupMenuButton 是 PopupMenuButton 的子类，byType 按
-    // 精确运行时类型匹配会漏掉它。
-    await tester.tap(
-      find.byWidgetPredicate(
-        (Widget w) => w is PopupMenuButton<GalgameItemAction>,
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    // 限定在溢出菜单项内找：工具栏的「游玩状态」下拉 chip 与菜单项同文案，
-    // 全局 find.text 会把它也数进来。
-    for (final String label in menuLabels()) {
-      expect(
-        find.descendant(
-          of: find.byType(PopupMenuItem<GalgameItemAction>),
-          matching: find.text(label),
+  for (final bool hook in <bool>[true, false]) {
+    testWidgets('列表行溢出菜单项齐全（含设置封面 / 自动获取封面 / 加入合集）（Hook 平台：$hook）', (
+      WidgetTester tester,
+    ) async {
+      gameOpsPlatformSupported = () => hook;
+      final AppModel appModel = await buildModel(<GalgameEntry>[
+        GalgameEntry(
+          id: 'g1',
+          name: 'テスト',
+          exePath: r'Z:\missing\game.exe',
+          workdir: r'Z:\missing',
+          addedAt: DateTime(2026),
         ),
-        findsOneWidget,
-        reason: '溢出菜单缺「$label」',
-      );
-    }
+      ]);
+      // 2026-10-25 卡盒定版：网格卡封面上不再放 ⋯ 按钮（菜单走长按 / 右键，见下一
+      // 条）；鼠标点按的溢出菜单留在列表布局的行尾，菜单项同一份 galgameItemMenuItems。
+      await appModel.prefsRepo.setGamesLibraryListLayout(true);
+      await pumpPage(tester, appModel);
 
-    // 次序也要钉住（统一约定：重命名 → 封面类 → 刮削 → 加入合集 → 标签 → 删除）。
-    final List<String> shown = tester
-        .widgetList<PopupMenuItem<GalgameItemAction>>(
-          find.byType(PopupMenuItem<GalgameItemAction>),
-        )
-        .map(
-          (PopupMenuItem<GalgameItemAction> item) =>
-              (item.child! as Text).data!,
-        )
-        .toList();
-    expect(shown, menuLabels(), reason: '溢出菜单次序偏离三库页统一约定');
-  });
-
-  testWidgets('长按菜单走 MediaItemDialogFrame 且与溢出菜单项一致', (
-    WidgetTester tester,
-  ) async {
-    final AppModel appModel = await buildModel(<GalgameEntry>[
-      GalgameEntry(
-        id: 'g1',
-        name: 'テスト',
-        exePath: r'Z:\missing\game.exe',
-        workdir: r'Z:\missing',
-        addedAt: DateTime(2026),
-      ),
-    ]);
-    await pumpPage(tester, appModel);
-
-    await tester.longPress(find.text('テスト', skipOffstage: false).first);
-    await tester.pumpAndSettle();
-
-    // 与书/视频卡同款对话框骨架（不再是手搓 SimpleDialog）。
-    expect(find.byType(MediaItemDialogFrame), findsOneWidget);
-    for (final String label in menuLabels()) {
-      expect(
-        find.descendant(
-          of: find.byType(MediaItemDialogFrame),
-          matching: find.text(label),
+      // 设计系统包装 FushiPopupMenuButton 是 PopupMenuButton 的子类，byType 按
+      // 精确运行时类型匹配会漏掉它。
+      await tester.tap(
+        find.byWidgetPredicate(
+          (Widget w) => w is PopupMenuButton<GalgameItemAction>,
         ),
-        findsOneWidget,
-        reason: '长按菜单缺「$label」（须与溢出菜单同源同项）',
       );
-    }
-  });
+      await tester.pumpAndSettle();
+
+      // 限定在溢出菜单项内找：工具栏的「游玩状态」下拉 chip 与菜单项同文案，
+      // 全局 find.text 会把它也数进来。
+      for (final String label in menuLabels()) {
+        expect(
+          find.descendant(
+            of: find.byType(PopupMenuItem<GalgameItemAction>),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+          reason: '溢出菜单缺「$label」',
+        );
+      }
+
+      // 次序也要钉住（统一约定：重命名 → 封面类 → 刮削 → 加入合集 → 标签 → 删除）。
+      final List<String> shown = tester
+          .widgetList<PopupMenuItem<GalgameItemAction>>(
+            find.byType(PopupMenuItem<GalgameItemAction>),
+          )
+          .map(
+            (PopupMenuItem<GalgameItemAction> item) =>
+                (item.child! as Text).data!,
+          )
+          .toList();
+      expect(shown, menuLabels(), reason: '溢出菜单次序偏离三库页统一约定');
+    });
+  }
+
+  for (final bool hook in <bool>[true, false]) {
+    testWidgets('长按菜单走 MediaItemDialogFrame 且与溢出菜单项一致（Hook 平台：$hook）', (
+      WidgetTester tester,
+    ) async {
+      gameOpsPlatformSupported = () => hook;
+      final AppModel appModel = await buildModel(<GalgameEntry>[
+        GalgameEntry(
+          id: 'g1',
+          name: 'テスト',
+          exePath: r'Z:\missing\game.exe',
+          workdir: r'Z:\missing',
+          addedAt: DateTime(2026),
+        ),
+      ]);
+      await pumpPage(tester, appModel);
+
+      await tester.longPress(find.text('テスト', skipOffstage: false).first);
+      await tester.pumpAndSettle();
+
+      // 与书/视频卡同款对话框骨架（不再是手搓 SimpleDialog）。
+      expect(find.byType(MediaItemDialogFrame), findsOneWidget);
+      for (final String label in menuLabels()) {
+        expect(
+          find.descendant(
+            of: find.byType(MediaItemDialogFrame),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+          reason: '长按菜单缺「$label」（须与溢出菜单同源同项）',
+        );
+      }
+    });
+  }
 
   testWidgets('有封面文件时卡片渲染封面图而非占位图标', (WidgetTester tester) async {
     final Directory dir = Directory.systemTemp.createTempSync(

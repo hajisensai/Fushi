@@ -8,6 +8,8 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.da
 import 'package:fushi/src/media/video/video_remote_control_layout.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_settings_credential_endpoints.dart'
+    show CtlSettingRow, ctlSettingRows;
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/settings/ai_field_prompt_variants_cli.dart';
 import 'package:fushi/src/settings/popup_header_buttons_cli.dart';
@@ -58,6 +60,7 @@ void main() {
             'deck': 'Kana',
             'field_templates': '{"Reading": "{reading}", "Image": ""}',
             'omit_audio': 'true',
+            'open_advanced': 'true',
           });
       final String id = created['id']! as String;
       expect(id, startsWith(kPopupMiningSchemeSlotPrefix));
@@ -70,6 +73,7 @@ void main() {
         'Image': '',
       });
       expect(scheme.omitAudio, isTrue);
+      expect(scheme.openAdvanced, isTrue);
 
       await updatePopupHeaderButtonForCli(prefs, id, <String, String>{
         'deck': '',
@@ -257,6 +261,16 @@ void main() {
         item: open,
       );
     });
+  });
+
+  // BUG-6457：脚本随播放器执行，AI 不能经「给列表加一条」悄悄导入。
+  test('mpv Lua 脚本列表：AI 助手只能列出', () {
+    final SettingsItem scripts = ctlSettingRows()
+        .map((CtlSettingRow r) => r.item)
+        .firstWhere(
+          (SettingsItem i) => i.id == 'video.player.mpv_lua_scripts_list',
+        );
+    expect(isModelWritableSetting(scripts.id, scripts), isFalse);
   });
 
   group('按钮布局 JSON', () {

@@ -29,6 +29,7 @@ import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -929,41 +930,50 @@ class _SpeedButton extends StatelessWidget {
       fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
     );
     final FushiFillSlot? slot = FushiFillSlot.maybeOf(context);
+    void open(BuildContext anchor) {
+      final ValueChanged<LyricsMenuAnchor>? viaPage = onSpeedPanel;
+      final LyricsMenuAnchor? at = _anchorOf(anchor);
+      if (viaPage != null && at != null) {
+        viaPage(at);
+        return;
+      }
+      unawaited(
+        showLyricsSpeedPanel(
+          anchorContext: anchor,
+          speed: speed,
+          onChanged: onSpeedChanged,
+        ),
+      );
+    }
+
     return Tooltip(
       message: t.playback_speed,
       child: Builder(
-        builder: (BuildContext anchor) => FushiPressScale(
-          child: FushiFilledButton.tonal(
-            key: const ValueKey<String>('lyrics_speed_button'),
-            // 装在新版宽屏的圆角方块里：尺寸 / 形状取方块的，底色由方块画。
-            style: slot == null
-                ? null
-                : fushiFillSlotButtonStyle(slot.extent, slot.shape).merge(
-                    const ButtonStyle(
-                      backgroundColor: WidgetStatePropertyAll<Color>(
-                        Color(0x00000000),
+        builder: (BuildContext anchor) => FushiMenuPressHold(
+          onOpen: () => open(anchor),
+          child: FushiPressScale(
+            child: FushiFilledButton.tonal(
+              key: const ValueKey<String>('lyrics_speed_button'),
+              // 装在新版宽屏的圆角方块里：尺寸 / 形状取方块的，底色由方块画。
+              style: slot == null
+                  ? null
+                  : fushiFillSlotButtonStyle(slot.extent, slot.shape).merge(
+                      const ButtonStyle(
+                        backgroundColor: WidgetStatePropertyAll<Color>(
+                          Color(0x00000000),
+                        ),
                       ),
                     ),
-                  ),
-            onPressed: () {
-              final ValueChanged<LyricsMenuAnchor>? viaPage = onSpeedPanel;
-              final LyricsMenuAnchor? at = _anchorOf(anchor);
-              if (viaPage != null && at != null) {
-                viaPage(at);
-                return;
-              }
-              unawaited(
-                showLyricsSpeedPanel(
-                  anchorContext: anchor,
-                  speed: speed,
-                  onChanged: onSpeedChanged,
+              onPressed: () => open(anchor),
+              // 邻居被按下时本键按 M3E 设计让出宽度：标签缩一点而不是折成两行。
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  formatLyricsSpeed(speed),
+                  style: style,
+                  maxLines: 1,
                 ),
-              );
-            },
-            // 邻居被按下时本键按 M3E 设计让出宽度：标签缩一点而不是折成两行。
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(formatLyricsSpeed(speed), style: style, maxLines: 1),
+              ),
             ),
           ),
         ),
@@ -1238,19 +1248,22 @@ class _AnchoredIconButton extends StatelessWidget {
         }
 
         final Widget glyph = FushiIcon(icon);
-        return tonal
-            ? FushiIconButtonControl.filledTonal(
-                key: buttonKey,
-                tooltip: tooltip,
-                onPressed: open,
-                icon: glyph,
-              )
-            : FushiIconButtonControl(
-                key: buttonKey,
-                tooltip: tooltip,
-                onPressed: open,
-                icon: glyph,
-              );
+        return FushiMenuPressHold(
+          onOpen: open,
+          child: tonal
+              ? FushiIconButtonControl.filledTonal(
+                  key: buttonKey,
+                  tooltip: tooltip,
+                  onPressed: open,
+                  icon: glyph,
+                )
+              : FushiIconButtonControl(
+                  key: buttonKey,
+                  tooltip: tooltip,
+                  onPressed: open,
+                  icon: glyph,
+                ),
+        );
       },
     );
   }
@@ -1276,9 +1289,8 @@ class _MoreButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Builder(
       key: const ValueKey<String>('lyrics_more_button'),
-      builder: (BuildContext anchor) => FushiIconButtonControl(
-        tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
-        onPressed: () {
+      builder: (BuildContext anchor) {
+        void open() {
           final LyricsMenuAnchor? at = _anchorOf(anchor);
           if (at == null) return;
           onMore(
@@ -1289,9 +1301,17 @@ class _MoreButton extends StatelessWidget {
               relativeSeekOnScreen: relativeSeekOnScreen,
             ),
           );
-        },
-        icon: const FushiIcon(FushiIcons.moreHoriz),
-      ),
+        }
+
+        return FushiMenuPressHold(
+          onOpen: open,
+          child: FushiIconButtonControl(
+            tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+            onPressed: open,
+            icon: const FushiIcon(FushiIcons.moreHoriz),
+          ),
+        );
+      },
     );
   }
 }

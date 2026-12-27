@@ -1,0 +1,93 @@
+name: Publish update manifest to fushi.moe
+
+# 把某通道的更新清单放上官网（R2 桶 fushi-releases，键 releases/update-manifest/<文件>，
+# 由官网 Worker 的 /releases/v/update-manifest/<文件>?src=r2 吐出来）。客户端连不上 GitHub 时
+# 用它，不必去信第三方镜像。规则（包先就位、不倒退、说不清就不动旧清单）与理由在
+# tool/publish_official_manifest.mjs。
+#
+# 谁触发：
+#   stable       mirror-releases.yml 把包镜像完之后，由它的最后一个 job dispatch；
+#   beta / debug tool/publish_update_manifest.sh 推完清单后 dispatch（这两个通道的包不镜像）。
+# 撤回坏版本后要让官网也退回去：手动运行并勾 allow_rollback。
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: '更新通道'
+        required: true
+        type: choice
+        options: [stable, beta, debug]
+      allow_rollback:
+        description: '撤回坏版本：允许发布序号比官网现有的低'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # 同一通道串行，且每次都读分支的最新提交：排队中的被顶掉也没关系，最后跑的那次发的是最新的。
+    concurrency:
+      group: official-update-manifest-${{ inputs.channel }}
+      cancel-in-progress: false
+    env:
+      BUCKET: fushi-releases
+      # 与 mirror-releases.yml 的同名值一致：超过它的包不镜像，换清单时不等。
+      MAX_ASSET_MB: '300'
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check Cloudflare credentials
+        if: ${{ success() }}
+        id: guard
+        env:
+          FUSHI_CI_EFFECT: none
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::未配置 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID，不更新官网清单；客户端仍从 GitHub 取。"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node
+        if: ${{ success() && steps.guard.outputs.ready == 'true' }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Install wrangler
+        if: ${{ success() && steps.guard.outputs.ready == 'true' }}
+        # 与 mirror-releases.yml 同版本；禁用依赖生命周期脚本。
+        run: npm install --ignore-scripts --no-save --package-lock=false wrangler@4.125.0
+
+      - name: Read the live manifest branch
+        if: ${{ success() && steps.guard.outputs.ready == 'true' }}
+        # 两个文件取自同一个提交，不走 raw（CDN 有缓存，会读到旧的）。
+        run: |
+          set -euo pipefail
+          git fetch -q --no-tags --filter=blob:none origin update-manifest
+          mkdir -p manifests
+          git archive FETCH_HEAD | tar -x -C manifests
+
+      - name: Publish to R2
+        if: ${{ success() && steps.guard.outputs.ready == 'true' }}
+        env:
+          FUSHI_CI_EFFECT: deploy
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CHANNEL: ${{ inputs.channel }}
+          ALLOW_ROLLBACK: ${{ inputs.allow_rollback }}
+          MANIFEST_DIR: manifests
+        run: node tool/publish_official_manifest.mjs

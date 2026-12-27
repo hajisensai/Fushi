@@ -101,8 +101,22 @@ void main() {
     final String script = read('../tool/native_libs.ps1');
     expect(
       script,
-      contains("Get-NativeCrateList -Filter @('--android-local')"),
+      contains(
+        'Install-NativeCrates -Android -Crates '
+        "(Select-NativeCrates -Filter @('--android-local'))",
+      ),
     );
+    // Select-NativeCrates 就是登记表那一组；只有 -Crates 点名才会少备，gradle 不点名。
+    expect(
+      script,
+      contains(
+        r'foreach ($crate in (Get-NativeCrateList -Filter $Filter)) {'
+        '\n'
+        r'        if ($Crates.Count -eq 0 -or $Crates -contains $crate) '
+        r'{ Write-Output $crate }',
+      ),
+    );
+    expect(ensureBody, isNot(contains('-Crates')));
     expect(script, contains('[switch]\$Android'));
   });
 

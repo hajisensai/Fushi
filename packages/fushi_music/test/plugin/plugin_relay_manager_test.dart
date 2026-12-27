@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show MusicPluginLock;
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 MusicPluginPackageInfo _info(
@@ -139,10 +140,10 @@ void main() {
     expect(relayed.id, 'demo');
   });
 
-  group('MusicPluginManager + relay', () {
+  group('LocalMusicPluginManager + relay', () {
     late Directory root;
     late _FakeRelay relay;
-    late MusicPluginManager manager;
+    late LocalMusicPluginManager manager;
     late bool unlocked;
 
     setUp(() {
@@ -154,7 +155,7 @@ void main() {
           MusicPluginRelayedPlugin(info: _info('Bad Id'), via: 'Desk'),
         ];
       unlocked = false;
-      manager = MusicPluginManager(
+      manager = LocalMusicPluginManager(
         sessionUnlocked: () => unlocked,
         ensureWritable: (String _) {},
         rootDir: Directory('${root.path}/music_plugins'),
@@ -205,7 +206,7 @@ void main() {
         throwsA(isA<MusicPluginUnavailableException>()),
       );
       await expectLater(manager.setLocked('alpha', false), throwsStateError);
-      final MusicPluginManager restarted = MusicPluginManager(
+      final LocalMusicPluginManager restarted = LocalMusicPluginManager(
         ensureWritable: (String _) {},
         rootDir: manager.rootDir,
         httpClientFactory: HttpClient.new,

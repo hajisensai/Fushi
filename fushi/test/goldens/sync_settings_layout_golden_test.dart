@@ -18,9 +18,11 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
+import 'golden_test_helpers.dart';
 
 /// 同步/互联设置页排版的 golden 基线（C 系列重组的改前/改后对照）。
 ///
@@ -34,6 +36,15 @@ import '../helpers/theme_fixture.dart';
 /// （把最高的对端列表撑出来）。字体是测试字体（Ahem），只比排版不比字形。
 FushiDatabase _testDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
+
+/// 数据目录会被画进截图（「备份文件夹」一行显示 `<数据目录>/restore_points`），所以它必须是
+/// 每台机器都一样的固定相对路径，不能用 `systemTemp`：临时目录的长短随机器而变，折行跟着变，
+/// 下面整页上移，基准图就只在路径长度碰巧相同的机器上通过。长度让这一行在宽屏下折成三行。
+final String _kStoreDirPath = p.join(
+  'build',
+  'sync_settings_golden',
+  'app_support_of_the_golden_test_host',
+);
 
 Future<void> _pumpDetail(
   WidgetTester tester, {
@@ -51,9 +62,8 @@ Future<void> _pumpDetail(
   final FushiDatabase db = _testDb();
   final PreferencesRepository prefs = PreferencesRepository(db);
   await prefs.loadFromDb();
-  final Directory storeDir = Directory.systemTemp.createTempSync(
-    'fushi_sync_golden',
-  );
+  final Directory storeDir = Directory(_kStoreDirPath)
+    ..createSync(recursive: true);
   await seed(SyncRepository(db));
 
   final ThemeNotifier themeNotifier = ThemeNotifier(db, () => const TextTheme())
@@ -120,6 +130,7 @@ Future<void> _pumpDetail(
   while ((e = tester.takeException()) != null) {
     debugPrint('[sync-golden] drained: $e');
   }
+  expectNoHostPathRendered(tester);
 }
 
 /// 断言竖向滚动区都没有可滚余量：整页确实落在截图里。

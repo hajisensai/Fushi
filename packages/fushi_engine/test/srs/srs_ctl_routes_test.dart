@@ -12,6 +12,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_dictionary/fushi_dictionary_core.dart' show LemmaToken;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_ctl_ops.dart';
 import 'package:fushi_engine/srs/srs_ctl_routes.dart';
@@ -155,6 +156,51 @@ void main() {
       await _addNote(env.ja, '犬');
       await _addNote(env.zh, '吃饭');
       await env.wrote(); // 上面铺数据的写入不算
+    });
+
+    test('没查的词：由存下的原句推出，回包里没有原句；没有词典就拒绝', () async {
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      await env.ja.recordLookup(
+        SrsLookupEvent(
+          id: '0193a1b2-0000-7000-8000-0000000000e1',
+          atMs: now,
+          headword: '食べる',
+          reading: 'たべる',
+          keySource: SrsLookupKeySource.local,
+          source: SrsLookupSource.reader,
+          dwellMs: 1,
+          context: const SrsLookupContext(sentence: '魚を食べた', offset: 2),
+        ),
+      );
+      Future<Object?> run(List<List<LemmaToken>>? tokens) => _call(
+        <CtlRoute>[
+          srsLookupExposuresOp(
+            env.host,
+            idPrefix: '',
+            scopeParams: const <OpParam>[
+              OpParam.string(kSrsCtlProfileParam, description: 'profile'),
+            ],
+            tokenize: (List<String> texts) async => tokens,
+          ).route,
+        ],
+        'GET',
+        SrsLookupOps.exposures.pattern,
+        <String, Object?>{'profile': kJa},
+      );
+      final Map<String, Object?> out = _map(
+        await run(const <List<LemmaToken>>[
+          <LemmaToken>[
+            (start: 0, length: 1, lemmas: <String>['魚']),
+            (start: 1, length: 1, lemmas: <String>['を']),
+            (start: 2, length: 3, lemmas: <String>['食べる']),
+          ],
+        ]),
+      );
+      expect(out['unlooked'], <String, int>{'魚': 1});
+      expect((out['splitChecked'], out['splitAgreed']), (1, 1));
+      expect(jsonEncode(out), isNot(contains('魚を食べた')));
+      await expectLater(run(null), _failure(422));
+      expect(await env.wrote(), <String>{kJa}, reason: '只有上面那次记录');
     });
 
     test('decks / notes / note / stats 读的是点名的那一份，两份互不串', () async {
@@ -736,6 +782,7 @@ void main() {
         <String>[for (final FushiOp op in catalog.ops) op.id],
         <String>[
           'server.srs.conflict.pending.resolve',
+          'server.srs.lookup.exposures',
           'server.srs.deck.order',
           'server.srs.deck.order.update',
           'server.srs.model.templates',

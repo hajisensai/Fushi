@@ -40,12 +40,13 @@ final class LocalAudioSourceLibraryHost extends _LibraryHostModule
   /// 并带上内容身份 contentId——对端据此按内容去重，拍板 pr3481）。
   ///
   /// 只列库文件真在本机的来源：从别的设备导入的配置方案会带来文件不在本机的同名
-  /// 引用（BUG-3702），列出来对端就会来拉一个 [exportLocalAudio] 必然抛错的库。
+  /// 引用（BUG-3702），列出来对端就会来拉一个 [exportLocalAudio] 必然抛错的库。残缺的库
+  /// 同样不列（BUG-6481）：对端会把坏的拉走，自己那份好的却推不过来。
   @override
   Future<List<RemoteLocalAudioInfo>> listLocalAudio() async {
     return <RemoteLocalAudioInfo>[
       for (final LocalAudioDbEntry e in _localAudioEntries)
-        if (await File(e.path).exists())
+        if (await hasLocalAudioLibrary(e.path))
           RemoteLocalAudioInfo(
             displayName: e.displayName,
             contentId: await resolveLocalAudioContentId(e),

@@ -212,7 +212,7 @@ void main() {
   test('Windows 冷启动恢复窗口图标成功后同步快捷方式', () {
     // 恢复窗口图标的实现在 app_icon_apply.dart 的 restoreWindowsWindowIcon（冷启动与
     // v183 宿主步骤 d2/layout_app 搬完图标后共用）；main.dart 冷启动必须调它。
-    final String main = compactCode(read('lib/main.dart'));
+    final String main = compactCode(read('lib/app_main.dart'));
     expect(
       RegExp(
         r'if\(Platform\.isWindows\)\{'

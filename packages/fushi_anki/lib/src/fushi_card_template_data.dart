@@ -1258,9 +1258,7 @@ const String kFushiCardStylingCss = r'''/*
   filter: blur(14px) var(--fc-image-filter);
 }
 
-.fc-media.nsfw img:hover,
-.fc-media.NSFW img:hover,
-.fc-media.Nsfw img:hover,
+/* 图片只靠点按看原图（大图层不打码，关掉又遮住），悬停不揭开；视频没有大图层，仍是悬停揭开 */
 .fc-media.nsfw video:hover,
 .fc-media.NSFW video:hover,
 .fc-media.Nsfw video:hover {

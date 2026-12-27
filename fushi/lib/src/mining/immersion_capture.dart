@@ -208,6 +208,14 @@ ImmersionMiningRequest buildImmersionRequest(
     // `{clip-timestamp}`，抽取路径照旧关着。
     clipStartMs: p.clipStartMs ?? 0,
     clipEndMs: p.clipEndMs ?? 0,
+    // 录屏片段的真实区间：起点是扩展实测的锚点，不是字幕窗。老扩展不发锚点就按字幕窗算。
+    providedClipWindow: switch ((p.clipAnchorMs, p.clipDurationMs)) {
+      (final int start, final int duration) when useCapture && duration > 0 => (
+        startMs: start,
+        endMs: start + duration,
+      ),
+      _ => null,
+    },
     sentence: p.sentence,
     cueSentence: p.cueSentence,
     subtitleTracks: p.subtitleTracks,

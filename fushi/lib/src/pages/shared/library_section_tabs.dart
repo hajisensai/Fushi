@@ -33,6 +33,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/section_tab_order.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
@@ -1518,23 +1519,26 @@ class _SectionTabMoreButton extends StatelessWidget {
       height: _kSectionTabMoreWidth,
       child: Icon(icon, size: size, color: color),
     );
-    return FushiTooltip(
-      message: t.common_more_actions,
-      child: Semantics(
-        button: true,
-        label: t.common_more_actions,
-        child: FushiSkinSwitch(
-          apple: (BuildContext context) => FushiPlainButton(
-            onPressed: onTap,
-            borderRadius: const BorderRadius.all(
-              Radius.circular(_kSectionTabMoreWidth / 2),
+    return FushiMenuPressHold(
+      onOpen: onTap,
+      child: FushiTooltip(
+        message: t.common_more_actions,
+        child: Semantics(
+          button: true,
+          label: t.common_more_actions,
+          child: FushiSkinSwitch(
+            apple: (BuildContext context) => FushiPlainButton(
+              onPressed: onTap,
+              borderRadius: const BorderRadius.all(
+                Radius.circular(_kSectionTabMoreWidth / 2),
+              ),
+              child: glyph(CupertinoIcons.chevron_down, 17),
             ),
-            child: glyph(CupertinoIcons.chevron_down, 17),
-          ),
-          material: (BuildContext context) => InkResponse(
-            onTap: onTap,
-            radius: _kSectionTabMoreWidth / 2,
-            child: glyph(Icons.expand_more, 24),
+            material: (BuildContext context) => InkResponse(
+              onTap: onTap,
+              radius: _kSectionTabMoreWidth / 2,
+              child: glyph(Icons.expand_more, 24),
+            ),
           ),
         ),
       ),

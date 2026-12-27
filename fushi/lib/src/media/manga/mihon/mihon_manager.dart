@@ -16,6 +16,9 @@ import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
+import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
@@ -26,6 +29,10 @@ import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/utils/net/extension_store_url.dart';
+import 'package:fushi/src/media/manga/manga_online_defaults.dart';
+import 'package:fushi/src/restricted/mihon_feature.dart';
+import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 
 part 'mihon_source_session.dart';
 
@@ -44,6 +51,11 @@ class MihonManager extends ChangeNotifier
         >
     implements
         VerifiedInstallSourceHost<
+          MihonAvailableExtension,
+          MangaExtensionRow,
+          MihonInstallProposal
+        >,
+        MihonExtensionHostContract<
           MihonAvailableExtension,
           MangaExtensionRow,
           MihonInstallProposal
@@ -75,7 +87,9 @@ class MihonManager extends ChangeNotifier
     }
   }
 
+  @override
   final FushiDatabase database;
+  @override
   final Directory rootDirectory;
   final MihonRuntime _runtime;
 
@@ -104,6 +118,12 @@ class MihonManager extends ChangeNotifier
   /// 配一个 fake runtime 时保持默认 true，语义不变。
   final bool ownsRuntime;
   late final MihonCoverCache coverCache;
+
+  @override
+  OnlineMangaRuntimeAdapter get libraryAdapter => MihonLibraryAdapter(this);
+
+  @override
+  set coverCacheMaxAge(Duration value) => coverCache.maxAge = value;
   final MihonExtensionStoreClient _storeClient;
 
   /// 是否在目录刷新后去 GitHub 拉扩展的公开下载量（见 [MihonDownloadCounts]）。
@@ -2292,3 +2312,11 @@ ExtensionCatalogEntry<MihonAvailableExtension> mihonCatalogEntry(
     ],
   ],
 );
+
+/// 受限侧代码从公共的宿主引用取回具体 manager。
+///
+/// `OnlineSourcesHost` 的槽位只装得下 `MihonFeature.createHost` 建的宿主，它建的就是
+/// [MihonManager]。
+extension MihonManagerOfHost on MihonExtensionHost {
+  MihonManager get manager => this as MihonManager;
+}

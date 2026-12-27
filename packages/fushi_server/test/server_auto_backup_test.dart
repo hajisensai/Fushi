@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:drift/native.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlReply;
@@ -188,6 +189,29 @@ void main() {
         keptAuto.last.createdAt.isAfter(now.subtract(const Duration(days: 91))),
         isTrue,
       );
+    });
+
+    // BUG-6801：与 app 还原点同一个保留函数，逐日跑才看得出周档 / 月档攒不攒得下来。
+    test('每天自动备份、修剪一次，跑半年：始终有一份 60 天以前的', () {
+      List<ServerBackupEntry> list = <ServerBackupEntry>[];
+      for (int day = 0; day < 180; day++) {
+        final DateTime at = now.add(Duration(days: day));
+        list.insert(0, _e(ServerBackupKind.auto, at));
+        final List<ServerBackupEntry> doomed = planServerBackupPrune(
+          list,
+          now: at,
+          maxTotalBytes: null,
+        );
+        list = <ServerBackupEntry>[
+          for (final ServerBackupEntry e in list)
+            if (!doomed.contains(e)) e,
+        ];
+        if (day < 90) continue;
+        expect(
+          at.difference(list.last.createdAt).inDays,
+          inInclusiveRange(60, 89),
+        );
+      }
     });
 
     test('总大小上限只删自动备份，最新一份与刚写好的那份不删', () {
@@ -907,6 +931,45 @@ void main() {
       expect((await ServerConfig.load(configFile)).backup, saved.backup);
       (code, body) = await call('GET', 'backups/schedule');
       expect((body['schedule'] as Map)['time'], '03:15');
+    });
+
+    test('改计划与改别的设置同时保存：各种先后都两边落地（BUG-6859）', () async {
+      final Random random = Random(6492);
+      for (int round = 0; round < 12; round++) {
+        final String time = '0${round % 10}:30';
+        final List<Future<(int, Map<String, dynamic>)> Function()> writes =
+            <Future<(int, Map<String, dynamic>)> Function()>[
+              () => call('PUT', 'backups/schedule', <String, Object?>{
+                'time': time,
+              }),
+              () => call('PUT', 'settings', <String, Object?>{
+                'deviceName': 'box-$round',
+              }),
+              () => call('PUT', 'backups/schedule', <String, Object?>{
+                'maxTotalGb': round + 1,
+              }),
+              () => call('POST', 'libraries', <String, Object?>{
+                'id': 'lib-$round',
+                'path': p.join(tmp.path, 'lib-$round'),
+              }),
+            ]..shuffle(random);
+        for (final (int code, Map<String, dynamic> body) in await Future.wait(
+          <Future<(int, Map<String, dynamic>)>>[
+            for (final Future<(int, Map<String, dynamic>)> Function() w
+                in writes)
+              w(),
+          ],
+        )) {
+          expect(code, 200, reason: '$body');
+        }
+        final ServerConfig saved = await ServerConfig.load(configFile);
+        for (final ServerConfig c in <ServerConfig>[ctx.config, saved]) {
+          expect(c.backup.time, time, reason: 'round $round');
+          expect(c.backup.maxTotalGb, round + 1, reason: 'round $round');
+          expect(c.deviceName, 'box-$round');
+          expect(c.libraries, hasLength(round + 1));
+        }
+      }
     });
 
     test(

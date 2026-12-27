@@ -73,6 +73,34 @@ String applyTtsSpokenRules(
   preSynthesis,
 );
 
+/// [texts] 里真的用得到的发音词典与合成前替换（后者作用在前者的结果上）。
+({
+  List<TtsPronunciationRule> pronunciation,
+  List<TtsPronunciationRule> preSynthesis,
+})
+ttsRulesUsedBy(
+  Iterable<String> texts, {
+  required List<TtsPronunciationRule> pronunciation,
+  required List<TtsPronunciationRule> preSynthesis,
+}) {
+  final Set<TtsPronunciationRule> spoken = <TtsPronunciationRule>{};
+  final Set<TtsPronunciationRule> replaced = <TtsPronunciationRule>{};
+  for (final String text in texts) {
+    for (final TtsPronunciationRule r in pronunciation) {
+      if (!spoken.contains(r) && text.contains(r.written)) spoken.add(r);
+    }
+    if (replaced.length == preSynthesis.length) continue;
+    final String voiced = applyTtsPronunciation(text, pronunciation);
+    for (final TtsPronunciationRule r in preSynthesis) {
+      if (!replaced.contains(r) && voiced.contains(r.written)) replaced.add(r);
+    }
+  }
+  return (
+    pronunciation: pronunciation.where(spoken.contains).toList(),
+    preSynthesis: preSynthesis.where(replaced.contains).toList(),
+  );
+}
+
 /// 三类文本规则。
 enum TtsTextRuleKind {
   pronunciation('tts_pronunciation_rules'),

@@ -70,7 +70,7 @@ function loadWorld(opts) {
     URL,
     Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
     performance: { now: () => 1000, timeOrigin: 1700000000000 },
-    location: {
+    location: options.url ? new URL(options.url) : {
       hostname: 'example.com',
       href: 'https://example.com/a',
       pathname: '/a',
@@ -82,7 +82,7 @@ function loadWorld(opts) {
     documentElement: { dataset, setAttribute() {} },
     head: { appendChild() {} },
     body: { appendChild() {}, style: {} },
-    title: '記事タイトル',
+    title: options.title === undefined ? '記事タイトル' : options.title,
     fullscreenElement: null,
     addEventListener: (t, fn) => { (docListeners[t] = docListeners[t] || []).push(fn); },
     getElementById: () => null,
@@ -132,6 +132,7 @@ function loadWorld(opts) {
     fushiSelection: selection,
   };
   sandbox.window.window = sandbox.window;
+  if (options.top) sandbox.window.top = options.top;
   sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   // manifest content_scripts 的真实顺序（同一 isolated world 里这些脚本互相提供全局）。
@@ -344,4 +345,74 @@ test('先在评论区查词、再从 Side Panel 查词：上一次的页面锚�
   assert.strictEqual(ctx.pageOrigin, false);
   assert.strictEqual(ctx.window.text, CUE_TEXT);
   assert.strictEqual(ctx.pageSentence, '', 'Side Panel 查词没有页面命中点，不得带上一个词的页面句');
+});
+
+// ── YouTube 直播聊天（反馈 Hy6kYN81-V，BUG-6479）：聊天 iframe 与弹出式聊天窗口 ──
+// 一行聊天的时间 / 用户名 / 正文全是行内元素；网址里带 v 参数，曾被当成视频页。
+const textNode = (text) => ({ nodeType: 3, textContent: text });
+const elementNode = (tagName, childNodes, extra) => Object.assign(
+  { nodeType: 1, tagName, childNodes: childNodes || [] }, extra);
+function chatHit() {
+  const hit = textNode('今日の配信も');
+  const message = elementNode('SPAN', [
+    hit,
+    elementNode('IMG', [], { alt: '😊' }),
+    elementNode('IMG', [], { alt: ':_memberStamp:' }),
+    elementNode('A', [textNode('たのしい。\n最高')]),
+  ]);
+  hit.parentElement = { nodeType: 1, closest: (sel) => (sel === '#message' ? message : null) };
+  return hit;
+}
+for (const url of [
+  'https://www.youtube.com/live_chat?is_popout=1&v=abc123',
+  'https://www.youtube.com/live_chat_replay?continuation=xyz&v=abc123',
+]) {
+  test('YouTube 聊天制卡：例句是整条消息，请求里没有任何视频音频 / 字幕 / 截图，也不入队 ' + url, async () => {
+    const w = loadWorld({ url, sentence: '12:34 ユーザー名 今日の配信もたのしい。' });
+    w.windowObj.fushiSelection.getCharacterAtPoint = () => ({ node: chatHit(), offset: 0 });
+    // 就算本页此刻有字幕行和能截的视频帧，聊天词也不许带上。
+    w.runInWorld(`
+      fushiFullTrackWindowAt = () => ({ text: '動画の字幕', startV: 61000, endV: 64500 });
+      fushiCaptureCurrentFrame = () => ({ base64: 'FRAME' });
+      window.fushiSecondarySubtitle = () => 'video subtitle';
+      window.__queued = 0;
+      window.fushiEnqueue = async () => { window.__queued++; return { ok: true, count: 1 }; };
+    `);
+    w.hover();
+    assert.strictEqual(await w.mine(), true);
+    assert.strictEqual(w.windowObj.__queued, 0, '聊天词不进 YouTube 批量队列');
+    const mines = w.sent.filter((m) => m && m.type === 'mine');
+    assert.strictEqual(mines.length, 1);
+    assert.deepStrictEqual(Object.keys(mines[0]).sort(), ['documentTitle', 'fields', 'sentence', 'type']);
+    assert.strictEqual(mines[0].sentence, '今日の配信も😊たのしい。 最高');
+  });
+
+  test('YouTube 聊天页没有页面命中点（锚点丢失）时也不认作视频页 ' + url, () => {
+    const w = loadWorld({ url });
+    const ctx = w.windowObj.fushiMineContext();
+    assert.strictEqual(ctx.clip, null);
+    assert.strictEqual(ctx.youtubeId, null);
+  });
+}
+
+test('子 frame 自己没有标题（聊天栏）：documentTitle 用所在页面的；跨源读不到就不发', async () => {
+  const url = 'https://www.youtube.com/live_chat?continuation=x';
+  const same = loadWorld({ url, title: '', top: { document: { title: '配信タイトル - YouTube' } } });
+  same.hover();
+  await same.mine();
+  assert.strictEqual(same.sent.find((m) => m.type === 'mine').documentTitle, '配信タイトル - YouTube');
+  const cross = loadWorld({ url, title: '', top: { get document() { throw new Error('cross-origin'); } } });
+  cross.hover();
+  await cross.mine();
+  assert.ok(!('documentTitle' in cross.sent.find((m) => m.type === 'mine')));
+});
+
+test('聊天栏里命中点不在消息正文（用户名等）：退回通用取句；非聊天页的 #message 不受影响', () => {
+  const chat = loadWorld({ url: 'https://www.youtube.com/live_chat?v=a', sentence: 'ユーザー名' });
+  chat.hover();
+  assert.strictEqual(chat.windowObj.fushiMineContext().pageSentence, 'ユーザー名');
+  const other = loadWorld({ sentence: '通用取句。' });
+  other.windowObj.fushiSelection.getCharacterAtPoint = () => ({ node: chatHit(), offset: 0 });
+  other.hover();
+  assert.strictEqual(other.windowObj.fushiMineContext().pageSentence, '通用取句。');
 });

@@ -1,5 +1,6 @@
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 
 /// 作品在源站的网页地址——详情页「在网站打开」入口用。

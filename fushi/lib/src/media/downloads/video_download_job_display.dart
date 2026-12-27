@@ -1,7 +1,7 @@
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/downloads/download_task_card.dart'
+import 'package:fushi/src/media/download_tasks/download_task_card.dart'
     show DownloadTaskTone;
-import 'package:fushi/src/media/downloads/download_task_entry.dart'
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart'
     show DownloadTaskStatus;
 import 'package:fushi_core/fushi_core.dart'
     show VideoDownloadJobLifecycle, VideoDownloadJobRow, VideoDownloadJobStage;

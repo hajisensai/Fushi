@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
+import 'package:fushi/src/utils/misc/local_audio_db.dart';
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -77,6 +78,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('nhk16'), findsOneWidget);
     expect(find.text('forvo'), findsOneWidget);
+  });
+
+  testWidgets('BUG-6481: a damaged db says so and keeps the saved order', (
+    WidgetTester tester,
+  ) async {
+    bool applied = false;
+    await tester.pumpWidget(
+      buildApp(
+        LocalAudioSourcesDialog(
+          dbPath: '/tmp/torn.db',
+          savedPrefs: const <LocalAudioSourcePref>[
+            LocalAudioSourcePref(name: 'nhk16', enabled: false),
+          ],
+          listSources: () async => throw const LocalAudioUnavailableError(
+            reason: LocalAudioUnavailableReason.damaged,
+          ),
+          onApply: (_) async => applied = true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(t.local_audio_db_damaged), findsOneWidget);
+    expect(find.text(t.local_audio_no_sources), findsNothing);
+    await tester.tap(find.text(t.dialog_close));
+    await tester.pumpAndSettle();
+    expect(applied, isFalse, reason: '没读到真实来源时不能把已存的偏好清空');
   });
 
   testWidgets('empty db shows the no-sources message', (

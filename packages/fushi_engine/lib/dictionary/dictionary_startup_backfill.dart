@@ -12,8 +12,8 @@
 ///    `docs/specs/2026-12-10-mdx-browse-mode.md` §4.4）：只在 [kDictBrowseFeatureEnabled] 开着时跑。
 ///
 /// 前两步的标记在下一次装载词典时生效、键表下一次翻阅调用就可用，本轮都不重载引擎。与删 /
-/// 覆盖词典的串行化在原生门面里（借用账本 + 映射释放作用域内不开新扫描）；本轮被推迟的下次
-/// 启动再补。失败只交给宿主记日志：没补上的词典照旧可用（查词逐条检测、弹窗照旧去取样式表、
+/// 覆盖词典的串行化在原生门面里（借用账本 + 映射释放作用域内不开新扫描）；被推迟的等那次
+/// 导入 / 删除结束后接着补（[runDeferredMaintenance]）。失败只交给宿主记日志：没补上的词典照旧可用（查词逐条检测、弹窗照旧去取样式表、
 /// 翻阅显示「索引未就绪」）。
 library;
 
@@ -98,20 +98,53 @@ Future<void> runDictionaryStartupBackfills(
 
   await run(
     DictionaryBackfillStep.redirectFlags,
-    () async =>
-        (await FushiDicts.ensureRedirectFlags(termDictionaryDirs)).unreadable,
+    () => runDeferredMaintenance(termDictionaryDirs, (List<String> dirs) async {
+      final FushiRedirectFlagReport r = await FushiDicts.ensureRedirectFlags(
+        dirs,
+      );
+      return (failed: r.unreadable, deferred: r.deferred);
+    }),
   );
   await run(
     DictionaryBackfillStep.inlinedStylesheets,
-    () async => (await FushiDicts.ensureInlinedStylesheetMarkers(
-      termDictionaryDirs,
-    )).failed,
+    () => runDeferredMaintenance(termDictionaryDirs, (List<String> dirs) async {
+      final InlinedStylesheetsReport r =
+          await FushiDicts.ensureInlinedStylesheetMarkers(dirs);
+      return (failed: r.failed, deferred: r.deferred);
+    }),
   );
   if (headwordIndexes) {
     await run(
       DictionaryBackfillStep.headwordIndexes,
-      () async =>
-          (await FushiDicts.ensureHeadwordIndexes(termDictionaryDirs)).failed,
+      () =>
+          runDeferredMaintenance(termDictionaryDirs, (List<String> dirs) async {
+            final HeadwordIndexReport r =
+                await FushiDicts.ensureHeadwordIndexes(dirs);
+            return (failed: r.failed, deferred: r.deferred);
+          }),
     );
   }
+}
+
+/// 逐本维护 [dirs]，直到没有被推迟的：期间有词典在导入 / 删除（文件映射必须保持释放）时，
+/// [pass] 从那一本起全部报 `deferred`，等那次操作结束再接着做剩下的。返回失败的目录。
+Future<List<String>> runDeferredMaintenance(
+  List<String> dirs,
+  Future<({List<String> failed, List<String> deferred})> Function(
+    List<String> dirs,
+  )
+  pass, {
+  Future<void> Function() whenUsable = FushiDicts.whenMappingsUsable,
+}) async {
+  final List<String> failed = <String>[];
+  List<String> rest = dirs;
+  while (rest.isNotEmpty) {
+    await whenUsable();
+    final ({List<String> failed, List<String> deferred}) round = await pass(
+      rest,
+    );
+    failed.addAll(round.failed);
+    rest = round.deferred;
+  }
+  return failed;
 }

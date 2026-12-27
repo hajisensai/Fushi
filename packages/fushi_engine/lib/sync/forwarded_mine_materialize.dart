@@ -85,6 +85,7 @@ Future<T> withMaterializedMiningContext<T>(
       subtitleTracks: payload.subtitleTracks,
       documentTitle: payload.documentTitle,
       coverPath: coverPath,
+      nsfwCover: payload.nsfwCover,
       sentenceAudioPath: sentenceAudioPath,
       originalSentenceAudioMissed: payload.originalSentenceAudioMissed,
       synchronizedVideo: payload.synchronizedVideo,
@@ -102,6 +103,7 @@ Future<T> withMaterializedMiningContext<T>(
       // 两端为 null，渲染成空串。
       clipStartMs: payload.clipStartMs,
       clipEndMs: payload.clipEndMs,
+      subtitleTimings: payload.subtitleTimings,
     );
     return await action(rawPayloadJson, context);
   } finally {

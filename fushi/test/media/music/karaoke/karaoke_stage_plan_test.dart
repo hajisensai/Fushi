@@ -189,6 +189,26 @@ void main() {
       expect((p.r, p.g, p.b), (0x10, 0x10, 0x10));
     });
 
+    test('带透明通道的 RGBA 封面正确 alpha 混合到背景色上', () {
+      final img.Image cover = img.Image(width: 100, height: 100, numChannels: 4)
+        ..clear(img.ColorRgba8(255, 0, 0, 128));
+      final Uint8List png = renderMusicKaraokeCanvasPng(
+        width: 200,
+        height: 100,
+        coverBytes: Uint8List.fromList(img.encodePng(cover)),
+        color: 0xFF0000FF,
+      );
+      final img.Image out = img.decodePng(png)!;
+      expect((out.width, out.height), (200, 100));
+      final img.Pixel center = out.getPixel(100, 50);
+      // 255 * 128 / 255 ≈ 128, 0 * 128 + 255 * 127 / 255 ≈ 127
+      expect(center.r, inInclusiveRange(125, 131));
+      expect(center.g, 0);
+      expect(center.b, inInclusiveRange(124, 130));
+      final img.Pixel side = out.getPixel(5, 50);
+      expect((side.r, side.g, side.b), (0, 0, 255));
+    });
+
     test('缓存文件按内容哈希命名', () {
       final String a = musicKaraokeCacheFile('d', <int>[1, 2], 'ass');
       expect(a, startsWith('d${Platform.pathSeparator}'));

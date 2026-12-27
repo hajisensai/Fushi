@@ -31,10 +31,8 @@ extension _FushiSyncServerGameStream on FushiSyncServer {
 
   /// The receiver's popup resolves word audio on the phone: a pinned host
   /// token materialized into a phone-local file, a host token URL, or an
-  /// external http(s) source. Only the last is usable on the host as-is, so
-  /// the others are resolved again here (token bytes first, then the host's
-  /// own audio sources by expression/reading). An unresolvable reference is
-  /// dropped instead of letting the host read a path the phone named.
+  /// external http(s) source. None is trusted as-is: [landPeerWordAudio] turns
+  /// it into self-contained bytes or drops it.
   /// Returns null when the body exceeds the mine size limit.
   Future<shelf.Request?> _resolveGameStreamMineAudio(
     shelf.Request request,
@@ -59,32 +57,16 @@ extension _FushiSyncServerGameStream on FushiSyncServer {
     if (decoded is! Map || fields is! Map || audio is! String) {
       return request.change(body: raw);
     }
-    final String? tokenId = remoteAudioTokenIdFromRef(audio);
-    final bool usable =
-        tokenId == null &&
-        (audio.startsWith('https://') ||
-            audio.startsWith('http://') ||
-            audio.startsWith('data:audio/'));
-    if (audio.isEmpty || usable) return request.change(body: raw);
-    final WordAudioRequest wordAudio = tokenId == null
-        ? WordAudioRequest.fromJson(fields)
-        : mineWordAudioRequest(fields, audio);
-    String? resolved;
-    try {
-      if (tokenId != null) {
-        resolved = await _lookupRoutes.resolveMineWordAudio(tokenId, wordAudio);
-      } else if (!wordAudio.isEmpty) {
-        final RemoteAudioLookup? found = await _remoteLookupService
-            ?.lookupAudio(wordAudio);
-        if (found != null) resolved = remoteAudioLookupToDataUri(found);
-      }
-    } catch (error, stack) {
-      engineLog.log('GameStream.mineAudio', error, stack);
-    }
+    final String landed = (await landPeerWordAudio(
+      audio,
+      fields,
+      wordAudio: _lookupRoutes.resolveMineWordAudio,
+    )).ref;
+    if (landed == audio) return request.change(body: raw);
     final Map<String, dynamic> body = Map<String, dynamic>.from(decoded);
     body['fields'] = <String, dynamic>{
       ...Map<String, dynamic>.from(fields),
-      'audio': resolved ?? '',
+      'audio': landed,
     };
     return request.change(body: jsonEncode(body));
   }

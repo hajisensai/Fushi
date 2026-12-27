@@ -454,6 +454,7 @@ class GlassAlertPlatterCard extends StatelessWidget {
     this.shape,
     this.actionShape,
     this.actionTextStyle,
+    this.platformViewBackdrop = false,
     this.wrapInGlassContainer = true,
   });
 
@@ -467,6 +468,9 @@ class GlassAlertPlatterCard extends StatelessWidget {
   final LiquidShape? shape;
   final OutlinedBorder? actionShape;
   final TextStyle? actionTextStyle;
+
+  /// Fushi patch: see `GlassDialog.platformViewBackdrop`.
+  final bool platformViewBackdrop;
   final bool wrapInGlassContainer;
 
   @override
@@ -554,8 +558,9 @@ class GlassAlertPlatterCard extends StatelessWidget {
       effectiveQuality: effectiveQuality,
     );
 
-    return GlassContainer.card(
+    return GlassContainer(
       useOwnLayer: true,
+      platformViewBackdrop: platformViewBackdrop,
       settings: platterSettings,
       quality: effectiveQuality,
       shape: shape ??
@@ -646,6 +651,7 @@ class GlassAlertPlatter extends StatelessWidget {
     this.shape,
     this.actionShape,
     this.actionTextStyle,
+    this.platformViewBackdrop = false,
   });
 
   final List<GlassAlertPlatterAction> actions;
@@ -673,6 +679,9 @@ class GlassAlertPlatter extends StatelessWidget {
 
   /// Merged over the action labels' text style; the colour follows the role.
   final TextStyle? actionTextStyle;
+
+  /// Fushi patch: see `GlassDialog.platformViewBackdrop`.
+  final bool platformViewBackdrop;
 
   @override
   Widget build(BuildContext context) {
@@ -734,6 +743,7 @@ class GlassAlertPlatter extends StatelessWidget {
                       shape: shape,
                       actionShape: actionShape,
                       actionTextStyle: actionTextStyle,
+                      platformViewBackdrop: platformViewBackdrop,
                     ),
                   ),
                 ),

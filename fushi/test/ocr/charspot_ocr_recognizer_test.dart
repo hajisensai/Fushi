@@ -43,7 +43,10 @@ class _FakeLineDetector extends PpOcrLineDetector {
   int calls = 0;
 
   @override
-  Future<List<PpTextLine>> detect(img.Image crop) async {
+  Future<List<PpTextLine>> detect(
+    img.Image image, {
+    OcrCropBounds? crop,
+  }) async {
     calls++;
     return lines;
   }

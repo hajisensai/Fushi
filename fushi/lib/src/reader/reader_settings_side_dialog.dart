@@ -18,6 +18,7 @@ Future<T?> showReaderSettingsSideDialog<T>({
   required PrefStore preferences,
   required WidgetBuilder builder,
   bool bottomSheetWhenCompact = false,
+  bool bottomSheetStartsHalf = false,
   ReaderPanelSwitcher? switcher,
   ValueListenable<bool>? studyClockTransparentWhen,
 }) {
@@ -36,6 +37,7 @@ Future<T?> showReaderSettingsSideDialog<T>({
     side: side,
     sideController: controller,
     bottomSheetWhenCompact: bottomSheetWhenCompact,
+    bottomSheetStartsHalf: bottomSheetStartsHalf,
     switcher: switcher,
     studyClockTransparentWhen: studyClockTransparentWhen,
     builder: (BuildContext context) => _ReaderSettingsSideSession(

@@ -54,9 +54,10 @@ const driver = await launchChromeDriver();
 try {
   await driver.snap('<!doctype html><html></html>', null, W, H);
   const r = await driver.evalOnPage(page, `(async () => {
-    for (let i = 0; i < 100 && !(window.fushiReader && window.fushiReader.contentStream); i++) {
+    for (let i = 0; i < 1200 && !(window.fushiReader && window.fushiReader.contentStream); i++) {
       await new Promise((r) => setTimeout(r, 50));
     }
+    if (!(window.fushiReader && window.fushiReader.contentStream)) throw new Error('reader not ready after 60 s');
     const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const reader = window.fushiReader;
     // 用引擎自己的坐标建 cue（与 Dart 下发的 start/length 同一口径）。

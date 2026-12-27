@@ -354,6 +354,8 @@ const Map<String, String> _surfaceComponents = <String, String>{
   'lib/src/pages/implementations/srs/srs_browse_preview.dart': '浏览页卡面预览',
   'lib/src/pages/implementations/srs/srs_card_lookup.dart': '卡面 / 浏览器查词宿主',
   'lib/src/pages/implementations/srs/srs_note_preview.dart': '笔记预览卡面',
+  'lib/src/pages/implementations/video_subtitle_mine_preview.dart':
+      '字幕浏览器制卡卡片的词条预览（IgnorePointer），焦点由视频页持有',
 };
 
 /// 挂原生表面、但不持 PageFocusOwnership 的库，以及为什么不需要回收。
@@ -366,11 +368,10 @@ const Map<String, String> _nonOwnerSurfaceHosts = <String, String>{
   'lib/src/media/discovery/download_gateway_challenge_page.dart':
       '网页验证页，用户在网页里操作',
   'lib/src/media/manga/cookie/cloudflare_challenge_page.dart': '网页验证页，用户在网页里操作',
-  'lib/src/media/manga/mihon/mihon_web_login_page.dart': '网页登录页，用户在网页里输入账号',
+  'lib/src/media/manga/cookie/source_web_login_page.dart': '网页登录页，用户在网页里输入账号',
   'lib/src/media/music/apple_music/apple_music_web_login_page.dart':
       '网页登录页，用户在网页里输入账号',
-  'lib/src/pages/implementations/music/music_plugin_login.dart':
-      '网页登录页，用户在网页里输入账号',
+  'lib/src/media/music/plugin/music_plugin_login.dart': '网页登录页，用户在网页里输入账号',
   // —— 只做预览 / 装饰，键盘归页面里的编辑框（点一下 Flutter 编辑框即取回 OS 焦点）——
   'lib/src/anki/anki_video_template_page.dart': '模板预览，键盘归页面里的编辑框',
   'lib/src/anki/lapis_style_editor_page.dart': '样式预览，键盘归页面里的编辑框',

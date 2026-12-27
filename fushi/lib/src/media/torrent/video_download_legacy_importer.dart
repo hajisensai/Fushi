@@ -37,6 +37,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/media/torrent/legacy_download_records.dart';
@@ -705,7 +706,7 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         ? ''
         : PrefCodec.decode<String>(raw, '').trim();
     if (existing.isNotEmpty) return existing;
-    final String created = generateVideoDownloadInstallationId();
+    final String created = generateInstallationUuid();
     await db.setPref(
       kVideoDownloadEmbeddedInstallationIdPrefKey,
       PrefCodec.encode(created),

@@ -16,6 +16,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 void main() {
   group('homeBackgroundTasksHostedByChrome', () {
     test('Apple：外壳大标题行不可见（首页 / 设置 / 浏览器扩展）→ 保留 FAB', () {
@@ -119,13 +121,13 @@ void main() {
   });
 
   test('后台任务入口走设计系统 FushiFab，不画裸 FloatingActionButton', () {
-    final String src = File(
+    final DartSource ast = DartSource.library(
       'lib/src/pages/implementations/home_page.dart',
-    ).readAsStringSync();
-    final int start = src.indexOf('Widget _buildBackgroundTasksFab() {');
-    expect(start, isNonNegative, reason: '入口构建方法不能改名丢失');
-    final int end = src.indexOf('\n  }\n', start);
-    final String body = src.substring(start, end);
+    );
+    final String body = ast.bodyCode(
+      '_buildBackgroundTasksFab',
+      owner: '_HomePageState',
+    );
     expect(body, contains('FushiFab('));
     expect(
       body,
@@ -133,24 +135,23 @@ void main() {
       reason: '裸 FAB 拿不到 M3E 尺寸档 / 按压形变，Apple 下也不是原生玻璃圆钮',
     );
     // 叠放（M3E 手机：底栏 FAB 正上方）由外壳契约的 `placeTasksFab` 摆。
-    final int place = src.indexOf(
-      'Widget placeTasksFab(',
-      src.indexOf('final class _HomeShellMaterialSkin'),
+    final String placeBody = ast.bodyCode(
+      'placeTasksFab',
+      owner: '_HomeShellMaterialSkin',
     );
-    expect(place, isNonNegative, reason: 'M3E 外壳的入口摆放成员不能改名丢失');
     expect(
-      src.substring(place, src.indexOf('\n  }\n', place)),
+      placeBody,
       contains('fushiFabMetrics('),
       reason: '叠放对齐用的边长必须取 FushiFab 自己的尺寸档，不另写死数字',
     );
     // 进度环边长按设计系统取（`_HomeShellSkin.backgroundTasksRing`），M3E 一侧同样
     // 取 FushiFab 自己的尺寸档。
-    final int ring = src.indexOf(
-      '({double size, double iconSize}) backgroundTasksRing(BuildContext context) =>',
+    final String ringBody = ast.bodyCode(
+      'backgroundTasksRing',
+      owner: '_HomeShellMaterialSkin',
     );
-    expect(ring, isNonNegative, reason: '进度环尺寸契约成员不能改名丢失');
     expect(
-      src.substring(ring, src.indexOf(';', ring)),
+      ringBody,
       contains('fushiFabMetrics(FushiFabSize.regular)'),
       reason: 'M3E 进度环边长取 FushiFab 常规档，不另写死数字',
     );

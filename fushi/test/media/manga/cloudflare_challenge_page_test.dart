@@ -276,7 +276,7 @@ void main() {
   test('验证页与登录页的 WebView 设置只来自 browserSessionWebViewSettings', () {
     for (final String path in <String>[
       'lib/src/media/manga/cookie/cloudflare_challenge_page.dart',
-      'lib/src/media/manga/mihon/mihon_web_login_page.dart',
+      'lib/src/media/manga/cookie/source_web_login_page.dart',
     ]) {
       final String source = File(path).readAsStringSync();
       expect(source, contains('await browserSessionWebViewSettings('));

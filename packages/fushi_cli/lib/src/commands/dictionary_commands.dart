@@ -270,8 +270,13 @@ void _configureDictHeadwords(ArgParser parser) {
     ..addOption(
       'match',
       abbr: 'm',
-      allowed: <String>['prefix', 'exact', 'suffix', 'contains'],
-      help: '匹配方式（缺省 prefix；suffix / contains 尚未支持，返回空）',
+      allowed: <String>['prefix', 'exact', 'suffix', 'contains', 'pattern'],
+      help: '匹配方式（缺省 prefix；pattern 认 * 任意多个字、? 一个字）',
+    )
+    ..addOption(
+      'scope',
+      allowed: DictionaryOps.searchScope.enumValues,
+      help: '在哪里找（缺省 headword 词头；idiom 惯用语、example 例句等要词典自带这一栏）',
     )
     ..addMultiOption(
       'dict',
@@ -296,6 +301,7 @@ CtlOpCall _callDictHeadwords(CtlCommandContext c) {
   return CtlOpCall(
     args: <String, Object?>{
       DictionaryOps.searchQuery.name: query,
+      DictionaryOps.searchScope.name: c.option('scope'),
       DictionaryOps.searchMatch.name: c.option('match'),
       // GET 只能带一个字符串：多个名字用换行连起来（见 dictionariesSeparator）。
       if (dicts.isNotEmpty)
@@ -328,11 +334,19 @@ String _renderDictHeadwords(Object? data) {
       final Object? records = h['records'];
       final String via = h['via'] is String ? '  ← ${h['via']}' : '';
       final String multi = records is int && records > 1 ? '  ×$records' : '';
-      out.writeln('  ${h['headword']}$multi$via');
+      // 按例句 / 惯用语等分栏检索时，命中的是那一句，词头只是它的出处。
+      final String text = h['text'] is String ? '${h['text']}  — ' : '';
+      // 显示词头与键不同时两个都给：`dict article` 要的是键。
+      final String title = h['title'] is String ? '${h['title']}  = ' : '';
+      out.writeln('  $text$title${h['headword']}$multi$via');
     }
   }
   if (notReady.isNotEmpty) {
     out.writeln('（词头表未就绪，未检索：${notReady.join('、')}）');
+  }
+  if (data['notBrowsable'] case final List<Object?> names
+      when names.isNotEmpty) {
+    out.writeln('（不支持翻阅，未检索：${names.join('、')}）');
   }
   return out.toString().trimRight();
 }
@@ -344,7 +358,7 @@ void _configureDictArticle(ArgParser parser) {
       help:
           '纯文本最多多少字（全部记录合计；缺省 ${DictionaryOps.defaultMaxChars}，最多 ${DictionaryOps.maxMaxChars}）',
     )
-    ..addFlag('html', negatable: false, help: '同时给出每条记录的原始 HTML（不截断）');
+    ..addFlag('html', negatable: false, help: '同时给出每条记录的原始内容（不截断）');
 }
 
 CtlOpCall _callDictArticle(CtlCommandContext c) {

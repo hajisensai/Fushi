@@ -377,6 +377,7 @@ class ImmersionMiningRequest {
     required this.sentence,
     this.mediaSource,
     this.audioSource,
+    this.stillSource,
     this.cueSentence,
     this.subtitleTracks,
     this.documentTitle,
@@ -417,6 +418,7 @@ class ImmersionMiningRequest {
     this.remoteAudioClipper,
     this.cachedMediaSnapshot,
     this.mediaTimeOffsetMs = 0,
+    this.providedClipWindow,
     this.stageNote,
   });
 
@@ -441,6 +443,14 @@ class ImmersionMiningRequest {
   /// 音频段抽取源（ffmpeg inputPath）。null = 用 [mediaSource]（本地文件/muxed）。
   /// YouTube 分离流时 = audio-only 流 URL（视频流无音轨，音频得从这里裁）。
   final String? audioSource;
+
+  /// 静帧（字幕开头截图、动图失败降级的单帧）专用的 ffmpeg 输入；null = 用 [mediaSource]。
+  ///
+  /// YouTube 的 [mediaSource] 是为动图提速选的低清流（≤360p，BUG-528），静帧只解一帧、
+  /// 不需要那个让步，所以另给一条按截图分辨率选的清晰流。取流是异步的（换本机中继
+  /// 地址），且只有真要抽静帧时才需要，故是取法而不是地址；返回 null 或从它抽帧失败时，
+  /// 引擎回落 [mediaSource]，不让整张卡失败。请求头与 [mediaSource] 同一组。
+  final Future<String?> Function()? stillSource;
   final String? cueSentence;
 
   /// 制卡句时间窗内主 / 副字幕流的原文（`{primary-subtitle}` / `{secondary-subtitle}`），
@@ -622,6 +632,11 @@ class ImmersionMiningRequest {
   /// 远端流与本地文件为 0（两轴重合）。
   final int mediaTimeOffsetMs;
 
+  /// 直接给媒体字节的来源（扩展录屏 / 网页重放录音）那份片段**实际**截取的区间（播放器轴毫秒）。
+  /// 它比字幕窗 `[clipStartMs, clipEndMs)` 宽（录制有提前量和尾巴）。null = 片段就是字幕窗本身，
+  /// 即引擎自己裁的那些来源。`{subtitle-timings}` 的秒数相对它的开头。
+  final ({int startMs, int endMs})? providedClipWindow;
+
   /// 非 null = **只准备媒体、不落卡**：引擎照常抽好封面与句子音频、组好
   /// [AnkiMiningContext]，然后交给它而不是 Anki 后端（「看完再制卡」把这一张先暂存进
   /// 队列，看完再统一写入）。它必须在返回前把 context 里的媒体文件拷走——引擎的临时
@@ -634,7 +649,8 @@ class ImmersionMiningRequest {
 
   /// 换成对本地缓冲副本抽取的请求：媒体源指向 [snapshot]，所有「怎么连远端」的参数
   /// （请求头 / 中继登记 / TLS 指纹 / host 端裁音频）一并清掉；副本里只有播放器当前
-  /// 选中的那一条音轨，所以音轨定位也清掉（按文件里唯一的音轨取）。
+  /// 选中的那一条音轨，所以音轨定位也清掉（按文件里唯一的音轨取）。副本是正在播放的
+  /// 那条流，画质就是用户看到的，静帧也从它抽（[stillSource] 一并清掉）。
   ImmersionMiningRequest withCachedSnapshot(CachedMediaSnapshot snapshot) =>
       ImmersionMiningRequest(
         fields: fields,
@@ -676,6 +692,7 @@ class ImmersionMiningRequest {
         clipFormat: clipFormat,
         fieldsMediaReady: fieldsMediaReady,
         mediaTimeOffsetMs: snapshot.zeroMs,
+        providedClipWindow: providedClipWindow,
         stageNote: stageNote,
       );
 
@@ -712,6 +729,7 @@ class ImmersionMiningRequest {
     sentence: sentence,
     mediaSource: mediaSource,
     audioSource: audioSource,
+    stillSource: stillSource,
     cueSentence: cueSentence,
     subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
@@ -758,6 +776,7 @@ class ImmersionMiningRequest {
     remoteAudioClipper: remoteAudioClipper,
     cachedMediaSnapshot: cachedMediaSnapshot,
     mediaTimeOffsetMs: mediaTimeOffsetMs,
+    providedClipWindow: providedClipWindow,
     stageNote: stageNote,
   );
 }

@@ -4,6 +4,7 @@ import 'package:fushi_engine/srs/srs_backup_bundle.dart'
     show SrsBackupTooNewException;
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart'
     show InterconnectProfileDenial, InterconnectProfileRejected;
+import 'package:fushi/src/sync/ssh_connection.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -11,6 +12,7 @@ import 'package:fushi_core/fushi_core.dart'
         DatabaseSwapBusyException,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
+        NotEnoughSpaceException,
         UnsupportedLegacySchemaException;
 
 /// Localized friendly clause for a known error class, or null if the error is
@@ -26,6 +28,9 @@ String? _friendlyClause(Object error) {
   }
   // 复习（G11-4）：本机复习库还没升级完 / 备份的复习数据来自更新版本，还原在动任何文件之前拒绝了。
   // 换库时别的进程（查词弹窗等）还开着库、没能让它交出：换库整体拒绝，数据没动。
+  if (error is NotEnoughSpaceException) {
+    return t.auto_backup_error_not_enough_space;
+  }
   if (error is DatabaseSwapBusyException) {
     return t.backup_db_swap_busy;
   }
@@ -56,6 +61,9 @@ String? _friendlyClause(Object error) {
   // 'No reachable Fushi server address' 直接上屏）。
   if (error is SyncPeerUnreachableError) {
     return t.sync_err_peer_unreachable;
+  }
+  if (error is SshHostKeyChangedException) {
+    return t.sync_err_host_key_changed;
   }
   final String msg = error is SyncBackendError
       ? error.message
@@ -173,6 +181,8 @@ String friendlySyncAuthFailure(SyncAuthFailureKind kind, String? serverReason) {
       final String? title = serverReason;
       if (title == null || title.isEmpty) return t.sync_err_html_page;
       return t.sync_err_html_page_detail(title: title);
+    case SyncAuthFailureKind.hostKeyChanged:
+      return t.sync_err_host_key_changed;
   }
 }
 

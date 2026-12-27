@@ -176,7 +176,7 @@ void main() {
       );
 
       // 模拟：直连本身被 GFW 切断（返回 null），镜像透传 302 拿到 tag。
-      final String? tag = await fetchFirstSuccessfulBody(
+      final UpdateCheckResponse? tag = await fetchFirstSuccessfulBody(
         urls,
         fetch: (String u) async {
           attempted.add(u);
@@ -186,7 +186,7 @@ void main() {
           );
         },
       );
-      expect(tag, 'v0.4.1');
+      expect(tag?.body, 'v0.4.1');
       // TODO-821：并发竞速 → 所有候选都被并发发起（不再串行「直连失败才试镜像」）。
       // 直连失败、镜像成功 → 镜像胜出。
       expect(attempted, unorderedEquals(urls), reason: '并发竞速：全部候选并发发起');
@@ -197,7 +197,7 @@ void main() {
       final List<String> urls = updateCheckUrls(
         'https://github.com/x/y/releases/latest',
       );
-      final String? tag = await fetchFirstSuccessfulBody(
+      final UpdateCheckResponse? tag = await fetchFirstSuccessfulBody(
         urls,
         fetch: (String _) async => null,
       );

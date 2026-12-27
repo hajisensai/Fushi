@@ -7,7 +7,7 @@ import 'package:fushi/src/media/video/airing_discovery_mapping.dart'
 import 'package:fushi/src/media/video/airing_week.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/torrent/download_timeouts.dart';
+import 'package:fushi_engine/utils/net/download_timeouts.dart';
 
 /// 放送日历的唯一取数路径：完整日历页（`airing_calendar_page.dart`）与发现页
 /// 「今日放送」小模块（`discovery/airing_today_shelf.dart`）都走这里，不各抓一份。

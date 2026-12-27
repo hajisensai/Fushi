@@ -182,7 +182,7 @@ class SrsAnkiConnectEndpoint {
       body,
       caller: SrsAnkiConnectCaller(
         originAllowed: true,
-        headerKey: _headerKey(request),
+        headerKey: headerKey(request),
         sourceUrl: _referer(request),
       ),
     );
@@ -211,7 +211,8 @@ class SrsAnkiConnectEndpoint {
     return out.takeBytes();
   }
 
-  static String? _headerKey(shelf.Request request) {
+  /// 请求头里的 key（`X-Api-Key` 或 `Authorization: Bearer`）；body 里没给 `key` 时用它。
+  static String? headerKey(shelf.Request request) {
     final String? x = request.headers['x-api-key'];
     if (x != null && x.isNotEmpty) return x;
     final String? auth = request.headers['authorization'];

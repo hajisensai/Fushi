@@ -109,6 +109,17 @@ Future<void> selectFushiSubtitleOffByFocus({
   hooks()!.debugOpenSubtitleSettings();
   await tester.pump(const Duration(milliseconds: 250));
   final Finder off = find.byKey(const ValueKey<String>('video-subtitle-off'));
+  if (off.evaluate().isEmpty) {
+    // 主字幕是折叠行、有主字幕时默认收起（拍板 3g6YdW5W91-rest）：先展开。
+    expect(
+      await driver.focusWidget(
+        find.byKey(const ValueKey<String>('video-primary-subtitles')),
+      ),
+      isTrue,
+    );
+    await driver.activate();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
   expect(await driver.focusWidget(off), isTrue);
   await driver.activate();
   await _waitForTracks(tester, hooks, () {

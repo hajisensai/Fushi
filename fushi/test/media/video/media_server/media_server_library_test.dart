@@ -773,6 +773,79 @@ void main() {
       expect(detail['bookUid'], 'e4');
     });
 
+    test('带 TMDB 交叉 id 的剧加过指定，服务器换 id 后指定那一季照样更新', () async {
+      const MediaServerItem identified = MediaServerItem(
+        id: 'show',
+        name: 'The Show',
+        type: MediaServerItemType.series,
+        providerIds: <String, String>{'Tmdb': '7'},
+      );
+      MediaServerItem named(String id, int number, String name) =>
+          MediaServerItem(
+            id: id,
+            name: name,
+            type: MediaServerItemType.episode,
+            seriesId: 'show',
+            seriesName: 'The Show',
+            seasonNumber: 1,
+            episodeNumber: number,
+          );
+      browser.details['show'] = identified;
+      browser.episodes['show|'] = <MediaServerItem>[
+        named('a1', 1, 'First'),
+        named('a2', 2, 'Second'),
+        named('a3', 3, 'Third'),
+      ];
+      await library.addToLibrary(browser, identified);
+      final MediaCollectionRow collection = (await database
+          .getMediaCollectionByNaturalKey('The Show', 'playlist'))!;
+      final int workId = (await database.getVideoMetadataWorkByCollection(
+        collection.id,
+      ))!.id;
+      Future<List<VideoMetadataEpisodeRow>> episodes() async =>
+          <VideoMetadataEpisodeRow>[
+            for (final VideoMetadataSeasonRow season
+                in await database.getVideoMetadataSeasons(workId))
+              ...await database.getVideoMetadataEpisodes(season.id),
+          ];
+      await database.setVideoEpisodeBindingOverride(
+        'a3',
+        seasonNumber: 1,
+        episodeNumber: 3,
+      );
+
+      // 重建索引：全部换 id，第 3 集顺带改了集名，又新出一集。
+      browser.episodes['show|'] = <MediaServerItem>[
+        named('b1', 1, 'First'),
+        named('b2', 2, 'Second'),
+        named('b3', 3, 'Third (Remastered)'),
+        named('b4', 4, 'Fourth'),
+      ];
+      await library.addToLibrary(browser, identified);
+
+      expect(
+        <(int, String?, String?)>[
+          for (final VideoMetadataEpisodeRow row in await episodes())
+            (row.episodeNumber, row.title, row.bookUid),
+        ],
+        <(int, String?, String?)>[
+          (1, 'First', 'b1'),
+          (2, 'Second', 'b2'),
+          (3, 'Third (Remastered)', 'b3'),
+          (4, 'Fourth', 'b4'),
+        ],
+      );
+      final VideoMetadataEpisodeRow third = (await episodes())[2];
+      expect(third.anidbMatchRating, 'userVerified');
+      expect(
+        (await database.getVideoMetadataProviderIdentities(
+          episodeId: third.id,
+        )).map((VideoMetadataProviderIdentityRow id) => id.externalId),
+        <String>['jellyfin:http://srv|u1/b3'],
+      );
+      expect(await database.getVideoSourceScrapeRuns(), isEmpty);
+    });
+
     test('整部剧全部集同时换 id 且合集已改名时合集不被删空；零新集刷新也能自愈缺失的'
         '各集与改名合集封面', () async {
       const MediaServerItem seriesWithCover = MediaServerItem(

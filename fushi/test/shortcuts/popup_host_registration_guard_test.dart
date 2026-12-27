@@ -135,6 +135,8 @@ void main() {
           '查词页结果区是页面正文、不是弹窗；弹窗动作作用于盖在上面的浮层栈',
       'lib/src/media/favorites/favorite_batch_mining.dart':
           '批量制卡的只读预览：键盘 / 手柄制卡会与批量流程抢同一张卡',
+      'lib/src/pages/implementations/video_subtitle_mine_preview.dart':
+          '制卡卡片里的只读词条预览：从弹窗动作制卡会绕过卡片上改好的例句范围',
       'lib/src/pages/implementations/game_stream_companion_page.dart':
           '副屏面板在独立引擎里，没有快捷键派发；输入归串流页，经命令转发驱动',
     };

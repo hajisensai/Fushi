@@ -13,6 +13,7 @@
   "update_channel_stable": "Kararlı",
   "update_check_failed": "Güncelleme kontrolü başarısız",
   "update_checking_now": "Güncellemeler kontrol ediliyor…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "Bağlanılıyor…",
   "update_debug_channel": "Hata Ayıklama Güncelleme Kanalı",
   "update_debug_channel_warning": "Hata ayıklama kanalı sürümleri kararsız olabilir. Riski size aittir.",

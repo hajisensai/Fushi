@@ -18,9 +18,9 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 
-/// 本机 ffmpeg 有没有 loudnorm（制作台打开一次查一次）。
+/// 本机 ffmpeg 能不能量响度（制作台打开一次查一次）。
 Future<bool> ttsStudioLoudnormAvailable() =>
-    ttsFfmpegHasLoudnorm(resolveFfmpegBackend());
+    ttsFfmpegCanMeasureLoudness(resolveFfmpegBackend());
 
 /// 按现在的计划与设置（默认声音 [defaultPresetId]、停顿 [pause]、响度
 /// [normalizeLoudness]，选角表与系列用词替换 [bundle]）判每章的音频状态。

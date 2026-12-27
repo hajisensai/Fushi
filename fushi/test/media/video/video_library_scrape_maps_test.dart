@@ -341,4 +341,5 @@ Map<String, Object?> _normalize(VideoLibraryScrapeMaps maps) =>
       'extras': maps.localExtraBookUids,
       'mediaByCollection': maps.mediaImagesByCollection,
       'mediaByBook': maps.mediaImagesByBookUid,
+      'scrapedSeason': maps.scrapedSeasonByUid,
     };

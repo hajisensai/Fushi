@@ -186,6 +186,7 @@ window.fushiImmediateMineRequest = function (popupSelectionText, options) {
   // 主字幕原文（`{primary-subtitle}`）：与入队路同一个来源（fushiMineContext）。
   if (ctx && ctx.primarySubtitle) body.primarySubtitle = ctx.primarySubtitle;
   if (ctx && ctx.secondarySubtitle) body.secondarySubtitle = ctx.secondarySubtitle;
+  if (!pageOrigin && ctx && ctx.subtitleCues && ctx.subtitleCues.length) body.subtitleCues = ctx.subtitleCues;
   // 当前解码帧（不是截屏，见 frame-capture.js 文件头）。DRM 页面取不到 → 不带图，
   // 照旧出纯文本卡，绝不改用截屏兜底。
   var frame = (!pageOrigin && typeof fushiCaptureCurrentFrame === 'function')
@@ -219,9 +220,12 @@ window.fushiImmediateMineRequest = function (popupSelectionText, options) {
     if (typeof clip.part === 'number') body.clipSourcePart = clip.part;
   }
   // 页面标题当 Anki 的「视频名」字段：不发则服务端只好回落字面 'Netflix' / 'Web'。
-  if (typeof document !== 'undefined' && document.title) {
-    body.documentTitle = document.title;
+  // 按需注入的子 frame（YouTube 聊天栏、about: 对话框）自己没有标题，用它所在页面的（跨源读不到就不发）。
+  var title = typeof document !== 'undefined' ? document.title : '';
+  if (!title) {
+    try { title = window.top.document.title; } catch (_) { title = ''; }
   }
+  if (title) body.documentTitle = title;
   return { queue: queue, sentence: sentence, body: body, clip: clip };
 };
 window.flutter_inappwebview = {

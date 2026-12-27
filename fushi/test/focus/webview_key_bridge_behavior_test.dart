@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 
+import '../helpers/node_runtime.dart';
+
 /// BUG-1071 复诉（关闭词典的快捷键与鼠标键在弹窗上仍然没反应）的**行为级**守卫。
 ///
 /// 为什么必须真跑 JS：这次修复的全部要害都在 JS 的判定逻辑里——组合键该不该吞、
@@ -16,7 +18,7 @@ void main() {
   test(
     'BUG-1071: popup input bridge forwards the right keys/buttons (executes JS via node)',
     () async {
-      final String? nodeExe = _resolveNode();
+      final String? nodeExe = resolveNodeExecutable();
       if (nodeExe == null) {
         markTestSkipped(
           'node not found on PATH; skipping JS behavior execution',
@@ -106,18 +108,4 @@ void main() {
       );
     },
   );
-}
-
-String? _resolveNode() {
-  final String exe = Platform.isWindows ? 'node.exe' : 'node';
-  final ProcessResult probe = Platform.isWindows
-      ? Process.runSync('where', <String>[exe])
-      : Process.runSync('which', <String>[exe]);
-  if (probe.exitCode != 0) return null;
-  final String first = probe.stdout
-      .toString()
-      .split(RegExp(r'[\r\n]+'))
-      .map((String line) => line.trim())
-      .firstWhere((String line) => line.isNotEmpty, orElse: () => '');
-  return first.isEmpty ? null : first;
 }

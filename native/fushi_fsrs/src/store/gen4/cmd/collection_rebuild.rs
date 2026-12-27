@@ -173,6 +173,22 @@ const CARRY_SEALS_SQL: &str = "INSERT INTO loc_state (col, loc_key, sealed, kdf,
      check_ = CASE WHEN kdf IS NULL THEN excluded.check_ ELSE check_ END, \
      kdf = COALESCE(kdf, excluded.kdf)";
 
+/// 查词的原句（本机附表 `lookup_ctx`，不是操作、[scan] 里没有）：?1 里有、?2 也有这条查词的抄过去。
+const CARRY_CONTEXTS_SQL: &str = "INSERT INTO lookup_ctx (col, id, sentence, off, shown) \
+     SELECT ?2, c.id, c.sentence, c.off, c.shown FROM lookup_ctx c WHERE c.col = ?1 \
+     AND EXISTS (SELECT 1 FROM lookup_ix l WHERE l.col = ?2 AND l.id = c.id) \
+     ON CONFLICT (col, id) DO NOTHING";
+
+/// 换绑到集合 [to] 之前，把 [from] 里同一条查词的原句带过去（已清掉的查词 [to] 里没有，原句也就不带）。
+fn carry_contexts(t: &Truth<'_>, from: i64, to: i64) -> Result<(), String> {
+    t.conn()
+        .prepare_cached(CARRY_CONTEXTS_SQL)
+        .map_err(sql)?
+        .execute([from, to])
+        .map_err(sql)?;
+    Ok(())
+}
+
 /// 把集合 [from] 见过的「位置是加密的」并进集合 [to]（文件头「加密记忆跟着走」）。
 fn carry_seals(t: &Truth<'_>, from: i64, to: i64) -> Result<(), String> {
     if from == to {
@@ -2028,6 +2044,7 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         &format!("{LINEAGE_PREFIX}{}", new.collection.text()),
         &lineage.to_string(),
     )?;
+    carry_contexts(t, old.col, new.col)?;
     carry_seals(t, old.col, new.col)?;
     carry_seals(t, new.col, old.col)?;
     t.reassign(old.col, &retained_uid(profile, &old.collection))?;
@@ -2071,6 +2088,7 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         return Ok((v, None));
     }
     drop_staging(t, profile)?;
+    carry_contexts(t, cur.col, back.col)?;
     carry_seals(t, cur.col, back.col)?;
     carry_seals(t, back.col, cur.col)?;
     t.reassign(cur.col, &retained_uid(profile, &cur.collection))?;

@@ -116,7 +116,7 @@ void main() {
 
   group('source guards: main.dart installs the Bonsoir exit teardown', () {
     test('main() prevents the native window close to teardown first', () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = File('lib/app_main.dart').readAsStringSync();
       expect(
         main.contains('windowManager.setPreventClose(true)'),
         isTrue,
@@ -129,7 +129,7 @@ void main() {
     test(
       'the app state handles window close with a fast exit (no destroy)',
       () {
-        final String main = File('lib/main.dart').readAsStringSync();
+        final String main = File('lib/app_main.dart').readAsStringSync();
         expect(
           RegExp(
             r'class _FushiReaderAppState\b[^{]*\bwith\b[^{]*\bWindowListener\b',
@@ -159,7 +159,7 @@ void main() {
     test(
       'onWindowClose cuts Bonsoir event source before exit (TODO-036 kept)',
       () {
-        final String main = File('lib/main.dart').readAsStringSync();
+        final String main = File('lib/app_main.dart').readAsStringSync();
         final int closeAt = main.indexOf('void onWindowClose()');
         expect(closeAt, greaterThanOrEqualTo(0));
         final int hookAt = main.indexOf('_flushAndExitForWindowClose() async');
@@ -183,7 +183,7 @@ void main() {
     );
 
     test('exit teardown is bounded by a timeout so close-X can never freeze', () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = File('lib/app_main.dart').readAsStringSync();
       // Match on comment-masked, whitespace-collapsed source: main.dart is
       // `dart format`ed, which may split the call chain across lines and add
       // a trailing comma inside `.timeout(...)`.
@@ -231,7 +231,7 @@ void main() {
     });
 
     test('detached lifecycle is a fallback teardown path', () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = File('lib/app_main.dart').readAsStringSync();
       expect(
         main.contains('AppLifecycleState.detached'),
         isTrue,

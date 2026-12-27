@@ -111,7 +111,7 @@ void main() {
 
   test('main.dart 在 runApp 之前装上 WindowsImeGuard', () {
     final String code = maskCommentsAndStrings(
-      File('lib/main.dart').readAsStringSync(),
+      File('lib/app_main.dart').readAsStringSync(),
     );
     final int install = code.indexOf('WindowsImeGuard.install()');
     final int runApp = code.indexOf('runApp(');

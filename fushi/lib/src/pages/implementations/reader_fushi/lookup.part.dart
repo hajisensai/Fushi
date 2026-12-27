@@ -107,6 +107,8 @@ extension _ReaderLookup on _ReaderFushiPageState {
     // ~一跳」，与 app 外一致（app 外根本不在正文高亮）。
     final int generation = activeLookupGeneration;
     showDeferredPopup(selectionRect: fallbackRect);
+    // 全屏动画里点的字不在歌词 WebView 上：那边残留的选区不能拿来高亮，更不能把弹窗重锚过去。
+    if (_lyrics.visualizerShown) return;
     final InAppWebViewController? surface = _surfaceController;
     if (highlightCount <= 0 || surface == null) return;
     try {
@@ -191,9 +193,12 @@ extension _ReaderLookup on _ReaderFushiPageState {
   /// keyboard-caret payloads): its cap
   /// cuts the query and it gets the match length back in graphemes (0 when
   /// nothing matched; measured locally when the lookup went to the companion).
+  ///
+  /// [visualizerTap]：全屏歌词动画里点的字——命中的 cue 与已换算到页面坐标的字矩形。
   Future<void> _handleTextSelected(
     ReaderSelectionData data, {
     Object? controllerLookup,
+    ({AudioCue cue, Rect pageRect})? visualizerTap,
   }) async {
     final ReaderControllerLookupRequest? controller = _controllerLookupTarget
         ?._claim(controllerLookup);
@@ -257,7 +262,9 @@ extension _ReaderLookup on _ReaderFushiPageState {
       );
 
       final Map<String, double>? rect = data.rect;
-      final Rect selectionRect = rect != null
+      final Rect selectionRect = visualizerTap != null
+          ? visualizerTap.pageRect
+          : rect != null
           ? _surfaceRectToPage(
               Rect.fromLTWH(
                 rect['x'] ?? 0,
@@ -291,7 +298,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
         // 歌词点词不带插图：上一次正文原生选区抽出的图不属于这次查词，留着会被
         // 片段导出渲进这张卡（[ReaderSelectionController.adoptLyricsTap] 一并清掉）。
         _selection.adoptLyricsTap(data);
-        _audiobook.lookupCue = null;
+        _audiobook.lookupCue = visualizerTap?.cue;
         try {
           // TODO-678（BUG-005 同根因）：把歌词 cue context 的 evaluateJavascript 纳入
           // try —— 半销毁 WebView 上它抛 MissingPluginException，此前 eval 在 try 之外

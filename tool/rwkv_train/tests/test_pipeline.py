@@ -18,8 +18,9 @@ from fushi_rwkv_train.content import (
     SCRIPT_DIGIT, SCRIPT_HIRAGANA, SCRIPT_KANJI, SCRIPT_KATAKANA, SCRIPT_LATIN, SCRIPT_OTHER,
     ContentFormatError, encode_content, parse_content, scripts_of,
 )
-from fushi_rwkv_train.features import LOOKUP_DIM, N_SOURCES, Ablation, build_features, norm_reading
+from fushi_rwkv_train.features import LOOKUP_DIM, N_SOURCES, Ablation, AttributeTables, build_features, norm_reading
 from fushi_rwkv_train.history import SOURCE_NAMES, UserHistory
+from fushi_rwkv_train.jmdict import table_rows
 from fushi_rwkv_train.jobs import read_job
 from fushi_rwkv_train.revlog import KIND_LEARNING, KIND_RELEARNING, KIND_REVIEW, RevlogData, encode_dataset, to_reviews
 from fushi_rwkv_train.secure_loader import load_donations, load_donor
@@ -169,6 +170,46 @@ class LeakageTest(unittest.TestCase):
         self.assertAlmostEqual(count("たべる", "のむ"), 0.0)  # real mismatch still rejected
         self.assertEqual(norm_reading("食べる"), None)
         self.assertEqual(norm_reading("ABC"), "abc")
+
+
+class JmdictKeyTest(unittest.TestCase):
+    XML = (
+        '<?xml version="1.0"?><!DOCTYPE JMdict [<!ENTITY n "noun">]><JMdict>'
+        "<entry><ent_seq>1</ent_seq><k_ele><keb>鯨</keb></k_ele><r_ele><reb>くじら</reb></r_ele>"
+        "<r_ele><reb>クジラ</reb><re_nokanji/></r_ele><sense><pos>&n;</pos></sense></entry>"
+        "<entry><ent_seq>2</ent_seq><k_ele><keb>箸</keb></k_ele><r_ele><reb>はし</reb></r_ele></entry>"
+        "<entry><ent_seq>3</ent_seq><k_ele><keb>橋</keb></k_ele><r_ele><reb>はし</reb></r_ele></entry></JMdict>"
+    )
+
+    def _tables(self) -> AttributeTables:
+        with tempfile.TemporaryDirectory() as d:
+            src, out = Path(d) / "j.gz", Path(d) / "j.tsv"
+            src.write_bytes(gzip.compress(self.XML.encode("utf-8")))
+            out.write_text("".join(f"{h}\t{r}\t{e}\n" for h, r, e in table_rows(src)), encoding="utf-8")
+            return AttributeTables.load(None, None, out)
+
+    def test_entry_is_named_only_when_unique(self) -> None:
+        j = self._tables().jmdict
+        self.assertEqual(j.entry("鯨", "くじら"), 1)
+        self.assertEqual(j.entry("クジラ", None), 1)
+        self.assertEqual(j.entry("箸", "はし"), 2)
+        self.assertIsNone(j.entry("はし", "はし"))
+        self.assertIsNone(j.entry("存在しない", None))
+
+    def test_kana_lookup_reaches_the_kanji_card(self) -> None:
+        def total(card: tuple[str, str], looked: tuple[str, str], tables: AttributeTables | None) -> float:
+            u = _user(
+                [{"t_ms": T0 + 2 * DAY, "kind": "word", "headword": looked[0], "reading": looked[1],
+                  "keySrc": "local", "source": "reader", "dwellMs": 1000, "cardId": None}],
+                [_rev(1, T0, 3, KIND_LEARNING), _rev(1, T0 + 3 * DAY, 3, KIND_REVIEW)],
+                [{"id": 1, "kind": "word", "headword": card[0], "reading": card[1]}],
+            )
+            return float(build_features([u], Ablation(), tables).lookup[1, 4])
+
+        self.assertEqual(total(("鯨", "くじら"), ("くじら", "くじら"), None), 0.0)
+        self.assertGreater(total(("鯨", "くじら"), ("くじら", "くじら"), self._tables()), 0.0)
+        # 同音词分不清就不认，不替用户猜。
+        self.assertEqual(total(("箸", "はし"), ("はし", "はし"), self._tables()), 0.0)
 
 
 class ScriptsTest(unittest.TestCase):

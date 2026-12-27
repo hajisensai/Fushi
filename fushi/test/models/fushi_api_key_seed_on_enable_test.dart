@@ -12,6 +12,7 @@
 //     只在空 key 时出现（本机服务分类）。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' as ast;
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +22,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/test_platform_services.dart';
 
 class _TestAppModel extends AppModel {
@@ -123,30 +125,34 @@ void main() {
   });
 
   test('生产接线：设置开关走 ByUser 入口，生成密钥按钮只在空 key 时出现', () {
-    final String src = File(
+    final DartSource source = DartSource.library(
       'lib/src/settings/settings_schema_local_services.dart',
-    ).readAsStringSync();
-    final int switchIdx = src.indexOf("id: 'local_services.fushi_api_server',");
-    final int reachIdx = src.indexOf("id: 'local_services.fushi_api_reach',");
-    expect(switchIdx, greaterThanOrEqualTo(0));
-    expect(reachIdx, greaterThan(switchIdx));
+    );
+    final ast.FunctionBody destination = source.body(
+      'buildLocalServicesDestination',
+    );
+    Map<String, ast.Expression> item(String id) =>
+        source.namedArgumentsOfCallWith(destination, 'id', "'$id'");
+
     expect(
-      src
-          .substring(switchIdx, reachIdx)
-          .contains('setFushiApiServerEnabledByUser('),
-      isTrue,
+      callsNamed(
+        item('local_services.fushi_api_server')['onChanged']!,
+        'setFushiApiServerEnabledByUser',
+      ),
+      isNotEmpty,
       reason: '设置开关必须走「从关到开时空 key 播种」的入口',
     );
 
-    final String reachTail = src.substring(reachIdx);
-    final String reachItem = reachTail.substring(
-      0,
-      reachTail.indexOf("id: 'local_services.fushi_api_access',"),
+    final Map<String, ast.Expression> reach = item(
+      'local_services.fushi_api_reach',
     );
-    expect(reachItem.contains('seedFushiApiKeyIfEmpty()'), isTrue);
     expect(
-      reachItem.contains('actionVisible: (SettingsContext c) =>'),
-      isTrue,
+      callsNamed(reach['onAction']!, 'seedFushiApiKeyIfEmpty'),
+      isNotEmpty,
+    );
+    expect(
+      reach['actionVisible']?.toSource(),
+      '(SettingsContext c) => c.appModel.prefsRepo.fushiApiKey.isEmpty',
       reason: '「生成密钥」只在空 key 时出现',
     );
   });

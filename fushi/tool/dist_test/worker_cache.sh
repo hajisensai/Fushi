@@ -37,6 +37,16 @@
 #       from 2026-10-25) and 11 kernels (3.4 GB). The most recently used
 #       DIST_FLUTTER_BUILD_KEEP / DIST_TEST_CACHE_KEEP stay; anything removed
 #       is rebuilt by Flutter when needed.
+#   sweep [<checkout>...]
+#       Removes what nothing used for DIST_CACHE_UNUSED_DAYS (2) days: in
+#       each checkout (default: this account's worker checkouts) the caches
+#       above and the crates' target/, and the copies of itself a killed
+#       Chrome leaves on macOS (chrome_clones). The most recently used entry
+#       of each cache stays however old, so a worker that was idle for a
+#       while does not start from nothing. A checkout something works on is
+#       left alone. worker_slot.sh `exes` (the scheduler's probe) starts it:
+#       a prepare is too late, a worker short of disk gets none, and so
+#       never got its disk back (2026-12-24, self-mac: 19 GB free, 20 needed).
 #
 # How many are kept follows the disk: 3 native sets and warm-ups, 6 build
 # entries, 3 kernels; on a worker with at least DIST_CACHE_ROOMY_GB (100) free
@@ -101,19 +111,25 @@ prune() {
   done
 }
 
-# Keeps the <keep> most recently used entries of <dir> whose names match
-# <pattern> (grep -E); the rest of <dir> is not looked at. A directory's
-# last use is its newest member's mtime (a build rewrites files inside an
-# entry without adding any, which leaves the directory's own mtime alone).
-prune_matching() { # <dir> <keep> <pattern>
-  local dir=$1 keep=$2 pattern=$3 n=0 e newest
-  [ -d "$dir" ] || return 0
-  for e in $(ls -1 "$dir" | grep -E "$pattern"); do
+# Gives each directory among the entries of <dir> that match <pattern> its last
+# use as mtime: its newest member's (a build rewrites files inside an entry
+# without adding any, which leaves the directory's own mtime alone).
+date_entries() { # <dir> <pattern>
+  local dir=$1 e newest
+  for e in $(ls -1 "$dir" | grep -E "$2"); do
     if [ -d "$dir/$e" ]; then
       newest=$(ls -1t "$dir/$e" | sed -n 1p)
       [ -z "$newest" ] || touch -r "$dir/$e/$newest" "$dir/$e" 2>/dev/null || true
     fi
   done
+}
+
+# Keeps the <keep> most recently used entries of <dir> whose names match
+# <pattern> (grep -E); the rest of <dir> is not looked at.
+prune_matching() { # <dir> <keep> <pattern>
+  local dir=$1 keep=$2 pattern=$3 n=0 e
+  [ -d "$dir" ] || return 0
+  date_entries "$dir" "$pattern"
   # One that cannot go now (Windows: a leftover flutter_tester / dart still
   # has a file in it open) is left for the next prepare: housekeeping never
   # fails a prepare.
@@ -124,6 +140,85 @@ prune_matching() { # <dir> <keep> <pattern>
       echo "warning: could not remove $dir/$e now (in use?); left for the next prepare" >&2
   done
   return 0
+}
+
+# Nothing at or under <path> was written for <minutes>. What cannot be read
+# counts as used.
+unused() { # <path> <minutes>
+  local recent
+  recent=$(find "$1" -mmin "-$2" -print 2>/dev/null) || return 1
+  [ -z "$recent" ]
+}
+
+# Out of the way in one step, then gone: nobody finds half an entry.
+drop() { # <path>
+  local aside
+  aside="$(dirname "$1")/.tmp-sweep-$(basename "$1")"
+  rm -rf "$aside" 2>/dev/null || true
+  mv "$1" "$aside" 2>/dev/null || return 0
+  rm -rf "$aside" 2>/dev/null || true
+  echo "==> removed $1 (unused)"
+}
+
+# Drops the entries of <dir> that match <pattern> and are unused, but never
+# the most recently used one.
+drop_unused() { # <dir> <pattern> <minutes>
+  local dir=$1 e first=1
+  [ -d "$dir" ] || return 0
+  rm -rf "$dir"/.tmp-sweep-* 2>/dev/null || true
+  date_entries "$dir" "$2"
+  for e in $(ls -1t "$dir" | grep -E "$2"); do
+    if [ -n "$first" ]; then
+      first=
+    elif unused "$dir/$e" "$3"; then
+      drop "$dir/$e"
+    fi
+  done
+}
+
+# A step works on the checkout <state> belongs to: its holder is alive
+# (worker_slot.sh; a pid reused since only puts the sweep off).
+working() { # <state>
+  local pid
+  read -r pid _ 2>/dev/null < "$1/holder" || return 1
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null
+}
+
+sweep_checkout() { # <checkout> <minutes>
+  local state="$1/.git/fushi-dist" d
+  [ -d "$state" ] || return 0
+  ! working "$state" || return 0
+  for d in "$state"/native/*/; do
+    drop_unused "${d%/}" '^[0-9a-f]{40}' "$2"
+  done
+  drop_unused "$state/pub-warm" '^[0-9a-f]{40}' "$2"
+  drop_unused "$1/fushi/.dart_tool/flutter_build" '^[0-9a-f]{32}$' "$2"
+  drop_unused "$1/fushi/build/test_cache/build" \
+    '^[0-9a-f]{32}\.cache\.dill\.track\.dill$' "$2"
+  for d in "$1"/native/*/target; do
+    [ -d "$d" ] && [ ! -L "$d" ] && unused "$d" "$2" && drop "$d"
+  done
+  return 0
+}
+
+# On macOS Chrome runs from a copy of itself it makes at each start and
+# removes when it ends; one that is killed leaves it (self-mac, 2026-12-24:
+# 1654 of them, of 15 versions). The repository's own starts turn that off
+# (--disable-features=MacAppCodeSignClone, chrome_clone_guard_test.dart);
+# this is for older checkouts' runs. Not while a Chrome runs: it may be the
+# owner's, up for days.
+chrome_clones() { # <minutes>
+  local dir=${DIST_CHROME_CLONES:-} temp
+  if [ -z "$dir" ]; then
+    [ "$(uname -s)" = Darwin ] || return 0
+    temp=$(getconf DARWIN_USER_TEMP_DIR) || return 0
+    dir="$(dirname "$temp")/X/com.google.Chrome.code_sign_clone"
+    ! pgrep -x 'Google Chrome' > /dev/null || return 0
+  fi
+  [ -d "$dir" ] || return 0
+  find "$dir" -mindepth 1 -maxdepth 1 -type d -name 'code_sign_clone.*' \
+    -mmin "+$1" -exec rm -rf {} + 2>/dev/null || true
 }
 
 # prebuilt/<plat> already holds <key>'s set.
@@ -144,8 +239,9 @@ keep_in_place() {
 }
 
 restore_entry() {
-  copy_into "$entry" "$out"
+  # Used from now on, not from when the copy is done (sweep).
   touch "$entry"
+  copy_into "$entry" "$out"
   echo "$key" > "$pointer"
   echo "==> native/$crate from this checkout's cache (${key:0:10})"
 }
@@ -198,7 +294,11 @@ case "$verb" in
     [ $# -eq 2 ] || die "usage: flutter-caches <app dir>"
     app=$2
     ;;
-  *) die "usage: worker_cache.sh native|native-restore|native-store|warm|flutter-caches ..." ;;
+  sweep)
+    shift
+    minutes=$(( ${DIST_CACHE_UNUSED_DAYS:-2} * 1440 ))
+    ;;
+  *) die "usage: worker_cache.sh native|native-restore|native-store|warm|flutter-caches|sweep ..." ;;
 esac
 
 case "$verb" in
@@ -243,5 +343,17 @@ case "$verb" in
       "${DIST_FLUTTER_BUILD_KEEP:-$keep_builds}" '^[0-9a-f]{32}$'
     prune_matching "$app/build/test_cache/build" \
       "${DIST_TEST_CACHE_KEEP:-$keep_kernels}" '^[0-9a-f]{32}\.cache\.dill\.track\.dill$'
+    ;;
+  sweep)
+    # One at a time; the lock of one that was killed is taken over.
+    lock="$HOME/.fushi-dist-sweep.lock"
+    if [ -d "$lock" ] && unused "$lock" 240; then rmdir "$lock" 2>/dev/null || true; fi
+    mkdir "$lock" 2>/dev/null || exit 0
+    trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+    [ $# -gt 0 ] || set -- "$HOME"/fushi-dist/work* "$HOME"/.fushi-worker/work*
+    for checkout in "$@"; do
+      sweep_checkout "$checkout" "$minutes"
+    done
+    chrome_clones "$minutes"
     ;;
 esac

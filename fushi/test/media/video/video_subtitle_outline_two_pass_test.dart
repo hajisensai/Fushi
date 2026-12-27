@@ -1,4 +1,4 @@
-// BUG-2541 / BUG-6391：尊重 .ass 时描边与填充分成整行两遍——底层整行塑形描边，
+// BUG-2541 / BUG-6504：尊重 .ass 时描边与填充分成整行两遍——底层整行塑形描边，
 // 上层整行塑形填充（描边不啃相邻字填充，且阿拉伯 / 波斯连写轮廓保持连续）。
 // 另：缩放后描边宽不再被 0.5 下限截断。
 import 'package:flutter/rendering.dart' show RenderParagraph;

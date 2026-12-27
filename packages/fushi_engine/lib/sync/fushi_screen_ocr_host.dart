@@ -23,14 +23,17 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:image/image.dart' as img;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcImageFormat, FushiComputeImage;
 import 'package:shelf/shelf.dart' as shelf;
 
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, runIsolateWithRoots;
 
 /// 互联路径与 capabilities 键（wire 冻结）。
 const String kScreenOcrPath = '/api/ocr/screen';
@@ -240,42 +243,72 @@ _DecodedFrame? _decodeFrame(
   ScreenOcrRegion? region, {
   bool encodeCrop = false,
 }) {
-  final img.Decoder? decoder = img.findDecoderForData(bytes);
-  if (decoder == null) return null;
-  final img.DecodeInfo? info = decoder.startDecode(bytes);
-  if (info == null || info.width * info.height > kScreenOcrMaxPixels) {
+  if (bytes.isEmpty) return null;
+  final FushiComputeImage kernel = FushiComputeImage.instance;
+  final ({int width, int height, FfcImageFormat format})? info = kernel.probe(
+    bytes,
+  );
+  if (info == null ||
+      info.width <= 0 ||
+      info.height <= 0 ||
+      info.width * info.height > kScreenOcrMaxPixels) {
     return null;
   }
-  img.Image? image = decoder.decode(bytes);
-  if (image == null) return null;
-  final int imageWidth = image.width;
-  final int imageHeight = image.height;
+  if (region != null && !region.fitsIn(info.width, info.height)) {
+    return null;
+  }
+  // 按 EXIF 方向转正（probe 与 decode 同口径）：区域坐标、返回的宽高和识别像素都以摆正后的
+  // 截图为准。
+  final FfcDecodedImage? decoded = kernel.decode(bytes);
+  if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+    return null;
+  }
+  final int imageWidth = decoded.width;
+  final int imageHeight = decoded.height;
+  Uint8List pixels = decoded.pixels;
+  int width = imageWidth;
+  int height = imageHeight;
   if (region != null) {
-    if (!region.fitsIn(image.width, image.height)) return null;
-    image = img.copyCrop(
-      image,
+    if (!region.fitsIn(imageWidth, imageHeight)) return null;
+    pixels = cropTightPixels(
+      pixels,
+      srcWidth: imageWidth,
+      channels: decoded.channels,
       x: region.x,
       y: region.y,
       width: region.width,
       height: region.height,
     );
+    width = region.width;
+    height = region.height;
   }
   if (encodeCrop) {
     // 外部引擎吃编码图、不吃 RGBA：不做无用的像素转换。
+    final Uint8List? encodedCrop = region == null
+        ? null
+        : kernel.rawToPng(
+            pixels,
+            width: width,
+            height: height,
+            channels: decoded.channels,
+          );
+    if (region != null && encodedCrop == null) return null;
     return _DecodedFrame(
       Uint8List(0),
-      image.width,
-      image.height,
+      width,
+      height,
       imageWidth: imageWidth,
       imageHeight: imageHeight,
-      encodedCrop: region == null ? null : img.encodePng(image),
+      encodedCrop: encodedCrop,
     );
   }
-  final img.Image rgba = image.convert(numChannels: 4);
+  final Uint8List rgba = decoded.channels == 4
+      ? pixels
+      : kernel.toRgba8(pixels, decoded.channels, width, height);
   return _DecodedFrame(
-    rgba.getBytes(order: img.ChannelOrder.rgba),
-    rgba.width,
-    rgba.height,
+    rgba,
+    width,
+    height,
     imageWidth: imageWidth,
     imageHeight: imageHeight,
   );
@@ -531,8 +564,12 @@ class ScreenOcrHost {
       );
     } on FormatException catch (e) {
       return shelf.Response(400, body: e.message);
+    } on NativeLibraryUnavailableError {
+      // 原生库是硬依赖，缺了不是引擎的错：原样上抛（BUG-5813）。
+      rethrow;
     } on Object catch (e) {
-      // 外部引擎（网络 / 对方服务）失败：502 让对端说清是引擎失败。本机模型的异常照旧上抛。
+      // 外部引擎（网络 / 对方服务）失败：502 让对端说清是引擎失败。对方返回的内容不合预期时抛的
+      // 是 Error（TypeError / RangeError），所以不能只接 Exception。本机模型的异常照旧上抛。
       if (engine == null) rethrow;
       return _jsonError(502, <String, String>{
         'reason': 'engine_failed',

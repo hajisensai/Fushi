@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:fushi_audio/fushi_audio.dart' show decodeTextBytes;
 
 import 'package:fushi_engine/media/external_provider.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 

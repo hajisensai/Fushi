@@ -11,8 +11,9 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
 import '../../tool/test_flow/suite_load_stall.dart';
-import '../helpers/source_mask.dart';
+import '../helpers/host_commands.dart';
 import '../helpers/real_until.dart';
+import '../helpers/source_mask.dart';
 
 String _suite(int id, String path) => jsonEncode(<String, Object?>{
   'type': 'suite',
@@ -71,6 +72,18 @@ List<String> _oneFinishedOneLoading({bool firstFails = false}) => <String>[
   _start(5, 0, 'a two'),
   _done(5),
 ];
+
+/// Whether [pid] is a killed process nobody has collected yet (a zombie): in a
+/// container without an init, a cloud machine, an orphan stays in the process
+/// table as one. Only Linux has this file.
+bool _isZombie(int pid) {
+  final File stat = File('/proc/$pid/stat');
+  try {
+    return stat.readAsStringSync().contains(') Z ');
+  } on FileSystemException {
+    return false;
+  }
+}
 
 /// Starting a process killer by name: taskkill, or kill.
 final RegExp _startsKiller = RegExp(
@@ -562,12 +575,7 @@ void main() {
 
     test('真的把整棵树收掉：外壳连同它起的子进程', () async {
       // 外壳起一个睡 60 秒的子进程；杀外壳的 pid，子进程也得没。
-      final Process shell = Platform.isWindows
-          ? await Process.start('cmd.exe', <String>[
-              '/c',
-              'ping -n 60 127.0.0.1 > NUL',
-            ])
-          : await Process.start('sh', <String>['-c', 'sleep 60; true']);
+      final Process shell = await startShellWithChild();
       addTearDown(() => shell.kill(ProcessSignal.sigkill));
       List<int> children() => <int>[
         for (final (int pid, int parent) in processTable())
@@ -582,7 +590,8 @@ void main() {
       expect(killProcessTreeCounted(shell.pid), greaterThanOrEqualTo(2));
       await shell.exitCode.timeout(const Duration(seconds: 20));
       final Set<int> alive = <int>{
-        for (final (int pid, int _) in processTable()) pid,
+        for (final (int pid, int _) in processTable())
+          if (!_isZombie(pid)) pid,
       };
       expect(alive.intersection(before.toSet()), isEmpty);
     });

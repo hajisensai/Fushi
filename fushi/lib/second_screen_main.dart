@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
 import 'package:fushi/src/engine_bindings.dart';
+import 'package:fushi/src/restricted/full/install_restricted_features.dart';
 import 'package:fushi/src/startup/top_level_error_hooks.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show dictionaryPopupWebViewUsesHybridComposition;
@@ -32,6 +33,7 @@ void secondScreenMain() {
       // This engine never runs main(): install the engine host bindings
       // (data roots, log sink...) here, like popupMain (BUG-4940).
       installEntryPointHostBindings();
+      installRestrictedFeatures();
       // 伴屏查词页的词典 WebView 同步读阅读器 JS 引擎源码（选区 / 光标脚本），先装好。
       await ReaderEngineAssets.preload();
       // Same as popupMain: the dictionary WebView uses texture-layer hybrid

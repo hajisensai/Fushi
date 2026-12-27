@@ -910,9 +910,16 @@ const int kDistMemShortExit = 77;
 /// ([kDistMemShortMarker]), in MB.
 typedef DistMemShort = ({int needMb, int availMb, int heldMb, int floorMb});
 
+/// The line a worker script writes to stderr when it admitted its work
+/// (worker_proc.sh `WP_MEM_ROOM`, wp_mem_admit): `<marker> <MB>`, the most
+/// the machine could have granted at that moment (available - held -
+/// floor), the work itself not counted. A worker older than it says
+/// nothing (BUG-6441).
+const String kDistMemRoomMarker = '::fushi-dist mem-room::';
+
 /// What a worker's memory lines on stderr say ([distWorkerMemoryLine]):
 /// accounting (its peak) and a turn-down before anything started
-/// (mem-short). Never how a work that ran ended -- past its ceiling, the
+/// (mem-short), or the room it was admitted in. Never how a work that ran ended -- past its ceiling, the
 /// OOM killer, a SIGKILL from outside: that is the exit line's alone
 /// ([DistExitStatus], BUG-5993), so nothing here can make a code a verdict
 /// or not.
@@ -920,10 +927,11 @@ typedef DistWorkerMemory = ({
   int? peakMb,
   String? peakNone,
   DistMemShort? memShort,
+  int? roomMb,
 });
 
-/// What a worker's memory lines in [line] say: its peak, or that the
-/// machine could not admit it; null for any other line.
+/// What a worker's memory lines in [line] say: its peak, that the machine
+/// could not admit it, or the room it was admitted in; null for any other line.
 DistWorkerMemory? distWorkerMemoryLine(String line) {
   final String l = line.trim();
   List<int>? numbers(String marker, int count) {
@@ -943,6 +951,7 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
       peakMb: null,
       peakNone: why.isEmpty ? 'not sampled' : why,
       memShort: null,
+      roomMb: null,
     );
   }
   final List<int>? peak = numbers(kDistPeakMarker, 1);
@@ -953,6 +962,7 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
       peakMb: peak[0] > 0 ? peak[0] : null,
       peakNone: peak[0] > 0 ? null : 'reported ${peak[0]} MB',
       memShort: null,
+      roomMb: null,
     );
   }
   final List<int>? short = numbers(kDistMemShortMarker, 4);
@@ -966,7 +976,12 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
         heldMb: short[2],
         floorMb: short[3],
       ),
+      roomMb: null,
     );
+  }
+  final List<int>? room = numbers(kDistMemRoomMarker, 1);
+  if (room != null) {
+    return (peakMb: null, peakNone: null, memShort: null, roomMb: room[0]);
   }
   return null;
 }

@@ -76,6 +76,10 @@ token="$(docker exec "$name" sed -n 's/^admin_token: *"\{0,1\}\([^"]*\)"\{0,1\}$
 status="$(curl -fsSk -H "Authorization: Bearer $token" "https://127.0.0.1:$webui_port/api/admin/status")"
 case "$status" in *'"dataDir":"/config/data"'*) ;; *) fail "unexpected admin status: $status" ;; esac
 
+# The CLI finds /config/fushi_server.yaml from any working directory.
+docker exec -w /tmp "$name" fushi_server ctl status >/dev/null \
+  || fail "fushi_server ctl status failed outside /config"
+
 docker exec "$name" sh -c 'command -v ffmpeg && command -v ffprobe && command -v 7z' >/dev/null \
   || fail "ffmpeg / ffprobe / 7z missing"
 

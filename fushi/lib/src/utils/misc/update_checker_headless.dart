@@ -217,6 +217,14 @@ typedef UpdateDownloadTarget = ({String version, UpdateAsset asset});
 /// 同一个结果贯穿下载、缓存、回执和安装，404 重选不能只替换文件。
 typedef DownloadedUpdate = ({UpdateDownloadTarget target, File file});
 
+/// 这次更新要由本机的人在对话框里发起（[HeadlessUpdateFlow.downloadAndApply]）。
+class UpdateNeedsLocalConfirmation implements Exception {
+  const UpdateNeedsLocalConfirmation();
+
+  @override
+  String toString() => t.update_confirm_on_device;
+}
+
 /// 不经「发现新版本」对话框的更新入口（互联 host 远程更新，反馈 Pp8XPyve0N）。
 ///
 /// 与本机 UI 流同一条拉取 / 选包 / 比较链路、同一把版本级互斥锁、同一条下载引擎与
@@ -319,7 +327,8 @@ abstract final class HeadlessUpdateFlow {
   /// 「取消」中止（取消以 [UpdateDownloadCancelledException] 抛给调用方）。桌面 apply
   /// 会退出本进程由安装器接班重启；Android apply 拉起系统安装确认（缺「安装未知应用」
   /// 权限时抛 `INSTALL_PERMISSION_REQUIRED`，原样抛给调用方）。已有同版本流在途时抛
-  /// [StateError]。
+  /// [StateError]。包信息只有第三方镜像给出（[UpdateAsset.metadataTrusted] 为 false）时抛
+  /// [UpdateNeedsLocalConfirmation]：这条流没有本机的人确认，不能装镜像说的包（BUG-6474）。
   static Future<void> downloadAndApply({
     required UpdateAsset asset,
     required String version,
@@ -329,6 +338,7 @@ abstract final class HeadlessUpdateFlow {
     required void Function(double progress) onProgress,
     required void Function(UpdateDownloadTarget target) onInstalling,
   }) {
+    if (!asset.metadataTrusted) throw const UpdateNeedsLocalConfirmation();
     if (isActive(version)) {
       throw StateError('update flow for $version already active');
     }

@@ -92620,6 +92620,28 @@ class $MusicPlaylistsTable extends MusicPlaylists
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sortOrderAtMeta = const VerificationMeta(
+    'sortOrderAt',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrderAt = GeneratedColumn<int>(
+    'sort_order_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     playlistUid,
@@ -92628,6 +92650,8 @@ class $MusicPlaylistsTable extends MusicPlaylists
     createdAt,
     updatedAt,
     deletedAt,
+    sortOrder,
+    sortOrderAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -92688,6 +92712,21 @@ class $MusicPlaylistsTable extends MusicPlaylists
         deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
       );
     }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    }
+    if (data.containsKey('sort_order_at')) {
+      context.handle(
+        _sortOrderAtMeta,
+        sortOrderAt.isAcceptableOrUnknown(
+          data['sort_order_at']!,
+          _sortOrderAtMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -92721,6 +92760,14 @@ class $MusicPlaylistsTable extends MusicPlaylists
         DriftSqlType.int,
         data['${effectivePrefix}deleted_at'],
       ),
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      ),
+      sortOrderAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order_at'],
+      ),
     );
   }
 
@@ -92740,6 +92787,15 @@ class MusicPlaylistRow extends DataClass
   final int createdAt;
   final int updatedAt;
   final int? deletedAt;
+
+  /// 歌单列表里手动拖出来的位置（v192，反馈 E6JyQQf6Qy）；NULL = 没排过（新建的歌单），
+  /// 排在排过的前面、新建的在先（与书架手动排序同一口径）。
+  final int? sortOrder;
+
+  /// [sortOrder] 最后一次写入的时刻（毫秒），备份合并按它单独 LWW。不并进 [updatedAt]：
+  /// 拖一次要改写整张列表的位置，并进去「最近修改」就全变成刚刚，改名 / 加歌也会在合并时
+  /// 被一次拖动盖掉。
+  final int? sortOrderAt;
   const MusicPlaylistRow({
     required this.playlistUid,
     required this.name,
@@ -92747,6 +92803,8 @@ class MusicPlaylistRow extends DataClass
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
+    this.sortOrder,
+    this.sortOrderAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -92760,6 +92818,12 @@ class MusicPlaylistRow extends DataClass
     map['updated_at'] = Variable<int>(updatedAt);
     if (!nullToAbsent || deletedAt != null) {
       map['deleted_at'] = Variable<int>(deletedAt);
+    }
+    if (!nullToAbsent || sortOrder != null) {
+      map['sort_order'] = Variable<int>(sortOrder);
+    }
+    if (!nullToAbsent || sortOrderAt != null) {
+      map['sort_order_at'] = Variable<int>(sortOrderAt);
     }
     return map;
   }
@@ -92776,6 +92840,12 @@ class MusicPlaylistRow extends DataClass
       deletedAt: deletedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(deletedAt),
+      sortOrder: sortOrder == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sortOrder),
+      sortOrderAt: sortOrderAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sortOrderAt),
     );
   }
 
@@ -92791,6 +92861,8 @@ class MusicPlaylistRow extends DataClass
       createdAt: serializer.fromJson<int>(json['createdAt']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
       deletedAt: serializer.fromJson<int?>(json['deletedAt']),
+      sortOrder: serializer.fromJson<int?>(json['sortOrder']),
+      sortOrderAt: serializer.fromJson<int?>(json['sortOrderAt']),
     );
   }
   @override
@@ -92803,6 +92875,8 @@ class MusicPlaylistRow extends DataClass
       'createdAt': serializer.toJson<int>(createdAt),
       'updatedAt': serializer.toJson<int>(updatedAt),
       'deletedAt': serializer.toJson<int?>(deletedAt),
+      'sortOrder': serializer.toJson<int?>(sortOrder),
+      'sortOrderAt': serializer.toJson<int?>(sortOrderAt),
     };
   }
 
@@ -92813,6 +92887,8 @@ class MusicPlaylistRow extends DataClass
     int? createdAt,
     int? updatedAt,
     Value<int?> deletedAt = const Value.absent(),
+    Value<int?> sortOrder = const Value.absent(),
+    Value<int?> sortOrderAt = const Value.absent(),
   }) => MusicPlaylistRow(
     playlistUid: playlistUid ?? this.playlistUid,
     name: name ?? this.name,
@@ -92820,6 +92896,8 @@ class MusicPlaylistRow extends DataClass
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    sortOrder: sortOrder.present ? sortOrder.value : this.sortOrder,
+    sortOrderAt: sortOrderAt.present ? sortOrderAt.value : this.sortOrderAt,
   );
   MusicPlaylistRow copyWithCompanion(MusicPlaylistsCompanion data) {
     return MusicPlaylistRow(
@@ -92831,6 +92909,10 @@ class MusicPlaylistRow extends DataClass
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      sortOrderAt: data.sortOrderAt.present
+          ? data.sortOrderAt.value
+          : this.sortOrderAt,
     );
   }
 
@@ -92842,7 +92924,9 @@ class MusicPlaylistRow extends DataClass
           ..write('rulesJson: $rulesJson, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
-          ..write('deletedAt: $deletedAt')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('sortOrderAt: $sortOrderAt')
           ..write(')'))
         .toString();
   }
@@ -92855,6 +92939,8 @@ class MusicPlaylistRow extends DataClass
     createdAt,
     updatedAt,
     deletedAt,
+    sortOrder,
+    sortOrderAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -92865,7 +92951,9 @@ class MusicPlaylistRow extends DataClass
           other.rulesJson == this.rulesJson &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
-          other.deletedAt == this.deletedAt);
+          other.deletedAt == this.deletedAt &&
+          other.sortOrder == this.sortOrder &&
+          other.sortOrderAt == this.sortOrderAt);
 }
 
 class MusicPlaylistsCompanion extends UpdateCompanion<MusicPlaylistRow> {
@@ -92875,6 +92963,8 @@ class MusicPlaylistsCompanion extends UpdateCompanion<MusicPlaylistRow> {
   final Value<int> createdAt;
   final Value<int> updatedAt;
   final Value<int?> deletedAt;
+  final Value<int?> sortOrder;
+  final Value<int?> sortOrderAt;
   final Value<int> rowid;
   const MusicPlaylistsCompanion({
     this.playlistUid = const Value.absent(),
@@ -92883,6 +92973,8 @@ class MusicPlaylistsCompanion extends UpdateCompanion<MusicPlaylistRow> {
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.sortOrderAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   MusicPlaylistsCompanion.insert({
@@ -92892,6 +92984,8 @@ class MusicPlaylistsCompanion extends UpdateCompanion<MusicPlaylistRow> {
     required int createdAt,
     required int updatedAt,
     this.deletedAt = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.sortOrderAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : playlistUid = Value(playlistUid),
        name = Value(name),
@@ -92904,6 +92998,8 @@ class MusicPlaylistsCompanion extends UpdateCompanion<MusicPlaylistRow> {
     Expression<int>? createdAt,
     Expression<int>? updatedAt,
     Expression<int>? deletedAt,
+    Expression<int>? sortOrder,
+    Expression<int>? sortOrderAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -92913,6 +93009,8 @@ class MusicPlaylistsCompanion extends UpdateCompanion<MusicPlaylistRow> {
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (deletedAt != null) 'deleted_at': deletedAt,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (sortOrderAt != null) 'sort_order_at': sortOrderAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -92924,6 +93022,8 @@ class MusicPlaylistsCompanion extends UpdateCompanion<MusicPlaylistRow> {
     Value<int>? createdAt,
     Value<int>? updatedAt,
     Value<int?>? deletedAt,
+    Value<int?>? sortOrder,
+    Value<int?>? sortOrderAt,
     Value<int>? rowid,
   }) {
     return MusicPlaylistsCompanion(
@@ -92933,6 +93033,8 @@ class MusicPlaylistsCompanion extends UpdateCompanion<MusicPlaylistRow> {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       deletedAt: deletedAt ?? this.deletedAt,
+      sortOrder: sortOrder ?? this.sortOrder,
+      sortOrderAt: sortOrderAt ?? this.sortOrderAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -92958,6 +93060,12 @@ class MusicPlaylistsCompanion extends UpdateCompanion<MusicPlaylistRow> {
     if (deletedAt.present) {
       map['deleted_at'] = Variable<int>(deletedAt.value);
     }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (sortOrderAt.present) {
+      map['sort_order_at'] = Variable<int>(sortOrderAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -92973,6 +93081,8 @@ class MusicPlaylistsCompanion extends UpdateCompanion<MusicPlaylistRow> {
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('sortOrderAt: $sortOrderAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -166045,6 +166155,8 @@ typedef $$MusicPlaylistsTableCreateCompanionBuilder =
       required int createdAt,
       required int updatedAt,
       Value<int?> deletedAt,
+      Value<int?> sortOrder,
+      Value<int?> sortOrderAt,
       Value<int> rowid,
     });
 typedef $$MusicPlaylistsTableUpdateCompanionBuilder =
@@ -166055,6 +166167,8 @@ typedef $$MusicPlaylistsTableUpdateCompanionBuilder =
       Value<int> createdAt,
       Value<int> updatedAt,
       Value<int?> deletedAt,
+      Value<int?> sortOrder,
+      Value<int?> sortOrderAt,
       Value<int> rowid,
     });
 
@@ -166143,6 +166257,16 @@ class $$MusicPlaylistsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrderAt => $composableBuilder(
+    column: $table.sortOrderAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
   Expression<bool> musicPlaylistEntriesRefs(
     Expression<bool> Function($$MusicPlaylistEntriesTableFilterComposer f) f,
   ) {
@@ -166207,6 +166331,16 @@ class $$MusicPlaylistsTableOrderingComposer
     column: $table.deletedAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrderAt => $composableBuilder(
+    column: $table.sortOrderAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$MusicPlaylistsTableAnnotationComposer
@@ -166237,6 +166371,14 @@ class $$MusicPlaylistsTableAnnotationComposer
 
   GeneratedColumn<int> get deletedAt =>
       $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<int> get sortOrderAt => $composableBuilder(
+    column: $table.sortOrderAt,
+    builder: (column) => column,
+  );
 
   Expression<T> musicPlaylistEntriesRefs<T extends Object>(
     Expression<T> Function($$MusicPlaylistEntriesTableAnnotationComposer a) f,
@@ -166301,6 +166443,8 @@ class $$MusicPlaylistsTableTableManager
                 Value<int> createdAt = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
                 Value<int?> deletedAt = const Value.absent(),
+                Value<int?> sortOrder = const Value.absent(),
+                Value<int?> sortOrderAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MusicPlaylistsCompanion(
                 playlistUid: playlistUid,
@@ -166309,6 +166453,8 @@ class $$MusicPlaylistsTableTableManager
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 deletedAt: deletedAt,
+                sortOrder: sortOrder,
+                sortOrderAt: sortOrderAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -166319,6 +166465,8 @@ class $$MusicPlaylistsTableTableManager
                 required int createdAt,
                 required int updatedAt,
                 Value<int?> deletedAt = const Value.absent(),
+                Value<int?> sortOrder = const Value.absent(),
+                Value<int?> sortOrderAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MusicPlaylistsCompanion.insert(
                 playlistUid: playlistUid,
@@ -166327,6 +166475,8 @@ class $$MusicPlaylistsTableTableManager
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 deletedAt: deletedAt,
+                sortOrder: sortOrder,
+                sortOrderAt: sortOrderAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

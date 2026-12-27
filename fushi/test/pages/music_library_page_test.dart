@@ -28,7 +28,7 @@ import 'package:fushi/src/second_screen/companion/modules/library_companion_sche
 import 'package:fushi/src/utils/components/fushi_icon_button.dart'
     show FushiIconButton;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart'
     show FushiSearchBar;
@@ -126,7 +126,7 @@ Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
 }
 
 /// 没装任何插件的插件管理器：根目录不存在，列表恒空，不碰磁盘。
-MusicPluginManager _noPlugins() => MusicPluginManager(
+LocalMusicPluginManager _noPlugins() => LocalMusicPluginManager(
   ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-library-test-no-plugins',

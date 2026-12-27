@@ -1,5 +1,5 @@
 // Checks a capability's return value the way the Fushi host parses it
-// (packages/fushi_music/lib/src/plugin/plugin_models.dart + plugin_source.dart).
+// (packages/fushi_music/lib/src/plugin_client/plugin_models.dart + plugin_source.dart).
 //
 // errors   = the host throws and the user sees "plugin unavailable".
 // warnings = the host silently drops / ignores something (the most common reason "my results don't show").

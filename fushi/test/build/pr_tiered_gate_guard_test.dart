@@ -181,11 +181,10 @@ void main() {
 
   test('plan 判不出来时一律跑全量（fail safe）', () {
     final String plan = job('plan');
-    // 非 PR 事件、进 main、fork、标签、清单取不到 / 为空 / 可能被截断。
+    // 非 PR 事件、进 main、标签、清单取不到 / 为空 / 可能被截断。
     for (final String guard in <String>[
       r'[ "$EVENT_NAME" = "pull_request" ] || full ',
       r'[ "$BASE_REF" = "develop" ] || full ',
-      r'[ "$IS_FORK" != "true" ] || full ',
       r'[ "$HAS_FULL_LABEL" != "true" ] || full ',
       'full "could not list the changed files of this PR"',
       r'[ -n "$changed" ] || full ',
@@ -402,6 +401,7 @@ void main() {
         '/fushi/.gitignore',
         '/test/js/',
         '/tools/browser-extension/',
+        '/tools/popup/',
         '/tool/reader_pitch_headless/',
         for (final String dir in [
           'assets',

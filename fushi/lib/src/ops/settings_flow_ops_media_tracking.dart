@@ -1,9 +1,8 @@
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/restricted/tracking_plugin_feature.dart';
 import 'package:fushi/src/media/tracking/media_tracking_labels.dart';
 import 'package:fushi/src/media/tracking/media_tracking_settings_body.dart';
 import 'package:fushi/src/media/tracking/page/tracking_row_facts.dart';
-import 'package:fushi/src/media/tracking/plugin/bangumi_token_migration.dart'
-    show signInBundledBangumiWithToken;
 import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -256,10 +255,14 @@ Future<Object?> _connect(SettingsContext c, Map<String, String> args) async {
   if (!_service(c).usesBuiltInBangumi) {
     // The bundled Bangumi plugin serves the site: its sign-in checks and
     // keeps the token (the same as its row in Settings).
-    final String account = await signInBundledBangumiWithToken(
-      c.appModel.trackingPluginProviders,
-      token,
-    );
+    final TrackingPluginsHost? plugins = c.appModel.trackingPlugins;
+    if (plugins == null) {
+      throw StateError(
+        'The bundled Bangumi plugin is off or not loaded: turn it on in '
+        'Settings > Media tracking > Tracking plugins',
+      );
+    }
+    final String account = await plugins.signInBangumiWithToken(token);
     final MediaTrackingSyncResult sync = await _service(c).syncNow(force: true);
     return <String, Object?>{'account': account, 'sync': _syncRecord(sync)};
   }

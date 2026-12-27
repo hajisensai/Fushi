@@ -20,10 +20,14 @@
 //!  "cardId": UUID | null, "candidates": [{"headword": 文本, "reading": 文本}, …]}
 //! ```
 //!
+//! 写入的 `event` 还可以带 `"context": {"sentence": 文本, "offset"?: UTF-16 起点, "shownMs"?: 毫秒}`：查词出自的原句，
+//! 只落本机附表 `lookup_ctx`（`schema.rs`），**不进操作体、不同步**；清除这条查词时一起删。`lookup_read` 默认不带它，
+//! 请求 `"context": true` 才在有原句的事件上带回同形的 `context`（捐赠导出走默认，拿不到原句）。
+//!
 //! 读出的 `keySrc` / `source` 也可能是表外的文本（更新版本写的，`gen4/op.rs`「查词」）；写入只收表内的值。
 
-use rusqlite::params;
 use rusqlite::types::Value as Sv;
+use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
 use super::super::derive::Ref;
@@ -37,6 +41,15 @@ use crate::sync2::id::Key;
 use crate::sync2::op::EntKind;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+
+/// 一条原句最多多少字节（宿主只送一句话；超了是调用方送错了东西）。
+pub const MAX_SENTENCE_BYTES: usize = 8192;
+/// 写原句（同一个事件 ID 已有就不动）。参数：col, 事件 ID, 原句, 起点, 出现毫秒数。
+pub(crate) const PUT_CONTEXT_SQL: &str = "INSERT INTO lookup_ctx (col, id, sentence, off, shown) \
+     VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (col, id) DO NOTHING";
+/// 读原句。参数：col, 事件 ID。
+pub(crate) const CONTEXT_SQL: &str =
+    "SELECT sentence, off, shown FROM lookup_ctx WHERE col = ?1 AND id = ?2";
 
 /// `lookup_read` 一页默认多少条。
 pub const DEFAULT_LIMIT: u64 = 1000;
@@ -141,13 +154,45 @@ fn parse_event(e: &Value) -> Result<Lookup4, String> {
     })
 }
 
+/// 查词的本机附注（模块文件头 `context`）。
+struct Context {
+    sentence: String,
+    offset: Option<i64>,
+    shown_ms: Option<i64>,
+}
+
+fn parse_context(e: &Value) -> Result<Option<Context>, String> {
+    let c = match e.get("context") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(c) => c,
+    };
+    let sentence = c["sentence"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= MAX_SENTENCE_BYTES)
+        .ok_or("lookup_record: context sentence must be 1..=8192 bytes of text")?;
+    let count =
+        |k: &str| match c.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v.as_i64().filter(|n| *n >= 0).map(Some).ok_or_else(|| {
+                format!("lookup_record: context {k} must be a non-negative integer")
+            }),
+        };
+    Ok(Some(Context {
+        sentence: sentence.to_owned(),
+        offset: count("offset")?,
+        shown_ms: count("shownMs")?,
+    }))
+}
+
 /// `lookup_record`（模块文件头）。
 pub fn record(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
     let now = req
         .get("now")
         .and_then(Value::as_i64)
         .ok_or("lookup_record: missing now")?;
-    let mut l = parse_event(req.get("event").ok_or("lookup_record: missing event")?)?;
+    let event = req.get("event").ok_or("lookup_record: missing event")?;
+    let mut l = parse_event(event)?;
+    let context = parse_context(event)?;
     write(t, col, |s| {
         let have: bool =
             s.t.conn()
@@ -160,6 +205,19 @@ pub fn record(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
         }
         if let Some(c) = &l.card {
             l.card = Some(Key::of(&s.ix().canonical(&Ref::of(c))?.text()));
+        }
+        if let Some(c) = &context {
+            s.t.conn()
+                .prepare_cached(PUT_CONTEXT_SQL)
+                .map_err(sql)?
+                .execute(params![
+                    col,
+                    Ref::of(&l.id),
+                    c.sentence,
+                    c.offset,
+                    c.shown_ms
+                ])
+                .map_err(sql)?;
         }
         s.land_native(Body4::Lookup(l), now)?;
         Ok(json!({"recorded": true}))
@@ -260,6 +318,10 @@ pub fn read(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
             .filter(|n| (1..=MAX_LIMIT).contains(n))
             .ok_or_else(|| format!("lookup_read: limit must be 1..={MAX_LIMIT}"))?,
     };
+    let with_context = match req.get("context") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or("lookup_read: context is not a boolean")?,
+    };
     let headword = opt_text("headword")?;
     let reading = opt_text("reading")?;
     if reading.is_some() && headword.is_none() {
@@ -296,7 +358,26 @@ pub fn read(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
             Some((_, cursor)) if rows.len() as u64 == limit => cursor.clone(),
             _ => Value::Null,
         };
-        let events: Vec<Value> = rows.into_iter().map(|(e, _)| e).collect();
+        let mut events: Vec<Value> = rows.into_iter().map(|(e, _)| e).collect();
+        if with_context {
+            let mut stmt = conn.prepare_cached(CONTEXT_SQL).map_err(sql)?;
+            for e in &mut events {
+                let id = Ref::of(&Key::of(e["id"].as_str().unwrap_or_default()));
+                let context = stmt
+                    .query_row(params![col, id], |r| {
+                        Ok(json!({
+                            "sentence": r.get::<_, String>(0)?,
+                            "offset": r.get::<_, Option<i64>>(1)?,
+                            "shownMs": r.get::<_, Option<i64>>(2)?,
+                        }))
+                    })
+                    .optional()
+                    .map_err(sql)?;
+                if let Some(c) = context {
+                    e["context"] = c;
+                }
+            }
+        }
         Ok(json!({"events": events, "next": next}))
     })
 }
@@ -317,7 +398,8 @@ fn page(
 
 /// 本模块执行的语句（查询计划测试用同一份）。
 #[cfg(test)]
-pub(crate) const STATEMENTS: [&str; 4] = [EXISTS_SQL, WINDOW_SQL, WORD_SQL, HEADWORD_SQL];
+pub(crate) const STATEMENTS: [&str; 5] =
+    [EXISTS_SQL, WINDOW_SQL, WORD_SQL, HEADWORD_SQL, CONTEXT_SQL];
 
 /// 清除对象是这次确认时库里能看到的操作号。线上的标记不携带查询词或时间范围。
 fn clear(s: &mut Session<'_, '_>, keys: BTreeSet<i64>, now: i64) -> Result<usize, String> {

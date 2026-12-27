@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
 /// 视频控制条（底栏 / 顶栏按钮组）在**空间不够**时的唯一处置：按钮永远原尺寸，
@@ -599,8 +600,10 @@ class _VideoControlBarState extends State<VideoControlBar> {
   /// 「⋯」那个槽位画什么：只剩一项且调用方给了 [VideoControlBar.singleActionButtonBuilder]
   /// 时直接画那一项的按钮，否则画「⋯」。
   Widget _moreSlotChild() {
-    final Widget more = widget.moreButtonBuilder(
-      () => unawaited(_openOverflowMenu()),
+    void open() => unawaited(_openOverflowMenu());
+    final Widget more = FushiMenuPressHold(
+      onOpen: open,
+      child: widget.moreButtonBuilder(open),
     );
     final Widget Function(VideoBarMenuAction action)? single =
         widget.singleActionButtonBuilder;

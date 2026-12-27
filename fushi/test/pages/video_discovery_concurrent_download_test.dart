@@ -272,11 +272,13 @@ void main() {
 
     test('取消必须先弹确认，且一条都没取消掉要说话', () {
       final String source = maskComments(
-        File('lib/src/pages/implementations/home_page.dart').readAsStringSync(),
+        File(
+          'lib/src/media/downloads/video_discovery_download_flows.dart',
+        ).readAsStringSync(),
       );
       final String body = methodBody(
         source,
-        'Future<void> _cancelVideoDiscoveryDownloads(List<String> jobIds) async',
+        'Future<void> cancelDownloads(List<String> jobIds) async',
       );
 
       // 一颗按钮停掉**该作品全部**在飞任务，而这个入口的动机场景恰恰是「A 下错了

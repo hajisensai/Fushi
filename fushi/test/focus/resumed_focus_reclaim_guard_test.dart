@@ -15,6 +15,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/sync/desktop_foreground_guard.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -53,13 +55,13 @@ void main() {
       // 整棵树不可聚焦，所有靠 Tab 遍历的 Windows 集成测试在焦点起步处就死
       // （primaryFocus 卡在 View Scope）。flutter_tester 里 FLUTTER_TEST 先行放行，
       // 运行时测不到这条分支，故按源码顺序守卫。
-      final String source = File(
+      final DartSource guardAst = DartSource.library(
         'lib/src/sync/desktop_foreground_guard.dart',
-      ).readAsStringSync();
-      final int start = source.indexOf('static bool isMainWindowForeground()');
-      expect(start, greaterThan(-1));
-      final int end = source.indexOf('\n  }\n', start);
-      final String body = source.substring(start, end);
+      );
+      final String body = guardAst.bodyCode(
+        'isMainWindowForeground',
+        owner: 'DesktopForegroundGuard',
+      );
       final int hidden = body.indexOf(
         'if (isHiddenWindowsRunner) return true;',
       );
@@ -117,13 +119,10 @@ void main() {
 
   group('源码扫描：resumed 分支不得绕过判据', () {
     test('首页 resumed 回收路径带主窗前台判据', () {
-      final File source = File('lib/src/pages/implementations/home_page.dart');
-      expect(source.existsSync(), isTrue);
-      final String text = source.readAsStringSync();
-      final int reclaimAt = text.indexOf('void _reclaimHomeFocusIfOwned()');
-      expect(reclaimAt, greaterThan(0), reason: '首页回收方法改名了，同步更新本守卫');
-      final int end = text.indexOf('\n  }', reclaimAt);
-      final String body = text.substring(reclaimAt, end);
+      final DartSource homeAst = DartSource.library(
+        'lib/src/pages/implementations/home_page.dart',
+      );
+      final String body = homeAst.bodyCode('_reclaimHomeFocusIfOwned');
       expect(
         body.contains('isMainWindowForeground'),
         isTrue,

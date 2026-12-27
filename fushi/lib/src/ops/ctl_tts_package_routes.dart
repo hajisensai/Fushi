@@ -22,7 +22,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
     show kMangaAudioExternalOwed;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_export.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_import.dart';
-import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
+import 'package:fushi/src/media/package/media_package_io.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
     show isLocalMangaVolume;
@@ -57,7 +57,7 @@ String? ttsMangaBusyReason(
 };
 
 /// 导出 / 导入的业务错误 → 控制通道错误（码 `manga_package_<code>`）。
-CtlFailure ttsMangaPackageFailure(MangaAudioPackageException e) {
+CtlFailure ttsMangaPackageFailure(MediaPackageException e) {
   final int status = switch (e.code) {
     'not_found' => 404,
     'busy' ||
@@ -149,7 +149,7 @@ class _PackageHandlers {
         ],
         busy: _busy,
       );
-    } on MangaAudioPackageException catch (e) {
+    } on MediaPackageException catch (e) {
       throw ttsMangaPackageFailure(e);
     }
     final MangaAudioPackageTask task;
@@ -169,7 +169,7 @@ class _PackageHandlers {
           ),
         ),
       );
-    } on MangaAudioPackageException catch (e) {
+    } on MediaPackageException catch (e) {
       throw ttsMangaPackageFailure(e);
     }
     if (call.optBool('wait') == true) await task.whenDone;
@@ -287,7 +287,7 @@ class _PackageHandlers {
         availableVoices: _deps.voiceIds().toSet(),
         busy: _busy,
       );
-    } on MangaAudioPackageException catch (e) {
+    } on MediaPackageException catch (e) {
       throw ttsMangaPackageFailure(e);
     }
     final Map<String, Object?> planJson = _wirePlan(plan);
@@ -343,7 +343,7 @@ class _PackageHandlers {
           return _wireExportResult(result);
         },
       );
-    } on MangaAudioPackageException catch (e) {
+    } on MediaPackageException catch (e) {
       throw ttsMangaPackageFailure(e);
     }
     if (call.optBool('wait') == true) await task.whenDone;

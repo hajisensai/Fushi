@@ -13,8 +13,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:path/path.dart' as p;
 
 /// 进程内假 WebDAV 服务器：按请求路径回 PROPFIND(207) / GET(200)。
@@ -149,6 +151,12 @@ class _DavRes {
   final bool isCollection;
 }
 
+FushiDatabase _testDb() {
+  final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+  addTearDown(db.close);
+  return db;
+}
+
 void main() {
   late _FakeWebDavServer fakeServer;
   late NetworkSourceFileSystem fs;
@@ -165,6 +173,7 @@ void main() {
         username: 'reader',
         password: 'pw',
       ),
+      db: _testDb(),
     );
   });
 
@@ -263,6 +272,7 @@ void main() {
         username: 'reader',
         password: 'pw',
       ),
+      db: _testDb(),
     );
     addTearDown(() async {
       await v6fs.close();

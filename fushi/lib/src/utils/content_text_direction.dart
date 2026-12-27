@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 
-/// 「按内容决定文字方向」的唯一实现（BUG-6191 / BUG-6391）。
+/// 「按内容决定文字方向」的唯一实现（BUG-6191 / BUG-6504）。
 ///
 /// 无论整段塑形的查词文本（视频字幕、字幕列表、剪贴板查词条、texthooker 行、
 /// 片段导出字幕、样式预览）还是歌词可视化等纯布局代码，都经 [contentTextDirection] /

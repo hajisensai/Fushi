@@ -156,4 +156,77 @@ void main() {
     await tester.pumpAndSettle();
     expect(taps, 1);
   });
+
+  for (final bool eink in <bool>[false, true]) {
+    testWidgets('随内容高的卡（新手引导）与网格卡同一卡面、同一小标题；'
+        '${eink ? '墨水屏有描边' : 'Fushi'}', (WidgetTester tester) async {
+      Widget frame(String title, {required bool shrinkWrap}) => HomeWidgetFrame(
+        title: title,
+        icon: FushiIcons.flag,
+        dense: false,
+        shrinkWrap: shrinkWrap,
+        trailing: shrinkWrap ? const SizedBox.square(dimension: 48) : null,
+        child: const SizedBox(height: 60),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme(apple: false, eink: eink),
+          builder: (BuildContext context, Widget? child) =>
+              FushiGlassScope(child: child!),
+          home: Scaffold(
+            body: ListView(
+              children: <Widget>[
+                frame('Guide', shrinkWrap: true),
+                SizedBox(height: 200, child: frame('Grid', shrinkWrap: false)),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.widget<Text>(find.text('Guide')).style,
+        tester.widget<Text>(find.text('Grid')).style,
+      );
+      // 卡面（底色 + 形状 + 描边）逐项相同。
+      (Color?, ShapeBorder?) face(int index) {
+        final Finder frameFinder = find.byType(HomeWidgetFrame).at(index);
+        if (eink) {
+          final Material m = tester.widget<Material>(
+            find
+                .descendant(of: frameFinder, matching: find.byType(Material))
+                .first,
+          );
+          return (m.color, m.shape);
+        }
+        final ShapeDecoration d =
+            tester
+                    .widget<AnimatedContainer>(
+                      find
+                          .descendant(
+                            of: find.descendant(
+                              of: frameFinder,
+                              matching: find.byType(HomeAppleWidgetCard),
+                            ),
+                            matching: find.byType(AnimatedContainer),
+                          )
+                          .first,
+                    )
+                    .decoration!
+                as ShapeDecoration;
+        return (d.color, d.shape);
+      }
+
+      expect(face(0), face(1));
+      if (eink) {
+        expect((face(0).$2! as OutlinedBorder).side.style, BorderStyle.solid);
+      }
+      // 高度 = 内边距 16×2 + 行尾控件 48 + 小标题间距 + 内容 60，不撑满。
+      expect(
+        tester.getSize(find.byType(HomeWidgetFrame).first).height,
+        inInclusiveRange(140, 160),
+      );
+    });
+  }
 }

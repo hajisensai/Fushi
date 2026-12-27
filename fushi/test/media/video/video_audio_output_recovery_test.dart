@@ -8,6 +8,7 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/bundled_libmpv.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-3767：播放中 Windows 音频设备失效（AUDCLNT_E_DEVICE_INVALIDATED → 重试撞上
@@ -15,12 +16,9 @@ import '../../helpers/dart_decl_ast.dart';
 /// sound.` 并取消选中音轨，视频照放、声音永久消失，只能重启 app。
 ///
 /// 修复：[VideoAudioOutputRecovery] 按退避重选音轨直到 ao 建起来，设备列表变化时立即
-/// 重试。真 libmpv 用例需要 `FUSHI_TEST_LIBMPV`（libmpv-2.dll）与 `FUSHI_TEST_FFMPEG`
-/// （生成样片），缺一个就跳过；状态机与接线守卫总是跑。
+/// 重试。
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 const String _lostLine = 'Could not open/initialize audio device -> no sound.';
-
-String? _existing(String? path) =>
-    path != null && File(path).existsSync() ? File(path).absolute.path : null;
 
 void main() {
   group('VideoAudioOutputRecovery 状态机', () {
@@ -283,16 +281,12 @@ void main() {
     );
   });
 
-  final String? libmpv = _existing(Platform.environment['FUSHI_TEST_LIBMPV']);
-  final String? ffmpeg = _existing(Platform.environment['FUSHI_TEST_FFMPEG']);
-  final String? skip = !Platform.isWindows
-      ? 'wasapi 设备失效路径只在 Windows 上复现'
-      : libmpv == null || ffmpeg == null
-      ? 'Set FUSHI_TEST_LIBMPV (libmpv-2.dll) and FUSHI_TEST_FFMPEG'
-      : null;
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
 
   setUpAll(() {
-    if (libmpv != null) MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip == null) ensureBundledLibmpv();
   });
 
   test(
@@ -303,26 +297,27 @@ void main() {
       );
       addTearDown(() => temp.delete(recursive: true));
       final String fixture = p.join(temp.path, 'av.mkv');
-      final ProcessResult made = await Process.run(ffmpeg!, <String>[
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc=size=160x90:rate=24:duration=60',
-        '-f',
-        'lavfi',
-        '-i',
-        'anullsrc=r=44100:cl=mono:d=60',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        '-c:a',
-        'aac',
-        fixture,
-      ]);
+      final ProcessResult made =
+          await Process.run(bundledFfmpegPath(), <String>[
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'testsrc=size=160x90:rate=24:duration=60',
+            '-f',
+            'lavfi',
+            '-i',
+            'anullsrc=r=44100:cl=mono:d=60',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-c:a',
+            'aac',
+            fixture,
+          ]);
       expect(made.exitCode, 0, reason: '${made.stderr}');
 
       final Player player = Player();

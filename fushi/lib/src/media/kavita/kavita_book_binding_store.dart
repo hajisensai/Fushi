@@ -10,7 +10,12 @@ library;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart'
-    show AdoptedProgressWrite, DecidedAgainst, ReaderCharAnchor;
+    show
+        AdoptedProgressWrite,
+        DecidedAgainst,
+        LocalProgressWrite,
+        ReaderCharAnchor,
+        ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
@@ -22,7 +27,7 @@ import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 /// 在这之后真实读过的进度。服务器时刻不晚于本地行（或服务器没给时刻）时取本地行 +1——只让
 /// 新行严格新于旧行。决定是对着 [decidedAgainst]（决策时读到的本地行）做的：写入时它若已被
 /// 别的写者改写，放弃（比较后写入）。Kavita 只有页码：章内分数与精确锚都归零。
-AdoptedProgressWrite kavitaServerProgressWrite({
+AdoptedProgressWrite _serverProgressWrite({
   required String bookUid,
   required int page,
   required DateTime? serverAt,
@@ -51,15 +56,78 @@ class KavitaBookBindingStore {
     return KavitaBookBinding.tryParse(row?.sourceMetadata);
   }
 
+  // ── 两侧一致的唯一登记处 ──────────────────────────────────────────────
+  //
+  // 「把服务器的页写进本地」与「记成一致的页」分开写，漏掉后一半就会把别的设备后来的
+  // 进度认错。所以落库的那几条路都收在这里、顺带记基线，外面拿不到单独的一半。先落库
+  // 再记：中途断掉时两侧同页，下次对账会补记；反过来断掉，本地旧页会被当成本机动过。
+
+  /// 采用服务器停着的 [page]：写成本地位置并记成一致的页。决定是对着 [decidedAgainst] 做
+  /// 的，写入时本地已被别的写者改写就作废，返回 false。
+  Future<bool> adoptServerPage(
+    EpubBookRow row, {
+    required int page,
+    required DateTime? serverAt,
+    required ReaderPositionRow? decidedAgainst,
+  }) async {
+    final bool written = (await ReaderProgressStore(_db).commit(
+      _serverProgressWrite(
+        bookUid: row.uid,
+        page: page,
+        serverAt: serverAt,
+        decidedAgainst: decidedAgainst,
+      ),
+    )).written;
+    if (written) await _recordSync(row.bookKey, pulled: true, page: page);
+    return written;
+  }
+
+  /// 服务器刚被用户在 Fushi 里标成已读 / 未读：本地位置落到对应的 [page]，记成一致的页。
+  Future<void> landServerMark(
+    EpubBookRow row, {
+    required int page,
+    required bool read,
+  }) async {
+    if (row.uid.isNotEmpty) {
+      // 标未读且本来没位置 = 已经是未读，不凭空造一行。
+      await ReaderProgressStore(_db).commit(
+        LocalProgressWrite(
+          bookUid: row.uid,
+          sectionIndex: page,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.none,
+          onlyIfPresent: !read,
+          atMs: _nowMs(),
+        ),
+      );
+    }
+    await _recordSync(row.bookKey, pulled: true, page: page);
+  }
+
+  /// 读到两侧都停在 [page]（[KavitaSyncAction.inSync]），或服务器答复收下了本机推的它
+  /// （[pushed]）：本地已经在这一页，只记账。
+  Future<void> confirmAgreed(
+    String bookKey,
+    int page, {
+    bool pushed = false,
+    String? bookScrollId,
+  }) => _recordSync(
+    bookKey,
+    pushed: pushed,
+    pulled: !pushed,
+    page: page,
+    bookScrollId: bookScrollId,
+  );
+
   /// 记一次进度交换（推 / 拉）后的绑定戳。
   ///
   /// [page] 是这次交换后两侧一致的页号（推出去的页 / 采用的服务器页 / 拉取时两侧
-  /// 相同的页），推与拉都记；拉取后两侧仍不一致时传 null，保留旧基线。
-  Future<void> recordSync(
+  /// 相同的页）。
+  Future<void> _recordSync(
     String bookKey, {
     bool pushed = false,
     bool pulled = false,
-    int? page,
+    required int page,
     String? bookScrollId,
   }) async {
     final int now = _nowMs();
@@ -74,8 +142,8 @@ class KavitaBookBindingStore {
     );
   }
 
-  /// 读-改-写绑定放在一个事务里：进度同步（[recordSync]）与固定 / 记使用并发时，
-  /// 互不覆盖对方刚写的字段（否则 recordSync 可能把刚固定的书写回缓存副本）。
+  /// 读-改-写绑定放在一个事务里：进度同步（[_recordSync]）与固定 / 记使用并发时，
+  /// 互不覆盖对方刚写的字段（否则它可能把刚固定的书写回缓存副本）。
   /// 书没绑定时返回 false。
   Future<bool> update(
     String bookKey,

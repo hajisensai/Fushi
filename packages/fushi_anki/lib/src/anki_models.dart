@@ -45,6 +45,37 @@ class AnkiNoteType {
   Map<String, dynamic> toJson() => {'id': id, 'name': name, 'fields': fields};
 }
 
+/// BUG-6819：旧版 AnkiConnect / AnkiMobile 把列表下标当 id 存。真实 id 是毫秒时间戳，
+/// 小于这个数的只有内置牌组（1），名字派生的 id 落进来的概率可忽略。
+const int _kListIndexIdLimit = 100000;
+
+/// [id] 是不是旧版存下的列表下标：不能拿去和 Anki 的真实 id 比，只能按名字对回。
+/// [savedIds] 是与它一起存下的清单；下标清单从 0 起，真实 id 不会是 0，所以清单里
+/// 没有 0 且含 [id] 时它是真的（内置牌组改过名也还是 1）。
+bool isAnkiListIndexId(int? id, Iterable<int> savedIds) =>
+    id != null &&
+    id < _kListIndexIdLimit &&
+    (savedIds.contains(0) || !savedIds.contains(id));
+
+/// 载入时把选中 [id] 与 [name] 对齐到同一份清单 [saved]。清单全局一份、选中项随
+/// Profile 走：一个 Profile 刷新成真实 id 后，别的 Profile 快照里还是旧下标，直接按
+/// id 比会命中另一个牌组。名字也对不上时返回 null（未选中），不拿下标碰运气。
+int? _reconcileSelectedId(
+  int? id,
+  String? name,
+  List<({int id, String name})> saved,
+) {
+  if (name == null) return id;
+  final ({int id, String name})? hit = saved.firstWhereOrNull(
+    (e) => e.id == id,
+  );
+  if (hit != null && (hit.name == name || hit.id >= _kListIndexIdLimit)) {
+    return id;
+  }
+  final int? byName = saved.firstWhereOrNull((e) => e.name == name)?.id;
+  return byName ?? (hit == null ? id : null);
+}
+
 /// TODO-614：「给已制卡片开启覆写」的范围。
 ///
 /// 用户痛点：弹窗里点绿色 ✓↩ 只能覆写**本会话刚制的最近一张**卡（`lastMinedNoteId`
@@ -300,90 +331,100 @@ class AnkiSettings {
   factory AnkiSettings.fromJson(Map<String, dynamic> json) =>
       AnkiSettings._fromJson(json).withDefaultMappingsIfUncovered();
 
-  factory AnkiSettings._fromJson(Map<String, dynamic> json) => AnkiSettings(
-    selectedDeckId: json['selectedDeckId'] as int?,
-    selectedDeckName: json['selectedDeckName'] as String?,
-    selectedNoteTypeId: json['selectedNoteTypeId'] as int?,
-    selectedNoteTypeName: json['selectedNoteTypeName'] as String?,
-    availableDecks:
-        (json['availableDecks'] as List?)
-            ?.map((e) => AnkiDeck.fromJson(e as Map<String, dynamic>))
-            .toList() ??
-        [],
-    availableNoteTypes:
-        (json['availableNoteTypes'] as List?)
-            ?.map((e) => AnkiNoteType.fromJson(e as Map<String, dynamic>))
-            .toList() ??
-        [],
-    fieldMappings: Map<String, String>.from(
-      json['fieldMappings'] as Map? ?? {},
-    ),
-    tags: json['tags'] as String? ?? '',
-    globalTags: json['globalTags'] as String? ?? '',
-    tagIncludeHibiki: json['tagIncludeHibiki'] as bool? ?? true,
-    tagIncludeCategory: json['tagIncludeCategory'] as bool? ?? true,
-    tagNestTitleUnderCategory:
-        json['tagNestTitleUnderCategory'] as bool? ?? false,
-    includeWorkTags: json['includeWorkTags'] as bool? ?? false,
-    allowDupes: json['allowDupes'] as bool? ?? false,
-    compactGlossaries: json['compactGlossaries'] as bool? ?? false,
-    cardType: CardType.tryParse(json['cardType'] as String?),
-    embedMedia: json['embedMedia'] as bool? ?? true,
-    overwriteScope: ankiOverwriteScopeFromName(
-      json['overwriteScope'] as String?,
-    ),
-    overwriteFieldsByNoteType: overwriteFieldsByNoteTypeFromJson(
-      json['overwriteFieldsByNoteType'],
-    ),
-    appendContextNoteTypes: appendContextNoteTypesFromJson(
-      json['appendContextNoteTypes'],
-    ),
-    duplicateScope: ankiDuplicateScopeFromName(
-      json['duplicateScope'] as String?,
-    ),
-    ankiConnectHost: json['ankiConnectHost'] as String? ?? 'localhost',
-    ankiConnectPort: json['ankiConnectPort'] as int? ?? 8765,
-    ankiConnectApiKey: json['ankiConnectApiKey'] as String? ?? '',
-    ankiConnectUseHttps: json['ankiConnectUseHttps'] as bool? ?? false,
-    // 持久化键名冻结成 `useAnkiConnectOnAndroid`（存量偏好键不追改）。这个
-    // 选项现在对 Android 与 iOS 同义，Dart 侧已改名 useAnkiConnectOnMobile；
-    // 改键名会让所有老装置的选择在升级后静默丢失。
-    useAnkiConnectOnMobile: json['useAnkiConnectOnAndroid'] as bool? ?? false,
-    lapisFontScalePercent: json['lapisFontScalePercent'] as int? ?? 100,
-    lapisCustomCss: json['lapisCustomCss'] as String? ?? '',
-    lapisAppliedCssSha: json['lapisAppliedCssSha'] as String?,
-    lapisMigratedBaselineSha: json['lapisMigratedBaselineSha'] as String?,
-    lapisCustomBlocks: lapisBlocksFromJson(json['lapisCustomBlocks']),
-    lapisAppliedTemplateSha: json['lapisAppliedTemplateSha'] as String?,
-    lastMediaDedupAtMs: json['lastMediaDedupAtMs'] as int?,
-    lastMediaDedupScanAtMs: json['lastMediaDedupScanAtMs'] as int?,
-    // 缺键 = 老装置升级上来：两个自动开关都默认关，升级不会凭空获得
-    // 一条会动 Anki 媒体文件的自动路径。
-    mediaDedupAutoEnabled: json['mediaDedupAutoEnabled'] as bool? ?? false,
-    mediaDedupAutoDelete: json['mediaDedupAutoDelete'] as bool? ?? false,
-    repositionSource: AnkiRepositionSource.fromName(
-      json['repositionSource'] as String?,
-    ),
-    repositionDictionaries:
-        (json['repositionDictionaries'] as List?)
-            ?.map((Object? e) => e.toString())
-            .toList() ??
-        const <String>[],
-    repositionAggregate: json['repositionAggregate'] as String? ?? 'harmonic',
-    repositionRareFirst: json['repositionRareFirst'] as bool? ?? false,
-    // 缺键 = 老装置升级上来：自动重排默认关，升级不会凭空获得
-    // 一条会动 Anki 新卡队列位置的自动路径。
-    autoRepositionEnabled: json['autoRepositionEnabled'] as bool? ?? false,
-    // 缺键 = 老装置：制卡照旧直接送 Anki。
-    batchMiningEnabled: json['batchMiningEnabled'] as bool? ?? false,
-    // 缺键 = 一律关：连不上 Anki 时照旧报失败，不再静默攒进待发队列。
-    queueUndeliveredMinesEnabled:
-        json['queueUndeliveredMinesEnabled'] as bool? ?? false,
-    useAnkiSyncClient: json['useAnkiSyncClient'] as bool? ?? false,
-    // 缺键 = 老装置：启动 Fushi 不会凭空多拉起一个程序。
-    autoLaunchAnkiDesktop: json['autoLaunchAnkiDesktop'] as bool? ?? false,
-    ankiDesktopExecutable: json['ankiDesktopExecutable'] as String? ?? '',
-  );
+  factory AnkiSettings._fromJson(Map<String, dynamic> json) {
+    final List<AnkiDeck> decks = <AnkiDeck>[
+      for (final Object? e in json['availableDecks'] as List? ?? const [])
+        AnkiDeck.fromJson(e! as Map<String, dynamic>),
+    ];
+    final List<AnkiNoteType> noteTypes = <AnkiNoteType>[
+      for (final Object? e in json['availableNoteTypes'] as List? ?? const [])
+        AnkiNoteType.fromJson(e! as Map<String, dynamic>),
+    ];
+    return AnkiSettings(
+      selectedDeckId: _reconcileSelectedId(
+        json['selectedDeckId'] as int?,
+        json['selectedDeckName'] as String?,
+        [for (final AnkiDeck d in decks) (id: d.id, name: d.name)],
+      ),
+      selectedDeckName: json['selectedDeckName'] as String?,
+      selectedNoteTypeId: _reconcileSelectedId(
+        json['selectedNoteTypeId'] as int?,
+        json['selectedNoteTypeName'] as String?,
+        [for (final AnkiNoteType t in noteTypes) (id: t.id, name: t.name)],
+      ),
+      selectedNoteTypeName: json['selectedNoteTypeName'] as String?,
+      availableDecks: decks,
+      availableNoteTypes: noteTypes,
+      fieldMappings: Map<String, String>.from(
+        json['fieldMappings'] as Map? ?? {},
+      ),
+      tags: json['tags'] as String? ?? '',
+      globalTags: json['globalTags'] as String? ?? '',
+      tagIncludeHibiki: json['tagIncludeHibiki'] as bool? ?? true,
+      tagIncludeCategory: json['tagIncludeCategory'] as bool? ?? true,
+      tagNestTitleUnderCategory:
+          json['tagNestTitleUnderCategory'] as bool? ?? false,
+      includeWorkTags: json['includeWorkTags'] as bool? ?? false,
+      allowDupes: json['allowDupes'] as bool? ?? false,
+      compactGlossaries: json['compactGlossaries'] as bool? ?? false,
+      cardType: CardType.tryParse(json['cardType'] as String?),
+      embedMedia: json['embedMedia'] as bool? ?? true,
+      overwriteScope: ankiOverwriteScopeFromName(
+        json['overwriteScope'] as String?,
+      ),
+      overwriteFieldsByNoteType: overwriteFieldsByNoteTypeFromJson(
+        json['overwriteFieldsByNoteType'],
+      ),
+      appendContextNoteTypes: appendContextNoteTypesFromJson(
+        json['appendContextNoteTypes'],
+      ),
+      duplicateScope: ankiDuplicateScopeFromName(
+        json['duplicateScope'] as String?,
+      ),
+      ankiConnectHost: json['ankiConnectHost'] as String? ?? 'localhost',
+      ankiConnectPort: json['ankiConnectPort'] as int? ?? 8765,
+      ankiConnectApiKey: json['ankiConnectApiKey'] as String? ?? '',
+      ankiConnectUseHttps: json['ankiConnectUseHttps'] as bool? ?? false,
+      // 持久化键名冻结成 `useAnkiConnectOnAndroid`（存量偏好键不追改）。这个
+      // 选项现在对 Android 与 iOS 同义，Dart 侧已改名 useAnkiConnectOnMobile；
+      // 改键名会让所有老装置的选择在升级后静默丢失。
+      useAnkiConnectOnMobile: json['useAnkiConnectOnAndroid'] as bool? ?? false,
+      lapisFontScalePercent: json['lapisFontScalePercent'] as int? ?? 100,
+      lapisCustomCss: json['lapisCustomCss'] as String? ?? '',
+      lapisAppliedCssSha: json['lapisAppliedCssSha'] as String?,
+      lapisMigratedBaselineSha: json['lapisMigratedBaselineSha'] as String?,
+      lapisCustomBlocks: lapisBlocksFromJson(json['lapisCustomBlocks']),
+      lapisAppliedTemplateSha: json['lapisAppliedTemplateSha'] as String?,
+      lastMediaDedupAtMs: json['lastMediaDedupAtMs'] as int?,
+      lastMediaDedupScanAtMs: json['lastMediaDedupScanAtMs'] as int?,
+      // 缺键 = 老装置升级上来：两个自动开关都默认关，升级不会凭空获得
+      // 一条会动 Anki 媒体文件的自动路径。
+      mediaDedupAutoEnabled: json['mediaDedupAutoEnabled'] as bool? ?? false,
+      mediaDedupAutoDelete: json['mediaDedupAutoDelete'] as bool? ?? false,
+      repositionSource: AnkiRepositionSource.fromName(
+        json['repositionSource'] as String?,
+      ),
+      repositionDictionaries:
+          (json['repositionDictionaries'] as List?)
+              ?.map((Object? e) => e.toString())
+              .toList() ??
+          const <String>[],
+      repositionAggregate: json['repositionAggregate'] as String? ?? 'harmonic',
+      repositionRareFirst: json['repositionRareFirst'] as bool? ?? false,
+      // 缺键 = 老装置升级上来：自动重排默认关，升级不会凭空获得
+      // 一条会动 Anki 新卡队列位置的自动路径。
+      autoRepositionEnabled: json['autoRepositionEnabled'] as bool? ?? false,
+      // 缺键 = 老装置：制卡照旧直接送 Anki。
+      batchMiningEnabled: json['batchMiningEnabled'] as bool? ?? false,
+      // 缺键 = 一律关：连不上 Anki 时照旧报失败，不再静默攒进待发队列。
+      queueUndeliveredMinesEnabled:
+          json['queueUndeliveredMinesEnabled'] as bool? ?? false,
+      useAnkiSyncClient: json['useAnkiSyncClient'] as bool? ?? false,
+      // 缺键 = 老装置：启动 Fushi 不会凭空多拉起一个程序。
+      autoLaunchAnkiDesktop: json['autoLaunchAnkiDesktop'] as bool? ?? false,
+      ankiDesktopExecutable: json['ankiDesktopExecutable'] as String? ?? '',
+    );
+  }
   final int? selectedDeckId;
   final String? selectedDeckName;
   final int? selectedNoteTypeId;
@@ -1214,7 +1255,11 @@ enum AnkiMiningSource {
 /// wire 形状见 [toJson]。某条流没开、没有字幕或窗内没有重叠 cue 时对应字段为 null，
 /// 渲染成空串。
 class SubtitleTrackTexts {
-  const SubtitleTrackTexts({this.primary, this.secondary});
+  const SubtitleTrackTexts({
+    this.primary,
+    this.secondary,
+    this.cues = const <SubtitleCueTiming>[],
+  });
 
   /// 主字幕流（字幕设置里的「主字幕」）在制卡句时间窗内的原文。
   final String? primary;
@@ -1222,24 +1267,47 @@ class SubtitleTrackTexts {
   /// 副字幕流在制卡句时间窗内的原文。
   final String? secondary;
 
-  /// 两条都没有内容：调用方据此不带这份载体（wire 上整键省略）。
+  /// 制卡句附近（时间窗前后各放宽一段）每一句字幕的起止，按出现顺序，供
+  /// `{subtitle-timings}` 用。取的是主字幕流，没有主字幕才取副字幕流。
+  ///
+  /// 比片段宽是有意的：取字幕时最终片段区间还没定（首尾留白、「高级制卡」挪过的起止）。
+  /// 制卡引擎定下区间后用 [AnkiHandlebarRenderer.encodeSubtitleTimings] 裁进片段、换成相对
+  /// 秒数写进 [AnkiMiningContext.subtitleTimings]，之后的载体（转发 / 暂存 / 草稿）不再带它。
+  final List<SubtitleCueTiming> cues;
+
+  /// 什么都没有：调用方据此不带这份载体（wire 上整键省略）。
   bool get isEmpty =>
-      (primary?.isEmpty ?? true) && (secondary?.isEmpty ?? true);
+      (primary?.isEmpty ?? true) &&
+      (secondary?.isEmpty ?? true) &&
+      cues.isEmpty;
+
+  /// 只留两侧原文；都没有内容时回 null。
+  SubtitleTrackTexts? get withoutCues =>
+      ofStored(primary: primary, secondary: secondary);
 
   /// wire 形状（转发 payload / 暂存 meta / 回看草稿共用）：`{"primary": ..., "secondary": ...}`，
-  /// 空的一侧省略。
-  Map<String, String> toJson() => <String, String>{
+  /// 空的一侧省略；有逐句时间时加 `"cues": [{text, startMs, endMs}]`（播放器轴毫秒）。
+  Map<String, Object> toJson() => <String, Object>{
     if (primary case final String p when p.isNotEmpty) 'primary': p,
     if (secondary case final String s when s.isNotEmpty) 'secondary': s,
+    if (cues.isNotEmpty)
+      'cues': <Map<String, Object>>[
+        for (final SubtitleCueTiming cue in cues) cue.toJson(),
+      ],
   };
 
   /// 从持久化的两列（网页档队列 `web_mine_queue`、收藏句 / 收藏词的 `primary_subtitle` /
   /// `secondary_subtitle`）还原：空串当没有，两侧都没有内容时回 null（v187 之前的存量行）。
   /// 各表的读取点都经它，不各拼一份。
-  static SubtitleTrackTexts? ofStored({String? primary, String? secondary}) {
+  static SubtitleTrackTexts? ofStored({
+    String? primary,
+    String? secondary,
+    List<SubtitleCueTiming> cues = const <SubtitleCueTiming>[],
+  }) {
     final SubtitleTrackTexts texts = SubtitleTrackTexts(
       primary: primary == null || primary.isEmpty ? null : primary,
       secondary: secondary == null || secondary.isEmpty ? null : secondary,
+      cues: cues,
     );
     return texts.isEmpty ? null : texts;
   }
@@ -1249,26 +1317,89 @@ class SubtitleTrackTexts {
     if (json is! Map) return null;
     final Object? primary = json['primary'];
     final Object? secondary = json['secondary'];
-    final SubtitleTrackTexts texts = SubtitleTrackTexts(
-      primary: primary is String && primary.isNotEmpty ? primary : null,
-      secondary: secondary is String && secondary.isNotEmpty ? secondary : null,
+    return ofStored(
+      primary: primary is String ? primary : null,
+      secondary: secondary is String ? secondary : null,
+      cues: SubtitleCueTiming.listFromJson(json['cues']),
     );
-    return texts.isEmpty ? null : texts;
   }
 
   @override
   bool operator ==(Object other) =>
       other is SubtitleTrackTexts &&
       other.primary == primary &&
-      other.secondary == secondary;
+      other.secondary == secondary &&
+      other.cues.length == cues.length &&
+      Iterable<int>.generate(
+        cues.length,
+      ).every((int i) => other.cues[i] == cues[i]);
 
   @override
-  int get hashCode => Object.hash(primary, secondary);
+  int get hashCode => Object.hash(primary, secondary, Object.hashAll(cues));
 
   @override
   String toString() =>
-      'SubtitleTrackTexts(primary: $primary, secondary: $secondary)';
+      'SubtitleTrackTexts(primary: $primary, secondary: $secondary, '
+      'cues: $cues)';
 }
+
+/// 一句字幕在**播放器轴**上的起止（毫秒，已计入字幕延迟）。[SubtitleTrackTexts.cues] 的元素。
+class SubtitleCueTiming {
+  const SubtitleCueTiming({
+    required this.text,
+    required this.startMs,
+    required this.endMs,
+  });
+
+  final String text;
+  final int startMs;
+  final int endMs;
+
+  Map<String, Object> toJson() => <String, Object>{
+    'text': text,
+    'startMs': startMs,
+    'endMs': endMs,
+  };
+
+  /// [toJson] 的列表版的逆：不是列表回空表，坏条目（缺文本 / 时刻、区间非正）跳过。
+  static List<SubtitleCueTiming> listFromJson(Object? json) =>
+      <SubtitleCueTiming>[
+        if (json is List)
+          for (final Object? e in json)
+            if (e is Map)
+              if ((e['text'], e['startMs'], e['endMs']) case (
+                final String text,
+                final num start,
+                final num end,
+              ) when text.trim().isNotEmpty && end > start)
+                SubtitleCueTiming(
+                  text: text,
+                  startMs: start.round(),
+                  endMs: end.round(),
+                ),
+      ];
+
+  @override
+  bool operator ==(Object other) =>
+      other is SubtitleCueTiming &&
+      other.text == text &&
+      other.startMs == startMs &&
+      other.endMs == endMs;
+
+  @override
+  int get hashCode => Object.hash(text, startMs, endMs);
+
+  @override
+  String toString() => 'SubtitleCueTiming($startMs-$endMs $text)';
+}
+
+/// 「卡图要遮住」的 Anki 标签：Lapis 与 Fushi 卡片模板都把标签写进图片容器的 class，
+/// 样式表按 `.NSFW` 打模糊。字面量必须与样式表一致。
+const String kAnkiNsfwTag = 'NSFW';
+
+/// 笔记标签里有没有 [kAnkiNsfwTag]（Anki 标签不分大小写）。
+bool ankiTagsMarkNsfw(Iterable<String> tags) =>
+    tags.any((String tag) => tag.toUpperCase() == kAnkiNsfwTag);
 
 class AnkiMiningContext {
   const AnkiMiningContext({
@@ -1279,6 +1410,7 @@ class AnkiMiningContext {
     this.subtitleTracks,
     this.documentTitle,
     this.coverPath,
+    this.nsfwCover = false,
     this.sentenceAudioPath,
     this.originalSentenceAudioMissed = false,
     this.synchronizedVideo = false,
@@ -1290,6 +1422,7 @@ class AnkiMiningContext {
     this.charPositionText,
     this.clipStartMs,
     this.clipEndMs,
+    this.subtitleTimings = '',
     this.sourceLink,
     this.sourceUrl,
   });
@@ -1305,6 +1438,10 @@ class AnkiMiningContext {
   final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
   final String? coverPath;
+
+  /// 卡图来自 NSFW 作品、卡面上要默认遮住：落卡时追加 [kAnkiNsfwTag] 标签，卡片模板按它
+  /// 打模糊、点按看原图。卡里存的始终是原图。
+  final bool nsfwCover;
   final String? sentenceAudioPath;
 
   /// 来源本来有这句的原声（挂了有声书、漫画有声成品、正在捕获的应用声音），但这次没取到。
@@ -1372,6 +1509,11 @@ class AnkiMiningContext {
   final int? clipStartMs;
   final int? clipEndMs;
 
+  /// `{subtitle-timings}` 的成品值：片段内逐句字幕的 `[{"text","start","end"}]` JSON（秒，
+  /// 相对导出片段开头），由制卡引擎在片段区间定下后算好
+  /// （[AnkiHandlebarRenderer.encodeSubtitleTimings]）。没有字幕时间的来源为空串。
+  final String subtitleTimings;
+
   /// Portable card origin; survives media upload and backend forwarding.
   final CardSourceLink? sourceLink;
 
@@ -1392,6 +1534,7 @@ class AnkiMiningContext {
     subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverPath,
+    nsfwCover: nsfwCover,
     sentenceAudioPath: sentenceAudioPath,
     originalSentenceAudioMissed: originalSentenceAudioMissed,
     synchronizedVideo: synchronizedVideo,
@@ -1403,6 +1546,7 @@ class AnkiMiningContext {
     charPositionText: charPositionText,
     clipStartMs: clipStartMs,
     clipEndMs: clipEndMs,
+    subtitleTimings: subtitleTimings,
     sourceLink: value,
     sourceUrl: sourceUrl,
   );
@@ -1428,6 +1572,7 @@ class AnkiMiningContext {
     subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverRef,
+    nsfwCover: nsfwCover,
     sentenceAudioPath: sentenceAudioRef,
     originalSentenceAudioMissed: originalSentenceAudioMissed,
     synchronizedVideo: synchronizedVideo,
@@ -1439,6 +1584,7 @@ class AnkiMiningContext {
     charPositionText: charPositionText,
     clipStartMs: clipStartMs,
     clipEndMs: clipEndMs,
+    subtitleTimings: subtitleTimings,
     sourceLink: sourceLink,
     sourceUrl: sourceUrl,
   );
@@ -1479,6 +1625,7 @@ enum AnkiHandlebar {
   documentTitle('{document-title}'),
   sourceLink('{source-link}'),
   clipTimestamp('{clip-timestamp}'),
+  subtitleTimings('{subtitle-timings}'),
   cardImage('{card-image}'),
   cardVideo('{card-video}'),
   bookCover('{book-cover}', deprecatedAlias: true),
@@ -1624,6 +1771,8 @@ class AnkiHandlebarRenderer {
         return renderSourceLink(context);
       case AnkiHandlebar.clipTimestamp:
         return formatClipTimestamp(context.clipStartMs, context.clipEndMs);
+      case AnkiHandlebar.subtitleTimings:
+        return context.subtitleTimings;
       // {card-image} 是通用图片键（书籍封面 / 视频 GIF 共用，语义中性、名副其实）：
       // 阅读器场景 coverPath 是书籍封面，视频场景 coverPath 是 GIF/降级帧（见 video
       // lookup_mining）。这是 Lapis Picture 字段的默认映射（TODO-1298）。
@@ -1737,6 +1886,37 @@ class AnkiHandlebarRenderer {
     if (startMs == null || endMs == null) return '';
     if (endMs <= startMs) return '';
     return '${_clipClockToken(startMs)} - ${_clipClockToken(endMs)}';
+  }
+
+  /// [cues]（播放器轴毫秒）→ `{subtitle-timings}` 的 JSON：`[{"text","start","end"}]`，`start` /
+  /// `end` 是相对片段开头的秒数（毫秒精度），裁到片段 `[clipStartMs, clipEndMs)` 内；完全落在
+  /// 片段外的句子不写。片段区间非正或一句都没有时是空串。
+  ///
+  /// 文本里的 `<` `>` `&` 写成 `\u003c` 这类 JSON 转义：字段值是 HTML，这样无论模板把它放进
+  /// 标签内容还是 `<script>`，原样 `JSON.parse` 都得到原文，不会被当成标签。
+  static String encodeSubtitleTimings(
+    List<SubtitleCueTiming> cues, {
+    required int clipStartMs,
+    required int clipEndMs,
+  }) {
+    final List<Map<String, Object>> lines = <Map<String, Object>>[
+      for (final SubtitleCueTiming cue in cues)
+        if ((
+              cue.startMs > clipStartMs ? cue.startMs : clipStartMs,
+              cue.endMs < clipEndMs ? cue.endMs : clipEndMs,
+            )
+            case (final int start, final int end) when end > start)
+          <String, Object>{
+            'text': cue.text,
+            'start': (start - clipStartMs) / 1000,
+            'end': (end - clipStartMs) / 1000,
+          },
+    ];
+    if (lines.isEmpty) return '';
+    return jsonEncode(lines)
+        .replaceAll('<', r'\u003c')
+        .replaceAll('>', r'\u003e')
+        .replaceAll('&', r'\u0026');
   }
 
   /// 毫秒偏移 → `HH:MM:SS`（截断到秒；负值钳到 0）。

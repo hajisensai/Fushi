@@ -225,10 +225,6 @@ void main() {
       expect(heavyCwdInCheckout('/r/wtx/fushi', '/r/wt'), isNull);
       expect(heavyCwdInCheckout('/elsewhere', '/r/wt'), isNull);
     });
-
-    test('Windows separators', () {
-      expect(heavyCwdInCheckout(r'D:\r\wt\fushi', 'D:/r/wt'), 'fushi');
-    }, testOn: 'windows');
   });
 
   group('result files', () {

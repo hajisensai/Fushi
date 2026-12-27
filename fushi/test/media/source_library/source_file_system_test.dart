@@ -13,9 +13,17 @@
 
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:path/path.dart' as p;
+
+FushiDatabase _testDb() {
+  final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+  addTearDown(db.close);
+  return db;
+}
 
 void main() {
   group('LocalSourceFileSystem', () {
@@ -181,6 +189,7 @@ void main() {
           username: 'u',
           password: 'p',
         ),
+        db: _testDb(),
       );
       expect(fs.isLocal, isFalse);
       expect(fs.config.isSftp, isTrue);
@@ -201,7 +210,10 @@ void main() {
         expect(dav.username, 'reader');
         expect(dav.password, 'pw');
 
-        final NetworkSourceFileSystem fs = NetworkSourceFileSystem(dav);
+        final NetworkSourceFileSystem fs = NetworkSourceFileSystem(
+          dav,
+          db: _testDb(),
+        );
         expect(fs.isLocal, isFalse);
         expect(fs.config.isWebDav, isTrue);
       },
@@ -221,6 +233,7 @@ void main() {
             username: 'u',
             password: 'p',
           ),
+          db: _testDb(),
         );
         expect(local, isA<SourceFileSystem>());
         expect(network, isA<SourceFileSystem>());

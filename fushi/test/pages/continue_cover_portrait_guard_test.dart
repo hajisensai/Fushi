@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-1299 守卫：竖版海报封面在「继续 / 继续观看 / 合集详情」三处消费端必须
@@ -24,6 +25,7 @@ void main() {
 
   test('首页「继续」卡：视频/游戏/远端封面走 PortraitCoverImage，横竖跟着图走', () {
     final String source = File(dashboardPath).readAsStringSync();
+    final DartSource dashboardAst = DartSource.library(dashboardPath);
     expect(
       source,
       isNot(contains('_kContinueVideoCoverWidth')),
@@ -35,11 +37,8 @@ void main() {
     // （`PortraitCoverImage`，横槽 / 竖槽由探测出的真实宽高比决定）；远端书封面仍是
     // 独立渲染点 `_remoteCover`。守卫分两段：渲染点必须接组件，委托点必须真的委托
     // 过去——否则「某处自己又写一个裸 Image」会绕过守卫。
-    for (final String fn in <String>[
-      'Widget _coverImage(',
-      'Widget _remoteCover(',
-    ]) {
-      final String body = _stripLineComments(_functionSource(source, fn));
+    for (final String fn in <String>['_coverImage', '_remoteCover']) {
+      final String body = dashboardAst.bodyCode(fn);
       expect(
         body,
         contains('PortraitCoverImage('),
@@ -52,10 +51,10 @@ void main() {
       );
     }
     for (final (String fn, String delegate) in <(String, String)>[
-      ('Widget _localCover(', '_coverImage('),
-      ('Widget _gameCover(', '_localCover('),
+      ('_localCover', '_coverImage('),
+      ('_gameCover', '_localCover('),
     ]) {
-      final String body = _stripLineComments(_functionSource(source, fn));
+      final String body = dashboardAst.bodyCode(fn);
       expect(
         body,
         contains(delegate),
@@ -81,14 +80,10 @@ void main() {
     // ec348e9444（NSFW 封面模糊）起 `_continueCover` 只是 `MediaNsfwCover` 外壳，
     // 封面分流本体在 `_continueCoverInner`：外壳必须委托本体、且不得自己构造
     // Image，本体再接受下面的同一组断言。
-    final String coverShell = _stripLineComments(
-      _functionSource(source, 'Widget _continueCover('),
-    );
+    final String coverShell = dashboardAst.bodyCode('_continueCover');
     expect(coverShell, contains('child: _continueCoverInner('));
     expect(containsIdentifierCall(coverShell, 'Image'), isFalse);
-    final String cover = _stripLineComments(
-      _functionSource(source, 'Widget _continueCoverInner('),
-    );
+    final String cover = dashboardAst.bodyCode('_continueCoverInner');
     expect(cover, contains('_coverImage('));
     expect(containsIdentifierCall(cover, 'Image'), isFalse);
     expect(source, contains('orientationImage: image'));
@@ -99,22 +94,18 @@ void main() {
     // 横图进竖槽由 PortraitCoverImage 垫模糊底）；首屏主卡大图走
     // LandscapeCoverImage（竖版海报回落时模糊垫底、不硬裁）。两者都不得回退到
     // 硬编码 fit 的裸 Image（旧 148×84 横槽让竖版海报两侧露灰带的祖病）。
-    final String source = File(videoHomePath).readAsStringSync();
+    final DartSource videoHomeAst = DartSource.library(videoHomePath);
     // ec348e9444（NSFW 封面模糊）起 `_buildRowMediaCard` 只是
     // `MediaNsfwCoverScope` 外壳，卡片本体在 `_buildRowMediaCardInner`：外壳必须
     // 委托本体、不得自己构造 Image，本体再接受下面的同一组断言。
-    final String rowShell = _stripLineComments(
-      _functionSource(source, 'Widget _buildRowMediaCard('),
-    );
+    final String rowShell = videoHomeAst.bodyCode('_buildRowMediaCard');
     expect(
       rowShell,
       contains('child: _buildRowMediaCardInner(spec, cardWidth)'),
       reason: '_buildRowMediaCard 只能是 NSFW 外壳，卡片本体必须委托给 Inner',
     );
     expect(containsIdentifierCall(rowShell, 'Image'), isFalse);
-    final String rowCard = _stripLineComments(
-      _functionSource(source, 'Widget _buildRowMediaCardInner('),
-    );
+    final String rowCard = videoHomeAst.bodyCode('_buildRowMediaCardInner');
     expect(
       rowCard,
       contains('PortraitCoverImage('),
@@ -135,9 +126,7 @@ void main() {
       isFalse,
       reason: '横滚行卡不得绕过槽向组件直接构造 Image',
     );
-    final String heroImage = _stripLineComments(
-      _functionSource(source, 'Widget _buildHomeHeroImage('),
-    );
+    final String heroImage = videoHomeAst.bodyCode('_buildHomeHeroImage');
     expect(
       heroImage,
       contains('LandscapeCoverImage('),
@@ -159,7 +148,7 @@ void main() {
     // 集缩略图的视觉已随共享布局（本地系列 + 媒体服务器详情页同一套）搬到
     // `collectionEpisodeThumb`；页面只负责把该集自己的封面 provider 喂进去。
     // 两段各锁一半：页面必须调共享函数，共享函数必须走 PortraitCoverImage 横槽。
-    final String page = _stripLineComments(
+    final String page = maskComments(
       File(collectionDetailPath).readAsStringSync(),
     );
     expect(
@@ -169,14 +158,10 @@ void main() {
       isTrue,
       reason: '本地详情页集缩略图必须消费共享 collectionEpisodeThumb，不得自己再画',
     );
-    final String layout = File(
+    final DartSource layoutAst = DartSource.library(
       'lib/src/media/collections/collection_detail_layout.dart',
-    ).readAsStringSync();
-    final int start = layout.indexOf('Widget collectionEpisodeThumb(');
-    final int end = layout.indexOf('Widget collectionEpisodeThumbPlaceholder(');
-    expect(start, isNonNegative, reason: 'missing collectionEpisodeThumb');
-    expect(end, greaterThan(start));
-    final String body = _stripLineComments(layout.substring(start, end));
+    );
+    final String body = layoutAst.bodyCode('collectionEpisodeThumb');
     expect(
       body,
       contains('PortraitCoverImage('),
@@ -196,20 +181,3 @@ void main() {
     );
   });
 }
-
-/// 截取从 [startToken] 起到下一个顶层 `  Widget xxx(` 方法定义之前的源码片段。
-String _functionSource(String source, String startToken) {
-  final int start = source.indexOf(startToken);
-  expect(start, isNonNegative, reason: 'missing $startToken');
-  final RegExp nextWidget = RegExp(r'\n  Widget [_A-Za-z0-9]+\(');
-  final RegExpMatch? next = nextWidget.firstMatch(
-    source.substring(start + startToken.length),
-  );
-  final int end = next == null
-      ? source.length
-      : start + startToken.length + next.start + 1;
-  return source.substring(start, end);
-}
-
-/// 剥掉整行注释（含行内 `//` 到行尾）：断言字面量写进注释不得让守卫假绿。
-String _stripLineComments(String source) => maskComments(source);

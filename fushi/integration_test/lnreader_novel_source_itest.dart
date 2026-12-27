@@ -8,6 +8,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/main.dart' show FushiReaderApp;
 import 'package:fushi/src/media/media_item.dart';
+import 'package:fushi/src/media/novel/online/lnreader_host_access.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
 import 'package:fushi/src/media/novel/online/lnreader_extensions_section.dart';
@@ -28,6 +32,7 @@ import 'package:fushi_audio/fushi_audio.dart' show Bookmark;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
 
 import 'helpers/library_fixture.dart';
 import 'helpers/observe_capture.dart';

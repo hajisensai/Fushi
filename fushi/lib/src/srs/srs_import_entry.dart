@@ -158,6 +158,8 @@ List<String> srsImportReportLines(SrsImportReport r) => <String>[
     t.srs_import_report_default_fsrs(preset: preset),
   for (final String preset in r.invalidParams.keys)
     t.srs_import_report_invalid_params(preset: preset),
+  for (final String deck in r.invalidDeckSettings.keys)
+    t.srs_import_report_invalid_deck_settings(deck: deck),
   // 按（原因, 笔记类型）分行：只给总数时用户看不出是哪个类型、为什么、该怎么办。
   for (final MapEntry<(String, String), int> e in _conflictCounts(
     r.conflictNotes,

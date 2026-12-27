@@ -32,6 +32,7 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -1203,13 +1204,19 @@ class _MediaDetailMoreButtonState extends State<MediaDetailMoreButton> {
   );
 
   Widget _moreButton(List<MediaDetailMenuItem> hidden) => Builder(
-    builder: (BuildContext context) => FushiIconButtonControl.filledTonal(
-      key: widget.buttonKey,
-      tooltip: widget.tooltip ?? t.common_more_actions,
-      size: ButtonSizeVariant.medium,
-      onPressed: () => unawaited(_open(context, hidden)),
-      icon: const FushiIcon(FushiIcons.moreHoriz),
-    ),
+    builder: (BuildContext context) {
+      void open() => unawaited(_open(context, hidden));
+      return FushiMenuPressHold(
+        onOpen: open,
+        child: FushiIconButtonControl.filledTonal(
+          key: widget.buttonKey,
+          tooltip: widget.tooltip ?? t.common_more_actions,
+          size: ButtonSizeVariant.medium,
+          onPressed: open,
+          icon: const FushiIcon(FushiIcons.moreHoriz),
+        ),
+      );
+    },
   );
 
   Future<void> _open(

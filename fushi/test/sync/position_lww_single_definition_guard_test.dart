@@ -37,7 +37,7 @@ import '../helpers/source_mask.dart';
 /// 允许出现戳比较的其他 LWW：相对路径（以 `fushi/` 为 cwd）→ 次数与理由。
 const Map<String, ({int count, String why})>
 _allowed = <String, ({int count, String why})>{
-  'lib/src/media/kavita/kavita_manga_sync.dart': (
+  'lib/src/media/kavita/kavita_manga_ledger.dart': (
     count: 1,
     why: 'Kavita 同步记账超上限时按记账时刻淘汰最旧的条目（排序），不是断点的合并',
   ),

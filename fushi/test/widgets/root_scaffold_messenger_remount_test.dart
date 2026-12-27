@@ -58,7 +58,7 @@ void main() {
   });
 
   test('主 MaterialApp 接上了 AppModel 的 scaffoldMessengerKey', () {
-    final String main = File('lib/main.dart').readAsStringSync();
+    final String main = File('lib/app_main.dart').readAsStringSync();
     expect(
       main,
       contains('scaffoldMessengerKey: appModel.scaffoldMessengerKey'),

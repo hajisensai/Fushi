@@ -101,6 +101,16 @@ void main() {
     expect(File(scheduler.audioPathOf(1)).existsSync(), isTrue);
   });
 
+  test('整列文件开读前就建好，合成完按下标取到的是带真实扩展名的文件', () async {
+    final List<File> files = TtsSentenceFiles(scheduler);
+    expect(files, hasLength(2));
+    expect(files[1].existsSync(), isFalse);
+    final TtsCachedAudio audio = await scheduler.ensure(1);
+    expect(files[1].path, audio.path);
+    expect(files[1].path, endsWith('.wav'));
+    expect(files[1].existsSync(), isTrue);
+  });
+
   test('range requests return exactly the requested bytes', () async {
     final TtsSentenceAudioSource source = TtsSentenceAudioSource(
       scheduler: scheduler,

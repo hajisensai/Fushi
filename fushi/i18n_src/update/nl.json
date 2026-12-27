@@ -13,6 +13,7 @@
   "update_channel_stable": "Stabiel",
   "update_check_failed": "Updatecontrole mislukt",
   "update_checking_now": "Controleren op updates…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "Verbinden…",
   "update_debug_channel": "Debug-updatekanaal",
   "update_debug_channel_warning": "Builds van het debug-kanaal kunnen instabiel zijn. Gebruik op eigen risico.",

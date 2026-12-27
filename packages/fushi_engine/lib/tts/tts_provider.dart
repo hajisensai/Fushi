@@ -20,6 +20,7 @@ class TtsParamSpec {
     this.choices = const <String>[],
     this.affectsAudio = true,
     this.allowsCustomValue = false,
+    this.execTarget = false,
   });
 
   final String key;
@@ -37,6 +38,11 @@ class TtsParamSpec {
   /// [TtsParamKind.voice] 的选择列表之外还能手填一个 id：服务端的声音库太大、
   /// 列不全（Fish Audio 公共声音库、ElevenLabs 共享声音），用户从网页复制 id 来用。
   final bool allowsCustomValue;
+
+  /// 值是 app 合成时会启动的程序（VOICEPEAK 的位置）：换掉它等于换掉那个程序，所以只许
+  /// 用户自己改，AI 助手经控制通道写不进（同一约束在操作参数侧是 `OpParamRole.execTarget`、
+  /// 在设置行侧是 `SettingsTextItem.execTarget`）。
+  final bool execTarget;
 }
 
 /// 宿主注入：出站 HTTP 与诊断日志。默认走全应用代理装配点。

@@ -16,11 +16,17 @@ void main() {
     File('lib/src/pages/implementations/home_page.dart').readAsStringSync(),
   );
 
+  final String launcher = compactCode(
+    File(
+      'lib/src/media/video/acquisition/ai_video_acquisition_launcher.dart',
+    ).readAsStringSync(),
+  );
+
   String bodyOf(String signature) {
-    final int start = home.indexOf(signature);
+    final int start = launcher.indexOf(signature);
     expect(start, isNot(-1), reason: '找不到 $signature');
-    final int end = home.indexOf('Future<', start + signature.length);
-    return home.substring(start, end == -1 ? home.length : end);
+    final int end = launcher.indexOf('Future<', start + signature.length);
+    return launcher.substring(start, end == -1 ? launcher.length : end);
   }
 
   test('BUG-2694 入口门不再因 AI 未指派 / 下载 runtime 没起而隐藏入口', () {
@@ -73,28 +79,19 @@ void main() {
   });
 
   test('BUG-2694 点击时 AI 未指派 → 推 AI 设置页，返回后重判再继续', () {
-    final String open = bodyOf(
-      'Future<void>_openAiVideoAcquisition([String?initialQuery])async{',
-    );
+    final String open = bodyOf('Future<void>open(BuildContextcontext)async{');
     expect(
       open,
       contains(
-        'if(resolveVideoAcquireAiProvider(appModelNoUpdate.prefsRepo)==null){'
-        '_showVideoDiscoveryMessage(context,t.ai_assist_no_provider);'
-        'await_pushAiSettings(context);'
+        'if(resolveVideoAcquireAiProvider(appModel.prefsRepo)==null){'
+        '_launch.showMessage(context,t.ai_assist_no_provider);'
+        'awaitpushAiSettingsPage(context);'
         'if(!context.mounted||'
-        'resolveVideoAcquireAiProvider(appModelNoUpdate.prefsRepo)==null){'
+        'resolveVideoAcquireAiProvider(appModel.prefsRepo)==null){'
         'return;}}',
       ),
     );
-    // 路由本体抽到 ai_settings_route.dart（「AI 下载」三域共用），首页只委托。
-    expect(
-      home,
-      contains(
-        'Future<void>_pushAiSettings(BuildContextcontext)=>'
-        'pushAiSettingsPage(context);',
-      ),
-    );
+    // 路由本体在 ai_settings_route.dart（「AI 下载」三域共用）。
     expect(
       compactCode(
         File(
@@ -102,7 +99,7 @@ void main() {
         ).readAsStringSync(),
       ),
       contains('SettingsDetailPage(destination:buildAiDestination())'),
-      reason: '_pushAiSettings 必须落到「设置 › AI」目的地。',
+      reason: 'pushAiSettingsPage 必须落到「设置 › AI」目的地。',
     );
   });
 }

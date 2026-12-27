@@ -993,6 +993,10 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                     InPlaceStep::NoteLanguages => {
                         changed |= Index::new(t, col).fill_note_languages()?;
                     }
+                    // 类型不符的值按没写过（BUG-6473）：只重算以前因此当作不在的笔记、笔记类型的笔记。
+                    InPlaceStep::MistypedValues => {
+                        changed |= Index::new(t, col).recheck_mistyped_values()? > 0;
+                    }
                     // 统计归属在环 / 截短血统上的选法（BUG-6222）：只重算含环或可能截短的血统连通分量。
                     InPlaceStep::StatOwners => {
                         changed |= Index::new(t, col).recompute_stat_owners()? > 0;

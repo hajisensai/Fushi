@@ -14,8 +14,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show isPrivateNetworkProviderHost, isSafeExternalProviderEndpoint;
+import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 
 /// 请求/响应的 wire 协议。
 ///

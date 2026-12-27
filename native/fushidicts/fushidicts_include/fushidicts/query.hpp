@@ -193,6 +193,7 @@ class DictionaryQuery {
     const std::string* path = nullptr;
     const hash::dict_index* index = nullptr;
     const ZSTD_DDict_s* zstd_dict = nullptr;
+    bool simple = false;  // MDX / StarDict / DSL 导入的（见 is_simple_dict）
   };
   bool term_dict_ref(std::string_view name, TermDictRef& out) const;
 

@@ -35,6 +35,7 @@ import 'package:fushi/src/settings/settings_kit_core.dart'
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -2602,9 +2603,12 @@ class _SettingsChoiceMenuRowState extends State<SettingsChoiceMenuRow> {
     );
     return KeyedSubtree(
       key: _rowKey,
-      child: widget.enabled
-          ? row
-          : ExcludeFocus(child: Opacity(opacity: 0.38, child: row)),
+      child: FushiMenuPressHold(
+        onOpen: widget.enabled && widget.labels.isNotEmpty ? _openMenu : null,
+        child: widget.enabled
+            ? row
+            : ExcludeFocus(child: Opacity(opacity: 0.38, child: row)),
+      ),
     );
   }
 }
@@ -2824,12 +2828,15 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
             ),
           );
     final bool hasFocusRoot = FushiFocusRoot.maybeControllerOf(context) != null;
-    Widget button = FushiPlainButton(
-      onPressed: _openMenu,
-      borderRadius: FushiApplePopUpButtonFace.radiusOf(context, height),
-      fill: desktop ? FushiApplePopUpButtonFace.fillOf(context) : null,
-      semanticLabel: widget.semanticLabel,
-      child: KeyedSubtree(key: _anchorKey, child: face),
+    final Widget button = FushiMenuPressHold(
+      onOpen: widget.labels.isEmpty ? null : _openMenu,
+      child: FushiPlainButton(
+        onPressed: _openMenu,
+        borderRadius: FushiApplePopUpButtonFace.radiusOf(context, height),
+        fill: desktop ? FushiApplePopUpButtonFace.fillOf(context) : null,
+        semanticLabel: widget.semanticLabel,
+        child: KeyedSubtree(key: _anchorKey, child: face),
+      ),
     );
     if (!hasFocusRoot) return button;
     return Actions(
@@ -3340,37 +3347,40 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget
     final ThemeData theme = Theme.of(context);
     final String label = _selectedLabel ?? placeholder ?? '';
     return Builder(
-      builder: (BuildContext anchorContext) => FushiFocusable(
-        key: const ValueKey<String>('settings-picker-compact'),
-        onTap: () => _showCompactMenu(anchorContext),
-        borderRadius: const BorderRadius.all(Radius.circular(8)),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Flexible(
-                child: ConstrainedBox(
-                  // 16 内边距 + 20 箭头之外留给值文字；更窄时随父约束收缩。
-                  constraints: const BoxConstraints(
-                    maxWidth: _kCompactPickerMaxWidth - 36,
-                  ),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.primary,
+      builder: (BuildContext anchorContext) => FushiMenuPressHold(
+        onOpen: () => _showCompactMenu(anchorContext),
+        child: FushiFocusable(
+          key: const ValueKey<String>('settings-picker-compact'),
+          onTap: () => _showCompactMenu(anchorContext),
+          borderRadius: const BorderRadius.all(Radius.circular(8)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Flexible(
+                  child: ConstrainedBox(
+                    // 16 内边距 + 20 箭头之外留给值文字；更窄时随父约束收缩。
+                    constraints: const BoxConstraints(
+                      maxWidth: _kCompactPickerMaxWidth - 36,
+                    ),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.primary,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              FushiIcon(
-                FushiIcons.dropDown,
-                size: 20,
-                color: theme.colorScheme.primary,
-              ),
-            ],
+                FushiIcon(
+                  FushiIcons.dropDown,
+                  size: 20,
+                  color: theme.colorScheme.primary,
+                ),
+              ],
+            ),
           ),
         ),
       ),

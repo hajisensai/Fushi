@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/links/media_link_entries.dart';
@@ -29,7 +30,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/discovery_ai_acquire_action.dart';
 import 'package:fushi/src/media/media_source.dart';
@@ -69,7 +69,9 @@ ValueChanged<String>? mediaLinkSearchAction({
       return (String title) => unawaited(
         showAppDialog<void>(
           context: context,
-          builder: (_) => AnimeDownloadDialog(initialSearchQuery: title),
+          builder: (_) => downloadsUiFeature.required.animeDownloadDialog(
+            initialSearchQuery: title,
+          ),
         ),
       );
     case MediaLinkKind.book:

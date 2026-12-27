@@ -102,7 +102,7 @@ abstract final class SeekTargetUnwrap {
         '字幕 overlay：选择器去重键里的字幕时钟（显示），ASS 动画按 cue 取轴（ad / \move / 	 / \k 时间，5 处）',
       ),
       Allowance(
-        'fushi/lib/src/ops/ctl_online_routes.dart',
+        'fushi/lib/src/ops/ctl_playback_routes.dart',
         bestKnownSink,
         2,
         '互联播放快照（wire）与远程相对跳转的基准（播放器命令）',

@@ -402,7 +402,7 @@ void main() {
     );
 
     // 证明上一条不是因为 State 被重建、档位复位成「全部」才通过的：切回去档位
-    // 还在。没有这一步，去掉 _effectiveSeriesFilter 门控也能让上一条恒绿。
+    // 还在。没有这一步，去掉 effectiveSeriesFilter 的分区门控也能让上一条恒绿。
     await tester.pumpWidget(buildApp(VideoLibrarySection.allVideos));
     await tester.pumpAndSettle();
     expect(

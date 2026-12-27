@@ -13,7 +13,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/download/manga_download_progress_label.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
-import 'package:fushi/src/media/manga/online/mokuro_moe_volume_downloader.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -33,6 +32,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
+import 'package:fushi/src/media/manga/download/mokuro_volume_download.dart';
 
 /// mokuro.moe 目录内容体的外层可见状态快照：标题与动作按钮所需的最小事实。
 ///
@@ -326,10 +326,10 @@ class MokuroMoeCatalogViewState extends ConsumerState<MokuroMoeCatalogView> {
     });
   }
 
-  /// 一卷可能的入库身份 key（与导入侧 [MokuroMoeVolumeDownloader.volumeTitle]
-  /// 同源；旧口径起名、已在库的卷也认，见 [MokuroMoeVolumeDownloader.volumeTitleCandidates]）。
+  /// 一卷可能的入库身份 key（与导入侧 [MokuroVolumeTitles.volumeTitle]
+  /// 同源；旧口径起名、已在库的卷也认，见 [MokuroVolumeTitles.volumeTitleCandidates]）。
   Iterable<String> _volumeKeys(String volume) =>
-      MokuroMoeVolumeDownloader.volumeTitleCandidates(
+      MokuroVolumeTitles.volumeTitleCandidates(
         _series?.name ?? '',
         volume,
       ).map(sanitizeTtuFilename);

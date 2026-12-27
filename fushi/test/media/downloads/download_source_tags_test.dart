@@ -2,9 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'package:fushi/src/media/downloads/download_task_card.dart';
-import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_task_card.dart';
+import 'package:fushi/src/media/download_tasks/manga_download_tasks_section.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart'
     show kMokuroMoeDownloadRuntime;
 import 'package:fushi/src/pages/implementations/download_notice.dart';

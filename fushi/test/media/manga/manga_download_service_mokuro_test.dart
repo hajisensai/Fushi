@@ -8,6 +8,7 @@ import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_volume_downloader.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/manga/download/mokuro_volume_download.dart';
 
 /// 假下载器：`run` 回传测试受控的事件流并记录 `(系列, 卷)`；`cancel` 只计数；
 /// `discardStaging` 只记录 `(系列, 卷)`，不碰真实临时目录。

@@ -14,7 +14,9 @@
     "fushi/android/app/build.gradle = a prebuilt .so under native/<crate>/prebuilt/android that gradle packages from jniLibs",
     "and checks before merging; any other owner is the file that compiles it from source inside the gradle build (nothing",
     "to prepare; gradle verifies it reached the merged native libs). platforms.ios.via = linked into that",
-    "aggregate library (always; members with an abi_symbol are checked before compiling). server = ships in the headless",
+    "aggregate library (always; members with an abi_symbol are checked before compiling); platforms.ios.without = parts of the",
+    "binding package's lib/ whose native half the member is linked without (cargo features off, App Store: docs/agent/ios-store-split.md);",
+    "`abi-verify --platform ios` fails when the artifact lacks any other symbol or still exports one of these. server = ships in the headless",
     "fushi_server bundle (required there); server_helper = a helper executable (not a library) the server bundle ships",
     "next to its executable (bundle/bin, built by build.linux). Both feed the server CI path filter (server_path_filter.py). test_features / id_audit reach the build_* scripts as <CRATE>_FEATURES /",
     "<CRATE>_ID_AUDIT_VARIANT (tool/native_crates.py build-env; `check` verifies the scripts read exactly those).",
@@ -46,7 +48,7 @@
         "linux": { "artifact": "libfushi_compute.so", "required": "always", "bundled_by": "app" },
         "macos": { "artifact": "libfushi_compute.dylib", "required": "always", "bundled_by": "app" },
         "android": { "artifact": "libfushi_compute.so", "required": "always", "bundled_by": "fushi/android/app/build.gradle" },
-        "ios": { "via": "fushi_ios_umbrella", "required": "always" }
+        "ios": { "via": "fushi_ios_umbrella", "required": "always", "without": ["aacs.dart", "torrent_metainfo.dart"] }
       }
     },
     {
@@ -131,7 +133,7 @@
         "linux": { "artifact": "libfushi_music.so", "required": "always", "bundled_by": "app" },
         "macos": { "artifact": "libfushi_music.dylib", "required": "always", "bundled_by": "app" },
         "android": { "artifact": "libfushi_music.so", "required": "always", "bundled_by": "fushi/android/app/build.gradle" },
-        "ios": { "via": "fushi_ios_umbrella", "required": "always" }
+        "ios": { "via": "fushi_ios_umbrella", "required": "always", "without": ["src/plugin"] }
       }
     },
     {

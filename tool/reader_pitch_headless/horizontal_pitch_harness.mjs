@@ -37,7 +37,7 @@ function buildHtml({ viewportWidth, marginPx, gapPx, fontPx }) {
   //   => clientWidth = round(padding-box width) loses the fraction.
   // - column-width = content-box = padding-box - 2*marginPx (sub-pixel via
   //   getComputedStyle().columnWidth) stays exact.
-  const lots = '日本語のテキスト。'.repeat(6000); // enough to make many columns
+  const lots = '日本語のテキスト。'.repeat(6000); // MEASURE_EXPR adds more where the fonts are narrow
   return `<!doctype html><html><head><meta charset="utf-8">
 <style>
   html, body { margin:0; padding:0; }
@@ -137,6 +137,13 @@ const MEASURE_EXPR = `
   // Disable scrolling effects: read at scrollLeft 0 so client rects are in
   // document column space directly.
   el.scrollLeft = 0;
+  // How many columns a fixed amount of text fills depends on the fonts the
+  // machine has (without a CJK font the substitute glyphs are narrower, and the
+  // text ended before column 40), so add text until column 40 exists.
+  var enough = pl + 42 * (newContentBox + gap);
+  for (var added = 0; el.scrollWidth < enough && added < 40; added++){
+    el.appendChild(document.createTextNode('日本語のテキスト。'.repeat(2000)));
+  }
   var col0Left = firstGlyphLeftInColumn(0);
   var col40Left = firstGlyphLeftInColumn(40);
   var measuredPitch = (col0Left !== null && col40Left !== null)

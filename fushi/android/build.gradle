@@ -1,4 +1,5 @@
 apply from: 'gradle/flutter_engine_repositories.gradle'
+apply from: 'gradle/flutter_engine_patched.gradle'
 
 allprojects {
     repositories {

@@ -17,6 +17,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show NativeLibraryUnavailableError;
 import 'package:fushi_core/fushi_core.dart' show kFushiDbSchemaVersion;
 import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,6 +33,7 @@ import 'package:fushi/src/utils/misc/flatpak_updater.dart'
     show describeManagedInstallFailure;
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi_engine/updates/release_model.dart';
+import 'package:fushi_engine/updates/update_manifest_signature.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart'
     show DownloadResumeOutcome;
 import 'package:fushi/src/utils/misc/update_handoff.dart';

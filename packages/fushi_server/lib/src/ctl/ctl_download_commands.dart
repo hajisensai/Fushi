@@ -92,10 +92,8 @@ Future<ExitCode> runCtlDownloadAdd(
   CtlTorrentFetcher? fetch,
 }) async {
   final ArgResults command = ctx.args;
-  final List<String> args = ctx.rest;
   final String? magnet =
-      _nonEmpty(command['magnet'] as String?) ??
-      (args.isEmpty ? null : args.first);
+      _nonEmpty(command['magnet'] as String?) ?? ctx.optionalPositional(0);
   final String? torrent = _nonEmpty(command['torrent'] as String?);
   final List<String> patterns = command['select'] as List<String>;
   final List<String> indexTexts = command['index'] as List<String>;
@@ -105,6 +103,8 @@ Future<ExitCode> runCtlDownloadAdd(
       tr('请指定磁链或 .torrent 文件', 'Specify either a magnet or a .torrent file'),
     );
   }
+  // 只列文件不连接，走不到分发处的那次检查。
+  ctx.rejectUnread();
   if (torrent == null &&
       (listFiles || patterns.isNotEmpty || indexTexts.isNotEmpty)) {
     return io.fail(
@@ -150,7 +150,7 @@ Future<ExitCode> runCtlDownloadAdd(
         kExitUnavailable,
         tr(
           '下载 .torrent 超时: $torrent',
-          'Timed io.out downloading .torrent: $torrent',
+          'Timed out downloading .torrent: $torrent',
         ),
       );
     }

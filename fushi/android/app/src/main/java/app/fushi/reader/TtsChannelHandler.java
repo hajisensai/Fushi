@@ -128,12 +128,6 @@ public class TtsChannelHandler implements FushiEngineChannels.TtsMethodHandler {
     }
 
     @Override
-    public void ttsListLocalAudioSources(
-            @NonNull MethodCall call, @NonNull MethodChannel.Result result) {
-        handleListLocalAudioSources(call, result);
-    }
-
-    @Override
     public void ttsExtractLocalAudio(
             @NonNull MethodCall call, @NonNull MethodChannel.Result result) {
         handleExtractLocalAudio(call, result);
@@ -366,18 +360,12 @@ public class TtsChannelHandler implements FushiEngineChannels.TtsMethodHandler {
                         // 读写开法——功能永远不比改前差。
                         SQLiteDatabase db;
                         try {
-                            db = SQLiteDatabase.openDatabase(
-                                dbPath, null,
-                                SQLiteDatabase.OPEN_READONLY
-                                    | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+                            db = openAudioDb(dbPath, SQLiteDatabase.OPEN_READONLY);
                         } catch (Exception readOnlyFailure) {
                             android.util.Log.w("fushi-audio",
                                 "read-only open failed, falling back to rw: " + dbPath,
                                 readOnlyFailure);
-                            db = SQLiteDatabase.openDatabase(
-                                dbPath, null,
-                                SQLiteDatabase.OPEN_READWRITE
-                                    | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+                            db = openAudioDb(dbPath, SQLiteDatabase.OPEN_READWRITE);
                             db.enableWriteAheadLogging();
                         }
                         localAudioDbs.set(slot, db);
@@ -396,6 +384,18 @@ public class TtsChannelHandler implements FushiEngineChannels.TtsMethodHandler {
                 mainHandler.post(() -> result.success(true));
             }
         });
+    }
+
+    /**
+     * 打开发音库的唯一入口。系统缺省的 DatabaseErrorHandler 遇到损坏会**删掉库文件**；这里开的
+     * 是用户的库（引用模式下就是用户的原始 android.db），坏了要留着、由来源列表提示用户重新选择
+     * （BUG-6481）。
+     */
+    private static SQLiteDatabase openAudioDb(String dbPath, int mode) {
+        return SQLiteDatabase.openDatabase(
+            dbPath, null, mode | SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+            corrupted -> android.util.Log.e("fushi-audio",
+                "audio DB is damaged, keeping the file: " + dbPath));
     }
 
     /** 查询路径需要的两条索引：表名 + 列（顺序即索引列序）。 */
@@ -419,9 +419,7 @@ public class TtsChannelHandler implements FushiEngineChannels.TtsMethodHandler {
         SQLiteDatabase probe = null;
         List<String[]> missing = new ArrayList<>();
         try {
-            probe = SQLiteDatabase.openDatabase(
-                dbPath, null,
-                SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+            probe = openAudioDb(dbPath, SQLiteDatabase.OPEN_READONLY);
             for (String[] spec : QUERY_INDEX_SPECS) {
                 String[] columns = new String[spec.length - 2];
                 System.arraycopy(spec, 2, columns, 0, columns.length);
@@ -445,9 +443,7 @@ public class TtsChannelHandler implements FushiEngineChannels.TtsMethodHandler {
 
         SQLiteDatabase writable = null;
         try {
-            writable = SQLiteDatabase.openDatabase(
-                dbPath, null,
-                SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+            writable = openAudioDb(dbPath, SQLiteDatabase.OPEN_READWRITE);
             for (String[] spec : missing) {
                 StringBuilder columns = new StringBuilder();
                 for (int i = 2; i < spec.length; i++) {
@@ -719,42 +715,6 @@ public class TtsChannelHandler implements FushiEngineChannels.TtsMethodHandler {
             }
         } while (cursor.moveToNext());
         return best;
-    }
-
-    /// 枚举一个本地音频库内全部子来源（SELECT DISTINCT source）。
-    /// 用独立 read-only 连接，避开与播放查询共享 db 的锁竞争 / 并发关闭。
-    private void handleListLocalAudioSources(MethodCall call, MethodChannel.Result result) {
-        String path = call.argument("path");
-        if (path == null || path.isEmpty()) {
-            result.success(new ArrayList<String>());
-            return;
-        }
-        ioExecutor.execute(() -> {
-            List<String> sources = new ArrayList<>();
-            SQLiteDatabase db = null;
-            try {
-                File f = new File(path);
-                if (f.exists()) {
-                    db = SQLiteDatabase.openDatabase(path, null,
-                        SQLiteDatabase.OPEN_READONLY
-                            | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
-                    try (Cursor c = db.rawQuery(
-                            "SELECT DISTINCT source FROM entries", null)) {
-                        while (c != null && c.moveToNext()) {
-                            String s = c.getString(0);
-                            if (s != null) sources.add(s);
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                android.util.Log.w("fushi-audio",
-                    "listLocalAudioSources failed: " + path, e);
-            } finally {
-                if (db != null && db.isOpen()) db.close();
-            }
-            final List<String> out = sources;
-            new Handler(Looper.getMainLooper()).post(() -> result.success(out));
-        });
     }
 
     private void handleExtractLocalAudio(MethodCall call, MethodChannel.Result result) {

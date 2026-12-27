@@ -29,7 +29,7 @@ String _repoRel(String corpusPath) => corpusPath.startsWith('../')
 const Map<String, String> _allowed = <String, String>{
   'packages/fushi_engine/lib/media/video/video_member_file.dart':
       '入口实现本身（先换成盘上真实文件 / 先排除无媒体字节的路径，再判 exists）',
-  'fushi/lib/main.dart': '文件关联 / 命令行转交的任意候选路径（不是库路径），先确认文件在再决定入库',
+  'fushi/lib/app_main.dart': '文件关联 / 命令行转交的任意候选路径（不是库路径），先确认文件在再决定入库',
   'packages/fushi_server/lib/src/commands/subs_commands.dart':
       'CLI `subs download --to <video>`：用户在命令行给的文件路径，不是库路径',
 };

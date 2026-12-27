@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/audio_cd/audio_cd_disc.dart';
 import 'package:fushi_engine/media/audio_cd/audio_cd_ripper.dart';
 import 'package:fushi_engine/media/music/disc/music_disc.dart';
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/music/disc/music_disc_import.dart';
@@ -23,10 +24,12 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_music_import_routes.dart';
+import 'package:fushi/src/ops/ctl_music_plugin_routes.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart' show kMusicCtlRoot;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_music_import.dart';
+import 'package:fushi/src/ops/op_descriptions_music_plugin.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
@@ -97,7 +100,7 @@ MusicPluginPackageInfo _package(String id, {String digest = 'd-1'}) =>
     );
 
 /// 插件管理器假件：记下装 / 启停 / 卸载，不碰原生插件运行时。
-class _FakePlugins implements MusicPluginManager {
+class _FakePlugins implements LocalMusicPluginManager {
   final Map<String, bool> enabled = <String, bool>{};
   final List<String> installedDigests = <String>[];
   String inspectDigest = 'd-1';
@@ -227,75 +230,82 @@ void main() {
     rippedImports = <String>[];
     prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    routes = buildMusicImportCtlRoutesFor(
-      MusicImportCtlDeps(
-        database: () => db,
-        gates: OpGates.fake(readonly: () => readonly),
-        intakeAudioFiles: (FushiDatabase d, List<String> paths) async {
-          importedBatches.add(paths);
-          return MusicAudioIntakeResult(
-            importedFiles: <String>[
-              for (final String path in paths)
-                if (path.endsWith('.flac')) path,
-            ],
-            skippedPaths: <String>[
-              for (final String path in paths)
-                if (!path.endsWith('.flac')) path,
-            ],
-          );
-        },
-        discService: (FushiDatabase d) => MusicDiscImportService(
-          d,
-          reader: (String path) async {
-            await duringDiscRead?.call();
-            return discs[path];
+    routes = <CtlRoute>[
+      ...buildMusicImportCtlRoutesFor(
+        MusicImportCtlDeps(
+          database: () => db,
+          gates: OpGates.fake(readonly: () => readonly),
+          intakeAudioFiles: (FushiDatabase d, List<String> paths) async {
+            importedBatches.add(paths);
+            return MusicAudioIntakeResult(
+              importedFiles: <String>[
+                for (final String path in paths)
+                  if (path.endsWith('.flac')) path,
+              ],
+              skippedPaths: <String>[
+                for (final String path in paths)
+                  if (!path.endsWith('.flac')) path,
+              ],
+            );
           },
-          now: () => 1000,
-        ),
-        discCandidates: (String path) async =>
-            discs.containsKey(path) ? <String>[path] : const <String>[],
-        pluginRuntime: () {
-          runtimeProbes++;
-          return pluginsAvailable;
-        },
-        plugins: () => plugins,
-        prefs: () => prefs,
-        exportLyrics:
-            (MusicLyricsTrackRef track, String format, bool overwrite) async {
-              if (track.trackUid == 'no-lyrics') return null;
-              final String out = p.setExtension(track.path, '.$format');
-              if (!overwrite && File(out).existsSync()) {
-                throw FileSystemException('lyrics file already exists', out);
-              }
-              lyricExports.add((track.trackUid, format, overwrite));
-              File(out).writeAsStringSync('lyrics');
-              return out;
+          discService: (FushiDatabase d) => MusicDiscImportService(
+            d,
+            reader: (String path) async {
+              await duringDiscRead?.call();
+              return discs[path];
             },
-        audioCd: MusicCtlAudioCd(
-          layoutOf: (String dir) =>
-              dir.endsWith('cd') ? AudioCdLayout.windowsCda : null,
-          canRip: (AudioCdLayout layout, String dir) => !dir.endsWith('nocd'),
-          rip:
-              (
-                String dir,
-                AudioCdLayout layout,
-                AudioCdRipCancellation cancellation,
-                void Function(AudioCdRipProgress) onProgress,
-              ) async {
-                onProgress((trackIndex: 0, trackCount: 2, fraction: 0.5));
-                await Future<void>.delayed(Duration.zero);
-                if (cancellation.isCancelled) return null;
-                return p.join(tmp.path, 'ripped');
+            now: () => 1000,
+          ),
+          discCandidates: (String path) async =>
+              discs.containsKey(path) ? <String>[path] : const <String>[],
+          exportLyrics:
+              (MusicLyricsTrackRef track, String format, bool overwrite) async {
+                if (track.trackUid == 'no-lyrics') return null;
+                final String out = p.setExtension(track.path, '.$format');
+                if (!overwrite && File(out).existsSync()) {
+                  throw FileSystemException('lyrics file already exists', out);
+                }
+                lyricExports.add((track.trackUid, format, overwrite));
+                File(out).writeAsStringSync('lyrics');
+                return out;
               },
-          importRipped: (FushiDatabase d, String directory) async {
-            rippedImports.add(directory);
-            return 2;
-          },
+          audioCd: MusicCtlAudioCd(
+            layoutOf: (String dir) =>
+                dir.endsWith('cd') ? AudioCdLayout.windowsCda : null,
+            canRip: (AudioCdLayout layout, String dir) => !dir.endsWith('nocd'),
+            rip:
+                (
+                  String dir,
+                  AudioCdLayout layout,
+                  AudioCdRipCancellation cancellation,
+                  void Function(AudioCdRipProgress) onProgress,
+                ) async {
+                  onProgress((trackIndex: 0, trackCount: 2, fraction: 0.5));
+                  await Future<void>.delayed(Duration.zero);
+                  if (cancellation.isCancelled) return null;
+                  return p.join(tmp.path, 'ripped');
+                },
+            importRipped: (FushiDatabase d, String directory) async {
+              rippedImports.add(directory);
+              return 2;
+            },
+          ),
+          clock: () => 4242,
         ),
-        clock: () => 4242,
+        audioCdJobs: cdJobs,
       ),
-      audioCdJobs: cdJobs,
-    );
+      ...buildMusicPluginCtlRoutesFor(
+        MusicPluginCtlDeps(
+          gates: OpGates.fake(readonly: () => readonly),
+          pluginRuntime: () {
+            runtimeProbes++;
+            return pluginsAvailable;
+          },
+          plugins: () => plugins,
+          prefs: () => prefs,
+        ),
+      ),
+    ];
   });
 
   tearDown(() async {
@@ -609,12 +619,14 @@ void main() {
     });
 
     test('没有插件运行时：清单与进程内调用器不可用，HTTP 先只读、后 501', () async {
-      final OpCatalog catalog = OpCatalog.build(
-        routes,
-        describeMusicImportOps(
+      final OpCatalog catalog = OpCatalog.build(routes, <OpDescription>[
+        ...describeMusicImportOps(
           OpDescribeKit(OpContext(ref: _Ref(_TestAppModel(db))), routes),
         ),
-      );
+        ...describeMusicPluginOps(
+          OpDescribeKit(OpContext(ref: _Ref(_TestAppModel(db))), routes),
+        ),
+      ]);
       final List<FushiOp> pluginOps = <FushiOp>[
         for (final FushiOp op in catalog.ops)
           if (op.route.pattern.startsWith('$kMusicCtlRoot/plugins')) op,
@@ -886,13 +898,13 @@ void main() {
 
     setUp(() {
       final OpContext context = OpContext(ref: _Ref(_TestAppModel(db)));
-      catalog = OpCatalog.build(
-        routes,
-        describeMusicImportOps(
+      catalog = OpCatalog.build(routes, <OpDescription>[
+        ...describeMusicImportOps(OpDescribeKit(context, routes)),
+        ...describeMusicPluginOps(
           OpDescribeKit(context, routes),
           plugins: () => plugins,
         ),
-      );
+      ]);
     });
 
     test('每条路由都有描述；写操作带撤销，其余不带', () {

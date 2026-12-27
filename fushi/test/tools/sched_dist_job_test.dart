@@ -12,17 +12,21 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_dist_job.dart';
+import '../../tool/sched/sched_local_checkouts.dart';
 import '../../tool/sched/sched_local_runner.dart';
 import '../../tool/sched/sched_local_task.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_work.dart';
+import '../../tool/test_flow/dist_node_fault.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/git_bash.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
 import '../../tool/test_flow/hosted_queue.dart';
-import '../../tool/test_flow/local_gate_baseline.dart' show readGateDistRun;
+import '../../tool/local_gate.dart' show GateVerdict, verdictFromReds;
+import '../../tool/test_flow/local_gate_baseline.dart';
+import '../../tool/test_flow/suite_timings.dart' show kSuiteTimingsPath;
 import '../helpers/real_until.dart';
 
 // ------------------------------------------------------------ fake client
@@ -192,7 +196,18 @@ class FakeLocal implements SchedLocalExecutor {
     this.prepareError,
     this.abortAfter,
     this.stalled = false,
+    this.gone,
+    this.goneTimes = 1,
+    this.infraAfterTests = false,
   });
+
+  /// With [infra]: its tests had reported by then.
+  final bool infraAfterTests;
+
+  /// The test process of this suite dies before it loads, in so many batches
+  /// (the others go on).
+  final String? gone;
+  final int goneTimes;
 
   final Set<String> red;
 
@@ -228,20 +243,30 @@ class FakeLocal implements SchedLocalExecutor {
   SchedLocalBatch start(SchedLocalBatchRequest request) {
     started.add(request);
     final FakeLocalBatch b = FakeLocalBatch();
+    final bool diesHere =
+        gone != null &&
+        started.length <= goneTimes &&
+        request.files.any((String f) => f.endsWith(gone!));
     if (!hang) {
       scheduleMicrotask(() {
         if (b._done.isCompleted) return;
         b._done.complete(
           SchedLocalRun(
-            exitCode: abortAfter != null
+            exitCode: diesHere
+                ? 1
+                : abortAfter != null
                 ? 255
                 : infra != null || request.files.any(red.contains)
                 ? 1
                 : 0,
-            lines: stalled
+            lines: diesHere
+                ? goneEvents(request.files, gone!)
+                : stalled
                 ? stalledEvents(request.files, red)
                 : infra != null
-                ? const <String>[]
+                ? (infraAfterTests
+                      ? (suiteEvents(request.files, red: red)..removeLast())
+                      : const <String>[])
                 : abortAfter != null
                 ? (suiteEvents(
                     request.files.take(abortAfter!).toList(),
@@ -260,7 +285,92 @@ class FakeLocal implements SchedLocalExecutor {
   }
 }
 
+/// One checkout for local batches that find the worktree taken, or none.
+class FakeCopies implements SchedLocalCopies {
+  FakeCopies(this.executor, {this.error, this.hang = false, this.ready = true});
+
+  /// Free as it is, without getting one ready first.
+  final bool ready;
+
+  final FakeLocal? executor;
+  final String? error;
+
+  /// Getting it ready takes until it is stopped.
+  final bool hang;
+  void Function()? onNone;
+  bool asked = false;
+  bool stopped = false;
+  int released = 0;
+
+  @override
+  Future<({SchedLocalCheckout checkout, SchedLocalExecutor executor})?> take({
+    required Map<String, String> environment,
+    required void Function(Future<void> Function() stop) running,
+    required void Function(String line) log,
+    bool onlyReady = false,
+  }) async {
+    if (onlyReady && !ready) return null;
+    asked = true;
+    if (hang) {
+      final Completer<void> end = Completer<void>();
+      running(() async {
+        stopped = true;
+        end.complete();
+      });
+      await end.future;
+      throw const SchedCheckoutError('ended');
+    }
+    if (executor == null) {
+      onNone?.call();
+      if (error != null) throw SchedCheckoutError(error!);
+      return null;
+    }
+    return (
+      checkout: SchedLocalCheckout(0, '/own/0', () => released++),
+      executor: executor!,
+    );
+  }
+}
+
 // ------------------------------------------------------------ helpers
+
+/// Events of [files] where the process of [gone] died before it loaded.
+List<String> goneEvents(List<String> files, String gone) => <String>[
+  '{"type":"start"}',
+  for (int i = 0; i < files.length; i++) ...<String>[
+    jsonEncode(<String, Object?>{
+      'type': 'suite',
+      'suite': <String, Object?>{'id': i, 'path': files[i]},
+    }),
+    if (files[i].endsWith(gone)) ...<String>[
+      jsonEncode(<String, Object?>{
+        'type': 'testStart',
+        'test': <String, Object?>{
+          'id': 100 + i,
+          'name': 'loading ${files[i]}',
+          'suiteID': i,
+        },
+      }),
+      jsonEncode(<String, Object?>{
+        'type': 'error',
+        'testID': 100 + i,
+        'error':
+            'Failed to load "${files[i]}": '
+            'Connection closed before test suite loaded.',
+        'isFailure': false,
+      }),
+      '{"type":"testDone","testID":${100 + i},"result":"error","hidden":false,"skipped":false}',
+    ] else ...<String>[
+      '{"type":"group","group":{"suiteID":$i,"parentID":null,"testCount":1}}',
+      jsonEncode(<String, Object?>{
+        'type': 'testStart',
+        'test': <String, Object?>{'id': 100 + i, 'name': 'works', 'suiteID': i},
+      }),
+      '{"type":"testDone","testID":${100 + i},"result":"success","hidden":false,"skipped":false}',
+    ],
+  ],
+  '{"type":"done","success":false}',
+];
 
 /// `flutter test --reporter json` events of [files], one test each.
 List<String> suiteEvents(
@@ -387,8 +497,10 @@ SchedTestJobSpec spec({
   bool remote = true,
   bool coverage = false,
   bool noLocal = false,
+  bool worktreeOnly = false,
   Set<String>? nodes,
 }) => SchedTestJobSpec(
+  worktreeOnly: worktreeOnly,
   assistHosted: assistHosted,
   watchGreen: watchGreen,
   repoRoot: repo,
@@ -427,9 +539,13 @@ Future<int> runTest(
   FakeClient client,
   SchedTestJobSpec s, {
   SchedLocalExecutor? local,
+  Map<String, DistPlatform> platforms = const <String, DistPlatform>{},
+  File? faults,
 }) => runSchedTestJob(
   client,
   s,
+  platforms: platforms,
+  faults: faults,
   out: printed.add,
   err: printed.add,
   local: local ?? FakeLocal(),
@@ -466,6 +582,46 @@ void main() {
   });
 
   group('test plan', () {
+    test("a suite's weight is its measured time, or a guess on the same scale "
+        'that says it is one (BUG-6502)', () {
+      makeRepo();
+      File('$repo/fushi/$kSuiteTimingsPath')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'suites': <String, int>{
+              'test/known_test.dart': 1000,
+              'test/other_test.dart': 3000,
+            },
+          }),
+        );
+      for (final String name in <String>['known', 'new']) {
+        File('$repo/fushi/test/${name}_test.dart')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('void main() {}\n');
+      }
+      Map<String, (int, bool)> weights(String package) => <String, (int, bool)>{
+        for (final DistUnit u in planSchedTest(
+          SchedTestJobSpec(
+            repoRoot: repo,
+            package: package,
+            localBookMb: 4000,
+            localCapMb: 8000,
+            label: 'flutter test',
+            outputDir: '$repo/run',
+          ),
+        ).units)
+          u.path: (u.weightMs, u.guessed),
+      };
+      expect(weights('fushi'), <String, (int, bool)>{
+        'test/known_test.dart': (1000 + kDistSuiteOverheadMs, false),
+        'test/new_test.dart': (2000 + kDistSuiteOverheadMs, true),
+      });
+      expect(weights('packages/demo').values.toSet(), <(int, bool)>{
+        (2000 + kDistSuiteOverheadMs, true),
+      });
+    });
+
     test('a suite --exclude-tags leaves nothing of is not planned '
         '(2026-12-09: the golden suites "produced no events" and failed '
         'their batch)', () {
@@ -542,12 +698,151 @@ void main() {
       if (lockHolderFor(repo) != null) expect(lockedDuring, <bool>[true]);
     });
 
+    group('a local batch that finds the worktree taken', () {
+      late FakeLocal here;
+      late FakeCopies copies;
+      late FakeHandle handle;
+
+      /// Ends the other run.
+      late void Function() free;
+
+      /// One local batch with the worktree held by another run.
+      Future<int> run(
+        FakeCopies from, {
+        bool held = true,
+        SchedTestJobSpec? s,
+        void Function(FakeHandle h)? then,
+      }) async {
+        makeRepo();
+        here = FakeLocal();
+        copies = from;
+        if (held) {
+          final HeavyWorktreeLock lock = await takeHeavyWorktreeLock(
+            repo,
+            'another run',
+          );
+          addTearDown(lock.release);
+          // Only one that waits for it sees this.
+          free = lock.release;
+          from.onNone = free;
+        }
+        return runSchedTestJob(
+          FakeClient((FakeHandle h) {
+            handle = h;
+            h.onLocalDone = (String task, int? code) =>
+                h.emit(const SchedJobDone());
+            h.emit(
+              SchedRunLocal(
+                task: 't1',
+                units: h.unitIds,
+                slot: 0,
+                childEnvironment: const <String, String>{'G': '1'},
+              ),
+            );
+            then?.call(h);
+          }),
+          s ?? spec(),
+          out: printed.add,
+          err: printed.add,
+          local: here,
+          copies: from,
+          source: fakeSource,
+        ).timeout(const Duration(seconds: 20));
+      }
+
+      bool locks() {
+        if (lockHolderFor(repo) != null) return true;
+        markTestSkipped('no worktree lock here (CI / FUSHI_HEAVY=off)');
+        return false;
+      }
+
+      test('runs in a checkout of its own', () async {
+        if (!locks()) return;
+        final FakeLocal apart = FakeLocal();
+        expect(await run(FakeCopies(apart)), 0);
+        expect(handle.request.localCopies, isTrue);
+        expect(here.started, isEmpty);
+        expect(apart.started.single.environment, <String, String>{'G': '1'});
+        expect(copies.released, 1);
+        expect(runLog(), contains('in /own/0'));
+      });
+
+      test('and one that does not runs in it', () async {
+        if (!locks()) return;
+        final FakeLocal apart = FakeLocal();
+        expect(await run(FakeCopies(apart), held: false), 0);
+        expect(here.started, hasLength(1));
+        expect(apart.started, isEmpty);
+      });
+
+      test('which it soon is no longer, runs in it when a checkout would '
+          'have to be got ready first', () async {
+        if (!locks()) return;
+        final FakeCopies cold = FakeCopies(FakeLocal(), ready: false);
+        expect(
+          await run(
+            cold,
+            then: (_) => Timer(const Duration(seconds: 2), () => free()),
+          ),
+          0,
+        );
+        expect(cold.asked, isFalse);
+        expect(here.started, hasLength(1));
+      });
+
+      test('waits for the worktree when there is none, or none can be got '
+          'ready', () async {
+        if (!locks()) return;
+        expect(await run(FakeCopies(null)), 0);
+        expect(here.started, hasLength(1));
+        printed.clear();
+        expect(await run(FakeCopies(null, error: 'no pub get')), 0);
+        expect(here.started, hasLength(1));
+        expect(printed.join('\n'), contains('no pub get'));
+      });
+
+      test('a stop ends the preparation of its checkout', () async {
+        if (!locks()) return;
+        final FakeCopies preparing = FakeCopies(FakeLocal(), hang: true);
+        final Future<int> code = run(
+          preparing,
+          then: (FakeHandle h) {
+            h.onLocalDone = (String task, int? code) =>
+                h.emit(const SchedJobEnded(SchedJobTimedOut(Duration.zero)));
+            unawaited(() async {
+              while (!preparing.asked) {
+                await Future<void>.delayed(const Duration(milliseconds: 10));
+              }
+              h.emit(const SchedCancelLocal('t1'));
+            }());
+          },
+        );
+        expect(await code, 124);
+        expect(preparing.stopped, isTrue);
+        expect(here.started, isEmpty);
+        expect(handle.localDones.single.exitCode, isNull);
+      });
+
+      test('is not asked of a job that has to run in it', () async {
+        if (!locks()) return;
+        for (final SchedTestJobSpec s in <SchedTestJobSpec>[
+          spec(remote: false),
+          spec(worktreeOnly: true),
+        ]) {
+          expect(await run(FakeCopies(FakeLocal()), held: false, s: s), 0);
+          expect(handle.request.localCopies, isFalse);
+        }
+      });
+    });
+
     test('the job judges build/ writers by the one HeavyNeed table', () {
       for (final SchedJobKind k in SchedJobKind.values) {
         final HeavyKind hk = switch (k) {
           SchedJobKind.test || SchedJobKind.itest => HeavyKind.test,
           SchedJobKind.analyze => HeavyKind.analyze,
           SchedJobKind.build => HeavyKind.build,
+          SchedJobKind.native => HeavyKind.native,
+          SchedJobKind.guest => HeavyKind.guest,
           SchedJobKind.other => HeavyKind.other,
         };
         expect(
@@ -1085,6 +1380,343 @@ void main() {
       },
     );
 
+    // BUG-6868. `twin` is another machine of this platform, `other` one of
+    // another; what a node says of the suite is scripted run by run.
+    group('whose red is it', () {
+      const String suite = 'test/b_test.dart';
+      final DistPlatform here = distHostPlatform();
+      final Map<String, DistPlatform> platforms = <String, DistPlatform>{
+        'twin': here,
+        'other': DistPlatform.values.firstWhere((DistPlatform p) => p != here),
+      };
+      late File ledger;
+      setUp(() => ledger = File('$repo/heavy/$kDistNodeFaultsFile'));
+
+      /// The suite is red on [redOn] first; a re-run goes to the first of
+      /// [says] it may go to. Each entry: how its next runs there end.
+      Future<({GateRed red, GateVerdict gate, List<String> ran})> judge(
+        String redOn,
+        Map<String, List<String>> says,
+      ) async {
+        makeRepo();
+        int n = 0;
+        final List<String> ran = <String>[];
+        final Map<int, Set<String>> avoided = <int, Set<String>>{};
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            for (final MapEntry<int, String> e in avoid.entries) {
+              (avoided[e.key] ??= <String>{}).add(e.value);
+            }
+            for (final SchedUnit u in units) {
+              final String? node = says.keys
+                  .where(
+                    (String n) =>
+                        !(avoided[u.id] ?? const <String>{}).contains(n) &&
+                        (u.platforms?.contains(platforms[n] ?? here) ?? true),
+                  )
+                  .firstOrNull;
+              if (node == null) {
+                h.emit(SchedUnplaceable(units: <int>[u.id], why: 'nobody'));
+                continue;
+              }
+              ran.add(node);
+              final String end = says[node]!.isEmpty
+                  ? 'green'
+                  : says[node]!.removeAt(0);
+              final String task = 'again${n++}';
+              if (end == 'infra' || end == 'broken') {
+                h.emit(
+                  SchedRemoteStarted(
+                    task: task,
+                    node: node,
+                    slot: 0,
+                    units: <int>[u.id],
+                  ),
+                );
+                if (end == 'broken') {
+                  final List<String> lines = suiteEvents(
+                    <String>[suite],
+                    red: <String>{suite},
+                  );
+                  for (final String l in lines.take(lines.length - 1)) {
+                    h.emit(SchedRemoteLine(task, l));
+                  }
+                }
+                if (end == 'broken') {
+                  // The daemon moves its unit on by itself.
+                  h.emit(SchedRemoteLost(task: task, node: node, why: 'gone'));
+                  h.remoteBatch('$task again', node, <int>[u.id]);
+                } else {
+                  h.emit(
+                    SchedRemoteDone(
+                      task: task,
+                      node: node,
+                      exitCode: 255,
+                      ran: const Duration(seconds: 1),
+                    ),
+                  );
+                }
+              } else {
+                h.remoteBatch(
+                  task,
+                  node,
+                  <int>[u.id],
+                  red: <String>{if (end == 'red') suite},
+                );
+              }
+            }
+            h.emit(const SchedJobDone());
+          };
+          h.remoteBatch('r1', redOn, h.unitIds, red: <String>{suite});
+          h.emit(const SchedJobDone());
+        });
+        expect(
+          await runTest(client, spec(), platforms: platforms, faults: ledger),
+          1,
+          reason: 'the run itself stays red',
+        );
+        final GateDistRun run = readGateDistRun(
+          Directory('$repo/run'),
+          filtered: false,
+        );
+        final List<GateRed> reds = classifyTestReds(
+          item: 'tests',
+          head: run,
+          base: const <String, GateDistRun?>{},
+          absentAtBase: const <String>{},
+        );
+        return (
+          red: reds.single,
+          gate: verdictFromReds(reds, ran: '4'),
+          ran: ran,
+        );
+      }
+
+      List<DistNodeFault> written() => readNodeFaults(ledger, sinceUs: 0);
+
+      test('red on one machine, green three times on the other of its '
+          'platform: that machine\'s, listed and on the books', () async {
+        final r = await judge('twin', <String, List<String>>{
+          'other': <String>[],
+          kSchedLocalNode: <String>[],
+        });
+        expect(r.ran, <String>[
+          for (int i = 0; i < 3; i++) kSchedLocalNode,
+        ], reason: 'only its own platform counts');
+        expect(r.red.kind, GateRedKind.machine);
+        expect(r.red.why, allOf(contains('only on twin'), contains('boom')));
+        expect(r.gate.ok, isTrue);
+        expect(r.gate.summary, contains("1 suite(s) twin's own fault"));
+        expect(printed.join('\n'), contains('MACHINE FAULT - only on twin'));
+        expect(printed.last, contains("every red is its machine's own"));
+        final DistNodeFault f = written().single;
+        expect(
+          (f.suite, f.node, f.greenOn.length),
+          ('packages/demo/$suite', 'twin', 3),
+        );
+      });
+
+      test('red again at any try is red at once', () async {
+        for (final int greens in <int>[0, 1, 2]) {
+          tmp.listSync().forEach(
+            (FileSystemEntity e) => e.deleteSync(recursive: true),
+          );
+          final r = await judge('twin', <String, List<String>>{
+            kSchedLocalNode: <String>[
+              for (int i = 0; i < greens; i++) 'green',
+              'red',
+            ],
+          });
+          expect(r.ran, hasLength(greens + 1));
+          expect(r.red.kind, GateRedKind.fresh);
+          expect(r.gate.ok, isFalse);
+          expect(written(), isEmpty);
+        }
+      });
+
+      test('no other machine of its platform: red, whatever another platform '
+          'says', () async {
+        final r = await judge('twin', <String, List<String>>{
+          'other': <String>[],
+        });
+        expect(r.ran, <String>['other']);
+        expect(r.red.kind, GateRedKind.fresh);
+        expect(printed.join('\n'), contains('RED - assertion on twin'));
+      });
+
+      test('red here: first anywhere, then only its platform counts', () async {
+        final r = await judge(kSchedLocalNode, <String, List<String>>{
+          'other': <String>[],
+          'twin': <String>[],
+        });
+        expect(r.ran, <String>['other', 'twin', 'twin', 'twin']);
+        expect(r.red.kind, GateRedKind.machine);
+      });
+
+      test('red here, green on the other platform and red on the twin: only '
+          'this platform has it, a real red', () async {
+        final r = await judge(kSchedLocalNode, <String, List<String>>{
+          'other': <String>[],
+          'twin': <String>['red'],
+        });
+        expect(r.ran, <String>['other', 'twin']);
+        expect(r.gate.ok, isFalse);
+      });
+
+      test(
+        'a re-run that broke off after the test had failed is red',
+        () async {
+          final r = await judge('twin', <String, List<String>>{
+            kSchedLocalNode: <String>['green', 'broken'],
+          });
+          expect(r.ran, hasLength(2), reason: 'nothing more to ask');
+          expect(r.red.kind, GateRedKind.fresh);
+          expect(r.gate.ok, isFalse);
+          expect(written(), isEmpty);
+        },
+      );
+
+      test('a re-run here that is ended after the test had failed is red, not '
+          'a re-run that came to nothing', () async {
+        makeRepo();
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            if (units.isEmpty) return;
+            h.onLocalDone = (String _, int? _) => h.emit(const SchedJobDone());
+            h.emit(
+              SchedRunLocal(
+                task: 't1',
+                units: <int>[for (final SchedUnit u in units) u.id],
+                slot: 0,
+                childEnvironment: const <String, String>{},
+              ),
+            );
+          };
+          h.remoteBatch('r1', 'twin', h.unitIds, red: <String>{suite});
+          h.emit(const SchedJobDone());
+        });
+        final FakeLocal local = FakeLocal(
+          infra: 'ended at its limit',
+          infraAfterTests: true,
+          red: <String>{suite},
+        );
+        expect(
+          await runTest(
+            client,
+            spec(),
+            local: local,
+            platforms: platforms,
+            faults: ledger,
+          ),
+          1,
+        );
+        expect(local.started, hasLength(1), reason: 'nothing more to ask');
+        expect(printed.join('\n'), contains('(red on twin): redOnBoth'));
+        expect(printed.join('\n'), contains('red on twin and again on local'));
+        expect(written(), isEmpty);
+      });
+
+      test(
+        'a first run lost after the test had failed speaks against it too',
+        () async {
+          makeRepo();
+          int n = 0;
+          final FakeClient client = FakeClient((FakeHandle h) {
+            h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+              for (final SchedUnit u in units) {
+                h.remoteBatch('again${n++}', kSchedLocalNode, <int>[u.id]);
+              }
+              h.emit(const SchedJobDone());
+            };
+            h.emit(
+              SchedRemoteStarted(
+                task: 'r0',
+                node: 'other',
+                slot: 0,
+                units: h.unitIds,
+              ),
+            );
+            final List<String> lines = suiteEvents(
+              <String>[suite],
+              red: <String>{suite},
+            );
+            for (final String l in lines.take(lines.length - 1)) {
+              h.emit(SchedRemoteLine('r0', l));
+            }
+            h
+              ..emit(
+                const SchedRemoteLost(task: 'r0', node: 'other', why: 'gone'),
+              )
+              ..remoteBatch('r1', 'twin', h.unitIds, red: <String>{suite})
+              ..emit(const SchedJobDone());
+          });
+          expect(
+            await runTest(client, spec(), platforms: platforms, faults: ledger),
+            1,
+          );
+          expect(written(), isEmpty);
+          expect(
+            classifyTestReds(
+              item: 'tests',
+              head: readGateDistRun(Directory('$repo/run'), filtered: false),
+              base: const <String, GateDistRun?>{},
+              absentAtBase: const <String>{},
+            ).single.why,
+            isNot(contains('only on')),
+          );
+        },
+      );
+
+      test(
+        'a re-run that came to nothing is no green, and two end it',
+        () async {
+          final one = await judge('twin', <String, List<String>>{
+            kSchedLocalNode: <String>['infra'],
+          });
+          expect(one.ran, hasLength(4));
+          expect(one.red.kind, GateRedKind.machine);
+          tmp.listSync().forEach(
+            (FileSystemEntity e) => e.deleteSync(recursive: true),
+          );
+          final two = await judge('twin', <String, List<String>>{
+            kSchedLocalNode: <String>['green', 'infra', 'infra'],
+          });
+          expect(two.ran, hasLength(3));
+          expect(two.red.kind, GateRedKind.fresh);
+        },
+      );
+    });
+
+    test('a suite that starts processes, itself or by a helper, says so to the '
+        'scheduler', () async {
+      makeRepo();
+      final Directory tests = Directory('$repo/packages/demo/test');
+      File('${tests.path}/a_test.dart').writeAsStringSync(
+        "import 'dart:io';\nvoid main() => Process.runSync('git', []);\n",
+      );
+      File('${tests.path}/helpers/run.dart')
+        ..parent.createSync()
+        ..writeAsStringSync("void run() => Process.start('git', []);\n");
+      File('${tests.path}/b_test.dart').writeAsStringSync(
+        "import 'helpers/run.dart';\nvoid main() => run();\n",
+      );
+      File('${tests.path}/c_test.dart').writeAsStringSync(
+        "import 'helpers/gone.dart';\nvoid main() {} // window chrome\n",
+      );
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.remoteBatch('r1', 'self-mac', h.unitIds);
+        h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), 0);
+      expect(
+        <String>[
+          for (final SchedUnit u in client.handles.single.request.units)
+            if (u.spawns) u.path,
+        ]..sort(),
+        <String>['test/a_test.dart', 'test/b_test.dart'],
+      );
+    });
+
     test('a local batch with no fair run is retried elsewhere', () async {
       makeRepo();
       final FakeLocal local = FakeLocal(infra: 'timed out after 10 min');
@@ -1112,6 +1744,97 @@ void main() {
         'infra',
         'ok',
       ]);
+    });
+
+    group('a batch the scheduler took back (BUG-6446)', () {
+      void lose(FakeHandle h, String task, String node, List<int> units) {
+        h
+          ..emit(
+            SchedRemoteStarted(task: task, node: node, slot: 0, units: units),
+          )
+          ..emit(
+            SchedRemoteLost(task: task, node: node, why: 'busy: held by a run'),
+          );
+      }
+
+      test('and then green elsewhere is owed nothing, however often', () async {
+        makeRepo();
+        final FakeClient client = FakeClient((FakeHandle h) {
+          final List<int> ids = h.unitIds;
+          lose(h, 't1', 'self-mac', ids);
+          lose(h, 't2', 'self-linux', ids.sublist(0, 2));
+          h
+            ..remoteBatch('t3', 'cloud-1', ids.sublist(0, 3))
+            ..remoteBatch('t4', 'cloud-2', ids.sublist(3))
+            ..emit(const SchedJobDone());
+        });
+        expect(await runTest(client, spec()), 0);
+        final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+        expect(gate.suites, hasLength(4));
+        expect(gate.unretried, isEmpty);
+        expect(gate.noFairRun, isEmpty);
+      });
+
+      test('stays owed where it never came back, or came back red', () async {
+        makeRepo();
+        final FakeClient client = FakeClient((FakeHandle h) {
+          final List<int> ids = h.unitIds;
+          lose(h, 't1', 'self-mac', ids);
+          h.remoteBatch(
+            't2',
+            'cloud-1',
+            ids.sublist(0, 2),
+            red: <String>{h.pathOf(ids[1])},
+          );
+          h.emit(SchedUnplaceable(units: ids.sublist(2), why: 'nobody left'));
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) => h.emit(
+            SchedUnplaceable(
+              units: <int>[for (final SchedUnit u in units) u.id],
+              why: 'nobody',
+            ),
+          );
+        });
+        expect(await runTest(client, spec()), isNot(0));
+        final List<String> paths = <String>[
+          for (final SchedUnit u in client.handles.single.request.units) u.path,
+        ];
+        final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+        expect(gate.unretried, paths.sublist(1).toSet());
+        expect(gate.noFairRun, paths.sublist(2).toSet());
+      });
+
+      test(
+        'then come to nothing here and green on its retry is settled',
+        () async {
+          makeRepo();
+          final FakeClient client = FakeClient((FakeHandle h) {
+            lose(h, 't1', 'self-mac', h.unitIds);
+            h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+              final List<int> again = <int>[
+                for (final SchedUnit u in units) u.id,
+              ];
+              lose(h, 't3', 'self-linux', again);
+              h
+                ..remoteBatch('t4', 'cloud-1', again)
+                ..emit(const SchedJobDone());
+            };
+            h.emit(
+              SchedRunLocal(
+                task: 't2',
+                units: h.unitIds,
+                slot: 0,
+                childEnvironment: const <String, String>{},
+              ),
+            );
+          });
+          expect(
+            await runTest(client, spec(), local: FakeLocal(infra: 'timed out')),
+            0,
+          );
+          final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+          expect(gate.unretried, isEmpty);
+        },
+      );
     });
 
     for (final bool coverage in <bool>[false, true]) {
@@ -1238,6 +1961,89 @@ void main() {
         expect(gate.noFairRun, containsAll(local.started.single.files.take(2)));
       });
     }
+
+    for (final bool again in <bool>[false, true]) {
+      test('a suite whose test process died before it loaded is run once more, '
+          'on this node too, by itself (${again ? 'dies again: red' : 'green'}) '
+          '(BUG-6861)', () async {
+        makeRepo();
+        final FakeLocal local = FakeLocal(
+          gone: 'c_test.dart',
+          goneTimes: again ? 2 : 1,
+        );
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            expect(units.map((SchedUnit u) => u.path), <String>[
+              'test/c_test.dart',
+            ]);
+            expect(avoid, isEmpty);
+            h.emit(
+              SchedRunLocal(
+                task: 't2',
+                units: <int>[for (final SchedUnit u in units) u.id],
+                slot: 0,
+                childEnvironment: const <String, String>{},
+              ),
+            );
+          };
+          h.onLocalDone = (String task, int? _) {
+            if (task == 't2') h.emit(const SchedJobDone());
+          };
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const <String, String>{},
+            ),
+          );
+        });
+        expect(
+          await runTest(client, spec(), local: local),
+          again ? kHeavyRedExit : 0,
+        );
+        expect(client.handles.single.mores, hasLength(1), reason: 'only once');
+        final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+        if (again) {
+          expect(printed.last, startsWith('DIST TEST VERDICT: FAILED - '));
+          expect(gate.noFairRun, contains('test/c_test.dart'));
+        } else {
+          expect(printed.last, contains('PASSED - 4 of 4 suites, 4 tests'));
+          expect(gate.noFairRun, isEmpty);
+          expect(gate.unretried, isEmpty);
+        }
+      });
+    }
+
+    test('a batch that timed out goes to another node, whatever its suites '
+        'say of their test process', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(
+        gone: 'c_test.dart',
+        infra: 'timed out after 10 min',
+      );
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          expect(avoid, <int, String>{
+            for (final SchedUnit u in units) u.id: kSchedLocalNode,
+          });
+          h.remoteBatch('r1', 'self-mac', <int>[
+            for (final SchedUnit u in units) u.id,
+          ]);
+          h.emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), 0);
+      expect(client.handles.single.mores, hasLength(1));
+    });
 
     test('a local batch whose runner died before its done is retried '
         'elsewhere, its unstarted suites no red (BUG-6030)', () async {
@@ -1511,8 +2317,8 @@ void main() {
         final Future<int> code = runTest(client, spec(), local: local);
         // Waiting for the lock another run holds.
         await untilReal(
-          () => runLog().contains('[local] batch'),
-          what: "runLog().contains('[local] batch')",
+          () => runLog().contains('waiting for it'),
+          what: "runLog().contains('waiting for it')",
         );
         await Future<void>.delayed(const Duration(milliseconds: 300));
         handle.emit(const SchedCancelLocal('t1'));
@@ -1668,6 +2474,107 @@ void main() {
       expect(client.handles.single.request.kind, SchedJobKind.analyze);
       expect(batches().single['node'], kSchedLocalNode);
       expect(batches().single['outcome'], 'failed');
+    });
+
+    group('another repository\'s cargo run', () {
+      const SchedGuestWork tests = SchedGuestWork(
+        repo: 'fushi-layout',
+        dir: '',
+        verb: 'test',
+        args: <String>['--package=fl_engine'],
+      );
+
+      /// Ran elsewhere with [exitCode] and [lines]; here it exits 5. The code
+      /// of the job, and whether it ran here too.
+      Future<({int code, bool here})> run(
+        SchedGuestWork work,
+        int exitCode,
+        List<String> lines,
+      ) async {
+        bool here = false;
+        int round = 0;
+        final FakeClient client = FakeClient((FakeHandle h) {
+          if (round++ > 0) {
+            expect(h.request.snapshot, isNull);
+            h.emit(
+              const SchedRunLocal(
+                task: 't2',
+                units: <int>[0],
+                slot: 0,
+                childEnvironment: <String, String>{},
+              ),
+            );
+            return;
+          }
+          h.emit(
+            const SchedRemoteStarted(
+              task: 'r1',
+              node: 'cloud-1',
+              slot: 0,
+              units: <int>[0],
+            ),
+          );
+          for (final String l in lines) {
+            h.emit(SchedRemoteLine('r1', l));
+          }
+          h.emit(
+            SchedRemoteDone(
+              task: 'r1',
+              node: 'cloud-1',
+              exitCode: exitCode,
+              ran: const Duration(seconds: 9),
+            ),
+          );
+        });
+        final int code = await runSchedSingleJob(
+          client,
+          single(SchedJobKind.guest, work),
+          runHere: (SchedRunLocal g, SchedLocalTask _) async {
+            here = true;
+            return 5;
+          },
+          out: printed.add,
+          err: printed.add,
+          source: fakeSource,
+        );
+        expect(client.handles.first.request.worktreeExclusive, isFalse);
+        return (code: code, here: here);
+      }
+
+      const String ran =
+          'test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 9 filtered out';
+      const String none =
+          'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out';
+
+      // The scripts that need node run on cloud machines only: a machine
+      // without one takes the run all the same.
+      test('needs cargo, not node', () {
+        expect(schedWorkNeeds(tests), const <String>{'cargo'});
+      });
+
+      test('green elsewhere is green, and says it is a Linux green', () async {
+        expect(await run(tests, 0, <String>[none, ran]), (
+          code: 0,
+          here: false,
+        ));
+        expect(printed.last, contains('green on Linux (cloud-1)'));
+      });
+
+      test('red there, or green without a test run, is run here', () async {
+        expect(await run(tests, 101, <String>[ran]), (code: 5, here: true));
+        expect(await run(tests, 0, <String>[none]), (code: 5, here: true));
+        expect(printed.join('\n'), contains('no test ran on cloud-1'));
+      });
+
+      test('clippy runs no tests', () async {
+        const SchedGuestWork clippy = SchedGuestWork(
+          repo: 'fushi-layout',
+          dir: '',
+          verb: 'clippy',
+          args: <String>[],
+        );
+        expect(await run(clippy, 0, <String>[]), (code: 0, here: false));
+      });
     });
 
     group('a local run that cannot start while a remote copy is out ends '

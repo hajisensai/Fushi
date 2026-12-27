@@ -143,7 +143,9 @@ class BlurayMenuTitleBinding {
 ///
 /// 被扫描按集切开的播放列表（[BlurayTitle.sourcePlaylistId] 指向它）不建整条播放
 /// 列表的行，改为确保各集都在库里（与扫描同一套规则），返回各集在这条播放列表上
-/// 的区间；其余播放列表走 [ensureBlurayDiscTitlesInLibrary] 的单条规则。
+/// 的区间；与某条标题播同一段东西的播放列表（[BlurayDisc.duplicatedTitle]，菜单「从第
+/// 2 集开始」那种）绑到那条标题上，不另建行；其余播放列表走
+/// [ensureBlurayDiscTitlesInLibrary] 的单条规则。
 Future<BlurayMenuTitleBinding?> ensureBlurayMenuTitleInLibrary(
   FushiDatabase db,
   String playlistPath, {
@@ -194,10 +196,17 @@ Future<BlurayMenuTitleBinding?> ensureBlurayMenuTitleInLibrary(
       ]);
     }
   }
+  // 开头对得上（时间轴相同）才能直接共用那条标题的行。
+  final String memberPath = switch (whole == null
+      ? null
+      : disc?.duplicatedTitle(whole)) {
+    (:final BlurayTitle title, offsetTicks: 0) => title.playlistPath,
+    _ => playlistPath,
+  };
   final List<VideoBookRow> rows = await ensureBlurayDiscTitlesInLibrary(
     db,
     discRoot: discRoot,
-    playlistPaths: <String>[playlistPath],
+    playlistPaths: <String>[memberPath],
     disc: disc,
     sourceId: sourceId,
   );

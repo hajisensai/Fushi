@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "ช่วงที่เลือก",
   "stat_reading_speed": "ความเร็วในการอ่าน",
+  "stat_reading_speed_basis": "เฉพาะการอ่าน · $chars / $time",
   "stat_recent_active": "วันที่ใช้งาน (7 วัน)",
   "stat_refresh": "รีเฟรช",
   "stat_session_delete": "ลบเซสชัน",

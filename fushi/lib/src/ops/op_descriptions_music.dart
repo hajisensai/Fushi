@@ -110,7 +110,9 @@ List<OpDescription> _describeLibraryOps() => <OpDescription>[
     id: 'music.playlist.list',
     method: 'GET',
     pattern: '$_root/playlists',
-    summary: 'List playlists (read-only; the app has no playlist editing).',
+    summary:
+        'List the local playlists in the order the app shows them, with the '
+        'sort in use (change it with music.playlist.sort).',
   ),
 ];
 

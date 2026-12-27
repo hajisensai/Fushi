@@ -97,7 +97,7 @@ void main() {
       root = await Directory.systemTemp.createTemp('fushi_settings_catalog_');
       origin = Directory(p.join(root.path, 'origin.git'));
       await git(<String>['init', '-q', '--bare', origin.path]);
-      originUrl = Uri.file(origin.path, windows: Platform.isWindows).toString();
+      originUrl = Uri.file(origin.path).toString();
       // 分支上已有发布流程写的清单：目录发布绝不能碰它。
       final Directory seed = Directory(p.join(root.path, 'seed'))..createSync();
       await git(<String>['init', '-q', '.'], cwd: seed);

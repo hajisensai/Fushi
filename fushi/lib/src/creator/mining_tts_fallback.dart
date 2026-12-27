@@ -619,8 +619,8 @@ Future<File> _onceByPath(String path, Future<File> Function() produce) {
 
 /// 把缓存里的 [audio] 复制成 [outputDir] 下按 [key] 命名、带真实扩展名的文件。
 ///
-/// 缓存文件是 `<key>.audio`（无可用扩展名，且会被淘汰），Anki 按扩展名推断 MIME，
-/// 所以复制一份出来。同名文件已在且大小一致就直接复用——它可能正被播放器打开，
+/// 缓存文件会被淘汰，卡片要的文件得留住，所以复制一份出来（带扩展名：Anki 按它推断
+/// MIME）。同名文件已在且大小一致就直接复用——它可能正被播放器打开，
 /// 不能覆盖（Windows 上写一个被打开的文件会失败）。新文件先写到独占的临时名再改名
 /// 发布，读者永远看不到写了一半的文件。
 Future<File> _publishCachedCopy({
@@ -810,8 +810,9 @@ Future<File> _synthesizeWithPreset({
       cause: failure,
     );
   } catch (error) {
+    // 引擎的失败都是上面的 TtsFailure；到这里是本机问题，不说成「服务返回的音频无效」。
     throw WordAudioUnavailable(
-      t.audiobook_tts_failure_bad_response,
+      t.audiobook_studio_failure_internal,
       cause: error,
     );
   } finally {

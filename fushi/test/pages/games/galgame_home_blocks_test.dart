@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show TextDirection, TextStyle;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_library_query.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_home_blocks.dart';
@@ -126,40 +125,45 @@ void main() {
     }
   });
 
-  test('上下文菜单：与游戏库卡片同序同项（详情在前、移除进危险区）', () {
-    final List<GalgameItemMenuItem> items = galgameItemMenuItems(
-      entry('g', GalgamePlayStatus.unset),
-    );
-    final List<GalgameItemAction> expected = <GalgameItemAction>[
-      GalgameItemAction.detail,
-      GalgameItemAction.status,
-      GalgameItemAction.cleared,
-      GalgameItemAction.stats,
-      GalgameItemAction.rename,
-      GalgameItemAction.cover,
-      GalgameItemAction.onlineCover,
-      GalgameItemAction.autoCover,
-      GalgameItemAction.scrape,
-      GalgameItemAction.collect,
-      GalgameItemAction.tags,
-      GalgameItemAction.privacy,
-      GalgameItemAction.language,
-      if (Platform.isWindows) GalgameItemAction.hookWorkbench,
-      if (Platform.isWindows) GalgameItemAction.upscaling,
-      if (Platform.isWindows) GalgameItemAction.japaneseLocale,
-      if (currentRevealHost() != null) GalgameItemAction.fileLocation,
-      GalgameItemAction.remove,
-    ];
-    expect(items.map((GalgameItemMenuItem i) => i.action).toList(), expected);
-    expect(
-      items
-          .where((GalgameItemMenuItem i) => i.danger)
-          .map((GalgameItemMenuItem i) => i.action)
-          .toList(),
-      <GalgameItemAction>[GalgameItemAction.remove],
-    );
-    expect(items.first.label, t.game_view_detail);
-  });
+  final bool Function() hostSupport = gameOpsPlatformSupported;
+  for (final bool hook in <bool>[true, false]) {
+    test('上下文菜单：与游戏库卡片同序同项（详情在前、移除进危险区；Hook 平台：$hook）', () {
+      gameOpsPlatformSupported = () => hook;
+      addTearDown(() => gameOpsPlatformSupported = hostSupport);
+      final List<GalgameItemMenuItem> items = galgameItemMenuItems(
+        entry('g', GalgamePlayStatus.unset),
+      );
+      final List<GalgameItemAction> expected = <GalgameItemAction>[
+        GalgameItemAction.detail,
+        GalgameItemAction.status,
+        GalgameItemAction.cleared,
+        GalgameItemAction.stats,
+        GalgameItemAction.rename,
+        GalgameItemAction.cover,
+        GalgameItemAction.onlineCover,
+        GalgameItemAction.autoCover,
+        GalgameItemAction.scrape,
+        GalgameItemAction.collect,
+        GalgameItemAction.tags,
+        GalgameItemAction.privacy,
+        GalgameItemAction.language,
+        if (hook) GalgameItemAction.hookWorkbench,
+        if (hook) GalgameItemAction.upscaling,
+        if (hook) GalgameItemAction.japaneseLocale,
+        if (currentRevealHost() != null) GalgameItemAction.fileLocation,
+        GalgameItemAction.remove,
+      ];
+      expect(items.map((GalgameItemMenuItem i) => i.action).toList(), expected);
+      expect(
+        items
+            .where((GalgameItemMenuItem i) => i.danger)
+            .map((GalgameItemMenuItem i) => i.action)
+            .toList(),
+        <GalgameItemAction>[GalgameItemAction.remove],
+      );
+      expect(items.first.label, t.game_view_detail);
+    });
+  }
 
   group('GalgameHeroMetrics.buttonStartFor', () {
     GalgameHeroMetrics metrics(double width) => GalgameHeroMetrics.compute(

@@ -151,10 +151,16 @@ export function baseName(token) {
   return bare.split('/').pop().toLowerCase();
 }
 
+/** Words that run what follows them, in this shell. */
+const PREFIX_WORDS = new Set([
+  '!', '{', 'if', 'elif', 'then', 'else', 'while', 'until', 'do', 'nohup', 'exec', 'command',
+]);
+
 /**
- * The words of one segment from its command word on: a leading PowerShell
- * call operator `&` and `VAR=x` environment prefixes are dropped, and
- * `fvm <tool>` is read as `<tool>`.
+ * The words of one segment from its command word on. What stands before it
+ * and runs it as it is -- a leading PowerShell call operator `&`, `VAR=x`
+ * prefixes, `(`, a shell keyword, `time` / `nohup` / `exec` / `env` /
+ * `timeout <duration>` -- is dropped, and `fvm <tool>` is read as `<tool>`.
  *
  * @param {string} segment
  * @returns {Span[]}
@@ -163,7 +169,25 @@ export function commandWords(segment) {
   const all = wordSpans(segment);
   let i = 0;
   if (all[i]?.text === '&') i += 1;
-  while (i < all.length && /^\w+=/.test(all[i].text)) i += 1;
+  while (i < all.length) {
+    const word = all[i];
+    if (/^\(+/.test(word.text)) {
+      const text = word.text.replace(/^\(+/, '');
+      if (text.length === 0) i += 1;
+      else all[i] = { text, start: word.end - text.length, end: word.end };
+    } else if (word.text === 'timeout') {
+      i += 1;
+      while (i < all.length && all[i].text.startsWith('-')) i += /^-[ks]$/.test(all[i].text) ? 2 : 1;
+      i += 1;
+    } else if (word.text === 'env' || word.text === 'time') {
+      i += 1;
+      while (i < all.length && all[i].text.startsWith('-')) i += 1;
+    } else if (PREFIX_WORDS.has(word.text) || /^\w+=/.test(word.text)) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
   if (i < all.length - 1 && exeName(all[i].text) === 'fvm') i += 1;
   return all.slice(i);
 }

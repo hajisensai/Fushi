@@ -1,4 +1,7 @@
 #include "headword_index.hpp"
+#include "atomic_file.hpp"
+
+#include <xxh3.h>
 
 #include <algorithm>
 #include <chrono>
@@ -11,12 +14,15 @@
 #include <numeric>
 #include <system_error>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "../text_processor/text_processor.hpp"
 #include "../util/fs_utf8.hpp"
 #include "../util/parallel_batch.hpp"
+#include "appendix_keys.hpp"
+#include "search_scopes.hpp"
 
 namespace hash {
 namespace {
@@ -63,48 +69,6 @@ struct rec_ref {
   uint32_t key() const { return w[4]; }
 };
 
-std::string tmp_path_for(const std::string& final_path) {
-  const auto stamp = static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count());
-  const auto tid = static_cast<unsigned long long>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
-  char suffix[64];
-  std::snprintf(suffix, sizeof(suffix), ".%llx-%llx.tmp", stamp, tid);
-  return final_path + suffix;
-}
-
-// 写 [bytes] 到 [path]：同目录唯一临时文件 → 落盘 → 改名提交。目标被别的引擎映射着
-// （Windows 上改名覆盖会失败）时先摘掉旧名字再改名（memory::remove_file 是 POSIX 语义，
-// 已有映射照常可读）。
-bool commit_file(const std::string& path, const std::vector<uint8_t>& bytes) {
-  const std::string tmp = tmp_path_for(path);
-  {
-    std::ofstream out(fushi::fs_path(tmp), std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    out.flush();
-    if (!out) {
-      out.close();
-      (void)memory::remove_file(tmp);
-      return false;
-    }
-  }
-  std::error_code ec;
-  if (!memory::sync_file(tmp)) {
-    (void)memory::remove_file(tmp);
-    return false;
-  }
-  std::filesystem::rename(fushi::fs_path(tmp), fushi::fs_path(path), ec);
-  if (ec) {
-    (void)memory::remove_file(path);
-    ec.clear();
-    std::filesystem::rename(fushi::fs_path(tmp), fushi::fs_path(path), ec);
-  }
-  if (ec) {
-    (void)memory::remove_file(tmp);
-    return false;
-  }
-  return true;
-}
-
 // [items] 按 less 稳定排序：找出已有的升序段，两两归并。键按文件顺序进来，而词典文件本身
 // 就按（近似的）折叠序写成，段又少又长，归并是几条顺序流；std::sort 在几百万个带长公共前缀
 // 的键上则是满内存随机跳（400 万条的新和英：4.5 秒 → 不到 1 秒）。完全乱序时段先补到
@@ -147,6 +111,82 @@ void sort_natural_runs(std::vector<uint32_t>& items, const Less& less) {
   }
 }
 
+// 付録表的一项。
+struct special_ref {
+  uint64_t first = 0;
+  uint32_t count = 0;
+};
+
+// 主表的一行，写出用。
+struct row_ref {
+  std::string_view fold;
+  uint64_t first = 0;
+  uint32_t count = 0;
+  uint8_t flags = 0;
+  uint32_t canonical = headword_index::kNoRank;  // 别名行指向的 rank
+};
+
+// 把排好序的主表（[row_at](rank)）与付録表写成 headwords.index。
+template <typename RowAt>
+bool write_index(const dict_index& index, const std::string& path, uint32_t main_count, const RowAt& row_at,
+                 const std::vector<special_ref>& specials) {
+  constexpr uint32_t kBlockRows = headword_index::kBlockRows;
+  const uint32_t blocks = (main_count + kBlockRows - 1) / kBlockRows;
+  std::vector<uint8_t> out(headword_index::kHeaderBytes, 0);
+  out.reserve(headword_index::kHeaderBytes + static_cast<size_t>(main_count) * 16);
+  std::vector<uint8_t> table;
+  table.reserve(static_cast<size_t>(blocks) * headword_index::kBlockEntryBytes);
+  uint32_t visible = 0;
+  std::string_view prev;
+  for (uint32_t r = 0; r < main_count; r++) {
+    const row_ref row = row_at(r);
+    const std::string_view fold = row.fold;
+    if (r % kBlockRows == 0) {
+      put_le<uint64_t>(table, out.size());
+      put_le<uint32_t>(table, static_cast<uint32_t>(fold.size()));
+      put_le<uint32_t>(table, visible);
+      out.insert(out.end(), fold.begin(), fold.end());
+    } else {
+      size_t shared = 0;
+      const size_t limit = std::min(prev.size(), fold.size());
+      while (shared < limit && prev[shared] == fold[shared]) shared++;
+      put_varint(out, shared);
+      put_varint(out, fold.size() - shared);
+      out.insert(out.end(), fold.begin() + static_cast<std::ptrdiff_t>(shared), fold.end());
+    }
+    prev = fold;
+    put_varint(out, row.first);
+    put_varint(out, row.count);
+    out.push_back(row.flags);
+    if (row.flags & headword_index::kFlagAlias) {
+      put_varint(out, row.canonical);
+    } else {
+      visible++;
+    }
+  }
+  const uint64_t table_offset = out.size();
+  out.insert(out.end(), table.begin(), table.end());
+  const uint64_t special_offset = out.size();
+  for (const special_ref& s : specials) {
+    put_varint(out, s.first);
+    put_varint(out, s.count);
+  }
+
+  std::memcpy(out.data(), kMagic, sizeof(kMagic));
+  store_le<uint32_t>(out, 8, headword_index::kFormatVersion);
+  store_le<uint32_t>(out, 12, text_processor::kHeadwordFoldVersion);
+  store_le<uint64_t>(out, 16, index.blobs().size());
+  const key_index* ki = index.keys();
+  store_le<uint32_t>(out, 24, static_cast<uint32_t>(ki ? ki->blobs() : key_index::blobs_file::original));
+  store_le<uint32_t>(out, 28, main_count);
+  store_le<uint32_t>(out, 32, static_cast<uint32_t>(specials.size()));
+  store_le<uint32_t>(out, 36, kBlockRows);
+  store_le<uint64_t>(out, 40, headword_index::kHeaderBytes);
+  store_le<uint64_t>(out, 48, table_offset);
+  store_le<uint64_t>(out, 56, special_offset);
+  return commit_file(path, out);
+}
+
 }  // namespace
 
 bool read_term_head(const memory::blob_file& blobs, uint64_t record, term_head& out) {
@@ -163,6 +203,7 @@ bool read_term_head(const memory::blob_file& blobs, uint64_t record, term_head& 
   out.type = all.data[0];
   out.key = std::string_view(reinterpret_cast<const char*>(all.data + 3), key_len);
   out.reading_len = reading_len;
+  out.reading = std::string_view(reinterpret_cast<const char*>(all.data + to_reading), reading_len);
   out.glossary_offset = load_le<uint64_t>(all.data + to_reading + reading_len);
   out.glossary_size = load_le<uint32_t>(all.data + to_reading + reading_len + sizeof(uint64_t));
   out.span = std::move(all);
@@ -185,31 +226,29 @@ bool headword_index::read_varint(const uint8_t*& p, const uint8_t* end, uint64_t
 
 // ── 构建 ──────────────────────────────────────────────────────────────
 
-bool headword_index::supports(const dict_index& index) {
+bool headword_index::has_terms(const dict_index& index) {
+  // 同一本里可以混着非 term 记录（自带频率的释义词典）：看头几条。
+  constexpr int kProbe = 64;
   const memory::blob_file& blobs = index.blobs();
-  bool supported = true;
+  bool found = false;
+  int seen = 0;
   index.for_each_location([&](location loc) -> bool {
     for_each_record_offset(blobs, loc, [&](uint64_t record) -> bool {
       term_head head;
-      if (read_term_head(blobs, record, head)) supported = head.type == 0 && head.reading_len == 0;
-      return false;
+      found = read_term_head(blobs, record, head) && head.type == 0;
+      return !found && ++seen < kProbe;
     });
-    return false;
+    return !found && seen < kProbe;
   });
-  return supported;
+  return found;
 }
 
 headword_index::build_result headword_index::build(const dict_index& index, const std::string& path) {
+  if (!has_terms(index)) return build_result::unsupported;
   const memory::blob_file& blobs = index.blobs();
 
   // 第一遍：每个位置（= 每个不同的键）的首条记录偏移与记录数，外加每条记录引用的 blob。
   // 只看记录头，不读键字符串（第二遍才读、才折叠），两遍的大表不同时在世。
-  // 先看第一条记录：带读音 / 非 term 的（Yomitan 等）当场判不建。维护服务每次启动对
-  // 全部释义词典调 ensure，不建的那些不该每次都走一遍整表计数。下面第一遍照旧逐条把关。
-  {
-    if (!supports(index)) return build_result::unsupported;
-  }
-
   std::vector<uint64_t> first;
   std::vector<uint32_t> count;
   std::vector<rec_ref> refs;
@@ -227,6 +266,7 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
     refs.reserve(records);
   }
   bool unsupported = false;
+  uint64_t glossary_bytes = 0;  // 全部记录引用的释义（压缩后）字节数，算平均用
   index.for_each_location([&](location loc) -> bool {
     const auto id = static_cast<uint32_t>(first.size());
     uint64_t lowest = std::numeric_limits<uint64_t>::max();
@@ -239,6 +279,7 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
         return false;
       }
       refs.push_back(rec_ref::make(head.glossary_offset, record, id));
+      glossary_bytes += head.glossary_size;
       lowest = std::min(lowest, record);
       n++;
       return true;
@@ -294,6 +335,79 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
       if (refs[i].record() == first[k]) origin[k] = owner;
     }
   }
+  // 附录页的正文可能挂在一个内部编号下（`XYZ:99:File:appendix/a1`），`:appendix-A1` 只是指过去的
+  // 链接。编号不是词头，也不进词条列表。
+  std::vector<uint8_t> internal(keys, 0);
+  for (uint32_t k = 0; k < keys; k++) {
+    const uint32_t o = origin[k];
+    if (o == kNoRank || o == k || internal[o]) continue;
+    term_head head;
+    term_head owner;
+    if (!read_term_head(blobs, first[k], head) || !read_term_head(blobs, first[o], owner)) return build_result::failed;
+    if (appendix::classify(head.key, true) == appendix::kind::marked && appendix::is_internal_id(owner.key)) {
+      internal[o] = 1;
+    }
+  }
+  // 只指向这种页的其余键（页的别的编号、别的写法）同样不是词条。
+  for (uint32_t k = 0; k < keys; k++) {
+    if (!(flags[k] & kOwns) && origin[k] != kNoRank && internal[origin[k]]) internal[k] = 1;
+  }
+  // 有的词典整本拿编号当正文的键（`435`、`SSKW0180030`），真正的词头全是指过去的链接。编号不给人看：
+  // 每条正文改由一个词头代表，优先全汉字、最短的写法，其次最早的那个；其余词头是它的别名。
+  {
+    constexpr uint32_t kSample = 512;
+    std::vector<uint32_t> owners;
+    for (uint32_t k = 0; k < keys; k++) {
+      if (flags[k] & kOwns) owners.push_back(k);
+    }
+    const auto is_code = [&](uint32_t k, bool& code) {
+      term_head head;
+      if (!read_term_head(blobs, first[k], head)) return false;
+      code = appendix::is_serial_code(head.key);
+      return true;
+    };
+    const uint32_t sample = std::min<uint32_t>(kSample, static_cast<uint32_t>(owners.size()));
+    uint32_t coded = 0;
+    for (uint32_t i = 0; i < sample; i++) {
+      bool code = false;
+      if (!is_code(owners[static_cast<size_t>(i) * owners.size() / sample], code)) return build_result::failed;
+      coded += code ? 1 : 0;
+    }
+    if (sample > 0 && coded * 2 > sample) {
+      std::vector<uint32_t> rep(keys, kNoRank);
+      std::vector<size_t> rep_han(keys, 0);
+      for (uint32_t k = 0; k < keys; k++) {
+        const uint32_t o = origin[k];
+        if (o == kNoRank || o == k || internal[o]) continue;
+        term_head head;
+        if (!read_term_head(blobs, first[k], head)) return build_result::failed;
+        if (appendix::is_serial_code(head.key) || appendix::classify(head.key, true) == appendix::kind::marked) continue;
+        const size_t han = appendix::han_length(head.key);
+        if (rep[o] == kNoRank || (han != 0 && (rep_han[o] == 0 || han < rep_han[o]))) {
+          rep[o] = k;
+          rep_han[o] = han;
+        }
+      }
+      for (const uint32_t o : owners) {
+        bool code = false;
+        if (!is_code(o, code)) return build_result::failed;
+        if (!code) rep[o] = kNoRank;
+      }
+      for (uint32_t k = 0; k < keys; k++) {
+        const uint32_t o = origin[k];
+        if (o == kNoRank || rep[o] == kNoRank) continue;
+        if (o == k) {
+          flags[k] |= kSpecial;
+        } else {
+          origin[k] = rep[o];
+          if (rep[o] == k) flags[k] |= kOwns;
+        }
+      }
+    }
+  }
+  // 名字像附录的普通键（「凡例」）要另看内容：附录页是整页文字，比一般词条长得多。
+  constexpr uint64_t kBarePageFactor = 4;
+  const uint64_t bare_min = refs.empty() ? 0 : glossary_bytes / refs.size() * kBarePageFactor;
   std::vector<rec_ref>().swap(refs);
 
   // 第二遍：读键、折叠。fold 写进一块连续 arena，不逐串分配。
@@ -324,12 +438,14 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
       const uint32_t k = base + i;
       term_head head;
       if (!read_term_head(blobs, first[k], head)) return build_result::failed;
-      if (!head.key.empty() && head.key.front() == ':') {
-        flags[k] |= kSpecial;
+      const appendix::kind kind = appendix::classify(head.key, true);
+      if (kind == appendix::kind::marked || internal[k] || appendix::is_book_id(head.key)) flags[k] |= kSpecial;
+      // 光秃秃的附录名：自己有内容（不是指向词条的别名）、且够一页长才算。
+      if (kind == appendix::kind::marked ||
+          (kind == appendix::kind::bare && (flags[k] & kOwns) && head.glossary_size >= bare_min)) {
         specials.emplace_back(std::string(head.key), k);
-      } else {
-        batch_keys.append(head.key);
       }
+      if (!(flags[k] & kSpecial)) batch_keys.append(head.key);
       batch_ends.push_back(static_cast<uint32_t>(batch_keys.size()));
     }
     fushi::parallel_batch::run((n + kFoldChunk - 1) / kFoldChunk, workers, [&](unsigned, size_t c) {
@@ -342,8 +458,7 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
         bool fell_back = false;
         if (!(flags[base + i] & kSpecial)) {
           const uint32_t from = i == 0 ? 0 : batch_ends[i - 1];
-          out.folds += text_processor::headword_fold(std::string_view(batch_keys).substr(from, batch_ends[i] - from),
-                                                     &fell_back);
+          out.folds += index_fold(std::string_view(batch_keys).substr(from, batch_ends[i] - from), &fell_back);
         }
         out.ends.push_back(static_cast<uint32_t>(out.folds.size()));
         out.fell_back.push_back(fell_back ? 1 : 0);
@@ -369,6 +484,32 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
   };
   // order 此刻按键号（首条记录的先后）升序，稳定排序保住同 fold 的先后。
   sort_natural_runs(order, [&](uint32_t a, uint32_t b) { return fold_of(a) < fold_of(b); });
+  // 同一页附录的几个别名键（只差假名种类、或「A」与「A (1/6)」）只留一个。
+  {
+    std::unordered_map<uint32_t, std::pair<int, size_t>> best;  // 内容的最早引用者 → (分, specials 下标)
+    std::vector<uint8_t> keep(specials.size(), 1);
+    for (size_t i = 0; i < specials.size(); i++) {
+      const uint32_t owner = origin[specials[i].second];
+      if (owner == kNoRank) continue;
+      term_head head;
+      const int score = read_term_head(blobs, first[owner], head) ? appendix::name_score(specials[i].first, head.key) : 0;
+      const auto [it, inserted] = best.try_emplace(owner, score, i);
+      if (inserted) continue;
+      if (score > it->second.first) {
+        keep[it->second.second] = 0;
+        it->second = {score, i};
+      } else {
+        keep[i] = 0;
+      }
+    }
+    size_t n = 0;
+    for (size_t i = 0; i < specials.size(); i++) {
+      if (!keep[i]) continue;
+      if (n != i) specials[n] = std::move(specials[i]);
+      n++;
+    }
+    specials.resize(n);
+  }
   std::sort(specials.begin(), specials.end(), [&](const auto& a, const auto& b) {
     if (a.first != b.first) return a.first < b.first;
     return first[a.second] < first[b.second];
@@ -379,68 +520,21 @@ headword_index::build_result headword_index::build(const dict_index& index, cons
   for (uint32_t k = 0; k < keys; k++) {
     if (flags[k] & (kSpecial | kOwns)) continue;
     const uint32_t o = origin[k];
-    if (o == kNoRank || o == k || (flags[o] & kSpecial)) continue;
+    if (o == kNoRank || o == k || rank_of[o] == kNoRank) continue;
     flags[k] |= kFlagAlias;
   }
 
-  // 写出。
-  const auto main_count = static_cast<uint32_t>(order.size());
-  const uint32_t blocks = (main_count + kBlockRows - 1) / kBlockRows;
-  std::vector<uint8_t> out(kHeaderBytes, 0);
-  out.reserve(kHeaderBytes + arena.size() / 3 + static_cast<size_t>(main_count) * 8);
-  std::vector<uint8_t> table;
-  table.reserve(static_cast<size_t>(blocks) * kBlockEntryBytes);
-  uint32_t visible = 0;
-  std::string_view prev;
-  for (uint32_t r = 0; r < main_count; r++) {
+  std::vector<special_ref> special_refs;
+  special_refs.reserve(specials.size());
+  for (const auto& [raw, k] : specials) special_refs.push_back({first[k], count[k]});
+  const auto row_at = [&](uint32_t r) {
     const uint32_t k = order[r];
-    const std::string_view fold = fold_of(k);
-    if (r % kBlockRows == 0) {
-      put_le<uint64_t>(table, out.size());
-      put_le<uint32_t>(table, static_cast<uint32_t>(fold.size()));
-      put_le<uint32_t>(table, visible);
-      out.insert(out.end(), fold.begin(), fold.end());
-    } else {
-      size_t shared = 0;
-      const size_t limit = std::min(prev.size(), fold.size());
-      while (shared < limit && prev[shared] == fold[shared]) shared++;
-      put_varint(out, shared);
-      put_varint(out, fold.size() - shared);
-      out.insert(out.end(), fold.begin() + static_cast<std::ptrdiff_t>(shared), fold.end());
-    }
-    prev = fold;
-    put_varint(out, first[k]);
-    put_varint(out, count[k]);
-    out.push_back(flags[k] & (kFlagAlias | kFlagFoldFallback));
-    if (flags[k] & kFlagAlias) {
-      put_varint(out, rank_of[origin[k]]);
-    } else {
-      visible++;
-    }
-  }
-  const uint64_t table_offset = out.size();
-  out.insert(out.end(), table.begin(), table.end());
-  const uint64_t special_offset = out.size();
-  for (const auto& [raw, k] : specials) {
-    (void)raw;
-    put_varint(out, first[k]);
-    put_varint(out, count[k]);
-  }
-
-  std::memcpy(out.data(), kMagic, sizeof(kMagic));
-  store_le<uint32_t>(out, 8, kFormatVersion);
-  store_le<uint32_t>(out, 12, text_processor::kHeadwordFoldVersion);
-  store_le<uint64_t>(out, 16, blobs.size());
-  const key_index* ki = index.keys();
-  store_le<uint32_t>(out, 24, static_cast<uint32_t>(ki ? ki->blobs() : key_index::blobs_file::original));
-  store_le<uint32_t>(out, 28, main_count);
-  store_le<uint32_t>(out, 32, static_cast<uint32_t>(specials.size()));
-  store_le<uint32_t>(out, 36, kBlockRows);
-  store_le<uint64_t>(out, 40, kHeaderBytes);
-  store_le<uint64_t>(out, 48, table_offset);
-  store_le<uint64_t>(out, 56, special_offset);
-
-  return commit_file(path, out) ? build_result::built : build_result::failed;
+    row_ref row{fold_of(k), first[k], count[k], static_cast<uint8_t>(flags[k] & (kFlagAlias | kFlagFoldFallback))};
+    if (row.flags & kFlagAlias) row.canonical = rank_of[origin[k]];
+    return row;
+  };
+  return write_index(index, path, static_cast<uint32_t>(order.size()), row_at, special_refs) ? build_result::built
+                                                                                              : build_result::failed;
 }
 
 // ── 读取 ──────────────────────────────────────────────────────────────

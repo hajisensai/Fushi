@@ -464,8 +464,8 @@ class GlassMenuController {
   /// long-press recogniser that opened the menu with [open]. Call it with the
   /// pointer's global position on every move: the item under that point
   /// highlights, with a selection haptic each time the highlight moves to a
-  /// new item. As with touch slide-to-select, nothing highlights on a
-  /// scrollable menu.
+  /// new item. On a scrollable menu, holding near the top or bottom edge
+  /// scrolls the list.
   ///
   /// Returns whether [globalPosition] lies over the open menu. A no-op that
   /// returns `false` while the menu is closed or closing.

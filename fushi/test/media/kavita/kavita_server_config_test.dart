@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 
@@ -102,6 +103,13 @@ void main() {
       final first = reg.apiFor(a);
       final second = reg.apiFor(a.copyWith(apiKey: 'NEW'));
       expect(identical(first, second), isFalse);
+      // 进度写入权随实例走：换了账号（key）不会接着用旧账号留下的状态。
+      final RemoteProgressOwnership old = RemoteProgressOwnership.take(
+        first,
+        1,
+      );
+      RemoteProgressOwnership.take(second, 1);
+      expect(old.isCurrent, isTrue);
       expect(reg.length, 1);
       reg.retainOnly(const <KavitaServerConfig>[]);
       expect(reg.length, 0);

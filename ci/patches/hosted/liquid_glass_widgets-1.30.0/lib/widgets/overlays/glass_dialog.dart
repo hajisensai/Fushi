@@ -193,12 +193,18 @@ class GlassDialog extends StatelessWidget {
     this.shape,
     this.actionShape,
     this.actionTextStyle,
+    this.platformViewBackdrop = false,
   }) : assert(
           actions.length > 0 && actions.length <= 3,
           'GlassDialog must have 1-3 actions',
         );
 
   static const double _classicWidth = 280;
+
+  /// Fushi patch: the dialog sits over a native platform view (a web view), so
+  /// its backdrop is blurred by the engine instead of sampled by the shader. See
+  /// [GlassContainer.platformViewBackdrop].
+  final bool platformViewBackdrop;
 
   static const _actionButtonShape = LiquidRoundedSuperellipse(borderRadius: 12);
 
@@ -407,6 +413,7 @@ class GlassDialog extends StatelessWidget {
         shape: shape,
         actionShape: actionShape,
         actionTextStyle: actionTextStyle,
+        platformViewBackdrop: platformViewBackdrop,
         actions: [
           for (final action in actions)
             GlassAlertPlatterAction(
@@ -460,11 +467,12 @@ class GlassDialog extends StatelessWidget {
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxWidth ?? _classicWidth),
-          child: GlassContainer.card(
+          child: GlassContainer(
             useOwnLayer: true,
+            platformViewBackdrop: platformViewBackdrop,
             settings: platterSettings,
             quality: effectiveQuality,
-            shape: shape,
+            shape: shape ?? const LiquidRoundedSuperellipse(borderRadius: 12),
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,

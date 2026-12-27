@@ -100,7 +100,7 @@ void main() {
     });
 
     test('根 widget 的 observer 先于 WidgetsApp 截断 pushRouteInformation', () {
-      final String src = File('lib/main.dart').readAsStringSync();
+      final String src = File('lib/app_main.dart').readAsStringSync();
       const String anchor = 'class _FushiReaderAppState';
       final int start = src.indexOf(anchor);
       expect(start, greaterThan(-1), reason: '锚点漂移，守卫失效');

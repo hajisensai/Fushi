@@ -113,6 +113,11 @@ const List<({String file, String function, String step})> _sites =
         function: 'revertMangaAudioPackageImport',
         step: 'dir.delete(',
       ),
+      (
+        file: 'lib/src/media/audiobook/package/audiobook_package_import.dart',
+        function: '_revert',
+        step: 'undo.delete(',
+      ),
     ];
 
 /// 共用的「按清单删文件」原语：任何函数调它，同一函数里它前面都要有落盘屏障。

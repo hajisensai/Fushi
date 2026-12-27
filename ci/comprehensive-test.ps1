@@ -8,6 +8,12 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+if (-not $DryRun) {
+  . (Join-Path $PSScriptRoot '../tool/heavy_enter.ps1')
+  $code = Invoke-ThroughHeavy -Script $PSCommandPath -Arguments (ConvertTo-HeavyArguments $PSBoundParameters)
+  if ($null -ne $code) { exit $code }
+}
+
 $Root = Split-Path -Parent $PSScriptRoot
 $AppDir = Join-Path $Root "fushi"
 $Dart = "D:\flutter_sdk\flutter_extracted\flutter\bin\dart.bat"

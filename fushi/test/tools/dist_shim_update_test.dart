@@ -18,21 +18,12 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../helpers/dist_worker_scripts.dart';
 import '../helpers/git_https_server.dart';
 
 const String _officialUrl = 'https://github.com/hajisensai/Fushi';
 const String _dist = 'tool/dist_test';
-
-/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
-/// `bash` elsewhere.
-String _bash() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  final String root = File(exec).parent.parent.parent.path;
-  return '$root/bin/bash.exe';
-}
 
 String _slash(String p) => p.replaceAll(r'\', '/');
 
@@ -109,7 +100,7 @@ void main() {
   // Only immutable inputs are shared. Keep the key outside both the seed
   // repository and the HTTP document root.
   setUpAll(() {
-    bash = _bash();
+    bash = resolveBash();
     final Directory suite = Directory.systemTemp.createTempSync('dist_seed_');
     addTearDown(() => suite.deleteSync(recursive: true));
     context = GitHttpsServer.createContext(_slash(suite.path), bash: bash);

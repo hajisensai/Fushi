@@ -1,6 +1,6 @@
-import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource, DeclKind;
 
 /// TODO-900 源码守卫：app 回前台（[AppLifecycleState.resumed]）时首页必须把
 /// Flutter 焦点收回键事件入口，修复「Alt+Tab 切窗回来后页级 / 全局快捷键整体失灵、
@@ -9,26 +9,28 @@ import 'package:test/test.dart';
 /// isCurrent 门控保证压着对话框时不夺焦点。headless 难稳定复现 OS 失焦，用接线守卫
 /// 固化不变式防回归（对齐 video_page_keyboard_focus_static_test.dart）。
 void main() {
-  late String src;
+  late DartSource ast;
   setUpAll(() {
-    final File f = File('lib/src/pages/implementations/home_page.dart');
-    expect(f.existsSync(), isTrue, reason: '文件不存在');
-    src = f.readAsStringSync();
+    ast = DartSource.library('lib/src/pages/implementations/home_page.dart');
   });
 
   test('存在 _reclaimHomeFocusIfOwned 回收 helper', () {
     expect(
-      src,
+      ast.declarationCode(
+        '_reclaimHomeFocusIfOwned',
+        owner: '_HomePageState',
+        kind: DeclKind.method,
+      ),
       contains('void _reclaimHomeFocusIfOwned()'),
       reason: '应有统一的 resumed 焦点回收 helper',
     );
   });
 
   test('didChangeAppLifecycleState 的 resumed 分支调回收 helper', () {
-    final int lifecycle = src.indexOf('void didChangeAppLifecycleState(');
-    expect(lifecycle, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('\n  }', lifecycle);
-    final String body = src.substring(lifecycle, end);
+    final String body = ast.bodyCode(
+      'didChangeAppLifecycleState',
+      owner: '_HomePageState',
+    );
     expect(
       body,
       contains('AppLifecycleState.resumed'),
@@ -42,10 +44,10 @@ void main() {
   });
 
   test('回收 helper 两态分支 + 路由门控 + 不新造节点', () {
-    final int start = src.indexOf('void _reclaimHomeFocusIfOwned()');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('\n  }', start);
-    final String body = src.substring(start, end);
+    final String body = ast.bodyCode(
+      '_reclaimHomeFocusIfOwned',
+      owner: '_HomePageState',
+    );
     // [M1] 红线：路由 isCurrent 门控。
     expect(body, contains('ModalRoute.of(context)'), reason: 'helper 必须取所有者路由');
     expect(

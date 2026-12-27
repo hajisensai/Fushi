@@ -196,6 +196,16 @@ void f(String root) {
 /// 不是账本覆盖的东西。账本覆盖的区域见 `managedLedgerAreaIds()`（书解压目录 `fushi_books`、
 /// 有声书持久目录 `audiobooks`、视频封面 / 字幕副本、游戏封面）。
 const Map<String, Map<String, String>> _allowed = <String, Map<String, String>>{
+  'fushi/lib/src/media/audiobook/package/audiobook_package_export.dart':
+      <String, String>{
+        'staging': '有声书包导出的暂存（audiobookPackageRoot 下 .export-<runId>），不是账本区域',
+      },
+  'fushi/lib/src/media/audiobook/package/audiobook_package_import.dart':
+      <String, String>{
+        'staging': '有声书包导入的解包暂存（audiobookPackageRoot 下），不是账本区域',
+        'undo': '有声书包导入的撤销目录（audiobookPackageRoot 下），不是账本区域',
+        'run': '有声书包区域里过期的撤销目录（只留最近几次）',
+      },
   'fushi/lib/src/media/audiobook/tts/studio/tts_render_runner.dart':
       <String, String>{'workDir': 'TTS 制作的作业工作目录（ttsRenderWorkRoot 下），不在账本区域'},
   'fushi/lib/src/media/manga/audio/manga_audio_package_import.dart':

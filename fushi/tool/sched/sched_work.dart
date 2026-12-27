@@ -3,13 +3,18 @@
 // (sched_remote.dart). Plain data with a JSON form (it crosses the
 // client <-> daemon connection).
 
+import '../test_flow/heavy_commands.dart' show HeavyGuestRepo, heavyGuestRepo;
 import '../test_flow/dist_plan.dart'
     show
         DistAnalyze,
         DistBuild,
         DistToolchain,
         distAnalyzeScope,
-        kDistAppPackage;
+        kDistAppPackage,
+        kDistCargo,
+        distTestFilterActive,
+        kDistMinBatchWall;
+import 'sched_model.dart' show SchedJobKind, SchedUnit;
 
 /// The snapshot a job's remote batches run: dist_snapshot.dart
 /// createDistSnapshot (HEAD + uncommitted changes, secrets as in HEAD),
@@ -20,7 +25,12 @@ class SchedSnapshot {
     required this.commit,
     required this.base,
     required this.tree,
+    this.guest = false,
   });
+
+  /// Of another repository ([SchedGuestWork]): a slot gets its objects, and its
+  /// checkout stays the one of this repository.
+  final bool guest;
 
   final String repoRoot;
   final String commit;
@@ -32,6 +42,7 @@ class SchedSnapshot {
     'commit': commit,
     'base': base,
     'tree': tree,
+    if (guest) 'guest': true,
   };
 
   static SchedSnapshot fromJson(Map<String, Object?> j) => SchedSnapshot(
@@ -39,6 +50,7 @@ class SchedSnapshot {
     commit: j['commit']! as String,
     base: j['base']! as String,
     tree: j['tree']! as String,
+    guest: j['guest'] == true,
   );
 }
 
@@ -58,6 +70,17 @@ sealed class SchedWork {
       memScope: j['memScope'] as String?,
     ),
     'analyze' => SchedAnalyzeWork.fromJson(j),
+    'native' => SchedNativeWork(
+      crate: j['crate']! as String,
+      suite: NativeSuite.values.byName(j['suite']! as String),
+      options: (j['options']! as List<Object?>).cast<String>(),
+    ),
+    'guest' => SchedGuestWork(
+      repo: j['repo']! as String,
+      dir: j['dir']! as String,
+      verb: j['verb']! as String,
+      args: (j['args']! as List<Object?>).cast<String>(),
+    ),
     'build' => SchedBuildWork(
       tool: j['tool']! as String,
       args: (j['args']! as List<Object?>).cast<String>(),
@@ -107,6 +130,85 @@ class SchedTestWork extends SchedWork {
     'coverage': coverage,
     'itest': itest,
   };
+}
+
+/// The weight a batch of [units] times its node by, or null when its time says
+/// nothing about how fast the node is next to others (dist_plan.dart
+/// DistSpeed): what a node takes per weight compares only where the weights
+/// are measurements of just what ran.
+///
+/// - A test batch: of the app's suites, whole (no `--name` or tag picks tests
+///   out of them; `--exclude-tags` is what the measurements were taken with),
+///   at the node's own concurrency, without coverage, and with at most a
+///   quarter of its weight a guess. 2026-12-25: 16 small suites of a package,
+///   weighed by their file sizes, ran in 5 s and counted their machine as 25;
+///   no cloud machine was asked for with two whole suites waiting (BUG-6502).
+/// - An integration batch: every one weighs the same and is timed apart from
+///   the rest.
+/// - Anything else is one unit of a typical length: never.
+int? schedSpeedWeightMs(
+  SchedJobKind kind,
+  SchedWork? work,
+  Iterable<SchedUnit> units,
+) {
+  int all = 0;
+  int guessed = 0;
+  for (final SchedUnit u in units) {
+    all += u.weightMs;
+    if (u.guessed) guessed += u.weightMs;
+  }
+  if (all <= 0) return null;
+  switch (kind) {
+    case SchedJobKind.itest:
+      return all;
+    case SchedJobKind.test:
+      if (work is! SchedTestWork ||
+          work.package != kDistAppPackage ||
+          work.coverage ||
+          work.concurrency != null ||
+          _picksTests(work.flutterArgs) ||
+          guessed * 4 > all) {
+        return null;
+      }
+      return all;
+    case SchedJobKind.analyze:
+    case SchedJobKind.build:
+    case SchedJobKind.native:
+    case SchedJobKind.guest:
+    case SchedJobKind.other:
+      return null;
+  }
+}
+
+/// Whether [args] leave out tests by more than `--exclude-tags`.
+bool _picksTests(List<String> args) {
+  final List<String> rest = <String>[];
+  for (int i = 0; i < args.length; i++) {
+    if (args[i] == '--exclude-tags' || args[i] == '-x') {
+      i++;
+    } else if (!args[i].startsWith('--exclude-tags=')) {
+      rest.add(args[i]);
+    }
+  }
+  return distTestFilterActive(rest);
+}
+
+/// The least weight of a finished test batch that times its node: a shorter
+/// one is mostly the runner's own start. A 1.6 s suite that took 67 s must
+/// not make the next full batch look 42x slower -- on this machine no less
+/// than on another.
+final int kSchedSpeedLeastMs = kDistMinBatchWall.inMilliseconds;
+
+/// [schedSpeedWeightMs] of a finished batch, null also for a test batch under
+/// [kSchedSpeedLeastMs].
+int? schedSpeedSampleMs(
+  SchedJobKind kind,
+  SchedWork? work,
+  Iterable<SchedUnit> units,
+) {
+  final int? ms = schedSpeedWeightMs(kind, work, units);
+  if (ms == null) return null;
+  return kind == SchedJobKind.test && ms < kSchedSpeedLeastMs ? null : ms;
 }
 
 /// An analyze job's one batch ([DistAnalyze]: the analyzer as typed, run
@@ -193,3 +295,133 @@ class SchedBuildWork extends SchedWork {
     'toolchain': toolchain.name,
   };
 }
+
+/// How a whole native suite is run (worker_native.sh).
+enum NativeSuite {
+  /// `bash tool/rust_test.sh <crate>`: one process per share of the tests.
+  shards,
+
+  /// `cargo test` in the crate's directory.
+  cargo,
+
+  /// `bash native/fushidicts/tests/run_all.sh`: cmake and ctest.
+  ctest,
+}
+
+/// What the options of a [SchedNativeWork] may be; worker_native.sh holds
+/// them to the same. A test by name is not among them: that is an edit loop,
+/// it stays where it is typed.
+final RegExp kNativeWorkOption = RegExp(
+  r'^(--release|--locked|--lib|--tests|--profile=(quick|release)'
+  r'|--features=[a-z0-9_,]+)$',
+);
+
+/// A whole native test suite of this source, run on a Linux machine: only the
+/// log and the exit code come back. Windows-only code (`cfg(windows)`, MSVC)
+/// is not in its verdict; the native-*-gate.yml jobs build it.
+class SchedNativeWork extends SchedWork {
+  const SchedNativeWork({
+    required this.crate,
+    required this.suite,
+    this.options = const <String>[],
+  });
+
+  /// A directory of native/.
+  final String crate;
+  final NativeSuite suite;
+  final List<String> options;
+
+  /// The arguments of worker_native.sh. Throws for what it would refuse.
+  List<String> get request {
+    if (!RegExp(r'^[a-z0-9_]+$').hasMatch(crate) ||
+        !options.every(kNativeWorkOption.hasMatch)) {
+      throw FormatException('no native suite: $crate ${options.join(' ')}');
+    }
+    return <String>[suite.name, crate, ...options];
+  }
+
+  String get label => switch (suite) {
+    NativeSuite.shards => 'rust_test $crate ${options.join(' ')}'.trim(),
+    NativeSuite.cargo => 'cargo test ${options.join(' ')} (native/$crate)',
+    NativeSuite.ctest => 'ctest (native/$crate)',
+  };
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{
+    'type': 'native',
+    'crate': crate,
+    'suite': suite.name,
+    'options': options,
+  };
+}
+
+/// cargo in a checkout of another registered repository (heavy_commands.dart
+/// kHeavyGuestRepos), run on a Linux machine: only the log and the exit code
+/// come back. What of a command may go there: heavy_guest.dart
+/// heavyGuestCargo.
+class SchedGuestWork extends SchedWork {
+  const SchedGuestWork({
+    required this.repo,
+    required this.dir,
+    required this.verb,
+    required this.args,
+  });
+
+  /// [HeavyGuestRepo.id].
+  final String repo;
+
+  /// Where cargo works, from the root; empty: the root.
+  final String dir;
+
+  /// `test`, `clippy`, `check` or `build`.
+  final String verb;
+  final List<String> args;
+
+  bool get runsTests =>
+      verb == 'test' && !args.contains('--no-run') && !args.contains('--list');
+
+  /// What its memory is measured and booked under.
+  String get memScope => '$repo-$verb';
+
+  /// The arguments of worker_guest.sh for [commit]. Throws for what it would
+  /// refuse.
+  List<String> request(String commit) {
+    final HeavyGuestRepo? r = heavyGuestRepo(repo);
+    if (r == null ||
+        !RegExp(r'^[0-9a-f]{40,64}$').hasMatch(commit) ||
+        !RegExp(r'^([A-Za-z0-9_][A-Za-z0-9_.-]*/?)*$').hasMatch(dir) ||
+        !const <String>{'test', 'clippy', 'check', 'build'}.contains(verb) ||
+        args.any((String a) => a.contains(RegExp(r'[\r\n]')))) {
+      throw FormatException('no work for another machine: $label');
+    }
+    return <String>[
+      repo,
+      commit,
+      if (dir.isEmpty) '.' else dir,
+      if (r.prepare.isEmpty) '-' else r.prepare.join(','),
+      verb,
+      ...args,
+    ];
+  }
+
+  String get label =>
+      'cargo $verb ${args.join(' ')} ($repo${dir.isEmpty ? '' : '/$dir'})';
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{
+    'type': 'guest',
+    'repo': repo,
+    'dir': dir,
+    'verb': verb,
+    'args': args,
+  };
+}
+
+/// The capabilities a node needs for [work] (dist_plan.dart).
+Set<String> schedWorkNeeds(SchedWork? work) => switch (work) {
+  // Not the node of a guest's prepare scripts: only a cloud machine runs
+  // those (worker_guest.sh, no verdict without it), and this machine must
+  // take the run without it.
+  SchedNativeWork() || SchedGuestWork() => const <String>{kDistCargo},
+  _ => const <String>{},
+};

@@ -11,17 +11,24 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/source_library/sftp_stream_source.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi/src/media/video/stream_video_launch.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/sync/cloud_video_stream_relay.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow, rootRegistry;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/video/strm_file.dart';
 import 'package:path/path.dart' as p;
 
 const String _root = 'sftp://nas.local:2222';
+
+/// 只有真建连才读主机密钥的信任记录；这里从不建连，这个库不会被打开。
+final FushiDatabase _unusedDb = FushiDatabase.forTesting(
+  NativeDatabase.memory(),
+);
 
 /// 不连真服务器的 SFTP 文件系统：只替换区间读与关闭，别的契约照真实现。
 class _FakeSftpFs extends NetworkSourceFileSystem {
@@ -33,6 +40,7 @@ class _FakeSftpFs extends NetworkSourceFileSystem {
           port: 2222,
           username: 'u',
         ),
+        db: _unusedDb,
       );
 
   final Map<String, Uint8List> files;

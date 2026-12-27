@@ -16,16 +16,14 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
-import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart';
 
 import 'package:fushi/src/ai/agent/ai_agent_controller.dart';
 import 'package:fushi/src/ai/agent/ai_agent_session_archive.dart';
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart';
-import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
-    show VideoAcquisitionHostContext, createVideoAcquisitionAssistantHost;
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/ops/app_op_context.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/restricted/video_acquisition_feature.dart';
 
 export 'package:fushi/src/ai/agent/ai_agent_session_archive.dart'
     show kAiAgentRemoteScene;
@@ -41,13 +39,12 @@ abstract interface class AppAssistantHostContext
 }
 
 /// 互联 host 的全部助手会话：AI 下视频 + AI 助手并存（`/api/assistant`）。
-HostAssistantProvider createAppAssistantHost(
-  AppAssistantHostContext host,
-) => CompositeHostAssistantProvider(<String, HostAssistantProvider>{
-  // 第一个放 AI 下视频：老客户端只认顶层 reason，它取第一个 feature 的。
-  kHostAssistantFeatureVideoAcquire: createVideoAcquisitionAssistantHost(host),
-  kHostAssistantFeatureAgent: createAppAgentAssistantHost(host),
-});
+HostAssistantProvider createAppAssistantHost(AppAssistantHostContext host) =>
+    CompositeHostAssistantProvider(<String, HostAssistantProvider>{
+      // 第一个放 AI 下视频：老客户端只认顶层 reason，它取第一个 feature 的。
+      kHostAssistantFeatureVideoAcquire: videoAcquisitionAssistantHostFor(host),
+      kHostAssistantFeatureAgent: createAppAgentAssistantHost(host),
+    });
 
 /// AI 助手的远端会话 provider（生产装配）：进程级 [appOpContext] 的操作目录 + 本机
 /// 偏好里的 AI 指派 + 本机数据库。

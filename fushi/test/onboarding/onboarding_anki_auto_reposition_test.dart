@@ -1,11 +1,10 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/onboarding/onboarding_steps.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 新手引导 Anki 步里的「制卡后自动按词频重排」开关。
 ///
@@ -37,12 +36,10 @@ void main() {
   // 起 AnkiViewModel + Riverpod 容器；这里钉住两处接线：开关真的渲染在 Anki 步里，
   // 并且离开 Anki 步时真的写进设置——只渲染不写回，用户看到「开」实际却是关。
   test('开关挂在 Anki 步里，离开 Anki 步时写回设置（产品代码判据）', () {
-    final String src = maskComments(
-      File(
-        'lib/src/pages/implementations/onboarding_wizard_page.dart',
-      ).readAsStringSync(),
+    final DartSource wizardAst = DartSource.library(
+      'lib/src/pages/implementations/onboarding_wizard_page.dart',
     );
-    final String build = methodBody(src, 'Widget _buildAnkiStep() {');
+    final String build = wizardAst.bodyCode('_buildAnkiStep');
     for (final String needle in <String>[
       't.anki_reposition_auto_title',
       't.onboarding_anki_auto_reposition_hint',
@@ -55,22 +52,24 @@ void main() {
       );
     }
     expect(
-      src.contains('bool _autoReposition = kOnboardingAutoRepositionDefault;'),
-      isTrue,
+      wizardAst.declarationCode('_autoReposition'),
+      contains('bool _autoReposition = kOnboardingAutoRepositionDefault;'),
       reason: '向导内初值必须取 kOnboardingAutoRepositionDefault',
     );
 
-    final String next = methodBody(src, 'Future<void> _goNextAsync() async {');
-    final int ankiBranch = next.indexOf(
-      'if (_steps[_stepIndex] == OnboardingStepId.anki) {',
-    );
-    final int write = next.indexOf(
-      '.setAutoRepositionEnabled(_autoReposition)',
-    );
-    expect(ankiBranch, isNonNegative);
+    final FunctionBody nextBody = wizardAst.body('_goNextAsync');
+    final List<IfStatement> ankiBranches = <IfStatement>[
+      for (final IfStatement stmt in nodesOf<IfStatement>(nextBody))
+        if (sameCode(
+          stmt.expression.toSource(),
+          '_steps[_stepIndex] == OnboardingStepId.anki',
+        ))
+          stmt,
+    ];
+    expect(ankiBranches, hasLength(1));
     expect(
-      write,
-      greaterThan(ankiBranch),
+      wizardAst.code(ankiBranches.single),
+      contains('.setAutoRepositionEnabled(_autoReposition)'),
       reason: '离开 Anki 步时没把开关写进 AnkiSettings.autoRepositionEnabled',
     );
   });
@@ -78,23 +77,42 @@ void main() {
   // Fushi 复习出卡直接按卡上的词频名次排（牌组「新卡顺序」），不需要制卡后改写位置：
   // 复习方式一步不摆这颗开关，离开时也不写它（否则用户以为复习还要靠它排序）。
   test('Fushi 复习路径：复习方式一步没有自动重排开关、也不写回（产品代码判据）', () {
-    final String src = maskComments(
-      File(
-        'lib/src/pages/implementations/onboarding_wizard_page.dart',
-      ).readAsStringSync(),
+    final DartSource wizardAst = DartSource.library(
+      'lib/src/pages/implementations/onboarding_wizard_page.dart',
     );
-    final int stepCase = src.indexOf('case OnboardingStepId.reviewMethod:');
-    final int nextCase = src.indexOf('case OnboardingStepId.anki:', stepCase);
-    expect(stepCase, isNonNegative);
-    final String step = src.substring(stepCase, nextCase);
-    expect(step.contains('_autoReposition'), isFalse);
+    final FunctionBody stepBody = wizardAst.body('_buildStep');
+    final List<SwitchMember> reviewCases = <SwitchMember>[
+      for (final SwitchMember m in nodesOf<SwitchMember>(stepBody))
+        if (switch (m) {
+          SwitchCase(:final Expression expression) => sameCode(
+            expression.toSource(),
+            'OnboardingStepId.reviewMethod',
+          ),
+          SwitchPatternCase(:final GuardedPattern guardedPattern) => sameCode(
+            guardedPattern.toSource(),
+            'OnboardingStepId.reviewMethod',
+          ),
+          _ => false,
+        })
+          m,
+    ];
+    expect(reviewCases, hasLength(1));
+    expect(
+      wizardAst.code(reviewCases.single).contains('_autoReposition'),
+      isFalse,
+    );
 
-    final String next = methodBody(src, 'Future<void> _goNextAsync() async {');
-    final int reviewBranch = next.indexOf(
-      'if (_steps[_stepIndex] == OnboardingStepId.reviewMethod) {',
-    );
-    expect(reviewBranch, isNonNegative);
-    final String branch = next.substring(reviewBranch);
+    final FunctionBody nextBody = wizardAst.body('_goNextAsync');
+    final List<IfStatement> reviewBranches = <IfStatement>[
+      for (final IfStatement stmt in nodesOf<IfStatement>(nextBody))
+        if (sameCode(
+          stmt.expression.toSource(),
+          '_steps[_stepIndex] == OnboardingStepId.reviewMethod',
+        ))
+          stmt,
+    ];
+    expect(reviewBranches, hasLength(1));
+    final String branch = wizardAst.code(reviewBranches.single);
     expect(
       branch.contains('_applyReviewMethod(_reviewMethod)'),
       isTrue,

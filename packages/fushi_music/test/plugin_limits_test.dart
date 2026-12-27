@@ -1,4 +1,4 @@
-import 'package:fushi_music/src/plugin/plugin_instance.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 void main() {

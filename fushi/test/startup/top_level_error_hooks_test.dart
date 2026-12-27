@@ -39,7 +39,7 @@ void main() {
     'entries leave presenting to the installer (no direct presentError)',
     () {
       for (final String entry in <String>[
-        'lib/main.dart',
+        'lib/app_main.dart',
         'lib/popup_main.dart',
         'lib/second_screen_main.dart',
       ]) {

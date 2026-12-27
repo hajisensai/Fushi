@@ -57,7 +57,7 @@ void main() {
       flat,
       contains(
         compactCode(
-          '_subtitleHitTester.hitTest(globalPosition, exactOnly: true) != null',
+          '_pictureSubtitleHitAt(globalPosition, exactOnly: true) != null',
         ),
       ),
       reason: '点在已显形的字上是查词，不得顺手把这句遮回去',

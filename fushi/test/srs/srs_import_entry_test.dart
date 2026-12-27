@@ -233,6 +233,15 @@ void main() {
     expect(lines.where((String l) => l.contains('Kiku')), hasLength(1));
   });
 
+  test('包里类型不对的牌组设置：报告按牌组写明没导入（BUG-6458）', () {
+    final SrsImportReport report = SrsImportReport()
+      ..invalidDeckSettings['日本語'] = <String>['retention', 'limits'];
+    expect(
+      srsImportReportLines(report),
+      contains(t.srs_import_report_invalid_deck_settings(deck: '日本語')),
+    );
+  });
+
   test('带 FSRS 参数导入：报告写明已改用 RWKV；「继续用 FSRS」只切回仍自己管参数的 RWKV 牌组', () async {
     final String imported = await store.createDeck('Imported');
     final String child = await store.createDeck('Child', parentId: imported);

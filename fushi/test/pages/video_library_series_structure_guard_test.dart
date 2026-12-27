@@ -68,8 +68,8 @@ void main() {
       ).readAsStringSync(),
       contains('video_source_scrape_tasks_open'),
     );
-    expect(page, contains('_AllVideosLayout.grid'));
-    expect(page, contains('_AllVideosLayout.list'));
+    expect(page, contains('VideoAllVideosLayout.grid'));
+    expect(page, contains('VideoAllVideosLayout.list'));
     expect(page, contains('_buildAllVideoListRow('));
     expect(page, contains('video-all-videos-layout-toggle'));
     expect(page, contains('_canonicalCollectionPosterProvider'));

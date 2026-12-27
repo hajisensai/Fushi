@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/restricted/downloads_feature.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/privacy/media_visibility_providers.dart';
@@ -14,8 +15,6 @@ import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart'
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
     show DiscoveryDownloadQueue, DiscoveryDownloadStatus, DiscoveryDownloadTask;
-import 'package:fushi_engine/media/torrent/torrent_backend.dart'
-    show TorrentSnapshot;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
 import 'package:fushi_engine/srs/srs_db_store.dart'
@@ -1214,12 +1213,13 @@ class WidgetSnapshotSource {
       for (final VideoDownloadJobRow j in jobs)
         if (j.lifecycle == VideoDownloadJobLifecycle.active) j,
     ];
-    Map<String, TorrentSnapshot> snapshots = const <String, TorrentSnapshot>{};
+    Map<String, WidgetDownloadLiveState> snapshots =
+        const <String, WidgetDownloadLiveState>{};
     if (active.isNotEmpty) {
       try {
         snapshots =
-            await appModel.downloadCenter.videoDownloadPipelineService
-                ?.loadTaskSnapshots(active)
+            await downloadsFeature.orNull
+                ?.liveDownloadStates(appModel.downloadCenter, active)
                 .timeout(const Duration(seconds: 4)) ??
             snapshots;
       } on Object catch (error) {
@@ -1228,10 +1228,10 @@ class WidgetSnapshotSource {
       }
     }
     for (final VideoDownloadJobRow job in jobs) {
-      final TorrentSnapshot? snap = snapshots[job.jobId];
+      final WidgetDownloadLiveState? snap = snapshots[job.jobId];
       final WidgetDownloadState? state = widgetDownloadStateForJob(
         lifecycle: job.lifecycle,
-        backendPhase: snap?.phase,
+        live: snap,
       );
       if (state == null) continue;
       if (state == WidgetDownloadState.failed &&

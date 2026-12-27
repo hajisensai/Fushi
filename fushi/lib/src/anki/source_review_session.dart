@@ -129,16 +129,22 @@ class SourceReviewSession extends ChangeNotifier {
   /// 本机 / 复习里读到的为 null），与链上别的读取无关。
   Future<void> _patch(
     AnkiSourceNote original,
-    Map<String, String> fields,
-  ) async {
+    Map<String, String> fields, {
+    required bool nsfwCover,
+  }) async {
     await draftStore.savePatch(
       original: original,
       fields: fields,
+      nsfwCover: nsfwCover,
       peerUrl: original.peerUrl,
       peerIdentity: original.peerIdentity,
     );
     _hasDraft = true;
-    await repository.patchSourceNote(original: original, fields: fields);
+    await repository.patchSourceNote(
+      original: original,
+      fields: fields,
+      nsfwCover: nsfwCover,
+    );
     await draftStore.delete(link.sourceId);
     _hasDraft = false;
   }
@@ -170,8 +176,9 @@ class SourceReviewSession extends ChangeNotifier {
 
   Future<MineOutcome> _reviewFields(
     AnkiSourceNote original,
-    Map<String, String> candidate,
-  ) async {
+    Map<String, String> candidate, {
+    required bool nsfwCover,
+  }) async {
     final BuildContext? ui = _context;
     if (ui == null || !ui.mounted) {
       return MineOutcome.failure(t.card_source_review_draft_saved);
@@ -186,7 +193,7 @@ class SourceReviewSession extends ChangeNotifier {
       // action remains available in the banner.
       return MineOutcome.failure(t.card_source_review_draft_saved);
     }
-    await _patch(original, selected);
+    await _patch(original, selected, nsfwCover: nsfwCover);
     return MineOutcome.success(note: original.note);
   }
 
@@ -244,7 +251,11 @@ class SourceReviewSession extends ChangeNotifier {
             rawPayloadJson: saved.mining!.rawPayloadJson,
             context: saved.mining!.context,
           );
-      return await _reviewFields(original, candidate);
+      return await _reviewFields(
+        original,
+        candidate,
+        nsfwCover: context.nsfwCover,
+      );
     } catch (error, stackTrace) {
       return MineOutcome.failure(
         _hasDraft
@@ -293,7 +304,7 @@ class SourceReviewSession extends ChangeNotifier {
         }
         // Compare the current note to the saved candidate again. The user must
         // explicitly choose fields against the fresh snapshot before saving.
-        await _reviewFields(current, patch.fields);
+        await _reviewFields(current, patch.fields, nsfwCover: patch.nsfwCover);
       } else if (mining != null) {
         // 草稿里的媒体已在保存时拷进草稿目录，原样交给链渲染；不重存草稿（重存会改写设备）。
         final Map<String, String> candidate = await repository
@@ -302,7 +313,11 @@ class SourceReviewSession extends ChangeNotifier {
               rawPayloadJson: mining.rawPayloadJson,
               context: mining.context,
             );
-        await _reviewFields(current, candidate);
+        await _reviewFields(
+          current,
+          candidate,
+          nsfwCover: mining.context.nsfwCover,
+        );
       } else {
         throw StateError('Empty source draft');
       }

@@ -13,7 +13,7 @@ import 'package:fushi_engine/media/collections/collection_season_groups.dart'
     show CollectionSeasonSection, kCollectionExtrasGroupKey;
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart' show JimakuClient;
 import 'package:fushi_engine/media/video/jimaku_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_archive.dart'

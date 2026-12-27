@@ -200,6 +200,12 @@ class _FakeVirtualNetworkFs implements SourceFileSystem {
   }
 }
 
+FushiDatabase _routingDb() {
+  final FushiDatabase db = _memDb();
+  addTearDown(db.close);
+  return db;
+}
+
 void main() {
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
@@ -207,6 +213,7 @@ void main() {
   group('buildNetworkFileSystem (routing, no IO)', () {
     test('local → LocalSourceFileSystem', () {
       final SourceFileSystem fs = SourceLibraryScanner.buildNetworkFileSystem(
+        db: _routingDb(),
         transport: 'local',
         config: const <String, Object?>{},
       );
@@ -216,6 +223,7 @@ void main() {
 
     test('sftp → NetworkSourceFileSystem with injected params + secret', () {
       final SourceFileSystem fs = SourceLibraryScanner.buildNetworkFileSystem(
+        db: _routingDb(),
         transport: 'sftp',
         config: const <String, Object?>{
           'host': 'ssh.example.com',
@@ -237,6 +245,7 @@ void main() {
 
     test('ftp default port 21 + useTls when host config omits port', () {
       final SourceFileSystem fs = SourceLibraryScanner.buildNetworkFileSystem(
+        db: _routingDb(),
         transport: 'ftp',
         config: const <String, Object?>{
           'host': 'ftp.example.com',
@@ -252,6 +261,7 @@ void main() {
 
     test('sftp default port 22 when omitted; empty secret → null fields', () {
       final SourceFileSystem fs = SourceLibraryScanner.buildNetworkFileSystem(
+        db: _routingDb(),
         transport: 'sftp',
         config: const <String, Object?>{'host': 'h', 'username': 'u'},
         password: '',
@@ -267,6 +277,7 @@ void main() {
       // WebDAV 的 configJson 只存 username（URL 即 rootPath，另行传入 host/port 仅
       // 为字段对齐，NetworkSourceFileSystem 忽略）；密码经凭据存储注入。
       final SourceFileSystem fs = SourceLibraryScanner.buildNetworkFileSystem(
+        db: _routingDb(),
         transport: 'webdav',
         config: const <String, Object?>{'username': 'reader'},
         password: 'pw',
@@ -581,6 +592,7 @@ void main() {
         () {
           final SourceFileSystem fs =
               SourceLibraryScanner.buildNetworkFileSystem(
+                db: _routingDb(),
                 transport: 'alist',
                 config: const <String, Object?>{
                   'host': 'od.example.com',

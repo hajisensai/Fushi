@@ -1348,7 +1348,7 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   'lib/src/anki/ankimobile_repository.dart': <String, int>{
     '_AnkiMobileMediaServer.addFile（拼名）': 1,
   },
-  'lib/src/media/manga/mihon/online_manga_reader_session.dart': <String, int>{
+  'lib/src/media/manga/reader/online_manga_reader_session.dart': <String, int>{
     'OnlineMangaReaderSession.open（表达式）': 1,
   },
   'lib/src/media/music/analysis/music_audio_analysis_service.dart':

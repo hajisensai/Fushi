@@ -43,22 +43,6 @@ class MihonDownloadCounts {
   }
 }
 
-/// 把下载量压成人眼一次扫得完的短形式：`999` / `1.2k` / `3.4M`。
-///
-/// 列表里每行都要显示这个数，精确到个位既没意义（它每小时都在变）又会让「哪个更
-/// 热门」需要数位数。千以下保留原数——ja 这类小语种的源普遍只有两三位数，压成
-/// `0.6k` 反而丢掉了唯一有效的区分度。
-String formatMihonDownloadCount(int count) {
-  if (count < 0) return '0';
-  if (count < 1000) return '$count';
-  if (count < 1000000) {
-    final double thousands = count / 1000;
-    return '${thousands.toStringAsFixed(thousands < 10 ? 1 : 0)}k';
-  }
-  final double millions = count / 1000000;
-  return '${millions.toStringAsFixed(millions < 10 ? 1 : 0)}M';
-}
-
 /// 从一条 release 资产直链推出它所属仓库的 releases API 地址。
 ///
 /// 只认 `github.com/<owner>/<repo>/releases/download/<tag>/<file>` 这一种形态：

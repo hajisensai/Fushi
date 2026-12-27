@@ -138,6 +138,60 @@ void main() {
       expect(coverDir.listSync(), isEmpty);
     });
 
+    test('带 EXIF / XMP 的大 WebP 只读头也认得出尺寸（那两个块排在像素之后，读不到）', () async {
+      final BytesBuilder riff = BytesBuilder();
+      void chunk(String type, List<int> payload) {
+        riff
+          ..add(type.codeUnits)
+          ..add(
+            (ByteData(4)..setUint32(0, payload.length, Endian.little)).buffer
+                .asUint8List(),
+          )
+          ..add(payload);
+      }
+
+      riff.add('WEBP'.codeUnits);
+      // VP8X：EXIF（0x08）与 XMP（0x04）标志，画布 640×900。
+      chunk('VP8X', <int>[0x0C, 0, 0, 0, 0x7F, 0x02, 0, 0x83, 0x03, 0]);
+      chunk('VP8 ', Uint8List(200 * 1024));
+      chunk('EXIF', Uint8List(16));
+      chunk('XMP ', Uint8List(16));
+      final Uint8List body = riff.takeBytes();
+      final String cover = p.join(gameDir.path, 'cover.webp');
+      File(cover).writeAsBytesSync(<int>[
+        ...'RIFF'.codeUnits,
+        ...(ByteData(
+          4,
+        )..setUint32(0, body.length, Endian.little)).buffer.asUint8List(),
+        ...body,
+      ]);
+
+      expect(await probeImageSize(cover), (640, 900));
+      final ResolvedGameCover? resolved = await autoResolveGameCover(
+        gameId: 'webp',
+        gameName: 'Webp',
+        exePath: p.join(gameDir.path, 'game.exe'),
+        coverDirectory: coverDir,
+      );
+      expect(resolved?.source, GameCoverSource.directoryImage);
+    });
+
+    test('够大的 .ico 过不了封面落盘校验，跳过它回退到 exe 内嵌图标', () async {
+      File(p.join(gameDir.path, 'cover.ico')).writeAsBytesSync(
+        img.encodeIco(img.Image(width: 256, height: 256, numChannels: 4)),
+      );
+      final String exe = p.join(gameDir.path, 'game.exe');
+      File(exe).writeAsBytesSync(_peWith64pxIcon());
+      final ResolvedGameCover? resolved = await autoResolveGameCover(
+        gameId: 'ico',
+        gameName: 'Ico',
+        exePath: exe,
+        coverDirectory: coverDir,
+      );
+      expect(resolved?.source, GameCoverSource.exeIcon);
+      expect(p.basename(resolved!.path), 'ico.png');
+    });
+
     test('目录里没有候选时回退到 exe 内嵌图标', () async {
       final String exe = p.join(gameDir.path, 'game.exe');
       File(exe).writeAsBytesSync(_peWith64pxIcon());

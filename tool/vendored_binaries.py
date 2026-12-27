@@ -359,6 +359,24 @@ def _unique_sibling(path: Path, suffix: str) -> Path:
         return Path(handle.name)
 
 
+def _link(cached: Path, staging: Path) -> bool:
+    """$FUSHI_VENDORED_LINK=1: make `staging` a hard link to `cached`.
+
+    For the checkouts the scheduler keeps on this machine
+    (fushi/tool/sched/sched_local_checkouts.dart), where nobody edits these
+    files: more than a gigabyte each that takes no room. False (copy it) when
+    not asked for, or when the file system cannot (another disk).
+    """
+    if os.environ.get("FUSHI_VENDORED_LINK") != "1":
+        return False
+    staging.unlink()
+    try:
+        os.link(cached, staging)
+    except OSError:
+        return False
+    return True
+
+
 def materialize(entry: dict, cache: Path) -> str:
     target = ROOT / entry["path"]
     # Two fetches into the same checkout (bootstrap + melos post hook, two dist
@@ -396,7 +414,8 @@ def _materialize_locked(entry: dict, cache: Path, target: Path) -> str:
                         part_path.unlink()
             # Still under the lock: no other process can os.replace `cached`
             # while it is being read.
-            shutil.copyfile(cached, staging)
+            if not _link(cached, staging):
+                shutil.copyfile(cached, staging)
         if not matches(staging, entry):
             raise VendoredError(f"{entry['path']}: copy from {cached} does not match the manifest")
         os.replace(staging, target)

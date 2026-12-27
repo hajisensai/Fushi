@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_engine/foundation/installation_id.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 
@@ -8,6 +10,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
+import 'package:fushi_engine/media/video/download/due_work_round.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/subscription_check_schedule.dart';
@@ -15,7 +18,7 @@ import 'package:fushi_engine/media/video/download/subscription_release_scope.dar
 import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_library_presence.dart';
-import 'package:fushi_engine/media/video/download/video_media_reference_codec.dart';
+import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
@@ -191,8 +194,7 @@ class VideoDownloadSubscriptionService {
        cadence =
            cadence ?? SubscriptionCheckCadence(baseInterval: checkInterval),
        _enqueue = enqueue,
-       workerId =
-           workerId ?? 'video-sub-${generateVideoDownloadInstallationId()}',
+       workerId = workerId ?? 'video-sub-${generateInstallationUuid()}',
        _now = now ?? DateTime.now {
     // `cadence` 一旦给了，`checkInterval` 就被**静默忽略**（它只用来兜底造一个默认
     // cadence）。两个都传 = 调用方以为自己设了基准间隔、实际一点没生效 —— 正是
@@ -259,14 +261,19 @@ class VideoDownloadSubscriptionService {
   final int Function()? _autoDisableAfterDays;
 
   Timer? _timer;
-  Future<void>? _activeCheck;
+
+  /// 检查的执行器：运行期间到来的 [checkNow] 在本轮结束后补一轮——本轮可能已经查完
+  /// 到期订阅，看不到刚建好 / 刚改成到期的那条。
+  late final CoalescedAsyncRunner<void> _checks = CoalescedAsyncRunner(
+    _checkRound,
+  );
   bool _disposed = false;
   bool _stopped = false;
 
   /// 重排代次。每次 [_scheduleNextWake] 进入时自增，写 `_timer` 前比对。
   ///
-  /// 两次重排可以并发在途（`checkNow` 在 whenComplete 里先清 `_activeCheck`
-  /// 再发起重排，于是下一轮检查能在上一轮的重排还挂在 await 上时起跑）。没有
+  /// 两次重排可以并发在途（每轮检查结束时发起重排但不等它，于是下一轮检查能在
+  /// 上一轮的重排还挂在 await 上时起跑）。没有
   /// 这个令牌，胜负就是「谁最后完成谁赢」而不是「谁读到的 DB 状态最新谁赢」，
   /// 一次陈旧的读会把新排好的定时器覆盖掉。
   ///
@@ -290,19 +297,21 @@ class VideoDownloadSubscriptionService {
     unawaited(checkNow());
   }
 
+  /// 检查所有当前到期的订阅。返回的 Future 完成时，调用之前已到期的订阅都查过了
+  /// （正在检查时到来的调用由补的一轮负责）。
   Future<void> checkNow() {
-    if (_disposed) return Future<void>.value();
-    final Future<void>? active = _activeCheck;
-    if (active != null) return active;
-    late final Future<void> run;
-    run = _drain().whenComplete(() {
-      if (identical(_activeCheck, run)) _activeCheck = null;
+    if (_disposed || _stopped) return Future<void>.value();
+    return _checks.trigger();
+  }
+
+  Future<void> _checkRound() async {
+    try {
+      await _drain();
+    } finally {
       // 所有入口（启动、定时器、面板里的手动检查与新建订阅）都汇到这里重排，
       // 新订阅不会卡在上一轮排好的长睡眠里。
       unawaited(_scheduleNextWake());
-    });
-    _activeCheck = run;
-    return run;
+    }
   }
 
   /// 按 DB 里最早的到期时刻重排唤醒。
@@ -359,16 +368,16 @@ class VideoDownloadSubscriptionService {
       waiting,
       VideoDownloadSubscriptionsCompanion(nextCheckAt: Value<int?>(nowAt)),
     );
-    if (!_stopped) await checkNow();
+    await checkNow();
   }
 
   Future<void> stop() async {
-    // 必须先立标志：whenComplete 里的重排是 unawaited 的，它会在 _activeCheck
+    // 必须先立标志：每轮检查末尾的重排是 unawaited 的，它会在这轮检查
     // 完成之后才从 await 恢复——晚于本函数返回。只取消定时器停不住服务。
     _stopped = true;
     _timer?.cancel();
     _timer = null;
-    await _activeCheck;
+    await _checks.running;
   }
 
   Future<void> dispose() async {
@@ -377,17 +386,18 @@ class VideoDownloadSubscriptionService {
   }
 
   Future<void> _drain() async {
-    for (int processed = 0; processed < 64 && !_disposed; processed++) {
-      final int nowAt = _now().millisecondsSinceEpoch;
-      final VideoDownloadSubscriptionRow? subscription = await database
-          .claimNextVideoDownloadSubscription(
+    await runDueWorkRound<VideoDownloadSubscriptionRow>(
+      now: _now,
+      stopped: () => _stopped,
+      claim: (int nowAt, int dueAt) =>
+          database.claimNextVideoDownloadSubscription(
             workerId: workerId,
             nowAt: nowAt,
+            dueAt: dueAt,
             leaseDurationMs: leaseDuration.inMilliseconds,
-          );
-      if (subscription == null) return;
-      await _process(subscription);
-    }
+          ),
+      process: _process,
+    );
   }
 
   Future<void> _process(VideoDownloadSubscriptionRow subscription) async {

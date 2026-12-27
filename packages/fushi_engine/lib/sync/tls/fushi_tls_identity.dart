@@ -334,10 +334,12 @@ class FushiTlsIdentityStore {
           sanIpAddresses: ipv4,
         );
 
-    // 私钥先写内容再 chmod 0600（POSIX 有效，Windows 无操作，靠 app 私有目录 + NTFS ACL）。
+    // 先建空文件、chmod 0600，再写私钥：反过来的话写完到收紧之间其他用户读得到
+    // （POSIX 有效，Windows 无操作，靠 app 私有目录 + NTFS ACL）。
     final keyFile = File(_keyPath);
-    await keyFile.writeAsString(generated.privateKeyPem, flush: true);
+    await keyFile.create();
     await _tightenPermissions(_keyPath);
+    await keyFile.writeAsString(generated.privateKeyPem, flush: true);
 
     final certFile = File(_certPath);
     await certFile.writeAsString(generated.certificatePem, flush: true);

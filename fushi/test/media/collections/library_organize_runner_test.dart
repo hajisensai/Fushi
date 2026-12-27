@@ -32,6 +32,7 @@ void main() {
   late FushiDatabase db;
   late PreferencesRepository prefs;
   late List<String> prompts;
+  Future<void> Function()? onRequest;
 
   AiChatClient fakeAi() => AiChatClient(
     client: MockClient((http.Request request) async {
@@ -42,6 +43,7 @@ void main() {
                   as Map<String, Object?>)['content']!
               as String;
       prompts.add(user);
+      await onRequest?.call();
       final List<int> all = <int>[
         for (final String line in const LineSplitter().convert(user))
           if (line.startsWith('{"i":'))
@@ -102,6 +104,7 @@ void main() {
       ),
     );
     prompts = <String>[];
+    onRequest = null;
     installLibraryOrganizeAutomatic(
       LibraryOrganizeAutoHost(
         db: db,
@@ -173,5 +176,27 @@ void main() {
       reason: '上次自动整理之后没有新书',
     );
     expect(prompts, hasLength(1));
+  });
+
+  test('上一轮还在跑时去抖到点的那一次不丢：跑完补一轮，把期间入库的发出去', () async {
+    await prefs.setLibraryOrganizeConsented(true);
+    await prefs.setLibraryOrganizeAuto(true);
+    await later();
+    await book('new-1');
+    await book('new-2');
+    late final Future<void> second;
+    onRequest = () async {
+      onRequest = null;
+      await later();
+      await book('late-1');
+      await book('late-2');
+      second = runAutomaticLibraryOrganize(CollectionShelfDomain.books);
+    };
+
+    await runAutomaticLibraryOrganize(CollectionShelfDomain.books);
+    await second;
+    expect(prompts, hasLength(2));
+    expect(prompts.first, isNot(contains('late-1')));
+    expect(prompts.last, contains('late-1'));
   });
 }

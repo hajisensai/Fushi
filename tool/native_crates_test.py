@@ -287,11 +287,19 @@ class FixtureTest(unittest.TestCase):
         self.tmp = Path(tmp.name)
         shutil.copytree(self.seed, self.tmp, dirs_exist_ok=True)
         self.registry = json.loads((self.tmp / "native" / "crates.json").read_text(encoding="utf-8"))
+        # A machine's store of its own: the real one must never hold a fixture's libraries, and no test finds
+        # another's.
+        store = tempfile.TemporaryDirectory(prefix="native-crates-store-")
+        self.addCleanup(store.cleanup)
+        self.store = Path(store.name)
+        patched = mock.patch.dict(os.environ, {"FUSHI_NATIVE_CACHE": str(self.store)})
+        patched.start()
+        self.addCleanup(patched.stop)
 
     def init_repo(self) -> None:
         repo = self.tmp
         (repo / "tool").mkdir()
-        for name in ("native_crates.py", "native_libs.ps1", "native_atomic.ps1", "python3.ps1"):
+        for name in ("native_crates.py", "native_libs.ps1", "native_atomic.ps1", "python3.ps1", "heavy_enter.ps1"):
             shutil.copy2(ROOT / "tool" / name, repo / "tool" / name)
         self.registry: Dict[str, Any] = {
             "schema": 1,
@@ -875,12 +883,39 @@ class RegistryRulesTest(FixtureTest):
         )
         crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
         self.assertEqual(sorted(native_crates.abi_expected(self.tmp, crate)), expected)
-        # --without drops a directory's declarations (fushi_music's plugin bindings on iOS), nothing else.
+        # --platform drops what `platforms.<p>.without` names (fushi_music's plugin bindings on iOS), nothing else.
         self.write("packages/fushi_a/lib/src/plugin/p.dart", f"final p = {self._fn('fa_plugin_only')};\n")
         self.assertIn("fa_plugin_only", self.tool("abi-expected", "fushi_a").stdout.decode().split())
-        self.assertNotIn(
-            "fa_plugin_only", self.tool("abi-expected", "fushi_a", "--without", "src/plugin").stdout.decode().split()
+        self._link_into_umbrella(["src/plugin"])
+        without = self.tool("abi-expected", "fushi_a", "--platform", "ios").stdout.decode().split()
+        self.assertEqual(without, expected)
+
+    def _link_into_umbrella(self, without: list) -> None:
+        self.registry["crates"][0]["platforms"]["ios"] = {"via": "fushi_a", "required": "always", "without": without}
+        self.write_registry()
+
+    def test_platform_without_symbols_must_be_absent_from_the_artifact(self) -> None:
+        # App Store split: a cargo feature left on would ship the restricted code with every expected symbol present.
+        self._abi_fixture()
+        self.write("packages/fushi_a/lib/plugin.dart", f"final p = {self._fn('fa_plugin_only')};\n")
+        self._link_into_umbrella(["plugin.dart"])
+        clean = "\n".join(self.tool("abi-expected", "fushi_a", "--platform", "ios").stdout.decode().split())
+        verify = [sys.executable, str(self.tmp / "tool/native_crates.py"), "abi-verify", "fushi_a", "--artifact", "x"]
+        ok = subprocess.run([*verify, "--platform", "ios"], input=clean, capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        dirty = subprocess.run(
+            [*verify, "--platform", "ios"], input=clean + "\nfa_plugin_only\n", capture_output=True, text=True
         )
+        self.assertEqual(dirty.returncode, 1)
+        self.assertIn("exports: fa_plugin_only", dirty.stderr)
+        # Every other platform must carry it.
+        self.assertEqual(subprocess.run(verify, input=clean, capture_output=True, text=True).returncode, 1)
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+        self.assertEqual(native_crates._check_without(self.tmp, crate), [])
+        self._link_into_umbrella(["gone.dart", "src/spec.dart"])
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+        problems = "\n".join(native_crates._check_without(self.tmp, crate))
+        self.assertIn("lib/gone.dart does not exist", problems)
 
     def test_abi_expected_refuses_a_collapsed_scan(self) -> None:
         self._abi_fixture()
@@ -1431,8 +1466,134 @@ class NativeLibsSiblingCopyTest(FixtureTest):
     def test_run_with_file(self) -> None:
         self.prepare("file")
 
+    def test_the_store_has_them_when_no_worktree_does(self) -> None:
+        # What one worktree had, copied or built, outlives it: every host library, the audited one too.
+        self.prepare("file")
+        self.git("worktree", "remove", "--force", str(self.sibling))
+        for rel in self.libraries():
+            shutil.rmtree((self.tmp / rel).parent, ignore_errors=True)
+        powershell = shutil.which("powershell")
+        assert powershell is not None
+        done = run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                    str(self.tmp / "tool" / "native_libs.ps1")], self.tmp, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for rel in self.libraries():
+            self.assertEqual((self.tmp / rel).read_bytes(), ("built from " + rel).encode("utf-8") * 64)
+
     def test_called_from_another_script_like_bootstrap(self) -> None:
         self.prepare("call_operator")
+
+
+class NativeLibsBuildTest(FixtureTest):
+    """The real tool/native_libs.ps1 compiling (a fake build script): a source key is compiled once on a machine,
+    and crates that have to be compiled are compiled at the same time."""
+
+    BUILD_PS1 = """[CmdletBinding()] param([switch]$IdAudit)
+$crate = Split-Path -Leaf $PSScriptRoot
+$from = [DateTime]::UtcNow.Ticks
+Start-Sleep -Seconds 3
+$out = Join-Path $PSScriptRoot 'prebuilt/windows-x64'
+New-Item -ItemType Directory -Force -Path $out, (Join-Path $out 'id_audit') | Out-Null
+[IO.File]::WriteAllText((Join-Path $out "$crate.dll"), "lib $crate")
+if ($IdAudit) { [IO.File]::WriteAllText((Join-Path $out "id_audit/$crate.dll"), "audited $crate") }
+"noise on the output stream"
+[IO.File]::WriteAllText((Join-Path $env:BUILDS "$crate-$PID.txt"), "$from $([DateTime]::UtcNow.Ticks)")
+if ($env:FAIL -eq $crate) { throw "no such luck" }
+"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        if sys.platform != "win32":
+            self.skipTest("tool/native_libs.ps1 only runs on Windows hosts (atomic replace is a Win32 call)")
+        for crate in self.registry["crates"]:
+            crate["language"] = "c"
+            crate["platforms"] = {
+                "windows": {"artifact": crate["name"] + ".dll", "required": "always", "bundled_by": "app"}
+            }
+            self.write(f"native/{crate['name']}/b.ps1", self.BUILD_PS1)
+        self.write_registry()
+        self.write(".gitignore", "prebuilt/\n")
+        self.commit("fake builds")
+        builds = tempfile.TemporaryDirectory(prefix="native-crates-builds-")
+        self.addCleanup(builds.cleanup)
+        self.builds = Path(builds.name)
+
+    def start(self, repo: Path, **env: str) -> subprocess.Popen:
+        powershell = shutil.which("powershell")
+        assert powershell is not None
+        return subprocess.Popen(
+            [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(repo / "tool" / "native_libs.ps1")],
+            cwd=str(repo), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env={**clean_env(), "BUILDS": str(self.builds), **env},
+        )
+
+    def spans(self) -> List[List[int]]:
+        return sorted([int(t) for t in f.read_text().split()] for f in self.builds.iterdir())
+
+    def test_what_has_to_be_compiled_is_compiled_at_the_same_time(self) -> None:
+        out = (one := self.start(self.tmp)).communicate(timeout=120)[0].decode("utf-8", "replace")
+        self.assertEqual(one.returncode, 0, out)
+        spans = self.spans()
+        self.assertEqual(len(spans), 2, out)
+        self.assertLess(spans[1][0], spans[0][1], f"one after the other: {out}")
+        self.assertEqual(self.tool("host-stale", "windows").stdout.decode().split()[1], "fresh")
+
+    def test_two_worktrees_that_need_the_same_key_compile_it_once(self) -> None:
+        other = Path(tempfile.mkdtemp(prefix="native-crates-other-")) / "wt"
+        self.addCleanup(shutil.rmtree, other.parent, ignore_errors=True)
+        self.git("worktree", "add", "-q", "--detach", str(other))
+        runs = [self.start(repo) for repo in (self.tmp, other)]
+        outs = [r.communicate(timeout=120)[0].decode("utf-8", "replace") for r in runs]
+        self.assertEqual([r.returncode for r in runs], [0, 0], outs)
+        self.assertEqual(len(self.spans()), 2, outs)
+        for repo in (self.tmp, other):
+            self.assertEqual((repo / "native/fushi_b/prebuilt/windows-x64/id_audit/fushi_b.dll").read_text(),
+                             "audited fushi_b")
+        self.assertEqual(list((self.store / "building").iterdir()), [])
+
+    def test_one_failure_fails_and_leaves_nothing_in_the_store(self) -> None:
+        out = (one := self.start(self.tmp, FAIL="fushi_a")).communicate(timeout=120)[0].decode("utf-8", "replace")
+        self.assertNotEqual(one.returncode, 0, out)
+        self.assertIn("no such luck", out)
+        self.assertFalse((self.store / "native/fushi_a").exists())
+        self.assertTrue((self.store / "native/fushi_b").exists())
+
+
+class FsrsVariantsTest(unittest.TestCase):
+    """fushi_fsrs is compiled twice (plain and with the id audit), nearly all of it one thread of fat LTO: both
+    cargo runs go at the same time."""
+
+    # Says it started, waits for the other to have, and stops the script there.
+    CARGO = """#!/usr/bin/env bash
+case "$*" in *id_audit*) me=audit; other=plain ;; *) me=plain; other=audit ;; esac
+touch "$SEEN/$me"
+for _ in $(seq 1 100); do
+  [ -e "$SEEN/$other" ] && { touch "$SEEN/$me-saw-$other"; exit 3; }
+  sleep 0.1
+done
+exit 3
+"""
+
+    def test_both_are_compiled_at_the_same_time(self) -> None:
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("no bash on this host")
+        with tempfile.TemporaryDirectory(prefix="native-fsrs-") as tmp:
+            crate = Path(tmp) / "native" / "fushi_fsrs"
+            crate.mkdir(parents=True)
+            for script in (ROOT / "native" / "fushi_fsrs").glob("*.sh"):
+                shutil.copy2(script, crate / script.name)
+            (Path(tmp) / "bin").mkdir()
+            (Path(tmp) / "bin" / "cargo").write_text(self.CARGO, encoding="utf-8", newline="\n")
+            (Path(tmp) / "bin" / "cargo").chmod(0o755)
+            (Path(tmp) / "seen").mkdir()
+            done = run(
+                [bash, "-c", 'export PATH="$PWD/bin:$PATH" SEEN="$PWD/seen"; bash native/fushi_fsrs/build_linux_so.sh'],
+                Path(tmp), check=False, env=clean_env(FUSHI_FSRS_ID_AUDIT_VARIANT="1"),
+            )
+            self.assertNotEqual(done.returncode, 0)
+            seen = {f.name for f in (Path(tmp) / "seen").iterdir()}
+            self.assertIn("plain-saw-audit", seen, (done.stdout + done.stderr).decode("utf-8", "replace"))
 
 
 class HostStaleTest(FixtureTest):
@@ -1705,7 +1866,8 @@ fi
         self.bash = shutil.which("bash")
         if self.bash is None:
             self.skipTest("no bash on this host")
-        shutil.copy2(ROOT / "tool" / "native_libs.sh", self.tmp / "tool" / "native_libs.sh")
+        for name in ("native_libs.sh", "heavy_enter.sh"):
+            shutil.copy2(ROOT / "tool" / name, self.tmp / "tool" / name)
         for crate in self.registry["crates"]:
             # C, not Rust: the fake build needs no cargo.
             crate["language"] = "c"
@@ -1725,9 +1887,9 @@ fi
         shutil.rmtree(self.sibling.parent, ignore_errors=True)
         super().tearDown()
 
-    def sh(self, repo: Path, *args: str) -> subprocess.CompletedProcess:
+    def sh(self, repo: Path, *args: str, env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
         assert self.bash is not None
-        return run([self.bash, "tool/native_libs.sh", *args], repo, check=False)
+        return run([self.bash, "tool/native_libs.sh", *args], repo, check=False, env=env)
 
     def check(self, repo: Path) -> str:
         proc = self.sh(repo, "--check")
@@ -1745,8 +1907,14 @@ fi
             prebuilt = "linux-x64"
         if prebuilt != "linux-x64":
             self.skipTest("the fake build writes linux-x64")
+        if sys.platform == "win32":
+            # CreateProcess looks in System32 (where WSL puts a bash.exe) and the working directory before PATH.
+            # A machine without WSL finds this one instead: the script must start the bash it runs in, by its path.
+            shutil.copy2(Path(os.environ["SYSTEMROOT"]) / "System32" / "where.exe", self.tmp / "bash.exe")
         self.assertEqual(self.check(self.tmp), "prepare")
-        done = self.sh(self.tmp)
+        env = clean_env()
+        env.pop("NODEFAULTCURRENTDIRECTORYINEXEPATH", None)  # set, it leaves the working directory out
+        done = self.sh(self.tmp, env=env)
         self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
         self.assertEqual(self.builds(self.tmp), 2)
         self.assertEqual(self.check(self.tmp), "fresh")
@@ -1760,6 +1928,13 @@ fi
         self.assertEqual(self.builds(self.sibling), 0)
         self.assertIn("copied from", copied.stdout.decode())
         self.assertEqual(self.check(self.sibling), "fresh")
+        # So does one on a machine where no worktree has them any more: they are in its store.
+        self.git("worktree", "remove", "--force", str(self.sibling))
+        shutil.rmtree(self.tmp / "native/fushi_a/prebuilt")
+        shutil.rmtree(self.tmp / "native/fushi_b/prebuilt")
+        self.assertEqual(self.sh(self.tmp).returncode, 0)
+        self.assertEqual(self.builds(self.tmp), 2)
+        self.assertEqual(self.check(self.tmp), "fresh")
         # The source moves on: the check says stale, preparing rebuilds only what changed.
         self.write("native/fushi_b/src/lib.rs", "// kernel change\n")
         self.commit("kernel change")

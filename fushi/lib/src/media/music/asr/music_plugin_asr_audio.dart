@@ -35,7 +35,7 @@ import 'package:fushi/src/media/music/asr/music_asr_subtitle_sink.dart'
     show kMusicSubtitleJobTree;
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 
 /// `<数据根>/asr_jobs/music_subtitles/plugin_audio`：与音乐字幕导出目录
 /// （`asr_jobs/music_subtitles/out`）同级。布局只在这里写一次。

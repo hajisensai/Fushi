@@ -1,5 +1,6 @@
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi/src/restricted/music_plugin_ops_feature.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_data.dart';
@@ -21,11 +22,12 @@ import 'package:fushi/src/ops/op_descriptions_game_hook_codes.dart';
 import 'package:fushi/src/ops/op_descriptions_library.dart';
 import 'package:fushi/src/ops/op_descriptions_library_agent.dart';
 import 'package:fushi/src/ops/op_descriptions_library_curate.dart';
-import 'package:fushi/src/ops/op_descriptions_online.dart';
 import 'package:fushi/src/ops/op_descriptions_settings.dart';
 import 'package:fushi/src/ops/op_descriptions_page_backdrop.dart';
 import 'package:fushi/src/ops/op_descriptions_settings_more.dart';
 import 'package:fushi/src/ops/op_descriptions_video.dart';
+import 'package:fushi/src/ops/op_descriptions_playback.dart';
+import 'package:fushi/src/restricted/online_ops_feature.dart';
 
 /// **旧路径**：还没迁到 [OpSpec] 的域的操作描述（按 `METHOD pattern` 挂到手写路由
 /// 上）。迁走一个域就从这里删掉它的 `describe*Ops` 和 `op_descriptions_<域>.dart`；
@@ -37,7 +39,8 @@ List<OpDescription> buildAppOpDescriptions(OpDescribeKit kit) =>
       ...describeSettingsOps(kit),
       ...describeSettingsMoreOps(kit),
       ...describePageBackdropOps(kit),
-      ...describeOnlineOps(kit),
+      ...?onlineOpsFeature.orNull?.descriptions(kit),
+      ...describePlaybackOps(kit),
       ...describeDownloadOps(kit),
       ...describeVideoOps(kit),
       ...describeLibraryOps(kit),
@@ -49,6 +52,7 @@ List<OpDescription> buildAppOpDescriptions(OpDescribeKit kit) =>
       ...describeDataOps(kit),
       ...describeMusicOps(kit),
       ...describeMusicImportOps(kit),
+      ...?musicPluginOpsFeature.orNull?.describe(kit),
       ...describeSrsOps(kit),
       ...describeSrsMinedImportOps(kit),
       ...describeTtsOps(kit),

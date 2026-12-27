@@ -48,12 +48,12 @@ final class _DownloadStage extends _VideoDownloadStage {
         'The backend torrent id is missing',
       );
     }
-    // 经快照总线读：本轮里同一后端只列一次，结果分给本轮各任务（面板订阅刚拉过
-    // 的也直接复用）。
+    // 经快照总线读：同一后端列一次，结果分给本轮各任务（面板订阅刚拉过的也直接
+    // 复用），直到它旧过一个轮询间隔。
     final TorrentObservation observation = await _pipeline._snapshotHub.read(
       VideoDownloadPipelineService._snapshotBindingKey(job),
       () async => binding.backend,
-      notBefore: _pipeline._drainRoundStartedAt,
+      notBefore: _pipeline._reusableObservationSince,
     );
     final TorrentSnapshot? snapshot = observation[hash];
     _pipeline._ensureLeaseHeld();

@@ -6,6 +6,12 @@
 #   docker build -t fushi-server --build-arg FUSHI_SERVER_TAG=v0.1.0-beta.14880 .
 #   cp fushi_server-*-linux-x64.tar.gz dist/ && docker build -t fushi-server .   # local/CI tarball
 #
+# "newest" is looked up inside a RUN step, so a rebuild with the same arguments
+# reuses the cached layer and keeps the old release. To pick up a newer one, add
+# --no-cache or set FUSHI_SERVER_TAG. Do not turn the lookup into an ADD of the
+# GitHub API URL: that is fetched on every build and would break offline builds
+# from dist/.
+#
 # For unreleased code use Dockerfile.source (see README "Docker").
 # The runtime stage (from `FROM debian:trixie-slim AS runtime` on) must stay
 # identical in both Dockerfiles apart from the COPY source paths;

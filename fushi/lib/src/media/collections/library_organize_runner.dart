@@ -258,7 +258,12 @@ const Duration kLibraryOrganizeAutoDebounce = Duration(seconds: 30);
 
 final Map<CollectionShelfDomain, Timer> _debounce =
     <CollectionShelfDomain, Timer>{};
-final Set<CollectionShelfDomain> _autoInFlight = <CollectionShelfDomain>{};
+
+/// 每个域一个执行器：上一轮（AI 请求可达几分钟）还在跑时去抖到点的那一次，在它结束后
+/// 补一轮，期间入库的条目不用等下一次进库页 / 扫描才整理。
+final Map<CollectionShelfDomain, CoalescedAsyncRunner<LibraryOrganizeResult?>>
+_autoRunners =
+    <CollectionShelfDomain, CoalescedAsyncRunner<LibraryOrganizeResult?>>{};
 
 /// 库页加载 / 来源扫描后调：开了「导入后自动整理」、同意过、有提供商时，去抖后对
 /// [domain] 里**本机上次自动整理之后新入库**的条目跑一次。不阻塞调用方。
@@ -276,10 +281,10 @@ void scheduleAutomaticLibraryOrganize(CollectionShelfDomain domain) {
   final LibraryOrganizeAutoHost? host = _autoHost;
   if (!_autoEnabled(host)) return;
   _debounce[domain]?.cancel();
-  _debounce[domain] = Timer(
-    kLibraryOrganizeAutoDebounce,
-    () => unawaited(runAutomaticLibraryOrganize(domain)),
-  );
+  _debounce[domain] = Timer(kLibraryOrganizeAutoDebounce, () {
+    _debounce.remove(domain);
+    unawaited(runAutomaticLibraryOrganize(domain));
+  });
 }
 
 bool _autoEnabled(LibraryOrganizeAutoHost? host) =>
@@ -290,14 +295,20 @@ bool _autoEnabled(LibraryOrganizeAutoHost? host) =>
     resolveLibraryOrganizeAiProvider(host.prefs) != null;
 
 /// 跑一次自动整理（去抖到点后由 [scheduleAutomaticLibraryOrganize] 调；测试直接调）。
-/// 门同上；没有新条目、同域已有一轮在跑时什么都不做。返回这次的结论（没跑为 null）。
+/// 门同上；没有新条目时什么都不做；同域已有一轮在跑时，等它结束后补一轮。返回最后
+/// 一轮的结论（没跑为 null）。
 @visibleForTesting
 Future<LibraryOrganizeResult?> runAutomaticLibraryOrganize(
   CollectionShelfDomain domain,
+) => (_autoRunners[domain] ??= CoalescedAsyncRunner<LibraryOrganizeResult?>(
+  () => _automaticOrganizeRound(domain),
+)).trigger();
+
+Future<LibraryOrganizeResult?> _automaticOrganizeRound(
+  CollectionShelfDomain domain,
 ) async {
   final LibraryOrganizeAutoHost? host = _autoHost;
-  _debounce.remove(domain);
-  if (!_autoEnabled(host) || !_autoInFlight.add(domain)) return null;
+  if (!_autoEnabled(host)) return null;
   try {
     final LibraryOrganizeService service = _serviceFor(
       db: host!.db,
@@ -332,8 +343,6 @@ Future<LibraryOrganizeResult?> runAutomaticLibraryOrganize(
   } on Exception catch (error, stack) {
     ErrorLogService.instance.log('libraryOrganize.automatic', error, stack);
     return null;
-  } finally {
-    _autoInFlight.remove(domain);
   }
 }
 

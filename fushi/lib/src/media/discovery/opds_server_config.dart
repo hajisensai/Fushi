@@ -8,8 +8,7 @@ library;
 
 import 'dart:convert';
 
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show isSafeExternalProviderEndpoint;
+import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 import 'package:fushi_engine/utils/net/redirect_headers.dart';
 
 /// 一台 OPDS 服务器。

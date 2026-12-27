@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart'
@@ -409,6 +410,36 @@ void main() {
     await db.setMediaPrivate(TagHostKind.musicAlbum, 'alb2', true);
     expect((await host.listAlbums()).items, isEmpty);
     expect(await host.track('cd'), isNull);
+  });
+
+  test('歌单按本机选的排序列给对端（反馈 E6JyQQf6Qy），列表与搜索同一次序', () async {
+    final EngineMusicLibraryHost host = EngineMusicLibraryHost(
+      database: () => db,
+    );
+    final List<String> uids = <String>[
+      for (final String name in <String>['Mix A', 'Mix B', 'Mix C'])
+        (await db.createMusicPlaylist(
+          name,
+          at: 1,
+          trackUids: <String>['t1'],
+        )).playlistUid,
+    ];
+    await db.reorderMusicPlaylists(<String>[uids[2], uids[0], uids[1]], at: 2);
+    Future<List<String>> listed() async => <String>[
+      for (final RemoteMusicPlaylist p in (await host.listPlaylists()).items)
+        p.title,
+    ];
+    expect(await listed(), <String>['Mix A', 'Mix B', 'Mix C']);
+    await db.setPref(
+      kMusicPlaylistSortPrefName,
+      kMusicPlaylistSortPref.encode(MusicPlaylistSort.manual.wire)!,
+    );
+    const List<String> manual = <String>['Mix C', 'Mix A', 'Mix B'];
+    expect(await listed(), manual);
+    expect(<String>[
+      for (final RemoteMusicPlaylist p in (await host.search('Mix')).playlists)
+        p.title,
+    ], manual);
   });
 
   test('能力位：music 对象，带回写种类', () async {

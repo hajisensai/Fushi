@@ -162,6 +162,7 @@ VideoPlayerShortcutActions _actions(List<String> log) {
     toggleMiniChrome: () => record('toggleMiniChrome'),
     toggleSubtitleList: () => record('toggleSubtitleList'),
     searchSubtitleList: () => record('searchSubtitleList'),
+    openSubtitleBrowser: () => record('openSubtitleBrowser'),
     toggleImmersiveLock: () => record('toggleImmersiveLock'),
     toggleSubtitleBlur: () => record('toggleSubtitleBlur'),
     cycleSubtitleObscure: () => record('cycleSubtitleObscure'),

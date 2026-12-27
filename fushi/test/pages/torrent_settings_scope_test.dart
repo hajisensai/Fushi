@@ -17,6 +17,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
+import '../support/fake_qb_connection_config_pref.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(this._config) : super(testPlatformServices()) {
@@ -46,13 +47,14 @@ class _TestAppModel extends AppModel {
 }
 
 /// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
-class _TestAppModelPrefs extends PreferencesRepository {
+class _TestAppModelPrefs extends PreferencesRepository
+    with FakeQbConnectionConfigPref {
   _TestAppModelPrefs(super.base, this._app) : super.sharing();
 
   final _TestAppModel _app;
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => _app._config;
+  QbConnectionConfig? get fakeQbConnectionConfig => _app._config;
 }
 
 /// 存量配置：用户在某个版本里**显式**选过内置引擎（不是 auto），

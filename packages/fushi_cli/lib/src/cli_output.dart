@@ -127,6 +127,50 @@ String formatJson(Object? value) =>
 /// 单行紧凑 JSON：流式事件（一事件一行，NDJSON），以及人读表格 / 提示里内嵌的一个值。
 String jsonLine(Object? value) => jsonEncode(value);
 
+// ── 终端控制字符 ────────────────────────────────────────────────────────
+
+/// 会被终端当指令执行的字符：C0（除换行、制表）/ DEL / C1，以及不跟换行的回车。
+final RegExp _terminalControls = RegExp(
+  r'[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|\r(?!\n)',
+);
+
+/// 同上，但留着回车：stderr 的进度行靠它原地刷新。
+final RegExp _progressControls = RegExp(
+  r'[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]',
+);
+
+final RegExp _cellControls = RegExp(
+  r'[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]',
+);
+
+/// 对端报上来的文本（设备名、应用版本、标题……）放进人读列表的一格：控制字符、双向控制符连同
+/// 换行 / 制表都换成空格，一条不能改写终端、也不能冒充成几行。null 是空串。
+String terminalCell(Object? value) =>
+    '${value ?? ''}'.replaceAll(_cellControls, ' ');
+
+/// 人读输出端：写出去之前剥掉终端控制字符。打印的内容里有对端自报的名字、下载站的标题，
+/// 不逐处过滤，统一在这里拦。
+final class _TerminalSafeSink implements StringSink {
+  const _TerminalSafeSink(this._inner, this._strip);
+
+  final StringSink _inner;
+  final RegExp _strip;
+
+  @override
+  void write(Object? object) => _inner.write('$object'.replaceAll(_strip, ''));
+
+  @override
+  void writeAll(Iterable<Object?> objects, [String separator = '']) =>
+      write(objects.join(separator));
+
+  @override
+  void writeCharCode(int charCode) => write(String.fromCharCode(charCode));
+
+  @override
+  void writeln([Object? object = '']) =>
+      _inner.writeln('$object'.replaceAll(_strip, ''));
+}
+
 // ── 输出端 ─────────────────────────────────────────────────────────────
 
 /// 一个命令的输出端：全部 CLI 命令共用这一份。
@@ -136,27 +180,35 @@ String jsonLine(Object? value) => jsonEncode(value);
 /// 外加参数还没解析出来的出口 [CommandIo.forUnparsedArgs]），命令拿传进来的那一个，不自己建、
 /// 不换 json 位——守卫按构造点账本钉住。直接给 [json] 的构造留给测试注入。
 class CommandIo {
-  const CommandIo({StringSink? out, StringSink? err, this.json = false})
-    : _out = out,
-      _err = err;
+  const CommandIo({
+    StringSink? out,
+    StringSink? err,
+    this.json = false,
+    this.streaming = false,
+  }) : _out = out,
+       _err = err;
 
   /// 一次调用的输出端：`--json` 位取自 [results] 的整条命令链（[commandChainWantsJson]）。
   /// CLI 的分发处建一次，传给命令；命令层不自己建。
   CommandIo.forCommand(ArgResults results, {StringSink? out, StringSink? err})
     : _out = out,
       _err = err,
-      json = commandChainWantsJson(results);
+      json = commandChainWantsJson(results),
+      streaming = _commandChainFollows(results);
 
   /// 参数表解析失败（[FormatException]）时的输出端：没有解析结果可走命令链，`--json`
-  /// 位就看原始参数里（`--` 之前）有没有 `--json`，失败照样经 [fail] 给 stdout 一份
-  /// `{"ok":false,…}`。只给分发处的解析失败出口用。
+  /// 位（[streaming] 同理）就看原始参数里（`--` 之前）有没有 `--json`，失败照样经
+  /// [fail] 给 stdout 一份 `{"ok":false,…}`。只给分发处的解析失败出口用。
   CommandIo.forUnparsedArgs(
     List<String> args, {
     StringSink? out,
     StringSink? err,
   }) : _out = out,
        _err = err,
-       json = args.takeWhile((String a) => a != '--').contains('--json');
+       json = args.takeWhile((String a) => a != '--').contains('--json'),
+       streaming = args
+           .takeWhile((String a) => a != '--')
+           .any((String a) => a == '--follow' || a == '-f');
 
   final StringSink? _out;
   final StringSink? _err;
@@ -164,12 +216,19 @@ class CommandIo {
   /// 是否以 JSON 输出结果。
   final bool json;
 
+  /// 持续输出（`--follow`）：读的一方按行解析，所以失败文档也只占一行。跟着这次调用走，
+  /// 不由命令逐处传——连上之前（读配置、证书）的失败不经过命令。
+  final bool streaming;
+
   /// 结果（人读文本或 `--json` 的 JSON）。缺省取进程的 stdout，取用时才解析，
-  /// 以便 CLI 入口的 stdout 隔离先接管。
-  StringSink get out => _out ?? stdout;
+  /// 以便 CLI 入口的 stdout 隔离先接管。人读文本剥掉终端控制字符；JSON 是
+  /// 给程序读的，原样（ESC 这类 C0 在 JSON 字符串里本来就转义了）。
+  StringSink get out => json
+      ? _out ?? stdout
+      : _TerminalSafeSink(_out ?? stdout, _terminalControls);
 
   /// 进度与诊断。
-  StringSink get err => _err ?? stderr;
+  StringSink get err => _TerminalSafeSink(_err ?? stderr, _progressControls);
 
   /// `--json` 结果。
   void writeJson(Object? value) => out.writeln(formatJson(value));
@@ -191,7 +250,7 @@ class CommandIo {
 
   /// 统一的错误出口：原因打到 stderr；`--json` 时同时在 stdout 给一个
   /// `{"ok":false,...}`，脚本不用解析 stderr 也能拿到原因；返回 [code] 便于
-  /// `return io.fail(...)`。
+  /// `return io.fail(...)`。[streaming] 时失败文档只占一行。
   ExitCode fail(
     ExitCode code,
     String message, {
@@ -199,12 +258,13 @@ class CommandIo {
   }) {
     err.writeln(message);
     if (json) {
-      writeJson(<String, Object?>{
+      final Map<String, Object?> document = <String, Object?>{
         'ok': false,
         'exitCode': code,
         'error': message,
         ...extra,
-      });
+      };
+      out.writeln(streaming ? jsonLine(document) : formatJson(document));
     }
     return code;
   }
@@ -230,6 +290,15 @@ bool commandChainWantsJson(ArgResults results) {
   while (level != null) {
     if (wantsJson(level)) return true;
     level = level.command;
+  }
+  return false;
+}
+
+bool _commandChainFollows(ArgResults results) {
+  for (ArgResults? level = results; level != null; level = level.command) {
+    if (level.options.contains('follow') && level['follow'] == true) {
+      return true;
+    }
   }
   return false;
 }

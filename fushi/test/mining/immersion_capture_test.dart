@@ -86,6 +86,27 @@ void main() {
       expect(req.clipEndMs, 3000);
     });
 
+    test('录屏片段的真实区间 = 扩展实测锚点 + 片段时长；没发锚点按字幕窗', () {
+      ImmersionMiningRequest build({int? anchorMs}) => buildImmersionRequest(
+        ImmersionMinePayload(
+          fields: const <String, String>{'expression': '走る'},
+          sentence: 's',
+          clipBytes: Uint8List.fromList(<int>[1]),
+          clipDurationMs: 4000,
+          clipAnchorMs: anchorMs,
+          clipStartMs: 1000,
+          clipEndMs: 3000,
+        ),
+        ImmersionCaptureResult(audioBytes: Uint8List.fromList(<int>[2])),
+        audioExpected: true,
+      );
+      expect(build(anchorMs: 700).providedClipWindow, (
+        startMs: 700,
+        endMs: 4700,
+      ));
+      expect(build().providedClipWindow, isNull);
+    });
+
     // 这一条是**防回退**守卫：谁要是把 `hasRange` 化简回「窗非空」，它立刻红。
     // 有窗 ≠ 要裁——Netflix 前台有窗（播放器时间轴）但无源（本地零字节）。
     test('Netflix：有卡面窗，但抽取意图仍为假（无 mediaSource/audioSource 可裁）', () {

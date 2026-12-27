@@ -1329,6 +1329,9 @@ class _TrustCard extends StatelessWidget {
             ],
           ),
           Text(body, style: context.fushiType.bodyMedium),
+          // 扣着的不只删除：它带来的承袭段（旧版本的卡片与复习历史）和媒体清单也要等信任
+          // 才收（D20）。不写明的话，用户只看到「同步不过来」。
+          Text(t.srs_trust_history_held, style: context.fushiType.bodyMedium),
           Text(
             SrsMetaLine.join(<String>[
               t.srs_trust_device_id(id: device.id),

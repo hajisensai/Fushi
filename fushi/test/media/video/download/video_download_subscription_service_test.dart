@@ -787,7 +787,7 @@ void main() {
   ///
   /// - **克隆风暴**：复用循环对 failed / needsAttention 的旧任务 `continue`，
   ///   落到 `pipeline.enqueue` —— 而 enqueue 每次调用都
-  ///   `generateVideoDownloadInstallationId()` 生成全新 jobId，`VideoDownloadJobs`
+  ///   `generateInstallationUuid()` 生成全新 jobId，`VideoDownloadJobs`
   ///   对 (fingerprint, resourceProvider, selectedResourceId) / torrentHash 没有
   ///   任何唯一约束。生产 checkInterval 是 15 分钟，一个持续性故障（实测例：
   ///   内置下载引擎运行时缺失）≈ 每集每天 96 条死任务行，面板永不收敛。

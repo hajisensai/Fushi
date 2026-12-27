@@ -177,29 +177,33 @@ img.Interpolation charspotInterpolation({
     : img.Interpolation.linear;
 
 /// 上游 `preprocess`：保持比例缩放、贴左上、其余填边缘中位色，转 CHW float32。
-CharspotInput charspotPreprocess(img.Image crop, {required int budget}) {
-  final CharspotGrid grid = charspotGrid(
-    crop.height,
-    crop.width,
-    budget: budget,
-  );
+/// 给了 [crop] 就只取 [image] 的那一块。
+CharspotInput charspotPreprocess(
+  img.Image image, {
+  OcrCropBounds? crop,
+  required int budget,
+}) {
+  final int width = crop?.width ?? image.width;
+  final int height = crop?.height ?? image.height;
+  final CharspotGrid grid = charspotGrid(height, width, budget: budget);
   final int gridWidth = grid.cols * kCharspotCell;
   final int gridHeight = grid.rows * kCharspotCell;
   final int rw = math.max(
     1,
-    math.min(gridWidth, pythonRound(crop.width * grid.scale)),
+    math.min(gridWidth, pythonRound(width * grid.scale)),
   );
   final int rh = math.max(
     1,
-    math.min(gridHeight, pythonRound(crop.height * grid.scale)),
+    math.min(gridHeight, pythonRound(height * grid.scale)),
   );
   final img.Image resized = resizeImageExact(
-    crop,
+    image,
+    crop: crop,
     width: rw,
     height: rh,
     interpolation: charspotInterpolation(
-      fromWidth: crop.width,
-      fromHeight: crop.height,
+      fromWidth: width,
+      fromHeight: height,
       toWidth: rw,
       toHeight: rh,
     ),
@@ -508,13 +512,13 @@ class CharspotOcrRecognizer
 
   Future<void> close() => _session.close();
 
-  /// 读一张裁图，字换回页面坐标（裁图左上角在页面上是 ([originX], [originY])）。
-  Future<List<CharspotChar>> _read(
-    img.Image crop, {
-    required int originX,
-    required int originY,
-  }) async {
-    final CharspotInput input = charspotPreprocess(crop, budget: cellBudget);
+  /// 读页面上的一块 [crop]，字换回页面坐标。
+  Future<List<CharspotChar>> _read(img.Image page, OcrBlockCrop crop) async {
+    final CharspotInput input = charspotPreprocess(
+      page,
+      crop: crop.bounds,
+      budget: cellBudget,
+    );
     final Map<String, OcrTensor> outputs = await _session.run(
       <String, OcrTensor>{
         'img': OcrTensor.float32(input.data, <int>[
@@ -530,8 +534,8 @@ class CharspotOcrRecognizer
       vocab: vocab,
       scaleX: input.scaleXFor(crop.width),
       scaleY: input.scaleYFor(crop.height),
-      originX: originX.toDouble(),
-      originY: originY.toDouble(),
+      originX: crop.x.toDouble(),
+      originY: crop.y.toDouble(),
       cropWidth: crop.width,
       cropHeight: crop.height,
     );
@@ -563,8 +567,8 @@ class CharspotOcrRecognizer
     final OcrBlockCrop? crop = cropOcrBlock(page, box);
     if (crop == null) return OcrRecognition(text: '', vertical: vertical);
     final double scale = charspotGrid(
-      crop.image.height,
-      crop.image.width,
+      crop.height,
+      crop.width,
       budget: cellBudget,
     ).scale;
     if (scale < 1) {
@@ -575,11 +579,7 @@ class CharspotOcrRecognizer
         return _recognizeByLines(page, detected, vertical: vertical);
       }
     }
-    final List<CharspotChar> chars = await _read(
-      crop.image,
-      originX: crop.x,
-      originY: crop.y,
-    );
+    final List<CharspotChar> chars = await _read(page, crop);
     return charspotRecognition(
       groupCharspotLines(chars, fallbackVertical: vertical),
     );
@@ -614,11 +614,7 @@ class CharspotOcrRecognizer
         ),
       );
       if (crop == null) continue;
-      final List<CharspotChar> chars = await _read(
-        crop.image,
-        originX: crop.x,
-        originY: crop.y,
-      );
+      final List<CharspotChar> chars = await _read(page, crop);
       // 外扩的边距会带进相邻列 / 行的一角，检出的行框之间也可能互相重叠（整页
       // 截图上实测过），charspot 会把同一个字在两行里各读一遍。只留中心落在本行
       // 框里、且没被前面的行读过（与已收的字 IoU 不超过 0.5）的字。

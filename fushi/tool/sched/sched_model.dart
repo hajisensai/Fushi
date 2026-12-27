@@ -27,7 +27,7 @@ import '../test_flow/heavy_worktree_key.dart';
 /// elsewhere runs here only when this machine finishes it more than twice
 /// as fast as the best remote slot would, cold start included. This
 /// machine is the one the developer works on and the only node for what
-/// cannot leave it (builds, itests, `--here`), so its time is the dearest
+/// cannot leave it (builds, itests), so its time is the dearest
 /// -- but it has a price, not a rank: before generation 46 placement
 /// compared finish times alone (and this machine, usually the fastest,
 /// took most single-unit jobs); a strict "remotes first" order instead
@@ -59,7 +59,9 @@ extension type const SchedWorktree._(String key) {
 
 /// What a job is. [test] and [itest] split into units that run in batches on
 /// any eligible node; the others are a single unit.
-enum SchedJobKind { test, itest, analyze, build, other }
+///
+/// [guest]: cargo in another repository (heavy_commands.dart kHeavyGuestRepos).
+enum SchedJobKind { test, itest, analyze, build, native, guest, other }
 
 /// A job's priority class. Placement orders jobs by class first (higher
 /// first) and only then by the fairness rules within a class, so a job of a
@@ -91,6 +93,39 @@ enum SchedPriority {
   }
 }
 
+/// The same spelling must identify a cloud result to the scheduler and to
+/// the gate that checks its event log. Only the slot number varies.
+enum SchedCloudProvider {
+  claude('cloud', since: 58),
+  codex('codex', since: 71);
+
+  const SchedCloudProvider(this.prefix, {required this.since});
+  final String prefix;
+
+  /// The first scheduler generation (sched_protocol.dart kSchedGeneration)
+  /// whose clients can name this provider's nodes and say that a run, one in
+  /// a hosted shard's place included, may go to them.
+  final int since;
+
+  /// Whose machines this provider's are the reserve of
+  /// (sched_cloud_standing.dart schedCloudMayUse); null: of none.
+  SchedCloudProvider? get standsInFor => this == codex ? claude : null;
+
+  /// Ends the hello purpose of a client whose jobs may go to it
+  /// ([schedPurposeWith]).
+  String get purposeSuffix => ' +$prefix';
+
+  String nodeName(int machine) => '$prefix-$machine';
+
+  static final Map<String, SchedCloudProvider> _byPrefix = {
+    for (final SchedCloudProvider provider in values) provider.prefix: provider,
+  };
+  static final RegExp _node = RegExp(r'^(.+)-[1-9]\d*$');
+
+  static SchedCloudProvider? ofNode(String name) =>
+      _byPrefix[_node.firstMatch(name)?[1]];
+}
+
 /// Same-generation assisted test clients identify themselves at hello.
 /// Cross-generation delegates retain their existing normal scheduling.
 const String kSchedAssistPurpose = 'dist_assist';
@@ -98,28 +133,71 @@ const String kSchedAssistPurpose = 'dist_assist';
 /// Ends the hello purpose of a client whose jobs may go to a cloud machine
 /// ([SchedNode.cloud]). A cloud session is not allowed to say what CI goes
 /// by; this machine's tool/local_gate.dart does, with its owner's sign-in. It
-/// sets [kSchedNoCloudEnv] for everything it runs, so nothing of a gate goes
-/// there, but for one thing: the unit shards it runs in place of queued
-/// hosted ones ([kSchedAssistPurpose]) carry [kSchedAssistCloudEnv] unless
-/// the owner turned that off (SchedCloudConfig.countForCi), and count only
-/// when nothing in them was left out (test_flow/cloud_credit.dart). A client
-/// that says nothing -- an older checkout's gate -- gets no cloud machine.
+/// sets [kSchedNoCloudEnv] for everything it runs, but for what it checks
+/// before believing it (test_flow/cloud_credit.dart), unless the owner turned
+/// that off (SchedCloudConfig.countForCi): the unit shards it runs in place
+/// of queued hosted ones ([kSchedAssistPurpose], [kSchedAssistCloudEnv]), and
+/// the merge gate's own tests and analyze, of which anything but a proven
+/// green runs again without a cloud machine. A client that says nothing -- an
+/// older checkout's gate -- gets no cloud machine.
 const String kSchedCloudPurposeSuffix = ' +cloud';
 const String kSchedNoCloudEnv = 'FUSHI_SCHED_NO_CLOUD';
 const String kSchedAssistCloudEnv = 'FUSHI_SCHED_ASSIST_CLOUD';
 
+/// A pre-Codex gate verifies only cloud-N. Preserve its +cloud as Claude
+/// alone, even when that gate talks to a new daemon via a shared scheduler.
+/// An older dist_test ignores the new variable and can only request Claude.
+const String kSchedGateCodexEnv = 'FUSHI_SCHED_GATE_CODEX';
+
 String schedPurpose(String purpose, Map<String, String> environment) {
-  final bool cloud = purpose == kSchedAssistPurpose
+  final bool assist = purpose == kSchedAssistPurpose;
+  final bool claude = assist
       ? environment[kSchedAssistCloudEnv] == '1'
       : (environment[kSchedNoCloudEnv] ?? '').isEmpty;
-  return cloud ? '$purpose$kSchedCloudPurposeSuffix' : purpose;
+  final bool codex =
+      environment[kSchedGateCodexEnv] == purpose ||
+      (!assist &&
+          !environment.containsKey(kSchedPriorityEnv) &&
+          !environment.containsKey(kSchedNoCloudEnv) &&
+          !environment.containsKey(kSchedGateCodexEnv));
+  return schedPurposeWith(purpose, <SchedCloudProvider>{
+    if (claude) SchedCloudProvider.claude,
+    if (codex) SchedCloudProvider.codex,
+  });
 }
+
+/// The one spelling of a hello purpose whose jobs may go to [providers]'
+/// machines, read back by [schedPurposeParts]. Claude's word comes last: a
+/// daemon that knows no other looks for it at the end
+/// ([kSchedCloudPurposeSuffix]).
+String schedPurposeWith(String base, Set<SchedCloudProvider> providers) =>
+    <String>[
+      base,
+      for (final SchedCloudProvider p in SchedCloudProvider.values.reversed)
+        if (providers.contains(p)) p.purposeSuffix,
+    ].join();
+
+/// What a client is ([base]) and the cloud machines its jobs may go to.
+({String base, Set<SchedCloudProvider> providers}) schedPurposeParts(
+  String purpose,
+) {
+  String base = purpose;
+  final Set<SchedCloudProvider> providers = <SchedCloudProvider>{};
+  for (final SchedCloudProvider p in SchedCloudProvider.values) {
+    if (!base.endsWith(p.purposeSuffix)) continue;
+    base = base.substring(0, base.length - p.purposeSuffix.length);
+    providers.add(p);
+  }
+  return (base: base, providers: providers);
+}
+
+Set<SchedCloudProvider> schedCloudProviders(String purpose) =>
+    schedPurposeParts(purpose).providers;
 
 /// Whether a session of hello [purpose] runs a unit in a hosted shard's
 /// place, with or without the cloud machines.
 bool schedAssists(String purpose) =>
-    purpose == kSchedAssistPurpose ||
-    purpose == '$kSchedAssistPurpose$kSchedCloudPurposeSuffix';
+    schedPurposeParts(purpose).base == kSchedAssistPurpose;
 
 /// Suites of the app that come out differently on a cloud machine because of
 /// the machine, not the code, and what about it: they run elsewhere, so that
@@ -150,9 +228,46 @@ const Map<String, String> kSchedCloudUnfit = <String, String>{
 /// is up (sched_policy.dart _sparedBar).
 const int kSchedCloudSpareMs = 20000;
 
+/// With at least this left to run, a job of tests that a cloud machine could
+/// take waits for one that is coming ([SchedNode.coming]) instead of starting
+/// here: one is there about 3 and ready about 5 minutes after it was asked
+/// for (measured 2026-12-24). An analyze of whole directories of the app
+/// ([SchedJob.analyzesTrees]) always does: the app's took the owner's machine
+/// 24 to 29 minutes, its `lib` a cloud machine 6.
+const int kSchedCloudWaitMs = 300000;
+
+/// Why no cloud machine takes an analyze of the whole app at once: killed at
+/// 13357 MB there (2026-12-24), 10 to 17 GB elsewhere. Its parts fit
+/// ([kSchedCloudAnalyzeMb]).
+const String kSchedCloudWholeAnalyze =
+    'an analyze of the whole app takes more memory than it has; its parts fit';
+
+/// What an analyze of a part of the app is estimated to take on a cloud
+/// machine before one has measured it: its `lib` peaked at 11462 and
+/// its `test` at 11290 MB there (2026-12-24), and some room. The room of the
+/// last probe, all of a 16 GB machine, would be asked for otherwise, and a
+/// few MB less free than at the probe turned it away.
+const int kSchedCloudAnalyzeMb = 12800;
+
+/// Share measurements among transient slots of the same provider. Different
+/// cloud images can have different limits and preparation costs.
+String schedMeasuredAs(String name) =>
+    SchedCloudProvider.ofNode(name)?.prefix ?? name;
+
 /// Assistance may use spare capacity but never outrank foreground work.
-int schedServiceRank(SchedPriority priority, bool assist) =>
-    assist ? -1 : priority.index;
+/// [quick]: a small job of somebody writing code (sched_quick.dart), before
+/// everything else for as long as its share lasts (sched_policy.dart
+/// _JobState.rank).
+int schedServiceRank(
+  SchedPriority priority,
+  bool assist, {
+  bool quick = false,
+}) => assist
+    ? -1
+    : switch (priority) {
+        SchedPriority.gate => 2,
+        SchedPriority.normal => quick ? 3 : 0,
+      };
 
 /// The environment variable a dist_test.dart client takes its
 /// [SchedPriority] from when no `--priority=` is given.
@@ -210,6 +325,9 @@ class SchedNode {
     this.memBudgetMb,
     this.memRoomMb,
     this.speed = 1.0,
+    this.overheadMs,
+    this.prepareMs,
+    this.freshPrepareMs,
     this.healthy = true,
     this.unhealthyWhy,
     this.flutterVersion,
@@ -223,13 +341,40 @@ class SchedNode {
     this.trialOnly = false,
     this.standby = false,
     this.cloud = false,
+    this.coming = false,
+    this.sparing = false,
+    this.reserveWhy,
+    this.guestMost,
+    this.guestWarm = const <String>{},
   });
 
   final String name;
 
+  /// How many [SchedJobKind.guest] runs may have a regular slot here at once
+  /// (heavy_budget.dart heavyGuestMost); null: as many as there are slots.
+  final int? guestMost;
+
+  /// The prepare keys of the guest jobs that ran here to an end: the machine
+  /// has their dependencies compiled.
+  final Set<String> guestWarm;
+
   /// A cloud machine (sched_remote_cloud.dart): takes only jobs that say so
   /// ([SchedJob.cloudOk]).
   final bool cloud;
+
+  /// A [cloud] machine that is not there yet, was asked for and should be in
+  /// a few minutes (sched_remote_cloud.dart SchedWakeable.coming): long work waits for it
+  /// instead of starting here (sched_policy.dart _sparedBar).
+  final bool coming;
+
+  /// A [cloud] machine that is asked for only when the work is worth it, even
+  /// the first (sched_remote_cloud.dart SchedWakeable.sparing).
+  final bool sparing;
+
+  /// A [cloud] machine that is a reserve not needed now
+  /// ([SchedCloudProvider.standsInFor]), and why: it takes only jobs that may
+  /// not go to the machines it is the reserve of.
+  final String? reserveWhy;
   bool get local => name == kSchedLocalNode;
 
   /// A remote node its owner keeps in reserve (workers.local.json
@@ -296,6 +441,18 @@ class SchedNode {
   /// Wall ms per weight ms (DistSpeed.factor); lower is faster.
   final double speed;
 
+  /// What every test batch here takes besides its tests, measured
+  /// (sched_stats.dart schedOverheadMs): the way there and back, starting and
+  /// ending the process. Null: not measured yet.
+  final int? overheadMs;
+
+  /// What getting a slot here ready for a job took, measured (sched_stats.dart
+  /// schedOverheadMs over the journal's `prepareMs`): from another commit, and
+  /// from nothing ([freshPrepareMs]: a cloud machine just started installs its
+  /// packages and builds the native libraries). Null: not measured yet.
+  final int? prepareMs;
+  final int? freshPrepareMs;
+
   /// False: no new task goes here ([unhealthyWhy] says why: unreachable,
   /// paused, low disk, wrong Flutter, worker setup too old).
   final bool healthy;
@@ -360,6 +517,8 @@ class SchedUnit {
     this.platforms,
     this.capabilities = const <String>{},
     this.memHeavy = false,
+    this.guessed = false,
+    this.spawns = false,
   });
 
   /// Unique within its job.
@@ -378,6 +537,15 @@ class SchedUnit {
   /// (DistUnit.memHeavy): a batch holds no more of them than its ceiling
   /// does (sched_policy.dart schedMemHeavyMost).
   final bool memHeavy;
+
+  /// [weightMs] is no measurement of this unit (dist_plan.dart
+  /// DistUnit.guessed): good enough to plan with, not to time a node by
+  /// (sched_work.dart schedSpeedWeightMs).
+  final bool guessed;
+
+  /// Its tests start processes (sched_dist_job.dart distSuiteSpawns): the
+  /// class a node can be bad at on its own (sched_node_wary.dart).
+  final bool spawns;
 
   /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
   bool get pinned => platforms != null || capabilities.isNotEmpty;
@@ -719,8 +887,11 @@ class SchedJob {
     required this.capMb,
     this.memMeasured = false,
     this.memScope,
+    this.analyzesTrees = false,
     this.light = false,
     this.worktreeExclusive,
+    this.localCopies,
+    this.copyPrepareMs = 0,
     this.flutterVersion,
     this.prepareKey,
     this.blockedSinceUs,
@@ -731,12 +902,18 @@ class SchedJob {
     this.memShortCongested = const <String>{},
     this.priority = SchedPriority.normal,
     this.assistHosted = false,
-    this.cloudOk = false,
-  });
+    this.quick = false,
+    bool cloudOk = false,
+    Set<SchedCloudProvider>? cloudProviders,
+  }) : cloudProviders =
+           cloudProviders ??
+           (cloudOk
+               ? const <SchedCloudProvider>{SchedCloudProvider.claude}
+               : const <SchedCloudProvider>{});
 
-  /// Its results stay on this machine, so a cloud machine may find them
-  /// ([kSchedCloudPurposeSuffix]).
-  final bool cloudOk;
+  /// Only the providers this client can verify ([schedCloudProviders]).
+  final Set<SchedCloudProvider> cloudProviders;
+  bool get cloudOk => cloudProviders.isNotEmpty;
 
   final String id;
 
@@ -814,12 +991,25 @@ class SchedJob {
   /// start).
   int bookMbOn(SchedNode node) => schedRoomBookMb(memMbOn(node), node);
 
+  /// An analyze of directories of the app, and not of the app as a whole nor
+  /// of some files: left to a cloud machine (sched_policy.dart _sparedBar).
+  final bool analyzesTrees;
+
   /// Analyze: may use a light lane.
   final bool light;
 
   /// Worktree root when its local runs write build/ (HeavyNeed
   /// .worktreeExclusive): no two such local tasks of one worktree overlap.
   final SchedWorktree? worktreeExclusive;
+
+  /// The worktree of a job whose local batches need not run in it: one runs
+  /// there while nothing else does, any more at the same time each in a
+  /// checkout of its own at the job's snapshot (sched_local_checkouts.dart).
+  /// Null: [worktreeExclusive] says it all.
+  final SchedWorktree? localCopies;
+
+  /// How long the next such checkout takes to get ready.
+  final int copyPrepareMs;
 
   /// fushi/.fvmrc of the job's snapshot; remote nodes must match.
   final String? flutterVersion;
@@ -882,7 +1072,10 @@ class SchedJob {
   /// higher class before any of a lower one.
   final SchedPriority priority;
   final bool assistHosted;
-  int get serviceRank => schedServiceRank(priority, assistHosted);
+
+  /// A small job of somebody writing code (sched_quick.dart).
+  final bool quick;
+  int get serviceRank => schedServiceRank(priority, assistHosted, quick: quick);
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
@@ -902,7 +1095,12 @@ class SchedRunning {
     this.light = false,
     this.worktreeExclusive,
     this.duplicateOf,
+    this.preparing,
+    this.guest = false,
   });
+
+  /// Of a [SchedJobKind.guest] job ([SchedNode.guestMost]).
+  final bool guest;
 
   final String task;
   final String job;
@@ -921,7 +1119,16 @@ class SchedRunning {
 
   /// A speculative copy of that task (first to finish wins).
   final String? duplicateOf;
+
+  /// Set while its slot is only getting ready: how long that is expected to
+  /// take from [startedUs] on (part of [estMs]), and the [units]. None of them
+  /// has begun, so any other slot may still have them
+  /// (sched_policy.dart _Round.placeReclaimed).
+  final SchedPreparing? preparing;
 }
+
+/// [SchedRunning.preparing].
+typedef SchedPreparing = ({int estMs, List<SchedUnit> units});
 
 class SchedWorld {
   const SchedWorld({
@@ -948,7 +1155,11 @@ class SchedPlacement {
     required this.estMs,
     this.light = false,
     this.duplicateOf,
-  });
+    this.ahead = false,
+    this.prepareMs = 0,
+    this.takenFrom = const <String>{},
+    List<int>? foreseen,
+  }) : foreseen = foreseen ?? units;
 
   final String job;
   final String node;
@@ -958,11 +1169,27 @@ class SchedPlacement {
   final int estMs;
   final bool light;
 
+  /// A quick job's batch started ahead of a gate job that waits and could
+  /// have had the slot: it counts against the quick jobs' share.
+  final bool ahead;
+
   /// Set for a speculative copy of a running task.
   final String? duplicateOf;
+
+  /// How much of [estMs] is getting the slot ready.
+  final int prepareMs;
+
+  /// The tasks, still getting ready ([SchedRunning.preparing]), that [units]
+  /// are taken from; empty: they were pending.
+  final Set<String> takenFrom;
+
+  /// What it will likely run, [estMs] long: more than [units] on a slot that
+  /// takes long to get ready and books one of them only.
+  final List<int> foreseen;
 
   @override
   String toString() =>
       'SchedPlacement($job -> ${schedSlotLabel(node, slot)} units=$units mem=$memMb est=$estMs'
-      '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'})';
+      '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'}'
+      '${takenFrom.isEmpty ? '' : ' from=${takenFrom.join(',')}'})';
 }

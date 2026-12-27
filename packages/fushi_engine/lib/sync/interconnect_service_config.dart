@@ -60,7 +60,8 @@ class InterconnectServiceConfigSnapshot {
     'jimaku_api_key': PrefCodec.encode(''),
     'jimaku_enabled': PrefCodec.encode(true),
     'qb_connection_config': PrefCodec.encode(''),
-    'manga_online_catalog_base_url': PrefCodec.encode('https://mokuro.moe'),
+    // 空串 = 默认站点（`normalizeMokuroMoeBaseUrl`），新旧对端都这么归一。
+    'manga_online_catalog_base_url': PrefCodec.encode(''),
     'manga_online_catalog_enabled': PrefCodec.encode(true),
     kBangumiAccessTokenPref: PrefCodec.encode(''),
     kBangumiAccountNamePref: PrefCodec.encode(''),

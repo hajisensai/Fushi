@@ -3,7 +3,7 @@ library;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
-import 'package:fushi/src/media/discovery/sources/audiobookshelf_discovery_source.dart'
+import 'package:fushi/src/media/discovery/user_servers/audiobookshelf_discovery_source.dart'
     show formatAudiobookshelfDuration;
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/external_provider.dart';

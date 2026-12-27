@@ -24,6 +24,7 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart'
     show kDefaultTrackerSubscriptionUrl;
+import 'package:fushi_server/src/config/yaml_scalars.dart';
 
 class ServerTorrentSessionConfig {
   const ServerTorrentSessionConfig({
@@ -86,7 +87,7 @@ class ServerTorrentSessionConfig {
     const ServerTorrentSessionConfig d = ServerTorrentSessionConfig();
     return ServerTorrentSessionConfig(
       uploadEnabled:
-          _yamlBool(raw['upload_enabled'], 'torrent.upload_enabled') ??
+          yamlBool(raw['upload_enabled'], 'torrent.upload_enabled') ??
           d.uploadEnabled,
       uploadLimitKbps:
           _yamlInt(raw['upload_limit_kbps'], 'torrent.upload_limit_kbps') ??
@@ -95,7 +96,7 @@ class ServerTorrentSessionConfig {
           _yamlInt(raw['download_limit_kbps'], 'torrent.download_limit_kbps') ??
           d.downloadLimitKbps,
       limitLocalPeers:
-          _yamlBool(raw['limit_local_peers'], 'torrent.limit_local_peers') ??
+          yamlBool(raw['limit_local_peers'], 'torrent.limit_local_peers') ??
           d.limitLocalPeers,
       maxActiveDownloads:
           _yamlInt(
@@ -124,7 +125,7 @@ class ServerTorrentSessionConfig {
           ) ??
           d.seedTimeLimitMinutes,
       autoAddTrackerSubscription:
-          _yamlBool(
+          yamlBool(
             raw['tracker_subscription'],
             'torrent.tracker_subscription',
           ) ??
@@ -140,7 +141,7 @@ class ServerTorrentSessionConfig {
 
   /// 写进 `torrent:` 段（两格缩进，调用方已写出 `torrent:` 行）。全部键都写出，
   /// 管理员打开配置文件就能看到可调项。
-  void writeYaml(StringBuffer b) {
+  void writeYaml(StringBuffer b, String Function(String) q) {
     b.writeln('  upload_enabled: $uploadEnabled');
     b.writeln('  upload_limit_kbps: $uploadLimitKbps');
     b.writeln('  download_limit_kbps: $downloadLimitKbps');
@@ -151,7 +152,7 @@ class ServerTorrentSessionConfig {
     b.writeln('  seed_ratio_limit: $seedRatioLimit');
     b.writeln('  seed_time_limit_minutes: $seedTimeLimitMinutes');
     b.writeln('  tracker_subscription: $autoAddTrackerSubscription');
-    b.writeln('  tracker_subscription_url: "$trackerSubscriptionUrl"');
+    b.writeln('  tracker_subscription_url: ${q(trackerSubscriptionUrl)}');
   }
 
   /// admin API `settings.torrent` 里的会话设置部分（camelCase，与 WebUI 字段键同名）。
@@ -242,15 +243,6 @@ class ServerTorrentSessionConfig {
       throw FormatException(
         tr('$key $zhRule，实际 "$value"', '$key $enRule, got "$value"'),
       );
-
-  static bool? _yamlBool(Object? v, String key) {
-    if (v == null) return null;
-    if (v is bool) return v;
-    final String s = '$v'.trim().toLowerCase();
-    if (s == 'true') return true;
-    if (s == 'false') return false;
-    _bad(key, v, '只能是 true / false', 'must be true / false');
-  }
 
   static int? _yamlInt(Object? v, String key, {int min = 0}) {
     if (v == null) return null;

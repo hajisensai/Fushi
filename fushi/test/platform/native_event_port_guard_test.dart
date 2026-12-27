@@ -28,8 +28,11 @@ void main() {
   }
 
   test('main.dart 在 MediaKit 初始化后、同一启动段里装 libmpv 端口唤醒', () {
-    final String? body = topLevelFunctionBody(read('lib/main.dart'), 'main');
-    expect(body, isNotNull, reason: 'main.dart 找不到顶层 main');
+    final String? body = topLevelFunctionBody(
+      read('lib/app_main.dart'),
+      'runFushiApp',
+    );
+    expect(body, isNotNull, reason: 'app_main.dart 找不到顶层 runFushiApp');
     final String code = maskComments(body!);
     final RegExpMatch? init = identifierCall(
       'MediaKit.ensureInitialized',

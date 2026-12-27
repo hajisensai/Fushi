@@ -11,7 +11,7 @@ import 'package:fushi/src/media/music/lyrics/lrclib_client.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
@@ -214,6 +214,57 @@ void main() {
       expect(single.videoPaths, <String>[a]);
       expect(single.wholeSeason, isFalse);
       expect(single.key, 'music:track:a');
+    });
+
+    test('多选 / 歌单批量：按给的次序去重、跳过已生成的；取到本机的服务器曲目排进同一个任务，'
+        '取不到的远程曲目列进不可处理（反馈 E6JyQQf6Qy）', () async {
+      final String a = audio('a.flac');
+      final String b = audio('b.flac', bytes: 40);
+      final String c = audio('c.flac', bytes: 48);
+      await addTrack('a', a, trackNo: 1);
+      await addTrack('b', b, trackNo: 2);
+      await addTrack('c', c, trackNo: 3);
+      final Uint8List raw = utf8.encode(
+        '1\n00:00:01,000 --> 00:00:02,000\n既に\n',
+      );
+      await lyrics.saveGenerated(
+        'a',
+        format: 'srt',
+        raw: raw,
+        timeline: await _parse(raw, 'srt', null),
+      );
+      final File staged = File(audio('staged.flac', bytes: 56));
+      final AppVideoSubtitleTarget t = await targets().forTracks(
+        trackUids: <String>['c', 'a', 'b', 'c', 'gone'],
+        title: 'Road trip',
+        key: 'music:playlist:p1',
+        remote: <MusicRemoteAsrTrack>[
+          (
+            item: const MusicPlayItem(
+              trackUid: 'srv',
+              path: 'srv',
+              title: 'Server song',
+            ),
+            audio: staged,
+            staged: true,
+          ),
+        ],
+        unavailable: const <AppVideoSubtitleUnavailable>[
+          AppVideoSubtitleUnavailable(
+            title: 'Plugin song',
+            reason: AppVideoSubtitleUnavailableReason.remote,
+          ),
+        ],
+        skipped: 1,
+      );
+      expect(t.videoPaths, <String>[c, b, staged.path]);
+      expect(t.trackCounts, (pending: 3, skipped: 2));
+      expect(t.unavailable.single.title, 'Plugin song');
+      expect(t.wholeSeason, isTrue);
+      expect(t.key, 'music:playlist:p1');
+      final MusicAsrSubtitleSink sink = t.sink! as MusicAsrSubtitleSink;
+      expect(sink.slotsOf(staged.path).single.trackUid, 'srv');
+      expect(sink.stagedAudio, <String>{staged.path});
     });
   });
 

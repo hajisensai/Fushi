@@ -170,7 +170,12 @@ class _HostRemoteLookupService
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
-  }) => _miningRepository.patchSourceNote(original: original, fields: fields);
+    bool nsfwCover = false,
+  }) => _miningRepository.patchSourceNote(
+    original: original,
+    fields: fields,
+    nsfwCover: nsfwCover,
+  );
 
   @override
   Future<Map<String, String>> prepareForwardedSourceNote(

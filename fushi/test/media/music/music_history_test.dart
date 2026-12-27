@@ -10,7 +10,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi/src/media/music/music_history.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 
 /// 播放流（最近播放）的 app 侧：播放项 → 快照落库 → 重建出可再播的播放项；
 /// 来源种类 wire 值与编码。

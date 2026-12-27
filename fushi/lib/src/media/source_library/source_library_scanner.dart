@@ -82,11 +82,13 @@ class SourceLibraryScanner extends engine.SourceLibraryScanner {
   /// 扫描（[AppSourceTransport]）与 SFTP 视频的播放期解析器共用 [buildSourceFileSystem]
   /// 这一处，测试借它断言路由正确。
   static SourceFileSystem buildNetworkFileSystem({
+    required FushiDatabase db,
     required String transport,
     required Map<String, Object?> config,
     String? password,
     String? privateKey,
   }) => buildSourceFileSystem(
+    db: db,
     transport: transport,
     config: config,
     password: password,
@@ -339,6 +341,7 @@ class AppSourceTransport implements SourceTransportPort {
       _db,
     ).readSecret(source.id);
     final SourceFileSystem transportFs = buildSourceFileSystem(
+      db: _db,
       transport: source.transport,
       config: decodeSourceConfig(source.configJson),
       password: secret.password,

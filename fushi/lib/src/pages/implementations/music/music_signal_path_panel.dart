@@ -1,7 +1,8 @@
 /// 信号路径面板（设计 §7.4，Roon 式）：源 → 解码 → DSP 链 → 输出，以及只在这里
 /// 调的播放控制（音量 / 变速 / 睡眠定时）。数据只来自 mpv 属性与平台回报
 /// （[MusicSignalPathSnapshot]），判定是纯函数 [judgeMusicSignalPath]。
-/// MD3 / Apple 两套由 [FushiAlertDialog] / [adaptiveSlider] / [adaptiveSegmentedButton]
+/// 播放界面侧边栏「声音」面板的一页（music_playback_panels.dart）。
+/// MD3 / Apple 两套由外壳 / [adaptiveSlider] / [adaptiveSegmentedButton]
 /// 分派；行错峰进场。
 library;
 
@@ -15,7 +16,8 @@ import 'package:fushi/src/media/music/music_platform_output.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/utils/components/fushi_skin_glyph.dart';
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/music_host.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_signal_path_labels.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -23,20 +25,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
-
-/// 打开面板。
-Future<void> showMusicSignalPathPanel(
-  BuildContext context,
-  AppModel appModel,
-) => showAppDialog<void>(
-  context: context,
-  builder: (BuildContext _) => MusicSignalPathPanel(appModel: appModel),
-);
 
 /// 纯函数：一环的显示名。
 String musicSignalStageLabel(MusicSignalStage stage) => switch (stage) {
@@ -55,9 +45,14 @@ String musicSignalStageLabel(MusicSignalStage stage) => switch (stage) {
 };
 
 class MusicSignalPathPanel extends StatefulWidget {
-  const MusicSignalPathPanel({required this.appModel, super.key});
+  const MusicSignalPathPanel({
+    required this.host,
+    required this.prefs,
+    super.key,
+  });
 
-  final AppModel appModel;
+  final MusicHost host;
+  final PreferencesRepository prefs;
 
   @override
   State<MusicSignalPathPanel> createState() => _MusicSignalPathPanelState();
@@ -67,8 +62,7 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel>
     with StateResourceScope<MusicSignalPathPanel> {
   MusicSignalPathSnapshot? _snapshot;
 
-  MusicPlayerEngine get _engine =>
-      widget.appModel.musicHost.musicSession.engine;
+  MusicPlayerEngine get _engine => widget.host.musicSession.engine;
 
   @override
   void initState() {
@@ -97,30 +91,16 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel>
     final List<Widget> rows = s == null
         ? <Widget>[Text(t.music_signal_path_idle)]
         : _rows(context, s);
-    return FushiAlertDialog(
-      icon: const FushiSkinGlyph(FushiIcons.highQuality),
-      title: Text(t.music_signal_path_title),
-      scrollable: true,
-      content: SizedBox(
-        width: 440,
-        child: FushiEntranceScope(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              for (int i = 0; i < rows.length; i++)
-                FushiStaggeredEntrance(index: i, child: rows[i]),
-              ..._controls(context, s),
-            ],
-          ),
-        ),
+    return FushiEntranceScope(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (int i = 0; i < rows.length; i++)
+            FushiStaggeredEntrance(index: i, child: rows[i]),
+          ..._controls(context, s),
+        ],
       ),
-      actions: <Widget>[
-        FushiDialogAction(
-          label: MaterialLocalizations.of(context).closeButtonLabel,
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ],
     );
   }
 
@@ -177,8 +157,8 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel>
           label: musicSignalStageLabel(MusicSignalStage.effects),
           active: true,
           detail: <String>[
-            musicEqPresetLabel(widget.appModel.musicHost.musicEqPreset),
-            if (widget.appModel.musicHost.musicAudioEffects.limiter)
+            musicEqPresetLabel(widget.host.musicEqPreset),
+            if (widget.host.musicAudioEffects.limiter)
               t.music_effects_limiter_short,
           ].join(' · '),
         ),
@@ -250,7 +230,7 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel>
   }
 
   List<Widget> _controls(BuildContext context, MusicSignalPathSnapshot? s) {
-    final AppModel app = widget.appModel;
+    final PreferencesRepository prefs = widget.prefs;
     final bool androidBitPerfect =
         s?.androidBitPerfect?.state == MusicBitPerfectState.enabled;
     return <Widget>[
@@ -265,12 +245,12 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel>
       else
         adaptiveSlider(
           context: context,
-          value: app.prefsRepo.musicVolume,
+          value: prefs.musicVolume,
           max: 100,
           divisions: 20,
-          label: '${app.prefsRepo.musicVolume.round()}%',
+          label: '${prefs.musicVolume.round()}%',
           onChanged: (double v) {
-            unawaited(app.musicHost.setMusicVolume(v));
+            unawaited(widget.host.setMusicVolume(v));
             setState(() {});
           },
         ),
@@ -281,9 +261,9 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel>
           for (final double speed in const <double>[0.75, 1, 1.25, 1.5])
             ButtonSegment<double>(value: speed, label: Text('×$speed')),
         ],
-        selected: <double>{app.prefsRepo.musicSpeed},
+        selected: <double>{prefs.musicSpeed},
         onSelectionChanged: (Set<double> v) {
-          unawaited(app.musicHost.setMusicSpeed(v.first));
+          unawaited(widget.host.setMusicSpeed(v.first));
           setState(() {});
         },
       ),

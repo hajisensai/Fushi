@@ -1,7 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 制卡词典媒体（gaiji 外字）嵌入守卫：导出的义项 HTML 已经是
 /// `<img class="gloss-image" src="fushi_dict_N.ext">`，制卡时必须把占位符
@@ -132,24 +132,19 @@ void main() {
 
   group('source guard — AnkiConnect _collectDictionaryMedia returns bare ref', () {
     test('routes through ankiInlineMediaReference, never returns a raw tag', () {
-      final String src = File(
+      final DartSource ast = DartSource.library(
         '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
+      );
       // 锚定方法定义（而非调用点 `_collectDictionaryMedia(media, files)`）。
       // BUG-1265：返回类型是 `Future<String?>`——null = 这条词典媒体嵌不进去，
       // 只降级它一条，与 AnkiDroid/AnkiMobile 及 buildDictionaryMediaTags 同契约。
-      final int start = src.indexOf('Future<String?> _collectDictionaryMedia(');
+      final String decl = ast.declarationCode('_collectDictionaryMedia');
       expect(
-        start,
-        greaterThan(0),
+        decl,
+        contains('Future<String?> _collectDictionaryMedia('),
         reason: '_collectDictionaryMedia 必须返回 Future<String?>（BUG-1265 降级契约）',
       );
-      // This is the final method in the repository class. Match its closing
-      // brace plus the class brace so an inner guard block cannot truncate the
-      // extracted method body.
-      final int end = src.indexOf('\n  }\n}', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = ast.bodyCode('_collectDictionaryMedia');
       expect(body, contains('ankiInlineMediaReference('));
       // 不允许把完整 <img>/[sound:] 标签直接塞进 dictionaryMediaTags。
       expect(body, isNot(contains("return '<img")));

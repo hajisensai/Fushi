@@ -10,7 +10,7 @@ import 'package:fushi/src/media/manga/mihon/desktop_mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_challenge.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_gate.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cookie_jar.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 
 /// 桌面 Mihon 的 Cloudflare 解题链路：sidecar 报 `errorKind: cloudflare` →

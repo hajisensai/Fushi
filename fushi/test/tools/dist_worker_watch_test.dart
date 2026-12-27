@@ -15,20 +15,11 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_worker_config.dart';
+import '../helpers/dist_worker_checkout.dart';
 import '../helpers/dist_worker_scripts.dart';
 
 const String _runA = '20261129-120000-aaaa';
 const String _runB = '20261129-120001-bbbb';
-
-/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
-/// `bash` elsewhere.
-String _bash() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  final String root = File(exec).parent.parent.parent.path;
-  return '$root/bin/bash.exe';
-}
 
 /// The program this test runs in (`flutter_tester`, `dart`), as a process
 /// listing names it.
@@ -53,30 +44,17 @@ void main() {
   late String tool;
 
   setUp(() {
-    bash = _bash();
-    home = Directory.systemTemp.createTempSync('dist_watch_');
-    checkout = '${home.path.replaceAll(r'\', '/')}/work';
-    Directory(checkout).createSync();
-    final ProcessResult init = Process.runSync('git', <String>[
-      'init',
-      '-q',
-      checkout,
-    ]);
-    expect(init.exitCode, 0, reason: '${init.stderr}');
-    state = '$checkout/.git/fushi-dist';
-    Directory(state).createSync(recursive: true);
-    // 只列本文件自己直接执行（watch / kill / slot）或 source（proc）的脚本；
-    // 它们 source 或 `bash x.sh` 执行的同伴由夹具按真实引入关系补齐（如 slot
-    // 执行 kill、kill 再 source proc）。
-    tool = '$checkout/fushi/$distWorkerScriptsDir';
-    for (final String f in <String>[
+    final DistWorkerCheckout fixture = DistWorkerCheckout.create(<String>[
       'worker_watch.sh',
       'worker_kill.sh',
       'worker_slot.sh',
       'worker_proc.sh',
-    ]) {
-      installWorkerScript(f, Directory(checkout));
-    }
+    ]);
+    bash = fixture.bash;
+    home = fixture.home;
+    checkout = fixture.checkout;
+    state = fixture.state;
+    tool = fixture.tool;
   });
 
   tearDown(() {
@@ -219,18 +197,29 @@ void main() {
       // error instead of ending quietly on the signal (128 + 13).
       const String probe =
           'yes | head -n 1 > /dev/null; echo "yes=\${PIPESTATUS[0]}"';
-      final ProcessResult direct = Process.runSync(bash, <String>[
+      // Some hosts hand this process SIGPIPE already ignored, and a shell
+      // cannot take that back: perl does, so the watch starts with it default.
+      const String fresh =
+          r'''exec perl -e '$SIG{PIPE} = "DEFAULT"; exec @ARGV' "$@"''';
+      Future<ProcessResult> freshly(List<String> args) => Process.run(
+        bash,
+        <String>['-c', fresh, 'fresh', 'bash', ...args],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_WATCH_TICK': '1',
+          'DIST_TENURE': _runA,
+        }),
+      );
+      final ProcessResult direct = await freshly(<String>['-c', probe]);
+      expect('${direct.stdout}', contains('yes=141'), reason: 'no watch');
+      lock(_runA);
+      final ProcessResult r = await freshly(<String>[
+        '$tool/worker_watch.sh',
+        state,
+        'prepare',
+        'bash',
         '-c',
         probe,
-      ], environment: workerScriptEnv());
-      if (!'${direct.stdout}'.contains('yes=141')) {
-        // This test process itself hands SIGPIPE on ignored (an ssh session
-        // does not): nothing to tell apart here.
-        markTestSkipped('SIGPIPE is already ignored in this process tree');
-        return;
-      }
-      lock(_runA);
-      final ProcessResult r = await watch(probe);
+      ]);
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect('${r.stdout}', contains('yes=141'));
     });
@@ -457,84 +446,6 @@ wp_reap "\$pid"
       timeout: const Timeout(Duration(minutes: 2)),
     );
 
-    /// A Windows process [pid] (a Windows pid, not an msys one) is running.
-    bool windowsAlive(String pid) =>
-        '${Process.runSync('tasklist', <String>['/FI', 'PID eq $pid', '/NH']).stdout}'
-            .contains(RegExp('\\b$pid\\b'));
-
-    test(
-      'Windows: a program the work started is ended with the work even when '
-      'its parent is long gone (its job; 2026-12-10: three flutter_testers '
-      'sat on wight-win for six hours after their flutter tool, one holding '
-      'build/native_assets/windows/sqlite3.dll, and every later build there '
-      'failed)',
-      () async {
-        // powershell starts ping and exits: ping hangs off no tree, msys or
-        // Windows -- a flutter_tester whose flutter tool is gone.
-        File('$checkout/orphan.sh').writeAsStringSync(r'''
-powershell.exe -NoProfile -Command '(Start-Process ping.exe -ArgumentList "-n 300 127.0.0.1" -WindowStyle Hidden -PassThru).Id' > "$1/orphan"
-''');
-        File('$checkout/runner.sh').writeAsStringSync('''
-export DIST_TENURE=$_runA
-. "$tool/worker_proc.sh"
-state=\$1
-wp_spawn env bash "$checkout/orphan.sh" "\$state" < /dev/null
-pid=\$wp_child
-wp_wait "\$pid"
-echo "rc=\$?"
-wp_reap "\$pid"
-''');
-        final ProcessResult r = await Process.run(bash, <String>[
-          '$checkout/runner.sh',
-          state,
-        ], environment: workerScriptEnv());
-        expect('${r.stdout}', contains('rc=0'), reason: '${r.stderr}');
-        final String orphan = read('orphan');
-        expect(orphan, matches(RegExp(r'^\d+$')), reason: '${r.stderr}');
-        try {
-          expect(
-            '${r.stderr}',
-            // ping, and the console host Start-Process gave it.
-            matches(RegExp(r'ending what the work left running \(\d+ Windows')),
-          );
-          // wp_reap returns once its job is ended: no wait here.
-          expect(windowsAlive(orphan), isFalse);
-        } finally {
-          Process.runSync('taskkill', <String>['/F', '/PID', orphan]);
-        }
-      },
-      skip: Platform.isWindows ? null : 'Git Bash only',
-      timeout: const Timeout(Duration(minutes: 2)),
-    );
-
-    test(
-      'Windows: the job lasts as long as the work, not as its first Windows '
-      'process (an msys program that execs another, as `env` does, leaves '
-      'its own at once)',
-      () async {
-        File('$checkout/runner.sh').writeAsStringSync('''
-export DIST_TENURE=$_runA
-. "$tool/worker_proc.sh"
-state=\$1
-wp_spawn env bash -c 'ping -n 3 127.0.0.1 > /dev/null; echo done > "\$0/done"' "\$state" < /dev/null
-pid=\$wp_child
-wp_wait "\$pid"
-echo "rc=\$?"
-wp_reap "\$pid"
-''');
-        final ProcessResult r = await Process.run(bash, <String>[
-          '$checkout/runner.sh',
-          state,
-        ], environment: workerScriptEnv());
-        expect('${r.stdout}', contains('rc=0'), reason: '${r.stderr}');
-        expect(read('done'), 'done');
-        expect('${r.stderr}', isNot(contains('no Windows job')));
-        expect('${r.stderr}', isNot(contains('left running')));
-      },
-      skip: Platform.isWindows ? null : 'Git Bash only',
-      timeout: const Timeout(Duration(minutes: 2)),
-    );
-
     test(
       'a partial progress line cannot swallow the worker memory verdict',
       () async {
@@ -664,11 +575,12 @@ wp_work_end "\$state"
       'look reports no peak (2026-12-02: "peak 1 MB" / "peak 6 MB" of short '
       'batches went down as measurements)',
       () async {
-        // 300 MB of one letter at once, held a second: perl allocates it in
+        // 300 MB of one letter at once, held long enough for a second look on
+        // a busy machine (a look at a Mac's footprint takes a second there): perl allocates it in
         // one go (a shell string grows at ~40 MB/s on self-mac), and memory
         // that compressible is what macOS compresses first.
         final String big = await sampled(
-          'perl -e \'\$x = "a" x (300 * 1024 * 1024); sleep 1\'',
+          'perl -e \'\$x = "a" x (300 * 1024 * 1024); sleep 4\'',
         );
         final String peak = big
             .split('\n')
@@ -711,22 +623,6 @@ wp_work_end "\$state"
       expect(darwin, contains('wp_top_group_mb'));
       expect(darwin, isNot(contains('rss')));
     }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test(
-      'where the process memory cannot be read (Git Bash) the work says so '
-      'instead of a peak',
-      () async {
-        final String err = await sampled('sleep 1');
-        expect(
-          err,
-          contains('$kDistPeakNoneMarker process memory unreadable here'),
-          reason: err,
-        );
-        expect(err, isNot(contains(kDistPeakMarker)), reason: err);
-      },
-      skip: Platform.isWindows ? null : 'Git Bash only',
-      timeout: const Timeout(Duration(minutes: 2)),
-    );
 
     test(
       'the sampler keeps the peak of the work\'s process group and ends it '
@@ -856,6 +752,15 @@ ls "\$DIST_MEM_DIR" | grep -c '^res' || true
         expect(
           '${r.stderr}',
           contains('$kDistMemShortMarker 5000 8000 3000 1000'),
+        );
+        // Each admission says what it could have granted, itself not
+        // counted (BUG-6441): 7000 before the first, 4000 beside it.
+        expect(
+          '${r.stderr}'
+              .split('\n')
+              .where((String l) => l.startsWith(kDistMemRoomMarker))
+              .map((String l) => l.trim()),
+          <String>['$kDistMemRoomMarker 7000', '$kDistMemRoomMarker 4000'],
         );
       }, timeout: const Timeout(Duration(minutes: 2)));
 
@@ -1006,6 +911,8 @@ wp_reap "\$pid"
         'worker_run.sh',
         'worker_analyze.sh',
         'worker_build.sh',
+        'worker_native.sh',
+        'worker_guest.sh',
       ]) {
         final String text = File('$distWorkerScriptsDir/$f').readAsStringSync();
         expect(text, contains('wp_work_begin "\$state"'), reason: f);
@@ -1020,6 +927,8 @@ wp_reap "\$pid"
         'worker_run.sh',
         'worker_analyze.sh',
         'worker_build.sh',
+        'worker_native.sh',
+        'worker_guest.sh',
         'worker_watch.sh',
       ]) {
         final String text = File('$distWorkerScriptsDir/$f').readAsStringSync();
@@ -1124,6 +1033,9 @@ bash -c 'exit 0' &
 dead=$!
 wait "$dead"
 mkdir "$d/tmp-$live" "$d/tmp-$dead" "$d/tmp-$$" "$d/tmp-$live-reused"
+# A suite may leave a directory closed to its own account.
+mkdir -p "$d/tmp-$dead/disk/lost+found/x"
+chmod 000 "$d/tmp-$dead/disk/lost+found"
 printf 'pid=%s start=%s started=0\n' "$live" "$(wp_start "$live")" \
   > "$d/tmp-$live/.fushi-batch"
 # The same pid as a live process, the start time of another: gone.
@@ -1169,6 +1081,36 @@ kill "$live"
       }
       expect(err, isNot(contains('sweep/tmp-$live ')));
       expect(err, contains('its process is gone'));
+    });
+
+    test('what rm cannot enter is opened and removed again; a link never: '
+        'chmod -R would follow it', () async {
+      File('$checkout/rmtmp.sh').writeAsStringSync(r'''
+. "$1/worker_proc.sh"
+cd "$2"
+mkdir real
+# Git Bash copies instead unless told.
+MSYS=winsymlinks:lnk ln -s real link
+[ -L link ] || exit 9
+rm() { [ -n "$opened" ] || return 1; command rm "$@"; }
+chmod() { opened=1; echo "chmod $*"; }
+opened=
+wp_rm_tmp link
+echo "link $? $([ -L link ] && echo stays)"
+opened=
+wp_rm_tmp real
+echo "real $? $([ -d real ] || echo gone)"
+''');
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/rmtmp.sh',
+        tool,
+        state,
+      ], environment: workerScriptEnv());
+      expect('${r.stdout}'.trim().split('\n'), <String>[
+        'link 1 stays',
+        'chmod -R u+rwX real',
+        'real 0 gone',
+      ], reason: '${r.exitCode} ${r.stderr}');
     });
 
     // BUG-6274: run registration and sweep against a fake kernel.
@@ -1416,13 +1358,9 @@ wait "\$pid"
       ], environment: workerScriptEnv());
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final String grandchild = read('grandchild');
-      if (Platform.isWindows) {
-        // The work's job (wp_spawn) ends with its script: nothing stays
-        // for worker_kill.sh, which still clears the record.
-        await until(() => !alive(grandchild), seconds: 20);
-      } else {
-        expect(alive(grandchild), isTrue);
-      }
+      // Under Git Bash the work's own job has ended it already:
+      // dist_worker_windows_test.dart.
+      if (!Platform.isWindows) expect(alive(grandchild), isTrue);
       expect(File('$state/holder').existsSync(), isTrue);
       final ProcessResult k = Process.runSync(bash, <String>[
         '$tool/worker_kill.sh',

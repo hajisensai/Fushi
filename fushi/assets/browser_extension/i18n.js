@@ -248,6 +248,14 @@
     OutOfScope: 'popup_find_out_of_scope',
     NoMatches: 'popup_find_no_matches',
     FoldedCount: 'popup_find_folded',
+    NavButtons: 'popup_nav_buttons',
+    NavPrevDictionary: 'popup_nav_prev_dictionary',
+    NavNextDictionary: 'popup_nav_next_dictionary',
+    NavPrevEntry: 'popup_nav_prev_entry',
+    NavNextEntry: 'popup_nav_next_entry',
+    NavTop: 'popup_nav_top',
+    NavBottom: 'popup_nav_bottom',
+    NavMore: 'popup_nav_more',
   };
   if (typeof window !== 'undefined' && g === window) {
     Object.keys(POPUP_TOC_KEYS).forEach(function (name) {

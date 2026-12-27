@@ -92,6 +92,7 @@ class VideoScrapePresentationRows {
     required this.episodeImages,
     required this.extras,
     required this.mediaImages,
+    required this.scrapedSeasons,
   });
 
   /// `book_uid ∈ bookUids` 的条目刮削资料。
@@ -121,6 +122,10 @@ class VideoScrapePresentationRows {
   /// `collection_id ∈ collectionIds` 或 `book_uid ∈ bookUids` 的媒体图组，按
   /// [compareMediaImagesForDisplay]。
   final List<MediaImageRow> mediaImages;
+
+  /// `book_uid ∈ bookUids` 的文件刮削后绑到的正片季号
+  /// （[FushiDatabase.getScrapedVideoSeasons]）。
+  final Map<String, int> scrapedSeasons;
 }
 
 /// 一批视频文件绑定的分集、分集所在的季与分集图（[FushiDatabase.getVideoFileEpisodeRows]）。
@@ -394,6 +399,7 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase, _FushiDbVideoDomain {
       extras: extras,
       mediaImages: mediaImageRows.values.toList()
         ..sort(compareMediaImagesForDisplay),
+      scrapedSeasons: await getScrapedVideoSeasons(delta.bookUids),
     );
   }
 

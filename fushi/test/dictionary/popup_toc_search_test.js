@@ -83,7 +83,6 @@ function load(extraGlobals, opts) {
       'findScopeCount: __fushiFindScopeCount,',
       'tocReset: __fushiTocReset,',
       'tocSchedule: __fushiTocSchedule,',
-      'skippedHost: __fushiSkippedHostOf,',
       'tipWithKey: __fushiTocTipWithKey,',
       'keyHint: __fushiTocKeyHint,',
     ].join('\n'),
@@ -839,7 +838,6 @@ function dispatchTo(node, type, event) {
   for (const fn of (node.listeners && node.listeners[type]) || []) fn(event);
 }
 
-// 小地图刻度：元素在还没渲染的按需段里时改量最外层那一段，不逼浏览器排版段内容。
 // 编号又从 1 数起 = 上面还有一层：组名取这一串所在范围开头的那一行，不要求它加粗
 // （日国 / 国語例解 / 大辞泉这类词典原来全堆成一串重复的 1、2、3）。
 function testGroupingLevels() {
@@ -909,26 +907,9 @@ function testCollocationGroups() {
   eq(labels(toc.nodes[0].children), ['well', 'badly', 'seriously']);
 }
 
-function testMinimapSkipsUnrenderedContent() {
-  const api = load();
-  const target = h('b', {}, 'x');
-  const inner = h('div', { class: 'fushi-lazy-chunk' }, target);
-  const outer = h('div', { class: 'fushi-lazy-chunk' }, inner);
-  const entry = h('div', { class: 'entry fushi-lazy-entry' }, outer);
-  sb.document.body.appendChild(entry);
-  assert.strictEqual(api.skippedHost(target), null, 'rendered content is measured directly');
-  inner.__fushiRenderSkipped = true;
-  assert.strictEqual(api.skippedHost(target), inner);
-  outer.__fushiRenderSkipped = true;
-  assert.strictEqual(api.skippedHost(target.childNodes[0]), outer);
-  entry.__fushiRenderSkipped = true;
-  assert.strictEqual(api.skippedHost(target), entry);
-}
-
 testDisabledByDefault();
 testPerformanceContracts();
 testMenuOpensBeforeBuild();
-testMinimapSkipsUnrenderedContent();
 testTagsSource();
 testAnchorsSource();
 testLayoutSource();

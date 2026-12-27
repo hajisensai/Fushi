@@ -208,10 +208,13 @@ void main() {
     test('layout 把查词浮层可见性传进字幕 overlay', () {
       final String src = readSrc(
         'lib/src/pages/implementations/video_fushi/layout.part.dart',
-      );
+      ).replaceAll(RegExp(r'\s+'), '');
+      // 文本字幕层与图形字幕遮蔽层各一处；选词光标会话（BUG-6480）同样算在看。
       expect(
-        src,
-        contains('lookupPopupVisible: _hasVisiblePopup'),
+        RegExp(
+          r'lookupPopupVisible:_hasVisiblePopup\|\|_videoCaretActive,',
+        ).allMatches(src).length,
+        2,
         reason: 'overlay 侧修好了但页面不传 = 用户侧毫无变化',
       );
     });

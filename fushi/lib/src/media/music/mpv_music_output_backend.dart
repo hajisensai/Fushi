@@ -48,7 +48,7 @@ import 'package:fushi_engine/media/music/server/music_server_loudness.dart'
     show MusicServerLoudness;
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicServerTrackRef, isFushiHostMusicPath;
-import 'package:fushi_engine/media/music/youtube/youtube_music_client.dart'
+import 'package:fushi_engine/media/music/youtube_music_identity.dart'
     show youtubeMusicVideoIdFromPath;
 import 'package:fushi_music/fushi_music.dart' show MusicPluginStream;
 import 'package:fushi_engine/media/music/server/subsonic_music_client.dart'
@@ -62,12 +62,14 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_platform_output.dart';
 import 'package:fushi/src/media/music/music_remote_media.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi/src/media/music/server/music_server_loudness_resolver.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart'
     show setMpvPropertiesInOrder;
+import 'package:fushi/src/restricted/youtube_music_feature.dart'
+    show MusicYoutubeStream;
 
 /// 纯函数：整轨文件里的一段 → mpv EDL URI。路径按 UTF-8 字节数加 `%len%` 前缀，
 /// 路径里的逗号 / 等号不会被当成 EDL 分隔符。[endMs] 为 null = 播到文件尾。

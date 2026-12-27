@@ -25,7 +25,7 @@ void main() {
     late String src;
 
     setUpAll(() {
-      final File f = File('lib/main.dart');
+      final File f = File('lib/app_main.dart');
       expect(f.existsSync(), isTrue, reason: 'main.dart 被移动了，守卫需同步更新');
       src = f.readAsStringSync();
     });

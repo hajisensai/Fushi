@@ -10,6 +10,8 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 反馈 uz_2m0E_Eu：「书籍的方向键左右翻页和漫画的翻页不太一样」。
 ///
 /// 小说与漫画的左右翻页方向现在走同一个原语 [resolveDirectionalPageTurn]。这里用
@@ -270,17 +272,11 @@ void main() {
   });
 
   test('源码守卫：小说手柄入口经过 D-pad 方向校正，两个阅读器不再各写方向判据', () {
-    final String caret = File(
-      'lib/src/pages/implementations/reader_fushi/caret.part.dart',
-    ).readAsStringSync();
-    final int padEntry = caret.indexOf('bool _handleGamepadButton(');
-    expect(padEntry, isNonNegative);
-    final int nextMember = caret.indexOf(
-      'bool _handleGamepadLongPress(',
-      padEntry,
+    final DartSource readerAst = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
     );
     expect(
-      caret.substring(padEntry, nextMember),
+      readerAst.bodyCode('_handleGamepadButton'),
       contains('resolveReaderDpadPageTurn('),
     );
     for (final String path in <String>[

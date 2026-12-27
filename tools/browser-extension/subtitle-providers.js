@@ -7,8 +7,17 @@
 // 在这里接收；两个宿主唯一的差别是谁消费 store（扩展：subtitle-panel.js；app：web_video_glue.js → Dart）。
 
 // ── 站点 + 视频时间字幕追踪（批量制卡：入队时记这一句的视频时间窗，末尾统一裁）──
+// YouTube 直播聊天 / 聊天回放页（页面右侧的 iframe，或「弹出式聊天」的独立窗口）。它是一页文字，
+// 不是视频页：网址里的 v 参数只说明聊天属于哪个视频，拿它当本页视频会去取那个视频的字幕、把聊天词
+// 送进视频制卡队列（BUG-6479）。所以站点 / 视频身份在这里就判成「不是视频站」，下游（剪辑来源、
+// 字幕、队列）不必各自认识聊天页。frame-gate.js 有同一条判据的内联副本。
+function fushiIsYoutubeLiveChat() {
+  return /(^|\.)youtube\.com$/.test(String(location.hostname || '')) &&
+    /^\/live_chat(_replay)?\/?$/.test(String(location.pathname || ''));
+}
 function fushiSite() {
   const h = location.hostname;
+  if (fushiIsYoutubeLiveChat()) return 'other';
   if (h.endsWith('netflix.com')) return 'netflix';
   if (h.endsWith('youtube.com') || h === 'youtu.be') return 'youtube';
   // bilibili.com（大陆站）。注意与 bilibili.tv（国际站）不同域：两者都由 stream-bridge 抓字幕，
@@ -17,6 +26,7 @@ function fushiSite() {
   return 'other';
 }
 function fushiYoutubeId() {
+  if (fushiIsYoutubeLiveChat()) return null;
   try {
     const u = new URL(location.href);
     if (u.hostname === 'youtu.be') return u.pathname.slice(1) || null;

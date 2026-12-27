@@ -31,7 +31,7 @@ void main() {
 
     // 三个 push 点都走 .neutralized，没有任何一处裸用 VideoFushiPage( 构造（避免漏包）。
     const List<String> pushSites = <String>[
-      'lib/main.dart',
+      'lib/app_main.dart',
       'lib/src/pages/implementations/home_video_page.dart',
     ];
     for (final String path in pushSites) {

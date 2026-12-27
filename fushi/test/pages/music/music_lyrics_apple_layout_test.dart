@@ -9,7 +9,6 @@ import 'package:fushi/src/pages/implementations/music/music_lyrics_appearance.da
     show musicAppleLyricsAppearance;
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
@@ -106,75 +105,6 @@ void main() {
       expect(find.byType(ShelfCoverFrame), big ? findsOneWidget : findsNothing);
     });
   }
-
-  // 用户 2026-11-24「右上角那三个点改为下拉框吧别用panel」：Apple 下歌词页右上「⋯」
-  // 的来源动作走顶栏 menu（锚在按钮下的下拉菜单），不弹对话框 / 面板。
-  testWidgets('Apple top-bar ⋯ opens a pull-down, not a panel', (
-    WidgetTester tester,
-  ) async {
-    int fired = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildFushiThemeData(
-          scheme: ColorScheme.fromSeed(
-            seedColor: Colors.teal,
-            brightness: Brightness.dark,
-          ),
-          textTheme: Typography.material2021().white,
-          glass: FushiGlassMaterial.minimal,
-          glassDesign: true,
-          eink: false,
-        ),
-        home: FushiGlassScope(
-          child: Scaffold(
-            body: SizedBox(
-              width: 1200,
-              child: FushiFloatingTopBar(
-                bare: true,
-                overflowKey: const ValueKey<String>('music_lyrics_more'),
-                actions: <List<FushiToolbarItem>>[
-                  <FushiToolbarItem>[
-                    FushiToolbarItem(
-                      icon: FushiIcons.search,
-                      label: 'Search',
-                      onPressed: () {},
-                    ),
-                  ],
-                ],
-                menu: <FushiToolbarItem>[
-                  FushiToolbarItem(
-                    key: const ValueKey<String>('music_lyrics_more_0'),
-                    icon: FushiIcons.lyrics,
-                    label: 'Choose lyrics source',
-                    onPressed: () => fired++,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey<String>('music_lyrics_more')));
-    await tester.pumpAndSettle();
-    expect(find.text('Choose lyrics source'), findsOneWidget);
-    expect(find.byType(Dialog), findsNothing);
-    expect(find.byType(BottomSheet), findsNothing);
-    await tester.tap(find.text('Choose lyrics source'));
-    await tester.pumpAndSettle();
-    expect(fired, 1);
-    expect(find.text('Choose lyrics source'), findsNothing, reason: '选完收起');
-  });
-
-  test('lyrics page wires its Apple ⋯ to the top-bar pull-down', () {
-    final String page = _page();
-    // 顶栏差异收在 _LyricsTopBarStyle：Apple 分支开 sourceActionsInMenu。
-    expect(page, contains('sourceActionsInMenu: true'));
-    expect(page, contains('menu: menuActions'));
-    expect(page, contains('_sourceActionOptions()'));
-    expect(page, contains("? const ValueKey<String>('music_lyrics_more')"));
-  });
 
   // 用户 2026-11-24「还有点问题」：标题旁「⋯」的菜单要是 Apple 菜单——开着的项 ✓、
   // 行带图标（宽屏 macOS 按 11-24 拍板不画行内图标）、下方放不下翻到上方。

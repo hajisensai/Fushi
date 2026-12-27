@@ -801,6 +801,7 @@ class _MangaImportDialogState extends State<MangaImportDialog>
               onProgress: _reportPageProgress,
             );
           case ImportCarrier.mangaAudioPackage:
+          case ImportCarrier.audiobookPackage:
           case ImportCarrier.epub:
           case ImportCarrier.text:
             // 不可达：[_adoptPath] / [initState] 只收下 isMangaCapable 的载体，

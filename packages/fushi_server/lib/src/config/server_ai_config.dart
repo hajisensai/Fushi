@@ -37,6 +37,7 @@ import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/web_search.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/config/yaml_scalars.dart';
 
 /// 服务端那一家 AI 在引擎提供商清单里的 id（只在进程内用，不落盘）。
 const String kServerAiProviderId = 'server';
@@ -88,8 +89,9 @@ class ServerAiConfig {
   /// 通用联网搜索后端；null = 不联网搜索（缺省）。
   final WebSearchConfig? webSearch;
 
-  /// yaml `ai:` 段 → 配置；不是 map 或没有 `preset` → null（未配置）。解析保持宽松
-  /// （手写的一条坏值不拒绝启动），地址等是否可用由 [problem] / [provider] 判。
+  /// yaml `ai:` 段 → 配置；不是 map 或没有 `preset` → null（未配置）。文本项
+  /// 解析保持宽松（手写的一条坏值不拒绝启动），地址等是否可用由 [problem] / [provider] 判；
+  /// 布尔项与别的配置段同一份认法（[yamlBool]），认不出就报错。
   static ServerAiConfig? fromYaml(Object? raw) {
     if (raw is! Map) return null;
     final String preset = _text(raw['preset']) ?? '';
@@ -105,17 +107,14 @@ class ServerAiConfig {
         _text(raw['reasoning_effort']),
       ),
       allowInsecureHttp:
-          raw['allow_insecure_http'] == true ||
-          '${raw['allow_insecure_http']}' == 'true',
-      images: raw['images'] == true || '${raw['images']}' == 'true',
-      webKnowledge:
-          raw['web_knowledge'] != false && '${raw['web_knowledge']}' != 'false',
+          yamlBool(raw['allow_insecure_http'], 'ai.allow_insecure_http') ??
+          false,
+      images: yamlBool(raw['images'], 'ai.images') ?? false,
+      webKnowledge: yamlBool(raw['web_knowledge'], 'ai.web_knowledge') ?? true,
       libraryOrganize:
-          raw['library_organize'] == true ||
-          '${raw['library_organize']}' == 'true',
+          yamlBool(raw['library_organize'], 'ai.library_organize') ?? false,
       agentForPeers:
-          raw['agent_for_peers'] == true ||
-          '${raw['agent_for_peers']}' == 'true',
+          yamlBool(raw['agent_for_peers'], 'ai.agent_for_peers') ?? false,
       webSearch: _webSearch(raw['web_search']),
     );
   }
@@ -208,6 +207,7 @@ class ServerAiConfig {
     String? model,
     bool clearModel = false,
     String? apiKey,
+    bool clearApiKey = false,
     AiReasoningEffort? reasoningEffort,
     bool? allowInsecureHttp,
     bool? images,
@@ -221,7 +221,7 @@ class ServerAiConfig {
     protocol: clearProtocol ? null : protocol ?? this.protocol,
     baseUrl: clearBaseUrl ? null : baseUrl ?? this.baseUrl,
     model: clearModel ? null : model ?? this.model,
-    apiKey: apiKey ?? this.apiKey,
+    apiKey: clearApiKey ? null : apiKey ?? this.apiKey,
     reasoningEffort: reasoningEffort ?? this.reasoningEffort,
     allowInsecureHttp: allowInsecureHttp ?? this.allowInsecureHttp,
     images: images ?? this.images,

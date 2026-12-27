@@ -44,6 +44,13 @@ import 'package:fushi_core/fushi_core.dart' show ContractError;
   return (image: image, interpolation: interp);
 }
 
+/// [image] 的像素不用转正、展开调色板或转格式就能直接交给内核。
+bool _isKernelReady(img.Image image) =>
+    !image.hasPalette &&
+    image.format == img.Format.uint8 &&
+    !(image.exif.imageIfd.hasOrientation &&
+        image.exif.imageIfd.orientation != 1);
+
 FfcInterpolation _ffc(img.Interpolation interpolation) =>
     switch (interpolation) {
       img.Interpolation.nearest => FfcInterpolation.nearest,
@@ -117,8 +124,36 @@ img.Image resizeImageExact(
   return first!;
 }
 
+/// 从行紧排的 uint8 像素 [src]（每行 [srcWidth] × [channels] 字节）裁出 [width] × [height]，结果
+/// 同样行紧排。整行宽的裁切返回 [src] 的视图、不拷贝；调用方保证矩形落在图内。
+Uint8List cropTightPixels(
+  Uint8List src, {
+  required int srcWidth,
+  required int channels,
+  required int x,
+  required int y,
+  required int width,
+  required int height,
+}) {
+  final int srcStride = srcWidth * channels;
+  final int dstStride = width * channels;
+  if (x == 0 && width == srcWidth) {
+    return Uint8List.sublistView(src, y * srcStride, (y + height) * srcStride);
+  }
+  final Uint8List out = Uint8List(height * dstStride);
+  for (int row = 0; row < height; row++) {
+    final int srcOff = (y + row) * srcStride + x * channels;
+    out.setRange(row * dstStride, (row + 1) * dstStride, src, srcOff);
+  }
+  return out;
+}
+
 /// 把 [src]（可选先裁 [crop]）缩放到 [width] × [height] 后转成 CHW float32：
 /// `out[c][y][x] = (v / 255 - mean[c]) / std[c]`，[bgr] 时输出通道 0 = B。
+///
+/// [rotateCcw90] 时裁出来的区域先逆时针转 90° 再缩放（OCR 竖排逐列识别）。带 [crop] /
+/// [rotateCcw90] 的结果与先 `img.copyCrop`、再 `img.copyRotate(angle: -90)`、最后不带这两个
+/// 参数调用逐位相同，但只搬裁剪区的像素，不产生中间图。
 ///
 /// [canvasWidth] × [canvasHeight] 与缩放尺寸不同时把缩放结果按 ([padX], [padY])
 /// 合成到 114 灰画布上（`rtdetrPreprocess` 的 letterbox）；[planeWidth] 大于画布宽时
@@ -139,18 +174,41 @@ Float32List imageToChw(
   List<double> mean = const <double>[0, 0, 0],
   List<double> std = const <double>[1, 1, 1],
   bool bake = true,
+  bool rotateCcw90 = false,
 }) {
+  img.Image source = src;
+  ({int x, int y, int width, int height})? rect = crop;
+  bool rotate = rotateCcw90;
+  if ((rect != null || rotate) && !_isKernelReady(src)) {
+    // 要转正 / 转格式的图：裁切与旋转都按存储方向做，而且只转换裁出来的那一块，不为一行字
+    // 转换整页。解码内核出来的页面（uint8、已转正）不走这里。
+    if (rect != null) {
+      source = img.copyCrop(
+        source,
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+      );
+      rect = null;
+    }
+    if (rotate) {
+      source = img.copyRotate(source, angle: -90);
+      rotate = false;
+    }
+  }
   final ({img.Image image, img.Interpolation interpolation}) ready =
-      _kernelReady(src, interpolation, bake: bake);
+      _kernelReady(source, interpolation, bake: bake);
   final img.Image image = ready.image;
   return FushiComputeImage.instance.resizeToChw(
     image.toUint8List(),
     stride: image.rowStride,
     channels: image.numChannels,
-    cropX: crop?.x ?? 0,
-    cropY: crop?.y ?? 0,
-    cropWidth: crop?.width ?? image.width,
-    cropHeight: crop?.height ?? image.height,
+    cropX: rect?.x ?? 0,
+    cropY: rect?.y ?? 0,
+    cropWidth: rect?.width ?? image.width,
+    cropHeight: rect?.height ?? image.height,
+    rotateCcw90: rotate,
     dstWidth: width,
     dstHeight: height,
     interpolation: _ffc(ready.interpolation),

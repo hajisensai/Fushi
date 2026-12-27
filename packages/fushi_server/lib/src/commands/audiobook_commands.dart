@@ -80,6 +80,8 @@ class AudiobookCommands extends CliModule {
     addJsonFlag(parser.addCommand('audiobook').addCommand('align'))
       ..addMultiOption(
         'audio',
+        // 文件名里可以有逗号；多个就重复写 --audio。
+        splitCommas: false,
         help: tr(
           '音频目录或文件（可重复；目录取其下一层的音频，自然序）',
           'Audio directory or file (repeatable; for a directory, the audio files one level below it are used, in natural order)',

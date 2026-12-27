@@ -92,6 +92,10 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
       inner.noteFields(note);
 
   @override
+  Future<String?> miningTargetDeckName(MiningRequestOverrides? overrides) =>
+      inner.miningTargetDeckName(overrides);
+
+  @override
   bool get canSwapMainDefinition => inner.canSwapMainDefinition;
 
   @override
@@ -153,8 +157,9 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   @override
   Future<void> writeSourceNoteFields(
     AnkiNoteHandle note,
-    Map<String, String> fields,
-  ) => inner.writeSourceNoteFields(note, fields);
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) => inner.writeSourceNoteFields(note, fields, nsfwCover: nsfwCover);
 
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) =>
@@ -164,7 +169,12 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
-  }) => inner.patchSourceNote(original: original, fields: fields);
+    bool nsfwCover = false,
+  }) => inner.patchSourceNote(
+    original: original,
+    fields: fields,
+    nsfwCover: nsfwCover,
+  );
 
   @override
   Future<AnkiOpenWordOutcome> openWordInAnki(

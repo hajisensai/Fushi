@@ -3070,8 +3070,8 @@ void main() {
       // 副字幕源改为在「字幕」分类里内联可展开（ExpansionTile + 行构建器）。
       expect(
         subtitle,
-        contains('ExpansionTile('),
-        reason: '副字幕入口须是内联可展开区（ExpansionTile），就地切换不跳窗口',
+        contains('VideoSubtitleTrackSection('),
+        reason: '副字幕入口须是内联可展开区（折叠行），就地切换不跳窗口',
       );
       expect(
         subtitle,

@@ -24,7 +24,7 @@ void main() {
   late String hooks;
 
   setUp(() {
-    src = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
+    src = File('lib/app_main.dart').readAsStringSync().replaceAll('\r\n', '\n');
     hooks = File(
       'lib/src/startup/top_level_error_hooks.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');

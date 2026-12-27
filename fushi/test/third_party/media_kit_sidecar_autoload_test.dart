@@ -5,21 +5,18 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:test/test.dart';
 
+import '../helpers/bundled_libmpv.dart';
 import '../helpers/real_until.dart';
 
 /// BUG-6302（反馈 cohf4zEAoF）：libmpv 默认自动加载媒体旁边同名的字幕 / 封面，FFmpeg 认不出的 lrc
 /// （网易云导出的开头是 JSON）报 `Can not open external file`，被当成歌曲播放失败。media_kit 补丁让
 /// 每个播放器建出来就不自动挂外部文件，音乐、just_audio（有声书 / 试听 / 朗读）与视频实例一并覆盖。
 ///
-/// 需要真实 libmpv：`FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll，或先构建 Windows Debug。
-String? _libmpvPath() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final String path = override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll';
-  return File(path).existsSync() ? File(path).absolute.path : null;
-}
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 void main() {
-  final String? libmpv = _libmpvPath();
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
 
   test('补丁：建播放器时关掉字幕与封面自动加载', () {
     final String source = File(
@@ -32,7 +29,7 @@ void main() {
   test(
     '同名 JSON 开头的 lrc / 坏封面：不加载、不报错，照常播完',
     () async {
-      MediaKit.ensureInitialized(libmpv: libmpv);
+      ensureBundledLibmpv();
       final Directory dir = Directory.systemTemp.createTempSync(
         'fushi_sidecar_',
       );
@@ -72,9 +69,7 @@ void main() {
         dir.deleteSync(recursive: true);
       }
     },
-    skip: libmpv == null
-        ? 'Build Windows Debug or set FUSHI_TEST_LIBMPV to libmpv-2.dll'
-        : null,
+    skip: skip,
     timeout: const Timeout(Duration(seconds: 60)),
   );
 }

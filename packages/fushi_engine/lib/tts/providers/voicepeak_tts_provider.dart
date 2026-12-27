@@ -254,6 +254,7 @@ class VoicepeakTtsDescriptor extends TtsProviderDescriptor {
       required: true,
       defaultValue: voicepeakDefaultExecutable(),
       affectsAudio: false,
+      execTarget: true,
     ),
     const TtsParamSpec(
       key: narratorKey,

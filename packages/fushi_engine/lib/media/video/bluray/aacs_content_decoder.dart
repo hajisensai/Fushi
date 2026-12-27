@@ -1,103 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:fushi_compute/aacs.dart';
 import 'package:fushi_compute/fushi_compute.dart';
-
-/// Why an aligned unit could not be decrypted.
-enum AacsUnitFailure {
-  /// The unit's bytes are damaged; the disc key is not at fault. Either the
-  /// unit is marked unencrypted but is not a valid MPEG-TS unit (a zero-filled
-  /// read error lands here), it contains a zero-filled 2048-byte sector, or no
-  /// disc key decrypts it although this stream already decrypted units with
-  /// the same keys.
-  corruptData,
-
-  /// No disc key decrypts the unit and nothing yet proves the keys right:
-  /// a KEYDB entry that does not match the disc, unsupported protection, or a
-  /// damaged first encrypted unit. The data alone cannot tell these apart.
-  keyMismatchOrCorrupt,
-}
-
-/// A unit failed to decrypt. [unitOffset] is the unit's byte offset in the
-/// stream file named [streamName] (a bare file name, never a full path).
-///
-/// Still a [FormatException], so existing `on FormatException` handlers keep
-/// working; decoding stops at this unit either way.
-final class AacsUnitDecryptException extends FormatException {
-  AacsUnitDecryptException({
-    required this.failure,
-    required this.unitOffset,
-    this.streamName,
-    this.markedUnencrypted = false,
-    this.zeroFilled = false,
-    this.zeroSector = false,
-    this.nativeFailure,
-  }) : super(
-         _describe(
-           failure,
-           unitOffset,
-           streamName,
-           markedUnencrypted,
-           zeroFilled,
-           zeroSector,
-           nativeFailure,
-         ),
-       );
-
-  final AacsUnitFailure failure;
-  final int unitOffset;
-  final String? streamName;
-
-  /// The unit's header says it is not encrypted, yet it is not a valid
-  /// transport unit (no key is involved in reading it).
-  final bool markedUnencrypted;
-
-  /// The whole 6144-byte unit is zero (typical read-error fill).
-  final bool zeroFilled;
-
-  /// At least one 2048-byte sector of the unit is zero.
-  final bool zeroSector;
-
-  /// The native decoder's failure (its status and the `ffc_last_error`
-  /// reason); the message ends with that reason so it is never dropped.
-  final NativeCallException? nativeFailure;
-
-  static String _describe(
-    AacsUnitFailure failure,
-    int unitOffset,
-    String? streamName,
-    bool markedUnencrypted,
-    bool zeroFilled,
-    bool zeroSector,
-    NativeCallException? nativeFailure,
-  ) {
-    final NativeError? reason = nativeFailure?.error;
-    final String native = reason == null ? '' : ' (native: $reason)';
-    final String where =
-        '${streamName ?? 'the stream'} at byte $unitOffset '
-        '(aligned unit ${unitOffset ~/ AacsContentDecoder.alignedUnitLength})';
-    final String summary = switch (failure) {
-      AacsUnitFailure.corruptData when zeroFilled =>
-        'Corrupt Blu-ray stream data in $where: the unit is all zero, typically '
-            'a disc read error filled with zeros; not a disc key problem',
-      AacsUnitFailure.corruptData when zeroSector =>
-        'Corrupt Blu-ray stream data in $where: the unit contains a '
-            'zero-filled 2048-byte sector (disc read error); not a disc key '
-            'problem',
-      AacsUnitFailure.corruptData when markedUnencrypted =>
-        'Corrupt Blu-ray stream data in $where: the unit is marked unencrypted '
-            'but is not a valid MPEG-TS unit; not a disc key problem',
-      AacsUnitFailure.corruptData =>
-        'Corrupt Blu-ray stream data in $where: earlier units of this stream '
-            'decrypted with the disc key but this one does not decode; the '
-            'disc or its copy is damaged',
-      AacsUnitFailure.keyMismatchOrCorrupt =>
-        'AACS decryption failed in $where: the disc key does not match '
-            '(check KEYDB.cfg), the protection is unsupported, or the data is '
-            'damaged',
-    };
-    return '$summary$native';
-  }
-}
+import 'package:fushi_engine/media/video/bluray/bluray_stream_decryption.dart';
 
 /// AACS 1 content decryption with already supplied disc keys.
 ///
@@ -124,7 +29,7 @@ final class AacsContentDecoder {
     if (keys.isEmpty) {
       throw const FormatException('AACS disc has no usable unit keys');
     }
-    return AacsContentDecoder._(FushiComputeCrypto.instance.openAacs(keys));
+    return AacsContentDecoder._(FushiComputeAacs.instance.open(keys));
   }
 
   factory AacsContentDecoder.fromVolumeUniqueKey({

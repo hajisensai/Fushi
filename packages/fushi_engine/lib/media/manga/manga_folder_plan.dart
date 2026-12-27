@@ -50,7 +50,7 @@ import 'package:fushi_engine/media/manga/manga_importer.dart'
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart'
     show legacyMokuroHtmlPathsIn;
 import 'package:fushi_engine/media/system_junk_entries.dart'
-    show isAppleDoubleFileName, isSystemJunkDirectoryName;
+    show isSystemJunkDirectoryName, isSystemJunkFileName;
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
@@ -466,7 +466,7 @@ MangaFolderPlan planMangaFoldersInDirectory(Directory root) {
     for (final FileSystemEntity entity in entries) {
       final String name = p.basename(entity.path);
       if (entity is File) {
-        if (!isAppleDoubleFileName(name)) files.add(entity.path);
+        if (!isSystemJunkFileName(name)) files.add(entity.path);
       } else if (entity is Directory) {
         if (!isSystemJunkDirectoryName(name)) walk(entity);
       }

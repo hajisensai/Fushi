@@ -5,10 +5,13 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:test/test.dart';
 
+import '../../helpers/dart_decl_ast.dart' show namedArgumentNodes;
 import '../../helpers/product_source_roots.dart';
 import '../../helpers/source_corpus.dart';
+import '../../helpers/source_corpus_ast.dart';
 
 /// 自更新栈合一（架构重构 Q1 / update-stack-fork）的结构守卫。
 ///
@@ -79,6 +82,45 @@ void main() {
     for (final MapEntry<String, _Scan> e in scans.entries)
       if (_consumesReleaseJson(e.value)) e.key,
   }..removeWhere((String p) => p.endsWith('updates/release_model.dart'));
+
+  test('哪些更新来源可信只由 UpdateOrigin 定义，消费端都从它派生', () {
+    const String home = 'lib/src/utils/misc/update_checker_net.dart';
+    final Iterable<SourceFile> sources = libFiles.where(
+      (SourceFile f) => updateScope.contains(f.path.replaceAll(r'\', '/')),
+    );
+    expect(sources.map((SourceFile f) => f.path), contains(home));
+
+    // 盖可信印记的唯一关口：只许传来源的结论；写死 true 只有验签通过那一处。
+    final List<String> stamps = <String>[
+      for (final SourceFile f in sources)
+        if (f.path != home)
+          for (final Expression e in namedArgumentNodes(f.unit, 'trusted'))
+            e.toSource(),
+    ];
+    expect(stamps.where((String s) => s == 'true'), hasLength(1));
+    expect(
+      stamps.where((String s) => s != 'true'),
+      everyElement(endsWith('.origin.trusted')),
+    );
+    expect(stamps.length, greaterThan(3));
+
+    // 别处不许自己认主机 / 镜像前缀来判断可信。
+    final List<String> hosts = <String>[
+      for (final SourceFile f in sources)
+        if (f.path != home &&
+            RegExp(
+              r'\bisGitHubMirrorUrl\b|fushi\.moe/releases|UpdateOrigin\.\w+\(trusted',
+            ).hasMatch(f.text))
+          f.path,
+    ];
+    expect(hosts, isEmpty);
+    expect(
+      RegExp(
+        r'\(trusted: true\)',
+      ).allMatches(libFiles.firstWhere((SourceFile f) => f.path == home).text),
+      hasLength(2),
+    );
+  });
 
   test('fixture sanity: the scanned sets are not empty', () {
     expect(updateScope.length, greaterThan(20));

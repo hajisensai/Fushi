@@ -104,22 +104,24 @@ class AudioController {
   /// AudioService.init。
   Future<void>? _handlerInit;
 
+  /// 测试装配：直接用本地 handler，不起 `AudioService.init`。那一步会顺带构造
+  /// `DefaultCacheManager`，macOS 宿主上它在后台开 sqflite，测试进程里没有实现，
+  /// 未捕获的错误随机落在正在跑的用例上（Windows / Linux 宿主走 JSON 索引，不红）。
+  @visibleForTesting
+  static bool debugLocalHandlerOnly = false;
+
   Future<void> initialiseHandler() => _handlerInit ??= _initialiseHandlerOnce();
 
   Future<void> _initialiseHandlerOnce() async {
     if (_audioHandler != null) return;
+    if (debugLocalHandlerOnly) {
+      _audioHandler = _buildHandler();
+      return;
+    }
 
     try {
       _audioHandler = await ag.AudioService.init<FushiAudioHandler>(
-        builder: () => FushiAudioHandler(
-          onPlayIntent: _playController.add,
-          onSeek: (pos) => _seekController.add(pos),
-          onRewind: () => _rewindController.add(null),
-          onFastForward: () => _fastForwardController.add(null),
-          onSkipToNext: () => _skipNextController.add(null),
-          onSkipToPrevious: () => _skipPreviousController.add(null),
-          onToggleFloatingLyric: () => _toggleFloatingLyricController.add(null),
-        ),
+        builder: _buildHandler,
         config: ag.AudioServiceConfig(
           androidNotificationChannelId: kAudioServiceNotificationChannelId,
           // 只在渠道还不存在时生效；之后跟界面语言改名由启动同步负责
@@ -133,17 +135,19 @@ class AudioController {
       );
     } catch (e) {
       debugPrint('[Fushi] AudioService.init failed (non-fatal): $e');
-      _audioHandler = FushiAudioHandler(
-        onPlayIntent: _playController.add,
-        onSeek: (pos) => _seekController.add(pos),
-        onRewind: () => _rewindController.add(null),
-        onFastForward: () => _fastForwardController.add(null),
-        onSkipToNext: () => _skipNextController.add(null),
-        onSkipToPrevious: () => _skipPreviousController.add(null),
-        onToggleFloatingLyric: () => _toggleFloatingLyricController.add(null),
-      );
+      _audioHandler = _buildHandler();
     }
   }
+
+  FushiAudioHandler _buildHandler() => FushiAudioHandler(
+    onPlayIntent: _playController.add,
+    onSeek: (pos) => _seekController.add(pos),
+    onRewind: () => _rewindController.add(null),
+    onFastForward: () => _fastForwardController.add(null),
+    onSkipToNext: () => _skipNextController.add(null),
+    onSkipToPrevious: () => _skipPreviousController.add(null),
+    onToggleFloatingLyric: () => _toggleFloatingLyricController.add(null),
+  );
 
   void dispose() {
     _preemptHandlers.clear();

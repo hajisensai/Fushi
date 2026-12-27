@@ -203,7 +203,7 @@ void main() {
       expect(
         scanned,
         containsAll(<String>[
-          'lib/src/media/novel/online/lnreader_epub_assembler.dart',
+          'lib/src/media/novel/online_book/lnreader_epub_assembler.dart',
           'lib/src/sync/external_reader_import/external_reader_import_service.dart',
           '../packages/fushi_audio/lib/src/matching/epub_builder.dart',
           '../packages/fushi_engine/lib/epub/ttu_book_rebuild.dart',

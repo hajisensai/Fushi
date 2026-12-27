@@ -14,9 +14,12 @@
 /// - 全函数：任何失败都进返回值，绝不抛。调用方是 fire-and-forget 的刮削回调。
 library;
 
+import 'dart:convert' show utf8;
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show DatabaseWorkToken, fnv1a32Hex, fushiDebugPrint;
 import 'package:fushi_audio/fushi_audio_core.dart' show decodeTextBytes;
 import 'package:path/path.dart' as p;
 
@@ -27,7 +30,7 @@ import 'package:fushi_engine/ai/ai_video_search_assistant.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_timing_check.dart';
@@ -658,14 +661,15 @@ class VideoSubtitleBackfillService {
     // 把整部视频拉一遍。原样写。原盘成员也原样写：盘上只有图形字幕轨，没有可对的
     // 文本参照轨；版本差异由整库补字幕的「ASR 参照重定时」处理
     // （library_subtitle_fill.dart）。
-    await temp.writeAsBytes(
-      aligner == null ||
-              backfillTarget.isDiscMember ||
-              isNetworkMediaPath(video.path)
-          ? download.bytes
-          : await aligner(download.bytes, video.path),
-      flush: true,
-    );
+    final Uint8List bytes =
+        aligner == null ||
+            backfillTarget.isDiscMember ||
+            isNetworkMediaPath(video.path)
+        ? download.bytes
+        : await aligner(download.bytes, video.path);
+    // 库在关时抽轨子进程已被杀掉，手里是没对齐的原稿：不落盘，下一轮重来。
+    DatabaseWorkToken.current?.throwIfCancelled();
+    await temp.writeAsBytes(bytes, flush: true);
     // 对齐可能要几十秒（整片抽轨）：这期间用户 / 另一条路径可能已经落了同名
     // sidecar，rename 会把它覆盖掉。再查一次，已存在就放弃这份。
     if (await dest.exists()) {
@@ -699,14 +703,18 @@ String sidecarPathFor(
   );
 }
 
-/// 原盘成员托管字幕文件名的主干：`disc-<bookUid 安全化>`。纯函数。
+/// 原盘成员托管字幕文件名的主干：`disc-<bookUid 可读前缀>_<bookUid 全串哈希>`。纯函数。
 ///
 /// 托管目录（`video_subtitles/`）是扁平副本池，主干带上 bookUid 才不会两张盘的
 /// `00001.mpls` 撞名；只留 sidecar 后缀白名单的字符集，避免 bookUid 里的分隔符
-/// 写出子目录。
+/// 写出子目录。日文标题压完只剩下划线个数，所以身份靠哈希，前缀只给人看。
+///
+/// 旧版本的主干没有哈希，从文件名认不出是哪张盘的，不按名字认领；已登记成
+/// `subtitleSource` 的旧文件照那条路径继续算「已有字幕」、照常播放。
 String managedDiscSubtitleStem(String bookUid) {
   final String safe = bookUid.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-  return 'disc-${safe.isEmpty ? 'unknown' : safe}';
+  return 'disc-${safe.length > 60 ? safe.substring(0, 60) : safe}'
+      '_${fnv1a32Hex(utf8.encode(bookUid))}';
 }
 
 /// 原盘成员托管字幕文件名：`<主干>.<lang><ext>`（[managedDiscSubtitleStem]）。纯函数。
@@ -768,6 +776,10 @@ SubtitleBackfillReorder aiSubtitleBackfillReorder({
     final AiProviderConfig? provider = resolveProvider();
     if (provider == null || candidates.length < 2) return candidates;
     final AiChatClient client = clientFactory?.call() ?? AiChatClient();
+    // 在后台库工作里（自动补字幕）：库开始关就放弃在途的重排请求。
+    final void Function() unlink = DatabaseWorkToken.abortOnCancel(
+      client.close,
+    );
     try {
       final AiRankResult rank = await requestAiSubtitleRank(
         client: client,
@@ -796,6 +808,7 @@ SubtitleBackfillReorder aiSubtitleBackfillReorder({
       );
       return candidates;
     } finally {
+      unlink();
       client.close();
     }
   };

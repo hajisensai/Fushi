@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_session.dart'
     show musicMediaSessionArtUri;
 import 'package:fushi_engine/media/music/youtube/youtube_music_client.dart';
+import 'package:fushi_engine/media/video/youtube_search.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 
 /// BUG-5896：内置 YouTube 音源的封面曾是 4:3 的 `hqdefault`（16:9 视频上下带黑边），方形封面

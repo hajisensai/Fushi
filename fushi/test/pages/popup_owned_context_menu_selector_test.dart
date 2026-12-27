@@ -60,7 +60,7 @@ void main() {
       js.indexOf('\nfunction ', helper + 1),
     );
     expect(helperBody, contains("addEventListener('contextmenu'"));
-    expect(helperBody, contains('if (!active()) return;'));
+    expect(helperBody, contains('if (!active(e)) return;'));
   });
 
   test('命中脚本嵌入整条选择器并带坐标', () {

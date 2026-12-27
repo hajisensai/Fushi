@@ -169,6 +169,10 @@ test('未选上下文时入队与旧行为逐字节一致（单句、当前句�
   const item = lastQueuedItem(h);
   assert.strictEqual(item.sentence, '第三句 当前');
   assert.strictEqual(item.primarySubtitle, '第三句 当前', '主字幕原文 = 当前字幕行');
+  assert.ok(item.subtitleCues.length > 1, '附近每一句都冻结，片段最终区间由 app 端裁');
+  assert.strictEqual(
+    JSON.stringify(item.subtitleCues.find((c) => c.startMs === 4000)),
+    JSON.stringify({ text: '第三句 当前', startMs: 4000, endMs: 5000 }));
   assert.strictEqual(item.startV, 3800);
   assert.strictEqual(item.endV, 5200);
 });

@@ -1,8 +1,7 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 反馈 YupByu8gxD 回归守卫：新手引导页头不再挂返回箭头。
 ///
@@ -14,19 +13,32 @@ void main() {
       'lib/src/pages/implementations/onboarding_wizard_page.dart';
 
   test('向导页头没有返回箭头，离开入口只有底栏的「暂时跳过」', () {
-    final String code = maskCommentsAndStrings(
-      File(wizardPath).readAsStringSync(),
+    final DartSource wizardAst = DartSource.library(wizardPath);
+    final FunctionBody buildBody = wizardAst.body(
+      'build',
+      owner: '_OnboardingWizardPageState',
     );
-    final int buildAt = code.indexOf('Widget build(BuildContext context)');
-    expect(buildAt, isNonNegative);
-    final int scaffoldAt = code.indexOf('FushiPageScaffold(', buildAt);
-    expect(scaffoldAt, isNonNegative);
-    final int bodyAt = code.indexOf('body:', scaffoldAt);
-    expect(bodyAt, greaterThan(scaffoldAt));
-    final String header = code.substring(scaffoldAt, bodyAt);
-    expect(header, isNot(contains('leading:')));
-    expect(header, isNot(contains('FushiIcons.back')));
-    expect(header, contains('automaticallyImplyLeading: false'));
+    final List<Expression> scaffolds = callsNamed(
+      buildBody,
+      'FushiPageScaffold',
+    );
+    expect(scaffolds, hasLength(1));
+    final Map<String, Expression> args = namedArgumentsOf(scaffolds.single);
+    expect(args.containsKey('leading'), isFalse);
+    final Expression? autoLeading = args['automaticallyImplyLeading'];
+    expect(
+      autoLeading != null && sameCode(autoLeading.toSource(), 'false'),
+      isTrue,
+    );
+    for (final MapEntry<String, Expression> entry in args.entries) {
+      if (entry.key == 'body') continue;
+      expect(
+        wizardAst.code(entry.value),
+        isNot(contains('FushiIcons.back')),
+        reason: '页头参数 ${entry.key} 不得挂返回箭头',
+      );
+    }
+    final String code = wizardAst.code(buildBody);
     // 底栏仍提供跳过与上一步。
     expect(code, contains('onSkip: isLast ? null :'));
     expect(code, contains('onBack: _stepIndex > 0 ? _goBack : null'));

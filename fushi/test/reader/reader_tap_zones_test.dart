@@ -218,7 +218,7 @@ void main() {
       );
       final int dict = body.indexOf('if (isDictionaryShown) {');
       final int zone = body.indexOf('_turnPageByTapZone(');
-      final int chromeBranch = body.indexOf('_handleFloatingChromeReveal()');
+      final int chromeBranch = body.indexOf('_toggleControlBar();');
       expect(dict, greaterThanOrEqualTo(0));
       expect(zone, greaterThan(dict), reason: '弹窗在场时点空白是关弹窗，不是翻页');
       expect(chromeBranch, greaterThan(zone), reason: '模板未命中才走工具栏分支');

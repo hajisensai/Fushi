@@ -24,8 +24,6 @@ export 'package:fushi_core/fushi_core.dart' show StorageRootId;
 import 'package:fushi_anki/fushi_anki_core.dart' show kAnkiMediaStagingDirName;
 import 'package:fushi_core/fushi_core.dart'
     show ManagedArea, ManagedAreaTable, StorageRootId, kManagedFileRoots;
-import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
-    show kEmbeddedTorrentFastResumeDirName;
 import 'package:fushi_engine/sync/fushi_sync_server.dart'
     show kInterconnectSyncDataDirName, kInterconnectVideoFingerprintsFileName;
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart'
@@ -35,6 +33,15 @@ import 'package:path/path.dart' as p;
 /// 书库正文目录 `fushi_books` 的存量旧名（W2-7：启动就地改名，改名失败时仍可能留在
 /// 磁盘上；数据根搬迁、存储页、证据探测都必须继续认它）。
 const String kLegacyBooksDirectoryName = 'hoshi_books';
+
+/// resume 目录名（`<documents>/anime_downloads/<这个>`），app 侧派生内置引擎
+/// resume 目录与数据根迁移改写 resume 时共用。
+const String kEmbeddedTorrentFastResumeDirName = 'resume';
+
+/// 数据目录搬走后，对一批「记着绝对路径的控制文件」做的一次改写；后续步骤失败时整批写回原字节。
+abstract interface class DataRootPathRebase {
+  Future<void> revert();
+}
 
 /// 协议 3 复习库的文件名（与主库 `fushi.db` 同目录；冻结名）。新代迁移后它原位封存、不删。
 const String kSrsDatabaseFileName = 'srs.db';
@@ -466,6 +473,28 @@ enum EngineStorageArea implements StorageArea {
     relativePath: 'asr_jobs',
     category: StorageCategoryId.subtitleJobs,
     lifecycle: StorageLifecycle.derived,
+  ),
+
+  /// 语音识别模型 `<support>/asr_models/<模型包 id>`。目录由上游 `fushi_subtitles` 的
+  /// `AsrModelStore` / `MossModelStore` 派生（本仓只登记名字）；转写进行中模型被进程占着，
+  /// 删除走模型管理自己的入口，存储页不放开。
+  asrModels(
+    id: 'asr_models',
+    root: StorageRootId.support,
+    relativePath: 'asr_models',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 语音识别运行时 `<support>/asr_runtimes/<版本>`（同 [asrModels]：上游派生，只登记名字）。
+  asrRuntimes(
+    id: 'asr_runtimes',
+    root: StorageRootId.support,
+    relativePath: 'asr_runtimes',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
   ),
 
   /// 本机 OCR 模型根 `<support>/ocr_models`（各模型落在它下面的兄弟目录）。

@@ -5,6 +5,7 @@ import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
+import 'package:fushi_engine/utils/archive/media_package.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:test/test.dart';
 
@@ -30,7 +31,7 @@ MangaAudioPackageVolume _volume({
     active: true,
   ),
   voices: const <String>['voice-a', 'voice-b'],
-  files: const MangaAudioPackageFiles(count: 9, bytes: 1024, sha256: 'ff'),
+  files: const MediaPackageFiles(count: 9, bytes: 1024, sha256: 'ff'),
 );
 
 MangaAudioPackageManifest _manifest({List<MangaAudioPackageVolume>? volumes}) =>
@@ -143,27 +144,27 @@ void main() {
   });
 
   test('包内路径安全判定', () {
-    expect(isSafeMangaAudioPackagePath('volumes/v1/pages/001.png'), isTrue);
-    expect(isSafeMangaAudioPackagePath('/abs'), isFalse);
-    expect(isSafeMangaAudioPackagePath('a/../b'), isFalse);
-    expect(isSafeMangaAudioPackagePath('a//b'), isFalse);
-    expect(isSafeMangaAudioPackagePath(r'a\b'), isFalse);
-    expect(isSafeMangaAudioPackagePath('C:/x'), isFalse);
-    expect(isSafeMangaAudioPackagePath(''), isFalse);
+    expect(isSafeMediaPackagePath('volumes/v1/pages/001.png'), isTrue);
+    expect(isSafeMediaPackagePath('/abs'), isFalse);
+    expect(isSafeMediaPackagePath('a/../b'), isFalse);
+    expect(isSafeMediaPackagePath('a//b'), isFalse);
+    expect(isSafeMediaPackagePath(r'a\b'), isFalse);
+    expect(isSafeMediaPackagePath('C:/x'), isFalse);
+    expect(isSafeMediaPackagePath(''), isFalse);
   });
 
   test('文件摘要与路径顺序无关、内容一变就变', () {
-    final String a = mangaAudioPackageFilesDigest(<String, String>{
+    final String a = mediaPackageFilesDigest(<String, String>{
       'b': '2',
       'a': '1',
     });
-    final String b = mangaAudioPackageFilesDigest(<String, String>{
+    final String b = mediaPackageFilesDigest(<String, String>{
       'a': '1',
       'b': '2',
     });
     expect(a, b);
     expect(
-      mangaAudioPackageFilesDigest(<String, String>{'a': '1', 'b': '3'}),
+      mediaPackageFilesDigest(<String, String>{'a': '1', 'b': '3'}),
       isNot(a),
     );
   });
@@ -314,6 +315,9 @@ void main() {
       final List<String> other = <String>['x'];
       mergeSeriesMemberOrder(other, <String>['y', 'z']);
       expect(other, <String>['x', 'y', 'z']);
+      final List<String> later = <String>['b'];
+      mergeSeriesMemberOrder(later, <String>['a', 'b']);
+      expect(later, <String>['a', 'b']);
     });
   });
 }

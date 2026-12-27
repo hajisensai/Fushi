@@ -19,7 +19,7 @@ anki-revlogs-10k) into training rows, trains a pluggable model on the GPU, and w
 | `D:\fushi-train\public\backup\<setId>` | identity backup set: `<holder>.share.age` (one Shamir share each, age-encrypted to that holder) + `manifest.json` | fushitrain | operator |
 | `D:\fushi-train\public\restore\recipient.txt` | restore transport recipient (only between `restore_prepare` and a successful restore) | fushitrain | operator |
 | `D:\fushi-train\data\donations` | `<donorId>.content.age` (ciphertext; `services/leaderboard/scripts/srs_content_pull.mjs`), `<donorId>.revlog` / `.extras.json.gz` (the anki-rwkv feed files) | operator | fushitrain |
-| `D:\fushi-train\data\tables` | optional public attribute tables (`word<TAB>rank`, `kanji<TAB>grade`) | operator | fushitrain |
+| `D:\fushi-train\data\tables` | optional public attribute tables (`word<TAB>rank`, `kanji<TAB>grade`, and the JMdict word keys built by `build_jmdict_table.py`) | operator | fushitrain |
 | `D:\fushi-train\data\anki-revlogs-10k` | srs-benchmark dataset (optional, gated) | operator | fushitrain |
 | `D:\fushi-train\jobs\pending` | job files | operator | fushitrain |
 | `D:\fushi-train\runs\<run>` | `job.log`, `metrics.jsonl`, `summary.json`, `config.json`, `model.pt` | fushitrain | operator |
@@ -99,7 +99,7 @@ outputs go to `runs\<run>` (which must not exist yet).
   "use_fushi": true, "use_benchmark": false, "benchmark_limit": 0,
   "ablation": {"content": true, "bucket": true, "lookups": true},
   "test_frac": 0.2, "val_frac": 0.1, "bootstrap": 1000,
-  "word_freq_table": null, "kanji_grade_table": null
+  "word_freq_table": null, "kanji_grade_table": null, "jmdict_table": null
 }}
 ```
 

@@ -21,8 +21,10 @@ abstract final class DesignControls {
   /// 按压形变 / 尺寸档 / 波浪进度 / 开关图标，Apple 下包装才映射到 iOS 原生形态）。
   static const List<String> _interactiveLayer = <String>[
     'fushi/lib/src/utils/components/glass/',
-    // FushiSelectableChip / FushiActionChip / FushiPreviewSwitch 等包装本体。
-    'fushi/lib/src/utils/components/fushi_material_components.dart',
+    // FushiSelectableChip / FushiActionChip 等包装本体。
+    'fushi/lib/src/utils/components/fushi_chips_and_badge.dart',
+    // FushiPreviewSwitch / 取色器的 Apple 按钮。
+    'fushi/lib/src/utils/components/fushi_color_swatches.dart',
     // adaptive* 系列（含隐藏的 Cupertino 渲染器分支）。
     'fushi/lib/src/utils/adaptive/adaptive_widgets.dart',
     // 下载进度环包装（墨水屏分支的静止原环）。
@@ -246,9 +248,15 @@ abstract final class DesignControls {
       _m3ePending,
     ),
     Allowance(
+      'fushi/lib/src/utils/components/fushi_chips_and_badge.dart',
+      'Tooltip',
+      1,
+      _m3ePending,
+    ),
+    Allowance(
       'fushi/lib/src/utils/components/fushi_material_components.dart',
       'Tooltip',
-      2,
+      1,
       _m3ePending,
     ),
     Allowance(

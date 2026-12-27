@@ -21,7 +21,6 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
-import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
@@ -256,10 +255,11 @@ int? _readIndex(Object? raw) {
 }
 
 /// 日期只到天：模型不需要毫秒，短一点也省 token。
-String _isoDate(DateTime? value) =>
+String aiRankIsoDate(DateTime? value) =>
     value == null ? '' : value.toUtc().toIso8601String().substring(0, 10);
 
-String _rankRules(String criteria) =>
+/// 重排提示词里各种候选共用的输出规则（字幕、资源重排同一份）。
+String aiRankRules(String criteria) =>
     '''
 $criteria
 
@@ -299,7 +299,7 @@ class AiSubtitleRankContext {
   final int? episode;
 }
 
-String buildAiSubtitleRankSystemPrompt() => _rankRules('''
+String buildAiSubtitleRankSystemPrompt() => aiRankRules('''
 You rank subtitle files already fetched for one local video file. Scoring order:
 1. timing likely matches the local release (same release group / source type such
    as BDRip vs WEB-DL / same resolution tag; matching episode number when given);
@@ -312,7 +312,7 @@ String buildAiSubtitleRankUserPrompt({
   required AiSubtitleRankContext context,
 }) {
   final StringBuffer buffer = StringBuffer();
-  _writeMedia(buffer, context.media);
+  writeAiRankMedia(buffer, context.media);
   if (context.localFileName != null) {
     buffer.writeln('Local file: ${jsonEncode(context.localFileName)}');
   }
@@ -341,7 +341,7 @@ String buildAiSubtitleRankUserPrompt({
         'downloads': c.downloadCount,
         'ai_translated': c.aiTranslated,
         'trusted': c.fromTrusted,
-        'uploaded': _isoDate(
+        'uploaded': aiRankIsoDate(
           c.uploadedAtMs == null
               ? null
               : DateTime.fromMillisecondsSinceEpoch(c.uploadedAtMs!),
@@ -376,96 +376,8 @@ Future<AiRankResult> requestAiSubtitleRank({
   return parseAiRankResult(reply, count: candidates.length);
 }
 
-// ---------------------------------------------------------------------------
-// 资源重排
-// ---------------------------------------------------------------------------
-
-/// 资源（torrent）重排的上下文。
-class AiResourceRankContext {
-  const AiResourceRankContext({
-    this.media,
-    required this.query,
-    this.season,
-    this.episode,
-    this.preferEmbeddedJapaneseSubs = true,
-  });
-
-  final VideoMediaReference? media;
-  final String query;
-  final int? season;
-  final int? episode;
-
-  /// 日语沉浸用户偏好内嵌日文字幕的发布。
-  final bool preferEmbeddedJapaneseSubs;
-}
-
-String buildAiResourceRankSystemPrompt() => _rankRules('''
-You rank torrent releases already fetched for one work. Read each release name and
-judge:
-- batch/complete-season packs versus single episodes (prefer what matches the
-  requested season/episode; a batch is fine when no episode is requested);
-- v2/v3 corrected re-releases over the version they replace;
-- embedded Japanese subtitles when the user prefers them;
-- BDRip/BluRay over WEB-DL over TV rips at the same resolution;
-- season and episode numbers that fit the request; other seasons rank last;
-- seeders, trusted uploader and size as tie-breakers only.''');
-
-String buildAiResourceRankUserPrompt({
-  required List<VideoResourceCandidate> candidates,
-  required AiResourceRankContext context,
-}) {
-  final StringBuffer buffer = StringBuffer();
-  _writeMedia(buffer, context.media);
-  buffer.writeln('Query: ${jsonEncode(context.query)}');
-  if (context.season != null) buffer.writeln('Season: ${context.season}');
-  if (context.episode != null) buffer.writeln('Episode: ${context.episode}');
-  buffer.writeln(
-    'Prefer embedded Japanese subtitles: ${context.preferEmbeddedJapaneseSubs}',
-  );
-  buffer.writeln('Candidates:');
-  for (int i = 0; i < candidates.length; i += 1) {
-    final VideoResourceCandidate c = candidates[i];
-    buffer.writeln(
-      jsonEncode(<String, Object?>{
-        'index': i,
-        'title': c.title,
-        'seeders': c.seeders,
-        'size_bytes': c.sizeBytes,
-        'resolution': c.resolution ?? '',
-        'release_group': c.releaseGroup ?? '',
-        'trusted': c.trusted,
-        'remake': c.remake,
-        'published': _isoDate(c.publishedAt),
-      }),
-    );
-  }
-  return buffer.toString();
-}
-
-/// 跑一次资源重排。截断与返回值语义同 [requestAiSubtitleRank]。
-Future<AiRankResult> requestAiResourceRank({
-  required AiChatClient client,
-  required AiProviderConfig provider,
-  required List<VideoResourceCandidate> candidates,
-  required AiResourceRankContext context,
-}) async {
-  if (candidates.isEmpty) return AiRankResult.identity(0);
-  final List<VideoResourceCandidate> fed = candidates
-      .take(kAiRankMaxCandidates)
-      .toList(growable: false);
-  final String reply = await client.complete(
-    provider: provider,
-    messages: <AiChatMessage>[
-      AiChatMessage.system(buildAiResourceRankSystemPrompt()),
-      AiChatMessage.user(
-        buildAiResourceRankUserPrompt(candidates: fed, context: context),
-      ),
-    ],
-  );
-  return parseAiRankResult(reply, count: candidates.length);
-}
-
-void _writeMedia(StringBuffer buffer, VideoMediaReference? media) {
+/// 把作品身份写进重排的用户提示词。
+void writeAiRankMedia(StringBuffer buffer, VideoMediaReference? media) {
   if (media == null) return;
   buffer.writeln('Work: ${jsonEncode(media.title)}');
   if (media.originalTitle?.trim().isNotEmpty == true) {

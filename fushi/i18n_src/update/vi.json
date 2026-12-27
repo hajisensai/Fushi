@@ -13,6 +13,7 @@
   "update_channel_stable": "Ổn định",
   "update_check_failed": "Kiểm tra cập nhật thất bại",
   "update_checking_now": "Đang kiểm tra cập nhật…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "Đang kết nối…",
   "update_debug_channel": "Kênh cập nhật gỡ lỗi",
   "update_debug_channel_warning": "Bản dựng kênh gỡ lỗi có thể không ổn định. Sử dụng theo rủi ro của bạn.",

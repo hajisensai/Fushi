@@ -1,4 +1,5 @@
 import 'package:fushi_cli/src/ops/op_spec.dart';
+import 'package:fushi_cli/src/ops/specs/audiobook_package_ops.dart';
 import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_job_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_ops.dart';
@@ -6,12 +7,14 @@ import 'package:fushi_cli/src/ops/specs/game_ocr_ops.dart';
 import 'package:fushi_cli/src/ops/specs/host_job_ops.dart';
 import 'package:fushi_cli/src/ops/specs/leaderboard_ops.dart';
 import 'package:fushi_cli/src/ops/specs/library_archive_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
 import 'package:fushi_cli/src/ops/specs/profile_combo_ops.dart';
 import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
 import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_storage_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_task_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
@@ -80,6 +83,7 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'LeaderboardOps.recoveryImport': LeaderboardOps.recoveryImport,
   'LibraryArchiveOps.archive': LibraryArchiveOps.archive,
   'LibraryArchiveOps.unarchive': LibraryArchiveOps.unarchive,
+  'MusicPlaylistOps.setOrder': MusicPlaylistOps.setOrder,
   'ProfileComboOps.show': ProfileComboOps.show,
   'ProfileComboOps.split': ProfileComboOps.split,
   'ProfileComboOps.restore': ProfileComboOps.restore,
@@ -87,6 +91,7 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'ProfileComboOps.workSplit': ProfileComboOps.workSplit,
   'ProfileComboOps.workRestore': ProfileComboOps.workRestore,
   'SrsPendingOps.resolve': SrsPendingOps.resolve,
+  'SrsLookupOps.exposures': SrsLookupOps.exposures,
   'SrsRebuildOps.status': SrsRebuildOps.status,
   'SrsRebuildOps.start': SrsRebuildOps.start,
   'SrsRebuildOps.follow': SrsRebuildOps.follow,
@@ -144,6 +149,11 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'TtsStudioOps.render': TtsStudioOps.render,
   'TtsStudioOps.cancel': TtsStudioOps.cancel,
   'TtsStudioOps.retry': TtsStudioOps.retry,
+  'AudiobookPackageOps.export': AudiobookPackageOps.export,
+  'AudiobookPackageOps.plan': AudiobookPackageOps.plan,
+  'AudiobookPackageOps.importPackage': AudiobookPackageOps.importPackage,
+  'AudiobookPackageOps.task': AudiobookPackageOps.task,
+  'AudiobookPackageOps.cancel': AudiobookPackageOps.cancel,
   'UrlImportOps.probe': UrlImportOps.probe,
   'UrlImportOps.importVideo': UrlImportOps.importVideo,
   'VideoDiscoveryOps.search': VideoDiscoveryOps.search,

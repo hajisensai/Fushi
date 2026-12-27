@@ -127,13 +127,9 @@ void main() {
       );
       const WordAudioRequest word = WordAudioRequest(expression: '猫');
       Future<String> landed(String url) async {
-        final Map<String, dynamic> body = await resolveRemoteMineWordAudio(
-          <String, dynamic>{
-            'fields': <String, dynamic>{'expression': '猫', 'audio': url},
-          },
-          wordAudio: routes.resolveMineWordAudio,
-        );
-        final String uri = (body['fields'] as Map)['audio'] as String;
+        final String uri = (await landPeerWordAudio(url, <String, dynamic>{
+          'expression': '猫',
+        }, wordAudio: routes.resolveMineWordAudio)).ref;
         return utf8.decode(UriData.parse(uri).contentAsBytes());
       }
 

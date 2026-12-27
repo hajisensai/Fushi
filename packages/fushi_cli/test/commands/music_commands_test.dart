@@ -351,4 +351,25 @@ void main() {
       );
     });
   });
+
+  test('playlist-sort：排序方式 / --order 至少一个；次序按给的先后', () {
+    CtlOpCall call(List<String> args) {
+      final CtlCommandSpec spec = _spec('playlist-sort');
+      final ArgParser parser = ArgParser();
+      spec.configure!(parser);
+      return spec.call!(CtlCommandContext(parser.parse(args)));
+    }
+
+    expect(_spec('playlist-sort').op, MusicPlaylistOps.setOrder);
+    expect(call(<String>['updated']).args, <String, Object?>{
+      'sort': 'updated',
+    });
+    expect(
+      call(<String>['--order', 'b,a', '--order', 'c']).args,
+      <String, Object?>{
+        'order': <String>['b', 'a', 'c'],
+      },
+    );
+    expect(() => call(const <String>[]), _usageError());
+  });
 }

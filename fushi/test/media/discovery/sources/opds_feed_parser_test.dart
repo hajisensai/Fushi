@@ -4,9 +4,9 @@ library;
 import 'package:test/test.dart';
 
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
-import 'package:fushi/src/media/discovery/sources/opds/opds_atom_parser.dart';
-import 'package:fushi/src/media/discovery/sources/opds/opds_feed.dart';
-import 'package:fushi/src/media/discovery/sources/opds/opds_json_parser.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds/opds_atom_parser.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds/opds_feed.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds/opds_json_parser.dart';
 
 final Uri _base = Uri.parse('https://books.example.com/api/v1/opds');
 

@@ -6,6 +6,8 @@ import 'package:fushi_engine/ocr/ppocr_line_detector.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
 import 'package:image/image.dart' as img;
 
+import 'support/ocr_region_image.dart';
+
 OcrRect _r(double l, double t, double r, double b) =>
     OcrRect(left: l, top: t, right: r, bottom: b);
 
@@ -63,7 +65,16 @@ class _WidthReadingRecognizer extends PpOcrLineRecognizer {
   final double confidence;
 
   @override
-  Future<PpOcrLineRecognition> recognizeLineDetailed(img.Image line) async {
+  Future<PpOcrLineRecognition> recognizeLineDetailed(
+    img.Image image, {
+    OcrCropBounds? crop,
+    bool rotateCcw90 = false,
+  }) async {
+    final img.Image line = materializeOcrRegion(
+      image,
+      crop: crop,
+      rotateCcw90: rotateCcw90,
+    );
     final String text = byWidth[line.width] ?? 'モテる';
     return PpOcrLineRecognition(
       text: text,

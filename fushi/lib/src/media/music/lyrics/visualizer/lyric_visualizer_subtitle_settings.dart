@@ -74,6 +74,11 @@ final RegExp _readable = RegExp(r'[\p{L}\p{N}]', unicode: true);
 bool lyricVisualizerIsReadableSubtitle(String? text) =>
     text != null && _readable.hasMatch(text);
 
+/// 歌词动画字号 / 副字幕字号倍数的范围（设置滑条与字幕排版同一份）。样式按倍数如实缩放，不再
+/// 各自封顶——封了顶，滑条后半段就拖了没变化。
+const double kLyricVisualizerMinFontScale = 0.5;
+const double kLyricVisualizerMaxFontScale = 3;
+
 /// 字幕偏好。
 @immutable
 class LyricVisualizerSubtitleSettings {
@@ -87,8 +92,8 @@ class LyricVisualizerSubtitleSettings {
   static const LyricVisualizerSubtitleSettings defaults =
       LyricVisualizerSubtitleSettings();
 
-  static const double minFontScale = 0.6;
-  static const double maxFontScale = 2;
+  static const double minFontScale = kLyricVisualizerMinFontScale;
+  static const double maxFontScale = kLyricVisualizerMaxFontScale;
 
   final LyricVisualizerSubtitleContent content;
 

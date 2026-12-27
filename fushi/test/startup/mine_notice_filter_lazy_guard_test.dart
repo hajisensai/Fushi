@@ -11,7 +11,10 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/dart_decl_ast.dart';
 
 void main() {
-  for (final String entry in <String>['lib/main.dart', 'lib/popup_main.dart']) {
+  for (final String entry in <String>[
+    'lib/app_main.dart',
+    'lib/popup_main.dart',
+  ]) {
     test('$entry 的 mineNoticeFilter 在入口函数里装成现读偏好的闭包', () {
       final List<AssignmentExpression> assignments = <AssignmentExpression>[
         for (final AssignmentExpression a in nodesOf<AssignmentExpression>(

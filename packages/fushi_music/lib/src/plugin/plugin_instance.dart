@@ -6,13 +6,9 @@ import 'dart:typed_data';
 
 import '../fushi_music_library.dart';
 import 'plugin_ffi.dart';
-import 'plugin_models.dart';
+import '../plugin_client/plugin_models.dart';
+import '../plugin_client/plugin_runtime.dart';
 import 'plugin_net_guard.dart';
-import 'plugin_runtime.dart';
-
-/// 插件日志出口（宿主接到 app 日志；插件日志是不可信文本，只当诊断看）。
-typedef MusicPluginLogSink =
-    void Function(String pluginId, String level, String message);
 
 /// 出站 HTTP 客户端工厂：app 传 `createAppHttpClient`（走全应用代理装配）。
 typedef MusicPluginHttpClientFactory = HttpClient Function();
@@ -560,26 +556,6 @@ class MusicPluginInstance implements MusicPluginRuntime {
     _die(MusicPluginException('插件已关闭', pluginId: id));
     return idle.future;
   }
-}
-
-/// 取流的墙钟时限：播放路径在等它，超时即按取流失败处理（跳下一首）。
-const Duration kMusicPluginStreamTimeout = Duration(seconds: 30);
-
-/// 其余能力调用的墙钟时限（搜索 / 详情 / 登录轮询一步等）。
-const Duration kMusicPluginInvokeTimeout = Duration(seconds: 60);
-
-/// 能力 → 墙钟时限。
-Duration musicPluginInvokeTimeout(String method) =>
-    method == 'stream' ? kMusicPluginStreamTimeout : kMusicPluginInvokeTimeout;
-
-/// 插件抛出的错误 → 给用户看的一句话：只取第一行，去掉 `Error: ` 一类的 JS 错误类型前缀。
-String musicPluginErrorSummary(String raw) {
-  final String first = raw.split('\n').first.trim();
-  final String stripped = first.replaceFirst(
-    RegExp(r'^(Error|TypeError|RangeError|SyntaxError|ReferenceError): '),
-    '',
-  );
-  return stripped.isEmpty ? raw.trim() : stripped;
 }
 
 const int _kMaxResponseBytes = 8 * 1024 * 1024;

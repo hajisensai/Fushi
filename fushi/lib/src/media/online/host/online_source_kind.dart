@@ -21,10 +21,10 @@ library;
 
 import 'dart:io' show Platform;
 
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
+import 'package:fushi/src/restricted/mihon_feature.dart';
 
 /// 一个在线源域在本机的可用性。
 enum OnlineSourceAvailability {
@@ -115,7 +115,7 @@ enum OnlineSourceKind {
     final bool hostSupported = switch (this) {
       OnlineSourceKind.novel => _lnReaderRuntimeSupported,
       OnlineSourceKind.manga ||
-      OnlineSourceKind.anime => MihonRuntimeFactory.isSupported,
+      OnlineSourceKind.anime => mihonFeature.orNull?.hostSupported ?? false,
     };
     return hostSupported
         ? OnlineSourceAvailability.available
@@ -123,7 +123,7 @@ enum OnlineSourceKind {
   }
 
   /// 这一域的在线源宿主在本机可用（两道门都过）。读 `OnlineSourcesHost.mihonManager` /
-  /// `animeMihonManager` / `lnReaderManager` 前必须先过它：没有宿主的平台上
+  /// `animeMihonManager` / `novelSourceHost` 前必须先过它：没有宿主的平台上
   /// 这些 getter 直接抛。
   bool get isAvailable => availability == OnlineSourceAvailability.available;
 

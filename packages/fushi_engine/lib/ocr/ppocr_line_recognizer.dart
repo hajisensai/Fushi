@@ -26,6 +26,7 @@ import 'package:image/image.dart' as img;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/ocr/ocr_glyph_boxes.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart';
+import 'package:fushi_engine/ocr/ocr_types.dart' show OcrCropBounds;
 
 /// 输入高。
 const int kPpRecHeight = 48;
@@ -125,16 +126,37 @@ List<String> buildPpOcrCtcVocab(List<String> characterDict) => <String>[
   ' ',
 ];
 
+/// 交给识别器的行图尺寸：[image]（给了 [crop] 就是那一块），[rotateCcw90] 时宽高对调。
+({int width, int height}) ppRecLineSize(
+  img.Image image, {
+  OcrCropBounds? crop,
+  bool rotateCcw90 = false,
+}) {
+  final int width = crop?.width ?? image.width;
+  final int height = crop?.height ?? image.height;
+  return rotateCcw90
+      ? (width: height, height: width)
+      : (width: width, height: height);
+}
+
 /// 行图 → [1,3,48,W] BGR CHW float32；返回张量与 W。
-({Float32List data, int width}) ppRecPreprocess(img.Image line) {
-  final int scaledW = math.max(
-    1,
-    (kPpRecHeight * line.width / line.height).ceil(),
+///
+/// 行图是 [image]（给了 [crop] 就只取那一块）；[rotateCcw90] 时先逆时针转 90°（竖排列图
+/// 转成横行）。
+({Float32List data, int width}) ppRecPreprocess(
+  img.Image image, {
+  OcrCropBounds? crop,
+  bool rotateCcw90 = false,
+}) {
+  final int scaledW = _ppRecScaledWidth(
+    ppRecLineSize(image, crop: crop, rotateCcw90: rotateCcw90),
   );
   final int inputW = math.max(kPpRecMinWidth, scaledW);
   // 填充区（x ≥ scaledW）保持 0。
   final Float32List chw = imageToChw(
-    line,
+    image,
+    crop: crop,
+    rotateCcw90: rotateCcw90,
     width: scaledW,
     height: kPpRecHeight,
     interpolation: img.Interpolation.linear,
@@ -146,13 +168,11 @@ List<String> buildPpOcrCtcVocab(List<String> characterDict) => <String>[
   return (data: chw, width: inputW);
 }
 
-int _ppRecContentWidth(img.Image line, int inputWidth) {
-  final int scaledWidth = math.max(
-    1,
-    (kPpRecHeight * line.width / line.height).ceil(),
-  );
-  return math.min(inputWidth, scaledWidth);
-}
+int _ppRecScaledWidth(({int width, int height}) line) =>
+    math.max(1, (kPpRecHeight * line.width / line.height).ceil());
+
+int _ppRecContentWidth(({int width, int height}) line, int inputWidth) =>
+    math.min(inputWidth, _ppRecScaledWidth(line));
 
 /// CTC 贪心解码：[logits] 为 [T, V] 行主序。
 String ctcGreedyDecode(
@@ -469,10 +489,24 @@ typedef PpRecDetailedInput = ({
 });
 
 /// [PpOcrLineRecognizer.recognizeLineDetailed] 的前处理块（纯计算，不碰会话）。
-/// [line] 没有面积时返回 null（识别结果是 [PpOcrLineRecognition.empty]）。
-PpRecDetailedInput? ppRecPrepareDetailed(img.Image line) {
+/// 参数同 [ppRecPreprocess]；行图没有面积时返回 null（识别结果是
+/// [PpOcrLineRecognition.empty]）。
+PpRecDetailedInput? ppRecPrepareDetailed(
+  img.Image image, {
+  OcrCropBounds? crop,
+  bool rotateCcw90 = false,
+}) {
+  final ({int width, int height}) line = ppRecLineSize(
+    image,
+    crop: crop,
+    rotateCcw90: rotateCcw90,
+  );
   if (line.width <= 0 || line.height <= 0) return null;
-  final ({Float32List data, int width}) input = ppRecPreprocess(line);
+  final ({Float32List data, int width}) input = ppRecPreprocess(
+    image,
+    crop: crop,
+    rotateCcw90: rotateCcw90,
+  );
   return (
     data: input.data,
     inputWidth: input.width,
@@ -559,10 +593,22 @@ class PpOcrLineRecognizer {
     return (text: read.text, confidence: read.confidence);
   }
 
-  /// [recognizeLineScored] 加每个字在 [line] 上的近似横向位置
+  /// [recognizeLineScored] 加每个字在行图上的近似横向位置
   /// （[ctcGreedyDecodePositioned]）：同一次推理、同一段文字、同样的解码成本。
   /// 漫画逐行识别用它给覆盖层出逐字命中格（`ocr_glyph_boxes.dart`）。
-  Future<PpOcrPositionedLine> recognizeLinePositioned(img.Image line) async {
+  ///
+  /// 行图是 [image]（给了 [crop] 就只取那一块），[rotateCcw90] 时先逆时针转 90°；位置
+  /// 按转好的行图算。
+  Future<PpOcrPositionedLine> recognizeLinePositioned(
+    img.Image image, {
+    OcrCropBounds? crop,
+    bool rotateCcw90 = false,
+  }) async {
+    final ({int width, int height}) line = ppRecLineSize(
+      image,
+      crop: crop,
+      rotateCcw90: rotateCcw90,
+    );
     if (line.width <= 0 || line.height <= 0) {
       return const PpOcrPositionedLine(
         text: '',
@@ -570,7 +616,11 @@ class PpOcrLineRecognizer {
         tokens: <OcrLineToken>[],
       );
     }
-    final ({Float32List data, int width}) input = ppRecPreprocess(line);
+    final ({Float32List data, int width}) input = ppRecPreprocess(
+      image,
+      crop: crop,
+      rotateCcw90: rotateCcw90,
+    );
     final Map<String, OcrTensor> outputs = await _session.run(
       <String, OcrTensor>{
         inputName: OcrTensor.float32(input.data, <int>[
@@ -613,14 +663,22 @@ class PpOcrLineRecognizer {
 
   /// 识别一张已裁好的横排行图，并保留 CTC 非 blank token 的位置和置信度。
   ///
-  /// 坐标是原始 [line] 的像素坐标。位置是模型帧感受野映射得到的近似
-  /// 横向范围，绝不是字形 bbox；右 padding 中的 token 仍保留在 [text]，
-  /// 但 [PpOcrCtcToken.hasPosition] 为 false。
+  /// 行图的取法同 [recognizeLinePositioned]，坐标是行图的像素坐标。位置是模型帧
+  /// 感受野映射得到的近似横向范围，绝不是字形 bbox；右 padding 中的 token 仍保留在
+  /// [text]，但 [PpOcrCtcToken.hasPosition] 为 false。
   ///
   /// 三块的组合：[ppRecPrepareDetailed]（纯前处理）→ [runRecognition]（只做推理）
   /// → [ppRecDecodeDetailed]（纯后处理）。两块纯计算不碰会话，可以挪到别的 isolate。
-  Future<PpOcrLineRecognition> recognizeLineDetailed(img.Image line) async {
-    final PpRecDetailedInput? input = ppRecPrepareDetailed(line);
+  Future<PpOcrLineRecognition> recognizeLineDetailed(
+    img.Image image, {
+    OcrCropBounds? crop,
+    bool rotateCcw90 = false,
+  }) async {
+    final PpRecDetailedInput? input = ppRecPrepareDetailed(
+      image,
+      crop: crop,
+      rotateCcw90: rotateCcw90,
+    );
     if (input == null) return const PpOcrLineRecognition.empty();
     final OcrTensor logits = await runRecognition(
       input.data,

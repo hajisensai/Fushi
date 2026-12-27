@@ -486,6 +486,9 @@ extension _VideoControlsTheme on _VideoFushiPageState {
       // [_asbConfig.volumeSwipeGesture]，默认开 = 旧行为），关掉后改走系统亮度条 / 实体
       // 音量键，避免误触。fork 每个竖滑事件现读 theme，设置改完经 `_setAsbConfig` 的
       // setState 重建即时生效。
+      // 拍板 3g6YdW5W91-rest（设计图 4-a）：画面横向三等分，左亮度、右音量，中间上滑
+      // 打开全屏字幕浏览器；设置里关掉（或没有字幕）时亮度 / 音量各占一半。
+      centerVerticalSwipe: _subtitleBrowserSwipe,
       volumeGesture: _asbConfig.volumeSwipeGesture,
       volumeIndicatorBuilder: (BuildContext _, double __) =>
           const SizedBox.shrink(),

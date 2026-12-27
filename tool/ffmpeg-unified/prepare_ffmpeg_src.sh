@@ -43,5 +43,12 @@ grep -q 'openssl_apple_verify_cb' "${DEST}/libavformat/tls_openssl.c" ||
   { echo "PATCH MISSING: Apple system trust verification (OpenSSL)" >&2; exit 4; }
 grep -q 'append openssl_extralibs "-framework CoreFoundation -framework Security"' "${DEST}/configure" ||
   { echo "PATCH MISSING: Security.framework link for OpenSSL on darwin" >&2; exit 4; }
+# Patch 0005, checked for the whole tree and not just dashdec.c: no library may
+# call libxml2's process-wide teardown (BUG-6483). A new FFmpeg version that
+# brings another call (or moves this one) stops here.
+if git -C "${DEST}" grep -nE 'xmlCleanup[A-Z]' -- 'libav*' 'libsw*'; then
+  echo "PATCH MISSING: FFmpeg tears libxml2 down while other threads may use it" >&2
+  exit 4
+fi
 
 echo "prepare_ffmpeg_src: ${FFMPEG_TAG} (${FFMPEG_COMMIT}) + $(ls "${HERE}"/patches/ffmpeg/*.patch | wc -l) patches -> ${DEST}"

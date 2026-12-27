@@ -84,9 +84,15 @@ void main() {
         '      kAssistOutputEnv: args\n'
         "          .singleWhere((a) => a.startsWith('--output-dir='))\n"
         "          .substring('--output-dir='.length),\n"
-        '    if (options.assistHosted &&\n'
-        '        schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp)))\n'
-        "      kSchedAssistCloudEnv: '1',\n"
+        '    if (cloud || options.assistHosted)\n'
+        '      ...gateCloudEnvironment(\n'
+        '        options.assistHosted,\n'
+        '        schedCloudAssistNodeNames(\n'
+        '          heavyOffloadConfig(Platform.environment, _toolApp),\n'
+        '        ),\n'
+        '      ),\n'
+        "    if ((cloud || options.assistHosted) && gateHeadUsesShared('\$cwd/tool'))\n"
+        "      kSchedScopeEnv: 'shared',\n"
         '    if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,\n'
         '  },',
       ),

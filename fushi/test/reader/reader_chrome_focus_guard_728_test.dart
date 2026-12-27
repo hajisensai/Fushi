@@ -116,14 +116,8 @@ void main() {
     expect(end, greaterThan(start));
     final String body = maskComments(chrome.substring(start, end));
     expect(body, contains('HitTestBehavior.opaque'));
-    // TODO-975：挤压态仍 onTap:_toggleChrome；悬浮态点进度条立即收起
-    // （_handleFloatingChromeReveal）。两者都不是 focus 节点 —— 仍是纯指针面。
-    expect(
-      body.contains('_toggleChrome') &&
-          body.contains('_handleFloatingChromeReveal'),
-      isTrue,
-      reason: '顶部进度点击必须路由到 _toggleChrome（挤压）或悬浮唤出/收起',
-    );
+    // 与点正文空白 / 快捷键同一个收放入口；不是 focus 节点，仍是纯指针面。
+    expect(body, contains('onTap: _toggleControlBar,'));
     // 裸子串 'Focus(' 会被任何**以 Focus 结尾**的更长标识符命中——本仓真实存在
     // `requestFocus(` / `ensureFocus(` / `nextFocus(` / `ExcludeFocus(` 等一堆，
     // 顶部进度条一旦正常调一次 `node.requestFocus()` 这条守卫就假红。

@@ -64,6 +64,8 @@ void main() {
       <PopupBridge>{
         PopupBridge.mineEntry,
         PopupBridge.duplicateCheck,
+        // 制卡方案按钮渲染时就问各自写进哪个牌组。
+        PopupBridge.miningSchemeDecks,
         PopupBridge.favoriteEntry,
         PopupBridge.favoriteCheck,
         PopupBridge.openInAnki,

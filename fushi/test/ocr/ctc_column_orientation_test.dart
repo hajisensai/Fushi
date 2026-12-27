@@ -12,6 +12,8 @@ import 'package:fushi_engine/ocr/ppocr_line_detector.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
 import 'package:image/image.dart' as img;
 
+import 'support/ocr_region_image.dart';
+
 class _DeadSession implements OcrSession {
   @override
   Future<Map<String, OcrTensor>> run(Map<String, OcrTensor> inputs) =>
@@ -41,9 +43,13 @@ class _StretchAwareDetector extends PpOcrLineDetector {
   final List<int> widths = <int>[];
 
   @override
-  Future<List<PpTextLine>> detect(img.Image crop) async {
-    widths.add(crop.width);
-    return crop.width == nativeWidth ? native : stretched;
+  Future<List<PpTextLine>> detect(
+    img.Image image, {
+    OcrCropBounds? crop,
+  }) async {
+    final img.Image region = materializeOcrRegion(image, crop: crop);
+    widths.add(region.width);
+    return region.width == nativeWidth ? native : stretched;
   }
 }
 
@@ -51,12 +57,15 @@ class _ConstLineRecognizer extends PpOcrLineRecognizer {
   _ConstLineRecognizer() : super(_DeadSession(), vocab: const <String>['']);
 
   @override
-  Future<PpOcrPositionedLine> recognizeLinePositioned(img.Image line) async =>
-      const PpOcrPositionedLine(
-        text: '字',
-        confidence: null,
-        tokens: <OcrLineToken>[],
-      );
+  Future<PpOcrPositionedLine> recognizeLinePositioned(
+    img.Image image, {
+    OcrCropBounds? crop,
+    bool rotateCcw90 = false,
+  }) async => const PpOcrPositionedLine(
+    text: '字',
+    confidence: null,
+    tokens: <OcrLineToken>[],
+  );
 }
 
 img.Image _blank(int width, int height) {

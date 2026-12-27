@@ -50,7 +50,7 @@ Future<void> _pumpConstrained(
 }
 
 void main() {
-  group('BUG-1730 / BUG-6391 整段塑形字幕软换行：按词断拉丁与波斯语、逐字断 CJK', () {
+  group('BUG-1730 / BUG-6504 整段塑形字幕软换行：按词断拉丁与波斯语、逐字断 CJK', () {
     testWidgets('拉丁句：容器放不下整行但放得下每个单词 → 断行只发生在空格处', (WidgetTester tester) async {
       const String text = 'hello world again';
       await _pumpConstrained(tester, text, width: 200);

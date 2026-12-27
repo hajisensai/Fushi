@@ -319,9 +319,9 @@ const List<CtlCommandSpec> _hostJobs = <CtlCommandSpec>[
     summary: '提交语音识别任务',
     summaryEn: 'Submit a speech recognition job',
     usage:
-        '<音频> [-l ja] [--profile cleanSpeech|mixedAudio] [-o x.srt] [--wait]',
+        '<音频> [-l ja] [--profile cleanSpeech|mixedAudio] [-o x.srt [--force]] [--wait]',
     usageEn:
-        '<audio> [-l ja] [--profile cleanSpeech|mixedAudio] [-o x.srt] [--wait]',
+        '<audio> [-l ja] [--profile cleanSpeech|mixedAudio] [-o x.srt [--force]] [--wait]',
     run: _submitAsr,
   ),
   CtlCommandSpec(
@@ -329,9 +329,9 @@ const List<CtlCommandSpec> _hostJobs = <CtlCommandSpec>[
     summary: '提交视频字幕任务',
     summaryEn: 'Submit a video subtitle job',
     usage:
-        '[<视频>] [--video-id id [--episode n | --disc-title t] [--audio-track n] | --collection-id n] [--no-ai] [--segmenter auto|moss|window] [--moss-backend auto|cuda|vulkan|cpu] [--suffix ja] [--regen-glossary] [--title T] [-o 产物] [--wait]',
+        '[<视频>] [--video-id id [--episode n | --disc-title t] [--audio-track n] | --collection-id n] [--no-ai] [--segmenter auto|moss|window] [--moss-backend auto|cuda|vulkan|cpu] [--suffix ja] [--regen-glossary] [--title T] [-o 产物 [--force]] [--wait]',
     usageEn:
-        '[<video>] [--video-id id [--episode n | --disc-title t] [--audio-track n] | --collection-id n] [--no-ai] [--segmenter auto|moss|window] [--moss-backend auto|cuda|vulkan|cpu] [--suffix ja] [--regen-glossary] [--title T] [-o output] [--wait]',
+        '[<video>] [--video-id id [--episode n | --disc-title t] [--audio-track n] | --collection-id n] [--no-ai] [--segmenter auto|moss|window] [--moss-backend auto|cuda|vulkan|cpu] [--suffix ja] [--regen-glossary] [--title T] [-o output [--force]] [--wait]',
     run: _submitVideoSubtitleJob,
   ),
   CtlCommandSpec(
@@ -345,8 +345,8 @@ const List<CtlCommandSpec> _hostJobs = <CtlCommandSpec>[
     name: 'result',
     summary: '读取任务产物',
     summaryEn: 'Read a job result',
-    usage: '<id> [产物名] [-o 文件]',
-    usageEn: '<id> [output name] [-o file]',
+    usage: '<id> [产物名] [-o 文件 [--force]]',
+    usageEn: '<id> [output name] [-o file [--force]]',
     run: _jobResult,
   ),
 ];
@@ -468,6 +468,14 @@ void addCtlHostOptions(ArgParser parser) {
       help: tr(
         'jobs submit / result：产物写到这里',
         'jobs submit / result: write the output here',
+      ),
+    )
+    ..addFlag(
+      'force',
+      negatable: false,
+      help: tr(
+        'jobs submit / result：-o 的文件已存在时覆盖',
+        'jobs submit / result: overwrite the -o file if it exists',
       ),
     )
     ..addOption(
@@ -701,10 +709,26 @@ Future<ExitCode> _jobResult(
   CtlConnect connect,
   CommandIo io,
 ) async {
-  final String name = ctx.rest.length > 1 ? '/${_segment(ctx, 1)}' : '';
+  final String name = ctx.positionalCount > 1 ? '/${_segment(ctx, 1)}' : '';
+  final String id = ctx.positional(0, 'id');
   final String path = '$kHostProxy/jobs/${_segment(ctx)}/result$name';
+  final ExitCode? refused = _refuseJobOutput(ctx, io);
+  if (refused != null) return refused;
   final Object? result = await (await connect()).call('GET', path);
-  return _writeResult(result, ctx.args['out'] as String?, io);
+  return _writeResult(id, result, ctx, io);
+}
+
+/// `-o` 写不了就在提交 / 上传之前拒绝。
+ExitCode? _refuseJobOutput(CtlCommandContext ctx, CommandIo io, {File? input}) {
+  final String? out = ctx.args['out'] as String?;
+  return out == null
+      ? null
+      : refuseCliOutputs(
+          io,
+          <String>[p.absolute(out)],
+          force: ctx.flag('force'),
+          inputs: <String>[?input?.path],
+        );
 }
 
 Future<ExitCode> _submitAsr(
@@ -719,6 +743,8 @@ Future<ExitCode> _submitAsr(
       tr('找不到文件: ${audio.path}', 'File not found: ${audio.path}'),
     );
   }
+  final ExitCode? refused = _refuseJobOutput(ctx, io, input: audio);
+  if (refused != null) return refused;
   // 上传后的输入名固定为 audio，服务端不能从扩展名识别素材档位。
   final Map<String, Object?> params = <String, Object?>{
     'language': ctx.args['language'],
@@ -747,9 +773,10 @@ Future<ExitCode> _submitVideoSubtitleJob(
   CtlConnect connect,
   CommandIo io,
 ) async {
-  final List<String> args = ctx.rest;
   final ArgResults command = ctx.args;
-  final File? video = args.isEmpty ? null : File(args.first);
+  final File? video = ctx.positionalCount == 0
+      ? null
+      : File(ctx.positional(0, ctx.text('视频', 'video')));
   if (video != null && !video.existsSync()) {
     return io.fail(
       kExitNoInput,
@@ -786,6 +813,8 @@ Future<ExitCode> _submitVideoSubtitleJob(
   } on FormatException catch (e) {
     return io.fail(kExitUsage, e.message);
   }
+  final ExitCode? refused = _refuseJobOutput(ctx, io, input: video);
+  if (refused != null) return refused;
   return _submitJob(
     await connect() as AdminClient,
     ctx,
@@ -835,7 +864,7 @@ Future<ExitCode> _submitJob(
   await client.post('$base/start');
   final bool wait = command['wait'] as bool || command['out'] != null;
   if (!wait) {
-    io.out.writeln(id);
+    io.emit(<String, Object?>{'jobId': id}, id);
     return kExitOk;
   }
   while (true) {
@@ -849,14 +878,15 @@ Future<ExitCode> _submitJob(
     if (state == 'done') {
       io.err.writeln();
       final Object? result = await client.get('$base/result');
-      return _writeResult(result, command['out'] as String?, io);
+      return _writeResult(id, result, ctx, io);
     }
     if (state == 'error' || state == 'cancelled') {
+      io.err.writeln();
       return io.fail(
         kExitFailure,
         tr(
-          '\n任务 $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
-          '\nJob $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
+          '任务 $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
+          'Job $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
         ),
       );
     }
@@ -864,19 +894,39 @@ Future<ExitCode> _submitJob(
   }
 }
 
-/// 任务结果：文本原样；结构化结果是机器可读输出，走统一的 JSON 渲染（写文件时同一份文本）。
-ExitCode _writeResult(Object? result, String? outPath, CommandIo io) {
+/// 任务结果：文本原样（`--json` 时包成 `{jobId, result}`）；结构化结果是机器可读输出，走统一的
+/// JSON 渲染（写文件时同一份文本）。
+Future<ExitCode> _writeResult(
+  String id,
+  Object? result,
+  CtlCommandContext ctx,
+  CommandIo io,
+) async {
+  final String? outPath = ctx.args['out'] as String?;
   if (outPath == null) {
     if (result is String) {
-      io.out.writeln(result);
+      io.emit(<String, Object?>{'jobId': id, 'result': result}, result);
     } else {
       io.writeJson(result);
     }
   } else {
-    File(
-      outPath,
-    ).writeAsStringSync(result is String ? result : formatJson(result));
-    io.out.writeln(tr('已写入 $outPath', 'Written to $outPath'));
+    final ExitCode? failed = await writeCliOutputs(
+      io,
+      <String>[p.absolute(outPath)],
+      force: ctx.flag('force'),
+      produce: (List<File> drafts) async {
+        await drafts.single.writeAsString(
+          result is String ? result : formatJson(result),
+          flush: true,
+        );
+        return null;
+      },
+    );
+    if (failed != null) return failed;
+    io.emit(<String, Object?>{
+      'jobId': id,
+      'file': outPath,
+    }, tr('已写入 $outPath', 'Written to $outPath'));
   }
   return kExitOk;
 }

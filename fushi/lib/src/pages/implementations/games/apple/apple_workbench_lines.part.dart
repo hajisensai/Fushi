@@ -35,14 +35,14 @@ extension _AppleWorkbenchLines on _TexthookerPageState {
         ? _buildAppleLinesEmpty(context, w)
         : FushiEntranceScope(
             replayKey: (w.selectedTextThreadKey, _lineFilter),
-            child: ListView.builder(
+            child: FushiLatestList(
               controller: _scroll,
+              follow: _followLive,
+              staggered: true,
               padding: EdgeInsets.fromLTRB(mac ? 8 : 12, 4, mac ? 8 : 12, 12),
               itemCount: visibleLines.length,
-              itemBuilder: fushiStaggeredItemBuilder((
-                BuildContext context,
-                int i,
-              ) {
+              idAt: (int i) => visibleLines[i].id,
+              itemBuilder: (BuildContext context, int i) {
                 final _LineRowModel row = _lineRowModel(visibleLines[i]);
                 return _AppleLineRow(
                   key: ValueKey<String>('game-apple-line-${row.line.id}'),
@@ -63,7 +63,7 @@ extension _AppleWorkbenchLines on _TexthookerPageState {
                   onCopy: (TexthookerLineEntry _) =>
                       _appModel.copyToClipboard(row.displayText),
                 );
-              }),
+              },
             ),
           );
     final Widget column = Column(

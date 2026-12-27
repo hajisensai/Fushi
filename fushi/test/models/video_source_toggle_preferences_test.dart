@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
+import 'package:fushi/src/models/bt_site_preferences.dart';
 
 /// 来源开关的偏好层：默认值即**兼容契约**，所以每一条默认值都要有断言。
 void main() {

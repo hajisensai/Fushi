@@ -9,6 +9,8 @@ import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart'
     show isLegacyMokuroHtmlVolume;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart'
     show kMangaAudioPackageExtension;
+import 'package:fushi_engine/tts/package/audiobook_package.dart'
+    show kAudiobookPackageExtension;
 
 /// 一个待导入路径的**载体身份**：它到底是哪种东西，因而该交给哪个 importer。
 ///
@@ -49,6 +51,10 @@ enum ImportCarrier {
   /// （`manga_audio_package_page.dart`，按页数 + OCR 认本机同一卷、确认替换）。
   /// 不进 [kMangaCarrierFileExtensions]——目录批量导入不把它当成一卷捡起来。
   mangaAudioPackage,
+
+  /// 有声书包（`.fushi-audiobook`：正文 + 有声书 + 选角）。交给有声书包的导入页
+  /// （`audiobook_package_page.dart`，认本机同一本、确认替换），不当普通书导入。
+  audiobookPackage,
 
   /// PDF。走 `PdfImporter`（真渲染，不经 TextToEpub 文本转换）。
   pdf,
@@ -169,6 +175,7 @@ ImportCarrier classifyImportCarrier(
   if (ext == kMangaAudioPackageExtension) {
     return ImportCarrier.mangaAudioPackage;
   }
+  if (ext == kAudiobookPackageExtension) return ImportCarrier.audiobookPackage;
   if (ext == '.html' && isLegacyMokuroHtml(path)) {
     return ImportCarrier.mangaMokuro;
   }

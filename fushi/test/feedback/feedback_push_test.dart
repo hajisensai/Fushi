@@ -244,6 +244,55 @@ void main() {
       expect(s.pushCovered, <String>{'aaaaaaaaaa'});
     });
 
+    test('对齐还在跑时提交了新反馈 / 关了开关：跑完按最新状态再对齐一次', () async {
+      List<FeedbackTicket> mine = <FeedbackTicket>[_ticket('aaaaaaaaaa')];
+      bool enabled = true;
+      Future<FeedbackPushSyncResult>? second;
+      bool disarm = false;
+      Future<FeedbackPushSyncResult>? turnOff;
+      late final FeedbackPushRegistrar r;
+      r = FeedbackPushRegistrar(
+        platform: _FakePush(token: _tokenA),
+        tickets: () async {
+          final List<FeedbackTicket> seen = mine;
+          if (second == null) {
+            // 本轮已读完反馈列表，此刻又提交了一条。
+            mine = <FeedbackTicket>[...mine, _ticket('bbbbbbbbbb')];
+            second = r.sync();
+          }
+          return seen;
+        },
+        client: client,
+        stateStore: () async => FeedbackReplyStateStore(root),
+        enabled: () => enabled,
+        permitted: () async {
+          // 本轮已读到开关「开着」，此刻用户把它关掉。
+          if (turnOff == null && requests.isEmpty && second != null) {
+            enabled = !disarm;
+            if (disarm) turnOff = r.sync();
+          }
+          return true;
+        },
+        lang: () => 'zh-CN',
+        nowMs: () => now,
+      );
+      await r.sync();
+      expect((await second!).registered, <String>['bbbbbbbbbb']);
+      expect(pushCalls(), <String>[
+        'PUT aaaaaaaaaa $_tokenA',
+        'PUT bbbbbbbbbb $_tokenA',
+      ]);
+
+      requests.clear();
+      disarm = true;
+      await r.sync();
+      expect((await turnOff!).unregistered, hasLength(2));
+      expect(pushCalls().toSet(), <String>{
+        'DELETE aaaaaaaaaa $_tokenA',
+        'DELETE bbbbbbbbbb $_tokenA',
+      });
+    });
+
     test('账户条目（没有 ticket）凭账户签名登记、注销', () async {
       identity = LeaderboardIdentity.generate(random: Random(3));
       List<FeedbackTicket> mine = <FeedbackTicket>[

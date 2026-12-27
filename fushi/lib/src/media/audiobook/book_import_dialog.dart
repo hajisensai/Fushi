@@ -24,6 +24,9 @@ import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart'
     show CueFileSplitFailed;
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
+import 'package:fushi/src/media/audiobook/package/audiobook_package_page.dart';
+import 'package:fushi_engine/tts/package/audiobook_package.dart'
+    show kAudiobookPackageExtension;
 import 'package:fushi/src/media/audiobook/subtitle_rematch.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
 import 'package:fushi_engine/media/book_archive/book_archive_import.dart'
@@ -238,7 +241,12 @@ class _BookImportDialogState extends State<BookImportDialog>
       directoryMokuroFileCount: MangaModule.directoryMokuroFileCount,
     );
     final String? epub = widget.initialEpubPath;
-    if (epub != null) {
+    if (epub != null &&
+        epub.toLowerCase().endsWith(kAudiobookPackageExtension)) {
+      schedulePostFrame((_) {
+        if (mounted) unawaited(_handOffAudiobookPackage(epub));
+      });
+    } else if (epub != null) {
       _epubPath = epub;
       _epubName = p.basename(epub);
       // 目录（漫画页图文件夹）没有扩展名概念——目录名带点时
@@ -362,7 +370,7 @@ class _BookImportDialogState extends State<BookImportDialog>
   static bool _bookArchiveProbeFirst(String path) =>
       p.extension(path).toLowerCase() == '.rar';
 
-  /// 收下一个选 / 拖进来的主文件之前的两道闸门（一包书 / 漫画）。返回 `true` = 已被
+  /// 收下一个选 / 拖进来的主文件之前的闸门（一包书 / 漫画 / 有声书包）。返回 `true` = 已被
   /// 别的流程接手，书籍侧不要再收下它。
   Future<bool> _handoffIfNotSingleBook(String path, int generation) async {
     if (_bookArchiveProbeFirst(path) &&
@@ -402,6 +410,10 @@ class _BookImportDialogState extends State<BookImportDialog>
       if (mounted) setState(() => _classifyingCount--);
     }
     if (!mounted || _isStaleSelection(generation)) return true;
+    if (carrier == ImportCarrier.audiobookPackage) {
+      await _handOffAudiobookPackage(path);
+      return true;
+    }
     if (!carrier.isManga) return false;
     final bool canImportAsBook = canImportMangaCarrierAsBook(path, carrier);
     final _MangaDetectedChoice? choice =
@@ -455,6 +467,16 @@ class _BookImportDialogState extends State<BookImportDialog>
       closeOwnRoute(context, imported == true);
     }
     return true;
+  }
+
+  /// 有声书包不是一本普通书：转给它自己的导入页（认本机同一本、列出会替换什么、确认后
+  /// 导入），回来后关掉本框。导入了就回 true，书架照常刷新。
+  Future<void> _handOffAudiobookPackage(String path) async {
+    final bool imported = await openAudiobookPackageImportPage(
+      context,
+      path: path,
+    );
+    if (mounted) closeOwnRoute(context, imported);
   }
 
   /// 判定一个待导入路径的载体身份。文件系统判据在此注入，分类函数本身不碰 IO。
@@ -918,6 +940,8 @@ class _BookImportDialogState extends State<BookImportDialog>
 
   static final List<String> _bookExtensions = [
     'epub',
+    // 有声书包：选中后转给它自己的导入页（[_handOffAudiobookPackage]）。
+    kAudiobookPackageExtension.substring(1),
     // PDF 阅读器 Phase 1：PDF 走独立 PdfImporter（真渲染，不经 TextToEpub 文本转换），
     // 在 [_importEpubOnly] 里按 .pdf 扩展名分支。
     'pdf',

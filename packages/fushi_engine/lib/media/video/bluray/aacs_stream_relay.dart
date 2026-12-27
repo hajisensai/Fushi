@@ -7,8 +7,8 @@ import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_content_decoder.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_stream_decryption.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
@@ -18,9 +18,10 @@ import 'package:path/path.dart' as p;
 /// File reads, AES and HTTP backpressure stay in a dedicated isolate. The URL
 /// is a bearer capability: never persist or log it. Closing drains all request
 /// finalizers before the worker exits, releasing optical-disc file handles.
-final class AacsStreamRelay {
+final class AacsStreamRelay implements DecryptedBlurayStream {
   AacsStreamRelay._(this.url, this._commands, this._exited);
 
+  @override
   final String url;
   final SendPort _commands;
   final Future<void> _exited;
@@ -82,6 +83,7 @@ final class AacsStreamRelay {
     }
   }
 
+  @override
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {

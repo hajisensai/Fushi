@@ -3,6 +3,7 @@
 library;
 
 export 'src/archive/fushi_compute_archive.dart';
+export 'src/archive/fushi_compute_zip.dart';
 export 'src/crypto/fushi_compute_crypto.dart';
 export 'src/font/fushi_font.dart';
 export 'src/fushi_compute_library.dart';
@@ -20,7 +21,6 @@ export 'src/pano/fushi_compute_pano.dart';
 export 'src/presence/ffc_presence.dart';
 export 'src/parse/anidb.dart';
 export 'src/parse/anki_media.dart';
-export 'src/parse/bencode.dart';
 export 'src/parse/chapter_text_map.dart';
 export 'src/parse/danmaku.dart';
 export 'src/parse/epub.dart';

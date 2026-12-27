@@ -1,0 +1,46 @@
+{
+  "engineVersion": "95122026668d749d712dbdb069255e7385e5029f",
+  "patchVersion": "hc-resize-1",
+  "patches": [
+    "engine-hybrid-composition-resize-deadlock.patch"
+  ],
+  "baseUrl": "https://github.com/hajisensai/Fushi/releases/download/flutter-engine-android-3.50.3-hc-resize-1",
+  "modules": {
+    "arm64_v8a_debug": {
+      "sha256": "b549c8c0969894a67d209eb080e0a354cbf742801ebe43019d6b97d44d526f62",
+      "size": 190766351
+    },
+    "arm64_v8a_profile": {
+      "sha256": "008ec15b1ae8e67a49bab5b77d0edb126e7f35fe43a2e8ecd6a7ff87dcebe9ba",
+      "size": 46467782
+    },
+    "arm64_v8a_release": {
+      "sha256": "fcfc009b2d41b8ce508c8c629c39f972279388bba612b3a693ab4e8be39a1655",
+      "size": 43178963
+    },
+    "armeabi_v7a_debug": {
+      "sha256": "ccf768775c63e6cabae16bf25310881151a9b82a086d7e39226c5628244d8b0a",
+      "size": 116591613
+    },
+    "armeabi_v7a_profile": {
+      "sha256": "dff306dc557547a236a4d4b392aa43b1f199c8a0a07cc38a2cb7c3803ee92d86",
+      "size": 45025069
+    },
+    "armeabi_v7a_release": {
+      "sha256": "8f8c204288c23f4c4d17be3a912927cadcae37ae01227f51985b205116d1c3e5",
+      "size": 41718526
+    },
+    "x86_64_debug": {
+      "sha256": "9aa87db4fd931efa5b0253d59ff0dcb6e2c0d38c856031f26f08d388b0a463d9",
+      "size": 121789425
+    },
+    "x86_64_profile": {
+      "sha256": "f48b80831116b7b4b64271f20bc609cbb08e829159aa54b078c1849abd4ede7e",
+      "size": 46211727
+    },
+    "x86_64_release": {
+      "sha256": "2f436fb1de44b66c6a1a87cfe14ca2df5cf8f243aa7912ddec18b3451ab659d6",
+      "size": 42929474
+    }
+  }
+}

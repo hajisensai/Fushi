@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/media/video/video_remote_binding_support.dart';
 import 'package:fushi/src/media/video/video_subtitle_track_texts.dart'
-    show subtitleStreamTextInWindow;
+    show subtitleTrackTextsInWindow;
 import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart';
 import 'package:fushi/src/sync/video_remote_host.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_subtitle_panel.dart';
@@ -947,20 +947,21 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
 
 /// 网页播放器遥控制卡的主 / 副字幕原文：页面只有一条字幕流 [cues]（扩展回报的那条，即主
 /// 字幕），取它在字幕时基区间 `[startMs, endMs)`（按 [delayMs] 换到播放器轴）内的原文；
-/// 没有副字幕流。取法与本机制卡同一实现（[subtitleStreamTextInWindow]）。
+/// 没有副字幕流。取法与本机制卡同一实现（[subtitleTrackTextsInWindow]）。
 SubtitleTrackTexts? webBrowserRemoteSubtitleTracks({
   required List<AudioCue> cues,
   required int delayMs,
   required int startMs,
   required int endMs,
 }) {
-  final String? primary = subtitleStreamTextInWindow(
-    cues: cues,
-    delayMs: delayMs,
+  return subtitleTrackTextsInWindow(
+    primaryCues: cues,
+    primaryDelayMs: delayMs,
+    secondaryCues: const <AudioCue>[],
+    secondaryDelayMs: delayMs,
     windowStartMs: startMs + delayMs,
     windowEndMs: endMs + delayMs,
   );
-  return primary == null ? null : SubtitleTrackTexts(primary: primary);
 }
 
 /// 一个被遥控的网页视频（某个标签页里的某个 videoKey）。

@@ -1,0 +1,13 @@
+## BUG-6481 · 发音库恢复留下半截文件且以后永远跳过；读库失败显示成没有来源
+- **报告**：2026-12-25（应用内反馈 -KlW68Uw0s）
+- **真实性**：✅ 真 bug，两处根因（行号为修复前 811fcb466b7）：
+  - 恢复不是原子的：`fushi/lib/src/sync/backup_service/restore.part.dart:3355` `_reapplyLocalAudioFiles` 把几 GB 的库直接解到最终文件名（`packages/fushi_engine/lib/utils/archive/native_zip.dart` `extractZipEntryToFile` 直接写目标），中途进程被杀就留下半截；`:3379` 合并导入又按「同名已存在」跳过，以后再也修不好。「本机有没有这份库」全仓只看文件在不在（`fushi/lib/src/models/local_audio_manager.dart:307`、同步两端的列表），互联 / 云同步同样不会用好的那份换掉它。
+  - 读失败被说成空：`fushi/lib/src/utils/misc/local_audio_db.dart:128` `listSources` 读失败也返回空列表，`fushi/lib/src/pages/implementations/local_audio_sources_dialog.dart:157` 显示「没有来源」；关闭对话框还会把已存的子来源顺序和开关写成空。
+- **[x] ① 已修复** —
+  - 落盘原子化收进公共原语：`extractZipEntryToFile` 先解到同目录暂存、核对大小再改名；流式下载与跨卷复制走 `atomic_text_file.dart` 的 `writeFileAtomically` / `copyFileAtomically`（云盘 / WebDAV / FTP / Jellyfin 下载、互联推来的视频、复习媒体合并）。
+  - 发音库好坏只有一个判据 `packages/fushi_engine/lib/models/local_audio_library_health.dart`：恢复、同步两端、服务端导入、来源列表都问它。残缺的库不算「已有」，会被换成好的；包里那份自己是坏的时不替换本机能用的。
+  - 备份里其它目录树合并导入时，本机文件若正好是包内容的开头一段（旧版本留下的半截文件）就补全，内容不同的不碰。
+  - 恢复发音库之前先核对剩余空间，不够就在动任何文件之前拒绝。
+  - `listSources` 没读成一律抛 `LocalAudioUnavailableError`，对话框按原因提示，且不写回偏好。Android 原先另有一份会吞掉错误的 native 实现，已删；Android 打开发音库时系统缺省会删掉损坏的文件，改为保留。
+- **[x] ② 已加自动化测试** — `fushi/test/sync/backup_torn_file_restore_test.dart`、`packages/fushi_engine/test/utils/archive/native_zip_test.dart`、`fushi/test/utils/local_audio_db_test.dart`、`fushi/test/pages/local_audio_sources_dialog_test.dart`、`fushi/test/models/app_model_synced_local_audio_test.dart`、`fushi/test/sync/sync_orchestrator_live_audio_test.dart`、`fushi/test/sync/sync_stream_to_file_test.dart`、`packages/fushi_server/test/local_audio_host_test.dart`、`fushi/test/android/local_audio_damaged_db_kept_guard_test.dart`。逐处退回修复后重跑：app 侧 12 条、engine 1 条、server 1 条新断言变红，还原后全绿。
+- **备注**：Android 侧保留损坏文件的行为只有源码守卫，没有真机验证。

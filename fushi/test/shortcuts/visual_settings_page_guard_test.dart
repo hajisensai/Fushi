@@ -1,6 +1,8 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-612 source guard for the keyboard-visual surface on the shortcut
 /// settings page. The full page mounts a state wired to the live AppModel, so it
@@ -211,19 +213,15 @@ void main() {
     // as a plain keyboard view and asked where the controller diagram was. Pin
     // the controller glyph so the entry is self-describing and cannot silently
     // regress back to the keyboard glyph.
-    final int toggleStart = src.indexOf("Key('shortcut_view_toggle')");
+    final DartSource settingsAst = DartSource.library(
+      'lib/src/pages/implementations/shortcut_settings_page.dart',
+    );
+    final String toggleBlock = settingsAst.bodyCode('_buildViewToggle');
     expect(
-      toggleStart,
-      greaterThanOrEqualTo(0),
+      toggleBlock,
+      contains("Key('shortcut_view_toggle')"),
       reason: 'the view-toggle SegmentedButton must stay addressable',
     );
-    final int toggleEnd = src.indexOf('onSelectionChanged', toggleStart);
-    expect(
-      toggleEnd,
-      greaterThan(toggleStart),
-      reason: 'view-toggle block must close with onSelectionChanged',
-    );
-    final String toggleBlock = src.substring(toggleStart, toggleEnd);
     expect(
       toggleBlock.contains('Icons.keyboard_outlined'),
       isFalse,

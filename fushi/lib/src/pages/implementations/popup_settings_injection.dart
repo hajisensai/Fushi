@@ -24,6 +24,7 @@ import 'package:fushi/src/models/popup_header_buttons.dart'
     show kPopupTocSearchFeatureEnabled;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/popup_mining_scheme_summary.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart'
     show CrossAppAudioCapture;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
@@ -828,6 +829,10 @@ const Map<ShortcutAction, String> popupScopeJsActionIds =
       ShortcutAction.popupPlayAudio: 'audio',
       ShortcutAction.popupToggleToc: 'toc',
       ShortcutAction.popupOpenFind: 'find',
+      ShortcutAction.popupPrevDictionary: 'dictprev',
+      ShortcutAction.popupNextDictionary: 'dictnext',
+      ShortcutAction.popupScrollTop: 'top',
+      ShortcutAction.popupScrollBottom: 'bottom',
     };
 
 /// 按 [popupScopeJsActionIds] 把 dictionaryPopup scope 全部动作编码成 popup.js 的绑定表。
@@ -1126,7 +1131,12 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // 词条头按钮的顺序 / 隐藏 / 额外制卡按钮（拍板台 b1JDe8McbS）。偏好层按原始串
   // memo 了解析结果，这里的 jsonEncode 只有十来个槽位。
   final String headerButtonsJson = jsonEncode(
-    prefs.popupHeaderButtons.toPopupJson(),
+    // 提示的各行按界面语言写好；localeTag 在 memoKey 里，换语言会重注入。
+    prefs.popupHeaderButtons.toPopupJson(
+      detailsOf: prefs.popupMiningSchemeDetails
+          ? popupMiningSchemeTipJson
+          : null,
+    ),
   );
 
   final String slotKey =
@@ -1411,6 +1421,14 @@ String popupTocI18nJs() {
     'OutOfScope': t.popup_find_out_of_scope,
     'NoMatches': t.popup_find_no_matches,
     'FoldedCount': t.popup_find_folded,
+    'NavButtons': t.popup_nav_buttons,
+    'NavPrevDictionary': t.popup_nav_prev_dictionary,
+    'NavNextDictionary': t.popup_nav_next_dictionary,
+    'NavPrevEntry': t.popup_nav_prev_entry,
+    'NavNextEntry': t.popup_nav_next_entry,
+    'NavTop': t.popup_nav_top,
+    'NavBottom': t.popup_nav_bottom,
+    'NavMore': t.popup_nav_more,
   };
   final StringBuffer sb = StringBuffer();
   strings.forEach((String name, String value) {

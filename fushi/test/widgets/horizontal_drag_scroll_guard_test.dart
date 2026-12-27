@@ -224,7 +224,7 @@ void f() {}
   });
 
   test('刻意不做成全局 scrollBehavior（否则垂直网格会与卡片拖拽抢手势）', () {
-    final File main = File('lib/main.dart');
+    final File main = File('lib/app_main.dart');
     expect(main.existsSync(), isTrue);
     // 全局 scrollBehavior 只允许是 FushiScrollBehavior（只换桌面滚动条的鼠标
     // 命中，见下方断言：它不碰 dragDevices）。

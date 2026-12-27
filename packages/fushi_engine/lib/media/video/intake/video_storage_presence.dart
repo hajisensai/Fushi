@@ -50,7 +50,8 @@ Future<bool> videoStorageVolumeOnline(String volumeRoot) async {
 
 /// [path] 所在存储卷的挂载目录；不是绝对路径为 null（判不出，按不在线处理）。
 ///
-/// - Windows：盘符根（`D:\`）或 UNC 共享根（`\\nas\share`）。
+/// - Windows：盘符根（`D:\`）或 UNC 共享根（`\\nas\share`）；扩展长度路径取它自己写法的根
+///   （`\\?\D:\`、`\\?\UNC\nas\share\`）。
 /// - POSIX：可插拔存储挂在固定的挂载容器下，卷根是容器下的那一层（安卓 SD 卡
 ///   `/storage/<卷号>`、主存储 `/storage/emulated/<用户>`、`/mnt/media_rw/<卷号>`；
 ///   macOS `/Volumes/<卷名>`；Linux `/media/<用户>/<卷名>`、`/run/media/<用户>/<卷名>`、
@@ -64,6 +65,9 @@ Future<bool> videoStorageVolumeOnline(String volumeRoot) async {
 /// 「卷在不在线」就成了「文件是不是目录」，永远判不在线，指纹回填与整文件哈希升级会
 /// 永久跳过这些行，熔断也会按单个文件分卷。
 String? videoStorageVolumeRoot(String path) {
+  if (path.startsWith(_windowsExtendedPrefix)) {
+    return _windowsExtendedRoot.stringMatch(path);
+  }
   if (_windowsAbsolute.hasMatch(path)) {
     final String root = p.windows.rootPrefix(path);
     return root.isEmpty ? null : root;
@@ -91,6 +95,26 @@ String? videoStorageVolumeRoot(String path) {
     return p.posix.joinAll(parts.sublist(0, container.length + 2));
   }
   return '/';
+}
+
+/// Windows 扩展长度路径（`\\?\D:\…`、`\\?\UNC\server\share\…`）的前缀。
+const String _windowsExtendedPrefix = r'\\?\';
+
+/// 扩展长度路径的卷根，连同结尾的分隔符（`\\?\D:` 不带分隔符时不是目录，系统报参数错误）。
+/// `package:path` 不认这种写法，会把 `?` 当成服务器名，取出 `\\?\D:`、`\\?\UNC`。
+final RegExp _windowsExtendedRoot = RegExp(
+  r'^\\\\\?\\(?:UNC\\[^\\]+\\[^\\]+|(?!UNC\\)[^\\]+)(?:\\|$)',
+  caseSensitive: false,
+);
+
+/// Windows 路径去掉扩展长度前缀的普通写法（`D:\…`、`\\server\share\…`）；没有前缀的原样
+/// 返回。两种写法指的是同一个文件，按路径比较 / 分组前先统一。
+String windowsPathWithoutExtendedPrefix(String path) {
+  if (!path.startsWith(_windowsExtendedPrefix)) return path;
+  final String rest = path.substring(_windowsExtendedPrefix.length);
+  return rest.toUpperCase().startsWith(r'UNC\')
+      ? '\\\\${rest.substring(4)}'
+      : rest;
 }
 
 /// 盘符（`C:\` / `C:/`）或 UNC（`\\server\share`）开头的 Windows 绝对路径。

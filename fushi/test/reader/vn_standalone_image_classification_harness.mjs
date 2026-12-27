@@ -31,9 +31,10 @@ const page = vnShellPage(scripts, '<p>本文です。</p>', 'window.__fushiShell
 const driver = await launchChromeDriver();
 try {
   const r = await driver.evalOnPage(page, `(async () => {
-    for (let i = 0; i < 100 && !(window.fushiReader && window.fushiReader.contentStream); i++) {
+    for (let i = 0; i < 1200 && !(window.fushiReader && window.fushiReader.contentStream); i++) {
       await new Promise((r) => setTimeout(r, 50));
     }
+    if (!(window.fushiReader && window.fushiReader.contentStream)) throw new Error('reader not ready after 60 s');
     const api = window.fushiReaderVnContentStream;
     const book = document.createElement('style');
     book.textContent = '.book-illust { display: block; }';
@@ -80,9 +81,10 @@ try {
   const fullPage = vnShellPage(scripts, body, 'window.__fushiShells.vn(' + JSON.stringify(config) + ')')
     .replace('</head>', '<style>.book-illust { display: block; }</style></head>');
   const e2e = await driver.evalOnPage(fullPage, `(async () => {
-    for (let i = 0; i < 100 && !(window.fushiReader && window.fushiReader.screens && window.fushiReader.screens.length); i++) {
+    for (let i = 0; i < 1200 && !(window.fushiReader && window.fushiReader.screens && window.fushiReader.screens.length); i++) {
       await new Promise((r) => setTimeout(r, 50));
     }
+    if (!(window.fushiReader && window.fushiReader.screens && window.fushiReader.screens.length)) throw new Error('reader not ready after 60 s');
     const reader = window.fushiReader;
     const source = reader.sourceRoot;
     const attr = 'data-fushi-vn-book-block';

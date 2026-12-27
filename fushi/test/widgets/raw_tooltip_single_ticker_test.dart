@@ -103,7 +103,7 @@ void main() {
   });
 
   test('main.dart 不再吞 RawTooltip 的 ticker 错误', () {
-    final String main = File('lib/main.dart').readAsStringSync();
+    final String main = File('lib/app_main.dart').readAsStringSync();
     expect(main, isNot(contains("msg.contains('RawTooltipState')")));
   });
 }

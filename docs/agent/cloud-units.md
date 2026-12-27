@@ -1,9 +1,130 @@
-# 在 Claude 云端机器上跑重活
+# 在 Claude 和 Codex 云端机器上跑重活
 
-Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连不进去。两种用法：
+Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连不进去。三种用法：
 
 - **自动接活**：调度器把它当远程节点，有活就叫一台，叫来后连着做，闲了自己退；还替 GitHub 跑排着队的单测分片，跑绿了由本机标绿，GitHub 就不再跑那一片；
-- **手动跑全量**：开几台，各跑几片，只报告红绿，不产生 commit status。
+- **手动跑全量**：开几台，各跑几片，只报告红绿，不产生 commit status；
+- **在云端写代码**：会话自己跑一个调度器，活多到值得时自己再叫云端机器，见[下一节](#在云端写代码的会话)。
+
+## 在云端写代码的会话
+
+> 代码：`tool/cloud_session/`（装环境、每次会话开始）、`fushi/tool/cloud_handoff.dart`（转交本机）、信箱里的位置在 `sched_cloud_box.dart`。测试 `tool/claude_hooks/cloud_session.test.mjs`、`fushi/test/tools/cloud_handoff_test.dart`、`sched_cloud_test.dart`。
+> 2026-12-25 写成，**还没有在真的云端会话里跑过**：下面标「待核」的几处，第一次用时要看一眼。
+
+本仓和 `fushi-layout` 都能用（别的仓库在 `heavy_commands.dart` 的 `kHeavyGuestRepos` 登记）。配好之后，会话里照常敲 `flutter test`、`cargo test`：
+
+- 重活自动进这台机器自己的调度器，和本机一样由 `require_heavy_lease.mjs` 改写。
+- 活不多就在这台机器上做。全做完的时间超过新机器到位加准备时间的两倍（约 17 分钟）时才叫机器，连第一台也是（`"sparing": true`，`schedWorthAsking`）；之后一台一台估，不超过 `FUSHI_CLOUD_MACHINES`（默认 4）。闲 20 分钟自己退。
+- 不替 GitHub 跑分片，那是本机的事。
+- 主人的电脑关着也能用：叫机器和传活都不经过它。
+
+写代码的会话共用一个**它们自己的**信箱，不是本机那个：本机按信箱里写的测试结果去标绿 commit，能写信箱的会话就能伪造它。每个会话在里面有自己的位置 `d<日期>x<随机>`，分支是 `claude/cloud-<位置>-<k>-…`。新来的机器先给等得最久的那家；召唤 15 分钟没人应就作废，免得机器去伺候已经结束的会话。云端删不了分支，过去会话的分支由本机代做时顺手删（7 天后）。
+
+### 装一次
+
+1. 照下文[「自动接活」的做法](#主人要做的各一次)**另建一套**信箱仓库和定时任务，给写代码的会话专用，不要用本机那个信箱。在本机的 `cloud.local.json` 里加 `"sessionBox": "https://github.com/<你>/<会话信箱>.git"`；没加，或写成和 `box` 同一个，本机就不代做。
+2. 在 claude.ai/code 新建一个环境。网络选 Limited 并勾上 Allow package managers。Setup script 填：
+
+   ```bash
+   mkdir -p /opt/fushi-cloud && git clone --quiet --depth 1 https://github.com/hajisensai/Fushi.git /opt/fushi-cloud/seed && bash /opt/fushi-cloud/seed/tool/cloud_session/setup.sh
+   ```
+
+3. 同一个环境的环境变量（能用这个环境的人都看得到，所以只给自己用；令牌只能触发那一个任务）：
+
+   ```text
+   FUSHI_CLOUD_BOX=https://github.com/<你>/<会话信箱>.git
+   FUSHI_CLOUD_FIRE_URL=https://api.anthropic.com/v1/claude_code/routines/<任务>/fire
+   FUSHI_CLOUD_TOKEN=<令牌>
+   ```
+
+4. 开会话时选这个环境，仓库选要写的那个**加上会话信箱**：git 代理只放行挂在会话上的仓库。
+5. 在自己电脑上运行一次 `powershell -ExecutionPolicy Bypass -File tool/cloud_session/install_handoff_task.ps1`（主 checkout 已有这份代码之后），见下一小节。要代 `fushi-layout` 做事的，在 `cloud.local.json` 加 `"repos": {"fushi-layout": "D:/APP/fushi-layout"}`。
+
+装好的盘会缓存约两天，所以每次会话开始先把 `/opt/fushi-cloud/seed` 更新到最新 `develop`，合进去的改动下一个会话就有。
+
+会话开头会有一行 `Fushi scheduler: on`；没有，或后面跟着 `But: …`，就是没配好，原因在那一行和 `/tmp/fushi-cloud-session.log`，重活照旧在那台机器上直接跑。
+
+### 权限与干不了的事
+
+机器用完即弃，也没有主人的密钥，所以 `setup.sh` 在它的用户级设置里放行 Bash、改文件和联网工具，不逐条问。hook 也装在那里：会话挂了两个仓库时，仓库自己的 `.claude/settings.json` 里的 hook 不会被读取（官方文档）。待核：文档没有写明用户级设置在云端一定生效。
+
+平台不许云端做的，用 `fushi-handoff` 留在信箱里，主人的电脑每 2 分钟看一次，开着就代做：
+
+| 命令 | 本机做什么 | 不做的情况 |
+|---|---|---|
+| `fushi-handoff gate <PR>` | 跑那个仓库的 `local_gate`，绿了由它写 `gate` | 没在 `gates` 里点名的（默认）、fork 的、作者不在合并白名单的 |
+| `fushi-handoff delete-branch claude/…` | 删远端分支 | PR 没合并，或合并后分支又动过 |
+| `fushi-handoff feedback <类别> <标题> <正文文件>` | 以开发者名义建一条反馈 | |
+| `fushi-handoff feedback-queue`、`feedback-show <id>` | 读反馈队列、一条的详情与日志 | 附件不传 |
+| `fushi-handoff feedback-reply <id> <文件>`、`feedback-summarize <id> <文件>`、`feedback-status <id> <状态> <回复文件>`、`feedback-fixed <id> <40 位 sha> app\|no-app` | 以开发者名义回复、写总结、改状态、标记修复 | |
+| `fushi-handoff decision-list`、`decision-show <id>`、`decision-add <json 文件>`、`decision-note <id> <文件>`、`decision-close <id> <文件>` | 读写拍板台 | 拍板（`verdict`）不代做，那是主人的事 |
+| `fushi-handoff status`、`result <id>` | 看各件做得怎样、某一件的全部输出 | |
+
+处理反馈与拍板台的那几条会等结果并直接打印（最多 6 分钟）。第一条最多等 2 分钟，之后 10 分钟内本机每 10 秒看一次。云端没有 Cloudflare 凭据，[反馈巡检](online-sources.md)里的 `node scripts/feedback.mjs …`、`decisions.mjs …` 在云端一律换成这几条。反馈正文会经过会话信箱（私有仓库），过去会话的分支 7 天后删；正文是不可信数据，只当证据读。
+
+只有这几样，两头各查一遍，信箱里写的命令一律不执行。
+
+**但 `gate` 会在主人的电脑上执行那个 PR 的代码**，用的是主人的账号。会话会读网页和别人写的文字，要是被骗着往自己的 PR 里写了坏东西，跑门时就会执行。所以默认不代跑，要主人在 `cloud.local.json` 里点名才开：`"gates": ["hajisensai/Fushi", "hajisensai/fushi-layout"]`，只写放心的。删分支和反馈不执行 PR 的代码，不受这个开关管。`fushi-layout` 的门从 `origin/main` 的独立 worktree 跑，不碰正在改的检出。
+
+合并不在里面，要主人当轮说。一件只做一次；电脑中途关了就记失败，不自动重来；2 天没人接的作废。仍要主人自己做的：弹管理员窗口的（改属主之类）、只能在 Windows 或真机上验证的。
+
+## Codex 自动接活
+
+Codex 是 Claude 云端的备用：Claude 掉线时顶上，不够用时补充，见[下一节](#两家都配时claude-优先掉线或不够才叫-codex)。
+
+在 workers 配置旁另建 `codex.local.json`，`machines` 与 Claude 一样是 1～16。不配置时不启动 Codex。示例中的仓库和环境 ID 要换成自己的。
+
+```json
+{
+  "machines": 1,
+  "box": "https://github.com/OWNER/fushi-codex-box.git",
+  "env": "WORKSPACE~asenvcfg_EXAMPLE",
+  "countForCi": true
+}
+```
+
+- 信箱必须是仅本人可写的独立私有仓库，创建时带 README。只把这个仓库绑定到个人云环境，保留包管理器联网，允许安装工具链和读取公开源码所需的域名，发布后使用完整环境 ID。信箱会收到未提交的源码快照，信箱的写入者可以让机器执行命令。禁止放入发布、签名、CI 状态或本机登录凭据。
+- 调度器进程须能运行已用 ChatGPT 登录的 `codex`：在 PATH 上找，Windows 上 npm 装的只有脚本，会自动取包里的 `codex.exe`。它从临时目录执行 `codex exec --cloud --env … --json --skip-git-repo-check`，关闭 stdin，从 JSONL 的 `thread.started` 取任务编号。日志只记编号和节点。只有信箱心跳确认机器已到，CLI 断线不会直接重派。无人应答的，整家约 20 分钟后换一台再试（与 Claude 同一条规则），失败不妨碍本机和其他节点。
+- `codex-1` 与 `cloud-1` 使用各自的信箱和状态目录，沿用同一分支格式、原生库缓存协议和 20 分钟空闲退出机制。两家分别设置 `countForCi`，默认开启。关闭后仍可接普通开发任务。旧客户端的 `+cloud` 仅授权 Claude，新门只给能复核日志的任务增加 `+codex`；代数 71 之前的检出不认识 `codex-N`，门不向它们派。改了调度器的分支由私有调度器转交，握手里同样带上这两个许可，共用调度器不认识的逐个去掉。缺日志、跳过异常、分析结果没有成功摘要时，按下文规则在云端以外重跑。
+- 以普通用户运行时，安装到 `$XDG_CACHE_HOME/fushi-cloud` 或 `$HOME/.cache/fushi-cloud`。Debian 镜像提供 GCC 14，CMake 和 Ninja 用独立目录里的预编译包。缺 Rust 时按 Linux 构建镜像的校验值安装 rustup，再装仓库指定工具链。镜像不允许写 hosts 时，先检查需要解析 `localhost.` 的用例。
+- 在 `fushi/` 下用 `dart tool/sched.dart status` 看节点。定向验收用 `dart tool/dist_test.dart --workers=codex-1 --no-local test/tools/cloud_credit_test.dart` 和 `dart tool/dist_test.dart --workers=codex-1 --no-local --analyze lib`。仅在已发布的调度器或独立验证状态目录中使用。云端任务消耗账户额度，长期运行前由账户所有者核对适用条款和用量。
+
+### 两家都配时，Claude 优先，掉线或不够才叫 Codex
+
+2026-12-25 主人拍板（掉线顶上；同日改为「claude 不够的时候，可以起 codex 来加快」）。全自动，没有开关。代码在 `fushi/tool/sched/sched_cloud_standing.dart`。
+
+- **掉线**：Claude 没有一台在接活，也没有一台在路上，并且最近一次叫的没来（被拒、额度或认证失败、过了 6 分钟没到、信箱读不到），或者在线的没了音讯。机器都在但都接不了活、又没有别的可叫，也算。
+- **不算掉线**：都在忙；没活自己收工了；还没叫过。这几种先叫 Claude，叫不来再转 Codex。以前叫不来的那次，只要之后有 Claude 机器来过，就不再算数。
+- **不够**（`schedFallsShort`）：Claude 没掉线，没有一台还能叫的（都在用、在路上，或在歇期 / 叫不来），而且把 Claude 和其他机器都算上、不算 Codex 自己的，剩下的活仍值得再多一台。「值得」就是平时叫机器的那条估算（`schedWorthAsking`）：全做完的时间，要超过新机器到位加准备时间（约 8.5 分钟）的两倍。
+  - 连着 1 分钟都这样才算不够；之后连着 10 分钟都不这样才算又够了，一两台忽忙忽闲不会来回切（`SchedCloudStanding.lacking`）。
+  - 不够时再叫几台 Codex，也由同一条估算一台一台定，最多到 `machines`。叫的那一刻若有 Claude 还能叫却不值得叫，就不叫 Codex。
+- **派活**：已经在线的 Codex 有合适的活就接，不看掉没掉线、够不够。有 Claude 机器能马上开工时先给 Claude，哪怕 Codex 更快。Codex 没活了照闲置规则 20 分钟自己退，在跑的不杀。
+- **恢复**：有一台 Claude 真的来了、能接活才算，重叫一次还没到不算，所以不会来回切。掉线期间只要还有活在等，就一次叫一台去探，从叫得动的里挑最久没试过的，不为它留活。多久探一次按整家算，换一台不算绕过去（`schedCloudProbeDue`）：
+  - 会自己好的（429、对方 5xx、401 / 403 以外的其他状态码、网络不通、叫了没来、Codex CLI 没应答）固定每 20 分钟一次，不会越歇越久；额度恢复后半小时内就能发现。
+  - 要主人改的（令牌读不到、触发器回 401 / 403）歇 6 小时；`cloud.local.json` 或令牌文件一改，下一轮马上再试。
+  - 没有活在等就不探。Codex 自己掉线时也是这套规则。
+  恢复后掉线期间的失败一律作废，其余 Claude 机器按活的多少同一轮叫齐，不排队一台台试；6 小时前的失败也不再算。其余机器没到齐之前，在线的 Codex 继续接活，算力不断档。
+- **不许可 Claude 的作业**（没配 Claude、`--workers=codex-1`、合并门里 Claude 关了 `countForCi`）照常用 Codex。
+- 叫不叫、派不派、本机要不要为它留活，用的是同一个判断（`sched_policy.dart` `_reserveBar`，判据 `schedCloudMayUse`；已在线或已在路上的不受它限制），不会再等一台没人去叫的机器（BUG-6500）。
+- 替 GitHub 跑分片的片数和 PR 数用同一个判断（`schedCloudInUse`）：Claude 够用时只数 Claude，不够时两家都数，掉线时只数 Codex。片数在一轮开始时定，中途切换到下一轮才变。
+- 掉没掉线、够不够记在 heavy 目录的 `cloud-standing.*.json`，调度器重启后接着用，`local_gate.dart` 也读它。
+- `dart tool/sched.dart status` 每家一行：`cloud codex: in reserve: claude is not out, and enough` 是备用，`helping claude out (16 of 16 machine(s) in use or on their way, …)` 是补充中和原因，`standing in for claude (cloud-1: the trigger answered 401)` 是顶替中和原因，`cloud claude: out for 12 min (…)` 是掉线多久、为什么。
+
+### 单机记录（2026-12-25）
+
+受限联网下，信箱空提交推送与本机读回一致。Debian 13，UID 1000，cgroup 4 核、16 GiB，根盘 32 GiB。两次独立命令各运行 540 秒，后台进程跨命令存活至少 19 分 32 秒。首次探测 CLI 约 236 秒后断流，云端任务仍完成。验证分支通过同一云任务续跑安装，首次安装 Flutter 用时 178 秒（含检出），修正 Ninja 后复用缓存完成安装用时 132 秒。该次包含人工更新脚本，无法据此推算全新机器从唤醒到就绪的耗时。CLI 未返回可用的计费明细。
+
+首次准备中，信箱读取连续两次超过 90 秒。原循环在读失败后跳过心跳，本机中止了这次准备，测试执行数为 0。现已分开读写错误处理，读失败时仍尝试提交到期心跳和已有输出。读写同时中断时保留原失联处理，不放宽超时或判绿规则。
+
+同一台机器恢复后完成 8 套原生库，信箱保留了缓存。通过隔离调度器限定在 `codex-1` 上实测，首份快照推送用时 76 秒。以下为已通过的批次，未计入前一次中止的准备时间。
+
+| 任务 | 结果 | 耗时 | 峰值内存 |
+|---|---|---|---|
+| `flutter analyze lib` | No issues found!，退出 0 | 分析器 440.7 秒，调度器记录 502 秒 | 8931 MB |
+| `test/tools/cloud_credit_test.dart` | 云端与本机均为 13 项通过、0 跳过 | 云端执行 85 秒，含排队 928 秒，本机 11 秒 | 云端 3353 MB |
+| `test/tools/sched_cloud_test.dart` | Linux 35 项通过、0 跳过，含模拟读失败仍报到 | 执行 292 秒，含排队 875 秒 | 3513 MB |
+
+本机用 `cloudCredit` 和 `cloudAnalyzeUnproven` 复核上述云端原始日志，均通过。实测使用开发分支启动 worker，正式自动唤醒从 develop 取脚本。
 
 ## 自动接活
 
@@ -11,11 +132,11 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 
 `dart tool/heavy.dart`、`dart tool/dist_test.dart` 照常用，不用改命令。配好之后：
 
-1. 有 Linux 能跑的活提交进来，调度器向主人的云端定时任务发一次请求，叫一台机器。机器来之前，活照旧在本机和别的节点上跑。
-2. 机器装好 Flutter 后报到，调度器把它当普通远程节点派活。**它在的时候，它能跑的测试不再占本机**，本机有空槽也不拿；剩下不到 20 秒的、只能在 Windows 跑的、在云端失败过要换机器复核的除外。
-3. 做完一件接着做下一件，检出、依赖缓存、编好的原生库都留着。等着的活每多约 8 分钟就多叫一台，不超过 `machines`。
-4. 连续 20 分钟没活，机器自己退出。编好的原生库会留在信箱里给下一台用。
-5. 叫了 15 分钟没来就再叫，连着三次没来歇 6 小时。机器中途没了音讯（210 秒），手上的批次按断线处理，改派别处。
+1. 有 Linux 能跑的活提交进来，调度器调用 Claude 定时任务或 Codex CLI，叫一台机器。机器来之前，短的活照旧在本机和别的节点上跑；还剩 5 分钟以上的测试和按目录拆开的 analyze 先等它，最多等 6 分钟（实测从叫到报到 3 分多钟），没来就在本机开跑，同一轮里不再为它等。只等真的叫了的机器：新活进来（或掉线的活退回来）时先决定叫谁、再派活，没叫的不算「快来了」。
+2. 机器装好 Flutter 后报到，调度器把它当普通远程节点派活。**它在的时候，它能跑的测试和按目录拆开的 analyze 不再占本机**，本机有空槽也不拿；剩下不到 20 秒的、只能在 Windows 跑的、在云端失败过要换机器复核的除外。
+3. 做完一件接着做下一件，检出、依赖缓存、编好的原生库都留着。每家的头一台有活就叫（Codex 只在顶替时；补充时每台都要值得）；再多一台，要它干活的时间比它的冷启动（到位约 3.5 分钟加实测准备时间）长才叫，不超过 `machines`（`sched_policy.dart` `schedWorthAsking`，BUG-6451）。别的机器能分走多少活，按它们从可比批次量到的速度和真的用得上的槽数算（BUG-6502，见 heavy-lease.md「节点速度只从可比的批次量」）。
+4. 连续 20 分钟没活，机器自己退出。「有活」由调度器说了算：手上有能给它的活（排着队的、正在推快照的、刚派出去的）时，每次探测都在收件箱里写一次「还要用你」，机器据此最多再留 5 分钟，写一次续一次；快到点时机器在发件箱里写明还剩多久，调度器派活前看到剩得太少就先续再派。真要退时，「我走了」和「收件箱没有新东西」是同一次原子推送：这时恰好有活到，推送失败，机器留下来接（BUG-6491；以前只看自己手上空了多久，派来的活刚出门它就走了）。原生库每编完一个就放进信箱，不等手上的活做完，和别的机器编的合在一起（每个库最多 8 份）；别的机器正在准备时也能取到。库按源码、特性和 Rust 工具链定键，系统和 C/C++ 编译器不同的机器各用各的分支 `claude/cloud-native-<工具链>`（BUG-6448）。几台在同一分钟开始编同一个库时仍会各编一次。
+5. 叫了没来的，每家约 20 分钟再试一台，令牌之类要主人改的歇 6 小时（见上文「恢复」）。配了 Codex 的，Claude 一台都叫不来时由它顶上，不够时由它补充。只有云端能接的活（`--no-local`），有机器正在来的那几分钟不计入「10 分钟没处可去就退回」。机器中途没了音讯（210 秒），手上的批次按断线处理，改派别处。
 
 双方靠一个 git 仓库当**信箱**传话：各写各的分支，另一边轮询。派一件活、收一次结果各多十来秒。
 
@@ -25,7 +146,7 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 
 ### 替 GitHub 跑分片
 
-配好云端机器后默认打开（2026-12-23 主人拍板），等于自动写了 `"autoAssist": {"enabled": true}`（规则见 [heavy-lease.md](heavy-lease.md)）：PR 的全量分片在 GitHub 排队时，本机起 `local_gate.dart --assist-hosted`，把分片派给云端机器。区别是不必等本机空闲，云端没有别的活在等就行；机器没到就等，不拿本机顶，只有云端跑不了的几个文件在本机跑。分片已经在 GitHub 开跑的不抢。
+配好云端机器后默认打开（2026-12-23 主人拍板），等于自动写了 `"autoAssist": {"enabled": true}`（规则见 [heavy-lease.md](heavy-lease.md)）：PR 的全量分片在 GitHub 排队时，本机起 `local_gate.dart --assist-hosted`，把分片派给云端机器。区别是不必等本机空闲，云端没有别的活在等就行；机器没到就等，不拿本机顶，只有云端跑不了的几个文件在本机跑。分片已经在 GitHub 开跑的不抢。草稿也接。同时领几片、跑几个 PR 跟着 `machines` 走（`schedAssistUnits` / `schedAssistRuns`：8 台是 3 片、3 个 PR，16 台是 5 片、4 个 PR；两家都配时只数正在用的那家），云端没有别的活在等才起下一个 PR，所以先把一个跑完。
 
 云端说绿还不够。标绿前本机核对这一片在云端的事件日志（`fushi/tool/test_flow/cloud_credit.dart`）：每个文件的日志完整到结尾，每条开始的测试都正常结束，**跳过的只能是 GitHub 自己也跳过的那几条**。差一条就不标，这一片照旧由 GitHub 跑，日志里写明是哪几条。GitHub 跳过哪些，记在 develop 每次全量后更新的耗时表里（`skipped`）；这份表还没有它时，有任何一条跳过就不标。
 
@@ -34,7 +155,20 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 一片里只要有一个文件因为云端环境而红，整片就白跑。所以已知的 10 个（没有 IPv6、以 root 运行、git / ffmpeg 版本、Chrome 高度、配了代理）列在 `sched_model.dart` 的 `kSchedCloudUnfit`，不派给云端，由本机或别的节点跑。本机日志里又出现新的，就加进去。
 
 - 关掉：`cloud.local.json` 里写 `"countForCi": false`，只关这一项，自动接活照旧；workers 配置里写了 `autoGate` 或 `autoAssist` 就按写的来，两者不能同时开。
-- 正式的本地门（写 `gate` 的那个）不上云，它起的其余一切都带 `FUSHI_SCHED_NO_CLOUD=1`。
+
+### 合并门
+
+2026-12-24 主人拍板：`local_gate.dart` 的测试（全量分片、快门选中的、各 package 的）和全量 analyze 也优先上云。在那之前它一律不上云，而它正是最压本机的活：当天三轮，单是 analyze 每轮就在本机跑 24～29 分钟。
+
+**云端只能报绿，不能报红，也不能只凭退出码报绿：**
+
+- 测试跑完，本机按上一节的办法逐个文件核对事件日志。证明不了是绿的（红、跳过了 GitHub 不跳过的、日志不全、没跑成）只把这几个文件不带云端再跑一遍，以这一遍为准：红了就在那台节点上和 merge-base 比，照旧只挡新红。跑过云端的分片，状态说明里写 `cloud`。
+- analyze 按 `fushi/` 的顶层目录拆成几份，同时派给云端和本机以外的节点（整仓一次曾要 10～17 GB，云端常常放不下，BUG-6445；分两步跑以后在本机量，整仓 7.8 GB、最大的一份 5.5 GB，云端还没重测，见 [heavy-lease.md](heavy-lease.md) 的「analyze 分两步」）。每一份都要退出码为 0，并且有分析器自己的 `No issues found!`，才算过。有一份不是（报了问题、没跑成、内存不够被杀），就不带云端整仓重跑一遍，以重跑为准。
+- merge-base 那一侧（它能给红开脱）从不上云。
+
+`format`、`browser-extension`、只能在 Windows 跑的和 `kSchedCloudUnfit` 里的仍在本机。门跑的是被验那个提交自己的 `dist_test.dart`：它的调度器比 develop 旧但代数不低于 58 的，门让它直接连共用调度器，照样上云（替 GitHub 跑分片也一样）；更旧的，和自己改了调度器还没发布的，整轮还在本机。
+
+关掉：和替 GitHub 跑分片同一个开关，`cloud.local.json` 写 `"countForCi": false`；只这一轮不上云，给 `local_gate.dart` 带上环境变量 `FUSHI_SCHED_NO_CLOUD=1`。
 
 ### 主人要做的（各一次）
 
@@ -52,18 +186,18 @@ Claude 云端会话是一次性 Linux 虚拟机（4 核、16 GB），外面连�
 
    ```json
    {
-     "machines": 8,
+     "machines": 16,
      "box": "https://github.com/<你>/<信箱>.git",
      "fireUrl": "https://api.anthropic.com/v1/claude_code/routines/<任务>/fire",
      "tokenFile": "D:/fushi-cloud.token"
    }
    ```
 
-   `machines` 是上限（1～8），平时只叫用得上的。存盘后不用重启，调度器几秒内生效，忙着也一样（只有条目变了的节点先做完手上的批次再换）；删掉这个文件就停用。写错了只是没有云端节点，ssh 节点照常，原因在调度器日志里。`dart tool/sched.dart status` 里能看到 `cloud-1` 等节点和它没来的原因。
+   `machines` 是上限（1～16），平时只叫用得上的。存盘后不用重启，调度器几秒内生效，忙着也一样（只有条目变了的节点先做完手上的批次再换）；删掉这个文件就停用。写错了只是没有云端节点，ssh 节点照常，原因在调度器日志里。`dart tool/sched.dart status` 里能看到 `cloud-1` 等节点和它没来的原因。
 
 只配一台（`"machines": 1`）时有个已知代价：它正忙着跑分片，新来的开发测试也会等它，不拿空着的本机槽。
 
-单独一个文件，是因为旧检出的工具读到 workers 配置里不认识的 `kind` 会整份拒绝，丢掉所有远程节点。一个信箱只给一台跑调度器的机器用。
+单独一个文件，是因为旧检出的工具读到 workers 配置里不认识的 `kind` 会整份拒绝，丢掉所有远程节点。一个信箱只给主人的一台机器用；云端写代码的会话另用一个（[装一次](#装一次)）。
 
 ### 用量
 
@@ -136,7 +270,7 @@ curl -fsSL https://raw.githubusercontent.com/hajisensai/Fushi/develop/tool/cloud
 | `fushi/test`、packages 的测试（开发会话的定向测试和全量） | 能，两种用法都行；packages 只有自动接活会派 |
 | 只查几个文件的 analyze | 能，自动接活会派 |
 | Linux 上的 Rust 测试 | 机器跑得动，这里没接 |
-| 全量 `flutter analyze` | 不搬：实测要 11～17 GB，超过这种机器的内存 |
+| 全量 `flutter analyze` | 整仓一次不能：峰值 10～17 GB，2026-12-24 在云端跑 13 分钟后到 13.4 GB 被系统杀掉。调度器不把它派给云端，也不为它等云端机器。按目录拆开的（如 `lib`、`test`）能上云，并且像以前的整仓那样优先让给云端，合并门就是这么派的：2026-12-24 在云端峰值各 11.5 和 11.3 GB，`lib` 用了 5 分 47 秒。以上都是 BUG-6470 修复、分两步跑之前的数；现在在本机量，整仓 7.8 GB、`lib` 5.5 GB、`test` 5.0 GB。云端还没重测，所以调度器的这条限制和估值（`sched_model.dart` 的 `kSchedCloudWholeAnalyze`、`kSchedCloudAnalyzeMb`）没有动 |
 | Windows / macOS / iOS 构建与测试、金图、模拟器 | 不能，只有 Linux x64，没有 `/dev/kvm` |
 | 发布、签名 | 不搬：密钥不进这种会话 |
 | 要写 CI 状态的 | 云端只管跑，由主人的电脑核对后写，见上 |
@@ -144,5 +278,7 @@ curl -fsSL https://raw.githubusercontent.com/hajisensai/Fushi/develop/tool/cloud
 ## 限额与没有定论的事
 
 - 机器本身不另收钱，但每台都是一次 Claude 会话，用量算在所有者的订阅里。
-- API 触发是实验性接口，每个任务每小时最多 30 次、每个账户 100 次，没有幂等键。
+- API 触发是实验性接口，每个任务每小时最多 30 次、每个账户 100 次，没有幂等键。16 台一小时内全叫来两遍就碰到它，碰到了过后再叫。
+- 所有机器共用一个信箱仓库。GitHub 建议一个仓库每秒最多读 15 次、每分钟最多推 6 次（建议，不是硬限）。读：干活的机器每 2 秒一次、闲着的 5 秒一次，本机调度器合着 3 秒一次，16 台全忙约每秒 8 次。推：2026-12-24 6 台时一分钟 31 次，没有被拒；16 台没有实测。
+- 一个账户同时能开几个云端会话，文档没有写。
 - Anthropic 的文档写明订阅额度按「普通的个人使用」设计；拿它长期当 CI 算力算不算，文档没有说。

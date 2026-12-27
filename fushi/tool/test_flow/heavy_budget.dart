@@ -22,8 +22,27 @@
 // out under everyone. The booking reads only the holders' declared ceilings,
 // never the live free memory, so a busy desktop cannot stall it.
 
+import 'heavy_commands.dart';
+
 /// What kind of work a wrapped command is; decides its cost.
-enum HeavyKind { test, analyze, build, other }
+enum HeavyKind {
+  test,
+  analyze,
+  build,
+
+  /// cargo, cmake, ctest and the scripts that run them. It is started as
+  /// soon as it is asked for -- compiling side by side is what makes it fast,
+  /// and a caller may hold this checkout's worktree lock while it waits --
+  /// but it is booked, so that the tests and builds that do queue leave it
+  /// its memory (sched_policy.dart _slotBar).
+  native,
+
+  /// cargo in another repository that is registered here (heavy_commands.dart
+  /// kHeavyGuestRepos). Unlike [native] it queues: several agents review such
+  /// a repository at once, and each cargo takes every core.
+  guest,
+  other,
+}
 
 /// The limits of one heavy run.
 class HeavyNeed {
@@ -79,6 +98,10 @@ const int kLightSlotBase = 100;
 /// 32 GB machine's 20 GB budget; they still have to fit the budget next to
 /// the tests and builds).
 const int kLightSlotCount = 2;
+
+/// Native runs ([HeavyKind.native]) are numbered from here, above the light
+/// lanes. There is always a free number: they do not wait.
+const int kNativeSlotBase = 200;
 
 const HeavyNeed _test = HeavyNeed(
   kind: HeavyKind.test,
@@ -193,6 +216,24 @@ const HeavyNeed _build = HeavyNeed(
   capMb: 16384,
   worktreeExclusive: true,
 );
+// 4 GB is an estimate until its runs are measured (heavy_history.dart
+// heavyLocalBook); it only counts against what queues, a native run does not.
+// cargo locks its own target/, and nothing of it is in the app's build/.
+const HeavyNeed _native = HeavyNeed(
+  kind: HeavyKind.native,
+  capMb: 16384,
+  bookMb: 4096,
+  worktreeExclusive: false,
+  light: true,
+);
+// Its work tree is not this repository's: no lock is written there. cargo
+// keeps two runs of one target/ apart itself.
+const HeavyNeed _guest = HeavyNeed(
+  kind: HeavyKind.guest,
+  capMb: 16384,
+  bookMb: 8192,
+  worktreeExclusive: false,
+);
 const HeavyNeed _other = HeavyNeed(
   kind: HeavyKind.other,
   capMb: 16384,
@@ -204,8 +245,28 @@ HeavyNeed heavyNeedFor(HeavyKind kind) => switch (kind) {
   HeavyKind.test => _test,
   HeavyKind.analyze => _analyze,
   HeavyKind.build => _build,
+  HeavyKind.native => _native,
+  HeavyKind.guest => _guest,
   HeavyKind.other => _other,
 };
+
+/// What a gate script of another repository takes (heavy_commands.dart
+/// HeavyGuestRepo.scripts): it holds its place without queueing, and starts,
+/// times and caps its own commands.
+const HeavyNeed kHeavyGuestScriptNeed = HeavyNeed(
+  kind: HeavyKind.native,
+  capMb: 16384,
+  bookMb: 4096,
+  worktreeExclusive: false,
+  light: true,
+  capsItsOwnCommands: true,
+);
+
+/// How many runs of [HeavyKind.guest] this machine has going at once, on
+/// [cores] cores: each compiles on all of them. The memory budget and the
+/// regular slots hold them too; this keeps slots free for this repository's
+/// own work. A run that is over in seconds takes a light lane instead.
+int heavyGuestMost(int cores) => cores >= 16 ? 2 : 1;
 
 String _base(String path) {
   final String name = path.replaceAll(r'\', '/').split('/').last.toLowerCase();
@@ -220,33 +281,26 @@ HeavyNeed classifyHeavyCommand(List<String> argv) {
   final String exe = _base(argv.first);
   final List<String> rest = argv.skip(1).toList();
   final String? verb = rest
-      .where((String a) => !a.startsWith('-'))
+      .where((String a) => !a.startsWith('-') && !a.startsWith('+'))
       .firstOrNull
       ?.toLowerCase();
-  if (exe == 'flutter' || exe == 'dart' || exe == 'fvm') {
-    // `fvm flutter test` / `fvm dart analyze`: classify the inner tool.
-    if (exe == 'fvm' && rest.isNotEmpty) return classifyHeavyCommand(rest);
-    if (exe == 'dart') {
-      final HeavyNeed? leased = _leasedDartTool(rest);
-      if (leased != null) return leased;
-    }
-    switch (verb) {
-      case 'test':
-        return _test;
-      case 'analyze':
-        return _analyze;
-      case 'build':
-      case 'run':
-        return _build;
-    }
-    return _other;
+  // `fvm flutter test` / `fvm dart analyze`: classify the inner tool.
+  if (exe == 'fvm' && rest.isNotEmpty) return classifyHeavyCommand(rest);
+  if (exe == 'dart') {
+    final HeavyNeed? leased = _leasedDartTool(rest);
+    if (leased != null) return leased;
   }
-  if (exe == 'gradlew' || exe == 'gradle' || exe == 'xcodebuild') {
-    return _build;
+  for (final HeavyCommand c in kHeavyCommands) {
+    if (!c.exe.contains(exe)) continue;
+    if (!c.runs(verb)) continue;
+    if (c.firstArg != null && rest.firstOrNull != c.firstArg) continue;
+    return heavyNeedFor(c.kind);
   }
-  final String line = argv.join(' ').toLowerCase();
-  if (line.contains('run_windows_itest')) return _build;
-  return _other;
+  final ({String path, int args})? script = heavyScriptOperand(argv);
+  final HeavyKind? kind = script == null
+      ? null
+      : heavyScriptAt(script.path)?.kind;
+  return kind == null ? _other : heavyNeedFor(kind);
 }
 
 /// The kinds of step pre_push_check runs under a lease; each step books by

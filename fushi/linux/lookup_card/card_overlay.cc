@@ -63,6 +63,7 @@ const std::set<std::string>& DeferredHandlers() {
       "duplicateCheck",   "overwriteTargetNoteId", "updateEntry",
       "findMinedMatches", "openMinedNote",        "openInAnki",
       "swapMainDefinition",
+      "miningSchemeDecks",
       "srsTermStatus",    "srsTermStatusBatch", "kanjiStrokes",   "srsOpenCard",
       // review-gal-overlay-mine-fail: same list as the Windows router; Dart
       // answers queueOverwrite from the background-mine ledger.

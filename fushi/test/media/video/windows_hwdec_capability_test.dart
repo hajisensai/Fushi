@@ -138,7 +138,7 @@ void main() {
     });
 
     test('main() 在启动时装配显卡能力（resolvePlatformHwdec 读这份装配值）', () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = File('lib/app_main.dart').readAsStringSync();
       expect(main, contains('installWindowsHwdecCapability();'));
       final String config = File(
         'lib/src/media/video/video_mpv_config.dart',

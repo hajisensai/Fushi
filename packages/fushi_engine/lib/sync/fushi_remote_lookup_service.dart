@@ -216,6 +216,7 @@ abstract class FushiRemoteSourceNoteService {
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   });
 }
 

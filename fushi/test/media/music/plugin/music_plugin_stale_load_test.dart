@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_stale_load.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_stale_load.dart';
 
 /// 插件页「先给上次的、再换新的」：缓存先到先给、新结果随后经 onFresh 交回；新结果失败时保留
 /// 缓存并报告；没有缓存 / 缓存读失败时等新结果，新结果的失败照常抛出；新结果先到时不再用缓存。

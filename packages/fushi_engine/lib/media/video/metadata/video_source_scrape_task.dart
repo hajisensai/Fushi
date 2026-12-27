@@ -8,6 +8,7 @@ import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_batch_work.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_pending_note.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
@@ -389,12 +390,10 @@ typedef VideoSourceScrapeConfirmationCallback =
 /// 混来源合集在每个来源仍需各写自己的安全 sidecar，但在线识别和详情只做一次，
 /// 后续来源复用首个确定结果，避免来源覆盖顺序改变作品资料。
 class VideoSourceScrapeBatchContext {
-  final Map<String, VideoMetadataWork> resolvedWorks =
-      <String, VideoMetadataWork>{};
-
-  /// 与 [resolvedWorks] 同生命周期保存季集响应是否完整。非权威响应只能补写，
-  /// 不能让后续来源刮削误删前一轮已经持久化的完整季集骨架。
-  final Map<String, bool> authoritativeSeasonEpisodes = <String, bool>{};
+  /// 这一批认出来的作品，按 `VideoSourceScrapeWork.stableKey`：识别结果和联网取到的资料共用，
+  /// 各成员落在哪一集仍按各来源重算（[VideoScrapeBatchWork]）。
+  final Map<String, VideoScrapeBatchWork> works =
+      <String, VideoScrapeBatchWork>{};
 }
 
 class VideoSourceScrapeCancellationToken {

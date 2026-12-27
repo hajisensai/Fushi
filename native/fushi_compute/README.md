@@ -456,7 +456,7 @@ Fribb 全表（7.5 MB）+ 1 万份模糊 JSON，**0 处不一致**。冻结摘�
 
 | 符号 | 作用 |
 |---|---|
-| `ffc_parse_bencode_inspect_torrent(const u8*, usize, u8** out, usize* out_len) -> i32` | 严格校验 .torrent 的 bencode、算 info hash（v1 SHA-1 / v2 SHA-256，取 `info` 值的原始字节）、读 name 与文件清单；结果是定长头 + 16 字节文件记录 + UTF-16 池（布局见 `src/parse/bencode.rs`），`ffc_free_bytes` 释放 |
+| （cargo 特性 `torrent`，iOS 不编；绑定 `lib/torrent_metainfo.dart`）`ffc_parse_bencode_inspect_torrent(const u8*, usize, u8** out, usize* out_len) -> i32` | 严格校验 .torrent 的 bencode、算 info hash（v1 SHA-1 / v2 SHA-256，取 `info` 值的原始字节）、读 name 与文件清单；结果是定长头 + 16 字节文件记录 + UTF-16 池（布局见 `src/parse/bencode.rs`），`ffc_free_bytes` 释放 |
 | `ffc_parse_anki_matcher_new(const u16*, usize, const u64* offsets, usize count, Matcher** out) -> i32` / `ffc_parse_anki_matcher_free(Matcher*)` | 用一批媒体文件名（UTF-16 池 + `count + 1` 个偏移）建匹配器；Dart 侧挂 `NativeFinalizer` |
 | `ffc_parse_anki_names_in(Matcher*, const u16*, usize, const u64* text_offsets, usize, const u64* group_offsets, usize, u8** out, usize* out_len) -> i32` | 一次扫一批「组」（一组 = 一条笔记的全部字段），输出 u32：组起点表 + 命中的名字下标 |
 | `ffc_parse_anki_lower_utf16(u16*, usize) -> i32` | 原地按 Dart `toLowerCase` 折叠（口径自检用） |
@@ -587,7 +587,7 @@ Unicode 版本也比 Dart VM 的表新——Rust 1.96 下有 465 个码点 Dart 
 
 | 符号 | 作用 | 调用方 |
 |---|---|---|
-| `ffc_crypto_aacs_open / _decrypt_units / _close` | AACS 1 内容解密：求单元密钥 + CBC + 0x47 校验 + 清 CPI + 多 key 轮换重试，一次处理一批 6144 字节单元；遇坏即停，失败码分三类：-20 标为未加密却不是合法 TS（全零单元落这里，数据坏）、-21 哪个 key 都解不开且还没解开过加密单元（key 不符或首单元坏，分不清）、-23 哪个 key 都解不开但此前已解开过加密单元 / 单元含整扇区全零（数据坏，不是 key） | `fushi_engine/.../aacs_content_decoder.dart`（relay 每 32 单元一次） |
+| （`src/crypto/aacs.rs`，cargo 特性 `aacs`，iOS 不编；绑定 `lib/aacs.dart`）`ffc_crypto_aacs_open / _decrypt_units / _close` | AACS 1 内容解密：求单元密钥 + CBC + 0x47 校验 + 清 CPI + 多 key 轮换重试，一次处理一批 6144 字节单元；遇坏即停，失败码分三类：-20 标为未加密却不是合法 TS（全零单元落这里，数据坏）、-21 哪个 key 都解不开且还没解开过加密单元（key 不符或首单元坏，分不清）、-23 哪个 key 都解不开但此前已解开过加密单元 / 单元含整扇区全零（数据坏，不是 key） | `fushi_engine/.../aacs_content_decoder.dart`（relay 每 32 单元一次） |
 | `ffc_crypto_aes128_ecb_decrypt` | unit key 表解密 | 同上 `fromVolumeUniqueKey` |
 | `ffc_crypto_aes128_ecb_encrypt` | AES-128 ECB 加密（不填充） | AniDB UDP `ENCRYPT` 会话（`anidb_udp_file_client.dart` 的 `AnidbUdpCipher`） |
 | `ffc_crypto_aes_cbc_pkcs7_decrypt` | AES-128/192/256-CBC + PKCS7，原地 | HLS 分片（`anime_episode_downloader.dart`）、comico 根 URL |

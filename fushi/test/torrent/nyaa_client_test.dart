@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fushi_engine/media/torrent/anime_release_descriptor.dart';
-import 'package:fushi_engine/media/torrent/download_timeouts.dart';
+import 'package:fushi_engine/utils/net/download_timeouts.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 import 'package:fushi_engine/media/torrent/public_trackers.dart';
 

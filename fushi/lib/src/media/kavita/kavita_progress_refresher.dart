@@ -3,8 +3,8 @@
 /// 打开书时 [KavitaEpubSyncSession.attach] 才会拉服务器进度；在 Kavita 网页端改了
 /// 页码或标已读 / 未读后，首页「继续」卡与书架进度条在下次开书前一直显示旧值。
 /// 这里在两个界面出现 / 回前台时，对最近用过的若干本绑定书做一次**静默**对账：
-/// 拉服务器进度，用与打开时同一个决策（[decideKavitaEpubSync]），**只处理
-/// adoptServer**——写本地阅读位置并记同步戳；冲突 / 推本地 / 无需动作一律不碰，
+/// 拉服务器进度，用与打开时同一个决策（[resolveKavitaProgress]），**只处理
+/// adoptServer**（写本地阅读位置并记同步戳）与两侧同页（只记一致的页）；冲突 / 推本地一律不碰，
 /// 留给开书时的 attach（那里有冲突对话框与推送）。
 ///
 /// 采用写入由 [KavitaBookService.adoptServerProgress] 完成：在服务锁内按最新状态
@@ -27,7 +27,10 @@ import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
 import 'package:fushi/src/media/kavita/kavita_book_service.dart';
 import 'package:fushi/src/media/kavita/kavita_epub_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
+import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
+import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
+import 'package:fushi/src/media/remote_progress_ownership.dart';
 
 class KavitaProgressRefresher {
   KavitaProgressRefresher({
@@ -141,27 +144,30 @@ class KavitaProgressRefresher {
     KavitaBookBinding binding,
     KavitaApi api,
   ) async {
+    // 先登记再拉：拉取期间旧会话的推送若落地，以它为准。
+    final RemoteProgressOwnership ownership = RemoteProgressOwnership.join(
+      api,
+      binding.chapterId,
+    );
     // 网络在锁外：拉取可能要几秒，不能挡开书 / 删书那把锁。
-    final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
-      api.getProgress(binding.chapterId),
-      api
-          .getChapterInfo(binding.chapterId)
-          .then<Object?>(
-            (KavitaChapterInfo i) => i,
-            onError: (Object _) => null,
-          ),
-    ]).timeout(pullTimeout);
-    final KavitaProgress? remote = results[0] as KavitaProgress?;
-    final KavitaChapterInfo? info = results[1] as KavitaChapterInfo?;
+    final (
+      :KavitaProgress? remote,
+      :int? serverPages,
+    ) = await pullKavitaEpubProgress(
+      api,
+      ownership,
+      chapterId: binding.chapterId,
+      chapterCount: row.chapterCount,
+    ).timeout(pullTimeout);
     if (remote == null) return false;
-    if (info != null &&
-        info.pages > 0 &&
-        row.chapterCount > 0 &&
-        info.pages != row.chapterCount) {
+    if (isKavitaPageCountMismatch(
+      server: serverPages,
+      local: row.chapterCount,
+    )) {
       // 与开书时同一道安全检查：脊柱章数对不上时页号落不到对的章，整本不同步。
       // 开书时阅读器会提示用户；后台这里只留痕。
       debugPrint(
-        '[kavita-refresh] ${row.bookKey}: server lists ${info.pages} '
+        '[kavita-refresh] ${row.bookKey}: server lists $serverPages '
         'sections, local copy has ${row.chapterCount}; progress sync skipped',
       );
       return false;
@@ -171,7 +177,12 @@ class KavitaProgressRefresher {
       bookKey: row.bookKey,
       remote: remote,
       decide: (KavitaBookBinding fresh, ReaderPositionRow? local) =>
-          decideKavitaEpubSync(binding: fresh, remote: remote, local: local),
+          resolveKavitaProgress(
+            serverPage: remote.recordedPage,
+            localPage: local?.sectionIndex,
+            agreedPage: ownership.confirmedPage ?? fresh.lastPushedPage,
+            unansweredPages: ownership.unansweredPages,
+          ),
     );
   }
 }

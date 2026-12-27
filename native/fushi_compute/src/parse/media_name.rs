@@ -160,7 +160,8 @@ fn patterns() -> &'static Patterns {
             r"\s[-‐–—]\s*(\d{1,4})(?:[vV]\d{1,2})?(?:\s*(?:END|Fin|完))?(?=\s|$)",
         ),
         bare_trailing_episode: JsRegex::cs(r"(?:^|\s)(0\d{1,2}|\d{2})\s*$"),
-        cn_season: JsRegex::cs(r"第\s*([0-9零一二两三四五六七八九十]{1,3})\s*[季期]"),
+        // 「第2季度」是播出季度（归档目录 `2024年第2季度/`），不是第 2 季。
+        cn_season: JsRegex::cs(r"第\s*([0-9零一二两三四五六七八九十]{1,3})\s*(?:季(?!度)|期)"),
         ordinal_season: JsRegex::ci(r"(\d{1,2})\s*(?:st|nd|rd|th)\s*Season"),
         // 英文序数词季名（kg41f2PGdC / BUG-3816 遗留）：`Second Season` / `Season Two`。
         // 只在与 `Season` 直接相连的词组里认——裸 `Second` / `Two` 是标题常见词。
@@ -174,7 +175,7 @@ fn patterns() -> &'static Patterns {
         )),
         season_episode_block: JsRegex::ci(concat!(
             r"^(?:",
-            r"第\s*([0-9零一二两三四五六七八九十]{1,3})\s*[季期]",
+            r"第\s*([0-9零一二两三四五六七八九十]{1,3})\s*(?:季(?!度)|期)",
             r"|(\d{1,2})\s*(?:st|nd|rd|th)(?:\s*Season)?",
             r"|Season[\s._]*(\d{1,2})",
             r"|[Ss](\d{1,2})",
@@ -1179,6 +1180,13 @@ mod tests {
     #[test]
     fn all_patterns_compile() {
         let _ = patterns();
+    }
+
+    #[test]
+    fn broadcast_quarter_is_not_a_season() {
+        assert_eq!(parse_name(&w("2024年第2季度"), &env()).season, None);
+        assert_eq!(parse_name(&w("Show 第2季"), &env()).season, Some(2));
+        assert_eq!(parse_name(&w("Show 第二期"), &env()).season, Some(2));
     }
 
     #[test]

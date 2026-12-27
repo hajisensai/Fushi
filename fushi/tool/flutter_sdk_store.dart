@@ -12,6 +12,10 @@
 //   dart fushi/tool/flutter_sdk_store.dart check [--repo=<root>]
 //       diagnostic: exit 1 when the record is missing / stale
 //   dart fushi/tool/flutter_sdk_store.dart gc
+//   dart fushi/tool/flutter_sdk_store.dart android-engine --module=<abi>_<mode>
+//        [--repo=<root>] [--out=<maven repository>]
+//       puts one patched Android engine jar into a local Maven repository
+//       ([installAndroidEngineModule]); Gradle runs it
 //
 // Why (decision board design-flutter-sdk-per-patchset, after #4696): the old
 // ci/apply-flutter-sdk-patches.sh patched the one Flutter SDK every checkout
@@ -35,7 +39,13 @@
 //   * on Windows, the patched engine (ci/patches/flutter-engine/<version>/
 //     artifacts.json, downloaded and verified once into `<store>/engines/`)
 //     in place of the stock flutter_windows.dll.
-// It is built under a per-key lock and marked complete by [kEntryManifest],
+// The patched Android engine (ci/patches/flutter-engine/<version>/android/) is
+// not part of an entry: Gradle resolves libflutter.so as a Maven artifact, not
+// from bin/cache, and nine modules (~700 MB) are not worth a download in every
+// checkout that never builds an APK. It shares this store's verified, locked
+// downloads (`<store>/engines/<sha>`); fushi/android/gradle/
+// flutter_engine_patched.gradle asks for the one module a build resolves.
+// An entry is built under a per-key lock and marked complete by [kEntryManifest],
 // written last; an entry is never modified afterwards. A different patch set
 // is a different entry; the old one stays for the checkouts still using it.
 // The base SDK is never written (its git directory only gains the worktree's
@@ -130,10 +140,25 @@ Future<void> main(List<String> args) async {
         }
       case 'gc':
         gcStore(env);
+      case 'android-engine':
+        final String? module = _argValue(args, '--module');
+        if (module == null) {
+          throw FlutterSdkStoreException('android-engine needs --module=');
+        }
+        stdout.writeln(
+          await installAndroidEngineModule(
+            env,
+            module,
+            out:
+                _argValue(args, '--out') ??
+                '${env.repoRoot}/$kAndroidEngineRepo',
+          ),
+        );
       default:
         stderr.writeln(
           'usage: dart fushi/tool/flutter_sdk_store.dart '
-          'ensure|root|check|gc [--repo=<root>] [--base=<sdk root>]',
+          'ensure|root|check|gc|android-engine [--repo=<root>] '
+          '[--base=<sdk root>] [--module=<abi>_<mode>] [--out=<dir>]',
         );
         exitCode = 64;
     }
@@ -1390,38 +1415,54 @@ Future<void> _precacheWindows(FlutterSdkStoreEnv env, String entry) async {
 
 /// The published engine archive, downloaded, verified and extracted once into
 /// `<store>/engines/<sha>`; returns that directory.
-Future<String> _ensureEngine(
-  FlutterSdkStoreEnv env,
-  EngineOverlay overlay,
-) async {
-  final String id = overlay.sha256!.substring(0, 16);
+Future<String> _ensureEngine(FlutterSdkStoreEnv env, EngineOverlay overlay) =>
+    _ensureDownload(
+      env,
+      url: overlay.url!,
+      sha256: overlay.sha256!,
+      install: (File zip, String dir) => _unzip(env, zip, dir),
+    );
+
+/// The file at [url], downloaded, checked against [sha256] and handed to
+/// [install] once per machine; returns its directory, `<store>/engines/<sha>`.
+Future<String> _ensureDownload(
+  FlutterSdkStoreEnv env, {
+  required Uri url,
+  required String sha256,
+  required Future<void> Function(File download, String dir) install,
+}) async {
+  final String id = sha256.substring(0, 16);
   final String dir = '${env.store}/engines/$id';
   final File done = File('$dir/.complete');
   if (done.existsSync()) return dir;
   return _withLock(env, 'engine-$id', () async {
     if (done.existsSync()) return dir;
     if (Directory(dir).existsSync()) deleteTree(Directory(dir));
-    final File zip = File('${env.store}/engines/$id.zip.part');
-    zip.parent.createSync(recursive: true);
-    env.log('flutter_sdk_store: downloading ${overlay.url} ...');
-    await (env.fetchEngine ?? _download)(overlay.url!, zip);
-    final String actual = sha256Hex(zip.readAsBytesSync());
-    if (actual != overlay.sha256) {
-      zip.deleteSync();
+    final File download = File('${env.store}/engines/$id.part');
+    download.parent.createSync(recursive: true);
+    env.log('flutter_sdk_store: downloading $url ...');
+    await (env.fetchEngine ?? _download)(url, download);
+    final String actual = sha256Hex(download.readAsBytesSync());
+    if (actual != sha256) {
+      download.deleteSync();
       throw FlutterSdkStoreException(
-        'SHA-256 mismatch for ${overlay.url}: expected ${overlay.sha256}, '
-        'got $actual',
+        'SHA-256 mismatch for $url: expected $sha256, got $actual',
       );
     }
     Directory(dir).createSync(recursive: true);
-    await _unzip(env, zip, dir);
-    zip.deleteSync();
-    done.writeAsStringSync('${overlay.url}\n');
+    await install(download, dir);
+    if (download.existsSync()) download.deleteSync();
+    done.writeAsStringSync('$url\n');
     return dir;
   });
 }
 
 Future<void> _download(Uri url, File to) async {
+  if (url.isScheme('file')) {
+    // A locally built engine (`--steps manifest --base-url file://...`).
+    File.fromUri(url).copySync(to.path);
+    return;
+  }
   final HttpClient client = HttpClient()
     ..findProxy = HttpClient.findProxyFromEnvironment;
   try {
@@ -1458,6 +1499,138 @@ Future<void> _unzip(FlutterSdkStoreEnv env, File zip, String dir) async {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// The patched Android engine.
+
+/// Repo-relative Maven repository [installAndroidEngineModule] fills. Its name
+/// ends like the official one, so fushi/android/gradle/
+/// flutter_engine_repositories.gradle treats it as an engine repository.
+const String kAndroidEngineRepo =
+    '.dart_tool/fushi_flutter_engine/download.flutter.io';
+
+/// The published patched Android engine: one jar per ABI and mode, each what
+/// `io.flutter:<abi>_<mode>` is on download.flutter.io (libflutter.so alone;
+/// the Java embedding and gen_snapshot stay the official ones).
+class AndroidEngine {
+  AndroidEngine({
+    required this.engineVersion,
+    required this.patchVersion,
+    required this.baseUrl,
+    required this.modules,
+  });
+
+  final String engineVersion;
+  final String patchVersion;
+
+  /// Directory URL the jars are under, without a trailing slash.
+  final String baseUrl;
+
+  /// SHA-256 of each published module's jar. A module missing here has no
+  /// patched build: Gradle keeps the official one for it.
+  final Map<String, String> modules;
+
+  /// The Maven version of the patched modules. Never the official
+  /// `1.0.0-<engine>`: Gradle caches by coordinates, and a build must be able
+  /// to tell which engine it packaged.
+  String get mavenVersion => '1.0.0-$engineVersion-$patchVersion';
+}
+
+/// Reads the patched Android engine of [env]'s checkout, or null when none is
+/// published (ci/patches/flutter-engine/<version>/android/artifacts.json does
+/// not exist): Android builds then use the official engine.
+/// FUSHI_FLUTTER_ANDROID_ENGINE_ARTIFACTS names another artifacts.json, for
+/// engine work.
+AndroidEngine? readAndroidEngine(FlutterSdkStoreEnv env) {
+  final String? local =
+      env.environment['FUSHI_FLUTTER_ANDROID_ENGINE_ARTIFACTS'];
+  final String path;
+  if (local != null && local.isNotEmpty) {
+    path = local;
+  } else {
+    path =
+        '${env.repoRoot}/ci/patches/flutter-engine/'
+        '${pinnedFlutterVersion(env.repoRoot)}/android/artifacts.json';
+    if (!File(path).existsSync()) return null;
+  }
+  final Map<String, Object?> m = _readJson(path);
+  final Object? modules = m['modules'];
+  if (modules is! Map<String, Object?> || modules.isEmpty) {
+    throw FlutterSdkStoreException('$path has no "modules"');
+  }
+  return AndroidEngine(
+    engineVersion: _required(m, 'engineVersion', path),
+    patchVersion: _required(m, 'patchVersion', path),
+    baseUrl: _required(m, 'baseUrl', path),
+    modules: <String, String>{
+      for (final MapEntry<String, Object?> e in modules.entries)
+        e.key: switch (e.value) {
+          final Map<String, Object?> v => _required(
+            v,
+            'sha256',
+            '$path (${e.key})',
+          ).toLowerCase(),
+          _ => throw FlutterSdkStoreException('$path: ${e.key} is no object'),
+        },
+    },
+  );
+}
+
+/// Downloads (once per machine) and verifies the jar of [module] and installs
+/// it with its POM into the Maven repository [out]; returns its version.
+/// `<jar>.sha256` is written last: Gradle takes a jar whose sidecar holds the
+/// published checksum without running this again.
+Future<String> installAndroidEngineModule(
+  FlutterSdkStoreEnv env,
+  String module, {
+  required String out,
+}) async {
+  final AndroidEngine? engine = readAndroidEngine(env);
+  final String? sha256 = engine?.modules[module];
+  if (engine == null || sha256 == null) {
+    throw FlutterSdkStoreException(
+      'no patched Android engine is published for $module',
+    );
+  }
+  final String version = engine.mavenVersion;
+  final String stem = '$out/io/flutter/$module/$version/$module-$version';
+  final File sidecar = File('$stem.jar.sha256');
+  await _withStoreShared(env, () async {
+    final String dir = await _ensureDownload(
+      env,
+      url: Uri.parse('${engine.baseUrl}/$module.jar'),
+      sha256: sha256,
+      install: (File download, String dir) async {
+        download.renameSync('$dir/$module.jar');
+      },
+    );
+    if (sidecar.existsSync()) sidecar.deleteSync();
+    final File jar = File('$stem.jar');
+    final File part = File('$stem.jar.fushi-$pid.part');
+    part.parent.createSync(recursive: true);
+    if (part.existsSync()) part.deleteSync();
+    if (!hardLink('$dir/$module.jar', part.path)) {
+      File('$dir/$module.jar').copySync(part.path);
+    }
+    part.renameSync(jar.path);
+    _writeAtomic(File('$stem.pom'), _androidEnginePom(module, version));
+    _writeAtomic(sidecar, sha256);
+  });
+  env.log(
+    'flutter_sdk_store: installed patched Android engine $module $version',
+  );
+  return version;
+}
+
+String _androidEnginePom(String module, String version) =>
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<project xmlns="http://maven.apache.org/POM/4.0.0">\n'
+    '  <modelVersion>4.0.0</modelVersion>\n'
+    '  <groupId>io.flutter</groupId>\n'
+    '  <artifactId>$module</artifactId>\n'
+    '  <version>$version</version>\n'
+    '  <packaging>jar</packaging>\n'
+    '</project>\n';
 
 // ---------------------------------------------------------------------------
 // Locks, registration, housekeeping.

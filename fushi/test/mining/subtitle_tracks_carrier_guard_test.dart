@@ -94,4 +94,33 @@ void main() {
     // 豁免表不留死条目：对应构造点改好了 / 删了就把豁免一起删掉。
     expect(seenExempt, noSubtitleStream.keys.toSet());
   });
+
+  test('落卡上下文 / 转发载荷带了片段时间窗就必须表态 subtitleTimings', () {
+    final RegExp clipArg = RegExp(r'(?<![A-Za-z0-9_$])clipStartMs\s*:');
+    final RegExp timingsArg = RegExp(r'(?<![A-Za-z0-9_$])subtitleTimings\s*:');
+    final List<String> violations = <String>[];
+    int checked = 0;
+    for (final SourceFile file in dartSources()) {
+      for (final String carrier in <String>[
+        'AnkiMiningContext',
+        'ForwardedMinePayload',
+      ]) {
+        for (final RegExpMatch m in identifierCall(
+          carrier,
+          allowNamedConstructor: false,
+        ).allMatches(file.masked)) {
+          final String args = maskComments(
+            enclosingCall(file.text, m.end).text,
+          );
+          if (!clipArg.hasMatch(args)) continue;
+          checked++;
+          if (!timingsArg.hasMatch(args)) {
+            violations.add('${repoRelative(file)} $carrier(...)');
+          }
+        }
+      }
+    }
+    expect(checked, greaterThan(5));
+    expect(violations, isEmpty, reason: '漏传会让 {subtitle-timings} 静默变空');
+  });
 }

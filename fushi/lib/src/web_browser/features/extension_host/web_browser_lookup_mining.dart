@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show SubtitleCueTiming, SubtitleTrackTexts;
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 
 /// app 内浏览器里，扩展查词交给 app 查词弹窗后，弹窗制卡向页面要「立即出卡」素材的
@@ -76,6 +77,7 @@ ImmersionMinePayload? webBrowserLookupMinePayload({
     subtitleTracks: SubtitleTrackTexts.ofStored(
       primary: str(body['primarySubtitle']),
       secondary: str(body['secondarySubtitle']),
+      cues: SubtitleCueTiming.listFromJson(body['subtitleCues']),
     ),
     documentTitle: documentTitle,
     sourceUrl: sourceUrl,

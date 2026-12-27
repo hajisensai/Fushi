@@ -6,6 +6,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'test_entry.dart';
 
@@ -59,6 +60,33 @@ enum DistExeProbe {
   /// renders headless: installed is not enough, on a Mac reached over ssh
   /// without a graphical session it crashes at start (2026-11, wight-mac).
   headlessChrome,
+
+  /// A native program reads through a directory link (junction) this very
+  /// session made: a session that enforces Windows' RedirectionGuard makes
+  /// them and refuses to follow them (errno 448, BUG-5805).
+  dirLink,
+
+  /// CryptProtectData works for this account in this session: one logged in
+  /// over ssh with a key has no master key at hand.
+  dpapi,
+
+  /// This account may query WMI (Win32_Process): a standard account in a
+  /// network logon is denied it.
+  wmi;
+
+  /// What stands for the probe in a worker_slot.sh `exes` argument where
+  /// the program names of [onPath] stand. The ones added since `:chrome` are
+  /// names no program has: a slot.sh older than them looks for a command of
+  /// that name, finds none and reports the rest -- a new form it would refuse
+  /// together with the whole request, and the node would have no capability
+  /// at all.
+  String get wire => switch (this) {
+    DistExeProbe.onPath => '',
+    DistExeProbe.headlessChrome => ':chrome',
+    DistExeProbe.dirLink => '.dir-link',
+    DistExeProbe.dpapi => '.dpapi',
+    DistExeProbe.wmi => '.wmi',
+  };
 }
 
 /// Where a headless Chrome is looked for: the same list as the browser
@@ -74,16 +102,24 @@ const List<String> kDistChromeCandidates = <String>[
   '/usr/bin/chromium-browser',
 ];
 
-/// A program on the host that some tests start and not every worker has.
-/// A test file needs [capability] when its code starts the program (see
-/// [distHostExecutablesNeeded]); a node has it when its probe found it.
+/// Something of the host that some tests use and not every worker has: a
+/// program, or what the system lets the worker's session do (follow its own
+/// directory links, seal with DPAPI, ask WMI). A test file needs
+/// [capability] when its code uses it (see [distHostExecutablesStarted]); a
+/// node has it when its probe found it.
 class DistHostExecutable {
   const DistHostExecutable({
     required this.capability,
-    required this.programs,
+    this.programs = const <String>{},
     this.probe = DistExeProbe.onPath,
     this.helpers = const <String>{},
     this.markers = const <List<String>>[],
+    this.scriptText = const <String>{},
+    this.directOnly = false,
+    this.viaScripts = true,
+    this.onlyOn,
+    this.since = 0,
+    this.faults = const <String>[],
   });
 
   /// The capability (and test tag) name.
@@ -101,11 +137,53 @@ class DistHostExecutable {
   /// URI) that start the program for whoever imports them.
   final Set<String> helpers;
 
-  /// Other code that starts it by an indirect route, each a token sequence:
-  /// `'text'` is a string literal with that text, anything else a word or
+  /// Other code that uses it, each a token sequence: `'text'` is a string
+  /// literal with that text, `'*text*'` one containing it (in a file that
+  /// starts processes: a script handed to a shell), anything else a word or
   /// punctuation character.
   final List<List<String>> markers;
+
+  /// Text inside a string literal that uses it wherever the literal is run:
+  /// JavaScript a test hands to the plugin engine, in its own process, so
+  /// that no launch in the file gives it away.
+  final Set<String> scriptText;
+
+  /// Its name in a file that starts processes says nothing: only a launch
+  /// that names it first (`Process.run('x', ...)`) does. For a name that
+  /// stands beside others that would do (`['python3', 'python']`), or that
+  /// tests write as data -- the commands heavy.dart judges, a worker request
+  /// -- where asking for it would leave a suite pinned to macOS without a
+  /// node (no Mac here has cargo).
+  final bool directOnly;
+
+  /// A shell script that starts it makes the suite that runs the script need
+  /// it. Not cargo: tests name the build scripts, none runs one.
+  final bool viaScripts;
+
+  /// The one platform whose nodes can lack it: a node of any other has it
+  /// without being asked (a Mac follows its links), so a worker too old to be
+  /// asked is left out only where the question is open. Null: every node is
+  /// asked.
+  final DistPlatform? onlyOn;
+
+  /// The scheduler generation (sched_protocol.dart kSchedGeneration) that
+  /// first probes for it: an older daemon finds it on no node, so a client
+  /// does not ask it of one (sched_protocol.dart schedUnitsKnownTo).
+  final int since;
+
+  /// What a test's error says when the node lacked it after all (regular
+  /// expressions): the system's own words, which no test of ours writes
+  /// about its subject. A red batch whose every error says one is the
+  /// node's, once (sched_exes.dart SchedNodeFaultScan).
+  final List<String> faults;
+
+  /// Whether a node of [platform] has it without being asked.
+  bool impliedOn(DistPlatform platform) => onlyOn != null && onlyOn != platform;
 }
+
+/// The capability a whole native test suite asks for (sched_work.dart
+/// SchedNativeWork).
+const String kDistCargo = 'cargo';
 
 /// Every host executable a test may need. The class of tests this keeps
 /// right: a suite that starts one is sent only to nodes whose probe found
@@ -114,6 +192,12 @@ class DistHostExecutable {
 /// registry complete: every program a test starts by name is either here or
 /// in [kDistBaselinePrograms].
 const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
+  DistHostExecutable(
+    capability: kDistCargo,
+    programs: <String>{'cargo'},
+    directOnly: true,
+    viaScripts: false,
+  ),
   DistHostExecutable(
     capability: 'node',
     programs: <String>{'node', 'node.exe', 'nodejs'},
@@ -128,6 +212,24 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     capability: 'python',
     programs: <String>{'python', 'python3', 'python.exe'},
     helpers: <String>{'helpers/native_registry.dart'},
+  ),
+  // By that very name: Windows' installer has `python` only, and a script
+  // that says python3 does not try the other (BUG-6497, wight-win).
+  DistHostExecutable(
+    capability: 'python3',
+    programs: <String>{'python3'},
+    directOnly: true,
+    since: 69,
+  ),
+  // The suites that compile the app's Java sources: `java` is started from
+  // the same JDK, so the compiler alone tells whether it is there.
+  DistHostExecutable(
+    capability: 'jdk',
+    programs: <String>{'javac'},
+    viaScripts: false,
+    since: 72,
+    // A Mac's stand-in for the compiler it lacks.
+    faults: <String>[r'Unable to locate a Java Runtime'],
   ),
   DistHostExecutable(
     capability: 'dbus-daemon',
@@ -147,7 +249,68 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
       <String>['needsChrome', ':', 'true'],
     ],
   ),
+  DistHostExecutable(
+    capability: 'dir-links',
+    probe: DistExeProbe.dirLink,
+    onlyOn: DistPlatform.windows,
+    since: 69,
+    markers: <List<String>>[
+      <String>["'mklink'"],
+      <String>["'*mklink *'"],
+      <String>['Link', '('],
+      <String>['Link', '.', 'fromUri', '('],
+    ],
+    faults: <String>[
+      r'errno\s*[=:]?\s*448\b',
+      // The system's words alone, where the code reports them its own way.
+      '不受信任的装入点',
+      'untrusted mount point',
+    ],
+  ),
+  DistHostExecutable(
+    capability: 'dpapi',
+    probe: DistExeProbe.dpapi,
+    onlyOn: DistPlatform.windows,
+    since: 69,
+    markers: <List<String>>[
+      <String>['WindowsSecureStorageFile', '('],
+      <String>["'CryptProtectData'"],
+      // The plugin engine's vault seals its key with it when a plugin first
+      // stores a credential (native/fushi_music/src/plugin/vault.rs): called
+      // directly, or by the plugins a real engine runs.
+      <String>['MusicPluginNativeAsync', '.', 'vault', '('],
+      <String>['SharedTrackingPluginEngine', '('],
+    ],
+    scriptText: <String>{'fushi.credentials.set('},
+    faults: <String>[r'\bCryptProtectData failed\b', '系统拒绝保护凭据密钥'],
+  ),
+  DistHostExecutable(
+    capability: 'wmi',
+    probe: DistExeProbe.wmi,
+    onlyOn: DistPlatform.windows,
+    since: 69,
+    markers: <List<String>>[
+      <String>['processTable', '('],
+      <String>["'*Get-CimInstance *'"],
+    ],
+  ),
 ];
+
+/// What [unit] needs of the host ([needs], capabilities) that a node of
+/// [platform] with [has] lacks: the one place that knows a capability is
+/// implied off its own platform ([DistHostExecutable.onlyOn]).
+Set<String> distLacking(
+  Set<String> needs, {
+  required Set<String> has,
+  required DistPlatform platform,
+}) => <String>{
+  for (final String c in needs)
+    if (!has.contains(c) &&
+        !kDistHostExecutables.any(
+          (DistHostExecutable e) => e.capability == c && e.impliedOn(platform),
+        ))
+      c,
+};
 
 /// Programs tests start by name that every worker of the platform the test
 /// runs them on has (the toolchain and the OS's own tools): no capability.
@@ -249,6 +412,10 @@ class SuiteRequirement {
 /// cannot evaluate keeps the old rule for the platform checks in it
 /// (dist_platform_gate_guard_test.dart keeps those from appearing).
 ///
+/// A check that only spells a program's name or a PATH the host's way pins to
+/// nothing ([_hostSpellingChecks]), and neither does one that keeps something
+/// from running on the platform it names ([_idleSideChecks]).
+///
 /// Only code counts, never the text of a string or a comment (2026-11-30:
 /// sched_dist_job_test writes a fixture file containing a Linux test-on
 /// annotation and was pinned to Linux by it): the source is tokenized
@@ -258,7 +425,19 @@ class SuiteRequirement {
 /// (an interpolation inside a string is code). A test's own `testOn:` gates
 /// like a platform check: it pins to the Windows / macOS its selector
 /// admits when it does not admit every platform.
-SuiteRequirement scanSuiteRequirement(String source) {
+///
+/// [scripts]: what the repo's shell scripts need, by path in the repo
+/// ([distScriptCapabilities]): a suite that starts a shell and names one
+/// needs what the script needs, which its own code does not show (BUG-6497:
+/// update_manifest_publish_race_test, whose script calls python3).
+///
+/// [entries]: what the declarations it imports need, by name
+/// ([DistEntryScan.reachedFrom]): a suite that names one needs that too.
+SuiteRequirement scanSuiteRequirement(
+  String source, {
+  Map<String, Set<String>> scripts = const <String, Set<String>>{},
+  Map<String, Set<String>> entries = const <String, Set<String>>{},
+}) {
   final List<_Tok> toks = _dartTokens(source);
   final Set<DistPlatform> platforms = <DistPlatform>{};
   final List<_Gate> gates = _testGates(toks);
@@ -269,6 +448,10 @@ SuiteRequirement scanSuiteRequirement(String source) {
     // A check whose value is the same on every worker platform cannot tell
     // the platforms apart, so it pins to none of them (BUG-5917).
     ..._platformInvariantChecks(toks),
+    // Nor can one that only spells how this host names the same thing.
+    ..._hostSpellingChecks(toks),
+    // Nor one its platform does nothing under.
+    ..._idleSideChecks(toks),
   };
   for (int i = 0; i + 2 < toks.length; i++) {
     if (gated.contains(i)) continue;
@@ -348,7 +531,9 @@ SuiteRequirement scanSuiteRequirement(String source) {
       addTags(list);
     }
   }
-  capabilities.addAll(_hostExecutablesStarted(toks));
+  capabilities
+    ..addAll(_hostExecutablesStarted(toks, scripts: scripts))
+    ..addAll(_needsOfNames(toks, entries));
   return SuiteRequirement(
     platforms: platforms,
     capabilities: capabilities,
@@ -554,6 +739,183 @@ Set<int> _platformInvariantChecks(List<_Tok> toks) {
         out.addAll(words);
       }
       i = k > i ? k : i + 1;
+    }
+  }
+  return out;
+}
+
+/// The token indices (of the `Platform` word) of platform checks that only
+/// spell how the host names one and the same thing for a launch, so that the
+/// suite does and asserts the same on every platform:
+///
+/// - `runInShell: Platform.isWindows`;
+/// - `Platform.isWindows ? 'node.exe' : 'node'`, lists of such names and
+///   `'$sdk/bin/dart${Platform.isWindows ? '.exe' : ''}'`: every literal of
+///   both arms is the same program once `.exe` is taken off;
+/// - `Platform.isWindows ? ';' : ':'`, the separator of a PATH.
+///
+/// 2026-12-25: this file-name spelling alone tied some 120 suites that run
+/// popup.js / reader scripts in node to Windows, and a merge gate waited for
+/// the one machine that runs those. Anything else an arm holds (a path, an
+/// error code, a call, a matcher) is a difference in what is tested and pins
+/// as before; so does a choice written inside an `expect(...)`, which says
+/// what the code under test answers here.
+Set<int> _hostSpellingChecks(List<_Tok> toks) {
+  const Set<String> hosts = <String>{'isWindows', 'isMacOS', 'isLinux'};
+  bool check(int i) =>
+      i + 2 < toks.length &&
+      toks[i].isWord('Platform') &&
+      toks[i + 1].isPunct('.') &&
+      hosts.contains(toks[i + 2].text);
+
+  // The literals of the arm at [i] into [names], the checks it is itself
+  // chosen by into [used]; the index after it, or null for any other arm.
+  int? arm(int i, List<String> names, List<int> used) {
+    if (i >= toks.length) return null;
+    final int from = toks[i].isPunct('!') ? i + 1 : i;
+    if (check(from)) {
+      if (from + 3 >= toks.length || !toks[from + 3].isPunct('?')) return null;
+      final int? then = arm(from + 4, names, used);
+      if (then == null || then >= toks.length || !toks[then].isPunct(':')) {
+        return null;
+      }
+      used.add(from);
+      return arm(then + 1, names, used);
+    }
+    if (toks[i].string case final String one) {
+      names.add(one);
+      return i + 1;
+    }
+    int k = toks[i].isWord('const') ? i + 1 : i;
+    if (k + 2 < toks.length &&
+        toks[k].isPunct('<') &&
+        toks[k + 1].isWord('String') &&
+        toks[k + 2].isPunct('>')) {
+      k += 3;
+    }
+    if (k >= toks.length || !toks[k].isPunct('[')) return null;
+    for (k++; k < toks.length && !toks[k].isPunct(']'); k++) {
+      if (toks[k].string case final String one) {
+        names.add(one);
+      } else if (!toks[k].isPunct(',')) {
+        return null;
+      }
+    }
+    return k + 1;
+  }
+
+  bool sameThing(List<String> names) {
+    if (names.toSet().difference(const <String>{';', ':'}).isEmpty) {
+      return names.length == 2;
+    }
+    String program(String s) {
+      final String last = s.split(RegExp(r'[/\\]')).last;
+      return last.endsWith('.exe') ? last.substring(0, last.length - 4) : last;
+    }
+
+    return names.any((String s) => s.endsWith('.exe')) &&
+        names.map(program).toSet().length == 1;
+  }
+
+  // Inside the parentheses of an `expect(` of the same statement.
+  bool asserted(int i) {
+    int depth = 0;
+    for (int k = i - 1; k > 0; k--) {
+      final _Tok t = toks[k];
+      if (t.isPunct(')') || t.isPunct(']') || t.isPunct('}')) depth++;
+      if (t.isPunct('(') || t.isPunct('[') || t.isPunct('{')) {
+        if (depth > 0) {
+          depth--;
+        } else if (t.isPunct('(') && toks[k - 1].text.startsWith('expect')) {
+          return true;
+        }
+      }
+      if (depth == 0 && t.isPunct(';')) return false;
+    }
+    return false;
+  }
+
+  final Set<int> out = <int>{};
+  for (int i = 0; i < toks.length; i++) {
+    if (!check(i) || out.contains(i)) continue;
+    if (i > 1 &&
+        toks[i - 1].isPunct(':') &&
+        toks[i - 2].isWord('runInShell') &&
+        i + 3 < toks.length &&
+        (toks[i + 3].isPunct(',') || toks[i + 3].isPunct(')'))) {
+      out.add(i);
+      continue;
+    }
+    final int start = i > 0 && toks[i - 1].isPunct('!') ? i - 1 : i;
+    // The whole condition: not the tail of `a && Platform.isWindows ? ...`.
+    if (start > 0 &&
+        (toks[start - 1].isPunct('&') || toks[start - 1].isPunct('|'))) {
+      continue;
+    }
+    final List<String> names = <String>[];
+    final List<int> used = <int>[];
+    final int? end = arm(start, names, used);
+    if (end == null || !sameThing(names) || asserted(i)) continue;
+    // Both arms are the value itself, not the start of a longer expression.
+    if (end < toks.length &&
+        !(toks[end].punct && ',;)]}'.contains(toks[end].text))) {
+      continue;
+    }
+    out.addAll(used);
+  }
+  return out;
+}
+
+/// The token indices (of the `Platform` word) of platform checks that only
+/// keep something from running on the platform they name, so that a run there
+/// is the one that shows least:
+///
+/// - `if (!Platform.isWindows) ...` with no `else` and nothing in it that
+///   leaves (`return`, `throw`, ...): the others do the same and that on top;
+/// - `if (Platform.isWindows) return;`: the rest of the test is the others'.
+///
+/// 2026-12-25: a `chmod +x` or a file mode checked off Windows pinned the file
+/// to Windows, the one place where neither ran.
+Set<int> _idleSideChecks(List<_Tok> toks) {
+  const Set<String> leaves = <String>{
+    'return',
+    'break',
+    'continue',
+    'throw',
+    'rethrow',
+    'fail',
+    'markTestSkipped',
+  };
+  final Set<int> out = <int>{};
+  for (int i = 0; i + 6 < toks.length; i++) {
+    if (!toks[i].isWord('if') || !toks[i + 1].isPunct('(')) continue;
+    final bool not = toks[i + 2].isPunct('!');
+    final int at = not ? i + 3 : i + 2;
+    if (at + 4 >= toks.length ||
+        !_isPlatformCheck(toks, at) ||
+        !toks[at + 2].text.startsWith('is') ||
+        !toks[at + 3].isPunct(')')) {
+      continue;
+    }
+    final int from = at + 4;
+    final bool block = toks[from].isPunct('{');
+    final int end = block ? _closing(toks, from) : _valueEnd(toks, from);
+    if (end < 0 || end >= toks.length) continue;
+    // Past the `}` or the `;`; an element of a collection ends at its comma
+    // or bracket, and an `else` of one stands inside the value just read.
+    final int next = block || toks[end].isPunct(';') ? end + 1 : end;
+    if (next < toks.length && toks[next].isWord('else')) continue;
+    final List<_Tok> body = toks.sublist(block ? from + 1 : from, end);
+    if (not) {
+      if (!body.any(
+        (_Tok t) => t.isWord('else') || leaves.any((String w) => t.isWord(w)),
+      )) {
+        out.add(at);
+      }
+    } else if (body.isNotEmpty &&
+        body.first.isWord('return') &&
+        (body.length == 1 || body.length == 2 && body[1].isPunct(';'))) {
+      out.add(at);
     }
   }
   return out;
@@ -951,7 +1313,7 @@ class _SkipEval {
 /// of a Dart file starts: a program name of one as a string literal in a
 /// file that starts processes (`Process.start` / `run` / `runSync`), an
 /// import of one of its [DistHostExecutable.helpers], or one of its
-/// [DistHostExecutable.markers]. Only code counts, as in
+/// [DistHostExecutable.markers] or [DistHostExecutable.scriptText]. Only code counts, as in
 /// [scanSuiteRequirement] (which adds these to a suite's requirement): a
 /// name in a comment or inside a longer string does not.
 ///
@@ -1045,17 +1407,341 @@ bool _isLookupKey(List<_Tok> toks, int i) {
   return false;
 }
 
+/// The command words of a shell script line: after its start, a separator or
+/// a word that takes a command, past variable assignments.
+final RegExp _shellCommand = RegExp(
+  r'(?:^|[;|&(`{]|\b(?:then|do|else|elif|if|while|until|exec|env|nohup|xargs)\s|!\s)'
+  r'\s*(?:[A-Za-z_]\w*=[^\s(`]*\s+)*"?([\w.+/$-]+)"?(?=$|[\s;|&)<>`])',
+);
+
+/// A script [line] runs: `bash x.sh`, `source x.sh`, `. x.sh`.
+final RegExp _shellScript = RegExp(
+  r"""(?:\b(?:bash|sh|source)|^\s*\.)\s+["']?([^\s"';|&]*\.sh)\b""",
+);
+
+Set<String> _needsOfNames(List<_Tok> toks, Map<String, Set<String>> entries) =>
+    <String>{
+      if (entries.isNotEmpty)
+        for (final _Tok t in toks)
+          if (t.string == null && !t.punct) ...?entries[t.text],
+    };
+
+/// What the declarations a suite imports need of the host's session (the
+/// [DistHostExecutable.onlyOn] entries: follow a link it makes, seal with
+/// DPAPI, ask WMI), read from their own code: a suite that never writes the
+/// word needs it all the same when it calls a function that does (BUG-6861:
+/// openHeavyAnalyzeVia makes a junction; a refused vault swallowed by the code
+/// under test left no error to tell by).
+///
+/// Through the declarations of the suite's helpers (Dart under a `test/`)
+/// as far as they go; of anything else only what one file's declarations do
+/// themselves or through each other. Further would reach the whole app from
+/// any page and tie every widget test to the machines that have all three.
+class DistEntryScan {
+  /// [read]: a file's text by its path in the repo, null when there is none.
+  DistEntryScan(this._read);
+
+  final String? Function(String path) _read;
+  final Map<String, Map<String, Set<String>>> _of =
+      <String, Map<String, Set<String>>>{};
+
+  static final RegExp _import = RegExp(
+    r'''^\s*(import|export)\s+['"]([^'"]+\.dart)['"]''',
+    multiLine: true,
+  );
+
+  static const String _table = 'fushi/tool/test_flow/dist_plan.dart';
+
+  /// Nothing without one of these can need any (most of the repo).
+  static final RegExp _maybe = RegExp(
+    r'\bLink\b|mklink|CryptProtectData|WindowsSecureStorageFile|Win32_|'
+    r'processTable|credentials\.set|TrackingPluginEngine|MusicPluginNative',
+  );
+
+  /// The names the imports of [path] (in the repo) bring that need
+  /// something, and what.
+  Map<String, Set<String>> reachedFrom(String path, String source) =>
+      _reached(path, source, <String>{path});
+
+  Map<String, Set<String>> _reached(
+    String path,
+    String source,
+    Set<String> above, {
+    bool exportsOnly = false,
+  }) {
+    final Map<String, Set<String>> out = <String, Set<String>>{};
+    for (final RegExpMatch m in _import.allMatches(source)) {
+      if (exportsOnly && m[1] != 'export') continue;
+      final String? file = _resolve(path, m[2]!);
+      if (file == null || above.contains(file)) continue;
+      _declared(file, <String>{...above, file}).forEach((
+        String name,
+        Set<String> caps,
+      ) {
+        (out[name] ??= <String>{}).addAll(caps);
+      });
+    }
+    return out;
+  }
+
+  Map<String, Set<String>> _declared(String path, Set<String> above) {
+    final Map<String, Set<String>>? known = _of[path];
+    if (known != null) return known;
+    // This file names the words it looks for: data, not a use.
+    final String? source = path == _table ? null : _read(path);
+    if (source == null) return _of[path] = const <String, Set<String>>{};
+    final bool helper = path.startsWith('test/') || path.contains('/test/');
+    final Map<String, Set<String>> from = _reached(
+      path,
+      source,
+      above,
+      exportsOnly: !helper,
+    );
+    final Map<String, Set<String>> own = <String, Set<String>>{};
+    if (_maybe.hasMatch(source) || (helper && from.isNotEmpty)) {
+      final List<(String, List<_Tok>)> all = _declarations(_dartTokens(source));
+      for (final (String name, List<_Tok> toks) in all) {
+        final Set<String> caps = <String>{
+          ..._sessionNeeds(toks),
+          if (helper) ..._needsOfNames(toks, from),
+        };
+        if (caps.isNotEmpty) (own[name] ??= <String>{}).addAll(caps);
+      }
+      // Through each other, until nothing is added.
+      for (bool more = own.isNotEmpty; more;) {
+        more = false;
+        for (final (String name, List<_Tok> toks) in all) {
+          final Set<String> caps = _needsOfNames(toks, own);
+          final Set<String> has = own[name] ?? const <String>{};
+          if (caps.difference(has).isEmpty) continue;
+          own[name] = <String>{...has, ...caps};
+          more = true;
+        }
+      }
+    }
+    // What it exports is imported with it.
+    final Map<String, Set<String>> out = <String, Set<String>>{
+      if (!helper) ...from,
+      ...own,
+    };
+    // Below a helper that is imported back an answer is only as complete as
+    // what stood above it: kept when a suite itself imports the file.
+    return above.length == 2 || from.isEmpty ? _of[path] = out : out;
+  }
+
+  /// The file [uri], imported by [from], is in the repo; null for one that
+  /// is not ours.
+  static String? _resolve(String from, String uri) {
+    if (uri.startsWith('dart:')) return null;
+    if (uri.startsWith('package:')) {
+      final int slash = uri.indexOf('/');
+      if (slash < 0) return null;
+      final String package = uri.substring('package:'.length, slash);
+      final String rest = uri.substring(slash + 1);
+      if (package == 'fushi') return 'fushi/lib/$rest';
+      return package.startsWith('fushi_')
+          ? 'packages/$package/lib/$rest'
+          : null;
+    }
+    return Uri.parse(from).resolve(uri).path.replaceFirst(RegExp('^/'), '');
+  }
+}
+
+/// What the code of one declaration needs of the session. Not every `Link(`:
+/// reading or deleting one is no matter of following it, making one is.
+Set<String> _sessionNeeds(List<_Tok> toks) {
+  final Set<String> out = <String>{
+    for (final String c in _hostExecutablesStarted(toks))
+      if (c != 'dir-links' &&
+          kDistHostExecutables.any(
+            (DistHostExecutable e) => e.capability == c && e.onlyOn != null,
+          ))
+        c,
+  };
+  final Set<String> links = <String>{};
+  bool makes(int i) =>
+      i + 1 < toks.length &&
+      toks[i].isPunct('.') &&
+      (toks[i + 1].isWord('create') || toks[i + 1].isWord('createSync'));
+  for (int i = 0; i < toks.length; i++) {
+    if (toks[i].string case final String s
+        when s == 'mklink' || s.contains('mklink ')) {
+      out.add('dir-links');
+    }
+    if (links.contains(toks[i].text) && makes(i + 1)) out.add('dir-links');
+    if (!toks[i].isWord('Link') ||
+        i + 1 >= toks.length ||
+        !toks[i + 1].isPunct('(')) {
+      continue;
+    }
+    if (i > 1 && toks[i - 1].isPunct('=')) links.add(toks[i - 2].text);
+    int depth = 0;
+    for (int j = i + 1; j < toks.length; j++) {
+      if (toks[j].isPunct('(')) depth++;
+      if (toks[j].isPunct(')') && --depth == 0) {
+        if (makes(j + 1)) out.add('dir-links');
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/// The top-level declarations of a library: each one's name and tokens.
+List<(String, List<_Tok>)> _declarations(List<_Tok> toks) {
+  final List<(String, List<_Tok>)> out = <(String, List<_Tok>)>[];
+  int start = 0;
+  int depth = 0;
+  String? name;
+  for (int i = 0; i < toks.length; i++) {
+    final _Tok t = toks[i];
+    if (depth == 0 && name == null && i > start) {
+      final _Tok before = toks[i - 1];
+      final bool word = before.string == null && !before.punct;
+      if (word &&
+          const <String>{
+            'class',
+            'mixin',
+            'enum',
+            'extension',
+            'get',
+          }.contains(before.text) &&
+          t.string == null &&
+          !t.punct) {
+        if (t.text != 'class') name = t.text;
+      } else if ((t.isPunct('(') || t.isPunct('=') || t.isPunct('<')) &&
+          word &&
+          before.text != 'Function' &&
+          !(i > 1 && toks[i - 2].isPunct('@'))) {
+        // `Future<void> f(`: the name is the word before the parenthesis;
+        // before `<` only when the type parameters lead to one.
+        if (!t.isPunct('<') || _typeParametersOfFunction(toks, i)) {
+          name = before.text;
+        }
+      }
+    }
+    if (t.isPunct('(') || t.isPunct('[') || t.isPunct('{')) depth++;
+    if (t.isPunct(')') || t.isPunct(']') || t.isPunct('}')) depth--;
+    if (depth == 0 && (t.isPunct(';') || t.isPunct('}'))) {
+      if (name != null) out.add((name, toks.sublist(start, i + 1)));
+      start = i + 1;
+      name = null;
+    }
+  }
+  return out;
+}
+
+/// Whether the `<` at [i] opens the type parameters of a function: the
+/// matching `>` stands right before its `(`.
+bool _typeParametersOfFunction(List<_Tok> toks, int i) {
+  int depth = 0;
+  for (int j = i; j < toks.length; j++) {
+    if (toks[j].isPunct('<')) depth++;
+    if (toks[j].isPunct('>') && --depth == 0) {
+      return j + 1 < toks.length && toks[j + 1].isPunct('(');
+    }
+    if (toks[j].isPunct(';') || toks[j].isPunct('{')) return false;
+  }
+  return false;
+}
+
+/// The host executables ([kDistHostExecutables], by capability) each of
+/// [scripts] (shell source by path in the repo) cannot do without: what it
+/// starts by name, itself or through another of them it runs. A program it
+/// looks for first (`command -v x`, a call whose output it throws away) is
+/// one it copes without, and so are the scripts it runs after that.
+Map<String, Set<String>> distScriptCapabilities(Map<String, String> scripts) {
+  final Map<String, ({Set<String> starts, Set<String> looksFor})> commands =
+      <String, ({Set<String> starts, Set<String> looksFor})>{
+        for (final MapEntry<String, String> e in scripts.entries)
+          e.key: _shellCommands(e.value),
+      };
+  Set<String> programs(String path, Set<String> seen) => <String>{
+    if (seen.add(path))
+      for (final String c in commands[path]!.starts)
+        if (c.endsWith('.sh')) ...<String>{
+          if (_scriptNamed(c, scripts.keys) case final String other)
+            ...programs(other, seen).difference(commands[path]!.looksFor),
+        } else if (!commands[path]!.looksFor.contains(c))
+          c,
+  };
+  return <String, Set<String>>{
+    for (final String path in scripts.keys)
+      path: <String>{
+        for (final DistHostExecutable e in kDistHostExecutables)
+          if (e.viaScripts &&
+              programs(path, <String>{}).any(e.programs.contains))
+            e.capability,
+      },
+  };
+}
+
+/// What [source] starts -- programs by last path segment, scripts (`….sh`)
+/// as written -- and the programs it looks for with `command -v`.
+({Set<String> starts, Set<String> looksFor}) _shellCommands(String source) {
+  final Set<String> out = <String>{};
+  final Set<String> lookedFor = <String>{};
+  for (String line in const LineSplitter().convert(source)) {
+    line = line.replaceFirst(RegExp(r'(^|\s)#.*$'), '');
+    for (final RegExpMatch m in _shellScript.allMatches(line)) {
+      out.add(m.group(1)!);
+    }
+    for (final RegExpMatch m in RegExp(
+      r'\bcommand -v ([\w.+-]+)',
+    ).allMatches(line)) {
+      lookedFor.add(m.group(1)!);
+    }
+    if (RegExp(r'>\s*/dev/null\s+2>&1').hasMatch(line)) continue;
+    for (final RegExpMatch m in _shellCommand.allMatches(line)) {
+      out.add(m.group(1)!.split('/').last);
+    }
+  }
+  return (starts: out, looksFor: lookedFor);
+}
+
+/// The one of [paths] that [written] (a path as code writes it: from another
+/// directory, behind a variable) names, or null when none or several could
+/// be meant.
+String? _scriptNamed(String written, Iterable<String> paths) {
+  final List<String> parts = written.split(RegExp(r'[/\\]'));
+  final String tail = parts
+      .sublist(
+        1 +
+            parts.lastIndexWhere(
+              (String p) => p.isEmpty || p.startsWith('.') || p.contains(r'$'),
+              parts.length - 2,
+            ),
+      )
+      .join('/');
+  final List<String> hits = <String>[
+    for (final String p in paths)
+      if (p == tail || p.endsWith('/$tail')) p,
+  ];
+  return hits.length == 1 ? hits.single : null;
+}
+
 Set<String> _hostExecutablesStarted(
   List<_Tok> toks, {
   bool byNameOnly = false,
+  Map<String, Set<String>> scripts = const <String, Set<String>>{},
 }) {
   bool launches = false;
+  bool shell = false;
+  final Set<String> started = <String>{};
   final Set<String> strings = <String>{};
   final List<String> imports = <String>[];
   for (int i = 0; i < toks.length; i++) {
     final _Tok t = toks[i];
-    if (_isProcessLaunch(toks, i)) launches = true;
+    if (_isProcessLaunch(toks, i)) {
+      launches = true;
+      if (i + 4 < toks.length) started.add(toks[i + 4].string ?? '');
+    }
     final String? s = t.string;
+    if (s == 'sh' ||
+        s == 'bash' ||
+        (s == null && !t.punct && t.text.toLowerCase().contains('bash'))) {
+      shell = true;
+    }
     if (s != null && !_isLookupKey(toks, i)) strings.add(s);
     if ((t.isWord('import') || t.isWord('export')) &&
         i + 1 < toks.length &&
@@ -1069,7 +1755,10 @@ Set<String> _hostExecutablesStarted(
       for (int k = 0; k < marker.length && all; k++) {
         final String m = marker[k];
         final _Tok t = toks[i + k];
-        all = m.length >= 2 && m.startsWith("'") && m.endsWith("'")
+        all = m.length >= 4 && m.startsWith("'*") && m.endsWith("*'")
+            ? launches &&
+                  (t.string?.contains(m.substring(2, m.length - 2)) ?? false)
+            : m.length >= 2 && m.startsWith("'") && m.endsWith("'")
             ? t.string == m.substring(1, m.length - 1)
             : t.string == null && t.text == m;
       }
@@ -1080,11 +1769,17 @@ Set<String> _hostExecutablesStarted(
 
   return <String>{
     for (final DistHostExecutable e in kDistHostExecutables)
-      if ((launches && e.programs.any(strings.contains)) ||
+      if ((launches &&
+              e.programs.any((e.directOnly ? started : strings).contains)) ||
           (!byNameOnly &&
               (imports.any((String uri) => e.helpers.any(uri.endsWith)) ||
-                  e.markers.any(matches))))
+                  e.markers.any(matches) ||
+                  strings.any((String s) => e.scriptText.any(s.contains)))))
         e.capability,
+    // A script it hands to a shell; one it only reads needs nothing.
+    if (launches && shell && !byNameOnly)
+      for (final String s in strings)
+        if (s.endsWith('.sh')) ...?scripts[_scriptNamed(s, scripts.keys)],
   };
 }
 
@@ -1099,6 +1794,24 @@ Set<String> distSuiteLibraryTags(String source) => <String>{
       for (final _Tok t in args)
         if (t.string != null) t.string!,
 };
+
+/// `flutter test` / `dart test` options that select tests by name or tag.
+const Set<String> _kTestFilterOptions = <String>{
+  '--name',
+  '-n',
+  '--plain-name',
+  '--tags',
+  '-t',
+  '--exclude-tags',
+  '-x',
+};
+
+/// Whether [testArgs] select tests by name or tag, so a suite (and with it a
+/// batch) may legitimately run none of its tests.
+bool distTestFilterActive(List<String> testArgs) => testArgs.any((String a) {
+  final int eq = a.indexOf('=');
+  return _kTestFilterOptions.contains(eq < 0 ? a : a.substring(0, eq));
+});
 
 /// The tags `--exclude-tags` / `-x` in [testArgs] exclude (`a,b`, the
 /// option repeated, `--exclude-tags=a`). A value that is a boolean selector
@@ -1544,6 +2257,7 @@ class DistUnit {
     this.platform,
     this.capabilities = const <String>{},
     this.memHeavy = false,
+    this.guessed = false,
   });
 
   /// Suite path relative to `fushi/` (`test/...`).
@@ -1557,6 +2271,9 @@ class DistUnit {
   /// [SuiteRequirement.memHeavy].
   final bool memHeavy;
 
+  /// [weightMs] is an estimate, not the suite's own measured time.
+  final bool guessed;
+
   bool get pinned => platform != null || capabilities.isNotEmpty;
 
   bool eligibleFor(DistPlatform workerPlatform, Set<String> workerCaps) =>
@@ -1569,9 +2286,11 @@ class DistUnit {
   ].join('+');
 }
 
-/// Every placement of every suite in [weights] (path → CI-measured ms).
+/// Every placement of every suite in [weights] (path → CI-measured ms, or
+/// an estimate for those in [guessed]).
 List<DistUnit> distUnits({
   required Map<String, int> weights,
+  Set<String> guessed = const <String>{},
   required Map<String, SuiteRequirement> requirements,
 }) => <DistUnit>[
   for (final String path in weights.keys)
@@ -1586,6 +2305,7 @@ List<DistUnit> distUnits({
         platform: platform,
         capabilities: requirements[path]?.capabilities ?? const <String>{},
         memHeavy: requirements[path]?.memHeavy ?? false,
+        guessed: guessed.contains(path),
       ),
 ];
 
@@ -1706,23 +2426,33 @@ class DistSpeed {
 
   final double prior;
   double? _factor;
+  int _atMs = 0;
 
   bool get measured => _factor != null;
 
   double get factor => _factor ?? prior;
 
-  void record({
-    required int wallMs,
-    required int weightMs,
-    bool remoteTest = false,
-  }) {
-    // A short remote test pays a whole runner startup. A 1.6 s suite
-    // that took 67 s must not make the next full batch look 42x slower.
-    // Keep observing live work and timeouts; only omit this throughput sample.
-    if (remoteTest && weightMs < kDistMinBatchWall.inMilliseconds) return;
+  /// [factor] as it still holds at [nowMs]: without a new batch it goes half
+  /// of the way to [toward] in every [kDistSpeedHalfLife]. A machine that was
+  /// slow once is given small batches, and those are too short to be
+  /// measured by: it would be slow for ever.
+  double factorAt(int nowMs, {double? toward}) {
+    final double? f = _factor;
+    final double to = toward ?? prior;
+    if (f == null) return to;
+    final int age = nowMs - _atMs;
+    if (age <= 0) return f;
+    return to +
+        (f - to) * math.pow(0.5, age / kDistSpeedHalfLife.inMilliseconds);
+  }
+
+  /// Takes in a batch of [weightMs] that took [wallMs], over at [atMs]. Which batches say
+  /// something about a machine at all: sched_work.dart schedSpeedSampleMs.
+  void record({required int wallMs, required int weightMs, int atMs = 0}) {
     if (weightMs <= 0) return;
     final double ratio = wallMs / weightMs;
-    final double? previous = _factor;
+    final double? previous = _factor == null ? null : factorAt(atMs);
+    _atMs = atMs;
     _factor = previous == null
         ? ratio
         : kDistSpeedAlpha * ratio + (1 - kDistSpeedAlpha) * previous;
@@ -1745,6 +2475,9 @@ const Duration kDistCoverageProcessCost = Duration(minutes: 20);
 /// one at a time 7.5 min, the second in 2 s; two at once over 10 min). One
 /// at a time, only the first suite pays.
 const int kDistCoverageConcurrency = 1;
+
+/// How long a measured speed takes to lose half of its say ([DistSpeed]).
+const Duration kDistSpeedHalfLife = Duration(minutes: 30);
 
 /// Weight of the newest batch in [DistSpeed]'s moving average.
 const double kDistSpeedAlpha = 0.6;

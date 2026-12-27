@@ -351,8 +351,10 @@ class UpdateChecker {
       UpdateChannel channel,
     )?
     fetchReleases,
+    PlatformUpdater? platformUpdater,
   }) async {
-    final PlatformUpdater updater = updaterForCurrentPlatform();
+    final PlatformUpdater updater =
+        platformUpdater ?? updaterForCurrentPlatform();
     if (!updater.supportsUpdateCheck) return;
     // Flatpak：通道由已安装的 branch 决定（portal 只能更新它），覆盖设置。
     channel = updater.installedChannel ?? channel;
@@ -472,16 +474,19 @@ class UpdateChecker {
       // TODO-1197/1198 泛化到 macOS（Phase 3）：Windows 靠 Inno DeleteFile code5
       // 死循环，macOS 靠 zip 替换失败死循环，两者同策——同一目标版本上一轮握手没
       // 落地就退回手动确认，不再静默重下重启。各平台读各自的握手标记。
-      final bool autoInstallBackoff =
+      // 只有第三方镜像答了这次检查时同样退回手动确认：装哪一版是镜像说的，不能替用户装
+      // （BUG-6474）。
+      final bool installUnattended =
           canInstall &&
           autoInstall &&
-          await _shouldBackOffAutoInstall(updater, version);
+          asset!.metadataTrusted &&
+          !await _shouldBackOffAutoInstall(updater, version);
       if (!context.mounted) return;
       if (_notifyIfUpdateFlowActive(context, version)) return;
-      if (canInstall && autoInstall && !autoInstallBackoff) {
+      if (installUnattended) {
         _downloadAndInstall(
           context,
-          asset!,
+          asset,
           version,
           updater,
           customProxy: customProxy,
@@ -506,6 +511,8 @@ class UpdateChecker {
           _showFallbackDialog(context, version, releaseBody, landing, htmlUrl);
         }
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('UpdateChecker.check', e, stack);
       debugPrint('[Fushi] update check failed: $e');
@@ -520,6 +527,22 @@ class UpdateChecker {
       client?.close();
     }
   }
+
+  /// 测试缝：[scheduleCheck] 在测试 binding 下恒短路，这里直接跑一轮生产的 [_check]。
+  @visibleForTesting
+  static Future<void> checkForTest(
+    BuildContext context, {
+    required String currentVersion,
+    required bool autoInstall,
+    required PlatformUpdater updater,
+    required List<Map<String, dynamic>> releases,
+  }) => _check(
+    context,
+    currentVersion,
+    autoInstall: autoInstall,
+    platformUpdater: updater,
+    fetchReleases: (HttpClient _, UpdateChannel __) async => releases,
+  );
 
   /// **检查阶段中断入口（TODO-821）**：强断当前在途的更新检查（若有）。卡在「正在连接
   /// 更新源」时由调用方（如页面退出 / 生命周期）调用，立即 close(force: true) 断开在途
@@ -552,18 +575,27 @@ class UpdateChecker {
     }
   }
 
-  /// 多镜像回退的更新检查请求（BUG-277）。生成「直连 + 各 gh 代理前缀」候选列表
+  /// 多镜像回退的更新检查请求（BUG-277）。生成「直连 + 官网 + 各 gh 代理前缀」候选列表
   /// （[updateCheckUrls]），交给可注入核心 [fetchFirstSuccessfulBody] 逐个尝试：任一
   /// 返回 HTTP 200 即整体成功，单点不可达/超时自动回退下一个，全失败才返回 null。
   /// 每个候选带 [kUpdatePerAttemptTimeout] 整体超时，避免坏镜像拖垮整轮检查。
-  static Future<String?> _httpGetString(
+  ///
+  /// [directOnly] 只走直连：GitHub API 的响应没有签名，启用清单验签后只有直连的 TLS 能
+  /// 证明它没被改过。[accept] 逐候选把关（不收 = 这个候选失败，竞速继续），一个返回假
+  /// 内容的快镜像不会挡住其余候选。
+  static Future<UpdateCheckResponse?> _httpGetString(
     HttpClient client,
     String url, {
     Map<String, String> headers = const {},
+    bool directOnly = false,
+    bool Function(String body)? accept,
   }) {
     return fetchFirstSuccessfulBody(
-      updateCheckUrls(url),
-      fetch: (String u) => _fetchOne(client, u, headers),
+      directOnly ? <String>[url] : updateCheckUrls(url),
+      fetch: (String u) async {
+        final String? body = await _fetchOne(client, u, headers);
+        return body == null || (accept != null && !accept(body)) ? null : body;
+      },
       onFailure: (String host, Object? error) {
         // 网络类失败（连不上/超时/TLS 握手）记一条可读的 i18n 摘要、不带堆栈，
         // 让用户在日志里看到「连不上哪个源」而不被原始堆栈噪音淹没；其它异常
@@ -587,18 +619,20 @@ class UpdateChecker {
     );
   }
 
-  static Future<String?> _httpGetStringFromGitHubRepos(
+  static Future<UpdateCheckResponse?> _httpGetStringFromGitHubRepos(
     HttpClient client,
     String Function(String repo) urlForRepo, {
     Map<String, String> headers = const {},
+    bool directOnly = false,
   }) async {
     for (final String repo in kGitHubRepoFallbacks) {
-      final String? body = await _httpGetString(
+      final UpdateCheckResponse? response = await _httpGetString(
         client,
         urlForRepo(repo),
         headers: headers,
+        directOnly: directOnly,
       );
-      if (body != null) return body;
+      if (response != null) return response;
     }
     return null;
   }
@@ -612,6 +646,11 @@ class UpdateChecker {
   ) async {
     Future<String?> attempt() async {
       final HttpClientRequest request = await client.getUrl(Uri.parse(url));
+      // 官网的信任只到 fushi.moe 本身：它把请求转去别处（Worker 出错时会 302 到 GitHub）就算
+      // 没取到，不跟过去。
+      if (UpdateOrigin.of(url) == UpdateOrigin.official) {
+        request.followRedirects = false;
+      }
       for (final MapEntry<String, String> e in headers.entries) {
         request.headers.set(e.key, e.value);
       }
@@ -630,23 +669,51 @@ class UpdateChecker {
   /// 更高基版本，永不掉队。按 [channelsAdmittedBy] 把本通道接纳的每个轨道各拉一次
   /// （stable→[stable]；beta→[stable,beta]；debug→[stable,beta,debug]）并合并——上层
   /// [selectUpdateReleaseForCurrentPlatform] 会按「最新优先」排序后择一，对多轨并集透明。
+  ///
+  /// [publicKeys] 非空 = 已启用清单签名（BUG-6456）：清单必须验签通过；回退只走直连的
+  /// GitHub API；没有公布哈希的包去掉——下载仍可能经镜像，没有哈希就挡不住被换的包。
   static Future<List<Map<String, dynamic>>> _fetchReleasesForChannel(
     HttpClient client,
-    UpdateChannel channel,
-  ) async {
+    UpdateChannel channel, {
+    List<String> publicKeys = kUpdateManifestPublicKeys,
+  }) async {
     final List<Map<String, dynamic>> merged = <Map<String, dynamic>>[];
     for (final UpdateChannel track in channelsAdmittedBy(channel)) {
-      merged.addAll(await _fetchReleasesForExactChannel(client, track));
+      merged.addAll(
+        await _fetchReleasesForExactChannel(client, track, publicKeys),
+      );
     }
-    return merged;
+    if (publicKeys.isEmpty) return merged;
+    return <Map<String, dynamic>>[
+      for (final Map<String, dynamic> release in merged)
+        <String, dynamic>{
+          ...release,
+          'assets': <Map<String, dynamic>>[
+            for (final Map<String, dynamic> asset
+                in (release['assets'] as List<dynamic>? ?? <dynamic>[])
+                    .whereType<Map<String, dynamic>>())
+              if (UpdateAsset.fromReleaseAsset(asset).sha256Digest != null)
+                asset,
+          ],
+        },
+    ];
   }
+
+  @visibleForTesting
+  static Future<List<Map<String, dynamic>>> fetchReleasesForChannelForTest(
+    HttpClient client,
+    UpdateChannel channel, {
+    required List<String> publicKeys,
+  }) => _fetchReleasesForChannel(client, channel, publicKeys: publicKeys);
 
   /// 单一轨道 [channel] 的 release 拉取（BUG-846 前的既有逻辑原样保留，仅从
   /// [_fetchReleasesForChannel] 抽出以便按合集并集复用）。
   static Future<List<Map<String, dynamic>>> _fetchReleasesForExactChannel(
     HttpClient client,
     UpdateChannel channel,
+    List<String> publicKeys,
   ) async {
+    final bool signed = publicKeys.isNotEmpty;
     if (channel == UpdateChannel.stable) {
       // BUG-846「谁后用谁」：正式版**优先**读 `latest-stable.json` 镜像清单——它顶层带
       // `releaseSequence`（CI `merge_update_manifest.py` 写入），是客户端唯一能拿到正式版
@@ -654,11 +721,14 @@ class UpdateChecker {
       // 302 跳转 / API 直连（拿不到 seq，同基保守不 churn）。手动 GitHub Release 未发 manifest
       // 时自然走回退，fail-open。
       final Map<String, dynamic>? manifestRelease =
-          await _fetchChannelReleaseFromManifest(client, channel);
+          await _fetchChannelReleaseFromManifest(client, channel, publicKeys);
       if (manifestRelease != null) {
         return <Map<String, dynamic>>[manifestRelease];
       }
-      final Map<String, dynamic>? release = await _fetchStableRelease(client);
+      // 302 跳转只拿得到 tag，合成的包没有哈希，启用验签后不能用。
+      final Map<String, dynamic>? release = signed
+          ? await _fetchStableReleaseViaApi(client, directOnly: true)
+          : await _fetchStableRelease(client);
       return release == null
           ? const <Map<String, dynamic>>[]
           : <Map<String, dynamic>>[release];
@@ -672,25 +742,26 @@ class UpdateChecker {
     // assets/notes），两条路返回值都是「与 GitHub API 同构的 release map 列表」，对上层
     // [selectUpdateReleaseForCurrentPlatform] 完全透明——纯叠加，不破坏既有行为。
     final Map<String, dynamic>? manifestRelease =
-        await _fetchChannelReleaseFromManifest(client, channel);
+        await _fetchChannelReleaseFromManifest(client, channel, publicKeys);
     if (manifestRelease != null) {
       return <Map<String, dynamic>>[manifestRelease];
     }
 
-    final body = await _httpGetStringFromGitHubRepos(
+    final UpdateCheckResponse? response = await _httpGetStringFromGitHubRepos(
       client,
       (String repo) =>
           'https://api.github.com/repos/$repo/releases?per_page=20',
       headers: {'Accept': 'application/vnd.github+json'},
+      directOnly: signed,
     );
-    if (body == null) return const <Map<String, dynamic>>[];
-    final list = jsonDecode(body) as List<dynamic>;
-    return list
-        .whereType<Map<String, dynamic>>()
-        .where((Map<String, dynamic> release) {
-          return releaseMatchesUpdateChannel(release, channel);
-        })
-        .toList(growable: false);
+    if (response == null) return const <Map<String, dynamic>>[];
+    return <Map<String, dynamic>>[
+      for (final Map<String, dynamic> release
+          in (jsonDecode(response.body) as List<dynamic>)
+              .whereType<Map<String, dynamic>>())
+        if (releaseMatchesUpdateChannel(release, channel))
+          admitFetchedRelease(release, trusted: response.origin.trusted),
+    ];
   }
 
   /// beta/debug 镜像清单读取（TODO-705 方案 A）：取该通道的 `latest-<channel>.json`
@@ -701,21 +772,106 @@ class UpdateChecker {
   static Future<Map<String, dynamic>?> _fetchChannelReleaseFromManifest(
     HttpClient client,
     UpdateChannel channel,
+    List<String> publicKeys,
   ) async {
     for (final MapEntry<String, String> candidate in manifestUrlsForChannel(
       channel,
     ).entries) {
-      final String? body = await _httpGetString(client, candidate.value);
-      if (body == null) continue;
+      if (publicKeys.isNotEmpty) {
+        final Map<String, dynamic>? release = await _fetchSignedRelease(
+          client,
+          channel,
+          manifestUrl: candidate.value,
+          repo: candidate.key,
+          publicKeys: publicKeys,
+        );
+        if (release != null) return release;
+        continue;
+      }
+      final UpdateCheckResponse? response = await _httpGetString(
+        client,
+        candidate.value,
+      );
+      if (response == null) continue;
       final Map<String, dynamic>? release = buildReleaseFromManifest(
-        body,
+        response.body,
         repo: candidate.key,
       );
       if (release == null) continue;
       if (!releaseMatchesUpdateChannel(release, channel)) continue;
-      return release;
+      final Map<String, dynamic> admitted = admitFetchedRelease(
+        release,
+        trusted: response.origin.trusted,
+      );
+      // 地址全都不在本仓库的清单不可用，照「没拿到清单」走后面的回退。
+      if ((admitted['assets'] as List<dynamic>).isEmpty) continue;
+      return admitted;
     }
     return null;
+  }
+
+  /// 取一份签名清单并重建 release；没有候选给出可用的签名清单时返回 null。
+  ///
+  /// 通道匹配和重放下限在竞速里逐候选判，通道不对的清单不能抬高本通道的下限。
+  ///
+  /// 验签通过的内容出自发布方，从哪个镜像取来都一样，所以按可信放行（[admitFetchedRelease]）：
+  /// 自动安装、提权哈希、经镜像下载包都随之可用。
+  static Future<Map<String, dynamic>?> _fetchSignedRelease(
+    HttpClient client,
+    UpdateChannel channel, {
+    required String manifestUrl,
+    required String repo,
+    required List<String> publicKeys,
+  }) async {
+    ({Map<String, dynamic> release, int signedAtMs})? open(String envelope) {
+      final ({String body, int signedAtMs}) signed = openSignedUpdateManifest(
+        envelope,
+        publicKeys: publicKeys,
+      );
+      final int floor = signedManifestFloor(
+        updateManifestFloorReader(),
+        channel,
+      );
+      if (signed.signedAtMs < floor) return null;
+      final Map<String, dynamic>? release = buildReleaseFromManifest(
+        signed.body,
+        repo: repo,
+      );
+      if (release == null || !releaseMatchesUpdateChannel(release, channel)) {
+        return null;
+      }
+      final Map<String, dynamic> admitted = admitFetchedRelease(
+        release,
+        trusted: true,
+      );
+      if ((admitted['assets'] as List<dynamic>).isEmpty) return null;
+      return (release: admitted, signedAtMs: signed.signedAtMs);
+    }
+
+    final UpdateCheckResponse? response = await _httpGetString(
+      client,
+      signedManifestUrl(manifestUrl),
+      accept: (String body) => open(body) != null,
+    );
+    // 竞速期间另一轮检查可能抬高了下限，这里再判一次。
+    final ({Map<String, dynamic> release, int signedAtMs})? accepted =
+        response == null ? null : open(response.body);
+    if (accepted == null) return null;
+    final String stored = updateManifestFloorReader();
+    final String raised = raiseSignedManifestFloor(
+      stored,
+      channel,
+      accepted.signedAtMs,
+    );
+    if (raised != stored) {
+      try {
+        await updateManifestFloorWriter(raised);
+      } catch (e, stack) {
+        // 清单本身已验签，下限写不进去不该让人收不到更新。
+        ErrorLogService.instance.log('UpdateChecker.manifestFloor', e, stack);
+      }
+    }
+    return accepted.release;
   }
 
   /// stable 通道检查（TODO-404 根因修复）：**优先**走 `github.com/.../releases/latest`
@@ -737,7 +893,7 @@ class UpdateChecker {
         repo: redirect.repo,
       );
       if (releaseMatchesUpdateChannel(release, UpdateChannel.stable)) {
-        return release;
+        return admitFetchedRelease(release, trusted: redirect.origin.trusted);
       }
     }
     return _fetchStableReleaseViaApi(client);
@@ -745,20 +901,22 @@ class UpdateChecker {
 
   /// 原 `api.github.com/.../releases/latest` 直连路径（保留作 302 失败后的回退）。
   static Future<Map<String, dynamic>?> _fetchStableReleaseViaApi(
-    HttpClient client,
-  ) async {
-    final body = await _httpGetStringFromGitHubRepos(
+    HttpClient client, {
+    bool directOnly = false,
+  }) async {
+    final UpdateCheckResponse? response = await _httpGetStringFromGitHubRepos(
       client,
       (String repo) => 'https://api.github.com/repos/$repo/releases/latest',
       headers: {'Accept': 'application/vnd.github+json'},
+      directOnly: directOnly,
     );
-    if (body == null) return null;
+    if (response == null) return null;
     final Map<String, dynamic> release =
-        jsonDecode(body) as Map<String, dynamic>;
+        jsonDecode(response.body) as Map<String, dynamic>;
     if (!releaseMatchesUpdateChannel(release, UpdateChannel.stable)) {
       return null;
     }
-    return release;
+    return admitFetchedRelease(release, trusted: response.origin.trusted);
   }
 
   /// 逐候选（[updateCheckUrls]：直连优先 + 各 gh 代理前缀兜底）请求
@@ -771,7 +929,7 @@ class UpdateChecker {
     HttpClient client,
   ) async {
     for (final String repo in kGitHubRepoFallbacks) {
-      final String? tag = await fetchFirstSuccessfulBody(
+      final UpdateCheckResponse? tag = await fetchFirstSuccessfulBody(
         updateCheckUrls(stableReleasesLatestUrlForRepo(repo)),
         fetch: (String u) => _fetchRedirectTagOne(client, u),
         onFailure: (String host, Object? error) {
@@ -790,7 +948,13 @@ class UpdateChecker {
           debugPrint('[Fushi] update redirect-tag failed ($host): $error');
         },
       );
-      if (tag != null) return _StableRedirectTag(repo: repo, tag: tag);
+      if (tag != null) {
+        return _StableRedirectTag(
+          repo: repo,
+          tag: tag.body,
+          origin: tag.origin,
+        );
+      }
     }
     return null;
   }
@@ -1134,6 +1298,8 @@ class UpdateChecker {
           context,
         ).showSnackBar(FushiSnackBar(content: Text(t.update_cancelled)));
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'UpdateChecker.downloadAndInstall',
@@ -1218,6 +1384,7 @@ class UpdateChecker {
       // 计划里是最优偏好档，见 _updateSourcePreference）+ 所选来源是否根本不适用于本资产。
       final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(
         target.asset.url,
+        allowRelays: mayDownloadViaRelay(target.asset, updater),
       );
       final String? notice = updateDownloadSourceUnavailableNotice(plan);
       onSourceNotice?.call(notice);
@@ -1319,9 +1486,12 @@ class UpdateChecker {
         '[Fushi] download asset 404 (stale manifest?); re-resolving manifest',
       );
       final UpdateDownloadTarget? fresh = await reResolveAsset();
-      if (fresh == null || fresh.asset.url == target.asset.url) {
+      if (fresh == null ||
+          fresh.asset.url == target.asset.url ||
+          (target.asset.metadataTrusted && !fresh.asset.metadataTrusted)) {
         // 重取拿不到新 asset，或 URL 未变（asset 真被删且 manifest 尚未更新）——
-        // 无可重试的新目标，冒泡原始 404 走既有失败路径。
+        // 无可重试的新目标，冒泡原始 404 走既有失败路径。原来的包可信、重取只拿到镜像说的也算
+        // 拿不到：这条流可能是自动安装，不能中途换包（BUG-6474）。
         Error.throwWithStackTrace(error, stack);
       }
       debugPrint('[Fushi] retrying download with re-resolved asset url');
@@ -1362,6 +1532,8 @@ class UpdateChecker {
       final UpdateAsset? asset = selection?.asset;
       if (selection == null || asset == null) return null;
       return (version: selection.version, asset: asset);
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('UpdateChecker.reResolveAsset', e, stack);
       debugPrint('[Fushi] re-resolve download asset failed: $e');
@@ -1594,6 +1766,11 @@ const String kStableManifestUrl =
 const String kLegacyStableManifestUrl =
     'https://raw.githubusercontent.com/$kLegacyGitHubRepo/update-manifest/latest-stable$kFushiManifestSuffix.json';
 
+/// 已接受过的签名清单的签名时刻（防重放，[signedManifestFloor]），由 AppModel 接到偏好。
+String Function() updateManifestFloorReader = () => '';
+Future<void> Function(String value) updateManifestFloorWriter =
+    (String value) async {};
+
 /// CI 生成镜像清单时识别的 schema 版本（TODO-705）。客户端只认该版本；
 /// 未来结构不兼容的变更递增该号，旧客户端不识别则安全回退 API 直连。
 const int kUpdateManifestSchemaVersion = 1;
@@ -1631,7 +1808,7 @@ Map<String, String> manifestUrlsForChannel(UpdateChannel channel) {
 /// 一套特例分支（TODO-705 方案 A，与 [buildStableReleaseFromTag] 同范式）。
 ///
 /// manifest JSON 由 CI 生成，含：`schemaVersion`/`version`/`tag`/`prerelease`/`channel`/
-/// `notes`/`assets[{name, browser_download_url}]`。重建映射：
+/// `notes`/`assets[{name, browser_download_url, size, sha256}]`。重建映射：
 /// * `tag_name: <tag>`、`prerelease: <prerelease>`、`draft: false` —— 让通道匹配通过。
 /// * `body: <notes>` —— 从 manifest 恢复 release notes。
 /// * `assets`：每项保留 `name` + **`browser_download_url`**（[UpdateAsset.fromReleaseAsset]
@@ -1704,6 +1881,11 @@ Map<String, dynamic>? buildReleaseFromManifest(
       if (assetDbSchema is int) {
         asset['dbSchemaVersion'] = assetDbSchema;
       }
+      // 下载校验与 Windows 提权安装都靠这份哈希，丢了就等于没有校验（BUG-6455）。
+      // 格式由 UpdateAsset.fromReleaseAsset 统一规范化。
+      for (final String key in const <String>['size', 'sha256']) {
+        if (entry[key] != null) asset[key] = entry[key];
+      }
       assets.add(asset);
     }
   }
@@ -1722,11 +1904,83 @@ Map<String, dynamic>? buildReleaseFromManifest(
   };
 }
 
+/// [url] 是否是本仓库（含改名前的仓名）某个 release 上名为 [name] 的资产的 GitHub 直链。
+@visibleForTesting
+bool isOwnReleaseAssetUrl(String name, String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host != 'github.com' ||
+      uri.port != 443 ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment) {
+    return false;
+  }
+  final List<String> segments = uri.pathSegments;
+  return segments.length == 6 &&
+      kGitHubRepoFallbacks.contains(
+        '${segments[0]}/${segments[1]}'.toLowerCase(),
+      ) &&
+      segments[2] == 'releases' &&
+      segments[3] == 'download' &&
+      segments[4].isNotEmpty &&
+      !segments[4].contains('/') &&
+      segments[5] == name;
+}
+
+/// 拉到的 release 进入选包之前的唯一关口，清单 / GitHub API / 302 三条来源都经它：
+///
+/// * 丢掉下载地址不在本仓库 release 上的资产，发布页地址同样只认本仓库——这些字段来自网络，
+///   决定用户装什么、打开哪个网页；
+/// * 给每个资产盖上来源印记（[kAssetMetadataTrustedKey]）。[trusted] = 响应的来源可信
+///   （[UpdateOrigin.trusted]），或清单已验签；第三方镜像转述的为 false，此后只提示、不自动安装，见 [UpdateAsset.metadataTrusted]
+///   的各个读取处。漏经本关口的 release 没有印记，按不可信处理。
+@visibleForTesting
+Map<String, dynamic> admitFetchedRelease(
+  Map<String, dynamic> release, {
+  required bool trusted,
+}) {
+  final Object? page = release['html_url'];
+  return <String, dynamic>{
+    ...release,
+    'html_url': page is String && _isOwnReleasePageUrl(page)
+        ? page
+        : '$_kStableReleasesHtmlUrl/tag/${release['tag_name']}',
+    'assets': <Map<String, dynamic>>[
+      for (final Map<String, dynamic> asset
+          in (release['assets'] as List<dynamic>? ?? const <dynamic>[])
+              .whereType<Map<String, dynamic>>())
+        if ((asset['name'], asset['browser_download_url']) case (
+          final String name,
+          final String url,
+        ) when isOwnReleaseAssetUrl(name, url))
+          <String, dynamic>{...asset, kAssetMetadataTrustedKey: trusted},
+    ],
+  };
+}
+
+bool _isOwnReleasePageUrl(String url) => kGitHubRepoFallbacks.any(
+  (String repo) =>
+      url.toLowerCase().startsWith('https://github.com/$repo/releases/'),
+);
+
+/// [asset] 能否经第三方镜像下载：手里有可信哈希，或系统安装时自己验签。
+@visibleForTesting
+bool mayDownloadViaRelay(UpdateAsset asset, PlatformUpdater updater) =>
+    (asset.metadataTrusted && asset.sha256Digest != null) ||
+    updater.systemVerifiesPackage;
+
 class _StableRedirectTag {
-  const _StableRedirectTag({required this.repo, required this.tag});
+  const _StableRedirectTag({
+    required this.repo,
+    required this.tag,
+    required this.origin,
+  });
 
   final String repo;
   final String tag;
+  final UpdateOrigin origin;
 }
 
 @visibleForTesting
@@ -1870,14 +2124,17 @@ Future<List<Map<String, dynamic>>> fetchAllGitHubReleases({
     ..connectionTimeout = const Duration(seconds: 10);
   try {
     await applyAppProxy(client, userProxy: customProxy);
-    final String? body = await UpdateChecker._httpGetStringFromGitHubRepos(
-      client,
-      (String repo) =>
-          'https://api.github.com/repos/$repo/releases?per_page=$perPage',
-      headers: const <String, String>{'Accept': 'application/vnd.github+json'},
-    );
-    if (body == null) return const <Map<String, dynamic>>[];
-    return parseGitHubReleasesResponse(body);
+    final UpdateCheckResponse? response =
+        await UpdateChecker._httpGetStringFromGitHubRepos(
+          client,
+          (String repo) =>
+              'https://api.github.com/repos/$repo/releases?per_page=$perPage',
+          headers: const <String, String>{
+            'Accept': 'application/vnd.github+json',
+          },
+        );
+    if (response == null) return const <Map<String, dynamic>>[];
+    return parseGitHubReleasesResponse(response.body);
   } catch (e, stack) {
     ErrorLogService.instance.log('fetchAllGitHubReleases', e, stack);
     return const <Map<String, dynamic>>[];
@@ -1894,7 +2151,7 @@ Future<String?> fetchDebugPulseBody({String customProxy = ''}) async {
     ..connectionTimeout = const Duration(seconds: 10);
   try {
     await applyAppProxy(client, userProxy: customProxy);
-    return await UpdateChecker._httpGetString(client, kDebugPulseUrl);
+    return (await UpdateChecker._httpGetString(client, kDebugPulseUrl))?.body;
   } catch (e, stack) {
     ErrorLogService.instance.log('fetchDebugPulseBody', e, stack);
     return null;

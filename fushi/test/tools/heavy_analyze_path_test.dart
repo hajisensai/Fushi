@@ -210,6 +210,10 @@ void main(List<String> a) {
         return;
       }
       expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      if ('${r.stdout}'.contains('via: none')) {
+        // The system's own words stay: what tells a node that lacks it.
+        expect('${r.stdout}', contains('errno = 448'));
+      }
       if ('${r.stdout}'.contains('via: junction')) {
         // An elevated token makes trusted junctions: nothing to refuse.
         markTestSkipped('junctions made by this (admin) token are trusted');

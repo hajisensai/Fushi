@@ -473,6 +473,8 @@ class _FontSpecimenCardState extends State<FontSpecimenCard> {
       icon: FushiIcons.more,
       tooltip: t.font_library_details,
       size: 20,
+      // 重排模式下长按归拖拽（见 [FontSpecimenCard.allowLongPressMenu]）。
+      opensMenu: widget.allowLongPressMenu,
       onTap: _openMenuFromButton,
     );
 

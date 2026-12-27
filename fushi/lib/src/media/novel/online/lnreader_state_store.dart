@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 
 /// LNReader 状态三张表（`lnreader_stores` / `lnreader_plugins` /
@@ -61,7 +62,7 @@ class LnReaderStateStore {
   }
 
   /// 插件的 `@libs/storage`：存储键 → 值。值解不开的键跳过（不会出现：写入的
-  /// 都是 `jsonEncode` 的结果——[replaceStorage] 当场编码，[importLegacy] 写读
+  /// 都是 `jsonEncode` 的结果——[replaceStorage] 当场编码，[importLnReaderLegacySnapshot] 写读
   /// 旧文件时编码好的文本）。
   Future<Map<String, Object?>> readStorage(String pluginId) async {
     final List<LnreaderPluginStorageRow> rows =
@@ -181,8 +182,8 @@ class LnReaderStateStore {
     await _db
         .into(_db.lnreaderPlugins)
         .insert(
-          _pluginCompanion(
-            LnReaderInstalledPlugin.fromRepo(
+          lnReaderPluginCompanion(
+            lnReaderInstalledFromRepo(
               metadata,
               sortOrder: await _nextPluginOrder(),
               installedAt: installedAt,
@@ -266,24 +267,6 @@ class LnReaderStateStore {
     return current == null ? 0 : current + 1;
   }
 
-  static LnreaderPluginsCompanion _pluginCompanion(
-    LnReaderInstalledPlugin plugin,
-  ) => LnreaderPluginsCompanion.insert(
-    pluginId: plugin.id,
-    name: plugin.name,
-    site: plugin.site,
-    lang: plugin.lang,
-    version: plugin.version,
-    url: plugin.url,
-    iconUrl: plugin.iconUrl,
-    storeUrl: plugin.storeUrl,
-    enabled: plugin.enabled,
-    pinned: plugin.pinned,
-    sortOrder: plugin.sortOrder,
-    installedAt: plugin.installedAt,
-    mergeLineBreaks: Value<bool>(plugin.mergeLineBreaks),
-  );
-
   // ── 插件存储 ─────────────────────────────────────────────────────────
 
   /// 插件交来的是整份存储快照：一个事务删掉旧行、写入新行。
@@ -293,7 +276,7 @@ class LnReaderStateStore {
     required int updatedAt,
   }) => _db.transaction(() async {
     await clearStorage(pluginId);
-    await _insertStorage(pluginId, <String, String>{
+    await insertLnReaderPluginStorage(_db, pluginId, <String, String>{
       for (final MapEntry<String, Object?> entry in data.entries)
         entry.key: jsonEncode(entry.value),
     }, updatedAt: updatedAt);
@@ -304,60 +287,6 @@ class LnReaderStateStore {
             ($LnreaderPluginStorageTable t) => t.pluginId.equals(pluginId),
           ))
           .go();
-
-  /// [valueJsonByKey]：存储键 → 已编码好的值 JSON 文本。
-  Future<void> _insertStorage(
-    String pluginId,
-    Map<String, String> valueJsonByKey, {
-    required int updatedAt,
-    InsertMode mode = InsertMode.insert,
-  }) => _db.batch((Batch batch) {
-    batch.insertAll(_db.lnreaderPluginStorage, <LnreaderPluginStorageCompanion>[
-      for (final MapEntry<String, String> entry in valueJsonByKey.entries)
-        LnreaderPluginStorageCompanion.insert(
-          pluginId: pluginId,
-          storageKey: entry.key,
-          valueJson: entry.value,
-          updatedAt: updatedAt,
-        ),
-    ], mode: mode);
-  });
-
-  // ── v182 导入 ────────────────────────────────────────────────────────
-
-  /// 把旧文件快照写进三张表。调用方（宿主步骤 `m2/lnreader_import`）负责把它和
-  /// 账本行放在同一个事务里。已有的行不覆盖（`INSERT OR IGNORE`）：步骤只在账本
-  /// 没记完成时跑，而写入口在导入完成前一律被拒，正常不会有已有行。存储表没有
-  /// 外键，已卸载插件保留下来的存储照常导入。
-  Future<void> importLegacy(
-    LnReaderLegacySnapshot snapshot, {
-    required int importedAt,
-  }) async {
-    await _db.batch((Batch batch) {
-      batch.insertAll(_db.lnreaderStores, <LnreaderStoresCompanion>[
-        for (int i = 0; i < snapshot.stores.length; i++)
-          LnreaderStoresCompanion.insert(
-            indexUrl: snapshot.stores[i].indexUrl,
-            name: snapshot.stores[i].name,
-            sortOrder: i,
-            addedAt: importedAt,
-          ),
-      ], mode: InsertMode.insertOrIgnore);
-      batch.insertAll(_db.lnreaderPlugins, <LnreaderPluginsCompanion>[
-        for (final LnReaderInstalledPlugin plugin in snapshot.plugins)
-          _pluginCompanion(plugin),
-      ], mode: InsertMode.insertOrIgnore);
-    });
-    for (final MapEntry<String, Map<String, String>> entry
-        in snapshot.storage.entries) {
-      await _insertStorage(
-        entry.key,
-        entry.value,
-        updatedAt: importedAt,
-        mode: InsertMode.insertOrIgnore,
-      );
-    }
-  }
 }
 
 /// 已装插件的唯一顺序：置顶在前，其余按 `sortOrder`，再按名字（[String.compareTo]，

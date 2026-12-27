@@ -52,3 +52,18 @@ void fushiLiftHaptic(BuildContext context) {
       break;
   }
 }
+
+/// 按住按钮把菜单拉开的触感：手指还按着、菜单已经展开，用比 [fushiLiftHaptic]
+/// 重一档的一下告诉用户「现在可以滑去选了」。平台门同上。
+void fushiMenuOpenHaptic(BuildContext context) {
+  switch (Theme.of(context).platform) {
+    case TargetPlatform.android:
+    case TargetPlatform.iOS:
+      HapticFeedback.mediumImpact();
+    case TargetPlatform.fuchsia:
+    case TargetPlatform.linux:
+    case TargetPlatform.macOS:
+    case TargetPlatform.windows:
+      break;
+  }
+}

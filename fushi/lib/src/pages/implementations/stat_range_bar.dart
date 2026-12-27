@@ -493,14 +493,15 @@ Widget buildStatRangeSummary(
   final int avgMs = activeDays == 0 ? 0 : ms ~/ activeDays;
   final FushiDesignTokens tokens = FushiDesignTokens.of(context);
   final ColorScheme scheme = Theme.of(context).colorScheme;
-  final List<(String, String)> cells = <(String, String)>[
+  final List<(String, String, String?)> cells = <(String, String, String?)>[
     // 字数打头（群反馈 2026-10-07「应该把字数排在最前面」）：阅读量是这张卡
     // 最常被看的数，时长紧随其后。
-    (t.stat_metric_chars, formatStatChars(chars)),
-    (t.stat_metric_time, formatStatTime(ms)),
-    (t.stat_range_active_days, t.stat_format_days(n: activeDays)),
-    (t.stat_daily_average, formatStatTime(avgMs)),
-    for (final StatSummaryLine l in extraLines) (l.label ?? '', l.value),
+    (t.stat_metric_chars, formatStatChars(chars), null),
+    (t.stat_metric_time, formatStatTime(ms), null),
+    (t.stat_range_active_days, t.stat_format_days(n: activeDays), null),
+    (t.stat_daily_average, formatStatTime(avgMs), null),
+    for (final StatSummaryLine l in extraLines)
+      (l.label ?? '', l.value, l.note),
   ];
   // 2026-10 统计中心重设计：区块卡外框（[StatSectionCard]），区间进副标题。
   return StatSectionCard(
@@ -517,7 +518,7 @@ Widget buildStatRangeSummary(
           spacing: gap,
           runSpacing: tokens.spacing.gap,
           children: <Widget>[
-            for (final (String label, String value) in cells)
+            for (final (String label, String value, String? note) in cells)
               SizedBox(
                 width: cellWidth,
                 child: Column(
@@ -542,6 +543,14 @@ Widget buildStatRangeSummary(
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
+                    // 口径说明不截断：截掉的正是用来对账的数，窄格里换行。
+                    if (note != null)
+                      Text(
+                        note,
+                        style: tokens.type.metadata.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
                   ],
                 ),
               ),

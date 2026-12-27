@@ -1,6 +1,9 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 源码守卫：客户端互联视频合集连播的关键接线，防后续重构悄悄回退成「远端只认
 /// host 下发的 episodes」（Phase 3 合集成员各自独立行、host 不填 episodes → 无列表无连播）。
@@ -43,22 +46,48 @@ void main() {
       true,
       reason: '_initRemote 按手里的远端后端起播',
     );
+    final DartSource videoAst = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
+    final FunctionBody initBody = videoAst.body('_initRemote');
     // 合集模式下用成员建 _episodes（每成员一个 _PlaylistEpisodeRef）。
-    final int membersLoop = flat.indexOf('for(finalRemoteVideoInfominmembers)');
-    expect(membersLoop, isNonNegative, reason: '合集模式应遍历成员建剧集列表');
+    final List<ForElement> membersLoops = <ForElement>[
+      for (final ForElement loop in nodesOf<ForElement>(initBody))
+        if (loop.forLoopParts case ForEachPartsWithDeclaration(
+          iterable: final Expression iterable,
+        ) when sameCode(iterable.toSource(), 'members'))
+          loop,
+    ];
+    expect(membersLoops, isNotEmpty, reason: '合集模式应遍历成员建剧集列表');
+    final ForElement membersLoop = membersLoops.first;
+    final ForEachPartsWithDeclaration loopParts =
+        membersLoop.forLoopParts as ForEachPartsWithDeclaration;
+    final String memberVar = loopParts.loopVariable.name.lexeme;
     // BUG-5084：远端成员的剧集面板分栏用 host 下发的生效分栏（host 的手动分栏 /
     // 手动季集指定 / 父目录季号），不留空让面板按标题现场派生。
-    final int refEnd = flat.indexOf(
-      'remote.activateMember(startIndex);',
+    final List<Expression> refCalls = callsNamed(
       membersLoop,
+      '_PlaylistEpisodeRef',
     );
-    expect(refEnd, isNonNegative, reason: '建完列表把当前成员切到起播成员');
+    expect(refCalls, isNotEmpty, reason: '合集模式成员循环应构造 _PlaylistEpisodeRef');
+    final Expression? sectionKeyArg = namedArgumentOf(
+      refCalls.first,
+      'sectionKey',
+    );
     expect(
-      flat
-          .substring(membersLoop, refEnd)
-          .contains('sectionKey:m.collectionGroupKey'),
-      true,
+      sectionKeyArg != null &&
+          sameCode(sectionKeyArg.toSource(), '$memberVar.collectionGroupKey'),
+      isTrue,
       reason: '远端合集成员的 _PlaylistEpisodeRef 应带 host 下发的生效分栏（BUG-5084）',
+    );
+    final Statement activateStmt = singleStatement(
+      initBody,
+      'remote.activateMember(startIndex);',
+    );
+    expect(
+      activateStmt.offset,
+      greaterThan(membersLoop.end),
+      reason: '建完列表把当前成员切到起播成员',
     );
   });
 

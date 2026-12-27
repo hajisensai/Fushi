@@ -419,7 +419,9 @@ pub const RULES_KEY: &str = "cacheRules";
 ///   同一条日志进了两个组、跨组去重把赢家也删掉，这类统计行缺失。只有含环或可能截短的血统连通分量受影响（就地升级见
 ///   [IN_PLACE_UPGRADES]）。
 /// 13：只回填带明确来源语言的笔记，不重放卡片。
-pub const CACHE_RULES: i64 = 13;
+/// - 14（BUG-6473）：笔记与笔记类型里类型不符的值按没写过（`registers.rs` `note_view` / `note_type_view`）。之前整个
+///   当作不在：这条笔记没有缓存行、这个类型的笔记没有应有的卡（就地升级见 [IN_PLACE_UPGRADES]）。
+pub const CACHE_RULES: i64 = 14;
 
 /// 从上一版就地升到这一版要做的事（[IN_PLACE_UPGRADES]）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,6 +445,9 @@ pub enum InPlaceStep {
     /// 改了的那一支，逐行不变。
     StatOwners,
     NoteLanguages,
+    /// 只改了类型不符的值怎么读（BUG-6473）：以前因此当作不在的笔记与笔记类型，只重算它们的笔记
+    /// （[Index::recheck_mistyped_values]）。别的实体没有这种值，逐行不变。
+    MistypedValues,
 }
 
 /// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881 / BUG-5943 / BUG-6145 /
@@ -460,6 +465,7 @@ pub const IN_PLACE_UPGRADES: &[(i64, InPlaceStep)] = &[
     (11, InPlaceStep::LookupFill),
     (12, InPlaceStep::StatOwners),
     (13, InPlaceStep::NoteLanguages),
+    (14, InPlaceStep::MistypedValues),
 ];
 
 /// 从库里记的修订号 [from] 升到 [CACHE_RULES] 的就地升级步骤；有一版不在 [IN_PLACE_UPGRADES] 里（或 [from] 不比当前
@@ -1522,6 +1528,61 @@ impl<'t, 'c> Index<'t, 'c> {
                 .map_err(sql)?;
             rows.collect::<Result<_, _>>().map_err(sql)?
         };
+        if notes.is_empty() {
+            return Ok(0);
+        }
+        let n = notes.len();
+        let mut out = Settled::default();
+        self.cache_pass(&cfg, notes, BTreeSet::new(), false, &mut out)?;
+        self.cache_log_flush(false)?;
+        Ok(n)
+    }
+
+    /// 就地升级 [InPlaceStep::MistypedValues]（`CACHE_RULES` 14，BUG-6473）：以前因为值的类型不符而当作不在的，按现在的
+    /// 口径重算（与增量收尾同一趟 [Index::cache_pass]）——有身份记录却没有缓存行的笔记，以及算不出视图的笔记类型的全部
+    /// 笔记。身份记录真不成形的笔记也会看一遍，仍然没有行。在调用方的写事务里；返回重算的笔记数（0 = 一行没碰）。
+    pub fn recheck_mistyped_values(&mut self) -> Result<usize, String> {
+        self.writing()?;
+        let Some(cfg) = self.cache_config()? else {
+            return Ok(0);
+        };
+        let list =
+            |ix: &Self, q: &str, args: &[&dyn rusqlite::ToSql]| -> Result<Vec<Ref>, String> {
+                let mut stmt = ix.t.conn().prepare_cached(q).map_err(sql)?;
+                let rows = stmt.query_map(args, |r| r.get(0)).map_err(sql)?;
+                rows.collect::<Result<_, _>>().map_err(sql)
+            };
+        let mut notes: BTreeSet<Ref> = BTreeSet::new();
+        // 缓存行按规范 ID 记：别的别名成员在这里也查不到行，归一之后再核一次。
+        let rowless = format!(
+            "SELECT e.id FROM ent_ix e WHERE e.col = ?1 AND e.kind = {} AND e.win = 1 \
+             AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.col = e.col AND n.id = e.id)",
+            EntKind::Note as i64
+        );
+        for id in list(self, &rowless, &[&self.col])? {
+            let id = self.canon(&id)?;
+            let mut row = self
+                .t
+                .conn()
+                .prepare_cached("SELECT 1 FROM notes WHERE col = ?1 AND id = ?2")
+                .map_err(sql)?;
+            if !row.exists(params![self.col, id]).map_err(sql)? {
+                notes.insert(id);
+            }
+        }
+        const TYPES: &str = "SELECT DISTINCT note_type_id FROM notes WHERE col = ?1";
+        const OF_TYPE: &str = "SELECT id FROM notes WHERE col = ?1 AND note_type_id = ?2";
+        for nt in list(self, TYPES, &[&self.col])? {
+            let Some((_, _, payload)) = self.definition(&nt)? else {
+                continue;
+            };
+            let (lines, _) = self.live_lines(EntKind::NoteType, &nt)?;
+            let stored: Vec<StoredEdit<'_>> =
+                lines.iter().map(|(j, s)| (j.as_str(), *s, None)).collect();
+            if registers::note_type_had_mistyped_values(&payload, &stored)? {
+                notes.extend(list(self, OF_TYPE, &[&self.col, &nt])?);
+            }
+        }
         if notes.is_empty() {
             return Ok(0);
         }
@@ -4935,7 +4996,8 @@ mod tests {
             Some(vec![
                 super::InPlaceStep::LookupFill,
                 super::InPlaceStep::StatOwners,
-                super::InPlaceStep::NoteLanguages
+                super::InPlaceStep::NoteLanguages,
+                super::InPlaceStep::MistypedValues
             ])
         );
         history_cycle_stats_recomputed_in_place_from(10);
@@ -5086,6 +5148,90 @@ mod tests {
             assert!(keys.contains(&CFG_KEY.to_owned()), "{keys:?}");
             assert!(keys.contains(&"typeSigs".to_owned()), "{keys:?}");
             assert!(!keys.iter().any(|k| k.starts_with("typeSig/")), "{keys:?}");
+        });
+    }
+
+    /// BUG-6473：别的设备同步来的类型不对的值（笔记类型、笔记、卡片标志）按没写过收尾，笔记与卡照常在；按
+    /// `CACHE_RULES` 13 物化的库（坏笔记没有行、坏类型的笔记没有卡）开库时就地补上，与整层重建相同。
+    #[test]
+    fn mistyped_values_from_a_peer_read_as_unset_and_old_rows_are_refreshed_in_place() {
+        use super::{CACHE_RULES, RULES_KEY};
+        use crate::store::gen4::dispatch::cache_config_set;
+        with(|t, col| {
+            put_cfg(t, col);
+            let caches: Value =
+                serde_json::from_str(&t.derive_cfg(col, CFG_KEY).unwrap().unwrap()).unwrap();
+            let (a, _) = script();
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                for s in &a {
+                    land(t, &mut ix, col, 0xa1, s);
+                }
+                ix.settle()?;
+                Ok(())
+            })
+            .unwrap();
+            let view = || {
+                (
+                    rows(
+                        t.conn(),
+                        "SELECT id, note_type_id, deck_id, sort_field, dupe_norm FROM notes",
+                    ),
+                    rows(
+                        t.conn(),
+                        "SELECT id, template_id, hidden, flag, buried_until_day, deck_id FROM cards ORDER BY id",
+                    ),
+                )
+            };
+            let want = view();
+            assert_eq!((want.0.len(), want.1.len()), (1, 2));
+            let open = |changed: bool| {
+                t.tx(|t| t.set_derive_cfg(col, RULES_KEY, Some("13")))
+                    .unwrap();
+                let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+                assert_eq!(v, json!({"changed": changed}));
+                assert_eq!(view(), want);
+                assert_eq!(
+                    t.derive_cfg(col, RULES_KEY).unwrap(),
+                    Some(CACHE_RULES.to_string())
+                );
+                assert_rebuild_is_identity_with_sigs(t, col);
+            };
+            open(false);
+
+            let bad = [
+                set(EntKind::Card, card(T1), "flag", json!("red")),
+                set(EntKind::Card, card(T1), "buried", json!("1")),
+                set(EntKind::Card, card(T2), "deck", json!(7)),
+                set(EntKind::NoteType, uuid(NT), "termField", json!(1)),
+                set(EntKind::Note, note(), "deck", json!(7)),
+            ];
+            for (i, body) in bad.into_iter().enumerate() {
+                let seq = i as u64 + 1;
+                t.tx(|t| {
+                    let mut ix = Index::new(t, col);
+                    land(
+                        t,
+                        &mut ix,
+                        col,
+                        0xc3,
+                        &(seq, 900 + seq as i64, vec![], body),
+                    );
+                    ix.settle()
+                })
+                .unwrap();
+                assert_eq!(view(), want, "op {seq}");
+            }
+            assert_rebuild_is_identity_with_sigs(t, col);
+
+            // 按 13 物化的样子：坏类型的笔记没有应有的卡（已有的行标成隐藏），坏笔记没有行。
+            for old in [
+                "UPDATE cards SET hidden = 1 WHERE col = ?1",
+                "DELETE FROM notes WHERE col = ?1",
+            ] {
+                t.tx(|t| Ok(t.conn().execute(old, [col]).unwrap())).unwrap();
+                open(true);
+            }
         });
     }
 
@@ -5823,7 +5969,11 @@ mod tests {
             );
         }
         // 不在日志排序键上的修订（各自由对应模块的测试钉口径）：(说明, 修订号)。
-        const ELSEWHERE: [(&str, i64); 10] = [
+        const ELSEWHERE: [(&str, i64); 11] = [
+            (
+                "类型不符的值按没写过（registers.rs 的 *_values_of_the_wrong_type_read_as_never_written、本文件 mistyped_values_*）",
+                14,
+            ),
             (
                 "显式出处语言索引（source_languages_follow_note_edits_and_rebuild）",
                 13,
@@ -5895,23 +6045,29 @@ mod tests {
         assert_eq!(in_place_path(CACHE_RULES), None, "已是当前");
         assert_eq!(in_place_path(CACHE_RULES + 1), None, "比当前新");
         use InPlaceStep::{
-            DeletedPending, LookupFill, NoteLanguages, RwkvLastFill, StatOwners, TypeSignatures,
-            WordField,
+            DeletedPending, LookupFill, MistypedValues, NoteLanguages, RwkvLastFill, StatOwners,
+            TypeSignatures, WordField,
         };
         assert_eq!(
             in_place_path(11),
-            Some(vec![StatOwners, NoteLanguages]),
-            "11 → 13 只重算含环 / 可能截短的血统分量"
+            Some(vec![StatOwners, NoteLanguages, MistypedValues]),
+            "11 → 14 只重算含环 / 可能截短的血统分量"
         );
         assert_eq!(
             in_place_path(10),
-            Some(vec![LookupFill, StatOwners, NoteLanguages]),
-            "10 → 13 补查词投影并刷新签名、重算统计归属"
+            Some(vec![LookupFill, StatOwners, NoteLanguages, MistypedValues]),
+            "10 → 14 补查词投影并刷新签名、重算统计归属"
         );
         assert_eq!(
             in_place_path(9),
-            Some(vec![TypeSignatures, LookupFill, StatOwners, NoteLanguages]),
-            "9 → 13 写签名、补查词投影、重算统计归属"
+            Some(vec![
+                TypeSignatures,
+                LookupFill,
+                StatOwners,
+                NoteLanguages,
+                MistypedValues
+            ]),
+            "9 → 14 写签名、补查词投影、重算统计归属"
         );
         assert_eq!(
             in_place_path(8),
@@ -5920,9 +6076,10 @@ mod tests {
                 TypeSignatures,
                 LookupFill,
                 StatOwners,
-                NoteLanguages
+                NoteLanguages,
+                MistypedValues
             ]),
-            "8 → 13 重算笔记行的词条键、写签名、补查词投影、重算统计归属"
+            "8 → 14 重算笔记行的词条键、写签名、补查词投影、重算统计归属"
         );
         assert_eq!(
             in_place_path(7),
@@ -5932,9 +6089,10 @@ mod tests {
                 TypeSignatures,
                 LookupFill,
                 StatOwners,
-                NoteLanguages
+                NoteLanguages,
+                MistypedValues
             ]),
-            "7 → 13 六步都就地"
+            "7 → 14 七步都就地"
         );
         assert_eq!(
             in_place_path(6),
@@ -5945,9 +6103,10 @@ mod tests {
                 TypeSignatures,
                 LookupFill,
                 StatOwners,
-                NoteLanguages
+                NoteLanguages,
+                MistypedValues
             ]),
-            "6 → 13 七步都就地"
+            "6 → 14 七步都就地"
         );
         assert_eq!(in_place_path(5), None, "6 不是就地升级来的：整层重建");
         assert_eq!(in_place_path(0), None);

@@ -13,6 +13,7 @@ import 'package:fushi_cli/fushi_cli.dart'
     show CtlFailure, ProcessLocalId, ProcessLocalTable;
 
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/home_tab.dart';
 
@@ -336,3 +337,16 @@ Map<String, Object?> ctlVideoPlaybackJson(VideoPlaybackSnapshot? snapshot) {
       'secondarySubtitle': snapshot.secondarySubtitleSource,
   };
 }
+
+/// 源浏览 / 搜索结果的一页条目（地址是源内的身份键）。
+List<Map<String, Object?>> ctlOnlineItemsJson<T>(
+  OnlineSourceSession<T> session,
+  List<T> items,
+) => <Map<String, Object?>>[
+  for (final T item in items)
+    <String, Object?>{
+      'url': session.keyOf(item),
+      'title': session.titleOf(item),
+      'cover': session.coverOf(item),
+    },
+];

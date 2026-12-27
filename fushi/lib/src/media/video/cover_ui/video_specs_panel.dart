@@ -14,8 +14,6 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart'
-    show isProbableStreamUrl;
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi/src/media/video/video_specs_display.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
@@ -66,7 +64,6 @@ class _VideoSpecsPanelState extends State<VideoSpecsPanel> {
     final VideoSpecsService? service = widget.service;
     final String? path = widget.filePath;
     if (service == null || path == null || path.isEmpty) return;
-    if (isProbableStreamUrl(path)) return;
     // 详情页只有一个文件，值得直接 resolve（而不是排队）——用户就是为看它才点进来。
     service.resolve(path);
   }
@@ -280,7 +277,6 @@ class _VideoSpecsInlineLineState extends State<VideoSpecsInlineLine> {
     final VideoSpecsService? service = widget.service;
     final String? path = widget.filePath;
     if (service == null || path == null || path.isEmpty) return;
-    if (isProbableStreamUrl(path)) return;
     service.retain(path);
     _held = path;
     service.prime(<String>[path]);

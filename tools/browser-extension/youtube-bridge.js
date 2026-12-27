@@ -36,6 +36,8 @@
 
   function videoId() {
     var path = location.pathname || '';
+    // 弹出式聊天窗口的 v 只说明聊天属于哪个视频，本页没有播放器（同 fushiIsYoutubeLiveChat）。
+    if (/^\/live_chat(_replay)?\/?$/.test(path)) return '';
     var match = path.match(/^\/(?:shorts|embed)\/([^/?]+)/);
     if (match) return match[1];
     try { return new URLSearchParams(location.search).get('v') || ''; } catch (_) { return ''; }

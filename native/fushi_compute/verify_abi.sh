@@ -14,11 +14,18 @@
 # 不自己扫绑定、也不自己 sort / comm（shell 的 sort 按 locale 排、期望集按码位排，macOS en_US.UTF-8 上
 # comm 曾把导出了的 ffc_crypto_aes_cbc_* 报成缺失；check 守着这两条）。
 #
-# 用法: verify_abi.sh <ELF .so | Mach-O dylib / 可执行文件 / ar 静态库> [nm-binary]
+# 用法: verify_abi.sh [--ios] <ELF .so | Mach-O dylib / 可执行文件 / ar 静态库> [nm-binary]
 #   nm-binary 缺省 `nm`；Android 交叉产物用 NDK 的 llvm-nm 更稳。
+#   --ios：伞形库 / Runner。产物按 `default-features = false` 编（不带 aacs / torrent 特性，App Store 合规，
+#   docs/agent/ios-store-split.md），登记表 platforms.ios.without 那些绑定的符号必须不在产物里。
 set -euo pipefail
 
-BIN="${1:?usage: verify_abi.sh <binary> [nm-binary]}"
+PLATFORM=()
+if [[ "${1:-}" == "--ios" ]]; then
+  PLATFORM=(--platform ios)
+  shift
+fi
+BIN="${1:?usage: verify_abi.sh [--ios] <binary> [nm-binary]}"
 NM="${2:-nm}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -48,7 +55,7 @@ case "$kind" in
 esac
 # 求差在 abi-verify 里按集合做（不靠任何排序）：缺符号时它打 ::error 并退 1（set -e 随之退出），
 # 否则打印期望集大小。
-expected_count="$("$PY" "$SCRIPT_DIR/../../tool/native_crates.py" abi-verify fushi_compute --artifact "$BIN" < "$work/raw.txt")"
+expected_count="$("$PY" "$SCRIPT_DIR/../../tool/native_crates.py" abi-verify fushi_compute ${PLATFORM[@]+"${PLATFORM[@]}"} --artifact "$BIN" < "$work/raw.txt")"
 # Mach-O LINKEDIT 对齐：按 dyld 的真实规则判（macOS 27.2 的 dyld-27102 反汇编所得，
 # mach_o::Header 的 LINKEDIT 布局校验；开源的 dyld-1378 还没有字符串表这条）：
 #   * 64 位 Mach-O 的每块非空 LINKEDIT 内容（符号表、字符串表、间接符号表、重定位、

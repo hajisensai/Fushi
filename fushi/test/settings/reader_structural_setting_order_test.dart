@@ -1,6 +1,7 @@
-import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart' show Expression, FunctionExpression;
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-2616：**结构性**阅读设置（改完要重建 WebView 的那些）的 `onChanged` 必须
 /// `await` 异步 setter，再调 `notifyReaderLayoutChanged`。
@@ -15,16 +16,24 @@ import 'package:test/test.dart';
 /// 这批项在源码里曾经是两种写法并存（10 处 async + 8 处 fire-and-forget），守卫
 /// 把它们钉齐：新增结构性设置照抄同一形状。
 void main() {
-  final String source = File(
+  final DartSource ast = DartSource.library(
     'lib/src/settings/settings_schema_reading.dart',
-  ).readAsStringSync();
+  );
 
-  /// 一个设置项的源码片段：从它的 `id:` 起到下一个 `id:` 为止。
-  String itemOf(String id) {
-    final int start = source.indexOf("id: '$id'");
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing settings item $id');
-    final int end = source.indexOf("id: '", start + 1);
-    return source.substring(start, end < 0 ? source.length : end);
+  /// 按 `id` 定位设置项构造调用（`SettingsSegmentedItem` / `SettingsSwitchItem`）。
+  Expression itemOf(String id) {
+    final List<Expression> candidates = <Expression>[
+      ...callsNamed(ast.unit, 'SettingsSegmentedItem'),
+      ...callsNamed(ast.unit, 'SettingsSwitchItem'),
+    ];
+    final List<Expression> matches = candidates
+        .where(
+          (Expression e) =>
+              sameCode(namedArgumentsOf(e)['id']?.toSource() ?? '', "'$id'"),
+        )
+        .toList();
+    expect(matches, hasLength(1), reason: 'missing settings item $id');
+    return matches.single;
   }
 
   for (final (String id, String setter) in <(String, String)>[
@@ -42,17 +51,19 @@ void main() {
     ('reading_display.merge_image_pages', 'setReaderMergeImagePages'),
   ]) {
     test('$id awaits $setter before layout reload', () {
-      final String item = itemOf(id);
-      final int callback = item.indexOf('onChanged:');
-      final int awaitSetter = item.indexOf('await c.readerSource.$setter');
-      final int notify = item.indexOf('notifyReaderLayoutChanged(c)');
-      expect(callback, greaterThanOrEqualTo(0));
+      final Expression item = itemOf(id);
+      final Expression? onChanged = namedArgumentsOf(item)['onChanged'];
+      expect(onChanged, isA<FunctionExpression>());
+      final FunctionExpression fn = onChanged! as FunctionExpression;
       expect(
-        item.substring(callback, item.indexOf('{', callback) + 1),
-        contains('async'),
+        fn.body.isAsynchronous,
+        isTrue,
         reason: '回调必须是 async，否则 await 写不进去',
       );
-      expect(awaitSetter, greaterThan(callback));
+      final String body = ast.code(fn.body);
+      final int awaitSetter = body.indexOf('await c.readerSource.$setter');
+      final int notify = body.indexOf('notifyReaderLayoutChanged(c)');
+      expect(awaitSetter, greaterThanOrEqualTo(0));
       expect(notify, greaterThan(awaitSetter));
     });
   }
@@ -60,16 +71,14 @@ void main() {
   test('结构性设置没有漏网的 fire-and-forget 写法', () {
     // `notifyReaderLayoutChanged(c)` 之前的那一行若是裸 `c.readerSource.setX(`
     // （无 await），就是本 bug 的形状。
+    final List<String> lines = ast.code(ast.unit).split('\n');
     final List<String> offenders = <String>[];
-    int at = source.indexOf('notifyReaderLayoutChanged(c)');
-    while (at >= 0) {
-      final int lineStart = source.lastIndexOf('\n', at - 1);
-      final int prevStart = source.lastIndexOf('\n', lineStart - 1);
-      final String previous = source.substring(prevStart + 1, lineStart).trim();
+    for (int i = 1; i < lines.length; i++) {
+      if (!lines[i].contains('notifyReaderLayoutChanged(c)')) continue;
+      final String previous = lines[i - 1].trim();
       if (previous.startsWith('c.readerSource.set')) {
         offenders.add(previous);
       }
-      at = source.indexOf('notifyReaderLayoutChanged(c)', at + 1);
     }
     expect(
       offenders,

@@ -7,13 +7,14 @@
 /// 没接的槽位由 [AppHostServices.slots] 列出，`docs/agent/server-parity-gaps.md` 里 app 那张钩子表从它生成。
 library;
 
+import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
-import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
@@ -24,8 +25,6 @@ import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi_engine/sync/library_host_modules.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 
 // 装配方（AppModel）逐个明说槽位时要用到的类型，一并带出去。
@@ -35,7 +34,6 @@ export 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 export 'package:fushi_engine/ocr/manga_ocr_service.dart';
 export 'package:fushi_engine/srs/srs_remote_store.dart';
 export 'package:fushi_engine/sync/assistant/host_assistant.dart';
-export 'package:fushi_engine/sync/downloads/host_download_host.dart';
 export 'package:fushi_engine/sync/fushi_library_host_service.dart';
 export 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 export 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
@@ -44,8 +42,6 @@ export 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 export 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 export 'package:fushi_engine/sync/interconnect_source_share.dart';
 export 'package:fushi_engine/sync/library_host_modules.dart';
-export 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-export 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 export 'package:fushi_engine/sync/video_remote_service.dart';
 
 @hostAssembly
@@ -105,13 +101,14 @@ final class AppHostServices {
   final HostSlot<Future<HostJobManager> Function()> hostJobsFactory;
 
   /// 代下载。
-  final HostSlot<HostDownloadHost Function()> downloadsFactory;
+  final HostSlot<InterconnectHostModule Function()> downloadsFactory;
 
   /// 内容订阅。
-  final HostSlot<HostSubscriptionHost Function()> subscriptionsFactory;
+  final HostSlot<InterconnectHostModule Function()> subscriptionsFactory;
 
   /// 把本机 BT 引擎借给已配对设备。
-  final HostSlot<HostTorrentEngine Function()> torrentEngineFactory;
+  final HostSlot<PeerTorrentEngineModuleFactory Function()>
+  torrentEngineFactory;
 
   /// AI 助手会话。
   final HostSlot<HostAssistantProvider Function()> assistantFactory;

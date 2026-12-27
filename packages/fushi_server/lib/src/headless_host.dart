@@ -11,6 +11,10 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/optional_host_modules.dart';
+import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_module.dart';
+import 'package:fushi_engine/sync/downloads/host_download_routes.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -31,7 +35,7 @@ import 'package:fushi_engine/srs/sync2/srs_host_directory.dart'
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show videoBookDiscTitlePath, videoBookEpisodePath;
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillReport;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_provisioning.dart';
@@ -50,7 +54,6 @@ import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
-import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillRunner;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
@@ -61,7 +64,6 @@ import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
-import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
 import 'package:fushi_engine/sync/host_jobs/host_audiobook_inputs.dart';
@@ -613,13 +615,17 @@ class HeadlessHost {
         ),
       ),
       hostJobs: HostProvided<HostJobManager>(jobs),
-      downloads: HostProvided<HostDownloadHost>(downloads),
-      // 把本机 BT 引擎借给已配对设备当下载后端（桌面端「下载后端 = 互联设备」）。
-      torrentEngine: HostProvided<HostTorrentEngine>(
-        ServerPeerTorrentEngine(downloads),
+      downloads: HostProvided<InterconnectHostModule>(
+        HostDownloadsInterconnectModule(downloads),
       ),
-      subscriptions: HostProvided<HostSubscriptionHost>(
-        downloads.subscriptions,
+      // 把本机 BT 引擎借给已配对设备当下载后端（桌面端「下载后端 = 互联设备」）。
+      torrentEngine: HostProvided<PeerTorrentEngineModuleFactory>(
+        HostTorrentEngineInterconnectModule.factoryFor(
+          ServerPeerTorrentEngine(downloads),
+        ),
+      ),
+      subscriptions: HostProvided<InterconnectHostModule>(
+        HostSubscriptionsInterconnectModule(downloads.subscriptions),
       ),
       // 互联共享音乐库（设计 2026-11-23）：与 app 当 host 同一个引擎实现。服务端自己扫描音乐
       // 是第 3 期（扫描栈搬进引擎 + 随包 native/fushi_music），在那之前曲库为空，客户端照出

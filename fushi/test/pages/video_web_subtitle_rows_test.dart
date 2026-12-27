@@ -9,6 +9,7 @@ import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
         VideoWebSiteSubtitleRow,
         VideoWebSubtitleTrackRow,
         VideoWebSubtitleTrackRows;
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/source_guard.dart';
@@ -21,6 +22,8 @@ class _Calls {
   final List<String> primarySite = <String>[];
   final List<String?> secondary = <String?>[];
   final List<String> secondarySite = <String>[];
+  final List<bool> primaryExpansion = <bool>[];
+  final List<bool> secondaryExpansion = <bool>[];
 }
 
 Future<_Calls> _pump(
@@ -28,6 +31,7 @@ Future<_Calls> _pump(
   String? activeKey,
   String? secondaryKey,
   bool importEnabled = true,
+  bool primaryExpanded = true,
 }) async {
   final _Calls calls = _Calls();
   // 整块列表（含展开后的副字幕区）放得下，点选不落到视口外。
@@ -56,6 +60,9 @@ Future<_Calls> _pump(
             onSelectSite: calls.primarySite.add,
             onSelectSecondary: calls.secondary.add,
             onSelectSecondarySite: calls.secondarySite.add,
+            primaryExpanded: primaryExpanded,
+            onPrimaryExpansionChanged: calls.primaryExpansion.add,
+            onSecondaryExpansionChanged: calls.secondaryExpansion.add,
           ),
         ),
       ),
@@ -119,6 +126,51 @@ void main() {
     expect(calls.primary, isEmpty, reason: '副字幕区的点选不动主字幕');
   });
 
+  testWidgets('主字幕默认收起、副行写出正在用哪条；展开 / 收起回报给页面', (WidgetTester tester) async {
+    final _Calls calls = await _pump(
+      tester,
+      activeKey: 'v1|ja',
+      primaryExpanded: false,
+    );
+    final Finder row = find.byKey(
+      const ValueKey<String>('video-web-subtitle-v1|ja'),
+    );
+    expect(row, findsNothing);
+    expect(find.text('日语 (自动生成)'), findsOneWidget, reason: '主字幕副行');
+    expect(find.text(t.video_subtitle_off), findsOneWidget, reason: '副字幕副行');
+
+    final Finder section = find.byKey(
+      const ValueKey<String>('video-web-primary-subtitles'),
+    );
+    await tester.tap(
+      find.descendant(
+        of: section,
+        matching: find.text(t.video_primary_subtitle_sources),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+    expect(calls.primaryExpansion, <bool>[true]);
+    await tester.tap(
+      find.descendant(
+        of: section,
+        matching: find.text(t.video_primary_subtitle_sources),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(row, findsNothing);
+    expect(calls.primaryExpansion, <bool>[true, false]);
+    expect(calls.secondaryExpansion, isEmpty);
+  });
+
+  testWidgets('没有主字幕时直接展开，方便选', (WidgetTester tester) async {
+    await _pump(tester, primaryExpanded: false);
+    expect(
+      find.byKey(const ValueKey<String>('video-web-subtitle-v1|ja')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('字幕加载中两个导入入口都灰掉', (WidgetTester tester) async {
     final _Calls calls = await _pump(tester, importEnabled: false);
     await tester.tap(
@@ -137,6 +189,28 @@ void main() {
   test('宿主页接线：面板、拖放、副字幕层都走网页档的轨', () {
     final String subtitle = File('$_dir/subtitle.part.dart').readAsStringSync();
     final String web = File('$_dir/web_source.part.dart').readAsStringSync();
+    // 本机 / 远端面板与网页档同一种折叠行、同一对记忆键；正在读内封字幕的进度行在折叠行外。
+    final String player = compactCode(
+      methodBody(subtitle, 'Widget _buildPlayerSubtitleTrackRows('),
+    );
+    final int primarySection = player.indexOf("'video-primary-subtitles'");
+    expect(primarySection, greaterThan(0));
+    expect(
+      player.indexOf('_embeddedTextFullLoadTile('),
+      lessThan(primarySection),
+    );
+    expect(
+      player.indexOf('primarySourceRows('),
+      greaterThan(primarySection),
+      reason: '主字幕源都收在折叠行里',
+    );
+    for (final String key in <String>[
+      'kVideoPrimarySubtitleSectionExpandedPref',
+      'kVideoSecondarySubtitleSectionExpandedPref',
+    ]) {
+      expect(player, contains(key));
+      expect(web, contains(key));
+    }
     expect(
       compactCode(methodBody(web, 'Widget _buildWebSubtitleTrackRows(')),
       contains('returnVideoWebSubtitleTrackRows('),

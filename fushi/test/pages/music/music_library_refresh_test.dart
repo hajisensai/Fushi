@@ -14,7 +14,8 @@ import 'package:fushi/src/pages/implementations/music/music_library_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_local_playlist_page.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
+import 'package:fushi_music/music_plugin_host.dart'
+    show LocalMusicPluginManager;
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/cover_block_title_finder.dart';
@@ -65,7 +66,7 @@ void main() {
     app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..musicHost.wireMusicPluginManagerForTesting(
-        MusicPluginManager(
+        LocalMusicPluginManager(
           ensureWritable: (String _) {},
           rootDir: Directory(
             '${Directory.systemTemp.path}/fushi-music-refresh-no-plugins',

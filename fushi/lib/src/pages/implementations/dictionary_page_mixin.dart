@@ -449,12 +449,14 @@ mixin DictionaryPageMixin {
           String matched,
           String expression,
           WordAudioRequest wordAudio,
+          String slot,
         ) => _openAdvancedMiningDialog(
           webViewKey: webViewKey,
           entryIndex: entryIndex,
           matched: matched,
           expression: expression,
           wordAudio: wordAudio,
+          slot: slot,
           lookupContext: lookupContext ?? () => favoriteLookupContext,
           sentenceSection: sentenceSection,
         )
@@ -476,6 +478,7 @@ mixin DictionaryPageMixin {
     required String matched,
     required String expression,
     required WordAudioRequest wordAudio,
+    required String slot,
     required FavoriteLookupContext? Function() lookupContext,
     AdvancedMiningSentenceSection? Function()? sentenceSection,
   }) async {
@@ -483,6 +486,10 @@ mixin DictionaryPageMixin {
     // 本 mixin 没有 State 的 mounted 语义可借（mounted 是抽象成员），按 lint 的要求
     // 用 BuildContext 自己的 mounted 判断跨 await 之后还能不能弹窗。
     final BuildContext dialogContext = context;
+    final MiningRequestOverrides? preset = ref
+        .read(preferencesRepositoryProvider)
+        .popupHeaderButtons
+        .overridesForSlot(slot);
     // BUG-6357：卡落进本机复习而复习库在换代途中时不开窗，出与制卡失败同一条提示（「打开复习」）。
     // 远端制卡（popupResourceSource）落在另一台机器上，不看本机的库。
     if (popupResourceSource == null &&
@@ -493,7 +500,7 @@ mixin DictionaryPageMixin {
     await runWithLookupPopupHidden<void>(() async {
       final AdvancedMiningDeckSection? deck =
           popupResourceSource == null && advancedMiningDeckChoiceAvailable
-          ? await loadAdvancedMiningDeckSection(ref)
+          ? await loadAdvancedMiningDeckSection(ref, preset: preset)
           : null;
       // 卡片字段与卡组同一门槛：远端制卡（popupResourceSource）的字段映射在另一台
       // 机器上，这里的映射对不上，不给改。
@@ -501,8 +508,9 @@ mixin DictionaryPageMixin {
           popupResourceSource == null && advancedMiningDeckChoiceAvailable
           ? await loadAdvancedMiningFieldsSection(
               ref,
-              fetchPayload: () async =>
-                  webViewKey.webViewState?.buildMinePayloadByIndex(entryIndex),
+              preset: preset,
+              fetchPayload: () async => webViewKey.webViewState
+                  ?.buildMinePayloadByIndex(entryIndex, slot: slot),
               fallbackSentence: () => lookupContext()?.sentence ?? '',
             )
           : null;
@@ -525,6 +533,7 @@ mixin DictionaryPageMixin {
           setLayout: ref
               .read(preferencesRepositoryProvider)
               .setAdvancedMiningLayout,
+          preset: preset,
           // 单词音频：与弹窗 ♪「选择音频源」同一份候选（读音空时与 ♪ 一样退回原形）。
           wordAudio: expression.isEmpty
               ? null
@@ -553,6 +562,7 @@ mixin DictionaryPageMixin {
               }) async =>
                   await webViewKey.webViewState?.mineEntryByIndex(
                     entryIndex,
+                    slot: slot,
                     // BUG-2634 第二轮：_onMineEntryImpl 在 await _mineVideoCard
                     // 之前就把草稿 / cue / 历史快照读完，连当前帧截图的 Future 都
                     // 在点击当下同步启动，所以提前关窗不会截到别的帧。
@@ -591,9 +601,10 @@ mixin DictionaryPageMixin {
     Rect selectionRect,
     Size screen, {
     double? autoFitHeight,
+    bool verticalWriting = false,
   }) {
     // 与 base_source_page._calculatePopupPosition 共用 [resolvePopupRect]。mixin
-    // 家族（video/首页/texthooker）不预留 reserve、不竖排避让（全用默认），盒子尺寸
+    // 家族（video/首页/texthooker）不预留 reserve，竖排避让按被点的字（条目自带），盒子尺寸
     // 随界面大小放大（同 base 的 popupMaxWidth/Height）。Phase B 拖把手时用预览态
     // [_popupResizePreview] 临时覆盖偏好实时预览（松手落库，见 [_onMixinPopupResizeEnd]）。
     final double preferredMaxHeight =
@@ -625,6 +636,7 @@ mixin DictionaryPageMixin {
           ? lookupHostDockedHeight(screen)
           : effectiveMaxHeight,
       topReserve: forcedDock ? lookupHostDockTopReserve(screen) : 0.0,
+      verticalWriting: verticalWriting,
     );
     // Phase B 拖拽尺寸（2026-07-15）：被拖的那张卡（选区匹配）冻结左上角，从右下生长，
     // 消除「词靠右缘时贴词定位把左缘左移」的 bug（同 base_source_page）。dock 模式不冻结。
@@ -1286,6 +1298,20 @@ mixin DictionaryPageMixin {
   @protected
   void attachLookupCounter(DictionaryPopupController controller) {
     controller.onLookupStarted = recordLookup;
+    controller.lookupSentence = lookupSentenceForEvent;
+  }
+
+  /// 这次查词出自的那一段文字已经显示了多久（毫秒）；不知道何时出现的宿主为 null。
+  @protected
+  int? get lookupTextShownMs => null;
+
+  /// 记进查词事件的语境（只留在本机，[SrsLookupContext]）。
+  @protected
+  LookupSentence? lookupSentenceForEvent() {
+    final String? sentence = popupBaseSentence;
+    return sentence == null
+        ? null
+        : (sentence: sentence, shownMs: lookupTextShownMs);
   }
 
   /// 制卡历史行的出处身份（`mined_sentences.book_key` + 标题快照）。首页 / 独立
@@ -1487,6 +1513,7 @@ mixin DictionaryPageMixin {
       entry.selectionRect,
       screen,
       autoFitHeight: fitHeight,
+      verticalWriting: entry.verticalWriting,
     );
     // 自适应高度只收外壳，WebView 仍按外壳取最大高度时的正文高度布局、超出裁掉
     // （[DictionaryPopupLayer.webViewOverflowHeight]）：内容增减不再改原生表面尺寸，
@@ -1494,7 +1521,11 @@ mixin DictionaryPageMixin {
     final double fullPopupHeight =
         fitHeight == null || _popupBottomDocked || _popupResizePreview != null
         ? pos.height
-        : _calcMixinPopupPosition(entry.selectionRect, screen).height;
+        : _calcMixinPopupPosition(
+            entry.selectionRect,
+            screen,
+            verticalWriting: entry.verticalWriting,
+          ).height;
     final double webViewOverflowHeight = fullPopupHeight > pos.height
         ? fullPopupHeight - pos.height
         : 0.0;
@@ -1523,6 +1554,7 @@ mixin DictionaryPageMixin {
             _calcMixinPopupPosition(
               controller.entries[j].selectionRect,
               screen,
+              verticalWriting: controller.entries[j].verticalWriting,
               autoFitHeight: controller.entries[j].layoutAutoFitHeight(
                 emptyHeight: emptyHeight,
               ),
@@ -1813,8 +1845,13 @@ mixin DictionaryPageMixin {
   Widget buildPopupLoadingPlaceholder({
     required Rect rect,
     required Size screen,
+    bool verticalWriting = false,
   }) {
-    final Rect pos = _calcMixinPopupPosition(rect, screen);
+    final Rect pos = _calcMixinPopupPosition(
+      rect,
+      screen,
+      verticalWriting: verticalWriting,
+    );
     final ColorScheme cs =
         (mixinAppModel.overrideDictionaryTheme ?? mixinTheme).colorScheme;
     final Color fill = mixinAppModel.overrideDictionaryColor ?? cs.surface;
@@ -1862,9 +1899,19 @@ mixin DictionaryPageMixin {
     bool revealWhileSearching = false,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     String contextSentence = '',
+    bool verticalWriting = false,
   }) async {
     final String trimmed = query.trim();
     if (trimmed.isEmpty) return 0;
+    // 从上一层弹窗的正文里点出来的词：排向问那一层（竖排词典的正文是竖排的）。
+    final bool nested =
+        !reuseWarmSlot && !replaceStack && controller.entries.isNotEmpty;
+    final bool vertical =
+        verticalWriting ||
+        (nested &&
+            (controller.entries.last.webViewKey.webViewState
+                    ?.takeSelectionVertical() ??
+                false));
     // [rubySpans] 以 [query] 为坐标系：跟着去掉的句首空白平移。
     final List<FushiRubySpan> trimmedRuby = shiftRubySpans(
       rubySpans,
@@ -1891,6 +1938,7 @@ mixin DictionaryPageMixin {
       rubySpans: trimmedRuby,
       // 反馈 TnKWBi4C-9：点释义正文发起的查词带着被点处那一句，随 entry 同生同灭。
       contextSentence: contextSentence.trim(),
+      verticalWriting: vertical,
       // 搜索期占位用与热槽 seed / DictionaryPopupLayer 兜底**同一个**单例：
       // 不传时 entry.result 为 null → 本帧 WebView 的 widget.result 落到
       // `result ?? kPopupSearchingPlaceholderResult` 兜底，但热槽停驻期的 seed

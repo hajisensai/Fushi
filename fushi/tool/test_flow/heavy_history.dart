@@ -63,6 +63,7 @@ class HeavyHistoryEntry {
     this.cwd,
     this.via,
     this.scope,
+    this.hereWhy,
   });
 
   /// When the run ended.
@@ -114,6 +115,11 @@ class HeavyHistoryEntry {
   /// the whole run.
   final String? scope;
 
+  /// Why no other machine could take this test / analyze / compile check
+  /// (heavy_offload.dart whyHere); null for any other run. Written, never read
+  /// back: for whoever looks at what this machine spent its time on.
+  final String? hereWhy;
+
   /// The booking class this run's peak is a sample of.
   int? get bookingClassMb => staticMb ?? bookMb;
 
@@ -132,6 +138,7 @@ class HeavyHistoryEntry {
     if (cwd != null) 'cwd': cwd,
     if (via != null) 'via': via,
     if (scope != null) 'scope': scope,
+    if (hereWhy != null) 'hereWhy': hereWhy,
   };
 
   /// Null for a line that is not an entry (cut off, another format).
@@ -265,7 +272,7 @@ List<HeavyHistoryEntry> readHeavyHistory(
 /// a test class is its import-closure bucket and tester count, analyze is
 /// one job. Builds are not (a gradle unit test and a release build book the
 /// same) and keep their ceiling.
-const Set<String> kHeavyMeasuredKinds = <String>{'test', 'analyze'};
+const Set<String> kHeavyMeasuredKinds = <String>{'test', 'analyze', 'guest'};
 
 /// Fewer measured runs than this: the class books its prior (the enclosing
 /// scope's measurement, else the fixed booking). One number for every

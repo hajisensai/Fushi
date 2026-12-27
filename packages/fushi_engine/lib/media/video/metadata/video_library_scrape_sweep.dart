@@ -30,7 +30,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart';
+import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart'
     show AniDbVideoMetadataProvider;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';

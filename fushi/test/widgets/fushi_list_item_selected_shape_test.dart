@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
+    show appleColorsOf;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show FushiM3eShape, kFushiMd3RowInset, kFushiMd3RowRadius;
+    show FushiAppleRow, FushiM3eShape, kFushiMd3RowInset, kFushiMd3RowRadius;
 
 Widget _host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
@@ -32,6 +35,50 @@ void main() {
 
     final InkWell ink = tester.widget<InkWell>(find.byType(InkWell));
     expect(ink.borderRadius, isNotNull);
+  });
+
+  testWidgets('tonalPill 在 Apple 内容层也用柔和的 secondaryContainer，不铺强调色实底', (
+    WidgetTester tester,
+  ) async {
+    late ColorScheme scheme;
+    late Color accent;
+    for (final FushiListItemSelectedShape shape in <FushiListItemSelectedShape>[
+      FushiListItemSelectedShape.pill,
+      FushiListItemSelectedShape.tonalPill,
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildFushiThemeData(
+            scheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1A3DFF)),
+            textTheme: Typography.material2021().black,
+          ),
+          home: Scaffold(
+            body: Builder(
+              builder: (BuildContext context) {
+                scheme = Theme.of(context).colorScheme;
+                accent = appleColorsOf(context).accent;
+                return FushiListItem(
+                  title: const Text('検索'),
+                  selected: true,
+                  selectedShape: shape,
+                  onTap: () {},
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final FushiAppleRow row = tester.widget<FushiAppleRow>(
+        find.byType(FushiAppleRow),
+      );
+      expect(
+        row.selectedBackground,
+        shape == FushiListItemSelectedShape.pill
+            ? accent
+            : scheme.secondaryContainer,
+      );
+    }
   });
 
   testWidgets('default fill shape uses a narrower rounded inset highlight', (

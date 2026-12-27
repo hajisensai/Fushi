@@ -28,8 +28,10 @@ import 'package:flutter/rendering.dart'
         SliverMultiBoxAdaptorParentData;
 import 'package:flutter/services.dart';
 
+import 'package:fushi/src/controls/drag_auto_scroll_region.dart';
 import 'package:fushi/src/media/selection/media_selection_controller.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 多选态内的一次点击该按哪种语义：按住 Shift = 区间扩选，否则普通切换。
 ///
@@ -78,7 +80,11 @@ class SelectionSlotTarget extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => MetaData(metaData: slot, child: child);
+  Widget build(BuildContext context) => MetaData(
+    metaData: slot,
+    // 登记页面的竖向滚动区，拖到边缘时由 [SelectionDragArea] 自动滚动。
+    child: DragAutoScrollTarget(axis: Axis.vertical, child: child),
+  );
 }
 
 /// 长按扫选 + 鼠标拖动框选的接管区：包在库页滚动体外面，多选态才生效。
@@ -114,8 +120,16 @@ class SelectionSlotTarget extends StatelessWidget {
 /// 框内命中**不走点命中测试**，而是遍历本层渲染子树里所有 [SelectionSlotTarget]
 /// 的 [RenderMetaData]，取其在本层坐标系里的包围盒与框求交。跳过 sliver
 /// keep-alive 桶里的离屏子节点与 [Offstage] 子树（它们不在屏幕上，几何也不可信），
-/// 再把框夹在本层边界内——列表 cache extent 里预建、但在视口外的卡因此不会被
-/// 框进来。
+/// 鼠标那一角夹在本层边界内——列表 cache extent 里预建、但还没滚进来的卡因此不会
+/// 被框进来。
+///
+/// ## 边拖边滚（反馈 KWNTa51odc）
+///
+/// 框的几何是**内容坐标**：起点钉在内容上，页面滚动（滚轮、键盘、拖到上下边缘的
+/// 自动滚动）时跟着内容走，鼠标那一角留在鼠标处，框因此随滚动变长。框选期间按内容
+/// 坐标记下见过的每张卡（[_seen]），滚出屏幕、甚至已被回收的卡照样算在框里，往回滚
+/// 把框缩短时照样退选。长按扫选是「锚点到当前卡」的区间，本来就不怕滚；滚动停下时
+/// 按指针下的卡刷新区间即可。
 ///
 /// 🔴 [GestureDetector] / [RawGestureDetector] / [CustomPaint] **恒建**，只按
 /// [enabled] 决定回调 / 识别器传不传：早期实现在 `!enabled` 时 early-return
@@ -123,10 +137,6 @@ class SelectionSlotTarget extends StatelessWidget {
 /// body 重建），用户正翻到列表中段一进多选就被弹回顶部（两个库页都没有
 /// `PageStorageKey` / 外挂 `ScrollController` 兜底）。守卫见
 /// `test/media/selection_gestures_test.dart` 的「进/退多选态不重建子树」组。
-///
-/// ⚠️ 未做边缘自动滚动：手指 / 鼠标扫到边缘不会自动翻页，需要松开滚动后再扫 /
-/// 再框（框选在基线上叠加，分几次框不会丢前面框过的）。这是刻意的范围——
-/// 自动滚动要引入定时器 + 速度曲线，且框的起点要改成内容坐标，值得单独一轮验证。
 class SelectionDragArea extends StatefulWidget {
   const SelectionDragArea({
     required this.enabled,
@@ -166,7 +176,29 @@ class SelectionDragArea extends StatefulWidget {
 }
 
 class _SelectionDragAreaState extends State<SelectionDragArea>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, StateResourceScope<SelectionDragArea> {
+  final GlobalKey<DragAutoScrollRegionState> _autoScroll =
+      GlobalKey<DragAutoScrollRegionState>();
+
+  /// 扫选 / 框选进行中的指针位置（全局）；null = 没在拖。
+  Offset? _pointer;
+
+  /// 本次拖动以来内容往上走了多少（只算已经排好版的滚动）。内容坐标 = 本层局部
+  /// 坐标 + 它。
+  double _scrolled = 0;
+
+  /// 已经滚了、但渲染树还没重排的那一截：此时量到的卡片位置仍是滚动前的，等这一帧
+  /// 排完再并进 [_scrolled]。
+  double _pendingScroll = 0;
+  bool _resyncScheduled = false;
+
+  /// 框选期间见过的卡（内容坐标）。同一格可能同时出现在几处（「继续观看」行与墙），
+  /// 所以一格对应多个矩形。
+  final Map<SelectionSlot, List<Rect>> _seen = <SelectionSlot, List<Rect>>{};
+
+  /// [_seen] 对应的本层尺寸：窗口改了大小网格会重排，记下的位置作废。
+  Size? _seenSize;
+
   /// 本次扫选是否真的起始于一张卡。落在空白处长按不算开始，后续移动一概忽略。
   bool _dragging = false;
 
@@ -177,13 +209,13 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
   /// 框选进行中。
   bool _boxing = false;
 
-  /// 框的起点（本层局部坐标）。
+  /// 框的起点（内容坐标；起手时 [_scrolled] 为 0，与本层局部坐标重合）。
   Offset _boxOrigin = Offset.zero;
 
   /// 上一次已上报的框内格集合，去重用（每帧鼠标移动都回调，集合没变不上报）。
   Set<SelectionSlot> _lastBoxSlots = const <SelectionSlot>{};
 
-  /// 当前框（本层局部坐标，已夹在本层边界内）；null = 不画。走 notifier 只重绘
+  /// 当前框（本层局部坐标，起点可能已滚出本层，绘制时裁掉）；null = 不画。走 notifier 只重绘
   /// 前景层，不触发整棵库页重建。
   final ValueNotifier<Rect?> _boxRect = ValueNotifier<Rect?>(null);
 
@@ -210,6 +242,7 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
       _lastSlot = null;
       _boxing = false;
       _lastBoxSlots = const <SelectionSlot>{};
+      _endTracking();
       _boxFade.value = 0;
       _boxRect.value = null;
     }
@@ -264,7 +297,16 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
           ),
           // 选框每帧随鼠标重绘：把库页正文隔成独立图层，重绘只画框、不重放
           // 整页卡片的绘制。不改布局。
-          child: RepaintBoundary(child: widget.child),
+          child: RepaintBoundary(
+            child: DragAutoScrollRegion(
+              key: _autoScroll,
+              includeAncestorScrollable: false,
+              child: NotificationListener<ScrollUpdateNotification>(
+                onNotification: _onScroll,
+                child: widget.child,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -277,12 +319,21 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
     if (slot == null) return;
     _dragging = true;
     _lastSlot = slot;
+    _beginTracking(details.globalPosition);
     widget.onDragBegin(slot);
   }
 
   void _handleMove(LongPressMoveUpdateDetails details) {
     if (!_dragging) return;
-    final SelectionSlot? slot = _slotAt(details.globalPosition);
+    _trackPointer(details.globalPosition);
+    _syncSweep();
+  }
+
+  /// 按指针下的卡刷新扫选区间（指针动了，或页面在指针底下滚了）。
+  void _syncSweep() {
+    final Offset? pointer = _pointer;
+    if (pointer == null) return;
+    final SelectionSlot? slot = _slotUnder(pointer);
     // 滑到空白 / 跨到另一分区时保持上一帧结果，不抖动。
     if (slot == null || slot == _lastSlot) return;
     _lastSlot = slot;
@@ -297,7 +348,77 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
     if (!_dragging) return;
     _dragging = false;
     _lastSlot = null;
+    _endTracking();
     widget.onDragEnd();
+  }
+
+  void _beginTracking(Offset globalPosition) {
+    _pointer = globalPosition;
+    _scrolled = 0;
+    _pendingScroll = 0;
+    _seen.clear();
+    _seenSize = null;
+  }
+
+  void _endTracking() {
+    _pointer = null;
+    _seen.clear();
+    _autoScroll.currentState?.endDrag();
+  }
+
+  /// 记下指针位置，并在它贴到上下边缘时让页面自己滚。指针可能已拖出本层（窗口外、
+  /// 底栏上），按最近的边缘算。
+  void _trackPointer(Offset globalPosition) {
+    _pointer = globalPosition;
+    final RenderBox? box = _box;
+    if (box == null) return;
+    _autoScroll.currentState?.updateDrag(
+      box.localToGlobal(_insideOf(box, globalPosition)),
+    );
+  }
+
+  /// [globalPosition] 换算到 [box] 里；已拖出去的取最近的边缘内一点。
+  static Offset _insideOf(RenderBox box, Offset globalPosition) {
+    final Offset local = box.globalToLocal(globalPosition);
+    double clamp(double value, double extent) =>
+        value.clamp(0.0, extent < 1 ? 0.0 : extent - 1).toDouble();
+    return Offset(
+      clamp(local.dx, box.size.width),
+      clamp(local.dy, box.size.height),
+    );
+  }
+
+  /// 页面（本层里最外面那个竖向滚动区）滚了：等这一帧排好版，再按指针当前位置重算。
+  bool _onScroll(ScrollUpdateNotification notification) {
+    if (_pointer == null || notification.depth != 0) return false;
+    final double delta = notification.scrollDelta ?? 0;
+    switch (notification.metrics.axisDirection) {
+      case AxisDirection.down:
+        _pendingScroll += delta;
+      case AxisDirection.up:
+        _pendingScroll -= delta;
+      case AxisDirection.left || AxisDirection.right:
+        return false;
+    }
+    if (_resyncScheduled) return false;
+    _resyncScheduled = true;
+    schedulePostFrame((_) {
+      _resyncScheduled = false;
+      if (!mounted || _pointer == null) return;
+      _scrolled += _pendingScroll;
+      _pendingScroll = 0;
+      if (_boxing) {
+        _syncBox();
+      } else {
+        _syncSweep();
+      }
+    });
+    return false;
+  }
+
+  RenderBox? get _box {
+    final RenderObject? box = context.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize ? box : null;
   }
 
   void _handleBoxStart(DragStartDetails details) {
@@ -309,17 +430,36 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
     _boxOrigin = details.localPosition;
     _lastBoxSlots = const <SelectionSlot>{};
     _boxFade.value = 1;
-    _boxRect.value = _clampedRect(_boxOrigin, _boxOrigin);
+    _boxRect.value = Rect.fromPoints(_boxOrigin, _boxOrigin);
+    _beginTracking(details.globalPosition);
     begin();
   }
 
   void _handleBoxUpdate(DragUpdateDetails details) {
     if (!_boxing) return;
-    final Rect? rect = _clampedRect(_boxOrigin, details.localPosition);
-    _boxRect.value = rect;
-    final Set<SelectionSlot> hits = rect == null
-        ? const <SelectionSlot>{}
-        : _slotsIn(rect);
+    _trackPointer(details.globalPosition);
+    _syncBox();
+  }
+
+  /// 按起点（内容坐标）与指针当前位置重算框与命中。
+  void _syncBox() {
+    final Offset? pointer = _pointer;
+    final RenderBox? box = _box;
+    if (pointer == null || box == null) return;
+    final Offset local = box.globalToLocal(pointer);
+    // 鼠标那一角夹在本层内：框外的部分本来就看不见，也不该框到视口外 cache
+    // extent 里预建的卡。
+    final Offset corner = Offset(
+      local.dx.clamp(0.0, box.size.width).toDouble(),
+      local.dy.clamp(0.0, box.size.height).toDouble() + _scrolled,
+    );
+    final Rect content = Rect.fromPoints(_boxOrigin, corner);
+    _boxRect.value = content.translate(0, -_scrolled);
+    _measureCards(box);
+    final Set<SelectionSlot> hits = <SelectionSlot>{
+      for (final MapEntry<SelectionSlot, List<Rect>> card in _seen.entries)
+        if (card.value.any(content.overlaps)) card.key,
+    };
     if (setEquals(hits, _lastBoxSlots)) return;
     _lastBoxSlots = hits;
     widget.onBoxSelectUpdate?.call(hits);
@@ -333,6 +473,7 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
     if (!_boxing) return;
     _boxing = false;
     _lastBoxSlots = const <SelectionSlot>{};
+    _endTracking();
     widget.onDragEnd();
     final Duration fade = fushiMotionDuration(context, FushiMotion.short);
     if (fade == Duration.zero) {
@@ -348,37 +489,43 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
         });
   }
 
-  /// 起点 / 终点围成的框，夹在本层边界内（框外的部分本来就看不见，也不该框到
-  /// 视口外 cache extent 里预建的卡）。本层还没布局时返回 null。
-  Rect? _clampedRect(Offset a, Offset b) {
-    final RenderObject? box = context.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) return null;
-    final Rect bounds = Offset.zero & box.size;
-    final Rect raw = Rect.fromPoints(a, b);
-    final Rect clamped = Rect.fromLTRB(
-      raw.left.clamp(bounds.left, bounds.right).toDouble(),
-      raw.top.clamp(bounds.top, bounds.bottom).toDouble(),
-      raw.right.clamp(bounds.left, bounds.right).toDouble(),
-      raw.bottom.clamp(bounds.top, bounds.bottom).toDouble(),
-    );
-    return clamped;
+  /// 把此刻建出来的卡片位置记进 [_seen]（换算成内容坐标）。
+  void _measureCards(RenderBox root) {
+    if (_seenSize != root.size) {
+      _seenSize = root.size;
+      _seen.clear();
+    }
+    // 眼前这一屏以这次量到的为准：已不在的卡（被删、横滑走）不留旧位置。
+    final Rect visible = (Offset.zero & root.size).translate(0, _scrolled);
+    _seen.removeWhere((SelectionSlot _, List<Rect> rects) {
+      rects.removeWhere(visible.overlaps);
+      return rects.isEmpty;
+    });
+    _visitCards(root, (SelectionSlot slot, Rect local) {
+      final Rect bounds = local.translate(0, _scrolled);
+      (_seen[slot] ??= <Rect>[])
+        ..removeWhere(bounds.overlaps)
+        ..add(bounds);
+    });
   }
 
-  /// [rect]（本层局部坐标）碰到的所有 [SelectionSlotTarget] 身份。
-  Set<SelectionSlot> _slotsIn(Rect rect) {
-    final RenderObject? root = context.findRenderObject();
-    if (root is! RenderBox || !root.attached) return const <SelectionSlot>{};
-    final Set<SelectionSlot> hits = <SelectionSlot>{};
+  /// 遍历此刻建出来的卡片，[found] 收到身份与它在 [root] 坐标系里的矩形。
+  static void _visitCards(
+    RenderBox root,
+    void Function(SelectionSlot slot, Rect bounds) found,
+  ) {
     void visit(RenderObject node) {
       if (node is RenderOffstage && node.offstage) return;
       if (node is RenderMetaData) {
         final Object? meta = node.metaData;
         if (meta is SelectionSlot && node.hasSize) {
-          final Rect bounds = MatrixUtils.transformRect(
-            node.getTransformTo(root),
-            Offset.zero & node.size,
+          found(
+            meta,
+            MatrixUtils.transformRect(
+              node.getTransformTo(root),
+              Offset.zero & node.size,
+            ),
           );
-          if (bounds.overlaps(rect)) hits.add(meta);
         }
       }
       node.visitChildren((RenderObject child) {
@@ -391,7 +538,19 @@ class _SelectionDragAreaState extends State<SelectionDragArea>
     }
 
     visit(root);
-    return hits;
+  }
+
+  /// 拖动途中指针下的卡，按几何认。不能走命中测试：页面滚动期间 [Scrollable] 会把
+  /// 内容整个设成不接指针，自动滚动时就一张卡都认不出来。
+  SelectionSlot? _slotUnder(Offset globalPosition) {
+    final RenderBox? root = _box;
+    if (root == null) return null;
+    final Offset local = _insideOf(root, globalPosition);
+    SelectionSlot? hit;
+    _visitCards(root, (SelectionSlot slot, Rect bounds) {
+      if (bounds.contains(local)) hit = slot;
+    });
+    return hit;
   }
 
   /// 屏幕坐标 → 该处卡片的 [SelectionSlot]（无卡则 null）。
@@ -456,6 +615,8 @@ class _SelectionBoxPainter extends CustomPainter {
     final Rect? box = rect.value;
     final double alpha = opacity.value.clamp(0.0, 1.0).toDouble();
     if (box == null || alpha == 0 || box.isEmpty) return;
+    // 起点可能已随内容滚出本层：越界的部分不画。
+    canvas.clipRect(Offset.zero & size);
     canvas.drawRect(
       box,
       Paint()..color = color.withValues(alpha: 0.16 * alpha),

@@ -65,6 +65,8 @@ import 'package:fushi/src/media/video/metadata/video_scrape_cleanup_action.dart'
 import 'package:fushi/src/media/video/scraper/video_scrape_diagnostic_exporter.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/sftp_sync_backend.dart';
+import 'package:fushi/src/sync/ssh_connection.dart';
+import 'package:fushi/src/sync/ssh_host_key_prompt.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/webdav_sync_backend.dart';
@@ -2084,6 +2086,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
         await showAppDialog<_NetworkSourceResult>(
           context: context,
           builder: (BuildContext ctx) => _NetworkSourceFormDialog(
+            db: _db,
             transports: transports,
             manga: kind == SourceLibraryKind.manga,
           ),
@@ -2258,6 +2261,23 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       });
     } on DatabaseWorkCancelledException {
       if (mounted) setState(() => _scanning.remove(row.id));
+      return;
+    }
+    if (summary?.error == null || row.transport != 'sftp' || !mounted) return;
+    // 主机密钥变了：扫描已拒绝连接。这里是用户亲手点的重扫，当场问要不要改信。
+    final SourceConfig config = decodeSourceConfig(row.configJson);
+    final SshHostKeyChangedException? change = refusedSshHostKey(
+      config.string('host') ?? '',
+      config.integer('port') ?? 22,
+    );
+    if (change != null &&
+        await confirmTrustSshHostKey(
+          context: context,
+          db: _db,
+          change: change,
+        ) &&
+        mounted) {
+      await _rescan(row, restoreDissolvedGroups: restoreDissolvedGroups);
     }
   }
 
@@ -3099,9 +3119,12 @@ class _NetworkSourceResult {
 class _NetworkSourceFormDialog extends StatefulWidget {
   final bool manga;
   const _NetworkSourceFormDialog({
+    required this.db,
     required this.manga,
     this.transports = const <String>['sftp', 'ftp', 'webdav'],
   });
+
+  final FushiDatabase db;
 
   /// 本域可选的传输集（视频域收窄到 WebDAV/AList）。首项是初始选中。
   final List<String> transports;
@@ -3209,6 +3232,7 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
       FushiToast.show(msg: error, severity: ToastSeverity.error);
       return;
     }
+    String? hostKey;
     setState(() => _testing = true);
     try {
       final String host = _hostController.text.trim();
@@ -3237,12 +3261,17 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
           password: pass,
         );
       } else if (_isSftp) {
-        await SftpSyncBackend.instance.testConnection(
-          host: host,
-          port: _port,
-          username: user,
-          password: pass.isEmpty ? null : pass,
-          privateKey: key.isEmpty ? null : key,
+        hostKey = await withSshHostKeyPrompt(
+          context: context,
+          db: widget.db,
+          run: () => SftpSyncBackend.instance.testConnection(
+            db: widget.db,
+            host: host,
+            port: _port,
+            username: user,
+            password: pass.isEmpty ? null : pass,
+            privateKey: key.isEmpty ? null : key,
+          ),
         );
       } else {
         await FtpSyncBackend.testConnection(
@@ -3255,7 +3284,9 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
       }
       if (mounted) {
         FushiToast.show(
-          msg: t.sync_connection_success,
+          msg: hostKey == null
+              ? t.sync_connection_success
+              : '${t.sync_connection_success}\n$hostKey',
           severity: ToastSeverity.success,
         );
       }

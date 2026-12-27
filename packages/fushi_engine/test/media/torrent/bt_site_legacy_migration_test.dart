@@ -1,5 +1,6 @@
 // 旧内置 BT 站 → 用户 BT 站的一次性升级迁移：老用户启用 / 停用状态、幂等、新装
 // 不迁、旧订阅 provider id 迁移后经注册表解析到迁出的站点。
+import 'package:fushi_engine/foundation/device_local_pref_keys.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';

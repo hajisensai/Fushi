@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -299,7 +300,7 @@ void main() {
         entries
             .where(
               (SettingsSearchEntry e) =>
-                  e.item.id.startsWith('card_creation.popup_buttons'),
+                  e.title == t.popup_header_buttons_title,
             )
             .map((SettingsSearchEntry e) => e.item.id),
         <String>['card_creation.popup_buttons.open'],

@@ -279,7 +279,8 @@ extension _VideoRemoteControl on _VideoFushiPageState {
   ) async {
     if (!mounted) throw const VideoRemoteException(409, 'no_video');
     if (step == 'enter') {
-      if (!_videoCaretActive) _enterSubtitleCaret(controller);
+      // 等光标真正落到字上再回报；没有可选字幕时回 `none`。
+      if (!_videoCaretActive) await _enterSubtitleCaret(controller);
       return _remoteCaretSurface;
     }
     if (!_videoCaretActive) return _remoteCaretSurface;

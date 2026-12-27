@@ -13,6 +13,7 @@
   "update_channel_stable": "안정",
   "update_check_failed": "업데이트 확인 실패",
   "update_checking_now": "업데이트 확인 중…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "연결 중…",
   "update_debug_channel": "디버그 업데이트 채널",
   "update_debug_channel_warning": "디버그 채널 빌드는 불안정할 수 있습니다. 본인 책임하에 사용하세요.",

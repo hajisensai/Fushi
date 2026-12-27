@@ -7,6 +7,7 @@ import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
 import 'package:fushi_cli/src/ops/op_routes.dart';
 import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_lookup_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
@@ -129,6 +130,17 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
         'Conflict center for held deletions, overwritten settings / flags, pending notes and likely duplicates',
     build: _buildConflicts,
     localizedRender: _renderConflicts,
+  ),
+  CtlCommandSpec(
+    name: 'lookup-exposures',
+    summary: '读到却没查的已学词，以及自动切词与实际所查词的一致率',
+    summaryEn:
+        'Known words read past without a look-up, and how often word splitting matches actual look-ups',
+    usage: '[天数]',
+    usageEn: '[days]',
+    op: SrsLookupOps.exposures,
+    call: _readExposures,
+    render: renderCtlJson,
   ),
   CtlCommandSpec(
     name: 'model-templates',
@@ -368,7 +380,14 @@ void addCtlSrsOptions(ArgParser parser) {
   _configureNotes(parser, tr);
   _configureYes(parser, tr);
   _configureResolve(parser, tr);
-  _allPendingOption(parser, tr);
+  parser.addFlag(
+    'all',
+    negatable: false,
+    help: tr(
+      'srs pending-resolve：选择全部待裁决的删除冲突；device-backups rm：删这台设备的全部',
+      "srs pending-resolve: select all pending note deletions; device-backups rm: remove all of the device's copies",
+    ),
+  );
   _configureDeckOrder(parser, tr);
   _batchOptions(parser, tr, CtlSurface.server.srsQueryOption);
   _valueOption(parser, tr);
@@ -496,22 +515,12 @@ String _deckArg(CtlCommandContext c) {
   return deck;
 }
 
-void _allPendingOption(ArgParser parser, CtlTranslate tr) {
-  parser.addFlag(
-    'all',
-    negatable: false,
-    help: tr(
-      'srs pending-resolve：选择全部待裁决的删除冲突',
-      'srs pending-resolve: select all pending note deletions',
-    ),
-  );
-}
-
 // 桌面端按子命令挂选项；服务端的平铺参数表里 --note 已由批量改笔记的选项登记，
 // --all 由 addCtlSrsOptions 补上。
 void _configurePending(ArgParser parser) {
-  _allPendingOption(parser, _zh);
-  parser.addMultiOption('note', help: '笔记 id，可重复');
+  parser
+    ..addFlag('all', negatable: false, help: 'srs pending-resolve：选择全部待裁决的删除冲突')
+    ..addMultiOption('note', help: '笔记 id，可重复');
 }
 
 CtlOpCall _callPending(CtlCommandContext c) {
@@ -933,7 +942,7 @@ CtlRequestSpec _buildSetField(CtlCommandContext c) =>
 CtlRequestSpec _buildFindReplace(CtlCommandContext c) {
   // 查找串不能为空或全空白（两端同一条校验）；查找串与替换串都原样发送。
   final String find = c.positional(0, c.text('查找', 'find'));
-  if (c.rest.length < 2) {
+  if (c.positionalCount < 2) {
     throw CtlUsageError(
       c.text(
         '缺少参数 <替换为>（替换成空串写 ""）',
@@ -943,7 +952,7 @@ CtlRequestSpec _buildFindReplace(CtlCommandContext c) {
   }
   return _noteBatchCall(c, 'find-replace', <String, Object?>{
     'find': find,
-    'replace': c.rest[1],
+    'replace': c.positional(1, 'replace', allowBlank: true),
     'targetField': ?c.option('in-field'),
     if (c.flag('regex')) 'regex': true,
     if (c.flag('ignore-case')) 'caseSensitive': false,
@@ -1358,6 +1367,17 @@ CtlOpCall _readModel(CtlCommandContext c) {
   );
 }
 
+CtlOpCall _readExposures(CtlCommandContext c) {
+  if (c.rest.length > 1) throw const CtlUsageError('最多给一个天数');
+  final int? days = c.rest.isEmpty ? null : int.tryParse(c.rest.single);
+  if (c.rest.isNotEmpty && (days == null || days < 1)) {
+    throw const CtlUsageError('天数要是正整数');
+  }
+  return CtlOpCall(
+    args: <String, Object?>{SrsLookupOps.days.name: ?days, ..._profileArg(c)},
+  );
+}
+
 CtlOpCall _writeModel(CtlCommandContext c) {
   if (c.rest.length != 1) throw const CtlUsageError('请提供单个 model JSON 对象');
   final Object? model;
@@ -1456,7 +1476,7 @@ String _renderCleared(Object? data, CtlTranslate tr) {
 
 CtlOpCall _callDiscard(CtlCommandContext c) => CtlOpCall(
   args: <String, Object?>{
-    if (c.rest.isNotEmpty) SrsRebuildOps.collection.name: c.rest.first,
+    SrsRebuildOps.collection.name: ?c.optionalPositional(0),
     ..._profileArg(c),
   },
 );

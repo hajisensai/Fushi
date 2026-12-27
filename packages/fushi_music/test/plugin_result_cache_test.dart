@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -72,8 +73,8 @@ void main() {
     <String, String>{'main.js': cacheJs},
   );
 
-  Future<(MusicPluginManager, MusicPluginSource)> install() async {
-    final MusicPluginManager m = MusicPluginManager(
+  Future<(LocalMusicPluginManager, MusicPluginSource)> install() async {
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
@@ -88,13 +89,13 @@ void main() {
   }
 
   /// 新结果的缓存在后台写：等到文件出现。
-  Future<void> settled(MusicPluginManager m, String key) async {
+  Future<void> settled(LocalMusicPluginManager m, String key) async {
     final File f = File('${m.resultCache.root.path}/$id/$key.json');
     await pollUntil(f.existsSync, reason: '缓存文件 $key 没写出来');
   }
 
   test('歌单：没取过时没有缓存；取过后读回上次的结果，封面照常核对', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     expect(await src.cachedPlaylist('9'), isNull);
 
     final ({MusicPluginPlaylist playlist, List<MusicPluginTrack> tracks})
@@ -124,7 +125,7 @@ void main() {
   });
 
   test('专辑 / 艺人 / 推荐页同样缓存', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     await src.album('a');
     await src.artist('r');
     await src.home();
@@ -138,7 +139,7 @@ void main() {
   });
 
   test('登录 / 退出、重装、卸载清空该插件的缓存', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     Future<void> warm() async {
       await src.playlist('9');
       await settled(m, 'playlist_9');

@@ -69,7 +69,7 @@ void main() {
         reason: 'BUG-1053 回归：启动即懒建 = 空闲也在跑 DHT/占 6881',
       );
       // 只记保存路径（TODO-1961 起是活动根 + 历史根集合），真会话交给懒建入口。
-      expect(body.contains('_embeddedTorrentSaveRoots'), isTrue);
+      expect(body.contains('activeSaveRoots ='), isTrue);
     });
 
     test('后端工厂在真要用时才懒建（且仅内置后端路径）', () {
@@ -170,7 +170,7 @@ void main() {
         'bool get isEmbeddedTorrentRuntimeAvailable',
       );
       for (final String serviceState in <String>[
-        '_embeddedTorrentSaveRoots',
+        'activeSaveRoots',
         '_embeddedTorrentResumeDir',
         'isEmbeddedTorrentHostPrepared',
       ]) {

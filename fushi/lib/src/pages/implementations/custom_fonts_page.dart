@@ -2055,6 +2055,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
             key: const ValueKey<String>('font-library-add-menu'),
             icon: FushiIcons.add,
             tooltip: t.font_library_more_sources,
+            opensMenu: true,
             onTap: _fontsLoading ? null : () => _showAddMenu(anchorContext),
           ),
         ),

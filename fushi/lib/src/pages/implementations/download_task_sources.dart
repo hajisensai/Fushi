@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 本文件是叶子：只放来源清单与两个与来源无关的组合器，不 import 各来源段 /

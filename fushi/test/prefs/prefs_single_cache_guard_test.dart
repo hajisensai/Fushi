@@ -5,6 +5,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -14,6 +15,7 @@ import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/app_pref_mirrors.dart';
+import 'package:fushi/src/models/bt_site_preferences.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
@@ -631,7 +633,7 @@ void main() {
 
     // 各页面的整体订阅由 test/startup/provider_app_model_scope_guard_test 按文件冻结。
     test('根组件不订阅整个 AppModel', () {
-      final String main = _code(File('lib/main.dart'));
+      final String main = _code(File('lib/app_main.dart'));
       expect(
         main.contains('ref.watch(appProvider)'),
         isFalse,

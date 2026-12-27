@@ -35,8 +35,8 @@ typedef OpGate = OpAvailability Function();
 /// 存储只读时 HTTP 直连面回的既有文案。
 const String kReadonlyDirectMessage = '数据已迁移到新版，旧版处于只读状态';
 
-/// Galgame Hook 这类只在 Windows 上有的能力的平台判据。测试在非 Windows 的 CI 上跑
-/// 撤销往返时替换它。
+/// Galgame Hook 这类只在 Windows 上有的能力的平台判据（路由的门、游戏库的菜单与启动
+/// 共用）。测试替换它，两种平台的行为在任何一台机器上都验得到。
 bool Function() gameOpsPlatformSupported = () => Platform.isWindows;
 
 /// [OpGates] 取判据的宿主（`AppModel` 实现）。本文件只经这个窄接口读模块开关与主库，

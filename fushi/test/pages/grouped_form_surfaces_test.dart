@@ -20,7 +20,7 @@ import 'package:fushi/src/media/tracking/tracking_token_paste_button.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_edit_dialog.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/music_host.dart';
-import 'package:fushi/src/pages/implementations/music/music_plugin_login.dart';
+import 'package:fushi/src/media/music/plugin/music_plugin_login.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_server_settings_section.dart';
 import 'package:fushi/src/pages/implementations/lyrics_dialog_page.dart';

@@ -337,6 +337,7 @@ void main() {
       '二 行。',
     ]);
     expect(t.timeline.lines.map((LyricLine l) => l.startMs), <int>[0, 10500]);
+    expect(t.cueIndices, <int>[1, 3], reason: '空句不成行，行号要能查回 cue');
     expect(t.timeline.isSynced, isTrue);
     // 音画同步 +200ms：cue 时间 = 位置 − 200。
     expect(60700 + t.offsetMs(200), 10500);

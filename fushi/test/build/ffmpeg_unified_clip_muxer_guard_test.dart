@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_segments.dart';
 
 /// Containers the clip / mining / audiobook pipelines emit must be muxable by
 /// the unified FFmpeg on every platform (BUG-460, BUG-917, TODO-1217).
@@ -154,6 +155,25 @@ void main() {
     );
     expect(floor('decoders'), containsAll(<String>['mjpeg', 'png', 'subrip']));
     expect(floor('encoders'), containsAll(<String>['aac', 'mov_text']));
+  });
+
+  test('audiobook sentence segment encode only uses filters in the floor', () {
+    for (final TtsChapterCodec codec in TtsChapterCodec.values) {
+      final List<String> args = buildTtsSegmentEncodeArgs(
+        inputPath: 'i.audio',
+        outputPath: 'o.m4a',
+        codec: codec,
+        gainDb: -2,
+      );
+      expect(
+        floor('filters'),
+        containsAll(<String>{
+          for (final String f in args[args.indexOf('-af') + 1].split(','))
+            f.split('=').first,
+        }),
+      );
+      expect(floor('encoders'), contains(codec.encoder));
+    }
   });
 
   test('immersion engine + capture channel derive the audio container from the '

@@ -159,7 +159,7 @@ void main() {
     ).readAsStringSync();
     expect(common, contains('feedbackEntryGate.open('));
     expect(common, isNot(contains('await captureFeedbackScreenshot()')));
-    final String mainSrc = File('lib/main.dart').readAsStringSync();
+    final String mainSrc = File('lib/app_main.dart').readAsStringSync();
     final int observers = mainSrc.indexOf('navigatorObservers:');
     expect(observers, greaterThan(0));
     expect(

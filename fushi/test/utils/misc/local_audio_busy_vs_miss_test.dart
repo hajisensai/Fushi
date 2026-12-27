@@ -363,8 +363,9 @@ void main() {
       // 调大超时只会让撞上的概率变小，同形问题一点没变（典型假修复）。
       expect(
         'PRAGMA busy_timeout = 3000'.allMatches(dbSrc).length,
-        2,
-        reason: 'queryMeta / extractBlob 两条只读查询路径的 busy_timeout 不得被调大',
+        3,
+        reason:
+            'queryMeta / extractBlob / listSources 三条只读路径的 busy_timeout 不得被调大',
       );
     });
   });

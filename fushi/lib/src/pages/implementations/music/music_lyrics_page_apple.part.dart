@@ -521,7 +521,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
           FushiIcons.highQuality,
           t.music_quality_title,
           () => unawaited(
-            showMusicQualitySheet(_themedContext, appModelNoUpdate.musicHost),
+            _openPanel(kMusicPanelSound, soundTab: MusicSoundTab.quality),
           ),
           trailing: quality,
         ),
@@ -530,7 +530,9 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
           'music_lyrics_effects',
           t.music_effects_title,
           effectsOn,
-          () => unawaited(_openEffects()),
+          () => unawaited(
+            _openPanel(kMusicPanelSound, soundTab: MusicSoundTab.effects),
+          ),
           trailing: effects,
         ),
       if (FloatingLyricChannel.supported)
@@ -544,7 +546,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
         'music_lyrics_queue',
         FushiIcons.playlist,
         t.music_queue_title,
-        () => unawaited(showMusicQueue(_themedContext, _engine)),
+        () => unawaited(_openPanel(kMusicPanelQueue)),
         trailing: '${_engine.queue.length}',
       ),
     ];
@@ -624,15 +626,9 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
         ),
         FushiAppleGlyphButton(
           key: const ValueKey<String>('music_lyrics_repeat'),
-          icon: repeat == MusicRepeatMode.one
-              ? FushiIcons.repeatOne
-              : FushiIcons.repeat,
+          icon: musicRepeatModeFace(repeat).icon,
           selected: repeat != MusicRepeatMode.off,
-          tooltip: switch (repeat) {
-            MusicRepeatMode.off => t.music_play_mode_sequential,
-            MusicRepeatMode.all => t.music_play_mode_repeat_all,
-            MusicRepeatMode.one => t.music_play_mode_repeat_one,
-          },
+          tooltip: musicRepeatModeFace(repeat).label,
           glyphSize: 20 * k,
           extent: 44,
           onPressed: modes

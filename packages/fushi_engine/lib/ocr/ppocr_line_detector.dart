@@ -69,30 +69,43 @@ const List<double> kPpDetStd = <double>[0.229, 0.224, 0.225];
   return (width: round32(srcWidth), height: round32(srcHeight));
 }
 
-/// resize 到 [width]x[height] 并输出 BGR CHW float32（ImageNet 归一化）。
-Float32List ppDetPreprocess(img.Image source, int width, int height) =>
+/// [source]（给了 [crop] 就只取那一块）resize 到 [width]x[height] 并输出 BGR CHW
+/// float32（ImageNet 归一化）。
+Float32List ppDetPreprocess(
+  img.Image source,
+  int width,
+  int height, {
+  OcrCropBounds? crop,
+}) =>
     // 缩放 + 归一化在原生内核（image_kernels.dart，与旧的 copyResize + 逐像素 getPixel
     // 逐位相同）。尺寸已对上时直接读源图像素、不转正 EXIF 方向（旧语义）。
     imageToChw(
       source,
+      crop: crop,
       width: width,
       height: height,
       interpolation: img.Interpolation.linear,
       bgr: true,
       mean: kPpDetMean,
       std: kPpDetStd,
-      bake: source.width != width || source.height != height,
+      bake:
+          (crop?.width ?? source.width) != width ||
+          (crop?.height ?? source.height) != height,
     );
 
 /// [PpOcrLineDetector.detect] 的前处理块（纯计算，不碰会话）：按 [ppDetInputSize]
-/// 定输入尺寸并转成 [ppDetPreprocess] 的 BGR CHW 张量。
-({Float32List data, int width, int height}) ppDetPrepareInput(img.Image crop) {
+/// 定输入尺寸并转成 [ppDetPreprocess] 的 BGR CHW 张量。给了 [crop] 就只取 [image] 的
+/// 那一块。
+({Float32List data, int width, int height}) ppDetPrepareInput(
+  img.Image image, {
+  OcrCropBounds? crop,
+}) {
   final ({int width, int height}) size = ppDetInputSize(
-    crop.width,
-    crop.height,
+    crop?.width ?? image.width,
+    crop?.height ?? image.height,
   );
   return (
-    data: ppDetPreprocess(crop, size.width, size.height),
+    data: ppDetPreprocess(image, size.width, size.height, crop: crop),
     width: size.width,
     height: size.height,
   );
@@ -356,15 +369,18 @@ List<PpTextLine> orderLinesForReading(List<PpTextLine> lines) {
   return sorted;
 }
 
-/// 文字块在页面上的裁图 + 裁图坐标 → 页面坐标的换算。
+/// 文字块在页面上的整像素裁剪区 + 裁剪区坐标 → 页面坐标的换算。只记矩形、不搬像素：
+/// 前处理拿页面加 [bounds] 直接进原生内核。
 class OcrBlockCrop {
-  const OcrBlockCrop(this.image, this.x, this.y);
+  const OcrBlockCrop(this.bounds);
 
-  final img.Image image;
+  final OcrCropBounds bounds;
 
-  /// 裁图左上角在页面上的像素坐标。
-  final int x;
-  final int y;
+  /// 裁剪区左上角在页面上的像素坐标。
+  int get x => bounds.x;
+  int get y => bounds.y;
+  int get width => bounds.width;
+  int get height => bounds.height;
 
   OcrRect toPage(OcrRect rect) => OcrRect(
     left: x + rect.left,
@@ -374,7 +390,7 @@ class OcrBlockCrop {
   );
 }
 
-/// 把 [box] 夹进页面后按整像素裁出来：左上取 floor，宽高取 ceil 且至少 1 像素；
+/// 把 [box] 夹进页面后取整像素裁剪区：左上取 floor，宽高取 ceil 且至少 1 像素；
 /// 夹完没有面积返回 null。
 OcrBlockCrop? cropOcrBlock(img.Image page, OcrRect box) {
   final OcrRect clamped = box.clamp(
@@ -386,11 +402,7 @@ OcrBlockCrop? cropOcrBlock(img.Image page, OcrRect box) {
   final int w = math.min(math.max(1, clamped.width.ceil()), page.width - x);
   final int h = math.min(math.max(1, clamped.height.ceil()), page.height - y);
   if (w <= 0 || h <= 0) return null;
-  return OcrBlockCrop(
-    img.copyCrop(page, x: x, y: y, width: w, height: h),
-    x,
-    y,
-  );
+  return OcrBlockCrop((x: x, y: y, width: w, height: h));
 }
 
 /// 行检测器：会话注入。
@@ -420,16 +432,17 @@ class PpOcrLineDetector {
     if (crop == null) return (lines: const <OcrRect>[], tilt: 0.0);
     final List<PpTextLine> detected;
     if (stretchX == 1) {
-      detected = await detect(crop.image);
+      detected = await detect(page, crop: crop.bounds);
     } else {
-      final int width = math.max(1, (crop.image.width * stretchX).round());
-      final img.Image stretched = img.copyResize(
-        crop.image,
+      final int width = math.max(1, (crop.width * stretchX).round());
+      final img.Image stretched = resizeImageExact(
+        page,
+        crop: crop.bounds,
         width: width,
-        height: crop.image.height,
+        height: crop.height,
         interpolation: img.Interpolation.linear,
       );
-      final double sx = crop.image.width / width;
+      final double sx = crop.width / width;
       detected = <PpTextLine>[
         for (final PpTextLine line in await detect(stretched))
           line.scaled(sx, 1),
@@ -443,14 +456,18 @@ class PpOcrLineDetector {
     );
   }
 
-  /// 在 [crop]（一个文字块的裁图）内检测文本行，坐标为 [crop] 像素系。
+  /// 在 [image]（给了 [crop] 就只看那一块）内检测文本行，坐标为裁剪区像素系。
   ///
   /// 三块的组合：[ppDetPrepareInput]（纯前处理）→ [runDetection]（只做推理）→
   /// [ppDetDecodeOutput]（纯后处理）。两块纯计算不碰会话，调用方可以把它们挪到别的
   /// isolate 上跑、只把推理留在会话所在的 isolate（galgame 校准 OCR 就这么拆）。
-  Future<List<PpTextLine>> detect(img.Image crop) async {
+  Future<List<PpTextLine>> detect(
+    img.Image image, {
+    OcrCropBounds? crop,
+  }) async {
     final ({Float32List data, int width, int height}) input = ppDetPrepareInput(
-      crop,
+      image,
+      crop: crop,
     );
     final OcrTensor prob = await runDetection(
       input.data,
@@ -459,8 +476,8 @@ class PpOcrLineDetector {
     );
     return ppDetDecodeOutput(
       prob,
-      sourceWidth: crop.width,
-      sourceHeight: crop.height,
+      sourceWidth: crop?.width ?? image.width,
+      sourceHeight: crop?.height ?? image.height,
     );
   }
 

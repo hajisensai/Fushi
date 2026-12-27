@@ -18,18 +18,34 @@ void main() {
   test('互联域装配把三面工厂交给 FushiSyncServerController', () {
     final String src = read('lib/src/sync/sync_host_assembly.dart');
     final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
+    for (final String module in <String>[
+      'downloads',
+      'subscriptions',
+      'torrentEngine',
+    ]) {
+      expect(
+        flat,
+        contains(
+          '${module}Factory: _downloadHostModule( '
+          '(DownloadHostModules modules) => modules.$module, )',
+        ),
+      );
+    }
+    expect(flat, contains('feature.hostModules(_downloadCenter)'));
+    final String install = read(
+      'lib/src/restricted/full/downloads_install.dart',
+    ).replaceAll(RegExp(r'\s+'), ' ');
     expect(
-      flat,
+      install,
       contains(
-        'downloadsFactory: HostProvided<HostDownloadHost Function()>( '
-        '() => _downloadCenter.appDownloadHost, )',
+        'HostDownloadsInterconnectModule(downloadCenter.full.appDownloadHost)',
       ),
     );
     expect(
-      flat,
+      install,
       contains(
-        'subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>( '
-        '() => _downloadCenter.appDownloadHost.subscriptions, )',
+        'HostSubscriptionsInterconnectModule( '
+        'downloadCenter.full.appDownloadHost.subscriptions, )',
       ),
     );
     expect(
@@ -85,11 +101,19 @@ void main() {
     final String assembly = read(
       'lib/src/ai/agent/ai_agent_assistant_host.dart',
     );
-    expect(assembly, contains('createVideoAcquisitionAssistantHost('));
+    expect(assembly, contains('videoAcquisitionAssistantHostFor(host)'));
     expect(assembly, contains('createAppAgentAssistantHost(host)'));
     final String controller = read('lib/src/sync/fushi_server_controller.dart');
     expect(controller, contains('assistant: services.assistantFactory.map('));
-    final String home = read('lib/src/pages/implementations/home_page.dart');
+    expect(
+      read('lib/src/restricted/full/video_acquisition_install.dart'),
+      contains(
+        'videoAcquisitionAssistant.install(createVideoAcquisitionAssistantHost)',
+      ),
+    );
+    final String home = read(
+      'lib/src/media/video/acquisition/ai_video_acquisition_launcher.dart',
+    );
     expect(
       home,
       contains('createAppVideoAcquisitionService('),
@@ -107,11 +131,13 @@ void main() {
     expect(src, contains('backendTarget: currentVideoDownloadBackendTarget'));
     expect(src, contains('readyBackend: () => readyVideoDownloadBackend'));
     final String actions = read(
-      'lib/src/pages/implementations/download_actions.dart',
+      'lib/src/media/downloads/torrent_download_actions.dart',
     );
     expect(
       actions,
-      contains('appModel.downloadCenter.readyVideoDownloadBackend != null'),
+      contains(
+        'appModel.downloadCenter.full.readyVideoDownloadBackend != null',
+      ),
       reason: '下载页「添加任务」与 host 能力位必须是同一个就绪判据',
     );
   });

@@ -52,7 +52,7 @@ plugins:
   fushi_lints:
     path: ../packages/fushi_lints
   # 上游 analysis_server_plugin 收到配置后按上下文根重建范围，`dart analyze <文件>`
-  # 会变成分析整个工作区；这里换成只改这一处的副本（third_party/analysis_server_plugin/
+  # 会变成分析整个工作区，还把每个库解析两遍；这里换成打了补丁的副本（third_party/analysis_server_plugin/
   # PATCHES.md，BUG-6161）。门要求每个挂载点都带这一段。
   dependency_overrides:
     analysis_server_plugin:

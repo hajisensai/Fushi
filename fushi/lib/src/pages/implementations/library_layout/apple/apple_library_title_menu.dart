@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiPlainButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show fushiMenuAnchorPosition, showFushiMenu;
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -118,24 +119,27 @@ class _AppleLibraryTitleMenuState extends State<AppleLibraryTitleMenu> {
       builder: (BuildContext anchor) => FushiFocusRegistration(
         id: FushiFocusId('${widget.focusIdPrefix}-title-menu'),
         focusNode: _focusNode,
-        child: FushiPlainButton(
-          key: ValueKey<String>('${widget.focusIdPrefix}-title-menu'),
-          focusNode: _focusNode,
-          onPressed: () => unawaited(_open(anchor)),
-          borderRadius: FushiAppleRadii.of(context).selectionRadius,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Flexible(child: widget.title),
-              const SizedBox(width: 4),
-              FushiIcon(
-                FushiIcons.expandMore,
-                size: (fontSize * 0.7).clamp(14.0, 24.0),
-                color: apple.tertiaryLabel,
-                fontWeight: FontWeight.w700,
-              ),
-              const SizedBox(width: 6),
-            ],
+        child: FushiMenuPressHold(
+          onOpen: () => unawaited(_open(anchor)),
+          child: FushiPlainButton(
+            key: ValueKey<String>('${widget.focusIdPrefix}-title-menu'),
+            focusNode: _focusNode,
+            onPressed: () => unawaited(_open(anchor)),
+            borderRadius: FushiAppleRadii.of(context).selectionRadius,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Flexible(child: widget.title),
+                const SizedBox(width: 4),
+                FushiIcon(
+                  FushiIcons.expandMore,
+                  size: (fontSize * 0.7).clamp(14.0, 24.0),
+                  color: apple.tertiaryLabel,
+                  fontWeight: FontWeight.w700,
+                ),
+                const SizedBox(width: 6),
+              ],
+            ),
           ),
         ),
       ),

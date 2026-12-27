@@ -9,6 +9,7 @@ library;
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
@@ -143,6 +144,14 @@ class TtsRenderKeying {
       direction: directionOf(planIndex),
       text: textOf(planIndex),
     );
+  }
+
+  /// 这句声音的身份摘要：同一个声音在各章用同一个响度增益，按它认（不含演出与文字）。
+  String voiceKeyOf(int planIndex) {
+    final TtsRenderVoice? voice = voices[presetOf[planIndex]!];
+    return voice == null
+        ? ''
+        : TtsAudioCache.keyFor(voice.identity, '').substring(0, 16);
   }
 
   /// 释放并清空引擎实例（可重复调用）。

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Apply the Fushi remote-disc change (disc-navigation-state.patch with remote
 # disc access, `rdisc1`) to a LOCAL checkout of a libmpv fork that already
-# carries the DVD change (branch fushi/dvd, tool/dvd/forks/README.md).
+# carries the DVD change (branch fushi/dvd or later, tool/dvd/forks/README.md).
+# Android also gets the patched libbluray (tool/bluray/libbluray, BUG-6483).
 # Nothing is committed, pushed or dispatched: that needs the owner's approval
 # (tool/bluray/forks/README.md).
 #
@@ -17,7 +18,19 @@ NAV="${ROOT}/third_party/media_kit_libs_windows_video/patches/disc-navigation-st
 
 case "${KIND}" in
   android)
-    patch -d "${FORK}" -p1 --forward < "${HERE}/libmpv-android-video-build.patch"
+    # Skip what the checkout already carries: fushi/dvd has neither change,
+    # fushi/rdisc already has the first one.
+    for change in libmpv-android-video-build libmpv-android-libbluray; do
+      if patch -d "${FORK}" -p1 -R --dry-run --force --quiet < "${HERE}/${change}.patch" >/dev/null 2>&1; then
+        echo "apply.sh: ${change}.patch already applied"
+      else
+        patch -d "${FORK}" -p1 --forward < "${HERE}/${change}.patch"
+      fi
+    done
+    # BUG-6483: libbluray must not tear libxml2 down (Android links it with
+    # libxml2; the Darwin fork builds it with -Dlibxml2=disabled).
+    mkdir -p "${FORK}/buildscripts/libbluray-patches"
+    cp "${ROOT}"/tool/bluray/libbluray/patches/*.patch "${FORK}/buildscripts/libbluray-patches/"
     cp "${NAV}" "${FORK}/buildscripts/patches/mpv/disc-navigation-state.patch"
     ;;
   darwin)

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -13,7 +14,7 @@ import 'plugin_host_test.dart'
         testVaultKey;
 
 /// 互联「来源共享」的前提（拍板台 wOMR4_Er7s）：host 上已装、已运行过（写过存储）的插件
-/// 目录经 [MusicPluginManager.exportPackage] 打回包后，原生 inspect 算出的摘要必须等于 host
+/// 目录经 [LocalMusicPluginManager.exportPackage] 打回包后，原生 inspect 算出的摘要必须等于 host
 /// 已装那份，另一台设备能原样装上。宿主若往包目录里写了任何额外文件，这里会红——那样
 /// 所有共享插件每轮都会报 digest mismatch、永远装不上。
 const String _js = r'''
@@ -28,7 +29,7 @@ module.exports = {
 };
 ''';
 
-MusicPluginManager _manager(Directory root) => MusicPluginManager(
+LocalMusicPluginManager _manager(Directory root) => LocalMusicPluginManager(
   ensureWritable: (String _) {},
   rootDir: root,
   vaultKey: testVaultKey,
@@ -53,7 +54,7 @@ void main() {
   });
 
   test('已装并运行过的插件：打包 → inspect 摘要不变 → 另一台装上摘要一致', () async {
-    final MusicPluginManager host = _manager(hostRoot);
+    final LocalMusicPluginManager host = _manager(hostRoot);
     final Uint8List original = buildPlugin(manifest(), <String, String>{
       'main.js': _js,
     });
@@ -74,7 +75,7 @@ void main() {
     expect(inspected.digest, digest);
     expect(inspected.signer, installed.info!.signer);
 
-    final MusicPluginManager phone = _manager(phoneRoot);
+    final LocalMusicPluginManager phone = _manager(phoneRoot);
     await phone.install(zip, inspected.digest);
     expect((await phone.list()).single.info!.digest, digest);
 

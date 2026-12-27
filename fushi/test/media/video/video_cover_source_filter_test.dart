@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart'
     show kDragPlaylistExtensions;
@@ -8,6 +9,8 @@ import 'package:fushi_engine/media/media_extensions.dart'
 import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart'
     show ErrorLogEntry, ErrorLogService;
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-1564 ①：封面抽帧的候选过滤。本地 m3u8/m3u 播放列表清单是**文本清单**不是
 /// 媒体流本体，ffmpeg 对它必然 `Invalid data found`——不得进入抽帧队列；判定收在
@@ -292,10 +295,12 @@ void main() {
 
   group('封面抽取器接线守卫（源码扫描 · BUG-1867）', () {
     late String source;
+    late DartSource extractorAst;
     setUpAll(() {
-      source = File(
-        '../packages/fushi_engine/lib/media/video/video_cover_extractor.dart',
-      ).readAsStringSync();
+      const String extractorPath =
+          '../packages/fushi_engine/lib/media/video/video_cover_extractor.dart';
+      source = File(extractorPath).readAsStringSync();
+      extractorAst = DartSource.library(extractorPath);
     });
 
     test('空洞拒收是唯一一道门，且在 AppPaths / ffmpeg 之前', () {
@@ -339,34 +344,32 @@ void main() {
     });
 
     test('hasHollowMediaHeader 读失败：记诊断 + 返回 false（不得当成空壳）', () {
-      final int fn = source.indexOf(
-        'Future<bool> hasHollowMediaHeader(String path) async',
-      );
-      expect(
-        fn,
-        greaterThanOrEqualTo(0),
-        reason: '签名变了（例如又长出 probeBytes 这种没有调用方的参数）',
-      );
-      final int catchAt = source.indexOf('} catch (e) {', fn);
-      final int finallyAt = source.indexOf('} finally {', fn);
-      final int diag = source.indexOf(
+      final FunctionDeclaration decl =
+          extractorAst.declaration('hasHollowMediaHeader')
+              as FunctionDeclaration;
+      final List<FormalParameter> params =
+          decl.functionExpression.parameters?.parameters ??
+          const <FormalParameter>[];
+      expect(params.map((FormalParameter p) => p.toSource()).toList(), <String>[
+        'String path',
+      ], reason: '签名变了（例如又长出 probeBytes 这种没有调用方的参数）');
+      final FunctionBody fnBody = extractorAst.body('hasHollowMediaHeader');
+      final List<TryStatement> tries = nodesOf<TryStatement>(fnBody);
+      expect(tries, isNotEmpty, reason: 'hasHollowMediaHeader 必须有 try/catch');
+      final TryStatement outerTry = tries.first;
+      expect(outerTry.finallyBlock, isNotNull, reason: '必须保留 finally 关闭句柄');
+      expect(outerTry.catchClauses, hasLength(1), reason: '应有读失败 catch 块');
+      final String catchCode = extractorAst.code(outerTry.catchClauses.single);
+      final int diag = catchCode.indexOf(
         "logDiagnostic('hasHollowMediaHeader'",
-        catchAt,
       );
-      final int ret = source.indexOf('return false;', catchAt);
-      expect(catchAt, greaterThan(fn));
-      expect(diag, greaterThan(catchAt));
-      expect(diag, lessThan(finallyAt), reason: '诊断必须落在 catch 块里');
-      expect(ret, greaterThan(diag));
-      expect(ret, lessThan(finallyAt), reason: '读失败必须返回 false，不是 true');
+      final int ret = catchCode.indexOf('return false;');
+      expect(diag, greaterThanOrEqualTo(0), reason: '诊断必须落在 catch 块里');
+      expect(ret, greaterThan(diag), reason: '读失败必须返回 false，不是 true');
     });
 
     test('hasHollowMediaHeader 不做同步文件 IO（书架回填在 UI isolate 上调它）', () {
-      final int fn = source.indexOf(
-        'Future<bool> hasHollowMediaHeader(String path) async',
-      );
-      expect(fn, greaterThanOrEqualTo(0));
-      final String body = source.substring(fn, source.indexOf('\n}\n', fn));
+      final String body = extractorAst.bodyCode('hasHollowMediaHeader');
       expect(
         body,
         isNot(matches(RegExp(r'\b\w+Sync\('))),
@@ -378,23 +381,16 @@ void main() {
   group('书库页与书库维护回填接线守卫（源码扫描）', () {
     late String source;
     late String page;
+    late DartSource pageAst;
     setUpAll(() {
       source = File(
         '../packages/fushi_engine/lib/media/video/library/video_library_maintenance.dart',
       ).readAsStringSync();
-      page = File(
-        'lib/src/pages/implementations/home_video_page.dart',
-      ).readAsStringSync();
+      const String pagePath =
+          'lib/src/pages/implementations/home_video_page.dart';
+      page = File(pagePath).readAsStringSync();
+      pageAst = DartSource.library(pagePath);
     });
-
-    /// 截取 [src] 中从 [signature] 起到下一个兄弟成员文档注释（「\n  /// 」）之前的
-    /// 粗粒度片段。粒度够断言调用存在即可。
-    String bodyOf(String src, String signature) {
-      final int start = src.indexOf(signature);
-      expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-      final int end = src.indexOf('\n  /// ', start);
-      return src.substring(start, end > start ? end : src.length);
-    }
 
     test('库页与书库维护都不自己补封面：抽帧回填是入库后增强队列的 worker（E5）', () {
       // 候选过滤、临界区重读、失败记账、诊断降级都在引擎的 VideoCoverEnrichment 里，
@@ -437,7 +433,7 @@ void main() {
     });
 
     test('_pullToRefresh：显式刷新是唯一「重新获取」入口', () {
-      final String pull = bodyOf(page, 'Future<void> _pullToRefresh(');
+      final String pull = pageAst.bodyCode('_pullToRefresh');
       expect(pull, contains('retryFailedLibraryEnrichment('));
       expect(
         RegExp(r'retryFailedLibraryEnrichment\(').allMatches(page).length,

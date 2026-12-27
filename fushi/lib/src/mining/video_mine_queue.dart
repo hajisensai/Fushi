@@ -78,6 +78,7 @@ class VideoMineQueue {
         coverFile: cover,
         audioFile: audio,
         synchronizedVideo: context.synchronizedVideo,
+        subtitleTimings: context.subtitleTimings,
       );
       await File(
         p.join(dir.path, _metaFile),
@@ -253,6 +254,7 @@ class VideoMineQueue {
       seriesTitle: meta.seriesTitle,
       clipStartMs: row.cueStartMs,
       clipEndMs: row.cueEndMs,
+      subtitleTimings: meta.subtitleTimings,
     );
     final Map<String, String> fields = decodeWebMineFields(row.fieldsJson);
     final MineOutcome outcome;
@@ -473,6 +475,7 @@ class VideoMineStagedMeta {
     this.coverFile,
     this.audioFile,
     this.synchronizedVideo = false,
+    this.subtitleTimings = '',
     this.statBookKey,
     this.statTitle,
     this.recordHistory = true,
@@ -503,6 +506,7 @@ class VideoMineStagedMeta {
       coverFile: str('coverFile'),
       audioFile: str('audioFile'),
       synchronizedVideo: json['synchronizedVideo'] == true,
+      subtitleTimings: str('subtitleTimings') ?? '',
       statBookKey: str('statBookKey'),
       statTitle: str('statTitle'),
       recordHistory: json['recordHistory'] != false,
@@ -530,6 +534,9 @@ class VideoMineStagedMeta {
   final String? audioFile;
   final bool synchronizedVideo;
 
+  /// 片段内逐句字幕时间（[AnkiMiningContext.subtitleTimings]）；旧暂存卡没有这个键 = 空串。
+  final String subtitleTimings;
+
   /// 制卡统计的归属（视频页 `lookupBookIdentity`）。
   final String? statBookKey;
   final String? statTitle;
@@ -547,6 +554,7 @@ class VideoMineStagedMeta {
     String? coverFile,
     String? audioFile,
     bool? synchronizedVideo,
+    String? subtitleTimings,
   }) => VideoMineStagedMeta(
     documentTitle: documentTitle,
     bookTitleTag: bookTitleTag,
@@ -555,6 +563,7 @@ class VideoMineStagedMeta {
     coverFile: coverFile ?? this.coverFile,
     audioFile: audioFile ?? this.audioFile,
     synchronizedVideo: synchronizedVideo ?? this.synchronizedVideo,
+    subtitleTimings: subtitleTimings ?? this.subtitleTimings,
     statBookKey: statBookKey,
     statTitle: statTitle,
     recordHistory: recordHistory,
@@ -574,6 +583,7 @@ class VideoMineStagedMeta {
     'coverFile': coverFile,
     'audioFile': audioFile,
     'synchronizedVideo': synchronizedVideo,
+    if (subtitleTimings.isNotEmpty) 'subtitleTimings': subtitleTimings,
     'statBookKey': statBookKey,
     'statTitle': statTitle,
     'recordHistory': recordHistory,

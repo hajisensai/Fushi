@@ -271,7 +271,7 @@ void main() {
     }
 
     test('main.dart：备份导入遮罩分支在裸 loading 分支之前，且渲染专用视图', () {
-      final String src = readSource('lib/main.dart').readAsStringSync();
+      final String src = readSource('lib/app_main.dart').readAsStringSync();
       // BUG-1666 起 main.dart 在 build 之外也有 `if (!appModel.isInitialised)`
       // （深链未初始化时暂存词的分支），裸 indexOf 会锚错窗口；判据只关心根 widget
       // build 内的分支顺序，所以从 build 起点往后找。
@@ -638,7 +638,7 @@ void main() {
     test('validating 取消接线搬到遮罩路由的调用方 (BUG-2106)', () {
       // 取消只属于 validating 相位，而 validating 已不由 main.dart 的根分支承载
       // （那里只剩 running/done/failed，本视图在这三个相位不渲染取消按钮）。
-      final String main = readSource('lib/main.dart').readAsStringSync();
+      final String main = readSource('lib/app_main.dart').readAsStringSync();
       expect(
         main.contains('onCancel: appModel.cancelBackupValidating'),
         isFalse,

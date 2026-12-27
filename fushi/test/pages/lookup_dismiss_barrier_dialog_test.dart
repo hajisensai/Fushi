@@ -255,7 +255,7 @@ void main() {
         expect(
           RegExp(
             r"callHandler\(\s*'openSentenceContextModal',\s*"
-            r'\{ entryIndex: idx, matched: matched \}\)',
+            r'\{ entryIndex: entryDomIndexOf\(adjustBtn\), matched: matched \}\)',
           ).hasMatch(js),
           isTrue,
           reason: '$path 的扩展「调整上下文」分支必须原样传 {entryIndex, matched} 对象',
@@ -271,11 +271,11 @@ void main() {
         expect(
           RegExp(
             r"callHandler\(\s*'openAdvancedMining',\s*"
-            r"\{ entryIndex: idx, matched: matched, expression: expression, reading: reading \|\| '', wordAudio: wordAudioRequestWithChoice\(wordAudio, selectedWordAudio\.get\(audioCacheKey\(wordAudio\)\)\) \}\)",
+            r"\{ entryIndex: entryDomIndexOf\(button\), matched: matched, expression: expression, reading: reading \|\| '', wordAudio: wordAudioRequestWithChoice\(wordAudio, selectedWordAudio\.get\(audioCacheKey\(wordAudio\)\)\), slot: slot \}\)",
           ).hasMatch(js),
           isTrue,
           reason:
-              '$path 的「高级制卡」按钮必须原样传 {entryIndex, matched, expression, reading, wordAudio} 对象',
+              '$path 的「高级制卡」按钮必须原样传 {entryIndex, matched, expression, reading, wordAudio, slot} 对象',
         );
       });
     }

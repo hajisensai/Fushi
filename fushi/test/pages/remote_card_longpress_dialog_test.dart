@@ -29,6 +29,7 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart'
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlock;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
@@ -298,17 +299,10 @@ void main() {
 
   test('remote video card gates onLongPress and opens _showRemoteVideoDialog '
       '(BUG-416 guard)', () {
-    final String src = File(
+    final DartSource homeAst = DartSource.library(
       'lib/src/pages/implementations/home_video_page.dart',
-    ).readAsStringSync();
-    final int cardStart = src.indexOf('Widget _buildRemoteVideoCard(');
-    final int cardEnd = src.indexOf(
-      'Widget _buildRemoteVideoCover(',
-      cardStart,
     );
-    expect(cardStart, greaterThanOrEqualTo(0));
-    expect(cardEnd, greaterThan(cardStart));
-    final String card = src.substring(cardStart, cardEnd);
+    final String card = homeAst.bodyCode('_buildRemoteVideoCard');
     expect(
       RegExp(
         r'onLongPress:\s*_selectionMode\s*\?\s*null\s*:\s*'

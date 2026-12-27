@@ -132,6 +132,11 @@ void main() {
       );
       if (!await driver.activateIntent()) await driver.activate();
 
+      // 选样式不关面板：Esc 收起来，后面拍的是画面本身。
+      await frames(5);
+      await driver.back();
+      await frames(10);
+
       // 等 Flutter GPU 判定（加载着色器包）落地，再推几秒让相机落位、文字纹理上 GPU。
       for (int i = 0; i < 100 && !DioramaGpu.resolved; i++) {
         await tester.pump(const Duration(milliseconds: 100));

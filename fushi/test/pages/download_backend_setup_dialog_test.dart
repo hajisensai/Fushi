@@ -20,6 +20,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
+import '../support/fake_qb_connection_config_pref.dart';
 
 /// 下载后端的**呈现顺序**与**配置引导**。
 ///
@@ -112,13 +113,14 @@ class _TestAppModel extends AppModel {
 }
 
 /// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
-class _TestAppModelPrefs extends PreferencesRepository {
+class _TestAppModelPrefs extends PreferencesRepository
+    with FakeQbConnectionConfigPref {
   _TestAppModelPrefs(super.base, this._app) : super.sharing();
 
   final _TestAppModel _app;
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => _app._config;
+  QbConnectionConfig? get fakeQbConnectionConfig => _app._config;
 }
 
 Future<Widget> _harness(

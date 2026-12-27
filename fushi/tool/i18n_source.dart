@@ -284,17 +284,20 @@ final class I18nSource {
 
   /// Write the assembled monolithic table of every locale into
   /// `<appDir>/<kI18nAssembledDir>` (what slang reads), replacing whatever was
-  /// there. Returns the files written, relative to the app package.
-  List<String> assemble() {
+  /// there. Returns the files written, relative to the app package. [keep]
+  /// (default: every key) limits the tables to those keys.
+  List<String> assemble({Set<String>? keep}) {
     final Directory out = Directory('$appDir/$kI18nAssembledDir');
     if (out.existsSync()) out.deleteSync(recursive: true);
     out.createSync(recursive: true);
     final List<String> files = <String>[];
     for (final String locale in locales()) {
       final String name = i18nAssembledFileName(locale);
-      File(
-        '${out.path}/$name',
-      ).writeAsStringSync(encodeI18nJson(readLocale(locale)));
+      final Map<String, String> table = readLocale(locale);
+      if (keep != null) {
+        table.removeWhere((String key, String _) => !keep.contains(key));
+      }
+      File('${out.path}/$name').writeAsStringSync(encodeI18nJson(table));
       files.add('$kI18nAssembledDir/$name');
     }
     return files;

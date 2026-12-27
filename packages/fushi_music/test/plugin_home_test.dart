@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -59,8 +60,8 @@ void main() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
 
-  Future<(MusicPluginManager, MusicPluginSource)> install() async {
-    final MusicPluginManager m = MusicPluginManager(
+  Future<(LocalMusicPluginManager, MusicPluginSource)> install() async {
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
@@ -90,7 +91,7 @@ void main() {
   }
 
   test('home：坏段 / 空段丢弃，段数与条数封顶，越权封面清空', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final List<MusicPluginHomeSection> secs = await src.home();
     expect(secs.length, MusicPluginHomeSection.maxSections);
     expect(secs.first.id, 'daily');
@@ -125,7 +126,7 @@ void main() {
   });
 
   test('library：未登录空页，登录后列出', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     expect((await src.library()).items, isEmpty);
     await src.loginSubmit(
       'x',

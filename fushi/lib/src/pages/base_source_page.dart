@@ -5,7 +5,8 @@ import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 
 import 'package:flutter/gestures.dart';
-import 'package:fushi/src/models/app_model.dart' show dictionaryLookupProvider;
+import 'package:fushi/src/models/app_model.dart'
+    show dictionaryLookupProvider, preferencesRepositoryProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart' show kStatSourceBook;
@@ -197,6 +198,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     // 此刻 AppModel 已初始化（源页开页在 init 之后）→ 安全设真实 lowMemory。
     _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
     _popup.onLookupStarted = _recordLookupCounter;
+    _popup.lookupSentence = () {
+      final String? sentence = favoriteLookupContext?.sentence;
+      return sentence == null
+          ? null
+          : (sentence: sentence, shownMs: lookupTextShownMs);
+    };
     _popup.seedWarmSlot(seedResult: kPopupSearchingPlaceholderResult);
   }
 
@@ -470,6 +477,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     bool deferDisplay = false,
     LookupOrigin origin = LookupOrigin.explicit,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
+    bool verticalWriting = false,
   }) async {
     overrideMaximumTerms ??= appModel.maximumTerms;
 
@@ -530,6 +538,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         replaceStack: false,
         visible: false,
         rubySpans: rubySpans,
+        verticalWriting: verticalWriting,
       );
       // TODO-962：阅读器/有声书弹窗此前硬编码 allLoaded:true，关掉了「加载更多」分页
       // （[_buildPopupLayer] 的 onScrolledToBottom 恒 null），使弹窗永远停在第一页。
@@ -1318,6 +1327,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
             selectionRect: childRect,
             origin: LookupOrigin.nested,
             rubySpans: rubySpans,
+            verticalWriting:
+                item.webViewKey.webViewState?.takeSelectionVertical() ?? false,
           );
           if (count > 0) {
             final int generation = activeLookupGeneration;
@@ -1439,12 +1450,14 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                 String matched,
                 String expression,
                 WordAudioRequest wordAudio,
+                String slot,
               ) => _openAdvancedMiningDialog(
                 webViewKey: item.webViewKey,
                 entryIndex: entryIndex,
                 matched: matched,
                 expression: expression,
                 wordAudio: wordAudio,
+                slot: slot,
               )
             : null,
       ),
@@ -1499,18 +1512,24 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     required String matched,
     required String expression,
     required WordAudioRequest wordAudio,
+    required String slot,
   }) async {
     if (!mounted) return;
+    final MiningRequestOverrides? preset = ref
+        .read(preferencesRepositoryProvider)
+        .popupHeaderButtons
+        .overridesForSlot(slot);
     // BUG-6357：复习库在换代途中时卡写不进复习，不开窗，出与制卡失败同一条提示（「打开复习」）。
     if (!await ensureSrsMiningTargetReadable(ref) || !mounted) return;
     await runWithLookupPopupHidden<void>(() async {
       final AdvancedMiningDeckSection deck =
-          await loadAdvancedMiningDeckSection(ref);
+          await loadAdvancedMiningDeckSection(ref, preset: preset);
       final AdvancedMiningFieldsSection? fields =
           await loadAdvancedMiningFieldsSection(
             ref,
-            fetchPayload: () async =>
-                webViewKey.webViewState?.buildMinePayloadByIndex(entryIndex),
+            preset: preset,
+            fetchPayload: () async => webViewKey.webViewState
+                ?.buildMinePayloadByIndex(entryIndex, slot: slot),
             fallbackSentence: () => favoriteLookupContext?.sentence ?? '',
           );
       final AdvancedMiningSections sections = await buildAdvancedMiningSections(
@@ -1529,6 +1548,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           fields: fields,
           layout: appModel.prefsRepo.advancedMiningLayout,
           setLayout: appModel.prefsRepo.setAdvancedMiningLayout,
+          preset: preset,
           // 单词音频：与弹窗 ♪「选择音频源」同一份候选（读音空时与 ♪ 一样退回原形）。
           wordAudio: expression.isEmpty
               ? null
@@ -1556,6 +1576,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
               }) async =>
                   await webViewKey.webViewState?.mineEntryByIndex(
                     entryIndex,
+                    slot: slot,
                     // BUG-2634 第二轮：阅读器的 onMineFromPopup 经制卡串行队列
                     // 入队（TODO-644 / BUG-357），草稿要等前一次制卡整段跑完才被
                     // 读走——提前关窗会让弹窗关栈把草稿清掉，排到的任务用空草稿
@@ -1755,11 +1776,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     onDictionaryStackChanged();
   }
 
-  /// 竖排避让（放当前列左/右侧而非上/下）只对**顶层弹窗**成立：顶层选区来自
-  /// 书面文字，可能是竖排列。嵌套层（index>0）的选区来自上一层弹窗内部，而弹
-  /// 窗内容（assets/popup/*）恒为横排，必须按横排上下避让——不能继承外层书的
-  /// 竖排设定。
-  bool _layerVerticalWriting(int index) => index == 0 && popupVerticalWriting;
+  /// 竖排避让（放当前列左/右侧而非上/下）看被查的字自己：顶层选区来自书面文字，跟书的
+  /// 排向；嵌套层（index>0）的选区来自上一层弹窗的正文，跟那本词典的排向（多数横排，
+  /// 竖排词典才竖）——不继承外层书的竖排设定。
+  bool _layerVerticalWriting(int index) => index == 0
+      ? popupVerticalWriting
+      : index < _popup.entries.length && _popup.entries[index].verticalWriting;
 
   Rect _calculatePopupPosition(
     Rect sel,
@@ -2037,6 +2059,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     if (sentence.isEmpty) return null;
     return FavoriteLookupContext(sentence: sentence);
   }
+
+  /// 这次查词出自的那一段文字已经显示了多久（毫秒，记进查词事件）；不知道何时出现的页面为 null。
+  @protected
+  int? get lookupTextShownMs => null;
 
   /// TODO-1204：[DictionaryPopupController.onLookupStarted] 注入点——每次查词
   /// （顶层 / 嵌套 / 重复查各一次）累加 [FushiDatabase.addLookupCount]。best-effort，

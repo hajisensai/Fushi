@@ -337,6 +337,62 @@ Uri? leaderboardShareBase(WidgetRef ref) {
   return client?.baseUrl;
 }
 
+/// 封面解码上限：最大的一处是分享卡（约 110 逻辑像素宽、导出再放大）。
+const Size _coverDecodeLimit = Size(480, 720);
+
+/// 原图像素上限：头像上传时就裁到 [kLeaderboardAvatarSize]，封面可能是外部图床的原图。
+const int _avatarMaxSourcePixels = 1024 * 1024;
+const int _coverMaxSourcePixels = 16 * 1000 * 1000;
+
+/// 别人上传 / 外部图床的图（BUG-6459）：原图声明的像素数超过 [maxSourcePixels] 直接报错（调用处显示
+/// 占位），没超过的解码尺寸封顶在 [limit] 内，只缩不放、保持比例。
+///
+/// 只缩小不够：引擎对 PNG 是先按原尺寸解完再缩，几十 KB 的文件照样吃掉几百 MB。原图尺寸在
+/// [ui.ImageDescriptor] 读完文件头、解像素之前就交给 `getTargetSize`，在那里拦。
+class LeaderboardMediaImage extends ResizeImage {
+  LeaderboardMediaImage(
+    super.imageProvider, {
+    required Size limit,
+    required this.maxSourcePixels,
+  }) : super(
+         width: limit.width.round(),
+         height: limit.height.round(),
+         policy: ResizeImagePolicy.fit,
+       );
+
+  final int maxSourcePixels;
+
+  @override
+  ImageStreamCompleter loadImage(
+    ResizeImageKey key,
+    ImageDecoderCallback decode,
+  ) => super.loadImage(
+    key,
+    (ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) =>
+        decode(
+          buffer,
+          getTargetSize: (int width, int height) {
+            if (width * height > maxSourcePixels) {
+              throw LeaderboardImageTooLarge(width, height);
+            }
+            return getTargetSize?.call(width, height) ??
+                const ui.TargetImageSize();
+          },
+        ),
+  );
+}
+
+/// [LeaderboardMediaImage] 拒绝解码的图。
+class LeaderboardImageTooLarge implements Exception {
+  const LeaderboardImageTooLarge(this.width, this.height);
+
+  final int width;
+  final int height;
+
+  @override
+  String toString() => 'LeaderboardImageTooLarge(${width}x$height)';
+}
+
 /// 圆形头像：有图走应用代理的磁盘缓存图片，没图 / 加载失败退回昵称首字。
 /// [onTap] 非空时可聚焦、可用 Enter / 手柄 A 触发。
 class LeaderboardAvatar extends ConsumerWidget {
@@ -382,7 +438,12 @@ class LeaderboardAvatar extends ConsumerWidget {
         child: url == null
             ? fallback
             : Image(
-                image: AppCachedHttpImage(url),
+                // 与上传时裁的边长一致：大西瓜页会把头像再放大，按显示尺寸解会发糊。
+                image: LeaderboardMediaImage(
+                  AppCachedHttpImage(url),
+                  limit: const Size.square(kLeaderboardAvatarSize * 1.0),
+                  maxSourcePixels: _avatarMaxSourcePixels,
+                ),
                 fit: BoxFit.cover,
                 errorBuilder: (BuildContext _, Object __, StackTrace? ___) =>
                     fallback,
@@ -455,7 +516,11 @@ class _LeaderboardCoverState extends ConsumerState<LeaderboardCover> {
     Widget image = url == null
         ? placeholder
         : Image(
-            image: AppCachedHttpImage(url),
+            image: LeaderboardMediaImage(
+              AppCachedHttpImage(url),
+              limit: _coverDecodeLimit,
+              maxSourcePixels: _coverMaxSourcePixels,
+            ),
             fit: BoxFit.cover,
             width: width,
             height: height,

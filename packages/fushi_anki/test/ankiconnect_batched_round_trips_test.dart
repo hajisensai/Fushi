@@ -71,10 +71,12 @@ class _FakeAnki {
     switch (action) {
       case 'version':
         return 6;
-      case 'deckNames':
-        return <String>['Mining'];
-      case 'modelNames':
-        return models;
+      case 'deckNamesAndIds':
+        return <String, int>{'Mining': 1700000000001};
+      case 'modelNamesAndIds':
+        return <String, int>{
+          for (int i = 0; i < models.length; i++) models[i]: 1600000000000 + i,
+        };
       case 'modelFieldNames':
         final String name = p['modelName'] as String;
         if (name.startsWith('Broken')) {
@@ -176,8 +178,8 @@ void main() {
 
       expect(anki.actions, <String>[
         'version',
-        'deckNames',
-        'modelNames',
+        'deckNamesAndIds',
+        'modelNamesAndIds',
         'multi',
         'multi',
         'multi',

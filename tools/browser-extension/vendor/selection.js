@@ -1003,7 +1003,10 @@ window.fushiSelection = {
             ?? range.getBoundingClientRect();
         // 宿主按 WebView 客户区坐标锚嵌套弹窗：字框换回客户区（BUG-4753）。
         const client = this.rectToClientSpace(first.node, rect);
-        return { x: client.x, y: client.y, width: client.width, height: client.height };
+        // vertical：点中的字是竖排的，宿主把弹窗放在这一列的左右侧而不是上下。
+        const host = first.node.parentElement;
+        const vertical = !!host && /^(?:vertical|sideways)/.test(window.getComputedStyle?.(host)?.writingMode || '');
+        return { x: client.x, y: client.y, width: client.width, height: client.height, vertical };
     },
 
     highlightSelection(charCount) {

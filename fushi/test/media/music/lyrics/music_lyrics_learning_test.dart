@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_learning.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi_anki/fushi_anki.dart' show SubtitleCueTiming;
 import 'package:fushi_music/fushi_music.dart';
 
 LyricLine _line(
@@ -56,6 +57,26 @@ void expectContext(
 }
 
 void main() {
+  test('逐句时间：跳过伴唱、减回整首偏移、末行补曲长；无曲长的零长末行不列', () {
+    List<(String, int, int)> of(LyricTimeline t, {int? durationMs}) =>
+        <(String, int, int)>[
+          for (final SubtitleCueTiming c in musicLyricCueTimings(
+            t,
+            trackDurationMs: durationMs,
+          ))
+            (c.text, c.startMs, c.endMs),
+        ];
+    expect(of(_timeline(offsetMs: 300), durationMs: 10000), <Object>[
+      ('夜に駆ける', 700, 2700),
+      ('沈むように', 3700, 5700),
+      ('溶けて', 7700, 10000),
+    ]);
+    expect(of(_timeline()), <Object>[
+      ('夜に駆ける', 1000, 3000),
+      ('沈むように', 4000, 6000),
+    ]);
+  });
+
   group('行时间窗（歌词时间 → 曲目时间）', () {
     test('减回整首偏移、带翻译；起点夹 0', () {
       final MusicLyricLineWindow w = musicLyricLineWindow(

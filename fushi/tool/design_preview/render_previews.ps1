@@ -2,6 +2,9 @@
 #   powershell -ExecutionPolicy Bypass -File fushi/tool/design_preview/render_previews.ps1 [-Out <目录>]
 param([string]$Out)
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "..\..\..\tool\heavy_enter.ps1")
+$code = Invoke-ThroughHeavy -Script $PSCommandPath -Arguments @($Out | Where-Object { $_ })
+if ($null -ne $code) { exit $code }
 $appDir = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 $repoDir = Resolve-Path (Join-Path $appDir "..")
 if (-not $Out) { $Out = Join-Path $repoDir "docs\design\2026-10-ui-motion-redesign" }

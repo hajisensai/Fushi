@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/startup/desktop_window_placement.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 「记住上次关闭时的窗口大小/位置」曾被用户报成"没有这个功能"。几何本身一直是记的
@@ -79,9 +81,12 @@ void main() {
 
   group('退出路径：先隐藏窗口，且每步有界', () {
     late String main;
+    late DartSource mainAst;
 
     setUpAll(() {
-      main = File('lib/main.dart').readAsStringSync();
+      const String mainPath = 'lib/app_main.dart';
+      main = File(mainPath).readAsStringSync();
+      mainAst = DartSource.library(mainPath);
     });
 
     test('最大化/还原事件直连记忆（不能只靠 resize 去抖）', () {
@@ -122,22 +127,23 @@ void main() {
     });
 
     test('退出总预算看门狗存在且会强制终止', () {
-      final int hookAt = main.indexOf('_flushAndExitForWindowClose() async');
-      final int watchdogAt = main.indexOf('_exitWatchdogTimeout', hookAt);
+      final FunctionBody hookBody = mainAst.body('_flushAndExitForWindowClose');
+      final String hookCode = mainAst.code(hookBody);
       expect(
-        watchdogAt,
-        isNonNegative,
+        hookCode,
+        contains('_exitWatchdogTimeout'),
         reason: '窗口已隐藏后若清理不归，进程就成了用户看不见也关不掉的僵尸。',
       );
       expect(main, contains('exit watchdog fired after'));
       // 原断言只查到那句日志为止 —— 把回调体里的 exit(0) 删掉它照样绿，用例名
-      // 承诺的「会强制终止」根本没被钉住。取 Timer 到其闭合之间的片段。
-      final int timerAt = main.indexOf('Timer(_exitWatchdogTimeout', hookAt);
-      expect(timerAt, isNonNegative);
-      final int closeAt = main.indexOf('});', timerAt);
-      expect(closeAt, greaterThan(timerAt));
+      // 承诺的「会强制终止」根本没被钉住。按 AST 定位看门狗 Timer(...) 调用本身。
+      final List<Expression> watchdogTimers = <Expression>[
+        for (final Expression call in callsNamed(hookBody, 'Timer'))
+          if (mainAst.code(call).contains('_exitWatchdogTimeout')) call,
+      ];
+      expect(watchdogTimers, hasLength(1), reason: '应恰有 1 处退出看门狗 Timer 构造');
       expect(
-        main.substring(timerAt, closeAt),
+        mainAst.code(watchdogTimers.single),
         contains('AppExitCoordinator.instance.terminate('),
         reason: '看门狗到点必须经唯一出口真的终止进程（先标 clean），只打一行日志等于没有兜底',
       );
@@ -217,7 +223,7 @@ void main() {
     test('1.5s 上界只由退出路径传进来', () {
       // 守卫必须钉「谁传」，而不只是「有没有这个常量」：把上界写死回 stop() 里，
       // 上面那条断言换个写法也能绿，而 BUG-1505 会在迁移路径上原地复活。
-      final String mainSource = File('lib/main.dart').readAsStringSync();
+      final String mainSource = File('lib/app_main.dart').readAsStringSync();
       final int hookAt = mainSource.indexOf(
         '_flushAndExitForWindowClose() async',
       );
@@ -225,9 +231,7 @@ void main() {
       expect(closeAt, isNonNegative);
       expect(
         mainSource.substring(closeAt, closeAt + 240),
-        contains(
-          'pipelineDrainTimeout: VideoDownloadPipelineService.stopDrainTimeout',
-        ),
+        contains('pipelineDrainTimeout: kVideoDownloadStopDrainTimeout'),
         reason: '退出路径必须显式传上界；其余 closeDatabase 调用方一律等到真收尾',
       );
     });

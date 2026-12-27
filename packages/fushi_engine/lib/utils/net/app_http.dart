@@ -107,7 +107,14 @@ class DatabaseWorkAwareIoClient extends IOClient {
     });
     final IOStreamedResponse response;
     try {
-      response = await super.send(abortableWith(request, trigger.future));
+      // 建连接阶段（TCP、TLS 握手）IOClient 还没挂上触发器，握手中的连接连 close 都断不开，
+      // 所以这里自己等中止；丢下的连接由连接超时收掉。
+      response = await Future.any(<Future<IOStreamedResponse>>[
+        super.send(abortableWith(request, trigger.future)),
+        trigger.future.then(
+          (_) => throw http.RequestAbortedException(request.url),
+        ),
+      ]);
     } catch (_) {
       unlink();
       rethrow;

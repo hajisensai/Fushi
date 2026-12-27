@@ -1,8 +1,10 @@
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart';
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
+    show kUserVerifiedMatchRating;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_metadata_work_loader.dart'
@@ -290,11 +292,9 @@ Future<bool> restoreVideoEpisodePin(
   // 读当前指定、比较、写回同一个事务（HBK-AUDIT-029）：事务外先读再写时，两步
   // 之间别处提交的新指定会被这份旧快照无声盖掉。
   final bool applies = await db.transaction(() async {
-    final VideoEpisodeBindingOverrideRow? pinned = await db
-        .getVideoEpisodeBindingOverride(bookUid);
-    final (int, int)? current = pinned == null
-        ? null
-        : (pinned.seasonNumber, pinned.episodeNumber);
+    final (int, int)? current = (await db.settleVideoEpisodePins(<String>[
+      bookUid,
+    ]))[bookUid];
     if (current != written) return false;
     // 重刮 / 整理可以改绑分集而不碰手动指定。先核对全部会写回的绑定，
     // 任意一条变更都不拆开恢复这组互相关联的行。清除指定没有动过绑定。
@@ -323,7 +323,18 @@ Future<bool> restoreVideoEpisodePin(
         }
       }
     }
-    final (int, int)? previous = _pairOf(before['override']);
+    // 执行后卡片换过编号：旧指定按内容找回那一集，那一集已不在卡片上就不恢复。
+    (int, int)? previous = _pairOf(before['override']);
+    int? previousRow;
+    final VideoEpisodeRef? ref = VideoEpisodeRef.fromJson(
+      before['overrideRef'],
+    );
+    if (previous != null && ref != null) {
+      final VideoEpisodePlace? found = await db.findVideoEpisode(ref);
+      if (found == null) return false;
+      previous = found.key;
+      previousRow = found.rowId;
+    }
     if (previous == null) {
       await db.clearVideoEpisodeBindingOverride(bookUid);
     } else {
@@ -332,6 +343,17 @@ Future<bool> restoreVideoEpisodePin(
         seasonNumber: previous.$1,
         episodeNumber: previous.$2,
       );
+    }
+    if (written == null && previousRow != null) {
+      // 清除指定时抹掉了那一集「按指定绑的」标记，还绑着它就补回来。
+      await (db.update(db.videoMetadataEpisodes)..where(
+            (tbl) => tbl.id.equals(previousRow!) & tbl.bookUid.equals(bookUid),
+          ))
+          .write(
+            const VideoMetadataEpisodesCompanion(
+              anidbMatchRating: Value<String?>(kUserVerifiedMatchRating),
+            ),
+          );
     }
     if (written == null || rows is! List) return true;
     final int now = DateTime.now().millisecondsSinceEpoch;
@@ -469,10 +491,8 @@ class _VideoOrganizeCtl {
     final List<VideoBookRow> members = await _membersOf(id);
     final VideoMetadataWorkRow? work = await _workOf(id);
     final List<String> roots = await _libraryRoots();
-    final Map<String, VideoEpisodeBindingOverrideRow> pins = await _db
-        .getVideoEpisodeBindingOverrides(
-          members.map((VideoBookRow row) => row.bookUid),
-        );
+    final Map<String, (int season, int episode)> pins = await _db
+        .getPinnedVideoEpisodes(members.map((VideoBookRow row) => row.bookUid));
     final Map<String, List<String>> boundTo = <String, List<String>>{};
     final List<Map<String, Object?>> seasons = <Map<String, Object?>>[];
     VideoMetadataLookup? lookup;
@@ -517,7 +537,7 @@ class _VideoOrganizeCtl {
       final VideoFileSpecRow? spec = videoPath == null
           ? null
           : await _db.videoFileSpec(videoPath);
-      final VideoEpisodeBindingOverrideRow? pin = pins[row.bookUid];
+      final (int season, int episode)? pin = pins[row.bookUid];
       files.add(<String, Object?>{
         'uid': row.bookUid,
         'title': row.title,
@@ -526,10 +546,7 @@ class _VideoOrganizeCtl {
           'durationMinutes': (ms / 60000).round(),
         'boundTo': boundTo[row.bookUid] ?? const <String>[],
         if (pin != null)
-          'pinned': <String, Object?>{
-            'season': pin.seasonNumber,
-            'episode': pin.episodeNumber,
-          },
+          'pinned': <String, Object?>{'season': pin.$1, 'episode': pin.$2},
       });
     }
     return <String, Object?>{
@@ -585,10 +602,8 @@ class _VideoOrganizeCtl {
         await loadCollectionSections(_db, <String, String>{
           for (int i = 0; i < listed.length; i++) listed[i].bookUid: derived[i],
         });
-    final Map<String, VideoEpisodeBindingOverrideRow> pins = await _db
-        .getVideoEpisodeBindingOverrides(
-          members.map((VideoBookRow row) => row.bookUid),
-        );
+    final Map<String, (int season, int episode)> pins = await _db
+        .getPinnedVideoEpisodes(members.map((VideoBookRow row) => row.bookUid));
     final Map<int, int> seasonNumberById = <int, int>{
       for (final VideoMetadataSeasonRow season
           in await _db.getAllVideoMetadataSeasons())
@@ -614,7 +629,7 @@ class _VideoOrganizeCtl {
       final VideoNameInfo info = parseVideoPath(
         rootRegistry.localPathOrEmpty(row.videoPath),
       );
-      final VideoEpisodeBindingOverrideRow? pin = pins[row.bookUid];
+      final (int season, int episode)? pin = pins[row.bookUid];
       final int? section = seasonNumberOfGroupKey(r.groupKey);
       files.add(<String, Object?>{
         'uid': row.bookUid,
@@ -633,10 +648,7 @@ class _VideoOrganizeCtl {
         if (bound.firstOrNull?.anidbMatchRating case final String rating)
           'match': rating,
         if (pin != null)
-          'pinned': <String, Object?>{
-            'season': pin.seasonNumber,
-            'episode': pin.episodeNumber,
-          },
+          'pinned': <String, Object?>{'season': pin.$1, 'episode': pin.$2},
       });
       if (section != null &&
           r.source == CollectionSectionSource.filename &&
@@ -833,10 +845,14 @@ class _VideoOrganizeCtl {
     // 这次写入实际覆盖掉的值。事务外先读时，读与写之间别处提交的指定 / 绑定会被记成
     // 「执行前」，撤销时把它们一并抹掉（与 HBK-AUDIT-029 同类，BUG-5143）。
     final Map<String, Object?> result = await _db.transaction(() async {
-      final VideoEpisodeBindingOverrideRow? existing = await _db
-          .getVideoEpisodeBindingOverride(bookUid);
+      final (int, int)? existing = (await _db.settleVideoEpisodePins(<String>[
+        bookUid,
+      ]))[bookUid];
       final List<VideoMetadataEpisodeRow> bound = await _db
           .getVideoMetadataEpisodesByBook(bookUid);
+      final VideoEpisodeRef? existingRef = (await _db.videoEpisodeRefs(
+        <int>[for (final VideoMetadataEpisodeRow row in bound) row.id],
+      )).values.where((VideoEpisodeRef ref) => ref.key == existing).firstOrNull;
       final List<Map<String, Object?>> episodes = <Map<String, Object?>>[
         for (final VideoMetadataEpisodeRow row in bound)
           _episodeBindingJson(row),
@@ -844,10 +860,8 @@ class _VideoOrganizeCtl {
       final Map<String, Object?> previous = <String, Object?>{
         'override': existing == null
             ? null
-            : <String, Object?>{
-                'season': existing.seasonNumber,
-                'episode': existing.episodeNumber,
-              },
+            : <String, Object?>{'season': existing.$1, 'episode': existing.$2},
+        'overrideRef': existingRef?.toJson(),
         'episodes': episodes,
       };
       if (clear) {

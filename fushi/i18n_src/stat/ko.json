@@ -101,6 +101,7 @@
   "stat_range_start": "Start",
   "stat_range_summary": "선택한 기간",
   "stat_reading_speed": "읽기 속도",
+  "stat_reading_speed_basis": "읽기만 · $chars / $time",
   "stat_recent_active": "활동일 (7일)",
   "stat_refresh": "새로고침",
   "stat_session_delete": "세션 삭제",

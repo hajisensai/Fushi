@@ -466,12 +466,18 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
           range,
           _byDay,
           extraLines: <StatSummaryLine>[
-            // 阅读速度只按阅读域算（[statBookCphOfTotals]）：卡上的时长 / 字数是跨域
-            // 总和，视频只计时不计字、游戏 hook 只计字不计时，混算的「字/时」
-            // 谁也解释不了。
-            if (statBookCphOfTotals(_bookDayTotals, range.contains)
-                case final String cph)
-              StatSummaryLine(label: t.stat_reading_speed, value: cph),
+            // 阅读速度只按阅读域算（[statBookSpeedOfTotals]）：卡上的时长 / 字数是
+            // 跨域总和，视频字少时长长、游戏 hook 只计字不计时，混算的「字/时」谁也
+            // 解释不了。口径与同卡其他数不同，所以标签下写明依据。
+            if (statBookSpeedOfTotals(_bookDayTotals, range.contains) case (
+              :final String cph,
+              :final String basis,
+            ))
+              StatSummaryLine(
+                label: t.stat_reading_speed,
+                value: cph,
+                note: basis,
+              ),
             ...buildStatRangeCounterLines(
               range,
               lookups: _lookupEvents,

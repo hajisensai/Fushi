@@ -72,6 +72,8 @@ class DictionaryEntry {
       final dynamic tag = content['tag'];
       final dynamic inner = content['content'];
       final String childText = inner != null ? _structuredToText(inner) : '';
+      // Yomitan 的 `{"type": "text", "text": "…"}` 项。
+      if (content['type'] == 'text') return '${content['text'] ?? ''}';
       if (tag == 'br') return '\n';
       if (tag == 'li') return '• $childText\n';
       if (tag == 'img') return (content['description'] ?? '') as String;

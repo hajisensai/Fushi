@@ -1,6 +1,6 @@
-import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../../tool/i18n_source.dart';
 
 /// 用户 2026-10-05 先把外观页设计系统选项改名「M3E」，2026-10-17 再拍板
@@ -13,16 +13,9 @@ import '../../tool/i18n_source.dart';
 void main() {
   test('外观页设计系统选项显示 Fushi，持久化值仍是 material', () {
     // 选项表的唯一来源是 designSystemChoices()（设置页分段行与设置索引共用）。
-    final String choicesSrc = File(
+    final String choices = DartSource.library(
       'lib/src/utils/adaptive/design_system_preference.dart',
-    ).readAsStringSync();
-    final int choicesStart = choicesSrc.indexOf(
-      'List<DesignSystemChoice> designSystemChoices()',
-    );
-    expect(choicesStart, isNonNegative);
-    final int choicesEnd = choicesSrc.indexOf('];', choicesStart);
-    expect(choicesEnd, greaterThan(choicesStart));
-    final String choices = choicesSrc.substring(choicesStart, choicesEnd);
+    ).bodyCode('designSystemChoices');
     expect(choices, contains("(value: 'material', label: 'Fushi')"));
     expect(choices, isNot(contains("label: 'Material'")));
     expect(choices, isNot(contains("'M3E'")));
@@ -30,13 +23,9 @@ void main() {
     expect(choices, isNot(contains('Material Design 3')));
 
     // 设置页分段行的显示文案与 tooltip 都取选项的 label，不另写一份。
-    final String src = File(
+    final String body = DartSource.library(
       'lib/src/settings/settings_actions.dart',
-    ).readAsStringSync();
-    final int start = src.indexOf('Widget buildDesignSystemSelector(');
-    expect(start, isNonNegative);
-    final int end = src.indexOf('\nWidget ', start + 1);
-    final String body = src.substring(start, end < 0 ? src.length : end);
+    ).bodyCode('buildDesignSystemSelector');
 
     expect(body, contains('designSystemChoices()'));
     expect(body, contains('label: Text(choice.label)'));

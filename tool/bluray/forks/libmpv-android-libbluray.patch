@@ -1,0 +1,21 @@
+diff --git a/buildscripts/include/download-deps.sh b/buildscripts/include/download-deps.sh
+index 095d925..65921fd 100644
+--- a/buildscripts/include/download-deps.sh
++++ b/buildscripts/include/download-deps.sh
+@@ -67,6 +67,16 @@ if [ ! -d libbluray ]; then
+     echo "f676408e91a5d321abf8b8d4dfdae36205c297dab5c54c3ec519639025f474a2  libbluray-$v_libbluray.tar.xz" | sha256sum -c -
+     tar -xf "libbluray-$v_libbluray.tar.xz"
+     mv "libbluray-$v_libbluray" libbluray
++    # Fushi BUG-6483 (tool/bluray/libbluray/patches). Applied here, not by
++    # patch.sh: its `git reset --hard` / `git apply` would act on this checkout,
++    # libbluray being an unpacked tarball without a repository of its own.
++    for libbluray_patch in ../libbluray-patches/*.patch; do
++        patch -d libbluray -p1 < "$libbluray_patch"
++    done
++    if grep -rn xmlCleanupParser libbluray/src; then
++        echo "libbluray still tears libxml2 down for the whole process" >&2
++        exit 4
++    fi
+ fi
+ 
+ # libplacebo is mandatory for the navigation-capable mpv revision.

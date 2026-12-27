@@ -3,10 +3,10 @@
 /// 读或订阅，不再各自起 Timer 去拉全量。拉全量这件事本身也只在总线里（库私有的
 /// `_listEntireBackend`）：外部只交「怎么解析出这个绑定的后端」，拿不到列举函数。
 ///
-/// - [TorrentObservationHub.read]：一次性读取。比 `notBefore` 新、且在该绑定
+/// - [TorrentObservationHub.read]：一次性读取。不早于 `notBefore` 拉完、且在该绑定
 ///   最近一次变更**之后**才开始的结果直接复用；同一绑定同一变更代里正在拉时并入
-///   那一次。管线每轮 drain 用本轮起点当 `notBefore`，于是一轮里同一后端只列一次，
-///   结果分给本轮各任务。
+///   那一次。管线每轮 drain 用本轮起点（一轮久过轮询间隔时用一个间隔之前）当
+///   `notBefore`，于是同一后端一次列表分给本轮各任务。
 /// - [TorrentObservationHub.watch]：订阅。有订阅者时每个绑定一个轮询循环，最后
 ///   一个订阅者取消即停；没有订阅者不轮询。
 /// - [TorrentObservationHub.invalidate]：「后端变了」的唯一口子（投递 / 删除 /
@@ -34,6 +34,9 @@ final class TorrentObservation {
   }) : byHash = Map<String, TorrentSnapshot>.unmodifiable(byHash);
 
   final Map<String, TorrentSnapshot> byHash;
+
+  /// 拉取**完成**的时刻，新鲜度（`notBefore`）按它算：按开始算，列一次比新鲜度窗口还久
+  /// 的后端刚拉完就过期，每个读者都要重列。变更有没有被看到由变更代判断，与它无关。
   final DateTime observedAt;
 
   TorrentSnapshot? operator [](String hash) => byHash[hash.toLowerCase()];
@@ -87,7 +90,6 @@ final class TorrentObservationHub {
       return inflight;
     }
     final int epoch = binding.epoch;
-    final DateTime startedAt = _now();
     final Future<TorrentObservation> pull = () async {
       final List<TorrentSnapshot> snapshots = await _listEntireBackend(
         await resolve(),
@@ -96,7 +98,7 @@ final class TorrentObservationHub {
         byHash: <String, TorrentSnapshot>{
           for (final TorrentSnapshot s in snapshots) s.hash.toLowerCase(): s,
         },
-        observedAt: startedAt,
+        observedAt: _now(),
       );
       // 较旧变更代的拉取晚到时不覆盖较新的观测（latest 供诊断，按 >= 更新）；
       // 只把**当前**变更代的观测推给订阅者——变更后的那次拉取还没回来时，

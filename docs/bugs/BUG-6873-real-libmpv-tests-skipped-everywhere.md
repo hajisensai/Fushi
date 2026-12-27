@@ -1,0 +1,11 @@
+## BUG-6873 · 依赖真 libmpv 的实机测试在所有机器上一直跳过
+- **报告**：2026-12-25（用户：约 60 条依赖 libmpv 的实机测试在所有机器上一直跳过，等于没人跑）
+- **真实性**：✅ 真 bug（测试侧）。
+- **根因**：
+  - 每份测试各抄一段 `_libmpvPath()`：只认 `FUSHI_TEST_LIBMPV` 或 `build/windows/x64/runner/Debug/libmpv-2.dll`，都没有就跳过。测试节点从不编 Windows Debug，也没人设变量。
+  - 随包的 libmpv 7z（`third_party/media_kit_libs_windows_video/vendored/`，含 `fbd*.dll`、ffmpeg、ffprobe）每个节点准备工作树时都会取回，但没有测试用它。
+  - 跳过条件里没有平台判断，派发层当成与平台无关，可能派到根本加载不了的机器。
+  - `helpers/unified_ffmpeg.dart` 从 PATH 找 `tar`，Git Bash 里先找到读不了 7z 的 GNU tar，解包失败又被当成「没有」。
+- **[x] ① 已修复** — 新增 `fushi/test/helpers/bundled_media_runtime.dart`（用系统自带 bsdtar 解包，文件锁加完成标记，解不开就报错）与 `bundled_libmpv.dart`（预载 libmpv、把 FFmpeg 后端指到同一份）。17 份测试改走它，平台门写成派发层读得懂的 `Platform.isWindows`，因此只派给 Windows 节点，不用改 `dist_plan.dart`。Windows 上拿不到 libmpv 是失败，不是跳过。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/bundled_libmpv_tests_run_guard_test.dart`：除要真光盘的两份外不许再自己读 `FUSHI_TEST_LIBMPV`；用公用入口的都必须排到 Windows。
+- **备注**：仍需手动开关的是真声卡用例 5 条（`FUSHI_TEST_MUSIC_WASAPI_DEVICES`、`FUSHI_TEST_MUSIC_XF_WASAPI`，会占用声卡；后者 3 条 2026-12-25 在本机手动开过一次，全绿）和要真光盘 / 光盘镜像的两份。

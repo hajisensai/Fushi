@@ -11,6 +11,7 @@
 | [design/](design/) | 设计稿与视觉参考 | 参考 |
 | [archive/](archive/README.md) | 已经过时、只留作考古的文档 | 不作依据 |
 | [release-notes/](release-notes/) | 正式版更新说明 | 发布时定稿 |
+| [anki-placeholders.md](anki-placeholders.md) | 卡片字段占位符里需要解释格式的几个（目前是 `{subtitle-timings}`） | 现行 |
 | [user-guide.md](user-guide.md) 及各语言版、[readme/](readme/) | 给用户看的说明与各语言 README | 现行 |
 | [mcp-external-ai.md](mcp-external-ai.md)、[android-external-lookup.md](android-external-lookup.md)、[tts-custom-http.md](tts-custom-http.md)、[srs-donation-data-format.md](srs-donation-data-format.md) | 对外接口与数据格式 | 现行 |
 

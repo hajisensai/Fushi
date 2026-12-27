@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' hide isNotNull;
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+import 'package:drift/drift.dart' hide Expression, isNotNull;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,8 @@ import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/shortcut_scope.dart';
@@ -224,11 +227,10 @@ void main() {
         'assets/popup/popup.css',
       ).readAsStringSync().replaceAll('\r\n', '\n');
 
-      final int ruleStart = css.indexOf('.glossary-section > .category-body {');
-      expect(ruleStart, isNonNegative, reason: 'glossary 词典容器必须是 grid 容器');
-      final int ruleEnd = css.indexOf('}', ruleStart);
-      expect(ruleEnd, greaterThan(ruleStart));
-      final String rule = css.substring(ruleStart, ruleEnd);
+      final String rule = methodBody(
+        css,
+        '.glossary-section > .category-body {',
+      );
 
       expect(rule, contains('display: grid'));
       expect(
@@ -308,16 +310,20 @@ void main() {
     });
 
     test('schema slider bridges the int preference (no double in storage)', () {
-      final String source = File(
+      final DartSource lookupAst = DartSource.library(
         'lib/src/settings/settings_schema_lookup.dart',
-      ).readAsStringSync();
-      final int start = source.indexOf("id: 'lookup.popup_dictionary_columns'");
-      expect(start, isNonNegative);
-      // 取到下一条 item 的 id 或本 SettingsSliderItem 结束之前的块。
-      final int end = source.indexOf("id: 'lookup.", start + 10);
-      final String block = end > start
-          ? source.substring(start, end)
-          : source.substring(start);
+      );
+      final List<Expression> matches =
+          callsNamed(lookupAst.unit, 'SettingsSliderItem')
+              .where(
+                (Expression e) => sameCode(
+                  namedArgumentsOf(e)['id']?.toSource() ?? '',
+                  "'lookup.popup_dictionary_columns'",
+                ),
+              )
+              .toList();
+      expect(matches, hasLength(1));
+      final String block = lookupAst.code(matches.single);
 
       expect(block, contains('min: 1'));
       expect(block, contains('max: 4'));

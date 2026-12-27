@@ -52,7 +52,7 @@ class _VideoControllerLookupTarget extends ControllerLookupTarget {
   void onModeEntered() {
     final VideoPlayerController? c = _s._controller;
     if (c == null || !_s.mounted) return;
-    if (!_s._videoCaretActive) _s._enterSubtitleCaret(c);
+    if (!_s._videoCaretActive) unawaited(_s._enterSubtitleCaret(c));
   }
 
   @override
@@ -63,17 +63,23 @@ class _VideoControllerLookupTarget extends ControllerLookupTarget {
 
   /// The caret is up (entered now if needed). False when no subtitle
   /// character is on screen (the page already told the user).
-  bool _ensureCaret() {
+  ///
+  /// A button pressed in the same instant as the mode switch waits for the
+  /// entry in flight: the caret gets its anchor one frame after the session
+  /// opens (see `_openSubtitleCaretSession`).
+  Future<bool> _ensureCaret() async {
+    final Future<bool>? entering = _s._subtitleCaretEntering;
+    if (entering != null) return entering;
     if (_s._videoCaretActive) return true;
     final VideoPlayerController? c = _s._controller;
     if (c == null) return false;
-    _s._enterSubtitleCaret(c);
-    return _s._videoCaretActive;
+    return _s._enterSubtitleCaret(c);
   }
 
   @override
   Future<void> stepCursor(int dir, {required bool word}) async {
-    if (!_s.mounted || !_ensureCaret() || !_s._caretOnSubtitleSurface) return;
+    if (!_s.mounted || !await _ensureCaret()) return;
+    if (!_s.mounted || !_s._caretOnSubtitleSurface) return;
     final int? current = _s._subtitleCaretEntry;
     if (word && current != null) {
       final VideoSubtitleHitTester tester = _s._subtitleHitTester;
@@ -146,9 +152,8 @@ class _VideoControllerLookupTarget extends ControllerLookupTarget {
 
   @override
   Future<int> lookupAtCursor({int? maxGraphemes}) async {
-    if (!_s.mounted || !_ensureCaret() || !_s._caretOnSubtitleSurface) {
-      return 0;
-    }
+    if (!_s.mounted || !await _ensureCaret()) return 0;
+    if (!_s.mounted || !_s._caretOnSubtitleSurface) return 0;
     final SubtitleCharHit? hit = _caretHit;
     if (hit == null) return 0;
     return _s._handleSubtitleLookupTap(

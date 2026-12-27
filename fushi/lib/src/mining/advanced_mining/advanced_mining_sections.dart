@@ -1049,7 +1049,7 @@ class AdvancedMiningAudioPanel extends StatelessWidget {
       ],
     );
     final Widget details;
-    if (c.omitAudio) {
+    if (c.omitAudio || !(c.audioSection?.adjustable ?? true)) {
       details = const SizedBox.shrink();
     } else if (!c.audioLoaded) {
       details = const SizedBox(

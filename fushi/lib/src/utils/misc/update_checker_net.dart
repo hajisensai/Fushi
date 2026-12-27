@@ -42,6 +42,59 @@ List<String> get updateCheckProxyPrefixes => activeGitHubMirrorPrefixes;
 /// 让下载引擎继续回退 GitHub；不带它会由官网 302 到 GitHub，和后续直连候选重复。
 const String _kOfficialUpdateMirrorHost = 'fushi.moe';
 
+/// 更新清单在官网的位置：`tool/publish_official_manifest.mjs` 写到 R2 键
+/// `releases/$kOfficialManifestTag/<文件名>`，Worker 的版本化路由原样吐出来。
+const String kOfficialManifestTag = 'update-manifest';
+
+/// 检查更新时能从官网取到的清单文件：本体产品族的三个通道与它们的签名版。
+final RegExp _kOfficialManifestPattern = RegExp(
+  r'^https://raw\.githubusercontent\.com/hajisensai/fushi/update-manifest/'
+  r'(latest-(?:stable|beta|debug)-fushi(?:\.signed)?\.json)$',
+);
+
+/// 清单的 GitHub 直链 → 官网地址；不是官网收录的文件 → null。
+@visibleForTesting
+String? officialManifestUrl(String url) {
+  final String? file = _kOfficialManifestPattern.firstMatch(url)?.group(1);
+  return file == null
+      ? null
+      : 'https://$_kOfficialUpdateMirrorHost/releases/v/'
+            '$kOfficialManifestTag/$file?src=r2';
+}
+
+/// 更新信息从哪来。「哪些来源可信」全 app 只在这里写一次：竞速分档、自动安装、提权哈希、能否
+/// 经镜像下载包都从 [trusted] 派生（守卫 `update_stack_single_source_guard_test.dart`）。
+enum UpdateOrigin {
+  /// GitHub 直连。
+  github(trusted: true),
+
+  /// 官网 fushi.moe，内容由本仓库的发布流程写入。
+  official(trusted: true),
+
+  /// 其余一切，主要是第三方 GitHub 镜像：TLS 只证明「这是那个镜像」，正文它想怎么改都行。
+  thirdParty(trusted: false);
+
+  const UpdateOrigin({required this.trusted});
+
+  final bool trusted;
+
+  /// 按地址的协议与主机精确匹配，认不出的一律当第三方。
+  static UpdateOrigin of(String url) {
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.port != 443 ||
+        uri.userInfo.isNotEmpty) {
+      return thirdParty;
+    }
+    return switch (uri.host) {
+      'github.com' || 'api.github.com' || 'raw.githubusercontent.com' => github,
+      _kOfficialUpdateMirrorHost => official,
+      _ => thirdParty,
+    };
+  }
+}
+
 /// 官网 R2 实际收录的 tag 形状：只有正式版 `vX.Y.Z`。
 ///
 /// `mirror-releases.yml` 按 release 的 isPrerelease 跳过所有预发布（beta 的
@@ -140,14 +193,22 @@ class UpdateDownloadPlan {
 /// GitHub 直连 + 公共 gh 代理回退链。检查 manifest/API 仍使用 [updateCheckUrls]，不会把
 /// 非下载请求误送进 R2。
 ///
+/// [allowRelays] 为 false 时候选只剩官网 R2 与 GitHub 直连：手里没有可信哈希的包不能经第三方
+/// 镜像下载，镜像换掉它没有任何东西能发现（BUG-6455）。用户钉住的镜像此时同样不可用，
+/// 照常由 [UpdateDownloadPlan.preferenceUnavailable] 告知。
+///
 /// 用户显式选了来源且该来源在本资产上解析得出候选时，把它提到首位并记进
 /// [UpdateDownloadPlan.pinnedUrl]；解析不出（如对旧仓库资产选了 Cloudflare）时候选序
 /// 不变，由 [UpdateDownloadPlan.preferenceUnavailable] 把这个降级暴露给调用方。
-UpdateDownloadPlan resolveUpdateDownloadPlan(String url, {String? preference}) {
+UpdateDownloadPlan resolveUpdateDownloadPlan(
+  String url, {
+  required bool allowRelays,
+  String? preference,
+}) {
   final String? officialMirror = officialR2UrlForUpdateAsset(url);
   final List<String> candidates = <String>[
     if (officialMirror != null) officialMirror,
-    ...updateCheckUrls(url),
+    if (allowRelays) ...updateCheckUrls(url) else url,
   ];
   final String selected = preference ?? appUpdateDownloadSourceReader();
   final String? requested = switch (selected) {
@@ -176,7 +237,11 @@ UpdateDownloadPlan resolveUpdateDownloadPlan(String url, {String? preference}) {
 /// [resolveUpdateDownloadPlan] 的候选序（保留原名，供只关心顺序的调用方与既有测试）。
 @visibleForTesting
 List<String> updateDownloadUrls(String url, {String? preference}) =>
-    resolveUpdateDownloadPlan(url, preference: preference).candidates;
+    resolveUpdateDownloadPlan(
+      url,
+      allowRelays: true,
+      preference: preference,
+    ).candidates;
 
 /// **纯函数**：下载来源值 → 用户可读标签。设置页的选项标签与「本次没用上所选来源」
 /// 通告共用这一份，避免同一个来源在两处叫不同名字。未知值按「自动」处理。
@@ -211,12 +276,14 @@ String? _selectedProxyCandidate(String preference, String directUrl) {
 
 /// **纯函数**：为一个 GitHub API / 直链 [url] 生成按优先级排序的候选 URL 列表。
 ///
-/// 顺序：① 直连 [url] 本身（有 VPN / 系统代理时最快、最权威）→ ② 每个
-/// [updateCheckProxyPrefixes] 套在直连前（GFW 兜底）。逐个尝试，任一成功即整体成功
-/// （见 [fetchFirstSuccessfulBody]）。直连只出现一次、候选无重复。
+/// 顺序：① 直连 [url] 本身（有 VPN / 系统代理时最快、最权威）→ ② 更新清单在官网的副本
+/// （[officialManifestUrl]，只有清单有）→ ③ 每个 [updateCheckProxyPrefixes] 套在直连前
+/// （GFW 兜底）。③ 不可信，前两个都失败才用（见 [raceFirstSuccessfulBody]）。
+/// 直连只出现一次、候选无重复。
 List<String> updateCheckUrls(String url) {
   return <String>[
     url,
+    ?officialManifestUrl(url),
     for (final String prefix in updateCheckProxyPrefixes) '$prefix$url',
   ];
 }
@@ -227,6 +294,9 @@ List<String> updateCheckUrls(String url) {
 /// 真能成功的就是直连）。下载阶段不赛跑：候选全进一份分片计划，由引擎账本按偏好档 +
 /// 实测吞吐派片（BUG-5673）。
 const Duration _kCheckDirectTieBreakWindow = Duration(milliseconds: 500);
+
+/// 检查阶段胜出的响应与它的来源：不可信来源给的版本、地址、哈希都可能是它改的（BUG-6474）。
+typedef UpdateCheckResponse = ({String body, UpdateOrigin origin});
 
 /// **可注入核心**：对 [urls] **全部候选并发**调用 [fetch]，返回**第一个合法成功**（非
 /// null）的响应体；全部失败才返回 null。这是更新检查可达性的真正逻辑（BUG-277 把它从原
@@ -246,7 +316,7 @@ const Duration _kCheckDirectTieBreakWindow = Duration(milliseconds: 500);
 /// - [fetch] 返回 null 或抛异常 → 视为该候选失败，记 [onFailure]（主机标签 + 错误对象，
 ///   异常时非 null）；落败/失败候选**不**终止其他候选。异常不冒泡。
 /// - 全部候选耗尽仍无合法成功 → 返回 null（由调用方决定如何提示「全失败」）。
-Future<String?> fetchFirstSuccessfulBody(
+Future<UpdateCheckResponse?> fetchFirstSuccessfulBody(
   List<String> urls, {
   required Future<String?> Function(String url) fetch,
   void Function(String host, Object? error)? onFailure,
@@ -254,26 +324,27 @@ Future<String?> fetchFirstSuccessfulBody(
   return raceFirstSuccessfulBody(urls, fetch: fetch, onFailure: onFailure);
 }
 
-/// 一个并发候选 [fetch] 的结果（检查阶段竞速用）。[url] = 被抓的候选；[body] = 合法成功
-/// 响应体（null 表示该候选失败 / 不具胜出资格）；[isDirect] = 该候选是否直连（[url] ==
-/// 候选列表首项，tie-break 直连优先用）；[isRelay] = 该候选是否中转镜像（分档用）。
+/// 一个合法成功的并发候选（检查阶段竞速用）。[url] = 被抓的候选；[body] = 响应体；[isDirect] = 该候选是否直连（[url] ==
+/// 候选列表首项，tie-break 直连优先用）；[origin] = 来源（分档用）。
 class _UpdateCheckOutcome {
   const _UpdateCheckOutcome({
     required this.url,
     required this.body,
     required this.isDirect,
-    required this.isRelay,
+    required this.origin,
   });
 
   final String url;
-  final String? body;
+  final String body;
   final bool isDirect;
-  final bool isRelay;
+  final UpdateOrigin origin;
+
+  UpdateCheckResponse get response => (body: body, origin: origin);
 }
 
 /// **并发竞速取首个合法成功响应（TODO-821 核心）**。对 [urls] 里**所有**候选并发调用
 /// [fetch]，语义见 [fetchFirstSuccessfulBody]：第一个合法成功（非 null body）的**首选档**
-/// 候选（非 [isGitHubMirrorUrl]）触发裁决——直连立即胜出，其它首选档再等
+/// 候选（[UpdateOrigin.trusted]）触发裁决——直连立即胜出，其它首选档再等
 /// [_kCheckDirectTieBreakWindow] 做直连优先 tie-break。**中转镜像只在首选档全部失败后
 /// 才有资格胜出**（用户 2026-10-18 拍板），成功得再早也只是先记下。失败候选（null /
 /// 抛异常）经 [onFailure] 记录、不参与裁决、不中断其他候选。全失败 → null。
@@ -284,7 +355,7 @@ class _UpdateCheckOutcome {
 /// **边界**：[urls] 为空 → null；单候选 → 退化为「跑那一个候选」（无并发开销、无 tie-break
 /// 窗口等待，直连/单镜像单请求行为零变化）。
 @visibleForTesting
-Future<String?> raceFirstSuccessfulBody(
+Future<UpdateCheckResponse?> raceFirstSuccessfulBody(
   List<String> urls, {
   required Future<String?> Function(String url) fetch,
   void Function(String host, Object? error)? onFailure,
@@ -303,7 +374,7 @@ Future<String?> raceFirstSuccessfulBody(
 
   // 首选档还没出结果的候选数；归零且首选档无一成功时，中转镜像才有资格胜出。
   int pendingPrimary = urls
-      .where((String url) => !isGitHubMirrorUrl(url))
+      .where((String url) => UpdateOrigin.of(url).trusted)
       .length;
   var primarySucceeded = false;
 
@@ -315,7 +386,7 @@ Future<String?> raceFirstSuccessfulBody(
   void admit(_UpdateCheckOutcome outcome) {
     succeeded.add(outcome);
     if (decided.isCompleted) return;
-    if (outcome.isRelay) {
+    if (!outcome.origin.trusted) {
       if (relayUnlocked()) decide();
       return;
     }
@@ -335,7 +406,7 @@ Future<String?> raceFirstSuccessfulBody(
 
   Future<void> attempt(String url) async {
     final bool isDirect = url == directUrl;
-    final bool isRelay = isGitHubMirrorUrl(url);
+    final UpdateOrigin origin = UpdateOrigin.of(url);
     try {
       final String? body = await fetch(url);
       if (body != null) {
@@ -344,7 +415,7 @@ Future<String?> raceFirstSuccessfulBody(
             url: url,
             body: body,
             isDirect: isDirect,
-            isRelay: isRelay,
+            origin: origin,
           ),
         );
         return;
@@ -353,7 +424,7 @@ Future<String?> raceFirstSuccessfulBody(
     } catch (e) {
       onFailure?.call(hostLabelForUpdateUrl(url), e);
     } finally {
-      if (!isRelay) primarySettled();
+      if (origin.trusted) primarySettled();
     }
   }
 
@@ -369,19 +440,21 @@ Future<String?> raceFirstSuccessfulBody(
   return _selectCheckRaceWinner(succeeded);
 }
 
-/// **纯函数（TODO-821）**：从一批合法成功的并发结果里挑胜出 body。存在直连成功 →
+/// **纯函数（TODO-821）**：从一批合法成功的并发结果里挑胜出者。存在直连成功 →
 /// 直连优先（net.dart「直连恒首位」哲学）；
 /// 否则取首个到达的成功首选档；首选档全失败才取首个到达的成功中转镜像（[succeeded] 按
 /// admit 顺序，同档首项即最快返回者）。
-String? _selectCheckRaceWinner(List<_UpdateCheckOutcome> succeeded) {
+UpdateCheckResponse? _selectCheckRaceWinner(
+  List<_UpdateCheckOutcome> succeeded,
+) {
   if (succeeded.isEmpty) return null;
   for (final _UpdateCheckOutcome outcome in succeeded) {
-    if (outcome.isDirect) return outcome.body;
+    if (outcome.isDirect) return outcome.response;
   }
   for (final _UpdateCheckOutcome outcome in succeeded) {
-    if (!outcome.isRelay) return outcome.body;
+    if (outcome.origin.trusted) return outcome.response;
   }
-  return succeeded.first.body;
+  return succeeded.first.response;
 }
 
 /// **纯函数（TODO-1123 / BUG-539）**：判定一次下载失败是否是「asset 已被 rolling tag

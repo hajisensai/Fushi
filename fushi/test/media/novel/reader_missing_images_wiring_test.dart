@@ -4,10 +4,10 @@
 // online_novel_missing_images_test.dart，下载书补取器见 lnreader_online_book_test.dart。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images_notice.dart';
-import 'package:fushi/src/media/novel/online/reader_missing_images_wiring.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_chapter_loader.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images_notice.dart';
+import 'package:fushi/src/media/novel/online_book/reader_missing_images_wiring.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 下载书补取器替身：章节文件 `c<n>.xhtml` 对到第 n 章；每章缺几张 / 每轮补到几张

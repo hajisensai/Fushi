@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/manga/download/mokuro_volume_download.dart';
 import '../../../helpers/glass_unwrap.dart';
 
 /// fake client：内存数据，零网络（封面留空走占位图标路径）。

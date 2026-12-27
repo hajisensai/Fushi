@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -39,6 +40,7 @@ import '../helpers/glass_unwrap.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/pump_real_until.dart';
 import '../helpers/real_until.dart';
+import '../support/fake_qb_connection_config_pref.dart';
 
 /// 番剧下载「发现」流 UX 回归：
 /// - Nyaa 搜索网络故障不再吞成「无结果」/统一文案：错误态展示真实异常串 +
@@ -180,26 +182,32 @@ class _FakeDownloadCenter extends DownloadCenterHost {
 }
 
 /// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
-class _FakeAppModelPrefs extends PreferencesRepository {
+class _FakeAppModelPrefs extends PreferencesRepository
+    with FakeQbConnectionConfigPref {
   _FakeAppModelPrefs(super.base) : super.sharing();
 
   // Fushi 不内置 BT 站：番剧选种走用户添加的 Nyaa 式站点。
   @override
-  List<BtSiteConfig> get btSites => <BtSiteConfig>[
-    BtSiteConfig(
-      id: 'test-anime-site',
-      baseUrl: Uri.parse('https://nyaa.si'),
-      format: BtSiteFormat.nyaa,
-      domains: const <BtSiteDomain>{BtSiteDomain.anime},
-      nyaaCategories: const <BtSiteDomain, String>{BtSiteDomain.anime: '1_0'},
-    ),
-  ];
+  dynamic getPref(String key, {dynamic defaultValue}) =>
+      key == kResourceBtSitesPref
+      ? encodeBtSiteConfigs(<BtSiteConfig>[
+          BtSiteConfig(
+            id: 'test-anime-site',
+            baseUrl: Uri.parse('https://nyaa.si'),
+            format: BtSiteFormat.nyaa,
+            domains: const <BtSiteDomain>{BtSiteDomain.anime},
+            nyaaCategories: const <BtSiteDomain, String>{
+              BtSiteDomain.anime: '1_0',
+            },
+          ),
+        ])
+      : super.getPref(key, defaultValue: defaultValue);
 
   @override
   String get jimakuApiKey => 'key';
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => const QbConnectionConfig(
+  QbConnectionConfig? get fakeQbConnectionConfig => const QbConnectionConfig(
     backend: QbConnectionConfig.backendQbittorrent,
     baseUrl: 'http://127.0.0.1:1',
   );
@@ -247,7 +255,10 @@ class _NoBtSiteAppModelPrefs extends _FakeAppModelPrefs {
   _NoBtSiteAppModelPrefs(super.base);
 
   @override
-  List<BtSiteConfig> get btSites => const <BtSiteConfig>[];
+  dynamic getPref(String key, {dynamic defaultValue}) =>
+      key == kResourceBtSitesPref
+      ? encodeBtSiteConfigs(const <BtSiteConfig>[])
+      : super.getPref(key, defaultValue: defaultValue);
 }
 
 void main() {

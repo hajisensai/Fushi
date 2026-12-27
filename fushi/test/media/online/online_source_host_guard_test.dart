@@ -297,9 +297,10 @@ void main() {
     final Set<String> creators = <String>{
       for (final (String name, int start, int end) in all)
         if (hosts.any(
-          (String host) =>
-              RegExp('\\b$host\\(').hasMatch(source.substring(start, end)),
-        ))
+              (String host) =>
+                  RegExp('\\b$host\\(').hasMatch(source.substring(start, end)),
+            ) ||
+            source.substring(start, end).contains('.createHost('))
           name,
     };
     for (final (String name, int start, int end) in all) {
@@ -454,6 +455,10 @@ void main() {
           '        shouldCreate: _shouldCreate, prepareCreated: _prepare);\n',
       // 绕过槽位直接建一份宿主（不标在用，也不归槽位管）。
       '  LnReaderManager get rawHost => _create();\n',
+      // 绕过槽位，经受限能力的登记槽直接建一份宿主。
+      '  MihonExtensionHost _createMihon() =>\n'
+          '      mihonFeature.required.createHost(kind: kind);\n'
+          '  MihonExtensionHost get rawMihon => _createMihon();\n',
       // 宿主装回裸 OwnedSlot（绕开 OnlineHostSlot）。
       '  late final OwnedSlot<LnReaderManager> _raw = OwnedSlot();\n',
       // 第 6 轮复审的变异：可调用的槽位工厂（谁都能现建一个槽位再 obtain）。
@@ -535,8 +540,10 @@ void main() {
   test('宿主只经 OnlineHostSlot 取，不标在用的取法只在白名单成员里', () {
     final Set<String> hosts = <String>{
       for (final SourceFile file in libSources()) ...hostClassNames(file.text),
+      // MihonManager 在公共代码里的中性类型（受限实现不进 iOS 包，见 mihon_feature.dart）。
+      'MihonExtensionHost',
     };
-    expect(hosts, isNotEmpty, reason: '没找到实现宿主契约的类');
+    expect(hosts, contains('MihonManager'), reason: '没找到实现宿主契约的类');
     final String appModel = stripComments(
       File('lib/src/models/online_sources_host.dart').readAsStringSync(),
     );
@@ -566,6 +573,7 @@ void main() {
       }
       for (final String token in <String>[
         'OnlineHostSlot<',
+        '.createHost(',
         ...unmarkedAccess.keys,
       ]) {
         expect(
@@ -589,7 +597,8 @@ void main() {
     'OnlineSourceKind.novel',
     'OnlineSourceKind.manga',
     'OnlineSourceKind.anime',
-    '_lnReader(',
+    '_novel.',
+    'novelSourceHost',
     '_mihon(',
     'MihonManager',
     'LnReaderManager',
@@ -599,12 +608,7 @@ void main() {
 
   /// 允许 [hostBranchTokens] 的 _OnlineCtl 基础设施成员。按 kind 的可用性门已迁成
   /// 路由声明（类外的 `_onlineKindAvailability`），类里不再有 `_requireKind`。
-  const Set<String> kindInfrastructure = <String>{
-    '_kind',
-    '_mihon',
-    '_lnReader',
-    '_host',
-  };
+  const Set<String> kindInfrastructure = <String>{'_kind', '_mihon', '_host'};
 
   /// 源层（`/api/admin/sources` 一组）的双分支，BUG-5694 遗留；修掉时一起删。
   const Set<String> bug5694SourceLayer = <String>{
@@ -612,18 +616,13 @@ void main() {
     '_mihonSourceRow',
     '_mihonSourceRowAny',
     '_mihonContext',
-    '_lnReaderPlugin',
     'searchSource',
     '_mihonSession',
-    '_lnReaderSession',
     '_fetchManga',
     '_fetchAnime',
     'getWork',
-    '_lnReaderLibrary',
-    '_lnReaderDownload',
     'addWork',
     'downloadWork',
-    '_downloadNovel',
     'setSourceSettings',
     '_requireMihonPreferences',
     'listPreferences',

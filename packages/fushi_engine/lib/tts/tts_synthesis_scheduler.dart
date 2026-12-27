@@ -185,8 +185,10 @@ class TtsSynthesisScheduler {
 
   String keyOf(int index) => _keys[index];
 
-  /// 这一句音频（合成后）所在的固定路径。
-  String audioPathOf(int index) => _cache.audioPathFor(_keys[index]);
+  /// 这一句音频此刻的路径（文件名带合成出来的真实格式）：用时现取，不要在合成
+  /// 之前取了存着（[TtsAudioCache.audioPathFor]）。
+  String audioPathOf(int index) =>
+      _ready[index]?.path ?? _cache.audioPathFor(_keys[index]);
   TtsCachedAudio? readyAudio(int index) => _ready[index];
   bool isInFlight(int index) => _inFlight.containsKey(index);
 

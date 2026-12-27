@@ -1105,6 +1105,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     "favoriteCheck",
     "mineEntry", "duplicateCheck", "overwriteTargetNoteId", "updateEntry",
     "findMinedMatches", "openMinedNote", "swapMainDefinition", "openInAnki",
+    "miningSchemeDecks",
     "srsTermStatus", "srsTermStatusBatch", "kanjiStrokes", "srsOpenCard",
     "queueOverwrite", "retryQueuedMine",
     // In-card sentence editing: keyboard loan + the sentence to edit.

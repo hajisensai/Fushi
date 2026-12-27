@@ -9,7 +9,7 @@ import 'package:xml/xml.dart';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/anime_release_descriptor.dart';
-import 'package:fushi_engine/media/torrent/download_timeouts.dart';
+import 'package:fushi_engine/utils/net/download_timeouts.dart';
 import 'package:fushi_engine/media/torrent/public_trackers.dart';
 import 'package:fushi_engine/media/torrent/torrent_episode_scope.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';

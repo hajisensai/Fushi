@@ -4,25 +4,17 @@
 //    下一次任意来源扫描才清；现在首帧清一次，且排在启动自动扫描之前。
 //  - BUG-4813：旧版本留下的制卡队列 done 行，以前挂在两个读入口里当副作用；现在挪回
 //    首页启动处，读方法不再删行（行为由 web_mine_queue_store_test 钉着）。
-import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:path/path.dart' as p;
-import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 
 void main() {
-  final String src = File(
-    p.join('lib', 'src', 'pages', 'implementations', 'home_page.dart'),
-  ).readAsStringSync();
-
-  String body(String signature) {
-    final int start = src.indexOf(signature);
-    expect(start, isNonNegative, reason: '找不到 $signature');
-    final int end = src.indexOf('\n  }\n', start);
-    return src.substring(start, end);
-  }
+  final DartSource homeAst = DartSource.library(
+    'lib/src/pages/implementations/home_page.dart',
+  );
 
   test('initState 的首帧回调走启动清理再自动扫描', () {
-    final String init = body('void initState() {');
+    final String init = homeAst.bodyCode('initState', owner: '_HomePageState');
     expect(init, contains('unawaited(_startupCleanupThenAutoScan())'));
     expect(
       init,
@@ -32,8 +24,9 @@ void main() {
   });
 
   test('清扫在自动扫描之前 await，旧 done 行也在这里清', () {
-    final String cleanup = body(
-      'Future<void> _startupCleanupThenAutoScan() async {',
+    final String cleanup = homeAst.bodyCode(
+      '_startupCleanupThenAutoScan',
+      owner: '_HomePageState',
     );
     final int sweep = cleanup.indexOf('await sweepSourceScanLeftoversOnce(');
     final int scan = cleanup.indexOf(
@@ -45,18 +38,17 @@ void main() {
   });
 
   test('读入口不再带 done 行清扫副作用', () {
-    final String store = File(
-      p.join('lib', 'src', 'mining', 'web_mine_queue_store.dart'),
-    ).readAsStringSync();
-    final String queue = File(
-      p.join('lib', 'src', 'mining', 'video_mine_queue.dart'),
-    ).readAsStringSync();
-    final int uids = store.indexOf('Future<List<String>> pendingBookUids()');
-    expect(uids, isNonNegative);
+    final DartSource storeAst = DartSource.library(
+      'lib/src/mining/web_mine_queue_store.dart',
+    );
+    final DartSource queueAst = DartSource.library(
+      'lib/src/mining/video_mine_queue.dart',
+    );
     expect(
-      store.substring(uids, store.indexOf('\n  }\n', uids)),
+      storeAst.bodyCode('pendingBookUids', owner: 'WebMineQueueStore'),
       isNot(contains('sweepLegacyDone')),
     );
-    expect(queue, isNot(contains('sweepLegacyDone();')));
+    final String queueCode = queueAst.units.map(queueAst.code).join('\n');
+    expect(queueCode, isNot(contains('sweepLegacyDone();')));
   });
 }

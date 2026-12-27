@@ -43,6 +43,7 @@ on:
       - 'tool/publish_update_manifest.sh'
       - 'tool/publish_debug_pulse.sh'
       - 'tool/merge_update_manifest.py'
+      - 'tool/sign_update_manifest.py'
       - 'tool/gen_debug_pulse.py'
       - 'tool/feedback_mark_released.sh'
       - 'tool/bump_rolling_release_tag.sh'
@@ -513,6 +514,7 @@ jobs:
         ARTIFACTS_DIR: fushi/build/release-artifacts
         ASSET_GLOB: fushi-*.apk
         PLATFORM_LABEL: android
+        UPDATE_MANIFEST_SIGNING_KEY: ${{ secrets.UPDATE_MANIFEST_SIGNING_KEY }}
       run: bash tool/publish_update_manifest.sh
 
     # 调试版流水线收尾刷新（出包结果）：紧跟清单发布，always()——前面任何一步失败也刷新，
@@ -829,7 +831,8 @@ jobs:
       env:
         FUSHI_CI_EFFECT: none
       working-directory: fushi
-      run: flutter analyze
+      # 分两步：分析器自己，再单独跑 fushi_lints 规则（fushi/tool/analyze.dart，内存减半）。
+      run: dart tool/analyze.dart -- flutter analyze
 
     # PR 上的 fushi_lints 门（main.yml / server-gate.yml）只看得见经 PR 进来的改动。
     # 合并后的结果、不经 PR 直推的提交在这里再过一次：插件真的加载、没有用 ignore

@@ -280,11 +280,11 @@ extension _ReaderMining on _ReaderFushiPageState {
             bookKey: widget.bookKey,
             rawTitle: _session.book!.title,
           );
-    // NSFW 书 +「制卡图片也模糊」：书封换成模糊副本（失败则不带图，绝不退回原图）。
-    coverPath = await resolveNsfwCardImagePath(
+    // NSFW 书 +「制卡图片也模糊」：书封照存原图，打 NSFW 标签让卡面遮住。
+    final bool nsfwCover = await shouldMaskNsfwCardImage(
       db: appModel.database,
       path: coverPath,
-      blurCardImages: prefs.blurNsfwCardImages,
+      maskCardImages: prefs.blurNsfwCardImages,
       kind: TagHostKind.epub,
       entryKey: widget.bookKey,
     );
@@ -294,6 +294,7 @@ extension _ReaderMining on _ReaderFushiPageState {
       cueSentence: snapshotCueSentence.isNotEmpty ? snapshotCueSentence : null,
       documentTitle: displayDocumentTitle,
       coverPath: coverPath,
+      nsfwCover: nsfwCover,
       sentenceAudioPath: sentenceAudioPath,
       originalSentenceAudioMissed:
           sentenceAudioPath == null && (audioFiles?.isNotEmpty ?? false),

@@ -364,9 +364,9 @@ class _SubtitleTranscriptTextState extends State<SubtitleTranscriptText> {
             ? 0
             : (widget.caret ?? _caret).clamp(0, caretRanges.length - 1);
         // 键盘光标改由 [ShapedParagraphDecoration] 在字形之下画底块，不再把整句劈成
-        // 三段 `TextSpan`——阿拉伯 / 波斯文光标落在词中时连写塑形不断开（BUG-6391）。
+        // 三段 `TextSpan`——阿拉伯 / 波斯文光标落在词中时连写塑形不断开（BUG-6504）。
         final TextSpan textSpan = _plainOrRichSpan(effectiveStyle);
-        // 段落方向取自内容（[contentTextDirection]），不继承界面方向（BUG-6391）：
+        // 段落方向取自内容（[contentTextDirection]），不继承界面方向（BUG-6504）：
         // 英文 / 中文界面下的波斯语 / 阿拉伯语字幕列表行右对齐且句末标点落在左侧。
         final TextDirection textDirection = contentTextDirection(widget.text);
         final TextScaler textScaler = MediaQuery.textScalerOf(context);

@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import {
+  INSTALLED_FILES,
   SUBAGENT_FOREGROUND_TIMEOUT_MS,
+  WAIT_REFUSED,
   install,
   slicedToolInput,
   withHeavyWaitLimit,
@@ -146,14 +148,22 @@ test('the hook answers updatedInput JSON on stdin input, nothing otherwise', () 
   const script = fileURLToPath(new URL('./subagent_wait_slice.mjs', import.meta.url));
   const run = (stdin) => spawnSync(process.execPath, [script], { input: stdin, encoding: 'utf8' });
 
-  const capped = run(JSON.stringify(sub({ command: 'until x; do sleep 20; done', timeout: 600000 })));
+  const capped = run(JSON.stringify(sub({ command: 'make all', timeout: 600000 })));
   assert.equal(capped.status, 0);
   assert.deepEqual(JSON.parse(capped.stdout).hookSpecificOutput, {
     hookEventName: 'PreToolUse',
-    updatedInput: { command: 'until x; do sleep 20; done', timeout: SUBAGENT_FOREGROUND_TIMEOUT_MS },
+    updatedInput: { command: 'make all', timeout: SUBAGENT_FOREGROUND_TIMEOUT_MS },
+  });
+
+  const poll = { command: 'until x; do sleep 20; done', timeout: 600000 };
+  const refused = JSON.parse(run(JSON.stringify(sub(poll))).stdout).hookSpecificOutput;
+  assert.deepEqual(refused, {
+    hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: WAIT_REFUSED,
   });
 
   for (const stdin of [
+    JSON.stringify({ tool_name: 'Bash', tool_input: poll }), // the main conversation may
+    JSON.stringify(sub({ ...poll, run_in_background: true })),
     JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'x', timeout: 600000 } }),
     'not json',
     '',
@@ -179,10 +189,15 @@ test('--install copies the hook, registers it once and keeps the old settings', 
     assert.equal(readFileSync(`${settingsPath}.bak-subagent-wait-slice`, 'utf8'), before);
     const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
     assert.equal(settings.env.A, '中文');
+    assert.equal(settings.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, '1000');
     assert.equal(settings.hooks.PreToolUse.length, 2);
     const entry = settings.hooks.PreToolUse[1];
     assert.equal(entry.matcher, 'Bash|PowerShell');
     assert.equal(entry.hooks[0].command, `node "${target.replace(/\\/g, '/')}"`);
+
+    const stop = settings.hooks.SubagentStop[0].hooks[0];
+    assert.ok(stop.command.includes('/hooks/subagent_hold_stop.mjs"') && stop.timeout > 270);
+    for (const name of INSTALLED_FILES) assert.ok(existsSync(path.join(claudeDir, 'hooks', name)), name);
 
     // The installed copy answers like the original, and a second run adds nothing.
     const out = spawnSync(process.execPath, [target], {
@@ -204,14 +219,5 @@ test('--install copies the hook, registers it once and keeps the old settings', 
     }
   } finally {
     rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test('agent definitions teach the same slice, not a 10-minute blocking wait', () => {
-  for (const name of ['general', 'worker', 'reviewer']) {
-    const text = readFileSync(new URL(`../../.claude/agents/${name}.md`, import.meta.url), 'utf8');
-    assert.ok(text.includes(`\`timeout\` 给 ${SUBAGENT_FOREGROUND_TIMEOUT_MS}`), name);
-    assert.ok(!text.includes('600000'), `${name}: 600000 outlives the 5-minute cache TTL`);
-    assert.match(text, /timeout 240 bash -c/, name);
   }
 });

@@ -576,19 +576,19 @@ abstract final class PlaybackPlaySites {
         _remote,
       ),
       Allowance(
-        'fushi/lib/src/ops/ctl_online_routes.dart',
+        'fushi/lib/src/ops/ctl_playback_routes.dart',
         audiobookPlay,
         2,
         _remote,
       ),
       Allowance(
-        'fushi/lib/src/ops/ctl_online_routes.dart',
+        'fushi/lib/src/ops/ctl_playback_routes.dart',
         videoRemotePlay,
         1,
         _remote,
       ),
       Allowance(
-        'fushi/lib/src/ops/ctl_online_routes.dart',
+        'fushi/lib/src/ops/ctl_playback_routes.dart',
         videoRemoteToggle,
         1,
         _remote,

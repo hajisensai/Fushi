@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show Random;
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_engine/epub/epub_book.dart';
@@ -9,6 +8,8 @@ import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show replaceFileAtomicallySync, temporaryFileForAtomicWrite;
 
 /// 插图表的盘上缓存（BUG-3433）。
 ///
@@ -67,17 +68,16 @@ Future<void> deleteEpubImageIndexCache(String extractDir) async {
   final File? file = await epubImageIndexCacheFileFor(extractDir);
   if (file == null) return;
   try {
-    if (!file.existsSync()) return;
     // 后台 isolate 可能正开着它读；Windows 上开着的文件删不掉，与读者互斥。
-    _withCacheLock(file, FileLock.blockingExclusive, () {
-      if (file.existsSync()) file.deleteSync();
-    });
+    _withCacheLock(file, FileLock.blockingExclusive, file.deleteSync);
+  } on PathNotFoundException {
+    // 没有这本书的缓存（或整个缓存目录还没建）：没东西可删。
   } on Object catch (error, stack) {
     engineLog.log('deleteEpubImageIndexCache', error, stack);
   }
 }
 
-/// 写到一半的临时文件（[_uniqueTmpFor]）多久没动才算孤儿。正常一次写入是毫秒级；
+/// 写到一半的临时文件（[temporaryFileForAtomicWrite]）多久没动才算孤儿。正常一次写入是毫秒级；
 /// 留足余量，免得清空时把别的 isolate 正在写的那份删掉。
 const Duration kEpubImageIndexOrphanTmpAge = Duration(minutes: 10);
 
@@ -258,24 +258,23 @@ List<EpubImageRef>? _readCache(
   List<EpubImageIndexCacheFailure> failures,
 ) {
   try {
-    // 不存在 / 指纹不符是正常的未命中，不算失败。这一眼只是省掉「为了读一个不存在的
-    // 文件去开锁文件」，不是存在性的判据——判据是下面那次打开。
-    if (!file.existsSync()) return null;
-    final String text;
+    // 不存在 / 指纹不符是正常的未命中，不算失败。在不在也在锁里看，不在锁外先
+    // `existsSync`：那一下探测在 Windows 上会短暂打开缓存文件，正撞上别人的替换时，退回
+    // 经典替换的文件系统（exFAT 等）会让替换「拒绝访问」（BUG-6866）。
+    final String? text;
     try {
       // 读整份内容时持共享锁：别的 isolate 此刻不能替换它（见 [_withCacheLock]）。
       text = _withCacheLock(
         file,
         FileLock.blockingShared,
-        file.readAsStringSync,
+        () => file.existsSync() ? file.readAsStringSync() : null,
       );
     } on PathNotFoundException {
-      // 上面那一眼之后文件（或整个缓存目录）被删了：删书、存储页清空缓存。「打开时
-      // 不在」与「看的时候不在」是同一回事——未命中。锁挡不住这个窗口：加锁在
-      // existsSync 之后，而且 POSIX 上同进程的 isolate 之间锁根本不互斥
-      // （见 [_withCacheLock]），清空会和读者并行。
+      // 还没写过、删书、存储页清空缓存（POSIX 上同进程的 isolate 之间锁不互斥，见
+      // [_withCacheLock]，清空会和读者并行）：都是未命中。
       return null;
     }
+    if (text == null) return null;
     final Object? decoded = jsonDecode(text);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('cache root is not a JSON object');
@@ -317,6 +316,10 @@ File _lockFileIn(Directory indexDir) =>
 /// ERROR_SHARING_VIOLATION）。几个后台 isolate 同时打开同一本书时两种都会出现（BUG-3519）。
 /// 这两种拒绝不是坏缓存，也不该当成未命中吞掉；正确做法是让读与换互斥。
 ///
+/// 锁只管得住按协议来的读者。不经锁也会打开缓存文件的还有：`existsSync` / `stat`（存储页量
+/// 占用）、杀软与索引器扫刚落盘的文件。它们都带 `FILE_SHARE_DELETE`，但经典替换仍会被
+/// 「拒绝访问」（BUG-6866），所以替换走 [replaceFileAtomicallySync] 的 POSIX 语义改名。
+///
 /// Windows 的 `LockFileEx` 按句柄生效，同进程不同 isolate、不同进程之间都互斥。POSIX 上
 /// `dart:io` 走 fcntl 锁，**同进程的 isolate 之间不互斥**（fcntl 锁归进程所有），所以
 /// POSIX 上本缓存的正确性**不靠这把锁**，靠的是文件系统语义，三条都不需要互斥：
@@ -324,7 +327,7 @@ File _lockFileIn(Directory indexDir) =>
 /// - 替换：rename 原子，开着旧文件的读者读完的是完整的旧内容；
 /// - 删除 / 清空：unlink 不碍着开着的读者；读者在「看一眼存在」与「打开」之间被删，
 ///   按未命中处理（[_readCache] 接 [PathNotFoundException]）；
-/// - 写：每次写用独立的临时文件名（[_uniqueTmpFor]），清空只回收孤儿临时文件
+/// - 写：每次写用独立的临时文件名（[temporaryFileForAtomicWrite]），清空只回收孤儿临时文件
 ///   （[kEpubImageIndexOrphanTmpAge]）。
 ///
 /// 也就是说锁只是 Windows 上「开着的文件不能被替换 / 删除」的解法；任何调用方都不能
@@ -348,24 +351,16 @@ T _withCacheDirLock<T>(Directory indexDir, FileLock mode, T Function() body) {
   }
 }
 
-final Random _tmpNameRandom = Random();
-
-/// 写缓存用的临时文件名。同一本书可能被几个后台 isolate 同时算（阅读器插图册、歌词
-/// 模式、书架插图库、看兄弟卷），共用一个 `.tmp` 会互相截断、rename 撞车；每次写用独立
-/// 文件名（进程号 + 微秒 + 随机数），最后一次 rename 胜出——各家内容相同，谁赢都对。
-/// 临时文件在锁外写完，锁里只做 rename（与读者互斥，见 [_withCacheLock]）。
-File _uniqueTmpFor(File file) => File(
-  '${file.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.'
-  '${_tmpNameRandom.nextInt(1 << 32)}$_kTmpSuffix',
-);
-
+/// 把插图表写进缓存。同一本书可能被几个后台 isolate 同时算（阅读器插图册、歌词模式、书架
+/// 插图库、看兄弟卷），每次写用独立的临时文件，最后一次替换胜出——各家内容相同，谁赢都对。
+/// 临时文件在锁外写完，锁里只做替换（见 [_withCacheLock]）。
 void _writeCache(
   File file,
   String fingerprint,
   List<EpubImageRef> images,
   List<EpubImageIndexCacheFailure> failures,
 ) {
-  final File tmp = _uniqueTmpFor(file);
+  final File tmp = temporaryFileForAtomicWrite(file);
   try {
     file.parent.createSync(recursive: true);
     tmp.writeAsStringSync(
@@ -380,7 +375,7 @@ void _writeCache(
     _withCacheLock(
       file,
       FileLock.blockingExclusive,
-      () => tmp.renameSync(file.path),
+      () => replaceFileAtomicallySync(tmp, file),
     );
   } on Object catch (error, stack) {
     failures.add(

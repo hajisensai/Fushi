@@ -25,6 +25,8 @@ import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_page_reset.dart'
+    show settingsSectionModifiedSummary;
 import 'package:fushi/src/settings/overlay_color_setting_item.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/playback_speed.dart';
@@ -110,67 +112,7 @@ SettingsDestination buildGameDestination() {
       ),
       // 要用户自备凭据的资料源：默认关；开关开着且凭据填全才参与「刮削资料」，否则游戏名
       // 不会发出去。凭据只存本机（偏好登记成凭据）。其余资料源不需要凭据，没有设置项。
-      SettingsSection(
-        id: 'game.section.metadata_sources',
-        title: t.settings_game_metadata_sources_section_title,
-        footer: t.settings_game_metadata_sources_footer,
-        items: <SettingsItem>[
-          SettingsSwitchItem(
-            id: 'game.galgame_igdb_enabled',
-            title: t.game_metadata_igdb_enabled,
-            subtitle: t.game_metadata_igdb_enabled_hint,
-            icon: FushiIcons.cloud,
-            defaultValue: false,
-            value: (SettingsContext c) => c.prefs.galgameIgdbEnabled,
-            onChanged: (SettingsContext c, bool v) async {
-              await c.prefs.setGalgameIgdbEnabled(v);
-              c.refresh();
-            },
-          ),
-          SettingsTextItem(
-            id: 'game.galgame_igdb_client_id',
-            title: t.game_metadata_igdb_client_id,
-            subtitle: t.game_metadata_igdb_client_id_hint,
-            icon: FushiIcons.key,
-            secret: true,
-            value: (SettingsContext c) => c.prefs.galgameIgdbClientId,
-            onChanged: (SettingsContext c, String v) =>
-                c.prefs.setGalgameIgdbClientId(v),
-          ),
-          SettingsTextItem(
-            id: 'game.galgame_igdb_client_secret',
-            title: t.game_metadata_igdb_client_secret,
-            subtitle: t.game_metadata_igdb_client_secret_hint,
-            icon: FushiIcons.key,
-            secret: true,
-            value: (SettingsContext c) => c.prefs.galgameIgdbClientSecret,
-            onChanged: (SettingsContext c, String v) =>
-                c.prefs.setGalgameIgdbClientSecret(v),
-          ),
-          SettingsSwitchItem(
-            id: 'game.galgame_steamgriddb_enabled',
-            title: t.game_metadata_steamgriddb_enabled,
-            subtitle: t.game_metadata_steamgriddb_enabled_hint,
-            icon: FushiIcons.cloud,
-            defaultValue: false,
-            value: (SettingsContext c) => c.prefs.galgameSteamGridDbEnabled,
-            onChanged: (SettingsContext c, bool v) async {
-              await c.prefs.setGalgameSteamGridDbEnabled(v);
-              c.refresh();
-            },
-          ),
-          SettingsTextItem(
-            id: 'game.galgame_steamgriddb_api_key',
-            title: t.game_metadata_steamgriddb_api_key,
-            subtitle: t.game_metadata_steamgriddb_api_key_hint,
-            icon: FushiIcons.key,
-            secret: true,
-            value: (SettingsContext c) => c.prefs.galgameSteamGridDbApiKey,
-            onChanged: (SettingsContext c, String v) =>
-                c.prefs.setGalgameSteamGridDbApiKey(v),
-          ),
-        ],
-      ),
+      _gameMetadataSourcesSection(),
       // 游戏内查词属于**游戏**域，不是查词域：它改变的是「这一局游戏里点字会发生
       // 什么」，与阅读器/视频/剪贴板那几路查词共用引擎但不共用触发面。放在查词分类
       // 里，用户要在游戏跑着的时候去另一个分类翻开关，找不到是必然的。
@@ -284,6 +226,7 @@ SettingsDestination buildGameDestination() {
             min: 250,
             max: 2000,
             divisions: 175,
+            visibleParentId: 'game.gal_card_lookup_independent_size',
             visible: (SettingsContext settingsContext) =>
                 hostPlatform.isWindows &&
                 settingsContext.appModel.prefsRepo.galCardLookupIndependentSize,
@@ -307,6 +250,7 @@ SettingsDestination buildGameDestination() {
             min: 200,
             max: 1600,
             divisions: 140,
+            visibleParentId: 'game.gal_card_lookup_independent_size',
             visible: (SettingsContext settingsContext) =>
                 hostPlatform.isWindows &&
                 settingsContext.appModel.prefsRepo.galCardLookupIndependentSize,
@@ -322,717 +266,790 @@ SettingsDestination buildGameDestination() {
           ),
         ],
       ),
-      SettingsSection(
-        id: 'game.section.overlay_interaction',
-        title: t.settings_game_overlay_interaction_section_title,
-        items: <SettingsItem>[
-          // ── hook 台词浮窗的交互四件套 ───────────────────────────────────
-          // 都走 live setter：设置页一改，正在开着的浮窗立刻跟上，不必退出这一局
-          // 游戏再重开（与字号 applyFontSizeFromPreferences 同款纪律）。
-          SettingsSwitchItem(
-            id: 'game.gal_hook_click_lookup',
-            title: t.gal_hook_click_lookup,
-            subtitle: t.gal_hook_click_lookup_hint,
-            icon: FushiIcons.touch,
-            defaultValue: PreferencesRepository.galHookClickLookupDefault,
-            visible: (_) => hostPlatform.isWindows,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookClickLookup,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo.setGalHookClickLookup(
-                value,
-              );
-              await GalHookTextOverlayChannel.setClickLookupEnabled(value);
-              settingsContext.refresh();
-            },
-          ),
-          SettingsSegmentedItem<int>(
-            id: 'game.gal_hook_lookup_trigger',
-            title: t.gal_hook_lookup_trigger,
-            subtitle: t.gal_hook_lookup_trigger_hint,
-            icon: FushiIcons.mouse,
-            defaultValue: PreferencesRepository.galHookLookupTriggerDefault,
-            dropdown: true,
-            visible: (_) => hostPlatform.isWindows,
-            options: <SettingsSegmentOption<int>>[
-              SettingsSegmentOption<int>(
-                value: 0,
-                label: t.gal_hook_lookup_trigger_left,
-              ),
-              SettingsSegmentOption<int>(
-                value: 1,
-                label: t.gal_hook_lookup_trigger_middle,
-              ),
-              SettingsSegmentOption<int>(
-                value: 2,
-                label: t.gal_hook_lookup_trigger_side,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookLookupTrigger,
-            onChanged: (SettingsContext settingsContext, int value) async {
-              await settingsContext.appModel.prefsRepo.setGalHookLookupTrigger(
-                value,
-              );
-              await GalHookTextOverlayChannel.setLookupTrigger(value);
-              settingsContext.refresh();
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'game.gal_hook_passthrough_blocks_mouse',
-            title: t.gal_hook_passthrough_blocks_mouse,
-            subtitle: t.gal_hook_passthrough_blocks_mouse_hint,
-            icon: Icons.ads_click_outlined,
-            defaultValue:
-                PreferencesRepository.galHookPassThroughBlocksMouseDefault,
-            visible: (_) => hostPlatform.isWindows,
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .galHookPassThroughBlocksMouse,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setGalHookPassThroughBlocksMouse(value);
-              await GalHookTextOverlayChannel.setPassThroughBlocksMouse(value);
-              settingsContext.refresh();
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'game.gal_hook_toolbar_auto_hide',
-            title: t.gal_hook_toolbar_auto_hide,
-            subtitle: t.gal_hook_toolbar_auto_hide_hint,
-            icon: FushiIcons.visibilityOff,
-            defaultValue: PreferencesRepository.galHookToolbarAutoHideDefault,
-            visible: (_) => hostPlatform.isWindows,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookToolbarAutoHide,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setGalHookToolbarAutoHide(value);
-              await GalHookTextOverlayChannel.setToolbarAutoHide(value);
-              settingsContext.refresh();
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'game.gal_hook_toolbar_labels',
-            title: t.gal_hook_toolbar_labels,
-            subtitle: t.gal_hook_toolbar_labels_hint,
-            icon: FushiIcons.title,
-            defaultValue: PreferencesRepository.galHookToolbarLabelsDefault,
-            visible: (_) => hostPlatform.isWindows,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookToolbarLabels,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo.setGalHookToolbarLabels(
-                value,
-              );
-              await GalHookTextOverlayChannel.setToolbarLabels(value);
-              settingsContext.refresh();
-            },
-          ),
-          // 一句台词被引擎分多次吐出来时折成一条（用户报的 Zato 症状：一段台词
-          // 分多次点击显示，工作台里第二句出现两次、字数被重复统计）。这是文本
-          // **采集**行为，跟浮窗样式无关，但它只作用于台词浮窗里的行，所以归在浮窗交互。
-          SettingsSwitchItem(
-            id: 'game.fold_progressive_lines',
-            title: t.gal_hook_fold_progressive_lines,
-            subtitle: t.gal_hook_fold_progressive_lines_hint,
-            icon: Icons.merge_type,
-            defaultValue:
-                PreferencesRepository.galHookFoldProgressiveLinesDefault,
-            // 与兄弟项 game.ingame_lookup 同门：折叠只对引擎 hook 行生效，而
-            // engineHook 行只由 Windows-only 的 GalHookSessionController 产出。
-            // 在其他平台露出来只会让用户对着一个永远不生效的开关。
-            visible: (_) => hostPlatform.isWindows,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookFoldProgressiveLines,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setGalHookFoldProgressiveLines(value);
-              settingsContext.refresh();
-            },
-          ),
-        ],
-      ),
-      SettingsSection(
-        id: 'game.section.overlay_text',
-        title: t.settings_section_gal_hook_overlay,
-        visible: (_) => hostPlatform.isWindows,
-        items: <SettingsItem>[
-          // 样式方案（拍板台 OX0GaMWn7M）：下面这些样式项存成几套、按游戏记住。排在
-          // 分组最前——换方案会把下面每一项都换掉。
-          SettingsNavigationItem(
-            id: 'game.gal_hook_text_style_presets',
-            title: t.gal_hook_style_presets_title,
-            subtitle: t.gal_hook_style_presets_hint,
-            subtitleBuilder: (SettingsContext settingsContext) {
-              // 浮窗没启动（游戏模块启动后才打开 / 启动链失败）时方案簿照样从这里读写。
-              GalHookTextOverlayController.instance
-                  .attachStylePresetPreferences(settingsContext.prefs);
-              return galHookStylePresetsSummary(
-                GalHookTextOverlayController.instance.stylePresetBook,
-              );
-            },
-            icon: FushiIcons.appearance,
-            showIcon: true,
-            onTap: (SettingsContext settingsContext) async {
-              GalHookTextOverlayController.instance
-                  .attachStylePresetPreferences(settingsContext.prefs);
-              await pushSettingsPage(
-                settingsContext,
-                (_) => GalHookTextStylePresetsPage(
-                  controller: GalHookTextOverlayController.instance,
-                  liveStyle: () =>
-                      GalHookTextStyle.readFrom(settingsContext.prefs),
-                ),
-              );
-              settingsContext.refresh();
-            },
-          ),
-          SettingsNavigationItem(
-            id: 'game.gal_hook_text_font',
-            title: t.gal_hook_text_font,
-            subtitle: t.gal_hook_text_font_hint,
-            icon: FushiIcons.font,
-            showIcon: true,
-            onTap: (SettingsContext settingsContext) async {
-              await pushSettingsPage(
-                settingsContext,
-                (_) => const CustomFontsPage(target: FontTarget.gameLookup),
-              );
-              await GalHookTextOverlayController.instance
-                  .applyFontFromSettings();
-              settingsContext.refresh();
-            },
-          ),
-          SettingsStepperItem(
-            id: 'game.gal_hook_text_font_size',
-            title: t.gal_hook_text_font_size,
-            subtitle: t.gal_hook_text_font_size_hint,
-            icon: FushiIcons.fontSize,
-            defaultValue: PreferencesRepository.galHookTextFontSizeDefault,
-            min: PreferencesRepository.galHookTextFontSizeMin,
-            max: PreferencesRepository.galHookTextFontSizeMax,
-            step: 1,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookTextFontSize,
-            format: (double value) => '${value.round()} px',
-            onChanged: (SettingsContext settingsContext, double value) =>
-                _commitGalHookAppearance(
-                  settingsContext,
-                  () => settingsContext.appModel.prefsRepo
-                      .setGalHookTextFontSize(value),
-                ),
-          ),
-          SettingsSliderItem(
-            id: 'game.gal_hook_text_letter_spacing',
-            title: t.gal_hook_text_letter_spacing,
-            subtitle: t.gal_hook_text_letter_spacing_hint,
-            icon: Icons.space_bar,
-            defaultValue: PreferencesRepository.galHookTextLetterSpacingDefault,
-            min: PreferencesRepository.galHookTextLetterSpacingMin,
-            max: PreferencesRepository.galHookTextLetterSpacingMax,
-            divisions: 28,
-            step: 0.5,
-            titleReadout: true,
-            label: (double value) => '${value.toStringAsFixed(1)} px',
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookTextLetterSpacing,
-            onChanged: (SettingsContext settingsContext, double value) =>
-                _commitGalHookAppearance(
-                  settingsContext,
-                  () => settingsContext.appModel.prefsRepo
-                      .setGalHookTextLetterSpacing(value),
-                ),
-          ),
-          SettingsSliderItem(
-            id: 'game.gal_hook_text_line_height',
-            title: t.gal_hook_text_line_height,
-            subtitle: t.gal_hook_text_line_height_hint,
-            icon: Icons.format_line_spacing,
-            defaultValue: PreferencesRepository.galHookTextLineHeightDefault,
-            min: PreferencesRepository.galHookTextLineHeightMin,
-            max: PreferencesRepository.galHookTextLineHeightMax,
-            divisions: 24,
-            step: 0.05,
-            titleReadout: true,
-            label: (double value) => '${value.toStringAsFixed(2)}×',
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookTextLineHeight,
-            onChanged: (SettingsContext settingsContext, double value) =>
-                _commitGalHookAppearance(
-                  settingsContext,
-                  () => settingsContext.appModel.prefsRepo
-                      .setGalHookTextLineHeight(value),
-                ),
-          ),
-          // 续行缩进（拍板台 OX0GaMWn7M-ask1）：盖住游戏原字幕时对齐「第二行起缩进
-          // 一个字」的游戏。单位是字（全角字宽 + 字距），0.5 一档以覆盖半角空格。
-          // 常驻显示、不随对齐方式隐藏：说明里写明只在靠左对齐时生效，藏起来反而
-          // 找不到。
-          SettingsSliderItem(
-            id: 'game.gal_hook_text_continuation_indent',
-            title: t.gal_hook_text_continuation_indent,
-            subtitle: t.gal_hook_text_continuation_indent_hint,
-            subtitleBuilder: (SettingsContext settingsContext) =>
-                _galHookTextVertical(settingsContext)
-                ? t.gal_hook_text_continuation_indent_vertical_hint
-                : null,
-            icon: FushiIcons.indent,
-            defaultValue:
-                PreferencesRepository.galHookTextContinuationIndentDefault,
-            min: PreferencesRepository.galHookTextContinuationIndentMin,
-            max: PreferencesRepository.galHookTextContinuationIndentMax,
-            divisions: 16,
-            step: 0.5,
-            titleReadout: true,
-            label: (double value) => t.gal_hook_text_continuation_indent_value(
-              value: value.toStringAsFixed(1),
-            ),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.prefs.galHookTextContinuationIndent,
-            onChanged: (SettingsContext settingsContext, double value) =>
-                _commitGalHookAppearance(
-                  settingsContext,
-                  () => settingsContext.prefs.setGalHookTextContinuationIndent(
-                    value,
-                  ),
-                ),
-          ),
-          SettingsSwitchItem(
-            id: 'game.gal_hook_text_bold',
-            title: t.gal_hook_text_bold,
-            subtitle: t.gal_hook_text_bold_hint,
-            icon: Icons.format_bold,
-            // 与 PreferencesRepository.galHookTextBold 的读取默认一致。
-            defaultValue: true,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookTextBold,
-            onChanged: (SettingsContext settingsContext, bool value) =>
-                _commitGalHookAppearance(
-                  settingsContext,
-                  () => settingsContext.appModel.prefsRepo.setGalHookTextBold(
-                    value,
-                  ),
-                ),
-          ),
-          // 文字方向（反馈 HnEEvaQ-VJ）：只改浮窗怎么画。竖排时下面两项对齐按逻辑轴
-          // 生效（列内顶端 / 列靠右），标签跟着换。
-          SettingsSegmentedItem<String>(
-            id: 'game.gal_hook_text_direction',
-            title: t.gal_hook_text_direction,
-            subtitle: t.gal_hook_text_direction_hint,
-            icon: FushiIcons.textVertical,
-            defaultValue: PreferencesRepository.galHookTextDirectionHorizontal,
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: PreferencesRepository.galHookTextDirectionHorizontal,
-                label: t.gal_hook_text_direction_horizontal,
-              ),
-              SettingsSegmentOption<String>(
-                value: PreferencesRepository.galHookTextDirectionVerticalRl,
-                label: t.gal_hook_text_direction_vertical,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.prefs.galHookTextDirection,
-            onChanged: (SettingsContext settingsContext, String value) =>
-                _commitGalHookAppearance(
-                  settingsContext,
-                  () => settingsContext.prefs.setGalHookTextDirection(value),
-                ),
-          ),
-          SettingsSegmentedItem<String>(
-            id: 'game.gal_hook_text_alignment',
-            title: t.gal_hook_text_alignment,
-            icon: Icons.format_align_center,
-            defaultValue: 'center',
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'center',
-                label: t.gal_hook_text_alignment_center,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'left',
-                label: t.gal_hook_text_alignment_left,
-              ),
-            ],
-            optionsBuilder: (SettingsContext settingsContext) =>
-                <SettingsSegmentOption<String>>[
-                  SettingsSegmentOption<String>(
-                    value: 'center',
-                    label: t.gal_hook_text_alignment_center,
-                  ),
-                  SettingsSegmentOption<String>(
-                    value: 'left',
-                    label: _galHookTextVertical(settingsContext)
-                        ? t.gal_hook_text_vertical_alignment_top
-                        : t.gal_hook_text_alignment_left,
-                  ),
-                ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookTextAlignment,
-            onChanged: (SettingsContext settingsContext, String value) =>
-                _commitGalHookAppearance(
-                  settingsContext,
-                  () => settingsContext.appModel.prefsRepo
-                      .setGalHookTextAlignment(value),
-                ),
-          ),
-          // BUG-1890：垂直对齐单列一项，不与水平对齐合成三选一——两者是正交的两个
-          // 轴，合并会造出「选了顶部就没法同时左对齐」这种假互斥。
-          SettingsSegmentedItem<String>(
-            id: 'game.gal_hook_text_vertical_alignment',
-            title: t.gal_hook_text_vertical_alignment,
-            titleBuilder: (SettingsContext settingsContext) =>
-                _galHookTextVertical(settingsContext)
-                ? t.gal_hook_text_column_alignment
-                : t.gal_hook_text_vertical_alignment,
-            icon: Icons.vertical_align_center,
-            defaultValue: 'center',
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'center',
-                label: t.gal_hook_text_vertical_alignment_center,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'top',
-                label: t.gal_hook_text_vertical_alignment_top,
-              ),
-            ],
-            optionsBuilder: (SettingsContext settingsContext) =>
-                <SettingsSegmentOption<String>>[
-                  SettingsSegmentOption<String>(
-                    value: 'center',
-                    label: t.gal_hook_text_vertical_alignment_center,
-                  ),
-                  SettingsSegmentOption<String>(
-                    value: 'top',
-                    label: _galHookTextVertical(settingsContext)
-                        ? t.gal_hook_text_column_alignment_right
-                        : t.gal_hook_text_vertical_alignment_top,
-                  ),
-                ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.galHookTextVerticalAlignment,
-            onChanged: (SettingsContext settingsContext, String value) =>
-                _commitGalHookAppearance(
-                  settingsContext,
-                  () => settingsContext.appModel.prefsRepo
-                      .setGalHookTextVerticalAlignment(value),
-                ),
-          ),
-        ],
-      ),
-      SettingsSection(
-        id: 'game.section.overlay_window',
-        title: t.gal_hook_overlay_legibility_section,
-        visible: (_) => hostPlatform.isWindows,
-        collapsedByDefault: true,
-        items: <SettingsItem>[
-          _galHookColorItem(
-            id: 'game.gal_hook_text_color',
-            title: t.gal_hook_text_color,
-            icon: Icons.format_color_text,
-            defaultColor: PreferencesRepository.galHookTextColorDefault,
-            value: (SettingsContext context) =>
-                context.appModel.prefsRepo.galHookTextColor,
-            onChanged: (SettingsContext context, int value) =>
-                context.appModel.prefsRepo.setGalHookTextColor(value),
-            themedColor: (GalHookCaptionColors themed) => themed.text,
-          ),
-          _galHookColorItem(
-            id: 'game.gal_hook_text_background_color',
-            title: t.gal_hook_text_background_color,
-            icon: Icons.format_color_fill,
-            defaultColor:
-                PreferencesRepository.galHookTextBackgroundColorDefault,
-            value: (SettingsContext context) =>
-                context.appModel.prefsRepo.galHookTextBackgroundColor,
-            onChanged: (SettingsContext context, int value) =>
-                context.appModel.prefsRepo.setGalHookTextBackgroundColor(value),
-            themedColor: (GalHookCaptionColors themed) => themed.background,
-          ),
-          SettingsSliderItem(
-            id: 'game.gal_hook_text_background_opacity',
-            title: t.gal_hook_text_background_opacity,
-            subtitle: t.gal_hook_text_background_opacity_hint,
-            icon: Icons.opacity,
-            defaultValue:
-                PreferencesRepository.galHookTextBackgroundOpacityDefault,
-            min: 0,
-            max: 1,
-            divisions: 20,
-            step: 0.05,
-            titleReadout: true,
-            label: (double value) => '${(value * 100).round()}%',
-            value: (SettingsContext context) =>
-                context.appModel.prefsRepo.galHookTextBackgroundOpacity,
-            onChanged: (SettingsContext context, double value) =>
-                _commitGalHookAppearance(
-                  context,
-                  () => context.appModel.prefsRepo
-                      .setGalHookTextBackgroundOpacity(value),
-                ),
-          ),
-          _galHookColorItem(
-            id: 'game.gal_hook_text_outline_color',
-            title: t.gal_hook_text_outline_color,
-            icon: Icons.border_color_outlined,
-            defaultColor: PreferencesRepository.galHookTextOutlineColorDefault,
-            enableAlpha: true,
-            value: (SettingsContext context) =>
-                context.appModel.prefsRepo.galHookTextOutlineColor,
-            onChanged: (SettingsContext context, int value) =>
-                context.appModel.prefsRepo.setGalHookTextOutlineColor(value),
-            themedColor: (GalHookCaptionColors themed) => themed.outline,
-          ),
-          SettingsSliderItem(
-            id: 'game.gal_hook_text_outline_width',
-            title: t.gal_hook_text_outline_width,
-            subtitle: t.gal_hook_text_outline_width_hint,
-            icon: Icons.line_weight,
-            defaultValue: PreferencesRepository.galHookTextOutlineWidthDefault,
-            min: PreferencesRepository.galHookTextOutlineWidthMin,
-            max: PreferencesRepository.galHookTextOutlineWidthMax,
-            divisions: 24,
-            step: 0.25,
-            titleReadout: true,
-            label: (double value) => '${value.toStringAsFixed(2)} px',
-            value: (SettingsContext context) =>
-                context.appModel.prefsRepo.galHookTextOutlineWidth,
-            onChanged: (SettingsContext context, double value) =>
-                _commitGalHookAppearance(
-                  context,
-                  () => context.appModel.prefsRepo.setGalHookTextOutlineWidth(
-                    value,
-                  ),
-                ),
-          ),
-          SettingsSliderItem(
-            id: 'game.gal_hook_text_padding',
-            title: t.gal_hook_text_padding,
-            subtitle: t.gal_hook_text_padding_hint,
-            icon: Icons.padding,
-            defaultValue: PreferencesRepository.galHookTextPaddingDefault,
-            min: PreferencesRepository.galHookTextPaddingMin,
-            max: PreferencesRepository.galHookTextPaddingMax,
-            divisions: 40,
-            step: 2,
-            titleReadout: true,
-            label: (double value) => '${value.round()} px',
-            value: (SettingsContext context) =>
-                context.appModel.prefsRepo.galHookTextPadding,
-            onChanged: (SettingsContext context, double value) =>
-                _commitGalHookAppearance(
-                  context,
-                  () => context.appModel.prefsRepo.setGalHookTextPadding(value),
-                ),
-          ),
-          SettingsSliderItem(
-            id: 'game.gal_hook_text_corner_radius',
-            title: t.gal_hook_text_corner_radius,
-            subtitle: t.gal_hook_text_corner_radius_hint,
-            icon: Icons.rounded_corner,
-            defaultValue: PreferencesRepository.galHookTextCornerRadiusDefault,
-            min: PreferencesRepository.galHookTextCornerRadiusMin,
-            max: PreferencesRepository.galHookTextCornerRadiusMax,
-            divisions: 40,
-            step: 1,
-            titleReadout: true,
-            label: (double value) => '${value.round()} px',
-            value: (SettingsContext context) =>
-                context.appModel.prefsRepo.galHookTextCornerRadius,
-            onChanged: (SettingsContext context, double value) =>
-                _commitGalHookAppearance(
-                  context,
-                  () => context.appModel.prefsRepo.setGalHookTextCornerRadius(
-                    value,
-                  ),
-                ),
-          ),
-        ],
-      ),
+      _gameOverlayInteractionSection(),
+      _gameOverlayTextSection(),
+      _gameOverlayWindowSection(),
       // 台词朗读（TTS）放在页尾：先设置抓词与浮窗，再设置朗读。给没有配音的旁白 / 主角补声音。浮窗工具条上有「朗读」与
       // 「自动朗读」两颗键，这里是它们的全部配置；规则 / 语音修正在子页里。
-      SettingsSection(
-        id: 'game.section.line_tts',
-        title: t.gal_line_tts_section,
-        liveListenable: _lineTtsController,
-        items: <SettingsItem>[
-          SettingsSwitchItem(
-            id: 'game.gal_line_tts_auto',
-            title: t.gal_line_tts_auto,
-            subtitle: t.gal_line_tts_auto_hint,
-            icon: FushiIcons.volumeUp,
-            defaultValue: false,
-            visible: (_) => hostPlatform.isWindows,
-            value: (SettingsContext settingsContext) => _lineTtsController(
-              settingsContext,
-            ).lineTtsSettings.autoPlayEnabled,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              final GalHookTextOverlayController c = _lineTtsController(
-                settingsContext,
-              );
-              await c.setLineTtsSettings(
-                c.lineTtsSettings.copyWith(autoPlayEnabled: value),
-              );
-              settingsContext.refresh();
-            },
-          ),
-          SettingsSegmentedItem<GalLineTtsAutoPlay>(
-            id: 'game.gal_line_tts_scope',
-            title: t.gal_line_tts_scope,
-            subtitle: t.gal_line_tts_scope_hint,
-            icon: FushiIcons.filterList,
-            visible: (_) => hostPlatform.isWindows,
-            defaultValue: GalLineTtsAutoPlay.unvoicedOnly,
-            options: <SettingsSegmentOption<GalLineTtsAutoPlay>>[
-              SettingsSegmentOption<GalLineTtsAutoPlay>(
-                value: GalLineTtsAutoPlay.unvoicedOnly,
-                label: t.gal_line_tts_scope_unvoiced,
-              ),
-              SettingsSegmentOption<GalLineTtsAutoPlay>(
-                value: GalLineTtsAutoPlay.all,
-                label: t.gal_line_tts_scope_all,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) {
-              final GalLineTtsAutoPlay mode = _lineTtsController(
-                settingsContext,
-              ).lineTtsSettings.autoPlay;
-              return mode == GalLineTtsAutoPlay.off
-                  ? GalLineTtsAutoPlay.unvoicedOnly
-                  : mode;
-            },
-            onChanged:
-                (SettingsContext settingsContext, GalLineTtsAutoPlay v) async {
-                  final GalHookTextOverlayController c = _lineTtsController(
-                    settingsContext,
-                  );
-                  await c.setLineTtsSettings(
-                    c.lineTtsSettings.copyWith(autoPlay: v),
-                  );
-                  settingsContext.refresh();
-                },
-          ),
-          SettingsNavigationItem(
-            id: 'game.gal_line_tts_voice',
-            title: t.gal_line_tts_voice,
-            icon: FushiIcons.voice,
-            showIcon: true,
-            visible: (_) => hostPlatform.isWindows,
-            subtitleBuilder: (SettingsContext settingsContext) =>
-                galLineTtsVoiceLabel(
-                  TtsServices.of(settingsContext.appModel.prefsRepo),
-                  _lineTtsController(settingsContext).lineTtsSettings.presetId,
-                ),
-            onTap: (SettingsContext settingsContext) async {
-              final GalHookTextOverlayController c = _lineTtsController(
-                settingsContext,
-              );
-              final ({String? presetId})? picked =
-                  await showGalLineTtsVoicePicker(
-                    settingsContext.context,
-                    TtsServices.of(settingsContext.appModel.prefsRepo),
-                    current: c.lineTtsSettings.presetId,
-                  );
-              if (picked == null) return;
-              await c.setLineTtsSettings(
-                picked.presetId == null
-                    ? c.lineTtsSettings.copyWith(clearPresetId: true)
-                    : c.lineTtsSettings.copyWith(presetId: picked.presetId),
-              );
-              settingsContext.refresh();
-            },
-          ),
-          // 按语言 / 按游戏覆盖上面的默认声音（同时玩日语和中文游戏时自动换）。
-          SettingsNavigationItem(
-            id: 'game.gal_line_tts_voice_overrides',
-            title: t.gal_line_tts_voice_overrides,
-            icon: FushiIcons.language,
-            showIcon: true,
-            visible: (_) => hostPlatform.isWindows,
-            subtitleBuilder: (SettingsContext settingsContext) =>
-                galLineTtsVoiceOverridesSummary(
-                  _lineTtsController(settingsContext).lineTtsSettings,
-                ),
-            onTap: (SettingsContext settingsContext) async {
-              _lineTtsController(settingsContext);
-              await openGalLineTtsVoiceOverridesPage(
-                settingsContext.context,
-                TtsServices.of(settingsContext.appModel.prefsRepo),
-                settingsContext.appModel.galgameRepo,
-              );
-              settingsContext.refresh();
-            },
-          ),
-          SettingsSliderItem(
-            id: 'game.gal_line_tts_volume',
-            title: t.gal_line_tts_volume,
-            icon: FushiIcons.volumeUp,
-            visible: (_) => hostPlatform.isWindows,
-            divisions: 20,
-            defaultValue: 1.0,
-            titleReadout: true,
-            commitOnRelease: true,
-            label: (double v) => '${(v * 100).round()}%',
-            value: (SettingsContext settingsContext) =>
-                _lineTtsController(settingsContext).lineTtsSettings.volume,
-            onChanged: (SettingsContext settingsContext, double v) async {
-              final GalHookTextOverlayController c = _lineTtsController(
-                settingsContext,
-              );
-              await c.setLineTtsSettings(c.lineTtsSettings.copyWith(volume: v));
-              settingsContext.refresh();
-            },
-          ),
-          SettingsSliderItem(
-            id: 'game.gal_line_tts_speed',
-            title: t.gal_line_tts_speed,
-            icon: FushiIcons.speed,
-            visible: (_) => hostPlatform.isWindows,
-            min: kGalLineTtsSpeedMin,
-            max: kGalLineTtsSpeedMax,
-            divisions: kPlaybackSpeedDivisions,
-            step: kPlaybackSpeedStep,
-            defaultValue: 1.0,
-            titleReadout: true,
-            commitOnRelease: true,
-            label: (double v) => '${v.toStringAsFixed(2)}x',
-            value: (SettingsContext settingsContext) =>
-                _lineTtsController(settingsContext).lineTtsSettings.speed,
-            onChanged: (SettingsContext settingsContext, double v) async {
-              final GalHookTextOverlayController c = _lineTtsController(
-                settingsContext,
-              );
-              await c.setLineTtsSettings(
-                c.lineTtsSettings.copyWith(speed: snapPlaybackSpeed(v)),
-              );
-              settingsContext.refresh();
-            },
-          ),
-          SettingsNavigationItem(
-            id: 'game.gal_line_tts_rules',
-            title: t.gal_line_tts_rules,
-            subtitle: t.gal_line_tts_rules_hint,
-            icon: FushiIcons.filterList,
-            showIcon: true,
-            visible: (_) => hostPlatform.isWindows,
-            onTap: (SettingsContext settingsContext) async {
-              _lineTtsController(settingsContext);
-              await openGalLineTtsRulesPage(
-                settingsContext.context,
-                TtsServices.of(settingsContext.appModel.prefsRepo),
-              );
-              settingsContext.refresh();
-            },
-          ),
-        ],
-      ),
+      _gameLineTtsSection(),
     ],
   );
 }
+
+SettingsSection _gameMetadataSourcesSection() => SettingsSection(
+  id: 'game.section.metadata_sources',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_game_metadata_sources_section_title,
+  footer: t.settings_game_metadata_sources_footer,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_gameMetadataSourcesSection(), c),
+  items: <SettingsItem>[
+    SettingsSwitchItem(
+      id: 'game.galgame_igdb_enabled',
+      title: t.game_metadata_igdb_enabled,
+      subtitle: t.game_metadata_igdb_enabled_hint,
+      icon: FushiIcons.cloud,
+      defaultValue: false,
+      value: (SettingsContext c) => c.prefs.galgameIgdbEnabled,
+      onChanged: (SettingsContext c, bool v) async {
+        await c.prefs.setGalgameIgdbEnabled(v);
+        c.refresh();
+      },
+    ),
+    SettingsTextItem(
+      id: 'game.galgame_igdb_client_id',
+      title: t.game_metadata_igdb_client_id,
+      subtitle: t.game_metadata_igdb_client_id_hint,
+      icon: FushiIcons.key,
+      secret: true,
+      visibleParentId: 'game.galgame_igdb_enabled',
+      visible: (SettingsContext c) => c.prefs.galgameIgdbEnabled,
+      value: (SettingsContext c) => c.prefs.galgameIgdbClientId,
+      onChanged: (SettingsContext c, String v) =>
+          c.prefs.setGalgameIgdbClientId(v),
+    ),
+    SettingsTextItem(
+      id: 'game.galgame_igdb_client_secret',
+      title: t.game_metadata_igdb_client_secret,
+      subtitle: t.game_metadata_igdb_client_secret_hint,
+      icon: FushiIcons.key,
+      secret: true,
+      visibleParentId: 'game.galgame_igdb_enabled',
+      visible: (SettingsContext c) => c.prefs.galgameIgdbEnabled,
+      value: (SettingsContext c) => c.prefs.galgameIgdbClientSecret,
+      onChanged: (SettingsContext c, String v) =>
+          c.prefs.setGalgameIgdbClientSecret(v),
+    ),
+    SettingsSwitchItem(
+      id: 'game.galgame_steamgriddb_enabled',
+      title: t.game_metadata_steamgriddb_enabled,
+      subtitle: t.game_metadata_steamgriddb_enabled_hint,
+      icon: FushiIcons.cloud,
+      defaultValue: false,
+      value: (SettingsContext c) => c.prefs.galgameSteamGridDbEnabled,
+      onChanged: (SettingsContext c, bool v) async {
+        await c.prefs.setGalgameSteamGridDbEnabled(v);
+        c.refresh();
+      },
+    ),
+    SettingsTextItem(
+      id: 'game.galgame_steamgriddb_api_key',
+      title: t.game_metadata_steamgriddb_api_key,
+      subtitle: t.game_metadata_steamgriddb_api_key_hint,
+      icon: FushiIcons.key,
+      secret: true,
+      visibleParentId: 'game.galgame_steamgriddb_enabled',
+      visible: (SettingsContext c) => c.prefs.galgameSteamGridDbEnabled,
+      value: (SettingsContext c) => c.prefs.galgameSteamGridDbApiKey,
+      onChanged: (SettingsContext c, String v) =>
+          c.prefs.setGalgameSteamGridDbApiKey(v),
+    ),
+  ],
+);
+
+SettingsSection _gameOverlayInteractionSection() => SettingsSection(
+  id: 'game.section.overlay_interaction',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_game_overlay_interaction_section_title,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_gameOverlayInteractionSection(), c),
+  items: <SettingsItem>[
+    // ── hook 台词浮窗的交互四件套 ───────────────────────────────────
+    // 都走 live setter：设置页一改，正在开着的浮窗立刻跟上，不必退出这一局
+    // 游戏再重开（与字号 applyFontSizeFromPreferences 同款纪律）。
+    SettingsSwitchItem(
+      id: 'game.gal_hook_click_lookup',
+      title: t.gal_hook_click_lookup,
+      subtitle: t.gal_hook_click_lookup_hint,
+      icon: FushiIcons.touch,
+      defaultValue: PreferencesRepository.galHookClickLookupDefault,
+      visible: (_) => hostPlatform.isWindows,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookClickLookup,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setGalHookClickLookup(value);
+        await GalHookTextOverlayChannel.setClickLookupEnabled(value);
+        settingsContext.refresh();
+      },
+    ),
+    SettingsSegmentedItem<int>(
+      id: 'game.gal_hook_lookup_trigger',
+      title: t.gal_hook_lookup_trigger,
+      subtitle: t.gal_hook_lookup_trigger_hint,
+      icon: FushiIcons.mouse,
+      defaultValue: PreferencesRepository.galHookLookupTriggerDefault,
+      dropdown: true,
+      visible: (_) => hostPlatform.isWindows,
+      options: <SettingsSegmentOption<int>>[
+        SettingsSegmentOption<int>(
+          value: 0,
+          label: t.gal_hook_lookup_trigger_left,
+        ),
+        SettingsSegmentOption<int>(
+          value: 1,
+          label: t.gal_hook_lookup_trigger_middle,
+        ),
+        SettingsSegmentOption<int>(
+          value: 2,
+          label: t.gal_hook_lookup_trigger_side,
+        ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookLookupTrigger,
+      onChanged: (SettingsContext settingsContext, int value) async {
+        await settingsContext.appModel.prefsRepo.setGalHookLookupTrigger(value);
+        await GalHookTextOverlayChannel.setLookupTrigger(value);
+        settingsContext.refresh();
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'game.gal_hook_passthrough_blocks_mouse',
+      title: t.gal_hook_passthrough_blocks_mouse,
+      subtitle: t.gal_hook_passthrough_blocks_mouse_hint,
+      icon: Icons.ads_click_outlined,
+      defaultValue: PreferencesRepository.galHookPassThroughBlocksMouseDefault,
+      visible: (_) => hostPlatform.isWindows,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookPassThroughBlocksMouse,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo
+            .setGalHookPassThroughBlocksMouse(value);
+        await GalHookTextOverlayChannel.setPassThroughBlocksMouse(value);
+        settingsContext.refresh();
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'game.gal_hook_toolbar_auto_hide',
+      title: t.gal_hook_toolbar_auto_hide,
+      subtitle: t.gal_hook_toolbar_auto_hide_hint,
+      icon: FushiIcons.visibilityOff,
+      defaultValue: PreferencesRepository.galHookToolbarAutoHideDefault,
+      visible: (_) => hostPlatform.isWindows,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookToolbarAutoHide,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setGalHookToolbarAutoHide(
+          value,
+        );
+        await GalHookTextOverlayChannel.setToolbarAutoHide(value);
+        settingsContext.refresh();
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'game.gal_hook_toolbar_labels',
+      title: t.gal_hook_toolbar_labels,
+      subtitle: t.gal_hook_toolbar_labels_hint,
+      icon: FushiIcons.title,
+      defaultValue: PreferencesRepository.galHookToolbarLabelsDefault,
+      visible: (_) => hostPlatform.isWindows,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookToolbarLabels,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setGalHookToolbarLabels(value);
+        await GalHookTextOverlayChannel.setToolbarLabels(value);
+        settingsContext.refresh();
+      },
+    ),
+    // 一句台词被引擎分多次吐出来时折成一条（用户报的 Zato 症状：一段台词
+    // 分多次点击显示，工作台里第二句出现两次、字数被重复统计）。这是文本
+    // **采集**行为，跟浮窗样式无关，但它只作用于台词浮窗里的行，所以归在浮窗交互。
+    SettingsSwitchItem(
+      id: 'game.fold_progressive_lines',
+      title: t.gal_hook_fold_progressive_lines,
+      subtitle: t.gal_hook_fold_progressive_lines_hint,
+      icon: Icons.merge_type,
+      defaultValue: PreferencesRepository.galHookFoldProgressiveLinesDefault,
+      // 与兄弟项 game.ingame_lookup 同门：折叠只对引擎 hook 行生效，而
+      // engineHook 行只由 Windows-only 的 GalHookSessionController 产出。
+      // 在其他平台露出来只会让用户对着一个永远不生效的开关。
+      visible: (_) => hostPlatform.isWindows,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookFoldProgressiveLines,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        await settingsContext.appModel.prefsRepo.setGalHookFoldProgressiveLines(
+          value,
+        );
+        settingsContext.refresh();
+      },
+    ),
+  ],
+);
+
+SettingsSection _gameOverlayTextSection() => SettingsSection(
+  id: 'game.section.overlay_text',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_section_gal_hook_overlay,
+  visible: (_) => hostPlatform.isWindows,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_gameOverlayTextSection(), c),
+  items: <SettingsItem>[
+    // 样式方案（拍板台 OX0GaMWn7M）：下面这些样式项存成几套、按游戏记住。排在
+    // 分组最前——换方案会把下面每一项都换掉。
+    SettingsNavigationItem(
+      id: 'game.gal_hook_text_style_presets',
+      title: t.gal_hook_style_presets_title,
+      subtitle: t.gal_hook_style_presets_hint,
+      subtitleBuilder: (SettingsContext settingsContext) {
+        // 浮窗没启动（游戏模块启动后才打开 / 启动链失败）时方案簿照样从这里读写。
+        GalHookTextOverlayController.instance.attachStylePresetPreferences(
+          settingsContext.prefs,
+        );
+        return galHookStylePresetsSummary(
+          GalHookTextOverlayController.instance.stylePresetBook,
+        );
+      },
+      icon: FushiIcons.appearance,
+      showIcon: true,
+      onTap: (SettingsContext settingsContext) async {
+        GalHookTextOverlayController.instance.attachStylePresetPreferences(
+          settingsContext.prefs,
+        );
+        await pushSettingsPage(
+          settingsContext,
+          (_) => GalHookTextStylePresetsPage(
+            controller: GalHookTextOverlayController.instance,
+            liveStyle: () => GalHookTextStyle.readFrom(settingsContext.prefs),
+          ),
+        );
+        settingsContext.refresh();
+      },
+    ),
+    SettingsNavigationItem(
+      id: 'game.gal_hook_text_font',
+      title: t.gal_hook_text_font,
+      subtitle: t.gal_hook_text_font_hint,
+      icon: FushiIcons.font,
+      showIcon: true,
+      onTap: (SettingsContext settingsContext) async {
+        await pushSettingsPage(
+          settingsContext,
+          (_) => const CustomFontsPage(target: FontTarget.gameLookup),
+        );
+        await GalHookTextOverlayController.instance.applyFontFromSettings();
+        settingsContext.refresh();
+      },
+    ),
+    SettingsStepperItem(
+      id: 'game.gal_hook_text_font_size',
+      title: t.gal_hook_text_font_size,
+      subtitle: t.gal_hook_text_font_size_hint,
+      icon: FushiIcons.fontSize,
+      defaultValue: PreferencesRepository.galHookTextFontSizeDefault,
+      min: PreferencesRepository.galHookTextFontSizeMin,
+      max: PreferencesRepository.galHookTextFontSizeMax,
+      step: 1,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookTextFontSize,
+      format: (double value) => '${value.round()} px',
+      onChanged: (SettingsContext settingsContext, double value) =>
+          _commitGalHookAppearance(
+            settingsContext,
+            () => settingsContext.appModel.prefsRepo.setGalHookTextFontSize(
+              value,
+            ),
+          ),
+    ),
+    SettingsSliderItem(
+      id: 'game.gal_hook_text_letter_spacing',
+      title: t.gal_hook_text_letter_spacing,
+      subtitle: t.gal_hook_text_letter_spacing_hint,
+      icon: Icons.space_bar,
+      defaultValue: PreferencesRepository.galHookTextLetterSpacingDefault,
+      min: PreferencesRepository.galHookTextLetterSpacingMin,
+      max: PreferencesRepository.galHookTextLetterSpacingMax,
+      divisions: 28,
+      step: 0.5,
+      titleReadout: true,
+      label: (double value) => '${value.toStringAsFixed(1)} px',
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookTextLetterSpacing,
+      onChanged: (SettingsContext settingsContext, double value) =>
+          _commitGalHookAppearance(
+            settingsContext,
+            () => settingsContext.appModel.prefsRepo
+                .setGalHookTextLetterSpacing(value),
+          ),
+    ),
+    SettingsSliderItem(
+      id: 'game.gal_hook_text_line_height',
+      title: t.gal_hook_text_line_height,
+      subtitle: t.gal_hook_text_line_height_hint,
+      icon: Icons.format_line_spacing,
+      defaultValue: PreferencesRepository.galHookTextLineHeightDefault,
+      min: PreferencesRepository.galHookTextLineHeightMin,
+      max: PreferencesRepository.galHookTextLineHeightMax,
+      divisions: 24,
+      step: 0.05,
+      titleReadout: true,
+      label: (double value) => '${value.toStringAsFixed(2)}×',
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookTextLineHeight,
+      onChanged: (SettingsContext settingsContext, double value) =>
+          _commitGalHookAppearance(
+            settingsContext,
+            () => settingsContext.appModel.prefsRepo.setGalHookTextLineHeight(
+              value,
+            ),
+          ),
+    ),
+    // 续行缩进（拍板台 OX0GaMWn7M-ask1）：盖住游戏原字幕时对齐「第二行起缩进
+    // 一个字」的游戏。单位是字（全角字宽 + 字距），0.5 一档以覆盖半角空格。
+    // 常驻显示、不随对齐方式隐藏：说明里写明只在靠左对齐时生效，藏起来反而
+    // 找不到。
+    SettingsSliderItem(
+      id: 'game.gal_hook_text_continuation_indent',
+      title: t.gal_hook_text_continuation_indent,
+      subtitle: t.gal_hook_text_continuation_indent_hint,
+      subtitleBuilder: (SettingsContext settingsContext) =>
+          _galHookTextVertical(settingsContext)
+          ? t.gal_hook_text_continuation_indent_vertical_hint
+          : null,
+      icon: FushiIcons.indent,
+      defaultValue: PreferencesRepository.galHookTextContinuationIndentDefault,
+      min: PreferencesRepository.galHookTextContinuationIndentMin,
+      max: PreferencesRepository.galHookTextContinuationIndentMax,
+      divisions: 16,
+      step: 0.5,
+      titleReadout: true,
+      label: (double value) => t.gal_hook_text_continuation_indent_value(
+        value: value.toStringAsFixed(1),
+      ),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.prefs.galHookTextContinuationIndent,
+      onChanged: (SettingsContext settingsContext, double value) =>
+          _commitGalHookAppearance(
+            settingsContext,
+            () => settingsContext.prefs.setGalHookTextContinuationIndent(value),
+          ),
+    ),
+    SettingsSwitchItem(
+      id: 'game.gal_hook_text_bold',
+      title: t.gal_hook_text_bold,
+      subtitle: t.gal_hook_text_bold_hint,
+      icon: Icons.format_bold,
+      // 与 PreferencesRepository.galHookTextBold 的读取默认一致。
+      defaultValue: true,
+      value: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookTextBold,
+      onChanged: (SettingsContext settingsContext, bool value) =>
+          _commitGalHookAppearance(
+            settingsContext,
+            () => settingsContext.appModel.prefsRepo.setGalHookTextBold(value),
+          ),
+    ),
+    // 文字方向（反馈 HnEEvaQ-VJ）：只改浮窗怎么画。竖排时下面两项对齐按逻辑轴
+    // 生效（列内顶端 / 列靠右），标签跟着换。
+    SettingsSegmentedItem<String>(
+      id: 'game.gal_hook_text_direction',
+      title: t.gal_hook_text_direction,
+      subtitle: t.gal_hook_text_direction_hint,
+      icon: FushiIcons.textVertical,
+      defaultValue: PreferencesRepository.galHookTextDirectionHorizontal,
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: PreferencesRepository.galHookTextDirectionHorizontal,
+          label: t.gal_hook_text_direction_horizontal,
+        ),
+        SettingsSegmentOption<String>(
+          value: PreferencesRepository.galHookTextDirectionVerticalRl,
+          label: t.gal_hook_text_direction_vertical,
+        ),
+      ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.prefs.galHookTextDirection,
+      onChanged: (SettingsContext settingsContext, String value) =>
+          _commitGalHookAppearance(
+            settingsContext,
+            () => settingsContext.prefs.setGalHookTextDirection(value),
+          ),
+    ),
+    SettingsSegmentedItem<String>(
+      id: 'game.gal_hook_text_alignment',
+      title: t.gal_hook_text_alignment,
+      icon: Icons.format_align_center,
+      defaultValue: 'center',
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'center',
+          label: t.gal_hook_text_alignment_center,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'left',
+          label: t.gal_hook_text_alignment_left,
+        ),
+      ],
+      optionsBuilder: (SettingsContext settingsContext) =>
+          <SettingsSegmentOption<String>>[
+            SettingsSegmentOption<String>(
+              value: 'center',
+              label: t.gal_hook_text_alignment_center,
+            ),
+            SettingsSegmentOption<String>(
+              value: 'left',
+              label: _galHookTextVertical(settingsContext)
+                  ? t.gal_hook_text_vertical_alignment_top
+                  : t.gal_hook_text_alignment_left,
+            ),
+          ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookTextAlignment,
+      onChanged: (SettingsContext settingsContext, String value) =>
+          _commitGalHookAppearance(
+            settingsContext,
+            () => settingsContext.appModel.prefsRepo.setGalHookTextAlignment(
+              value,
+            ),
+          ),
+    ),
+    // BUG-1890：垂直对齐单列一项，不与水平对齐合成三选一——两者是正交的两个
+    // 轴，合并会造出「选了顶部就没法同时左对齐」这种假互斥。
+    SettingsSegmentedItem<String>(
+      id: 'game.gal_hook_text_vertical_alignment',
+      title: t.gal_hook_text_vertical_alignment,
+      titleBuilder: (SettingsContext settingsContext) =>
+          _galHookTextVertical(settingsContext)
+          ? t.gal_hook_text_column_alignment
+          : t.gal_hook_text_vertical_alignment,
+      icon: Icons.vertical_align_center,
+      defaultValue: 'center',
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'center',
+          label: t.gal_hook_text_vertical_alignment_center,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'top',
+          label: t.gal_hook_text_vertical_alignment_top,
+        ),
+      ],
+      optionsBuilder: (SettingsContext settingsContext) =>
+          <SettingsSegmentOption<String>>[
+            SettingsSegmentOption<String>(
+              value: 'center',
+              label: t.gal_hook_text_vertical_alignment_center,
+            ),
+            SettingsSegmentOption<String>(
+              value: 'top',
+              label: _galHookTextVertical(settingsContext)
+                  ? t.gal_hook_text_column_alignment_right
+                  : t.gal_hook_text_vertical_alignment_top,
+            ),
+          ],
+      selected: (SettingsContext settingsContext) =>
+          settingsContext.appModel.prefsRepo.galHookTextVerticalAlignment,
+      onChanged: (SettingsContext settingsContext, String value) =>
+          _commitGalHookAppearance(
+            settingsContext,
+            () => settingsContext.appModel.prefsRepo
+                .setGalHookTextVerticalAlignment(value),
+          ),
+    ),
+  ],
+);
+
+SettingsSection _gameOverlayWindowSection() => SettingsSection(
+  id: 'game.section.overlay_window',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.gal_hook_overlay_legibility_section,
+  visible: (_) => hostPlatform.isWindows,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_gameOverlayWindowSection(), c),
+  items: <SettingsItem>[
+    _galHookColorItem(
+      id: 'game.gal_hook_text_color',
+      title: t.gal_hook_text_color,
+      icon: Icons.format_color_text,
+      defaultColor: PreferencesRepository.galHookTextColorDefault,
+      value: (SettingsContext context) =>
+          context.appModel.prefsRepo.galHookTextColor,
+      onChanged: (SettingsContext context, int value) =>
+          context.appModel.prefsRepo.setGalHookTextColor(value),
+      themedColor: (GalHookCaptionColors themed) => themed.text,
+    ),
+    _galHookColorItem(
+      id: 'game.gal_hook_text_background_color',
+      title: t.gal_hook_text_background_color,
+      icon: Icons.format_color_fill,
+      defaultColor: PreferencesRepository.galHookTextBackgroundColorDefault,
+      value: (SettingsContext context) =>
+          context.appModel.prefsRepo.galHookTextBackgroundColor,
+      onChanged: (SettingsContext context, int value) =>
+          context.appModel.prefsRepo.setGalHookTextBackgroundColor(value),
+      themedColor: (GalHookCaptionColors themed) => themed.background,
+    ),
+    SettingsSliderItem(
+      id: 'game.gal_hook_text_background_opacity',
+      title: t.gal_hook_text_background_opacity,
+      subtitle: t.gal_hook_text_background_opacity_hint,
+      icon: Icons.opacity,
+      defaultValue: PreferencesRepository.galHookTextBackgroundOpacityDefault,
+      min: 0,
+      max: 1,
+      divisions: 20,
+      step: 0.05,
+      titleReadout: true,
+      label: (double value) => '${(value * 100).round()}%',
+      value: (SettingsContext context) =>
+          context.appModel.prefsRepo.galHookTextBackgroundOpacity,
+      onChanged: (SettingsContext context, double value) =>
+          _commitGalHookAppearance(
+            context,
+            () => context.appModel.prefsRepo.setGalHookTextBackgroundOpacity(
+              value,
+            ),
+          ),
+    ),
+    _galHookColorItem(
+      id: 'game.gal_hook_text_outline_color',
+      title: t.gal_hook_text_outline_color,
+      icon: Icons.border_color_outlined,
+      defaultColor: PreferencesRepository.galHookTextOutlineColorDefault,
+      enableAlpha: true,
+      value: (SettingsContext context) =>
+          context.appModel.prefsRepo.galHookTextOutlineColor,
+      onChanged: (SettingsContext context, int value) =>
+          context.appModel.prefsRepo.setGalHookTextOutlineColor(value),
+      themedColor: (GalHookCaptionColors themed) => themed.outline,
+    ),
+    SettingsSliderItem(
+      id: 'game.gal_hook_text_outline_width',
+      title: t.gal_hook_text_outline_width,
+      subtitle: t.gal_hook_text_outline_width_hint,
+      icon: Icons.line_weight,
+      defaultValue: PreferencesRepository.galHookTextOutlineWidthDefault,
+      min: PreferencesRepository.galHookTextOutlineWidthMin,
+      max: PreferencesRepository.galHookTextOutlineWidthMax,
+      divisions: 24,
+      step: 0.25,
+      titleReadout: true,
+      label: (double value) => '${value.toStringAsFixed(2)} px',
+      value: (SettingsContext context) =>
+          context.appModel.prefsRepo.galHookTextOutlineWidth,
+      onChanged: (SettingsContext context, double value) =>
+          _commitGalHookAppearance(
+            context,
+            () => context.appModel.prefsRepo.setGalHookTextOutlineWidth(value),
+          ),
+    ),
+    SettingsSliderItem(
+      id: 'game.gal_hook_text_padding',
+      title: t.gal_hook_text_padding,
+      subtitle: t.gal_hook_text_padding_hint,
+      icon: Icons.padding,
+      defaultValue: PreferencesRepository.galHookTextPaddingDefault,
+      min: PreferencesRepository.galHookTextPaddingMin,
+      max: PreferencesRepository.galHookTextPaddingMax,
+      divisions: 40,
+      step: 2,
+      titleReadout: true,
+      label: (double value) => '${value.round()} px',
+      value: (SettingsContext context) =>
+          context.appModel.prefsRepo.galHookTextPadding,
+      onChanged: (SettingsContext context, double value) =>
+          _commitGalHookAppearance(
+            context,
+            () => context.appModel.prefsRepo.setGalHookTextPadding(value),
+          ),
+    ),
+    SettingsSliderItem(
+      id: 'game.gal_hook_text_corner_radius',
+      title: t.gal_hook_text_corner_radius,
+      subtitle: t.gal_hook_text_corner_radius_hint,
+      icon: Icons.rounded_corner,
+      defaultValue: PreferencesRepository.galHookTextCornerRadiusDefault,
+      min: PreferencesRepository.galHookTextCornerRadiusMin,
+      max: PreferencesRepository.galHookTextCornerRadiusMax,
+      divisions: 40,
+      step: 1,
+      titleReadout: true,
+      label: (double value) => '${value.round()} px',
+      value: (SettingsContext context) =>
+          context.appModel.prefsRepo.galHookTextCornerRadius,
+      onChanged: (SettingsContext context, double value) =>
+          _commitGalHookAppearance(
+            context,
+            () => context.appModel.prefsRepo.setGalHookTextCornerRadius(value),
+          ),
+    ),
+  ],
+);
+
+SettingsSection _gameLineTtsSection() => SettingsSection(
+  id: 'game.section.line_tts',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.gal_line_tts_section,
+  liveListenable: _lineTtsController,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_gameLineTtsSection(), c),
+  items: <SettingsItem>[
+    SettingsSwitchItem(
+      id: 'game.gal_line_tts_auto',
+      title: t.gal_line_tts_auto,
+      subtitle: t.gal_line_tts_auto_hint,
+      icon: FushiIcons.volumeUp,
+      defaultValue: false,
+      visible: (_) => hostPlatform.isWindows,
+      value: (SettingsContext settingsContext) =>
+          _lineTtsController(settingsContext).lineTtsSettings.autoPlayEnabled,
+      onChanged: (SettingsContext settingsContext, bool value) async {
+        final GalHookTextOverlayController c = _lineTtsController(
+          settingsContext,
+        );
+        await c.setLineTtsSettings(
+          c.lineTtsSettings.copyWith(autoPlayEnabled: value),
+        );
+        settingsContext.refresh();
+      },
+    ),
+    SettingsSegmentedItem<GalLineTtsAutoPlay>(
+      id: 'game.gal_line_tts_scope',
+      title: t.gal_line_tts_scope,
+      subtitle: t.gal_line_tts_scope_hint,
+      icon: FushiIcons.filterList,
+      visibleParentId: 'game.gal_line_tts_auto',
+      visible: (SettingsContext settingsContext) =>
+          hostPlatform.isWindows &&
+          _lineTtsController(settingsContext).lineTtsSettings.autoPlayEnabled,
+      defaultValue: GalLineTtsAutoPlay.unvoicedOnly,
+      options: <SettingsSegmentOption<GalLineTtsAutoPlay>>[
+        SettingsSegmentOption<GalLineTtsAutoPlay>(
+          value: GalLineTtsAutoPlay.unvoicedOnly,
+          label: t.gal_line_tts_scope_unvoiced,
+        ),
+        SettingsSegmentOption<GalLineTtsAutoPlay>(
+          value: GalLineTtsAutoPlay.all,
+          label: t.gal_line_tts_scope_all,
+        ),
+      ],
+      selected: (SettingsContext settingsContext) {
+        final GalLineTtsAutoPlay mode = _lineTtsController(
+          settingsContext,
+        ).lineTtsSettings.autoPlay;
+        return mode == GalLineTtsAutoPlay.off
+            ? GalLineTtsAutoPlay.unvoicedOnly
+            : mode;
+      },
+      onChanged: (SettingsContext settingsContext, GalLineTtsAutoPlay v) async {
+        final GalHookTextOverlayController c = _lineTtsController(
+          settingsContext,
+        );
+        await c.setLineTtsSettings(c.lineTtsSettings.copyWith(autoPlay: v));
+        settingsContext.refresh();
+      },
+    ),
+    SettingsNavigationItem(
+      id: 'game.gal_line_tts_voice',
+      title: t.gal_line_tts_voice,
+      icon: FushiIcons.voice,
+      showIcon: true,
+      visible: (_) => hostPlatform.isWindows,
+      subtitleBuilder: (SettingsContext settingsContext) =>
+          galLineTtsVoiceLabel(
+            TtsServices.of(settingsContext.appModel.prefsRepo),
+            _lineTtsController(settingsContext).lineTtsSettings.presetId,
+          ),
+      onTap: (SettingsContext settingsContext) async {
+        final GalHookTextOverlayController c = _lineTtsController(
+          settingsContext,
+        );
+        final ({String? presetId})? picked = await showGalLineTtsVoicePicker(
+          settingsContext.context,
+          TtsServices.of(settingsContext.appModel.prefsRepo),
+          current: c.lineTtsSettings.presetId,
+        );
+        if (picked == null) return;
+        await c.setLineTtsSettings(
+          picked.presetId == null
+              ? c.lineTtsSettings.copyWith(clearPresetId: true)
+              : c.lineTtsSettings.copyWith(presetId: picked.presetId),
+        );
+        settingsContext.refresh();
+      },
+    ),
+    // 按语言 / 按游戏覆盖上面的默认声音（同时玩日语和中文游戏时自动换）。
+    SettingsNavigationItem(
+      id: 'game.gal_line_tts_voice_overrides',
+      title: t.gal_line_tts_voice_overrides,
+      icon: FushiIcons.language,
+      showIcon: true,
+      visible: (_) => hostPlatform.isWindows,
+      subtitleBuilder: (SettingsContext settingsContext) =>
+          galLineTtsVoiceOverridesSummary(
+            _lineTtsController(settingsContext).lineTtsSettings,
+          ),
+      onTap: (SettingsContext settingsContext) async {
+        _lineTtsController(settingsContext);
+        await openGalLineTtsVoiceOverridesPage(
+          settingsContext.context,
+          TtsServices.of(settingsContext.appModel.prefsRepo),
+          settingsContext.appModel.galgameRepo,
+        );
+        settingsContext.refresh();
+      },
+    ),
+    SettingsSliderItem(
+      id: 'game.gal_line_tts_volume',
+      title: t.gal_line_tts_volume,
+      icon: FushiIcons.volumeUp,
+      visible: (_) => hostPlatform.isWindows,
+      divisions: 20,
+      defaultValue: 1.0,
+      titleReadout: true,
+      commitOnRelease: true,
+      label: (double v) => '${(v * 100).round()}%',
+      value: (SettingsContext settingsContext) =>
+          _lineTtsController(settingsContext).lineTtsSettings.volume,
+      onChanged: (SettingsContext settingsContext, double v) async {
+        final GalHookTextOverlayController c = _lineTtsController(
+          settingsContext,
+        );
+        await c.setLineTtsSettings(c.lineTtsSettings.copyWith(volume: v));
+        settingsContext.refresh();
+      },
+    ),
+    SettingsSliderItem(
+      id: 'game.gal_line_tts_speed',
+      title: t.gal_line_tts_speed,
+      icon: FushiIcons.speed,
+      visible: (_) => hostPlatform.isWindows,
+      min: kGalLineTtsSpeedMin,
+      max: kGalLineTtsSpeedMax,
+      divisions: kPlaybackSpeedDivisions,
+      step: kPlaybackSpeedStep,
+      defaultValue: 1.0,
+      titleReadout: true,
+      commitOnRelease: true,
+      label: (double v) => '${v.toStringAsFixed(2)}x',
+      value: (SettingsContext settingsContext) =>
+          _lineTtsController(settingsContext).lineTtsSettings.speed,
+      onChanged: (SettingsContext settingsContext, double v) async {
+        final GalHookTextOverlayController c = _lineTtsController(
+          settingsContext,
+        );
+        await c.setLineTtsSettings(
+          c.lineTtsSettings.copyWith(speed: snapPlaybackSpeed(v)),
+        );
+        settingsContext.refresh();
+      },
+    ),
+    SettingsNavigationItem(
+      id: 'game.gal_line_tts_rules',
+      title: t.gal_line_tts_rules,
+      subtitle: t.gal_line_tts_rules_hint,
+      icon: FushiIcons.filterList,
+      showIcon: true,
+      visible: (_) => hostPlatform.isWindows,
+      onTap: (SettingsContext settingsContext) async {
+        _lineTtsController(settingsContext);
+        await openGalLineTtsRulesPage(
+          settingsContext.context,
+          TtsServices.of(settingsContext.appModel.prefsRepo),
+        );
+        settingsContext.refresh();
+      },
+    ),
+  ],
+);
 
 /// 台词浮窗此刻是不是竖排：对齐 / 续行缩进几行的说法按它换。
 bool _galHookTextVertical(SettingsContext context) =>

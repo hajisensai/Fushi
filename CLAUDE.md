@@ -29,7 +29,7 @@
 - 分段选择禁止裸 `SegmentedButton`：单选 `adaptiveSegmentedButton(...)` / `AdaptiveSettingsSegmentedRow`，多选 / 竖排 / 允许空选 `FushiSegmentedButton`。（[细则](docs/agent/rules-detail.md#分段选择用设计系统组件)）
 - 一律 `import 'package:material_ui/material_ui.dart'` / `'package:cupertino_ui/cupertino_ui.dart'`，禁止新写 `package:flutter/material.dart` / `cupertino.dart`。升级这两个包前必读 [material-ui-upgrade.md](docs/agent/material-ui-upgrade.md)，M3E 规范特性一个不许丢。（[细则](docs/agent/rules-detail.md#material_ui-迁移)）
 - 渲染五端全线 Impeller，禁止新增关 Impeller 的开关 / manifest / plist 键 / 启动参数，渲染问题在 Impeller 上按根因修。（[细则](docs/agent/rules-detail.md#impeller)）
-- iOS 按 App Store 合规少三类能力（外部发现源、在线漫画 / 视频 / 小说源宿主、下载中心），判据只在 `fushi/lib/src/models/store_compliance.dart` 写一次，消费端不写 `Platform.isIOS`；改这三块前先读守卫 `ios_store_compliance_guard_test.dart`。（[细则](docs/agent/rules-detail.md#ios-商店合规)）
+- iOS 按 App Store 合规少三类能力（外部发现源、在线漫画 / 视频 / 小说源宿主、下载中心），判据只在 `fushi/lib/src/models/store_compliance.dart` 写一次，消费端不写 `Platform.isIOS`；改这三块前先读守卫 `ios_store_compliance_guard_test.dart`。受限实现不许进 iOS 二进制：iOS 根库是 `lib/main_ios.dart`，公共代码只经 `src/restricted/` 的槽取实现，守卫 `ios_import_graph_guard_test.dart`（[ios-store-split.md](docs/agent/ios-store-split.md)）。（[细则](docs/agent/rules-detail.md#ios-商店合规)）
 
 ## 架构硬规则
 
@@ -59,9 +59,9 @@
 ## 验证
 
 - 文档改动：`git diff --cached --check` 即可。
-- 本机重活一律经 heavy.dart：在 `fushi/` 下写成 `dart tool/heavy.dart -- <原命令>`（`flutter test` / `analyze` / `build` / `gradlew` / `run_windows_itest.ps1`），由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。（[heavy-lease.md](docs/agent/heavy-lease.md)）
+- 本机重活自动进调度器：原命令照常敲（`flutter test` / `analyze` / `build` / `gradlew` / `cargo` / `ctest` 等），hook 改写成经 heavy.dart 跑，仓库脚本自己进；hook 不在的地方手写 `dart tool/heavy.dart -- <原命令>`。由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。（[heavy-lease.md](docs/agent/heavy-lease.md)）
 - 开 PR 不跑全量，合并时跑一次：开发分支 push / 开 PR 前本机不跑全量 `flutter analyze`，`dart format` + 定向测试做完就推，定向 `dart analyze <改动文件>` 也不跑（单个 app 文件就要约 10 GB 内存），PR 上的 analyze 由 CI 快门跑。全量 analyze 只由合并任务的本机门 `local_gate.dart` 在集成 PR 头提交上跑一次（批量合并只在集成结果上跑一次）。开发会话不为 PR CI 留守（见下一条）。（[细则](docs/agent/rules-detail.md#全量-analyze-只在合并时跑)）
-- 等待不烧缓存（实测与依据见 [fast-workflow.md](docs/agent/fast-workflow.md#等待与缓存)）：① 开发会话 push + 开 PR 后就结束，不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视；PR CI 的红由合并任务在合并前读一次、按根因修。② 主会话里预计 <2 分钟且期间没别的事可推进的命令前台跑；要后台跑的几条合成一条命令、一个日志，只被唤醒一次。③ 子代理的缓存只保 5 分钟：前台 `timeout` 不超过 270000，等待切成不超过 4 分钟一片；子代理的 `heavy.dart` 自动带 `--wait-max-min=10`，调度器预测等不完就立刻退出 75（`gives up now`），命令交回委托方汇总跑（写在 `.claude/agents/*.md`，`tool/claude_hooks/subagent_wait_slice.mjs` 兜底）。
+- 等待不烧缓存（实测与依据见 [fast-workflow.md](docs/agent/fast-workflow.md#等待与缓存)）：① 开发会话 push + 开 PR 后就结束，不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视；PR CI 的红由合并任务在合并前读一次、按根因修。② 主会话里预计 <2 分钟且期间没别的事可推进的命令前台跑；要后台跑的几条合成一条命令、一个日志，只被唤醒一次。③ 子代理的缓存只保 5 分钟：长命令 `run_in_background` 起一次就直接结束本轮，停轮钩子 `subagent_hold_stop.mjs` 等它跑完再交还结果；前台轮询 / 长睡由 `tool/claude_hooks/subagent_wait_slice.mjs` 直接拒绝；子代理的 `heavy.dart` 自动带 `--wait-max-min=10`，调度器预测等不完就立刻退出 75（`gives up now`），命令交回委托方汇总跑。
 - PR CI 默认只跑快门（analyze + 守卫 + 直接受影响的测试），全量在合并后的 `develop` 上跑；改了原生 / Android / pubspec / `fushi/tool/` 等才在 PR 上自动跑全量。不为全量空等：快门绿就算 PR CI 过；要在分支上跑全量用 `gh workflow run main.yml --ref <分支>` 或 `full-ci` 标签。（[ci.md](docs/agent/ci.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）
 - Dart 改动：`dart format` 改动文件；测试只定向跑新增 / 改动的文件并合成一次 `flutter test a_test.dart b_test.dart --no-pub`，本地不跑全量（全量走 `dart tool/dist_test.dart`，节点取 `FUSHI_DIST_CONFIG`）。判绿只认退出码 + 实际执行数，零执行的红不算红，也不许拿伪红跳过真红。（[细则](docs/agent/rules-detail.md#dartflutter-改动的测试纪律)）
 - 绿结果不重跑：`heavy.dart` 把 test / analyze 的绿结果按「工作树内容 + 命令」记住，任何 worktree 同内容同命令再跑直接回 `CACHED PASS`、不排队，那就是绿，不加 `--no-cache`。审查代理不重跑实现方已贴出绿结果的测试；全量 / 成片目录不在子代理里等，交委托方汇总一次跑。（[heavy-lease.md](docs/agent/heavy-lease.md#绿结果缓存)）
@@ -96,6 +96,7 @@
 | 发布通道、版本号、默认分支、崩溃符号、BUG / 反馈回填 | [release.md](docs/agent/release.md) |
 | 原生库登记表、各 Rust 内核、Rust 本地循环 | [native-libs.md](docs/agent/native-libs.md) |
 | Apple 签名与证书 | [apple-signing.md](docs/agent/apple-signing.md) |
+| UI 性能全自动检测、优化前后对比 | [ui-perf.md](docs/agent/ui-perf.md) |
 | 模拟器集成测试 / 焦点驱动 / AnkiDroid / 测试素材 | [integration-testing.md](docs/agent/integration-testing.md) |
 | 持续审查与报告格式 | [review-process.md](docs/agent/review-process.md) |
 | 快捷键 / 鼠标事件丢失、焦点所有权 | [focus-ownership.md](docs/agent/focus-ownership.md) |
@@ -113,6 +114,7 @@
 | 在线源 / 浏览 / 应用内反馈 | [online-sources.md](docs/agent/online-sources.md) |
 | 动画刮削 | [anime-scraping.md](docs/agent/anime-scraping.md) |
 | 各模块语言与职责 | [module-index.md](docs/agent/module-index.md) |
+| iOS 商店受限能力的代码拆分（根库、登记槽、守卫） | [ios-store-split.md](docs/agent/ios-store-split.md) |
 | 有声书 / ASR 装配 | [asr-assembly.md](docs/agent/asr-assembly.md) |
 | 角色声音 LoRA 训练（从素材到声音包，app 外进行） | [voice-lora-training.md](docs/agent/voice-lora-training.md) |
 | 无头引擎 / 服务端 / 媒体服务器 / 互联 / galgame 制卡 | [subsystem-map.md](docs/agent/subsystem-map.md) |

@@ -1,24 +1,53 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:xml/xml.dart';
+
+/// 顶层 `<dict>`（或 [dict]）里 [key] 对应的值节点；没有这个键返回 null。注释不是
+/// 元素节点，注释里提到的键名不算。
+XmlElement? _plistValue(XmlElement dict, String key) {
+  for (final XmlElement k in dict.findElements('key')) {
+    if (k.innerText == key) return k.nextElementSibling;
+  }
+  return null;
+}
+
+XmlElement _infoPlist() => XmlDocument.parse(
+  File('ios/Runner/Info.plist').readAsStringSync(),
+).rootElement.getElement('dict')!;
 
 void main() {
   test('iOS adopts UIScene lifecycle for Flutter implicit engine startup', () {
-    final String plist = File('ios/Runner/Info.plist').readAsStringSync();
+    final XmlElement plist = _infoPlist();
     final String appDelegate = File(
       'ios/Runner/AppDelegate.swift',
     ).readAsStringSync();
 
-    expect(plist, contains('<key>UIApplicationSceneManifest</key>'));
-    expect(plist, contains('<key>UIApplicationSupportsMultipleScenes</key>'));
-    expect(plist, contains('<false/>'));
-    expect(plist, contains('<key>UISceneDelegateClassName</key>'));
-    expect(
+    final XmlElement? manifest = _plistValue(
       plist,
-      contains('<string>\$(PRODUCT_MODULE_NAME).SceneDelegate</string>'),
+      'UIApplicationSceneManifest',
     );
-    expect(plist, contains('<key>UISceneStoryboardFile</key>'));
-    expect(plist, contains('<string>Main</string>'));
+    expect(manifest, isNotNull);
+    expect(
+      _plistValue(manifest!, 'UIApplicationSupportsMultipleScenes')?.name.local,
+      'false',
+    );
+    final XmlElement? configurations = _plistValue(
+      manifest,
+      'UISceneConfigurations',
+    );
+    expect(configurations, isNotNull);
+    final XmlElement? windowScenes = _plistValue(
+      configurations!,
+      'UIWindowSceneSessionRoleApplication',
+    );
+    expect(windowScenes, isNotNull);
+    final XmlElement scene = windowScenes!.findElements('dict').single;
+    expect(
+      _plistValue(scene, 'UISceneDelegateClassName')?.innerText,
+      r'$(PRODUCT_MODULE_NAME).SceneDelegate',
+    );
+    expect(_plistValue(scene, 'UISceneStoryboardFile')?.innerText, 'Main');
 
     expect(appDelegate, contains('FlutterImplicitEngineDelegate'));
     expect(appDelegate, contains('didInitializeImplicitFlutterEngine'));
@@ -65,28 +94,24 @@ void main() {
   });
 
   test('iOS keeps debug frame override off but enables ProMotion builds', () {
-    final String plist = File('ios/Runner/Info.plist').readAsStringSync();
     final String project = File(
       'ios/Runner.xcodeproj/project.pbxproj',
     ).readAsStringSync();
-    const String key = '<key>CADisableMinimumFrameDurationOnPhone</key>';
-    final int keyIndex = plist.indexOf(key);
+    final XmlElement? frameDuration = _plistValue(
+      _infoPlist(),
+      'CADisableMinimumFrameDurationOnPhone',
+    );
 
     expect(
-      keyIndex,
-      isNonNegative,
+      frameDuration,
+      isNotNull,
       reason:
           'Keep the source plist key explicit; otherwise flutter build may '
           'auto-upgrade the file back to true and put Debug at iOS 27 risk.',
     );
-    final String valueAfterKey = plist.substring(keyIndex + key.length);
-    final int nextKeyIndex = valueAfterKey.indexOf('<key>');
-    final String valueBlock = nextKeyIndex == -1
-        ? valueAfterKey
-        : valueAfterKey.substring(0, nextKeyIndex);
     expect(
-      valueBlock,
-      contains('<false/>'),
+      frameDuration!.name.local,
+      'false',
       reason:
           'The source plist fallback stays false so Debug remains safe even '
           'before target build-setting overrides are applied.',

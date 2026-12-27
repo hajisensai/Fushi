@@ -16,7 +16,7 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/reader/vertical_glyph_features.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-/// BUG-6391：Linux 的 WPE WebKit 竖排不自动开 `vert`，标点 / 长音符 / 破折号全画横排形。
+/// BUG-6503：Linux 的 WPE WebKit 竖排不自动开 `vert`，标点 / 长音符 / 破折号全画横排形。
 /// 每个竖排 WebView 画面在 Linux 上都必须显式写 `'vert' 1`，其它平台与横排一个字节不变。
 void main() {
   const String vert = "font-feature-settings: 'vert' 1";

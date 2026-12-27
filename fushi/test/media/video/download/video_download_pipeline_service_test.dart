@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
@@ -12,7 +14,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/storage/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
@@ -21,20 +23,20 @@ import 'package:fushi_engine/media/video/acquisition/host_video_acquisition_asse
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_models.dart'
     show VideoAcquisitionDownloadSubmission;
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
+import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart'
     show
         downloadJobWorks,
         videoDownloadJobConfirmedLookup,
         videoDownloadJobConfirmedLookups;
 import 'package:fushi_engine/media/video/download/release_payload.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
-import 'package:fushi_engine/media/video/download/video_media_reference_codec.dart';
+import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
@@ -91,6 +93,381 @@ const VideoDownloadBackendTarget _expectedTarget = VideoDownloadBackendTarget(
 );
 
 void main() {
+  group('运行期间到来的唤醒（BUG-6824）', () {
+    test('最后一次查库落空、本轮还没收尾时入队的任务，由补的一轮接着处理', () async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: _FakeTorrentBackend(
+              snapshots: <TorrentSnapshot>[
+                _downloadingSnapshot(progress: 0.25),
+              ],
+            ),
+            database: database,
+          );
+      addTearDown(environment.close);
+      database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+        if (call != 1) return;
+        expect(row, isNull, reason: '本轮已查到没有任务');
+        await environment.insertJob(
+          jobId: 'late',
+          stage: VideoDownloadJobStage.download,
+        );
+        environment.service.wake();
+      };
+
+      environment.service.wake();
+      await untilReal(
+        () => database.claimed.contains('late'),
+        what: '间隙里入队的任务被领取（轮询间隔是 1 小时，只能靠唤醒）',
+      );
+      expect(database.maxConcurrentClaims, 1, reason: '不并行开第二轮');
+    });
+
+    test('处理任务的过程中入队的任务同样被领取', () async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: _FakeTorrentBackend(
+              snapshots: <TorrentSnapshot>[
+                _downloadingSnapshot(progress: 0.25),
+              ],
+            ),
+            database: database,
+          );
+      addTearDown(environment.close);
+      for (int i = 0; i < 8; i++) {
+        await environment.insertJob(
+          jobId: 'job-$i',
+          stage: VideoDownloadJobStage.download,
+          torrentHash: '$i' * 40,
+        );
+      }
+      database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+        if (call != 8) return;
+        expect(row, isNotNull);
+        await environment.insertJob(
+          jobId: 'late',
+          stage: VideoDownloadJobStage.download,
+        );
+        environment.service.wake();
+      };
+
+      environment.service.wake();
+      await untilReal(
+        () => database.claimed.contains('late'),
+        what: '第 8 条处理中入队的任务被领取',
+      );
+      expect(database.maxConcurrentClaims, 1);
+    });
+
+    test('没有新唤醒就不再多跑；多次唤醒只补一轮', () async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: _FakeTorrentBackend(snapshots: const <TorrentSnapshot>[]),
+            database: database,
+          );
+      addTearDown(environment.close);
+      database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+        if (call != 1) return;
+        for (int i = 0; i < 5; i++) {
+          environment.service.wake();
+        }
+      };
+
+      environment.service.wake();
+      await untilReal(() => database.claimCalls >= 2, what: '补的一轮');
+      await environment.service.stop();
+      expect(database.claimCalls, 2);
+    });
+
+    for (final bool dispose in <bool>[false, true]) {
+      test('${dispose ? 'dispose' : 'stop'} 之后不补轮，也不再被唤醒', () async {
+        final _ClaimHookDatabase database = _ClaimHookDatabase();
+        final _PipelineEnvironment environment =
+            await _PipelineEnvironment.create(
+              backend: _FakeTorrentBackend(
+                snapshots: const <TorrentSnapshot>[],
+              ),
+              database: database,
+            );
+        addTearDown(environment.close);
+        late final Future<void> stopped;
+        database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+          environment.service.wake();
+          stopped = dispose
+              ? environment.service.dispose()
+              : environment.service.stop();
+          environment.service.wake();
+        };
+
+        environment.service.wake();
+        await untilReal(() => database.claimCalls == 1, what: '第一轮查库');
+        await pumpEventQueue();
+        await stopped;
+        environment.service.wake();
+        await pumpEventQueue();
+        expect(database.claimCalls, 1);
+      });
+    }
+
+    test('一轮抛错：错误照常上抛，期间来的唤醒仍补一轮，之后不卡死', () async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: _FakeTorrentBackend(
+              snapshots: <TorrentSnapshot>[
+                _downloadingSnapshot(progress: 0.25),
+              ],
+            ),
+            database: database,
+          );
+      addTearDown(environment.close);
+      final List<Object> errors = <Object>[];
+      database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+        if (call != 1) return;
+        await environment.insertJob(
+          jobId: 'late',
+          stage: VideoDownloadJobStage.download,
+        );
+        environment.service.wake();
+        throw StateError('claim failed');
+      };
+
+      runZonedGuarded(
+        () => environment.service.wake(),
+        (Object error, StackTrace _) => errors.add(error),
+      );
+      await untilReal(
+        () => database.claimed.contains('late') && errors.isNotEmpty,
+        what: '出错那一轮期间入队的任务被领取，错误上抛',
+      );
+      expect(errors.single, isA<StateError>());
+
+      await environment.insertJob(
+        jobId: 'after',
+        stage: VideoDownloadJobStage.download,
+        torrentHash: 'a' * 40,
+      );
+      environment.service.wake();
+      await untilReal(
+        () => database.claimed.contains('after'),
+        what: '出错之后仍能被唤醒',
+      );
+    });
+  });
+
+  group('任务多时不饿死：一轮按起点截止、领到空为止', () {
+    const Duration poll = Duration(seconds: 5);
+
+    /// [count] 条在下任务的环境；每次查库让时钟走 [step]，一轮久过 [poll] 时处理过的
+    /// 任务就在本轮之内又到期。
+    Future<
+      ({
+        _ClaimHookDatabase database,
+        _PipelineEnvironment environment,
+        _FakeTorrentBackend backend,
+        Completer<void> roundEnded,
+      })
+    >
+    crowded(
+      int count, {
+      Duration step = const Duration(seconds: 1),
+      Duration listing = Duration.zero,
+      Future<void> Function(int call)? onClaim,
+    }) async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      final _FakeTorrentBackend backend = _FakeTorrentBackend(
+        snapshots: <TorrentSnapshot>[
+          for (int i = 0; i < count; i++) _downloadingSnapshotOf(_crowdHash(i)),
+        ],
+      );
+      DateTime clock = DateTime.now().add(const Duration(minutes: 1));
+      backend.whileListing = () => clock = clock.add(listing);
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: backend,
+            database: database,
+            pollInterval: poll,
+            now: () => clock,
+          );
+      addTearDown(environment.close);
+      for (int i = 0; i < count; i++) {
+        await environment.insertJob(
+          jobId: _crowdJob(i),
+          stage: VideoDownloadJobStage.download,
+          torrentHash: _crowdHash(i),
+        );
+      }
+      final Completer<void> roundEnded = Completer<void>();
+      database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+        clock = clock.add(step);
+        if (row == null && !roundEnded.isCompleted) roundEnded.complete();
+        await onClaim?.call(call);
+      };
+      return (
+        database: database,
+        environment: environment,
+        backend: backend,
+        roundEnded: roundEnded,
+      );
+    }
+
+    test('12 条在下的任务加 1 条新任务：新任务轮得到', () async {
+      late final _PipelineEnvironment environment;
+      final env = await crowded(
+        13,
+        onClaim: (int call) async {
+          // 每领一次就来一次唤醒，等价于一轮接一轮地跑。
+          environment.service.wake();
+          if (call == 60) unawaited(environment.service.stop());
+        },
+      );
+      environment = env.environment;
+      environment.service.wake();
+      await untilReal(() => env.database.claimCalls >= 60, what: '连续领取 60 次');
+      expect(env.database.claimed, contains(_crowdJob(12)));
+    });
+
+    test('一次唤醒把到期的每条各处理一次就停，不在本轮里又领处理过的', () async {
+      final env = await crowded(20);
+      env.environment.service.wake();
+      await env.roundEnded.future;
+      expect(env.database.claimed, <String>[
+        for (int i = 0; i < 20; i++) _crowdJob(i),
+      ]);
+    });
+
+    test('一轮跑到一半系统时钟被拨回：照样每条一次就停', () async {
+      final env = await crowded(12, step: const Duration(minutes: -10));
+      env.environment.service.wake();
+      await env.roundEnded.future;
+      expect(env.database.claimed, <String>[
+        for (int i = 0; i < 12; i++) _crowdJob(i),
+      ]);
+    });
+
+    test('轮中调高优先级的任务下一个就领；轮中重试的任务不必等下一轮', () async {
+      late final _PipelineEnvironment environment;
+      final env = await crowded(
+        12,
+        onClaim: (int call) async {
+          if (call == 2) {
+            await environment.service.setJobPriority(_crowdJob(11), 5);
+          }
+          if (call == 4) {
+            await environment.database.updateVideoDownloadJob(
+              _crowdJob(0),
+              const VideoDownloadJobsCompanion(
+                lifecycle: Value<String>(VideoDownloadJobLifecycle.failed),
+                priority: Value<int>(9),
+              ),
+            );
+            await environment.database.retryVideoDownloadJobByUser(
+              jobId: _crowdJob(0),
+              nowAt: DateTime.now()
+                  .add(const Duration(hours: 1))
+                  .millisecondsSinceEpoch,
+            );
+          }
+        },
+      );
+      environment = env.environment;
+      environment.service.wake();
+      await env.roundEnded.future;
+      expect(env.database.claimed.take(5), <String>[
+        _crowdJob(0),
+        _crowdJob(1),
+        _crowdJob(11),
+        _crowdJob(2),
+        _crowdJob(0),
+      ]);
+    });
+
+    test('stop 之后本轮剩下的任务一条都不再领', () async {
+      late final _PipelineEnvironment environment;
+      Future<void>? stopped;
+      final env = await crowded(
+        20,
+        onClaim: (int call) async {
+          if (call == 11) stopped = environment.service.stop();
+        },
+      );
+      environment = env.environment;
+      environment.service.wake();
+      await untilReal(() => stopped != null, what: '第 11 次领取时停止');
+      await stopped;
+      expect(env.database.claimCalls, 11);
+    });
+
+    test('同一轮共用一次种子列表；一轮久过轮询间隔时重新列，不拿旧状态判断', () async {
+      final quick = await crowded(12, step: Duration.zero);
+      quick.environment.service.wake();
+      await quick.roundEnded.future;
+      expect(quick.backend.listTorrentsCalls, 1);
+
+      final slow = await crowded(12);
+      slow.environment.service.wake();
+      await slow.roundEnded.future;
+      // 每条 1 秒、间隔 5 秒：第 1、7 条各列一次。
+      expect(slow.backend.listTorrentsCalls, 2);
+    });
+
+    test('列一次比轮询间隔还久：结果照样分给本轮各任务，不逐条重列', () async {
+      final env = await crowded(
+        20,
+        step: Duration.zero,
+        listing: const Duration(seconds: 6),
+      );
+      env.environment.service.wake();
+      await env.roundEnded.future;
+      expect(env.database.claimed, hasLength(20));
+      expect(env.backend.listTorrentsCalls, 1);
+    });
+  });
+
+  test('轮询撞上正在跑的一轮就跳过，不为它补轮；空闲时才起一轮', () async {
+    final _ClaimHookDatabase database = _ClaimHookDatabase();
+    final _PipelineEnvironment environment = await _PipelineEnvironment.create(
+      backend: _FakeTorrentBackend(),
+      database: database,
+    );
+    addTearDown(environment.close);
+    late final void Function(Timer timer) tick;
+    late final Timer timer;
+    database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+      if (call != 1) return;
+      for (int i = 0; i < 3; i++) {
+        tick(timer);
+      }
+    };
+    runZoned(
+      environment.service.start,
+      zoneSpecification: ZoneSpecification(
+        createPeriodicTimer:
+            (
+              Zone self,
+              ZoneDelegate parent,
+              Zone zone,
+              Duration period,
+              void Function(Timer timer) callback,
+            ) {
+              tick = callback;
+              return timer = parent.createPeriodicTimer(zone, period, callback);
+            },
+      ),
+    );
+    await untilReal(() => database.claimCalls == 1, what: '启动那一轮');
+    await pumpEventQueue(times: 100);
+    expect(database.claimCalls, 1);
+
+    tick(timer);
+    await untilReal(() => database.claimCalls == 2, what: '空闲时的轮询');
+    await pumpEventQueue(times: 100);
+    expect(database.claimCalls, 2);
+  });
+
   test('持久化详情不依赖运行中的下载服务或后端', () async {
     final _FakeTorrentBackend backend = _FakeTorrentBackend(
       snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0.25)],
@@ -147,7 +524,7 @@ void main() {
       final String jobId = await environment.service.enqueue(
         environment.enqueueRequest(),
       );
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
 
       final VideoDownloadJobRow persisted = intentAtAdd!;
       expect(persisted.jobId, jobId);
@@ -326,7 +703,7 @@ void main() {
       final String jobId = await environment.service.enqueue(
         environment.enqueueRequest(),
       );
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
       final VideoDownloadJobRow claimed = (await environment.database
           .getVideoDownloadJob(jobId))!;
       expect(claimed.claimedBy, 'pipeline-test-worker');
@@ -378,7 +755,7 @@ void main() {
     final String jobId = await environment.service.enqueue(
       environment.enqueueRequest(),
     );
-    await backend.addEntered.future.timeout(const Duration(seconds: 2));
+    await backend.addEntered.future;
     final int now = DateTime.now().millisecondsSinceEpoch;
     await environment.database.updateVideoDownloadJob(
       jobId,
@@ -3649,7 +4026,7 @@ void main() {
       );
 
       await environment.service.retryJob(jobId);
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
       final VideoDownloadJobRow job = (await environment.database
           .getVideoDownloadJob(jobId))!;
 
@@ -3709,9 +4086,21 @@ void main() {
         stage: VideoDownloadJobStage.download,
       );
 
-      environment.service.wake();
       // Every lap re-adds the torrent successfully and then finds it gone again;
-      // re-entering the download stage must not refund the retry budget.
+      // re-entering the download stage must not refund the retry budget. A lap
+      // reschedules itself, so each one needs a round of its own.
+      final int laps = (await environment.database.getVideoDownloadJob(
+        jobId,
+      ))!.maxAttempts;
+      for (int lap = 1; lap <= laps; lap++) {
+        environment.service.wake();
+        await _waitForJob(
+          environment.database,
+          jobId,
+          (VideoDownloadJobRow row) =>
+              row.attemptCount >= lap && row.claimedBy == null,
+        );
+      }
       final VideoDownloadJobRow job = await _waitForJob(
         environment.database,
         jobId,
@@ -3850,6 +4239,413 @@ void main() {
         );
       },
     );
+  });
+
+  group('BUG-6799 删除任务只删本任务落位的文件', () {
+    const String jobId = 'second-release-job';
+    const String e01 = 'Show (2026)/Season 01/Show (2026) - S01E01.mkv';
+    const String e02 = 'Show (2026)/Season 01/Show (2026) - S01E02.mkv';
+    late _OnDiskTorrentBackend backend;
+    late _PipelineEnvironment environment;
+
+    String inLibrary(String relative) =>
+        p.joinAll(<String>[environment.root.path, ...relative.split('/')]);
+
+    /// 库里原有的一份（文件 + 条目）。
+    Future<File> seedLibraryEpisode(String relative, String content) async {
+      final File file = File(inLibrary(relative));
+      await file.parent.create(recursive: true);
+      await file.writeAsString(content);
+      await environment.database.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: Value<String>('video/$relative'),
+          title: Value<String>(p.basename(relative)),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
+        ),
+      );
+      return file;
+    }
+
+    /// 下完、停在整理阶段的一条任务：[payload] 是种子里的文件（名字 → 内容）。
+    Future<void> seedDownloadedJob(Map<String, String> payload) async {
+      final Directory downloads = Directory(
+        p.join(environment.root.path, 'incoming'),
+      );
+      await downloads.create(recursive: true);
+      backend.savePath = downloads.path;
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.organize,
+        observedSavePath: downloads.path,
+        subtitlePolicy: VideoDownloadSubtitlePolicy.none,
+      );
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      for (final (int index, MapEntry<String, String> file)
+          in payload.entries.indexed) {
+        await File(
+          p.join(downloads.path, file.key),
+        ).writeAsString(file.value, flush: true);
+        backend.names[index] = file.key;
+        backend.sizes[index] = file.value.length;
+        await environment.database.upsertVideoDownloadJobFile(
+          VideoDownloadJobFilesCompanion.insert(
+            jobId: jobId,
+            backendFileIndex: Value<int?>(index),
+            originalRelativePath: file.key,
+            currentRelativePath: file.key,
+            sizeBytes: Value<int?>(file.value.length),
+            status: const Value<String>(VideoDownloadJobFileStatus.downloaded),
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+    }
+
+    Future<VideoDownloadJobRow> runUntilSettled() {
+      environment.service.wake();
+      return _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.lifecycle != VideoDownloadJobLifecycle.active,
+      );
+    }
+
+    Future<void> expectInLibrary(String relative, String content) async {
+      expect(await File(inLibrary(relative)).readAsString(), content);
+      expect(
+        await environment.database.getVideoBookByBookUid('video/$relative'),
+        isNotNull,
+      );
+    }
+
+    setUp(() async {
+      backend = _OnDiskTorrentBackend();
+      environment = await _PipelineEnvironment.create(backend: backend);
+      addTearDown(environment.close);
+    });
+
+    test('整季包撞上库里已有的集：删失败任务只删自己下的，原有文件和条目都留着', () async {
+      await seedLibraryEpisode(e02, 'original');
+      await seedDownloadedJob(<String, String>{
+        'Show.S01E01.mkv': 'pack one',
+        'Show.S01E02.mkv': 'pack two!',
+      });
+
+      final VideoDownloadJobRow failed = await runUntilSettled();
+      expect(failed.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+      expect(failed.lastError, contains('target already exists'));
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+
+      await expectInLibrary(e02, 'original');
+      for (final String name in backend.names.values) {
+        expect(
+          File(p.join(environment.root.path, 'incoming', name)).existsSync(),
+          isFalse,
+          reason: '本任务下的文件照删：$name',
+        );
+      }
+      expect(await environment.database.getVideoDownloadJob(jobId), isNull);
+    });
+
+    test('库里原有的一份大小恰好相同：重试不把它认成自己的', () async {
+      await seedLibraryEpisode(e01, 'AAAA');
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'BBBB'});
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.needsAttention,
+      );
+
+      await environment.service.retryJob(jobId);
+      final VideoDownloadJobRow retried = await runUntilSettled();
+      expect(retried.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+      expect(retried.lastError, contains('target already exists'));
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+      await expectInLibrary(e01, 'AAAA');
+    });
+
+    test('改名成功、挪动时才撞名：那个位置不算本任务的文件', () async {
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'mine'});
+      backend.beforeMoveStorage = () async {
+        await seedLibraryEpisode(e01, 'original');
+      };
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.needsAttention,
+      );
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+      await expectInLibrary(e01, 'original');
+    });
+
+    test('旧版本留下的失败任务（行上已写着别人的路径）同样不删原有文件', () async {
+      await seedLibraryEpisode(e01, 'original');
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'mine'});
+      final VideoDownloadJobFileRow row =
+          (await environment.database.getVideoDownloadJobFiles(jobId)).single;
+      await environment.database.updateVideoDownloadJobFile(
+        row.id,
+        VideoDownloadJobFilesCompanion(
+          targetRelativePath: const Value<String?>(e01),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStored(inLibrary(e01)),
+          ),
+          kind: const Value<String>('video'),
+        ),
+      );
+      await environment.database.updateVideoDownloadJob(
+        jobId,
+        const VideoDownloadJobsCompanion(
+          lifecycle: Value<String>(VideoDownloadJobLifecycle.needsAttention),
+        ),
+      );
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+      await expectInLibrary(e01, 'original');
+    });
+
+    test('挪动成功、还没记落位路径就崩溃：重放认领自己的文件，不报撞名', () async {
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'mine'});
+      final VideoDownloadJobFileRow row =
+          (await environment.database.getVideoDownloadJobFiles(jobId)).single;
+      await environment.database.updateVideoDownloadJobFile(
+        row.id,
+        const VideoDownloadJobFilesCompanion(
+          targetRelativePath: Value<String?>(e01),
+          kind: Value<String>('video'),
+        ),
+      );
+      await environment.database.updateVideoDownloadJob(
+        jobId,
+        VideoDownloadJobsCompanion(
+          releasePayload: Value<String?>(const LooseReleasePayload().stored),
+        ),
+      );
+      await backend.renameFile(_torrentHash, 0, e01);
+      await backend.moveStorage(_torrentHash, environment.root.path);
+      final int renames = backend.renameFileCalls;
+
+      final VideoDownloadJobRow done = await runUntilSettled();
+      expect(
+        done.lifecycle,
+        VideoDownloadJobLifecycle.completed,
+        reason: '${done.lastError}',
+      );
+      expect(backend.renameFileCalls, renames);
+      final VideoDownloadJobFileRow placed =
+          (await environment.database.getVideoDownloadJobFiles(jobId)).single;
+      expect(
+        rootRegistry.resolveNullable(placed.finalAbsolutePath),
+        inLibrary(e01),
+      );
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+      expect(await File(inLibrary(e01)).exists(), isFalse);
+      expect(await environment.database.allVideoBooks(), isEmpty);
+    });
+
+    /// 整季包 E01 + E02 已入库，用户在库里连文件删掉 E02。
+    Future<Map<int, VideoDownloadJobFileRow>> seedPackWithoutE02() async {
+      await seedDownloadedJob(<String, String>{
+        'Show.S01E01.mkv': 'pack one',
+        'Show.S01E02.mkv': 'pack two',
+      });
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.completed,
+      );
+      await File(inLibrary(e02)).delete();
+      for (final VideoBookRow book
+          in await environment.database.allVideoBooks()) {
+        if (rootRegistry.localPathOrEmpty(book.videoPath) == inLibrary(e02)) {
+          await environment.database.deleteVideoBook(book.bookUid);
+        }
+      }
+      await reconcileVideoDownloadJobsAfterLocalDelete(
+        database: environment.database,
+        deletedPaths: <String>{inLibrary(e02)},
+        pipeline: environment.service,
+      );
+      return <int, VideoDownloadJobFileRow>{
+        for (final VideoDownloadJobFileRow row
+            in await environment.database.getVideoDownloadJobFiles(jobId))
+          row.episode!: row,
+      };
+    }
+
+    Future<File> seedSubtitle({
+      required String owner,
+      required int fileId,
+      required String relative,
+      required String status,
+    }) async {
+      final File file = File(inLibrary(relative));
+      await file.writeAsString(relative);
+      await environment.database.upsertVideoDownloadJobSubtitle(
+        VideoDownloadJobSubtitlesCompanion.insert(
+          subtitleId: '$owner:$fileId',
+          jobId: owner,
+          jobFileId: Value<int?>(fileId),
+          provider: 'jimaku',
+          finalPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
+          status: Value<String>(status),
+          createdAt: 1,
+          updatedAt: 1,
+        ),
+      );
+      return file;
+    }
+
+    test('整季包里删掉的一集原位又有了新文件（没有任务记着它）：删整季包不带走新文件与字幕', () async {
+      final Map<int, VideoDownloadJobFileRow> rows = await seedPackWithoutE02();
+      expect(rows[2]!.status, VideoDownloadJobFileStatus.skipped);
+      await seedLibraryEpisode(e02, 'mine now');
+      final File e01Subtitle = await seedSubtitle(
+        owner: jobId,
+        fileId: rows[1]!.id,
+        relative: e01.replaceAll('.mkv', '.ja.srt'),
+        status: VideoDownloadJobSubtitleStatus.placed,
+      );
+      final File e02Subtitle = await seedSubtitle(
+        owner: jobId,
+        fileId: rows[2]!.id,
+        relative: e02.replaceAll('.mkv', '.ja.srt'),
+        status: VideoDownloadJobSubtitleStatus.placed,
+      );
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+
+      await expectInLibrary(e02, 'mine now');
+      expect(await e02Subtitle.exists(), isTrue);
+      expect(await File(inLibrary(e01)).exists(), isFalse);
+      expect(await e01Subtitle.exists(), isFalse);
+    });
+
+    test('手动选的字幕没下成：同名位置上用户原有的字幕不算本任务的', () async {
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'mine'});
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.completed,
+      );
+      final File subtitle = await seedSubtitle(
+        owner: jobId,
+        fileId: (await environment.database.getVideoDownloadJobFiles(
+          jobId,
+        )).single.id,
+        relative: e01.replaceAll('.mkv', '.ja.srt'),
+        status: VideoDownloadJobSubtitleStatus.unavailable,
+      );
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+
+      expect(await File(inLibrary(e01)).exists(), isFalse);
+      expect(await subtitle.exists(), isTrue);
+    });
+
+    test('两条任务的同一集（不同封装）共用一份字幕：删一条不带走另一条的字幕', () async {
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'mine'});
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.completed,
+      );
+      final String mp4 = e01.replaceAll('.mkv', '.mp4');
+      final String shared = e01.replaceAll('.mkv', '.ja.srt');
+      await seedLibraryEpisode(mp4, 'other');
+      await environment.insertJob(
+        jobId: 'mp4-job',
+        stage: VideoDownloadJobStage.scrape,
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        torrentHash: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+      );
+      await environment.database.upsertVideoDownloadJobFile(
+        VideoDownloadJobFilesCompanion.insert(
+          jobId: 'mp4-job',
+          backendFileIndex: const Value<int?>(0),
+          originalRelativePath: mp4,
+          currentRelativePath: mp4,
+          targetRelativePath: Value<String?>(mp4),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStored(inLibrary(mp4)),
+          ),
+          kind: const Value<String>('video'),
+          status: const Value<String>(VideoDownloadJobFileStatus.imported),
+          createdAt: 1,
+          updatedAt: 1,
+        ),
+      );
+      for (final String owner in <String>[jobId, 'mp4-job']) {
+        await seedSubtitle(
+          owner: owner,
+          fileId: (await environment.database.getVideoDownloadJobFiles(
+            owner,
+          )).single.id,
+          relative: shared,
+          status: VideoDownloadJobSubtitleStatus.placed,
+        );
+      }
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+      expect(await File(inLibrary(e01)).exists(), isFalse);
+      expect(await File(inLibrary(shared)).exists(), isTrue);
+
+      await environment.service.deleteJob('mp4-job', deleteFiles: true);
+      expect(await File(inLibrary(shared)).exists(), isFalse);
+    });
+
+    test('整季包里删掉的一集已由别的任务重新下好：删整季包不带走它', () async {
+      await seedDownloadedJob(<String, String>{
+        'Show.S01E01.mkv': 'pack one',
+        'Show.S01E02.mkv': 'pack two',
+      });
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.completed,
+      );
+      // 库里删掉 E02（行标 skipped，路径还留着），另一条任务把它下回原位。
+      final VideoDownloadJobFileRow packRow =
+          (await environment.database.getVideoDownloadJobFiles(
+            jobId,
+          )).singleWhere((VideoDownloadJobFileRow row) => row.episode == 2);
+      await environment.database.updateVideoDownloadJobFile(
+        packRow.id,
+        const VideoDownloadJobFilesCompanion(
+          status: Value<String>(VideoDownloadJobFileStatus.skipped),
+        ),
+      );
+      for (final VideoBookRow book
+          in await environment.database.allVideoBooks()) {
+        await environment.database.deleteVideoBook(book.bookUid);
+      }
+      await seedLibraryEpisode(e02, 'redownloaded');
+      await environment.insertJob(
+        jobId: 'redownload-job',
+        stage: VideoDownloadJobStage.scrape,
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        torrentHash: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+      );
+      await environment.database.upsertVideoDownloadJobFile(
+        VideoDownloadJobFilesCompanion.insert(
+          jobId: 'redownload-job',
+          backendFileIndex: const Value<int?>(0),
+          originalRelativePath: 'Show.S01E02.v2.mkv',
+          currentRelativePath: e02,
+          targetRelativePath: const Value<String?>(e02),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStored(inLibrary(e02)),
+          ),
+          kind: const Value<String>('video'),
+          status: const Value<String>(VideoDownloadJobFileStatus.imported),
+          createdAt: 1,
+          updatedAt: 1,
+        ),
+      );
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+
+      await expectInLibrary(e02, 'redownloaded');
+      expect(await File(inLibrary(e01)).exists(), isFalse);
+    });
   });
 
   // BUG-2949：一个任务的多集入库行走一次批量删除，全部消失、库外的行不受牵连。
@@ -3991,7 +4787,7 @@ void main() {
       );
       addTearDown(() => downloadRoot.delete(recursive: true));
       backend = _DirectoryCategoryTorrentBackend(
-        saveRoots: TorrentSaveRoots(active: downloadRoot.path),
+        saveRoots: DownloadSaveRoots(active: downloadRoot.path),
       );
       environment = await _PipelineEnvironment.create(backend: backend);
       addTearDown(environment.close);
@@ -4103,7 +4899,7 @@ void main() {
     final String jobId = await environment.service.enqueue(
       environment.enqueueRequest(),
     );
-    await backend.addEntered.future.timeout(const Duration(seconds: 2));
+    await backend.addEntered.future;
     final Future<void> pause = environment.service.cancelJob(jobId);
     // 以同一数据库的读取作为屏障，暂停请求先于 add 的回执发出。
     final VideoDownloadJobRow pending = (await environment.database
@@ -4228,7 +5024,7 @@ void main() {
       await environment.service.cancelJob(jobId);
 
       await environment.service.resumeJob(jobId);
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
 
       final VideoDownloadJobRow job = (await environment.database
           .getVideoDownloadJob(jobId))!;
@@ -4254,10 +5050,10 @@ void main() {
 
     Future<_PipelineEnvironment> hostEnvironment(
       _FakeTorrentBackend backend, {
-      Duration pollInterval = const Duration(hours: 1),
+      DateTime Function()? now,
     }) => _PipelineEnvironment.create(
       backend: backend,
-      pollInterval: pollInterval,
+      now: now,
       backendResolver: (_) async =>
           VideoDownloadBackendBinding(backend: backend, identity: hostIdentity),
     );
@@ -4279,6 +5075,27 @@ void main() {
       );
     }
 
+    /// 让管线按自己的轮询节奏连看 [rounds] 次后端。时钟由用例拨，每次拨过一个轮询
+    /// 间隔再唤醒，机器多慢都是同样的次数。
+    Future<void> observeRounds(
+      _PipelineEnvironment environment,
+      _FlakyTorrentBackend backend,
+      void Function(Duration by) advance, {
+      int rounds = 13,
+    }) async {
+      for (int i = 0; i < rounds; i++) {
+        final int before = backend.listTorrentsCalls;
+        environment.service.wake();
+        await _waitForJob(
+          environment.database,
+          (await environment.database.getVideoDownloadJobs()).single.jobId,
+          (VideoDownloadJobRow row) =>
+              backend.listTorrentsCalls > before && row.claimedBy == null,
+        );
+        advance(environment.service.pollInterval);
+      }
+    }
+
     // BUG-6359：服务端重启 / 断连期间看不到种子时，任务曾按通用重试 6 次（约 5 分钟）
     // 就进终态 failed，后端回来、种子下完也不再整理入库。
     test(
@@ -4295,19 +5112,20 @@ void main() {
             ),
           ],
         )..unreachable = true;
+        DateTime clock = DateTime.now();
         final _PipelineEnvironment environment = await hostEnvironment(
           backend,
-          pollInterval: const Duration(milliseconds: 10),
+          now: () => clock,
         );
         addTearDown(environment.close);
         const String jobId = 'host-restarting-job';
         await insertHostJob(environment, jobId);
 
-        environment.service.wake();
         // 远多于 maxAttempts 次观察都答不上来。
-        await _waitForCondition(
-          () => backend.listTorrentsCalls > 12,
-          tick: environment.service.wake,
+        await observeRounds(
+          environment,
+          backend,
+          (Duration by) => clock = clock.add(by),
         );
         final VideoDownloadJobRow waiting = (await environment.database
             .getVideoDownloadJob(jobId))!;
@@ -4325,11 +5143,7 @@ void main() {
         backend
           ..live.add(_completeSnapshot())
           ..unreachable = false;
-        final Timer ticker = Timer.periodic(
-          const Duration(milliseconds: 10),
-          (_) => environment.service.wake(),
-        );
-        addTearDown(ticker.cancel);
+        environment.service.wake();
         final VideoDownloadJobRow resumed = await _waitForJob(
           environment.database,
           jobId,
@@ -4350,18 +5164,19 @@ void main() {
       () async {
         final _FlakyTorrentBackend backend = _FlakyTorrentBackend()
           ..presence = TorrentPresence.unconfirmed;
+        DateTime clock = DateTime.now();
         final _PipelineEnvironment environment = await hostEnvironment(
           backend,
-          pollInterval: const Duration(milliseconds: 10),
+          now: () => clock,
         );
         addTearDown(environment.close);
         const String jobId = 'host-unconfirmed-job';
         await insertHostJob(environment, jobId);
 
-        environment.service.wake();
-        await _waitForCondition(
-          () => backend.listTorrentsCalls > 12,
-          tick: environment.service.wake,
+        await observeRounds(
+          environment,
+          backend,
+          (Duration by) => clock = clock.add(by),
         );
         final VideoDownloadJobRow job = (await environment.database
             .getVideoDownloadJob(jobId))!;
@@ -4466,7 +5281,7 @@ void main() {
       final Map<String, Object> failures = await environment.service.resumeJobs(
         <String>[jobId],
       );
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
 
       expect(failures, isEmpty);
       final VideoDownloadJobRow job = (await environment.database
@@ -4499,7 +5314,7 @@ void main() {
         );
 
         await environment.service.retryJob(jobId);
-        await backend.addEntered.future.timeout(const Duration(seconds: 2));
+        await backend.addEntered.future;
 
         final VideoDownloadJobRow job = (await environment.database
             .getVideoDownloadJob(jobId))!;
@@ -6236,6 +7051,30 @@ void main() {
       return environment;
     }
 
+    // 第 1 次读库在登记请求之前，第 2 次在登记之后。
+    for (final int call in <int>[1, 2]) {
+      test('第 $call 次核对任务时管线停下：请求报错，不永远挂着', () async {
+        final _ClaimHookDatabase database = _ClaimHookDatabase();
+        final _PipelineEnvironment environment =
+            await _PipelineEnvironment.create(
+              backend: _FakeTorrentBackend(),
+              database: database,
+            );
+        addTearDown(environment.close);
+        await environment.insertJob(
+          jobId: 'early-stop',
+          stage: VideoDownloadJobStage.download,
+        );
+        database.afterGetJob = (int n) async {
+          if (n == call) await environment.service.dispose();
+        };
+        await expectLater(
+          environment.service.importWhileDownloading('early-stop'),
+          throwsA(isA<VideoDownloadPipelineActionRequired>()),
+        );
+      });
+    }
+
     test('下载途中整理 + 入库并写标记，任务留在下载阶段；下完认领已落位文件、照常走完', () async {
       final _FakeDetailTorrentBackend backend = _FakeDetailTorrentBackend(
         snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0.6)],
@@ -6767,7 +7606,7 @@ void main() {
         addTearDown(environment.close);
 
         await environment.service.enqueue(environment.enqueueRequest());
-        await backend.addEntered.future.timeout(const Duration(seconds: 2));
+        await backend.addEntered.future;
 
         expect(backend.addSavePaths, <String?>[
           incomingOf(environment.root.path),
@@ -6799,7 +7638,7 @@ void main() {
         );
 
         environment.service.wake();
-        await backend.addEntered.future.timeout(const Duration(seconds: 2));
+        await backend.addEntered.future;
 
         expect(backend.addSavePaths, <String?>[null]);
       },
@@ -6824,7 +7663,7 @@ void main() {
       addTearDown(environment.close);
 
       await environment.service.enqueue(environment.enqueueRequest());
-      await backend.addEntered.future.timeout(const Duration(seconds: 2));
+      await backend.addEntered.future;
 
       expect(backend.addSavePaths, <String?>[
         '/media/.fushi-incoming/fushi-video',
@@ -6856,7 +7695,7 @@ void main() {
         addTearDown(environment.close);
 
         await environment.service.enqueue(environment.enqueueRequest());
-        await backend.addEntered.future.timeout(const Duration(seconds: 2));
+        await backend.addEntered.future;
 
         expect(backend.addSavePaths, <String?>[null]);
       },
@@ -7054,7 +7893,7 @@ void main() {
         );
 
         environment.service.wake();
-        await backend.addEntered.future.timeout(const Duration(seconds: 2));
+        await backend.addEntered.future;
 
         expect(
           await environment.database.getVideoDownloadJob(oldJobId),
@@ -7746,6 +8585,19 @@ Uint8List _manualPackMetainfo() => Uint8List.fromList(
   ),
 );
 
+String _crowdJob(int i) => 'job-${'$i'.padLeft(2, '0')}';
+String _crowdHash(int i) => i.toRadixString(16).padLeft(40, '0');
+
+TorrentSnapshot _downloadingSnapshotOf(String hash) => TorrentSnapshot(
+  hash: hash,
+  name: hash,
+  progress: 0.5,
+  phase: TorrentPhase.downloading,
+  savePath: '/downloads',
+  contentPath: '/downloads/$hash',
+  amountLeft: 100,
+);
+
 TorrentSnapshot _downloadingSnapshot({required double progress}) =>
     TorrentSnapshot(
       hash: _torrentHash,
@@ -7787,6 +8639,63 @@ Future<VideoDownloadJobRow> _waitForJob(
   );
   return found!;
 }
+
+/// 在「查库已得出结果、管线还没拿到」的那一刻插入动作的库：唤醒撞上一轮收尾的
+/// 间隙由此精确复现，不靠等待。
+final class _ClaimHookDatabase extends FushiDatabase {
+  _ClaimHookDatabase() : super.forTesting(NativeDatabase.memory());
+
+  Future<void> Function(int call, VideoDownloadJobRow? row)? afterClaim;
+  int claimCalls = 0;
+  int _concurrentClaims = 0;
+  int maxConcurrentClaims = 0;
+  final List<String> claimed = <String>[];
+
+  /// 读一条任务行、结果还没交给调用方时插入的动作。
+  Future<void> Function(int call)? afterGetJob;
+  int _getJobCalls = 0;
+
+  @override
+  Future<VideoDownloadJobRow?> getVideoDownloadJob(String jobId) async {
+    final VideoDownloadJobRow? row = await super.getVideoDownloadJob(jobId);
+    final Future<void> Function(int call)? hook = afterGetJob;
+    if (hook != null) await hook(++_getJobCalls);
+    return row;
+  }
+
+  @override
+  Future<VideoDownloadJobRow?> claimNextVideoDownloadJob({
+    required String workerId,
+    required int nowAt,
+    int? dueAt,
+    required int leaseDurationMs,
+  }) async {
+    final int call = ++claimCalls;
+    _concurrentClaims++;
+    if (_concurrentClaims > maxConcurrentClaims) {
+      maxConcurrentClaims = _concurrentClaims;
+    }
+    try {
+      final VideoDownloadJobRow? row = await super.claimNextVideoDownloadJob(
+        workerId: workerId,
+        nowAt: nowAt,
+        dueAt: dueAt,
+        leaseDurationMs: leaseDurationMs,
+      );
+      if (row != null) claimed.add(row.jobId);
+      await afterClaim?.call(call, row);
+      return row;
+    } finally {
+      _concurrentClaims--;
+    }
+  }
+}
+
+Future<String?> _noCover({
+  required String videoPath,
+  required String bookUid,
+  double atSeconds = 0,
+}) async => null;
 
 class _PipelineEnvironment {
   _PipelineEnvironment._({
@@ -7830,10 +8739,9 @@ class _PipelineEnvironment {
     AutomaticSubtitleAligner? subtitleAligner,
     Future<int?> Function()? defaultTargetSourceId,
     DateTime Function()? now,
+    FushiDatabase? database,
   }) async {
-    final FushiDatabase database = FushiDatabase.forTesting(
-      NativeDatabase.memory(),
-    );
+    database ??= FushiDatabase.forTesting(NativeDatabase.memory());
     final Directory root = await Directory.systemTemp.createTemp(
       'fushi-pipeline-service-',
     );
@@ -7885,7 +8793,8 @@ class _PipelineEnvironment {
       workerId: 'pipeline-test-worker',
       pollInterval: pollInterval,
       leaseDuration: leaseDuration,
-      coverExtractor: coverExtractor,
+      // 默认的抽帧会真起一个 ffmpeg 进程：机器一忙，走到入库的用例就卡在进程启动上。
+      coverExtractor: coverExtractor ?? _noCover,
       videoCoversDirectory: Directory(p.join(root.path, 'covers')),
       skipDownloadExtras: skipDownloadExtras,
       defaultTargetSourceId: defaultTargetSourceId,
@@ -8354,6 +9263,9 @@ class _FakeTorrentBackend
   int addCalls = 0;
   final List<String?> addSavePaths = <String?>[];
   int listTorrentsCalls = 0;
+
+  /// 列举途中（拉取已开始、还没返回）做的事。
+  void Function()? whileListing;
   int listFilesCalls = 0;
   int pauseCalls = 0;
   int resumeCalls = 0;
@@ -8423,6 +9335,7 @@ class _FakeTorrentBackend
     Set<String>? hashes,
   }) async {
     listTorrentsCalls += 1;
+    whileListing?.call();
     return snapshots;
   }
 
@@ -8487,13 +9400,107 @@ class _MaterializingTorrentBackend extends _FakeTorrentBackend {
   }
 }
 
+/// 在磁盘上真改名、真挪动、真删除的 fake，对应内置引擎的行为：挪动时目标已存在就
+/// 失败，删除按种子当前的文件名和保存位置删（BUG-6799）。
+class _OnDiskTorrentBackend extends _FakeTorrentBackend {
+  late String savePath;
+  final Map<int, String> names = <int, String>{};
+  final Map<int, int> sizes = <int, int>{};
+  Future<void> Function()? beforeMoveStorage;
+
+  File _file(String root, String name) =>
+      File(p.joinAll(<String>[root, ...name.split('/')]));
+
+  @override
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.pause,
+        TorrentEngineFeature.removal,
+      });
+
+  @override
+  Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
+      <TorrentFileEntry>[
+        for (final MapEntry<int, String> file in names.entries)
+          TorrentFileEntry(
+            name: file.value,
+            size: sizes[file.key]!,
+            progress: 1,
+            index: file.key,
+          ),
+      ];
+
+  @override
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => <TorrentSnapshot>[
+    TorrentSnapshot(
+      hash: _torrentHash,
+      name: 'Show',
+      progress: 1,
+      phase: TorrentPhase.seeding,
+      savePath: savePath,
+      contentPath: savePath,
+      amountLeft: 0,
+    ),
+  ];
+
+  @override
+  Future<TorrentStorageResult> renameFile(
+    String torrentId,
+    int fileIndex,
+    String newPath,
+  ) async {
+    final File target = _file(savePath, newPath);
+    await target.parent.create(recursive: true);
+    await _file(savePath, names[fileIndex]!).rename(target.path);
+    names[fileIndex] = newPath;
+    return super.renameFile(torrentId, fileIndex, newPath);
+  }
+
+  @override
+  Future<TorrentStorageResult> moveStorage(
+    String torrentId,
+    String newSavePath,
+  ) async {
+    await beforeMoveStorage?.call();
+    for (final String name in names.values) {
+      if (await _file(newSavePath, name).exists()) {
+        return const TorrentStorageResult(ok: false, error: 'file exists');
+      }
+    }
+    for (final String name in names.values) {
+      final File target = _file(newSavePath, name);
+      await target.parent.create(recursive: true);
+      await _file(savePath, name).rename(target.path);
+    }
+    savePath = newSavePath;
+    return super.moveStorage(torrentId, newSavePath);
+  }
+
+  @override
+  Future<bool> removeTorrent(
+    String torrentId, {
+    bool deleteFiles = false,
+  }) async {
+    if (deleteFiles) {
+      for (final String name in names.values) {
+        final File file = _file(savePath, name);
+        if (await file.exists()) await file.delete();
+      }
+    }
+    return true;
+  }
+}
+
 /// 按内置引擎的真实分类规则列种子的 fake：分类 = 「下载根/分类」目录
-/// （[TorrentSaveRoots.ownsCategoryPath]，与 `EmbeddedTorrentBackend.listTorrents`
+/// （[DownloadSaveRoots.ownsCategoryPath]，与 `EmbeddedTorrentBackend.listTorrents`
 /// 同一判据），不带分类时列全部。
 class _DirectoryCategoryTorrentBackend extends _FakeTorrentBackend {
   _DirectoryCategoryTorrentBackend({required this.saveRoots});
 
-  final TorrentSaveRoots saveRoots;
+  final DownloadSaveRoots saveRoots;
   final List<TorrentSnapshot> _seeded = <TorrentSnapshot>[];
 
   void seed(TorrentSnapshot snapshot) => _seeded.add(snapshot);
@@ -8794,20 +9801,4 @@ class _FlakyTorrentBackend extends _FakeTorrentBackend {
   @override
   Future<TorrentPresence> torrentPresence(String torrentId) async =>
       presence ?? await super.torrentPresence(torrentId);
-}
-
-/// 等 [condition] 成立；[tick] 每轮调一次（测试环境不起管线的周期唤醒，等到期的
-/// 任务要靠它再被领取）。
-Future<void> _waitForCondition(
-  bool Function() condition, {
-  void Function()? tick,
-}) async {
-  final DateTime deadline = DateTime.now().add(const Duration(seconds: 10));
-  while (!condition()) {
-    tick?.call();
-    if (DateTime.now().isAfter(deadline)) {
-      fail('condition not reached before the deadline');
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
 }

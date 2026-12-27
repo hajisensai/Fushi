@@ -30,8 +30,8 @@ void main() {
     cpp = maskComments(
       File('windows/runner/win32_window.cpp').readAsStringSync(),
     );
-    mainDart = maskComments(File('lib/main.dart').readAsStringSync());
-    mainAst = DartSource.file('lib/main.dart');
+    mainDart = maskComments(File('lib/app_main.dart').readAsStringSync());
+    mainAst = DartSource.file('lib/app_main.dart');
   });
 
   group('TODO-959 direction 1: non-black splash fill before the first frame', () {

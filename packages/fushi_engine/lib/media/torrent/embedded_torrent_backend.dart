@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/storage/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
@@ -11,7 +11,7 @@ import 'package:fushi_torrent/fushi_torrent.dart';
 ///
 /// 映射约定：
 /// - 分类 = `<活动下载根>/<category>/` 子目录：add 落到活动根的分类目录，
-///   listTorrents 按 [TorrentSaveRoots.ownsCategoryPath] 认**所有**根（活动 +
+///   listTorrents 按 [DownloadSaveRoots.ownsCategoryPath] 认**所有**根（活动 +
 ///   历史）—— 目录即真相，不另建分类账本。TODO-1961：用户改下载目录后，旧任务
 ///   的 savePath 仍指着旧根，只认单根会让它们整批从下载页消失。
 /// - [addTorrent] 只接受 magnet 链接与本地 .torrent 文件路径；
@@ -24,7 +24,7 @@ import 'package:fushi_torrent/fushi_torrent.dart';
 class EmbeddedTorrentBackend implements TorrentBackend {
   EmbeddedTorrentBackend({
     required EmbeddedTorrentSession session,
-    required TorrentSaveRoots saveRoots,
+    required DownloadSaveRoots saveRoots,
     bool closesSession = true,
     EmbeddedPauseControl? pauseControl,
     void Function()? beginNetworkWake,
@@ -67,7 +67,7 @@ class EmbeddedTorrentBackend implements TorrentBackend {
   final void Function()? _reconcileNetworkDiscovery;
 
   /// 活动根 + 历史根。写入只用活动根，列表认全部（见类注释）。
-  final TorrentSaveRoots _saveRoots;
+  final DownloadSaveRoots _saveRoots;
 
   /// close() 是否真的销毁底层 session。standalone/测试用途持有自己的
   /// session → true；app 侧 [EmbeddedTorrentHost] 派发的短命适配器共享

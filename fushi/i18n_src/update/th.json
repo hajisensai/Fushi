@@ -13,6 +13,7 @@
   "update_channel_stable": "เสถียร",
   "update_check_failed": "ตรวจสอบอัปเดตล้มเหลว",
   "update_checking_now": "กำลังตรวจสอบอัปเดต…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "กำลังเชื่อมต่อแหล่งอัปเดต…",
   "update_debug_channel": "ช่องอัปเดตดีบัก",
   "update_debug_channel_warning": "เวอร์ชันช่องดีบักอาจไม่เสถียร ใช้ความเสี่ยงของคุณเอง",

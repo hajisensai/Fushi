@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' show Directory;
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
@@ -46,6 +47,7 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
         kMiningAudioFormatPrefKey,
         miningAudioFormatChoiceOf,
         miningAudioFormatOf;
+import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kBangumiAccessTokenPref;
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
@@ -56,7 +58,6 @@ import 'package:fushi_engine/sync/remote_mining_target.dart'
     show RemoteMiningTarget;
 import 'package:fushi_engine/profile/profile_document.dart'
     show kProfileSettingCategoryPref;
-import 'package:fushi_engine/media/video/acquisition/video_acquisition_prefs.dart';
 import 'package:fushi_engine/media/video/video_subtitle_inherit.dart'
     show RemoteSubtitleChoiceDescriptor;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
@@ -143,7 +144,7 @@ import 'package:fushi/src/sync/host_keyed_state.dart'
         kHiddenRemoteBooksPrefKey,
         kSrsDisabledLocationsPrefKey,
         kSrsLocationKeysPrefKey;
-import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart'
+import 'package:fushi/src/media/manga/manga_online_defaults.dart'
     show
         kMangaCoverCacheDefaultMaxAgeDays,
         kMangaCoverCacheMaxDays,
@@ -156,10 +157,6 @@ import 'package:fushi_engine/ocr/manga_ocr_local_model.dart'
 import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.dart'
     show appleMusicStorefrontForCountry, normalizeAppleMusicStorefront;
 import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
-import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart';
-import 'package:fushi_engine/media/video/download/video_resource_prefs.dart';
-import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/sync/ai_relay_routes.dart'
     show kInterconnectAiRelayEnabledPref, readInterconnectAiRelayEnabled;
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
@@ -174,8 +171,7 @@ import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
     show MediaServerVersionMemory, mediaServerVersionMemory;
 import 'package:fushi_engine/ai/ai_key_rotation.dart'
     show AiKeyHealth, AiKeyHealthStore, AiKeyHealthUpdate, aiKeyHealthStore;
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
-import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/subtitle/open_subtitles_client.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
     show MossBackendPreference, VideoSubtitleSegmenterMode;
@@ -255,6 +251,7 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/ocr/screen_ocr_engine.dart';
 import 'package:fushi/src/ocr/screen_ocr_language.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/media/video/video_download_preferences.dart';
 // 类型化读（prefOf / prefOrNull）跟着仓库走：拿到 PreferencesRepository 的地方就能类型化读。
 export 'package:fushi_engine/foundation/pref_store.dart' show TypedPrefRead;
 import 'package:fushi/src/platform/host_platform.dart';
@@ -728,6 +725,9 @@ class PreferencesRepository extends ChangeNotifier
         e.key: PrefCodec.encode(e.value),
     });
   }
+
+  /// 写完偏好后通知监听者：给写成扩展、不在本类里的读写口用（`bt_site_preferences.dart`）。
+  void notifyPreferenceListeners() => notifyListeners();
 
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
   /// 此处仅短事务比较/写入，避免覆盖其它进程或用户期间的新配置。
@@ -2184,6 +2184,16 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 额外制卡按钮的提示写出牌组、笔记类型、卡型、改写字段与媒体（拍板台 pr5389b）。默认开；
+  /// 关掉后提示只写按钮名，触屏长按也不再出提示。
+  bool get popupMiningSchemeDetails =>
+      prefOf<bool>(kPopupMiningSchemeDetailsPrefKey, true);
+
+  Future<void> setPopupMiningSchemeDetails(bool value) async {
+    await setPref(kPopupMiningSchemeDetailsPrefKey, value);
+    notifyListeners();
+  }
+
   // Default OFF (smooth/animated popup scrolling). Instant (no-animation)
   // jump scrolling is an e-ink opt-in enabled only by the dedicated lookup
   // setting. getPref returns this default solely when the key was never set,
@@ -2192,6 +2202,14 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setPopupInstantScroll(bool value) async {
     await setPref('popup_instant_scroll', value);
+    notifyListeners();
+  }
+
+  /// 查词弹窗 / 查词页底部的跳转按钮排（上 / 下一个词典、词条，到顶 / 到底）。
+  bool get popupNavButtons => prefOf<bool>('popup_nav_buttons', true);
+
+  Future<void> setPopupNavButtons(bool value) async {
+    await setPref('popup_nav_buttons', value);
     notifyListeners();
   }
 
@@ -3054,42 +3072,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// qBittorrent WebUI 连接配置（地址/账密/分类，JSON；见 [QbConnectionConfig]）。
-  /// 番剧下载走外部 qb 实例，本配置为空视为功能未启用。
-  QbConnectionConfig? get qbConnectionConfig =>
-      decodeQbConnectionConfig(prefOf<String>(kQbConnectionConfigPrefKey, ''));
-
-  Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
-    await setPref(
-      kQbConnectionConfigPrefKey,
-      config == null ? '' : encodeQbConnectionConfig(config),
-    );
-    notifyListeners();
-  }
-
-  /// 多个 Torznab indexer 的设备本地配置。API key 与 endpoint 分栏保存，读取旧
-  /// Jackett/Prowlarr `?apikey=` URL 时由 codec 拆开，避免含密钥 URL 流出本机。
-  List<TorznabIndexerConfig> get videoResourceTorznabConfigs =>
-      readTorznabIndexerConfigs(
-        this,
-        onDecodeError: (Object error, StackTrace stack) =>
-            ErrorLogService.instance.log(
-              'PreferencesRepository.videoResourceTorznabConfigs.decode',
-              error,
-              stack,
-            ),
-      );
-
-  Future<void> setVideoResourceTorznabConfigs(
-    Iterable<TorznabIndexerConfig> configs,
-  ) async {
-    await setPref(
-      kVideoResourceTorznabConfigPref,
-      jsonEncode(encodeTorznabIndexerConfigs(configs)),
-    );
-    notifyListeners();
-  }
-
   /// 用户自配的 OPDS 书目服务器清单（设备本地；含 base64 密码）。
   ///
   /// 逐条容错在 [decodeOpdsServerConfigs] 里：一条记录坏掉只丢那一条，不让
@@ -3233,8 +3215,8 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 「制卡图片也模糊」：从 NSFW 作品制卡时，卡上的封面 / 页图用模糊后的副本。
-  /// 默认关：卡里存的是模糊图，以后取消也恢复不了已制的卡（拍板台 w04vrhUAaX 建议）。
+  /// 「制卡图片也模糊」：从 NSFW 作品制的卡打 `NSFW` 标签，卡面默认遮住封面 / 页图，
+  /// 点按看原图（卡里存的是原图）。默认关。
   bool get blurNsfwCardImages => prefOf<bool>('blur_nsfw_card_images', false);
 
   Future<void> setBlurNsfwCardImages(bool value) async {
@@ -3544,19 +3526,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 内置下载器的本机安装身份。第一次读取时生成并持久化，之后只读复用；旧任务据此
-  /// 判断是否仍由同一个内置实例管理，不能被另一台机器的引擎隐式接管。
-  Future<String> ensureVideoDownloadEmbeddedInstallationId() async {
-    final String existing = prefOf<String>(
-      kVideoDownloadEmbeddedInstallationIdPrefKey,
-      '',
-    );
-    if (existing.trim().isNotEmpty) return existing.trim();
-    final String created = generateVideoDownloadInstallationId();
-    await setPref(kVideoDownloadEmbeddedInstallationIdPrefKey, created);
-    return created;
-  }
-
   /// 安装统计（`updates/usage_heartbeat.dart`）：是否每天发一次心跳。关掉后反馈也不再
   /// 附带安装 id。设备本地（[SyncRepository.deviceLocalPrefKeys]）：同意只对这台设备成立。
   bool get usageStatsEnabled => prefOf<bool>('usage_stats_enabled', true);
@@ -3574,7 +3543,7 @@ class PreferencesRepository extends ChangeNotifier
   Future<String> ensureUsageStatsInstallId() async {
     final String existing = prefOf<String>('usage_stats_install_id', '');
     if (existing.trim().isNotEmpty) return existing.trim();
-    final String created = generateVideoDownloadInstallationId();
+    final String created = generateInstallationUuid();
     await setPref('usage_stats_install_id', created);
     return created;
   }
@@ -3725,9 +3694,13 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 记住每部作品上次手动转到的方向（默认关）。
-  bool get videoRememberOrientation =>
-      prefOf<bool>('video_remember_orientation', false);
+  /// 记住每部作品上次手动转到的方向（默认开）。
+  static const bool videoRememberOrientationDefault = true;
+
+  bool get videoRememberOrientation => prefOf<bool>(
+    'video_remember_orientation',
+    videoRememberOrientationDefault,
+  );
 
   Future<void> setVideoRememberOrientation(bool value) async {
     await setPref('video_remember_orientation', value);
@@ -6170,7 +6143,7 @@ class PreferencesRepository extends ChangeNotifier
   String get dictBrowseHiddenKeyPrefixesRaw =>
       prefOf<String>(dictionaryHiddenPrefixesKey, '');
 
-  /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、竖排名单、默认词典）。
+  /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、旧竖排名单、默认词典）。
   Future<void> forgetDictBrowseDictionaries(Iterable<String> names) async {
     final Set<String> gone = names.toSet();
     if (gone.isEmpty) return;
@@ -6185,14 +6158,12 @@ class PreferencesRepository extends ChangeNotifier
       );
       changed = true;
     }
-    final Set<String> vertical = dictBrowseVerticalDictionaries;
-    final int verticalBefore = vertical.length;
-    vertical.removeAll(gone);
-    if (vertical.length != verticalBefore) {
-      final List<String> sorted = vertical.toList()..sort();
+    final Set<String> vertical = _legacyVerticalDictionaries;
+    if (vertical.any(gone.contains)) {
+      final List<String> kept = vertical.difference(gone).toList()..sort();
       await setPref(
         'dict_browse_vertical_dictionaries',
-        sorted.isEmpty ? '' : jsonEncode(sorted),
+        kept.isEmpty ? '' : jsonEncode(kept),
       );
       changed = true;
     }
@@ -6260,82 +6231,56 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 「竖排词典按竖排显示」总开关：关掉时阅读区一律横排（每本词典的「竖排」不生效）。
-  bool get dictBrowseVerticalEnabled =>
-      prefOf<bool>('dict_browse_vertical_enabled', true);
+  /// 旧版用户设成竖排、而且当时真按竖排显示（总开关开着）的词典（真名）。排向现在只看词典
+  /// 声明，这份名单不再有界面，只供启动时给这些词典补竖排标记。
+  Set<String> get dictBrowseVerticalToCarryOver =>
+      prefOf<bool>('dict_browse_vertical_enabled', true)
+      ? _legacyVerticalDictionaries
+      : const <String>{};
 
-  Future<void> setDictBrowseVerticalEnabled(bool value) async {
-    await setPref('dict_browse_vertical_enabled', value);
-    notifyListeners();
+  Set<String> get _legacyVerticalDictionaries {
+    final String raw = prefOf<String>('dict_browse_vertical_dictionaries', '');
+    if (raw.isEmpty) return const <String>{};
+    try {
+      if (jsonDecode(raw) case final List<Object?> names) {
+        return names.whereType<String>().toSet();
+      }
+    } on FormatException catch (e, stack) {
+      ErrorLogService.instance.log(
+        'PreferencesRepository.legacyVerticalDictionaries',
+        e,
+        stack,
+      );
+    }
+    return const <String>{};
   }
 
-  /// 记住上次的匹配方式：前方一致（默认）/ 完全一致。按枚举名落盘（`prefix` / `exact`）；
-  /// 后方 / 部分一致属第 3 批，现在不记，认不出的值按前方一致。
+  /// 记住上次的匹配方式（默认前方一致）。按枚举名落盘，认不出的值按前方一致。
   HeadwordMatch get dictBrowseMatchMode {
     final String raw = prefOf<String>(
       'dict_browse_match_mode',
       HeadwordMatch.prefix.name,
     );
-    return raw == HeadwordMatch.exact.name
-        ? HeadwordMatch.exact
-        : HeadwordMatch.prefix;
+    return HeadwordMatch.values.asNameMap()[raw] ?? HeadwordMatch.prefix;
   }
 
   Future<void> setDictBrowseMatchMode(HeadwordMatch mode) async {
-    await setPref(
-      'dict_browse_match_mode',
-      mode == HeadwordMatch.exact
-          ? HeadwordMatch.exact.name
-          : HeadwordMatch.prefix.name,
-    );
+    await setPref('dict_browse_match_mode', mode.name);
   }
 
   /// 阅读区字号倍数（工具栏「Aa」，独立于查词弹窗字号），0.7–2.0。
-  double get dictBrowseFontScale =>
-      prefOf<double>('dict_browse_font_scale', 1.0).clamp(0.7, 2.0);
+  static const double dictBrowseFontScaleMin = 0.7;
+  static const double dictBrowseFontScaleMax = 2.0;
+
+  double get dictBrowseFontScale => prefOf<double>(
+    'dict_browse_font_scale',
+    1.0,
+  ).clamp(dictBrowseFontScaleMin, dictBrowseFontScaleMax);
 
   Future<void> setDictBrowseFontScale(double scale) async {
-    await setPref('dict_browse_font_scale', scale.clamp(0.7, 2.0));
-    notifyListeners();
-  }
-
-  /// 按竖排显示的词典（真名）。每本词典的「竖排」是用户设置（spec §6.3 不做自动探测）；
-  /// spec 待决 D12 建议的 `DictionaryMetadata` 新列要改数据库，随书签 / 历史那次 schema
-  /// 升级再搬，搬时从这里迁过去。
-  Set<String> get dictBrowseVerticalDictionaries {
-    final String raw = prefOf<String>('dict_browse_vertical_dictionaries', '');
-    if (raw.isEmpty) return <String>{};
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is List) {
-        return <String>{
-          for (final Object? v in decoded)
-            if (v is String && v.isNotEmpty) v,
-        };
-      }
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'PreferencesRepository.dictBrowseVerticalDictionaries.decode',
-        e,
-        stack,
-      );
-    }
-    return <String>{};
-  }
-
-  bool dictBrowseVerticalOf(String dictionaryName) =>
-      dictBrowseVerticalDictionaries.contains(dictionaryName);
-
-  Future<void> setDictBrowseVertical(String dictionaryName, bool value) async {
-    final Set<String> names = dictBrowseVerticalDictionaries;
-    final bool changed = value
-        ? names.add(dictionaryName)
-        : names.remove(dictionaryName);
-    if (!changed) return;
-    final List<String> sorted = names.toList()..sort();
     await setPref(
-      'dict_browse_vertical_dictionaries',
-      sorted.isEmpty ? '' : jsonEncode(sorted),
+      'dict_browse_font_scale',
+      scale.clamp(dictBrowseFontScaleMin, dictBrowseFontScaleMax),
     );
     notifyListeners();
   }
@@ -7231,6 +7176,15 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setMusicPlayOpensPlayer(bool value) async {
     await set(kMusicPlayOpensPlayerPref, value);
+    notifyListeners();
+  }
+
+  /// 本地歌单列表的排序（默认按名称）；手动次序本身在 `music_playlists.sort_order`。
+  MusicPlaylistSort get musicPlaylistSort =>
+      MusicPlaylistSort.fromWire(get(kMusicPlaylistSortPref));
+
+  Future<void> setMusicPlaylistSort(MusicPlaylistSort value) async {
+    await set(kMusicPlaylistSortPref, value.wire);
     notifyListeners();
   }
 
@@ -8801,10 +8755,10 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 漫画「在线目录」站点根 URL（O1：mokuro.moe 目录源；`MokuroMoeClient` 消费，
-  /// 空串/尾斜杠由 client 侧 `normalizeMokuroMoeBaseUrl` 归一回默认站点）。
+  /// 漫画「在线目录」站点根 URL（`MokuroMoeClient` 消费）。空串 = 默认站点，由 client 侧
+  /// `normalizeMokuroMoeBaseUrl` 归一；默认地址不写在公共代码里（iOS 不带目录源）。
   String get mangaOnlineCatalogBaseUrl =>
-      prefOf<String>('manga_online_catalog_base_url', 'https://mokuro.moe');
+      prefOf<String>('manga_online_catalog_base_url', '');
 
   Future<void> setMangaOnlineCatalogBaseUrl(String value) async {
     await setPref('manga_online_catalog_base_url', value);
@@ -9066,20 +9020,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 用户自己添加的 BT 站（资源搜索 / 订阅 / 发现页的 torrent 来源；设备本地，
-  /// 地址可能带站点 passkey 故按凭据处理）。编码在引擎 `bt_site_config.dart`，
-  /// 与无头服务端同一份。坏 JSON 记错误日志、按空表处理。
-  List<BtSiteConfig> get btSites => readBtSiteConfigs(
-    this,
-    onDecodeError: (Object error, StackTrace stack) => ErrorLogService.instance
-        .log('PreferencesRepository.btSites.decode', error, stack),
-  );
-
-  Future<void> setBtSites(Iterable<BtSiteConfig> sites) async {
-    await writeBtSiteConfigs(this, sites);
-    notifyListeners();
-  }
-
   /// 新下载任务默认交给哪台设备执行：空 = 本机；否则是已配对互联 host 的地址
   /// （`FushiClientUrl.url`），任务经 `/api/downloads` 投过去、下到 host 自己的
   /// 库里。手动添加任务 / 发现页 / 资源搜索页共用这一个默认值（各自仍可当次改）。
@@ -9212,6 +9152,13 @@ class PreferencesRepository extends ChangeNotifier
   /// 后台静默刷新的产物，不驱动 UI 重建，避免无谓 rebuild。
   Future<void> setUpdateCheckCache(UpdateCheckCacheEntry entry) =>
       setPref(updateCheckCachePrefKey, entry.encode());
+
+  /// 各更新通道已接受过的最新签名时刻（JSON，防止镜像重放旧清单，BUG-6456）。
+  String get updateManifestSignedAt =>
+      prefOf<String>('update_manifest_signed_at', '');
+
+  Future<void> setUpdateManifestSignedAt(String value) =>
+      setPref('update_manifest_signed_at', value);
 
   // ── anki deck/model selection ────────────────────────────────────────
 

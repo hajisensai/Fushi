@@ -816,6 +816,9 @@ class _AdvancedMiningDialogState extends State<AdvancedMiningDialog> {
 
   String _audioSummary() {
     if (_c.omitAudio) return t.popup_advanced_mining_audio_none;
+    if (!(_c.audioSection?.adjustable ?? true)) {
+      return t.popup_advanced_mining_audio_follow;
+    }
     if (!_c.audioLoaded) return '…';
     final AdvancedMiningAudioWindow? w = _c.audioWindow;
     if (w == null) return t.popup_advanced_mining_audio_unavailable;

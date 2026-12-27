@@ -13,6 +13,7 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show
         isYoutubeUrl,
+        pickYoutubeStillVideoUrl,
         resolveYoutubeAudioStream,
         youtubeVideoIdOrNull,
         YoutubeAudioStream,
@@ -364,6 +365,21 @@ class UrlStreamVideoClient
     _youtubeVariants = fetched;
     _youtubeVariantsTargetHeight = playbackTargetHeight;
     return fetched;
+  }
+
+  /// 制卡**静帧**（字幕开头截图、动图失败降级的单帧）该从哪条流抽：起播那份画质档里按
+  /// 截图长边上限 [maxLongEdge] 挑（[pickYoutubeStillVideoUrl]）。[miningVideoUrl] 是给
+  /// 动图 / 音频用的 ≤360p 低清流，静帧从它抽就让「图片清晰度」失效（反馈 V3wN-M6hXm）。
+  ///
+  /// 档位在调用当下选定（换集后不串），返回的取法真要抽帧时才把直链换成中继地址
+  /// （BUG-2507）。不是 YouTube 分离流时返回 null（静帧照旧从制卡源抽）。
+  Future<String?> Function()? miningStillSource({required int maxLongEdge}) {
+    final String? still = pickYoutubeStillVideoUrl(
+      _youtubeVariants,
+      maxLongEdge: maxLongEdge,
+    );
+    if (still == null) return null;
+    return () => _youtubeStreamRelay(still, httpHeaderFields);
   }
 
   /// BUG-2507：googlevideo 直链交给播放内核前换成本地有界分块中继地址（默认

@@ -5,7 +5,8 @@
 /// （`modes/<样式>/`），在 `lyric_visualizer_registry.dart` 登记。样式只读这里的契约，不
 /// 自己再扫歌词、不自己读偏好。
 ///
-/// 纯观赏：全屏动画里不点词查词（用户 2026-11-22 拍板），点一下退出回原布局。
+/// 点字查词由样式自己接（[LyricVisualizerContext.onLookup]，目前只有「群唱」，2026-12-24 群反馈
+/// 改口）；其余样式仍是纯观赏，单击只唤出宿主的控制条。
 library;
 
 import 'dart:math' as math;
@@ -582,6 +583,27 @@ class LyricVisualizerIllustration {
   final double aspect;
 }
 
+/// 歌词动画里点中的一个字（查词用）。
+@immutable
+class LyricVisualizerTextHit {
+  const LyricVisualizerTextHit({
+    required this.timelineIndex,
+    required this.text,
+    required this.charIndex,
+    required this.globalRect,
+  });
+
+  /// [LyricTimeline.lines] 下标。
+  final int timelineIndex;
+
+  /// 整句与被点的字在其中的 UTF-16 下标。
+  final String text;
+  final int charIndex;
+
+  /// 被点的字的全局矩形（查词弹窗锚点）。
+  final Rect globalRect;
+}
+
 /// 宿主交给样式的全部输入（folia 的 `VisualizerSharedProps`）。时间不在这里：样式用
 /// [LyricVisualizerFrame]（`lyric_visualizer_frame.dart`）逐帧读 [clock]。
 @immutable
@@ -611,6 +633,8 @@ class LyricVisualizerContext {
     this.lockedIllustrations = const <int>{},
     this.agentImages = const <int, ImageProvider>{},
     this.onOpenIllustration,
+    this.onOpenPicture,
+    this.onLookup,
   });
 
   final LyricTimeline timeline;
@@ -677,6 +701,12 @@ class LyricVisualizerContext {
 
   /// 点插画看大图（参数是插画 id）；null = 不可点。
   final ValueChanged<int>? onOpenIllustration;
+
+  /// 点画面里的小图（头像）看大图，参数是大图内容；null = 不可点。
+  final ValueChanged<Widget>? onOpenPicture;
+
+  /// 点字查词；null = 不可点。目前只有「群唱」把文字排成能逐字点的样子。
+  final ValueChanged<LyricVisualizerTextHit>? onLookup;
 
   /// 当前帧的歌词显示时间（毫秒）。
   int displayTimeMs() => clock.position.inMilliseconds + offsetMs;
@@ -753,6 +783,8 @@ class LyricVisualizerContext {
     Set<int>? lockedIllustrations,
     Map<int, ImageProvider>? agentImages,
     ValueChanged<int>? onOpenIllustration,
+    ValueChanged<Widget>? onOpenPicture,
+    ValueChanged<LyricVisualizerTextHit>? onLookup,
     bool clearTheme = false,
     bool clearAudio = false,
   }) => LyricVisualizerContext(
@@ -780,6 +812,8 @@ class LyricVisualizerContext {
     lockedIllustrations: lockedIllustrations ?? this.lockedIllustrations,
     agentImages: agentImages ?? this.agentImages,
     onOpenIllustration: onOpenIllustration ?? this.onOpenIllustration,
+    onOpenPicture: onOpenPicture ?? this.onOpenPicture,
+    onLookup: onLookup ?? this.onLookup,
   );
 
   /// 值相等：时间线 / 运行时 / 时钟 / 音频按同一对象比（它们本身就是按首缓存的），其余按值。
@@ -810,7 +844,9 @@ class LyricVisualizerContext {
       identical(other.illustrations, illustrations) &&
       setEquals(other.lockedIllustrations, lockedIllustrations) &&
       identical(other.agentImages, agentImages) &&
-      other.onOpenIllustration == onOpenIllustration;
+      other.onOpenIllustration == onOpenIllustration &&
+      other.onOpenPicture == onOpenPicture &&
+      other.onLookup == onLookup;
 
   @override
   int get hashCode => Object.hash(

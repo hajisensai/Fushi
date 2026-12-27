@@ -2,11 +2,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/downloads/download_task_browser.dart'
+import 'package:fushi/src/media/download_tasks/download_task_browser.dart'
     show downloadGroupProgress;
-import 'package:fushi/src/media/downloads/download_task_card.dart'
+import 'package:fushi/src/media/download_tasks/download_task_card.dart'
     show DownloadTaskTone;
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/media/downloads/video_download_job_display.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart'
     show videoDownloadJobTaskEntry;

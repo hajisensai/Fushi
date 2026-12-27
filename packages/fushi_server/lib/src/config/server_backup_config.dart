@@ -13,6 +13,7 @@
 library;
 
 import 'package:fushi_cli/cli_output.dart' show tr;
+import 'package:fushi_server/src/config/yaml_scalars.dart';
 
 /// 自动备份间隔（名字与 app `AutoBackupInterval` 一致）。
 enum ServerBackupInterval {
@@ -59,11 +60,11 @@ class ServerBackupConfig {
   factory ServerBackupConfig.fromYaml(Object? raw) {
     if (raw is! Map) return const ServerBackupConfig();
     const ServerBackupConfig d = ServerBackupConfig();
-    final Object? docs = raw['documents'];
     return ServerBackupConfig(
       interval: ServerBackupInterval.tryParse(raw['interval']) ?? d.interval,
       minuteOfDay: parseTime(raw['time']) ?? d.minuteOfDay,
-      includeDocuments: docs == true || '$docs'.toLowerCase() == 'true',
+      includeDocuments:
+          yamlBool(raw['documents'], 'backup.documents') ?? d.includeDocuments,
       maxTotalGb: parseMaxTotalGb(raw['max_total_gb']) ?? d.maxTotalGb,
     );
   }

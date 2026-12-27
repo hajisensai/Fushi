@@ -11,7 +11,7 @@ import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/media/music/server/music_server_download_index.dart';
 import 'package:fushi/src/media/music/server/music_server_downloads.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
-import 'package:fushi/src/media/video/online/anime_episode_downloader.dart'
+import 'package:fushi/src/media/video/anime_episode_downloader.dart'
     show animeDownloadLogText;
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi_core/fushi_core.dart';

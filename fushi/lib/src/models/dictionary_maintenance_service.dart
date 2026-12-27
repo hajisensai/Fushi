@@ -96,6 +96,31 @@ class DictionaryMaintenanceService {
   /// 还停在旧格式、可以升级的词典本数（词典页据此显示升级入口；0 = 不显示）。
   final ValueNotifier<int> dictFormatUpgradePending = ValueNotifier<int>(0);
 
+  /// 旧版用户逐本设的「竖排」接续成词典自己的竖排标记：源文件导入后不保留，存量词典补不出
+  /// `settings.ini` 的声明，不接续它们升级后就一律横排、又没有设置可改。标记只表示「可能竖排」，
+  /// 每一页仍按正文自己的排向呈现，所以给横排词典标上也不会硬转竖排。
+  ///
+  /// 在引擎装载词典之前调（原生侧打开词典时读一次标记）。名单原样留着、每次启动核对：换
+  /// Profile、恢复备份、重导词典之后照样接得上；写不了的记日志，下次启动再写。
+  Future<void> carryOverVerticalDictionaries() async {
+    final Set<String> names = _prefs.dictBrowseVerticalToCarryOver;
+    if (names.isEmpty) return;
+    for (final Dictionary d in _dictRepo.dictionaries) {
+      if (!names.contains(d.name)) continue;
+      try {
+        await FushiDicts.declareVertical(
+          path.join(_resourceDirectory.path, d.name),
+        );
+      } on FileSystemException catch (e, stack) {
+        ErrorLogService.instance.log(
+          'DictionaryMaintenanceService.carryOverVertical',
+          e,
+          stack,
+        );
+      }
+    }
+  }
+
   /// 启动期（首帧之后）的词典维护：先检查存量词典的磁盘格式（有待升级的问用户），再
   /// 补写 redirect 标记、补写 styles.css 的「已内联样式表」标记，最后补建翻阅键表。串行：
   /// 都逐本读词典，并发只会互相抢 IO；升级在前，后几步读到的就是升级后的记录文件。只挂在

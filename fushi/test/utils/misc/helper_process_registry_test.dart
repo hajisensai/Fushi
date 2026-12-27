@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 
+import '../../helpers/host_commands.dart';
+
 /// BUG-1708 第二面：app 为更新主动退出后，它拉起的 ffmpeg 还活着并锁住
 /// `<安装目录>\ffmpeg.exe`，Inno 复制到该文件时 `DeleteFile failed; code 5`，
 /// 重试三次后**整包回滚**（用户现场日志 2026-08-18 12:12）。
@@ -19,16 +21,8 @@ void main() {
 
     /// 一个会一直跑下去的子进程，模拟正在转码的 ffmpeg。
     Future<Process> startLongRunning() {
-      if (Platform.isWindows) {
-        return registry.start('cmd.exe', <String>[
-          '/c',
-          'ping',
-          '-n',
-          '600',
-          '127.0.0.1',
-        ]);
-      }
-      return registry.start('sleep', <String>['600']);
+      final HostCommand c = longRunningCommand();
+      return registry.start(c.program, c.args);
     }
 
     test('登记的进程会被终止并等到真正退出', () async {
@@ -46,9 +40,8 @@ void main() {
     });
 
     test('进程自然退出后自动注销，不会累积僵尸条目', () async {
-      final Process process = Platform.isWindows
-          ? await registry.start('cmd.exe', <String>['/c', 'exit', '0'])
-          : await registry.start('true', const <String>[]);
+      final HostCommand c = succeedingCommand;
+      final Process process = await registry.start(c.program, c.args);
       await process.exitCode;
       // 注销发生在 exitCode 的 then 回调里，让出一轮事件循环。
       await Future<void>.delayed(Duration.zero);

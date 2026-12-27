@@ -23,6 +23,9 @@ import 'package:test/test.dart';
 
 const int _probeBytes = 64 << 20;
 
+/// 泄漏的兜底：isolate 退出这么久内存还没归还就判失败（正常是毫秒级）。
+const Duration _releaseLimit = Duration(seconds: 10);
+
 /// Windows `MEMORY_BASIC_INFORMATION`（x64 布局，Dart Struct 自动补齐对齐）。
 final class _MemoryBasicInformation extends Struct {
   external Pointer<Void> baseAddress;
@@ -125,11 +128,17 @@ void main() {
       await exit.first;
       await replies.cancel();
 
-      expect(
-        _isMapped(address),
-        isFalse,
-        reason: 'NativeScratch block must be freed when its isolate exits',
-      );
+      // onExit 的消息在 isolate 关闭途中发出，NativeFinalizer 随后才跑：机器忙时收到
+      // 通知那一刻块可能还在。等的是「归还」这件事本身；真泄漏的块永远等不到，照样红。
+      final Stopwatch waited = Stopwatch()..start();
+      while (_isMapped(address)) {
+        if (waited.elapsed > _releaseLimit) {
+          throw TestFailure(
+            'NativeScratch block must be freed when its isolate exits',
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
     },
     testOn: 'windows || linux',
   );

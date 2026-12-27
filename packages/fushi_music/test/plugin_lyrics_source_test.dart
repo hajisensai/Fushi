@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -48,7 +49,7 @@ void main() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
 
-  MusicPluginManager newManager() => MusicPluginManager(
+  LocalMusicPluginManager newManager() => LocalMusicPluginManager(
     ensureWritable: (String _) {},
     rootDir: root,
     vaultKey: testVaultKey,
@@ -59,7 +60,7 @@ void main() {
   );
 
   Future<void> install(
-    MusicPluginManager m, {
+    LocalMusicPluginManager m, {
     List<String> caps = const <String>['lyricsSearch', 'lyricsFetch'],
   }) async {
     final Uint8List zip = buildPlugin(
@@ -71,7 +72,7 @@ void main() {
   }
 
   test('lyricsSearch：清洗候选、丢弃坏项、最多 20 条；lyricsFetch 回传 ref', () async {
-    final MusicPluginManager m = newManager();
+    final LocalMusicPluginManager m = newManager();
     await install(m);
     final MusicPluginSource src = m.source('moe.test.fake');
     final List<MusicPluginLyricsCandidate> c = await src.lyricsSearch(
@@ -101,7 +102,7 @@ void main() {
   });
 
   test('空结果 / null / 空文本当没有；插件抛错照常抛', () async {
-    final MusicPluginManager m = newManager();
+    final LocalMusicPluginManager m = newManager();
     await install(m);
     final MusicPluginSource src = m.source('moe.test.fake');
     expect(await src.lyricsSearch('none'), isEmpty);
@@ -115,7 +116,7 @@ void main() {
   });
 
   test('纯歌词插件不是音乐来源；有 search 的插件两者都是', () async {
-    final MusicPluginManager m = newManager();
+    final LocalMusicPluginManager m = newManager();
     await install(m);
     InstalledMusicPlugin p = (await m.list()).single;
     expect(p.isLyricsSource, isTrue);
@@ -138,7 +139,7 @@ void main() {
   });
 
   test('只声明一个歌词来源能力拒装（需要重建后的原生库）', () async {
-    final MusicPluginManager m = newManager();
+    final LocalMusicPluginManager m = newManager();
     final Uint8List zip = buildPlugin(
       manifest(
         caps: const <String>['lyricsSearch'],

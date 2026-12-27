@@ -1,7 +1,7 @@
 // 发布载荷形态（batch6 N5）：持久值编解码、整理计划认形态、旧计划认形态、并列作品行判据。
 import 'package:fushi_core/fushi_core.dart' show VideoDownloadJobFileRow;
 import 'package:fushi_engine/media/video/download/release_payload.dart';
-import 'package:fushi_engine/media/video/download/video_download_disc_payload.dart'
+import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart'
     show DownloadDiscFormat;
 import 'package:fushi_engine/media/video/download/video_download_organizer.dart';
 import 'package:test/test.dart';

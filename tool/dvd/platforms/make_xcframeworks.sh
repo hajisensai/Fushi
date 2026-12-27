@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Assemble libdvd{css,read,nav}.xcframework from build_cross.sh prefixes, the
+# Assemble libdvd{css,read,nav}.xcframework (iOS: no libdvdcss)
+# from build_cross.sh prefixes, the
 # same shape as FFmpegKitNext's libav*.xcframework (the app embeds them next to
 # each other; libavformat and Mpv load them as @rpath/<lib>.framework/<lib>).
 #
@@ -15,7 +16,9 @@ OUT="${3:?usage}"
 mkdir -p "${OUT}"
 OUT="$(cd "${OUT}" && pwd)"
 
-for name in libdvdcss libdvdread libdvdnav; do
+names=(libdvdread libdvdnav)
+[ "${PLATFORM}" = ios ] || names+=(libdvdcss)
+for name in "${names[@]}"; do
   rm -rf "${OUT}/${name}.xcframework"
   case "${PLATFORM}" in
     ios)

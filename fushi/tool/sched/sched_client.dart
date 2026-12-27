@@ -141,6 +141,7 @@ class SchedJobRequest {
     this.nodes,
     this.light = false,
     required this.worktreeExclusive,
+    this.localCopies = false,
     this.runKey,
     this.waitMax,
     this.maxRun,
@@ -170,6 +171,12 @@ class SchedJobRequest {
   final Set<String>? nodes;
   final bool light;
   final bool worktreeExclusive;
+
+  /// Its local batches need not run in the worktree: any that finds it taken
+  /// runs in a checkout of its own (sched_local_checkouts.dart), so the
+  /// scheduler need not keep them apart ([worktreeExclusive]) -- one of
+  /// kSchedLocalCopiesGeneration or later is not asked to.
+  final bool localCopies;
   final String? runKey;
   final Duration? waitMax;
 
@@ -461,8 +468,9 @@ abstract class SchedClient {
   Future<SchedStatus> status();
 
   /// For each of [request]'s works, the other machines that could run it
-  /// at all (sched_policy.dart schedRemoteCandidates); empty sets when the
-  /// scheduler is off.
+  /// at all (sched_policy.dart schedRemoteCandidates); of native work, the
+  /// cloud machine that would start it now, answered at once. Empty sets when
+  /// the scheduler is off.
   Future<List<Set<String>>> placeable(SchedPlaceableRequest request);
 
   /// Closes the session (cancels whatever is left).
@@ -529,6 +537,7 @@ Future<SchedClient> _connect({
       toolDir: toolDir,
       environment: env,
       distConfig: distConfig,
+      cloudProviders: schedCloudProviders(purpose),
       log: log,
     ),
   );
@@ -623,7 +632,11 @@ Future<SchedClient?> schedDelegateExisting(Directory heavyDir) async {
     Directory('${heavyDir.path}/sched'),
   );
   if (ep == null) return null;
-  return (await _helloDelegate(ep, null)).client;
+  return (await _helloDelegate(
+    ep,
+    null,
+    const <SchedCloudProvider>{},
+  )).hello.client;
 }
 
 /// Whether [r] may run on another machine: it has a snapshot to send and
@@ -690,6 +703,7 @@ class SchedDelegateLink {
     required this.toolDir,
     required this.environment,
     required this.distConfig,
+    this.cloudProviders = const <SchedCloudProvider>{},
     this.log,
     SchedReleased? Function(String toolDir)? released,
     SchedEnsureReleasedFn? ensureReleased,
@@ -705,6 +719,10 @@ class SchedDelegateLink {
   final String? toolDir;
   final Map<String, String> environment;
   final String? distConfig;
+
+  /// The cloud machines this client's jobs may go to (its own purpose names
+  /// them, schedCloudProviders): the shared daemon is told.
+  final Set<SchedCloudProvider> cloudProviders;
   final void Function(String line)? log;
   final SchedReleased? Function(String toolDir) _released;
   final SchedEnsureReleasedFn _ensureReleased;
@@ -767,16 +785,45 @@ class SchedDelegateLink {
     if (ep == null) {
       return (client: null, generation: null, why: 'no shared scheduler runs');
     }
-    return _helloDelegate(ep, distConfig);
+    // An older daemon knows fewer of them: the latest one it may not know is
+    // left out until it understands. The plain purpose is known to all.
+    final List<SchedCloudProvider> named = <SchedCloudProvider>[
+      for (final SchedCloudProvider p in SchedCloudProvider.values)
+        if (cloudProviders.contains(p)) p,
+    ];
+    while (named.isNotEmpty) {
+      final ({SchedDelegateHello hello, bool understood}) r =
+          await _helloDelegate(ep, distConfig, named.toSet());
+      if (r.understood) return r.hello;
+      final SchedCloudProvider unknown = named.removeLast();
+      log?.call(
+        'sched: the shared scheduler (generation ${r.hello.generation}) is '
+        'older than delegated jobs on ${unknown.prefix}-N: these '
+        'get none',
+      );
+    }
+    return (await _helloDelegate(
+      ep,
+      distConfig,
+      const <SchedCloudProvider>{},
+    )).hello;
   }
 }
 
 /// A delegate hello to [ep] (kSchedDelegatePurpose): accepted whatever this
 /// client's generation when the daemon speaks kSchedDelegateProtocol.
-Future<SchedDelegateHello> _helloDelegate(
+/// `understood` is false when the daemon answered, but not as to a delegating
+/// client: one before generation 70 does not know the purpose with a cloud
+/// provider ([providers]) behind it, one of 70 only with Claude.
+Future<({SchedDelegateHello hello, bool understood})> _helloDelegate(
   SchedEndpoint ep,
   String? distConfig,
+  Set<SchedCloudProvider> providers,
 ) async {
+  ({SchedDelegateHello hello, bool understood}) answer(
+    SchedDelegateHello hello, {
+    bool understood = true,
+  }) => (hello: hello, understood: understood);
   final Socket socket;
   try {
     socket = await Socket.connect(
@@ -785,11 +832,11 @@ Future<SchedDelegateHello> _helloDelegate(
       timeout: const Duration(seconds: 3),
     );
   } on Object catch (e) {
-    return (
+    return answer((
       client: null,
       generation: null,
       why: 'the shared scheduler does not answer on port ${ep.port}: $e',
-    );
+    ));
   }
   final SchedWire wire = SchedWire(socket);
   final _Router router = _Router(wire);
@@ -799,7 +846,7 @@ Future<SchedDelegateHello> _helloDelegate(
       'generation': kSchedGeneration,
       'token': ep.token,
       'pid': pid,
-      'purpose': kSchedDelegatePurpose,
+      'purpose': schedPurposeWith(kSchedDelegatePurpose, providers),
       'distConfig': distConfig,
       'delegate': kSchedDelegateProtocol,
     }),
@@ -816,28 +863,29 @@ Future<SchedDelegateHello> _helloDelegate(
       wire,
       '${first['session']}',
       first['pid'] as int? ?? ep.pid,
+      generation: generation ?? 0,
     );
     router.onMessage = client._onMessage;
-    return (client: client, generation: generation, why: null);
+    return answer((client: client, generation: generation, why: null));
   }
   await wire.close();
   if (first == null) {
-    return (
+    return answer((
       client: null,
       generation: null,
       why: 'the shared scheduler did not answer hello',
-    );
+    ));
   }
   if (first['why'] == 'retiring') {
     // On its way out (it drops its endpoint): as good as none running, so
     // the released one is started (SchedDelegateLink._open).
-    return (
+    return answer((
       client: null,
       generation: null,
       why: 'the shared scheduler (pid ${ep.pid}) is retiring',
-    );
+    ));
   }
-  return (
+  return answer((
     client: null,
     generation: generation,
     why:
@@ -845,7 +893,7 @@ Future<SchedDelegateHello> _helloDelegate(
         'no delegated job from this checkout (delegate protocol '
         '$kSchedDelegateProtocol): '
         '${first['t'] == 'welcome' ? 'it does not speak the delegate protocol' : first['why']}',
-  );
+  ), understood: first.containsKey('delegate'));
 }
 
 /// What a hello came to: a [client], or why not.
@@ -986,13 +1034,21 @@ class _PendingLease {
 }
 
 class _DaemonClient implements SchedClient {
-  _DaemonClient(this._wire, this.session, this.daemonPid) {
+  _DaemonClient(
+    this._wire,
+    this.session,
+    this.daemonPid, {
+    this.generation = kSchedGeneration,
+  }) {
     unawaited(_wire.closed.then((Object? e) => _lost(e)));
   }
 
   final SchedWire _wire;
   final String session;
   final int daemonPid;
+
+  /// The daemon's: another than this client's only over the delegate wire.
+  final int generation;
   int _seq = 0;
   bool _closed = false;
   final Map<String, _PendingLease> _leases = <String, _PendingLease>{};
@@ -1059,7 +1115,7 @@ class _DaemonClient implements SchedClient {
         label: r.label,
         cwd: r.cwd,
         worktreeRoot: r.worktreeRoot,
-        units: r.units,
+        units: schedUnitsKnownTo(r.units, generation),
         work: r.work,
         localBookMb: r.localBookMb,
         localBookMeasured: r.localBookMeasured,
@@ -1070,7 +1126,9 @@ class _DaemonClient implements SchedClient {
         prepareKey: r.prepareKey,
         nodes: r.nodes,
         light: r.light,
-        worktreeExclusive: r.worktreeExclusive,
+        worktreeExclusive:
+            r.worktreeExclusive &&
+            !(r.localCopies && generation >= kSchedLocalCopiesGeneration),
         runKey: r.runKey,
         waitMax: r.waitMax,
         maxRun: r.maxRun,
@@ -1441,7 +1499,11 @@ class _DaemonJob implements SchedJobHandle {
         'id': id,
         'seq': _moreSent,
         'units': <Map<String, Object?>>[
-          for (final SchedUnit u in units) schedUnitToJson(u),
+          for (final SchedUnit u in schedUnitsKnownTo(
+            units,
+            _client.generation,
+          ))
+            schedUnitToJson(u),
         ],
         'avoid': <String, String>{
           for (final MapEntry<int, String> e in avoid.entries)
@@ -1483,6 +1545,10 @@ class _PrivateScopeClient implements SchedClient {
   @override
   SchedJobHandle submit(SchedJobRequest r) {
     if (!schedJobMayGoElsewhere(r)) return _own.submit(r);
+    // The released scheduler need not know these kinds yet.
+    if (r.kind == SchedJobKind.native || r.kind == SchedJobKind.guest) {
+      return _own.submit(schedJobHereOnly(r));
+    }
     return _DeferredJob(
       'd${++_seq}',
       _link.link().then((SchedDelegateHello h) {
@@ -1516,7 +1582,12 @@ class _PrivateScopeClient implements SchedClient {
 
   @override
   Future<List<Set<String>>> placeable(SchedPlaceableRequest r) async {
-    final SchedClient? shared = (await _link.link()).client;
+    // Native work starts here at once: it does not wait for a session with
+    // the shared daemon, which may have to be started and, released earlier,
+    // may not know the kind.
+    final SchedClient? shared = r.kind == SchedJobKind.native
+        ? null
+        : (await _link.link()).client;
     if (shared == null) {
       return <Set<String>>[for (final SchedWork _ in r.works) <String>{}];
     }

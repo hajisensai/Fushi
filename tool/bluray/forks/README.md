@@ -1,3 +1,13 @@
+# Android 的 libbluray 补丁（BUG-6483，2026-12-25，**未推送、未构建、未 vendor**）
+
+libbluray 1.5.0 的 `meta_parse()` 读完盘的元数据就调 `xmlCleanupParser()`，把进程里 libxml2 的全局锁
+一起销毁。补丁在 `tool/bluray/libbluray/patches/`，`bash tool/bluray/forks/apply.sh android <检出目录>`
+（`fushi/rdisc` 头即可，已带的改动会跳过）把它复制到 fork 的 `buildscripts/libbluray-patches/`，并让
+`include/download-deps.sh` 在解包后就打上（`libmpv-android-libbluray.patch`，对 `fushi/rdisc` 头实测可应用）。
+不走 fork 的 `patch.sh`：它在 `deps/<库>` 里 `git reset --hard` / `git apply`，而 libbluray 是解包的
+tarball、不是 git 仓库，两条命令都会作用到外层检出上。Darwin 用 `-Dlibxml2=disabled` 编 libbluray，不需要。
+重编并 vendor 之后从 `tool/ffmpeg-unified/vendored_patch_lag.json` 删掉 `libbluray.android`。
+
 # 音频 CD：第 6 个 mpv 补丁 `cdda-seek-sector-offset.patch`（`cdda1`，2026-10-25）
 
 ## 补丁说明

@@ -20,6 +20,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -76,8 +77,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show DictionaryPopupWebView, DictionaryPopupWebViewState;
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
-import 'package:fushi/src/pages/implementations/browse_page.dart'
-    show BrowseTab;
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show HomePage, homeActiveTabs;
 import 'package:fushi/src/pages/implementations/home_widget_grid.dart'

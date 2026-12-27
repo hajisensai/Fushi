@@ -257,7 +257,7 @@ void main() {
   });
 
   test('every root back entry asks the lookup menu first', () {
-    final String main = File('lib/main.dart').readAsStringSync();
+    final String main = File('lib/app_main.dart').readAsStringSync();
     final int install = main.indexOf(
       'LookupOverlayNavigator.installSystemBackInterceptor();',
     );

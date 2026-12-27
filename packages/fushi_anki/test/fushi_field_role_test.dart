@@ -185,6 +185,7 @@ void main() {
       '{document-title}',
       '{source-link}',
       '{clip-timestamp}',
+      '{subtitle-timings}',
       '{card-image}',
       '{card-video}',
       '{book-cover}',

@@ -13,7 +13,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/remote_series_overlay.dart'
     show VirtualCollectionRegistry;
 import 'package:fushi_engine/media/external_provider.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';

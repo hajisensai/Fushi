@@ -4,7 +4,10 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:ffi/ffi.dart';
+import 'package:fushi/src/restricted/disc_decryption_feature.dart'
+    show BlurayMenuAacsState;
 import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_stream_decryption.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_ffi_view/native_library.dart';
@@ -111,23 +114,6 @@ final class _FfiBlurayAacsModule implements BlurayAacsModule {
       calloc.free(id);
     }
   }
-}
-
-/// How an opened disc menu will satisfy libbluray's AACS requirement.
-enum BlurayMenuAacsState {
-  /// No `AACS/Unit_Key_RO.inf`: libbluray never loads libaacs.
-  notProtected,
-
-  /// The module holds this disc's VUK; menus and titles decrypt natively and
-  /// the same KEYDB entry lets the shared FFmpeg backend extract titles.
-  keyed,
-
-  /// AACS metadata remains but every stream is already clear.
-  clear,
-
-  /// No bundled module on this platform; the system's libaacs (if any)
-  /// decides, and a failure surfaces as a native open error.
-  unmanaged,
 }
 
 typedef BlurayAacsConfigurationLoader =

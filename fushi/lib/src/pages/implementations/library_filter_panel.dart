@@ -27,6 +27,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     hide FushiSpringCurve;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
@@ -929,14 +930,18 @@ class LibraryActiveFilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final VoidCallback? tap = onTap;
-    return FushiTagChip(
-      label: label,
-      selected: true,
-      // 以 chip 自己为触发控件派发：宽窗筛选面板锚在这枚 chip 下方。
-      onTap: tap == null
-          ? null
-          : () => unawaited(FushiActionOrigin.dispatch(context, tap)),
-      onDeleted: onRemove,
+    // 以 chip 自己为触发控件派发：宽窗筛选面板锚在这枚 chip 下方。
+    final VoidCallback? open = tap == null
+        ? null
+        : () => unawaited(FushiActionOrigin.dispatch(context, tap));
+    return FushiMenuPressHold(
+      onOpen: open,
+      child: FushiTagChip(
+        label: label,
+        selected: true,
+        onTap: open,
+        onDeleted: onRemove,
+      ),
     );
   }
 }

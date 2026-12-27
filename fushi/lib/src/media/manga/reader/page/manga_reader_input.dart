@@ -72,7 +72,7 @@ enum MangaReaderInputAction {
   readAloudNext,
 
   /// 查词弹窗自己的动作（[ShortcutScope.dictionaryPopup]：下 / 上一个词条、制卡、
-  /// 发音、目录、内容内搜索）。漫画计划里弹窗覆盖层排在页面层之后，只有本页没占的键才落到这里；由输入
+  /// 发音、目录、内容内搜索、上 / 下一个词典、到顶 / 到底）。漫画计划里弹窗覆盖层排在页面层之后，只有本页没占的键才落到这里；由输入
   /// controller 在可见弹窗上执行（BUG-5968，与手柄同一个执行体）。
   popupNextEntry,
   popupPrevEntry,
@@ -80,6 +80,10 @@ enum MangaReaderInputAction {
   popupPlayAudio,
   popupToggleToc,
   popupOpenFind,
+  popupPrevDictionary,
+  popupNextDictionary,
+  popupScrollTop,
+  popupScrollBottom,
 }
 
 /// [MangaReaderInputAction] 里查词弹窗动作 ↔ [ShortcutAction] 的一一对应（两个方向都从
@@ -92,6 +96,13 @@ const Map<ShortcutAction, MangaReaderInputAction> kMangaPopupInputActions =
       ShortcutAction.popupPlayAudio: MangaReaderInputAction.popupPlayAudio,
       ShortcutAction.popupToggleToc: MangaReaderInputAction.popupToggleToc,
       ShortcutAction.popupOpenFind: MangaReaderInputAction.popupOpenFind,
+      ShortcutAction.popupPrevDictionary:
+          MangaReaderInputAction.popupPrevDictionary,
+      ShortcutAction.popupNextDictionary:
+          MangaReaderInputAction.popupNextDictionary,
+      ShortcutAction.popupScrollTop: MangaReaderInputAction.popupScrollTop,
+      ShortcutAction.popupScrollBottom:
+          MangaReaderInputAction.popupScrollBottom,
     };
 
 /// 一次键盘平移移动的视口比例。按比例而非像素，1080p 与 4K 手感一致。

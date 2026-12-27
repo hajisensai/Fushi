@@ -245,9 +245,13 @@ class DragAutoScrollRegionState extends State<DragAutoScrollRegion> {
 /// 外面（例如 `SingleChildScrollView(child: DragAutoScrollTarget(child: ...))`）。懒加载列表没有「整份内容」
 /// 可包，就每行包一层（同一视口按个数计，最后一层卸掉才注销）。
 class DragAutoScrollTarget extends StatefulWidget {
-  const DragAutoScrollTarget({required this.child, super.key});
+  const DragAutoScrollTarget({required this.child, this.axis, super.key});
 
   final Widget child;
+
+  /// 只认这个轴向的 Scrollable；null = 最近的一个。竖向页面里嵌着横滑行时传
+  /// [Axis.vertical]，行里的卡登记的才是页面本身。
+  final Axis? axis;
 
   @override
   State<DragAutoScrollTarget> createState() => _DragAutoScrollTargetState();
@@ -263,7 +267,10 @@ class _DragAutoScrollTargetState extends State<DragAutoScrollTarget> {
     final DragAutoScrollRegionState? region = DragAutoScrollRegion.maybeOf(
       context,
     );
-    final ScrollableState? scrollable = Scrollable.maybeOf(context);
+    final ScrollableState? scrollable = Scrollable.maybeOf(
+      context,
+      axis: widget.axis,
+    );
     if (identical(region, _region) && identical(scrollable, _scrollable)) {
       return;
     }

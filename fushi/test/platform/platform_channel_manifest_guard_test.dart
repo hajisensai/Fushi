@@ -1737,10 +1737,9 @@ void main() {
       }
     }
     // 类型化入口本身不暴露按字符串发方法的口子。
-    final String channelSrc = File(_fushiChannelSource).readAsStringSync();
-    final int start = channelSrc.indexOf('class FushiContractChannel');
-    final int end = channelSrc.indexOf('\n}\n', start);
-    final String body = channelSrc.substring(start, end);
+    final String body = DartSource.file(
+      _fushiChannelSource,
+    ).typeCode('FushiContractChannel');
     for (final RegExpMatch m in RegExp(
       r'^  (?!static)[\w<>?, ]+ (\w+)[<(]',
       multiLine: true,

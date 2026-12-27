@@ -15,11 +15,6 @@ import 'package:fushi_engine/media/video/acquisition/video_acquisition_models.da
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_service.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 
-/// 能力位 `reason` 短码。
-const String kHostAssistantReasonNoProvider = 'no_provider';
-const String kHostAssistantReasonNotReady = 'not_ready';
-const String kHostAssistantReasonDisabled = 'disabled';
-
 /// 开一场本机执行的 AI 下视频会话：service + 会话结束时要释放的资源（发现服务等）。
 typedef VideoAcquisitionOpener =
     Future<({VideoAcquisitionService service, void Function() release})>

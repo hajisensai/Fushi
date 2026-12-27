@@ -145,17 +145,19 @@ enum MangaOcrLocalModel {
   /// 求得。
   Future<Directory> modelsDirectory() async {
     final Directory legacy = await model_fp.defaultMangaOcrModelsDir();
-    final String sibling = switch (this) {
-      mangaCtc => kMangaCtcModelDirName,
-      ppOcrV6Medium => kPpOcrV6MediumModelDirName,
-      ppOcrV5Korean => kPpOcrV5KoreanModelDirName,
-      charspotSmall => kCharspotSmallModelDirName,
-      charspotNano => kCharspotNanoModelDirName,
-      narSmall => kNarSmallModelDirName,
-      custom => kCustomMangaOcrModelDirName,
-    };
-    return Directory(p.join(legacy.parent.path, sibling));
+    return Directory(p.join(legacy.parent.path, modelsDirectoryName));
   }
+
+  /// [modelsDirectory] 的目录名。
+  String get modelsDirectoryName => switch (this) {
+    mangaCtc => kMangaCtcModelDirName,
+    ppOcrV6Medium => kPpOcrV6MediumModelDirName,
+    ppOcrV5Korean => kPpOcrV5KoreanModelDirName,
+    charspotSmall => kCharspotSmallModelDirName,
+    charspotNano => kCharspotNanoModelDirName,
+    narSmall => kNarSmallModelDirName,
+    custom => kCustomMangaOcrModelDirName,
+  };
 }
 
 /// 块识别器的种类与它专属的参数。装配层（`manga_ocr_service_impl.dart`）按种类

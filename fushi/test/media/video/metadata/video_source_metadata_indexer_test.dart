@@ -20,7 +20,7 @@ import 'package:path/path.dart' as p;
 /// 绿、CI 必红」。判据本身按平台分是对的（本地扫描拿到的就是平台原生路径），所以
 /// 修的是用例的平台假设，不是生产代码。
 String _nativePath(List<String> segments) =>
-    p.joinAll(<String>[if (Platform.isWindows) r'D:\' else '/', ...segments]);
+    p.joinAll(<String>[p.rootPrefix(p.current), ...segments]);
 
 Future<({File nfo, int sourceId})> _createMovieFixture(
   FushiDatabase db,

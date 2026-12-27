@@ -10,22 +10,13 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_worker_config.dart'
     show kDistExitMarker, kDistSweptMarker, kDistTmpGoneMarker;
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../helpers/dist_worker_scripts.dart';
+import '../helpers/touch_ago.dart';
 
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261025-120000-aaaa';
 const String _runB = '20261025-120001-bbbb';
-
-/// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
-/// `bash` elsewhere.
-String _bash() {
-  if (!Platform.isWindows) return 'bash';
-  final String exec =
-      '${Process.runSync('git', <String>['--exec-path']).stdout}'.trim();
-  // <Git>/mingw64/libexec/git-core -> <Git>/bin/bash.exe
-  final String root = File(exec).parent.parent.parent.path;
-  return '$root/bin/bash.exe';
-}
 
 void main() {
   test('installWorkerScript 认得 worker 脚本里每一处引入（自检）', () {
@@ -66,7 +57,7 @@ void main() {
   late String bash;
 
   setUp(() {
-    bash = _bash();
+    bash = resolveBash();
     home = Directory.systemTemp.createTempSync('dist_shim_');
     // Room for the checkout lock regardless of the test machine's disk.
     File('${home.path}/limits').writeAsStringSync('MIN_FREE_DISK_GB=0\n');
@@ -294,11 +285,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     // A checkout past the grace: no heartbeat for ten minutes.
-    Process.runSync(bash, <String>[
+    final ProcessResult aged = Process.runSync(bash, <String>[
       '-c',
-      'touch -d "@\$(( \$(date +%s) - 600 ))" '
-          '"${workerHome()}/work/.git/fushi-dist/lock"',
+      touchAgo('"${workerHome()}/work/.git/fushi-dist/lock"', 600),
     ], environment: workerScriptEnv());
+    expect(aged.exitCode, 0, reason: '${aged.stderr}');
     final ProcessResult b = shim(
       'lock 1 $_runB 0 handover',
       environment: <String, String>{'DIST_HOLDER_GRACE': '1'},
@@ -383,7 +374,8 @@ void main() {
     File('tool/dist_test/worker_slot.sh').copySync('${home.path}/slot.sh');
     expect('${shim('hello').stdout}', isNot(contains('exes=')));
     expect(
-      '${shim('hello tool=git gone=no-such-program-y').stdout}',
+      // A home of its own: exes starts the cache sweep there.
+      '${shim('hello tool=git gone=no-such-program-y', environment: <String, String>{'HOME': workerHome()}).stdout}',
       contains('exes=tool\n'),
     );
   });
@@ -1102,6 +1094,219 @@ wait "\$pid"
     timeout: const Timeout(Duration(seconds: 60)),
   );
 
+  group('worker_native.sh', () {
+    late String co;
+    setUp(() {
+      co = '${workerHome()}/co';
+      Directory('$co/native/fushi_a').createSync(recursive: true);
+      expect(Process.runSync('git', <String>['init', '-q', co]).exitCode, 0);
+      Directory('$co/tool').createSync(recursive: true);
+      Directory('$co/.git/fushi-dist/lock').createSync(recursive: true);
+      File('$co/.git/fushi-dist/lock/owner').writeAsStringSync('$_runA\n');
+      // Stands in for the suite: says how it was started.
+      File('$co/tool/rust_test.sh').writeAsStringSync(
+        '#!/usr/bin/env bash\n'
+        'echo "suite \$* heavy=\$FUSHI_HEAVY"\n'
+        'exit 3\n',
+      );
+    });
+
+    ProcessResult native(List<String> args) => Process.runSync(
+      bash,
+      <String>['tool/dist_test/worker_native.sh', ...args],
+      environment: workerScriptEnv(<String, String>{
+        'DIST_CHECKOUT': co,
+        'DIST_TENURE': _runA,
+      }),
+    );
+
+    test('refuses anything but a whole suite of a crate', () {
+      for (final List<String> bad in <List<String>>[
+        <String>[],
+        <String>['shards'],
+        <String>['shards', '../fushi'],
+        <String>['shards', 'no_such_crate'],
+        <String>['shards', 'fushi_a', 'some_filter'],
+        <String>['shards', 'fushi_a', '--release'],
+        <String>['cargo', 'fushi_a', '--config=x'],
+        <String>['cargo', 'fushi_a', r'--features=$(touch x)'],
+        <String>['ctest', 'fushi_a'],
+        <String>['run', 'fushi_a'],
+      ]) {
+        expect(native(bad).exitCode, 2, reason: '$bad');
+      }
+    });
+
+    test('runs the suite without asking a scheduler, and exits as it does', () {
+      final ProcessResult p = native(<String>[
+        'shards',
+        'fushi_a',
+        '--features=id_audit',
+      ]);
+      // 78: no cargo on this machine -- another one is tried.
+      if (p.exitCode == 78) return;
+      expect(p.exitCode, 3, reason: '${p.stderr}');
+      expect(p.stdout, contains('suite fushi_a --features id_audit heavy=off'));
+    });
+  });
+
+  group('worker_guest.sh', () {
+    late String co;
+    late String commit;
+    late String bin;
+    String git(List<String> args) {
+      final ProcessResult r = Process.runSync('git', <String>[
+        '-C',
+        co,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@localhost',
+        '-c',
+        'core.autocrlf=false',
+        ...args,
+      ]);
+      expect(r.exitCode, 0, reason: '$args: ${r.stderr}');
+      return '${r.stdout}'.trim();
+    }
+
+    /// The commit of a tree with [files], beside the slot's own checkout.
+    String snapshot(Map<String, String> files) {
+      git(<String>['read-tree', '--empty']);
+      for (final MapEntry<String, String> f in files.entries) {
+        File('${workerHome()}/blob').writeAsStringSync(f.value);
+        final String blob = git(<String>[
+          'hash-object',
+          '-w',
+          '${workerHome()}/blob',
+        ]);
+        git(<String>[
+          'update-index',
+          '--add',
+          '--cacheinfo',
+          '100644,$blob,${f.key}',
+        ]);
+      }
+      final String c = git(<String>[
+        'commit-tree',
+        git(<String>['write-tree']),
+        '-m',
+        'x',
+      ]);
+      git(<String>['read-tree', '--empty']);
+      return c;
+    }
+
+    const Map<String, String> files = <String, String>{
+      '.gitignore': 'target/\nfonts/\n',
+      'Cargo.lock': 'lock 1\n',
+      'fetch.mjs': 'x\n',
+      'a/x.rs': '1\n',
+    };
+    setUp(() {
+      co = '${workerHome()}/co';
+      Directory(co).createSync(recursive: true);
+      expect(Process.runSync('git', <String>['init', '-q', co]).exitCode, 0);
+      File('$co/mine.txt').writeAsStringSync('the slot\'s own');
+      Directory('$co/.git/fushi-dist/lock').createSync(recursive: true);
+      File('$co/.git/fushi-dist/lock/owner').writeAsStringSync('$_runA\n');
+      commit = snapshot(files);
+      bin = '${workerHome()}/bin';
+      Directory(bin).createSync();
+      void tool(String name, String body) {
+        File('$bin/$name').writeAsStringSync('#!/usr/bin/env bash\n$body');
+        Process.runSync(bash, <String>['-c', 'chmod +x "$bin/$name"']);
+      }
+
+      tool(
+        'cargo',
+        'echo "cargo \$* in \${PWD##*/} heavy=\$FUSHI_HEAVY files=\$(ls | '
+            'tr "\\n" ,)"\nmkdir -p target\nexit 7\n',
+      );
+      tool('node', 'echo "fetched \$1"\nmkdir -p fonts\ntouch fonts/a\n');
+      tool('rustc', 'echo rustc 1\n');
+    });
+
+    ProcessResult guest(List<String> args) => Process.runSync(
+      bash,
+      <String>[
+        '-c',
+        'export PATH="\$(cd "$bin" && pwd):\$PATH" HOME="${workerHome()}"; '
+            'exec bash tool/dist_test/worker_guest.sh "\$@"',
+        '_',
+        ...args,
+      ],
+      environment: workerScriptEnv(<String, String>{
+        'DIST_CHECKOUT': co,
+        'DIST_TENURE': _runA,
+      }),
+    );
+    List<String> request({
+      String? at,
+      String dir = '.',
+      String verb = 'test',
+    }) => <String>['fushi-layout', at ?? commit, dir, 'fetch.mjs', verb, 'a b'];
+
+    test('refuses what the scheduler never sends', () {
+      for (final List<String> bad in <List<String>>[
+        <String>[],
+        <String>['../x', commit, '.', '-', 'test'],
+        <String>['fushi-layout', 'main', '.', '-', 'test'],
+        <String>['fushi-layout', commit, '../..', '-', 'test'],
+        <String>['fushi-layout', commit, '.', '/etc/x.mjs', 'test'],
+        <String>['fushi-layout', commit, '.', '-', 'run'],
+      ]) {
+        expect(guest(bad).exitCode, 2, reason: '$bad');
+      }
+    });
+
+    test('runs cargo in a checkout of its own with the fetched files, exits as '
+        'it does, and keeps target/ for the next with the same lock file', () {
+      final ProcessResult p = guest(request());
+      expect(p.exitCode, 7, reason: '${p.stdout}${p.stderr}');
+      expect(
+        p.stdout,
+        contains(
+          'cargo test a b in w1 heavy=off files=Cargo.lock,a,fetch.mjs,fonts,',
+        ),
+      );
+      expect('${p.stderr}', contains('fetched fetch.mjs'));
+      final String w = '${workerHome()}/.fushi-dist/guest/fushi-layout/w1';
+      expect(Directory('$w.lock').existsSync(), isFalse);
+      expect(File('$co/mine.txt').existsSync(), isTrue);
+      expect(File('$co/a/x.rs').existsSync(), isFalse);
+
+      File('$w/target/kept').writeAsStringSync('');
+      File('$w/left_over.rs').writeAsStringSync('');
+      final String next = snapshot(<String, String>{
+        ...files,
+        'a/x.rs': '2\n',
+        'b/probe.rs': 'new\n',
+      });
+      expect(guest(request(at: next, dir: 'a')).stdout, contains(' in a '));
+      expect(File('$w/a/x.rs').readAsStringSync().trim(), '2');
+      expect(File('$w/b/probe.rs').existsSync(), isTrue);
+      expect(File('$w/left_over.rs').existsSync(), isFalse);
+      expect(File('$w/target/kept').existsSync(), isTrue);
+
+      final String other = snapshot(<String, String>{
+        ...files,
+        'Cargo.lock': 'lock 2\n',
+      });
+      expect(guest(request(at: other)).exitCode, 7);
+      expect(File('$w/target/kept').existsSync(), isFalse);
+    });
+
+    test('what is missing there is no red', () {
+      File('$bin/node').writeAsStringSync('#!/usr/bin/env bash\nexit 1\n');
+      final ProcessResult p = guest(request());
+      expect(p.exitCode, 78);
+      expect(p.stdout, isEmpty);
+      expect(p.stderr, contains('toolchain: node fetch.mjs failed'));
+      expect(guest(request(at: 'a' * 40)).exitCode, 78);
+    });
+  });
+
   group('worker_analyze.sh', () {
     /// A checkout of its own with the packages the requests name, locked by
     /// run A: a work is a step of the run its lock is for (worker_proc.sh
@@ -1254,6 +1459,27 @@ wait "\$pid"
         'flutter packages/fushi_engine analyze --no-pub --fatal-infos',
       );
       expect(fOut.last, '1 issue found. (ran in 0.1s)');
+
+      // A checkout that has tool/analyze.dart analyzes in two steps, the
+      // fushi_lints plugin after the analyzer.
+      File('$co/fushi/tool/analyze.dart').createSync(recursive: true);
+      for (final (String asked, String typed) in const <(String, String)>[
+        ('flutter packages/fushi_engine', 'flutter analyze --no-pub'),
+        ('dart packages/fushi_engine', 'dart analyze'),
+      ]) {
+        final ProcessResult two = await fake(<String>[asked], 1);
+        expect(two.exitCode, 1, reason: '${two.stderr}');
+        expect(
+          two.stdout,
+          matches(
+            RegExp(
+              r'^dart packages/fushi_engine \S*fushi/tool/analyze\.dart -- '
+              '\\S*$typed --fatal-infos\$',
+              multiLine: true,
+            ),
+          ),
+        );
+      }
     });
   });
 }

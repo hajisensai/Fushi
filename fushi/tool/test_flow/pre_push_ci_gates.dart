@@ -84,7 +84,7 @@ enum LocalGate {
   /// test/js (jsdom).
   jsBehaviorTests,
 
-  /// tools/browser-extension `node --test`.
+  /// tools/browser-extension and tools/popup `node --test`.
   extensionJsTests,
 
   /// `flutter analyze` in fushi/.
@@ -304,6 +304,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       LocalGate.extensionMirror,
     ),
     'Run browser-extension JS behavior tests': GateCoverage.local(
+      LocalGate.extensionJsTests,
+    ),
+    'Run popup source-split tests': GateCoverage.local(
       LocalGate.extensionJsTests,
     ),
   },
@@ -708,9 +711,14 @@ List<String> _expandGlob(String cwd, String glob) {
 
 /// The arguments after `flutter <verb>` of a CI command line that is one
 /// such call (`flutter test --no-pub --tags golden test/goldens`); null for
-/// anything else.
+/// anything else. An analyze that runs in two steps
+/// (`dart tool/analyze.dart -- flutter analyze`, analyze_two_step.dart) is
+/// the call after the `--`.
 List<String>? flutterArgsOfCiCommand(String line, String verb) {
-  final List<String> words = line.trim().split(RegExp(r'\s+'));
+  final List<String> words = line
+      .trim()
+      .replaceFirst(RegExp(r'^dart (?:\S+/)?tool/analyze\.dart -- '), '')
+      .split(RegExp(r'\s+'));
   if (words.length < 2 || words[0] != 'flutter' || words[1] != verb) {
     return null;
   }

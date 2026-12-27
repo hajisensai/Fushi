@@ -18,6 +18,8 @@ import 'package:fushi_engine/tts/local/irodori_local_engine.dart';
 import 'package:fushi_engine/tts/local/local_service_process.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/tts/local/voicevox_local_engine.dart';
+import 'package:fushi_engine/tts/providers/azure_tts_provider.dart';
+import 'package:fushi_engine/tts/providers/edge_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/gpt_sovits_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/irodori_server_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/voicepeak_tts_provider.dart';
@@ -62,6 +64,10 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import 'package:fushi/src/media/audiobook/tts/gpt_sovits_local_page.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_catalog.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_picker.dart';
+import 'package:fushi/src/utils/components/fushi_choice_search.dart'
+    show kFushiChoiceSearchMinOptions;
 import 'package:fushi/src/media/audiobook/tts/irodori_local_page.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
@@ -873,83 +879,50 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
       );
       return;
     }
-    // 日语声音排前面（本应用的主场景），其余按语言代码排。
-    final List<TtsVoice> sorted = List<TtsVoice>.of(voices)
-      ..sort((TtsVoice a, TtsVoice b) {
-        final bool aj = a.locale.startsWith('ja');
-        final bool bj = b.locale.startsWith('ja');
-        if (aj != bj) return aj ? -1 : 1;
-        final int byLocale = a.locale.compareTo(b.locale);
-        return byLocale != 0 ? byLocale : a.id.compareTo(b.id);
-      });
     final String current = _preset.param(spec.key, fallback: spec.defaultValue);
     final Map<String, TtsVoice> byId = <String, TtsVoice>{
-      for (final TtsVoice v in sorted) v.id: v,
+      for (final TtsVoice v in voices) v.id: v,
     };
     TtsVoicePreset candidate(String id) => ttsPickedVoicePreset(
       preset: _preset,
       descriptor: descriptor,
       key: spec.key,
       current: current,
-      option: id.isEmpty ? null : ttsVoiceForPickedId(sorted, id),
+      option: id.isEmpty ? null : ttsVoiceForPickedId(voices, id),
     );
+    String sampleFor(String id, TtsVoicePreset voice) {
+      final String locale = byId[id]?.locale ?? '';
+      return _testText.text != _autoTestText && _testText.text.trim().isNotEmpty
+          ? _testText.text
+          : ttsSampleTextFor(
+              locale.isNotEmpty ? locale : ttsPresetLanguage(voice),
+            );
+    }
+
     _preview.stop();
     setState(() {
       _testing = false;
       _testResult = null;
     });
-    final String? picked =
-        await showFushiChoiceDialog<String>(
-          trailingBuilder: (String id) => id == _kCustomVoiceOption
-              ? null
-              : _preview.button(
-                  id: id,
-                  services: widget.services,
-                  preset: () => candidate(id),
-                  sample: (TtsVoicePreset voice) {
-                    final String locale = byId[id]?.locale ?? '';
-                    return _testText.text != _autoTestText &&
-                            _testText.text.trim().isNotEmpty
-                        ? _testText.text
-                        : ttsSampleTextFor(
-                            locale.isNotEmpty
-                                ? locale
-                                : ttsPresetLanguage(voice),
-                          );
-                  },
-                ),
-          context: context,
-          title: ttsParamLabel(spec.key),
-          message: ttsParamHint(_preset.providerId, spec.key),
-          selected: current,
-          options: <FushiChoiceOption<String>>[
-            // 非必填的声音类参数（系统语音的引擎 / 声音）可以不选：空 = 引擎默认行为。
-            if (!spec.required)
-              FushiChoiceOption<String>(
-                value: '',
-                label: ttsParamEmptyLabel(spec.key),
-              ),
-            for (final TtsVoice v in sorted)
-              FushiChoiceOption<String>(
-                value: v.id,
-                label: v.displayName == v.id
-                    ? v.id
-                    : '${v.displayName} · ${v.id}',
-                subtitle: <String>[
-                  if (v.locale.isNotEmpty) v.locale,
-                  if (v.gender != null) v.gender!,
-                ].join(' · '),
-              ),
-            if (spec.allowsCustomValue)
-              FushiChoiceOption<String>(
-                value: _kCustomVoiceOption,
-                label: t.audiobook_tts_voice_enter_id,
-                subtitle: t.audiobook_tts_voice_enter_id_hint,
-              ),
-          ],
-        ).whenComplete(() {
-          if (mounted) _preview.stop();
-        });
+    // 两三个选项（系统语音的引擎等）一眼看完，用普通单选；多了才要挑选器。
+    final Future<String?> picking = voices.length < kFushiChoiceSearchMinOptions
+        ? _pickFromShortList(
+            spec: spec,
+            voices: voices,
+            current: current,
+            candidate: candidate,
+            sampleFor: sampleFor,
+          )
+        : _pickFromCatalog(
+            spec: spec,
+            voices: voices,
+            current: current,
+            candidate: candidate,
+            sampleFor: sampleFor,
+          );
+    final String? picked = await picking.whenComplete(() {
+      if (mounted) _preview.stop();
+    });
     if (picked == null || !mounted) return;
     String pickedId = picked;
     if (picked == _kCustomVoiceOption) {
@@ -966,6 +939,96 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
     final String locale = byId[pickedId]?.locale ?? '';
     if (locale.isNotEmpty) _followTestLanguage(locale);
     widget.onChanged(candidate(pickedId));
+  }
+
+  Future<String?> _pickFromShortList({
+    required TtsParamSpec spec,
+    required List<TtsVoice> voices,
+    required String current,
+    required TtsVoicePreset Function(String id) candidate,
+    required String Function(String id, TtsVoicePreset voice) sampleFor,
+  }) => showFushiChoiceDialog<String>(
+    context: context,
+    title: ttsParamLabel(spec.key),
+    message: ttsParamHint(_preset.providerId, spec.key),
+    selected: current,
+    trailingBuilder: (String id) => id == _kCustomVoiceOption
+        ? null
+        : _preview.button(
+            id: id,
+            services: widget.services,
+            preset: () => candidate(id),
+            sample: (TtsVoicePreset voice) => sampleFor(id, voice),
+          ),
+    options: <FushiChoiceOption<String>>[
+      // 非必填的声音类参数（系统语音的引擎 / 声音）可以不选：空 = 引擎默认行为。
+      if (!spec.required)
+        FushiChoiceOption<String>(
+          value: '',
+          label: ttsParamEmptyLabel(spec.key),
+        ),
+      for (final TtsVoice v in voices)
+        FushiChoiceOption<String>(
+          value: v.id,
+          label: v.displayName == v.id ? v.id : '${v.displayName} · ${v.id}',
+          subtitle: <String>[
+            if (v.locale.isNotEmpty) v.locale,
+            if (v.gender != null) v.gender!,
+          ].join(' · '),
+        ),
+      if (spec.allowsCustomValue)
+        FushiChoiceOption<String>(
+          value: _kCustomVoiceOption,
+          label: t.audiobook_tts_voice_enter_id,
+          subtitle: t.audiobook_tts_voice_enter_id_hint,
+        ),
+    ],
+  );
+
+  Future<String?> _pickFromCatalog({
+    required TtsParamSpec spec,
+    required List<TtsVoice> voices,
+    required String current,
+    required TtsVoicePreset Function(String id) candidate,
+    required String Function(String id, TtsVoicePreset voice) sampleFor,
+  }) {
+    final String uiTag = LocaleSettings.currentLocale.languageTag;
+    return showTtsVoicePicker(
+      context: context,
+      title: ttsParamLabel(spec.key),
+      message: ttsParamHint(_preset.providerId, spec.key),
+      catalog: TtsVoiceCatalog(
+        voices,
+        uiTag: uiTag,
+        // Azure 按字符计费，高清声音更贵：不替用户默认选它。
+        preferHighDefinition:
+            _preset.providerId != AzureTtsDescriptor.providerId,
+      ),
+      current: current,
+      defaultVoiceFor: EdgeTtsDescriptor.defaultVoiceForLanguage,
+      commonLanguages: <String>['ja', 'en', uiTag.split('-').first],
+      preview: (
+        active: _preview.active,
+        play: (String id) {
+          final TtsVoicePreset voice = candidate(id);
+          unawaited(
+            _preview.play(
+              id: id,
+              preset: voice,
+              services: widget.services,
+              text: sampleFor(id, voice).trim(),
+              onError: (String message) => FushiToast.show(msg: message),
+            ),
+          );
+        },
+        stop: _preview.stop,
+      ),
+      extraActions: <({String value, String label})>[
+        if (!spec.required) (value: '', label: ttsParamEmptyLabel(spec.key)),
+        if (spec.allowsCustomValue)
+          (value: _kCustomVoiceOption, label: t.audiobook_tts_voice_enter_id),
+      ],
+    );
   }
 
   /// 参考音频时长缓存（路径 → 毫秒，null = 读不出）。

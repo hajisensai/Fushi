@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../../fushi/tool/test_flow/git_bash.dart' show resolveBash;
+
 /// `tool/resolve_base.sh` 的行为：定基线、缺的提交向 origin 取，**并且不改变仓库
 /// 的浅 / 深状态**。
 ///
@@ -16,7 +18,7 @@ void main() {
   final String script = p
       .join(Directory.current.path, 'tool', 'resolve_base.sh')
       .replaceAll(r'\', '/');
-  final String bash = _bashExecutable();
+  final String bash = resolveBash();
 
   late Directory sandbox;
   late Directory origin;
@@ -249,22 +251,4 @@ void main() {
       expect(isShallow(repo), isFalse);
     });
   });
-}
-
-/// Windows 上 `Process.run('bash')` 先命中 System32 的 WSL bash（路径、git 全对
-/// 不上），顺着 git 的安装位置找 Git Bash（同 fushi/test/tools 下的脚本测试）。
-String _bashExecutable() {
-  if (!Platform.isWindows) return 'bash';
-  final ProcessResult where = Process.runSync('where', <String>['git']);
-  for (final String line in (where.stdout as String).split(RegExp(r'\r?\n'))) {
-    final String gitPath = line.trim();
-    if (gitPath.isEmpty) continue;
-    Directory dir = File(gitPath).parent;
-    for (int i = 0; i < 3; i++) {
-      final File bash = File(p.join(dir.path, 'bin', 'bash.exe'));
-      if (bash.existsSync()) return bash.path;
-      dir = dir.parent;
-    }
-  }
-  return 'bash';
 }

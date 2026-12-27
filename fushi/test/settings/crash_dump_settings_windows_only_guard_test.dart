@@ -1,6 +1,9 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-607 P0-3/③：诊断区「崩溃转储」项必须 Windows-only 门控。
 ///
@@ -8,22 +11,21 @@ import 'package:test/test.dart';
 /// 无此机制（仿 wgc_capture_log 的 isWindows 门控）。该诊断项暴露 crashdumps 列表 +
 /// 打开文件夹 + 分享 .dmp；这些能力在非 Windows 平台没有意义，必须隐藏。
 void main() {
-  late String schema;
-
-  setUp(() {
-    schema = File(
-      'lib/src/settings/settings_schema_system.dart',
-    ).readAsStringSync();
-  });
-
   test('诊断区有崩溃转储项且 Windows-only 可见', () {
-    final int idx = schema.indexOf("id: 'diagnostics.crash_dumps'");
-    expect(idx, isNonNegative, reason: '诊断区必须有崩溃转储项');
-    // 窗口 = 本项声明到下一项声明之间（结构化，随该项增删行自适应）。
-    // 原来是 `idx + 300` 的固定字符窗口：给该项加一个字段就把门控挤出窗口、
-    // 守卫凭空变红，而门控其实原地未动。窗口不该由长度决定。
-    final int next = schema.indexOf("id: '", idx + 5);
-    final String item = schema.substring(idx, next < 0 ? schema.length : next);
+    final DartSource ast = DartSource.library(
+      'lib/src/settings/settings_schema_system.dart',
+    );
+    final List<Expression> matches =
+        callsNamed(ast.unit, 'SettingsNavigationItem')
+            .where(
+              (Expression e) => sameCode(
+                namedArgumentsOf(e)['id']?.toSource() ?? '',
+                "'diagnostics.crash_dumps'",
+              ),
+            )
+            .toList();
+    expect(matches, hasLength(1), reason: '诊断区必须有崩溃转储项');
+    final String item = ast.code(matches.single);
     expect(
       item.contains('visible: (_) => hostPlatform.isWindows'),
       isTrue,
@@ -73,13 +75,10 @@ void main() {
   });
 
   test('locator 把 crashdumps 目录门控在 Windows', () {
-    final String locator = File(
-      'lib/src/utils/misc/crash_dump_locator.dart',
-    ).readAsStringSync();
     // resolveDumpDirectory 非 Windows 返回 null（整项隐藏的根因门控）。
-    final int idx = locator.indexOf('static Directory? resolveDumpDirectory(');
-    expect(idx, isNonNegative);
-    final String body = locator.substring(idx, idx + 300);
+    final String body = DartSource.library(
+      'lib/src/utils/misc/crash_dump_locator.dart',
+    ).bodyCode('resolveDumpDirectory');
     expect(
       body.contains('if (!isWindows) return null;'),
       isTrue,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:fushi_engine/foundation/device_local_pref_keys.dart';
 import 'package:crypto/crypto.dart' show sha256;
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
@@ -31,8 +32,6 @@ import 'package:fushi/src/models/preferences_repository.dart'
         kGameStreamRemoteLaunchPrefKey,
         kGameStreamSecondScreenPrefKey,
         PreferencesRepository;
-import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart'
-    show kBtSitesLegacyMigrationPref;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_binding.dart'
     show kSubtitleGlossaryBindingsPref;
 import 'package:fushi_engine/media/identity/pending_identity.dart'
@@ -46,6 +45,8 @@ import 'package:fushi/src/sync/jellyfin_video_client.dart'
     show JellyfinServerConfig, JellyfinVideoClient;
 import 'package:fushi/src/sync/remote_video_list_store.dart'
     show RemoteVideoListStore;
+import 'package:fushi/src/sync/ssh_connection.dart'
+    show kSshKnownHostPrefPrefix;
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show kInterconnectAudiobookRevisionsPrefKey;
 import 'package:fushi_engine/sync/sync_backend_type.dart' show SyncBackendType;
@@ -70,6 +71,7 @@ import 'package:fushi_engine/sync/ai_relay_routes.dart'
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
 import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
+import 'package:fushi_engine/sync/collection_settled_tombstones.dart';
 import 'package:fushi_engine/sync/collection_sync_baseline.dart';
 import 'package:fushi_engine/sync/aggregate_push_receipt.dart'
     show kAggregateHostLedgerPrefPrefix;
@@ -369,6 +371,9 @@ class SyncRepository implements InterconnectPairingSource {
   SyncRepository(this._db);
   final FushiDatabase _db;
 
+  /// 本仓库读写的库。
+  FushiDatabase get database => _db;
+
   static const _keyRootFolderId = 'sync_root_folder_id';
   static const _keyFolderCache = 'sync_folder_cache';
   // 云盘旧名 `<title>.epub` 内容资产的内容判型缓存（JSON：资产 id → {folder,
@@ -475,11 +480,6 @@ class SyncRepository implements InterconnectPairingSource {
   // 键名与格式见引擎 `interconnect_owner_devices.dart`（[kInterconnectOwnerDevicePeersPref] /
   // [kInterconnectPeerDeviceKeysPref]，与无头服务端共用）。被标记的已配对 peer 才能跟随本机
   // 账户自动登录；升级前配对过的 peer 不在集合里 = 「仅互联」，不追溯授权。设备本地。
-  // client 侧：本机互联设备私钥（base64url P-256 标量）。配对时签 host 下发的会话
-  // nonce，证明「这个 deviceId 真是我」。设备本地 + 名字命中凭据红线（`private_key`），
-  // 不进备份 / Profile 快照 / 导出；私钥外带 = 两台设备共用一个身份。
-  static const _keyInterconnectDevicePrivateKey =
-      'sync_interconnect_device_private_key';
   // 互联「远程更新本机」的 **host 侧**开关（反馈 Pp8XPyve0N）：允许已配对设备查看并
   // 触发本机 app 更新。默认 false —— 让别的设备在本机下载安装可执行文件，必须是主机
   // 主人的显式意愿（Never break userspace：升级后什么都不会自己发生）。
@@ -758,6 +758,25 @@ class SyncRepository implements InterconnectPairingSource {
 
   Future<void> setCollectionsSyncBaselineMs(SyncChannelScope scope, int ms) =>
       writeCollectionsSyncBaselineMs(_db, scope, ms);
+
+  /// 基线判不准新旧、但本机已裁决过的合集墓碑（BUG-6803，
+  /// `collection_settled_tombstones.dart`）。设备本地、按通道分槽。
+  Future<Set<CollectionTombstoneId>> getSettledCollectionTombstones(
+    SyncChannelScope scope,
+  ) async => decodeSettledTombstones(
+    await _db.getPrefTyped<String>(
+      collectionSettledTombstonesPrefKey(scope),
+      '',
+    ),
+  );
+
+  Future<void> setSettledCollectionTombstones(
+    SyncChannelScope scope,
+    Set<CollectionTombstoneId> settled,
+  ) => _db.setPrefTyped<String>(
+    collectionSettledTombstonesPrefKey(scope),
+    encodeSettledTombstones(settled),
+  );
 
   /// 7c 视频刮削元数据增量拉取基线：上次从该通道见过的最大 host `updatedAt`
   /// （毫秒）。0 = 从未拉过（全量）。设备本地、按通道分槽。
@@ -1692,22 +1711,8 @@ class SyncRepository implements InterconnectPairingSource {
   /// 存储取舍：与 iroh P2P 私钥同样落 app 私有目录下的偏好表，靠设备本地清单 + 凭据红线挡住
   /// 备份 / 导出外带。仓内现在有 flutter_secure_storage（2026-10-29 为音乐插件凭据保险库的数据
   /// 密钥引入，见 `media/music/plugin/music_plugin_vault_key.dart`），这两把钥匙尚未迁过去。
-  Future<InterconnectDeviceKey> getOrCreateInterconnectDeviceKey() async {
-    final String? encoded = await _db.getPref(_keyInterconnectDevicePrivateKey);
-    if (encoded != null && encoded.isNotEmpty) {
-      try {
-        return InterconnectDeviceKey.decodePrivateKey(_decodeSecret(encoded));
-      } on FormatException {
-        // 坏值：落到下面重新生成。
-      }
-    }
-    final InterconnectDeviceKey key = InterconnectDeviceKey.generate();
-    await _setString(
-      _keyInterconnectDevicePrivateKey,
-      _encodeSecret(key.encodePrivateKey()),
-    );
-    return key;
-  }
+  Future<InterconnectDeviceKey> getOrCreateInterconnectDeviceKey() =>
+      loadOrCreateInterconnectDeviceKey(_db);
 
   // ── 媒体服务器（Jellyfin / Emby / Plex） ─────────────────────────────
 
@@ -2011,8 +2016,8 @@ class SyncRepository implements InterconnectPairingSource {
       },
     );
     if (!changed) return after;
-    // 主库已经提交，配对列表的观察者要看见新值。
-    fushiClientUrlsRevision.value++;
+    // 配对列表的观察者要看见新值：调用方外面还套着事务时，等它提交再发。
+    _db.afterCommit(() => fushiClientUrlsRevision.value++);
     await _runAfterCommit('SyncRepository._updatePairing');
     return after;
   }
@@ -2800,11 +2805,7 @@ class SyncRepository implements InterconnectPairingSource {
     ),
     // 互联设备钥匙与「我的设备」：私钥外带 = 两台设备共用一个身份；host 侧的标记 /
     // 指纹描述的是**本机**配对表里的 peer，搬到别的设备上毫无意义（还会串号）。
-    PrefKey.untyped(
-      _keyInterconnectDevicePrivateKey,
-      policy: PrefPolicy.localCredential,
-      kind: PrefKind.state,
-    ),
+    kInterconnectDevicePrivateKeyPrefKey,
     ...interconnectOwnershipPrefDefs,
     PrefKey.untyped(
       _keyFushiClientUrls,
@@ -3566,6 +3567,23 @@ class SyncRepository implements InterconnectPairingSource {
       defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.state,
+    ),
+    // 本机已裁决过的合集墓碑，与合集基线同理设备本地：带到新设备会把它没见过的移出 /
+    // 删除当旧闻，成员复活。
+    const PrefKeyFamily<String>(
+      prefix: kCollectionSettledTombstonesPrefPrefix,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    // 已信任的 SSH 主机密钥指纹：信任是这台设备自己建立的，随备份 / 设置同步带走等于替
+    // 别的设备跳过首次信任。
+    const PrefKeyFamily<String?>(
+      prefix: kSshKnownHostPrefPrefix,
+      defaultValue: null,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+      codec: PrefRawStringCodec(),
     ),
   ];
 

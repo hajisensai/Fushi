@@ -581,6 +581,8 @@ enum ShortcutAction {
   videoToggleSubtitleList(ShortcutScope.video, 'video_toggle_subtitle_list'),
   // BUG-1907：在字幕列表里搜索台词（默认 Ctrl+F）。列表没开时先开列表再聚焦搜索框。
   videoSearchSubtitleList(ShortcutScope.video, 'video_search_subtitle_list'),
+  // 拍板 3g6YdW5W91-rest：全屏字幕浏览器（再按一次收起），默认不绑键。
+  videoOpenSubtitleBrowser(ShortcutScope.video, 'video_open_subtitle_browser'),
   videoToggleSubtitleBlur(ShortcutScope.video, 'video_toggle_subtitle_blur'),
   // TODO-840 Part B：字幕遮蔽模式（不遮蔽/模糊/隐藏，见 VideoSubtitleObscureMode）。
   // videoCycleSubtitleObscure 在三态间循环；videoToggleSubtitleHide 直接开/关「隐藏
@@ -992,6 +994,13 @@ enum ShortcutAction {
   // （DictionaryPopupWebViewState.openFind）。
   popupToggleToc(ShortcutScope.dictionaryPopup, 'popup_toggle_toc'),
   popupOpenFind(ShortcutScope.dictionaryPopup, 'popup_open_find'),
+
+  // 上 / 下一个词典、到结果顶 / 底（反馈 MDu3nqGVHc），执行体 popup.js `fushiPopupJump`，
+  // 与底部跳转按钮排共用；出厂不绑键。
+  popupPrevDictionary(ShortcutScope.dictionaryPopup, 'popup_prev_dictionary'),
+  popupNextDictionary(ShortcutScope.dictionaryPopup, 'popup_next_dictionary'),
+  popupScrollTop(ShortcutScope.dictionaryPopup, 'popup_scroll_top'),
+  popupScrollBottom(ShortcutScope.dictionaryPopup, 'popup_scroll_bottom'),
 
   // 手柄查词模式（ShortcutScope.controllerLookup）。执行体是
   // `ControllerLookupMode._runAction`：模式激活时按本 scope 解析手柄键。

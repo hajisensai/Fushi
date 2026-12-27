@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:archive/archive_io.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/migration/migration_exporter.dart';
@@ -7,6 +8,18 @@ import 'package:fushi/src/migration/migration_importer.dart';
 import 'package:fushi/src/migration/migration_manifest.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
+
+import '../helpers/dart_decl_ast.dart';
+
+/// 导入页 `_runImport` 里上遮罩（`beginBackupImport`）的那个 try。
+TryStatement _importTry() =>
+    nodesOf<TryStatement>(
+      DartSource.library(
+        'lib/src/pages/implementations/migration_import_page.dart',
+      ).body('_runImport', owner: '_MigrationImportPageState'),
+    ).singleWhere(
+      (TryStatement t) => callsNamed(t.body, 'beginBackupImport').isNotEmpty,
+    );
 
 void main() {
   late Directory tmp;
@@ -122,18 +135,28 @@ void main() {
   // 没有 Dart API，用目录顶替文件又会先被 existsSync 挡成「清单缺失」。故这条
   // 不变式落在源码层：读失败必须与「内容损坏」分开归类。
   test('源码守卫：清单/归档读失败与「清单损坏」分开归类，且 catch-all 在后', () {
-    final String src = File(
+    final DartSource src = DartSource.library(
       'lib/src/migration/migration_importer.dart',
-    ).readAsStringSync();
+    );
+    final FunctionBody scan = src.body('scan', owner: 'MigrationImporter');
+    TryStatement tryCalling(String call) => nodesOf<TryStatement>(
+      scan,
+    ).singleWhere((TryStatement t) => callsNamed(t.body, call).isNotEmpty);
+    int fsClauseIn(TryStatement t) => t.catchClauses.indexWhere(
+      (CatchClause c) => c.exceptionType?.toSource() == 'FileSystemException',
+    );
 
-    final int manifestFsIdx = src.indexOf('on FileSystemException catch');
+    final TryStatement manifestTry = tryCalling('decode');
+    final int manifestFsIdx = fsClauseIn(manifestTry);
     expect(
       manifestFsIdx,
-      greaterThan(-1),
+      isNonNegative,
       reason: '没有 FileSystemException 专门分支＝权限错误又会被吞成「清单损坏」',
     );
 
-    final int corruptIdx = src.indexOf(r"'清单损坏: $e'");
+    final int corruptIdx = manifestTry.catchClauses.indexWhere(
+      (CatchClause c) => src.code(c.body).contains(r"'清单损坏: $e'"),
+    );
     expect(
       corruptIdx,
       greaterThan(manifestFsIdx),
@@ -141,7 +164,7 @@ void main() {
     );
 
     expect(
-      src.substring(manifestFsIdx, corruptIdx),
+      src.code(manifestTry.catchClauses[manifestFsIdx].body),
       contains('无法读取'),
       reason:
           '读失败的文案必须说「无法读取」，不能说「损坏」——'
@@ -150,8 +173,8 @@ void main() {
 
     // 归档校验同样要兜住：不兜的话异常炸穿整个 scan，连「哪批出问题」都丢了。
     expect(
-      src.indexOf('on FileSystemException catch', corruptIdx),
-      greaterThan(corruptIdx),
+      fsClauseIn(tryCalling('verifyArchive')),
+      isNonNegative,
       reason: 'verifyArchive 也必须有 FileSystemException 兜底',
     );
   });
@@ -186,21 +209,18 @@ void main() {
       // 「setState() called after dispose()」→ 落进 catch → 2 秒 System.exit，
       // mergeRestoreBackup 一次都没跑过。表现为「校验全过但导入瞬间失败、中转
       // 文件原封不动、库还是空的」，且失败原因只在屏幕上闪 2 秒。
-      final String src = File(
-        'lib/src/pages/implementations/migration_import_page.dart',
-      ).readAsStringSync();
-      final int beginIdx = src.indexOf('appModel.beginBackupImport()');
-      expect(beginIdx, greaterThan(-1));
-      final int catchIdx = src.indexOf('} catch (e, st) {', beginIdx);
-      expect(catchIdx, greaterThan(beginIdx));
-      final String masked = src.substring(beginIdx, catchIdx);
-
-      // 遮罩期内每一处 setState 前面都必须先判 mounted。
-      for (final Match m in RegExp(r'setState\(').allMatches(masked)) {
-        final String before = masked.substring(0, m.start);
+      // 遮罩期内每一处 setState 都必须包在 `if (mounted)` 里。
+      for (final Expression call in callsNamed(_importTry().body, 'setState')) {
+        final IfStatement? guard = call.thisOrAncestorMatching(
+          (AstNode n) =>
+              n is IfStatement &&
+              n.expression.toSource() == 'mounted' &&
+              n.thenStatement.offset <= call.offset &&
+              call.end <= n.thenStatement.end,
+        );
         expect(
-          before.contains('if (mounted)'),
-          isTrue,
+          guard,
+          isNotNull,
           reason: '遮罩期内的裸 setState 会抛 dispose 异常，导入一批都跑不了',
         );
       }
@@ -208,34 +228,42 @@ void main() {
 
     test('源码守卫：失败分支必须落日志', () {
       // 否则唯一的诊断信息只在屏幕上活 2 秒就随 System.exit 消失（实测三轮抓不到）。
-      final String src = File(
-        'lib/src/pages/implementations/migration_import_page.dart',
-      ).readAsStringSync();
-      final int catchIdx = src.indexOf('} catch (e, st) {');
-      expect(catchIdx, greaterThan(-1), reason: 'catch 必须捕获 StackTrace 才能记栈');
-      final String tail = src.substring(
-        catchIdx,
-        (catchIdx + 600).clamp(0, src.length),
+      final CatchClause clause = _importTry().catchClauses.single;
+      expect(
+        clause.stackTraceParameter,
+        isNotNull,
+        reason: 'catch 必须捕获 StackTrace 才能记栈',
       );
       expect(
-        tail,
-        contains('debugPrint'),
+        callsNamed(clause.body, 'debugPrint'),
+        isNotEmpty,
         reason: 'debugPrint 不受 debug_log_enabled 开关影响，是最后的兜底',
       );
-      expect(tail, contains('ErrorLogService'));
+      expect(
+        countExpressions(
+          clause.body,
+          'ErrorLogService.instance.log'
+          "('MigrationImportPage.runImport', e, st)",
+        ),
+        1,
+      );
     });
 
     test('源码守卫：banner 入口不得只依赖「读得到中转数据」', () {
       // 死锁形态：覆盖安装会把 MANAGE_EXTERNAL_STORAGE 重置（实测 adb install -r
       // 后 appop 从 allow 变回 default）。此时 existsSync 返回 false，若入口只看
       // hasTransferData 就会消失，用户再也走不到能授权的页面。
-      final String src = File(
+      final DartSource src = DartSource.library(
         'lib/src/pages/implementations/home_dashboard_page.dart',
-      ).readAsStringSync();
-      // 锚不带尾随空格：条件长到被 dart format 折行后，紧跟的是换行而非空格。
-      final int idx = src.indexOf('if (!_importDone &&');
-      expect(idx, greaterThan(-1), reason: 'banner 显示条件的形状变了，更新这条守卫');
-      final String cond = src.substring(idx, src.indexOf(') {', idx));
+      );
+      final List<IfStatement> gates = <IfStatement>[
+        for (final IfStatement s in nodesOf<IfStatement>(
+          src.body('build', owner: '_FushiMigrationBannerState'),
+        ))
+          if (s.expression.toSource().startsWith('!_importDone &&')) s,
+      ];
+      expect(gates, hasLength(1), reason: 'banner 显示条件的形状变了，更新这条守卫');
+      final Set<String> cond = identifiersIn(gates.single.expression);
       expect(
         cond,
         contains('_legacyInstalled'),
@@ -254,12 +282,9 @@ void main() {
     test('源码守卫：首页 banner 不得调用 scan()', () {
       // 真实代价：banner 的 _refresh 在 initState + 每次回前台都跑，用 scan
       // 就是把 11GB 全量 SHA-256 算一遍，实测手机 CPU 满载近 7 分钟。
-      final String src = File(
+      final String bannerSrc = DartSource.library(
         'lib/src/pages/implementations/home_dashboard_page.dart',
-      ).readAsStringSync();
-      final int bannerIdx = src.indexOf('_FushiMigrationBannerState');
-      expect(bannerIdx, greaterThan(-1));
-      final String bannerSrc = src.substring(bannerIdx);
+      ).typeCode('_FushiMigrationBannerState');
       expect(
         bannerSrc.contains('_importer.scan('),
         isFalse,

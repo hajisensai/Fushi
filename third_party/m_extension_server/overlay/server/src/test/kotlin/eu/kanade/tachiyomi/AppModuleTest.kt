@@ -29,7 +29,7 @@ class AppModuleTest {
         assertNotNull(injekt.get<ProtoBuf>())
     }
 
-    /** Injekt keys on the exact type, so Application alone does not answer Context (BUG-6392). */
+    /** Injekt keys on the exact type, so Application alone does not answer Context (BUG-6786). */
     @Test
     fun applicationIsResolvableUnderBothTypesMihonServes() {
         val app = Application()

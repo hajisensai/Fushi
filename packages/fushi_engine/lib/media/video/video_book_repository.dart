@@ -8,7 +8,7 @@ import 'package:drift/drift.dart'
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
-import 'package:fushi_engine/media/video/download/downloaded_collection_order.dart';
+import 'package:fushi_engine/media/video/library/downloaded_collection_order.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
     show VideoContentFullHashUpgrader;
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
@@ -243,6 +243,10 @@ class VideoBookRepository {
   /// [getByBookUid]（BUG-4748：上万条 = 上万次查询）。
   Future<List<VideoBookRow>> getByBookUids(Iterable<String> bookUids) =>
       _db.getVideoBooksByBookUids(bookUids);
+
+  /// 一批文件刮削后绑到的正片季号（见 [FushiDatabase.getScrapedVideoSeasons]）。
+  Future<Map<String, int>> scrapedSeasons(Iterable<String> bookUids) =>
+      _db.getScrapedVideoSeasons(bookUids);
 
   /// 合集的视频成员行，按合集内顺序（见 [FushiDatabase.getCollectionVideoBooks]）。
   Future<List<VideoBookRow>> getCollectionVideos(int collectionId) =>

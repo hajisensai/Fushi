@@ -269,6 +269,7 @@ class _RecordingPackages extends SyncAssetPackageService {
     required String srtBookUid,
     required File outputFile,
     String? bookKey,
+    bool relativePaths = false,
   }) async {
     exported.add(srtBookUid);
     return outputFile;

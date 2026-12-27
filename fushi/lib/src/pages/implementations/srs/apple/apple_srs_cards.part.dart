@@ -487,6 +487,7 @@ class _AppleSrsDeckCard extends StatelessWidget {
             key: const ValueKey<String>('srs-home-detail-options'),
             icon: FushiIcons.more,
             tooltip: t.srs_home_deck_options,
+            opensMenu: true,
             onTap: () => unawaited(
               _showDeckMenu(
                 anchor,

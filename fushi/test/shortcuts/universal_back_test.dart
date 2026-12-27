@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
@@ -9,6 +10,7 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// schema v7 → v8（用户拍板）：「返回上一级」全 app 统一成**一个**配置项。
@@ -361,33 +363,39 @@ void main() {
   });
 
   group('执行体源码切片守卫（页面过重，pumpWidget 不现实故走静态断言）', () {
-    /// 切出某个 case 分支：从 `case ShortcutAction.<name>:` 起到下一个
-    /// `case ShortcutAction.` 止。
-    ///
-    /// 定位与切片都跑在**等长掩码**后的源码上（共享 `maskComments`）：注释里的
-    /// 同名 case 标签不会把窗口锚歪，分支体内的注释也不再能给下面的断言背书。
-    /// 掩码与原文逐字节等长，故 indexOf/substring 的下标语义不变。
-    String caseSlice(String source, String name) {
-      final String code = maskComments(source);
-      final String start = 'case ShortcutAction.$name:';
-      final int startIdx = code.indexOf(start);
-      expect(startIdx, greaterThanOrEqualTo(0), reason: '$name 的 case 分支应存在');
-      final int endIdx = code.indexOf(
-        'case ShortcutAction.',
-        startIdx + start.length,
-      );
-      expect(endIdx, greaterThan(startIdx));
-      return code.substring(startIdx, endIdx);
+    late final DartSource readerAst = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
+    );
+
+    /// 按 AST 取阅读器 `_executeShortcutAction` 中 `case ShortcutAction.<name>:`
+    /// 分支的代码文本（注释已等长掩码，免受相邻 case 位置与注释干扰）。
+    String readerCaseBody(String name) {
+      final FunctionBody execBody = readerAst.body('_executeShortcutAction');
+      final String target = 'ShortcutAction.$name';
+      final List<SwitchMember> matches = <SwitchMember>[
+        for (final SwitchMember m in nodesOf<SwitchMember>(execBody))
+          if (switch (m) {
+            SwitchCase(:final Expression expression) => sameCode(
+              expression.toSource(),
+              target,
+            ),
+            SwitchPatternCase(:final GuardedPattern guardedPattern) => sameCode(
+              guardedPattern.toSource(),
+              target,
+            ),
+            _ => false,
+          })
+            m,
+      ];
+      expect(matches, hasLength(1), reason: '$name 的 case 分支应存在且唯一');
+      return readerAst.code(matches.single);
     }
 
     const String readerPath =
         'lib/src/pages/implementations/reader_fushi/caret.part.dart';
 
     test('阅读器 readerDismissDict 分支只关词典、绝不退书', () {
-      final String slice = caseSlice(
-        File(readerPath).readAsStringSync(),
-        'readerDismissDict',
-      );
+      final String slice = readerCaseBody('readerDismissDict');
       expect(
         slice.contains('maybePop') || slice.contains('.pop('),
         isFalse,
@@ -402,10 +410,7 @@ void main() {
     });
 
     test('阅读器 globalBack 分支 = 先关词典、再退全屏、最后 maybePop 退书（BUG-782 闸门）', () {
-      final String slice = caseSlice(
-        File(readerPath).readAsStringSync(),
-        'globalBack',
-      );
+      final String slice = readerCaseBody('globalBack');
       expect(
         slice.contains('isDictionaryShown'),
         isTrue,
@@ -427,11 +432,8 @@ void main() {
         reason: '不得出现绕过 PopScope 的裸 pop()（BUG-782）',
       );
 
-      final String helper = methodBody(
-        File(
-          'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
-        ).readAsStringSync(),
-        'Future<void> _exitWindowFullscreenOrPopReader() async {',
+      final String helper = readerAst.bodyCode(
+        '_exitWindowFullscreenOrPopReader',
       );
       expect(
         helper.contains('exitWindowFullscreenIfActive('),
@@ -521,9 +523,19 @@ void main() {
             '都必须按漫画分派计划解析；少一处就有一条通道退不出漫画'
             '（手柄那条缺席时 B 会走全局 maybePop 兜底，弹窗开着直接退页）',
       );
-      final int idx = code.indexOf('if (action == ShortcutAction.globalBack)');
-      expect(idx, greaterThanOrEqualTo(0));
-      final String slice = code.substring(idx, idx + 260);
+      final DartSource mangaInputAst = DartSource.library(
+        'lib/src/media/manga/reader/page/manga_reader_input.dart',
+      );
+      final List<IfStatement> backBranches = <IfStatement>[
+        for (final IfStatement stmt in nodesOf<IfStatement>(mangaInputAst.unit))
+          if (sameCode(
+            stmt.expression.toSource(),
+            'action == ShortcutAction.globalBack',
+          ))
+            stmt,
+      ];
+      expect(backBranches, hasLength(1));
+      final String slice = mangaInputAst.code(backBranches.single);
       expect(
         slice.contains('dismissDictionary'),
         isTrue,

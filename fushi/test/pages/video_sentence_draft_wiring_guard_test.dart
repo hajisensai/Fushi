@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// TODO-393「查词窗口句子上下文制卡」(视频车道) 接线守卫。
@@ -98,10 +99,17 @@ void main() {
         'Future<MinePopupResult> _onMineEntryImpl(',
       );
       // 文本合并：草稿上下文句 + 当前查词句。
-      expect(
-        resolve,
-        contains('_miningDraft.composeText(_lastLookupSentence)'),
+      // 取句收口在 resolveVideoMiningText（聊天 / 字幕来源都由它判，见
+      // video_mining_text_test.dart），草稿与查词句都要交给它。
+      expect(resolve, contains('_videoMiningText('));
+      final String text = compactCode(
+        region(
+          '_videoMiningText(\n    VideoPlayerController? controller,',
+          'Future<MinePopupResult> _onMineEntryImpl(',
+        ),
       );
+      expect(text, contains('lookupSentence:_lastLookupSentence'));
+      expect(text, contains('draft:_miningDraft'));
       // 区间合并：草稿区间 + 当前 cue 区间 → 首句起→末句止。
       expect(resolve, contains('_miningDraft.composeAudioRange('));
       // 字幕列表多选（TODO-102）已整条移除：解析里不得再有第二条分支。

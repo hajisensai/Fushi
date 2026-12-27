@@ -13,6 +13,7 @@
 #include <utf8.h>
 
 #include "../util/mdx_key_compare.hpp"
+#include "../util/single_byte_encoding.hpp"
 
 namespace {
 
@@ -236,6 +237,8 @@ struct ContainerIndex {
   bool strip_key = false;
   bool key_case_sensitive = false;
   bool is_utf16 = false;
+  // 头部声明的既不是 UTF-16 也不是 UTF-8（GBK / Big5 / GB18030 / ISO8859-1 …）。
+  bool is_legacy_encoding = false;
   std::vector<KeyEntry> keys;
   std::vector<RecordBlockMeta> record_metas;
   uint64_t total_decompressed = 0;
@@ -598,6 +601,7 @@ ContainerIndex parse_container_index(const uint8_t* data, size_t size) {
   }
 
   result.is_utf16 = is_utf16;
+  result.is_legacy_encoding = !is_utf16 && enc_lower != "utf-8" && enc_lower != "utf8";
   result.keys = std::move(keys);
   result.record_metas = std::move(record_metas);
   return result;
@@ -640,8 +644,10 @@ uint64_t record_end_offset(const ContainerIndex& idx, size_t i) {
 // rather than dropping its bytes while keeping its span: key offsets index the
 // decompressed stream, so a silent hole would misalign every later entry and
 // hand back garbage definitions for the rest of the dictionary.
-void stream_records(const uint8_t* data, size_t size, ContainerIndex& idx,
-                    const std::function<void(size_t key_index, const uint8_t* rec, size_t len)>& sink) {
+//
+// [sink] returns false to stop early.
+void stream_records(const uint8_t* data, size_t size, const ContainerIndex& idx,
+                    const std::function<bool(size_t key_index, const uint8_t* rec, size_t len)>& sink) {
   if (idx.keys.empty()) return;
 
   std::vector<uint8_t> window;  // covers [window_base, window_base + window.size())
@@ -687,7 +693,7 @@ void stream_records(const uint8_t* data, size_t size, ContainerIndex& idx,
         key_index++;
         continue;
       }
-      sink(key_index, window.data() + (start - window_base), static_cast<size_t>(end - start));
+      if (!sink(key_index, window.data() + (start - window_base), static_cast<size_t>(end - start))) return;
       key_index++;
     }
 
@@ -786,6 +792,23 @@ void extract_records(const uint8_t* data, size_t size, const ContainerIndex& idx
 
 namespace {
 
+// Whether every headword and definition is valid UTF-8. Decided for the whole
+// dictionary, not string by string: a short single-byte string can happen to be
+// valid UTF-8 (cp1251 "Её" is C5 B8), and it must be read like its neighbours.
+// Only asked for dictionaries that declare another encoding, so the extra pass
+// over the records costs nothing elsewhere; it stops at the first bad record.
+bool text_is_utf8(const uint8_t* data, size_t size, const ContainerIndex& idx) {
+  for (const auto& key : idx.keys) {
+    if (!utf8::is_valid(key.headword.begin(), key.headword.end())) return false;
+  }
+  bool valid = true;
+  stream_records(data, size, idx, [&valid](size_t, const uint8_t* rec, size_t len) {
+    valid = utf8::is_valid(rec, rec + len);
+    return valid;
+  });
+  return valid;
+}
+
 // Strip the trailing CR/LF/space MDict writers leave on a redirect target.
 std::string link_target_of(const std::string& definition) {
   std::string target = definition.substr(8);
@@ -801,6 +824,19 @@ MdxMeta mdx_reader::parse_streaming(const uint8_t* data, size_t size, const Entr
                                     const MetaSink& on_meta) {
   ContainerIndex idx = parse_container_index(data, size);
 
+  // 声明了别的编码的词典：内容不是 UTF-8 才需要转码。单字节代码页（ISO8859-1 …）有内置
+  // 小表；GBK / Big5 等没有码表，原样当 UTF-8 入库会「导入成功但查不到词、释义乱码」，
+  // 所以报错。只管 .mdx 文字：.mdd 的记录是二进制文件。
+  const fushi::single_byte_encoding::Table* code_page = nullptr;
+  if (idx.is_legacy_encoding && !text_is_utf8(data, size, idx)) {
+    code_page = fushi::single_byte_encoding::table_for(idx.encoding);
+    if (code_page == nullptr) {
+      throw std::runtime_error("unsupported text encoding \"" + idx.encoding +
+                               "\"; only UTF-8, UTF-16, ISO8859-1 and Windows-1250 / 1251 / 1252 .mdx dictionaries can be imported");
+    }
+    for (auto& key : idx.keys) key.headword = fushi::single_byte_encoding::to_utf8(key.headword, *code_page);
+  }
+
   MdxMeta meta;
   meta.title = idx.title;
   meta.description = idx.description;
@@ -814,11 +850,11 @@ MdxMeta mdx_reader::parse_streaming(const uint8_t* data, size_t size, const Entr
 
   // Text semantics for one record slice.
   const bool is_utf16 = idx.is_utf16;
-  auto to_text = [is_utf16](const uint8_t* rec, size_t len) -> std::string {
+  auto to_text = [is_utf16, code_page](const uint8_t* rec, size_t len) -> std::string {
     std::string s = is_utf16 ? utf16le_to_utf8(rec, len)
                              : std::string(reinterpret_cast<const char*>(rec), len);
     while (!s.empty() && s.back() == '\0') s.pop_back();
-    return s;
+    return code_page != nullptr ? fushi::single_byte_encoding::to_utf8(s, *code_page) : s;
   };
 
   // A @@@LINK= redirect names a headword that can sit anywhere in the file, so
@@ -836,9 +872,10 @@ MdxMeta mdx_reader::parse_streaming(const uint8_t* data, size_t size, const Entr
     std::string text = to_text(rec, len);
     if (text.starts_with("@@@LINK=")) {
       links.push_back({ki, link_target_of(text)});
-      return;
+      return true;
     }
     sink(std::string(idx.keys[ki].headword), std::move(text));
+    return true;
   });
 
   if (links.empty()) return meta;
@@ -958,6 +995,7 @@ void mdx_reader::parse_mdd_streaming(const uint8_t* data, size_t size, const Mdd
   // (a PNG/JPEG legitimately ends in NUL bytes), no @@@LINK resolution.
   stream_records(data, size, idx, [&](size_t ki, const uint8_t* rec, size_t len) {
     sink(std::move(idx.keys[ki].headword), rec, len);
+    return true;
   });
 }
 

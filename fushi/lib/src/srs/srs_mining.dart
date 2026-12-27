@@ -75,8 +75,9 @@ abstract interface class SrsNoteWriter {
   Future<void> writeFieldsByName(
     SrsMiner miner,
     String noteId,
-    Map<String, String> fields,
-  );
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  });
 
   /// 删除笔记 [noteId]（[SrsDbStore.deleteNote]：失败抛）。
   Future<void> deleteNote(SrsMiner miner, String noteId);
@@ -112,21 +113,7 @@ Future<void> recordLookupInStore(
       if (cards.isNotEmpty) cardId = cards.first.id;
     }
   }
-  await store.recordLookup(
-    cardId == null
-        ? event
-        : SrsLookupEvent(
-            id: event.id,
-            atMs: event.atMs,
-            headword: event.headword,
-            reading: event.reading,
-            keySource: event.keySource,
-            source: event.source,
-            dwellMs: event.dwellMs,
-            cardId: cardId,
-            candidates: event.candidates,
-          ),
-  );
+  await store.recordLookup(cardId == null ? event : event.withCardId(cardId));
 }
 
 /// 在本进程的库上直接写（主进程）。
@@ -163,8 +150,9 @@ final class LocalSrsNoteWriter implements SrsNoteWriter {
   Future<void> writeFieldsByName(
     SrsMiner miner,
     String noteId,
-    Map<String, String> fields,
-  ) => miner.writeFieldsByName(noteId, fields);
+    Map<String, String> fields, {
+    bool nsfwCover = false,
+  }) => miner.writeFieldsByName(noteId, fields, nsfwCover: nsfwCover);
 
   @override
   Future<void> deleteNote(SrsMiner miner, String noteId) =>
@@ -531,6 +519,11 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     return miner != null && await miner.isDuplicate(expression, reading);
   }
 
+  @override
+  Future<String?> miningTargetDeckName(
+    MiningRequestOverrides? overrides,
+  ) async => (await _probeMiner())?.targetDeckName(overrides?.deckName);
+
   /// 复习库按**词**（词形 + 读音）认卡，不分笔记类型 / 牌组：制卡方案按钮
   /// （拍板台 b1JDe8McbS）问的也是「这个词进没进复习」，与一键「+」同一个答案，不能转给
   /// 里层的 Anki（那是另一个后端）。
@@ -871,6 +864,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
+    bool nsfwCover = false,
   }) async {
     if (fields.isEmpty) return;
     final (AnkiSourceNote located, AnkiSourceNote? fresh) = await _locate(
@@ -878,7 +872,11 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     );
     final AnkiSourceNoteLocation? at = located.location;
     if (at is! _ReviewSourceNoteLocation) {
-      return inner.patchSourceNote(original: located, fields: fields);
+      return inner.patchSourceNote(
+        original: located,
+        fields: fields,
+        nsfwCover: nsfwCover,
+      );
     }
     final String srsId = at.noteId;
     final AnkiSourceNote? current =
@@ -894,7 +892,12 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
         throw AnkiSourceNoteException('Source note field changed: $field');
       }
     }
-    await _writer.writeFieldsByName(await _requireMiner(), srsId, fields);
+    await _writer.writeFieldsByName(
+      await _requireMiner(),
+      srsId,
+      fields,
+      nsfwCover: nsfwCover,
+    );
     final AnkiSourceNote? verified = await readSourceNote(original.sourceId);
     _requireReviewNote(verified, srsId);
     if (verified == null || !verified.note.sameNoteAs(current.note)) {

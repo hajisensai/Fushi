@@ -83,7 +83,7 @@ void main() {
       resolveAbsoluteEpisodeOverrides(
         members: files(<int>[26]),
         season: _season(1, 12, offset: 25),
-        existingOverrides: const <String, (int, int)>{'b26': (1, 5)},
+        skip: const <String>{'b26'},
       ),
       isEmpty,
     );

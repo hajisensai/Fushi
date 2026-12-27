@@ -17,7 +17,6 @@ import 'package:fushi_core/fushi_core.dart'
     show FushiDatabase, UpdateFeedEntryRow;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
     show openOnlineSourceExtensions;
@@ -35,6 +34,8 @@ import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/restricted/mihon_pages_feature.dart';
+import 'package:fushi/src/models/store_compliance.dart';
 
 /// 打开更新中心页（首页横幅、系统通知的「查看更新」都落到这里）。
 Future<void> openUpdatesCenter(
@@ -142,10 +143,12 @@ Future<void> openUpdateFeedEntry(
       );
     case UpdateFeedKind.mangaExtension:
       if (!context.mounted) return;
+      // 与视频扩展同一道合规门：旧库搬到 iOS 上点开也没有扩展页可开。
+      if (!StoreRestrictedCapability.onlineMangaSource.isAvailable) return;
       await Navigator.of(context).push(
         adaptivePageRoute<void>(
           context: context,
-          builder: (_) => const MihonExtensionsPage(),
+          builder: (_) => mihonPagesFeature.required.extensionsPage(),
         ),
       );
     case UpdateFeedKind.animeExtension:
@@ -161,8 +164,8 @@ Future<void> openUpdateFeedEntry(
       await Navigator.of(context).push(
         adaptivePageRoute<void>(
           context: context,
-          builder: (_) => MihonExtensionsPage(
-            manager: animeAppModel.onlineSourcesHost.animeMihonManager,
+          builder: (_) => mihonPagesFeature.required.extensionsPage(
+            animeAppModel.onlineSourcesHost.animeMihonManager,
           ),
         ),
       );

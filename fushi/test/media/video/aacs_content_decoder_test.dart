@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_stream_decryption.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_content_decoder.dart';
 
 void main() {

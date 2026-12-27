@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/media/manga/manga_panel_navigation.dart';
-import 'package:fushi/src/media/manga/download/manga_download_sidecar.dart';
+import 'package:fushi/src/media/manga/online/mokuro_sidecar_fetch.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 

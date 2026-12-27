@@ -50,7 +50,7 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
         pickSidecarWithScriptSniff,
         sidecarSubtitlesNeedingScriptSniff;
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart'
+import 'package:fushi_engine/storage/download_save_root.dart'
     show isSourceIncomingPath;
 import 'package:fushi_engine/epub/book_content_restore.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
@@ -1634,7 +1634,8 @@ List<SourceFileEntry> excludeSourceIncomingEntries(
 ///   `__MACOSX`、Linux 的 `.Trash-<uid>` …）；
 /// - 文件名以 `._` 开头（[isAppleDoubleFileName]）——macOS 往 exFAT / SMB / WebDAV 盘上
 ///   写的 AppleDouble 资源叉，与正片同名同扩展名（`._01.mkv`），只看扩展名会被当成
-///   视频 / 页图入库。
+///   视频 / 页图入库；
+/// - 文件名是命令行没写完的草稿（[isOutputDraftFileName]）。
 ///
 /// 判据与引擎的卷归组 / 页图枚举共用 `system_junk_entries.dart` 一份。
 ///
@@ -1655,7 +1656,7 @@ bool isSourceScanJunkPath(
   if (segments.isEmpty) return false;
   final int dirCount = isDirectory ? segments.length : segments.length - 1;
   if (segments.take(dirCount).any(isSystemJunkDirectoryName)) return true;
-  return !isDirectory && isAppleDoubleFileName(segments.last);
+  return !isDirectory && isSystemJunkFileName(segments.last);
 }
 
 /// 丢掉列目录结果里的系统 / 垃圾条目（[isSourceScanJunkPath]）。本地与网络来源一起过：
@@ -4730,6 +4731,7 @@ class SourceLibraryScanner {
       case ImportCarrier.mangaBatchFolder:
       case ImportCarrier.mangaMokuro:
       case ImportCarrier.mangaAudioPackage:
+      case ImportCarrier.audiobookPackage:
       case ImportCarrier.epub:
       case ImportCarrier.text:
         _log(

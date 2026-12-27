@@ -6,7 +6,8 @@
 /// 可取消。界面与控制通道（`tts export`）共用这一对函数。
 ///
 /// 导出什么：页图 + `manga.json` + 演出稿 + 已登记的成品（逐句合成 `audio/` 与广播剧
-/// `drama/`，各自清单原样）+ 涉及到的系列档案（key 与成员改写成包内 id）。不导出：
+/// `drama/`，各自清单原样）+ 涉及到的系列档案（key、成员与头像的起用卷改写成包内 id）+
+/// 系列用到的角色头像图片（`cast/avatars/`，与有声书包共用 `cast_avatar_package.dart`）。不导出：
 /// 未配音账本、标注失败账本、AI 配置与密钥、声音模型 / 参考音频、阅读进度。
 library;
 
@@ -21,6 +22,7 @@ import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
+import 'package:fushi_engine/utils/archive/media_package.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
@@ -30,6 +32,7 @@ import 'package:fushi_engine/utils/misc/safe_file_name.dart'
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_package.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
@@ -39,6 +42,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
         mangaExternalAudioOwed,
         mangaManifestVolumeMismatch;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
+import 'package:fushi/src/media/package/media_package_io.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart'
     show mangaPackageBookClaim;
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
@@ -115,15 +119,17 @@ class MangaPackageExportSeries {
   /// 成员卷的包内 id（按本机系列顺序，只含这次导出的卷）。
   final List<String> members;
 
-  /// 写进包里的档案：原样，只把 key 换成包内 id、成员换成包内卷 id。
-  Uint8List encode() => Uint8List.fromList(
+  /// 写进包里的档案：原样，只把 key 换成包内 id、成员换成包内卷 id、头像换成包内写法。
+  Uint8List encode(CastAvatarExport avatars) => Uint8List.fromList(
     utf8.encode(
       jsonEncode(
         SeriesCastProfile(
           seriesKey: id,
           title: profile.title,
           roster: profile.roster,
-          voices: profile.voices,
+          voices: profile.voices.copy()
+            ..avatars.clear()
+            ..avatars.addAll(avatars.pack(profile.voices.avatars)),
           defaultSeed: profile.defaultSeed,
           members: members,
           substitutions: profile.substitutions,
@@ -135,7 +141,12 @@ class MangaPackageExportSeries {
 }
 
 class MangaPackageExportPlan {
-  MangaPackageExportPlan._(this.volumes, this.series, this._replan);
+  MangaPackageExportPlan._(
+    this.volumes,
+    this.series,
+    this.avatars,
+    this._replan,
+  );
 
   /// 按同一批卷重新计划：拿到写锁后用它，见 [runMangaAudioPackageExport]。
   final Future<MangaPackageExportPlan> Function() _replan;
@@ -143,11 +154,17 @@ class MangaPackageExportPlan {
   final List<MangaPackageExportVolume> volumes;
   final List<MangaPackageExportSeries> series;
 
+  /// 各系列用到的角色头像。
+  final CastAvatarExport avatars;
+
   /// 要写的源文件总字节（进度分母）。
   int get totalBytes {
     int total = 0;
-    for (final MangaPackageExportVolume v in volumes) {
-      for (final String path in v.files.values) {
+    for (final Map<String, String> files in <Map<String, String>>[
+      avatars.files,
+      for (final MangaPackageExportVolume v in volumes) v.files,
+    ]) {
+      for (final String path in files.values) {
         total += File(path).lengthSync();
       }
     }
@@ -155,7 +172,7 @@ class MangaPackageExportPlan {
   }
 }
 
-/// 逐卷校验并列出要打包的文件。校验不过抛 [MangaAudioPackageException]：
+/// 逐卷校验并列出要打包的文件。校验不过抛 [MediaPackageException]：
 /// `empty` / `not_found` / `not_local_manga` / `busy` / `unreadable` / `unsafe_path` /
 /// `missing_pages` / `no_audio`（没有登记成品、又没要求仅演出稿）/ `no_script` /
 /// `audio_mismatch`（登记的成品不是这卷当前 OCR 的）/ `missing_audio`。
@@ -170,7 +187,7 @@ Future<MangaPackageExportPlan> planMangaAudioPackageExport(
     if (seen.add(item.bookKey)) unique.add(item);
   }
   if (unique.isEmpty) {
-    throw const MangaAudioPackageException('empty', '没有要导出的卷');
+    throw const MediaPackageException('empty', '没有要导出的卷');
   }
   final List<MangaPackageExportVolume> volumes = <MangaPackageExportVolume>[];
   final Map<String, String?> seriesOf = <String, String?>{};
@@ -231,6 +248,16 @@ Future<MangaPackageExportPlan> planMangaAudioPackageExport(
   return MangaPackageExportPlan._(
     volumes,
     series,
+    await planCastAvatarExport(
+      host,
+      <CastAvatars>[
+        for (final MangaPackageExportSeries s in series)
+          s.profile.voices.avatars,
+      ],
+      volumeIds: <String, String>{
+        for (final MangaPackageExportVolume v in volumes) v.bookKey: v.id,
+      },
+    ),
     () => planMangaAudioPackageExport(host, unique),
   );
 }
@@ -245,17 +272,17 @@ Future<MangaPackageExportVolume> _planVolume(
   final String bookKey = item.bookKey;
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   if (row == null) {
-    throw MangaAudioPackageException('not_found', '书架里没有这一卷：$bookKey');
+    throw MediaPackageException('not_found', '书架里没有这一卷：$bookKey');
   }
   if (!isLocalMangaVolume(row)) {
-    throw MangaAudioPackageException(
+    throw MediaPackageException(
       'not_local_manga',
       '「${row.title}」不是本地漫画卷，不能导出有声漫画',
     );
   }
   final String? busyReason = busy?.call(bookKey);
   if (busyReason != null) {
-    throw MangaAudioPackageException('busy', '「${row.title}」$busyReason');
+    throw MediaPackageException('busy', '「${row.title}」$busyReason');
   }
   final String dir = mangaAudioPackageVolumeDir(id);
   final File mangaJson = File(
@@ -265,13 +292,10 @@ Future<MangaPackageExportVolume> _planVolume(
   try {
     payload = await readMangaJsonInBackground(mangaJson.path);
   } on Object {
-    throw MangaAudioPackageException(
-      'unreadable',
-      '读不出「${row.title}」的 manga.json',
-    );
+    throw MediaPackageException('unreadable', '读不出「${row.title}」的 manga.json');
   }
   if (payload.images.isEmpty) {
-    throw MangaAudioPackageException('unreadable', '「${row.title}」没有页');
+    throw MediaPackageException('unreadable', '「${row.title}」没有页');
   }
   final Map<String, String> files = <String, String>{
     '$dir/manga.json': mangaJson.path,
@@ -283,8 +307,8 @@ Future<MangaPackageExportVolume> _planVolume(
         .where((String s) => s.isNotEmpty && s != '.')
         .toList();
     final String rel = segments.join('/');
-    if (segments.isEmpty || !isSafeMangaAudioPackagePath(rel)) {
-      throw MangaAudioPackageException(
+    if (segments.isEmpty || !isSafeMediaPackagePath(rel)) {
+      throw MediaPackageException(
         'unsafe_path',
         '「${row.title}」的页图路径不安全：${image.url}',
       );
@@ -300,7 +324,7 @@ Future<MangaPackageExportVolume> _planVolume(
     files['$dir/pages/$rel'] = page.path;
   }
   if (missingPages.isNotEmpty) {
-    throw MangaAudioPackageException(
+    throw MediaPackageException(
       'missing_pages',
       '「${row.title}」缺 ${missingPages.length} 张页图',
       details: missingPages,
@@ -321,23 +345,20 @@ Future<MangaPackageExportVolume> _planVolume(
   final Set<String> voices = <String>{};
   if (item.scriptOnly) {
     if (!hasScript || script.audibleLines.isEmpty) {
-      throw MangaAudioPackageException(
-        'no_script',
-        '「${row.title}」还没有演出稿，不能只导出演出稿',
-      );
+      throw MediaPackageException('no_script', '「${row.title}」还没有演出稿，不能只导出演出稿');
     }
   } else {
     final AudiobookRow? registration = await db.getAudiobookByBookKey(bookKey);
     if (registration == null ||
         !audiobookRowHasRegistration(registration) ||
         registration.alignmentFormat != kMangaAlignmentFormat) {
-      throw MangaAudioPackageException(
+      throw MediaPackageException(
         'no_audio',
         '「${row.title}」还没有登记好的有声成品（可只导出演出稿）',
       );
     }
     if (await mangaExternalAudioOwed(db, bookKey)) {
-      throw MangaAudioPackageException(
+      throw MediaPackageException(
         kMangaAudioExternalOwed,
         '「${row.title}」的外部有声清单还没跟上换过的页：接回它所在的盘，或重新导入、重新生成后再导出',
       );
@@ -381,7 +402,7 @@ Future<MangaPackageExportVolume> _planVolume(
       );
     }
     if (audio == null && drama == null) {
-      throw MangaAudioPackageException('no_audio', '「${row.title}」登记的有声成品读不出来');
+      throw MediaPackageException('no_audio', '「${row.title}」登记的有声成品读不出来');
     }
   }
   if (hasScript) {
@@ -443,14 +464,14 @@ Future<MangaAudioPackagePart?> _planPart({
   );
   if (manifest == null) {
     if (!active) return null;
-    throw MangaAudioPackageException(
+    throw MediaPackageException(
       'unreadable',
       '读不出「$title」登记的成品清单：${manifestFile.path}',
     );
   }
   if (mangaManifestVolumeMismatch(manifest, payload) != null) {
     if (!active) return null;
-    throw MangaAudioPackageException(
+    throw MediaPackageException(
       'audio_mismatch',
       '「$title」登记的成品与这一卷当前的页数 / OCR 不符，先重新生成或重新导入',
     );
@@ -469,7 +490,7 @@ Future<MangaAudioPackagePart?> _planPart({
     final String abs = p.normalize(p.join(root, line.file));
     final List<String>? segments = PathContainment.local(root).segmentsOf(abs);
     if (segments == null || segments.isEmpty) {
-      throw MangaAudioPackageException(
+      throw MediaPackageException(
         'unsafe_path',
         '「$title」的成品清单引用了清单目录以外的音频：${line.file}',
       );
@@ -482,7 +503,7 @@ Future<MangaAudioPackagePart?> _planPart({
     partFiles['$packageDir/$rel'] = abs;
   }
   if (missing.isNotEmpty) {
-    throw MangaAudioPackageException(
+    throw MediaPackageException(
       'missing_audio',
       '「$title」的成品清单引用的 ${missing.length} 个音频文件不存在',
       details: missing,
@@ -506,14 +527,14 @@ Set<String> mangaPackageExportClaims(MangaPackageExportPlan plan) => <String>{
 /// 按 [requested] 写包到 [outputPath]：在 [mangaAudioWriteGate] 卷锁内单遍读盘——工作
 /// isolate 边写包边算精确 SHA-256 与字节数，最后把带精确摘要的 `package.json` 写进
 /// zip（先写 `.part` 再改名，BUG-6322）。[onProgress] 报阶段与 0..1；取消抛
-/// [MangaAudioPackageCancelled]（半成品已删）。返回导出结果（给界面 / 路由）。
+/// [MediaPackageCancelled]（半成品已删）。返回导出结果（给界面 / 路由）。
 Future<Map<String, Object?>> runMangaAudioPackageExport(
   MangaPackageExportPlan requested, {
   required String outputPath,
   required String appLabel,
   DateTime? now,
   void Function(String phase, double? progress)? onProgress,
-  MangaPackageCancelToken? cancel,
+  MediaPackageCancelToken? cancel,
 }) => mangaAudioWriteGate.runAllReentrant(
   <String>[
     for (final MangaPackageExportVolume v in requested.volumes) v.bookKey,
@@ -556,30 +577,29 @@ Future<Map<String, Object?>> runMangaAudioPackageExport(
                 audio: v.audio,
                 drama: v.drama,
                 voices: v.voices,
-                files: const MangaAudioPackageFiles(
-                  count: 0,
-                  bytes: 0,
-                  sha256: '',
-                ),
+                files: MediaPackageFiles.empty,
               ),
           ],
         );
-    final List<MangaPackageZipEntry> entries = <MangaPackageZipEntry>[
+    final List<MediaPackageZipEntry> entries = <MediaPackageZipEntry>[
+      // 头像不受卷写锁保护（制作台随时能换），最先写，缩短计划与读盘之间的空档。
+      for (final MapEntry<String, String> f in plan.avatars.files.entries)
+        MediaPackageZipEntry.file(f.key, f.value),
       for (final MangaPackageExportSeries s in plan.series)
-        MangaPackageZipEntry.bytes(
+        MediaPackageZipEntry.bytes(
           mangaAudioPackageSeriesFile(s.id),
-          s.encode(),
+          s.encode(plan.avatars),
         ),
       for (final MangaPackageExportVolume v in plan.volumes)
         for (final MapEntry<String, String> f in v.files.entries)
-          MangaPackageZipEntry.file(f.key, f.value, volumeId: v.id),
+          MediaPackageZipEntry.file(f.key, f.value, group: v.id),
     ];
     onProgress?.call('writing', 0);
     await File(outputPath).parent.create(recursive: true);
-    await writeMangaAudioPackageZip(
+    await writeMediaPackageZip(
       outputPath: outputPath,
       entries: entries,
-      manifestTemplate: manifestTemplate,
+      manifest: MangaAudioPackageManifestWriter(manifestTemplate),
       cancel: cancel,
       onBytes: (int delta) {
         done += delta;

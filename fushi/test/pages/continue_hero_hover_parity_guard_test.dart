@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 各库页「继续」主卡交互一致性守卫。
@@ -81,12 +82,10 @@ void main() {
   });
 
   test('游戏首页继续游戏：整卡点按 = 启动，长按 / 右键 = 详情', () {
-    final String s = src(
+    final DartSource galgameAst = DartSource.library(
       'lib/src/pages/implementations/galgame_home_page.dart',
     );
-    final int start = s.indexOf('Widget _buildHero(');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = s.substring(start, s.indexOf('\n  Widget ', start + 1));
+    final String body = galgameAst.bodyCode('_buildHero');
     expect(body.contains('onOpen: () => unawaited(_launchGame(game))'), isTrue);
     expect(
       body.contains('onLongPress: () => unawaited(_openDetail(game))'),

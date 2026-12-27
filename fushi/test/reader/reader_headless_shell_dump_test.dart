@@ -14,13 +14,17 @@ import 'package:fushi_core/fushi_core.dart';
 import '../helpers/reader_engine_js_fixture.dart';
 import '../helpers/reader_engine_sources.dart';
 
+/// 产物目录：`FUSHI_READER_SHELL_OUT`，不设是系统临时目录（探针从那里读）。设了它，heavy.dart 就让这次留在本机。
+String _outDir() =>
+    Platform.environment['FUSHI_READER_SHELL_OUT'] ?? Directory.systemTemp.path;
+
 /// 无头复现辅助（TODO-1229 / BUG-594）：把**真实**分页 / 连续横排 mode 的引擎 JS（core +
 /// mode 文件，见 `assets/reader_engine/manifest.json`）写到系统 temp，
 /// 供 `tool/reader_pitch_headless/*.mjs`（headless Chrome）注入真 shell 复现章首插图跳变。
 ///
 /// CI 跑不到真 WebView，故真实渲染层的「初始落插图页后被重锚二次跳到首文本」只能靠 headless
 /// Chrome + 本 dump 复现。生成后跑：
-///   flutter test test/reader/reader_headless_shell_dump_test.dart   # 生成 shell 到 temp
+///   FUSHI_READER_SHELL_OUT=<系统临时目录> flutter test test/reader/reader_headless_shell_dump_test.dart   # 生成 shell 到 temp
 ///   node tool/reader_pitch_headless/chapter_start_reanchor_probe.mjs # 复现/验证
 ///
 /// 产物文件（systemTemp）：fushi_shell_paginated.html / fushi_shell_continuous.html
@@ -30,7 +34,7 @@ void main() {
   test('dump paginated + continuous horizontal shell to systemTemp', () {
     final String paginated = readerEngineModeJs(ReaderViewMode.paginated);
     final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
-    final String tmp = Directory.systemTemp.path;
+    final String tmp = _outDir();
     for (final ReaderViewMode mode in ReaderViewMode.values) {
       File(
         '$tmp/fushi_full_engine_${mode.storedName}.js',
@@ -64,7 +68,7 @@ void main() {
   test(
     'dump production vertical style-change fixtures to systemTemp',
     () async {
-      final String tmp = Directory.systemTemp.path;
+      final String tmp = _outDir();
       for (final ReaderViewMode mode in ReaderViewMode.values) {
         final FushiDatabase db = FushiDatabase.forTesting(
           NativeDatabase.memory(),

@@ -1,6 +1,6 @@
-import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// Guards BUG-573 (TODO-1234) under the TODO-1321 unified-width model.
 ///
@@ -14,19 +14,11 @@ import 'package:test/test.dart';
 /// the config rows and to the bespoke 导航 / 有声书 sub-pages.
 void main() {
   test('css editor section is bare and is the single call path', () {
-    final String sheet = File(
+    final DartSource ast = DartSource.library(
       'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
-    ).readAsStringSync();
-
-    final int start = sheet.indexOf('Widget _buildBookCssEditorSection()');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'CSS editor section builder must exist',
     );
-    final int end = sheet.indexOf('\n  }', start);
-    expect(end, greaterThan(start));
-    final String body = sheet.substring(start, end);
+    final String sheet = ast.code(ast.unit);
+    final String body = ast.bodyCode('_buildBookCssEditorSection');
 
     // Bare section — no self horizontal inset (would misalign vs the flush schema
     // body again, BUG-573).

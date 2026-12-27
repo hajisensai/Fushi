@@ -27,7 +27,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../test_flow/dist_plan.dart' show DistPlatform;
+import '../test_flow/dist_plan.dart'
+    show DistHostExecutable, DistPlatform, kDistHostExecutables;
 import '../test_flow/heavy_budget.dart' show HeavyKind;
 import 'sched_model.dart';
 import 'sched_work.dart';
@@ -493,7 +494,135 @@ const int kSchedProtocol = 1;
 ///
 /// 59: a changed workers config takes effect node by node instead of once no
 /// remote task runs (BUG-6427). Wire unchanged.
-const int kSchedGeneration = 59;
+///
+/// 60: an analyze of the whole app leaves this machine to the cloud machines
+/// too, and long work waits a few minutes for one that was asked for instead
+/// of starting here. Cloud machines take GitHub's queued shards of drafts too,
+/// and of more than one pull request at once. Wire unchanged.
+///
+/// 61: a snapshot goes to a cloud machine as what differs from one the
+/// mailbox has, not whole every time (BUG-6439). Wire unchanged.
+///
+/// 62: the `exes` probe starts the sweep of a worker's unused caches
+/// (worker_cache.sh, BUG-6402), and a probed Chrome leaves no copy of
+/// itself on macOS. Wire unchanged.
+///
+/// 63: a scheduler that only just started looks for a cloud machine before it
+/// says there is none, and that there is none counts against neither the node
+/// nor the units. A batch the OOM killer ended says what its memory key needs
+/// at least, and the cloud machines go by each other's peaks. None of them
+/// takes an analyze of the whole app at once; its directories go there as it
+/// did. Wire unchanged.
+///
+/// 64: never released; its change is 66.
+///
+/// 65: a test batch is at least so long that its node's own overhead, now
+/// measured, is no more than a quarter of it, unless all pending work is done
+/// sooner (BUG-6447); a cloud machine leaves a native library for the others
+/// as soon as it is built, by its toolchain (BUG-6448). Wire unchanged.
+///
+/// 66: how many units a job's batches take on a node whose worker refused
+/// one for memory follows the room the worker measures at every admission
+/// (BUG-6441), not only the end of this scheduler's own work there. Wire
+/// unchanged.
+///
+/// 67: getting a slot ready is estimated by what it took there (journal
+/// `prepareMs`, `fresh`), and a cold slot is left alone when the slots running
+/// the job are done with it sooner (BUG-6450). A cloud machine is asked for
+/// while the work that waits keeps it busy longer than it takes to come and
+/// get ready (BUG-6451). Wire unchanged.
+///
+/// 68: a cloud machine is told of work on its way to it, says when it would
+/// leave, and leaves only if its inbox still is what it read (BUG-6491).
+/// Native work (cargo, cmake, ctest) is a kind of its own, which starts here
+/// at once and is booked; a whole suite of it goes to a cloud machine that is
+/// free now (`placeable` says so at once, BUG-6493). Message fields unchanged.
+///
+/// 69: a node says what its session may do, too -- follow a junction it
+/// makes, DPAPI, WMI, `python3` by that name (dist_plan.dart
+/// kDistHostExecutables `since`) -- and a suite that needs one goes only
+/// where it was found; a red batch whose every error is the system refusing
+/// such a thing is moved once and its node taken to lack it
+/// (SchedRemoteFailureKind.lacks, BUG-6497). An older daemon knows no such
+/// capability: [schedUnitsKnownTo] does not ask it for them. Message fields
+/// unchanged.
+///
+/// 70: a private checkout's jobs reach the cloud machines: its delegate hello
+/// says whether they may ([kSchedDelegatePurpose] with
+/// kSchedCloudPurposeSuffix, BUG-6499). Before, a branch that changes the
+/// scheduler had its whole merge gate queue on the owner's machines while
+/// every cloud machine was off and none was asked for. A daemon that does not
+/// know the word gets the old hello. Message fields unchanged.
+///
+/// 71: Codex cloud machines (codex-N) as nodes of their own provider
+/// (sched_model.dart SchedCloudProvider, only with a codex.local.json beside
+/// the workers config): their own mailbox, woken by the Codex CLI, and only
+/// for clients whose hello purpose names them; +cloud alone still means
+/// Claude's. A private checkout's delegate hello names them the same way, and
+/// falls back to what an older daemon knows. Work waits only for a cloud
+/// machine that was asked for: the first of each provider counted as coming
+/// unasked, but only the first of all is asked for with any work. And Codex's
+/// are the reserve of Claude's (sched_cloud_standing.dart): asked for, given
+/// work and counted on only while none of Claude's is there or comes when
+/// asked. A node is timed only by batches whose weights are measured
+/// (sched_work.dart schedSpeedWeightMs), a package's tests weigh what the
+/// app's do on average and say it is a guess (`guessed` of a unit, sent only
+/// when true), and only slots that can really be used at once count: those
+/// the node's memory has room for, and one here per worktree (BUG-6502). How
+/// often a cloud provider that is out is tried is counted per provider
+/// (schedCloudProbeDue), and `owner` in asked-N.json says that only a changed
+/// config helps. Message fields unchanged.
+///
+/// 72: a suite is no longer pinned to Windows by a check that only spells how
+/// the host names a program or that does nothing on its platform, and one that
+/// compiles Java goes where `jdk` is (BUG-6863). Message fields unchanged.
+///
+/// 73: the small jobs of somebody writing code go before the merge gate's,
+/// within a share of the slots' time (sched_quick.dart). The scheduler tells
+/// them by their estimates; message fields unchanged.
+///
+/// 74: a dist job runs a red suite again on other
+/// machines, one at a time, until it is red once more or shown to be its
+/// machine's own (dist_node_fault.dart, BUG-6868). All on the client's side;
+/// message fields unchanged.
+///
+/// 75: a test job may run several batches of one worktree here at once: one
+/// in the worktree, the others each in a checkout of its own
+/// (sched_local_checkouts.dart), for what no other machine can take now
+/// (SchedJob.localCopies). Such a job asks for no `worktreeExclusive`; it
+/// does ask an older scheduler, which would spread to this machine what the
+/// others can do ([kSchedLocalCopiesGeneration]). Message fields unchanged.
+///
+/// 76: a node is kept off the suites it was alone in
+/// getting wrong, and off every suite that starts processes while it gets those
+/// wrong again and again (sched_node_wary.dart, BUG-6864), as long as another
+/// node may take them. By the ledger the dist jobs write
+/// (dist_fault_ledger.dart) and a unit's `spawns`, sent only when true: an
+/// older daemon goes on sending them there. Message fields unchanged.
+///
+/// 77: a remote slot has its units only once it is ready (BUG-6865): long from
+/// that it books one, whatever it has booked goes to any slot that would be
+/// done with it sooner, and its batch is cut when it is ready. One never ready
+/// within schedPrepareLimit is stopped and rests. A machine of a cloud provider
+/// that was never measured is taken to be slow. `outcome` in tasks.jsonl may
+/// be `reclaimed`. Message fields unchanged.
+///
+/// 78: the kind `guest`: cargo in another registered repository
+/// (heavy_commands.dart kHeavyGuestRepos). It goes to cloud machines only, by
+/// worker_guest.sh, or has one of heavyGuestMost places here. Nothing older is
+/// sent it: a client of this generation replaces an older daemon, and one with
+/// a daemon of its own never hands it to the shared one. A snapshot may say
+/// `guest`. Message fields unchanged.
+///
+/// 79: several schedulers share a mailbox, each at a desk of its own
+/// (sched_cloud_box.dart), and a wake says when it was asked for: one nobody
+/// waits for any more takes no machine. cloud.local.json may say `desk` and
+/// `sparing`: not even the first machine comes for a little work. Message
+/// fields unchanged.
+const int kSchedGeneration = 79;
+
+/// The first scheduler that knows of local batches in checkouts of their own.
+const int kSchedLocalCopiesGeneration = 75;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
@@ -512,8 +641,16 @@ const int kSchedGeneration = 59;
 /// delegate 1 would queue a delegated gate job as normal.
 const int kSchedDelegateProtocol = 2;
 
-/// The hello purpose of a delegating client ([kSchedDelegateProtocol]).
+/// The hello purpose of a delegating client ([kSchedDelegateProtocol]). The
+/// cloud machines its jobs may go to are named behind it like any other
+/// client's (sched_model.dart schedPurposeWith): Claude's since generation
+/// 70, Codex's since 71.
 const String kSchedDelegatePurpose = 'delegate';
+
+/// Whether a hello of [purpose] is a delegating client's.
+bool schedDelegates(Object? purpose) =>
+    purpose is String &&
+    schedPurposeParts(purpose).base == kSchedDelegatePurpose;
 
 /// The messages of the delegate wire (both ways): a job's, `placeable`
 /// and `status`. Leases are never delegated: a checkout's leases stay with
@@ -685,7 +822,35 @@ Map<String, Object?> schedUnitToJson(SchedUnit unit) => <String, Object?>{
   if (unit.capabilities.isNotEmpty)
     'capabilities': unit.capabilities.toList()..sort(),
   if (unit.memHeavy) 'memHeavy': true,
+  if (unit.guessed) 'guessed': true,
+  if (unit.spawns) 'spawns': true,
 };
+
+/// [units] as a daemon of [generation] can place them: without the
+/// capabilities it does not probe for yet (DistHostExecutable.since), which
+/// it would find on no node, this machine included, and hand the units back
+/// as not placeable. It places them as it did before there were such.
+List<SchedUnit> schedUnitsKnownTo(Iterable<SchedUnit> units, int generation) {
+  final Set<String> unknown = <String>{
+    for (final DistHostExecutable e in kDistHostExecutables)
+      if (e.since > generation) e.capability,
+  };
+  return <SchedUnit>[
+    for (final SchedUnit u in units)
+      u.capabilities.any(unknown.contains)
+          ? SchedUnit(
+              id: u.id,
+              path: u.path,
+              weightMs: u.weightMs,
+              platforms: u.platforms,
+              capabilities: u.capabilities.difference(unknown),
+              memHeavy: u.memHeavy,
+              guessed: u.guessed,
+              spawns: u.spawns,
+            )
+          : u,
+  ];
+}
 
 /// Decodes a unit encoded by [schedUnitToJson].
 SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
@@ -702,6 +867,8 @@ SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
       ? const <String>{}
       : (j['capabilities']! as List<Object?>).cast<String>().toSet(),
   memHeavy: j['memHeavy'] == true,
+  guessed: j['guessed'] == true,
+  spawns: j['spawns'] == true,
 );
 
 /// The `lease` message fields of a local lease request (sched_client.dart

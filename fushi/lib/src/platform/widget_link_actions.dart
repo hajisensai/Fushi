@@ -1,3 +1,4 @@
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
@@ -12,8 +13,6 @@ import 'package:fushi/src/floating_ball/app_floating_ball_host.dart'
 import 'package:fushi/src/anki/source_review_navigation.dart'
     show ExternalMediaNavigation;
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/browse_page.dart'
-    show BrowseNavigationRequest, BrowseTab, externalBrowseRequest;
 import 'package:fushi/src/pages/implementations/collections_page.dart'
     show CollectionsPage;
 import 'package:fushi/src/pages/implementations/home_video_page.dart'

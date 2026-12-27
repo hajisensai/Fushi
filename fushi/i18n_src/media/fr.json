@@ -218,7 +218,7 @@
   "media_lock_verify_blocked_title": "Vérification impossible sur cet appareil",
   "media_lock_verify_failed": "Vérification impossible : ${reason}",
   "media_nsfw_cleared_toast": "N’est plus NSFW",
-  "media_nsfw_hint": "Quand « Flouter les couvertures NSFW » est activé (Réglages › Apparence), les couvertures NSFW sont floutées dans la bibliothèque et sur les cartes « Continuer ». Quand « Flouter aussi les images des cartes » est activé, les cartes créées à partir de ce titre utilisent une image floutée.",
+  "media_nsfw_hint": "Quand « Flouter les couvertures NSFW » est activé (Réglages › Apparence), les couvertures NSFW sont floutées dans la bibliothèque et sur les cartes « Continuer ». Quand « Flouter aussi les images des cartes » est activé, les images des cartes créées à partir de ce titre restent floutées jusqu’à ce que vous les touchiez.",
   "media_nsfw_inherited_note": "NSFW, car il fait partie de la collection NSFW « ${collections} ». Pour changer cela, désactivez NSFW sur cette collection.",
   "media_nsfw_marked_toast": "Marqué comme NSFW",
   "media_nsfw_save_failed": "Impossible de modifier NSFW : ${reason}",

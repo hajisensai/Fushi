@@ -60,7 +60,11 @@ enum SchedTaskOutcome {
   cancelled('cancelled'),
 
   /// Stopped because another copy of the same units came to a verdict first.
-  speculativeLost('speculative-lost');
+  speculativeLost('speculative-lost'),
+
+  /// Stopped while its slot was still getting ready: other slots had all its
+  /// units by then.
+  reclaimed('reclaimed');
 
   const SchedTaskOutcome(this.wire);
 
@@ -109,6 +113,10 @@ class SchedTaskRecord {
     String? memKey,
     this.overCapMb,
     this.units,
+    this.overheadMs,
+    this.prepareMs,
+    this.fresh = false,
+    this.spawnUnits,
   }) : memKey = memKey ?? kind;
 
   final String node;
@@ -128,6 +136,20 @@ class SchedTaskRecord {
   /// How many units (suites, for a test) the batch ran (journal `units`);
   /// null on lines that do not say.
   final int? units;
+
+  /// How many of them start processes (SchedUnit.spawns; journal
+  /// `spawnUnits`): a test batch that came to a verdict, else null.
+  final int? spawnUnits;
+
+  /// A remote test batch: how much of its run was not its tests (journal
+  /// `overheadMs`); null when its runner did not say how long those took.
+  final int? overheadMs;
+
+  /// Remote: how long the slot took to get ready for the batch's commit
+  /// (journal `prepareMs`), and whether it had none ready before (`fresh`);
+  /// null when it was ready already.
+  final int? prepareMs;
+  final bool fresh;
 
   /// The batch's peak memory: this machine's Job peak, or what a remote
   /// worker's sampler saw its process group take (worker_proc.sh
@@ -199,6 +221,14 @@ class SchedTaskRecord {
       units: j['units'] is int && (j['units']! as int) > 0
           ? j['units']! as int
           : null,
+      overheadMs: j['overheadMs'] is int && (j['overheadMs']! as int) >= 0
+          ? j['overheadMs']! as int
+          : null,
+      prepareMs: j['prepareMs'] is int && (j['prepareMs']! as int) >= 0
+          ? j['prepareMs']! as int
+          : null,
+      fresh: j['fresh'] == true,
+      spawnUnits: j['spawnUnits'] is int ? j['spawnUnits']! as int : null,
     );
   }
 
@@ -226,6 +256,42 @@ class SchedTaskRecord {
 /// by them ([schedMeasuredBookMb]); fewer book the key's prior. The same
 /// number as this machine's (heavy_history kHeavyMeasuredMinSamples).
 const int kSchedMeasuredMinSamples = kHeavyMeasuredMinSamples;
+
+/// How many batches' overheads, and how many prepares, a node goes by
+/// ([schedOverheadMs]).
+const int kSchedOverheadSamples = 9;
+
+/// How much of a test batch that ran for [ran] was not its tests: the way
+/// there and back, starting and ending the process. [lastEvent] is the last
+/// line of `--reporter json` it sent, whose `done` says how long the runner
+/// had been at work; null for anything else.
+int? schedBatchOverheadMs(Duration ran, String? lastEvent) {
+  if (lastEvent == null) return null;
+  final Object? event;
+  try {
+    event = jsonDecode(lastEvent);
+  } on FormatException {
+    return null;
+  }
+  if (event case {'type': 'done', 'time': final int time}) {
+    final int ms = ran.inMilliseconds - time;
+    return time > 0 && ms >= 0 ? ms : null;
+  }
+  return null;
+}
+
+/// What a test batch of a node takes besides its tests, or a prepare there,
+/// by its last [samples] (oldest first): their median, so that one slow connection does
+/// not make all its batches long. Null without any.
+int? schedOverheadMs(List<int> samples) {
+  if (samples.isEmpty) return null;
+  final List<int> last = samples.sublist(
+    samples.length > kSchedOverheadSamples
+        ? samples.length - kSchedOverheadSamples
+        : 0,
+  )..sort();
+  return last[last.length ~/ 2];
+}
 
 /// The most recent peaks per node and key that count.
 const int kSchedMeasuredMaxSamples = kHeavyMeasuredMaxSamples;

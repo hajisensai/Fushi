@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit/native_seek.dart';
+import '../helpers/bundled_libmpv.dart';
 import '../helpers/real_until.dart';
 
 /// 架构重构 H4：media_kit 补丁 `NativePlayer.seekEvents` 的真 libmpv 行为。
@@ -22,13 +23,7 @@ import '../helpers/real_until.dart';
 /// 5. 载入文件本身的那次重启不带目标（恢复进度靠 `start` 选项，不靠 seek）；
 /// 6. 每条绝对 seek 恰好收场一次：被合并进后一条（带不带身份都算）的报顶替。
 ///
-/// 需要真实 libmpv：`FUSHI_TEST_LIBMPV` 指向 libmpv-2.dll，或先构建 Windows Debug。
-String? _libmpvPath() {
-  final String? override = Platform.environment['FUSHI_TEST_LIBMPV'];
-  final String path = override ?? 'build/windows/x64/runner/Debug/libmpv-2.dll';
-  return File(path).existsSync() ? File(path).absolute.path : null;
-}
-
+/// libmpv 与 ffmpeg 用随包的那份（`helpers/bundled_libmpv.dart`）。
 /// 30 秒、每秒一个关键帧的本地测试片。
 Future<File> _makeClip(Directory dir) async {
   final String out = '${dir.path}${Platform.pathSeparator}seek_probe.mp4';
@@ -100,19 +95,21 @@ class _Probe {
 }
 
 void main() {
-  final String? libmpv = _libmpvPath();
+  final String? skip = Platform.isWindows
+      ? null
+      : '随包 libmpv 只有 Windows 版能在测试进程里直接加载';
   late Directory dir;
   late File clip;
 
   setUpAll(() async {
-    if (libmpv == null) return;
-    MediaKit.ensureInitialized(libmpv: libmpv);
+    if (skip != null) return;
+    ensureBundledLibmpv();
     dir = Directory.systemTemp.createTempSync('fushi_seek_events_');
     clip = await _makeClip(dir);
   });
 
   tearDownAll(() {
-    if (libmpv == null) return;
+    if (skip != null) return;
     try {
       dir.deleteSync(recursive: true);
     } on FileSystemException {
@@ -146,9 +143,7 @@ void main() {
         await probe.dispose();
       }
     },
-    skip: libmpv == null
-        ? 'needs libmpv (FUSHI_TEST_LIBMPV or a Windows Debug build)'
-        : false,
+    skip: skip,
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
@@ -213,9 +208,7 @@ void main() {
         await probe.dispose();
       }
     },
-    skip: libmpv == null
-        ? 'needs libmpv (FUSHI_TEST_LIBMPV or a Windows Debug build)'
-        : false,
+    skip: skip,
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
@@ -261,9 +254,7 @@ void main() {
         await probe.dispose();
       }
     },
-    skip: libmpv == null
-        ? 'needs libmpv (FUSHI_TEST_LIBMPV or a Windows Debug build)'
-        : false,
+    skip: skip,
     timeout: const Timeout(Duration(seconds: 120)),
   );
 
@@ -297,9 +288,7 @@ void main() {
         await probe.dispose();
       }
     },
-    skip: libmpv == null
-        ? 'needs libmpv (FUSHI_TEST_LIBMPV or a Windows Debug build)'
-        : false,
+    skip: skip,
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
@@ -360,9 +349,7 @@ void main() {
         await probe.dispose();
       }
     },
-    skip: libmpv == null
-        ? 'needs libmpv (FUSHI_TEST_LIBMPV or a Windows Debug build)'
-        : false,
+    skip: skip,
     timeout: const Timeout(Duration(seconds: 120)),
   );
 
@@ -389,9 +376,7 @@ void main() {
         await probe.dispose();
       }
     },
-    skip: libmpv == null
-        ? 'needs libmpv (FUSHI_TEST_LIBMPV or a Windows Debug build)'
-        : false,
+    skip: skip,
     timeout: const Timeout(Duration(seconds: 60)),
   );
 }

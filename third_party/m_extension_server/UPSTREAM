@@ -386,7 +386,7 @@ overlay/.../AppModule.kt:
   is explicit because `ProtoBuf` is a companion object and inference would
   register it under ProtoBuf.Default.
   Registers the Application under Context as well: Injekt matches the exact
-  type key, and Mihon serves both (BUG-6392).
+  type key, and Mihon serves both (BUG-6786).
 
 overlay/AndroidCompat/.../android/graphics/** (BUG-6388):
   Extensions of sites that serve shuffled or layered pages cut the page image

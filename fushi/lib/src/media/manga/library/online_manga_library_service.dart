@@ -10,9 +10,8 @@ import 'package:fushi/src/media/manga/library/online_manga_chapter_updates.dart'
 import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart'
+import 'package:fushi/src/media/manga/reader/manga_page_provider.dart'
     show mangaImageContentType;
-import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show CoverImageInvalidException, writeCoverBytesAtomically;
@@ -24,18 +23,6 @@ import 'package:fushi/src/storage/directory_move.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/media/manga/library/online_manga_shelf_row.dart';
 import 'package:fushi/src/media/manga/library/online_manga_shelf_sidecar.dart';
-
-/// 从一个已就绪的 [MihonManager] 直接建服务。
-///
-/// 源浏览页手上本来就有 manager，没必要为了「加入书架」再绕一次 AppModel；而
-/// 跨运行时的分派（书架/作品页只有 bookKey，不知道该找谁）走
-/// `OnlineSourcesHost.onlineMangaLibraryService`。
-OnlineMangaLibraryService mihonOnlineLibraryService(MihonManager manager) =>
-    OnlineMangaLibraryService(
-      database: manager.database,
-      rootDirectory: manager.rootDirectory,
-      adapter: MihonLibraryAdapter(manager),
-    );
 
 /// 一次源刷新落库的结果：写回后的描述符 + 相对库里旧章表新出现的章。
 typedef _RefreshOutcome = ({

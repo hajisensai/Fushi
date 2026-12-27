@@ -20,6 +20,7 @@ import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/cli_output_file.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
@@ -181,52 +182,51 @@ export dictionary|audiobook|local-audio <key> -o <file> [--force] [--json]
       );
     }
     final File output = File(p.absolute(outPath));
-    if (await output.exists() && !(command['force'] as bool)) {
-      return io.fail(
-        kExitFailure,
-        tr(
-          '已存在: ${output.path}（加 --force 覆盖）',
-          'Already exists: ${output.path} (add --force to overwrite)',
-        ),
-      );
-    }
+    final bool force = command['force'] as bool;
+    final ExitCode? refused = refuseCliOutputs(io, <String>[
+      output.path,
+    ], force: force);
+    if (refused != null) return refused;
     return ctx.withRuntime((ServerRuntime rt) async {
-      // 先写到旁边的临时文件，成功后再换上去：--force 时导出中途失败不能把旧文件先删掉。
-      final File partial = File('${output.path}.partial');
-      final File written;
-      try {
-        await exportSyncAsset(
-          db: rt.db,
-          packages: SyncAssetPackageService(db: rt.db),
-          kind: kind,
-          key: rest[1],
-          output: partial,
-          dictionaryResourceRoot: rt.paths.dictionaryResources,
-          localAudioEntries: () => LocalAudioLibraryStore(
-            db: rt.db,
-            prefs: rt.prefs,
-            databaseDirectory: rt.paths.localAudioLibraries,
-          ).entries,
-        );
-        written = await partial.rename(output.path);
-      } on ExportSourceMissing catch (x) {
-        return io.fail(kExitNoInput, x.message);
-      } finally {
-        if (await partial.exists()) await partial.delete();
-      }
-      final int bytes = await written.length();
+      final ExitCode? failed = await writeCliOutputs(
+        io,
+        <String>[output.path],
+        force: force,
+        produce: (List<File> drafts) async {
+          try {
+            await exportSyncAsset(
+              db: rt.db,
+              packages: SyncAssetPackageService(db: rt.db),
+              kind: kind,
+              key: rest[1],
+              output: drafts.single,
+              dictionaryResourceRoot: rt.paths.dictionaryResources,
+              localAudioEntries: () => LocalAudioLibraryStore(
+                db: rt.db,
+                prefs: rt.prefs,
+                databaseDirectory: rt.paths.localAudioLibraries,
+              ).entries,
+            );
+            return null;
+          } on ExportSourceMissing catch (x) {
+            return io.fail(kExitNoInput, x.message);
+          }
+        },
+      );
+      if (failed != null) return failed;
+      final int bytes = await output.length();
       if (io.json) {
         io.writeJson(<String, Object?>{
           'kind': kind.arg,
           'key': rest[1],
-          'file': written.path,
+          'file': output.path,
           'bytes': bytes,
         });
       } else {
         io.out.writeln(
           tr(
-            '已导出 ${kind.arg} 「${rest[1]}」→ ${written.path}（$bytes 字节）',
-            'Exported ${kind.arg} "${rest[1]}" -> ${written.path} ($bytes bytes)',
+            '已导出 ${kind.arg} 「${rest[1]}」→ ${output.path}（$bytes 字节）',
+            'Exported ${kind.arg} "${rest[1]}" -> ${output.path} ($bytes bytes)',
           ),
         );
       }

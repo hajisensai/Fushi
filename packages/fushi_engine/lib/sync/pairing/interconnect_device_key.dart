@@ -16,9 +16,11 @@
 // 密码学与字节格式复用排行榜设备钥匙（[LeaderboardIdentity]：P-256、RFC 6979 确定性 k、
 // 曲线运算在 native/fushi_compute），不另引依赖；引擎纯度不受影响。
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 
 /// 设备公钥字段（base64url SPKI，91 字节 → 122 字符）的长度上限，挡掉超长垃圾输入。
@@ -27,8 +29,42 @@ const int kInterconnectDevicePubkeyMaxChars = 200;
 /// 签名字段（P1363 64 字节 → 86 字符）的长度上限。
 const int kInterconnectDeviceProofMaxChars = 200;
 
-/// 一把互联设备钥匙。私钥只在内存里，持久化由调用方负责（app 存设备本地偏好，
-/// 不进备份 / Profile 快照，见 `SyncRepository.getOrCreateInterconnectDeviceKey`）。
+/// 本机互联设备私钥的偏好键（键名冻结，app 与无头服务端同一张表、同一编码）。它与
+/// `sync_device_id` 成对：同一个数据根换宿主打开时，deviceId 和钥匙都不变。设备本地凭据，
+/// 不进备份 / Profile 快照。
+const String kInterconnectDevicePrivateKeyPref =
+    'sync_interconnect_device_private_key';
+
+/// [kInterconnectDevicePrivateKeyPref] 的登记项（app 与服务端的登记表都引用它）。
+final PrefKeyDef kInterconnectDevicePrivateKeyPrefKey = PrefKey.untyped(
+  kInterconnectDevicePrivateKeyPref,
+  policy: PrefPolicy.localCredential,
+  kind: PrefKind.state,
+);
+
+/// 本机互联设备钥匙：首次使用时生成并落库。存的值坏了就换一把新的。
+Future<InterconnectDeviceKey> loadOrCreateInterconnectDeviceKey(
+  FushiDatabase db,
+) async {
+  final String? stored = await db.getPref(kInterconnectDevicePrivateKeyPref);
+  if (stored != null && stored.isNotEmpty) {
+    try {
+      return InterconnectDeviceKey.decodePrivateKey(
+        utf8.decode(base64Decode(stored)),
+      );
+    } on FormatException {
+      // 坏值：落到下面重新生成。
+    }
+  }
+  final InterconnectDeviceKey key = InterconnectDeviceKey.generate();
+  await db.putPrefRowUnstamped(
+    kInterconnectDevicePrivateKeyPref,
+    base64Encode(utf8.encode(key.encodePrivateKey())),
+  );
+  return key;
+}
+
+/// 一把互联设备钥匙。持久化见 [loadOrCreateInterconnectDeviceKey]。
 class InterconnectDeviceKey {
   InterconnectDeviceKey._(this._identity);
 

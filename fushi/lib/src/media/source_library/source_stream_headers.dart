@@ -80,6 +80,7 @@ Future<StreamUrlResolver?> resolveSourceStreamUrlResolver({
       db,
     ).readSecret(source.id);
     final SourceFileSystem fs = buildSourceFileSystem(
+      db: db,
       transport: source.transport,
       config: cfg,
       password: secret.password,

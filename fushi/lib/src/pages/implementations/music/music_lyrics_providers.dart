@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/restricted/music_plugin_ui_feature.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
@@ -18,7 +19,6 @@ import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_lay
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_sources_layout.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiSwitch;
-import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart'
     show SettingsEmptyState;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -117,7 +117,7 @@ class _MusicLyricsProvidersBodyState extends State<MusicLyricsProvidersBody>
   }
 
   Future<void> _install() async {
-    await pickAndInstallMusicPlugin(context, _manager);
+    await musicPluginUiFeature.required.pickAndInstall(context, _manager);
   }
 
   /// 一行的名称 / 说明 / 图标（Apple 两种排法同一份口径）。

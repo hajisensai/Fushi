@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
@@ -62,10 +63,10 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
-import 'package:fushi/src/media/downloads/apple/apple_download_list_parts.dart';
-import 'package:fushi/src/media/downloads/apple/apple_download_task_row.dart'
+import 'package:fushi/src/media/download_tasks/apple/apple_download_list_parts.dart';
+import 'package:fushi/src/media/download_tasks/apple/apple_download_task_row.dart'
     show appleDownloadMenuPosition;
-import 'package:fushi/src/media/downloads/download_task_card.dart'
+import 'package:fushi/src/media/download_tasks/download_task_card.dart'
     show DownloadTaskCoverThumb;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart';
@@ -188,7 +189,7 @@ class _VideoDownloadSubscriptionsPanelState
 
   /// 本机订阅操作的唯一入口（与桌面控制通道同一份，见 [AppSubscriptionHost]）。
   AppSubscriptionHost get _host =>
-      ref.read(appProvider).downloadCenter.appDownloadHost.subscriptions;
+      ref.read(appProvider).downloadCenter.full.appDownloadHost.subscriptions;
 
   /// host 拒绝（没有下载后端 / 订阅已停用等）→ 提示，不当成未捕获错误。
   Future<void> _guard(Future<void> Function() action) async {

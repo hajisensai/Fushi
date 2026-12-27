@@ -300,7 +300,27 @@ class AdvancedMiningAudioSection {
     this.onNudgeStepChanged,
     this.sources,
     this.originNote,
-  });
+  }) : adjustable = true;
+
+  /// 只能选「要 / 不要」的句子音频（网页视频：画面与声音归站点，制卡时才去流里裁或重放
+  /// 录制，对话框里试听不了、也看不到起止）。
+  const AdvancedMiningAudioSection.keepOrOmit()
+    : adjustable = false,
+      describe = _noWindow,
+      preview = _noPreview,
+      stopPreview = _noStop,
+      nudgeStepMs = kAdvancedMiningAudioNudgeStepDefaultMs,
+      onNudgeStepChanged = null,
+      sources = null,
+      originNote = null;
+
+  static Future<AdvancedMiningAudioWindow?> _noWindow(int _, int _) async =>
+      null;
+  static Future<RangePlayback?> _noPreview(int _, int _) async => null;
+  static Future<void> _noStop() async {}
+
+  /// 能不能试听与微调起止；false 时对话框只画「跟随句子 / 不要」。
+  final bool adjustable;
 
   /// 当前会写进卡片的区间；null = 这句没有可用音频（对话框显示「无音频」，不给微调）。
   /// 每次加减句子、改偏移后对话框都会重新调用。
@@ -359,7 +379,22 @@ class AdvancedMiningVideoImageSection {
     this.frameStepMs = 42,
     this.lookupFrameMs,
     this.subtitleStartMs,
-  });
+  }) : framesKnown = true;
+
+  /// 只能选图片方式、看不到也挪不了具体哪一帧（网页视频，理由同
+  /// [AdvancedMiningAudioSection.keepOrOmit]）。
+  const AdvancedMiningVideoImageSection.modesOnly({
+    required this.modes,
+    required this.defaultMode,
+  }) : framesKnown = false,
+       frameAt = null,
+       frameStepMs = 42,
+       lookupFrameMs = null,
+       subtitleStartMs = null;
+
+  /// 静态方式的基准时刻由宿主给出（[lookupFrameMs] / [subtitleStartMs]）；为 null 的静态
+  /// 方式就不可选。false = 宿主制卡时自己定帧，[modes] 里的都可选。
+  final bool framesKnown;
 
   /// 这个来源可选的图片方式（模板不支持视频片段时不含 [VideoMiningImageMode.videoClip]）。
   /// 对话框另外总会给一个「不要」。
@@ -531,7 +566,12 @@ class AdvancedMiningCapabilities {
     this.fields,
     this.layout,
     this.setLayout,
+    this.preset,
   });
+
+  /// 从哪颗制卡按钮进来的：绑了制卡方案的按钮（反馈 riEwJuzcZl）给出那套方案的覆盖项，对话框
+  /// 以它为默认值，确认时没改的项原样带回；null = 一键「+」（全按设置）。
+  final MiningRequestOverrides? preset;
 
   /// 用户记住的分区布局（反馈 aZ99bm9R6K：栏位 / 顺序 / 显隐）；null = 默认布局。
   final AdvancedMiningLayout? layout;

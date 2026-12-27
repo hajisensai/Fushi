@@ -388,6 +388,8 @@ class _VideoRemoteScaffoldState extends State<VideoRemoteScaffold> {
     ];
     return FushiFloatingTopBar(
       key: const ValueKey<String>('video-remote-top-bar'),
+      // 遥控器页自己铺满底色，返回、标题与动作直接画在页面上，不各套一枚胶囊。
+      bare: true,
       leading: <FushiToolbarItem>[
         fushiBackToolbarItem(
           context,
@@ -402,7 +404,7 @@ class _VideoRemoteScaffoldState extends State<VideoRemoteScaffold> {
                 : widget.nowPlaying.titleWithEpisode)
           : '',
       subtitle: withTitle ? (widget.nowPlaying.hostName ?? '') : '',
-      // 竖屏有标题胶囊（保底 160 宽），手机宽度放不下两个页签键，会被收进
+      // 竖屏有标题（保底 160 宽），手机宽度放不下两个页签键，会被收进
       // ⋯——页签改由顶栏下方的连接式按钮组承担（[_tabSwitch]）；横屏顶栏没有
       // 标题，页签就在顶栏里。
       actions: withTitle

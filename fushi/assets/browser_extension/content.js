@@ -769,6 +769,25 @@ let fushiPendingPageSentence = null; // 惰性缓存：null = 还没算过；字
 const FUSHI_PAGE_SENTENCE_MAX = 200;
 const FUSHI_PAGE_SENTENCE_PUNCTUATED_MAX = 1000;
 const FUSHI_PAGE_SENTENCE_END = /[。！？.!?][。、！？…‥」』）)】〉》〕｝}］\]"'”’»›]*$/;
+// YouTube 聊天栏里命中点所在的那一条消息（不含时间、用户名、徽章），不在消息正文里回 ''。
+// 一行聊天里时间 / 用户名 / 正文全是行内元素，按渲染块取句会把三者拼成一句；而一条消息本身就是
+// 完整的上下文，直接取整条。表情是 <img>：普通 emoji 用 alt 还原，频道自定义表情没有文字，略过。
+function fushiLiveChatMessageText(node) {
+  if (typeof fushiIsYoutubeLiveChat !== 'function' || !fushiIsYoutubeLiveChat()) return '';
+  const el = node.nodeType === 1 ? node : node.parentElement;
+  const message = el && typeof el.closest === 'function' ? el.closest('#message') : null;
+  if (!message) return '';
+  const read = (n) => {
+    if (n.nodeType === 3) return n.textContent;
+    if (n.nodeType !== 1) return '';
+    if (n.tagName === 'IMG') {
+      const alt = String(n.alt || '');
+      return /\p{Extended_Pictographic}/u.test(alt) ? alt : '';
+    }
+    return Array.from(n.childNodes, read).join('');
+  };
+  return read(message).replace(/\s+/g, ' ').trim();
+}
 function fushiPageSentence() {
   if (typeof fushiPendingPageSentence === 'string') return fushiPendingPageSentence;
   fushiPendingPageSentence = '';
@@ -776,6 +795,11 @@ function fushiPageSentence() {
   const sel = window.fushiSelection;
   if (!anchor || !anchor.node || !sel || typeof sel.getSentence !== 'function') {
     return fushiPendingPageSentence;
+  }
+  const chat = fushiLiveChatMessageText(anchor.node);
+  if (chat) {
+    fushiPendingPageSentence = chat;
+    return chat;
   }
   try {
     const sentence = String(sel.getSentence(anchor.node, anchor.offset) || '').trim();
@@ -1342,6 +1366,18 @@ window.fushiOpenSentenceContextModal = function (args) {
 // 面板和覆盖层都在用它，制卡的时候却没人去问。用户在 B 站挂了外挂字幕、制出来的卡没有句子，
 // 根因就是这处「同一件事两处各解析一遍，其中一处解析得不对」。
 //
+// 制卡句附近每一句字幕的起止（视频时间毫秒，已含用户调的时轴偏移），供 `{subtitle-timings}`。
+// 前后各放宽一分钟：片段最终区间由录制 / app 端定，那一端再裁。没有整轨时只有当前这一句。
+const FUSHI_SUBTITLE_CUE_MARGIN_MS = 60000;
+function fushiSubtitleCuesAround(startV, endV, current) {
+  const track = typeof window.fushiActiveFullTrack === 'function' ? window.fushiActiveFullTrack() : null;
+  const cues = track && Array.isArray(track.cues) && track.cues.length
+    ? track.cues : [{ text: current.text, startMs: current.startV, endMs: current.endV }];
+  return cues.filter((c) => c && typeof c.text === 'string' && c.text.trim() && c.endMs > c.startMs
+      && c.startMs < endV + FUSHI_SUBTITLE_CUE_MARGIN_MS && c.endMs > startV - FUSHI_SUBTITLE_CUE_MARGIN_MS)
+    .map((c) => ({ text: c.text.trim(), startMs: Math.round(c.startMs), endMs: Math.round(c.endMs) }));
+}
+
 // 返回 `window` 为 null 表示此页此刻没有当前字幕行（普通网页、字幕尚未采到、播放到间隙）。
 window.fushiMineContext = function () {
   // TODO-1219 P3：若本次查词来自字幕面板行（fushiPendingCueWindow 非空），用该行整集拦截的精确
@@ -1381,6 +1417,7 @@ window.fushiMineContext = function () {
     secondarySubtitle: !pageOrigin && w && typeof window.fushiSecondarySubtitle === 'function'
       ? window.fushiSecondarySubtitle(composed || w) : '',
     primarySubtitle: composed ? composed.sentence : (w ? (w.text || '') : ''),
+    subtitleCues: w ? fushiSubtitleCuesAround((composed || w).startV, (composed || w).endV, w) : [],
     site: site,
     clip: clip,
     youtubeId: clip && clip.kind === 'youtube' ? clip.id : null,
@@ -1453,6 +1490,7 @@ window.fushiEnqueue = async function (fields, sentence) {
     // 入队那一刻冻结的主字幕原文（生成时随 /api/mine 的 subtitleTracks 发出）。
     secondarySubtitle: ctx.secondarySubtitle || '',
     primarySubtitle: ctx.primarySubtitle || '',
+    subtitleCues: ctx.subtitleCues || [],
     ...(study ? { study: study } : {}),
   };
   // TODO-1222：已在队列（同词同句同片）→ 不重复入队，返回 duplicate 让弹窗提示「已在队列中」。
@@ -1689,6 +1727,7 @@ async function fushiRunNetflixBatch(introGate) {
                 // 入队时冻结的主字幕原文（旧队列项没有 → 不发）。
                 secondarySubtitle: q.secondarySubtitle || '',
                 primarySubtitle: q.primarySubtitle || '',
+                subtitleCues: q.subtitleCues || [],
                 // 入队时冻结的统计身份；旧队列项没有 → background 按本标签页正在统计的视频认。
                 ...(q.study ? { study: q.study } : {}),
                 documentTitle: q.documentTitle || (typeof netflixDocumentTitle === 'function' ? netflixDocumentTitle() : '') },

@@ -5,6 +5,11 @@
   - 拖滚动条拇指能正常滚动 → `Scrollable` / position 本身没坏，只有滚轮路径失效。
   - 原生层已排除：主窗口上没有覆盖的 Fushi 透明窗（`WindowFromPoint` 落在 `FLUTTERVIEW`）；绕过全部 `WH_MOUSE_LL` 钩子，直接 `SendMessage(FLUTTERVIEW, WM_MOUSEWHEEL, -120, 屏幕坐标)` 3 次，页面依旧不动 → 事件进了引擎，丢在 Dart 侧。`fushi/windows/runner/low_level_mouse_hook.cpp` 的滚轮吞并只在光标压在查词卡 `g_target` 上时生效，与本症状无关。
   - 头号嫌疑：根部补间层 `fushi/lib/src/utils/misc/smooth_wheel_scroll.dart` 的 `_SmoothWheelScrollScopeState._ease`——裁决后先 `p.jumpTo(step.from)` 拉回起点，再由 `DrivenScrollActivity` 补间到目标；若补间不推进（ticker 静音 / activity 被立刻替换 / `_resolving`、`_eases` 状态卡住），表现恰是「滚轮不动、拖拽正常」。同进程里 PageDown（同样走动画）也没反应，与此吻合但不是确证。该文件最后改动在 2026-12-06，重启前后代码无相关差异，倾向是运行若干小时后进入的**状态**而非新回归。
+  - 已排除的状态机路径（`fushi/test/utils/misc/smooth_wheel_scroll_scope_test.dart`「BUG-6232」组）：① 补间飞行中切页、旧 `ScrollPosition` 被销毁，新页滚轮照常；② 补间被拖滚动条（`jumpTo`）打断，之后滚轮照常；③ 快速正反连拨叠加惯性取消，状态不卡死。
+  - 症状能对上的一种状态：`TickerMode` 静音时滚轮与 `animateTo`（PageDown）都不推进、`jumpTo`（拖滚动条）照常，同组有对照用例。这只说明症状吻合，现场是不是它还要靠下面的记录确认。
 - **[ ] ① 未修复** — 根因未定位，不做猜测性修改。
 - **[ ] ② 未加自动化测试** — 待根因确定后补。
-- **备注**：再次出现时**不要重启进程**，按以下顺序取证：① 真实滚轮 vs 拖拇指 vs 直投 `WM_MOUSEWHEEL`（脚本思路同上）；② 打开「减弱动态效果」（`fushiMotionEnabled` 为 false 时根部补间整段跳过）看滚轮是否恢复——恢复即坐实在 `SmoothWheelScrollScope`；③ 卡顿黑匣子 / interaction trail 导出滚轮事件序列。
+- **备注**：再次出现时**不要重启进程**，按以下顺序取证：① 真实滚轮 vs 拖拇指 vs 直投 `WM_MOUSEWHEEL`（脚本思路同上）；② 打开「减弱动态效果」（`fushiMotionEnabled` 为 false 时根部补间整段跳过）看滚轮是否恢复——恢复即坐实在 `SmoothWheelScrollScope`；③ 卡顿黑匣子 / interaction trail 导出滚轮事件序列；④ 点「刚才卡了」标记，看卡顿黑匣子里的 `wheel:` 段（最近 32 条滚轮记录，`SmoothWheelScrollDiagnostics`）：
+  - 没有 `wheel:` 段或拨动后没有新行 → 事件没到 `SmoothWheelScrollScope`。
+  - `skip_motion_off` / `skip_fine_pointer` / `flush_no_steps` / `skip_is_scrolling` → 到了但没起补间，按名字看是哪条裁决。
+  - 有 `ease_started` 却没有 `ease_done` → 补间没推进：`ticker=muted` 是 `TickerMode` 静音，`tcb=0` 是没有挂着的帧回调（vsync 停摆）。

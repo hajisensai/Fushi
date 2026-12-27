@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:io' show File;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
@@ -24,6 +24,7 @@ import 'package:fushi/src/mining/galgame_scrape_dialog.dart';
 import 'package:fushi/src/mining/magpie_upscaling.dart';
 import 'package:fushi/src/mining/magpie_upscaling_prompt.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/op_gates.dart' show gameOpsPlatformSupported;
 import 'package:fushi/src/pages/implementations/games_library_page.dart'
     show
         galgamePlayStatusIcon,
@@ -382,7 +383,7 @@ List<GalgameItemMenuItem> galgameItemMenuItems(
     icon: FushiIcons.language,
   ),
   // 工作台入口：galgame Hook 只做 Windows。
-  if (Platform.isWindows)
+  if (gameOpsPlatformSupported())
     GalgameItemMenuItem(
       action: GalgameItemAction.hookWorkbench,
       label: t.item_menu_game_workbench,
@@ -392,7 +393,7 @@ List<GalgameItemMenuItem> galgameItemMenuItems(
     ),
   // 超分 / 转区：每游戏一档，Windows-only（galgame Hook、Magpie、Locale
   // Emulator 都只做 Windows），档位写在菜单项上。
-  if (Platform.isWindows)
+  if (gameOpsPlatformSupported())
     GalgameItemMenuItem(
       action: GalgameItemAction.upscaling,
       label:
@@ -401,7 +402,7 @@ List<GalgameItemMenuItem> galgameItemMenuItems(
       group: DialogActionGroup.settings,
       icon: Icons.aspect_ratio_outlined,
     ),
-  if (Platform.isWindows)
+  if (gameOpsPlatformSupported())
     GalgameItemMenuItem(
       action: GalgameItemAction.japaneseLocale,
       label:

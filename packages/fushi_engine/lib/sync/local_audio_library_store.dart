@@ -41,6 +41,7 @@ import 'package:fushi_engine/foundation/storage_area.dart'
     show EngineStorageArea;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
+import 'package:fushi_engine/models/local_audio_library_health.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
@@ -266,7 +267,11 @@ class LocalAudioLibraryStore {
   /// 去重（拍板 pr3481，与 app `importSyncedLocalAudioDb` 同语义）：同一份库换了
   /// 名字也不再登记第二份；名字撞了但内容不同的库换个不撞的名字登记。只有一边
   /// 读不出身份（包里的 DB 损坏 / 已登记的库文件不在）时才退回按 displayName
-  /// 认。返回是否真的新增了。
+  /// 认。返回登记是否变了。
+  ///
+  /// 认出是同一份、但本机那份文件不在或已损坏（[LocalAudioLibraryHealth.needsReplacement]）
+  /// 时不算「已有」：用推来的这份原位换掉它，顺序 / 开关 / 子来源都保留（BUG-6481）。推来的
+  /// 也是坏的就不换。
   Future<bool> importPackage(LocalAudioPackageContents contents) async {
     final List<LocalAudioDbEntry> stored = _readStored();
     if (!await _isSqliteFile(contents.dbFile)) {
@@ -275,16 +280,27 @@ class LocalAudioLibraryStore {
     final String? incomingId = isLocalAudioContentId(contents.contentId)
         ? contents.contentId
         : await computeLocalAudioContentIdInBackground(contents.dbFile.path);
+    LocalAudioDbEntry? broken;
     for (final LocalAudioDbEntry e in stored) {
       final String? have = await resolveLocalAudioContentId(e);
-      if (isSameLocalAudioLibrary(
+      if (!isSameLocalAudioLibrary(
         nameA: e.displayName,
         contentIdA: have,
         nameB: contents.displayName,
         contentIdB: incomingId,
       )) {
-        return false;
+        continue;
       }
+      final LocalAudioLibraryHealth health =
+          await probeLocalAudioLibraryInBackground(e.path);
+      if (!health.needsReplacement) return false;
+      broken ??= e;
+    }
+    if (broken != null &&
+        (await probeLocalAudioLibraryInBackground(
+          contents.dbFile.path,
+        )).needsReplacement) {
+      return false;
     }
     final String displayName = uniqueLocalAudioDisplayName(
       contents.displayName,
@@ -303,22 +319,34 @@ class LocalAudioLibraryStore {
       internalPath = p.join(_databaseDirectory.path, 'local_audio_$stamp.db');
     }
     _lastStamp = stamp;
-    await contents.dbFile.copy(internalPath);
+    final List<LocalAudioDbEntry> next = broken == null
+        ? <LocalAudioDbEntry>[
+            ...stored,
+            LocalAudioDbEntry(
+              path: internalPath,
+              displayName: displayName,
+              enabled: contents.enabled,
+              sources: contents.sources,
+              contentId: incomingId,
+            ),
+          ]
+        : <LocalAudioDbEntry>[
+            for (final LocalAudioDbEntry e in stored)
+              if (identical(e, broken))
+                e.copyWith(path: internalPath, contentId: incomingId)
+              else
+                e,
+          ];
     try {
-      await _writeStored(<LocalAudioDbEntry>[
-        ...stored,
-        LocalAudioDbEntry(
-          path: internalPath,
-          displayName: displayName,
-          enabled: contents.enabled,
-          sources: contents.sources,
-          contentId: incomingId,
-        ),
-      ]);
+      await contents.dbFile.copy(internalPath);
+      await _writeStored(next);
     } catch (_) {
-      // 登记没落库：副本不留孤儿。
+      // 拷到一半失败 / 登记没落库：副本不留孤儿。
       await _deleteFiles(internalPath);
       rethrow;
+    }
+    if (broken != null) {
+      await _reclaim(<LocalAudioDbEntry>[broken], next);
     }
     return true;
   }

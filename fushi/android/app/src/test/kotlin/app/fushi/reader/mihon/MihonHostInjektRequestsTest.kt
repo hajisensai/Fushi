@@ -32,7 +32,7 @@ import uy.kohesive.injekt.registry.default.DefaultRegistrar
 /**
  * 编进宿主的 source-api（构建时从钉住的 Mihon commit 拿，不在仓库里）自己也从 Injekt 取东西，
  * 取哪个类型由那个 commit 决定。升 commit 时它从 `Injekt.get<Application>()` 换成
- * `Injekt.get<Context>()`，宿主没跟着注册，带设置项的源就全部 InjektionException（BUG-6392）。
+ * `Injekt.get<Context>()`，宿主没跟着注册，带设置项的源就全部 InjektionException（BUG-6786）。
  * 源码不在仓库里，文本守卫看不到，所以在这里对着编出来的 class 验。
  */
 class MihonHostInjektRequestsTest {

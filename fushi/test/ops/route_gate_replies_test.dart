@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_routes.dart'
+    show kLibraryCtlImportPath;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -36,7 +39,7 @@ import 'package:fushi_core/fushi_core.dart'
 /// `ERR`。参数按库种类各试一遍（`kind` / `key` 取各种类的值），覆盖按参数判的门。
 /// 查库之后才能判的门（先按键读出条目再看它的种类）这里够不着，由各域自己的测试管。
 ///
-/// 有意改动时重写：`FUSHI_ROUTE_GATE_REPLIES_WRITE=1 dart tool/heavy.dart --here --
+/// 有意改动时重写：`FUSHI_ROUTE_GATE_REPLIES_WRITE=1 dart tool/heavy.dart --
 /// flutter test test/ops/route_gate_replies_test.dart --no-pub`，并在 PR 里说明哪条
 /// 线上回包变了、为什么；相对 develop 的新差异同时登记进 [_intendedVsDevelop]。
 const String _goldenPath = 'test/ops/goldens/route_gate_replies.json';
@@ -126,6 +129,8 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 第 7 批接回「边下边播」（拍板台 design-b3-n1-play-while-dl，
   // `downloads.job.import-early`），同上。
   'POST /api/admin/downloads/:id/import-early': _Change.newRoute,
+  'GET /api/admin/audiobook-packages/tasks/:id': _Change.newRoute,
+  'POST /api/admin/audiobook-packages/tasks/:id/cancel': _Change.newRoute,
   'GET /api/admin/tts/studio/voices': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key': _Change.newRoute,
   'GET /api/admin/tts/studio/books/:key/status': _Change.newRoute,
@@ -137,12 +142,17 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 模块门 + 存储只读门。
   'POST /api/admin/library/archive': _Change.newWriteRoute,
   'POST /api/admin/library/unarchive': _Change.newWriteRoute,
+  // 歌单列表的排序与手动次序（拍板台 E6JyQQf6Qy-playlist，`MusicPlaylistOps`）：「音乐」
+  // 模块门 + 存储只读门。
+  'POST /api/admin/music/playlists/sort': _Change.newWriteRoute,
   // 复习库安全重建（拍板 pr5320-ask2，`SrsRebuildOps`）：与其余复习路由同一道模块门。follow / revert /
   // clear 必带 `collection`，本用例不带、三种状态都回同一个 400，没有条目。
   'GET /api/admin/srs/rebuild': _Change.newRoute,
   'POST /api/admin/srs/rebuild/start': _Change.newRoute,
   'POST /api/admin/srs/rebuild/cancel': _Change.newRoute,
   'POST /api/admin/srs/rebuild/discard': _Change.newRoute,
+  // 看到没查的词（`SrsLookupOps`）：同一道复习模块门。
+  'GET /api/admin/srs/lookup/exposures': _Change.newRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。
@@ -319,6 +329,12 @@ CtlCall _callFor(CtlRoute route, String? kind) {
         'key': key,
         'keys': <String>[key],
       },
+      // 导入先核对参数、再判只读门：参数不合法的话各状态都先回 400，看不到门。
+      // （`kind` 可省，且不收 pdf / music，所以不传。）
+      if (route.pattern == kLibraryCtlImportPath) ...<String, Object?>{
+        'kind': null,
+        'paths': <String>[p.join(p.rootPrefix(p.current), 'gate', '1.epub')],
+      },
     },
   );
 }
@@ -442,8 +458,9 @@ Future<String> _render() async {
 }
 
 void main() {
+  final bool Function() hostSupport = gameOpsPlatformSupported;
   setUp(() => gameOpsPlatformSupported = () => true);
-  tearDown(() => gameOpsPlatformSupported = () => Platform.isWindows);
+  tearDown(() => gameOpsPlatformSupported = hostSupport);
 
   test('模块门 / 只读门的回包与迁移前逐字节一致', () async {
     final String actual = await _render();

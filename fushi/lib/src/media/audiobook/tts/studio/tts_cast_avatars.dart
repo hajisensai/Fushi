@@ -16,8 +16,10 @@ import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_origins.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
 import 'package:fushi/src/reader/illustration_aspect_probe.dart';
 import 'package:fushi/src/reader/reader_collection_volumes.dart'
     show openImportedEpubForPeek;
@@ -96,22 +98,32 @@ Map<int, ImageProvider> ttsCastAvatarImages(
   required String book,
   required int section,
   required List<String> volumes,
-}) => <int, ImageProvider>{
-  for (final MapEntry<String, int> e in agents.entries)
-    if (ttsCastAvatarFile(
-          dir,
-          cast
-              .avatarAt(e.key, book: book, section: section, volumes: volumes)
-              ?.file,
-        )
-        case final File file)
-      e.value: resizedFileImage(file),
-};
+}) {
+  final Map<int, ImageProvider> portraits = <int, ImageProvider>{};
+  final Map<BookReaction, ImageProvider> reactions =
+      <BookReaction, ImageProvider>{};
+  for (final MapEntry<String, int> e in agents.entries) {
+    final String? name = cast
+        .avatarAt(e.key, book: book, section: section, volumes: volumes)
+        ?.file;
+    final File? file = ttsCastAvatarFile(dir, name);
+    if (file == null) continue;
+    portraits[e.value] = resizedFileImage(file);
+    // 同目录可选原作截图，例如 123.png.smile.png。不借用其他角色的图。
+    for (final BookMood mood in BookMood.values) {
+      final File? shot = ttsCastAvatarFile(dir, '$name.${mood.name}.png');
+      if (shot != null) reactions[(e.value, mood)] = resizedFileImage(shot);
+    }
+  }
+  return BookPortraits(portraits, reactions);
+}
 
 /// 系列里的一卷。
 typedef TtsCastVolume = ({String bookKey, String title});
 
-/// 这本书所属系列的各卷，按系列顺序；不属于系列时只有它自己。
+/// 这本书所属系列的各卷，按系列顺序；不属于系列时只有它自己。系列里等着某一卷导入的头像
+/// （[CastAvatar.isPending]），那一卷已经在系列里的顺带对上（[series] 就地更新）——书可以从
+/// 任何入口进书库，所以在用到各卷先后的这里对，不挂在某个导入流程上。
 Future<List<TtsCastVolume>> loadTtsCastVolumes(
   AudioProductionHost host,
   String bookKey,
@@ -120,6 +132,16 @@ Future<List<TtsCastVolume>> loadTtsCastVolumes(
   final List<String> keys = series == null
       ? <String>[bookKey]
       : await seriesMemberBooks(host, series.seriesKey);
+  if (series != null) {
+    final Directory dir = ttsCastAvatarDirFor(host);
+    for (final String name in await resolvePendingSeriesAvatars(
+      host,
+      series,
+      keys,
+    )) {
+      await deleteTtsCastAvatar(dir, name);
+    }
+  }
   return <TtsCastVolume>[
     for (final String key
         in keys.contains(bookKey) ? keys : <String>[...keys, bookKey])

@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
@@ -89,6 +90,9 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   }
 
+  final bool Function() hostSupport = gameOpsPlatformSupported;
+  tearDown(() => gameOpsPlatformSupported = hostSupport);
+
   List<GalgameEntry> games() => <GalgameEntry>[
     GalgameEntry(
       id: 'scraped',
@@ -117,24 +121,27 @@ void main() {
     expect(find.byType(GalgameDetailPage), findsOneWidget);
   });
 
-  testWidgets('没刮削的游戏点卡照旧直接启动，不进详情页', (WidgetTester tester) async {
-    final AppModel appModel = await buildModel(games());
-    await pumpPage(tester, appModel);
+  for (final bool hook in <bool>[true, false]) {
+    testWidgets('没刮削的游戏点卡照旧直接启动，不进详情页（Hook 平台：$hook）', (
+      WidgetTester tester,
+    ) async {
+      gameOpsPlatformSupported = () => hook;
+      final AppModel appModel = await buildModel(games());
+      await pumpPage(tester, appModel);
 
-    await tester.tap(find.text('Plain Game').first);
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Plain Game').first);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
 
-    expect(find.byType(GalgameDetailPage), findsNothing);
-    // 走的是启动路径：测试机上 exe 不存在（Windows）/ 平台不支持启动（其余），
-    // 启动路径各自的提示出现。
-    expect(
-      find.text(
-        Platform.isWindows ? t.game_exe_missing : t.game_launch_unsupported,
-      ),
-      findsOneWidget,
-    );
-    // 让启动路径的提示 toast 自己消失（2 s 计时器），别留到树拆掉之后。
-    await tester.pump(const Duration(seconds: 3));
-  });
+      expect(find.byType(GalgameDetailPage), findsNothing);
+      // 走的是启动路径：exe 不存在（Windows）/ 平台不支持启动（其余），
+      // 启动路径各自的提示出现。
+      expect(
+        find.text(hook ? t.game_exe_missing : t.game_launch_unsupported),
+        findsOneWidget,
+      );
+      // 让启动路径的提示 toast 自己消失（2 s 计时器），别留到树拆掉之后。
+      await tester.pump(const Duration(seconds: 3));
+    });
+  }
 }

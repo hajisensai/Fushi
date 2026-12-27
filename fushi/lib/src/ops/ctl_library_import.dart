@@ -68,6 +68,13 @@ const String kLibraryCtlVideoFileHint =
     '视频文件请用 `fushi_cli open <文件>`（外部打开：入库并播放），'
     '或把所在目录用 `library import <目录> --kind video` 登记成来源';
 
+/// [path] 按 [kind]（null = 自动识别）导入时会不会登记成游戏（之后点「启动」就会运行它）。
+/// 与 [LibraryCtlImporter] 的分派同一判据，只看路径文本、不碰文件系统。
+bool libraryImportRegistersGame(String path, LibraryCtlKind? kind) =>
+    kind == LibraryCtlKind.game || (kind == null && _isExePath(path));
+
+bool _isExePath(String path) => p.extension(path).toLowerCase() == '.exe';
+
 class LibraryCtlImporter {
   LibraryCtlImporter({
     required FushiDatabase db,
@@ -246,7 +253,7 @@ class LibraryCtlImporter {
       // 与书架 / 漫画库拖目录同义：目录 = 一卷（或一批卷）漫画。
       return _importMangaCarrier(path, await _carrierOf(path), allowPdf: false);
     }
-    if (p.extension(path).toLowerCase() == '.exe') {
+    if (_isExePath(path)) {
       return _importGame(path, isDirectory: false);
     }
     return _importBookLike(path);
@@ -377,6 +384,12 @@ class LibraryCtlImporter {
           fileName: fileName,
           policy: _policy,
         );
+      case ImportCarrier.audiobookPackage:
+        return _unsupported(
+          path,
+          '有声书包要用 audiobook-package import 导入（认本机同一本，替换已有有声书要确认）',
+          kind: kind,
+        );
       case ImportCarrier.mangaFolder:
       case ImportCarrier.mangaBatchFolder:
       case ImportCarrier.mangaMokuro:
@@ -472,6 +485,7 @@ class LibraryCtlImporter {
           kind: LibraryCtlKind.manga,
         );
       case ImportCarrier.epub:
+      case ImportCarrier.audiobookPackage:
       case ImportCarrier.text:
         return _unsupported(
           path,
@@ -566,7 +580,7 @@ class LibraryCtlImporter {
       }
       exes = plan.exePaths;
     } else {
-      if (p.extension(path).toLowerCase() != '.exe') {
+      if (!_isExePath(path)) {
         return _unsupported(path, '游戏只认 .exe 或游戏目录', kind: LibraryCtlKind.game);
       }
       exes = <String>[path];

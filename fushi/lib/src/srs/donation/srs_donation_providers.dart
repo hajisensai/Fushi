@@ -14,6 +14,7 @@ import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_content_recipient.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
+import 'package:fushi/src/srs/donation/srs_donation_exclusions.dart';
 import 'package:fushi/src/srs/donation/srs_donation_flow.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -44,6 +45,40 @@ srsDonationPreviewCacheProvider = StateProvider<SrsDonationPreviewSnapshot?>(
 /// 待补传附加文件的根（测试覆盖成临时目录）。
 final Provider<Future<Directory> Function()> srsDonationPendingRootProvider =
     Provider<Future<Directory> Function()>((Ref ref) => srsDonationPendingRoot);
+
+/// 排除名单的待办变了（多一条 / 做完一条）：[srsDonationPurgePendingProvider] 重读。
+final StateProvider<int> _srsDonationPurgeRevision = StateProvider<int>(
+  (Ref ref) => 0,
+);
+
+/// 排除名单的唯一写入口与「名单一变就删服务端旧内容」的待办（[SrsDonationExclusions]）。
+final Provider<SrsDonationExclusions> srsDonationExclusionsProvider =
+    Provider<SrsDonationExclusions>(
+      (Ref ref) => SrsDonationExclusions(
+        client: () => ref.read(srsDonationClientProvider),
+        pendingRoot: () => ref.read(srsDonationPendingRootProvider),
+        onPendingChanged: () =>
+            ref.read(_srsDonationPurgeRevision.notifier).state++,
+        onPurged: (String donorId, SrsDonationStatus status) async {
+          // 状态没人看过就不为它多发一次 GET。
+          if (!ref.exists(srsDonationStatusProvider)) return;
+          await ref
+              .read(srsDonationStatusProvider.notifier)
+              .contentPurged(donorId, status);
+        },
+      ),
+    );
+
+/// 当前复习库的捐赠名单改过、服务端的旧内容还没删掉（离线 / 服务端出错）。
+final AutoDisposeFutureProvider<bool> srsDonationPurgePendingProvider =
+    FutureProvider.autoDispose<bool>((Ref ref) async {
+      ref.watch(_srsDonationPurgeRevision);
+      final ({String donorId, String donorKey})? id = await ref.watch(
+        srsDonationIdentityProvider.future,
+      );
+      return id != null &&
+          await ref.read(srsDonationExclusionsProvider).isPending(id.donorId);
+    });
 
 /// 捐赠导出与上传执行器（测试覆盖，不依赖真实后台导出 isolate）。
 typedef SrsDonationRunner =
@@ -122,10 +157,20 @@ class SrsDonationStatusNotifier extends AsyncNotifier<SrsDonationStatus?> {
     );
     if (id == null) return null;
     final SrsDonationClient client = ref.read(srsDonationClientProvider);
+    // 名单改过而旧内容还没删的先补删，状态才是删完之后的。
+    final SrsDonationExclusions exclusions = ref.read(
+      srsDonationExclusionsProvider,
+    );
+    await exclusions.flush();
     final SrsDonationStatus remote = await client.status(
       donorId: id.donorId,
       donorKey: id.donorKey,
     );
+    // 还有没删成的：这时补传只会被下一次补删一起删掉，留着等删完再传。
+    if (await exclusions.isPending(id.donorId)) {
+      await _settleReformatPrompt(remote);
+      return remote;
+    }
     final SrsDonationStatus status = await retrySrsDonationPendingUploads(
       client: client,
       donorId: id.donorId,
@@ -177,6 +222,13 @@ class SrsDonationStatusNotifier extends AsyncNotifier<SrsDonationStatus?> {
   ) async {
     state = AsyncData<SrsDonationStatus?>(status);
     await _settleReformatPrompt(status, prefsRepo);
+  }
+
+  /// 名单变了，服务端的旧内容已删（[SrsDonationExclusions]）：[donorId] 还是当前那份捐赠才更新状态。
+  Future<void> contentPurged(String donorId, SrsDonationStatus status) async {
+    // 正在取的那次状态自己会读到删除后的结果。
+    if (!state.hasValue || state.isLoading) return;
+    if (await _isCurrentDonor(donorId)) state = AsyncData(status);
   }
 
   /// [donorId] 还是不是当前 profile 的捐赠身份。写流程能活过捐赠页，网络等待期间用户可以切 profile；
@@ -274,6 +326,9 @@ class SrsDonationStatusNotifier extends AsyncNotifier<SrsDonationStatus?> {
     final StateController<int> prefsRevision = ref.read(
       srsDonationPrefsRevisionProvider.notifier,
     );
+    final SrsDonationExclusions exclusions = ref.read(
+      srsDonationExclusionsProvider,
+    );
     final String? recipient = ref.read(srsDonationContentRecipientProvider);
     SrsDonationPrefsState prefs = ref.read(srsDonationPrefsProvider);
     final bool donatedBefore = state.valueOrNull?.donated ?? true;
@@ -306,17 +361,22 @@ class SrsDonationStatusNotifier extends AsyncNotifier<SrsDonationStatus?> {
       content = (
         recipient: recipient,
         excludedDeckIds: prefs.contentExcludedDecks,
+        currentExcludedDeckIds: () =>
+            SrsDonationPrefs(prefsRepo).read().contentExcludedDecks,
       );
     }
 
-    final SrsDonationStatus status = await runner(
-      store: store,
-      client: client,
-      pendingRoot: pendingRoot,
-      appVersion: appVersion,
-      content: content,
-      onPhase: onPhase,
-      onProgress: onProgress,
+    final SrsDonationStatus status = await exclusions.supersede(
+      store.profileUid,
+      () => runner(
+        store: store,
+        client: client,
+        pendingRoot: pendingRoot,
+        appVersion: appVersion,
+        content: content,
+        onPhase: onPhase,
+        onProgress: onProgress,
+      ),
     );
     if (await _isCurrentDonor(srsDonationIdentity(store.profileUid).donorId)) {
       await _applyStatus(status, prefsRepo);

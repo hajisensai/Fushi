@@ -71,7 +71,33 @@ AdvancedMiningDeckSection buildSrsAdvancedMiningDeckSection(
 ///   同一条持久化路径，id + 名字一起写）。
 ///
 /// 两边都是名字在这次读到的列表里找不到就不写（不凭空造卡组）。
+///
+/// [preset] 是入口制卡按钮的方案：它点名的卡组在列表里就是对话框的默认卡组。
 Future<AdvancedMiningDeckSection> loadAdvancedMiningDeckSection(
+  WidgetRef ref, {
+  MiningRequestOverrides? preset,
+}) async => presetAdvancedMiningDeckSection(
+  await _loadAdvancedMiningDeckSection(ref),
+  preset,
+);
+
+/// [preset] 点名的卡组在 [section] 里就作默认；没点名 / 找不到时原样返回（与后端找不到卡组就
+/// 照设置走同一纪律）。
+AdvancedMiningDeckSection presetAdvancedMiningDeckSection(
+  AdvancedMiningDeckSection section,
+  MiningRequestOverrides? preset,
+) {
+  final String? deck = preset?.deckName;
+  return deck == null || !section.decks.contains(deck)
+      ? section
+      : AdvancedMiningDeckSection(
+          decks: section.decks,
+          defaultDeckName: deck,
+          setDefaultDeck: section.setDefaultDeck,
+        );
+}
+
+Future<AdvancedMiningDeckSection> _loadAdvancedMiningDeckSection(
   WidgetRef ref,
 ) async {
   if (ref.read(miningDestinationProvider).landsInLocalReview) {
@@ -206,9 +232,13 @@ Future<AdvancedMiningFieldsSection?> loadAdvancedMiningFieldsSection(
   WidgetRef ref, {
   Future<Map<String, String>?> Function()? fetchPayload,
   String Function()? fallbackSentence,
+  MiningRequestOverrides? preset,
 }) async {
   final BaseAnkiRepository repository = ref.read(ankiRepositoryProvider);
-  final AnkiSettings settings = await repository.loadSettings();
+  // 入口按钮的方案换了笔记类型 / 字段模板时，列的是那套映射（与落卡同一个 forRequest）。
+  final AnkiSettings settings = (await repository.loadSettings()).forRequest(
+    preset,
+  );
   final AppModel appModel = ref.read(appProvider);
   return buildAdvancedMiningFieldsSection(
     settings,
