@@ -24,6 +24,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'fake_anki_repository.dart';
 import 'fake_inappwebview_platform.dart';
+import 'pump_real_until.dart';
 import 'test_platform_services.dart';
 
 /// 真的挂起 [ReaderFushiPage]、正文 WebView 由测试扮演的装置：测试替 JS 引擎发恢复
@@ -154,10 +155,12 @@ class DrivenReaderPage {
     _body = null;
     await tester.pumpWidget(_app(const ReaderFushiPage(bookKey: 'k')));
     // 开书链的读盘 / isolate / 数据库都在真时间里跑：等到正文 WebView 装好为止。
-    for (int i = 0; i < 200 && _body == null; i++) {
-      await settle(rounds: 1);
-    }
-    expect(_body, isNotNull, reason: '正文 WebView 没有创建');
+    await pumpRealUntil(
+      tester,
+      () => _body != null,
+      what: '正文 WebView 创建',
+      pumpStep: const Duration(milliseconds: 100),
+    );
     await tester.runAsync(
       () => ReaderFushiSource.readerSettings!.setViewMode(viewMode),
     );

@@ -16,7 +16,6 @@ import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../helpers/fake_dictionary_lookup.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/node_runtime.dart';
@@ -26,7 +25,6 @@ import 'dictionary_popup_push_dedup_test.dart'
         RecordingInAppWebViewPlatform,
         RecordingWebViewHarness,
         makeResult,
-        wireTempAppDirectory,
         wrapPopup;
 
 /// 词头行画在网页里之后，鼠标 / 触控板从那一行横拖关闭弹窗有两条互斥的路：指针先到 Flutter 的
