@@ -98,6 +98,41 @@ bool has_glossary_containing(const LookupResult& r, const std::string& dict_name
   return false;
 }
 
+// 释义正文（带词典名）按展示顺序排成的序列。
+std::vector<std::string> glossary_sequence(const LookupResult& r) {
+  std::vector<std::string> out;
+  for (const GlossaryEntry& g : r.term.glossaries) out.push_back(g.dict_name + ": " + g.glossary);
+  return out;
+}
+
+// 变形命中 [inflected] 的释义序列与 term.rules 必须和原形 [lemma] 精确查词逐条一致，条数为
+// [want_rows]，且首条正文含 [want_first]（钉死词典原序，防止两边一起错成同一个顺序）。
+void expect_same_order_as_lemma(Lookup& lk, const std::string& tag, const std::string& inflected,
+                                const std::string& lemma, size_t want_rows, const std::string& want_first) {
+  const auto lemma_results = lk.lookup(lemma, 16);
+  const auto inflected_results = lk.lookup(inflected, 16);
+  const LookupResult* exact = find_expr(lemma_results, lemma);
+  const LookupResult* hit = find_expr(inflected_results, lemma);
+  if (exact == nullptr || hit == nullptr) {
+    fail(tag + " missing " + lemma + "; exact=" + dump(lemma_results) + " inflected=" + dump(inflected_results));
+    return;
+  }
+  const std::vector<std::string> want = glossary_sequence(*exact);
+  const std::vector<std::string> got = glossary_sequence(*hit);
+  if (want.size() != want_rows || want.front().find(want_first) == std::string::npos) {
+    fail(tag + " exact lookup of " + lemma + " should list " + std::to_string(want_rows) + " rows starting with \"" +
+         want_first + "\"; got " + join_vec(want));
+  }
+  if (got != want) {
+    fail(tag + " " + inflected + " must list glossaries in the same order as " + lemma + ": want " +
+         join_vec(want) + ", got " + join_vec(got));
+  }
+  if (hit->term.rules != exact->term.rules) {
+    fail(tag + " " + inflected + " rules must match " + lemma + ": want \"" + exact->term.rules + "\", got \"" +
+         hit->term.rules + "\"");
+  }
+}
+
 // Yomitan term bank v3 行：[expr, reading, def_tags, rules, score, [glossary], sequence, term_tags]
 std::string term_row(const std::string& expr, const std::string& reading, const std::string& rules,
                      const std::string& gloss_text) {
@@ -360,6 +395,10 @@ int main(int argc, char** argv) {
         fail("M5a expected both Wty noun and verb rows for book; got " + dump(results));
       }
     }
+    // 同一本词典的两行分属两条变形路径，合并后仍是词典原序，不是变形表的遍历序：
+    // book 名词行在前，walk 动词行在前（不是「名词恒在前」）。
+    expect_same_order_as_lemma(lk, "M5a", "books", "book", 2, "(Wty n)");
+    expect_same_order_as_lemma(lk, "M5a", "walks", "walk", 2, "(Wty v)");
   }
   // M5b：单本词典内 2 条 n 行 + 1 条 v 行 -> 三行都保留，且 explicit_pos_count 更多（2 > 1）的
   // plural 路径胜出主 trace。
@@ -381,6 +420,69 @@ int main(int argc, char** argv) {
       if (hit == nullptr || count_dict_glossaries(*hit, "WtyMultiN") != 3 ||
           trace_names(*hit) != std::vector<std::string>{"plural"}) {
         fail("M5b expected 3 rows and trace=[plural] when noun has more explicit POS rows; got " + dump(results));
+      }
+      expect_same_order_as_lemma(lk, "M5b", "books", "book", 3, "(n1)");
+    }
+  }
+  // M5c：名词行与动词行交错的词典、两本词典并存 -> 词典间按注册序，词典内按原序。
+  {
+    const std::string interleaved = import_yomitan(
+        "mp_interleaved", "Interleaved",
+        {
+            term_row("book", "", "v", "to reserve (v1)"),
+            term_row("book", "", "n", "a written work (n1)"),
+            term_row("book", "", "v", "to charge (v2)"),
+            term_row("book", "", "n", "a set of tickets (n2)"),
+        },
+        out_dir);
+    if (!interleaved.empty()) {
+      DictionaryQuery q;
+      q.add_term_dict(ecdict);
+      q.add_term_dict(interleaved);
+      q.add_term_dict(wty);
+      Lookup lk(q, d_en);
+      expect_same_order_as_lemma(lk, "M5c", "books", "book", 7, "(ECDICT)");
+    }
+  }
+  // M5d：两条路径用的是不同语言的规则，标了语言的词典只参加其中一条（Lookup::lookup 的
+  // 语言把关），所以两次查库里排在 Mixed 前面的行数不同。Mixed 内部的先后必须只由它自己的
+  // 记录决定，不能用「这一行在本次查库结果里排第几」当序号。两种变形表加载顺序（= 两条
+  // 路径的到达顺序）各验一遍。
+  {
+    // 条件位按语言各自从 0 分配，两门语言都声明 n / v 才不会撞位。
+    auto strip_s = [](const std::string& language, const std::string& pos) {
+      return "{\"language\":\"" + language +
+             "\",\"conditions\":{\"n\":{\"name\":\"Noun\",\"isDictionaryForm\":true},"
+             "\"v\":{\"name\":\"Verb\",\"isDictionaryForm\":true}},"
+             "\"transforms\":{\"strip-s\":{\"name\":\"strip-s " + pos +
+             "\",\"rules\":[{\"type\":\"suffix\",\"fromSuffix\":\"s\",\"toSuffix\":\"\",\"conditionsIn\":[],"
+             "\"conditionsOut\":[\"" + pos + "\"]}]}}}";
+    };
+    const std::string english_only = import_yomitan(
+        "mp_english_only", "EnglishOnly",
+        {
+            term_row("book", "", "v", "to reserve (en v1)"),
+            term_row("book", "", "v", "to charge (en v2)"),
+        },
+        out_dir);
+    const std::string mixed = import_yomitan(
+        "mp_mixed", "Mixed",
+        {
+            term_row("book", "", "v", "to reserve (mixed v)"),
+            term_row("book", "", "n", "a written work (mixed n)"),
+        },
+        out_dir);
+    if (!english_only.empty() && !mixed.empty()) {
+      for (bool english_first : {false, true}) {
+        Deinflector d_two;
+        d_two.load_transforms_json(english_first ? strip_s("en", "v") : strip_s("fr", "n"));
+        d_two.load_transforms_json(english_first ? strip_s("fr", "n") : strip_s("en", "v"));
+        DictionaryQuery q;
+        q.add_term_dict(english_only, "en");
+        q.add_term_dict(mixed);
+        Lookup lk(q, d_two);
+        expect_same_order_as_lemma(lk, english_first ? "M5d(en path first)" : "M5d(fr path first)", "books", "book", 4,
+                                   "(en v1)");
       }
     }
   }
