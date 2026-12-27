@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,8 +7,13 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/work_detail_sections.dart';
+import 'package:fushi/src/shortcuts/input_binding.dart';
+import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
+import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 
+import '../../helpers/shortcut_scope.dart';
 import '../../pages/browse/browse_shell_harness.dart';
 
 /// 三域作品详情页共用的条目区与右栏区块。
@@ -21,6 +28,7 @@ void main() {
     int count = 1000,
     int current = -1,
     bool expanded = false,
+    ValueListenable<bool>? picking,
     bool aside = true,
     BrowseSkin skin = BrowseSkin.fushi,
   }) async {
@@ -35,19 +43,22 @@ void main() {
           primaryAction: const SizedBox(height: 48),
           actions: const <MediaDetailMenuItem>[],
           sections: <Widget>[
-            WorkItemList(
-              key: list,
-              kind: WorkItemKind.novel,
-              itemCount: count,
-              currentIndex: current,
-              expanded: expanded,
-              itemKey: (int i) => 'row_$i',
-              itemBuilder: (BuildContext context, int i) => WorkItemRow(
-                number: '${i + 1}',
-                title: 'Chapter ${i + 1}',
-                // 行高不一：估位不能假设等高。
-                details: <String>[if (i % 3 == 0) 'Fixture scans'],
-                current: i == current,
+            ValueListenableBuilder<bool>(
+              valueListenable: picking ?? ValueNotifier<bool>(expanded),
+              builder: (BuildContext context, bool expanded, _) => WorkItemList(
+                key: list,
+                kind: WorkItemKind.novel,
+                itemCount: count,
+                currentIndex: current,
+                expanded: expanded,
+                itemKey: (int i) => 'row_$i',
+                itemBuilder: (BuildContext context, int i) => WorkItemRow(
+                  number: '${i + 1}',
+                  title: 'Chapter ${i + 1}',
+                  // 行高不一：估位不能假设等高。
+                  details: <String>[if (i % 3 == 0) 'Fixture scans'],
+                  current: i == current,
+                ),
               ),
             ),
           ],
@@ -87,6 +98,12 @@ void main() {
     await tester.ensureVisible(toggle);
     await tester.pumpAndSettle();
     await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    // 整份都在，但不把人带到开头（见「收起 ↔ 全部时视口不动」）；往上翻有第一章。
+    expect(find.text('Chapter 1', skipOffstage: false), findsNothing);
+    Scrollable.of(
+      tester.element(find.byType(WorkItemRow).first),
+    ).position.jumpTo(0);
     await tester.pumpAndSettle();
     expect(find.text('Chapter 1', skipOffstage: false), findsOneWidget);
     expect(builtRows(), lessThan(100));
@@ -155,6 +172,216 @@ void main() {
     expect(find.text('Chapter 1', skipOffstage: false), findsOneWidget);
     await pumpPage(tester, size: const Size(390, 844), aside: false);
     expect(toggle, findsNothing);
+  });
+
+  /// 视口里现在能看见的章节：标题 → 顶边位置，自上而下。
+  Map<String, double> visibleRows(WidgetTester tester) {
+    final Finder titles = find.byWidgetPredicate(
+      (Widget w) => w is Text && (w.data?.startsWith('Chapter ') ?? false),
+    );
+    return <String, double>{
+      for (final Element e in titles.hitTestable().evaluate())
+        (e.widget as Text).data!: tester
+            .getTopLeft(find.byElementPredicate((Element o) => o == e))
+            .dy,
+    };
+  }
+
+  ScrollPosition positionOf(WidgetTester tester) =>
+      Scrollable.of(tester.element(find.byType(WorkItemRow).first)).position;
+
+  for (final Size size in <Size>[
+    const Size(390, 844),
+    const Size(1000, 800),
+    const Size(1440, 900),
+  ]) {
+    group('收起 ↔ 全部时视口不动（宽 ${size.width}）', () {
+      for (final int current in <int>[14, 50, 900]) {
+        testWidgets('读到第 ${current + 1} 章，进、出多选', (WidgetTester tester) async {
+          final ValueNotifier<bool> picking = ValueNotifier<bool>(false);
+          addTearDown(picking.dispose);
+          await pumpPage(
+            tester,
+            size: size,
+            current: current,
+            picking: picking,
+          );
+          final String pressed = 'Chapter ${current + 3}';
+          await tester.ensureVisible(find.text(pressed, skipOffstage: false));
+          await tester.pumpAndSettle();
+          final double at = tester.getTopLeft(find.text(pressed)).dy;
+
+          // 第一帧就要对：先画一帧开头几章再跳回来也算闪。
+          picking.value = true;
+          await tester.pump();
+          expect(visibleRows(tester), contains(pressed));
+          expect(tester.getTopLeft(find.text(pressed)).dy, closeTo(at, 0.5));
+          await tester.pumpAndSettle();
+          expect(tester.getTopLeft(find.text(pressed)).dy, closeTo(at, 0.5));
+
+          picking.value = false;
+          await tester.pump();
+          expect(visibleRows(tester), contains(pressed));
+          expect(tester.getTopLeft(find.text(pressed)).dy, closeTo(at, 0.5));
+          await tester.pumpAndSettle();
+          expect(builtRows(), kWorkItemsCollapsedCount);
+        });
+      }
+
+      testWidgets('点「全部」：按钮上方看到的章节留在原处，往上一路翻得到第一章', (
+        WidgetTester tester,
+      ) async {
+        await pumpPage(tester, size: size, count: 200, current: 100);
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        final MapEntry<String, double> first = visibleRows(
+          tester,
+        ).entries.first;
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getTopLeft(find.text(first.key)).dy,
+          closeTo(first.value, 0.5),
+        );
+
+        // 上面那些行没量过高度，起点是估的：翻上去时列表不许空一帧、不许跳。
+        final ScrollPosition position = positionOf(tester);
+        for (int i = 0; i < 200; i++) {
+          final Map<String, double> before = visibleRows(tester);
+          position.jumpTo(position.pixels - 200);
+          await tester.pump();
+          final Map<String, double> after = visibleRows(tester);
+          expect(after, isNotEmpty);
+          final String shared = before.keys.firstWhere(after.containsKey);
+          expect(after[shared]! - before[shared]!, closeTo(200, 1));
+          if (after.containsKey('Chapter 1')) break;
+        }
+        expect(find.text('Chapter 1').hitTestable(), findsOneWidget);
+        position.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(find.text('Work'), findsWidgets);
+      });
+
+      testWidgets('在别处收起：原来看的那段没了，对到读到的那章', (WidgetTester tester) async {
+        final ValueNotifier<bool> picking = ValueNotifier<bool>(true);
+        addTearDown(picking.dispose);
+        final GlobalKey<WorkItemListState> list = await pumpPage(
+          tester,
+          size: size,
+          count: 200,
+          current: 100,
+          picking: picking,
+        );
+        list.currentState!.jumpTo(199);
+        await tester.pumpAndSettle();
+        picking.value = false;
+        await tester.pump();
+        expect(find.text('Chapter 101').hitTestable(), findsOneWidget);
+        await tester.pumpAndSettle();
+        expect(find.text('Chapter 101').hitTestable(), findsOneWidget);
+        final ScrollPosition position = positionOf(tester);
+        expect(position.outOfRange, isFalse);
+      });
+    });
+  }
+
+  group('章节行的右键走快捷键绑定表', () {
+    setUp(MouseBindingDispatch.resetForTest);
+
+    Future<int> invokedBy(
+      WidgetTester tester,
+      int buttons, {
+      void Function(FushiShortcutRegistry registry)? rebind,
+    }) async {
+      final FushiShortcutRegistry registry = defaultShortcutRegistry(
+        TargetPlatform.windows,
+      );
+      rebind?.call(registry);
+      int invoked = 0;
+      await pumpBrowseShell(
+        tester,
+        withShortcutScope(
+          ListView(
+            children: <Widget>[
+              WorkItemRow(
+                title: 'Chapter title',
+                onTap: () {},
+                onSecondaryTap: () => invoked++,
+              ),
+            ],
+          ),
+          registry: registry,
+        ),
+        skin: BrowseSkin.fushi,
+        size: const Size(900, 600),
+      );
+      await tester.tap(
+        find.text('Chapter title'),
+        kind: PointerDeviceKind.mouse,
+        buttons: buttons,
+      );
+      await tester.pumpAndSettle();
+      return invoked;
+    }
+
+    testWidgets('默认：右键触发一次', (WidgetTester tester) async {
+      expect(await invokedBy(tester, kSecondaryMouseButton), 1);
+    });
+
+    testWidgets('右键绑给了别的动作：行让位，一次按下不做两件事', (WidgetTester tester) async {
+      expect(
+        await invokedBy(
+          tester,
+          kSecondaryMouseButton,
+          rebind: (FushiShortcutRegistry r) => r.updateBinding(
+            ShortcutAction.homeTabNext,
+            const ShortcutBindingSet(
+              mouseBindings: <MouseBinding>[MouseBinding(2)],
+            ),
+          ),
+        ),
+        0,
+      );
+    });
+
+    testWidgets('进多选后宿主撤掉右键动作：行不重挂（勾选标记的切换动画不断）', (WidgetTester tester) async {
+      final ValueNotifier<bool> picking = ValueNotifier<bool>(false);
+      addTearDown(picking.dispose);
+      await pumpBrowseShell(
+        tester,
+        withShortcutScope(
+          ValueListenableBuilder<bool>(
+            valueListenable: picking,
+            builder: (BuildContext context, bool picking, _) => WorkItemRow(
+              title: 'Chapter title',
+              selected: picking ? true : null,
+              onTap: () {},
+              onSecondaryTap: picking ? null : () {},
+            ),
+          ),
+        ),
+        skin: BrowseSkin.fushi,
+        size: const Size(900, 600),
+      );
+      final Finder row = find.byKey(
+        const ValueKey<String>('work-item-content'),
+      );
+      final Element before = tester.element(row);
+      picking.value = true;
+      await tester.pumpAndSettle();
+      expect(tester.element(row), same(before));
+    });
+
+    testWidgets('上下文菜单改绑中键：中键触发，右键不再触发', (WidgetTester tester) async {
+      void rebind(FushiShortcutRegistry r) => r.updateBinding(
+        ShortcutAction.globalContextMenu,
+        const ShortcutBindingSet(
+          mouseBindings: <MouseBinding>[MouseBinding(1)],
+        ),
+      );
+      expect(await invokedBy(tester, kMiddleMouseButton, rebind: rebind), 1);
+      expect(await invokedBy(tester, kSecondaryMouseButton, rebind: rebind), 0);
+    });
   });
 
   for (final BrowseSkin skin in BrowseSkin.values) {

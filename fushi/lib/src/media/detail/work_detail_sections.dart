@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderSliverMultiBoxAdaptor;
@@ -15,10 +16,12 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show fushiPageBackgroundColor;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
+import 'package:fushi/src/utils/components/fushi_anchored_sliver_list.dart';
 import 'package:fushi/src/utils/components/fushi_flat_list.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
@@ -369,6 +372,8 @@ class WorkItemRow extends StatelessWidget {
   final bool? selected;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+
+  /// 「唤出上下文菜单」（默认鼠标右键）。
   final VoidCallback? onSecondaryTap;
 
   @override
@@ -409,122 +414,132 @@ class WorkItemRow extends StatelessWidget {
     Widget dimmed(Widget child) =>
         AnimatedOpacity(opacity: opacity, duration: motion, child: child);
 
-    return FushiPressScale(
-      enabled: onTap != null,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onTap,
-          onLongPress: onLongPress,
-          onSecondaryTap: onSecondaryTap,
-          borderRadius: FushiM3eShape.smallRadius,
-          child: Semantics(
-            selected: selected ?? current,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: narrow ? 56 : 48),
-                child: Row(
-                  children: <Widget>[
-                    ConstrainedBox(
-                      constraints: BoxConstraints(minWidth: narrow ? 40 : 56),
-                      child: AnimatedSwitcher(
-                        duration: motion,
-                        layoutBuilder: (Widget? child, List<Widget> old) =>
-                            Stack(
-                              alignment: AlignmentDirectional.centerStart,
-                              children: <Widget>[...old, ?child],
-                            ),
-                        child: picking
-                            ? MediaDetailSelectionMark(selected: selected)
-                            : Padding(
-                                key: const ValueKey<String>('work-item-number'),
-                                padding: const EdgeInsetsDirectional.only(
-                                  end: 10,
-                                ),
-                                child: dimmed(Text(number ?? '', style: quiet)),
-                              ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: AnimatedOpacity(
-                          key: const ValueKey<String>('work-item-content'),
-                          opacity: opacity,
+    return ContextMenuTrigger(
+      // 右键不硬绑：由快捷键绑定表决定哪个鼠标键触发，被别的动作占用时让位。多选态里
+      // 宿主不给动作也照挂：摘掉这一层整行会重挂，序号换成勾选标记的动画就断了。
+      onInvoke: contextMenuInvoker(onSecondaryTap ?? (picking ? () {} : null)),
+      child: FushiPressScale(
+        enabled: onTap != null,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLongPress,
+            borderRadius: FushiM3eShape.smallRadius,
+            child: Semantics(
+              selected: selected ?? current,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: cs.outlineVariant)),
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: narrow ? 56 : 48),
+                  child: Row(
+                    children: <Widget>[
+                      ConstrainedBox(
+                        constraints: BoxConstraints(minWidth: narrow ? 40 : 56),
+                        child: AnimatedSwitcher(
                           duration: motion,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: type.bodyLarge.copyWith(
-                                  color: current ? cs.primary : cs.onSurface,
-                                  fontWeight: current ? FontWeight.w700 : null,
-                                ),
+                          layoutBuilder: (Widget? child, List<Widget> old) =>
+                              Stack(
+                                alignment: AlignmentDirectional.centerStart,
+                                children: <Widget>[...old, ?child],
                               ),
-                              if (below.isNotEmpty)
-                                Text(
-                                  below.join(' · '),
-                                  maxLines: detailMaxLines,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: type.bodySmall.copyWith(
-                                    color: current
-                                        ? cs.primary
-                                        : cs.onSurfaceVariant,
+                          child: picking
+                              ? MediaDetailSelectionMark(selected: selected)
+                              : Padding(
+                                  key: const ValueKey<String>(
+                                    'work-item-number',
+                                  ),
+                                  padding: const EdgeInsetsDirectional.only(
+                                    end: 10,
+                                  ),
+                                  child: dimmed(
+                                    Text(number ?? '', style: quiet),
                                   ),
                                 ),
-                            ],
+                        ),
+                      ),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: AnimatedOpacity(
+                            key: const ValueKey<String>('work-item-content'),
+                            opacity: opacity,
+                            duration: motion,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type.bodyLarge.copyWith(
+                                    color: current ? cs.primary : cs.onSurface,
+                                    fontWeight: current
+                                        ? FontWeight.w700
+                                        : null,
+                                  ),
+                                ),
+                                if (below.isNotEmpty)
+                                  Text(
+                                    below.join(' · '),
+                                    maxLines: detailMaxLines,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: type.bodySmall.copyWith(
+                                      color: current
+                                          ? cs.primary
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    if (!narrow && status != null) ...<Widget>[
-                      const SizedBox(width: 12),
-                      dimmed(
-                        ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: 200),
-                          child: Text(status, maxLines: 1, style: quiet),
+                      if (!narrow && status != null) ...<Widget>[
+                        const SizedBox(width: 12),
+                        dimmed(
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: 200),
+                            child: Text(status, maxLines: 1, style: quiet),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    for (final MediaDetailStatusIcon icon in statusIcons)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: MediaDetailStatusGlyph.icon(icon),
-                      ),
-                    if (downloadState != MediaDetailDownloadState.none)
-                      download != null
-                          ? MediaDetailDownloadGlyph(
-                              state: downloadState,
-                              progress: downloadProgress,
-                              compact: true,
-                            )
-                          // 与没下时的下载钮同一个 48dp 位置，状态变了图标不横跳。
-                          : SizedBox(
-                              width: 48,
-                              child: Center(
-                                child: MediaDetailDownloadGlyph(
-                                  state: downloadState,
-                                  progress: downloadProgress,
+                        const SizedBox(width: 8),
+                      ],
+                      for (final MediaDetailStatusIcon icon in statusIcons)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: MediaDetailStatusGlyph.icon(icon),
+                        ),
+                      if (downloadState != MediaDetailDownloadState.none)
+                        download != null
+                            ? MediaDetailDownloadGlyph(
+                                state: downloadState,
+                                progress: downloadProgress,
+                                compact: true,
+                              )
+                            // 与没下时的下载钮同一个 48dp 位置，状态变了图标不横跳。
+                            : SizedBox(
+                                width: 48,
+                                child: Center(
+                                  child: MediaDetailDownloadGlyph(
+                                    state: downloadState,
+                                    progress: downloadProgress,
+                                  ),
                                 ),
                               ),
-                            ),
-                    if (download != null)
-                      FushiIconButtonControl(
-                        key: download.key,
-                        tooltip: download.tooltip,
-                        onPressed: download.onPressed,
-                        icon: const FushiIcon(FushiIcons.download),
-                      ),
-                    ?trailing,
-                  ],
+                      if (download != null)
+                        FushiIconButtonControl(
+                          key: download.key,
+                          tooltip: download.tooltip,
+                          onPressed: download.onPressed,
+                          icon: const FushiIcon(FushiIcons.download),
+                        ),
+                      ?trailing,
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -541,7 +556,8 @@ class WorkItemRow extends StatelessWidget {
 /// 就地展开，两种情形各有理由：右栏叠在列表下面（[BookDetailAsideBelow]，两栏 / 手机）
 /// 时，上千章会把资料、下载范围埋到底；宽窗三栏时，读到的那条不在头一段里，打开页面就
 /// 看不到它。读到的就在头一段（或还没开始）的宽窗列表整份摆出来。详情页以外（阅读器
-/// 抽屉）从不收。
+/// 抽屉）从不收。收起 / 展开（含进出多选）时正在看的行留在屏幕原处
+/// （[FushiAnchoredSliverList]）。
 class WorkItemList extends StatefulWidget {
   const WorkItemList({
     required this.kind,
@@ -629,19 +645,18 @@ class WorkItemListState extends State<WorkItemList> {
   @override
   Widget build(BuildContext context) {
     final ({int start, int count, bool folds}) window = _window;
-    final Map<String, int> indexByKey = <String, int>{
-      for (int i = 0; i < window.count; i++)
-        widget.itemKey(window.start + i): i,
-    };
+    final List<String> keys = <String>[
+      for (int i = 0; i < window.count; i++) widget.itemKey(window.start + i),
+    ];
     return SliverMainAxisGroup(
       slivers: <Widget>[
-        SliverList.builder(
+        FushiAnchoredSliverList(
           key: _rows,
-          itemCount: window.count,
-          findChildIndexCallback: (Key key) =>
-              key is ValueKey<String> ? indexByKey[key.value] : null,
+          itemKeys: keys,
+          folded: window.count < widget.itemCount,
+          fallbackIndex: math.max(widget.currentIndex, 0) - window.start,
           itemBuilder: (BuildContext context, int i) => FushiStaggeredEntrance(
-            key: ValueKey<String>(widget.itemKey(window.start + i)),
+            key: ValueKey<String>(keys[i]),
             index: i,
             child: widget.itemBuilder(context, window.start + i),
           ),

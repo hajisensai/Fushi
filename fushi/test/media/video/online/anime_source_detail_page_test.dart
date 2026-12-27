@@ -32,6 +32,7 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 
+import '../../../helpers/shortcut_scope.dart';
 import '../../../helpers/test_platform_services.dart';
 import '../../../helpers/pump_real_until.dart';
 
@@ -127,10 +128,12 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
-          home: MihonSourceBrowsePage(
-            manager: manager,
-            target: MihonInstalledTarget(manager.sources.single),
+        child: withShortcutScope(
+          MaterialApp(
+            home: MihonSourceBrowsePage(
+              manager: manager,
+              target: MihonInstalledTarget(manager.sources.single),
+            ),
           ),
         ),
       ),
@@ -156,26 +159,28 @@ void main() {
       final List<(RemoteVideoInfo, int)> opened = <(RemoteVideoInfo, int)>[];
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            home: AnimeSourceDetailPage(
-              manager: manager,
-              sourceContext: await context(),
-              anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
-              subtitleLanguageResolver: () => null,
-              openPlayer:
-                  (
-                    _,
-                    AnimeSourceVideoClient client,
-                    RemoteVideoInfo info,
-                    int index,
-                  ) async {
-                    opened.add((info, index));
-                    // 取流留给播放页：它取完流、load 前读到的头就是那条流的头。
-                    await client.remoteVideoStreamUrls(info.id);
-                    expect(client.httpHeaderFields, <String, String>{
-                      'Referer': 'https://site.example/',
-                    });
-                  },
+          child: withShortcutScope(
+            MaterialApp(
+              home: AnimeSourceDetailPage(
+                manager: manager,
+                sourceContext: await context(),
+                anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
+                subtitleLanguageResolver: () => null,
+                openPlayer:
+                    (
+                      _,
+                      AnimeSourceVideoClient client,
+                      RemoteVideoInfo info,
+                      int index,
+                    ) async {
+                      opened.add((info, index));
+                      // 取流留给播放页：它取完流、load 前读到的头就是那条流的头。
+                      await client.remoteVideoStreamUrls(info.id);
+                      expect(client.httpHeaderFields, <String, String>{
+                        'Referer': 'https://site.example/',
+                      });
+                    },
+              ),
             ),
           ),
         ),
@@ -224,22 +229,24 @@ void main() {
       String? openedId;
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            home: AnimeSourceDetailPage(
-              manager: manager,
-              sourceContext: await context(),
-              anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
-              subtitleLanguageResolver: () => null,
-              openPlayer:
-                  (
-                    _,
-                    AnimeSourceVideoClient client,
-                    RemoteVideoInfo info,
-                    int index,
-                  ) async {
-                    opened = client;
-                    openedId = info.id;
-                  },
+          child: withShortcutScope(
+            MaterialApp(
+              home: AnimeSourceDetailPage(
+                manager: manager,
+                sourceContext: await context(),
+                anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
+                subtitleLanguageResolver: () => null,
+                openPlayer:
+                    (
+                      _,
+                      AnimeSourceVideoClient client,
+                      RemoteVideoInfo info,
+                      int index,
+                    ) async {
+                      opened = client;
+                      openedId = info.id;
+                    },
+              ),
             ),
           ),
         ),
@@ -311,19 +318,21 @@ void main() {
             platformServicesProvider.overrideWithValue(testPlatformServices()),
             appProvider.overrideWith((Ref ref) => appModel),
           ],
-          child: MaterialApp(
-            home: AnimeSourceDetailPage(
-              manager: manager,
-              sourceContext: await context(),
-              anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
-              subtitleLanguageResolver: () => null,
-              openPlayer:
-                  (
-                    _,
-                    AnimeSourceVideoClient client,
-                    RemoteVideoInfo info,
-                    int index,
-                  ) async => opened.add((info, index)),
+          child: withShortcutScope(
+            MaterialApp(
+              home: AnimeSourceDetailPage(
+                manager: manager,
+                sourceContext: await context(),
+                anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
+                subtitleLanguageResolver: () => null,
+                openPlayer:
+                    (
+                      _,
+                      AnimeSourceVideoClient client,
+                      RemoteVideoInfo info,
+                      int index,
+                    ) async => opened.add((info, index)),
+              ),
             ),
           ),
         ),
@@ -412,20 +421,22 @@ void main() {
             platformServicesProvider.overrideWithValue(testPlatformServices()),
             appProvider.overrideWith((Ref ref) => appModel),
           ],
-          child: MaterialApp(
-            navigatorKey: navigatorKey,
-            home: AnimeSourceDetailPage(
-              manager: manager,
-              sourceContext: await context(),
-              anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
-              subtitleLanguageResolver: () => null,
-              openPlayer:
-                  (
-                    _,
-                    AnimeSourceVideoClient client,
-                    RemoteVideoInfo info,
-                    int index,
-                  ) async {},
+          child: withShortcutScope(
+            MaterialApp(
+              navigatorKey: navigatorKey,
+              home: AnimeSourceDetailPage(
+                manager: manager,
+                sourceContext: await context(),
+                anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
+                subtitleLanguageResolver: () => null,
+                openPlayer:
+                    (
+                      _,
+                      AnimeSourceVideoClient client,
+                      RemoteVideoInfo info,
+                      int index,
+                    ) async {},
+              ),
             ),
           ),
         ),
@@ -623,13 +634,15 @@ void main() {
               (Ref ref) => manager_,
             ),
           ],
-          child: MaterialApp(
-            home: AnimeSourceDetailPage(
-              manager: manager,
-              sourceContext: await context(),
-              anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
-              subtitleLanguageResolver: () => null,
-              openPlayer: (_, __, ___, ____) async {},
+          child: withShortcutScope(
+            MaterialApp(
+              home: AnimeSourceDetailPage(
+                manager: manager,
+                sourceContext: await context(),
+                anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
+                subtitleLanguageResolver: () => null,
+                openPlayer: (_, __, ___, ____) async {},
+              ),
             ),
           ),
         ),
@@ -737,22 +750,24 @@ void main() {
     String? openedId;
     await tester.pumpWidget(
       ProviderScope(
-        child: MaterialApp(
-          home: AnimeSourceDetailPage(
-            manager: manager,
-            sourceContext: await context(),
-            anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
-            subtitleLanguageResolver: () => null,
-            openPlayer:
-                (
-                  _,
-                  AnimeSourceVideoClient client,
-                  RemoteVideoInfo info,
-                  int index,
-                ) async {
-                  opened = client;
-                  openedId = info.id;
-                },
+        child: withShortcutScope(
+          MaterialApp(
+            home: AnimeSourceDetailPage(
+              manager: manager,
+              sourceContext: await context(),
+              anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
+              subtitleLanguageResolver: () => null,
+              openPlayer:
+                  (
+                    _,
+                    AnimeSourceVideoClient client,
+                    RemoteVideoInfo info,
+                    int index,
+                  ) async {
+                    opened = client;
+                    openedId = info.id;
+                  },
+            ),
           ),
         ),
       ),
@@ -786,12 +801,14 @@ void main() {
       runtime.animeUrl = 'https://site.example/watch/fixture-show';
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            home: AnimeSourceDetailPage(
-              manager: manager,
-              sourceContext: await context(),
-              anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
-              openExternal: (Uri url) async => launched.add(url),
+          child: withShortcutScope(
+            MaterialApp(
+              home: AnimeSourceDetailPage(
+                manager: manager,
+                sourceContext: await context(),
+                anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
+                openExternal: (Uri url) async => launched.add(url),
+              ),
             ),
           ),
         ),
@@ -860,11 +877,13 @@ void main() {
       }))!;
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            home: AnimeSourceDetailPage(
-              manager: loginManager,
-              sourceContext: loginContext,
-              anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
+          child: withShortcutScope(
+            MaterialApp(
+              home: AnimeSourceDetailPage(
+                manager: loginManager,
+                sourceContext: loginContext,
+                anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
+              ),
             ),
           ),
         ),
