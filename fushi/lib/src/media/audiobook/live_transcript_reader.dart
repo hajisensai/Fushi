@@ -1,6 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
+import 'package:flutter/rendering.dart'
+    show
+        RenderAbstractViewport,
+        RenderSliverMultiBoxAdaptor,
+        RenderViewport,
+        ScrollDirection;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:just_audio/just_audio.dart';
@@ -8,9 +14,7 @@ import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:fushi/src/media/audiobook/live_transcript.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -55,10 +59,13 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
   bool _audioFailed = false;
   bool _ready = false;
   bool _follow = true;
-  int _recenter = 0;
   int _active = -1;
   int _anchor = 0;
   bool _waiting = false;
+
+  /// await 之后还能不能动界面与播放器：成了孤儿的 State `mounted` 恒为 true，只看它
+  /// 挡不住（见 [StateResourceScope]）。
+  bool get _live => mounted && !resourcesReleased;
 
   @override
   void initState() {
@@ -70,7 +77,7 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
     ownSubscription(_player.currentIndexStream.listen((int? _) => _locate()));
     ownSubscription(
       _player.playerStateStream.listen((PlayerState _) {
-        if (mounted) setState(() {});
+        if (_live) setState(() {});
       }),
     );
     _refresh();
@@ -86,7 +93,7 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
           ? sources.single
           : concatenateAudiobookSources(sources),
     );
-    if (mounted) setState(() => _ready = true);
+    if (_live) setState(() => _ready = true);
   }
 
   /// 音频错误属于最近一次操作：每次操作开始时清掉，失败再置上。不能等操作成功才清，
@@ -97,7 +104,7 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
       await action();
     } catch (error, stack) {
       debugPrint('Live audiobook audio: $error\n$stack');
-      if (mounted) setState(() => _audioFailed = true);
+      if (_live) setState(() => _audioFailed = true);
     }
   }
 
@@ -110,7 +117,7 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
   /// 仍要接着消费，否则完整稿永远换不上。
   Future<void> _drainRefreshes() async {
     _loading = true;
-    while (mounted && _pending) {
+    while (_live && _pending) {
       _pending = false;
       try {
         await _cursor.refresh(widget.source);
@@ -125,7 +132,7 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
   }
 
   void _locate({bool force = false}) {
-    if (!mounted) return;
+    if (!_live) return;
     final int file = _player.currentIndex ?? 0;
     final int ms = _player.position.inMilliseconds;
     final int active = _cursor.active(file, ms);
@@ -138,8 +145,7 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
     setState(() {
       _active = active;
       _waiting = waiting;
-      if (_follow && active >= 0) _anchor = active;
-      if (_anchor >= _cursor.cues.length) _anchor = 0;
+      _anchor = transcriptIndexAt(_cursor.cues, file, ms);
     });
   }
 
@@ -149,7 +155,7 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
   Future<void> _toggle() async {
     if (_playing) return _player.pause();
     if (_ended) await _player.seek(Duration.zero, index: 0);
-    if (mounted) await _play();
+    if (_live) await _play();
   }
 
   /// just_audio 的平台播放请求失败后 `playing` 仍停在 true，不退回来的话按钮一直显示
@@ -164,13 +170,12 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
   }
 
   Future<void> _seek(AsrCue cue) async {
-    _follow = true;
-    _recenter++;
     await _player.seek(
       Duration(milliseconds: cue.startMs),
       index: cue.audioFileIndex,
     );
-    if (!mounted) return;
+    if (!_live) return;
+    _follow = true;
     _locate(force: true);
     if (!_playing) await _play();
   }
@@ -206,10 +211,10 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
       Expanded(
         child: FushiEntranceScope(
           child: TranscriptLines(
-            key: ValueKey<int>(_recenter),
             cues: _cursor.cues,
             active: _active,
             anchor: _anchor,
+            follow: _follow,
             onBrowse: () {
               if (_follow) setState(() => _follow = false);
             },
@@ -234,7 +239,6 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
             selected: _follow,
             onTap: () {
               _follow = true;
-              _recenter++;
               _locate(force: true);
             },
           ),
@@ -244,83 +248,190 @@ class _ReaderState extends State<_Reader> with StateResourceScope<_Reader> {
   );
 }
 
-/// 与外观无关的双向列表。以当前句为中心，无需提前测量长书中所有变高的句子。
-class TranscriptLines extends StatelessWidget {
+/// 双向列表：以一句为中心往两头排，无需提前测量长书中所有变高的句子。行的外观来自
+/// [FushiListItem]，列表本身与设计系统无关。
+///
+/// 中心只在两种时候换：
+/// - 跟随时换了句（或重新打开跟随）：正在读的一句居中；
+/// - 稿子换了一份（插入新批次、换最终稿）而不必居中：以屏幕上最靠前的一句为中心、留在
+///   原来的位置。同一个下标在新稿里可能已是别的句子，所以按时刻找回这一句，不沿用下标。
+class TranscriptLines extends StatefulWidget {
   const TranscriptLines({
     required this.cues,
     required this.active,
     required this.anchor,
+    required this.follow,
     required this.onBrowse,
     required this.onSeek,
     super.key,
   });
+
+  /// 不就地修改：内容变了就是新的一份。
   final List<AsrCue> cues;
+
+  /// 正在读的一句，-1 = 没有。
   final int active;
+
+  /// 播放位置所在、或在它之前最近的一句。
   final int anchor;
+
+  /// 正在读的一句是否保持居中。
+  final bool follow;
+
+  /// 列表被带离居中的位置（手指、滚轮、滚动条，或键盘焦点走到视口外）。
   final VoidCallback onBrowse;
   final ValueChanged<AsrCue>? onSeek;
 
   @override
+  State<TranscriptLines> createState() => _TranscriptLinesState();
+}
+
+class _TranscriptLinesState extends State<TranscriptLines> {
+  /// 中心句的下标，与它的顶边在视口里的比例位置。
+  late int _center;
+  late double _align;
+
+  // 换中心就换一套 key：两段 sliver 记着按旧中心量出的偏移，不能沿用。句子行自己是
+  // GlobalKey，跟着搬过去，焦点与悬停不丢。
+  late GlobalKey _before;
+  late GlobalKey _after;
+  Key _view = UniqueKey();
+
+  @override
+  void initState() {
+    super.initState();
+    _centerPlaying();
+  }
+
+  @override
+  void didUpdateWidget(TranscriptLines oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final bool changed = !identical(oldWidget.cues, widget.cues);
+    final bool moved =
+        widget.active >= 0 && (changed || widget.active != oldWidget.active);
+    if (widget.follow && (moved || !oldWidget.follow)) {
+      _centerPlaying();
+    } else if (changed) {
+      _holdVisible(oldWidget.cues);
+    }
+  }
+
+  void _place(int center, double align) {
+    _center = center;
+    _align = align;
+    _before = GlobalKey();
+    _after = GlobalKey();
+  }
+
+  void _centerPlaying() {
+    _place(widget.anchor, widget.anchor == 0 ? 0 : 0.32);
+    // 新的滚动位置从 0 起：正在进行的惯性滚动到此为止。
+    _view = UniqueKey();
+  }
+
+  /// 旧稿 [old] 还在屏幕上：量出最靠前的一句，让它在新稿里留在原处。
+  void _holdVisible(List<AsrCue> old) {
+    final RenderViewport view =
+        RenderAbstractViewport.of(_sliver(_after)!) as RenderViewport;
+    final double height = view.size.height;
+    AsrCue? cue;
+    double top = 0;
+    for (final (int index, double rowTop) in _rows(view)) {
+      if (rowTop >= height) break;
+      cue = old[index];
+      top = rowTop;
+      // 到第一句露出开头的为止；一句就盖满视口时停在那一句，此时 top 为负。
+      if (rowTop > -precisionErrorTolerance) break;
+    }
+    if (cue == null) return _place(0, 0);
+    _place(
+      transcriptIndexAt(widget.cues, cue.audioFileIndex, cue.startMs),
+      top > 0 ? top / height : 0,
+    );
+    final double pixels = top < 0 ? -top : 0;
+    if (pixels == 0 &&
+        view.offset.userScrollDirection == ScrollDirection.idle) {
+      // 没有人在拖：键盘焦点带起的滚动动画记着旧坐标里的终点，随旧位置一起丢掉。
+      _view = UniqueKey();
+    } else {
+      // 手指或惯性还在带着列表走：平移坐标，滚动接着走。
+      view.offset.correctBy(pixels - view.offset.pixels);
+    }
+  }
+
+  RenderSliverMultiBoxAdaptor? _sliver(GlobalKey key) =>
+      key.currentContext?.findRenderObject() as RenderSliverMultiBoxAdaptor?;
+
+  /// 已经排好的句子：下标，与顶边到视口顶的距离，按下标升序。
+  List<(int, double)> _rows(RenderViewport view) {
+    List<(int, double)> of(GlobalKey key, int Function(int child) index) {
+      final RenderSliverMultiBoxAdaptor? sliver = _sliver(key);
+      return <(int, double)>[
+        for (
+          RenderBox? row = sliver?.firstChild;
+          row != null;
+          row = sliver!.childAfter(row)
+        )
+          (
+            index(sliver!.indexOf(row)),
+            row.localToGlobal(Offset.zero, ancestor: view).dy,
+          ),
+      ];
+    }
+
+    return <(int, double)>[
+      ...of(_before, (int i) => _center - 1 - i).reversed,
+      ...of(_after, (int i) => _center + i),
+    ];
+  }
+
+  @override
   Widget build(BuildContext context) {
-    const Key center = ValueKey<String>('transcript-center');
-    return NotificationListener<UserScrollNotification>(
-      onNotification: (UserScrollNotification n) {
-        if (n.direction != ScrollDirection.idle) onBrowse();
+    return NotificationListener<ScrollNotification>(
+      onNotification: (ScrollNotification n) {
+        if (n is ScrollUpdateNotification ||
+            (n is UserScrollNotification &&
+                n.direction != ScrollDirection.idle)) {
+          widget.onBrowse();
+        }
         return false;
       },
       child: CustomScrollView(
-        key: ValueKey<int>(anchor),
-        center: center,
-        anchor: anchor == 0 ? 0 : 0.32,
+        key: _view,
+        center: _after,
+        anchor: _align,
         slivers: <Widget>[
-          if (anchor > 0)
+          if (_center > 0)
             SliverList.builder(
-              itemCount: anchor,
+              key: _before,
+              itemCount: _center,
               itemBuilder: (BuildContext context, int i) =>
-                  _line(context, anchor - i - 1, i),
+                  _line(_center - i - 1, i),
             ),
           SliverList.builder(
-            key: center,
-            itemCount: cues.length - anchor,
-            itemBuilder: (BuildContext context, int i) =>
-                _line(context, anchor + i, i),
+            key: _after,
+            itemCount: widget.cues.length - _center,
+            itemBuilder: (BuildContext context, int i) => _line(_center + i, i),
           ),
         ],
       ),
     );
   }
 
-  Widget _line(BuildContext context, int index, int order) {
-    final AsrCue cue = cues[index];
-    final ColorScheme colors = Theme.of(context).colorScheme;
+  Widget _line(int index, int order) {
+    final AsrCue cue = widget.cues[index];
     return FushiStaggeredEntrance(
+      key: GlobalObjectKey(cue),
       index: order,
       child: FushiHoverLift(
-        builder: (BuildContext context, bool hovering) => FushiPressScale(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onSeek == null ? null : () => onSeek!(cue),
-            child: Container(
-              alignment: AlignmentDirectional.centerStart,
-              constraints: const BoxConstraints(minHeight: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                borderRadius: FushiM3eShape.smallRadius,
-                color: index == active
-                    ? colors.primaryContainer
-                    : hovering
-                    ? FushiDesignTokens.of(context).surfaces.search
-                    : null,
-              ),
-              child: Text(
-                cue.text,
-                style: context.fushiType.bodyLarge.copyWith(
-                  color: index == active
-                      ? colors.onPrimaryContainer
-                      : colors.onSurface,
-                ),
-              ),
-            ),
+        scale: 1.01,
+        builder: (BuildContext context, bool _) => FushiPressScale(
+          child: FushiListItem(
+            selected: index == widget.active,
+            selectedShape: FushiListItemSelectedShape.tonalPill,
+            titleMaxLines: null,
+            title: Text(cue.text),
+            onTap: widget.onSeek == null ? null : () => widget.onSeek!(cue),
           ),
         ),
       ),
