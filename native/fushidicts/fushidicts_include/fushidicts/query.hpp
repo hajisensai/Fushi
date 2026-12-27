@@ -48,6 +48,10 @@ struct GlossaryEntry {
   // 变形还原的词性把关（Lookup::filter_by_pos）要逐行判：Yomitan 的条件匹配本来就是
   // 按行做的，并集会让一行的词性替同键的别的行（含纯重定向行）放行（BUG-6199）。
   std::string rules;
+  // 本条记录在所属词典 blobs 文件里的偏移。导入按词典原始行序顺序写记录，所以同一本
+  // 词典内偏移升序就是原始行序，且与从哪个键、哪次查库、同时查了哪些词典无关——
+  // Lookup 合并多条变形路径时靠它还原词典内的先后（BUG-6878）。只供引擎内部，不出 FFI。
+  uint64_t record_offset = 0;
   const uint8_t* compressed_data = nullptr;
   uint32_t compressed_size = 0;
   // 压缩 blob 在 blobs.bin 里的身份（来源文件 + 偏移）：同一 blob 的判等用它，不用
