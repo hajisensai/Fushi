@@ -481,9 +481,6 @@ test/pages/video_interconnect_original_quality_guard_test.dart	1
 test/pages/video_lock_button_fade_parity_guard_test.dart	3
 test/pages/video_long_press_speed_badge_test.dart	3
 test/pages/video_long_press_speed_drag_static_test.dart	1
-test/pages/video_lookup_controls_autohide_guard_test.dart	1
-test/pages/video_lookup_popup_overlay_test.dart	1
-test/pages/video_lookup_resume_static_test.dart	1
 test/pages/video_menu_guard_test.dart	1
 test/pages/video_metadata_edit_dialog_test.dart	1
 test/pages/video_mining_context_guard_test.dart	1
