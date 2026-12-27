@@ -515,7 +515,6 @@ test/pages/video_shader_guards_test.dart	4
 test/pages/video_shift_hover_switch_static_test.dart	1
 test/pages/video_side_panel_suppress_controls_guard_test.dart	2
 test/pages/video_side_panel_tap_outside_guard_test.dart	1
-test/pages/video_side_rail_safe_area_guard_test.dart	2
 test/pages/video_slim_progress_bar_wiring_guard_test.dart	3
 test/pages/video_speed_follow_static_test.dart	1
 test/pages/video_stream_book_episodes_guard_test.dart	1
