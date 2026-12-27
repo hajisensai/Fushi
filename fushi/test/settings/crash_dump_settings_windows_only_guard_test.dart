@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/misc/crash_dump_locator.dart';
 
 import '../helpers/dart_decl_ast.dart';
 
@@ -55,12 +56,13 @@ void main() {
     );
     // 分享：FushiShare.shareFiles 分享 .dmp（净新增使用点）。
     expect(page.contains('FushiShare.shareFiles'), isTrue);
-    // 打开文件夹的目录解析也走 Windows 门控的 resolveDumpDirectory。
+    // 打开文件夹与列表用同一个本机目录（内部 Platform.isWindows 门控），页面不自己解析。
     expect(
-      page.contains('isWindows: Platform.isWindows'),
+      page.contains('CrashDumpLocator.currentPlatformDumpDirectory()'),
       isTrue,
-      reason: '打开文件夹的目录解析必须经 Platform.isWindows 门控',
+      reason: '打开文件夹的目录解析必须经 Windows 门控的 locator',
     );
+    expect(page.contains('resolveDumpDirectory('), isFalse);
   });
 
   test('CrashDumpPage 常驻 .dmp 隐私提示文案', () {
@@ -75,13 +77,31 @@ void main() {
   });
 
   test('locator 把 crashdumps 目录门控在 Windows', () {
-    // resolveDumpDirectory 非 Windows 返回 null（整项隐藏的根因门控）。
-    final String body = DartSource.library(
+    final DartSource ast = DartSource.library(
       'lib/src/utils/misc/crash_dump_locator.dart',
-    ).bodyCode('resolveDumpDirectory');
+    );
     expect(
-      body.contains('if (!isWindows) return null;'),
+      ast
+          .declarationCode('currentPlatformDumpDirectory')
+          .contains('isWindows: Platform.isWindows'),
       isTrue,
+      reason: '本机目录必须经 Platform.isWindows 门控',
+    );
+    expect(
+      ast
+          .bodyCode('listCurrentPlatformDumps')
+          .contains('currentPlatformDumpDirectory()'),
+      isTrue,
+      reason: '列表与「打开文件夹」用同一个目录',
+    );
+    // 非 Windows 返回 null（整项隐藏的根因门控），哪怕两个根都给了。
+    expect(
+      CrashDumpLocator.resolveDumpDirectory(
+        isWindows: false,
+        localAppData: r'C:\ad',
+        testRoot: r'D:\it',
+      ),
+      isNull,
       reason: '非 Windows 必须返回 null，使诊断项与列表整体不可用',
     );
   });
