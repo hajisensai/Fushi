@@ -451,6 +451,18 @@ kUnscopedListings = <String, UnscopedListing>{
         'cropFiles 列 scratchSessionDirectory()：本测试进程的会话临时目录（经 lib 函数，数据流'
         '追不到 systemTemp），比对裁切前后留没留在途文件，不是仓库树',
   ),
+  'fushi/test/media/video/graphic_subtitle_remote_timing_test.dart': (
+    sites: 4,
+    reason:
+        '列 scratchSessionDirectory()：debugScratchRootOverride 指到的本测试进程会话临时目录'
+        '（经 lib 函数，数据流追不到 systemTemp），断言放下后没有残留，不是仓库树',
+  ),
+  'fushi/test/pages/video_profile_switch_test.dart': (
+    sites: 1,
+    reason:
+        '_ScannedDirectory 替换 IOOverrides 里那一个目录并数它被列了几次：列的是用例自建的'
+        '系统临时视频目录（经字段传入，数据流追不到 systemTemp），不是仓库树',
+  ),
 };
 
 const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
