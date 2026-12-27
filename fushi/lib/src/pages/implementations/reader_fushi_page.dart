@@ -319,7 +319,6 @@ import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
         FushiDesktopTitleBar,
         FushiTitleBarColorScope,
         FushiTitleBarRevealScope;
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart'
@@ -1734,8 +1733,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 由本 State 子类持有的下面几个转发器统一承接（仅转发，零行为变化），供 caret
   /// part 调用。
   DictionaryPopupWebViewState? get _caretTopPopupState => topPopupState;
-
-  int get _caretTopVisiblePopupIndex => topVisiblePopupIndex;
 
   List<DictionaryPopupWebViewState> get _caretVisiblePopupStatesTopDown =>
       visiblePopupStatesTopDown;
@@ -4849,6 +4846,10 @@ $liveConfigJs
     _mining.draft.clear();
     return _mining.draft.length;
   }
+
+  @override
+  ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
+      _mining.draft.contextCounts;
 
   /// Niratan「制卡前调整·选择句子上下文」：把当前草稿真实上下文句 + 当前正查句 + 词偏移
   /// 打包给弹窗预览。当前句取制卡同一来源（[MediaSource.currentSentence]，见

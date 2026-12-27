@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+import { fixedWidthFont } from './fixed_width_test_font.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -25,6 +26,15 @@ const CHROME = { close: true, back: false, forward: false, settings: true, actio
   { slot: 'playPause', icon: 'play', label: 'Play', enabled: true },
 ] };
 
+// 页面里的字一律用定宽测试字体排（见 fixed_width_test_font.mjs）：放得下几个字、菜单几行高只由
+// 字数决定，不看这台机器装了什么字体。
+const FIXED_FONT_RULE = "*, *::before, *::after { font-family: FushiFixed !important; }";
+function withFixedFont(html) {
+  const src = fixedWidthFont(html).toString('base64');
+  return html.replace('<!--fixed-font-->',
+    () => `<style>@font-face { font-family: FushiFixed; src: url(data:font/ttf;base64,${src}); } ${FIXED_FONT_RULE}</style>`);
+}
+
 function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-m3e', entries = 3,
   dicts = 3, lines = 14, word = '見出し', kanji = false, chrome = CHROME, buttons = null, setup = '' }) {
   const data = Array.from({ length: entries }, (_, i) => ({
@@ -32,7 +42,7 @@ function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-
     deinflectionTrace: [{ name: 'past', description: 'past form' }],
     frequencies: [{ dictionary: 'BCCWJ', frequencies: [{ value: 1200, displayValue: '1200' }] },
       { dictionary: 'JPDB', frequencies: [{ value: 800, displayValue: '800' }] }],
-    pitches: [{ dictionary: 'NHK', pitchPositions: [0] }], rules: '',
+    pitches: [{ dictionary: 'NHK', pitchPositions: [0] }], rules: [],
     glossaries: Array.from({ length: dicts }, (_, d) => ({
       dictionary: `辞書${d}`, definitionTags: '', termTags: '',
       content: JSON.stringify([Array.from({ length: lines }, (_, k) => `釈義${i}-${d}-${k}`).join('\n')]),
@@ -40,16 +50,21 @@ function page({ host = 'doc', width = 420, height = 520, zoom = 1, cls = 'fushi-
   }));
   const dir = host === 'doc' ? popupDir : extDir;
   const css = read(path.join(dir, host === 'doc' ? 'popup.css' : 'content.css'));
-  return `<!doctype html><html class="${host === 'doc' ? cls : ''}" data-theme="light"><head><meta charset="utf-8">
-${host === 'doc' ? `<style>:root{--background-color:#fff;--text-color:#222}${css}</style>` : ''}</head><body>
+  return withFixedFont(`<!doctype html><html class="${host === 'doc' ? cls : ''}" data-theme="light"><head><meta charset="utf-8">
+${host === 'doc' ? `<style>:root{--background-color:#fff;--text-color:#222}${css}</style>` : ''}<!--fixed-font--></head><body>
 ${host === 'doc' ? '<div id="entries-container"></div>' : '<div id="fushi-popup-host"></div>'}
 <script>
 window.__errors = [];
 window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
 window.__calls = [];
 window.__replies = { lookupSentence: '前の文。${word}0を読む。', duplicateCheck: false, favoriteCheck: false, favoriteEntry: true };
+// 上下文草稿归宿主：页面请求几句，宿主改完把实际句数推回来（app 里是 MiningSentenceDraft）。
+window.__draft = { prev: 0, next: 0 };
+window.__pushDraft = (draft) => { window.__draft = draft; window.setSentenceContextMirror(draft.prev, draft.next); };
 window.flutter_inappwebview = { callHandler(name, ...args) {
   window.__calls.push([name, args]);
+  if (name === 'setSentenceContext') window.__pushDraft({ prev: args[0].prev, next: args[0].next });
+  if (name === 'clearSentenceDraft') window.__pushDraft({ prev: 0, next: 0 });
   return Promise.resolve(name in window.__replies ? window.__replies[name] : null);
 } };
 window.collapseDictionaries = false;
@@ -63,7 +78,7 @@ ${host === 'doc' ? `window.__fushiLookupSentenceHost = true; document.documentEl
 const host = document.getElementById('fushi-popup-host');
 host.style.cssText = 'position:fixed;left:0;top:0;width:${width / zoom}px;height:${height / zoom}px;overflow-y:auto;zoom:${zoom};background:#fff';
 const shadow = host.attachShadow({ mode: 'open' });
-shadow.innerHTML = '<style>' + ${esc(JSON.stringify(css))} + '#entries-container{position:static!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important;zoom:1!important}</style><div id="entries-container" class="${cls}"></div>';
+shadow.innerHTML = '<style>' + ${esc(JSON.stringify(css))} + '#entries-container{position:static!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important;zoom:1!important}${FIXED_FONT_RULE}</style><div id="entries-container" class="${cls}"></div>';
 window.__fushiRoot = shadow;`}
 ${setup}
 </script>
@@ -73,8 +88,9 @@ ${setup}
 <script>
 window.lookupEntries = ${esc(JSON.stringify(data))};
 ${kanji ? "window.kanjiResults = [{ character: '暗', dictName: 'KANJIDIC2', onyomi: ['アン'], kunyomi: ['くら.い'], meanings: ['darkness'], stats: {}, tags: [] }];" : ''}
-window.renderPopup();
-</script></body></html>`;
+// 字体没装上就谈不上宽度：先等它，装不上由 ready() 里的核对报错。
+document.fonts.load('16px FushiFixed').finally(() => window.renderPopup());
+</script></body></html>`);
 }
 
 const TOOLS = `
@@ -100,7 +116,7 @@ const tiles = () => [...menu().querySelectorAll('.fushi-more-tile')].map((t) => 
 const openMore = async () => { active().querySelector('.head-more').click(); await sleep(400); return menu(); };
 const scrollY = async (y) => { scroller().scrollTop = y; await sleep(120); };
 const hostActions = () => w.__calls.filter((c) => c[0] === 'popupHostAction').map((c) => c[1][0].action);
-const ready = async (n) => { await until(() => w.renderPopup && entries().length === n && w._renderInProgress === false, 'render'); await sleep(300); };
+const ready = async (n) => { if (!(await d.fonts.load('16px FushiFixed')).length) throw new Error('测试字体没装上'); await until(() => w.renderPopup && entries().length === n && w._renderInProgress === false, 'render'); await sleep(300); };
 `;
 const run = (body) => `(async () => { ${TOOLS} ${body} })()`;
 
@@ -193,7 +209,7 @@ const parts = [...m.children].map((c) => c.className);
 const r = { parts, tiles: tiles(), quote: m.querySelector('.fushi-more-quote').textContent, mark: m.querySelector('mark').textContent,
   text: m.textContent, box: box(m), more: box(active().querySelector('.head-more')), modal: w.__fushiPopupModalDepth };
 const plus = m.querySelector('.context-stepper-btn.plus[data-dir="prev"]');
-w.__replies.setSentenceContext = 1; plus.click(); await sleep(60);
+plus.click(); await sleep(60);
 r.count = m.querySelector('.context-count[data-dir="prev"]').textContent;
 r.clear = !m.querySelector('.clear-draft-button').hidden;
 w.__calls.length = 0;
@@ -366,18 +382,53 @@ r.errors = w.__errors; return r;`, (r) => {
 add('more-grows-short-popup', { entries: 1, dicts: 1, lines: 1, height: 520 }, `
 await ready(1); const sized = () => w.__calls.filter((c) => c[0] === 'popupContentResized').map((c) => c[1][0]);
 w.__fushiSetVisibleViewportHeight(150); await sleep(120); const rest = d.getElementById('entries-container').offsetHeight; w.__calls.length = 0;
-const m = await openMore(); const need = box(m).t + m.scrollHeight; const asked = sized().pop() || 0; const cut = m.scrollHeight - m.clientHeight;
-w.__fushiSetVisibleViewportHeight(asked); await sleep(200); const fits = m.scrollHeight - m.clientHeight; const again = sized().length;
+const m = await openMore(); const asked = sized().pop() || 0; const cut = m.scrollHeight - m.clientHeight;
+w.__fushiSetVisibleViewportHeight(asked); await sleep(200); const fits = m.scrollHeight - m.clientHeight; const bottom = box(m).b; const again = sized().length;
 w.__fushiSetVisibleViewportHeight(asked); await sleep(200); const settled = sized().length === again;
 active().querySelector('.head-more').click(); await sleep(300);
-return { need, asked, cut, fits, settled, back: sized().pop() < asked, rest: d.getElementById('entries-container').offsetHeight === rest, errors: w.__errors };`, (r) => {
-  ok(r.cut > 0 && r.asked >= r.need, `矮弹窗要求长高 ${JSON.stringify(r)}`);
+return { bottom, asked, cut, fits, settled, back: sized().pop() < asked, rest: d.getElementById('entries-container').offsetHeight === rest, errors: w.__errors };`, (r) => {
+  // 装不下时菜单里有滚动条占宽、行会多折，那时的内容高不等于长高后要的高度：量长高以后的菜单底边。
+  ok(r.cut > 0 && r.asked > 150 && r.bottom <= r.asked, `矮弹窗要求长高到放得下整个菜单 ${JSON.stringify(r)}`);
   eq([r.fits, r.settled, r.back, r.rest, r.errors], [0, true, true, true, []], '长高后放得下、不来回伸缩、关掉缩回');
 });
 add('more-adjust-groups', {}, `
 await ready(3); await openMore(); const m = menu(); const rows = [...m.querySelectorAll('.fushi-more-adjust .context-row')].map(box);
 return { same: rows[0].t === rows[1].t, gap: rows[1].l - rows[0].r, inner: m.scrollWidth - m.clientWidth };`, (r) => {
   eq([r.same, r.inner], [true, 0], '前后两组同一行、不撑宽'); ok(r.gap >= 12, `两组之间要拉开 ${r.gap}`);
+});
+
+// 弹窗宽度一档一档变：字号还没到下限（18px）时，词头必须整个露出、不淡出也不横滚。
+for (const cls of ['fushi-m3e', 'fushi-m3e fushi-touch']) add('headword-fit-sweep' + (cls.includes('touch') ? '-touch' : ''), { cls, width: 460, word: '取り乱す' }, `
+await ready(3); const sc = active().querySelector('.expression-scroll'); const out = [];
+for (let width = 240; width <= 440; width += 4) {
+  d.documentElement.style.width = width + 'px'; await sleep(50); w.__fushiEntryHeadDebug.layout(); await sleep(30);
+  out.push({ width, size: parseFloat(cs(sc.querySelector('.expression')).fontSize), over: sc.scrollWidth - sc.clientWidth, clipped: sc.classList.contains('is-clipped') });
+}
+return { out, errors: w.__errors };`, (r) => {
+  const shrunk = r.out.filter((x) => x.size > 18 && x.size < 26);
+  ok(shrunk.length >= 5, `宽度里要有真的缩了字号的档位 ${JSON.stringify(r.out)}`);
+  eq(r.out.filter((x) => x.size > 18 && (x.over > 0 || x.clipped)), [], '没到字号下限就不该裁词头');
+  eq(r.errors, [], '页面报错');
+});
+
+// 上下文计数只显示宿主的草稿：制卡没成（失败 / 取消）草稿还在，计数就还在；宿主推什么就显示什么。
+add('sentence-context-follows-host', { height: 640, setup: 'window.audioSources = [];' }, `
+await ready(3); w.__replies.mineEntry = { ankiConnect: false, message: 'Anki offline' };
+const counts = () => ['prev', 'next'].map((dir) => menu().querySelector('.context-count[data-dir="' + dir + '"]').textContent);
+await openMore();
+for (const dir of ['prev', 'prev', 'next']) { menu().querySelector('.context-stepper-btn.plus[data-dir="' + dir + '"]').click(); await sleep(60); }
+const r = { added: counts() }; menu().dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(260);
+active().querySelector('.mine-button').click(); await until(() => w.__calls.some((c) => c[0] === 'mineEntry'), 'mine'); await sleep(200);
+await openMore(); r.failed = counts(); r.clear = !menu().querySelector('.clear-draft-button').hidden; r.draft = w.__draft;
+menu().dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(260);
+w.renderPopup(); await sleep(100); await until(() => w._renderInProgress === false, 'rerender'); await sleep(300);
+await openMore(); r.repushed = counts(); w.__pushDraft({ prev: 1, next: 0 }); r.pushed = counts();
+menu().querySelector('.clear-draft-button').click(); await sleep(60); r.cleared = counts(); r.errors = w.__errors; return r;`, (r) => {
+  eq(r.added, ['2', '1'], '加句');
+  eq([r.failed, r.clear, r.draft], [['2', '1'], true, { prev: 2, next: 1 }], '制卡失败不丢上下文，计数与宿主草稿一致');
+  eq(r.repushed, ['2', '1'], '重画词条不改计数');
+  eq([r.pushed, r.cleared], [['1', '0'], ['0', '0']], '菜单开着时跟着宿主走');
+  eq(r.errors, [], '页面报错');
 });
 
 const timer = setTimeout(() => { console.error('harness timed out after 170 s'); process.exit(2); }, 170000);

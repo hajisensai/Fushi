@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -195,6 +195,7 @@ void main() {
       DictionaryPopupHistoryNav? historyNav,
       List<DictionaryPopupHostAction> Function()? hostActions,
       Listenable? listenable,
+      VoidCallback? onDismiss,
     }) async {
       final _PopupAppModel model = _PopupAppModel();
       await ensureMemoryPrefs(model, tester: tester);
@@ -220,7 +221,7 @@ void main() {
                     historyNav: historyNav,
                     hostActions: hostActions,
                     hostActionsListenable: listenable,
-                    onDismiss: () {},
+                    onDismiss: onDismiss ?? () {},
                     onTextSelected: (text, rect, _, _) {},
                     onLinkClick: (query, rect) {},
                     onMineEntry: (fields) async => const MinePopupResult(),
@@ -320,6 +321,41 @@ void main() {
       expect(tester.getRect(button('back')).left, greaterThanOrEqualTo(-0.5));
       await tester.tap(button('close'));
       expect(closed, 1);
+    });
+
+    testWidgets('放不下的动作鼠标拖得动，这一划不当成滑动关闭', (WidgetTester tester) async {
+      int dismissed = 0;
+      await pumpLayer(
+        tester,
+        width: 160,
+        onClose: () {},
+        onDismiss: () => dismissed++,
+        hostActions: () => <DictionaryPopupHostAction>[
+          for (final PopupHeaderButton slot in PopupHeaderButton.values)
+            if (slot.hostAction) action(slot),
+        ],
+      );
+      final ScrollPosition position = tester
+          .state<ScrollableState>(
+            find.descendant(of: bar, matching: find.byType(Scrollable)),
+          )
+          .position;
+      expect(position.maxScrollExtent, greaterThan(40), reason: '前置：放不下');
+      expect(position.pixels, 0);
+      final TestGesture drag = await tester.startGesture(
+        tester.getCenter(
+          find.descendant(of: bar, matching: find.byType(Scrollable)),
+        ),
+        kind: PointerDeviceKind.mouse,
+      );
+      for (int i = 0; i < 12; i++) {
+        await drag.moveBy(const Offset(20, 0));
+        await tester.pump();
+      }
+      await drag.up();
+      await tester.pump();
+      expect(position.pixels, position.maxScrollExtent, reason: '拖了 240px');
+      expect(dismissed, 0);
     });
 
     testWidgets('随正文一起缩放，行高与网页词头一致', (WidgetTester tester) async {

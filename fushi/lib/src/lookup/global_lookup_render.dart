@@ -181,7 +181,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
     window.__fushiPreMineSentenceEdit = $preMineSentenceEdit;
     window.__fushiSourceStrip = $sourceStripJson;
     window.__fushiNotice = $noticeJson;
-    if (window.resetSentenceContextMirror) window.resetSentenceContextMirror();
+    if (window.setSentenceContextMirror) window.setSentenceContextMirror(0, 0);
     if (window.resetSelectedDictionaries) window.resetSelectedDictionaries();
     window.renderPopup && window.renderPopup();
 ''';

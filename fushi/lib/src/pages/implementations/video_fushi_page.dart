@@ -692,7 +692,6 @@ import 'package:fushi/src/utils/components/fading_chrome_gate.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart';
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart'
     show isMediaOpenRefusal, nativeOpenFailureDiagnosis;
@@ -3816,6 +3815,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   Future<int> Function()? get onClearSentenceDraftToDraft =>
       _clearSentenceDraft;
+
+  @override
+  ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
+      _miningDraft.contextCounts;
 
   /// Niratan「制卡前调整·选择句子上下文」（视频车道）：把当前草稿真实上下文句 + 当前
   /// 正查字幕句（[_lastLookupSentence]）打包给弹窗预览。视频无「词在句中的字符偏移」

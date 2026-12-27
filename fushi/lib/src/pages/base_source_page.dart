@@ -8,6 +8,7 @@ import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:flutter/gestures.dart';
 import 'package:fushi/src/models/app_model.dart'
     show dictionaryLookupProvider, preferencesRepositoryProvider;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart' show kStatSourceBook;
@@ -30,7 +31,7 @@ import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
 import 'package:fushi/src/stats/study_lookup_recorder.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
-    show SentenceContextSlot;
+    show SentenceContextCounts, SentenceContextSlot;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
@@ -1457,6 +1458,9 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           onClearSentenceDraft: sentenceDraftEnabled
               ? onClearSentenceDraftToDraft
               : null,
+          sentenceContextCounts: sentenceDraftEnabled
+              ? sentenceContextCounts
+              : null,
           // 「高级制卡」：点某词条的「高级制卡」→ 弹 app 原生顶层对话框（BUG-763/766：
           // 不画在弹窗 WebView 内）；确认制卡回该层 WebView（item.webViewKey）精确点中该
           // 词条的「+」并带上覆盖项。只跟制卡模块走——卡组分区所有表面都有，句子 / 音频 /
@@ -1709,6 +1713,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// 默认 no-op（[supportsSentenceDraft] 为 false 时不会被调用）。reader/视频覆写。
   @protected
   Future<int> onClearSentenceDraftToDraft() async => 0;
+
+  /// 本表面草稿里前文 / 后文的实际句数，弹窗的计数只显示它。[supportsSentenceDraft] 为
+  /// true 的表面必须覆写（[PopupSentenceBridge.contextCounts]）。
+  @protected
+  ValueListenable<SentenceContextCounts>? get sentenceContextCounts => null;
 
   /// Niratan「制卡前调整·选择句子上下文」：把当前会话级草稿的真实上下文句
   /// （上 N / 下 N，已按阅读顺序）+ 当前正查句 + 词在当前句里的偏移打包成 JSON-safe

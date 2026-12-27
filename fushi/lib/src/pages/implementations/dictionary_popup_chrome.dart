@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show Listenable;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -6,6 +5,8 @@ import 'package:fushi/src/models/popup_header_buttons.dart'
     show PopupHeaderButton;
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show HorizontalDragScrollable;
 
 /// 弹窗内原地跳转历史的接线。宿主只在本层**发生过**原地跳转
 /// （[DictionaryPopupEntry.hasNavigationHistory]）时传入。「后退」画在词头左边、只在能后退时
@@ -296,37 +297,39 @@ class DictionaryPopupFallbackBar extends StatelessWidget {
             // 窄弹窗放不下时横向滚动，返回与关闭始终在两端。
             child: Align(
               alignment: AlignmentDirectional.centerEnd,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                reverse: true,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    if (zoom != null) ...<Widget>[
-                      _button(
-                        name: 'zoom-out',
-                        icon: FushiIcons.textDecrease,
-                        label: _zoomLabel(t.popup_font_size_decrease),
-                        onTap: () => zoom(zoomIn: false),
-                      ),
-                      _button(
-                        name: 'zoom-in',
-                        icon: FushiIcons.textIncrease,
-                        label: _zoomLabel(t.popup_font_size_increase),
-                        onTap: () => zoom(zoomIn: true),
-                      ),
+              child: HorizontalDragScrollable(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  reverse: true,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (zoom != null) ...<Widget>[
+                        _button(
+                          name: 'zoom-out',
+                          icon: FushiIcons.textDecrease,
+                          label: _zoomLabel(t.popup_font_size_decrease),
+                          onTap: () => zoom(zoomIn: false),
+                        ),
+                        _button(
+                          name: 'zoom-in',
+                          icon: FushiIcons.textIncrease,
+                          label: _zoomLabel(t.popup_font_size_increase),
+                          onTap: () => zoom(zoomIn: true),
+                        ),
+                      ],
+                      for (final DictionaryPopupHostAction action
+                          in chrome.actions)
+                        _button(
+                          name: action.slot.wire,
+                          icon: action.glyph.icon,
+                          label: action.label,
+                          enabled: action.enabled,
+                          selected: action.active,
+                          onTap: action.onTap,
+                        ),
                     ],
-                    for (final DictionaryPopupHostAction action
-                        in chrome.actions)
-                      _button(
-                        name: action.slot.wire,
-                        icon: action.glyph.icon,
-                        label: action.label,
-                        enabled: action.enabled,
-                        selected: action.active,
-                        onTap: action.onTap,
-                      ),
-                  ],
+                  ),
                 ),
               ),
             ),

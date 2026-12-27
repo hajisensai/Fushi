@@ -4,6 +4,7 @@ import 'dart:io' show Directory;
 import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -29,7 +30,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/stats/study_lookup_recorder.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
-    show SentenceContextSlot;
+    show SentenceContextCounts, SentenceContextSlot;
 import 'package:fushi/src/lookup/lookup_match_measure.dart'
     show lookupHighlightCharCount;
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
@@ -277,6 +278,10 @@ mixin DictionaryPageMixin {
   /// 草稿，返回清空后的句数（恒 0）。默认 null = 不支持（与 [onAppendSentenceToDraft]
   /// 对称，纯查词页不渲染清空入口）。视频页覆写返回非空闭包清掉 [MiningSentenceDraft]。
   Future<int> Function()? get onClearSentenceDraftToDraft => null;
+
+  /// 本表面草稿里前文 / 后文的实际句数，弹窗的计数只显示它。与
+  /// [onSetSentenceContextToDraft] 同有同无（[PopupSentenceBridge.contextCounts]）。
+  ValueListenable<SentenceContextCounts>? get sentenceContextCounts => null;
 
   /// Niratan「制卡前调整·选择句子上下文」（视频/首页查词车道）：弹窗打开模态时拉取当前
   /// 草稿真实上下文句 + 当前正查句 + 词偏移做预览。默认 null = 不支持（纯查词页无草稿）。
@@ -1830,6 +1835,7 @@ mixin DictionaryPageMixin {
             onAppendSentence: onAppendSentenceToDraft,
             onSetSentenceContext: onSetSentenceContextToDraft,
             onClearSentenceDraft: onClearSentenceDraftToDraft,
+            sentenceContextCounts: sentenceContextCounts,
             // 「高级制卡」：点某词条的「高级制卡」→ 弹 app 原生顶层对话框（BUG-763/766：
             // 不画在弹窗 WebView 内）；确认制卡回该层 WebView 精确点中该词条的「+」并带上
             // 覆盖项。只跟制卡模块走——纯查词页也有（对话框只有卡组分区）。

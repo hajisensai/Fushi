@@ -396,6 +396,7 @@ class _FavoriteBatchMiningPageState
                                 onScrolledToBottom: null,
                                 forwardScrollToHost: false,
                                 onTopPullReleased: null,
+                                onSideSwipeReleased: null,
                                 onContentMetrics: null,
                               ),
                             ),
