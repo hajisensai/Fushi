@@ -121,6 +121,14 @@ void main() {
       ));
     });
 
+    testWidgets('英文字幕由继承来的 Segoe UI 画：保持 400', (WidgetTester tester) async {
+      installFonts();
+      expect(await overlayWeights(tester, contentLanguage: 'en'), (
+        FontWeight.w400,
+        FontWeight.w400,
+      ));
+    });
+
     testWidgets('装了 Noto Sans JP：保持 400', (WidgetTester tester) async {
       installFonts(noto: true);
       expect(await overlayWeights(tester), (FontWeight.w400, FontWeight.w400));

@@ -515,6 +515,16 @@ void main() {
       });
     }
 
+    testWidgets('英文卡点名的西文字体装着 → 保持卡片字重', (WidgetTester tester) async {
+      final Map<String, FontWeight?> w = await weights(
+        tester,
+        cardFont: 'arial',
+        designSkin: false,
+        languageCode: 'en',
+      );
+      expect(w['日本語'], FontWeight.w400, reason: '$w');
+    });
+
     testWidgets('卡片自己点名的日文字体装着 → 保持卡片字重', (WidgetTester tester) async {
       final Map<String, FontWeight?> w = await weights(
         tester,

@@ -29,10 +29,8 @@ import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:flutter/foundation.dart'
     show
         ChangeNotifier,
-        TargetPlatform,
         ValueListenable,
         ValueNotifier,
-        defaultTargetPlatform,
         mapEquals,
         visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';

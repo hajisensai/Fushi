@@ -444,6 +444,36 @@ void main() {
       expect(thin(ambientFamily: 'My UI Font'), isFalse);
     });
 
+    test('已知非 CJK 内容：前面装了的西文字体自己就画完正文，不算', () {
+      for (final String lang in <String>['en', 'fr-CA', 'ru']) {
+        // 没有别的字体时西文也由游ゴシック画，照旧补偿；没装的点名字体不作数。
+        expect(thin(languageTag: lang), isTrue, reason: lang);
+        expect(
+          thin(languageTag: lang, authorFamilies: <String>['Osaka']),
+          isTrue,
+          reason: lang,
+        );
+        expect(
+          thin(languageTag: lang, authorFamilies: <String>['Osaka', 'Arial']),
+          isFalse,
+          reason: lang,
+        );
+        expect(
+          thin(languageTag: lang, ambientFamily: 'Segoe UI'),
+          isFalse,
+          reason: lang,
+        );
+      }
+      // 语言未知时仍按日文内容判。
+      for (final String? lang in <String?>[null, 'und']) {
+        expect(
+          thin(languageTag: lang, authorFamilies: <String>['Arial']),
+          isTrue,
+          reason: '$lang',
+        );
+      }
+    });
+
     test('清单未知：只在前面只剩 Noto 日语族时算', () {
       expect(thin(coverage: null), isTrue);
       expect(thin(coverage: null, authorFamilies: <String>['Arial']), isFalse);

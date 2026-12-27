@@ -168,7 +168,9 @@ const Set<String> _kYuGothicNames = <String>{'yu gothic', '游ゴシック'};
 /// [contentTextWeight] 提到 500。
 ///
 /// 判据是「链上第一个真能画日文的族是谁」：没装的、装了但不带日文字形的（卡片
-/// 常见的 `Arial`、界面字体 `Segoe UI`）都跳过，它们不参与日文字形的选择。
+/// 常见的 `Arial`、界面字体 `Segoe UI`）都跳过，它们不参与日文字形的选择。内容语言
+/// 已知且不是 CJK（英文卡、法文字幕）时正文是西文，链上第一个装了的族就把它画完，
+/// 判据随之换成「第一个装了的族是谁」。
 ///
 /// - [systemFamilies]：受控的系统字体链（[contentFontFamilies] 的结果）。
 /// - [coverage]：本机字体清单；null（未知）时只认「前面只剩 Noto 日语族」。
@@ -208,13 +210,17 @@ bool contentUsesThinYuGothic({
       !isWindowsCjkSansFamily(ambientFamily)) {
     return false;
   }
+  // 装了、且带正文字形的族才画得了正文；西文字形每款字体都有，装了就算。
+  final bool latinText = isKnownNonCjkLanguage(languageTag);
+  bool drawsText(String key) =>
+      latinText ? coverage.containsKey(key) : coverage[key] ?? false;
   for (final String family in authorFamilies) {
     final String key = family.trim().toLowerCase();
-    if (_kYuGothicNames.contains(key) || (coverage[key] ?? false)) return false;
+    if (_kYuGothicNames.contains(key) || drawsText(key)) return false;
   }
   for (final String family in <String>[?ambientFamily, ...systemFamilies]) {
     final String key = family.trim().toLowerCase();
-    if (coverage[key] ?? false) return _kYuGothicNames.contains(key);
+    if (drawsText(key)) return _kYuGothicNames.contains(key);
   }
   return false;
 }
