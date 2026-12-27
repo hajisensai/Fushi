@@ -54,10 +54,21 @@ class WindowsUpdater extends PlatformUpdater {
   Future<bool> shouldBackOffAutoInstall({
     required String version,
     required Directory updatesDir,
-  }) => WindowsUpdateHandoff.shouldBackOffAutoInstall(
-    markerFile: WindowsUpdateHandoff.markerFile(updatesDir),
-    candidateVersion: version,
-  );
+  }) async {
+    final File marker = WindowsUpdateHandoff.markerFile(updatesDir);
+    if (await WindowsUpdateHandoff.shouldBackOffAutoInstall(
+      markerFile: marker,
+      candidateVersion: version,
+    )) {
+      return true;
+    }
+    // BUG-6881：即便线上刚发了更新的构建，只要上一轮更新交接仍在运行，
+    // 自动安装也必须退避，绝不并发拉起第二条更新链。
+    final WindowsUpdateHandoffRecord? pending = await WindowsUpdateHandoff.read(
+      marker,
+    );
+    return isWindowsUpdateInProgress(pendingLauncherPid: pending?.launcherPid);
+  }
 
   @override
   Future<void> apply(File file, String version) async {
@@ -81,6 +92,8 @@ class WindowsUpdater extends PlatformUpdater {
         await WindowsUpdateHandoff.reconcile(
           markerFile: WindowsUpdateHandoff.markerFile(updatesDir),
           currentVersion: currentVersion,
+          isUpdateInProgress: (WindowsUpdateHandoffRecord record) =>
+              isWindowsUpdateInProgress(pendingLauncherPid: record.launcherPid),
         );
     if (result == null) return null;
     final bool installed =
@@ -344,6 +357,43 @@ const String kWindowsUpdateLauncherElevateFlag = '--elevate';
 const String kWindowsUpdateLauncherInstallerSha256Flag = '--installer-sha256';
 
 const String kWindowsUpdateLauncherExecutable = 'fushi_update_launcher.exe';
+
+/// BUG-6881：Windows 自更新链路的三个跨进程命名互斥量，与 `update_launcher.cpp` /
+/// `fushi.iss` / `main.cpp` 逐字一致，由守卫 `windows_installer_launch_gate_guard_test.dart`
+/// 钉住。
+const String kWindowsUpdateLauncherMutex = 'FushiUpdateLauncherMutex';
+const String kWindowsSetupInProgressMutex = 'FushiSetupInProgressMutex';
+const String kWindowsInstallInProgressMutex = 'FushiInstallInProgressMutex';
+
+/// Windows 上是否已有更新交接（launcher / Inno Setup / 目录替换门）正在进行中（BUG-6881）。
+///
+/// 判据合两层：
+/// 1. 跨进程命名互斥量（新版 launcher 与安装器始终持有）；
+/// 2. 存量旧版 launcher 兼容：旧版 `fushi_update_launcher.exe` 尚未建
+///    [kWindowsUpdateLauncherMutex]，若 marker 里记着 [pendingLauncherPid]，再确认
+///    该 PID 仍在运行且镜像名以 `fushi_update_launcher` 开头（防 PID 复用误判）。
+bool isWindowsUpdateInProgress({
+  int? pendingLauncherPid,
+  bool Function(String mutexName)? mutexExists,
+  WindowsProcessEntry? Function(int pid)? lookupProcessById,
+}) {
+  final bool Function(String mutexName) probeMutex =
+      mutexExists ?? windowsNamedMutexExists;
+  if (probeMutex(kWindowsUpdateLauncherMutex) ||
+      probeMutex(kWindowsSetupInProgressMutex) ||
+      probeMutex(kWindowsInstallInProgressMutex)) {
+    return true;
+  }
+  if (pendingLauncherPid != null && pendingLauncherPid > 0) {
+    final WindowsProcessEntry? entry =
+        (lookupProcessById ?? windowsProcessById)(pendingLauncherPid);
+    if (entry != null &&
+        entry.name.toLowerCase().startsWith('fushi_update_launcher')) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// 「改名让路」在安装目录里留下的 launcher 残留名（`fushi.iss` 的
 /// `MakeWayForRunningLauncher`）。它和 [kWindowsUpdateLauncherExecutable] 是**同一份
@@ -621,7 +671,34 @@ class WindowsInstaller {
     String? expectedSha256,
     Future<String> Function(File file)? hashFile,
     bool Function(int pid)? grantForegroundTo,
+    bool Function()? isUpdateInProgress,
   }) async {
+    final WindowsUpdateHandoffRecord? existingHandoff =
+        handoffMarkerFile != null
+        ? await WindowsUpdateHandoff.read(handoffMarkerFile)
+        : null;
+    final bool updateAlreadyRunning = isUpdateInProgress != null
+        ? isUpdateInProgress()
+        : Platform.isWindows &&
+              isWindowsUpdateInProgress(
+                pendingLauncherPid: existingHandoff?.launcherPid,
+              );
+    if (updateAlreadyRunning) {
+      // BUG-6881：已有更新交接 / 安装器在途，拒绝并发启动第二条链。
+      // 刻意不写 marker、不删安装包、不调 _markLaunchFailed：绝不能破坏正在进行中的
+      // 那一轮交接记录与安装包。
+      ErrorLogService.instance.log(
+        'WindowsInstaller.concurrentBlocked',
+        'Refusing to start a second Windows update handoff while an update '
+            'launcher or installer is already running (target=$targetVersion, '
+            'existingLauncherPid=${existingHandoff?.launcherPid ?? 'unknown'}).',
+      );
+      throw UpdateInstallerException(
+        'Another Fushi update installation is already in progress. '
+        'Wait for it to finish before retrying.',
+      );
+    }
+
     final DateTime Function() clock = now ?? DateTime.now;
     // 提权安装时改写到受保护位置，见 [windowsElevatedInstallerLogPath]。
     String innoLogPath = windowsInstallerLogPath(installerPath);

@@ -110,6 +110,13 @@ ChangesAssociations=yes
 RestartApplications=no
 ; 过渡期双 mutex：老 Hibiki 实例还持有旧名互斥量时，升级安装同样要等它退出。
 AppMutex=FushiSingleInstanceMutex,HibikiSingleInstanceMutex
+; BUG-6881：禁止两份安装器同时写同一个 {app}（反馈 T-2jEdoSC8：两条更新链并发写目录，
+; 先发链的 [Run] / EnsureAppBack 撞进后发链的 DLL 替换空窗，导致 fushi.exe 启动前
+; 弹「由于找不到 fbdcdio_paranoia-2.dll」）。
+; 名字与 update_launcher.cpp 的 kSetupInProgressMutex、windows_updater.dart 的
+; kWindowsSetupInProgressMutex 逐字一致。刻意与 FushiInstallInProgressMutex 分离：
+; 后者在 ssPostInstall 放开以便 [Run] 拉起新版，SetupMutex 持续到安装器进程退出。
+SetupMutex=FushiSetupInProgressMutex
 
 [Languages]
 ; 覆盖 app 的全部 17 种界面语言（fushi/i18n_src/<域>/<语言>.json），守卫

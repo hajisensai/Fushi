@@ -15,14 +15,28 @@ import 'package:test/test.dart';
 void main() {
   late String iss;
   late String runner;
+  late String launcher;
+  late String windowsUpdater;
 
   setUpAll(() {
     final File issFile = File('windows/installer/fushi.iss');
     final File runnerFile = File('windows/runner/main.cpp');
+    final File launcherFile = File('windows/runner/update_launcher.cpp');
+    final File updaterFile = File(
+      'lib/src/utils/misc/updaters/windows_updater.dart',
+    );
     expect(issFile.existsSync(), isTrue, reason: '安装脚本路径变了要同步改守卫');
     expect(runnerFile.existsSync(), isTrue, reason: 'runner 路径变了要同步改守卫');
+    expect(launcherFile.existsSync(), isTrue, reason: 'launcher 路径变了要同步改守卫');
+    expect(
+      updaterFile.existsSync(),
+      isTrue,
+      reason: 'windows_updater 路径变了要同步改守卫',
+    );
     iss = issFile.readAsStringSync();
     runner = runnerFile.readAsStringSync();
+    launcher = launcherFile.readAsStringSync();
+    windowsUpdater = updaterFile.readAsStringSync();
   });
 
   /// [source] 里从 [start] 起到 [end]（不含）的切片；锚不到就 fail。
@@ -117,5 +131,128 @@ void main() {
       contains('OpenMutexW(SYNCHRONIZE, FALSE, kInstallInProgressMutex)'),
     );
     expect(probe, contains('ERROR_ACCESS_DENIED'));
+  });
+
+  group('BUG-6881：Windows 更新链端到端单实例互斥与 EnsureAppBack 门控', () {
+    test('三处互斥量名在 fushi.iss / update_launcher.cpp / main.cpp / Dart 侧逐字一致', () {
+      final String? setupFromIss = RegExp(
+        r'^SetupMutex=([^\r\n]+)$',
+        multiLine: true,
+      ).firstMatch(iss)?.group(1)?.trim();
+      final String? setupFromLauncher = RegExp(
+        r'kSetupInProgressMutex\[\] = L"([^"]+)";',
+      ).firstMatch(launcher)?.group(1);
+      final String? setupFromDart = RegExp(
+        r"kWindowsSetupInProgressMutex = '([^']+)';",
+      ).firstMatch(windowsUpdater)?.group(1);
+      expect(
+        setupFromIss,
+        isNotNull,
+        reason: 'fushi.iss [Setup] 必须声明 SetupMutex',
+      );
+      expect(setupFromLauncher, setupFromIss);
+      expect(setupFromDart, setupFromIss);
+
+      final String? launcherFromCpp = RegExp(
+        r'kUpdateLauncherMutex\[\] = L"([^"]+)";',
+      ).firstMatch(launcher)?.group(1);
+      final String? launcherFromDart = RegExp(
+        r"kWindowsUpdateLauncherMutex = '([^']+)';",
+      ).firstMatch(windowsUpdater)?.group(1);
+      expect(launcherFromCpp, isNotNull);
+      expect(launcherFromDart, launcherFromCpp);
+
+      final String? gateFromIss = RegExp(
+        r"FushiInstallGateMutexName = '([^']+)';",
+      ).firstMatch(iss)?.group(1);
+      final String? gateFromLauncher = RegExp(
+        r'kInstallInProgressMutex\[\] = L"([^"]+)";',
+      ).firstMatch(launcher)?.group(1);
+      final String? gateFromDart = RegExp(
+        r"kWindowsInstallInProgressMutex = '([^']+)';",
+      ).firstMatch(windowsUpdater)?.group(1);
+      expect(gateFromLauncher, gateFromIss);
+      expect(gateFromDart, gateFromIss);
+
+      // main.cpp 只认安装门、不得认 SetupMutex：Inno [Run]（nowait postinstall）
+      // 拉起新版 fushi.exe 时 Setup 进程尚在收尾退出，SetupMutex 仍可能短暂存在。
+      final String runnerProbe = slice(
+        runner,
+        'bool InstallInProgress() {',
+        '\n}\n',
+      );
+      expect(
+        runnerProbe,
+        isNot(contains(setupFromIss!)),
+        reason: 'runner 门控若查 SetupMutex 会误杀 [Run] 刚拉起的新版 fushi.exe',
+      );
+    });
+
+    test('launcher 入口在写 marker 和拉安装器前先抢单实例互斥量并检查活跃安装', () {
+      final String entry = slice(
+        launcher,
+        'int APIENTRY wWinMain(',
+        'WaitForParentExit(args);',
+      );
+      final int guard = entry.indexOf(
+        'LauncherSingleInstanceGuard launcher_guard;',
+      );
+      final int check = entry.indexOf(
+        'if (!launcher_guard.owns() || InstallOrSetupInProgress()) {',
+      );
+      final int marker = entry.indexOf('AppendMarkerFields(args.marker_path,');
+      expect(guard, greaterThan(0));
+      expect(check, greaterThan(guard));
+      expect(
+        check,
+        lessThan(marker),
+        reason: '重复 launcher 必须在写 marker 之前退出，否则会污染在途交接记录',
+      );
+      expect(entry.substring(check, check + 120), contains('return 6;'));
+
+      // 等完父进程与单实例互斥量后、调用 LaunchInstaller 前再复查一次，消除等待窗 TOCTOU。
+      final String beforeLaunch = slice(
+        launcher,
+        'const bool mutex_released = WaitForMutexReleased();',
+        'if (!LaunchInstaller(args, &run',
+      );
+      expect(
+        beforeLaunch,
+        contains('if (InstallOrSetupInProgress()) {'),
+        reason: '等待旧进程退出的窗口里若另一份安装器已启动，不得再拉第二份安装器',
+      );
+      expect(beforeLaunch, contains('return 6;'));
+    });
+
+    test('EnsureAppBack 在 WaitForAppAlive 前后都检活跃安装门，门在绝不拉起 fushi.exe', () {
+      final String body = slice(
+        launcher,
+        'void EnsureAppBack(',
+        '\n}  // namespace',
+      );
+      final int firstGate = body.indexOf('if (InstallOrSetupInProgress()) {');
+      final int waitAlive = body.indexOf('WaitForAppAlive(kAppRelaunchWaitMs)');
+      final int secondGate = body.lastIndexOf(
+        'if (InstallOrSetupInProgress()) {',
+      );
+      final int startApp = body.indexOf('StartApp(app)');
+      expect(firstGate, greaterThan(0));
+      expect(waitAlive, greaterThan(firstGate));
+      expect(secondGate, greaterThan(waitAlive));
+      expect(
+        secondGate,
+        lessThan(startApp),
+        reason: 'StartApp 前必须再看一次安装门，消除 20s 观察窗口期间的 TOCTOU',
+      );
+      for (final int at in <int>[firstGate, secondGate]) {
+        expect(body.substring(at, at + 250), contains('return;'));
+      }
+      final String namedProbe = slice(
+        launcher,
+        'bool NamedMutexExists(',
+        '\n}\n',
+      );
+      expect(namedProbe, contains('ERROR_ACCESS_DENIED'));
+    });
   });
 }
