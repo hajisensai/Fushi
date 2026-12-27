@@ -11,6 +11,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/content_font_chain.dart'
+    show SystemFontCoverage;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
@@ -131,7 +133,7 @@ void main() {
     void Function(double deltaY)? onZoomWheel,
     KanjiStrokeLibrary? kanji,
     bool nsfw = false,
-    bool? windowsHasNotoSansJa,
+    SystemFontCoverage? fontCoverage,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -143,10 +145,9 @@ void main() {
       overrides: <Override>[
         appProvider.overrideWith((Ref ref) => app),
         srsMediaStoreProvider.overrideWith((Ref ref) async => store),
-        if (windowsHasNotoSansJa != null)
-          windowsHasNotoSansJaProvider.overrideWith(
-            (Ref ref) async => windowsHasNotoSansJa,
-          ),
+        windowsFontCoverageProvider.overrideWith(
+          (Ref ref) async => fontCoverage,
+        ),
         if (kanji != null) kanjiStrokeLibraryProvider.overrideWithValue(kanji),
         srsCardFaceBuilderProvider.overrideWithValue((
           BuildContext context,
@@ -297,7 +298,16 @@ void main() {
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
-      await pump(tester, answer: true, windowsHasNotoSansJa: false);
+      await pump(
+        tester,
+        answer: true,
+        fontCoverage: const <String, bool>{
+          'yu gothic': true,
+          'yu gothic ui': true,
+          'meiryo': true,
+          'segoe ui': false,
+        },
+      );
       for (final String key in <String>[
         'srs-fushi-term',
         'srs-fushi-sentence',
@@ -335,7 +345,14 @@ void main() {
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
-      await pump(tester, answer: true, windowsHasNotoSansJa: true);
+      await pump(
+        tester,
+        answer: true,
+        fontCoverage: const <String, bool>{
+          'noto sans jp': true,
+          'yu gothic': true,
+        },
+      );
       final TextStyle sentenceStyle = tester
           .widget<SrsRubyText>(
             find.byKey(const ValueKey<String>('srs-fushi-sentence')),
