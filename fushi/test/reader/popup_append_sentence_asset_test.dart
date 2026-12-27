@@ -27,6 +27,8 @@ void main() {
     expect(js, contains('window.sentenceDraftEnabled'));
   });
 
+  // 两个标量只由宿主推送写入：sentence_draft_wiring_guard_test.dart；制卡成功 / 失败后的显示：
+  // popup_entry_head_harness.mjs 的 sentence-context-follows-host。
   test('context is two mirrored scalars, not free accumulation', () {
     // 上/下 各一个标量，再点覆盖（非累加）。
     expect(js, contains('let sentenceCtxPrev = 0;'));
@@ -39,13 +41,6 @@ void main() {
     // callHandler and one updateEntry callHandler remain.
     expect("callHandler('mineEntry'".allMatches(js).length, 1);
     expect("callHandler('updateEntry'".allMatches(js).length, 1);
-  });
-
-  test('a successful mine resets the JS context mirror scalars', () {
-    // Host clears the draft on a successful mine → popup.js must zero its mirror
-    // scalars so the picker selection clears at the same event (no drift).
-    expect(js, contains('sentenceCtxPrev = 0;'));
-    expect(js, contains('sentenceCtxNext = 0;'));
   });
 
   test('css styles the context picker stepper buttons and count', () {

@@ -2755,6 +2755,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                               onAppendSentence: null,
                               onSetSentenceContext: null,
                               onClearSentenceDraft: null,
+                              contextCounts: null,
                             ),
                             crossAppAudio: null,
                             input: null,
@@ -2773,6 +2774,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                               onRenderError: null,
                               onScrolledToBottom: _allLoaded ? null : _loadMore,
                               onTopPullReleased: _clearSearchFromResultPull,
+                              onSideSwipeReleased: null,
                               onRendered: _onResultRendered,
                               // BUG-3064：结果正文在 WebView 里滚，Flutter 收不到滚动通知；
                               // 转发给外壳，底栏随下滑收起与库页 ListView 同一台状态机。
@@ -3694,6 +3696,7 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
             onScrolledToBottom: null,
             forwardScrollToHost: false,
             onTopPullReleased: null,
+            onSideSwipeReleased: null,
             onRendered: onRendered,
             onContentMetrics: null,
             onRenderError: null,

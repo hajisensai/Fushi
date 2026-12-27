@@ -284,8 +284,12 @@ function __fushiMeasureEntryHead(header) {
     const pinned = optional.filter((n) => !n.classList.contains('is-in-more') && __fushiHeadSlotAvailable(n));
     let more = hasExtras || optional.some((n) => n.classList.contains('is-in-more') && __fushiHeadSlotAvailable(n));
     const mine = Array.from(head.group.children).find((n) => n.dataset.headSlot === 'mine');
-    // 按钮组与词头之间还有一道行间距。
-    const fixed = gap + w(head.back, gap) + w(head.audio, gap) + w(mine, groupGap) + w(head.close, groupGap);
+    // 按钮组与词头之间还有一道行间距；词头那一块自己的外边距也不归词头用。按钮各带一道组内间距
+    // 来加，n 颗只有 n-1 道，多出的一道减掉。
+    const main = header.querySelector('.entry-header-main');
+    const mainStyle = main ? getComputedStyle(main) : null;
+    const mainMargin = mainStyle ? px(mainStyle.marginLeft) + px(mainStyle.marginRight) : 0;
+    const fixed = gap + mainMargin - groupGap + w(head.back, gap) + w(head.audio, gap) + w(mine, groupGap) + w(head.close, groupGap);
     const moreWidth = w(head.more, groupGap);
     const reserve = Math.min(natural, Math.max(96, row * 0.42));
     const fits = (budget) => {
@@ -574,10 +578,7 @@ function __fushiMoreClearButton() {
             button.dataset.busy = '1';
             button.disabled = true;
             try {
-                sentenceCtxPrev = 0;
-                sentenceCtxNext = 0;
-                sentenceDraftCount = await clearSentenceDraftOnHost();
-                refreshAllSentenceContextPickers();
+                await clearSentenceDraftOnHost();
             } finally {
                 button.dataset.busy = '';
                 button.disabled = false;

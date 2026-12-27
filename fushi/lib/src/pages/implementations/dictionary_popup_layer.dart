@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
-import 'package:flutter/foundation.dart' show Listenable, listEquals;
+import 'package:flutter/foundation.dart'
+    show Listenable, ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_anki/fushi_anki.dart'
     show AnkiNoteHandle, AnkiOpenWordOutcome, MiningRequestOverrides;
@@ -29,6 +30,8 @@ import 'package:fushi/src/mining/mine_settlement.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_chrome.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
+import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
+    show SentenceContextCounts;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
@@ -1313,6 +1316,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.onAppendSentence,
     this.onSetSentenceContext,
     this.onClearSentenceDraft,
+    this.sentenceContextCounts,
     this.onOpenAdvancedMining,
     this.miningDeckChoice = true,
     this.browseBridge,
@@ -1504,6 +1508,10 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 与 [onAppendSentence] 同生命周期：支持草稿的表面非空，纯查词页 null（不渲染清空入口）。
   final Future<int> Function()? onClearSentenceDraft;
 
+  /// 宿主草稿里前文 / 后文的实际句数，与 [onSetSentenceContext] 同有同无，见
+  /// [PopupSentenceBridge.contextCounts]。
+  final ValueListenable<SentenceContextCounts>? sentenceContextCounts;
+
   /// 「高级制卡」：弹窗点某词条「高级制卡」→ 宿主弹 app 原生顶层对话框。透传给 webview；
   /// null 时弹窗不渲染该按钮（宿主只在制卡模块开着时接线）。
   final OpenAdvancedMiningCallback? onOpenAdvancedMining;
@@ -1658,6 +1666,31 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 层级开关（[swipeDismissible]）同时为真才挂 [SwipeDismissWrapper]。
   bool get _swipeActive => swipeDismissible && enableSwipeToClose;
 
+  /// 顶上那一行此刻由网页画（有词条、且不是轻量排版引擎）；否则是 Flutter 的兜底条。
+  bool get _headInWebView => _hasRenderableResults && !_useFushiLayout;
+
+  bool get _useFushiLayout =>
+      !keepWebViewWarm &&
+      _hasRenderableResults &&
+      ReaderFushiSource.instance.popupRenderEngine == 'fushi_layout' &&
+      FushiLayoutRuntime.isAvailable;
+
+  /// 顶上那一行的鼠标 / 触控板横划由页面认（[kPopupHeadSwipeReleaseJs]）还是由 Flutter 的
+  /// [_BodySwipeDismissDetector] 认：网页画的那一行，指针归谁就由谁认，同一划不会关两层。
+  bool get _pageOwnsHeadSwipe =>
+      _headInWebView &&
+      !(debugHostOwnsPointer ?? hostOwnsDictionaryPopupPointerInput);
+
+  void Function(double dx)? get _onWebHeadSwiped =>
+      !(_swipeActive && _hasChrome && _pageOwnsHeadSwipe)
+      ? null
+      : (double dx) {
+          final double threshold = swipeDismissThreshold(
+            ReaderFushiSource.instance.dismissSwipeSensitivity,
+          );
+          if (dx.abs() > threshold) onDismiss();
+        };
+
   /// BUG-2770：触摸类指针的滑关是否生效。[_swipeActive] 为真时恒真（全指针都放行）。
   bool get _touchSwipeActive =>
       swipeDismissible &&
@@ -1774,7 +1807,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     // BUG-2770：触摸半边的门控跟触摸开关走，不跟鼠标开关。
     final Widget content = _BodySwipeDismissDetector(
       enableSwipeToClose: _touchSwipeActive && _hasChrome,
-      mouseHeadExtent: _swipeActive && _hasChrome
+      mouseHeadExtent: _swipeActive && _hasChrome && !_pageOwnsHeadSwipe
           ? kDictionaryPopupHeadHeight * _topBarScale
           : 0,
       onDismiss: onDismiss,
@@ -1973,11 +2006,6 @@ class DictionaryPopupLayer extends StatelessWidget {
     // 拆后下一次换词退化为冷建 WebView2，BUG-094 的预热白白丢掉。「别露出热槽空白
     // 壳」的诉求改由下面的不透明「未找到」盖板满足，与搜索中盖板同一手法。
     if (hasRenderableResults || isSearching || keepWebViewWarm) {
-      final bool useFushiLayout =
-          !keepWebViewWarm &&
-          hasRenderableResults &&
-          ReaderFushiSource.instance.popupRenderEngine == 'fushi_layout' &&
-          FushiLayoutRuntime.isAvailable;
       // 页面的 `window.lookupPending`：查询状态（宿主传入的 isSearching = 控制器条目
       // 状态）× 本层此刻是否在屏上。停驻 / seed / 复位 ⇒ false，页面不起循环加载动画；
       // 复用热槽激活查词 ⇒ true（占位单例不变也会推，见 DictionaryPopupWebView）。
@@ -2039,6 +2067,7 @@ class DictionaryPopupLayer extends StatelessWidget {
                     onAppendSentence: onAppendSentence,
                     onSetSentenceContext: onSetSentenceContext,
                     onClearSentenceDraft: onClearSentenceDraft,
+                    contextCounts: sentenceContextCounts,
                   ),
             crossAppAudio: crossAppAudio,
             reading: null,
@@ -2056,6 +2085,7 @@ class DictionaryPopupLayer extends StatelessWidget {
               onRenderError: onRenderError,
               forwardScrollToHost: false,
               onTopPullReleased: null,
+              onSideSwipeReleased: _onWebHeadSwiped,
             ),
             chrome: _chrome,
             input: onHostInputToken == null
@@ -2070,7 +2100,7 @@ class DictionaryPopupLayer extends StatelessWidget {
       );
       return Stack(
         children: [
-          if (useFushiLayout)
+          if (_useFushiLayout)
             _PopupFushiLayoutFallbackHost(
               result: result!,
               resourceSource: resourceSource,
@@ -2278,7 +2308,8 @@ class DictionaryPopupLayer extends StatelessWidget {
 /// [swipeDismissThreshold]（灵敏度取 [dismissSwipeSensitivity]，与顶栏 wrapper / 716
 /// barrier 同源）判定：过了直接 [onDismiss]（关一层，与点 × 同一条路径），没过什么都不做。
 /// 双向水平（左右皆可）。鼠标只认从顶上 [mouseHeadExtent] 那一段（词头行）起手的
-/// 横拖，正文里的鼠标拖选不参与，避免框选触发关闭。
+/// 横拖，正文里的鼠标拖选不参与，避免框选触发关闭。那一行由网页画、指针又归 WebView 时
+/// 高度传 0，改由页面脚本认（[DictionaryPopupLayer._pageOwnsHeadSwipe]）。
 ///
 /// BUG-4925：这一划期间 WebView 选区变成了新的非空选区（长按选字后拖动、拖选区柄调整
 /// 范围）——收到子树冒泡的 [PopupSelectionChangedNotification]——本划作废、抬手不关。
@@ -2321,8 +2352,9 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
   /// null=尚未判轴，true=横拖关闭候选，false=纵向/斜向滚动（交还 WebView）。
   bool? _pointerIsHorizontal;
 
-  /// BUG-4925：本划进行中 WebView 选区变过（拖选区柄 / 长按选字），抬手不滑关。
-  bool _selectionChangedDuringGesture = false;
+  /// 本划已经用在别处：WebView 选区变过（拖选区柄 / 长按选字，BUG-4925）、或顶上那一行
+  /// 自己横滚了。抬手不滑关。
+  bool _strokeUsedElsewhere = false;
 
   double get _threshold =>
       swipeDismissThreshold(ReaderFushiSource.instance.dismissSwipeSensitivity);
@@ -2365,7 +2397,7 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
 
   void _finish(double accumulated) {
     final bool horizontal =
-        _pointerIsHorizontal == true && !_selectionChangedDuringGesture;
+        _pointerIsHorizontal == true && !_strokeUsedElsewhere;
     _clearTrackedPointer();
     if (horizontal && accumulated.abs() > _threshold) widget.onDismiss();
   }
@@ -2402,11 +2434,16 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
     _trackedPointer = null;
     _pointerStart = null;
     _pointerIsHorizontal = null;
-    _selectionChangedDuringGesture = false;
+    _strokeUsedElsewhere = false;
   }
 
-  bool _onSelectionChanged(PopupSelectionChangedNotification notification) {
-    if (_trackedPointer != null) _selectionChangedDuringGesture = true;
+  /// 页面选区变了 / 页面自己横滚了，或 Flutter 兜底条的按钮排横滚了：这一划另有用处。
+  bool _onStrokeUsed(Notification notification) {
+    final bool used =
+        notification is PopupSelectionChangedNotification ||
+        (notification is ScrollUpdateNotification &&
+            notification.metrics.axis == Axis.horizontal);
+    if (used && _trackedPointer != null) _strokeUsedElsewhere = true;
     return false;
   }
 
@@ -2421,8 +2458,8 @@ class _BodySwipeDismissDetectorState extends State<_BodySwipeDismissDetector> {
       onPointerPanZoomStart: _onPanZoomStart,
       onPointerPanZoomUpdate: _onPanZoomUpdate,
       onPointerPanZoomEnd: _onPanZoomEnd,
-      child: NotificationListener<PopupSelectionChangedNotification>(
-        onNotification: _onSelectionChanged,
+      child: NotificationListener<Notification>(
+        onNotification: _onStrokeUsed,
         child: widget.child,
       ),
     );

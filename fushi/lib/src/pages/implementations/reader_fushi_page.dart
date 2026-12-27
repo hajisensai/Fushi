@@ -4897,6 +4897,10 @@ $liveConfigJs
     return _mining.draft.length;
   }
 
+  @override
+  ValueListenable<SentenceContextCounts> get sentenceContextCounts =>
+      _mining.draft.contextCounts;
+
   /// Niratan「制卡前调整·选择句子上下文」：把当前草稿真实上下文句 + 当前正查句 + 词偏移
   /// 打包给弹窗预览。当前句取制卡同一来源（[MediaSource.currentSentence]，见
   /// [_prepareMiningContext]），词偏移取查词时缓存的 [ReaderSelectionController.sentenceOffset]，保证预览
