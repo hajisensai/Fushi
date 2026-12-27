@@ -1,6 +1,8 @@
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, callsNamed, namedArgumentOf, sameCode;
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：剧集列表走视频底部的非模态横向轨道，而非
@@ -257,13 +259,23 @@ void main() {
       isTrue,
       reason: '本地合集成员应把 video_books.coverPath 带进面板',
     );
+    // 互联 / 媒体服务器成员的条目由 _remoteMemberRef 构造。
+    final Expression memberRef = callsNamed(
+      ast.body('_remoteMemberRef', owner: '_VideoEpisode'),
+      '_PlaylistEpisodeRef',
+    ).single;
+    bool memberArgIs(String label, String code) {
+      final Expression? arg = namedArgumentOf(memberRef, label);
+      return arg != null && sameCode(arg.toSource(), code);
+    }
+
     expect(
-      src.contains('coverUrl: m.coverUrl'),
+      memberArgIs('coverUrl', 'member.coverUrl'),
       isTrue,
       reason: '互联合集成员应把 RemoteVideoInfo.coverUrl 带进面板',
     );
     expect(
-      src.contains('coverCacheKey: m.id'),
+      memberArgIs('coverCacheKey', 'member.id'),
       isTrue,
       reason: '互联封面应使用 RemoteVideoInfo.id 作稳定缓存键',
     );
