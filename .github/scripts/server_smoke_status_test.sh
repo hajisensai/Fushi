@@ -17,8 +17,10 @@ curl() {
     *'/api/admin/models '*)
       [[ $scenario != models ]] || return 22
       if [[ $scenario == crash ]]; then
-        # The server dies while handling the request: curl sees an empty reply.
+        # The server dies while handling the request: curl sees an empty reply,
+        # and only because the process is already gone.
         kill -SEGV "$(cat "$tmp/pid")"
+        while kill -0 "$(cat "$tmp/pid")" 2>/dev/null; do command sleep 0.05; done
         return 52
       fi
       echo '{"asr":[]}' ;;
@@ -48,10 +50,13 @@ step='
   models="$(server_smoke_get /api/admin/models)"
   echo "$models"
   [[ $scenario != criterion && $scenario != silent ]] || { echo "::error::criterion failed"; exit 1; }
+  kill "$pid"; wait "$pid" || true
 '
 
 run_step() {
   code=0
+  # The step waits for this log to fill: it must not see the previous scenario's.
+  : > "$tmp/serve.log"
   scenario=$1 bash -euo pipefail -c "$step" > "$tmp/out" 2> "$tmp/err" || code=$?
   if kill -0 "$(cat "$tmp/pid")" 2>/dev/null; then
     echo "$1: the server outlived the step" >&2
@@ -81,7 +86,7 @@ expect_failure early 1 'exited before admin was ready' 'exited, exit status 3'
 expect_failure status 22 '/api/admin/status failed' 'running'
 expect_failure models 22 '/api/admin/models failed' 'running'
 # 139 = 128 + SIGSEGV: its own crash, not the stop done by the exit handler.
-expect_failure crash 52 '/api/admin/models failed' '(running|exited), exit status 139'
+expect_failure crash 52 '/api/admin/models failed' 'exited, exit status 139'
 expect_failure criterion 1 '::error::criterion failed' 'running'
 expect_failure silent 1 '::error::criterion failed' 'running' 'serve.log is missing or empty'
 echo 'server smoke: every failure keeps its exit code and prints the server log once'
