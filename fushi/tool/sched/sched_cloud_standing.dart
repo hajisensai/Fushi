@@ -72,6 +72,8 @@ enum SchedCloudMiss {
 }
 
 /// [SchedCloudMiss], when (of an ask: when it was asked for) and in words.
+/// The words stay the same for as long as the failure does: a later failure in
+/// other words is news ([SchedCloudStanding.next]).
 typedef SchedCloudMissed = ({int atMs, String why, SchedCloudMiss kind});
 
 /// Whether a provider whose machines [missed] is due for another try at
