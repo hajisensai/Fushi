@@ -1,16 +1,20 @@
 // tests-for-changes: fushi/lib/**
-import 'package:analyzer/dart/ast/ast.dart' show Expression;
+
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/lookup/lookup_popup_settings_anchor.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
+import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/shortcut_scope.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_corpus_ast.dart';
 
@@ -83,40 +87,45 @@ void main() {
   });
 
   group('开关面板', () {
-    Widget app({required bool visible, required VoidCallback onPopupTap}) =>
-        MaterialApp(
-          home: Stack(
-            children: <Widget>[
-              Positioned(
-                left: 40,
-                top: 40,
-                width: 300,
-                height: 300,
-                child: LookupPopupSettingsAnchor(
-                  visible: visible,
-                  panelBuilder:
-                      (
-                        BuildContext context,
-                        LookupPopupPanelFrame frame,
-                        VoidCallback close,
-                      ) => SizedBox(
-                        height: 200,
-                        child: Text('panel ${frame.placement.name}'),
-                      ),
-                  builder: (BuildContext context, VoidCallback? open) => Column(
-                    children: <Widget>[
-                      TextButton(onPressed: open, child: const Text('open')),
-                      TextButton(
-                        onPressed: onPopupTap,
-                        child: const Text('in popup'),
-                      ),
-                    ],
+    Widget app({
+      required bool visible,
+      required VoidCallback onPopupTap,
+      FushiShortcutRegistry? registry,
+    }) => MaterialApp(
+      builder: (_, Widget? child) =>
+          withShortcutScope(child!, registry: registry),
+      home: Stack(
+        children: <Widget>[
+          Positioned(
+            left: 40,
+            top: 40,
+            width: 300,
+            height: 300,
+            child: LookupPopupSettingsAnchor(
+              visible: visible,
+              panelBuilder:
+                  (
+                    BuildContext context,
+                    LookupPopupPanelFrame frame,
+                    VoidCallback close,
+                  ) => SizedBox(
+                    height: 200,
+                    child: Text('panel ${frame.placement.name}'),
                   ),
-                ),
+              builder: (BuildContext context, VoidCallback? open) => Column(
+                children: <Widget>[
+                  TextButton(onPressed: open, child: const Text('open')),
+                  TextButton(
+                    onPressed: onPopupTap,
+                    child: const Text('in popup'),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        );
+        ],
+      ),
+    );
 
     testWidgets('弹窗里照样能点；点外面和返回只关面板；弹窗没了面板跟着关', (WidgetTester tester) async {
       int popupTaps = 0;
@@ -152,6 +161,50 @@ void main() {
         app(visible: false, onPopupTap: () => popupTaps++),
       );
       await tester.pumpAndSettle();
+      expect(find.text('panel right'), findsNothing);
+    });
+
+    // 面板外的非主键走快捷键绑定表，不硬绑右键：右键给了别的动作就让位，不会一按两用。
+    Future<void> pumpOpen(
+      WidgetTester tester,
+      FushiShortcutRegistry registry,
+    ) async {
+      await tester.pumpWidget(
+        app(visible: true, onPopupTap: () {}, registry: registry),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('panel right'), findsOneWidget);
+    }
+
+    Future<void> pressOutside(WidgetTester tester, int buttons) async {
+      await tester.tapAt(
+        const Offset(100, 500),
+        buttons: buttons,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('面板外按右键：默认关面板', (WidgetTester tester) async {
+      await pumpOpen(tester, defaultShortcutRegistry(TargetPlatform.windows));
+      await pressOutside(tester, kSecondaryMouseButton);
+      expect(find.text('panel right'), findsNothing);
+      expect(find.text('in popup'), findsOneWidget);
+    });
+
+    testWidgets('面板外按右键：右键改绑给别的动作后不再关面板，左键照旧', (WidgetTester tester) async {
+      final FushiShortcutRegistry registry =
+          defaultShortcutRegistry(TargetPlatform.windows)..updateBinding(
+            ShortcutAction.homeFocusSearch,
+            const ShortcutBindingSet(
+              mouseBindings: <MouseBinding>[MouseBinding(2)],
+            ),
+          );
+      await pumpOpen(tester, registry);
+      await pressOutside(tester, kSecondaryMouseButton);
+      expect(find.text('panel right'), findsOneWidget);
+      await pressOutside(tester, kPrimaryMouseButton);
       expect(find.text('panel right'), findsNothing);
     });
   });
@@ -196,6 +249,7 @@ void main() {
         ],
       );
       return MaterialApp(
+        builder: (_, Widget? child) => withShortcutScope(child!),
         home: ownNavigator ? LookupOverlayNavigator(child: popup) : popup,
       );
     }
@@ -252,18 +306,14 @@ void main() {
     }
 
     test('每个挂弹窗的宿主都把弹窗里的键交给同一个落地', () {
-      final Map<String, List<String>> sinks = <String, List<String>>{};
-      for (final SourceFile f in dartSourcesUnder('lib')) {
-        if (!f.text.contains('onHostInputToken')) continue;
-        for (final Expression value in namedArgumentNodes(
-          f.unit,
-          'onHostInputToken',
-        )) {
-          sinks
-              .putIfAbsent(f.path.split('/').last, () => <String>[])
-              .add(value.toSource());
-        }
-      }
+      final Map<String, List<Expression>> sinks = <String, List<Expression>>{
+        for (final SourceFile f in dartSourcesUnder('lib'))
+          if (f.masked.contains('onHostInputToken:'))
+            f.path.split('/').last: namedArgumentNodes(
+              f.unit,
+              'onHostInputToken',
+            ),
+      };
       expect(
         sinks.keys,
         containsAll(<String>[
@@ -272,12 +322,12 @@ void main() {
           'popup_dictionary_page.dart',
         ]),
       );
-      sinks.forEach((String file, List<String> targets) {
-        for (final String target in targets) {
+      sinks.forEach((String file, List<Expression> targets) {
+        for (final Expression target in targets) {
           expect(
-            target == 'routeDictionaryPopupHostInputToken' ||
-                target == 'onHostInputToken!' ||
-                target.contains('routeDictionaryPopupInputToken('),
+            sameCode(target.toSource(), 'routeDictionaryPopupHostInputToken') ||
+                sameCode(target.toSource(), 'onHostInputToken!') ||
+                callsNamed(target, 'routeDictionaryPopupInputToken').isNotEmpty,
             isTrue,
             reason: '$file 的弹窗按键绕过了统一落地：$target',
           );
