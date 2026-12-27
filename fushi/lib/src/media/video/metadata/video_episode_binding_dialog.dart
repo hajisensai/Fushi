@@ -23,6 +23,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:path/path.dart' as p;
 
@@ -160,17 +161,15 @@ Future<_DirectoryChoices?> _directoryChoicesOf(
   FushiDatabase database,
   String bookUid,
 ) async {
-  final StoredPath? path = (await database.getVideoBookByBookUid(
-    bookUid,
-  ))?.videoPath;
+  final VideoLibrarySnapshot library = await VideoLibraryProjection.of(
+    database,
+  ).current();
+  final StoredPath? path = library.byUid[bookUid]?.videoPath;
   final StoredPath? target = path == null ? null : assignableDirectoryOf(path);
   if (target == null) return null;
   return (
     target: target,
-    videos: AssignedDirectorySeasons.videosUnder(
-      target,
-      await database.allVideoBooks(),
-    ),
+    videos: AssignedDirectorySeasons.videosUnder(target, library.rows),
     current: (await AssignedDirectorySeasons.load(
       database,
     )).assignmentFor(path),
@@ -377,9 +376,9 @@ class _VideoEpisodeBindingDialogState
   List<Widget> _directorySection(_DirectoryChoices directory, ColorScheme cs) =>
       <Widget>[
         const SizedBox(height: 16),
-        AdaptiveSettingsSection(
+        SettingsFieldGroup(
           bottomSpacing: 0,
-          children: <Widget>[
+          fields: <Widget>[
             AdaptiveSettingsSwitchRow(
               key: const ValueKey<String>('video-episode-link-directory'),
               title: t.collection_episode_link_directory_apply,

@@ -229,7 +229,8 @@ Future<List<String>> assignDirectorySeason(
       database,
     );
     final List<String> affected = <String>[
-      for (final VideoBookRow video in await database.allVideoBooks())
+      for (final ({String bookUid, StoredPath? videoPath}) video
+          in await database.videoBookStoredPaths())
         if (before.seasonOf(video.videoPath) != after.seasonOf(video.videoPath))
           video.bookUid,
     ];

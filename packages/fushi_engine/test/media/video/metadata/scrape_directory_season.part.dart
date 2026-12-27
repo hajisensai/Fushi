@@ -205,6 +205,43 @@ void _directorySeasonTests(_Harness Function() harness) {
       });
     });
 
+    test('互联：合集与单条视频的目标标识都含目录指定，撤掉后回到原值', () async {
+      final _Harness h = harness();
+      final SourceLibraryRow source = await h.library(const <_FileSpec>[
+        _FileSpec('Arc/Show - 01.mkv'),
+        _FileSpec('Other/Show - 02.mkv'),
+      ], playlist: 'Show');
+      const VideoMetadataWorkKey collection = VideoMetadataWorkKey.collection(
+        name: 'Show',
+        collectionType: 'playlist',
+      );
+      const VideoMetadataWorkKey inside = VideoMetadataWorkKey.book('book-0');
+      const VideoMetadataWorkKey outside = VideoMetadataWorkKey.book('book-1');
+      Future<Map<VideoMetadataWorkKey, int>> targets() =>
+          localVideoMetadataTargets(h.db, const <VideoMetadataWorkKey>[
+            collection,
+            inside,
+            outside,
+          ]);
+      final StoredPath arc = rootRegistry.toStored(
+        p.join(source.rootPath, 'Show', 'Arc'),
+      );
+
+      final Map<VideoMetadataWorkKey, int> before = await targets();
+      expect(before.keys, <VideoMetadataWorkKey>{collection, inside, outside});
+      await assignDirectorySeason(h.db, directory: arc, seasonNumber: 2);
+      final Map<VideoMetadataWorkKey, int> second = await targets();
+      expect(second[collection], isNot(before[collection]));
+      expect(second[inside], isNot(before[inside]));
+      expect(second[outside], before[outside]);
+      await assignDirectorySeason(h.db, directory: arc, seasonNumber: 3);
+      final Map<VideoMetadataWorkKey, int> third = await targets();
+      expect(third[collection], isNot(second[collection]));
+      expect(third[inside], isNot(second[inside]));
+      await assignDirectorySeason(h.db, directory: arc, seasonNumber: null);
+      expect(await targets(), before);
+    });
+
     test('资料缺指定的季时不回落到原来的季', () async {
       final _Harness h = harness();
       final SourceLibraryRow source = await h.library(const <_FileSpec>[
