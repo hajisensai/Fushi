@@ -1,6 +1,7 @@
 #include "crash_dump.h"
 
 #include "dart_aot_image.h"
+#include "dump_lock.h"
 
 #include <windows.h>
 #include <dbghelp.h>
@@ -20,6 +21,19 @@ namespace fushi
     // 启动时预载的 MiniDumpWriteDump（见 [PreloadMinidumpWriter]）；dbghelp 句柄
     // 故意不释放，进程生命周期内常驻。
     MiniDumpWriteDumpFn g_minidump_write_dump = nullptr;
+
+    // 对快照写 dump 时其余线程照常跑，所以会有第二个线程同时要写；而 dbghelp 只许一个
+    // 线程进，并发调用由调用方自己串行化。唯一的写出口 [WriteProcessMinidump] 持此锁。
+    DumpLock g_dump_lock;
+
+    // 同一时刻只有一个线程在走崩溃 filter：dump_path 与摘要用的几块静态缓冲都归它。
+    // 先崩的线程一直占到进程结束，后崩的不会在它收尾时开一份注定被截断的 dump。
+    // 拿锁顺序固定为先 g_crash_lock 后 g_dump_lock。
+    DumpLock g_crash_lock;
+
+    // 崩溃线程等锁的上限。持锁的线程在 dbghelp 里可能要分配堆内存，而崩溃线程死的那一刻
+    // 可能正握着堆锁（堆损坏多半如此），两边互相等；到点就少写一份，让进程能结束。
+    constexpr DWORD kCrashLockWaitMs = 10000;
 
     // 告诉 dbghelp：传进去的「进程」是一份快照，不是活进程。
     BOOL CALLBACK ReadFromSnapshot(PVOID, const PMINIDUMP_CALLBACK_INPUT input,
@@ -282,22 +296,38 @@ namespace fushi
       CloseHandle(file);
     }
 
-    LONG WINAPI WriteDumpFilter(EXCEPTION_POINTERS* exception_pointers)
+    // 链回前一个 filter（Flutter engine 上报等），保留其行为。
+    LONG ChainPreviousFilter(EXCEPTION_POINTERS* exception_pointers)
     {
-      static wchar_t dump_path[MAX_PATH];
-      dump_path[0] = L'\0';
-      const DWORD thread_id = GetCurrentThreadId();
-      if (!WriteProcessMinidump(L"hibiki", thread_id, exception_pointers,
-        dump_path)) {
-        dump_path[0] = L'\0';
-      }
-      AppendCrashSummary(exception_pointers, thread_id, dump_path);
-
-      // 链回前一个 filter（Flutter engine 上报等），保留其行为。
       if (g_previous_filter) {
         return g_previous_filter(exception_pointers);
       }
       return EXCEPTION_EXECUTE_HANDLER;
+    }
+
+    LONG WINAPI WriteDumpFilter(EXCEPTION_POINTERS* exception_pointers)
+    {
+      // 拿不到 = 别的线程已在崩溃收尾，或本线程在收尾途中又崩了一次：静态缓冲不是
+      // 自己的，什么都不写，直接往下链。
+      const bool owns_crash = g_crash_lock.Acquire(kCrashLockWaitMs);
+      if (owns_crash) {
+        static wchar_t dump_path[MAX_PATH];
+        dump_path[0] = L'\0';
+        const DWORD thread_id = GetCurrentThreadId();
+        if (!WriteProcessMinidump(L"hibiki", thread_id, exception_pointers,
+          dump_path)) {
+          dump_path[0] = L'\0';
+        }
+        AppendCrashSummary(exception_pointers, thread_id, dump_path);
+      }
+
+      const LONG verdict = ChainPreviousFilter(exception_pointers);
+      // 只有前一个 filter 把异常救回来、进程继续跑，才把崩溃锁还回去；否则返回后系统
+      // 就结束进程，锁留着。
+      if (owns_crash && verdict == EXCEPTION_CONTINUE_EXECUTION) {
+        g_crash_lock.Release();
+      }
+      return verdict;
     }
   }  // namespace
 
@@ -313,6 +343,12 @@ namespace fushi
   bool WriteProcessMinidump(const wchar_t* prefix, DWORD thread_id,
     EXCEPTION_POINTERS* exception_pointers, wchar_t* out_path)
   {
+    // 崩溃 dump 优先：hang dump 遇到进程正在崩溃、或别人正在写，当场让路不等。
+    const bool is_crash = exception_pointers != nullptr;
+    if (!is_crash && g_crash_lock.IsHeld()) return false;
+    const DumpLockHold hold(g_dump_lock, is_crash ? kCrashLockWaitMs : 0);
+    if (!hold.held()) return false;
+
     // 解析 %LOCALAPPDATA%\Fushi\crashdumps\ 并确保存在（与 wgc_capture.log 同根，
     // 便于用户一次性打包上传）。SHGetKnownFolderPath 内部分配一小块 COM 内存，
     // 在 0xc0000005（读 null）这类异常下进程堆通常仍可用；若失败则放弃写 dump。
@@ -320,7 +356,7 @@ namespace fushi
     if (!ResolveCrashDumpDirectory(dir)) {
       return false;
     }
-    // 文件名：<prefix>-<pid>-<tickcount>.dmp（pid+tick 足以区分并发/连续崩溃）。
+    // 文件名：<prefix>-<pid>-<tickcount>.dmp（写 dump 是串行的，pid+tick 足以区分）。
     // 崩溃 filter 用 `hibiki`（诊断区按 *.dmp 列出，历史文件名不变）；主线程停泵
     // 看门狗用 `hang`，同一目录，一眼可分「崩了」还是「卡死后抓的」。
     wchar_t path[MAX_PATH];

@@ -380,6 +380,43 @@ void main() {
         isNot(contains('write_dump(GetCurrentProcess()')),
         reason: 'never write a dump of the live process from inside itself',
       );
+      // 对快照写时其余线程照常跑，dbghelp 又只许一个线程进：唯一的写出口必须先拿锁，
+      // 崩溃 filter 必须先占住崩溃锁再碰共用的静态缓冲。真行为同样在上面那个 C++ 测试里验。
+      final int writerIdx = crashCpp.indexOf(
+        'bool WriteProcessMinidump(const wchar_t* prefix',
+      );
+      final int dumpLockIdx = crashCpp.indexOf(
+        'DumpLockHold hold(g_dump_lock,',
+        writerIdx < 0 ? 0 : writerIdx,
+      );
+      final int snapshotIdx = crashCpp.indexOf('PssCaptureSnapshot(');
+      expect(writerIdx, greaterThanOrEqualTo(0));
+      expect(
+        dumpLockIdx,
+        greaterThan(writerIdx),
+        reason: 'WriteProcessMinidump must hold g_dump_lock',
+      );
+      expect(
+        snapshotIdx,
+        greaterThan(dumpLockIdx),
+        reason: 'the lock must be taken before the snapshot and the dump',
+      );
+      expect(
+        RegExp(r'\bwrite_dump\(').allMatches(crashCpp),
+        hasLength(1),
+        reason: 'dbghelp must be entered from the one locked place only',
+      );
+      final int crashLockIdx = crashCpp.indexOf('g_crash_lock.Acquire(');
+      expect(
+        crashLockIdx,
+        greaterThanOrEqualTo(0),
+        reason: 'the crash filter must serialize crashing threads',
+      );
+      expect(
+        crashCpp.indexOf('WriteProcessMinidump(L"hibiki"'),
+        greaterThan(crashLockIdx),
+        reason: 'the crash filter must own g_crash_lock before writing',
+      );
       expect(
         crashCpp.contains('SetUnhandledExceptionFilter'),
         isTrue,

@@ -28,6 +28,8 @@ namespace fushi
   // （主线程停泵看门狗从旁路线程抓 hang dump 时没有异常上下文）。成功返回 true，
   // [out_path]（可为 nullptr）收到写出的完整路径（MAX_PATH）。零堆分配，崩溃 filter
   // 与看门狗线程共用同一条写出路径。dump 取自进程快照，抓的过程中其余线程不停。
+  // 同一时刻只有一个线程在写：没有异常上下文的（hang dump）遇到别人在写、或进程正在
+  // 崩溃就立即返回 false；带异常上下文的限时等前一个写完。
   bool WriteProcessMinidump(const wchar_t* prefix, DWORD thread_id,
     EXCEPTION_POINTERS* exception_pointers, wchar_t* out_path);
 
