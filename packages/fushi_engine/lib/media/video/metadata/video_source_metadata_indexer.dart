@@ -209,12 +209,16 @@ class VideoSourceMetadataIndexer {
     return changed;
   }
 
-  /// 还没有资料源认出过的 [works] 按现在的季号重建本地资料（外部 NFO，没有就是占位），绑定跟着
-  /// 更新。目录指定变了之后用：[index] 不动已建档的作品，它们又没有身份可以重刮。
+  /// 没有身份可以重刮的 [works] 按现在的季号更新绑定。目录指定变了之后用：[index] 不动已建档的
+  /// 作品。[changedBooks] 是季号变了的文件。
+  ///
+  /// 从没认出过的重建本地资料（外部 NFO，没有就是占位）；资料来自停用的资料源的，资料留着，只
+  /// 重排 [changedBooks]。
   Future<void> rebuildUnidentified(
     SourceLibraryRow source,
-    List<VideoSourceScrapeWork> works,
-  ) async {
+    List<VideoSourceScrapeWork> works, {
+    required Set<String> changedBooks,
+  }) async {
     final VideoMetadataDatabaseStore store = VideoMetadataDatabaseStore(
       database,
     );
@@ -238,7 +242,11 @@ class VideoSourceMetadataIndexer {
       );
       await database.transaction(() async {
         // 读 NFO 期间可能已有新的指定或作品身份。过期的重建不能盖掉更新一轮的结果。
-        if (await store.confirmedLookup(work) != null) return;
+        if (await store.reusableLookup(work) != null) return;
+        if (await store.confirmedLookup(work) != null) {
+          await store.rebindMovedBooks(work, changedBooks);
+          return;
+        }
         final AssignedDirectorySeasons current =
             await AssignedDirectorySeasons.load(database);
         if (work.members.any(
