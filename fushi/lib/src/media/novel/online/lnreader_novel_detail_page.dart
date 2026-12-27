@@ -11,7 +11,8 @@ import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show Bookmark, ReaderPosition, ReaderProgressStore;
-import 'package:fushi_core/fushi_core.dart' show BookFormat, EpubBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show BookFormat, EpubBookRow, FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
@@ -40,7 +41,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -86,6 +86,9 @@ class LnReaderNovelDetailPage extends ConsumerStatefulWidget {
       _LnReaderNovelDetailPageState();
 }
 
+/// 书架上的在线书 + 它的阅读位置（null = 从没打开过）。
+typedef _ShelfEntry = ({EpubBookRow book, ReaderPosition? position});
+
 class _LnReaderNovelDetailPageState
     extends ConsumerState<LnReaderNovelDetailPage> {
   LnReaderNovel? _novel;
@@ -111,11 +114,14 @@ class _LnReaderNovelDetailPageState
   /// 主按钮「在线阅读」）。
   bool _shelfActionRunning = false;
 
-  /// 这部作品在书架上的在线书（null = 不在书架）。
-  EpubBookRow? _shelfBook;
+  /// 这部作品在书架上的在线书与它的阅读位置（null = 不在书架）。位置只属于那本书，
+  /// 两样放在一起：书移出书架，位置不会单独留下来。
+  _ShelfEntry? _shelf;
+
+  EpubBookRow? get _shelfBook => _shelf?.book;
 
   /// 书架书的阅读位置（null = 从没打开过）：决定「继续阅读 · 某章」还是「开始阅读」。
-  ReaderPosition? _position;
+  ReaderPosition? get _position => _shelf?.position;
 
   @override
   void initState() {
@@ -140,11 +146,7 @@ class _LnReaderNovelDetailPageState
         widget.plugin.id,
         widget.item.path,
       );
-      final EpubBookRow? shelfBook = await _onlineLibrary().findBook(
-        widget.plugin.id,
-        widget.item.path,
-      );
-      final ReaderPosition? position = await _readPosition(shelfBook);
+      final _ShelfEntry? shelf = await _readShelf();
       if (!mounted) return;
       setState(() {
         if (!_sameChapterPaths(_novel?.chapters, novel.chapters)) {
@@ -152,11 +154,10 @@ class _LnReaderNovelDetailPageState
         }
         _novel = novel;
         _catalogFromShelf = false;
-        _shelfBook = shelfBook;
-        _position = position;
+        _shelf = shelf;
         _loading = false;
       });
-      if (shelfBook != null) await _refreshShelfDetails(novel);
+      if (shelf != null) await _refreshShelfDetails(novel);
     } on Object catch (error, stack) {
       ErrorLogService.instance.log(
         'LnReaderNovelDetailPage.load',
@@ -189,21 +190,17 @@ class _LnReaderNovelDetailPageState
   /// （简介 / 作者 / 状态 / 类型标签）先渲染，源站详情回来时头部高度不变、章节
   /// 列表不下移。不在书架 / 描述符读不出章节就什么都不做，照旧等源站。
   Future<void> _showShelfCatalog() async {
-    final EpubBookRow? shelfBook = await _onlineLibrary().findBook(
-      widget.plugin.id,
-      widget.item.path,
-    );
+    final _ShelfEntry? shelf = await _readShelf();
     final LnReaderOnlineBookDescriptor? descriptor =
-        LnReaderOnlineBookDescriptor.tryParse(shelfBook?.sourceMetadata);
+        LnReaderOnlineBookDescriptor.tryParse(shelf?.book.sourceMetadata);
     final List<LnReaderChapter> chapters =
         descriptor?.chapters ?? const <LnReaderChapter>[];
-    if (shelfBook == null || descriptor == null || chapters.isEmpty) return;
-    final ReaderPosition? position = await _readPosition(shelfBook);
+    if (shelf == null || descriptor == null || chapters.isEmpty) return;
     if (!mounted || _novel != null) return;
     setState(() {
       _novel = LnReaderNovel(
         // 书名可能带同名并存的后缀；列表给的名字才是作品名。
-        name: widget.item.name.isNotEmpty ? widget.item.name : shelfBook.title,
+        name: widget.item.name.isNotEmpty ? widget.item.name : shelf.book.title,
         path: widget.item.path,
         cover: widget.item.cover,
         summary: descriptor.details.summary,
@@ -215,8 +212,7 @@ class _LnReaderNovelDetailPageState
       );
       _catalogFromShelf = true;
       _chapterListKey = Object();
-      _shelfBook = shelfBook;
-      _position = position;
+      _shelf = shelf;
     });
   }
 
@@ -273,25 +269,25 @@ class _LnReaderNovelDetailPageState
     await launchUrl(url, mode: LaunchMode.externalApplication);
   }
 
-  Future<ReaderPosition?> _readPosition(EpubBookRow? shelfBook) async {
-    if (shelfBook == null || shelfBook.uid.isEmpty) return null;
-    return ReaderProgressStore(
-      ref.read(appProvider).database,
-    ).findByBookUid(shelfBook.uid);
+  /// 从库里读这部作品的在线书与阅读位置；不在书架返回 null。
+  Future<_ShelfEntry?> _readShelf() async {
+    final FushiDatabase db = ref.read(appProvider).database;
+    final EpubBookRow? book = await _onlineLibrary().findBook(
+      widget.plugin.id,
+      widget.item.path,
+    );
+    if (book == null) return null;
+    final ReaderPosition? position = book.uid.isEmpty
+        ? null
+        : await ReaderProgressStore(db).findByBookUid(book.uid);
+    return (book: book, position: position);
   }
 
   /// 读完回到作品页时刷新位置（「接着读」跟着落到新的章）与「读完」标记。
   Future<void> _refreshPosition() async {
-    final EpubBookRow? shelfBook = await _onlineLibrary().findBook(
-      widget.plugin.id,
-      widget.item.path,
-    );
-    final ReaderPosition? position = await _readPosition(shelfBook);
+    final _ShelfEntry? shelf = await _readShelf();
     if (!mounted) return;
-    setState(() {
-      _shelfBook = shelfBook;
-      _position = position;
-    });
+    setState(() => _shelf = shelf);
   }
 
   /// 「继续 / 开始阅读」落到哪一章（阅读器自己按存档恢复，这里只为文案）。
@@ -324,14 +320,13 @@ class _LnReaderNovelDetailPageState
         novel: novel,
         pendingText: t.novel_online_chapter_pending,
       );
-      final EpubBookRow? shelfBook = await library.findBook(
-        widget.plugin.id,
-        widget.item.path,
-      );
+      // 建书期间页面可能已经关了：ref 不能再读。
+      if (!mounted) return bookKey;
+      final _ShelfEntry? shelf = await _readShelf();
       if (!mounted) return bookKey;
       setState(() {
         _opening = false;
-        _shelfBook = shelfBook;
+        _shelf = shelf;
       });
       ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
       ref.invalidate(srtBooksProvider);
@@ -409,7 +404,7 @@ class _LnReaderNovelDetailPageState
         return;
       }
       setState(() {
-        _shelfBook = null;
+        _shelf = null;
         // 屏上还是那本书的旧目录：书没了，目录跟着撤（回到等源站 / 错误占位），
         // 不留一份拿去「加入书架」会建出残缺元数据的假详情。
         if (_catalogFromShelf) {
