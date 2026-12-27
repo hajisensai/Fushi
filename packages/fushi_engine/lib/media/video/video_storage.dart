@@ -21,7 +21,7 @@ import 'package:fushi_engine/foundation/engine_paths.dart';
 ///
 /// ## 回收：受管文件账本（第 3 批 D3）
 ///
-/// 这些副本的回收不在这里：路径列上的账本声明（fushi_core `kStoredPathColumns` 的
+/// 这些副本的回收不在这里：路径列上的账本声明（fushi_core `storedPathColumnsAt` 的
 /// `ledger`）让它们登记进 `managed_files` / `managed_file_refs`，属主删除 / 改值由库
 /// 触发器释放引用，引用数归零后由**唯一**回收器 `ManagedFileKeeper` 删除（删前对全部
 /// 路径列做权威核对，删不掉记账、不原地重试）。字幕副本是「粘性」的：库里只记最后

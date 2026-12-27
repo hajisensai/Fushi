@@ -512,6 +512,7 @@ void main() {
     await ManagedFileLedger(
       db,
       _areas,
+      schemaVersion: kFushiDbSchemaVersion,
       now: () => released,
     ).discard(rootRegistry.toStored(p.join(documents, rel)), isDir: true);
     await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -1391,7 +1392,11 @@ void main() {
       expect(await bytes(), audio.lengthSync() + copy.lengthSync());
 
       // 量到一半（已取令牌）时文件被交回、删掉：写回作废，目录待测。
-      final ManagedFileLedger ledger = ManagedFileLedger(db, _areas);
+      final ManagedFileLedger ledger = ManagedFileLedger(
+        db,
+        _areas,
+        schemaVersion: kFushiDbSchemaVersion,
+      );
       final ManagedMeasureTicket ticket = (await ledger.checkoutForMeasure(
         unmeasuredOnly: false,
       )).single;

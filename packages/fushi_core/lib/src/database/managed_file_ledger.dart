@@ -3,7 +3,7 @@
 ///
 /// ## 事实来源
 ///
-/// 引用的事实来源是属主行上的路径列（路径清单 `kStoredPathColumns` 里带
+/// 引用的事实来源是属主行上的路径列（路径清单 `storedPathColumnsAt` 里带
 /// [ManagedLedgerSpec] 的列）：`managed_file_refs` 是从它们派生的索引。三条路维持派生关系：
 ///
 /// | 事件 | 谁做 |
@@ -52,6 +52,7 @@ import '../storage/stored_path_mapper.dart' show foreignPathContext;
 import '../storage/stored_path_shape.dart';
 import 'database.dart';
 import 'database_sql_keys.dart' show sqlKeyRows, sqlKeyParameter;
+import 'db_schema_version.dart';
 import 'migrations/v183/managed_file_triggers.dart';
 import 'stored_path_inventory.dart';
 import 'stored_path_roots.dart';
@@ -332,7 +333,9 @@ final class _Register {
 /// 目录（[ManagedDerivedDir]）落在的区域。宿主据此知道哪些区域的占用由账本给出（存储页，
 /// BUG-5818），守卫据此核对这些区域都在宿主的受管区域表里。
 Set<String> managedLedgerAreaIds() => <String>{
-  for (final StoredPathColumn column in kStoredPathColumns)
+  for (final StoredPathColumn column in storedPathColumnsAt(
+    kFushiDbSchemaVersion,
+  ))
     ...?column.ledger?.areas,
   for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
     if (kind.derivedDir case final ManagedDerivedDir derived) derived.areaId,
@@ -407,9 +410,14 @@ ManagedFileKey? _inboxBatch(ManagedArea area, ManagedFileKey file) {
 
 /// 库侧账本（见库文档）。
 final class ManagedFileLedger {
-  /// [areas] 是宿主的受管区域表；[now] 只给测试。
-  ManagedFileLedger(this._db, this.areas, {int Function()? now})
-    : _now = now ?? _wallClockMs;
+  /// [areas] 是宿主的受管区域表；[now] 只给测试。[schemaVersion] 是库此刻的结构版本：迁移台阶
+  /// 传自己的版本号，开好的库传 [kFushiDbSchemaVersion]（见 [storedPathColumnsAt]）。
+  ManagedFileLedger(
+    this._db,
+    this.areas, {
+    required this.schemaVersion,
+    int Function()? now,
+  }) : _now = now ?? _wallClockMs;
 
   static int _wallClockMs() => DateTime.now().millisecondsSinceEpoch;
 
@@ -417,6 +425,9 @@ final class ManagedFileLedger {
 
   /// 宿主的受管区域表。
   final ManagedAreaTable areas;
+
+  /// 库的结构版本。
+  final int schemaVersion;
 
   final int Function() _now;
 
@@ -531,7 +542,7 @@ final class ManagedFileLedger {
     List<String>? ownerIds,
     ManagedLedgerSyncReport report,
   ) async {
-    final List<StoredPathColumn> columns = kind.ledgerColumns();
+    final List<StoredPathColumn> columns = kind.ledgerColumnsAt(schemaVersion);
     final ManagedDerivedDir? derived = kind.derivedDir;
     final TableInfo<Table, Object?> table = kind.ownerTable(_db);
     final String idSql = kind.ownerIdSql(_db, row: 't');
@@ -781,8 +792,8 @@ final class ManagedFileLedger {
   }
 
   /// [kind] 的粘性区域（见 [ManagedLedgerSpec.releaseOnChange]）。
-  static Set<String> _stickyAreas(ManagedFileOwnerKind kind) => <String>{
-    for (final StoredPathColumn column in kind.ledgerColumns())
+  Set<String> _stickyAreas(ManagedFileOwnerKind kind) => <String>{
+    for (final StoredPathColumn column in kind.ledgerColumnsAt(schemaVersion))
       if (!column.ledger!.releaseOnChange) ...column.ledger!.areas,
   };
 
@@ -987,7 +998,7 @@ final class ManagedFileLedger {
 
   /// [kind] 上 SQL 名为 [name] 的账本列（列已不再是账本列时为 null，队列值丢弃）。
   StoredPathColumn? _ledgerColumn(ManagedFileOwnerKind kind, String name) {
-    for (final StoredPathColumn column in kind.ledgerColumns()) {
+    for (final StoredPathColumn column in kind.ledgerColumnsAt(schemaVersion)) {
       if (column.of(_db).name == name) return column;
     }
     return null;
@@ -1057,7 +1068,9 @@ final class ManagedFileLedger {
         i,
         i + 50 > all.length ? all.length : i + 50,
       );
-      for (final StoredPathColumn column in kStoredPathColumns) {
+      for (final StoredPathColumn column in storedPathColumnsAt(
+        schemaVersion,
+      )) {
         if (out.length == all.length) return out;
         await _referencedIn(column, chunk, out);
       }
@@ -1124,7 +1137,9 @@ final class ManagedFileLedger {
         i,
         i + 50 > pending.length ? pending.length : i + 50,
       );
-      for (final StoredPathColumn column in kStoredPathColumns) {
+      for (final StoredPathColumn column in storedPathColumnsAt(
+        schemaVersion,
+      )) {
         await _referencedIn(
           column,
           chunk,
@@ -1743,7 +1758,9 @@ Future<Set<ManagedFileKey>> managedKeysAwaitingReclaim(FushiDatabase db) async {
     );
     if (kind == null) continue;
     final String name = row.read<String>('column_name');
-    for (final StoredPathColumn column in kind.ledgerColumns()) {
+    for (final StoredPathColumn column in kind.ledgerColumnsAt(
+      kFushiDbSchemaVersion,
+    )) {
       if (column.of(db).name != name) continue;
       final _CollectPathElements elements = _CollectPathElements();
       try {
@@ -1813,6 +1830,7 @@ final class ManagedLedgerContentSink implements ManagedContentSink {
   Future<void> contentChanged(String path) => ManagedFileLedger(
     _db,
     rootRegistry.hostRoots.managedAreas,
+    schemaVersion: kFushiDbSchemaVersion,
   ).invalidateBytesAt(rootRegistry.toStored(path));
 
   @override
