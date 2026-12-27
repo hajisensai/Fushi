@@ -2,12 +2,14 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Statement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
-import 'video_fushi_page_source_corpus.dart';
+import 'video_lifecycle_source.dart';
 
 /// 窗口模式与全屏路由各自构造 media_kit [Video] 的文件（两处都得显式声明生命周期策略）。
 const Map<String, String> kVideoConstructionSites = <String, String>{
@@ -98,94 +100,58 @@ void main() {
   // [PlaybackHoldSet] 的行为，用例在 test/media/playback/playback_hold_set_test.dart。
 
   group('BUG-2544 接线契约', () {
-    final String src = readVideoFushiSource();
-    final String code = maskCommentsAndScriptLines(src);
-
-    String region(String startSig, String endSig) {
-      final int start = src.indexOf(startSig);
-      expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-      final int end = src.indexOf(endSig, start + startSig.length);
-      expect(
-        end,
-        greaterThan(start),
-        reason: 'missing $endSig after $startSig',
-      );
-      return code.substring(start, end);
-    }
+    final VideoLifecycleSource page = VideoLifecycleSource();
 
     test('只有 paused 暂停播放，hidden 不暂停', () {
-      final String body = region(
-        'void didChangeAppLifecycleState(AppLifecycleState state) {',
-        'case AppLifecycleState.resumed:',
-      );
-      // `hidden` 在移动端只是 `paused` 前的过渡态，在桌面却是「窗口最小化」的终态——
-      // 桌面最小化历来不暂停视频（media_kit 那套也只认 paused/detached，桌面根本到
-      // 不了）。共用一个 case body 时必须靠这条 `state ==` 门把两者分开，否则接管会
-      // 顺手改掉桌面行为。
+      const String guardedPause =
+          'if (state == AppLifecycleState.paused) _pauseForBackground();';
       expect(
-        body.contains(
-          'if (state == AppLifecycleState.paused) _pauseForBackground();',
-        ),
+        page
+            .branch('paused')
+            .any((Statement s) => sameCode(s.toSource(), guardedPause)),
         isTrue,
-        reason: '真后台暂停必须只在 paused 触发，不能连 hidden 一起（BUG-2544）',
       );
+      // 桌面最小化只到 hidden。共用分支时也不允许多一条无条件暂停。
+      for (final Statement s in page.branch('hidden')) {
+        if (!sameCode(s.toSource(), guardedPause)) {
+          expect(callsNamed(s, '_pauseForBackground'), isEmpty);
+        }
+      }
     });
 
     test('resumed 分支续播，且排在解码链刷新之后', () {
-      final String body = region(
-        'case AppLifecycleState.resumed:',
-        'case AppLifecycleState.detached:',
+      final List<Statement> resumed = page.branch('resumed');
+      int indexOfCall(String name) => resumed.indexWhere(
+        (Statement s) => sameCode(s.toSource(), '$name();'),
       );
-      final int refresh = body.indexOf('_refreshDecodeAfterResumeIfNeeded()');
-      final int resume = body.indexOf('_resumeAfterBackgroundIfNeeded()');
-      expect(
-        resume,
-        greaterThanOrEqualTo(0),
-        reason: '回前台必须走一次续播判断，否则就是 BUG-2544 本身',
-      );
-      expect(refresh, greaterThanOrEqualTo(0));
-      // 先 seek 重建解码链再 play：反过来用户会看见一小段用残缺参考帧解出的灰画面
-      // （BUG-1863），随即被 seek 打断。
+      final int refresh = indexOfCall('_refreshDecodeAfterResumeIfNeeded');
+      final int resume = indexOfCall('_resumeAfterBackgroundIfNeeded');
+      expect(refresh, isNonNegative);
       expect(
         resume,
         greaterThan(refresh),
-        reason: '续播要排在解码链刷新之后（BUG-1863 + BUG-2544）',
+        reason: '先刷新参考帧再续播，避免灰屏（BUG-1863、BUG-2544）',
       );
     });
 
     test('后台这一份持有无条件放手，不会攒到下一次 resume', () {
-      final String body = region(
-        'void _resumeAfterBackgroundIfNeeded() {',
-        'Future<void> _flushAllForProcessExit() async {',
-      );
-      // 放手之前不许有任何 return / 条件：某次不续播的 resume 把持有留到下一次，就是
-      // 「某次切窗后视频莫名自己播起来」。
       expect(
-        body.replaceAll(RegExp(r'\s+'), ''),
-        startsWith(
-          'void_resumeAfterBackgroundIfNeeded(){'
-          '_playbackHolds.release(PlaybackHoldReason.background);}',
+        sameCode(
+          page.body('_resumeAfterBackgroundIfNeeded').toSource(),
+          '{ _playbackHolds.release(PlaybackHoldReason.background); }',
         ),
-        reason: '回前台只做一件事：后台这一份持有放手（BUG-2544）',
+        isTrue,
       );
     });
 
     test('判据不在页面里被重新实现一遍', () {
+      final String pause = page.body('_pauseForBackground').toSource();
+      expect(pause, contains('VideoFushiPage.shouldPauseForBackground('));
       expect(
-        code.contains('VideoFushiPage.shouldPauseForBackground('),
-        isTrue,
-        reason: '暂停判据是页面上的纯函数（可单测），不得另写一份（BUG-2544）',
-      );
-      final String pauseBody = region(
-        'void _pauseForBackground() {',
-        'void _resumeAfterBackgroundIfNeeded() {',
-      );
-      expect(
-        pauseBody.contains(
+        pause,
+        contains(
           '_playbackHolds.acquire(PlaybackHoldReason.background, pause: true)',
         ),
-        isTrue,
-        reason: '续播判据在 PlaybackHoldSet 里，页面只登记持有（BUG-2544）',
       );
     });
   });
