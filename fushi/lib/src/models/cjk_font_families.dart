@@ -64,8 +64,8 @@ const String kWindowsJaContentFontFaceCss =
 
 /// Windows 日语无衬线链中排在 `Yu Gothic` 之前的 Noto Sans 候选族名。
 ///
-/// 用于原生自绘表面（如 SRS 卡面）判断本机是否已安装 Noto Sans 日语族，避免
-/// 在已命中 Noto 时仍叠加 `Yu Gothic` 专用 `w500` 防发虚补偿。
+/// 本机字体清单未知时，原生自绘表面据此判断 `Yu Gothic` 之前是否只剩 Noto
+/// （见 `contentUsesThinYuGothic`）。
 const List<String> kWindowsJaNotoSansFamilies = <String>[
   'Noto Sans CJK JP',
   'Noto Sans JP',
@@ -179,6 +179,15 @@ const Map<CjkScript, List<String>> _kNotoSerif = <CjkScript, List<String>>{
   CjkScript.traditionalChinese: <String>['Noto Serif CJK TC', 'Noto Serif TC'],
   CjkScript.korean: <String>['Noto Serif CJK KR', 'Noto Serif KR'],
 };
+
+/// [family] 是否是 Windows 无衬线表里的受控系统族（大小写不敏感）。
+bool isWindowsCjkSansFamily(String family) {
+  final String normalized = family.trim().toLowerCase();
+  return <Map<CjkScript, List<String>>>[_kWindowsUiSans, _kWindowsContentSans]
+      .expand((Map<CjkScript, List<String>> fonts) => fonts.values)
+      .expand((List<String> families) => families)
+      .any((String candidate) => candidate.toLowerCase() == normalized);
+}
 
 /// 平台 + 字形风格 + 用途 → 该平台每个书写系统的家族名。
 Map<CjkScript, List<String>> cjkFontsFor(

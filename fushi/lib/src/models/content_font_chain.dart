@@ -45,6 +45,8 @@
 /// 顺序，而不是让引擎按系统 locale 随机挑」。用户随时可以手动指定来推翻它。
 library;
 
+import 'dart:ui' show FontWeight;
+
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:fushi/src/models/cjk_font_families.dart';
 export 'package:fushi_engine/models/content_language.dart'
@@ -148,6 +150,82 @@ List<String> contentFontFamilies({
   }
   return List<String>.unmodifiable(chain);
 }
+
+/// 本机系统字体：族名（小写）→ 字体自身是否带日文字形（假名 + 汉字）。
+///
+/// 不在表里 = 没装。来源是 `SystemFontCatalog.coverage`（原生通道的真实枚举）；
+/// 清单还没到手 / 问不到时，消费处拿到的是 null，不是空表。
+typedef SystemFontCoverage = Map<String, bool>;
+
+/// 游ゴシック的族名（英文名 / 日文名，DirectWrite 两个都认）。
+const Set<String> _kYuGothicNames = <String>{'yu gothic', '游ゴシック'};
+
+/// Flutter 自绘的日文内容，字形是否会落到 Windows 系统的 `Yu Gothic` Regular。
+///
+/// 该字面的 400 笔画极细（见 [kWindowsJaContentFontAlias]）。WebView 用
+/// [contentFontFaceCss] 的别名把 400 映射到 Medium；Flutter 没有 `@font-face`，
+/// 所有自绘消费面（Fushi 卡面、HTML 卡面、字幕、字幕预览）一律用本函数判定，再经
+/// [contentTextWeight] 提到 500。
+///
+/// 判据是「链上第一个真能画日文的族是谁」：没装的、装了但不带日文字形的（卡片
+/// 常见的 `Arial`、界面字体 `Segoe UI`）都跳过，它们不参与日文字形的选择。
+///
+/// - [systemFamilies]：受控的系统字体链（[contentFontFamilies] 的结果）。
+/// - [coverage]：本机字体清单；null（未知）时只认「前面只剩 Noto 日语族」。
+/// - [customFamilies]：用户从字体库选的字体（引擎里注册的，不在系统清单里）。
+///   非空即保持原字重。
+/// - [authorFamilies]：内容自带样式点名的族（卡片 CSS），排在系统链之前。作者自己
+///   点名 `Yu Gothic` 时尊重原字重。
+/// - [ambientFamily]：从 `DefaultTextStyle` 继承来的主字体，排在系统链之前。它不在
+///   系统清单、也不是受控系统族时，就是用户导入的界面字体，保持原字重。
+bool contentUsesThinYuGothic({
+  required String? languageTag,
+  required TargetPlatform platform,
+  required List<String> systemFamilies,
+  required SystemFontCoverage? coverage,
+  List<String> customFamilies = const <String>[],
+  List<String> authorFamilies = const <String>[],
+  String? ambientFamily,
+}) {
+  if (platform != TargetPlatform.windows || customFamilies.isNotEmpty) {
+    return false;
+  }
+  // 中文 / 韩文内容由各自的字体画，走不到游ゴシック。
+  final CjkScript? script = cjkScriptForLanguageTag(languageTag);
+  if (script != null && script != CjkScript.japanese) return false;
+
+  if (coverage == null) {
+    if (authorFamilies.isNotEmpty) return false;
+    for (final String family in <String>[?ambientFamily, ...systemFamilies]) {
+      if (isWindowsJaNotoSansFamily(family)) continue;
+      return _kYuGothicNames.contains(family.trim().toLowerCase());
+    }
+    return false;
+  }
+
+  if (ambientFamily != null &&
+      !coverage.containsKey(ambientFamily.trim().toLowerCase()) &&
+      !isWindowsCjkSansFamily(ambientFamily)) {
+    return false;
+  }
+  for (final String family in authorFamilies) {
+    final String key = family.trim().toLowerCase();
+    if (_kYuGothicNames.contains(key) || (coverage[key] ?? false)) return false;
+  }
+  for (final String family in <String>[?ambientFamily, ...systemFamilies]) {
+    final String key = family.trim().toLowerCase();
+    if (coverage[key] ?? false) return _kYuGothicNames.contains(key);
+  }
+  return false;
+}
+
+/// 自绘内容的实际字重：落到游ゴシック（[contentUsesThinYuGothic]）时常规字重提到
+/// Medium，其余字重（细体、粗体）是明确的选择，原样返回。
+FontWeight contentTextWeight(
+  FontWeight requested, {
+  required bool thinYuGothic,
+}) =>
+    thinYuGothic && requested == FontWeight.w400 ? FontWeight.w500 : requested;
 
 /// WebView 内容链配套的本地 `@font-face` 声明。
 ///

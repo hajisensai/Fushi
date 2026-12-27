@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/models/content_font_chain.dart'
+    show SystemFontCoverage;
 import 'package:fushi/src/reader/font_file_health.dart'
     show kFontFileExtensions;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -137,6 +139,8 @@ class SystemFontCatalog {
   @visibleForTesting
   static void debugReset() {
     _cache = null;
+    _coverageLoad = null;
+    _coverage.value = null;
     debugLoaderOverride = null;
   }
 
@@ -153,6 +157,35 @@ class SystemFontCatalog {
         : await _loadFromPlatform(allowDirectoryScan: allowDirectoryScan);
     if (result.families.isNotEmpty) _cache = result;
     return result;
+  }
+
+  static final ValueNotifier<SystemFontCoverage?> _coverage =
+      ValueNotifier<SystemFontCoverage?>(null);
+  static Future<SystemFontCoverage?>? _coverageLoad;
+
+  /// Windows 已装字体的日文覆盖表，供自绘内容判断字形落到哪款字体
+  /// （`contentUsesThinYuGothic`）。null = 还没到手（先调 [ensureCoverage]）、问不到，
+  /// 或不是 Windows。
+  static ValueListenable<SystemFontCoverage?> get coverage => _coverage;
+
+  /// 加载 [coverage]；并发调用共用一次原生枚举，不扫盘。
+  static Future<SystemFontCoverage?> ensureCoverage() {
+    if (defaultTargetPlatform != TargetPlatform.windows) {
+      return Future<SystemFontCoverage?>.value();
+    }
+    final SystemFontCoverage? ready = _coverage.value;
+    if (ready != null) return Future<SystemFontCoverage?>.value(ready);
+    return _coverageLoad ??= _loadCoverage();
+  }
+
+  static Future<SystemFontCoverage?> _loadCoverage() async {
+    final SystemFontList list = await load(allowDirectoryScan: false);
+    _coverageLoad = null;
+    if (!list.namesReliable || list.families.isEmpty) return null;
+    return _coverage.value = <String, bool>{
+      for (final SystemFontFamily f in list.families)
+        f.family.toLowerCase(): f.supportsJapanese ?? false,
+    };
   }
 
   static Future<SystemFontList> _loadFromPlatform({

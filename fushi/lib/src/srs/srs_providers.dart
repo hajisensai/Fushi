@@ -59,8 +59,8 @@ import 'package:fushi/src/srs/srs_mining_choices.dart';
 import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
     show readSrsMiningTargetOrNotify;
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/cjk_font_families.dart'
-    show isWindowsJaNotoSansFamily;
+import 'package:fushi/src/models/content_font_chain.dart'
+    show SystemFontCoverage;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
@@ -218,23 +218,14 @@ final Provider<List<String>> srsCardFontFamiliesProvider =
       return (jsonDecode(joined) as List<Object?>).whereType<String>().toList();
     });
 
-/// 本机 Windows 是否已安装 Noto Sans 日语族（`Noto Sans CJK JP` / `Noto Sans JP`）。
+/// 本机 Windows 已装字体的日文覆盖表（其它平台 / 问不到为 null）。
 ///
-/// Windows 原生 Fushi 卡片在未安装 Noto 时落回系统 `Yu Gothic` Regular，需要提
-/// `FontWeight.w500` 防发虚；已安装 Noto 时直接命中 Noto 常规字重，不再强行加粗。
-/// 仅查原生字体通道（不扫盘），在无通道的测试环境里确定性返回 false。
-final FutureProvider<bool> windowsHasNotoSansJaProvider = FutureProvider<bool>((
-  Ref ref,
-) async {
-  if (defaultTargetPlatform != TargetPlatform.windows) return false;
-  final SystemFontList list = await SystemFontCatalog.load(
-    allowDirectoryScan: false,
-  );
-  if (!list.namesReliable) return false;
-  return list.families.any(
-    (SystemFontFamily f) => isWindowsJaNotoSansFamily(f.family),
-  );
-});
+/// 原生卡面据此判断日文字形是否落到系统 `Yu Gothic` Regular
+/// （`contentUsesThinYuGothic`）。仅查原生字体通道（不扫盘）。
+final FutureProvider<SystemFontCoverage?> windowsFontCoverageProvider =
+    FutureProvider<SystemFontCoverage?>(
+      (Ref ref) => SystemFontCatalog.ensureCoverage(),
+    );
 
 /// 复习页评分栏是否只留「重来 / 良好」（按 profile 的偏好，对齐 AnkiDroid
 /// hideHardAndEasy；键盘 2/4 仍有效）。
