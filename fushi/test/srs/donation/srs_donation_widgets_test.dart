@@ -23,6 +23,8 @@ import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
@@ -172,6 +174,54 @@ void main() {
               : findsOneWidget,
         );
       }
+    });
+
+    testWidgets('[$ds] 横幅宽屏：Fushi 压成一行、中性卡底；Apple 竖排、主色卡底', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _app(
+          apple: apple,
+          overrides: <Override>[
+            srsDonationPrefsProvider.overrideWithValue(
+              const SrsDonationPrefsState(),
+            ),
+            srsDonationStatusProvider.overrideWith(
+              () => _FixedStatus(const SrsDonationStatus.none()),
+            ),
+          ],
+          home: const FushiPageHost(
+            child: SrsDonationBanner(
+              kind: SrsDonationPromptKind.donate,
+              totalReviews: 3200,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final Rect body = tester.getRect(
+        find.text(t.srs_donation_banner_body(n: 3200)),
+      );
+      final Rect open = tester.getRect(
+        find.byKey(const ValueKey<String>('srs-donation-banner-open')),
+      );
+      if (apple) {
+        expect(open.top, greaterThanOrEqualTo(body.bottom));
+      } else {
+        expect(open.left, greaterThanOrEqualTo(body.right));
+        expect(open.top, lessThan(body.bottom));
+      }
+      expect(
+        tester
+            .widget<FushiCard>(
+              find.byKey(const ValueKey<String>('srs-donation-banner')),
+            )
+            .tone,
+        apple ? FushiCardTone.primary : FushiCardTone.neutral,
+      );
     });
 
     // BUG-5566：预览要读全库（大库上二十多秒），页面不许等它——说明卡、同意文案与捐赠卡进页即显示，
