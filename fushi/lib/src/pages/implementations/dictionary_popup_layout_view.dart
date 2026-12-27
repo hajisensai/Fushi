@@ -105,8 +105,16 @@ class DictionaryPopupLayoutViewState
     if (oldWidget.result != widget.result &&
         _lastSize.width >= 64 &&
         _lastSize.height >= 64) {
-      unawaited(_loadDocument(_lastSize, _lastDpr));
+      _loadAfterFrame(_lastSize, _lastDpr);
     }
+  }
+
+  /// 构建期里要重新排版时用：排版可能当场就画不了（词条过大、宿主不在）而回调
+  /// [DictionaryPopupLayoutView.onFallbackToWebView]，祖先在构建期里不能 setState。
+  void _loadAfterFrame(Size size, double dpr) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_loadDocument(size, dpr));
+    });
   }
 
   @override
@@ -412,11 +420,7 @@ class DictionaryPopupLayoutViewState
                   ((size.width - _lastSize.width).abs() > 2 ||
                       (size.height - _lastSize.height).abs() > 2 ||
                       (dpr - _lastDpr).abs() > 0.01)) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) {
-                    unawaited(_loadDocument(size, dpr));
-                  }
-                });
+                _loadAfterFrame(size, dpr);
               }
 
               if (_loading && _raster == null) {

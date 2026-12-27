@@ -8,7 +8,9 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_layout_view.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/reader/fushi_layout_runtime.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -49,11 +51,18 @@ void main() {
     DictionarySearchResult? result,
     bool enableSwipeToClose = true,
     bool hostOwnsPointer = false,
+    bool layoutEngine = false,
   }) async {
     final List<String> dismissed = <String>[];
     final PushDedupAppModel model = PushDedupAppModel();
     await ensureMemoryDictionaries(model, tester: tester);
     wireTempAppDirectory(model);
+    // ensureMemoryDictionaries 会把来源偏好换到 model 的新库上，引擎设置要写在那之后。
+    if (layoutEngine) {
+      await tester.runAsync(
+        () => ReaderFushiSource.instance.setPopupRenderEngine('fushi_layout'),
+      );
+    }
     await tester.pumpWidget(
       wrapPopup(
         appModel: model,
@@ -71,6 +80,13 @@ void main() {
         ),
       ),
     );
+    if (layoutEngine) {
+      expect(
+        find.byType(DictionaryPopupLayoutView),
+        findsOneWidget,
+        reason: '每个新结果都先由排版引擎试画，退回网页是之后的事',
+      );
+    }
     await tester.pump();
     await tester.pump();
     return dismissed;
@@ -128,6 +144,82 @@ void main() {
     );
     await dragHead(tester);
     expect(dismissed, <String>['dismiss']);
+  });
+
+  group('轻量排版引擎', () {
+    // 超过单帧协议上限的词条：排版视图不启动宿主进程就交还网页。
+    DictionarySearchResult oversized() => DictionarySearchResult(
+      searchTerm: '語',
+      entries: <DictionaryEntry>[
+        DictionaryEntry(
+          dictionaryName: 'd',
+          word: '語',
+          reading: 'ご',
+          meaning: jsonEncode('a' * FushiLayoutRuntime.maxChapterHtmlBytes),
+        ),
+      ],
+    );
+
+    setUp(
+      () => FushiLayoutRuntime.setExecutableOverrideForTest('fl_view_host'),
+    );
+    tearDown(() => FushiLayoutRuntime.setExecutableOverrideForTest(null));
+
+    void expectWebHead() {
+      expect(find.byType(DictionaryPopupLayoutView), findsNothing);
+      expect(find.byType(DictionaryPopupWebView), findsOneWidget);
+    }
+
+    testWidgets('引擎在画时词头归 Flutter；换到画不了的词条退回网页后归页面', (
+      WidgetTester tester,
+    ) async {
+      final List<String> layout = await pumpLayer(tester, layoutEngine: true);
+      expect(find.byType(DictionaryPopupLayoutView), findsOneWidget);
+      await dragHead(tester);
+      expect(layout, <String>['dismiss']);
+
+      final List<String> web = await pumpLayer(
+        tester,
+        result: oversized(),
+        layoutEngine: true,
+      );
+      expectWebHead();
+      await report('mouse', threshold + 1);
+      expect(web, <String>['dismiss'], reason: '词头已由网页画，页面上报的横拖要能关');
+      await dragHead(tester);
+      expect(web, <String>['dismiss'], reason: 'Flutter 这边不再认，同一划不关两层');
+
+      // 退回只对那一次结果有效：下一个词重新由引擎画。
+      final List<String> next = await pumpLayer(tester, layoutEngine: true);
+      expect(find.byType(DictionaryPopupLayoutView), findsOneWidget);
+      await dragHead(tester);
+      expect(next, <String>['dismiss']);
+    });
+
+    testWidgets('首次加载就退回网页：页面上报能关；指针归宿主的平台仍由 Flutter 认', (
+      WidgetTester tester,
+    ) async {
+      final List<String> page = await pumpLayer(
+        tester,
+        result: oversized(),
+        layoutEngine: true,
+      );
+      expectWebHead();
+      await report('trackpad', -(threshold + 1));
+      expect(page, <String>['dismiss'], reason: '退回网页后双指横扫要能关');
+
+      final List<String> host = await pumpLayer(
+        tester,
+        result: oversized(),
+        hostOwnsPointer: true,
+        layoutEngine: true,
+      );
+      expectWebHead();
+      await report('mouse', threshold + 1);
+      expect(host, isEmpty);
+      await dragHead(tester);
+      expect(host, <String>['dismiss']);
+    });
   });
 
   final NodeTestRuntime runtime = NodeTestRuntime.probe();
