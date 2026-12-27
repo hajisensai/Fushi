@@ -4819,10 +4819,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _liveChatShowAuthorPref = _prefs.videoLiveChatShowAuthor;
     listenTo(_prefs, _onLiveChatPrefsChanged);
     final PrefsCore core = _prefs.core;
-    core.addChangeListener(_onPlaybackPrefsChanged);
     _playbackPrefsRelease = onTeardown(
       () => core.removeChangeListener(_onPlaybackPrefsChanged),
     );
+    core.addChangeListener(_onPlaybackPrefsChanged);
     _exitFlushCallback = ExitFlushRegistry.instance.register(
       _flushAllForProcessExit,
     );
