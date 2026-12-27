@@ -95,6 +95,14 @@ class _FakeDandanplayClient extends Fake implements DandanplayClient {
   }
 }
 
+/// 换集后才返回的一次手动绑定：结果，以及它有没有动到新集的画面。
+typedef _LateBind = ({
+  VideoDanmakuBindResult result,
+  VideoDanmakuController controller,
+  _InMemoryDanmakuSettings store,
+  int notifications,
+});
+
 VideoDanmakuItem _item(String text, {int startMs = 1000}) => VideoDanmakuItem(
   text: text,
   startMs: startMs,
@@ -355,6 +363,114 @@ void main() {
         controller.visibleItems.map((VideoDanmakuItem e) => e.text),
         <String>['bound-comment'],
       );
+    });
+
+    group('手动绑定在途时换到别的集', () {
+      const DandanplaySearchEpisode ep = DandanplaySearchEpisode(
+        episodeId: 777,
+        episodeTitle: 'Ep 1',
+      );
+
+      /// 第 2 集弹幕已在屏上时，让第 1 集的绑定请求以 [reply] 迟到返回。
+      Future<_LateBind> bindAcrossSwitch(
+        Future<DandanplayFetchResult> Function() reply, {
+        bool enabled = true,
+      }) async {
+        final _InMemoryDanmakuSettings store = _InMemoryDanmakuSettings();
+        final Completer<void> gate = Completer<void>();
+        final VideoDanmakuController controller = VideoDanmakuController(
+          settings: store.adapter(),
+          findSidecar: (String path) async => '$path.xml',
+          loadSidecar: (File f) async => VideoDanmakuLoadResult(
+            items: <VideoDanmakuItem>[_item('ep02-comment')],
+            sourcePath: f.path,
+          ),
+          clientFactory: () => _FakeDandanplayClient(
+            onFetchByMatch: (_) async {
+              await gate.future;
+              return reply();
+            },
+          ),
+        );
+        addTearDown(controller.dispose);
+
+        bool current = true;
+        final Future<VideoDanmakuBindResult> bind = controller.bindEpisode(
+          ep,
+          episodeUid: 'ep-1',
+          isCurrent: () => current,
+        );
+        current = false;
+        await controller.loadForVideo(
+          videoPath: '/v/ep02.mkv',
+          episodeUid: 'ep-2',
+        );
+        store.enabled = enabled;
+        int notifications = 0;
+        controller.addListener(() => notifications++);
+        gate.complete();
+        final VideoDanmakuBindResult result = await bind;
+        return (
+          result: result,
+          controller: controller,
+          store: store,
+          notifications: notifications,
+        );
+      }
+
+      void expectScreenUntouched(
+        VideoDanmakuController controller,
+        int notifications,
+      ) {
+        expect(controller.items.map((VideoDanmakuItem e) => e.text), <String>[
+          'ep02-comment',
+        ]);
+        expect(
+          controller.visibleItems.map((VideoDanmakuItem e) => e.text),
+          <String>['ep02-comment'],
+        );
+        expect(notifications, 0);
+        expect(controller.debugActiveClientCount, 0);
+      }
+
+      Future<DandanplayFetchResult> hit() async => DandanplayFetchResult(
+        status: DandanplayFetchStatus.hit,
+        match: const DandanplayMatch(episodeId: 777),
+        items: <VideoDanmakuItem>[_item('ep01-comment')],
+      );
+
+      test('命中：选择记到发起那一集，不画到新集上', () async {
+        final _LateBind r = await bindAcrossSwitch(hit);
+        expect(r.result.status, VideoDanmakuBindStatus.stale);
+        expect(r.store.episodeIds, <String, int>{'ep-1': 777});
+        expectScreenUntouched(r.controller, r.notifications);
+      });
+
+      test('命中但总开关已关：只记选择，不替新集打开总开关', () async {
+        final _LateBind r = await bindAcrossSwitch(hit, enabled: false);
+        expect(r.result.status, VideoDanmakuBindStatus.stale);
+        expect(r.store.episodeIds, <String, int>{'ep-1': 777});
+        expect(r.store.enabled, isFalse);
+        expectScreenUntouched(r.controller, r.notifications);
+      });
+
+      test('拉取失败 / 抛异常：不落 episodeId，照实回传失败', () async {
+        final _LateBind failed = await bindAcrossSwitch(
+          () async => const DandanplayFetchResult(
+            status: DandanplayFetchStatus.networkError,
+          ),
+        );
+        expect(failed.result.status, VideoDanmakuBindStatus.networkError);
+        expect(failed.store.episodeIds, isEmpty);
+        expectScreenUntouched(failed.controller, failed.notifications);
+
+        final _LateBind thrown = await bindAcrossSwitch(
+          () async => throw const FormatException('bad payload'),
+        );
+        expect(thrown.result.status, VideoDanmakuBindStatus.exception);
+        expect(thrown.store.episodeIds, isEmpty);
+        expectScreenUntouched(thrown.controller, thrown.notifications);
+      });
     });
 
     test('dispose 立刻关闭在途客户端并屏蔽后续迟到回调与通知', () async {

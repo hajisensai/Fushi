@@ -124,12 +124,15 @@ extension _VideoDanmaku on _VideoFushiPageState {
 
   /// 用户选定某集 → 交 [VideoDanmakuController.bindEpisode] 拉取与落盘，本页只处理
   /// 任务作废、收起侧栏与 OSD 反馈。
+  ///
+  /// 「仍在播这一集」按选集记忆键比，不按这一程比：同一集换档 / 换线路 / 断流重载会续
+  /// 一程新的会话，用户看的还是这一集，绑定照样要生效。
   Future<void> _bindDanmakuEpisode(DandanplaySearchEpisode episode) async {
-    final VideoEpisodeSession session = _episodeSlot.current;
+    final String episodeUid = _danmakuEpisodeUid;
     final VideoDanmakuBindResult outcome = await _danmakuController.bindEpisode(
       episode,
-      episodeUid: _danmakuEpisodeUidOf(session),
-      isCurrent: () => mounted && session.isCurrent,
+      episodeUid: episodeUid,
+      isCurrent: () => mounted && _danmakuEpisodeUid == episodeUid,
     );
     if (!mounted) return;
     switch (outcome.status) {

@@ -75,7 +75,8 @@ enum VideoDanmakuBindStatus {
   /// 捕获到未预期异常（未持久化 episodeId，保持侧栏打开）。
   exception,
 
-  /// 请求返回时控制器已释放或当前集已切换，结果作废。
+  /// 结果不上屏：控制器已释放（什么都没记），或弹幕拉到了但已换到别的集
+  /// （选择已记到发起绑定的那一集，当前画面不动）。
   stale,
 }
 
@@ -399,24 +400,26 @@ class VideoDanmakuController extends ChangeNotifier {
   }
 
   /// 用户手动选定某集 → 拉该集弹幕、校验状态、持久化 episodeId 并覆盖当前弹幕。
+  ///
+  /// 「记住选择」与「画到当前画面」是两件事：[episodeUid] 是发起绑定时那一集的键，拉到
+  /// 弹幕就按它落库，与之后有没有换集无关；[isCurrent]（那一集是不是仍在播）只决定要不要
+  /// 动当前画面和总开关。拉取失败恒照实回传——用户的选择没有记住，要让他知道。
   Future<VideoDanmakuBindResult> bindEpisode(
     DandanplaySearchEpisode episode, {
     required String episodeUid,
     bool Function()? isCurrent,
   }) async {
-    if (_disposed) {
-      return const VideoDanmakuBindResult(status: VideoDanmakuBindStatus.stale);
-    }
+    const VideoDanmakuBindResult stale = VideoDanmakuBindResult(
+      status: VideoDanmakuBindStatus.stale,
+    );
+    bool onScreen() => !_disposed && (isCurrent == null || isCurrent());
+    if (_disposed) return stale;
     final DandanplayClient client = _openClient();
     try {
       final DandanplayFetchResult result = await client.fetchCommentsForMatch(
         DandanplayMatch(episodeId: episode.episodeId),
       );
-      if (_disposed || (isCurrent != null && !isCurrent())) {
-        return const VideoDanmakuBindResult(
-          status: VideoDanmakuBindStatus.stale,
-        );
-      }
+      if (_disposed) return stale;
       if (result.status != DandanplayFetchStatus.hit) {
         // BUG-1057：拉弹幕失败时不得持久化 episodeId，并按失败类型回传供页面提示。
         debugPrint(
@@ -430,13 +433,11 @@ class VideoDanmakuController extends ChangeNotifier {
         );
       }
       await _settings.writeEpisodeId(episodeUid, episode.episodeId);
+      if (!onScreen()) return stale;
+      // 总开关管的是当前画面：已换到别的集时替它打开，只会得到「开着但没载入」。
       if (!enabled) {
         await _settings.writeEnabled(true);
-      }
-      if (_disposed || (isCurrent != null && !isCurrent())) {
-        return const VideoDanmakuBindResult(
-          status: VideoDanmakuBindStatus.stale,
-        );
+        if (!onScreen()) return stale;
       }
       // 让任何在途的自动加载作废，避免覆盖用户手动选定的这一集。
       _loadGeneration++;
@@ -452,11 +453,7 @@ class VideoDanmakuController extends ChangeNotifier {
       );
     } on Exception catch (e) {
       debugPrint('[VideoDanmaku] manual bind failed: $e');
-      if (_disposed || (isCurrent != null && !isCurrent())) {
-        return const VideoDanmakuBindResult(
-          status: VideoDanmakuBindStatus.stale,
-        );
-      }
+      if (_disposed) return stale;
       return const VideoDanmakuBindResult(
         status: VideoDanmakuBindStatus.exception,
       );
