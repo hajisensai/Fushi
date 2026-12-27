@@ -142,7 +142,6 @@ Get-Process fushi -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "
 # 开发版 schema 领先，裸启动一次就把生产库迁到新版，下载版随后 FushiDatabaseDowngradeException 打不开。
 # 编进二进制后优先级高于环境变量，双击 / agent 拉起都碰不到生产库。Git Bash 里传参写正斜杠。
 D:\flutter_sdk\flutter_3.50.3\bin\flutter.bat build windows --release --no-pub --dart-define=FUSHI_TEST_ROOT=D:\hibiki-dev-data
-# flutter_extracted 是旧 3.44.0，编不过本仓
 ```
 
 新 worktree 首次 Release 构建要从主 checkout 拷
