@@ -5194,8 +5194,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       if (shadowed.contains(key)) paired = pairs.first;
     }
     final SrtBook? srt = own ?? paired;
-    if (srt != null)
+    if (srt != null) {
       return (item: _srtBookMediaItem(srt), srt: srt, book: book);
+    }
     return book == null ? null : (item: book, srt: null, book: book);
   }
 
