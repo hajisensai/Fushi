@@ -585,7 +585,7 @@ class CappellaScene {
     canvas.translate(rowCenter.dx, rowCenter.dy);
     canvas.scale(rowScale);
     canvas.translate(-rowCenter.dx, -rowCenter.dy);
-    // 气泡组：插画以底边中心缩放，气泡以外侧底角缩放。
+    // 气泡组：插画与气泡均以外侧底角缩放。
     final Offset origin = _scaleOriginOf(r, vp);
     canvas.translate(origin.dx, origin.dy);
     canvas.scale(r.scale.x);
@@ -634,15 +634,8 @@ class CappellaScene {
 
   /// 气泡在画布上的位置（静止时；进出场位移不算）。
   Rect _boxOf(_Row r, CappellaViewport vp) {
-    if (r.message.standalone) {
-      return Rect.fromLTWH(
-        vp.panelLeft + (vp.panelWidth - r.w) / 2,
-        r.y,
-        r.w,
-        r.h,
-      );
-    }
-    final double side = r.avatarSize + kCappellaGap;
+    // 插画没有头像，仍沿用气泡的缩进和缩放原点。
+    final double side = vp.avatarSize + kCappellaGap;
     return Rect.fromLTWH(
       r.message.right ? vp.panelRight - side - r.w : vp.panelLeft + side,
       r.y + r.height - r.h,
@@ -668,13 +661,9 @@ class CappellaScene {
         kCappellaBubbleBorder + style.padY,
       );
 
-  /// 气泡组缩放的原点：插画取底边中心，气泡取外侧底角。
-  Offset _scaleOriginOf(_Row r, CappellaViewport vp) => Offset(
-    r.message.standalone
-        ? vp.panelLeft + vp.panelWidth / 2
-        : (r.message.right ? vp.panelRight : vp.panelLeft),
-    r.y + r.height,
-  );
+  /// 气泡和插画都以所在侧的面板底角缩放。
+  Offset _scaleOriginOf(_Row r, CappellaViewport vp) =>
+      Offset(r.message.right ? vp.panelRight : vp.panelLeft, r.y + r.height);
 
   // -------------------------------------------------------------------------
   // 命中（当前行放大、唱过的行缩小，都先换算回缩放前的坐标）

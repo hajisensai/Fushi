@@ -378,22 +378,20 @@ void main() {
           .single;
       Offset? hit;
       for (double y = 0; y < 600 && hit == null; y += 10) {
-        if (painter.scene.illustrationAt(Offset(400, y)) == 0) {
-          hit = Offset(400, y + 5);
+        if (painter.scene.illustrationAt(Offset(200, y)) == 0) {
+          hit = Offset(200, y + 5);
         }
       }
       expect(hit, isNotNull);
       final Offset inside = hit!;
-      final List<int> xs = <int>[
-        for (int x = 0; x < 800; x++)
-          if (painter.scene.illustrationAt(Offset(x.toDouble(), inside.dy)) ==
-              0)
-            x,
-      ];
-      expect((xs.first + xs.last) / 2, closeTo(400, 0.5));
+      expect(
+        painter.scene.illustrationAt(Offset(400, inside.dy)),
+        isNull,
+        reason: '竖幅插画沿左侧气泡排列，不居中',
+      );
       for (
         double y = inside.dy;
-        y < 600 && painter.scene.illustrationAt(Offset(400, y)) == 0;
+        y < 600 && painter.scene.illustrationAt(Offset(200, y)) == 0;
         y += 8
       ) {
         for (double x = 0; x < 800; x += 8) {
