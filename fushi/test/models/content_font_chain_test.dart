@@ -314,8 +314,12 @@ void main() {
       expect(isDevanagariLanguageTag('hin'), isTrue);
       expect(isDevanagariLanguageTag('hi-Deva'), isTrue);
       expect(isDevanagariLanguageTag('sa-Deva'), isTrue);
+      expect(isDevanagariLanguageTag('hi-IN-x-test'), isTrue);
+      expect(isDevanagariLanguageTag('hi-Deva-x-test'), isTrue);
 
       expect(isDevanagariLanguageTag('hi-Latn'), isFalse);
+      expect(isDevanagariLanguageTag('en-x-deva'), isFalse);
+      expect(isDevanagariLanguageTag('en-u-ca-deva'), isFalse);
       expect(isDevanagariLanguageTag('en'), isFalse);
       expect(isDevanagariLanguageTag('ja'), isFalse);
       expect(isDevanagariLanguageTag(''), isFalse);

@@ -623,6 +623,21 @@ class DictionaryDownloader {
     );
   }
 
+  /// Default learning language for recommended dictionary pickers and CLI/ctl
+  /// queries when the caller omits an explicit `learning` parameter: uses the
+  /// primary BCP-47 language subtag of [defaultContentLanguage] (e.g. `hi`,
+  /// `hi-IN` → `hi`, `zh-Hans` → `zh`) when present in [availableLanguages],
+  /// otherwise falls back to `'ja'`.
+  static String initialLearningLanguage(String? defaultContentLanguage) {
+    final String raw = (defaultContentLanguage ?? '').trim();
+    if (raw.isEmpty) return 'ja';
+    final String primary = raw.split(RegExp(r'[-_]')).first.toLowerCase();
+    if (primary.isNotEmpty && availableLanguages.containsKey(primary)) {
+      return primary;
+    }
+    return 'ja';
+  }
+
   /// Catalog for learning [learningLang] with glosses in [glossLang].
   ///
   /// 日语沿用完整人工目录（行为与 [catalogForLang] 完全一致）；其余学习语言
@@ -1145,7 +1160,7 @@ class DictionaryDownloader {
     }
 
     if (!foundMatch && lang != 'en') {
-      final String wtyPrefix = 'wty-ja-$lang';
+      final String wtyPrefix = _wtyArchiveSpec('ja', lang).stem;
       for (int i = 0; i < workingCatalog.length; i++) {
         if (workingCatalog[i].matchPrefix == wtyPrefix) {
           selected.add(i);

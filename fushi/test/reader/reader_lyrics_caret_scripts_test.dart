@@ -163,14 +163,41 @@ void main() {
 
 const String _devanagariHarness = r'''
 var origIntl = globalThis.Intl;
-for (var useSeg of [true, false]) {
+var realSeg = new origIntl.Segmenter(undefined, { granularity: 'grapheme' });
+var devaSplitRe = /(?=[\u0915-\u0939\u0958-\u095F])/g;
+var preIcu74Intl = {
+  Segmenter: function() {
+    this.segment = function(text) {
+      var list = [];
+      for (var seg of realSeg.segment(text)) {
+        var offset = seg.index;
+        var parts = seg.segment.split(devaSplitRe).filter(Boolean);
+        for (var part of parts) {
+          list.push({ segment: part, index: offset, input: text });
+          offset += part.length;
+        }
+      }
+      return {
+        containing: function(i) {
+          if (i < 0 || i >= text.length) return undefined;
+          return list.find(function(s) {
+            return i >= s.index && i < s.index + s.segment.length;
+          });
+        }
+      };
+    };
+  }
+};
+
+for (var mode of ['icu74', 'pre-icu74', 'fallback']) {
   var c = window.fushiLyricsCaret;
   c._graphemeSegmenter = undefined;
+  c._segHasGb9c = false;
   c._segText = null;
   c._segs = null;
-  globalThis.Intl = useSeg ? origIntl : {};
+  globalThis.Intl = mode === 'icu74' ? origIntl : (mode === 'pre-icu74' ? preIcu74Intl : {});
 
-  var textNode = { textContent: 'हिन्दी नमस्ते स्त्रीं' };
+  var textNode = { textContent: 'हिन्दी नमस्ते स्त्रीं क\u094D\u093Cष क\u094D\u0951ष क\u094D\u200D\u093Cष a\uDC00b' };
   var cueEl = {};
   c._cues = function() { return [cueEl]; };
   c._walker = function() {
@@ -198,9 +225,9 @@ for (var useSeg of [true, false]) {
     c.offset = next.offset;
     fwd.push(textNode.textContent.slice(c.offset, c.offset + c._charLen(textNode.textContent, c.offset)));
   }
-  var want = ['हि', 'न्दी', 'न', 'म', 'स्ते', 'स्त्रीं'];
+  var want = ['हि', 'न्दी', 'न', 'म', 'स्ते', 'स्त्रीं', 'क\u094D\u093Cष', 'क\u094D\u0951ष', 'क\u094D\u200D\u093Cष', 'a', '\uDC00', 'b'];
   if (JSON.stringify(fwd) !== JSON.stringify(want)) {
-    throw new Error((useSeg ? 'seg' : 'fallback') + ' fwd ' + JSON.stringify(fwd));
+    throw new Error(mode + ' fwd ' + JSON.stringify(fwd));
   }
 
   var bwd = [textNode.textContent.slice(c.offset, c.offset + c._charLen(textNode.textContent, c.offset))];
@@ -212,7 +239,7 @@ for (var useSeg of [true, false]) {
   }
   bwd.reverse();
   if (JSON.stringify(bwd) !== JSON.stringify(want)) {
-    throw new Error((useSeg ? 'seg' : 'fallback') + ' bwd ' + JSON.stringify(bwd));
+    throw new Error(mode + ' bwd ' + JSON.stringify(bwd));
   }
 }
 globalThis.Intl = origIntl;

@@ -238,9 +238,11 @@ List<String> devanagariFontsFor(TargetPlatform platform, CjkFontStyle style) {
   }
 }
 
+final RegExp _kBcp47ScriptSubtag = RegExp(r'^[a-z]{4}$');
+
 /// BCP-47 语言标签是否使用天城文（印地语 `hi` / `hin`，或显式 `Deva` 文字子标签，
 /// 如 `hi-IN` / `hi-Deva` / `sa-Deva`）。显式指定非天城文文字子标签（如 `hi-Latn`）
-/// 返回 false。
+/// 返回 false；单字母扩展/私有子标签（如 `-x-` / `-u-`）之后的段不按文字子标签解析。
 bool isDevanagariLanguageTag(String? tag) {
   if (tag == null) return false;
   final String normalized = tag.trim().toLowerCase().replaceAll('_', '-');
@@ -249,8 +251,9 @@ bool isDevanagariLanguageTag(String? tag) {
   final List<String> parts = normalized.split('-');
   final String base = parts.first;
   for (final String subtag in parts.skip(1)) {
+    if (subtag.length == 1) break;
     if (subtag == 'deva') return true;
-    if (subtag.length == 4 && RegExp(r'^[a-z]{4}$').hasMatch(subtag)) {
+    if (subtag.length == 4 && _kBcp47ScriptSubtag.hasMatch(subtag)) {
       return false;
     }
   }

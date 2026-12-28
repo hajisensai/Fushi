@@ -70,14 +70,19 @@ class ReaderLyricsCaretScripts {
       'insetBottom:$insetBottom})';
 
   // 互指注释（参照本仓 _jsStringLiteral 双实现先例）：本对象的字符模型 / 焦点环 JS 辅助与
-  // [ReaderCaretScripts]（window.fushiCaret）各自内联一份——两者注入**不同文档**（本文件=有声书
-  // 歌词模式 LyricsModeHtml，reader_caret=分页 reader 页 / 词典弹窗），运行时无共享对象，且两侧
-  // source() 都是不可插值的 r"""...""" 原始串，无法经 Dart 常量收敛。下列辅助与 reader_caret 对应
-  // 方法**逐字节相同**，改任一侧必须同步另一侧：_segmentsOf / _isDevaConsonant /
-  // _isCombiningMark / _devaLinkBefore / _fallbackClusterStart / _clusterStart / _charLen /
-  // _prevIndex / _charRect / _applyRingStyle / _rectJson / _hideRing。故意分叉（各自特化，勿强行同步）：_isStop（本文件仅剥空白，无弹窗
-  // 标点/scope 门控）、_ensureRing（ring id fushi-lyrics-caret-ring vs fushi-caret-ring）、
-  // _drawRing（本文件不做视口 clamp）、_walker（本文件按 cue 子树取 root 参数）。
+  // [ReaderCaretScripts]（`fushi/assets/reader_engine/caret.js`，window.fushiCaret）各自
+  // 维护一份——两者注入**不同文档**（本文件=有声书歌词模式 LyricsModeHtml，内联原始串；
+  // reader_caret=分页 reader 页 / 词典弹窗，经 ReaderEngineAssets.script('caret') 载入独立
+  // JS 资产），运行时无共享对象。下列辅助与 caret.js 对应方法**逐字节相同**（由
+  // `reader_caret_viewport_behavior_test.dart` 守卫），改任一侧必须同步另一侧：_segmentsOf /
+  // _initSegmenter / _cpStep / _isTrailSurrogate / _prevCpIndex / _isDevaConsonant /
+  // _isCombiningMark / _isClusterExtender / _isDevaConjunctExtend / _devaLinkBefore /
+  // _canMergeDevaAt / _fallbackStepBack / _fallbackClusterStart / _fallbackClusterEnd /
+  // _segClusterStart / _segClusterEnd / _clusterStart / _charLen / _prevIndex / _charRect /
+  // _applyRingStyle / _rectJson / _hideRing。故意分叉（各自特化，勿强行同步）：_isStop
+  // （本文件仅剥空白，无弹窗标点/scope 门控）、_ensureRing（ring id fushi-lyrics-caret-ring
+  // vs fushi-caret-ring）、_drawRing（本文件不做视口 clamp）、_walker（本文件按 cue 子树取
+  // root 参数）。
   static String source() =>
       r"""
 window.fushiLyricsCaret = {
@@ -90,6 +95,7 @@ window.fushiLyricsCaret = {
   insetBottom: 0,
   _ring: null,
   _graphemeSegmenter: undefined,
+  _segHasGb9c: false,
   _segText: null,
   _segs: null,
 
@@ -115,10 +121,7 @@ window.fushiLyricsCaret = {
   },
   _segmentsOf: function(text) {
     if (this._graphemeSegmenter === undefined) {
-      this._graphemeSegmenter =
-        (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function')
-          ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-          : null;
+      this._initSegmenter();
     }
     if (!this._graphemeSegmenter) return null;
     if (this._segText !== text) {
@@ -127,60 +130,132 @@ window.fushiLyricsCaret = {
     }
     return this._segs;
   },
+  _initSegmenter: function() {
+    if (typeof Intl === 'undefined' || typeof Intl.Segmenter !== 'function') {
+      this._graphemeSegmenter = null;
+      this._segHasGb9c = false;
+      return;
+    }
+    this._graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    var probe = this._graphemeSegmenter.segment('\u0915\u094D\u0937').containing(0);
+    this._segHasGb9c = !!(probe && probe.segment.length === 3);
+  },
+  _cpStep: function(cp) {
+    return (cp !== undefined && cp > 0xFFFF) ? 2 : 1;
+  },
+  _isTrailSurrogate: function(text, j) {
+    if (j <= 0 || j >= text.length) return false;
+    var lo = text.codePointAt(j);
+    return lo >= 0xDC00 && lo <= 0xDFFF && text.codePointAt(j - 1) > 0xFFFF;
+  },
+  _prevCpIndex: function(text, j) {
+    var prev = j - 1;
+    return this._isTrailSurrogate(text, prev) ? prev - 1 : prev;
+  },
   _isDevaConsonant: function(cp) {
     return (cp >= 0x0915 && cp <= 0x0939) || (cp >= 0x0958 && cp <= 0x095F);
   },
   _isCombiningMark: function(text, i, step) {
     return /^\p{M}$/u.test(text.slice(i, i + step));
   },
-  // UAX #29 GB9c Devanagari conjunct linker immediately before [pos]: returns
-  // 1 for halant (U+094D), 2 for halant + ZWJ (U+200D, e.g. र्‍य), or 0.
-  // ZWNJ (U+200C) is deliberately excluded so explicit-halant sequences
-  // (e.g. क्‌ष) break before the following consonant, matching Intl.Segmenter.
+  _isClusterExtender: function(text, i, cp, step) {
+    return cp === 0x200C || cp === 0x200D || this._isCombiningMark(text, i, step);
+  },
+  _isDevaConjunctExtend: function(text, i, cp, step) {
+    return cp === 0x200D || /^[\p{Mn}\p{Me}]$/u.test(text.slice(i, i + step));
+  },
+  // UAX #29 GB9c Devanagari conjunct linker immediately before [pos]: scans
+  // backward across InCB=Extend/Linker (ZWJ U+200D and Mn/Me marks, including
+  // halant U+094D and nukta/Vedic marks) and returns the UTF-16 distance back
+  // to the earliest halant if one is present, or 0. ZWNJ (U+200C) and spacing
+  // matras (Mc) are excluded so explicit-halant sequences (e.g. क्‌ष) break.
   _devaLinkBefore: function(text, pos) {
-    if (pos <= 0) return 0;
-    var prev = text.charCodeAt(pos - 1);
-    if (prev === 0x094D) return 1;
-    if (prev === 0x200D && pos >= 2 && text.charCodeAt(pos - 2) === 0x094D) {
-      return 2;
+    var cur = pos;
+    var linkStart = -1;
+    while (cur > 0) {
+      var prev = this._prevCpIndex(text, cur);
+      var cp = text.codePointAt(prev);
+      var step = cur - prev;
+      if (!this._isDevaConjunctExtend(text, prev, cp, step)) break;
+      if (cp === 0x094D) linkStart = prev;
+      cur = prev;
     }
-    return 0;
+    return linkStart >= 0 ? pos - linkStart : 0;
+  },
+  _canMergeDevaAt: function(text, pos) {
+    return pos > 0 && pos < text.length &&
+      this._isDevaConsonant(text.codePointAt(pos)) &&
+      this._devaLinkBefore(text, pos) > 0;
+  },
+  _fallbackStepBack: function(text, j) {
+    var cp = text.codePointAt(j);
+    var step = this._cpStep(cp);
+    if (cp === 0x0A && text.codePointAt(j - 1) === 0x0D) return j - 1;
+    if (this._isClusterExtender(text, j, cp, step)) {
+      return this._prevCpIndex(text, j);
+    }
+    if (this._isDevaConsonant(cp)) {
+      var link = this._devaLinkBefore(text, j);
+      if (link > 0) return j - link;
+    }
+    return -1;
   },
   _fallbackClusterStart: function(text, i) {
     if (i <= 0) return 0;
     if (i >= text.length) return text.length;
-    var j = i;
-    if (j > 0) {
-      var low = text.charCodeAt(j);
-      if (low >= 0xDC00 && low <= 0xDFFF) j -= 1;
-    }
+    var j = this._isTrailSurrogate(text, i) ? i - 1 : i;
     while (j > 0) {
-      var cp = text.codePointAt(j);
-      var step = (cp !== undefined && cp > 0xFFFF) ? 2 : 1;
-      if (cp === 0x0A && text.charCodeAt(j - 1) === 0x0D) { j -= 1; continue; }
-      if (cp === 0x200C || cp === 0x200D || this._isCombiningMark(text, j, step)) {
-        j -= 1;
-        if (j > 0) {
-          var pc = text.charCodeAt(j);
-          if (pc >= 0xDC00 && pc <= 0xDFFF) j -= 1;
-        }
-        continue;
-      }
-      if (this._isDevaConsonant(cp)) {
-        var link = this._devaLinkBefore(text, j);
-        if (link > 0) { j -= link; continue; }
-      }
-      break;
+      var next = this._fallbackStepBack(text, j);
+      if (next < 0) break;
+      j = next;
     }
     return j;
+  },
+  _fallbackClusterEnd: function(text, i) {
+    var cp0 = text.codePointAt(i);
+    var end = i + this._cpStep(cp0);
+    if (cp0 === 0x0D && end < text.length && text.codePointAt(end) === 0x0A) {
+      return i + 2;
+    }
+    while (end < text.length) {
+      var cp = text.codePointAt(end);
+      var step = this._cpStep(cp);
+      var extendsCluster = this._isClusterExtender(text, end, cp, step) ||
+        (this._isDevaConsonant(cp) && this._devaLinkBefore(text, end) > 0);
+      if (!extendsCluster) break;
+      end += step;
+    }
+    return end;
+  },
+  _segClusterStart: function(text, segs, i) {
+    var hit = segs.containing(i);
+    if (!hit) return -1;
+    var start = hit.index;
+    while (!this._segHasGb9c && this._canMergeDevaAt(text, start)) {
+      var prev = segs.containing(start - 1);
+      if (!prev) break;
+      start = prev.index;
+    }
+    return start;
+  },
+  _segClusterEnd: function(text, segs, i) {
+    var hit = segs.containing(i);
+    if (!hit) return -1;
+    var end = hit.index + hit.segment.length;
+    while (!this._segHasGb9c && this._canMergeDevaAt(text, end)) {
+      var next = segs.containing(end);
+      if (!next) break;
+      end = next.index + next.segment.length;
+    }
+    return end;
   },
   _clusterStart: function(text, i) {
     if (i <= 0) return 0;
     if (i >= text.length) return text.length;
     var segs = this._segmentsOf(text);
     if (segs) {
-      var hit = segs.containing(i);
-      if (hit) return hit.index;
+      var start = this._segClusterStart(text, segs, i);
+      if (start >= 0) return start;
     }
     return this._fallbackClusterStart(text, i);
   },
@@ -188,28 +263,10 @@ window.fushiLyricsCaret = {
     if (i < 0 || i >= text.length) return 0;
     var segs = this._segmentsOf(text);
     if (segs) {
-      var hit = segs.containing(i);
-      if (hit) return hit.index + hit.segment.length - i;
+      var end = this._segClusterEnd(text, segs, i);
+      if (end >= 0) return end - i;
     }
-    var cp0 = text.codePointAt(i);
-    var end = i + ((cp0 !== undefined && cp0 > 0xFFFF) ? 2 : 1);
-    if (cp0 === 0x0D && end < text.length && text.charCodeAt(end) === 0x0A) {
-      return 2;
-    }
-    while (end < text.length) {
-      var cp = text.codePointAt(end);
-      var step = (cp !== undefined && cp > 0xFFFF) ? 2 : 1;
-      if (cp === 0x200C || cp === 0x200D || this._isCombiningMark(text, end, step)) {
-        end += step;
-        continue;
-      }
-      if (this._isDevaConsonant(cp) && this._devaLinkBefore(text, end) > 0) {
-        end += step;
-        continue;
-      }
-      break;
-    }
-    return end - i;
+    return this._fallbackClusterEnd(text, i) - i;
   },
   _prevIndex: function(text, i) {
     if (i <= 0) return -1;

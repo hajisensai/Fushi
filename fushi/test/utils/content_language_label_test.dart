@@ -21,6 +21,12 @@ void main() {
     expect(contentLanguageLabelOf('pt-BR'), 'Português (pt-BR)');
     expect(contentLanguageLabelOf('hi-IN'), 'हिन्दी (hi-IN)');
     expect(contentLanguageLabelOf('hi-Deva-IN'), 'हिन्दी (hi-Deva-IN)');
+    expect(contentLanguageLabelOf('mr'), 'मराठी (mr)');
+    expect(contentLanguageLabelOf('mr-IN'), 'मराठी (mr-IN)');
+    expect(contentLanguageLabelOf('ne'), 'नेपाली (ne)');
+    expect(contentLanguageLabelOf('ne-NP'), 'नेपाली (ne-NP)');
+    expect(contentLanguageLabelOf('sa'), 'संस्कृतम् (sa)');
+    expect(contentLanguageLabelOf('sa-Deva'), 'संस्कृतम् (sa-Deva)');
   });
 
   test('选择器没列的主语言按界面语言表的自称', () {

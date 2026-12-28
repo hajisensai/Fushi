@@ -165,9 +165,12 @@ const lyricsLiteral = extractLiteral(data.lyrics, 'window.fushiLyricsCaret = {')
 // Verify byte-for-byte parity of shared grapheme helpers between caret.js and
 // reader_lyrics_caret_scripts.dart.
 for (const name of [
-  '_segmentsOf:', '_isDevaConsonant:', '_isCombiningMark:',
-  '_devaLinkBefore:', '_fallbackClusterStart:', '_clusterStart:',
-  '_charLen:', '_prevIndex:',
+  '_segmentsOf:', '_initSegmenter:', '_cpStep:', '_isTrailSurrogate:',
+  '_prevCpIndex:', '_isDevaConsonant:', '_isCombiningMark:',
+  '_isClusterExtender:', '_isDevaConjunctExtend:', '_devaLinkBefore:',
+  '_canMergeDevaAt:', '_fallbackStepBack:', '_fallbackClusterStart:',
+  '_fallbackClusterEnd:', '_segClusterStart:', '_segClusterEnd:',
+  '_clusterStart:', '_charLen:', '_prevIndex:',
 ]) {
   const a0 = caretLiteral.indexOf(name);
   const b0 = lyricsLiteral.indexOf(name);
@@ -183,7 +186,36 @@ const lyricsBlock = lyricsLiteral.slice(
 );
 assertEq(caretBlock, lyricsBlock, 'shared grapheme helpers diverged between caret.js and lyrics caret');
 
-function makeCaret(useSegmenter) {
+// Simulated pre-ICU-74 Intl.Segmenter (iOS 15.1–17.3, macOS 13.4–14.3, older
+// WebView): preserves Emoji/ZWJ/flags from real Intl.Segmenter, but splits
+// Devanagari halant conjuncts at every following Devanagari consonant.
+function makePreIcu74Intl() {
+  const realSeg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const devaSplitRe = /(?=[\u0915-\u0939\u0958-\u095F])/g;
+  return {
+    Segmenter: function() {
+      this.segment = function(text) {
+        const list = [];
+        for (const seg of realSeg.segment(text)) {
+          let offset = seg.index;
+          const parts = seg.segment.split(devaSplitRe).filter(Boolean);
+          for (const part of parts) {
+            list.push({ segment: part, index: offset, input: text });
+            offset += part.length;
+          }
+        }
+        return {
+          containing(i) {
+            if (i < 0 || i >= text.length) return undefined;
+            return list.find((s) => i >= s.index && i < s.index + s.segment.length);
+          },
+        };
+      };
+    },
+  };
+}
+
+function makeCaret(mode) {
   const ranges = [];
   const document = {
     body: {},
@@ -201,7 +233,9 @@ function makeCaret(useSegmenter) {
     }),
   };
   const window = { fushiReader: {} };
-  const intlShim = useSegmenter ? Intl : {};
+  const intlShim = mode === 'icu74'
+    ? Intl
+    : (mode === 'pre-icu74' ? makePreIcu74Intl() : {});
   const nodeFilter = { SHOW_TEXT: 4 };
   const factory = new Function(
     'window', 'document', 'Intl', 'NodeFilter',
@@ -222,13 +256,17 @@ const cases = [
   ['द्वारा', ['द्वा', 'रा']],
   ['र्‍य', ['र्‍य']],
   ['क्\u200Cष', ['क्\u200C', 'ष']],
+  ['क\u094D\u093Cष', ['क\u094D\u093Cष']],
+  ['क\u094D\u0951ष', ['क\u094D\u0951ष']],
+  ['क\u094D\u200D\u093Cष', ['क\u094D\u200D\u093Cष']],
+  ['a\uDC00b', ['a', '\uDC00', 'b']],
   ['a𠀋b', ['a', '𠀋', 'b']],
+  ['\uD840\uDC0B\u0301x', ['\uD840\uDC0B\u0301', 'x']],
   ['a\r\nb', ['a', '\r\n', 'b']],
 ];
 
-for (const useSegmenter of [true, false]) {
-  const mode = useSegmenter ? 'Intl.Segmenter' : 'fallback';
-  const { caret, ranges } = makeCaret(useSegmenter);
+for (const mode of ['icu74', 'pre-icu74', 'fallback']) {
+  const { caret, ranges } = makeCaret(mode);
 
   for (const [text, wantClusters] of cases) {
     // Forward cluster scan via _charLen
@@ -263,6 +301,22 @@ for (const useSegmenter of [true, false]) {
         );
       }
     }
+  }
+
+  // Pre-ICU-74 mode must keep Emoji/flag clusters intact from Intl.Segmenter
+  // while still detecting lack of native GB9c.
+  if (mode === 'pre-icu74') {
+    assertEq(caret._segHasGb9c, false, 'pre-icu74 must detect missing GB9c');
+    const emoji = '🇮🇳👨‍👩‍👧';
+    const eFwd = [];
+    for (let i = 0; i < emoji.length;) {
+      const len = caret._charLen(emoji, i);
+      eFwd.push(emoji.slice(i, i + len));
+      i += len;
+    }
+    assertEq(eFwd, ['🇮🇳', '👨‍👩‍👧'], 'pre-icu74 preserves Emoji/flag clusters');
+  } else if (mode === 'icu74') {
+    assertEq(caret._segHasGb9c, true, 'icu74 must detect native GB9c');
   }
 
   // _nextStop / _prevStop step whole aksharas and skip spaces; _charRect frames the full cluster.

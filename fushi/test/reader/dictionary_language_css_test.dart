@@ -200,7 +200,7 @@ void main() {
       }
     });
 
-    test('印地语（hi）：五平台 :lang(hi)、词典级规则、零正字距与 .expression 行高防裁切', () {
+    test('印地语（hi）：五平台 :lang(hi)、词典级规则与零正字距（不重复发射 .expression 行高）', () {
       const Map<TargetPlatform, String> expectedHead = <TargetPlatform, String>{
         TargetPlatform.windows: '"Nirmala UI"',
         TargetPlatform.macOS: '"Kohinoor Devanagari"',
@@ -248,10 +248,9 @@ void main() {
           contains('letter-spacing: normal !important;'),
           reason: '${entry.key} :lang(hi) must keep shirorekha unbroken',
         );
-        expect(
-          css,
-          contains('.expression:lang(hi) { line-height: 1.6 !important; }'),
-        );
+        // `.expression:lang(hi)` 行高防裁切由 popup.css 独占（并经 generate-content-css
+        // 重根进扩展），dictionaryLanguageFontCss 不再重复输出。
+        expect(css, isNot(contains('.expression:lang(hi)')));
         expectRuleOrder(
           css,
           '[data-dictionary="wty-ja-hi-gloss"]',

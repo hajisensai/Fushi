@@ -63,6 +63,9 @@ const Map<String, String> _kBaseLanguageNativeNames = <String, String>{
   'en': 'English',
   'pt': 'Português',
   'hi': 'हिन्दी',
+  'mr': 'मराठी',
+  'ne': 'नेपाली',
+  'sa': 'संस्कृतम्',
 };
 
 /// `zh-*` 的自称：带 `Hans` / `Hant` 文字子标签时用简体 / 繁體，否则「中文」

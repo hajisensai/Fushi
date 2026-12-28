@@ -155,12 +155,6 @@ String dictionaryLanguageFontCss({
     out.writeln(
       ':lang($tag) { font-family: $chain !important;${scriptExtraCss(tag)} }',
     );
-    if (isDevanagariLanguageTag(tag)) {
-      // 天城文元音附标（ी/ै/र्/ँ 等）上伸超出 M3E/Apple 词头 1.2 的行盒，在
-      // .expression-scroll 的 overflow-y:hidden 下顶部会被切掉；提到 1.6 保住
-      // 完整字形（CJK/西文词头不受影响）。
-      out.writeln('.expression:lang($tag) { line-height: 1.6 !important; }');
-    }
   }
 
   return out.toString();

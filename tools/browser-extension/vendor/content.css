@@ -238,7 +238,10 @@
     letter-spacing: normal !important;
 }
 
-.expression:lang(hi) {
+/* Scoped under `html` so generate-content-css.mjs re-roots it to
+   `:where(#entries-container) .expression:lang(hi)` in content.css instead of
+   leaking a global `!important` rule onto <all_urls> host pages. */
+:where(#entries-container) .expression:lang(hi) {
     line-height: 1.6 !important;
 }
 
