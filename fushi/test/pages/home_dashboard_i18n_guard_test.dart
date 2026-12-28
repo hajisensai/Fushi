@@ -1,7 +1,8 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
 import '../../tool/i18n_source.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-2966 守卫：首页（dashboard + 展示件 + 更新横幅）用到的每个 i18n key，
 /// 在每种非英文语言里都必须有真译文，不能是英文原值占位。
@@ -52,11 +53,20 @@ const List<String> _sources = <String>[
 void main() {
   test('BUG-2966：首页可见文案在全部语言都有译文（不是英文占位）', () {
     final Set<String> keys = <String>{};
-    final RegExp use = RegExp(r'\bt\.([a-z][a-z0-9_]*)');
     for (final String path in _sources) {
-      final String src = File(path).readAsStringSync();
-      for (final RegExpMatch m in use.allMatches(src)) {
-        keys.add(m.group(1)!);
+      final CompilationUnit unit = DartSource.file(path).unit;
+      for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(unit)) {
+        final AstNode? parent = id.parent;
+        final bool translation = switch (parent) {
+          PrefixedIdentifier() =>
+            parent.prefix.name == 't' && parent.identifier == id,
+          MethodInvocation() =>
+            parent.target?.toSource() == 't' && parent.methodName == id,
+          PropertyAccess() =>
+            parent.target?.toSource() == 't' && parent.propertyName == id,
+          _ => false,
+        };
+        if (translation) keys.add(id.name);
       }
     }
     expect(keys, contains('stat_goal_set'), reason: '扫描面失效');

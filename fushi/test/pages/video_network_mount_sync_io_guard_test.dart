@@ -10,14 +10,27 @@
 // 名单里剩下的同步调用只碰 app 自有临时目录（截图 / 缓冲副本 / 抽轨载荷），不在
 // 守卫范围内——它们所在的文件按方法守，不按整文件守。
 
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
-final RegExp _syncFileApi = RegExp(
-  r'\b(existsSync|statSync|lengthSync|listSync|lastModifiedSync|'
-  r'readAsBytesSync|readAsStringSync|readAsLinesSync|openSync)\(',
-);
+import '../helpers/dart_decl_ast.dart';
+
+const Set<String> _syncFileApi = <String>{
+  'existsSync',
+  'statSync',
+  'lengthSync',
+  'listSync',
+  'lastModifiedSync',
+  'readAsBytesSync',
+  'readAsStringSync',
+  'readAsLinesSync',
+  'openSync',
+};
+
+List<String> _syncCalls(AstNode scope) => <String>[
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(scope))
+    if (_syncFileApi.contains(call.methodName.name)) call.toSource(),
+];
 
 /// 整个文件都不许出现同步文件调用。
 const List<String> _wholeFiles = <String>[
@@ -42,75 +55,50 @@ const List<String> _wholeFiles = <String>[
 const List<(String, String)> _methods = <(String, String)>[
   (
     'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
-    'Future<void> _restoreSecondarySubtitle(',
+    '_restoreSecondarySubtitle',
   ),
   (
     'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
-    'Future<void> _restoreRemoteSecondarySubtitle(',
+    '_restoreRemoteSecondarySubtitle',
   ),
   (
     'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
-    'Future<String?> _currentExternalSubtitlePath(',
+    '_currentExternalSubtitlePath',
   ),
   (
     'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
-    'Future<void> _alignSubtitleToEmbeddedTracks(',
+    '_alignSubtitleToEmbeddedTracks',
   ),
   (
     'lib/src/pages/implementations/video_fushi/advanced_mining.part.dart',
-    'Future<AdvancedMiningSections> _buildAdvancedMiningSectionsImpl(',
+    '_buildAdvancedMiningSectionsImpl',
   ),
-  ('lib/src/pages/implementations/home_video_page.dart', 'Widget _buildCover('),
+  ('lib/src/pages/implementations/home_video_page.dart', '_buildCover'),
   (
     'lib/src/pages/implementations/home_video_page.dart',
-    'Widget _buildCollectionCover(',
+    '_buildCollectionCover',
   ),
   (
     'lib/src/pages/implementations/home_video_page.dart',
-    'ImageProvider? _remoteCoverProvider(',
+    '_remoteCoverProvider',
   ),
   (
     'lib/src/media/video/subtitle/app_video_subtitle_service.dart',
-    'Future<void> _collectEpisodes(',
+    '_collectEpisodes',
   ),
 ];
-
-/// 从 [signature] 起到下一个同缩进（两格）成员 / 文档注释为止的方法正文。
-String _methodBody(String source, String signature) {
-  final int start = source.indexOf(signature);
-  expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
-  final RegExp nextMember = RegExp(r'\n  (?:///|@override|[A-Za-z_])');
-  final RegExpMatch? next = nextMember.firstMatch(
-    source.substring(start + signature.length),
-  );
-  final int end = next == null
-      ? source.length
-      : start + signature.length + next.start;
-  return source.substring(start, end);
-}
 
 void main() {
   for (final String path in _wholeFiles) {
     test('BUG-3756：$path 不许同步文件调用', () {
-      final String source = File(path).readAsStringSync();
-      final List<String> hits = <String>[
-        for (final RegExpMatch m in _syncFileApi.allMatches(source))
-          source.substring(
-            source.lastIndexOf('\n', m.start) + 1,
-            source.indexOf('\n', m.end),
-          ),
-      ];
+      final List<String> hits = _syncCalls(DartSource.file(path).unit);
       expect(hits, isEmpty, reason: '网络盘上一次同步 stat 就能冻结 UI isolate');
     });
   }
 
-  for (final (String path, String signature) in _methods) {
-    test('BUG-3756：$path › $signature 不许同步文件调用', () {
-      final String body = _methodBody(File(path).readAsStringSync(), signature);
-      expect(
-        _syncFileApi.allMatches(body).map((RegExpMatch m) => m[0]).toList(),
-        isEmpty,
-      );
+  for (final (String path, String method) in _methods) {
+    test('BUG-3756：$path › $method 不许同步文件调用', () {
+      expect(_syncCalls(DartSource.file(path).body(method)), isEmpty);
     });
   }
 }
