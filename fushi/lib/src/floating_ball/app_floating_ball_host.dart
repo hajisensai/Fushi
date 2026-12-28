@@ -61,7 +61,7 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/ocr/google_lens_screen_ocr.dart';
 import 'package:fushi/src/ocr/local_screen_ocr.dart';
 import 'package:fushi/src/ocr/system_ocr_error_text.dart'
-    show systemOcrLanguageUnavailableMessage;
+    show systemOcrLanguageErrorMessage;
 import 'package:fushi/src/ocr/screen_ocr_engine.dart';
 import 'package:fushi/src/ocr/screen_ocr_language.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
@@ -1212,13 +1212,14 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       );
       if (result.isEmpty) message = t.floating_ball_ocr_empty;
     } on SystemOcrUnavailableException catch (error) {
-      message = switch (error.reason) {
-        kSystemOcrLanguageUnavailableReason =>
-          systemOcrLanguageUnavailableMessage(language),
-        // 本机 OCR 模型还没下载（设置里下载）。
-        kSystemOcrModelUnavailableReason => t.floating_ball_ocr_model_missing,
-        _ => t.floating_ball_ocr_failed,
-      };
+      message =
+          systemOcrLanguageErrorMessage(error.reason, language) ??
+          switch (error.reason) {
+            // 本机 OCR 模型还没下载（设置里下载）。
+            kSystemOcrModelUnavailableReason =>
+              t.floating_ball_ocr_model_missing,
+            _ => t.floating_ball_ocr_failed,
+          };
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       message = t.floating_ball_ocr_failed;
@@ -1357,12 +1358,13 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     } on SystemOcrUnavailableException catch (error) {
       if (fallback) return const <String, Object?>{'unavailable': true};
       return <String, Object?>{
-        'message': switch (error.reason) {
-          kSystemOcrModelUnavailableReason => t.floating_ball_ocr_model_missing,
-          kSystemOcrLanguageUnavailableReason =>
-            systemOcrLanguageUnavailableMessage(_ocrLanguage),
-          _ => t.floating_ball_ocr_failed,
-        },
+        'message':
+            systemOcrLanguageErrorMessage(error.reason, _ocrLanguage) ??
+            switch (error.reason) {
+              kSystemOcrModelUnavailableReason =>
+                t.floating_ball_ocr_model_missing,
+              _ => t.floating_ball_ocr_failed,
+            },
       };
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
@@ -1949,11 +1951,15 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         language: _ocrLanguage,
       );
     } on SystemOcrUnavailableException catch (error) {
+      final String? languageMessage = systemOcrLanguageErrorMessage(
+        error.reason,
+        _ocrLanguage,
+      );
       if (error.reason == kSystemOcrModelUnavailableReason) {
         // 不只提示「没就绪」：直接带用户去把模型配好（BUG-2906）。
         pendingSystemOcrSetup.value = true;
-      } else if (error.reason == kSystemOcrLanguageUnavailableReason) {
-        _toast(systemOcrLanguageUnavailableMessage(_ocrLanguage));
+      } else if (languageMessage != null) {
+        _toast(languageMessage);
       } else {
         await _offerVisualSearch(t.floating_ball_ocr_failed, bytes);
       }

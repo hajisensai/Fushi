@@ -21,8 +21,6 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
@@ -116,6 +114,11 @@ const String kSystemOcrModelUnavailableReason = 'model_unavailable';
 /// [SystemOcrUnavailableException.reason]：系统没装这门语言的识别器（Windows OCR
 /// 按语言随语言包安装，没装日语就识别不了日文）。用户要去系统设置里装语言。
 const String kSystemOcrLanguageUnavailableReason = 'language_unavailable';
+
+/// [SystemOcrUnavailableException.reason]：当前操作系统版本的系统 OCR 不支持这门语言
+/// （例如 Apple Vision 在旧版 macOS / iOS 上不支持印地语或梵语）。没有可安装的
+/// Windows 语言包，也不能经 Play 服务下载——应提示切换 OCR 引擎或升级系统。
+const String kSystemOcrLanguageUnsupportedReason = 'language_unsupported';
 
 /// 系统 OCR 不可用时的原因（直接抛给上层做人话提示）。
 class SystemOcrUnavailableException implements Exception {
@@ -449,16 +452,6 @@ class MethodChannelSystemOcr
       // 或本机压根没有 GMS）不是「这张图识别失败」：调用方据此该提示等待或换引擎，
       // 而不是让用户去怀疑图片。原生侧用 MODEL_UNAVAILABLE 把它单独标出来。
       if (error.code == 'MODEL_UNAVAILABLE') {
-        // Apple Vision 没有可经 Google Play 服务下载的独立模型，原生侧报
-        // MODEL_UNAVAILABLE 仅表示当前系统版本的 Vision 不支持所选语言（例如
-        // macOS < 15 / iOS < 18 的印地语或尼泊尔语 / 梵语）；归到语言不可用，
-        // 避免误弹 Android 的 Play 服务配置窗或提示「本机 ONNX 模型未下载」。
-        if (defaultTargetPlatform == TargetPlatform.iOS ||
-            defaultTargetPlatform == TargetPlatform.macOS) {
-          throw const SystemOcrUnavailableException(
-            kSystemOcrLanguageUnavailableReason,
-          );
-        }
         throw const SystemOcrUnavailableException(
           kSystemOcrModelUnavailableReason,
         );
@@ -467,6 +460,12 @@ class MethodChannelSystemOcr
       if (error.code == 'LANGUAGE_UNAVAILABLE') {
         throw const SystemOcrUnavailableException(
           kSystemOcrLanguageUnavailableReason,
+        );
+      }
+      // Apple Vision：当前系统版本的系统识别不支持该语言（无语言包可装）。
+      if (error.code == 'LANGUAGE_UNSUPPORTED') {
+        throw const SystemOcrUnavailableException(
+          kSystemOcrLanguageUnsupportedReason,
         );
       }
       rethrow;

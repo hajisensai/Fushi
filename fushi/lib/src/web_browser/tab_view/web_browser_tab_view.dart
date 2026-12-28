@@ -25,7 +25,7 @@ import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi/src/ocr/system_ocr_error_text.dart'
-    show systemOcrLanguageUnavailableMessage;
+    show systemOcrLanguageErrorMessage;
 import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart'
     show showSystemOcrSetupDialog;
 import 'package:fushi/src/pages/implementations/popup_body_static_layer.dart';
@@ -1144,9 +1144,9 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
         }
       } else {
         FushiToast.show(
-          msg: error.reason == kSystemOcrLanguageUnavailableReason
-              ? systemOcrLanguageUnavailableMessage(language)
-              : t.floating_ball_ocr_failed,
+          msg:
+              systemOcrLanguageErrorMessage(error.reason, language) ??
+              t.floating_ball_ocr_failed,
           severity: ToastSeverity.error,
         );
       }

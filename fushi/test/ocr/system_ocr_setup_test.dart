@@ -297,13 +297,15 @@ void main() {
         ]) {
           debugDefaultTargetPlatformOverride = apple;
           try {
+            // MODEL_UNAVAILABLE maps directly to model_unavailable regardless of
+            // platform (no defaultTargetPlatform remapping band-aid).
             await expectLater(
               ocr.recognize(Uint8List(4), language: 'hi'),
               throwsA(
                 isA<SystemOcrUnavailableException>().having(
                   (SystemOcrUnavailableException e) => e.reason,
                   'reason',
-                  kSystemOcrLanguageUnavailableReason,
+                  kSystemOcrModelUnavailableReason,
                 ),
               ),
             );
@@ -314,24 +316,87 @@ void main() {
       },
     );
 
-    test('systemOcrLanguageUnavailableMessage 统一归一化语言并给出引导文案', () {
+    test(
+      'recognize 报 LANGUAGE_UNSUPPORTED / LANGUAGE_UNAVAILABLE 按原生码精确区分',
+      () async {
+        const MethodChannel channel = MethodChannel(
+          'app.fushi.test/system_ocr_lang_codes',
+        );
+        String codeToThrow = 'LANGUAGE_UNSUPPORTED';
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall call) async {
+              throw PlatformException(code: codeToThrow);
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(channel, null);
+        });
+        const MethodChannelSystemOcr ocr = MethodChannelSystemOcr(
+          channel: channel,
+        );
+        await expectLater(
+          ocr.recognize(Uint8List(4), language: 'hi'),
+          throwsA(
+            isA<SystemOcrUnavailableException>().having(
+              (SystemOcrUnavailableException e) => e.reason,
+              'reason',
+              kSystemOcrLanguageUnsupportedReason,
+            ),
+          ),
+        );
+        codeToThrow = 'LANGUAGE_UNAVAILABLE';
+        await expectLater(
+          ocr.recognize(Uint8List(4), language: 'hi'),
+          throwsA(
+            isA<SystemOcrUnavailableException>().having(
+              (SystemOcrUnavailableException e) => e.reason,
+              'reason',
+              kSystemOcrLanguageUnavailableReason,
+            ),
+          ),
+        );
+      },
+    );
+
+    test('Windows 缺语言包与 Apple 不支持语言给出平台准确文案（不串用 Windows 提示）', () {
+      LocaleSettings.setLocale(AppLocale.en);
+      final String hiLabel = contentLanguageLabelOf('hi');
+      final String jaLabel = contentLanguageLabelOf('ja');
+
+      final String winHi = systemOcrLanguageUnavailableMessage(' hi ');
+      expect(winHi, contains('Windows'));
+      expect(winHi, contains('Settings › Time & language › Language & region'));
+      expect(winHi, contains(hiLabel));
+      expect(systemOcrLanguageUnavailableMessage(''), contains(jaLabel));
+      expect(systemOcrLanguageUnavailableMessage(null), contains(jaLabel));
+
+      final String appleHi = systemOcrLanguageUnsupportedMessage(' hi ');
+      expect(appleHi, isNot(contains('Windows')));
+      expect(appleHi, contains('OS version'));
+      expect(appleHi, contains('Switch OCR engine'));
+      expect(appleHi, contains(hiLabel));
+      final String appleFallback = systemOcrLanguageUnsupportedMessage('');
+      expect(appleFallback, isNot(contains('Windows')));
+      expect(appleFallback, contains(jaLabel));
+      expect(systemOcrLanguageUnsupportedMessage(null), contains(jaLabel));
+
       expect(
-        systemOcrLanguageUnavailableMessage(' hi '),
-        t.floating_ball_ocr_language_pack_missing(
-          language: contentLanguageLabelOf('hi'),
+        systemOcrLanguageErrorMessage(
+          kSystemOcrLanguageUnavailableReason,
+          'hi',
         ),
+        winHi,
       );
       expect(
-        systemOcrLanguageUnavailableMessage(''),
-        t.floating_ball_ocr_language_pack_missing(
-          language: contentLanguageLabelOf('ja'),
+        systemOcrLanguageErrorMessage(
+          kSystemOcrLanguageUnsupportedReason,
+          'hi',
         ),
+        appleHi,
       );
       expect(
-        systemOcrLanguageUnavailableMessage(null),
-        t.floating_ball_ocr_language_pack_missing(
-          language: contentLanguageLabelOf('ja'),
-        ),
+        systemOcrLanguageErrorMessage(kSystemOcrModelUnavailableReason, 'hi'),
+        isNull,
       );
     });
   });

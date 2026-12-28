@@ -22,19 +22,37 @@ const Set<String> _kNonSpecificOcrLanguageSubtags = <String>{
 final RegExp _kBcp47OcrLanguageTag = RegExp(
   r'^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{1,8})*$',
 );
+final RegExp _kAsciiScriptSubtag = RegExp(r'^[a-zA-Z]{4}$');
+final RegExp _kAsciiRegionSubtag = RegExp(r'^[a-zA-Z]{2}$');
 
-/// 规范化一个可用于 OCR 引擎 / 缓存签名的 BCP-47 语言标签；空白、非语言占位值
+/// 规范化一个可用于系统 OCR 识别器选择的 BCP-47 语言标签（RFC 5646 规范大小写：
+/// 主标签小写、4 字母文字子标签首字母大写、2 字母地区子标签大写）；空白、非语言占位值
 /// （`und`/`mul`/`zxx`/`mis`/`all`/`multi` 等）或含非法字符的值返回 null。
 String? usableOcrLanguageTag(String? raw) {
   final String normalized = raw?.trim().replaceAll('_', '-') ?? '';
   if (normalized.isEmpty || !_kBcp47OcrLanguageTag.hasMatch(normalized)) {
     return null;
   }
-  final int sep = normalized.indexOf('-');
-  final String primary = (sep < 0 ? normalized : normalized.substring(0, sep))
-      .toLowerCase();
+  final List<String> parts = normalized.split('-');
+  final String? firstPart = parts.firstOrNull;
+  if (firstPart == null) return null;
+  final String primary = firstPart.toLowerCase();
   if (_kNonSpecificOcrLanguageSubtags.contains(primary)) return null;
-  return sep < 0 ? primary : '$primary${normalized.substring(sep)}';
+  if (parts.length == 1) return primary;
+  final List<String> canonical = <String>[primary];
+  for (final String sub in parts.skip(1)) {
+    if (sub.length == 4 && _kAsciiScriptSubtag.hasMatch(sub)) {
+      canonical.add(
+        '${sub.substring(0, 1).toUpperCase()}'
+        '${sub.substring(1).toLowerCase()}',
+      );
+    } else if (sub.length == 2 && _kAsciiRegionSubtag.hasMatch(sub)) {
+      canonical.add(sub.toUpperCase());
+    } else {
+      canonical.add(sub.toLowerCase());
+    }
+  }
+  return canonical.join('-');
 }
 
 /// [defaultContentLanguage] 为空（含只有空白或非具体语言占位值）时回落

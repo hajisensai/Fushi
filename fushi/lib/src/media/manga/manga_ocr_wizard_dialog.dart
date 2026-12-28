@@ -77,6 +77,7 @@ class MangaOcrWizardDialog extends ConsumerStatefulWidget {
     this.onlyMissing = true,
     this.launchInBackground = false,
     this.resolveEngines,
+    this.openOcrSettingsOverride,
     super.key,
   }) : assert(
          initialFolderStatus != null ||
@@ -124,6 +125,9 @@ class MangaOcrWizardDialog extends ConsumerStatefulWidget {
   /// 刚配好的路径不重新装配就探不到。null（测试直连 engines）= 只重探不重装。
   final MangaOcrWizardEngines Function(BuildContext context)? resolveEngines;
 
+  /// 打开「OCR 设置」的注入口（测试用）；null = 走真实 [MangaOcrSettingsPage.push]。
+  final Future<void> Function(BuildContext context)? openOcrSettingsOverride;
+
   @override
   ConsumerState<MangaOcrWizardDialog> createState() =>
       _MangaOcrWizardDialogState();
@@ -150,10 +154,32 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
   /// [MangaOcrWizardDialog.resolveEngines] 换成新装配。
   late MangaOcrWizardEngines _engines = widget.engines;
 
-  /// 识别语言（主子标签，Google Lens 与系统 OCR 共用）。初值来自偏好。
-  late String _lensLanguage = normalizeLensLanguage(
-    _engines.initialLensLanguage,
-  );
+  static String _initialSelectedLensLanguage(MangaOcrWizardEngines engines) {
+    final String? explicit = engines.initialExplicitLensLanguage;
+    if (explicit != null) {
+      final String trimmed = explicit.trim();
+      return trimmed.isEmpty ? '' : normalizeLensLanguage(trimmed);
+    }
+    final String? initial = engines.initialLensLanguage;
+    if (initial == null || initial.trim().isEmpty) return '';
+    return normalizeLensLanguage(initial);
+  }
+
+  /// 识别语言下拉选中值（Google Lens 与系统 OCR 共用）：`''` = 自动（跟随书籍 / 默认语言），
+  /// 否则为主子标签（`ja`/`en`/`hi`…）。
+  late String _lensLanguage = _initialSelectedLensLanguage(_engines);
+
+  /// 本次任务实际使用的识别语言：下拉选了具体语言就用它；选「自动」时回落到
+  /// 书籍 / 默认语言解析值（[MangaOcrWizardEngines.autoLensLanguage]，退回
+  /// [MangaOcrWizardEngines.initialLensLanguage] → `ja`）。
+  String get _effectiveLensLanguage {
+    if (_lensLanguage.isNotEmpty) return _lensLanguage;
+    final String auto = _engines.autoLensLanguage?.trim() ?? '';
+    if (auto.isNotEmpty) return auto;
+    final String resolved = _engines.initialLensLanguage?.trim() ?? '';
+    return resolved.isNotEmpty ? resolved : normalizeLensLanguage(null);
+  }
+
   String? _imageDir;
   MangaOcrFolderStatus? _folderStatus;
 
@@ -344,7 +370,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
         engine: _engine,
         engines: _engines,
         imageDirPath: dir,
-        lensLanguage: _lensLanguage,
+        lensLanguage: _effectiveLensLanguage,
         startPage: widget.startPage,
         onlyMissing: widget.onlyMissing,
         volumeTitle: _title,
@@ -446,7 +472,9 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
       onError: (Object error) {
         _onOcrError(_runErrorMessage(error));
         if (mounted && isSystemOcrModelUnavailableFailure(_engine, error)) {
-          unawaited(showSystemOcrSetupDialog(context, language: _lensLanguage));
+          unawaited(
+            showSystemOcrSetupDialog(context, language: _effectiveLensLanguage),
+          );
         }
       },
     );
@@ -499,7 +527,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     if (error is MokuroRunnerException) {
       ErrorLogService.instance.log('MangaOcrWizard.externalMokuro', error);
     }
-    return mangaOcrRunErrorMessage(error, language: _lensLanguage);
+    return mangaOcrRunErrorMessage(error, language: _effectiveLensLanguage);
   }
 
   Future<void> _onOcrFinished(MangaOcrBackgroundEvent event) async {
@@ -927,22 +955,36 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     ];
   }
 
-  /// 识别语言下拉（Google Lens 与系统 OCR 共用）。选项存主子标签，显示语言自称名（无需翻译）。
+  /// 识别语言下拉（Google Lens 与系统 OCR 共用）。`''` = 自动（跟随书籍 / 默认语言）；
+  /// 其余选项存主子标签，显示语言自称名（无需翻译）。
   Widget _ocrLanguageSelector(bool busy) {
     final List<DropdownMenuItem<String>> items = <DropdownMenuItem<String>>[
+      DropdownMenuItem<String>(
+        value: '',
+        child: Text(
+          t.manga_ocr_lens_language_auto,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
       for (final (String tag, String label) in kGoogleLensLanguageOptions)
-        DropdownMenuItem<String>(value: tag, child: Text(label)),
+        DropdownMenuItem<String>(
+          value: tag,
+          child: Text(label, overflow: TextOverflow.ellipsis),
+        ),
       // 偏好里存了列表外的语言（未来扩充/手改）时保留原值，避免选中项失效。
-      if (!kGoogleLensLanguageOptions.any(
-        ((String, String) option) => option.$1 == _lensLanguage,
-      ))
+      if (_lensLanguage.isNotEmpty &&
+          !kGoogleLensLanguageOptions.any(
+            ((String, String) option) => option.$1 == _lensLanguage,
+          ))
         DropdownMenuItem<String>(
           value: _lensLanguage,
-          child: Text(_lensLanguage),
+          child: Text(_lensLanguage, overflow: TextOverflow.ellipsis),
         ),
     ];
     return FushiDropdownButtonFormField<String>(
+      key: ValueKey<String>('manga_ocr_wizard_language_$_lensLanguage'),
       initialValue: _lensLanguage,
+      isExpanded: true,
       items: items,
       onChanged: busy
           ? null
@@ -972,11 +1014,19 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
   }
 
   Future<void> _openOcrSettings() async {
-    await MangaOcrSettingsPage.push(context);
+    final Future<void> Function(BuildContext context) openSettings =
+        widget.openOcrSettingsOverride ?? MangaOcrSettingsPage.push;
+    await openSettings(context);
     if (!mounted) return;
     final MangaOcrWizardEngines Function(BuildContext)? resolve =
         widget.resolveEngines;
-    if (resolve != null) _engines = resolve(context);
+    if (resolve != null) {
+      final MangaOcrWizardEngines refreshed = resolve(context);
+      setState(() {
+        _engines = refreshed;
+        _lensLanguage = _initialSelectedLensLanguage(refreshed);
+      });
+    }
     await _refreshEngines();
   }
 

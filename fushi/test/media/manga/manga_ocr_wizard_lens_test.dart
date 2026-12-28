@@ -270,4 +270,113 @@ void main() {
       expect(system.lastLanguage, 'hi');
     },
   );
+
+  testWidgets(
+    'wizard allows resetting recognition language to Auto and refreshes after OCR settings',
+    (WidgetTester tester) async {
+      final _FakeSystemOcrRunner system = _FakeSystemOcrRunner();
+      String explicitPref = 'en';
+      String effectiveBookLang = 'hi-IN';
+      String? poppedResult;
+
+      MangaOcrWizardEngines buildEngines() => MangaOcrWizardEngines(
+        service: _UnavailableLocalService(),
+        systemOcrRunner: system,
+        initialEnginePreference: 'system_ocr',
+        initialLensLanguage: explicitPref.isNotEmpty
+            ? explicitPref
+            : effectiveBookLang,
+        initialExplicitLensLanguage: explicitPref,
+        autoLensLanguage: effectiveBookLang,
+        lensLanguageSetter: (String value) {
+          explicitPref = value;
+        },
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: TranslationProvider(
+            child: MaterialApp(
+              home: Scaffold(
+                body: Builder(
+                  builder: (BuildContext context) => ElevatedButton(
+                    onPressed: () async {
+                      poppedResult = await showDialog<String>(
+                        context: context,
+                        builder: (_) => MangaOcrWizardDialog(
+                          engines: buildEngines(),
+                          db: db,
+                          initialImageDir: imageDir.path,
+                          initialFolderStatus: checkOcrFolder(imageDir.path),
+                          resolveEngines: (_) => buildEngines(),
+                          openOcrSettingsOverride: (_) async {
+                            // Simulate user switching OCR language to Hindi in Settings.
+                            explicitPref = 'hi';
+                          },
+                          importOverride:
+                              ({
+                                required String path,
+                                required bool external,
+                                String? title,
+                              }) async => 'book-auto',
+                        ),
+                      );
+                    },
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      // Initially reflects explicit 'en' ('English').
+      expect(find.text('English'), findsOneWidget);
+
+      // Opening OCR settings and changing pref to 'hi' refreshes the wizard dropdown.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('manga_ocr_wizard_settings')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('हिन्दी'), findsOneWidget);
+
+      // User can reset back to Auto (clears explicit pref, runs using book's 'hi-IN').
+      final Finder languageDropdown = find.byType(
+        FushiDropdownButtonFormField<String>,
+      );
+      await tester.ensureVisible(languageDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(languageDropdown);
+      await tester.pumpAndSettle();
+      final Finder autoItem = find.text(t.manga_ocr_lens_language_auto);
+      await tester.scrollUntilVisible(
+        autoItem,
+        -200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(autoItem.last);
+      await tester.pumpAndSettle();
+      expect(explicitPref, '');
+
+      await tester.tap(
+        find.widgetWithText(FilledButton, t.manga_ocr_wizard_run),
+      );
+      await tester.pump();
+      await pumpRealUntil(
+        tester,
+        () => poppedResult != null,
+        what: 'wizard completes Auto Hindi system OCR and pops',
+      );
+      await tester.pumpAndSettle();
+
+      expect(poppedResult, 'book-auto');
+      expect(system.requests, 1);
+      // Effective language follows book/default language (hi-IN) when Auto is selected.
+      expect(system.lastLanguage, 'hi-IN');
+    },
+  );
 }

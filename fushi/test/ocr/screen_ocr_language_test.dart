@@ -40,10 +40,14 @@ void main() {
       }
     });
 
-    test('normalizes primary subtag casing and underscores', () {
+    test('normalizes BCP-47 subtag casing and underscores canonically', () {
       expect(usableOcrLanguageTag('HI'), 'hi');
       expect(usableOcrLanguageTag(' hi_IN '), 'hi-IN');
+      expect(usableOcrLanguageTag('hi-in'), 'hi-IN');
       expect(usableOcrLanguageTag('ZH-Hans'), 'zh-Hans');
+      expect(usableOcrLanguageTag('zh_hans'), 'zh-Hans');
+      expect(usableOcrLanguageTag('zh-hant-tw'), 'zh-Hant-TW');
+      expect(usableOcrLanguageTag('ja_jp'), 'ja-JP');
     });
   });
 

@@ -799,6 +799,7 @@ bool isSuspectMangaOcrText(String text, {String? language}) {
     }
   }
   final String lang = (language ?? '')
+      .trim()
       .split(RegExp('[-_]'))
       .first
       .toLowerCase();

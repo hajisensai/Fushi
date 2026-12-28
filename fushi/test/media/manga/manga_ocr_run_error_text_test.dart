@@ -10,6 +10,8 @@ import 'package:fushi/src/utils/components/content_language_picker.dart'
 /// 整卷 OCR 失败文案只有一份映射：向导与阅读器的后台任务都按 code 出本地化句子，
 /// 不把 `MangaOcrRemoteException(no_host)` 这种 toString 给用户看。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('远程失败按 code 映射成本地化句子', () {
     expect(
       mangaOcrRunErrorMessage(const MangaOcrRemoteException('no_host')),
@@ -44,28 +46,39 @@ void main() {
     );
   });
 
-  test('系统 OCR 缺语言包（Windows LANGUAGE_UNAVAILABLE）给本地化安装引导', () {
-    expect(
-      mangaOcrRunErrorMessage(
-        const SystemOcrUnavailableException(
-          kSystemOcrLanguageUnavailableReason,
-        ),
-        language: 'hi',
-      ),
-      t.floating_ball_ocr_language_pack_missing(
-        language: contentLanguageLabelOf('hi'),
-      ),
+  test('系统 OCR 缺语言包（Windows LANGUAGE_UNAVAILABLE）给 Windows 安装引导', () {
+    LocaleSettings.setLocale(AppLocale.en);
+    final String hiMsg = mangaOcrRunErrorMessage(
+      const SystemOcrUnavailableException(kSystemOcrLanguageUnavailableReason),
+      language: 'hi',
     );
-    expect(
-      mangaOcrRunErrorMessage(
-        const SystemOcrUnavailableException(
-          kSystemOcrLanguageUnavailableReason,
-        ),
-      ),
-      t.floating_ball_ocr_language_pack_missing(
-        language: contentLanguageLabelOf('ja'),
-      ),
+    expect(hiMsg, contains('Windows'));
+    expect(hiMsg, contains('Settings › Time & language › Language & region'));
+    expect(hiMsg, contains(contentLanguageLabelOf('hi')));
+
+    final String fallbackMsg = mangaOcrRunErrorMessage(
+      const SystemOcrUnavailableException(kSystemOcrLanguageUnavailableReason),
     );
+    expect(fallbackMsg, contains('Windows'));
+    expect(fallbackMsg, contains(contentLanguageLabelOf('ja')));
+  });
+
+  test('系统 OCR 不支持该语言（Apple LANGUAGE_UNSUPPORTED）不提及 Windows', () {
+    LocaleSettings.setLocale(AppLocale.en);
+    final String hiMsg = mangaOcrRunErrorMessage(
+      const SystemOcrUnavailableException(kSystemOcrLanguageUnsupportedReason),
+      language: 'hi',
+    );
+    expect(hiMsg, isNot(contains('Windows')));
+    expect(hiMsg, contains('OS version'));
+    expect(hiMsg, contains('Switch OCR engine'));
+    expect(hiMsg, contains(contentLanguageLabelOf('hi')));
+
+    final String fallbackMsg = mangaOcrRunErrorMessage(
+      const SystemOcrUnavailableException(kSystemOcrLanguageUnsupportedReason),
+    );
+    expect(fallbackMsg, isNot(contains('Windows')));
+    expect(fallbackMsg, contains(contentLanguageLabelOf('ja')));
   });
 
   test('系统 OCR 模型未就绪映射为本地化提示（不泄漏原始异常）', () {

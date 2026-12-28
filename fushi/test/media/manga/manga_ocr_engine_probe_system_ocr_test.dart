@@ -6,6 +6,7 @@
 // `isUsable(systemOcr)` 恒真，显式选了它的阅读器 / 作品页 / 下载钩子任务不经可用
 // 性校验，没有原生侧的平台（Windows / Linux）会直接排一个必失败的任务。
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
@@ -56,12 +57,21 @@ class _FakeOcrService implements MangaOcrService {
 }
 
 class _FakeSystemOcr implements SystemOcrMangaRunner {
+  final List<String> recognizedLanguages = <String>[];
+
   @override
   Future<MokuroImage> recognizePagePixels(
     OcrRgbaImage image, {
     required String relativeUrl,
     required String language,
-  }) => throw UnimplementedError();
+  }) async {
+    recognizedLanguages.add(language);
+    return MokuroImage(
+      url: relativeUrl,
+      size: MokuroSize(image.width.toDouble(), image.height.toDouble()),
+      blocks: const <MokuroBlock>[],
+    );
+  }
 
   _FakeSystemOcr({
     this.available = true,
@@ -385,5 +395,74 @@ void main() {
     expect(follower, isNotNull);
     expect(volumeRefiner.context.language, 'hi');
     expect(volumeRefiner.context.title, 'Hindi Vol 1');
+  });
+
+  test('PDF 离线识别（prepareOfflinePageOcr）透传书语言给系统 OCR 与探测', () async {
+    final _FakeSystemOcr systemOcr = _FakeSystemOcr();
+    final MangaStreamOcrSetup setup = await prepareOfflinePageOcr(
+      imageDirPath: '.',
+      engines: MangaOcrWizardEngines(
+        service: _FakeOcrService(modelsReady: false),
+        systemOcrRunner: systemOcr,
+        initialEnginePreference: MangaOcrEnginePreference.systemOcr.key,
+        initialLensLanguage: 'hi',
+      ),
+    );
+    expect(setup, isA<MangaStreamOcrReady>());
+    final MangaStreamOcrReady ready = setup as MangaStreamOcrReady;
+    addTearDown(ready.recognizer.close);
+    expect(systemOcr.statusLanguages, <String>['hi']);
+
+    await ready.recognizer.recognizePixels(
+      OcrRgbaImage(width: 2, height: 2, rgba: Uint8List(16)),
+      url: 'pdf-page-0',
+    );
+    expect(systemOcr.recognizedLanguages, <String>['hi']);
+  });
+
+  test('PDF 与视频图形字幕 OCR 入口均将书语言 / 字幕轨语言透传给引擎装配与语言回退', () {
+    final String pdfSource = File(
+      'lib/src/pages/implementations/reader_pdf_page.dart',
+    ).readAsStringSync();
+    expect(
+      RegExp(
+        r'prepareOfflinePageOcr\([\s\S]{0,220}resolveMangaOcrWizardEngines\([\s\S]{0,160}bookLanguage:\s*_bookRow\?\.language',
+      ).hasMatch(pdfSource),
+      isTrue,
+      reason:
+          'ReaderPdfPage must pass _bookRow?.language to resolveMangaOcrWizardEngines',
+    );
+
+    final String videoSource = File(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    ).readAsStringSync();
+    final int videoStart = videoSource.indexOf(
+      'Future<MangaStreamOcrSetup> _prepareGraphicSubtitleOcr(',
+    );
+    expect(videoStart, greaterThan(-1));
+    final String videoBody = videoSource.substring(
+      videoStart,
+      videoStart + 1200,
+    );
+    expect(
+      videoBody,
+      contains(
+        'final String? trackLanguage = normalizeSubtitleLanguageCode(language);',
+      ),
+    );
+    expect(videoBody, contains('bookLanguage: trackLanguage'));
+    expect(
+      videoBody,
+      contains(
+        'appModel.prefsRepo.mangaOcrLanguageFor(\n        bookLanguage: trackLanguage,',
+      ),
+    );
+
+    final String fillSource = File(
+      'lib/src/media/video/subtitle/library_subtitle_fill_entry.dart',
+    ).readAsStringSync();
+    expect(fillSource, contains('normalizeSubtitleLanguageCode('));
+    expect(fillSource, contains('bookLanguage: trackLanguage'));
+    expect(fillSource, contains('mangaOcrLanguageFor('));
   });
 }

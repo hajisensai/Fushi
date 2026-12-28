@@ -15,24 +15,29 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show
         SystemOcrUnavailableException,
         kSystemOcrLanguageUnavailableReason,
+        kSystemOcrLanguageUnsupportedReason,
         kSystemOcrModelUnavailableReason;
 import 'package:fushi/src/ocr/system_ocr_error_text.dart'
-    show systemOcrLanguageUnavailableMessage;
+    show
+        systemOcrLanguageUnavailableMessage,
+        systemOcrLanguageUnsupportedMessage;
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 
-/// [error] → 本地化的失败原因。[language] 仅用于系统 OCR 缺语言包时指出缺哪门语言。
-String mangaOcrRunErrorMessage(Object error, {String? language}) =>
-    switch (error) {
-      MokuroRunnerException() => _mokuroErrorMessage(error),
-      MangaOcrRemoteException() => _remoteErrorMessage(error),
-      SystemOcrUnavailableException(
-        reason: kSystemOcrLanguageUnavailableReason,
-      ) =>
-        systemOcrLanguageUnavailableMessage(language),
-      SystemOcrUnavailableException(reason: kSystemOcrModelUnavailableReason) =>
-        t.floating_ball_ocr_model_missing,
-      _ => '$error',
-    };
+/// [error] → 本地化的失败原因。[language] 仅用于系统 OCR 缺语言包或当前系统不支持该语言时指出语言名。
+String mangaOcrRunErrorMessage(
+  Object error, {
+  String? language,
+}) => switch (error) {
+  MokuroRunnerException() => _mokuroErrorMessage(error),
+  MangaOcrRemoteException() => _remoteErrorMessage(error),
+  SystemOcrUnavailableException(reason: kSystemOcrLanguageUnavailableReason) =>
+    systemOcrLanguageUnavailableMessage(language),
+  SystemOcrUnavailableException(reason: kSystemOcrLanguageUnsupportedReason) =>
+    systemOcrLanguageUnsupportedMessage(language),
+  SystemOcrUnavailableException(reason: kSystemOcrModelUnavailableReason) =>
+    t.floating_ball_ocr_model_missing,
+  _ => '$error',
+};
 
 String _mokuroErrorMessage(MokuroRunnerException e) => switch (e.code) {
   MokuroRunnerErrorCode.notFound => t.manga_ocr_mokuro_not_found,

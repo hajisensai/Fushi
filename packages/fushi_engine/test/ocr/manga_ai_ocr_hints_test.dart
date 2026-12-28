@@ -134,8 +134,10 @@ void main() {
     test('天城文（印地语等）：纯拉丁乱码或混进中日韩文字判可疑，正常天城文与短大写缩写不判', () {
       expect(isSuspectMangaOcrText('Il0', language: 'hi'), isTrue);
       expect(isSuspectMangaOcrText('hello', language: 'hi-IN'), isTrue);
+      expect(isSuspectMangaOcrText('hello', language: ' hi-IN '), isTrue);
       expect(isSuspectMangaOcrText('नमस्ते あ', language: 'hi'), isTrue);
       expect(isSuspectMangaOcrText('नमस्ते दुनिया', language: 'hi'), isFalse);
+      expect(isSuspectMangaOcrText('नमस्ते दुनिया', language: ' hi '), isFalse);
       expect(isSuspectMangaOcrText('नमस्कार', language: 'mr'), isFalse);
       expect(isSuspectMangaOcrText('OK', language: 'hi'), isFalse);
     });

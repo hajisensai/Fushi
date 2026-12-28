@@ -27,6 +27,7 @@
   "floating_ball_ocr_empty": "Geen tekst herkend",
   "floating_ball_ocr_failed": "Scherm-OCR mislukt",
   "floating_ball_ocr_language_pack_missing": "Windows heeft geen tekstherkenning voor $language. Voeg die taal toe (met optische tekenherkenning) via Instellingen → Tijd en taal → Taal en regio",
+  "floating_ball_ocr_language_unsupported": "System text recognition doesn't support $language on this OS version. Switch OCR engine or update the system",
   "floating_ball_ocr_launch_blocked": "Fushi kan de prompt voor schermopname niet openen. Sta Fushi in de systeeminstellingen toe pop-upvensters te tonen terwijl het op de achtergrond draait en probeer het opnieuw.",
   "floating_ball_ocr_lens_consent_needed": "Sta Google Lens eerst toe in Fushi en probeer Scherm-OCR daarna opnieuw",
   "floating_ball_ocr_model_missing": "Download eerst het OCR-model: Instellingen → Modellen → OCR",

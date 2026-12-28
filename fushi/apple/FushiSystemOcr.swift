@@ -108,13 +108,14 @@ enum FushiSystemOcr {
     let supported = supportedLanguages()
     let languages = visionLanguages(for: language, supported: supported)
     if languages.isEmpty {
-      // 这条不是「识别失败」：本机的 Vision 认不了这门语言（iOS 15 没有 CJK），
-      // 调用方该换引擎而不是重试这张图。
+      // 这条不是「识别失败」，也不是 Android 的 Play 服务缺模型：本机当前系统版本的
+      // Vision 压根不支持这门语言（如 iOS 15 没有 CJK、macOS < 15 / iOS < 18 没有印地语），
+      // 调用方该提示切换 OCR 引擎或升级系统，而不是重试或弹 Windows/Play 引导。
       result(
         FlutterError(
-          code: "MODEL_UNAVAILABLE",
+          code: "LANGUAGE_UNSUPPORTED",
           message:
-            "Vision has no recognition model for \"\(language)\" on this system",
+            "Vision does not support recognition for \"\(language)\" on this OS version",
           details: nil))
       return
     }
@@ -471,7 +472,7 @@ enum FushiSystemOcr {
   ///
   /// 按主子标签前缀配，所以 `zh` 会同时拿到 `zh-Hans` 与 `zh-Hant`（简繁漫画都有，
   /// 两个都给 Vision 自己挑，顺序沿用系统表）。配不上返回空数组，调用方据此报
-  /// `MODEL_UNAVAILABLE`。
+  /// `LANGUAGE_UNSUPPORTED`。
   static func visionLanguages(for tag: String, supported: [String]) -> [String] {
     let primary = primarySubtag(tag)
     if primary.isEmpty { return [] }
@@ -480,7 +481,12 @@ enum FushiSystemOcr {
 
   private static func primarySubtag(_ tag: String) -> String {
     let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard let first = trimmed.split(whereSeparator: { $0 == "-" || $0 == "_" }).first else {
+    guard
+      let first = trimmed.split(
+        omittingEmptySubsequences: false,
+        whereSeparator: { $0 == "-" || $0 == "_" }
+      ).first
+    else {
       return trimmed
     }
     return String(first)

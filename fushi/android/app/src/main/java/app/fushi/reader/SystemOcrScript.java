@@ -40,6 +40,33 @@ enum SystemOcrScript {
         if (subtags.length == 0 || subtags[0].isEmpty()) {
             return LATN;
         }
+        // Check explicit ISO 15924 4-letter script subtags first so tags like
+        // "hi-Latn" or "ja-Latn" route to LATIN rather than Devanagari/Japanese.
+        for (int i = 1; i < subtags.length; i++) {
+            final String subtag = subtags[i];
+            if (subtag.length() != 4) {
+                continue;
+            }
+            switch (subtag) {
+                case "deva":
+                    return DEVA;
+                case "latn":
+                    return LATN;
+                case "jpan":
+                case "hira":
+                case "kana":
+                    return JA;
+                case "hans":
+                case "hant":
+                case "hani":
+                    return ZH;
+                case "kore":
+                case "hang":
+                    return KO;
+                default:
+                    break;
+            }
+        }
         final String primary = subtags[0];
         switch (primary) {
             case "ja":
@@ -54,14 +81,8 @@ enum SystemOcrScript {
             case "sa":
                 return DEVA;
             default:
-                break;
+                return LATN;
         }
-        for (int i = 1; i < subtags.length; i++) {
-            if ("deva".equals(subtags[i])) {
-                return DEVA;
-            }
-        }
-        return LATN;
     }
 
     @NonNull

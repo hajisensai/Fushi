@@ -27,6 +27,7 @@
   "floating_ball_ocr_empty": "Tidak ada teks dikenali",
   "floating_ball_ocr_failed": "OCR layar gagal",
   "floating_ball_ocr_language_pack_missing": "Windows tidak memiliki pengenal teks untuk $language. Tambahkan bahasa tersebut (dengan Pengenalan karakter optik) di Pengaturan → Waktu & bahasa → Bahasa & wilayah",
+  "floating_ball_ocr_language_unsupported": "System text recognition doesn't support $language on this OS version. Switch OCR engine or update the system",
   "floating_ball_ocr_launch_blocked": "Fushi tidak dapat membuka permintaan perekaman layar. Izinkan Fushi menampilkan jendela pop-up saat berjalan di latar belakang di pengaturan sistem, lalu coba lagi.",
   "floating_ball_ocr_lens_consent_needed": "Izinkan Google Lens di Fushi terlebih dahulu, lalu coba OCR Layar lagi",
   "floating_ball_ocr_model_missing": "Unduh model OCR terlebih dahulu: Pengaturan → Model → OCR",

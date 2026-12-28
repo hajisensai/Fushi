@@ -43,13 +43,24 @@ void main() {
   });
 
   test('AndroidManifest.xml 声明全部五套 ML Kit 安装期依赖模型', () {
-    final RegExpMatch? match = RegExp(
-      r'android:name="com\.google\.mlkit\.vision\.DEPENDENCIES"\s+'
-      r'android:value="([^"]+)"',
-    ).firstMatch(manifest);
-    expect(match, isNotNull, reason: 'missing ML Kit DEPENDENCIES meta-data');
-    final Set<String> deps = match!
-        .group(1)!
+    final RegExp metaDataTag = RegExp(r'<meta-data\b[^>]*/>');
+    final RegExp attrName = RegExp(r'android:name="([^"]+)"');
+    final RegExp attrValue = RegExp(r'android:value="([^"]+)"');
+    String? depsValue;
+    for (final RegExpMatch tag in metaDataTag.allMatches(manifest)) {
+      final String block = tag.group(0)!;
+      if (attrName.firstMatch(block)?.group(1) ==
+          'com.google.mlkit.vision.DEPENDENCIES') {
+        depsValue = attrValue.firstMatch(block)?.group(1);
+        break;
+      }
+    }
+    expect(
+      depsValue,
+      isNotNull,
+      reason: 'missing ML Kit DEPENDENCIES meta-data',
+    );
+    final Set<String> deps = depsValue!
         .split(',')
         .map((String s) => s.trim())
         .where((String s) => s.isNotEmpty)

@@ -77,6 +77,13 @@ class SystemOcrScriptTest {
             "kon", // Kongo (Latin), shares "ko" prefix
             "nds", // Low German (Latin)
             "ks-Arab",
+            // Explicit Latn script subtag overrides Devanagari/CJK primary language.
+            "hi-Latn",
+            "hi-Latn-IN",
+            "hi_latn",
+            "ja-Latn",
+            "zh-Latn-pinyin",
+            "ko-Latn",
         )) {
             assertEquals(
                 SystemOcrScript.LATN,

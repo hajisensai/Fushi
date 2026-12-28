@@ -1,3 +1,4 @@
+import 'dart:convert' show utf8;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
@@ -414,6 +415,92 @@ void main() {
     );
     expect(result.single.sentence, 'मैं कल बाज़ार गया।');
   });
+
+  test(
+    'full BCP-47 tags normalize for CJK space stripping and wire LocaleContext',
+    () {
+      // zh-Hans, zh-Hant, ja-JP must strip bogus Lens inter-word spaces just like zh/ja.
+      for (final String tag in const <String>['zh-Hans', 'zh-Hant', 'zh_TW']) {
+        final List<GoogleLensParagraph> zh = GoogleLensProtocol.decodeResponse(
+          makeGoogleLensFixture(firstWord: '你好 ', secondWord: '世界'),
+          language: tag,
+          imageWidth: 1000,
+          imageHeight: 1000,
+        );
+        expect(zh.single.sentence, '你好世界', reason: 'tag=$tag');
+      }
+      final List<GoogleLensParagraph> ja = GoogleLensProtocol.decodeResponse(
+        makeGoogleLensFixture(firstWord: '今日 ', secondWord: 'は'),
+        language: 'ja-JP',
+        imageWidth: 1000,
+        imageHeight: 1000,
+      );
+      expect(ja.single.sentence, '今日は');
+
+      // hi-IN preserves inter-word spaces.
+      final List<GoogleLensParagraph> hi = GoogleLensProtocol.decodeResponse(
+        makeGoogleLensFixture(firstWord: 'मैं ', secondWord: 'कल'),
+        language: 'hi-IN',
+        imageWidth: 1000,
+        imageHeight: 1000,
+      );
+      expect(hi.single.sentence, 'मैं कल');
+
+      // makeRequest writes the primary subtag (not raw 'zh-Hans'/'hi-IN') to LocaleContext.
+      final Uint8List zhReq = GoogleLensProtocol.makeRequest(
+        imageData: Uint8List.fromList(<int>[1, 2, 3]),
+        width: 100,
+        height: 100,
+        language: 'zh-Hans',
+        requestId: 7,
+      );
+      expect(_containsBytes(zhReq, utf8.encode('zh-Hans')), isFalse);
+      expect(
+        _containsBytes(zhReq, <int>[0x0a, 0x02, ...utf8.encode('zh')]),
+        isTrue,
+      );
+
+      final Uint8List hiReq = GoogleLensProtocol.makeRequest(
+        imageData: Uint8List.fromList(<int>[1, 2, 3]),
+        width: 100,
+        height: 100,
+        language: 'hi-IN',
+        requestId: 8,
+      );
+      expect(_containsBytes(hiReq, utf8.encode('hi-IN')), isFalse);
+      expect(
+        _containsBytes(hiReq, <int>[0x0a, 0x02, ...utf8.encode('hi')]),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'cache signatures stay identical across wizard, reader, library, and job stream',
+    () {
+      for (final MangaOcrEngineId engine in const <MangaOcrEngineId>[
+        MangaOcrEngineId.systemOcr,
+        MangaOcrEngineId.googleLens,
+      ]) {
+        final String hiBase = engine.languageSignature('hi');
+        for (final String variant in const <String>[
+          'hi-IN',
+          'hi-in',
+          'HI_Deva',
+        ]) {
+          expect(engine.languageSignature(variant), hiBase);
+        }
+        expect(
+          engine.languageSignature('zh-Hans'),
+          engine.languageSignature('zh'),
+        );
+        expect(
+          engine.languageSignature('ja-JP'),
+          engine.languageSignature('ja'),
+        );
+      }
+    },
+  );
 }
 
 bool _containsBytes(Uint8List source, List<int> needle) {

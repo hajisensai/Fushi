@@ -8,7 +8,9 @@ import 'package:fushi/src/floating_ball/app_floating_ball_host.dart'
 import 'package:fushi/src/ocr/screen_text_capture.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi/src/ocr/system_ocr_error_text.dart'
-    show systemOcrLanguageUnavailableMessage;
+    show
+        systemOcrLanguageUnavailableMessage,
+        systemOcrLanguageUnsupportedMessage;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_screen_text.dart';
@@ -473,6 +475,43 @@ void main() {
         find.text(systemOcrLanguageUnavailableMessage('hi')),
         findsOneWidget,
       );
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('系统 OCR 当前系统不支持该语言时弹平台准确提示、不拉起 Play 模型弹窗', (
+      WidgetTester tester,
+    ) async {
+      LocaleSettings.setLocale(AppLocale.en);
+      final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+      FushiToast.navigatorKey = navKey;
+      pendingSystemOcrSetup.value = false;
+      addTearDown(() {
+        FushiToast.navigatorKey = GlobalKey<NavigatorState>();
+        pendingSystemOcrSetup.value = false;
+      });
+      final AiAgentScreenTextAttachment attachment =
+          AiAgentScreenTextAttachment(
+            language: () => 'hi',
+            capture: ({bool keepImage = false, bool recognize = true}) async =>
+                const ScreenTextCaptureResult(
+                  ScreenTextCaptureStatus.unavailable,
+                  reason: kSystemOcrLanguageUnsupportedReason,
+                ),
+          );
+      addTearDown(attachment.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navKey,
+          home: Scaffold(body: controls(attachment)),
+        ),
+      );
+      await tester.tap(find.byKey(kAiAgentAttachScreenTextKey));
+      await tester.pump();
+
+      expect(pendingSystemOcrSetup.value, isFalse);
+      final String expected = systemOcrLanguageUnsupportedMessage('hi');
+      expect(expected, isNot(contains('Windows')));
+      expect(find.text(expected), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
     });
   });
