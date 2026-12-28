@@ -39,6 +39,14 @@ void main() {
         detectSubtitleTextLanguage(<String>['आज मौसम बहुत अच्छा है।']),
         'hi',
       );
+      expect(detectSubtitleTextLanguage(<String>['।।।।।।।।']), isNull);
+      expect(detectSubtitleTextLanguage(<String>['१२३४५६७८९०']), isNull);
+      expect(
+        detectSubtitleTextLanguage(<String>[
+          'She smiled warmly and said "नमस्ते अंतर्राष्ट्रीय" to everyone in class.',
+        ]),
+        'en',
+      );
       expect(detectSubtitleTextLanguage(<String>['हाँ']), isNull);
       expect(detectSubtitleTextLanguage(<String>['はい']), isNull);
     });
@@ -82,9 +90,17 @@ void main() {
       );
     });
 
-    test('天城文组合记号参与写法键比较（किताब ≠ कुतुब），句末 danda 忽略', () {
+    test('天城文组合记号参与写法键比较（किताब ≠ कुतुब），句末 danda 与变体选择符忽略', () {
       expect(subtitleSpellingKey('किताब।'), subtitleSpellingKey('किताब'));
       expect(subtitleSpellingKey('किताब'), isNot(subtitleSpellingKey('कुतुब')));
+      // Unicode 变体选择符（VS15/VS16/IVS/蒙古文 FVS）属于 \p{Mn}，但不是拼写字元。
+      expect(isSubtitleSpellingRune(0xFE0F), isFalse);
+      expect(isSubtitleSpellingRune(0xFE0E), isFalse);
+      expect(isSubtitleSpellingRune(0xE0101), isFalse);
+      expect(isSubtitleSpellingRune(0x180B), isFalse);
+      expect(subtitleSpellingKey('\u2764\uFE0F'), '');
+      expect(subtitleSpellingKey('\u266A\uFE0E'), '');
+      expect(subtitleSpellingKey('葛\u{E0101}'), subtitleSpellingKey('葛'));
     });
 
     test('文字判得出就信文字；拉丁系只判出 en 时信标签', () {

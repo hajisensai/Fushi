@@ -116,7 +116,38 @@ void main() {
       expect(_fromFile('book.zh-Hant.txt', _zh), 'zh-Hant');
       expect(_fromFile('book.hi-Deva.txt', _hi), 'hi-Deva');
       expect(_fromFile('book.hin.srt', _hi), 'hi');
+      expect(_fromFile('Show [hi-Deva].srt', _hi), 'hi-Deva');
+      expect(_fromFile('Show [zh-Hans].hi.srt', _zh), 'zh-Hans');
+      expect(_fromFile('Show [en].hi.srt', _en), 'en');
+      expect(_fromFile('Show (English).hi.srt', _en), 'en');
+      expect(_fromFile('Show.S01E01.English.hi.srt', _en), 'en');
+      expect(_fromFile('Show.S01E01.nl.hi.srt', _en), 'nl');
+      expect(_fromFile('Show.S01E01.sv.hi.srt', _en), 'sv');
+      expect(_fromFile('Show.S01E01.ms.hi.srt', _en), 'ms');
+      expect(_fromFile('Show.S01E01.en.1080p.HI.srt', _en), 'en');
+      expect(_fromFile('Show.S01E01.en.2.hi.srt', _en), 'en');
+      expect(_fromFile('No.Game.No.Life.hi.srt', _hi), 'hi');
+      expect(_fromFile('It.2017.hi.srt', _hi), 'hi');
     });
+
+    test(
+      'HI / Hi-Fi / Hi-Def / invalid hi-* filenames stay untagged on Latin text',
+      () {
+        for (final String name in const <String>[
+          'ep01.hi-sdh.srt',
+          'ep01.hi-cc.srt',
+          'ep01.hi-forced.srt',
+          'Show [HI-EN].srt',
+          'ep01.hi-en.srt',
+          'Movie.Hi-Fi.srt',
+          'Show [Hi-Fi].srt',
+          'Movie.Hi-Def.srt',
+          'Movie.2024.1080p.WEB-DL.HI.srt',
+        ]) {
+          expect(_fromFile(name, _en), isNull, reason: name);
+        }
+      },
+    );
 
     test('a tag in another writing system loses to the text', () {
       expect(_fromFile('book.uk.txt', _ja), 'ja');

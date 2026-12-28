@@ -763,5 +763,58 @@ void main() {
       expect(out.cues[0].text, firstNorm);
       expect(out.cues[1].text, secondNorm);
     });
+
+    test('天城文词/子词级 ASR token 流在句末 danda (।) 处拆开，标点保留在前一句', () {
+      const String hiBook = 'नमस्ते दुनिया। यह दूसरा वाक्य है॥';
+      final List<EpubSection> hiSections = <EpubSection>[
+        const EpubSection(index: 0, href: 'ch0.xhtml', text: hiBook),
+      ];
+      final String firstNorm = AudioTextNormalizer.normalize('नमस्ते दुनिया');
+      final String secondNorm = AudioTextNormalizer.normalize(
+        'यह दूसरा वाक्य है',
+      );
+      const List<String> tokens = <String>[
+        'नमस्ते',
+        ' दुनिया।',
+        ' यह',
+        ' दूस',
+        'रा',
+        ' वाक्य',
+        ' है॥',
+      ];
+      const List<int> times = <int>[100, 600, 2200, 2600, 2900, 3300, 3700];
+      final List<AudioCue> cues = <AudioCue>[
+        _cue(
+          0,
+          tokens.join(),
+          start: 1000,
+          end: 5200,
+          tokens: tokens,
+          times: times,
+        ),
+      ];
+      final CueResegmentResult out = _r.resegment(
+        sections: hiSections,
+        cues: cues,
+        result: _result(<CueMatch>[
+          _hit(0, 0, firstNorm.length + secondNorm.length),
+        ]),
+      );
+      expect(out.stats.boundariesAdded, 1);
+      expect(out.cues, hasLength(2));
+      expect(out.cues[0].text, 'नमस्ते दुनिया।');
+      expect(out.cues[1].text, 'यह दूसरा वाक्य है॥');
+      expect(out.cues[0].startMs, 1000);
+      expect(out.cues[0].endMs, 1000 + 2200 - 150);
+      expect(out.cues[1].startMs, 1000 + 2200 - 150);
+      expect(out.cues[1].endMs, 5200);
+      expect(out.result.matches[0].normCharStart, 0);
+      expect(out.result.matches[0].normCharEnd, firstNorm.length);
+      expect(out.result.matches[1].normCharStart, firstNorm.length);
+      expect(
+        out.result.matches[1].normCharEnd,
+        firstNorm.length + secondNorm.length,
+      );
+    });
   });
 }

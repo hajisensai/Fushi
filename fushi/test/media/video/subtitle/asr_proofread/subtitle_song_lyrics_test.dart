@@ -148,7 +148,7 @@ void main() {
       expect(lyricsBigramDice('全然違う', 'まったく別物'), 0);
     });
 
-    test('天城文保留组合元音与鼻音记号，不同元音词不折叠成同形', () {
+    test('天城文保留组合元音与鼻音记号，不同元音词不折叠成同形；变体选择符被忽略', () {
       expect(normalizeLyricsForMatch('किताबें।'), 'किताबें');
       expect(
         normalizeLyricsForMatch('किताब'),
@@ -156,6 +156,14 @@ void main() {
       );
       expect(lyricsBigramDice('किताबें', 'किताबें'), 1.0);
       expect(lyricsBigramDice('किताब', 'कुतुब'), lessThan(1.0));
+      // 变体选择符（❤️ = U+2764 U+FE0F、♪︎ = U+266A U+FE0E、日文 IVS 葛󠄁）不污染歌词归一化。
+      expect(normalizeLyricsForMatch('愛\u2764\uFE0F'), '愛');
+      expect(lyricsBigramDice('愛\u2764\uFE0F', '愛'), 1.0);
+      expect(normalizeLyricsForMatch('愛\u266A\uFE0E'), '愛');
+      expect(
+        normalizeLyricsForMatch('葛\u{E0101}城'),
+        normalizeLyricsForMatch('葛城'),
+      );
     });
 
     test('LRC 时间戳 / 元信息行去掉', () {

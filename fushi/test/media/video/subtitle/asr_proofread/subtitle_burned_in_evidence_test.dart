@@ -411,6 +411,9 @@ void main() {
       expect(mergeSubtitleOcrSpelling('行こう、ね', '行こうよね'), '行こうよ、ね');
       expect(mergeSubtitleOcrSpelling('…行こう', '島に行こう'), '…島に行こう');
       expect(mergeSubtitleOcrSpelling('。', '島'), isNull);
+      expect(mergeSubtitleOcrSpelling('\u2764\uFE0F', '島'), isNull);
+      expect(mergeSubtitleOcrSpelling('\u266A\uFE0E', '島'), isNull);
+      expect(mergeSubtitleOcrSpelling('葛\u{E0101}城', '葛城'), isNull);
       expect(mergeSubtitleOcrSpelling('यह किताब है।', 'यह किताब है'), isNull);
       expect(
         mergeSubtitleOcrSpelling('यह कुतुब है।', 'यह किताब है'),

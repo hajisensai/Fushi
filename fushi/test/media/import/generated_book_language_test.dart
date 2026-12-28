@@ -178,7 +178,32 @@ void main() {
       expect(fileNameLanguageTag('Hi Score Girl.srt'), isNull);
       expect(fileNameLanguageTag('Show.S01E01.en.hi.srt'), 'en');
       expect(fileNameLanguageTag('Show.S01E01.fr.hi.srt'), 'fr');
+      expect(fileNameLanguageTag('Show.S01E01.nl.hi.srt'), 'nl');
+      expect(fileNameLanguageTag('Show.S01E01.sv.hi.srt'), 'sv');
+      expect(fileNameLanguageTag('Show.S01E01.ms.hi.srt'), 'ms');
+      expect(fileNameLanguageTag('Show.S01E01.English.hi.srt'), 'en');
       expect(fileNameLanguageTag('Show.S01E01.en.forced.hi.srt'), 'en');
+      expect(fileNameLanguageTag('Show.S01E01.en.1080p.HI.srt'), 'en');
+      expect(fileNameLanguageTag('Show.S01E01.en.2.hi.srt'), 'en');
+      expect(fileNameLanguageTag('Show [en].hi.srt'), 'en');
+      expect(fileNameLanguageTag('Show (English).hi.srt'), 'en');
+      expect(fileNameLanguageTag('Show [zh-Hans].hi.srt'), 'zh-Hans');
+      expect(fileNameLanguageTag('Show [hi-Deva].srt'), 'hi-Deva');
+      expect(fileNameLanguageTag('No.Game.No.Life.hi.srt'), 'hi');
+      expect(fileNameLanguageTag('It.2017.hi.srt'), 'hi');
+      for (final String nonHindi in const <String>[
+        'ep01.hi-sdh.srt',
+        'ep01.hi-cc.srt',
+        'ep01.hi-forced.srt',
+        'Show [HI-EN].srt',
+        'ep01.hi-en.srt',
+        'Movie.Hi-Fi.srt',
+        'Show [Hi-Fi].srt',
+        'Movie.Hi-Def.srt',
+        'Movie.2024.1080p.WEB-DL.HI.srt',
+      ]) {
+        expect(fileNameLanguageTag(nonHindi), isNull, reason: nonHindi);
+      }
     });
 
     test('short non-language segments are not tags', () {

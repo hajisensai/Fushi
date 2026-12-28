@@ -272,7 +272,7 @@ int? parseSubtitleEpisode(String fileName) {
   final int dot2 = stem.lastIndexOf('.');
   if (dot2 > 0) {
     final String tail = stem.substring(dot2 + 1);
-    if (_languageFromToken(tail) != null) {
+    if (_isJimakuLanguageToken(tail)) {
       stem = stem.substring(0, dot2);
     }
   }
@@ -366,95 +366,28 @@ List<JimakuEntry> parseJimakuEntries(String body, {bool strict = false}) {
   }
 }
 
-/// 从字幕文件名识别语言代码（客户端启发式，Jimaku 无服务端语言过滤）。纯函数。
-///
-/// 识别两类信号，认不出一律返回 `null`（= 未知语言，绝不猜错、绝不藏候选）：
-/// 1. `*.<lang>.<ext>` 倒数第二段的语言后缀（asbplayer 同款），如 `ep01.ja.srt`；
-/// 2. 文件名里明确的语言标记，如 `[CHS]` / `简体` / `日本語` / `[JP]`。
-///
-/// 归一到大类语言代码：`ja` / `zh` / `en` / `ko` / `hi`。其它/认不出 → `null`。
-String? detectSubtitleLanguage(String fileName) {
-  final String lower = fileName.toLowerCase();
+/// Jimaku 粗粒度语言白名单（底层识别与 `.hi` / `hi-*` / `[HI]` 消歧全部委托
+/// [detectSubtitleFilenameLanguage] 单一实现）。
+const Set<String> _kJimakuDetectedLanguages = <String>{
+  'ja',
+  'zh',
+  'en',
+  'ko',
+  'hi',
+};
 
-  // ① 倒数第二段后缀（`name.<lang>.<ext>`）。
-  final List<String> parts = fileName.split('.');
-  if (parts.length >= 3) {
-    final String penultimate = parts[parts.length - 2];
-    final String? byTag = _languageFromToken(penultimate);
-    if (byTag != null) {
-      // `*.en.hi.srt` / `*.fr.hi.srt` / `*.en.forced.hi.srt` / `Show [en].hi.srt` 里的 `.hi`
-      // 是 Hearing Impaired（听障）修饰，不是印地语：若前面（点分段跳过修饰词，或方/圆括号）
-      // 已经标了别的语言，以前面的语言为准（Jimaku 白名单外返回 null）。
-      if (byTag == 'hi' && _stripBracketSuffix(penultimate) == 'hi') {
-        final String? preceding = _precedingNonHindiLanguage(parts);
-        if (preceding != null) {
-          return _languageFromToken(preceding);
-        }
-      }
-      return byTag;
-    }
-  }
-
-  // ② 文件名里的显式语言标记（保守：只认明确标记）。
-  const Map<String, String> markers = <String, String>{
-    '日本語': 'ja',
-    '日语': 'ja',
-    '简体': 'zh',
-    '簡体': 'zh',
-    '繁體': 'zh',
-    '繁体': 'zh',
-    '中文': 'zh',
-    '英語': 'en',
-    '英语': 'en',
-    '한국어': 'ko',
-    'हिन्दी': 'hi',
-    'हिंदी': 'hi',
-    '印地语': 'hi',
-  };
-  for (final MapEntry<String, String> e in markers.entries) {
-    if (fileName.contains(e.key)) return e.value;
-  }
-  // 方括号 / 圆括号语言标记，如 [JP] / [CHS] / (ENG) / [Hindi] / [HIN]。
-  // 括号里的裸 `[HI]` / `(HI)` 与 `[HI-CC]` 在外语字幕里常指 Hearing Impaired，不按印地语判。
-  for (final RegExpMatch m in RegExp(
-    r'[\[\(]([a-z\-]{2,5})[\]\)]',
-  ).allMatches(lower)) {
-    final String group = m.group(1)!;
-    if (group == 'hi') continue;
-    final String? byBracket = _languageFromToken(group);
-    if (byBracket != null) return byBracket;
-  }
-  return null;
+bool _isJimakuLanguageToken(String token) {
+  final String? code = parseSubtitleLanguageToken(token, knownOnly: true)?.code;
+  return code != null && _kJimakuDetectedLanguages.contains(code);
 }
 
-/// 当倒数第二段是裸 `.hi` 时，检查它前面的点分段（跳过 `forced`/`sdh`/`cc` 等修饰段）
-/// 或括号标记是否已声明其它语言（如 `Show.fr.hi.srt`、`Show.en.forced.hi.srt`、`Show [en].hi.srt`）。
-/// 只查倒数第二段之前的片段，避免把 `hi[cc]` 自身括号或 `TV`/`BD` 等非语言缩写当成前置语言。
-/// 返回声明的非印地语代码（可能不在 Jimaku 粗码表里，如 `'fr'`）；未发现返回 null。
-String? _precedingNonHindiLanguage(List<String> parts) {
-  for (int idx = parts.length - 3; idx >= 0; idx--) {
-    final String seg = _stripBracketSuffix(parts[idx]);
-    if (seg.isEmpty) continue;
-    if (isSubtitleFilenameModifierToken(seg)) continue;
-    final String? lang =
-        _languageFromToken(seg) ?? knownSubtitleLanguageCode(seg);
-    if (lang != null && lang != 'hi') return lang;
-    break;
-  }
-  final String prefixLower = parts
-      .sublist(0, parts.length - 2)
-      .join('.')
-      .toLowerCase();
-  for (final RegExpMatch m in RegExp(
-    r'[\[\(]([a-z\-]{2,5})[\]\)]',
-  ).allMatches(prefixLower)) {
-    final String group = m.group(1)!;
-    if (group == 'hi') continue;
-    final String? lang =
-        _languageFromToken(group) ?? knownSubtitleLanguageCode(group);
-    if (lang != null && lang != 'hi') return lang;
-  }
-  return null;
+/// 从字幕文件名识别语言代码（客户端启发式，Jimaku 无服务端语言过滤）。纯函数。
+///
+/// 底层识别与 `.hi` / `hi-*` / `[HI]` 消歧统一走 [detectSubtitleFilenameLanguage]，
+/// 再投影到 Jimaku 粗粒度语言白名单：`ja` / `zh` / `en` / `ko` / `hi`；其它或认不出 → `null`。
+String? detectSubtitleLanguage(String fileName) {
+  final String? code = detectSubtitleFilenameLanguage(fileName)?.code;
+  return code != null && _kJimakuDetectedLanguages.contains(code) ? code : null;
 }
 
 /// 可选的 Jimaku 字幕语言代码（UI 选择器与设置项共用的单一真相源，顺序即展示顺序）。
@@ -496,50 +429,6 @@ int jimakuLanguageRank(String? language, {String? preferred}) {
     default:
       return 4; // 其它语言 / 认不出
   }
-}
-
-String _stripBracketSuffix(String rawToken) =>
-    rawToken.trim().toLowerCase().replaceAll(RegExp(r'\[[^\]]*\]$'), '').trim();
-
-/// 把单个语言 token（如 `ja`/`chs`/`zh-cn`/`ja[cc]`/`hi`/`hin`/`hindi`）归一到大类代码；
-/// 认不出返回 `null`。
-String? _languageFromToken(String rawToken) {
-  // 尾部方括号修饰（Netflix 抽轨常见的 `ja[cc]` / `en[sdh]`）不是语言的一部分，
-  // 剥掉再查表——否则整批 Netflix CC 日语字幕会被判成「语言未知」，既排不进
-  // ja 优先，也筛不到「日本語」。
-  final String token = _stripBracketSuffix(rawToken);
-  if (token.isEmpty) return null;
-  const Map<String, String> table = <String, String>{
-    'ja': 'ja',
-    'jpn': 'ja',
-    'jp': 'ja',
-    'zh': 'zh',
-    'zho': 'zh',
-    'chi': 'zh',
-    'chs': 'zh',
-    'cht': 'zh',
-    'sc': 'zh',
-    'tc': 'zh',
-    'en': 'en',
-    'eng': 'en',
-    'ko': 'ko',
-    'kor': 'ko',
-    'hi': 'hi',
-    'hin': 'hi',
-    'hindi': 'hi',
-  };
-  // 先整 token 命中（保留 chs/cht 这种连体码），再退到连字符前的主标签
-  // （zh-cn → zh，hi-in → hi）；但 `hi-cc` / `hi-sdh` / `hi-forced` 是听障修饰组合，
-  // 不当印地语。
-  final String? whole = table[token];
-  if (whole != null) return whole;
-  final List<String> subtags = token.split('-');
-  if (subtags.first == 'hi' &&
-      subtags.length >= 2 &&
-      isSubtitleFilenameModifierToken(subtags[1])) {
-    return null;
-  }
-  return table[subtags.first];
 }
 
 /// 解析 Jimaku files 响应（JSON 数组）为 [JimakuFile] 列表。

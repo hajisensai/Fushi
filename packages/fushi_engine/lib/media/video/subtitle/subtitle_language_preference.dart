@@ -25,69 +25,26 @@
 /// 字幕却下了中文」。
 library;
 
+import 'package:fushi_engine/media/video/subtitle/subtitle_filename_language.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_engine/models/content_language.dart';
 
-/// BCP-47 / ISO 639 语言标签 → 字幕域比较用的基础语言码（小写两字母为主）。
-///
-/// 认不出返回 null。输入来自五花八门的上游（TMDB `original_language`、mkv 音轨
-/// tag、`VideoBooks.language`、provider 报的字幕语言），不能假设规范化过。
-///
-/// 与 `detectSubtitleLanguage`（从**文件名**猜）刻意分开：那个的输入是文件名里的
-/// 脏 token（`chs` / `简体` / `ja[cc]`），这个的输入是**声明过的语言标签**。两者
-/// 产出同一套码，所以结果可以直接比。
-String? normalizeSubtitleLanguageCode(String? tag) {
-  final String normalized = (tag ?? '').trim().toLowerCase().replaceAll(
-    '_',
-    '-',
-  );
-  if (normalized.isEmpty) return null;
-  // 只取主标签开头的字母：provider 偶尔报 `ja[cc]` 这类带修饰的标签，整段当码
-  // 就永远对不上 `ja`。
-  final String base =
-      RegExp('^[a-z]+').firstMatch(normalized.split('-').first)?.group(0) ?? '';
-  // `und` 是 ISO 639-2 的「未确定」（sidecar 落盘兜底也写它），即认不出。
-  if (base.isEmpty || base == 'und') return null;
-  // ISO 639-2/T、639-2/B 与常见俗写 → 639-1。只列本 app 真会遇到的，
-  // 不搬一整张 ISO 表进来：认不出就返回主标签本身，比错映射安全。
-  const Map<String, String> aliases = <String, String>{
-    'jpn': 'ja',
-    'jp': 'ja',
-    'kor': 'ko',
-    'zho': 'zh',
-    'chi': 'zh',
-    'cmn': 'zh',
-    'yue': 'zh',
-    'chs': 'zh',
-    'cht': 'zh',
-    'eng': 'en',
-    'spa': 'es',
-    'fra': 'fr',
-    'fre': 'fr',
-    'deu': 'de',
-    'ger': 'de',
-    'por': 'pt',
-    'rus': 'ru',
-    'ita': 'it',
-    'nld': 'nl',
-    'dut': 'nl',
-    'tha': 'th',
-    'vie': 'vi',
-    'ind': 'id',
-    'ara': 'ar',
-    'tur': 'tr',
-    'pol': 'pl',
-    'ukr': 'uk',
-    'bul': 'bg',
-    'srp': 'sr',
-    'fas': 'fa',
-    'hin': 'hi',
-  };
-  final String? alias = aliases[base];
-  if (alias != null) return alias;
-  // 两字母主标签直接用；三字母且不在别名表里也原样返回（比丢弃信息强）。
-  return base;
-}
+export 'package:fushi_engine/media/video/subtitle/subtitle_filename_language.dart'
+    show
+        SubtitleFilenameLanguage,
+        detectSubtitleFilenameLanguage,
+        isSubtitleFilenameModifierToken,
+        isValidHindiBcp47Subtags,
+        kKnownSubtitleLanguageCodes,
+        kSubtitleLanguageAliases,
+        kSubtitleLanguageFullNames,
+        kSubtitleLanguageNameMap,
+        knownSubtitleLanguageCode,
+        normalizeSubtitleLanguageCode,
+        parseSubtitleLanguageToken,
+        subtitleLabelTokens,
+        subtitleLabelWords,
+        trackPreferenceLanguageCode;
 
 /// 字幕语言码 → 母语写法显示名；表外回退原码大写。
 ///
@@ -203,118 +160,16 @@ List<String> parseSubtitleLanguagePreferences(String? raw) {
       .toList(growable: false);
 }
 
-/// 偏好条目 / 轨标签里出现的**语言全名与母语写法**（代码形式交给
-/// [normalizeSubtitleLanguageCode] 的别名表，不另抄一份）。
-const Map<String, String> _trackLanguageNames = <String, String>{
-  'japanese': 'ja', '日本語': 'ja', '日语': 'ja', '日文': 'ja', //
-  'english': 'en', '英语': 'en', '英文': 'en', '英語': 'en', //
-  'chinese': 'zh', '中文': 'zh', '简体': 'zh', '簡体': 'zh', '繁體': 'zh',
-  '繁体': 'zh', '简中': 'zh', '繁中': 'zh', 'sc': 'zh', 'tc': 'zh', //
-  'korean': 'ko', '한국어': 'ko', 'french': 'fr', 'german': 'de',
-  'spanish': 'es', 'portuguese': 'pt', 'italian': 'it', 'russian': 'ru',
-  'arabic': 'ar', 'thai': 'th', 'vietnamese': 'vi', 'indonesian': 'id',
-  'dutch': 'nl', 'turkish': 'tr',
-  'hindi': 'hi', 'हिन्दी': 'hi', 'हिंदी': 'hi', '印地语': 'hi',
-};
-
-/// 偏好条目 / 轨语言 / 标签词 → 两字母语言码；不是语言写法返回 null。只把 2–3 个
-/// 字母的代码交给 [normalizeSubtitleLanguageCode]（它对任意单词都会原样返回主标签，
-/// `forced` / `full` 这类词不能被当成语言）。
-String? trackPreferenceLanguageCode(String? token) {
-  final String key = (token ?? '').trim().toLowerCase();
-  if (key.isEmpty) return null;
-  final String? named = _trackLanguageNames[key];
-  if (named != null) return named;
-  final String head = key.split(RegExp(r'[-_]')).first;
-  if (!RegExp(r'^[a-z]{2,3}$').hasMatch(head)) return null;
-  final String? code = normalizeSubtitleLanguageCode(head);
-  return code != null && code.length == 2 ? code : null;
-}
-
-/// 已知的字幕 ISO 639-1 语言码集合：用于区分真语言段（`en` / `fr` / `de`）与非语言
-/// 缩写（`tv` / `hd` / `bd` / `cc`）。
-const Set<String> _kKnownSubtitleLanguageCodes = <String>{
-  'ja',
-  'en',
-  'zh',
-  'ko',
-  'es',
-  'pt',
-  'fr',
-  'de',
-  'it',
-  'ru',
-  'ar',
-  'th',
-  'vi',
-  'id',
-  'nl',
-  'tr',
-  'pl',
-  'uk',
-  'bg',
-  'sr',
-  'fa',
-  'hi',
-  'cs',
-  'da',
-  'el',
-  'fi',
-  'he',
-  'hu',
-  'no',
-  'ro',
-  'sv',
-};
-
-/// 仅对已知语言名或已知 ISO 639-1/2 码返回规范两字母语言码；未知 2–3 字母缩写
-/// （`cc` / `tv` / `hd` / `bd` 等）返回 null。
-String? knownSubtitleLanguageCode(String? token) {
-  final String? code = trackPreferenceLanguageCode(token);
-  if (code == null || !_kKnownSubtitleLanguageCodes.contains(code)) return null;
-  return code;
-}
-
-final RegExp _kSubtitleLabelSeparator = RegExp(
-  r'[^\p{L}\p{N}\p{M}]+',
-  unicode: true,
-);
-
-/// 字幕轨标签 / 文件名按词切分（保留 `\p{M}` 组合记号，天城文等元音符号不截断词）。
-Iterable<String> subtitleLabelWords(String label) => label
-    .toLowerCase()
-    .split(_kSubtitleLabelSeparator)
-    .where((String w) => w.isNotEmpty);
-
-/// 常见字幕文件名修饰段（`forced` / `sdh` / `cc` 等）：不是语言标签，用于跳过夹在
-/// 语言段与 `.hi`（Hearing Impaired）之间的修饰段（如 `ep01.en.forced.hi.srt`）。
-const Set<String> _kSubtitleFilenameModifiers = <String>{
-  'forced',
-  'sdh',
-  'cc',
-  'default',
-  'dub',
-  'full',
-  'signs',
-  'songs',
-};
-
-/// [token] 是否是字幕文件名里的常见修饰段（大小写不敏感）。
-bool isSubtitleFilenameModifierToken(String token) =>
-    _kSubtitleFilenameModifiers.contains(token.trim().toLowerCase());
-
 bool _partMatches(SubtitleSource source, String part) {
-  final String label = source.label.toLowerCase();
   final String? want = trackPreferenceLanguageCode(part);
   if (want != null) {
-    if (trackPreferenceLanguageCode(source.language) == want) return true;
-    if (subtitleLabelWords(
-      label,
-    ).any((String w) => trackPreferenceLanguageCode(w) == want)) {
-      return true;
-    }
+    return subtitleLabelMatchesLanguage(
+      source.label,
+      want,
+      sourceLanguage: source.language,
+    );
   }
-  return part.length >= 3 && label.contains(part);
+  return part.length >= 3 && source.label.toLowerCase().contains(part);
 }
 
 /// [source] 是否命中单个偏好条目（`&` 连接的部分须全部命中）。

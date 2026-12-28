@@ -72,9 +72,110 @@ void main() {
         ),
         SubtitleTargetMatch.exact,
       );
+      expect(
+        SubtitleLanguageTarget.parse('hi-Deva'),
+        const SubtitleLanguageTarget('hi'),
+      );
+      expect(
+        SubtitleLanguageTarget.parse('hi-FJ'),
+        const SubtitleLanguageTarget('hi'),
+      );
+      expect(SubtitleLanguageTarget.parse('hi-sdh'), isNull);
+      expect(SubtitleLanguageTarget.parse('hi-cc'), isNull);
+      expect(SubtitleLanguageTarget.parse('hi-forced'), isNull);
+      expect(SubtitleLanguageTarget.parse('hi-en'), isNull);
+      expect(SubtitleLanguageTarget.parse('hi-fi'), isNull);
       expect(SubtitleLanguageTarget.parse(''), isNull);
       expect(SubtitleLanguageTarget.parse('und'), isNull);
       expect(SubtitleLanguageTarget.parse(null), isNull);
+    });
+
+    test('听障 HI 标签不误判为印地语，且不阻断英文目标匹配', () {
+      const SubtitleLanguageTarget en = SubtitleLanguageTarget('en');
+      const SubtitleLanguageTarget hi = SubtitleLanguageTarget('hi');
+
+      expect(
+        matchSubtitleTarget(en, label: '[HI] English'),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: '[HI] English'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(en, label: 'HI - English'),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'HI - English'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'Subtitles (HI)'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(en, label: 'Subtitles (HI)'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(
+          hi,
+          languageTag: 'eng',
+          label: '内封 1: eng / English (HI) / subrip',
+        ),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(hi, languageTag: 'hi-sdh'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'ep01.hi-sdh.srt'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'Show.S01E01.en.hi.srt'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(en, label: 'Show.S01E01.en.hi.srt'),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'Movie.2024.1080p.WEB-DL.HI.srt'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'Hi Score Girl - 01.en.srt'),
+        SubtitleTargetMatch.none,
+      );
+      expect(
+        matchSubtitleTarget(en, label: 'Hi Score Girl - 01.en.srt'),
+        SubtitleTargetMatch.exact,
+      );
+      expect(
+        matchSubtitleTarget(hi, label: 'ep01.hi.srt'),
+        SubtitleTargetMatch.exact,
+      );
+
+      // 内封轨选轨：English (HI) 排在 Hindi 之前时，目标 hi 必须选 Hindi。
+      final List<SubtitleSource> sources = <SubtitleSource>[
+        const SubtitleSource.embedded(
+          streamIndex: 1,
+          language: 'eng',
+          codec: 'subrip',
+          label: '内封 1: eng / English (HI) / subrip',
+        ),
+        const SubtitleSource.embedded(
+          streamIndex: 2,
+          language: 'hin',
+          codec: 'subrip',
+          label: '内封 2: hin / Hindi / subrip',
+        ),
+      ];
+      expect(pickSubtitleSourceForTarget(sources, hi)?.streamIndex, 2);
+      expect(pickSubtitleSourceForTarget(sources, en)?.streamIndex, 1);
     });
 
     test('中文保留繁 / 简；纯 zh 不猜简体', () {

@@ -22,13 +22,13 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart' show htmlLanguageTag;
-import 'package:fushi_engine/media/video/jimaku_client.dart'
-    show detectSubtitleLanguage;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart'
     show detectSubtitleTextLanguage, resolveSubtitleEvidenceLanguage;
-import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
-    show isSubtitleFilenameModifierToken, normalizeSubtitleLanguageCode;
-import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/subtitle/subtitle_filename_language.dart'
+    show
+        detectSubtitleFilenameLanguage,
+        kSubtitleLanguageFullNames,
+        normalizeSubtitleLanguageCode;
 
 /// 调用方手上关于一本待生成的书的语言证据（文字判定由生成器拿正文做）。
 final class BookLanguageEvidence {
@@ -91,47 +91,10 @@ String? resolveGeneratedBookLanguage(
   return resolveSubtitleEvidenceLanguage(tagged: tagged, detected: detected);
 }
 
-final RegExp _fileNameLanguageSegment = RegExp(
-  r'^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$',
-);
-
-/// 文件名里的语言标记 → BCP 47：先看 `name.<lang>.<ext>` 倒数第二段（`book.zh-Hans.srt`、
-/// `story.fr.txt`、`ep.jpn.ass`，与字幕证据的 sidecar 标签同一套码表
-/// [normalizeSubtitleLanguageCode]），再看字幕域的文件名标记（`[CHS]` / `简体` / `[JP]`，
-/// [detectSubtitleLanguage]）。认不出 → null。
-String? fileNameLanguageTag(String fileName) {
-  final String name = p.basename(fileName);
-  final List<String> parts = name.split('.');
-  if (parts.length >= 3) {
-    final String segment = parts[parts.length - 2];
-    if (_fileNameLanguageSegment.hasMatch(segment)) {
-      final String? base = normalizeSubtitleLanguageCode(segment);
-      // 只认语言名表里有的语言：文件名里的两三个字母段（`cd`、`ep`、`abc`）多半不是语言。
-      if (_kKnownLanguageTags.contains(base)) {
-        // `Show.en.hi.srt` / `Show.fr.hi.srt` / `Show.en.forced.hi.srt` 里的 `.hi` 是
-        // Hearing Impaired（听障）修饰而非印地语：若前面（跳过修饰段）已有已知语言段，
-        // 以前面的语言为准。
-        if (segment.toLowerCase() == 'hi') {
-          for (int idx = parts.length - 3; idx >= 0; idx--) {
-            final String prev = parts[idx];
-            if (isSubtitleFilenameModifierToken(prev)) continue;
-            if (_fileNameLanguageSegment.hasMatch(prev)) {
-              final String? prevBase = normalizeSubtitleLanguageCode(prev);
-              if (prevBase != null &&
-                  prevBase != 'hi' &&
-                  _kKnownLanguageTags.contains(prevBase)) {
-                return declaredLanguageTag(prev);
-              }
-            }
-            break;
-          }
-        }
-        return declaredLanguageTag(segment);
-      }
-    }
-  }
-  return detectSubtitleLanguage(name);
-}
+/// 文件名里的语言标记 → BCP 47：统一委托 [detectSubtitleFilenameLanguage]
+/// （含倒数第二段点分段、括号标记、母语标记与 `.hi` / `hi-*` / `[HI]` 消歧）。认不出 → null。
+String? fileNameLanguageTag(String fileName) =>
+    detectSubtitleFilenameLanguage(fileName)?.tag;
 
 List<String> _sample(Iterable<String> texts) {
   final List<String> out = <String>[];
@@ -166,8 +129,10 @@ String? declaredLanguageTag(String? raw) {
     final List<String> parts = tag.split('-');
     final String primary = parts.first.toLowerCase();
     if (primary.length == 2 || primary.length == 3) {
-      // 别名与三字母码归成 ISO 639-1（`jp` / `jpn` → `ja`，`chs` → `zh`）。
-      final String base = normalizeSubtitleLanguageCode(primary) ?? primary;
+      // 别名与三字母码归成 ISO 639-1（`jp` / `jpn` → `ja`，`chs` → `zh`）；
+      // 非法的 `hi-*`（如 `hi-sdh` / `hi-en` / `hi-fi`）在这里一并拒绝。
+      final String? base = normalizeSubtitleLanguageCode(tag);
+      if (base == null) return null;
       return <String>[base, ...parts.skip(1)].join('-');
     }
   }
@@ -178,66 +143,10 @@ String? declaredLanguageTag(String? raw) {
 /// 认不出返回 null，不瞎猜。
 String? languageTagFromName(String name) {
   final String value = name.toLowerCase();
-  for (final (String needle, String tag) in _kLanguageNames) {
-    if (value.contains(needle)) return tag;
+  if (value.contains('cantonese')) return 'yue';
+  for (final MapEntry<String, String> entry
+      in kSubtitleLanguageFullNames.entries) {
+    if (value.contains(entry.key)) return entry.value;
   }
   return null;
 }
-
-/// 文件名语言标记认的语言（= 语言名表覆盖的那些）。
-final Set<String> _kKnownLanguageTags = <String>{
-  for (final (String _, String tag) in _kLanguageNames) tag,
-};
-
-const List<(String, String)> _kLanguageNames = <(String, String)>[
-  ('日本語', 'ja'),
-  ('日语', 'ja'),
-  ('japanese', 'ja'),
-  ('english', 'en'),
-  ('英語', 'en'),
-  ('英语', 'en'),
-  ('中文', 'zh'),
-  ('汉语', 'zh'),
-  ('漢語', 'zh'),
-  ('chinese', 'zh'),
-  ('mandarin', 'zh'),
-  ('cantonese', 'yue'),
-  ('한국어', 'ko'),
-  ('korean', 'ko'),
-  ('español', 'es'),
-  ('spanish', 'es'),
-  ('português', 'pt'),
-  ('portuguese', 'pt'),
-  ('français', 'fr'),
-  ('french', 'fr'),
-  ('deutsch', 'de'),
-  ('german', 'de'),
-  ('русский', 'ru'),
-  ('russian', 'ru'),
-  ('bahasa indonesia', 'id'),
-  ('indonesian', 'id'),
-  ('tiếng việt', 'vi'),
-  ('vietnamese', 'vi'),
-  ('ไทย', 'th'),
-  ('thai', 'th'),
-  ('العربية', 'ar'),
-  ('arabic', 'ar'),
-  ('türkçe', 'tr'),
-  ('turkish', 'tr'),
-  ('italiano', 'it'),
-  ('italian', 'it'),
-  ('polski', 'pl'),
-  ('polish', 'pl'),
-  ('українська', 'uk'),
-  ('ukrainian', 'uk'),
-  ('български', 'bg'),
-  ('bulgarian', 'bg'),
-  ('српски', 'sr'),
-  ('serbian', 'sr'),
-  ('فارسی', 'fa'),
-  ('persian', 'fa'),
-  ('हिन्दी', 'hi'),
-  ('हिंदी', 'hi'),
-  ('hindi', 'hi'),
-  ('印地语', 'hi'),
-];

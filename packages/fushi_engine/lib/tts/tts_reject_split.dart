@@ -35,6 +35,8 @@ import 'dart:typed_data';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
+import 'package:fushi_engine/tts/tts_text_split.dart'
+    show isMidTtsClusterBoundary;
 import 'package:fushi_engine/tts/tts_types.dart';
 
 /// 被拒后最多拆几层（2 层 = 最多 4 段）。
@@ -192,7 +194,7 @@ Future<_TtsPieceAudio> _synthesizePiece(
 
 /// 在最自然的停顿处把 [text] 拆成两段（纯函数）；拆不出两段都含可读字符时返回 null。
 ///
-/// 优先级：句末标点（。！？…，连同紧跟的闭合括号）> 读点 / 逗号（、，,；;：:）>
+/// 优先级：句末标点（。！？…।॥，连同紧跟的闭合括号）> 读点 / 逗号（、，,；;：:）>
 /// 闭合括号 / 空白 > 正中间硬切。同一级里取离中点最近的位置；切点让较短的一段
 /// 不足全长 1/5 时视为太偏、改看下一级（拆的目的是避开服务端对整句的判定，
 /// 一头只剩一两个字的拆法起不到作用）。
@@ -236,10 +238,17 @@ Future<_TtsPieceAudio> _synthesizePiece(
       best(cutsAfter(_pauses)) ??
       best(cutsAfter(_softBreaks));
   if (cut == null) {
-    int mid = n ~/ 2;
-    // 不切开代理对。
-    if (_isLowSurrogate(trimmed.codeUnitAt(mid))) mid++;
-    if (usable(mid)) cut = mid;
+    final int mid = n ~/ 2;
+    // 不切开代理对、组合记号或天城文 halant（U+094D）连字簇：向两侧找最近的簇边界。
+    int fwd = mid;
+    while (fwd < n && isMidTtsClusterBoundary(trimmed, fwd)) {
+      fwd++;
+    }
+    int bwd = mid;
+    while (bwd > 0 && isMidTtsClusterBoundary(trimmed, bwd)) {
+      bwd--;
+    }
+    cut = best(<int>[if (fwd < n) fwd, if (bwd > 0 && bwd != fwd) bwd]);
   }
   if (cut == null) return null;
   final String head = trimmed.substring(0, cut).trim();
@@ -248,7 +257,7 @@ Future<_TtsPieceAudio> _synthesizePiece(
   return (head: head, tail: tail);
 }
 
-final RegExp _sentenceEnds = RegExp(r'[。．！？!?…‥]');
+final RegExp _sentenceEnds = RegExp(r'[。．！？!?…‥।॥]');
 final RegExp _pauses = RegExp(r'[、，,；;：:]');
 final RegExp _softBreaks = RegExp(r'[」』）)】〉》\s　]');
 final RegExp _closers = RegExp(r'[」』）)】〉》"”’]');
@@ -257,8 +266,6 @@ final RegExp _closers = RegExp(r'[」』）)】〉》"”’]');
 class _TtsUnsplittable implements Exception {
   const _TtsUnsplittable();
 }
-
-bool _isLowSurrogate(int unit) => unit >= 0xDC00 && unit <= 0xDFFF;
 
 /// 一段可拼接的 WAV：fmt 块原样 + 数据区 + 按本段坐标的词边界。
 class _TtsPieceAudio {

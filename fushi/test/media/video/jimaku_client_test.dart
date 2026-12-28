@@ -171,14 +171,34 @@ void main() {
       expect(detectSubtitleLanguage('Show [HI].srt'), isNull);
       expect(detectSubtitleLanguage('Show (HI).srt'), isNull);
       expect(detectSubtitleLanguage('Show [HI-CC].srt'), isNull);
+      expect(detectSubtitleLanguage('Show [HI-EN].srt'), isNull);
       expect(detectSubtitleLanguage('ep01.hi-sdh.srt'), isNull);
+      expect(detectSubtitleLanguage('ep01.hi-cc.srt'), isNull);
+      expect(detectSubtitleLanguage('ep01.hi-forced.srt'), isNull);
+      expect(detectSubtitleLanguage('ep01.hi-en.srt'), isNull);
+      expect(detectSubtitleLanguage('Movie.Hi-Fi.srt'), isNull);
+      expect(detectSubtitleLanguage('Show [Hi-Fi].srt'), isNull);
+      expect(detectSubtitleLanguage('Movie.Hi-Def.srt'), isNull);
+      expect(detectSubtitleLanguage('Movie.2024.1080p.WEB-DL.HI.srt'), isNull);
       expect(detectSubtitleLanguage('Show.S01E01.en.hi.srt'), 'en');
       expect(detectSubtitleLanguage('Show.S01E01.eng.HI.srt'), 'en');
+      expect(detectSubtitleLanguage('Show.S01E01.English.hi.srt'), 'en');
       expect(detectSubtitleLanguage('Show.S01E01.fr.hi.srt'), isNull);
       expect(detectSubtitleLanguage('Show.S01E01.de.HI.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.nl.hi.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.sv.hi.srt'), isNull);
+      expect(detectSubtitleLanguage('Show.S01E01.ms.hi.srt'), isNull);
       expect(detectSubtitleLanguage('Show.S01E01.en.forced.hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show.S01E01.en.1080p.HI.srt'), 'en');
+      expect(detectSubtitleLanguage('Show.S01E01.en.2.hi.srt'), 'en');
       expect(detectSubtitleLanguage('Show [en].hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show (English).hi.srt'), 'en');
+      expect(detectSubtitleLanguage('Show [zh-Hans].hi.srt'), 'zh');
+      expect(detectSubtitleLanguage('Show [hi-Deva].srt'), 'hi');
       expect(detectSubtitleLanguage('Show [fr].hi.srt'), isNull);
+      // 普通片名词 / 年份不越过误判为挪威语或意大利语。
+      expect(detectSubtitleLanguage('No.Game.No.Life.hi.srt'), 'hi');
+      expect(detectSubtitleLanguage('It.2017.hi.srt'), 'hi');
     });
   });
 

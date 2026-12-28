@@ -14,10 +14,11 @@
 /// 语言未知时一律返回 null，**不猜**——尤其不许兜底成日语（本 app 没有全局学习语言）。
 library;
 
-import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
+import 'package:fushi_engine/media/video/subtitle/subtitle_filename_language.dart'
     show
         normalizeSubtitleLanguageCode,
-        subtitleLabelWords,
+        resolveSubtitleLabelLanguageCode,
+        subtitleLabelTokens,
         trackPreferenceLanguageCode;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleSource;
@@ -147,7 +148,7 @@ ChineseScript? chineseScriptOfLabel(String? label) {
   final String text = label ?? '';
   if (text.trim().isEmpty) return null;
   final Set<ChineseScript> seen = <ChineseScript>{};
-  for (final String word in subtitleLabelWords(text)) {
+  for (final String word in subtitleLabelTokens(text)) {
     final ChineseScript? script = chineseScriptOfLanguageTag(word);
     if (script != null) seen.add(script);
   }
@@ -163,10 +164,12 @@ ChineseScript? chineseScriptOfLabel(String? label) {
 
 String? _labelLanguageCode(String? label) {
   final String text = label ?? '';
-  for (final String word in subtitleLabelWords(text)) {
-    final String? code = subtitleTokenLanguageCode(word);
-    if (code != null) return code;
-  }
+  final String? code = resolveSubtitleLabelLanguageCode(
+    text,
+    extraTokenCode: (String word) =>
+        chineseScriptOfLanguageTag(word) != null ? 'zh' : null,
+  );
+  if (code != null) return code;
   if (chineseScriptOfLabel(text) != null || text.contains('中文')) return 'zh';
   return null;
 }

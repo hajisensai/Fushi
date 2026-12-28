@@ -184,6 +184,34 @@ void main() {
         ),
         SubtitleContentLanguage.english,
       );
+      // 组合元音与 halant 不按 1:1 膨胀天城文计数，短引语仍不劫持英文轨。
+      expect(
+        detectSubtitleContentLanguage(
+          _srt(<String>[
+            'She opened the textbook and read "अंतर्राष्ट्रीय" out loud to the class.',
+          ]),
+        ),
+        SubtitleContentLanguage.english,
+      );
+    });
+
+    test('纯天城文标点 / 数字不误判成印地语', () {
+      expect(
+        detectSubtitleContentLanguage(_srt(<String>['।।।।।।।।'])),
+        SubtitleContentLanguage.unknown,
+      );
+      expect(
+        detectSubtitleContentLanguage(_srt(<String>['॥॥॥॥॥॥॥॥'])),
+        SubtitleContentLanguage.unknown,
+      );
+      expect(
+        detectSubtitleContentLanguage(_srt(<String>['१२३४५६७८९०'])),
+        SubtitleContentLanguage.unknown,
+      );
+      expect(
+        detectSubtitleContentLanguage(_srt(<String>['॰॰॰॰॰॰॰॰'])),
+        SubtitleContentLanguage.unknown,
+      );
     });
 
     test('样本不足 → unknown（不猜）', () {

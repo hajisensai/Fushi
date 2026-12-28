@@ -15,6 +15,8 @@ import 'package:fushi_compute/fushi_compute.dart'
     show fullwidthAsciiToHalfwidth;
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_transfer.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart'
+    show isSubtitleDevanagariRune;
 
 /// 证据的来源种类。
 enum SubtitleEvidenceKind {
@@ -177,12 +179,11 @@ final RegExp _hangul = RegExp(r'[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]');
 final RegExp _cyrillic = RegExp(r'[\u0400-\u04FF]');
 final RegExp _thai = RegExp(r'[\u0E00-\u0E7F]');
 final RegExp _arabic = RegExp(r'[\u0600-\u06FF]');
-final RegExp _devanagari = RegExp(r'[\u0900-\u097F]');
 final RegExp _latin = RegExp(r'[A-Za-z\u00C0-\u024F]');
 
 /// 按书写系统判一批文字的语言：假名占汉字 + 假名的 ≥ 8% → `ja`；谚文 → `ko`；只有汉字
-/// → `zh`；西里尔 → `ru`；泰文 → `th`；阿拉伯 → `ar`；天城文 → `hi`；拉丁 → `en`
-/// （拉丁系语言之间分不出，交给来源标签）。字太少 → null。
+/// → `zh`；西里尔 → `ru`；泰文 → `th`；阿拉伯 → `ar`；天城文基础字母（不含标点 / 数字 /
+/// 组合记号）→ `hi`；拉丁 → `en`（拉丁系语言之间分不出，交给来源标签）。字太少 → null。
 String? detectSubtitleTextLanguage(Iterable<String> lines) {
   int kana = 0,
       han = 0,
@@ -199,7 +200,9 @@ String? detectSubtitleTextLanguage(Iterable<String> lines) {
     cyr += _cyrillic.allMatches(line).length;
     thai += _thai.allMatches(line).length;
     arabic += _arabic.allMatches(line).length;
-    deva += _devanagari.allMatches(line).length;
+    for (final int rune in line.runes) {
+      if (isSubtitleDevanagariRune(rune)) deva++;
+    }
     latin += _latin.allMatches(line).length;
   }
   final int cjk = kana + han;
@@ -526,10 +529,24 @@ class SubtitleEvidenceIndex {
 
 final RegExp _spellingRune = RegExp(r'[\p{L}\p{N}\p{M}]', unicode: true);
 
-/// 比较字幕「写法」时算数的字：字母（汉字、假名、长音「ー」、「々」、拉丁…）与数字；
-/// 标点、空白、符号不算（硬字幕通常不带句号、两行直接拼接，不能因此判成不同）。
-bool isSubtitleSpellingRune(int rune) =>
-    _spellingRune.hasMatch(String.fromCharCode(rune));
+/// Unicode 变体选择符（General Category 为 `Mn`，会命中 `\p{M}`，但不是拼写字元）：
+/// - `U+FE00..U+FE0F`（VS1–VS16，如 `❤️` = `U+2764 U+FE0F`、`♪︎` = `U+266A U+FE0E`）
+/// - `U+E0100..U+E01EF`（IVS，如日文异体字 `葛󠄁` vs `葛`）
+/// - `U+180B..U+180D`、`U+180F`（蒙古文自由变体选择符）
+bool _isVariationSelector(int rune) =>
+    (rune >= 0xFE00 && rune <= 0xFE0F) ||
+    (rune >= 0xE0100 && rune <= 0xE01EF) ||
+    (rune >= 0x180B && rune <= 0x180D) ||
+    rune == 0x180F;
+
+/// 比较字幕「写法」时算数的字：字母（汉字、假名、长音「ー」、「々」、拉丁、天城文…）、
+/// 拼写用组合记号（如天城文元音符号 / halant / nukta）与数字；标点、空白、符号与
+/// Unicode 变体选择符不算（硬字幕通常不带句号、两行直接拼接，且 `❤️` / IVS 变体符
+/// 不能算成拼写差异）。
+bool isSubtitleSpellingRune(int rune) {
+  if (_isVariationSelector(rune)) return false;
+  return _spellingRune.hasMatch(String.fromCharCode(rune));
+}
 
 /// 比较写法时折叠：全角 ASCII → 半角、大写 → 小写。假名不折叠（平假名 / 片假名是不同
 /// 写法）。
