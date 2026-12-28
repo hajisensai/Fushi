@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "失敗：${reason}",
   "audiobook_studio_status_queued": "待機中",
   "audiobook_studio_summary": "${sentences} 文、${chars} 文字",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "オーディオブックを作成",
   "audiobook_studio_unvoiced_attempts": "失敗 ${n} 回 · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}：${n} 行 · ${reason}",

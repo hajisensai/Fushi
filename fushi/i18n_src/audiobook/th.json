@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "ล้มเหลว: ${reason}",
   "audiobook_studio_status_queued": "อยู่ในคิว",
   "audiobook_studio_summary": "${sentences} ประโยค ${chars} ตัวอักษร",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "สร้างหนังสือเสียง",
   "audiobook_studio_unvoiced_attempts": "ล้มเหลว ${n} ครั้ง · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: ${n} บรรทัด · ${reason}",

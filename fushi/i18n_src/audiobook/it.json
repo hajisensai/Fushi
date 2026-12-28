@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "Non riuscito: ${reason}",
   "audiobook_studio_status_queued": "In coda",
   "audiobook_studio_summary": "${sentences} frasi, ${chars} caratteri",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "Crea audiolibro",
   "audiobook_studio_unvoiced_attempts": "${n} tentativi falliti · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: ${n} battute · ${reason}",

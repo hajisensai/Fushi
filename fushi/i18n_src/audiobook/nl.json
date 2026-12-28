@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "Mislukt: ${reason}",
   "audiobook_studio_status_queued": "In wachtrij",
   "audiobook_studio_summary": "${sentences} zinnen, ${chars} tekens",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "Luisterboek maken",
   "audiobook_studio_unvoiced_attempts": "${n} mislukte pogingen · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: ${n} regels · ${reason}",

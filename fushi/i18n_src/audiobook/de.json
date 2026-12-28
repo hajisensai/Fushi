@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "Fehlgeschlagen: ${reason}",
   "audiobook_studio_status_queued": "In der Warteschlange",
   "audiobook_studio_summary": "${sentences} Sätze, ${chars} Zeichen",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "Hörbuch erstellen",
   "audiobook_studio_unvoiced_attempts": "${n} fehlgeschlagene Versuche · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: ${n} Zeilen · ${reason}",

@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "Başarısız: ${reason}",
   "audiobook_studio_status_queued": "Sırada",
   "audiobook_studio_summary": "${sentences} cümle, ${chars} karakter",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "Sesli kitap oluştur",
   "audiobook_studio_unvoiced_attempts": "${n} başarısız deneme · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: ${n} satır · ${reason}",

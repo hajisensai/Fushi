@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "Thất bại: ${reason}",
   "audiobook_studio_status_queued": "Đang xếp hàng",
   "audiobook_studio_summary": "${sentences} câu, ${chars} ký tự",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "Tạo sách nói",
   "audiobook_studio_unvoiced_attempts": "${n} lần thất bại · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: ${n} câu thoại · ${reason}",

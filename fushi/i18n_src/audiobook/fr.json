@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "Échec : ${reason}",
   "audiobook_studio_status_queued": "En file d'attente",
   "audiobook_studio_summary": "${sentences} phrases, ${chars} caractères",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "Créer un livre audio",
   "audiobook_studio_unvoiced_attempts": "${n} tentatives échouées · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice} : ${n} répliques · ${reason}",

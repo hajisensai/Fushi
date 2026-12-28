@@ -300,6 +300,7 @@
   "audiobook_studio_status_failed": "Falhou: ${reason}",
   "audiobook_studio_status_queued": "Na fila",
   "audiobook_studio_summary": "${sentences} frases, ${chars} caracteres",
+  "audiobook_studio_tail_vocalization": "Possible extra voice at the end",
   "audiobook_studio_title": "Criar audiolivro",
   "audiobook_studio_unvoiced_attempts": "${n} tentativas com falha · ${reason}",
   "audiobook_studio_unvoiced_cause": "${voice}: ${n} falas · ${reason}",

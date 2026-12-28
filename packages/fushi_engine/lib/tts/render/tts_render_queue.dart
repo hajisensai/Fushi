@@ -83,12 +83,13 @@ enum TtsRenderJobPhase {
   importing,
 }
 
-/// 校对标出的一句（语音识别结果与原文差得远）。
+/// 校对标出的一句（识别文字不符或句尾疑似多余人声）。
 class TtsRenderFlag {
   const TtsRenderFlag({
     required this.sentence,
     required this.similarity,
     required this.heard,
+    this.tailVocalization = false,
   });
 
   /// 计划里的句序（全书下标）。
@@ -100,17 +101,26 @@ class TtsRenderFlag {
   /// 语音识别听到的文本。
   final String heard;
 
+  /// 声学提示，独立于文字相似度。
+  final bool tailVocalization;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'i': sentence,
     's': similarity,
     'h': heard,
+    if (tailVocalization) 'tail': true,
   };
 
   static TtsRenderFlag? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final Object? i = raw['i'], s = raw['s'], h = raw['h'];
     if (i is! int || s is! num || h is! String) return null;
-    return TtsRenderFlag(sentence: i, similarity: s.toDouble(), heard: h);
+    return TtsRenderFlag(
+      sentence: i,
+      similarity: s.toDouble(),
+      heard: h,
+      tailVocalization: raw['tail'] == true,
+    );
   }
 }
 
