@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show Expression, MethodDeclaration;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +17,7 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
@@ -434,32 +434,32 @@ void main() {
   });
 
   test('源码守卫：源文本条的 onLookup 走主查词管线，不再压嵌套浮层', () {
-    final String page = File(
+    final DartSource page = DartSource.library(
       'lib/src/pages/implementations/home_dictionary_page.dart',
-    ).readAsStringSync();
-
-    final int panelStart = page.indexOf('SourceLookupTextPanel(');
-    expect(panelStart, greaterThan(0), reason: '首页词典 tab 必须挂源文本条。');
-    final int panelEnd = page.indexOf('Expanded(', panelStart);
-    expect(panelEnd, greaterThan(panelStart));
-    final String wiring = page.substring(panelStart, panelEnd);
-
+    );
+    final Expression panel = callsNamed(
+      page.body('_buildSearchResultBody'),
+      'SourceLookupTextPanel',
+    ).single;
+    final Expression lookup = namedArgumentOf(panel, 'onLookup')!;
     expect(
-      wiring.contains('_lookupFromSourceStrip('),
-      isTrue,
-      reason: '点字必须走主查词管线，把下方那份结果整份换掉。',
+      countExpressions(lookup, '_lookupFromSourceStrip(query, charIndex)'),
+      1,
+      reason: '点字必须把查询后缀和点击下标交给主查词管线，把下方那份结果整份换掉。',
     );
     expect(
-      wiring.contains('_pushNestedPopup('),
-      isFalse,
+      callsNamed(panel, '_pushNestedPopup'),
+      isEmpty,
       reason:
           '点字压浮层会让同一次查词裂成两个可见面：条上高亮挪了、卡片另起一套'
           '结果，而页面本体那份结果还停在上一个词上。',
     );
     // 结果卡内部选词 / 点链是另一条入口，仍然走弹窗栈——别把它一起摘了。
+    final MethodDeclaration nested =
+        page.declaration('_pushNestedPopup') as MethodDeclaration;
     expect(
-      page.contains('Future<int> _pushNestedPopup('),
-      isTrue,
+      nested.returnType?.toSource(),
+      'Future<int>',
       reason: '结果 WebView 内部取词仍需嵌套浮层。',
     );
   });

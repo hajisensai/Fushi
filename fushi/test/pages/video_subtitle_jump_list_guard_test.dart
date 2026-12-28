@@ -1,59 +1,92 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
-import 'video_fushi_page_source_corpus.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
-  final String src = readVideoFushiSource();
-  final String shortcuts = File(
-    'lib/src/media/video/video_player_shortcuts.dart',
-  ).readAsStringSync();
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
+
+  final Expression actions = callsNamed(
+    page.body('_buildVideoShortcutActions'),
+    'VideoPlayerShortcutActions',
+  ).single;
+  final Expression panel = callsNamed(
+    page.body('_buildSubtitleJumpPanel'),
+    'VideoSubtitleJumpPanel',
+  ).single;
 
   test('字幕列表走 push-aside（把画面挤左），不再 overlay 浮层遮挡也不回旧阻塞弹窗（TODO-314）', () {
-    final int toggleIdx = src.indexOf('void _toggleSubtitleJumpList()');
-    final int nextHandlerIdx = src.indexOf(
-      'void _handleSubtitleJumpTap',
-      toggleIdx,
-    );
-    final String toggleBody = src.substring(toggleIdx, nextHandlerIdx);
-
-    // push-aside 由 _subtitleListVisible / _videoWithSubtitlePanel 承载（Row 真挤窄画面）。
-    expect(src, contains('final ValueNotifier<bool> _subtitleListVisible'));
-    expect(src, contains('Widget _videoWithSubtitlePanel('));
-    expect(src, contains('VideoSubtitleJumpPanel('));
-    // 不再经 overlay side-panel 系统开字幕列表（那会浮在画面上遮挡，TODO-314 根因）。
-    expect(toggleBody, contains('_subtitleListVisible.value'));
+    final FunctionBody toggle = page.body('_toggleSubtitleJumpList');
     expect(
-      toggleBody,
-      isNot(contains('_showVideoSidePanel(_VideoSidePanelKind.subtitleList)')),
+      page.declarationCode('_subtitleListVisible'),
+      contains('final ValueNotifier<bool> _subtitleListVisible'),
     );
-    expect(toggleBody, isNot(contains('showModalBottomSheet')));
+    expect(
+      page.declarationCode('_videoWithSubtitlePanel'),
+      contains('Widget _videoWithSubtitlePanel('),
+    );
+    expect(
+      countExpressions(toggle, '_subtitleListVisible.value'),
+      greaterThan(0),
+    );
+    expect(
+      countExpressions(
+        toggle,
+        '_showVideoSidePanel(_VideoSidePanelKind.subtitleList)',
+      ),
+      0,
+    );
+    expect(identifiersIn(toggle), isNot(contains('showModalBottomSheet')));
   });
 
   test('字幕列表入口由右侧 action rail 和自定义控制层承载', () {
-    expect(src, contains('_buildVideoSideActionRail(controller)'));
-    expect(src, contains('Alignment.centerRight'));
-    expect(src, contains('VideoControlButton.subtitleList'));
-    expect(src, contains('_toggleSubtitleJumpList'));
-    expect(src, contains('_activateVideoControlButton'));
+    expect(
+      countExpressions(
+        page.body('_buildVideoControlsInner'),
+        '_buildVideoSideActionRail(controller)',
+      ),
+      greaterThan(0),
+    );
+    expect(
+      countExpressions(
+        page.body('_buildVideoSideActionRail'),
+        'Alignment.centerRight',
+      ),
+      greaterThan(0),
+    );
+    final SwitchMember subtitle =
+        nodesOf<SwitchMember>(
+          page.body('_activateVideoControlButton'),
+        ).singleWhere(
+          (SwitchMember member) =>
+              countExpressions(member, 'VideoControlButton.subtitleList') > 0,
+        );
+    expect(callsNamed(subtitle, '_toggleSubtitleJumpList'), isNotEmpty);
   });
 
   test('点句调 skipToCue，复用现成 seek，不绕开播放器契约', () {
     expect(
-      src,
+      page.declarationCode('_handleSubtitleJumpTap'),
       contains('void _handleSubtitleJumpTap(AudioCue cue)'),
-      reason: '缺点句处理函数',
     );
     expect(
-      src,
-      contains('_controller?.skipToCue(cue)'),
+      countExpressions(
+        page.body('_handleSubtitleJumpTap'),
+        '_controller?.skipToCue(cue)',
+      ),
+      greaterThan(0),
       reason: '点句必须 skipToCue 到该 cue 起点',
     );
-    expect(src, contains('onTapCue: _handleSubtitleJumpTap'));
+    expect(
+      namedArgumentOf(panel, 'onTapCue')?.toSource(),
+      '_handleSubtitleJumpTap',
+    );
   });
 
   test('L 键映射到打开字幕列表，未撞既有按键', () {
@@ -66,26 +99,26 @@ void main() {
       isTrue,
       reason: '裸 L 键未绑定到 videoToggleSubtitleList 默认键',
     );
+
+    final DartSource shortcuts = DartSource.file(
+      'lib/src/media/video/video_player_shortcuts.dart',
+    );
+    final MapLiteralEntry binding =
+        nodesOf<MapLiteralEntry>(
+          shortcuts.body('videoActionCallbacks'),
+        ).singleWhere(
+          (MapLiteralEntry entry) =>
+              entry.key.toSource() == 'ShortcutAction.videoToggleSubtitleList',
+        );
+    expect(binding.value.toSource(), 'actions.toggleSubtitleList');
+    final Expression callback = namedArgumentOf(actions, 'toggleSubtitleList')!;
     expect(
-      shortcuts.contains(
-        'ShortcutAction.videoToggleSubtitleList: actions.toggleSubtitleList',
+      countExpressions(
+        callback,
+        '_runWhenImmersiveAllowsShortcuts(_toggleSubtitleJumpList)',
       ),
-      isTrue,
-      reason: 'videoToggleSubtitleList action 未接到 toggleSubtitleList 回调',
+      1,
     );
-    final int actionIdx = src.indexOf('toggleSubtitleList:');
-    expect(
-      actionIdx,
-      greaterThanOrEqualTo(0),
-      reason: 'page 缺 toggleSubtitleList action',
-    );
-    final int nextActionIdx = src.indexOf('toggleImmersiveLock:', actionIdx);
-    expect(nextActionIdx, greaterThan(actionIdx));
-    final String callback = src.substring(actionIdx, nextActionIdx);
-    final int gate = callback.indexOf('_runWhenImmersiveAllowsShortcuts');
-    final int toggle = callback.indexOf('_toggleSubtitleJumpList');
-    expect(gate, greaterThanOrEqualTo(0));
-    expect(toggle, greaterThan(gate));
   });
 
   test('Esc 优先关 push-aside 字幕列表 / 浮层，再退页或退全屏（TODO-314）', () {
@@ -95,50 +128,52 @@ void main() {
     // 的行为没变：字幕列表比侧栏更前台，两者都排在退页之前。
     // 执行体已抽成具名方法 [_handleVideoEscapeAction]（整张动作表里唯一不需要
     // VideoPlayerController 的动作，加载态下键盘 / 手柄要能绕开表单独调到它）。
-    final int escIdx = src.indexOf('void _handleVideoEscapeAction() {');
-    expect(escIdx, greaterThanOrEqualTo(0), reason: '缺 escape 执行体');
-    expect(
-      src.contains('escape: _handleVideoEscapeAction,'),
-      isTrue,
-      reason: 'globalBack 的执行体必须仍接在 VideoPlayerShortcutActions.escape 上',
-    );
-    final int dismissIdx = src.indexOf('_dismissTopForegroundLayer()', escIdx);
-    final int exitIdx = src.indexOf('_handleBackOrExit()', escIdx);
-    expect(dismissIdx, greaterThanOrEqualTo(0), reason: 'Esc 未先逐级关前台层');
-    expect(dismissIdx, lessThan(exitIdx), reason: 'Esc 关前台层必须排在退页之前');
 
-    final int tableIdx = src.indexOf('bool _dismissTopForegroundLayer() {');
-    expect(tableIdx, greaterThanOrEqualTo(0), reason: '缺共用层级表');
-    // 层级表读的是两条独立可见性：push-aside 字幕列表 与 side panel。
-    final int listGate = src.indexOf(
-      'subtitleListVisible: _subtitleListVisible.value',
-      tableIdx,
+    expect(
+      namedArgumentOf(actions, 'escape')?.toSource(),
+      '_handleVideoEscapeAction',
     );
-    final int panelGate = src.indexOf(
-      'sidePanelOpen: _videoSidePanel.value != null',
-      tableIdx,
+    final FunctionBody escape = page.body('_handleVideoEscapeAction');
+    expect(
+      callsNamed(escape, '_dismissTopForegroundLayer').single.offset,
+      lessThan(callsNamed(escape, '_handleBackOrExit').single.offset),
+      reason: 'Esc 关前台层必须排在退页之前',
     );
-    final int listCloseIdx = src.indexOf(
-      '_toggleSubtitleJumpList();',
-      tableIdx,
+    final FunctionBody dismiss = page.body('_dismissTopForegroundLayer');
+    final Expression table = callsNamed(
+      dismiss,
+      'topVideoForegroundLayer',
+    ).single;
+    final Expression list = namedArgumentOf(table, 'subtitleListVisible')!;
+    final Expression side = namedArgumentOf(table, 'sidePanelOpen')!;
+    expect(list.toSource(), '_subtitleListVisible.value');
+    expect(side.toSource(), '_videoSidePanel.value != null');
+    expect(list.offset, lessThan(side.offset));
+    expect(
+      callsNamed(dismiss, '_toggleSubtitleJumpList').single.offset,
+      lessThan(callsNamed(dismiss, '_hideVideoSidePanel').single.offset),
+      reason: '层级表未按层序关侧栏',
     );
-    final int closeIdx = src.indexOf('_hideVideoSidePanel();', tableIdx);
-    expect(listGate, greaterThanOrEqualTo(0), reason: '层级表未读 push-aside 字幕列表');
-    expect(panelGate, greaterThan(listGate), reason: '字幕列表比侧栏更前台，读取顺序应保持一致');
-    expect(listCloseIdx, greaterThanOrEqualTo(0), reason: '层级表未关字幕列表');
-    expect(closeIdx, greaterThan(listCloseIdx), reason: '层级表未按层序关侧栏');
   });
 
   test('一体式字幕侧栏只剩「全部 / 收藏」两档，无制卡勾选框', () {
-    final String panel = File(
+    final CompilationUnit sidebar = DartSource.file(
       'lib/src/media/video/video_subtitle_jump_panel.dart',
-    ).readAsStringSync();
-    expect(panel, contains('VideoSubtitleListFilter.all'));
-    expect(panel, contains('VideoSubtitleListFilter.favorites'));
-    // 「选入制卡」勾选框连同「已选」档整条删除：行左侧不再有勾选框列。
-    expect(panel, isNot(contains('VideoSubtitleListFilter.selected')));
-    expect(panel, isNot(contains('Checkbox(')));
-    expect(src, isNot(contains('isCueSelectedForCard')));
-    expect(src, isNot(contains('onToggleCueSelection')));
+    ).unit;
+    expect(
+      countExpressions(sidebar, 'VideoSubtitleListFilter.all'),
+      greaterThan(0),
+    );
+    expect(
+      countExpressions(sidebar, 'VideoSubtitleListFilter.favorites'),
+      greaterThan(0),
+    );
+    expect(countExpressions(sidebar, 'VideoSubtitleListFilter.selected'), 0);
+    expect(callsNamed(sidebar, 'Checkbox'), isEmpty);
+    for (final CompilationUnit unit in page.units) {
+      final String code = page.code(unit);
+      expect(code, isNot(contains('isCueSelectedForCard')));
+      expect(code, isNot(contains('onToggleCueSelection')));
+    }
   });
 }
