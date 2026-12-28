@@ -387,16 +387,10 @@ void main() {
         final String control = File(
           'windows/installer/process_control.iss',
         ).readAsStringSync();
-        final int at = control.indexOf(
-          'procedure FushiTerminateAppProcessTree();',
-        );
-        expect(at, greaterThan(0));
-        final int end = control.indexOf('\nend;', at);
-        expect(end, greaterThan(at));
-        final String body = control.substring(at, end);
-
+        final String body = _processTreeBody(control);
+        // 限定到同一条 if 条件，不能借别的分支里的镜像名蒙混过关。
         final List<RegExpMatch> expansions = RegExp(
-          r'if\s+([\s\S]*?)\s+then\s+begin\s+FushiAppendPid\(Targets, Pids\[I\]\);\s+Grew := True;',
+          r'\bif\s+([^;]+?)\s+then\s+begin\s+FushiAppendPid\(Targets, Pids\[I\]\);\s+Grew := True;',
         ).allMatches(body).toList(growable: false);
         expect(
           expansions,
@@ -858,4 +852,38 @@ void main() {
       expect(withSpace, contains("TARGET_APP='/Applications/My App.app'"));
     });
   });
+}
+
+// Inno Pascal：跳过注释与串内关键字，按嵌套 begin / end 配对。
+// 这里只解析进程树过程用到的复合语句，不把后一个过程的条件算进来。
+String _processTreeBody(String source) {
+  final RegExp tokens = RegExp(
+    r"'(?:''|[^'])*'|//[^\r\n]*|\{[^}]*\}|\(\*[\s\S]*?\*\)|\w+|\s+|.",
+  );
+  final StringBuffer body = StringBuffer();
+  String previous = '';
+  bool selected = false;
+  int depth = 0;
+  for (final RegExpMatch match in tokens.allMatches(source)) {
+    final String token = match[0]!;
+    if (token.startsWith('//') ||
+        token.startsWith('{') ||
+        token.startsWith('(*')) {
+      if (depth > 0) body.write(' ');
+      continue;
+    }
+    if (!selected) {
+      if (token.trim().isEmpty) continue;
+      selected =
+          previous == 'procedure' && token == 'FushiTerminateAppProcessTree';
+      previous = token;
+      continue;
+    }
+    if (token == 'procedure' || token == 'function') break;
+    if (token == 'begin') depth++;
+    if (depth == 0) continue;
+    body.write(token);
+    if (token == 'end' && --depth == 0) return body.toString();
+  }
+  fail('找不到完整的 FushiTerminateAppProcessTree 过程');
 }
