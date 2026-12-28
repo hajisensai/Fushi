@@ -57,7 +57,7 @@ inline constexpr std::size_t kMaxDevanagariNuktaVariants = 16;
 /// 按插入个数从小到大生成补 U+093C 变体（NFC），截断在 [max_variants] 个。
 /// 返回 `{变体, 插入的 nukta 个数}`；不含原文；无候选位点时返回空、不分配。单独导出供测试断言。
 std::vector<std::pair<std::u32string, int>> devanagari_nukta_insertion_variants(
-    const std::u32string& text, std::size_t max_variants = kMaxDevanagariNuktaVariants);
+    std::u32string_view text, std::size_t max_variants = kMaxDevanagariNuktaVariants);
 
 /// 简体 → 繁體的全部拼写（逐字取 OpenCC 候选做组合，一简多繁全展开：头发 →
 /// 頭發 / 頭髮；按候选序号和从小到大截到 [max_variants] 个，首选项组合排第一）。

@@ -5,6 +5,8 @@
 // text_processor::process() 必须在变体集合中产出归一化形（option-1 变体）。
 //
 // Usage: text_processor_test   (无参，纯内存断言)  Exit 0=PASS, 非零=FAIL
+#include <utf8.h>
+
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -265,10 +267,13 @@ int main() {
       const TextVariant* v2 = find(fark, "फ़र्क़");
       check("hi-nukta-steps-order", v0 && v1 && v2 && v0->steps == 0 && v1->steps == 1 && v2->steps == 2);
     }
-    // 卷舌闪音 ड़ / ढ़ 不在词首或 virama 后补 nukta（डर / पण्डित 不产生伪变体）。
+    // 卷舌闪音 ड़ / ढ़ 不在词首、非字母之后（।॥॰०-९）或 virama 后补 nukta（डर / पण्डित 不产生伪变体）。
     expect_absent("hi-nukta-skip-initial-dda", "डर", "ड़र");
     expect_absent("hi-nukta-skip-initial-ddha", "ढंग", "ढ़ंग");
     expect_absent("hi-nukta-skip-post-virama-dda", "पण्डित", "पण्ड़ित");
+    expect_absent("hi-nukta-skip-after-danda-dda", "।डर", "।ड़र");
+    expect_absent("hi-nukta-skip-after-digit-dda", "०ड", "०ड़");
+    expect_absent("hi-nukta-skip-after-abbrev-dda", "॰ड", "॰ड़");
     // 预组合 U+0958 (क़) 经 NFKC 归一为规范 क+़，同时反向也能命中预组合键。
     expect("hi-nukta-precomposed-to-nfc", "\xE0\xA5\x98\xE0\xA4\xBF\xE0\xA4\xA4\xE0\xA4\xBE\xE0\xA4\xAC",
            "क़िताब");
@@ -297,17 +302,34 @@ int main() {
     expect_absent("hi-nasal-keep-before-sibilant", "संस्कृत", "सन्स्कृत");
     expect_absent("hi-nasal-keep-before-h", "सिंह", "सिन्ह");
     expect_absent("hi-nasal-keep-word-final", "किताबें", "किताबेन्");
-    // 4. chandrabindu ↔ anusvara。
+    // 4. chandrabindu ↔ anusvara（ं → ँ 避开顶线上方元音/元音符 ि ी े ै ो ौ ॅ ॆ ॉ ॊ ई ऐ ओ औ ऑ ऒ）。
     expect("hi-chandra-to-anusvara", "गाँव", "गांव");
     expect("hi-anusvara-to-chandra", "गांव", "गाँव");
     expect("hi-chandra-to-anusvara-h", "हँसना", "हंसना");
     expect("hi-anusvara-to-chandra-h", "हंसना", "हँसना");
-    // 扇出有界：四类特征同时出现与多可补位点长串时总变体数受常量上界约束，不指数爆炸。
+    expect("hi-anusvara-to-chandra-inflected-gaavon", "गांवों", "गाँवों");
+    expect_absent("hi-anusvara-no-chandra-after-o-matra", "गांवों", "गाँवोँ");
+    expect("hi-anusvara-to-chandra-inflected-aankhen", "आंखें", "आँखें");
+    expect_absent("hi-anusvara-no-chandra-after-e-matra-aankhen", "आंखें", "आँखेँ");
+    expect("hi-anusvara-to-chandra-inflected-hansenge", "हंसेंगे", "हँसेंगे");
+    expect("hi-anusvara-to-chandra-inflected-pahunchenge", "पहुंचेंगे", "पहुँचेंगे");
+    expect("hi-anusvara-to-chandra-after-independent-e", "महिलाएं", "महिलाएँ");
+    expect_absent("hi-anusvara-no-chandra-kitaaben", "किताबें", "किताबेँ");
+    expect_absent("hi-anusvara-no-chandra-men", "में", "मेँ");
+    expect_absent("hi-anusvara-no-chandra-hain", "हैं", "हैँ");
+    expect_absent("hi-anusvara-no-chandra-ladkon", "लड़कों", "लड़कोँ");
+    // 扇出有界：四类特征同时出现、多可补位点长串、以及 32 码点全特征压力串均受上界约束。
     const auto heavy = text_processor::process("क़िन्\xE2\x80\x8C" "दी गाँव");
     check("hi-fanout-bounded-heavy", heavy.size() <= 40);
     const auto many_nukta_sites = text_processor::process("कागज फर्क बाजार फिल्म लडका पढना");
     check("hi-fanout-bounded-many-nuktas",
           many_nukta_sites.size() == 1 + text_processor::kMaxDevanagariNuktaVariants);
+    const std::string torture32 = "क़िन्\xE2\x80\x8C" "दी गाँवों बाजार फर्क फिल्म पण्डित";
+    const auto torture = text_processor::process(torture32);
+    const TextVariant* torture_orig = find(torture, torture32);
+    check("hi-fanout-bounded-torture32",
+          utf8::distance(torture32.begin(), torture32.end()) >= 32 && torture_orig != nullptr &&
+              torture_orig->steps == 0 && torture.size() <= 128);
   }
 
   if (g_fail) {

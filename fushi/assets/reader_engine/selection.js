@@ -2447,7 +2447,7 @@ window.fushiSelection = {
   // 与扫描模型同一套真值）。`index` 处的字符不属于这样的词（CJK / 标点 / 空白）时返回 null。
   spaceDelimitedWordBounds: function(text, index) {
     if (!text || index < 0 || index >= text.length) return null;
-    if (!this.isSpaceDelimitedLetter(text[index])) return null;
+    if (!this.isSpaceDelimitedLetter(text[index]) && !this.isIntraWordJoiner(text, index)) return null;
     var start = index;
     var end = index + 1;
     while (start > 0 &&

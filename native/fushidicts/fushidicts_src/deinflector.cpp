@@ -514,8 +514,7 @@ uint64_t Deinflector::pos_to_conditions(const std::vector<std::string>& part_of_
       // carry real POS tags and never use "*", so they are unaffected.
       return ~uint64_t{0};
     }
-    auto it = table.find(p);
-    if (it != table.end()) {
+    if (const auto it = table.find(p); it != table.end()) {
       result |= it->second;
     }
   }
@@ -541,8 +540,7 @@ uint64_t Deinflector::rules_to_conditions(std::string_view rules, int language) 
       return ~uint64_t{0};  // 通配：见 pos_to_conditions
     }
     token.assign(tok);
-    auto it = table.find(token);
-    if (it != table.end()) {
+    if (const auto it = table.find(token); it != table.end()) {
       result |= it->second;
     }
     pos = end;

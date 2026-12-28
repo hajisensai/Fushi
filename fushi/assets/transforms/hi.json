@@ -50,9 +50,9 @@
       "name": "plural",
       "description": "Plural form of a noun",
       "rules": [
-        {"type": "suffix", "fromSuffix": "ें", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "एँ", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "एं", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
+        {"type": "suffix", "fromSuffix": "ें", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?[^ ]{0,3}"},
+        {"type": "suffix", "fromSuffix": "एँ", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?[^ ]{0,3}"},
+        {"type": "suffix", "fromSuffix": "एं", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?[^ ]{0,3}"},
         {"type": "suffix", "fromSuffix": "ुएँ", "toSuffix": "ू", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
         {"type": "suffix", "fromSuffix": "ुएं", "toSuffix": "ू", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
         {"type": "suffix", "fromSuffix": "ियाँ", "toSuffix": "ी", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
@@ -69,38 +69,36 @@
       "name": "oblique / plural",
       "description": "Oblique singular or plural form of a noun",
       "rules": [
-        {"type": "suffix", "fromSuffix": "े", "toSuffix": "ा", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "ये", "toSuffix": "या", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "ए", "toSuffix": "या", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "एँ", "toSuffix": "आँ", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "एं", "toSuffix": "आँ", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "ुएँ", "toSuffix": "ुआँ", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "ुएं", "toSuffix": "ुआँ", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]}
+        {"type": "suffix", "fromSuffix": "े", "toSuffix": "ा", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ा"},
+        {"type": "suffix", "fromSuffix": "ये", "toSuffix": "या", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?या"},
+        {"type": "suffix", "fromSuffix": "ए", "toSuffix": "या", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?या"},
+        {"type": "suffix", "fromSuffix": "एँ", "toSuffix": "आँ", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?आँ"},
+        {"type": "suffix", "fromSuffix": "एं", "toSuffix": "आँ", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?आँ"}
       ]
     },
     "oblique plural": {
       "name": "oblique plural",
       "description": "Oblique plural form of a noun",
       "rules": [
-        {"type": "suffix", "fromSuffix": "ों", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "ों", "toSuffix": "ा", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "ओं", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "ओं", "toSuffix": "आँ", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
+        {"type": "suffix", "fromSuffix": "ों", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?[^ ]{0,3}"},
+        {"type": "suffix", "fromSuffix": "ों", "toSuffix": "ा", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?(?:[^ ]{0,3}ा|क्या)"},
+        {"type": "suffix", "fromSuffix": "ओं", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?[^ ]{0,3}"},
+        {"type": "suffix", "fromSuffix": "ओं", "toSuffix": "आँ", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?आँ"},
         {"type": "suffix", "fromSuffix": "ुओं", "toSuffix": "ू", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
         {"type": "suffix", "fromSuffix": "ियों", "toSuffix": "ी", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
         {"type": "suffix", "fromSuffix": "ियों", "toSuffix": "ि", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
         {"type": "suffix", "fromSuffix": "ियों", "toSuffix": "िया", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
         {"type": "suffix", "fromSuffix": "इयों", "toSuffix": "ई", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "यों", "toSuffix": "या", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]}
+        {"type": "suffix", "fromSuffix": "यों", "toSuffix": "या", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?(?:या|.*्या)"}
       ]
     },
     "vocative plural": {
       "name": "vocative plural",
       "description": "Vocative plural form of a noun",
       "rules": [
-        {"type": "suffix", "fromSuffix": "ो", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "ो", "toSuffix": "ा", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
-        {"type": "suffix", "fromSuffix": "ओ", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
+        {"type": "suffix", "fromSuffix": "ो", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?[^ ]{0,3}"},
+        {"type": "suffix", "fromSuffix": "ो", "toSuffix": "ा", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ा"},
+        {"type": "suffix", "fromSuffix": "ओ", "toSuffix": "", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"], "stemExclude": "(?:.* )?[^ ]{0,3}"},
         {"type": "suffix", "fromSuffix": "ुओ", "toSuffix": "ू", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
         {"type": "suffix", "fromSuffix": "ियो", "toSuffix": "ी", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]},
         {"type": "suffix", "fromSuffix": "इयो", "toSuffix": "ई", "conditionsIn": ["n_infl"], "conditionsOut": ["n_base"]}
@@ -110,18 +108,18 @@
       "name": "adjective inflection",
       "description": "Inflected gender, number, or oblique form of an adjective",
       "rules": [
-        {"type": "suffix", "fromSuffix": "े", "toSuffix": "ा", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "ी", "toSuffix": "ा", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "ीं", "toSuffix": "ा", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "ए", "toSuffix": "या", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"]},
-        {"type": "suffix", "fromSuffix": "ये", "toSuffix": "या", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"]},
-        {"type": "suffix", "fromSuffix": "ई", "toSuffix": "या", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"]},
-        {"type": "suffix", "fromSuffix": "यी", "toSuffix": "या", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"]},
-        {"type": "suffix", "fromSuffix": "एँ", "toSuffix": "याँ", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"]},
-        {"type": "suffix", "fromSuffix": "एं", "toSuffix": "याँ", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"]},
-        {"type": "suffix", "fromSuffix": "ईं", "toSuffix": "याँ", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"]},
-        {"type": "suffix", "fromSuffix": "ें", "toSuffix": "ाँ", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"]},
-        {"type": "suffix", "fromSuffix": "ीं", "toSuffix": "ाँ", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"]}
+        {"type": "suffix", "fromSuffix": "े", "toSuffix": "ा", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ा"},
+        {"type": "suffix", "fromSuffix": "ी", "toSuffix": "ा", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ा"},
+        {"type": "suffix", "fromSuffix": "ीं", "toSuffix": "ा", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ा"},
+        {"type": "suffix", "fromSuffix": "ए", "toSuffix": "या", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?या"},
+        {"type": "suffix", "fromSuffix": "ये", "toSuffix": "या", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?या"},
+        {"type": "suffix", "fromSuffix": "ई", "toSuffix": "या", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?या"},
+        {"type": "suffix", "fromSuffix": "यी", "toSuffix": "या", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?या"},
+        {"type": "suffix", "fromSuffix": "एँ", "toSuffix": "याँ", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?याँ"},
+        {"type": "suffix", "fromSuffix": "एं", "toSuffix": "याँ", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?याँ"},
+        {"type": "suffix", "fromSuffix": "ईं", "toSuffix": "याँ", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?याँ"},
+        {"type": "suffix", "fromSuffix": "ें", "toSuffix": "ाँ", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ाँ"},
+        {"type": "suffix", "fromSuffix": "ीं", "toSuffix": "ाँ", "conditionsIn": ["adj_infl"], "conditionsOut": ["adj_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ाँ"}
       ]
     },
     "inflected infinitive": {
@@ -146,14 +144,14 @@
       "name": "perfective participle",
       "description": "Perfective participle form of a verb",
       "rules": [
-        {"type": "suffix", "fromSuffix": "ा", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "े", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?(?:ना|सना|कना)"},
-        {"type": "suffix", "fromSuffix": "ी", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "ीं", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "या", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
+        {"type": "suffix", "fromSuffix": "ा", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ना"},
+        {"type": "suffix", "fromSuffix": "े", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ना"},
+        {"type": "suffix", "fromSuffix": "ी", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ना"},
+        {"type": "suffix", "fromSuffix": "ीं", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ना"},
+        {"type": "suffix", "fromSuffix": "या", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?(?:ना|.*्ना)"},
         {"type": "suffix", "fromSuffix": "ए", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
         {"type": "suffix", "fromSuffix": "ये", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "ई", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
+        {"type": "suffix", "fromSuffix": "ई", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?(?:ना|कोना)"},
         {"type": "suffix", "fromSuffix": "यी", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
         {"type": "suffix", "fromSuffix": "ईं", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
         {"type": "suffix", "fromSuffix": "यीं", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
@@ -221,6 +219,8 @@
         {"type": "suffix", "fromSuffix": "िएँगी", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "िएंगे", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "िएंगी", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ियेंगे", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ियेंगी", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ियोगे", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ियोगी", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुऊँगा", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
@@ -229,10 +229,14 @@
         {"type": "suffix", "fromSuffix": "ुऊंगी", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुएगा", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुएगी", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ुयेगा", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ुयेगी", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुएँगे", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुएँगी", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुएंगे", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुएंगी", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ुयेंगे", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ुयेंगी", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुओगे", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुओगी", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]}
       ]
@@ -241,9 +245,9 @@
       "name": "subjunctive",
       "description": "Subjunctive form of a verb",
       "rules": [
-        {"type": "suffix", "fromSuffix": "ूँ", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "ूं", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "ें", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?(?:ना|मना)"},
+        {"type": "suffix", "fromSuffix": "ूँ", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ना"},
+        {"type": "suffix", "fromSuffix": "ूं", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ना"},
+        {"type": "suffix", "fromSuffix": "ें", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ना"},
         {"type": "suffix", "fromSuffix": "ऊँ", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
         {"type": "suffix", "fromSuffix": "ऊं", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
         {"type": "suffix", "fromSuffix": "एँ", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
@@ -253,17 +257,19 @@
         {"type": "suffix", "fromSuffix": "ियूं", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "िएँ", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "िएं", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ियें", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुऊँ", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुऊं", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुएँ", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
-        {"type": "suffix", "fromSuffix": "ुएं", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]}
+        {"type": "suffix", "fromSuffix": "ुएं", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ुयें", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]}
       ]
     },
     "imperative": {
       "name": "imperative",
       "description": "Imperative form of a verb",
       "rules": [
-        {"type": "suffix", "fromSuffix": "ो", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
+        {"type": "suffix", "fromSuffix": "ो", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?[^ ]{0,3}ना"},
         {"type": "suffix", "fromSuffix": "ओ", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
         {"type": "suffix", "fromSuffix": "ियो", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ुओ", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]}
@@ -280,7 +286,11 @@
         {"type": "suffix", "fromSuffix": "इए", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
         {"type": "suffix", "fromSuffix": "इये", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
         {"type": "suffix", "fromSuffix": "इएगा", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "इयेगा", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"}
+        {"type": "suffix", "fromSuffix": "इयेगा", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
+        {"type": "suffix", "fromSuffix": "ुइए", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ुइये", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ुइएगा", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ुइयेगा", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]}
       ]
     },
     "conjunctive participle": {
@@ -288,9 +298,7 @@
       "description": "Conjunctive participle form of a verb",
       "rules": [
         {"type": "suffix", "fromSuffix": "कर", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": "के", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": " कर", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"},
-        {"type": "suffix", "fromSuffix": " के", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"}
+        {"type": "suffix", "fromSuffix": "के", "toSuffix": "ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?ना"}
       ]
     },
     "verb stem": {
@@ -331,9 +339,9 @@
         {"type": "suffix", "fromSuffix": "स", "toSuffix": "सना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "ह", "toSuffix": "हना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": "़", "toSuffix": "़ना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
-        {"type": "suffix", "fromSuffix": "ा", "toSuffix": "ाना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?(?:काना|नाना)"},
+        {"type": "suffix", "fromSuffix": "ा", "toSuffix": "ाना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?(?:काना|नाना|याना)"},
         {"type": "suffix", "fromSuffix": "ी", "toSuffix": "ीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?(?:कीना|हीना|भीना)"},
-        {"type": "suffix", "fromSuffix": "ू", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": "ू", "toSuffix": "ूना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?तूना"},
         {"type": "suffix", "fromSuffix": "ो", "toSuffix": "ोना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"], "stemExclude": "(?:.* )?(?:कोना|तोना|जोना|वोना)"},
         {"type": "suffix", "fromSuffix": " आ", "toSuffix": " आना", "conditionsIn": ["v_conjunct"], "conditionsOut": ["v_base"]}
       ]
@@ -434,7 +442,9 @@
         {"type": "wholeWord", "from": "हूंगी", "to": "होना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "wholeWord", "from": "होगे", "to": "होना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "wholeWord", "from": "हूजिए", "to": "होना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
-        {"type": "wholeWord", "from": "होइए", "to": "होना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "wholeWord", "from": "हूजिये", "to": "होना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "wholeWord", "from": "हूजिएगा", "to": "होना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
+        {"type": "wholeWord", "from": "हूजियेगा", "to": "होना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "wholeWord", "from": "पीजिए", "to": "पीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "wholeWord", "from": "पीजिये", "to": "पीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
         {"type": "wholeWord", "from": "पीजिएगा", "to": "पीना", "conditionsIn": ["v_infl"], "conditionsOut": ["v_base"]},
@@ -530,7 +540,11 @@
         {"type": "suffix", "fromSuffix": " हूँगी", "toSuffix": " होना", "conditionsIn": ["v_conjunct"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": " हूंगा", "toSuffix": " होना", "conditionsIn": ["v_conjunct"], "conditionsOut": ["v_base"]},
         {"type": "suffix", "fromSuffix": " हूंगी", "toSuffix": " होना", "conditionsIn": ["v_conjunct"], "conditionsOut": ["v_base"]},
-        {"type": "suffix", "fromSuffix": " होगे", "toSuffix": " होना", "conditionsIn": ["v_conjunct"], "conditionsOut": ["v_base"]}
+        {"type": "suffix", "fromSuffix": " होगे", "toSuffix": " होना", "conditionsIn": ["v_conjunct"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": " हूजिए", "toSuffix": " होना", "conditionsIn": ["v_conjunct"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": " हूजिये", "toSuffix": " होना", "conditionsIn": ["v_conjunct"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": " हूजिएगा", "toSuffix": " होना", "conditionsIn": ["v_conjunct"], "conditionsOut": ["v_base"]},
+        {"type": "suffix", "fromSuffix": " हूजियेगा", "toSuffix": " होना", "conditionsIn": ["v_conjunct"], "conditionsOut": ["v_base"]}
       ]
     }
   }

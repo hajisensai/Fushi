@@ -1225,14 +1225,47 @@ void test_search_scopes(const std::string& out_dir) {
   expect(b.search_scope("go away", HeadwordMatch::Prefix, 1, both, 10).at(0).rows.at(0).title == "go",
          "a sentence row carries its entry's display headword");
 
-  // 存量词典（导入时还没有这份索引）由启动期补建补上，产物相同；坏文件重建。
-  for (const std::string& bad : {std::string(), built.substr(0, built.size() / 2)}) {
+  // 存量词典（导入时还没有这份索引）由启动期补建补上，产物相同；坏文件 / 旧 fold v2 均重建。
+  std::string legacy_scopes_v2 = built;
+  expect(legacy_scopes_v2.size() >= 16 && static_cast<uint8_t>(legacy_scopes_v2[12]) == 3,
+         "search_scopes.index header offset 12 records fold v3");
+  legacy_scopes_v2[12] = 2;
+  for (const std::string& bad : {std::string(), built.substr(0, built.size() / 2), legacy_scopes_v2}) {
     const std::string copy = fresh_dir("Scoped_copy") + "/Scoped";
     fs::copy(fs::u8path(dir), fs::u8path(copy), fs::copy_options::recursive);
     fs::remove(fs::u8path(copy + "/search_scopes.index"));
     if (!bad.empty()) write_all(copy + "/search_scopes.index", bad);
+    if (bad == legacy_scopes_v2) {
+      DictionaryQuery stale_q;
+      stale_q.add_term_dict(copy);
+      const HeadwordBrowser stale_b(stale_q);
+      expect(stale_b.traits("Scoped") == HeadwordBrowser::kTraitVertical &&
+                 stale_b.search_scope("go", HeadwordMatch::Prefix, 1, both, 10).empty(),
+             "legacy fold v2 search_scopes.index is rejected on open");
+    }
     expect(ensure_headword_index(copy) == 0 && read_all(copy + "/search_scopes.index") == built,
            "ensure rebuilds search_scopes.index");
+    if (bad == legacy_scopes_v2) {
+      DictionaryQuery rebuilt_q;
+      rebuilt_q.add_term_dict(copy);
+      const HeadwordBrowser rebuilt_b(rebuilt_q);
+      expect(rebuilt_b.traits("Scoped") == (HeadwordBrowser::kTraitVertical | 1u << 1 | 1u << 2) &&
+                 !rebuilt_b.search_scope("go", HeadwordMatch::Prefix, 1, both, 10).empty(),
+             "rebuilt fold v3 search_scopes.index restores scope search");
+    }
+  }
+  // headwords.index 与 search_scopes.index 同为旧 fold v2 时，单次 ensure_headword_index 一次重建两者。
+  {
+    const std::string copy = fresh_dir("Scoped_v2_both") + "/Scoped";
+    fs::copy(fs::u8path(dir), fs::u8path(copy), fs::copy_options::recursive);
+    const std::string built_hw = read_all(index_path(dir));
+    std::string legacy_hw_v2 = built_hw;
+    legacy_hw_v2[12] = 2;
+    write_all(index_path(copy), legacy_hw_v2);
+    write_all(copy + "/search_scopes.index", legacy_scopes_v2);
+    expect(ensure_headword_index(copy) == 1 && read_all(index_path(copy)) == built_hw &&
+               read_all(copy + "/search_scopes.index") == built,
+           "ensure rebuilds both legacy fold v2 headwords.index and search_scopes.index");
   }
 
   void* h = fushidicts_create();

@@ -13,6 +13,7 @@
 //
 // Usage: hi_inflection_lookup_test <path/to/fushi/assets/transforms/hi.json>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -22,6 +23,7 @@
 #include "fushidicts/importer.hpp"
 #include "fushidicts/lookup.hpp"
 #include "fushidicts/query.hpp"
+#include "fushidicts/tokenize.hpp"
 #include "zip_fixture.hpp"
 
 namespace {
@@ -130,6 +132,18 @@ void expect_no_hit(Lookup& lk, const std::string& query, const std::string& forb
   }
 }
 
+void expect_no_matched(Lookup& lk, const std::string& query, const std::string& forbidden_matched, const char* what,
+                       size_t scan_length = 32) {
+  const std::vector<LookupResult> results = lk.lookup(query, 32, scan_length);
+  for (const LookupResult& r : results) {
+    if (r.matched == forbidden_matched) {
+      fail(std::string(what) + ": lookup(\"" + query + "\") must NOT match \"" + forbidden_matched + "\"; got " +
+           dump(results));
+      return;
+    }
+  }
+}
+
 std::string build_yomitan_hi_dict(const std::string& base_dir) {
   const std::string out_dir = base_dir + "/hi_yomitan_out";
 
@@ -191,7 +205,19 @@ std::string build_yomitan_hi_dict(const std::string& base_dir) {
     ["फ़र्क़", "", "n", "n", 10, ["difference"], 46, ""],
     ["काग़ज़", "", "n", "n", 10, ["paper"], 47, ""],
     ["सज़ा", "", "n", "n", 10, ["punishment"], 48, ""],
-    ["सजा", "", "adj", "adj", 10, ["decorated"], 49, ""]
+    ["सजा", "", "adj", "adj", 10, ["decorated"], 49, ""],
+    ["खेल", "", "n", "n", 10, ["game; sport"], 50, ""],
+    ["खेलना", "", "v", "v", 10, ["to play"], 51, ""],
+    ["काम", "", "n", "n", 10, ["work"], 52, ""],
+    ["कामना", "", "n", "n", 10, ["wish; desire"], 53, ""],
+    ["मन", "", "n", "n", 10, ["mind; heart"], 54, ""],
+    ["मनना", "", "v", "v", 10, ["to be appeased"], 55, ""],
+    ["गाँव", "", "n", "n", 10, ["village"], 56, ""],
+    ["आँख", "", "n", "n", 10, ["eye"], 57, ""],
+    ["आँसू", "", "n", "n", 10, ["tear"], 58, ""],
+    ["हँसना", "", "v", "v", 10, ["to laugh"], 59, ""],
+    ["पहुँचना", "", "v", "v", 10, ["to reach"], 60, ""],
+    ["जीना", "", "v", "v", 10, ["to live"], 61, ""]
   ])";
 
   const std::string zip_path =
@@ -206,18 +232,29 @@ std::string build_yomitan_hi_dict(const std::string& base_dir) {
 
 std::string build_simple_hi_dict(const std::string& base_dir) {
   const std::string out_dir = base_dir + "/hi_simple_out";
-  // 含正字法变体词条与噪声诱饵（ना / कोना / मना / काना / थाना / हीना / सना）
+  // 含正字法变体词条与高频虚词噪声诱饵
   const std::vector<SimpleEntry> entries = {
       {"हिंदी", "Hindi (anusvara)"},
       {"सम्बन्ध", "relation (half-nasal)"},
+      {"कम्पनी", "company (half-nasal)"},
       {"जरूरत", "need (no nukta)"},
       {"किताब", "book"},
       {"गाँव", "village (chandrabindu)"},
+      {"आँख", "eye (chandrabindu)"},
+      {"हँसना", "to laugh (chandrabindu)"},
+      {"पहुँचना", "to reach (chandrabindu)"},
+      {"महिलाएँ", "women (chandrabindu)"},
+      {"ज़िंदगी", "life (nukta)"},
+      {"बाज़ार", "market (nukta)"},
       {"पढ़ना", "to read"},
       {"रहना", "to stay"},
       {"करना", "to do"},
       {"होना", "to be"},
       {"शुरू करना", "to begin"},
+      {"खेल", "game"},
+      {"खेलना", "to play"},
+      {"काम", "work"},
+      {"कामना", "desire (decoy)"},
       {"ना", "no/not (decoy)"},
       {"कोना", "corner (decoy)"},
       {"मना", "forbidden (decoy)"},
@@ -225,6 +262,14 @@ std::string build_simple_hi_dict(const std::string& base_dir) {
       {"थाना", "police station (decoy)"},
       {"हीना", "henna (decoy)"},
       {"सना", "praise (decoy)"},
+      {"माँ", "mother (decoy)"},
+      {"सा", "like (decoy)"},
+      {"का", "of (decoy)"},
+      {"या", "or (decoy)"},
+      {"क्या", "what (decoy)"},
+      {"तना", "trunk (decoy)"},
+      {"जना", "person (decoy)"},
+      {"कना", "decoy"},
   };
   const ImportResult r = dictionary_importer::write_simple_dict("TestHiSimple", entries, out_dir);
   if (!r.success) {
@@ -329,14 +374,25 @@ int main(int argc, char** argv) {
     expect_lemma(lk, "पढ़िए", "पढ़ना", "A-verb-polite-imp");
     expect_lemma(lk, "आइए", "आना", "A-verb-polite-imp-vowel");
     expect_lemma(lk, "पढ़कर", "पढ़ना", "A-verb-conj-part-nospace");
-    expect_lemma(lk, "पढ़ कर", "पढ़ना", "A-verb-conj-part-space");
+    expect_lemma(lk, "पढ़के", "पढ़ना", "A-verb-conj-part-ke-nospace");
+    // 空格分隔的 पढ़ कर 由 bare verb stem 在首词 पढ़ 上命中 पढ़ना（不劫持 <noun> कर / <noun> के）
+    expect_lemma_matched(lk, "पढ़ कर", "पढ़", "पढ़ना", "A-verb-conj-part-space-via-stem");
     expect_lemma(lk, "पढ़", "पढ़ना", "A-verb-stem-nukta");
     expect_lemma(lk, "देख", "देखना", "A-verb-stem-cons");
     expect_lemma(lk, "खा", "खाना", "A-verb-stem-aa");
     expect_lemma(lk, "पी", "पीना", "A-verb-stem-ii");
     expect_lemma(lk, "सो", "सोना", "A-verb-stem-oo");
+    // -ीना / -ूना 补充屈折（future / subjunctive / polite imperative）
+    expect_lemma(lk, "पियेंगे", "पीना", "A-verb-iina-fut-pl");
+    expect_lemma(lk, "पियेंगी", "पीना", "A-verb-iina-fut-pl-f");
+    expect_lemma(lk, "पियें", "पीना", "A-verb-iina-subj-pl");
+    expect_lemma(lk, "जियेंगे", "जीना", "A-verb-iina-jiina-fut-pl");
+    expect_lemma(lk, "छुइए", "छूना", "A-verb-uuna-pol-imp");
+    expect_lemma(lk, "छुइयेगा", "छूना", "A-verb-uuna-pol-imp-ga");
+    expect_lemma(lk, "छुयेगा", "छूना", "A-verb-uuna-fut-ya");
+    expect_lemma(lk, "छुयें", "छूना", "A-verb-uuna-subj-ya");
 
-    // 4. Irregular verbs
+    // 4. Irregular verbs + polite imperative of होना（होइए 走规则屈折，不阻断复合动词）
     expect_lemma(lk, "गया", "जाना", "A-irreg-jaana-m");
     expect_lemma(lk, "गई", "जाना", "A-irreg-jaana-f");
     expect_lemma(lk, "किया", "करना", "A-irreg-karna-m");
@@ -348,6 +404,10 @@ int main(int argc, char** argv) {
     expect_lemma(lk, "हुआ", "होना", "A-irreg-hona-perf");
     expect_lemma(lk, "था", "होना", "A-irreg-hona-past");
     expect_lemma(lk, "हैं", "होना", "A-irreg-hona-pres");
+    expect_lemma(lk, "होइए", "होना", "A-hona-regular-pol-imp");
+    expect_lemma(lk, "हूजिये", "होना", "A-irreg-hona-huujiye");
+    expect_lemma(lk, "हूजिएगा", "होना", "A-irreg-hona-huujiega");
+    expect_lemma(lk, "हूजियेगा", "होना", "A-irreg-hona-huujiyega");
     expect_lemma(lk, "चाहिए", "चाहना", "A-irreg-chaahna");
 
     // 5. Conjunct / light verbs (multi-word scan + suffix/conjunct deinflection)
@@ -359,12 +419,34 @@ int main(int argc, char** argv) {
     expect_lemma(lk, "ध्यान दिया", "ध्यान देना", "A-conj-dhyaan-diya");
     expect_lemma(lk, "भाग लिया", "भाग लेना", "A-conj-bhaag-liya");
     expect_lemma(lk, "तैयार हुआ", "तैयार होना", "A-conj-taiyaar-hua");
+    expect_lemma(lk, "तैयार होइए", "तैयार होना", "A-conj-taiyaar-hoiye");
+    expect_lemma(lk, "तैयार हूजिए", "तैयार होना", "A-conj-taiyaar-huujie");
+    expect_lemma(lk, "तैयार हूजियेगा", "तैयार होना", "A-conj-taiyaar-huujiyega");
     expect_lemma(lk, "खो गया", "खो जाना", "A-conj-kho-gaya");
     expect_lemma(lk, "याद आया", "याद आना", "A-conj-yaad-aaya");
     expect_lemma(lk, "याद आ", "याद आना", "A-conj-yaad-aa");
     // 超过 16 码点的复合动词需要 scan_length = 32 才能完整扫到
     expect_lemma_matched(lk, "इंतज़ार कर रहा है", "इंतज़ार कर रहा", "इंतज़ार करना",
                          "A-conj-long-scan32", /*scan_length=*/32);
+
+    // 5b. 负向最长匹配护栏：<noun> के / <noun> कर 不得盖过精确名词词条
+    expect_first_hit(lk, "खेल के मैदान", "खेल", "A-longest-match-khel-ke-maidaan");
+    expect_no_matched(lk, "खेल के मैदान", "खेल के", "A-no-matched-khel-ke");
+    expect_first_hit(lk, "काम के लिए", "काम", "A-longest-match-kaam-ke-liye");
+    expect_no_matched(lk, "काम के लिए", "काम के", "A-no-matched-kaam-ke");
+    expect_first_hit(lk, "काम कर रहा है", "काम", "A-longest-match-kaam-kar-rahaa");
+    expect_no_hit(lk, "काम कर रहा है", "कामना", "A-no-kaam-kar-to-kaamnaa");
+    expect_no_matched(lk, "काम कर रहा है", "काम कर", "A-no-matched-kaam-kar");
+    expect_first_hit(lk, "मन कर रहा है", "मन", "A-longest-match-man-kar-rahaa");
+    expect_no_matched(lk, "मन कर रहा है", "मन कर", "A-no-matched-man-kar");
+
+    // 5c. 顶线上方元音护栏闭环：anusvara 写法查 chandrabindu 屈折词（गांवों / आंखें / हंसेंगे / पहुंचेंगे）
+    expect_lemma(lk, "गांवों", "गाँव", "A-chandra-inflected-gaavon");
+    expect_lemma(lk, "आंखें", "आँख", "A-chandra-inflected-aankhen");
+    expect_lemma(lk, "आंखों", "आँख", "A-chandra-inflected-aankhon");
+    expect_lemma(lk, "आंसुओं", "आँसू", "A-chandra-inflected-aansuon");
+    expect_lemma(lk, "हंसेंगे", "हँसना", "A-chandra-inflected-hansenge");
+    expect_lemma(lk, "पहुंचेंगे", "पहुँचना", "A-chandra-inflected-pahunchenge");
 
     // 6. 双向 nukta 查词：带 nukta 与省略 nukta 查询都能命中带 nukta 词头（含句中扫描与词形还原）
     expect_hit_matched(lk, "ज़िंदगी में", "ज़िंदगी", "ज़िंदगी", "A-nukta-exact-zindagi");
@@ -407,24 +489,91 @@ int main(int argc, char** argv) {
     expect_hit(lk, "ज़रूरत", "जरूरत", "B-ortho-nukta-strip");
     expect_hit(lk, "क़िताब", "किताब", "B-ortho-nukta-strip-q");
     expect_hit(lk, "गांव", "गाँव", "B-ortho-anusvara-to-chandra");
+    expect_hit(lk, "महिलाएं", "महिलाएँ", "B-ortho-mahilaaen-to-chandra");
+    expect_lemma(lk, "गांवों", "गाँव", "B-simple-chandra-gaavon");
+    expect_lemma(lk, "आंखें", "आँख", "B-simple-chandra-aankhen");
+    expect_lemma(lk, "हंसेंगे", "हँसना", "B-simple-chandra-hansenge");
+    expect_lemma(lk, "पहुंचेंगे", "पहुँचना", "B-simple-chandra-pahunchenge");
     // Conjunct + deinflection on POS-less dict
     expect_lemma(lk, "शुरू किया", "शुरू करना", "B-simple-conj-shuru-kiya");
     // Standalone रहा → रहना (not hijacked by progressive " रहा")
     expect_lemma(lk, "रहा", "रहना", "B-standalone-rahaa-to-rahnaa");
     // Standalone कर → करना (not empty-stem ना)
     expect_lemma(lk, "कर", "करना", "B-standalone-kar-to-karnaa");
+    // Longest-match negative guards on POS-less dict
+    expect_first_hit(lk, "खेल के मैदान", "खेल", "B-longest-match-khel-ke");
+    expect_no_matched(lk, "खेल के मैदान", "खेल के", "B-no-matched-khel-ke");
+    expect_first_hit(lk, "काम के लिए", "काम", "B-longest-match-kaam-ke");
+    expect_no_matched(lk, "काम के लिए", "काम के", "B-no-matched-kaam-ke");
+    expect_first_hit(lk, "काम कर रहा है", "काम", "B-longest-match-kaam-kar");
+    expect_no_matched(lk, "काम कर रहा है", "काम कर", "B-no-matched-kaam-kar");
 
-    // Negative noise guards on POS-less dict (postpositions / particles must NOT hit decoys)
+    // Negative noise guards on POS-less dict (Top-50 Hindi function words must NOT hit decoys)
     expect_no_hit(lk, "कर", "ना", "B-no-empty-stem-kar");
     expect_no_hit(lk, "के", "ना", "B-no-empty-stem-ke");
+    expect_no_hit(lk, "के", "का", "B-no-ke-to-kaa");
+    expect_no_hit(lk, "के", "कना", "B-no-ke-to-kanaa");
+    expect_no_hit(lk, "की", "का", "B-no-kii-to-kaa");
+    expect_no_hit(lk, "की", "कना", "B-no-kii-to-kanaa");
     expect_no_hit(lk, "ने", "ना", "B-no-empty-stem-ne");
     expect_no_hit(lk, "को", "कोना", "B-no-ko-to-konaa");
+    expect_no_hit(lk, "को", "का", "B-no-ko-to-kaa");
+    expect_no_hit(lk, "को", "कना", "B-no-ko-to-kanaa");
     expect_no_hit(lk, "में", "मना", "B-no-men-to-manaa");
+    expect_no_hit(lk, "में", "माँ", "B-no-men-to-maan");
     expect_no_hit(lk, "का", "काना", "B-no-kaa-to-kaanaa");
+    expect_no_hit(lk, "का", "कना", "B-no-kaa-to-kanaa");
     expect_no_hit(lk, "था", "थाना", "B-no-thaa-to-thaanaa");
     expect_no_hit(lk, "ही", "हीना", "B-no-hii-to-hiinaa");
     expect_no_hit(lk, "से", "सना", "B-no-se-to-sanaa");
+    expect_no_hit(lk, "से", "सा", "B-no-se-to-saa");
+    expect_no_hit(lk, "ये", "या", "B-no-ye-to-yaa");
+    expect_no_hit(lk, "क्यों", "क्या", "B-no-kyon-to-kyaa");
+    expect_no_hit(lk, "तो", "तना", "B-no-to-to-tanaa");
+    expect_no_hit(lk, "जो", "जना", "B-no-jo-to-janaa");
+    expect_no_hit(lk, "कोई", "कोना", "B-no-koii-to-konaa");
     expect_no_hit(lk, "शुरू कर", "ना", "B-no-shuru-kar-to-naa");
+
+    // ---- C) tokenize_corpus (tokenize.cpp:264): Devanagari ZWJ / ZWNJ / nukta ----
+    // 1. 未知天城文词含 ZWJ / ZWNJ / nukta 时整词跳过，不从词中切出后半截已知词 "किताब"。
+    {
+      const std::string text_zwj = "अ\xE2\x80\x8Dकिताब किताब";
+      const auto toks = tokenize_corpus(lk, text_zwj, 32, nullptr);
+      if (toks.size() != 1 || toks[0].lemma != "किताब" || toks[0].start != 8 || toks[0].length != 5) {
+        fail("C-tokenize-skip-unknown-zwj: unexpected token count=" + std::to_string(toks.size()));
+      }
+    }
+    {
+      const std::string text_zwnj = "अ\xE2\x80\x8Cकिताब किताब";
+      const auto toks = tokenize_corpus(lk, text_zwnj, 32, nullptr);
+      if (toks.size() != 1 || toks[0].lemma != "किताब" || toks[0].start != 8 || toks[0].length != 5) {
+        fail("C-tokenize-skip-unknown-zwnj: unexpected token count=" + std::to_string(toks.size()));
+      }
+    }
+    {
+      const std::string text_nukta = "अज़किताब किताब";
+      const auto toks = tokenize_corpus(lk, text_nukta, 32, nullptr);
+      if (toks.size() != 1 || toks[0].lemma != "किताब" || toks[0].start != 9 || toks[0].length != 5) {
+        fail("C-tokenize-skip-unknown-nukta: unexpected token count=" + std::to_string(toks.size()));
+      }
+    }
+    // 2. 含 ZWNJ / ZWJ / 省 nukta 屈折 / 带 nukta 的已知词在语料分词中正确还原且按 danda 切止。
+    {
+      const std::string text_known = "हिन्\xE2\x80\x8C" "दी कम्\xE2\x80\x8Dपनी बाजारों ज़िंदगी।";
+      const auto toks = tokenize_corpus(lk, text_known, 32, nullptr);
+      const bool ok = toks.size() == 4 &&
+                      toks[0].lemma == "हिंदी" && toks[0].start == 0 && toks[0].length == 7 &&
+                      toks[1].lemma == "कम्पनी" && toks[1].start == 8 && toks[1].length == 7 &&
+                      toks[2].lemma == "बाज़ार" && toks[2].start == 16 && toks[2].length == 7 &&
+                      toks[3].lemma == "ज़िंदगी" && toks[3].start == 24 && toks[3].length == 7;
+      if (!ok) {
+        std::string got;
+        for (const auto& t : toks) {
+          got += "[" + std::to_string(t.start) + "+" + std::to_string(t.length) + " " + t.lemma + "] ";
+        }
+        fail("C-tokenize-known-zwj-zwnj-nukta: got " + got);
+      }
+    }
   }
 
   std::filesystem::remove_all(tmp);

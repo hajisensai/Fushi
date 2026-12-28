@@ -23,7 +23,8 @@ namespace {
 // 不占编号——process() 里每个变体自己始终留在变体表里（Yomitan 的 option 0 / false）。
 struct TextProcessor {
   int options;
-  std::u32string (*process)(const std::u32string&, int);
+  std::u32string (*process)(const std::u32string&, int) = nullptr;
+  std::u32string (*process_view)(std::u32string_view, int) = nullptr;
 };
 
 // https://github.com/yomidevs/yomitan/blob/81d17d877fb18c62ba826210bf6db2b7f4d4deed/ext/js/language/ja/japanese.js#L21
@@ -954,19 +955,15 @@ bool is_devanagari_cp(char32_t c) {
   return (c >= 0x0900 && c <= 0x097F) || (c >= 0x1CD0 && c <= 0x1CFF) || (c >= 0xA8E0 && c <= 0xA8FF);
 }
 
-bool has_devanagari(const std::u32string& text) { return std::ranges::any_of(text, is_devanagari_cp); }
+bool is_devanagari_letter(char32_t c) { return is_devanagari_cp(c) && is_space_delimited_letter(c); }
+
+bool has_devanagari(std::u32string_view text) { return std::ranges::any_of(text, is_devanagari_cp); }
 
 // 1. 剥离天城文里的零宽非连接/连接符（U+200C / U+200D，如 क्‍ष / र्‍य / श्रीमान्‌ / हिन्‌दी）。
 // 排在鼻音规则前，使剥离后的 `हिन्दी` 仍可继续参与同部位鼻音 ↔ anusvara 归一化。
-std::u32string strip_devanagari_joiners(const std::u32string& text) {
-  bool has_joiner = false;
-  for (char32_t c : text) {
-    if (c == 0x200C || c == 0x200D) {
-      has_joiner = true;
-      break;
-    }
-  }
-  if (!has_joiner || !has_devanagari(text)) return text;
+std::u32string strip_devanagari_joiners(std::u32string_view text) {
+  const bool has_joiner = std::ranges::any_of(text, [](char32_t c) { return c == 0x200C || c == 0x200D; });
+  if (!has_joiner || !has_devanagari(text)) return std::u32string(text);
 
   std::u32string out;
   out.reserve(text.size());
@@ -1007,16 +1004,16 @@ char32_t devanagari_precompose_nukta(char32_t base) {
   }
 }
 
+char32_t precomposed_nukta_at(std::u32string_view text, std::size_t i) {
+  if (i + 1 >= text.size() || text[i + 1] != kDevanagariNukta) return 0;
+  return devanagari_precompose_nukta(text[i]);
+}
+
 // 2a. 去 nukta 回落（क़ → क、ज़ → ज、फ़ → फ 等，含规范分解 U+093C 与预组合码位）。
-std::u32string strip_devanagari_nukta(const std::u32string& text) {
-  bool any = false;
-  for (char32_t c : text) {
-    if (c == kDevanagariNukta || devanagari_precomposed_nukta_base(c) != 0) {
-      any = true;
-      break;
-    }
-  }
-  if (!any) return text;
+std::u32string strip_devanagari_nukta(std::u32string_view text) {
+  const bool any = std::ranges::any_of(
+      text, [](char32_t c) { return c == kDevanagariNukta || devanagari_precomposed_nukta_base(c) != 0; });
+  if (!any) return std::u32string(text);
 
   std::u32string out;
   out.reserve(text.size());
@@ -1030,28 +1027,27 @@ std::u32string strip_devanagari_nukta(const std::u32string& text) {
 
 // 2b. 预组合 nukta（NFC `base + U+093C` → U+0958..U+095F），补充链首 nfkc（反方向）
 // 以便 NFC 查询也能命中按旧版预组合码位建索引的词典。
-std::u32string precompose_devanagari_nukta(const std::u32string& text) {
+std::u32string precompose_devanagari_nukta(std::u32string_view text) {
   bool any = false;
   for (std::size_t i = 0; i + 1 < text.size(); ++i) {
-    if (text[i + 1] == kDevanagariNukta && devanagari_precompose_nukta(text[i]) != 0) {
+    if (precomposed_nukta_at(text, i) != 0) {
       any = true;
       break;
     }
   }
-  if (!any) return text;
+  if (!any) return std::u32string(text);
 
   std::u32string out;
   out.reserve(text.size());
-  for (std::size_t i = 0; i < text.size(); ++i) {
-    if (i + 1 < text.size() && text[i + 1] == kDevanagariNukta) {
-      const char32_t pre = devanagari_precompose_nukta(text[i]);
-      if (pre != 0) {
-        out.push_back(pre);
-        ++i;
-        continue;
-      }
+  std::size_t i = 0;
+  while (i < text.size()) {
+    if (const char32_t pre = precomposed_nukta_at(text, i); pre != 0) {
+      out.push_back(pre);
+      i += 2;
+    } else {
+      out.push_back(text[i]);
+      ++i;
     }
-    out.push_back(text[i]);
   }
   return out;
 }
@@ -1059,8 +1055,8 @@ std::u32string precompose_devanagari_nukta(const std::u32string& text) {
 // 2c. 反向补 nukta（U+093C）：印地语真实语料（EPUB / 字幕 / OCR）常省略 nukta
 // （जिंदगी / बाजार / रोज / फिल्म / फर्क），而规范词典（Wiktionary / WTY）词头带 nukta
 // （ज़िंदगी / बाज़ार / रोज़ / फ़िल्म / फ़र्क़）。仅针对印地语标准 7 辅音（क ख ग ज ड ढ फ）
-// 展开，且卷舌闪音 ड़/ढ़ 在印地语中不出现在词首或 virama 后（पण्डित / अड्डा），故跳过
-// 这两类位置。
+// 展开，且卷舌闪音 ड़/ढ़ 在印地语中不出现在词首、非字母之后（।॥॰०-९）或 virama 后
+// （पण्डित / अड्डा），故跳过这两类位置。
 bool is_devanagari_nukta_base(char32_t c) {
   switch (c) {
     case 0x0915:  // क → क़
@@ -1076,19 +1072,18 @@ bool is_devanagari_nukta_base(char32_t c) {
   }
 }
 
-bool is_devanagari_nukta_insert_site(const std::u32string& text, std::size_t i) {
+bool is_devanagari_nukta_insert_site(std::u32string_view text, std::size_t i) {
   const char32_t c = text[i];
   if (!is_devanagari_nukta_base(c)) return false;
   if (i + 1 < text.size() && text[i + 1] == kDevanagariNukta) return false;
-  if (c == 0x0921 || c == 0x0922) {
-    if (i == 0 || !is_devanagari_cp(text[i - 1]) || text[i - 1] == kDevanagariVirama) {
-      return false;
-    }
+  if ((c == 0x0921 || c == 0x0922) &&
+      (i == 0 || !is_devanagari_letter(text[i - 1]) || text[i - 1] == kDevanagariVirama)) {
+    return false;
   }
   return true;
 }
 
-std::u32string insert_nuktas_at(const std::u32string& text, const std::vector<std::size_t>& chosen) {
+std::u32string insert_nuktas_at(std::u32string_view text, const std::vector<std::size_t>& chosen) {
   std::u32string out;
   out.reserve(text.size() + chosen.size());
   std::size_t next_pick = 0;
@@ -1102,7 +1097,7 @@ std::u32string insert_nuktas_at(const std::u32string& text, const std::vector<st
   return out;
 }
 
-void emit_nukta_combinations(const std::u32string& text, const std::vector<std::size_t>& sites, std::size_t start,
+void emit_nukta_combinations(std::u32string_view text, const std::vector<std::size_t>& sites, std::size_t start,
                              std::size_t target_k, std::size_t max_variants, std::vector<std::size_t>& chosen,
                              std::vector<std::pair<std::u32string, int>>& out) {
   if (out.size() >= max_variants) return;
@@ -1111,10 +1106,12 @@ void emit_nukta_combinations(const std::u32string& text, const std::vector<std::
     return;
   }
   const std::size_t remaining = target_k - chosen.size();
-  for (std::size_t i = start; i + remaining <= sites.size() && out.size() < max_variants; ++i) {
+  std::size_t i = start;
+  while (i + remaining <= sites.size() && out.size() < max_variants) {
     chosen.push_back(sites[i]);
     emit_nukta_combinations(text, sites, i + 1, target_k, max_variants, chosen, out);
     chosen.pop_back();
+    ++i;
   }
 }
 
@@ -1145,38 +1142,41 @@ char32_t homorganic_nasal_for_stop(char32_t stop) {
 }
 
 bool can_precede_anusvara(char32_t c) {
-  return is_space_delimited_letter(c) && is_devanagari_cp(c) &&
-         c != kDevanagariVirama && c != kDevanagariAnusvara &&
+  return is_devanagari_letter(c) && c != kDevanagariVirama && c != kDevanagariAnusvara &&
          c != kDevanagariChandrabindu && c != kDevanagariVisarga;
 }
 
-std::u32string homorganic_nasal_to_anusvara(const std::u32string& text) {
+bool is_homorganic_nasal_at(std::u32string_view text, std::size_t i) {
+  return i > 0 && i + 2 < text.size() && text[i + 1] == kDevanagariVirama &&
+         can_precede_anusvara(text[i - 1]) && text[i] == homorganic_nasal_for_stop(text[i + 2]);
+}
+
+std::u32string homorganic_nasal_to_anusvara(std::u32string_view text) {
   bool any = false;
   for (std::size_t i = 1; i + 2 < text.size(); ++i) {
-    if (text[i + 1] == kDevanagariVirama && can_precede_anusvara(text[i - 1]) &&
-        text[i] == homorganic_nasal_for_stop(text[i + 2])) {
+    if (is_homorganic_nasal_at(text, i)) {
       any = true;
       break;
     }
   }
-  if (!any) return text;
+  if (!any) return std::u32string(text);
 
   std::u32string out;
   out.reserve(text.size());
-  for (std::size_t i = 0; i < text.size(); ++i) {
-    if (i > 0 && i + 2 < text.size() && text[i + 1] == kDevanagariVirama &&
-        can_precede_anusvara(text[i - 1]) &&
-        text[i] == homorganic_nasal_for_stop(text[i + 2])) {
+  std::size_t i = 0;
+  while (i < text.size()) {
+    if (is_homorganic_nasal_at(text, i)) {
       out.push_back(kDevanagariAnusvara);
-      ++i;  // 跳过 virama
-      continue;
+      i += 2;  // 跳过 virama
+    } else {
+      out.push_back(text[i]);
+      ++i;
     }
-    out.push_back(text[i]);
   }
   return out;
 }
 
-std::u32string anusvara_to_homorganic_nasal(const std::u32string& text) {
+std::u32string anusvara_to_homorganic_nasal(std::u32string_view text) {
   bool any = false;
   for (std::size_t i = 0; i + 1 < text.size(); ++i) {
     if (text[i] == kDevanagariAnusvara && homorganic_nasal_for_stop(text[i + 1]) != 0) {
@@ -1184,7 +1184,7 @@ std::u32string anusvara_to_homorganic_nasal(const std::u32string& text) {
       break;
     }
   }
-  if (!any) return text;
+  if (!any) return std::u32string(text);
 
   std::u32string out;
   out.reserve(text.size() + 4);
@@ -1203,41 +1203,94 @@ std::u32string anusvara_to_homorganic_nasal(const std::u32string& text) {
 }
 
 // 4. chandrabindu（ँ）↔ anusvara（ं）双向变体（गाँव ↔ गांव、आँख ↔ आंख、हँसना ↔ हंसना）。
-std::u32string convert_devanagari_chandrabindu(const std::u32string& text, char32_t from, char32_t to) {
-  if (text.find(from) == std::u32string::npos) return text;
-  std::u32string out = text;
+// 顶线（shirorekha）上方带笔画的元音/元音符后，天城文正字法只写 anusvara（ं）不写
+// chandrabindu（ँ），反向 ं → ँ 必须跳过这些位置（गांवों → गाँवों 而非 *गाँवोँ；
+// किताबें / में / हैं / लड़कों 不产伪变体）。
+bool is_devanagari_above_shirorekha_vowel(char32_t c) {
+  switch (c) {
+    case 0x0908:  // ई
+    case 0x0910:  // ऐ
+    case 0x0911:  // ऑ
+    case 0x0912:  // ऒ
+    case 0x0913:  // ओ
+    case 0x0914:  // औ
+    case 0x093F:  // ि
+    case 0x0940:  // ी
+    case 0x0945:  // ॅ
+    case 0x0946:  // ॆ
+    case 0x0947:  // े
+    case 0x0948:  // ै
+    case 0x0949:  // ॉ
+    case 0x094A:  // ॊ
+    case 0x094B:  // ो
+    case 0x094C:  // ौ
+      return true;
+    default:
+      return false;
+  }
+}
+
+std::u32string convert_devanagari_chandrabindu_to_anusvara(std::u32string_view text) {
+  if (!text.contains(kDevanagariChandrabindu)) return std::u32string(text);
+  std::u32string out(text);
   for (char32_t& c : out) {
-    if (c == from) c = to;
+    if (c == kDevanagariChandrabindu) c = kDevanagariAnusvara;
+  }
+  return out;
+}
+
+std::u32string convert_devanagari_anusvara_to_chandrabindu(std::u32string_view text) {
+  if (!text.contains(kDevanagariAnusvara)) return std::u32string(text);
+  auto convertible = [text](std::size_t i) {
+    return i > 0 && text[i] == kDevanagariAnusvara && can_precede_anusvara(text[i - 1]) &&
+           !is_devanagari_above_shirorekha_vowel(text[i - 1]);
+  };
+  bool any = false;
+  for (std::size_t i = 1; i < text.size(); ++i) {
+    if (convertible(i)) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) return std::u32string(text);
+
+  std::u32string out(text);
+  for (std::size_t i = 1; i < out.size(); ++i) {
+    if (convertible(i)) out[i] = kDevanagariChandrabindu;
   }
   return out;
 }
 
 std::vector<TextProcessor> get_devanagari_processors() {
   return {
-      {.options = 1, .process = [](const std::u32string& text, int opt) -> std::u32string {
-         return opt == 1 ? strip_devanagari_joiners(text) : text;
+      {.options = 1,
+       .process_view = [](std::u32string_view text, int opt) {
+         return opt == 1 ? strip_devanagari_joiners(text) : std::u32string(text);
        }},
-      {.options = 2, .process = [](const std::u32string& text, int opt) -> std::u32string {
+      {.options = 2,
+       .process_view = [](std::u32string_view text, int opt) {
          if (opt == 1) return strip_devanagari_nukta(text);
          if (opt == 2) return precompose_devanagari_nukta(text);
-         return text;
+         return std::u32string(text);
        }},
-      {.options = 2, .process = [](const std::u32string& text, int opt) -> std::u32string {
+      {.options = 2,
+       .process_view = [](std::u32string_view text, int opt) {
          if (opt == 1) return homorganic_nasal_to_anusvara(text);
          if (opt == 2) return anusvara_to_homorganic_nasal(text);
-         return text;
+         return std::u32string(text);
        }},
-      {.options = 2, .process = [](const std::u32string& text, int opt) -> std::u32string {
-         if (opt == 1) return convert_devanagari_chandrabindu(text, kDevanagariChandrabindu, kDevanagariAnusvara);
-         if (opt == 2) return convert_devanagari_chandrabindu(text, kDevanagariAnusvara, kDevanagariChandrabindu);
-         return text;
+      {.options = 2,
+       .process_view = [](std::u32string_view text, int opt) {
+         if (opt == 1) return convert_devanagari_chandrabindu_to_anusvara(text);
+         if (opt == 2) return convert_devanagari_anusvara_to_chandrabindu(text);
+         return std::u32string(text);
        }},
   };
 }
 }  // namespace
 
 std::vector<std::pair<std::u32string, int>> text_processor::devanagari_nukta_insertion_variants(
-    const std::u32string& text, std::size_t max_variants) {
+    std::u32string_view text, std::size_t max_variants) {
   if (max_variants == 0) return {};
   std::vector<std::size_t> sites;
   for (std::size_t i = 0; i < text.size(); ++i) {
@@ -1251,10 +1304,12 @@ std::vector<std::pair<std::u32string, int>> text_processor::devanagari_nukta_ins
   out.reserve(std::min(max_variants, max_possible));
   std::vector<std::size_t> chosen;
   // 按编辑距离 k = 1, 2, ... 逐层展开，单点补 nukta 永远优先于多点组合。
-  for (std::size_t k = 1; k <= sites.size() && out.size() < max_variants; ++k) {
+  std::size_t k = 1;
+  while (k <= sites.size() && out.size() < max_variants) {
     chosen.clear();
     chosen.reserve(k);
     emit_nukta_combinations(text, sites, 0, k, max_variants, chosen, out);
+    ++k;
   }
   return out;
 }
@@ -1297,6 +1352,44 @@ void normalize_variants(VariantList& variants) {
   const auto dup = std::ranges::unique(variants, {}, &VariantList::value_type::first);
   variants.erase(dup.begin(), dup.end());
 }
+
+bool has_precomposed_nukta(std::u32string_view s) {
+  return std::ranges::any_of(s, [](char32_t c) { return devanagari_precomposed_nukta_base(c) != 0; });
+}
+
+// 天城文反向补 nukta 展开（जिंदगी → ज़िंदगी、बाजार → बाज़ार、फर्क → फ़र्क़、
+// बाजारों → बाज़ारों → बाज़ार）：挂在固定处理器链之后，按总步数（基础变体步数 +
+// 插入 nukta 个数）从小到大收集并去重，总新增数受 kMaxDevanagariNuktaVariants 封顶，
+// 既与同部位鼻音 / joiner 变体自然组合（जिन्दगी → ज़िन्दगी / ज़िंदगी），又避免与
+// 处理器链乘性爆炸。原文始终保持 steps = 0。
+void append_devanagari_nukta_variants(VariantList& variants) {
+  VariantList nukta_candidates;
+  for (const auto& [base_text, base_steps] : variants) {
+    if (has_precomposed_nukta(base_text)) continue;
+    for (auto& [expanded, added] :
+         text_processor::devanagari_nukta_insertion_variants(base_text,
+                                                             text_processor::kMaxDevanagariNuktaVariants)) {
+      nukta_candidates.emplace_back(std::move(expanded), base_steps + added);
+    }
+  }
+  if (nukta_candidates.empty()) return;
+
+  normalize_variants(nukta_candidates);
+  std::erase_if(nukta_candidates, [&variants](const auto& cand) {
+    const auto it = std::ranges::lower_bound(variants, cand.first, {}, &VariantList::value_type::first);
+    return it != variants.end() && it->first == cand.first && it->second <= cand.second;
+  });
+  if (nukta_candidates.empty()) return;
+
+  if (nukta_candidates.size() > text_processor::kMaxDevanagariNuktaVariants) {
+    std::ranges::stable_sort(nukta_candidates, [](const auto& a, const auto& b) {
+      return a.second != b.second ? a.second < b.second : a.first < b.first;
+    });
+    nukta_candidates.resize(text_processor::kMaxDevanagariNuktaVariants);
+  }
+  for (auto& cand : nukta_candidates) variants.push_back(std::move(cand));
+  normalize_variants(variants);
+}
 }  // namespace
 
 // https://github.com/yomidevs/yomitan/blob/81d17d877fb18c62ba826210bf6db2b7f4d4deed/ext/js/language/translator.js#L564
@@ -1322,7 +1415,8 @@ std::vector<TextVariant> text_processor::process(const std::string& src, bool ch
     const std::size_t base = variants.size();
     for (std::size_t i = 0; i < base; ++i) {
       for (int option = 1; option <= processor.options; ++option) {
-        std::u32string processed = processor.process(variants[i].first, option);
+        std::u32string processed = processor.process_view ? processor.process_view(variants[i].first, option)
+                                                          : processor.process(variants[i].first, option);
         if (processed == variants[i].first) continue;
         const int steps = variants[i].second + 1;
         variants.emplace_back(std::move(processed), steps);
@@ -1331,49 +1425,9 @@ std::vector<TextVariant> text_processor::process(const std::string& src, bool ch
     if (variants.size() != base) normalize_variants(variants);
   }
 
-  // 天城文反向补 nukta 展开（जिंदगी → ज़िंदगी、बाजार → बाज़ार、फर्क → फ़र्क़、
-  // बाजारों → बाज़ारों → बाज़ार）：挂在固定处理器链之后，按总步数（基础变体步数 +
-  // 插入 nukta 个数）从小到大收集并去重，总新增数受 kMaxDevanagariNuktaVariants 封顶，
-  // 既与同部位鼻音 / joiner 变体自然组合（जिन्दगी → ज़िन्दगी / ज़िंदगी），又避免与
-  // 处理器链乘性爆炸。非天城文直接跳过，零开销；原文始终保持 steps = 0。
+  // 天城文反向补 nukta 展开（非天城文直接跳过，零开销；原文始终保持 steps = 0）。
   if (has_devanagari(source)) {
-    std::vector<std::size_t> base_order(variants.size());
-    for (std::size_t i = 0; i < variants.size(); ++i) base_order[i] = i;
-    std::ranges::stable_sort(base_order, [&](std::size_t a, std::size_t b) {
-      return variants[a].second < variants[b].second;
-    });
-
-    auto has_precomposed_nukta = [](const std::u32string& s) {
-      return std::ranges::any_of(s, [](char32_t c) { return devanagari_precomposed_nukta_base(c) != 0; });
-    };
-
-    VariantList nukta_candidates;
-    for (const std::size_t idx : base_order) {
-      const auto& [base_text, base_steps] = variants[idx];
-      if (has_precomposed_nukta(base_text)) continue;
-      for (auto& [expanded, added] :
-           devanagari_nukta_insertion_variants(base_text, kMaxDevanagariNuktaVariants)) {
-        nukta_candidates.emplace_back(std::move(expanded), base_steps + added);
-      }
-    }
-
-    if (!nukta_candidates.empty()) {
-      normalize_variants(nukta_candidates);
-      std::erase_if(nukta_candidates, [&](const auto& cand) {
-        const auto it = std::ranges::lower_bound(variants, cand.first, {}, &VariantList::value_type::first);
-        return it != variants.end() && it->first == cand.first && it->second <= cand.second;
-      });
-      if (nukta_candidates.size() > kMaxDevanagariNuktaVariants) {
-        std::ranges::stable_sort(nukta_candidates, [](const auto& a, const auto& b) {
-          return a.second != b.second ? a.second < b.second : a.first < b.first;
-        });
-        nukta_candidates.resize(kMaxDevanagariNuktaVariants);
-      }
-      if (!nukta_candidates.empty()) {
-        for (auto& cand : nukta_candidates) variants.push_back(std::move(cand));
-        normalize_variants(variants);
-      }
-    }
+    append_devanagari_nukta_variants(variants);
   }
 
   // 简繁双向只在调用方判定这次按中文处理时展开（引擎无语言路由，由 LookupOptions
