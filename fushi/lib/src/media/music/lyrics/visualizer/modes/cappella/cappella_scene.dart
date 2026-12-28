@@ -405,7 +405,7 @@ class CappellaScene {
     CappellaMotion motion,
   ) {
     final CappellaMessage m = row.message;
-    row.avatarSize = vp.avatarSize;
+    row.avatarSize = m.standalone ? 0 : vp.avatarSize;
     row.speakerHeight = vp.speakerHeight;
     final CappellaMessageState st = cappellaMessageState(m, t, activeIdx);
     row.state = st;
@@ -585,7 +585,7 @@ class CappellaScene {
     canvas.translate(rowCenter.dx, rowCenter.dy);
     canvas.scale(rowScale);
     canvas.translate(-rowCenter.dx, -rowCenter.dy);
-    // 气泡组：原点在面板外侧底角（右侧右下、左侧左下）。
+    // 气泡组：插画以底边中心缩放，气泡以外侧底角缩放。
     final Offset origin = _scaleOriginOf(r, vp);
     canvas.translate(origin.dx, origin.dy);
     canvas.scale(r.scale.x);
@@ -598,24 +598,24 @@ class CappellaScene {
       );
     }
 
-    final Rect avatar = _avatarOf(r, vp);
-    paintCappellaAvatar(
-      canvas,
-      avatar,
-      source: c.avatarSource,
-      sender: m.sender,
-      seed: c.seed,
-      palette: c.palette,
-      opacity: avatarFade,
-      cover: cover,
-      initial: c.initials[m.sender],
-      customPool: c.avatarPool,
-      own: switch (cappellaAgentOf(m.sender)) {
-        final int agent => c.agentImagePool?.imageOf(agent),
-        null => null,
-      },
-    );
-
+    if (_avatarOf(r, vp) case final Rect avatar) {
+      paintCappellaAvatar(
+        canvas,
+        avatar,
+        source: c.avatarSource,
+        sender: m.sender,
+        seed: c.seed,
+        palette: c.palette,
+        opacity: avatarFade,
+        cover: cover,
+        initial: c.initials[m.sender],
+        customPool: c.avatarPool,
+        own: switch (cappellaAgentOf(m.sender)) {
+          final int agent => c.agentImagePool?.imageOf(agent),
+          null => null,
+        },
+      );
+    }
     final Rect box = _boxOf(r, vp);
 
     if (m.kind == CappellaMessageKind.emo) {
@@ -634,6 +634,14 @@ class CappellaScene {
 
   /// 气泡在画布上的位置（静止时；进出场位移不算）。
   Rect _boxOf(_Row r, CappellaViewport vp) {
+    if (r.message.standalone) {
+      return Rect.fromLTWH(
+        vp.panelLeft + (vp.panelWidth - r.w) / 2,
+        r.y,
+        r.w,
+        r.h,
+      );
+    }
     final double side = r.avatarSize + kCappellaGap;
     return Rect.fromLTWH(
       r.message.right ? vp.panelRight - side - r.w : vp.panelLeft + side,
@@ -644,12 +652,14 @@ class CappellaScene {
   }
 
   /// 头像在画布上的位置（静止时）：贴着面板外侧，与气泡底边齐。
-  Rect _avatarOf(_Row r, CappellaViewport vp) => Rect.fromLTWH(
-    r.message.right ? vp.panelRight - r.avatarSize : vp.panelLeft,
-    r.y + r.height - r.avatarSize,
-    r.avatarSize,
-    r.avatarSize,
-  );
+  Rect? _avatarOf(_Row r, CappellaViewport vp) => r.message.standalone
+      ? null
+      : Rect.fromLTWH(
+          r.message.right ? vp.panelRight - r.avatarSize : vp.panelLeft,
+          r.y + r.height - r.avatarSize,
+          r.avatarSize,
+          r.avatarSize,
+        );
 
   /// 文字在画布上的左上角。
   Offset _textOriginOf(Rect box, CappellaBubbleStyle style) =>
@@ -658,9 +668,13 @@ class CappellaScene {
         kCappellaBubbleBorder + style.padY,
       );
 
-  /// 气泡组缩放的原点：面板外侧底角（右侧右下、左侧左下）。
-  Offset _scaleOriginOf(_Row r, CappellaViewport vp) =>
-      Offset(r.message.right ? vp.panelRight : vp.panelLeft, r.y + r.height);
+  /// 气泡组缩放的原点：插画取底边中心，气泡取外侧底角。
+  Offset _scaleOriginOf(_Row r, CappellaViewport vp) => Offset(
+    r.message.standalone
+        ? vp.panelLeft + vp.panelWidth / 2
+        : (r.message.right ? vp.panelRight : vp.panelLeft),
+    r.y + r.height,
+  );
 
   // -------------------------------------------------------------------------
   // 命中（当前行放大、唱过的行缩小，都先换算回缩放前的坐标）
@@ -690,7 +704,8 @@ class CappellaScene {
 
   /// [position] 处头像的主人（点开大图用）；不在头像上为 null。
   CappellaSender? avatarAt(Offset position) => _hit(position, (r, local, vp) {
-    final Rect avatar = _avatarOf(r, vp);
+    final Rect? avatar = _avatarOf(r, vp);
+    if (avatar == null) return null;
     return (local - avatar.center).distance <= avatar.width / 2
         ? r.message.sender
         : null;
@@ -778,7 +793,10 @@ class CappellaScene {
     );
     paintCappellaIllustration(
       canvas,
-      _bubbleShape(box, m.right),
+      RRect.fromRectAndRadius(
+        box,
+        const Radius.circular(kCappellaBubbleRadius),
+      ),
       image: _config.illustrationPool?.imageOf(item.id),
       locked: _config.lockedIllustrations.contains(item.id),
       placeholder: colors.background,

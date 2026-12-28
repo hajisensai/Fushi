@@ -299,7 +299,7 @@ void main() {
             ),
         ];
 
-    test('插画由旁白发出、排在同一时刻那句前面；之后接着说的人重新标名字', () {
+    test('插画独立显示、排在同一时刻那句前面；之后接着说的人重新标名字', () {
       final List<CappellaMessage> m = buildCappellaMessages(
         lines: buildCappellaLines(LyricVisualizerRuntime(book()).lines),
         titleText: 't',
@@ -326,7 +326,8 @@ void main() {
           99999,
         ],
       );
-      expect(m.first.sender, m[1].sender, reason: '与旁白同一个头像');
+      expect(m.first.standalone, isTrue);
+      expect(m[1].standalone, isFalse);
       expect(m[4].speaker, '花子', reason: '同一人被图隔开后重新标名字');
       expect(cappellaSentMessages(m, 3999, 1).length, 3);
       expect(cappellaSentMessages(m, 4000, 2).length, 5);
@@ -377,12 +378,31 @@ void main() {
           .single;
       Offset? hit;
       for (double y = 0; y < 600 && hit == null; y += 10) {
-        if (painter.scene.illustrationAt(Offset(200, y)) == 0) {
-          hit = Offset(200, y + 5);
+        if (painter.scene.illustrationAt(Offset(400, y)) == 0) {
+          hit = Offset(400, y + 5);
         }
       }
       expect(hit, isNotNull);
-      await tester.tapAt(hit!);
+      final Offset inside = hit!;
+      final List<int> xs = <int>[
+        for (int x = 0; x < 800; x++)
+          if (painter.scene.illustrationAt(Offset(x.toDouble(), inside.dy)) ==
+              0)
+            x,
+      ];
+      expect((xs.first + xs.last) / 2, closeTo(400, 0.5));
+      for (
+        double y = inside.dy;
+        y < 600 && painter.scene.illustrationAt(Offset(400, y)) == 0;
+        y += 8
+      ) {
+        for (double x = 0; x < 800; x += 8) {
+          if (painter.scene.avatarAt(Offset(x, y)) != null) {
+            fail('插画行不应命中头像 ($x, $y)');
+          }
+        }
+      }
+      await tester.tapAt(inside);
       expect(opened, <int>[0]);
       expect(host, 0);
       await tester.tapAt(const Offset(795, 595));
