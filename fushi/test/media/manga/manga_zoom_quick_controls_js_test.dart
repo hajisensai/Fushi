@@ -342,8 +342,8 @@ assert.equal(_isTwoFingerTap({...tap,zoom:1.5}), false, '倍率被捏动了');
       );
       final String release = section(
         document,
-        '          var lastPinch = pinch;',
-        '        } else {',
+        '      var lastPinch = pinch;',
+        '      } else {',
       );
       expect(release, contains('_isTwoFingerTap(lastPinch)'));
       expect(release, contains('_quickZoom();'));

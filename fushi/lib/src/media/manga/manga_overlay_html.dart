@@ -1157,10 +1157,13 @@ String mangaWindowDocument(
       // touchstart 那一刻就按当时的 touch-action 锁定原生手势；之后 pointermove 里的
       // preventDefault 按 Pointer Events 规范并不阻止滚动。默认值 auto 下，webtoon 的
       // 双指捏合会与原生二指 pan 同时进行（缩放和上下滚动一起发生），滚动一旦接管还会
-      // 让浏览器取消指针序列、把捏合状态清掉——这就是「放大缩小跟上下滑动混了」。改由
-      // JS 独占后，webtoon 的竖向滚动由下面的单指拖动 + 惯性自己实现。
+      // 让浏览器取消指针序列、把捏合状态清掉——这就是「放大缩小跟上下滑动混了」。
+      // 条漫例外（BUG-6879）：未放大时单指滚动交给浏览器的合成线程（跟手、惯性、
+      // 高刷都是系统原生的），JS 在主线程 scrollBy 模拟永远追不上原生列表。捏合仍归 JS：
+      // 第二指的触摸起点被 preventDefault，浏览器从那一刻起不再滚动（见 _nativeTouchScroll
+      // 与「条漫捏合」一节）。放大后两轴平移归 JS，_applyCanvas 给 html 挂 data-js-pan 切回 none。
       'html,body{margin:0;padding:0;background:$backgroundCss;height:100%;'
-      'touch-action:none;'
+      '${isWebtoon ? '' : 'touch-action:none;'}'
       '-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}'
       // BUG-4927：文档级原生滚动条归文档自己管，不靠宿主 WebView 设置。
       // InAppWebViewSettings 的 vertical/horizontalScrollBarEnabled 只在 Android
@@ -1176,7 +1179,8 @@ String mangaWindowDocument(
       // - webtoon：纵向归 window.scrollY（滚轮走原生竖滚），横向归 PAN_X →
       //   只关横向 overflow-x:hidden。
       'html{scrollbar-width:none;'
-      '${isWebtoon ? 'overflow-x:hidden;' : 'overflow:hidden;'}}'
+      '${isWebtoon ? 'overflow-x:hidden;touch-action:pan-x pan-y;' : 'overflow:hidden;'}}'
+      '${isWebtoon ? 'html[data-js-pan]{touch-action:none;}' : ''}'
       '::-webkit-scrollbar{display:none;width:0;height:0;}'
       '$rootSizing'
       // BUG-1759：#manga-canvas / #manga-root **不得**在样式表里常驻
@@ -1837,20 +1841,28 @@ String _mangaGestureJs({
   // resize，届时立刻排、立刻挂当前页的图（不走 200 ms 合并），loading="lazy" 也才按真实
   // 视口判远近。返回是否刚做了首排。
   var _pagesLaidOut = false;
+  // 条漫的页高只由视口宽决定：只有高度变了（固定工具栏显隐、系统栏）时排版与 scrollY 都仍然
+  // 正确，不重排、不重投影——重投影用的是节流上报的旧位置，滚动途中会把画面往回拽一截。
+  var _layoutWidth = 0, _resizeNeedsAnchor = true;
   function _layoutPagesWhenReady(){
     if (_pagesLaidOut || !_viewportReady()) return false;
     _pagesLaidOut = true;
+    _layoutWidth = window.innerWidth;
     document.querySelectorAll('.manga-page').forEach(_layoutSource);
     return true;
   }
   _layoutPagesWhenReady();
   window.addEventListener('resize',function(){
     // 缩成 0×0（WebView 被收起 / 还没给尺寸）：保留现有排版与页图，不按 0 宽换档。
-    if (!_viewportReady()) return;
+    if (!_viewportReady()) { _resizeNeedsAnchor = true; return; }
     if (_layoutPagesWhenReady()) {
+      _resizeNeedsAnchor = true;
       _applyWidePolicy();
       return;
     }
+    if (IS_WEBTOON && !IS_VERTICAL_PAGED && window.innerWidth === _layoutWidth) return;
+    _layoutWidth = window.innerWidth;
+    _resizeNeedsAnchor = true;
     document.querySelectorAll('.manga-page').forEach(_layoutSourceBox);
     _applyWidePolicy();
     _scheduleRefit();
@@ -1984,12 +1996,18 @@ String _mangaGestureJs({
     var canvas = document.getElementById('manga-canvas');
     if (!canvas) return;
     _scheduleRefit();
+    if (IS_WEBTOON) document.documentElement.toggleAttribute('data-js-pan', !_nativeTouchScroll());
     // ZOOM 一变，屏上页图就不再 1:1：立刻摘掉点对点（不然手势途中最近邻缩放出锯齿），
     // 新档的图到货后由 load 监听重新判。
     if (ZOOM !== _crispZoom) _updateCrispAll();
     _hintWillChange(canvas, 200);
     canvas.style.transform =
       'translate(' + PAN_X + 'px,' + PAN_Y + 'px) scale(' + ZOOM + ')';
+  }
+  // 触屏单指滚动此刻是否归浏览器（条漫未放大）。CSS 的 touch-action 与下面所有「JS 要不要
+  // 自己滚」的分支都只问这一处，两边不会对「谁在滚」各有一套答案。
+  function _nativeTouchScroll(){
+    return IS_WEBTOON && !(ZOOM > 1);
   }
   function _clampZoom(z){
     return Math.min(ZOOM_MAX, Math.max(_zoomFloor(), z));
@@ -2064,6 +2082,16 @@ String _mangaGestureJs({
   // 用户滚动回报 onMangaReaderHide（反馈 Yh8ukM6J_i）。
   function _syncReaderScrollBaseline(){
     lastReaderScroll = window.scrollY;
+  }
+  // JS 自己滚一小步（放大态拖动 / 惯性 / 触控板 / 自动滚动）的唯一入口。scrollBy 的落点按像素
+  // 取整（Chromium 是物理像素，WebKit 是 CSS 像素）：每帧零点几像素的步子要么整段丢掉、要么
+  // 被放大，慢拖不跟手、自动滚动速度不对。按实际位移读回，没落地的余量并进下一步；余量不超过
+  // 一像素，撞到头尾时不会攒下一段反向死区。
+  var _scrollResidual = 0;
+  function _scrollByExact(dy){
+    var want = dy + _scrollResidual, before = window.scrollY;
+    window.scrollBy(0, want);
+    _scrollResidual = Math.max(-1, Math.min(1, want - (window.scrollY - before)));
   }
   function _programScrollTo(y){
     window.scrollTo(0, y);
@@ -2878,7 +2906,7 @@ String _mangaGestureJs({
     var ps = panDrag.samples;
     ps.push({t: e.timeStamp, y: e.clientY});
     while (ps.length > 2 && e.timeStamp - ps[0].t > 100) ps.shift();
-    _panBy(pdx, pdy);
+    if (!panDrag.touch || !_nativeTouchScroll()) _panBy(pdx, pdy);
     _swipeMove(e.clientX, e.clientY);
   }, {passive: false});
   var CURRENT = $currentSpread;
@@ -3000,6 +3028,7 @@ String _mangaGestureJs({
   // 过渡的起点，否则还原后浏览器仍把这次位移算成一次过渡）→ 还原原过渡值。
   // 还原发生在 reflow 之后，真正的翻页动画不受影响（不是永久关掉过渡）。
   function _reanchor(){
+    _resizeNeedsAnchor = !_viewportReady();
     // PAN 也是旧视口的 px 投影：整页放得下时归中心（_recenterPan 的既有语义），
     // 放大态钳回新视口的合法区间（_clampPan 的既有语义）。
     if (ZOOM <= 1) { _recenterPan(); } else { _clampPan(); }
@@ -3028,6 +3057,10 @@ String _mangaGestureJs({
   // 「视觉上错误的页」记成语义真值，重投影反而钉死漂移。
   var _reanchorRaf = null;
   window.addEventListener('resize', function(){
+    if (!_resizeNeedsAnchor) {
+      if (typeof _bzViewportChanged === 'function') _bzViewportChanged();
+      return;
+    }
     _resizePending = true;
     if (_reanchorRaf) return;
     _reanchorRaf = requestAnimationFrame(function(){
@@ -3203,9 +3236,16 @@ String _mangaGestureJs({
   // 于是移动端漫画只能看 100%，这也是「缩放极其不灵敏」的一部分。
   // 这里自己实现：记录活跃触点，两指时按距离比例缩放并以两指中点为锚。
   var touchPts = {};
-  // ── 拖动平移 / webtoon 自实现竖滚（BUG-1701）──
-  // touch-action:none 之后浏览器不再做任何原生手势，纵向滚动的所有权落到这里：
-  // - webtoon：纵向写 window.scrollY（触屏松手带惯性），放大后横向写 PAN_X；
+  // 此刻按在屏上的手指数（触摸事件口径）。原生滚动接管后指针序列被取消，has / panDrag 都已
+  // 清空，「手指还按着」只有这里知道——自动滚动据此让位。
+  var touchHeld = 0;
+  // 本轮触摸已被原生滚动接管（指针事件取消、直到全部抬起不再派发）。
+  var nativePanOwned = false;
+  // 这次按下只是刹住正在滑行的条漫：松手不算单击，否则「点一下停住」会顺带翻一屏 / 弹出栏。
+  var tapBrakesScroll = false, lastStripScrollAt = -Infinity;
+  // ── 拖动平移 / webtoon 放大态自实现竖滚（BUG-1701、BUG-6879）──
+  // - webtoon 未放大：触屏滚动归浏览器（_nativeTouchScroll），这里只管鼠标拖动；
+  // - webtoon 放大后：纵向写 window.scrollY（触屏松手带惯性），横向写 PAN_X；
   // - spread：只在放大态平移两轴；未放大时视口内无处可平移，拖动仍是 swipe 翻页。
   // 不按指针类型分叉：鼠标左键拖动与手指是同一语义，只有惯性是触屏独有。
   var panDrag = null;
@@ -3239,7 +3279,7 @@ String _mangaGestureJs({
     var canvasMoved = false;
     if (!PAN_WIDE && _currentPageIsWide() && ZOOM <= 1) return;
     if (IS_WEBTOON) {
-      if (dy) window.scrollBy(0, -dy);
+      if (dy) _scrollByExact(-dy);
       if (ZOOM > 1 && dx) { PAN_X += dx; canvasMoved = true; }
     } else if (ZOOM > 1) {
       if (dx) { PAN_X += dx; canvasMoved = true; }
@@ -3281,7 +3321,7 @@ String _mangaGestureJs({
       last = now;
       flickVy *= Math.pow(0.05, dt / 1000);
       if (Math.abs(flickVy) < 40) { _stopFlick(); return; }
-      window.scrollBy(0, -flickVy * dt / 1000);
+      _scrollByExact(-flickVy * dt / 1000);
       flickRaf = requestAnimationFrame(step);
     };
     flickRaf = requestAnimationFrame(step);
@@ -3313,6 +3353,71 @@ String _mangaGestureJs({
       cx: (a.x + b.x) / 2,
       cy: (a.y + b.y) / 2
     };
+  }
+  // 捏合的开始 / 移动 / 抬起一指：触点表 touchPts 由调用方先更新好。指针事件与（条漫滚动途中
+  // 才落下第二指时的）触摸事件共用这一套，不各记一份基准。
+  function _beginPinch(){
+    var g = _pinchGeom();
+    if (!g || !(g.dist > 0)) return false;
+    // 第二指落下：进入捏合，取消已经开始的单指 swipe 计时与拖动。
+    // t0 / cx0 / cy0 / span：双指点按判定（_isTwoFingerTap）用的起点与指距变化。
+    pinch = {dist: g.dist, zoom: ZOOM, cx: g.cx, cy: g.cy,
+      t0: Date.now(), cx0: g.cx, cy0: g.cy, dist0: g.dist, span: 0};
+    pinchGuard = true;
+    has = false;
+    if (typeof _bzTakePress === 'function') _bzTakePress(null);
+    // 捏合 = 用户自己接管视图：退出逐格读，保留当前缩放。
+    if (typeof _fcExit === 'function') _fcExit(true);
+    _cancelLongPress();
+    // 跟到一半的页面立即复位（不播回弹），捏合从静止的当前跨页开始。
+    _swipeRelease(false, true);
+    panDrag = null;
+    _stopFlick();
+    return true;
+  }
+  function _movePinch(){
+    var g = _pinchGeom();
+    if (!pinch || !g || g.dist <= 0) return false;
+    pinch.cx = g.cx;
+    pinch.cy = g.cy;
+    if (pinch.dist0) {
+      pinch.span = Math.max(pinch.span, Math.abs(g.dist - pinch.dist0));
+    }
+    _zoomAbout(
+      pinch.zoom * Math.pow(g.dist / pinch.dist, ZOOM_SENS),
+      g.cx,
+      g.cy
+    );
+    return true;
+  }
+  function _releasePinchFinger(){
+    // 不足两指即结束捏合并吸附（通常是两指中先抬起的那一指，另一指可能
+    // 还在屏上）。剩下那一指仍不恢复 swipe：pinchGuard 等全部手指抬起，
+    // 避免捏合尾巴被判成翻页。
+    if (Object.keys(touchPts).length < 2) {
+      var lastPinch = pinch;
+      pinch = null;
+      if (_isTwoFingerTap(lastPinch)) {
+        // 双指点按 = 快速缩回。两指搭上时的几像素抖动可能已经让倍率动了
+        // 一丝，先退回起点倍率（不回报），再从那里缩回目标。
+        if (ZOOM !== lastPinch.zoom) {
+          _zoomAbout(lastPinch.zoom, lastPinch.cx, lastPinch.cy, true);
+        }
+        _quickZoom();
+      } else {
+        _snapPinchZoom(lastPinch.cx, lastPinch.cy, lastPinch.zoom);
+      }
+      return;
+    }
+    // 三指及以上抬起一指：参与几何的那一对换了人，按新的一对重定基准，
+    // 否则新指距 / 旧基准的比值会让倍率瞬间跳变。起点倍率保留，吸附判据
+    // 仍以整次捏合开始时为准。
+    var rg = _pinchGeom();
+    if (rg && rg.dist > 0) {
+      pinch.dist = rg.dist * Math.pow(pinch.zoom / ZOOM, 1 / ZOOM_SENS);
+      pinch.cx = rg.cx;
+      pinch.cy = rg.cy;
+    }
   }
   // Niratan-style hit testing: regions are explicit character rectangles.
   // Use a constant 4 screen-pixel slop at every zoom and choose the smallest
@@ -3773,26 +3878,10 @@ String _mangaGestureJs({
         touchPts = {};
         pinch = null;
         pinchGuard = false;
+        nativePanOwned = false;
       }
       touchPts[e.pointerId] = {x: e.clientX, y: e.clientY};
-      var g = _pinchGeom();
-      if (g && g.dist > 0) {
-        // 第二指落下：进入捏合，取消已经开始的单指 swipe 计时与拖动。
-        // t0 / cx0 / cy0 / span：双指点按判定（_isTwoFingerTap）用的起点与指距变化。
-        pinch = {dist: g.dist, zoom: ZOOM, cx: g.cx, cy: g.cy,
-          t0: Date.now(), cx0: g.cx, cy0: g.cy, dist0: g.dist, span: 0};
-        pinchGuard = true;
-        has = false;
-        if (typeof _bzTakePress === 'function') _bzTakePress(null);
-        // 捏合 = 用户自己接管视图：退出逐格读，保留当前缩放。
-        if (typeof _fcExit === 'function') _fcExit(true);
-        _cancelLongPress();
-        // 跟到一半的页面立即复位（不播回弹），捏合从静止的当前跨页开始。
-        _swipeRelease(false, true);
-        panDrag = null;
-        _stopFlick();
-        return;
-      }
+      if (_beginPinch()) return;
     }
     if (e.button === 2) {
       rightDrag = {
@@ -3806,6 +3895,8 @@ String _mangaGestureJs({
     if (e.button !== 0) return;
     // 按在打开的气泡放大浮层里：这次按压归浮层（点字查词 / 左右滑换气泡 / 再双击收起）。
     if (typeof _bzPointerDown === 'function' && _bzPointerDown(e)) return;
+    tapBrakesScroll = IS_WEBTOON && e.pointerType === 'touch' &&
+        performance.now() - lastStripScrollAt < 100;
     // 触屏惯例：滑动中按下即刹车（含纵向分页的平滑翻页滚动）。
     _stopFlick();
     _stopScrollAnim();
@@ -3823,20 +3914,7 @@ String _mangaGestureJs({
     _moveLongPress(e);
     if (!touchPts[e.pointerId]) return;
     touchPts[e.pointerId] = {x: e.clientX, y: e.clientY};
-    if (!pinch) return;
-    var g = _pinchGeom();
-    if (!g || g.dist <= 0) return;
-    e.preventDefault();
-    pinch.cx = g.cx;
-    pinch.cy = g.cy;
-    if (pinch.dist0) {
-      pinch.span = Math.max(pinch.span, Math.abs(g.dist - pinch.dist0));
-    }
-    _zoomAbout(
-      pinch.zoom * Math.pow(g.dist / pinch.dist, ZOOM_SENS),
-      g.cx,
-      g.cy
-    );
+    if (pinch && _movePinch()) e.preventDefault();
   }, {passive: false});
   document.addEventListener('pointerup', function(e){
     var bzp = typeof _bzTakePress === 'function' ? _bzTakePress(e.pointerId) : null;
@@ -3860,40 +3938,14 @@ String _mangaGestureJs({
     if (e.pointerType === 'touch') {
       delete touchPts[e.pointerId];
       if (pinch) {
-        // 不足两指即结束捏合并吸附（通常是两指中先抬起的那一指，另一指可能
-        // 还在屏上）。剩下那一指仍不恢复 swipe：pinchGuard 等全部手指抬起，
-        // 避免捏合尾巴被判成翻页。
-        if (Object.keys(touchPts).length < 2) {
-          var lastPinch = pinch;
-          pinch = null;
-          if (_isTwoFingerTap(lastPinch)) {
-            // 双指点按 = 快速缩回。两指搭上时的几像素抖动可能已经让倍率动了
-            // 一丝，先退回起点倍率（不回报），再从那里缩回目标。
-            if (ZOOM !== lastPinch.zoom) {
-              _zoomAbout(lastPinch.zoom, lastPinch.cx, lastPinch.cy, true);
-            }
-            _quickZoom();
-          } else {
-            _snapPinchZoom(lastPinch.cx, lastPinch.cy, lastPinch.zoom);
-          }
-        } else {
-          // 三指及以上抬起一指：参与几何的那一对换了人，按新的一对重定基准，
-          // 否则新指距 / 旧基准的比值会让倍率瞬间跳变。起点倍率保留，吸附判据
-          // 仍以整次捏合开始时为准。
-          var rg = _pinchGeom();
-          if (rg && rg.dist > 0) {
-            pinch.dist = rg.dist * Math.pow(pinch.zoom / ZOOM, 1 / ZOOM_SENS);
-            pinch.cx = rg.cx;
-            pinch.cy = rg.cy;
-          }
-        }
+        _releasePinchFinger();
         return;
       }
       if (pinchGuard) {
         if (Object.keys(touchPts).length === 0) pinchGuard = false;
         return;
       }
-      if (drag && drag.touch) _startFlick(_releaseVelocity(drag, e.timeStamp));
+      if (drag && drag.touch && !_nativeTouchScroll()) _startFlick(_releaseVelocity(drag, e.timeStamp));
     }
     if (bzp && e.button === 0) { _bzRelease(bzp, e.clientX, e.clientY); return; }
     if (e.button === 2) {
@@ -3914,6 +3966,7 @@ String _mangaGestureJs({
       return;
     }
     if (e.button !== 0) return;
+    if (tapBrakesScroll) { tapBrakesScroll = false; has = false; return; }
     _end(e.clientX, e.clientY);
   }, {passive: false});
   // 指针被系统夺走（触屏手势接管 / 窗口失焦 / 捕获丢失）时收不到松手事件，
@@ -3933,11 +3986,51 @@ String _mangaGestureJs({
       _swipeRelease(false);
     }
     if (e.pointerType === 'touch') {
+      nativePanOwned = _nativeTouchScroll();
       delete touchPts[e.pointerId];
       if (Object.keys(touchPts).length < 2) pinch = null;
       if (Object.keys(touchPts).length === 0) pinchGuard = false;
     }
   }, {passive: true});
+  // ── 条漫捏合：不让原生滚动抢（BUG-1701、BUG-6879）──
+  // 第二指落下时 preventDefault 触摸起点：浏览器从这一刻到全部抬起都不再滚动，捏合独占。
+  // 两指在滚动开始前落下：指针事件还活着，由上面的指针监听做捏合。滚动途中才落下第二指：
+  // 指针序列已被取消、新手指也不再派发指针事件，触点改从触摸事件取，走同一套 _beginPinch。
+  // 起点不可取消（部分内核在滚动途中如此）时不进捏合，免得缩放与滚动同时发生。
+  if (IS_WEBTOON) {
+    var touchPinch = false;
+    var _readTouches = function(e){
+      touchPts = {};
+      for (var i = 0; i < e.touches.length; i++) {
+        var t = e.touches[i];
+        touchPts['t' + t.identifier] = {x: t.clientX, y: t.clientY};
+      }
+    };
+    document.addEventListener('touchstart', function(e){
+      touchHeld = e.touches.length;
+      if (touchHeld < 2 || !e.cancelable) return;
+      e.preventDefault();
+      if (!nativePanOwned) return;
+      _readTouches(e);
+      touchPinch = _beginPinch();
+    }, {passive: false});
+    document.addEventListener('touchmove', function(e){
+      if (!touchPinch) return;
+      _readTouches(e);
+      _movePinch();
+    }, {passive: true});
+    ['touchend', 'touchcancel'].forEach(function(type){
+      document.addEventListener(type, function(e){
+        touchHeld = e.touches.length;
+        if (touchPinch) {
+          _readTouches(e);
+          if (pinch) _releasePinchFinger();
+          if (!touchHeld) { touchPinch = false; pinchGuard = false; }
+        }
+        if (!touchHeld) nativePanOwned = false;
+      }, {passive: true});
+    });
+  }
   document.addEventListener('contextmenu', function(e){
     e.preventDefault();
   }, {passive:false});
@@ -4110,13 +4203,11 @@ String _mangaGestureJs({
     var WEBTOON_FINE_IDLE_MS = 200;
     var _webtoonWheelFine = false;
     var _webtoonWheelAt = -Infinity;
-    var _webtoonWheelResidual = 0;
     document.addEventListener('wheel', function(e){
       if (e.ctrlKey || e.metaKey) return;
       var now = performance.now();
       if (now - _webtoonWheelAt > WEBTOON_FINE_IDLE_MS) {
         _webtoonWheelFine = false;
-        _webtoonWheelResidual = 0;
       }
       _webtoonWheelAt = now;
       if (e.deltaMode !== 0) return;
@@ -4127,10 +4218,7 @@ String _mangaGestureJs({
       if (!_webtoonWheelFine) return;
       e.preventDefault();
       _stopFlick();
-      _webtoonWheelResidual += dy;
-      var step = Math.trunc(_webtoonWheelResidual);
-      _webtoonWheelResidual -= step;
-      if (step) window.scrollBy(0, step);
+      if (dy) _scrollByExact(dy);
       // 放大态的横向平移照旧走 _panBy（钳制只住在它里面）；不放大时条漫没有横向可滚。
       if (dx && ZOOM > 1) _panBy(-dx, 0);
     }, {passive: false});
@@ -4156,6 +4244,10 @@ String _mangaGestureJs({
   // 直接改它，让那段位移不算用户滚动。
   var lastReaderScroll = window.scrollY;
   var readerScrollDistance = 0;
+  // 本轮连续滚动已经报过的方向：同方向只报一次。每次上报都要过 Android 主线程 → Dart → 再
+  // evaluateJavascript 回页面，滑行时每帧报一次就是在和滚动抢同一条线程。新的按下、或停顿后
+  // 重新滚动都重新报——期间用户可能把栏点了出来。
+  var readerHideReported = null, lastReaderScrollAt = -Infinity;
   // 只有用户自己滚才收起工具栏：恢复位置、换窗、跳页、自动滚动都是程序滚动，
   // 不能每次开书 / 改设置就把顶栏收掉。滚轮、触摸、按键之后的一小段时间内的
   // scroll 事件（含惯性）才算用户滚动。
@@ -4164,15 +4256,24 @@ String _mangaGestureJs({
   ['wheel','touchmove','keydown','pointerdown'].forEach(function(type){
     window.addEventListener(type,_noteReaderUserInput,{passive:true,capture:true});
   });
+  window.addEventListener('pointerdown',function(){readerHideReported=null;},{passive:true,capture:true});
   window.addEventListener('scroll',function(){
     var delta = window.scrollY-lastReaderScroll;
     lastReaderScroll=window.scrollY;
+    if(delta===0) return;
+    var now=performance.now();
+    if(now-lastReaderScrollAt>150) readerHideReported=null;
+    lastReaderScrollAt=now;
+    // 滑行可以比 1200ms 长：只要一路没停过，仍算用户甩出来的这一段（刹车判定用）。
+    if(Date.now()-lastReaderUserInput<=1200||now-lastStripScrollAt<150) lastStripScrollAt=now;
     if(Date.now()-lastReaderUserInput>1200){ readerScrollDistance=0; return; }
     if(Math.sign(delta)!==Math.sign(readerScrollDistance)) readerScrollDistance=0;
     readerScrollDistance+=delta;
-    if(Math.abs(readerScrollDistance)>=${preferences.readerHideThreshold.clamp(0, 100)} && delta!==0){
-      var b=_bridge();if(b)b.callHandler('onMangaReaderHide',delta>0);
+    if(Math.abs(readerScrollDistance)>=${preferences.readerHideThreshold.clamp(0, 100)} ){
       readerScrollDistance=0;
+      if(readerHideReported===delta>0) return;
+      readerHideReported=delta>0;
+      var b=_bridge();if(b)b.callHandler('onMangaReaderHide',delta>0);
     }
   },{passive:true});
   // Visibility is reported as original data-page indices, not spread indices.
@@ -4188,10 +4289,10 @@ String _mangaGestureJs({
   function _autoScrollFrame(time){
     autoFrame=null;
     if(!autoScrollRunning) return;
-    if(!document.hidden && !autoScrollPaused && !has && !pinch && !rightDrag){
+    if(!document.hidden && !autoScrollPaused && !has && !touchHeld && !pinch && !rightDrag){
       if(lastAutoTime!==null){
         var dt=Math.min(100,time-lastAutoTime);
-        if(IS_WEBTOON){window.scrollBy(0,${preferences.autoScrollSpeed.clamp(5, 200)}*dt/1000);_syncReaderScrollBaseline();}
+        if(IS_WEBTOON){_scrollByExact(${preferences.autoScrollSpeed.clamp(5, 200)}*dt/1000);_syncReaderScrollBaseline();}
         else {
           autoPageTime+=dt;
           if(autoPageTime>=window.innerHeight/${preferences.autoScrollSpeed.clamp(5, 200)}*1000){

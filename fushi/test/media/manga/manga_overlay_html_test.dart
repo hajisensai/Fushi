@@ -1748,15 +1748,22 @@ void main() {
             zoomPercent: zoomPercent,
           );
 
-      test('touch-action 恒为 none，不再有运行期切换的特例', () {
+      // 真触摸下「谁在滚、捏合抢不抢得过」由 manga_webtoon_native_scroll_test 验（BUG-6879）。
+      test('分页 touch-action 恒 none；条漫滚动归浏览器、放大后归 JS', () {
         for (final MangaReadingMode mode in MangaReadingMode.values) {
           final String doc = docFor(mode);
           expect(
-            doc.contains('touch-action:none;'),
-            isTrue,
-            reason:
-                '$mode：手势必须在第一个 touchstart 前就归 JS 独占，'
-                '否则捏合会被原生二指 pan 抢走',
+            doc.contains('height:100%;touch-action:none;'),
+            !mode.isContinuous,
+            reason: '$mode：分页手势必须在第一个 touchstart 前就归 JS 独占',
+          );
+          expect(
+            doc.contains(
+              'overflow-x:hidden;touch-action:pan-x pan-y;}'
+              'html[data-js-pan]{touch-action:none;}',
+            ),
+            mode.isContinuous,
+            reason: '$mode：条漫未放大时单指滚动归浏览器合成线程，放大后切回 JS',
           );
           expect(
             doc.contains('document.body.style.touchAction'),
@@ -1830,12 +1837,12 @@ void main() {
         );
       });
 
-      test('原生滚动关掉后 webtoon 竖滚由 JS 自己实现，带惯性', () {
+      test('webtoon 放大后竖滚由 JS 自己实现，带惯性', () {
         final String doc = docFor(MangaReadingMode.webtoon);
         expect(
-          doc.contains('window.scrollBy(0, -dy);'),
+          doc.contains('_scrollByExact(-dy);'),
           isTrue,
-          reason: 'touch-action:none 后单指拖动必须自己驱动竖滚',
+          reason: '放大态 touch-action:none，单指拖动必须自己驱动竖滚',
         );
         expect(
           doc.contains('flickVy *= Math.pow(0.05, dt / 1000);'),
@@ -1844,7 +1851,7 @@ void main() {
         );
         expect(
           doc.contains(
-            'if (drag && drag.touch) '
+            'if (drag && drag.touch && !_nativeTouchScroll()) '
             '_startFlick(_releaseVelocity(drag, e.timeStamp));',
           ),
           isTrue,
