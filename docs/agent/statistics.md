@@ -8,6 +8,8 @@
 
 ## 写入面
 
+- 连续滚动的整屏操作按正文可用空间限制步长，避免相邻屏之间跳过半行或半列（BUG-6879）。读过的区间仍由账本按并集结算。墙钟结算与实时读数按相邻时间戳的毫秒边界相减，避免高频位置更新逐次截掉不足一毫秒的部分（BUG-6880）。
+
 - 只有一个时钟 `StudyClock`（`packages/fushi_audio/lib/src/audiobook/study_clock.dart`）：断档（120s）/ 活跃态（`isActive`，只有视频面传：跨面入账仲裁的结论）/ 空闲门（阅读面，默认 10 分钟，设置项 `reading.stats_idle_timeout_minutes`）三道守卫——断档 / 活跃态整窗判，空闲门按时刻裁剪：只计到「上次 `touch()` + 阈值」，`touch()` 在已过门时先按旧基准结算再重锚（BUG-4498，否则恢复那一刻会把超阈值的暂停算回来），段不跨小时边界，`stop()` 结构性幂等（清引用在首个 await 之前）。
 - 页面**不许**持有 `_sessionReadingMs` / `_sessionCharsRead` 之类会话累计器；字数 / 页数经 `clock.addChars` / `addPages` 记到当前段（停表期间两者直接丢弃、不开段，BUG-2210）；用户输入经 `clock.touch()` 喂空闲门（EPUB `_refreshProgressFromScroll` / 听书播放态每次 cue 推进 `_onCueChanged`（BUG-2212）/ 歌词模式手动翻看歌词 `_noteLyricsUserActivity`（JS `onLyricsBrowse` 进入浏览态、浏览中翻到窗口边缘）/ PDF `_onPageChanged` / 漫画 `_noteVisiblePages`，以及漫画页内捏合 / 拖动平移 / 双击 / 滚轮与键盘平移 `_noteReaderActivity`——缩放平移算在读，JS 侧按 `kMangaActivityReportIntervalMs` 节流经 `onMangaUserActivity` 上报）。**查词不喂门**（走词典弹窗，不经 `touch()`）。`start()` 本身重锚空闲基准（BUG-2211）。
 - 阅读面通过 `watchReadingClockLifecycle` 判定切屏。Windows 按主窗是否在前台计时，隐藏、挂起或分离时停表。WebView2 在主窗内取焦也会触发 `inactive`，此时不应停表（BUG-6878）。其他平台沿用 `paused` / `inactive` 停表、`resumed` 续表；EPUB 面所有 start / stop 决策只经统一判据 `studyClockMayRun`（手动暂停 / 生命周期停表 / 面板·弹层·全页路由压住正文的 `modalDepth`，BUG-2208 / BUG-2209）+ `sync()`（状态与判据都在 `ReaderStudyClockController`，`fushi/lib/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart`），弹层入口用 `_studyClock.whilePaused` 包（查词浮窗与 Anki 制卡对话框除外——那是阅读的一部分）；`idleTimeout` 每次 `ensure()` / 面板关闭都从设置刷新（BUG-2213）。视频面 `inactive` 时仍在播放就不停（用户拍板：切走仍在播照常计时），停着则停（见下条）。
