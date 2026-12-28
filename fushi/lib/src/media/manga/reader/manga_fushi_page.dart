@@ -146,6 +146,7 @@ import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
+import 'package:fushi/src/stats/reading_clock_lifecycle.dart';
 import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -867,6 +868,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
+    onTeardown(
+      watchReadingClockLifecycle(
+        setStopped: _study.setLifecycleStopped,
+        flushPosition: _flushPosition,
+      ),
+    );
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
     readerSessionRemotes.register(_sessionRemote);
     _sessionRemoteRelease = onTeardown(
@@ -973,17 +980,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     // 朗读是音频播放，按「画面是否可见」暂停（inactive 不停），与学习计时的
-    // 判据不同，不能并进下面的分支。
+    // 判据不同，由阅读时钟单独监听。
     _readAloud.onAppLifecycleChanged(state);
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      // 切屏 / 进后台自动暂停阅读计时（BUG-892）：stop 先结算部分窗口再封段落库。
-      _study.setLifecycleStopped(true);
-      unawaited(_flushPosition());
-    } else if (state == AppLifecycleState.resumed) {
-      // BUG-892 同款纪律：start() 只重锚 tick 起点并开新段，后台时长不会被计入。
-      // 仍被路由盖着时不续表（BUG-3994）。
-      _study.setLifecycleStopped(false);
+    if (state == AppLifecycleState.resumed) {
       // OS 层焦点丢失后 Flutter 不保证归还到原节点：切窗回来若不收回，翻页键全死。
       _focusOwnership.reclaim(FocusReclaimCause.appResumed);
     }

@@ -1,7 +1,10 @@
 import 'package:drift/native.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/focus/main_window_focus_gate.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
+import 'package:fushi/src/stats/reading_clock_lifecycle.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -42,6 +45,8 @@ void main() {
 
   ReaderStudyClockController build({
     ReaderStudyClockStartMode mode = ReaderStudyClockStartMode.onOpen,
+    DateTime Function()? now,
+    StudySegmentSink? sink,
   }) {
     final ReaderStudyClockController c = ReaderStudyClockController(
       createClock: () => created = StudyClock(
@@ -50,9 +55,9 @@ void main() {
         mediaKey: 'book-1',
         title: 'T',
         deviceId: () async => 'dev-A',
-        // 冻结的时钟：本组只验运行态，零时长 = 停表不落库（不与 tearDown 的
-        // db.close 赛跑）。
-        now: () => DateTime(2026, 12, 4, 9),
+        // 默认冻结：只验运行态的用例不触发真实落库。
+        now: now ?? () => DateTime(2026, 12, 4, 9),
+        sink: sink,
         calendar: () => _kCal,
       ),
       startMode: mode,
@@ -114,6 +119,58 @@ void main() {
     expect(clock.isRunning, isFalse, reason: '面板那层还持有');
     c.holdModal(false);
     expect(clock.isRunning, isTrue);
+  });
+
+  testWidgets('BUG-6878：拖选后继续阅读，切窗 20 秒，切回仍由 WebView2 持焦', (tester) async {
+    final Map<String, StudySegmentsCompanion> rows =
+        <String, StudySegmentsCompanion>{};
+    DateTime now = DateTime(2026, 12, 4, 9);
+    final ReaderStudyClockController c = build(
+      now: () => now,
+      sink: (row) async {
+        rows[row.uid.value] = row;
+      },
+    );
+    final change = tester.binding.handleAppLifecycleStateChanged;
+    change(AppLifecycleState.resumed);
+    debugMainWindowFocusGateAppliesOverride = true;
+    mainWindowForegroundNotifier.value = true;
+    final unbind = watchReadingClockLifecycle(
+      setStopped: c.setLifecycleStopped,
+      flushPosition: () async {
+        events.add('flush');
+      },
+    );
+    try {
+      final StudyClock clock = c.ensure();
+      now = now.add(const Duration(seconds: 10));
+      c.ensure().addChars(50);
+      change(AppLifecycleState.inactive);
+      now = now.add(const Duration(seconds: 30));
+      c.ensure().addChars(150);
+      expect(c.sessionTotals(), (durationMs: 40000, chars: 200, active: true));
+      mainWindowForegroundNotifier.value = false;
+      now = now.add(const Duration(seconds: 20));
+      c.ensure().addChars(100);
+      expect(c.sessionTotals(), (durationMs: 40000, chars: 200, active: false));
+      mainWindowForegroundNotifier.value = true;
+      now = now.add(const Duration(seconds: 20));
+      c.ensure().addChars(100);
+      expect(c.sessionTotals(), (durationMs: 60000, chars: 300, active: true));
+      await clock.stop();
+      expect(events, <String>['flush']);
+      expect(rows.values.map((row) => row.durationMs.value), <int>[
+        40000,
+        20000,
+      ]);
+      expect(rows.values.map((row) => row.chars.value), <int>[200, 100]);
+    } finally {
+      unbind();
+      debugMainWindowFocusGateAppliesOverride = null;
+      mainWindowForegroundNotifier.value = true;
+      change(AppLifecycleState.resumed);
+      await created?.stop();
+    }
   });
 
   test('生命周期停表；有声书此刻在播则豁免（BUG-2558）', () {
