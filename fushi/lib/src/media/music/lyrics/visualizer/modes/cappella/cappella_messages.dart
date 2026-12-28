@@ -205,6 +205,7 @@ class CappellaMessage {
     required this.sender,
     this.text = '',
     this.speaker,
+    this.isNarration = false,
     this.line,
     this.illustration,
     this.stickerIndex = 0,
@@ -233,8 +234,11 @@ class CappellaMessage {
   final int activationStartMs;
   final int activationEndMs;
 
-  /// 插画是独立内容，不属于任一说话人。
-  bool get standalone => kind == CappellaMessageKind.illustration;
+  /// 仅由有声书时间轴指定。歌曲头像下标也可能递增到旁白头像的编号。
+  final bool isNarration;
+
+  bool get standalone =>
+      kind == CappellaMessageKind.illustration || isNarration;
   bool get right => sender.right;
   bool get isTimed => kind != CappellaMessageKind.title;
 
@@ -458,8 +462,12 @@ List<CappellaMessage> buildCappellaMessages({
       );
     } else {
       final int? agent = line.agent;
+      final bool narration = book && agent == 0;
       final String name =
-          agent == null || agent == lastAgent || agent >= speakerNames.length
+          narration ||
+              agent == null ||
+              agent == lastAgent ||
+              agent >= speakerNames.length
           ? ''
           : speakerNames[agent].trim();
       if (!line.isInterlude) lastAgent = agent;
@@ -469,6 +477,7 @@ List<CappellaMessage> buildCappellaMessages({
           kind: CappellaMessageKind.lyric,
           sender: sender,
           speaker: name.isEmpty ? null : name,
+          isNarration: narration,
           line: line,
         ),
       );
