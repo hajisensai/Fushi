@@ -1,3 +1,4 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +7,7 @@ import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import '../helpers/video_quick_settings_harness.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 // 阶段 B：面板消费 schema 投影，widget 用例经共享 harness（内存 DB AppModel +
@@ -47,6 +49,7 @@ Future<VideoSheetHarness> _pumpSheet(
 }
 
 void main() {
+  late final DartSource library = DartSource.files(videoFushiPageFiles());
   testWidgets('video settings exposes danmaku switch and active limit', (
     WidgetTester tester,
   ) async {
@@ -308,53 +311,46 @@ void main() {
 
   test('BUG-1057 source guard: manual bind gates on fetch status before '
       'persisting the episode', () {
-    final String page = readVideoFushiSource();
-    final int start = page.indexOf('Future<void> _bindDanmakuEpisode');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = page.indexOf('\n  /// 手动匹配侧栏内容', start);
-    expect(end, greaterThan(start));
-    final String body = page.substring(start, end);
-
-    // 失败必须先于「落 episodeId」返回：此前非 2xx 被吞成空列表，直接走成功分支
-    // （面板关闭 + episodeId 落库 + 弹幕为空 + 零提示）。
-    final int gate = body.indexOf('result.status != DandanplayFetchStatus.hit');
-    final int persist = body.indexOf('setDanmakuEpisodeId');
-    expect(gate, greaterThanOrEqualTo(0), reason: '手动绑定必须检查拉弹幕的状态，而不是只看是否抛异常');
-    expect(
-      persist,
-      greaterThan(gate),
-      reason: '拉弹幕失败时不得持久化 episodeId，否则下次自动加载会记住一个错的集',
+    final String body = library.declarationCode('_bindDanmakuEpisode');
+    expect(body, contains('Future<void> _bindDanmakuEpisode'));
+    final FunctionBody bind = library.body('_bindDanmakuEpisode');
+    final IfStatement gate = nodesOf<IfStatement>(bind).singleWhere(
+      (IfStatement branch) => sameCode(
+        branch.expression.toSource(),
+        'result.status != DandanplayFetchStatus.hit',
+      ),
     );
     expect(
-      body.indexOf('return;', gate),
-      lessThan(persist),
-      reason: '失败分支必须直接 return，不落库不关面板',
+      hasStatement(gate.thenStatement, 'return;'),
+      isTrue,
+      reason: '手动绑定拉取失败时必须直接返回，不落库不关面板',
     );
-
-    // 失败按类型给具体文案，而不是一句笼统的「请稍后重试」。
+    expect(
+      callsNamed(bind, 'setDanmakuEpisodeId').single.offset,
+      greaterThan(gate.end),
+      reason: '失败分支不能持久化 episodeId',
+    );
     expect(body, contains('t.video_danmaku_manual_network_error'));
     expect(body, contains('t.video_danmaku_manual_bind_server_error'));
     // 该集有效但 0 条弹幕：绑定生效，但要说清楚。
     expect(body, contains('t.video_danmaku_manual_bind_empty'));
   });
 
-  test(
-    'BUG-1057 source guard: cached-episode load only re-matches on a genuine '
-    'empty hit',
-    () {
-      final String page = readVideoFushiSource();
-      final int start = page.indexOf('Future<void> _loadDanmakuForVideo');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = page.indexOf('void _clearDanmakuForCurrentVideo', start);
-      expect(end, greaterThan(start));
-      final String body = page.substring(start, end);
-
-      expect(
-        body,
-        contains('cached.status == DandanplayFetchStatus.hit &&'),
-        reason: '记住的集拉失败时不得退回整文件匹配——那只会白算一次 16MiB hash 再失败一遍',
-      );
-      expect(body, contains('cached.items.isEmpty'));
-    },
-  );
+  test('BUG-1057 source guard: cached-episode load only re-matches on a genuine '
+      'empty hit', () {
+    final String body = library.declarationCode('_loadDanmakuForVideo');
+    expect(body, contains('Future<void> _loadDanmakuForVideo'));
+    expect(
+      callsNamed(library.body('_loadDanmakuForVideo'), '_loadOnlineDanmaku'),
+      isNotEmpty,
+    );
+    expect(
+      countExpressions(
+        library.body('_loadOnlineDanmaku'),
+        'cached.status == DandanplayFetchStatus.hit && cached.items.isEmpty ? await matchByKey() : cached',
+      ),
+      1,
+      reason: '记住的集仅在请求成功但无弹幕时才重新匹配',
+    );
+  });
 }

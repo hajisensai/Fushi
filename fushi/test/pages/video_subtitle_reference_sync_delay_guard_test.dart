@@ -1,7 +1,7 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 「按内嵌字幕轨对齐」与调轴的契约（#1714 接替 PR，所有者 2026-09-28 拍板：对齐后
 /// 调轴归零，系列级 delay 对已对齐字幕不生效）。
@@ -12,119 +12,176 @@ import 'video_fushi_page_source_corpus.dart';
 ///  - 对齐产物生效期间的微调不落盘（落盘会写进系列级，推歪同系列其它集）；
 ///  - 手动入口登记对齐产物、换集后不落结果、确认弹窗走 guardOverlay + showAppDialog。
 void main() {
-  final String src = readVideoFushiSource();
-  final String code = maskCommentsAndScriptLines(src);
-
-  String region(String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return code.substring(start, end);
-  }
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
 
   test('选源写入点是 setter：每次改写都重算「对齐产物 → 调轴归零」', () {
-    final String setter = region(
-      'set _currentSubtitleSource(String? value)',
-      'String? _currentSubtitleSourceValue;',
-    );
-    expect(setter, contains('_currentSubtitleSourceValue = value;'));
-    expect(setter, contains('_refreshPrimarySubtitleAlignment(value)'));
-    // 只能有一个真字段，别的地方不许绕过 setter 直写。
+    final MethodDeclaration setter =
+        page.declaration('_currentSubtitleSource', kind: DeclKind.setter)
+            as MethodDeclaration;
+    expect(setter.parameters!.parameters.single.toSource(), 'String? value');
     expect(
-      RegExp(r'String\?\s+_currentSubtitleSource\s*;').hasMatch(code),
-      isFalse,
+      hasAssignment(setter.body, '_currentSubtitleSourceValue', 'value'),
+      isTrue,
+    );
+    expect(
+      countExpressions(setter.body, '_refreshPrimarySubtitleAlignment(value)'),
+      1,
+    );
+    expect(
+      page.declarationsNamed('_currentSubtitleSource', kind: DeclKind.field),
+      isEmpty,
     );
   });
 
   test('重算：对齐产物 → 暂存持久化调轴并归零；换回别的档 → 恢复', () {
-    // 检查拆成「起跑（代次前进 + 结果 future）」与「按结果调轴」两段（video-20：
-    // 载入链上先起跑、与 load 并行），两段连在一起看。
-    final String body = region(
-      'Future<void> _refreshPrimarySubtitleAlignment(String? source)',
-      'Future<void> _importSubtitleVariant(',
+    final FunctionBody refresh = page.body('_refreshPrimarySubtitleAlignment');
+    expect(
+      countExpressions(
+        refresh,
+        '_applyPrimarySubtitleAlignment(_startPrimarySubtitleAlignmentCheck(source))',
+      ),
+      1,
     );
-    expect(body, contains('VideoEpisodeTaskKind.subtitleAlignmentCheck'));
-    expect(body, contains('isSubtitleAlignmentProduct(source)'));
-    expect(body, contains('!check.task.isCurrent'));
-    expect(body, contains('_delayBeforeAlignedSubtitleMs = _delayMs;'));
-    expect(body, contains('_delayMs = 0;'));
-    expect(body, contains('_delayMs = _delayBeforeAlignedSubtitleMs;'));
-    expect(body, contains('_controller?.setDelayMs(_delayMs);'));
+    final FunctionBody start = page.body('_startPrimarySubtitleAlignmentCheck');
+    expect(
+      countExpressions(start, 'VideoEpisodeTaskKind.subtitleAlignmentCheck'),
+      1,
+    );
+    expect(countExpressions(start, 'isSubtitleAlignmentProduct(source)'), 1);
+    final FunctionBody apply = page.body('_applyPrimarySubtitleAlignment');
+    expect(countExpressions(apply, '!check.task.isCurrent'), 1);
+    final IfStatement branch = nodesOf<IfStatement>(
+      apply,
+    ).singleWhere((IfStatement s) => s.expression.toSource() == 'aligned');
+    expect(
+      singleStatement(
+        branch.thenStatement,
+        '_delayBeforeAlignedSubtitleMs = _delayMs;',
+      ).offset,
+      lessThan(singleStatement(branch.thenStatement, '_delayMs = 0;').offset),
+    );
+    expect(
+      hasAssignment(
+        branch.elseStatement!,
+        '_delayMs',
+        '_delayBeforeAlignedSubtitleMs',
+      ),
+      isTrue,
+    );
+    expect(
+      singleStatement(apply, '_controller?.setDelayMs(_delayMs);').offset,
+      greaterThan(branch.end),
+    );
   });
 
   test('首开 / 换集：应用调轴之前按本次选中的档重算', () {
-    // 检查在 controller.load 之前起跑（与 load 并行），load 之后、应用调轴之前按结果
-    // 调轴（video-20）。
-    final int start = code.indexOf(
-      '_startPrimarySubtitleAlignmentCheck(\n'
-      '          externalSubtitlePath ?? _currentSubtitleSource,',
+    final FunctionBody load = page.body('_applyLoad');
+    final Expression check = variableInitializerIn(load, 'alignmentCheck');
+    expect(
+      sameCode(
+        check.toSource(),
+        '_startPrimarySubtitleAlignmentCheck(externalSubtitlePath ?? _currentSubtitleSource)',
+      ),
+      isTrue,
     );
-    final int load = code.indexOf('await controller.load(', start);
-    final int refresh = code.indexOf(
+    final MethodInvocation open = callsNamed(load, 'load')
+        .whereType<MethodInvocation>()
+        .singleWhere(
+          (MethodInvocation m) => m.target?.toSource() == 'controller',
+        );
+    expect(open.parent, isA<AwaitExpression>());
+    final Statement refresh = singleStatement(
+      load,
       'await _applyPrimarySubtitleAlignment(alignmentCheck);',
     );
-    final int apply = code.indexOf('controller.setDelayMs(_delayMs);', refresh);
-    expect(start, greaterThan(0));
-    expect(load, greaterThan(start));
-    expect(refresh, greaterThan(load));
-    expect(apply, greaterThan(refresh));
+    expect(open.offset, greaterThan(check.end));
+    expect(refresh.offset, greaterThan(open.end));
+    expect(
+      singleStatement(load, 'controller.setDelayMs(_delayMs);').offset,
+      greaterThan(refresh.end),
+    );
+
     // 按持久化值重设调轴前作废旧结论与在途检查。
-    final String reset = region(
+    final FunctionBody init = page.body('_initVideo');
+    final Statement audio = singleStatement(
+      init,
       '_currentAudioTrackId = playbackRow?.audioTrackId;',
+    );
+    final Statement delay = singleStatement(
+      init,
       '_delayMs = playbackRow?.delayMs ?? 0;',
     );
-    expect(reset, contains('_primarySubtitleAligned = false;'));
-    expect(
-      reset,
-      contains(
-        '_episodeSlot.cancelTask(VideoEpisodeTaskKind.subtitleAlignmentCheck);',
-      ),
-    );
+    for (final String code in <String>[
+      '_primarySubtitleAligned = false;',
+      '_episodeSlot.cancelTask(VideoEpisodeTaskKind.subtitleAlignmentCheck);',
+    ]) {
+      expect(
+        singleStatement(init, code).offset,
+        allOf(greaterThan(audio.end), lessThan(delay.offset)),
+      );
+    }
   });
 
   test('对齐产物生效期间的微调不落盘（不写系列级 / 本集）', () {
-    final String body = region(
-      'Future<void> _setDelayMs(int delayMs) async {',
-      'Future<void> _setSecondaryDelayMs(',
+    final FunctionBody delay = page.body('_setDelayMs');
+    final IfStatement gate = nodesOf<IfStatement>(delay).singleWhere(
+      (IfStatement s) => s.expression.toSource() == '_primarySubtitleAligned',
     );
-    final int guard = body.indexOf('if (_primarySubtitleAligned) {');
-    expect(guard, greaterThan(0));
-    // 落盘（合集系列级 / 本集 / 远端 uid）按来源由 driver 写，全在对齐产物的早退之后。
     expect(
-      body.indexOf('driver.savePrimaryDelay(clamped, key)'),
-      greaterThan(guard),
+      (gate.thenStatement as Block).statements.last,
+      isA<ReturnStatement>(),
+    );
+    final Expression save = callsNamed(delay, 'savePrimaryDelay').single;
+    expect(save.offset, greaterThan(gate.end));
+    expect(
+      sameCode(save.toSource(), 'driver.savePrimaryDelay(clamped, key)'),
+      isTrue,
     );
   });
 
   test('手动入口：登记对齐产物后导入并重算；抽轨 / 确认后换了集就不落结果', () {
-    final String body = region(
-      'Future<void> _alignSubtitleFileToEmbeddedTracks(',
-      'String? _currentExternalSubtitleSelection()',
+    final FunctionBody body = page.body('_alignSubtitleFileToEmbeddedTracks');
+    final Expression save = callsNamed(
+      body,
+      'saveSubtitleAlignmentOriginal',
+    ).single;
+    expect(
+      sameCode(
+        save.toSource(),
+        'saveSubtitleAlignmentOriginal(original: bytes, aligned: aligned)',
+      ),
+      isTrue,
     );
-    final int save = body.indexOf(
-      'saveSubtitleAlignmentOriginal(original: bytes, aligned: aligned)',
-    );
-    final int import = body.indexOf('_importSubtitleVariant(');
-    final int refresh = body.indexOf(
+    final Expression imported = callsNamed(
+      body,
+      '_importSubtitleVariant',
+    ).single;
+    final Expression refresh = callsNamed(
+      body,
+      '_refreshPrimarySubtitleAlignment',
+    ).single;
+    expect(imported.offset, greaterThan(save.end));
+    expect(refresh.offset, greaterThan(imported.end));
+    expect(
+      refresh.toSource(),
       '_refreshPrimarySubtitleAlignment(_currentSubtitleSource)',
     );
-    expect(save, greaterThan(0));
-    expect(import, greaterThan(save));
-    expect(refresh, greaterThan(import));
     expect(
-      RegExp(r'_stillOnVideo\(videoPath\)').allMatches(body).length,
+      statementsMatching(body, 'if (!_stillOnVideo(videoPath)) return;').length,
       greaterThanOrEqualTo(3),
     );
   });
 
   test('确认弹窗：guardOverlay + showAppDialog，不裸调 showDialog', () {
-    final String body = region(
-      'Future<bool> _confirmReferenceSync({',
-      'bool _stillOnVideo(String videoPath)',
-    );
-    expect(body, contains('_focusOwnership.guardOverlay('));
-    expect(body, contains('showAppDialog<bool>('));
-    expect(body, isNot(contains('showDialog<')));
+    final FunctionBody body = page.body('_confirmReferenceSync');
+    final MethodInvocation guard =
+        callsNamed(body, 'guardOverlay').single as MethodInvocation;
+    expect(guard.target?.toSource(), '_focusOwnership');
+    final MethodInvocation dialog =
+        callsNamed(guard, 'showAppDialog').single as MethodInvocation;
+    expect(dialog.typeArguments?.toSource(), '<bool>');
+    expect(callsNamed(body, 'showDialog'), isEmpty);
   });
 }

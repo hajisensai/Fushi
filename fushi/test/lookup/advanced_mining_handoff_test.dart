@@ -263,19 +263,12 @@ void main() {
     test(
       'HBK-AUDIT-005：带了读音就不退到「只认表记」（行为测试在 popup_asset_behavior_test.js）',
       () {
-        final String popup = File(
-          'assets/popup/popup.js',
-        ).readAsStringSync().replaceAll(RegExp(r'\s+'), '');
-        final int start = popup.indexOf(
-          'window.fushiPopupEntryDomIndexFor=function(',
-        );
-        expect(start, greaterThan(0));
-        final int end = popup.indexOf(
-          'window.fushiPopupBuildMinePayloadFor=',
-          start,
-        );
-        expect(end, greaterThan(start));
-        final String body = popup.substring(start, end);
+        final String popup = File('assets/popup/popup.js').readAsStringSync();
+        final String body = methodBody(
+          popup,
+          'window.fushiPopupEntryDomIndexFor = function(',
+          lexicon: SourceLexicon.js,
+        ).replaceAll(RegExp(r'\s+'), '');
         expect(
           body,
           contains(

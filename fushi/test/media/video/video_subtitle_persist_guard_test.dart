@@ -1,5 +1,7 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../../pages/video_fushi_page_source_corpus.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-081 source guard: when the user manually loads/switches a subtitle for a
 /// single video at runtime, the parsed cues must be persisted (repo.saveCues)
@@ -15,50 +17,37 @@ import '../../pages/video_fushi_page_source_corpus.dart';
 /// than driving a real player (the saveCues/loadCues DB round-trip itself is
 /// covered by video_book_repository_test.dart).
 void main() {
-  final String src = readVideoFushiSource();
-
-  String region(String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
-  }
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
 
   test(
     '_selectSubtitleSource persists cues+source atomically for single videos',
     () {
-      final String body = region(
-        'Future<bool> _selectSubtitleSource(',
-        'Future<void> _selectSubtitleOff(',
-      );
+      final FunctionBody select = page.body('_selectSubtitleSource');
+      final Expression save = callsNamed(
+        select,
+        '_savePrimarySubtitle',
+      ).singleWhere((Expression call) => namedArgumentOf(call, 'cues') != null);
       expect(
-        body.contains('_savePrimarySubtitle('),
-        isTrue,
-        reason: 'the selection goes through the backend subtitle store',
-      );
-      expect(
-        body.contains('cues: cues,'),
-        isTrue,
+        namedArgumentOf(save, 'cues')?.toSource(),
+        'cues',
         reason:
-            'parsed cues + source must be saved atomically (W1) so re-open '
-            'restores them consistently',
+            'parsed cues + source must be saved atomically so re-open restores them consistently',
       );
+      expect(countExpressions(save, 'SubtitleTrackRef.parse(persisted)'), 1);
     },
   );
 
   test('_selectSubtitleOff clears persisted cues for single videos', () {
-    final String body = region(
-      'Future<void> _selectSubtitleOff(',
-      'Widget _subtitleJumpSidePanel(',
-    );
+    final Expression save = callsNamed(
+      page.body('_selectSubtitleOff'),
+      '_savePrimarySubtitle',
+    ).single;
     expect(
-      body.contains('_savePrimarySubtitle('),
-      isTrue,
-      reason:
-          'turning subtitles off must clear DB cues (the store writes an empty '
-          'cue list with the off: pointer), else they return',
+      countExpressions(save, 'const SubtitleTrackOff()'),
+      1,
+      reason: 'the off pointer must clear the persisted cues as well',
     );
-    expect(body.contains('const SubtitleTrackOff()'), isTrue);
   });
 }

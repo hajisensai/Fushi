@@ -1,5 +1,7 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'video_fushi_page_source_corpus.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// video_subtitle_list_panel 组合并守卫（守卫审计合并产物；断言零丢弃）：
 /// - 单标题：原 video_subtitle_list_double_title_guard_test.dart 并入；
@@ -30,116 +32,48 @@ import 'video_fushi_page_source_corpus.dart';
 /// video_side_panel_suppress_controls_guard_test.dart；本文件补 `_toggleSubtitleJumpList`
 /// 打开分支不再主动收起控制条（`_markControlsVisible(false)`）的不变量。
 void main() {
-  late String src;
-  setUpAll(() {
-    src = readVideoFushiSource();
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
+
+  test('push-aside 字幕面板直接渲染 VideoSubtitleJumpPanel（自带 header，不双标题）', () {
+    final FunctionBody panel = page.body('_subtitleJumpSidePanel');
+    final FunctionBody builder = page.body('_buildSubtitleJumpPanel');
+    expect(callsNamed(panel, '_buildSubtitleJumpPanel'), isNotEmpty);
+    expect(callsNamed(builder, 'VideoSubtitleJumpPanel'), isNotEmpty);
+    for (final FunctionBody body in <FunctionBody>[panel, builder]) {
+      expect(
+        callsNamed(body, 'VideoTranslucentSidePanel'),
+        isEmpty,
+        reason: '字幕面板不应再被 VideoTranslucentSidePanel 套一层标题栏（BUG-245）',
+      );
+    }
   });
 
-  group('单标题（BUG-245 / TODO-280 / TODO-314）', () {
-    /// 截取 push-aside 字幕面板列构造器 [_subtitleJumpSidePanel] 方法体。
-    ///
-    /// TODO-590 batch5：`_subtitleJumpSidePanel` 已抽到 `video_fushi/subtitle.part.dart`
-    /// 并成为合并语料里的最后一个方法（其后只剩 extension 闭合 `}`），不再有「下一个顶层
-    /// 方法签名」可作结束端点，故改用花括号配对截取方法体。
-    String methodBody(String signature) {
-      final int start = src.indexOf(signature);
+  test(
+    '字幕列表已无 overlay 路径（不再走 _buildVideoSidePanelContent 的 subtitleList 分支）',
+    () {
       expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: '需有 push-aside 字幕面板列 _subtitleJumpSidePanel',
+        countExpressions(
+          page.body('_buildVideoSidePanelContent'),
+          '_VideoSidePanelKind.subtitleList',
+        ),
+        0,
       );
-      // 方法体从参数表闭合后的 `) {` 起算（builder 有 `{required ...}` 命名参数）。
-      final int open = src.indexOf(') {', start) + 2;
-      expect(open, greaterThan(start), reason: '$signature 应有方法体');
-      int depth = 0;
-      int end = src.length;
-      for (int i = open; i < src.length; i++) {
-        if (src[i] == '{') {
-          depth++;
-        } else if (src[i] == '}') {
-          depth--;
-          if (depth == 0) {
-            end = i + 1;
-            break;
-          }
-        }
-      }
-      expect(end, greaterThan(start), reason: '_subtitleJumpSidePanel 应正常闭合');
-      return src.substring(start, end);
-    }
+    },
+  );
 
-    // 拍板台 P9AS-fvjJh：面板构造抽成 _buildSubtitleJumpPanel（竖屏页签复用），
-    // push-aside 面板 = 侧栏外壳 + 这个 builder，两段一起判。
-    String pushAsidePanelBody() =>
-        '${methodBody('Widget _subtitleJumpSidePanel(')}\n'
-        '${methodBody('Widget _buildSubtitleJumpPanel(')}';
-
-    test('push-aside 字幕面板直接渲染 VideoSubtitleJumpPanel（自带 header，不双标题）', () {
-      final String body = pushAsidePanelBody();
-      expect(
-        body.contains('VideoSubtitleJumpPanel('),
-        isTrue,
-        reason: 'push-aside 面板应直接渲染 VideoSubtitleJumpPanel（自带 header + 关闭）',
-      );
-      expect(
-        body.contains('VideoTranslucentSidePanel('),
-        isFalse,
-        reason: '字幕面板不应再被 VideoTranslucentSidePanel 套一层标题栏（否则双标题，BUG-245）',
-      );
-    });
-
-    test(
-      '字幕列表已无 overlay 路径（不再走 _buildVideoSidePanelContent 的 subtitleList 分支）',
-      () {
-        // overlay 内容构造器不应再对 subtitleList 单独分支（该 kind 已删）。
-        // TODO-590 batch10：_buildVideoSidePanelContent 已抽到 video_fushi/side_panel.part.dart
-        // 并是该 part 末方法；旧的 _buildAudioTracksSidePanel 终点失效（它在 audio_track.part，
-        // 排在合并语料里 side_panel.part 之前，即在搬出后的 content 之前）。改用 part 顶格
-        // extension 闭合 `\n}` 作终点（content 体内无顶格 `}`）。
-        final int start = src.indexOf('Widget _buildVideoSidePanelContent(');
-        expect(start, greaterThanOrEqualTo(0));
-        final int end = src.indexOf('\n}', start);
-        expect(end, greaterThan(start));
-        final String contentBody = src.substring(start, end);
-        expect(
-          contentBody.contains('_VideoSidePanelKind.subtitleList'),
-          isFalse,
-          reason: 'overlay 内容构造器不应再引用 subtitleList（已改 push-aside）',
-        );
-      },
+  test('_toggleSubtitleJumpList 打开分支不再 _markControlsVisible(false)', () {
+    final FunctionBody toggle = page.body('_toggleSubtitleJumpList');
+    expect(
+      hasAssignment(toggle, '_subtitleListVisible.value', 'true'),
+      isTrue,
+      reason: '打开分支仍应置 _subtitleListVisible = true（push-aside 入口）',
     );
-  });
-
-  group('打开字幕列表保留控制条（BUG-371）', () {
-    String methodBody(String signature, String endMarker) {
-      final int start = src.indexOf(signature);
-      expect(start, greaterThanOrEqualTo(0), reason: '需有 $signature');
-      final int end = src.indexOf(endMarker, start + signature.length);
-      expect(
-        end,
-        greaterThan(start),
-        reason: '需有 $endMarker 作为 $signature 的段终点',
-      );
-      return src.substring(start, end);
-    }
-
-    test('_toggleSubtitleJumpList 打开分支不再 _markControlsVisible(false)', () {
-      final String body = methodBody(
-        'void _toggleSubtitleJumpList() {',
-        'void _closeSubtitleJumpList() {',
-      );
-      expect(
-        body.contains('_subtitleListVisible.value = true;'),
-        isTrue,
-        reason: '打开分支仍应置 _subtitleListVisible = true（push-aside 入口）',
-      );
-      expect(
-        body.contains('_markControlsVisible(false);'),
-        isFalse,
-        reason:
-            'BUG-371：打开字幕列表不应主动收起控制条——它是 push-aside 不遮控制条，'
-            '左/右按钮应继续可见可用',
-      );
-    });
+    expect(
+      countExpressions(toggle, '_markControlsVisible(false)'),
+      0,
+      reason: 'BUG-371：push-aside 字幕列表不遮控制条，左/右按钮应继续可见可用',
+    );
   });
 }

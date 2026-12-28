@@ -7,6 +7,7 @@ import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// 各平台共用的阅读器底部状态行：
@@ -15,6 +16,9 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///  ③ 源码扫描守卫——状态行预留、顶部进度 pill 让位、BUG-1692 RepaintBoundary、
 ///     设置页删除顶部进度的「悬浮 / 位置」两项。
 void main() {
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
   testWidgets('edge line previews only on hold and commits once on release', (
     WidgetTester tester,
   ) async {
@@ -1234,11 +1238,7 @@ void main() {
         hasLength(2),
       );
       expect(src.contains('paused: _studyClock.needsManualResume,'), isTrue);
-      final String badge = _slice(
-        src,
-        '  Widget _buildStatsPausedBadge() {',
-        '  // ── 常驻页眉 / 页脚',
-      );
+      final String badge = readerPage.declarationCode('_buildStatsPausedBadge');
       expect(badge.contains('RepaintBoundary('), isTrue, reason: 'BUG-1692');
       expect(
         badge.contains('onPressed: _studyClock.toggleManualPause,'),
@@ -1262,20 +1262,16 @@ void main() {
         ),
         isTrue,
       );
-      final String footerBuild = _slice(
-        src,
-        '  Widget _buildStatusFooter() {',
-        '    return Positioned(',
+      final String footerBuild = readerPage.declarationCode(
+        '_buildStatusFooter',
       );
       expect(
         footerBuild.contains('_statusFooterShouldPaint'),
         isTrue,
         reason: '绘制门控走单一真相源 readerStatusFooterVisible',
       );
-      final String shouldPaint = _slice(
-        src,
-        '  bool get _statusFooterShouldPaint => readerStatusFooterVisible(',
-        '  double get _statusFooterPaintedBand',
+      final String shouldPaint = readerPage.declarationCode(
+        '_statusFooterShouldPaint',
       );
       expect(
         shouldPaint.contains('absorbedByBar: _statusFooterAbsorbedByBar,'),
@@ -1287,11 +1283,7 @@ void main() {
         isTrue,
         reason: '悬浮态状态行随控制栏唤出 / 收起',
       );
-      final String barBuild = _slice(
-        src,
-        '  Widget _buildAudiobookBar() {',
-        '  /// 小说页的窗口全屏切换',
-      );
+      final String barBuild = readerPage.declarationCode('_buildAudiobookBar');
       // 播放条右端 = 底栏槽位按钮 + 状态读数（_buildAudiobookBarTrailing）。
       expect(
         barBuild.contains('trailing: _buildAudiobookBarTrailing(),'),
@@ -1312,22 +1304,14 @@ void main() {
     });
 
     test('footer replaces the top progress pill on every platform', () {
-      final String showTop = _slice(
-        src,
-        '  bool get _showTopProgress =>',
-        '  bool get _statusFooterEnabled',
-      );
+      final String showTop = readerPage.declarationCode('_showTopProgress');
       expect(
         showTop.contains('!_statusFooterEnabled &&'),
         isTrue,
         reason: '各平台进度数字统一挪到右下角',
       );
-      final String anyFloating = _slice(
-        src,
-        '  bool get _anyChromeFloating =>',
-        // 结束锚点用结构（下一个 getter 定义），不用某条注释：BUG-1343 那段
-        // macOS 拖拽带的文档注释已随该功能删除。
-        '  double get _readerTopOffset =>',
+      final String anyFloating = readerPage.declarationCode(
+        '_anyChromeFloating',
       );
       expect(
         anyFloating.contains('(_topProgressFloating && !_statusFooterEnabled)'),
@@ -1339,23 +1323,50 @@ void main() {
     test(
       'footer paints after the WebView with its own RepaintBoundary (BUG-1692)',
       () {
-        final String build = _slice(
-          src,
-          '  Widget _buildStatusFooter() {',
-          '  // ── Top Progress Bar',
-        );
+        final String build = readerPage.declarationCode('_buildStatusFooter');
         expect(build.contains('RepaintBoundary('), isTrue);
-        expect(build.contains('ReaderStatusFooter('), isTrue);
         expect(
-          _slice(
-            src,
-            '  bool get _statusFooterShouldPaint => readerStatusFooterVisible(',
-            '  double get _statusFooterPaintedBand',
-          ).contains('hasEverLoaded: _hasEverLoaded,'),
+          countExpressions(
+            readerPage.body('_buildStatusFooter'),
+            '_buildStatusFooterRow(centered: false)',
+          ),
+          1,
+        );
+        expect(
+          countExpressions(
+            readerPage.body('_buildStatusFooterRow'),
+            '_statusFooterRowContent(centered: centered)',
+          ),
+          1,
+        );
+        expect(
+          callsNamed(
+            readerPage.body('_statusFooterRowContent'),
+            '_buildStatusFooterWidget',
+          ),
+          hasLength(2),
+        );
+        final String widget = readerPage.declarationCode(
+          '_buildStatusFooterWidget',
+        );
+        expect(widget, contains('ReaderStatusFooter('));
+        expect(
+          readerPage
+              .declarationCode('_statusFooterShouldPaint')
+              .contains('hasEverLoaded: _hasEverLoaded,'),
           isTrue,
           reason: '绘制门控与底栏同源用 set-once _hasEverLoaded（切章不闪烁）',
         );
-        expect(build.contains('_readerContentReady'), isFalse);
+        for (final String part in <String>[
+          build,
+          readerPage.bodyCode('_buildStatusFooterRow'),
+          readerPage.bodyCode('_statusFooterRowContent'),
+          widget,
+        ]) {
+          expect(part, isNot(contains('_readerContentReady')));
+          expect(part, isNot(contains('Focus(')), reason: '纯指针面不进焦点遍历池');
+          expect(part, isNot(contains('canRequestFocus')));
+        }
         expect(
           build.contains('bottom: 0,'),
           isTrue,
@@ -1364,14 +1375,9 @@ void main() {
               '挤压态窄屏是底栏坐到它上面（_wrapBottomChromeBar），不是它往上挪',
         );
         expect(
-          build.contains('bottomInset: _viewport.bottomInset,'),
+          widget.contains('bottomInset: _viewport.bottomInset,'),
           isTrue,
           reason: '带高 = max(行高, 系统底 inset) 由组件按 bottomInset 画',
-        );
-        expect(
-          build.contains('Focus(') || build.contains('canRequestFocus'),
-          isFalse,
-          reason: '纯指针面，不进焦点遍历池（TODO-700 不变式）',
         );
         // 钉「先后」而不是「两行相邻」：相邻只是当时的偶然事实，不是不变式。
         // 任何排在两者之间的新层（如有声书悬浮球）都不该让这条无理由地红，
@@ -1416,12 +1422,4 @@ void main() {
       );
     });
   });
-}
-
-String _slice(String src, String start, String end) {
-  final int s = src.indexOf(start);
-  expect(s, isNonNegative, reason: 'missing start marker: $start');
-  final int e = src.indexOf(end, s);
-  expect(e, isNonNegative, reason: 'missing end marker: $end');
-  return src.substring(s, e);
 }

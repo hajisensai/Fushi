@@ -1,36 +1,42 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 void main() {
+  final DartSource video = DartSource.files(videoFushiPageFiles());
   test('desktop and mobile controls use shared normal/fullscreen sizing', () {
     // TODO-590 batch11：两套 controls 主题已搬到 video_fushi/controls_theme.part.dart，
     // 读「合并语料」（主壳 + 全部 part）才能命中它们 + 全文计数仍覆盖主题体内的引用。
-    final String source = readVideoFushiSource();
+    final String source = video.units.map(video.code).join('\n');
     final String compact = source.replaceAll(RegExp(r'\s+'), '');
 
-    // 两套 media_kit controls 主题方法体区间（桌面 + 移动），用于把「主题构造器参数」类
-    // 计数限定在主题里——BUG-238 让 _subtitleControlsBottomReserve 也用了同名命名参数
-    // `buttonBarHeight:`，全文件裸计数会被它污染（2→3），故 theme 参数按区间内计数。
-    final int themesStart = source.indexOf(
-      'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
-    );
-    // 搬出后主题是 controls_theme.part 的末两方法，原终点 _buildVideoControlButton 在主壳、
-    // 排到了它们之前（合并语料里 part 整体追加在主壳后），故改用 part 顶格 extension 闭合
-    // `\n}` 作终点——它紧随末方法 _mobileControlsTheme，恰涵盖桌面 + 移动两套主题。
-    final int themesEnd = source.indexOf('\n}', themesStart);
-    expect(themesStart, greaterThanOrEqualTo(0));
-    expect(themesEnd, greaterThan(themesStart));
-    // BUG-3062：移动主题的 seekBarBottom 改由纯函数 videoSeekBarContainerBottom(...) 算，
-    // 它也有同名命名参数 `buttonBarHeight:`（同 BUG-238 的污染形态）——那是几何函数
-    // 入参、不是主题构造器参数，计数前把这段调用整体剥掉。
-    final String themes = source
-        .substring(themesStart, themesEnd)
-        .replaceAll(RegExp(r'videoSeekBarContainerBottom\([^;]*\);'), '');
+    // 只数两个主题的构造参数，避免同名的几何函数实参（BUG-3062）混进来。
+    for (final (String method, String constructor) in <(String, String)>[
+      ('_desktopControlsTheme', 'MaterialDesktopVideoControlsThemeData'),
+      ('_mobileControlsTheme', 'MaterialVideoControlsThemeData'),
+    ]) {
+      final Expression theme = callsNamed(video.body(method), constructor)
+          .singleWhere(
+            (Expression call) =>
+                namedArgumentOf(call, 'buttonBarHeight') != null,
+          );
+      expect(
+        namedArgumentOf(theme, 'buttonBarHeight')?.toSource(),
+        '_videoButtonBarHeight * _controlsDensityScale',
+      );
+      expect(
+        namedArgumentOf(theme, 'buttonBarButtonSize')?.toSource(),
+        '_videoControlIconSize * _controlsDensityScale',
+      );
+    }
     expect(
-      source.substring(themesStart, themesEnd),
-      contains('videoSeekBarContainerBottom('),
-      reason: '剥离规则须仍命中真实调用，否则这段豁免已过期',
+      callsNamed(
+        video.body('_mobileControlsTheme'),
+        'videoSeekBarContainerBottom',
+      ),
+      hasLength(1),
     );
 
     // 尺寸基线常量(界面缩放×1.0 时的值)保持 56/32/36(TODO-067 未改基线数值)。
@@ -98,14 +104,7 @@ void main() {
       reason:
           'desktop+mobile position indicators must scale time text by appUiScale (TODO-128)',
     );
-    final int indicatorStart = source.indexOf(
-      'Widget _bottomPositionIndicator(',
-    );
-    expect(indicatorStart, greaterThanOrEqualTo(0));
-    final String indicator = source.substring(
-      indicatorStart,
-      source.indexOf('\n  }\n', indicatorStart),
-    );
+    final String indicator = video.bodyCode('_bottomPositionIndicator');
     expect(indicator, contains('fontSize: 12.0 * _videoUiScale'));
     expect(
       indicator,
@@ -126,29 +125,12 @@ void main() {
     );
 
     expect(
-      'buttonBarButtonSize: _videoControlIconSize'.allMatches(themes).length,
-      2,
-      reason:
-          'media_kit built-in fullscreen buttons must use the same shared icon size as custom controls',
-    );
-    expect(
-      'buttonBarHeight: _videoButtonBarHeight'.allMatches(themes).length,
-      2,
-      reason:
-          'normal and fullscreen controls should share one explicit touch-height source',
-    );
-    expect(
       '_videoControlIconSize'.allMatches(source).length,
       greaterThanOrEqualTo(10),
       reason: 'all top/bottom control buttons should share one icon size',
     );
     // Apple 播放键（桌面 / 移动）同取一个尺寸源。
-    final int playStart = source.indexOf('Widget _applePlayPauseButton(');
-    expect(playStart, isNonNegative);
-    final String play = source.substring(
-      playStart,
-      source.indexOf('\n  }\n', playStart),
-    );
+    final String play = video.bodyCode('_applePlayPauseButton');
     expect(play, contains('final double size = _videoPlayPauseIconSize;'));
     // 桌面 / 移动共用一颗玻璃按钮，字形与点按区都从这一个尺寸推出。
     expect('size: size'.allMatches(play).length, 1);
@@ -203,7 +185,7 @@ void main() {
   test('fullscreen video route is neutralized like the windowed video page', () {
     // _pushNeutralizedVideoFullscreen / _buildFullscreenButton 仍在主壳（合并语料前段），
     // 此切片相对顺序不变；统一读合并语料即可。
-    final String source = readVideoFushiSource();
+    final String source = video.units.map(video.code).join('\n');
 
     expect(
       source,
@@ -211,14 +193,7 @@ void main() {
       reason:
           'media_kit default fullscreen route is outside VideoFushiPage.neutralized; Fushi must push its own neutralized route',
     );
-    final int helper = source.indexOf(
-      'Future<void> _pushNeutralizedVideoFullscreen(',
-    );
-    expect(helper, greaterThanOrEqualTo(0));
-    final int end = source.indexOf('Widget _buildFullscreenButton(', helper);
-    expect(end, greaterThan(helper));
-    final String helperBody = source.substring(helper, end);
-
+    final String helperBody = video.bodyCode('_pushNeutralizedVideoFullscreen');
     expect(
       helperBody,
       contains('FushiAppUiScaleNeutralizer('),

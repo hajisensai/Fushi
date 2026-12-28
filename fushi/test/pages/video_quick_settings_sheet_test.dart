@@ -28,6 +28,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/video_quick_settings_harness.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/pump_real_until.dart';
@@ -2639,27 +2640,17 @@ void main() {
       );
       // 调色板 / 槽位放置区本体在泛型 ControlLayoutEditor（src/controls/）里，
       // 视频编辑器只排舞台；下面两段守卫改扫泛型文件。
-      final String generic = File(
+      final DartSource editor = DartSource.file(
         'lib/src/controls/control_layout_editor.dart',
-      ).readAsStringSync();
-      final int paletteStart = generic.indexOf('Widget _buildPalette(');
-      expect(paletteStart, greaterThanOrEqualTo(0));
-      final int paletteEnd = generic.indexOf(
-        'Widget _buildSlotRegion(',
-        paletteStart,
       );
-      expect(paletteEnd, greaterThan(paletteStart));
-      final String paletteBody = generic.substring(paletteStart, paletteEnd);
+      final String paletteBody = editor.bodyCode('_buildPalette');
       expect(
         paletteBody,
         contains('Wrap('),
         reason:
             'palette chips should wrap instead of hiding in a horizontal tail',
       );
-      final int start = paletteEnd;
-      final int end = generic.indexOf('Widget _buildPlacedChip', start);
-      expect(end, greaterThan(start));
-      final String body = generic.substring(start, end);
+      final String body = editor.bodyCode('_buildSlotRegion');
       expect(
         body,
         contains('SingleChildScrollView('),

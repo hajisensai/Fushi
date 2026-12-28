@@ -17,9 +17,11 @@
 // flutter test cwd 是 fushi 包根。
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/popup_display_settings.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
+
+import '../helpers/source_guard.dart';
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
@@ -36,7 +38,7 @@ void main() {
   group('BUG-2284 popup instant-scroll guard', () {
     for (final String path in popupCopies) {
       test('[$path] 滚轮按 __fushiPopupInstantScroll 走固定步长瞬跳', () {
-        final String src = File(path).readAsStringSync();
+        final String src = maskJsComments(File(path).readAsStringSync());
 
         // ① 偏好真的被滚轮路径消费（此前只有 fushiCaret 读它）。
         expect(
@@ -65,7 +67,11 @@ void main() {
         //    「按固定距离瞬时跳动」。
         expect(src, contains('POPUP_EINK_WHEEL_VIEWPORT_FRACTION'));
         expect(src, contains('function popupEinkWheelExtent('));
-        final String instantBranch = src.substring(instantAt, factorAt);
+        final String instantBranch = balancedBlockFrom(
+          src,
+          instantAt,
+          lexicon: SourceLexicon.js,
+        );
         expect(
           instantBranch.contains('deltaPx *'),
           isFalse,

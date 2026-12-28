@@ -1,5 +1,6 @@
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// BUG-470（TODO-975 回归修复）守卫：首屏顶部进度 inset 缺口。
@@ -21,16 +22,15 @@ import 'reader_fushi_page_source_corpus.dart';
 ///
 /// 任一不变式退回，对应断言红。
 void main() {
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
   final String src = readReaderPageSource();
 
   test(
     '_refreshProgress re-pushes chrome insets on top-progress rising edge',
     () {
-      final String refresh = _functionSource(
-        src,
-        '  Future<void> _refreshProgress() async {',
-        '  /// TODO-796：当前章是纯图片',
-      );
+      final String refresh = readerPage.declarationCode('_refreshProgress');
 
       expect(
         refresh,
@@ -75,7 +75,7 @@ void main() {
 
   test('整页只在顶部进度条有无翻转时跟着进度源重建', () {
     expect(
-      _functionSource(src, '  void _onProgressChanged() {', '\n  }'),
+      readerPage.declarationCode('_onProgressChanged'),
       contains('if (_showTopProgress != _topProgressLaidOut) _rebuild(() {});'),
       reason: '顶部预留（顶栏 / 页眉 / 焦点环 / 独立文档留白）是整页布局，由无到有必须重建',
     );
@@ -86,11 +86,7 @@ void main() {
   test(
     '_topProgressReserve stays gated on _showTopProgress (single source)',
     () {
-      final String reserve = _functionSource(
-        src,
-        '  double get _topProgressReserve => topProgressReserve(',
-        '  /// TODO-975：底栏内容行的预留高',
-      );
+      final String reserve = readerPage.declarationCode('_topProgressReserve');
       expect(
         reserve,
         contains('showTopProgress: _showTopProgress'),
@@ -98,13 +94,4 @@ void main() {
       );
     },
   );
-}
-
-/// 截取 [source] 中从 [start] 标记到下一个 [end] 标记之间的片段（含函数体）。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

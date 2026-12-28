@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -10,16 +11,15 @@ import 'reader_fushi_page_source_corpus.dart';
 /// - 弹窗 header 工具栏按钮必须注册进 FushiFocusRoot，不能再用裸 IconButton；
 /// - reader/popup 的 WebView 字级 caret 属于焦点导航，必须跟随全局焦点导航开关。
 void main() {
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
   final String source = readReaderPageSource();
-  // 注意：`source` 必须保持原文——下面 _functionSource 的**结束锚点就是一行注释**
-  // （`  // ── Helpers`），掩码后那个锚点会消失。只有做符号匹配的 `code` 走掩码。
   final String code = _collapse(maskCommentsAndScriptLines(source));
 
   test('popup header toolbar uses Fushi focus-aware icon buttons', () {
-    final String popupHeader = _functionSource(
-      source,
-      '  Widget? buildPopupAudioControls()',
-      '  // ── Helpers',
+    final String popupHeader = readerPage.declarationCode(
+      'buildPopupAudioControls',
     );
 
     expect(
@@ -86,14 +86,6 @@ void main() {
       reason: 'TODO-700 T8：手柄 ↓ 把焦点塞进底栏的分支必须删除（底栏退出焦点遍历）。',
     );
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }
 
 /// 折叠连续空白，便于匹配被 dart format 折行的多行表达式。

@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart' show Expression, MethodInvocation;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -8,6 +8,8 @@ import 'package:fushi/src/media/video/metadata/video_metadata_edit_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_locked_fields.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_manual_edit.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-5082：「编辑资料」对话框——刮削全失败（没有作品行）时也能手填并落库上锁。
 void main() {
@@ -97,12 +99,16 @@ void main() {
   });
 
   test('合集详情页的「编辑资料」不要求已有作品行（刮削全失败也可点）', () {
-    final String page = File(
+    final DartSource page = DartSource.file(
       'lib/src/pages/implementations/media_collection_detail_page.dart',
-    ).readAsStringSync();
-    final int start = page.indexOf('_CollectionManageAction.editMetadata,');
-    expect(start, isNot(-1));
-    final String entry = page.substring(start, page.indexOf('),', start));
-    expect(entry.contains('enabled:'), isFalse);
+    );
+    final Expression entry = callsNamed(page.body('_manageActions'), 'action')
+        .whereType<MethodInvocation>()
+        .singleWhere(
+          (MethodInvocation call) =>
+              call.argumentList.arguments.first.argumentExpression.toSource() ==
+              '_CollectionManageAction.editMetadata',
+        );
+    expect(namedArgumentOf(entry, 'enabled'), isNull);
   });
 }

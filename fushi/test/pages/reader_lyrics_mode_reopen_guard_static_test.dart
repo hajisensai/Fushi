@@ -1,8 +1,11 @@
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
-import 'reader_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
+  final DartSource readerPage = DartSource.library(
+    'lib/src/pages/implementations/reader_fushi_page.dart',
+  );
   // BUG-785: 歌词模式改为可跨会话恢复（用户请求「重进书籍还在歌词模式」）。fresh open
   // 仍以正文起步（绝不由 persisted lyrics_mode 直接整页加载歌词 HTML 跳过 EPUB —— iOS
   // 大字幕书白屏的根因），但改为**捕获待恢复意图**（保留偏好），等 EPUB 就绪 + 有声书
@@ -10,12 +13,7 @@ void main() {
   test(
     'fresh reader open starts in reader mode and defers (not wipes) lyrics restore',
     () {
-      final String source = readReaderPageSource();
-      final String initSource = _functionSource(
-        source,
-        '  Future<void> _initBookInner() async {',
-        '  /// TODO-131: 按 bookKey 查 EpubBooks 行',
-      );
+      final String initSource = readerPage.declarationCode('_initBookInner');
 
       expect(
         initSource,
@@ -45,12 +43,4 @@ void main() {
       );
     },
   );
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

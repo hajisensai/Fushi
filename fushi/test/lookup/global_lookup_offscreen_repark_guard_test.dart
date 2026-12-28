@@ -8,14 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
-String _block(String src, String start, String end) {
-  final int i = src.indexOf(start);
-  expect(i, greaterThan(0), reason: '找不到 $start');
-  final int j = src.indexOf(end, i + start.length);
-  expect(j, greaterThan(i), reason: '找不到 $start 之后的 $end');
-  return src.substring(i, j);
-}
-
 void main() {
   // 只断言代码：注释里解释「为什么不带 SWP_SHOWWINDOW」本身会提到这个词。
   final String src = maskComments(
@@ -23,20 +15,19 @@ void main() {
   );
 
   test('WM_DISPLAYCHANGE 与 WM_DPICHANGED 都重新停放离屏窗', () {
-    final String display = _block(
+    final String display = switchCaseBody(
       src,
       'case WM_DISPLAYCHANGE:',
-      'case WM_ENTERSIZEMOVE:',
+      nextLabels: const <String>['case ', 'default:'],
     );
     expect(
       display.contains('ReparkOffscreenIfParked();'),
       isTrue,
       reason: '桌面变宽后停放窗必须回到新的 OffscreenX()',
     );
-    final String dpi = _block(
+    final String dpi = balancedBlockFrom(
       src,
-      'case WM_DPICHANGED: {',
-      'case WM_DISPLAYCHANGE:',
+      src.indexOf('case WM_DPICHANGED: {'),
     );
     expect(
       dpi.contains('ReparkOffscreenIfParked();'),
@@ -46,10 +37,9 @@ void main() {
   });
 
   test('只挪「显示着但未上屏」的窗，且只换位置', () {
-    final String body = _block(
+    final String body = methodBody(
       src,
-      'void GlobalLookupWindow::ReparkOffscreenIfParked() {',
-      '\n}\n',
+      'void GlobalLookupWindow::ReparkOffscreenIfParked()',
     );
     expect(body.contains('revealed_'), isTrue, reason: '已上屏的卡片绝不能被拓扑变化甩出屏幕');
     expect(body.contains('IsWindowVisible(hwnd_)'), isTrue);

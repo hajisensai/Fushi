@@ -1,16 +1,19 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   test('HomePage injects the real discovery service and action ports', () {
     final String source = File(
       'lib/src/pages/implementations/home_page.dart',
     ).readAsStringSync();
-    final String flows = File(
+    final DartSource downloads = DartSource.file(
       'lib/src/media/downloads/video_discovery_download_flows.dart',
-    ).readAsStringSync();
-
+    );
+    final String flows = downloads.code(downloads.unit);
     expect(source, contains('VideoDiscoveryService.production('));
     // 视频发现同时住在「浏览 › 发现」与视频库的「发现」分区（2026-10-01 加回）：
     // 两处都必须接同一个生产端口，任一处漏接就会落到 EmptyVideoDiscoveryController，
@@ -38,40 +41,27 @@ void main() {
     expect(source, contains('onSearchSubtitle: downloads?.searchSubtitle'));
     expect(source, contains('watchStatus: _watchVideoDiscoveryStatus'));
     expect(source, contains('onPlay: _openLocalVideoDiscoveryWork'));
-    expect(flows, contains('VideoDiscoveryResourceSearchPage('));
-    expect(flows, contains('VideoDiscoverySubscriptionPage('));
-    expect(flows, contains('VideoDiscoverySubtitleSearchPage('));
-
-    final int resourceSearchStart = flows.indexOf(
-      'Future<void> searchResource(',
+    expect(
+      callsNamed(
+        downloads.body('searchSubtitle'),
+        'VideoDiscoverySubtitleSearchPage',
+      ),
+      hasLength(1),
     );
-    final int subscriptionStart = flows.indexOf('Future<void> subscribe(');
-    final int subtitleSearchStart = flows.indexOf(
-      'Future<void> searchSubtitle(',
-    );
-    expect(resourceSearchStart, isNonNegative);
-    expect(subscriptionStart, greaterThan(resourceSearchStart));
-    expect(subtitleSearchStart, greaterThan(subscriptionStart));
-
-    final String resourceSearch = flows.substring(
-      resourceSearchStart,
-      subscriptionStart,
-    );
-    final String subscription = flows.substring(
-      subscriptionStart,
-      subtitleSearchStart,
-    );
-    for (final String entryPoint in <String>[resourceSearch, subscription]) {
-      final int pageConstruction = entryPoint.indexOf('Page(');
-      final int submitCallback = entryPoint.indexOf('onSubmit:');
-      final int backendResolution = entryPoint.indexOf(
-        'currentVideoDownloadBackendTarget()',
-      );
-      expect(pageConstruction, isNonNegative);
-      expect(submitCallback, greaterThan(pageConstruction));
+    for (final (String method, String widget) in <(String, String)>[
+      ('searchResource', 'VideoDiscoveryResourceSearchPage'),
+      ('subscribe', 'VideoDiscoverySubscriptionPage'),
+    ]) {
+      final FunctionBody body = downloads.body(method);
+      final Expression page = callsNamed(body, widget).single;
+      final Expression submit = namedArgumentOf(page, 'onSubmit')!;
+      final Expression resolve = callsNamed(
+        body,
+        'currentVideoDownloadBackendTarget',
+      ).single;
       expect(
-        backendResolution,
-        greaterThan(submitCallback),
+        callsNamed(submit, 'currentVideoDownloadBackendTarget').single,
+        same(resolve),
         reason: '浏览资源不依赖下载运行时；后端只应在用户提交时解析',
       );
     }

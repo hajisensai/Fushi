@@ -21,6 +21,8 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fixed_popup_dictionary_entry.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 拍板台 Um72dWD9Cz（方案 B）：查词浮层「查不到」时把查询词拆成可点的词块 +
 /// 「修改」输入框，点词块 / 改词后在同一层原地重查。
 ///
@@ -542,9 +544,9 @@ void main() {
         'lib/src/pages/base_source_page.dart',
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
       ]) {
-        final String src = read(path);
-        final int start = src.indexOf('Future<void> navigatePopupInPlace(');
-        final String fn = src.substring(start, src.indexOf('\n  }\n', start));
+        final String fn = DartSource.file(
+          path,
+        ).bodyCode('navigatePopupInPlace');
         expect(
           fn.contains('if (empty && refineSource == null) return;'),
           isTrue,

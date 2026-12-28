@@ -1,6 +1,8 @@
-import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 守卫：视频查词浮层顶栏的「当前字幕句」动作行。
 ///
@@ -20,42 +22,12 @@ String _flat(String v) =>
     v.replaceAll(RegExp(r'\s+'), '').replaceAll(',)', ')');
 
 void main() {
-  final File page = File('lib/src/pages/implementations/video_fushi_page.dart');
-  final File part = File(
-    'lib/src/pages/implementations/video_fushi/lookup_favorite.part.dart',
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
   );
-
-  late String pageSrc;
-  late String partSrc;
-
-  setUpAll(() {
-    expect(page.existsSync(), isTrue);
-    expect(part.existsSync(), isTrue);
-    pageSrc = page.readAsStringSync();
-    partSrc = part.readAsStringSync();
-  });
-
-  /// 取 [src] 中 [startSig] 到 [endSig] 之间的片段。从**方法签名**起截，把方法上方的
-  /// doc 注释排除在外——否则注释里提到的符号会把断言喂绿（假绿）。
-  String region(String src, String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, isNonNegative, reason: 'missing region start: $startSig');
-    final int end = src.indexOf(endSig, start);
-    expect(end, isNonNegative, reason: 'missing region end: $endSig');
-    return src.substring(start, end);
-  }
-
+  final FunctionBody popup = page.body('buildPopupHeaderFor');
+  final String header = page.code(popup);
   group('查词浮层顶栏：当前字幕句动作行', () {
-    late String header;
-
-    setUpAll(() {
-      header = region(
-        pageSrc,
-        'Widget? buildPopupHeaderFor(int index) {',
-        '/// 关闭查词浮层栈中第',
-      );
-    });
-
     test('四个动作按钮都在（重播 / 跳转 / 复制 / 收藏）', () {
       for (final String key in <String>[
         'video_popup_replay_cue_button',
@@ -125,29 +97,21 @@ void main() {
 
   group('顶栏 handler 落到播放器 API', () {
     test('_replayLookupCue 走 replayCue（一次性句尾暂停），不是裸 seek', () {
-      final String body = region(
-        partSrc,
-        'Future<void> _replayLookupCue() async {',
-        '\n  }',
-      );
+      final String body = page.bodyCode('_replayLookupCue');
       expect(
         body.contains('_replayCueOnce(controller, cue)'),
         isTrue,
         reason: '重播走与字幕工作台共用的入口',
       );
       expect(
-        region(partSrc, 'Future<void> _replayCueOnce(', ';'),
+        page.bodyCode('_replayCueOnce'),
         contains('controller.replayCue(cue)'),
         reason: '重播必须走 replayCue —— 句尾暂停的时序在播放器层',
       );
     });
 
     test('_jumpToLookupCue 走 skipToCue（与字幕列表行同一入口）', () {
-      final String body = region(
-        partSrc,
-        'Future<void> _jumpToLookupCue() async {',
-        '\n  }',
-      );
+      final String body = page.bodyCode('_jumpToLookupCue');
       expect(
         body.contains('controller.skipToCue('),
         isTrue,
@@ -156,11 +120,7 @@ void main() {
     });
 
     test('_copyLookupSentence 优先复制锚定 cue 文本，无 cue 时回落整句', () {
-      final String body = region(
-        partSrc,
-        'bool _copyLookupSentence() {',
-        '\n  }',
-      );
+      final String body = page.bodyCode('_copyLookupSentence');
       expect(body.contains('Clipboard.setData('), isTrue);
       expect(
         body.contains('_lastLookupSentence'),
@@ -171,24 +131,17 @@ void main() {
 
     test('复制按钮就地反馈：成功才切 ✓，空文本分支不装成功', () {
       // handler 用返回值区分「真写了剪贴板」与「无句可复制」。
-      final String body = region(
-        partSrc,
-        'bool _copyLookupSentence() {',
-        '\n  }',
-      );
+      final String body = page.bodyCode('_copyLookupSentence');
       expect(body.contains('return false;'), isTrue);
       expect(body.contains('return true;'), isTrue);
       // 顶栏按钮包在 CopyFeedback 里，且只在 handler 返回 true 时 markCopied。
-      final String header = region(
-        pageSrc,
-        'Widget? buildPopupHeaderFor(int index) {',
-        '/// 关闭查词浮层栈中第',
+      final Expression feedback = callsNamed(popup, 'CopyFeedback').single;
+      final Expression copy = callsNamed(feedback, 'FushiIconButton').single;
+      expect(
+        namedArgumentOf(copy, 'key')?.toSource(),
+        "const Key('video_popup_copy_sentence_button')",
       );
-      final String button = region(
-        header,
-        "key: const Key('video_popup_copy_sentence_button')",
-        'video_favorite_sentence_button',
-      );
+      final String button = page.code(copy);
       expect(
         header.contains('CopyFeedback('),
         isTrue,
@@ -210,11 +163,7 @@ void main() {
     });
 
     test('重播不碰 _playbackHolds（关浮层恢复播放的依据，BUG-072）', () {
-      final String body = region(
-        partSrc,
-        'Future<void> _replayLookupCue() async {',
-        '\n  }',
-      );
+      final String body = page.bodyCode('_replayLookupCue');
       expect(
         body.contains('_playbackHolds'),
         isFalse,
