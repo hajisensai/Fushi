@@ -240,7 +240,7 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/utils/misc/update_checker_segmented_download_test.dart': 5,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/utils/misc/update_download_sources_test.dart': 1,
-  'test/utils/misc/update_stack_single_source_guard_test.dart': 6,
+  'test/utils/misc/update_stack_single_source_guard_test.dart': 3,
   // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）
   'test/utils/net/app_native_proxy_pinned_origin_test.dart': 1,
   // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）

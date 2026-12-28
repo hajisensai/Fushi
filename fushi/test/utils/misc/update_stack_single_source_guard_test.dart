@@ -5,10 +5,29 @@
 
 import 'dart:io';
 
-import 'package:analyzer/dart/ast/ast.dart' show Expression;
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        CompilationUnit,
+        CompilationUnitMember,
+        ConstructorDeclaration,
+        Expression,
+        FunctionDeclaration,
+        ClassDeclaration,
+        MixinDeclaration,
+        EnumDeclaration,
+        ExtensionDeclaration,
+        ExtensionTypeDeclaration,
+        TypeAlias;
 import 'package:test/test.dart';
 
-import '../../helpers/dart_decl_ast.dart' show namedArgumentNodes;
+import '../../helpers/dart_decl_ast.dart'
+    show
+        namedArgumentNodes,
+        DartSource,
+        declarationKind,
+        declarationName,
+        ownerOf;
 import '../../helpers/product_source_roots.dart';
 import '../../helpers/source_corpus.dart';
 import '../../helpers/source_corpus_ast.dart';
@@ -132,6 +151,16 @@ void main() {
       ]),
     );
     expect(libFiles.length, greaterThan(500));
+  });
+
+  test('同一行的成员和换行声明按语法归属，局部函数不改变白名单边界', () {
+    const String text =
+        'class A { int a = 1; int b = 2;\n'
+        'String\nread() { String local() => "tag"; return local(); } }';
+    final _Scan scan = _scan(text);
+    expect(scan.symbolAt(text.indexOf('1')), 'A.a');
+    expect(scan.symbolAt(text.indexOf('2')), 'A.b');
+    expect(scan.symbolAt(text.indexOf('tag')), 'A.read');
   });
 
   test(
@@ -556,8 +585,8 @@ class _Hit {
 }
 
 // ---------------------------------------------------------------------------
-// 词法：把源码拆成「代码（字符串字面量与注释挖空）」+ 字面量表，再按 dart format
-// 的缩进把偏移映射到所在的顶层 / 成员声明（`Top` 或 `Class.member`）。
+// 词法：把源码拆成「代码（字符串字面量与注释挖空）」+ 字面量表，再按 AST 节点
+// 的范围把偏移映射到所在的顶层 / 成员声明（`Top` 或 `Class.member`）。
 // ---------------------------------------------------------------------------
 
 class _Literal {
@@ -568,7 +597,7 @@ class _Literal {
 }
 
 class _Scan {
-  _Scan(this.code, this.source, this.literals, this._lineStarts, this._lines);
+  _Scan(this.code, this.source, this.literals);
 
   /// 源码，字符串字面量内容与注释替换成空格（偏移不变）；插值 `${...}` 里的代码保留。
   final String code;
@@ -578,63 +607,45 @@ class _Scan {
 
   /// 字符串字面量（相邻字面量已合并成一个值；插值部分记作 U+0000）。
   final List<_Literal> literals;
-  final List<int> _lineStarts;
-  final List<String> _lines;
+  // 只有规则命中的文件需要建树。条件分支和局部函数沿用所属成员的白名单。
+  late final CompilationUnit _unit = DartSource(source).unit;
 
   String symbolAt(int offset) {
-    int line = 0;
-    while (line + 1 < _lineStarts.length && _lineStarts[line + 1] <= offset) {
-      line++;
-    }
-    String? member;
-    for (int i = line; i >= 0; i--) {
-      final String l = _lines[i];
-      if (l.trim().isEmpty) continue;
-      final int indent = l.length - l.trimLeft().length;
-      if (indent == 2 && member == null) {
-        member = _declName(l.trimLeft());
-      } else if (indent == 0) {
-        final String? top = _declName(l);
-        if (top == null) continue;
-        // 只有类型声明的缩进 2 才是成员；顶层函数体的缩进 2 是语句。
-        return member == null || !_isTypeDecl(l) ? top : '$top.$member';
+    AstNode node = _unit;
+    String name = '<top>';
+    while (true) {
+      final AstNode? child = node.childEntities
+          .whereType<AstNode>()
+          .where((AstNode n) => n.offset <= offset && offset < n.end)
+          .firstOrNull;
+      if (child == null) return name;
+      node = child;
+      if (node is FunctionDeclaration && node.parent is! CompilationUnit)
+        return name;
+      if (declarationKind(node) != null) {
+        final String symbol = declarationName(node)!;
+        if (node is ConstructorDeclaration) return symbol;
+        final String? owner = ownerOf(node);
+        return owner == null ? symbol : '$owner.$symbol';
+      }
+      if (node is CompilationUnitMember) {
+        name = switch (node) {
+          ClassDeclaration() => node.namePart.typeName.lexeme,
+          EnumDeclaration() => node.namePart.typeName.lexeme,
+          ExtensionTypeDeclaration() => node.namePart.typeName.lexeme,
+          MixinDeclaration() => node.name.lexeme,
+          ExtensionDeclaration() => node.name?.lexeme ?? name,
+          TypeAlias() => node.name.lexeme,
+          _ => name,
+        };
       }
     }
-    return member ?? '<top>';
   }
 }
 
-final RegExp _typeDecl = RegExp(
-  r'^(?:(?:abstract|final|sealed|base|interface)\s+)*'
-  r'(?:class|enum|mixin|extension(?:\s+type)?)\s+(\w+)',
-);
-
-bool _isTypeDecl(String line) => _typeDecl.hasMatch(line);
-
-String? _declName(String line) {
-  if (RegExp(r'^[})\]@/]|^(import|export|part|library)\b').hasMatch(line)) {
-    return null;
-  }
-  final RegExpMatch? type = _typeDecl.firstMatch(line);
-  if (type != null) return type[1];
-  final RegExpMatch? getter = RegExp(r'\b(?:get|set)\s+(\w+)').firstMatch(line);
-  if (getter != null) return getter[1];
-  final int paren = line.indexOf('(');
-  final int assign = line.indexOf(' =');
-  final int semi = line.indexOf(';');
-  final List<int> cuts = <int>[
-    paren,
-    assign,
-    semi,
-  ].where((int i) => i > 0).toList()..sort();
-  if (cuts.isEmpty) return null;
-  final RegExpMatch? name = RegExp(
-    r'(\w+)\s*(?:<[^>]*>)?\s*$',
-  ).firstMatch(line.substring(0, cuts.first));
-  return name?[1];
-}
-
-_Scan _scan(String src) {
+_Scan _scan(String rawSource) {
+  // 词法命中和 AST 偏移必须使用相同的换行。
+  final String src = rawSource.replaceAll('\r\n', '\n');
   final _Lexer lexer = _Lexer(src)..lexCode(0, nested: false);
   final String code = lexer.code.toString();
   final List<_Literal> raw = lexer.literals
@@ -656,12 +667,7 @@ _Scan _scan(String src) {
     }
     merged.add(l);
   }
-  final List<String> lines = src.split('\n');
-  final List<int> starts = <int>[0];
-  for (int k = 0; k < src.length; k++) {
-    if (src[k] == '\n') starts.add(k + 1);
-  }
-  return _Scan(code, lexer.source.toString(), merged, starts, lines);
+  return _Scan(code, lexer.source.toString(), merged);
 }
 
 /// 递归下降的小词法器：代码段里遇到字符串就进字符串，字符串里遇到 `${` 就回到代码段，
