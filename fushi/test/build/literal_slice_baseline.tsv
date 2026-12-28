@@ -34,7 +34,6 @@ test/build/linux_wpe_borrowed_pixels_ownership_guard_test.dart	2
 test/build/mihon_vendored_server_guard_test.dart	1
 test/build/multiplatform_pr_gating_guard_test.dart	1
 test/build/music_plugin_vault_backup_exclusion_guard_test.dart	2
-test/build/native_crate_license_registration_test.dart	1
 test/build/native_crate_registry_guard_test.dart	7
 test/build/native_license_registry_guard_test.dart	1
 test/build/native_store_names_single_source_guard_test.dart	1
@@ -104,7 +103,6 @@ test/media/audiobook/audiobook_import_commit_test.dart	1
 test/media/audiobook/audiobook_import_single_audio_guard_test.dart	2
 test/media/audiobook/audiobook_position_flush_test.dart	1
 test/media/audiobook/audiobook_resume_point_test.dart	2
-test/media/audiobook/audiobook_volume_persist_wiring_test.dart	1
 test/media/audiobook/audiobook_volume_row_test.dart	1
 test/media/audiobook/book_import_cover_race_test.dart	2
 test/media/audiobook/book_import_dialog_test.dart	1
@@ -156,7 +154,6 @@ test/media/manga/manga_page_long_press_js_test.dart	1
 test/media/manga/manga_page_turn_zoom_reset_js_test.dart	1
 test/media/manga/manga_pan_ownership_test.dart	2
 test/media/manga/manga_panel_detection_offload_guard_test.dart	2
-test/media/manga/manga_reader_mode_split_wiring_guard_test.dart	2
 test/media/manga/manga_reader_transforms_js_test.dart	5
 test/media/manga/manga_stats_dwell_guard_test.dart	1
 test/media/manga/manga_swipe_follow_js_test.dart	1
@@ -268,7 +265,6 @@ test/pages/audiobookshelf_ui_helpers_test.dart	1
 test/pages/base_source_popup_layer_key_guard_test.dart	1
 test/pages/book_manga_import_view_guard_test.dart	1
 test/pages/booklongpress_floating_lyric_toggle_test.dart	1
-test/pages/browse_handoff_shared_domain_test.dart	2
 test/pages/chapter_jump_double_jump_atomic_chain_test.dart	1
 test/pages/chapter_jump_pagination_in_flight_guard_test.dart	1
 test/pages/chapter_turn_queue_test.dart	1
@@ -281,7 +277,6 @@ test/pages/dictionary_popup_layer_body_swipe_close_test.dart	1
 test/pages/dictionary_popup_webview_test.dart	2
 test/pages/discovery_torrent_failure_test.dart	2
 test/pages/display_title_facade_guard_test.dart	1
-test/pages/favorite_video_jump_collection_memory_guard_test.dart	1
 test/pages/favorited_sentence_stats_bug893_test.dart	1
 test/pages/floating_lyric_lock_icon_static_test.dart	1
 test/pages/header_action_focus_static_test.dart	4
@@ -291,7 +286,6 @@ test/pages/home_nav_peek_mirrors_page_test.dart	1
 test/pages/home_nav_peek_music_nsfw_test.dart	1
 test/pages/home_periodic_sync_static_test.dart	1
 test/pages/home_shell_tab_static_test.dart	1
-test/pages/import_network_transports_summary_test.dart	1
 test/pages/import_page_unification_guard_test.dart	1
 test/pages/jimaku_two_pane_layout_test.dart	1
 test/pages/lookup_overlay_owner_route_cover_test.dart	4
@@ -316,7 +310,6 @@ test/pages/popup_selection_copy_search_iframe_guard_test.dart	1
 test/pages/popup_settings_injection_memo_test.dart	2
 test/pages/popup_topbar_no_overlap_guard_test.dart	3
 test/pages/popup_topbar_uniform_size_test.dart	1
-test/pages/popup_webview_disable_context_menu_guard_test.dart	1
 test/pages/pr910_mouse_cancel_no_cursor_prefix_guard_test.dart	1
 test/pages/reader_bottom_bar_statistics_static_test.dart	6
 test/pages/reader_caret_key_repeat_static_test.dart	1
@@ -355,7 +348,6 @@ test/pages/reader_study_clock_gate_guard_static_test.dart	2
 test/pages/reader_study_clock_start_mode_wiring_guard_static_test.dart	1
 test/pages/reader_theme_accent_hookup_guard_test.dart	2
 test/pages/shelf_collection_cover_borrow_full_corpus_guard_test.dart	1
-test/pages/shelf_continue_hero_override_title_guard_test.dart	1
 test/pages/shelf_video_drop_autoswitch_guard_test.dart	1
 test/pages/srt_book_audio_import_route_guard_test.dart	1
 test/pages/srt_book_open_media_guard_test.dart	1
@@ -371,7 +363,6 @@ test/pages/video_embedded_text_extract_cancel_guard_test.dart	2
 test/pages/video_embedded_text_full_load_guard_test.dart	1
 test/pages/video_episode_switch_pause_guard_test.dart	2
 test/pages/video_episode_switch_reentry_guard_test.dart	1
-test/pages/video_graphic_subtitle_guard_test.dart	5
 test/pages/video_graphic_subtitle_ocr_cancel_on_switch_guard_test.dart	1
 test/pages/video_immersive_idle_rehide_guard_test.dart	1
 test/pages/video_immersive_tap_reveal_wiring_guard_test.dart	1
@@ -380,7 +371,6 @@ test/pages/video_lookup_popup_overlay_test.dart	1
 test/pages/video_lookup_resume_static_test.dart	1
 test/pages/video_mining_context_guard_test.dart	1
 test/pages/video_overlay_teardown_guard_static_test.dart	1
-test/pages/video_player_remote_uri_test.dart	3
 test/pages/video_player_settings_master_detail_guard_test.dart	2
 test/pages/video_remote_backend_default_subtitle_listed_test.dart	1
 test/pages/video_remote_default_subtitle_failure_guard_test.dart	1
@@ -456,7 +446,6 @@ test/reader/reader_paginate_js_guard_static_test.dart	1
 test/reader/reader_pagination_scripts_test.dart	4
 test/reader/reader_pagination_viewport_selection_guard_test.dart	7
 test/reader/reader_panels_redesign_test.dart	1
-test/reader/reader_pointer_seek_focus_reclaim_test.dart	1
 test/reader/reader_popup_caret_static_test.dart	1
 test/reader/reader_popup_scroll_dismiss_wiring_test.dart	1
 test/reader/reader_progress_save_wiring_guard_test.dart	3
@@ -509,7 +498,6 @@ test/sync/interconnect_fingerprint_trust_test.dart	3
 test/sync/interconnect_host_device_name_test.dart	2
 test/sync/interconnect_host_failure_surface_guard_test.dart	1
 test/sync/interconnect_manual_pair_guard_test.dart	1
-test/sync/interconnect_manual_url_scheme_guard_test.dart	1
 test/sync/interconnect_paired_peer_notify_test.dart	2
 test/sync/interconnect_pairing_fixes_guard_test.dart	2
 test/sync/interconnect_tls_entry_guard_test.dart	2
@@ -526,7 +514,6 @@ test/sync/server_enabled_persist_test.dart	1
 test/sync/server_start_lifecycle_test.dart	1
 test/sync/sync_compare_orphan_test.dart	1
 test/sync/sync_settings_visibility_test.dart	3
-test/sync/sync_signin_error_log_guard_test.dart	1
 test/sync/webdav_metadata_in_book_folder_guard_test.dart	2
 test/third_party/media_kit_video_angle_interop_guard_test.dart	2
 test/third_party/media_kit_video_controls_tap_arena_guard_test.dart	1
@@ -550,7 +537,6 @@ test/tools/load_paths_perf_guard_test.dart	4
 test/tools/macos_trafficlight_inset_guard_test.dart	1
 test/tools/onnxruntime_apple_gate_guard_test.dart	1
 test/tools/shallow_fetch_guard_test.dart	1
-test/tools/shelf_import_button_size_guard_test.dart	1
 test/tools/statistics_write_convergence_guard_test.dart	3
 test/tools/suite_load_stall_test.dart	2
 test/tools/test_source_path_exists_guard_test.dart	1
