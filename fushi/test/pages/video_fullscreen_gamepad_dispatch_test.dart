@@ -270,6 +270,7 @@ class _Rig {
       alignSubtitleToPrev: _noop,
       alignSubtitleToNext: _noop,
       enterCaret: () => bump(ShortcutAction.videoEnterCaret),
+      showMediaInfo: () => bump(ShortcutAction.videoMediaInfo),
       openStudyStatistics: () => bump(ShortcutAction.videoOpenStatistics),
       toggleStudyClock: () => bump(ShortcutAction.videoToggleStudyClock),
       escape: () {
