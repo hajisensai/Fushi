@@ -9,10 +9,15 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:xml/xml.dart' as xml;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_engine/media/audiobook/text_book_split.dart';
+import 'package:fushi_engine/media/audiobook/text_chapter_detector.dart';
 import 'package:fushi_engine/media/import/generated_book_language.dart';
 // 调用方都要组语言证据，跟着本库一起出去。
 export 'package:fushi_engine/media/import/generated_book_language.dart'
     show BookLanguageEvidence;
+// 调用方都要说清怎么分章，同样跟着本库出去。
+export 'package:fushi_engine/media/audiobook/text_book_split.dart'
+    show TextBookSplit, textBookSplitFor;
 
 /// Converts plain text files (TXT, HTML, MD, etc.) into valid EPUB 3 bytes
 /// suitable for import via [EpubImporter].
@@ -54,10 +59,13 @@ class TextToEpub {
   /// [language] 是调用方手上关于本书语言的证据（导入时用户选的 / 来源元数据），
   /// 必填：文件名上的语言标记在这里自动补进去，正文文字判定在 [convertText] 里做，
   /// 判不出就标「未知」（见 [resolveGeneratedBookLanguage]），绝不默认日语。
+  ///
+  /// [split] 决定怎么分章，入库的调用方一律用 [textBookSplitFor] 取。
   static Future<Uint8List> convert({
     required File file,
     required String title,
     required BookLanguageEvidence language,
+    required TextBookSplit split,
     String? author,
   }) async {
     final String content = await readTextWithEncoding(file);
@@ -66,6 +74,7 @@ class TextToEpub {
       content: content,
       title: title,
       language: language.withSourceFileName(file.path),
+      split: split,
       author: author,
       extension: ext,
     );
@@ -77,6 +86,7 @@ class TextToEpub {
     required String content,
     required String title,
     required BookLanguageEvidence language,
+    required TextBookSplit split,
     String? author,
     String extension = 'txt',
   }) => runIsolateWithRoots<Uint8List>(
@@ -84,6 +94,7 @@ class TextToEpub {
       content: content,
       title: title,
       language: language,
+      split: split,
       author: author,
       extension: extension,
     ),
@@ -101,13 +112,27 @@ class TextToEpub {
     required String content,
     required String title,
     required BookLanguageEvidence language,
+    required TextBookSplit split,
     String? author,
     String extension = 'txt',
   }) {
-    final List<XhtmlNode> blocks = _parseBlocks(
-      content,
-      extension.toLowerCase(),
-    );
+    final String ext = extension.toLowerCase();
+    if (ext == 'txt' && split == TextBookSplit.byChapter) {
+      final List<String> lines = _stripBom(
+        _normalizeNewlines(content),
+      ).split('\n');
+      final List<TextHeading> headings = detectTextHeadings(lines);
+      if (headings.isNotEmpty) {
+        return _assembleSections(
+          sections: _sectionsOf(lines, headings, bookTitle: title),
+          title: title,
+          language: language,
+          author: author,
+        );
+      }
+    }
+
+    final List<XhtmlNode> blocks = _parseBlocks(content, ext);
     // Sample the parsed body, never the source: an HTML head full of CSS /
     // scripts would drown the text.
     final String? bookLanguage = resolveGeneratedBookLanguage(
@@ -119,9 +144,7 @@ class TextToEpub {
     final List<String> chapterXhtmls = <String>[
       for (int i = 0; i < chapters.length; i++)
         _chapterXhtml(
-          title: title,
-          chapterIndex: i,
-          totalChapters: chapters.length,
+          label: chapters.length > 1 ? 'Chapter ${i + 1}' : title,
           bodyHtml: chapters[i],
           language: bookLanguage,
         ),
@@ -130,9 +153,103 @@ class TextToEpub {
     return EpubBuilder.assemble(
       title: title,
       author: author,
-      uidPrefix: 'fushi-text-',
+      uidPrefix: _kUidPrefix,
       language: bookLanguage,
       chapterXhtmls: chapterXhtmls,
+    );
+  }
+
+  static const String _kUidPrefix = 'fushi-text-';
+
+  // ── Detected chapters ─────────────────────────────────────────────────────
+
+  /// 按 [headings] 把 [lines] 切成一节一节：标题行成为节首的 `<h1>`（卷）/ `<h2>`
+  /// （章），原文一字不丢。第一处标题之前的文字（文案、作者、标签）自成一节，目录里
+  /// 用书名 [bookTitle]。
+  static List<_TextSection> _sectionsOf(
+    List<String> lines,
+    List<TextHeading> headings, {
+    required String bookTitle,
+  }) {
+    List<XhtmlNode> body(int from, int to) =>
+        _plainTextBlocks(lines.sublist(from, to).join('\n'));
+
+    final List<XhtmlNode> preamble = body(0, headings.first.line);
+    return <_TextSection>[
+      if (preamble.isNotEmpty)
+        (title: bookTitle, level: null, blocks: preamble),
+      for (int i = 0; i < headings.length; i++)
+        (
+          title: headings[i].title,
+          level: headings[i].level,
+          blocks: <XhtmlNode>[
+            _headingBlock(headings[i], lines[headings[i].line].trim()),
+            ...body(
+              headings[i].line + 1,
+              i + 1 < headings.length ? headings[i + 1].line : lines.length,
+            ),
+          ],
+        ),
+    ];
+  }
+
+  static XhtmlElement _headingBlock(TextHeading heading, String text) {
+    final String tag = heading.level == TextHeadingLevel.volume ? 'h1' : 'h2';
+    return XhtmlElement('<$tag>', '</$tag>\n', <XhtmlNode>[XhtmlText(text)]);
+  }
+
+  /// 每节至少一个 spine 文档；超过 [kMaxCharsPerChapter] 的节照旧切成几个，目录只
+  /// 指向第一个。卷之后的章挂在该卷名下。
+  static Uint8List _assembleSections({
+    required List<_TextSection> sections,
+    required String title,
+    required BookLanguageEvidence language,
+    required String? author,
+  }) {
+    final String? bookLanguage = resolveGeneratedBookLanguage(
+      language,
+      sampleText: xhtmlReadableText(<XhtmlNode>[
+        for (final _TextSection s in sections) ...s.blocks,
+      ]),
+    );
+    final List<EpubManifestItem> documents = <EpubManifestItem>[];
+    final List<EpubTocEntry> toc = <EpubTocEntry>[];
+    List<EpubTocEntry> siblings = toc;
+    for (final _TextSection section in sections) {
+      final String href = textSectionHref(documents.length + 1);
+      for (final String bodyHtml in _packChapters(section.blocks)) {
+        final int number = documents.length + 1;
+        documents.add(
+          EpubManifestItem.xhtml(
+            id: 'section-$number',
+            href: textSectionHref(number),
+            xhtml: _chapterXhtml(
+              label: section.title,
+              bodyHtml: bodyHtml,
+              language: bookLanguage,
+            ),
+          ),
+        );
+      }
+      if (section.level == TextHeadingLevel.volume) {
+        siblings = <EpubTocEntry>[];
+        toc.add(
+          EpubTocEntry(title: section.title, href: href, children: siblings),
+        );
+      } else {
+        siblings.add(EpubTocEntry(title: section.title, href: href));
+      }
+    }
+    return EpubBuilder.assemblePackage(
+      EpubPackage(
+        identifier: '$_kUidPrefix${DateTime.now().millisecondsSinceEpoch}',
+        title: title,
+        languageTag: bookLanguage,
+        author: author,
+        manifest: documents,
+        spine: <String>[for (final EpubManifestItem d in documents) d.id],
+        toc: toc,
+      ),
     );
   }
 
@@ -415,13 +532,10 @@ class TextToEpub {
   // ── Chapter XHTML (pre-rendered body; unique to this converter) ───────────
 
   static String _chapterXhtml({
-    required String title,
-    required int chapterIndex,
-    required int totalChapters,
+    required String label,
     required String bodyHtml,
     required String? language,
   }) {
-    final label = totalChapters > 1 ? 'Chapter ${chapterIndex + 1}' : title;
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
         '<html xmlns="http://www.w3.org/1999/xhtml"'
@@ -439,3 +553,10 @@ class TextToEpub {
 
   static String _esc(String s) => EpubBuilder.escXml(s);
 }
+
+/// 识别出章节的 TXT 里的一节；[level] 为 null = 第一处标题之前的文字。
+typedef _TextSection = ({
+  String title,
+  TextHeadingLevel? level,
+  List<XhtmlNode> blocks,
+});

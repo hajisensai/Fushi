@@ -32,6 +32,7 @@ String _convert(String content, {String extension = 'html'}) => _languageOf(
     content: content,
     title: 'Book',
     language: BookLanguageEvidence.none,
+    split: TextBookSplit.byChapter,
     extension: extension,
   ),
 );
