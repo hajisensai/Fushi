@@ -380,21 +380,42 @@ class SchedEndpoint {
   /// The endpoint in [stateDir], or null when there is none (or it cannot
   /// be read: being replaced, or garbage).
   static SchedEndpoint? read(Directory stateDir) {
-    final File f = File('${stateDir.path}/endpoint.json');
     try {
-      final Object? j = jsonDecode(f.readAsStringSync());
-      if (j is! Map) return null;
-      return SchedEndpoint(
-        port: j['port']! as int,
-        pid: j['pid']! as int,
-        proto: j['proto']! as int,
-        generation: j['generation']! as int,
-        token: j['token']! as String,
-        hash: '${j['hash'] ?? ''}',
-      );
-    } on Object {
+      return readRequired(stateDir);
+    } on FileSystemException {
+      return null;
+    } on FormatException {
       return null;
     }
+  }
+
+  /// Like [read], but preserves the reason when a caller requires a daemon.
+  /// Never include the JSON in a parse error: it contains the daemon token.
+  static SchedEndpoint readRequired(Directory stateDir) {
+    final File f = File('${stateDir.path}/endpoint.json');
+    final Object? j;
+    try {
+      j = jsonDecode(f.readAsStringSync());
+    } on FormatException {
+      throw const FormatException('invalid JSON in endpoint.json');
+    }
+    if (j case {
+      'port': final int port,
+      'pid': final int pid,
+      'proto': final int proto,
+      'generation': final int generation,
+      'token': final String token,
+    }) {
+      return SchedEndpoint(
+        port: port,
+        pid: pid,
+        proto: proto,
+        generation: generation,
+        token: token,
+        hash: '${j['hash'] ?? ''}',
+      );
+    }
+    throw const FormatException('invalid fields in endpoint.json');
   }
 
   /// Writes it to [stateDir] (temp file + rename: readers never see half).
