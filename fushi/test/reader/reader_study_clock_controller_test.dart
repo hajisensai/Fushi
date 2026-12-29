@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/main_window_focus_gate.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart';
+import 'package:fushi/src/stats/read_unit_ledger.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/stats/reading_clock_lifecycle.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
@@ -172,6 +173,46 @@ void main() {
       await created?.stop();
     }
   });
+
+  for (final int offset in <int>[-105, 105]) {
+    test('BUG-6882：失焦时偏移 $offset 字，回到原位时累计和已封段都不变', () async {
+      final Map<String, StudySegmentsCompanion> rows =
+          <String, StudySegmentsCompanion>{};
+      DateTime now = DateTime(2026, 12, 4, 9);
+      final ReaderStudyClockController c = build(
+        now: () => now,
+        sink: (StudySegmentsCompanion row) async {
+          rows[row.uid.value] = row;
+        },
+      );
+      final StudyClock clock = c.ensure();
+      final ReadUnitLedger ledger = ReadUnitLedger(
+        isRunning: () => c.ensure().isRunning,
+        onCredit: (List<(int, int)> fresh) =>
+            c.ensure().addChars(readUnitsLength(fresh)),
+        onRetract: (List<(int, int)> retracted) =>
+            c.ensure().retractChars(readUnitsLength(retracted)),
+      );
+      ledger.arrive(0, 400);
+      now = now.add(const Duration(seconds: 30));
+      ledger.arrive(200, 600);
+      c.setLifecycleStopped(true);
+      now = now.add(const Duration(seconds: 12));
+      ledger.arrive(200 + offset, 600 + offset);
+      expect(c.sessionTotals(), (durationMs: 30000, chars: 200, active: false));
+      c.setLifecycleStopped(false);
+      now = now.add(const Duration(seconds: 1));
+      ledger.arrive(200, 600);
+      expect(c.sessionTotals(), (durationMs: 31000, chars: 200, active: true));
+      ledger.arrive(350, 750);
+      await clock.stop();
+      expect(clock.sessionTotals().chars, 350);
+      expect(
+        rows.values.map((StudySegmentsCompanion r) => r.chars.value),
+        <int>[200, 150],
+      );
+    });
+  }
 
   test('生命周期停表；有声书此刻在播则豁免（BUG-2558）', () {
     final ReaderStudyClockController c = build();

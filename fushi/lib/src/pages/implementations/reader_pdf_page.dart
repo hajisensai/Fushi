@@ -198,6 +198,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 回到已读页并集已覆盖 → 0；无存档预置（续读时存档页是当前单元，翻走计一次）。
   /// 此前是标量水位 `_sessionMaxPageIndex`（BUG-2222：跳 N 页计 N 页），已废。
   late final ReadUnitLedger _readLedger = ReadUnitLedger(
+    isRunning: () => _studyClock?.isRunning ?? false,
     onCredit: (List<(int, int)> fresh) =>
         _studyClock?.addPages(readUnitsLength(fresh)),
     onRetract: (List<(int, int)> retracted) =>

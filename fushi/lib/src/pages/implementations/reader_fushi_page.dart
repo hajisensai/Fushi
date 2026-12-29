@@ -1987,6 +1987,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// （BUG-1107 / BUG-2206）；账本只计翻走的单元，跳过的从未成为当前单元，结构上
   /// 不需要播种。
   late final ReadUnitLedger _readLedger = ReadUnitLedger(
+    isRunning: () => _studyClock.ensure().isRunning,
     onCredit: (List<(int, int)> fresh) =>
         _studyClock.ensure().addChars(readUnitsLength(fresh)),
     onRetract: (List<(int, int)> retracted) =>

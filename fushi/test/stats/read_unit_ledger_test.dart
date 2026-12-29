@@ -8,11 +8,17 @@ void main() {
   late List<List<(int, int)>> credits;
   late List<List<(int, int)>> retracts;
   late ReadUnitLedger ledger;
+  late bool running;
 
   setUp(() {
+    running = true;
     credits = <List<(int, int)>>[];
     retracts = <List<(int, int)>>[];
-    ledger = ReadUnitLedger(onCredit: credits.add, onRetract: retracts.add);
+    ledger = ReadUnitLedger(
+      isRunning: () => running,
+      onCredit: credits.add,
+      onRetract: retracts.add,
+    );
   });
 
   int sum(List<List<(int, int)>> xs) =>
@@ -197,7 +203,65 @@ void main() {
     expect(ledger.current, (0, 500));
   });
 
-  test('同一次落定先撤回后入账（跨越：位置从已入账区后退到并集空洞前再前进）', () {
+  test('BUG-6882：停表分两次回滚，续表走回原处只记超出的部分', () {
+    ledger
+      ..arrive(0, 500)
+      ..arrive(200, 700);
+    running = false;
+    ledger
+      ..arrive(145, 645)
+      ..arrive(95, 595);
+    expect(ledger.position, 95);
+    expect(ledger.creditedLength, 200);
+    expect(retracts, isEmpty);
+    running = true;
+    ledger
+      ..arrive(171, 671)
+      ..arrive(200, 700);
+    expect(credits, hasLength(1));
+    ledger.arrive(245, 745);
+    expect(credits.last, <(int, int)>[(200, 245)]);
+    expect(net(), 245);
+  });
+
+  test('BUG-6882：停表前进不追补，回滚只撤回实际入账的子区间', () {
+    ledger
+      ..arrive(0, 300)
+      ..arrive(100, 400);
+    running = false;
+    ledger.arrive(200, 500);
+    running = true;
+    ledger.arrive(250, 550);
+    expect(ledger.credited.ranges, <(int, int)>[(0, 100), (200, 250)]);
+    expect(net(), 150);
+    ledger.arrive(70, 370);
+    expect(retracts.single, <(int, int)>[(70, 100), (200, 250)]);
+    expect(net(), 70);
+    ledger.arrive(250, 550);
+    expect(net(), 250, reason: '续表后重新读过的区间可以正常入账');
+  });
+
+  test('BUG-6882：暂停时离开单元，续表跨章跳转不补算，重置后独立记账', () {
+    ledger
+      ..arrive(0, 10)
+      ..arrive(10, 20);
+    running = false;
+    ledger.leave();
+    running = true;
+    ledger
+      ..arrive(500, 510)
+      ..leave();
+    expect(ledger.credited.ranges, <(int, int)>[(0, 10), (500, 510)]);
+    expect(net(), 20);
+    ledger
+      ..reset()
+      ..arrive(0, 10)
+      ..leave();
+    expect(ledger.creditedLength, 10);
+    expect(net(), 30);
+  });
+
+  test('跨越并集空洞回翻，一次撤回落点之后的多个区间', () {
     ledger
       ..arrive(0, 500)
       ..arrive(500, 1000)

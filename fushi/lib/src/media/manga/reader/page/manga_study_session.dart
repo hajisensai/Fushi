@@ -54,6 +54,7 @@ final class MangaStudySession {
   /// 交给 [_creditPages]；没有停留门（BUG-1761 的 1.5s 到达停留裁定已推翻）、
   /// 没有存档预置（重开这卷续读，存档页是当前单元，翻走时计一次）。
   late final ReadUnitLedger _ledger = ReadUnitLedger(
+    isRunning: () => (_clock?.isRunning ?? false) && _payload() != null,
     onCredit: _creditPages,
     onRetract: _retractPages,
   );
