@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+import '../helpers/dart_decl_ast.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -294,18 +296,20 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
     ).readAsStringSync();
-    final int start = source.indexOf('Widget _buildFloatingBottomChrome()');
-    expect(start, isNonNegative);
-    final int dock = source.indexOf(
-      "ValueKey<String>('fushi_reader_floating_dock')",
-      start,
-    );
-    expect(dock, isNonNegative);
-    // FushiFloatingToolbar(...) 调用体：到 `colors: colors,` 为止。
-    final String call = source.substring(
-      dock,
-      source.indexOf('colors: colors,', dock),
-    );
+    final DartSource chrome = DartSource(source);
+    final Expression toolbar =
+        callsNamed(
+              chrome.body('_buildFloatingBottomChrome'),
+              'FushiFloatingToolbar',
+            )
+            .where(
+              (Expression call) => sameCode(
+                namedArgumentOf(call, 'key')?.toSource() ?? '',
+                "const ValueKey<String>('fushi_reader_floating_dock')",
+              ),
+            )
+            .single;
+    final String call = chrome.code(toolbar);
     expect(call, isNot(contains('showLabels')), reason: '底栏不画文字');
     // 全部按钮并成一组：组间不插竖分隔线。
     expect(call, contains('for (final List<FushiToolbarItem> g in dock) ...g'));

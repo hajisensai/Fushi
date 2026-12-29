@@ -25,8 +25,10 @@ void main() {
   String ruleBody(String selector) {
     final int at = css.indexOf('$selector {');
     expect(at, isNonNegative, reason: '缺少规则：$selector');
-    final int open = css.indexOf('{', at);
-    return css.substring(open + 1, css.indexOf('}', open));
+    final String block = balancedBlockFrom(css, at);
+    return block
+        .replaceFirst('$selector {', '')
+        .replaceFirst(RegExp(r'}$'), '');
   }
 
   test('every fushi-apple selector is rooted at the design-system class', () {
@@ -133,11 +135,8 @@ void main() {
 
   final String js = File('assets/popup/popup.js').readAsStringSync();
 
-  String jsFunction(String signature) {
-    final int at = js.indexOf(signature);
-    expect(at, isNonNegative, reason: '缺少 $signature');
-    return js.substring(at, js.indexOf('\n}\n', at));
-  }
+  String jsFunction(String signature) =>
+      methodBody(js, signature, lexicon: SourceLexicon.js);
 
   test('multi-column geometry keys off the effective column count', () {
     final String body = jsFunction('function updateEffectiveDictColumns()');
@@ -153,12 +152,8 @@ void main() {
   });
 
   test('Apple design system renders SF glyphs, Material keeps its paths', () {
-    final String table = js.substring(
-      js.indexOf('const APPLE_ICON_PATHS = {'),
-      js.indexOf('\n};\n', js.indexOf('const APPLE_ICON_PATHS = {')),
-    );
-    final int iconsAt = js.indexOf('const ICON_PATHS = {');
-    final String material = js.substring(iconsAt, js.indexOf('\n};', iconsAt));
+    final String table = jsFunction('const APPLE_ICON_PATHS = {');
+    final String material = jsFunction('const ICON_PATHS = {');
     for (final RegExpMatch m in RegExp(
       r'^    (\w+):',
       multiLine: true,

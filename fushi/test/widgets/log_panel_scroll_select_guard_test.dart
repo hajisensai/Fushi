@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../helpers/dart_decl_ast.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -124,10 +125,7 @@ void main() {
     final String source = File(
       'lib/src/utils/components/fushi_material_components.dart',
     ).readAsStringSync();
-    final String panel = source.substring(
-      source.indexOf('class _FushiLogPanelState'),
-      source.indexOf('class _LogSelectionScrollController'),
-    );
+    final String panel = DartSource(source).typeCode('_FushiLogPanelState');
 
     // 懒加载 + 选区结构。
     expect(panel, contains('ListView.builder('));
@@ -227,10 +225,7 @@ void main() {
     final String source = File(
       'lib/src/utils/components/fushi_material_components.dart',
     ).readAsStringSync();
-    final String panel = source.substring(
-      source.indexOf('class _FushiLogPanelState'),
-      source.indexOf('class _LogSelectionScrollController'),
-    );
+    final String panel = DartSource(source).typeCode('_FushiLogPanelState');
 
     // 复制全部走全量。
     expect(
@@ -466,10 +461,7 @@ void main() {
       final String source = File(
         'lib/src/utils/components/fushi_material_components.dart',
       ).readAsStringSync();
-      final String panel = source.substring(
-        source.indexOf('class _FushiLogPanelState'),
-        source.indexOf('class _LogSelectionScrollController'),
-      );
+      final String panel = DartSource(source).typeCode('_FushiLogPanelState');
       // 行 Text 必须被宽度约束 + 裁切包裹（消除无界单行宽度）。
       expect(
         panel,

@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../helpers/source_guard.dart';
 
 import 'package:test/test.dart';
 
@@ -52,18 +53,18 @@ void main() {
     final RegExp targetPattern = RegExp(
       r'IPHONEOS_DEPLOYMENT_TARGET = ([0-9.]+);',
     );
-    final List<double> runnerTargets = <double>[
-      for (final String block
-          in project.split('isa = XCBuildConfiguration;').skip(1))
-        if (!block
-            .substring(0, block.indexOf('name = '))
-            .contains('/* FushiWidgets.xcconfig */'))
-          for (final RegExpMatch match in targetPattern.allMatches(
-            block.substring(0, block.indexOf('name = ')),
-          ))
-            double.parse(match.group(1)!),
-    ];
-
+    final List<double> runnerTargets = <double>[];
+    for (final RegExpMatch config in RegExp(
+      r'\{\s*isa\s*=\s*XCBuildConfiguration\s*;',
+    ).allMatches(maskCommentsAndStrings(project))) {
+      final String block = balancedBlockFrom(project, config.start);
+      if (block.contains('/* FushiWidgets.xcconfig */')) continue;
+      final String code = maskComments(block);
+      expect(code, contains('name = '));
+      for (final RegExpMatch match in targetPattern.allMatches(code)) {
+        runnerTargets.add(double.parse(match.group(1)!));
+      }
+    }
     expect(runnerTargets, isNotEmpty);
     for (final double target in runnerTargets) {
       expect(target, greaterThanOrEqualTo(xcode27MinimumDeploymentTarget));
@@ -124,15 +125,16 @@ void main() {
     final String project = read('ios/Runner.xcodeproj/project.pbxproj');
 
     // Runner 目标的三套配置 = 唯一 force_load FushiDicts 归档的 buildSettings 块。
-    final List<String> runnerSettingsBlocks =
-        RegExp(r'buildSettings = \{([\s\S]*?)\n\t\t\t\};')
-            .allMatches(project)
-            .map((RegExpMatch match) => match.group(1)!)
-            .where(
-              (String block) => block.contains('FUSHIDICTS_MERGED_ARCHIVE'),
-            )
-            .toList();
-
+    final List<String> runnerSettingsBlocks = <String>[];
+    for (final RegExpMatch settings in RegExp(
+      r'buildSettings\s*=\s*\{',
+    ).allMatches(maskCommentsAndStrings(project))) {
+      final String block = maskComments(
+        balancedBlockFrom(project, settings.start),
+      );
+      if (block.contains('FUSHIDICTS_MERGED_ARCHIVE'))
+        runnerSettingsBlocks.add(block);
+    }
     expect(runnerSettingsBlocks, hasLength(3));
     for (final String block in runnerSettingsBlocks) {
       expect(

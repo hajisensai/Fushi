@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-568 / TODO-1229 案B + BUG-1140 第二轮 源码/生成产物守卫：
 /// 恢复落点冻结快照 → 图片 late-load 语义重锚。
@@ -40,21 +41,12 @@ void main() {
 
   String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
 
-  /// 取 [src] 中从 [start] 标记起、到下一个顶层方法名 [end] 之前的函数体。
-  String bodyBetween(String src, String start, String end) {
-    final int i = src.indexOf(start);
-    expect(i, isNonNegative, reason: '生成脚本必须含 $start');
-    final int j = src.indexOf(end, i);
-    expect(j, greaterThan(i), reason: '$start 之后必须能找到 $end');
-    return src.substring(i, j);
-  }
-
   group('重锚资格：三种语义锚都登记（BUG-1140 第二轮）', () {
     test('分页 restoreProgress 登记 progress（含中段，不再只 0/0.99）', () {
-      final String body = bodyBetween(
+      final String body = methodBody(
         paginated,
         'restoreProgress: async function',
-        'restoreToCharOffset:',
+        lexicon: SourceLexicon.js,
       );
       expect(
         norm(
@@ -74,10 +66,10 @@ void main() {
     });
 
     test('分页 restoreToCharOffset 精确锚登记 charOffset', () {
-      final String body = bodyBetween(
+      final String body = methodBody(
         paginated,
         'restoreToCharOffset: async function',
-        'alignToFragmentTarget:',
+        lexicon: SourceLexicon.js,
       );
       final String n = norm(body);
       expect(n.contains('this.scrollToCharOffset(charOffset);'), isTrue);
@@ -144,10 +136,10 @@ void main() {
     }.entries) {
       test('${e.key} paginate 入口清资格', () {
         final String src = e.value == 'paginated' ? paginated : continuous;
-        final String body = bodyBetween(
+        final String body = methodBody(
           src,
           'paginate: function(direction)',
-          'getFirstVisibleCharOffset',
+          lexicon: SourceLexicon.js,
         );
         expect(
           body.contains('this.clearImageLateAnchor();'),
@@ -158,10 +150,10 @@ void main() {
     }
 
     test('clearImageLateAnchor 清掉全部锚（不留半个活锚）', () {
-      final String body = bodyBetween(
+      final String body = methodBody(
         paginated,
         'clearImageLateAnchor: function',
-        '_setRestoreCharAnchor:',
+        lexicon: SourceLexicon.js,
       );
       for (final String field in <String>[
         '__imgReanchorProgress',
@@ -188,10 +180,10 @@ void main() {
     });
 
     test('reapply 分派：char 锚优先 → fragment → progress', () {
-      final String body = bodyBetween(
+      final String body = methodBody(
         paginated,
         'reapplyImageLateAnchor: function',
-        'createWalker: function',
+        lexicon: SourceLexicon.js,
       );
       final String n = norm(body);
       final int charIdx = n.indexOf('this._alignLateAnchorCharOffset(co,');
@@ -201,10 +193,10 @@ void main() {
       expect(fragIdx, greaterThan(charIdx), reason: '精确字符锚必须优先于 fragment');
       expect(progIdx, greaterThan(fragIdx), reason: '粗粒度 progress 是最后的兜底');
       final String paged = norm(
-        bodyBetween(
+        methodBody(
           paginated,
           '_alignLateAnchorProgress: function',
-          'initialize: function',
+          lexicon: SourceLexicon.js,
         ),
       );
       expect(
@@ -219,20 +211,20 @@ void main() {
     });
 
     test('落法由各 mode 的 _alignLateAnchor* 回答，core 不判别 shell', () {
-      final String body = bodyBetween(
+      final String body = methodBody(
         paginated,
         'reapplyImageLateAnchor: function',
-        'createWalker: function',
+        lexicon: SourceLexicon.js,
       );
       // scrollToProgressPaged 是两 shell 共有的：靠探测方法判别 shell 曾让连续误走分页分支。
       expect(body.contains('typeof this.scrollTo'), isFalse);
       expect(body.contains('scrollToProgressPaged'), isFalse);
       expect(body.contains('scrollToChapterEnd'), isFalse);
       final String cont = norm(
-        bodyBetween(
+        methodBody(
           continuous,
           '_alignLateAnchorProgress: function',
-          'firstVisibleCharOffsetByScan',
+          lexicon: SourceLexicon.js,
         ),
       );
       expect(

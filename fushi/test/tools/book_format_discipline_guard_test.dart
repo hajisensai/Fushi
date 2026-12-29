@@ -31,6 +31,8 @@ library;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_corpus.dart';
@@ -60,16 +62,6 @@ const String kSelfPath = 'test/tools/book_format_discipline_guard_test.dart';
 /// 目前为空：原有的 v51 / v53 迁移测试随最低 schema 门槛 v75 一起删除（那两级
 /// 台阶本身已删）。将来新的 format 迁移步的测试才往这里加。
 const List<String> _kFrozenHistoryValueFiles = <String>[];
-
-/// 读取并把注释换成**等长空白**后的代码文本（共享 `maskComments`）。
-///
-/// 结构断言一律走它：讲「此前是什么写法、为什么改」的注释是资产，但注释里出现
-/// `format == 'manga'` 不该算违规，反过来注释也不能冒充真声明。
-///
-/// 旧写法是「丢掉整行 `//`」，两个洞：`/* required BookFormat format */` 这类块
-/// 注释一概放行（把要求型断言骗绿），行尾注释也漏剪。掩码与原文逐字节等长，故
-/// 下面 `indexOf` + `substring` 切签名的窗口语义不变。
-String _codeOf(String path) => maskComments(File(path).readAsStringSync());
 
 /// 扫 [roots] 下所有 .dart 的非注释行，返回命中 [pattern] 的 `文件:行号`。
 ///
@@ -125,14 +117,11 @@ void main() {
   });
 
   test('落库入口收 BookFormat 而非裸 String（未知值编译期不可表达）', () {
-    final String dao = _codeOf(kDaoFile);
-    final int at = dao.indexOf('Future<void> updateEpubBookFormat(');
-    expect(at, isNonNegative, reason: '找不到 updateEpubBookFormat');
-    // 只看签名那一段。注意不能用「第一个 `{`」切——那是具名参数块的开括号，会把
-    // 整个参数表切掉、断言恒假（本守卫自己先踩过一次）。切到函数体的 `}) {`。
-    final int bodyAt = dao.indexOf('}) {', at);
-    expect(bodyAt, isNonNegative, reason: '找不到 updateEpubBookFormat 的签名结尾');
-    final String signature = dao.substring(at, bodyAt);
+    final DartSource dao = DartSource.file(kDaoFile);
+    final MethodDeclaration update =
+        dao.declaration('updateEpubBookFormat') as MethodDeclaration;
+    expect(update.returnType?.toSource(), 'Future<void>');
+    final String signature = update.parameters!.toSource();
     expect(
       signature.contains('required BookFormat format'),
       isTrue,

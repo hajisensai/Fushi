@@ -52,15 +52,6 @@ Directory _repoRoot() {
 /// 的说明里就反复出现 `FILE_MAP_WRITE` 和 `InterlockedExchange64`，剥完不该再被任何断言看见。
 String _stripComments(String source) => maskComments(source);
 
-/// 取 [source] 中从 [signature] 起到该函数结尾（列 0 的 `}`）的函数体。
-String _functionBody(String source, String signature) {
-  final int at = source.indexOf(signature);
-  expect(at, greaterThan(0), reason: '扫不到 $signature —— 判红，别让空集假绿');
-  final int end = source.indexOf('\n}', at);
-  expect(end, greaterThan(at), reason: '扫不到 $signature 的函数体结尾 —— 判红');
-  return source.substring(at, end);
-}
-
 void main() {
   final Directory root = _repoRoot();
   final String readerPath =
@@ -81,7 +72,7 @@ void main() {
     );
 
     final String reader = _stripComments(File(readerPath).readAsStringSync());
-    final String body = _functionBody(
+    final String body = methodBody(
       reader,
       'bool VoiceHookReader::SelectTextThread',
     );
@@ -101,7 +92,7 @@ void main() {
 
   test('因此：Open 打开共享内存时必须带 FILE_MAP_WRITE（去掉会 ACCESS_VIOLATION 崩溃）', () {
     final String reader = _stripComments(File(readerPath).readAsStringSync());
-    final String body = _functionBody(
+    final String body = methodBody(
       reader,
       'VoiceHookOpenResult VoiceHookReader::Open',
     );
@@ -109,11 +100,10 @@ void main() {
     // 判据落在**这两个调用各自的实参上**，不是"整个函数体里出现过 FILE_MAP_WRITE"——
     // 后者会被"一处保留、另一处改成只读"骗过，而两处任缺其一都同样让原子写落在只读页上。
     for (final String call in <String>['OpenFileMappingW', 'MapViewOfFile']) {
-      final int at = body.indexOf(call);
-      expect(at, greaterThan(0), reason: 'Open 里扫不到 $call —— 判红');
-      final int close = body.indexOf(')', at);
-      expect(close, greaterThan(at), reason: '$call 的实参列表扫不到结尾 —— 判红');
-      final String args = body.substring(at, close);
+      final String args = RegExp(
+        '\\b$call'
+        r'\s*\([^;]*\)\s*;',
+      ).allMatches(body).single.group(0)!;
       expect(
         args,
         contains('FILE_MAP_WRITE'),

@@ -148,7 +148,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/model_assets/model_asset_provisioning_guard_test.dart': 5,
   'test/models/ai_module_gate_guard_test.dart': 2,
   'test/models/download_start_generation_guard_test.dart': 2,
-  'test/native/linux_global_lookup_card_guard_static_test.dart': 1,
   'test/native/macos_global_lookup_overlay_guard_static_test.dart': 1,
   'test/ocr/manga_ocr_page_cache_discard_guard_test.dart': 1,
   'test/ocr/onnxruntime_r8_keep_guard_test.dart': 1,
@@ -206,7 +205,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/sync/interconnect_plugin_relay_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/sync/onedrive_upload_session_test.dart': 1,
-  'test/tools/app_icon_guard_test.dart': 1,
   // develop 新代码（#4830 合 develop 时带进）：读 `git push` 的 stderr，`ProcessResult.stderr`
   // 是 dynamic，判据判不了来源
   'test/tools/dist_snapshot_test.dart': 1,
@@ -241,7 +239,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/utils/net/app_native_proxy_tls_origin_test.dart': 1,
   'test/widgets/adaptive_modal_sheet_dismissible_test.dart': 1,
   'test/widgets/glass/fushi_icon_test.dart': 1,
-  'test/widgets/glass/glass_premium_own_layer_guard_test.dart': 1,
   'test/widgets/glass/sdk_platform_dispatch_ratchet_test.dart': 4,
   'test/widgets/glass/skin_branch_leak_ratchet_test.dart': 2,
   'test/widgets/raw_text_input_guard_test.dart': 1,

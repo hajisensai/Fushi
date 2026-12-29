@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-169 源码守卫：JS `paginate()` 的翻页步长必须从「当前页边界」整页步进
 /// （forward = floor(currentScroll/pitch)+1，backward = ceil(currentScroll/pitch)-1），
@@ -11,32 +12,46 @@ import '../helpers/reader_engine_sources.dart';
 /// 数值正确性由 reader_paginate_step_test.dart 的纯函数影子覆盖，这里只锁 JS 公式不回退。
 void main() {
   late String paginate;
+  late String stepBody;
+  late String pageOperations;
   final RegExp onePixelPageCoordinateNormalization = RegExp(
     r'if\s*\(\s*Math\.abs\(pageCoordinate\s*-\s*nearestPage\)\s*\*\s*pitch\s*<=\s*1\s*\)\s*\{\s*pageCoordinate\s*=\s*nearestPage;\s*\}',
   );
 
   setUpAll(() {
-    final String source = readReaderSources(
-      dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
-      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
-    );
-    paginate = _functionSource(
+    final String source = readerEngineFile('mode_paginated');
+    paginate = methodBody(
       source,
-      '  paginate: function(direction) {',
-      '\n  getFirstVisibleCharOffset:',
+      'paginate: function(direction)',
+      lexicon: SourceLexicon.js,
     );
+    stepBody = methodBody(
+      source,
+      'adjacentPageStep: function(direction)',
+      lexicon: SourceLexicon.js,
+    );
+    pageOperations = <String>[
+      paginate,
+      stepBody,
+      methodBody(
+        source,
+        'curlPreview: function(direction)',
+        lexicon: SourceLexicon.js,
+      ),
+      methodBody(source, 'curlRevert: function()', lexicon: SourceLexicon.js),
+    ].join('\n');
   });
 
   test(
     'normalizes near-integer page quotient with the existing 1px contract',
     () {
-      expect(paginate, contains('var pageCoordinate = stepScroll / pitch;'));
+      expect(stepBody, contains('var pageCoordinate = stepScroll / pitch;'));
       expect(
-        paginate,
+        stepBody,
         contains('var nearestPage = Math.round(pageCoordinate);'),
       );
       expect(
-        onePixelPageCoordinateNormalization.hasMatch(paginate),
+        onePixelPageCoordinateNormalization.hasMatch(stepBody),
         isTrue,
         reason: '条件必须严格是 1px；<=10 或 <=1.5 不得通过源码守卫',
       );
@@ -45,12 +60,12 @@ void main() {
 
   test('forward and backward consume the normalized page coordinate', () {
     final RegExpMatch? normalization = onePixelPageCoordinateNormalization
-        .firstMatch(paginate);
+        .firstMatch(stepBody);
     final int normalizationEnd = normalization?.end ?? -1;
-    final int forwardTarget = paginate.indexOf(
+    final int forwardTarget = stepBody.indexOf(
       'Math.floor(pageCoordinate) + 1',
     );
-    final int backwardTarget = paginate.indexOf(
+    final int backwardTarget = stepBody.indexOf(
       'Math.ceil(pageCoordinate) - 1',
     );
 
@@ -69,7 +84,7 @@ void main() {
 
   test('sub-pixel drift is normalized before stepping', () {
     expect(
-      paginate.contains('this.pageStepPosition(currentScroll, pitch)'),
+      stepBody.contains('this.pageStepPosition(currentScroll, pitch)'),
       isTrue,
       reason: '1px 内页边界漂移必须先归一化，避免连续 backward 误判 limit',
     );
@@ -77,12 +92,16 @@ void main() {
 
   test('no longer derives step from Math.round of (currentScroll ± pitch)', () {
     expect(
-      paginate.contains('Math.round((currentScroll + context.columnPitch)'),
+      pageOperations.contains(
+        'Math.round((currentScroll + context.columnPitch)',
+      ),
       isFalse,
       reason: '旧的 round((cur+pitch)/pitch) 会在错位时跳 2 页，必须移除',
     );
     expect(
-      paginate.contains('Math.round((currentScroll - context.columnPitch)'),
+      pageOperations.contains(
+        'Math.round((currentScroll - context.columnPitch)',
+      ),
       isFalse,
       reason: '旧的 round((cur-pitch)/pitch) backward 同样会错位，必须移除',
     );
@@ -91,7 +110,7 @@ void main() {
   group('TODO-729: single量纲下 paginate 翻不动即直接 return limit（删 settle 复核）', () {
     test('forward 翻不动时直接 return "limit"，不再走 _stepWithFreshMetrics', () {
       expect(
-        paginate.contains(
+        stepBody.contains(
               'if (targetForward <= stepScroll + 1) return null;',
             ) &&
             paginate.contains('if (!step) return "limit";'),
@@ -104,7 +123,7 @@ void main() {
 
     test('backward 翻不动时直接 return "limit"', () {
       expect(
-        paginate.contains('if (targetBack >= stepScroll - 1) return null;') &&
+        stepBody.contains('if (targetBack >= stepScroll - 1) return null;') &&
             paginate.contains('if (!step) return "limit";'),
         isTrue,
         reason: 'backward 章首应直接 return "limit"',
@@ -113,7 +132,7 @@ void main() {
 
     test('paginate 不再调用 _stepWithFreshMetrics', () {
       expect(
-        paginate.contains('_stepWithFreshMetrics'),
+        pageOperations.contains('_stepWithFreshMetrics'),
         isFalse,
         reason: '双量纲补救函数已删，paginate 不得再引用它',
       );
@@ -132,14 +151,10 @@ void main() {
     });
 
     test('getScrollContext 已收敛单量纲：无 columnPitch、maxScroll 减 pageStep', () {
-      final String source = readReaderSources(
-        dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
-        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
-      );
-      final String ctx = _functionSource(
-        source,
-        '  getScrollContext: function() {',
-        '\n  getPagePosition:',
+      final String ctx = methodBody(
+        readerEngineFile('mode_paginated'),
+        'getScrollContext: function()',
+        lexicon: SourceLexicon.js,
       );
       expect(
         ctx.contains('columnPitch'),
@@ -173,14 +188,10 @@ void main() {
     // 渲染 N 列 → 每次翻页只前进一列、相邻列与上一页重叠露出。columnCount 读不到有效数字时
     // 必须从真实几何反推 N，而不是硬塌成 1。
     test('TODO-1285 columnCount 回读失败时从几何反推 N（不塌成单列步长）', () {
-      final String source = readReaderSources(
-        dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
-        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
-      );
-      final String ctx = _functionSource(
-        source,
-        '  getScrollContext: function() {',
-        '  getPagePosition: function(',
+      final String ctx = methodBody(
+        readerEngineFile('mode_paginated'),
+        'getScrollContext: function()',
+        lexicon: SourceLexicon.js,
       );
       // 旧的灾难性塌缩兜底必须删除：columnCount='auto' 时绝不能直接 columns=1。
       expect(
@@ -254,10 +265,10 @@ void main() {
     });
 
     test('JS 半边：getScrollContext 竖排 contentBox 用 this.viewportHeight', () {
-      final String ctx = _functionSource(
-        source,
-        '  getScrollContext: function() {',
-        '\n  getPagePosition:',
+      final String ctx = methodBody(
+        readerEngineFile('mode_paginated'),
+        'getScrollContext: function()',
+        lexicon: SourceLexicon.js,
       );
       expect(
         ctx.contains('this.viewportHeight'),
@@ -315,33 +326,17 @@ void main() {
   // PR #2799 审查：卷页预览只算落点、不记翻页账。放弃图片 late-load 重锚资格属于
   // 「用户真翻了页」，只能在 paginate（普通翻页 / 卷页提交）里做；预览后回卷资格仍在。
   group('卷页预览不放弃图片 late-load 重锚资格', () {
-    late String source;
-    setUpAll(() {
-      source = readReaderSources(
-        dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
-        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
-      );
-    });
-
     test('adjacentPageStep / curlPreview 不清资格，paginate 两条落位都清', () {
-      final String step = _functionSource(
-        source,
-        '  adjacentPageStep: function(direction) {',
-        '\n  },',
-      );
+      final String step = stepBody;
       expect(step, isNot(contains('clearImageLateAnchor')));
       expect(step, contains('this._settleGeometryReanchor();'));
-      final String preview = _functionSource(
-        source,
-        '  curlPreview: function(direction) {',
-        '\n  },',
+      final String preview = methodBody(
+        readerEngineFile('mode_paginated'),
+        'curlPreview: function(direction)',
+        lexicon: SourceLexicon.js,
       );
       expect(preview, isNot(contains('clearImageLateAnchor')));
-      final String body = _functionSource(
-        source,
-        '  paginate: function(direction) {',
-        '\n  curlPreview:',
-      );
+      final String body = paginate;
       expect('this.clearImageLateAnchor();'.allMatches(body).length, 2);
       // 普通翻页：先落定待决几何重锚（adjacentPageStep）再清资格。
       expect(
@@ -351,28 +346,19 @@ void main() {
     });
 
     test('预览期间到达的迟到图片重锚延到回卷后补做', () {
-      final String reapply = _functionSource(
-        source,
-        // 行首两格缩进：core 的「不适用」mixin 里同名的单行方法缩进更深，不能先命中它。
-        '\n  reapplyImageLateAnchor: function() {',
-        '\n  },',
+      final String reapply = methodBody(
+        readerEngineFile('core'),
+        'reapplyImageLateAnchor: function()',
+        lexicon: SourceLexicon.js,
       );
       expect(reapply, contains('if (this._curl) {'));
       expect(reapply, contains('this._curlLateAnchorPending = true;'));
-      final String revert = _functionSource(
-        source,
-        '\n  curlRevert: function() {',
-        '\n  },',
+      final String revert = methodBody(
+        readerEngineFile('mode_paginated'),
+        'curlRevert: function()',
+        lexicon: SourceLexicon.js,
       );
       expect(revert, contains('this.reapplyImageLateAnchor();'));
     });
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

@@ -4,6 +4,7 @@
 // 1. 解析器与视频库折叠映射同口径（真 drift 内存库）；
 // 2. 共享入口在调用方没给合集 id 时必经解析器、侧边栏入口仍走共享入口（源码守卫——
 //    播放页依赖 media_kit，宿主测试无法实例化路由）。
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -161,30 +162,33 @@ void main() {
     String read(String rel) => compactCode(File(rel).readAsStringSync());
 
     test('调用方未给合集 id 时由共享入口解析后再推路由', () {
-      final String src = read(
+      final DartSource src = DartSource.file(
         'lib/src/pages/implementations/home_video_page.dart',
       );
-      final int start = src.indexOf('Future<void>openLocalVideoBook({');
-      expect(start, greaterThanOrEqualTo(0));
-      // 归档分支先推详情页并返回。定位播放器自己的 push，防止把详情页的
-      // mounted 检查当成异步解析合集之后的检查。
-      final int player = src.indexOf('VideoFushiPage.neutralized(', start);
-      expect(player, greaterThan(start));
-      final int push = src.lastIndexOf('Navigator.push(', player);
-      expect(push, greaterThan(start));
-      final String head = src.substring(start, push);
+      final String body = compactCode(src.bodyCode('openLocalVideoBook'));
       expect(
-        head,
-        endsWith(
+        body,
+        contains(
           'playlistCollectionId??awaitresolveVideoPlaylistCollectionId('
-          'repo:repo,bookUid:bookUid);if(!context.mounted)return;await',
+          'repo:repo,bookUid:bookUid);if(!context.mounted)return;awaitNavigator.push(',
         ),
       );
-      final int end = src.indexOf(')', player);
-      expect(end, greaterThan(player));
+      final push = callsNamed(
+        src.body('openLocalVideoBook'),
+        'push',
+      ).singleWhere((call) => callsNamed(call, 'neutralized').isNotEmpty);
+      final player = callsNamed(push, 'neutralized').singleWhere(
+        (call) => call.toSource().startsWith('VideoFushiPage.neutralized('),
+      );
       expect(
-        src.substring(player, end),
-        contains('playlistCollectionId:collectionId,'),
+        namedArgumentOf(player, 'playlistCollectionId')?.toSource(),
+        'collectionId',
+      );
+      expect(
+        body,
+        contains(
+          'if(!context.mounted)return;await' + compactCode(src.code(push)),
+        ),
       );
     });
 

@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../helpers/source_guard.dart';
 
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
@@ -40,7 +41,9 @@ void main() {
   test(
     'mdx_reader bounds both uncompressed-block copies by decompressed_size',
     () {
-      final String src = File(mdxCpp).readAsStringSync();
+      final String src = maskCommentsAndStrings(
+        File(mdxCpp).readAsStringSync(),
+      );
 
       final RegExp keyGuard = RegExp(
         r'if\s*\(\s*pos\s*\+\s*meta\.decompressed_size\s*>\s*size\s*\)\s*break;',
@@ -67,16 +70,17 @@ void main() {
   );
 
   test('mdx_reader key-block else copy is guarded before the assign', () {
-    final String src = File(mdxCpp).readAsStringSync();
+    final String src = maskCommentsAndStrings(File(mdxCpp).readAsStringSync());
     final int assignIdx = src.indexOf('block_data.assign(data + pos');
     expect(
       assignIdx,
       greaterThanOrEqualTo(0),
       reason: 'key-block raw copy must still exist',
     );
-    final int guardIdx = src
-        .substring(0, assignIdx)
-        .lastIndexOf(RegExp(r'pos\s*\+\s*meta\.decompressed_size\s*>\s*size'));
+    final int guardIdx = src.lastIndexOf(
+      RegExp(r'pos\s*\+\s*meta\.decompressed_size\s*>\s*size'),
+      assignIdx,
+    );
     expect(
       guardIdx,
       greaterThanOrEqualTo(0),
@@ -85,7 +89,7 @@ void main() {
   });
 
   test('mdx_reader record-block raw copy is guarded before the assign', () {
-    final String src = File(mdxCpp).readAsStringSync();
+    final String src = maskCommentsAndStrings(File(mdxCpp).readAsStringSync());
     // Streaming record reader: the raw (stored/runt) branch copies straight out
     // of the mapped file, so it needs the decompressed_size bound just as the
     // old all_records concatenation did.
@@ -99,13 +103,10 @@ void main() {
       greaterThanOrEqualTo(0),
       reason: 'record-block raw copy must still exist',
     );
-    final int guardIdx = src
-        .substring(0, assignIdx)
-        .lastIndexOf(
-          RegExp(
-            r'meta\.file_offset\s*\+\s*meta\.decompressed_size\s*>\s*size',
-          ),
-        );
+    final int guardIdx = src.lastIndexOf(
+      RegExp(r'meta\.file_offset\s*\+\s*meta\.decompressed_size\s*>\s*size'),
+      assignIdx,
+    );
     expect(
       guardIdx,
       greaterThanOrEqualTo(0),
@@ -118,7 +119,9 @@ void main() {
   test(
     'mdx import no longer materialises the whole decompressed record stream',
     () {
-      final String src = File(mdxCpp).readAsStringSync();
+      final String src = maskCommentsAndStrings(
+        File(mdxCpp).readAsStringSync(),
+      );
       // The eager concatenation is what made a 400 MB dictionary need >1 GB of
       // heap and got the app jetsam-killed on iOS mid-import. Streaming replaced
       // it with a sliding window; reintroducing a whole-stream buffer regresses

@@ -1,3 +1,4 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -132,9 +133,8 @@ void main() {
       expect(page, contains('prefs: _videoJumpPrefs'));
       expect(part, contains('_videoJumpPrefs.value.toolbar'));
       expect(part, contains('_videoJumpPrefs.value.progressMarks'));
-      final int merge = part.indexOf('_videoJumpToolbarListenable =>');
       expect(
-        part.substring(merge, part.indexOf(']);', merge)),
+        DartSource(part).bodyCode('_videoJumpToolbarListenable'),
         contains('_videoJumpPrefs'),
       );
       expect(theme, contains('_videoJumpProgressMarks('));
@@ -145,19 +145,11 @@ void main() {
     // 方圆角色块）就在圆胶囊里叠出第二颗按钮。按钮必须是中性档。
     test('返回 / 前进按钮是中性档，不在胶囊里再叠 tonal 色块', () {
       final String part = read('$dir/video_fushi/jump_history.part.dart');
-      String body(String signature) {
-        final int start = part.indexOf(signature);
-        expect(start, greaterThanOrEqualTo(0), reason: signature);
-        final int end = part.indexOf('\n  }\n', start);
-        return part.substring(start, end);
-      }
-
+      final DartSource history = DartSource(part);
       // 8440ef2be5 起按钮本身由 _videoJumpHistoryButtons 建（M3E 胶囊与 Apple
       // 右上玻璃胶囊共用），M3E 胶囊只负责外框：两段都要守。
-      final String buttons = body(
-        'List<({Key key, Widget button})> _videoJumpHistoryButtons(',
-      );
-      final String group = body('Widget _videoJumpHistoryTopBarGroup(');
+      final String buttons = history.bodyCode('_videoJumpHistoryButtons');
+      final String group = history.bodyCode('_videoJumpHistoryTopBarGroup');
       expect(buttons, contains('_chromeIconButton('));
       expect(group, contains('_videoJumpHistoryButtons('));
       expect(group, contains('clusterStyle: _m3eFloatingBarStyle('));

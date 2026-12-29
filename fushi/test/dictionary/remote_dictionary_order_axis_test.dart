@@ -4,6 +4,7 @@
 // C 之前跑到 D 之后。另含 App 当 host 时纯汉字词典的排除集（BUG-3573）。
 
 import 'dart:io';
+import '../helpers/dart_decl_ast.dart';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -451,13 +452,10 @@ void main() {
       final String src = File(
         'lib/src/models/dictionary_maintenance_service.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
-      String body(String signature) {
-        final int start = src.indexOf(signature);
-        expect(start, greaterThanOrEqualTo(0), reason: signature);
-        return src.substring(start, src.indexOf('\n  }\n', start));
-      }
-
-      final String single = body('Future<void> deleteDictionary(Dictionary');
+      final DartSource service = DartSource(src);
+      final String single = service.bodyCode('deleteDictionary');
+      expect(single, contains('catalogHandoverOf('));
+      expect(single, contains('_dictRepo.deleteDictionaryMeta('));
       expect(
         single.indexOf('catalogHandoverOf('),
         lessThan(single.indexOf('_dictRepo.deleteDictionaryMeta(')),
@@ -467,7 +465,9 @@ void main() {
         single.indexOf('releaseCatalogRowsOf('),
         greaterThan(single.indexOf('_dictRepo.deleteDictionaryMeta(')),
       );
-      final String all = body('Future<void> deleteDictionaries() async {');
+      final String all = service.bodyCode('deleteDictionaries');
+      expect(all, contains('catalogHandoverOf('));
+      expect(all, contains('_dictRepo.clearDictionaryMetadata()'));
       expect(
         all.indexOf('catalogHandoverOf('),
         lessThan(all.indexOf('_dictRepo.clearDictionaryMetadata()')),

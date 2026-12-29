@@ -14,6 +14,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 
 import '../../tool/sched/sched_dist_job.dart'
     show schedEntryScan, schedRepoScripts;
@@ -186,22 +187,28 @@ void main() {
       for (final RegExpMatch m in RegExp(r"'([^']+)'").allMatches(block))
         m.group(1)!,
     ];
-    String between(String text, String open, String close) {
-      final int a = text.indexOf(open);
-      expect(a, greaterThanOrEqualTo(0), reason: open);
-      return text.substring(a + open.length, text.indexOf(close, a));
+    String shellCandidates(String script) {
+      final List<String> lines = script
+          .split('\n')
+          .map((String line) => line.trim())
+          .toList();
+      final int start = lines.indexOf('chrome_candidates=(');
+      expect(start, isNonNegative);
+      final int end = lines.indexOf(')', start);
+      expect(end, greaterThan(start));
+      return lines
+          .getRange(start + 1, end)
+          .where((String line) => !line.startsWith('#'))
+          .join('\n');
     }
 
     final String sh = File('tool/dist_test/worker_slot.sh').readAsStringSync();
-    expect(
-      quoted(between(sh, 'chrome_candidates=(', ')\n')),
-      kDistChromeCandidates,
-    );
+    expect(quoted(shellCandidates(sh)), kDistChromeCandidates);
     final String mjs = File(
       '../tool/reader_pitch_headless/cdp_client.mjs',
     ).readAsStringSync();
     expect(
-      quoted(between(mjs, 'const candidates = [', ']')),
+      quoted(maskJsComments(initializerExpression(mjs, 'candidates')!)),
       kDistChromeCandidates,
     );
   });

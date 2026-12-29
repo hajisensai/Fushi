@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../helpers/dart_decl_ast.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,15 +26,14 @@ void main() {
     final String source = File(
       'lib/src/utils/components/fushi_material_components.dart',
     ).readAsStringSync();
-    final String logPanel = source.substring(
-      source.indexOf('class FushiLogPanel'),
-      source.indexOf('class FushiEditorPanel'),
-    );
-    final String editorPanel = source.substring(
-      source.indexOf('class FushiEditorPanel'),
-      source.indexOf('class FushiPopupSurface'),
-    );
-
+    final DartSource panels = DartSource(source);
+    final String logPanel = [
+      panels.typeCode('FushiLogPanel'),
+      panels.typeCode('_FushiLogPanelState'),
+      panels.typeCode('_LogSelectionScrollController'),
+      panels.typeCode('_LogSelectionScrollPosition'),
+    ].join('\n');
+    final String editorPanel = panels.typeCode('FushiEditorPanel');
     expect(logPanel, contains('tokens.type.metadata.copyWith'));
     expect(editorPanel, contains('tokens.type.listSubtitle.copyWith'));
     expect(logPanel, isNot(contains('fontSize: 12')));
