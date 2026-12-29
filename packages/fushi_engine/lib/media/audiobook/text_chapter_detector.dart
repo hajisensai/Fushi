@@ -6,9 +6,10 @@
 ///   它是标题，全书有两处以上即采用；
 /// - **只有编号 / 符号的**（`12`、`1、标题`、`一、标题`、`☆、标题`）：正文里的列表
 ///   长得一样，所以只在全书没有带计数词的标题时才看，并且编号必须基本连续、标题
-///   之间要有成章的正文（[_weakRuns]）。
+///   之间要有成章的正文（[_isChapterSequence]）。
 ///
 /// 认不出来就返回空表，由调用方按字数切——宁可没有目录，也不把正文行当成章名。
+/// 自动认错的书由用户在导入时改选写法或自己写正则（[TextChapterRule]）。
 library;
 
 import 'package:fushi_compute/fushi_compute.dart'
@@ -33,21 +34,123 @@ const int _kWeakMinMedianBody = 300;
 /// 连续多少个「章」之间没有任何正文，就算书里自带的目录页。
 const int _kContentsMinRun = 3;
 
-/// 识别 [lines] 里的章节标题，按行序返回；认不出可靠的章节结构时返回空表。
-List<TextHeading> detectTextHeadings(List<String> lines) {
-  final List<_Hit> strong = _strongHits(lines);
-  final List<_Hit> kept = _dropContentsPages(strong, lines);
-  final int structural = kept.where((_Hit h) => h.kind != _Kind.named).length;
-  if (structural >= 2) {
-    return <TextHeading>[
-      for (final _Hit h in _joinTitleLines(
-        _dropRepeatedTitles(kept, lines),
+/// 用户能选的标题写法。
+enum TextChapterFormat {
+  /// 自动识别（默认，所有不给用户选的入口都用它）。
+  automatic,
+
+  /// 带计数词：`第1章 …`、`第十二回`、`Chapter 3`。
+  counted,
+
+  /// 编号 + 标题：`1、标题`、`一、标题`。
+  numberedTitle,
+
+  /// 只有编号：`12`、`一百七十`。
+  numberOnly,
+
+  /// 符号开头：`☆、标题`。
+  symbol,
+
+  /// 用户写的正则（[TextChapterRule.pattern]）。
+  custom,
+
+  /// 不识别，按字数切。
+  none,
+}
+
+/// 一本书按哪种写法认标题。除 [TextChapterFormat.automatic] 外都是用户的明确选择，
+/// 选了就照办，不再做「像不像一本书的章」的把关。
+class TextChapterRule {
+  const TextChapterRule(this.format) : pattern = '';
+
+  const TextChapterRule.custom(this.pattern)
+    : format = TextChapterFormat.custom;
+
+  static const TextChapterRule automatic = TextChapterRule(
+    TextChapterFormat.automatic,
+  );
+
+  final TextChapterFormat format;
+
+  /// [TextChapterFormat.custom] 的正则：去掉首尾空白的一行里能匹配到就是标题。
+  final String pattern;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TextChapterRule &&
+      other.format == format &&
+      other.pattern == pattern;
+
+  @override
+  int get hashCode => Object.hash(format, pattern);
+}
+
+/// 用户正则认的标题最多多少个字符：比自动识别宽，但不让 `.*` 把整段正文当章名。
+const int kMaxCustomHeadingChars = 100;
+
+/// 文本拆成行：去 BOM、统一换行。预览与转换用同一份，行下标才对得上。
+List<String> textBookLines(String content) =>
+    (content.startsWith('\uFEFF') ? content.substring(1) : content)
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .split('\n');
+
+/// 按 [rule] 识别 [lines] 里的章节标题，按行序返回；没有就是空表。
+///
+/// 自定义正则写错时抛 [FormatException]。
+List<TextHeading> detectTextHeadings(
+  List<String> lines, {
+  TextChapterRule rule = TextChapterRule.automatic,
+}) {
+  switch (rule.format) {
+    case TextChapterFormat.none:
+      return const <TextHeading>[];
+    case TextChapterFormat.custom:
+      return _customHeadings(lines, RegExp(rule.pattern));
+    case TextChapterFormat.numberedTitle:
+      return _withNamed(_largest(_weakGroups(lines).sublist(0, 2)), lines);
+    case TextChapterFormat.numberOnly:
+      return _withNamed(_largest(_weakGroups(lines).sublist(2, 4)), lines);
+    case TextChapterFormat.symbol:
+      return _withNamed(_weakGroups(lines)[4], lines);
+    case TextChapterFormat.automatic:
+    case TextChapterFormat.counted:
+      final List<_Hit> kept = _dropContentsPages(_strongHits(lines), lines);
+      final int structural = kept
+          .where((_Hit h) => h.kind != _Kind.named)
+          .length;
+      final bool counted = rule.format == TextChapterFormat.counted;
+      if (structural >= (counted ? 1 : 2)) {
+        return <TextHeading>[
+          for (final _Hit h in _joinTitleLines(
+            _dropRepeatedTitles(kept, lines),
+            lines,
+          ))
+            h.heading,
+        ];
+      }
+      if (counted) return const <TextHeading>[];
+      return _withNamed(
+        _largest(<List<_Hit>>[
+          for (final List<_Hit> group in _weakGroups(lines))
+            if (_isChapterSequence(group, lines)) group,
+        ]),
         lines,
-      ))
-        h.heading,
-    ];
+      );
   }
-  return _weakRuns(lines);
+}
+
+List<TextHeading> _customHeadings(List<String> lines, RegExp pattern) {
+  final List<TextHeading> headings = <TextHeading>[];
+  for (int i = 0; i < lines.length; i++) {
+    if (lines[i].length > kMaxCustomHeadingChars * 4) continue;
+    final String text = lines[i].trim();
+    if (text.isEmpty || text.runes.length > kMaxCustomHeadingChars) continue;
+    if (pattern.hasMatch(text)) {
+      headings.add((line: i, title: text, level: TextHeadingLevel.chapter));
+    }
+  }
+  return headings;
 }
 
 // ── 写法 ─────────────────────────────────────────────────────────────────────
@@ -388,7 +491,8 @@ final List<RegExp> _weakForms = <RegExp>[
   RegExp(r'^[☆★✦✧]+[\s、.．]*(?=\S)'),
 ];
 
-List<TextHeading> _weakRuns(List<String> lines) {
+/// 每种写法（[_weakForms] 的下标）各自命中的行。
+List<List<_Hit>> _weakGroups(List<String> lines) {
   final List<List<_Hit>> groups = <List<_Hit>>[
     for (int i = 0; i < _weakForms.length; i++) <_Hit>[],
   ];
@@ -409,18 +513,25 @@ List<TextHeading> _weakRuns(List<String> lines) {
       break;
     }
   }
+  return groups;
+}
+
+List<_Hit> _largest(List<List<_Hit>> groups) {
   List<_Hit> best = const <_Hit>[];
   for (final List<_Hit> group in groups) {
-    if (group.length > best.length && _isChapterSequence(group, lines)) {
-      best = group;
-    }
+    if (group.length > best.length) best = group;
   }
-  if (best.isEmpty) return const <TextHeading>[];
-  // 楔子 / 后记 与编号章一起出现时照样是章。
+  return best;
+}
+
+/// 楔子 / 后记 与编号章一起出现时照样是章；没有编号章时它们自己不成目录。
+List<TextHeading> _withNamed(List<_Hit> numbered, List<String> lines) {
+  if (numbered.isEmpty) return const <TextHeading>[];
+  final Set<int> taken = <int>{for (final _Hit h in numbered) h.line};
   final List<_Hit> all = <_Hit>[
-    ...best,
+    ...numbered,
     for (final _Hit h in _strongHits(lines))
-      if (h.kind == _Kind.named && !best.any((_Hit b) => b.line == h.line)) h,
+      if (h.kind == _Kind.named && !taken.contains(h.line)) h,
   ]..sort((_Hit a, _Hit b) => a.line.compareTo(b.line));
   return <TextHeading>[for (final _Hit h in all) h.heading];
 }

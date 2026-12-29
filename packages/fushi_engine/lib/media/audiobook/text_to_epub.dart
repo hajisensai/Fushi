@@ -18,6 +18,8 @@ export 'package:fushi_engine/media/import/generated_book_language.dart'
 // 调用方都要说清怎么分章，同样跟着本库出去。
 export 'package:fushi_engine/media/audiobook/text_book_split.dart'
     show TextBookSplit, textBookSplitFor;
+export 'package:fushi_engine/media/audiobook/text_chapter_detector.dart'
+    show TextChapterFormat, TextChapterRule;
 
 /// Converts plain text files (TXT, HTML, MD, etc.) into valid EPUB 3 bytes
 /// suitable for import via [EpubImporter].
@@ -61,11 +63,13 @@ class TextToEpub {
   /// 判不出就标「未知」（见 [resolveGeneratedBookLanguage]），绝不默认日语。
   ///
   /// [split] 决定怎么分章，入库的调用方一律用 [textBookSplitFor] 取。
+  /// [chapterRule] 是用户在导入时选的标题写法，按章切时才生效。
   static Future<Uint8List> convert({
     required File file,
     required String title,
     required BookLanguageEvidence language,
     required TextBookSplit split,
+    TextChapterRule chapterRule = TextChapterRule.automatic,
     String? author,
   }) async {
     final String content = await readTextWithEncoding(file);
@@ -75,6 +79,7 @@ class TextToEpub {
       title: title,
       language: language.withSourceFileName(file.path),
       split: split,
+      chapterRule: chapterRule,
       author: author,
       extension: ext,
     );
@@ -87,6 +92,7 @@ class TextToEpub {
     required String title,
     required BookLanguageEvidence language,
     required TextBookSplit split,
+    TextChapterRule chapterRule = TextChapterRule.automatic,
     String? author,
     String extension = 'txt',
   }) => runIsolateWithRoots<Uint8List>(
@@ -95,6 +101,7 @@ class TextToEpub {
       title: title,
       language: language,
       split: split,
+      chapterRule: chapterRule,
       author: author,
       extension: extension,
     ),
@@ -113,15 +120,17 @@ class TextToEpub {
     required String title,
     required BookLanguageEvidence language,
     required TextBookSplit split,
+    TextChapterRule chapterRule = TextChapterRule.automatic,
     String? author,
     String extension = 'txt',
   }) {
     final String ext = extension.toLowerCase();
     if (ext == 'txt' && split == TextBookSplit.byChapter) {
-      final List<String> lines = _stripBom(
-        _normalizeNewlines(content),
-      ).split('\n');
-      final List<TextHeading> headings = detectTextHeadings(lines);
+      final List<String> lines = textBookLines(content);
+      final List<TextHeading> headings = detectTextHeadings(
+        lines,
+        rule: chapterRule,
+      );
       if (headings.isNotEmpty) {
         return _assembleSections(
           sections: _sectionsOf(lines, headings, bookTitle: title),
