@@ -4,4 +4,4 @@
   - `fushi/android/app/src/main/AndroidManifest.xml:428` 原有的 `EnableSurfaceControl=false`（BUG-535）本意就是关掉这条合成路径，但 3.50.3 的引擎和工具都已不读这个键。
 - **[x] ① 已修复** — `b408510bbb`。manifest 明写 `EnableHcpp=false`，显式值优先于工具按通道给的默认；删掉不起作用的旧键。
 - **[x] ② 已加自动化测试** — `fushi/test/android/manifest_surface_control_guard_test.dart`：`EnableHcpp` 必须明写 `false`，旧键不许再出现。合成结果只有真机看得见，守卫只管 manifest 契约。
-- **备注**：用非 stable 通道的本地 SDK 重编 release 包，产物 manifest 里已是 `EnableHcpp=false`（修前为 `true`）；弹窗画面尚未在真机上复看。BUG-535 那台 Android 11 设备同样没有复测。
+- **备注**：用非 stable 通道的本地 SDK 重编 release 包，产物 manifest 里已是 `EnableHcpp=false`（修前为 `true`）；真机上弹窗恢复不透明的底。BUG-535 那台 Android 11 设备同样没有复测。
