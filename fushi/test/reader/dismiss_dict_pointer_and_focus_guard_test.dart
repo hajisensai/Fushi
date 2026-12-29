@@ -71,8 +71,8 @@ void main() {
       );
     });
 
-    test('关词典语义仍在（弹窗可见才关整栈），只是搬进了通用执行体', () {
-      // 语义没丢：readerDismissDict 的分支体必须仍然「仅弹窗可见时 clearDictionaryResult」。
+    test('关词典语义仍在（弹窗可见才逐层关闭顶层），只是搬进了通用执行体', () {
+      // 语义没丢：readerDismissDict 的分支体必须仍然「仅弹窗可见时 dismissTopPopup」。
       final int c = corpus.indexOf('case ShortcutAction.readerDismissDict:');
       expect(
         c,
@@ -90,9 +90,9 @@ void main() {
         reason: '仅在弹窗可见时关，无弹窗不消费',
       );
       expect(
-        branch.contains('clearDictionaryResult()'),
+        branch.contains('dismissTopPopup()'),
         isTrue,
-        reason: '与键盘 Esc/readerDismissDict 同语义关整栈',
+        reason: '与键盘 Esc/readerDismissDict 同语义逐层关闭顶层弹窗',
       );
     });
 

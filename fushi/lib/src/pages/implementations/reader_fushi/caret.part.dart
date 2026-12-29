@@ -662,16 +662,16 @@ extension _ReaderCaret on _ReaderFushiPageState {
         return KeyEventResult.handled;
       case ShortcutAction.readerDismissDict:
         // 「只关词典、绝不退出」的专用动作（默认无键盘绑定，典型用法是绑鼠标侧键）。
-        // 无弹窗时不消费（ignored 让事件继续冒泡），**绝不退书**——退出是
-        // globalBack 的职责。
+        // 逐层关闭最上层弹窗（与视频 / 复习页一致）；无弹窗时不消费（ignored 让事件
+        // 继续冒泡），**绝不退书**——退出是 globalBack 的职责。
         if (isDictionaryShown) {
-          clearDictionaryResult();
+          dismissTopPopup();
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
       case ShortcutAction.globalBack:
         // 「返回上一级」在阅读器的阶梯（用户拍板：Esc 一键包办）：
-        //   ① 词典弹窗可见 → 只关弹窗，留在书里；
+        //   ① 词典弹窗可见 → 逐层关闭最上层弹窗，留在书里；
         //   ② 否则退出书籍 —— 必须走 maybePop 触发 PopScope→onWillPop 闸门
         //      （flush 阅读位置 / closeMedia / 关书自动同步，BUG-782 同径），与底栏
         //      退出按钮同一条路。
@@ -686,7 +686,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
           visualizerShown: _lyrics.visualizerShown,
         )) {
           case ReaderBackStep.closeDictionary:
-            clearDictionaryResult();
+            dismissTopPopup();
           case ReaderBackStep.closeVisualizer:
             _closeLyricsVisualizer();
           case ReaderBackStep.exitBook:

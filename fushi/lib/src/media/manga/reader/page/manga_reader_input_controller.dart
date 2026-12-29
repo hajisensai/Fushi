@@ -68,8 +68,11 @@ abstract interface class MangaReaderInputHost {
 
   bool get inputHostDictionaryShown;
 
-  /// 关掉查词弹窗栈（[BaseSourcePageState.clearDictionaryResult]）。
+  /// 关掉整条查词弹窗栈（[BaseSourcePageState.clearDictionaryResult]，翻页 / 退出逐格读用）。
   void inputHostClearDictionary();
+
+  /// 逐层关闭最上层查词弹窗（[BaseSourcePageState.dismissTopPopup]，Esc / 关词典快捷键用）。
+  void inputHostDismissTopDictionary();
 
   /// 朗读 / 漫画有声在场（裸空格 / 左右键改作播放控制的判据）。
   bool get inputHostReadAloudActive;
@@ -653,7 +656,7 @@ final class MangaReaderInputController {
     }
     if (action == MangaReaderInputAction.dismissDictionary) {
       _dictionaryTurnDismissTimer?.cancel();
-      _host.inputHostClearDictionary();
+      _host.inputHostDismissTopDictionary();
       return;
     }
     if (action == MangaReaderInputAction.backOrExit) {

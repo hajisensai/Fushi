@@ -526,14 +526,14 @@ class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser>
     if (!action.channels.contains(ShortcutChannel.mouse) || !_mouseCapturable) {
       return;
     }
-    final int? button = _domButtonFromPointerButtons(event.buttons);
-    if (button == null) return;
-    final Set<int>? allowed = action.allowedMouseButtons;
-    if (allowed != null && !allowed.contains(button)) {
-      _warn(action, t.shortcut_mouse_button_not_supported);
-      return;
-    }
-    _captured(MouseBinding(button));
+    _captureMouseButton(event, (int button) {
+      final Set<int>? allowed = action.allowedMouseButtons;
+      if (allowed != null && !allowed.contains(button)) {
+        _warn(action, t.shortcut_mouse_button_not_supported);
+        return;
+      }
+      _captured(MouseBinding(button));
+    });
   }
 
   void _onRecordPointerSignal(PointerSignalEvent event) {
@@ -1368,10 +1368,9 @@ class _KeySearchCapture extends StatelessWidget {
         autofocus: true,
         onKeyEvent: onKeyEvent,
         child: Listener(
-          onPointerDown: (PointerDownEvent event) {
-            final int? button = _domButtonFromPointerButtons(event.buttons);
-            if (button != null) onMouseButton(button);
-          },
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (PointerDownEvent event) =>
+              _captureMouseButton(event, onMouseButton),
           child: _CaptureSurface(
             prompt: t.shortcut_search_by_key_prompt,
             onCancel: onCancel,

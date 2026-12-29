@@ -401,7 +401,7 @@ void main() {
         isFalse,
         reason: '「只关词典」动作绝不退书——退出是 globalBack 的职责',
       );
-      expect(slice.contains('clearDictionaryResult'), isTrue);
+      expect(slice.contains('dismissTopPopup'), isTrue);
       expect(
         slice.contains('KeyEventResult.ignored'),
         isTrue,
@@ -416,7 +416,7 @@ void main() {
         isTrue,
         reason: '第一级：词典弹窗可见时只关弹窗，留在书里',
       );
-      expect(slice.contains('clearDictionaryResult'), isTrue);
+      expect(slice.contains('dismissTopPopup'), isTrue);
       // 第二级（用户裁定「Esc 也可以退出全屏」）：窗口全屏中先退全屏、留在书里。退书
       // 这一级随之搬进同一个 helper，所以 BUG-782 那条不变式（退书必须经 maybePop、
       // 不得裸 pop）跟着挪到下面对 helper 的断言上——**钉的位置变了，强度没放宽**：

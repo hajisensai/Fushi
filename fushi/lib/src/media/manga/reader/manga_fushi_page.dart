@@ -1794,6 +1794,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   void inputHostClearDictionary() => clearDictionaryResult();
 
   @override
+  void inputHostDismissTopDictionary() => dismissTopPopup();
+
+  @override
   bool get inputHostReadAloudActive => _readAloud.active;
 
   @override
