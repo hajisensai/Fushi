@@ -2,13 +2,13 @@
 // was silently skipped on the project's primary platform (Android) and on CI.
 // The dialog-frame layout test is platform-independent, so it now runs
 // everywhere; only the Windows file-filter test stays gated via `testOn`.
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:file_picker/src/file_picker.dart';
 import 'package:file_picker/src/windows/file_picker_windows.dart';
 import 'package:fushi/src/media/audiobook/book_import_dialog.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   Widget buildApp(Widget child) {
@@ -81,56 +81,42 @@ void main() {
     () {
       // 字幕书导入的实现已抽到引擎（发现页自动入库与对话框共用一份）：对话框
       // 必须委托给它，守卫随实现一起看引擎那份。
-      final String dialog = File(
-        'lib/src/media/audiobook/book_import_dialog.dart',
-      ).readAsStringSync();
-      final int dialogStart = dialog.indexOf(
-        'Future<StandaloneSubtitleBookImport> _importSubtitleBook(',
-      );
       expect(
-        dialogStart,
-        isNonNegative,
-        reason: '_importSubtitleBook must exist in book_import_dialog.dart',
-      );
-      expect(
-        dialog.substring(dialogStart),
+        DartSource.file(
+          'lib/src/media/audiobook/book_import_dialog.dart',
+        ).bodyCode('_importSubtitleBook'),
         contains('importStandaloneSubtitleBook('),
         reason:
             'the dialog must delegate to the shared engine primitive, '
             'not grow a second copy that the guard below does not see',
       );
 
-      final String source = File(
-        '../packages/fushi_engine/lib/media/audiobook/'
-        'standalone_subtitle_book.dart',
-      ).readAsStringSync();
-
-      final int start = source.indexOf(
-        'Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook(',
+      final DartSource engine = DartSource.file(
+        '../packages/fushi_engine/lib/media/audiobook/standalone_subtitle_book.dart',
+      );
+      final FunctionBody importBody = engine.body(
+        'importStandaloneSubtitleBook',
+      );
+      final Statement log = singleStatement(
+        importBody,
+        "engineLog.log('importStandaloneSubtitleBook.epubImport', e, stack);",
+      );
+      final CatchClause handler = log.thisOrAncestorOfType<CatchClause>()!;
+      expect(
+        handler.end,
+        lessThan(
+          singleStatement(
+            importBody,
+            'report(0.7, StandaloneSubtitleBookStep.persisting);',
+          ).offset,
+        ),
       );
       expect(
-        start,
-        isNonNegative,
-        reason: 'importStandaloneSubtitleBook must exist in the engine',
-      );
-      // Inspect only the EPUB import try/catch region.
-      final int regionEnd = source.indexOf('report(0.7', start);
-      expect(regionEnd, greaterThan(start));
-      final String region = source.substring(start, regionEnd);
-
-      // The catch that logs the EPUB import failure must rethrow.
-      final int logIdx = region.indexOf(
-        "engineLog.log('importStandaloneSubtitleBook.epubImport'",
-      );
-      expect(
-        logIdx,
-        isNonNegative,
-        reason: 'the bad-EPUB catch must still log for diagnostics',
-      );
-      final String afterLog = region.substring(logIdx);
-      expect(
-        afterLog,
-        contains('rethrow;'),
+        statementsAfter(log).any(
+          (Statement s) =>
+              s is ExpressionStatement && s.expression is RethrowExpression,
+        ),
+        isTrue,
         reason:
             'a bad EPUB must abort the import (rethrow), not fall through to '
             'save an orphan SrtBook shell row with an empty bookKey (BUG-439).',

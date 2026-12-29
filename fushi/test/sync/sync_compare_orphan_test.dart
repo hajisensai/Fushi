@@ -11,6 +11,8 @@ import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
 /// One remote book folder. [hasEpub] toggles whether the folder carries a
@@ -221,13 +223,9 @@ void main() {
       // _copyWithoutAudio rebuilds the entry after a remote-audiobook delete;
       // dropping remoteHasContent would reset it to the default `true` and
       // re-expose the phantom download on a content-less orphan.
-      final src = File(
+      final String body = DartSource.file(
         'lib/src/sync/sync_compare_dialog.dart',
-      ).readAsStringSync();
-      final int start = src.indexOf('_copyWithoutAudio(SyncCompareEntry e)');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = src.indexOf(');', start);
-      final String body = src.substring(start, end);
+      ).bodyCode('_copyWithoutAudio');
       expect(
         body.contains('remoteHasContent: e.remoteHasContent'),
         isTrue,

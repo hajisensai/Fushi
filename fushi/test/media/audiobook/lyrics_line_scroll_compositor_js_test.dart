@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:html/parser.dart' as html;
+import '../../helpers/source_guard.dart';
 
 /// 歌词行切换滚动走合成器（用户 2026-11-04「歌词推动的时候总感觉帧率不够高」）。
 ///
@@ -53,14 +55,6 @@ String _doc({required bool vertical}) => LyricsModeHtml.generate(
   vertical: vertical,
   theme: _theme,
 );
-
-String _between(String doc, String start, String end) {
-  final int from = doc.indexOf(start);
-  if (from < 0) throw StateError('生成文档里找不到 $start');
-  final int to = doc.indexOf(end, from);
-  if (to < 0) throw StateError('生成文档里找不到 $end');
-  return doc.substring(from, to + end.length);
-}
 
 Future<void> _runJs(String code) async {
   final Directory dir = Directory.systemTemp.createTempSync('lyrics-scroll-');
@@ -117,11 +111,24 @@ function axisValue(frame) {
 
 void main() {
   for (final bool vertical in <bool>[false, true]) {
-    final String doc = _doc(vertical: vertical);
-    final String js = _between(
-      doc,
-      'function _lyricsScrollByAxisMeasured(d) {',
-      '\n  _lyShiftStart(cur.x + moved, cur.v);\n}',
+    final String script = html
+        .parse(_doc(vertical: vertical))
+        .querySelectorAll('script')
+        .map((e) => e.text)
+        .join('\n');
+    final String js = balancedBlockFrom(
+      script,
+      anchorIndex(
+        script,
+        'function _lyricsScrollByAxisMeasured(',
+        lexicon: SourceLexicon.js,
+      ),
+      openSearchFrom: anchorIndex(
+        script,
+        'function scrollToCenter(',
+        lexicon: SourceLexicon.js,
+      ),
+      lexicon: SourceLexicon.js,
     );
     final String axis = vertical ? '竖排' : '横排';
 
@@ -242,10 +249,10 @@ console.log('LYRICS_SCROLL_OK');
 
   test('旧的逐帧滚动积分已删除', () {
     final String doc = _doc(vertical: false);
-    final String center = _between(
-      doc,
+    final String center = methodBody(
+      html.parse(doc).querySelectorAll('script').map((e) => e.text).join('\n'),
       'function scrollToCenter(',
-      '\n  _lyShiftStart(cur.x + moved, cur.v);\n}',
+      lexicon: SourceLexicon.js,
     );
     expect(center, isNot(contains('requestAnimationFrame')));
     expect(doc, isNot(contains('_animId')));

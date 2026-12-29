@@ -207,7 +207,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/sync/interconnect_package_download_resume_test.dart': 1,
   // 同对象写入方法的实参算来源后判不了（#4830，判据收紧后重定基线）
   'test/sync/interconnect_plugin_relay_test.dart': 1,
-  'test/sync/manga_ocr_output_atomic_readers_guard_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/sync/onedrive_upload_session_test.dart': 1,
   'test/tools/app_icon_guard_test.dart': 1,

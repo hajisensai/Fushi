@@ -1,8 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// TODO-1005 / BUG-472 守卫：有声书片段导出「失败但无任何错误日志」。
 ///
@@ -12,17 +11,11 @@ import 'package:fushi_audio/fushi_audio.dart';
 /// 区间」在纯函数 classify 层就被归类成 unsupportedRange（明确用户文案 + 完整日志），
 /// 不会漏到 M2 ffmpeg 的静默 return null。
 void main() {
-  String libFile(String relative) =>
-      File(relative).readAsStringSync().replaceAll('\r\n', '\n');
-
   group('export-clip silent failure exits all log to ErrorLogService', () {
-    late String audiobookPart;
-
-    setUpAll(() {
-      audiobookPart = libFile(
-        'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
-      );
-    });
+    final DartSource part = DartSource.file(
+      'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+    );
+    final String audiobookPart = part.code(part.unit);
 
     test('emptySelection branch records an ErrorLogService entry', () {
       expect(
@@ -112,47 +105,6 @@ void main() {
     // / *_no_selection toast）数 ≤ 同体内 ErrorLogService.instance.log 调用数，从而
     // 钉住「每个静默失败 return 都伴随一条日志」。
 
-    // [signature] 应是函数名 + 起始 '('（如 `_runAudiobookClipPipeline(`）。先按圆括号
-    // 配平跳过整个参数列表（命名参数列表自带 `{...}`，不能当函数体大括号），再从参数
-    // 列表后的第一个 '{' 起按大括号配平截出函数体。
-    String fnBody(String src, String signature) {
-      final int start = src.indexOf(signature);
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: '函数 $signature 必须存在（结构守卫锚点）。',
-      );
-      // 跳过参数列表：从签名末尾的 '(' 起配平圆括号。
-      int i = start + signature.length - 1; // 指向起始 '('
-      expect(src[i], '(', reason: 'signature 必须以 "(" 结尾。');
-      int paren = 0;
-      for (; i < src.length; i++) {
-        final String ch = src[i];
-        if (ch == '(') paren++;
-        if (ch == ')') {
-          paren--;
-          if (paren == 0) break;
-        }
-      }
-      // 参数列表已闭合，定位函数体起始 '{'。
-      final int bodyStart = src.indexOf('{', i);
-      expect(
-        bodyStart,
-        greaterThanOrEqualTo(0),
-        reason: '函数 $signature 参数列表后必须有函数体 "{"。',
-      );
-      int depth = 0;
-      for (i = bodyStart; i < src.length; i++) {
-        final String ch = src[i];
-        if (ch == '{') depth++;
-        if (ch == '}') {
-          depth--;
-          if (depth == 0) return src.substring(bodyStart, i + 1);
-        }
-      }
-      fail('函数 $signature 大括号不配平，无法截出函数体。');
-    }
-
     int countFailureToasts(String body) =>
         't.audiobook_export_clip_failed'.allMatches(body).length +
         't.audiobook_export_clip_unsupported_range'.allMatches(body).length +
@@ -167,10 +119,7 @@ void main() {
     int countErrorLogs(String body) => errorLogRe.allMatches(body).length;
 
     test('每个失败出口都伴随一条 ErrorLogService.log（_runAudiobookClipPipeline）', () {
-      final String body = fnBody(
-        audiobookPart,
-        'Future<void> _runAudiobookClipPipeline(',
-      );
+      final String body = part.bodyCode('_runAudiobookClipPipeline');
       final int failures = countFailureToasts(body);
       final int logs = countErrorLogs(body);
       expect(failures, greaterThan(0), reason: '管线内应至少有一个失败出口（守卫自检，防截错函数体）。');
@@ -184,7 +133,7 @@ void main() {
     });
 
     test('每个失败出口都伴随一条 ErrorLogService.log（_exportAudiobookClip）', () {
-      final String body = fnBody(audiobookPart, 'void _exportAudiobookClip(');
+      final String body = part.bodyCode('_exportAudiobookClip');
       final int failures = countFailureToasts(body);
       final int logs = countErrorLogs(body);
       expect(failures, greaterThan(0), reason: 'dispatcher 内应至少有一个失败出口（守卫自检）。');
@@ -203,9 +152,10 @@ void main() {
     test(
       'extractAudioSegmentViaFfmpeg early returns report via shared helper',
       () {
-        final String clipper = libFile(
+        final DartSource engine = DartSource.file(
           '../packages/fushi_engine/lib/utils/misc/desktop_audio_clipper.dart',
         );
+        final String clipper = engine.code(engine.unit);
         // The two pre-ffmpeg early returns (non-positive range / missing input)
         // must go through _reportFfmpegEarlyReturn, which both logs to
         // ErrorLogService and forwards onFailure.
@@ -222,21 +172,7 @@ void main() {
 
         // Scope the no-silent-return assertions to the audio function body only
         // (the GIF/cover functions keep their own silent returns — out of scope).
-        final int start = clipper.indexOf(
-          'Future<String?> extractAudioSegmentViaFfmpeg({',
-        );
-        expect(
-          start,
-          greaterThanOrEqualTo(0),
-          reason: 'extractAudioSegmentViaFfmpeg must still exist.',
-        );
-        final int nextFn = clipper.indexOf(
-          'Future<String?> extract',
-          start + 1,
-        );
-        final String body = nextFn > start
-            ? clipper.substring(start, nextFn)
-            : clipper.substring(start);
+        final String body = engine.bodyCode('extractAudioSegmentViaFfmpeg');
         expect(
           body.contains('if (endMs <= startMs) return null;'),
           isFalse,

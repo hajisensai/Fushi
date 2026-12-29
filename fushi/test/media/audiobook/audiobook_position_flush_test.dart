@@ -7,7 +7,8 @@ import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/dart_decl_ast.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import '../../helpers/best_known_position.dart';
 
 /// BUG-032：歌词模式播放中进程被杀，音频进度归零。
@@ -332,20 +333,11 @@ void main() {
   test(
     'stop path must never await the play activation chain (deadlock guard)',
     () {
-      final String source = File(
-        '${Directory.current.path}/lib/src/media/audiobook/'
-        'audiobook_controller.dart',
-      ).readAsStringSync();
-      final int start = source.indexOf(
-        'Future<void> _stopPlaybackOnce() async {',
+      final DartSource src = DartSource.file(
+        'lib/src/media/audiobook/audiobook_controller.dart',
       );
-      final int end = source.indexOf('bool get debugMainPlayerPlaying', start);
-      expect(start, greaterThanOrEqualTo(0));
-      expect(end, greaterThan(start));
-      // 用词法遮蔽而非手写剥行：test/tools/source_guard_adoption_test.dart 明令禁止
-      // startsWith 那种形态（不认块注释、串与模板串）。要断言的是**可执行代码**，
-      // 而解释这条禁令的注释里必然会写出 await _playActivationTail 本身。
-      final String body = maskComments(source.substring(start, end));
+      final FunctionBody stop = src.body('_stopPlaybackOnce');
+      final String body = src.code(stop);
 
       expect(
         body,
@@ -356,18 +348,28 @@ void main() {
             '解开它的 _player.stop() 形成循环等待 → 退出后音频永不停止且无法手动关闭。',
       );
 
-      final int mainStopAt = body.indexOf('_player.stop()');
-      expect(mainStopAt, greaterThanOrEqualTo(0));
+      final int mainStopAt = callsNamed(stop, 'stop')
+          .firstWhere(
+            (Expression e) => sameCode(e.toSource(), '_player.stop()'),
+          )
+          .offset;
       expect(
-        body.substring(mainStopAt),
-        isNot(contains('_maybeSavePosition(force: true)')),
+        callsNamed(stop, '_maybeSavePosition').any(
+          (Expression e) =>
+              e.offset >= mainStopAt &&
+              sameCode(e.toSource(), '_maybeSavePosition(force: true)'),
+        ),
+        isFalse,
         reason: '释放后不得再用归零位置覆盖刚写穿的值',
       );
       // 位置必须在 stop 之前**同步**采样（BUG-1240 的真不变式），此后不再采样。
       // BUG-2330 起采的是 globalPosition（全书毫秒 = 前序文件时长和 + 最佳已知位置，
       // 同步 getter），多文件书才不会把文件内毫秒当全书位置存。
-      final int sampleAt = body.indexOf('globalPosition.sinkMs');
-      expect(sampleAt, greaterThanOrEqualTo(0), reason: '必须显式采样 stop 前的位置');
+      final int sampleAt = nodesOf<Expression>(stop)
+          .firstWhere(
+            (Expression e) => sameCode(e.toSource(), 'globalPosition.sinkMs'),
+          )
+          .offset;
       expect(
         sampleAt,
         lessThan(mainStopAt),

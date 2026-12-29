@@ -10,6 +10,8 @@ import '../../pages/reader_fushi_page_source_corpus.dart';
 import '../../helpers/audiobook_launch.dart';
 import '../../helpers/memory_prefs.dart';
 import '../../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-3430（取代 BUG-2390 的「开书时音频位置为主」，对齐 Hoshi）：普通开书时阅读
 /// 存档是恢复主位置；音频 cue 只在没有阅读存档时定起点，有声书位置改由首次按播放
@@ -122,20 +124,26 @@ void main() {
   });
 
   group('reader open-position arbitration (source guard)', () {
-    late String source;
-
-    setUpAll(() {
-      source = readReaderPageSource();
-    });
+    final DartSource reader = DartSource.files(readerFushiPageFiles());
+    final String source = readReaderPageSource();
+    final FunctionBody init = reader.body('_initBookInner');
+    final IfStatement restore = nodesOf<IfStatement>(init).singleWhere(
+      (IfStatement s) =>
+          normalizeCode(s.expression.toSource()).startsWith('bm!=null&&'),
+    );
 
     test(
       'normal open restores the reader save; audio cue only without one',
       () {
-        final int lookup = source.indexOf("'[ReaderFushi] restore lookup: ");
-        final int end = source.indexOf("_openTrace.mark('position')", lookup);
-        expect(lookup, isNonNegative);
-        expect(end, greaterThan(lookup));
-        final String block = source.substring(lookup, end);
+        final Statement fallback = restore.elseStatement!;
+        final String block = reader.code(fallback);
+        expect(block, contains('[ReaderFushi] restore lookup: '));
+        expect(
+          restore.end,
+          lessThan(
+            singleStatement(init, "_openTrace.mark('position');").offset,
+          ),
+        );
         expect(
           block,
           isNot(contains('audiobookResumeWinsOverReader(')),
@@ -144,25 +152,31 @@ void main() {
         );
         expect(block, isNot(contains('audioPositionAtFuture')));
         // 音频槽失败不能把整本书开失败：await 必须在 try 里。
-        final int awaitSlot = block.indexOf('await audioSlotFuture;');
-        final int tryIdx = block.lastIndexOf('try {', awaitSlot);
-        expect(awaitSlot, isNonNegative);
+        final Statement awaitSlot = singleStatement(
+          fallback,
+          'await audioSlotFuture;',
+        );
         expect(
-          tryIdx,
-          isNonNegative,
+          nodesOf<TryStatement>(fallback).any(
+            (TryStatement t) =>
+                t.catchClauses.isNotEmpty &&
+                t.body.offset < awaitSlot.offset &&
+                t.body.end > awaitSlot.end,
+          ),
+          isTrue,
           reason: 'audio slot failure must still open the book',
         );
-        final int restoreSaved = block.indexOf('if (saved != null) {');
-        final int restoreAudio = block.indexOf(
+        final int restoreSaved = nodesOf<IfStatement>(fallback)
+            .singleWhere(
+              (IfStatement s) =>
+                  sameCode(s.expression.toSource(), 'saved != null'),
+            )
+            .offset;
+        final int restoreAudio = singleStatement(
+          fallback,
           'restored = await _restoreFromCurrentAudioCue();',
-        );
-        expect(restoreSaved, isNonNegative);
-        expect(
-          restoreAudio,
-          isNonNegative,
-          reason: 'the audio cue is only the fallback when there is no save',
-        );
-        expect(awaitSlot, lessThan(restoreSaved));
+        ).offset;
+        expect(awaitSlot.end, lessThan(restoreSaved));
         expect(
           restoreSaved,
           lessThan(restoreAudio),
@@ -192,9 +206,7 @@ void main() {
 
     test('every open-resume branch writes the anchor set through the single '
         '_setOpenResumePoint entry (a stale charOffset can never leak)', () {
-      final int start = source.indexOf('void _setOpenResumePoint({');
-      expect(start, isNonNegative);
-      final String body = source.substring(start, start + 900);
+      final String body = reader.bodyCode('_setOpenResumePoint');
       // 章号 / 恢复目标 / 可信位置由阅读位置机一次写齐（ResumePointChosen；行为测在
       // fushi_engine reading_position_machine_test.dart「起点一次写齐」），这里钉
       // 写入口把四项都交过去。
@@ -209,14 +221,19 @@ void main() {
       }
       expect('ResumePointChosen('.allMatches(source).length, 1);
       // 起点字段只允许从这一处写：书签 / 存档 / 三条 cue 反查路径都走它。
-      final int restoreStart = source.indexOf(
+      final Statement bookmark = singleStatement(
+        init,
         'final Bookmark? bm = widget.initialBookmarkJump;',
       );
-      final int restoreEnd = source.indexOf(
-        "_openTrace.mark('position')",
-        restoreStart,
+      final Statement position = singleStatement(
+        init,
+        "_openTrace.mark('position');",
       );
-      final String restoreBlock = source.substring(restoreStart, restoreEnd);
+      expect(bookmark.end, lessThan(restore.offset));
+      final String restoreBlock = statementsAfter(bookmark)
+          .takeWhile((Statement s) => s.offset < position.offset)
+          .map(reader.code)
+          .join('\n');
       expect(
         restoreBlock,
         isNot(contains('_dispatchPosition(')),

@@ -6,11 +6,13 @@ import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'manga_script.dart';
+
 /// 反馈 EjyFnomM6w（墨水屏 Mobiscribe Wave）：漫画阅读器放大态的三项设置——
 /// 放大时拖过边缘翻页可关、缩小下限可设为「适应页高」、快速缩回手势（双击 /
 /// 双指轻点）缩回「适应页高 / 页宽」。
 ///
-/// 跑的是生成文档里**真实的**脚本片段（按注释锚点截取），DOM / 视口用最小桩代替。
+/// 跑的是生成文档里**真实的**脚本片段（按完整 JS 语句提取），DOM / 视口用最小桩代替。
 void main() {
   String documentFor(MangaReaderPreferences prefs) => mangaWindowDocument(
     const <MokuroImage>[
@@ -26,14 +28,6 @@ void main() {
     inlineSelectionJs: '',
     readerPreferences: prefs,
   );
-
-  String section(String document, String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
 
   Future<void> runJs(String code) async {
     final Directory dir = Directory.systemTemp.createTempSync('manga-zoom-');
@@ -52,24 +46,11 @@ void main() {
   group('放大时拖过边缘翻页', () {
     String harness(MangaReaderPreferences prefs, String body) {
       final String document = documentFor(prefs);
-      final String pan = section(
-        document,
-        '  function _clampPan(){',
-        '  // 方向键平移',
-      );
-      final String start = section(
-        document,
-        '  var sx = 0, sy = 0, st = 0, spx = 0, has = false;',
-        '  // ── 触屏双指捏合缩放 ──',
-      );
-      // 抽到手势监听器注册块为止（`_end` 之后第一条 document 级监听器，不限事件
-      // 类型）：中间是本节共用的阈值 / 长按 / 落点 helper；监听器本身不抽，node
-      // 桩没有 DOM 事件。
-      final String end = section(
-        document,
-        '  function _end(x, y){',
-        '\n  document.addEventListener(',
-      );
+      final MangaScript js = MangaScript(document);
+      final String pan = js.pan;
+      final String start = js.swipe;
+      // 注入松手判定和共用阈值、落点函数，Node 桩不注册 DOM 监听器。
+      final String end = js.release;
       return '''
 const assert=require('node:assert/strict');
 let ZOOM=1, PAN_X=0, PAN_Y=0, PAN_WIDE=true, IS_WEBTOON=false, IS_RTL=true;
@@ -153,26 +134,11 @@ assert.deepEqual(turns,['next','prev']);
       double zoomMin = 0.5,
     }) {
       final String document = documentFor(prefs);
-      final String vars = section(
-        document,
-        '  var ZOOM_OUT_LIMIT',
-        '  // 灵敏度倍率',
-      );
-      final String zoom = section(
-        document,
-        '  function _clampZoom(z){',
-        '  // 捏合结束吸附',
-      );
-      final String pan = section(
-        document,
-        '  function _clampPan(){',
-        '  function _panBy(',
-      );
-      final String twoTap = section(
-        document,
-        '  var TWO_TAP_MS',
-        '  // 捏合结束后要吞掉配对的松手事件',
-      );
+      final MangaScript js = MangaScript(document);
+      final String vars = js.zoomOptions;
+      final String zoom = js.statements('_clampZoom', '_quickZoom');
+      final String pan = js.statements('_clampPan');
+      final String twoTap = js.statements('TWO_TAP_MS', '_isTwoFingerTap');
       return '''
 const assert=require('node:assert/strict');
 const window={innerWidth:412,innerHeight:860};
@@ -340,11 +306,9 @@ assert.equal(_isTwoFingerTap({...tap,zoom:1.5}), false, '倍率被捏动了');
       final String document = documentFor(
         const MangaReaderPreferences(quickZoomGesture: 'two_finger_tap'),
       );
-      final String release = section(
+      final String release = MangaScript(
         document,
-        '          var lastPinch = pinch;',
-        '        } else {',
-      );
+      ).branch('Object.keys(touchPts).length < 2');
       expect(release, contains('_isTwoFingerTap(lastPinch)'));
       expect(release, contains('_quickZoom();'));
     });

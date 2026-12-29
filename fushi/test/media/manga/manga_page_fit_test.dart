@@ -11,6 +11,8 @@ import 'package:fushi_compute/fushi_compute.dart' show FfcResampleFilter;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import '../../helpers/real_until.dart';
 
+import 'manga_script.dart';
+
 /// BUG-4704：4K 页图卷打开后内存暴涨闪退。页图按显示尺寸降采样后再交给 WebView：
 /// 拦截器侧的尺寸规划 / 串行转码 / LRU（[MangaPageFitter]），文档侧按排版宽度挂
 /// `fit=` 的 src（生成文档里**真实的** `_refitPage`，node 跑）。
@@ -707,11 +709,7 @@ void main() {
     });
 
     Future<void> runHarness(String document, String harness) async {
-      final int from = document.indexOf('  var FIT_IMAGES = ');
-      final int to = document.indexOf('  function _layoutSource(page){');
-      expect(from, greaterThan(0));
-      expect(to, greaterThan(from));
-      final String section = document.substring(from, to);
+      final String section = MangaScript(document).fit;
       final String script = harness.replaceFirst('/*SECTION*/', section);
       final Directory dir = Directory.systemTemp.createTempSync('manga-fit-');
       try {
@@ -762,11 +760,7 @@ void main() {
 
     test('_refitPage asks for layout width x dpr x zoom tier', () async {
       final String document = doc(fit: true);
-      final int from = document.indexOf('  var FIT_IMAGES = ');
-      final int to = document.indexOf('  function _layoutSource(page){');
-      expect(from, greaterThan(0));
-      expect(to, greaterThan(from));
-      final String section = document.substring(from, to);
+      final String section = MangaScript(document).fit;
       final String script = _harness.replaceFirst('/*SECTION*/', section);
       final Directory dir = Directory.systemTemp.createTempSync('manga-fit-');
       try {
@@ -791,11 +785,7 @@ void main() {
         // 双击放大 / 缩回落定后换 `fit=` 档：直接改在屏 async 图的 src，新图到货那一帧
         // 还没解码，整页露底色黑闪。必须先离屏 decode() 再换，换上去的那张同步解码。
         final String document = doc(fit: true);
-        final int from = document.indexOf('  var FIT_IMAGES = ');
-        final int to = document.indexOf('  function _layoutSource(page){');
-        expect(from, greaterThan(0));
-        expect(to, greaterThan(from));
-        final String section = document.substring(from, to);
+        final String section = MangaScript(document).fit;
         final String script = _swapHarness.replaceFirst('/*SECTION*/', section);
         final Directory dir = Directory.systemTemp.createTempSync('manga-fit-');
         try {
@@ -930,11 +920,9 @@ void main() {
     /// 跑排版段（FIT 常量 … 首排版 + resize 监听），比 [runHarness] 多带 `_layoutSource`、
     /// `_layoutSourceBox`、`_inspectSource` 与开卷首排版。
     Future<void> runLayoutHarness(String document, String harness) async {
-      final int from = document.indexOf('  var FIT_IMAGES = ');
-      final int to = document.indexOf('  function _recenterPan(){');
-      expect(from, greaterThan(0));
-      expect(to, greaterThan(from));
-      final String section = document.substring(from, to);
+      final String section = MangaScript(
+        document,
+      ).statements('FIT_IMAGES', "window.addEventListener('resize'");
       final String script = harness.replaceFirst('/*SECTION*/', section);
       final Directory dir = Directory.systemTemp.createTempSync('manga-fit-');
       try {
