@@ -1,3 +1,4 @@
+import '../../helpers/source_guard.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -34,11 +35,11 @@ void main() {
     ).readAsStringSync();
 
     test('snapshot() 上报音量 / 静音 / 缓冲（原生播放器控件的真相源）', () {
-      final int start = glue.indexOf('function snapshot()');
-      final int end = glue.indexOf('function same(', start);
-      expect(start, greaterThanOrEqualTo(0));
-      expect(end, greaterThan(start));
-      final String body = glue.substring(start, end);
+      final String body = methodBody(
+        glue,
+        'function snapshot()',
+        lexicon: SourceLexicon.js,
+      );
       for (final String field in <String>['vol:', 'muted:', 'buf:']) {
         expect(body.contains(field), isTrue, reason: 'snapshot 缺 $field');
       }

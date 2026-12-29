@@ -1,3 +1,4 @@
+import '../../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -86,16 +87,10 @@ void main() {
     // 所以 1:1 的落点从「CopyResource 整张拷」换成「CopySubresourceRegion 拷进
     // 左上角」。这里钉的语义不变：只有显式 shader 才重采样，普通 WebView 的可见
     // 区域 = WGC 有效内容，原样 1:1 拷贝。
-    final int processStart = bridgeSrc.indexOf(
+    final String processSrc = methodBody(
+      bridgeSrc,
       'void TextureBridgeGpu::ProcessFrame(',
     );
-    final int processEnd = bridgeSrc.indexOf(
-      'bool TextureBridgeGpu::SetShaders(',
-      processStart,
-    );
-    expect(processStart, greaterThanOrEqualTo(0));
-    expect(processEnd, greaterThan(processStart));
-    final String processSrc = bridgeSrc.substring(processStart, processEnd);
     expect(
       processSrc,
       contains(
@@ -143,14 +138,11 @@ void main() {
       greaterThan(shaderGateEnd),
       reason: '普通 WebView 必须在 shader 分支之外按 WGC 有效内容尺寸 1:1 拷贝',
     );
-    final int copyStart = bridgeSrc.indexOf(
+    final String copySrc = methodBody(
+      bridgeSrc,
       'void TextureBridgeGpu::CopyIntoSurface(',
     );
-    expect(copyStart, greaterThanOrEqualTo(0));
-    final String copySrc = bridgeSrc.substring(
-      copyStart,
-      bridgeSrc.indexOf('void TextureBridgeGpu::ProcessFrame(', copyStart),
-    );
+
     expect(
       copySrc,
       contains(

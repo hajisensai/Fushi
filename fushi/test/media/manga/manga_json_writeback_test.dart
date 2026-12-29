@@ -345,26 +345,35 @@ void main() {
       expect(fn.indexOf('replaceMangaJson('), greaterThan(lock));
     });
 
-    test('按页回写 / 文字层回写的调用方也持锁', () {
-      for (final (String path, String write) in const <(String, String)>[
-        (
-          'lib/src/media/manga/ocr/manga_ai_ocr_stream.dart',
-          'await patchMangaJsonPages(',
-        ),
-        (
-          'lib/src/media/manga/pdf_text_layer_backfill.dart',
-          'await writeMangaJsonAtomically(',
-        ),
-      ]) {
-        final String body = File(path).readAsStringSync();
-        final int at = body.indexOf(write);
-        expect(at, greaterThan(0), reason: path);
+    void expectLocked(String path, String writer, {bool awaited = true}) {
+      final List<MethodInvocation> calls =
+          nodesOf<MethodInvocation>(DartSource.file(path).unit)
+              .where((MethodInvocation call) => call.methodName.name == writer)
+              .toList();
+      expect(calls, isNotEmpty, reason: '$path 应当经 $writer 落盘');
+      for (final MethodInvocation call in calls) {
+        if (awaited) expect(call.parent, isA<AwaitExpression>());
+        final FunctionExpression callback = call
+            .thisOrAncestorOfType<FunctionExpression>()!;
+        final MethodInvocation lock = callback
+            .thisOrAncestorOfType<MethodInvocation>()!;
         expect(
-          body.lastIndexOf('runExclusiveOnMangaJson', at),
-          greaterThan(0),
-          reason: path,
+          lock.methodName.name,
+          'runExclusiveOnMangaJson',
+          reason: '$path 的 $writer 必须在 per-path 写锁内',
         );
       }
+    }
+
+    test('按页回写 / 文字层回写的调用方也持锁', () {
+      expectLocked(
+        'lib/src/media/manga/ocr/manga_ai_ocr_stream.dart',
+        'patchMangaJsonPages',
+      );
+      expectLocked(
+        'lib/src/media/manga/pdf_text_layer_backfill.dart',
+        'writeMangaJsonAtomically',
+      );
     });
 
     test('UI isolate 上不整份编解码 manga.json：阅读器侧只经后台入口', () {
@@ -410,20 +419,7 @@ void main() {
 
     test('每处 writeMangaJsonAtomically 调用都由 runExclusiveOnMangaJson 包住', () {
       for (final String path in consumers) {
-        final String body = File(path).readAsStringSync();
-        int at = body.indexOf('writeMangaJsonAtomically(');
-        expect(at, greaterThan(0), reason: '$path 应当经本模块落盘');
-        while (at >= 0) {
-          final String preceding = body.substring(at < 400 ? 0 : at - 400, at);
-          expect(
-            preceding,
-            contains('runExclusiveOnMangaJson'),
-            reason:
-                '$path 偏移 $at 处的落盘不在 per-path 写锁内：'
-                '与另一写者交叠会整份覆写、吞掉对方刚落盘的改动',
-          );
-          at = body.indexOf('writeMangaJsonAtomically(', at + 1);
-        }
+        expectLocked(path, 'writeMangaJsonAtomically', awaited: false);
       }
     });
 
@@ -431,10 +427,7 @@ void main() {
       final String body = File(
         'lib/src/media/manga/library/manga_chapter_storage.dart',
       ).readAsStringSync();
-      final int start = body.indexOf('Future<void> deleteChapterDownload(');
-      expect(start, greaterThan(0));
-      final int end = body.indexOf('\nFuture<', start + 1);
-      final String fn = body.substring(start, end > start ? end : body.length);
+      final String fn = DartSource(body).bodyCode('deleteChapterDownload');
       expect(
         fn,
         contains('runExclusiveOnMangaJson'),
@@ -467,9 +460,8 @@ void main() {
       final String body = File(
         'lib/src/media/manga/manga_ocr_wizard_dialog.dart',
       ).readAsStringSync();
-      final int at = body.indexOf('MangaStorage.kMangaJsonFileName');
-      expect(at, greaterThan(0));
-      final String after = body.substring(at, at + 400);
+      final String after = DartSource(body).bodyCode('_applyOcrToManagedBook');
+      expect(after, contains('MangaStorage.kMangaJsonFileName'));
       expect(after, contains('persistMangaOcrResult('));
       expect(after, isNot(contains('.tmp')));
     });

@@ -1,3 +1,5 @@
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -343,11 +345,12 @@ void main() {
 
     test('_toggleSubtitleJumpList 的打开分支把 _subtitleSearchRequests 归零', () {
       final String src = subtitlePartSource();
-      final int start = src.indexOf('void _toggleSubtitleJumpList() {');
-      expect(start, isNonNegative, reason: '方法被改名了，守卫要跟着改');
-      final int elseAt = src.indexOf('} else {', start);
-      expect(elseAt, isNonNegative);
-      final String openBranch = src.substring(start, elseAt);
+      final DartSource video = DartSource(src);
+      final IfStatement toggle = nodesOf<IfStatement>(
+        video.body('_toggleSubtitleJumpList'),
+      ).singleWhere((IfStatement stmt) => stmt.expression.toSource() == 'next');
+      expect(toggle.elseStatement, isNotNull);
+      final String openBranch = video.code(toggle.thenStatement);
       expect(
         containsCodeLine(openBranch, '_subtitleSearchRequests.value = 0;'),
         isTrue,
@@ -359,9 +362,9 @@ void main() {
 
     test('_requestSubtitleListSearch 仍是「先开列表再 +1」（水位线语义的前提）', () {
       final String src = subtitlePartSource();
-      final int start = src.indexOf('void _requestSubtitleListSearch() {');
-      expect(start, isNonNegative);
-      final String body = src.substring(start, src.indexOf('\n  }', start));
+      final String body = DartSource(
+        src,
+      ).bodyCode('_requestSubtitleListSearch');
       expect(containsCodeLine(body, '_toggleSubtitleJumpList();'), isTrue);
       expect(
         containsCodeLine(

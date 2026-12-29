@@ -1,5 +1,13 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Expression,
+        MethodInvocation,
+        InstanceCreationExpression,
+        FieldDeclaration,
+        NamedType,
+        VariableDeclaration;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -7,6 +15,8 @@ import 'package:fushi_engine/foundation/host_slot.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart'
     show LibraryHostDependencies;
 
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, callsNamed, nodesOf, variableInitializerIn;
 import '../helpers/test_platform_services.dart';
 
 /// 架构重构 A4：`docs/agent/server-parity-gaps.md` 里 app 那两张钩子表也是从真实装配**生成**的，
@@ -27,28 +37,18 @@ const String _kEngineBlock = 'app-engine-host-bindings';
 String _read(String path) =>
     File(path).readAsStringSync().replaceAll('\r\n', '\n');
 
-String _blockOf(String document, String block) {
-  final String begin = hostSlotDocBegin(block);
-  final String end = hostSlotDocEnd(block);
-  final int from = document.indexOf(begin);
-  final int to = document.indexOf(end);
-  expect(from, isNonNegative, reason: '文档里缺生成段标记 $begin');
-  expect(to, greaterThan(from), reason: '文档里缺生成段标记 $end');
-  return document.substring(from + begin.length, to).trim();
-}
-
 /// [source] 里类 [className] 的 `final HostSlot<…> name;` 字段名。
 Set<String> _hostSlotFields(String source, String className) {
-  final int from = source.indexOf('final class $className {');
-  expect(from, isNonNegative);
-  final String body = source.substring(from);
+  final DartSource ast = DartSource(source);
+  expect(ast.typeCode(className), startsWith('final class $className'));
   return <String>{
-    for (final RegExpMatch m in RegExp(
-      r'^  final HostSlot<[^;]*?>\s+(\w+);',
-      multiLine: true,
-      dotAll: true,
-    ).allMatches(body))
-      m.group(1)!,
+    for (final FieldDeclaration field in nodesOf<FieldDeclaration>(
+      ast.typeDeclaration(className),
+    ))
+      if (field.fields.type case NamedType type
+          when type.name.lexeme == 'HostSlot')
+        for (final VariableDeclaration v in field.fields.variables)
+          v.name.lexeme,
   };
 }
 
@@ -64,21 +64,19 @@ void main() {
 
     final File doc = File(_kDocPath);
     final String current = _read(_kDocPath);
+    final String updated = replaceHostSlotDocBlock(
+      replaceHostSlotDocBlock(current, _kInterconnectBlock, interconnect),
+      _kEngineBlock,
+      engineTable,
+    );
     if (Platform.environment['FUSHI_UPDATE_PARITY_DOC'] == '1') {
-      doc.writeAsStringSync(
-        replaceHostSlotDocBlock(
-          replaceHostSlotDocBlock(current, _kInterconnectBlock, interconnect),
-          _kEngineBlock,
-          engineTable,
-        ),
-      );
+      doc.writeAsStringSync(updated);
       return;
     }
     const String hint =
         '装配与文档不一致：FUSHI_UPDATE_PARITY_DOC=1 flutter test '
         'test/sync/app_host_assembly_parity_doc_test.dart --no-pub 重新生成';
-    expect(_blockOf(current, _kInterconnectBlock), interconnect, reason: hint);
-    expect(_blockOf(current, _kEngineBlock), engineTable, reason: hint);
+    expect(current, updated, reason: hint);
   });
 
   test('守卫：AppHostServices 的每个 HostSlot 字段都进了槽位表', () {
@@ -135,38 +133,41 @@ void main() {
   });
 
   test('守卫：控制器自己明说不适用的引擎槽位都是具名常量，且都进了钩子表', () {
-    final String controller = _read(
+    final DartSource controller = DartSource.file(
       'lib/src/sync/fushi_server_controller.dart',
     );
     final Set<String> declared = <String>{
-      for (final RegExpMatch m in RegExp(
-        r'static const HostSlot<[^=]*>\s+(_k\w+Slot)\s*=',
-      ).allMatches(controller))
-        m.group(1)!,
+      for (final FieldDeclaration field in nodesOf<FieldDeclaration>(
+        controller.typeDeclaration('FushiSyncServerController'),
+      ))
+        if (field.isStatic && field.fields.isConst)
+          if (field.fields.type case NamedType type
+              when type.name.lexeme == 'HostSlot')
+            for (final VariableDeclaration v in field.fields.variables)
+              v.name.lexeme,
     };
     expect(declared, isNotEmpty);
-    final int tableFrom = controller.indexOf(
-      'List<HostSlotEntry> get hostSlots',
-    );
-    expect(tableFrom, isNonNegative);
-    final String table = controller.substring(
-      tableFrom,
-      controller.indexOf('];', tableFrom),
-    );
+    final String table = controller.bodyCode('hostSlots');
     for (final String name in declared) {
       expect(table.contains(name), isTrue, reason: '$name 没进 hostSlots');
     }
     // 装配里就地写的「没接」只许有一处：插件中继此刻跑不了（按请求时的状态定，不是装配期的缺口）。
-    final int assemblyFrom = controller.indexOf(
-      'final FushiHostAssembly assembly = FushiHostAssembly(',
+    final Expression assembly = variableInitializerIn(
+      controller.body('_startOrchestration'),
+      'assembly',
     );
-    expect(assemblyFrom, isNonNegative);
-    final String assembly = controller.substring(assemblyFrom);
+    expect(controller.code(assembly), startsWith('FushiHostAssembly('));
     final List<String> inline = <String>[
-      for (final RegExpMatch m in RegExp(
-        r'Host(?:NotApplicable|NotYetWired)<(\w+)>',
-      ).allMatches(assembly))
-        m.group(1)!,
+      for (final String kind in ['HostNotApplicable', 'HostNotYetWired'])
+        for (final Expression call in callsNamed(assembly, kind))
+          switch (call) {
+            InstanceCreationExpression() =>
+              call.constructorName.type.typeArguments!.arguments.single
+                  .toSource(),
+            MethodInvocation() =>
+              call.typeArguments!.arguments.single.toSource(),
+            _ => fail('未知的槽位声明'),
+          },
     ];
     expect(inline, <String>[
       'InterconnectPluginRelayHost',

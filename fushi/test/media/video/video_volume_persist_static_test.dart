@@ -1,3 +1,4 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart'
@@ -48,31 +49,8 @@ void main() {
     controller = controllerFile.readAsStringSync();
   });
 
-  String region(String src, String startSig, String endSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final int end = src.indexOf(endSig, start + startSig.length);
-    expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-    return src.substring(start, end);
-  }
-
-  String methodBody(String src, String startSig) {
-    final int start = src.indexOf(startSig);
-    expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-    final List<int> ends = <int>[
-      src.indexOf('\n  String ', start + startSig.length),
-      src.indexOf('\n  double ', start + startSig.length),
-      src.indexOf('\n  void ', start + startSig.length),
-      src.indexOf('\n  Future', start + startSig.length),
-      src.indexOf('\n  Widget ', start + startSig.length),
-      src.indexOf('\n  Material', start + startSig.length),
-      src.indexOf('\n  @override', start + startSig.length),
-    ].where((int i) => i > start).toList();
-    final int end = ends.isEmpty
-        ? src.length
-        : ends.reduce((int a, int b) => a < b ? a : b);
-    return src.substring(start, end);
-  }
+  late final DartSource video = DartSource.files(videoFushiPageFiles());
+  late final DartSource player = DartSource(controller);
 
   group('preference key and initial read', () {
     test('uses the series key in a collection, never episode-indexed keys', () {
@@ -115,10 +93,7 @@ void main() {
         contains('_discBookUid=selected.bookUid;'),
         reason: 'disc volume keys must use the selected library row identity',
       );
-      final String keyRegion = methodBody(
-        page,
-        'Future<double> _readPersistedVolume() async',
-      );
+      final String keyRegion = video.declarationCode('_readPersistedVolume');
       expect(
         keyRegion,
         isNot(contains('_currentEpisode')),
@@ -137,10 +112,7 @@ void main() {
         contains('double _playbackVolume = 100.0'),
         reason: 'new videos default to 100 volume',
       );
-      final String read = methodBody(
-        page,
-        'Future<double> _readPersistedVolume() async',
-      );
+      final String read = video.declarationCode('_readPersistedVolume');
       // dart format 的 tall style 会把这个调用拆成多行并补尾随逗号，逐字
       // contains 会假红（接线没动）。归一化后钉调用形态本身。
       expect(
@@ -255,7 +227,7 @@ void main() {
     test(
       '_applyLoad passes initialVolume and syncs display from controller',
       () {
-        final String applyLoad = methodBody(page, 'Future<void> _applyLoad({');
+        final String applyLoad = video.declarationCode('_applyLoad');
         expect(applyLoad, contains('initialVolume: _playbackVolume'));
         expect(
           applyLoad,
@@ -268,16 +240,15 @@ void main() {
 
   group('controller initialVolume handoff', () {
     test('load accepts initialVolume with default 100', () {
-      final String loadSig = region(
-        controller,
-        'Future<void> load({',
-        '}) async {',
-      );
+      final MethodDeclaration load =
+          player.declaration('load', owner: 'VideoPlayerController')
+              as MethodDeclaration;
+      final String loadSig = player.code(load.parameters!);
       expect(loadSig, contains('double initialVolume = 100.0'));
     });
 
     test('initialVolume is applied before open, hence before autoPlay', () {
-      final String loadBody = methodBody(controller, 'Future<void> load({');
+      final String loadBody = player.declarationCode('load');
       // BUG-528：open 现随 Media(httpHeaders:) 多行下发，锚点收敛到唯一的 `await player.open(`。
       final int open = loadBody.indexOf('await player.open(');
       final int lastVolume = loadBody.indexOf('_lastVolume = initialVolume');
@@ -312,26 +283,17 @@ void main() {
 
   group('real volume changes persist, mute does not', () {
     test('real volume entrypoints use the shared persistence helper', () {
-      final String slider = methodBody(
-        page,
-        'void _setVolumeFromSlider(double value)',
-      );
+      final String slider = video.declarationCode('_setVolumeFromSlider');
       expect(slider, contains('_applyUserVideoVolume(next)'));
 
-      final String adjust = methodBody(
-        page,
-        'Future<void> _adjustVolume(double delta) async',
-      );
+      final String adjust = video.declarationCode('_adjustVolume');
       expect(
         adjust,
         contains('_applyUserVideoVolume(next)'),
         reason: 'keyboard shortcuts and wheel path persist real volume',
       );
 
-      final String mediaKit = methodBody(
-        page,
-        'void _onMediaKitVolumeChanged(double value)',
-      );
+      final String mediaKit = video.declarationCode('_onMediaKitVolumeChanged');
       expect(
         mediaKit,
         contains('_applyUserVideoVolume(pct)'),
@@ -342,10 +304,7 @@ void main() {
     test(
       'shared helper updates display, HUD, playback volume, and persistence',
       () {
-        final String helper = methodBody(
-          page,
-          'Future<void> _applyUserVideoVolume(',
-        );
+        final String helper = video.declarationCode('_applyUserVideoVolume');
         expect(helper, contains('controller.setVolume(clamped)'));
         expect(helper, contains('_playbackVolume = clamped'));
         expect(helper, contains('_syncVolumeDisplay(clamped)'));
@@ -361,10 +320,7 @@ void main() {
     test(
       'M mute updates display and HUD without queuing or applying a saved 0',
       () {
-        final String mute = methodBody(
-          page,
-          'Future<void> _toggleMute() async',
-        );
+        final String mute = video.declarationCode('_toggleMute');
         expect(mute, contains('persist: false'));
         expect(mute, contains('applyToController: false'));
         expect(mute, contains('_applyUserVideoVolume('));
@@ -378,10 +334,7 @@ void main() {
     );
 
     test('real volume 0 is still persisted', () {
-      final String helper = methodBody(
-        page,
-        'Future<void> _applyUserVideoVolume(',
-      );
+      final String helper = video.declarationCode('_applyUserVideoVolume');
       expect(helper, contains('persist = true'));
       expect(
         helper,
@@ -399,10 +352,7 @@ void main() {
   group('debounce and flush', () {
     test('volume writes debounce, then set the per-book pref', () {
       expect(page, contains('Timer? _volumePersistDebounce'));
-      final String queue = methodBody(
-        page,
-        'void _queuePersistVideoVolume(double volume)',
-      );
+      final String queue = video.declarationCode('_queuePersistVideoVolume');
       expect(
         queue,
         contains('Duration(milliseconds: 350)'),
@@ -411,30 +361,28 @@ void main() {
       );
       expect(queue, contains('_flushPersistedVideoVolume()'));
 
-      final String flush = methodBody(
-        page,
-        'Future<void> _flushPersistedVideoVolume() async',
-      );
+      final String flush = video.declarationCode('_flushPersistedVideoVolume');
       expect(flush, contains('_playbackSettings.setVolume('));
       expect(flush, contains('collectionId: widget.playlistCollectionId'));
       expect(flush, contains('_pendingVolumePersist'));
     });
 
     test('pending volume flushes on lifecycle, process exit, and dispose', () {
-      final String lifecycle = region(
-        page,
-        'void didChangeAppLifecycleState(AppLifecycleState state) {',
-        'Future<void> _flushAllForProcessExit() async {',
+      final String lifecycle = video.bodyCode(
+        'didChangeAppLifecycleState',
+        owner: '_VideoFushiPageState',
       );
       expect(lifecycle, contains('_flushPersistedVideoVolume()'));
 
-      final String processExit = methodBody(
-        page,
-        'Future<void> _flushAllForProcessExit() async',
+      final String processExit = video.declarationCode(
+        '_flushAllForProcessExit',
       );
       expect(processExit, contains('await _flushPersistedVideoVolume()'));
 
-      final String dispose = methodBody(page, 'void dispose()');
+      final String dispose = video.declarationCode(
+        'dispose',
+        owner: '_VideoFushiPageState',
+      );
       expect(dispose, contains('_volumePersistDebounce?.cancel()'));
       expect(dispose, contains('_flushPersistedVideoVolume()'));
     });

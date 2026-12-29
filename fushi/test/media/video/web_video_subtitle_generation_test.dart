@@ -1,3 +1,4 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show TargetPlatform;
 
@@ -40,9 +41,9 @@ void main() {
     // 制卡重放宿主。生成字幕入口跟着搬到原生播放器页的网页档，两档都给。
     test('原生播放器页网页档的生成字幕入口不看宿主档（制卡优先 / 画质优先都给）', () {
       final String webSource = readWebVideoControllerSource();
-      final int at = webSource.indexOf('bool get _canRunWebSubtitlePipeline');
-      expect(at, greaterThan(-1));
-      final String gate = webSource.substring(at, webSource.indexOf(');', at));
+      final String gate = DartSource(
+        webSource,
+      ).arrowExpression('_canRunWebSubtitlePipeline').toSource();
       expect(gate, contains('webVideoSubtitlePipelineAvailable('));
       expect(gate, isNot(contains('_webHosting')));
       expect(gate, isNot(contains('windowed')));

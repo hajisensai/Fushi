@@ -1,3 +1,4 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -31,14 +32,6 @@ Widget _wrap(Widget child) => withShortcutScope(
     home: Scaffold(body: Stack(children: <Widget>[child])),
   ),
 );
-
-String _sourceBetween(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, greaterThanOrEqualTo(0), reason: start);
-  final int endIndex = source.indexOf(end, startIndex);
-  expect(endIndex, greaterThan(startIndex), reason: end);
-  return source.substring(startIndex, endIndex);
-}
 
 Rect _unionRects(Iterable<Rect> rects) {
   final Iterator<Rect> iterator = rects.iterator;
@@ -1157,20 +1150,16 @@ void main() {
         final String source = File(
           'lib/src/media/video/subtitle_transcript_text.dart',
         ).readAsStringSync();
-        final String body = _sourceBetween(
-          source,
-          'Widget _buildParagraph(',
-          '/// Shared sidebar row',
-        );
+        final String body = DartSource(source).bodyCode('_buildParagraph');
         final String video = File(
           'lib/src/media/video/video_subtitle_jump_panel.dart',
         ).readAsStringSync();
         expect(
-          _sourceBetween(
-            video,
-            'Widget _buildRowText(',
-            'Widget _buildRowActions(',
-          ),
+          DartSource(video).bodyCode('_buildRowText'),
+          contains('_buildRowPrimaryText('),
+        );
+        expect(
+          DartSource(video).bodyCode('_buildRowPrimaryText'),
           contains('SubtitleTranscriptText('),
         );
         expect(
@@ -2310,11 +2299,9 @@ void main() {
           contains('void _handleListShiftHover('),
           reason: '必须有面板级 Shift-悬停处理器',
         );
-        final String hoverBody = _sourceBetween(
+        final String hoverBody = DartSource(
           source,
-          'void _handleListShiftHover(',
-          'Widget build(',
-        );
+        ).bodyCode('_handleListShiftHover');
         expect(
           hoverBody,
           contains('_hitTestRows('),
@@ -2339,11 +2326,9 @@ void main() {
           'lib/src/media/video/subtitle_transcript_text.dart',
         ).readAsStringSync();
         // barrier / hover / keydown 共用的 RenderParagraph 反查。
-        final String paraHit = _sourceBetween(
+        final String paraHit = DartSource(
           source,
-          'SubtitleListCharHit? subtitleListCharHitFromParagraph(',
-          '/// Shared typography',
-        );
+        ).bodyCode('subtitleListCharHitFromParagraph');
         expect(
           paraHit,
           contains('BoxHeightStyle.max'),
@@ -2360,11 +2345,7 @@ void main() {
           reason: 'BUG-916：不得再用 caret 偏移映射（偏左一格病根）',
         );
         // tap 路径的 TextPainter 反查。
-        final String tapHit = _sourceBetween(
-          source,
-          'SubtitleListCharHit? hitAt({',
-          'return GestureDetector(',
-        );
+        final String tapHit = DartSource(source).bodyCode('hitAt');
         expect(
           tapHit,
           contains('BoxHeightStyle.max'),

@@ -1,8 +1,7 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
-
-import '../../helpers/source_guard.dart';
 
 /// BUG-4461：远端播放的「释放服务端资源」（互联 host 的流票）与「播放停止上报」
 /// （Jellyfin / Plex 的 Stopped）是两件事，页面在不同边界上调：
@@ -32,17 +31,8 @@ void main() {
     'lib/src/pages/implementations/video_fushi/playback_driver.part.dart',
   );
 
-  /// [source] 里 [signature] 起到函数体结束（下一个两格缩进的 `}`）的代码，注释抹掉。
-  String body(String source, String signature) {
-    final int start = source.indexOf(signature);
-    expect(start, isNot(-1), reason: '找不到 $signature');
-    final int end = source.indexOf('\n  }\n', start);
-    expect(end, isNot(-1));
-    return maskComments(source.substring(start, end));
-  }
-
   test('释放 helper 同步调用、不等结果', () {
-    final String b = body(page, 'void _releaseRemotePlayback(');
+    final String b = DartSource(page).bodyCode('_releaseRemotePlayback');
     expect(b, contains('RemoteVideoPlaybackRelease'));
     expect(b, contains('unawaited('));
     expect(b, isNot(contains('await ')));
@@ -54,11 +44,17 @@ void main() {
   test('自然播完只上报停止、不释放流', () {
     // #4007 起 EOF 入口先分流断流换线路，真正「播完」的收尾在
     // [_finishPlaybackCompleted]：入口与收尾都不许释放流。
-    final String entry = body(episode, 'void _handlePlaybackCompleted(');
-    expect(entry, contains('_finishPlaybackCompleted('));
-    final String finish = body(episode, 'void _finishPlaybackCompleted(');
+    final String entry = DartSource(
+      episode,
+    ).bodyCode('_handlePlaybackCompleted');
+    expect(entry, contains('_handlePlaybackEnded('));
+    final String ended = DartSource(episode).bodyCode('_handlePlaybackEnded');
+    expect(ended, contains('_finishPlaybackCompleted('));
+    final String finish = DartSource(
+      episode,
+    ).bodyCode('_finishPlaybackCompleted');
     expect(finish, contains('session.reportRemoteStopped('));
-    for (final String b in <String>[entry, finish]) {
+    for (final String b in <String>[entry, ended, finish]) {
       expect(b, isNot(contains('releaseRemote(')));
       expect(b, isNot(contains('_releaseRemotePlayback(')));
       expect(b, isNot(contains('releaseRemoteVideoPlayback(')));
@@ -74,19 +70,19 @@ void main() {
       in <(String, String, String, String)>[
         (
           '换集',
-          'Future<void> _openRemoteEpisode(',
+          '_openRemoteEpisode',
           '_episodeSlot.open(',
           '_loadRemoteStream(',
         ),
         (
           '同一集重载',
-          'Future<bool> _reloadRemoteEpisode(',
+          '_reloadRemoteEpisode',
           '_episodeSlot.reload(',
           '_driver.reloadStream(',
         ),
       ]) {
     test('$name：经会话契约收尾旧一程，排在重新取流之前', () {
-      final String b = body(page, signature);
+      final String b = DartSource(page).bodyCode(signature);
       final int closed = b.indexOf(contract);
       final int load = b.indexOf(reload);
       expect(closed, isNot(-1), reason: '$name 必须经 $contract');
@@ -98,31 +94,28 @@ void main() {
   }
 
   test('远端流 driver 的同一集重载进唯一的取流入口', () {
-    final int remote = driver.indexOf('final class _RemoteStreamPlayerDriver');
-    expect(remote, isNot(-1));
-    final String b = body(
-      driver.substring(remote),
-      'Future<bool> reloadStream(',
-    );
+    final String b = DartSource(
+      driver,
+    ).bodyCode('reloadStream', owner: '_RemoteStreamPlayerDriver');
     expect(b, contains('_state._loadRemoteStream('));
   });
 
   test('换集入口不自己拼收尾：旧一程的身份与位置交给 _remoteEpisodeExit', () {
-    final String b = body(episode, 'Future<void> _switchRemoteEpisodeInPage(');
+    final String b = DartSource(episode).bodyCode('_switchRemoteEpisodeInPage');
     expect(b, contains('_remoteEpisodeExit(remote)'));
     expect(b, isNot(contains('_releaseRemotePlayback(')));
     expect(b, isNot(contains('_reportRemotePlaybackStopped(')));
   });
 
   test('退出页面在 pop 之前经一程收尾同步释放', () {
-    final String b = body(page, 'void _exitVideoPage(');
+    final String b = DartSource(page).bodyCode('_exitVideoPage');
     final int close = b.indexOf('_episodeSlot.current.close(');
     expect(close, isNot(-1));
     expect(close, lessThan(b.indexOf('exitAfterPersist(')));
   });
 
   test('外链跳转在确定关页之后才释放', () {
-    final String b = body(page, 'Future<bool> _closeForExternalNavigation(');
+    final String b = DartSource(page).bodyCode('_closeForExternalNavigation');
     final int release = b.indexOf('session.releaseRemote()');
     expect(release, isNot(-1), reason: '外链跳转关页也要释放');
     expect(
@@ -134,7 +127,7 @@ void main() {
   });
 
   test('外链跳转：先落库、后报停止（同一程）', () {
-    final String b = body(page, 'Future<bool> _closeForExternalNavigation(');
+    final String b = DartSource(page).bodyCode('_closeForExternalNavigation');
     final int persist = b.indexOf('flushPosition()');
     final int stop = b.indexOf('session.reportRemoteStopped(');
     expect(persist, isNot(-1));

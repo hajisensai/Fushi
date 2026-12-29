@@ -6,6 +6,8 @@ import 'package:fushi/src/reader/reader_js_event.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-3798：有声书跨章守卫 `_chapterTransition` 只能由「这次导航的结局」释放——
 /// 落地回执（`_onRestoreComplete` → `notifySectionRestoreCompleted`）或明确的
@@ -26,20 +28,17 @@ import '../../pages/reader_fushi_page_source_corpus.dart';
 /// `_beginNavigation` 在导航一开始就同步写 `_currentChapter = chapter`，这个等式在
 /// 回执到来前就成立，会把在飞导航的守卫提前放掉。
 void main() {
-  final String corpus = readReaderPageSource();
+  final DartSource reader = DartSource.files(readerFushiPageFiles());
 
   group('① 被拒的导航必须让持守卫的调用方知道', () {
-    final String nav = maskComments(
-      methodBody(corpus, 'Future<bool> _navigateToChapter('),
-    );
+    final FunctionBody nav = reader.body('_navigateToChapter');
+    final Expression begin = callsNamed(nav, '_beginNavigation').single;
 
     test('_beginNavigation 之前的每个 return 都报「未开始」', () {
-      final int begin = nav.indexOf('_beginNavigation(');
-      expect(begin, isNonNegative);
-      final String prelude = nav.substring(0, begin);
-      final List<String> returns = RegExp(
-        r'return\b[^;]*;',
-      ).allMatches(prelude).map((Match m) => m.group(0)!).toList();
+      final List<String> returns = <String>[
+        for (final ReturnStatement s in nodesOf<ReturnStatement>(nav))
+          if (s.offset < begin.offset) s.toSource(),
+      ];
       expect(returns, isNotEmpty, reason: '拒绝分支必须存在（越界 / 未就绪 / 目录页）');
       expect(
         returns.every((String r) => r == 'return false;'),
@@ -47,9 +46,13 @@ void main() {
         reason: '被拒时没有回执也没有中止收尾，必须以 false 告知调用方：$returns',
       );
       expect(
-        containsCodeLine(
-          prelude,
-          'if (!manual && _session.book!.isChapterNav(index)) {',
+        nodesOf<IfStatement>(nav).any(
+          (IfStatement s) =>
+              s.end <= begin.offset &&
+              sameCode(
+                s.expression.toSource(),
+                '!manual && _session.book!.isChapterNav(index)',
+              ),
         ),
         isTrue,
         reason: '被动导航落目录页的拒绝在重定向之后判定——正是调用方事先挡不住的那条',
@@ -57,11 +60,12 @@ void main() {
     });
 
     test('开始之后报「已开始」（结局由导航自己通知控制器）', () {
-      final int begin = nav.indexOf('_beginNavigation(');
-      final String rest = nav.substring(begin);
+      final String rest = statementsAfter(
+        begin.thisOrAncestorOfType<Statement>()!,
+      ).map(reader.code).join('\n');
       expect(containsCodeLine(rest, 'return true;'), isTrue);
       expect(
-        '_beginNavigation('.allMatches(nav),
+        callsNamed(nav, '_beginNavigation'),
         hasLength(1),
         reason: '排版引擎与 WebView 必须共用拒绝和重定向判定',
       );
@@ -88,27 +92,24 @@ void main() {
     });
 
     test('_handleCueCrossChapter 在导航被拒时当场释放守卫', () {
-      final String body = maskComments(
-        methodBody(corpus, 'Future<void> _handleCueCrossChapter('),
-      );
-      final int branch = body.indexOf(
-        'if (!await _navigateToChapter(newSection, charOffset: studyOffset)) {',
-      );
-      expect(branch, isNonNegative, reason: '跨章导航的「是否开始」不得丢弃');
+      final IfStatement branch =
+          nodesOf<IfStatement>(
+            reader.body('_handleCueCrossChapter'),
+          ).singleWhere(
+            (IfStatement s) => sameCode(
+              s.expression.toSource(),
+              '!await _navigateToChapter(newSection, charOffset: studyOffset)',
+            ),
+          );
       expect(
-        containsIdentifierCall(
-          body.substring(branch),
-          'cancelChapterTransition',
-        ),
+        callsNamed(branch.thenStatement, 'cancelChapterTransition').isNotEmpty,
         isTrue,
         reason: '守卫是这次请求竖的，请求被拒 = 已取消，不放就永久卡 true',
       );
     });
 
     test('_navigateToChapterAndWait 不去等别人的 restore completer', () {
-      final String body = maskComments(
-        methodBody(corpus, 'Future<bool> _navigateToChapterAndWait('),
-      );
+      final String body = reader.bodyCode('_navigateToChapterAndWait');
       final int started = body.indexOf('if (!started) return false;');
       final int wait = body.indexOf('_restoreCompleter?.future');
       expect(started, isNonNegative);
@@ -118,12 +119,9 @@ void main() {
 
   group('② / ③ 导航失败一律走统一中止收尾', () {
     test('onReceivedError：只认当前导航文档，失败走统一失败收尾', () {
-      final String source = maskComments(corpus);
-      final int start = source.indexOf(
-        'onReceivedError: (controller, request, error) async {',
+      final String handler = reader.code(
+        namedArgumentIn(reader.body('_buildWebView'), 'onReceivedError'),
       );
-      expect(start, isNonNegative);
-      final String handler = balancedBlockFrom(source, start);
       final int correlate = handler.indexOf(
         '_isCurrentChapterDocumentUrl(request.url.toString())',
       );
@@ -140,14 +138,14 @@ void main() {
     });
 
     test('_reloadWithCurrentSettings 装载失败走统一失败收尾', () {
-      final String body = maskComments(
-        methodBody(corpus, 'Future<void> _reloadWithCurrentSettings() async'),
-      );
-      final int load = body.indexOf(
+      final FunctionBody body = reader.body('_reloadWithCurrentSettings');
+      final Statement load = singleStatement(
+        body,
         'await _loadChapterDirectly(_currentChapter);',
       );
-      expect(load, isNonNegative);
-      final String afterLoad = body.substring(load);
+      final TryStatement guarded = load.thisOrAncestorOfType<TryStatement>()!;
+      final String afterLoad = guarded.catchClauses.map(reader.code).join('\n');
+      expect(reader.code(body), isNot(contains('_restoreInFlight = false;')));
       expect(
         containsCodeLine(
           afterLoad,
@@ -155,7 +153,6 @@ void main() {
         ),
         isTrue,
       );
-      expect(afterLoad.contains('_restoreInFlight = false;'), isFalse);
     });
   });
   group('④ spread 就绪回报带代际，旧文档晚到的就绪不算当前导航完成', () {
@@ -219,7 +216,15 @@ void main() {
     });
 
     test('spreadReady 落地点把信封里的代际交给位置机，落地通知有声书控制器', () {
-      final String source = maskComments(corpus);
+      final String source = reader.code(
+        reader.units
+            .expand((u) => nodesOf<SwitchMember>(u))
+            .firstWhere(
+              (m) => normalizeCode(
+                reader.code(m),
+              ).startsWith('caseReaderSpreadReady():'),
+            ),
+      );
       expect(
         compactCode(source),
         contains(
@@ -229,18 +234,18 @@ void main() {
           ),
         ),
       );
-      final String handler = maskComments(
-        methodBody(corpus, 'void _acceptSpreadReady('),
+      final FunctionBody ready = reader.body('_acceptSpreadReady');
+      final String handler = reader.code(ready);
+      final String receipt = reader.code(
+        callsNamed(ready, 'RestoreCompleted').single,
       );
-      final int receipt = handler.indexOf('RestoreCompleted(');
       expect(
-        compactCode(handler),
+        compactCode(receipt),
         contains(compactCode('reportedGeneration: reportedGeneration,')),
         reason: '代际判据在位置机里，回执必须带信封里的代际',
       );
-      expect(receipt, isNonNegative);
       expect(
-        compactCode(handler.substring(receipt)),
+        compactCode(receipt),
         contains(compactCode('surface: RestoreSurface.spread,')),
       );
       expect(
@@ -248,16 +253,14 @@ void main() {
         isFalse,
         reason: '恢复态只由位置机改',
       );
-      final String succeeded = maskComments(
-        methodBody(corpus, 'void _onRestoreSucceeded('),
-      );
+      final String succeeded = reader.bodyCode('_onRestoreSucceeded');
       expect(
         compactCode(succeeded),
         contains(compactCode('case RestoreSurface.spread: _onSpreadReady();')),
       );
       expect(
         containsIdentifierCall(
-          maskComments(methodBody(corpus, 'void _onSpreadReady(')),
+          reader.bodyCode('_onSpreadReady'),
           'notifySectionRestoreCompleted',
         ),
         isTrue,
@@ -266,9 +269,7 @@ void main() {
     });
 
     test('_loadSpreadPage 把当前代际交给 spread 文档', () {
-      final String body = maskComments(
-        methodBody(corpus, 'Future<void> _loadSpreadPage('),
-      );
+      final String body = reader.bodyCode('_loadSpreadPage');
       expect(
         compactCode(body),
         contains(compactCode('navigationGeneration: _navigateGeneration,')),

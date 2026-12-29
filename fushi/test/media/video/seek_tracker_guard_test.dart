@@ -1,3 +1,4 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -26,17 +27,15 @@ void main() {
   );
 
   test('按请求身份对账：事件不带目标毫秒数，对账用 identical', () {
-    final int eventAt = tracker.indexOf('class SeekBackendEvent {');
-    final int eventEnd = tracker.indexOf('\n}\n', eventAt);
-    final String event = tracker.substring(eventAt, eventEnd);
+    final DartSource tracking = DartSource(tracker);
+    final String event = tracking.typeCode('SeekBackendEvent');
     expect(event.contains('final Object? tag;'), isTrue);
     expect(
       event.contains('targetMs'),
       isFalse,
       reason: '事件里带目标毫秒数，就会有人拿它去和在途记录比',
     );
-    final int at = tracker.indexOf('void onBackendEvent(');
-    final String body = tracker.substring(at, tracker.indexOf('\n  }\n', at));
+    final String body = tracking.bodyCode('onBackendEvent');
     expect(body.contains('identical(request, event.tag)'), isTrue);
     expect(
       RegExp(r'targetMs\s*[!=]=|[!=]=\s*\w*\.?targetMs').hasMatch(tracker),
@@ -53,12 +52,8 @@ void main() {
   test('在途记录只在「有会回报的后端」时登记，且只有固定的登记口', () {
     // _beginTrackedSeek（登记并绑到紧接着的那条命令上）+ load 在 open 之前预登记的起播点。
     expect('_seekTracker.begin('.allMatches(controller).length, 2);
-    final int at = controller.indexOf('SeekRequest? _beginTrackedSeek(');
-    expect(at, isNonNegative);
-    final String body = controller.substring(
-      at,
-      controller.indexOf('\n  }\n', at),
-    );
+    final DartSource player = DartSource(controller);
+    final String body = player.bodyCode('_beginTrackedSeek');
     expect(
       body.contains('if (backend == null) {'),
       isTrue,
@@ -71,16 +66,12 @@ void main() {
       reason: '登记与否只看有没有后端，不看有没有 Player',
     );
     for (final String entry in <String>[
-      'Future<void> seekMs(',
-      'Future<void> _rawSeekMs(',
-      'void notifyExternalSeek(',
+      'seekMs',
+      '_rawSeekMs',
+      'notifyExternalSeek',
     ]) {
-      final int entryAt = controller.indexOf(entry);
-      expect(entryAt, isNonNegative, reason: entry);
       expect(
-        controller
-            .substring(entryAt, entryAt + 2500)
-            .contains('_noteSeekIssued('),
+        player.bodyCode(entry).contains('_noteSeekIssued('),
         isTrue,
         reason: '$entry 必须经 _noteSeekIssued 登记在途记录',
       );
@@ -93,9 +84,7 @@ void main() {
       1,
       reason: '所有 seek 都经 _seekMs',
     );
-    final int at = webPage.indexOf('Future<void> _seekMs(');
-    expect(at, isNonNegative);
-    final String body = webPage.substring(at, webPage.indexOf('\n  }\n', at));
+    final String body = DartSource(webPage).bodyCode('_seekMs');
     expect(body.contains('_controller.skipToCue(cue)'), isTrue);
     expect(body.contains('_controller.notifyExternalSeek(ms)'), isTrue);
     expect(body.contains('_seekLedger.begin()'), isTrue);

@@ -2,6 +2,8 @@ import 'package:test/test.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../helpers/reader_engine_sources.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 反馈 C9wcnKaPq_：纯转录（合成）有声书里点一下句子既弹词典又跳到这句播放。
 ///
@@ -15,15 +17,6 @@ import '../../helpers/reader_engine_sources.dart';
 void main() {
   String read(String path, {List<String> engine = const <String>[]}) =>
       readReaderSources(dart: <String>[path], engine: engine);
-
-  /// [src] 中从 [startMarker] 起、到其后第一个 [endMarker] 为止的片段。
-  String slice(String src, String startMarker, String endMarker) {
-    final int start = src.indexOf(startMarker);
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到 $startMarker');
-    final int end = src.indexOf(endMarker, start + startMarker.length);
-    expect(end, greaterThan(start), reason: '找不到 $startMarker 之后的 $endMarker');
-    return src.substring(start, end);
-  }
 
   group('左键 / 单击不再跳句（只查词）', () {
     test('有声书桥脚本不再给 [data-cue-id] 挂 click → onCueTap', () {
@@ -51,11 +44,11 @@ void main() {
 
   group('中键跳句对合成书仍然有效', () {
     test('cueIdAtPoint 首支就认合成书的 [data-cue-id]', () {
-      final String js = read(
-        'lib/src/reader/reader_pagination_scripts.dart',
-        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+      final String body = methodBody(
+        readerEngineFile('core'),
+        'cueIdAtPoint: function(x, y)',
+        lexicon: SourceLexicon.js,
       );
-      final String body = slice(js, 'cueIdAtPoint: function(x, y) {', '\n  },');
       final int sid = body.indexOf("closest('[data-cue-id]')");
       final int caret = body.indexOf('getCaretRange');
       expect(sid, greaterThanOrEqualTo(0));
@@ -63,15 +56,9 @@ void main() {
     });
 
     test('onPointerSeek 的位置型分支走 _seekToClickedSentence', () {
-      final String webview = read(
+      final String handler = DartSource.file(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-        engine: const <String>['install', 'wheel_paged'],
-      );
-      final String handler = slice(
-        webview,
-        'Future<void> _onBodyPointerSeek(ReaderPointerSeek event)',
-        'hostOwnsWebViewPointerInput',
-      );
+      ).bodyCode('_onBodyPointerSeek');
       expect(
         handler,
         contains('isSeekToClickedSentenceButton(registry, button)'),
@@ -81,16 +68,12 @@ void main() {
   });
 
   group('触屏跳句：长按选区操作条「从此句播放」', () {
-    final String chrome = read(
+    final DartSource chrome = DartSource.file(
       'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
     );
 
     test('操作条在有音频时给出「从此句播放」项', () {
-      final String bar = slice(
-        chrome,
-        'Widget _buildSelectionActionBar(',
-        '\n  Future<void> _runSelectionAction(',
-      );
+      final String bar = chrome.bodyCode('_buildSelectionActionBar');
       expect(
         bar,
         matches(
@@ -103,21 +86,22 @@ void main() {
     });
 
     test("'playFromSentence' 动作交给 _playFromSelectionSentence", () {
-      final String run = slice(
-        chrome,
-        'Future<void> _runSelectionAction(',
-        '\n  Future<void> _clearReaderAppSelection(',
-      );
-      final String branch = slice(run, "case 'playFromSentence':", 'return;');
+      final SwitchMember action =
+          nodesOf<SwitchMember>(chrome.body('_runSelectionAction')).singleWhere(
+            (SwitchMember m) => normalizeCode(
+              chrome.code(m),
+            ).startsWith("case'playFromSentence':"),
+          );
+      final String branch = action.statements
+          .takeWhile((Statement s) => s is! ReturnStatement)
+          .map(chrome.code)
+          .join('\n');
+      expect(action.statements.whereType<ReturnStatement>(), isNotEmpty);
       expect(branch, contains('_playFromSelectionSentence(data)'));
     });
 
     test('从此句播放与查词状态共用同一份 cue 解析，并调 playCueAndContinue', () {
-      final String play = slice(
-        chrome,
-        'Future<void> _playFromSelectionSentence(',
-        '\n  }\n',
-      );
+      final String play = chrome.bodyCode('_playFromSelectionSentence');
       expect(play, contains('_cueForSelectionData(data)'));
       expect(play, contains('controller.playCueAndContinue(cue)'));
       expect(
@@ -129,20 +113,17 @@ void main() {
       // 查词状态只有一个写点 `_applyLookupStateFromSelectionData`（BUG-4824），
       // cue 解析在它里面；拖选 / 原生选区经 `_fillLookupStateFromSelectionData`、
       // tap 查词直接调它。
-      final String apply = slice(
-        chrome,
-        'void _applyLookupStateFromSelectionData(ReaderSelectionData data) {',
-        '_selection.adoptSelectionData(',
+      final FunctionBody apply = chrome.body(
+        '_applyLookupStateFromSelectionData',
       );
       expect(
-        apply,
-        contains('_audiobook.lookupCue = _cueForSelectionData(data);'),
+        singleStatement(
+          apply,
+          '_audiobook.lookupCue = _cueForSelectionData(data);',
+        ).end,
+        lessThan(callsNamed(apply, 'adoptSelectionData').single.offset),
       );
-      final String fill = slice(
-        chrome,
-        'Future<void> _fillLookupStateFromSelectionData(',
-        '\n  }\n',
-      );
+      final String fill = chrome.bodyCode('_fillLookupStateFromSelectionData');
       expect(fill, contains('_applyLookupStateFromSelectionData(data);'));
 
       final String tapLookup = read(
@@ -159,11 +140,7 @@ void main() {
         reason: 'tap 查词不得绕开共用写点自己解析 cue',
       );
 
-      final String resolve = slice(
-        chrome,
-        'AudioCue? _cueForSelectionData(ReaderSelectionData data) {',
-        '\n  }\n',
-      );
+      final String resolve = chrome.bodyCode('_cueForSelectionData');
       final int payload = resolve.indexOf('cueForPointerPayload(');
       final int offset = resolve.indexOf('_audioCues.cueForOffset(');
       final int sentence = resolve.indexOf('_audioCues.srtCueForSentence(');

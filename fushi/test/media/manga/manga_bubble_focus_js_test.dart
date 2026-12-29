@@ -14,6 +14,8 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 
+import 'manga_script.dart';
+
 /// 逐格读（聚焦模式）+ 文字条 / 台词栏（方案 C）：跑生成文档里**真实的**脚本片段
 /// （聚焦几何、跳气泡 / 跨页、手势归属、滚轮 / Tab、文字条换气泡与命中范围），
 /// DOM 量测与画布函数用桩替换；偏好注入、让位边距、快捷键接线按值断言。
@@ -45,19 +47,7 @@ void main() {
     textStripEmptyLabel: 'No text',
   );
 
-  String section(String document, String start, String end) {
-    final int from = document.indexOf(start);
-    if (from < 0) throw StateError('生成文档里找不到 $start');
-    final int to = document.indexOf(end, from);
-    if (to < 0) throw StateError('生成文档里找不到 $end');
-    return document.substring(from, to);
-  }
-
-  String gestureScript(String document) {
-    final int open = document.lastIndexOf('<script>');
-    final int close = document.lastIndexOf('</script>');
-    return document.substring(open + '<script>'.length, close);
-  }
+  String gestureScript(String document) => MangaScript(document).script;
 
   Future<void> runJs(String code) async {
     final Directory dir = Directory.systemTemp.createTempSync('manga-fc-');
@@ -213,23 +203,12 @@ void main() {
           ? ''
           : "function _tsBuild(){ calls.push('tsBuild'); }\n"
                 "function _tsSetCurrent(k){ calls.push('tsCurrent:'+k); }";
-      final String tap = section(
-        doc,
-        '  var TAP_ZONE_PAGING',
-        '  function _end(x, y){',
-      );
-      final String zoom = section(
-        doc,
-        '  // ── 气泡放大：配置 ──',
-        '  window.__mangaBubbleZoomClose',
-      );
-      final String focus = section(doc, '  // ── 逐格读（聚焦模式）──', '})();');
+      final MangaScript gestures = MangaScript(doc);
+      final String tap = gestures.tap;
+      final String zoom = gestures.bubbleZoom;
+      final String focus = gestures.statements('FC_DIM', '_bzAfterTranslate');
       // 真实的翻页动画登记 / 「翻页落定」信号（_runPageAnim / _onPageSettled）。
-      final String settle = section(
-        doc,
-        '  // 当前在播的翻页动画',
-        '  function _slideTurn(',
-      );
+      final String settle = gestures.statements('_pageAnim', '_runPageAnim');
       final bool webtoon = mode != MangaReadingMode.spread;
       return '''
 const assert=require('node:assert/strict');

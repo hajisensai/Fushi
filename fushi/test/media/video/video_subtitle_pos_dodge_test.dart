@@ -1,3 +1,4 @@
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 // BUG-2537：`\pos` / `\move` 定位字幕**不随控制条显隐移动**。
 //
 // 历史（BUG-1332）让 `\pos` 盒与锚点分支共用「盒底探进控制条带就上抬」的避让契约，
@@ -5,6 +6,7 @@
 // 而自激唤起控制条。2026-09-14 所有者拍板：非标（定位）字幕是作者按画面内容摆的，
 // mpv/libass 也从不因 OSC 显隐挪动它们；避让只留给锚点对白（[_paddingFor]）。
 // 本组测试钉死：绝对定位盒逐像素等于作者位，控制条可见与否一律不参与。
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -135,21 +137,33 @@ void main() {
     ).readAsStringSync();
 
     test('\\pos 分支仍走 _absolutePositioned（\\an 锚点要子盒真实尺寸）', () {
-      final int branch = src.indexOf('final Offset? posScreen = _posScreen(');
-      expect(branch, greaterThanOrEqualTo(0));
-      final int branchEnd = src.indexOf('    // 无 \\pos：', branch);
-      expect(branchEnd, greaterThan(branch));
-      final String body = src.substring(branch, branchEnd);
-      expect(body, contains('_absolutePositioned('));
+      final DartSource overlay = DartSource(src);
+      final Iterable<IfStatement> branches = nodesOf<IfStatement>(
+        overlay.units.single,
+      );
+      final String body = [
+        for (final String condition in [
+          'posScreen != null',
+          'posMarkup?.clip != null',
+        ])
+          overlay.code(
+            branches
+                .singleWhere(
+                  (IfStatement statement) =>
+                      statement.expression.toSource() == condition,
+                )
+                .thenStatement,
+          ),
+      ].join('\n');
+      expect(body, contains('_absolutePositioned(posScreen,'));
+      expect(body, contains('_absolutePositioned(clipAnchorScreen,'));
       expect(body, isNot(contains('FractionalTranslation')));
     });
 
     test('resolveAbsoluteCueOffset 不再读控制条 reserve / 可见度', () {
-      final int fn = src.indexOf('Offset resolveAbsoluteCueOffset(');
-      expect(fn, greaterThanOrEqualTo(0));
-      final int fnEnd = src.indexOf('class _AbsoluteCueLayoutDelegate', fn);
-      expect(fnEnd, greaterThan(fn));
-      final String body = src.substring(fn, fnEnd);
+      final String body = DartSource(
+        src,
+      ).declarationCode('resolveAbsoluteCueOffset');
       expect(body, isNot(contains('bottomReserve')));
       expect(body, isNot(contains('topReserve')));
       expect(body, isNot(contains('dodgeProgress')));
