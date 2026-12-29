@@ -15,14 +15,19 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
+import 'package:fushi/src/sync/ftp_connection.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
+import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sftp_sync_backend.dart';
+import 'package:fushi/src/sync/sync_asset_range_reader.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
+import 'package:fushi/src/sync/sync_obfuscator.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/sync/sync_truncated_package.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
@@ -205,6 +210,16 @@ class _MemorySftpFile implements SftpFile {
 
 // ── FTP ───────────────────────────────────────────────────────────────
 
+enum _Retrieve {
+  normal,
+  unsupported,
+  ignoreOffset,
+  short,
+  aborted,
+  abortThenComplete,
+  stall,
+}
+
 /// 只会用到的那几条命令的 FTP 服务端（被动模式，明文）。登录后是协议默认的 ASCII 模式：
 /// 收发都改写换行（行尾 CRLF 存成 LF、取的时候再换回来），与 Unix 上的真实服务器一致。
 class _FtpServer {
@@ -214,6 +229,10 @@ class _FtpServer {
 
   final _Remote remote;
   final ServerSocket _control;
+  _Retrieve retrieve = _Retrieve.normal;
+  final List<int> rest = <int>[];
+  final List<(String, int)> sent = <(String, int)>[];
+  int sessions = 0;
 
   static Future<_FtpServer> start(_Remote remote) async => _FtpServer(
     remote,
@@ -225,11 +244,13 @@ class _FtpServer {
   Future<void> close() => _control.close();
 
   Future<void> _serve(Socket socket) async {
+    sessions++;
     socket.done.ignore(); // 客户端可能随时断开。
     void reply(String line) => socket.write('$line\r\n');
     String cwd = '/';
     String renameFrom = '';
     bool ascii = true;
+    int restart = 0;
     ServerSocket? passive;
     String abs(String path) => p.posix.normalize(p.posix.join(cwd, path));
 
@@ -244,6 +265,7 @@ class _FtpServer {
         final String cmd = (space < 0 ? line : line.substring(0, space))
             .toUpperCase();
         final String arg = space < 0 ? '' : line.substring(space + 1);
+        if (cmd != 'RETR') restart = 0;
         switch (cmd) {
           case 'USER':
             reply('331 password');
@@ -275,6 +297,7 @@ class _FtpServer {
           case 'RNTO':
             reply(remote.rename(renameFrom, abs(arg)) ? '250 ok' : '553 no');
           case 'PASV':
+            await passive?.close();
             passive = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
             reply(
               '227 ok (127,0,0,1,${passive.port >> 8},${passive.port & 255})',
@@ -283,6 +306,14 @@ class _FtpServer {
             final Socket data = await passive!.first;
             reply('150 go');
             reply(await _receive(data, abs(arg), ascii: ascii));
+          case 'REST':
+            rest.add(int.parse(arg));
+            if (retrieve == _Retrieve.unsupported) {
+              reply('502 not implemented');
+            } else {
+              if (retrieve != _Retrieve.ignoreOffset) restart = int.parse(arg);
+              reply('350 restart accepted');
+            }
           case 'RETR':
             final List<int>? content = remote.files[abs(arg)];
             if (content == null) {
@@ -290,11 +321,31 @@ class _FtpServer {
               break;
             }
             final Socket data = await passive!.first;
+            data.done.ignore();
             reply('150 go');
-            data.add(ascii ? _toNetworkLines(content) : content);
+            if (retrieve == _Retrieve.stall) {
+              await data.drain<void>();
+              data.destroy();
+              reply('426 aborted');
+              break;
+            }
+            final int stop =
+                content.length - (retrieve == _Retrieve.short ? 1 : 0);
+            final List<int> bytes = content.sublist(restart, stop);
+            restart = 0;
+            sent.add((abs(arg), bytes.length));
+            data.add(ascii ? _toNetworkLines(bytes) : bytes);
             await data.close();
-            await Future<void>.delayed(const Duration(milliseconds: 400));
-            reply('226 done');
+            // 既覆盖先后到达的应答，也覆盖小文件的 150/226 一起到达。
+            if (sent.length.isOdd) {
+              await Future<void>.delayed(const Duration(milliseconds: 400));
+            }
+            reply(switch (retrieve) {
+              _Retrieve.aborted => '426 aborted',
+              _Retrieve.abortThenComplete =>
+                '426 aborted\r\n226 abort complete',
+              _ => '226 done',
+            });
           case 'MLSD':
             final Socket data = await passive!.first;
             reply('150 go');
@@ -317,6 +368,9 @@ class _FtpServer {
       }
     } on SocketException {
       // 客户端断开。
+    } finally {
+      await passive?.close();
+      socket.destroy();
     }
   }
 
@@ -357,6 +411,13 @@ class _FtpServer {
 }
 
 // ── 用例 ──────────────────────────────────────────────────────────────
+
+/// 固定大小的完整 ZIP，便于控制尾段从哪里开始。
+Uint8List _zip(int length) {
+  final ArchiveFile file = ArchiveFile('x', length, Uint8List(length))
+    ..compress = false;
+  return Uint8List.fromList(ZipEncoder().encode(Archive()..addFile(file))!);
+}
 
 /// 页图是随机字节的漫画：打包后大小基本等于页图总和。
 Directory _mangaBookDir(Directory parent) {
@@ -453,6 +514,130 @@ void main() {
           isTrue,
         ),
       );
+
+      if (protocol == 'FTP') {
+        Future<bool> truncated(String path, {int? storedBytes, int? listed}) =>
+            isTruncatedRemotePackage(
+              ObfuscatingSyncBackend(backend),
+              assetId: path,
+              remoteBytes: listed ?? remote.files[path]!.length,
+              storedBytes: storedBytes,
+            );
+
+        test('BUG-6477：拒绝 REST 时不取整包、不判压缩包残缺、不缓存；无压缩包保留大小判据', () async {
+          const String path = '$folder/旧 辞書.hibikidict';
+          final Uint8List good = _zip(4096);
+          remote.files[path] = good;
+          ftp!.retrieve = _Retrieve.unsupported;
+          expect(await truncated(path), isFalse);
+          expect(ftp!.sent, isEmpty);
+          expect(ftp!.rest, <int>[good.length - kSyncAssetTailProbeBytes]);
+          const String book = '$folder/音声.fushiaudio';
+          remote.files[book] = List<int>.filled(3000, 0x50);
+          expect(await truncated(book, storedBytes: 9000), isTrue);
+          ftp!.retrieve = _Retrieve.normal;
+          expect(await truncated(path), isFalse);
+          expect(ftp!.sent, <(String, int)>[(path, kSyncAssetTailProbeBytes)]);
+          expect(remote.files[path], same(good));
+        });
+
+        for (final _Retrieve mode in <_Retrieve>[
+          _Retrieve.ignoreOffset,
+          _Retrieve.short,
+          _Retrieve.aborted,
+          _Retrieve.abortThenComplete,
+        ]) {
+          test('BUG-6477：${mode.name} 不把读失败判成残包，下一次能重连检查', () async {
+            final String path = '$folder/${mode.name}.fushidict';
+            final Uint8List good = _zip(4096);
+            remote.files[path] = good;
+            ftp!.retrieve = mode;
+            await expectLater(truncated(path), throwsRetryable);
+            expect(remote.files[path], same(good));
+            ftp!.retrieve = _Retrieve.normal;
+            expect(await truncated(path), isFalse);
+            expect(ftp!.sessions, 2);
+            expect(ftp!.sent, hasLength(2));
+          });
+        }
+
+        test('BUG-6477：连续读明文、混淆与跨魔数的完整 ZIP，按尾段长度验字节，复用控制连接', () async {
+          expect(plainAssetRangeReaderOf(backend), isNull);
+          final Uint8List small = _zip(1);
+          final Uint8List splitHeader = SyncObfuscator.obfuscateBytes(
+            _zip(kSyncAssetTailProbeBytes - (small.length - 1) - 4),
+          );
+          expect(splitHeader, hasLength(kSyncAssetTailProbeBytes + 4));
+          for (final Uint8List good in <Uint8List>[
+            _zip(4096),
+            SyncObfuscator.obfuscateBytes(_zip(4100)),
+            splitHeader,
+            small,
+          ]) {
+            final String path = '$folder/辞書 ${good.length}.fushidict';
+            remote.files[path] = good;
+            final int count = ftp!.sent.length;
+            expect(await truncated(path), isFalse);
+            expect(await truncated(path), isFalse);
+            expect(ftp!.sent, hasLength(count + 1));
+            expect(ftp!.sent.last, (
+              path,
+              good == small ? small.length : kSyncAssetTailProbeBytes,
+            ));
+          }
+          expect(ftp!.rest, hasLength(3));
+          expect(ftp!.sessions, 1);
+        });
+
+        test('BUG-6477：列举零字节要以 SIZE 确认，文件大小变化不能误判', () async {
+          const String path = '$folder/size.fushidict';
+          remote.files[path] = _zip(1);
+          await expectLater(truncated(path, listed: 0), throwsRetryable);
+          remote.files[path] = _zip(9000);
+          await expectLater(
+            truncated(path, listed: 3000, storedBytes: 9000),
+            throwsRetryable,
+          );
+          remote.files[path] = <int>[];
+          expect(await truncated(path), isTrue);
+        });
+
+        test('BUG-6477：清掉账号缓存后重验同名同长文件，末尾仅缺一个字节也要修复', () async {
+          const String path = '$folder/same.fushidict';
+          final Uint8List first = _zip(4096);
+          remote.files[path] = first;
+          expect(await truncated(path), isFalse);
+          backend.clearCache();
+          remote.files[path] = _zip(4097).sublist(0, first.length);
+          expect(await truncated(path), isTrue);
+          expect(ftp!.sessions, 1);
+        });
+
+        test('BUG-6477：数据连接停滞时按 FTP 超时断开', () async {
+          remote.files['/stalled'] = _zip(4096);
+          ftp!.retrieve = _Retrieve.stall;
+          final connection = await connectFtp(
+            host: '127.0.0.1',
+            port: ftp!.port,
+            username: null,
+            password: null,
+            useTls: false,
+            timeoutSeconds: 1,
+          );
+          try {
+            await expectLater(
+              connection.client.downloadTail(
+                'stalled',
+                offset: 1,
+                length: remote.files['/stalled']!.length - 1,
+              ),
+              throwsA(isA<TimeoutException>()),
+            );
+          } finally {
+            await connection.client.disconnect();
+          }
+        });
+      }
 
       test('传到一半断线：最终名下没有文件，列举不出残留，重传后完整', () async {
         remote.dropAfterBytes = 100000;
@@ -657,20 +842,43 @@ void main() {
           ];
         }
 
-        // FTP 不能按偏移读，词典包又是压缩的、大小没有可比的，认不出来。
+        // BUG-6477：压缩词典也必须在首轮修复，第二轮不重传。
         final List<String> repaired = <String>[
           audiobookPath,
-          if (protocol == 'SFTP') dictPath,
+          dictPath,
           localAudioPath,
         ];
-        expect(await round(), repaired);
+        final List<String> published = await round();
+        expect(remote.files[dictPath]!.every((int b) => b == 0x50), isFalse);
+        expect(published, repaired);
+        if (ftp != null) {
+          expect(ftp!.rest, contains(3000 - kSyncAssetTailProbeBytes));
+          expect(ftp!.sent, contains((dictPath, kSyncAssetTailProbeBytes)));
+        }
         for (final String path in repaired) {
           expect(
             ZipDecoder().decodeBytes(remote.files[path]!).files,
             isNotEmpty,
           );
         }
+        final List<int> healed = remote.files[dictPath]!;
+        final Archive dictionary = ZipDecoder().decodeBytes(
+          healed,
+          verify: true,
+        );
+        expect(dictionary.findFile('manifest.json'), isNotNull);
+        for (final String name in <String>[
+          'index.json',
+          'blobs.bin',
+          'key.index',
+        ]) {
+          expect(
+            dictionary.findFile('resources/$name')!.content,
+            File(p.join(dict.path, name)).readAsBytesSync(),
+          );
+        }
         expect(await round(), isEmpty);
+        expect(remote.files[dictPath], same(healed));
       });
 
       test('旧版本留下的残缺漫画包：同步时重传成完整的；完整的不再传', () async {

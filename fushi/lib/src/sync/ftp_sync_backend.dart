@@ -8,11 +8,13 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/ftp_connection.dart';
+import 'package:fushi/src/sync/sync_asset_range_reader.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
 import 'package:fushi/src/sync/sync_staged_upload.dart';
+import 'package:fushi/src/sync/sync_truncated_package.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
@@ -67,7 +69,7 @@ final RegExp _kMdtmReply = RegExp(r'^(?:213[ -])?\s*(\d{14})(?:\.(\d+))?$');
 
 class FtpSyncBackend extends SyncBackend
     with SyncFolderCache, SyncBackendFileTrioMixin, SyncAssetStoreDefaults
-    implements StagedUploadStore {
+    implements StagedUploadStore, SyncAssetTailReader {
   FtpSyncBackend._();
   static final FtpSyncBackend instance = FtpSyncBackend._();
 
@@ -635,6 +637,64 @@ class FtpSyncBackend extends SyncBackend
       // Delegates to the already-locking _downloadBytes; do not re-wrap.
       _downloadBytes(assetId);
 
+  /// FTP 没有区间终点。只在能核对 SIZE、实际收到的字节数和传输结束应答时交出尾段。
+  /// 整笔传输都在操作锁内完成，不能把 REST 标记或最后的 226 留给下一条命令。
+  @override
+  Future<SyncAssetRange> openAssetRange(String assetId, {required int start}) =>
+      _opLock.withLock(() async {
+        if (start < 0 || assetId.contains(RegExp(r'[\r\n\x00]'))) {
+          throw ArgumentError('Invalid FTP tail request');
+        }
+        await _ensureConnected();
+        final FTPConnect client = _client!;
+        try {
+          if (!await client.changeDirectory(_parentPath(assetId))) {
+            throw FTPConnectException('FTP CWD failed');
+          }
+          final String name = _fileName(assetId);
+          final reply = await client.sendCustomCommand('SIZE $name');
+          if (const <int>{500, 501, 502, 504}.contains(reply.code)) {
+            throw const SyncAssetRangeUnsupported('FTP SIZE unsupported');
+          }
+          final int? size = reply.code == 213
+              ? int.tryParse((reply.message as String).substring(3).trim())
+              : null;
+          if (size == null || size < 0) {
+            throw FTPConnectException('Invalid FTP SIZE response');
+          }
+          if (start >= size) throw SyncAssetRangeNotSatisfiable(size);
+          final int length = size - start;
+          if (length > kSyncAssetTailProbeBytes) {
+            // 目录列举之后文件变大，不能拿旧大小回退到按大小判残包。
+            throw FTPConnectException('FTP tail exceeds probe limit');
+          }
+          final List<int>? tail = await client.downloadTail(
+            name,
+            offset: start,
+            length: length,
+          );
+          if (tail == null) {
+            throw const SyncAssetRangeUnsupported('FTP REST unsupported');
+          }
+          return SyncAssetRange(
+            start: start,
+            end: size - 1,
+            totalBytes: size,
+            bytes: Stream<List<int>>.value(tail),
+          );
+        } on SyncAssetRangeNotSatisfiable {
+          rethrow;
+        } on SyncAssetRangeUnsupported {
+          rethrow;
+        } catch (e) {
+          _resetConnection();
+          throw SyncBackendError(
+            'Failed to read FTP tail: $e',
+            isRetryable: true,
+          );
+        }
+      });
+
   @override
   Future<void> putBytesAsset(
     String namespaceId,
@@ -706,8 +766,12 @@ class FtpSyncBackend extends SyncBackend
 
   // ── Cache ─────────────────────────────────────────────────────────
   //
-  // 缓存字段 + 六个 cache 方法收敛进 [SyncFolderCache] mixin（恒等 folderId，无尾
-  // 斜杠规范化）。
+  // 换服务器或账号后，同路径同大小的文件可能完全不同。
+  @override
+  void clearCache() {
+    super.clearCache();
+    clearVerifiedRemotePackages(this);
+  }
 
   // ── Credentials ───────────────────────────────────────────────────
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart';
 
@@ -53,6 +54,95 @@ class FTPFile {
     } catch (e) {
       return -1;
     }
+  }
+
+  /// Fushi: read exactly [length] bytes from [offset] through EOF in TYPE I.
+  /// Returns null for unsupported REST. On failure discard the control session:
+  /// a restart marker or a transfer reply may still be pending.
+  Future<List<int>?> downloadTail(
+    String remoteName, {
+    required int offset,
+    required int length,
+  }) async {
+    if (offset < 0 ||
+        length <= 0 ||
+        remoteName.contains(RegExp(r'[\r\n\x00]'))) {
+      throw ArgumentError('Invalid FTP tail request');
+    }
+    if (_socket.transferType != TransferType.binary) {
+      throw FTPConnectException('Binary transfer required');
+    }
+    final Duration timeout = Duration(seconds: _socket.timeout);
+    final FTPReply passive = await _socket.openDataTransferChannel();
+    final int port = Utils.parsePort(passive.message, _socket.supportIPV6);
+    if (port <= 0 || port > 65535) {
+      throw FTPConnectException('Invalid passive port');
+    }
+    // RFC 3659: no intervening command (including PASV or SIZE) before RETR.
+    if (offset > 0) {
+      final FTPReply rest = await _socket.sendCommand('REST $offset');
+      if (const <int>{500, 501, 502, 504}.contains(rest.code)) return null;
+      if (rest.code != 350) {
+        throw FTPConnectException('FTP REST failed (${rest.code})');
+      }
+    }
+    // Only use the configured host, never the address in the PASV reply.
+    // Keep the raw socket until TLS is ready, so even a stalled handshake
+    // can be closed in finally. Never fall back to clear text under PROT P.
+    RawSocket data =
+        await RawSocket.connect(_socket.host, port, timeout: timeout);
+    final BytesBuilder bytes = BytesBuilder(copy: false);
+    final FTPReply initial;
+    // ftpconnect uses the last code in a batch. A 226 after a 426 can
+    // acknowledge an aborted transfer; it must never certify those bytes.
+    bool completed(FTPReply reply) =>
+        (reply.code == 226 || reply.code == 250) &&
+        !RegExp(r'(^|\n)[45]\d{2}[ -]').hasMatch(reply.message as String);
+    try {
+      initial = await _socket.sendCommand('RETR $remoteName');
+      if (initial.code != 125 && initial.code != 150 && !completed(initial)) {
+        throw FTPConnectException('FTP RETR failed (${initial.code})');
+      }
+      if (_socket.securityType != SecurityType.ftp) {
+        data = await RawSecureSocket.secure(data, host: _socket.host)
+            .timeout(timeout);
+      }
+      data.writeEventsEnabled = false;
+      await for (final RawSocketEvent event in data.timeout(timeout)) {
+        if (event == RawSocketEvent.readClosed ||
+            event == RawSocketEvent.closed) break;
+        if (event != RawSocketEvent.read) continue;
+        final int remaining = length - bytes.length;
+        // At most one extra byte is needed to detect a server ignoring REST.
+        final Uint8List? chunk = data.read(remaining + 1);
+        if (chunk == null) continue;
+        if (chunk.length > remaining) {
+          throw FTPConnectException(
+              'FTP tail too long (REST ignored or size changed)');
+        }
+        bytes.add(chunk);
+        if (bytes.length == length && data is RawSecureSocket) {
+          // Some FTPS servers wait for the peer to finish TLS shutdown
+          // before closing the data connection. Keep reading to EOF so a
+          // server ignoring REST cannot make an oversized tail look valid.
+          data.shutdown(SocketDirection.send);
+        }
+      }
+    } finally {
+      await data.close();
+    }
+    // ftpconnect reports the last reply code if 150 and 226 arrive together.
+    if (initial.code == 125 || initial.code == 150) {
+      final FTPReply done = await _socket.readResponse();
+      if (!completed(done)) {
+        throw FTPConnectException('FTP transfer failed (${done.code})');
+      }
+    }
+    if (bytes.length != length) {
+      throw FTPConnectException(
+          'Short FTP tail (${bytes.length} of $length bytes)');
+    }
+    return bytes.takeBytes();
   }
 
   Future<bool> download(
