@@ -7,6 +7,8 @@ import 'package:fushi/src/media/media_source.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
+// ignore: depend_on_referenced_packages  — 测试桩需直接实现该平台接口（flutter_inappwebview 的传递依赖）
+import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_spread_position.dart';
@@ -45,6 +47,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
@@ -417,6 +420,156 @@ String _mangaJson({bool recognized = false}) {
       },
     ],
   });
+}
+
+/// 由测试扮演的漫画正文 WebView：装文档时自报就绪，记下页面求值过的脚本，测试经
+/// [scrollTo] 替页面脚本发滚动报告。其余 WebView（查词弹窗）照旧是空壳。
+class _DrivenMangaWebView extends InAppWebViewPlatform {
+  _MangaBodyController? _body;
+
+  /// 正文 WebView 求值过的脚本。
+  final List<String> evaluated = <String>[];
+
+  /// 装进正文 WebView 的文档数。
+  int documents = 0;
+
+  /// 收到过的 OCR 窗口（`__mangaSetOcrWindow` 的页号），按发出顺序。
+  List<List<int>> get ocrWindows => <List<int>>[
+    for (final String source in evaluated)
+      if (RegExp(
+            r'window\.__mangaSetOcrWindow\((\[[\d,]*\])',
+          ).firstMatch(source)
+          case final RegExpMatch match)
+        (jsonDecode(match.group(1)!) as List<dynamic>).cast<int>(),
+  ];
+
+  /// 页面脚本的滚动报告：视口顶在第 [topPage] 页、屏上露着 [visiblePages]。
+  void scrollTo({required int topPage, required List<int> visiblePages}) =>
+      Function.apply(_body!.handlers['onMangaScroll']!, <Object?>[
+        <Object?>[
+          jsonEncode(<String, Object?>{
+            'fraction': 0.5,
+            'topPage': topPage,
+            'visiblePages': visiblePages,
+          }),
+        ],
+      ]);
+
+  @override
+  PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
+    PlatformInAppWebViewWidgetCreationParams params,
+  ) => _DrivenMangaWebViewWidget(params, this);
+}
+
+class _DrivenMangaWebViewWidget extends PlatformInAppWebViewWidget {
+  _DrivenMangaWebViewWidget(super.params, this.driver) : super.implementation();
+
+  final _DrivenMangaWebView driver;
+
+  @override
+  Widget build(BuildContext context) =>
+      _DrivenMangaWebViewHost(params: params, driver: driver);
+
+  @override
+  T controllerFromPlatform<T>(PlatformInAppWebViewController controller) =>
+      params.controllerFromPlatform!(controller) as T;
+
+  @override
+  void dispose() {}
+}
+
+class _DrivenMangaWebViewHost extends StatefulWidget {
+  const _DrivenMangaWebViewHost({required this.params, required this.driver});
+
+  final PlatformInAppWebViewWidgetCreationParams params;
+  final _DrivenMangaWebView driver;
+
+  @override
+  State<_DrivenMangaWebViewHost> createState() =>
+      _DrivenMangaWebViewHostState();
+}
+
+class _DrivenMangaWebViewHostState extends State<_DrivenMangaWebViewHost> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final _MangaBodyController controller = _MangaBodyController(
+        widget.driver,
+      );
+      final Object wrapped =
+          widget.params.controllerFromPlatform?.call(controller) ?? controller;
+      Function.apply(widget.params.onWebViewCreated!, <Object?>[wrapped]);
+      if (controller.handlers.containsKey('onMangaScroll')) {
+        widget.driver._body = controller;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+class _MangaBodyController extends PlatformInAppWebViewController {
+  _MangaBodyController(this.driver)
+    : super.implementation(
+        const PlatformInAppWebViewControllerCreationParams(id: 0),
+      );
+
+  final _DrivenMangaWebView driver;
+  final Map<String, Function> handlers = <String, Function>{};
+  int _generation = 0;
+
+  @override
+  void addJavaScriptHandler({
+    required String handlerName,
+    required JavaScriptHandlerCallback callback,
+  }) => handlers[handlerName] = callback;
+
+  @override
+  Future<dynamic> evaluateJavascript({
+    required String source,
+    ContentWorld? contentWorld,
+  }) async {
+    if (!handlers.containsKey('onMangaScroll')) return null;
+    driver.evaluated.add(source);
+    if (source == 'window.__mangaDocumentGeneration') return _generation;
+    if (source.contains('window.__mangaVisiblePages()')) return <int>[0, 1];
+    return null;
+  }
+
+  @override
+  Future<void> loadData({
+    required String data,
+    String mimeType = 'text/html',
+    String encoding = 'utf8',
+    WebUri? baseUrl,
+    @Deprecated('unused') Uri? androidHistoryUrl,
+    WebUri? historyUrl,
+    @Deprecated('unused') Uri? iosAllowingReadAccessTo,
+    WebUri? allowingReadAccessTo,
+  }) async {
+    final RegExpMatch? generation = RegExp(
+      r'window\.__mangaDocumentGeneration=(\d+);',
+    ).firstMatch(data);
+    final Function? ready = handlers[kMangaDocumentReadyHandler];
+    if (generation == null || ready == null) return;
+    _generation = int.parse(generation.group(1)!);
+    driver.documents++;
+    // 真 WebView 的就绪信号在 loadData 返回之后才到。
+    scheduleMicrotask(() => Function.apply(ready, <Object?>[<Object?>[]]));
+  }
+
+  @override
+  Future<void> loadUrl({
+    required URLRequest urlRequest,
+    @Deprecated('unused') Uri? iosAllowingReadAccessTo,
+    WebUri? allowingReadAccessTo,
+  }) async {}
+
+  @override
+  void dispose({bool isKeepAlive = false}) {}
 }
 
 void main() {
@@ -1239,6 +1392,226 @@ void main() {
       reason: '原始异常不能糊到界面上',
     );
     expect(registry.running(bookKey), isNull);
+  });
+
+  // BUG-6880：条漫顶上是一张长页时，下面的短切片在顶页不变的情况下滚进视口。旧实现只在
+  // 顶页换了时才挪 OCR 窗口，那些切片识别过也没有文字层，点气泡查不到字。
+  testWidgets('条漫：滚进视口的页立刻有文字层，不等顶页换', (WidgetTester tester) async {
+    final InAppWebViewPlatform previous = InAppWebViewPlatform.instance!;
+    final _DrivenMangaWebView webView = _DrivenMangaWebView();
+    InAppWebViewPlatform.instance = webView;
+    addTearDown(() => InAppWebViewPlatform.instance = previous);
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
+    addTearDown(db.close);
+
+    final Directory bookDir = Directory.systemTemp.createTempSync(
+      'manga_webtoon_ocr_window_',
+    );
+    addTearDown(() {
+      if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
+    });
+    const int pageCount = 8;
+    Directory(p.join(bookDir.path, 'images')).createSync();
+    for (int i = 0; i < pageCount; i++) {
+      File(
+        p.join(bookDir.path, 'images', 'p$i.jpg'),
+      ).writeAsBytesSync(<int>[i]);
+    }
+    File(p.join(bookDir.path, 'manga.json')).writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        'pages': <Object?>[
+          for (int i = 0; i < pageCount; i++)
+            <String, Object?>{
+              'url': 'p$i.jpg',
+              'width': 100,
+              'height': i == 0 ? 900 : 60,
+              'blocks': <Object?>[
+                <String, Object?>{
+                  'box': <int>[10, 10, 60, 50],
+                  'vertical': false,
+                  'font_size': 20,
+                  'z_index': 0,
+                  'lines': <String>['第$i頁'],
+                },
+              ],
+            },
+        ],
+      }),
+    );
+    const String bookKey = 'webtoon ocr window book';
+    await tester.runAsync(() async {
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: bookKey,
+          title: bookKey,
+          epubPath: 'manga.json',
+          extractDir: rootRegistry.toStored(bookDir.path),
+          chapterCount: pageCount,
+          chaptersJson: '[]',
+          importedAt: DateTime.now().millisecondsSinceEpoch,
+          format: const Value<String>('manga'),
+          mangaReadingMode: const Value<String?>('webtoon'),
+        ),
+      );
+      await tester.pumpWidget(
+        _harness(_MangaTestAppModel(db), _item(bookKey), bookKey),
+      );
+      await _untilContentReady(tester);
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          // 就绪收尾的最后一步：把屏上两页的识别结果补挂上。
+          return webView.evaluated.any(
+            (String s) => s.contains('__mangaReplaceOcr(1,'),
+          );
+        },
+        what: 'webtoon document ready',
+        interval: const Duration(milliseconds: 20),
+      );
+
+      Future<List<List<int>>> scroll(int topPage, List<int> visible) async {
+        webView.evaluated.clear();
+        webView.scrollTo(topPage: topPage, visiblePages: visible);
+        await pumpEventQueue();
+        return webView.ocrWindows;
+      }
+
+      // 顶页还是第 0 页，第 2、3 页滚进来了。
+      expect(await scroll(0, <int>[0, 1, 2, 3]), <List<int>>[
+        <int>[0, 1, 2, 3],
+      ]);
+      expect(
+        webView.evaluated.single,
+        contains('頁'),
+        reason: '窗口脚本要带着新进来那几页的文字层',
+      );
+      expect(
+        webView.evaluated.single,
+        isNot(contains('__mangaSetSpeaking')),
+        reason: '滚动换窗不能重放朗读定位，那会把读者拽回句子那里',
+      );
+      // 同一屏里继续滚：窗口没变，一条脚本都不发。
+      await scroll(0, <int>[0, 1, 2, 3]);
+      expect(webView.evaluated, isEmpty);
+      // 继续往下：新页进来、顶页照旧。
+      expect(await scroll(0, <int>[0, 1, 2, 3, 4]), <List<int>>[
+        <int>[0, 1, 2, 3, 4],
+      ]);
+      // 顶页换了：窗口外的页离场，文档不随滚过的页数涨。
+      expect(await scroll(5, <int>[5, 6, 7]), <List<int>>[
+        <int>[4, 5, 6, 7],
+      ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  // 下一条用注入的闸门；这里走真的同意框。拒绝在本进程内按引擎记住（不再追问），所以
+  // 「取消 → 换引擎再换回 → 同意」写成一条，收尾时不给后面的用例留下拒绝记录。
+  testWidgets('自动模式 + Google Lens 真同意框：取消就什么都不发，同意才开始', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
+    addTearDown(db.close);
+    final _FakeVolumeRunner runner = _FakeVolumeRunner();
+    addTearDown(runner.close);
+    final MangaOcrJobRegistry registry = MangaOcrJobRegistry();
+    final Directory bookDir = Directory.systemTemp.createTempSync(
+      'manga_lens_real_gate_',
+    );
+    addTearDown(() {
+      if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
+    });
+    File(p.join(bookDir.path, 'manga.json')).writeAsStringSync(_mangaJson());
+    Directory(p.join(bookDir.path, 'images')).createSync();
+    for (final String name in <String>['p001.jpg', 'p002.jpg']) {
+      File(p.join(bookDir.path, 'images', name)).writeAsBytesSync(<int>[1]);
+    }
+    const String bookKey = 'lens real gate book';
+    final Finder title = find.text(t.manga_google_lens_disclosure_title);
+
+    Future<void> openReader(String engine) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _harness(
+          _AutoOcrAppModel(db, engine: engine),
+          _item(bookKey),
+          bookKey,
+          extraOverrides: <Override>[
+            mangaOcrJobRegistryProvider.overrideWithValue(registry),
+            mangaOcrServiceProvider.overrideWithValue(
+              _FakeMangaOcrService(ready: false),
+            ),
+          ],
+          ocrEngines: MangaOcrWizardEngines(
+            service: _FakeMangaOcrService(ready: false),
+            lensRunner: runner,
+          ),
+        ),
+      );
+    }
+
+    Future<void> pumpUntil(String what, bool Function() done) => untilRealAsync(
+      () async {
+        await tester.pump(const Duration(milliseconds: 50));
+        return done();
+      },
+      what: what,
+      timeout: const Duration(seconds: 30),
+      interval: const Duration(milliseconds: 20),
+    );
+
+    Future<void> settle() async {
+      for (int i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    await tester.runAsync(() async {
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: bookKey,
+          title: bookKey,
+          epubPath: 'manga.json',
+          extractDir: rootRegistry.toStored(bookDir.path),
+          chapterCount: 2,
+          chaptersJson: '[]',
+          importedAt: DateTime.now().millisecondsSinceEpoch,
+          format: const Value<String>('manga'),
+        ),
+      );
+
+      await openReader('google_lens');
+      await pumpUntil(
+        'consent dialog shown',
+        () => title.evaluate().isNotEmpty,
+      );
+      await settle();
+      expect(runner.requests, isEmpty, reason: '框还开着时不许上传');
+      await tester.tap(find.text(t.manga_google_lens_disclosure_decline));
+      await settle();
+      expect(title, findsNothing);
+      expect(runner.requests, isEmpty, reason: '点了取消就一页都不能发出去');
+      expect(registry.running(bookKey), isNull);
+      expect(registry.queuedDirectories(bookKey), isEmpty);
+      expect(await hasGoogleLensDisclosure(), isFalse);
+
+      // 换走再换回 Lens：重新问。同意了才开始识别。
+      await openReader('local_onnx');
+      await settle();
+      expect(title, findsNothing);
+      await openReader('google_lens');
+      await pumpUntil('consent asked again', () => title.evaluate().isNotEmpty);
+      await settle();
+      expect(runner.requests, isEmpty);
+      await tester.tap(find.text(t.manga_google_lens_disclosure_accept));
+      await pumpUntil('Lens started', () => runner.requests.isNotEmpty);
+      expect(await hasGoogleLensDisclosure(), isTrue);
+    });
   });
 
   testWidgets('自动模式 + Google Lens：先过上传同意闸门，拒绝则不排任务、本次不再追问', (

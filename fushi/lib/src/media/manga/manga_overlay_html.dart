@@ -1981,6 +1981,7 @@ String _mangaGestureJs({
   function _applyCanvas(){
     // 缩放 / 平移 / 重投影后气泡放大浮层失去锚点：立即收起。
     if (typeof _bzViewportChanged === 'function') _bzViewportChanged();
+    if (typeof _reportViewportIfZoomed === 'function') _reportViewportIfZoomed();
     var canvas = document.getElementById('manga-canvas');
     if (!canvas) return;
     _scheduleRefit();
@@ -2771,6 +2772,8 @@ String _mangaGestureJs({
       _mountPageOcr(page, htmlByPage[String(index)] || '',
           sigByPage ? sigByPage[String(index)] : null);
     }
+    // 刚挂上的页里可能有朗读中的那句：只补高亮，不滚（滚动换窗不能把读者拽回去）。
+    window.__mangaApplySpeaking(false);
     if (window.__mangaTextStripRefresh) window.__mangaTextStripRefresh();
   };
   // 低清页 AI 超分结果好了（manga_upscale_controller.dart）：把页图的源换成带 `sr=` 的 URL。
@@ -3034,6 +3037,8 @@ String _mangaGestureJs({
       _reanchorRaf = null;
       _resizePending = false;
       _reanchor();
+      // 重投影之前到点的报告会被 _resizePending 挡掉，这里补一条。
+      if (_scheduleViewportReport) _scheduleViewportReport();
     });
   });
 
@@ -4209,10 +4214,19 @@ String _mangaGestureJs({
   // __mangaScrollToSpread 的口径统一——绝不报文档全局 fraction（那会被当页内
   // offset 用，恢复/定位错一整页）。topPage = 视口顶部所在页的 data-spread，
   // fraction 与 topPage 同源（同一页）。
+  // 报告的是「屏上露着哪几页」，宿主按它挂文字层；滚动之外缩放和改窗口尺寸也会让新的页
+  // 露出来，而条漫停在最顶上时那两种都不产生 scroll 事件（BUG-6880）。
+  var _reportedZoom = ZOOM;
+  function _reportViewportIfZoomed(){
+    if (!IS_WEBTOON || _reportedZoom === ZOOM) return;
+    _reportedZoom = ZOOM;
+    if (_scheduleViewportReport) _scheduleViewportReport();
+  }
+  var _scheduleViewportReport = null;
   if (IS_WEBTOON) {
     var _scrollTimer = null;
     var LAST_VISIBLE_PAGES = [];
-    window.addEventListener('scroll', function(){
+    _scheduleViewportReport = function(){
       if (_scrollTimer) return;
       _scrollTimer = setTimeout(function(){
         _scrollTimer = null;
@@ -4260,7 +4274,9 @@ String _mangaGestureJs({
         if (ZOOM > 1.01 || _staleFitPages > 0) _scheduleRefit();
         b.callHandler('onMangaScroll', JSON.stringify({ fraction: fraction, topPage: topPage, visiblePages: visiblePages }));
       }, 120);
-    }, {passive: true});
+    };
+    window.addEventListener('scroll', _scheduleViewportReport, {passive: true});
+    window.addEventListener('resize', _scheduleViewportReport, {passive: true});
   }
   // 气泡放大模块放在 IIFE 末尾：上面的钩子都用 typeof 守卫调它（函数声明会提升），
   // 只截取局部片段跑的 JS 单测不受影响。
