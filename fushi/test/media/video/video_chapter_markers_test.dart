@@ -5,6 +5,7 @@ import 'package:fushi/src/media/video/video_m3e_chrome.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 
@@ -317,11 +318,9 @@ void main() {
     });
 
     test('刻度层仅有章节时挂、几何对齐 seek bar、随控制条显隐', () {
-      final int start = src.indexOf('Widget _buildChapterMarkersOverlay(');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('Widget _buildChapterSidePanel(', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = DartSource.files(
+        videoFushiPageFiles(),
+      ).bodyCode('_buildChapterMarkersOverlay');
       // 仅有章节或 OP / ED 段（作品图谱 L2）时挂，两者都没有折叠成 SizedBox.shrink。
       expect(
         body.contains(

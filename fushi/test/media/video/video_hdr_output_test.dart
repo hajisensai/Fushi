@@ -1,11 +1,13 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:analyzer/dart/ast/ast.dart' show SwitchPatternCase;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_hdr_output.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// Windows HDR / 10-bit 输出（`video_hdr_output.dart`）。
@@ -108,11 +110,7 @@ void main() {
           'lib/src/media/video/video_player_controller.dart',
         ).readAsStringSync(),
       );
-      final int start = src.indexOf('Future<void> _evaluateHdrOutputNow()');
-      expect(start, greaterThan(0));
-      final int end = src.indexOf('Future<bool> _isCompositorHdrSupported()');
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = DartSource(src).bodyCode('_evaluateHdrOutputNow');
       expect(body, contains('shouldUseHdrOutput('));
       expect(body, isNot(contains('_hdrSourceIsDolbyVision &&')));
       expect(body, isNot(contains('!_hdrSourceIsDolbyVision')));
@@ -294,9 +292,13 @@ void main() {
         'lib/src/media/video/video_player_controller.dart',
       ).readAsStringSync();
       expect('_compositorHdrSupported = false'.allMatches(src), hasLength(1));
-      final int write = src.indexOf('_compositorHdrSupported = false');
-      final String before = src.substring(write - 120, write);
-      expect(before, contains('CompositorHdrFallback.engineUnsupported:'));
+      final SwitchPatternCase branch =
+          nodesOf<SwitchPatternCase>(DartSource(src).unit).singleWhere(
+            (SwitchPatternCase c) =>
+                c.guardedPattern.toSource() ==
+                'CompositorHdrFallback.engineUnsupported',
+          );
+      expect(hasStatement(branch, '_compositorHdrSupported = false;'), isTrue);
     });
   });
 

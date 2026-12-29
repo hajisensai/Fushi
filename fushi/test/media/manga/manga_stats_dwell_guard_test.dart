@@ -87,19 +87,11 @@ void main() {
       1,
       reason: '账本只许交给一处 arriveReadUnitThroughStartGate',
     );
-    final String arrive = _functionSource(
-      study,
-      '  bool arrive(int start, int end) {',
-      '\n  }\n',
-    );
+    final String arrive = DartSource(study).bodyCode('arrive');
     expect(arrive, contains('_clock?.touch();'));
     expect(arrive, contains('arriveReadUnitThroughStartGate('));
     expect(arrive, contains('ledger: _ledger,'));
-    final String note = _functionSource(
-      nav,
-      '  void noteVisiblePages() {',
-      '\n  }\n',
-    );
+    final String note = DartSource(nav).bodyCode('noteVisiblePages');
     expect(note, contains('_study.arrive(start, end)'));
     expect(
       '_study.arrive('.allMatches(nav).length,
@@ -122,32 +114,28 @@ void main() {
       reason: '每个位置变化入口都必须把当前单元交给账本，少一处就是那条路上的页永远不计',
     );
     for (final String entry in <String>[
-      '  Future<void> reloadAfterPreferences({required bool relayout}) async {',
-      '  void recordProgress() {',
-      '  Future<void> toggleReadingMode() async {',
+      'reloadAfterPreferences',
+      'recordProgress',
+      'toggleReadingMode',
     ]) {
       expect(
-        _functionSource(nav, entry, '\n  }\n'),
+        DartSource(nav).bodyCode(entry),
         contains('noteVisiblePages();'),
         reason: entry,
       );
     }
     expect(
-      _functionSource(review, '  void _onSessionChanged() {', '\n  }\n'),
+      DartSource(review).bodyCode('_onSessionChanged'),
       contains('_host.reviewHostStartReading();'),
     );
     expect(
-      _functionSource(src, '  void reviewHostStartReading() {', '\n  }\n'),
+      DartSource(src).bodyCode('reviewHostStartReading'),
       contains('_nav.noteVisiblePages();'),
     );
   });
 
   test('离开结算只在换章 / 换章失败（单点 leave + reset）；关书三条路不碰账本（BUG-2264）', () {
-    final String dispose = _functionSource(
-      src,
-      '  void dispose() {',
-      '\n  }\n',
-    );
+    final String dispose = DartSource(src).bodyCode('dispose');
     expect(
       dispose,
       contains('_study.dispose();'),
@@ -156,11 +144,7 @@ void main() {
           'ExitFlushRegistry.defer）。在 dispose 里直接落库 = 一笔无人 await 的事务，'
           '与随后的 db.close() 互等',
     );
-    final String studyDispose = _functionSource(
-      study,
-      '  void dispose() {',
-      '\n  }\n',
-    );
+    final String studyDispose = DartSource(study).bodyCode('dispose');
     expect(studyDispose, contains('_clock?.detach();'));
     for (final String body in <String>[dispose, studyDispose]) {
       expect(
@@ -193,11 +177,7 @@ void main() {
       src,
       contains('ExitFlushRegistry.instance.register(_flushForExit);'),
     );
-    final String forExit = _functionSource(
-      src,
-      '  Future<void> _flushForExit() async {',
-      '\n  }\n',
-    );
+    final String forExit = DartSource(src).bodyCode('_flushForExit');
     expect(forExit, contains('await _flushPosition();'));
     expect(
       forExit.contains('settleLeavingChapter'),
@@ -205,11 +185,7 @@ void main() {
       reason: '退出 / 退后台不是翻走（BUG-2264）；旧 settle 已删',
     );
 
-    final String pop = _functionSource(
-      src,
-      '  Future<void> onSourcePagePop() async {',
-      '\n  }\n',
-    );
+    final String pop = DartSource(src).bodyCode('onSourcePagePop');
     expect(pop, contains('await _flushPosition();'));
     expect(
       pop.contains('settleLeavingChapter'),
@@ -228,11 +204,9 @@ void main() {
     // 首次打开两步都是 no-op。
     // 唯一结算点：「换掉 / 清空屏上这一章」的三条路径（换章装载 / 本章未下载回落 /
     // 装载失败）都先经 MangaStudySession.settleLeavingChapter，再动 `_payload` / 页状态。
-    final String settleBody = _functionSource(
+    final String settleBody = DartSource(
       study,
-      '  void settleLeavingChapter() {',
-      '\n  }\n',
-    );
+    ).bodyCode('settleLeavingChapter');
     expect(settleBody, contains('_ledger\n      ..leave()\n      ..reset();'));
     expect(
       '..leave()'.allMatches(study).length + '..leave()'.allMatches(src).length,
@@ -241,11 +215,7 @@ void main() {
     );
     // 装载链在 page/manga_chapter_loader.dart，换上新章的唯一入口是页面的
     // loaderHostAdoptChapter（同一 setState 换 _payload）。
-    final String load = _functionSource(
-      src,
-      '  Future<void> loaderHostAdoptChapter(MangaLoadedChapter chapter) async {',
-      '\n  }\n',
-    );
+    final String load = DartSource(src).bodyCode('loaderHostAdoptChapter');
     final int loadSettle = load.indexOf('_study.settleLeavingChapter();');
     expect(loadSettle, isNonNegative, reason: '换章装载缺旧章末页结算');
     expect(
@@ -256,11 +226,9 @@ void main() {
     // 换去的在线章没下载、直读也没成（「本章未下载」态）同样是换章：旧章末页必须在
     // `_payload = null` 之前结算——置空后页数无从换算，之后 `_presentPayload` 的
     // leave 只能结算出 0，这页永久漏记。此刻时钟还在走（页内遮挡在 setState 后才停表）。
-    final String shelf = _functionSource(
+    final String shelf = DartSource(
       src,
-      '  void loaderHostPresentNotDownloaded(EpubBookRow row) {',
-      '\n  }\n',
-    );
+    ).bodyCode('loaderHostPresentNotDownloaded');
     final int settle = shelf.indexOf('_study.settleLeavingChapter();');
     final int drop = shelf.indexOf('_payload = null;');
     expect(settle, isNonNegative, reason: '未下载回落态缺旧章末页结算');
@@ -268,11 +236,7 @@ void main() {
     expect(settle, lessThan(drop), reason: '必须先结算旧章末页、再清掉旧章正文');
     // 换章后加载失败（下一章 manga.json 缺失 / 开章抛错 / 定位页越界）：屏上那一章被
     // 错误页替换，同一根因——失败态只许经 _presentLoadFailure 一处落，它先结算再置失败。
-    final String failure = _functionSource(
-      src,
-      '  void _presentLoadFailure({EpubBookRow? row}) {',
-      '\n  }\n',
-    );
+    final String failure = DartSource(src).bodyCode('_presentLoadFailure');
     final int failSettle = failure.indexOf('_study.settleLeavingChapter();');
     expect(failSettle, isNonNegative, reason: '加载失败态缺旧章末页结算');
     expect(failSettle, lessThan(failure.indexOf('_loadFailed = true;')));
@@ -342,11 +306,7 @@ void main() {
       isTrue,
       reason: '页面必须经 _ensureStudyClock 建并启动唯一时钟',
     );
-    final String credit = _functionSource(
-      study,
-      '  void _creditPages(List<(int, int)> fresh) {',
-      '\n  }\n',
-    );
+    final String credit = DartSource(study).bodyCode('_creditPages');
     expect(
       credit.contains('mangaStatsForPages('),
       isTrue,
@@ -400,18 +360,10 @@ void main() {
     // _sessionPagesRead <= 0)`——时长阈值与内容账分门。现在没有任何早退路径：
     // MangaStudySession.flush 只结算时钟（时长 / 字数 / 页数同一段、绝对值写回），
     // dispose 前最后一段哪怕 <1s，刚 leave() 入账的页也随段落库。
-    final String body = _functionSource(
-      study,
-      'Future<void> flush() async {',
-      '\n  }\n',
-    );
+    final String body = DartSource(study).bodyCode('flush');
     expect(body.contains('await _clock?.flushNow();'), isTrue);
     expect(
-      _functionSource(
-        src,
-        '  Future<void> _flushPosition() async {',
-        '\n  }\n',
-      ),
+      DartSource(src).bodyCode('_flushPosition'),
       contains('await _study.flush();'),
     );
     expect(
@@ -422,13 +374,4 @@ void main() {
           '（之后没有下一次 flush 了）',
     );
   });
-}
-
-/// 从 [start] 标记切到其后的第一个 [end] 标记。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }
