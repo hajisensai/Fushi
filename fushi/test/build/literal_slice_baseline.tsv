@@ -1,8 +1,5 @@
 # 按文本锚切片（substring 的右边界来自 indexOf / lastIndexOf 文本查找）的存量，只减不增。
 # 守卫：test/build/literal_slice_ratchet_guard_test.dart（BUG-5876）。格式：<相对 fushi/ 的路径>\t<处数>
-test/android/anki_open_note_deep_link_guard_test.dart	1
-test/android/anki_popup_engine_channel_guard_test.dart	1
-test/android/notification_small_icon_guard_test.dart	6
 test/build/android_app_package_keep_rule_guard_test.dart	1
 test/build/android_dart_symbols_guard_test.dart	1
 test/build/android_floating_lyric_seed_guard_test.dart	2
@@ -80,11 +77,6 @@ test/dictionary/popup_conjugation_description_guard_test.dart	3
 test/dictionary/popup_instant_scroll_step_guard_test.dart	5
 test/dictionary/popup_render_signal_guard_test.dart	3
 test/dictionary/remote_dictionary_order_axis_test.dart	1
-test/floating_ball/desktop_system_ball_native_guard_test.dart	5
-test/floating_ball/screen_ocr_card_frame_test.dart	1
-test/floating_ball/screen_ocr_launch_latch_guard_test.dart	1
-test/floating_ball/screen_ocr_session_and_card_image_guard_test.dart	2
-test/floating_ball/system_floating_ball_native_guard_test.dart	7
 test/helpers/reader_engine_sources.dart	2
 test/helpers/reader_js_event_source.dart	1
 test/helpers/scratch_root_reach.dart	1
@@ -548,4 +540,3 @@ test/widgets/wgc_capture_logging_guard_test.dart	3
 test/widgets/wgc_pump_interval_guard_test.dart	1
 test/widgets/wgc_pump_tick_agile_guard_test.dart	1
 test/widgets/window_backdrop_decoupling_test.dart	1
-test/windows/location_capability_guard_test.dart	1

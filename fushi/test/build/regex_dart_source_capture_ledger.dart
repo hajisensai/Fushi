@@ -39,8 +39,6 @@
 /// 那一条（不是形状问题、不是代码引入的上调），就当已知的一次性红放过，不重跑、不改表；
 /// 同一 job 的其它报错照常按根因修。之后基线早于 #4830 的分支有上调或改判据就先合 develop。
 const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
-  'test/android/local_audio_null_reading_query_guard_test.dart': 1,
-  'test/android/notification_small_icon_guard_test.dart': 1,
   'test/anki/auto_reposition_repository_delegation_test.dart': 1,
   'test/anki/delegating_capability_probe_pairing_test.dart': 1,
   'test/anki/mine_notice_single_exit_guard_test.dart': 1,

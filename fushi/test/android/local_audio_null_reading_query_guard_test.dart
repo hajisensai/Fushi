@@ -1,6 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 
 /// 应用内反馈 Dd9HikrfRx source-scan guard：本地音频库的「读音精确优先」查询在
 /// Dart（[LocalAudioDb]，桌面端）与 Android 原生（`TtsChannelHandler`）各有一份。
@@ -14,13 +18,18 @@ void main() {
     'android/app/src/main/java/app/fushi/reader/TtsChannelHandler.java',
   );
 
-  /// 把源码里相邻字符串字面量拼接（Dart 的 `'a' 'b'` / Java 的 `"a" + "b"`）后
-  /// 压成单行，便于逐字比对 SQL。
-  String joinedLiterals(File f, String quote) {
-    final String src = f.readAsStringSync();
-    final RegExp lit = RegExp('$quote([^$quote\\n]*)$quote');
-    return lit.allMatches(src).map((Match m) => m.group(1)!).join('\u0000');
-  }
+  // 插值表达式不属于 SQL 常量文本，不能让它两侧的片段误拼成一个词。
+  String literalText(StringLiteral node) => switch (node) {
+    AdjacentStrings() => node.strings.map(literalText).join(),
+    StringInterpolation() =>
+      node.elements
+          .map(
+            (InterpolationElement e) =>
+                e is InterpolationString ? e.value : '\u0000',
+          )
+          .join(),
+    _ => node.stringValue ?? '',
+  };
 
   const String exactSql =
       'SELECT file, source FROM entries '
@@ -28,19 +37,26 @@ void main() {
       'ORDER BY reading IS NULL, rowid';
 
   test('Dart query treats a NULL reading as a match', () {
-    final String dart = joinedLiterals(dartDb, "'").replaceAll('\u0000', '');
-    expect(dart, contains(exactSql));
-    expect(dart, isNot(contains('AND reading = ?')));
+    final DartSource db = DartSource.file(dartDb.path);
+    final List<String> queries = nodesOf<StringLiteral>(
+      db.body('_queryMetas'),
+    ).map(literalText).toList();
+    expect(queries, contains(startsWith(exactSql)));
+    expect(
+      nodesOf<StringLiteral>(db.unit).map(literalText),
+      isNot(contains(contains('AND reading = ?'))),
+    );
   });
 
   test('Android native query uses the very same SQL', () {
-    final String java = joinedLiterals(
-      ttsHandler,
-      '"',
-    ).replaceAll('\u0000', '');
-    expect(java, contains(exactSql));
-    expect(java, isNot(contains('AND reading = ?')));
-    final String src = ttsHandler.readAsStringSync();
+    final String src = maskComments(ttsHandler.readAsStringSync());
+    final String sql = initializerExpression(
+      src,
+      'LOCAL_AUDIO_READING_MATCH_SQL',
+    )!;
+    final RegExp join = RegExp(r'"\s*\+\s*"');
+    expect(sql.replaceAll(join, ''), '"$exactSql"');
+    expect(src.replaceAll(join, ''), isNot(contains('AND reading = ?')));
     // 这条 SQL 只在 queryLocalAudioEntries 里跑一次；单条查询与「选择音频源」
     // 全量查询两处都必须经它（逐词形候选循环），不各自手写一份。
     expect(
