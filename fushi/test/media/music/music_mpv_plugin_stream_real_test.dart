@@ -5,6 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/mpv_music_output_backend.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
+import 'package:fushi/src/media/music/music_remote_media.dart';
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
+import 'package:fushi_engine/media/music/server/music_server.dart'
+    show fushiHostMusicTrackPath;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginStream;
 import 'package:media_kit/media_kit.dart';
@@ -131,6 +135,70 @@ void main() {
   const MusicOutputSettings settings = MusicOutputSettings(
     gapless: true,
     replayGain: MusicReplayGainMode.off,
+  );
+
+  test(
+    '互联切歌：预排不可达不打断当前曲，晚到的失败作废，当前曲失败带回身份',
+    () async {
+      final MusicFushiHostTrackOpener? old = musicFushiHostTrackOpener;
+      addTearDown(() => musicFushiHostTrackOpener = old);
+      MusicPlayItem host(String id) => MusicPlayItem(
+        trackUid: id,
+        path: fushiHostMusicTrackPath('pc', id),
+        title: id,
+      );
+      final MusicPlayItem bad = host('bad'),
+          slow = host('slow'),
+          ok = host('ok');
+      final Completer<void> started = Completer<void>(),
+          finish = Completer<void>(),
+          prefetched = Completer<void>();
+      musicFushiHostTrackOpener = (String path) async {
+        if (path == ok.path) {
+          return (url: '$base/ok/a.flac', startMs: null, endMs: null);
+        }
+        if (path == slow.path) {
+          started.complete();
+          await finish.future;
+          throw const InterconnectMusicUnreachable('session_closed');
+        }
+        if (!prefetched.isCompleted) prefetched.complete();
+        throw const InterconnectMusicUnreachable('unreachable');
+      };
+      final MpvMusicOutputBackend b = backend(
+        (String path) async => throw StateError(path),
+      );
+      final _Recorder rec = _Recorder(b);
+      try {
+        await b.applySettings(settings);
+        final Future<void> stale = b.openPair(slow, null, play: true);
+        await started.future;
+        await b.openPair(ok, null, play: true);
+        finish.complete();
+        await stale;
+        await b.replaceNext(bad);
+        await prefetched.future;
+        await rec.waitFor(
+          () => rec.positionPast(const Duration(milliseconds: 300)),
+        );
+        expect(rec.events.whereType<MusicBackendFailed>(), isEmpty);
+        await expectLater(
+          b.openPair(bad, null, play: true),
+          throwsA(
+            isA<MusicTrackOpenException>().having(
+              (MusicTrackOpenException e) => e.failure.trackUid,
+              'track',
+              'bad',
+            ),
+          ),
+        );
+      } finally {
+        await rec.cancel();
+        await b.dispose();
+      }
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 
   test(
