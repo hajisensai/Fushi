@@ -91,8 +91,9 @@ UrgentStream _stream(
 void _halfEach(
   UrgentMachine m,
   List<UrgentStream> urgent,
-  List<UrgentStream> others,
-) {
+  List<UrgentStream> others, {
+  double least = 0.4,
+}) {
   final ({double others, double urgent, String what}) p = _part(
     m,
     urgent,
@@ -101,7 +102,7 @@ void _halfEach(
     lookMin: 1,
   );
   expect(p.others, greaterThan(0.48), reason: p.what);
-  expect(p.urgent, greaterThan(0.4), reason: p.what);
+  expect(p.urgent, greaterThan(least), reason: p.what);
 }
 
 void main() {
@@ -144,6 +145,9 @@ void main() {
           ),
         ],
         <UrgentStream>[_stream('gate', SchedPriority.gate, 5, gateMb)],
+        // Six times 5 minutes are more than a turn, and its next batch has to
+        // wait for the memory first.
+        least: takes == null ? 0.35 : 0.4,
       );
     });
   }

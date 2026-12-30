@@ -1334,6 +1334,26 @@ void main() {
     expect(starts(left: false), <String>['n']);
   });
 
+  test('of more analyzes than lanes the rest wait for the slot that comes free '
+      'with them', () {
+    List<String> starts({required int analyzes}) => <String>[
+      for (final SchedPlacement p in schedPlace(
+        _world(
+          <SchedJob>[
+            _job('urgent', priority: _urgent, minutes: 10),
+            for (int i = 0; i < analyzes; i++)
+              _job('a$i', kind: SchedJobKind.analyze, light: true),
+          ],
+          nodes: <SchedNode>[_local(slots: 1, lightSlots: 1)],
+        ),
+        extras: _share(left: false),
+      ))
+        p.job,
+    ];
+    expect(starts(analyzes: 2).toSet(), <String>{'a0', 'a1'});
+    expect(starts(analyzes: 1).toSet(), <String>{'a0', 'urgent'});
+  });
+
   test('the slot it needs is not given away while it waits for memory', () {
     List<String> starts({required int slots}) => <String>[
       for (final SchedPlacement p in schedPlace(

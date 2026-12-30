@@ -3661,7 +3661,10 @@ class _Round {
 
   /// Not assistance, which has what nobody else wants, nor native work here,
   /// which waits for nothing. A light lane is an analyze's only, and one waits
-  /// for a slot only while every lane is taken.
+  /// for a slot only while there is no lane for it: every one is taken, or will
+  /// be by those of theirs that go before it. Two that waited when the one lane
+  /// and the slots came free together were both taken for content with it, and
+  /// urgent work, in nobody's way then, had the slots each time (2026-12-30).
   bool _wants(_JobState o, SchedNode node, {required bool light}) {
     if (o.urgent ||
         o.job.assistHosted ||
@@ -3670,9 +3673,21 @@ class _Round {
       return false;
     }
     final bool lanes = o.job.light && node.local && node.lightSlots > 0;
-    if (light ? !lanes : lanes && _lanesFree(node, runs) > 0) return false;
-    return _nodeBar(o.job, node, now: false) == null &&
-        eligibleOn(o, node).isNotEmpty;
+    if (light && !lanes ||
+        _nodeBar(o.job, node, now: false) != null ||
+        eligibleOn(o, node).isEmpty) {
+      return false;
+    }
+    if (light || !lanes) return true;
+    final int free = _lanesFree(node, runs);
+    return free == 0 ||
+        states
+                .where(
+                  (_JobState b) =>
+                      _wants(b, node, light: true) && _fairOrder(b, o) < 0,
+                )
+                .length >=
+            free;
   }
 
   /// Whether what is none of this scheduler's work keeps [job] off its place
