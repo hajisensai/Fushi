@@ -824,17 +824,18 @@ void main() {
     annotator = (TtsCastAnnotateTask task) async {
       expect(task.request.sections, <int>{2});
       task.reportPhase('lines', 0, 1);
+      // 与真实标注器同一顺序：存盘之后才报改动。
+      List<TtsCastChange> changes = const <TtsCastChange>[];
       await castStore.update('b1', (TtsCast c) {
-        task.reportChanges(
-          recordTtsCastChanges(c, (TtsCast c) {
-            c.lines[ttsLineKey(2, 0)] = const TtsCastLine(
-              speaker: 'Bob',
-              source: TtsCastSource.llm,
-            );
-            c.annotatedSections = <int>{...c.annotatedSections, 2};
-          }),
-        );
+        changes = recordTtsCastChanges(c, (TtsCast c) {
+          c.lines[ttsLineKey(2, 0)] = const TtsCastLine(
+            speaker: 'Bob',
+            source: TtsCastSource.llm,
+          );
+          c.annotatedSections = <int>{...c.annotatedSections, 2};
+        });
       });
+      task.reportChanges(changes);
       await task.cancelled;
       throw const TtsCastAnnotateFailure('cancelled');
     };
