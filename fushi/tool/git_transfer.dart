@@ -404,7 +404,12 @@ String? _takeBack(String root, String from, String to, Set<String> theirs) {
     final Set<String> index = _gitNames(root, <String>[
       'diff', '--cached', ..._asNames, from, //
     ]).intersection(changed);
-    _gitBatches(root, <String>['reset', '--quiet', from, '--'], index);
+    _inBatches(
+      index,
+      (List<String> some) => _git(root, <String>[
+        '--literal-pathspecs', 'reset', '--quiet', from, '--', ...some, //
+      ]),
+    );
     Set<String> written() => <String>{
       for (final String n in added)
         if (_beginsLike(root, n, to)) n,
@@ -430,7 +435,12 @@ String? _takeBack(String root, String from, String to, Set<String> theirs) {
           : File(path).deleteSync();
       _dropEmpty(root, n);
     }
-    _gitBatches(root, <String>['checkout-index', '--force', '--'], old());
+    _inBatches(
+      old(),
+      (List<String> some) => _git(root, <String>[
+        'checkout-index', '--force', '--', ...some, //
+      ]),
+    );
     final Set<String> left = <String>{...written(), ...old()};
     return left.isEmpty ? null : '${left.length} files, ${left.first} first';
   } on Exception catch (e) {
@@ -438,17 +448,16 @@ String? _takeBack(String root, String from, String to, Set<String> theirs) {
   }
 }
 
-/// `git <args> <names>`, some at a time; throws when one fails.
-void _gitBatches(String root, List<String> args, Set<String> names) {
+/// Runs [git] with [names], some at a time; throws when one fails.
+void _inBatches(
+  Set<String> names,
+  ProcessResult Function(List<String> some) git,
+) {
   final List<String> all = names.toList();
   for (int i = 0; i < all.length; i += 200) {
-    final ProcessResult r = Process.runSync(
-      'git',
-      <String>['-C', root, ...args, ...all.skip(i).take(200)],
-      environment: const <String, String>{'GIT_LITERAL_PATHSPECS': '1'},
-    );
+    final ProcessResult r = git(all.skip(i).take(200).toList());
     if (r.exitCode != 0) {
-      throw FileSystemException(_firstLine(r, 'git ${args.first}'), root);
+      throw FileSystemException(_firstLine(r, 'git'), all[i]);
     }
   }
 }
