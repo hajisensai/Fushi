@@ -134,6 +134,20 @@ void main() {
         expect(classifyAnkiConnectError(e), AnkiErrorCode.connectionRefused);
       });
 
+      test('pre-delivery wrapping a HandshakeException -> tlsError', () {
+        final e = AnkiConnectPreDeliveryException(
+          'tls failed',
+          Uri.parse('https://anki.example.com:443'),
+          const HandshakeException('CERTIFICATE_VERIFY_FAILED'),
+        );
+        expect(classifyAnkiConnectError(e), AnkiErrorCode.tlsError);
+      });
+
+      test('bare HandshakeException (proxy tunnel) -> tlsError', () {
+        const e = HandshakeException('CERTIFICATE_VERIFY_FAILED');
+        expect(classifyAnkiConnectError(e), AnkiErrorCode.tlsError);
+      });
+
       test('http.ClientException -> httpError', () {
         final e = http.ClientException('Connection closed before full header');
         expect(classifyAnkiConnectError(e), AnkiErrorCode.httpError);
@@ -152,6 +166,7 @@ void main() {
     for (final code in <String>[
       AnkiErrorCode.connectionRefused,
       AnkiErrorCode.connectionTimeout,
+      AnkiErrorCode.tlsError,
       AnkiErrorCode.httpError,
       AnkiErrorCode.connectionUnknown,
     ]) {
@@ -179,12 +194,31 @@ void main() {
         expect(hint.toLowerCase(), isNot(contains('firewall')));
       },
     );
+
+    test(
+      'tlsError hint points at TLS/HTTPS and certificate, not Anki running',
+      () {
+        final String hint = ankiConnectErrorHint(
+          AnkiErrorCode.tlsError,
+          host: 'anki.example.com',
+          port: 443,
+        );
+        expect(hint, contains('anki.example.com:443'));
+        expect(hint, contains('TLS/HTTPS'));
+        expect(hint.toLowerCase(), contains('certificate'));
+        expect(hint.toLowerCase(), isNot(contains('anki desktop running')));
+      },
+    );
   });
 
   group('isAnkiConnectTransportError only accepts transport failures', () {
-    test('socket / timeout / http all count', () {
+    test('socket / tls / timeout / http all count', () {
       expect(
         isAnkiConnectTransportError(const SocketException('boom')),
+        isTrue,
+      );
+      expect(
+        isAnkiConnectTransportError(const HandshakeException('cert failed')),
         isTrue,
       );
       expect(
@@ -245,6 +279,18 @@ void main() {
       expect(outcome.errorCode, AnkiErrorCode.httpError);
       expect(outcome.error, isA<http.ClientException>());
       expect(outcome.errorDetail, isNot(contains('socket hang up')));
+    });
+
+    test('HandshakeException -> tlsError, clean detail', () async {
+      final outcome = await mineWith(
+        const HandshakeException('CERTIFICATE_VERIFY_FAILED'),
+      );
+      expect(outcome.result, MineResult.error);
+      expect(outcome.errorCode, AnkiErrorCode.tlsError);
+      expect(outcome.error, isA<HandshakeException>());
+      expect(outcome.errorDetail, isNotNull);
+      expect(outcome.errorDetail, isNot(contains('CERTIFICATE_VERIFY_FAILED')));
+      expect(isAscii(outcome.errorDetail!), isTrue);
     });
 
     test(
