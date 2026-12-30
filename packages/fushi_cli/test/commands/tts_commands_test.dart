@@ -34,6 +34,8 @@ void main() {
       'status',
       'annotate',
       'annotate-cancel',
+      'annotation-input',
+      'annotation-submit',
       'line',
       'character',
       'regenerate',

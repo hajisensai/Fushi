@@ -47,6 +47,8 @@ export 'src/ops/specs/game_ocr_ops.dart';
 export 'src/ops/specs/host_job_ops.dart';
 export 'src/ops/specs/leaderboard_ops.dart';
 export 'src/ops/specs/library_archive_ops.dart';
+export 'src/ops/specs/manga_annotation_ops.dart';
+export 'src/ops/specs/manga_ocr_text_ops.dart';
 export 'src/ops/specs/music_playlist_ops.dart';
 export 'src/ops/specs/profile_combo_ops.dart';
 export 'src/ops/specs/remote_debug_ops.dart';
