@@ -89,9 +89,8 @@ class _MangaAnnotationHandlers {
     final PrivateFingerprint fingerprint = await PrivateFingerprint.load();
     // 只在内存里清：给出的「已有标注」就是提交时会接着用的那一份。
     final bool stale = session.resetStale();
-    final MangaAnnotateExchange exchange = session.exchange(
-      await SettingMap.load(),
-    );
+    final SettingMap settings = await SettingMap.load();
+    final MangaAnnotateExchange exchange = session.exchange(settings);
     final MokuroPayload payload = session.volume.payload;
     final String? spec = args.text(MangaAnnotationOps.pages);
     final List<int> wanted = spec != null
@@ -120,7 +119,7 @@ class _MangaAnnotationHandlers {
     final CastPromptRoster roster = exchange.promptRoster();
     return <String, Object?>{
       'key': ttsMangaWireKey(bookKey),
-      'title': session.volume.row.title,
+      'title': settings.mask(session.volume.row.title),
       'pageCount': payload.images.length,
       // OCR 在上次标注之后变过：旧标注已不算数，提交时会整卷清掉重来。
       'stale': stale,
@@ -207,11 +206,12 @@ class _MangaAnnotationHandlers {
         _deps,
         bookKey,
       );
+      final SettingMap settings = await SettingMap.load();
       final ({MangaAnnotateSubmission result, bool reset, bool saved}) done =
           await session.submit(
             roster: roster == null ? null : jsonEncode(roster),
             pages: _replies(session, pages, await PrivateFingerprint.load()),
-            settings: await SettingMap.load(),
+            settings: settings,
             dryRun: dryRun,
           );
       return TtsMutationResult(
@@ -229,7 +229,16 @@ class _MangaAnnotationHandlers {
           'pages': <Object?>[
             for (final MapEntry<int, MangaPageLanding> e
                 in done.result.pages.entries)
-              _landingJson(e.key, e.value),
+              _landingJson(
+                e.key,
+                e.value,
+                settings: settings,
+                submitted: pages.firstWhere(
+                  (Map<String, Object?> entry) =>
+                      ttsMangaPageIndex(entry['page'], session.pageCount) ==
+                      e.key,
+                )['lines'],
+              ),
           ],
         },
         <String, Object?>{
@@ -357,7 +366,14 @@ Map<String, Object?> _lineJson(
   if (line.source == TtsCastSource.user) 'editedByUser': true,
 };
 
-Map<String, Object?> _landingJson(int page, MangaPageLanding landing) {
+/// 一页的结果。校验看到的是还原成原词的行，所以丢弃的行照 [submitted]（交来的原样）回，
+/// 说明文字重新遮住。
+Map<String, Object?> _landingJson(
+  int page,
+  MangaPageLanding landing, {
+  required SettingMap settings,
+  required Object? submitted,
+}) {
   final MangaPageAnnotation? annotation = landing.annotation;
   return <String, Object?>{
     'page': page + 1,
@@ -370,8 +386,11 @@ Map<String, Object?> _landingJson(int page, MangaPageLanding landing) {
         <String, Object?>{
           'index': r.index,
           'reason': r.reason.name,
-          'detail': ?r.detail,
-          'line': r.raw,
+          if (r.detail case final String detail)
+            'detail': settings.mask(detail),
+          if (submitted case final List<Object?> lines
+              when r.index < lines.length)
+            'line': lines[r.index],
         },
     ],
     if (landing.landed && annotation!.validation.unclaimedBlocks.isNotEmpty)

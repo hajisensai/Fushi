@@ -848,8 +848,11 @@ class _TtsStudioCtl {
     final TtsCastAnnotateTask? task = deps.annotateTasks().taskFor(bookKey);
     return <String, Object?>{
       'key': _wire(bookKey),
-      'title': book.title,
-      'series': view.bundle.series?.title,
+      'title': view.text(book.title),
+      'series': switch (view.bundle.series?.title) {
+        final String title => view.text(title),
+        null => null,
+      },
       'aiAssigned': deps.aiAssigned(),
       'annotatedSections': <int>[
         for (final TtsStudioChapter c in book.chapters)
@@ -1527,12 +1530,16 @@ class _TtsStudioCtl {
     );
     final String volume =
         _volume(args, TtsStudioOps.illustrationVolume, volumes) ?? bookKey;
+    final SettingMap settings = await SettingMap.load();
     return <String, Object?>{
       'key': _wire(bookKey),
       'volume': _wire(volume),
       'volumes': <Map<String, Object?>>[
         for (final TtsCastVolume v in volumes)
-          <String, Object?>{'volume': _wire(v.bookKey), 'title': v.title},
+          <String, Object?>{
+            'volume': _wire(v.bookKey),
+            'title': settings.maskJson(v.title),
+          },
       ],
       'illustrations': <Map<String, Object?>>[
         for (final (int i, TtsCastBookImage image) in (await deps.illustrations(

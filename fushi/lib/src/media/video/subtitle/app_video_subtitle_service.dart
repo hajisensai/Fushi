@@ -84,6 +84,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show isLocalVideoFilePath, localVideoFileCandidates, playlistEntryPaths;
@@ -1377,7 +1378,45 @@ class AppVideoSubtitleService {
 
   /// 按执行时的作品键找原表，不因文件换合集而跟到另一部作品。只恢复用户
   /// 编辑拥有的 entries / userEditedAt，保留资料指纹和生成时刻。
+  ///
+  /// 操作记录里的表是给外部看的那一份，换词表里的词是占位标记，在这里还原；对应的词条
+  /// 已经删掉时认不出原词，不撤销。
   Future<bool> restoreGlossaryIfCurrent({
+    required String workKey,
+    required VideoSubtitleLanguage language,
+    required SubtitleGlossary expected,
+    required SubtitleGlossary previous,
+  }) async {
+    final SettingMap settings = await SettingMap.load();
+    final SubtitleGlossary written;
+    final SubtitleGlossary old;
+    try {
+      written = _unmasked(expected, settings);
+      old = _unmasked(previous, settings);
+    } on FormatException {
+      return false;
+    }
+    return _restoreGlossary(
+      workKey: workKey,
+      language: language,
+      expected: written,
+      previous: old,
+    );
+  }
+
+  static SubtitleGlossary _unmasked(
+    SubtitleGlossary glossary,
+    SettingMap settings,
+  ) => SubtitleGlossary.fromJson(
+    settings.restoreJson(
+          glossary.toJson(),
+          maskedSource: settings.tokens.values.join(' '),
+          original: true,
+        )!
+        as Map<String, Object?>,
+  );
+
+  Future<bool> _restoreGlossary({
     required String workKey,
     required VideoSubtitleLanguage language,
     required SubtitleGlossary expected,

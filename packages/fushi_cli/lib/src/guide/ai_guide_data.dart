@@ -145,6 +145,7 @@ fushi_cli ai pending-done PENDING_ID 4 --keys KEY1 --keys KEY2
 - **整批拒绝**（HTTP 409，退出码 75）：整份内容变过，一条都没写。重新读取，在新内容上改完再提交。
 - 不要拿旧内容反复提交，也不要改掉 `rev` 硬写。
 - **`ai_route_undeclared`**（HTTP 500）：Fushi 自己的缺陷，AI 请求已经拦下，但不用 AI 的那部分可能已经写好。**不要重试**，会重复写。看 `details.result`；不想要就用 `details.undoActionId` 撤销（`fushi_cli ai undo ACTION_ID`），并把这件事告诉用户。
+- 内容里的 `[[SETTING_...]]` 是用户遮住的词，照抄，不要猜是什么、不要改写或拆开，也不要和旁边的字连成新词。对不上会被退回。
 
 写回可以撤销：`fushi_cli ai log` 找到记录，`fushi_cli ai undo <id>` 撤销。
 
@@ -1128,7 +1129,7 @@ fushi_cli ocr status book:KEY --json
 - 不要随手加 `--force`：重新识别后，演出稿要重新标注，改正过的文字也会被盖掉。
 - 用户开了「大模型重读」时，识别会顺带用 AI，第一次会退出码 12：按[API 还是外部 AI 自己做](guide:index)问用户，带上回答再执行。
 
-识别错的字可以改，看 `ocr blocks` 给出的页图和文字，只写要改的块。用户选了外部 AI 自己做时，重读也是这样做：
+识别错的字可以改，看 `ocr blocks` 给出的页图和文字，只写要改的块。带 `textOnly` 的页有用户遮住的词，不给页图，只能看文字判断，拿不准就不改。用户选了外部 AI 自己做时，重读也是这样做：
 
 ```bash
 fushi_cli ocr blocks book:KEY --pages 1-20 --json

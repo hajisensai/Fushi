@@ -33,7 +33,7 @@ fushi_cli ocr status book:KEY --json
 - 不要随手加 `--force`：重新识别后，演出稿要重新标注，改正过的文字也会被盖掉。
 - 用户开了「大模型重读」时，识别会顺带用 AI，第一次会退出码 12：按[API 还是外部 AI 自己做](README.md#api-还是外部-ai-自己做)问用户，带上回答再执行。
 
-识别错的字可以改，看 `ocr blocks` 给出的页图和文字，只写要改的块。用户选了外部 AI 自己做时，重读也是这样做：
+识别错的字可以改，看 `ocr blocks` 给出的页图和文字，只写要改的块。带 `textOnly` 的页有用户遮住的词，不给页图，只能看文字判断，拿不准就不改。用户选了外部 AI 自己做时，重读也是这样做：
 
 ```bash
 fushi_cli ocr blocks book:KEY --pages 1-20 --json

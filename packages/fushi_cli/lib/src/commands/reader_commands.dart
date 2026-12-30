@@ -611,7 +611,9 @@ String _renderOcrBlocks(Object? data) {
   final StringBuffer out = StringBuffer('共 ${data['pageCount']} 页');
   for (final Object? page in data['pages'] as List<Object?>? ?? const []) {
     if (page is! Map) continue;
-    out.write('\n第 ${page['page']} 页  ${page['image'] ?? '（页图不在）'}');
+    out.write(
+      '\n第 ${page['page']} 页  ${page['image'] ?? (page['textOnly'] == true ? '（有遮住的词，不给页图）' : '（页图不在）')}',
+    );
     for (final Object? b in page['blocks'] as List<Object?>? ?? const []) {
       if (b is! Map) continue;
       final Object? confidence = b['confidence'];

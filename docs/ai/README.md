@@ -140,6 +140,7 @@ fushi_cli ai pending-done PENDING_ID 4 --keys KEY1 --keys KEY2
 - **整批拒绝**（HTTP 409，退出码 75）：整份内容变过，一条都没写。重新读取，在新内容上改完再提交。
 - 不要拿旧内容反复提交，也不要改掉 `rev` 硬写。
 - **`ai_route_undeclared`**（HTTP 500）：Fushi 自己的缺陷，AI 请求已经拦下，但不用 AI 的那部分可能已经写好。**不要重试**，会重复写。看 `details.result`；不想要就用 `details.undoActionId` 撤销（`fushi_cli ai undo ACTION_ID`），并把这件事告诉用户。
+- 内容里的 `[[SETTING_...]]` 是用户遮住的词，照抄，不要猜是什么、不要改写或拆开，也不要和旁边的字连成新词。对不上会被退回。
 
 写回可以撤销：`fushi_cli ai log` 找到记录，`fushi_cli ai undo <id>` 撤销。
 

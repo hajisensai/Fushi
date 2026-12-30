@@ -20,6 +20,7 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
+import 'package:fushi/src/ops/tts_cast_submission.dart' show kTtsCastLineFields;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi_audio/fushi_audio.dart' show Audiobook;
@@ -44,6 +45,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/real_until.dart';
+import '../helpers/setting_map_leak.dart';
 import 'package:image/image.dart' as img;
 import 'package:fushi_engine/tts/cast/cast_avatar.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
@@ -1663,6 +1665,179 @@ void main() {
         _failure(400),
       );
     });
+  });
+
+  test('隐私换词：占位标记放进每个可提交字段（含超长、连字），响应与随后读取都不露原词', () async {
+    SettingMap.debugOverride = leakSettingMap();
+    // 读磁盘上的选角表：默认夹具给的是内存里那份空的，写进去的读不回来。
+    series = '';
+    sentences = <TtsPlanSentence>[
+      _s(1, 0, '「$kLeakSecret！」'),
+      _s(1, 20, '「はい」'),
+    ];
+    final String path = _path('b1', '/cast/lines');
+    TtsCast clean() =>
+        TtsCast()
+          ..roster[kLeakSecret] = const TtsCastCharacter(name: kLeakSecret);
+    final List<String> leaks = <String>[];
+    Future<void> submit(String where, Map<String, Object?> body) async {
+      await castStore.save('b1', clean());
+      final Object? rev = (await readLines())['1:0']!['rev'];
+      final Map<String, Object?> sent = <String, Object?>{
+        ...body,
+        if (body['lines'] case final List<Map<String, Object?>> lines)
+          'lines': <Map<String, Object?>>[
+            for (final Map<String, Object?> l in lines)
+              <String, Object?>{'rev': rev, ...l},
+          ],
+      };
+      for (final bool dryRun in <bool>[true, false]) {
+        final String shown = await visibleOf(
+          () async => _call(
+            routes,
+            'PUT',
+            path,
+            body: <String, Object?>{...sent, 'dryRun': dryRun},
+          ),
+          jsonEncode,
+        );
+        final String after = jsonEncode(<Object?>[
+          await _call(routes, 'GET', _path('b1', '/cast')),
+          await readLines(),
+        ]);
+        for (final (String side, String text) in <(String, String)>[
+          ('响应', shown),
+          ('读取', after),
+        ]) {
+          final Set<String> found = leakedIn(text);
+          if (found.isNotEmpty) {
+            leaks.add('$where dryRun=$dryRun $side：$found');
+          }
+        }
+      }
+    }
+
+    for (final (int i, String text) in kLeakTexts.indexed) {
+      const Map<String, Object?> base = <String, Object?>{
+        'line': '1:0',
+        'speaker': kLeakMarker,
+      };
+      for (final bool annotation in <bool>[true, false]) {
+        for (final String field in <String>[
+          'line',
+          'rev',
+          'speaker',
+          ...kTtsCastLineFields,
+          text,
+        ]) {
+          await submit(
+            'lines.$field#$i annotation=$annotation',
+            <String, Object?>{
+              'annotation': annotation,
+              'lines': <Map<String, Object?>>[
+                <String, Object?>{...base, field: text},
+              ],
+            },
+          );
+        }
+        await submit('newCharacters#$i', <String, Object?>{
+          'annotation': annotation,
+          'newCharacters': <String>[text],
+          'lines': <Map<String, Object?>>[
+            <String, Object?>{...base, 'speaker': text},
+          ],
+        });
+      }
+      for (final String op in <String>['add', 'update', 'merge']) {
+        final Map<String, Object?> item = <String, Object?>{
+          'op': op,
+          'name': '太郎',
+          'into': kLeakMarker,
+          'pov': true,
+          'section': 1,
+        };
+        for (final String field in <String>[
+          'op',
+          'name',
+          'into',
+          'aliases',
+          'gender',
+          'age',
+          'desc',
+          'self',
+          'section',
+          text,
+        ]) {
+          await submit('characters.$op.$field#$i', <String, Object?>{
+            'characters': <Object?>[
+              <String, Object?>{
+                ...item,
+                field: field == 'aliases' || field == 'self'
+                    ? <String>[text]
+                    : text,
+              },
+            ],
+          });
+        }
+      }
+    }
+    expect(leaks, isEmpty, reason: leaks.join('\n'));
+    // 上面不是空跑：语气真的写进去、读得回占位标记；超长的截在原词之前。
+    for (final (String tone, String kept) in <(String, String)>[
+      (kLeakTexts[3], kLeakTexts[3]),
+      (kLeakTexts[4], kLeakTexts[4].replaceAll(kLeakMarker, '')),
+    ]) {
+      await submit('tone', <String, Object?>{
+        'annotation': true,
+        'lines': <Map<String, Object?>>[
+          <String, Object?>{
+            'line': '1:0',
+            'speaker': kLeakMarker,
+            'tone': tone,
+          },
+        ],
+      });
+      expect((await readLines())['1:0'], containsPair('tone', kept));
+      expect((await readLines())['1:0'], containsPair('speaker', kLeakMarker));
+    }
+    // 词表字段不还原：原词恰好是合法取值时，也不能借此探出来。
+    SettingMap.debugOverride = SettingMap.parse(
+      'id\tsource\treplacement\nSECRET\tshout\tx\nG\tfemale\tx\n',
+    );
+    await castStore.save('b1', TtsCast());
+    await expectLater(
+      () async => _call(
+        routes,
+        'PUT',
+        path,
+        body: <String, Object?>{
+          'annotation': true,
+          'lines': await withRevs(<Map<String, Object?>>[
+            <String, Object?>{
+              'line': '1:0',
+              'speaker': 'narrator',
+              'kind': kLeakMarker,
+            },
+          ]),
+        },
+      ),
+      _failure(400),
+    );
+    await _call(
+      routes,
+      'PUT',
+      path,
+      body: <String, Object?>{
+        'characters': <Object?>[
+          <String, Object?>{
+            'op': 'add',
+            'name': '太郎',
+            'gender': '[[SETTING_G]]',
+          },
+        ],
+      },
+    );
+    expect((await castStore.load('b1')).roster['太郎']!.gender, isNull);
   });
 
   group('角色头像', () {

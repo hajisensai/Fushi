@@ -9,11 +9,13 @@ import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/media/manga/manga_json_document.dart'
     show mangaPageRevision, mangaPageSignature;
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_block_text_edit.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
@@ -142,6 +144,8 @@ class _MangaOcrTextHandlers {
       payload.images.length,
     );
     final String images = MangaStorage.imagesDirectory(target.directory).path;
+    final SettingMap settings = await SettingMap.load();
+    final PrivateFingerprint fingerprint = await PrivateFingerprint.load();
     return <String, Object?>{
       'key': LibraryCtlKey(LibraryCtlStore.book, row.bookKey).wire,
       'title': target.title,
@@ -150,23 +154,33 @@ class _MangaOcrTextHandlers {
       'recognizing': _registry.isRecognizing(row.bookKey, target.directory),
       'pages': <Object?>[
         for (final int page in wanted.take(limit))
-          _pageJson(page, payload.images[page], images),
+          _pageJson(page, payload.images[page], images, settings, fingerprint),
       ],
       'remaining': <int>[for (final int page in wanted.skip(limit)) page + 1],
     };
   }
 
+  /// 给出去的修订号：页内容含换词表遮住的字，所以用本机密钥算。
+  static String _revision(MokuroImage image, PrivateFingerprint fingerprint) =>
+      fingerprint.of(mangaPageRevision(image));
+
   static Map<String, Object?> _pageJson(
     int page,
     MokuroImage image,
     String imagesRoot,
+    SettingMap settings,
+    PrivateFingerprint fingerprint,
   ) => <String, Object?>{
     'page': page + 1,
-    'revision': mangaPageRevision(image),
-    'image': MangaStorage.resolvePageFilePath(
-      imagesRoot,
-      MangaStorage.pageRelativePath(image.url),
-    ),
+    'revision': _revision(image, fingerprint),
+    // 有遮住的词就只给文字：图上印着原词（大模型重读同样只发文字）。
+    if (mangaPageHasMaskedText(image, settings))
+      'textOnly': true
+    else
+      'image': MangaStorage.resolvePageFilePath(
+        imagesRoot,
+        MangaStorage.pageRelativePath(image.url),
+      ),
     'width': image.size.width,
     'height': image.size.height,
     'blocks': <Object?>[
@@ -175,7 +189,7 @@ class _MangaOcrTextHandlers {
           'index': i,
           'box': mangaBlockBoxJson(image.blocks[i]),
           'vertical': image.blocks[i].isVertical,
-          'text': mangaBlockText(image.blocks[i]),
+          'text': maskedMangaBlockText(image.blocks[i], settings),
           'confidence': ?image.blocks[i].confidence,
           if (image.blocks[i].aiRecognized) 'aiRecognized': true,
           if (image.blocks[i].pdfTextLayer) 'pdfTextLayer': true,
@@ -192,8 +206,12 @@ class _MangaOcrTextHandlers {
       throw _recognizing();
     }
     final MokuroPayload payload = await _read(target, local);
+    final SettingMap settings = await SettingMap.load();
+    final PrivateFingerprint fingerprint = await PrivateFingerprint.load();
     final Map<int, MangaPageTextEdit> edits = _edits(
       payload,
+      settings,
+      fingerprint,
       args.objects(MangaOcrTextOps.editPages) ?? const <Map<String, Object?>>[],
     );
     final List<int> changed = <int>[
@@ -223,9 +241,9 @@ class _MangaOcrTextHandlers {
         ),
         'pages': <Object?>[
           for (final MapEntry<int, MangaPageTextEdit> e in edits.entries)
-            _editJson(e.key, e.value),
+            _editJson(e.key, e.value, fingerprint),
         ],
-        ...audio,
+        ...settings.maskJson(audio)! as Map<String, Object?>,
       },
       <String, Object?>{
         'bookKey': row.bookKey,
@@ -245,6 +263,8 @@ class _MangaOcrTextHandlers {
 
   Map<int, MangaPageTextEdit> _edits(
     MokuroPayload payload,
+    SettingMap settings,
+    PrivateFingerprint fingerprint,
     List<Map<String, Object?>> pages,
   ) {
     if (pages.isEmpty || pages.length > MangaOcrTextOps.maxEditPages) {
@@ -261,7 +281,7 @@ class _MangaOcrTextHandlers {
       requireMangaPageRevision(
         page,
         entry['revision'],
-        now: mangaPageRevision(payload.images[page]),
+        now: _revision(payload.images[page], fingerprint),
         what: '识别内容',
       );
       final Object? blocks = entry['blocks'];
@@ -274,33 +294,36 @@ class _MangaOcrTextHandlers {
           editMangaPageTexts(payload.images[page], <MangaBlockTextInput>[
             for (final Object? b in blocks)
               (index: (b! as Map)['index'], text: (b as Map)['text']),
-          ]);
+          ], settings: settings);
     }
     return edits;
   }
 
-  static Map<String, Object?> _editJson(int page, MangaPageTextEdit edit) =>
-      <String, Object?>{
-        'page': page + 1,
-        'revision': mangaPageRevision(edit.page),
-        'changed': <Object?>[
-          for (final MangaBlockTextChange c in edit.changed)
-            <String, Object?>{
-              'index': c.index,
-              'before': c.before,
-              'after': c.after,
-            },
-        ],
-        'unchanged': edit.unchanged,
-        'rejected': <Object?>[
-          for (final MangaBlockTextReject r in edit.rejected)
-            <String, Object?>{
-              'index': r.index,
-              'text': r.text,
-              'reason': r.reason.name,
-            },
-        ],
-      };
+  static Map<String, Object?> _editJson(
+    int page,
+    MangaPageTextEdit edit,
+    PrivateFingerprint fingerprint,
+  ) => <String, Object?>{
+    'page': page + 1,
+    'revision': _revision(edit.page, fingerprint),
+    'changed': <Object?>[
+      for (final MangaBlockTextChange c in edit.changed)
+        <String, Object?>{
+          'index': c.index,
+          'before': c.before,
+          'after': c.after,
+        },
+    ],
+    'unchanged': edit.unchanged,
+    'rejected': <Object?>[
+      for (final MangaBlockTextReject r in edit.rejected)
+        <String, Object?>{
+          'index': r.index,
+          'text': r.text,
+          'reason': r.reason.name,
+        },
+    ],
+  };
 
   /// 改字牵动的演出稿与成品：已生成的音频念的还是旧字的句子（要重新生成），以及演出稿里
   /// 另有修正文字、不会跟着这次改动走的句子。

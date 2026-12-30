@@ -275,6 +275,7 @@ class CtlVideoSubtitleHandlers {
     AppVideoSubtitleTarget target,
     SubtitleGlossary? glossary,
     VideoSubtitleLanguage language,
+    SettingMap settings,
   ) => <String, Object?>{
     // 表的存储键（不含语言后缀）：合集 / 单集另选了专名表时是选中的那张。
     'workKey': target.work.effectiveGlossaryKey,
@@ -282,10 +283,11 @@ class CtlVideoSubtitleHandlers {
     'title': target.title,
     'japaneseTitle': target.work.japaneseTitle,
     'hasScrapedData': target.work.hasScrapedData,
-    'entries': <Map<String, Object?>>[
+    // 表里存的是原词，给出去要遮住；写回时还原（[_restoreMarkers]）。
+    'entries': <Object?>[
       for (final SubtitleGlossaryEntry e
           in glossary?.entries ?? const <SubtitleGlossaryEntry>[])
-        e.toJson(),
+        settings.maskJson(e.toJson()),
     ],
     if (glossary?.generatedAt != null) 'generatedAt': glossary!.generatedAt,
     if (glossary?.userEditedAt != null) 'userEditedAt': glossary!.userEditedAt,
@@ -318,7 +320,7 @@ class CtlVideoSubtitleHandlers {
       language: language,
     );
     return <String, Object?>{
-      ..._glossaryJson(target, stored, language),
+      ..._glossaryJson(target, stored, language, settings),
       // 外部 AI 自己建表要的资料：与内置 S0 发给提供商的同源（联网百科页除外）。
       // 换词表的占位标记同样先盖上，写回时还原（[_restoreMarkers]）。
       'sources': settings.mask(review.sources),
@@ -341,6 +343,9 @@ class CtlVideoSubtitleHandlers {
       _ => v,
     };
     try {
+      if (!settings.restoresCleanly(value)) {
+        throw const FormatException('Marker merges with the text around it');
+      }
       return visit(value);
     } on FormatException catch (e) {
       throw CtlFailure.badRequest('entries 里的占位标记不对：${e.message}');
@@ -371,9 +376,10 @@ class CtlVideoSubtitleHandlers {
       entries.add(entry);
     }
     final Set<String> seen = <String>{};
-    for (final SubtitleGlossaryEntry e in entries) {
+    for (final (int i, SubtitleGlossaryEntry e) in entries.indexed) {
       if (!seen.add(e.ja)) {
-        throw CtlFailure.badRequest('正式写法重复：${e.ja}');
+        // 只回交来的写法：[e] 里已经是还原出来的原词。
+        throw CtlFailure.badRequest('正式写法重复：${(raw[i] as Map)['ja']}');
       }
     }
     final AppVideoSubtitleService svc = service();
@@ -395,7 +401,7 @@ class CtlVideoSubtitleHandlers {
             );
     }
     return <String, Object?>{
-      ..._glossaryJson(target, saved, language),
+      ..._glossaryJson(target, saved, language, settings),
       'checks': _glossaryChecksJson(
         await svc.reviewGlossary(target, saved.entries, language: language),
         settings,
