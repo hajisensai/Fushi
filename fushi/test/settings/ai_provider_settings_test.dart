@@ -614,7 +614,9 @@ void main() {
         );
         await tester.ensureVisible(option.first);
         await tester.tap(option.first);
-        await tester.pump(const Duration(milliseconds: 400));
+        // 设置是攒一会儿再落盘的。
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
       }
 
       await choose(t.ai_provider_reasoning_custom);
