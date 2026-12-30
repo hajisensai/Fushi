@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T17:19:07Z",
+ "generatedAt": "2026-12-30T18:01:18Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "7b95193c6e4b4c1ea3ccf80641d50221380b2c10",
-  "seq": 40695
+  "sha": "c625c043a2cb138e4ad70d13d8edaaa218fab1db",
+  "seq": 40699
  },
  "builds": [
   {
@@ -232,9 +232,10 @@
   }
  ],
  "pending": {
-  "headSha": "7b95193c6e4b4c1ea3ccf80641d50221380b2c10",
-  "headSeq": 40695,
+  "headSha": "c625c043a2cb138e4ad70d13d8edaaa218fab1db",
+  "headSeq": 40699,
   "prs": [
+   6033,
    6032,
    6030,
    6028,
@@ -263,19 +264,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52808165143"
    },
    "windows": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52787366665"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52808165137"
    },
    "macos": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52787366665"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52808165137"
    },
    "ios": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52787366665"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52808165137"
    }
   }
  },
@@ -503,6 +505,15 @@
    "mergedAt": "2026-12-30T16:32:30Z",
    "additions": 3,
    "deletions": 1,
+   "labels": []
+  },
+  "6033": {
+   "number": 6033,
+   "title": "调度器：给云机传代码不再卡死，退出后占的试跑名额立刻放开",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T18:00:03Z",
+   "additions": 1238,
+   "deletions": 106,
    "labels": []
   }
  }
