@@ -78,19 +78,32 @@ enum SchedJobKind { test, itest, analyze, build, native, guest, other }
 /// whether develop may move, which every agent waits for. 2026-12-09: a
 /// gate run took 80 min of wall time of which its batches ran 33 min; the
 /// rest it queued behind ordinary dev-session test / analyze jobs ("7
-/// job(s) ahead, about 469 min"). Ordinary heavy.dart runs are [normal] and
-/// have no way to ask for more.
+/// job(s) ahead, about 469 min").
+///
+/// [urgent] is work that makes everybody faster or unblocks them, before all
+/// others within a share of each machine's time (sched_urgent.dart). Nobody asks
+/// for it by name: it is what a request that says why it is urgent has
+/// ([of]).
 enum SchedPriority {
   normal,
-  gate;
+  gate,
+  urgent;
 
-  /// The wire / command-line spelling ([name]); null for anything else.
+  /// What the wire and the command line call a class; null for anything else,
+  /// [urgent] included, which goes with a reason and not with a name.
   static SchedPriority? parse(String text) {
-    for (final SchedPriority p in values) {
+    for (final SchedPriority p in named) {
       if (p.name == text) return p;
     }
     return null;
   }
+
+  static const List<SchedPriority> named = <SchedPriority>[normal, gate];
+
+  /// The class of a request of [asked] that says it is [urgent] because of
+  /// that; the gate stays the gate.
+  static SchedPriority of(SchedPriority asked, String? urgent) =>
+      asked == normal && urgent != null ? SchedPriority.urgent : asked;
 }
 
 /// The same spelling must identify a cloud result to the scheduler and to
@@ -256,15 +269,21 @@ String schedMeasuredAs(String name) =>
 
 /// Assistance may use spare capacity but never outrank foreground work.
 /// [quick]: a small job of somebody writing code (sched_quick.dart), before
-/// everything else for as long as its share lasts (sched_policy.dart
-/// _JobState.rank).
+/// everything but urgent work for as long as its share lasts
+/// (sched_policy.dart _JobState.rank). An urgent job that owes the others
+/// ([urgentSpent]) lets everybody else go first, which is what bounds it: in
+/// the fair order of the ordinary ones a stream of short urgent jobs would
+/// still go before every longer one. It goes first again once they had as much.
 int schedServiceRank(
   SchedPriority priority,
   bool assist, {
   bool quick = false,
+  bool urgentSpent = false,
 }) => assist
-    ? -1
+    ? -2
     : switch (priority) {
+        SchedPriority.urgent when !urgentSpent => 4,
+        SchedPriority.urgent => quick ? 3 : -1,
         SchedPriority.gate => 2,
         SchedPriority.normal => quick ? 3 : 0,
       };
@@ -1099,7 +1118,6 @@ class SchedJob {
 
   /// A small job of somebody writing code (sched_quick.dart).
   final bool quick;
-  int get serviceRank => schedServiceRank(priority, assistHosted, quick: quick);
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);

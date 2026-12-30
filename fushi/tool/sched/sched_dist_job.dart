@@ -136,6 +136,7 @@ class SchedTestJobSpec {
     this.memScope,
     this.worktreeOnly = false,
     this.priority = SchedPriority.normal,
+    this.urgent,
   });
 
   /// The checkout root (forward slashes).
@@ -199,6 +200,9 @@ class SchedTestJobSpec {
   /// Its class (SchedJobRequest.priority).
   final SchedPriority priority;
 
+  /// Why it goes before all others (SchedJobRequest.urgent).
+  final String? urgent;
+
   /// The shape its batches' memory is classed by (heavy_budget.dart
   /// testMemScope; heavy.dart knows the import closure); null: a whole
   /// directory run of [concurrency] processes.
@@ -226,6 +230,7 @@ class SchedSingleJobSpec {
     this.weightMs = 60000,
     this.outputDir,
     this.priority = SchedPriority.normal,
+    this.urgent,
   });
 
   /// [SchedJobKind.analyze], [SchedJobKind.build], [SchedJobKind.native] or
@@ -259,6 +264,9 @@ class SchedSingleJobSpec {
 
   /// Its class (SchedJobRequest.priority).
   final SchedPriority priority;
+
+  /// Why it goes before all others (SchedJobRequest.urgent).
+  final String? urgent;
 }
 
 /// What remote batches of a job run: the snapshot, the Flutter version it
@@ -1222,6 +1230,7 @@ class _TestJob {
         waitMax: spec.waitMax,
         maxRun: spec.maxRun,
         priority: spec.priority,
+        urgent: spec.urgent,
       ),
     );
     final StreamSubscription<SchedJobEvent> sub = _handle.events.listen(
@@ -2689,6 +2698,7 @@ Future<_SingleOutcome> _singleRound(
       waitMax: spec.waitMax,
       maxRun: spec.maxRun,
       priority: spec.priority,
+      urgent: spec.urgent,
     ),
   );
   final Completer<_SingleOutcome> done = Completer<_SingleOutcome>();

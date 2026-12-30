@@ -385,6 +385,12 @@ kUnscopedListings = <String, UnscopedListing>{
         '闭包已随它变）；schedSweepBin 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
   ),
   'fushi/tool/test_flow/dist_snapshot.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/test_flow/git_changed_paths.dart': (
+    sites: 1,
+    reason:
+        'gitUntrackedPaths 列调用方检出里未跟踪的文件（运行时给的检出根，判断那份检出的改动以什么为主），'
+        '不是读仓库树的内容',
+  ),
   'fushi/tool/test_flow/heavy_project_consent.dart': (
     sites: 1,
     reason: _toolRuntime,

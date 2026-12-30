@@ -36,12 +36,15 @@
 //    can take ([_copyBar]). [schedWaits] says which of these keeps a
 //    job off each node, for its queued line.
 //  - Priority: jobs of a higher class (SchedJob.priority, SchedPriority:
-//    the merge gate's `gate` above everyone's `normal`) are served before
-//    any job of a lower class -- every slot that frees goes to them first;
+//    `urgent` work, the merge gate's `gate`, everyone's `normal`) are served
+//    before any job of a lower class -- every slot that frees goes to them first;
 //    nothing running is preempted. Fairness applies within a class. Before
-//    both the small jobs of somebody writing code (SchedJob.quick,
+//    the gate the small jobs of somebody writing code (SchedJob.quick,
 //    sched_quick.dart), as long as their share of the slots' time lasts;
-//    after that between the two.
+//    after that between it and the ordinary ones. An urgent job goes before
+//    all of them where it owes them little for having done so, and after them
+//    where it owes more, until as much of theirs has run there
+//    (sched_urgent.dart, sched_share.dart).
 //  - Fairness: repeatedly pick the job with the fewest running
 //    (non-speculative) batches, then the least pending weight, then the
 //    earliest submission, and give it its best feasible slot. A job no node
@@ -94,7 +97,8 @@
 //    reserves its memMb: other jobs may then take local capacity only
 //    within budget - reserved. On another machine, or for a quick job on
 //    this one, a job that has nothing running claims the one node it would
-//    get on first ([_Round.waitsFor]): a quick job and a gate job at once,
+//    get on first ([_Round.waitsFor]): a quick, an urgent and a gate job at
+//    once,
 //    any other after [kSchedReserveAfter]. Reservations hold against the jobs behind
 //    the reserving one ([_Round.holdsAgainst]): a lower class always, the
 //    same class when it does not reserve or reserved later; a lower class's
@@ -128,6 +132,8 @@ import '../test_flow/dist_plan.dart'
 import '../test_flow/heavy_budget.dart' show kLightSlotBase, kNativeSlotBase;
 import 'sched_cloud_standing.dart' show schedCloudMayUse;
 import 'sched_model.dart';
+import 'sched_share.dart';
+import 'sched_urgent.dart';
 import '../test_flow/heavy_project_ops.dart' show kCloudGuestPackages;
 
 /// Whether a job of [kind] may get speculative copies. The first copy to
@@ -329,7 +335,12 @@ class SchedWorldExtras {
     this.jobCommit = const <String, String>{},
     this.quickLeftHereMs = 0,
     this.quickLeftElsewhereMs = 0,
+    this.urgent = kSchedUrgentNone,
   });
+
+  /// What urgent jobs owe the others for having gone ahead of them, as of the
+  /// last start or end ([schedUrgentSettle]); a round brings it up to its time.
+  final SchedShare urgent;
 
   /// What quick jobs may still take ahead of the gate, of this machine and
   /// of the others (sched_quick.dart schedQuickLeftMs).
@@ -340,6 +351,13 @@ class SchedWorldExtras {
   /// SchedNode.warm[slot] equals it. Jobs without a snapshot (local only)
   /// are absent.
   final Map<String, String> jobCommit;
+
+  SchedWorldExtras withUrgent(SchedShare urgent) => SchedWorldExtras(
+    jobCommit: jobCommit,
+    quickLeftHereMs: quickLeftHereMs,
+    quickLeftElsewhereMs: quickLeftElsewhereMs,
+    urgent: urgent,
+  );
 }
 
 /// Everything that should start now, in the order to start it.
@@ -347,6 +365,28 @@ List<SchedPlacement> schedPlace(
   SchedWorld world, {
   SchedWorldExtras extras = const SchedWorldExtras(),
 }) => _Round(world, extras).place();
+
+/// What urgent work owes the others in [world], [from] being that of the last
+/// time, and the urgent jobs that wait and go after the others wherever they
+/// could run. For the daemon after every round; [schedPlace] and [schedEta]
+/// count on from it by themselves.
+({SchedShare owed, Set<String> last}) schedUrgentSettle(
+  SchedWorld world,
+  SchedShare from,
+) {
+  final _Round round = _Round(
+    world,
+    SchedWorldExtras(urgent: from),
+    reserve: false,
+  );
+  return (
+    owed: round.urgent,
+    last: <String>{
+      for (final _JobState s in round.states)
+        if (s.urgent && round.goesLast(s)) s.job.id,
+    },
+  );
+}
 
 /// The units [task], whose slot is ready now, is to run: the next batch for it
 /// out of what it booked and what is pending, as things are now and not as
@@ -387,18 +427,17 @@ Duration? schedEta(
       if (n.cloud) n.name: Set<String>.of(n.guestWarm),
   };
   int taskSeq = 0;
+  SchedWorldExtras now = extras;
+  bool atOnce = true;
   // Every step either starts something or ends at least one task, and a
   // task started here ends in a later step, so this bound is generous.
   for (int step = 0; step < 100000; step++) {
-    final List<SchedPlacement> placed = _Round(
-      w,
-      extras,
-      guestWarm: guestWarm,
-    ).place();
+    final _Round round = _Round(w, now, guestWarm: guestWarm);
+    final List<SchedPlacement> placed = round.place();
     if (placed.any(
       (SchedPlacement p) => p.job == jobId && p.duplicateOf == null,
     )) {
-      if (identical(w, world)) return null;
+      if (atOnce) return null;
       return Duration(microseconds: w.nowUs - world.nowUs);
     }
     final List<SchedRunning> running = <SchedRunning>[...w.running];
@@ -424,6 +463,20 @@ Duration? schedEta(
       jobs[p.job] = _jobStarted(jobs[p.job]!, p);
     }
     if (running.isEmpty) return null;
+    // An urgent job, and who waits behind one, see what it owes on the way.
+    now = now.withUrgent(round.settled(round.urgent, running));
+    if (placed.isNotEmpty && now.urgent.owes) {
+      // Nor may what it was given in this round be all it may have now: as
+      // the daemon does, once more before anything ends.
+      w = SchedWorld(
+        nowUs: w.nowUs,
+        nodes: w.nodes,
+        jobs: <SchedJob>[for (final SchedJob j in w.jobs) jobs[j.id]!],
+        running: running,
+      );
+      continue;
+    }
+    atOnce = false;
     // Optimistic: an overdue task ends now; the next end is the earliest.
     int nextUs = -1;
     for (final SchedRunning r in running) {
@@ -903,8 +956,12 @@ class SchedNodeWait {
 /// A node the job could start on this moment is left out (the job then
 /// waits for its turn, or holds back for a faster node). Empty for an
 /// unknown job.
-List<SchedNodeWait> schedWaits(SchedWorld world, String jobId) {
-  final _Round round = _Round(world, const SchedWorldExtras());
+List<SchedNodeWait> schedWaits(
+  SchedWorld world,
+  String jobId, {
+  SchedWorldExtras extras = const SchedWorldExtras(),
+}) {
+  final _Round round = _Round(world, extras);
   _JobState? state;
   for (final _JobState s in round.states) {
     if (s.job.id == jobId) state = s;
@@ -1040,13 +1097,15 @@ Map<String, Set<String>> schedGuestPreparations(
 }
 
 /// Why [node] cannot take any unit of [job]; [now] adds the conditions that
-/// may change by themselves (health, a failed prepare, an unprobed Flutter).
+/// may change by themselves (health, a failed prepare, an unprobed Flutter);
+/// not [short]: all of them but its worker having found it short of memory.
 String? _nodeBar(
   SchedJob job,
   SchedNode node, {
   required bool now,
   bool arriving = false,
   bool preparing = false,
+  bool short = true,
 }) {
   final String? scope = _scopeBar(job, node);
   if (scope != null) return scope;
@@ -1084,8 +1143,8 @@ String? _nodeBar(
   if (now && node.slots > 0 && node.busySlots.length >= node.slots) {
     return 'every slot busy with another run';
   }
-  final String? short = job.memShortWhy[node.name];
-  if (now && short != null) return 'short of memory: $short';
+  final String? shortWhy = job.memShortWhy[node.name];
+  if (now && short && shortWhy != null) return 'short of memory: $shortWhy';
   final bool lanes = job.light && node.local && node.lightSlots > 0;
   if (node.slots <= 0 && !lanes) return 'no slots';
   return null;
@@ -1852,6 +1911,20 @@ class _Run {
 bool _startsAtOnce(SchedJob job, SchedNode node) =>
     node.local && job.kind == SchedJobKind.native;
 
+/// What work competes for on [node] (sched_share.dart): its slots, or
+/// ([light]) the lanes of an analyze, which no build can have.
+String _placeOf(String node, {bool light = false}) =>
+    light ? '$node$kSchedLightPlace' : node;
+
+/// How the place of a machine's light lanes is told from that of its slots.
+const String kSchedLightPlace = ' light';
+
+/// Where [r] keeps others out; null: nowhere, native work here has a place of
+/// its own ([_startsAtOnce]).
+String? _placeOfRun(SchedRunning r) => r.light && r.slot >= kNativeSlotBase
+    ? null
+    : _placeOf(r.node, light: r.light);
+
 /// A free slot a job may take.
 typedef _Slot = ({int slot, bool light});
 
@@ -2174,9 +2247,27 @@ class _JobState {
   /// which its share is left could start it.
   late bool ahead = job.quick;
 
-  /// Its place among the classes now ([SchedJob.serviceRank]); between the
-  /// gate and the rest once its share is used up.
-  int get rank => job.quick && !ahead ? 1 : job.serviceRank;
+  /// The same of an urgent job, which goes before everybody. One that no
+  /// longer does goes after the ordinary ones, unless it is a quick one.
+  late bool first = urgent;
+
+  bool get urgent => job.priority == SchedPriority.urgent;
+
+  /// Its place among the classes now ([schedServiceRank]).
+  int get rank => rankWith(first: first, ahead: ahead);
+
+  /// Of a job that as an urgent one may still go [first] and whose share as a
+  /// quick one lasts ([ahead]), or not; a quick one is then between the gate
+  /// and the rest.
+  int rankWith({required bool first, required bool ahead}) {
+    if (job.quick && !ahead && !(urgent && first)) return 1;
+    return schedServiceRank(
+      job.priority,
+      job.assistHosted,
+      quick: job.quick,
+      urgentSpent: !first,
+    );
+  }
 
   // The hold-back threshold uses the snapshot, not the progressively
   // shrinking list. Sum it once per job rather than once per unit.
@@ -2215,6 +2306,7 @@ class _Round {
     this.world,
     this.extras, {
     this.guestWarm = const <String, Set<String>>{},
+    bool reserve = true,
   }) : runs = <_Run>[
          for (final SchedRunning r in world.running) _runOf(r, world.nowUs),
        ],
@@ -2233,20 +2325,14 @@ class _Round {
         if (r.preparing case final SchedPreparing p) s.held[r.task] = p.units;
       }
     }
+    urgent = settled(extras.urgent, world.running);
+    if (reserve) _reserve();
+  }
+
+  /// Who keeps memory free, and where ([_JobState.holds]).
+  void _reserve() {
     final int after = kSchedReserveAfter.inMicroseconds;
-    for (final _JobState s in states) {
-      if (s.pending.isEmpty) continue;
-      final int? since = s.job.blockedSinceUs;
-      if (switch (s.job.priority) {
-        SchedPriority.gate => memoryBlockedHere(s),
-        SchedPriority.normal => since != null && world.nowUs - since > after,
-      }) {
-        s.holds.addAll(<String>[
-          for (final SchedNode n in world.nodes)
-            if (n.local) n.name,
-        ]);
-      }
-    }
+    _reserveHere();
     // Then what gets nothing at all, the first in line first.
     final List<_JobState> open = <_JobState>[
       for (final _JobState s in states)
@@ -2254,12 +2340,38 @@ class _Round {
             s.batches == 0 &&
             (s.job.quick ||
                 s.job.priority == SchedPriority.gate ||
+                (s.urgent && mayGoFirst(s, here: false)) ||
                 world.nowUs - s.job.submittedUs > after))
           s,
     ]..sort(_fairOrder);
     for (final _JobState s in open) {
       final SchedNode? n = waitsFor(s);
       if (n != null) s.holds.add(n.name);
+    }
+  }
+
+  /// This machine's part of it. Once more after every start here: whom memory
+  /// keeps off only since then holds against those behind him in this round,
+  /// as he would in the next. When every slot came free at the same moment, a
+  /// gate that an urgent batch had just taken the room of held nothing, and a
+  /// small ordinary one took the rest, round after round.
+  void _reserveHere() {
+    final int after = kSchedReserveAfter.inMicroseconds;
+    for (final _JobState s in states) {
+      if (s.pending.isEmpty) continue;
+      final int? since = s.job.blockedSinceUs;
+      final bool waited = since != null && world.nowUs - since > after;
+      if (switch (s.job.priority) {
+        SchedPriority.gate => memoryBlockedHere(s),
+        SchedPriority.urgent =>
+          waited || (memoryBlockedHere(s) && mayGoFirst(s, here: true)),
+        SchedPriority.normal => waited,
+      }) {
+        s.holds.addAll(<String>[
+          for (final SchedNode n in world.nodes)
+            if (n.local) n.name,
+        ]);
+      }
     }
   }
 
@@ -2322,11 +2434,11 @@ class _Round {
     return null;
   }
 
-  /// [s]'s place among the classes on [node]: a quick job's is the first where
-  /// some of its share is left, though it got nothing in this round
-  /// ([_JobState.ahead]).
+  /// [s]'s place among the classes on [node]: an urgent or a quick job's is
+  /// the first where it may still go first, though it got nothing in this
+  /// round ([_JobState.first], [_JobState.ahead]).
   int rankOn(_JobState s, SchedNode node) =>
-      s.job.quick && quickLeft[node.local]! <= 0 ? 1 : s.job.serviceRank;
+      s.rankWith(first: leads(s, node), ahead: quickLeft[node.local]! > 0);
 
   /// Whether no job of a higher class waits for [node]: what comes free there
   /// is that one's.
@@ -2385,12 +2497,224 @@ class _Round {
     true: extras.quickLeftHereMs,
     false: extras.quickLeftElsewhereMs,
   };
+
+  /// What urgent work owes at the time of this round, before it starts any.
+  late final SchedShare urgent;
+
+  /// [from] now, with [running] and who waits as the round has left them.
+  SchedShare settled(SchedShare from, Iterable<SchedRunning> running) {
+    if (!from.owes && !states.any((_JobState s) => s.urgent)) {
+      return kSchedUrgentNone;
+    }
+    _waiters.clear();
+    final Map<String, SchedJob> jobs = <String, SchedJob>{
+      for (final _JobState s in states)
+        if (s.urgent) s.job.id: s.job,
+    };
+    return from.at(
+      world.nowUs,
+      runs: <SchedShareRun>[
+        for (final SchedRunning r in running)
+          if (_placeOfRun(r) case final String place)
+            (
+              task: r.task,
+              place: place,
+              first: jobs.containsKey(r.job),
+              // A small one goes on as a small one.
+              yields: !(jobs[r.job]?.quick ?? false),
+              endUs: schedExpectedEndUs(r, world.nowUs),
+              keeps: jobs.containsKey(r.job)
+                  ? _keptBy(r, place)
+                  : const <String>{},
+            ),
+      ],
+      wanted: <String>{
+        for (final SchedNode n in world.nodes)
+          for (final bool light in _lanesOf(n))
+            if (_waitersAt(n, light: light).now.isNotEmpty)
+              _placeOf(n.name, light: light),
+      },
+      still: <String>{
+        for (final SchedNode n in world.nodes)
+          for (final bool light in _lanesOf(n))
+            if (_waitersAt(n, light: light) case (
+              now: final List<_JobState> now,
+              later: true,
+            ) when now.isEmpty)
+              _placeOf(n.name, light: light),
+      },
+    );
+  }
+
+  static List<bool> _lanesOf(SchedNode n) => <bool>[false, if (n.local) true];
+
+  /// The places where the running urgent [r], itself on [place], keeps
+  /// somebody waiting: that one, and those where only memory lacks and would
+  /// not without what urgent work has on the machine. Memory is the whole
+  /// machine's: an urgent analyze in a light lane keeps a build out of a free
+  /// slot as one in the slot would.
+  Set<String> _keptBy(SchedRunning r, String place) {
+    final Set<String> out = <String>{};
+    for (final SchedNode n in world.nodes) {
+      if (n.name != r.node) continue;
+      for (final bool light in _lanesOf(n)) {
+        final String p = _placeOf(n.name, light: light);
+        final List<_JobState> waiters = _waitersAt(n, light: light).now;
+        if (p == place
+            ? waiters.isNotEmpty
+            : _keptOut(waiters, n, light: light)) {
+          out.add(p);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Whether one of [waiters], who wait for the slots of [node] or for its
+  /// [light] lanes, does not get what is free there only for the memory urgent
+  /// work has on the machine: of those who would without it, one after the
+  /// other, some do not with it. Asked of all of them together, as between
+  /// two batches there is room for a moment, which the next one takes. Not for
+  /// the memory of native work, which nothing holds back ([_startsAtOnce]).
+  bool _keptOut(
+    List<_JobState> waiters,
+    SchedNode node, {
+    required bool light,
+  }) {
+    if (waiters.any((_JobState o) => _crowdedOut(o.job, node))) return true;
+    int all = 0;
+    int urgentMb = 0;
+    final Set<int> taken = <int>{
+      if (light) ...node.foreignLanes else ...node.busySlots,
+    };
+    for (final _Run r in runs) {
+      if (r.node != node.name) continue;
+      all += r.memMb;
+      if (_urgentJobs.contains(r.job) && r.slot < kNativeSlotBase) {
+        urgentMb += r.memMb;
+      }
+      if (r.light == light && r.slot < kNativeSlotBase) taken.add(r.slot);
+    }
+    if (urgentMb == 0) return false;
+    final int free = light
+        ? node.lightSlots - taken.length
+        : node.slots - node.foreignSlots - taken.length;
+    final List<_JobState> line = <_JobState>[...waiters]..sort(_fairOrder);
+    List<_JobState> served(int booked) {
+      final List<_JobState> out = <_JobState>[];
+      final Set<SchedWorktree> held = <SchedWorktree>{
+        for (final _Run r in runs)
+          if (r.node == node.name) ?r.worktreeExclusive,
+      };
+      for (final _JobState o in line) {
+        final SchedWorktree? w = node.local ? o.job.worktreeExclusive : null;
+        final int most = w == null && _splits(o.job.kind)
+            ? o.pending.length
+            : 1;
+        final int mb = o.job.bookMbOn(node);
+        for (int i = 0; i < most && out.length < free; i++) {
+          if (w != null && held.contains(w) ||
+              !schedBudgetFits(node, bookedMb: booked, needMb: mb)) {
+            break;
+          }
+          booked += mb;
+          if (w != null) held.add(w);
+          out.add(o);
+        }
+      }
+      return out;
+    }
+
+    final List<_JobState> beside = served(all);
+    return served(all - urgentMb).any((_JobState o) => !beside.remove(o));
+  }
+
+  late final Set<String> _urgentJobs = <String>{
+    for (final _JobState s in states)
+      if (s.urgent) s.job.id,
+  };
+
+  /// Whether [node]'s worker turned [job] down for memory while other work
+  /// had some of it, and urgent work runs there: it has that room, or part.
+  bool _crowdedOut(SchedJob job, SchedNode node) =>
+      job.memShortWhy.containsKey(node.name) &&
+      job.memShortCongested.contains(node.name) &&
+      runs.any((_Run r) => r.node == node.name && _urgentJobs.contains(r.job));
+
+  /// How many ms more urgent work may owe at each place, less what it was
+  /// given ahead of others in this round.
+  final Map<String, int> _urgentLeft = <String, int>{};
+  int _leftAt(String place) =>
+      _urgentLeft[place] ??= urgent.leftUs(place) ~/ 1000;
+
+  /// The places of [node] where somebody waits whom urgent [s] could keep
+  /// waiting by running there: his slot or lane, and, where memory is counted,
+  /// what any of the machine's places needs of it.
+  Iterable<String> contested(_JobState s, SchedNode node) sync* {
+    for (final bool light in _lanesOf(node)) {
+      if ((!light || s.job.light || node.memBudgetMb != null) &&
+          _waitersAt(node, light: light).now.isNotEmpty) {
+        yield _placeOf(node.name, light: light);
+      }
+    }
+  }
+
+  /// Whether urgent [s] goes before the others on [node]: it owes none of
+  /// those too much who wait there. One place of the machine is enough, so
+  /// that it neither has nor claims what another place waits for.
+  bool leads(_JobState s, SchedNode node) =>
+      s.urgent && contested(s, node).every((String p) => _leftAt(p) > 0);
+
+  bool mayGoFirst(_JobState s, {required bool here}) =>
+      world.nodes.any((SchedNode n) => n.local == here && leads(s, n));
+
+  /// Whether urgent [s] waits and comes after the others wherever it could run.
+  bool goesLast(_JobState s) {
+    final List<SchedNode> on = <SchedNode>[
+      for (final SchedNode n in world.nodes)
+        if (_nodeBar(s.job, n, now: true) == null &&
+            eligibleOn(s, n).isNotEmpty)
+          n,
+    ];
+    return on.isNotEmpty && !on.any((SchedNode n) => leads(s, n));
+  }
+
   final List<_JobState> states;
 
-  /// Memory [s] must leave free on [node]: what the
-  /// reserving jobs that hold against it ([holdsAgainst]) hold. A job past
-  /// the node's limit holds nothing: it can never run there.
-  int reservedOn(SchedNode node, _JobState s) {
+  /// Memory [s] must leave free on [node].
+  int reservedOn(SchedNode node, _JobState s) =>
+      math.max(_claimedOn(node, s), owedRoom(node, s));
+
+  /// What the most demanding of those needs whom only memory that this
+  /// scheduler's work has keeps off a place of [node] where urgent [s] owes
+  /// them, whatever place that work is on. Without it small urgent batches
+  /// would take what each one that ends leaves, one after the other, and what
+  /// needs the room of two never start. Not of a small job, which past its
+  /// turn is what any small one is; and not for somebody who waits for what
+  /// others than this scheduler hold: he may wait for hours.
+  int owedRoom(SchedNode node, _JobState s) {
+    int most = 0;
+    for (final _JobState o in _owedOn(node, s)) {
+      if (_slotBar(o.job, node, runs, 0)?.kind == SchedWaitKind.memory &&
+          freeOn(o, node) != null) {
+        most = math.max(most, o.job.bookMbOn(node));
+      }
+    }
+    return most;
+  }
+
+  /// Who waits where urgent [s], no small job, owes too much on [node].
+  Iterable<_JobState> _owedOn(SchedNode node, _JobState s) sync* {
+    if (!s.urgent || s.job.quick) return;
+    for (final String place in contested(s, node)) {
+      if (_leftAt(place) > 0) continue;
+      yield* _waitersAt(node, light: place != node.name).now;
+    }
+  }
+
+  /// What the reserving jobs that hold against [s] ([holdsAgainst]) hold on
+  /// [node]. A job past the node's limit holds nothing: it can never run there.
+  int _claimedOn(SchedNode node, _JobState s) {
     int sum = 0;
     for (final _JobState r in states) {
       if (!r.holds.contains(node.name) || identical(r, s)) continue;
@@ -2404,7 +2728,7 @@ class _Round {
   /// Whether reserving [r]'s memory is kept free from [s]: [r] is of a
   /// higher class; or of the same one and [s] does not reserve, or reserved
   /// after it (gate: submitted later -- gates go in their order of arrival;
-  /// normal: blocked later, [SchedJob.blockedSinceUs]). Never from a job of
+  /// the others: blocked later, [SchedJob.blockedSinceUs]). Never from a job of
   /// a higher class: the gate is not held off by an ordinary job's claim.
   bool holdsAgainst(_JobState r, _JobState s, SchedNode node) {
     final int byClass = rankOn(r, node).compareTo(rankOn(s, node));
@@ -2416,6 +2740,7 @@ class _Round {
   static bool _reservedBefore(SchedJob a, SchedJob b) {
     final int c = switch (a.priority) {
       SchedPriority.gate => a.submittedUs.compareTo(b.submittedUs),
+      SchedPriority.urgent ||
       SchedPriority.normal => (a.blockedSinceUs ?? a.submittedUs).compareTo(
         b.blockedSinceUs ?? b.submittedUs,
       ),
@@ -2511,9 +2836,9 @@ class _Round {
   /// what everything else waits for in the end. Only what runs counts, and it
   /// ends: once nothing of [s] runs, no slot is too late.
   ///
-  /// For a quick job with some of its share left every slot that runs anything
-  /// counts: it is the next to have it. Getting one ready took more of such jobs'
-  /// time than their tests (2026-12-25).
+  /// For a quick or an urgent job that may still go first every slot that
+  /// runs anything counts: it is the next to have it. Getting one ready took
+  /// more of such jobs' time than their tests (2026-12-25).
   bool tooLate(
     _JobState s,
     SchedNode node,
@@ -2532,7 +2857,7 @@ class _Round {
     final List<SchedNode> on = <SchedNode>[];
     for (final SchedNode n in world.nodes) {
       if (identical(n, node) || _nodeBar(s.job, n, now: true) != null) continue;
-      final bool next = s.job.quick && quickLeft[n.local]! > 0;
+      final bool next = (s.job.quick && quickLeft[n.local]! > 0) || leads(s, n);
       final List<_Run> mine = <_Run>[
         for (final _Run r in runs)
           if (r.node == n.name && (next || r.job == s.job.id) && !r.light) r,
@@ -2588,13 +2913,19 @@ class _Round {
     for (final SchedNode n in world.nodes) {
       if (cloudNow && !n.cloud) continue;
       if (_nodeBar(s.job, n, now: true) != null) continue;
-      if (s.ahead && quickLeft[n.local]! <= 0 && wantedByGate(n)) {
+      if (!s.first && s.ahead && quickLeft[n.local]! <= 0 && wantedByGate(n)) {
         continue;
       }
       final List<SchedUnit> eligible = eligibleOn(s, n);
       if (eligible.isEmpty) continue;
       final _Slot? slot = _slotFor(s.job, n, runs, reservedOn(n, s), commit);
       if (slot == null || tooLate(s, n, slot, eligible)) continue;
+      if (s.urgent && !_startsAtOnce(s.job, n)) {
+        if (s.first && !leads(s, n)) continue;
+        // How much of what its worker has is not known here: what runs ends
+        // first, then he who was turned down asks again.
+        if (_owedOn(n, s).any((_JobState o) => _crowdedOut(o.job, n))) continue;
+      }
       final List<SchedUnit> units = _cut(
         s.job,
         eligible,
@@ -2712,26 +3043,35 @@ class _Round {
       final _JobState s = open.first;
       final _Choice? c = best(s);
       if (c == null || heldBackFor(s, c) != null) {
-        // Its share is used up where it could start: once more after the
-        // gate, wherever it could.
-        if (s.ahead) {
+        // It may no longer go first where it could start: once more after
+        // those it went before, wherever it could.
+        if (s.first) {
+          s.first = false;
+        } else if (s.ahead) {
           s.ahead = false;
         } else {
           skipped.add(s);
         }
         continue;
       }
-      final bool passes = s.ahead && wantedByGate(c.node);
-      if (passes) {
+      if (s.first && !_startsAtOnce(s.job, c.node)) {
+        for (final String place in contested(s, c.node)) {
+          _urgentLeft[place] = _leftAt(place) - c.estMs;
+        }
+      }
+      final bool ahead = !s.first && s.ahead && wantedByGate(c.node);
+      if (ahead) {
         final int left = quickLeft[c.node.local]! - c.estMs;
         quickLeft[c.node.local] = left;
       }
-      final SchedPlacement p = start(s, c, null, ahead: passes);
+      final SchedPlacement p = start(s, c, null, ahead: ahead);
       out.add(p);
       s.pending.removeWhere((SchedUnit u) => p.units.contains(u.id));
       s.batches++;
       s.speedSum += 1 / c.node.speed;
       s.holds.clear();
+      _waiters.clear();
+      if (c.node.local) _reserveHere();
     }
   }
 
@@ -2754,6 +3094,70 @@ class _Round {
         _nodeBar(g.job, node, now: true) == null &&
         eligibleOn(g, node).isNotEmpty,
   );
+
+  /// Who besides urgent work waits for a slot of [node], or for one of its
+  /// [light] lanes: those who would have it once this scheduler's work there
+  /// has ended ([now]), and whether there are any whom what is none of its
+  /// work keeps off for a time ([later]) -- the machine is down, others hold
+  /// all of it, its owner's programs have the memory. That is no place nobody
+  /// wants: who waits for it still does when it is back.
+  ({List<_JobState> now, bool later}) _waitersAt(
+    SchedNode node, {
+    required bool light,
+  }) => _waiters[_placeOf(node.name, light: light)] ??= () {
+    final List<_JobState> now = <_JobState>[];
+    bool later = false;
+    for (final _JobState o in states) {
+      if (!_wants(o, node, light: light)) continue;
+      if (_heldByOthers(o.job, node, light: light)) {
+        later = true;
+      } else {
+        now.add(o);
+      }
+    }
+    return (now: now, later: later);
+  }();
+  final Map<String, ({List<_JobState> now, bool later})> _waiters =
+      <String, ({List<_JobState> now, bool later})>{};
+
+  /// Not assistance, which has what nobody else wants, nor native work here,
+  /// which waits for nothing. A light lane is an analyze's only, and one waits
+  /// for a slot only while every lane is taken.
+  bool _wants(_JobState o, SchedNode node, {required bool light}) {
+    if (o.urgent ||
+        o.job.assistHosted ||
+        _startsAtOnce(o.job, node) ||
+        o.pending.isEmpty) {
+      return false;
+    }
+    final bool lanes = o.job.light && node.local && node.lightSlots > 0;
+    if (light ? !lanes : lanes && _laneFree(node)) return false;
+    return _nodeBar(o.job, node, now: false) == null &&
+        eligibleOn(o, node).isNotEmpty;
+  }
+
+  bool _laneFree(SchedNode node) =>
+      <int>[for (int i = 0; i < node.lightSlots; i++) kLightSlotBase + i].any(
+        (int lane) =>
+            !node.foreignLanes.contains(lane) &&
+            !runs.any((_Run r) => r.node == node.name && r.slot == lane),
+      );
+
+  /// Whether what is none of this scheduler's work keeps [job] off its place
+  /// on [node] for now.
+  bool _heldByOthers(SchedJob job, SchedNode node, {required bool light}) {
+    if (_nodeBar(job, node, now: true, short: false) != null) return true;
+    if (job.memShortWhy.containsKey(node.name) && !_crowdedOut(job, node)) {
+      return true;
+    }
+    final bool taken = light
+        ? <int>[
+            for (int i = 0; i < node.lightSlots; i++) kLightSlotBase + i,
+          ].every(node.foreignLanes.contains)
+        : node.slots - node.foreignSlots - node.busySlots.length <= 0;
+    return taken ||
+        !schedBudgetFits(node, bookedMb: 0, needMb: job.bookMbOn(node));
+  }
 
   SchedPlacement start(
     _JobState s,
