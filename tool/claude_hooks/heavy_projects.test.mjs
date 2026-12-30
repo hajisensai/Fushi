@@ -102,8 +102,10 @@ test('real PreToolUse and project CLI share choices across agents with no upload
   const state = path.join(temp, 'state');
   const workers = path.join(temp, 'workers.local.json');
   const cloud = path.join(temp, 'codex.local.json');
+  // Only what finds and starts the programs. A build tool's own variables keep its run here without a question
+  // (HeavyProjectProfile.hereEnv), and a session may have any: a cloud one's proxy sets JAVA_TOOL_OPTIONS.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
-    !/^(?:CI$|FUSHI_|DIST_CHECKOUT$|NODE_|NPM_|GIT_)/i.test(k)));
+    /^(?:PATH|PATHEXT|HOME|USERPROFILE|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|LANG|LC_ALL)$/i.test(k)));
   env.FUSHI_DIST_CONFIG = workers;
   env.FUSHI_HEAVY_DIR = state;
   const box = (name) => writeFileSync(cloud, JSON.stringify({
