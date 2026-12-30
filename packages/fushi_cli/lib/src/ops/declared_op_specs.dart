@@ -22,6 +22,7 @@ import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
 import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 import 'package:fushi_cli/src/ops/specs/url_import_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_discovery_ops.dart';
+import 'package:fushi_cli/src/ops/specs/voice_pack_ops.dart';
 import 'package:fushi_cli/src/ops/specs/web_search_ops.dart';
 
 /// `lib/src/ops/specs/` 里声明的**全部** [OpSpec]，按 `类名.成员名` 记。
@@ -149,6 +150,22 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'TtsStudioOps.render': TtsStudioOps.render,
   'TtsStudioOps.cancel': TtsStudioOps.cancel,
   'TtsStudioOps.retry': TtsStudioOps.retry,
+  'TtsStudioOps.cast': TtsStudioOps.cast,
+  'TtsStudioOps.castLines': TtsStudioOps.castLines,
+  'TtsStudioOps.annotate': TtsStudioOps.annotate,
+  'TtsStudioOps.annotateCancel': TtsStudioOps.annotateCancel,
+  'TtsStudioOps.setVoice': TtsStudioOps.setVoice,
+  'TtsStudioOps.setLine': TtsStudioOps.setLine,
+  'TtsStudioOps.setLines': TtsStudioOps.setLines,
+  'TtsStudioOps.illustrations': TtsStudioOps.illustrations,
+  'TtsStudioOps.setAvatar': TtsStudioOps.setAvatar,
+  'TtsStudioOps.removeAvatar': TtsStudioOps.removeAvatar,
+  'TtsStudioOps.setMood': TtsStudioOps.setMood,
+  'TtsStudioOps.removeMood': TtsStudioOps.removeMood,
+  'VoicePackOps.list': VoicePackOps.list,
+  'VoicePackOps.add': VoicePackOps.add,
+  'VoicePackOps.update': VoicePackOps.update,
+  'VoicePackOps.delete': VoicePackOps.delete,
   'AudiobookPackageOps.export': AudiobookPackageOps.export,
   'AudiobookPackageOps.plan': AudiobookPackageOps.plan,
   'AudiobookPackageOps.importPackage': AudiobookPackageOps.importPackage,

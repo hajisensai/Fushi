@@ -24,6 +24,7 @@
 /// 就是一次按下做两件事。home scope 默认没有任何鼠标绑定。媒体页传自己的界面。
 library;
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/widgets.dart';
 import 'package:fushi_core/fushi_core.dart' show loadState;
 
@@ -142,6 +143,19 @@ void runWithContextMenuAnchor(Offset anchor, VoidCallback body) {
   }
 }
 
+BuildContext? _pressedTrigger;
+int? _pressedPointer;
+
+/// 手指 / 鼠标此刻按着的那个 [ContextMenuTrigger]（最里面的一个）：条目菜单据此知道是哪张
+/// 卡片弹的菜单，把它抬起来、菜单摆在它旁边。键盘 / 手柄打开时为 null。松手就没有了，
+/// 要先 await 再弹的调用方在入口处读好传下去（与 [activeContextMenuAnchor] 同一条约定）。
+RenderRepaintBoundary? get activeContextMenuSource {
+  final BuildContext? context = _pressedTrigger;
+  if (context == null || !context.mounted) return null;
+  final RenderObject? box = context.findRenderObject();
+  return box is RenderRepaintBoundary && box.hasSize ? box : null;
+}
+
 /// 包住任何「右键要弹菜单」的子树，替代硬绑右键的 `GestureDetector.onSecondaryTap*`。
 ///
 /// [onInvoke] 传 null = 本表面此刻不提供菜单（多选模式等），整个触发器让路、连
@@ -180,9 +194,22 @@ class ContextMenuTrigger extends StatelessWidget {
   Widget build(BuildContext context) {
     final void Function(Offset globalPosition)? invoke = onInvoke;
     if (invoke == null) return child;
-    return Listener(
+    void released(PointerEvent event) {
+      if (event.pointer != _pressedPointer) return;
+      _pressedPointer = null;
+      _pressedTrigger = null;
+    }
+
+    final Widget listener = Listener(
       behavior: behavior,
+      onPointerUp: released,
+      onPointerCancel: released,
       onPointerDown: (PointerDownEvent event) {
+        // 派发由里到外：套着的几层里只记最里面那个。
+        if (_pressedPointer != event.pointer) {
+          _pressedPointer = event.pointer;
+          _pressedTrigger = context;
+        }
         if (!contextMenuButtonMatches(
           registry: ShortcutBindingScope.of(context),
           buttons: event.buttons,
@@ -204,5 +231,7 @@ class ContextMenuTrigger extends StatelessWidget {
       },
       child: child,
     );
+    // 自成一层：弹菜单时把这张卡片的画面拍下来抬到遮罩上面（[activeContextMenuSource]）。
+    return RepaintBoundary(child: listener);
   }
 }

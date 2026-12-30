@@ -189,6 +189,7 @@ class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody>
       title: t.music_plugins_uninstall,
       message: t.music_plugins_uninstall_confirm(name: name),
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok) return;
     await uninstallMusicPlugin(_manager, widget.appModel.prefsRepo, p.id);

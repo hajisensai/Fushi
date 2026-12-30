@@ -18,7 +18,6 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
@@ -122,12 +121,8 @@ class _LeaderboardSyncPanelState extends ConsumerState<LeaderboardSyncPanel> {
                         account?.uploadEnabled != true
                     ? null
                     : () => unawaited(_syncNow()),
-                child: _syncing
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(t.leaderboard_sync_now),
+                busy: _syncing,
+                child: Text(t.leaderboard_sync_now),
               ),
             ],
           ),

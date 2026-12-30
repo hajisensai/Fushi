@@ -12,6 +12,9 @@
 /// 入库时与这本书已有的章合并（`tts_chapter_set.dart`），其余章原样保留。章与参数
 /// （默认声音、停顿、响度）都按这些章入库时的清单取，不取队列里最近一个任务的——那个
 /// 任务可能是之后另做别的章、被取消的一次，或者已经不在了。
+///
+/// 从读选角表到写回都占着这本书（[kTtsCastBackfillingCode]），标注与制作不会插进来；占用
+/// 放开后才排制作，那一刻还被别处占着就把原因带回（[TtsBackfillResult.renderRejected]）。
 library;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -38,6 +41,7 @@ import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
 
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
@@ -235,6 +239,7 @@ class TtsBackfillResult {
     required this.exhausted,
     required this.renderQueued,
     required this.renderBusy,
+    this.renderRejected,
   });
 
   final int succeeded;
@@ -248,9 +253,12 @@ class TtsBackfillResult {
 
   /// 这本书已有任务在跑 / 排队，没再排（它跑完后再生成一次才能带上补回的句子）。
   final bool renderBusy;
+
+  /// 句子补回了，但制作队列此刻不收这本书（准入原因码）：要等它放开后再生成一次。
+  final String? renderRejected;
 }
 
-/// 补回失败（整体性的：书不在 / 没有可用的默认声音）。
+/// 补回失败（整体性的：书不在 / 没有可用的默认声音 / 选角表正被别处占着，一句都没试）。
 class TtsBackfillFailure implements Exception {
   const TtsBackfillFailure(this.code);
   final String code;
@@ -279,10 +287,102 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
   await queue.load();
   final TtsRenderJob? last = queue.latestFor(bookKey);
 
+  final _FilledBackfill done;
+  try {
+    done = await runTtsCastAiEdit(
+      bookKey,
+      () => _fillTtsUnvoiced(
+        appModel: appModel,
+        bookKey: bookKey,
+        book: loaded.book,
+        tts: tts,
+        last: last,
+        requests: requests,
+        onProgress: onProgress,
+        isCancelled: isCancelled,
+        synthesize: synthesize,
+      ),
+      occupancy: kTtsCastBackfillingCode,
+    );
+  } on TtsCastEditBlocked catch (e) {
+    throw TtsBackfillFailure(e.code);
+  }
+
+  bool queued = false;
+  bool busy = false;
+  String? rejected;
+  if (done.render case final TtsBackfillRender render) {
+    if (last != null && !last.isTerminal) {
+      busy = true;
+    } else {
+      rejected = await enqueueTtsBackfillRender(
+        queue,
+        bookKey: bookKey,
+        title: last?.title ?? loaded.row.title,
+        render: render,
+      );
+      queued = rejected == null;
+    }
+  }
+  return TtsBackfillResult(
+    succeeded: done.succeeded,
+    failed: done.failed,
+    exhausted: done.exhausted,
+    renderQueued: queued,
+    renderBusy: busy,
+    renderRejected: rejected,
+  );
+}
+
+/// 排「重做受影响的章」；队列此刻不收这本书时返回准入原因码，排上了返回 null。句子到这里
+/// 已经补回并落盘，拒收不能当成补回失败。
+@visibleForTesting
+Future<String?> enqueueTtsBackfillRender(
+  TtsRenderQueue queue, {
+  required String bookKey,
+  required String title,
+  required TtsBackfillRender render,
+}) async {
+  try {
+    await queue.enqueue(
+      bookKey: bookKey,
+      title: title,
+      presetId: render.presetId,
+      sections: render.sections,
+      verify: render.verify,
+      pausePreset: render.pausePreset,
+      opus: render.opus,
+      normalizeLoudness: render.normalizeLoudness,
+    );
+    return null;
+  } on TtsRenderRejected catch (e) {
+    return e.reason;
+  }
+}
+
+typedef _FilledBackfill = ({
+  int succeeded,
+  int failed,
+  int exhausted,
+  TtsBackfillRender? render,
+});
+
+/// 逐句合成并写回选角表 / 账本，算出要重做哪些章。
+Future<_FilledBackfill> _fillTtsUnvoiced({
+  required AudioProductionHost appModel,
+  required String bookKey,
+  required EpubBook book,
+  required TtsServices tts,
+  required TtsRenderJob? last,
+  required List<TtsBackfillRequest> requests,
+  required void Function(int done, int total)? onProgress,
+  required bool Function()? isCancelled,
+  required Future<void> Function(TtsBackfillAttempt attempt)? synthesize,
+}) async {
   final TtsCastBundle bundle = await loadTtsCastBundle(appModel, bookKey);
   // 与制作流程同一口径：念的文字过系列用词替换表（手动填写的念法不过）。
   final TtsBookPlan plan = ttsPlanWithSubstitutions(
-    await buildStudioPlan(loaded.book, tts),
+    await buildStudioPlan(book, tts),
     (await SettingMap.load()).renderingTable(
       bundle.series?.substitutions ?? const <CastTextSubstitution>[],
     ),
@@ -466,36 +566,15 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
     }
   }
 
-  bool queued = false;
-  bool busy = false;
-  final TtsBackfillRender? render = planTtsBackfillRender(
-    existing: existing,
-    filled: filled,
-    last: last,
-    fallbackPresetId: defaultPresetId,
-  );
-  if (render != null) {
-    if (last != null && !last.isTerminal) {
-      busy = true;
-    } else {
-      await queue.enqueue(
-        bookKey: bookKey,
-        title: last?.title ?? loaded.row.title,
-        presetId: render.presetId,
-        sections: render.sections,
-        verify: render.verify,
-        pausePreset: render.pausePreset,
-        opus: render.opus,
-        normalizeLoudness: render.normalizeLoudness,
-      );
-      queued = true;
-    }
-  }
-  return TtsBackfillResult(
+  return (
     succeeded: succeeded,
     failed: failed,
     exhausted: backfill.exhausted.length,
-    renderQueued: queued,
-    renderBusy: busy,
+    render: planTtsBackfillRender(
+      existing: existing,
+      filled: filled,
+      last: last,
+      fallbackPresetId: defaultPresetId,
+    ),
   );
 }

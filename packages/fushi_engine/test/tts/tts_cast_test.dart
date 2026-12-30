@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -52,6 +53,44 @@ void main() {
   });
 
   group('TtsCast', () {
+    test('setUserEmotion：换情绪去掉旧强度、别的照旧；同一个情绪不动；null 清掉', () {
+      final TtsCast cast = TtsCast(
+        lines: <String, TtsCastLine>{
+          '1:0': const TtsCastLine(
+            speaker: 'A',
+            source: TtsCastSource.user,
+            kind: CastLineKind.shout,
+            beatMs: 200,
+            emotion: CastEmotion.anger,
+            intensity: 70,
+            rateOffset: 0.1,
+            pitchOffset: 1,
+            volumeOffset: 2,
+            seed: 7,
+            tone: 't',
+            voice: 'v',
+            say: 's',
+            nameRefs: <String, String>{'x': 'y'},
+          ),
+        },
+      );
+      final Map<String, Object?> before = cast.lines['1:0']!.toJson();
+      cast.setUserEmotion(1, 0, CastEmotion.anger);
+      expect(cast.lines['1:0']!.toJson(), before);
+      cast.setUserEmotion(1, 0, CastEmotion.joy);
+      expect(
+        cast.lines['1:0']!.toJson(),
+        <String, Object?>{...before, 'e': 'joy'}..remove('ei'),
+      );
+      cast.setUserEmotion(1, 0, null);
+      expect(
+        cast.lines['1:0']!.toJson(),
+        <String, Object?>{...before}
+          ..remove('e')
+          ..remove('ei'),
+      );
+    });
+
     test('mergeLlm 替换本章旧 llm 行、保留用户手改行与别章行', () {
       final TtsCast cast = TtsCast(
         lines: <String, TtsCastLine>{

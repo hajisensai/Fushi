@@ -10,6 +10,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,8 +19,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show musicRemoteTrackCompanionOfRow;
 import 'package:fushi/src/media/music/server/music_server_download_index.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show FushiSnackBar;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 int _now() => DateTime.now().millisecondsSinceEpoch;
@@ -43,13 +42,11 @@ void musicShowUndoableNotice(
   messenger.hideCurrentSnackBar();
   final ScaffoldFeatureController<SnackBar, SnackBarClosedReason> shown =
       messenger.showSnackBar(
-        FushiSnackBar(
-          content: Text(message),
-          action: SnackBarAction(
-            key: const ValueKey<String>('music-undo-action'),
-            label: t.undo,
-            onPressed: () => unawaited(undo()),
-          ),
+        FushiUndoSnackBar(
+          message: message,
+          undoLabel: t.undo,
+          undoKey: const ValueKey<String>('music-undo-action'),
+          onUndo: () => unawaited(undo()),
         ),
       );
   if (onCommitted != null) {

@@ -211,6 +211,7 @@ IRODORI_SDPA_CUDNN=0 .venv/Scripts/python.exe -X utf8 ../prep/scripts/eval_gener
 2. 同一页进入「声音包」→「添加声音包」，填角色名，「LoRA adapter 目录」选上面的目录。
 3. 「添加参考音频组」，按顺序加入参考音频。第一组是默认组。
 4. 采样参数用默认值（40 步、文本引导 3.0、说话人引导 5.0、种子 0），与评测时一致。
+   第 2～4 步也可以用命令行：`fushi_cli voice-pack add <角色名> --adapter <目录> --group <组名>=<音频>`。
 5. 到制作台的选角里给角色指派这个声音，先生成一章试听。
 
 app 只记录路径，不复制文件，所以**目录加进去以后不要移动或改名**，否则会提示找不到文件。声音包的数据结构见 `packages/fushi_engine/lib/tts/local/irodori_voice_pack.dart`，合成由 `irodori_batch_worker.dart` 执行。

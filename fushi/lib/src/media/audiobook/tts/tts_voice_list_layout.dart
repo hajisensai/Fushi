@@ -594,7 +594,8 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
                 if (!checked.remove(v.id)) checked.add(v.id);
               }
             }),
-            actions: batchActionButtons(context, _batchActions(checked)),
+            actions: _batchActions(checked),
+            onExit: () => setState(() => _checked = null),
           ),
       ],
     );

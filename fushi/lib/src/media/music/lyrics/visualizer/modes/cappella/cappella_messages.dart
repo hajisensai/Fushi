@@ -331,7 +331,8 @@ int _compactChars(String text) =>
 ///
 /// [leadAgents] 见 [cappellaAgentSenders]；[speakerNames] 是按 agent 下标排的名字（空串 = 没有
 /// 名字），非空时换人说话的第一条带上名字。[illustrations]（按时间排）独立显示，插在同一
-/// 时刻的那句前面。
+/// 时刻的那句前面。[lineMoods]（见 `LyricVisualizerContext.lineMoods`）是有声书逐句标注的表情，
+/// 标注过的句子只认标注，其余按台词短句判断。
 List<CappellaMessage> buildCappellaMessages({
   required List<CappellaLine> lines,
   required String titleText,
@@ -339,6 +340,7 @@ List<CappellaMessage> buildCappellaMessages({
   required bool showEmo,
   required int stickerPoolSize,
   Map<BookReaction, int> bookStickers = const <BookReaction, int>{},
+  Map<int, BookMood?> lineMoods = const <int, BookMood?>{},
   Set<int>? leadAgents,
   List<String> speakerNames = const <String>[],
   List<LyricVisualizerIllustration> illustrations =
@@ -513,7 +515,10 @@ List<CappellaMessage> buildCappellaMessages({
         (next == null || next.startMs >= line.endMs) &&
         sequencing.maxRandomEmoRatio > 0 &&
         sinceRandomEmo >= sequencing.minLinesBetweenRandomEmos) {
-      final BookMood? mood = BookMood.of(line.text);
+      final int? at = line.source?.timelineIndex;
+      final BookMood? mood = lineMoods.containsKey(at)
+          ? lineMoods[at]
+          : BookMood.of(line.text);
       final int? index = mood == null
           ? null
           : bookStickers[(line.agent!, mood)];

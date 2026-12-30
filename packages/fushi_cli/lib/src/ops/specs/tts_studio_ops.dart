@@ -13,6 +13,20 @@
 ///   确认卡，CLI 要 `--yes`（表态参数 `confirm`，实现读不到，由绑定时的门判）。
 ///   排队 / 在跑时可用 `tts.studio.cancel` 停下。
 /// - `tts.studio.cancel`：write，撤销 = 重新排上（`retry`，从停下处接着做）。
+/// - `tts.studio.cast` / `tts.studio.cast.lines`：角色表与逐句说话人，只读。
+/// - `tts.studio.cast.annotate`：write + 先确认。把所选章的正文发给指派给「有声书选角」的 AI
+///   提供商（按量计费），每次都要用户表态（`consentUpload`）；撤销 = 停下并把选角表退回标注
+///   前（发出去的正文收不回；系列角色表里学到的人名保留，只增不改）。
+/// - `tts.studio.cast.annotate-cancel`：停下标注，没有可撤销的内容（已标完的章保留）。
+/// - `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` /
+///   `tts.studio.cast.lines.set`（一次改多句，可顺带写情绪，不经 AI 提供商）：write，条件撤销，
+///   只退自己改过的那几条。
+/// - `tts.studio.cast.illustrations`：书内插画，只读。
+/// - `tts.studio.cast.avatar.set` / `.remove` / `.mood.set` / `.mood.remove`：角色头像与
+///   表情图，write，条件撤销；换下来的图片留 30 天供撤销放回。
+/// - 互斥：一本书同时只有一处 AI 在改选角表；标注期间不能制作 / 重试 / 改选角，导入导出
+///   有声书包期间不能改选角，制作在排队时不能标注（判据在 app 的 `ttsCastEditBlocker` /
+///   `ttsRenderAdmissionCode`，与制作台页面同一份）。
 /// - `tts.studio.retry`：irreversible（续跑同样会请求在线服务、做完同样换掉所做章的音频），
 ///   与制作台「重试」按钮一样不另要 `--yes`；AI 照不可逆操作出确认卡。
 ///
@@ -236,5 +250,398 @@ abstract final class TtsStudioOps {
     risk: OpRisk.irreversible,
     longRunning: true,
     params: <OpParam>[key],
+  );
+
+  /// 选角表。
+  static const String castRoot = '$book/cast';
+
+  /// 旁白 / 不明说话人在线上的名字（与漫画有声 `tts.manga.*` 相同）。
+  static const String narrator = 'narrator';
+  static const String unknown = 'unknown';
+
+  /// 角色声音写到哪一层。
+  static const List<String> voiceScopes = <String>['book', 'series'];
+
+  /// 逐句说话人一页默认 / 最多几句。
+  static const int castLinesDefaultLimit = 100;
+  static const int castLinesMaxLimit = 500;
+
+  static const OpSpec cast = OpSpec(
+    id: 'tts.studio.cast',
+    method: 'GET',
+    pattern: castRoot,
+    summary:
+        'Cast of an EPUB book for multi-voice audiobooks: characters '
+        '(aliases, gender, age, description, line count, voice and whether '
+        'it comes from the book or its series, portraits with their image '
+        'file, first volume / chapter and mood images), the narrator and '
+        'unknown speakers, annotated chapters, lines worth reviewing, '
+        'whether an AI provider is assigned and the latest AI annotation '
+        'task. voice null = the default voice of the render.',
+    params: <OpParam>[key],
+  );
+
+  static const OpParam castSection = OpParam.integer(
+    'section',
+    description: 'Only this chapter (section number from tts.studio.book).',
+    min: 0,
+  );
+
+  static const OpParam castSpeaker = OpParam.string(
+    'speaker',
+    description: 'Only lines of this character, or narrator / unknown.',
+  );
+
+  static const OpParam castReview = OpParam.boolean(
+    'review',
+    description:
+        'Only lines worth checking: unknown speaker, low confidence or '
+        'guessed without any cue.',
+  );
+
+  static const OpParam castAll = OpParam.boolean(
+    'all',
+    description:
+        'Also list plain narration (default: labelled lines and lines with '
+        'quotation marks).',
+  );
+
+  static const OpParam castOffset = OpParam.integer(
+    'offset',
+    description: 'Skip this many lines (paging).',
+    min: 0,
+  );
+
+  static const OpParam castLimit = OpParam.integer(
+    'limit',
+    description:
+        'Lines per page (default $castLinesDefaultLimit, at most '
+        '$castLinesMaxLimit).',
+    min: 1,
+  );
+
+  static const OpSpec castLines = OpSpec(
+    id: 'tts.studio.cast.lines',
+    method: 'GET',
+    pattern: '$castRoot/lines',
+    summary:
+        'Who speaks each line of a book, in reading order: line id '
+        '(<section>:<offset>), text, speaker, emotion and acting note (tone) '
+        'when labelled, whether the user or the AI set it, confidence and '
+        'whether it is worth reviewing.',
+    params: <OpParam>[
+      key,
+      castSection,
+      castSpeaker,
+      castReview,
+      castAll,
+      castOffset,
+      castLimit,
+    ],
+  );
+
+  static const OpParam annotateSections = OpParam.stringList(
+    'sections',
+    description:
+        'Chapters to annotate: section numbers from tts.studio.book. Omit '
+        'for every chapter not annotated yet.',
+  );
+
+  static const OpParam annotateAgain = OpParam.boolean(
+    'again',
+    description:
+        'Also redo chapters that are already annotated (lines the user '
+        'edited are kept).',
+  );
+
+  static const OpParam consentUpload = OpParam.userGate(
+    'consentUpload',
+    description:
+        'User agreed to send the text of these chapters to the AI provider '
+        'assigned to audiobook casting (may be billed).',
+  );
+
+  static const OpSpec annotate = OpSpec(
+    id: 'tts.studio.cast.annotate',
+    method: 'POST',
+    pattern: '$castRoot/annotate',
+    summary:
+        'Start AI speaker annotation of a book in the background, like '
+        'Annotate speakers in the Audiobook studio: builds the character '
+        'list, then assigns every line. Sends the chapter text to the AI '
+        'provider assigned to audiobook casting (may be billed). Refused '
+        'while a render of the book is queued or its audiobook package is '
+        'being imported / exported. Undo stops it and restores the cast from '
+        'before (until the app restarts).',
+    risk: OpRisk.write,
+    confirm: true,
+    longRunning: true,
+    params: <OpParam>[key, annotateSections, annotateAgain, consentUpload],
+  );
+
+  static const OpSpec annotateCancel = OpSpec(
+    id: 'tts.studio.cast.annotate-cancel',
+    method: 'POST',
+    pattern: '$castRoot/annotate/cancel',
+    summary:
+        'Stop the running speaker annotation of a book (chapters already '
+        'annotated are kept).',
+    risk: OpRisk.irreversible,
+    params: <OpParam>[key],
+  );
+
+  static const OpParam character = OpParam.string(
+    'name',
+    description:
+        'Character name or alias from tts.studio.cast, or narrator / unknown.',
+    required: true,
+    inPath: true,
+  );
+
+  static const OpParam castVoice = OpParam(
+    'voice',
+    OpParamType.string,
+    description:
+        'Voice id from tts.studio.voices; empty string clears the assignment '
+        'of that scope.',
+    required: true,
+    blankIsValue: true,
+  );
+
+  static const OpParam scope = OpParam.string(
+    'scope',
+    description:
+        'Where the assignment goes: series (default when the book belongs to '
+        'one: every volume uses it) or book (this book only).',
+    enumValues: voiceScopes,
+  );
+
+  static const OpSpec setVoice = OpSpec(
+    id: 'tts.studio.cast.voice.set',
+    method: 'PUT',
+    pattern: '$castRoot/voices/:name',
+    summary:
+        'Choose the voice of a character (or the narrator / unknown '
+        'speakers) in a book\'s audiobook. Used by the next render; chapters '
+        'whose voices changed have to be rendered again.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, character, castVoice, scope],
+  );
+
+  static const OpParam line = OpParam.string(
+    'line',
+    description: 'Line id <section>:<offset> from tts.studio.cast.lines.',
+    required: true,
+    inPath: true,
+  );
+
+  static const OpParam speaker = OpParam.string(
+    'speaker',
+    description:
+        'Character name or alias from tts.studio.cast, or narrator / unknown.',
+    required: true,
+  );
+
+  static const OpParam newCharacter = OpParam.boolean(
+    'newCharacter',
+    description: 'speaker is a new character that is not in the cast yet.',
+  );
+
+  static const OpSpec setLine = OpSpec(
+    id: 'tts.studio.cast.line.set',
+    method: 'PUT',
+    pattern: '$castRoot/lines/:line',
+    summary:
+        'Set who speaks one line. The line is marked as user-edited: later '
+        'annotation keeps it. Used by the next render.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, line, speaker, newCharacter],
+  );
+
+  static const OpParam assignments = OpParam.objectList(
+    'lines',
+    description:
+        'Lines to set: [{"line": "<section>:<offset>", "speaker": "<name>", '
+        '"emotion": "joy"}]. line is a line id from tts.studio.cast.lines; '
+        'speaker is a character name or alias, or narrator / unknown. emotion '
+        'is optional: neutral, joy, sadness, anger, surprise, fear, disgust, '
+        'embarrassment, tenderness or tension; omit it to keep the current '
+        'one, none (or null) clears it. It picks the character\'s '
+        'expression picture during playback (joy, sadness, anger) and also '
+        'changes how the line is voiced by the next render.',
+    required: true,
+  );
+
+  static const OpParam newCharacters = OpParam.stringList(
+    'newCharacters',
+    description:
+        'Speakers in lines that are new characters, not in the cast yet.',
+  );
+
+  static const OpSpec setLines = OpSpec(
+    id: 'tts.studio.cast.lines.set',
+    method: 'PUT',
+    pattern: '$castRoot/lines',
+    summary:
+        'Set who speaks many lines at once, and optionally the emotion of '
+        'each line, after reading the chapter with '
+        'tts.studio.cast.lines (all = true). No AI provider is called. All '
+        'or nothing: an unknown line, speaker or emotion refuses the whole '
+        'batch. The '
+        'lines are marked as user-edited: later annotation keeps them. Used '
+        'by the next render.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, assignments, newCharacters],
+  );
+
+  /// 表情图的四种表情（与 app `BookMood` 的 name 一致，app 测试对齐）。
+  static const List<String> moods = <String>['smile', 'laugh', 'sad', 'angry'];
+
+  static const OpParam illustrationVolume = OpParam.entityRef(
+    'volume',
+    description:
+        'Volume to take illustrations from: item key book:<bookKey> of a book '
+        'in the same series (default: this book).',
+  );
+
+  static const OpSpec illustrations = OpSpec(
+    id: 'tts.studio.cast.illustrations',
+    method: 'GET',
+    pattern: '$castRoot/illustrations',
+    summary:
+        'Illustrations inside a book that can be used as character portraits: '
+        'number, image file, chapter and pixel size, plus the volumes of its '
+        'series. Look at the image files to find a face and its crop square.',
+    params: <OpParam>[key, illustrationVolume],
+  );
+
+  static const OpParam avatarImage = OpParam.readPath(
+    'image',
+    description:
+        'Absolute path of a local image file (it is copied, the original is '
+        'not needed afterwards). Give either image or illustration.',
+  );
+
+  static const OpParam illustration = OpParam.integer(
+    'illustration',
+    description:
+        'Number of an illustration from tts.studio.cast.illustrations (of '
+        'volume). Give either image or illustration.',
+    min: 1,
+  );
+
+  static const OpParam crop = OpParam.string(
+    'crop',
+    description:
+        'Square to cut out, in pixels of the source image: "<x>,<y>,<size>" '
+        '(top left corner and side). Default: the largest centred square.',
+  );
+
+  static const OpParam startVolume = OpParam.entityRef(
+    'startVolume',
+    description:
+        'Volume the portrait is used from: item key book:<bookKey> of a book '
+        'in the series. Default: the volume of the illustration (scope '
+        'series), else this book.',
+  );
+
+  static const OpParam startSection = OpParam.integer(
+    'startSection',
+    description:
+        'Chapter of that volume the portrait is used from (section number). '
+        'Default: the chapter of the illustration, else 0. A portrait that '
+        'already starts at the same place is replaced.',
+    min: 0,
+  );
+
+  static const OpParam avatarScope = OpParam.string(
+    'scope',
+    description:
+        'Where the portrait goes: series (default when the book belongs to '
+        'one: every volume uses it) or book (this book only).',
+    enumValues: voiceScopes,
+  );
+
+  static const OpSpec setAvatar = OpSpec(
+    id: 'tts.studio.cast.avatar.set',
+    method: 'POST',
+    pattern: '$castRoot/avatars/:name',
+    summary:
+        'Give a character (or the narrator / unknown speakers) a portrait '
+        'from a local image or an illustration of the book, shown while the '
+        'audiobook plays. A character can have several, each used from a '
+        'given volume and chapter on. Mood images belong to one portrait: a '
+        'new portrait starts without them.',
+    risk: OpRisk.write,
+    params: <OpParam>[
+      key,
+      character,
+      avatarImage,
+      illustration,
+      illustrationVolume,
+      crop,
+      startVolume,
+      startSection,
+      avatarScope,
+    ],
+  );
+
+  static const OpParam avatar = OpParam.entityRef(
+    'avatar',
+    description:
+        'Which portrait: its avatar id from tts.studio.cast. Can be omitted '
+        'when the character has only one.',
+  );
+
+  static const OpSpec removeAvatar = OpSpec(
+    id: 'tts.studio.cast.avatar.remove',
+    method: 'DELETE',
+    pattern: '$castRoot/avatars/:name',
+    summary:
+        'Remove a portrait of a character together with its mood images. '
+        'Undo puts them back.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, character, avatar],
+  );
+
+  static const OpParam mood = OpParam(
+    'mood',
+    OpParamType.string,
+    description: 'Mood of the image.',
+    required: true,
+    inPath: true,
+    enumValues: moods,
+  );
+
+  static const OpSpec setMood = OpSpec(
+    id: 'tts.studio.cast.avatar.mood.set',
+    method: 'PUT',
+    pattern: '$castRoot/avatars/:name/moods/:mood',
+    summary:
+        'Add or replace the mood image of a portrait (smile, laugh, sad, '
+        'angry): shown instead of the portrait on lines with that mood. Has '
+        'to show the same character.',
+    risk: OpRisk.write,
+    params: <OpParam>[
+      key,
+      character,
+      mood,
+      avatar,
+      avatarImage,
+      illustration,
+      illustrationVolume,
+      crop,
+    ],
+  );
+
+  static const OpSpec removeMood = OpSpec(
+    id: 'tts.studio.cast.avatar.mood.remove',
+    method: 'DELETE',
+    pattern: '$castRoot/avatars/:name/moods/:mood',
+    summary:
+        'Remove the mood image of a portrait; lines with that mood show the '
+        'portrait again. Undo puts it back.',
+    risk: OpRisk.write,
+    params: <OpParam>[key, character, mood, avatar],
   );
 }
