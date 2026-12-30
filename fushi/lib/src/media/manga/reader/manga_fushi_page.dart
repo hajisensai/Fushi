@@ -2858,6 +2858,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       initialSettings: InAppWebViewSettings(
         verticalScrollBarEnabled: false,
         horizontalScrollBarEnabled: false,
+        // 条漫未放大时由浏览器原生滚动：头尾的平台回弹 / 拉伸（Android EdgeEffect、iOS
+        // bounces）不对应阅读动作，与小说阅读器连续模式同口径关掉（BUG-2578）。
+        overScrollMode: OverScrollMode.NEVER,
+        disallowOverScroll: true,
         scrollbarFadingEnabled: false,
         databaseEnabled: false,
         domStorageEnabled: false,
