@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "Comme toutes les fonctions",
   "ai_agent_route_own": "Choix séparés",
   "ai_agent_route_section": "Quand une IA externe est aux commandes",
-  "ai_agent_route_section_summary": "Concerne uniquement les opérations qu'une IA externe exécute en ligne de commande ou via MCP. Les boutons de Fushi et les tâches automatiques en arrière-plan ne sont pas concernés.",
+  "ai_agent_route_section_summary": "Concerne uniquement les opérations exécutées en ligne de commande ou via MCP, par une IA externe ou par vous-même en tapant fushi_cli dans un terminal. Les boutons de Fushi et les tâches automatiques en arrière-plan ne sont pas concernés.",
   "ai_agent_route_summary_own": "$all, $n choix séparés",
   "ai_agent_screen_image_chip": "Capture d'écran",
   "ai_agent_screen_text_chip": "Texte de l'écran (${n} caractères)",

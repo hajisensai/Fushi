@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "모든 기능 설정 따르기",
   "ai_agent_route_own": "따로 정한 기능",
   "ai_agent_route_section": "외부 AI가 조작할 때",
-  "ai_agent_route_section_summary": "외부 AI가 명령줄이나 MCP로 실행하는 작업에만 적용됩니다. Fushi에서 누르는 버튼과 자동 백그라운드 작업에는 영향이 없습니다.",
+  "ai_agent_route_section_summary": "명령줄이나 MCP로 실행하는 작업에만 적용됩니다. 외부 AI가 실행할 때뿐 아니라 터미널에서 직접 fushi_cli를 입력할 때도 포함됩니다. Fushi에서 누르는 버튼과 자동 백그라운드 작업에는 영향이 없습니다.",
   "ai_agent_route_summary_own": "$all, $n개는 따로 지정",
   "ai_agent_screen_image_chip": "스크린샷",
   "ai_agent_screen_text_chip": "화면 텍스트 (${n}자)",

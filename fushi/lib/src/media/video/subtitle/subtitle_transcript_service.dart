@@ -304,7 +304,7 @@ class SubtitleTranscriptService {
         : file.cues.length;
     return <String, Object?>{
       'kind': 'videoSubtitle',
-      'title': t.episode.title,
+      'title': settings.mask(t.episode.title),
       'workTitle': settings.mask(file.language.workTitle(t.target.work)),
       'language': file.language.tag,
       'subtitle': file.subtitlePath,
@@ -344,7 +344,8 @@ class SubtitleTranscriptService {
       'endMs': c.endMs,
       'text': settings.mask(c.text),
       'rev': VideoSubtitleTranscript.lineRev(c.text, settings, fingerprint),
-      if (c.speaker != null) 'speaker': c.speaker,
+      if (c.speaker case final String speaker)
+        'speaker': settings.mask(speaker),
       if (file.originals[i] case final String original)
         'original': settings.mask(original),
       if (c.alternatives.any((String a) => a.trim().isNotEmpty))

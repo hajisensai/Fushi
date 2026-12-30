@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "Seguir todos os recursos",
   "ai_agent_route_own": "Definidos separadamente",
   "ai_agent_route_section": "Quando uma IA externa está no controle",
-  "ai_agent_route_section_summary": "Afeta apenas as operações que uma IA externa executa pela linha de comando ou via MCP. Os botões do Fushi e as tarefas automáticas em segundo plano não são afetados.",
+  "ai_agent_route_section_summary": "Afeta apenas as operações executadas pela linha de comando ou via MCP, seja por uma IA externa ou por você ao digitar fushi_cli em um terminal. Os botões do Fushi e as tarefas automáticas em segundo plano não são afetados.",
   "ai_agent_route_summary_own": "$all, $n definidos separadamente",
   "ai_agent_screen_image_chip": "Captura de tela",
   "ai_agent_screen_text_chip": "Texto da tela (${n} caracteres)",

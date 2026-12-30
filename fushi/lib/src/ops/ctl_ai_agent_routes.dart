@@ -53,7 +53,9 @@ List<CtlRoute> buildAiAgentCtlRoutesFor({
   }
 
   // 每场对话最近一句是在什么选择下说的：接着说的话沿用，不再问一遍；显式改了就换。
-  final Map<String, AiCallContext?> aiContexts = <String, AiCallContext?>{};
+  // 只留最近几十场：更早的忘掉，接着说时再问一遍。
+  final LinkedHashMap<String, Map<String, AiRoute>> aiRoutes =
+      LinkedHashMap<String, Map<String, AiRoute>>();
 
   final CtlRoute ask = CtlRoute.post('/api/admin/ai/agent/ask', (
     CtlCall call,
@@ -95,7 +97,12 @@ List<CtlRoute> buildAiAgentCtlRoutesFor({
     final AgentSession agent = controller.ensureSession(scene: 'cli');
     sessions[agent.id] = controller;
     final AiCallContext? aiContext = AiCallContext.current;
-    aiContexts[agent.id] = aiContext;
+    aiRoutes
+      ..remove(agent.id)
+      ..[agent.id] = aiContext?.routes ?? const <String, AiRoute>{};
+    while (aiRoutes.length > _kAskSessionsKept) {
+      aiRoutes.remove(aiRoutes.keys.first);
+    }
     // 不等这一轮跑完：终端轮询 `sessions/:id` 渲染进度并回答确认卡片，这句话
     // 的下场（进了对话 / 被作废）按 askId 从同一个回包的 asks 里读。
     unawaited(
@@ -121,7 +128,7 @@ List<CtlRoute> buildAiAgentCtlRoutesFor({
         needed: (CtlCall call, String feature) =>
             !askSessions.containsKey('${call.body[kAgentAskIdKey]}'),
         decided: (CtlCall call, String feature) =>
-            aiContexts[call.optString('sessionId')]?.routes[feature],
+            aiRoutes[call.optString('sessionId')]?[feature],
       ),
     ),
   );

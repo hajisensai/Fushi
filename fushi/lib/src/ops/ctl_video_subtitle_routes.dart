@@ -280,8 +280,8 @@ class CtlVideoSubtitleHandlers {
     // 表的存储键（不含语言后缀）：合集 / 单集另选了专名表时是选中的那张。
     'workKey': target.work.effectiveGlossaryKey,
     'language': language.tag,
-    'title': target.title,
-    'japaneseTitle': target.work.japaneseTitle,
+    'title': settings.mask(target.title),
+    'japaneseTitle': settings.maskJson(target.work.japaneseTitle),
     'hasScrapedData': target.work.hasScrapedData,
     // 表里存的是原词，给出去要遮住；写回时还原（[_restoreMarkers]）。
     'entries': <Object?>[

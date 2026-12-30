@@ -130,7 +130,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.sessions':
       'persisted agent conversation id',
   // 每场对话最近一句定下的「AI 由谁做」：键同上。
-  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.aiContexts':
+  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.aiRoutes':
       'persisted agent conversation id',
   // 最近接过的提问 id → 它进的那场对话（认重发）：键是提问方自己取的随机串
   // （`newAgentAskId`），不是本进程发的号。

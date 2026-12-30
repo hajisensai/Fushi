@@ -49,6 +49,9 @@ class MangaRosterLanding {
 
   final List<TtsCastCharacter> characters;
   final String? code;
+
+  /// 落地的角色有几个。
+  int get characterCount => characters.length;
 }
 
 /// 一页的回复落地结果；[code] 非空 = 这一页没落地（[MangaAnnotateFailureCode]）。

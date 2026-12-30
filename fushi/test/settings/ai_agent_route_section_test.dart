@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_route_section.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_cli/fushi_cli.dart' show AiRoute;
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
@@ -62,4 +64,70 @@ void main() {
     await tester.pumpAndSettle();
     expect(routes.isEmpty, isTrue);
   });
+
+  for (final (String name, bool apple, bool eink) in <(String, bool, bool)>[
+    ('Fushi', false, false),
+    ('Apple', true, false),
+    ('墨水屏', false, true),
+  ]) {
+    testWidgets('$name 外观、手机宽度的窄窗：展开后不溢出，三个选项都点得到', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      AiAgentRoutes routes = const AiAgentRoutes(
+        fallback: AiRoute.api,
+        byFeature: <AiFeature, AiRoute>{AiFeature.mangaAudio: AiRoute.api},
+      );
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              eink: eink,
+              glassDesign: apple,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: StatefulBuilder(
+                  builder: (BuildContext context, StateSetter setState) =>
+                      AiAgentRouteSection(
+                        routes: routes,
+                        featureTitle: (AiFeature f) => 'F-${f.name}',
+                        onChanged: (AiAgentRoutes next) =>
+                            setState(() => routes = next),
+                      ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.ai_agent_route_section));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final (String label, AiRoute? route) in <(String, AiRoute?)>[
+        (t.ai_agent_route_agent, AiRoute.agent),
+        (t.ai_agent_route_ask, null),
+        (t.ai_agent_route_api, AiRoute.api),
+      ]) {
+        await tester.tap(
+          find
+              .descendant(
+                of: find.byKey(const ValueKey<String>('ai-agent-route-all')),
+                matching: find.text(label),
+              )
+              .last,
+        );
+        await tester.pumpAndSettle();
+        expect(routes.fallback, route, reason: label);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

@@ -41,6 +41,8 @@ import 'package:fushi/src/sync/video_remote_targets.dart'
 import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/implementations/ai_agent_route_section.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/pages/implementations/ai_provider_settings_section.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial, FushiGlassTheme;
@@ -1557,6 +1559,21 @@ void main() {
       expect(seen.single.method, 'GET');
       expect(seen.single.url.path, '/v1/models');
       expect(find.text(t.ai_provider_test_ok), findsOneWidget);
+    });
+
+    testWidgets('「外部 AI 操作时」只在有本机控制通道的桌面出现', (WidgetTester tester) async {
+      addTearDown(() => debugHostPlatformOverride = null);
+      for (final HostPlatform platform in HostPlatform.values) {
+        debugHostPlatformOverride = platform;
+        await pumpSection(tester);
+        expect(
+          find.byType(AiAgentRouteSection),
+          platform.isDesktop ? findsOneWidget : findsNothing,
+          reason: platform.wireName,
+        );
+        await tester.pumpWidget(const SizedBox());
+      }
+      debugHostPlatformOverride = null;
     });
 
     testWidgets('候选选择器：没拉过先拉，选中即同时改字段显示与落盘', (WidgetTester tester) async {

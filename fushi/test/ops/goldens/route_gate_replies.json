@@ -337,6 +337,10 @@
     "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
     "both": "422 rejected 音乐模块已在设置里关闭（music）"
   },
+  "GET /api/admin/music/tracks/:uid/lyrics/theme": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
   "GET /api/admin/music/visualizer/assets": {
     "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
     "both": "422 rejected 音乐模块已在设置里关闭（music）"
@@ -344,10 +348,6 @@
   "GET /api/admin/peers/books": {
     "modulesOff": "422 rejected 书架模块已在设置里关闭",
     "both": "422 rejected 书架模块已在设置里关闭"
-  },
-  "GET /api/admin/music/tracks/:uid/lyrics/theme": {
-    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
-    "both": "422 rejected 音乐模块已在设置里关闭（music）"
   },
   "GET /api/admin/srs/conflicts": {
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",

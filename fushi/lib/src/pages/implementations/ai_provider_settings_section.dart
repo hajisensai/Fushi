@@ -59,6 +59,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_menu_finger.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show isDesktopPlatform;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -327,15 +329,18 @@ class _AiProviderSettingsSectionState
           ],
         ),
         SettingsSectionFooter(t.ai_features_section_summary),
-        AiAgentRouteSection(
-          routes: readWithoutSubscribing(
-            '_onPrefsChanged 随每一次偏好变化重建本页',
-            () => prefs.aiAgentRoutes,
+        // 外部 AI 只经本机控制通道（命令行 / MCP）进来，那条通道只在桌面启动：手机、
+        // 平板上没有东西会读这份选择。与「外部访问」一组同一个判据。
+        if (isDesktopPlatform)
+          AiAgentRouteSection(
+            routes: readWithoutSubscribing(
+              '_onPrefsChanged 随每一次偏好变化重建本页',
+              () => prefs.aiAgentRoutes,
+            ),
+            featureTitle: _featureTitle,
+            onChanged: (AiAgentRoutes routes) =>
+                unawaited(prefs.setAiAgentRoutes(routes)),
           ),
-          featureTitle: _featureTitle,
-          onChanged: (AiAgentRoutes routes) =>
-              unawaited(prefs.setAiAgentRoutes(routes)),
-        ),
       ],
     );
   }

@@ -822,9 +822,15 @@ void main() {
         'あ${kLeakSecret.substring(0, 2)}',
         '${kLeakSecret.substring(2)}ラ',
       ]);
-      final _Json first = pagesOf(
-        await read(get, <String, Object?>{'key': wire}),
-      ).first;
+      await (db.update(
+        db.epubBooks,
+      )..where(($EpubBooksTable t) => t.bookKey.equals(bookKey))).write(
+        const EpubBooksCompanion(title: Value<String>('あ$kLeakSecret 第1巻')),
+      );
+      final _Json whole = await read(get, <String, Object?>{'key': wire});
+      expect(whole['title'], 'あ$kLeakMarker 第1巻');
+      expect(leakedIn(jsonEncode(whole)), isEmpty);
+      final _Json first = pagesOf(whole).first;
       expect(leakedIn(jsonEncode(first)), isEmpty);
       expect(first['textOnly'], isTrue);
       expect(first.containsKey('image'), isFalse);

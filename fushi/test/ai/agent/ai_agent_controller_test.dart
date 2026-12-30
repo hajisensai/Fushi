@@ -1165,6 +1165,16 @@ void main() {
           fails(kAiRouteAgentCode),
         );
         expect(opened, hasLength(1));
+
+        // 只记最近 64 场：更早那场忘掉，接着说时再问一遍，不替用户沿用。
+        for (int i = 0; i < 64; i++) {
+          await say(<String, Object?>{'text': 'n$i', 'aiRoute': 'api'});
+          await until(() async => !opened.last.sending);
+        }
+        await expectLater(
+          say(<String, Object?>{'text': 'd', 'sessionId': id}),
+          fails(kAiRouteRequiredCode),
+        );
       });
 
       test('回显 askId；进了对话 → running → delivered；重发同一个 id 不再问', () async {

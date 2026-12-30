@@ -19,6 +19,7 @@ import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/real_until.dart';
 
 /// 本地模型已就绪；[statusGate] 非空时引擎探测要等它放行（模拟探测期间改设置）。
 /// 整卷识别挂着不出结果，直到订阅被取消。
@@ -266,9 +267,7 @@ void main() {
     expect(host.recovered, 0);
 
     registry.notifyTextEdited(directory);
-    for (int i = 0; i < 100 && host.overlays.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await untilReal(() => host.overlays.isNotEmpty, what: '重读后的文字上到页面');
     expect(host.recovered, 1);
     expect(host.ocrHostPayload!.images.single.blocks.single.lines, <String>[
       '改后',

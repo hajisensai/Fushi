@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "跟随全部",
   "ai_agent_route_own": "单独决定",
   "ai_agent_route_section": "外部 AI 操作时",
-  "ai_agent_route_section_summary": "只影响外部 AI 经命令行或 MCP 的操作。在 Fushi 里点按钮、后台自动任务不受影响。",
+  "ai_agent_route_section_summary": "只影响经命令行或 MCP 的操作：外部 AI 执行的，以及你自己在终端里敲 fushi_cli 的。在 Fushi 里点按钮、后台自动任务不受影响。",
   "ai_agent_route_summary_own": "$all，$n 项单独决定",
   "ai_agent_screen_image_chip": "屏幕截图",
   "ai_agent_screen_text_chip": "屏幕文字（${n} 字）",

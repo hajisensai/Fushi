@@ -148,7 +148,7 @@ class _MangaOcrTextHandlers {
     final PrivateFingerprint fingerprint = await PrivateFingerprint.load();
     return <String, Object?>{
       'key': LibraryCtlKey(LibraryCtlStore.book, row.bookKey).wire,
-      'title': target.title,
+      'title': settings.mask(target.title),
       if (!local) 'chapter': chapter,
       'pageCount': payload.images.length,
       'recognizing': _registry.isRecognizing(row.bookKey, target.directory),

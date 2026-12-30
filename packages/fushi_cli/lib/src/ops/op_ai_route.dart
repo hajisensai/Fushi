@@ -126,7 +126,8 @@ const OpParam kAiRouteScopeParam = OpParam.string(
   description:
       'How far the aiRoute choice goes, also asked from the user: "once" '
       '(default, only this call), "feature" (remember for this AI feature) or '
-      '"all" (remember for every AI feature).',
+      '"all" (remember for every AI feature). "all" never overrides a feature '
+      'the user decided separately, not even for this call.',
   enumValues: <String>['once', 'feature', 'all'],
 );
 

@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "Theo tất cả tính năng",
   "ai_agent_route_own": "Quyết định riêng",
   "ai_agent_route_section": "Khi AI bên ngoài điều khiển",
-  "ai_agent_route_section_summary": "Chỉ ảnh hưởng đến thao tác mà AI bên ngoài chạy từ dòng lệnh hoặc qua MCP. Các nút trong Fushi và tác vụ nền tự động không bị ảnh hưởng.",
+  "ai_agent_route_section_summary": "Chỉ ảnh hưởng đến thao tác chạy từ dòng lệnh hoặc qua MCP, dù là AI bên ngoài chạy hay bạn tự gõ fushi_cli trong terminal. Các nút trong Fushi và tác vụ nền tự động không bị ảnh hưởng.",
   "ai_agent_route_summary_own": "$all, $n mục quyết định riêng",
   "ai_agent_screen_image_chip": "Ảnh chụp màn hình",
   "ai_agent_screen_text_chip": "Văn bản trên màn hình (${n} ký tự)",

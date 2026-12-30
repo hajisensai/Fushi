@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "「すべての機能」に従う",
   "ai_agent_route_own": "個別に決めたもの",
   "ai_agent_route_section": "外部 AI が操作するとき",
-  "ai_agent_route_section_summary": "外部 AI がコマンドラインまたは MCP 経由で行う操作だけに影響します。Fushi のボタン操作やバックグラウンドの自動タスクには影響しません。",
+  "ai_agent_route_section_summary": "コマンドラインまたは MCP 経由の操作だけに影響します。外部 AI による操作のほか、自分でターミナルに fushi_cli を入力した場合も含みます。Fushi のボタン操作やバックグラウンドの自動タスクには影響しません。",
   "ai_agent_route_summary_own": "$all、$n 件は個別に決定",
   "ai_agent_screen_image_chip": "スクリーンショット",
   "ai_agent_screen_text_chip": "画面テキスト（${n} 文字）",

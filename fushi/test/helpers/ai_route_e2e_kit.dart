@@ -264,8 +264,9 @@ class AiRouteE2eEnv {
           orElse: () => throw StateError('没有操作 $opId'),
         );
     final Map<String, String> params = <String, String>{
-      for (final RegExpMatch m in RegExp(r':(\w+)').allMatches(route.pattern))
-        m.group(1)!: '${args[m.group(1)]}',
+      for (final String segment in route.pattern.split('/'))
+        if (segment.startsWith(':'))
+          segment.substring(1): '${args[segment.substring(1)]}',
     };
     final Object? result = await route.invoke(
       CtlCall(

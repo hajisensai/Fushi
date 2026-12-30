@@ -4,7 +4,10 @@
 // tests-for-changes: fushi/lib/src/ops/*
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 裸读但元素确实是字符串的：文件名:参数名。
 const Set<String> _readsStrings = <String>{
@@ -14,31 +17,60 @@ const Set<String> _readsStrings = <String>{
   'ctl_video_subtitle_fill_routes.dart:bookUids',
 };
 
+/// [call] 是 `OpParam.stringList('名字', …)` 时给出名字。命名构造在未解析的语法树里按写法是
+/// 「类名.构造名(…)」的调用（带 `const` 时是构造表达式），两种都认。
+String? _stringListName(AstNode call) {
+  final (String callee, ArgumentList args) = switch (call) {
+    MethodInvocation() => (
+      '${call.target?.toSource()}.${call.methodName.name}',
+      call.argumentList,
+    ),
+    InstanceCreationExpression() => (
+      call.constructorName.toSource(),
+      call.argumentList,
+    ),
+    _ => throw ArgumentError.value(call),
+  };
+  return callee == 'OpParam.stringList'
+      ? (args.arguments.first as StringLiteral).stringValue
+      : null;
+}
+
 void main() {
   test('声明成 stringList 的参数，路由不得从 body 里裸读', () {
-    final List<File> files = <File>[
+    final Map<String, CompilationUnit> units = <String, CompilationUnit>{
       for (final FileSystemEntity f in Directory('lib/src/ops').listSync())
-        if (f is File && f.path.endsWith('.dart')) f,
-    ];
-    String name(File f) => f.uri.pathSegments.last;
+        if (f is File && f.path.endsWith('.dart'))
+          f.uri.pathSegments.last: DartSource.file(f.path).unit,
+    };
     final Set<String> declared = <String>{
-      for (final File f in files)
-        if (name(f).startsWith('op_descriptions_'))
-          for (final RegExpMatch m in RegExp(
-            r"OpParam\.stringList\(\s*'(\w+)'",
-          ).allMatches(f.readAsStringSync()))
-            m.group(1)!,
+      for (final MapEntry<String, CompilationUnit> e in units.entries)
+        if (e.key.startsWith('op_descriptions_'))
+          for (final AstNode call in <AstNode>[
+            ...nodesOf<MethodInvocation>(e.value),
+            ...nodesOf<InstanceCreationExpression>(e.value),
+          ])
+            ?_stringListName(call),
     };
     expect(declared, isNotEmpty);
     final Set<String> bare = <String>{
-      for (final File f in files)
-        if (name(f).startsWith('ctl_'))
-          for (final RegExpMatch m in RegExp(
-            r"body\['(\w+)'\]",
-          ).allMatches(f.readAsStringSync()))
-            if (declared.contains(m.group(1))) '${name(f)}:${m.group(1)}',
+      for (final MapEntry<String, CompilationUnit> e in units.entries)
+        if (e.key.startsWith('ctl_'))
+          for (final IndexExpression read in nodesOf<IndexExpression>(e.value))
+            if (_isBody(read.target) && read.index is StringLiteral)
+              if ((read.index as StringLiteral).stringValue
+                  case final String name when declared.contains(name))
+                '${e.key}:$name',
     };
     expect(bare.difference(_readsStrings), isEmpty);
     expect(_readsStrings.difference(bare), isEmpty, reason: '登记过期，删掉');
   });
 }
+
+/// `body` / `x.body`。
+bool _isBody(Expression? target) => switch (target) {
+  SimpleIdentifier() => target.name == 'body',
+  PrefixedIdentifier() => target.identifier.name == 'body',
+  PropertyAccess() => target.propertyName.name == 'body',
+  _ => false,
+};

@@ -86,7 +86,7 @@ fushi_cli start
 fushi_cli library organize --domain video --ai-route agent --ai-route-scope feature --json
 ```
 
-用 MCP 或 `op call` 时，对应的参数是 `aiRoute` 和 `aiRouteScope`。不给范围就只管这一次。
+用 MCP 或 `op call` 时，对应的参数是 `aiRoute` 和 `aiRouteScope`。不给范围就只管这一次。选 `all` 不会盖过用户单独定过的功能，这一次也不盖；要改那一项，用 `feature` 或 `ai route-set --feature`。
 
 选了 `feature` 或 `all`，Fushi 会记住，以后不再问。用户想看、改、忘掉时：
 

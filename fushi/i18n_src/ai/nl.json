@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "Alle functies volgen",
   "ai_agent_route_own": "Apart ingesteld",
   "ai_agent_route_section": "Als een externe AI de bediening heeft",
-  "ai_agent_route_section_summary": "Geldt alleen voor bewerkingen die een externe AI via de opdrachtregel of MCP uitvoert. Knoppen in Fushi en automatische achtergrondtaken worden niet beïnvloed.",
+  "ai_agent_route_section_summary": "Geldt alleen voor bewerkingen via de opdrachtregel of MCP, of een externe AI ze nu uitvoert of je zelf fushi_cli in een terminal typt. Knoppen in Fushi en automatische achtergrondtaken worden niet beïnvloed.",
   "ai_agent_route_summary_own": "$all, $n apart ingesteld",
   "ai_agent_screen_image_chip": "Schermafbeelding",
   "ai_agent_screen_text_chip": "Schermtekst (${n} tekens)",

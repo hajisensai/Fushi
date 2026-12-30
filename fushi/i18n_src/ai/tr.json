@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "Tüm özellikleri izle",
   "ai_agent_route_own": "Ayrı belirlenenler",
   "ai_agent_route_section": "Harici bir yapay zeka kontrol ederken",
-  "ai_agent_route_section_summary": "Yalnızca harici bir yapay zekanın komut satırından veya MCP üzerinden yaptığı işlemleri etkiler. Fushi'deki düğmeler ve otomatik arka plan görevleri etkilenmez.",
+  "ai_agent_route_section_summary": "Yalnızca komut satırından veya MCP üzerinden yapılan işlemleri etkiler; bunları harici bir yapay zeka da çalıştırsa, terminale fushi_cli komutunu siz de yazsanız geçerlidir. Fushi'deki düğmeler ve otomatik arka plan görevleri etkilenmez.",
   "ai_agent_route_summary_own": "$all, $n ayrı belirlendi",
   "ai_agent_screen_image_chip": "Ekran görüntüsü",
   "ai_agent_screen_text_chip": "Ekran metni (${n} karakter)",

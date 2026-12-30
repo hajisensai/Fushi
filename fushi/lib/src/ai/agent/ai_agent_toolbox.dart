@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_action_confirmation.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 
 import 'package:fushi/src/ai/agent/ai_agent_skills.dart';
@@ -308,7 +309,11 @@ class AiAgentToolbox
       opId: invocation.name,
       argsJson: jsonEncode(redactAiAgentArgs(invocation.arguments)),
       risk: spec.risk.name,
-      confirmation: invocation.confirmed ? 'user' : 'auto',
+      confirmation:
+          (invocation.confirmed
+                  ? AiActionConfirmation.user
+                  : AiActionConfirmation.auto)
+              .dbValue,
       resultCode: resultCode,
       undoPayloadJson: Value<String?>(
         undo == null ? null : jsonEncode(undo.storagePayload),

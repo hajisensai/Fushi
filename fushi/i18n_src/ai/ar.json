@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "اتباع إعداد كل الميزات",
   "ai_agent_route_own": "محددة على حدة",
   "ai_agent_route_section": "عند تحكّم ذكاء اصطناعي خارجي",
-  "ai_agent_route_section_summary": "يؤثر فقط في العمليات التي ينفّذها ذكاء اصطناعي خارجي من سطر الأوامر أو عبر MCP. لا تتأثر الأزرار في Fushi ولا المهام التلقائية في الخلفية.",
+  "ai_agent_route_section_summary": "يؤثر فقط في العمليات التي تُنفَّذ من سطر الأوامر أو عبر MCP، سواء نفّذها ذكاء اصطناعي خارجي أو كتبت أنت أمر fushi_cli بنفسك في الطرفية. لا تتأثر الأزرار في Fushi ولا المهام التلقائية في الخلفية.",
   "ai_agent_route_summary_own": "$all، و$n محددة على حدة",
   "ai_agent_screen_image_chip": "لقطة شاشة",
   "ai_agent_screen_text_chip": "نص الشاشة (${n} حرف)",

@@ -224,7 +224,7 @@ class _MangaAnnotationHandlers {
             'roster': <String, Object?>{
               'landed': r.code == null,
               'code': ?r.code,
-              'characters': r.characters.length,
+              'characters': r.characterCount,
             },
           'pages': <Object?>[
             for (final MapEntry<int, MangaPageLanding> e

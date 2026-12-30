@@ -367,6 +367,11 @@ void main() {
   test('专名表：占位标记放进每个字段，响应与随后读取都不露原词；库里存原词', () async {
     SettingMap.debugOverride = leakSettingMap();
     addTearDown(() => SettingMap.debugOverride = SettingMap.empty);
+    await (db.update(
+      db.videoBooks,
+    )..where(($VideoBooksTable t) => t.bookUid.equals('a'))).write(
+      const VideoBooksCompanion(title: Value<String>('あ$kLeakSecret 01')),
+    );
     Future<Object?> read() => handlers.glossary(
       const CtlCall(
         method: 'GET',

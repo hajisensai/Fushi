@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "Follow all features",
   "ai_agent_route_own": "Decided separately",
   "ai_agent_route_section": "When an external AI is in control",
-  "ai_agent_route_section_summary": "Only affects operations an external AI runs from the command line or through MCP. Buttons in Fushi and automatic background tasks are not affected.",
+  "ai_agent_route_section_summary": "Only affects operations run from the command line or through MCP, whether an external AI runs them or you type fushi_cli in a terminal yourself. Buttons in Fushi and automatic background tasks are not affected.",
   "ai_agent_route_summary_own": "$all, $n decided separately",
   "ai_agent_screen_image_chip": "Screenshot",
   "ai_agent_screen_text_chip": "Screen text (${n} chars)",

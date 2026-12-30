@@ -1,11 +1,14 @@
 // tests-for-changes: fushi/lib/**
 // tests-for-changes: packages/*/lib/**
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 
+import '../helpers/ai_client_construction_scan.dart';
 import '../helpers/ai_route_test_kit.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
 
@@ -298,16 +301,110 @@ void main() {
         '服务端命令行：命令自己在开跑前核对（server_ai_route）',
   };
 
+  /// 操作文件直接引用了 [clientSites] 里的文件：那个文件里的 AI 功能由谁声明。
+  ///
+  /// 上面那张表只在「新增一处发请求的地方」时提醒；新操作引用**已有**的那处不会让它变红，
+  /// 漏声明要等外部 AI 真的调到才在运行时拦下。这里按引用逐条对：一个操作文件新引用了
+  /// 其中之一就红，先弄清新操作会不会走到那次请求——会就声明 `aiUses` 并把 id 写进来，
+  /// 不会就写理由。
+  const Map<String, Object> opImports = <String, Object>{
+    'ctl_ai_agent_routes.dart -> packages/fushi_engine/lib/ai/agent/agent_session.dart':
+        <String>['ai.agent.ask'],
+    'ctl_ai_download_routes.dart -> lib/src/ai/ai_media_acquisition_assistant.dart':
+        <String>['downloads.ai-session.start'],
+    'ctl_ai_download_session.dart -> lib/src/ai/ai_media_acquisition_assistant.dart':
+        <String>['downloads.ai-session.start'],
+    'ctl_audiobook_export_routes.dart -> lib/src/asr_host/asr_ai_hosts.dart':
+        '导出转录结果时只列出各引擎转完的字幕（finished_transcript_lookup），不识别、不校对',
+    'ctl_collection_routes.dart -> lib/src/media/collections/collection_ai_order.dart':
+        <String>['library.collection.sort'],
+    'ctl_library_curate_routes.dart -> lib/src/media/library_curate/library_curate_link_ops.dart':
+        <String>['library.curate.links.infer', 'library.curate.links.music'],
+    'ctl_library_organize_routes.dart -> packages/fushi_engine/lib/media/collections/library_organize/library_organize_service.dart':
+        <String>['library.organize.run'],
+    'ctl_manga_annotation_routes.dart -> lib/src/ai/ai_manga_audio_assistant.dart':
+        '外部 AI 自己标注时读写用：只取标注的指令与缩图，不发请求',
+    'ctl_media_links_routes.dart -> lib/src/media/links/media_link_inference_host.dart':
+        <String>['links.infer'],
+    'ctl_settings_body_anki.dart -> lib/src/anki/lapis_style_editor_page.dart':
+        '只套用交来的样式结果，编辑页里的 AI 只有界面里的人能点到',
+    'ctl_tts_studio_routes.dart -> lib/src/media/audiobook/tts/studio/tts_cast_annotator.dart':
+        <String>['tts.studio.cast.annotate'],
+    'ctl_tts_support.dart -> lib/src/ai/ai_manga_audio_assistant.dart':
+        <String>['tts.manga.annotate'],
+    'ctl_video_subtitle_fetch_routes.dart -> packages/fushi_engine/lib/media/video/subtitle/video_subtitle_backfill.dart':
+        <String>['video.subtitle.fetch'],
+    'ctl_video_subtitle_routes.dart -> lib/src/media/video/subtitle/app_video_subtitle_service.dart':
+        <String>['video.subtitle.generate'],
+    'op_descriptions_library.dart -> packages/fushi_engine/lib/ocr/manga_ai_ocr_refiner.dart':
+        <String>['library.ocr.start'],
+    'op_descriptions_library_curate.dart -> lib/src/media/library_curate/library_curate_link_ops.dart':
+        <String>['library.curate.links.infer', 'library.curate.links.music'],
+    'tts_cast_submission.dart -> lib/src/media/audiobook/tts/studio/tts_cast_annotator.dart':
+        '外部 AI 写回选角用：与内置选角共用校验，不发请求',
+  };
+
+  test('操作文件引用到会发 AI 请求的文件，都登记了由哪个操作声明', () {
+    // `package:<包>/<路径>` → [clientSites] 里的路径 → 它的功能。
+    final Map<String, (String, Set<String>)> sites =
+        <String, (String, Set<String>)>{};
+    for (final String key in clientSites.keys) {
+      final int hash = key.lastIndexOf('#');
+      final String path = key.substring(0, hash);
+      final List<String> parts = path.split('/');
+      final String uri = parts.first == 'lib'
+          ? 'package:fushi/${parts.skip(1).join('/')}'
+          : 'package:${parts[1]}/${parts.skip(3).join('/')}';
+      (sites[uri] ??= (
+        path,
+        <String>{},
+      )).$2.add(AiFeature.values.byName(key.substring(hash + 1)).storageKey);
+    }
+    final Map<String, Set<String>> found = <String, Set<String>>{
+      for (final SourceFile f in dartSourcesUnder('lib/src/ops'))
+        for (final ImportDirective d in DartSource.file(
+          f.path,
+        ).unit.directives.whereType<ImportDirective>())
+          if (sites[d.uri.stringValue] case (
+            final String path,
+            final Set<String> features,
+          ))
+            '${f.path.split('/').last} -> $path': features,
+    };
+    expect(found.keys.toSet(), opImports.keys.toSet());
+
+    final Map<String, OpAiGate> gates = <String, OpAiGate>{
+      for (final CtlRoute route in routes)
+        if (route.aiGate case final OpAiGate gate) gate.op: gate,
+    };
+    opImports.forEach((String key, Object by) {
+      if (by is! List<String>) return;
+      for (final String id in by) {
+        expect(
+          gates[id]?.uses.map((OpAiUse u) => u.feature).toSet() ?? <String>{},
+          predicate<Set<String>>(
+            (Set<String> declared) =>
+                declared.intersection(found[key]!).isNotEmpty,
+            '声明了 ${found[key]} 之一',
+          ),
+          reason: '$key：$id',
+        );
+      }
+    });
+  });
+
   test('每个发 AI 请求的地方都登记了从哪些操作走得到，操作都声明了', () {
-    final RegExp site = RegExp(
-      r'\bAiChatClient\(\s*feature:\s*AiFeature\.(\w+)|'
-      r'\bAiChatClient\((?!\{|\s*feature:)',
-    );
     expect(<String>{
       for (final SourceFile f in productDartSources())
-        if (!f.path.endsWith('ai/ai_chat_client.dart'))
-          for (final RegExpMatch m in site.allMatches(f.maskedCode))
-            '${f.path.replaceFirst('../', '')}#${m[1]}',
+        if (!f.path.endsWith('ai/ai_chat_client.dart') &&
+            f.text.contains(kAiChatClientClass))
+          for (final AiClientConstructionSite site in scanAiClientConstructions(
+            f.text,
+          ))
+            // 不绑功能的那种由上一条用例登记。
+            if (!site.unbound)
+              '${f.path.replaceFirst('../', '')}#'
+                  '${site.feature?.replaceFirst('AiFeature.', '')}',
     }, clientSites.keys.toSet());
 
     // 从路由上取：`ai.agent.ask` 不进操作目录，声明只在路由上。

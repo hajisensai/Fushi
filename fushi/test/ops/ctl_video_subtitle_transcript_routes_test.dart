@@ -582,7 +582,25 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
     SettingMap.debugOverride = SettingMap.parse(
       'id\tsource\treplacement\nYUI\t結衣\t唯',
     );
+    // 标题与说话人里的也遮：同一份回包里一处遮、一处露等于没遮。
+    await (db.update(db.videoBooks)
+          ..where(($VideoBooksTable t) => t.bookUid.equals('a')))
+        .write(const VideoBooksCompanion(title: Value<String>('結衣 01')));
+    final File finalCues = Directory(p.join(tmp.path, 'asr'))
+        .listSync(recursive: true)
+        .whereType<File>()
+        .singleWhere((File f) => p.basename(f.path) == 'final.json');
+    final Map<String, Object?> doc =
+        (jsonDecode(finalCues.readAsStringSync()) as Map<String, dynamic>)
+            .cast<String, Object?>();
+    ((doc['cues']! as List<Object?>).first!
+            as Map<String, Object?>)['speaker'] =
+        '結衣';
+    finalCues.writeAsStringSync(jsonEncode(doc));
     final Map<String, Object?> page = await read();
+    expect(page['title'], '[[SETTING_YUI]] 01');
+    expect(lines(page).first['speaker'], '[[SETTING_YUI]]');
+    expect(jsonEncode(page), isNot(contains('結衣')));
     expect(texts(page).first, '[[SETTING_YUI]]が来た');
     expect(page['markers'], contains('SETTING'));
     final Map<String, Object?> bad = await write(<String, Object?>{

@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "ตามการตั้งค่าทุกฟีเจอร์",
   "ai_agent_route_own": "กำหนดแยกไว้",
   "ai_agent_route_section": "เมื่อ AI ภายนอกเป็นผู้ควบคุม",
-  "ai_agent_route_section_summary": "มีผลเฉพาะการทำงานที่ AI ภายนอกสั่งผ่านบรรทัดคำสั่งหรือ MCP เท่านั้น ปุ่มใน Fushi และงานเบื้องหลังอัตโนมัติไม่ได้รับผลกระทบ",
+  "ai_agent_route_section_summary": "มีผลเฉพาะการทำงานที่สั่งผ่านบรรทัดคำสั่งหรือ MCP เท่านั้น ไม่ว่า AI ภายนอกจะเป็นผู้สั่งหรือคุณพิมพ์ fushi_cli ในเทอร์มินัลเอง ปุ่มใน Fushi และงานเบื้องหลังอัตโนมัติไม่ได้รับผลกระทบ",
   "ai_agent_route_summary_own": "$all กำหนดแยก $n รายการ",
   "ai_agent_screen_image_chip": "ภาพหน้าจอ",
   "ai_agent_screen_text_chip": "ข้อความบนหน้าจอ (${n} ตัวอักษร)",

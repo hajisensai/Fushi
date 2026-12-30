@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "Wie alle Funktionen",
   "ai_agent_route_own": "Einzeln festgelegt",
   "ai_agent_route_section": "Wenn eine externe KI steuert",
-  "ai_agent_route_section_summary": "Betrifft nur Vorgänge, die eine externe KI über die Befehlszeile oder MCP ausführt. Schaltflächen in Fushi und automatische Hintergrundaufgaben sind nicht betroffen.",
+  "ai_agent_route_section_summary": "Betrifft nur Vorgänge über die Befehlszeile oder MCP – durch eine externe KI oder wenn du fushi_cli selbst im Terminal eingibst. Schaltflächen in Fushi und automatische Hintergrundaufgaben sind nicht betroffen.",
   "ai_agent_route_summary_own": "$all, $n einzeln festgelegt",
   "ai_agent_screen_image_chip": "Screenshot",
   "ai_agent_screen_text_chip": "Bildschirmtext (${n} Zeichen)",

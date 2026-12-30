@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi/src/sync/settings_sync.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_action_confirmation.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 
@@ -148,5 +149,28 @@ void main() {
       true,
     ]);
     expect(rows.first.argsJson, contains('tts.manga.annotate'));
+  });
+
+  test('外部 AI 声明的选择不记成「经你确认」：app 没弹过确认', () async {
+    for (final CtlCallOrigin origin in CtlCallOrigin.values.where(
+      (CtlCallOrigin o) => o.isExternalAi,
+    )) {
+      await host.remember(
+        AiRouteChoice(
+          op: 'tts.manga.annotate',
+          origin: origin,
+          features: const <String>['mangaAudio'],
+          route: AiRoute.api,
+          scope: AiRouteScope.all,
+        ),
+      );
+    }
+    final List<AiAgentActionRow> rows = await db
+        .select(db.aiAgentActions)
+        .get();
+    expect(rows, hasLength(2));
+    expect(rows.map((AiAgentActionRow r) => r.confirmation).toSet(), <String>{
+      AiActionConfirmation.auto.dbValue,
+    });
   });
 }

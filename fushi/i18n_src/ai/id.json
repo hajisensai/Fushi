@@ -50,7 +50,7 @@
   "ai_agent_route_follow_all": "Ikuti semua fitur",
   "ai_agent_route_own": "Ditentukan terpisah",
   "ai_agent_route_section": "Saat AI eksternal mengendalikan",
-  "ai_agent_route_section_summary": "Hanya memengaruhi operasi yang dijalankan AI eksternal dari baris perintah atau lewat MCP. Tombol di Fushi dan tugas latar belakang otomatis tidak terpengaruh.",
+  "ai_agent_route_section_summary": "Hanya memengaruhi operasi yang dijalankan dari baris perintah atau lewat MCP, baik oleh AI eksternal maupun saat Anda sendiri mengetik fushi_cli di terminal. Tombol di Fushi dan tugas latar belakang otomatis tidak terpengaruh.",
   "ai_agent_route_summary_own": "$all, $n ditentukan terpisah",
   "ai_agent_screen_image_chip": "Tangkapan layar",
   "ai_agent_screen_text_chip": "Teks layar (${n} karakter)",

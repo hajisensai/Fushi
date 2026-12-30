@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_action_confirmation.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 
@@ -37,7 +38,8 @@ Future<int> recordAiRouteChoice(
         'origin': choice.origin.name,
       }),
       risk: OpRisk.write.name,
-      confirmation: 'user',
+      // 选择是命令行 / MCP 的调用带来的，app 没有弹过确认。
+      confirmation: AiActionConfirmation.auto.dbValue,
       resultCode: 'ok',
       undoPayloadJson: Value<String?>(
         undo == null ? null : jsonEncode(undo.storagePayload),

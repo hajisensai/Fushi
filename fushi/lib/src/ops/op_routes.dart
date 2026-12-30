@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/restricted/downloads_ops_feature.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/ai/ai_action_confirmation.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart' show AiAgentRouteHost;
 import 'package:fushi_engine/media/source_library/source_dismissal_ops.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -99,7 +100,8 @@ Future<int> recordCliOpUndo(
     opId: op.id,
     argsJson: jsonEncode(redactAiAgentArgs(args)),
     risk: op.risk.name,
-    confirmation: 'user',
+    // 命令行那头是人还是外部 AI 程序分不出，app 也没有弹过确认。
+    confirmation: AiActionConfirmation.auto.dbValue,
     resultCode: 'ok',
     undoPayloadJson: Value<String?>(jsonEncode(undo.storagePayload)),
     beforeText: Value<String?>(undo.before),

@@ -31,7 +31,7 @@
 
 - 偏好键 `ai_agent_routes`，值为 JSON：`{"_default":"agent","mangaAudio":"api"}`。键用 `AiFeature.storageKey`，值只有 `api` / `agent`，没有键就是没决定。
 - 只存本机，与 `ai_feature_providers` 同列进不备份、不同步、不进 Profile 的名单（`fushi/lib/src/sync/sync_repository.dart:2985`）。
-- 解析顺序：本次参数 > 功能级 > 全部 > 未决定。只写一处，放在 `packages/fushi_engine/lib/ai/ai_agent_route.dart`，由 `AiFeature` 派生。
+- 解析顺序：本次参数 > 功能级 > 全部 > 未决定。例外：本次参数带 `aiRouteScope=all` 时不盖过单独定过的功能，这一次也不盖。只写一处，放在 `packages/fushi_engine/lib/ai/ai_agent_route.dart`，由 `AiFeature` 派生。
 - 服务端（`fushi_server`）用同一个解析器，决定存在服务端数据目录。
 
 ## 操作怎么声明
@@ -84,7 +84,7 @@ CLI 对应 `--ai-route`、`--ai-route-scope`。`fushi_cli` 包不依赖引擎，
 
 已选「代理做」而操作的主要工作就是 AI 时，返回 `ai_route_agent`，同样带 `agentPath`，不发请求。一个操作有几项主要工作、其中一项已经定了由外部 AI 做的，也直接返回它，不再问其余几项。
 
-解析时功能级优先：`aiRouteScope=all` 只定没单独定过的功能，不盖过单独定过的。
+解析时功能级优先：`aiRouteScope=all` 只定没单独定过的功能，不盖过单独定过的，当次执行也按单独定过的来。
 
 「代理不能替用户选」这一条，程序只能做到：没有答案就不执行、每次选择都记进操作记录（时间、来源、范围）、设置里可见可改。代理谎称用户选过，程序识别不了，CLI 和 MCP 都一样。MCP 下不可逆或标了强制确认的操作，原有的 app 内确认弹窗仍在。
 

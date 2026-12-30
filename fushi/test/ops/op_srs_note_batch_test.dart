@@ -343,7 +343,7 @@ void main() {
     final AiAgentActionRow row = (await db.getAiAgentAction(actionId))!;
     expect(row.sessionId, kCliOpSessionId);
     expect(row.opId, 'srs.notes.card-type');
-    expect(row.confirmation, 'user');
+    expect(row.confirmation, 'auto', reason: '命令行执行的没有经过 app 里的确认');
     final Map<String, Object?> payload =
         jsonDecode(row.undoPayloadJson!) as Map<String, Object?>;
     expect(
