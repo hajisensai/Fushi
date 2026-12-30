@@ -842,7 +842,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'owner object (in-process identity)',
   'lib/src/utils/adaptive/nav_rail/nav_rail_peek.part.dart#_NavRailPeekScopeState._cache':
       'focus target id (UI layout)',
-  // 数字滚轮排好版的字形：键是要画的字符本身。
   'lib/src/utils/components/fushi_desktop_title_bar.dart#FushiDesktopTitleBar._pageColorOwners':
       'owner object (in-process identity)',
   'lib/src/utils/components/settings_section_anchor.dart#SettingsSectionSpy._anchors':
