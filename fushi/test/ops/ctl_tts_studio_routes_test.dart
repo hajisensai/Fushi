@@ -1151,7 +1151,7 @@ void main() {
           'PUT',
           path,
           body: body(<Map<String, Object?>>[
-            <String, Object?>{'line': '1:0', 'speaker': 'Bob'},
+            <String, Object?>{'line': '1:0', 'speaker': 'Alice'},
             <String, Object?>{
               'line': '1:10',
               'speaker': 'Alice',
@@ -1171,7 +1171,7 @@ void main() {
       path,
       body(<Map<String, Object?>>[
         // 没给 emotion：情绪与强度都不动。
-        <String, Object?>{'line': '1:0', 'speaker': 'Bob'},
+        <String, Object?>{'line': '1:0', 'speaker': 'Alice'},
         <String, Object?>{'line': '1:10', 'speaker': 'Alice', 'emotion': 'joy'},
       ]),
     );
