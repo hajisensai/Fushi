@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T15:05:39Z",
+ "generatedAt": "2026-12-30T15:18:17Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "5e87b547a98f9dabb1c6e57cf5eba01b7ccf0c3c",
@@ -102,7 +102,8 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "none"
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51811526649"
     },
     "windows": {
      "state": "ok"
@@ -141,7 +142,8 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "none"
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51776182072"
     },
     "windows": {
      "state": "ok"
@@ -204,8 +206,10 @@
    "unknown": false,
    "publishedAt": "2026-12-25T07:16:26Z",
    "testflight": false,
-   "baseSeq": null,
-   "prs": [],
+   "baseSeq": 40245,
+   "prs": [
+    5839
+   ],
    "direct": [],
    "truncated": false,
    "platforms": {
@@ -213,13 +217,16 @@
      "state": "ok"
     },
     "windows": {
-     "state": "none"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
     },
     "macos": {
-     "state": "none"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
     },
     "ios": {
-     "state": "none"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
     }
    }
   }
@@ -252,13 +259,16 @@
     "state": "none"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52764873849"
    }
   }
  },
@@ -279,6 +289,15 @@
    "mergedAt": "2026-12-25T08:47:54Z",
    "additions": 6888,
    "deletions": 719,
+   "labels": []
+  },
+  "5839": {
+   "number": 5839,
+   "title": "启用更新清单签名：内置主备公钥",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-25T06:16:45Z",
+   "additions": 9,
+   "deletions": 4,
    "labels": []
   },
   "5840": {
