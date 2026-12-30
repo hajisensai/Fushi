@@ -884,7 +884,7 @@ class FushiSolidSegmentsState extends State<FushiSolidSegments>
     final double thin =
         1 -
         0.16 *
-            Curves.easeInOut.transform(
+            FushiMotion.standard.transform(
               (lag / math.max(1, _extent.value) / 1.2).clamp(0.0, 1.0),
             );
     // 段很宽时按住只多出一小截，不按比例撑出去。
