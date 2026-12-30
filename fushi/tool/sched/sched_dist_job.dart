@@ -58,6 +58,7 @@ import 'sched_policy.dart' show kSchedColdPrepareMs;
 import 'sched_local_task.dart';
 import 'sched_model.dart';
 import 'sched_proc.dart' show kLocalMaxCommandChars;
+import 'sched_stats.dart' show schedBatchTested;
 import 'sched_suites.dart';
 import 'sched_work.dart';
 import 'sched_worker_config.dart'
@@ -1620,7 +1621,9 @@ class _TestJob {
     _handle.localDone(
       g.task,
       exitCode: run.cancelled ? null : run.exitCode,
-      ran: ran.elapsed,
+      ran: _kind == SchedJobKind.test
+          ? schedBatchTested(ran.elapsed, run.lines)
+          : ran.elapsed,
       peakMb: run.peakMb,
       infra: run.cancelled ? null : run.infraError,
     );

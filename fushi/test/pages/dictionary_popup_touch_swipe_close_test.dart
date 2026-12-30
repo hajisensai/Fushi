@@ -16,7 +16,7 @@ import '../helpers/memory_prefs.dart';
 /// BUG-2770：Windows 触屏不能滑动关闭查词弹窗。
 ///
 /// `enable_swipe_to_close` 在 Windows/Linux 默认 false（BUG-299：鼠标框选与横拖同形），
-/// 但这条默认值此前连**触摸**一起关掉了——正文触摸横拖检测器、顶栏 / 整卡
+/// 但这条默认值此前连**触摸**一起关掉了——正文触摸横拖检测器、词头行 / 整卡
 /// [SwipeDismissWrapper]、遮罩横拖、覆盖窗顶部下拉全部跟着失效。
 ///
 /// 修复后的契约（本文件逐条钉住）：
@@ -27,7 +27,11 @@ import '../helpers/memory_prefs.dart';
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
-  const Key headerKey = Key('bug2770-header');
+
+  /// 词头行里没有按钮的一处。
+  Offset headPoint(WidgetTester tester) =>
+      tester.getRect(find.byType(DictionaryPopupLayer)).topLeft +
+      const Offset(80, 20);
   const Key bodyAnchorKey = Key('bug2770-body-anchor');
   const String prefKey = 'enable_swipe_to_close';
 
@@ -50,12 +54,6 @@ void main() {
             enableSwipeToClose: source.enableSwipeToClose,
             enableTouchSwipeToClose: source.enableTouchSwipeToClose,
             onClose: () {},
-            headerWidget: const SizedBox(
-              key: headerKey,
-              height: 44,
-              width: double.infinity,
-              child: Center(child: Text('HEADER')),
-            ),
             overlayWidget: const Align(
               alignment: Alignment.bottomCenter,
               child: SizedBox(key: bodyAnchorKey, height: 120, width: 200),
@@ -160,13 +158,13 @@ void main() {
   });
 
   group('DictionaryPopupLayer：Windows 未设置偏好', () {
-    testWidgets('触摸横拖顶栏能关', (WidgetTester tester) async {
+    testWidgets('触摸横拖词头行能关', (WidgetTester tester) async {
       await resetPref();
       bool dismissed = false;
       await tester.pumpWidget(popup(onDismiss: () => dismissed = true));
       await dragHorizontally(
         tester,
-        tester.getCenter(find.byKey(headerKey)),
+        headPoint(tester),
         kind: PointerDeviceKind.touch,
       );
       expect(dismissed, isTrue);
@@ -177,34 +175,29 @@ void main() {
       bool dismissed = false;
       await tester.pumpWidget(popup(onDismiss: () => dismissed = true));
       final Offset body = tester.getCenter(find.byKey(bodyAnchorKey));
-      // 判别力：正文起手点在顶栏包装之外，证明关窗来自正文检测器。
-      expect(
-        tester.getRect(find.byType(SwipeDismissWrapper)).contains(body),
-        isFalse,
-      );
       await dragHorizontally(tester, body, kind: PointerDeviceKind.touch);
       expect(dismissed, isTrue);
     }, variant: windows);
 
-    testWidgets('触控笔横拖顶栏能关', (WidgetTester tester) async {
+    testWidgets('触控笔横拖词头行能关', (WidgetTester tester) async {
       await resetPref();
       bool dismissed = false;
       await tester.pumpWidget(popup(onDismiss: () => dismissed = true));
       await dragHorizontally(
         tester,
-        tester.getCenter(find.byKey(headerKey)),
+        headPoint(tester),
         kind: PointerDeviceKind.stylus,
       );
       expect(dismissed, isTrue);
     }, variant: windows);
 
-    testWidgets('鼠标横拖顶栏 / 正文都不关（BUG-299）', (WidgetTester tester) async {
+    testWidgets('鼠标横拖词头行 / 正文都不关（BUG-299）', (WidgetTester tester) async {
       await resetPref();
       bool dismissed = false;
       await tester.pumpWidget(popup(onDismiss: () => dismissed = true));
       await dragHorizontally(
         tester,
-        tester.getCenter(find.byKey(headerKey)),
+        headPoint(tester),
         kind: PointerDeviceKind.mouse,
       );
       await dragHorizontally(
@@ -215,27 +208,23 @@ void main() {
       expect(dismissed, isFalse);
     }, variant: windows);
 
-    testWidgets('触控板双指横扫顶栏不关', (WidgetTester tester) async {
+    testWidgets('触控板双指横扫词头行不关', (WidgetTester tester) async {
       await resetPref();
       bool dismissed = false;
       await tester.pumpWidget(popup(onDismiss: () => dismissed = true));
-      await panZoomHorizontally(
-        tester,
-        tester.getCenter(find.byKey(headerKey)),
-      );
+      await panZoomHorizontally(tester, headPoint(tester));
       expect(dismissed, isFalse);
     }, variant: windows);
   });
 
   group('DictionaryPopupLayer：Windows 显式设置', () {
-    testWidgets('显式关：触摸横拖顶栏 / 正文都不关', (WidgetTester tester) async {
+    testWidgets('显式关：触摸横拖词头行 / 正文都不关', (WidgetTester tester) async {
       await source.setEnableSwipeToClose(false);
       bool dismissed = false;
       await tester.pumpWidget(popup(onDismiss: () => dismissed = true));
-      expect(find.byType(SwipeDismissWrapper), findsNothing);
       await dragHorizontally(
         tester,
-        tester.getCenter(find.byKey(headerKey)),
+        headPoint(tester),
         kind: PointerDeviceKind.touch,
       );
       await dragHorizontally(
@@ -247,13 +236,13 @@ void main() {
       await resetPref();
     }, variant: windows);
 
-    testWidgets('显式开：鼠标横拖顶栏也能关', (WidgetTester tester) async {
+    testWidgets('显式开：鼠标横拖词头行也能关', (WidgetTester tester) async {
       await source.setEnableSwipeToClose(true);
       bool dismissed = false;
       await tester.pumpWidget(popup(onDismiss: () => dismissed = true));
       await dragHorizontally(
         tester,
-        tester.getCenter(find.byKey(headerKey)),
+        headPoint(tester),
         kind: PointerDeviceKind.mouse,
       );
       expect(dismissed, isTrue);

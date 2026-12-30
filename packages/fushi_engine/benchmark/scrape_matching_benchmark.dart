@@ -17,6 +17,7 @@ import 'package:fushi_engine/media/video/metadata/anidb_ed2k.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_hash_identity_service.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_udp_file_client.dart';
 import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/metadata/tmdb_episode_matcher.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_merge.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -258,6 +259,7 @@ void _report(String name, List<_Sample> samples) {
           s.linked.links,
           s.linked.specialLinks,
           const <String, (int, int)>{},
+          AssignedDirectorySeasons.none,
           <SourceScrapeIssue>[],
         ),
         '演职员写法桥（fromWorks，发现页用）': (_Staged s) =>
@@ -288,9 +290,14 @@ void _identity(_Staged s) {
     work,
     parsed,
     judgeVideoSeasons(
-      videoScrapeFileKeys(work, const <String, int>{}),
+      videoScrapeFileKeys(
+        work,
+        const <String, int>{},
+        AssignedDirectorySeasons.none,
+      ),
       VideoSeasonEvidence(localTitle: work.title),
     ).keys,
+    AssignedDirectorySeasons.none,
   );
   videoScrapeParsedYear(work);
   final CanonicalScrapeIdentityDecision canonical =

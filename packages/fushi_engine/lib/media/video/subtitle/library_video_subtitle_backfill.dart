@@ -11,6 +11,9 @@
 /// （`alreadyHasSubtitle`）。要换字幕先 `DELETE .../subtitle` 清掉旧的。
 library;
 
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart'
+    show LocalEpisodeKey;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart'
     show VideoMediaReference;
@@ -168,13 +171,17 @@ libraryVideoSubtitleTarget(
   );
   final ({int season, int episode, int? runtimeMinutes})? bound =
       await libraryVideoEpisodeBinding(database, book.bookUid);
-  final (int, int)? parsed = disc
+  final LocalEpisodeKey? parsed = disc
       ? null
-      : localEpisodeKeyFor(book, const <String, (int, int)>{})?.key;
+      : localEpisodeKeyFor(
+          book,
+          const <String, (int, int)>{},
+          await AssignedDirectorySeasons.load(database),
+        );
   // 单文件电影没有集号（「Doraemon Movie 25」的 25 是系列序号），同
   // scrapedSubtitleTargets。
   final bool movie = single && work.mediaType == 'movie';
-  final int? episode = movie ? null : (bound?.episode ?? parsed?.$2);
+  final int? episode = movie ? null : (bound?.episode ?? parsed?.episode);
   if (episode == null && !single) {
     return (
       target: null,
@@ -183,7 +190,10 @@ libraryVideoSubtitleTarget(
           : 'cannot tell which episode this file is from its name',
     );
   }
-  final int? season = episode == null ? null : (bound?.season ?? parsed?.$1);
+  // 没绑定、路径上又只有没核对过的季号线索时不猜季号：暂按的第 1 季会把真正那一季的字幕滤掉。
+  final int? season = episode == null || (bound == null && parsed!.undecided)
+      ? null
+      : (bound?.season ?? parsed?.season);
   final String? series = collection?.name.trim().toLowerCase();
   final VideoMediaReference scraped = identityMediaReference(
     providerId: primary.provider,
@@ -237,6 +247,9 @@ libraryVideoSubtitleTarget(
 ///
 /// 这是库里唯一同时覆盖「文件名能解析」与「文件名解析不了」（原盘分集、绝对集号、
 /// 手动改绑）的集号来源——展示的集号就是它，字幕按它搜才与用户看到的一致。
+///
+/// 所在目录指定了季号之后，绑在别的季上的旧绑定不算数（还没来得及重新刮削），返回 null，由调用方
+/// 按指定的季号和文件名上的集号来。
 Future<({int season, int episode, int? runtimeMinutes})?>
 libraryVideoEpisodeBinding(FushiDatabase database, String bookUid) async {
   final VideoFileEpisodeRows rows = await database.getVideoFileEpisodeRows(
@@ -246,6 +259,13 @@ libraryVideoEpisodeBinding(FushiDatabase database, String bookUid) async {
   final Map<int, int> seasonNumbers = <int, int>{
     for (final VideoMetadataSeasonRow s in rows.seasons) s.id: s.seasonNumber,
   };
+  final int? assigned = (await assignedDirectorySeasonsOf(
+    database,
+    <VideoBookRow>[?await database.getVideoBookByBookUid(bookUid)],
+  ))[bookUid];
+  if (assigned != null) {
+    seasonNumbers.removeWhere((int _, int season) => season != assigned);
+  }
   VideoEpisodeSlotRow? first;
   for (final VideoEpisodeSlotRow e in rows.episodes) {
     if (!seasonNumbers.containsKey(e.seasonId)) continue;

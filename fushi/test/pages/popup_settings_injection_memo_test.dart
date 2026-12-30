@@ -79,6 +79,24 @@ void main() {
     options: options,
   );
 
+  test('列数、字号、跳转按钮只要重排；会改词条内容的设置才换内容修订号', () {
+    final MemoAppModel appModel = MemoAppModel();
+    final PopupStaticSettingsJs first = build(appModel);
+    for (final (String name, void Function() change)
+        in <(String, void Function())>[
+          ('列数', () => appModel.popupDictionaryColumnsValue = 3),
+          ('字号', () => appModel.dictionaryFontSizeValue = 22),
+          ('跳转按钮', () => appModel.popupNavButtonsValue = false),
+        ]) {
+      change();
+      final PopupStaticSettingsJs next = build(appModel);
+      expect(next.revision, isNot(first.revision), reason: name);
+      expect(next.contentRevision, first.contentRevision, reason: name);
+    }
+    appModel.harmonicFrequencyValue = true;
+    expect(build(appModel).contentRevision, isNot(first.contentRevision));
+  });
+
   group('memo hit', () {
     test('unchanged inputs return the identical product (same revision)', () {
       final MemoAppModel appModel = MemoAppModel();

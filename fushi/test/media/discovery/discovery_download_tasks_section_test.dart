@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,11 +9,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi/src/media/discovery/discovery_download_tasks_section.dart';
+import 'package:fushi/src/media/download_tasks/download_task_browser.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// BUG-1936：发现页直链下载队列（游戏 / 小说 / 有声书）必须出现在下载页任务 tab。
 ///
@@ -56,20 +60,21 @@ Future<void> _pump(
   await tester.pumpWidget(
     ProviderScope(
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: true),
-          home: Scaffold(
-            body: Column(
-              children: <Widget>[
-                DiscoveryDownloadTasksSection(
-                  queueOverride: queue,
-                  pathRevealer: pathRevealer,
-                  // 默认按桌面渲染：这套行的动作在三桌面端都在，测试不该跟着
-                  // 跑测试的宿主平台变结论（CI 是 Linux，本机是 Windows）。
-                  revealHostProbe: revealHostProbe ?? () => RevealHost.windows,
-                ),
-                const Expanded(child: SizedBox.shrink()),
-              ],
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            home: Scaffold(
+              body: DiscoveryDownloadTasksSection(
+                queueOverride: queue,
+                pathRevealer: pathRevealer,
+                // 默认按桌面渲染：这套行的动作在三桌面端都在，测试不该跟着
+                // 跑测试的宿主平台变结论（CI 是 Linux，本机是 Windows）。
+                revealHostProbe: revealHostProbe ?? () => RevealHost.windows,
+                // 生产里一律经统一任务列表：取消 / 重试 / 清除由它按动作槽位补。
+                tasksBuilder:
+                    (BuildContext context, List<DownloadTaskEntry> tasks) =>
+                        DownloadTaskBrowser(tasks: tasks),
+              ),
             ),
           ),
         ),
@@ -80,7 +85,44 @@ Future<void> _pump(
 }
 
 Finder _row(String id) =>
-    find.byKey(ValueKey<String>('discovery-download-src-$id'));
+    find.byKey(ValueKey<String>('download-entry-direct:${_taskIds[id]}'));
+
+/// item id → 队列里的任务 id（行的键用后者）。
+final Map<String, String> _taskIds = <String, String>{};
+
+void _remember(DiscoveryDownloadQueue queue) {
+  for (final DiscoveryDownloadTask task in queue.tasks) {
+    _taskIds[task.item.id] = '${task.taskId}';
+  }
+}
+
+Finder _quick(String action, String id) => find.byKey(
+  ValueKey<String>('download-task-quick-$action-direct:${_taskIds[id]}'),
+);
+
+/// 打开一行的更多菜单并点某一项。
+Future<void> _menu(WidgetTester tester, String id, String action) async {
+  await _openMenu(tester, id);
+  await tester.tap(_menuItem(id, action));
+  await _settle(tester);
+}
+
+Finder _menuItem(String id, String action) => find.byKey(
+  ValueKey<String>('download-task-menu-item-direct:${_taskIds[id]}-$action'),
+);
+
+Future<void> _openMenu(WidgetTester tester, String id) async {
+  await tester.tap(
+    find.byKey(ValueKey<String>('download-task-menu-direct:${_taskIds[id]}')),
+  );
+  await _settle(tester);
+}
+
+/// 在途任务的进度条常驻动画，不能 pumpAndSettle。
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 600));
+}
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -101,19 +143,10 @@ void main() {
     expect(mokuro, greaterThan(-1));
     expect(code, contains('tasksBuilder:'));
     expect(code, contains('additionalTasks:'));
-    expect(code, contains('unified: true'));
     expect(code, isNot(contains('legacyHeight')));
   });
 
-  testWidgets('队列为空不占位', (WidgetTester tester) async {
-    final DiscoveryDownloadQueue queue = _hangingQueue();
-    addTearDown(queue.dispose);
-    await _pump(tester, queue);
-    expect(find.byType(DiscoveryDownloadTasksSection), findsOneWidget);
-    expect(find.textContaining(t.download_direct_queue_section), findsNothing);
-  });
-
-  testWidgets('入队后出现区块：标题带计数、每条带域标签与状态、可取消排队中的任务', (WidgetTester tester) async {
+  testWidgets('入队后进统一列表：类型与状态各占一列，排队中的可直接取消', (WidgetTester tester) async {
     final DiscoveryDownloadQueue queue = _hangingQueue();
     addTearDown(queue.dispose);
     await _pump(tester, queue);
@@ -123,46 +156,46 @@ void main() {
       _item('n1', kind: DiscoveryMediaKind.novel, title: 'Novel One'),
       destinationDir: '',
     );
-    await tester.pump();
+    _remember(queue);
+    await _settle(tester);
 
-    expect(
-      find.text('${t.download_direct_queue_section} (0/2)'),
-      findsOneWidget,
-    );
     expect(_row('g1'), findsOneWidget);
     expect(_row('n1'), findsOneWidget);
     expect(find.text('Game One'), findsOneWidget);
     expect(
-      find.text(
-        '${discoveryMediaKindLabel(DiscoveryMediaKind.game)} · '
-        '${t.download_task_status_downloading} · 0 B',
+      find.descendant(
+        of: _row('g1'),
+        matching: find.textContaining(t.download_task_status_downloading),
       ),
       findsOneWidget,
-      reason: '首个任务已被队列拿去执行（总大小未知 → 只报已收字节）',
+      reason: '首个任务已被队列拿去执行',
     );
     expect(
-      find.text(
-        '${discoveryMediaKindLabel(DiscoveryMediaKind.novel)} · '
-        '${t.download_status_queued}',
+      find.descendant(
+        of: _row('n1'),
+        matching: find.textContaining(t.download_status_queued),
       ),
       findsOneWidget,
-      reason: '第二个排队中；域标签让用户一眼分清是游戏还是小说',
+    );
+    expect(
+      find.descendant(
+        of: _row('n1'),
+        matching: find.textContaining(
+          discoveryMediaKindLabel(DiscoveryMediaKind.novel),
+        ),
+      ),
+      findsOneWidget,
+      reason: '域标签让用户一眼分清是游戏还是小说',
     );
 
     // 取消排队中的小说任务：排队态取消 = 直接移出队列。
-    await tester.tap(
-      find.descendant(of: _row('n1'), matching: find.byIcon(Icons.close)),
-    );
-    await tester.pump();
+    await tester.tap(_quick('cancel', 'n1'));
+    await _settle(tester);
     expect(_row('n1'), findsNothing);
-    expect(
-      find.text('${t.download_direct_queue_section} (0/1)'),
-      findsOneWidget,
-    );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('失败任务：红色错误文案 + 行内重试 + 头部「重试」批量入口', (WidgetTester tester) async {
+  testWidgets('失败任务：行上写原因 + 直接重试，可从列表清掉', (WidgetTester tester) async {
     bool fail = true;
     final DiscoveryDownloadQueue queue = DiscoveryDownloadQueue(
       resolvePayload: (DiscoveryResourceItem item) {
@@ -176,45 +209,30 @@ void main() {
     await _pump(tester, queue);
 
     queue.enqueue(_item('g1', title: 'Game One'), destinationDir: '');
+    _remember(queue);
     // StateError 不是瞬时错误 → 不自动退避重试，直接落 failed。
-    await tester.pump();
-    await tester.pump();
+    await _settle(tester);
     final DiscoveryDownloadTask task = queue.tasks.single;
     expect(task.status, DiscoveryDownloadStatus.failed);
-    expect(
-      find.text('${t.download_direct_queue_section} (1/1)'),
-      findsOneWidget,
-    );
     expect(
       find.textContaining('${t.manga_online_failed}: Bad state: boom'),
       findsOneWidget,
     );
-    expect(
-      find.byKey(const ValueKey<String>('discovery-download-retry-all')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('discovery-download-clear-finished')),
-      findsOneWidget,
-      reason: 'failed 是终态，可被「清除已完成」清掉',
-    );
+    await _openMenu(tester, 'g1');
+    expect(_menuItem('g1', 'clear'), findsOneWidget, reason: 'failed 是终态');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
 
     // 行内重试：就地复活同一任务对象（不是再入队一条同名任务）。
     fail = false;
-    await tester.tap(
-      find.descendant(of: _row('g1'), matching: find.byIcon(Icons.refresh)),
-    );
-    await tester.pump();
+    await tester.tap(_quick('retry', 'g1'));
+    await _settle(tester);
     expect(queue.tasks.single, same(task));
     expect(task.status, DiscoveryDownloadStatus.running);
-    expect(
-      find.text('${t.download_direct_queue_section} (0/1)'),
-      findsOneWidget,
-    );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('行内「打开文件位置」调文件管理器；失败出声', (WidgetTester tester) async {
+  testWidgets('「打开文件位置」调文件管理器；失败出声', (WidgetTester tester) async {
     final DiscoveryDownloadQueue queue = DiscoveryDownloadQueue(
       resolvePayload: (DiscoveryResourceItem item) => throw StateError('boom'),
       importer: (DiscoveryDownloadTask task, File file) async =>
@@ -231,14 +249,10 @@ void main() {
       },
     );
     queue.enqueue(_item('g1', title: 'Game One'), destinationDir: r'C:\dl');
-    await tester.pump();
-    await tester.pump();
+    _remember(queue);
+    await _settle(tester);
 
-    await tester.tap(
-      find.byKey(const ValueKey<String>('discovery-download-src-g1-location')),
-    );
-    await tester.pump();
-    await tester.pump();
+    await _menu(tester, 'g1', 'open-location');
     expect(revealed, <String>[r'C:\dl']);
     expect(
       find.text(t.download_task_location_open_failed),
@@ -282,21 +296,16 @@ void main() {
     await _pump(tester, queue);
     queue.enqueue(_item('g1', title: 'Game One'), destinationDir: r'C:\dl');
     queue.enqueue(_item('g2', title: 'Game Two'), destinationDir: r'C:\dl');
-    await tester.pump();
-    await tester.pump();
-    await tester.pump();
+    _remember(queue);
+    await _settle(tester);
     expect(queue.totalCount, 2);
     expect(
       queue.tasks.every((DiscoveryDownloadTask t) => t.isFinished),
       isTrue,
     );
 
-    Finder deleteButton(String id) =>
-        find.byKey(ValueKey<String>('discovery-download-src-$id-delete'));
-
     // 取消确认：任务留着。
-    await tester.tap(deleteButton('g1'));
-    await tester.pumpAndSettle();
+    await _menu(tester, 'g1', 'delete');
     expect(
       find.text(t.download_task_delete_files),
       findsNothing,
@@ -308,8 +317,7 @@ void main() {
     expect(_row('g1'), findsOneWidget);
 
     // 确认：这行消失。
-    await tester.tap(deleteButton('g1'));
-    await tester.pumpAndSettle();
+    await _menu(tester, 'g1', 'delete');
     await tester.tap(
       find.byKey(
         const ValueKey<String>(
@@ -329,16 +337,15 @@ void main() {
     addTearDown(queue.dispose);
     await _pump(tester, queue, revealHostProbe: () => null);
     queue.enqueue(_item('g1', title: 'Game One'), destinationDir: '/sdcard/dl');
-    await tester.pump();
+    _remember(queue);
+    await _settle(tester);
+    await _openMenu(tester, 'g1');
     expect(
-      find.byKey(const ValueKey<String>('discovery-download-src-g1-location')),
+      _menuItem('g1', 'open-location'),
       findsNothing,
-      reason: '画一个点了没反应的按钮比没有按钮更糟',
+      reason: '画一个点了没反应的入口比没有更糟',
     );
-    expect(
-      find.byKey(const ValueKey<String>('discovery-download-src-g1-delete')),
-      findsOneWidget,
-    );
+    expect(_menuItem('g1', 'delete'), findsOneWidget);
   });
 
   testWidgets('360 逻辑像素宽不溢出', (WidgetTester tester) async {
@@ -352,10 +359,10 @@ void main() {
             'A very long game title that keeps going and going '
             'to force wrapping on narrow phones',
       ),
-      // 非空目录 = 「打开文件位置」也在 → 量的是三个动作全在的最宽形态。
       destinationDir: r'C:\dl',
     );
-    await tester.pump();
+    _remember(queue);
+    await _settle(tester);
     expect(_row('g1'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

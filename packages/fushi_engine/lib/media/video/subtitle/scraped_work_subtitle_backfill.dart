@@ -58,6 +58,7 @@ backfillScrapedWorkSubtitles({
       preferredCollectionId: collection?.id,
     ),
     episodeOverrides: notice.episodeOverrides,
+    directorySeasons: notice.directorySeasons,
   );
   // 整季共用一个解析器：下载文件行只扫一次，不是逐集全表扫描。
   final DownloadConfirmedIdentityResolver confirmedIdentities =

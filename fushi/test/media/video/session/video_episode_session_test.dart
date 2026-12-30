@@ -3,8 +3,12 @@ import 'dart:async';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/media/video/m3u8_playlist.dart' show HlsVariant;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show RemoteVideoInfo;
+    show
+        RemoteVideoEmbeddedSubtitleTrack,
+        RemoteVideoExternalAudioTrack,
+        RemoteVideoInfo;
 import 'package:test/test.dart';
 
 /// 记录远端流收尾动作的 [RemotePlaybackTeardown]；[stopGate] 非空时停止上报卡在它上面。
@@ -329,6 +333,72 @@ void main() {
       await a.detachRemote();
       expect(teardown.events, <String>['release:A', 'detach:A']);
     });
+  });
+
+  test('reload 续用本集状态；bindStream 把属于旧流的画质档 / 外挂音轨换成新流的', () async {
+    final VideoEpisodeSlot slot = _slot();
+    final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
+    a.state
+      ..bindStream(
+        externalAudioTracks: const <RemoteVideoExternalAudioTrack>[
+          RemoteVideoExternalAudioTrack(url: 'http://old/a'),
+        ],
+      )
+      ..hlsMasterUri = 'http://old/m.m3u8'
+      ..hlsVariants = const <HlsVariant>[HlsVariant(url: 'http://old/1.m3u8')]
+      ..selectedHlsVariantIndex = 0
+      ..selectedYoutubeVariantIndex = 2
+      ..youtubeVariantsResolved = true
+      ..remoteSubtitleUserDismissed = true;
+    final VideoEpisodeSession b = (await slot.reload(a, positionMs: 1))!;
+    expect(b.state.hlsMasterUri, 'http://old/m.m3u8');
+
+    b.state.bindStream(
+      externalAudioTracks: const <RemoteVideoExternalAudioTrack>[
+        RemoteVideoExternalAudioTrack(url: 'http://new/a'),
+      ],
+    );
+    expect(b.state.streamExternalAudioTracks.single.url, 'http://new/a');
+    expect(b.state.hlsMasterUri, isNull);
+    expect(b.state.hlsVariants, isEmpty);
+    expect(b.state.selectedHlsVariantIndex, -1);
+    expect(b.state.selectedYoutubeVariantIndex, -1);
+    // 属于这一集、不属于某条流的状态不动。
+    expect(b.state.youtubeVariantsResolved, isTrue);
+    expect(b.state.remoteSubtitleUserDismissed, isTrue);
+  });
+
+  test('外挂字幕轨重绑：上次读成的是本机档就仍用它，是服务器地址则用新下发的', () {
+    RemoteVideoEmbeddedSubtitleTrack track(
+      String url, {
+      bool external = true,
+    }) => RemoteVideoEmbeddedSubtitleTrack(
+      streamIndex: 3,
+      codec: 'ass',
+      url: url,
+      isExternalFile: external,
+    );
+    final VideoEpisodeState state = VideoEpisodeState();
+    final RemoteVideoEmbeddedSubtitleTrack fresh = track('http://new/sub.ass');
+    expect(state.playerBoundSubtitleTrack(fresh).url, 'http://new/sub.ass');
+
+    state.notePlayerBoundSubtitle(track('/tmp/subs/ep1.ass'));
+    expect(state.playerBoundSubtitleTrack(fresh).url, '/tmp/subs/ep1.ass');
+    // 换流不影响：档在本机，与哪条流无关。
+    state.bindStream(
+      externalAudioTracks: const <RemoteVideoExternalAudioTrack>[],
+    );
+    expect(state.playerBoundSubtitleTrack(fresh).url, '/tmp/subs/ep1.ass');
+    // 容器内的轨不走文件。
+    expect(
+      state
+          .playerBoundSubtitleTrack(track('http://new/x', external: false))
+          .url,
+      'http://new/x',
+    );
+
+    state.notePlayerBoundSubtitle(track('https://old/sub.ass'));
+    expect(state.playerBoundSubtitleTrack(fresh).url, 'http://new/sub.ass');
   });
 
   test('任务票：页面销毁后全部作废，之后发的票也不是当前', () {

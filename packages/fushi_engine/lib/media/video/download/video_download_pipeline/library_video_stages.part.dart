@@ -297,7 +297,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       kind: job.mediaKind == VideoMetadataMediaKind.movie.name
           ? VideoOrganizationKind.movie
           : VideoOrganizationKind.episodic,
-      defaultSeasonNumber: job.season ?? 1,
+      defaultSeasonNumber: job.season,
       sourceRoot: source.rootPath,
       pathMapping: mapping,
       legacyUnderscoreNames: await _keepsLegacyOrganizationNames(
@@ -305,6 +305,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         rows,
         source.rootPath,
       ),
+      releaseSeasons: await _releaseSeasonsOf(job, rows),
     );
     // 选择性任务（手动选文件 / 跳过特典）里没选的文件没下完或根本没下：
     // 不排布、不改名、不入库，否则半截文件会被当成已整理的正片或特典。
@@ -867,6 +868,45 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       legacyRootExists: await rootExists(legacy: true),
       currentRootExists: await rootExists(legacy: false),
     );
+  }
+
+  /// 这条任务的文件名末尾的裸数字算不算季号：与订阅、去重同一份名字判据，只有这条任务落过的
+  /// 整理意图盖过它（崩溃重放必须算出同一组目标）。
+  Future<VideoReleaseSeasons> _releaseSeasonsOf(
+    VideoDownloadJobRow job,
+    List<VideoDownloadJobFileRow> rows,
+  ) async {
+    final Map<(String, int), bool> settled = <(String, int), bool>{};
+    for (final VideoDownloadJobFileRow row in rows) {
+      final int? season = row.season;
+      if (row.targetRelativePath == null || season == null) continue;
+      final List<String> segments = row.originalRelativePath.split(
+        RegExp(r'[\\/]'),
+      );
+      final TrailingSeason? directory = segments.length < 2
+          ? null
+          : FilenameParser.takeTrailingNumericSeason(
+              FilenameParser.parse(segments[segments.length - 2]).title,
+            );
+      for (final (String, int) clue in <(String, int)>[
+        ?VideoReleaseSeasons.clueOf(parseVideoFilename(segments.last)),
+        if (directory != null)
+          VideoReleaseSeasons.clueKey(directory.title, directory.season),
+      ]) {
+        settled[clue] = (settled[clue] ?? false) || season == clue.$2;
+      }
+    }
+    final VideoMediaReference media = _pipeline._mediaReference(job);
+    final VideoLibraryPresence presence = await resolveVideoLibraryPresence(
+      _pipeline.database,
+      metadataProvider: job.metadataProvider ?? '',
+      externalId: job.externalId ?? '',
+      sameWorkIdentities: videoDiscoverySameScopeIdentities(media),
+      mediaKind: media.mediaKind,
+      mainTitles: <String>[job.title, ...media.mainTitles],
+    );
+    _pipeline._ensureLeaseHeld();
+    return presence.releaseSeasons.withSettled(settled);
   }
 
   Future<void> _persistOrganizationIntent(

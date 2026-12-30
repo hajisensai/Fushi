@@ -55,6 +55,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 退出诊断：本进程正占着的活动标记文件，键是标记文件路径。
   'lib/src/diagnostics/previous_exit_log.dart#ActivityBreadcrumb._held':
       'breadcrumb file path',
+  // 浏览页共用左栏的窄屏横条：每个来源条目的 GlobalKey，用来把选中项滚进视野。
+  'lib/src/utils/components/browse_rail.dart#_RailStripState._keys':
+      'rail item id supplied by the page (source id)',
   // 角色头像进出导出包：一次导出 / 导入里的对照表，键是书、图片名、包内卷标，不是发的号。
   'lib/src/media/audiobook/tts/cast/cast_avatar_package.dart#CastAvatarExport._origins':
       'bookKey of a volume not exported together',
@@ -346,8 +349,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persisted voice preset id',
   'lib/src/media/manga/audio/manga_drama_track_tasks.dart#MangaDramaTrackTasks._latest':
       'bookKey of the volume',
-  'lib/src/media/manga/discovery/manga_discovery_page.dart#_MangaDiscoveryPageState._rowItems':
-      'discovery feed id',
   'lib/src/media/manga/download/manga_download_page_ledger.dart#MangaDownloadPageLedgerWriter._entries':
       'page index of the chapter',
   'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#DesktopMihonRuntime._apkCache':
@@ -645,8 +646,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'dictionary name',
   'lib/src/pages/implementations/dictionary_popup_resource_source.dart#RemoteDictionaryPopupResources._media':
       'media url from the remote dictionary',
-  'lib/src/pages/implementations/discovery/discovery_source_block.dart#DiscoverySourceHues._pending':
-      'discovery source id',
   'lib/src/pages/implementations/example_sentences_dialog_page.dart#_ExampleSentencesDialogPageState._valuesSelected':
       'row index of the dialog',
   'lib/src/pages/implementations/game_statistics_page.dart#_GameStatisticsPageState._byDay':
@@ -849,6 +848,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'upstream origin (scheme + host + port)',
   'lib/src/utils/net/app_native_proxy.dart#AppNativeProxy._pinnedClients':
       'upstream origin + pinned certificate',
+  'lib/src/utils/net/native_proxy_stream_resume.dart#RedirectOriginTable._entries':
+      'canonical upstream url',
   'lib/src/utils/net/ffmpeg_relay_route.dart#_routes': 'ffmpeg input url',
   // 页面状态的撤销清单：键是调用方给的槽位键（Symbol / 对象），只在页面状态内换挂用。
   'lib/src/utils/state_resource_scope.dart#StateResourceScope._slots':
@@ -924,6 +925,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 换库租约表：键是规范化的库目录路径，值是本 isolate 持着的租约，不出进程。
   '../packages/fushi_core/lib/src/database/database_swap.dart#_heldLeases':
       'canonicalized database directory path',
+  // 目录指定的季号：键是归一后的目录路径（库里存的那一列）。
+  '../packages/fushi_engine/lib/media/video/metadata/assigned_directory_seasons.dart#AssignedDirectorySeasons._byKey':
+      'directory path',
   // 视频集号映射：键是季号（元数据里的季），值是该季的映射锚点，不是发出去的 id。
   '../packages/fushi_engine/lib/media/video/download/video_library_presence.dart#VideoEpisodeNumbering._anchorsBySeason':
       'season number of the numbering anchors',
@@ -1277,6 +1281,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'form field names of the popup mining scheme editor',
   'lib/src/srs/kanji_stroke_library.dart#KanjiStrokeLibrary._cache':
       'kanji character of a stroke-data cache',
+  // 来源设置弹窗：每个文本项一份输入控制器，键是扩展自己声明的设置项 key。
+  'lib/src/media/manga/mihon/mihon_preferences_dialog.dart#_MihonPreferencesDialogState._texts':
+      'preference key declared by the extension',
+  // 「要登录 / 要验证」的来源：键是来源身份（扩展包 + 来源 id）。
+  'lib/src/media/online/host/online_source_attention.dart#OnlineSourceAttentionBoard._entries':
+      'persistent online source key (extension package + source id)',
 };
 
 /// 计数器（键：`<文件>#<所在声明>:<标识符>(<规则>)`，同一个声明里同一个计数器按同一规则

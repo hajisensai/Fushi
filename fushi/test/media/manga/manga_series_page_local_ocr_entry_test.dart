@@ -7,10 +7,15 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
+import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
+import 'package:fushi/src/media/media_item.dart';
+import 'package:fushi/src/media/media_source.dart';
+import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
@@ -18,8 +23,6 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show FushiIconButtonControl;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:path/path.dart' as p;
@@ -44,6 +47,26 @@ class _TestAppModel extends AppModel {
 
   @override
   FushiDatabase get database => _db;
+
+  /// 主按钮交给阅读器的页面（不真的打开）。
+  final List<MangaFushiPage> launched = <MangaFushiPage>[];
+
+  @override
+  Future<void> openMedia({
+    required WidgetRef ref,
+    required MediaSource mediaSource,
+    bool killOnPop = false,
+    bool pushReplacement = false,
+    MediaItem? item,
+    Bookmark? initialBookmarkJump,
+    bool recordHistory = true,
+    bool waitUntilClosed = true,
+    Widget Function()? launchPageBuilder,
+  }) async {
+    final FushiAppUiScaleNeutralizer page =
+        launchPageBuilder!() as FushiAppUiScaleNeutralizer;
+    launched.add(page.child as MangaFushiPage);
+  }
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
@@ -297,7 +320,7 @@ void main() {
 
     // 在跑时按钮置灰：再点不会重复排。置灰是按钮此刻的状态，直接读；点上去也不会排。
     expect(
-      tester.widget<FushiIconButtonControl>(ocrButton).onPressed,
+      tester.widget<BookDetailTap>(ocrButton).onTap,
       isNull,
       reason: '任务在跑 / 排队时按钮置灰',
     );
@@ -309,14 +332,20 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('卷信息显示阅读进度；没打开过就不显示', (WidgetTester tester) async {
+  testWidgets('进度条写读到第几页；没打开过写「还没开始」', (WidgetTester tester) async {
     final _Fixture f = await _setUp(tester);
     await tester.pumpWidget(_harness(f));
     await _openSeries(tester, f);
     final Finder progress = find.byKey(
-      const ValueKey<String>('manga_series_local_progress'),
+      const ValueKey<String>('book-detail-progress'),
     );
-    expect(progress, findsNothing);
+    expect(
+      find.descendant(
+        of: progress,
+        matching: find.text(t.book_detail_not_started),
+      ),
+      findsOneWidget,
+    );
 
     // 阅读器写位置 → 作品页跟着库的写入通知刷新，不用重进。
     await tester.runAsync(
@@ -329,13 +358,58 @@ void main() {
         ),
       ),
     );
-    await _settle(tester, () => progress.evaluate().isNotEmpty);
-    expect(progress, findsOneWidget);
-    expect(
-      find.text(t.manga_series_read_progress(page: '4', total: '10')),
-      findsOneWidget,
+    final Finder page = find.descendant(
+      of: progress,
+      matching: find.text(t.book_detail_progress_page(page: 4, total: 10)),
     );
+    await _settle(tester, () => page.evaluate().isNotEmpty);
+    expect(page, findsOneWidget);
   });
+
+  for (final (int page, bool restarts) in <(int, bool)>[
+    (3, false),
+    // 双页展开的最后一屏落库的是倒数第二页。
+    (8, true),
+    (9, true),
+  ]) {
+    testWidgets('标过读完、停在第 ${page + 1} 页：${restarts ? '重读从头' : '接着读'}', (
+      WidgetTester tester,
+    ) async {
+      final _Fixture f = await _setUp(tester);
+      await tester.runAsync(() async {
+        await f.db.markEpubBookCompletedIfUnset(_bookKey, DateTime(2026));
+        await ReaderProgressStore(f.db).commit(
+          LocalProgressWrite(
+            bookUid: _bookUid,
+            sectionIndex: page,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(0),
+          ),
+        );
+      });
+      await tester.pumpWidget(_harness(f));
+      await _openSeries(tester, f);
+      final Finder open = find.byKey(
+        const ValueKey<String>('manga_series_open_local'),
+      );
+      expect(
+        find.descendant(
+          of: open,
+          matching: find.text(
+            restarts ? t.book_detail_read_again : t.book_continue_reading,
+          ),
+        ),
+        findsWidgets,
+      );
+      await tester.tap(open);
+      await _settle(tester, () => f.appModel.launched.isNotEmpty);
+      expect(
+        f.appModel.launched.single.initialPage,
+        restarts ? 0 : isNull,
+        reason: 'null = 阅读器从保存位置开',
+      );
+    });
+  }
 
   testWidgets('「管理本卷」打开书架同一个菜单；没有入口时不露这一项', (WidgetTester tester) async {
     final _Fixture f = await _setUp(tester);

@@ -16,6 +16,7 @@ class AppleSidebarLibraryRow {
     this.depth = 1,
     this.tint,
     this.header = false,
+    this.count = 0,
   });
 
   /// 节标题行（「标签」）：不可点、不可聚焦，只画小标题。
@@ -25,7 +26,8 @@ class AppleSidebarLibraryRow {
       icon = null,
       depth = 1,
       tint = null,
-      header = true;
+      header = true,
+      count = 0;
 
   static void _noop() {}
 
@@ -45,6 +47,9 @@ class AppleSidebarLibraryRow {
   /// 是否节标题行（见 [AppleSidebarLibraryRow.header]）。
   final bool header;
 
+  /// 行尾计数（「浏览 › 下载」的未完成任务数）；0 不画。
+  final int count;
+
   /// 只比可见内容（[onTap] 是闭包，每次构建都是新对象）。
   bool sameLook(AppleSidebarLibraryRow other) =>
       id == other.id &&
@@ -53,7 +58,8 @@ class AppleSidebarLibraryRow {
       selected == other.selected &&
       depth == other.depth &&
       tint == other.tint &&
-      header == other.header;
+      header == other.header &&
+      count == other.count;
 }
 
 /// 库页往侧栏登记分区行的宿主（首页外壳持有一个，经 [AppleSidebarLibraryScope]

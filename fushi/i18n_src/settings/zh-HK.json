@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "應用程式外查詞",
   "settings_lookup_section_popup": "彈出視窗",
   "settings_lookup_section_popup_close": "關閉",
+  "settings_lookup_section_popup_nav": "在结果里跳转",
   "settings_lookup_section_popup_position": "位置",
   "settings_lookup_section_popup_scroll": "捲動",
   "settings_lookup_section_popup_size": "尺寸",

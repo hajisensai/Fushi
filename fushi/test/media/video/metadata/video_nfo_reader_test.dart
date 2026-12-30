@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_nfo_reader.dart';
@@ -29,6 +30,7 @@ void main() {
 <plot>分集简介</plot><aired>2024-04-01</aired></episodedetails>''');
 
       final work = await const VideoNfoReader().readForPaths(
+        directorySeasons: AssignedDirectorySeasons.none,
         sourceRoot: root.path,
         fallbackTitle: 'fallback',
         videoPaths: <String>[episode],
@@ -58,6 +60,7 @@ void main() {
     );
 
     final work = await const VideoNfoReader().readForPaths(
+      directorySeasons: AssignedDirectorySeasons.none,
       sourceRoot: root.path,
       fallbackTitle: 'fallback',
       videoPaths: <String>[episode],

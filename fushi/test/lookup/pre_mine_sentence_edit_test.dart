@@ -240,7 +240,7 @@ void main() {
         js,
         contains(
           'if (miningEnabled && window.__fushiPreMineSentenceEdit === true) {\n'
-          '        buttonsContainer.appendChild(buildSentenceEditButton());',
+          "        addHeaderSlot('sentenceEdit', buildSentenceEditButton());",
         ),
       );
     });
