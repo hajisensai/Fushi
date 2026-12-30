@@ -600,6 +600,7 @@ import 'package:fushi_asr_subtitles/asr_subtitles.dart'
     show SubtitleSyncDecision, SubtitleSyncDecisionKind;
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
     show probeVideoDurationMs;
+import 'package:fushi/src/media/video/video_top_chrome_follower.dart';
 import 'package:fushi/src/media/video/video_volume_overlays.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
@@ -2148,7 +2149,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「按住控制条」：两端 fork 的 `holdVisible` 订阅它，为 true 期间指针离开（桌面：
   /// 盖在控制条上的东西让 media_kit 的 MouseRegion 立刻 onExit）与自动隐藏 Timer 都
   /// 不再收起控制条；放开后控制条按 hover 重新倒计时。唯一写入点 [_syncControlsHold]，
-  /// 由下面两个来源合成：
+  /// 由下面的来源合成：
   /// - [_controlsHoldMenuOpen]：「⋯」溢出菜单开着——菜单路由的 barrier 盖住控制条，
   ///   否则菜单锚定的「⋯」按钮连同整条控制条在菜单弹出的同一帧消失；
   /// - [_controlsHoldJumpPanel]：「跳转记录」面板开着——面板期间控制条保持显示
@@ -2163,6 +2164,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 选集面板最近一次排版的高度（[FushiHeightReporter] 上报），字幕据此抬到面板上方。
   double _episodePanelHeight = 0;
+
+  /// 悬停在跟随顶栏的制卡提示、角标等浮层上，详见 [_holdTopChrome]。
+  final Set<Object> _topChromeHolds = <Object>{};
 
   /// Apple 桌面行内进度条拖动中（[_VideoAppleChrome._appleInlineSeekLaneContent]）：
   /// 那条进度条不在 fork 控制条状态里，拖动期间由这里按住控制条。
@@ -11744,6 +11748,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _controlsHoldJumpPanel ||
         _controlsHoldPopoverPress ||
         _episodeListVisible.value ||
+        _topChromeHolds.isNotEmpty ||
         _controlsHoldSeekDrag;
   }
 
