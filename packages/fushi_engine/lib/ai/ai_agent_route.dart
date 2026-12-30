@@ -337,9 +337,10 @@ bool aiFeatureHandedToAgent(AiFeature feature) =>
 /// 走规则结果；不是提供商的故障，批量里后面的项继续。
 const String kAiHandedToAgentCode = 'ai_route_agent';
 
-/// 外部 AI 发起的操作没声明会用到这项 AI 功能，却走到了发请求：操作目录漏写 `aiUses`。
-class AiRouteUndeclaredError extends Error {
-  AiRouteUndeclaredError(this.feature, this.op);
+/// 外部 AI 发起的操作没声明会用到这项 AI 功能，却走到了发请求：操作目录漏写 `aiUses`。不是
+/// `AiChatFailure`：不能被「提供商没给答案」的退路当成一次普通失败吞掉。
+class AiRouteUndeclaredException implements Exception {
+  AiRouteUndeclaredException(this.feature, this.op);
 
   /// 功能键；null = 客户端没绑定功能。
   final String? feature;
@@ -347,7 +348,7 @@ class AiRouteUndeclaredError extends Error {
 
   @override
   String toString() =>
-      'AiRouteUndeclaredError: ${op ?? '(未登记的端点)'} 没有声明会用到 AI 功能 '
+      'AiRouteUndeclaredException: ${op ?? '(未登记的端点)'} 没有声明会用到 AI 功能 '
       '${feature ?? '(未绑定)'}，已拦下请求';
 }
 
@@ -393,17 +394,17 @@ AiAskTarget aiVideoIdentityAskTarget({
 );
 
 /// 发请求之前的核对。返回 = 可以发；交给外部 AI 的记进待判断清单并返回 true
-/// （调用方据此抛 [kAiHandedToAgentCode]）；没获许可抛 [AiRouteUndeclaredError]。
+/// （调用方据此抛 [kAiHandedToAgentCode]）；没获许可抛 [AiRouteUndeclaredException]。
 bool aiRequestHandedToAgent(AiFeature? feature, List<AiChatMessage> messages) {
   final AiCallContext? context = AiCallContext.current;
   if (context == null || !context.origin.isExternalAi) return false;
-  if (feature == null) throw AiRouteUndeclaredError(null, context.op);
+  if (feature == null) throw AiRouteUndeclaredException(null, context.op);
   switch (context.permissionOf(feature.storageKey)) {
     case AiPermission.unrestricted:
     case AiPermission.api:
       return false;
     case AiPermission.undecided:
-      throw AiRouteUndeclaredError(feature.storageKey, context.op);
+      throw AiRouteUndeclaredException(feature.storageKey, context.op);
     case AiPermission.agent:
       context.pending.add(_pendingOf(feature, messages));
       return true;

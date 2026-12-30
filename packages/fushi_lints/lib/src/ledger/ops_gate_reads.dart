@@ -30,6 +30,12 @@ abstract final class OpsGateReads {
       '在线来源哪些域参与 AI 下载（选后端，不拒绝调用）',
     ),
     Allowance(
+      'fushi/lib/src/ops/ctl_ai_route_routes.dart',
+      module,
+      1,
+      'AI 模块关着时顺带用 AI 的操作本来就不发请求，不问由谁做',
+    ),
+    Allowance(
       'fushi/lib/src/ops/ctl_dictionary_routes.dart',
       platform,
       2,

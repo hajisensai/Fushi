@@ -4,10 +4,8 @@ import 'package:test/test.dart';
 /// 「AI 那部分由谁做」的入口：没决定时处理器一步都不跑，决定按范围记住，只有外部 AI
 /// 的调用受约束。
 class _Host implements OpAiRouteHost {
-  _Host({this.aiEnabled = true});
-
   @override
-  bool aiEnabled;
+  bool aiEnabled = true;
   AiRoute? all;
   final Map<String, AiRoute> features = <String, AiRoute>{};
   final List<AiRouteChoice> choices = <AiRouteChoice>[];

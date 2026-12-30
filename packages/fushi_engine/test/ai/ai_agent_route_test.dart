@@ -113,7 +113,7 @@ void main() {
       ).then<Object>((String s) => s, onError: (Object e) => e);
 
       test('没选过：不发请求，抛漏声明', () async {
-        expect(await ask(_external()), isA<AiRouteUndeclaredError>());
+        expect(await ask(_external()), isA<AiRouteUndeclaredException>());
         expect(counter.requests, 0);
       });
 
@@ -153,7 +153,7 @@ void main() {
             .client(AiFeature.mangaOcr)
             .complete(provider: _provider, messages: _messages),
       ),
-      throwsA(isA<AiRouteUndeclaredError>()),
+      throwsA(isA<AiRouteUndeclaredException>()),
     );
     expect(counter.requests, 0);
   });
@@ -169,7 +169,7 @@ void main() {
           messages: _messages,
         ),
       ),
-      throwsA(isA<AiRouteUndeclaredError>()),
+      throwsA(isA<AiRouteUndeclaredException>()),
     );
     expect(counter.requests, 1);
   });
