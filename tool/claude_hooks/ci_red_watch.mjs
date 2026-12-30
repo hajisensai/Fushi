@@ -15,9 +15,7 @@
 //   node tool/claude_hooks/ci_red_watch.mjs --install                     the hook, for this user
 //   node tool/claude_hooks/ci_red_watch.mjs --install --if-maintainer     what tool/setup_worktree.ps1 and
 //                                                                         tool/bootstrap.sh run on every machine
-//   node tool/claude_hooks/ci_red_watch.mjs --install --sweep-from <dir>  and the scheduled task (Windows); <dir> is
-//                                                                         a checkout whose wrangler is logged in
-//   node tool/claude_hooks/ci_red_watch.mjs --sweep --checkout <dir> [--dry-run]
+//   node tool/claude_hooks/ci_red_watch.mjs --sweep --checkout <dir> [--dry-run]    (task: install_ci_red_sweep.ps1)
 //
 // Node built-ins only: --install copies this file and shell_segments.mjs to ~/.claude/hooks/.
 
@@ -38,7 +36,6 @@ const REPO = 'hajisensai/Fushi';
 /** Whose PRs the sweep follows: the merge allowlist of .github/workflows/pr-merge-gate.yml. */
 export const OWNERS = ['hajisensai', 'w1ght'];
 const REPORTER = 'wBtFO05mSuEKt1Iq';
-const TASK = 'FushiCiRedWatch';
 
 export const IDLE_LIMIT_MS = 58 * 60_000;
 const POLL_MS = 150_000;
@@ -511,7 +508,7 @@ export async function wanted(home, api) {
   return (await api('')).permissions?.push === true;
 }
 
-function install(home, sweepFrom) {
+function install(home) {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const claudeDir = path.join(home, '.claude');
   const target = path.join(claudeDir, 'hooks', HOOK_FILE);
@@ -530,19 +527,13 @@ function install(home, sweepFrom) {
     writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
   }
   console.log(next === settings ? 'hook already registered' : `hook registered (backup: ${file}.bak-ci-red-watch)`);
-  if (sweepFrom === undefined) return;
-  const checkout = path.resolve(sweepFrom);
-  if (!existsSync(path.join(checkout, 'services', 'leaderboard', 'scripts', 'feedback.mjs'))) throw new Error(`not a checkout: ${checkout}`);
-  // conhost --headless: no console window every 10 minutes.
-  const run = `conhost.exe --headless "${process.execPath}" "${target}" --sweep --checkout "${checkout}"`;
-  execFileSync('schtasks', ['/create', '/f', '/tn', TASK, '/sc', 'minute', '/mo', '10', '/tr', run], { stdio: 'inherit' });
 }
 
 if (process.argv[1]?.endsWith(HOOK_FILE)) {
   const args = process.argv.slice(2);
   const valueOf = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
   if (args.includes('--install')) {
-    if (!args.includes('--if-maintainer') || await wanted(os.homedir(), gh).catch(() => false)) install(os.homedir(), valueOf('--sweep-from'));
+    if (!args.includes('--if-maintainer') || await wanted(os.homedir(), gh).catch(() => false)) install(os.homedir());
   } else if (args.includes('--sweep')) {
     const checkout = valueOf('--checkout');
     if (!checkout) throw new Error('--sweep needs --checkout <dir>');
