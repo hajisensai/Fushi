@@ -1050,7 +1050,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser>
         ),
         const SizedBox(width: 10),
       ],
-      Text('${(progress * 100).round()}%', style: style),
+      Text(downloadTaskPercentLabel(progress), style: style),
       if (down > 0) ...<Widget>[
         const SizedBox(width: 12),
         Text('↓ ${FushiByteFormat.speed(down.toDouble())}', style: style),
