@@ -90,8 +90,9 @@ void main() {
             command = scripts['test'] as String;
           } else if (command == 'node --test *.test.js') {
             // The local gate also has to work without a glob-expanding shell.
+            expect(dir, 'tools/browser-extension');
             final List<String> tests =
-                Directory('$root/$dir')
+                Directory('../tools/browser-extension')
                     .listSync()
                     .whereType<File>()
                     .where((File f) => f.path.endsWith('.test.js'))
