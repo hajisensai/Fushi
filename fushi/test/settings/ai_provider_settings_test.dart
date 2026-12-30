@@ -592,6 +592,46 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('选「自定义」才出现强度滑条，选回「默认」收起', (WidgetTester tester) async {
+      await pumpSection(tester);
+      await tapKey(tester, 'ai-provider-add');
+      await tapKey(tester, 'ai-provider-preset-openai');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      await enter(tester, 'ai-provider-0-model', 'gpt-5-mini');
+      final Finder row = find.byKey(
+        const ValueKey<String>('ai-provider-0-reasoning'),
+      );
+      final Finder level = find.byKey(
+        const ValueKey<String>('ai-provider-0-reasoning-level'),
+      );
+      expect(level, findsNothing);
+
+      Future<void> choose(String label) async {
+        final Finder option = find.descendant(
+          of: row,
+          matching: find.text(label),
+        );
+        await tester.ensureVisible(option.first);
+        await tester.tap(option.first);
+        // 设置是攒一会儿再落盘的。
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      }
+
+      await choose(t.ai_provider_reasoning_custom);
+      expect(level, findsOneWidget);
+      expect(
+        prefs.aiProviders.single.reasoningEffort,
+        AiReasoningEffort.medium,
+      );
+      await choose(t.ai_provider_reasoning_default);
+      expect(level, findsNothing);
+      expect(prefs.aiProviders.single.reasoningEffort, AiReasoningEffort.none);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+    });
+
     const InterconnectHostTarget desk = InterconnectHostTarget(
       hostId: 'host-1',
       displayName: 'Desk',
