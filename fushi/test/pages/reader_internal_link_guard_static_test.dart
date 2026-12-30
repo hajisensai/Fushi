@@ -69,7 +69,7 @@ void main() {
       );
 
       final String handler = readerJsEventCaseBody(
-        reader.bodyCode('_onBodyJsEvent'),
+        readerSource,
         'ReaderInternalLink',
       );
       expect(

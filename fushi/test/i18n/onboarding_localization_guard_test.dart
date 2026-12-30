@@ -2,12 +2,17 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../../tool/i18n_source.dart';
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_guard.dart';
-import '../../tool/i18n_source.dart';
 
 /// 首次启动向导（onboarding）的本地化守卫（issue #2716：非中文系统的用户反馈
 /// 「onboarding 有些地方没翻译」）。
@@ -52,11 +57,13 @@ void main() {
       for (final String key in en.keys)
         if (key.startsWith('onboarding_')) key,
     };
-    final RegExp keyUse = RegExp(r'\bt\.([a-z][a-z0-9_]*)');
     for (final File file in onboardingSources()) {
-      final String code = maskComments(file.readAsStringSync());
-      for (final RegExpMatch m in keyUse.allMatches(code)) {
-        if (en.containsKey(m.group(1))) keys.add(m.group(1)!);
+      final CompilationUnit unit = parseString(
+        content: file.readAsStringSync(),
+        throwIfDiagnostics: false,
+      ).unit;
+      for (final String key in _referencedI18nKeys(unit)) {
+        if (en.containsKey(key)) keys.add(key);
       }
     }
     expectScanScale(
@@ -155,6 +162,10 @@ void main() {
         'Learn a language',
       ]);
       expect(findVisibleLiterals("tooltip: 'Close'"), <String>['Close']);
+      expect(findVisibleLiterals("label: 'Hello ' + name"), <String>['Hello ']);
+      expect(findVisibleLiterals("final r = (title: 'Welcome');"), <String>[
+        'Welcome',
+      ]);
       // 纯插值 / 数字 / 符号不是界面文字。
       expect(findVisibleLiterals(r"label: '${current + 1} / $total'"), isEmpty);
       expect(findVisibleLiterals('Text(t.onboarding_skip)'), isEmpty);
@@ -226,23 +237,150 @@ bool _hasWords(String value) => RegExp(
   r'[A-Za-z]{3,}',
 ).hasMatch(value.replaceAll(RegExp(r'\$\{[^}]*\}|\$\w+'), ''));
 
+/// 从语法树里收集所有 `t.<key>` 成员访问与调用名（忽略注释）。
+Set<String> _referencedI18nKeys(CompilationUnit unit) {
+  final Set<String> found = <String>{};
+  for (final PrefixedIdentifier p in nodesOf<PrefixedIdentifier>(unit)) {
+    if (p.thisOrAncestorOfType<Comment>() != null) continue;
+    if (p.prefix.name == 't') found.add(p.identifier.name);
+  }
+  for (final PropertyAccess p in nodesOf<PropertyAccess>(unit)) {
+    if (p.thisOrAncestorOfType<Comment>() != null) continue;
+    if (receiverOf(p) case SimpleIdentifier(name: 't')) {
+      found.add(p.propertyName.name);
+    }
+  }
+  for (final MethodInvocation m in nodesOf<MethodInvocation>(unit)) {
+    if (m.thisOrAncestorOfType<Comment>() != null) continue;
+    if (receiverOf(m) case SimpleIdentifier(name: 't')) {
+      found.add(m.methodName.name);
+    }
+  }
+  return found;
+}
+
+const Set<String> _visibleTextWidgets = <String>{
+  'Text',
+  'SelectableText',
+  'FushiSelectableText',
+  'Tooltip',
+};
+
+const Set<String> _visibleTextLabels = <String>{
+  'title',
+  'subtitle',
+  'label',
+  'labelText',
+  'hintText',
+  'helperText',
+  'tooltip',
+  'message',
+  'semanticLabel',
+  'semanticsLabel',
+  'description',
+  'actionLabel',
+};
+
+CompilationUnit _parseSourceOrCallArg(String source) {
+  final ParseStringResult direct = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  );
+  if (direct.errors.isEmpty) return direct.unit;
+  final ParseStringResult wrapped = parseString(
+    content: 'void _snippet() { _(\n$source\n); }',
+    throwIfDiagnostics: false,
+  );
+  return wrapped.errors.length < direct.errors.length
+      ? wrapped.unit
+      : direct.unit;
+}
+
+({String staticText, String fullText})? _extractLiteralParts(Expression expr) {
+  final Expression x = expr.unParenthesized;
+  switch (x) {
+    case SimpleStringLiteral():
+      return (staticText: x.value, fullText: x.value);
+    case StringInterpolation():
+      final StringBuffer staticBuf = StringBuffer();
+      final StringBuffer fullBuf = StringBuffer();
+      for (final InterpolationElement e in x.elements) {
+        switch (e) {
+          case InterpolationString():
+            staticBuf.write(e.value);
+            fullBuf.write(e.value);
+          case InterpolationExpression():
+            fullBuf.write(e.toSource());
+          default:
+            break;
+        }
+      }
+      return (staticText: staticBuf.toString(), fullText: fullBuf.toString());
+    case AdjacentStrings():
+      final StringBuffer staticBuf = StringBuffer();
+      final StringBuffer fullBuf = StringBuffer();
+      for (final StringLiteral part in x.strings) {
+        final ({String staticText, String fullText})? sub =
+            _extractLiteralParts(part);
+        if (sub == null) return null;
+        staticBuf.write(sub.staticText);
+        fullBuf.write(sub.fullText);
+      }
+      return (staticText: staticBuf.toString(), fullText: fullBuf.toString());
+    // `'Hello ' + name` / `'Hello'.toUpperCase()`：开头那段字面量同样会显示出来。
+    case BinaryExpression():
+      return _extractLiteralParts(x.leftOperand);
+    case MethodInvocation() || PropertyAccess():
+      final Expression? receiver = receiverOf(x);
+      return receiver == null ? null : _extractLiteralParts(receiver);
+    default:
+      return null;
+  }
+}
+
 /// 落在可见位置（`Text(` 首参、`title:` / `label:` 等命名参数）的字面量，
 /// 内容至少含一个由字母组成的词（插值与符号剔除后）。
 List<String> findVisibleLiterals(String source) {
-  final String code = maskComments(source);
-  final RegExp visible = RegExp(
-    r'''(?:\b(?:Text|SelectableText|FushiSelectableText|Tooltip)\(\s*|\b(?:title|subtitle|label|labelText|hintText|helperText|tooltip|message|semanticLabel|semanticsLabel|description|actionLabel)\s*:\s*)(['"])((?:(?!\1)[^\\\n]|\\.)*)\1''',
-  );
-  return <String>[
-    for (final RegExpMatch m in visible.allMatches(code))
-      if (_hasLetters(m.group(2)!)) m.group(2)!,
-  ];
+  final CompilationUnit unit = _parseSourceOrCallArg(source);
+  final List<String> hits = <String>[];
+  void check(Expression expr) {
+    final ({String staticText, String fullText})? parts = _extractLiteralParts(
+      expr,
+    );
+    if (parts != null && _hasLetters(parts.staticText)) {
+      hits.add(parts.fullText);
+    }
+  }
+
+  for (final AstNode node in nodesOf<AstNode>(unit)) {
+    switch (node) {
+      case MethodInvocation()
+          when _visibleTextWidgets.contains(node.methodName.name):
+        final NodeList<Argument> args = node.argumentList.arguments;
+        if (args.isNotEmpty && args.first is! NamedArgument) {
+          check(args.first.argumentExpression);
+        }
+      case InstanceCreationExpression()
+          when constructedNameOf(node).constructor == null &&
+              _visibleTextWidgets.contains(constructedNameOf(node).type):
+        final NodeList<Argument> args = node.argumentList.arguments;
+        if (args.isNotEmpty && args.first is! NamedArgument) {
+          check(args.first.argumentExpression);
+        }
+      case NamedArgument() when _visibleTextLabels.contains(node.name.lexeme):
+        check(node.argumentExpression);
+      case RecordLiteralNamedField()
+          when _visibleTextLabels.contains(node.name.lexeme):
+        check(node.fieldExpression);
+      default:
+        break;
+    }
+  }
+  return hits;
 }
 
-bool _hasLetters(String literal) => RegExp(
-  r'\p{L}{2,}',
-  unicode: true,
-).hasMatch(literal.replaceAll(RegExp(r'\$\{[^}]*\}|\$\w+'), ''));
+bool _hasLetters(String literal) =>
+    RegExp(r'\p{L}{2,}', unicode: true).hasMatch(literal);
 
 /// 字符串字面量内容里出现的 CJK 字符（含全角标点）。按词法区分字面量与注释：
 /// [maskComments] 与 [maskCommentsAndStrings] 的差异位即字面量内容。

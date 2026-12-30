@@ -13,6 +13,9 @@ import 'dart_decl_ast.dart';
 /// 另一个表面上那串 `case A() || B() …: return null;`（本表面不注册的事件）不算处理体。
 List<String> readerJsEventCaseBodies(String code, String eventClass) {
   final DartSource src = DartSource(code);
+  if (src.units.every((CompilationUnit u) => u.declarations.isEmpty)) {
+    fail('readerJsEventCaseBodies 要整份源码：方法体片段解析不出声明，永远找不到 case');
+  }
   final List<String> out = <String>[];
   for (final CompilationUnit unit in src.units) {
     for (final SwitchPatternCase branch in nodesOf<SwitchPatternCase>(unit)) {

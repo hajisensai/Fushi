@@ -28,7 +28,7 @@ List<String> _libraryHeaderGuardProblems(FunctionBody library) {
         receiverOf(call)?.toSource() == 'FushiPageHeader' &&
             call.methodName.name == 'customTitle',
       InstanceCreationExpression() =>
-        call.constructorName.name?.name == 'customTitle',
+        constructedNameOf(call).constructor == 'customTitle',
       _ => false,
     },
   );

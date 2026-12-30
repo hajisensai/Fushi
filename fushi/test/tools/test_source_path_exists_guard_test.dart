@@ -73,13 +73,15 @@ void main() {
             MethodInvocation call when call.methodName.name == 'File' =>
               call.argumentList,
             InstanceCreationExpression call
-                when call.constructorName.name == null =>
+                when constructedNameOf(call).constructor == null =>
               call.argumentList,
             _ => null,
           };
           if (arguments == null || arguments.arguments.isEmpty) continue;
-          final Object path = arguments.arguments.first;
-          if (path is! StringLiteral) continue;
+          final StringLiteral? path = _leadingLiteral(
+            arguments.arguments.first,
+          );
+          if (path == null) continue;
           final String? value = path.stringValue;
           if (value == null ||
               !value.startsWith('lib/src/') ||
@@ -107,3 +109,15 @@ void main() {
     );
   });
 }
+
+/// [argument] 最左侧的字符串字面量：`'a'.replaceAll(…)`、`'a' + b` 都从 `'a'` 开头。
+StringLiteral? _leadingLiteral(Object argument) => switch (argument) {
+  final StringLiteral literal => literal,
+  final BinaryExpression e => _leadingLiteral(e.leftOperand),
+  final ParenthesizedExpression e => _leadingLiteral(e.expression),
+  final Expression e => switch (receiverOf(e)) {
+    final Expression receiver => _leadingLiteral(receiver),
+    null => null,
+  },
+  _ => null,
+};

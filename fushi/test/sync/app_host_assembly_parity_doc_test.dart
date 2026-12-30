@@ -136,22 +136,27 @@ void main() {
     final DartSource controller = DartSource.file(
       'lib/src/sync/fushi_server_controller.dart',
     );
-    final Set<String> declared = <String>{
+    final Set<FieldDeclaration> slotFields = <FieldDeclaration>{
       for (final FieldDeclaration field in nodesOf<FieldDeclaration>(
-        controller.typeDeclaration('FushiSyncServerController'),
+        controller.unit,
       ))
         if (field.isStatic && field.fields.isConst)
           if (field.fields.type case NamedType type
               when type.name.lexeme == 'HostSlot')
-            for (final VariableDeclaration v in field.fields.variables)
-              v.name.lexeme,
+            field,
+    };
+    final Set<String> declared = <String>{
+      for (final FieldDeclaration field in slotFields)
+        for (final VariableDeclaration v in field.fields.variables)
+          v.name.lexeme,
     };
     expect(declared, isNotEmpty);
     final String table = controller.bodyCode('hostSlots');
     for (final String name in declared) {
       expect(table.contains(name), isTrue, reason: '$name 没进 hostSlots');
     }
-    // 装配里就地写的「没接」只许有一处：插件中继此刻跑不了（按请求时的状态定，不是装配期的缺口）。
+    // 具名常量之外的「没接」全文件只许有一处：插件中继此刻跑不了（按请求时的状态定，不是装配期
+    // 的缺口）。按整份文件收，装配调用的辅助方法里返回的也算。
     final Expression assembly = variableInitializerIn(
       controller.body('_startOrchestration'),
       'assembly',
@@ -159,15 +164,18 @@ void main() {
     expect(controller.code(assembly), startsWith('FushiHostAssembly('));
     final List<String> inline = <String>[
       for (final String kind in ['HostNotApplicable', 'HostNotYetWired'])
-        for (final Expression call in callsNamed(assembly, kind))
-          switch (call) {
-            InstanceCreationExpression() =>
-              call.constructorName.type.typeArguments!.arguments.single
-                  .toSource(),
-            MethodInvocation() =>
-              call.typeArguments!.arguments.single.toSource(),
-            _ => fail('未知的槽位声明'),
-          },
+        for (final Expression call in callsNamed(controller.unit, kind))
+          if (!slotFields.contains(
+            call.thisOrAncestorOfType<FieldDeclaration>(),
+          ))
+            switch (call) {
+              InstanceCreationExpression() =>
+                call.constructorName.type.typeArguments!.arguments.single
+                    .toSource(),
+              MethodInvocation() =>
+                call.typeArguments!.arguments.single.toSource(),
+              _ => fail('未知的槽位声明'),
+            },
     ];
     expect(inline, <String>[
       'InterconnectPluginRelayHost',

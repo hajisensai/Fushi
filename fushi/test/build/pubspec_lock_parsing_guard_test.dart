@@ -2,10 +2,14 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/pubspec_lock.dart';
-import '../helpers/source_mask.dart';
 
 /// 测试读 `pubspec.lock` 只能走 `test/helpers/pubspec_lock.dart`。
 ///
@@ -103,11 +107,12 @@ void main() {
         hostedNameAnchors(
           "lock.indexOf('name: media_kit\\n');\n"
           "RegExp('name: \$pkg\\\\n');\n"
+          "lock.indexOf('name: media_kit\\n' + rest);\n"
           "final int at = wf.indexOf('- name: \$step\\n');\n"
           "expect(wf, contains('name: Fetch Mihon offline build kit'));\n"
           "write('pubspec.yaml', 'name: root\\nworkspace:\\n');\n",
         ),
-        <int>[1, 2],
+        <int>[1, 2, 3],
       );
     });
   });
@@ -180,43 +185,137 @@ void main() {
   });
 }
 
-final RegExp _lockLiteral = RegExp(r'''(['"])[^'"\n]*pubspec\.lock\1''');
-final RegExp _readCallBefore = RegExp(r'\b_?[rR]ead[A-Za-z]*\(\s*$');
+({CompilationUnit unit, int lineOffset}) _parseDartOrSnippet(String source) {
+  final ParseStringResult direct = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  );
+  if (direct.errors.isEmpty) {
+    return (unit: direct.unit, lineOffset: 0);
+  }
+  final ParseStringResult wrapped = parseString(
+    content: 'Future<void> _snippet() async {\n$source\n}',
+    throwIfDiagnostics: false,
+  );
+  if (wrapped.errors.length < direct.errors.length) {
+    return (unit: wrapped.unit, lineOffset: -1);
+  }
+  return (unit: direct.unit, lineOffset: 0);
+}
 
-/// [source] 里直接读 lock 文本的位置（1 起的行号）：lock 路径字面量后面同一条语句
-/// 里出现 `readAs*`，或它本身就是 `read(...)` / `_read(...)` 一类读文件函数的实参。
+String _stringLiteralText(StringLiteral lit) => switch (lit) {
+  SimpleStringLiteral() => lit.value,
+  StringInterpolation() =>
+    lit.elements
+        .map(
+          (InterpolationElement e) => switch (e) {
+            InterpolationString() => e.value,
+            InterpolationExpression() => e.toSource(),
+            _ => '',
+          },
+        )
+        .join(),
+  AdjacentStrings() => lit.strings.map(_stringLiteralText).join(),
+  _ => '',
+};
+
+final RegExp _readFunctionName = RegExp(r'^_?[rR]ead[A-Za-z]*$');
+
+/// [source] 里直接读 lock 文本的位置（1 起的行号）：lock 路径字面量作为接收者进入
+/// `readAs*` 调用，或作为实参传进 `read(...)` / `_read(...)` 一类读文件函数。
 List<int> directLockReads(String source) {
-  final String code = maskComments(source);
+  if (!source.contains('pubspec.lock')) return const <int>[];
+  final ({CompilationUnit unit, int lineOffset}) parsed = _parseDartOrSnippet(
+    source,
+  );
   final List<int> lines = <int>[];
-  for (final RegExpMatch m in _lockLiteral.allMatches(code)) {
-    final int end = code.indexOf(';', m.end);
-    final String rest = code.substring(m.end, end < 0 ? code.length : end);
-    final String before = code.substring(
-      m.start < 80 ? 0 : m.start - 80,
-      m.start,
-    );
-    final String call = before.contains('\n')
-        ? before.substring(before.lastIndexOf('\n', before.length - 1) + 1)
-        : before;
-    if (rest.contains('readAs') ||
-        _readCallBefore.hasMatch(call) ||
-        _readCallBefore.hasMatch(before)) {
-      lines.add('\n'.allMatches(code.substring(0, m.start)).length + 1);
+  for (final StringLiteral lit in nodesOf<StringLiteral>(parsed.unit)) {
+    if (lit.parent is AdjacentStrings) continue;
+    if (!_stringLiteralText(lit).contains('pubspec.lock')) continue;
+    bool isDirectRead = false;
+    for (AstNode? p = lit.parent; p != null; p = p.parent) {
+      if (p is MethodInvocation) {
+        final Expression? recv = receiverOf(p);
+        final bool inReceiver =
+            recv != null && lit.offset >= recv.offset && lit.end <= recv.end;
+        final bool inArgs =
+            lit.offset >= p.argumentList.offset &&
+            lit.end <= p.argumentList.end;
+        if (inReceiver && p.methodName.name.startsWith('readAs')) {
+          isDirectRead = true;
+          break;
+        }
+        if (inArgs && _readFunctionName.hasMatch(p.methodName.name)) {
+          isDirectRead = true;
+          break;
+        }
+      }
+      if (p is Statement || p is VariableDeclaration || p is FunctionBody) {
+        break;
+      }
+    }
+    if (isDirectRead) {
+      lines.add(
+        parsed.unit.lineInfo.getLocation(lit.offset).lineNumber +
+            parsed.lineOffset,
+      );
     }
   }
   return lines;
 }
 
-final RegExp _hostedNameAnchor = RegExp(
-  r'''(?:indexOf|lastIndexOf|startsWith|contains|RegExp|allMatches|firstMatch)\(\s*r?(['"])(?:(?!\1).)*?(?<!-\s)\bname:\s*(?:\$\{?\w+\}?|[a-z][a-z0-9_]*)\\{1,2}n''',
+const Set<String> _anchorCallNames = <String>{
+  'indexOf',
+  'lastIndexOf',
+  'startsWith',
+  'contains',
+  'RegExp',
+  'allMatches',
+  'firstMatch',
+};
+
+final RegExp _hostedNamePattern = RegExp(
+  r'(?<!-\s)\bname:\s*(?:\$\{?\w+\}?|[a-z][a-z0-9_]*)(?:\n|\\{1,2}n)',
 );
 
 /// [source] 里拿 `name: <包>\n` 做查找锚点的位置（1 起的行号）。workflow 步骤锚点
 /// `- name: <步骤>\n` 是 YAML 列表项、不是 lock 的包块，不算。
 List<int> hostedNameAnchors(String source) {
-  final String code = maskComments(source);
-  return <int>[
-    for (final RegExpMatch m in _hostedNameAnchor.allMatches(code))
-      '\n'.allMatches(code.substring(0, m.start)).length + 1,
-  ];
+  if (!source.contains('name:')) return const <int>[];
+  final ({CompilationUnit unit, int lineOffset}) parsed = _parseDartOrSnippet(
+    source,
+  );
+  final List<int> lines = <int>[];
+  for (final Expression node in nodesOf<Expression>(parsed.unit)) {
+    final ({String name, ArgumentList args, int offset})? call = switch (node) {
+      MethodInvocation() => (
+        name: node.methodName.name,
+        args: node.argumentList,
+        offset: node.methodName.offset,
+      ),
+      InstanceCreationExpression() => (
+        name: constructedNameOf(node).type,
+        args: node.argumentList,
+        offset: node.constructorName.offset,
+      ),
+      _ => null,
+    };
+    if (call == null || !_anchorCallNames.contains(call.name)) continue;
+    if (call.args.arguments.isEmpty) continue;
+    final Argument first = call.args.arguments.first;
+    if (first is NamedArgument) continue;
+    // 拼接写法（`'name: x\n' + rest`）的锚点在最左边那段字面量上。
+    Expression expr = first.argumentExpression.unParenthesized;
+    while (expr is BinaryExpression) {
+      expr = expr.leftOperand.unParenthesized;
+    }
+    if (expr is! StringLiteral) continue;
+    if (_hostedNamePattern.hasMatch(_stringLiteralText(expr))) {
+      lines.add(
+        parsed.unit.lineInfo.getLocation(call.offset).lineNumber +
+            parsed.lineOffset,
+      );
+    }
+  }
+  return lines;
 }

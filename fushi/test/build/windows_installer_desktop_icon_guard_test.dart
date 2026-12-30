@@ -148,8 +148,9 @@ void main() {
           final int close = code.indexOf('}', i + 1);
           final int end = close < 0 ? n : close;
           final int nested = code.indexOf('{', i + 1);
-          if (nested >= 0 && nested < end)
+          if (nested >= 0 && nested < end) {
             hazards.add('nested brace at $nested in comment starting at $i');
+          }
           i = end + 1;
           continue;
         }

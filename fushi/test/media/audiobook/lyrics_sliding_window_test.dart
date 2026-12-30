@@ -278,13 +278,29 @@ void main() {
       );
 
       final FunctionBody syncBody = reader.body('_syncLyricsOverlayCue');
-      final String sync = reader.code(syncBody);
-      // 无整书 cue 的书：按章 cue 列表身份重载（跨章照常换章）。
-      final int chapterReload = sync.indexOf(
-        '!identical(controller.chapterCuesSnapshot, _lyrics.cueList)',
+      final int firstSetCue = callsNamed(
+        syncBody,
+        'overlaySyncScript',
+      ).first.offset;
+      // 无整书 cue 的书：按章 cue 列表身份重载（跨章照常换章），同样排在任何 setCue
+      // 下发之前。
+      final IfStatement chapterGuard = nodesOf<IfStatement>(syncBody)
+          .singleWhere(
+            (IfStatement s) => reader
+                .code(s.expression)
+                .contains(
+                  '!identical(controller.chapterCuesSnapshot, _lyrics.cueList)',
+                ),
+          );
+      expect(
+        hasStatement(
+          chapterGuard.thenStatement,
+          'unawaited(_loadLyricsPage());',
+        ),
+        isTrue,
       );
+      expect(chapterGuard.end, lessThan(firstSetCue));
       // 整书 cue 窗口：元素身份校验失败才重载，且排在任何 setCue 下发之前。
-      expect(chapterReload, isNonNegative);
       final IfStatement guard = nodesOf<IfStatement>(syncBody).singleWhere(
         (IfStatement s) =>
             callsNamed(s.expression, 'lyricsWindowIsSliceOf').isNotEmpty,
@@ -301,10 +317,7 @@ void main() {
         hasStatement(guard.thenStatement, 'unawaited(_loadLyricsPage());'),
         isTrue,
       );
-      expect(
-        guard.end,
-        lessThan(callsNamed(syncBody, 'overlaySyncScript').first.offset),
-      );
+      expect(guard.end, lessThan(firstSetCue));
 
       // 滑动窗口与同步共用同一判据。
       final String slideFn = reader.bodyCode('_slideLyricsWindow');

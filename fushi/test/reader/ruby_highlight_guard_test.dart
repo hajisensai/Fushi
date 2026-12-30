@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/source_guard.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-110 回归守卫（源码扫描；`::highlight` 在真 WebView 内的 ruby 渲染 headless
 /// 不可跑，故守结构契约）。
@@ -105,15 +105,18 @@ void main() {
       // BUG-3432：逐句包裹整段放进 withLiveRangeBatch 的回调里（整批只读一次原生选区），
       // 回调内经 `var self = this` 访问阅读器，所以写入点可以是 this. 或 self.；两种写法
       // 都必须是同一个 reader 的 cueWrappers 按 cue id 存 wrappers。
-      final RegExpMatch? setCall = RegExp(
-        r'(this|self)\.cueWrappers\.set\(id, wrappers\)',
-      ).firstMatch(applyBody);
+      final bool usesThis = applyBody.contains(
+        'this.cueWrappers.set(id, wrappers)',
+      );
+      final bool usesSelf = applyBody.contains(
+        'self.cueWrappers.set(id, wrappers)',
+      );
       expect(
-        setCall,
-        isNotNull,
+        usesThis || usesSelf,
+        isTrue,
         reason: 'cue span 必须按 cue id 保存，播放切句时才能只激活当前句',
       );
-      if (setCall!.group(1) == 'self') {
+      if (usesSelf) {
         expect(
           applyBody,
           contains('var self = this;'),

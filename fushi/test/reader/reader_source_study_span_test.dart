@@ -82,13 +82,15 @@ void main() {
       final String selection = File(
         'lib/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
-      final String b = guard.compactCode(
-        DartSource(selection).bodyCode('studySpan'),
+      // 整个 getter 就是这一次调用：前后再接别的来源（`?? …`）都不行。
+      expect(
+        sameCode(
+          DartSource(selection).arrowExpression('studySpan').toSource(),
+          'readerSourceStudySpan(sentence: _sentenceRange, '
+          'selection: _selectionRange)',
+        ),
+        isTrue,
       );
-      expect(b, contains('readerSourceStudySpan('));
-      expect(b, contains('sentence:_sentenceRange'));
-      expect(b, contains('selection:_selectionRange'));
-      expect(b, isNot(contains('atchable')));
     });
 
     test('CardSourceLink offset comes from studySpan, not audio '

@@ -47,7 +47,7 @@ void main() {
       );
       expect(menuIdx, greaterThan(0));
       expect(
-        contextMenu.indexOf('_selectedTextAcrossFrames()') >= 0 &&
+        contextMenu.contains('_selectedTextAcrossFrames()') &&
             contextMenu.indexOf('_selectedTextAcrossFrames()') < menuIdx,
         isTrue,
         reason:

@@ -7,21 +7,82 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-
-import 'package:analyzer/dart/ast/ast.dart'
-    show ClassDeclaration, FieldDeclaration, VariableDeclaration;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 import '../helpers/source_mask.dart';
 
 /// 语料路径（相对 `fushi/`）→ 相对仓库根的路径（`packages/…` / `fushi/lib/…`）。
 String _repoRel(String corpusPath) => corpusPath.startsWith('../')
     ? corpusPath.substring('../'.length)
     : 'fushi/$corpusPath';
+
+bool _startsWithNumericLiteral(Expression expr) => switch (expr) {
+  IntegerLiteral() => true,
+  DoubleLiteral() => true,
+  ParenthesizedExpression(:final Expression expression) =>
+    _startsWithNumericLiteral(expression),
+  BinaryExpression(:final Expression leftOperand) => _startsWithNumericLiteral(
+    leftOperand,
+  ),
+  _ => false,
+};
+
+/// 源码里写了负号的数值。超过 int64 的十六进制字面量（FNV 偏移基 `0xcbf29ce484222325`）
+/// 解析出的 `value` 会回绕成负数，那不是「负数返回码」，所以只认前置 `-`，不看值。
+bool _isNegativeNumericConst(Expression? expr) => switch (expr) {
+  PrefixExpression(:final Token operator, :final Expression operand) =>
+    operator.lexeme == '-' && _startsWithNumericLiteral(operand),
+  BinaryExpression(:final Expression leftOperand) => _isNegativeNumericConst(
+    leftOperand,
+  ),
+  _ => false,
+};
+
+bool _isIntType(TypeAnnotation? type) =>
+    type is NamedType && type.name.lexeme == 'int';
+
+/// 按语法树提取 Dart 源码里的负数 `const` 声明名：
+/// - [includeAllConsts] 为真（FFI 绑定包）：所有无类型标注或标注为 `int` 的负数 `const`
+///   （顶层、字段、局部都算）；
+/// - 否则：所有 `static const int x = -...` 字段。
+List<String> _negativeDartConstNames(
+  CompilationUnit unit, {
+  required bool includeAllConsts,
+}) {
+  final List<String> names = <String>[];
+  if (includeAllConsts) {
+    for (final VariableDeclarationList list in nodesOf<VariableDeclarationList>(
+      unit,
+    )) {
+      if (!list.isConst) continue;
+      if (list.type != null && !_isIntType(list.type)) continue;
+      for (final VariableDeclaration v in list.variables) {
+        if (_isNegativeNumericConst(v.initializer)) {
+          names.add(v.name.lexeme);
+        }
+      }
+    }
+    return names;
+  }
+  for (final FieldDeclaration f in nodesOf<FieldDeclaration>(unit)) {
+    if (!f.isStatic || !f.fields.isConst || !_isIntType(f.fields.type)) {
+      continue;
+    }
+    for (final VariableDeclaration v in f.fields.variables) {
+      if (_isNegativeNumericConst(v.initializer)) {
+        names.add(v.name.lexeme);
+      }
+    }
+  }
+  return names;
+}
 
 /// 守卫：原生返回码全库只有一套。
 ///
@@ -46,12 +107,6 @@ void main() {
   final RegExp rustConst = RegExp(r'pub const ([A-Z_0-9]+): i32 = (-?\d+);');
   final RegExp anyRustNegative = RegExp(
     r'\bconst ([A-Z_0-9]+)\s*:\s*i32\s*=\s*-\s*\(?\s*(?:\d|0x)',
-  );
-  final RegExp staticDartNegative = RegExp(
-    r'static\s+const\s+int\s+(\w+)\s*=\s*-\s*\(?\s*(?:\d|0x)',
-  );
-  final RegExp anyDartNegative = RegExp(
-    r'\bconst\s+(?:int\s+)?(\w+)\s*=\s*-\s*\(?\s*(?:\d|0x)',
   );
 
   /// `crate_status!` 里的一项：`NAME = -N => "kind";`。
@@ -314,11 +369,13 @@ void main() {
     for (final SourceFile f in productDartSources()) {
       final String rel = _repoRel(f.path);
       if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-      final RegExp pattern = bindingPackages.any(rel.startsWith)
-          ? anyDartNegative
-          : staticDartNegative;
-      for (final RegExpMatch m in pattern.allMatches(f.text)) {
-        final String key = '$rel:${m[1]}';
+      if (!f.text.contains('const') || !f.text.contains('-')) continue;
+      final bool isBinding = bindingPackages.any(rel.startsWith);
+      for (final String name in _negativeDartConstNames(
+        f.unit,
+        includeAllConsts: isBinding,
+      )) {
+        final String key = '$rel:$name';
         if (dartAllowlist.containsKey(key)) {
           seen.add(key);
         } else {

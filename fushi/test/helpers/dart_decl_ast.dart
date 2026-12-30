@@ -678,8 +678,7 @@ bool _isCallTo(Expression e, String name) => switch (e) {
           SimpleIdentifier(name: final String target) => target == name,
           _ => false,
         },
-  InstanceCreationExpression(:final ConstructorName constructorName) =>
-    constructorName.type.name.lexeme == name,
+  InstanceCreationExpression() => constructedNameOf(e).type == name,
   _ => false,
 };
 

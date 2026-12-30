@@ -83,7 +83,7 @@ void main() {
         reason: '音量按钮必须按 slot/item 获取独立 LayerLink',
       );
       expect(
-        body.contains('_volumeControlPopoverLink'),
+        src.contains('_volumeControlPopoverLink'),
         isFalse,
         reason: '不得继续使用单个全局音量 LayerLink',
       );

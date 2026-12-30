@@ -74,8 +74,7 @@ final class _Scan extends RecursiveAstVisitor<void> {
 
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    final ConstructorName ctor = node.constructorName;
-    if (ctor.type.name.lexeme == kAiChatClientClass) {
+    if (constructedNameOf(node).type == kAiChatClientClass) {
       hits.add((node, _passesCancel(node.argumentList)));
     }
     super.visitInstanceCreationExpression(node);

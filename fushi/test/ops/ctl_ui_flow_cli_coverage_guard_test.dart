@@ -3,6 +3,8 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
@@ -135,6 +137,8 @@ const Map<String, String> _notRouted = <String, String>{
   'importMusicFolder':
       'covered: 音乐页「添加文件夹」，与 music.source.add 同走 addLocalFolderAsSource（登记即扫描）；已登记的目录对应 music.scan',
   'importFiles': 'pending cli-ui-only-ops-gaps: 歌词可视化素材包导入图片',
+  'importMusicPlaylistFileManually':
+      'pending cli-ui-only-ops-gaps: 音乐页手动导入 m3u 等歌单文件（快照，不随文件更新）',
   'importIptvChannels': 'pending cli-ui-only-ops-gaps: IPTV 播放列表导入频道',
   'pickAndApplyVideoFrameCover': 'pending cli-ui-only-ops-gaps: 视频取帧当封面',
   'exportTranscribedSrt': 'pending cli-ui-only-ops-gaps: 有声书转录结果导出 SRT',
@@ -148,13 +152,77 @@ const Map<String, String> _notRouted = <String, String>{
   'importSyncedBookFile': 'pending cli-ui-only-ops-gaps: 阅读历史云端列表里下载单本书',
 };
 
-final RegExp _flowDecl = RegExp(
-  r'Future<[^;{=]*?>\s+((?:pickAnd|import|export)[A-Z]\w*)\s*\(',
-);
+const Set<String> _validReasonPrefixes = <String>{
+  'covered',
+  'ui-only',
+  'internal',
+};
 
-final RegExp _reasonShape = RegExp(
-  r'^(covered|ui-only|internal): \S|^pending ([a-z0-9-]+): \S',
-);
+final RegExp _pendingSlugPattern = RegExp(r'^[a-z0-9-]+$');
+
+bool _isFlowName(String name) {
+  for (final String prefix in const <String>['pickAnd', 'import', 'export']) {
+    if (name.startsWith(prefix) && name.length > prefix.length) {
+      final int next = name.codeUnitAt(prefix.length);
+      return next >= 0x41 && next <= 0x5A;
+    }
+  }
+  return false;
+}
+
+bool _isFutureReturnType(TypeAnnotation? type) =>
+    type is NamedType &&
+    type.name.lexeme == 'Future' &&
+    type.typeArguments != null &&
+    type.question == null;
+
+List<String> _declaredFlowsIn(String source) {
+  if (!source.contains('Future<')) return const <String>[];
+  if (!source.contains('pickAnd') &&
+      !source.contains('import') &&
+      !source.contains('export')) {
+    return const <String>[];
+  }
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final List<String> names = <String>[];
+  for (final FunctionDeclaration f in nodesOf<FunctionDeclaration>(unit)) {
+    if (f.isGetter || f.isSetter) continue;
+    if (f.functionExpression.typeParameters != null) continue;
+    if (_isFutureReturnType(f.returnType) && _isFlowName(f.name.lexeme)) {
+      names.add(f.name.lexeme);
+    }
+  }
+  for (final MethodDeclaration m in nodesOf<MethodDeclaration>(unit)) {
+    if (m.isGetter || m.isSetter || m.isOperator) continue;
+    if (m.typeParameters != null) continue;
+    if (_isFutureReturnType(m.returnType) && _isFlowName(m.name.lexeme)) {
+      names.add(m.name.lexeme);
+    }
+  }
+  return names;
+}
+
+/// 校验登记理由的格式；通过时返回 `pending` 指向的 BUG slug（非 pending 返回 null），
+/// 格式不对时抛出断言失败。
+String? _parseReasonOrFail(String key, String reason) {
+  final int colon = reason.indexOf(':');
+  final bool hasBody =
+      colon > 0 &&
+      colon + 2 < reason.length &&
+      reason[colon + 1] == ' ' &&
+      reason[colon + 2].trim().isNotEmpty;
+  expect(hasBody, isTrue, reason: '$key：$reason');
+  final String head = reason.substring(0, colon);
+  if (_validReasonPrefixes.contains(head)) return null;
+  const String pendingPrefix = 'pending ';
+  expect(head.startsWith(pendingPrefix), isTrue, reason: '$key：$reason');
+  final String slug = head.substring(pendingPrefix.length);
+  expect(_pendingSlugPattern.hasMatch(slug), isTrue, reason: '$key：$reason');
+  return slug;
+}
 
 /// [file]（`lib/…` 路径）被别的文件 import 时写的 URI。
 String _packageUri(String file) => 'package:fushi/${file.substring(4)}';
@@ -173,8 +241,8 @@ void main() {
   final Map<String, Set<String>> flows = <String, Set<String>>{};
   for (final MapEntry<String, String> e in sources.entries) {
     if (isOps(e.key)) continue;
-    for (final RegExpMatch m in _flowDecl.allMatches(e.value)) {
-      flows.putIfAbsent(m.group(1)!, () => <String>{}).add(e.key);
+    for (final String name in _declaredFlowsIn(e.value)) {
+      flows.putIfAbsent(name, () => <String>{}).add(e.key);
     }
   }
   bool ambiguous(String name) => flows[name]!.length > 1;
@@ -339,9 +407,7 @@ void main() {
         e.uri.pathSegments.last,
     ];
     for (final MapEntry<String, String> e in _notRouted.entries) {
-      final RegExpMatch? m = _reasonShape.firstMatch(e.value);
-      expect(m, isNotNull, reason: '${e.key}：${e.value}');
-      final String? bug = m!.group(2);
+      final String? bug = _parseReasonOrFail(e.key, e.value);
       if (bug != null) {
         expect(
           bugFiles.any(

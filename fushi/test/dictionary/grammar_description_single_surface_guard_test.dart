@@ -20,9 +20,110 @@
 // test/tools/source_guard_adoption_test.dart 明令禁止手写剥离的原因）。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AdjacentStrings,
+        CompilationUnit,
+        InterpolationElement,
+        InterpolationString,
+        SimpleStringLiteral,
+        StringInterpolation,
+        StringLiteral;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
+
+bool _isWordChar(int u) =>
+    (u >= 0x61 && u <= 0x7A) ||
+    (u >= 0x41 && u <= 0x5A) ||
+    (u >= 0x30 && u <= 0x39) ||
+    u == 0x5F;
+
+bool _isLowerAscii(int u) => u >= 0x61 && u <= 0x7A;
+
+bool _isJsIdentStart(int u) =>
+    (u >= 0x61 && u <= 0x7A) ||
+    (u >= 0x41 && u <= 0x5A) ||
+    u == 0x5F ||
+    u == 0x24;
+
+bool _isJsIdentChar(int u) => _isJsIdentStart(u) || (u >= 0x30 && u <= 0x39);
+
+/// 从 Dart AST 收集所有字符串字面量的静态文本（跳过注释，拼接相邻字符串）。
+List<String> _dartStringContents(CompilationUnit unit) {
+  final List<String> out = <String>[];
+  for (final StringLiteral s in nodesOf<StringLiteral>(unit)) {
+    if (s.parent is AdjacentStrings) continue;
+    final StringBuffer buf = StringBuffer();
+    void append(StringLiteral lit) {
+      switch (lit) {
+        case SimpleStringLiteral():
+          buf.write(lit.value);
+        case AdjacentStrings():
+          for (final StringLiteral part in lit.strings) {
+            append(part);
+          }
+        case StringInterpolation():
+          for (final InterpolationElement el in lit.elements) {
+            if (el is InterpolationString) {
+              buf.write(el.value);
+            } else {
+              buf.write(' ');
+            }
+          }
+      }
+    }
+
+    append(s);
+    out.add(buf.toString());
+  }
+  return out;
+}
+
+/// 从内联 HTML 文本提取 `on[a-z]+="fn(` 中的处理函数名。
+Iterable<String> _inlineEventHandlers(String text) sync* {
+  final int n = text.length;
+  int i = 0;
+  while (i < n) {
+    if (text.codeUnitAt(i) != 0x6F ||
+        i + 1 >= n ||
+        text.codeUnitAt(i + 1) != 0x6E) {
+      i++;
+      continue;
+    }
+    if (i > 0 && _isWordChar(text.codeUnitAt(i - 1))) {
+      i++;
+      continue;
+    }
+    int j = i + 2;
+    while (j < n && _isLowerAscii(text.codeUnitAt(j))) {
+      j++;
+    }
+    if (j == i + 2 ||
+        j + 1 >= n ||
+        text.codeUnitAt(j) != 0x3D ||
+        text.codeUnitAt(j + 1) != 0x22) {
+      i++;
+      continue;
+    }
+    final int fnStart = j + 2;
+    if (fnStart >= n || !_isJsIdentStart(text.codeUnitAt(fnStart))) {
+      i++;
+      continue;
+    }
+    int fnEnd = fnStart + 1;
+    while (fnEnd < n && _isJsIdentChar(text.codeUnitAt(fnEnd))) {
+      fnEnd++;
+    }
+    if (fnEnd < n && text.codeUnitAt(fnEnd) == 0x28) {
+      yield text.substring(fnStart, fnEnd);
+      i = fnEnd + 1;
+    } else {
+      i++;
+    }
+  }
+}
 
 void main() {
   const List<String> roots = <String>[
@@ -121,11 +222,12 @@ void main() {
       });
 
       test('[$path] 内联 HTML 的 on* 处理函数都在 popup.js 里定义', () {
-        final String source = File(path).readAsStringSync();
+        final DartSource source = DartSource.file(path);
         final String js = maskJsComments(read('assets/popup', 'popup.js'));
-        final Iterable<String> handlers = RegExp(
-          r'''\bon[a-z]+="([A-Za-z_$][\w$]*)\(''',
-        ).allMatches(source).map((RegExpMatch m) => m.group(1)!);
+        final List<String> handlers = <String>[
+          for (final String text in _dartStringContents(source.unit))
+            ..._inlineEventHandlers(text),
+        ];
         for (final String name in handlers) {
           expect(
             RegExp('function\\s+${RegExp.escape(name)}\\s*\\(').hasMatch(js) ||
@@ -138,6 +240,22 @@ void main() {
         }
       });
     }
+
+    test('判据本身：认得出字符串里的 on* 处理函数，注释与非调用不算', () {
+      final DartSource sample = DartSource(r'''
+// '<a onclick="commented()">'
+final String a = '<div onclick="closeOverlay()">'
+    '<img src="$x" onerror="onImg(this)">';
+final String b = '<meta content="x()"><a onclick="1 + f()" data-xon="g()">';
+''');
+      expect(
+        <String>[
+          for (final String text in _dartStringContents(sample.unit))
+            ..._inlineEventHandlers(text),
+        ],
+        <String>['closeOverlay', 'onImg'],
+      );
+    });
 
     test('钉住态在 document dismiss 分支里被豁免（否则点说明就关窗）', () {
       final String js = maskJsComments(read('assets/popup', 'popup.js'));

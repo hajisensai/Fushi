@@ -460,7 +460,7 @@ bool _opensMenu(Expression call) {
 
 /// 被调用的类 / 函数名：`Name(...)`、`Name.ctor(...)`、`const Name(...)`。
 String? _calleeOf(Expression call) => switch (call) {
-  InstanceCreationExpression() => call.constructorName.type.name.lexeme,
+  InstanceCreationExpression() => constructedNameOf(call).type,
   MethodInvocation(realTarget: SimpleIdentifier(:final String name))
       when RegExp('^_*[A-Z]').hasMatch(name) =>
     name,
@@ -520,7 +520,7 @@ class _CallFinder extends RecursiveAstVisitor<void> {
 
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    final String name = node.constructorName.type.name.lexeme;
+    final String name = constructedNameOf(node).type;
     if (kMenuOpeners.contains(name)) found ??= name;
     super.visitInstanceCreationExpression(node);
   }

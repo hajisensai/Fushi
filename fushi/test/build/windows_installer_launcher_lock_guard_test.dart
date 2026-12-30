@@ -19,7 +19,7 @@ void main() {
 
   String routine(String source, String signature) {
     final RegExpMatch? match = RegExp(
-      '^' + RegExp.escape(signature) + r'.*?^end;',
+      '^${RegExp.escape(signature)}.*?^end;',
       multiLine: true,
       dotAll: true,
     ).firstMatch(source);

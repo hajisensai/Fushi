@@ -127,7 +127,7 @@ void main() {
     expect(init, greaterThan(0));
     expect(prepare, greaterThan(0));
     String routine(String signature) => RegExp(
-      '^' + RegExp.escape(signature) + r'.*?^end;',
+      '^${RegExp.escape(signature)}.*?^end;',
       multiLine: true,
       dotAll: true,
     ).allMatches(iss).single.group(0)!;

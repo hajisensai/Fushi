@@ -183,9 +183,9 @@ bool _hasDirectRealWait(AstNode scope) =>
     ) ||
     _all<InstanceCreationExpression>(scope).any(
       (InstanceCreationExpression c) =>
-          c.constructorName.name?.name == 'delayed' ||
-          (c.constructorName.name == null &&
-              c.constructorName.type.name.lexeme == 'Future'),
+          constructedNameOf(c).constructor == 'delayed' ||
+          (constructedNameOf(c).constructor == null &&
+              constructedNameOf(c).type == 'Future'),
     );
 
 bool _waitsOnRealClock(Statement body, Set<String> waitFunctions) =>
@@ -396,8 +396,9 @@ bool _isObservationBuffer(VariableDeclaration v) {
   }
   return switch (v.initializer?.unParenthesized) {
     TypedLiteral() => true,
-    InstanceCreationExpression(:final ConstructorName constructorName) =>
-      _bufferTypes.contains(constructorName.type.name.lexeme),
+    final InstanceCreationExpression c => _bufferTypes.contains(
+      constructedNameOf(c).type,
+    ),
     MethodInvocation(realTarget: null, :final SimpleIdentifier methodName) =>
       _bufferTypes.contains(methodName.name),
     MethodInvocation(realTarget: SimpleIdentifier(:final String name)) =>
@@ -966,7 +967,7 @@ bool _isPassThrough(Statement s) {
   final Expression raw = s.expression;
   final Expression e = raw is AwaitExpression ? raw.expression : raw;
   if (e is InstanceCreationExpression) {
-    return e.constructorName.name?.name == 'delayed';
+    return constructedNameOf(e).constructor == 'delayed';
   }
   if (e is! MethodInvocation) return false;
   final Expression? target = receiverOf(e);

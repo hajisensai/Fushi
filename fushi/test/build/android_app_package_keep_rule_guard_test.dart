@@ -222,6 +222,19 @@ void main() {
       'if (mihonChannelHandler == null)',
     );
     expect(disabled, contains('return '));
+    // 上面两处之外不许再有别的构造 / 注册：多一处不带 try 的构造、或在别的方法里不判空就
+    // attach，都会把同一个启动崩溃带回来。
+    final String code = maskComments(activity);
+    expect(
+      RegExp(r'\bnew\s+MihonChannelHandler\s*\(').allMatches(code),
+      hasLength(1),
+      reason: 'MihonChannelHandler 只许在 onCreate 那个 try 里构造',
+    );
+    expect(
+      RegExp(r'\bmihonChannelHandler\s*\.\s*attach\s*\(').allMatches(code),
+      hasLength(1),
+      reason: 'attach 只许在判过空的 mihonHandler 里调',
+    );
     expect(
       handler.indexOf('mihonChannelHandler.attach('),
       greaterThan(handler.indexOf(disabled) + disabled.length),

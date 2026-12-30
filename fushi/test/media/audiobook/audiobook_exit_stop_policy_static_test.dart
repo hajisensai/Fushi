@@ -2,6 +2,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 /// TODO-702 源码守卫：有声书「退出即停（默认）/ 后台续播（可选）」。
@@ -68,11 +69,26 @@ void main() {
             ) ==
             1,
       );
-      const String stop = 'appModel.audiobookHost.audiobookSession.stop()';
-      expect(countExpressions(dispose, stop), 1);
+      // 按「接收者末段是 audiobookSession 的 stop()」认，不按整条表达式逐字比：换个接收者
+      // 写法（`this.appModel…` / `host.audiobookSession`）的无条件 stop 同样要数到。
+      List<MethodInvocation> sessionStops(AstNode scope) => <MethodInvocation>[
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(scope))
+          if (call.methodName.name == 'stop' &&
+              switch (receiverOf(call)) {
+                SimpleIdentifier(:final String name) =>
+                  name == 'audiobookSession',
+                PrefixedIdentifier(:final SimpleIdentifier identifier) =>
+                  identifier.name == 'audiobookSession',
+                PropertyAccess(:final SimpleIdentifier propertyName) =>
+                  propertyName.name == 'audiobookSession',
+                _ => false,
+              })
+            call,
+      ];
+      expect(sessionStops(dispose), hasLength(1));
       expect(
-        countExpressions(guard.thenStatement, stop),
-        1,
+        sessionStops(guard.thenStatement),
+        hasLength(1),
         reason:
             'stop 必须在 !audiobookBackgroundPlay 门控内，'
             '不能无条件 stop（开启后台续播时应保留会话继续播）',

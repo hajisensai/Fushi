@@ -29,6 +29,7 @@
 
 import 'package:test/test.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 import '../helpers/source_corpus.dart';
@@ -86,8 +87,7 @@ void main() {
       for (final ArgumentList list in nodesOf<ArgumentList>(source.unit)) {
         final String? widget = switch (list.parent) {
           MethodInvocation call => call.methodName.name,
-          InstanceCreationExpression call =>
-            call.constructorName.type.name.lexeme,
+          InstanceCreationExpression call => constructedNameOf(call).type,
           _ => null,
         };
         if (widget == null || !_widgetNames.contains(widget)) continue;

@@ -153,7 +153,8 @@ String readerEngineMarkedSection(String name, String marker) {
   if (parts.length < 2) throw StateError('$name.js has no "$begin"');
   final String afterBegin = parts.sublist(1).join(begin);
   final List<String> tail = afterBegin.split(end);
-  if (tail.length < 2)
+  if (tail.length < 2) {
     throw StateError('$name.js has no "$end" after "$begin"');
+  }
   return '$begin${tail.first}$end';
 }

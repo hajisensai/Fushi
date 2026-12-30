@@ -2,8 +2,12 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
@@ -289,9 +293,14 @@ class Third extends StatelessWidget {
 const String _arbiterPath = 'lib/src/focus/native_surface_focus_arbiter.dart';
 
 /// 屏上原生表面的构造（Headless WebView 不在屏上、不抢焦点，不算）。
-final RegExp _surface = RegExp(
-  r'\b(?:InAppWebView|Video|AppKitView|UiKitView|AndroidView|PlatformViewLink)\(',
-);
+const Set<String> _surfaceNames = <String>{
+  'InAppWebView',
+  'Video',
+  'AppKitView',
+  'UiKitView',
+  'AndroidView',
+  'PlatformViewLink',
+};
 
 /// 必须持有 PageFocusOwnership 的原生表面页（防止有人把整套回收删掉还绿）。
 const Set<String> _requiredOwners = <String>{
@@ -422,17 +431,28 @@ const Map<String, String> _nonOwnerSurfaceHosts = <String, String>{
 class _Source {
   _Source(this.path, this.raw, {String? maskedCode})
     : code = maskedCode ?? maskCommentsAndStrings(raw) {
-    final RegExpMatch? partOf = _partOfDirective.firstMatch(raw);
-    library = partOf == null
+    String? partOfUri;
+    for (final Directive d in ast.directives) {
+      if (d is PartOfDirective) {
+        partOfUri = d.uri?.stringValue;
+        break;
+      }
+    }
+    library = partOfUri == null
         ? path
         : Uri.parse(
             '${path.substring(0, path.lastIndexOf('/'))}/',
-          ).resolve(partOf.group(1)!).toString();
+          ).resolve(partOfUri).toString();
   }
 
   final String path;
   final String raw;
   final String code;
+
+  late final CompilationUnit ast = parseString(
+    content: raw,
+    throwIfDiagnostics: false,
+  ).unit;
 
   /// 所属库的主文件（part 文件取 `part of` 指向的文件）。
   late final String library;
@@ -442,8 +462,6 @@ List<_Source> _libSources() => <_Source>[
   for (final SourceFile e in dartSourcesUnder('lib'))
     _Source(e.path, e.text, maskedCode: e.maskedCode),
 ];
-
-final RegExp _partOfDirective = RegExp(r"^part of '([^']+)';", multiLine: true);
 
 final RegExp _requestFocusWord = RegExp(r'\brequestFocus\b');
 
@@ -488,47 +506,61 @@ String _lineAt(String code, int offset) {
   return code.substring(start, end < 0 ? code.length : end).trim();
 }
 
-/// 一个顶层声明（类 / mixin / extension，或顶层函数 / 变量）。
+/// 一个顶层声明（类 / mixin / extension，或顶层函数 / 变量），按 AST 提取。
 class _Unit {
-  _Unit(this.source, this.name, this.header, this.body, {required this.isType});
+  _Unit({
+    required this.source,
+    required this.name,
+    required this.isType,
+    required this.namedConstructors,
+    required this.headerTypes,
+    required this.constructedTypes,
+    required this.qualifiedCalls,
+    required this.referencedIdentifiers,
+    required this.directSurface,
+  });
 
   final _Source source;
   final String name;
-
-  /// `extends / with / implements / on` 子句（只对类型有）。
-  final String header;
-  final String body;
   final bool isType;
+
+  /// 类型声明里的具名构造器名（静态方法不在此列）。
+  final Set<String> namedConstructors;
+
+  /// `extends / with / implements / on` 与泛型约束子句里的类型名。
+  final Set<String> headerTypes;
+
+  /// 声明体里直接构造的类型名（`Foo(...)` / `const Foo(...)` / `Foo.new`）。
+  final Set<String> constructedTypes;
+
+  /// 声明体里按 `<类名>.<成员名>(...)` 调用的对（用于匹配具名构造器）。
+  final Set<(String, String)> qualifiedCalls;
+
+  /// 声明体里引用的非成员位置标识符（用于匹配顶层函数 / 变量）。
+  final Set<String> referencedIdentifiers;
+
+  /// 声明体里直接构造的第一个原生表面名（如 `InAppWebView(`）；没有则为 null。
+  final String? directSurface;
 
   bool get isPrivate => name.startsWith('_');
 
-  /// 别处「用到」本声明的写法：类型只认构造（含声明过的命名构造、`.new` 撕下），
+  /// 本声明是否用到 [other]：类型只认构造（含具名构造与 `.new`）及超类型子句，
   /// 静态方法调用不算；顶层函数 / 变量认任何标识符引用。
-  late final RegExp use = isType
-      ? RegExp(
-          r'(?<![\w$.])' +
-              RegExp.escape(name) +
-              r'(?:\s*\.\s*(?:' +
-              <String>[
-                'new',
-                for (final RegExpMatch m in RegExp(
-                  r'^\s*(?:const\s+|factory\s+)*' +
-                      RegExp.escape(name) +
-                      r'\.(\w+)\s*\(',
-                  multiLine: true,
-                ).allMatches(body))
-                  m.group(1)!,
-              ].join('|') +
-              r'))?(?:\s*<[^()]*?>)?\s*\(|' +
-              r'(?<![\w$.])' +
-              RegExp.escape(name) +
-              r'\s*\.\s*new\b',
-        )
-      : RegExp(r'(?<![\w$.])' + RegExp.escape(name) + r'(?![\w$])');
-
-  late final RegExp typeRef = RegExp(
-    r'(?<![\w$.])' + RegExp.escape(name) + r'(?![\w$])',
-  );
+  bool uses(_Unit other) {
+    if (other.isType) {
+      if (headerTypes.contains(other.name) ||
+          constructedTypes.contains(other.name) ||
+          qualifiedCalls.contains((other.name, 'new'))) {
+        return true;
+      }
+      for (final String ctor in other.namedConstructors) {
+        if (qualifiedCalls.contains((other.name, ctor))) return true;
+      }
+      return false;
+    }
+    return referencedIdentifiers.contains(other.name) ||
+        headerTypes.contains(other.name);
+  }
 
   @override
   String toString() => name;
@@ -536,16 +568,6 @@ class _Unit {
 
 /// [path]（`/` 分隔）所在目录。
 String _dirOf(String path) => path.substring(0, path.lastIndexOf('/'));
-
-final RegExp _typeDecl = RegExp(
-  r'^(?:abstract\s+|final\s+|base\s+|sealed\s+|interface\s+)*'
-  r'(?:class|mixin|extension)\s+(\w+)([^{]*)\{',
-  multiLine: true,
-);
-final RegExp _topLevelStart = RegExp(r'^[A-Za-z_]');
-final RegExp _topLevelName = RegExp(
-  r'(\w+)\s*(?:<[^()=]*>)?\s*(?:\(|=(?![=>])|;)',
-);
 
 class _Model {
   _Model(this.sources, {this.registeredModuleDirs = const <String>{}})
@@ -590,56 +612,233 @@ class _Model {
     for (final _Source s in sources) ..._unitsOf(s),
   ];
 
+  static _Unit _buildUnit({
+    required _Source source,
+    required String name,
+    required bool isType,
+    required AstNode bodyNode,
+    List<AstNode> headerNodes = const <AstNode>[],
+    Set<String> namedConstructors = const <String>{},
+  }) {
+    final Set<String> headerTypes = <String>{};
+    for (final AstNode clause in headerNodes) {
+      for (final NamedType t in nodesOf<NamedType>(clause)) {
+        if (t.thisOrAncestorOfType<Comment>() != null) continue;
+        headerTypes.add(t.name.lexeme);
+      }
+    }
+    final Set<String> constructedTypes = <String>{};
+    final Set<(String, String)> qualifiedCalls = <(String, String)>{};
+    final Set<String> referencedIdentifiers = <String>{};
+    String? directSurface;
+
+    for (final MethodInvocation call in nodesOf<MethodInvocation>(bodyNode)) {
+      if (call.thisOrAncestorOfType<Comment>() != null) continue;
+      final String methodName = call.methodName.name;
+      // 带 import 前缀的构造（`mkv.Video(...)`）未解析时是带接收者的调用，同样算。
+      if (directSurface == null && _surfaceNames.contains(methodName)) {
+        directSurface = '$methodName(';
+      }
+      if (isBareCall(call)) {
+        constructedTypes.add(methodName);
+      } else if (receiverOf(call) case SimpleIdentifier(
+        name: final String cls,
+      )) {
+        qualifiedCalls.add((cls, methodName));
+        if (directSurface == null &&
+            methodName == 'new' &&
+            _surfaceNames.contains(cls)) {
+          directSurface = '$cls(';
+        }
+      }
+    }
+
+    for (final InstanceCreationExpression call
+        in nodesOf<InstanceCreationExpression>(bodyNode)) {
+      if (call.thisOrAncestorOfType<Comment>() != null) continue;
+      final (type: String typeName, constructor: String? ctorName) =
+          constructedNameOf(call);
+      if (ctorName == null || ctorName == 'new') {
+        constructedTypes.add(typeName);
+        if (directSurface == null && _surfaceNames.contains(typeName)) {
+          directSurface = '$typeName(';
+        }
+      } else {
+        qualifiedCalls.add((typeName, ctorName));
+      }
+    }
+
+    for (final PrefixedIdentifier p in nodesOf<PrefixedIdentifier>(bodyNode)) {
+      if (p.thisOrAncestorOfType<Comment>() != null) continue;
+      if (p.identifier.name == 'new') {
+        constructedTypes.add(p.prefix.name);
+      }
+    }
+
+    for (final PropertyAccess p in nodesOf<PropertyAccess>(bodyNode)) {
+      if (p.thisOrAncestorOfType<Comment>() != null) continue;
+      if (p.propertyName.name == 'new') {
+        if (receiverOf(p) case SimpleIdentifier(name: final String cls)) {
+          constructedTypes.add(cls);
+        }
+      }
+    }
+
+    for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(bodyNode)) {
+      if (id.thisOrAncestorOfType<Comment>() != null) continue;
+      final AstNode? parent = id.parent;
+      final bool isMemberAccess =
+          (parent is PropertyAccess && identical(parent.propertyName, id)) ||
+          (parent is PrefixedIdentifier && identical(parent.identifier, id)) ||
+          (parent is MethodInvocation &&
+              identical(parent.methodName, id) &&
+              !isBareCall(parent));
+      if (!isMemberAccess) {
+        referencedIdentifiers.add(id.name);
+      }
+    }
+
+    return _Unit(
+      source: source,
+      name: name,
+      isType: isType,
+      namedConstructors: namedConstructors,
+      headerTypes: headerTypes,
+      constructedTypes: constructedTypes,
+      qualifiedCalls: qualifiedCalls,
+      referencedIdentifiers: referencedIdentifiers,
+      directSurface: directSurface,
+    );
+  }
+
   static List<_Unit> _unitsOf(_Source s) {
-    final String c = s.code;
     final List<_Unit> out = <_Unit>[];
-    void topLevel(String segment) {
-      final StringBuffer body = StringBuffer();
-      String? name;
-      void flush() {
-        if (name != null) {
-          out.add(_Unit(s, name!, '', body.toString(), isType: false));
-        }
-        body.clear();
-        name = null;
-      }
-
-      for (final String line in segment.split('\n')) {
-        if (_topLevelStart.hasMatch(line) &&
-            !RegExp(r'^(?:import|export|part|library)\b').hasMatch(line)) {
-          flush();
-          name = _topLevelName.firstMatch(line)?.group(1);
-        }
-        body.writeln(line);
-      }
-      flush();
-    }
-
-    int last = 0;
-    for (final RegExpMatch m in _typeDecl.allMatches(c)) {
-      if (m.start < last) continue;
-      int depth = 0;
-      int i = m.end - 1;
-      for (; i < c.length; i++) {
-        if (c[i] == '{') {
-          depth++;
-        } else if (c[i] == '}' && --depth == 0) {
+    for (final CompilationUnitMember decl in s.ast.declarations) {
+      switch (decl) {
+        case ClassDeclaration():
+          final Set<String> namedCtors = <String>{
+            if (decl.namePart case PrimaryConstructorDeclaration(
+              constructorName: final PrimaryConstructorName primary,
+            ))
+              primary.name.lexeme,
+            for (final ClassMember m in decl.body.members)
+              if (m is ConstructorDeclaration && m.name != null) m.name!.lexeme,
+          };
+          out.add(
+            _buildUnit(
+              source: s,
+              name: decl.namePart.typeName.lexeme,
+              isType: true,
+              bodyNode: decl.body,
+              headerNodes: <AstNode>[
+                ?decl.namePart.typeParameters,
+                ?decl.extendsClause,
+                ?decl.withClause,
+                ?decl.implementsClause,
+              ],
+              namedConstructors: namedCtors,
+            ),
+          );
+        case MixinDeclaration():
+          out.add(
+            _buildUnit(
+              source: s,
+              name: decl.name.lexeme,
+              isType: true,
+              bodyNode: decl.body,
+              headerNodes: <AstNode>[
+                ?decl.typeParameters,
+                ?decl.onClause,
+                ?decl.implementsClause,
+              ],
+            ),
+          );
+        case ExtensionDeclaration():
+          out.add(
+            _buildUnit(
+              source: s,
+              name: decl.name?.lexeme ?? '_extension_${decl.offset}',
+              isType: true,
+              bodyNode: decl.body,
+              headerNodes: <AstNode>[?decl.typeParameters, ?decl.onClause],
+            ),
+          );
+        case ExtensionTypeDeclaration():
+          out.add(
+            _buildUnit(
+              source: s,
+              name: decl.namePart.typeName.lexeme,
+              isType: true,
+              bodyNode: decl.body,
+              headerNodes: <AstNode>[
+                ?decl.namePart.typeParameters,
+                ?decl.implementsClause,
+              ],
+              namedConstructors: <String>{
+                for (final ClassMember m in decl.body.members)
+                  if (m is ConstructorDeclaration && m.name != null)
+                    m.name!.lexeme,
+              },
+            ),
+          );
+        case ClassTypeAlias():
+          out.add(
+            _buildUnit(
+              source: s,
+              name: decl.name.lexeme,
+              isType: true,
+              bodyNode: decl.withClause,
+              headerNodes: <AstNode>[
+                ?decl.typeParameters,
+                decl.superclass,
+                decl.withClause,
+                ?decl.implementsClause,
+              ],
+            ),
+          );
+        case EnumDeclaration():
+          final Set<String> namedCtors = <String>{
+            for (final ClassMember m in decl.body.members)
+              if (m is ConstructorDeclaration && m.name != null) m.name!.lexeme,
+          };
+          out.add(
+            _buildUnit(
+              source: s,
+              name: decl.namePart.typeName.lexeme,
+              isType: true,
+              bodyNode: decl.body,
+              headerNodes: <AstNode>[
+                ?decl.namePart.typeParameters,
+                ?decl.withClause,
+                ?decl.implementsClause,
+              ],
+              namedConstructors: namedCtors,
+            ),
+          );
+        case FunctionDeclaration():
+          out.add(
+            _buildUnit(
+              source: s,
+              name: decl.name.lexeme,
+              isType: false,
+              bodyNode: decl.functionExpression,
+            ),
+          );
+        case TopLevelVariableDeclaration():
+          for (final VariableDeclaration v in decl.variables.variables) {
+            out.add(
+              _buildUnit(
+                source: s,
+                name: v.name.lexeme,
+                isType: false,
+                bodyNode: v,
+              ),
+            );
+          }
+        default:
           break;
-        }
       }
-      topLevel(c.substring(last, m.start));
-      out.add(
-        _Unit(
-          s,
-          m.group(1)!,
-          m.group(2)!,
-          c.substring(m.end, i < c.length ? i : c.length),
-          isType: true,
-        ),
-      );
-      last = i + 1;
     }
-    if (last < c.length) topLevel(c.substring(last));
     return out;
   }
 
@@ -655,8 +854,7 @@ class _Model {
   }) {
     final Map<_Unit, String> chain = <_Unit, String>{
       for (final _Unit u in units)
-        if (_surface.hasMatch(u.body))
-          u: '$u <- ${_surface.firstMatch(u.body)!.group(0)}',
+        if (u.directSurface != null) u: '$u <- ${u.directSurface}',
     };
     bool changed = true;
     while (changed) {
@@ -672,7 +870,7 @@ class _Model {
                   !components.contains(v.source.library))) {
             continue;
           }
-          if (v.use.hasMatch(u.body) || v.typeRef.hasMatch(u.header)) {
+          if (u.uses(v)) {
             chain[u] = '$u <- ${e.value}';
             changed = true;
             break;

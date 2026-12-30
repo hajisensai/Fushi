@@ -2,13 +2,41 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
+import 'package:path/path.dart' as p;
 
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_corpus.dart';
-import '../../helpers/source_mask.dart';
+import '../../helpers/source_corpus_ast.dart';
+
+/// 类型声明 / 顶层里抽出的成员条目（字段按每个声明的变量展开）。
+class _MemberEntry {
+  const _MemberEntry({
+    required this.name,
+    required this.node,
+    required this.memberNode,
+    required this.declaredType,
+    required this.isField,
+    required this.hasInitializer,
+  });
+
+  final String name;
+
+  /// 成员的声明本体：字段为对应的 [VariableDeclaration]，方法 / 构造器为成员本身。
+  final AstNode node;
+
+  /// 外层声明（检查完整声明文本如字段类型时用）。
+  final AstNode memberNode;
+
+  /// 字段的声明类型或方法的返回类型。
+  final TypeAnnotation? declaredType;
+  final bool isField;
+  final bool hasInitializer;
+}
 
 /// 在线源宿主（Mihon / LNReader / 以后的宿主）的扩展管理只有一套：仓库 / 目录 /
 /// 安装 / 更新 / 已装源列表的机制在 `lib/src/media/online/host/`，宿主只实现
@@ -34,27 +62,258 @@ void main() {
   };
 
   /// [source]（位于仓库相对路径 [path]）里每条 import / export 指令的目标库
-  /// （以 `lib/` 为根）。按指令的 URI 判，不看行尾：`show` / `hide` / `as` 与
-  /// 相对路径都算（复审：旧正则要求 `.dart';` 紧跟路径，带 show 的 import 漏判）。
+  /// （以 `lib/` 为根）。按语法树解析指令的 URI，不看行尾：`show` / `hide` / `as`
+  /// 与相对路径都算（复审：旧正则要求 `.dart';` 紧跟路径，带 show 的 import 漏判）。
   Set<String> importedLibraries(String path, String source) {
     final String dir = p.posix.dirname(path);
-    return <String>{
-      for (final Match m in RegExp(
-        r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''',
-        multiLine: true,
-      ).allMatches(source))
-        if (m.group(1)!.startsWith('package:fushi/'))
-          m.group(1)!.substring('package:fushi/'.length)
-        else if (!m.group(1)!.contains(':'))
+    final CompilationUnit unit = parseString(
+      content: source,
+      throwIfDiagnostics: false,
+    ).unit;
+    final Set<String> out = <String>{};
+    for (final Directive d in unit.directives) {
+      if (d is! NamespaceDirective) continue;
+      final String? uri = d.uri.stringValue;
+      if (uri == null) continue;
+      if (uri.startsWith('package:fushi/')) {
+        out.add(uri.substring('package:fushi/'.length));
+      } else if (!uri.contains(':')) {
+        out.add(
           p.posix.relative(
-            p.posix.normalize(p.posix.join(dir, m.group(1)!)),
+            p.posix.normalize(p.posix.join(dir, uri)),
             from: 'lib',
           ),
-    };
+        );
+      }
+    }
+    return out;
   }
 
   bool importsConcreteHost(String path, String source) =>
       importedLibraries(path, source).any(concreteHostLibraries.contains);
+
+  /// [cls] 是否实现了 `DirectInstallSourceHost<...>` 或
+  /// `VerifiedInstallSourceHost<...>` 契约。
+  bool implementsSourceHost(ClassDeclaration cls) {
+    final ImplementsClause? clause = cls.implementsClause;
+    if (clause == null) return false;
+    for (final NamedType t in clause.interfaces) {
+      final String name = t.name.lexeme;
+      if ((name == 'DirectInstallSourceHost' ||
+              name == 'VerifiedInstallSourceHost') &&
+          t.typeArguments != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// [unit] 里实现了宿主契约的类名。
+  Set<String> hostClassNames(CompilationUnit unit) => <String>{
+    for (final CompilationUnitMember m in unit.declarations)
+      if (m is ClassDeclaration && implementsSourceHost(m))
+        m.namePart.typeName.lexeme,
+  };
+
+  _MemberEntry variableEntry(
+    VariableDeclaration v,
+    AstNode declaration,
+    TypeAnnotation? type,
+  ) => _MemberEntry(
+    name: v.name.lexeme,
+    node: v,
+    memberNode: declaration,
+    declaredType: type,
+    isField: true,
+    hasInitializer: v.initializer != null,
+  );
+
+  /// 类型 [typeName] 的成员列表（字段按变量展开）。
+  List<_MemberEntry> memberEntries(
+    Iterable<ClassMember> members,
+    String typeName,
+  ) {
+    final List<_MemberEntry> out = <_MemberEntry>[];
+    for (final ClassMember member in members) {
+      switch (member) {
+        case FieldDeclaration():
+          for (final VariableDeclaration v in member.fields.variables) {
+            out.add(variableEntry(v, member, member.fields.type));
+          }
+        case MethodDeclaration():
+          out.add(
+            _MemberEntry(
+              name: member.name.lexeme,
+              node: member,
+              memberNode: member,
+              declaredType: member.returnType,
+              isField: false,
+              hasInitializer: false,
+            ),
+          );
+        case ConstructorDeclaration():
+          out.add(
+            _MemberEntry(
+              name: member.name?.lexeme ?? typeName,
+              node: member,
+              memberNode: member,
+              declaredType: null,
+              isField: false,
+              hasInitializer: false,
+            ),
+          );
+        case PrimaryConstructorBody():
+          break;
+      }
+    }
+    return out;
+  }
+
+  List<_MemberEntry> membersOfClass(ClassDeclaration cls) =>
+      memberEntries(cls.body.members, cls.namePart.typeName.lexeme);
+
+  /// 顶层声明 [decl] 的条目：各种类型取成员，顶层函数 / 变量自成一条——同文件的
+  /// extension / mixin / 顶层函数同样够得着私有槽位，不能只看 class。
+  List<_MemberEntry> entriesOf(CompilationUnitMember decl) => switch (decl) {
+    ClassDeclaration() => membersOfClass(decl),
+    MixinDeclaration() => memberEntries(decl.body.members, decl.name.lexeme),
+    EnumDeclaration() => memberEntries(
+      decl.body.members,
+      decl.namePart.typeName.lexeme,
+    ),
+    ExtensionDeclaration() => memberEntries(
+      decl.body.members,
+      decl.name?.lexeme ?? 'extension',
+    ),
+    ExtensionTypeDeclaration() => memberEntries(
+      decl.body.members,
+      decl.namePart.typeName.lexeme,
+    ),
+    FunctionDeclaration() => <_MemberEntry>[
+      _MemberEntry(
+        name: decl.name.lexeme,
+        node: decl,
+        memberNode: decl,
+        declaredType: decl.returnType,
+        isField: false,
+        hasInitializer: false,
+      ),
+    ],
+    TopLevelVariableDeclaration() => <_MemberEntry>[
+      for (final VariableDeclaration v in decl.variables.variables)
+        variableEntry(v, decl, decl.variables.type),
+    ],
+    _ => const <_MemberEntry>[],
+  };
+
+  /// 解析源码里的成员；若 [source] 本身只是类体片段（守卫自测），包进合成类再解析。
+  (CompilationUnit, List<_MemberEntry>) parseHostMembers(String source) {
+    CompilationUnit unit = parseString(
+      content: source,
+      throwIfDiagnostics: false,
+    ).unit;
+    if (!unit.declarations.any(
+      (CompilationUnitMember m) => m is ClassDeclaration,
+    )) {
+      unit = parseString(
+        content: 'class _HostSnippet {\n$source\n}',
+        throwIfDiagnostics: false,
+      ).unit;
+    }
+    return (
+      unit,
+      <_MemberEntry>[
+        for (final CompilationUnitMember decl in unit.declarations)
+          ...entriesOf(decl),
+      ],
+    );
+  }
+
+  bool isNamedType(TypeAnnotation? type, String name) =>
+      type is NamedType && type.name.lexeme == name;
+
+  /// [unit] 里把 [hosts] 中的宿主装进裸 `OwnedSlot<Host>` 的宿主名。按类型实参表取，
+  /// 类型标注与构造调用（`OwnedSlot<Host>(…)` 在未解析语法树里是方法调用，不是
+  /// [NamedType]）都算。
+  Set<String> bareOwnedSlotHosts(CompilationUnit unit, Set<String> hosts) {
+    final Set<String> found = <String>{};
+    for (final TypeArgumentList list in nodesOf<TypeArgumentList>(unit)) {
+      if (list.thisOrAncestorOfType<Comment>() != null) continue;
+      if (list.leftBracket.previous?.lexeme != 'OwnedSlot') continue;
+      final TypeAnnotation? first = list.arguments.firstOrNull;
+      if (first is NamedType && hosts.contains(first.name.lexeme)) {
+        found.add(first.name.lexeme);
+      }
+    }
+    return found;
+  }
+
+  /// [id] 是对本类成员的裸引用或 `this.x` 引用（排除 `other.x`）。
+  bool isOwnMemberRef(SimpleIdentifier id) {
+    final AstNode? parent = id.parent;
+    if (parent is PrefixedIdentifier && identical(parent.identifier, id)) {
+      return false;
+    }
+    if (parent is PropertyAccess && identical(parent.propertyName, id)) {
+      return receiverOf(parent) is ThisExpression;
+    }
+    if (parent is MethodInvocation && identical(parent.methodName, id)) {
+      final Expression? recv = receiverOf(parent);
+      return recv == null || recv is ThisExpression;
+    }
+    return true;
+  }
+
+  /// [node] 里直接引用到的本类成员名集合（不含 [selfName]）。
+  Set<String> memberIdentifiersIn(
+    AstNode node,
+    String selfName,
+    Set<String> knownMembers,
+  ) {
+    final Set<String> out = <String>{};
+    for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(node)) {
+      if (id.thisOrAncestorOfType<Comment>() != null) continue;
+      if (id.name == selfName || !knownMembers.contains(id.name)) continue;
+      if (isOwnMemberRef(id)) out.add(id.name);
+    }
+    return out;
+  }
+
+  /// 槽位表达式 [expr] 是否只访问了 [allowed] 中的后台只读 / 登记成员。级联
+  /// （`_slot..isBuilt`）的值是槽位本身，等于把整个槽位传出去，不算。
+  bool isAllowedSlotAccess(Expression expr, Set<String> allowed) {
+    final AstNode? parent = expr.parent;
+    if (parent is PrefixedIdentifier && identical(parent.prefix, expr)) {
+      return allowed.contains(parent.identifier.name);
+    }
+    if (parent is PropertyAccess &&
+        !parent.isCascaded &&
+        identical(receiverOf(parent), expr)) {
+      return allowed.contains(parent.propertyName.name);
+    }
+    if (parent is MethodInvocation &&
+        !parent.isCascaded &&
+        identical(receiverOf(parent), expr)) {
+      return allowed.contains(parent.methodName.name);
+    }
+    return false;
+  }
+
+  String? literalStringValue(Expression expr) => switch (expr) {
+    SimpleStringLiteral() => expr.value,
+    AdjacentStrings() => expr.stringValue,
+    _ => null,
+  };
+
+  /// 字符串 [literal] 开头那段字面文本（插值串取第一个插值之前的部分）。
+  String leadingText(StringLiteral literal) => switch (literal) {
+    SimpleStringLiteral() => literal.value,
+    AdjacentStrings() => leadingText(literal.strings.first),
+    StringInterpolation() => switch (literal.elements.first) {
+      final InterpolationString head => head.value,
+      _ => '',
+    },
+  };
 
   test('守卫自测：带 show / as / hide 与相对路径的 import 都判红', () {
     const String at = 'lib/src/media/online/host/x_section.dart';
@@ -86,7 +345,8 @@ void main() {
         Directory('lib/src/pages'),
       ])
         for (final File file in dartFiles(dir))
-          if (RegExp(r'_(page|section)\.dart$').hasMatch(file.path) &&
+          if ((file.path.endsWith('_page.dart') ||
+                  file.path.endsWith('_section.dart')) &&
               importsConcreteHost(rel(file), file.readAsStringSync()))
             rel(file),
     ];
@@ -135,24 +395,56 @@ void main() {
     ];
     expect(missing, isEmpty, reason: '扩展更新域没接宿主就不会有更新提醒');
 
-    // 反向：实现了宿主契约的类都在登记表里有对应的域（按 updateFeedKind 取）。
-    final RegExp feedKind = RegExp(r'UpdateFeedKind\.(\w+Extension)\b');
+    // 反向：实现了宿主契约的类都在登记表里有对应的域（按 updateFeedKind 语法树取）。
     for (final SourceFile file in libSources()) {
-      final String text = file.text;
-      if (!RegExp(
-        r'implements\s+(DirectInstall|VerifiedInstall)SourceHost<',
-      ).hasMatch(text)) {
+      if (!file.masked.contains('DirectInstallSourceHost') &&
+          !file.masked.contains('VerifiedInstallSourceHost')) {
         continue;
       }
-      final int getter = text.indexOf('UpdateFeedKind get updateFeedKind');
-      expect(getter, isNot(-1), reason: '${file.path} 没有 updateFeedKind');
-      final String tail = text.substring(getter, getter + 400);
-      for (final Match match in feedKind.allMatches(tail)) {
+      final CompilationUnit unit = file.unit;
+      for (final CompilationUnitMember decl in unit.declarations) {
+        if (decl is! ClassDeclaration || !implementsSourceHost(decl)) continue;
+        MethodDeclaration? getter;
+        for (final ClassMember member in decl.body.members) {
+          if (member is MethodDeclaration &&
+              member.isGetter &&
+              member.name.lexeme == 'updateFeedKind') {
+            getter = member;
+            break;
+          }
+        }
+        expect(getter, isNotNull, reason: '${file.path} 没有 updateFeedKind');
+        final Set<String> kinds = <String>{};
+        for (final PrefixedIdentifier id in nodesOf<PrefixedIdentifier>(
+          getter!.body,
+        )) {
+          if (id.thisOrAncestorOfType<Comment>() != null) continue;
+          if (id.prefix.name == 'UpdateFeedKind' &&
+              id.identifier.name.endsWith('Extension')) {
+            kinds.add(id.identifier.name);
+          }
+        }
+        for (final PropertyAccess pa in nodesOf<PropertyAccess>(getter.body)) {
+          if (pa.thisOrAncestorOfType<Comment>() != null) continue;
+          final Expression? recv = receiverOf(pa);
+          if (recv is SimpleIdentifier &&
+              recv.name == 'UpdateFeedKind' &&
+              pa.propertyName.name.endsWith('Extension')) {
+            kinds.add(pa.propertyName.name);
+          }
+        }
         expect(
-          registry.contains('UpdateFeedKind.${match.group(1)}:'),
-          isTrue,
-          reason: '${file.path} 的 ${match.group(1)} 没登记进宿主登记表',
+          kinds,
+          isNotEmpty,
+          reason: '${file.path} 的 updateFeedKind 没有返回扩展更新域',
         );
+        for (final String kindName in kinds) {
+          expect(
+            registry.contains('UpdateFeedKind.$kindName:'),
+            isTrue,
+            reason: '${file.path} 的 $kindName 没登记进宿主登记表',
+          );
+        }
       }
     }
   });
@@ -165,58 +457,6 @@ void main() {
   // 复审都实测加一个调它的用户侧入口、守卫照绿。现在 AppModel 里没有这种成员：
   // 用户侧只有 `OnlineHostSlot.obtain()`（取即标在用），后台检查的取法由槽位产出
   // 的登记行私有持有；剩下的不标在用的 API 只许出现在白名单成员里，按成员判。
-
-  /// 注释（`//`、`///`、`/* */`）换成等长空白，只看代码；字符串里的 `//` 不受影响。
-  String stripComments(String source) => maskComments(source);
-
-  /// [source] 里实现了宿主契约的类名。
-  Set<String> hostClassNames(String source) => <String>{
-    for (final Match m in RegExp(
-      r'class\s+(\w+)[^{]*\bimplements\s+(?:DirectInstall|VerifiedInstall)SourceHost<',
-    ).allMatches(source))
-      m.group(1)!,
-  };
-
-  /// 从 [from]（一个 `{` 的位置）起配平花括号，返回闭合 `}` 之后的位置。
-  int closeBrace(String source, int from) {
-    int depth = 0;
-    for (int i = from; i < source.length; i++) {
-      final String c = source[i];
-      if (c == '{') depth++;
-      if (c == '}' && --depth == 0) return i + 1;
-    }
-    return source.length;
-  }
-
-  /// 类体里的成员：两格缩进、不以空白 / `}` / `)` / `]` / `@` 开头的行是成员
-  /// 声明的起点，到下一个起点为止是这个成员。返回 (名字, 起, 止)。
-  List<(String, int, int)> members(String source) {
-    final List<Match> decls = RegExp(
-      r'^  (?![ }\)\]@])[^\n]*',
-      multiLine: true,
-    ).allMatches(source).toList();
-    String nameOf(String line) {
-      if (RegExp(
-        r'^\s*(?:static\s+)?(?:late\s+)?(?:final|const|var)\b',
-      ).hasMatch(line)) {
-        return RegExp(r'(\w+)\s*(?:=|;)').firstMatch(line)?.group(1) ?? line;
-      }
-      return (RegExp(r'\bget\s+(\w+)').firstMatch(line) ??
-                  RegExp(r'(\w+)\s*(?:<[^>()]*>)?\s*\(').firstMatch(line) ??
-                  RegExp(r'(\w+)\s*(?:=>|=|;)').firstMatch(line))
-              ?.group(1) ??
-          line;
-    }
-
-    return <(String, int, int)>[
-      for (int i = 0; i < decls.length; i++)
-        (
-          nameOf(decls[i].group(0)!),
-          decls[i].start,
-          i + 1 < decls.length ? decls[i + 1].start : source.length,
-        ),
-    ];
-  }
 
   /// 不标在用的取法 → 只许出现在哪些 OnlineSourcesHost 成员里。
   const Map<String, Set<String>> unmarkedAccess = <String, Set<String>>{
@@ -241,29 +481,65 @@ void main() {
   ///   起来就是在用扩展取页，此时自动更新重启运行时会打断下载。
   const Set<String> realUseBoundaries = <String>{'mangaDownloadService'};
 
-  /// 违规项。[source] 是去掉注释的 OnlineSourcesHost，[hosts] 是宿主类名。
+  /// 后台闭包里允许从槽位读取的成员（不标在用）。
+  const Set<String> backgroundSlotMembers = <String>{
+    'peekUnmarked',
+    'isBuilt',
+    'updateCheckRegistration',
+    'runtime',
+  };
+
+  /// 违规项。[source] 是 OnlineSourcesHost 源码（语法树自动忽略注释），[hosts] 是宿主类名。
   List<String> hostAccessOffenders(String source, Set<String> hosts) {
+    final (CompilationUnit unit, List<_MemberEntry> all) = parseHostMembers(
+      source,
+    );
     final List<String> offenders = <String>[
-      for (final String host in hosts)
-        if (RegExp('\\bOwnedSlot<$host>').hasMatch(source))
-          '$host 装在裸 OwnedSlot 里（必须用 OnlineHostSlot，取宿主才带在用登记）',
+      for (final String host in bareOwnedSlotHosts(unit, hosts))
+        '$host 装在裸 OwnedSlot 里（必须用 OnlineHostSlot，取宿主才带在用登记）',
     ];
-    final List<(String, int, int)> all = members(source);
-    String? memberAt(int offset) {
-      for (final (String name, int start, int end) in all) {
-        if (offset >= start && offset < end) return name;
+
+    void checkUnmarked(String owner, String token) {
+      final Set<String>? allowed = unmarkedAccess[token];
+      if (allowed == null || !allowed.contains(owner)) {
+        offenders.add('$owner 用了不标在用的 $token');
       }
-      return null;
     }
 
-    for (final MapEntry<String, Set<String>> rule in unmarkedAccess.entries) {
-      int at = source.indexOf(rule.key);
-      while (at != -1) {
-        final String? owner = memberAt(at);
-        if (owner == null || !rule.value.contains(owner)) {
-          offenders.add('${owner ?? '?'} 用了不标在用的 ${rule.key}');
+    for (final _MemberEntry m in all) {
+      for (final PrefixedIdentifier id in nodesOf<PrefixedIdentifier>(m.node)) {
+        if (id.thisOrAncestorOfType<Comment>() != null) continue;
+        final String prop = id.identifier.name;
+        if (prop == 'peekUnmarked') {
+          checkUnmarked(m.name, '.peekUnmarked');
+        } else if (prop == 'updateCheckRegistration') {
+          checkUnmarked(m.name, '.updateCheckRegistration(');
+        } else if (prop == 'obtainForUpdateCheck') {
+          checkUnmarked(m.name, '.obtainForUpdateCheck(');
         }
-        at = source.indexOf(rule.key, at + 1);
+      }
+      for (final PropertyAccess pa in nodesOf<PropertyAccess>(m.node)) {
+        if (pa.thisOrAncestorOfType<Comment>() != null) continue;
+        final String prop = pa.propertyName.name;
+        if (prop == 'peekUnmarked') {
+          checkUnmarked(m.name, '.peekUnmarked');
+        } else if (prop == 'updateCheckRegistration') {
+          checkUnmarked(m.name, '.updateCheckRegistration(');
+        } else if (prop == 'obtainForUpdateCheck') {
+          checkUnmarked(m.name, '.obtainForUpdateCheck(');
+        }
+      }
+      for (final MethodInvocation call in nodesOf<MethodInvocation>(m.node)) {
+        if (call.thisOrAncestorOfType<Comment>() != null) continue;
+        if (receiverOf(call) == null) continue;
+        final String method = call.methodName.name;
+        if (method == 'peekUnmarked') {
+          checkUnmarked(m.name, '.peekUnmarked');
+        } else if (method == 'updateCheckRegistration') {
+          checkUnmarked(m.name, '.updateCheckRegistration(');
+        } else if (method == 'obtainForUpdateCheck') {
+          checkUnmarked(m.name, '.obtainForUpdateCheck(');
+        }
       }
     }
 
@@ -273,42 +549,45 @@ void main() {
     // `_mihonManagerSlotFor(...).obtain()` 让本守卫全绿）。所以构造与返回槽位都
     // 只许出现在槽位字段的声明里。
     final Set<String> slots = <String>{
-      for (final Match m in RegExp(
-        r'OnlineHostSlot<\w+>\s+(\w+)\s*=',
-      ).allMatches(source))
-        m.group(1)!,
+      for (final _MemberEntry m in all)
+        if (m.isField &&
+            m.hasInitializer &&
+            isNamedType(m.declaredType, 'OnlineHostSlot'))
+          m.name,
     };
-    final RegExp slotConstruction = RegExp(
-      r'\bOnlineHostSlot\s*(?:<[\w\s,<>?]*>)?\s*\(',
-    );
-    final RegExp slotReturning = RegExp(
-      r'^\s*(?:static\s+)?OnlineHostSlot\s*<[\w\s,<>?]*>\??\s+(?:get\s+)?\w+\s*[({=]',
-    );
-    for (final (String name, int start, int end) in all) {
-      if (slots.contains(name)) continue;
-      final String body = source.substring(start, end);
-      if (slotConstruction.hasMatch(body) || slotReturning.hasMatch(body)) {
-        offenders.add('$name 在槽位字段之外构造 / 返回 OnlineHostSlot（槽位工厂）');
+    for (final _MemberEntry m in all) {
+      if (slots.contains(m.name)) continue;
+      final bool constructsSlot = callsNamed(
+        m.node,
+        'OnlineHostSlot',
+      ).isNotEmpty;
+      final bool returnsSlot = isNamedType(m.declaredType, 'OnlineHostSlot');
+      if (constructsSlot || returnsSlot) {
+        offenders.add('${m.name} 在槽位字段之外构造 / 返回 OnlineHostSlot（槽位工厂）');
       }
     }
 
     // 建宿主的成员（函数体里构造宿主类）只许交给槽位字段：在槽位字段的初始化
     // 之外引用它，就是绕过槽位另建一份、不标在用的宿主。
     final Set<String> creators = <String>{
-      for (final (String name, int start, int end) in all)
-        if (hosts.any(
-              (String host) =>
-                  RegExp('\\b$host\\(').hasMatch(source.substring(start, end)),
-            ) ||
-            source.substring(start, end).contains('.createHost('))
-          name,
+      for (final _MemberEntry m in all)
+        if (hosts.any((String host) => callsNamed(m.node, host).isNotEmpty) ||
+            nodesOf<MethodInvocation>(m.node).any(
+              (MethodInvocation call) =>
+                  call.methodName.name == 'createHost' &&
+                  receiverOf(call) != null,
+            ))
+          m.name,
     };
-    for (final (String name, int start, int end) in all) {
-      final String body = source.substring(start, end);
-      if (creators.contains(name) || slots.contains(name)) continue;
+    for (final _MemberEntry m in all) {
+      if (creators.contains(m.name) || slots.contains(m.name)) continue;
+      final Set<String> refs = <String>{
+        for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(m.node))
+          if (id.thisOrAncestorOfType<Comment>() == null) id.name,
+      };
       for (final String creator in creators) {
-        if (RegExp('\\b$creator\\b').hasMatch(body)) {
-          offenders.add('$name 绕过槽位直接用 $creator 建宿主');
+        if (refs.contains(creator)) {
+          offenders.add('${m.name} 绕过槽位直接用 $creator 建宿主');
         }
       }
     }
@@ -316,39 +595,27 @@ void main() {
     // 后台检查（登记表与整张探针表）不得直接或间接经用户侧入口取宿主：那会把
     // 后台检查自己判成「在用」，扩展自动更新被它自己推迟。按 AppModel 成员算
     // 引用的传递闭包（第 4 轮复审：只看一层时，套一层私有辅助函数就绕过去了；
-    // 探针表里的闭包经用户侧入口取宿主也没人查）。
-    // 字符串字面量只留插值表达式：槽位的 `label: 'mihonManager'` 不是引用。
-    String codeOnly(String body) => body.replaceAllMapped(
-      RegExp(r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*["]"""),
-      (Match literal) => <String>[
-        for (final Match m in RegExp(
-          r'\$\{([^}]*)\}|\$(\w+)',
-        ).allMatches(literal.group(0)!))
-          m.group(1) ?? m.group(2)!,
-      ].join(' '),
-    );
-    final Map<String, List<String>> bodies = <String, List<String>>{};
-    for (final (String name, int start, int end) in all) {
-      (bodies[name] ??= <String>[]).add(codeOnly(source.substring(start, end)));
+    // 探针表里的闭包经用户侧入口取宿主也没人查）。语法树里普通字符串字面量
+    // （如 `label: 'mihonManager'`）没有标识符子节点，字符串插值里的表达式照常
+    // 是语法树节点。
+    final Map<String, List<AstNode>> memberNodes = <String, List<AstNode>>{};
+    for (final _MemberEntry m in all) {
+      (memberNodes[m.name] ??= <AstNode>[]).add(m.node);
     }
     for (final String root in backgroundRoots) {
-      if (!bodies.containsKey(root)) offenders.add('后台检查的根成员 $root 不见了');
+      if (!memberNodes.containsKey(root)) {
+        offenders.add('后台检查的根成员 $root 不见了');
+      }
     }
-    // 成员体里引用到的 AppModel 成员。`x.foo` 的 foo 属于别的对象，不算；
-    // `this.foo` 算。
-    final RegExp identifier = RegExp(r'(?<![\w$])(this\.)?([A-Za-z_$][\w$]*)');
+    final Set<String> knownMembers = memberNodes.keys.toSet();
     Set<String> referencedBy(String name) => <String>{
-      for (final String body in bodies[name]!)
-        for (final Match m in identifier.allMatches(body))
-          if (m.group(2) != name &&
-              bodies.containsKey(m.group(2)) &&
-              (m.group(1) != null || m.start == 0 || body[m.start - 1] != '.'))
-            m.group(2)!,
+      for (final AstNode node in memberNodes[name]!)
+        ...memberIdentifiersIn(node, name, knownMembers),
     };
     // 广度优先，记下从哪个成员走到的，判红时给出整条路径。
     final Map<String, String?> via = <String, String?>{
       for (final String root in backgroundRoots)
-        if (bodies.containsKey(root)) root: null,
+        if (memberNodes.containsKey(root)) root: null,
     };
     final List<String> queue = via.keys.toList();
     while (queue.isNotEmpty) {
@@ -372,24 +639,25 @@ void main() {
     // obtain()、撕取 `_slot.obtain`（如 `mihon: _mihonManagerSlot.obtain`）、
     // 换行断开的链式调用、把整个槽位传出去，都会经用户侧入口取宿主（第 5 轮复审：
     // 只认带括号的 `$slot.obtain()` 时撕取绕得过去）。
-    final RegExp backgroundSlotMember = RegExp(
-      r'^\s*\??\.\s*(?:peekUnmarked|isBuilt|updateCheckRegistration|runtime)\b',
-    );
     for (final String name in via.keys) {
       // 槽位自己的声明（`_slot = OnlineHostSlot(...)`）不是取宿主。
       if (realUseBoundaries.contains(name) || slots.contains(name)) continue;
-      for (final String body in bodies[name]!) {
-        for (final String slot in slots) {
-          for (final Match m in RegExp(
-            '(?<![\\w\$])${RegExp.escape(slot)}(?![\\w\$])',
-          ).allMatches(body)) {
-            final String rest = body.substring(m.end);
-            if (backgroundSlotMember.hasMatch(rest)) continue;
-            final String use = rest
-                .substring(0, rest.length < 24 ? rest.length : 24)
-                .replaceAll(RegExp(r'\s+'), ' ');
-            offenders.add('后台检查经用户侧入口取宿主：${pathTo(name)} 引用 $slot$use');
+      for (final AstNode node in memberNodes[name]!) {
+        for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(node)) {
+          if (id.thisOrAncestorOfType<Comment>() != null) continue;
+          if (!slots.contains(id.name)) continue;
+          Expression expr = id;
+          final AstNode? idParent = id.parent;
+          if (idParent is PropertyAccess &&
+              identical(idParent.propertyName, id)) {
+            expr = idParent;
+          } else if (idParent is PrefixedIdentifier &&
+              identical(idParent.identifier, id)) {
+            expr = idParent;
           }
+          if (isAllowedSlotAccess(expr, backgroundSlotMembers)) continue;
+          final String use = expr.parent?.toSource() ?? expr.toSource();
+          offenders.add('后台检查经用户侧入口取宿主：${pathTo(name)} 引用 $use');
         }
       }
     }
@@ -461,6 +729,7 @@ void main() {
           '  MihonExtensionHost get rawMihon => _createMihon();\n',
       // 宿主装回裸 OwnedSlot（绕开 OnlineHostSlot）。
       '  late final OwnedSlot<LnReaderManager> _raw = OwnedSlot();\n',
+      "  final _raw = OwnedSlot<LnReaderManager>('raw', (_) {});\n",
       // 第 6 轮复审的变异：可调用的槽位工厂（谁都能现建一个槽位再 obtain）。
       '  OnlineHostSlot<LnReaderManager> _lnSlotFor(String label) =>\n'
           '      OnlineHostSlot<LnReaderManager>(label: label, create: _create);\n',
@@ -474,6 +743,21 @@ void main() {
         hostAccessOffenders('$good$mutant', hosts),
         isNotEmpty,
         reason: mutant,
+      );
+    }
+    // 同文件的 extension / 顶层函数也够得着私有槽位。
+    for (final String outside in <String>[
+      'extension Leak on Host {\n'
+          '  LnReaderManager? get leak => _lnSlot.peekUnmarked;\n}\n',
+      'LnReaderManager? leak(Host host) => host._lnSlot.peekUnmarked;\n',
+      'LnReaderManager leak(Host host) => host._create();\n',
+    ]) {
+      const String inClass = 'class Host {\n$good}\n';
+      expect(hostAccessOffenders(inClass, hosts), isEmpty);
+      expect(
+        hostAccessOffenders('$inClass$outside', hosts),
+        isNotEmpty,
+        reason: outside,
       );
     }
     // 后台检查直接或间接经用户侧入口取宿主（会把后台检查判成在用）。
@@ -514,6 +798,7 @@ void main() {
       ),
       // 把整个槽位传出去。
       ('host: () => built', 'host: () => _pick(_lnSlot)', ''),
+      ('host: () => built', 'host: () => _pick(_lnSlot..isBuilt)', ''),
       // 第 6 轮复审的变异：后台闭包经槽位工厂现建槽位再 obtain。
       (
         'final LnReaderManager? built = _lnSlot.peekUnmarked;',
@@ -539,18 +824,21 @@ void main() {
 
   test('宿主只经 OnlineHostSlot 取，不标在用的取法只在白名单成员里', () {
     final Set<String> hosts = <String>{
-      for (final SourceFile file in libSources()) ...hostClassNames(file.text),
+      for (final SourceFile file in libSources())
+        if (file.masked.contains('DirectInstallSourceHost') ||
+            file.masked.contains('VerifiedInstallSourceHost'))
+          ...hostClassNames(file.unit),
       // MihonManager 在公共代码里的中性类型（受限实现不进 iOS 包，见 mihon_feature.dart）。
       'MihonExtensionHost',
     };
     expect(hosts, contains('MihonManager'), reason: '没找到实现宿主契约的类');
-    final String appModel = stripComments(
-      File('lib/src/models/online_sources_host.dart').readAsStringSync(),
-    );
+    final String appModel = File(
+      'lib/src/models/online_sources_host.dart',
+    ).readAsStringSync();
     expect(hostAccessOffenders(appModel, hosts), isEmpty);
     // 白名单里的成员都还在（删掉 / 改名时一起收白名单，不留空条目）。
     final Set<String> names = <String>{
-      for (final (String name, int _, int _) in members(appModel)) name,
+      for (final _MemberEntry m in parseHostMembers(appModel).$2) m.name,
     };
     for (final Set<String> allowed in unmarkedAccess.values) {
       expect(names.containsAll(allowed), isTrue, reason: '$allowed 有成员不在了');
@@ -564,11 +852,12 @@ void main() {
         continue;
       }
       final String source = file.masked;
-      for (final String host in hosts) {
+      if (source.contains('OwnedSlot')) {
+        final Set<String> bare = bareOwnedSlotHosts(file.unit, hosts);
         expect(
-          RegExp('\\bOwnedSlot<$host>').hasMatch(source),
-          isFalse,
-          reason: '$path 把 $host 装在裸 OwnedSlot 里',
+          bare,
+          isEmpty,
+          reason: '$path 把 ${bare.join(', ')} 装在裸 OwnedSlot 里',
         );
       }
       for (final String token in <String>[
@@ -632,20 +921,29 @@ void main() {
     'browseSource',
   };
 
-  /// [routes]（去注释）里 `class _OnlineCtl` 中不在白名单却用了分支写法的成员。
+  ClassDeclaration? onlineCtlClass(CompilationUnit unit) {
+    for (final CompilationUnitMember m in unit.declarations) {
+      if (m is ClassDeclaration && m.namePart.typeName.lexeme == '_OnlineCtl') {
+        return m;
+      }
+    }
+    return null;
+  }
+
+  /// [routes] 里 `class _OnlineCtl` 中不在白名单却用了分支写法的成员。
   List<String> opsBranchOffenders(String routes) {
-    final int start = routes.indexOf('class _OnlineCtl {');
-    if (start == -1) return const <String>['class _OnlineCtl 不见了'];
-    final String body = routes.substring(
-      start,
-      closeBrace(routes, routes.indexOf('{', start)),
-    );
+    final CompilationUnit unit = parseString(
+      content: routes,
+      throwIfDiagnostics: false,
+    ).unit;
+    final ClassDeclaration? ctl = onlineCtlClass(unit);
+    if (ctl == null) return const <String>['class _OnlineCtl 不见了'];
     return <String>[
-      for (final (String name, int from, int to) in members(body))
-        if (!kindInfrastructure.contains(name) &&
-            !bug5694SourceLayer.contains(name))
+      for (final _MemberEntry m in membersOfClass(ctl))
+        if (!kindInfrastructure.contains(m.name) &&
+            !bug5694SourceLayer.contains(m.name))
           for (final String token in hostBranchTokens)
-            if (body.substring(from, to).contains(token)) '$name: $token',
+            if (m.memberNode.toSource().contains(token)) '${m.name}: $token',
     ];
   }
 
@@ -691,20 +989,23 @@ class _OnlineCtl {
   });
 
   test('ops _OnlineCtl 里只有基础设施与 BUG-5694 源层成员按 kind / 具体宿主分支', () {
-    final String routes = stripComments(
-      File('lib/src/ops/ctl_online_routes.dart').readAsStringSync(),
-    );
+    final String routes = File(
+      'lib/src/ops/ctl_online_routes.dart',
+    ).readAsStringSync();
     expect(
       opsBranchOffenders(routes),
       isEmpty,
       reason: '扩展层 ops 只调 OnlineSourceHost 契约',
     );
+    final CompilationUnit routesUnit = parseString(
+      content: routes,
+      throwIfDiagnostics: false,
+    ).unit;
+    final ClassDeclaration? ctl = onlineCtlClass(routesUnit);
+    expect(ctl, isNotNull, reason: 'class _OnlineCtl 不见了');
     // 白名单里的成员都还在：BUG-5694 修掉、成员删了时这里红，提醒一起收白名单。
     final Set<String> names = <String>{
-      for (final (String name, int _, int _) in members(
-        routes.substring(routes.indexOf('class _OnlineCtl {')),
-      ))
-        name,
+      for (final _MemberEntry m in membersOfClass(ctl!)) m.name,
     };
     expect(
       <String>{...kindInfrastructure, ...bug5694SourceLayer}.difference(names),
@@ -713,16 +1014,41 @@ class _OnlineCtl {
     // 扩展路由（/api/admin/extensions 下）的处理函数一个都不在源层白名单里。
     // 处理函数后面可以跟命名参数（门声明）；每条扩展路由都必须认出处理函数——
     // 路由写法变了认不出时按数量对不上判红，不静默少查。
-    final List<String> extensionHandlers = <String>[
-      for (final Match m in RegExp(
-        r"CtlRoute\.\w+\(\s*'/api/admin/extensions[^']*',\s*ctl\.(\w+)\b",
-      ).allMatches(routes))
-        m.group(1)!,
-    ];
+    final List<String> extensionHandlers = <String>[];
+    for (final MethodInvocation call in nodesOf<MethodInvocation>(routesUnit)) {
+      final Expression? recv = receiverOf(call);
+      if (recv is! SimpleIdentifier || recv.name != 'CtlRoute') continue;
+      final NodeList<Argument> args = call.argumentList.arguments;
+      if (args.length < 2 ||
+          args[0] is NamedArgument ||
+          args[1] is NamedArgument) {
+        continue;
+      }
+      final String? routePath = literalStringValue(args[0].argumentExpression);
+      if (routePath == null || !routePath.startsWith('/api/admin/extensions')) {
+        continue;
+      }
+      final Expression handlerArg = args[1].argumentExpression;
+      if (handlerArg is PrefixedIdentifier && handlerArg.prefix.name == 'ctl') {
+        extensionHandlers.add(handlerArg.identifier.name);
+      } else if (handlerArg is PropertyAccess) {
+        final Expression? hRecv = receiverOf(handlerArg);
+        if (hRecv is SimpleIdentifier && hRecv.name == 'ctl') {
+          extensionHandlers.add(handlerArg.propertyName.name);
+        }
+      }
+    }
+    int extensionRouteLiterals = 0;
+    for (final StringLiteral lit in nodesOf<StringLiteral>(routesUnit)) {
+      if (lit.parent is AdjacentStrings) continue;
+      if (leadingText(lit).startsWith('/api/admin/extensions')) {
+        extensionRouteLiterals++;
+      }
+    }
     expect(extensionHandlers, isNotEmpty, reason: '扩展路由不见了');
     expect(
       extensionHandlers,
-      hasLength(RegExp("'/api/admin/extensions").allMatches(routes).length),
+      hasLength(extensionRouteLiterals),
       reason: '有扩展路由的处理函数没认出来（路由写法变了？）',
     );
     expect(extensionHandlers.where(bug5694SourceLayer.contains), isEmpty);
