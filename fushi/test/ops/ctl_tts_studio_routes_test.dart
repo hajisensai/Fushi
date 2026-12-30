@@ -712,11 +712,7 @@ void main() {
             routes,
             'POST',
             _path('b1', '/cast/annotate'),
-            body: <String, Object?>{
-              'confirm': true,
-              'consentUpload': true,
-              ...body,
-            },
+            body: <String, Object?>{'consentUpload': true, ...body},
           )
           as Map<Object?, Object?>;
 
@@ -847,7 +843,7 @@ void main() {
           TtsStudioOps.annotate,
           'POST',
           _path('b1', '/cast/annotate'),
-          <String, Object?>{'confirm': true, 'consentUpload': true},
+          <String, Object?>{'consentUpload': true},
         );
     expect(r.result['sections'], <int>[2]);
     final String id = r.result['taskId']! as String;
@@ -892,7 +888,7 @@ void main() {
           TtsStudioOps.annotate,
           'POST',
           _path('b1', '/cast/annotate'),
-          <String, Object?>{'confirm': true, 'consentUpload': true},
+          <String, Object?>{'consentUpload': true},
         );
     await tasks.taskFor('b1')!.finished;
     await castStore.update(
