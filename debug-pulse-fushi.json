@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T20:13:29Z",
+ "generatedAt": "2026-12-30T20:55:33Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "0c49b270094e0bcddaa8d7c3b25daa9e2db5451a",
-  "seq": 40792
+  "sha": "535898cbd4d5d78d62adf174347bc36316a8af17",
+  "seq": 40832
  },
  "builds": [
   {
@@ -232,9 +232,10 @@
   }
  ],
  "pending": {
-  "headSha": "0c49b270094e0bcddaa8d7c3b25daa9e2db5451a",
-  "headSeq": 40792,
+  "headSha": "535898cbd4d5d78d62adf174347bc36316a8af17",
+  "headSeq": 40832,
   "prs": [
+   6041,
    6040,
    6038,
    6037,
@@ -252,6 +253,10 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "18ec231d9d6a74c7c813c40d1626eded4d3812c5",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 0c49b2700 [skip ci]"
+   },
    {
     "sha": "b4de834a21c5847d3caaf84e35d665cbb2bdc551",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 22fbd8f7b [skip ci]"
@@ -284,19 +289,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52838012393"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52830867161"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52838012324"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52830867161"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52838012324"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52830867161"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52838012324"
    }
   }
  },
@@ -569,6 +575,15 @@
    "mergedAt": "2026-12-30T20:11:26Z",
    "additions": 13534,
    "deletions": 1287,
+   "labels": []
+  },
+  "6041": {
+   "number": 6041,
+   "title": "测试一律进调度器，拍板台第一波小项与书库组，修 develop 的红",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T20:54:17Z",
+   "additions": 12764,
+   "deletions": 1977,
    "labels": []
   }
  }
