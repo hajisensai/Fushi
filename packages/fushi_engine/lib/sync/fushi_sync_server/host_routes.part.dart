@@ -314,6 +314,12 @@ final class _HostFeatures {
         () => _m?.audiobookSubtitles.valueOrNull,
       );
 
+  late final InterconnectFeature<AudiobookPartialPackageHost>
+  audiobookPartialPackage = InterconnectFeature<AudiobookPartialPackageHost>(
+    kAudiobookPartialPackageCapability,
+    () => _m?.audiobookPartialPackage.valueOrNull,
+  );
+
   // 载荷带 API key 与连接凭据：必须 HTTPS + 已配对设备自己的 token，没有写方法。
   late final InterconnectFeature<InterconnectServiceConfigHost> serviceConfig =
       InterconnectFeature<InterconnectServiceConfigHost>(
@@ -843,7 +849,61 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       ),
       _HostModule(
         'libraryAudiobooks',
+        capabilities: <InterconnectCapability>[
+          _liveFeature(const <String>[
+            kAudiobookPartialPackageCapability,
+          ], f.audiobookPartialPackage),
+        ],
         routes: <InterconnectRoute<Object?>>[
+          // 增量包（只传对方没有的文件）：可选功能，没装由表回 404，能力位读同一份声明。
+          _of(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookResourceCheckPath,
+            ),
+            f.audiobookPartialPackage,
+            (InterconnectRequest r, AudiobookPartialPackageHost host) =>
+                _handleAudiobookResourceCheck(r.raw, r.path, host),
+            methods: _kPost,
+          ),
+          _otherMethods(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookResourceCheckPath,
+            ),
+          ),
+          _of(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookPartialPreparePath,
+            ),
+            f.audiobookPartialPackage,
+            (InterconnectRequest r, AudiobookPartialPackageHost host) =>
+                _handleAudiobookPartialPrepare(r.raw, r.path, host),
+            methods: _kPost,
+          ),
+          _otherMethods(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookPartialPreparePath,
+            ),
+          ),
+          _of(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookPartialDownloadPath,
+            ),
+            f.audiobookPartialPackage,
+            (InterconnectRequest r, AudiobookPartialPackageHost host) =>
+                _handleAudiobookPartialDownload(r.raw, r.path, host),
+            methods: _kGet,
+          ),
+          _otherMethods(
+            const InterconnectPath.where(
+              '/api/library/audiobooks',
+              _isAudiobookPartialDownloadPath,
+            ),
+          ),
           _of(
             const InterconnectPath.subtree('/api/library/audiobooks'),
             f.library,

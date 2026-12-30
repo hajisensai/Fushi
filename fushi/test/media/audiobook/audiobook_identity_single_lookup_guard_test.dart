@@ -149,6 +149,8 @@ void main() {
     const Map<String, String> rowLevel = <String, String>{
       'packages/fushi_audio/lib/src/audiobook/audiobook_identity.dart':
           '定义处：按身份装行并映射成模型版（audiobookSessionRecordOf）、playbackAudiobook、exists',
+      'packages/fushi_engine/lib/sync/sync_asset_package_service.dart':
+          '增量包：列出两表的行登记的全部文件来算哈希（逐行取路径，不判种类）',
       'packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart':
           '互联 host 的内容版本按两表的行原样算（audiobookContentState）',
       'fushi/lib/src/sync/remote_audiobook_revision_store.dart':

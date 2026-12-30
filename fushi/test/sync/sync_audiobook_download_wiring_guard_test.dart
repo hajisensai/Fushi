@@ -8,7 +8,7 @@ import 'sync_orchestrator_source_corpus.dart';
 ///
 /// 历史 bug = 互联下载（书架远端书卡 + 同步对比对话框）只下/导 EPUB，从不补下
 /// 有声书包，即使远端书 `hasAudiobook`。修复 = 在两个下载侧接上既有原语
-/// `getRemoteAudiobook` + `importAudioDatabasePackage`。这两条接线一旦被退回到
+/// `fetchRemoteAudiobook` + `importAudioDatabasePackage`。这两条接线一旦被退回到
 /// 「只导 EPUB」就回归 BUG-406，本守卫源码级钉死接线存在，避免静默回退。
 void main() {
   String read(String relative) {
@@ -37,8 +37,8 @@ void main() {
           // 经互联后端的 live API 下载有声书包。
           expect(
             src,
-            contains('getRemoteAudiobook('),
-            reason: '有声书包必须经 InterconnectSyncBackend.getRemoteAudiobook 下载',
+            contains('fetchRemoteAudiobook('),
+            reason: '有声书包必须经唯一入口 fetchRemoteAudiobook 下载（增量包 / 整包由它定）',
           );
           // 经既有解包原语导入，且用本地 bookKey 作 override 绑定。
           expect(
@@ -87,8 +87,8 @@ void main() {
           );
           expect(
             src,
-            contains('getRemoteAudiobook('),
-            reason: '有声书包必须经 InterconnectSyncBackend.getRemoteAudiobook 下载',
+            contains('fetchRemoteAudiobook('),
+            reason: '有声书包必须经唯一入口 fetchRemoteAudiobook 下载（增量包 / 整包由它定）',
           );
           expect(
             src,
@@ -122,6 +122,19 @@ void main() {
     },
   );
 
+  test('整本有声书只有一个下载入口：别处不绕过它直接取整包', () {
+    final List<String> direct = <String>[
+      for (final FileSystemEntity e in Directory(
+        'lib',
+      ).listSync(recursive: true))
+        if (e is File &&
+            e.path.endsWith('.dart') &&
+            e.readAsStringSync().contains('.getRemoteAudiobook('))
+          e.uri.pathSegments.last,
+    ];
+    expect(direct, <String>['remote_audiobook_fetch.dart']);
+  });
+
   group('TODO-809 live audiobook sync pulls remote-only into local books', () {
     test('orchestrator _syncAudiobooksLive wires toPull download + import '
         '(not push-only)', () {
@@ -140,8 +153,8 @@ void main() {
       // Pull 经 live API 下载有声书包。
       expect(
         src,
-        contains('backend.getRemoteAudiobook('),
-        reason: 'toPull 必须经 InterconnectSyncBackend.getRemoteAudiobook 下载',
+        contains('fetchRemoteAudiobook('),
+        reason: 'toPull 必须经唯一入口 fetchRemoteAudiobook 下载（增量包 / 整包由它定）',
       );
       // Pull 经既有解包原语落盘，并用本地 bookKey 作 override 绑定。
       expect(

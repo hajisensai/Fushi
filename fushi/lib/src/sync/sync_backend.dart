@@ -51,6 +51,12 @@ final class AudiobookPushDeferred extends AudiobookPushResult {
   final String reason;
 }
 
+/// 推的是增量包，而 host 那本已经没有包里指明的某个文件（HTTP 424）：它那份没动，推送方
+/// 当场改推整包。
+final class AudiobookPushReuseMissing extends AudiobookPushResult {
+  const AudiobookPushReuseMissing();
+}
+
 /// 对端明确回了 HTTP 404（资源不存在）。是 [SyncBackendError] 的子类，既有按
 /// 基类捕获 / 重试的调用方行为不变；需要区分「不存在」的调用方按类型判断，
 /// 不要匹配 message 文本。

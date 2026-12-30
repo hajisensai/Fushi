@@ -11,6 +11,8 @@ library;
 
 import 'package:fushi_engine/media/video/stream_video_sync.dart'
     show kLiveLibraryStreamVideosCapability;
+import 'package:fushi_engine/sync/audiobook_partial_package.dart'
+    show kAudiobookPartialPackageCapability;
 import 'package:fushi_engine/sync/disc_share_routes.dart'
     show kDiscShareCapability;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -92,7 +94,11 @@ enum HostCapability {
 
   /// host 按作品键回刮削元数据（`POST /api/library/metadata/works`）。没有这一位的
   /// host，client 退回按 `since` 拉（见 app 的 `sync_orchestrator/video_metadata.part.dart`）。
-  videoMetadataByKeys('videoMetadataByKeys');
+  videoMetadataByKeys('videoMetadataByKeys'),
+
+  /// 有声书增量包：只传对方没有的文件（`audiobook_partial_package.dart`）。没有这一位的
+  /// host，client 照旧传整包。
+  audiobookPartialPackage(kAudiobookPartialPackageCapability);
 
   const HostCapability(this.wireKey);
 
