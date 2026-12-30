@@ -767,6 +767,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onLookup: (LyricVisualizerTextHit hit) => unawaited(
         _lookupInVisualizer(hit, cues[built.cueIndices[hit.timelineIndex]]),
       ),
+      lookupLink: _lyrics.visualizerLookup,
       onOpenSettings: () =>
           unawaited(_openReaderPanel(_kReaderPanelVisualizer)),
       onSeek: (int ms) => unawaited(ctrl.seekGlobalMs(ms)),

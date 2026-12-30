@@ -604,6 +604,24 @@ class LyricVisualizerTextHit {
   final Rect globalRect;
 }
 
+/// 宿主按全局坐标请样式查词的通道：查词弹窗开着时整屏盖着一层遮罩，点按到不了样式，宿主把
+/// 落点经这里转过来。能逐字点的样式在场时 [attach]；没有样式接着时一律当作没点中字。
+class LyricVisualizerLookupLink {
+  bool Function(Offset globalPosition)? _lookupAt;
+
+  void attach(bool Function(Offset globalPosition) lookupAt) =>
+      _lookupAt = lookupAt;
+
+  /// 只撤自己那份：换样式的过渡期里新样式可能已经接上了。
+  void detach(bool Function(Offset globalPosition) lookupAt) {
+    if (_lookupAt == lookupAt) _lookupAt = null;
+  }
+
+  /// [globalPosition] 处有字就发起查词（经 [LyricVisualizerContext.onLookup]）并返回 true。
+  bool lookupAt(Offset globalPosition) =>
+      _lookupAt?.call(globalPosition) ?? false;
+}
+
 /// 宿主交给样式的全部输入（folia 的 `VisualizerSharedProps`）。时间不在这里：样式用
 /// [LyricVisualizerFrame]（`lyric_visualizer_frame.dart`）逐帧读 [clock]。
 @immutable
@@ -635,6 +653,7 @@ class LyricVisualizerContext {
     this.onOpenIllustration,
     this.onOpenPicture,
     this.onLookup,
+    this.lookupLink,
   });
 
   final LyricTimeline timeline;
@@ -707,6 +726,9 @@ class LyricVisualizerContext {
 
   /// 点字查词；null = 不可点。目前只有「群唱」把文字排成能逐字点的样子。
   final ValueChanged<LyricVisualizerTextHit>? onLookup;
+
+  /// 宿主转交落点的通道（见 [LyricVisualizerLookupLink]）；null = 宿主不转交。
+  final LyricVisualizerLookupLink? lookupLink;
 
   /// 当前帧的歌词显示时间（毫秒）。
   int displayTimeMs() => clock.position.inMilliseconds + offsetMs;
@@ -785,6 +807,7 @@ class LyricVisualizerContext {
     ValueChanged<int>? onOpenIllustration,
     ValueChanged<Widget>? onOpenPicture,
     ValueChanged<LyricVisualizerTextHit>? onLookup,
+    LyricVisualizerLookupLink? lookupLink,
     bool clearTheme = false,
     bool clearAudio = false,
   }) => LyricVisualizerContext(
@@ -814,6 +837,7 @@ class LyricVisualizerContext {
     onOpenIllustration: onOpenIllustration ?? this.onOpenIllustration,
     onOpenPicture: onOpenPicture ?? this.onOpenPicture,
     onLookup: onLookup ?? this.onLookup,
+    lookupLink: lookupLink ?? this.lookupLink,
   );
 
   /// 值相等：时间线 / 运行时 / 时钟 / 音频按同一对象比（它们本身就是按首缓存的），其余按值。
@@ -846,7 +870,8 @@ class LyricVisualizerContext {
       identical(other.agentImages, agentImages) &&
       other.onOpenIllustration == onOpenIllustration &&
       other.onOpenPicture == onOpenPicture &&
-      other.onLookup == onLookup;
+      other.onLookup == onLookup &&
+      identical(other.lookupLink, lookupLink);
 
   @override
   int get hashCode => Object.hash(
