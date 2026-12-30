@@ -32,6 +32,9 @@ const Map<String, String> _known = <String, String>{
   'fushi/tool/sched/sched_cloud_box.dart':
       'part of the scheduler daemon: its bare mailboxes under the heavy state '
       'directory are swept by disk_room.dart (disk/room.dart _objectDirs)',
+  'fushi/tool/sched/sched_session_queue.dart':
+      'into a repository of its own in a directory made for one job, which is '
+      'deleted whole when that ends (SessionQueue._answer)',
 };
 
 /// The statements of [text] in [file] that limit a git transfer themselves.

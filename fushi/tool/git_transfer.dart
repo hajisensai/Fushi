@@ -334,7 +334,7 @@ String _halfWay(String from, String to, String why) =>
     'and could not be put back yet, which the next update tries again: $why';
 
 /// The names a git command says, NUL after each; throws when it fails.
-Set<String> _names(String root, List<String> args) {
+Set<String> _gitNames(String root, List<String> args) {
   final ProcessResult r = Process.runSync('git', <String>[
     '-C', root, ...args, //
   ], stdoutEncoding: utf8);
@@ -357,9 +357,9 @@ const List<String> _asNames = <String>['--name-only', '--no-renames', '-z'];
 /// The files that are not as in [from], in the index too, and those there where
 /// [to] has a new one.
 Set<String> _ofSomebody(String root, String from, String to) => <String>{
-  ..._names(root, <String>['diff', ..._asNames]),
-  ..._names(root, <String>['diff', '--cached', ..._asNames, from]),
-  for (final String n in _names(root, <String>[
+  ..._gitNames(root, <String>['diff', ..._asNames]),
+  ..._gitNames(root, <String>['diff', '--cached', ..._asNames, from]),
+  for (final String n in _gitNames(root, <String>[
     'diff', '--diff-filter=A', ..._asNames, from, to, //
   ]))
     if ((_typeIn(root, n) ?? FileSystemEntityType.notFound) !=
@@ -390,28 +390,28 @@ FileSystemEntityType? _typeIn(String root, String name) {
 /// after that holds something else and stays.
 String? _takeBack(String root, String from, String to, Set<String> theirs) {
   try {
-    final Set<String> changed = _names(root, <String>[
+    final Set<String> changed = _gitNames(root, <String>[
       'diff', ..._asNames, from, to, //
     ]).difference(theirs);
-    final Set<String> added = _names(root, <String>[
+    final Set<String> added = _gitNames(root, <String>[
       'diff', '--diff-filter=A', ..._asNames, from, to, //
     ]).difference(theirs);
-    final Set<String> deleted = _names(root, <String>[
+    final Set<String> deleted = _gitNames(root, <String>[
       'diff', '--diff-filter=D', ..._asNames, from, to, //
     ]);
     // The index is written last, at once: [from]'s, or by now [to]'s. What
     // somebody has put in it stays there.
-    final Set<String> index = _names(root, <String>[
+    final Set<String> index = _gitNames(root, <String>[
       'diff', '--cached', ..._asNames, from, //
     ]).intersection(changed);
-    _batches(root, <String>['reset', '--quiet', from, '--'], index);
+    _gitBatches(root, <String>['reset', '--quiet', from, '--'], index);
     Set<String> written() => <String>{
       for (final String n in added)
         if (_beginsLike(root, n, to)) n,
     };
     // `git diff`, not `diff-files`: that also names what has other times only.
     Set<String> old() => <String>{
-      for (final String n in _names(root, <String>[
+      for (final String n in _gitNames(root, <String>[
         'diff', ..._asNames, //
       ]).intersection(changed))
         if (_typeIn(root, n) == FileSystemEntityType.notFound ||
@@ -430,7 +430,7 @@ String? _takeBack(String root, String from, String to, Set<String> theirs) {
           : File(path).deleteSync();
       _dropEmpty(root, n);
     }
-    _batches(root, <String>['checkout-index', '--force', '--'], old());
+    _gitBatches(root, <String>['checkout-index', '--force', '--'], old());
     final Set<String> left = <String>{...written(), ...old()};
     return left.isEmpty ? null : '${left.length} files, ${left.first} first';
   } on Exception catch (e) {
@@ -439,7 +439,7 @@ String? _takeBack(String root, String from, String to, Set<String> theirs) {
 }
 
 /// `git <args> <names>`, some at a time; throws when one fails.
-void _batches(String root, List<String> args, Set<String> names) {
+void _gitBatches(String root, List<String> args, Set<String> names) {
   final List<String> all = names.toList();
   for (int i = 0; i < all.length; i += 200) {
     final ProcessResult r = Process.runSync(

@@ -361,7 +361,9 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/tool/cloud_worker.dart': (sites: 3, reason: _toolRuntime),
   'fushi/tool/disk/git_leftovers.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/disk/open_paths.dart': (sites: 2, reason: _toolRuntime),
-  'fushi/tool/disk/room.dart': (sites: 6, reason: _toolRuntime),
+  'fushi/tool/disk/room.dart': (sites: 5, reason: _toolRuntime),
+  'fushi/tool/git_transfer.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_session_queue.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
     sites: 1,

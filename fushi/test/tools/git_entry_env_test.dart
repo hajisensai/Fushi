@@ -2743,6 +2743,12 @@ final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
           <String, RegExp>{
             'core.hookspath': RegExp(r'^\$\{repo\.path\}/no-hooks$'),
           },
+      // 临时仓库里的过滤器：测试自己写的 smudge.sh 只 echo / wc / cat，写到第三个文件后
+      // 失败，用来造「git 写到一半」；不碰 Dart。
+      'fushi/test/tools/git_transfer_test.dart': <String, RegExp>{
+        'filter.f.smudge': RegExp(r'^sh \$\{smudge\.path\}$'),
+        'filter.f.clean': RegExp(r'^cat$'),
+      },
       // 临时仓库夹具：驱动注册成 `sh "$entry" %O %A %B`，`entry` 是本仓
       // tool/git_hooks/bugs_index_merge_driver.sh 的绝对路径——经的正是本文件
       // 实跑场景覆盖的入口脚本，只是路径换成绝对路径。
