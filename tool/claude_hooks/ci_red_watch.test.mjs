@@ -153,6 +153,9 @@ test('setup installs it for who may push, once per version, and respects switchi
   process.env.CI = '1';
   writeFileSync(copy, 'const VERSION = 1;\n');
   assert.equal(await wanted(home, may(true)), false, 'CI');
+  delete process.env.CI;
+  process.env.CLAUDE_CODE_REMOTE = 'true';
+  assert.equal(await wanted(home, may(true)), false, 'a cloud session');
 });
 
 test('only names from our own branches reach a conversation, as one plain line', () => {
