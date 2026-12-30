@@ -4,6 +4,6 @@
 - 下方原计划关于调度器换代的判断需要纠正。用 `schedSourceFiles` 核对 67 个 Dart 文件，`schedBehaviourHash` 为 `e9e22cb50449869c7e53`，与第 79 代登记一致。`local_gate.dart` 和 `test_flow/local_gate_reads.dart` 都不在集合中，只改这两个文件不会触发调度器换代。若改到其他文件，需按实际依赖重新核对。
 - **真实性**：✅ 门的覆盖缺口，不是产品 bug。
 - **根因**：托管 `main.yml/browser-extension` 有四步，`fushi/tool/local_gate.dart` 的 `browser-extension` 项只跑镜像核对、`tools/popup/build-popup.test.mjs` 和 `tools/browser-extension/*.test.js`，漏了「Run JS behavior tests (jsdom)」。`gate` 由本机门或托管任一写成，所以只改 popup.js 而漏改 `test/js` 时，本机门能把它放过去。
-- **[ ] ① 未修**：在同一项里先 `npm install` 再 `node --test`（`test/js`），读取记录要把 `test/js` 列进 `kGateObservedRoots`；同时处理未入库的 `node_modules` 对结果复用键的影响，和装依赖失败时报「没跑成」而不是报红。改法会动调度器文件，要换代数。
-- **[ ] ② 未加自动化测试**：守卫应从 `main.yml` 的 browser-extension 步骤派生，逐步核对本机门都有对应的跑法（`pre_push_ci_gates.dart` 的 `GateCoverage` 只管推送钩子，不管这里）。
-- **备注**：修好之前，改到 `tools/popup/src` 的 PR 以托管 browser-extension 为准。
+- **[x] ① 已修**。原入口见 `8cb267190a:fushi/tool/local_gate.dart:2712–2791`。现在 `runBrowserExtensionGate` 在 `test/js` 先执行 `npm install` 再执行 `node --test`。安装失败时报告 `error`、退出 70，保留其他项目记录。测试失败或零执行均不通过。
+- **[x] ② 已加自动化测试**。`fushi/test/tools/local_gate_browser_extension_guard_test.dart` 从 `main.yml` 逐步核对实际命令和目录，覆盖缓存命中后仍检出失败、安装失败、零执行与仅剩 JS 时跳过 Flutter 初始化。`fushi/test/tools/local_gate_reads_test.dart` 覆盖 `test/js` 的清单、测试和样本变动。
+- **复用范围**。`kGateObservedRoots` 纳入 `test/js/`。仓库忽略 npm 锁文件，传递依赖可能变化，故只复用镜像、扩展和弹窗检查。每次都重新安装并跑 jsdom，`node_modules` 不参与前三步的读取记录，未跟踪文件的检查保持严格。

@@ -50,9 +50,9 @@
 // Re-use (test_flow/local_gate_reuse.dart): every result is recorded with what
 // it read (<git common dir>/fushi-local-gate/records/). format / analyze
 // answer from a green run whose input key (the blobs the item reads +
-// toolchain) is the same, without running; browser-extension from a green
-// run whose observed reads (test_flow/local_gate_reads.dart: a recorder
-// preloaded into every node process) are unchanged at the head; tests /
+// toolchain) is the same, without running; browser-extension re-uses the
+// mirror, popup and extension checks whose observed reads are unchanged at
+// the head but always installs and runs test/js (no lockfile); tests /
 // packages re-use the suites of a recorded run when everything changed since
 // is documentation (docs/, .github/, .claude/, root *.md), running again
 // only the suites tests_for_changes says read those files -- and every
@@ -130,8 +130,9 @@
 // still differs is named and turns a green exit into 74.
 //
 // Exit code: 0 every item green (no new red), 1 some item red, 64 usage, 70
-// could not set up the commit, 74 green here but GitHub could not be made to
-// show it, 75 another run of this head is going, 77 not permitted.
+// could not set up the commit or a test dependency, 74 green here but GitHub
+// could not be made to show it, 75 another run of this head is going, 77
+// not permitted.
 //
 // Who may be merged ("合并 PR 看作者", 拍板 infra-pr-merge-gate-prt-policy):
 // with --pr the PR author must be on the merge allowlist (ALLOWED_AUTHORS in
@@ -584,21 +585,19 @@ class GateVerdict {
     this.packages = const <String, GateItemRecord>{},
     this.key,
     this.reads,
+    this.setupFailed = false,
   });
-  const GateVerdict.pass(this.summary)
-    : ok = true,
-      reds = const <GateRed>[],
-      suites = const <String, String>{},
-      packages = const <String, GateItemRecord>{},
-      key = null,
-      reads = null;
-  const GateVerdict.fail(this.summary)
-    : ok = false,
-      reds = const <GateRed>[],
-      suites = const <String, String>{},
-      packages = const <String, GateItemRecord>{},
-      key = null,
-      reads = null;
+  const GateVerdict.pass(String summary) : this(true, summary);
+  const GateVerdict.fail(String summary) : this(false, summary);
+  const GateVerdict.error(String summary)
+    : this(false, summary, setupFailed: true);
+
+  /// A setup error leaves no test outcome to record or re-use.
+  final bool setupFailed;
+  GateState get state {
+    if (setupFailed) return GateState.error;
+    return ok ? GateState.success : GateState.failure;
+  }
 
   final bool ok;
   final String summary;
@@ -634,6 +633,7 @@ class GateVerdict {
     packages: packages ?? this.packages,
     key: key ?? this.key,
     reads: reads,
+    setupFailed: setupFailed,
   );
 
   GateItemRecord toRecord() => GateItemRecord(
@@ -647,8 +647,25 @@ class GateVerdict {
   );
 
   @override
-  String toString() => '${ok ? 'PASS' : 'FAIL'}: $summary';
+  String toString() {
+    if (setupFailed) return 'ERROR: $summary';
+    return '${ok ? 'PASS' : 'FAIL'}: $summary';
+  }
 }
+
+/// An --only run extends this commit's record. Keep other items' results,
+/// but a setup error has no verdict and must not complete a whole gate run
+/// (including when an older result of that item was on file).
+Map<String, GateItemRecord> recordedGateItems(
+  GateRecord? earlier,
+  Map<String, GateVerdict> found,
+) => <String, GateItemRecord>{
+  if (earlier != null)
+    for (final MapEntry<String, GateItemRecord> e in earlier.items.entries)
+      if (!found.containsKey(e.key)) e.key: e.value,
+  for (final MapEntry<String, GateVerdict> e in found.entries)
+    if (!e.value.setupFailed) e.key: e.value.toRecord(),
+};
 
 /// The verdict of an item whose head run was red, from its classified
 /// [reds]: green when none is new. [ran] says what ran (for the summary).
@@ -953,6 +970,154 @@ GateVerdict judgeNodeTests(int exitCode, String output) {
   if (exitCode != 0) return GateVerdict.fail('node --test exit $exitCode');
   if (n == 0) return const GateVerdict.fail('0 node tests ran');
   return GateVerdict.pass('$n node tests passed');
+}
+
+/// The browser-extension job of main.yml. Only the mirror, popup and
+/// extension checks are reproducible from the observed checkout and Node.
+/// test/js ignores its lockfile. Even a cached success must install and run
+/// it again: npm can resolve different transitive dependencies (BUG-6498).
+Future<GateVerdict> runBrowserExtensionGate({
+  required String workdir,
+  required File log,
+  required GateTree tree,
+  required String nodeToolchain,
+  required List<GateRecord> records,
+  required String mergeBase,
+  Future<({int exitCode, String output})> Function(
+    String exe,
+    List<String> args,
+    String cwd,
+    Map<String, String>? environment,
+  )?
+  runner,
+}) async {
+  Future<_Ran> run(
+    String exe,
+    List<String> args,
+    String cwd, [
+    Map<String, String>? environment,
+  ]) async {
+    if (runner == null) {
+      return _run(exe, args, cwd: cwd, log: log, environment: environment);
+    }
+    final ({int exitCode, String output}) r = await runner(
+      exe,
+      args,
+      cwd,
+      environment,
+    );
+    return _Ran(r.exitCode, r.output);
+  }
+
+  const String item = 'browser-extension';
+  final GateRecord? cached = reusableByReads(
+    records,
+    item,
+    tree: tree,
+    toolchain: nodeToolchain,
+    mergeBase: mergeBase,
+  );
+  final GateReads? reads;
+  final String summary;
+  if (cached != null) {
+    reads = cached.items[item]!.reads;
+    summary =
+        'mirror, popup and extension reused from ${cached.sha.substring(0, 10)}';
+    log.writeAsStringSync('$summary (same inputs)\n', mode: FileMode.append);
+  } else {
+    final Directory observe = Directory(
+      '${log.parent.path}/browser-extension-reads',
+    );
+    final Map<String, String> env = gateReadRecorderEnv(
+      dir: observe,
+      root: workdir,
+    );
+    final _Ran mirror = await run(
+      'node',
+      <String>['tools/browser-extension/scripts/sync-mirrors.mjs', '--check'],
+      workdir,
+      env,
+    );
+    if (mirror.exitCode != 0) {
+      return GateVerdict.fail('mirror check exit ${mirror.exitCode}');
+    }
+    final String extension = '$workdir/tools/browser-extension';
+    final List<String> suites =
+        Directory(extension)
+            .listSync()
+            .whereType<File>()
+            .map((File f) => f.uri.pathSegments.last)
+            .where((String n) => n.endsWith('.test.js'))
+            .toList()
+          ..sort();
+    final _Ran tests = await run(
+      'node',
+      <String>['--test', ...suites],
+      extension,
+      env,
+    );
+    final GateVerdict v = judgeNodeTests(tests.exitCode, tests.output);
+    if (!v.ok) return v;
+    final _Ran popup = await run(
+      'node',
+      <String>['--test', 'tools/popup/build-popup.test.mjs'],
+      workdir,
+      env,
+    );
+    final GateVerdict split = judgeNodeTests(popup.exitCode, popup.output);
+    if (!split.ok) return split;
+    summary = 'extension: ${v.summary}; popup: ${split.summary}';
+    final GateReadsResult seen = collectGateReads(
+      dir: observe,
+      workdir: workdir,
+      tree: tree,
+    );
+    reads = seen.reads;
+    if (reads == null) {
+      log.writeAsStringSync(
+        'reads not observed in full (${seen.blind}); '
+        'this result will not be re-used\n',
+        mode: FileMode.append,
+      );
+    }
+  }
+
+  // These two commands are outside the recorded subset. Keep the recorder's
+  // untracked-file check strict, including any node_modules it actually sees.
+  final String js = '$workdir/test/js';
+  final _Ran install = await run(
+    Platform.isWindows ? 'npm.cmd' : 'npm',
+    const <String>['install'],
+    js,
+    const <String, String>{
+      'npm_config_ignore_scripts': 'true',
+      'npm_config_audit': 'false',
+    },
+  );
+  if (install.exitCode != 0) {
+    return GateVerdict.error(
+      'test/js did not run: npm install exit ${install.exitCode}',
+    );
+  }
+  final _Ran jsdom = await run('node', const <String>['--test'], js);
+  final GateVerdict behavior = judgeNodeTests(jsdom.exitCode, jsdom.output);
+  if (!behavior.ok) {
+    return behavior.copyWith(summary: 'test/js: ${behavior.summary}');
+  }
+  return GateVerdict(
+    true,
+    '$summary; test/js: ${behavior.summary}',
+    key: reads == null
+        ? null
+        : gateObservedKey(
+            item: item,
+            tree: tree,
+            toolchain: nodeToolchain,
+            reads: reads,
+            version: kLocalGateRecordVersion,
+          ),
+    reads: reads,
+  );
 }
 
 /// The test files of `pre_push_check.dart --list`, relative to `fushi/`. It
@@ -1915,6 +2080,11 @@ GatePrior? _priorFor(String root, String sha, List<GateRecord> records) {
   return best;
 }
 
+/// The Node job needs only the tracked checkout, like its hosted job.
+/// Re-running test/js alone must not force the Flutter bootstrap.
+bool gateNeedsBootstrap(Iterable<String> items) =>
+    items.any((String item) => item != 'browser-extension');
+
 /// Sets up a throwaway worktree of [commit] at [workdir] the way a checkout
 /// is set up for work (setup_worktree.ps1 / bootstrap.sh, then the i18n
 /// sources).
@@ -1925,6 +2095,7 @@ Future<_Ran> _setUpWorktree({
   required File log,
   required GateRunLock lock,
   bool assistOnly = false,
+  bool bootstrap = true,
 }) async {
   // A path that is there already is not this run's to remove (its run id
   // makes it new unless --workdir named an existing one).
@@ -1942,6 +2113,7 @@ Future<_Ran> _setUpWorktree({
     cwd: root,
     log: log,
   );
+  if (!bootstrap) return setup;
   if (setup.exitCode == 0) {
     // The hosted queue can drain during setup. Do not prepare native
     // binaries speculatively. dist_test verifies and prepares them on
@@ -2258,27 +2430,8 @@ Future<int> _gate(LocalGateOptions o) async {
     found[k.key] = GateVerdict(true, i.summary, reds: i.reds, key: k.value);
     reusedFrom[k.key] = r.sha;
   }
-  for (final String item in kGateObservedItems) {
-    if (!o.items.contains(item)) continue;
-    final GateRecord? r = reusableByReads(
-      records,
-      item,
-      tree: tree,
-      toolchain: nodeToolchain,
-      mergeBase: mergeBase,
-    );
-    if (r == null) continue;
-    final GateItemRecord i = r.items[item]!;
-    // Same reads, same state: the head's key is the recorded one.
-    found[item] = GateVerdict(
-      true,
-      i.summary,
-      reds: i.reds,
-      key: i.key,
-      reads: i.reads,
-    );
-    reusedFrom[item] = r.sha;
-  }
+  // A matching read record only covers part of browser-extension. Let
+  // runBrowserExtensionGate consume it; it cannot settle the whole item.
   final GatePrior? prior = _priorFor(root, sha, records);
   // The same tree and merge base as a recorded run: its tests / packages
   // results are the results, nothing to select or run again.
@@ -2300,14 +2453,16 @@ Future<int> _gate(LocalGateOptions o) async {
     );
     reusedFrom[item] = prior.record.sha;
   }
-  // Only pay for an extra early read when it can remove the entire
-  // checkout/bootstrap. Otherwise _runUnits reads after setup, so it
-  // can also see shards that finished while the checkout was prepared.
+  // Only pay for an extra early read when it can avoid Flutter bootstrap.
+  // Otherwise _runUnits reads after setup, so it can also see shards that
+  // finished while the checkout was prepared.
   if (units != null &&
       o.items.contains('tests') &&
       !found.containsKey('tests') &&
-      o.items.every(
-        (String item) => item == 'tests' || found.containsKey(item),
+      !gateNeedsBootstrap(
+        o.items.where(
+          (String item) => item != 'tests' && !found.containsKey(item),
+        ),
       )) {
     final GateVerdict? confirmed = completedUnitVerdict(
       _readStatuses(o.repo, sha),
@@ -2433,7 +2588,7 @@ Future<int> _gate(LocalGateOptions o) async {
         listReds(name, checked);
         await report(
           name,
-          checked.ok ? GateState.success : GateState.failure,
+          checked.state,
           reusedFrom.containsKey(name)
               ? 'reused from ${reusedFrom[name]!.substring(0, 10)} (same inputs): '
                     '${checked.summary}'
@@ -2467,6 +2622,7 @@ Future<int> _gate(LocalGateOptions o) async {
           workdir: workdir,
           commit: sha,
           assistOnly: o.assistHosted,
+          bootstrap: gateNeedsBootstrap(toRun),
           log: setupLog,
           lock: lock,
         );
@@ -2786,86 +2942,17 @@ Future<int> _gate(LocalGateOptions o) async {
               ? const GateVerdict.pass('every owned Dart file is formatted')
               : GateVerdict.fail('dart_format.sh check exit ${r.exitCode}');
         });
-        await item('browser-extension', (File log) async {
-          // Every node process records what it reads of the checkout
-          // (test_flow/local_gate_reads.dart); that is the result's key.
-          final Directory observe = Directory(
-            '${logs.path}/browser-extension-reads',
-          );
-          final Map<String, String> env = gateReadRecorderEnv(
-            dir: observe,
-            root: workdir,
-          );
-          final _Ran mirror = await _run(
-            'node',
-            <String>[
-              'tools/browser-extension/scripts/sync-mirrors.mjs',
-              '--check',
-            ],
-            cwd: workdir,
-            log: log,
-            environment: env,
-          );
-          if (mirror.exitCode != 0) {
-            return GateVerdict.fail('mirror check exit ${mirror.exitCode}');
-          }
-          final _Ran popup = await _run(
-            'node',
-            <String>['--test', 'tools/popup/build-popup.test.mjs'],
-            cwd: workdir,
-            log: log,
-            environment: env,
-          );
-          final GateVerdict split = judgeNodeTests(
-            popup.exitCode,
-            popup.output,
-          );
-          if (!split.ok) return split;
-          final List<String> suites =
-              Directory('$workdir/tools/browser-extension')
-                  .listSync()
-                  .whereType<File>()
-                  .map((File f) => f.uri.pathSegments.last)
-                  .where((String n) => n.endsWith('.test.js'))
-                  .toList()
-                ..sort();
-          final _Ran tests = await _run(
-            'node',
-            <String>['--test', ...suites],
-            cwd: '$workdir/tools/browser-extension',
-            log: log,
-            environment: env,
-          );
-          final GateVerdict v = judgeNodeTests(tests.exitCode, tests.output);
-          final GateReadsResult seen = collectGateReads(
-            dir: observe,
+        await item(
+          'browser-extension',
+          (File log) => runBrowserExtensionGate(
             workdir: workdir,
+            log: log,
             tree: tree,
-          );
-          final GateReads? reads = seen.reads;
-          if (reads == null) {
-            // Recorded without a key: never re-used.
-            log.writeAsStringSync(
-              'reads not observed in full (${seen.blind}); '
-              'this result will not be re-used\n',
-              mode: FileMode.append,
-            );
-            return v;
-          }
-          return GateVerdict(
-            v.ok,
-            v.summary,
-            reds: v.reds,
-            key: gateObservedKey(
-              item: 'browser-extension',
-              tree: tree,
-              toolchain: nodeToolchain,
-              reads: reads,
-              version: kLocalGateRecordVersion,
-            ),
-            reads: reads,
-          );
-        });
+            nodeToolchain: nodeToolchain,
+            records: records,
+            mergeBase: mergeBase,
+          ),
+        );
         await Future.wait(<Future<void>>[
           item('analyze', (File log) async {
             // The whole app takes 10 to 17 GB, often more than a cloud machine
@@ -3220,13 +3307,13 @@ Future<int> _gate(LocalGateOptions o) async {
           mergeBase: mergeBase,
           at: DateTime.now(),
           gateCode: gateCode,
-          items: <String, GateItemRecord>{
-            ...?earlier?.items,
-            for (final MapEntry<String, GateVerdict> e in found.entries)
-              e.key: e.value.toRecord(),
-          },
+          items: recordedGateItems(earlier, found),
         ),
       );
+      if (verdicts.values.any((GateVerdict v) => v.setupFailed)) {
+        stderr.writeln('LOCAL GATE: INCOMPLETE - $sha (test setup failed)');
+        return 70;
+      }
       final bool green = o.items.every((String i) => verdicts[i]?.ok ?? false);
       final int preexisting = <GateVerdict>[...verdicts.values].fold<int>(
         0,
