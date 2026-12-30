@@ -194,7 +194,7 @@ node tool/claude_hooks/heavy_exec.mjs --projects reset <编号>
   - `dart tool/sched.dart stop`：让调度器退休（不再接新活、跑完在途的再退）；`dart tool/sched.dart ensure`：确保有一个在跑并打印 pid。
 - **关掉调度器**：`CI=true`、`FUSHI_HEAVY=off`、或进程环境里有父进程的授权（`FUSHI_HEAVY_LEASE`，嵌套在 heavy 底下的工具）时客户端进入 off 模式：不连、不起调度器，本机租约立即给（无槽），作业的每一批都交回本机跑。
 
-- **云端写代码会话**（代数 80）可以使用任一家或两家云池。只在有 Claude 会话信箱时提供 `fushi-handoff` 转交。装法见 [cloud-units.md](cloud-units.md#在云端写代码的会话)。
+- **云端写代码会话**默认经转交信箱把作业交给开发机的共用调度器，开发机不在时在会话机器跑；设 `FUSHI_SESSION_SCHEDULER=standalone` 才自己用任一家或两家云池（代数 80）。只在有 Claude 会话信箱时提供 `fushi-handoff` 转交。装法见 [cloud-units.md](cloud-units.md#在云端写代码的会话)。
 
 ## 2. 架构
 

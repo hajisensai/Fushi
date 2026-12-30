@@ -29,9 +29,12 @@
 // Cloud sessions that write code (tool/cloud_session/) share a mailbox of
 // theirs, each at a desk of its own: `claude/cloud-<desk>-<k>-...`. It is not
 // the owner's: what a machine says there about a test may become a commit
-// status, and a session could write it (sched_remote_cloud.dart
-// SchedCloudConfig.sessionBox). A machine that
-// starts serves whoever has waited longest, whichever desk that is.
+// status, and a session could write it. Their jobs for the owner's scheduler
+// go through theirs too (sched_session_queue.dart), and then run on the
+// owner's machines: the mailboxes are apart, the machines are shared
+// (sched_remote_cloud.dart SchedCloudConfig.sessionBox says what that trusts).
+// A machine that starts serves whoever has waited longest, whichever desk
+// that is.
 //
 // What goes through it is what goes to any other remote node: the snapshot,
 // uncommitted work included, never the baked secrets
@@ -414,17 +417,24 @@ class CloudBox {
     void Function()? heard,
   }) async {
     if (at == null) await _ensure();
-    final Process p = await _steps.start(
-      'git',
-      args,
-      workingDirectory: at ?? repo,
-      environment: <String, String>{
-        ..._env,
-        'GIT_INDEX_FILE': ?index,
-        // A partial clone must not download what is only being looked for.
-        if (offline) 'GIT_NO_LAZY_FETCH': '1',
-      },
-    );
+    final Process p;
+    try {
+      p = await _steps.start(
+        'git',
+        args,
+        workingDirectory: at ?? repo,
+        environment: <String, String>{
+          ..._env,
+          'GIT_INDEX_FILE': ?index,
+          // A partial clone must not download what is only being looked for.
+          if (offline) 'GIT_NO_LAZY_FETCH': '1',
+        },
+      );
+    } on ProcessException catch (e) {
+      // One git that did not run, like any other. (Its full text includes the
+      // arguments.)
+      throw CloudBoxError('git ${args.first} did not start: ${e.message}');
+    }
     try {
       if (input != null) p.stdin.add(utf8.encode(input));
       await p.stdin.close();
@@ -479,10 +489,20 @@ class CloudBox {
   }
 
   /// [repo] is made at the first use, not when a scheduler lists its nodes.
+  /// One that failed is made again at the next: also what is left of it.
   Future<void> _ensure() => _made ??= () async {
-    if (Directory(repo).existsSync()) return;
-    await Directory(repo).create(recursive: true);
-    await git(<String>['init', '--quiet', '--bare', '.'], at: repo);
+    try {
+      if (File('$repo/HEAD').existsSync() ||
+          FileSystemEntity.typeSync('$repo/.git') !=
+              FileSystemEntityType.notFound) {
+        return;
+      }
+      await Directory(repo).create(recursive: true);
+      await git(<String>['init', '--quiet', '--bare', '.'], at: repo);
+    } on Object {
+      _made = null;
+      rethrow;
+    }
   }();
   Future<void>? _made;
 

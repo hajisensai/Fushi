@@ -38,6 +38,7 @@ import 'cloud_units.dart' show cloudUnitsRefusal, kCloudUnitsRepo;
 import 'sched/sched_cloud_box.dart';
 import 'sched/sched_client.dart';
 import 'sched/sched_model.dart';
+import 'sched/sched_proc.dart' show collectDistProcess;
 import 'sched/sched_session_queue.dart';
 import 'sched/sched_remote_cloud.dart' show SchedCloudConfig, schedCloudId;
 import 'test_flow/gh.dart' show runGh;
@@ -45,6 +46,7 @@ import 'test_flow/heavy_job.dart' show heavyStateDir;
 import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
 import 'test_flow/merge_permission.dart'
     show kMergeAllowlistWorkflow, parseMergeAllowlist;
+import 'test_flow/step_processes.dart' show StepProcesses, inStepProcesses;
 
 /// The repositories a gate or a branch may be of -> the key of the owner's
 /// checkout in cloud.local.json's `repos`; null: the one this file is in.
@@ -56,6 +58,14 @@ const Map<String, String?> kHandoffRepos = <String, String?>{
 /// An ask nobody got to for this long is dropped: the pull request has moved
 /// on by then.
 const Duration kHandoffKept = Duration(days: 2);
+
+/// How long a session waits for the answer to a step of [kHandoffDesk].
+const Duration kHandoffAnswerWait = Duration(minutes: 6);
+
+/// The most one command of an ask may take, but for a gate's own (that one
+/// may be hours in the queue): less than whoever asked waits for it, and the
+/// asks behind it are not held up by one that never comes back.
+const Duration kHandoffCommandMost = Duration(minutes: 5);
 
 /// The developer account feedback is filed under (CLAUDE.md).
 const String _feedbackAs = 'wBtFO05mSuEKt1Iq';
@@ -327,10 +337,35 @@ class HandoffClient {
             '${a.id}.json': await box.store(a.encode()),
         }, expect: tip);
         return mine.id;
-      } on CloudBoxError {
-        if (attempt == 4) rethrow;
+      } on CloudBoxError catch (e) {
+        if (attempt == 4) {
+          throw CloudBoxError(
+            '${e.message}; it may have got there all the same: look at '
+            'fushi-handoff status before asking again',
+          );
+        }
       }
     }
+  }
+
+  /// What came of [id], waited for; null: nothing [within] that. A look that
+  /// fails says nothing of it: it is still asked for.
+  Future<HandoffOutcome?> answer(
+    String id, {
+    Duration within = kHandoffAnswerWait,
+    Duration every = const Duration(seconds: 5),
+  }) async {
+    final Stopwatch waited = Stopwatch()..start();
+    while (waited.elapsed < within) {
+      await Future<void>.delayed(every);
+      try {
+        final HandoffOutcome? o = await outcome(id);
+        if (o != null && o.state != 'running') return o;
+      } on CloudBoxError {
+        // The next look.
+      }
+    }
+    return null;
   }
 
   /// What came of the ask [id]; null: not got to yet.
@@ -359,6 +394,11 @@ typedef HandoffDo = Future<HandoffOutcome> Function(HandoffAsk ask);
 
 /// The owner's end. What was taken up is on record in [records] before it is
 /// done, so nothing is ever done twice.
+///
+/// Nothing here waits for anything but the look at the mailbox itself
+/// ([_look]): that is what the jobs of the sessions live by ([queue]: its
+/// beat, their cancelling, new ones). What is asked for is read beside it
+/// ([_errands]) and done beside it ([_begin]), and may fail or hang there.
 class HandoffServer {
   HandoffServer({
     required this.box,
@@ -375,7 +415,7 @@ class HandoffServer {
   final HandoffDo act;
   final void Function(String line) log;
 
-  /// How often the mailbox is looked at while a gate runs.
+  /// How often the mailbox is looked at while something is at work.
   final Duration poll;
 
   /// How long to go on looking after something of [kHandoffDesk] was done:
@@ -384,55 +424,57 @@ class HandoffServer {
   final SessionQueue? queue;
   final Stopwatch _sinceDesk = Stopwatch();
 
-  final List<(String, HandoffAsk)> _gates = <(String, HandoffAsk)>[];
+  /// The last of each: the gates one after another, everything else too.
+  final Map<bool, Future<void>> _lanes = <bool, Future<void>>{};
+
+  /// How many of them are not over.
+  int _open = 0;
+
+  Future<void>? _errand;
+
+  /// What is asked for is to be read, also when nothing is at work: somebody
+  /// may have asked since it last was.
+  bool _again = true;
+  Completer<void> _moved = Completer<void>();
+
+  /// Desks that have not been told all of theirs; [_untold] on disk.
   final Set<String> _changed = <String>{};
+
+  File _untold(String desk) => File('${records.path}/$desk.untold');
 
   File _record(String desk, String id) =>
       File('${records.path}/$desk/$id.json');
 
   void _write(String desk, String id, HandoffOutcome o) {
     final File f = _record(desk, id)..parent.createSync(recursive: true);
+    _untold(desk).writeAsStringSync('');
     f.writeAsStringSync(_encodeOutcome(o), flush: true);
     _changed.add(desk);
   }
 
+  void _wake() {
+    if (!_moved.isCompleted) _moved.complete();
+  }
+
+  bool get _busy =>
+      _open > 0 ||
+      queue?.busy == true ||
+      (_sinceDesk.isRunning && _sinceDesk.elapsed < linger);
+
+  bool get _more => _busy || _errand != null || _again;
+
   /// Everything asked for by now, and what is asked for while it is done.
-  /// Gates one after another; the rest at once, also beside a gate.
+  /// Gates one after another, the rest beside them.
   Future<void> serve() async {
     _recover();
     await _look();
-    while (queue?.busy == true ||
-        _gates.isNotEmpty ||
-        (_sinceDesk.isRunning && _sinceDesk.elapsed < linger)) {
-      if (_gates.isEmpty) {
-        await Future<void>.delayed(poll);
-        try {
-          await _look();
-        } on CloudBoxError catch (e) {
-          log('mailbox: $e');
-        }
-        continue;
-      }
-      final (String desk, HandoffAsk ask) = _gates.removeAt(0);
-      bool over = false;
-      final Completer<void> ended = Completer<void>();
-      unawaited(
-        _do(desk, ask).whenComplete(() {
-          over = true;
-          ended.complete();
-        }),
-      );
-      while (!over) {
-        await Future.any(<Future<void>>[
-          ended.future,
-          Future<void>.delayed(poll),
-        ]);
-        try {
-          await _look();
-        } on CloudBoxError catch (e) {
-          log('mailbox: $e');
-        }
-      }
+    while (_more) {
+      await Future.any(<Future<void>>[
+        _moved.future,
+        Future<void>.delayed(poll),
+      ]);
+      if (_moved.isCompleted) _moved = Completer<void>();
+      if (_more) await _look();
     }
     await _tell();
   }
@@ -441,6 +483,12 @@ class HandoffServer {
   void _recover() {
     if (!records.existsSync()) return;
     for (final FileSystemEntity d in records.listSync()) {
+      if (d is File) {
+        final String name = d.uri.pathSegments.last;
+        if (name.endsWith('.untold')) {
+          _changed.add(name.substring(0, name.length - 7));
+        }
+      }
       if (d is! Directory) continue;
       final String desk = d.uri.pathSegments.lastWhere((String s) => s != '');
       if (!kCloudDesk.hasMatch(desk)) continue;
@@ -455,38 +503,82 @@ class HandoffServer {
     }
   }
 
+  /// One look at the mailbox. One that fails is one that saw nothing: what is
+  /// at work goes on, and the next one looks again.
   Future<void> _look() async {
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    final refs = await box.tips();
-    queue?.poll(refs);
+    await queue?.beat();
+    final Map<String, String> refs;
+    try {
+      refs = await box.tips();
+      queue?.poll(refs);
+    } on Exception catch (e) {
+      log('mailbox: $e');
+      queue?.poll(null);
+      // With nothing at work, the next run is the next look.
+      _again = false;
+      return;
+    }
+    if (_errand != null || !(_again || _busy)) return;
+    _again = false;
+    _errand = _errands(refs).whenComplete(() {
+      _errand = null;
+      if (!_busy) _wake();
+    });
+  }
+
+  /// Reads what is asked for in [refs] and has it done, and tells what came of
+  /// what was. A desk that cannot be read does not hold up the others.
+  Future<void> _errands(Map<String, String> refs) async {
     for (final String desk in cloudAskingDesks(refs.keys)) {
-      final Map<String, String> files = _byId(
-        await box.fetch(cloudAskBranch(desk)),
-      );
-      for (final MapEntry<String, String> e in files.entries) {
-        if (!kCloudId.hasMatch(e.key)) continue;
-        if (_record(desk, e.key).existsSync()) continue;
-        final HandoffAsk? ask = HandoffAsk.decode(
-          e.key,
-          await box.read(e.value),
-        );
-        if (ask == null || now - ask.atMs >= kHandoffKept.inMilliseconds) {
-          continue;
-        }
-        final String? bad = handoffRefusal(ask.op, ask.args);
-        if (bad != null) {
-          _write(desk, ask.id, (state: 'refused', note: bad));
-          continue;
-        }
-        _write(desk, ask.id, (state: 'running', note: ''));
-        if (ask.op == 'gate') {
-          _gates.add((desk, ask));
-        } else {
-          await _do(desk, ask);
-        }
+      final List<HandoffAsk> taken = <HandoffAsk>[];
+      try {
+        await _read(desk, taken);
+      } on Object catch (e) {
+        log('$desk: $e');
+      }
+      // That they are at work, before they are.
+      if (taken.isNotEmpty) await _tell();
+      for (final HandoffAsk ask in taken) {
+        _begin(desk, ask);
       }
     }
     await _tell();
+  }
+
+  /// Takes up what [desk] asks for and is not on record: into [taken].
+  Future<void> _read(String desk, List<HandoffAsk> taken) async {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final Map<String, String> files = _byId(
+      await box.fetch(cloudAskBranch(desk)),
+    );
+    for (final MapEntry<String, String> e in files.entries) {
+      if (!kCloudId.hasMatch(e.key)) continue;
+      if (_record(desk, e.key).existsSync()) continue;
+      final HandoffAsk? ask = HandoffAsk.decode(e.key, await box.read(e.value));
+      if (ask == null || now - ask.atMs >= kHandoffKept.inMilliseconds) {
+        continue;
+      }
+      final String? bad = handoffRefusal(ask.op, ask.args);
+      if (bad != null) {
+        _write(desk, ask.id, (state: 'refused', note: bad));
+        continue;
+      }
+      _write(desk, ask.id, (state: 'running', note: ''));
+      taken.add(ask);
+    }
+  }
+
+  void _begin(String desk, HandoffAsk ask) {
+    final bool gate = ask.op == 'gate';
+    _open++;
+    _lanes[gate] = (_lanes[gate] ?? Future<void>.value())
+        .then((_) => _do(desk, ask))
+        .catchError((Object e) => log('$desk: ${ask.op}: $e'))
+        .whenComplete(() {
+          _open--;
+          _again = true;
+          _wake();
+        });
   }
 
   Future<void> _do(String desk, HandoffAsk ask) async {
@@ -510,7 +602,8 @@ class HandoffServer {
     }
   }
 
-  /// Puts what changed where the sessions read it.
+  /// Puts what changed where the sessions read it. What does not get there
+  /// stays on record for the next time, also of another run.
   Future<void> _tell() async {
     for (final String desk in _changed.toList()) {
       _changed.remove(desk);
@@ -522,9 +615,12 @@ class HandoffServer {
           ).parent.listSync().whereType<File>())
             f.uri.pathSegments.last: await box.store(f.readAsStringSync()),
         });
-      } on CloudBoxError {
+        if (!_changed.contains(desk) && _untold(desk).existsSync()) {
+          _untold(desk).deleteSync();
+        }
+      } on Object catch (e) {
         _changed.add(desk);
-        rethrow;
+        log('$desk: $e');
       }
     }
   }
@@ -551,7 +647,11 @@ String? handoffKeepBranch(Object? pulls, {required String tip}) {
 }
 
 Future<String> _gh(List<String> args) async {
-  final ProcessResult r = await runGh(args);
+  final ProcessResult r = await runGh(
+    args,
+    by: (String gh, List<String> a) =>
+        handoffProcess(gh, a, within: kHandoffCommandMost),
+  );
   if (r.exitCode != 0) {
     throw StateError('gh ${args.take(2).join(' ')}: ${'${r.stderr}'.trim()}');
   }
@@ -687,12 +787,15 @@ Future<HandoffOutcome> _act(
             root,
             '${state.path}/${kHandoffRepos[repo]}',
           ),
+          within: null,
         );
       }
-      return _run(Platform.resolvedExecutable, <String>[
-        'tool/local_gate.dart',
-        '--pr=$pr',
-      ], '$root/fushi');
+      return _run(
+        Platform.resolvedExecutable,
+        <String>['tool/local_gate.dart', '--pr=$pr'],
+        '$root/fushi',
+        within: null,
+      );
     case 'delete-branch':
       final String branch = ask.args[1];
       final Object? ref = jsonDecode(
@@ -755,7 +858,12 @@ Future<HandoffOutcome> _act(
 Future<HandoffOutcome> _deskStep(HandoffAsk ask, String own) async {
   if (ask.op == 'feedback-queue') {
     // What is merged is judged by it.
+    // No gc of the owner's repository in here: it would be cut off half way.
     final HandoffOutcome got = await _run('git', <String>[
+      '-c',
+      'gc.auto=0',
+      '-c',
+      'maintenance.auto=false',
       'fetch',
       '--quiet',
       'origin',
@@ -782,18 +890,57 @@ Future<HandoffOutcome> _deskStep(HandoffAsk ask, String own) async {
   }
 }
 
+/// Runs one command to its end, [within] a time when there is one. One that is
+/// not back by then is ended, and what it did is not known.
+Future<ProcessResult> handoffProcess(
+  String executable,
+  List<String> args, {
+  String? cwd,
+  Duration? within,
+}) => within == null
+    ? Process.run(
+        executable,
+        args,
+        workingDirectory: cwd,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      )
+    : inStepProcesses((StepProcesses steps) async {
+        final Process p = await steps.start(
+          executable,
+          args,
+          workingDirectory: cwd,
+        );
+        unawaited(p.stdin.close().catchError((Object _) {}));
+        final ({ProcessResult result, bool stalled, bool overran}) done =
+            await collectDistProcess(
+              p,
+              ceiling: within,
+              kill: () => steps.end(p),
+              afterExit: () => steps.end(p),
+            );
+        if (done.overran) {
+          throw TimeoutException(
+            '$executable ${args.first} was ended; it may have done it all '
+            'the same: look before asking again',
+            within,
+          );
+        }
+        return done.result;
+      });
+
 Future<HandoffOutcome> _run(
   String executable,
   List<String> args,
   String cwd, {
   bool whole = false,
+  Duration? within = kHandoffCommandMost,
 }) async {
-  final ProcessResult r = await Process.run(
+  final ProcessResult r = await handoffProcess(
     executable,
     args,
-    workingDirectory: cwd,
-    stdoutEncoding: utf8,
-    stderrEncoding: utf8,
+    cwd: cwd,
+    within: within,
   );
   final List<String> lines = <String>[
     for (final String l in const LineSplitter().convert(
@@ -909,7 +1056,8 @@ Future<void> main(List<String> argv) async {
               Platform.environment,
             ),
           ),
-          stdout.writeln,
+          (String l) => stdout.writeln('${DateTime.now()} $l'),
+          records: Directory('${dir.path}/jobs'),
         ),
         records: Directory('${dir.path}/asks'),
         act: (HandoffAsk a) => _act(
@@ -974,11 +1122,7 @@ Future<void> main(List<String> argv) async {
     }
     final String id = await client.ask(args.first, rest);
     if (takes != null) {
-      final Stopwatch waited = Stopwatch()..start();
-      while (waited.elapsed < const Duration(minutes: 6)) {
-        await Future<void>.delayed(const Duration(seconds: 5));
-        final HandoffOutcome? o = await client.outcome(id);
-        if (o == null || o.state == 'running') continue;
+      if (await client.answer(id) case final HandoffOutcome o) {
         stdout.writeln(o.note);
         if (o.state != 'done') code = 1;
         return;

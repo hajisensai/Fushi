@@ -872,16 +872,16 @@ class _Heavy {
 
   /// While a scheduler job runs: the caller gone ends it with
   /// [kHeavyCallerGoneExit], Ctrl-C with 130. Leaving closes the
-  /// connection (the scheduler stops the job's batches elsewhere) and the
-  /// Job Object ends the batches here.
+  /// connection (the scheduler stops the job's batches elsewhere), calls off
+  /// what is in a mailbox (step_processes.dart endToolNow), and the Job
+  /// Object ends the batches here.
   ({Timer? watch, StreamSubscription<ProcessSignal> ctrlC}) _watchJob() {
     void leave(int code, String why) {
       stderr.writeln(why);
       _record(HeavyRanWhere.here, Duration.zero, code);
-      // This job's local batches: their process groups (POSIX) do not die
-      // with this process.
-      endEveryStepProcessNow();
-      exit(code);
+      // This job's local batches too: their process groups (POSIX) do not
+      // die with this process.
+      unawaited(endToolNow(code));
     }
 
     return (

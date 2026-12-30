@@ -181,9 +181,17 @@ class SchedCloudConfig implements CloudPool {
   final String box;
 
   /// The mailbox of the cloud sessions that write code, where this machine
-  /// looks for what they hand over (tool/cloud_handoff.dart). Never [box]:
-  /// whoever may write there can say how a test ended, and this machine posts
-  /// that as a commit status ([countForCi]).
+  /// looks for what they hand over (tool/cloud_handoff.dart) and for their
+  /// jobs (sched_session_queue.dart). Never [box]: whoever may write there can
+  /// say how a test ended, and this machine posts that as a commit status
+  /// ([countForCi]).
+  ///
+  /// The two mailboxes are kept apart; the machines are not. The jobs of
+  /// sessions run on the machines of [box], also on those whose results count
+  /// for CI, as the same user and beside what a machine keeps from one batch
+  /// to the next. So whoever may write to [sessionBox] can have code run where
+  /// CI's results are made, and is trusted like whoever may push here: it is
+  /// the owner's alone.
   final String? sessionBox;
 
   /// Ordered routine triggers sharing one mailbox and a total machine cap.

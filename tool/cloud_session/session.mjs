@@ -258,6 +258,30 @@ function usable(provider, result, env) {
   }
 }
 
+/** Who assigns this session's cloud jobs, and what the user should hear about it (never a value of a token). */
+export function schedulerMode(env, checkout) {
+  const notes = [];
+  if (!env.FUSHI_CLOUD_BOX?.trim()) return { shared: false, notes };
+  const asked = env.FUSHI_SESSION_SCHEDULER?.trim() || 'shared';
+  if (!['shared', 'standalone'].includes(asked)) {
+    notes.push('FUSHI_SESSION_SCHEDULER must be shared or standalone. Its value is ignored, the default is shared.');
+  }
+  if (asked === 'standalone') return { shared: false, notes };
+  // The commands run the checkout's own scheduler, not the seed's.
+  if (!existsSync(path.join(checkout, 'fushi', 'tool', 'sched', 'sched_session_queue.dart'))) {
+    notes.push(`${checkout} is too old for the owner's shared scheduler: merge develop and restart the session. ` +
+      'Until then only the pools configured in this session are used.');
+    return { shared: false, notes };
+  }
+  const ignored = Object.keys(env).filter((k) => env[k]?.trim() &&
+    /^FUSHI_(?:CLOUD_(?:FIRE_URL|TOKEN)(?:_\d+)?|CLOUD_MACHINES|CODEX_(?:BOX|ENV|MACHINES))$/.test(k)).sort();
+  if (ignored.length) {
+    notes.push(`Ignored in shared mode, the owner's machine sets the pools: ${ignored.join(', ')}. ` +
+      'To launch machines from this session set FUSHI_SESSION_SCHEDULER=standalone.');
+  }
+  return { shared: true, notes };
+}
+
 function oldDesk(file) {
   if (!existsSync(file)) return undefined;
   try {
@@ -290,7 +314,7 @@ function configure(env, home, from) {
   clearCloudTokens(gitEnv);
   const attached = wanted && repos.map((dir) => originOf(dir, gitEnv))
     .find((o) => o && slug(o) === slug(wanted) && (/^https?:\/\//.test(o) || path.isAbsolute(o)));
-  const shared = wanted && env.FUSHI_SESSION_SCHEDULER !== 'standalone';
+  const { shared, notes } = schedulerMode(env, checkout);
   const at = { desk, box: attached || wanted, tokenFile };
   // A shared session only submits jobs. It must never retain launcher
   // credentials or start a competing pool, even when the mailbox is down.
@@ -306,6 +330,7 @@ function configure(env, home, from) {
   console.log(`FUSHI_SESSION_CHECKOUT=${checkout}`);
   console.log(`FUSHI_DIST_CONFIG=${sessionWorkers(home)}`);
   console.log(`FUSHI_SESSION_PROVIDERS=${[relay && 'shared', claude && 'claude', codex && 'codex'].filter(Boolean).join(',')}`);
+  for (const note of notes) console.log(`FUSHI_SESSION_NOTE=${note}`);
 }
 
 async function activate(env, home, checkout) {
