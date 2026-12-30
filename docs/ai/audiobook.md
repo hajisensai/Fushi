@@ -272,7 +272,7 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
    - 书属于某个系列时默认全系列都用；只用在这一本加 `--scope book`。
    - 插画从它所在的卷和章起用，本机图片从本书开头起用。角色后来换了造型，就再设一张，用 `--start-volume`、`--start-section` 指定从哪里起用。只有一张时，前后都用它。
 
-4. 设表情图。表情是 `smile`（微笑）、`laugh`（大笑）、`sad`（难过）、`angry`（生气），播放时按台词自动换上，不用逐句指定。取图的参数和头像一样；角色有几张头像时，用 `--avatar` 指明是哪一张（`cast` 里的 `avatar`）：
+4. 设表情图。表情是 `smile`（微笑）、`laugh`（大笑）、`sad`（难过）、`angry`（生气），播放时自动换上。取图的参数和头像一样；角色有几张头像时，用 `--avatar` 指明是哪一张（`cast` 里的 `avatar`）：
 
    ```bash
    fushi_cli tts-studio cast-mood book:KEY "角色名" smile --illustration 5 --crop 300,90,340
