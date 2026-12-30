@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/anki_handlebar_picker.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi/src/mining/card_type_label.dart';
 import 'package:fushi/src/mining/popup_mining_scheme_summary.dart';
@@ -515,10 +516,14 @@ class PopupMiningSchemeTarget {
     required this.noteTypes,
     required this.inheritedFields,
     this.inheritedNoteTypeName,
+    this.handlebars = const AnkiHandlebarSource(),
   });
 
   /// 从 Anki 制卡设置组装。
-  factory PopupMiningSchemeTarget.fromAnki(AnkiSettings settings) {
+  factory PopupMiningSchemeTarget.fromAnki(
+    AnkiSettings settings, {
+    AnkiHandlebarSource handlebars = const AnkiHandlebarSource(),
+  }) {
     final AnkiNoteType? current = settings.selectedNoteType;
     return PopupMiningSchemeTarget(
       decks: <String>[for (final AnkiDeck d in settings.availableDecks) d.name],
@@ -533,25 +538,27 @@ class PopupMiningSchemeTarget {
       },
       inheritedFields: _ankiFields(settings, current),
       inheritedNoteTypeName: current?.name ?? settings.selectedNoteTypeName,
+      handlebars: handlebars,
     );
   }
 
   /// 从本机复习的制卡选项组装。只列有类型记录的笔记类型（方案按名字点名，
   /// `resolveSrsMiningDestination` 只认得出有记录的）。
-  factory PopupMiningSchemeTarget.fromSrs(SrsMiningChoices choices) =>
-      PopupMiningSchemeTarget(
-        decks: <String>[
-          for (final (String, String) deck in choices.decks) deck.$2,
-        ],
-        noteTypes: <String, List<PopupMiningSchemeField>>{
-          for (final SrsNoteTypeView type in choices.noteTypes)
-            if (choices.schemeFieldsByType[type.id]
-                case final List<PopupMiningSchemeField> fields)
-              type.name: fields,
-        },
-        inheritedFields: choices.resolvedSchemeFields,
-        inheritedNoteTypeName: choices.resolvedNoteTypeName ?? 'Lapis',
-      );
+  factory PopupMiningSchemeTarget.fromSrs(
+    SrsMiningChoices choices, {
+    AnkiHandlebarSource handlebars = const AnkiHandlebarSource(),
+  }) => PopupMiningSchemeTarget(
+    decks: <String>[for (final (String, String) deck in choices.decks) deck.$2],
+    noteTypes: <String, List<PopupMiningSchemeField>>{
+      for (final SrsNoteTypeView type in choices.noteTypes)
+        if (choices.schemeFieldsByType[type.id]
+            case final List<PopupMiningSchemeField> fields)
+          type.name: fields,
+    },
+    inheritedFields: choices.resolvedSchemeFields,
+    inheritedNoteTypeName: choices.resolvedNoteTypeName ?? 'Lapis',
+    handlebars: handlebars,
+  );
 
   /// 能选的卡组全名。
   final List<String> decks;
@@ -564,6 +571,9 @@ class PopupMiningSchemeTarget {
 
   /// 不换笔记类型（跟随设置）时卡落进的笔记类型名（卡型提示里用）；不知道时为 null。
   final String? inheritedNoteTypeName;
+
+  /// 字段模板能选哪些占位符（与字段映射页同一份）。
+  final AnkiHandlebarSource handlebars;
 
   /// [noteTypeName] 为 null（跟随设置）或这里没有的名字时给 [inheritedFields]。
   List<PopupMiningSchemeField> fieldsFor(String? noteTypeName) =>
@@ -914,6 +924,23 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
                   : field.template,
               border: const OutlineInputBorder(),
             ),
+            // 选完占位符焦点回到输入框时不全选：接着再插一个会把前面的替换掉。
+            selectAllOnFocus: false,
+          ),
+        ),
+        FushiIconButton(
+          key: ValueKey<String>(
+            'popup-mining-scheme-field-insert-${field.name}',
+          ),
+          icon: FushiIcons.add,
+          tooltip: t.popup_mining_scheme_field_insert,
+          enabled: !blank,
+          isWideTapArea: true,
+          onTap: () => insertAnkiHandlebar(
+            context: context,
+            field: field.name,
+            controller: _controllerFor(field.name),
+            source: widget.target.handlebars,
           ),
         ),
         FushiIconButton(
