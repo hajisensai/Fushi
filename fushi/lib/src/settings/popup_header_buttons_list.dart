@@ -246,6 +246,7 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
       confirmLabel: t.popup_mining_scheme_delete,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok || !mounted) return;
     _commit(_config.withoutScheme(scheme.id));

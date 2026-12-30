@@ -1978,13 +1978,14 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
             selectedCount: _selectedCandidates.length,
             onSelectAll: _selectAllVisible,
             onInvertSelection: _invertVisibleSelection,
-            actions: <Widget>[
-              FushiIconButton(
-                key: const ValueKey<String>('subtitle-batch-download'),
+            onExit: () => setState(_selectedCandidates.clear),
+            actions: <BatchAction>[
+              BatchAction(
+                key: 'subtitle-batch-download',
                 enabled: _busyName == null,
-                tooltip: t.video_jimaku_batch_download,
+                label: t.video_jimaku_batch_download,
                 icon: FushiIcons.download,
-                onTap: () => unawaited(_downloadSelected()),
+                onPressed: () => unawaited(_downloadSelected()),
               ),
             ],
           ),

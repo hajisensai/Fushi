@@ -2248,13 +2248,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
               if (_entries != null && _entries!.isNotEmpty)
                 FushiFilledButton(
                   onPressed: canApply ? _applyChoices : null,
-                  child: _applying
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: FushiCircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(t.sync_compare_apply(count: applyCount)),
+                  busy: _applying,
+                  child: Text(t.sync_compare_apply(count: applyCount)),
                 ),
             ],
           ),

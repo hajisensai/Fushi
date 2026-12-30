@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_choice_search.dart';
 import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
+import 'package:fushi/src/utils/components/fushi_confirm_popover.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -882,6 +883,9 @@ class FushiDialogAction extends StatelessWidget {
 /// [confirmDelay] 非空时确认键先置灰、标签尾挂剩余秒数，倒计时归零才可点——
 /// 给「容易手滑、事后难找回」的操作强制留一个停顿；此时焦点落在取消键上，
 /// Enter 不会把倒计时绕过去。
+///
+/// [nearTrigger]：从按钮直接触发的删除 / 移除不弹居中对话框，在按钮旁边问一句
+/// （[showFushiConfirmPopover]）；从菜单等来的、说明太长的仍是对话框。
 Future<bool> showFushiConfirmDialog({
   required BuildContext context,
   required String title,
@@ -893,7 +897,17 @@ Future<bool> showFushiConfirmDialog({
   bool destructive = false,
   bool barrierDismissible = true,
   Duration? confirmDelay,
+  bool nearTrigger = false,
 }) async {
+  if (nearTrigger && content == null && confirmDelay == null) {
+    final Future<bool>? asked = showFushiConfirmPopover(
+      title: title,
+      message: message,
+      confirmLabel: confirmLabel ?? t.dialog_ok,
+      destructive: destructive,
+    );
+    if (asked != null) return asked;
+  }
   final FushiDialogActionKind confirmKind = destructive
       ? FushiDialogActionKind.destructive
       : FushiDialogActionKind.primary;

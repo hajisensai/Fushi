@@ -299,6 +299,7 @@ Future<bool> removeMediaLockPasscode(
     confirmLabel: t.media_lock_passcode_remove_action,
     icon: FushiIcons.key,
     destructive: true,
+    nearTrigger: true,
   );
   if (!confirmed) return false;
   try {

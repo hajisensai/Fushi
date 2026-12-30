@@ -391,6 +391,7 @@ class _FushiWebBrowserHomePageState
       message: site.name,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed || !mounted) return;
     await _saveSites(removeWebBrowserSite(_sites, site));

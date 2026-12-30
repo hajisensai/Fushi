@@ -1102,13 +1102,8 @@ class _VideoImportDialogState extends State<VideoImportDialog>
             FushiSheetAction.confirm(
               child: FushiFilledButton(
                 onPressed: _canImport ? _doImport : null,
-                child: importing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(t.video_import_confirm),
+                busy: importing,
+                child: Text(t.video_import_confirm),
               ),
             ),
           ],

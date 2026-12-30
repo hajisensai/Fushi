@@ -251,6 +251,7 @@ class _VideoDownloadSubscriptionsPanelState
       icon: FushiIcons.delete,
       confirmLabel: t.dialog_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     await _guard(() => _host.delete(subscription.subscriptionId));
@@ -626,12 +627,8 @@ class _VideoDownloadSubscriptionsViewState
               onPressed: widget.checkingAll || enabled == 0
                   ? null
                   : widget.onCheckAll,
-              icon: widget.checkingAll
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const FushiIcon(FushiIcons.refresh, size: 18),
+              busy: widget.checkingAll,
+              icon: const FushiIcon(FushiIcons.refresh, size: 18),
               label: Text(
                 t.download_subscription_check_all,
                 maxLines: 1,

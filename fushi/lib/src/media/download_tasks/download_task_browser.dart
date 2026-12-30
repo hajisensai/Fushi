@@ -547,25 +547,24 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
   /// 全集——分组折叠时被收起来的成员不该被「全选」卷进来。
   Widget _buildBatchBar(List<DownloadTaskEntry> rendered) {
     final List<DownloadTaskEntry> selected = _selectedVisible(rendered);
-    final ThemeData theme = Theme.of(context);
-    Widget action({
+    BatchAction action({
       required String id,
       required IconData icon,
       required String tooltip,
       required DownloadBatchAction batchAction,
       VoidCallback? onTap,
-      Color? enabledColor,
+      bool destructive = false,
     }) {
       final bool enabled =
           !_batchRunning &&
           countDownloadTasksSupporting(selected, batchAction) > 0;
-      return FushiIconButton(
-        key: ValueKey<String>('download-batch-$id'),
+      return BatchAction(
+        key: 'download-batch-$id',
         enabled: enabled,
-        tooltip: tooltip,
+        label: tooltip,
         icon: icon,
-        enabledColor: enabledColor,
-        onTap:
+        destructive: destructive,
+        onPressed:
             onTap ??
             () => unawaited(
               _runBatchOn(List<DownloadTaskEntry>.of(selected), batchAction),
@@ -589,7 +588,8 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
           ..clear()
           ..addAll(next);
       }),
-      actions: <Widget>[
+      onExit: _exitSelection,
+      actions: <BatchAction>[
         action(
           id: 'resume',
           icon: FushiIcons.play,
@@ -627,7 +627,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
           icon: FushiIcons.delete,
           tooltip: t.download_task_delete,
           batchAction: DownloadBatchAction.delete,
-          enabledColor: theme.colorScheme.error,
+          destructive: true,
           onTap: () => unawaited(_confirmBatchDelete(rendered)),
         ),
       ],

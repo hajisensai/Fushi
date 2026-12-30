@@ -446,19 +446,15 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(t.media_tracking_plugins_remove_message), findsOneWidget);
-    await tester.tap(
-      find.descendant(of: find.byType(Dialog), matching: find.text(t.cancel)),
-    );
+    // 确认面板没有「取消」按钮：点外面就是取消。
+    await tester.tapAt(const Offset(1, 1));
     await settle(tester);
     expect(manager.installed, hasLength(1), reason: 'cancel keeps it');
     expect(Directory('${root.path}/$pluginId').existsSync(), isTrue);
 
     await tapKey(tester, 'tracking-plugin-remove-$pluginId');
     await tester.tap(
-      find.descendant(
-        of: find.byType(Dialog),
-        matching: find.text(t.media_tracking_plugins_remove_action),
-      ),
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
     );
     await settle(tester);
     expect(manager.installed, isEmpty);
@@ -528,10 +524,7 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(
-      find.descendant(
-        of: find.byType(Dialog),
-        matching: find.text(t.media_tracking_plugins_remove_action),
-      ),
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
     );
     await settle(tester);
     expect(tile(includedId), findsNothing);

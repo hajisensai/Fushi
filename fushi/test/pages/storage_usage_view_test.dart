@@ -298,7 +298,9 @@ void main() {
       find.text(t.storage_entry_delete_confirm_title(name: '吾輩は猫である')),
       findsOneWidget,
     );
-    await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     // 删除后触发重扫：必须经 runAsync 用真实事件循环驱动——FakeAsync 区里
     // 第二次 listen 的 async* generator 不会启动（插桩实测：listen 已挂上、
     // generator 首行永不执行；同一路径首次扫描正常、runAsync 下完整跑通），
@@ -360,7 +362,9 @@ void main() {
 
     await tester.tap(find.byIcon(FushiIcons.delete).first);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     final int reports = reportsDone;
     await untilRescanned(
       tester,
@@ -425,7 +429,9 @@ void main() {
       find.text(t.storage_entry_delete_database_snapshots_confirm_body),
       findsOneWidget,
     );
-    await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     final int reports = reportsDone;
     await untilRescanned(
       tester,
@@ -485,7 +491,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(t.dialog_delete));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     final int reports = reportsDone;
     await untilRescanned(
       tester,
@@ -591,7 +599,9 @@ void main() {
       find.text(t.storage_entry_delete_video_confirm_body),
       findsOneWidget,
     );
-    await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     // 重扫走真实事件循环（见上方书籍删除用例的说明）。
     final int reports = reportsDone;
     await untilRescanned(
@@ -697,7 +707,9 @@ void main() {
       find.text(t.storage_entry_delete_anime4k_presets_confirm_body),
       findsOneWidget,
     );
-    await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     final int reports = reportsDone;
     await untilRescanned(
       tester,
@@ -786,7 +798,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(FushiIcons.delete).first);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     // 与书籍删除用例同款重扫驱动（FakeAsync 区里 async* 不启动）。
     final int reports = reportsDone;
     await untilRescanned(
@@ -1092,7 +1106,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(clean);
     await tester.pumpAndSettle();
-    await tester.tap(find.text(t.dialog_cancel));
+    // 点面板外面 = 取消。
+    await tester.tapAt(const Offset(1, 1));
     await tester.pumpAndSettle();
     expect(pruneCalls, 0);
     expect(clean, findsOneWidget);

@@ -60,6 +60,7 @@ class LnReaderExtensionsSection extends StatelessWidget {
       icon: FushiIcons.delete,
       confirmLabel: t.mihon_extension_uninstall,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     try {

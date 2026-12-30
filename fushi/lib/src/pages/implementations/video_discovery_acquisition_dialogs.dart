@@ -1506,16 +1506,12 @@ class _VideoResourceSearchSurfaceState
                 : 'video-resource-submit',
           ),
           onPressed: _canSubmit(filter) ? () => unawaited(_submit()) : null,
-          icon: _submitting
-              ? const SizedBox.square(
-                  dimension: 16,
-                  child: FushiCircularProgressIndicator(strokeWidth: 2),
-                )
-              : FushiIcon(
-                  widget.subscription
-                      ? Icons.favorite_border_rounded
-                      : Icons.download_rounded,
-                ),
+          busy: _submitting,
+          icon: FushiIcon(
+            widget.subscription
+                ? Icons.favorite_border_rounded
+                : Icons.download_rounded,
+          ),
           label: Text(
             widget.subscription
                 ? t.video_discovery_subscribe
@@ -2144,12 +2140,8 @@ class _VideoDiscoverySubtitleSearchDialogState
                       _selected == null || !_hasSelectedTarget || _installing
                       ? null
                       : () => unawaited(_install()),
-                  icon: _installing
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: FushiCircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const FushiIcon(Icons.subtitles_outlined),
+                  busy: _installing,
+                  icon: const FushiIcon(Icons.subtitles_outlined),
                   label: Text(t.dialog_save),
                 ),
               ],

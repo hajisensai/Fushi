@@ -51,6 +51,7 @@ class LnReaderInstalledSourcesSection extends StatelessWidget {
       icon: FushiIcons.deleteSweep,
       confirmLabel: t.dialog_clear,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     try {

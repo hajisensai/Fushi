@@ -1670,14 +1670,8 @@ class _VideoDownloadJobCard extends StatelessWidget {
                       'video-download-job-retry-${job.jobId}',
                     ),
                     onPressed: busy ? null : onRetry,
-                    icon: busy
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: FushiCircularProgressIndicator(
-                              strokeWidth: 2,
-                            ),
-                          )
-                        : const FushiIcon(Icons.refresh, size: 18),
+                    busy: busy,
+                    icon: const FushiIcon(Icons.refresh, size: 18),
                     label: Text(t.retry),
                   ),
                 if (onResume != null)
@@ -1686,14 +1680,8 @@ class _VideoDownloadJobCard extends StatelessWidget {
                       'video-download-job-resume-${job.jobId}',
                     ),
                     onPressed: busy ? null : onResume,
-                    icon: busy
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: FushiCircularProgressIndicator(
-                              strokeWidth: 2,
-                            ),
-                          )
-                        : const FushiIcon(Icons.play_arrow, size: 18),
+                    busy: busy,
+                    icon: const FushiIcon(Icons.play_arrow, size: 18),
                     label: Text(t.download_task_resume),
                   ),
                 if (onCancel != null)
@@ -1704,19 +1692,11 @@ class _VideoDownloadJobCard extends StatelessWidget {
                           : 'video-download-job-cancel-${job.jobId}',
                     ),
                     onPressed: busy ? null : onCancel,
-                    icon: busy
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: FushiCircularProgressIndicator(
-                              strokeWidth: 2,
-                            ),
-                          )
-                        : FushiIcon(
-                            _seedingControl
-                                ? FushiIcons.pause
-                                : FushiIcons.close,
-                            size: 18,
-                          ),
+                    busy: busy,
+                    icon: FushiIcon(
+                      _seedingControl ? FushiIcons.pause : FushiIcons.close,
+                      size: 18,
+                    ),
                     label: Text(
                       _seedingControl ? t.download_task_pause : t.cancel,
                     ),

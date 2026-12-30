@@ -6,9 +6,9 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_blur_swap.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -155,7 +155,12 @@ class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter> {
           duration: fushiMotionDuration(context, FushiMotion.medium),
           reverseDuration: fushiMotionDuration(context, FushiMotion.short),
           transitionBuilder: (Widget child, Animation<double> p) =>
-              _BlurSwap(progress: p, child: child),
+              AnimatedBuilder(
+                animation: p,
+                child: child,
+                builder: (BuildContext context, Widget? child) =>
+                    FushiBlurSwap(progress: p.value, child: child!),
+              ),
           layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
             alignment: Alignment.center,
             children: <Widget>[
@@ -234,36 +239,5 @@ class _FushiLoadMoreFooterState extends State<FushiLoadMoreFooter> {
     ),
     onPressed: widget.onLoadMore,
     child: Text(label),
-  );
-}
-
-/// 糊着缩小退场、从略小放大着变清楚进场。静止时不挂任何图层。
-class _BlurSwap extends StatelessWidget {
-  const _BlurSwap({required this.progress, required this.child});
-
-  final Animation<double> progress;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: progress,
-    child: child,
-    builder: (BuildContext context, Widget? child) {
-      final double p = FushiMotion.standard.transform(
-        progress.value.clamp(0.0, 1.0),
-      );
-      final double blur = 3.5 * (1 - p);
-      return Opacity(
-        opacity: p,
-        child: Transform.scale(
-          scale: 0.96 + 0.04 * p,
-          child: ImageFiltered(
-            enabled: blur > 0.05,
-            imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-            child: child,
-          ),
-        ),
-      );
-    },
   );
 }

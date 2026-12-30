@@ -67,6 +67,7 @@ class MusicAnalysisModelsDialog extends StatelessWidget {
       icon: FushiIcons.delete,
       confirmLabel: t.music_visualizer_models_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (ok) await service.deleteModels();
   }

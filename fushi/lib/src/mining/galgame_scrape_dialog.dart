@@ -721,13 +721,8 @@ class _GalgameScrapeDialogState extends State<GalgameScrapeDialog>
             onPressed: _applyingCandidate != null
                 ? null
                 : () => _use(candidate),
-            child: identical(_applyingCandidate, candidate)
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(t.game_scrape_use),
+            busy: identical(_applyingCandidate, candidate),
+            child: Text(t.game_scrape_use),
           ),
         ],
       ),

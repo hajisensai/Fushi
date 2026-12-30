@@ -398,6 +398,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
       cancelLabel: t.cancel,
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok || !mounted) return;
     // 选范围、确认期间切换过复习库：选中的是旧库里的记录，不拿它去清新库，并告诉用户这次没清。
@@ -624,6 +625,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
       cancelLabel: t.cancel,
       icon: FushiIcons.folder,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok || !mounted) return;
     await _run('removeFolder', () async {

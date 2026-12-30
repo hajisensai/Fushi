@@ -364,13 +364,8 @@ class _LapisStyleEditorPageState extends State<LapisStyleEditorPage> {
               FushiFilledButton.icon(
                 key: const ValueKey<String>('lapis-ai-generate'),
                 onPressed: _aiBusy ? null : () => unawaited(_runAi()),
-                icon: _aiBusy
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const FushiIcon(FushiIcons.ai),
+                busy: _aiBusy,
+                icon: const FushiIcon(FushiIcons.ai),
                 label: Text(
                   _aiBusy ? t.ai_assist_working : t.ai_assist_generate,
                 ),

@@ -353,16 +353,12 @@ class _LeaderboardSignInPageState extends ConsumerState<LeaderboardSignInPage>
             FushiFilledButton(
               key: const ValueKey<String>('leaderboard-signin-submit'),
               onPressed: _canSubmit ? () => unawaited(_submit()) : null,
-              child: _submitting
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(
-                      _register
-                          ? t.leaderboard_signin_register_action
-                          : t.leaderboard_signin_login_action,
-                    ),
+              busy: _submitting,
+              child: Text(
+                _register
+                    ? t.leaderboard_signin_register_action
+                    : t.leaderboard_signin_login_action,
+              ),
             ),
           ],
         ),

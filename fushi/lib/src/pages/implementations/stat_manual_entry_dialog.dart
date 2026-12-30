@@ -6,6 +6,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/stats/stat_format.dart';
@@ -69,16 +70,13 @@ Future<void> addManualStudyEntry(
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
-      FushiSnackBar(
+      FushiUndoSnackBar(
         key: const ValueKey<String>('stat-manual-entry-snack'),
-        content: Text(t.stat_manual_entry_saved),
-        duration: kManualStudyEntryUndoVisible,
-        persist: false,
-        action: SnackBarAction(
-          key: const ValueKey<String>('stat-manual-entry-undo'),
-          label: t.undo,
-          onPressed: () => unawaited(_undo(db, saved, onChanged)),
-        ),
+        message: t.stat_manual_entry_saved,
+        visible: kManualStudyEntryUndoVisible,
+        undoLabel: t.undo,
+        undoKey: const ValueKey<String>('stat-manual-entry-undo'),
+        onUndo: () => unawaited(_undo(db, saved, onChanged)),
       ),
     );
 }
