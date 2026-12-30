@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/anki_handlebar_picker.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -164,6 +165,142 @@ void main() {
       ]);
       expect(kana[1].template, '{sentence}');
       expect(target.fieldsFor('Gone'), target.fieldsFor(null));
+    });
+  });
+
+  test('插入占位符：光标处插入、选区替换、没放过光标接在末尾', () {
+    const String text = '前<br>后';
+    TextEditingValue at(TextSelection selection) => insertHandlebarInto(
+      TextEditingValue(text: text, selection: selection),
+      '{sentence}',
+    );
+    final TextEditingValue middle = at(
+      const TextSelection.collapsed(offset: 1),
+    );
+    expect(middle.text, '前{sentence}<br>后');
+    expect(middle.selection, const TextSelection.collapsed(offset: 11));
+    // 反向拖出来的选区（base 在后）同样是替换。
+    expect(
+      at(const TextSelection(baseOffset: 5, extentOffset: 1)).text,
+      '前{sentence}后',
+    );
+    expect(
+      at(const TextSelection.collapsed(offset: -1)).text,
+      '$text{sentence}',
+    );
+  });
+
+  testWidgets('字段旁的选择按钮：选项与字段映射页同一份，插到光标处且保留手打内容；留空时不可用', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const AnkiHandlebarSource source = AnkiHandlebarSource(
+      dictionaryNames: <String>['大辞泉'],
+      frequencyDictionaryNames: <String>['JPDB'],
+    );
+    PopupMiningScheme? result;
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.windows),
+          home: Scaffold(
+            body: Builder(
+              builder: (BuildContext context) => TextButton(
+                onPressed: () async {
+                  result = await showPopupMiningSchemeEditor(
+                    context: context,
+                    target: PopupMiningSchemeTarget.fromAnki(
+                      _settings,
+                      handlebars: source,
+                    ),
+                    existing: const PopupMiningScheme(
+                      id: 'kana',
+                      label: '假名',
+                      noteTypeName: 'Kana',
+                    ),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    Finder key(String name) =>
+        find.byKey(ValueKey<String>('popup-mining-scheme-field-$name'));
+    Future<void> insert(String field, String option) async {
+      await tester.tap(key('insert-$field'));
+      await tester.pumpAndSettle();
+      final AnkiHandlebarPickerDialog dialog = tester
+          .widget<AnkiHandlebarPickerDialog>(
+            find.byType(AnkiHandlebarPickerDialog),
+          );
+      expect(
+        dialog.options,
+        AnkiHandlebarOptions.optionsForField(
+          dictionaryNames: source.dictionaryNames,
+          frequencyDictionaryNames: source.frequencyDictionaryNames,
+          currentValue: '',
+        ),
+      );
+      final Finder row = find.descendant(
+        of: find.byType(AnkiHandlebarPickerDialog),
+        matching: find.text(ankiHandlebarLabel(option)),
+      );
+      await tester.scrollUntilVisible(
+        row,
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(AnkiHandlebarPickerDialog),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.enterText(key('Front'), '[]');
+    tester
+        .state<EditableTextState>(
+          find.descendant(
+            of: key('Front'),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .widget
+        .controller
+        .selection = const TextSelection.collapsed(
+      offset: 1,
+    );
+    await tester.pump();
+    await insert('Front', '{expression}');
+    // 接着再插一个：焦点回到输入框时不得全选，否则前一个会被换掉。
+    await insert('Front', '{single-glossary-大辞泉}');
+    // 从没点过的空字段：直接得到这一个。
+    await insert('Sentence', '{sentence}');
+
+    await tester.tap(key('blank-Extra'));
+    await tester.pumpAndSettle();
+    await tester.tap(key('insert-Extra'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AnkiHandlebarPickerDialog), findsNothing);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('popup-mining-scheme-save')),
+    );
+    await tester.pumpAndSettle();
+    expect(result!.fieldTemplates, <String, String>{
+      'Front': '[{expression}{single-glossary-大辞泉}]',
+      'Sentence': '{sentence}',
+      'Extra': '',
     });
   });
 

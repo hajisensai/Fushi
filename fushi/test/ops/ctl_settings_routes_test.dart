@@ -9,6 +9,7 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/tts/providers/custom_http_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/voicepeak_tts_provider.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
@@ -450,6 +451,37 @@ void main() {
         ),
         400,
       );
+    });
+
+    test('服务模板：同一次调用给的密钥不被换模板清掉，与书写顺序无关', () {
+      const CustomHttpTtsDescriptor custom = CustomHttpTtsDescriptor();
+      final TtsVoicePreset next = applyCtlTtsParams(
+        base.copyWith(
+          params: <String, String>{
+            CustomHttpTtsDescriptor.endpointKey: 'http://127.0.0.1:1/tts',
+          },
+          secrets: <String, String>{CustomHttpTtsDescriptor.apiKeyKey: 'old'},
+        ),
+        custom,
+        <String, String>{
+          CustomHttpTtsDescriptor.apiKeyKey: 'new',
+          CustomHttpTtsDescriptor.templateKey: kXiaomiMimoTtsTemplate.id,
+        },
+        secretSources: <String>{CustomHttpTtsDescriptor.apiKeyKey},
+      );
+      expect(next.secrets[CustomHttpTtsDescriptor.apiKeyKey], 'new');
+      expect(custom.validate(next), isEmpty);
+      // 只换模板：上一家的密钥不带给新地址。
+      final TtsVoicePreset switched = applyCtlTtsParams(
+        base.copyWith(
+          secrets: <String, String>{CustomHttpTtsDescriptor.apiKeyKey: 'old'},
+        ),
+        custom,
+        <String, String>{
+          CustomHttpTtsDescriptor.templateKey: kXiaomiMimoTtsTemplate.id,
+        },
+      );
+      expect(switched.secrets, isEmpty);
     });
 
     test('合成时会启动的程序：AI 写不进，用户照常（BUG-6457）', () {

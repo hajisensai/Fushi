@@ -2,6 +2,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_runner.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_verify.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
+import 'package:fushi_engine/tts/providers/custom_http_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/edge_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/gpt_sovits_tts_provider.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -73,6 +74,32 @@ void main() {
         ttsEffectiveConcurrency(const EdgeTtsDescriptor(), _edge),
       );
       expect(pacing.gap, Duration.zero);
+    });
+
+    test('a custom HTTP voice is throttled only with an online template', () {
+      const CustomHttpTtsDescriptor descriptor = CustomHttpTtsDescriptor();
+      const TtsVoicePreset manual = TtsVoicePreset(
+        id: 'h',
+        providerId: CustomHttpTtsDescriptor.providerId,
+        name: 'HTTP',
+      );
+      final TtsRenderJob job = _job(concurrency: 4, gapMs: 300);
+      expect(
+        ttsRenderVoicePacing(
+          job,
+          descriptor,
+          descriptor.presetForPickedChoice(
+            manual,
+            CustomHttpTtsDescriptor.templateKey,
+            kXiaomiMimoTtsTemplate.id,
+          ),
+        ),
+        (concurrency: 4, gap: const Duration(milliseconds: 300)),
+      );
+      expect(ttsRenderVoicePacing(job, descriptor, manual), (
+        concurrency: 1,
+        gap: Duration.zero,
+      ));
     });
 
     test('local / self-hosted voices ignore the online throttle', () {

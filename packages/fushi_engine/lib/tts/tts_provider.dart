@@ -99,6 +99,15 @@ abstract class TtsProviderDescriptor {
       ? TtsProviderCategory.online
       : TtsProviderCategory.external;
 
+  /// 用 [preset] 合成时，正文会不会发给第三方在线服务。隐私提示、计费提示、限流参数、
+  /// 「改用本机声音」都只看它，不直接看 [capabilities]：同一个引擎可以因预设而异
+  /// （自定义 HTTP 选了内置的在线服务模板）。
+  bool isOnline(TtsVoicePreset preset) => capabilities.online;
+
+  /// [preset] 归哪一类：在线与否按 [isOnline]，其余同引擎的 [category]。
+  TtsProviderCategory categoryOf(TtsVoicePreset preset) =>
+      isOnline(preset) ? TtsProviderCategory.online : category;
+
   List<TtsParamSpec> get params;
 
   /// 本平台能不能用（系统 TTS 之类受平台限制）。
@@ -144,6 +153,22 @@ abstract class TtsProviderDescriptor {
     String paramKey,
     TtsVoice? option,
   ) => const <String, String?>{};
+
+  /// [TtsParamKind.choice] 参数 [key] 改成 [value]（空串 = 清空）后的整份预设。一个选项牵动
+  /// 别的参数或凭据时覆盖（自定义 HTTP 的服务模板）；默认只改这一项。设置页与控制通道同一条路。
+  TtsVoicePreset presetForPickedChoice(
+    TtsVoicePreset preset,
+    String key,
+    String value,
+  ) {
+    final Map<String, String> params = Map<String, String>.of(preset.params);
+    if (value.isEmpty) {
+      params.remove(key);
+    } else {
+      params[key] = value;
+    }
+    return preset.copyWith(params: params);
+  }
 
   /// 进缓存键的音色身份：引擎 id + 影响声音的参数 + 预设版本。
   Map<String, Object?> audioIdentity(

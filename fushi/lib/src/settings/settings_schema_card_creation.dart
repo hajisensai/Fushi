@@ -1,4 +1,5 @@
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/anki_handlebar_picker.dart';
 import 'package:fushi/src/anki/mining_media_quality_labels.dart'
     show
         miningAudioFormatLabel,
@@ -31,6 +32,10 @@ import 'package:fushi/src/mining/untimed_sentence_audio.dart'
         kUntimedSentenceAudioWindowStepMs;
 import 'package:fushi/src/mining/video_online_mining_mode.dart'
     show VideoOnlineMiningMode;
+import 'package:fushi/src/models/app_model.dart'
+    show dictionaryRepositoryProvider;
+import 'package:fushi/src/models/dictionary_repository.dart'
+    show DictionaryRepository;
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/sync/mine_to_server_gate.dart';
@@ -38,6 +43,7 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_anki/fushi_anki.dart' show AnkiRepository;
+import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show
         MiningAnimatedFormat,
@@ -949,14 +955,28 @@ Future<PopupMiningSchemeTarget?> _loadPopupMiningSchemeTarget(
   WidgetRef ref,
 ) async {
   if (!await ensureSrsMiningTargetReadable(ref)) return null;
+  final DictionaryRepository dictionaries = ref.read(
+    dictionaryRepositoryProvider,
+  );
+  final AnkiHandlebarSource handlebars = AnkiHandlebarSource(
+    dictionaryNames: <String>[
+      for (final Dictionary d in dictionaries.termDictionaries) d.name,
+    ],
+    frequencyDictionaryNames: <String>[
+      for (final Dictionary d in dictionaries.freqDictionaries) d.name,
+    ],
+  );
   if (ref.read(miningDestinationProvider).landsInLocalReview) {
     final SrsMiningChoices? choices = await ref.read(
       srsMiningChoicesProvider.future,
     );
-    if (choices != null) return PopupMiningSchemeTarget.fromSrs(choices);
+    if (choices != null) {
+      return PopupMiningSchemeTarget.fromSrs(choices, handlebars: handlebars);
+    }
   }
   return PopupMiningSchemeTarget.fromAnki(
     ref.read(ankiViewModelProvider).settings,
+    handlebars: handlebars,
   );
 }
 
