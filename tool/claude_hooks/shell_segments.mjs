@@ -167,7 +167,7 @@ const PREFIX_WORDS = new Set([
 /**
  * The words of one segment from its command word on. What stands before it
  * and runs it as it is -- a leading PowerShell call operator `&`, `VAR=x`
- * prefixes, `(`, a shell keyword, `time` / `nohup` / `exec` / `env` /
+ * prefixes, `(`, a shell keyword, `f() {`, `time` / `nohup` / `exec` / `env` /
  * `timeout <duration>` -- is dropped, and `fvm <tool>` is read as `<tool>`.
  *
  * @param {string} segment
@@ -190,8 +190,10 @@ export function commandWords(segment, { keepFvm = false } = {}) {
       i += 1;
     } else if (word.text === 'env' || word.text === 'time') {
       i += 1;
-      while (i < all.length && all[i].text.startsWith('-')) i += 1;
-    } else if (PREFIX_WORDS.has(word.text) || /^\w+=/.test(word.text)) {
+      while (i < all.length && all[i].text.startsWith('-')) i += /^-[uCfo]$/.test(all[i].text) ? 2 : 1;
+    } else if (word.text === 'function') {
+      i += 2;
+    } else if (PREFIX_WORDS.has(word.text) || /^\w+=/.test(word.text) || /^[\w-]+\(\)\{?$/.test(word.text)) {
       i += 1;
     } else {
       break;

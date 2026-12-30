@@ -211,6 +211,327 @@
       "kind": "native"
     }
   ],
+  "known": [
+    "tool/native_libs.ps1",
+    "tool/native_libs.sh",
+    "tool/rust_test.sh",
+    "tool/cpp_test.sh",
+    "native/*/build_*.ps1",
+    "native/*/build_*.sh",
+    "native/*/build.sh",
+    "native/*/tests/run_*.bat",
+    "native/*/tests/run_all.sh",
+    "native/*/tools/build_distribution.ps1",
+    "native/*/tools/*.py",
+    "native/*/tests/*.py",
+    "native/*/tests/fixtures/*/generate.py",
+    "fushi/ios/build_*.sh",
+    "fushi/macos/bundle_fushi_aacs.sh",
+    "tool/gen_srs_kernel_ops.sh",
+    "tool/native_crates.py",
+    "tool/native_crates_test.py",
+    "fushi/tool/run_windows_itest.ps1",
+    "fushi/tool/design_preview/render_previews.*",
+    "fushi/tool/ios_background_download_host.sh",
+    "fushi/integration_test/support/run_sim_touch_itest.sh",
+    "fushi/integration_test/support/fake_ankimobile/run_sim_itest.sh",
+    "tool/run_game_stream_android_qa.ps1",
+    "ci/comprehensive-test.ps1",
+    "tool/remote_adapt/build_packages.ps1",
+    "ci/*integration-test.sh",
+    "ci/emulator-test.sh",
+    "script/build_and_run.sh",
+    "tool/analyze_standalone.sh",
+    "fushi/integration_test/support/*/run_probe.sh",
+    "packages/fushi_server/tool/build_linux_bundle.sh",
+    "fushi/tool/dist_test/worker_*.sh",
+    "tool/linux/*_in_docker.sh",
+    "tool/linux/build_bundle.sh",
+    ".github/scripts/run_windows_only_tests.sh",
+    "tool/dvd/platforms/make_xcframeworks.sh",
+    "fushi/android/gradlew.bat",
+    "ci/ios_sdk_test.py",
+    "fushi/tool/android_dart_symbols.sh",
+    "tool/ci_reuse_pr_results.py",
+    "tool/mihon/pack_gradle_dep_cache.py",
+    "docs/design/*/generate-implementation-spec.mjs",
+    "fushi/test/pages/*.mjs",
+    "native/*/tests/vectors/*/tools/*.py",
+    "tool/bootstrap.*",
+    "tool/setup_worktree.ps1",
+    "tool/check_release_policy.ps1",
+    "tool/claude_hooks/*",
+    "tool/reader_pitch_headless/*.mjs"
+  ],
+  "dartTests": {
+    "forms": [
+      {
+        "exe": "dart",
+        "words": [
+          "run",
+          "test"
+        ],
+        "kind": "test"
+      },
+      {
+        "exe": "dart",
+        "words": [
+          "run",
+          "test:test"
+        ],
+        "kind": "test"
+      },
+      {
+        "exe": "dart",
+        "words": [
+          "pub",
+          "run",
+          "test"
+        ],
+        "kind": "test"
+      },
+      {
+        "exe": "dart",
+        "words": [
+          "pub",
+          "run",
+          "test:test"
+        ],
+        "kind": "test"
+      },
+      {
+        "exe": "flutter",
+        "words": [
+          "pub",
+          "run",
+          "test"
+        ],
+        "kind": "test"
+      },
+      {
+        "exe": "flutter",
+        "words": [
+          "pub",
+          "run",
+          "test:test"
+        ],
+        "kind": "test"
+      },
+      {
+        "exe": "dart",
+        "words": [
+          "run",
+          "coverage:test_with_coverage"
+        ],
+        "kind": "test"
+      },
+      {
+        "exe": "dart",
+        "words": [
+          "pub",
+          "global",
+          "run",
+          "coverage:test_with_coverage"
+        ],
+        "kind": "test"
+      },
+      {
+        "exe": "flutter",
+        "words": [
+          "drive"
+        ],
+        "kind": "build"
+      }
+    ],
+    "fileSuffix": "_test.dart",
+    "valueOptions": [
+      "--define",
+      "--device-id",
+      "--enable-experiment",
+      "--packages",
+      "--verbosity",
+      "-D",
+      "-d"
+    ],
+    "wrappers": {
+      "xargs": {
+        "valueOptions": [
+          "-E",
+          "-I",
+          "-L",
+          "-P",
+          "-a",
+          "-d",
+          "-n",
+          "-s"
+        ],
+        "after": [],
+        "skip": 0,
+        "input": true
+      },
+      "find": {
+        "valueOptions": [],
+        "after": [
+          "-exec",
+          "-execdir",
+          "-ok",
+          "-okdir"
+        ],
+        "skip": 0,
+        "input": true
+      },
+      "nice": {
+        "valueOptions": [
+          "-n"
+        ],
+        "after": [],
+        "skip": 0,
+        "input": false
+      },
+      "ionice": {
+        "valueOptions": [
+          "-c",
+          "-n"
+        ],
+        "after": [],
+        "skip": 0,
+        "input": false
+      },
+      "stdbuf": {
+        "valueOptions": [
+          "-e",
+          "-i",
+          "-o"
+        ],
+        "after": [],
+        "skip": 0,
+        "input": false
+      },
+      "setsid": {
+        "valueOptions": [],
+        "after": [],
+        "skip": 0,
+        "input": false
+      },
+      "winpty": {
+        "valueOptions": [],
+        "after": [],
+        "skip": 0,
+        "input": false
+      },
+      "unbuffer": {
+        "valueOptions": [],
+        "after": [],
+        "skip": 0,
+        "input": false
+      },
+      "caffeinate": {
+        "valueOptions": [],
+        "after": [],
+        "skip": 0,
+        "input": false
+      },
+      "sudo": {
+        "valueOptions": [
+          "-g",
+          "-u"
+        ],
+        "after": [],
+        "skip": 0,
+        "input": false
+      },
+      "watch": {
+        "valueOptions": [
+          "-n"
+        ],
+        "after": [],
+        "skip": 0,
+        "input": false
+      },
+      "taskset": {
+        "valueOptions": [],
+        "after": [],
+        "skip": 1,
+        "input": false
+      },
+      "flock": {
+        "valueOptions": [
+          "-E",
+          "-w"
+        ],
+        "after": [],
+        "skip": 1,
+        "input": false
+      },
+      "strace": {
+        "valueOptions": [
+          "-e",
+          "-o",
+          "-p",
+          "-s"
+        ],
+        "after": [],
+        "skip": 0,
+        "input": false
+      },
+      "melos": {
+        "valueOptions": [],
+        "after": [
+          "--"
+        ],
+        "skip": 0,
+        "input": false
+      },
+      "ensure_native_libs.dart": {
+        "valueOptions": [],
+        "after": [
+          "--"
+        ],
+        "skip": 0,
+        "input": false
+      }
+    },
+    "shells": {
+      "bash": [
+        "-c",
+        "-lc",
+        "-ec",
+        "-ic",
+        "-xc",
+        "-euc",
+        "-exc",
+        "-cx"
+      ],
+      "sh": [
+        "-c",
+        "-lc",
+        "-ec",
+        "-xc",
+        "-euc"
+      ],
+      "zsh": [
+        "-c",
+        "-lc",
+        "-ec"
+      ],
+      "dash": [
+        "-c",
+        "-ec"
+      ],
+      "powershell": [
+        "-command",
+        "-c"
+      ],
+      "pwsh": [
+        "-command",
+        "-c"
+      ],
+      "cmd": [
+        "/c",
+        "/k"
+      ]
+    }
+  },
   "workspace": {
     "node": [
       "--test"
