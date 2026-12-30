@@ -57,7 +57,38 @@ fushi_cli models start irodori
 
 **3. 要不要分角色配音**
 
-默认全书一个声音。想让不同角色用不同声音，**目前没有命令行入口**，请用户在 app 里打开这本书的「制作有声书」，在「角色与配音」里点「AI 标注说话人」并给角色分配声音。做完后，第 5 步的制作会自动用上这些分配。
+默认全书一个声音，不需要分角色就跳过这一步。要分角色，先看角色表：
+
+```bash
+fushi_cli tts-studio cast book:KEY --json
+```
+
+`aiAssigned` 是 `false` 时标注不了，请用户在「设置 › AI」里给「有声书选角」指派提供商。`pendingSections` 是还没标过的章。
+
+标注会把这些章的正文发给 AI 提供商，可能计费。**先问用户**，同意后才加 `--consent-upload` 和 `--yes`；建议先标要试做的那一章：
+
+```bash
+fushi_cli tts-studio annotate book:KEY --sections 3 --consent-upload --yes
+fushi_cli tts-studio cast book:KEY --json
+```
+
+标注在后台跑，反复查 `cast`，等 `annotate.status` 变成 `completed`。`failed` 时看 `annotate.error`；标完的章会保留，再执行一次 `annotate` 只做剩下的。标注期间不能制作，也不能改声音和说话人；要停下用 `tts-studio annotate-cancel`。
+
+标完后看拿不准的句子，根据上下文改正。`narrator` 是旁白，`unknown` 是说话人不明；角色表里没有的新角色要加 `--new-character`：
+
+```bash
+fushi_cli tts-studio cast-lines book:KEY --review --json
+fushi_cli tts-studio cast-line book:KEY LINE_ID --speaker "角色名"
+```
+
+最后给角色分配声音（声音编号来自第 2 步）。没分配的角色用制作时的默认声音：
+
+```bash
+fushi_cli tts-studio cast-voice book:KEY "角色名" --voice VOICE_ID
+fushi_cli tts-studio cast-voice book:KEY narrator --voice VOICE_ID
+```
+
+书属于某个系列时，默认同系列各卷都用这个声音；只改这一本加 `--scope book`。分好后，下面的制作会自动用上，`--voice` 只管没分配声音的部分。合并重复的角色目前只能请用户在 app 的「制作有声书」里做。
 
 **4. 先试做一章**
 
@@ -182,6 +213,9 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 | 命令 | 操作 id |
 |---|---|
 | `tts-studio voices` / `book` / `status` / `unvoiced` | `tts.studio.voices` / `tts.studio.book` / `tts.studio.status` / `tts.studio.unvoiced` |
+| `tts-studio cast` / `cast-lines` | `tts.studio.cast` / `tts.studio.cast.lines` |
+| `tts-studio annotate` / `annotate-cancel` | `tts.studio.cast.annotate` / `tts.studio.cast.annotate-cancel` |
+| `tts-studio cast-voice` / `cast-line` | `tts.studio.cast.voice.set` / `tts.studio.cast.line.set` |
 | `tts-studio render` / `retry` / `cancel` | `tts.studio.render` / `tts.studio.retry` / `tts.studio.cancel` |
 | `audiobook transcribe` / `job` / `retry` | `library.audiobook.transcribe` / `library.audiobook.job` / `library.audiobook.job-retry` |
 | `audiobook attach` / `rematch` / `task` | `library.audiobook.attach` / `library.audiobook.rematch` / `library.audiobook.task` |
