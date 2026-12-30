@@ -47,6 +47,10 @@ const String _profileComboTracking =
 const String _ttsStudioTracking = '服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」）';
 const String _audiobookPackageTracking =
     '有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现';
+const String _mangaAnnotationTracking =
+    '服务端没有漫画有声的演出稿与标注（在 app 侧，与 TTS 制作同属「Audiobook studio」）';
+const String _mangaOcrTextTracking =
+    '服务端识别漫画并写 `manga.json`，但没有逐块读取 / 修订识别文字的操作';
 const String _urlImportTracking = '服务端没有网址导入（下载只收 magnet / .torrent）';
 const String _discoveryTracking =
     '服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），'
@@ -146,6 +150,10 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(TtsStudioOps.render, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.cancel, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.retry, _ttsStudioTracking),
+  _notYetWired(MangaAnnotationOps.input, _mangaAnnotationTracking),
+  _notYetWired(MangaAnnotationOps.submit, _mangaAnnotationTracking),
+  _notYetWired(MangaOcrTextOps.get, _mangaOcrTextTracking),
+  _notYetWired(MangaOcrTextOps.set, _mangaOcrTextTracking),
   _notYetWired(AudiobookPackageOps.export, _audiobookPackageTracking),
   _notYetWired(AudiobookPackageOps.plan, _audiobookPackageTracking),
   _notYetWired(AudiobookPackageOps.importPackage, _audiobookPackageTracking),

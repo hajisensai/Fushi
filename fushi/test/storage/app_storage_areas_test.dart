@@ -644,6 +644,10 @@ void main() {
         StorageCategoryId.cache,
         StorageEntryDeletability.cacheBulk,
       ),
+      'manga_annotation_pages': (
+        StorageCategoryId.cache,
+        StorageEntryDeletability.cacheBulk,
+      ),
       'music_analysis': (
         StorageCategoryId.cache,
         StorageEntryDeletability.cacheBulk,

@@ -352,6 +352,10 @@ void main() {
           'await patchMangaJsonPages(',
         ),
         (
+          'lib/src/media/manga/library/manga_block_text_store.dart',
+          'await patchMangaJsonPages(',
+        ),
+        (
           'lib/src/media/manga/pdf_text_layer_backfill.dart',
           'await writeMangaJsonAtomically(',
         ),

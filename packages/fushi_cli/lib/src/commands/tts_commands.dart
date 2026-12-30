@@ -1,5 +1,6 @@
 import 'package:args/args.dart';
 
+import 'package:fushi_cli/src/commands/manga_annotation_commands.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli tts …`：漫画有声——演出稿、AI 看图标注、整卷生成、导入外部做好的成品（app 侧路由见
@@ -54,6 +55,7 @@ const List<CtlCommandGroup> ttsCommandGroups = <CtlCommandGroup>[
         usage: '<key>',
         build: _buildAnnotateCancel,
       ),
+      ...mangaAnnotationCommands,
       CtlCommandSpec(
         name: 'line',
         summary: '改一句：说话人 / 类型 / 一拍 / 语气与强度 / 页内位置 / 手填文字 / 错字修正',

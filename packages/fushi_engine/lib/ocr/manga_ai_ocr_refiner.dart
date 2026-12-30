@@ -660,19 +660,16 @@ class MangaAiOcrRefiner {
           failure = 'bad_response';
           continue;
         }
-        final String local = read.block.lines.join();
-        if (!isPlausibleMangaAiOcrText(text, local: local, block: read.block) ||
-            !mangaAiOcrReplyBelongsToCrop(
-              text,
-              local: local,
-              batchmates: <String>[
-                for (int k = 0; k < batch.length; k++)
-                  if (k != j) batch[k].block.lines.join(),
-              ],
-              nearby: nearby,
-            )) {
-          continue;
-        }
+        final MangaAiOcrRejection? rejection = checkMangaAiOcrText(
+          text,
+          block: read.block,
+          batchmates: <String>[
+            for (int k = 0; k < batch.length; k++)
+              if (k != j) batch[k].block.lines.join(),
+          ],
+          nearby: nearby,
+        );
+        if (rejection != null) continue;
         read.text = text;
         fresh[read.key] = text;
       }
@@ -901,6 +898,42 @@ Map<int, String>? parseMangaAiOcrReply(String reply, {required int count}) {
     result.putIfAbsent(id, () => text);
   }
   return result;
+}
+
+/// 一个块的新文字没通过本地校验的原因。
+enum MangaAiOcrRejection {
+  /// 去掉空白后没有字。
+  empty,
+
+  /// 比这个框装得下的字多太多（[isPlausibleMangaAiOcrText]）。
+  tooLong,
+
+  /// 几乎就是别的块的内容（[mangaAiOcrReplyBelongsToCrop]）。
+  otherBlock,
+}
+
+/// 一个块的新文字能不能落进 [block]；能落返回 null。大模型重读与外部提交（外部 AI 经
+/// `library.ocr.blocks.set`）共用这一道：[batchmates] = 同一批一起交来的别的块的本地文字，
+/// [nearby] = 没在这一批里的附近文字。
+MangaAiOcrRejection? checkMangaAiOcrText(
+  String text, {
+  required MokuroBlock block,
+  Iterable<String> batchmates = const <String>[],
+  Iterable<String> nearby = const <String>[],
+}) {
+  final String local = block.lines.join();
+  if (_compactText(text).isEmpty) return MangaAiOcrRejection.empty;
+  if (!isPlausibleMangaAiOcrText(text, local: local, block: block)) {
+    return MangaAiOcrRejection.tooLong;
+  }
+  return mangaAiOcrReplyBelongsToCrop(
+        text,
+        local: local,
+        batchmates: batchmates,
+        nearby: nearby,
+      )
+      ? null
+      : MangaAiOcrRejection.otherBlock;
 }
 
 /// 本地校验：模型回的是不是「这个框里的字」而不是解释、翻译或幻觉。
