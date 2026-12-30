@@ -757,6 +757,7 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage>
         ),
     ];
     return FushiTextContextMenu(
+      fieldContext: state.context,
       anchors: state.contextMenuAnchors,
       buttonItems: items,
     );
