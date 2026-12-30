@@ -1,4 +1,4 @@
-import 'dart:async' show Timer, unawaited;
+import 'dart:async' show FutureOr, Timer, unawaited;
 import 'dart:convert' show jsonEncode;
 import 'dart:io';
 
@@ -117,7 +117,8 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
         FushiSpringReveal;
 import 'package:fushi_core/fushi_core.dart';
 // 远程书架下载回写书行（EpubBooksCompanion）需要 drift 的 Value（fushi_core 未再导出它）。
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show ResultSetImplementation, TableUpdateQuery, Value;
 import 'package:fushi/src/prefs/decoded_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart'
@@ -160,6 +161,10 @@ import 'package:fushi/src/media/banner/collection_banner_sources.dart'
 import 'package:fushi/src/media/banner/book_banner_sources.dart'
     show loadBookBannerPickerTarget;
 import 'package:fushi/src/pages/implementations/book_detail_page.dart';
+import 'package:fushi/src/pages/implementations/collections_page.dart'
+    show FavoriteOriginNavigator;
+import 'package:fushi/src/media/detail/book_detail_data.dart'
+    show BookSeriesVolume, loadBookDetailExtras;
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart'
     show ItemScrapeKey;
 import 'package:fushi/src/media/collections/collection_ai_order.dart'
@@ -273,7 +278,7 @@ import 'package:fushi/src/media/links/media_link_inference_host.dart'
 import 'package:fushi/src/media/links/media_link_opener.dart'
     show mediaLinkRemoteVideoSources, mediaLinkSearchAction, openMediaLinkEntry;
 import 'package:fushi/src/media/links/media_links_section.dart'
-    show showMediaLinksDialog;
+    show MediaLinksSection, showMediaLinksDialog;
 import 'package:fushi/src/media/links/work_kinds_badge.dart';
 import 'package:fushi/src/media/tracking/book_tracking_dialog.dart';
 import 'package:fushi/src/media/tracking/series_card_tracking_section.dart';
@@ -4814,12 +4819,12 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 入口，BUG-2969）。[removeFromCollection] 非空 = 合集详情页语境：隐藏「加入
   /// 合集」（同一条目在详情页语境下再加合集没有意义），只补「移出合集」。
   ///
-  /// [fromSeriesPage] = 从漫画作品页的「管理本卷」打开（作品页已在栈上）：隐藏
+  /// [fromDetailPage] = 从漫画作品页的「管理本卷」打开（作品页已在栈上）：隐藏
   /// 「打开作品页」，否则会在作品页上再叠一层同一个作品页。
   Future<void> _showEpubItemMenu(
     MediaItem item, {
     VoidCallback? removeFromCollection,
-    bool fromSeriesPage = false,
+    bool fromDetailPage = false,
   }) async {
     await showMediaItemActions(
       context: context,
@@ -4838,7 +4843,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         extraActions: (MediaItem it) => _epubExtraActions(
           it,
           removeFromCollection: removeFromCollection,
-          fromSeriesPage: fromSeriesPage,
+          fromDetailPage: fromDetailPage,
         ),
       ),
     );
@@ -4870,7 +4875,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         item: item,
         showShelfMenu: () async {
           if (!mounted) return;
-          await _showEpubItemMenu(item, fromSeriesPage: true);
+          await _showEpubItemMenu(item, fromDetailPage: true);
         },
         // 刮削要打第三方 API，属「在线服务」模块（与书卡菜单 / 书详情页同一道门）。
         scrape: _moduleVisibility.isEnabled(ModuleId.services)
@@ -4959,7 +4964,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   List<DialogAction> _epubExtraActions(
     MediaItem item, {
     VoidCallback? removeFromCollection,
-    bool fromSeriesPage = false,
+    bool fromDetailPage = false,
   }) {
     final String? bookKey = _parseBookKey(item.mediaIdentifier);
     if (bookKey == null) return const <DialogAction>[];
@@ -4969,7 +4974,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         bookKey: bookKey,
         menuContext: context,
         removeFromCollection: removeFromCollection,
-        fromSeriesPage: fromSeriesPage,
+        fromDetailPage: fromDetailPage,
       ),
     );
   }
@@ -5141,9 +5146,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           cover: _bookDetailCover(it),
           progress: _itemReadFraction(it, completed: completed),
           completed: completed,
-          coverFallbackIcon: _isMangaItem(it)
-              ? FushiIcons.manga
-              : FushiIcons.books,
         );
       },
       loadDetail: () async {
@@ -5156,6 +5158,14 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             : ItemScrapeDetail.load(appModel.database, key);
       },
       onOpen: () => _openEpubCard(current()),
+      bookKey: _parseBookKey(item.mediaIdentifier) ?? '',
+      target: () => _BookMenuTarget.bookCard(
+        item: current(),
+        bookKey: _parseBookKey(item.mediaIdentifier) ?? '',
+        menuContext: null,
+        fromDetailPage: true,
+      ),
+      manage: () => _showEpubItemMenu(current(), fromDetailPage: true),
       scrapeItem: current,
       bannerKey: () => itemScrapeKeyForBook(appModel.database, item),
     );
@@ -5189,9 +5199,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           cover: _bookDetailCover(srtItem),
           progress: _itemReadFraction(srtItem, completed: completed),
           completed: completed,
-          coverFallbackIcon: isEpubBackedAudiobookSrt(b)
-              ? FushiIcons.audiobook
-              : FushiIcons.subtitles,
         );
       },
       loadDetail: () async {
@@ -5211,6 +5218,15 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
               );
       },
       onOpen: () => _openSrtBook(current()),
+      bookKey: book.bookKey,
+      srtUid: book.uid,
+      target: () => _BookMenuTarget.srtCard(
+        book: current(),
+        item: _srtBookMediaItem(current()),
+        menuContext: null,
+        fromDetailPage: true,
+      ),
+      manage: () => _showSrtBookDialog(current(), fromDetailPage: true),
       scrapeItem: () => _srtBookMediaItem(current()),
       // 横幅写到详情页实际显示的那份资料上（与上面 loadDetail 同一个判据）：自己
       // 没有刮削数据时是配对 EPUB 的，否则写到自己身上会把配对书的资料挡掉。
@@ -5234,9 +5250,20 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     required BookDetailSnapshot Function() snapshot,
     required Future<ItemScrapeDetail> Function() loadDetail,
     required Future<void> Function() onOpen,
+    required String bookKey,
+    required _BookMenuTarget Function() target,
+    required Future<void> Function() manage,
     required MediaItem Function() scrapeItem,
     required Future<ItemScrapeKey?> Function() bannerKey,
+    String? srtUid,
   }) async {
+    final FushiDatabase db = appModel.database;
+    // 菜单里的动作先看本页还在不在：详情页开着时书架可能已经被切走。
+    VoidCallback? guarded(VoidCallback? run) => run == null
+        ? null
+        : () {
+            if (mounted) run();
+          };
     // 刮削要打第三方 API，属「在线服务」模块（与书卡菜单同一道门）。
     final bool canScrape = _moduleVisibility.isEnabled(ModuleId.services);
     await Navigator.of(context).push(
@@ -5246,8 +5273,74 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         builder: (BuildContext context) => BookDetailPage(
           snapshot: snapshot,
           loadDetail: loadDetail,
-          changes: appModel.database.watchItemScrapeChanged(),
+          changes: _bookDetailChanges,
           onOpen: onOpen,
+          loadExtras: () => loadBookDetailExtras(
+            db,
+            bookKey: bookKey,
+            title: snapshot().title,
+            statKeys: <String>{?srtUid},
+          ),
+          exists: () async =>
+              (bookKey.isNotEmpty && await db.getEpubBook(bookKey) != null) ||
+              (srtUid != null && await db.getSrtBookByUid(srtUid) != null),
+          shelfActions: () {
+            final _BookMenuTarget t = target();
+            final _BookAudioEntries audio = _bookAudioEntries(
+              t,
+              _moduleVisibility,
+            );
+            return BookDetailShelfActions(
+              importAudio: guarded(
+                audio.reimportAudiobook ?? audio.importAudiobook,
+              ),
+              hasAudio: audio.reimportAudiobook != null,
+              makeAudio: guarded(audio.makeAudiobook),
+              track: guarded(_bookTrackingEntry(t, _moduleVisibility)),
+              manage: () async {
+                if (mounted) await manage();
+              },
+            );
+          },
+          onOpenSection: bookKey.isEmpty
+              ? null
+              : (int section) => _openBookSection(scrapeItem(), section),
+          onOpenFavorite: (FavoriteSentence f) =>
+              FavoriteOriginNavigator.openFavoriteSentence(
+                context: context,
+                ref: ref,
+                appModel: appModel,
+                favorite: f,
+                displayTitle: snapshot().title,
+              ),
+          onOpenVolume: (BookSeriesVolume v) =>
+              unawaited(_openDetailVolume(v.bookKey)),
+          volumeCover: (BookSeriesVolume v) =>
+              ReaderFushiSource.instance.displayCoverFileForBook(
+                appModel: appModel,
+                bookKey: v.bookKey,
+                extractDir: v.extractDir,
+                coverPath: v.coverPath,
+              ),
+          links: bookKey.isEmpty
+              ? null
+              : MediaLinksSection(
+                  embedded: true,
+                  remoteVideoSources: mediaLinkRemoteVideoSources(ref: ref),
+                  database: db,
+                  self: (kind: MediaLinkKind.book, key: bookKey),
+                  onOpen: (MediaLinkEntry e) =>
+                      openMediaLinkEntry(context: context, ref: ref, entry: e),
+                  searchActionFor: (MediaLinkKind k) => mediaLinkSearchAction(
+                    context: context,
+                    ref: ref,
+                    kind: k,
+                  ),
+                  onInfer: mediaLinkInferCallback(
+                    ref: ref,
+                    self: (kind: MediaLinkKind.book, key: bookKey),
+                  ),
+                ),
           onScrape: canScrape ? () => _scrapeBookItem(scrapeItem()) : null,
           onBanner: () =>
               _openBookBanner(key: bannerKey, title: snapshot().title),
@@ -5255,6 +5348,51 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       ),
     );
     if (mounted) _rebuild(() {});
+  }
+
+  /// 详情页要跟着重读的库变化：刮削资料、收藏句，以及书行 / 字幕书 / 有声书
+  /// （改名、删除、导入或移除有声书）。
+  List<Stream<void>> get _bookDetailChanges {
+    final FushiDatabase db = appModel.database;
+    return <Stream<void>>[
+      db.watchItemScrapeChanged(),
+      FavoriteSentenceRepository(db).watchChanges(),
+      db.tableUpdates(
+        TableUpdateQuery.onAllTables(
+          <ResultSetImplementation<dynamic, dynamic>>[
+            db.epubBooks,
+            db.srtBooks,
+            db.audiobooks,
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// 从指定章（PDF 是页）打开：详情页目录与「重读」用。
+  Future<void> _openBookSection(MediaItem item, int section) =>
+      appModel.openMedia(
+        ref: ref,
+        mediaSource: item.getMediaSource(appModel: appModel),
+        item: item,
+        initialBookmarkJump: Bookmark(
+          sectionIndex: section,
+          normCharOffset: 0,
+          label: '',
+          createdAt: DateTime.now(),
+        ),
+      );
+
+  /// 详情页「同系列」点一卷：开那一卷自己的详情页。
+  Future<void> _openDetailVolume(String bookKey) async {
+    for (final SrtBook book in _visibleSrtBooks) {
+      if (book.bookKey == bookKey) return _pushSrtDetail(book);
+    }
+    for (final MediaItem item in _visibleEpubBooks) {
+      if (_parseBookKey(item.mediaIdentifier) == bookKey) {
+        return _pushEpubDetail(item);
+      }
+    }
   }
 
   /// 书 / 漫画 / 字幕书详情页「横幅…」：装配来源（在线来源跟刮削同一道「在线服务」

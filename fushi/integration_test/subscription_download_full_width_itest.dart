@@ -12,11 +12,13 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:fushi/src/pages/implementations/browse_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show HomePage, HomeTab;
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_acquisition_dialogs.dart';
+import 'package:fushi/src/utils/components/browse_rail.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -102,14 +104,18 @@ Future<void> _activateTab(
   await _pumpFrames(tester);
 }
 
-/// 浏览页的顶层页签与「下载」里的任务/订阅段都是 LibrarySectionTabs：整排一个
-/// 焦点停靠点、Enter 不切段，只能在外壳上按左右方向键。
-Future<void> _selectSectionTab(
+/// 浏览页的页签分段（右上角）与「下载」的 任务 / 订阅 大标题都是整排一个焦点停靠点，
+/// 只认左右方向键。
+Future<void> _selectSegment(
   WidgetTester tester,
   FocusDriver focus,
-  Finder tab,
+  String controlKey,
+  Object value,
 ) async {
-  expect(await focus.selectTab(tab), isTrue);
+  expect(
+    await focus.selectSegment(find.byKey(ValueKey<String>(controlKey)), value),
+    isTrue,
+  );
   await _pumpFrames(tester);
 }
 
@@ -152,21 +158,23 @@ void main() {
 
       final Size downloadsSize = tester.getSize(find.byType(BrowsePage));
       expect(downloadsSize.width, greaterThan(900));
-      // 浏览页签随平台在线宿主增减（来源/扩展/发现/下载），按标签找「下载」页签，
-      // 不按下标。任务段是下载页签的默认段。
-      final Finder downloadsTab = find.ancestor(
-        of: find.text(t.nav_downloads),
-        matching: find.byType(Tab),
+      // 任务段是下载页签的默认段。
+      await _selectSegment(
+        tester,
+        focus,
+        'browse-tier-tabs',
+        BrowseTab.downloads,
       );
-      expect(downloadsTab, findsOneWidget);
-      await _selectSectionTab(tester, focus, downloadsTab);
       final Finder jobCard = find.byKey(
         const ValueKey<String>('video-download-job-full-width-itest-job'),
       );
       expect(jobCard, findsOneWidget);
       expect(
         tester.getSize(jobCard).width,
-        greaterThan(downloadsSize.width * 0.9),
+        // 任务列表左边是「状态 + 类型」筛选栏，卡片占满余下整宽。
+        greaterThan(
+          (downloadsSize.width - kBrowseRailWidth - kBrowseRailGap) * 0.9,
+        ),
       );
       expect(
         find.text(t.anime_download_no_tasks),
@@ -175,18 +183,11 @@ void main() {
       );
       await _expectShot(tester, 'subscription-download-full-width-tasks');
 
-      await _selectSectionTab(
+      await _selectSegment(
         tester,
         focus,
-        find.ancestor(
-          of: find.descendant(
-            of: find.byKey(
-              const ValueKey<String>('browse-downloads-section-picker'),
-            ),
-            matching: find.text(t.download_subscriptions_tab),
-          ),
-          matching: find.byType(Tab),
-        ),
+        'browse-downloads-section-picker',
+        BrowseDownloadsSection.subscriptions,
       );
       final Finder subscriptionCard = find.byKey(
         const ValueKey<String>(
@@ -196,7 +197,10 @@ void main() {
       expect(subscriptionCard, findsOneWidget);
       expect(
         tester.getSize(subscriptionCard).width,
-        greaterThan(downloadsSize.width * 0.9),
+        // 订阅列表左边同样有状态筛选栏。
+        greaterThan(
+          (downloadsSize.width - kBrowseRailWidth - kBrowseRailGap) * 0.9,
+        ),
       );
       await _expectShot(
         tester,
@@ -210,13 +214,17 @@ void main() {
         find.byKey(const ValueKey<String>('browse-download-settings')),
       );
       final Finder settings = find.byType(TorrentSettingsSection);
-      expect(settings, findsOneWidget);
+      // 设置页按分类拆成多段，逐段同宽。
+      expect(settings, findsWidgets);
       expect(
-        tester.getSize(settings).width,
-        greaterThan(downloadsSize.width * 0.9),
+        tester.getSize(settings.first).width,
+        // 设置页左边是分类目录。
+        greaterThan(
+          (downloadsSize.width - kBrowseRailWidth - kBrowseRailGap) * 0.9,
+        ),
       );
       await _expectShot(tester, 'subscription-download-full-width-settings');
-      Navigator.of(tester.element(settings)).pop();
+      Navigator.of(tester.element(settings.first)).pop();
       await _pumpFrames(tester);
 
       final NavigatorState navigator = tester.state<NavigatorState>(

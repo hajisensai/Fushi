@@ -1,11 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
-import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -28,12 +28,9 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/online/online_shelf_removal.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
-import 'package:fushi/src/media/online/online_work_detail.dart';
-import 'package:fushi/src/media/detail/media_poster_detail.dart';
-import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
-    show fushiPageBackgroundColor;
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show shellRedesignActive;
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
+import 'package:fushi/src/media/detail/media_detail_kit.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart'
     show buildCollectionReaderMediaItem;
@@ -41,7 +38,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -58,8 +54,8 @@ import 'package:fushi/src/media/media_source.dart';
 
 /// 小说源的作品页：详情 + 章节目录。默认**在线阅读**，另有「加入书架」「下载」。
 ///
-/// 版式是三域共用的 [OnlineWorkHeader]（以视频源作品页为准）：封面 + 标题 / 作者 /
-/// 状态 / 类型，主操作区，简介，章节列表；页头「在网站打开」「刷新」。
+/// 版式是三域共用的 [BookDetailLayout] + `work_detail_sections.dart`：左栏封面与动作、
+/// 中栏简介与章节列表、右栏资料与下载范围。
 /// - 点某一章 / 「在线阅读」= 在线读这一章（[LnReaderOnlineLibrary]：作品第一次在线
 ///   打开时建成全章占位书进书架，阅读器读到哪章取哪章）；
 /// - 「加入书架」= 只建那本在线书、不开阅读器（2026-09-27 起与「下载」分开：此前
@@ -284,10 +280,18 @@ class _LnReaderNovelDetailPageState
     ).findByBookUid(shelfBook.uid);
   }
 
-  /// 读完回到作品页时刷新位置（「继续阅读」跟着落到新的章）。
+  /// 读完回到作品页时刷新位置（「接着读」跟着落到新的章）与「读完」标记。
   Future<void> _refreshPosition() async {
-    final ReaderPosition? position = await _readPosition(_shelfBook);
-    if (mounted) setState(() => _position = position);
+    final EpubBookRow? shelfBook = await _onlineLibrary().findBook(
+      widget.plugin.id,
+      widget.item.path,
+    );
+    final ReaderPosition? position = await _readPosition(shelfBook);
+    if (!mounted) return;
+    setState(() {
+      _shelfBook = shelfBook;
+      _position = position;
+    });
   }
 
   /// 「继续 / 开始阅读」落到哪一章（阅读器自己按存档恢复，这里只为文案）。
@@ -478,10 +482,19 @@ class _LnReaderNovelDetailPageState
       ),
     );
     if (range == null || !mounted) return;
-    final List<LnReaderChapter> selected = novel.chapters.sublist(
-      range.start.round(),
-      range.end.round() + 1,
+    await _downloadChapters(
+      novel,
+      novel.chapters.sublist(range.start.round(), range.end.round() + 1),
     );
+  }
+
+  /// 把 [selected] 打成一本 EPUB 放进书架（右栏「下载范围」直接走这里，不再弹一次
+  /// 选范围的对话框）。
+  Future<void> _downloadChapters(
+    LnReaderNovel novel,
+    List<LnReaderChapter> selected,
+  ) async {
+    if (selected.isEmpty || _catalogFromShelf) return;
     final AppModel appModel = ref.read(appProvider);
     final LnReaderDownloadOutcome? outcome =
         await showAppDialog<LnReaderDownloadOutcome>(
@@ -522,45 +535,24 @@ class _LnReaderNovelDetailPageState
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final LnReaderNovel? novel = _novel;
-    if (shellRedesignActive(context)) {
-      // 重设计外壳：海报面板版式（与漫画 / 视频作品详情同一套，见
-      // media_poster_detail.dart）。返回键是 [MediaPosterDetailChrome] 的裸图标
-      // 页头；整页套封面取色的面板配色。墨水屏走下面的原版式。
-      final String title = novel?.name.isNotEmpty == true
-          ? novel!.name
-          : widget.item.name;
-      return Scaffold(
-        backgroundColor: fushiPageBackgroundColor(context),
-        body: MediaPosterDetailTheme(
-          image: _backdropFor(novel?.cover ?? widget.item.cover),
-          fallbackKey: title,
-          child: MediaPosterDetailChrome(
-            title: title,
-            ownPrimaryScroll: true,
-            child: _buildBody(context),
-          ),
-        ),
-      );
-    }
-    // 页头只留标题：「在网站打开」「刷新」收进作品头部的「⋯」菜单（M3E 详情骨架）。
-    return FushiPageScaffold(
-      // hero 里已有大标题：顶栏标题等它滚出视口再淡入（不同屏重复）。
-      revealTitleAfterScroll: kMediaDetailTitleRevealOffset,
-      title: novel?.name.isNotEmpty == true ? novel!.name : widget.item.name,
-      subtitle: widget.plugin.name,
-      // 正文铺到悬浮页头底下（脚手架默认）：封面模糊背景一直画到窗口顶端。
-      body: _buildBody(context),
-    );
+  String get _title {
+    final String name = _novel?.name ?? '';
+    return name.isNotEmpty ? name : widget.item.name;
   }
+
+  @override
+  Widget build(BuildContext context) => WorkDetailScaffold(
+    title: _title,
+    subtitle: widget.plugin.name,
+    coverImage: _backdropFor(_novel?.cover ?? widget.item.cover),
+    child: FushiEntranceScope(child: Builder(builder: _buildBody)),
+  );
 
   String? _backdropUrl;
   ImageProvider<Object>? _backdrop;
 
-  /// 详情大背景（封面模糊）：按封面地址缓存同一个 provider——`data:` 封面每次新建
-  /// 的 [MemoryImage] 不相等，每帧重建会让背景反复交叉淡入、重新解码。
+  /// 封面图片源（取色、量宽高比）：按封面地址缓存同一个 provider——`data:` 封面每次
+  /// 新建的 [MemoryImage] 不相等，每帧重建会让取色反复重来、重新解码。
   ImageProvider<Object>? _backdropFor(String? url) {
     if (url == _backdropUrl && (_backdrop != null || url == null)) {
       return _backdrop;
@@ -574,143 +566,198 @@ class _LnReaderNovelDetailPageState
     );
   }
 
+  bool get _started => _position != null;
+
+  bool get _finished => _shelfBook?.completedAt != null;
+
   Widget _buildBody(BuildContext context) {
     final LnReaderNovel? novel = _novel;
     final List<LnReaderChapter> chapters =
         novel?.chapters ?? const <LnReaderChapter>[];
-    final double page = FushiDesignTokens.of(context).spacing.page;
-    final ImageProvider<Object>? backdrop = _backdropFor(
-      novel?.cover ?? widget.item.cover,
-    );
-    // 「继续 / 开始阅读」悬浮按钮：与 hero 主按钮同一动作（阅读器按存档恢复）。
-    final Widget? fab = chapters.isEmpty
-        ? null
-        : MediaDetailResumeFab(
-            buttonKey: const ValueKey<String>('novel_detail_resume_fab'),
-            watching: false,
-            started: _position != null,
-            itemLabel: chapters[_resumeChapterIndex(chapters)].name,
-            onPressed: _opening ? null : () => unawaited(_readOnline()),
+    final String? summary = novel?.summary;
+    final String author = novel?.author?.trim() ?? '';
+    final String? status = lnReaderStatusLabel(novel?.status);
+    final int resume = _resumeChapterIndex(chapters);
+    final String resumeLabel = chapters.isEmpty
+        ? t.novel_detail_read_online
+        : workResumeLabel(
+            WorkItemKind.novel,
+            started: _started,
+            itemLabel: chapters[resume].name,
+            at: resume + 1,
           );
-    final List<Widget> slivers = <Widget>[
-      SliverPadding(
-        padding: EdgeInsets.symmetric(horizontal: page),
-        sliver: SliverToBoxAdapter(
-          child: OnlineWorkSectionTitle(
-            t.mihon_chapters_title,
-            count: chapters.isEmpty ? null : chapters.length,
+    // 「没读过的」不含正读到一半的那章，「接下来」从它后面数起。
+    final List<LnReaderChapter> unread = _finished
+        ? const <LnReaderChapter>[]
+        : _started
+        ? chapters.sublist(math.min(resume + 1, chapters.length))
+        : chapters;
+    final List<WorkDownloadRange<LnReaderChapter>> ranges =
+        <WorkDownloadRange<LnReaderChapter>>[
+          WorkDownloadRange<LnReaderChapter>(
+            id: 'all',
+            label: t.online_work_range_all,
+            items: chapters,
+          ),
+          WorkDownloadRange<LnReaderChapter>(
+            id: 'unread',
+            label: t.online_work_range_unread_novel,
+            items: unread,
+          ),
+          WorkDownloadRange<LnReaderChapter>(
+            id: 'next',
+            label: t.online_work_range_next_novel(n: _kNextChapters),
+            items: unread.sublist(0, math.min(_kNextChapters, unread.length)),
+          ),
+        ];
+    return BookDetailLayout(
+      title: _title,
+      meta: <BookDetailMeta>[
+        if (author.isNotEmpty) BookDetailMeta(author),
+        if (status != null) BookDetailMeta(status),
+        for (final String genre in splitOnlineWorkGenres(novel?.genres).take(6))
+          BookDetailMeta(genre),
+        if (_shelfBook != null)
+          BookDetailMeta(
+            t.novel_detail_library_added,
+            key: const ValueKey<String>('novel_detail_in_shelf_chip'),
+            icon: FushiIcons.books,
+          ),
+        // LNReader 插件从第三方站点抓取（10-09「外部来源」提示）。
+        for (final MediaDetailChip chip in extensionSourceDetailChips())
+          BookDetailMeta(chip.label, icon: chip.icon, key: chip.key),
+      ],
+      coverImage: _backdrop,
+      cover: LnReaderCover(
+        url: novel?.cover ?? widget.item.cover,
+        site: widget.plugin.site,
+        pluginHeaders: widget.imageHeaders,
+        cloudflare: widget.manager.cloudflare,
+      ),
+      primaryAction: MediaDetailPrimaryButton(
+        buttonKey: const ValueKey<String>('novel_detail_read_online'),
+        icon: FushiIcons.readingMode,
+        label: resumeLabel,
+        // 转圈落在发起的那个按钮上：加入 / 移出书架的转圈在动作那一格。
+        busy: _opening && !_shelfActionRunning,
+        onPressed: chapters.isEmpty || _opening
+            ? null
+            : () => unawaited(_readOnline()),
+      ),
+      actionsKey: const ValueKey<String>('online_work_actions'),
+      actions: _buildActions(chapters),
+      synopsisKey: const ValueKey<String>('online_work_description'),
+      synopsis: summary == null ? null : stripLnReaderHtml(summary),
+      notices: _buildNotices(chapters),
+      sections: <Widget>[
+        SliverToBoxAdapter(
+          child: FushiStaggeredEntrance(
+            index: 3,
+            child: WorkItemsHeader(
+              title: t.mihon_chapters_title,
+              summary: chapters.isEmpty
+                  ? null
+                  : WorkItemKind.novel.summary(
+                      chapters.length,
+                      at: _started ? resume + 1 : null,
+                    ),
+              jumpToCurrentKey: const ValueKey<String>(
+                'novel_detail_jump_current',
+              ),
+              onJumpToCurrent: chapters.isEmpty || !_started
+                  ? null
+                  : () => _chapterRows.currentState?.jumpTo(resume),
+              trailing: <Widget>[
+                if (chapters.length > 1)
+                  FushiTextButton(
+                    key: const ValueKey<String>('novel_detail_jump_latest'),
+                    onPressed: () =>
+                        _chapterRows.currentState?.jumpTo(chapters.length - 1),
+                    child: Text(t.online_work_jump_latest),
+                  ),
+              ],
+            ),
           ),
         ),
-      ),
-      _buildChapterList(chapters, page),
-    ];
-    if (shellRedesignActive(context)) {
-      return FushiEntranceScope(
-        child: MediaPosterDetailLayout(
-          bottomPadding: page,
-          fab: fab,
-          header: _buildHeader(chapters, backdrop),
-          slivers: slivers,
+        _buildChapterList(chapters),
+      ],
+      aside: <Widget>[
+        WorkDetailFacts(
+          key: const ValueKey<String>('novel_detail_facts'),
+          facts: <(String, String)>[
+            (t.book_detail_field_source, widget.plugin.name),
+            if (author.isNotEmpty) (t.book_edit_author, author),
+            if (status != null) (t.browse_rail_status, status),
+            if (chapters.isNotEmpty)
+              (
+                t.mihon_chapters_title,
+                WorkItemKind.novel.countLabel(chapters.length),
+              ),
+          ],
         ),
-      );
-    }
-    return MediaDetailLayout(
-      backdrop: backdrop,
-      backdropKey: _backdropUrl,
-      fab: fab,
-      header: _buildHeader(chapters, backdrop),
-      slivers: slivers,
+        if (novel != null && WorkDownloadRangeSection.available(ranges))
+          WorkDownloadRangeSection<LnReaderChapter>(
+            kind: WorkItemKind.novel,
+            ranges: ranges,
+            initialId: 'unread',
+            note: t.online_work_range_note_novel,
+            // 旧目录阶段不给下载：详情（作者 / 简介 / 封面）要等源站取回。
+            onDownload: _catalogFromShelf
+                ? null
+                : (List<LnReaderChapter> selected) =>
+                      unawaited(_downloadChapters(novel, selected)),
+          ),
+      ],
+      fab: chapters.isEmpty
+          ? null
+          : MediaDetailResumeFab(
+              buttonKey: const ValueKey<String>('novel_detail_resume_fab'),
+              watching: false,
+              started: _started,
+              labelOverride: resumeLabel,
+              onPressed: _opening ? null : () => unawaited(_readOnline()),
+            ),
     );
   }
 
-  Widget _buildHeader(
-    List<LnReaderChapter> chapters,
-    ImageProvider<Object>? backdrop,
-  ) {
-    final LnReaderNovel? novel = _novel;
-    final Object? error = _error;
-    final String title = novel?.name.isNotEmpty == true
-        ? novel!.name
-        : widget.item.name;
-    final String? summary = novel?.summary == null
-        ? null
-        : stripLnReaderHtml(novel!.summary!);
-    final String? author = novel?.author?.trim();
-    final String? status = lnReaderStatusLabel(novel?.status);
-    final bool inShelf = _shelfBook != null;
-    // 转圈落在发起的那个按钮上：在线阅读 = 主按钮，加入 / 移出书架 = 次按钮。
-    final bool readBusy = _opening && !_shelfActionRunning;
+  bool get _loginAvailable =>
+      lnReaderLoginTarget(
+        cloudflare: widget.manager.cloudflare,
+        site: widget.plugin.site,
+      ) !=
+      null;
+
+  List<MediaDetailMenuItem> _buildActions(List<LnReaderChapter> chapters) {
     final bool shelfBusy = _opening && _shelfActionRunning;
-    final Widget cover = LnReaderCover(
-      url: novel?.cover ?? widget.item.cover,
-      site: widget.plugin.site,
-      pluginHeaders: widget.imageHeaders,
-      cloudflare: widget.manager.cloudflare,
-    );
-    final List<MediaDetailChip> chips = <MediaDetailChip>[
-      if (author != null && author.isNotEmpty)
-        MediaDetailChip(author, icon: FushiIcons.person),
-      if (status != null)
-        MediaDetailChip(status, tone: _lnReaderStatusTone(novel?.status)),
-      if (inShelf)
-        MediaDetailChip(
-          t.novel_detail_library_added,
-          key: const ValueKey<String>('novel_detail_in_shelf_chip'),
-          icon: FushiIcons.books,
-          tone: MediaDetailChipTone.primary,
-        ),
-      // LNReader 插件从第三方站点抓取（10-09「外部来源」提示）。
-      ...extensionSourceDetailChips(),
-    ];
-    final List<String> genres = splitOnlineWorkGenres(novel?.genres);
-    final Widget primaryAction = MediaDetailPrimaryButton(
-      buttonKey: const ValueKey<String>('novel_detail_read_online'),
-      icon: FushiIcons.readingMode,
-      label: chapters.isEmpty
-          ? t.novel_detail_read_online
-          : MediaDetailResumeFab.labelFor(
-              watching: false,
-              started: _position != null,
-              itemLabel: chapters[_resumeChapterIndex(chapters)].name,
-            ),
-      busy: readBusy,
-      onPressed: chapters.isEmpty || _opening
-          ? null
-          : () => unawaited(_readOnline()),
-    );
-    final List<Widget> secondaryActions = <Widget>[
-      // 同一个位置、同一个按钮：不在书架是「加入」，在书架是「移出」（与漫画
-      // 作品页同一口径；在书架时按钮是 selected 实心态）。
-      if (inShelf)
-        MediaDetailSecondaryButton(
-          buttonKey: const ValueKey<String>('novel_detail_library_remove'),
-          icon: FushiIcons.libraryAdd,
+    return <MediaDetailMenuItem>[
+      // 同一个位置、同一个按钮：不在书架是「加入」，在书架是「移出」（与漫画作品页
+      // 同一口径）。
+      if (_shelfBook != null)
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('novel_detail_library_remove'),
+          icon: FushiIcons.filled(FushiIcons.libraryAdd),
           label: t.novel_detail_library_remove,
-          selected: true,
           busy: shelfBusy,
-          onPressed: _opening ? null : () => unawaited(_removeFromShelf()),
+          enabled: !_opening,
+          onSelected: () => unawaited(_removeFromShelf()),
         )
       else
-        MediaDetailSecondaryButton(
-          buttonKey: const ValueKey<String>('novel_detail_library_add'),
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('novel_detail_library_add'),
           icon: FushiIcons.libraryAdd,
           label: t.novel_detail_library_add,
           busy: shelfBusy,
-          onPressed: chapters.isEmpty || _opening
-              ? null
-              : () => unawaited(_addToShelf()),
+          enabled: chapters.isNotEmpty && !_opening,
+          onSelected: () => unawaited(_addToShelf()),
         ),
-      MediaDetailSecondaryButton(
-        buttonKey: const ValueKey<String>('novel_detail_download'),
+      MediaDetailMenuItem(
+        key: const ValueKey<String>('novel_detail_download'),
         icon: FushiIcons.download,
         label: t.novel_detail_download,
         // 旧目录阶段不给下载：详情（作者 / 简介 / 封面）要等源站取回。
-        onPressed: chapters.isEmpty || _catalogFromShelf
-            ? null
-            : () => unawaited(_download()),
+        enabled: chapters.isNotEmpty && !_catalogFromShelf,
+        onSelected: () => unawaited(_download()),
       ),
-    ];
-    final List<MediaDetailMenuItem> moreItems = <MediaDetailMenuItem>[
       MediaDetailMenuItem(
         key: const ValueKey<String>('novel_detail_open_website'),
         icon: FushiIcons.openInNew,
@@ -718,11 +765,7 @@ class _LnReaderNovelDetailPageState
         onSelected: () => unawaited(_openWebsite()),
       ),
       // 源站要登录才给章节 / 正文时的常驻入口（与漫画作品页同一口径）。
-      if (lnReaderLoginTarget(
-            cloudflare: widget.manager.cloudflare,
-            site: widget.plugin.site,
-          ) !=
-          null)
+      if (_loginAvailable)
         MediaDetailMenuItem(
           key: const ValueKey<String>('novel_detail_login'),
           icon: FushiIcons.login,
@@ -738,146 +781,116 @@ class _LnReaderNovelDetailPageState
         onSelected: () => unawaited(_load()),
       ),
     ];
-    final Widget extra = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        // 已有章节时刷新失败：章节照常可读，只在头部挂一条提示（没有章节时
-        // 错误占据章节区，见 [_buildChapterList]）。
-        if (error != null && chapters.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: FushiInlineNotice(
-              severity: FushiNoticeSeverity.error,
-              message: describeOnlineSourceError(error),
-            ),
-          ),
-        // 详情 / 章节下载被 Cloudflare 拦下时给出验证；没有待解挑战时不占位。
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          // 只放真要显示的按钮：零尺寸子项照样占 spacing，会把登录按钮挤偏。
-          children: <Widget>[
-            if (LnReaderCloudflareAction.shows(
-              widget.manager.cloudflare,
-              widget.plugin.id,
-            ))
-              LnReaderCloudflareAction(
-                cloudflare: widget.manager.cloudflare,
-                pluginId: widget.plugin.id,
-                onVerified: () => unawaited(_load()),
-              ),
-            // 加载失败时在错误旁给登录入口（判不出是不是因为没登录，不猜）。
-            if (error != null &&
-                lnReaderLoginTarget(
-                      cloudflare: widget.manager.cloudflare,
-                      site: widget.plugin.site,
-                    ) !=
-                    null)
-              LnReaderLoginAction(
-                manager: widget.manager,
-                plugin: widget.plugin,
-                onLoggedIn: _load,
-              ),
-          ],
-        ),
-      ],
-    );
-    return OnlineWorkHeader(
-      coverMaterial: ShelfCoverMaterial.glossyBook,
-      cover: cover,
-      backdrop: backdrop,
-      title: title,
-      overline: widget.plugin.name,
-      chips: chips,
-      genres: genres,
-      description: summary,
-      selectableDescription: true,
-      primaryAction: primaryAction,
-      secondaryActions: secondaryActions,
-      moreItems: moreItems,
-      extra: extra,
-      posterPanel: shellRedesignActive(context),
-      coverImage: backdrop,
-    );
   }
 
-  /// 章节区（sliver）：加载骨架 / 错误占位 / 空占位 / 分段章节列表（错峰进场）。
-  Widget _buildChapterList(List<LnReaderChapter> chapters, double page) {
+  List<Widget> _buildNotices(List<LnReaderChapter> chapters) {
     final Object? error = _error;
-    final Widget body;
-    if (_loading && chapters.isEmpty) {
-      body = SliverToBoxAdapter(
-        child: OnlineWorkItemsPlaceholder(
-          loading: true,
-          emptyText: t.novel_detail_chapters_empty,
+    // 详情 / 章节下载被 Cloudflare 拦下时给出验证；加载失败时在错误旁给登录入口
+    // （判不出是不是因为没登录，不猜）。
+    final List<Widget> remedies = <Widget>[
+      if (LnReaderCloudflareAction.shows(
+        widget.manager.cloudflare,
+        widget.plugin.id,
+      ))
+        LnReaderCloudflareAction(
+          cloudflare: widget.manager.cloudflare,
+          pluginId: widget.plugin.id,
+          onVerified: () => unawaited(_load()),
         ),
-      );
-    } else if (error != null && chapters.isEmpty) {
-      body = SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 24),
-          child: FushiPlaceholderMessage(
-            key: const ValueKey<String>('novel_detail_error'),
-            icon: FushiIcons.error,
-            tone: FushiPlaceholderTone.error,
-            message: describeOnlineSourceError(error),
-            action: FushiFilledButton.tonalIcon(
-              onPressed: () => unawaited(_load()),
-              icon: const FushiIcon(FushiIcons.refresh),
-              label: Text(t.retry),
-            ),
-          ),
+      if (error != null && _loginAvailable)
+        LnReaderLoginAction(
+          manager: widget.manager,
+          plugin: widget.plugin,
+          onLoggedIn: _load,
         ),
-      );
-    } else if (chapters.isEmpty) {
-      body = SliverToBoxAdapter(
-        child: OnlineWorkItemsPlaceholder(
-          loading: false,
-          emptyText: t.novel_detail_chapters_empty,
+    ];
+    return <Widget>[
+      // 已有章节时刷新失败：章节照常可读，只挂一条提示（没有章节时错误占据章节区，
+      // 见 [_buildChapterList]）。
+      if (error != null && chapters.isNotEmpty)
+        FushiInlineNotice(
+          severity: FushiNoticeSeverity.error,
+          message: describeOnlineSourceError(error),
         ),
-      );
-    } else {
-      body = FushiEntranceScope(
+      if (remedies.isNotEmpty)
+        Wrap(spacing: 8, runSpacing: 8, children: remedies),
+    ];
+  }
+
+  final GlobalKey<WorkItemListState> _chapterRows =
+      GlobalKey<WorkItemListState>(debugLabel: 'novel_detail_chapters');
+
+  /// 章节区（sliver）：加载骨架 / 错误占位 / 空占位 / 章节列表（错峰进场）。
+  Widget _buildChapterList(List<LnReaderChapter> chapters) {
+    final Object? error = _error;
+    if (chapters.isNotEmpty) {
+      return FushiEntranceScope(
         replayKey: _chapterListKey,
-        child: SliverList.builder(
+        child: WorkItemList(
+          key: _chapterRows,
+          kind: WorkItemKind.novel,
           itemCount: chapters.length,
-          itemBuilder: (BuildContext context, int index) =>
-              FushiStaggeredEntrance(
-                index: index,
-                child: _buildChapterRow(
-                  chapters[index],
-                  index,
-                  chapters.length,
-                ),
-              ),
+          currentIndex: _started ? _resumeChapterIndex(chapters) : -1,
+          itemKey: (int i) => 'novel_chapter_${chapters[i].path}',
+          itemBuilder: (BuildContext context, int i) =>
+              _buildChapterRow(chapters[i], i, chapters),
         ),
       );
     }
-    return SliverPadding(
-      padding: EdgeInsets.symmetric(horizontal: page),
-      sliver: body,
+    return SliverToBoxAdapter(
+      child: error != null && !_loading
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: FushiPlaceholderMessage(
+                key: const ValueKey<String>('novel_detail_error'),
+                icon: FushiIcons.error,
+                tone: FushiPlaceholderTone.error,
+                message: describeOnlineSourceError(error),
+                action: FushiFilledButton.tonalIcon(
+                  onPressed: () => unawaited(_load()),
+                  icon: const FushiIcon(FushiIcons.refresh),
+                  label: Text(t.retry),
+                ),
+              ),
+            )
+          : WorkItemsPlaceholder(
+              loading: _loading,
+              emptyText: t.novel_detail_chapters_empty,
+            ),
     );
   }
 
-  Widget _buildChapterRow(LnReaderChapter chapter, int index, int count) {
-    final String? releaseTime = chapter.releaseTime?.trim();
-    return OnlineWorkItemTile(
-      key: ValueKey<String>('novel_chapter_${chapter.path}'),
-      index: index,
-      count: count,
+  Widget _buildChapterRow(
+    LnReaderChapter chapter,
+    int index,
+    List<LnReaderChapter> chapters,
+  ) {
+    final int resume = _resumeChapterIndex(chapters);
+    final bool current = _started && index == resume;
+    final bool read = _finished || (_started && index < resume);
+    // 章内位置存的是万分比。
+    final int percent = current
+        ? ((_position?.normCharOffset ?? 0) / 100).round()
+        : 0;
+    final String release = chapter.releaseTime?.trim() ?? '';
+    return WorkItemRow(
       number: '${index + 1}',
       title: chapter.name.isNotEmpty ? chapter.name : '${index + 1}',
-      meta: <String>[
-        if (releaseTime != null && releaseTime.isNotEmpty) releaseTime,
-      ],
-      trailing: FushiIconButtonControl(
+      current: current,
+      completed: read,
+      status: read
+          ? WorkItemKind.novel.doneLabel
+          : percent > 0
+          ? t.online_work_read_percent(n: percent)
+          : release.isEmpty
+          ? null
+          : release,
+      download: WorkItemDownload(
         key: ValueKey<String>('novel_chapter_download_${chapter.path}'),
         tooltip: t.novel_detail_chapter_download,
         onPressed: _catalogFromShelf
             ? null
             : () => unawaited(_download(chapterIndex: index)),
-        icon: const FushiIcon(FushiIcons.download),
       ),
       onTap: _opening
           ? null
@@ -886,13 +899,8 @@ class _LnReaderNovelDetailPageState
   }
 }
 
-/// 连载状态 chip 的语气：连载中 secondary、已完结 tertiary，其余中性。
-MediaDetailChipTone _lnReaderStatusTone(String? status) =>
-    switch (status?.trim()) {
-      'Ongoing' => MediaDetailChipTone.secondary,
-      'Completed' || 'Publishing Finished' => MediaDetailChipTone.tertiary,
-      _ => MediaDetailChipTone.neutral,
-    };
+/// 「接下来 N 章」一次下几章。
+const int _kNextChapters = 50;
 
 /// 插件报的连载状态 → 显示文案。
 ///

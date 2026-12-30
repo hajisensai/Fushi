@@ -180,8 +180,8 @@ void main() {
       ),
     ]);
     expect(find.text(t.novel_store_empty), findsOneWidget);
-    // 顶部工具栏一个 + 空态里一个。
-    expect(find.text(t.mihon_store_add), findsNWidgets(2));
+    // 添加入口就在上面的地址栏旁，空态不再重复摆一个。
+    expect(find.text(t.mihon_store_add), findsOneWidget);
   });
 
   /// 旧状态导入（m2/lnreader_import）读旧文件失败的 manager：[blocker] 在就失败。
@@ -241,7 +241,7 @@ void main() {
     // initState 里的 initialise 再失败一次、落定后骨架让位。
     await pumpUntil(tester, () => stateFailed().evaluate().isNotEmpty);
     // 修复前：这里画「还没有小说源」，引用户去重新安装，而安装必然被拒。
-    expect(find.text(t.novel_online_sources_empty), findsNothing);
+    expect(find.textContaining(t.novel_online_sources_empty), findsNothing);
     expect(find.text(t.novel_sources_state_load_failed), findsOneWidget);
 
     // 恢复后点「重试」：重跑导入成功，错误态让位给真实（这里是全新）状态。
@@ -250,7 +250,7 @@ void main() {
     await pumpUntil(tester, () => broken.loadError == null);
     await tester.pump();
     expect(stateFailed(), findsNothing);
-    expect(find.text(t.novel_online_sources_empty), findsOneWidget);
+    expect(find.textContaining(t.novel_online_sources_empty), findsOneWidget);
   });
 
   testWidgets('旧状态导入失败：仓库段说「读取失败」而不是「还没有仓库」，同屏的扩展目录不重复', (
@@ -308,27 +308,33 @@ void main() {
           .widgetList<MangaExtensionManagementTile>(tiles)
           .map((MangaExtensionManagementTile tile) => tile.title)
           .toList(),
-      <String>['kakuyomu', 'royalroad', 'syosetu'],
-      reason: '与漫画 / 视频同口径：组内按下载量排，没有数据的同档按名字排。',
+      <String>['syosetu', 'kakuyomu', 'royalroad'],
+      reason: '可更新的单独一组排最前；其余组内按下载量排，没有数据的同档按名字排。',
     );
     expect(
       find.textContaining(
         t.mihon_extension_download_count_unknown,
         findRichText: true,
       ),
-      findsNWidgets(3),
+      findsNWidgets(2),
+      reason: '可更新的那行副标题让给版本跳变，下载量点行展开看',
     );
-    // M3E：元信息是一排小标签（语言 / 版本跳变 / 站点），有更新时标题后挂
-    // 「可更新」强调小胶囊。
+    // M3E：可更新的行副标题写版本跳变。
     expect(
       find.textContaining('1.0.0 → 1.2.0', findRichText: true),
       findsOneWidget,
     );
+    // 站点收在行的展开说明里：点行才出。
+    expect(
+      find.textContaining('syosetu.example', findRichText: true),
+      findsNothing,
+    );
+    await tester.tap(find.text('syosetu'));
+    await tester.pumpAndSettle();
     expect(
       find.textContaining('syosetu.example', findRichText: true),
       findsOneWidget,
     );
-    expect(find.text(t.extension_update_available), findsOneWidget);
     expect(find.text(t.mihon_extension_update), findsOneWidget);
     expect(find.text(t.mihon_extension_install), findsNWidgets(2));
 
@@ -349,12 +355,13 @@ void main() {
     expect(find.text('royalroad'), findsOneWidget);
   });
 
-  testWidgets('扩展段：与漫画 / 视频同形态——按仓库分组可折叠，一键更新在筛选区', (
+  testWidgets('扩展段：与漫画 / 视频同形态——按仓库分组可折叠，一键更新在「可更新」标题上', (
     WidgetTester tester,
   ) async {
     manager.debugSetAvailable(<LnReaderRepoPlugin>[
       for (int i = 0; i <= kExtensionStoreAutoCollapseThreshold; i++)
         repoPlugin('plugin$i', '日本語'),
+      repoPlugin('syosetu', '日本語', version: '1.2.0'),
     ]);
     await pumpSlivers(tester, <Widget>[
       LnReaderExtensionsSection(
@@ -367,11 +374,6 @@ void main() {
       const ValueKey<String>('novel-store-group-$builtin'),
     );
     expect(header, findsOneWidget);
-    expect(
-      find.byType(ExtensionStoreGroupHeader),
-      findsOneWidget,
-      reason: '仓库表头与漫画 / 视频扩展目录共用同一个组件',
-    );
     // 超过阈值的仓库默认收起：只剩表头，组内插件行一条都不建。
     expect(
       find.byWidgetPredicate(
@@ -394,7 +396,7 @@ void main() {
             w is FushiIconButton && w.label == t.mihon_extension_update_all,
       ),
       findsNothing,
-      reason: '一键更新与漫画 / 视频一样放在筛选区，不在顶部动作行',
+      reason: '一键更新与漫画 / 视频一样挂在「可更新」标题上，不在顶部动作行',
     );
   });
 
@@ -423,7 +425,7 @@ void main() {
         )
         .map((MangaExtensionManagementTile tile) => tile.title)
         .toList();
-    expect(titles(), <String>['hot', 'warm', 'syosetu', 'cold', 'unknown']);
+    expect(titles(), <String>['syosetu', 'hot', 'warm', 'cold', 'unknown']);
     expect(
       find.textContaining(
         t.mihon_extension_download_count(count: '1.5k'),
@@ -440,7 +442,6 @@ void main() {
     );
 
     // 与漫画 / 视频同一个动作行：下载量门槛 + 批量安装 + 一键更新。
-    expect(find.byType(ExtensionCatalogActions), findsOneWidget);
     // 下载量门槛是下拉胶囊（key `novel_extension_min_downloads`，菜单项 key
     // `novel_extension_min_downloads_<档位>`）：先开菜单再点 50 档。
     final Finder minDownloads = find.byKey(
@@ -456,9 +457,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(titles(), <String>[
+      'syosetu',
       'hot',
       'warm',
-      'syosetu',
     ], reason: '设了门槛时没有数据的一律排除');
 
     await tester.tap(
@@ -515,6 +516,10 @@ void main() {
                 :final bool expanded,
               ) =>
                 'H:$label:$count:$expanded',
+              ExtensionCatalogUpdatesRow<LnReaderRepoPlugin>(
+                :final int count,
+              ) =>
+                'U:$count',
               ExtensionCatalogEntryRow<LnReaderRepoPlugin>(
                 :final ExtensionCatalogEntry<LnReaderRepoPlugin> entry,
               ) =>

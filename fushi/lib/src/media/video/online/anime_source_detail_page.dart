@@ -15,12 +15,15 @@ import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_url.dart';
-import 'package:fushi/src/media/detail/media_poster_detail.dart';
-import 'package:fushi/src/media/online/online_work_detail.dart';
-import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show shellRedesignActive;
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
+import 'package:fushi/src/media/detail/media_detail_kit.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
+import 'package:fushi/src/media/online/installed_online_source_row.dart'
+    show onlineSourceLanguageLabel;
+import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/media/video/online/anime_source_library.dart';
+import 'package:fushi/src/media/video/video_library_overview.dart'
+    show formatVideoPosition;
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -30,7 +33,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -43,8 +45,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
 /// 视频源扩展的作品页：详情 + 剧集列表 → 内置播放器（起播默认选线路）。
 ///
-/// 这是三域在线作品页的**版式基准**（2026-09-27「浏览」阶段 2，[OnlineWorkHeader]
-/// 等共用件就是从本页抽出来的）：点集**直接进播放器**——取流、默认选线路（扩展标的
+/// 版式是三域共用的 [BookDetailLayout] + `work_detail_sections.dart`。点集**直接进播放器**——取流、默认选线路（扩展标的
 /// `preferred` / 排序第一条）都在播放页的「正在连接视频流」阶段做，多条候选
 /// （画质 / hoster）不在这里弹选择器拦一道，用户进去后在播放器画质菜单里换线路
 /// （[AnimeSourceVideoClient] 的 `RemoteVideoStreamVariants` 能力）。播放页拿到整部
@@ -101,6 +102,12 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
 
   /// 最近看过的一集（按远端断点时间戳取最新）；-1 = 一集都没看过。
   int _resumeIndex = -1;
+
+  /// 各集的观看进度（按集 id）：行尾「看过 / 剩余 N 分钟」。
+  Map<String, VideoProgress> _progress = const <String, VideoProgress>{};
+
+  /// 列表方向；播放与连播始终按 [_episodes] 的正序，这里只管显示。
+  bool _newestFirst = false;
 
   /// 本作品各集的入库状态（有在线行 / 已下载 / 库里没有）；读出来之前为 null。
   AnimeSourceEpisodeStatus? _libraryStatus;
@@ -305,10 +312,12 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
         await VideoProgressStore.of(
           appModel.database,
         ).readMany(<String>[for (final RemoteVideoInfo m in members) m.id]);
+    final Map<String, VideoProgress> byId = <String, VideoProgress>{};
     int best = -1;
     int bestAt = 0;
     for (int index = 0; index < members.length; index++) {
       final VideoProgress? p = progress[VideoProgressKey(members[index].id)];
+      if (p != null) byId[members[index].id] = p;
       final int atMs = p?.playedAt ?? 0;
       if (atMs > bestAt) {
         bestAt = atMs;
@@ -316,7 +325,10 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
       }
     }
     if (!mounted || !identical(_client, client)) return;
-    if (best != _resumeIndex) setState(() => _resumeIndex = best);
+    setState(() {
+      _resumeIndex = best;
+      _progress = byId;
+    });
   }
 
   /// 扩展字幕轨的默认语言：与自动下字幕同一条链（字幕工作台的默认语言 > 默认内容
@@ -519,334 +531,358 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
   @override
   Widget build(BuildContext context) {
     final Set<String>? selection = _selection;
-    // 页头只留标题：「在网站打开」「刷新」收进作品头部的「⋯」菜单（M3E 详情骨架）。
     return PopScope(
       // 多选模式下返回键先退出多选，不直接离开作品页。
       canPop: selection == null,
       onPopInvokedWithResult: (bool didPop, Object? result) {
         if (!didPop) _exitSelection();
       },
-      // 重设计外壳：海报面板版式（与漫画系列 / 视频作品详情同一套，见
-      // media_poster_detail.dart），返回键是 [MediaPosterDetailChrome] 的裸图标
-      // 页头。扩展源封面是字节流取图、拿不到 ImageProvider，面板按作品名折出
-      // 色相。墨水屏走下面的原版式。
-      child: shellRedesignActive(context)
-          ? Scaffold(
-              backgroundColor: fushiPageBackgroundColor(context),
-              bottomNavigationBar: selection == null
-                  ? null
-                  : _buildBatchActionBar(selection),
-              body: MediaPosterDetailTheme(
-                image: null,
-                fallbackKey: _anime.title,
-                child: MediaPosterDetailChrome(
-                  title: _anime.title,
-                  ownPrimaryScroll: true,
-                  child: _buildBody(context, poster: true),
-                ),
-              ),
-            )
-          : FushiPageScaffold(
-              // hero 里已有大标题：顶栏标题等它滚出视口再淡入（不同屏重复）。
-              revealTitleAfterScroll: kMediaDetailTitleRevealOffset,
+      // 扩展源封面是带鉴权头的字节流，取到手后由 [MihonSourceImage] 报上来取色。
+      child: WorkCoverImageBuilder(
+        builder: (BuildContext context, ImageProvider? cover) =>
+            WorkDetailScaffold(
               title: _anime.title,
               subtitle: widget.sourceContext.source.name,
-              // 正文铺到悬浮页头底下（脚手架默认）：背景一直画到窗口顶端。
+              coverImage: cover,
               bottomNavigationBar: selection == null
                   ? null
                   : _buildBatchActionBar(selection),
-              body: _buildBody(context, poster: false),
+              child: FushiEntranceScope(
+                child: Builder(
+                  builder: (BuildContext context) => _buildBody(context, cover),
+                ),
+              ),
             ),
+      ),
     );
   }
 
-  Widget _buildBody(BuildContext context, {required bool poster}) {
-    final double page = FushiDesignTokens.of(context).spacing.page;
+  bool get _started => _resumeIndex >= 0 && _resumeIndex < _episodes.length;
+
+  Widget _buildBody(BuildContext context, ImageProvider? cover) {
     final bool selecting = _selection != null;
-    final int resume = _resumeIndex;
-    final bool started = resume >= 0 && resume < _episodes.length;
-    // 「继续 / 开始观看」悬浮按钮：与 hero 主按钮同一集；没有分集 / 多选时不出。
-    final Widget? fab = _loading || _episodes.isEmpty || selecting
-        ? null
-        : MediaDetailResumeFab(
-            buttonKey: const ValueKey<String>('anime_source_resume_fab'),
-            watching: true,
-            started: started,
-            itemLabel: _episodeTitle(_episodes[started ? resume : 0]),
-            onPressed: () => unawaited(_play(started ? resume : 0)),
-          );
-    final List<Widget> slivers = <Widget>[
-      SliverPadding(
-        padding: EdgeInsets.symmetric(horizontal: page),
-        sliver: SliverToBoxAdapter(
-          child: OnlineWorkSectionTitle(
-            t.video_online_episodes_title,
-            count: _episodes.isEmpty ? null : _episodes.length,
-            trailing: _episodes.isEmpty || _client == null
-                ? null
-                : FushiIconButtonControl(
-                    key: const ValueKey<String>('anime_source_select'),
-                    tooltip: selecting ? t.dialog_cancel : t.batch_select,
-                    isSelected: selecting,
-                    onPressed: selecting
-                        ? _exitSelection
-                        : () => _enterSelection(),
-                    icon: FushiIcon(
-                      selecting ? FushiIcons.close : FushiIcons.checklist,
-                    ),
-                  ),
-          ),
-        ),
-      ),
-      SliverPadding(
-        padding: EdgeInsets.symmetric(horizontal: page),
-        sliver: _buildEpisodeList(),
-      ),
-    ];
-    if (poster) {
-      return FushiEntranceScope(
-        child: MediaPosterDetailLayout(
-          bottomPadding: page,
-          fab: fab,
-          header: _buildHeader(poster: true),
-          slivers: slivers,
-        ),
-      );
-    }
-    return MediaDetailLayout(
-      fab: fab,
-      header: _buildHeader(poster: false),
-      slivers: slivers,
-    );
-  }
-
-  Widget _buildHeader({required bool poster}) {
-    final Object? error = _error;
-    final int resume = _resumeIndex;
+    final int resume = _started ? _resumeIndex : 0;
     final bool canPlay = !_loading && _episodes.isNotEmpty;
-    final String? author = _anime.author?.trim();
-    final String? artist = _anime.artist?.trim();
-    final String? status = _animeStatusLabel(_anime.status);
-    // 作品级下载进度（任一集在下）：主按钮下挂波浪条。只订阅整数百分比
-    // （BUG-2944），字节级回报不整页重建。
-    final List<String> ids = _episodeIds;
-    final InterconnectDownloadAggregateBadgeState? downloads =
-        _appModelOrNull == null || ids.isEmpty
-        ? null
-        : ref.watch(
-            interconnectDownloadManagerProvider.select(
-              (m) => m.aggregateBadgeStateFor(ids),
-            ),
+    final String? resumeNumber = _started
+        ? _episodeNumber(_episodes[resume], resume)
+        : null;
+    final String resumeLabel = _episodes.isEmpty
+        ? t.play
+        : workResumeLabel(
+            WorkItemKind.video,
+            started: _started,
+            itemLabel: _episodeTitle(_episodes[resume]),
+            at: resumeNumber,
           );
-    return OnlineWorkHeader(
-      posterPanel: poster,
+    final String author = _anime.author?.trim() ?? '';
+    final String artist = _anime.artist?.trim() ?? '';
+    final String? status = extensionWorkStatusLabel(_anime.status);
+    final String language = widget.sourceContext.source.language.trim();
+    return BookDetailLayout(
+      title: _anime.title,
+      meta: <BookDetailMeta>[
+        if (author.isNotEmpty) BookDetailMeta(author),
+        if (artist.isNotEmpty && artist != author) BookDetailMeta(artist),
+        if (status != null) BookDetailMeta(status),
+        for (final String genre in splitOnlineWorkGenres(_anime.genre).take(6))
+          BookDetailMeta(genre),
+        if (_canRemoveFromLibrary)
+          BookDetailMeta(
+            t.video_discovery_in_library,
+            key: const ValueKey<String>('anime_source_in_library_chip'),
+            icon: FushiIcons.video,
+          ),
+        // Aniyomi 扩展从第三方站点取流（10-09「外部来源」提示）。
+        for (final MediaDetailChip chip in extensionSourceDetailChips())
+          BookDetailMeta(chip.label, icon: chip.icon, key: chip.key),
+      ],
       coverMaterial: ShelfCoverMaterial.glossyPoster,
+      coverImage: cover,
       cover: MihonSourceImage(
         runtime: widget.manager.runtime,
         cache: widget.manager.coverCache,
         context: widget.sourceContext,
         url: _anime.coverUrl,
       ),
-      title: _anime.title,
-      overline: widget.sourceContext.source.name,
-      chips: <MediaDetailChip>[
-        if (author != null && author.isNotEmpty)
-          MediaDetailChip(author, icon: FushiIcons.person),
-        if (artist != null && artist.isNotEmpty && artist != author)
-          MediaDetailChip(artist),
-        if (status != null)
-          MediaDetailChip(status, tone: _animeStatusTone(_anime.status)),
-        if (_canRemoveFromLibrary)
-          MediaDetailChip(
-            t.video_discovery_in_library,
-            key: const ValueKey<String>('anime_source_in_library_chip'),
-            icon: FushiIcons.video,
-            tone: MediaDetailChipTone.primary,
-          ),
-        // Aniyomi 扩展从第三方站点取流（10-09「外部来源」提示）。
-        ...extensionSourceDetailChips(),
-      ],
-      genres: splitOnlineWorkGenres(_anime.genre),
-      description: _anime.description,
       primaryAction: MediaDetailPrimaryButton(
         buttonKey: const ValueKey<String>('anime_source_play'),
         icon: FushiIcons.play,
-        label: _episodes.isEmpty
-            ? t.play
-            : MediaDetailResumeFab.labelFor(
-                watching: true,
-                started: resume >= 0 && resume < _episodes.length,
-                itemLabel: _episodeTitle(
-                  _episodes[resume >= 0 && resume < _episodes.length
-                      ? resume
-                      : 0],
-                ),
-              ),
-        progress: downloads != null && downloads.isRunning
-            ? downloads.percent / 100
-            : null,
-        onPressed: canPlay
-            ? () => unawaited(_play(resume >= 0 ? resume : 0))
-            : null,
+        label: resumeLabel,
+        onPressed: canPlay ? () => unawaited(_play(resume)) : null,
       ),
-      secondaryActions: <Widget>[
-        // 「加入」与「移出」各按各的判据，可以同时出现：下载过其中几集后其余集
-        // 仍能加入、已入库的作品刷新出新集仍能补；「移出」只删在线行。
-        if (_canAddToLibrary)
-          MediaDetailSecondaryButton(
-            buttonKey: const ValueKey<String>('anime_source_library_add'),
-            icon: FushiIcons.libraryAdd,
-            label: t.video_online_library_add,
-            busy: _libraryBusy,
-            onPressed: !canPlay ? null : () => unawaited(_addToLibrary()),
+      actionsKey: const ValueKey<String>('online_work_actions'),
+      actions: _buildActions(canPlay: canPlay),
+      synopsisKey: const ValueKey<String>('online_work_description'),
+      synopsis: _anime.description,
+      notices: _buildNotices(),
+      sections: <Widget>[
+        SliverToBoxAdapter(
+          child: FushiStaggeredEntrance(
+            index: 3,
+            child: WorkItemsHeader(
+              title: t.video_online_episodes_title,
+              summary: _episodes.isEmpty
+                  ? null
+                  : WorkItemKind.video.summary(
+                      _episodes.length,
+                      at: resumeNumber,
+                    ),
+              newestFirst: _newestFirst,
+              sortKey: const ValueKey<String>('anime_source_sort'),
+              onSortToggled: _episodes.length < 2
+                  ? null
+                  : () => setState(() => _newestFirst = !_newestFirst),
+              jumpToCurrentKey: const ValueKey<String>(
+                'anime_source_jump_current',
+              ),
+              onJumpToCurrent: _started
+                  ? () => _episodeRows.currentState?.jumpTo(_rowOf(resume))
+                  : null,
+            ),
           ),
-        if (_canRemoveFromLibrary)
-          MediaDetailSecondaryButton(
-            buttonKey: const ValueKey<String>('anime_source_library_remove'),
-            icon: FushiIcons.remove,
-            label: t.video_online_library_remove,
-            selected: true,
-            busy: _libraryBusy,
-            onPressed: () => unawaited(_removeFromLibrary()),
-          ),
-        MediaDetailSecondaryButton(
-          buttonKey: const ValueKey<String>('anime_source_download_all'),
-          icon: FushiIcons.download,
-          label: t.video_online_download_all,
-          onPressed: canPlay ? () => unawaited(_downloadAll()) : null,
         ),
+        _buildEpisodeList(),
       ],
-      moreAdaptiveOverflow: true,
-      moreItems: <MediaDetailMenuItem>[
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('anime_source_open_website'),
-          icon: FushiIcons.openInNew,
-          label: t.mihon_source_website_open,
-          onSelected: () => unawaited(_openWebsite()),
+      aside: <Widget>[
+        WorkDetailFacts(
+          key: const ValueKey<String>('anime_source_facts'),
+          facts: <(String, String)>[
+            (t.book_detail_field_source, widget.sourceContext.source.name),
+            if (author.isNotEmpty) (t.book_edit_author, author),
+            if (status != null) (t.browse_rail_status, status),
+            if (_episodes.isNotEmpty)
+              (
+                t.online_work_field_episodes,
+                WorkItemKind.video.countLabel(_episodes.length),
+              ),
+            if (language.isNotEmpty)
+              (
+                t.mihon_extension_language_filter,
+                onlineSourceLanguageLabel(language),
+              ),
+          ],
         ),
-        // 源站要登录才给剧集 / 片源时的常驻入口（与漫画作品页同一口径）。
-        if (_loginAvailable)
-          MediaDetailMenuItem(
-            key: const ValueKey<String>('anime_source_login'),
-            icon: FushiIcons.login,
-            label: t.mihon_source_login,
-            enabled: !_loading,
-            onSelected: () => unawaited(_login()),
-          ),
-        MediaDetailMenuItem(
-          key: const ValueKey<String>('anime_source_refresh'),
-          icon: FushiIcons.refresh,
-          label: t.refresh,
-          enabled: !_loading,
-          onSelected: () => unawaited(_load()),
-        ),
+        ?_buildDownloads(),
       ],
-      extra: error == null
+      // 与主按钮同一集；没有分集 / 多选时不出。
+      fab: !canPlay || selecting
           ? null
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                // 已有剧集时刷新失败：剧集照常可播，只在头部挂一条提示（没有剧集
-                // 时错误占据剧集区，见 [_buildEpisodeList]）。
-                if (_episodes.isNotEmpty)
-                  FushiInlineNotice(
-                    severity: FushiNoticeSeverity.error,
-                    message: '$error',
-                  ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  // 只放真要显示的按钮：零尺寸子项照样占 spacing。
-                  children: <Widget>[
-                    if (MihonCloudflareAction.shows(
-                      runtime: widget.manager.runtime,
-                      error: error,
-                    ))
-                      MihonCloudflareAction(
-                        runtime: widget.manager.runtime,
-                        error: error,
-                        onVerified: _load,
-                      ),
-                    // 加载失败时在错误旁给登录入口（判不出是不是因为没登录，不猜）。
-                    if (_loginAvailable)
-                      MihonLoginAction(
-                        runtime: widget.manager.runtime,
-                        sourceName: widget.sourceContext.source.name,
-                        baseUrl: widget.sourceContext.source.baseUrl,
-                        onLoggedIn: _load,
-                      ),
-                  ],
-                ),
-              ],
+          : MediaDetailResumeFab(
+              buttonKey: const ValueKey<String>('anime_source_resume_fab'),
+              watching: true,
+              started: _started,
+              labelOverride: resumeLabel,
+              onPressed: () => unawaited(_play(resume)),
             ),
     );
   }
 
-  /// 剧集区（sliver）：加载骨架 / 错误占位 / 空占位 / 分段剧集列表（错峰进场）。
+  List<MediaDetailMenuItem> _buildActions({required bool canPlay}) {
+    final bool selecting = _selection != null;
+    return <MediaDetailMenuItem>[
+      // 「加入」与「移出」各按各的判据，可以同时出现：下载过其中几集后其余集仍能
+      // 加入、已入库的作品刷新出新集仍能补；「移出」只删在线行。
+      if (_canAddToLibrary)
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('anime_source_library_add'),
+          icon: FushiIcons.libraryAdd,
+          label: t.video_online_library_add,
+          busy: _libraryBusy,
+          enabled: canPlay,
+          onSelected: () => unawaited(_addToLibrary()),
+        ),
+      if (_canRemoveFromLibrary)
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('anime_source_library_remove'),
+          icon: FushiIcons.remove,
+          label: t.video_online_library_remove,
+          busy: _libraryBusy,
+          onSelected: () => unawaited(_removeFromLibrary()),
+        ),
+      MediaDetailMenuItem(
+        key: const ValueKey<String>('anime_source_download_all'),
+        icon: FushiIcons.download,
+        label: t.video_online_download_all,
+        enabled: canPlay,
+        onSelected: () => unawaited(_downloadAll()),
+      ),
+      MediaDetailMenuItem(
+        key: const ValueKey<String>('anime_source_open_website'),
+        icon: FushiIcons.openInNew,
+        label: t.mihon_source_website_open,
+        onSelected: () => unawaited(_openWebsite()),
+      ),
+      if (_episodes.isNotEmpty && _client != null)
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('anime_source_select'),
+          icon: selecting ? FushiIcons.close : FushiIcons.checklist,
+          label: selecting ? t.dialog_cancel : t.batch_select,
+          onSelected: selecting ? _exitSelection : () => _enterSelection(),
+        ),
+      // 源站要登录才给剧集 / 片源时的常驻入口（与漫画作品页同一口径）。
+      if (_loginAvailable)
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('anime_source_login'),
+          icon: FushiIcons.login,
+          label: t.mihon_source_login,
+          enabled: !_loading,
+          onSelected: () => unawaited(_login()),
+        ),
+      MediaDetailMenuItem(
+        key: const ValueKey<String>('anime_source_refresh'),
+        icon: FushiIcons.refresh,
+        label: t.refresh,
+        enabled: !_loading,
+        onSelected: () => unawaited(_load()),
+      ),
+    ];
+  }
+
+  List<Widget> _buildNotices() {
+    final Object? error = _error;
+    if (error == null) return const <Widget>[];
+    final List<Widget> remedies = <Widget>[
+      if (MihonCloudflareAction.shows(
+        runtime: widget.manager.runtime,
+        error: error,
+      ))
+        MihonCloudflareAction(
+          runtime: widget.manager.runtime,
+          error: error,
+          onVerified: _load,
+        ),
+      // 加载失败时在错误旁给登录入口（判不出是不是因为没登录，不猜）。
+      if (_loginAvailable)
+        MihonLoginAction(
+          runtime: widget.manager.runtime,
+          sourceName: widget.sourceContext.source.name,
+          baseUrl: widget.sourceContext.source.baseUrl,
+          onLoggedIn: _load,
+        ),
+    ];
+    return <Widget>[
+      // 已有剧集时刷新失败：剧集照常可播，只挂一条提示（没有剧集时错误占据剧集区，
+      // 见 [_buildEpisodeList]）。
+      if (_episodes.isNotEmpty)
+        FushiInlineNotice(
+          severity: FushiNoticeSeverity.error,
+          message: '$error',
+        ),
+      if (remedies.isNotEmpty)
+        Wrap(spacing: 8, runSpacing: 8, children: remedies),
+    ];
+  }
+
+  /// 右栏「正在下载」：本作品在下 / 暂停中的集。页面只订阅「有哪几集在下」，进度由
+  /// 每条自己订阅，字节级回报不整页重建（BUG-2944）。
+  Widget? _buildDownloads() {
+    final List<String> ids = _episodeIds;
+    if (_appModelOrNull == null || ids.isEmpty) return null;
+    final String active = ref.watch(
+      interconnectDownloadManagerProvider.select(
+        (InterconnectDownloadManager m) => <int>[
+          for (int i = 0; i < ids.length; i++)
+            if (m.taskFor(ids[i])?.status
+                case InterconnectDownloadStatus.running ||
+                    InterconnectDownloadStatus.paused)
+              i,
+        ].join(','),
+      ),
+    );
+    if (active.isEmpty) return null;
+    final List<int> indexes = <int>[
+      for (final String i in active.split(',')) int.parse(i),
+    ];
+    final int hidden = indexes.length - _kShownDownloads;
+    return Column(
+      key: const ValueKey<String>('anime_source_downloads'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        BookDetailSectionTitle(
+          t.online_work_downloads_heading,
+          top: 0,
+          trailing: hidden > 0 ? '${indexes.length}' : null,
+        ),
+        for (final int i in indexes.take(_kShownDownloads))
+          _AnimeDownloadTile(
+            key: ValueKey<String>('anime_source_download_tile_${ids[i]}'),
+            id: ids[i],
+            title: t.online_work_episode(n: _episodeNumber(_episodes[i], i)),
+          ),
+      ],
+    );
+  }
+
+  final GlobalKey<WorkItemListState> _episodeRows =
+      GlobalKey<WorkItemListState>(debugLabel: 'anime_source_episodes');
+
+  /// 第 [index] 集在列表里的第几行。
+  int _rowOf(int index) => _newestFirst ? _episodes.length - 1 - index : index;
+
+  /// 剧集区（sliver）：加载骨架 / 错误占位 / 空占位 / 剧集列表（错峰进场）。
   Widget _buildEpisodeList() {
     final Object? error = _error;
-    if (_loading && _episodes.isEmpty) {
-      return SliverToBoxAdapter(
-        child: OnlineWorkItemsPlaceholder(
-          loading: true,
-          emptyText: t.video_online_episodes_empty,
+    if (_episodes.isNotEmpty) {
+      return FushiEntranceScope(
+        replayKey: (_client, _newestFirst),
+        child: WorkItemList(
+          key: _episodeRows,
+          kind: WorkItemKind.video,
+          itemCount: _episodes.length,
+          currentIndex: _started ? _rowOf(_resumeIndex) : -1,
+          expanded: _selection != null,
+          itemKey: (int row) => 'anime_episode_${_episodes[_rowOf(row)].url}',
+          itemBuilder: (BuildContext context, int row) =>
+              _buildEpisodeRow(_rowOf(row)),
         ),
       );
     }
-    if (error != null && _episodes.isEmpty) {
-      return SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 24),
-          child: FushiPlaceholderMessage(
-            key: const ValueKey<String>('anime_source_error'),
-            icon: FushiIcons.error,
-            tone: FushiPlaceholderTone.error,
-            message: t.error_load_failed,
-            detail: '$error',
-            action: FushiFilledButton.tonalIcon(
-              onPressed: () => unawaited(_load()),
-              icon: const FushiIcon(FushiIcons.refresh),
-              label: Text(t.retry),
+    return SliverToBoxAdapter(
+      child: error != null && !_loading
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: FushiPlaceholderMessage(
+                key: const ValueKey<String>('anime_source_error'),
+                icon: FushiIcons.error,
+                tone: FushiPlaceholderTone.error,
+                message: t.error_load_failed,
+                detail: '$error',
+                action: FushiFilledButton.tonalIcon(
+                  onPressed: () => unawaited(_load()),
+                  icon: const FushiIcon(FushiIcons.refresh),
+                  label: Text(t.retry),
+                ),
+              ),
+            )
+          : WorkItemsPlaceholder(
+              loading: _loading,
+              emptyText: t.video_online_episodes_empty,
             ),
-          ),
-        ),
-      );
-    }
-    if (_episodes.isEmpty) {
-      return SliverToBoxAdapter(
-        child: OnlineWorkItemsPlaceholder(
-          loading: false,
-          emptyText: t.video_online_episodes_empty,
-        ),
-      );
-    }
-    return FushiEntranceScope(
-      replayKey: _client,
-      child: SliverList.builder(
-        itemCount: _episodes.length,
-        itemBuilder: (BuildContext context, int index) =>
-            FushiStaggeredEntrance(
-              index: index,
-              child: _buildEpisodeRow(index, _episodes.length),
-            ),
-      ),
     );
   }
 
   String _episodeTitle(MihonEpisode episode) =>
       episode.name.isNotEmpty ? episode.name : episode.number.toString();
 
-  /// 行首序号胶囊：扩展给的集号（整数不带小数点），没有就按列表位置。
-  String _episodeNumber(MihonEpisode episode, int index) {
-    final double number = episode.number;
-    if (number <= 0) return '${index + 1}';
-    return number == number.truncateToDouble()
-        ? number.toInt().toString()
-        : number.toString();
+  /// 序号：扩展给的集号（整数不带小数点），没有就按列表位置。
+  String _episodeNumber(MihonEpisode episode, int index) =>
+      episode.number <= 0 ? '${index + 1}' : workItemNumber(episode.number)!;
+
+  /// 「看过」/「剩余 N 分钟」（片长未知写「看到 M:SS」）；没看过为 null。
+  String? _watchStatus(String? id) {
+    final VideoProgress? progress = _progress[id];
+    if (progress == null) return null;
+    if (progress.isCompleted) return WorkItemKind.video.doneLabel;
+    final int left = (progress.durationMs ?? 0) - progress.positionMs;
+    if (progress.positionMs <= 0) return null;
+    return left > 0
+        ? t.video_home_remaining_minutes(minutes: (left / 60000).ceil())
+        : t.collection_episode_watched_at(
+            position: formatVideoPosition(progress.positionMs),
+          );
   }
 
-  Widget _buildEpisodeRow(int index, int count) {
+  Widget _buildEpisodeRow(int index) {
     final MihonEpisode episode = _episodes[index];
     final String? uploaded = episode.uploadedAt > 0
         ? DateTime.fromMillisecondsSinceEpoch(
@@ -877,45 +913,41 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
                 InterconnectDownloadStatus.running =>
                   MediaDetailDownloadState.downloading,
                 InterconnectDownloadStatus.paused =>
-                  MediaDetailDownloadState.queued,
+                  MediaDetailDownloadState.paused,
                 InterconnectDownloadStatus.failed =>
                   MediaDetailDownloadState.failed,
                 _ => MediaDetailDownloadState.none,
               };
-        final bool running =
-            downloadState == MediaDetailDownloadState.downloading;
-        return OnlineWorkItemTile(
-          key: ValueKey<String>('anime_episode_${episode.url}'),
-          index: index,
-          count: count,
+        return WorkItemRow(
           number: _episodeNumber(episode, index),
           title: _episodeTitle(episode),
-          meta: <String>[
-            ?uploaded,
+          status: _watchStatus(id) ?? uploaded,
+          details: <String>[
             if (scanlator != null && scanlator.isNotEmpty) scanlator,
-            if (downloaded) t.video_online_downloaded,
           ],
           current: index == _resumeIndex,
+          completed: _progress[id]?.isCompleted ?? false,
           downloadState: downloadState,
-          downloadProgress: running && task != null && task.percent >= 0
+          downloadProgress: task != null && task.percent >= 0
               ? task.percent / 100
               : null,
           selected: selection == null || id == null
               ? null
               : selection.contains(id),
-          // 行尾下载钮：已下载 / 下载中由行内状态图标表示；多选时让位给选择。
-          trailing: id == null || downloaded || running || selection != null
+          download: id == null
               ? null
-              : FushiIconButtonControl(
+              : WorkItemDownload(
                   key: ValueKey<String>('anime_download_$id'),
                   tooltip: t.video_online_download_episode,
                   onPressed: () => unawaited(_download(<String>[id])),
-                  icon: const FushiIcon(FushiIcons.download),
                 ),
           onTap: selection != null
               ? (id == null ? null : () => _toggleSelected(id))
               : () => unawaited(_play(index)),
           onLongPress: id == null || selection != null
+              ? null
+              : () => _enterSelection(id),
+          onSecondaryTap: id == null || selection != null
               ? null
               : () => _enterSelection(id),
         );
@@ -924,21 +956,50 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
   }
 }
 
-/// Mihon `SAnime.status` → 显示文案（0 = 未知不显示）。取值与扩展 ABI 一致：
-/// 1 连载中、2 已完结、3 已授权、4 出版完结、5 已取消、6 休刊。
-String? _animeStatusLabel(int status) => switch (status) {
-  1 => t.novel_status_ongoing,
-  2 => t.novel_status_completed,
-  3 => t.novel_status_licensed,
-  4 => t.novel_status_publishing_finished,
-  5 => t.novel_status_cancelled,
-  6 => t.novel_status_on_hiatus,
-  _ => null,
-};
+/// 「正在下载」最多列几条，再多标题右侧写总数。
+const int _kShownDownloads = 5;
 
-/// 状态 chip 的语气：连载中 secondary、已完结 tertiary，其余中性。
-MediaDetailChipTone _animeStatusTone(int status) => switch (status) {
-  1 => MediaDetailChipTone.secondary,
-  2 || 4 => MediaDetailChipTone.tertiary,
-  _ => MediaDetailChipTone.neutral,
-};
+/// 「正在下载」的一条：自己订阅进度，只重建自己。
+class _AnimeDownloadTile extends ConsumerWidget {
+  const _AnimeDownloadTile({required this.id, required this.title, super.key});
+
+  final String id;
+  final String title;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ({bool paused, double? progress, int? received, int? total})? task =
+        ref.watch(
+          interconnectDownloadManagerProvider.select((
+            InterconnectDownloadManager m,
+          ) {
+            final InterconnectDownloadTask? task = m.taskFor(id);
+            return task == null
+                ? null
+                : (
+                    paused: task.status == InterconnectDownloadStatus.paused,
+                    progress: task.progress,
+                    received: task.receivedBytes,
+                    total: task.totalBytes,
+                  );
+          }),
+        );
+    if (task == null) return const SizedBox.shrink();
+    final double? progress = task.progress;
+    final int? total = task.total;
+    return WorkDownloadProgressTile(
+      title: title,
+      detail: <String>[
+        if (task.paused) t.media_detail_status_download_paused,
+        if (progress != null) '${(progress * 100).floor()}%',
+        if (total != null && total > 0)
+          '${FushiByteFormat.bytes(task.received)} / '
+              '${FushiByteFormat.bytes(total)}'
+        else if ((task.received ?? 0) > 0)
+          FushiByteFormat.bytes(task.received),
+      ].join(' · '),
+      progress: progress,
+      indeterminate: !task.paused,
+    );
+  }
+}

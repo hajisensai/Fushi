@@ -378,6 +378,34 @@ class MediaPosterDetailLayout extends StatelessWidget {
 /// 页头一行的高度：一个图标按钮的命中区。
 const double kMediaPosterDetailChromeRowHeight = kFushiMastheadBareRowExtent;
 
+/// 不用 [MediaPosterDetailLayout.header] 的版式（书 / 漫画详情的分栏正文）包住自己的
+/// 标题块：把标题块下沿（[offset] + 自身高度）登记给页头，标题滚出页头下沿后页头才
+/// 淡入作品名。与设计系统无关。
+class MediaPosterDetailTitleExtent extends StatelessWidget {
+  const MediaPosterDetailTitleExtent({
+    required this.offset,
+    required this.child,
+    super.key,
+  });
+
+  /// 标题块上沿离正文顶端的距离。
+  final double offset;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ValueNotifier<double>? extent = _MediaPosterHeroExtentScope.maybeOf(
+      context,
+    );
+    return extent == null
+        ? child
+        : FushiHeightReporter(
+            onHeight: (double h) => extent.value = offset + h,
+            child: child,
+          );
+  }
+}
+
 /// [MediaPosterDetailChrome] 交给正文的 hero 高度登记口：[MediaPosterDetailLayout]
 /// 把 hero 的实测高度写进来，页头据此在 hero 滚出页头下沿后才淡入作品名。
 class _MediaPosterHeroExtentScope extends InheritedWidget {

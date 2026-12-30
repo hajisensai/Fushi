@@ -1,10 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
-import 'package:fushi/src/pages/implementations/discovery/discovery_logo.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/utils/components/fushi_cover_block.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/video/airing_calendar_loader.dart';
 import 'package:fushi/src/media/video/airing_discovery_mapping.dart';
@@ -12,44 +12,34 @@ import 'package:fushi/src/media/video/airing_week.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/pages/implementations/airing_calendar_page.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_layout.dart';
+import 'package:fushi/src/pages/implementations/discovery/discovery_poster_card.dart';
+import 'package:fushi/src/pages/implementations/discovery/video/airing_date_labels.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/shelf_cover_material.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
 import 'package:fushi/src/utils/net/app_http_image.dart';
-import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_section_title.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
-import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_media.dart'
-    show appleDiscoveryArtworkWidth;
-import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart'
-    show AppleDiscoveryShelfHeader, AppleShelfHoverArrows;
-import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart'
-    show appleDiscoveryPageInset;
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show fushiAppleUsesMacMetrics;
 
-import 'package:fushi/src/utils/components/fushi_skin.dart';
-
-/// 发现页「今日放送」小模块（2026-10-20，用户：「放送日历藏太深了可以作为一个
-/// 小模块放在发现页里，然后可以点进去详情」）。
+/// 发现页「今日放送」时间线：今天的番剧按放送时刻排在一条横轴上，已播的一段是
+/// 主题色，当前时刻是轴上的空心圆，还没播的是浅色。
 ///
-/// 标题行 /「查看全部」→ 完整放送日历页（[AiringCalendarPage]）；内容是**今天**
-/// 播出的番剧横滑竖版小卡（封面 + 标题 + 时刻 · 第 N 集），点卡与日历页里点条目
-/// 一致：合成 [VideoDiscoveryItem] 进发现详情页。数据走 [loader]（生产装配 =
-/// `loadAiringCalendarWeek`，与日历页同一条取数路径与两层缓存），与日历页同为
-/// 当季全量放送（日历页已去掉「显示本季全部」开关）。请求带 `day`：只拉今天的
-/// 窗口，整周留给进日历页时按需拉。
+/// @design 轴与时刻只用主题色与次级色，三种外观同一份；海报走 [DiscoveryPosterCard]。
+///
+/// 标题行 / 「整周日历」→ 完整放送日历页（[AiringCalendarPage]）；点海报与日历页里
+/// 点条目一致：合成发现条目进作品详情。数据走 [loader]（生产装配 =
+/// `loadAiringCalendarWeek`，与日历页同一条取数路径与两层缓存），请求带 `day`：
+/// 只拉今天的窗口，整周留给进日历页时按需拉。
 class AiringTodayShelf extends StatefulWidget {
   const AiringTodayShelf({
     required this.loader,
@@ -75,10 +65,39 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
   /// 每次重载递增：晚到的旧结果不覆盖新一轮。
   int _generation = 0;
 
+  /// 轴上「当前时刻」的取值，逐分钟走。
+  DateTime _now = DateTime.now();
+  Timer? _minute;
+  ScrollController? _strip;
+
   @override
   void initState() {
     super.initState();
+    unawaited(
+      ensureAiringDateSymbols().then((_) {
+        if (mounted) setState(() {});
+      }),
+    );
+    _scheduleMinute();
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _minute?.cancel();
+    _strip?.dispose();
+    super.dispose();
+  }
+
+  /// 在下一个整分把当前时刻推进一格；跨过零点时换成新一天的放送。
+  void _scheduleMinute() {
+    _minute = Timer(Duration(seconds: 60 - DateTime.now().second), () {
+      if (!mounted) return;
+      final DateTime before = _now;
+      setState(() => _now = DateTime.now());
+      if (daysBetweenLocalDates(before, _now) != 0) unawaited(_load());
+      _scheduleMinute();
+    });
   }
 
   Future<void> _load() async {
@@ -124,7 +143,8 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
       context,
       adaptivePageRoute<void>(
         context: context,
-        builder: (_) => AiringCalendarPage(actions: widget.actions),
+        builder: (_) =>
+            AiringCalendarPage(loader: widget.loader, actions: widget.actions),
       ),
     );
     if (mounted) unawaited(_load());
@@ -146,113 +166,70 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
     if (mounted) unawaited(_load());
   }
 
-  /// 块宽：与库页拼贴横滑条同一规则（桌面 300，窄窗约七成行宽）。
-  double _itemWidth(double maxWidth) =>
-      _AiringShelfStyle.of(context).fixedItemWidth ??
-      FushiCoverBlockStrip.rowTileWidth(maxWidth);
+  bool _aired(AniListAiringEpisode episode) =>
+      !airingAtToLocal(episode.airingAtSeconds).isAfter(_now);
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final FushiMotionScheme motion = context.fushiMotion;
-    // 库页材质（2026-10-25 定版）：放送卡与视频库同为光面海报。
     return ShelfCoverMaterialScope(
       material: ShelfCoverMaterial.glossyPoster,
       child: Column(
         key: const ValueKey<String>('video-discovery-airing-today'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _buildHeader(tokens),
-          LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) {
-              final double itemWidth = _itemWidth(constraints.maxWidth);
-              return FushiAnimatedSize(
-                duration: motion.spatialDefault.duration,
-                curve: motion.spatialDefault.curve,
-                alignment: AlignmentDirectional.topStart,
-                child: AnimatedSwitcher(
-                  duration: motion.effectsDefault.duration,
-                  switchInCurve: motion.effectsDefault.curve,
-                  switchOutCurve: motion.effectsFast.curve,
-                  child: KeyedSubtree(
-                    key: ValueKey<_AiringTodayPhase>(_phase),
-                    child: _buildContent(tokens, itemWidth),
-                  ),
+          _buildHeader(),
+          FushiAnimatedSize(
+            duration: motion.spatialDefault.duration,
+            curve: motion.spatialDefault.curve,
+            alignment: AlignmentDirectional.topStart,
+            child: AnimatedSwitcher(
+              duration: motion.effectsDefault.duration,
+              switchInCurve: motion.effectsDefault.curve,
+              switchOutCurve: motion.effectsFast.curve,
+              child: KeyedSubtree(
+                key: ValueKey<_AiringTodayPhase>(_phase),
+                child: LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints constraints) =>
+                      _buildContent(constraints.maxWidth),
                 ),
-              );
-            },
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  /// 标题行：整行可点进日历（按压缩放），行尾「查看全部」是可聚焦的独立按钮
-  /// （键盘 / 手柄从这里进）。
-  Widget _buildHeader(FushiDesignTokens tokens) {
-    return FushiPressScale(
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          key: const ValueKey<String>('video-discovery-airing-today-header'),
-          behavior: HitTestBehavior.opaque,
-          onTap: () => unawaited(_openCalendar()),
-          child: Semantics(
-            button: true,
-            label: t.download_airing_calendar_title,
-            child: FushiSkinSwitch(
-              apple: (BuildContext context) => Padding(
-                padding: EdgeInsets.fromLTRB(
-                  appleDiscoveryPageInset(context),
-                  24,
-                  appleDiscoveryPageInset(context),
-                  4,
-                ),
-                child: AppleDiscoveryShelfHeader(
-                  title: t.download_airing_calendar_today_title,
-                  trailing: DiscoveryViewAllButton(
-                    key: const ValueKey<String>(
-                      'video-discovery-airing-today-view-all',
-                    ),
-                    onPressed: () => unawaited(_openCalendar()),
-                  ),
-                ),
-              ),
-              material: (BuildContext context) => FushiSectionTitle(
-                t.download_airing_calendar_today_title,
-                // 与 [DiscoveryShelf] 的行头同距（横滑件的悬停余量向外扩，不占行距）。
-                padding: EdgeInsets.fromLTRB(
-                  tokens.spacing.page,
-                  tokens.spacing.section,
-                  tokens.spacing.page,
-                  tokens.spacing.gap,
-                ),
-                trailing: DiscoveryViewAllButton(
-                  key: const ValueKey<String>(
-                    'video-discovery-airing-today-view-all',
-                  ),
-                  onPressed: () => unawaited(_openCalendar()),
-                ),
-              ),
-            ),
-          ),
+  /// 标题行：整行可点进日历，行尾「整周日历」是可聚焦的独立按钮（键盘 / 手柄从
+  /// 这里进）。
+  Widget _buildHeader() => MouseRegion(
+    cursor: SystemMouseCursors.click,
+    child: GestureDetector(
+      key: const ValueKey<String>('video-discovery-airing-today-header'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => unawaited(_openCalendar()),
+      child: DiscoverySectionHeader(
+        title: t.download_airing_calendar_today_title,
+        detail: <String>[
+          airingWeekdayLabel(_now),
+          if (_today.isNotEmpty)
+            t.video_discovery_title_count(count: _today.length),
+        ].join(' · '),
+        trailing: DiscoverySectionAction(
+          key: const ValueKey<String>('video-discovery-airing-today-view-all'),
+          label: t.download_airing_calendar_full_week,
+          onPressed: () => unawaited(_openCalendar()),
         ),
       ),
-    );
-  }
+    ),
+  );
 
-  Widget _buildContent(FushiDesignTokens tokens, double itemWidth) {
+  Widget _buildContent(double maxWidth) {
+    final _TimelineMetrics metrics = _TimelineMetrics.of(context, maxWidth);
     return switch (_phase) {
-      _AiringTodayPhase.loading => _buildStrip(
-        tokens,
-        itemWidth,
-        itemCount: 6,
-        itemBuilder: (BuildContext context, int index) =>
-            const DiscoverySkeletonCard(),
-        scrollable: false,
-      ),
+      _AiringTodayPhase.loading => _buildSkeleton(metrics),
       _AiringTodayPhase.error => _buildNote(
-        tokens,
         icon: FushiIcons.cloudOff,
         message: t.download_airing_calendar_error,
         action: FushiTextButton(
@@ -262,162 +239,101 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
         ),
       ),
       _AiringTodayPhase.empty => _buildNote(
-        tokens,
         icon: FushiIcons.schedule,
         message: t.download_airing_calendar_today_empty,
       ),
       _AiringTodayPhase.data => FushiEntranceScope(
         replayKey: _generation,
-        child: _buildStrip(
-          tokens,
-          itemWidth,
-          itemCount: _today.length,
-          itemBuilder: (BuildContext context, int index) =>
-              FushiStaggeredEntrance(
-                index: index,
-                child: _buildEpisodeCard(_today[index]),
-              ),
-          scrollable: true,
-        ),
+        child: _buildTimeline(metrics, maxWidth),
       ),
     };
   }
 
-  /// 横滑卡片条（骨架与真卡同几何：数据到达时原地替换，不顶动下方内容）。
-  /// 与 [DiscoveryShelf] 同一个横滑件 [FushiCoverBlockStrip]：视口向四周外扩出
-  /// 色块悬停时封面转出 / 放大与投影的余量（自写的条按旧小卡算留白，换成色块后
-  /// 悬停的封面被切掉一截，用户 2026-11-16「显示不全」）。
-  Widget _buildStrip(
-    FushiDesignTokens tokens,
-    double itemWidth, {
-    required int itemCount,
-    required IndexedWidgetBuilder itemBuilder,
-    required bool scrollable,
-  }) {
-    final double cardHeight = DiscoveryCoverCard.extentFor(
-      context,
-      width: itemWidth,
-    );
-    return FushiSkinSwitch(
-      apple: (BuildContext context) => _buildAppleStrip(
-        itemWidth,
-        cardHeight,
-        itemCount: itemCount,
-        itemBuilder: itemBuilder,
-        scrollable: scrollable,
-      ),
-      material: (BuildContext context) {
-        final double spacing = tokens.spacing.card;
-        final Widget strip = scrollable
-            ? KeyedSubtree(
-                key: const PageStorageKey<String>(
-                  'video-discovery-airing-today-strip',
-                ),
-                child: FushiCoverBlockStrip(
-                  leadingHero: false,
-                  rowSize: FushiCoverBlockSize.regular,
-                  spacing: spacing,
-                  tileWidth: itemWidth,
-                  tileHeight: cardHeight,
-                  itemCount: itemCount,
-                  itemBuilder:
-                      (
-                        BuildContext context,
-                        int index,
-                        FushiCoverBlockSize _,
-                      ) => itemBuilder(context, index),
-                ),
-              )
-            // 骨架不可滚、不可聚焦：只占形状。
-            : SizedBox(
-                height: cardHeight,
-                child: ClipRect(
-                  child: OverflowBox(
-                    alignment: AlignmentDirectional.topStart,
-                    maxWidth: double.infinity,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        for (int i = 0; i < itemCount; i++) ...<Widget>[
-                          if (i > 0) SizedBox(width: spacing),
-                          SizedBox(
-                            width: itemWidth,
-                            child: itemBuilder(context, i),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              );
-        return Padding(
-          padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-          child: strip,
-        );
-      },
-    );
-  }
-
-  /// Apple：横滑海报条（桌面悬停两端出翻页箭头）；骨架不可滚、不可聚焦。
-  Widget _buildAppleStrip(
-    double itemWidth,
-    double cardHeight, {
-    required int itemCount,
-    required IndexedWidgetBuilder itemBuilder,
-    required bool scrollable,
-  }) {
-    final double page = appleDiscoveryPageInset(context);
-    final double gap = fushiAppleUsesMacMetrics(context) ? 16 : 12;
-    final Widget strip = SizedBox(
-      height: cardHeight + 16,
-      child: HorizontalDragScrollable(
-        child: ListView.separated(
-          key: scrollable
-              ? const PageStorageKey<String>(
-                  'video-discovery-airing-today-strip',
-                )
-              : null,
-          scrollDirection: Axis.horizontal,
-          clipBehavior: Clip.none,
-          physics: scrollable ? null : const NeverScrollableScrollPhysics(),
-          padding: EdgeInsets.symmetric(horizontal: page, vertical: 8),
-          itemCount: itemCount,
-          separatorBuilder: (BuildContext context, int index) =>
-              SizedBox(width: gap),
-          itemBuilder: (BuildContext context, int index) =>
-              SizedBox(width: itemWidth, child: itemBuilder(context, index)),
+  /// 时间线：一格 = 时刻 + 轴上一段 + 海报；「当前时刻」是插在已播与未播之间的
+  /// 一格窄条。
+  Widget _buildTimeline(_TimelineMetrics metrics, double maxWidth) {
+    final int aired = _today.where(_aired).length;
+    // 首次铺开时把「当前时刻」带进视野：左边留一格刚播完的。
+    final ScrollController controller = _strip ??= ScrollController(
+      initialScrollOffset: math.max(
+        0,
+        math.min(
+          (aired - (metrics.compact ? 1 : 3)) * metrics.cellWidth,
+          _today.length * metrics.cellWidth +
+              metrics.nowWidth +
+              metrics.page * 2 -
+              maxWidth,
         ),
       ),
     );
-    return scrollable
-        ? AppleShelfHoverArrows(child: strip)
-        : ExcludeFocus(child: strip);
+    return SizedBox(
+      height: metrics.height,
+      child: HorizontalDragScrollable(
+        child: ListView.builder(
+          key: const PageStorageKey<String>(
+            'video-discovery-airing-today-strip',
+          ),
+          controller: controller,
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          padding: EdgeInsets.symmetric(horizontal: metrics.page),
+          itemCount: _today.length + 1,
+          itemBuilder: (BuildContext context, int index) {
+            if (index == aired) {
+              return _NowMark(metrics: metrics, now: _now, hasPast: aired > 0);
+            }
+            final int order = index < aired ? index : index - 1;
+            return FushiStaggeredEntrance(
+              index: order,
+              child: _TimelineCell(
+                metrics: metrics,
+                time: FushiTimeFormat.hourMinute(
+                  airingAtToLocal(_today[order].airingAtSeconds),
+                ),
+                aired: index < aired,
+                child: _buildEpisodeCard(_today[order]),
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 
-  Widget _buildEpisodeCard(AniListAiringEpisode episode) {
-    final String time = FushiTimeFormat.hourMinute(
-      airingAtToLocal(episode.airingAtSeconds),
-    );
-    final String episodeLabel = t.download_airing_calendar_episode_label(
-      episode: episode.episode,
-    );
-    final String url = episode.media.coverUrl?.trim() ?? '';
-    final String banner = episode.media.bannerUrl?.trim() ?? '';
-    final String stableId = '${episode.mediaId}-${episode.episode}';
-    return DiscoveryCoverCard(
-      key: ValueKey<String>('video-discovery-airing-today-$stableId'),
-      focusId: FushiFocusId('video-discovery-airing-today-$stableId'),
-      title: episode.media.displayTitle,
-      subtitle: '$time · $episodeLabel',
-      onTap: () => unawaited(_openEpisode(episode)),
-      // AniList 横幅当剧照：与视频库系列块同摆法（剧照铺尾侧、海报斜放起始侧）。
-      // 艺术字：AniList 不带 logo，按需经详情端口取 TMDB 的（与视频库系列块
-      // 一样都有艺术字；取不到回落标题文字）。
-      logoFuture: discoveryLogoFor(
-        discoveryItemFromAiringEpisode(episode),
-        widget.actions.loadDetails,
+  /// 骨架：与时间线同几何，不可滚、不可聚焦。
+  Widget _buildSkeleton(_TimelineMetrics metrics) => ExcludeFocus(
+    child: FushiSkeletonShimmer(
+      child: SizedBox(
+        height: metrics.height,
+        child: ListView.builder(
+          primary: false,
+          scrollDirection: Axis.horizontal,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.symmetric(horizontal: metrics.page),
+          itemCount: 10,
+          itemBuilder: (BuildContext context, int index) => _TimelineCell(
+            metrics: metrics,
+            time: null,
+            aired: false,
+            child: const DiscoveryPosterSkeleton(),
+          ),
+        ),
       ),
-      backdrop: banner.isEmpty ? null : AppCachedHttpImage(banner),
+    ),
+  );
+
+  Widget _buildEpisodeCard(AniListAiringEpisode episode) {
+    final String url = episode.media.coverUrl?.trim() ?? '';
+    final String id =
+        'video-discovery-airing-today-${episode.mediaId}-${episode.episode}';
+    return DiscoveryPosterCard(
+      key: ValueKey<String>(id),
+      focusId: FushiFocusId(id),
+      title: episode.media.nativeFirstTitle,
+      subtitle: t.download_airing_calendar_episode_label(
+        episode: episode.episode,
+      ),
+      onTap: () => unawaited(_openEpisode(episode)),
       cover: DiscoveryImageCover(
         image: url.isEmpty ? null : AppCachedHttpImage(url),
         placeholderIcon: FushiIcons.video,
@@ -425,74 +341,209 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
     );
   }
 
-  /// 空态 / 错误：一行紧凑说明（图标 + 文案 + 可选动作），不占整条卡片高度。
-  Widget _buildNote(
-    FushiDesignTokens tokens, {
+  /// 空态 / 错误：一行说明（图标 + 文案 + 可选动作），不占整条时间线的高度。
+  Widget _buildNote({
     required IconData icon,
     required String message,
     Widget? action,
   }) {
-    final ThemeData theme = Theme.of(context);
     final Color foreground = FushiRoleColors.of(context).secondaryLabel;
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: _AiringShelfStyle.of(context).placeholderFill,
-          borderRadius: BorderRadius.circular(FushiM3eShape.listActive),
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: tokens.spacing.card,
-            vertical: tokens.spacing.gap,
-          ),
-          child: Row(
-            children: <Widget>[
-              FushiIcon(icon, size: 20, color: foreground),
-              SizedBox(width: tokens.spacing.gap),
-              Expanded(
-                child: Text(
-                  message,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: foreground,
-                  ),
-                ),
+      padding: EdgeInsets.symmetric(horizontal: discoveryPageInset(context)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(
+          children: <Widget>[
+            FushiIcon(icon, size: 20, color: foreground),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                message,
+                style: context.fushiType.bodyMedium.copyWith(color: foreground),
               ),
-              ?action,
-            ],
-          ),
+            ),
+            if (action != null) ...<Widget>[const SizedBox(width: 8), action],
+          ],
         ),
       ),
     );
   }
 }
 
-/// 今日放送货架的样式契约：Apple 是海报货架档（块宽与 [DiscoveryShelf] 的 Apple
-/// 分支同宽）、空态提示不铺底；M3E 块宽随行宽（与库页拼贴横滑条同一规则），空态
-/// 提示铺分组底。
+/// 时间线的几何：每格的海报宽、时刻行与轴的高度。
 @immutable
-class _AiringShelfStyle implements FushiSkinStyle {
-  const _AiringShelfStyle({
-    required this.fixedItemWidth,
-    required this.placeholderFill,
+class _TimelineMetrics {
+  const _TimelineMetrics({
+    required this.page,
+    required this.posterWidth,
+    required this.gap,
+    required this.timeHeight,
+    required this.cardHeight,
+    required this.compact,
   });
 
-  factory _AiringShelfStyle.of(BuildContext context) =>
-      fushiStyleBySkin<_AiringShelfStyle>(
-        context,
-        material: () => _AiringShelfStyle(
-          fixedItemWidth: null,
-          placeholderFill: FushiDesignTokens.of(context).surfaces.group,
-        ),
-        apple: () => _AiringShelfStyle(
-          fixedItemWidth: appleDiscoveryArtworkWidth(context),
-          placeholderFill: null,
-        ),
-      );
+  factory _TimelineMetrics.of(BuildContext context, double maxWidth) {
+    final bool compact = maxWidth < 600;
+    final double posterWidth = compact ? 96 : 108;
+    return _TimelineMetrics(
+      page: discoveryPageInset(context),
+      posterWidth: posterWidth,
+      gap: 18,
+      timeHeight: MediaQuery.textScalerOf(context).scale(16) * 1.5,
+      cardHeight: DiscoveryPosterCard.extentFor(context, width: posterWidth),
+      compact: compact,
+    );
+  }
 
-  /// 固定块宽；null = 随行宽（[FushiCoverBlockStrip.rowTileWidth]）。
-  final double? fixedItemWidth;
+  final double page;
+  final double posterWidth;
+  final double gap;
+  final double timeHeight;
+  final double cardHeight;
+  final bool compact;
 
-  /// 空态 / 提示块底色；null = 不铺。
-  final Color? placeholderFill;
+  static const double axisHeight = 24;
+  static const double lineWidth = 2;
+
+  double get cellWidth => posterWidth + gap;
+
+  /// 当前时刻那一格的宽：放得下「20:14」与空心圆。
+  double get nowWidth => 64;
+  double get height => timeHeight + axisHeight + cardHeight + 8;
+}
+
+/// 一集：时刻 + 轴段 + 海报。
+class _TimelineCell extends StatelessWidget {
+  const _TimelineCell({
+    required this.metrics,
+    required this.time,
+    required this.aired,
+    required this.child,
+  });
+
+  final _TimelineMetrics metrics;
+
+  /// null = 骨架。
+  final String? time;
+  final bool aired;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Color axis = aired ? cs.primary : cs.outlineVariant;
+    final String? label = time;
+    return SizedBox(
+      width: metrics.cellWidth,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            height: metrics.timeHeight,
+            child: label == null
+                ? const Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FushiSkeleton(width: 44, height: 14),
+                  )
+                : Text(
+                    label,
+                    maxLines: 1,
+                    style:
+                        (aired
+                                ? context.fushiType.titleMedium
+                                : context.fushiType.titleMediumEmphasized)
+                            .tabular
+                            .copyWith(
+                              color: aired ? cs.onSurfaceVariant : cs.onSurface,
+                            ),
+                  ),
+          ),
+          SizedBox(
+            height: _TimelineMetrics.axisHeight,
+            child: Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: <Widget>[
+                Container(height: _TimelineMetrics.lineWidth, color: axis),
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: axis,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            width: metrics.posterWidth,
+            height: metrics.cardHeight,
+            child: child,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 轴上的当前时刻：主题色时间 + 空心圆，圆左侧是已播段、右侧是未播段。
+class _NowMark extends StatelessWidget {
+  const _NowMark({
+    required this.metrics,
+    required this.now,
+    required this.hasPast,
+  });
+
+  final _TimelineMetrics metrics;
+  final DateTime now;
+
+  /// 前面有已播的一段（没有时圆左侧不画线）。
+  final bool hasPast;
+
+  static const double _ring = 22;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    Widget line(Color color) => Expanded(
+      child: Container(height: _TimelineMetrics.lineWidth, color: color),
+    );
+    return SizedBox(
+      key: const ValueKey<String>('video-discovery-airing-today-now'),
+      width: metrics.nowWidth,
+      child: Column(
+        children: <Widget>[
+          SizedBox(
+            height: metrics.timeHeight,
+            child: Center(
+              child: Text(
+                FushiTimeFormat.hourMinute(now),
+                maxLines: 1,
+                style: context.fushiType.labelLargeEmphasized.tabular.copyWith(
+                  color: cs.primary,
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            height: _TimelineMetrics.axisHeight,
+            child: Row(
+              children: <Widget>[
+                line(hasPast ? cs.primary : Colors.transparent),
+                Container(
+                  width: _ring,
+                  height: _ring,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: cs.primary, width: 4),
+                  ),
+                ),
+                line(cs.outlineVariant),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
