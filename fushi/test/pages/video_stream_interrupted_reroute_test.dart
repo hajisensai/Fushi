@@ -16,6 +16,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
+import 'package:fushi/src/media/video/url_stream_video.dart';
+import 'package:fushi/src/media/video/video_quality_menu.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
@@ -25,6 +27,8 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
+    show YoutubeVariantSet, YoutubeVideoVariant;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
@@ -64,6 +68,9 @@ class _FailoverRemoteClient
   /// 非空时第 n 次取流（从 0 起）立即给出 `streams[n]`，不再挂起。
   List<RemoteVideoStreamUrls>? streams;
   int _streamCalls = 0;
+
+  /// 非空时下一次取流挂在它上面（优先于 [streams]），用一次就摘掉。
+  Completer<RemoteVideoStreamUrls>? nextStream;
   Completer<bool>? _failover;
 
   int streamRequests(String id) =>
@@ -87,6 +94,9 @@ class _FailoverRemoteClient
     HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) {
     events.add('stream:$id');
+    final Completer<RemoteVideoStreamUrls>? gate = nextStream;
+    nextStream = null;
+    if (gate != null) return gate.future;
     final List<RemoteVideoStreamUrls>? ready = streams;
     if (ready != null) {
       return Future<RemoteVideoStreamUrls>.value(ready[_streamCalls++]);
@@ -119,6 +129,48 @@ class _FailoverRemoteClient
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('unexpected ${invocation.memberName}');
+}
+
+class _RealHttpOverrides extends HttpOverrides {}
+
+/// 本机 HLS 源：`/<线路>/master.m3u8` 按 [masters] 给播放列表；没登记的线路回 503；登记成
+/// null 的挂着不答（探测超时）。
+class _HlsOrigin {
+  _HlsOrigin(this._server) {
+    _server.listen((HttpRequest request) async {
+      final String line = request.uri.pathSegments.first;
+      requests.add(line);
+      if (masters.containsKey(line) && masters[line] == null) return;
+      final String? body = masters[line];
+      request.response.statusCode = body == null
+          ? HttpStatus.serviceUnavailable
+          : HttpStatus.ok;
+      if (body != null) request.response.write(body);
+      await request.response.close();
+    });
+  }
+
+  final HttpServer _server;
+  final Map<String, String?> masters = <String, String?>{};
+  final List<String> requests = <String>[];
+
+  Future<void> close() => _server.close(force: true);
+
+  String url(String line, String file) =>
+      'http://127.0.0.1:${_server.port}/$line/$file';
+
+  RemoteVideoStreamUrls stream(String line) =>
+      RemoteVideoStreamUrls(streamUrl: url(line, 'master.m3u8'));
+
+  /// `(高度, 码率)` 列表 → master 正文，子地址是 `<高度>.m3u8`。
+  static String master(List<(int, int)> variants) => <String>[
+    '#EXTM3U',
+    for (final (int height, int bandwidth) in variants) ...<String>[
+      '#EXT-X-STREAM-INF:BANDWIDTH=$bandwidth,'
+          'RESOLUTION=${height * 16 ~/ 9}x$height',
+      '$height.m3u8',
+    ],
+  ].join('\n');
 }
 
 void main() {
@@ -292,7 +344,7 @@ void main() {
       () => boundAudio() == 'http://127.0.0.1:9/old/ja.m4a',
     );
 
-    // 旧流已探到画质档、用户锁了其中一档（测试环境没有播放器，直接摆出这个状态）。
+    // 旧流已探到画质档、正放着其中一档，但用户没有锁定（锁定的恢复见下面 BUG-6920 组）。
     hooks.debugEpisodeState
       ..hlsMasterUri = 'http://127.0.0.1:9/old/master.m3u8'
       ..hlsVariants = const <HlsVariant>[
@@ -323,6 +375,450 @@ void main() {
     expect(state.selectedYoutubeVariantIndex, -1);
 
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  group('锁定的画质档跨断流恢复（BUG-6920）', () {
+    const List<(int, int)> fullLadder = <(int, int)>[
+      (1080, 5000000),
+      (720, 2800000),
+      (480, 1400000),
+    ];
+
+    late _HlsOrigin origin;
+
+    Future<void> startOrigin(WidgetTester tester) async {
+      final HttpOverrides? saved = HttpOverrides.current;
+      HttpOverrides.global = _RealHttpOverrides();
+      addTearDown(() => HttpOverrides.global = saved);
+      origin = (await tester.runAsync(
+        () async => _HlsOrigin(await HttpServer.bind('127.0.0.1', 0)),
+      ))!;
+      addTearDown(origin.close);
+      origin.masters['old'] = _HlsOrigin.master(fullLadder);
+    }
+
+    /// 按菜单 id 走真实的选档路径。切档要重载，那条链上有真实文件 IO，不能在 fake zone
+    /// 里直接 await；[loads] = 选完之后应有的总打开次数。
+    Future<void> selectQuality(
+      WidgetTester tester,
+      VideoFushiTestHooks hooks,
+      String choice, {
+      required int loads,
+    }) async {
+      unawaited(hooks.debugQuickSettingsHost().onSelectQuality!(choice));
+      await driveUntil(tester, () => hooks.debugStreamLoads.length == loads);
+    }
+
+    /// 摆出「旧流已探到 [fullLadder]」（测试环境没有播放器，打开后的那次探测走不到），
+    /// 再按菜单 id [choice] 走真实的选档路径。
+    Future<void> lockOnOldStream(
+      WidgetTester tester,
+      VideoFushiTestHooks hooks,
+      String choice,
+    ) async {
+      await driveUntil(tester, () => hooks.debugStreamLoads.length == 1);
+      hooks.debugEpisodeState
+        ..hlsMasterUri = origin.url('old', 'master.m3u8')
+        ..hlsVariants = <HlsVariant>[
+          for (final (int height, int bandwidth) in fullLadder)
+            HlsVariant(
+              url: origin.url('old', '$height.m3u8'),
+              bandwidth: bandwidth,
+              resolution: '${height * 16 ~/ 9}x$height',
+            ),
+        ];
+      await selectQuality(tester, hooks, choice, loads: 2);
+    }
+
+    /// 断流 → 故障转移答「没有别的线路」→ 等第 [loads] 次打开。
+    Future<void> interrupt(
+      WidgetTester tester,
+      VideoFushiTestHooks hooks,
+      _FailoverRemoteClient client, {
+      required int loads,
+      int atMs = interruptedAtMs,
+    }) async {
+      hooks.debugHandlePlaybackEnded(positionMs: atMs, durationMs: durationMs);
+      await driveUntil(tester, () => client.failoverPending);
+      client.completeFailover(false);
+      await driveUntil(tester, () => hooks.debugStreamLoads.length == loads);
+    }
+
+    Future<String> selectedLabel(VideoFushiTestHooks hooks) async =>
+        (await hooks.debugQuickSettingsHost().qualityMenu!()).choices
+            .singleWhere((VideoQualityChoice c) => c.selected)
+            .label;
+
+    testWidgets('锁 HLS 720p：恢复后直接打开新流的 720p（档位换了序），菜单高亮同一档', (
+      WidgetTester tester,
+    ) async {
+      await startOrigin(tester);
+      origin.masters['new'] = _HlsOrigin.master(<(int, int)>[
+        (480, 1400000),
+        (720, 2900000),
+        (1440, 9000000),
+        (1080, 5000000),
+      ]);
+      final (
+        VideoFushiTestHooks hooks,
+        _FailoverRemoteClient client,
+      ) = await openRemote(
+        tester,
+        streams: <RemoteVideoStreamUrls>[
+          origin.stream('old'),
+          origin.stream('new'),
+        ],
+      );
+      await lockOnOldStream(tester, hooks, 'hls:1');
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('old', '720.m3u8'),
+      );
+
+      await interrupt(tester, hooks, client, loads: 3);
+      // 只打开一次，且就是锁定的那档、从断点起。
+      expect(hooks.debugStreamLoads.last, (
+        mediaUri: origin.url('new', '720.m3u8'),
+        audioUrl: null,
+        positionMs: interruptedAtMs,
+      ));
+      expect(await selectedLabel(hooks), '720p · 2.9 Mbps');
+      expect(
+        hooks.debugEpisodeState.hlsMasterUri,
+        origin.url('new', 'master.m3u8'),
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('新流缺档：退到不高于锁定的最近一档并如实显示；下次恢复有了又回到原档', (
+      WidgetTester tester,
+    ) async {
+      await startOrigin(tester);
+      origin.masters['lacking'] = _HlsOrigin.master(<(int, int)>[
+        (1080, 5000000),
+        (480, 1400000),
+      ]);
+      origin.masters['full'] = _HlsOrigin.master(fullLadder);
+      final (
+        VideoFushiTestHooks hooks,
+        _FailoverRemoteClient client,
+      ) = await openRemote(
+        tester,
+        streams: <RemoteVideoStreamUrls>[
+          origin.stream('old'),
+          origin.stream('lacking'),
+          origin.stream('full'),
+        ],
+      );
+      await lockOnOldStream(tester, hooks, 'hls:1');
+
+      await interrupt(tester, hooks, client, loads: 3);
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('lacking', '480.m3u8'),
+      );
+      expect(await selectedLabel(hooks), '480p · 1.4 Mbps');
+
+      await interrupt(
+        tester,
+        hooks,
+        client,
+        loads: 4,
+        atMs: interruptedAtMs + 120000,
+      );
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('full', '720.m3u8'),
+      );
+      expect(await selectedLabel(hooks), '720p · 2.8 Mbps');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('探测失败 / 超时：按自动恢复、不挡播放，锁定意图保留到下一次', (WidgetTester tester) async {
+      await startOrigin(tester);
+      origin.masters['hung'] = null;
+      origin.masters['full'] = _HlsOrigin.master(fullLadder);
+      final (
+        VideoFushiTestHooks hooks,
+        _FailoverRemoteClient client,
+      ) = await openRemote(
+        tester,
+        streams: <RemoteVideoStreamUrls>[
+          origin.stream('old'),
+          origin.stream('refused'),
+          origin.stream('hung'),
+          origin.stream('full'),
+        ],
+      );
+      await lockOnOldStream(tester, hooks, 'hls:1');
+
+      await interrupt(tester, hooks, client, loads: 3);
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('refused', 'master.m3u8'),
+      );
+      expect(hooks.debugEpisodeState.selectedHlsVariantIndex, -1);
+      expect(hooks.debugEpisodeState.qualityLock?.height, 720);
+
+      await interrupt(
+        tester,
+        hooks,
+        client,
+        loads: 4,
+        atMs: interruptedAtMs + 120000,
+      );
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('hung', 'master.m3u8'),
+      );
+      expect(hooks.debugEpisodeState.selectedHlsVariantIndex, -1);
+
+      await interrupt(
+        tester,
+        hooks,
+        client,
+        loads: 5,
+        atMs: interruptedAtMs + 240000,
+      );
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('full', '720.m3u8'),
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('恢复途中用户改档：不拿旧流地址重载，新流按新选的档打开', (WidgetTester tester) async {
+      await startOrigin(tester);
+      origin.masters['new'] = _HlsOrigin.master(fullLadder);
+      final (
+        VideoFushiTestHooks hooks,
+        _FailoverRemoteClient client,
+      ) = await openRemote(
+        tester,
+        streams: <RemoteVideoStreamUrls>[origin.stream('old')],
+      );
+      await lockOnOldStream(tester, hooks, 'hls:1');
+
+      final Completer<RemoteVideoStreamUrls> pending = client.nextStream =
+          Completer<RemoteVideoStreamUrls>();
+      hooks.debugHandlePlaybackEnded(
+        positionMs: interruptedAtMs,
+        durationMs: durationMs,
+      );
+      await driveUntil(tester, () => client.failoverPending);
+      client.completeFailover(false);
+      await driveUntil(tester, () => client.streamRequests('ep-a') == 2);
+
+      await selectQuality(tester, hooks, 'hls:2', loads: 2);
+      expect(await selectedLabel(hooks), '480p · 1.4 Mbps');
+
+      pending.complete(origin.stream('new'));
+      await driveUntil(tester, () => hooks.debugStreamLoads.length == 3);
+      expect(hooks.debugStreamLoads.last, (
+        mediaUri: origin.url('new', '480.m3u8'),
+        audioUrl: null,
+        positionMs: interruptedAtMs,
+      ));
+      expect(await selectedLabel(hooks), '480p · 1.4 Mbps');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('正在探新流的档位时用户改档：以新选择为准', (WidgetTester tester) async {
+      await startOrigin(tester);
+      origin.masters['new'] = null; // 先挂着，让探测停在途中。
+      final (
+        VideoFushiTestHooks hooks,
+        _FailoverRemoteClient client,
+      ) = await openRemote(
+        tester,
+        streams: <RemoteVideoStreamUrls>[
+          origin.stream('old'),
+          origin.stream('new'),
+        ],
+      );
+      await lockOnOldStream(tester, hooks, 'hls:1');
+
+      hooks.debugHandlePlaybackEnded(
+        positionMs: interruptedAtMs,
+        durationMs: durationMs,
+      );
+      await driveUntil(tester, () => client.failoverPending);
+      client.completeFailover(false);
+      await driveUntil(tester, () => origin.requests.contains('new'));
+      await selectQuality(tester, hooks, 'hls:auto', loads: 2);
+
+      await driveUntil(tester, () => hooks.debugStreamLoads.length == 3);
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('new', 'master.m3u8'),
+      );
+      expect(hooks.debugEpisodeState.qualityLock, isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('选回「自动」后断流：仍是自动，也不为它多探一次', (WidgetTester tester) async {
+      await startOrigin(tester);
+      origin.masters['new'] = _HlsOrigin.master(fullLadder);
+      final (
+        VideoFushiTestHooks hooks,
+        _FailoverRemoteClient client,
+      ) = await openRemote(
+        tester,
+        streams: <RemoteVideoStreamUrls>[
+          origin.stream('old'),
+          origin.stream('new'),
+        ],
+      );
+      await lockOnOldStream(tester, hooks, 'hls:1');
+      await selectQuality(tester, hooks, 'hls:auto', loads: 3);
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('old', 'master.m3u8'),
+      );
+
+      await interrupt(tester, hooks, client, loads: 4);
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('new', 'master.m3u8'),
+      );
+      expect(origin.requests, isEmpty);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('恢复取流途中换了集：晚到的旧集流不打开，锁定不带到新集', (WidgetTester tester) async {
+      await startOrigin(tester);
+      origin.masters['new'] = _HlsOrigin.master(fullLadder);
+      final (
+        VideoFushiTestHooks hooks,
+        _FailoverRemoteClient client,
+      ) = await openRemote(
+        tester,
+        streams: <RemoteVideoStreamUrls>[
+          origin.stream('old'),
+          origin.stream('other-episode'),
+        ],
+      );
+      await lockOnOldStream(tester, hooks, 'hls:1');
+      final Completer<RemoteVideoStreamUrls> pending = client.nextStream =
+          Completer<RemoteVideoStreamUrls>();
+      hooks.debugHandlePlaybackEnded(
+        positionMs: interruptedAtMs,
+        durationMs: durationMs,
+      );
+      await driveUntil(tester, () => client.failoverPending);
+      client.completeFailover(false);
+      await driveUntil(tester, () => client.streamRequests('ep-a') == 2);
+
+      unawaited(hooks.debugLoadRemoteEpisode(1));
+      await driveUntil(tester, () => client.streamRequests('ep-b') == 1);
+      pending.complete(origin.stream('new'));
+      await driveUntil(tester, () => hooks.debugStreamLoads.length == 3);
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('other-episode', 'master.m3u8'),
+      );
+      expect(hooks.debugEpisodeState.qualityLock, isNull);
+      expect(origin.requests, isEmpty);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('续不上停在失败态后点重试：同一集仍按锁定的档打开', (WidgetTester tester) async {
+      await startOrigin(tester);
+      origin.masters['new'] = _HlsOrigin.master(fullLadder);
+      final (
+        VideoFushiTestHooks hooks,
+        _FailoverRemoteClient client,
+      ) = await openRemote(
+        tester,
+        streams: <RemoteVideoStreamUrls>[
+          origin.stream('old'),
+          origin.stream('new'),
+        ],
+      );
+      await lockOnOldStream(tester, hooks, 'hls:1');
+
+      hooks.debugRetryLoad();
+      await driveUntil(tester, () => hooks.debugStreamLoads.length == 3);
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        origin.url('new', '720.m3u8'),
+      );
+      expect(await selectedLabel(hooks), '720p · 2.8 Mbps');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('锁 YouTube 480p：恢复后打开 480p 画面 + 同一条分离音轨，菜单高亮 480p', (
+      WidgetTester tester,
+    ) async {
+      final UrlStreamVideoClient client = UrlStreamVideoClient(
+        streamUrl: 'http://127.0.0.1:9/yt/1080',
+        audioStreamUrl: 'http://127.0.0.1:9/yt/audio',
+        youtubeCaptionsUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        youtubeVariantsResolver: (String _, int? _) async => YoutubeVariantSet(
+          variants: <YoutubeVideoVariant>[
+            for (final int height in <int>[1080, 720, 480])
+              YoutubeVideoVariant(
+                height: height,
+                label: '${height}p',
+                videoUrl: 'http://127.0.0.1:9/yt/$height',
+                codec: 'avc1',
+              ),
+          ],
+          audioStreamUrl: 'http://127.0.0.1:9/yt/audio',
+          defaultIndex: 0,
+        ),
+      );
+      await tester.pumpWidget(
+        wrap(
+          VideoFushiPage.remote(
+            info: first,
+            repo: VideoBookRepository(db),
+            client: client,
+          ),
+        ),
+      );
+      final VideoFushiTestHooks hooks =
+          tester.state(find.byType(VideoFushiPage)) as VideoFushiTestHooks;
+      await driveUntil(tester, () => hooks.debugStreamLoads.length == 1);
+      await selectQuality(tester, hooks, 'youtube:2', loads: 2);
+      const ({String? mediaUri, String? audioUrl, int positionMs}) locked = (
+        mediaUri: 'http://127.0.0.1:9/yt/480',
+        audioUrl: 'http://127.0.0.1:9/yt/audio',
+        positionMs: interruptedAtMs,
+      );
+      expect(hooks.debugStreamLoads.last.mediaUri, locked.mediaUri);
+
+      hooks.debugHandlePlaybackEnded(
+        positionMs: interruptedAtMs,
+        durationMs: durationMs,
+      );
+      await driveUntil(tester, () => hooks.debugStreamLoads.length == 3);
+      expect(hooks.debugStreamLoads.last, locked);
+      expect(await selectedLabel(hooks), '480p');
+
+      // 选回自动再断一次：回到默认地址。
+      await selectQuality(tester, hooks, 'youtube:auto', loads: 4);
+      hooks.debugHandlePlaybackEnded(
+        positionMs: interruptedAtMs + 120000,
+        durationMs: durationMs,
+      );
+      await driveUntil(tester, () => hooks.debugStreamLoads.length == 5);
+      expect(
+        hooks.debugStreamLoads.last.mediaUri,
+        'http://127.0.0.1:9/yt/1080',
+      );
+      expect(hooks.debugEpisodeState.selectedYoutubeVariantIndex, -1);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   });
 
   testWidgets('续播后没往前播就又在同一处断：停在失败态，不再续播、不弹下一集（BUG-6240）', (

@@ -310,6 +310,7 @@ import 'package:fushi/src/media/video/iptv_unavailable_channels.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/separated_audio_load_guard.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
+import 'package:fushi/src/media/video/session/video_quality_lock.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart'
     show
         WebVideoPlaybackState,
@@ -1662,6 +1663,13 @@ abstract class VideoFushiTestHooks {
   /// 环境里控制器建不起来也读得到。
   ({String? source, int cueCount})? get debugLastLoadSubtitle;
 
+  /// 每次 [_applyLoad] 交给播放器的网络地址 / 外挂分离音轨 / 起播位置，按发生顺序。
+  List<({String? mediaUri, String? audioUrl, int positionMs})>
+  get debugStreamLoads;
+
+  /// 走失败页「重试」按钮同一条路径。
+  void debugRetryLoad();
+
   /// 当前一程的本集状态（画质菜单 / 外挂音轨读的就是它）：测试据此摆出「已探到画质档、
   /// 用户锁了某一档」，再看重载之后还剩什么。
   VideoEpisodeState get debugEpisodeState;
@@ -2380,6 +2388,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   ({String? source, int cueCount})? get debugLastLoadSubtitle =>
       _debugLastLoadSubtitle;
+  @override
+  List<({String? mediaUri, String? audioUrl, int positionMs})>
+  get debugStreamLoads => _debugStreamLoads;
+  @override
+  void debugRetryLoad() => _retryLoad();
   @override
   VideoEpisodeState get debugEpisodeState => _episode;
   @override
@@ -4070,6 +4083,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [debugLastLoadSubtitle] 的存储：[_applyLoad] 入口记下本次交给播放器的字幕判定。
   ({String? source, int cueCount})? _debugLastLoadSubtitle;
 
+  /// [debugStreamLoads] 的存储（只在 debug / 测试构建里记）。
+  final List<({String? mediaUri, String? audioUrl, int positionMs})>
+  _debugStreamLoads =
+      <({String? mediaUri, String? audioUrl, int positionMs})>[];
+
   /// 播放中合集各本地集 → 绑到它的分集与各集刮削剧照（[videoFileEpisodeStillsByBook]，
   /// 与合集选集页同一份聚合）。选集面板取图链「手动封面 > 分集剧照 > 自动截图」的
   /// 剧照一环（拍板 design-player-episode-rail-stills）。成员列表建好后后台读
@@ -5357,6 +5375,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final VideoEpisodeSession session = _episodeSlot.open(
       _localEpisodeIdentity(_activeBookUid),
       exit: const VideoEpisodeExit.discard(),
+      sameEpisode: true,
     );
     try {
       await _initVideo(session);
@@ -5901,6 +5920,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             : EpisodeStartIntent.explicitCue,
         // 首开 / 重试：上一程（起播入口那一程，或失败的那一程）没有要落的断点。
         exit: const VideoEpisodeExit.discard(),
+        sameEpisode: true,
         // 开播位置交给 [_loadRemoteStream] 定（互联走三方判定，否则 LWW）；只有卡片
         // 回看带显式起点。这里预先算会在三方判定之外多读一次 host（离线时多等一轮超时）。
         initialPositionMsOverride: widget.sourceReview?.startMs,
@@ -5930,6 +5950,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           ? widget.initialEpisodeIntent
           : EpisodeStartIntent.explicitCue,
       exit: const VideoEpisodeExit.discard(),
+      sameEpisode: true,
       // 起播集恢复其按集断点：由 [_loadRemoteStream] 定（同上，只有卡片回看带显式起点）。
       initialPositionMsOverride: widget.sourceReview?.startMs,
     );
@@ -5938,12 +5959,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 远端换集 / 起播（TODO-885）：开播选集列表第 [index] 集的新一程。旧一程按 [exit]
   /// 用它自己的身份收尾（[VideoEpisodeSlot.open]：释放流 → 落断点 → 上报停止），再向
   /// 来源取流起播（[_loadRemoteStream]）。同一集重载走 [_reloadRemoteEpisode]，不经这里。
+  /// [sameEpisode]：从起播入口 / 失败重试接过来的同一集（[VideoEpisodeSlot.open]）。
   Future<void> _openRemoteEpisode(
     RemoteVideoPlaybackBackend remote,
     int index, {
     required EpisodeStartIntent startIntent,
     required VideoEpisodeExit exit,
     int? initialPositionMsOverride,
+    bool sameEpisode = false,
   }) async {
     final EpisodeIdentity identity = remote.episodeIdentity(
       index,
@@ -5956,7 +5979,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // host-playlist / 单视频模式：同一 info.id 换 host 集序号（旧行为，零变化）。
     remote.activateMember(identity.listIndex);
     _remoteLastAttemptedEpisode = index;
-    final VideoEpisodeSession session = _episodeSlot.open(identity, exit: exit);
+    final VideoEpisodeSession session = _episodeSlot.open(
+      identity,
+      exit: exit,
+      sameEpisode: sameEpisode,
+    );
     // 逐条播放设置在表里（`video_playback_settings`，读是异步的）：先开这一程再读，读回
     // 来时这一程已被更晚的换集取代就整份丢弃——快速连切时较早那集的设置晚回来，不会盖到
     // 当前集上。
@@ -6411,6 +6438,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         }
       }
       if (!seq.isCurrent || !mounted) return;
+      // 用户锁了画质档：打开之前就换成新流里的那一档（BUG-6920）。它与下面的
+      // [_applyLoad] 之间不能再有 await——期间用户改档就对不上了。
+      final StreamQualityBinding quality = await _bindLockedQuality(
+        seq,
+        urls,
+        client,
+      );
+      if (!seq.isCurrent || !mounted) return;
       // 每集一本书的列表：[_currentEpisode] 是本书在选集列表里的位置，由列表维护（列表
       // 可能在取流途中才到），取流的集下标恒 0，不能拿它覆盖。
       if (!_streamBookEpisodes) _currentEpisode = index;
@@ -6421,7 +6456,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         () => _applyLoad(
           session: seq,
           videoPath: null,
-          mediaUri: urls.streamUrl,
+          mediaUri: quality.mediaUri ?? urls.streamUrl,
+          quality: quality,
           cues: cues,
           title: info.title,
           initialPositionMs: initialPositionMs,
@@ -6430,7 +6466,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           // TODO-1280：分离流的 audio-only 流作为播放音轨，随 load 在恢复 seek + play() 之前
           // 外挂，libmpv 才会让它与视频时间轴同步出声（修「初始无声、跳转后才有声」）；不再等
           // load 返回后才挂（那时 play 已开始，新加音轨不会自动 seek 到当前位置 → 无声）。
-          externalAudioTrackUrl: urls.audioStreamUrl,
+          externalAudioTrackUrl: quality.audioTrackUrl ?? urls.audioStreamUrl,
           // EXlaIL2eKQ：在线源扩展的可选外挂音轨（DASH 分离流的唯一音频 / 替代配音），
           // 同一时机 `audio-add ... auto` 外挂，交给 mpv 默认选轨。
           externalAudioTracks: urls.externalAudioTracks,
@@ -7782,6 +7818,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // TODO-1158：常规载入（新视频/换集）默认探测 HLS master 画质档；画质切档自身的
     // 重载传 false，避免用 variant（media playlist）URL 重探测把档位列表清空。
     bool detectHls = true,
+    // 打开前按锁定的画质档选好的档位（[_bindLockedQuality]），随新流一起绑进本集状态。
+    StreamQualityBinding quality = StreamQualityBinding.auto,
     // 互联 host 的蓝光标题段表（见 [VideoPlayerController.load] 的同名参数）。
     BlurayRemoteTitle? remoteDiscTitle,
     // 开盘前检查刚验证过的 BD-J Java 目录（见 [VideoPlayerController.load] 的同名参数）。
@@ -7797,15 +7835,30 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       source: externalSubtitlePath,
       cueCount: cues.length,
     );
+    assert(() {
+      _debugStreamLoads.add((
+        mediaUri: mediaUri,
+        audioUrl: externalAudioTrackUrl,
+        positionMs: initialPositionMs,
+      ));
+      return true;
+    }());
     // 常规载入换了一条流（含同一集断流热恢复）：画质档 / 外挂音轨全部改绑新流，旧流的
     // 地址不再留给画质菜单（见 [VideoEpisodeState.bindStream]）。切档重载
     // （detectHls=false）是在同一条流里换档，自己就从这份状态里取。
     if (detectHls) {
-      session.state.bindStream(externalAudioTracks: externalAudioTracks);
+      session.state.bindStream(
+        externalAudioTracks: externalAudioTracks,
+        quality: quality,
+      );
     }
-    // 载入途中用户换了集 / 重新起播，这一程就作废：失败不置页面失败态、成功也不写
-    // 页面状态，新的一程接管（BUG-4997）。
-    final VideoEpisodeSession loadSeq = session;
+    // 载入途中用户换了集 / 重新起播，或在同一集里又发起了一次载入（断流恢复途中切档），
+    // 这一程就作废：失败不置页面失败态、成功也不写页面状态，新的一程接管（BUG-4997）。
+    // 只问「还是不是这一集」不够：恢复那次晚一步交给播放器，就会盖掉用户刚选的档
+    // （BUG-6920）。
+    final VideoEpisodeTask loadSeq = session.beginTask(
+      VideoEpisodeTaskKind.streamLoad,
+    );
     _unregisterVideoRemote();
     // 新一次载入作废上一次的网络流「没打开」判定（换集 / 重试共用同一 controller，
     // 旧定时器不得给新一程判死）。
@@ -8014,7 +8067,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
     // TODO-1158：探测当前流是否为 HLS master（多档画质），填充画质菜单。仅常规载入
     // 触发（画质切档的重载 detectHls=false）；网络 .m3u8 直链才 fetch，best-effort。
-    if (detectHls) {
+    if (detectHls && !quality.hlsProbed) {
       unawaited(_detectHlsVariantsForLoad(mediaUri));
     }
     // 当前主字幕是对齐产物时调轴归零（换集 / 首开都按本次实际选中的档算）。
@@ -8032,7 +8085,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       RemoteDiscVideoPlaybackBackend() => null,
       final RemoteVideoPlaybackBackend remote =>
         (String _, int posMs) => _remoteTeardown.track(
-          () => _recordAndReportRemoteProgress(remote, loadSeq.identity, posMs),
+          () => _recordAndReportRemoteProgress(remote, session.identity, posMs),
         ),
       LocalVideoPlaybackBackend() ||
       WebVideoPlaybackBackend() => _recordLocalProgress,

@@ -52,6 +52,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
         RemoteVideoInfo,
         RemoteVideoSidecarSubtitle;
 
+import 'package:fushi/src/media/video/session/video_quality_lock.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart'
     show isNetworkStreamUri;
 import 'package:fushi/src/sync/remote_video_client.dart' show RemoteVideoClient;
@@ -144,7 +145,19 @@ class VideoEpisodeState {
   /// 服务器元数据说这一集的流是 DV P5 类（BUG-2691），开片时交给控制器。
   bool remoteSourceRequiresDolbyVisionReshape = false;
 
-  /// HLS 画质（TODO-1158）：master URL、解析出的档位（高到低）、当前选中档（-1 = 自动）。
+  /// 用户为这一集锁定的画质档；null = 自动（BUG-6920）。
+  ///
+  /// 这是**意图**，跟着这一集走：断流恢复 / 换线路 / 重试换了流也留着，新流据它重新选档；
+  /// 新流里没有这一档、或探不到档位表而退到自动时也不清，下次重新取流仍按它选。只有用户
+  /// 自己选「自动」才清成 null。此刻**实际在放**哪一档看 [selectedHlsVariantIndex] /
+  /// [selectedYoutubeVariantIndex]。
+  VideoQualityLock? qualityLock;
+
+  /// 旧流已释放、新流还没绑定（[VideoEpisodeSlot.reload] 到 [bindStream] 之间）。这段时间
+  /// 档位表里的地址都是旧流的：用户选档只记 [qualityLock]，由重新取流的那一程按它打开。
+  bool awaitingStream = false;
+
+  /// HLS 画质（TODO-1158）：master URL、解析出的档位（高到低）、此刻在放的档（-1 = 自动）。
   String? hlsMasterUri;
   List<HlsVariant> hlsVariants = const <HlsVariant>[];
   int selectedHlsVariantIndex = -1;
@@ -167,20 +180,22 @@ class VideoEpisodeState {
   /// 交给 libmpv 按原格式读的外挂字幕轨（流号 → 本机档）。
   final Map<int, String> _playerBoundSubtitleFiles = <int, String>{};
 
-  /// 本集改绑到一条新开的流（[externalAudioTracks] 是它随载入外挂的音轨）。
+  /// 本集改绑到一条新开的流（[externalAudioTracks] 是它随载入外挂的音轨，[quality] 是
+  /// 打开前按 [qualityLock] 选好的档）。
   ///
-  /// 同一集重载（换线路 / 断流恢复）续用同一份状态，而新流打开的恒是来源给的默认地址：
-  /// 旧流的 HLS 档位地址已随它的播放会话释放，YouTube 选中档也不再是正在放的那一档。
-  /// 凡是「属于某一条流」的字段都在这里一起换，不留给各调用方挑着清。HLS 档位等新流
-  /// 打开后重新探测；YouTube 档位表属于片子、不属于流，留着。
+  /// 同一集重载（换线路 / 断流恢复）续用同一份状态，而旧流的 HLS 档位地址已随它的播放
+  /// 会话释放。凡是「属于某一条流」的字段都在这里一起换，不留给各调用方挑着清；属于这一
+  /// 集的 [qualityLock]、属于片子的 YouTube 档位表留着。
   void bindStream({
     required List<RemoteVideoExternalAudioTrack> externalAudioTracks,
+    StreamQualityBinding quality = StreamQualityBinding.auto,
   }) {
+    awaitingStream = false;
     streamExternalAudioTracks = externalAudioTracks;
-    hlsMasterUri = null;
-    hlsVariants = const <HlsVariant>[];
-    selectedHlsVariantIndex = -1;
-    selectedYoutubeVariantIndex = -1;
+    hlsMasterUri = quality.hlsMasterUri;
+    hlsVariants = quality.hlsVariants;
+    selectedHlsVariantIndex = quality.hlsIndex;
+    selectedYoutubeVariantIndex = quality.youtubeIndex;
   }
 
   /// 外挂字幕轨 [track] 刚按它的 url 交给 libmpv 且读成了。是本机档就记住；是服务器
@@ -277,6 +292,11 @@ final class VideoEpisodeSession {
   final Map<VideoEpisodeTaskKind, VideoEpisodeTask> _tasks =
       <VideoEpisodeTaskKind, VideoEpisodeTask>{};
 
+  /// [kind] 这类任务在**这一程**里新开工一次，先前那一次作废。调用方手里已有一程时用它
+  /// （[VideoEpisodeSlot.beginTask] 开在页面当前的一程上）。
+  VideoEpisodeTask beginTask(VideoEpisodeTaskKind kind) =>
+      _tasks[kind] = VideoEpisodeTask._(this, kind);
+
   RemotePlaybackInstance? _remote;
 
   /// 这一程开出的远端流；不是远端 / 还没开流时为 null。
@@ -361,6 +381,9 @@ final class VideoEpisodeSession {
 
 /// 一集之内「只认最后一次」的异步任务种类。同一种类后开工的一次作废先前的。
 enum VideoEpisodeTaskKind {
+  /// 把一条流交给播放器（起播 / 重载 / 切档）：同一集里后发起的一次作废先前还没走完的。
+  streamLoad,
+
   /// 载入弹幕（换源 / 换弹幕文件）。
   danmakuLoad,
 
@@ -447,12 +470,8 @@ class VideoEpisodeSlot {
   /// [kind] 这类任务在当前一程里新开工一次：先前那一次（若有）就此作废。页面已销毁时
   /// 发的票 [VideoEpisodeTask.isCurrent] 恒 false。
   @currentSessionDerived
-  VideoEpisodeTask beginTask(VideoEpisodeTaskKind kind) {
-    final VideoEpisodeSession session = current;
-    final VideoEpisodeTask task = VideoEpisodeTask._(session, kind);
-    session._tasks[kind] = task;
-    return task;
-  }
+  VideoEpisodeTask beginTask(VideoEpisodeTaskKind kind) =>
+      current.beginTask(kind);
 
   /// [kind] 这类任务在当前一程里有效的那一次（跟着已经开工的那一次往下做，不另开一次）；
   /// 还没开过工就发一张，之后的 [beginTask] / [cancelTask] / 换集同样能作废它。
@@ -476,9 +495,13 @@ class VideoEpisodeSlot {
   /// 换集 / 起播：先按旧一程的身份收尾（[exit]：释放流 → 落断点 → 上报停止，收尾
   /// future 交给 [VideoEpisodeSlot.new] 的 `onClosing`），再开播 [identity] 的新一程；
   /// 旧一程连同它的各类在途任务作废，本集状态换成全新的。
+  ///
+  /// [sameEpisode]：新一程播的还是旧一程那一集（失败后重试、页面起播入口转到远端起播），
+  /// 用户锁定的画质档（[VideoEpisodeState.qualityLock]）带过去；换集不带。
   VideoEpisodeSession open(
     EpisodeIdentity identity, {
     required VideoEpisodeExit exit,
+    bool sameEpisode = false,
   }) {
     final VideoEpisodeSession? previous = _current;
     if (previous != null) {
@@ -489,7 +512,8 @@ class VideoEpisodeSlot {
     return _current = VideoEpisodeSession._(
       this,
       identity,
-      VideoEpisodeState(),
+      VideoEpisodeState()
+        ..qualityLock = sameEpisode ? previous?.state.qualityLock : null,
     );
   }
 
@@ -515,6 +539,7 @@ class VideoEpisodeSlot {
   }) async {
     if (!from.isCurrent) return null;
     from.releaseRemote();
+    from.state.awaitingStream = true;
     await from.reportRemoteStopped(positionMs);
     if (!from.isCurrent) return null;
     return _current = VideoEpisodeSession._(this, from.identity, from.state);

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
+import 'package:fushi/src/media/video/session/video_quality_lock.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show HlsVariant;
@@ -348,10 +349,12 @@ void main() {
       ..hlsVariants = const <HlsVariant>[HlsVariant(url: 'http://old/1.m3u8')]
       ..selectedHlsVariantIndex = 0
       ..selectedYoutubeVariantIndex = 2
+      ..qualityLock = const VideoQualityLock(height: 720)
       ..youtubeVariantsResolved = true
       ..remoteSubtitleUserDismissed = true;
     final VideoEpisodeSession b = (await slot.reload(a, positionMs: 1))!;
     expect(b.state.hlsMasterUri, 'http://old/m.m3u8');
+    expect(b.state.awaitingStream, isTrue);
 
     b.state.bindStream(
       externalAudioTracks: const <RemoteVideoExternalAudioTrack>[
@@ -366,6 +369,53 @@ void main() {
     // 属于这一集、不属于某条流的状态不动。
     expect(b.state.youtubeVariantsResolved, isTrue);
     expect(b.state.remoteSubtitleUserDismissed, isTrue);
+    expect(b.state.qualityLock?.height, 720);
+    expect(b.state.awaitingStream, isFalse);
+
+    // 打开前选好的档随新流一起绑上。
+    b.state.bindStream(
+      externalAudioTracks: const <RemoteVideoExternalAudioTrack>[],
+      quality: const StreamQualityBinding(
+        hlsMasterUri: 'http://new/m.m3u8',
+        hlsVariants: <HlsVariant>[HlsVariant(url: 'http://new/1.m3u8')],
+        hlsIndex: 0,
+      ),
+    );
+    expect(b.state.hlsMasterUri, 'http://new/m.m3u8');
+    expect(b.state.selectedHlsVariantIndex, 0);
+  });
+
+  test('锁定的画质档：同一集重试带过去，换集不带（BUG-6920）', () {
+    final VideoEpisodeSlot slot = _slot();
+    slot.open(_ep(1), exit: _discard).state.qualityLock =
+        const VideoQualityLock(height: 720);
+    final VideoEpisodeSession retry = slot.open(
+      _ep(1),
+      exit: _discard,
+      sameEpisode: true,
+    );
+    expect(retry.state.qualityLock?.height, 720);
+    expect(slot.open(_ep(2), exit: _discard).state.qualityLock, isNull);
+  });
+
+  test('同一集里后发起的载入作废先前那次；作废的一程开工不影响当前一程', () {
+    final VideoEpisodeSlot slot = _slot();
+    final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
+    final VideoEpisodeTask recovery = a.beginTask(
+      VideoEpisodeTaskKind.streamLoad,
+    );
+    final VideoEpisodeTask userSwitch = a.beginTask(
+      VideoEpisodeTaskKind.streamLoad,
+    );
+    expect(recovery.isCurrent, isFalse);
+    expect(userSwitch.isCurrent, isTrue);
+
+    final VideoEpisodeSession b = slot.open(_ep(2), exit: _discard);
+    final VideoEpisodeTask current = b.beginTask(
+      VideoEpisodeTaskKind.streamLoad,
+    );
+    expect(a.beginTask(VideoEpisodeTaskKind.streamLoad).isCurrent, isFalse);
+    expect(current.isCurrent, isTrue);
   });
 
   test('外挂字幕轨重绑：上次读成的是本机档就仍用它，是服务器地址则用新下发的', () {

@@ -189,13 +189,13 @@ void main() {
     for (final String kind in kinds) {
       expect(
         RegExp(
-          '_episodeSlot\\.(?:beginTask|currentTask)\\(\\s*VideoEpisodeTaskKind\\.$kind\\b',
+          '(?:_episodeSlot|session)\\.(?:beginTask|currentTask)\\(\\s*VideoEpisodeTaskKind\\.$kind\\b',
         ).hasMatch(all),
         isTrue,
         reason: '$kind 没有开工点：删掉这个枚举项',
       );
     }
-    // 任务票只能由槽位发：没有公开构造函数。
+    // 任务票只能由槽位 / 一程自己发：没有公开构造函数。
     expect(session, contains('VideoEpisodeTask._(this._session, this.kind);'));
     expect(
       session,
