@@ -468,6 +468,13 @@
     "POST /api/admin/tts/studio/books/:key/render",
     "POST /api/admin/tts/studio/books/:key/render/cancel",
     "POST /api/admin/tts/studio/books/:key/render/retry",
+    "GET /api/admin/tts/studio/books/:key/cast",
+    "GET /api/admin/tts/studio/books/:key/cast/lines",
+    "POST /api/admin/tts/studio/books/:key/cast/annotate",
+    "POST /api/admin/tts/studio/books/:key/cast/annotate/cancel",
+    "PUT /api/admin/tts/studio/books/:key/cast/voices/:name",
+    "PUT /api/admin/tts/studio/books/:key/cast/lines/:line",
+    "PUT /api/admin/tts/studio/books/:key/cast/lines",
     "GET /api/admin/tts/voice-packs",
     "POST /api/admin/tts/voice-packs",
     "PUT /api/admin/tts/voice-packs/:id",
@@ -19913,6 +19920,408 @@
         },
         "required": [
           "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast": {
+      "describe": {
+        "id": "tts.studio.cast",
+        "summary": "Cast of an EPUB book for multi-voice audiobooks: characters (aliases, gender, age, description, line count, voice and whether it comes from the book or its series), the narrator and unknown-speaker voices, annotated chapters, lines worth reviewing, whether an AI provider is assigned and the latest AI annotation task. voice null = the default voice of the render.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.annotate": {
+      "describe": {
+        "id": "tts.studio.cast.annotate",
+        "summary": "Start AI speaker annotation of a book in the background, like Annotate speakers in the Audiobook studio: builds the character list, then assigns every line. Sends the chapter text to the AI provider assigned to audiobook casting (may be billed). Refused while a render of the book is queued or its audiobook package is being imported / exported. Undo stops it and restores the cast from before (until the app restarts).",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/cast/annotate",
+        "risk": "write",
+        "longRunning": true,
+        "confirm": true,
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "sections",
+            "type": "stringList",
+            "description": "Chapters to annotate: section numbers from tts.studio.book. Omit for every chapter not annotated yet."
+          },
+          {
+            "name": "again",
+            "type": "boolean",
+            "description": "Also redo chapters that are already annotated (lines the user edited are kept)."
+          },
+          {
+            "name": "consentUpload",
+            "type": "boolean",
+            "description": "User agreed to send the text of these chapters to the AI provider assigned to audiobook casting (may be billed).",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "sections": {
+            "type": "array",
+            "description": "Chapters to annotate: section numbers from tts.studio.book. Omit for every chapter not annotated yet.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "again": {
+            "type": "boolean",
+            "description": "Also redo chapters that are already annotated (lines the user edited are kept)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.studio.cast.annotate-cancel": {
+      "describe": {
+        "id": "tts.studio.cast.annotate-cancel",
+        "summary": "Stop the running speaker annotation of a book (chapters already annotated are kept).",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/cast/annotate/cancel",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.studio.cast.line.set": {
+      "describe": {
+        "id": "tts.studio.cast.line.set",
+        "summary": "Set who speaks one line. The line is marked as user-edited: later annotation keeps it. Used by the next render.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/lines/:line",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "line",
+            "type": "string",
+            "description": "Line id <section>:<offset> from tts.studio.cast.lines.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "speaker",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true
+          },
+          {
+            "name": "newCharacter",
+            "type": "boolean",
+            "description": "speaker is a new character that is not in the cast yet."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "line": {
+            "type": "string",
+            "description": "Line id <section>:<offset> from tts.studio.cast.lines."
+          },
+          "speaker": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "newCharacter": {
+            "type": "boolean",
+            "description": "speaker is a new character that is not in the cast yet."
+          }
+        },
+        "required": [
+          "key",
+          "line",
+          "speaker"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.lines": {
+      "describe": {
+        "id": "tts.studio.cast.lines",
+        "summary": "Who speaks each line of a book, in reading order: line id (<section>:<offset>), text, speaker, whether the user or the AI set it, confidence and whether it is worth reviewing.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/cast/lines",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "section",
+            "type": "integer",
+            "description": "Only this chapter (section number from tts.studio.book)."
+          },
+          {
+            "name": "speaker",
+            "type": "string",
+            "description": "Only lines of this character, or narrator / unknown."
+          },
+          {
+            "name": "review",
+            "type": "boolean",
+            "description": "Only lines worth checking: unknown speaker, low confidence or guessed without any cue."
+          },
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Also list plain narration (default: labelled lines and lines with quotation marks)."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "section": {
+            "type": "integer",
+            "description": "Only this chapter (section number from tts.studio.book)."
+          },
+          "speaker": {
+            "type": "string",
+            "description": "Only lines of this character, or narrator / unknown."
+          },
+          "review": {
+            "type": "boolean",
+            "description": "Only lines worth checking: unknown speaker, low confidence or guessed without any cue."
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Also list plain narration (default: labelled lines and lines with quotation marks)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.lines.set": {
+      "describe": {
+        "id": "tts.studio.cast.lines.set",
+        "summary": "Set who speaks many lines at once, after reading the chapter with tts.studio.cast.lines (all = true). No AI provider is called. All or nothing: an unknown line or speaker refuses the whole batch. The lines are marked as user-edited: later annotation keeps them. Used by the next render.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/lines",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "lines",
+            "type": "objectList",
+            "description": "Lines to set: [{\"line\": \"<section>:<offset>\", \"speaker\": \"<name>\"}]. line is a line id from tts.studio.cast.lines; speaker is a character name or alias, or narrator / unknown.",
+            "required": true
+          },
+          {
+            "name": "newCharacters",
+            "type": "stringList",
+            "description": "Speakers in lines that are new characters, not in the cast yet."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "lines": {
+            "type": "array",
+            "description": "Lines to set: [{\"line\": \"<section>:<offset>\", \"speaker\": \"<name>\"}]. line is a line id from tts.studio.cast.lines; speaker is a character name or alias, or narrator / unknown.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "newCharacters": {
+            "type": "array",
+            "description": "Speakers in lines that are new characters, not in the cast yet.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "lines"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cast.voice.set": {
+      "describe": {
+        "id": "tts.studio.cast.voice.set",
+        "summary": "Choose the voice of a character (or the narrator / unknown speakers) in a book's audiobook. Used by the next render; chapters whose voices changed have to be rendered again.",
+        "method": "PUT",
+        "path": "/api/admin/tts/studio/books/:key/cast/voices/:name",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "voice",
+            "type": "string",
+            "description": "Voice id from tts.studio.voices; empty string clears the assignment of that scope.",
+            "required": true
+          },
+          {
+            "name": "scope",
+            "type": "string",
+            "description": "Where the assignment goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Character name or alias from tts.studio.cast, or narrator / unknown."
+          },
+          "voice": {
+            "type": "string",
+            "description": "Voice id from tts.studio.voices; empty string clears the assignment of that scope."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Where the assignment goes: series (default when the book belongs to one: every volume uses it) or book (this book only).",
+            "enum": [
+              "book",
+              "series"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "voice"
         ]
       },
       "needsConfirmation": false
