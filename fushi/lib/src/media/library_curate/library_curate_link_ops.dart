@@ -15,6 +15,7 @@
 /// 孤立端点按单成员作品参与记账）。
 library;
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_media_link_assistant.dart';
@@ -292,7 +293,9 @@ Future<LibraryCurateLinkResult> runLibraryCurateMusicInference({
   final MalVideoMetadataProvider mal = MalVideoMetadataProvider(
     client: createAppHttpIoClient(),
   );
-  final AiChatClient? client = provider == null ? null : AiChatClient();
+  final AiChatClient? client = provider == null
+      ? null
+      : AiChatClient(feature: AiFeature.mediaLinks);
   return (
     deps: LibraryCurateLinkDeps(
       fetchMalSourceMaterial: mal.fetchSourceMaterial,

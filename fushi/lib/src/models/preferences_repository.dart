@@ -62,6 +62,7 @@ import 'package:fushi_engine/media/video/video_subtitle_inherit.dart'
     show RemoteSubtitleChoiceDescriptor;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show kLookupChineseScriptVariantsPrefKey;
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_config.dart';
@@ -3418,6 +3419,15 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setAiFeatureAssignments(AiFeatureAssignments value) async {
     await setPref('ai_feature_providers', value.toJson());
+    notifyListeners();
+  }
+
+  /// 外部 AI 操作本机时，用到 AI 的部分由谁做（设备本地）；没决定过的是「每次询问」。
+  AiAgentRoutes get aiAgentRoutes =>
+      AiAgentRoutes.fromJson(prefOf<String>('ai_agent_routes', ''));
+
+  Future<void> setAiAgentRoutes(AiAgentRoutes value) async {
+    await setPref('ai_agent_routes', value.toJson());
     notifyListeners();
   }
 

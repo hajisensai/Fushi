@@ -10,6 +10,8 @@
 ///   （`ensureGoogleLensDisclosure`，视频画面用 [GoogleLensDisclosureScene.videoFrames]）。
 library;
 
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
@@ -40,6 +42,8 @@ Future<bool> decideMangaAiOcrDefaultHeadless(
   required bool? consent,
 }) async {
   if (appModel.prefsRepo.mangaOcrAiMode.isNotEmpty) return true;
+  // 交给外部 AI 重读的不发请求，档位照旧没定。
+  if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) return true;
   final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
       .resolve(AiFeature.mangaOcr, appModel.prefsRepo.aiProviders);
   if (provider == null) return true;
@@ -49,3 +53,11 @@ Future<bool> decideMangaAiOcrDefaultHeadless(
   );
   return true;
 }
+
+/// 这次画面 OCR 会不会把拿不准的结果交给大模型：档位选过按档位；没选过时，指派了提供商
+/// 且没明说不用（[consent] 为 false）才会。
+bool videoOcrWantsAi(PreferencesRepository prefs, {required bool? consent}) =>
+    prefs.mangaOcrAiMode.isEmpty
+    ? consent != false &&
+          prefs.resolveAiFeatureProvider(AiFeature.mangaOcr) != null
+    : MangaAiOcrMode.fromStorageKey(prefs.mangaOcrAiMode) != MangaAiOcrMode.off;

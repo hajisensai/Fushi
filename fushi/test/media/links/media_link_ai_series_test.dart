@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:drift/drift.dart'
     show
         ApplyInterceptor,
@@ -607,6 +608,7 @@ void main() {
     test('后面的批次失败：保留前面的结论，不再继续请求；第一批失败照常抛', () async {
       int calls = 0;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
         client: MockClient((http.Request request) async {
           calls++;
           if (calls > 1) return http.Response('{"error":"bad key"}', 401);
@@ -679,6 +681,7 @@ void main() {
       final FushiDatabase db = memDb();
       int calls = 0;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
         client: MockClient((http.Request request) async {
           calls++;
           return chat(
@@ -760,6 +763,7 @@ void main() {
       final FushiDatabase db = memDb();
       int calls = 0;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
         client: MockClient((http.Request request) async {
           calls++;
           return chat('{"v":[{"i":0,"r":"none","c":0.9}]}');
@@ -793,6 +797,7 @@ void main() {
       addTearDown(db.close);
       int calls = 0;
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.mediaLinks,
         client: MockClient((http.Request request) async {
           calls++;
           return chat('{"v":[{"i":0,"r":"none","c":0.9}]}');

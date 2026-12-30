@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
@@ -51,55 +52,82 @@ List<CtlRoute> buildAiAgentCtlRoutesFor({
     return controller;
   }
 
+  // 每场对话按开它那次调用的选择核对，接着说的话不再问一遍。
+  final Map<String, AiCallContext?> aiContexts = <String, AiCallContext?>{};
+
+  final CtlRoute ask = CtlRoute.post('/api/admin/ai/agent/ask', (
+    CtlCall call,
+  ) async {
+    final String text = call.requireString('text');
+    final String? askId;
+    try {
+      askId = parseAgentAskId(call.body[kAgentAskIdKey]);
+    } on FormatException catch (error) {
+      throw CtlFailure.badRequest(error.message);
+    }
+    final String? askedIn = askId == null ? null : askSessions[askId];
+    if (askedIn != null) {
+      return <String, Object?>{'sessionId': askedIn, kAgentAskIdKey: askId};
+    }
+    final String? resumeId = call.optString('sessionId');
+    AiAgentController? controller = resumeId == null
+        ? null
+        : sessions[resumeId];
+    if (controller == null) {
+      controller = newController();
+      if (!controller.hasProvider) {
+        controller.dispose();
+        throw const CtlFailure.rejected(
+          'AI 助手还没指派提供商：先在「设置 › 模型 › LLM」指派'
+          '（fushi_cli ai assign agent <提供商>）',
+        );
+      }
+      if (resumeId != null && !await controller.resume(resumeId)) {
+        controller.dispose();
+        throw CtlFailure.notFound('没有这场对话：$resumeId');
+      }
+    }
+    // 只挡用户自己的上一句；长任务结束后的自动续轮（续接带未完成任务的对话时
+    // 立刻就有一轮）不挡，这句话排在它后面。
+    if (controller.sending) {
+      throw const CtlFailure.conflict('上一句还在执行');
+    }
+    final AgentSession agent = controller.ensureSession(scene: 'cli');
+    sessions[agent.id] = controller;
+    final AiCallContext? aiContext = aiContexts.putIfAbsent(
+      agent.id,
+      () => AiCallContext.current,
+    );
+    // 不等这一轮跑完：终端轮询 `sessions/:id` 渲染进度并回答确认卡片，这句话
+    // 的下场（进了对话 / 被作废）按 askId 从同一个回包的 asks 里读。
+    unawaited(
+      AiCallContext.runIn(
+        aiContext,
+        () => controller!.send(text, askId: askId),
+      ),
+    );
+    if (askId != null) {
+      askSessions[askId] = agent.id;
+      while (askSessions.length > _kAskSessionsKept) {
+        askSessions.remove(askSessions.keys.first);
+      }
+    }
+    return <String, Object?>{'sessionId': agent.id, kAgentAskIdKey: ?askId};
+  });
+  ask.bindAiUses(
+    OpAiGate(
+      op: 'ai.agent.ask',
+      uses: <OpAiUse>[OpAiUse.primary(AiFeature.agent.storageKey)],
+      runtime: OpAiRuntime(
+        // 接着已开的对话说、或重发同一句：开对话时已经定过。
+        needed: (CtlCall call, String feature) =>
+            !aiContexts.containsKey(call.optString('sessionId')) &&
+            !askSessions.containsKey('${call.body[kAgentAskIdKey]}'),
+      ),
+    ),
+  );
   return <CtlRoute>[
-    CtlRoute.post('/api/admin/ai/agent/ask', (CtlCall call) async {
-      final String text = call.requireString('text');
-      final String? askId;
-      try {
-        askId = parseAgentAskId(call.body[kAgentAskIdKey]);
-      } on FormatException catch (error) {
-        throw CtlFailure.badRequest(error.message);
-      }
-      final String? askedIn = askId == null ? null : askSessions[askId];
-      if (askedIn != null) {
-        return <String, Object?>{'sessionId': askedIn, kAgentAskIdKey: askId};
-      }
-      final String? resumeId = call.optString('sessionId');
-      AiAgentController? controller = resumeId == null
-          ? null
-          : sessions[resumeId];
-      if (controller == null) {
-        controller = newController();
-        if (!controller.hasProvider) {
-          controller.dispose();
-          throw const CtlFailure.rejected(
-            'AI 助手还没指派提供商：先在「设置 › 模型 › LLM」指派'
-            '（fushi_cli ai assign agent <提供商>）',
-          );
-        }
-        if (resumeId != null && !await controller.resume(resumeId)) {
-          controller.dispose();
-          throw CtlFailure.notFound('没有这场对话：$resumeId');
-        }
-      }
-      // 只挡用户自己的上一句；长任务结束后的自动续轮（续接带未完成任务的对话时
-      // 立刻就有一轮）不挡，这句话排在它后面。
-      if (controller.sending) {
-        throw const CtlFailure.conflict('上一句还在执行');
-      }
-      final AgentSession agent = controller.ensureSession(scene: 'cli');
-      sessions[agent.id] = controller;
-      // 不等这一轮跑完：终端轮询 `sessions/:id` 渲染进度并回答确认卡片，这句话
-      // 的下场（进了对话 / 被作废）按 askId 从同一个回包的 asks 里读。
-      unawaited(controller.send(text, askId: askId));
-      if (askId != null) {
-        askSessions[askId] = agent.id;
-        while (askSessions.length > _kAskSessionsKept) {
-          askSessions.remove(askSessions.keys.first);
-        }
-      }
-      return <String, Object?>{'sessionId': agent.id, kAgentAskIdKey: ?askId};
-    }),
+    ask,
     CtlRoute.get('/api/admin/ai/agent/sessions/:id', (CtlCall call) async {
       final AiAgentController controller = session(call);
       final AgentSession? agent = controller.session;

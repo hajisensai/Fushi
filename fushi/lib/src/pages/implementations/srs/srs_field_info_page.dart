@@ -235,7 +235,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
       return;
     }
     setState(() => _aiBusy = true);
-    final AiChatClient client = AiChatClient();
+    final AiChatClient client = AiChatClient(feature: AiFeature.srsTemplate);
     try {
       final AiSrsTemplateSuggestion s = await requestAiSrsTemplate(
         client: client,

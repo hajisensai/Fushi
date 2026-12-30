@@ -35,6 +35,7 @@ void main() {
   Future<void> Function()? onRequest;
 
   AiChatClient fakeAi() => AiChatClient(
+    feature: AiFeature.libraryOrganize,
     client: MockClient((http.Request request) async {
       final Map<String, Object?> body =
           jsonDecode(request.body) as Map<String, Object?>;

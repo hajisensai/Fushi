@@ -131,7 +131,10 @@ Future<TtsCast> _annotateTtsCast({
           .toList()
         ..sort();
 
-  final AiChatClient client = AiChatClient(cancelled: cancelled);
+  final AiChatClient client = AiChatClient(
+    feature: AiFeature.audiobookCast,
+    cancelled: cancelled,
+  );
   bool isCancelled = false;
   unawaited(cancelled.then<void>((void _) => isCancelled = true));
   Future<TtsCastReply> ask(String system, String user) async {

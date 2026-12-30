@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -499,6 +500,45 @@ void main() {
     expect(controller.isBusy, isFalse);
   });
 
+  test('排队的重刮按提交它的那次调用核对；交给外部 AI 判断的项从控制器取', () async {
+    final _ManualRunner runner = _ManualRunner();
+    final VideoSourceScrapeTaskController controller =
+        VideoSourceScrapeTaskController(runner);
+    AiCallContext external(AiRoute route) => AiCallContext(
+      origin: CtlCallOrigin.cli,
+      routes: <String, AiRoute>{'videoIdentify': route},
+    );
+    Future<SourceScrapeReport> submit(AiCallContext? context, String title) =>
+        AiCallContext.runIn(
+          context,
+          () => controller.rescrapeWorkWithLookup(
+            source: source(1),
+            workTitle: title,
+            lookup: _lookup(title),
+          ),
+        );
+
+    // 外部 AI 的在先、app 里点的在后：后者不能沾上前者的选择，反过来也一样。
+    final List<Future<SourceScrapeReport>> all = <Future<SourceScrapeReport>>[
+      submit(external(AiRoute.agent), 'a'),
+      submit(null, 'b'),
+      submit(external(AiRoute.api), 'c'),
+    ];
+    for (final String title in <String>['a', 'b', 'c']) {
+      runner.release(title);
+    }
+    await Future.wait(all);
+    expect(runner.permissions, <AiPermission>[
+      AiPermission.agent,
+      AiPermission.unrestricted,
+      AiPermission.api,
+    ]);
+    expect(
+      controller.aiPending.map((Map<String, Object?> p) => p['question']),
+      <String>['a'],
+    );
+  });
+
   test('取消会作废还没开始的手动重刮，而不是让它们随后自己跑起来', () async {
     final _ManualRunner runner = _ManualRunner();
     final VideoSourceScrapeTaskController controller =
@@ -642,6 +682,7 @@ VideoMetadataLookup _lookup(String externalId) => VideoMetadataLookup(
 class _ManualRunner
     implements VideoSourceScrapeRunner, VideoSourceScrapeManualBinding {
   final List<String> started = <String>[];
+  final List<AiPermission> permissions = <AiPermission>[];
   final List<String?> stableKeys = <String?>[];
   final Map<String, Completer<void>> _gates = <String, Completer<void>>{};
   final Completer<void> _batchGate = Completer<void>();
@@ -701,6 +742,20 @@ class _ManualRunner
     required VideoSourceScrapeProgressCallback onProgress,
   }) async {
     started.add(workTitle);
+    final AiPermission permission = AiCallContext.permissionFor(
+      'videoIdentify',
+    );
+    permissions.add(permission);
+    if (permission == AiPermission.agent) {
+      AiCallContext.current!.pending.add(
+        AiPendingItem(
+          feature: 'videoIdentify',
+          question: workTitle,
+          input: const <String, Object?>{},
+          writeBack: const <Map<String, Object?>>[],
+        ),
+      );
+    }
     stableKeys.add(workStableKey);
     await _gates.putIfAbsent(workTitle, Completer<void>.new).future;
     cancellationToken.throwIfCancelled();

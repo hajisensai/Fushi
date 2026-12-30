@@ -6,6 +6,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_key_rotation.dart';
@@ -381,6 +382,7 @@ void main() {
     );
 
     AiChatClient clientFor(_FakeServer server) => AiChatClient(
+      feature: AiFeature.agent,
       client: server.client,
       healthStore: store,
       clock: () => now,
@@ -515,6 +517,7 @@ void main() {
       // 写退避，下一页立刻拿到空位。
       final List<DateTime> sentAt = <DateTime>[];
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: MockClient((http.Request request) async {
           sentAt.add(now);
           return http.Response('{}', 429);
@@ -582,6 +585,7 @@ void main() {
     test('两个并发请求在同一把 key 上都吃到无 Retry-After 的 429：只记一次退避', () async {
       final _HeldOnA held = heldOnA();
       final AiChatClient client = AiChatClient(
+        feature: AiFeature.agent,
         client: held.client,
         rateLimiter: fakeLimiter(),
         healthStore: store,
@@ -605,6 +609,7 @@ void main() {
         store = InMemoryAiKeyHealthStore();
         final _HeldOnA held = heldOnA();
         final AiChatClient client = AiChatClient(
+          feature: AiFeature.agent,
           client: held.client,
           rateLimiter: fakeLimiter(),
           healthStore: store,

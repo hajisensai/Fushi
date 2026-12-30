@@ -602,7 +602,10 @@ Future<Directory> defaultVideoSubtitleJobsRoot() async =>
   AiProviderConfig provider, {
   required Future<void> cancelled,
 }) {
-  final AiChatClient client = AiChatClient(cancelled: cancelled);
+  final AiChatClient client = AiChatClient(
+    feature: AiFeature.subtitleProofread,
+    cancelled: cancelled,
+  );
   return (
     completer: AiChatTextCompleter(client: client, provider: provider),
     close: client.close,

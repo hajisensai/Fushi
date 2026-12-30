@@ -947,7 +947,8 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog>
       _aiExplanation = '';
     });
     final AiChatClient client =
-        widget.aiClientFactory?.call() ?? AiChatClient();
+        widget.aiClientFactory?.call() ??
+        AiChatClient(feature: AiFeature.dictStyle);
     try {
       final AiDictStyleSuggestion suggestion = await requestAiDictStyle(
         client: client,

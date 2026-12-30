@@ -2,7 +2,8 @@
 ///
 /// 纯 Dart（只 import analyzer 的 AST），按未解析的语法树判：注释、字符串里的字样不算。
 /// 构造点三种写法：`AiChatClient(…)`（未解析树里是不写接收者的调用）、
-/// `new AiChatClient(…)`，以及 tear-off `AiChatClient.new`（工厂的默认值）。
+/// `new AiChatClient(…)`，以及 tear-off `AiChatClient.new`（工厂的默认值）。命名构造
+/// `AiChatClient.unbound` 的两种写法同样算。
 library;
 
 import 'package:analyzer/dart/analysis/utilities.dart';
@@ -13,6 +14,9 @@ import 'ast_receiver.dart';
 
 /// 被扫的类名。
 const String kAiChatClientClass = 'AiChatClient';
+
+/// 不绑定功能的命名构造（测试连接、互联主机代发）。
+const String _kUnbound = 'unbound';
 
 /// 构造参数里的取消信号名（`AiChatClient({Future<void>? cancelled})`）。
 const String kAiChatClientCancelArg = 'cancelled';
@@ -66,7 +70,12 @@ final class _Scan extends RecursiveAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.methodName.name == kAiChatClientClass && isBareCall(node)) {
+    // 未解析树里命名构造长成「类名.构造名(…)」的方法调用。
+    final bool named =
+        node.methodName.name == _kUnbound &&
+        node.target?.toSource() == kAiChatClientClass;
+    if (named ||
+        node.methodName.name == kAiChatClientClass && isBareCall(node)) {
       hits.add((node, _passesCancel(node.argumentList)));
     }
     super.visitMethodInvocation(node);
@@ -85,7 +94,7 @@ final class _Scan extends RecursiveAstVisitor<void> {
   void visitPrefixedIdentifier(PrefixedIdentifier node) {
     // 文档注释里的 `[AiChatClient.new]` 也解析成这种节点：不是构造点。
     if (node.prefix.name == kAiChatClientClass &&
-        node.identifier.name == 'new' &&
+        const <String>{'new', _kUnbound}.contains(node.identifier.name) &&
         node.thisOrAncestorOfType<Comment>() == null) {
       hits.add((node, _isCancellableFactoryDefault(node)));
     }

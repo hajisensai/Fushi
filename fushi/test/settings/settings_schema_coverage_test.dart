@@ -58,6 +58,10 @@ const String _kFloatingBallSceneButtons =
     '各场景的勾选互不影响 / 勾选了但页面此刻没提供的专属按钮跳过';
 
 const Map<String, String> kCoveredElsewhere = <String, String>{
+  // 「外部 AI 操作时」：只影响外部 AI 经命令行 / MCP 的调用，页面上看不出效果。决定怎样
+  // 拦下请求由 test/ops/ai_route_choice_routes_test.dart 与 ai_route_guard_test.dart 管，
+  // 界面读写由 test/settings/ai_agent_route_section_test.dart 管。
+  'ai/All features': 'test/ops/ai_route_choice_routes_test.dart',
   // 页眉 / 页脚分区手势（拍板台 JONk4qmF8V）：生效点是阅读器页眉 / 页脚的分区
   // 点按 / 长按，harness 设置页里没有阅读器。偏好编解码（宽松解码、不可绑动作丢弃）、
   // 分区命中（绑了的格子跑动作、没绑的落回整条栏）与「每个可绑动作在执行体里有

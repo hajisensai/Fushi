@@ -15,6 +15,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_core/fushi_core.dart' show CoalescedAsyncRunner;
 import 'package:fushi_engine/ai/ai_feature.dart';
@@ -192,9 +193,12 @@ LibraryAgentAutoReviewer? _reviewer() {
 void scheduleAutomaticLibraryCurate() {
   if (!_autoEnabled(_autoHost) && _reviewer() == null) return;
   _debounce?.cancel();
-  _debounce = Timer(
-    kLibraryCurateAutoDebounce,
-    () => unawaited(runAutomaticLibraryCurate()),
+  // 后台任务，不继承触发它的那次调用（外部 AI 导入 / 整理也会触发）。
+  _debounce = AiCallContext.detached(
+    () => Timer(
+      kLibraryCurateAutoDebounce,
+      () => unawaited(runAutomaticLibraryCurate()),
+    ),
   );
 }
 

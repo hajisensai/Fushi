@@ -812,6 +812,7 @@ void main() {
       await pumpSection(
         tester,
         clientFactory: () => AiChatClient(
+          feature: AiFeature.agent,
           client: MockClient((http.Request request) async {
             sent.add(
               (request.headers['authorization'] ?? '').replaceFirst(
@@ -1419,8 +1420,10 @@ void main() {
                 width: 640,
                 child: SingleChildScrollView(
                   child: AiProviderSettingsSection(
-                    clientFactory: () =>
-                        AiChatClient(client: MockClient(handler)),
+                    clientFactory: () => AiChatClient(
+                      feature: AiFeature.agent,
+                      client: MockClient(handler),
+                    ),
                   ),
                 ),
               ),
@@ -1536,6 +1539,7 @@ void main() {
                 child: SingleChildScrollView(
                   child: AiProviderSettingsSection(
                     clientFactory: () => AiChatClient(
+                      feature: AiFeature.agent,
                       client: MockClient((http.Request request) async {
                         return http.Response(
                           jsonEncode(<String, Object?>{
@@ -1644,6 +1648,7 @@ void main() {
                 child: SingleChildScrollView(
                   child: AiProviderSettingsSection(
                     clientFactory: () => AiChatClient(
+                      feature: AiFeature.agent,
                       client: MockClient((http.Request request) async {
                         return http.Response(
                           jsonEncode(<String, Object?>{
@@ -1736,6 +1741,7 @@ void main() {
 
     AiChatClient clientReturning(Object? body, {int status = 200}) =>
         AiChatClient(
+          feature: AiFeature.agent,
           client: MockClient((http.Request request) async {
             captured = request;
             capturedBody = request.body;

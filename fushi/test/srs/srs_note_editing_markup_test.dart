@@ -1,5 +1,6 @@
 // 笔记编辑 / 模板编辑的纯函数：富文本扩展子集（高亮）、结构化字段逐段改文字、可视化块的
 // 斜体 / 自定义颜色、字段 AI 回复的本地校验。全部不起 widget。
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -348,6 +349,7 @@ SrsNoteTypeView _noteType(List<String> fieldNames) => SrsNoteTypeView(
 );
 
 class _CapturingClient extends AiChatClient {
+  _CapturingClient() : super(feature: AiFeature.srsNoteField);
   final List<AiChatMessage> sent = <AiChatMessage>[];
 
   @override

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
@@ -1048,6 +1049,7 @@ class _TextImageRecognizer
 
 /// 大模型替身：第一个请求挂起到 [release]；每张图都读成「読み」。
 class _GatedAiClient extends AiChatClient {
+  _GatedAiClient() : super(feature: AiFeature.mangaOcr);
   final Completer<void> started = Completer<void>();
   final Completer<void> _gate = Completer<void>();
   int calls = 0;

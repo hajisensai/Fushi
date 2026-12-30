@@ -1,3 +1,5 @@
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -96,6 +98,24 @@ Map<String, Object?> mangaOcrCtlJobJson({
   'queued': queuedDirectories.length,
   if (error != null) 'error': '$error',
 };
+
+/// 大模型重读交给外部 AI 时的那一条：识别完再读文字块，拿不准的改掉写回。
+AiPendingItem mangaOcrAiPendingItem(Map<String, Object?> subject) =>
+    AiPendingItem(
+      feature: AiFeature.mangaOcr.storageKey,
+      question:
+          'Wait until the OCR job is done, then re-read the low-confidence '
+          'text blocks against the page images and write back the corrected '
+          'text.',
+      input: <String, Object?>{'subject': subject},
+      writeBack: <Map<String, Object?>>[
+        <String, Object?>{'op': 'library.ocr.blocks.get', 'args': subject},
+        <String, Object?>{
+          'op': 'library.ocr.blocks.set',
+          'args': <String, Object?>{...subject, 'blocks': '<corrected blocks>'},
+        },
+      ],
+    );
 
 class _MangaOcrHandlers {
   _MangaOcrHandlers(this._context);
@@ -234,6 +254,12 @@ class _MangaOcrHandlers {
         );
       }
       throw const CtlFailure.rejected('没有可用的 OCR 引擎，见 app 内提示');
+    }
+    if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) {
+      final String wire = LibraryCtlKey(LibraryCtlStore.book, row.bookKey).wire;
+      AiCallContext.current!.pending.add(
+        mangaOcrAiPendingItem(<String, Object?>{'key': wire}),
+      );
     }
     return <String, Object?>{
       'queued': queued,

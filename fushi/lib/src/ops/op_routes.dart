@@ -12,6 +12,7 @@ import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
 
 import 'package:fushi/src/ops/ctl_audiobook_package_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_agent_routes.dart';
+import 'package:fushi/src/ops/ctl_ai_route_routes.dart';
 import 'package:fushi/src/ops/ctl_web_routes.dart';
 import 'package:fushi/src/ops/ctl_web_search_routes.dart';
 import 'package:fushi/src/ops/ctl_url_import_routes.dart';
@@ -98,8 +99,10 @@ OpInvoker buildInProcessOpInvoker(
   Iterable<FushiOp> extra = const <FushiOp>[],
 }) {
   final List<FushiOp> inProcess = extra.toList(growable: false);
+  final OpAiRouteHost aiRoutes = aiAgentRouteHostOf(context);
   for (final FushiOp op in inProcess) {
     op.route.bindFailureTranslator(translateStorageFailure);
+    op.route.bindAiRouteHost(aiRoutes);
   }
   return OpInvoker(
     buildAppOpCatalog(context, buildDomainOpRoutes(context), extra: inProcess),
@@ -120,6 +123,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildDictionaryCtlRoutes(context),
     ..._routesOf(buildDictionaryBrowseOps(context)),
     ...buildSettingsCtlRoutes(context),
+    ..._routesOf(buildAiRouteOps(context)),
     ..._routesOf(buildProfileComboOps(context)),
     ..._routesOf(buildMusicPlaylistOps(context)),
     ...buildPageBackdropCtlRoutes(context),
@@ -155,8 +159,10 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildAiAgentCtlRoutes(context),
   ];
   kit.attach(routes);
+  final OpAiRouteHost aiRoutes = aiAgentRouteHostOf(context);
   for (final CtlRoute route in routes) {
     route.bindFailureTranslator(translateStorageFailure);
+    route.bindAiRouteHost(aiRoutes);
   }
   return routes;
 }

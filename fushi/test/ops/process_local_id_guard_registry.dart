@@ -113,6 +113,15 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // CLI 的 AI 助手会话：键是存档对话的 id（落盘的，`--resume` 用同一个）。
   'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.sessions':
       'persisted agent conversation id',
+  // 每场对话开场时定下的「AI 由谁做」：键同上。
+  'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.aiContexts':
+      'persisted agent conversation id',
+  // 每场 AI 下载会话开场时定下的「AI 由谁做」：键是会话表发的随机 id。
+  'lib/src/ops/ctl_ai_download_routes.dart#_AiDownloadCtl._aiContexts':
+      'random session id issued by HostAssistantSessions',
+  // 最近几趟库管家交给外部 AI 判断的项：键是运行记录的 id。
+  '../packages/fushi_engine/lib/media/library_curate/library_curator.dart#LibraryCurator._aiPending':
+      'persisted library curate run id',
   // 最近接过的提问 id → 它进的那场对话（认重发）：键是提问方自己取的随机串
   // （`newAgentAskId`），不是本进程发的号。
   'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.askSessions':

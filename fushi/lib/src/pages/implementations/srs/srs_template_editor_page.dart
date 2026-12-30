@@ -372,7 +372,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
         .resolveAiFeatureProvider(AiFeature.srsTemplate);
     // 没有可用提供商就一个请求都不发（BUG-2694）。
     if (provider == null) return t.ai_assist_no_provider;
-    final AiChatClient client = AiChatClient();
+    final AiChatClient client = AiChatClient(feature: AiFeature.srsTemplate);
     try {
       final AiSrsTemplateSuggestion s = await requestAiSrsTemplate(
         client: client,

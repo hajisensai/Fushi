@@ -23,6 +23,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/ai/ai_saved_prompt_picker.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
@@ -296,7 +297,8 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
       _aiExplanation = '';
     });
     final AiChatClient client =
-        widget.aiClientFactory?.call() ?? AiChatClient();
+        widget.aiClientFactory?.call() ??
+        AiChatClient(feature: AiFeature.galgameTextProcess);
     try {
       final GalTextProcessPipeline draft = _draftPipeline;
       final AiTextProcessSuggestion suggestion =

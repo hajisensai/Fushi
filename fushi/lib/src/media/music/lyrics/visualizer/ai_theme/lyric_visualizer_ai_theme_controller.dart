@@ -13,6 +13,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
@@ -148,7 +149,9 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     required String? artist,
     required String lyricsSnippet,
   }) async {
-    final AiChatClient client = AiChatClient();
+    final AiChatClient client = AiChatClient(
+      feature: AiFeature.musicVisualizerTheme,
+    );
     try {
       return await requestAiMusicVisualizerTheme(
         client: client,
@@ -252,7 +255,7 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
       if (before!.lyricsResolved || !track.lyricsResolved) return;
       // 宿主在 didUpdateWidget 里调，让出这一帧的建树再通知（同下）。
       await Future<void>.microtask(() {});
-      await _autoGenerateFor(track.uid);
+      await AiCallContext.detached(() => _autoGenerateFor(track.uid));
       return;
     }
     // 不在这里通知：宿主在 initState / didUpdateWidget 里调，同步通知会在建树中途 setState。
@@ -286,7 +289,7 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
         _status = LyricVisualizerAiThemeStatus.idle;
       }
     });
-    await _autoGenerateFor(track.uid);
+    await AiCallContext.detached(() => _autoGenerateFor(track.uid));
   }
 
   /// [uid] 那首还在播、歌词有定论、本机没有主题时自动生成一份。缓存还在读

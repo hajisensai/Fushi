@@ -195,6 +195,7 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
           'video collections / movies, two games) that no metadata source '
           'relates are sent too, to find sequels and side stories. Slow.',
       risk: OpRisk.write,
+      aiUses: const <OpAiUse>[OpAiUse.assist('mediaLinks')],
       params: const <OpParam>[_endpointParam],
       undo: opCustomUndo(
         payloadOf: (CtlCall call, Map<String, Object?> before, Object? r) =>

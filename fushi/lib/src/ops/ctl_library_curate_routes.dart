@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -61,7 +63,12 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
         p,
         aiModuleEnabled: aiModuleEnabled(),
       );
-      final bool anyAi = ai.organize || ai.videoIdentify || ai.mediaLinks;
+      // 交给外部 AI 自己做的那几步什么都不发给提供商，也就不用同意。
+      final bool anyAi =
+          ai.organize && !aiFeatureHandedToAgent(AiFeature.libraryOrganize) ||
+          ai.videoIdentify &&
+              !aiFeatureHandedToAgent(AiFeature.videoIdentify) ||
+          ai.mediaLinks && !aiFeatureHandedToAgent(AiFeature.mediaLinks);
       // 「会发送什么」的同意与 AI 整理库共用一份（发出去的口径相同：标题、作者 /
       // 品牌、年份、卷 / 集数、视频文件夹末级名，spec §9）。一个 AI 都没指派时
       // 不发请求，也就不用同意。
@@ -120,6 +127,10 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
       return <String, Object?>{
         'running': c.isRunning,
         if (current != null) 'run': libraryCurateRunJson(current),
+        if (c.aiPendingOf(current?.id ?? runs.firstOrNull?.id ?? 0)
+            case final List<Map<String, Object?>> pending
+            when pending.isNotEmpty)
+          kAiPendingKey: pending,
         if (c.currentStage != null) 'stage': c.currentStage!.wire,
         if (runs.isNotEmpty && runs.first.id != current?.id)
           'last': libraryCurateRunJson(runs.first),
@@ -162,7 +173,9 @@ List<CtlRoute> buildLibraryCurateCtlRoutesFor({
         p,
         aiModuleEnabled: aiModuleEnabled(),
       );
-      if (ai.videoIdentify && !p.libraryOrganizeConsented) {
+      if (ai.videoIdentify &&
+          !aiFeatureHandedToAgent(AiFeature.videoIdentify) &&
+          !p.libraryOrganizeConsented) {
         if (call.optBool('yes') != true) {
           throw const CtlFailure.rejected(
             '会把标题、作者或品牌、年份、卷数发给 AI 提供商（可能计费）；'

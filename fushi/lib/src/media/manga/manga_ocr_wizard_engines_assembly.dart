@@ -1,3 +1,4 @@
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -41,7 +42,11 @@ MangaOcrRemoteRunner createInterconnectMangaOcrRunner(
 ///
 /// 每次任务开跑时现读偏好（[MangaOcrWizardEngines.aiRefinerFactory]），设置里
 /// 改了档位不必重开阅读器。
+///
+/// 外部 AI 发起、用户选了由它自己重读时也回 null：只留本机识别结果，交给
+/// `library.ocr.blocks.*` 读写。
 MangaAiOcrRefiner? createMangaAiOcrRefiner(AppModel appModel) {
+  if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) return null;
   final MangaAiOcrMode mode = MangaAiOcrMode.fromStorageKey(
     appModel.prefsRepo.mangaOcrAiMode,
   );

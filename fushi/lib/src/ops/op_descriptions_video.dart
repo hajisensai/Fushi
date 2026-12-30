@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi/src/media/video/video_ocr_cli_consent.dart'
+    show videoOcrWantsAi;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeConfirmation, VideoSourceScrapeTaskController;
@@ -182,6 +184,7 @@ List<OpDescription> _describeScrapeOps(OpDescribeKit kit) => <OpDescription>[
         'Scrape a whole video source (numeric source id) or re-scrape one work '
         '(work id); overwrites scraped metadata. Progress via video.scrape.status.',
     risk: OpRisk.irreversible,
+    aiUses: const <OpAiUse>[OpAiUse.assist('videoIdentify')],
     params: const <OpParam>[
       OpParam.string(
         'target',
@@ -655,6 +658,13 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) => <OpDescription>[
     longRunning: true,
     taskIdOf: opTaskIdFromId,
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
+    aiUses: const <OpAiUse>[OpAiUse.assist('mangaOcr')],
+    ai: OpAiRuntime(
+      needed: (CtlCall call, String feature) => videoOcrWantsAi(
+        kit.context.preferences,
+        consent: call.optBool('consentLlm'),
+      ),
+    ),
     params: const <OpParam>[
       OpParam.string(
         'source',
@@ -955,6 +965,9 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
     longRunning: true,
     taskIdOf: opTaskIdFromId,
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
+    aiUses: const <OpAiUse>[
+      OpAiUse.assist('subtitleProofread', when: _generatesWithProofread),
+    ],
     params: const <OpParam>[
       _bookUidParam,
       _collectionIdParam,
@@ -1101,6 +1114,7 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
         'and save next to the video. Never overwrites an existing subtitle. '
         'Undo deletes the downloaded file.',
     risk: OpRisk.write,
+    aiUses: const <OpAiUse>[OpAiUse.assist('videoSearch')],
     params: const <OpParam>[
       OpParam.string(
         'bookUid',
@@ -1287,3 +1301,6 @@ const Set<String> _subtitleFillFields = <String>{
   'subtitleSource',
   'subtitleFiles',
 };
+
+bool _generatesWithProofread(CtlCall call) =>
+    call.optBool('proofread') != false;

@@ -26,7 +26,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi/src/pages/implementations/ai_agent_route_section.dart';
 import 'package:fushi_engine/ai/ai_key_rotation.dart';
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -325,6 +327,15 @@ class _AiProviderSettingsSectionState
           ],
         ),
         SettingsSectionFooter(t.ai_features_section_summary),
+        AiAgentRouteSection(
+          routes: readWithoutSubscribing(
+            '_onPrefsChanged 随每一次偏好变化重建本页',
+            () => appModel.prefsRepo.aiAgentRoutes,
+          ),
+          featureTitle: _featureTitle,
+          onChanged: (AiAgentRoutes routes) =>
+              unawaited(appModel.prefsRepo.setAiAgentRoutes(routes)),
+        ),
       ],
     );
   }
@@ -1833,7 +1844,7 @@ class _AiProviderSettingsSectionState
     // `test/tools/outbound_http_discipline_guard_test.dart` 判红。
     final AiChatClient client =
         widget.clientFactory?.call() ??
-        AiChatClient(relayTransport: widget.relayTransport);
+        AiChatClient.unbound(relayTransport: widget.relayTransport);
     _ProbeState result;
     List<AiUpstreamModel>? models;
     try {

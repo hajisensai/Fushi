@@ -115,6 +115,22 @@ List<CtlRoute> buildTtsCtlRoutesFor(TtsCtlDeps deps) {
   ];
 }
 
+/// 标注这一卷至少要发几次请求：每页一次（点名的页，或还没标过的页）。
+Future<int?> estimateMangaAnnotateRequests(
+  TtsCtlDeps deps,
+  CtlCall call,
+) async {
+  final Object? raw = call.body['pages'];
+  if (raw is List && raw.isNotEmpty) return raw.length;
+  final MangaAudioVolume volume = await loadTtsMangaVolume(
+    deps,
+    await ttsMangaBookKey(deps, call.params['key'] ?? ''),
+  );
+  final int left =
+      volume.payload.images.length - volume.script.annotatedPages.length;
+  return left > 0 ? left : volume.payload.images.length;
+}
+
 class _TtsHandlers {
   _TtsHandlers(this._deps);
 

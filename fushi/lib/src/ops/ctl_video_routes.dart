@@ -503,6 +503,8 @@ class _VideoCtl {
           ? null
           : ctlVideoProgressJson(controller.progress),
       'queuedManual': controller?.queuedManualRequestCount ?? 0,
+      if (controller != null && controller.aiPending.isNotEmpty)
+        kAiPendingKey: controller.aiPending,
       'pendingConfirmation': confirmation == null
           ? null
           : <String, Object?>{

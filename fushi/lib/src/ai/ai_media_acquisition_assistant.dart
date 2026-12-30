@@ -249,7 +249,8 @@ AiMediaAcquisitionAi createPreferencesAiMediaAcquisitionAi(
   ) async {
     final AiProviderConfig? provider = resolveMediaAcquireAiProvider(prefsRepo);
     if (provider == null) return null;
-    final AiChatClient client = clientFactory?.call() ?? AiChatClient();
+    final AiChatClient client =
+        clientFactory?.call() ?? AiChatClient(feature: AiFeature.acquire);
     try {
       return await run(client, provider);
     } catch (error, stack) {

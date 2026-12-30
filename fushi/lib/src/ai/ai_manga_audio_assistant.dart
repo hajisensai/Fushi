@@ -447,7 +447,10 @@ class MangaAudioAnnotateSession {
     // 取消即关客户端：在途的那页请求立刻放弃，不等模型写完（时限按输出上限算，
     // 8192 token 约十五分钟）。
     final SettingMap settings = await SettingMap.load();
-    final AiChatClient client = AiChatClient(cancelled: cancelled);
+    final AiChatClient client = AiChatClient(
+      feature: AiFeature.mangaAudio,
+      cancelled: cancelled,
+    );
     final MangaAnnotateRunner runner = _runner(
       provider,
       client,
@@ -628,7 +631,9 @@ Future<MangaNameReadingResult> findMangaNameReadings(
   final SettingMap settings = await SettingMap.load();
   final List<CastTextSubstitution> table = settings.maskingTable(substitutions);
   final WebSearchConfig? searchConfig = appModel.prefsRepo.aiWebSearch;
-  final AiChatClient? client = provider == null ? null : AiChatClient();
+  final AiChatClient? client = provider == null
+      ? null
+      : AiChatClient(feature: AiFeature.mangaAudio);
   final WebSearchClient? searcher = provider == null || searchConfig == null
       ? null
       : WebSearchClient(config: searchConfig);

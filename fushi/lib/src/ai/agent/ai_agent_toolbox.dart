@@ -96,6 +96,7 @@ class AiAgentToolbox
     this.promptNotes = kAiAgentOpPromptNotes,
     List<AiAgentAppSkill>? skills,
     Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
+    this.origin = CtlCallOrigin.assistant,
   }) : _clock = clock ?? DateTime.now,
        _skills = skills ?? buildAiAgentSkills(),
        tasks = OpTaskWatcher(
@@ -121,6 +122,10 @@ class AiAgentToolbox
   void dispose() => tasks.dispose();
 
   final OpInvoker invoker;
+
+  /// 这个工具箱替谁调用：app 内 AI 助手（缺省）、外部 AI（MCP）、app 自己的后台编排
+  /// （库管家）。决定「用 API 还是外部 AI 自己做」要不要问（[CtlCallOrigin]）。
+  final CtlCallOrigin origin;
   final FushiDatabase database;
   final List<String> resident;
   final DateTime Function() _clock;
@@ -207,14 +212,22 @@ class AiAgentToolbox
         invocation.name,
         invocation.arguments,
         caller: OpCaller.model,
+        origin: origin,
         grantedGates: gates,
         captureUndo: op.undo != null,
       );
     } on CtlFailure catch (failure) {
-      if (spec.risk != OpRisk.read) {
+      // 还没决定由谁做、或交给了外部 AI：处理器没跑，不算一次试过的写操作。
+      if (spec.risk != OpRisk.read &&
+          failure.code != kAiRouteRequiredCode &&
+          failure.code != kAiRouteAgentCode) {
         await _record(invocation, spec, resultCode: failure.code);
       }
-      return AgentToolResult.error(failure.code, failure.message);
+      return AgentToolResult.error(
+        failure.code,
+        failure.message,
+        failure.details,
+      );
     } on Object catch (error) {
       if (spec.risk != OpRisk.read) {
         await _record(invocation, spec, resultCode: 'internal');
@@ -338,7 +351,8 @@ AgentToolSpec agentToolSpecOf(FushiOp op) {
   return AgentToolSpec(
     name: spec.id,
     description: spec.summary,
-    parameters: spec.modelSchema(),
+    // 内置助手说话就是在用 API，不问「由谁做」，那两个参数不给它看。
+    parameters: spec.modelSchema(aiRoute: false),
     risk: AgentToolRisk.fromName(spec.risk.name),
     confirm: spec.confirm,
     undoable: spec.undoable,

@@ -59,6 +59,7 @@ class _FakeAi {
   final List<String> prompts = <String>[];
 
   AiChatClient create() => AiChatClient(
+    feature: AiFeature.libraryOrganize,
     client: MockClient((http.Request request) async {
       final Map<String, Object?> body =
           jsonDecode(request.body) as Map<String, Object?>;
@@ -476,6 +477,7 @@ void main() {
         nameLanguage: 'ja',
         videoTagPrefix: '系列:',
         clientFactory: () => AiChatClient(
+          feature: AiFeature.libraryOrganize,
           client: MockClient(
             (http.Request request) async => http.Response('denied', 401),
           ),

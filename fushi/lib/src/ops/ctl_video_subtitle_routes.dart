@@ -1,3 +1,5 @@
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
@@ -134,7 +136,11 @@ class CtlVideoSubtitleHandlers {
       throw const CtlFailure.unsupported('本平台构建没有设备端语音转录');
     }
     final AppVideoSubtitleTarget target = await _target(call);
-    final bool proofread = call.optBool('proofread') ?? true;
+    final bool wantsProofread = call.optBool('proofread') ?? true;
+    // 用户选了由外部 AI 自己校对：照出不带校对的转录稿，逐句怎么改交给它。
+    final bool agentProofreads =
+        wantsProofread && aiFeatureHandedToAgent(AiFeature.subtitleProofread);
+    final bool proofread = wantsProofread && !agentProofreads;
     final VideoSubtitleLanguage language = _language(call);
     final AppVideoSubtitleService svc = service();
     // 画面参考：`frames` 缺省取「参考画面」偏好。只在提供商能收图时才谈得上；用户
@@ -220,6 +226,9 @@ class CtlVideoSubtitleHandlers {
           const CtlFailure.conflict('这部作品的专名表正在重新生成，完成后再开校对任务'),
       };
     }
+    if (agentProofreads) {
+      AiCallContext.current!.pending.add(_proofreadPending(call, target));
+    }
     if (call.optBool('wait') == true) {
       await job.done;
       if (job.status != AppVideoSubtitleJobStatus.succeeded) {
@@ -238,6 +247,37 @@ class CtlVideoSubtitleHandlers {
       if (proofread) 'frames': frames,
       if (target.missingScrapedData) 'scrapeHint': true,
     };
+  }
+
+  /// 校对交给外部 AI 时的那一条：等转录稿出来再逐句读、改、写回。
+  AiPendingItem _proofreadPending(CtlCall call, AppVideoSubtitleTarget target) {
+    final Map<String, Object?> subject = <String, Object?>{
+      for (final String key in const <String>[
+        'bookUid',
+        'collectionId',
+        'language',
+      ])
+        key: ?call.body[key],
+    };
+    return AiPendingItem(
+      feature: AiFeature.subtitleProofread.storageKey,
+      question:
+          'Wait for this job to finish, then proofread the transcript line by '
+          'line: fix misheard words and names, keep the timing.',
+      input: <String, Object?>{
+        'subject': <String, Object?>{...subject, 'title': target.title},
+        'episodes': <String>[
+          for (final AppVideoSubtitleEpisode e in target.episodes)
+            if (e.bookUid case final String uid) uid,
+        ],
+      },
+      writeBack: <Map<String, Object?>>[
+        for (final String op in aiFeatureAgentPathOf(
+          AiFeature.subtitleProofread,
+        ).ops)
+          <String, Object?>{'op': op, 'args': subject},
+      ],
+    );
   }
 
   /// `language`（`ja` / `zh`，缺省日语）：生成任务的识别语言，也选专名表——日语与

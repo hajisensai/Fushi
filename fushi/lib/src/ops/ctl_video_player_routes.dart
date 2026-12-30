@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_anki/fushi_anki.dart' show BaseAnkiRepository;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show WebMineQueueRow;
@@ -262,6 +264,25 @@ class _VideoPlayerCtl {
         consentUpload: call.optBool('consentUpload') ?? false,
       ),
     );
+    if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) {
+      final Map<String, Object?> subject = <String, Object?>{
+        'jobId': job.id.toString(),
+        'source': source,
+      };
+      AiCallContext.current!.pending.add(
+        AiPendingItem(
+          feature: AiFeature.mangaOcr.storageKey,
+          question:
+              'Wait for this job to finish, then re-read the recognized '
+              'subtitle lines and fix misread characters.',
+          input: <String, Object?>{'subject': subject},
+          writeBack: const <Map<String, Object?>>[
+            <String, Object?>{'op': 'video.subtitle.transcript.get'},
+            <String, Object?>{'op': 'video.subtitle.transcript.set'},
+          ],
+        ),
+      );
+    }
     return _jobResponse(call, job);
   }
 
