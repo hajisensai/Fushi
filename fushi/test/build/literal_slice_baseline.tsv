@@ -453,7 +453,6 @@ test/pages/video_fullscreen_episode_guard_static_test.dart	1
 test/pages/video_fullscreen_gamepad_wiring_static_test.dart	1
 test/pages/video_fullscreen_switch_flatten_guard_test.dart	3
 test/pages/video_graphic_subtitle_guard_test.dart	5
-test/pages/video_graphic_subtitle_ocr_cancel_on_switch_guard_test.dart	1
 test/pages/video_horizontal_seek_test.dart	1
 test/pages/video_immersion_button_hover_guard_test.dart	2
 test/pages/video_immersive_cursor_hide_guard_test.dart	5
