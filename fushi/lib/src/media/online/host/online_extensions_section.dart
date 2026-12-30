@@ -427,6 +427,7 @@ class _OnlineExtensionsSectionState<C, I>
       icon: FushiIcons.delete,
       confirmLabel: t.dialog_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     try {

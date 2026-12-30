@@ -417,6 +417,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
           cancelLabel: t.cancel,
           icon: FushiIcons.delete,
           destructive: true,
+          nearTrigger: true,
         );
         if (!ok) return;
         // 可视化模板的块与字段删除在同一次写入里落库：删不掉时模板也不动。
@@ -673,6 +674,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
           cancelLabel: t.cancel,
           icon: FushiIcons.delete,
           destructive: true,
+          nearTrigger: true,
         );
         if (!ok) return;
         _run(

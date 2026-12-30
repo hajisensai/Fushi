@@ -42,6 +42,7 @@ const Map<String, String> _stateBoundRepeatFiles = <String, String>{
   'lib/src/pages/implementations/music/music_lyrics_page.dart': '唱片旋转：音乐在播',
   'lib/src/pages/implementations/shortcut_settings/shortcut_browser.part.dart':
       '录制脉冲：正在录快捷键',
+  'lib/src/utils/components/fushi_busy_swap.dart': '按钮里的转圈：按钮在忙（换回内容即卸载）',
   'lib/src/utils/components/fushi_expressive_progress.dart': '进度指示器：不定态或进度在变',
   'lib/src/utils/components/fushi_m3e_feedback.dart': '骨架屏扫光：有限圈数',
 };

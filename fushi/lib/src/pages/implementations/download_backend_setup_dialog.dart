@@ -13,7 +13,6 @@ import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -357,13 +356,8 @@ class _DownloadBackendSetupDialogState
                   onPressed: _probing || _urlCtrl.text.trim().isEmpty
                       ? null
                       : _probeConnection,
-                  icon: _probing
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: FushiCircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const FushiIcon(Icons.network_check, size: 18),
+                  busy: _probing,
+                  icon: const FushiIcon(Icons.network_check, size: 18),
                   label: Text(t.download_test_connection),
                 ),
               ),

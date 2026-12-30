@@ -1520,6 +1520,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
             cancelLabel: t.cancel,
             icon: FushiIcons.delete,
             destructive: true,
+            nearTrigger: true,
           ),
         );
         if (!ok || !mounted) return;

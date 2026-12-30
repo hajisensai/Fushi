@@ -186,6 +186,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
       icon: FushiIcons.delete,
       confirmLabel: confirmLabel ?? t.dialog_delete,
       destructive: true,
+      nearTrigger: true,
     );
     return ok && mounted;
   }

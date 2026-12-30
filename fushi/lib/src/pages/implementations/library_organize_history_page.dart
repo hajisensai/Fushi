@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi/src/utils/components/fushi_undo_snack_bar.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_apply.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart'
@@ -497,14 +498,11 @@ class _LibraryOrganizeHistoryPageState
     } else if (state == OrganizeProposalState.accepted) {
       // 同意后给「撤销」：成员放回原位 / 拆回合并 / 改回原名，建议回到待确认。
       messenger?.showSnackBar(
-        FushiSnackBar(
+        FushiUndoSnackBar(
           key: ValueKey<String>('library_organize_proposal_applied_${p.id}'),
-          content: Text(t.library_organize_proposal_applied),
-          persist: false,
-          action: SnackBarAction(
-            label: t.library_organize_undo,
-            onPressed: () => unawaited(_undoProposal(p.id)),
-          ),
+          message: t.library_organize_proposal_applied,
+          undoLabel: t.library_organize_undo,
+          onUndo: () => unawaited(_undoProposal(p.id)),
         ),
       );
     }

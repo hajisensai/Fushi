@@ -11,6 +11,7 @@ import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
     show ReaderStatNumber;
 import 'package:fushi/src/reader/reader_statistics_sheet.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';
+import 'package:fushi/src/utils/components/fushi_counter_text.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -554,25 +555,15 @@ void main() {
       WidgetTester tester,
     ) async {
       await pumpSheet(tester);
-      double pctFontSize(String key) {
-        final RichText text = tester.widget<RichText>(
-          find
-              .descendant(
-                of: find.byKey(ValueKey<String>(key)),
-                matching: find.byType(RichText),
-              )
-              .first,
-        );
-        double? size;
-        text.text.visitChildren((InlineSpan span) {
-          if (span is TextSpan && (span.text ?? '').endsWith('%')) {
-            size = span.style?.fontSize;
-            return false;
-          }
-          return true;
-        });
-        return size!;
-      }
+      double pctFontSize(String key) => tester
+          .widget<FushiCounterText>(
+            find.descendant(
+              of: find.byKey(ValueKey<String>(key)),
+              matching: find.byType(FushiCounterText),
+            ),
+          )
+          .style!
+          .fontSize!;
 
       expect(
         pctFontSize('fushi_reader_stats_chapter_pct'),

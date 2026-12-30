@@ -1333,6 +1333,77 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         ),
       );
 
+  /// 一批曲目累计的收听（详情页「收听记录」）：总时长、播放次数、听完次数、最近一次开始的
+  /// 时刻。没真放出声的事件（刚点开就切走，`listened_ms` = 0）不算一次播放。
+  Future<({int listenedMs, int plays, int completed, int? lastStartedAt})>
+  musicListeningTotals(Iterable<String> trackUids) async {
+    final Expression<int> listened = musicPlayEvents.listenedMs.sum();
+    final Expression<int> plays = musicPlayEvents.id.count();
+    final Expression<int> completed = musicPlayEvents.id.count(
+      filter: musicPlayEvents.completed,
+    );
+    final Expression<int> last = musicPlayEvents.startedAt.max();
+    final TypedResult row =
+        await (selectOnly(musicPlayEvents)
+              ..addColumns(<Expression<Object>>[
+                listened,
+                plays,
+                completed,
+                last,
+              ])
+              ..where(
+                musicPlayEvents.trackUid.isInKeys(trackUids) &
+                    musicPlayEvents.listenedMs.isBiggerThanValue(0),
+              ))
+            .getSingle();
+    return (
+      listenedMs: row.read(listened) ?? 0,
+      plays: row.read(plays) ?? 0,
+      completed: row.read(completed) ?? 0,
+      lastStartedAt: row.read(last),
+    );
+  }
+
+  /// [sinceMs] 起这批曲目每次播放的开始时刻与收听时长（按统计日分桶由调用方做，日界在
+  /// 统计历法里）。
+  Future<List<({int startedAt, int listenedMs})>> listMusicListeningSince(
+    Iterable<String> trackUids, {
+    required int sinceMs,
+  }) async => <({int startedAt, int listenedMs})>[
+    for (final TypedResult r
+        in await (selectOnly(musicPlayEvents)
+              ..addColumns(<Expression<Object>>[
+                musicPlayEvents.startedAt,
+                musicPlayEvents.listenedMs,
+              ])
+              ..where(
+                musicPlayEvents.trackUid.isInKeys(trackUids) &
+                    musicPlayEvents.startedAt.isBiggerOrEqualValue(sinceMs) &
+                    musicPlayEvents.listenedMs.isBiggerThanValue(0),
+              ))
+            .get())
+      (
+        startedAt: r.read(musicPlayEvents.startedAt)!,
+        listenedMs: r.read(musicPlayEvents.listenedMs)!,
+      ),
+  ];
+
+  /// [trackUids] 里已经有歌词的曲目；[noneFormat] 是「查过、没有」的负缓存行，不算。
+  Future<Set<String>> musicTracksWithLyrics(
+    Iterable<String> trackUids, {
+    required String noneFormat,
+  }) async => <String>{
+    for (final TypedResult r
+        in await (selectOnly(musicLyrics, distinct: true)
+              ..addColumns(<Expression<Object>>[musicLyrics.trackUid])
+              ..where(
+                musicLyrics.trackUid.isInKeys(trackUids) &
+                    musicLyrics.format.equals(noneFormat).not(),
+              ))
+            .get())
+      r.read(musicLyrics.trackUid)!,
+  };
+
   /// 一首曲目的断点（v146）；没有为 null。
   Future<MusicResumePointRow?> getMusicResumePoint(String trackUid) =>
       (select(musicResumePoints)

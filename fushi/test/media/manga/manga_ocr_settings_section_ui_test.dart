@@ -1141,7 +1141,9 @@ void main() {
       tester,
       find.widgetWithText(OutlinedButton, t.manga_ocr_delete).first,
     );
-    await tester.tap(find.widgetWithText(FilledButton, t.manga_ocr_delete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     await tester.pumpAndSettle();
     expect(service.deleteCalls, 1);
   });

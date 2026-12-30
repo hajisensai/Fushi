@@ -13,6 +13,7 @@
 | [release-notes/](release-notes/) | 正式版更新说明 | 发布时定稿 |
 | [anki-placeholders.md](anki-placeholders.md) | 卡片字段占位符里需要解释格式的几个（目前是 `{subtitle-timings}`） | 现行 |
 | [user-guide.md](user-guide.md) 及各语言版、[readme/](readme/) | 给用户看的说明与各语言 README | 现行 |
+| [ai/](ai/README.md) | 给 AI 代理照着执行的操作流程：有声书、有声漫画、字幕 | 现行，命令由测试对照命令表 |
 | [mcp-external-ai.md](mcp-external-ai.md)、[android-external-lookup.md](android-external-lookup.md)、[tts-custom-http.md](tts-custom-http.md)、[srs-donation-data-format.md](srs-donation-data-format.md) | 对外接口与数据格式 | 现行 |
 
 ## 新文档放哪

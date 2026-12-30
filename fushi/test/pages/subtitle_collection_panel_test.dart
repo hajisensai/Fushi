@@ -26,6 +26,8 @@ import 'package:fushi/src/media/video/subtitle/subtitle_version_groups.dart'
 import 'package:fushi/src/pages/implementations/subtitle_collection_panel.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial, FushiGlassTheme;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiFilledButton;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -582,10 +584,8 @@ void main() {
     await tester.pump();
     expect(find.text(t.video_subtitle_batch_stopping), findsOneWidget);
     expect(
-      tester
-          .widget<FilledButton>(glassUnwrap<FilledButton>(stopButton))
-          .onPressed,
-      isNull,
+      tester.widget<FushiFilledButton>(stopButton).busy,
+      isTrue,
       reason: '停止中不能重复点',
     );
 
