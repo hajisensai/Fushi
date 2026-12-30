@@ -3,6 +3,8 @@
 // tests-for-changes: fushi/lib/src/pages/implementations/kavita/**
 // tests-for-changes: packages/fushi_engine/lib/media/kavita/**
 
+import 'package:analyzer/dart/ast/ast.dart' show FunctionDeclaration;
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -94,13 +96,13 @@ void main() {
       final String compliance = File(
         'lib/src/models/store_compliance.dart',
       ).readAsStringSync();
-      final int judgment = compliance.indexOf(
-        'bool userConfiguredServersAvailableOn(',
-      );
-      expect(judgment, greaterThan(0));
-      final int docStart = compliance.lastIndexOf('\n\n', judgment);
+      final FunctionDeclaration judgment =
+          DartSource(compliance).declaration('userConfiguredServersAvailableOn')
+              as FunctionDeclaration;
       expect(
-        compliance.substring(docStart, judgment),
+        judgment.documentationComment!.tokens
+            .map((token) => token.lexeme)
+            .join('\n'),
         contains('Kavita'),
         reason: 'Kavita 归在用户自配服务器判据下，而不是任何受限能力。',
       );

@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -131,9 +132,7 @@ void main() {
         isTrue,
         reason: 'must remove listener (no leak)',
       );
-      final int fn = forkSrc.indexOf('void _restartHideTimer()');
-      final int end = forkSrc.indexOf('\n  }', fn);
-      final String body = forkSrc.substring(fn, end);
+      final String body = DartSource(forkSrc).bodyCode('_restartHideTimer');
       expect(
         body.contains('!visible'),
         isTrue,
@@ -186,14 +185,9 @@ void main() {
       });
 
       test('_pokeControlsVisible mobile branch pokes signal', () {
-        final int fn = visibilitySrc.indexOf('void _pokeControlsVisible()');
-        expect(
-          fn,
-          greaterThanOrEqualTo(0),
-          reason: 'cannot find _pokeControlsVisible',
-        );
-        final int end = visibilitySrc.indexOf('\n  }', fn);
-        final String body = visibilitySrc.substring(fn, end);
+        final String body = DartSource(
+          visibilitySrc,
+        ).bodyCode('_pokeControlsVisible');
         expect(
           body.contains('_restartHideTimerSignal.poke()'),
           isTrue,
@@ -211,16 +205,9 @@ void main() {
       test(
         '_mobileControlsTheme passes restartHideTimerSignal into fork theme',
         () {
-          final int fn = themeSrc.indexOf(
-            'MaterialVideoControlsThemeData _mobileControlsTheme(',
-          );
-          expect(
-            fn,
-            greaterThanOrEqualTo(0),
-            reason: 'cannot find _mobileControlsTheme',
-          );
-          final int end = themeSrc.indexOf('\n  }', fn);
-          final String body = themeSrc.substring(fn, end);
+          final String body = DartSource(
+            themeSrc,
+          ).bodyCode('_mobileControlsTheme');
           expect(
             body.contains('restartHideTimerSignal: _restartHideTimerSignal'),
             isTrue,

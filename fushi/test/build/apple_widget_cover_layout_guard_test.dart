@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-4124：iOS 灵动岛 / 主屏小组件的封面与布局不变式。
 ///
@@ -47,9 +48,14 @@ void main() {
   });
 
   test('expanded Dynamic Island bottom region uses the compact variants', () {
-    final int bottom = live.indexOf('DynamicIslandExpandedRegion(.bottom)');
-    final int end = live.indexOf('compactLeading:', bottom);
-    final String region = live.substring(bottom, end);
+    final String activity = methodBody(
+      live,
+      'struct FushiPlaybackLiveActivity: Widget',
+    );
+    final String region = methodBody(
+      activity,
+      'DynamicIslandExpandedRegion(.bottom)',
+    );
     expect(region, contains('compact: true'));
     expect(
       region,

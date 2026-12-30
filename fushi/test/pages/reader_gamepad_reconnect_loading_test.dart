@@ -1,3 +1,5 @@
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -36,10 +38,9 @@ void main() {
     ).readAsStringSync();
 
     String didChangeMetricsBody() {
-      final int start = readerSrc.indexOf('void didChangeMetrics()');
-      expect(start, isNonNegative, reason: '找不到 didChangeMetrics');
-      final int end = readerSrc.indexOf('void didChangeAppLifecycleState');
-      return readerSrc.substring(start, end > start ? end : readerSrc.length);
+      return DartSource(
+        readerSrc,
+      ).bodyCode('didChangeMetrics', owner: '_ReaderFushiPageState');
     }
 
     test(
@@ -68,12 +69,10 @@ void main() {
           'lib/src/pages/implementations/reader_fushi/controllers/'
           'reader_viewport_controller.dart',
         ).readAsStringSync();
-        final int arm = viewportSrc.indexOf('void armResizeDebounce() {');
-        expect(arm, isNonNegative);
         expect(
-          viewportSrc
-              .substring(arm, (arm + 300).clamp(0, viewportSrc.length))
-              .contains('milliseconds: 50'),
+          DartSource(
+            viewportSrc,
+          ).bodyCode('armResizeDebounce').contains('milliseconds: 50'),
           isTrue,
           reason: '去抖窗口必须是 ~50ms（与 noteLayoutConstraints 共用）',
         );
@@ -105,16 +104,9 @@ void main() {
           isTrue,
           reason: 'MainActivity 必须 override onConfigurationChanged 重应用焦点框抑制',
         );
-        final int resumeStart = mainActivitySrc.indexOf(
+        final String resumeBody = methodBody(
+          mainActivitySrc,
           'protected void onResume()',
-        );
-        expect(resumeStart, isNonNegative, reason: '找不到 onResume');
-        final int resumeEnd = mainActivitySrc.indexOf(
-          'private void resumePendingInstall',
-        );
-        final String resumeBody = mainActivitySrc.substring(
-          resumeStart,
-          resumeEnd > resumeStart ? resumeEnd : mainActivitySrc.length,
         );
         expect(
           resumeBody.contains('disableSystemFocusHighlight()'),

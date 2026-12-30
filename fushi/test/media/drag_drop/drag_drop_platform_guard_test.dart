@@ -1,5 +1,6 @@
 // tests-for-changes: fushi/lib/**
 
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -122,19 +123,9 @@ void main() {
     ).readAsStringSync();
     final String shelf = readReaderHistorySource();
 
-    String functionBody(String source, String start, String end) {
-      final int startIndex = source.indexOf(start);
-      expect(startIndex, greaterThanOrEqualTo(0), reason: 'missing $start');
-      final int endIndex = source.indexOf(end, startIndex + start.length);
-      expect(endIndex, greaterThan(startIndex), reason: 'missing $end');
-      return source.substring(startIndex, endIndex);
-    }
-
-    final String videoDrop = functionBody(
+    final String videoDrop = DartSource(
       video,
-      'Future<void> _handleVideoDrop(',
-      'Future<void> _openVideoImportPrefilled(',
-    );
+    ).declarationCode('_handleVideoDrop');
     expect(videoDrop.contains('Offset globalPosition'), isTrue);
     // BUG-3756：拖进来的常是网络盘上的文件 / 蓝光盘目录，同步 stat 冷目录要数秒、
     // 冻结 UI isolate。目录判定与盘根探测先 async 做完再交给纯函数分类器。
@@ -163,12 +154,11 @@ void main() {
     // 同步解包留在 drop 栈上会把 UI 线程卡死（见 image_archive_probe.dart）。
     // 分发本体在 routeReaderShelfDrop（与书 / 漫画导入视图共用，IM2），书架只把
     // 书卡登记表的命中测试交进去。
-    final String shelfDrop = functionBody(
-      shelf,
-      'Future<void> _handleShelfDrop(',
-      'routeReaderShelfDrop(',
-    );
+    final String shelfDrop = DartSource.files(
+      readerHistoryFiles(),
+    ).declarationCode('_handleShelfDrop');
     expect(shelfDrop.contains('Offset globalPosition'), isTrue);
+    expect(shelfDrop, contains('routeReaderShelfDrop('));
     expect(
       shelf.contains('hitTestCard: _cardDropRegistry.hitTest,'),
       isTrue,
@@ -177,11 +167,9 @@ void main() {
     final String router = File(
       'lib/src/media/drag_drop/reader_shelf_drop_router.dart',
     ).readAsStringSync();
-    final String routerBody = functionBody(
+    final String routerBody = DartSource(
       router,
-      'Future<void> routeReaderShelfDrop({',
-      'class _ReaderShelfDropActions',
-    );
+    ).declarationCode('routeReaderShelfDrop');
     expect(routerBody.contains('hitTestCard?.call(globalPosition)'), isTrue);
     expect(routerBody.contains('probeDroppedImageArchives('), isTrue);
     expect(

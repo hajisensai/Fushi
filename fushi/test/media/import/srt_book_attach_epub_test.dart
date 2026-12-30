@@ -1,3 +1,4 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -122,15 +123,13 @@ void main() {
   });
 
   test('shelf entry prefills BookImportDialog and requires a book', () {
-    final String history = readReaderHistorySource();
-    final int start = history.indexOf('Future<void> _attachEpubToSrtBook(');
-    expect(start, isNonNegative);
-    final int next = history.indexOf('\n  Future<', start + 10);
-    final String body = history.substring(start, next < 0 ? null : next);
+    final String body = DartSource.files(
+      readerHistoryFiles(),
+    ).bodyCode('_attachEpubToSrtBook');
     expect(body, contains('resolveSrtBookEpubAttachPrefill('));
     expect(body, contains('BookImportDialog('));
     expect(body, contains('requireBook: true'));
     expect(body, contains('initialSubtitlePath: prefill.subtitlePath'));
-    expect(history, contains('srtBookCanAttachEpub(book)'));
+    expect(readReaderHistorySource(), contains('srtBookCanAttachEpub(book)'));
   });
 }

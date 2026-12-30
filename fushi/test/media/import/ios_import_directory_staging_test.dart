@@ -8,6 +8,7 @@
 /// 完全不碰这条 channel。Swift 半边本机编不了，只能用源码守卫钉住接线。
 library;
 
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -240,11 +241,7 @@ void main() {
       final String src = maskComments(
         File('lib/src/media/manga/manga_import_dialog.dart').readAsStringSync(),
       );
-      final int start = src.indexOf('Future<void> _pickFolder()');
-      expect(start, isNonNegative);
-      final int end = src.indexOf('void _clearSelection()', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = DartSource(src).bodyCode('_pickFolder');
       expect(body, contains('pickImportDirectory('));
       expect(body, isNot(contains('pickRealDirectoryPath(')));
       expect(body, contains('on DirectoryImportCopyException'));

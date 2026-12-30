@@ -1,16 +1,13 @@
 import 'dart:io';
 
-import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
-import '../../../helpers/dart_decl_ast.dart';
 
 String _navigationBranch(String source) {
-  final DartSource page = DartSource(source);
-  final IfStatement navigation = nodesOf<IfStatement>(page.unit).singleWhere(
-    (IfStatement branch) =>
-        branch.expression.toSource() == 'navigation != null',
-  );
-  return page.code(navigation.thenStatement);
+  final int branchStart = source.indexOf('if (navigation != null)');
+  if (branchStart < 0) return '';
+  final int branchEnd = source.indexOf('return FushiPageHeader(', branchStart);
+  if (branchEnd <= branchStart) return '';
+  return source.substring(branchStart, branchEnd);
 }
 
 bool _preservesSelectedSeriesIdentity(String branch) {

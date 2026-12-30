@@ -1,25 +1,20 @@
+import 'package:analyzer/dart/ast/ast.dart' show IfElement;
+import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 void main() {
   test('lyrics mode transition does not draw a full-screen scrim', () {
-    final String source = readReaderPageSource();
-    final String buildSource = _functionSource(
-      source,
-      '  Widget build(BuildContext context)',
-      '  Widget _buildBody()',
-    );
-    final String contentReadyOverlay = _sectionSource(
-      buildSource,
-      '                if (!_readerContentReady ||',
-      '                if (_readerContentReady)',
-    );
-    final String toggleSource = _functionSource(
-      source,
-      '  Future<void> _toggleLyricsMode() async',
-      '  Future<void> _loadLyricsPage() async',
-    );
-
+    final DartSource reader = DartSource.files(readerFushiPageFiles());
+    final IfElement overlay =
+        nodesOf<IfElement>(
+          reader.body('build', owner: '_ReaderFushiPageState'),
+        ).singleWhere(
+          (IfElement node) =>
+              node.expression.toSource().startsWith('!_readerContentReady ||'),
+        );
+    final String contentReadyOverlay = reader.code(overlay);
+    final String toggleSource = reader.bodyCode('_toggleLyricsMode');
     expect(contentReadyOverlay, isNot(contains('AnimatedOpacity(')));
     expect(contentReadyOverlay, isNot(contains('_lyrics.transitioning')));
     expect(toggleSource, isNot(contains('Duration(milliseconds: 200)')));
@@ -31,10 +26,8 @@ void main() {
     // 允许的形状只有一种：无跨章快照时**先**返回纯背景色，淡出只出现在这个早退之后。
     // 歌词模式切换 / 换字号重排走的正是「无快照」分支，因此仍是瞬时纯色遮罩、
     // 不会出现整屏淡入淡出。
-    final String transitionOverlay = _functionSource(
-      source,
-      '  Widget _buildChapterTransitionOverlay(Color backgroundColor)',
-      '  String _computeStyleTag()',
+    final String transitionOverlay = reader.bodyCode(
+      '_buildChapterTransitionOverlay',
     );
     final int plainBackgroundEarlyReturn = transitionOverlay.indexOf(
       'if (snapshot == null) return ColoredBox(',
@@ -51,20 +44,4 @@ void main() {
       reason: '淡出只能出现在「有跨章快照」的早退之后',
     );
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
-}
-
-String _sectionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

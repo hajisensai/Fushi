@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -29,10 +30,9 @@ void main() {
   });
 
   test('didChangeAppLifecycleState 的 resumed 分支调回收 helper', () {
-    final int lifecycle = src.indexOf('void didChangeAppLifecycleState(');
-    expect(lifecycle, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('\n  }', lifecycle);
-    final String body = src.substring(lifecycle, end);
+    final String body = DartSource(
+      src,
+    ).bodyCode('didChangeAppLifecycleState', owner: '_ReaderFushiPageState');
     expect(
       body,
       contains('AppLifecycleState.resumed'),
@@ -52,12 +52,7 @@ void main() {
   });
 
   test('回收判据含完整门控（光标 / 歌词 / 弹窗 + 路由 isCurrent）', () {
-    final int start = src.indexOf(
-      'bool _canOwnReaderFocus(FocusReclaimCause cause)',
-    );
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('\n  }', start);
-    final String body = src.substring(start, end);
+    final String body = DartSource(src).bodyCode('_canOwnReaderFocus');
     expect(
       body.contains('_caretActive') || body.contains('_caretSurface'),
       isTrue,

@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -13,11 +14,9 @@ void main() {
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
   test('快捷设置字号回调整份重推样式，不再手拼 updateStyle', () {
-    final int at = src.indexOf('onFloatingLyricFontSizeChanged:');
-    expect(at, greaterThan(0));
-    final String block = src.substring(
-      at,
-      src.indexOf('floatingLyricClickLookup:', at),
+    final DartSource page = DartSource(src);
+    final String block = page.code(
+      page.namedArgument('onFloatingLyricFontSizeChanged'),
     );
     expect(block.contains('applyFloatingLyricStyle()'), isTrue);
     expect(

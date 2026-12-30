@@ -1,3 +1,4 @@
+import '../helpers/workflow_yaml.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -5,15 +6,6 @@ import 'package:test/test.dart';
 void main() {
   // 2026-09-30：Linux app 不再在 CI 构建，fushidicts 的 gcc-14 ctest 从
   // build-multiplatform.yml 的 linux job 搬到 native-fushidicts-gate.yml 的 ctest-gcc。
-  String readWorkflow() {
-    final File file = File('../.github/workflows/native-fushidicts-gate.yml');
-    expect(
-      file.existsSync(),
-      isTrue,
-      reason: 'expected workflow at ${file.absolute.path}',
-    );
-    return file.readAsStringSync();
-  }
 
   String readFushidictsCmake() {
     final File file = File('../native/fushidicts/CMakeLists.txt');
@@ -46,29 +38,12 @@ void main() {
   }
 
   test('Linux CI pins a C++23 std::expected-capable fushidicts toolchain', () {
-    final String workflow = readWorkflow();
-    const String header = '\n  ctest-gcc:\n';
-    final int linuxJobStart = workflow.indexOf(header);
-
-    expect(
-      linuxJobStart,
-      isNonNegative,
-      reason: 'native-fushidicts-gate.yml must keep the gcc-14 ctest job',
-    );
-
-    // 窗口截到下一个 job 头（没有就到文件尾）。
-    final Iterable<RegExpMatch> laterJobs = RegExp(
-      r'^  [A-Za-z0-9_-]+:\s*$',
-      multiLine: true,
-    ).allMatches(workflow, linuxJobStart + header.length);
-    final String linuxJob = workflow.substring(
-      linuxJobStart,
-      laterJobs.isEmpty ? workflow.length : laterJobs.first.start,
-    );
-
+    final YamlMap job = workflowJob('native-fushidicts-gate.yml', 'ctest-gcc');
+    final YamlMap env = job['env'] as YamlMap;
+    expect(env['CC'], 'gcc-14');
+    expect(env['CXX'], 'g++-14');
+    final String linuxJob = job.span.text;
     expect(linuxJob, contains('gcc-14 g++-14 libstdc++-14-dev'));
-    expect(linuxJob, contains('CC: gcc-14'));
-    expect(linuxJob, contains('CXX: g++-14'));
     expect(linuxJob, contains('Verify Linux C++23 compiler'));
     expect(linuxJob, contains('#include <expected>'));
     expect(linuxJob, contains('__cpp_lib_expected'));
@@ -138,10 +113,10 @@ void main() {
     expect(runnerSubdirectory, greaterThan(standardSettingsEnd));
     expect(generatedPlugins, greaterThan(runnerSubdirectory));
 
-    final String standardSettings = linuxCmake.substring(
-      standardSettingsStart,
-      standardSettingsEnd,
-    );
+    final String standardSettings = RegExp(
+      r'function\(APPLY_STANDARD_SETTINGS TARGET\).*?endfunction\(\)',
+      dotAll: true,
+    ).firstMatch(linuxCmake)!.group(0)!;
 
     expect(standardSettings, contains('-Wall'));
     expect(

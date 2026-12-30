@@ -1,3 +1,4 @@
+import 'package:xml/xml.dart';
 import 'dart:io';
 
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -22,28 +23,29 @@ void main() {
   });
 
   test('Android 两份备份规则都排除凭据保险库', () {
-    final List<String> rules = <String>[
-      '<exclude domain="file" '
-          'path="${AppStorageArea.musicPlugins.relativePath}/.credentials/" />',
-      '<exclude domain="sharedpref" path="FlutterSecureStorage.xml" />',
-      '<exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />',
+    final List<(String, String)> rules = <(String, String)>[
+      ('file', '${AppStorageArea.musicPlugins.relativePath}/.credentials/'),
+      ('sharedpref', 'FlutterSecureStorage.xml'),
+      ('sharedpref', 'FlutterSecureKeyStorage.xml'),
     ];
     final String legacy = read('android/app/src/main/res/xml/backup_rules.xml');
     final String modern = read(
       'android/app/src/main/res/xml/data_extraction_rules.xml',
     );
-    final String cloud = modern.substring(
-      modern.indexOf('<cloud-backup>'),
-      modern.indexOf('</cloud-backup>'),
-    );
-    final String transfer = modern.substring(
-      modern.indexOf('<device-transfer>'),
-      modern.indexOf('</device-transfer>'),
-    );
-    for (final String rule in rules) {
-      expect(legacy, contains(rule));
-      expect(cloud, contains(rule));
-      expect(transfer, contains(rule));
+    final XmlElement root = XmlDocument.parse(modern).rootElement;
+    for (final XmlElement scope in <XmlElement>[
+      XmlDocument.parse(legacy).rootElement,
+      root.findElements('cloud-backup').single,
+      root.findElements('device-transfer').single,
+    ]) {
+      final Set<(String?, String?)> exclusions = scope
+          .findElements('exclude')
+          .map(
+            (XmlElement e) =>
+                (e.getAttribute('domain'), e.getAttribute('path')),
+          )
+          .toSet();
+      expect(exclusions, containsAll(rules), reason: scope.name.local);
     }
   });
 }

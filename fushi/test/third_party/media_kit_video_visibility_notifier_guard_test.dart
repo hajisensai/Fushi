@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -86,9 +87,7 @@ void main() {
           reason: 'control State must have a _publishVisibility() helper',
         );
         // The helper writes the State's real `visible` into the injected notifier.
-        final int fn = source.indexOf('void _publishVisibility()');
-        final int end = source.indexOf('\n  }', fn);
-        final String body = source.substring(fn, end);
+        final String body = DartSource(source).bodyCode('_publishVisibility');
         expect(
           body.contains('visibilityNotifier?.value = visible'),
           isTrue,

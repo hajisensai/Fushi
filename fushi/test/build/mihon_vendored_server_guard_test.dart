@@ -680,10 +680,7 @@ void main() {
     // 带 token 的请求之前」就是「token 只发给自报端口的子进程」。
     final int sessionClass = runtime.indexOf('final class _SidecarSession {');
     expect(sessionClass, greaterThan(-1), reason: '侧车会话类不见了');
-    final String sessionBody = runtime.substring(
-      sessionClass,
-      runtime.indexOf('\n}', sessionClass),
-    );
+    final String sessionBody = balancedBlockFrom(runtime, sessionClass);
     expect(
       sessionBody,
       contains('final int port;'),
@@ -961,14 +958,5 @@ String _kotlinFunctionBody(String source, String anchor) {
   if (start < 0) return '';
   final int open = structural.indexOf('{', start);
   if (open < 0) return '';
-  int depth = 0;
-  for (int i = open; i < structural.length; i++) {
-    final String c = structural[i];
-    if (c == '{') depth++;
-    if (c == '}') {
-      depth--;
-      if (depth == 0) return readable.substring(open, i + 1);
-    }
-  }
-  return '';
+  return balancedBlockFrom(readable, open, what: anchor);
 }

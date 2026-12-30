@@ -1,3 +1,4 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -157,14 +158,8 @@ void main() {
     final String src = File(
       'lib/src/media/video/video_player_controller.dart',
     ).readAsStringSync();
-    String body() {
-      final int start = src.indexOf(
-        'Future<bool> selectEmbeddedTextTrackViaPlayer(int streamIndex)',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('\n  }\n', start);
-      return src.substring(start, end);
-    }
+    final DartSource controller = DartSource(src);
+    String body() => controller.bodyCode('selectEmbeddedTextTrackViaPlayer');
 
     test('每个原生 await 后都重校验 _isCurrentLoad（BUG-344 同款防 UAF）', () {
       final String b = body();
@@ -198,12 +193,7 @@ void main() {
     });
 
     test('回流处理保持下标类播放态、核对当前文本再落 cue', () {
-      final int start = src.indexOf('Future<void> _onPlayerDecodedText(');
-      expect(start, greaterThanOrEqualTo(0));
-      final String handler = src.substring(
-        start,
-        src.indexOf('\n  }\n', start),
-      );
+      final String handler = controller.bodyCode('_onPlayerDecodedText');
       // 作废这些 = 「重播本句」播进下一句、句尾防重复停记号错位。
       for (final String cleared in <String>[
         '_oneShotHoldCueIndex = null;',
@@ -218,23 +208,17 @@ void main() {
     });
 
     test('外部换字幕源（setCues）结束回流，迟到的句子不串进新列表', () {
-      final int start = src.indexOf('void setCues(List<AudioCue> cues) {');
-      final int end = src.indexOf('\n  }\n', start);
       // setCues 的本体是 _replaceCues（「先播后补」换装要先找回当前句再通知，见
       // completeEmbeddedTextBridge），回流结束挂在本体上。
       expect(
-        src
-            .substring(start, end)
+        controller
+            .bodyCode('setCues')
             .contains('_replaceCues(cues, newSource: true);'),
         isTrue,
       );
-      final int replaceAt = src.indexOf(
-        'void _replaceCues(List<AudioCue> cues, {required bool newSource}) {',
-      );
-      expect(replaceAt, greaterThanOrEqualTo(0));
       expect(
-        src
-            .substring(replaceAt, src.indexOf('\n  }\n', replaceAt))
+        controller
+            .bodyCode('_replaceCues')
             .contains('_stopPlayerDecodedText();'),
         isTrue,
       );
@@ -310,16 +294,12 @@ void main() {
     final String src = File(
       'lib/src/media/video/video_player_controller.dart',
     ).readAsStringSync();
-    String bodyOf(String signature) {
-      final int start = src.indexOf(signature);
-      expect(start, greaterThanOrEqualTo(0), reason: signature);
-      return src.substring(start, src.indexOf('\n  }\n', start));
-    }
+    final DartSource controller = DartSource(src);
+    String bodyOf(String name) =>
+        controller.bodyCode(name, owner: 'VideoPlayerController');
 
     test('每个原生 await 后都重校验 _isCurrentLoad；副槽属性、listen 前结束旧回流', () {
-      final String b = bodyOf(
-        'Future<bool> selectEmbeddedSecondaryTextTrackViaPlayer(',
-      );
+      final String b = bodyOf('selectEmbeddedSecondaryTextTrackViaPlayer');
       expect(
         RegExp(r'_isCurrentLoad\(player, loadToken\)').allMatches(b).length,
         greaterThanOrEqualTo(3),
@@ -339,7 +319,7 @@ void main() {
     });
 
     test('回流处理读副槽的起止时间并核对副槽文本', () {
-      final String h = bodyOf('Future<void> _onSecondaryPlayerDecodedText(');
+      final String h = bodyOf('_onSecondaryPlayerDecodedText');
       expect(h.contains("_getMpvProperty('secondary-sub-start')"), isTrue);
       expect(h.contains("_getMpvProperty('secondary-sub-end')"), isTrue);
       expect(h.contains("_getMpvProperty('secondary-sub-text')"), isTrue);
@@ -354,9 +334,9 @@ void main() {
 
     test('换副字幕源 / 关副字幕 / 换片 / 销毁都结束副轨回流', () {
       for (final String signature in <String>[
-        'void setSecondaryCues(List<AudioCue> cues) {',
-        'void clearSecondaryCues() {',
-        'void dispose() {',
+        'setSecondaryCues',
+        'clearSecondaryCues',
+        'dispose',
       ]) {
         expect(
           bodyOf(signature).contains('_stopSecondaryPlayerDecodedText('),
@@ -364,17 +344,10 @@ void main() {
           reason: signature,
         );
       }
-      final int load = src.indexOf('// notify 已反映清空后的副字幕状态。');
-      expect(load, greaterThanOrEqualTo(0));
-      // 原盘入口传空主轨 cues；普通入口仍传原 cues。两条路径都必须先停止副轨回流。
-      final int setCues = src.indexOf('setCues(', load);
-      expect(setCues, greaterThan(load));
-      expect(
-        src
-            .substring(load, setCues)
-            .contains('_stopSecondaryPlayerDecodedText();'),
-        isTrue,
-      );
+      final String load = bodyOf('load');
+      final int stop = load.indexOf('_stopSecondaryPlayerDecodedText();');
+      expect(stop, isNonNegative);
+      expect(stop, lessThan(load.indexOf('setCues(')));
     });
   });
 }

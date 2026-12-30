@@ -1,3 +1,4 @@
+import '../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -883,63 +884,14 @@ void main() {
     /// 这类含花括号的字符串，裸计数会失衡）。
     String extractConstructDictCss(String src, String label) {
       const String marker = 'function constructDictCss(';
-      final int start = src.indexOf(marker);
-      expect(
+      final int start = maskJsCommentsAndStrings(src).indexOf(marker);
+      expect(start, isNonNegative, reason: label);
+      return balancedBlockFrom(
+        src,
         start,
-        greaterThanOrEqualTo(0),
-        reason: '$label is missing constructDictCss',
+        lexicon: SourceLexicon.js,
+        what: label,
       );
-      final int braceStart = src.indexOf('{', start);
-      expect(
-        braceStart,
-        greaterThan(start),
-        reason: '$label constructDictCss has no body',
-      );
-      int depth = 0;
-      int i = braceStart;
-      int end = -1;
-      while (i < src.length) {
-        final String c = src[i];
-        if (c == '/' && i + 1 < src.length && src[i + 1] == '/') {
-          // 行注释：跳到行尾（注释里有撇号/反引号，不能当字符串处理）。
-          final int nl = src.indexOf('\n', i);
-          i = nl == -1 ? src.length : nl + 1;
-          continue;
-        }
-        if (c == '/' && i + 1 < src.length && src[i + 1] == '*') {
-          final int close = src.indexOf('*/', i + 2);
-          i = close == -1 ? src.length : close + 2;
-          continue;
-        }
-        if (c == "'" || c == '"' || c == '`') {
-          // 字符串字面量：跳到同类引号（含转义）。
-          i++;
-          while (i < src.length && src[i] != c) {
-            if (src[i] == r'\') i++;
-            i++;
-          }
-          i++;
-          continue;
-        }
-        if (c == '{') {
-          depth++;
-        } else if (c == '}') {
-          depth--;
-          if (depth == 0) {
-            end = i;
-            break;
-          }
-        }
-        i++;
-      }
-      expect(
-        end,
-        greaterThan(braceStart),
-        reason:
-            '$label constructDictCss braces never close — extraction '
-            'heuristic broke; update this guard alongside the function.',
-      );
-      return src.substring(start, end + 1);
     }
 
     test('app assets/popup vs both extension vendor mirrors', () {

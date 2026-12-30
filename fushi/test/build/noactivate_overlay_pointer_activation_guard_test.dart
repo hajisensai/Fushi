@@ -52,8 +52,12 @@ String _resolveStyleHelper(String src, String arg) {
     '\\b${call.group(1)}\\(\\)\\s*(?:const\\s*)?(?:noexcept\\s*)?\\{',
   ).firstMatch(src);
   if (def == null) return arg;
-  final int end = src.indexOf('\n}\n', def.end);
-  return src.substring(def.start, end < 0 ? src.length : end);
+  return balancedBlockFrom(
+    src,
+    def.start,
+    openSearchFrom: def.end - 1,
+    what: arg,
+  );
 }
 
 final RegExp _sharedReply = RegExp(

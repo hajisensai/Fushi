@@ -1,3 +1,4 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -93,11 +94,7 @@ void main() {
       reason: '目录条目必须无条件保留',
     );
     // 换筛选不得重新发起请求。
-    final int start = page.indexOf('Widget? _buildHeaderLeading()');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = page.indexOf('/// 目录下钻面包屑', start);
-    expect(end, greaterThan(start));
-    final String body = page.substring(start, end);
+    final String body = DartSource(page).bodyCode('_buildHeaderLeading');
     expect(body.contains('setState(() => _gameTypeFilter = f)'), isTrue);
     expect(
       body.contains('_load('),

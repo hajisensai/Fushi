@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -30,22 +31,14 @@ void main() {
 
   String read(String path) => File(path).readAsStringSync();
 
-  /// 从 [startMarker] 起切到 [endMarker]（不含），任一锚不到就 fail。
-  String slice(String source, String startMarker, String endMarker) {
-    final int start = source.indexOf(startMarker);
-    expect(start, greaterThanOrEqualTo(0), reason: '锚不到 `$startMarker`');
-    final int end = source.indexOf(endMarker, start + startMarker.length);
-    expect(end, greaterThan(start), reason: '锚不到终点 `$endMarker`');
-    return source.substring(start, end);
-  }
+  final DartSource page = DartSource.file(pagePath);
 
   group('① 显式退书绕过 PopScope 的歌词层拦截', () {
     test('PopScope 走路由来源的阶梯，并以 _exitBookRequested 为显式退书门', () {
-      final String popScope = slice(
-        read(pagePath),
-        'onPopInvokedWithResult:',
-        'exitAfterPersist(',
+      final String popScope = page.code(
+        page.namedArgument('onPopInvokedWithResult'),
       );
+      expect(popScope, contains('exitAfterPersist('));
       expect(
         popScope.contains('resolveReaderBackStep('),
         isTrue,
@@ -64,10 +57,10 @@ void main() {
     });
 
     test('globalBack 快捷键走同一阶梯，歌词模式下直接退书（BUG-4026）', () {
-      final String body = slice(
+      final String body = switchCaseBody(
         read('lib/src/pages/implementations/reader_fushi/caret.part.dart'),
         'case ShortcutAction.globalBack:',
-        'case ShortcutAction.readerToggleChrome:',
+        nextLabels: const ['case ShortcutAction.readerToggleChrome:'],
       );
       expect(body.contains('resolveReaderBackStep('), isTrue);
       expect(body.contains('_exitWindowFullscreenOrPopReader()'), isTrue);
@@ -84,11 +77,9 @@ void main() {
     });
 
     test('_exitReaderBook 挂旗 → maybePop → finally 撤旗', () {
-      final String body = slice(
-        read(chromePath),
-        'Future<void> _exitReaderBook()',
-        '\n  }\n',
-      );
+      final String body = DartSource.file(
+        chromePath,
+      ).bodyCode('_exitReaderBook');
       final int raise = body.indexOf('_exitBookRequested = true');
       final int pop = body.indexOf('maybePop(');
       final int fin = body.indexOf('finally');
@@ -116,11 +107,11 @@ void main() {
     });
 
     test('重导入正文作废分支走 _exitReaderBook', () {
-      final String branch = slice(
+      final String branch = methodBody(
         read(audiobookPath),
-        'if (outcome.bodyRebuilt) {',
-        'return;',
+        'if (outcome.bodyRebuilt)',
       );
+      expect(branch, contains('return;'));
       expect(branch.contains('_exitReaderBook('), isTrue);
       expect(
         branch.contains('maybePop('),
@@ -132,20 +123,18 @@ void main() {
 
   group('② 正文面脱开随歌词模式与页面一起撤', () {
     test('退出歌词撤脱开', () {
-      final String exitLyrics = slice(
-        read(lyricsPath),
-        'Future<void> _exitLyricsMode() async {',
-        '\n  }\n',
-      );
+      final String exitLyrics = DartSource.file(
+        lyricsPath,
+      ).bodyCode('_exitLyricsMode');
       expect(exitLyrics.contains('setReaderDetached(false)'), isTrue);
     });
 
     test('dispose 在解绑控制器之前撤脱开', () {
-      final String dispose = slice(
-        read(pagePath),
-        'void dispose() {',
-        '_audiobook.dispose();',
+      final String dispose = page.bodyCode(
+        'dispose',
+        owner: '_ReaderFushiPageState',
       );
+      expect(dispose, contains('_audiobook.dispose();'));
       final int revert = dispose.indexOf('setReaderDetached(false)');
       final int unbind = dispose.indexOf('_audiobook.unbind();');
       expect(revert, greaterThanOrEqualTo(0), reason: 'dispose 必须撤脱开');

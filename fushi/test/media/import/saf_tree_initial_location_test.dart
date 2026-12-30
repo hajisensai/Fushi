@@ -1,3 +1,5 @@
+import '../../helpers/source_guard.dart' show methodBody;
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -86,8 +88,8 @@ void main() {
       final int launch = src.indexOf('startActivityForResult($variable', m.end);
       expect(launch, isNonNegative, reason: '$variable 必须被启动');
       expect(
-        src.substring(m.end, launch),
-        contains('applyTreeInitialLocation($variable,'),
+        src.indexOf('applyTreeInitialLocation($variable,', m.end),
+        inInclusiveRange(m.end, launch - 1),
         reason: '$variable 启动前必须设起点，裸 intent 在部分 ROM 停在空的「最近」',
       );
     }
@@ -100,9 +102,10 @@ void main() {
 
   test('applyTreeInitialLocation always sets EXTRA_INITIAL_URI', () {
     final String src = File(mainActivityPath).readAsStringSync();
-    final int start = src.indexOf('private void applyTreeInitialLocation(');
-    expect(start, isNonNegative);
-    final String body = src.substring(start, src.indexOf('\n    }\n', start));
+    final String body = methodBody(
+      src,
+      'private void applyTreeInitialLocation(',
+    );
     expect(body, contains('DocumentsContract.EXTRA_INITIAL_URI'));
     expect(body, contains('"com.android.externalstorage.documents"'));
     // 算不出共享存储 docId 时必须退回内部存储根，而不是跳过设置。
@@ -120,9 +123,7 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/download_location_section.dart',
     ).readAsStringSync();
-    final int start = src.indexOf('Future<void> _change(');
-    expect(start, isNonNegative);
-    final String body = src.substring(start, src.indexOf('\n  }\n', start));
+    final String body = DartSource(src).bodyCode('_change');
     expect(body, contains('pickRealDirectoryPath('));
     expect(body, contains('initialDirectory:'));
   });

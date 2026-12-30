@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -142,12 +143,13 @@ void main() {
           'lib/src/settings/settings_schema_appearance.dart',
         ).readAsStringSync(),
       );
-      final int id = schema.indexOf("id: 'appearance.eink_mode'");
-      expect(id, isNonNegative);
-      final int next = schema.indexOf("id: '", id + 5);
-      final String item = next == -1
-          ? schema.substring(id)
-          : schema.substring(id, next);
+      final DartSource settings = DartSource(schema);
+      final String item = settings.code(
+        callsNamed(settings.units.single, 'SettingsSwitchItem').singleWhere(
+          (c) =>
+              namedArgumentOf(c, 'id')?.toSource() == "'appearance.eink_mode'",
+        ),
+      );
       expect(item, contains('setEinkMode(value)'));
       expect(
         item,

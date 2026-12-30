@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -105,12 +106,7 @@ void main() {
     ];
     for (final String path in pages) {
       final String source = _readSource(path);
-      final int start = source.indexOf('Future<void> _addMediaToCollection(');
-      expect(start, isNonNegative, reason: '$path 里找不到 _addMediaToCollection');
-      final String body = source.substring(
-        start,
-        source.indexOf('\n  }', start) + 4,
-      );
+      final String body = DartSource(source).bodyCode('_addMediaToCollection');
       expect(
         body,
         contains('addMediaRefToCollection('),

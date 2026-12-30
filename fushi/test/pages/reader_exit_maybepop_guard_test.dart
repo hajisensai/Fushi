@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -60,10 +61,7 @@ void main() {
 
   test('_exitReaderBook 本身走 maybePop（不绕过 PopScope）', () {
     final String source = readSource();
-    final int start = source.indexOf('Future<void> _exitReaderBook()');
-    expect(start, greaterThanOrEqualTo(0), reason: '_exitReaderBook 应存在');
-    final int end = source.indexOf('\n  }\n', start);
-    final String body = source.substring(start, end);
+    final String body = DartSource(source).bodyCode('_exitReaderBook');
     expect(body.contains('maybePop('), isTrue);
     expect(body.contains('Navigator.of(context).pop('), isFalse);
   });

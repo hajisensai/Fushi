@@ -1,5 +1,7 @@
 // tests-for-changes: fushi/assets/licenses/**
 
+import '../helpers/dart_decl_ast.dart';
+import 'package:analyzer/dart/ast/ast.dart' show Expression, FunctionBody;
 import 'dart:convert';
 import 'dart:io';
 
@@ -242,10 +244,15 @@ void main() {
     final String src = File(
       'lib/src/models/app_model.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int start = src.indexOf('Future<void> injectAssetLicenses()');
-    expect(start, isNot(-1));
-    final String body = src.substring(start, src.indexOf('\n  }\n', start));
-    expect(body, contains('registerAssetLicenses(rootBundle)'));
+    final DartSource model = DartSource(src);
+    final FunctionBody body = model.body('injectAssetLicenses');
+    expect(
+      callsNamed(body, 'registerAssetLicenses').any(
+        (Expression call) =>
+            sameCode(call.toSource(), 'registerAssetLicenses(rootBundle)'),
+      ),
+      isTrue,
+    );
   });
 
   test('资产许可装配覆盖全部顶层许可文件与全部原生许可汇编', () async {

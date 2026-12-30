@@ -1,4 +1,4 @@
-import 'dart:io';
+import '../helpers/dart_decl_ast.dart';
 
 import 'package:test/test.dart';
 
@@ -24,20 +24,11 @@ void main() {
       'lib/src/pages/implementations/reader_fushi_history_page.dart';
 
   String readBody() {
-    final String source = File(path).readAsStringSync();
-    const String start = 'Widget _buildBodyWithSrtBooks(';
-    // 原 body 结束锚点 `_buildSectionHeader` 已随书架视频分区删除，改锚到其后的
-    // `buildPlaceholder`（body 方法之后的下一个方法）。
-    const String end = 'Widget buildPlaceholder(';
-    final int startIdx = source.indexOf(start);
-    final int endIdx = source.indexOf(end);
-    expect(
-      startIdx,
-      greaterThanOrEqualTo(0),
-      reason: '_buildBodyWithSrtBooks 应存在',
-    );
-    expect(endIdx, greaterThan(startIdx), reason: 'buildPlaceholder 应在其后');
-    return source.substring(startIdx, endIdx);
+    final DartSource page = DartSource.file(path);
+    return [
+      page.bodyCode('_buildBodyWithSrtBooks'),
+      page.bodyCode('_buildShelfGroupSlivers'),
+    ].join('\n');
   }
 
   test('书架 body 不再渲染 srt/epub 类型分区头（TODO-902 回退）', () {
@@ -57,17 +48,7 @@ void main() {
   /// BUG-4277 起「本地 SRT / EPUB 卡 + 远端占位卡 → 合集组与散卡组」的折叠抽成
   /// `_foldShelfUnits`（主网格与「管理合集」页共用），body 只调用它。
   String readFold() {
-    final String source = File(path).readAsStringSync();
-    const String start =
-        'List<CollectionGroup<_ShelfBookSlot>> _foldShelfUnits(';
-    final int startIdx = source.indexOf(start);
-    expect(startIdx, greaterThanOrEqualTo(0), reason: '_foldShelfUnits 应存在');
-    final int endIdx = source.indexOf(
-      'Widget _buildBodyWithSrtBooks(',
-      startIdx,
-    );
-    expect(endIdx, greaterThan(startIdx));
-    return source.substring(startIdx, endIdx);
+    return DartSource.file(path).bodyCode('_foldShelfUnits');
   }
 
   test('书架 body 把 SRT 与 EPUB 合并进单一网格', () {
@@ -111,7 +92,9 @@ void main() {
       reason: '单一合并 shelfGroups 必须整体交给分区渲染（无类型拆分）',
     );
     expect(
-      body.contains('itemCount: groups.length'),
+      DartSource.file(path)
+          .bodyCode('_buildShelfGroupSlivers')
+          .contains('itemCount: groups.length'),
       isTrue,
       reason: '合集格子与散书（SRT+EPUB 混排）共用同一个网格',
     );

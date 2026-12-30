@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
 
 import 'reader_fushi_page_source_corpus.dart';
@@ -16,25 +17,15 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 「图片走 max-age、HTML/CSS 走 no-cache」的分支不回退。
 void main() {
   group('TODO-1074：EPUB 图片响应缓存策略', () {
-    late String src;
     late String interceptBody;
 
     setUpAll(() {
-      src = readReaderPageSource();
+      final DartSource reader = DartSource.files(readerFushiPageFiles());
       // macOS/iOS 稳定化重构后，资源服务体从 _interceptRequest 移进
       // _readerResourcePayload（返回 _ReaderResourceResponse DTO，供拦截 +
       // Apple 自定义 scheme 两条路径复用）。图片 max-age / HTML-CSS no-cache
       // 的缓存分支现在住在 payload 函数里，守卫据此扫 payload 函数体。
-      final int interceptIdx = src.indexOf(
-        '_readerResourcePayload(WebUri url) async {',
-      );
-      final int end = src.indexOf(
-        'Future<WebResourceResponse?> _interceptRequest(',
-        interceptIdx,
-      );
-      expect(interceptIdx, greaterThan(0));
-      expect(end, greaterThan(interceptIdx));
-      interceptBody = src.substring(interceptIdx, end);
+      interceptBody = reader.bodyCode('_readerResourcePayload');
     });
 
     test('图片 mime 判定 + max-age 缓存头存在', () {

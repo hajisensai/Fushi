@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
 
 import 'reader_fushi_page_source_corpus.dart';
@@ -49,6 +50,9 @@ void main() {
         contains('static bool _isRepeatableCaretMove(CaretAction action)'),
       );
       // 移动类放行。
+      final String helperBody = DartSource.files(
+        readerFushiPageFiles(),
+      ).bodyCode('_isRepeatableCaretMove');
       for (final String move in <String>[
         'CaretAction.stepForward',
         'CaretAction.stepBackward',
@@ -57,20 +61,11 @@ void main() {
         'CaretAction.moveLeft',
         'CaretAction.moveRight',
       ]) {
-        expect(reader, contains(move), reason: '$move 应可重复');
+        expect(helperBody, contains(move), reason: '$move 应可重复');
       }
       // 非移动类（激活 / 查词 / 长按 / 退出）必须在 helper 中显式列为 false 分支，
       // 确保按住 Enter / Esc 不会随重复连发。
-      final int helperStart = reader.indexOf(
-        'static bool _isRepeatableCaretMove(CaretAction action)',
-      );
-      final int helperEnd = reader.indexOf(
-        'Future<void> _runCaretAction',
-        helperStart,
-      );
-      expect(helperStart, isNonNegative);
-      expect(helperEnd, greaterThan(helperStart));
-      final String helperBody = reader.substring(helperStart, helperEnd);
+
       for (final String nonMove in <String>[
         'CaretAction.activate',
         'CaretAction.lookup',

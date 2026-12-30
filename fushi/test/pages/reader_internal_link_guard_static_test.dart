@@ -1,6 +1,8 @@
+import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_js_event_source.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 void main() {
@@ -12,6 +14,7 @@ void main() {
   // 导航（每个平台一致，不依赖平台特定回调）。WebView/JS 真行为真机不可单测，这里用
   // 源码扫描守卫锁住关键接线，防止静默回归。
   final String readerSource = readReaderPageSource();
+  final DartSource reader = DartSource.files(readerFushiPageFiles());
   // 链接拦截在引擎模块 link_interceptor.js 里（BUG-6140：只转发 trusted 点击）。
   final String interceptor = readerEngineFile('link_interceptor');
 
@@ -65,10 +68,9 @@ void main() {
         reason: '必须注册 onInternalLink JS 处理器',
       );
 
-      final String handler = _functionSource(
-        readerSource,
-        'case ReaderInternalLink():',
-        'case ReaderTap():',
+      final String handler = readerJsEventCaseBody(
+        reader.bodyCode('_onBodyJsEvent'),
+        'ReaderInternalLink',
       );
       expect(
         handler,
@@ -83,11 +85,7 @@ void main() {
   test(
     '_handleInternalLinkUrl resolves internal link then jumps / navigates / external',
     () {
-      final String fn = _functionSource(
-        readerSource,
-        '  Future<void> _handleInternalLinkUrl(',
-        '  Future<void> _jumpToChapterAnchor(',
-      );
+      final String fn = reader.bodyCode('_handleInternalLinkUrl');
       // 解析到内链 → 交给共用的「章号 + 章内锚」落地口；解析不到 → 交外链处理
       // （自家虚拟 host 在 _openExternalUrl 内被吞，不弹空白浏览器，见 BUG-097）。
       expect(fn, contains('resolveInternalLink'));
@@ -106,11 +104,7 @@ void main() {
 
       // BUG-2385：三分支本身搬进了 _jumpToChapterAnchor（目录点击与内链共用同一个
       // 落地口）。同章带锚 → 原地跳；异章带锚 → 重载并跳；无锚 → 普通跳章。
-      final String anchor = _functionSource(
-        readerSource,
-        '  Future<void> _jumpToChapterAnchor(',
-        '  Future<void> _navigateToChapterWithFragment(',
-      );
+      final String anchor = reader.bodyCode('_jumpToChapterAnchor');
       expect(anchor, contains('_navigateToChapter(index, manual: true)'));
       expect(anchor, contains('_jumpToFragmentInPlace(fragment)'));
       expect(
@@ -121,10 +115,8 @@ void main() {
   );
 
   test('shouldOverrideUrlLoading delegates to the same shared resolver', () {
-    final String fn = _functionSource(
-      readerSource,
-      'shouldOverrideUrlLoading: (controller, action) async {',
-      'onLoadStop: (controller, url) async {',
+    final String fn = reader.code(
+      namedArgumentIn(reader.body('_buildWebView'), 'shouldOverrideUrlLoading'),
     );
     expect(
       fn,
@@ -134,12 +126,4 @@ void main() {
           '避免两条路径行为分叉',
     );
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

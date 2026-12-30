@@ -1,3 +1,5 @@
+import 'package:analyzer/dart/ast/ast.dart' show ForStatement;
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -138,16 +140,9 @@ void main() {
 
     /// 远端路线的副字幕行（`_buildRemoteSecondarySubtitleRows`，到本机路线那份之前）。
     String secondaryRemoteBranch() {
-      final int remote = subtitleSrc.indexOf(
-        'List<Widget> _buildRemoteSecondarySubtitleRows(',
-      );
-      final int local = subtitleSrc.indexOf(
-        'List<Widget> _buildLibrarySecondarySubtitleRows(',
-        remote,
-      );
-      expect(remote, greaterThanOrEqualTo(0));
-      expect(local, greaterThan(remote));
-      return subtitleSrc.substring(remote, local);
+      return DartSource(
+        subtitleSrc,
+      ).bodyCode('_buildRemoteSecondarySubtitleRows');
     }
 
     test('面板远端副字幕区按同一份 YouTube 轨表逐轨渲染、按副字幕源高亮、点选挂副层', () {
@@ -174,12 +169,10 @@ void main() {
     });
 
     test('副字幕 YouTube 轨与主字幕共用取 cue（缓存 + 懒下载），落点是副层', () {
-      final int start = subtitleSrc.indexOf(
-        'Future<void> _applyYoutubeSecondaryCaptionTrack(\n',
+      final DartSource subtitles = DartSource(subtitleSrc);
+      final String body = subtitles.bodyCode(
+        '_applyYoutubeSecondaryCaptionTrack',
       );
-      expect(start, greaterThanOrEqualTo(0), reason: '副字幕 YouTube 落点必须存在');
-      final int end = subtitleSrc.indexOf('\n  }\n', start);
-      final String body = subtitleSrc.substring(start, end);
       expect(body.contains('_resolveYoutubeTrackCues('), isTrue);
       expect(body.contains('controller.setSecondaryCues(cues)'), isTrue);
       expect(
@@ -192,23 +185,21 @@ void main() {
         reason: '选副字幕不得覆盖主字幕 cue',
       );
       // 主字幕也走同一取 cue 函数（不各自维护一份缓存 / 加载态逻辑）。
-      final int primary = subtitleSrc.indexOf(
-        'Future<void> _applyYoutubeCaptionTrack(\n',
-      );
-      final String primaryBody = subtitleSrc.substring(
-        primary,
-        subtitleSrc.indexOf('\n  }\n', primary),
+      final String primaryBody = subtitles.bodyCode(
+        '_applyYoutubeCaptionTrack',
       );
       expect(primaryBody.contains('_resolveYoutubeTrackCues('), isTrue);
     });
 
     test('手机遥控字幕列表：YouTube 行可选为副字幕且按副字幕源标注', () {
-      final int start = remoteSrc.indexOf(
-        'for (final YoutubeCaptionTrack track in _state._youtubeCaptionTracks)',
+      final DartSource remote = DartSource(remoteSrc);
+      final ForStatement
+      loop = nodesOf<ForStatement>(remote.units.single).singleWhere(
+        (ForStatement node) =>
+            node.forLoopParts.toSource() ==
+            'final YoutubeCaptionTrack track in _state._youtubeCaptionTracks',
       );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = remoteSrc.indexOf('Xt3RCTPKhX', start);
-      final String row = remoteSrc.substring(start, end);
+      final String row = remote.code(loop.body);
       expect(row.contains('secondarySelectable: false'), isFalse);
       expect(row.contains('secondary: secondary == track.trackKey'), isTrue);
       expect(

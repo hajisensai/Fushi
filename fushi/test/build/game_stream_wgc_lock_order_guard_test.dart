@@ -10,18 +10,10 @@
 //   ② 每个「拿 frame_mutex_ 后会碰 D3D」的入口，都先进设备锁再拿 frame_mutex_；
 //   ③ StartCapture 不得在持 frame_mutex_ 的建会话段里调用（会话一开，回调就会
 //      带着设备锁来拿 frame_mutex_）。
+import '../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
-
-/// 取类内（两格缩进）方法体：从签名到第一个两格缩进的闭合花括号。
-String methodBody(String source, String signature) {
-  final int start = source.indexOf(signature);
-  expect(start, isNonNegative, reason: '找不到方法：$signature');
-  final int end = source.indexOf('\n  }\n', start);
-  expect(end, isNonNegative, reason: '找不到方法结尾：$signature');
-  return source.substring(start, end);
-}
 
 void main() {
   final String capture = File(
@@ -69,8 +61,8 @@ void main() {
     expect(lastDevice, isNonNegative, reason: 'Teardown 收尾块缺设备锁');
     expect(lastDevice < lastFrame, isTrue);
     expect(
-      teardown.substring(lastDevice, lastFrame).trim(),
-      deviceLock,
+      teardown.indexOf(RegExp(r'\S'), lastDevice + deviceLock.length),
+      lastFrame,
       reason: '设备锁必须紧挨着收尾块的 frame_mutex_',
     );
   });
@@ -116,10 +108,9 @@ void main() {
     final int startAt = threadMain.indexOf('error = StartCaptureSession();');
     expect(setupAt, isNonNegative);
     expect(startAt, isNonNegative);
-    final String between = threadMain.substring(setupAt, startAt);
     expect(
-      between.contains('}'),
-      isTrue,
+      threadMain.indexOf('}', setupAt),
+      inInclusiveRange(setupAt, startAt - 1),
       reason: 'StartCaptureSession 必须在 frame_mutex_ 作用域闭合之后',
     );
   });

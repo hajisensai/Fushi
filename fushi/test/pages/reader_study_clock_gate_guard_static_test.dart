@@ -16,10 +16,15 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 无条件清零形态不得回归。
 void main() {
   final String corpus = maskComments(readReaderPageSource());
-  final String studyClock = maskComments(
-    File(
-      '../packages/fushi_audio/lib/src/audiobook/study_clock.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  final DartSource reader = DartSource.files([
+    ...readerFushiPageFiles(),
+    ...readerFushiControllerFiles(),
+  ]);
+  final DartSource studyClock = DartSource.file(
+    '../packages/fushi_audio/lib/src/audiobook/study_clock.dart',
+  );
+  final DartSource pdfReader = DartSource.file(
+    'lib/src/pages/implementations/reader_pdf_page.dart',
   );
   final String pdf = maskComments(
     File(
@@ -29,11 +34,7 @@ void main() {
 
   group('BUG-2209：所有 start / stop 决策只经统一判据 studyClockMayRun', () {
     test('ensure 按 mayRun 起表，不再只看手动暂停旗', () {
-      final String body = _functionSource(
-        corpus,
-        '  StudyClock ensure() {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('ensure');
       expect(body, contains('if (mayRun) clock.start();'));
       expect(
         body,
@@ -43,20 +44,12 @@ void main() {
     });
 
     test('生命周期 paused/inactive 置旗停表、resumed 清旗后经判据续表', () {
-      final String body = _functionSource(
-        corpus,
-        '  void didChangeAppLifecycleState(AppLifecycleState state) {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('didChangeAppLifecycleState');
       expect(body, contains('_studyClock.setLifecycleStopped(true);'));
       expect(body, contains('_studyClock.setLifecycleStopped(false);'));
       expect(body, isNot(contains('.start()')));
       expect(body, isNot(contains('.stop()')));
-      final String flag = _functionSource(
-        corpus,
-        '  void setLifecycleStopped(bool stopped) {',
-        '\n  }\n',
-      );
+      final String flag = reader.bodyCode('setLifecycleStopped');
       expect(flag, contains('_lifecycleStopped = stopped;'));
       expect(flag, contains('sync();'), reason: '两个分支都经 sync 对齐运行态');
       expect(flag, isNot(contains('.start()')));
@@ -64,18 +57,14 @@ void main() {
     });
 
     test('手动暂停开关只翻旗再 sync，不直接 start/stop', () {
-      final String body = _functionSource(
-        corpus,
-        '  void toggleManualPause() {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('toggleManualPause');
       expect(body, contains('sync();'));
       expect(body, isNot(contains('.start()')));
       expect(body, isNot(contains('.stop()')));
     });
 
     test('sync：可跑 start、不可跑 stop', () {
-      final String body = _functionSource(corpus, '  void sync() {', '\n  }\n');
+      final String body = reader.bodyCode('sync');
       expect(body, contains('mayRun'));
       expect(body, contains('clock.start();'));
       expect(body, contains('unawaited(clock.stop());'));
@@ -83,18 +72,12 @@ void main() {
   });
 
   group('BUG-2558：后台听书期间照常计时', () {
-    final String session = maskComments(
-      File(
-        'lib/src/media/audiobook/audiobook_session.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n'),
+    final DartSource session = DartSource.file(
+      'lib/src/media/audiobook/audiobook_session.dart',
     );
 
     test('mayRun 现读控制器播放态，不读镜像字段', () {
-      final String body = _functionSource(
-        corpus,
-        '  bool get mayRun =>',
-        ';\n',
-      );
+      final String body = reader.bodyCode('mayRun');
       expect(
         body,
         contains('audiobookPlaying: _audiobookPlaying()'),
@@ -111,11 +94,7 @@ void main() {
     });
 
     test('_onCueChanged 在播放态翻转时 sync 运行态（暂停后不会再有 cue）', () {
-      final String body = _functionSource(
-        corpus,
-        '  void _onCueChanged() {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('_onCueChanged');
       expect(
         body,
         contains('_studyClock.noteAudiobookPlaying(controller.isPlaying);'),
@@ -124,11 +103,7 @@ void main() {
     });
 
     test('noteAudiobookPlaying 只在翻转时 sync', () {
-      final String body = _functionSource(
-        corpus,
-        '  void noteAudiobookPlaying(bool playing) {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('noteAudiobookPlaying');
       expect(body, contains('if (playing == _audiobookPlayingMirror) return;'));
       expect(body, contains('sync();'));
       expect(body, isNot(contains('.start()')));
@@ -136,10 +111,9 @@ void main() {
     });
 
     test('会话侧后台时钟与 reader 那只互斥（判据含 hasReaderAttached）', () {
-      final String body = _functionSource(
-        session,
-        '  bool get _studyClockMayRun =>',
-        ';\n',
+      final String body = session.bodyCode(
+        '_studyClockMayRun',
+        owner: 'AudiobookSession',
       );
       expect(
         body,
@@ -156,12 +130,12 @@ void main() {
     test('判据三个输入的每一次翻转都接到了 sync', () {
       for (final String marker in <String>[
         // 播放态：控制器 notify（含 just_audio playingStream）
-        '  void _onControllerChanged() {',
+        '_onControllerChanged',
         // reader 在场：两个方向都要
-        '  void attachReader(ReaderAudiobookView reader) {',
-        '  void detachReader(ReaderAudiobookView reader) {',
+        'attachReader',
+        'detachReader',
       ]) {
-        final String body = _functionSource(session, marker, '\n  }\n');
+        final String body = session.bodyCode(marker, owner: 'AudiobookSession');
         expect(
           body,
           contains('_syncStudyClockRunState();'),
@@ -171,10 +145,9 @@ void main() {
     });
 
     test('停会话在清空 _book 之前结算时钟，dispose 走零 IO 的 detach', () {
-      final String stop = _functionSource(
-        session,
-        '  Future<void> _stopInternal() async {',
-        '\n  }\n',
+      final String stop = session.bodyCode(
+        '_stopInternal',
+        owner: 'AudiobookSession',
       );
       final int retireIdx = stop.indexOf('_retireStudyClock();');
       expect(retireIdx, isNonNegative);
@@ -184,10 +157,9 @@ void main() {
         reason: '_book 清空后判据恒 false，但那时已经没人持有这只时钟了',
       );
 
-      final String dispose = _functionSource(
-        session,
-        '  void dispose() {',
-        '\n  }\n',
+      final String dispose = session.bodyCode(
+        'dispose',
+        owner: 'AudiobookSession',
       );
       expect(
         dispose,
@@ -200,10 +172,9 @@ void main() {
     });
 
     test('后台听书时钟的统计身份与阅读器同源（不用 SRT 的 uid）', () {
-      final String body = _functionSource(
-        session,
-        '  StudyClock? _ensureStudyClock() {',
-        '\n  }\n',
+      final String body = session.bodyCode(
+        '_ensureStudyClock',
+        owner: 'AudiobookSession',
       );
       expect(body, contains('mediaKey: book.studyMediaKey,'));
       expect(
@@ -217,28 +188,22 @@ void main() {
     });
 
     test('launcher 两条分支都显式填统计身份 = 调用方传进来的 key', () {
-      final String launcher = maskComments(
-        File(
-          'lib/src/media/audiobook/audiobook_session_launcher.dart',
-        ).readAsStringSync().replaceAll('\r\n', '\n'),
+      final DartSource launcher = DartSource.file(
+        'lib/src/media/audiobook/audiobook_session_launcher.dart',
       );
       // v183（有声书单一身份）起 resolve 按身份绑定分两支、各自再往下传：统计身份只能
       // 在入口取一次（= 调用方传进来的 bookKey），往下一律原样转手。两条会话描述
       // （SessionBookInfo）各填一处，填的都是转手来的那个值。
-      final String resolve = methodBody(
-        launcher,
-        'Future<AudiobookLaunchResult> resolve(String bookKey)',
-      );
+      final String resolve = launcher.bodyCode('resolve');
       expect(
         'statsMediaKey: bookKey'.allMatches(resolve),
         hasLength(2),
         reason: '独立字幕书与正文绑定两条分支在入口各取一次调用方的 key',
       );
-      final List<String> infos = launcher
-          .split('SessionBookInfo(')
-          .skip(1)
-          .map((String s) => s.substring(0, s.indexOf('audioFiles:')))
-          .toList();
+      final List<String> infos = callsNamed(
+        launcher.unit,
+        'SessionBookInfo',
+      ).map(launcher.code).toList();
       expect(
         infos,
         hasLength(2),
@@ -252,9 +217,7 @@ void main() {
       // 按语法树取每处命名实参 `statsMediaKey:` 的值（注释掉的实参不是 AST 节点，不算）。
       final List<String> assigned = <String>[
         for (final Expression value in namedArgumentNodes(
-          DartSource.file(
-            'lib/src/media/audiobook/audiobook_session_launcher.dart',
-          ).unit,
+          launcher.unit,
           'statsMediaKey',
         ))
           if (value.toSource() != 'statsMediaKey') value.toSource(),
@@ -268,11 +231,7 @@ void main() {
 
   group('BUG-2208：面板 / 弹层 / 全页路由压住正文期间停表', () {
     test('whilePaused 计数进出并 sync（finally 保证减计数）', () {
-      final String body = _functionSource(
-        corpus,
-        '  Future<T?> whilePaused<T>(Future<T?> Function() body) async {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('whilePaused');
       expect(body, contains('_modalDepth++;'));
       expect(body, contains('finally'));
       expect(body, contains('_modalDepth--;'));
@@ -284,23 +243,23 @@ void main() {
     });
 
     const List<String> entries = <String>[
-      '  Future<void> _openStatisticsCenter() async {',
-      '  Future<void> _openAlignmentImportDialog(',
-      '  Future<void> _openAudioImportDialog() async {',
-      '  Future<void> _openSrtBookReimport() async {',
-      '  Future<void> _openImageViewer(String imgUrl, {File? resolvedFile}) async {',
-      '  Future<void> _openGallery() async {',
-      '  Future<void> _transcribeFromAudiobookPanel() async {',
-      '  void _showLyricsModeHintIfNeeded() {',
+      '_openStatisticsCenter',
+      '_openAlignmentImportDialog',
+      '_openAudioImportDialog',
+      '_openSrtBookReimport',
+      '_openImageViewer',
+      '_openGallery',
+      '_transcribeFromAudiobookPanel',
+      '_showLyricsModeHintIfNeeded',
       // 歌词页面板：页面弹、压着期间停表（2026-10-25 用户：歌词模式计时要与阅读器
       // 一致）。倍速面板此前由按钮自己 push，页面看不见，一直不停表。
-      '  Future<void> _showLyricsTypographyPanel(LyricsMenuAnchor anchor) async {',
-      '  Future<void> _showLyricsSpeedPanel(',
-      '  Future<void> _showLyricsControlLayoutEditor() async {',
+      '_showLyricsTypographyPanel',
+      '_showLyricsSpeedPanel',
+      '_showLyricsControlLayoutEditor',
     ];
     for (final String entry in entries) {
       test('入口经 _studyClock.whilePaused：${entry.trim()}', () {
-        final String body = _functionSource(corpus, entry, '\n  }\n');
+        final String body = reader.bodyCode(entry);
         expect(
           body,
           contains('_studyClock.whilePaused('),
@@ -315,13 +274,9 @@ void main() {
       // BUG-3994：判据是根导航观察器 studyCoverTracker——阅读器路由之上压着任何未豁免
       // 的模态路由（整页 / 对话框 / 侧板 / 菜单）即停表，新入口不必各自接线。旧实现
       // 只认 PageRoute（RouteAware），对话框 / 侧板从页面外弹上来就照计。
-      final String main = maskComments(
-        File('lib/app_main.dart').readAsStringSync().replaceAll('\r\n', '\n'),
-      );
-      final String observers = _functionSource(
-        main,
-        'navigatorObservers: <NavigatorObserver>[',
-        '],',
+      final DartSource app = DartSource.file('lib/app_main.dart');
+      final String observers = app.code(
+        app.namedArgument('navigatorObservers'),
       );
       expect(observers, contains('studyCoverTracker'));
       expect(corpus, isNot(contains('RouteAware')));
@@ -330,11 +285,7 @@ void main() {
         contains('_studyClock.attachRoute(ModalRoute.of(context))'),
       );
       expect(corpus, contains('_coverWatch.dispose()'));
-      final String mayRun = _functionSource(
-        corpus,
-        '  bool get mayRun =>',
-        ';\n',
-      );
+      final String mayRun = reader.bodyCode('mayRun');
       expect(
         compactCode(mayRun),
         contains('modalDepth:_modalDepth+(_coverWatch.covered?1:0)'),
@@ -345,11 +296,7 @@ void main() {
       // 2026-09-13 chrome 重做：统计从 640px 居中对话框改成右侧侧栏，正文照常可读，
       // 侧栏里就是一块实时走的秒表 + 暂停键（_toggleStudyClockManualPause）。停表
       // 会让那块秒表永远不动。「打开完整记录」那条全页路由仍在上面的停表清单里。
-      final String body = _functionSource(
-        corpus,
-        '  void _openReadingStatistics() {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('_openReadingStatistics');
       expect(body, contains('_openReaderPanel(_kReaderPanelStatistics)'));
       final String content = methodBody(
         corpus,
@@ -402,7 +349,7 @@ void main() {
       expect(panel, contains('notifier.addListener(onKindChanged)'));
       expect(panel, contains('notifier.removeListener(onKindChanged)'));
       expect(
-        panel.substring(panel.indexOf('finally')),
+        methodBody(panel, 'finally'),
         contains('_panel.endSession(notifier)'),
       );
       // 侧板路由本身也是盖住阅读器的模态路由：切到统计页时必须豁免，否则统一判据
@@ -438,11 +385,7 @@ void main() {
 
   group('BUG-2207：恢复在飞期间 10s 轮询不采样', () {
     test('_refreshProgress 首条门含 _restoreInFlight', () {
-      final String body = _functionSource(
-        corpus,
-        '  Future<void> _refreshProgress() async {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('_refreshProgress');
       // 2026-11-10 歌词模式是独立模式：正文在歌词模式期间不采样，同一条门挡。
       const String gate =
           'if (_controller == null || _restoreInFlight || _lyrics.mode) return;';
@@ -457,11 +400,7 @@ void main() {
 
   group('BUG-2212：听书播放态每次 cue 推进喂空闲门', () {
     test('_onCueChanged 在歌词模式分支之前按 isPlaying touch', () {
-      final String body = _functionSource(
-        corpus,
-        '  void _onCueChanged() {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('_onCueChanged');
       const String touch = 'if (controller.isPlaying) _studyClock.touch();';
       final int touchIdx = body.indexOf(touch);
       expect(touchIdx, isNonNegative, reason: '歌词模式没有滚动回传，听一小时只计 10 分钟');
@@ -471,16 +410,13 @@ void main() {
 
   group('BUG-2213：空闲门分钟数不在建时钟时快照', () {
     test('ensure 每次刷新 idleTimeout，构造期不传', () {
-      final String body = _functionSource(
-        corpus,
-        '  StudyClock ensure() {',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('ensure');
       expect(body, contains('clock.idleTimeout = _idleTimeout();'));
-      final String create = _functionSource(
-        corpus,
-        'createClock: () => StudyClock(',
-        'startMode:',
+      final String create = reader.code(reader.namedArgument('createClock'));
+      expect(create, contains('StudyClock('));
+      expect(
+        reader.namedArgument('startMode').toSource(),
+        contains('readerStudyClockStartMode'),
       );
       expect(create, isNot(contains('idleTimeout')));
       expect(
@@ -494,11 +430,7 @@ void main() {
     });
 
     test('外观面板关闭时也刷一次', () {
-      final String body = _functionSource(
-        corpus,
-        '  Future<void> _openReaderPanel(',
-        '\n  }\n',
-      );
+      final String body = reader.bodyCode('_openReaderPanel');
       expect(body, contains('_studyClock.refreshIdleTimeout();'));
       expect(
         methodBody(corpus, 'void refreshIdleTimeout('),
@@ -509,22 +441,15 @@ void main() {
 
   group('BUG-2210 / BUG-2211 / BUG-2217：StudyClock 内容账与起表形态', () {
     test('addChars / addPages 停表即丢、记账前先结算待定窗口', () {
-      for (final String start in <String>[
-        '  void addChars(int chars) {',
-        '  void addPages(int pages) {',
-      ]) {
-        final String body = _functionSource(studyClock, start, '\n  }\n');
+      for (final String start in <String>['addChars', 'addPages']) {
+        final String body = studyClock.bodyCode(start);
         expect(body, contains('!isRunning) return;'), reason: start);
         expect(body, contains('_settleBeforeContentAccount();'), reason: start);
       }
     });
 
     test('start 无条件重锚空闲基准', () {
-      final String body = _functionSource(
-        studyClock,
-        '  void start() {',
-        '\n  }\n',
-      );
+      final String body = studyClock.bodyCode('start');
       expect(body, contains('_lastTouch = now;'));
       expect(body, isNot(contains('_lastTouch ??= now;')));
     });
@@ -532,11 +457,7 @@ void main() {
 
   group('BUG-2222：PDF 翻页记页数（2026-09-06 起走 ReadUnitLedger 翻走即计）', () {
     test('_onPageChanged 把页号单元交给账本，onCredit 按首次覆盖长度 addPages', () {
-      final String body = _functionSource(
-        pdf,
-        '  void _onPageChanged(int? pageNumber) {',
-        '\n  }\n',
-      );
+      final String body = pdfReader.bodyCode('_onPageChanged');
       expect(body, contains('_studyClock?.touch();'));
       expect(body, contains('_readLedger.arrive(pageIndex, pageIndex + 1);'));
       expect(pdf, contains('addPages(readUnitsLength('));
@@ -551,11 +472,7 @@ void main() {
     });
 
     test('关书三条路只停表 / 落盘，不结算站着的页（BUG-2264）', () {
-      final String dispose = _functionSource(
-        pdf,
-        '  void dispose() {',
-        '\n  }\n',
-      );
+      final String dispose = pdfReader.bodyCode('dispose');
       expect(
         dispose,
         contains('_studyClock?.detach();'),
@@ -588,22 +505,14 @@ void main() {
         pdf,
         contains('ExitFlushRegistry.instance.register(_flushForExit);'),
       );
-      final String forExit = _functionSource(
-        pdf,
-        '  Future<void> _flushForExit() async {',
-        '\n  }\n',
-      );
+      final String forExit = pdfReader.bodyCode('_flushForExit');
       expect(forExit, contains('await _flushPosition();'));
       expect(
         forExit.contains('_readLedger'),
         isFalse,
         reason: '退出 / 退后台不是翻走（BUG-2264）；旧 settle 已删',
       );
-      final String pop = _functionSource(
-        pdf,
-        '  Future<void> onSourcePagePop() async {',
-        '\n  }\n',
-      );
+      final String pop = pdfReader.bodyCode('onSourcePagePop');
       expect(pop, contains('await _flushPosition();'));
       expect(
         pop.contains('_readLedger'),
@@ -617,14 +526,4 @@ void main() {
       );
     });
   });
-}
-
-/// 从 [start] 标记切到其后的第一个 [end] 标记（与
-/// `reader_stats_pure_duration_guard_static_test.dart` 同范式）。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

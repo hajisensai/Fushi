@@ -1,4 +1,5 @@
-import 'package:analyzer/dart/ast/ast.dart';
+import 'dart:io';
+
 import 'package:test/test.dart';
 
 /// TODO-829 平台分流守卫。
@@ -8,27 +9,32 @@ import 'package:test/test.dart';
 /// 锁定 `collection_exporter.dart` 里 `Share.` 调用只出现在 `else`（非桌面）分支，
 /// `FilePicker.platform.saveFile` 只出现在 `if (_isDesktop)` 分支——回归把它们移出
 /// 各自分支即报红。
-import '../helpers/dart_decl_ast.dart';
-
 void main() {
   test('FushiShare.shareFiles is only reached in the non-desktop branch', () {
-    final DartSource source = DartSource.file(
+    final String src = File(
       'lib/src/utils/misc/collection_exporter.dart',
-    );
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+
+    // 二分判据存在。
     expect(
-      source.declarationCode('_isDesktop'),
+      src,
       contains('bool get _isDesktop =>'),
+      reason: '必须保留 _isDesktop 桌面判据',
     );
-    final FunctionBody body = source.body('saveOrShareExport');
-    final IfStatement branch = nodesOf<IfStatement>(body).singleWhere(
-      (IfStatement stmt) => stmt.expression.toSource() == '_isDesktop',
-    );
-    final String desktopBody = source.code(branch.thenStatement);
-    final String mobileBody = source.code(branch.elseStatement!);
     expect(
-      callsNamed(body, 'shareFiles'),
-      everyElement(isIn(callsNamed(branch.elseStatement!, 'shareFiles'))),
+      src,
+      contains('if (_isDesktop) {'),
+      reason: '导出 IO 必须以 if (_isDesktop) 二分',
     );
+
+    // 桌面分支 = FilePicker；移动分支 = Share。
+    final int desktopBranch = src.indexOf('if (_isDesktop) {');
+    final int elseBranch = src.indexOf('} else {', desktopBranch);
+    expect(desktopBranch, greaterThanOrEqualTo(0));
+    expect(elseBranch, greaterThan(desktopBranch));
+
+    final String desktopBody = src.substring(desktopBranch, elseBranch);
+    final String mobileBody = src.substring(elseBranch);
 
     expect(
       desktopBody,

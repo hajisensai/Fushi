@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -19,16 +20,7 @@ void main() {
 
   /// 取 `_jumpToFavoriteSentence` 函数体（到下一个方法 `_favoritePositionLabel` 前）。
   String jumpBody() {
-    final int start = chrome.indexOf(
-      '_jumpToFavoriteSentence(FavoriteSentence',
-    );
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '找不到 _jumpToFavoriteSentence 定义',
-    );
-    final int end = chrome.indexOf('_favoritePositionLabel(', start);
-    return chrome.substring(start, end >= 0 ? end : chrome.length);
+    return DartSource(chrome).bodyCode('_jumpToFavoriteSentence');
   }
 
   group('BUG-876 收藏跳转缺 offset 时按文本回退', () {

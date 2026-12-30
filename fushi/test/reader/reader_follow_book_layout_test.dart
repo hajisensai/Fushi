@@ -6,6 +6,7 @@
 //   * 多个阅读器叠放时按登记顺序取最上层，关一本只撤自己的；
 //   * 设置页的「来自本书」判定（置灰排版方向 / 页序）与生效值同源；
 //   * 阅读器页在解析完书后登记、dispose 时撤销（源码守卫）。
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
@@ -179,14 +180,17 @@ void main() {
     });
 
     test('登记前先确认页面仍挂载（解析期间关掉阅读器不能留下死登记）', () {
-      final int enter = page.indexOf(
+      final String init = DartSource(page).bodyCode('_initBookInner');
+      final int enter = init.indexOf(
         '_settings?.enterBookLayout(this, _session.book!.originalLayout);',
       );
-      final int parsed = page.indexOf("_openTrace.mark('parsed');");
-      final String between = page.substring(parsed, enter);
+      final int parsed = init.indexOf("_openTrace.mark('parsed');");
+      expect(parsed, isNonNegative);
+      final int guard = init.indexOf('if (!mounted) return;', parsed);
+      expect(guard, greaterThan(parsed));
       expect(
-        between,
-        contains('if (!mounted) return;'),
+        guard,
+        lessThan(enter),
         reason: 'dispose 已先跑过 leaveBookLayout，卸载后再登记会永久劫持生效值',
       );
     });

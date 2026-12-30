@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -185,11 +186,11 @@ void main() {
           reason: '纯压平函数不得再按 isAbsorbedImageChapter 隐藏目录项',
         );
         final String src = chrome.readAsStringSync();
-        final int start = src.indexOf('List<TtuTocEntry> _buildTtuToc()');
-        expect(start, greaterThanOrEqualTo(0));
-        final int end = src.indexOf('_reloadWithCurrentSettings', start);
-        expect(end, greaterThan(start));
-        final String buildToc = src.substring(start, end);
+        final DartSource page = DartSource(src);
+        final String buildToc = [
+          page.bodyCode('_buildTtuToc'),
+          page.bodyCode('_flattenTtuToc'),
+        ].join('\n');
         expect(
           buildToc.contains('isAbsorbedImageChapter('),
           isFalse,

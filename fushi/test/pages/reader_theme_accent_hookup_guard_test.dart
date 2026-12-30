@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -47,12 +48,7 @@ void main() {
   test('词典弹窗：chrome.part 仍然只是把当前取值喂给那个纯函数', () {
     // 上一条搬去了纯函数，这条守住「决策没有偷偷搬回 chrome.part」——
     // 两条一起才等价于原先那一条的覆盖面。
-    final int start = chrome.indexOf('void _syncDictionaryTheme()');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = chrome.substring(
-      start,
-      chrome.indexOf('\n  }\n', start),
-    );
+    final String body = DartSource(chrome).bodyCode('_syncDictionaryTheme');
     expect(
       body.contains('resolveDictionaryPopupTheme('),
       isTrue,
@@ -80,11 +76,7 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
-    final int start = chrome.indexOf('void _syncDictionaryTheme()');
-    final String body = chrome.substring(
-      start,
-      chrome.indexOf('\n  }\n', start),
-    );
+    final String body = DartSource(chrome).bodyCode('_syncDictionaryTheme');
     // 只在歌词模式下喂封面 scheme；普通阅读传 null，弹窗颜色不变。
     expect(
       body.contains(

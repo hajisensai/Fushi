@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -53,12 +54,7 @@ void main() {
     });
 
     test('单删字幕书：统计勾选受判据门控', () {
-      final int start = books.indexOf('Future<void> _confirmDeleteSrtBook(');
-      expect(start, isNonNegative);
-      final String body = books.substring(
-        start,
-        books.indexOf('\n  }\n', start),
-      );
+      final String body = DartSource(books).bodyCode('_confirmDeleteSrtBook');
       expect(
         compactCode(body),
         contains(
@@ -80,14 +76,9 @@ void main() {
           ),
         ),
       );
-      final int start = books.indexOf(
-        'Future<bool> _selectionHasStatisticsTarget(',
-      );
-      expect(start, isNonNegative);
-      final String body = books.substring(
-        start,
-        books.indexOf('\n  }\n', start),
-      );
+      final String body = DartSource(
+        books,
+      ).bodyCode('_selectionHasStatisticsTarget');
       expect(body, contains('srtBookOffersStatisticsDeletion('));
     });
   });

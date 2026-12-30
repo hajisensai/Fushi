@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -73,21 +74,12 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/reader_fushi_history_page.dart',
     ).readAsStringSync();
-    final int start = source.indexOf('ShelfSortKey _shelfGroupSortKey(');
-    expect(start, isNonNegative);
-    final int end = source.indexOf('void _toggleFilter(', start);
-    expect(end, greaterThan(start));
-    // 排序键与卡片同取 [_slotDisplayTitle]（BUG-3915 抽成顶层函数，合集卷号判据也读它）。
-    final String sortKey = source.substring(start, end);
+    final DartSource shelf = DartSource(source);
+    final String sortKey = shelf.bodyCode('_shelfGroupSortKey');
     expect(sortKey, contains('title: _slotDisplayTitle(it.payload)'));
     expect(sortKey, isNot(contains('.epub?.title')));
     expect(sortKey, isNot(contains('.srt?.title')));
-    final int helperStart = source.indexOf('String _slotDisplayTitle(');
-    expect(helperStart, isNonNegative);
-    final String helper = source.substring(
-      helperStart,
-      source.indexOf('class _ShelfBookSlot', helperStart),
-    );
+    final String helper = shelf.bodyCode('_slotDisplayTitle');
     expect(helper, contains('displayTitleForBook('));
   });
 
@@ -426,10 +418,14 @@ void main() {
       ).readAsStringSync();
       // BUG-5332：hero 改走共享选书 selectMediaItemContinueCandidates（与速览、
       // 首页同一份），读完判据随参数传入。
-      final int call = source.indexOf('selectMediaItemContinueCandidates(');
-      expect(call, isNonNegative);
-      final String args = source.substring(call, source.indexOf(');', call));
-      expect(args, contains('completedBookKeys: _completedBookKeys'));
+      final call = callsNamed(
+        DartSource(source).units.single,
+        'selectMediaItemContinueCandidates',
+      ).single;
+      expect(
+        namedArgumentOf(call, 'completedBookKeys')?.toSource(),
+        '_completedBookKeys',
+      );
     });
   });
 

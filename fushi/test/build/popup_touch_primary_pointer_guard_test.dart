@@ -1,3 +1,5 @@
+import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -38,7 +40,7 @@ void main() {
       greaterThan(start),
       reason: 'setPointerButtonState must follow setPointerUpdate',
     );
-    setPointerBody = cpp.substring(start, end);
+    setPointerBody = methodBody(cpp, 'void InAppWebView::setPointerUpdate(');
 
     customView = File(
       '../packages/flutter_inappwebview_windows/lib/src/in_app_webview/custom_platform_view.dart',
@@ -77,17 +79,10 @@ void main() {
     test('a cancelled touch is forwarded as an up (no stranded primary)', () {
       // onPointerCancel must send a pointer up for touch so the native primary
       // id is never stranded by a cancelled contact.
-      final int cancel = customView.indexOf('onPointerCancel:');
-      expect(
-        cancel,
-        greaterThanOrEqualTo(0),
-        reason: 'onPointerCancel handler must exist',
-      );
-      final int nextHandler = customView.indexOf('onPointerMove:', cancel);
-      final String cancelBody = customView.substring(
-        cancel,
-        nextHandler > cancel ? nextHandler : customView.length,
-      );
+      final String cancelBody = namedArgumentIn(
+        DartSource(customView).units.single,
+        'onPointerCancel',
+      ).toSource();
       expect(
         cancelBody.contains('PointerDeviceKind.touch'),
         isTrue,

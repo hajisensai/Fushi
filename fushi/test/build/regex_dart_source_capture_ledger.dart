@@ -119,7 +119,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
   'test/media/torrent/torrent_backend_type_probe_guard_test.dart': 3,
   'test/media/torrent/torrent_ffi_bindings_parity_guard_test.dart': 2,
-  'test/media/torrent/torrent_json_utf8_guard_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/media/tracking/plugin/bangumi_plugin_path_test.dart': 3,
   'test/media/video/ffmpeg_backend_selection_test.dart': 1,
@@ -127,7 +126,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/media/video/mal_video_metadata_provider_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/media/video/online/anime_episode_downloader_test.dart': 1,
-  'test/media/video/session/video_episode_session_guard_test.dart': 3,
   // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/media/video/subtitle/asr_proofread/subtitle_frame_reference_test.dart':
       1,
@@ -225,7 +223,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
   'test/tools/shallow_fetch_guard.dart': 1,
   'test/tools/subtitle_menu_reenumerate_guard_test.dart': 1,
-  'test/tools/test_source_path_exists_guard_test.dart': 1,
   'test/utils/components/fushi_menu_presence_test.dart': 1,
   'test/utils/misc/desktop_audio_playback_focus_bug5505_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）

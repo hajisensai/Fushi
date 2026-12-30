@@ -34,6 +34,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/scan_scale.dart';
@@ -363,16 +365,20 @@ void main() {
       'lib/src/pages/implementations/reader_pdf_page.dart',
       'lib/src/media/manga/reader/manga_fushi_page.dart',
     ]) {
-      final String body = methodBody(
-        read(path),
-        'void didChangeAppLifecycleState(',
+      final FunctionBody body = DartSource.file(
+        path,
+      ).body('didChangeAppLifecycleState');
+      String branch(String condition) => nodesOf<IfStatement>(body)
+          .singleWhere(
+            (IfStatement statement) =>
+                sameCode(statement.expression.toSource(), condition),
+          )
+          .thenStatement
+          .toSource();
+      final String bg = branch(
+        'state == AppLifecycleState.paused || state == AppLifecycleState.inactive',
       );
-      final int inactive = body.indexOf('AppLifecycleState.inactive');
-      final int resumed = body.indexOf('AppLifecycleState.resumed');
-      expect(inactive, greaterThanOrEqualTo(0), reason: path);
-      expect(resumed, greaterThan(inactive), reason: path);
-      final String bg = body.substring(inactive, resumed);
-      final String fg = body.substring(resumed);
+      final String fg = branch('state == AppLifecycleState.resumed');
       // 三个阅读面的 start / stop 决策都收敛到统一判据：EPUB 是 BUG-2209 的
       // studyClockMayRun（生命周期分支只经 ReaderStudyClockController 置旗再按判据对齐）；漫画 / PDF
       // 自 BUG-3994 起共用 StudyClockRunGate（「生命周期 + 被路由盖住」，回前台时仍被
@@ -395,17 +401,30 @@ void main() {
         reason: '$path：回前台重启（后台段靠停表丢弃，不靠重锚）',
       );
     }
-    final String video = methodBody(
-      read('lib/src/pages/implementations/video_fushi_page.dart'),
-      'void didChangeAppLifecycleState(',
-    );
-    final int inactive = video.indexOf('case AppLifecycleState.inactive:');
-    final int paused = video.indexOf('case AppLifecycleState.paused:');
-    final int resumed = video.indexOf('case AppLifecycleState.resumed:');
-    expect(inactive, greaterThanOrEqualTo(0));
-    expect(paused, greaterThan(inactive));
-    expect(resumed, greaterThan(paused));
-    final String videoInactive = video.substring(inactive, paused);
+    final FunctionBody video = DartSource.file(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    ).body('didChangeAppLifecycleState');
+    final List<SwitchMember> members = nodesOf<SwitchStatement>(video)
+        .singleWhere(
+          (SwitchStatement node) => node.expression.toSource() == 'state',
+        )
+        .members;
+    String lifecycleCase(String name) {
+      int i = members.indexWhere(
+        (SwitchMember member) => normalizeCode(
+          member.toSource(),
+        ).startsWith('caseAppLifecycleState.$name:'),
+      );
+      expect(i, isNonNegative, reason: name);
+      while (i < members.length && members[i].statements.isEmpty) {
+        i++;
+      }
+      return members[i].statements
+          .map((Statement stmt) => stmt.toSource())
+          .join('\n');
+    }
+
+    final String videoInactive = lifecycleCase('inactive');
     expect(
       videoInactive.contains('_watchTracker?.stop()'),
       isFalse,
@@ -418,14 +437,14 @@ void main() {
       isTrue,
       reason: '视频失焦必须喂计时门（停着就停表、在播照计）',
     );
-    final String videoBg = video.substring(paused, resumed);
+    final String videoBg = lifecycleCase('paused');
     expect(
       videoBg.contains('_watchTracker?.stop()') &&
           videoBg.contains('_studyClockGate.setLifecycleStopped(true);'),
       isTrue,
       reason: '真后台 / 熄屏才停',
     );
-    final String videoFg = video.substring(resumed);
+    final String videoFg = lifecycleCase('resumed');
     expect(
       videoFg.contains('_studyClockGate.setUnfocused(false);') &&
           videoFg.contains('_studyClockGate.setLifecycleStopped(false);'),
@@ -438,7 +457,7 @@ void main() {
     final String clock = read(
       '../packages/fushi_audio/lib/src/audiobook/study_clock.dart',
     );
-    final String body = methodBody(clock, 'Future<void> stop() async {');
+    final String body = DartSource(clock).bodyCode('stop', owner: 'StudyClock');
     final int clearOpen = body.indexOf('_open = null;');
     final int clearTimer = body.indexOf('_timer = null;');
     final int firstAwait = body.indexOf('await ');
@@ -454,7 +473,9 @@ void main() {
     expect(firstAwait, greaterThan(clearTimer));
     expect(body.contains('+='), isFalse, reason: 'stop 不做任何累加');
     // 唯一写法：绝对值 upsert（写侧没有 +=）。
-    final String write = methodBody(clock, 'Future<void> _write(');
+    final String write = DartSource(
+      clock,
+    ).bodyCode('_write', owner: 'StudyClock');
     expect(
       write.contains('insertOnConflictUpdate') || write.contains('_sink('),
       isTrue,
@@ -535,14 +556,13 @@ void main() {
     // 三页曾经不一致（只有 game 页有门），这里把三页一起钉住。
     const Map<String, String> loaders = <String, String>{
       'lib/src/pages/implementations/reading_statistics_page.dart':
-          'Future<void> _syncAndLoad() async {',
+          '_syncAndLoad',
       'lib/src/pages/implementations/video_statistics_page.dart':
-          'Future<void> _syncAndLoad() async {',
-      'lib/src/pages/implementations/game_statistics_page.dart':
-          'Future<void> _load() async {',
+          '_syncAndLoad',
+      'lib/src/pages/implementations/game_statistics_page.dart': '_load',
     };
     loaders.forEach((String path, String signature) {
-      final String body = methodBody(read(path), signature);
+      final String body = DartSource.file(path).bodyCode(signature);
       expect(
         containsCodeLine(body, 'if (!mounted) return;'),
         isTrue,

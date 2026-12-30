@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -23,20 +24,14 @@ void main() {
     'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
   ).readAsStringSync();
 
-  String methodBody(String signature) {
-    final int start = source.indexOf(signature);
-    expect(start, isNonNegative, reason: '$signature must exist');
-    final int end = source.indexOf('\n  }\n', start);
-    expect(end, greaterThan(start), reason: '$signature body must end');
-    return source.substring(start, end);
-  }
+  final DartSource nav = DartSource(source);
 
   for (final String signature in <String>[
-    'Future<void> _refreshProgress() async {',
-    'Future<void> _syncPositionFromWebViewProgress() async {',
+    '_refreshProgress',
+    '_syncPositionFromWebViewProgress',
   ]) {
     test('$signature hands the cue-ownership gate to the position machine', () {
-      final String body = methodBody(signature);
+      final String body = nav.bodyCode(signature);
       final int sample = body.indexOf('ViewportSampled(');
       expect(
         sample,
@@ -44,8 +39,8 @@ void main() {
         reason: 'live reads go through the machine',
       );
       expect(
-        body.substring(sample),
-        contains('cueOwnsPosition: _cueOwnsReadingPosition,'),
+        body.indexOf('cueOwnsPosition: _cueOwnsReadingPosition,', sample),
+        isNonNegative,
         reason: 'the viewport must not own the position while following',
       );
       expect(
@@ -57,10 +52,7 @@ void main() {
   }
 
   test('the cue owns the position only when it maps to one', () {
-    final int start = source.indexOf('bool get _cueOwnsReadingPosition =>');
-    expect(start, isNonNegative, reason: 'owner gate must exist');
-    final int end = source.indexOf(';', start);
-    final String gate = source.substring(start, end);
+    final String gate = nav.bodyCode('_cueOwnsReadingPosition');
     expect(
       gate,
       contains('_audiobook.controller?.shouldRevealCurrentCue == true'),
@@ -73,7 +65,7 @@ void main() {
           'an unmapped cue cannot write a position, so the viewport must '
           'stay the owner instead of nobody persisting it',
     );
-    final String sync = methodBody('void _syncPositionFromCurrentCue() {');
+    final String sync = nav.bodyCode('_syncPositionFromCurrentCue');
     expect(
       sync,
       contains('_readingPositionFromCurrentCue()'),

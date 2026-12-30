@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -40,10 +41,7 @@ void main() {
       isTrue,
       reason: '应抽出 context-free accent helper 统一三处用色',
     );
-    final int idx = src.indexOf('Color _readerLyricAccentColor()');
-    expect(idx, greaterThan(0));
-    final int end = src.indexOf('\n  }', idx);
-    final String body = src.substring(idx, end);
+    final String body = DartSource(src).bodyCode('_readerLyricAccentColor');
     // 容忍 formatter 在 `appModel` 与 `.buildColorScheme(` 之间折行（BUG-2187
     // 主题重设计后这段被重排），但仍钉死「取自 appModel 的那一条」。
     expect(
@@ -62,12 +60,7 @@ void main() {
   });
 
   test('悬浮窗样式 getter 的配色是 context-free 的', () {
-    final int idx = src.indexOf(
-      'FloatingLyricStyle _readerFloatingLyricStyle(',
-    );
-    expect(idx, greaterThan(0));
-    final int end = src.indexOf('\n  }', idx);
-    final String body = src.substring(idx, end);
+    final String body = DartSource(src).bodyCode('_readerFloatingLyricStyle');
     // M3E 改版后悬浮窗整套配色（含强调色 = primary）取自 context-free 的 app
     // ThemeData：按阅读器明暗传 appModel.themeNotifier.darkTheme / appModel.themeNotifier.theme（经单一主题工厂
     // 成型，墨水屏 / Apple 配色都在里面；其 colorScheme 与 buildColorScheme 同源），

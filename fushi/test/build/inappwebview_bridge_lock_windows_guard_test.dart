@@ -1,3 +1,4 @@
+import '../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -35,16 +36,8 @@ String _functionBody(String source, String signature) {
   final int start = source.indexOf(signature);
   expect(start, isNonNegative, reason: 'missing function: $signature');
   final int open = source.indexOf('{', start);
-  int depth = 0;
-  for (int i = open; i < source.length; i++) {
-    final String c = source[i];
-    if (c == '{') depth++;
-    if (c == '}') {
-      depth--;
-      if (depth == 0) return source.substring(open, i + 1);
-    }
-  }
-  fail('unbalanced braces in $signature');
+  expect(open, isNonNegative, reason: signature);
+  return balancedBlockFrom(source.substring(open), 0, what: signature);
 }
 
 /// The body of the lambda registered with `add_<event>(` (its first `{` after
@@ -270,13 +263,9 @@ void main() {
 
       // Sliced up to the next definition: the body builds a `"{\""` literal,
       // so a plain brace count cannot find its end.
-      final int authorizeStart = cpp.indexOf(
+      final String authorize = methodBody(
+        cpp,
         'bool GlobalLookupWindow::AuthorizeLockedBridgeMessage(',
-      );
-      expect(authorizeStart, isNonNegative);
-      final String authorize = cpp.substring(
-        authorizeStart,
-        cpp.indexOf('\nvoid GlobalLookupWindow::', authorizeStart),
       );
       expect(authorize, contains('source != bridge_lock_source_'));
       expect(

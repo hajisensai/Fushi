@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
-import '../../helpers/dart_decl_ast.dart';
 
 void main() {
   group('parseChapterListJson (TODO-424 / c32 video-36a)', () {
@@ -188,11 +187,14 @@ void main() {
     ).readAsStringSync();
 
     test('load waits for real duration readiness instead of fixed delay', () {
-      final DartSource controller = DartSource(src);
-      final String load = controller.bodyCode('load');
-      expect(load, contains('await _afterLoadPlaybackStarted('));
-      final String started = controller.bodyCode('_afterLoadPlaybackStarted');
-      final String loadBody = '$load\n$started';
+      final int loadStart = src.indexOf('Future<void> load({');
+      expect(loadStart, greaterThanOrEqualTo(0));
+      final int loadEnd = src.indexOf(
+        'void _handleCompletedChanged',
+        loadStart,
+      );
+      expect(loadEnd, greaterThan(loadStart));
+      final String loadBody = src.substring(loadStart, loadEnd);
 
       expect(
         loadBody,

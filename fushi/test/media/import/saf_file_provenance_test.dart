@@ -1,3 +1,4 @@
+import '../../helpers/source_guard.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -155,14 +156,23 @@ void main() {
     final String source = File(
       'android/app/src/main/java/app/fushi/reader/MainActivity.java',
     ).readAsStringSync();
-    final int resolve = source.indexOf(
+    final String result = methodBody(source, 'void onActivityResult(');
+    final int resolve = result.indexOf(
       'String resolved = resolveSafRealPath(pickedUri, isTree);',
     );
+    final int complete = result.indexOf('safResult.success(pickedResult)');
     expect(resolve, isNonNegative);
-    final String result = source.substring(
-      resolve,
-      source.indexOf('safResult.success(pickedResult)', resolve),
-    );
+    for (final String marker in [
+      'final boolean isRealPath',
+      'resolved = copyUriToCache(pickedUri)',
+      'if (isTree || resolved == null)',
+      'fileResult.put("path", resolved)',
+      'fileResult.put("isRealPath", isRealPath)',
+    ]) {
+      final int at = result.indexOf(marker, resolve);
+      expect(at, greaterThan(resolve));
+      expect(at, lessThan(complete));
+    }
     expect(result, contains('final boolean isRealPath = resolved != null;'));
     expect(
       result.indexOf('final boolean isRealPath'),

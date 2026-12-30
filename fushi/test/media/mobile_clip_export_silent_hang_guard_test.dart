@@ -1,3 +1,5 @@
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement, Block;
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -18,6 +20,15 @@ import 'package:test/test.dart';
 ///
 /// 这些出口大多没有可断言的 widget 行为（`unawaited` 的异步管线 + 平台分流），
 /// 源码守卫是最强可落地层：回退任何一条即报红。
+String branch(String source, String condition) {
+  final DartSource file = DartSource(source);
+  final IfStatement gate = nodesOf<IfStatement>(file.units.single).singleWhere(
+    (IfStatement node) =>
+        node.expression.toSource() == condition && node.thenStatement is Block,
+  );
+  return file.code(gate.thenStatement);
+}
+
 void main() {
   String libFile(String relative) =>
       File(relative).readAsStringSync().replaceAll('\r\n', '\n');
@@ -38,7 +49,7 @@ void main() {
         greaterThan(-1),
         reason: '防重入门必须带块体（里面要弹提示）；裸 `if (...) return;` 即回归',
       );
-      final String body = audiobookPart.substring(gate, gate + 700);
+      final String body = branch(audiobookPart, '_audiobook.clipExporting');
       expect(
         body,
         contains('audiobook_export_clip_in_progress'),
@@ -131,7 +142,7 @@ void main() {
         reason: '`if (controller == null) return;` 是零 OSD 零日志的静默出口',
       );
       expect(
-        clipExportPart.substring(gate, gate + 400),
+        branch(clipExportPart, 'controller == null'),
         contains('video_clip_export_input_missing'),
       );
     });
@@ -144,7 +155,7 @@ void main() {
         unmounted,
       );
       expect(nextBranch, greaterThan(unmounted));
-      final String body = clipExportPart.substring(unmounted, nextBranch);
+      final String body = branch(clipExportPart, '!mounted');
 
       expect(
         body,

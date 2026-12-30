@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -33,24 +34,13 @@ void main() {
     ).replaceAll('\r\n', '\n');
   }
 
-  /// 取 `_settleAndNotify: function(` 起到下一个同层属性 `restoreProgress:` 为止的体，
-  /// 断言只落在该函数上。
+  /// 按 JS 花括号配对提取两个模式各自的 _settleAndNotify 实现。
   List<String> settleBodies(String src) {
-    final List<String> bodies = <String>[];
-    int from = 0;
-    while (true) {
-      final int start = src.indexOf('_settleAndNotify: function(', from);
-      if (start < 0) break;
-      final int end = src.indexOf('restoreProgress:', start);
-      expect(
-        end,
-        greaterThan(start),
-        reason: '_settleAndNotify 之后应紧跟 restoreProgress（用于界定函数体范围）',
-      );
-      bodies.add(src.substring(start, end));
-      from = end;
-    }
-    return bodies;
+    final String code = maskJsComments(src);
+    return [
+      for (final Match m in '_settleAndNotify: function('.allMatches(code))
+        balancedBlockFrom(code, m.start, lexicon: SourceLexicon.js),
+    ];
   }
 
   test('两处 _settleAndNotify 都只剩一层 setTimeout（空等不许加回来）', () {
@@ -126,29 +116,20 @@ void main() {
   });
 
   test('延后一帧的跨章收尾必须带 _navigateGeneration 代际守卫', () {
-    final String src = read(
+    final DartSource page = DartSource.file(
       'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
     );
-    final int start = src.indexOf(
-      'void _onRestoreComplete({required bool revealed}) {',
-    );
-    expect(start, greaterThan(-1), reason: '找不到 _onRestoreComplete');
-    // 以收尾内容定位块（_onRestoreComplete 里不只一个 postFrame 回调），
-    // 再向前找包着它的 addPostFrameCallback。
-    final int highlight = src.indexOf('_applyChapterHighlights();', start);
-    expect(highlight, greaterThan(start), reason: '收尾块里应重新应用收藏高亮');
-    final int postFrame = src.lastIndexOf(
-      'WidgetsBinding.instance.addPostFrameCallback',
-      highlight,
-    );
-    expect(
-      postFrame,
-      greaterThan(start),
-      reason: '跨章收尾应在 _onRestoreComplete 里延后一帧执行',
-    );
-    final int end = src.indexOf('\n    });', postFrame);
-    expect(end, greaterThan(postFrame));
-    final String block = src.substring(postFrame, end);
+    final String src = page.bodyCode('_onRestoreComplete');
+    final String block =
+        callsNamed(page.body('_onRestoreComplete'), 'addPostFrameCallback')
+            .map(page.code)
+            .singleWhere(
+              (String callback) =>
+                  callback.contains('_applyChapterHighlights();'),
+            );
+    expect(block, contains('WidgetsBinding.instance.addPostFrameCallback'));
+    final int postFrame = src.indexOf(block);
+    expect(postFrame, greaterThan(0));
 
     // 收尾内容仍在（挪帧不等于删功能）。
     for (final String call in <String>[
@@ -176,7 +157,7 @@ void main() {
     final int snapshot = src.lastIndexOf('= _navigateGeneration;', postFrame);
     expect(
       snapshot,
-      greaterThan(start),
+      isNonNegative,
       reason: '代际快照必须在 addPostFrameCallback 之前取（回调里再读就恒相等）',
     );
   });

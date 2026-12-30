@@ -15,6 +15,7 @@
 // 纯文本扫描：不需要 DLL、不需要 native 工具链，因此能跟着主 app 测试套件在任何
 // 平台的 CI 上跑 —— `packages/fushi_torrent` 自己的测试在无 DLL 的平台整组 skip。
 
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -31,7 +32,7 @@ void main() {
       isTrue,
       reason: '找不到 ${pipelineTest.path} —— 守卫失去意义，先修路径',
     );
-    final String source = pipelineTest.readAsStringSync();
+    final String source = DartSource.file(pipelineTest.path).bodyCode('main');
 
     const String compareMarker =
         "reason: 'downloaded bytes must equal seeded bytes'";
@@ -65,7 +66,7 @@ void main() {
     );
 
     // 关掉 session 到比对之间不许塞任何「等它落盘」的延时/重试。
-    final String between = source.substring(closeAt, compareAt);
+    expect(compareAt, greaterThan(readAt));
     for (final String banned in const <String>[
       'Future<void>.delayed',
       'Future.delayed',
@@ -73,7 +74,9 @@ void main() {
       '_pollUntil',
     ]) {
       expect(
-        between.contains(banned),
+        banned
+            .allMatches(source, closeAt)
+            .any((Match m) => m.start < compareAt),
         isFalse,
         reason:
             '关闭 session 与字节比对之间出现了 `$banned`。落盘竞态只能用'

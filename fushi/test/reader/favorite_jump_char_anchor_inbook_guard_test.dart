@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -41,22 +42,7 @@ void main() {
   /// 取 _jumpToFavoriteSentence 方法体（TODO-1308 问题②把 onJumpToFavorite 闭包抽成
   /// 方法，quick settings sheet 与 debugJumpToFavorite 测试钩子共用这一条真实路径）。
   String favoriteBlock() {
-    final int start = chrome.indexOf(
-      'Future<void> _jumpToFavoriteSentence(FavoriteSentence fav) async {',
-    );
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'chrome.part.dart 必须有 _jumpToFavoriteSentence 方法',
-    );
-    // 画廊已抽成独立文件 reader_gallery_page.dart；方法体右边界改用紧随其后的
-    // _favoritePositionLabel。
-    final int end = chrome.indexOf(
-      'String? _favoritePositionLabel(FavoriteSentence fav) {',
-      start,
-    );
-    expect(end, greaterThan(start));
-    return chrome.substring(start, end);
+    return DartSource(chrome).bodyCode('_jumpToFavoriteSentence');
   }
 
   test('根因①：书内收藏跳转不得把绝对字符索引 /10000 当分数', () {

@@ -1,3 +1,4 @@
+import '../helpers/source_guard.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
@@ -10,11 +11,10 @@ void main() {
   final String js = ReaderSelectionScripts.source();
 
   test('the hooked highlight registry is held by a live closure', () {
-    final int start = js.indexOf('var hookRegistry = function()');
-    expect(start, greaterThanOrEqualTo(0), reason: 'hookRegistry must exist');
-    final String body = js.substring(
-      start,
-      js.indexOf('hookRegistry();', start),
+    final String body = methodBody(
+      js,
+      'var hookRegistry = function()',
+      lexicon: SourceLexicon.js,
     );
     expect(body, contains('hookedRegistry = reg;'));
     expect(body, contains('reg === hookedRegistry'));
@@ -22,11 +22,10 @@ void main() {
   });
 
   test('every lane flush re-checks the registry hook before painting', () {
-    final int start = js.indexOf('var flush = function()');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('var schedule = function', start),
+    final String body = methodBody(
+      js,
+      'var flush = function()',
+      lexicon: SourceLexicon.js,
     );
     final int hook = body.indexOf('hookRegistry();');
     expect(

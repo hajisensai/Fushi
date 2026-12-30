@@ -1,3 +1,4 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -67,17 +68,8 @@ void main() {
         reason: '找不到 ${dialog.path}；文件挪位置了就必须同步更新这条守卫。',
       );
       final String source = dialog.readAsStringSync();
-      final int start = source.indexOf('_bookExtensions');
-      expect(
-        start,
-        isNonNegative,
-        reason:
-            '_bookExtensions 改名了；它是书籍框选择器的白名单，'
-            '改名后必须同步更新这条守卫，否则守卫会变成一条永远不看的死断言。',
-      );
-      final int end = source.indexOf('];', start);
-      expect(end, isNonNegative, reason: '_bookExtensions 的列表字面量没有结尾');
-      final String block = source.substring(start, end);
+      final DartSource picker = DartSource(source);
+      final String block = picker.code(picker.initializer('_bookExtensions'));
       for (final String ext in singleFileBookExts) {
         expect(
           block,

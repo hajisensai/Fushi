@@ -21,24 +21,6 @@ void main() {
   String readJava(String relative) =>
       File('$androidRoot/$relative').readAsStringSync();
 
-  /// 取 `signature { ... }` 的函数体（花括号配对）。语料已掩注释与串内容，
-  /// 注释里的花括号与字符串里的花括号都不会带偏配对。
-  String functionBody(String source, String signature) {
-    final int start = source.indexOf(signature);
-    expect(start, isNonNegative, reason: 'missing $signature');
-    final int open = source.indexOf('{', start);
-    expect(open, isNonNegative, reason: 'no opening brace after $signature');
-    int depth = 0;
-    for (int i = open; i < source.length; i++) {
-      if (source[i] == '{') depth++;
-      if (source[i] == '}') {
-        depth--;
-        if (depth == 0) return source.substring(open, i + 1);
-      }
-    }
-    fail('unbalanced braces after $signature');
-  }
-
   setUpAll(() {
     // 掩注释：BUG-1926 的修复注释在拖动分支里就写着 SetWindowPos / MoveBodyTo，
     // 不掩的话下面的要求型断言可以被注释单独满足。等长掩码，下标语义不变。
@@ -72,12 +54,16 @@ void main() {
       final int leave = cpp.indexOf('case WM_MOUSELEAVE:', move);
       expect(leave, greaterThan(move));
       expect(
-        cpp.substring(move, leave).contains('MoveBodyTo('),
+        switchCaseBody(
+          cpp,
+          'case WM_MOUSEMOVE:',
+          nextLabels: const <String>['case WM_MOUSELEAVE:'],
+        ).contains('MoveBodyTo('),
         isTrue,
         reason: '拖动必须走 MoveBodyTo 这条唯一原语，不能再自己抄一份钳制。',
       );
 
-      final String primitive = functionBody(
+      final String primitive = methodBody(
         cpp,
         'void FloatingLyricWindow::MoveBodyTo(int x, int y)',
       );
@@ -106,9 +92,11 @@ void main() {
       final int dpiEnd = cpp.indexOf('case WM_DISPLAYCHANGE:', dpi);
       expect(dpiEnd, greaterThan(dpi));
       expect(
-        cpp
-            .substring(dpi, dpiEnd)
-            .contains('ClampCurrentPositionToWindowMonitor()'),
+        switchCaseBody(
+          cpp,
+          'case WM_DPICHANGED:',
+          nextLabels: const <String>['case WM_DISPLAYCHANGE:'],
+        ).contains('ClampCurrentPositionToWindowMonitor()'),
         isTrue,
         reason: 'WM_DPICHANGED must pull the strip back on-screen.',
       );
@@ -117,22 +105,21 @@ void main() {
       final int dispEnd = cpp.indexOf('default:', disp);
       expect(dispEnd, greaterThan(disp));
       expect(
-        cpp
-            .substring(disp, dispEnd)
-            .contains('ClampCurrentPositionToWindowMonitor()'),
+        switchCaseBody(
+          cpp,
+          'case WM_DISPLAYCHANGE:',
+          nextLabels: const <String>['default:'],
+        ).contains('ClampCurrentPositionToWindowMonitor()'),
         isTrue,
         reason: 'WM_DISPLAYCHANGE must pull the strip back on-screen.',
       );
     });
 
     test('the window-monitor clamp helper uses MonitorFromWindow', () {
-      final int impl = cpp.indexOf(
+      final String body = methodBody(
+        cpp,
         'void FloatingLyricWindow::ClampCurrentPositionToWindowMonitor()',
       );
-      expect(impl, isNonNegative);
-      final int end = cpp.indexOf('\n}', impl);
-      expect(end, greaterThan(impl));
-      final String body = cpp.substring(impl, end);
       expect(body.contains('MonitorFromWindow(hwnd_'), isTrue);
       expect(body.contains('ClampOriginToWorkArea('), isTrue);
     });
@@ -155,7 +142,11 @@ void main() {
       expect(move, isNonNegative);
       final int up = base.indexOf('case MotionEvent.ACTION_UP:', move);
       expect(up, greaterThan(move));
-      final String body = base.substring(move, up);
+      final String body = switchCaseBody(
+        base,
+        'case MotionEvent.ACTION_MOVE:',
+        nextLabels: const <String>['case MotionEvent.ACTION_UP:'],
+      );
 
       final int clampAt = body.indexOf('clampToScreen()');
       final int updateAt = body.indexOf('updateViewLayout(');
@@ -173,14 +164,7 @@ void main() {
 
     test('setupOverlay re-clamps the restored saved position', () {
       final String base = readJava('BaseFloatingService.java');
-      final int setup = base.indexOf('protected void setupOverlay()');
-      expect(setup, isNonNegative);
-      final int next = base.indexOf(
-        'protected WindowManager.LayoutParams '
-        'createLayoutParams()',
-      );
-      expect(next, greaterThan(setup));
-      final String body = base.substring(setup, next);
+      final String body = methodBody(base, 'protected void setupOverlay()');
       // Restored (possibly historically out-of-bounds) position must be clamped
       // after the first layout pass so measured dimensions are available.
       expect(
@@ -199,20 +183,25 @@ void main() {
       'clampToScreen uses WindowMetrics/DisplayMetrics + fixed-width source',
       () {
         final String base = readJava('BaseFloatingService.java');
-        final int impl = base.indexOf('protected void clampToScreen()');
-        expect(impl, isNonNegative);
-        // Slice up to dpToPx (the next method after the helpers) to scope.
-        final int end = base.indexOf('protected int dpToPx(', impl);
-        expect(end, greaterThan(impl));
-        final String body = base.substring(impl, end);
+        final String body = methodBody(base, 'protected void clampToScreen()');
 
+        expect(body, contains('getScreenBounds()'));
+        expect(body, contains('resolveWindowWidth('));
+        final String bounds = methodBody(
+          base,
+          'private Rect getScreenBounds()',
+        );
+        final String width = methodBody(
+          base,
+          'private int resolveWindowWidth(',
+        );
         expect(
-          body.contains('getCurrentWindowMetrics()'),
+          bounds.contains('getCurrentWindowMetrics()'),
           isTrue,
           reason: 'API30+ screen bounds source.',
         );
         expect(
-          body.contains('getRealMetrics('),
+          bounds.contains('getRealMetrics('),
           isTrue,
           reason: 'pre-API30 screen bounds fallback.',
         );
@@ -220,7 +209,7 @@ void main() {
         // layoutParams immediately — a 0 first-frame measured width must not dash
         // them off-screen.
         expect(
-          body.contains('layoutParams.width > 0'),
+          width.contains('layoutParams.width > 0'),
           isTrue,
           reason:
               'fixed layoutParams.width is authoritative, not view '

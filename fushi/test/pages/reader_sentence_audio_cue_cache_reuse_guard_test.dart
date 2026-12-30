@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
 
 import 'reader_fushi_page_source_corpus.dart';
@@ -20,21 +21,8 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 页面私有方法无法在 host widget 测试里行为驱动（需真 InAppWebView + 音频会话），
 /// 落在源码语料层（与 reader_sasayaki_payload_source_guard_test 同纪律）。
 void main() {
-  final String src = readReaderPageSource();
-
-  final int prepStart = src.indexOf(
-    'Future<String?> _prepareSentenceAudioCuesJson() async {',
-  );
-  final int injectStart = src.indexOf('_prepareAudiobookBridge() async {');
-
-  test('方法边界可定位（防守卫因重命名失效）', () {
-    expect(prepStart, greaterThanOrEqualTo(0));
-    expect(injectStart, greaterThan(prepStart));
-  });
-
-  final String prepBody = prepStart >= 0 && injectStart > prepStart
-      ? src.substring(prepStart, injectStart)
-      : src;
+  final DartSource reader = DartSource.files(readerFushiPageFiles());
+  final String prepBody = reader.bodyCode('_prepareSentenceAudioCuesJson');
 
   test('① prepare 复用全书 cue 缓存，不再每章先清缓存', () {
     expect(
@@ -55,26 +43,16 @@ void main() {
   });
 
   test('② 缓存生命周期 = 音频槽绑定：detach 块失效、prime 重灌', () {
-    final int slotStart = src.indexOf(
-      'Future<void> _resolveAudioSlot({bool forceReload = false})',
-    );
-    final int attachStart = src.indexOf(
-      'Future<void> _attachExistingSession(AudiobookSession session)',
-    );
-    expect(slotStart, greaterThanOrEqualTo(0));
-    expect(attachStart, greaterThan(slotStart));
-    final String slotBody = src.substring(slotStart, attachStart);
+    final String slotBody = reader.bodyCode('_resolveAudioSlot');
+    expect(slotBody, contains('_detachAudioSlotFromReader(session)'));
+    final String detach = reader.bodyCode('_detachAudioSlotFromReader');
     expect(
-      slotBody.contains('_audioCues.clear();'),
+      detach.contains('_audioCues.clear();'),
       isTrue,
       reason: 'detach 旧音频槽时必须失效 cue 缓存（换音频源后不得用旧 cue）',
     );
 
-    final int primeStart = src.indexOf(
-      'Future<void> _primeAudioCuesForCurrentBook() async {',
-    );
-    expect(primeStart, greaterThanOrEqualTo(0));
-    final String primeBody = src.substring(primeStart, primeStart + 2400);
+    final String primeBody = reader.bodyCode('_primeAudioCuesForCurrentBook');
     expect(
       primeBody.contains('_audioCues.adoptAllCues(') &&
           primeBody.contains('_audioCues.adoptTtsCues('),

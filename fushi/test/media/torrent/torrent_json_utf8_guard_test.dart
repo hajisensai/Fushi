@@ -8,6 +8,9 @@
 //
 // 下面两条守卫分别钉住这两半不变式。
 
+import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_guard.dart' show methodBody;
+import 'package:analyzer/dart/ast/ast.dart' show MethodInvocation;
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -26,14 +29,7 @@ void main() {
     final File bridge = File('../native/fushi_torrent/fushi_torrent_ffi.cpp');
     expect(bridge.existsSync(), isTrue);
     final String source = bridge.readAsStringSync();
-    final int serializerAt = source.indexOf('void append_json_escaped(');
-    final int nextHelperAt = source.indexOf(
-      'void append_json_str_field(',
-      serializerAt,
-    );
-    expect(serializerAt, greaterThanOrEqualTo(0));
-    expect(nextHelperAt, greaterThan(serializerAt));
-    final String serializer = source.substring(serializerAt, nextHelperAt);
+    final String serializer = methodBody(source, 'void append_json_escaped(');
 
     expect(serializer, contains('out += "\\\\ufffd"'));
     expect(serializer, contains('(continuation & 0xc0) != 0x80'));
@@ -93,8 +89,15 @@ void main() {
 
     // 唯一允许的降级是逐字节 U+FFFD：坏字节就地损坏，不牵连同包合法字段。
     // 实参集合钉死「只有这一个解码点，且带 allowMalformed」。
-    expect(_argumentsOf(source, 'utf8.decode'), <String>{
-      'bytes, allowMalformed: true',
-    });
+    final decoders = nodesOf<MethodInvocation>(DartSource(source).units.single)
+        .where(
+          (call) =>
+              call.target?.toSource() == 'utf8' &&
+              call.methodName.name == 'decode',
+        );
+    expect(
+      decoders.single.argumentList.toSource(),
+      '(bytes, allowMalformed: true)',
+    );
   });
 }

@@ -1,3 +1,4 @@
+import '../../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -49,17 +50,12 @@ void main() {
       ).readAsStringSync();
       final String historySource = readReaderHistorySource();
 
-      final int actionsStart = source.indexOf('List<Widget> getActions');
-      final int importButtonStart = source.indexOf(
-        'Widget buildBookImportButton',
+      final DartSource reader = DartSource(source);
+      final String actionsBody = reader.bodyCode('getActions');
+      expect(
+        reader.declarationCode('buildBookImportButton'),
+        contains('Widget buildBookImportButton'),
       );
-      final String actionsBody = source.substring(
-        actionsStart,
-        importButtonStart,
-      );
-
-      expect(actionsStart, isNonNegative);
-      expect(importButtonStart, isNonNegative);
       expect(actionsBody, contains('buildBookImportButton'));
       expect(actionsBody, isNot(contains('buildTweaksButton')));
       expect(source, isNot(contains('Widget buildTweaksButton')));
@@ -1036,14 +1032,7 @@ void main() {
       final String src = File(
         'lib/src/media/sources/reader_fushi_source.dart',
       ).readAsStringSync();
-      final int start = src.indexOf('Future<DeleteBookResult> deleteBook(');
-      final int end = src.indexOf(
-        'static ReaderSettings? readerSettings',
-        start,
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = DartSource(src).bodyCode('deleteBook');
 
       final int rowDelete = body.indexOf('deleteEpubBook(bookKey');
       final int cleanupCatch = body.indexOf(

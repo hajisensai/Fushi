@@ -1,3 +1,5 @@
+import 'package:analyzer/dart/ast/ast.dart' show BlockFunctionBody, Statement;
+import '../helpers/dart_decl_ast.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -113,9 +115,16 @@ void main() {
     final String audio = File(
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
     ).readAsStringSync();
-    final int start = audio.indexOf('final int fallbackChapter =');
-    final int end = audio.indexOf('int _chapterIndexForCue(', start);
-    final String fallback = audio.substring(start, end);
+    final DartSource page = DartSource(audio);
+    final BlockFunctionBody restore =
+        page.body('_restoreFromCurrentAudioCue') as BlockFunctionBody;
+    final String fallback = restore.block.statements
+        .skipWhile(
+          (Statement s) =>
+              !page.code(s).startsWith('final int fallbackChapter ='),
+        )
+        .map(page.code)
+        .join('\n');
     expect(
       fallback,
       contains(

@@ -8,6 +8,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import '../helpers/dart_decl_ast.dart';
 
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
 import '../../tool/test_flow/suite_load_stall.dart';
@@ -466,18 +468,24 @@ void main() {
     );
     JsonReportTail(File(dir.path), guard).pump();
     JsonReportTail(File('${dir.path}/no/such/dir/r.jsonl'), guard).pump();
-    final String source = File(
+    final FunctionBody pump = DartSource.file(
       'tool/test_flow/suite_load_stall.dart',
-    ).readAsStringSync();
-    final String pump = source.substring(
-      source.indexOf('void pump() {'),
-      source.indexOf('void close() {'),
-    );
-    expect(
-      pump.indexOf('try {'),
-      lessThan(pump.indexOf('file.')),
-      reason: 'pump 里碰文件的调用必须都在 try 里：它跑在定时器上，抛出去就把整个工具带走',
-    );
+    ).body('pump', owner: 'JsonReportTail');
+    final List<MethodInvocation> accesses = nodesOf<MethodInvocation>(pump)
+        .where((MethodInvocation call) => call.target?.toSource() == 'file')
+        .toList();
+    expect(accesses, isNotEmpty);
+    for (final MethodInvocation call in accesses) {
+      final TryStatement? enclosing = call.thisOrAncestorOfType<TryStatement>();
+      expect(enclosing, isNotNull, reason: 'pump 中的文件访问必须位于 try 块内');
+      final TryStatement statement = enclosing!;
+      expect(statement.catchClauses, isNotEmpty);
+      expect(
+        nodesOf<MethodInvocation>(statement.body),
+        contains(call),
+        reason: 'pump 里碰文件的调用必须都在 try 里',
+      );
+    }
   });
 
   test('每个本机测试入口都接了加载停滞的监视，并把自己的 job 的 CPU 读数交给它', () {
@@ -488,17 +496,22 @@ void main() {
       // The scheduler's batches on this machine (heavy.dart --wait-max-min=10 / dist_test jobs).
       'tool/sched/sched_local_runner.dart',
     ]) {
-      final String source = File(entry).readAsStringSync();
-      expect(source, contains('SuiteLoadGuard('), reason: entry);
-      expect(source, contains('loadStallMessage('), reason: entry);
-      final String call = source.substring(source.indexOf('SuiteLoadGuard('));
+      final DartSource source = DartSource.file(entry);
+      final List<Expression> guards = callsNamed(source.unit, 'SuiteLoadGuard');
+      expect(guards, isNotEmpty, reason: entry);
       expect(
-        RegExp(
-          r'cpuTime: \w+\??\.cpuTime',
-        ).hasMatch(call.substring(0, call.length.clamp(0, 700))),
-        isTrue,
-        reason: '$entry 没把 job 的 CPU 读数交给监视：它就只能看事件，慢加载会被当成卡死',
+        callsNamed(source.unit, 'loadStallMessage'),
+        isNotEmpty,
+        reason: entry,
       );
+      for (final Expression guard in guards) {
+        final Expression cpu = namedArgumentOf(guard, 'cpuTime')!;
+        expect(
+          cpu.toSource(),
+          matches(RegExp(r'^\w+\??\.cpuTime\b')),
+          reason: '$entry 没把 job 的 CPU 读数交给监视：它就只能看事件，慢加载会被当成卡死',
+        );
+      }
     }
   });
 

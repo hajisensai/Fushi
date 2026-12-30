@@ -1,3 +1,5 @@
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
+import '../helpers/dart_decl_ast.dart';
 import 'package:test/test.dart';
 
 import 'reader_fushi_page_source_corpus.dart';
@@ -12,17 +14,9 @@ void main() {
   // decision when charOffset is null.
   test('position save preserves the precise same-section anchor when the '
       'current char offset is unavailable (-1 → null, not raw -1)', () {
-    final String source = readReaderPageSource();
-
-    final String persist = _between(
-      source,
-      '  Future<void> _persistPosition(',
-      '  void _syncPositionFromCurrentCue()',
-    );
-
-    // 渐进重建 phase2：-1→null 的取舍语义凿进纯函数 readerPositionSaveArgs
-    // （真行为测在 test/reader/reader_position_save_args_test.dart），本守卫降级为
-    // 只钉接线：_persistPosition 必须经该纯函数落库，不得绕开手写参数。
+    final String persist = DartSource.files(
+      readerFushiPageFiles(),
+    ).bodyCode('_persistPosition');
     expect(
       persist,
       contains('readerPositionSaveArgs(progress: progress'),
@@ -52,22 +46,15 @@ void main() {
   test(
     'continuous paginate refreshes progress after a successful JS scroll',
     () {
-      final String source = readReaderPageSource();
-
-      final String paginate = _between(
-        source,
-        // TODO-737: _paginate 签名改多行（加 {int throttleMs = 0}），标记收窄到方法首行。
-        '  Future<void> _paginate(',
-        '  File? _readerImageFileForUrl(String imgUrl)',
-      );
-      final String continuousBranch = _between(
-        paginate,
-        'if (_settings?.isContinuousMode == true)',
-        // 卷页（253b8ff3cd）后分页分支的 evaluateJavascript 搬进了 _paginateStep，
-        // 连续分支到卷页闸门为止。
-        '\n    if (_pageCurlEnabled) {',
-      );
-
+      final DartSource reader = DartSource.files(readerFushiPageFiles());
+      final IfStatement branch = nodesOf<IfStatement>(reader.body('_paginate'))
+          .singleWhere(
+            (IfStatement node) => sameCode(
+              node.expression.toSource(),
+              '_settings?.isContinuousMode == true',
+            ),
+          );
+      final String continuousBranch = reader.code(branch.thenStatement);
       expect(
         continuousBranch,
         contains('await _refreshProgress();'),
@@ -82,12 +69,4 @@ void main() {
       );
     },
   );
-}
-
-String _between(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

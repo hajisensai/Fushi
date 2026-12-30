@@ -1,3 +1,4 @@
+import '../helpers/dart_decl_ast.dart';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -24,13 +25,6 @@ void main() {
     return f.readAsStringSync().replaceAll('\r\n', '\n');
   }
 
-  String body(String src, String signature) {
-    final int start = src.indexOf(signature);
-    expect(start, greaterThan(-1), reason: '找不到 $signature');
-    final int end = src.indexOf('\n  }\n', start);
-    return src.substring(start, end);
-  }
-
   late final String nav;
   setUpAll(() {
     nav = read(
@@ -49,12 +43,10 @@ void main() {
       isTrue,
       reason: '驱动器把 RestoreFailed 交给宿主，宿主转到 _onRestoreFailed',
     );
-    final String failed = body(
-      nav,
-      'void _onRestoreFailed(RestoreFailed failure) {',
-    );
+    final DartSource navigation = DartSource(nav);
+    final String failed = navigation.bodyCode('_onRestoreFailed');
     expect(failed.contains('_unwindNavigation();'), isTrue);
-    final String unwind = body(nav, 'void _unwindNavigation() {');
+    final String unwind = navigation.bodyCode('_unwindNavigation');
     expect(
       unwind.contains('completer.complete(false);'),
       isTrue,
