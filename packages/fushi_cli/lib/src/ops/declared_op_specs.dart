@@ -1,4 +1,5 @@
 import 'package:fushi_cli/src/ops/op_spec.dart';
+import 'package:fushi_cli/src/ops/specs/ai_route_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_package_ops.dart';
 import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_job_ops.dart';
@@ -33,6 +34,9 @@ import 'package:fushi_cli/src/ops/specs/web_search_ops.dart';
 /// `admin_endpoints.dart`）不在这里，由 `packages/fushi_server/test/admin_route_table_guard_test.dart`
 /// 按登记后的路由表逐条过同一道 [validateOpSpec]。
 const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
+  'AiRouteOps.list': AiRouteOps.list,
+  'AiRouteOps.set': AiRouteOps.set,
+  'AiRouteOps.clear': AiRouteOps.clear,
   'AppDownloadOps.list': AppDownloadOps.list,
   'AppDownloadOps.targets': AppDownloadOps.targets,
   'AppDownloadOps.details': AppDownloadOps.details,

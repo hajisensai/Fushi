@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/specs/ai_route_ops.dart';
 import 'package:fushi_cli/src/commands/ai_agent_commands.dart';
 import 'package:fushi_cli/src/commands/settings_commands.dart'
     show readCtlSecretFromStdin;
@@ -80,6 +81,30 @@ const List<CtlCommandGroup> settingsAiCommandGroups = <CtlCommandGroup>[
         usage: '<id|名字|none>',
         build: _buildDefault,
         render: _renderFeatures,
+      ),
+      CtlCommandSpec(
+        name: 'route-ls',
+        summary: '外部 AI 操作时用到 AI 的部分由谁做：记住的决定与各功能的做法',
+        op: AiRouteOps.list,
+        call: _callRouteLs,
+        render: _renderRoutes,
+      ),
+      CtlCommandSpec(
+        name: 'route-set',
+        summary: '记住由谁做：api = 用 API，agent = 外部 AI 自己做；--feature 只管一个功能',
+        usage: '<api|agent>',
+        configure: _configureRouteFeature,
+        op: AiRouteOps.set,
+        call: _callRouteSet,
+        render: _renderRoutes,
+      ),
+      CtlCommandSpec(
+        name: 'route-clear',
+        summary: '忘掉记住的决定，回到每次询问；--feature 只清一个功能（回到跟随全部）',
+        configure: _configureRouteFeature,
+        op: AiRouteOps.clear,
+        call: _callRouteClear,
+        render: _renderRoutes,
       ),
     ],
   ),
@@ -242,6 +267,64 @@ CtlRequestSpec _buildDefault(CtlCommandContext context) => CtlRequestSpec.put(
   '/api/admin/ai/default',
   body: <String, Object?>{'provider': context.joinedRest(0, 'id|名字|none')},
 );
+
+void _configureRouteFeature(ArgParser parser) => parser.addOption(
+  'feature',
+  valueHelp: '功能',
+  help: '只管这一个 AI 功能（键见 ai route-ls）；不给 = 全部功能',
+);
+
+CtlOpCall _callRouteLs(CtlCommandContext context) => const CtlOpCall();
+
+CtlOpCall _callRouteSet(CtlCommandContext context) => CtlOpCall(
+  recordUndo: true,
+  args: <String, Object?>{
+    AiRouteOps.route.name: context.positional(0, 'api|agent'),
+    AiRouteOps.feature.name: ?context.option('feature'),
+  },
+);
+
+CtlOpCall _callRouteClear(CtlCommandContext context) => CtlOpCall(
+  recordUndo: true,
+  args: <String, Object?>{AiRouteOps.feature.name: ?context.option('feature')},
+);
+
+String _aiRouteLabel(Object? route) => switch (route) {
+  'api' => '用 API',
+  'agent' => '外部 AI 自己做',
+  _ => '每次询问',
+};
+
+String _renderRoutes(Object? data) {
+  if (data is! Map || data['features'] is! List) return renderCtlJson(data);
+  return <String>[
+    '全部功能：${_aiRouteLabel(data['all'])}',
+    renderCtlTable(
+      <String, Object?>{
+        'features': <Map<String, Object?>>[
+          for (final Object? f in data['features']! as List<Object?>)
+            if (f is Map)
+              <String, Object?>{
+                'feature': f['feature'],
+                'route': _aiRouteLabel(f['route']),
+                'own': f['decidedSeparately'] == true ? '单独决定' : '跟随全部',
+                'agent':
+                    f['agentUnavailable'] ??
+                    (f['agentPath'] as List<Object?>? ?? const <Object?>[])
+                        .join(' '),
+              },
+        ],
+      },
+      const <(String, String)>[
+        ('功能', 'feature'),
+        ('由谁做', 'route'),
+        ('来自', 'own'),
+        ('外部 AI 用的操作', 'agent'),
+      ],
+      listKey: 'features',
+    ),
+  ].join('\n');
+}
 
 String _renderPresets(Object? data) =>
     renderCtlTable(data, const <(String, String)>[

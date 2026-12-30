@@ -137,6 +137,7 @@ const List<CtlCommandGroup> readerCommandGroups = <CtlCommandGroup>[
         usage: '<key>',
         configure: _configureOcrStart,
         build: _buildOcrStart,
+        aiEndpoints: <String>['POST /api/admin/library/ocr'],
         render: _renderOcr,
       ),
       CtlCommandSpec(

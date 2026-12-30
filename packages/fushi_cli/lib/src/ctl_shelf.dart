@@ -12,6 +12,7 @@ library;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:fushi_cli/src/ctl_protocol.dart';
 import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/op_ai_route.dart';
 
 /// 宿主的线上形状：分发器产出的每一种结果怎么编码成 shelf 响应。
 abstract class CtlShelfPresenter {
@@ -55,6 +56,7 @@ class CtlShelfDispatcher {
   CtlShelfDispatcher({
     required List<CtlRoute> Function() routes,
     required this.presenter,
+    required this.origin,
     bool Function()? ready,
   }) : _routes = routes,
        _ready = ready ?? _alwaysReady;
@@ -62,6 +64,10 @@ class CtlShelfDispatcher {
   /// 现取：宿主初始化完之前路由表可能还不全。
   final List<CtlRoute> Function() _routes;
   final CtlShelfPresenter presenter;
+
+  /// 经这张表进来的调用算谁的（[CtlCallOrigin]）：本机控制通道是外部 AI，互联各模块是
+  /// 配对设备的用户在它自己的界面里操作。每个挂载面各自写明。
+  final CtlCallOrigin origin;
   final bool Function() _ready;
 
   static bool _alwaysReady() => true;
@@ -147,6 +153,7 @@ class CtlShelfDispatcher {
           query: request.url.queryParameters,
           body: await presenter.readBody(request, route, params),
           ignoredParams: ignored,
+          origin: origin,
         ),
         ready: ready,
       ),

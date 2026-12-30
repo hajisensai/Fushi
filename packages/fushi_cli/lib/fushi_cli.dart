@@ -8,6 +8,7 @@
 library;
 
 export 'src/agent_ask.dart';
+export 'src/ctl_ai_route.dart';
 export 'src/ctl_cli.dart';
 export 'src/ctl_client.dart';
 export 'src/ctl_http_transport.dart';
@@ -34,11 +35,13 @@ export 'src/mcp/mcp_server.dart';
 export 'src/mcp/mcp_stdio_bridge.dart';
 export 'src/process_local_id.dart';
 export 'src/ops/fushi_op.dart';
+export 'src/ops/op_ai_route.dart';
 export 'src/ops/op_catalog.dart';
 export 'src/ops/op_routes.dart';
 export 'src/ops/op_spec.dart';
 export 'src/ops/op_task_watch.dart';
 export 'src/ops/declared_op_specs.dart';
+export 'src/ops/specs/ai_route_ops.dart';
 export 'src/ops/specs/audiobook_package_ops.dart';
 export 'src/ops/specs/dictionary_ops.dart';
 export 'src/ops/specs/download_job_ops.dart';

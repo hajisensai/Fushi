@@ -45,6 +45,7 @@ const List<CtlCommandGroup> ttsCommandGroups = <CtlCommandGroup>[
         usage: '<key>',
         configure: _configureAnnotate,
         build: _buildAnnotate,
+        aiEndpoints: <String>['POST /api/admin/tts/manga/:key/annotate'],
         render: _renderStatusPart,
       ),
       CtlCommandSpec(

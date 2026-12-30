@@ -18,6 +18,7 @@ const List<CtlCommandSpec> videoSubtitleCommands = <CtlCommandSpec>[
     usage: '<bookUid> | --collection <id>',
     configure: _configureGen,
     build: _buildGen,
+    aiEndpoints: <String>['POST /api/admin/video/subtitle-gen'],
     render: _renderGen,
   ),
   CtlCommandSpec(

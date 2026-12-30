@@ -8,7 +8,7 @@ CtlCommandGroup _group() =>
 CtlRequestSpec _build(List<String> args) {
   final CtlCommandSpec spec = _group().find('submit')!;
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 

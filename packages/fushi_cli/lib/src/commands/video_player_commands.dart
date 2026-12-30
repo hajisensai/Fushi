@@ -63,6 +63,7 @@ const List<CtlCommandSpec> videoPlayerCommands = <CtlCommandSpec>[
     usage: '<图形轨序号|源>',
     configure: _configureSubOcr,
     build: _buildSubOcr,
+    aiEndpoints: <String>['POST /api/admin/video/player/subtitle/ocr'],
     render: _renderJob,
   ),
   CtlCommandSpec(

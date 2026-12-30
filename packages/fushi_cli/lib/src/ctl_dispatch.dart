@@ -4,10 +4,12 @@ library;
 import 'dart:io';
 
 import 'package:fushi_cli/src/cli_output.dart';
+import 'package:fushi_cli/src/ctl_ai_route.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ctl_protocol.dart';
 import 'package:fushi_cli/src/ctl_transport.dart';
 import 'package:fushi_cli/src/ctl_write_outcome.dart';
+import 'package:fushi_cli/src/ops/op_ai_route.dart';
 
 /// 帮助由参与分发的同一份命令表生成。桌面端按域展示，服务端平铺展示。
 String ctlCommandList(Iterable<CtlCommandGroup> groups, {bool server = true}) {
@@ -49,6 +51,7 @@ abstract final class CliOutcome {
     kCtlErrorUnauthorized => kExitNoPerm,
     kCtlErrorNotReady || 'conflict' => kExitTempFail,
     kCtlErrorUnreachable => kExitUnavailable,
+    kAiRouteRequiredCode => kExitChoiceRequired,
     _ => kExitFailure,
   };
 
@@ -78,6 +81,11 @@ abstract final class CliOutcome {
       reason,
       extra: <String, Object?>{
         if (server && error.body != null) 'response': error.body,
+        if (ctlFailureDetails(error)
+            case final Map<String, Object?> details) ...<String, Object?>{
+          'code': error.code,
+          'details': details,
+        },
       },
     );
   }
@@ -110,6 +118,14 @@ abstract final class CliOutcome {
     'bad_request' ||
     'conflict' ||
     'unsupported' => error.message ?? error.code,
+    kAiRouteRequiredCode || kAiRouteAgentCode => <String>[
+      error.message ?? error.code,
+      for (final Map<String, Object?> feature in aiRouteFeaturesOf(error))
+        '  ${describeAiRouteFeature(feature)}',
+      if (error.code == kAiRouteRequiredCode)
+        '用户选好后带上重发：--$kAiRouteOption api|agent '
+            '--$kAiRouteScopeOption once|feature|all',
+    ].join('\n'),
     kCtlErrorRejected => 'Fushi 拒绝：${error.message ?? '不支持的目标'}',
     kCtlErrorUnauthorized => '控制通道鉴权失败（token 不匹配）',
     kCtlErrorUnreachable => 'Fushi 已断开连接',
@@ -131,18 +147,29 @@ Future<ExitCode> runCtlCommand({
   CtlWriter? defaultWrite,
   Future<String?> Function()? readLine,
   Future<void> Function()? delay,
+  bool interactive = false,
 }) async {
+  final Future<String?> Function() readTerminal =
+      readLine ?? () async => stdin.readLineSync();
+  Future<CtlTransport> connectRouted() async => AiRouteTransport(
+    await connect(),
+    spec: spec,
+    context: context,
+    io: io,
+    interactive: interactive && !io.json,
+    readLine: readTerminal,
+  );
   CtlRequestSpec? request;
   try {
     final CtlAction? action = spec.run;
     if (action != null && (spec.runWhen?.call(context) ?? true)) {
       return await action(context, () {
         context.rejectUnread();
-        return connect();
+        return connectRouted();
       }, io);
     }
     request = spec.request(context);
-    final CtlTransport transport = await connect();
+    final CtlTransport transport = await connectRouted();
     final Object? response = await transport.call(
       request.method,
       request.path,
@@ -157,7 +184,7 @@ Future<ExitCode> runCtlCommand({
           command: context,
           call: transport.call,
           io: io,
-          readLine: readLine ?? () async => stdin.readLineSync(),
+          readLine: readTerminal,
           delay:
               delay ??
               () => Future<void>.delayed(const Duration(milliseconds: 250)),

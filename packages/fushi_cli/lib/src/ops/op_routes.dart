@@ -93,6 +93,7 @@ List<CtlRoute> buildOpCatalogRoutes(
     final OpInvocation result = await inv.invoke(
       id,
       args,
+      origin: call.origin,
       captureUndo: recordUndo != null && op.undo != null,
       grantedGates: call.optBool('yes') == true
           ? <String>{

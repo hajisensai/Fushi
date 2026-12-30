@@ -9,7 +9,7 @@ CtlCommandGroup _group() => kCtlCommandGroups.singleWhere(
 CtlRequestSpec _build(String command, List<String> args) {
   final CtlCommandSpec spec = _group().find(command)!;
   final ArgParser parser = ArgParser();
-  spec.configure?.call(parser);
+  spec.configureParser(parser);
   return spec.build(CtlCommandContext(parser.parse(args)));
 }
 

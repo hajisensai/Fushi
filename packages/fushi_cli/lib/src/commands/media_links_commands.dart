@@ -68,6 +68,7 @@ const List<CtlCommandGroup> mediaLinksCommandGroups = <CtlCommandGroup>[
         summary: '查找相关作品：联网查 MAL / Wikidata；「作品图谱」指派了 AI 时会把候选发给该 AI 裁决',
         usage: '<endpoint>',
         build: _buildInfer,
+        aiEndpoints: <String>['POST /api/admin/links/:endpoint/infer'],
         render: _renderInfer,
       ),
     ],

@@ -102,6 +102,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         summary: 'AI 整理库：把该在一起的条目归进合集（直接改库，可用 organize-undo 撤销）',
         configure: _configureOrganize,
         build: _buildOrganize,
+        aiEndpoints: <String>['POST /api/admin/library/organize'],
         render: _renderOrganize,
       ),
       CtlCommandSpec(
@@ -172,6 +173,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
             'AI 库管家：整库跑一趟（合集归属 → 认身份 → 作品关系 → 作品层；直接改库，可用 curate-undo 整趟撤销）',
         configure: _configureCurate,
         build: _buildCurate,
+        aiEndpoints: <String>['POST /api/admin/library/curate'],
         render: _renderCurate,
       ),
       CtlCommandSpec(
@@ -200,6 +202,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         usage: '<kind:key>...',
         configure: _configureCurateLinks,
         build: _buildCurateLinks,
+        aiEndpoints: <String>['POST /api/admin/library/curate/links/infer'],
         render: _renderCurateLinks,
       ),
       CtlCommandSpec(
@@ -207,6 +210,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         summary: '全库推断音乐专辑 / 曲目属于哪部动画或游戏（库管家 ④ 步的音乐部分）',
         configure: _configureCurateMusic,
         build: _buildCurateMusic,
+        aiEndpoints: <String>['POST /api/admin/library/curate/links/music'],
         render: _renderCurateLinks,
       ),
       CtlCommandSpec(
@@ -221,6 +225,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         usage: '<books|games> <ref>',
         configure: _configureCurateRetry,
         build: _buildCurateRetry,
+        aiEndpoints: <String>['POST /api/admin/library/curate/scrape/retry'],
         render: _renderCurateRetry,
       ),
       CtlCommandSpec(
