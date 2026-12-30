@@ -191,6 +191,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Reuse PR results unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,
     ),
+    'Release gate unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Extension ABI extractor unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,

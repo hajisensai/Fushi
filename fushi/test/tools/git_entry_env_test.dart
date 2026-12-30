@@ -7068,6 +7068,17 @@ const Map<String, Map<String, String>> _reviewedGitDirLines =
                 r"/pre-receive';":
             '临时裸仓库的夹具钩子',
       },
+      // Claude Code 的用户级钩子目录 ~/.claude/hooks，不是 git 的钩子目录。
+      'tool/claude_hooks/ci_red_watch.mjs': <String, String>{
+        "const installedIn = (claudeDir) => path.join(claudeDir, "
+                "'hooks', HOOK_FILE);":
+            'Claude Code 的钩子目录',
+      },
+      'tool/claude_hooks/install_ci_red_sweep.ps1': <String, String>{
+        r"$script = Join-Path $env:USERPROFILE "
+                r"'.claude\hooks\ci_red_watch.mjs'":
+            'Claude Code 的钩子目录',
+      },
       // 种子脚本 worktree_seed.dart 的子命令名（把 Dart 构建钩子要下载的东西先拷好），
       // 不是 git 的钩子目录。
       'fushi/tool/sched/sched_local_checkouts.dart': <String, String>{

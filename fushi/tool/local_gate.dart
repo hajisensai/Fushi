@@ -139,7 +139,7 @@
 // carry the `merge-approved` label; otherwise nothing runs and the exit is 77.
 // --ref only takes a commit already on an origin branch. main.yml's
 // merge-permission job applies the same rule before ci-required /
-// gate-status, so `gate` -- the one required status -- is never set for a PR
+// gate-status, so `gate` is never set for a PR
 // that may not be merged.
 import 'dart:async';
 import 'dart:convert';
@@ -2056,7 +2056,7 @@ Future<int> _gate(LocalGateOptions o) async {
     }
     // Who may be merged is checked before anything of the PR runs here: a
     // non-allowlisted PR's code is not executed on this machine, and it never
-    // gets `gate` (the ruleset's one required status) without the approval
+    // gets `gate` without the approval
     // label. The allowlist is read from the base ref, not from the PR.
     final ProcessResult listed = Process.runSync('git', <String>[
       'show',

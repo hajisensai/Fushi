@@ -15,6 +15,10 @@ Outputs (to $GITHUB_OUTPUT, or stdout):
 
 It answers true only when all of this holds; anything else, including any API
 error, means "run it here":
+
+A commit that already carries release.yml's own `release-gate` status (a beta /
+formal dispatch of a commit whose push run was green) has all of it proven.
+Otherwise:
   * HEAD is a two-parent merge, its tree is the second parent's tree, and the
     second parent contains the first (so the PR's merge ref had this tree too);
   * a pull_request run of main.yml from this repository on the second parent
@@ -100,6 +104,9 @@ def proven(jobs: List[Dict[str, Any]]) -> Dict[str, bool]:
 
 def decide(api: Api, repo: str, sha: str, event: str) -> Tuple[Dict[str, bool], str]:
     result = {"full": False, "analysis": False}
+    statuses = api(f"repos/{repo}/commits/{sha}/status?per_page=100")["statuses"]
+    if any(s["context"] == "release-gate" and s["state"] == "success" for s in statuses):
+        return {"full": True, "analysis": True}, "the commit already passed the release gate"
     if event != "push":
         return result, f"{event} event"
     head, why = tested_head(api, repo, sha)

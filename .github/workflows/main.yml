@@ -14,7 +14,7 @@ on:
     # 因此在默认三种事件外监听 edited。纯改标题 / 正文时所有入口和汇总都跳过，不写 gate。
     types: [opened, synchronize, reopened, edited]
     # 不挂 workflow 级 `paths:`（2026-12-07，拍板 infra-develop-required-checks）：下面的
-    # ci-required 汇总要每个 PR 都上报（develop ruleset 必过的 gate status 由它绿后
+    # ci-required 汇总要每个 PR 都上报（gate status 由它绿后
     # 的 gate-status 写，本机门也能写；以后若把 ci-required 设为必过，被 paths 过滤掉的 workflow 根本不建 run，
     # 必过检查永远停在「等待上报」，GitHub 对此零提示）。所以每个 PR 都触发本 workflow，「改动碰没碰本 workflow 的输入」
     # 改由 plan job 的 relevant 一步按同一份清单（FUSHI_PATH_FILTER，GitHub paths 语义）判，
@@ -1148,8 +1148,8 @@ jobs:
 
   # 合并许可（拍板 infra-pr-merge-gate-prt-policy，与本机门 local_gate.dart 同一规则）：PR 作者在合并
   # 白名单里（pr-merge-gate.yml 的 ALLOWED_AUTHORS，从 PR 的 base 分支读，不读 PR 自己的版本），或 PR
-  # 现在带 merge-approved 标签，才绿；否则红 -> ci-required 红 -> gate-status 不写 gate，ruleset 拦住
-  # 合并。白名单因此是合并前必然被检查的东西，不必另设必过项。单独成 job、只读 token：判定步骤
+  # 现在带 merge-approved 标签，才绿；否则红 -> ci-required 红 -> gate-status 不写 gate。
+  # 2026-12-30 起 gate 不再必过，这里只给出可见的红。单独成 job、只读 token：判定步骤
   # 不持写凭据。非 PR 事件（workflow_dispatch）由有写权限的人对本仓分支触发，跳过。许可标签是
   # push 之后才打的，重跑本 run 或跑本机门即可。
   merge-permission:
@@ -1190,11 +1190,11 @@ jobs:
         exit 1
 
   # 托管 CI 的汇总结论（2026-12-07，拍板 infra-develop-required-checks）。它绿了由下面的 gate-status 给
-  # PR 头提交挂 develop ruleset 必过的 gate（本机门 local_gate.dart 也能挂，谁先绿算谁）；
+  # PR 头提交挂 gate（2026-12-30 起不再必过，只作参考；本机门 local_gate.dart 也能挂，谁先绿算谁）；
   # 普通失败仍须汇总并判红。只有 PR 的整个 run 已取消时才停止排队，否则旧 run 的汇总
   # 会占住同一 PR 的并发组，新提交连 plan 都启动不了（49546553482 / 49552251911）。
-  # 手动运行保留取消后的汇总。必过的是 gate status，gate-status 只在未取消且
-  # 汇总步骤明确 success 时写入。不能把可跳过的汇总 job 单独当成 ruleset 必过项。
+  # 手动运行保留取消后的汇总。gate-status 只在未取消且
+  # 汇总步骤明确 success 时写入。以后若恢复必过，不能把可跳过的汇总 job 当成必过项。
   # On success this job is skipped by the scheduler without allocating a runner.
   # Upstream failures remain red even though the privileged job must not start.
   ci-failure:
@@ -1262,7 +1262,7 @@ jobs:
             sys.exit(1)
         '
 
-  # develop ruleset 必过的 `gate`（2026-12-07，拍板 infra-develop-required-checks）：托管快门
+  # `gate`（2026-12-07，拍板 infra-develop-required-checks；2026-12-30 起不再必过，门挪到发包前）：托管快门
   # （ci-required）绿了就给 PR 头提交挂 gate=success（hosted），与本机门 fushi/tool/local_gate.dart
   # 任选其一、谁先绿谁算（ruleset 表达不了「或」，两边写同一个 context）。只写 success，绝不写
   # pending / failure：那会盖掉另一边先到的绿；红的细节看 ci-required 与各 job。fork PR 的
