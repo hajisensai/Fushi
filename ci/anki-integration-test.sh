@@ -70,7 +70,7 @@ fi
 
 # --- 6. Run the AnkiDroid integration test ---
 echo ">>> Running $TARGET..."
-$FLUTTER drive \
+heavy_run $FLUTTER drive \
   --driver=test_driver/integration_test.dart \
   --target="$TARGET" \
   -d "$DEVICE"

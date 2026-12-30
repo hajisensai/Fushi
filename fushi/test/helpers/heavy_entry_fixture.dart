@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_daemon.dart';
+import '../../tool/sched/sched_remote.dart';
 import '../../tool/test_flow/dist_plan.dart' show distHostPlatform;
 import '../../tool/test_flow/heavy_budget.dart';
 
@@ -119,11 +120,19 @@ class HeavyEntryFixture {
   }
 
   /// [budgetMb]: this machine's budget there; null: none (slots alone).
-  Future<SchedDaemon> startDaemon({int slots = 2, int? budgetMb}) async {
+  /// [remotes]: the other machines it has; none by default.
+  Future<SchedDaemon> startDaemon({
+    int slots = 2,
+    int? budgetMb,
+    List<SchedRemote> remotes = const <SchedRemote>[],
+  }) async {
     final SchedDaemon d = SchedDaemon(
       stateDir: Directory('${tmp.path}/heavy/sched'),
       environment: env,
-      remotes: (String _) => const <Never>[],
+      remotes: (String _) => <SchedRemoteEntry>[
+        for (final SchedRemote r in remotes)
+          SchedRemoteEntry(name: r.name, spec: r.name, make: () => r),
+      ],
       localSlots: slots,
       budgetUnlimited: budgetMb == null,
       localBudgetMb: budgetMb,
@@ -171,4 +180,77 @@ String _dartExecutable() {
     if (f.existsSync()) return f.path;
   }
   return 'dart';
+}
+
+/// A checkout of one pure-Dart package (packages/mini, one passing test)
+/// resolved against this repo's pub cache, with native library scripts that
+/// say "fresh": the smallest thing heavy.dart offloads. Returns the
+/// package's directory.
+String heavyMiniCheckout(Directory tmp, String repoRoot) {
+  final String root = '${tmp.path}/repo';
+  final String pkg = '$root/packages/mini';
+  Directory('$pkg/test').createSync(recursive: true);
+  Directory('$pkg/.dart_tool').createSync(recursive: true);
+  Directory('$root/tool').createSync(recursive: true);
+  // What running a test writes there is ignored as in this repo's
+  // .gitignore: pub's output, a package's lock that pub resolves again
+  // (packages/*/pubspec.lock) and heavy's own worktree lock (.codex-test/).
+  // It is no content of the tree (heavy_result_cache.dart heavyWorkingTree
+  // honours .gitignore).
+  File(
+    '$root/.gitignore',
+  ).writeAsStringSync('.dart_tool/\n.codex-test/\npackages/*/pubspec.lock\n');
+  File('$pkg/pubspec.yaml').writeAsStringSync(
+    'name: mini\nenvironment:\n  sdk: ^3.9.0\ndev_dependencies:\n  test: any\n',
+  );
+  File('$pkg/test/a_test.dart').writeAsStringSync(
+    "import 'package:test/test.dart';\n\n"
+    "void main() {\n  test('one', () => expect(1 + 1, 2));\n}\n",
+  );
+  File('$repoRoot/pubspec.lock').copySync('$pkg/pubspec.lock');
+  final Map<String, Object?> config =
+      jsonDecode(
+            File('$repoRoot/.dart_tool/package_config.json').readAsStringSync(),
+          )
+          as Map<String, Object?>;
+  config['packages'] = <Object?>[
+    for (final Object? p in config['packages']! as List<Object?>)
+      if ('${(p! as Map<String, Object?>)['rootUri']}'.startsWith('file:')) p,
+    <String, Object?>{
+      'name': 'mini',
+      'rootUri': '../',
+      'packageUri': 'lib/',
+      'languageVersion': '3.9',
+    },
+  ];
+  File(
+    '$pkg/.dart_tool/package_config.json',
+  ).writeAsStringSync(jsonEncode(config));
+  File(
+    '$root/tool/native_libs.ps1',
+  ).writeAsStringSync('Write-Output "status`tfresh"\n');
+  File(
+    '$root/tool/native_libs.sh',
+  ).writeAsStringSync('printf "status\\tfresh\\n"\n');
+  void git(List<String> args) {
+    final ProcessResult r = Process.runSync(
+      'git',
+      args,
+      workingDirectory: root,
+    );
+    expect(r.exitCode, 0, reason: 'git ${args.join(' ')}: ${r.stderr}');
+  }
+
+  git(<String>['init', '-q']);
+  git(<String>['add', '-A']);
+  git(<String>[
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-qm',
+    'init',
+  ]);
+  return pkg;
 }

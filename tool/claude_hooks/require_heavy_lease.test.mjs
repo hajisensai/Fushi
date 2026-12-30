@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { checkoutOf, dartOf, directReason, routeFor, schedulerOf } from './heavy_exec.mjs';
 import { LIST } from './heavy_guest.mjs';
 import { answer, findBareHeavyCommand, rerouted, splitSegments } from './require_heavy_lease.mjs';
+import { slicedToolInput } from './subagent_wait_slice.mjs';
 
 // Model a fresh agent command, not a subprocess of this test's lease or CI.
 const agentEnv = Object.fromEntries(Object.entries(process.env)
@@ -76,7 +77,6 @@ test('wrapped, self-leasing, light or unrelated commands pass', () => {
     'grep -n "flutter test" docs/agent/fast-workflow.md',
     'echo flutter test',
     'git commit -m "flutter test fix"',
-    'FUSHI_HEAVY=off flutter test test/a_test.dart',
     '',
     // Quoted search patterns are arguments, not segments (2026-11-21 audit).
     'grep -n "flutter build apk\\|flutter build appbundle\\|doNotStrip" .github/workflows/*.yml | head',
@@ -151,6 +151,16 @@ test('the answer replaces only the command; a clash with another rewriting hook 
   assert.equal(answer({ tool_name: 'Read', tool_input: { command: 'flutter test' } }), null);
 });
 
+test("a subagent's heavy.dart by a path in a variable keeps its wait limit, which the other hook gives", () => {
+  for (const command of [
+    'dart "$W/tool/heavy.dart" -- dart test', 'dart $W/fushi/tool/heavy.dart -- flutter test', 'cd "$W" && dart ${R}/heavy.dart -- dart test',
+  ]) {
+    const payload = { tool_name: 'Bash', cwd: '/x', agent_id: 'a1', tool_input: { command } };
+    assert.equal(answer(payload), null, command);
+    assert.equal(slicedToolInput(payload).command, command.replace(/(heavy\.dart"?)/, '$1 --wait-max-min=10'));
+  }
+});
+
 test('the hook writes its answer for a payload on stdin, nothing otherwise', () => {
   const hook = fileURLToPath(new URL('./require_heavy_lease.mjs', import.meta.url));
   const run = (command) =>
@@ -165,6 +175,173 @@ test('the hook writes its answer for a payload on stdin, nothing otherwise', () 
   const left = run('dart tool/heavy.dart -- flutter test');
   assert.equal(left.status, 0);
   assert.equal(left.stdout, '');
+});
+
+const SPELLINGS = JSON.parse(readFileSync(new URL('./heavy_spellings.json', import.meta.url), 'utf8'));
+const caught = ({ cmd, powershell }) => rerouted(cmd, { runner: 'R', cwd: os.tmpdir(), powershell });
+
+// The same table holds heavy.dart: fushi/test/tools/heavy_commands_test.dart.
+test('every known way to start Dart tests goes through the scheduler, once', () => {
+  for (const row of SPELLINGS) {
+    const out = caught(row);
+    assert.equal(out !== null, row.kind !== null, `${row.cmd} -> ${out}`);
+    if (out === null) continue;
+    assert.equal(caught({ ...row, cmd: out }), null, `twice: ${out}`);
+    // Put in front of the tool, nothing else touched: taken out again it is the line as typed.
+    assert.equal(out.replace(/node (["']?)R\1 /g, ''), row.cmd);
+    // What the shell then hands to heavy_exec.mjs is one too, whatever the line had in variables.
+    const argv = row.runs.split(' ');
+    const { checkout } = routeFor(argv, path.dirname(fileURLToPath(import.meta.url)));
+    assert.notEqual(checkout, null, row.runs);
+  }
+});
+
+test('nothing in the registry is without a row that goes wrong when it is taken out', () => {
+  const wrong = () => SPELLINGS.some((row) => (caught(row) !== null) !== (row.kind !== null));
+  const { dartTests } = LIST;
+  assert.equal(wrong(), false);
+  const spare = [];
+  const without = (what, at, key, left) => {
+    const was = at[key];
+    if (left === undefined) delete at[key];
+    else at[key] = left;
+    if (!wrong()) spare.push(what);
+    at[key] = was;
+  };
+  // Every list in it, entry by entry; every switch; every number.
+  const each = (what, how) => {
+    for (const [key, value] of Object.entries(how)) {
+      if (Array.isArray(value)) for (const x of value) without(`${what} ${key} ${x}`, how, key, value.filter((v) => v !== x));
+      else if (value === true) without(`${what} ${key}`, how, key, false);
+      else if (value > 0) without(`${what} ${key}`, how, key, 0);
+    }
+  };
+  for (const form of dartTests.forms) {
+    // `test:test` is not `test`: each of the two spellings is its own.
+    without(`${form.exe} ${form.words.join(' ')}`, dartTests, 'forms', dartTests.forms.filter((f) => f !== form));
+  }
+  for (const part of ['wrappers', 'shells']) {
+    for (const [name, how] of Object.entries(dartTests[part])) {
+      without(`${part} ${name}`, dartTests[part], name);
+      each(name, how);
+    }
+  }
+  for (const o of dartTests.valueOptions) {
+    without(`the option ${o}`, dartTests, 'valueOptions', dartTests.valueOptions.filter((v) => v !== o));
+  }
+  without('the name of a test file', dartTests, 'fileSuffix', '_none.dart');
+  // All of them at once: each is to be deleted, or its row is missing.
+  assert.deepEqual(spare, []);
+  assert.equal(wrong(), false);
+});
+
+test('a scheduler switched off on the command line is refused with what to do instead', (t) => {
+  const { other } = guestDirs(t);
+  const says = (command, more = {}) => answer({ tool_name: 'Bash', cwd: other, tool_input: { command } , ...more })?.hookSpecificOutput;
+  for (const command of [
+    'FUSHI_HEAVY=off flutter test test/a_test.dart',
+    'FUSHI_HEAVY="off" dart test/a_test.dart',
+    'env A=1 FUSHI_HEAVY=off dart run test',
+    'export FUSHI_HEAVY=off; dart test',
+    'export A=1 FUSHI_HEAVY=off && cd x && flutter analyze',
+    'FUSHI_HEAVY=off bash -c "flutter build apk"',
+    "bash -c 'export FUSHI_HEAVY=off; dart test'",
+    'FUSHI_HEAVY=off npm test',
+    'FUSHI_HEAVY=off dart tool/heavy.dart -- flutter test',
+    'FUSHI_HEAVY=off bash tool/rust_test.sh fushi_fsrs',
+    'FUSHI_HEAVY_LEASE=1 dart test',
+    'DIST_CHECKOUT=/x dart test',
+    'CI=true flutter test',
+    // What this hook's own answers tell to send.
+    'FUSHI_HEAVY=off node tool/claude_hooks/heavy_exec.mjs dart test',
+    'CI=true node "/x y/tool/claude_hooks/heavy_exec.mjs" --wait-max-min=10 dart test',
+    'export FUSHI_HEAVY=off; node "$W/tool/claude_hooks/heavy_exec.mjs" flutter analyze',
+    'env -S "FUSHI_HEAVY=off dart test"',
+    'timeout 60 env FUSHI_HEAVY=off dart test',
+    'FUSHI_HEAVY=off bash <<EOF\ndart test\nEOF',
+    'echo "dart test" | FUSHI_HEAVY=off bash',
+    // In the text a shell is given, whatever way.
+    "bash <<'EOF'\nFUSHI_HEAVY=off dart test\nEOF",
+    "bash <<'EOF'\ncd x\nCI=true dart test\nEOF",
+    'bash <<< "FUSHI_HEAVY=off dart test"',
+    'echo "FUSHI_HEAVY=off dart test" | bash',
+    'echo FUSHI_HEAVY=off dart test | bash',
+    'cat <<EOF | bash\nFUSHI_HEAVY=off dart test\nEOF',
+    "printf 'cd x\\nFUSHI_HEAVY=off dart test\\n' | sh",
+    "bash <<'EOF'\nbash <<< 'FUSHI_HEAVY=off dart test'\nEOF",
+    `FUSHI_HEAVY=off bash -c 'echo "$(dart test)"'`,
+    'x=$(FUSHI_HEAVY=off dart test)',
+    '(FUSHI_HEAVY=off dart test)',
+    // However the word is quoted.
+    'env "FUSHI_HEAVY=off" dart test',
+    'bash -c "FUSHI_HEAVY=\\"off\\" dart test"',
+    // The runner behind node's options, and as a program.
+    'FUSHI_HEAVY=off node --no-warnings tool/claude_hooks/heavy_exec.mjs dart test',
+    'FUSHI_HEAVY=off node -r ./a.cjs tool/claude_hooks/heavy_exec.mjs --wait-max-min=10 dart test',
+    'FUSHI_HEAVY=off tool/claude_hooks/heavy_exec.mjs dart test',
+  ]) {
+    const out = says(command);
+    assert.equal(out?.permissionDecision, 'deny', command);
+    assert.match(out.permissionDecisionReason, /绕过调度器[\s\S]*--no-cache[\s\S]*--status/, command);
+  }
+  for (const command of ["$env:FUSHI_HEAVY = 'off'; dart test", "$env:FUSHI_HEAVY='off'; cd C:\\x\\; dart test"]) {
+    assert.equal(says(command, { tool_name: 'PowerShell' })?.permissionDecision, 'deny', command);
+  }
+  for (const command of [
+    'FUSHI_HEAVY=off node a.mjs', 'export FUSHI_HEAVY=off; git status', 'grep FUSHI_HEAVY=off a.md',
+    'FUSHI_HEAVY=off dart tool/heavy.dart --status', 'node tool/claude_hooks/heavy_exec.mjs dart test',
+    // Named in plain text, and no heavy work.
+    'FUSHI_HEAVY=off dart $P probe.dart', 'FUSHI_HEAVY=off dart "$W/tool/x.dart"',
+    // No run: the choices about projects, and the runner's file given to something else.
+    'FUSHI_HEAVY=off node x/heavy_exec.mjs --projects list', 'FUSHI_HEAVY=off node a.mjs x/heavy_exec.mjs dart test',
+    'FUSHI_HEAVY=off node x/heavy_exec.mjs', 'FUSHI_HEAVY=off node --check x/a.mjs',
+  ]) assert.equal(says(command), undefined, command);
+  for (const command of [
+    'echo "FUSHI_HEAVY=off"; dart test', 'export FUSHI_HEAVY=off; unset FUSHI_HEAVY; dart test', 'CI=true npm test',
+    'FUSHI_HEAVY=off true; dart test', 'FUSHI_HEAVY=off env FUSHI_HEAVY= dart test',
+    // Filled in before the variable is set.
+    'FUSHI_HEAVY=off echo $(dart test)',
+  ]) assert.notEqual(says(command)?.updatedInput, undefined, command);
+  // The session's own environment is the user's, a runner's or a worker's: not touched.
+  assert.equal(answer({ tool_name: 'Bash', tool_input: { command: 'FUSHI_HEAVY=off dart test' } }, { env: { CI: 'true' } }), null);
+  assert.equal(answer({ tool_name: 'Bash', tool_input: { command: 'dart test' } }, { env: { FUSHI_HEAVY: 'off' } }), null);
+});
+
+test("an agent's own script that starts heavy work bare is refused, one that enters or has none is not", (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'heavy script '));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const says = (body, command = 'bash x.sh') => {
+    writeFileSync(path.join(dir, 'x.sh'), body);
+    return answer({ tool_name: 'Bash', cwd: dir, tool_input: { command } })?.hookSpecificOutput;
+  };
+  const out = says('set -e\ncd packages/x\nfor f in test/*_test.dart; do\n  dart test "$f"\ndone\n');
+  assert.equal(out?.permissionDecision, 'deny');
+  assert.match(out.permissionDecisionReason, /x\.sh 第 4 行[\s\S]*dart test/);
+  assert.equal(says('dart test\n', `cd '${dir}' && ./x.sh a`)?.permissionDecision, 'deny');
+  assert.equal(says('dart test\n', 'nohup bash x.sh > log')?.permissionDecision, 'deny');
+  for (const body of ['echo dart test\n', 'dart tool/heavy.dart -- dart test\n', '# dart test\ngit status\n', "cat <<'E'\ndart test\nE\n"]) {
+    assert.equal(says(body), undefined, body);
+  }
+  // One that enters does not switch it off on the way.
+  for (const body of [
+    'cd x\nFUSHI_HEAVY=off node /w/tool/claude_hooks/heavy_exec.mjs dart test\n',
+    'export FUSHI_HEAVY=off\ndart tool/heavy.dart -- dart test\n', '#!/bin/bash\nCI=true flutter test\n',
+  ]) {
+    const no = says(body);
+    assert.equal(no?.permissionDecision, 'deny', body);
+    assert.match(no.permissionDecisionReason, /x\.sh 第 2 行[\s\S]*绕过调度器[\s\S]*--no-cache/, body);
+  }
+  for (const body of ['node /w/tool/claude_hooks/heavy_exec.mjs dart test\n', 'echo FUSHI_HEAVY=off\ndart tool/heavy.dart -- dart test\n']) {
+    assert.equal(says(body), undefined, body);
+  }
+  // Written by the very command that runs it.
+  for (const command of [
+    "cat > y.sh <<'EOF'\ncd x\ndart test\nEOF\nbash y.sh", "cat <<'EOF' >./y.sh\nset -e\ndart test\nEOF\nchmod +x y.sh && ./y.sh",
+    "tee $S/y.sh <<'EOF'\n#\ndart test\nEOF\nbash -x $S/y.sh",
+  ]) assert.match(says('', command)?.permissionDecisionReason, /y\.sh 第 2 行/, command);
+  assert.equal(says('', "cat > y.sh <<'EOF'\ndart test\nEOF\nbash z.sh"), undefined);
+  assert.equal(says('dart test\n', 'cat x.sh'), undefined);
+  assert.equal(says('dart test\n', 'bash -n x.sh'), undefined);
 });
 
 test('Codex rewrites only literal single heavy commands and never answers permission requests', () => {
@@ -206,10 +383,7 @@ test('Codex rewrites only literal single heavy commands and never answers permis
   for (const env of [{CI:'true'}, {FUSHI_HEAVY:'off'}, {DIST_CHECKOUT:'here'}, {FUSHI_HEAVY_LEASE:'1'}]) {
     assert.equal(answer(payload('npm test && echo done'), {codex:true, env}), null);
   }
-  for (const prefix of ['echo "FUSHI_HEAVY=off"; ', 'FUSHI_HEAVY=off npm test; ',
-    'export FUSHI_HEAVY=off; npm test; unset FUSHI_HEAVY; ']) {
-    assert.equal(rerouted(prefix + 'npm test', {runner:'R'}),prefix + 'node "R" npm test');
-  }
+  assert.equal(rerouted('echo "FUSHI_HEAVY=off"; npm test', {runner:'R'}), 'echo "FUSHI_HEAVY=off"; node "R" npm test');
   assert.equal(run(payload('git status # check; flutter test')), '');
   assert.equal(run(payload('# cargo test && node --test')), '');
   assert.equal(run(payload('dart tool/heavy.dart -- flutter test')), '');
