@@ -46,10 +46,21 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5895 条。点号进各自文件。
+> 共 5906 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6944](bugs/BUG-6944-linux-screen-stays-awake-after-reading.md) | ✅ | ✅ | Linux 打开过书之后系统不再自动锁屏，直到退出 Fushi |
+| [BUG-6943](bugs/BUG-6943-lens-japanese-strips-latin-word-spaces.md) | ✅ | ✅ | Google Lens 识别语言为日语时，英文单词之间的空格被删掉 |
+| [BUG-6942](bugs/BUG-6942-sheet-full-detent-bottom-content-cut.md) | ✅ | ✅ | 底部面板展开到全高后，贴底的输入栏被屏幕底边切掉 |
+| [BUG-6941](bugs/BUG-6941-ai-refusal-misreported-as-reasoning-setting.md) | ✅ | ✅ | 没开推理却提示「请把推理改为默认」 |
+| [BUG-6940](bugs/BUG-6940-sheet-reversed-list-drag-closes.md) | ✅ | ✅ | 底部面板里翻看 AI 长回复，面板被收起 |
+| [BUG-6939](bugs/BUG-6939-interconnect-test-connection-p2p-url-rejected.md) | ✅ | ✅ | 互联「测试连接」对 P2P 地址恒失败 |
+| [BUG-6938](bugs/BUG-6938-media-server-subpages-bounce-when-services-off.md) | ✅ | ✅ | 「在线服务」模块关着时，媒体服务器页里点任何一种服务器都弹回 |
+| [BUG-6937](bugs/BUG-6937-duplicate-card-skips-after-mining.md) | ✅ | ✅ | 给已有卡的词再制卡后不执行制卡后动作 |
+| [BUG-6936](bugs/BUG-6936-popup-browse-button-squeezes-dict-name.md) | ✅ | ✅ | MDX 词典标题被翻阅按钮挤成竖排 |
+| [BUG-6935](bugs/BUG-6935-status-bar-icons-ignore-page-top-color.md) | ✅ | ✅ | 安卓浅色主题下黑底页面的状态栏图标看不清 |
+| [BUG-6934](bugs/BUG-6934-youtube-dubbed-audio-track-picked.md) | ✅ | ✅ | 多语言配音的 YouTube 视频时而进到配音音轨 |
 | [BUG-6933](bugs/BUG-6933-lyric-visualizer-wall-clock-frames.md) | ✅ | ✅ | 全屏歌词动画按墙钟推进，与出帧时间对不上 |
 | [BUG-6932](bugs/BUG-6932-cloud-batch-outlives-session.md) | ✅ | ✅ | 云机上会话已经断开，批次还照跑 |
 | [BUG-6931](bugs/BUG-6931-popup-settings-chip-touch-width.md) | ✅ | ✅ | 弹窗设置面板里的短名按钮块触屏命中区不足 44 |
@@ -290,7 +301,7 @@
 | [BUG-6407](bugs/BUG-6407-windows-posix-rename-access-denied-under-contention.md) | ✅ | ✅ | Windows 并发读写同一个文件时，原子写的改名偶发「拒绝访问」 |
 | [BUG-6406](bugs/BUG-6406-raw-animated-size-zero-duration-relayout.md) | ✅ | ✅ | 墨水屏或减弱动态效果下，直接用 AnimatedSize 的地方会报「mutated in its own performLayout」 |
 | [BUG-6405](bugs/BUG-6405-sched-daemon-shared-probe-health-flake.md) | 🚧 | 🚧 | sched-daemon-shared-probe-health-flake |
-| [BUG-6404](bugs/BUG-6404-data-root-copy-not-flushed-before-source-delete.md) | 🚧 | 🚧 | 跨盘搬数据目录：复制出的文件内容没有强制落盘就删源，紧接着断电可能丢数据 |
+| [BUG-6404](bugs/BUG-6404-data-root-copy-not-flushed-before-source-delete.md) | ✅ | ✅ | 跨盘搬数据目录：复制出的文件内容没有强制落盘就删源，紧接着断电可能丢数据 |
 | [BUG-6403](bugs/BUG-6403-delete-local-file-compares-path-text.md) | 🚧 | 🚧 | 删除条目并勾选「同时删除本地文件」时只比路径文本，会误删经另一条路径入库、还在用的文件 |
 | [BUG-6402](bugs/BUG-6402-dist-worker-unused-caches-chrome-clones.md) | ✅ | ✅ | dist-worker-unused-caches-chrome-clones |
 | [BUG-6401](bugs/BUG-6401-host-collection-manifest-stale-on-external-write.md) | 🚧 | 🚧 | host-collection-manifest-stale-on-external-write |
@@ -446,7 +457,7 @@
 | [BUG-6235](bugs/BUG-6235-ios-hdr-video-dark.md) | ✅ | ✅ | iOS 播 HDR 视频比系统播放器暗一截 |
 | [BUG-6234](bugs/BUG-6234-srs-multi-cap-minutes-display.md) | ✅ | ✅ | 多条每日复习上限并存时到期一格误显示剩余分钟 |
 | [BUG-6233](bugs/BUG-6233-audiobook-exact-cursor.md) | ✅ | ✅ | 有声书连续原文匹配把下一句的短词定位到上一句尾部 |
-| [BUG-6232](bugs/BUG-6232-desktop-wheel-dead-all-pages.md) | 🚧 | 🚧 | 桌面端滚轮在所有页面失效（拖滚动条正常） |
+| [BUG-6232](bugs/BUG-6232-desktop-wheel-dead-all-pages.md) | ✅ | ✅ | 桌面端滚轮在所有页面失效（拖滚动条正常） |
 | [BUG-6231](bugs/BUG-6231-yt-rqh-head-probe-403.md) | ✅ | ✅ | yt-rqh-head-probe-403 |
 | [BUG-6230](bugs/BUG-6230-ext-storage-write-fail-silent.md) | ✅ | ✅ | ext-storage-write-fail-silent |
 | [BUG-6229](bugs/BUG-6229-review-before-anki.md) | ✅ | ✅ | 已使用 Fushi 复习的配对设备仍被询问新卡去向 |

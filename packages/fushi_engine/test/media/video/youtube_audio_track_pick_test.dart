@@ -5,7 +5,7 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 import 'package:test/test.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt;
 
-/// 多语言配音的 YouTube 视频默认播原声（BUG-6905，反馈 dP4CaMsjHC）。
+/// 多语言配音的 YouTube 视频默认播原声（BUG-6934，反馈 dP4CaMsjHC）。
 yt.AudioOnlyStreamInfo _stream(
   String id, {
   required int kbps,
