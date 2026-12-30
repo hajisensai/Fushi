@@ -612,16 +612,30 @@ Future<SchedClient> _connectScope({
   throw StateError('sched: could not connect to the scheduler: $lastProblem');
 }
 
-/// The daemon whose endpoint is in [stateDir], connected for [purpose], or
-/// null when none answers; never starts one.
-Future<SchedClient?> schedConnectAt(
+/// Connects to the daemon in [stateDir] or throws [SchedFailed] with
+/// the reason. Never starts a daemon or retries the connection.
+Future<SchedClient> schedConnectAt(
   Directory stateDir, {
   required String purpose,
   String? distConfig,
 }) async {
-  final SchedEndpoint? ep = SchedEndpoint.read(stateDir);
-  if (ep == null) return null;
-  return (await _hello(ep, purpose, distConfig)).client;
+  final SchedEndpoint ep;
+  try {
+    ep = SchedEndpoint.readRequired(stateDir);
+  } on PathNotFoundException {
+    throw const SchedFailed('missing endpoint.json');
+  } on FileSystemException catch (e) {
+    throw SchedFailed('cannot read endpoint.json: ${e.osError ?? e.message}');
+  } on FormatException catch (e) {
+    throw SchedFailed(e.message);
+  }
+  final _Hello hello = await _hello(ep, purpose, distConfig);
+  final SchedClient? client = hello.client;
+  if (client != null) return client;
+  final Object? why =
+      hello.newer ??
+      (hello.older ? 'older generation than $kSchedGeneration' : hello.problem);
+  throw SchedFailed('scheduler pid ${ep.pid}, port ${ep.port}: $why');
 }
 
 /// The machine's shared daemon (`<heavyDir>/sched`) over a delegate
@@ -936,13 +950,30 @@ Future<_Hello> _hello(
       'distConfig': distConfig,
     }),
   );
-  final Map<String, Object?>? first = await router.first.timeout(
-    const Duration(seconds: 15),
-    onTimeout: () => null,
-  );
-  if (first == null) {
+  final Map<String, Object?>? first;
+  try {
+    first = await router.first.timeout(const Duration(seconds: 15));
+  } on TimeoutException {
     await wire.close();
-    return const _Hello(problem: 'the scheduler did not answer hello');
+    return const _Hello(problem: 'timed out waiting for hello');
+  }
+  if (first == null) {
+    // Router completes with null only on EOF. A FormatException may
+    // contain the entire reply, so report its type, not its source.
+    final Object? cause = await wire.closed;
+    final String detail = switch (cause) {
+      null => '',
+      SocketException(:final osError) => ': ${osError ?? 'socket error'}',
+      _ => ': ${cause.runtimeType}',
+    };
+    return _Hello(problem: 'connection closed before hello reply$detail');
+  }
+  if ((first['t'] != 'welcome' && first['t'] != 'refuse') ||
+      first['generation'] is! int? ||
+      first['proto'] is! int? ||
+      first['pid'] is! int?) {
+    await wire.close();
+    return const _Hello(problem: 'invalid hello reply');
   }
   if (first['t'] == 'welcome') {
     final int generation = first['generation'] as int? ?? 0;
@@ -970,7 +1001,13 @@ Future<_Hello> _hello(
           '$kSchedGeneration (rebase onto develop)',
     );
   }
-  return _Hello(problem: 'refused: ${first['why']}');
+  final String why = first['why'] is String
+      ? first['why'] as String
+      : 'unspecified';
+  return _Hello(
+    problem:
+        'refused: ${ep.token.isEmpty ? why : why.replaceAll(ep.token, '[redacted]')}',
+  );
 }
 
 /// Asks the daemon at [ep] to retire; true when it said it will.

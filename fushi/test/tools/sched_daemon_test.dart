@@ -5923,6 +5923,113 @@ void main() {
     });
   });
 
+  group('schedConnectAt diagnoses a failed connection (BUG-6452)', () {
+    const String token = 'fixture-secret-do-not-log';
+    Future<void> fails(String reason) async {
+      await expectLater(
+        schedConnectAt(tmp, purpose: 'test'),
+        throwsA(
+          isA<SchedFailed>().having(
+            (SchedFailed e) => e.why,
+            'why',
+            allOf(contains(reason), isNot(contains(token))),
+          ),
+        ),
+      );
+    }
+
+    void endpoint(int port) {
+      SchedEndpoint(
+        port: port,
+        pid: pid,
+        proto: kSchedProtocol,
+        generation: kSchedGeneration,
+        token: token,
+        hash: 'test',
+      ).write(tmp);
+    }
+
+    test(
+      'missing, incomplete and malformed endpoint; optional reads stay nullable',
+      () async {
+        final File file = File('${tmp.path}/endpoint.json');
+        await fails('missing endpoint.json');
+        file.writeAsStringSync('{"token":"$token",');
+        await fails('invalid JSON');
+        expect(SchedEndpoint.read(tmp), isNull);
+        file.writeAsStringSync(jsonEncode(<String, Object?>{'token': token}));
+        await fails('invalid fields');
+        expect(SchedEndpoint.read(tmp), isNull);
+      },
+    );
+
+    test('connection refused reports the port', () async {
+      final ServerSocket server = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final int port = server.port;
+      endpoint(port);
+      await server.close();
+      await fails('no answer on port $port');
+    });
+
+    Future<void> reply(String? line, String why) async {
+      final ServerSocket server = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(server.close);
+      endpoint(server.port);
+      final Future<void> sent = server.first.then<void>((Socket s) async {
+        await s.first;
+        if (line != null) s.writeln(line);
+        await s.close();
+      });
+      await fails(why);
+      await sent;
+    }
+
+    test(
+      'closed before welcome, invalid response and explicit refusal',
+      () async {
+        await reply(null, 'closed before');
+        await reply('{"token":"$token",', 'FormatException');
+        await reply(
+          '{"t":"welcome","generation":"$token"}',
+          'invalid hello reply',
+        );
+        await reply(
+          jsonEncode(<String, Object?>{
+            't': 'refuse',
+            'proto': kSchedProtocol,
+            'generation': kSchedGeneration,
+            'why': 'already retiring $token',
+          }),
+          'already retiring',
+        );
+      },
+    );
+
+    test('protocol and generation mismatches are distinguishable', () async {
+      await reply(
+        jsonEncode(<String, Object?>{
+          't': 'welcome',
+          'generation': kSchedGeneration - 1,
+        }),
+        'older generation',
+      );
+      await reply(
+        jsonEncode(<String, Object?>{
+          't': 'refuse',
+          'proto': kSchedProtocol + 1,
+          'generation': kSchedGeneration + 1,
+        }),
+        'protocol',
+      );
+    });
+  });
+
   // Decision infra-sched-private-daemon-fairness: a private daemon (a
   // checkout whose scheduler is not the released one) drove other machines
   // itself, outside the shared queue's fair order.
@@ -5943,11 +6050,11 @@ void main() {
         drivesRemotes: false,
       );
       p.debugUseConfig(configPath());
-      final SchedClient c = (await schedConnectAt(
+      final SchedClient c = await schedConnectAt(
         Directory('${tmp.path}/sched-dev/p'),
         purpose: 'test',
         distConfig: configPath(),
-      ))!;
+      );
       clients.add(c);
       final List<SchedJobEvent> ev = collect(
         c.submit(
@@ -6096,10 +6203,10 @@ void main() {
         drivesRemotes: false,
         slots: 2,
       );
-      final SchedClient own = (await schedConnectAt(
+      final SchedClient own = await schedConnectAt(
         Directory('${tmp.path}/sched-dev/p'),
         purpose: 'test',
-      ))!;
+      );
       int started = 0;
       final SchedClient c = SchedClient.privateScope(
         own: own,
@@ -6297,10 +6404,10 @@ void main() {
       await startDaemon(stateName: 'sched-dev/p', drivesRemotes: false);
       Future<void> submit(Set<SchedCloudProvider> may) async {
         final SchedClient c = SchedClient.privateScope(
-          own: (await schedConnectAt(
+          own: await schedConnectAt(
             Directory('${tmp.path}/sched-dev/p'),
             purpose: 'test',
-          ))!,
+          ),
           link: SchedDelegateLink(
             heavyDir: tmp,
             toolDir: tmp.path,
@@ -6412,10 +6519,10 @@ void main() {
         slots: 2,
       );
       Future<SchedClient> client(Future<void> Function() ensure) async {
-        final SchedClient own = (await schedConnectAt(
+        final SchedClient own = await schedConnectAt(
           Directory('${tmp.path}/sched-dev/p'),
           purpose: 'test',
-        ))!;
+        );
         final SchedClient c = SchedClient.privateScope(
           own: own,
           link: SchedDelegateLink(
