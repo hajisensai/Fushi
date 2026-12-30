@@ -1,6 +1,6 @@
-/// 发现域服务（F7 第二轮：从 AppModel 拆出）：发现源注册表与重建、自配源写回口、停用清单、
+/// 发现域服务（F7 第二轮：从 AppModel 拆出）：发现源注册表与重建、自配源写回口、
 /// 发现直链下载队列与保活、发现下载落点、发现导入执行器（含有声书转录路由）、Audiobookshelf
-/// 共享协议层注册表。内置 / 预置源与 BT 站管理是商店受限能力，经 `discoveryFeature` 登记。
+/// 共享协议层注册表。BT 站是商店受限能力，经 `discoveryFeature` 登记。
 ///
 /// 宿主（AppModel）经 [DiscoveryContext] 给出这一代的连接 / 偏好 / 生命周期；本文件不
 /// import AppModel（`import_cycle_guard_test`）。
@@ -158,35 +158,32 @@ class DiscoveryHost extends ChangeNotifier {
     );
   }
 
-  /// 发现页源注册表（懒建，app 生命周期常驻）。内置源在此登记；加源 = 加一个
-  /// adapter 实例。停用清单见 [discoveryDisabledSourceIds]。
+  /// 发现页源注册表（懒建，app 生命周期常驻）。不内置任何源，全部由用户
+  /// 自己添加；停用的条目不登记，所以注册表里的都是启用的。
   ///
-  /// 用户自配源来自偏好：发现页与「发现来源」设置区只在初始化完成后的界面里构建，偏好
+  /// 用户自配源来自偏好：发现页只在初始化完成后的界面里构建，偏好
   /// 此时已装载；没装载就建 = 读偏好直接抛（不再先建一份缺用户源的注册表、装载后再换）。
   MediaDiscoveryService get mediaDiscoveryService => _mediaDiscoveryServiceSlot
       .obtain(_context.ownerScope, _buildMediaDiscoveryService);
 
   MediaDiscoveryService _buildMediaDiscoveryService() {
     // 两道判据分开登记（判据本身只写在 store_compliance.dart）：
-    //  * 内置 / 预置源与用户添加的 BT 站（种子索引，落地只有 torrent）过
+    //  * 用户添加的 BT 站（种子索引，落地只有 torrent）过
     //    [StoreRestrictedCapability.externalDiscovery]——iOS 上一个都不登记；
     //  * 用户自己填地址的服务器（OPDS / AList 站点 / Audiobookshelf）过
     //    [userConfiguredServersAvailable]——iOS 也登记（2026-10-27 用户拍板：
     //    App Store 5.2.3 限制的是未授权第三方来源，连接用户自己的服务器不在此列）。
     //
-    // iOS 上没有用户服务器时注册表就是空的，而不是返回 null：设置页的「发现来源」
-    // 开关区、停用清单、发现页自身都无条件解引用本 getter，把合规边界做成一条
+    // iOS 上没有用户服务器时注册表就是空的，而不是返回 null：设置页与
+    // 发现页都无条件解引用本 getter，把合规边界做成一条
     // 空指针路径只会换来一批 iOS 专属崩溃。空注册表让这些消费端自然渲染成「没有源」。
-    final bool builtInSources =
+    final bool btSiteSources =
         StoreRestrictedCapability.externalDiscovery.isAvailable;
     final bool userServerSources = userConfiguredServersAvailable;
     return MediaDiscoveryService(
       sources: <MediaDiscoverySource>[
-        if (builtInSources)
-          ...discoveryFeature.required.builtInSources(
-            prefs: _prefs,
-            httpClientFactory: _context.createDownloadHttpClient,
-          ),
+        if (btSiteSources)
+          ...discoveryFeature.required.btSiteSources(prefs: _prefs),
         if (userServerSources) ..._userServerDiscoverySources(),
       ],
     );
@@ -197,9 +194,7 @@ class DiscoveryHost extends ChangeNotifier {
   List<MediaDiscoverySource> _userServerDiscoverySources() =>
       <MediaDiscoverySource>[
         // 用户自配的 OPDS 服务器：**运行期**由偏好展开，一条配置 = 一个源
-        // 实例。停用的条目直接不进注册表（而不是进了再靠停用清单挡）——
-        // 源开关列表遍历的就是本注册表，两套「关掉」的语义并存只会让设置页
-        // 出现一个既在清单里又被排除的幽灵条目。
+        // 实例。停用的条目直接不进注册表。
         for (final OpdsServerConfig server in _prefs.discoveryOpdsServers)
           if (server.enabled)
             OpdsDiscoverySource(
@@ -289,41 +284,6 @@ class DiscoveryHost extends ChangeNotifier {
         'audiobookshelfApis',
         (AudiobookshelfApiRegistry registry) => registry.close(),
       );
-
-  /// 「全部源」聚合排除的源 id（用户显式单选某源时不受限）。
-  Set<String> get discoveryDisabledSourceIds => <String>{
-    for (final String id in _prefs.discoveryDisabledSources.split(','))
-      if (id.trim().isNotEmpty) id.trim(),
-  };
-
-  /// 旧内置 BT 站的一次性升级迁移：必须在首页首帧写 `first_time_setup` 之前、任何消费方读
-  /// BT 站清单之前跑。本构建不带内置 / 预置发现源时没有可迁的东西。
-  Future<void> settleLegacyBuiltinBtSites() async => discoveryFeature.orNull
-      ?.settleLegacyBuiltinBtSites(prefs: _prefs, database: _context.database);
-
-  /// 开/关一个发现源。停用清单是逗号分隔的字符串，读写都只经这一个入口，
-  /// 免得每个调用点各写一份 split/join。
-  Future<void> setDiscoverySourceEnabled(String sourceId, bool enabled) async {
-    await _prefs.setDiscoveryDisabledSources(
-      _toggleDisabledId(discoveryDisabledSourceIds, sourceId, enabled),
-    );
-    notifyListeners();
-  }
-
-  static String _toggleDisabledId(
-    Set<String> current,
-    String sourceId,
-    bool enabled,
-  ) {
-    final Set<String> next = <String>{...current};
-    if (enabled) {
-      next.remove(sourceId);
-    } else {
-      next.add(sourceId);
-    }
-    final List<String> sorted = next.toList()..sort();
-    return sorted.join(',');
-  }
 
   /// 发现页直链下载队列（懒建，app 生命周期常驻——关闭发现页不中断下载，
   /// 语义同 [mangaDownloadService]）。

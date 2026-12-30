@@ -123,10 +123,8 @@
   "discovery_source_add_title": "إضافة مصدر",
   "discovery_source_chip_browsable": "قابل للتصفح",
   "discovery_source_chip_pinned": "مثبّت",
-  "discovery_source_chip_preset": "مدمج",
   "discovery_source_chip_search_only": "للبحث فقط",
   "discovery_source_chip_user_added": "أضافه المستخدم",
-  "discovery_source_kinds_label": "يغطي: ${kinds}",
   "discovery_source_language_multi": "متعدد اللغات",
   "discovery_source_load_failed": "يتعذر الاتصال",
   "discovery_source_pick_hint": "اختر مصدراً للتصفح، أو اكتب كلمة مفتاحية للبحث في كل مصدر",
@@ -134,7 +132,5 @@
   "discovery_sources_all_count": "الكل ${n}",
   "discovery_sources_excluded_caption": "يستثني الـ ${n} المعروضة أعلاه",
   "discovery_sources_order_caption": "المثبّتة أولًا، ثم حسب ترتيبك",
-  "discovery_sources_settings_hint": "المصادر المدمجة التي تشارك في بحث \"جميع المصادر\" في صفحة الاستكشاف. اختيار مصدر واحد من القائمة المنسدلة يعمل دائماً حتى لو كان مُوقفاً هنا.",
-  "discovery_sources_settings_title": "مصادر الاستكشاف",
   "discovery_sources_unavailable": "جميع المصادر غير متاحة"
 }

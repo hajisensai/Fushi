@@ -123,10 +123,8 @@
   "discovery_source_add_title": "Ajouter une source",
   "discovery_source_chip_browsable": "Navigable",
   "discovery_source_chip_pinned": "Épinglée",
-  "discovery_source_chip_preset": "Intégrée",
   "discovery_source_chip_search_only": "Recherche seule",
   "discovery_source_chip_user_added": "Ajoutée par l'utilisateur",
-  "discovery_source_kinds_label": "Couvre : ${kinds}",
   "discovery_source_language_multi": "Multilingue",
   "discovery_source_load_failed": "Connexion impossible",
   "discovery_source_pick_hint": "Choisissez une source à parcourir, ou tapez un mot-clé pour chercher dans toutes les sources",
@@ -134,7 +132,5 @@
   "discovery_sources_all_count": "Toutes (${n})",
   "discovery_sources_excluded_caption": "Hors les ${n} affichées ci-dessus",
   "discovery_sources_order_caption": "Épinglées d'abord, puis dans votre ordre",
-  "discovery_sources_settings_hint": "Quelles sources intégrées participent à la recherche Toutes les sources de la page Découvrir. Choisir une seule source dans le menu déroulant fonctionne toujours, même si elle est désactivée ici.",
-  "discovery_sources_settings_title": "Sources de découverte",
   "discovery_sources_unavailable": "Toutes les sources sont indisponibles"
 }

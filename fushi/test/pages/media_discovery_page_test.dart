@@ -124,9 +124,6 @@ class _FakeDiscovery extends DiscoveryHost {
   MediaDiscoveryService get mediaDiscoveryService => _owner._service;
 
   @override
-  Set<String> get discoveryDisabledSourceIds => const <String>{};
-
-  @override
   DiscoveryDownloadQueue get discoveryDownloadQueue => _owner._queue;
 
   @override

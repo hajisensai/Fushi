@@ -24,30 +24,24 @@ const String kLnReaderLegacyStoreMigratedKey = 'legacyBuiltinStoreMigrated';
 /// 导入完成后 `state.json` / `storage/` 改成的留底名后缀（保留到下一个正式版）。
 const String kLnReaderImportedSuffix = '.imported-v183';
 
-/// 旧内置仓库的迁移判据（纯函数）：
+/// 旧内置仓库从不落盘，它的地址只留在用户已装插件的来源字段里：导入时据此把缺的仓库
+/// 补成**普通的**用户仓库（排最前，与旧内置位置一致），已装插件因此继续能检查更新。
+/// 地址完全来自用户自己的数据，代码里不带任何仓库地址。
 ///
-/// - 已迁移过（[migrated]）→ 原样返回（用户迁移后自己删掉的不塞回来）；
-/// - 有已装插件的来源仓库是 [legacyUrl]、而用户仓库里还没有它 → 把它补成一条
-///   **普通的**用户仓库（排第一，与旧内置位置一致），已装插件因此继续能检查更新；
-/// - 从没装过官方插件 → 不补。
-///
-/// 只在导入时跑一次：导入之后仓库表就是唯一真相，不再需要「迁移已做」标记。
-List<LnReaderStore> migrateLegacyBuiltinLnReaderStore({
+/// [migrated]（旧版自己已补过）→ 原样返回：用户之后删掉的不塞回来。
+List<LnReaderStore> restoreLnReaderStoresOfPlugins({
   required List<LnReaderStore> stores,
   required List<LnReaderInstalledPlugin> installed,
-  required String legacyUrl,
   required bool migrated,
 }) {
   if (migrated) return stores;
-  if (stores.any((LnReaderStore store) => store.indexUrl == legacyUrl)) {
-    return stores;
-  }
-  final bool used = installed.any(
-    (LnReaderInstalledPlugin plugin) => plugin.storeUrl == legacyUrl,
-  );
-  if (!used) return stores;
+  final Set<String> known = <String>{
+    for (final LnReaderStore store in stores) store.indexUrl,
+  };
   return <LnReaderStore>[
-    LnReaderStore(indexUrl: legacyUrl, name: 'LNReader'),
+    for (final LnReaderInstalledPlugin plugin in installed)
+      if (plugin.storeUrl.isNotEmpty && known.add(plugin.storeUrl))
+        LnReaderStore(indexUrl: plugin.storeUrl, name: ''),
     ...stores,
   ];
 }
@@ -124,13 +118,7 @@ Directory _storageDirectory(Directory root) =>
 /// （字段类型不对、数组变对象）也**不抛**：解析只做类型检查不做类型断言，
 /// 对不上的同样记进 unreadable——这里抛出的 `Error` 会绕过宿主步骤的失败策略、
 /// 拖垮整个初始化。
-///
-/// [legacyBuiltinStoreUrl] 是旧版内置仓库的地址（在线小说源的实现给出）；本构建不带
-/// 在线小说源（iOS 商店版）时为 null，不补那条仓库登记，其余照导。
-Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
-  Directory root, {
-  String? legacyBuiltinStoreUrl,
-}) async {
+Future<LnReaderLegacySnapshot> readLnReaderLegacyState(Directory root) async {
   final List<String> unreadable = <String>[];
   final File stateFile = _stateFile(root);
   Map<String, Object?> state = <String, Object?>{};
@@ -189,14 +177,11 @@ Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
   if (migrated != null && migrated is! bool) {
     unreadable.add('state.json:$kLnReaderLegacyStoreMigratedKey');
   }
-  final List<LnReaderStore> stores = legacyBuiltinStoreUrl == null
-      ? stored
-      : migrateLegacyBuiltinLnReaderStore(
-          stores: stored,
-          installed: plugins,
-          legacyUrl: legacyBuiltinStoreUrl,
-          migrated: migrated == true,
-        );
+  final List<LnReaderStore> stores = restoreLnReaderStoresOfPlugins(
+    stores: stored,
+    installed: plugins,
+    migrated: migrated == true,
+  );
 
   // 安全文件名 → 插件 id：已装插件按它反查；卸载后保留下来的存储（卸载默认留
   // 登录态）没有登记可查，安全名就是它的 id（插件 id 实际都是安全字符）。
@@ -467,18 +452,13 @@ Future<void> importLnReaderLegacySnapshot(
 /// 中途崩溃：1、2 之间或 2 回滚——账本没写、旧文件原样，下次整步重做；2 提交之后、
 /// 3 之前——账本已完成，下次启动执行器补调 [finish]。
 final class LnReaderLegacyImportStep extends FileHostStep {
-  LnReaderLegacyImportStep({
-    required this.root,
-    this.legacyBuiltinStoreUrl,
-    int Function()? clock,
-  }) : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
-       super(V183HostStepId.m2LnreaderImport);
+  LnReaderLegacyImportStep({required this.root, int Function()? clock})
+    : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
+      super(V183HostStepId.m2LnreaderImport);
 
   /// `<support>/lnreader`。
   final Directory root;
 
-  /// 见 [readLnReaderLegacyState]。
-  final String? legacyBuiltinStoreUrl;
   final int Function() _clock;
 
   /// 读旧文件的 IO 失败不拖住启动：LNReader 面据「账本没写」显示「状态读取失败」，
@@ -492,10 +472,7 @@ final class LnReaderLegacyImportStep extends FileHostStep {
 
   @override
   Future<void> prepare() async {
-    _snapshot = await readLnReaderLegacyState(
-      root,
-      legacyBuiltinStoreUrl: legacyBuiltinStoreUrl,
-    );
+    _snapshot = await readLnReaderLegacyState(root);
   }
 
   @override

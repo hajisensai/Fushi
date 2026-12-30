@@ -162,7 +162,7 @@
   "settings_lookup_summary": "Dictionaries, lookup methods, entry display and popup",
   "settings_lookup_swipe_to_close_hint": "Swipe horizontally on the popup to close it",
   "settings_manga_ocr_section_title": "OCR",
-  "settings_manga_online_base_url_subtitle": "Index address of the manga extension repository",
+  "settings_manga_online_base_url_subtitle": "Address of the Mokuro catalog site you use. Leave empty to hide the catalog.",
   "settings_manga_panel_model_title": "Panel model",
   "settings_media_lock_passcode": "Unlock passcode",
   "settings_media_lock_passcode_hint": "Set or change the passcode for showing locked titles. Changing it asks you to verify first.",

@@ -447,7 +447,6 @@ const Set<String> _schemaBodyPages = <String>{
   'services/services.alist_sites',
   'services/services.audiobookshelf_servers',
   'services/services.bt_sites',
-  'services/services.discovery_sources',
   'services/services.jimaku',
   'services/services.kavita_servers',
   'services/services.media_server.jellyfin',
@@ -552,9 +551,6 @@ const Map<String, List<String>> _flowOps = <String, List<String>>{
     'lookup.browser_extension.cli.open_extensions_page',
   ],
   'services.media_server.plex': <String>['services.media_server.plex.sign_in'],
-  'services.discovery_sources': <String>[
-    'services.discovery_sources.cli.sources',
-  ],
   'services.opds_servers': <String>[
     'services.opds_servers.cli.servers',
     'services.opds_servers.cli.test',

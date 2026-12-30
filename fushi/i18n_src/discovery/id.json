@@ -123,10 +123,8 @@
   "discovery_source_add_title": "Tambah sumber",
   "discovery_source_chip_browsable": "Dapat dijelajahi",
   "discovery_source_chip_pinned": "Disematkan",
-  "discovery_source_chip_preset": "Bawaan",
   "discovery_source_chip_search_only": "Hanya pencarian",
   "discovery_source_chip_user_added": "Ditambahkan pengguna",
-  "discovery_source_kinds_label": "Mencakup: ${kinds}",
   "discovery_source_language_multi": "Multibahasa",
   "discovery_source_load_failed": "Tidak dapat terhubung",
   "discovery_source_pick_hint": "Pilih sumber untuk dijelajahi, atau ketik kata kunci untuk mencari setiap sumber",
@@ -134,7 +132,5 @@
   "discovery_sources_all_count": "Semua ${n}",
   "discovery_sources_excluded_caption": "Tidak termasuk ${n} yang ditampilkan di atas",
   "discovery_sources_order_caption": "Yang disematkan lebih dulu, lalu sesuai urutan Anda",
-  "discovery_sources_settings_hint": "Sumber bawaan mana yang berpartisipasi dalam pencarian Semua sumber halaman Jelajahi. Memilih satu sumber di dropdown sumber selalu berfungsi, bahkan saat dinonaktifkan di sini.",
-  "discovery_sources_settings_title": "Sumber pencarian",
   "discovery_sources_unavailable": "Semua sumber tidak tersedia"
 }

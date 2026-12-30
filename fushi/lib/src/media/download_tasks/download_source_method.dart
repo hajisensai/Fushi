@@ -58,8 +58,7 @@ DownloadTransferMethod discoveryTransferMethodOf(DiscoveryPayloadKind kind) =>
       DiscoveryPayloadKind.httpFile => DownloadTransferMethod.direct,
     };
 
-/// 发现源条目是不是外部来源：内置发现源（真红小站 / Nyaa / 内置 AList …）是
-/// 第三方站点；用户自配的 OPDS / Audiobookshelf 是用户自己指定的服务器，不标。
+/// 发现源条目是不是外部来源：用户自配的来源是用户自己指定的，不标。
 /// 源已不在注册表时按外部处理。
 bool isExternalDiscoverySource(
   MediaDiscoveryService service,

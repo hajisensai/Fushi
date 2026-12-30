@@ -123,10 +123,8 @@
   "discovery_source_add_title": "소스 추가",
   "discovery_source_chip_browsable": "둘러보기 가능",
   "discovery_source_chip_pinned": "고정됨",
-  "discovery_source_chip_preset": "기본 제공",
   "discovery_source_chip_search_only": "검색 전용",
   "discovery_source_chip_user_added": "사용자 추가",
-  "discovery_source_kinds_label": "대상: ${kinds}",
   "discovery_source_language_multi": "다국어",
   "discovery_source_load_failed": "연결할 수 없음",
   "discovery_source_pick_hint": "탐색할 소스를 선택하거나 키워드를 입력하여 모든 소스 검색",
@@ -134,7 +132,5 @@
   "discovery_sources_all_count": "전체 ${n}개",
   "discovery_sources_excluded_caption": "위에 표시된 ${n}개 제외",
   "discovery_sources_order_caption": "고정 항목 먼저, 그다음 지정한 순서",
-  "discovery_sources_settings_hint": "탐색 페이지의 전체 소스 검색에 참여할 내장 소스를 선택합니다. 소스 드롭다운에서 단일 소스를 선택하면 여기서 꺼져 있어도 항상 작동합니다.",
-  "discovery_sources_settings_title": "탐색 소스",
   "discovery_sources_unavailable": "모든 소스를 사용할 수 없습니다"
 }

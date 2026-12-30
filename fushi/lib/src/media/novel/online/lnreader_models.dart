@@ -5,12 +5,6 @@ import 'package:fushi_engine/media/import/generated_book_language.dart'
 import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 
-/// LNReader 官方插件仓库地址。**不再内置**（2026-10-09 用户口径：「扩展仓库内置
-/// 仓库全部不内置」）。只服务 v182 旧状态导入（`LnReaderLegacyImportStep`）：2026-09-25 ~
-/// 2026-10-09 的版本把它当成运行时合成、不落盘、不可删的内置项。
-const String kLnReaderLegacyOfficialStoreUrl =
-    'https://raw.githubusercontent.com/LNReader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json';
-
 /// LNReader 插件仓库索引里的一条（`plugins.min.json` 顶层数组的元素）。
 ///
 /// 字段与上游 `PluginItem` 一一对应；`storeUrl` 是本地补的来源仓库地址。

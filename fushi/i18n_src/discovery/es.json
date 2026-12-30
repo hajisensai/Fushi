@@ -123,10 +123,8 @@
   "discovery_source_add_title": "Añadir fuente",
   "discovery_source_chip_browsable": "Explorable",
   "discovery_source_chip_pinned": "Fijada",
-  "discovery_source_chip_preset": "Integrada",
   "discovery_source_chip_search_only": "Solo búsqueda",
   "discovery_source_chip_user_added": "Añadida por el usuario",
-  "discovery_source_kinds_label": "Cubre: ${kinds}",
   "discovery_source_language_multi": "Multilingüe",
   "discovery_source_load_failed": "No se puede conectar",
   "discovery_source_pick_hint": "Elija una fuente para explorar, o escriba una palabra clave para buscar en todas las fuentes",
@@ -134,7 +132,5 @@
   "discovery_sources_all_count": "Todas ${n}",
   "discovery_sources_excluded_caption": "Excluye las ${n} mostradas arriba",
   "discovery_sources_order_caption": "Primero las fijadas, luego en tu orden",
-  "discovery_sources_settings_hint": "Qué fuentes integradas participan en la búsqueda de Todas las fuentes de la página Descubrir. Elegir una sola fuente en el menú desplegable siempre funciona, incluso cuando está desactivada aquí.",
-  "discovery_sources_settings_title": "Fuentes de descubrimiento",
   "discovery_sources_unavailable": "Todas las fuentes no están disponibles"
 }

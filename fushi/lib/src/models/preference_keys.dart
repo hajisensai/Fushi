@@ -281,6 +281,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'dictionary_update_interval',
   // 发现页「全部源」聚合排除的内置源 id（逗号分隔，默认空）。String，读写见
   // PreferencesRepository。用户 BT 站展开的发现源各自带 enabled，不进这里。
+  // 冻结：旧「内置发现源」停用清单。内置源已全部移除，不再读写。
   'discovery_disabled_sources',
   // bool（默认 true）：发现页隐藏疑似漫画（`DiscoveryContentHint.manga`）的
   // 条目；undecided 保留。读写见 PreferencesRepository。
@@ -1109,8 +1110,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 手机字幕遥控器控制卡按钮布局 JSON（VideoRemoteControlLayout，v1 槽位表）。
   'video_remote_control_layout',
   // 旧「内置视频资源索引器」停用清单（逗号分隔）。内置 BT 站已整体移除（用户
-  // 自己添加 BT 站，见 resource_bt_sites），存量键冻结、不再写；只有一次性升级迁移
-  // （引擎 bt_site_legacy_migration.dart）读它决定迁出站点的启停。留在这里也为键名
+  // 自己添加 BT 站，见 resource_bt_sites），存量键冻结、不再读写；留在这里只为键名
   // 不被别的功能复用。
   'video_resource_disabled_sources',
   'video_respect_ass_style',

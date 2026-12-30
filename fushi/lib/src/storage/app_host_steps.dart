@@ -48,7 +48,6 @@ List<HostStep> appHostSteps({
   ),
   LnReaderLegacyImportStep(
     root: Directory(AppStorageArea.lnreader.pathUnder(databaseDirectory)),
-    legacyBuiltinStoreUrl: onlineNovelFeature.orNull?.legacyBuiltinStoreUrl,
   ),
   legacyDownloadImport ??
       const AbsentHostStep(V183HostStepId.n1LegacyPlansFinal, '本构建不带下载中心'),

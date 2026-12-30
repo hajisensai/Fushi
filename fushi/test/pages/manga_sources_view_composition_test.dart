@@ -140,7 +140,7 @@ void main() {
 
     // BUG-1710：原「浏览」tab 已并进「发现」，这些能力现在落在发现页 +
     // 「浏览来源」节两个文件里。断言跟着搬家，一条都没放宽。
-    test('「发现」页恒有 mokuro.moe，Mihon 在线源与它并列', () {
+    test('「发现」页有 Mokuro 目录（填了地址时），Mihon 在线源与它并列', () {
       final String discovery = _read(<String>[
         'discovery',
         'manga_discovery_page.dart',
@@ -157,7 +157,7 @@ void main() {
       expect(
         section,
         contains('t.mihon_source_browse_mokuro'),
-        reason: 'mokuro.moe 是内置来源，任何平台都必须在「浏览来源」节里',
+        reason: 'Mokuro 目录不依赖扩展宿主，任何平台都要能出现在「浏览来源」节里',
       );
       expect(
         discovery,

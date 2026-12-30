@@ -467,9 +467,6 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
           .load(
             request,
             sourceId: _sourceId == kDiscoveryAllSourcesId ? null : _sourceId,
-            disabledSourceIds: _sourceId == kDiscoveryAllSourcesId
-                ? appModel.discoveryHost.discoveryDisabledSourceIds
-                : const <String>{},
             // 渐进交付：快源先上屏，不等慢源（模式与漫画全源搜索一致）。
             onUpdate: append
                 ? null
@@ -645,14 +642,12 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
     return parts.join(' · ');
   }
 
-  /// 来源块 / 选中页头的 chip：能力（可浏览 / 仅搜索）+ 出处（预置 / 用户添加）。
+  /// 来源块 / 选中页头的 chip：能力（可浏览 / 仅搜索）+ 用户添加。
   List<String> _sourceChips(MediaDiscoverySource source) => <String>[
     source.capabilities.supportsBrowse
         ? t.discovery_source_chip_browsable
         : t.discovery_source_chip_search_only,
-    source.isUserConfigured
-        ? t.discovery_source_chip_user_added
-        : t.discovery_source_chip_preset,
+    t.discovery_source_chip_user_added,
   ];
 
   /// 页面动作：AI 找资源 +「⋯」。在库页 / 浏览外壳里登记进外壳的动作槽（浮动

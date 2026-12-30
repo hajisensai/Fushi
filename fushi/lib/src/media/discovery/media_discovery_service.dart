@@ -95,9 +95,6 @@ class MediaDiscoveryService {
   /// 的根目录冒充成聚合结果（BUG-1711）。所以非搜索请求必须指定 [sourceId]，
   /// 否则 [ArgumentError]；UI 侧的空查询聚合态应当让用户先选来源。
   ///
-  /// [disabledSourceIds] 只作用于聚合扇出（默认聚合排除的源，如 18+ 源）；
-  /// 显式指定 [sourceId] 时不受它限制——用户点名即同意。
-  ///
   /// [onUpdate]：**渐进交付**（模式取自漫画全源搜索）——每有一个源完成就用
   /// 当前累积结果回调一次，快源不等慢源；分片顺序始终按 priority，不随完成
   /// 顺序跳动。最终完整结果仍由返回值给出。[maxConcurrent] 限流只为不让
@@ -105,7 +102,6 @@ class MediaDiscoveryService {
   Future<DiscoveryAggregateResult> load(
     DiscoveryRequest request, {
     String? sourceId,
-    Set<String> disabledSourceIds = const <String>{},
     void Function(DiscoveryAggregateResult partial)? onUpdate,
     int maxConcurrent = 6,
   }) async {
@@ -126,11 +122,7 @@ class MediaDiscoveryService {
     } else {
       // 聚合恒为搜索（上面的入参约束已挡下非搜索），只按搜索能力筛。
       candidates = sourcesFor(request.kind)
-          .where(
-            (MediaDiscoverySource s) =>
-                !disabledSourceIds.contains(s.id) &&
-                s.capabilities.supportsSearch,
-          )
+          .where((MediaDiscoverySource s) => s.capabilities.supportsSearch)
           .toList();
     }
     if (candidates.isEmpty) return DiscoveryAggregateResult();

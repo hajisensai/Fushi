@@ -65,7 +65,8 @@ class _ServerShapedClient extends MokuroMoeClient {
 
 /// 假下载器：`run` 记录 `(系列, 卷)` 并回传测试受控的事件流。
 class _FakeDownloader extends MokuroMoeVolumeDownloader {
-  _FakeDownloader(this.calls) : super(client: MokuroMoeClient());
+  _FakeDownloader(this.calls)
+    : super(client: MokuroMoeClient(baseUrl: 'https://mokuro.example'));
 
   final List<(String, String)> calls;
   final StreamController<MokuroMoeVolumeDownloadEvent> ctrl =

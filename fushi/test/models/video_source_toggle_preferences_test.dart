@@ -74,11 +74,6 @@ void main() {
     expect(prefs.btSites, isEmpty);
   });
 
-  test('discovery excludes nothing by default (no built-in adult source)', () {
-    // 内置 BT 发现源已不存在；用户站点各自带 enabled。
-    expect(prefs.discoveryDisabledSources, '');
-  });
-
   test('keys are registered as known preference keys', () {
     // 未登记的键会被偏好审计当成孤儿清掉。旧停用清单键冻结但仍登记，防止键名
     // 被别的功能复用。

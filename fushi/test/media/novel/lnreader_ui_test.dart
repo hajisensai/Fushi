@@ -64,7 +64,7 @@ void main() {
       ],
     );
     // 预置一个已装插件（表 + 源码文件），其余目录由 debugSetAvailable 给。仓库表里
-    // 是导入时由旧内置仓库迁移来的那条普通记录（migrateLegacyBuiltinLnReaderStore）。
+    // 是导入时由旧内置仓库迁移来的那条普通记录（restoreLnReaderStoresOfPlugins）。
     (:db, :store) = newLnReaderTestStore();
     await seedLnReaderState(
       db,

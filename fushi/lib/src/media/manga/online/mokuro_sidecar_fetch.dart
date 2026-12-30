@@ -17,25 +17,28 @@ Future<String?> fetchMokuroSidecar(
   String? sourceName,
   String? sourceBaseUrl,
 }) async {
-  if (!isMokuroSource(
+  final Uri? origin = mokuroSourceOrigin(
     entry,
     sourceName: sourceName,
     sourceBaseUrl: sourceBaseUrl,
-  )) {
-    return null;
-  }
+  );
+  if (origin == null) return null;
   final MokuroSidecarIdentity? identity = mokuroSidecarIdentity(entry, chapter);
   if (identity == null) {
     return null;
   }
-  final Uri uri = mokuroSidecarUri(identity.seriesPath, identity.volumeName);
+  final Uri uri = mokuroSidecarUri(
+    origin,
+    identity.seriesPath,
+    identity.volumeName,
+  );
   final HttpClient client = createAppHttpClient();
   try {
     final HttpClientRequest request = await client
         .getUrl(uri)
         .timeout(kMokuroSidecarTimeout);
     request.headers
-      ..set(HttpHeaders.refererHeader, 'https://mokuro.moe/catalog')
+      ..set(HttpHeaders.refererHeader, '$origin/catalog')
       ..set(HttpHeaders.acceptHeader, 'application/json');
     final HttpClientResponse response = await request.close().timeout(
       kMokuroSidecarTimeout,
@@ -106,7 +109,7 @@ MokuroSidecarIdentity? mokuroSidecarIdentity(
   return MokuroSidecarIdentity(seriesPath: seriesPath, volumeName: volumeName);
 }
 
-Uri mokuroSidecarUri(String seriesPath, String volumeName) {
+Uri mokuroSidecarUri(Uri origin, String seriesPath, String volumeName) {
   final String encodedSeries = seriesPath
       .split('/')
       .where((String s) => s.isNotEmpty)
@@ -114,13 +117,14 @@ Uri mokuroSidecarUri(String seriesPath, String volumeName) {
       .join('/');
   final String encodedVolume = Uri.encodeComponent(volumeName);
   return Uri.parse(
-    'https://mokuro.moe/mokuro-reader/$encodedSeries/$encodedVolume.mokuro',
+    '$origin/mokuro-reader/$encodedSeries/$encodedVolume.mokuro',
   );
 }
 
-/// Require both the registered source identity and its host. This prevents a
-/// random chapter containing `|` from causing an unsolicited Mokuro request.
-bool isMokuroSource(
+/// The site origin of a source that identifies itself as Mokuro, or null. The
+/// sidecar is only ever requested from the source's own site, so no address is
+/// built in and a random chapter containing `|` causes no request elsewhere.
+Uri? mokuroSourceOrigin(
   OnlineMangaLibraryEntry entry, {
   String? sourceName,
   String? sourceBaseUrl,
@@ -133,22 +137,22 @@ bool isMokuroSource(
     raw['source'],
     raw['sourceLabel'],
   ].whereType<String>().join(' ').trim().toLowerCase();
-  final String host =
-      <Object?>[
-            sourceBaseUrl,
-            raw['source_base_url'],
-            raw['sourceBaseUrl'],
-            raw['baseUrl'],
-            raw['url'],
-          ]
-          .whereType<String>()
-          .map(_hostOf)
-          .firstWhere((String value) => value.isNotEmpty, orElse: () => '');
-  return name.contains('mokuro') &&
-      (host == 'mokuro.moe' || host.endsWith('.mokuro.moe'));
+  if (!name.contains('mokuro')) return null;
+  return <Object?>[
+    sourceBaseUrl,
+    raw['source_base_url'],
+    raw['sourceBaseUrl'],
+    raw['baseUrl'],
+    raw['url'],
+  ].whereType<String>().map(_originOf).nonNulls.firstOrNull;
 }
 
-String _hostOf(String value) => Uri.tryParse(value)?.host.toLowerCase() ?? '';
+Uri? _originOf(String value) {
+  final Uri? uri = Uri.tryParse(value.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  if (uri.scheme != 'https' && uri.scheme != 'http') return null;
+  return Uri.parse(uri.origin);
+}
 
 String? _string(Object? value) {
   if (value is! String) return null;

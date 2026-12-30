@@ -123,10 +123,8 @@
   "discovery_source_add_title": "添加来源",
   "discovery_source_chip_browsable": "可浏览",
   "discovery_source_chip_pinned": "已置顶",
-  "discovery_source_chip_preset": "内置",
   "discovery_source_chip_search_only": "仅搜索",
   "discovery_source_chip_user_added": "用户添加",
-  "discovery_source_kinds_label": "覆盖：${kinds}",
   "discovery_source_language_multi": "多语言",
   "discovery_source_load_failed": "无法连接",
   "discovery_source_pick_hint": "选择来源浏览，或输入关键词搜索全部来源",
@@ -134,7 +132,5 @@
   "discovery_sources_all_count": "全部 ${n}",
   "discovery_sources_excluded_caption": "不含上方已显示的 ${n} 个",
   "discovery_sources_order_caption": "置顶在前，其余按现有顺序",
-  "discovery_sources_settings_hint": "哪些内置来源参与发现页「全部源」聚合搜索。在源下拉里显式单选某个源不受此处影响。",
-  "discovery_sources_settings_title": "发现来源",
   "discovery_sources_unavailable": "全部来源都不可用"
 }

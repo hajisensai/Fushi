@@ -8,7 +8,6 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_languages.dart'
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi/src/media/video/scraper/tmdb_default_key.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart';
-import 'package:fushi/src/pages/implementations/discovery_source_settings_section.dart';
 import 'package:fushi/src/pages/implementations/alist_site_settings_section.dart';
 import 'package:fushi/src/pages/implementations/audiobookshelf_server_settings_section.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_server_settings_section.dart';
@@ -198,12 +197,6 @@ SettingsDestination buildServicesDestination() {
               status: downloads.indexersStatus,
               body: downloads.indexersSettings,
             ),
-          _servicePage(
-            id: 'services.discovery_sources',
-            title: t.discovery_sources_settings_title,
-            status: (SettingsContext c) => t.settings_service_builtin,
-            body: (SettingsContext c) => const DiscoverySourceSettingsSection(),
-          ),
         ],
       ),
       SettingsSection(

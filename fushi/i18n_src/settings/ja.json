@@ -162,7 +162,7 @@
   "settings_lookup_summary": "辞書、検索方法、項目の表示、ポップアップ",
   "settings_lookup_swipe_to_close_hint": "ポップアップを横にスワイプして閉じます",
   "settings_manga_ocr_section_title": "OCR",
-  "settings_manga_online_base_url_subtitle": "漫画拡張機能リポジトリのインデックスアドレス",
+  "settings_manga_online_base_url_subtitle": "利用するMokuroカタログサイトのアドレス。空欄にするとカタログは表示されません。",
   "settings_manga_panel_model_title": "コマ検出モデル",
   "settings_media_lock_passcode": "ロック解除パスコード",
   "settings_media_lock_passcode_hint": "ロックした作品を表示するためのパスコードを設定・変更します。変更時は先に認証が必要です。",

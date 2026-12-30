@@ -45,7 +45,6 @@ const Map<String, List<SettingsItem> Function()> _rowFlowOps =
       'lookup.custom_css': dictStyleFlowOps,
       'local_services.browser_extension': browserExtensionFlowOps,
       'services.media_server.plex': plexAccountSignInFlowOps,
-      'services.discovery_sources': discoverySourcesFlowOps,
       'services.opds_servers': opdsServerFlowOps,
       'services.alist_sites': alistSiteFlowOps,
       'services.audiobookshelf_servers': audiobookshelfServerFlowOps,

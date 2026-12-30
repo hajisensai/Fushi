@@ -41,6 +41,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
+import 'package:fushi/src/media/manga/download/manga_download_service.dart'
+    show MangaDownloadPreconditionFailed;
 import 'package:fushi/src/media/manga/download/mokuro_volume_download.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -137,6 +139,17 @@ class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
     final StreamController<MokuroMoeVolumeDownloadEvent> controller =
         StreamController<MokuroMoeVolumeDownloadEvent>();
     controller.onListen = () {
+      if (client.baseUrl.isEmpty) {
+        // 目录站由用户自己填：清空地址后，排队中的卷再试也没有用。
+        controller
+          ..addError(
+            const MangaDownloadPreconditionFailed(
+              'No Mokuro catalog URL is configured',
+            ),
+          )
+          ..close();
+        return;
+      }
       _run(
         controller,
         db: db,
@@ -340,7 +353,7 @@ class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
         }
         part.deleteSync();
         if (retried) {
-          throw StateError('mokuro.moe CBZ invalid after retry: $url');
+          throw StateError('Mokuro CBZ invalid after retry: $url');
         }
         await _downloadCbz(controller, url: url, target: target, retried: true);
         return;
@@ -407,7 +420,7 @@ class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
         try {
           part.deleteSync();
         } catch (_) {}
-        throw StateError('mokuro.moe CBZ is not a valid zip: $url');
+        throw StateError('Mokuro CBZ is not a valid zip: $url');
       }
       _finalizeCbz(part, target);
     } finally {
