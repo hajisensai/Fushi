@@ -87,6 +87,10 @@ try {
           return done && window.__fushiSeamless.activeChapter === ${step.promote}; })()`);
         if (!ok) failures.push(`${at}: chapter ${step.promote} was not promoted`);
       }
+      const toggle = (on) => driver.evalHere(`(() => {
+        for (const [name, cls] of Object.entries(${JSON.stringify(step.classes || {})})) __find(name).classList.toggle(cls, ${on});
+        return 0; })()`);
+      if (step.classes) await toggle(true);
       for (const [prop, expected] of Object.entries(step.expect || {})) {
         const names = Object.keys(expected);
         const got = await driver.evalHere(`__read(${JSON.stringify(names)}, ${JSON.stringify(prop)})`);
@@ -96,6 +100,7 @@ try {
           }
         });
       }
+      if (step.classes) await toggle(false);
     }
   }
 } finally {

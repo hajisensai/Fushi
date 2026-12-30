@@ -675,9 +675,13 @@ body::after {
       selectionBase,
       colors.backgroundColor,
     );
-    final String themedRubyCss = !einkMode && rubyColor != null
-        ? 'ruby > rt, ruby > rtc { color: $rubyColor; }\n'
+    // 没有注音色时也下发这条（不带 color，注音照常继承）：`--fushi-ruby-ink` 是给引擎
+    // author_styles.js 认它的标记，那边凭这一条判断哪些注音归阅读器定色，选择器只写在这里。
+    final String themedRubyColor = !einkMode && rubyColor != null
+        ? ' color: $rubyColor;'
         : '';
+    final String themedRubyCss =
+        'ruby > rt, ruby > rtc { --fushi-ruby-ink: 1;$themedRubyColor }\n';
     // 查词高亮文字色（拍板台 -8azTfJh_v）：设了就让查词选区的各条绘制路径
     // （::highlight、ruby 分流 class、旧 WebView 包裹 span、与当前句重叠的 ruby）都换成
     // 这个字色，配合底色做出反色高亮；没设时一律 inherit（跟随正文，与历史输出逐字

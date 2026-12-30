@@ -168,6 +168,191 @@ void main() {
     await expectAuthorStylePages(pages);
   }, timeout: const Timeout(Duration(seconds: 85)));
 
+  // 注音有没有自己的颜色看主题（自定义主题有，预设纸色与墨水屏没有），而分组只在装章时做一次：
+  // 不论开章时是哪种主题，来回切之后都要对。
+  test('注音：带 rb / span 基字、作者给注音定色，有无注音色都看得清', () async {
+    const String book =
+        'p{color:#000}'
+        '.own rt{color:#222}'
+        'rt.strong{color:#333}'
+        '.card{background:#eee}'
+        '.photo{background-image:url(x.png)}';
+    const String weakBook = 'p{color:#000}rt{color:#200}';
+    const String body =
+        '<p id="p"><ruby id="rbr"><rb id="rb">漢</rb><rt id="rbrt">かん</rt></ruby>'
+        '<ruby><span id="sb">字</span><rt id="sbrt"><span id="sbin">じ</span></rt></ruby>'
+        '<ruby>裸<rt id="bare">はだか</rt></ruby></p>'
+        '<p class="own"><ruby><rb>自</rb><rt id="own">じ</rt></ruby></p>'
+        '<p><ruby><rb>強</rb><rt id="strong" class="strong">つよ</rt></ruby></p>'
+        '<p>地<span id="card" class="card">札<ruby><rb id="cardrb">札</rb>'
+        '<rt id="cardrt">ふだ</rt></ruby></span></p>'
+        '<p>地<span id="photo" class="photo">写</span></p>'
+        '<div id="wrap" style="color:#000"><p id="inwrap" style="color:inherit">'
+        '<ruby><rb>包</rb><rt id="wraprt">つつ</rt></ruby></p></div>';
+    String chapter(String css) =>
+        '<html><head><title>注</title><style>$css</style></head>'
+        '<body>$body</body></html>';
+    const String ruby = 'rgb(180, 180, 180)';
+    const String lightRuby = 'rgb(90, 90, 90)';
+    const String white = 'rgb(255, 255, 255)';
+    // 基字与注音的期望：[ink] 正文，[note] 归阅读器定色的注音，[strong] 作者自己定色的注音。
+    Map<String, String> inks(
+      String ink,
+      String note, {
+      required String strong,
+      required String cardNote,
+    }) => <String, String>{
+      'p': ink,
+      'rb': ink,
+      'sb': ink,
+      'inwrap': ink,
+      'rbrt': note,
+      'sbrt': note,
+      'sbin': note,
+      'bare': note,
+      'wraprt': note,
+      'own': strong,
+      'strong': strong,
+      // 作者的浅底黑字、背景图上的字不跟着外层一起变。
+      'card': _black,
+      'cardrb': _black,
+      'cardrt': cardNote,
+      'photo': _black,
+    };
+    final List<Map<String, Object?>> pages = <Map<String, Object?>>[];
+    for (final ReaderViewMode mode in ReaderViewMode.values) {
+      final ReaderSettings settings = await authorStyleSettings(mode);
+      String css(
+        String bg,
+        String fg, {
+        String? rubyColor,
+        bool eink = false,
+      }) => ReaderContentStyles.css(
+        settings: settings,
+        themeOverride: 'system-theme',
+        customBg: bg,
+        customFg: fg,
+        linkColor: _link,
+        rubyColor: rubyColor,
+        einkMode: eink,
+        einkDark: eink,
+        selectionTextColor: '#ff0000',
+      );
+      final String preset = css('#0a0a0a', _darkInk);
+      final String custom = css('#0a0a0a', _darkInk, rubyColor: ruby);
+      final String light = css('#ffffff', _black, rubyColor: lightRuby);
+      Map<String, Object?> presetStep(String name, {String? css}) =>
+          authorStyleStep(
+            name,
+            css: css,
+            expect: <String, Map<String, String>>{
+              'color': inks(
+                _darkInk,
+                _darkInk,
+                strong: _darkInk,
+                cardNote: _black,
+              ),
+            },
+          );
+      // 浅灰注音落在作者的浅底上看不清，换成那块底上作者自己的字色。
+      Map<String, Object?> customStep(String name, {String? css}) =>
+          authorStyleStep(
+            name,
+            css: css,
+            expect: <String, Map<String, String>>{
+              'color': inks(_darkInk, ruby, strong: _darkInk, cardNote: _black),
+            },
+          );
+      for (final bool startsCustom in <bool>[false, true]) {
+        pages.add(
+          authorStylePage(
+            name: '${mode.storedName} 开章${startsCustom ? '有' : '没有'}注音色',
+            mode: mode,
+            chapters: <String>[chapter(book)],
+            css: startsCustom ? custom : preset,
+            steps: <Map<String, Object?>>[
+              startsCustom ? customStep('开章') : presetStep('开章'),
+              startsCustom
+                  ? presetStep('切到没有注音色', css: preset)
+                  : customStep('切到有注音色', css: custom),
+              authorStyleStep(
+                '墨水屏深色',
+                css: css('#ffffff', _black, rubyColor: ruby, eink: true),
+                expect: <String, Map<String, String>>{
+                  'color': inks(white, white, strong: white, cardNote: _black),
+                },
+              ),
+              authorStyleStep(
+                '浅色主题',
+                css: light,
+                expect: <String, Map<String, String>>{
+                  'color': <String, String>{
+                    ...inks(
+                      _black,
+                      lightRuby,
+                      strong: 'rgb(34, 34, 34)',
+                      cardNote: lightRuby,
+                    ),
+                    'strong': 'rgb(51, 51, 51)',
+                  },
+                },
+              ),
+              presetStep('换回没有注音色', css: preset),
+              // 查词点亮带 <rb> 的 ruby：基字用查词字色，注音留在正文色。
+              authorStyleStep(
+                '查词高亮',
+                classes: const <String, String>{
+                  'rbr': 'fushi-selection-ruby-active',
+                },
+                expect: const <String, Map<String, String>>{
+                  'color': <String, String>{
+                    'rb': 'rgb(255, 0, 0)',
+                    'rbrt': _darkInk,
+                  },
+                },
+              ),
+            ],
+          ),
+        );
+      }
+      // 书用低特异性的 rt{color} 给注音定色：有注音色时阅读器的规则压过它，没有时它生效。
+      pages.add(
+        authorStylePage(
+          name: '${mode.storedName} 书自己给 rt 定色',
+          mode: mode,
+          chapters: <String>[chapter(weakBook)],
+          css: custom,
+          steps: <Map<String, Object?>>[
+            authorStyleStep(
+              '开章有注音色',
+              expect: const <String, Map<String, String>>{
+                'color': <String, String>{'rbrt': ruby, 'sbin': ruby},
+              },
+            ),
+            authorStyleStep(
+              '没有注音色',
+              css: preset,
+              expect: const <String, Map<String, String>>{
+                'color': <String, String>{'rbrt': _darkInk, 'sbin': _darkInk},
+              },
+            ),
+            authorStyleStep(
+              '浅色、没有注音色：还原成作者的',
+              css: css('#ffffff', _black),
+              expect: const <String, Map<String, String>>{
+                'color': <String, String>{
+                  'rbrt': 'rgb(34, 0, 0)',
+                  'sbin': 'rgb(34, 0, 0)',
+                },
+              },
+            ),
+          ],
+        ),
+      );
+    }
+    await expectAuthorStylePages(pages);
+  }, timeout: const Timeout(Duration(seconds: 85)));
+
   test('无缝衔接的邻章同样处理，晋升前后都对', () async {
     final ReaderSettings settings = await authorStyleSettings(
       ReaderViewMode.continuous,
@@ -182,7 +367,7 @@ void main() {
     // 每章有自己的样式表：晋升时 head 里的样式表跟着换。
     String chapter(int i, String color) =>
         '<html><head><title>$i</title><style>.c$i{color:$color}</style></head>'
-        '<body><p id="n$i" class="c$i">章$i</p><p id="p$i">素</p>'
+        '<body><p id="n$i" class="c$i">章$i<ruby><rb>音</rb><rt id="r$i">おと</rt></ruby></p><p id="p$i">素</p>'
         '${'<p>本文</p>' * 60}</body></html>';
     final String dark = css('#0a0a0a', _darkInk);
     await expectAuthorStylePages(<Map<String, Object?>>[
@@ -202,7 +387,9 @@ void main() {
             expect: const <String, Map<String, String>>{
               'color': <String, String>{
                 'n0': _darkInk,
+                'r0': _darkInk,
                 '1:n1': _darkInk,
+                '1:r1': _darkInk,
                 '1:p1': _darkInk,
               },
             },
@@ -226,7 +413,9 @@ void main() {
               'color': <String, String>{
                 '0:n0': _darkInk,
                 '1:n1': _darkInk,
+                '1:r1': _darkInk,
                 '2:n2': _darkInk,
+                '2:r2': _darkInk,
               },
             },
           ),

@@ -16,13 +16,15 @@ import 'reader_engine_js_fixture.dart';
 /// `test/reader/reader_author_styles_harness.mjs` 的页面与断言（真 Chrome 里按生产的下发
 /// 方式打开一章，读元素的计算样式）。
 ///
-/// 一步：换成 [css]（null = 不换）、等 [mounted] 章挂上、晋升 [promote] 章，然后逐项核对
+/// 一步：换成 [css]（null = 不换）、等 [mounted] 章挂上、晋升 [promote] 章、给元素加上
+/// [classes]（元素 id → class，模拟阅读器点亮高亮，本步核对完摘掉），然后逐项核对
 /// [expect]（CSS 属性 → 元素 id → 计算值；`advance` = 文字的实际宽度）。
 Map<String, Object?> authorStyleStep(
   String name, {
   String? css,
   int? mounted,
   int? promote,
+  Map<String, String>? classes,
   Map<String, Map<String, String>> expect =
       const <String, Map<String, String>>{},
 }) => <String, Object?>{
@@ -30,6 +32,7 @@ Map<String, Object?> authorStyleStep(
   'css': ?css,
   'mounted': ?mounted,
   'promote': ?promote,
+  'classes': ?classes,
   'expect': expect,
 };
 

@@ -13,9 +13,12 @@
 //    自己的样式表（id 以 fushi / __fushi 开头，shadow root 里 data-role 不是 epub 的）不碰。
 //  - 排版声明改写成「原值 × 变量」，变量由 ReaderContentStyles 写在 :root 上，所以改字号 / 行高 /
 //    字体只换变量，不再碰书的样式；改过的声明带着变量名，重复过一遍不会再乘。
-//  - 扫描结果是**与主题无关**的：带文字的元素各归一个「作者字色 + 作者底色」组，组号写在元素的
-//    data-fushi-ink 属性上。换主题只按新纸色重算各组的结论、重写一张生成样式表，不再碰 DOM，
+//  - 扫描结果是**与主题无关**的：带文字的元素各归一个「作者字色 + 作者底色」组，组号写在定下
+//    这个颜色的元素（自己声明了字色或底色的那层，不是每个继承它的后代）的 data-fushi-ink 上，
+//    后代照常继承：查词 / 有声书高亮、注音定色这些阅读器写在中间层的颜色才传得下去。换主题只按新纸色重算各组的结论、重写一张生成样式表，不再碰 DOM，
 //    所以可逆、幂等；VN 逐屏克隆、无缝邻章在 light / shadow 之间搬家都带着这个属性走。
+//  - 哪些文字算正文、怎么走一遍正文，这里不自己判：活动章读章内文本索引（R.documentText，开章
+//    只走一趟），邻章走 fushiSelection.bodyTextWalker；注音不在正文序列里，按元素另补。
 //  - 换色只改 color，不动盒模型，不引起重排。
 (function() {
   if (window.__fushiAuthorStyles) return;
@@ -28,10 +31,11 @@
   var THEME_LOSS = 0.75;
   var WHITE = [255, 255, 255, 1];
   var BLACK = [0, 0, 0, 1];
-  // 探针色：只在扫描那一刻顶替阅读器给正文 / 注音 / 链接的字色，用来认出「没有作者声明、
+  // 探针色：只在扫描那一刻顶替阅读器给正文 / 链接 / 注音的字色，用来认出「没有作者声明、
   // 继承主题」的字。半透明 + 罕见分量，书里不会有。
   var PROBE_TEXT = 'rgba(1, 2, 3, 0.5)';
   var PROBE_LINK = 'rgba(3, 2, 1, 0.5)';
+  var PROBE_RUBY = 'rgba(2, 3, 1, 0.5)';
 
   // ── 作者样式表 ──
   var sheetInfo = new WeakMap();
@@ -220,21 +224,58 @@
     return 'rgba(' + c.slice(0, 3).map(Math.round).join(', ') + ', ' + c[3] + ')';
   }
 
+  // ── 阅读器的注音定色规则 ──
+  // ReaderContentStyles 恒下发那一条（带标记属性 --fushi-ruby-ink），里面有没有 color 看主题：
+  // 自定义主题有注音色，预设纸色与墨水屏没有。选择器和层叠位置都以它本身为准，不另抄一份。
+  function rubyRuleOf(root) {
+    var sheets = root.styleSheets;
+    for (var i = 0; i < sheets.length; i++) {
+      var rules = isAuthorSheet(sheets[i]) ? null : rulesOf(sheets[i]);
+      for (var j = 0; rules && j < rules.length; j++) {
+        if (rules[j].style && rules[j].style.getPropertyValue('--fushi-ruby-ink')) return rules[j];
+      }
+    }
+    return null;
+  }
+  // 注音元素连同里面的元素；标签判据在 selection.js。
+  function annotationElements(content) {
+    var out = [];
+    content.querySelectorAll(window.fushiSelection.rubyAnnotationSelector).forEach(function(el) {
+      out.push(el);
+      el.querySelectorAll('*').forEach(function(inner) { out.push(inner); });
+    });
+    return out;
+  }
+  // 主题有注音色时由阅读器定色的那些元素（作者没有用更强的规则给它定色）。
+  function readerColoredNotes(notes, rule) {
+    var owned = new Set();
+    if (!rule || !notes.length) return owned;
+    rule.style.setProperty('color', PROBE_RUBY);
+    notes.forEach(function(el) { if (getComputedStyle(el).color === PROBE_RUBY) owned.add(el); });
+    return owned;
+  }
+
   // ── 分组 ──
-  // 组：ink = 作者字色（null = 继承主题正文色）；layers = 自下而上叠在纸上的作者底色（opaque =
-  // 最底下那层不透明，整叠与主题无关）；link = 在链接里面。
+  // 组：
+  //   ink     作者字色（null = 继承主题正文色）
+  //   layers  自下而上叠在纸上的作者底色（null = 有背景图，底下什么颜色不知道）；opaque = 最底下
+  //           那层不透明，整叠与主题无关
+  //   link    在链接里面
+  //   pin     字色是从外层继承来的、底色却是自己的：外层换了色，这里不换就得把原色写明
+  //   note    主题有注音色时由阅读器定色的注音；没有时按 ink 判断
+  //   quiet   note 之中没有自己颜色的：主题没有注音色时跟着外层走，不必下结论
   var groups = [];
   var groupIndex = Object.create(null);
-  function groupOf(ink, background, link) {
-    var key = (ink ? ink.join() : 'theme') + '|' + background.key + '|' + (link ? 'a' : '');
+  function groupOf(group) {
+    var key = JSON.stringify(group);
     if (groupIndex[key] === undefined) {
       groupIndex[key] = groups.length;
-      groups.push({ink: ink, layers: background.layers, opaque: background.opaque, link: link});
+      groups.push(group);
     }
     return groupIndex[key];
   }
 
-  var PAPER = {key: '', layers: [], opaque: false};
+  var PAPER = {layers: [], opaque: false};
   // null = 有背景图，底下是什么颜色不知道，不动那里的字。
   function backgroundsUnder(content, backdrops) {
     if (!backdrops) return function() { return PAPER; };
@@ -247,11 +288,11 @@
       var out;
       if (cs.backgroundImage && cs.backgroundImage !== 'none') out = null;
       else if (!fill) out = null;
-      else if (fill[3] >= 1) out = {key: fill.join(), layers: [fill], opaque: true};
+      else if (fill[3] >= 1) out = {layers: [fill], opaque: true};
       else {
         out = backgroundOf(el.parentElement);
         if (out && fill[3] > 0) {
-          out = {key: out.key + ';' + fill.join(), layers: out.layers.concat([fill]), opaque: out.opaque};
+          out = {layers: out.layers.concat([fill]), opaque: out.opaque};
         }
       }
       known.set(el, out);
@@ -261,9 +302,15 @@
   // <mark> 的黄底是浏览器自带的，不在任何样式表里。
   var INLINE_BACKDROP = 'mark, [style*="background" i], [bgcolor], [background]';
   var INLINE_INK = '[style*="color" i], [color], ' + INLINE_BACKDROP;
-  var NOT_TEXT = {script: 1, style: 1, noscript: 1, template: 1, title: 1, textarea: 1};
   function contentOf(root) {
     return root === document ? document.body : root.querySelector('.fushi-seamless-body');
+  }
+  function bodyTextNodes(root, content) {
+    if (root === document) return window.__fushiReaderCore.documentText.index().all;
+    var out = [];
+    var walker = window.fushiSelection.bodyTextWalker(content);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) out.push(node);
+    return out;
   }
   // 给带文字的元素归组。探针样式表在场时读计算样式，读完拿掉：同一个任务里完成，不出画面。
   function survey(root, content, backdrops) {
@@ -274,42 +321,66 @@
     var probe = document.createElement('style');
     probe.setAttribute('data-role', 'probe');
     probe.id = '__fushi-author-probe';
-    // 选择器与阅读器自己给这几处定色的规则逐一对应，所以与作者规则的胜负关系也一样。
+    // 选择器与阅读器自己给正文、链接定色的规则对应，与作者规则的胜负关系也一样；注音直接借用
+    // 阅读器那条规则本身。
     probe.textContent = '*{transition:none!important}' +
       (root === document ? 'html,body' : '.fushi-seamless-html,.fushi-seamless-body') +
       '{color:' + PROBE_TEXT + '!important}' +
-      'ruby>rt,ruby>rtc{color:' + PROBE_TEXT + '}' +
       'a{color:' + PROBE_LINK + '!important}';
     (root === document ? document.head : root).appendChild(probe);
+    var rubyRule = rubyRuleOf(root);
+    var rubyInk = rubyRule && rubyRule.style.getPropertyValue('color');
+    var notes = annotationElements(content);
+    var owned = readerColoredNotes(notes, rubyRule);
+    // 往下读的都是主题没有注音色时的颜色；有注音色时归阅读器管的那些记在 owned 里。
+    if (rubyRule) rubyRule.style.removeProperty('color');
     var backgroundOf = backgroundsUnder(content, backdrops);
-    var themed = getComputedStyle(content).color;
-    var link = PROBE_LINK;
+    var colors = new Map();
+    function colorOf(el) {
+      if (!colors.has(el)) colors.set(el, getComputedStyle(el).color);
+      return colors.get(el);
+    }
+    var themed = colorOf(content);
     var marks = [];
-    var seen = new Set();
+    // 元素 → 它的字色是不是由某个归了组的元素（自己或外层）定的。
+    var visited = new Map([[content, false]]);
     function visit(el) {
-      if (!el || seen.has(el)) return;
-      seen.add(el);
-      if (NOT_TEXT[el.localName] || el.namespaceURI === 'http://www.w3.org/2000/svg') return;
-      var color = getComputedStyle(el).color;
-      if (color === link) return;
+      if (!visited.has(el)) visited.set(el, classify(el));
+      return visited.get(el);
+    }
+    function classify(el) {
+      if (el.localName === 'textarea' || el.namespaceURI === 'http://www.w3.org/2000/svg') return false;
+      var color = colorOf(el);
+      if (color === PROBE_LINK) return false;
       var background = backgroundOf(el);
-      if (!background) return;
-      var ink = null;
-      if (color !== themed) {
-        ink = parseColor(color);
-        // 字色底色都是作者定的：对比度与主题无关，是作者的安排。
-        if (!ink || background.opaque) return;
-      } else if (background === PAPER) return;
-      marks.push([el, groupOf(ink, background, !!el.closest('a'))]);
+      var note = owned.has(el);
+      function mark(ink, pin, quiet) {
+        marks.push([el, groupOf({ink: ink, layers: background && background.layers,
+          opaque: !!background && background.opaque, link: !!el.closest('a'), pin: pin, note: note, quiet: quiet})]);
+      }
+      var ink = color === themed ? null : parseColor(color);
+      if (!ink && color !== themed) return false;
+      var inherited = color === colorOf(el.parentElement) && visit(el.parentElement);
+      if (color === colorOf(el.parentElement) && background === backgroundOf(el.parentElement)) {
+        // 阅读器的注音色落在作者的底色上仍要看得清。
+        if (note && background && background !== PAPER) mark(ink, false, true);
+        return inherited;
+      }
+      // 字色底色都是作者定的、或底下是图：是作者的安排，外层不动它就不用管。
+      var settled = !background || (ink ? background.opaque : background === PAPER);
+      if (settled && !inherited && !note) return false;
+      mark(ink, inherited, false);
+      return true;
     }
-    var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.parentElement !== content && /\S/.test(node.data)) visit(node.parentElement);
-    }
+    bodyTextNodes(root, content).forEach(function(node) {
+      if (/\S/.test(node.data)) visit(node.parentElement);
+    });
+    notes.forEach(visit);
     // 列表项的圆点 / 序号跟 <li> 自己的字色走，<li> 里可能没有直属文字。
     var items = content.querySelectorAll('li');
     for (var i = 0; i < items.length; i++) visit(items[i]);
     probe.remove();
+    if (rubyInk) rubyRule.style.setProperty('color', rubyInk);
     if (generated) generated.disabled = false;
     marks.forEach(function(m) { m[0].setAttribute(INK_ATTR, String(m[1])); });
   }
@@ -318,14 +389,25 @@
   function stack(layers, paper) {
     return layers.reduce(function(below, layer) { return over(layer, below); }, paper);
   }
-  // 这一组该换成什么字色；null = 作者的颜色看得清，不换。
+  // 这一组的字现在看得清（或本来就不归主题管）。
+  function readable(group, paper, theme) {
+    if (!paper) return true;
+    if (!group.ink) return contrast(theme.text, paper) >= MIN_CONTRAST;
+    if (group.opaque) return true;
+    var now = contrast(group.ink, paper);
+    return now >= MIN_CONTRAST || now >= THEME_LOSS * contrast(group.ink, stack(group.layers, WHITE));
+  }
+  // 这一组该换成什么字色；null = 不用写，保持现有的颜色。
   function replacementFor(group, theme) {
-    var paper = stack(group.layers, theme.paper);
-    if (group.ink) {
-      var now = contrast(group.ink, paper);
-      if (now >= MIN_CONTRAST) return null;
-      if (now >= THEME_LOSS * contrast(group.ink, stack(group.layers, WHITE))) return null;
-    } else if (contrast(theme.text, paper) >= MIN_CONTRAST) return null;
+    var paper = group.layers && stack(group.layers, theme.paper);
+    if (group.note && theme.ruby) {
+      // 注音色落在纸上是主题自己的搭配，只看它被作者的底色弄成什么样。
+      if (!paper || !group.layers.length) return null;
+      var ruby = contrast(theme.ruby, paper);
+      if (ruby >= MIN_CONTRAST || ruby >= THEME_LOSS * contrast(theme.ruby, theme.paper)) return null;
+      if (group.ink && contrast(group.ink, paper) >= MIN_CONTRAST) return css(group.ink);
+    } else if (group.quiet) return null;
+    else if (readable(group, paper, theme)) return group.pin ? css(group.ink || theme.text) : null;
     // 链接里的字跟链接色走。
     if (group.link) return 'inherit';
     if (!group.layers.length || contrast(theme.text, paper) >= MIN_CONTRAST) return css(theme.text);
@@ -342,7 +424,9 @@
     var text = parseColor(body.color);
     var paper = parseColor(body.backgroundColor);
     if (!text || !paper) return '';
-    var theme = {text: text, paper: over(paper, WHITE)};
+    var rubyRule = rubyRuleOf(document);
+    var theme = {text: text, paper: over(paper, WHITE),
+      ruby: rubyRule && parseColor(rubyRule.style.getPropertyValue('color'))};
     var out = '';
     groups.forEach(function(group, i) {
       var color = replacementFor(group, theme);
