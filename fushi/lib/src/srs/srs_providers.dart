@@ -238,9 +238,8 @@ final Provider<SrsReviewGestureMap> srsReviewGesturesProvider =
 /// 用户要不要藏评分按钮（按 profile 的偏好，默认不藏）。真藏不藏还要看
 /// [srsReviewRatingBarHideableProvider]。
 final Provider<bool> srsReviewHideRatingBarProvider = Provider<bool>(
-  (Ref ref) => ref.watch(
-    appProvider.select((AppModel app) => app.prefsRepo.srsReviewHideRatingBar),
-  ),
+  (Ref ref) =>
+      _watchPref(ref, (PreferencesRepository p) => p.srsReviewHideRatingBar),
 );
 
 /// 藏掉评分按钮后还评不评得了：答案面的手势至少能评「重来」和「良好」；桌面上滑动 / 长按

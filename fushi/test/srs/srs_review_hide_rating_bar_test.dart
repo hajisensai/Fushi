@@ -30,6 +30,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import 'support/srs_write_settle.dart';
 
 final StateProvider<SrsReviewGestureMap> _gestures =
     StateProvider<SrsReviewGestureMap>(

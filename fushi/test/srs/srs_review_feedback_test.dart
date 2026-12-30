@@ -447,16 +447,22 @@ void main() {
         );
         expect(cutLine, moreOrLessEquals(bar.top, epsilon: 0.5));
         expect(replay.top, greaterThan(cutLine));
-        final ScrollableState scroll = tester.state<ScrollableState>(
-          find
-              .descendant(
-                of: find.byType(SrsFushiCardView),
+        // 卡面有内外两层滚动（卡面自己的与释义的）：滚到底 = 两层都到底。
+        final List<ScrollableState> scrolls = tester
+            .stateList<ScrollableState>(
+              find.ancestor(
+                of: find.textContaining('釈義 59', findRichText: true).last,
                 matching: find.byType(Scrollable),
-              )
-              .first,
+              ),
+            )
+            .toList();
+        expect(
+          scrolls.map((ScrollableState s) => s.position.maxScrollExtent),
+          contains(greaterThan(bar.height)),
         );
-        expect(scroll.position.maxScrollExtent, greaterThan(0));
-        scroll.position.jumpTo(scroll.position.maxScrollExtent);
+        for (final ScrollableState s in scrolls) {
+          s.position.jumpTo(s.position.maxScrollExtent);
+        }
         await tester.pump();
         expect(
           tester
