@@ -313,13 +313,20 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `leaderboard.recovery-import` | 未接 | 服务端只有离线 CLI `fushi_server leaderboard status\|import`，没有 admin 端点 / 操作 |
 | `library.video.archive` | 未接 | 视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。 |
 | `library.video.unarchive` | 未接 | 视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。 |
+| `music.lyrics.theme.get` | 不适用 | 全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面 |
+| `music.lyrics.theme.set` | 不适用 | 全屏歌词动画与每首主题的存储只在 app 里（设备本地），服务端没有这个画面 |
 | `music.playlist.sort` | 未接 | 服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列 |
+| `settings.ai.route.list` | 未接 | 服务端 admin 的操作还不受「外部 AI 操作时」的选择约束（来源按 app 算），决定的存取随服务端接入选择机制一起做 |
+| `settings.ai.route.set` | 未接 | 服务端 admin 的操作还不受「外部 AI 操作时」的选择约束（来源按 app 算），决定的存取随服务端接入选择机制一起做 |
+| `settings.ai.route.clear` | 未接 | 服务端 admin 的操作还不受「外部 AI 操作时」的选择约束（来源按 app 算），决定的存取随服务端接入选择机制一起做 |
 | `profile.combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.split` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.restore` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.work-combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.work-combo.split` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.work-combo.restore` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
+| `srs.model.layout` | 未接 | 可视化布局的编译与校验在 app（`fushi/lib/src/srs/srs_visual_template.dart`），还没搬进引擎；服务端可用 `server.srs.model.templates.*` 读写 HTML 模板 |
+| `srs.model.layout.update` | 未接 | 可视化布局的编译与校验在 app（`fushi/lib/src/srs/srs_visual_template.dart`），还没搬进引擎；服务端可用 `server.srs.model.templates.*` 读写 HTML 模板 |
 | `debug.remote.status` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
 | `debug.remote.open` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
 | `debug.remote.close` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
@@ -334,6 +341,10 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `tts.studio.render` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.cancel` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.retry` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.manga.annotation.input` | 未接 | 服务端没有漫画有声的演出稿与标注（在 app 侧，与 TTS 制作同属「Audiobook studio」） |
+| `tts.manga.annotation.submit` | 未接 | 服务端没有漫画有声的演出稿与标注（在 app 侧，与 TTS 制作同属「Audiobook studio」） |
+| `library.ocr.blocks.get` | 未接 | 服务端识别漫画并写 `manga.json`，但没有逐块读取 / 修订识别文字的操作 |
+| `library.ocr.blocks.set` | 未接 | 服务端识别漫画并写 `manga.json`，但没有逐块读取 / 修订识别文字的操作 |
 | `audiobook.package.export` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
 | `audiobook.package.plan` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
 | `audiobook.package.import` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
@@ -344,6 +355,8 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `video.discovery.search` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
 | `video.discovery.resources` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
 | `video.discovery.acquire` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
+| `video.subtitle.transcript.get` | 未接 | 服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），没有读写字幕稿的操作 |
+| `video.subtitle.transcript.set` | 未接 | 服务端只有 `fushi_server subgen` 命令与互联任务会生成字幕稿（同一条引擎管线），没有读写字幕稿的操作 |
 | `web.search` | 未接 | 服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作 |
 | `web.read` | 未接 | 服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作 |
 | `backup.restore-point.list` | 不适用 | 服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / `server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释） |

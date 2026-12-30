@@ -163,6 +163,9 @@
     "GET /api/admin/tasks",
     "GET /api/admin/tasks/:id",
     "POST /api/admin/tasks/:id/cancel",
+    "GET /api/admin/ai/routes",
+    "PUT /api/admin/ai/routes",
+    "POST /api/admin/ai/routes/clear",
     "GET /api/admin/profiles/:id/combo",
     "POST /api/admin/profiles/:id/combo/split",
     "POST /api/admin/profiles/:id/combo/restore",
@@ -170,6 +173,10 @@
     "POST /api/admin/works/:book/combo/split",
     "POST /api/admin/works/:book/combo/restore",
     "POST /api/admin/music/playlists/sort",
+    "GET /api/admin/video/subtitle-transcript",
+    "POST /api/admin/video/subtitle-transcript",
+    "GET /api/admin/music/tracks/:uid/lyrics/theme",
+    "POST /api/admin/music/tracks/:uid/lyrics/theme",
     "POST /api/admin/appearance/page-backdrop/image",
     "GET /api/admin/backups",
     "GET /api/admin/backups/info",
@@ -442,6 +449,8 @@
     "POST /api/admin/srs/rebuild/revert",
     "POST /api/admin/srs/rebuild/clear",
     "POST /api/admin/srs/rebuild/discard",
+    "GET /api/admin/srs/model/layout",
+    "POST /api/admin/srs/model/layout",
     "POST /api/admin/srs/import-mined",
     "GET /api/admin/tts/voices",
     "GET /api/admin/tts/manga/:key",
@@ -461,6 +470,10 @@
     "POST /api/admin/tts/manga-packages/import",
     "GET /api/admin/tts/manga-packages/tasks/:id",
     "POST /api/admin/tts/manga-packages/tasks/:id/cancel",
+    "GET /api/admin/tts/manga/:key/annotation",
+    "POST /api/admin/tts/manga/:key/annotation",
+    "GET /api/admin/library/ocr/blocks",
+    "PUT /api/admin/library/ocr/blocks",
     "GET /api/admin/tts/studio/voices",
     "GET /api/admin/tts/studio/books/:key",
     "GET /api/admin/tts/studio/books/:key/status",
@@ -3429,6 +3442,12 @@
         "method": "POST",
         "path": "/api/admin/ai-download/sessions",
         "risk": "read",
+        "ai": [
+          {
+            "feature": "videoAcquire",
+            "role": "primary"
+          }
+        ],
         "params": [
           {
             "name": "domain",
@@ -3452,6 +3471,25 @@
             "name": "wait",
             "type": "integer",
             "description": "Seconds to wait until the session is idle before answering (searching takes seconds to tens of seconds); default 0."
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -3475,6 +3513,23 @@
           "wait": {
             "type": "integer",
             "description": "Seconds to wait until the session is idle before answering (searching takes seconds to tens of seconds); default 0."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -6525,8 +6580,8 @@
         "params": [
           {
             "name": "pipeline",
-            "type": "stringList",
-            "description": "Pipeline steps, same shape as game.textproc.get \"pipeline\".",
+            "type": "objectList",
+            "description": "Pipeline steps in order, same shape as game.textproc.get \"pipeline\"; an empty array clears it.",
             "required": true
           }
         ]
@@ -6536,9 +6591,9 @@
         "properties": {
           "pipeline": {
             "type": "array",
-            "description": "Pipeline steps, same shape as game.textproc.get \"pipeline\".",
+            "description": "Pipeline steps in order, same shape as game.textproc.get \"pipeline\"; an empty array clears it.",
             "items": {
-              "type": "string"
+              "type": "object"
             }
           }
         },
@@ -7875,6 +7930,12 @@
         "path": "/api/admin/library/collections/:id/sort",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "collectionOrder",
+            "role": "primary"
+          }
+        ],
         "params": [
           {
             "name": "id",
@@ -7898,6 +7959,25 @@
             "name": "dryRun",
             "type": "boolean",
             "description": "Preview without saving."
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -7920,6 +8000,23 @@
           "dryRun": {
             "type": "boolean",
             "description": "Preview without saving."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -8065,6 +8162,12 @@
         "path": "/api/admin/library/curate/links/infer",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "mediaLinks",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "items",
@@ -8079,6 +8182,25 @@
             "enum": [
               "manual",
               "auto"
+            ]
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
             ]
           }
         ]
@@ -8100,6 +8222,23 @@
               "manual",
               "auto"
             ]
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -8116,6 +8255,12 @@
         "path": "/api/admin/library/curate/links/music",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "mediaLinks",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "trigger",
@@ -8130,6 +8275,25 @@
             "name": "useAi",
             "type": "boolean",
             "description": "false = no LLM verdicts (fingerprint / rules only)."
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -8147,6 +8311,23 @@
           "useAi": {
             "type": "boolean",
             "description": "false = no LLM verdicts (fingerprint / rules only)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": []
@@ -8177,6 +8358,20 @@
         "path": "/api/admin/library/curate",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "libraryOrganize",
+            "role": "assist"
+          },
+          {
+            "feature": "videoIdentify",
+            "role": "assist"
+          },
+          {
+            "feature": "mediaLinks",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "full",
@@ -8193,6 +8388,25 @@
             "type": "boolean",
             "description": "User agreed to send library metadata to the AI providers.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -8206,6 +8420,23 @@
           "wait": {
             "type": "boolean",
             "description": "false = start in the background and return the run id at once (poll library.curate.status)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": []
@@ -8247,6 +8478,12 @@
         "path": "/api/admin/library/curate/scrape/retry",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "videoIdentify",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "stage",
@@ -8269,6 +8506,25 @@
             "type": "boolean",
             "description": "User agreed to send library metadata to the AI providers.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -8286,6 +8542,23 @@
           "ref": {
             "type": "string",
             "description": "Item key: collection:<id> / book:<bookKey> for books, game:<id> for games (the ref of the pending item)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -9475,6 +9748,126 @@
       },
       "needsConfirmation": false
     },
+    "library.ocr.blocks.get": {
+      "describe": {
+        "id": "library.ocr.blocks.get",
+        "summary": "Recognized text of a manga volume or downloaded chapter, page by page: local image file, page size and text blocks (0-based index, box in page pixels, vertical, text with \\n between lines, recognizer confidence, whether AI already reread it). `revision` identifies the page content for library.ocr.blocks.set.",
+        "method": "GET",
+        "path": "/api/admin/library/ocr/blocks",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Manga key book:<bookKey> (see library ls).",
+            "required": true
+          },
+          {
+            "name": "chapter",
+            "type": "integer",
+            "description": "Chapter number in reading order (1-based, oldest first). Needed for online manga, whose chapter must be downloaded; not used for local volumes."
+          },
+          {
+            "name": "pages",
+            "type": "string",
+            "description": "Page numbers, 1-based, like \"1-10,15,20-\". Default: every page."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Pages per call (default 20, at most 200). `remaining` lists the page numbers left out."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Manga key book:<bookKey> (see library ls)."
+          },
+          "chapter": {
+            "type": "integer",
+            "description": "Chapter number in reading order (1-based, oldest first). Needed for online manga, whose chapter must be downloaded; not used for local volumes."
+          },
+          "pages": {
+            "type": "string",
+            "description": "Page numbers, 1-based, like \"1-10,15,20-\". Default: every page."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Pages per call (default 20, at most 200). `remaining` lists the page numbers left out."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "library.ocr.blocks.set": {
+      "describe": {
+        "id": "library.ocr.blocks.set",
+        "summary": "Correct recognized manga text block by block. Each text passes the same check as an AI reread (not empty, fits the box, not a copy of another block); rejected ones are listed with the reason and keep their old text. Refused while this volume is being recognized. The audio script stays valid; lines whose finished audio no longer matches the text are listed in `outdatedAudio`. Recognizing the volume again overwrites corrections. Undo restores the pages unless they changed since.",
+        "method": "PUT",
+        "path": "/api/admin/library/ocr/blocks",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Manga key book:<bookKey> (see library ls).",
+            "required": true
+          },
+          {
+            "name": "chapter",
+            "type": "integer",
+            "description": "Chapter number in reading order (1-based, oldest first). Needed for online manga, whose chapter must be downloaded; not used for local volumes."
+          },
+          {
+            "name": "pages",
+            "type": "objectList",
+            "description": "One object per page (at most 50): {\"page\": 1-based number, \"revision\": from library.ocr.blocks.get, \"blocks\": [{\"index\": 0-based block index, \"text\": corrected text}]}. Any block can be changed; use \\n to keep line breaks. Blocks not listed stay.",
+            "required": true
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Manga key book:<bookKey> (see library ls)."
+          },
+          "chapter": {
+            "type": "integer",
+            "description": "Chapter number in reading order (1-based, oldest first). Needed for online manga, whose chapter must be downloaded; not used for local volumes."
+          },
+          "pages": {
+            "type": "array",
+            "description": "One object per page (at most 50): {\"page\": 1-based number, \"revision\": from library.ocr.blocks.get, \"blocks\": [{\"index\": 0-based block index, \"text\": corrected text}]}. Any block can be changed; use \\n to keep line breaks. Blocks not listed stay.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        },
+        "required": [
+          "key",
+          "pages"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "library.ocr.cancel": {
       "describe": {
         "id": "library.ocr.cancel",
@@ -9512,6 +9905,12 @@
         "method": "POST",
         "path": "/api/admin/library/ocr",
         "risk": "irreversible",
+        "ai": [
+          {
+            "feature": "mangaOcr",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "key",
@@ -9534,6 +9933,25 @@
             "type": "boolean",
             "description": "User agreed to upload pages to Google Lens.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -9551,6 +9969,23 @@
           "engine": {
             "type": "string",
             "description": "Engine preference key for this run (default: user setting)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -9774,6 +10209,12 @@
         "path": "/api/admin/library/organize",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "libraryOrganize",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "domain",
@@ -9811,6 +10252,25 @@
             "type": "boolean",
             "description": "User agreed to send library metadata to the AI provider.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -9845,6 +10305,23 @@
           "rulesOnly": {
             "type": "boolean",
             "description": "Only the free rule-based grouping; sends nothing to the LLM."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -10723,6 +11200,12 @@
         "path": "/api/admin/links/:endpoint/infer",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "mediaLinks",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "endpoint",
@@ -10730,6 +11213,25 @@
             "description": "Item as <kind>:<local key>; kind is book / audiobook / video_collection / video_episode / game / music_album / music_track (e.g. book:<bookKey>, video_collection:<collection id>, game:<game id>).",
             "required": true,
             "inPath": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -10739,6 +11241,23 @@
           "endpoint": {
             "type": "string",
             "description": "Item as <kind>:<local key>; kind is book / audiobook / video_collection / video_episode / game / music_album / music_track (e.g. book:<bookKey>, video_collection:<collection id>, game:<game id>)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -11569,6 +12088,96 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "music.lyrics.theme.get": {
+      "describe": {
+        "id": "music.lyrics.theme.get",
+        "summary": "Read the lyrics of a track (the text word colours may use), its current theme for the full-screen lyrics animation (null = colours from the cover), the allowed values and the contrast limits.",
+        "method": "GET",
+        "path": "/api/admin/music/tracks/:uid/lyrics/theme",
+        "risk": "read",
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Track uid (see `music tracks`).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Track uid (see `music tracks`)."
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "music.lyrics.theme.set": {
+      "describe": {
+        "id": "music.lyrics.theme.set",
+        "summary": "Set the theme of the full-screen lyrics animation for one track. Unreadable colours are replaced and words that are not in the lyrics are dropped; both are listed in the result. Shown at once when the track is on screen.",
+        "method": "POST",
+        "path": "/api/admin/music/tracks/:uid/lyrics/theme",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "uid",
+            "type": "string",
+            "description": "Track uid (see `music tracks`).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "theme",
+            "type": "object",
+            "description": "Theme in the shape music.lyrics.theme.get returns: {\"light\": {backgroundColor, primaryColor, accentColor, secondaryColor, name, description, wordColors: [{word, color}]}, \"dark\": {same keys}, \"animationIntensity\", \"fontStyle\", \"lyricsIcons\"}. Colours are #rrggbb only; every word must appear in the lyrics. Give this or clear."
+          },
+          {
+            "name": "clear",
+            "type": "boolean",
+            "description": "Go back to the colours taken from the cover."
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only validate and return the theme as it would be stored, with the rejected values."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "Track uid (see `music tracks`)."
+          },
+          "theme": {
+            "type": "object",
+            "description": "Theme in the shape music.lyrics.theme.get returns: {\"light\": {backgroundColor, primaryColor, accentColor, secondaryColor, name, description, wordColors: [{word, color}]}, \"dark\": {same keys}, \"animationIntensity\", \"fontStyle\", \"lyricsIcons\"}. Colours are #rrggbb only; every word must appear in the lyrics. Give this or clear."
+          },
+          "clear": {
+            "type": "boolean",
+            "description": "Go back to the colours taken from the cover."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only validate and return the theme as it would be stored, with the rejected values."
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "needsConfirmation": false
     },
     "music.player.jump": {
       "describe": {
@@ -15345,6 +15954,98 @@
       },
       "needsConfirmation": false
     },
+    "settings.ai.route.clear": {
+      "describe": {
+        "id": "settings.ai.route.clear",
+        "summary": "Forget the remembered choice of one feature (it follows the choice for every feature again), or all remembered choices when `feature` is omitted (ask each time again).",
+        "method": "POST",
+        "path": "/api/admin/ai/routes/clear",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "feature",
+            "type": "string",
+            "description": "AI feature key from settings.ai.route.list. Omit it to mean every AI feature."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "description": "AI feature key from settings.ai.route.list. Omit it to mean every AI feature."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "settings.ai.route.list": {
+      "describe": {
+        "id": "settings.ai.route.list",
+        "summary": "What the user decided about who does the AI part when an external AI operates Fushi: the choice for every feature (null = ask each time), the features decided separately, and for each feature what would be sent, the provider in use and which operations an external AI uses to do it itself.",
+        "method": "GET",
+        "path": "/api/admin/ai/routes",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "settings.ai.route.set": {
+      "describe": {
+        "id": "settings.ai.route.set",
+        "summary": "Remember who does the AI part when an external AI operates Fushi, for one feature or for all of them (features decided separately keep their own choice). Only when the user said so; never choose for the user. Buttons in Fushi and background tasks are not affected.",
+        "method": "PUT",
+        "path": "/api/admin/ai/routes",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "feature",
+            "type": "string",
+            "description": "AI feature key from settings.ai.route.list. Omit it to mean every AI feature."
+          },
+          {
+            "name": "route",
+            "type": "string",
+            "description": "api = use the AI provider configured in Fushi, agent = the external AI does it itself.",
+            "required": true,
+            "enum": [
+              "api",
+              "agent"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "description": "AI feature key from settings.ai.route.list. Omit it to mean every AI feature."
+          },
+          "route": {
+            "type": "string",
+            "description": "api = use the AI provider configured in Fushi, agent = the external AI does it itself.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          }
+        },
+        "required": [
+          "route"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "settings.get": {
       "describe": {
         "id": "settings.get",
@@ -17594,6 +18295,114 @@
       },
       "needsConfirmation": false
     },
+    "srs.model.layout": {
+      "describe": {
+        "id": "srs.model.layout",
+        "summary": "Read the visual layout (blocks) of review card templates and the field descriptions of the note type. Each side has a state: visual (blocks describe it), edited (built from blocks, then hand-edited: the blocks no longer describe it), code (hand-written HTML, no blocks; see srs.model.templates) or empty.",
+        "method": "GET",
+        "path": "/api/admin/srs/model/layout",
+        "risk": "read",
+        "params": [
+          {
+            "name": "modelName",
+            "type": "string",
+            "description": "Existing review note type name.",
+            "required": true
+          },
+          {
+            "name": "template",
+            "type": "string",
+            "description": "Card template name. Required for writing when the note type has more than one; omit when reading to get all of them."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "modelName": {
+            "type": "string",
+            "description": "Existing review note type name."
+          },
+          "template": {
+            "type": "string",
+            "description": "Card template name. Required for writing when the note type has more than one; omit when reading to get all of them."
+          }
+        },
+        "required": [
+          "modelName"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "srs.model.layout.update": {
+      "describe": {
+        "id": "srs.model.layout.update",
+        "summary": "Replace the visual layout of a review card template and / or field descriptions. Rejected values are listed in the result.",
+        "method": "POST",
+        "path": "/api/admin/srs/model/layout",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "modelName",
+            "type": "string",
+            "description": "Existing review note type name.",
+            "required": true
+          },
+          {
+            "name": "template",
+            "type": "string",
+            "description": "Card template name. Required for writing when the note type has more than one; omit when reading to get all of them."
+          },
+          {
+            "name": "layout",
+            "type": "object",
+            "description": "New layout, same shape as srs.model.layout: {\"front\": [blocks], \"back\": [blocks], \"fieldDescriptions\": {\"<field id>\": \"text\"}}. A given side is replaced as a whole; leave a key out to keep it. Blocks reference existing fields by id; \"options\" of srs.model.layout lists the allowed values.",
+            "required": true
+          },
+          {
+            "name": "replaceCode",
+            "type": "boolean",
+            "description": "Allow replacing a side whose state is \"code\" or \"edited\": its hand-written HTML is lost. Ask the user first. Without it such a write is refused with 409."
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only validate and report what would be written and which values were rejected."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "modelName": {
+            "type": "string",
+            "description": "Existing review note type name."
+          },
+          "template": {
+            "type": "string",
+            "description": "Card template name. Required for writing when the note type has more than one; omit when reading to get all of them."
+          },
+          "layout": {
+            "type": "object",
+            "description": "New layout, same shape as srs.model.layout: {\"front\": [blocks], \"back\": [blocks], \"fieldDescriptions\": {\"<field id>\": \"text\"}}. A given side is replaced as a whole; leave a key out to keep it. Blocks reference existing fields by id; \"options\" of srs.model.layout lists the allowed values."
+          },
+          "replaceCode": {
+            "type": "boolean",
+            "description": "Allow replacing a side whose state is \"code\" or \"edited\": its hand-written HTML is lost. Ask the user first. Without it such a write is refused with 409."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only validate and report what would be written and which values were rejected."
+          }
+        },
+        "required": [
+          "modelName",
+          "layout"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "srs.model.styling": {
       "describe": {
         "id": "srs.model.styling",
@@ -18865,6 +19674,12 @@
         "longRunning": true,
         "confirm": true,
         "undoable": true,
+        "ai": [
+          {
+            "feature": "mangaAudio",
+            "role": "primary"
+          }
+        ],
         "params": [
           {
             "name": "key",
@@ -18888,6 +19703,25 @@
             "type": "boolean",
             "description": "User agreed to upload manga pages to the AI provider (needed once per device).",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -18908,6 +19742,23 @@
           "roster": {
             "type": "boolean",
             "description": "Run the cast-list pass first (default: automatic)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -18946,6 +19797,126 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "tts.manga.annotation.input": {
+      "describe": {
+        "id": "tts.manga.annotation.input",
+        "summary": "Everything an external AI needs to annotate a manga volume for audio: output format and rules (`instructions`), and per page the local image file, the OCR text blocks (0-based index, position, text), the lines annotated so far and the exact request text (`prompt`) the app would send to its AI provider. Protected words appear as placeholders; keep them unchanged. Send the answers back with tts.manga.annotation.submit, together with each page's `revision`.",
+        "method": "GET",
+        "path": "/api/admin/tts/manga/:key/annotation",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Manga volume key book:<bookKey> (local volumes only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "pages",
+            "type": "string",
+            "description": "Page numbers, 1-based, like \"1-10,15,20-\". Default: pages with text that are not annotated yet (the whole volume when OCR changed)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Pages per call (default 10, at most 50). `remaining` lists the page numbers left out."
+          },
+          {
+            "name": "roster",
+            "type": "boolean",
+            "description": "Also return the cast-list request (cover and first pages). Default: only while the volume has no annotated page."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Manga volume key book:<bookKey> (local volumes only)."
+          },
+          "pages": {
+            "type": "string",
+            "description": "Page numbers, 1-based, like \"1-10,15,20-\". Default: pages with text that are not annotated yet (the whole volume when OCR changed)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Pages per call (default 10, at most 50). `remaining` lists the page numbers left out."
+          },
+          "roster": {
+            "type": "boolean",
+            "description": "Also return the cast-list request (cover and first pages). Default: only while the volume has no annotated page."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.manga.annotation.submit": {
+      "describe": {
+        "id": "tts.manga.annotation.submit",
+        "summary": "Submit cast list and / or page annotations of a manga volume made by an external AI. Goes through the same checks as the built-in AI annotation; every dropped line is returned with its reason, and a page whose lines are all dropped is not changed. Refused while the volume is being annotated, exported or imported. When OCR changed since the last annotation, the outdated lines are cleared first (`reset`). Undo restores the script.",
+        "method": "POST",
+        "path": "/api/admin/tts/manga/:key/annotation",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Manga volume key book:<bookKey> (local volumes only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "roster",
+            "type": "object",
+            "description": "Cast list as described in instructions.roster: {\"characters\": [{\"name\", \"aliases\", \"gender\", \"age\", \"desc\"}]}. Merged into the current cast."
+          },
+          {
+            "name": "pages",
+            "type": "objectList",
+            "description": "One object per page: {\"page\": 1-based number, \"revision\": from tts.manga.annotation.input, \"lines\": [...], \"new\"?, \"lead\"?, \"hold\"?}, the last four as described in instructions.page. A submitted page replaces its AI lines; lines edited by the user stay."
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Manga volume key book:<bookKey> (local volumes only)."
+          },
+          "roster": {
+            "type": "object",
+            "description": "Cast list as described in instructions.roster: {\"characters\": [{\"name\", \"aliases\", \"gender\", \"age\", \"desc\"}]}. Merged into the current cast."
+          },
+          "pages": {
+            "type": "array",
+            "description": "One object per page: {\"page\": 1-based number, \"revision\": from tts.manga.annotation.input, \"lines\": [...], \"new\"?, \"lead\"?, \"hold\"?}, the last four as described in instructions.page. A submitted page replaces its AI lines; lines edited by the user stay.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only check and report, change nothing."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
     },
     "tts.manga.character.edit": {
       "describe": {
@@ -21337,6 +22308,12 @@
         "path": "/api/admin/video/player/subtitle/ocr",
         "risk": "irreversible",
         "longRunning": true,
+        "ai": [
+          {
+            "feature": "mangaOcr",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "source",
@@ -21366,6 +22343,25 @@
             "type": "boolean",
             "description": "User agreed to upload subtitle images to Google Lens.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -21379,6 +22375,23 @@
           "wait": {
             "type": "boolean",
             "description": "Wait until it finishes before returning."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -21697,6 +22710,12 @@
         "method": "POST",
         "path": "/api/admin/video/scrape",
         "risk": "irreversible",
+        "ai": [
+          {
+            "feature": "videoIdentify",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "target",
@@ -21724,6 +22743,25 @@
             "type": "boolean",
             "description": "User confirmed overwriting external NFO / images.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -21745,6 +22783,23 @@
           "allowOverwrite": {
             "type": "boolean",
             "description": "Also overwrite protected external NFO / image files."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -21914,6 +22969,12 @@
         "path": "/api/admin/video/subtitle-fetch",
         "risk": "write",
         "undoable": true,
+        "ai": [
+          {
+            "feature": "videoSearch",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "bookUid",
@@ -21925,6 +22986,25 @@
             "name": "language",
             "type": "string",
             "description": "Subtitle language code (default: series / global setting)."
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -21938,6 +23018,23 @@
           "language": {
             "type": "string",
             "description": "Subtitle language code (default: series / global setting)."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": [
@@ -22107,6 +23204,12 @@
         "path": "/api/admin/video/subtitle-gen",
         "risk": "irreversible",
         "longRunning": true,
+        "ai": [
+          {
+            "feature": "subtitleProofread",
+            "role": "assist"
+          }
+        ],
         "params": [
           {
             "name": "bookUid",
@@ -22183,6 +23286,25 @@
             "type": "boolean",
             "description": "User agreed to send ASR text, existing subtitle lines and video frames to the AI provider.",
             "userGate": true
+          },
+          {
+            "name": "aiRoute",
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          {
+            "name": "aiRouteScope",
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         ]
       },
@@ -22247,6 +23369,23 @@
           "wait": {
             "type": "boolean",
             "description": "Wait until it finishes before returning."
+          },
+          "aiRoute": {
+            "type": "string",
+            "description": "Who does the AI part of this operation: \"api\" = the AI provider configured in Fushi (may cost the user money), \"agent\" = you do it yourself through the operations named in agentPath, Fushi sends no AI request. Ask the user; never choose for them. Omit it to use what the user decided earlier.",
+            "enum": [
+              "api",
+              "agent"
+            ]
+          },
+          "aiRouteScope": {
+            "type": "string",
+            "description": "How far the aiRoute choice goes, also asked from the user: \"once\" (default, only this call), \"feature\" (remember for this AI feature) or \"all\" (remember for every AI feature).",
+            "enum": [
+              "once",
+              "feature",
+              "all"
+            ]
           }
         },
         "required": []
@@ -22256,7 +23395,7 @@
     "video.subtitle.glossary.get": {
       "describe": {
         "id": "video.subtitle.glossary.get",
-        "summary": "Read the name glossary (proper nouns, readings, misrecognitions) used by subtitle generation for a video / collection. Japanese and Mandarin each have their own table.",
+        "summary": "Read the name glossary (proper nouns, readings, misrecognitions) used by subtitle generation for a video / collection. Japanese and Mandarin each have their own table. Also returns what is needed to write the table yourself: `sources` (scraped titles and characters), `identitySample` and `frequentKatakana` (what the recogniser heard; use them to confirm the work, not for spellings) and `checks`.",
         "method": "GET",
         "path": "/api/admin/video/subtitle-glossary",
         "risk": "read",
@@ -22309,7 +23448,7 @@
     "video.subtitle.glossary.set": {
       "describe": {
         "id": "video.subtitle.glossary.set",
-        "summary": "Replace the whole name glossary of a video / collection (per language). Undo writes the previous table back.",
+        "summary": "Replace the whole name glossary of a video / collection (per language). `checks` in the result lists contradictions and names that were never heard; fix those and set the table again. Undo writes the previous table back.",
         "method": "PUT",
         "path": "/api/admin/video/subtitle-glossary",
         "risk": "write",
@@ -22426,6 +23565,202 @@
         },
         "required": [
           "bookUid"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "video.subtitle.transcript.get": {
+      "describe": {
+        "id": "video.subtitle.transcript.get",
+        "summary": "Read a subtitle that Fushi generated (video.subtitle.generate with proofread=false), a speech transcript or the text recognized from an image subtitle track (video.player.subtitle.ocr), page by page, to proofread it yourself. Lines carry id, times, text, other recognition candidates, `references` (lines of subtitles that came with the video) and `suspects` (spellings that may disagree with the glossary); the first page also has the glossary. For an image subtitle, `video` and `streamIndex` say where the pictures are.",
+        "method": "GET",
+        "path": "/api/admin/video/subtitle-transcript",
+        "risk": "read",
+        "params": [
+          {
+            "name": "bookUid",
+            "type": "string",
+            "description": "Video bookUid (library item key without \"video:\"): its generated subtitle, or else the speech transcript or recognized image subtitle it currently shows. Give exactly one of bookUid, audiobookJobId and transcriptId."
+          },
+          {
+            "name": "episode",
+            "type": "integer",
+            "description": "Which episode (from 1) when the bookUid is a multi-episode playlist."
+          },
+          {
+            "name": "language",
+            "type": "string",
+            "description": "Language of the generated subtitle: ja (default) or zh. Ignored for speech transcripts.",
+            "enum": [
+              "ja",
+              "zh"
+            ]
+          },
+          {
+            "name": "audiobookJobId",
+            "type": "string",
+            "description": "Audiobook transcription job id (library.audiobook.jobs): the transcript that job produced."
+          },
+          {
+            "name": "transcriptId",
+            "type": "string",
+            "description": "Speech transcript or recognized image subtitle id, as returned by the read operation or in the result of a video.player.subtitle.ocr job."
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "First line to return (default 0)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Lines per page (default 120, at most 400)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "bookUid": {
+            "type": "string",
+            "description": "Video bookUid (library item key without \"video:\"): its generated subtitle, or else the speech transcript or recognized image subtitle it currently shows. Give exactly one of bookUid, audiobookJobId and transcriptId."
+          },
+          "episode": {
+            "type": "integer",
+            "description": "Which episode (from 1) when the bookUid is a multi-episode playlist."
+          },
+          "language": {
+            "type": "string",
+            "description": "Language of the generated subtitle: ja (default) or zh. Ignored for speech transcripts.",
+            "enum": [
+              "ja",
+              "zh"
+            ]
+          },
+          "audiobookJobId": {
+            "type": "string",
+            "description": "Audiobook transcription job id (library.audiobook.jobs): the transcript that job produced."
+          },
+          "transcriptId": {
+            "type": "string",
+            "description": "Speech transcript or recognized image subtitle id, as returned by the read operation or in the result of a video.player.subtitle.ocr job."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "First line to return (default 0)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Lines per page (default 120, at most 400)."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "video.subtitle.transcript.set": {
+      "describe": {
+        "id": "video.subtitle.transcript.set",
+        "summary": "Write proofread text back by line id. Only the text changes; the number of lines and their times stay. Checked by the same rules as built-in AI proofreading: `rejected` lists lines that were not used and why. Only files Fushi generated and nobody edited since are written. For an audiobook, attach the returned transcript again (library.audiobook.attach) to use the new text; for a video that is playing, select the subtitle again (video.player.subtitle.select).",
+        "method": "POST",
+        "path": "/api/admin/video/subtitle-transcript",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "bookUid",
+            "type": "string",
+            "description": "Video bookUid (library item key without \"video:\"): its generated subtitle, or else the speech transcript or recognized image subtitle it currently shows. Give exactly one of bookUid, audiobookJobId and transcriptId."
+          },
+          {
+            "name": "episode",
+            "type": "integer",
+            "description": "Which episode (from 1) when the bookUid is a multi-episode playlist."
+          },
+          {
+            "name": "language",
+            "type": "string",
+            "description": "Language of the generated subtitle: ja (default) or zh. Ignored for speech transcripts.",
+            "enum": [
+              "ja",
+              "zh"
+            ]
+          },
+          {
+            "name": "audiobookJobId",
+            "type": "string",
+            "description": "Audiobook transcription job id (library.audiobook.jobs): the transcript that job produced."
+          },
+          {
+            "name": "transcriptId",
+            "type": "string",
+            "description": "Speech transcript or recognized image subtitle id, as returned by the read operation or in the result of a video.player.subtitle.ocr job."
+          },
+          {
+            "name": "revision",
+            "type": "string",
+            "description": "The `revision` returned when the lines were read. It changes only when the transcript is regenerated, not when text is edited.",
+            "required": true
+          },
+          {
+            "name": "lines",
+            "type": "objectList",
+            "description": "Edited lines [{\"id\": 12, \"text\": \"...\"}]; other keys are ignored. Lines left out stay as they are, except in a speech transcript, where every batch of 40 (ids 0-39, 40-79, ...) that is touched must be complete.",
+            "required": true
+          },
+          {
+            "name": "dryRun",
+            "type": "boolean",
+            "description": "Only check the lines; write nothing."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "bookUid": {
+            "type": "string",
+            "description": "Video bookUid (library item key without \"video:\"): its generated subtitle, or else the speech transcript or recognized image subtitle it currently shows. Give exactly one of bookUid, audiobookJobId and transcriptId."
+          },
+          "episode": {
+            "type": "integer",
+            "description": "Which episode (from 1) when the bookUid is a multi-episode playlist."
+          },
+          "language": {
+            "type": "string",
+            "description": "Language of the generated subtitle: ja (default) or zh. Ignored for speech transcripts.",
+            "enum": [
+              "ja",
+              "zh"
+            ]
+          },
+          "audiobookJobId": {
+            "type": "string",
+            "description": "Audiobook transcription job id (library.audiobook.jobs): the transcript that job produced."
+          },
+          "transcriptId": {
+            "type": "string",
+            "description": "Speech transcript or recognized image subtitle id, as returned by the read operation or in the result of a video.player.subtitle.ocr job."
+          },
+          "revision": {
+            "type": "string",
+            "description": "The `revision` returned when the lines were read. It changes only when the transcript is regenerated, not when text is edited."
+          },
+          "lines": {
+            "type": "array",
+            "description": "Edited lines [{\"id\": 12, \"text\": \"...\"}]; other keys are ignored. Lines left out stay as they are, except in a speech transcript, where every batch of 40 (ids 0-39, 40-79, ...) that is touched must be complete.",
+            "items": {
+              "type": "object"
+            }
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only check the lines; write nothing."
+          }
+        },
+        "required": [
+          "revision",
+          "lines"
         ]
       },
       "needsConfirmation": false

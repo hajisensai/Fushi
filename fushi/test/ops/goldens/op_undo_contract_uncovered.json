@@ -6,7 +6,6 @@
   "downloads.job.retry",
   "downloads.subscription.create",
   "downloads.subscription.edit",
-  "game.textproc.set",
   "library.audiobook.job-cancel",
   "library.audiobook.job-retry",
   "library.audiobook.transcribe",

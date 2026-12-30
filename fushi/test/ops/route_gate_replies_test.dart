@@ -132,8 +132,9 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'GET /api/admin/audiobook-packages/tasks/:id': _Change.newRoute,
   'POST /api/admin/audiobook-packages/tasks/:id/cancel': _Change.newRoute,
   // 漫画标注交给外部 AI（`MangaAnnotationOps`）：漫画模块门，提交再过存储只读门。
-  // `library.ocr.blocks.*` 必带 `key`（query / body），本用例不带、三种状态都回同一个 400，
-  // 没有条目。
+  // 读识别结果的 `key` 在 query，本用例按库种类给，门照常露出来；改识别结果另要 body 里的
+  // `edits` 等必填参数，本用例不带、三种状态都回同一个 400，没有条目。
+  'GET /api/admin/library/ocr/blocks': _Change.newRoute,
   'GET /api/admin/tts/manga/:key/annotation': _Change.newRoute,
   'POST /api/admin/tts/manga/:key/annotation': _Change.newWriteRoute,
   'GET /api/admin/tts/studio/voices': _Change.newRoute,
@@ -151,9 +152,8 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 模块门 + 存储只读门。
   'POST /api/admin/music/playlists/sort': _Change.newWriteRoute,
   // 字幕稿 / 转录稿读写（外部 AI 路径，`VideoSubtitleTranscriptOps`）：「视频」/「书架」
-  // 模块门 + 存储只读门。
+  // 模块门。写回必带 `revision` / `lines`，本用例不带、三种状态都回同一个 400，没有条目。
   'GET /api/admin/video/subtitle-transcript': _Change.newRoute,
-  'POST /api/admin/video/subtitle-transcript': _Change.newWriteRoute,
   // 外部 AI 写歌词动画主题（`MusicLyricsThemeOps`）：读只看「音乐」模块；写另看 AI 模块与只读。
   'GET /api/admin/music/tracks/:uid/lyrics/theme': _Change.newRoute,
   'POST /api/admin/music/tracks/:uid/lyrics/theme': _Change.newWriteRoute,
@@ -175,9 +175,12 @@ String? _shapeMismatch(
 ) {
   const String readonlyReply = '422 rejected $kReadonlyDirectMessage';
   bool isModuleOff(Object? reply) =>
-      reply is String &&
-      reply.startsWith('422 rejected ') &&
-      reply != readonlyReply;
+      // 参数带库种类的路由按种类各一句，每一句都要是。
+      reply is Map<String, Object?>
+      ? reply.isNotEmpty && reply.values.every(isModuleOff)
+      : reply is String &&
+            reply.startsWith('422 rejected ') &&
+            reply != readonlyReply;
   switch (change) {
     case _Change.moduleOnHttp:
       if (develop['modulesOff'] != null || develop['both'] != null) {
