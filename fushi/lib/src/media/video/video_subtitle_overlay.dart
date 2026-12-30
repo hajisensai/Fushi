@@ -835,12 +835,12 @@ class VideoSubtitleOverlay extends StatefulWidget {
 /// 字形渲染——已删（拍板台 design-sub-generic-chain-windows）。
 @visibleForTesting
 const List<String> kSubtitleCjkFontFallbacks = <String>[
-  'Yu Gothic',
-  'Yu Gothic UI',
   'Hiragino Sans',
   'Hiragino Kaku Gothic ProN',
   'Noto Sans CJK JP',
   'Noto Sans JP',
+  'Yu Gothic',
+  'Yu Gothic UI',
   'Meiryo',
   'MS Gothic',
 ];

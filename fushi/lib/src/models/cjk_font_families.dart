@@ -27,25 +27,116 @@ enum CjkScript { japanese, simplifiedChinese, traditionalChinese, korean }
 /// （日文书的排版惯例），查词弹窗和界面用黑体。
 enum CjkFontStyle { sansSerif, serif }
 
+/// 字体用途：界面控件 vs 正文/内容。
+///
+/// Windows 上 `* UI` 变体专为窄界面控件设计：
+/// - `Yu Gothic UI` 把假名压窄为比例字形而汉字仍为全宽，排整段日语内容时假名明显
+///   窄于汉字；
+/// - `Microsoft YaHei UI` / `Microsoft JhengHei UI` 把中文弯引号 `‘’“”` 压窄为
+///   0.23em / 0.38em 的西文比例引号，并压低了行盒高度。
+/// 因此界面链保留 `* UI`，内容链在 Windows 无衬线上统一首选正文版。
+enum CjkFontRole { ui, content }
+
+/// Windows 日语无衬线内容字体的 CSS `@font-face` 别名。
+///
+/// Windows 上正文版 `Yu Gothic` 假名严格 1em 全宽，但 `Regular (400)` 笔画极细，
+/// `Medium (500)` 才与 `Yu Gothic UI Regular`（两者同打包在 `YuGothM.ttc`）及
+/// macOS `Hiragino Sans` / Android `Noto Sans JP` 的正文粗细一致。WebView 侧
+/// 用此别名把 `400` 映射到本地 `Yu Gothic Medium`、`700` 映射到本地
+/// `Yu Gothic Bold`，不改全局 `font-weight`、也不劫持用户自选的 `Yu Gothic`。
+const String kWindowsJaContentFontAlias = 'Yu Gothic Content';
+
+/// [kWindowsJaContentFontAlias] 的 `@font-face` 声明（仅 Windows WebView 需要）。
+///
+/// Full Name 与 PostScript Name 均对应 Windows 预装 `YuGothM.ttc` / `YuGothB.ttc`
+/// 的 OpenType `name` 表（NameID 4 / 6）。
+const String kWindowsJaContentFontFaceCss =
+    '@font-face {\n'
+    '  font-family: "$kWindowsJaContentFontAlias";\n'
+    '  src: local("Yu Gothic Medium"), local("YuGothic-Medium");\n'
+    '  font-weight: 400;\n'
+    '}\n'
+    '@font-face {\n'
+    '  font-family: "$kWindowsJaContentFontAlias";\n'
+    '  src: local("Yu Gothic Bold"), local("YuGothic-Bold");\n'
+    '  font-weight: 700;\n'
+    '}';
+
+/// Windows 日语无衬线链中排在 `Yu Gothic` 之前的 Noto Sans 候选族名。
+///
+/// 用于原生自绘表面（如 SRS 卡面）判断本机是否已安装 Noto Sans 日语族，避免
+/// 在已命中 Noto 时仍叠加 `Yu Gothic` 专用 `w500` 防发虚补偿。
+const List<String> kWindowsJaNotoSansFamilies = <String>[
+  'Noto Sans CJK JP',
+  'Noto Sans JP',
+];
+
+/// 判断系统字体族名 [family] 是否命中 [kWindowsJaNotoSansFamilies]（大小写不敏感）。
+bool isWindowsJaNotoSansFamily(String family) {
+  final String normalized = family.trim().toLowerCase();
+  return kWindowsJaNotoSansFamilies.any(
+    (String candidate) => candidate.toLowerCase() == normalized,
+  );
+}
+
 // ── 黑体（sans-serif）──────────────────────────────────────────────
 
-const Map<CjkScript, List<String>> _kWindowsSans = <CjkScript, List<String>>{
+const Map<CjkScript, List<String>> _kWindowsUiSans = <CjkScript, List<String>>{
   CjkScript.japanese: <String>[
+    'Noto Sans CJK JP',
+    'Noto Sans JP',
     'Yu Gothic UI',
     'Yu Gothic',
     'Meiryo',
     'MS Gothic',
   ],
   CjkScript.simplifiedChinese: <String>[
+    'Noto Sans CJK SC',
+    'Noto Sans SC',
     'Microsoft YaHei UI',
     'Microsoft YaHei',
   ],
   CjkScript.traditionalChinese: <String>[
+    'Noto Sans CJK TC',
+    'Noto Sans TC',
     'Microsoft JhengHei UI',
     'Microsoft JhengHei',
   ],
-  CjkScript.korean: <String>['Malgun Gothic'],
+  CjkScript.korean: <String>[
+    'Noto Sans CJK KR',
+    'Noto Sans KR',
+    'Malgun Gothic',
+  ],
 };
+
+const Map<CjkScript, List<String>> _kWindowsContentSans =
+    <CjkScript, List<String>>{
+      CjkScript.japanese: <String>[
+        'Noto Sans CJK JP',
+        'Noto Sans JP',
+        'Yu Gothic',
+        'Meiryo',
+        'MS Gothic',
+        'Yu Gothic UI',
+      ],
+      CjkScript.simplifiedChinese: <String>[
+        'Noto Sans CJK SC',
+        'Noto Sans SC',
+        'Microsoft YaHei',
+        'Microsoft YaHei UI',
+      ],
+      CjkScript.traditionalChinese: <String>[
+        'Noto Sans CJK TC',
+        'Noto Sans TC',
+        'Microsoft JhengHei',
+        'Microsoft JhengHei UI',
+      ],
+      CjkScript.korean: <String>[
+        'Noto Sans CJK KR',
+        'Noto Sans KR',
+        'Malgun Gothic',
+      ],
+    };
 
 const Map<CjkScript, List<String>> _kAppleSans = <CjkScript, List<String>>{
   CjkScript.japanese: <String>['Hiragino Sans', 'Hiragino Kaku Gothic ProN'],
@@ -89,14 +180,18 @@ const Map<CjkScript, List<String>> _kNotoSerif = <CjkScript, List<String>>{
   CjkScript.korean: <String>['Noto Serif CJK KR', 'Noto Serif KR'],
 };
 
-/// 平台 + 字形风格 → 该平台每个书写系统的家族名。
+/// 平台 + 字形风格 + 用途 → 该平台每个书写系统的家族名。
 Map<CjkScript, List<String>> cjkFontsFor(
   TargetPlatform platform,
-  CjkFontStyle style,
-) {
+  CjkFontStyle style, {
+  CjkFontRole role = CjkFontRole.ui,
+}) {
   switch (platform) {
     case TargetPlatform.windows:
-      return style == CjkFontStyle.serif ? _kWindowsSerif : _kWindowsSans;
+      if (style == CjkFontStyle.serif) return _kWindowsSerif;
+      return role == CjkFontRole.content
+          ? _kWindowsContentSans
+          : _kWindowsUiSans;
     case TargetPlatform.macOS:
     case TargetPlatform.iOS:
       return style == CjkFontStyle.serif ? _kAppleSerif : _kAppleSans;
