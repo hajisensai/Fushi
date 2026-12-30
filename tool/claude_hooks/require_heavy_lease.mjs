@@ -260,23 +260,31 @@ function skipsScheduler(assigned, own) {
   return ['FUSHI_HEAVY_LEASE', 'DIST_CHECKOUT'].find((name) => is.get(name)) ?? null;
 }
 
+/** [set] after [said] ([text]): what the rest of the line, and the scripts it starts, are given. */
+function keepSet(set, said, text) {
+  if (said[0] === 'unset') for (const name of said.slice(1)) set.delete(name);
+  if (/^(?:export|set|declare|typeset|\$env:.*)$/i.test(said[0])) {
+    for (const [, name, value] of text.matchAll(/(\w+)\s*=\s*['"]?([\w./:-]*)/g)) set.set(name, value);
+  }
+}
+
+const textOf = (command, { start, words }) => command.slice(start, start + words.at(-1).end - words[0].start);
+
 /** The heavy runs in [command], started in [cwd]: where their command words are, and what about the line decides how
- * they are rewritten. `skips`: the variable typed to keep the run out of the scheduler. */
-export function bareHeavyRuns(command, cwd = process.cwd(), session = false, powershell = false) {
+ * they are rewritten. `skips`: the variable typed to keep the run out of the scheduler.
+ * [given]: the variables it is started with. */
+export function bareHeavyRuns(command, cwd = process.cwd(), session = false, powershell = false, given = []) {
   if (typeof command !== 'string' || command.length === 0) return [];
   const found = [];
   let dir = cwd;
   // Set for the rest of the line. A quoted example is no assignment, and one command's own prefix is not another's.
-  const set = new Map();
+  const set = new Map(given);
   for (const c of commandsIn(command, { powershell })) {
     const { words } = c;
-    const text = command.slice(c.start, c.start + words.at(-1).end - words[0].start);
+    const text = textOf(command, c);
     if (powershell && /^["']/.test(words[0].text) && !/&\s*$/.test(c.prefix)) continue;
     const said = words.map((w) => bare(w.text));
-    if (said[0] === 'unset') for (const name of said.slice(1)) set.delete(name);
-    if (/^(?:export|set|declare|typeset|\$env:.*)$/i.test(said[0])) {
-      for (const [, name, value] of text.matchAll(/(\w+)\s*=\s*['"]?([\w./:-]*)/g)) set.set(name, value);
-    }
+    keepSet(set, said, text);
     dir = dirAfter(said, dir);
     const tool = exeName(said[0]) === 'fvm' ? said.slice(1) : said;
     if (!tool.length) continue;
@@ -318,14 +326,14 @@ function writtenScripts(command) {
 /** The heavy runs a script of the agent's own (written for the moment, in no list) starts bare or with the scheduler
  * switched off (`skips`), with their lines. Its commands are its text: nothing about `bash x.sh` says what it runs.
  * Another repository's scripts are its own affair, and one that enters the scheduler anywhere is taken to know how,
- * but not to switch it off. [written]: those the same command writes. */
-export function scriptRuns(words, dir, written = new Map()) {
+ * but not to switch it off. [written]: those the same command writes. [given]: the variables it is started with. */
+export function scriptRuns(words, dir, written = new Map(), given = []) {
   const shell = ['bash', 'sh', 'zsh', 'dash', 'source', '.'].includes(words[0].toLowerCase());
   const operand = shell ? words.slice(1).find((w) => !w.startsWith('-')) : words[0];
   if (operand === undefined || !/\.(?:sh|bash|ps1)$/i.test(operand)) return [];
   if (words.slice(1).some((w) => shell && /^-\w*[cn]$/.test(w))) return [];
   const now = written.get(path.posix.normalize(operand));
-  if (now !== undefined) return bareIn(now, operand, dir ?? undefined);
+  if (now !== undefined) return bareIn(now, operand, dir ?? undefined, given);
   if (dir === null || shellOnly(operand)) return [];
   const file = path.resolve(dir, nativePath(operand));
   const root = rootOf(path.dirname(file));
@@ -337,12 +345,12 @@ export function scriptRuns(words, dir, written = new Map()) {
     if (at.startsWith('third_party/') || LIST.known.some(listed)) return [];
   }
   if (!existsSync(file) || statSync(file).size > 256 * 1024) return [];
-  return bareIn(readFileSync(file, 'utf8'), operand, dir);
+  return bareIn(readFileSync(file, 'utf8'), operand, dir, given);
 }
 
-function bareIn(body, name, dir) {
+function bareIn(body, name, dir, given) {
   const enters = /heavy(?:_exec\.mjs|_enter\.(?:sh|ps1)|\.dart)/.test(body);
-  return bareHeavyRuns(body, dir, false, /\.ps1$/i.test(name))
+  return bareHeavyRuns(body, dir, false, /\.ps1$/i.test(name), given)
     // `gradle) ...` is a pattern of a `case`.
     .filter((r) => !/^[^\s(]+\)(?:\s|$)/.test(r.text) && (r.skips !== null ||
       (!enters && ['test', 'analyze', 'build'].includes(heavyEntry(r.words)?.kind))))
@@ -447,10 +455,12 @@ function scriptIn(command, cwd = process.cwd(), powershell = false) {
   if (typeof command !== 'string' || !/\.(?:sh|bash|ps1)\b/i.test(command)) return null;
   const written = writtenScripts(command);
   let dir = cwd;
-  for (const { words } of commandsIn(command, { powershell })) {
-    const said = words.map((w) => bare(w.text));
+  const set = new Map();
+  for (const c of commandsIn(command, { powershell })) {
+    const said = c.words.map((w) => bare(w.text));
+    keepSet(set, said, textOf(command, c));
     dir = dirAfter(said, dir);
-    const [run] = scriptRuns(said, dir, written);
+    const [run] = scriptRuns(said, dir, written, [...set, ...c.assigned]);
     if (run !== undefined && run.skips !== null) return `脚本 ${run.file} 第 ${run.line} 行：` + skipReason(run);
     if (run !== undefined) {
       return `脚本 ${run.file} 第 ${run.line} 行直接起了重活，不会进调度器（docs/agent/heavy-lease.md）：\n${run.text}\n` +

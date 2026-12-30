@@ -26,11 +26,10 @@ const String _desk = 'd20261230x01234567';
 const int _long = 3600000;
 
 class _Client implements SchedClient {
-  _Client({this.free = false});
   final List<_Job> jobs = <_Job>[];
 
   /// Has a slot now: takes what asks for one at once.
-  bool free;
+  bool free = false;
   @override
   SchedJobHandle submit(SchedJobRequest r) {
     final _Job job = _Job(r);
@@ -206,7 +205,7 @@ void main() {
           // The next look.
         }
       }
-      if (wall.elapsed.inSeconds > 60)
+      if (wall.elapsed.inSeconds > 60) {
         fail(
           'timeout: ${<Object?>[for (final List<SchedJobEvent> l in said.values)
             for (final SchedJobEvent e in l) e is SchedNote
@@ -215,6 +214,7 @@ void main() {
                   ? e.reason
                   : e.runtimeType]}',
         );
+      }
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
   }

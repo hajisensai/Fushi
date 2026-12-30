@@ -331,6 +331,18 @@ test("an agent's own script that starts heavy work bare is refused, one that ent
     assert.equal(no?.permissionDecision, 'deny', body);
     assert.match(no.permissionDecisionReason, /x\.sh 第 2 行[\s\S]*绕过调度器[\s\S]*--no-cache/, body);
   }
+  // Set outside the script, it reaches what the script runs.
+  const own = 'node /w/tool/claude_hooks/heavy_exec.mjs dart test\n';
+  for (const [body, command] of [
+    [own, 'FUSHI_HEAVY=off bash x.sh'], [own, 'export FUSHI_HEAVY=off; bash x.sh'], [own, 'CI=true ./x.sh'],
+    [own, 'env FUSHI_HEAVY=off nohup bash x.sh > log'], [own, 'bash -c "FUSHI_HEAVY=off bash x.sh"'],
+    ['dart tool/heavy.dart -- dart test\n', 'FUSHI_HEAVY=off bash x.sh'],
+    ['', `cat > y.sh <<'EOF'\n${own}EOF\nFUSHI_HEAVY=off bash y.sh`],
+  ]) assert.match(says(body, command)?.permissionDecisionReason ?? '', /第 1 行[\s\S]*绕过调度器/, command);
+  for (const [body, command] of [
+    [own, 'export FUSHI_HEAVY=off; unset FUSHI_HEAVY; bash x.sh'], [own, 'FUSHI_HEAVY=off true; bash x.sh'],
+    [`unset FUSHI_HEAVY\n${own}`, 'FUSHI_HEAVY=off bash x.sh'], ['echo dart test\n', 'FUSHI_HEAVY=off bash x.sh'],
+  ]) assert.equal(says(body, command), undefined, command);
   for (const body of ['node /w/tool/claude_hooks/heavy_exec.mjs dart test\n', 'echo FUSHI_HEAVY=off\ndart tool/heavy.dart -- dart test\n']) {
     assert.equal(says(body), undefined, body);
   }
