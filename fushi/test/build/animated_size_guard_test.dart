@@ -172,8 +172,6 @@ const Map<String, int> _legacy = <String, int>{
       1,
   'lib/src/media/audiobook/reader_quick_settings_sheet.dart|fushiMotionDuration(context,FushiMotion.medium)':
       2,
-  'lib/src/media/detail/media_detail_kit.dart|motion.spatialDefault.duration':
-      1,
   'lib/src/media/favorites/favorite_batch_mining.dart|context.fushiMotion.spatialDefault.duration':
       1,
   'lib/src/media/manga/manga_ocr_settings_section.dart|duration': 1,
