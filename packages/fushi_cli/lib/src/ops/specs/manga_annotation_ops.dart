@@ -74,7 +74,10 @@ abstract final class MangaAnnotationOps {
         'One object per page: {"page": 1-based number, "revision": from '
         'tts.manga.annotation.input, "lines": [...], "new"?, "lead"?, '
         '"hold"?}, the last four as described in instructions.page. A '
-        'submitted page replaces its AI lines; lines edited by the user stay.',
+        'submitted page replaces its AI lines; lines edited by the user stay. '
+        'When the text or the annotation of any submitted page changed after '
+        'it was read, the whole call is refused with 409: read that page '
+        'again.',
   );
 
   static const OpParam dryRun = OpParam.boolean(

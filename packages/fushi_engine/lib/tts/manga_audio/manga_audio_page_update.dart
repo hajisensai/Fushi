@@ -705,6 +705,8 @@ abstract final class MangaAudioPageUpdates {
     final MangaRetiredStore retiredStore = await _retiredStore();
     final MangaRetiredContent before = await retiredStore.load(bookKey);
     final MangaAudioScriptStore scripts = MangaAudioScriptStore(cast);
+    // 演出稿与账本上次一起写断在中间的先做完，再看它们在不在。
+    await scripts.settle(bookKey);
     final bool hasScript = await scripts.fileFor(bookKey).exists();
     final MangaAudioScript script = hasScript
         ? await scripts.load(bookKey)

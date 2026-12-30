@@ -12,8 +12,6 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_engine/media/manga/manga_json_document.dart'
-    show mangaPageRevision;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
@@ -137,7 +135,7 @@ class _MangaAnnotationHandlers {
         for (final int page in wanted.take(limit))
           <String, Object?>{
             'page': page + 1,
-            'revision': mangaPageRevision(payload.images[page]),
+            'revision': session.pageRevision(page),
             'annotated': session.script.annotatedPages.contains(page),
             'image': await image(page),
             'blocks': _blocksJson(exchange, page),
@@ -210,7 +208,7 @@ class _MangaAnnotationHandlers {
       final ({MangaAnnotateSubmission result, bool reset, bool saved}) done =
           await session.submit(
             roster: roster == null ? null : jsonEncode(roster),
-            pages: _replies(session.volume.payload, pages),
+            pages: _replies(session, pages),
             settings: await SettingMap.load(),
             dryRun: dryRun,
           );
@@ -246,18 +244,23 @@ class _MangaAnnotationHandlers {
     });
   }
 
-  /// 逐页核对修订号，其余字段原样当作那一页的回复。
+  /// 逐页核对修订号（有一页对不上就整批不收），其余字段原样当作那一页的回复。
   Map<int, String> _replies(
-    MokuroPayload payload,
+    MangaAudioAnnotateSession session,
     List<Map<String, Object?>> pages,
   ) {
     final Map<int, String> replies = <int, String>{};
     for (final Map<String, Object?> entry in pages) {
-      final int page = ttsMangaPageIndex(entry['page'], payload.images.length);
+      final int page = ttsMangaPageIndex(entry['page'], session.pageCount);
       if (replies.containsKey(page)) {
         throw CtlFailure.badRequest('第 ${page + 1} 页交了不止一次');
       }
-      requireMangaPageRevision(payload, page, entry['revision']);
+      requireMangaPageRevision(
+        page,
+        entry['revision'],
+        now: session.pageRevision(page),
+        what: '识别内容或标注',
+      );
       replies[page] = jsonEncode(
         <String, Object?>{...entry}
           ..remove('page')
@@ -293,17 +296,18 @@ class _MangaAnnotationHandlers {
   }
 }
 
-/// 提交里的 `revision` 必须是那一页现在的样子：没带 400，对不上 409（取材之后页变过）。
+/// 提交里的 `revision` 必须是那一页现在的 [now]：没带 400，对不上 409（读取之后 [what] 变过）。
 void requireMangaPageRevision(
-  MokuroPayload payload,
   int page,
-  Object? revision,
-) {
+  Object? revision, {
+  required String now,
+  required String what,
+}) {
   if (revision is! String || revision.isEmpty) {
     throw CtlFailure.badRequest('第 ${page + 1} 页缺少 revision（读取时每页都给了）');
   }
-  if (revision != mangaPageRevision(payload.images[page])) {
-    throw CtlFailure.conflict('第 ${page + 1} 页的识别内容在读取之后变过，重新读取这一页再提交');
+  if (revision != now) {
+    throw CtlFailure.conflict('第 ${page + 1} 页的$what在读取之后变过，重新读取这一页再提交');
   }
 }
 
