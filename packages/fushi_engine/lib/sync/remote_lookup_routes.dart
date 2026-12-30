@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -5,6 +6,7 @@ import 'package:fushi_anki/fushi_anki_core.dart' show AnkiOpenWordOutcome;
 
 import 'package:fushi_dictionary/fushi_dictionary_core.dart'
     show LemmaToken, lemmaTokensToJson, parseLemmaTokensRequest;
+import 'package:fushi_engine/dictionary/dictionary_media_types.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
@@ -201,8 +203,7 @@ shelf.Response jsonResponse(Object body) => jsonRawResponse(jsonEncode(body));
 ///
 /// **不在这里的东西**（两边有真实差异，各留各的）：路由分发与 405 门、鉴权、
 /// `/api/lookup/dictionary`（扩展侧多下发主题/音频源/自动朗读/扩展版本/弹窗 CSS）、
-/// `/api/extension/status`（扩展侧上报扩展版本）、互联独有的 `/api/anki/media/dedup/*`
-/// 与 `/api/media/dictionary`。
+/// `/api/extension/status`（扩展侧上报扩展版本）、互联独有的 `/api/anki/media/dedup/*`。
 class RemoteLookupRoutes {
   static RemoteMiningButton? _resolveButton(
     Map<String, dynamic> body,
@@ -261,6 +262,50 @@ class RemoteLookupRoutes {
       'url': url.toString(),
       'contentType': found.contentType,
     });
+  }
+
+  /// TODO-1215：`GET|HEAD /api/media/dictionary?dictionary=<名>&path=<相对路径>[&ink=<rrggbb>]`：
+  /// 词典媒体（外字 / 音调 SVG 等）的字节。真浏览器没有 `image://` 处理器，扩展弹窗把 `<img src>`
+  /// 改写到这里。[provider] 按「词典名 + 相对路径」在引擎的媒体索引里取字节，不碰文件系统；取不到、
+  /// 或词典名 / 路径为空都是 404。MIME 与 app 内 scheme handler 同一份 [dictionaryMediaMimeType]。
+  ///
+  /// [allowAnyOrigin]：回 `Access-Control-Allow-Origin: *`，让网页里的扩展跨源读得到字节（drawImage
+  /// 重涂也不会污染 canvas）。互联 host 恒有凭据，可以开；[FushiApiServer] 可以不设密钥，跨源由它自己的
+  /// 来源层判，不开。
+  Future<shelf.Response> dictionaryMedia(
+    shelf.Request request,
+    FutureOr<Uint8List?> Function(String dictionary, String path) provider, {
+    required bool headOnly,
+    bool allowAnyOrigin = false,
+  }) async {
+    final String dictionary = request.url.queryParameters['dictionary'] ?? '';
+    final String path = normalizeDictionaryMediaPath(
+      request.url.queryParameters['path'] ?? '',
+    );
+    if (dictionary.isEmpty || path.isEmpty) {
+      return shelf.Response.notFound('Not found');
+    }
+    final Uint8List? raw = await provider(dictionary, path);
+    if (raw == null || raw.isEmpty) {
+      return shelf.Response.notFound('Not found');
+    }
+    // 与 app 内 image:// 同一个出口：扩展弹窗把 image:// 改写成本端点时带上同一个
+    // ink（拍板台 design-popup-svg-mono-tint），单色 SVG 在这里重涂。
+    final Uint8List bytes = inkDictionaryMedia(
+      raw,
+      path,
+      parseDictionaryMediaInk(
+        request.url.queryParameters[kDictionaryMediaInkParam],
+      ),
+    );
+    return shelf.Response.ok(
+      headOnly ? null : bytes,
+      headers: <String, String>{
+        'Content-Type': dictionaryMediaMimeType(path),
+        'Content-Length': '${bytes.length}',
+        if (allowAnyOrigin) 'Access-Control-Allow-Origin': '*',
+      },
+    );
   }
 
   /// 查词弹窗变形匹配：`POST /api/lookup/lemmas`（请求体 `{texts:[…]}`）→

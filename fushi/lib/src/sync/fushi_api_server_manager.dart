@@ -5,6 +5,8 @@ import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi/src/lookup/lookup_word_audio_entries.dart'
     show LookupWordAudioEntries;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi_engine/sync/fushi_sync_server.dart'
+    show HostDictionaryMediaProvider;
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart'
     show BrowserVideoSample, BrowserVideoStudyActivitySink;
 import 'package:fushi/src/sync/extension_font_api.dart';
@@ -30,6 +32,7 @@ class FushiApiServerManager {
     String? Function()? extensionBuildProvider,
     String Function()? appLocaleProvider,
     RemotePopupDictionaryCss Function()? popupDictionaryCssProvider,
+    HostDictionaryMediaProvider? dictionaryMediaProvider,
     void Function(double maxWidth, double maxHeight)? onExtensionPopupSize,
     void Function(BrowserVideoSample sample)? onExtensionStudy,
     BrowserVideoStudyActivitySink? onExtensionStudyActivity,
@@ -54,6 +57,7 @@ class FushiApiServerManager {
        _extensionBuildProvider = extensionBuildProvider,
        _appLocaleProvider = appLocaleProvider,
        _popupDictionaryCssProvider = popupDictionaryCssProvider,
+       _dictionaryMediaProvider = dictionaryMediaProvider,
        _onExtensionPopupSize = onExtensionPopupSize,
        _onExtensionStudy = onExtensionStudy,
        _onExtensionStudyActivity = onExtensionStudyActivity,
@@ -85,6 +89,8 @@ class FushiApiServerManager {
   // BUG-1718：词典自带 CSS + 用户自定义 CSS 供给器，透传给 [FushiApiServer]，
   // 按 revision 门控随查词响应下发给扩展弹窗。
   final RemotePopupDictionaryCss Function()? _popupDictionaryCssProvider;
+  // 词典图片的字节供给器，透传给 [FushiApiServer] 的 GET /api/media/dictionary。
+  final HostDictionaryMediaProvider? _dictionaryMediaProvider;
   // 弹窗尺寸精细化 Phase D：扩展弹窗拖角调整后回写尺寸的 sink，透传给 [FushiApiServer]。
   final void Function(double maxWidth, double maxHeight)? _onExtensionPopupSize;
   // 扩展视频沉浸时间样本的 sink，透传给 [FushiApiServer]（app 侧进学习统计）。
@@ -148,6 +154,7 @@ class FushiApiServerManager {
       extensionBuildProvider: _extensionBuildProvider,
       appLocaleProvider: _appLocaleProvider,
       popupDictionaryCssProvider: _popupDictionaryCssProvider,
+      dictionaryMediaProvider: _dictionaryMediaProvider,
       onExtensionPopupSize: _onExtensionPopupSize,
       onExtensionStudy: _onExtensionStudy,
       onExtensionStudyActivity: _onExtensionStudyActivity,
