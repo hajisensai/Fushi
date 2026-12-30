@@ -3,6 +3,7 @@
 // `unsupported_parameter`，此后每个请求都失败，界面只报「服务返回错误（400）」。
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
@@ -236,6 +237,7 @@ void main() {
     AiChatClient clientReplying(http.Response Function() reply) {
       sent = <Map<String, Object?>>[];
       return AiChatClient(
+        feature: AiFeature.agent,
         client: MockClient((http.Request request) async {
           sent.add(jsonDecode(request.body) as Map<String, Object?>);
           return reply();

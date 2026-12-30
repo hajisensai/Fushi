@@ -18,6 +18,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi_engine/ai/ai_agent_route.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 import 'package:fushi_engine/ai/ai_key_rotation.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -348,6 +350,9 @@ class AiChatFailure implements Exception {
   /// 请求也必然同样失败，批量任务应立刻停掉后续所有 AI 调用，而不是逐条再问一遍。
   bool get stopsBatch => aiFailureStopsBatch(message);
 
+  /// 这一问交给了外部 AI（[kAiHandedToAgentCode]）：不是故障，按「AI 没给答案」走规则。
+  bool get handedToAgent => message == kAiHandedToAgentCode;
+
   @override
   String toString() => 'AiChatFailure: $message';
 }
@@ -377,6 +382,9 @@ bool aiFailureStopsBatch(String code) => switch (code) {
 /// 造一件可取消的工作要用的客户端：[cancelled] 原样交给 [AiChatClient.new]。
 /// 生产默认就是 `AiChatClient.new`；测试注入假上游时也必须把信号接上（见
 /// [AiChatClient] 的「取消」一节）。
+///
+/// 生产闭包要写明是哪个 [AiFeature] 在用（`({cancelled}) => AiChatClient(feature: …,
+/// cancelled: cancelled)`）。
 typedef AiCancellableClientFactory =
     AiChatClient Function({Future<void>? cancelled});
 
@@ -397,14 +405,56 @@ typedef AiCancellableClientFactory =
 /// 取消就要等它写完。新的构造点要么接 [cancelled]，要么在
 /// `fushi/test/ai/ai_chat_client_cancel_binding_guard_test.dart` 里登记为不可取消。
 class AiChatClient {
+  /// [feature]：哪个功能在用。外部 AI 发起的操作里，发送前按它核对用户的选择
+  /// （[aiRequestHandedToAgent]）：没获许可的一次也不发。
   AiChatClient({
+    required AiFeature feature,
     http.Client? client,
     AiKeyHealthStore? healthStore,
     DateTime Function()? clock,
     AiRateLimiter? rateLimiter,
     AiRelayTransport? relayTransport,
     Future<void>? cancelled,
-  }) : _client = client ?? createAppHttpIoClient(),
+  }) : this._(
+         feature: feature,
+         client: client,
+         healthStore: healthStore,
+         clock: clock,
+         rateLimiter: rateLimiter,
+         relayTransport: relayTransport,
+         cancelled: cancelled,
+       );
+
+  /// 不属于任何功能的客户端，只有两处用：设置里测试连接 / 列模型（用户的显式自检，
+  /// [ping] 与 [listModels] 不核对选择），以及互联主机替配对设备代发（是哪个功能由请求方
+  /// 那台设备决定）。外部 AI 发起的操作里用它发对话会被拦下。
+  AiChatClient.unbound({
+    http.Client? client,
+    AiKeyHealthStore? healthStore,
+    DateTime Function()? clock,
+    AiRateLimiter? rateLimiter,
+    AiRelayTransport? relayTransport,
+    Future<void>? cancelled,
+  }) : this._(
+         feature: null,
+         client: client,
+         healthStore: healthStore,
+         clock: clock,
+         rateLimiter: rateLimiter,
+         relayTransport: relayTransport,
+         cancelled: cancelled,
+       );
+
+  AiChatClient._({
+    required AiFeature? feature,
+    http.Client? client,
+    AiKeyHealthStore? healthStore,
+    DateTime Function()? clock,
+    AiRateLimiter? rateLimiter,
+    AiRelayTransport? relayTransport,
+    Future<void>? cancelled,
+  }) : _feature = feature,
+       _client = client ?? createAppHttpIoClient(),
        _relayTransport = relayTransport,
        _ownsClient = client == null,
        _healthStore = healthStore,
@@ -416,6 +466,14 @@ class AiChatClient {
 
   final http.Client _client;
   final bool _ownsClient;
+  final AiFeature? _feature;
+
+  /// 发送前的唯一核对（[completeWithUsage] / [chat] / [transcribeAudio] 都先过它）。
+  void _authorize(List<AiChatMessage> messages) {
+    if (aiRequestHandedToAgent(_feature, messages)) {
+      throw const AiChatFailure(kAiHandedToAgentCode);
+    }
+  }
 
   /// 「互联主机」提供商（[AiProviderConfig.relay]）的出口；null = 现取全局装配点
   /// [aiRelayTransport]（app 在配对表可读之后才装上，客户端可能比那更早建）。
@@ -543,6 +601,7 @@ class AiChatClient {
     required List<AiChatMessage> messages,
     int maxTokens = 2048,
   }) async {
+    _authorize(messages);
     if (!provider.isUsable) {
       throw const AiChatFailure('provider_not_configured');
     }
@@ -601,6 +660,7 @@ class AiChatClient {
     List<AiChatToolSpec> tools = const <AiChatToolSpec>[],
     int maxTokens = 4096,
   }) async {
+    _authorize(messages);
     if (!provider.isUsable) {
       throw const AiChatFailure('provider_not_configured');
     }
@@ -759,6 +819,7 @@ class AiChatClient {
     String? language,
     String? prompt,
   }) async {
+    _authorize(const <AiChatMessage>[]);
     // 互联主机提供商只转发对话补全；音频转录整段交给主机有现成的任务通道（ASR
     // 任务），不在这里另开一条上传音频的路。
     if (provider.isInterconnectHost) {

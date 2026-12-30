@@ -23,6 +23,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
@@ -437,6 +438,42 @@ class MediaLinkVerdictCache {
 class AiMediaLinkJudge implements MediaLinkJudge {
   AiMediaLinkJudge({required this.client, required this.provider, this.cache});
 
+  /// 这一批各对的端点（提示词里只有序号）与写回操作。
+  static AiAskTarget _askTarget(List<MediaLinkCandidate> batch) {
+    String wire(MediaLinkEndpoint e) => '${e.kind.dbValue}:${e.key}';
+    return AiAskTarget(
+      subject: <String, Object?>{
+        'pairs': <Map<String, Object?>>[
+          for (final (int i, MediaLinkCandidate c) in batch.indexed)
+            <String, Object?>{
+              'i': i,
+              'a': wire(c.from.endpoint),
+              'b': wire(c.to.endpoint),
+            },
+        ],
+      },
+      writeBack: const <Map<String, Object?>>[
+        <String, Object?>{
+          'op': 'links.add',
+          'args': <String, Object?>{
+            'endpoint': '<a>',
+            'other': '<b>',
+            'relation': '<relation>',
+            'selfIs': '<direction>',
+          },
+        },
+        <String, Object?>{
+          'op': 'links.accept',
+          'args': <String, Object?>{'endpoint': '<a>', 'other': '<b>'},
+        },
+        <String, Object?>{
+          'op': 'links.reject',
+          'args': <String, Object?>{'endpoint': '<a>', 'other': '<b>'},
+        },
+      ],
+    );
+  }
+
   final AiChatClient client;
   final AiProviderConfig provider;
 
@@ -478,17 +515,23 @@ class AiMediaLinkJudge implements MediaLinkJudge {
         for (final int i in indexes) candidates[i],
       ];
       final String reply;
-      requestCount++;
       try {
-        reply = await client.complete(
-          provider: provider,
-          messages: <AiChatMessage>[
-            AiChatMessage.system(kAiMediaLinkSystemPrompt),
-            AiChatMessage.user(buildAiMediaLinkUserPrompt(batch)),
-          ],
-          maxTokens: aiMediaLinkMaxTokens(batch.length),
+        reply = await _askTarget(batch).run(
+          () => client.complete(
+            provider: provider,
+            messages: <AiChatMessage>[
+              AiChatMessage.system(kAiMediaLinkSystemPrompt),
+              AiChatMessage.user(buildAiMediaLinkUserPrompt(batch)),
+            ],
+            maxTokens: aiMediaLinkMaxTokens(batch.length),
+          ),
         );
+        requestCount++;
       } on AiChatFailure catch (e) {
+        // 这一批交给外部 AI 判断（已随 `aiPending` 交出去）：等同「没经 AI」，接着出
+        // 下一批的问题。
+        if (e.handedToAgent) continue;
+        requestCount++;
         if (start == 0) rethrow;
         partialFailure = e;
         break;

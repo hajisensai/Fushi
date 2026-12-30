@@ -508,7 +508,8 @@ createPreferencesVideoAcquisitionAliasResolver(
 }) => (String query) async {
   final AiProviderConfig? provider = resolveVideoAcquireAiProvider(prefsRepo);
   if (provider == null) return const <String>[];
-  final AiChatClient client = clientFactory?.call() ?? AiChatClient();
+  final AiChatClient client =
+      clientFactory?.call() ?? AiChatClient(feature: AiFeature.acquire);
   final WebKnowledgeClient web =
       webFactory?.call() ??
       WebKnowledgeClient(sites: prefsRepo.aiWebKnowledgeSites);
@@ -547,7 +548,8 @@ VideoAcquisitionIntentParser createPreferencesVideoAcquisitionIntentParser(
 }) => (VideoAcquisitionIntentQuery query) async {
   final AiProviderConfig? provider = resolveVideoAcquireAiProvider(prefsRepo);
   if (provider == null) return null;
-  final AiChatClient client = clientFactory?.call() ?? AiChatClient();
+  final AiChatClient client =
+      clientFactory?.call() ?? AiChatClient(feature: AiFeature.acquire);
   try {
     return await requestVideoAcquisitionIntent(
       client: client,
@@ -579,7 +581,8 @@ AiVideoIdentityDecider createPreferencesVideoAcquisitionIdentityDecider(
     referenceTitle: query.localTitles.firstOrNull,
     logTag: 'VideoAcquisition.identity',
     logSubject: query.localTitles.join(' / '),
-    clientFactory: clientFactory ?? AiChatClient.new,
+    clientFactory:
+        clientFactory ?? (() => AiChatClient(feature: AiFeature.acquire)),
     webFactory: () =>
         webFactory?.call() ??
         WebKnowledgeClient(sites: prefsRepo.aiWebKnowledgeSites),

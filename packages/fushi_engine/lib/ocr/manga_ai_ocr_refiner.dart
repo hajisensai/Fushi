@@ -22,11 +22,13 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:characters/characters.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
@@ -316,7 +318,8 @@ class MangaAiOcrRefiner {
     this.threshold = kMangaAiOcrLowConfidenceThreshold,
     this.blocksPerRequest = kMangaAiOcrBlocksPerRequest,
   }) : assert(mode != MangaAiOcrMode.off),
-       _clientFactory = clientFactory ?? AiChatClient.new;
+       _clientFactory =
+           clientFactory ?? (() => AiChatClient(feature: AiFeature.mangaOcr));
 
   final AiProviderConfig provider;
   final MangaAiOcrMode mode;
@@ -334,6 +337,10 @@ class MangaAiOcrRefiner {
   final double threshold;
   final int blocksPerRequest;
   final AiChatClient Function() _clientFactory;
+
+  /// 建它的那次调用：整卷识别在任务注册表里跑，暂停后还可能由别处接着跑，请求一律按
+  /// 发起任务时的选择核对。
+  final AiCallContext? _aiContext = AiCallContext.current;
 
   String? _fatalFailure;
   bool _cancelled = false;
@@ -698,29 +705,33 @@ class MangaAiOcrRefiner {
             MangaAiOcrSource.manga => kMangaAiOcrSystemPrompt,
             MangaAiOcrSource.subtitle => kSubtitleAiOcrSystemPrompt,
           };
-    final String reply = await _sharedClient().complete(
-      provider: provider,
-      maxTokens: 256 + 192 * batch.length,
-      messages: <AiChatMessage>[
-        AiChatMessage.system(
-          map.isEmpty ? system : '$system\n${map.instruction}',
-        ),
-        AiChatMessage.user(
-          buildMangaAiOcrUserPrompt(
-            localGuesses: <String>[
-              for (final _CropRead read in batch) read.guess,
-            ],
-            nearby: nearby,
-            context: safeContext,
-            textOnly: textOnly,
-            masked: !map.isEmpty,
+    final String reply = await AiCallContext.runIn(
+      _aiContext,
+      () => _sharedClient().complete(
+        provider: provider,
+        maxTokens: 256 + 192 * batch.length,
+        messages: <AiChatMessage>[
+          AiChatMessage.system(
+            map.isEmpty ? system : '$system\n${map.instruction}',
           ),
-          images: <AiChatImage>[
-            if (!textOnly)
-              for (final _CropRead read in batch) AiChatImage(bytes: read.crop),
-          ],
-        ),
-      ],
+          AiChatMessage.user(
+            buildMangaAiOcrUserPrompt(
+              localGuesses: <String>[
+                for (final _CropRead read in batch) read.guess,
+              ],
+              nearby: nearby,
+              context: safeContext,
+              textOnly: textOnly,
+              masked: !map.isEmpty,
+            ),
+            images: <AiChatImage>[
+              if (!textOnly)
+                for (final _CropRead read in batch)
+                  AiChatImage(bytes: read.crop),
+            ],
+          ),
+        ],
+      ),
     );
     return parseMangaAiOcrReply(reply, count: batch.length);
   }

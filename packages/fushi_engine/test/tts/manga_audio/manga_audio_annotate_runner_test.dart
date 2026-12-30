@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -565,6 +566,7 @@ void main() {
     final Completer<void> firstSent = Completer<void>();
     // 真客户端接同一个取消信号：模型永远不回，不取消就等到时限（十几分钟）。
     final AiChatClient client = AiChatClient(
+      feature: AiFeature.mangaAudio,
       client: MockClient((http.Request request) {
         sent.add(request);
         if (!firstSent.isCompleted) firstSent.complete();

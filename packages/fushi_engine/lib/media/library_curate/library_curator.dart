@@ -16,6 +16,9 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext, AiPendingLog;
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -514,8 +517,27 @@ class LibraryCurator {
     return block != null && _anyAi(a) && !block.activeFor(aiConfig(), nowMs);
   }
 
+  /// 这一趟真会用提供商的 AI：指派了、且没有交给外部 AI 自己做。
   static bool _anyAi(LibraryCurateAiAvailability a) =>
-      a.organize || a.videoIdentify || a.mediaLinks;
+      a.organize && !aiFeatureHandedToAgent(AiFeature.libraryOrganize) ||
+      a.videoIdentify && !aiFeatureHandedToAgent(AiFeature.videoIdentify) ||
+      a.mediaLinks && !aiFeatureHandedToAgent(AiFeature.mediaLinks);
+
+  /// 最近几趟交给外部 AI 判断的项（只在内存里：只有发起那一趟的外部 AI 要用）。
+  final Map<int, AiPendingLog> _aiPending = <int, AiPendingLog>{};
+
+  /// [runId] 那一趟交给外部 AI 判断的项；没有 = 空。
+  List<Map<String, Object?>> aiPendingOf(int runId) =>
+      _aiPending[runId]?.toJson() ?? const <Map<String, Object?>>[];
+
+  void _keepAiPending(int runId) {
+    final AiCallContext? context = AiCallContext.current;
+    if (context == null || !context.origin.isExternalAi) return;
+    _aiPending[runId] = context.pending;
+    while (_aiPending.length > 5) {
+      _aiPending.remove(_aiPending.keys.first);
+    }
+  }
 
   /// 用户重新打开自动开关（设置页）：解除 AI 停用、清掉退避与戳，下一次触发照常跑
   /// （[LibraryCurateState.resume]）。走编排器而不是直接改偏好：有一趟在跑时它开跑就把
@@ -573,6 +595,7 @@ class LibraryCurator {
       state.upsertRun(run);
       return (state, run, blocked);
     });
+    _keepAiPending(run.id);
     onStarted?.call(run);
     final _RunContext ctx = _RunContext(
       run: run,
@@ -993,45 +1016,53 @@ class LibraryCurator {
       final Map<String, Object?> seasons = _map(work['seasons']);
       final List<AiVideoPlacementAnswer> answers;
       try {
-        answers = await judge(
-          AiVideoPlacementQuery(
-            workTitle: '${work['title'] ?? ''}',
-            originalTitle: work['originalTitle'] as String?,
-            year: (work['year'] as num?)?.toInt(),
-            regularEpisodeMinutes: (work['episodeMinutes'] as num?)?.toInt(),
-            regularLocalFiles: _int(work['localRegularFiles']),
-            regularSeasons: <int, int>{
-              for (final MapEntry<String, Object?> e in seasons.entries)
-                if (int.tryParse(e.key) case final int n) n: _int(e.value),
-            },
-            occupiedEpisodes: <int, List<int>>{
-              for (final MapEntry<String, Object?> e in _map(
-                work['occupied'],
-              ).entries)
-                if (int.tryParse(e.key) case final int n)
-                  n: <int>[
-                    for (final Object? v
-                        in e.value is List
-                            ? e.value! as List<Object?>
-                            : const <Object?>[])
-                      if (v is num) v.toInt(),
-                  ],
-            },
-            files: <AiVideoPlacementFile>[
-              for (final MapEntry<String, Map<String, Object?>> e
-                  in byKey.entries)
-                AiVideoPlacementFile(
-                  key: e.key,
-                  path: '${e.value['path'] ?? e.value['title']}',
-                  minutes: (e.value['minutes'] as num?)?.toInt(),
-                  boundTo: e.value['boundTo'] as String?,
-                  episodeTitle: e.value['episodeTitle'] as String?,
-                  episodeMinutes: (e.value['episodeMinutes'] as num?)?.toInt(),
-                ),
-            ],
+        answers = await _placementAskTarget(workId, byKey).run(
+          () => judge(
+            AiVideoPlacementQuery(
+              workTitle: '${work['title'] ?? ''}',
+              originalTitle: work['originalTitle'] as String?,
+              year: (work['year'] as num?)?.toInt(),
+              regularEpisodeMinutes: (work['episodeMinutes'] as num?)?.toInt(),
+              regularLocalFiles: _int(work['localRegularFiles']),
+              regularSeasons: <int, int>{
+                for (final MapEntry<String, Object?> e in seasons.entries)
+                  if (int.tryParse(e.key) case final int n) n: _int(e.value),
+              },
+              occupiedEpisodes: <int, List<int>>{
+                for (final MapEntry<String, Object?> e in _map(
+                  work['occupied'],
+                ).entries)
+                  if (int.tryParse(e.key) case final int n)
+                    n: <int>[
+                      for (final Object? v
+                          in e.value is List
+                              ? e.value! as List<Object?>
+                              : const <Object?>[])
+                        if (v is num) v.toInt(),
+                    ],
+              },
+              files: <AiVideoPlacementFile>[
+                for (final MapEntry<String, Map<String, Object?>> e
+                    in byKey.entries)
+                  AiVideoPlacementFile(
+                    key: e.key,
+                    path: '${e.value['path'] ?? e.value['title']}',
+                    minutes: (e.value['minutes'] as num?)?.toInt(),
+                    boundTo: e.value['boundTo'] as String?,
+                    episodeTitle: e.value['episodeTitle'] as String?,
+                    episodeMinutes: (e.value['episodeMinutes'] as num?)
+                        ?.toInt(),
+                  ),
+              ],
+            ),
           ),
         );
       } on Object catch (error, stack) {
+        if (ctx.handedToAgent(error)) {
+          pass.requests--;
+          pass.incomplete = true;
+          continue;
+        }
         engineLog.log('libraryCurate.videoStructure.ai', error, stack);
         pass.incomplete = true;
         if (ctx.aiFailed(deferKey, error)) return;
@@ -1194,18 +1225,26 @@ class LibraryCurator {
       }
       pass.requests++;
       try {
-        final AiVideoIdentityDecision? decision = await pass.decide!(
-          _identityQuery(<String, Object?>{
-            'title': title,
-            'members': 1,
-          }, candidates),
-        );
+        final AiVideoIdentityDecision? decision =
+            await aiVideoIdentityAskTarget(workId: bookId, title: title).run(
+              () => pass.decide!(
+                _identityQuery(<String, Object?>{
+                  'title': title,
+                  'members': 1,
+                }, candidates),
+              ),
+            );
         if (decision != null && decision.isAutoAcceptable) {
           for (final Map<String, Object?> c in candidates) {
             if ('${c['identity']}' == decision.key) pick = c;
           }
         }
       } on Object catch (error, stack) {
+        if (ctx.handedToAgent(error)) {
+          pass.requests--;
+          pass.incomplete = true;
+          return;
+        }
         engineLog.log('libraryCurate.videoStructure.identify', error, stack);
         pass.incomplete = true;
         ctx.aiFailed('structure.ai:${f['uid']}', error);
@@ -1353,8 +1392,16 @@ class LibraryCurator {
         requests++;
         final AiVideoIdentityDecision? decision;
         try {
-          decision = await decide(_identityQuery(work, candidates));
+          decision = await aiVideoIdentityAskTarget(
+            workId: id,
+            title: title,
+          ).run(() => decide(_identityQuery(work, candidates)));
         } on Object catch (error, stack) {
+          if (ctx.handedToAgent(error)) {
+            requests--;
+            incomplete = true;
+            continue;
+          }
           engineLog.log('libraryCurate.scrape.ai', error, stack);
           incomplete = true;
           if (ctx.aiFailed('scrape:$id', error)) break;
@@ -1434,6 +1481,88 @@ class LibraryCurator {
     if (!incomplete) return null;
     return ctx.aiStopped ?? (ctx.capped ? 'request_cap' : null);
   }
+
+  // ── 交给外部 AI 时：问的是哪一项、答案写回哪里 ─────────────────────
+
+  static AiAskTarget _placementAskTarget(
+    String workId,
+    Map<String, Map<String, Object?>> byKey,
+  ) => AiAskTarget(
+    subject: <String, Object?>{
+      'work': workId,
+      'files': <String, Object?>{
+        for (final MapEntry<String, Map<String, Object?>> e in byKey.entries)
+          e.key: e.value['uid'],
+      },
+    },
+    writeBack: const <Map<String, Object?>>[
+      <String, Object?>{
+        'op': LibraryCurateOps.videoWorkRegroup,
+        'args': <String, Object?>{
+          'items': <String>['<uid of a file that is a separate work>'],
+          'to': 'standalone',
+        },
+      },
+      <String, Object?>{
+        'op': LibraryCurateOps.videoWorkIdentify,
+        'args': <String, Object?>{
+          'id': 'book:<uid>',
+          'provider': '<provider>',
+          'externalId': '<external id>',
+          'type': 'movie',
+        },
+      },
+      <String, Object?>{
+        'op': LibraryCurateOps.videoEpisodePin,
+        'args': <String, Object?>{
+          'uid': '<uid>',
+          'season': '<season>',
+          'episode': '<episode>',
+        },
+      },
+    ],
+  );
+
+  static AiAskTarget _bookAskTarget(
+    LibraryCurateBookUnit unit,
+    List<Map<String, Object?>> candidates,
+  ) => AiAskTarget(
+    subject: <String, Object?>{
+      'title': unit.title,
+      'keys': <String>[
+        for (final LibraryCurateBookVolume v in unit.volumes) v.shelfKey,
+      ],
+      'candidates': <Map<String, Object?>>[
+        for (final Map<String, Object?> c in candidates)
+          <String, Object?>{
+            'key': _bookCandidateKey(c),
+            'id': c['id'],
+            'source': c['source'],
+          },
+      ],
+    },
+    writeBack: const <Map<String, Object?>>[
+      <String, Object?>{
+        'op': LibraryCurateOps.bookScrapeApply,
+        'args': <String, Object?>{
+          'key': '<one of keys>',
+          'id': '<candidate id>',
+          'source': '<candidate source>',
+          'onlyEmpty': true,
+        },
+      },
+    ],
+  );
+
+  static AiAskTarget _gameAskTarget(LibraryCurateGameUnit game) => AiAskTarget(
+    subject: <String, Object?>{'id': game.id, 'title': game.title},
+    writeBack: <Map<String, Object?>>[
+      <String, Object?>{
+        'op': LibraryCurateOps.gameScrapeApply,
+        'args': <String, Object?>{'id': game.id, 'candidate': '<candidate id>'},
+      },
+    ],
+  );
 
   static bool _strongTitleMatch(String local, Map<String, Object?> candidate) {
     final String l = foldMediaTitle(local);
@@ -1579,8 +1708,16 @@ class LibraryCurator {
         requests++;
         final AiVideoIdentityDecision? decision;
         try {
-          decision = await decide(_bookQuery(unit, candidates));
+          decision = await _bookAskTarget(
+            unit,
+            candidates,
+          ).run(() => decide(_bookQuery(unit, candidates)));
         } on Object catch (error, stack) {
+          if (ctx.handedToAgent(error)) {
+            requests--;
+            incomplete = true;
+            continue;
+          }
           engineLog.log('libraryCurate.scrapeBooks.ai', error, stack);
           incomplete = true;
           ctx.aiFailed(deferKey, error);
@@ -2010,8 +2147,15 @@ class LibraryCurator {
         requests++;
         final AiVideoIdentityDecision? decision;
         try {
-          decision = await decide(_gameQuery(game, candidates));
+          decision = await _gameAskTarget(
+            game,
+          ).run(() => decide(_gameQuery(game, candidates)));
         } on Object catch (error, stack) {
+          if (ctx.handedToAgent(error)) {
+            requests--;
+            incomplete = true;
+            continue;
+          }
           engineLog.log('libraryCurate.scrapeGames.ai', error, stack);
           incomplete = true;
           ctx.aiFailed(deferKey, error);
@@ -2757,6 +2901,11 @@ class _RunContext {
     }
     return false;
   }
+
+  /// 这一问交给了外部 AI（已随 `aiPending` 交出去）：不是失败，不记退避、不占请求数；
+  /// 这个单元这一趟没有结论，水位不推进，自动路径以后照常看它。
+  bool handedToAgent(Object error) =>
+      error is AiChatFailure && error.handedToAgent;
 
   /// 失败短码 [code]（操作结果里带回的 AI 失败）是配置类致命失败时同上。
   bool stopAiOnCode(Object? code) {

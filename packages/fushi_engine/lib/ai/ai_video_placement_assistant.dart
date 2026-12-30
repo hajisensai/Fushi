@@ -181,7 +181,9 @@ class PreferencesAiVideoPlacementAdvisor {
     if (provider == null) {
       throw StateError('视频作品识别未指派可用的 AI 提供商');
     }
-    final AiChatClient client = _clientFactory?.call() ?? AiChatClient();
+    final AiChatClient client =
+        _clientFactory?.call() ??
+        AiChatClient(feature: AiFeature.videoIdentify);
     try {
       return await requestAiVideoPlacement(
         client: client,

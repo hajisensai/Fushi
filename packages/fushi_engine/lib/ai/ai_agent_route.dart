@@ -1,0 +1,451 @@
+/// 外部 AI 操作 Fushi 时，用到 AI 的那部分由谁做：决定的存储形状、唯一的解析，以及每个
+/// AI 功能交给外部 AI 时走哪些操作（`docs/specs/2026-12-30-ai-agent-route-choice-design.md`）。
+///
+/// 调用侧（声明、入口核对、调用上下文）在 `fushi_cli` 的 `ops/op_ai_route.dart`；发请求的
+/// 出口核对在 `AiChatClient`，用本文件的 [aiRequestHandedToAgent]。
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_provider_config.dart';
+
+/// 「全部功能」那一项的键（不与任何 [AiFeature.storageKey] 相同）。
+const String _kDefaultKey = '_default';
+
+/// 用户记住的决定：每个功能各一份，没单独定过的跟随「全部」；两处都没有 = 每次询问。
+class AiAgentRoutes {
+  const AiAgentRoutes({
+    this.fallback,
+    this.byFeature = const <AiFeature, AiRoute>{},
+  });
+
+  factory AiAgentRoutes.fromJson(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const AiAgentRoutes();
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } on FormatException {
+      return const AiAgentRoutes();
+    }
+    if (decoded is! Map) return const AiAgentRoutes();
+    final Map<AiFeature, AiRoute> map = <AiFeature, AiRoute>{};
+    decoded.forEach((Object? key, Object? value) {
+      final AiFeature? feature = AiFeature.fromStorageKey(
+        key is String ? key : null,
+      );
+      final AiRoute? route = AiRoute.fromWire(value);
+      if (feature != null && route != null) map[feature] = route;
+    });
+    return AiAgentRoutes(
+      fallback: AiRoute.fromWire(decoded[_kDefaultKey]),
+      byFeature: Map<AiFeature, AiRoute>.unmodifiable(map),
+    );
+  }
+
+  /// 「全部功能都这样」；null = 没决定过。
+  final AiRoute? fallback;
+
+  /// 单独定过的功能。
+  final Map<AiFeature, AiRoute> byFeature;
+
+  bool get isEmpty => fallback == null && byFeature.isEmpty;
+
+  /// 一个都没定时是空串（偏好回到默认值）。
+  String toJson() => isEmpty
+      ? ''
+      : jsonEncode(<String, String>{
+          if (fallback != null) _kDefaultKey: fallback!.name,
+          for (final AiFeature feature in AiFeature.values)
+            if (byFeature[feature] case final AiRoute route)
+              feature.storageKey: route.name,
+        });
+
+  /// 存储形状里的一项（「全部」或一个功能的键），撤销按项核对与放回。
+  AiRoute? routeAt(String key) =>
+      key == _kDefaultKey ? fallback : byFeature[AiFeature.fromStorageKey(key)];
+
+  AiAgentRoutes withRouteAt(String key, AiRoute? route) {
+    if (key == _kDefaultKey) return withFallback(route);
+    final AiFeature? feature = AiFeature.fromStorageKey(key);
+    return feature == null ? this : withFeature(feature, route);
+  }
+
+  /// 与 [before] 不同的项。
+  List<String> changedKeys(AiAgentRoutes before) => <String>[
+    for (final String key in <String>[
+      _kDefaultKey,
+      for (final AiFeature feature in AiFeature.values) feature.storageKey,
+    ])
+      if (routeAt(key) != before.routeAt(key)) key,
+  ];
+
+  /// 唯一的解析：本次 > 这个功能记住的 > 全部记住的 > 未决定（null）。
+  AiRoute? resolve(AiFeature feature, {AiRoute? once}) =>
+      once ?? byFeature[feature] ?? fallback;
+
+  /// [route] 为 null = 这个功能回到跟随「全部」。
+  AiAgentRoutes withFeature(AiFeature feature, AiRoute? route) {
+    final Map<AiFeature, AiRoute> next = Map<AiFeature, AiRoute>.of(byFeature);
+    if (route == null) {
+      next.remove(feature);
+    } else {
+      next[feature] = route;
+    }
+    return AiAgentRoutes(
+      fallback: fallback,
+      byFeature: Map<AiFeature, AiRoute>.unmodifiable(next),
+    );
+  }
+
+  /// 只改「全部」那一项，单独定过的功能不动；null = 回到每次询问。
+  AiAgentRoutes withFallback(AiRoute? route) =>
+      AiAgentRoutes(fallback: route, byFeature: byFeature);
+}
+
+/// 一个功能交给外部 AI 时怎么做。
+class AiFeatureAgentPath {
+  /// 用 [ops] 读输入、写结果；[note] 补充参数怎么填。
+  const AiFeatureAgentPath.ops(this.ops, {this.note})
+    : unavailableReason = null;
+
+  /// 外部 AI 做不了，或读写操作还没接上。[ops] 是不经 AI 的替代做法（可空）。
+  const AiFeatureAgentPath.unavailable(
+    String this.unavailableReason, {
+    this.ops = const <String>[],
+  }) : note = null;
+
+  final List<String> ops;
+  final String? note;
+  final String? unavailableReason;
+
+  bool get isAvailable => unavailableReason == null;
+}
+
+/// [AiFeatureAgentPath.ops] 里还没合流的操作：别的分支同时在做，约定好 id。守卫只放过
+/// 这里列的，且它们一旦进了目录就要从这里删掉；全部合流后清空。
+const Set<String> kAiAgentPathPendingMergeOps = <String>{
+  'tts.manga.annotation.input',
+  'tts.manga.annotation.submit',
+  'library.ocr.blocks.get',
+  'library.ocr.blocks.set',
+  'video.subtitle.transcript.get',
+  'video.subtitle.transcript.set',
+  'srs.model.layout',
+  'srs.model.layout.update',
+  'music.lyrics.theme.get',
+  'music.lyrics.theme.set',
+};
+
+/// 每个功能的外部 AI 路径。**不写默认分支**：新增功能必须在这里选一种。
+AiFeatureAgentPath aiFeatureAgentPathOf(AiFeature feature) => switch (feature) {
+  AiFeature.mangaAudio => const AiFeatureAgentPath.ops(<String>[
+    'tts.manga.annotation.input',
+    'tts.manga.annotation.submit',
+  ]),
+  AiFeature.mangaOcr => const AiFeatureAgentPath.ops(<String>[
+    'library.ocr.blocks.get',
+    'library.ocr.blocks.set',
+  ]),
+  AiFeature.subtitleProofread => const AiFeatureAgentPath.ops(<String>[
+    'video.subtitle.glossary.get',
+    'video.subtitle.glossary.set',
+    'video.subtitle.transcript.get',
+    'video.subtitle.transcript.set',
+  ], note: '先出不带校对的转录稿，再逐句改'),
+  AiFeature.audiobookCast => const AiFeatureAgentPath.unavailable(
+    '有声书角色标注的读写操作还没接上',
+  ),
+  AiFeature.libraryOrganize => const AiFeatureAgentPath.ops(<String>[
+    'library.map',
+    'library.changes.apply',
+  ]),
+  AiFeature.collectionOrder => const AiFeatureAgentPath.ops(<String>[
+    'library.collection.get',
+    'library.collection.order',
+  ]),
+  AiFeature.mediaLinks => const AiFeatureAgentPath.ops(<String>[
+    'links.candidates',
+    'links.add',
+    'links.accept',
+    'links.reject',
+  ]),
+  AiFeature.videoIdentify => const AiFeatureAgentPath.ops(<String>[
+    'video.work.candidates',
+    'video.work.identify',
+  ]),
+  AiFeature.videoSearch => const AiFeatureAgentPath.ops(<String>[
+    'video.subtitle.search',
+    'video.subtitle.download',
+  ]),
+  AiFeature.acquire => const AiFeatureAgentPath.ops(<String>[
+    'video.discovery.search',
+    'video.discovery.resources',
+    'video.discovery.acquire',
+    'online.discovery.search',
+    'online.discovery.acquire',
+  ]),
+  AiFeature.srsTemplate => const AiFeatureAgentPath.ops(<String>[
+    'srs.model.layout',
+    'srs.model.layout.update',
+  ]),
+  AiFeature.srsNoteField => const AiFeatureAgentPath.ops(<String>[
+    'srs.note.get',
+    'srs.notes.set-field',
+  ]),
+  AiFeature.dictStyle => const AiFeatureAgentPath.ops(<String>[
+    'settings.get',
+    'settings.set',
+  ], note: '设置项 lookup.custom_css'),
+  AiFeature.lapisStyle => const AiFeatureAgentPath.ops(<String>[
+    'settings.run',
+  ], note: '设置动作 lapis_visual_editor'),
+  AiFeature.customTheme => const AiFeatureAgentPath.ops(<String>[
+    'settings.item.list',
+    'settings.item.add',
+    'settings.item.update',
+  ], note: '设置 › 外观的自定义主题条目'),
+  AiFeature.galgameTextProcess => const AiFeatureAgentPath.ops(<String>[
+    'game.textproc.get',
+    'game.textproc.set',
+  ]),
+  AiFeature.musicVisualizerTheme => const AiFeatureAgentPath.ops(<String>[
+    'music.lyrics.theme.get',
+    'music.lyrics.theme.set',
+  ]),
+  AiFeature.cloudTranscription => const AiFeatureAgentPath.unavailable(
+    '外部 AI 处理不了音频；可以改用本机识别',
+    ops: <String>[
+      'video.player.subtitle.transcribe',
+      'library.audiobook.transcribe',
+    ],
+  ),
+  AiFeature.agent => const AiFeatureAgentPath.unavailable(
+    '外部 AI 自己就是助手，直接调用要用的操作即可；用户明说要内置助手时选 api',
+  ),
+};
+
+/// 选 API 时会把什么发给提供商。
+String aiFeatureSends(AiFeature feature) => switch (feature) {
+  AiFeature.galgameTextProcess => '要处理的游戏文本样例和你的描述',
+  AiFeature.dictStyle => '样式描述和当前词典样式',
+  AiFeature.lapisStyle => '样式描述和当前卡片样式',
+  AiFeature.srsTemplate => '模板描述、字段名和当前布局',
+  AiFeature.srsNoteField => '这张笔记的字段内容',
+  AiFeature.videoIdentify => '文件名、目录名和候选作品',
+  AiFeature.videoSearch => '作品名和候选字幕的文件名',
+  AiFeature.customTheme => '主题描述',
+  AiFeature.acquire => '你的要求和搜到的候选',
+  AiFeature.mangaOcr => '页图和本机识别出的文字',
+  AiFeature.audiobookCast => '有声书的句子',
+  AiFeature.mangaAudio => '页图和 OCR 文字',
+  AiFeature.collectionOrder => '合集里各部的标题和简介',
+  AiFeature.libraryOrganize => '库里作品的标题和目录',
+  AiFeature.subtitleProofread => '识别出的字幕文本和作品信息',
+  AiFeature.cloudTranscription => '音频',
+  AiFeature.mediaLinks => '库里作品的标题和候选',
+  AiFeature.musicVisualizerTheme => '歌名和歌词',
+  AiFeature.agent => '你说的话和操作结果',
+};
+
+/// [OpAiRouteHost] 的唯一实现：宿主（app 偏好 / 以后的服务端配置）只给读写口。
+class AiAgentRouteHost implements OpAiRouteHost {
+  const AiAgentRouteHost({
+    required this.read,
+    required this.write,
+    required this.providerOf,
+    required this.isAiEnabled,
+    this.onChoice,
+  });
+
+  final AiAgentRoutes Function() read;
+  final Future<void> Function(AiAgentRoutes routes) write;
+
+  /// 当前指派给 [AiFeature] 的提供商。
+  final AiProviderConfig? Function(AiFeature feature) providerOf;
+  final bool Function() isAiEnabled;
+
+  /// 每次选择记进操作记录：[before] / [after] 是存下的决定（只管这一次时相同）。
+  final Future<void> Function(
+    AiRouteChoice choice,
+    AiAgentRoutes before,
+    AiAgentRoutes after,
+  )?
+  onChoice;
+
+  static AiFeature _featureOf(String key) =>
+      AiFeature.fromStorageKey(key) ??
+      (throw ArgumentError.value(key, 'feature', '不是 AiFeature 的键'));
+
+  @override
+  bool get aiEnabled => isAiEnabled();
+
+  @override
+  AiRoute? resolve(String feature, {AiRoute? once}) =>
+      read().resolve(_featureOf(feature), once: once);
+
+  @override
+  AiFeatureRouteInfo describe(String feature) {
+    final AiFeature value = _featureOf(feature);
+    final AiFeatureAgentPath path = aiFeatureAgentPathOf(value);
+    return AiFeatureRouteInfo(
+      sends: aiFeatureSends(value),
+      provider: providerOf(value)?.name,
+      agentPath: path.ops,
+      agentNote: path.note,
+      unavailableReason: path.unavailableReason,
+    );
+  }
+
+  @override
+  Future<void> remember(AiRouteChoice choice) async {
+    final AiAgentRoutes before = read();
+    final AiAgentRoutes after = switch (choice.scope) {
+      AiRouteScope.once => before,
+      AiRouteScope.feature => choice.features.fold(
+        before,
+        (AiAgentRoutes routes, String feature) =>
+            routes.withFeature(_featureOf(feature), choice.route),
+      ),
+      AiRouteScope.all => before.withFallback(choice.route),
+    };
+    if (after.toJson() != before.toJson()) await write(after);
+    await onChoice?.call(choice, before, after);
+  }
+}
+
+/// 外部 AI 自己做时，流程走到「问 AI」那一步用的占位提供商：没配任何提供商也走得到，
+/// 从而把要问的内容交出来。它发不出请求（[aiRequestHandedToAgent] 先拦下）。
+final AiProviderConfig kExternalAiPlaceholderProvider = AiProviderConfig(
+  id: '_external_ai',
+  presetId: '_external_ai',
+  name: '外部 AI',
+  baseUrl: Uri.parse('https://external-ai.invalid'),
+  apiKey: 'unused',
+  model: 'external',
+  acceptsImages: true,
+);
+
+/// 当前这次调用里，[feature] 交给了外部 AI 自己做。
+bool aiFeatureHandedToAgent(AiFeature feature) =>
+    AiCallContext.permissionFor(feature.storageKey) == AiPermission.agent;
+
+/// 失败码：这一问交给了外部 AI（已记进 `aiPending`），没有发请求。流程照「AI 没给答案」
+/// 走规则结果；不是提供商的故障，批量里后面的项继续。
+const String kAiHandedToAgentCode = 'ai_route_agent';
+
+/// 外部 AI 发起的操作没声明会用到这项 AI 功能，却走到了发请求：操作目录漏写 `aiUses`。
+class AiRouteUndeclaredError extends Error {
+  AiRouteUndeclaredError(this.feature, this.op);
+
+  /// 功能键；null = 客户端没绑定功能。
+  final String? feature;
+  final String? op;
+
+  @override
+  String toString() =>
+      'AiRouteUndeclaredError: ${op ?? '(未登记的端点)'} 没有声明会用到 AI 功能 '
+      '${feature ?? '(未绑定)'}，已拦下请求';
+}
+
+/// 正在问的是哪一项、答案写回哪里。批量流程逐项问 AI 时用 [run] 包住那一问，交给外部 AI
+/// 时随 `aiPending` 给出；不包也有问题与输入，只是写回操作只列功能的 [AiFeatureAgentPath]。
+class AiAskTarget {
+  const AiAskTarget({required this.subject, required this.writeBack});
+
+  static final Object _zoneKey = Object();
+  static AiAskTarget? get current => Zone.current[_zoneKey] as AiAskTarget?;
+
+  /// 目标的 id 与名字（与写回操作的参数同名）。
+  final Map<String, Object?> subject;
+
+  /// `{op, args}`；args 里要判断的写成 `<...>`。
+  final List<Map<String, Object?>> writeBack;
+
+  T run<T>(T Function() body) =>
+      runZoned<T>(body, zoneValues: <Object, Object?>{_zoneKey: this});
+}
+
+/// 视频作品识别的 [AiAskTarget]：[workId] 是 `video.work.*` 认的作品 id。整源刮削与库管家
+/// 共用这一份写法。
+AiAskTarget aiVideoIdentityAskTarget({
+  required String workId,
+  required String title,
+}) => AiAskTarget(
+  subject: <String, Object?>{'id': workId, 'title': title},
+  writeBack: <Map<String, Object?>>[
+    <String, Object?>{
+      'op': 'video.work.candidates',
+      'args': <String, Object?>{'id': workId, 'q': '<search title>'},
+    },
+    <String, Object?>{
+      'op': 'video.work.identify',
+      'args': <String, Object?>{
+        'id': workId,
+        'provider': '<provider>',
+        'externalId': '<external id>',
+      },
+    },
+  ],
+);
+
+/// 发请求之前的核对。返回 = 可以发；交给外部 AI 的记进待判断清单并返回 true
+/// （调用方据此抛 [kAiHandedToAgentCode]）；没获许可抛 [AiRouteUndeclaredError]。
+bool aiRequestHandedToAgent(AiFeature? feature, List<AiChatMessage> messages) {
+  final AiCallContext? context = AiCallContext.current;
+  if (context == null || !context.origin.isExternalAi) return false;
+  if (feature == null) throw AiRouteUndeclaredError(null, context.op);
+  switch (context.permissionOf(feature.storageKey)) {
+    case AiPermission.unrestricted:
+    case AiPermission.api:
+      return false;
+    case AiPermission.undecided:
+      throw AiRouteUndeclaredError(feature.storageKey, context.op);
+    case AiPermission.agent:
+      context.pending.add(_pendingOf(feature, messages));
+      return true;
+  }
+}
+
+AiPendingItem _pendingOf(AiFeature feature, List<AiChatMessage> messages) {
+  final AiAskTarget? target = AiAskTarget.current;
+  return AiPendingItem(
+    feature: feature.storageKey,
+    question: <String>[
+      for (final AiChatMessage m in messages)
+        if (m.role == 'system') m.content,
+    ].join('\n\n'),
+    input: <String, Object?>{
+      if (target != null) 'subject': target.subject,
+      'data': <Object?>[
+        for (final AiChatMessage m in messages)
+          if (m.role != 'system') _jsonOrText(m.content),
+      ],
+      if (messages.any((AiChatMessage m) => m.images.isNotEmpty))
+        'omittedImages': messages.fold<int>(
+          0,
+          (int n, AiChatMessage m) => n + m.images.length,
+        ),
+    },
+    writeBack:
+        target?.writeBack ??
+        <Map<String, Object?>>[
+          for (final String op in aiFeatureAgentPathOf(feature).ops)
+            <String, Object?>{'op': op},
+        ],
+  );
+}
+
+/// 提示词里多数输入本身就是 JSON：解开交出去，不让外部 AI 再解一层转义。
+Object? _jsonOrText(String content) {
+  final String text = content.trim();
+  if (!text.startsWith('{') && !text.startsWith('[')) return content;
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return content;
+  }
+}

@@ -216,7 +216,9 @@ class PreferencesAiVideoIdentityAdvisor implements AiVideoIdentityAdvisor {
       referenceTitle: query.localTitles.firstOrNull,
       logTag: 'VideoSourceScrapeCoordinator.aiIdentity',
       logSubject: query.localTitles.join(' / '),
-      clientFactory: _clientFactory ?? AiChatClient.new,
+      clientFactory:
+          _clientFactory ??
+          (() => AiChatClient(feature: AiFeature.videoIdentify)),
       webFactory: () =>
           _webFactory?.call() ??
           WebKnowledgeClient(sites: _prefs.aiWebKnowledgeSites),

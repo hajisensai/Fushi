@@ -182,6 +182,7 @@ class RemoteDebugInterconnectModule extends InterconnectHostModule {
         op.route,
     ];
     return CtlShelfDispatcher(
+      origin: CtlCallOrigin.app,
       routes: () => routes,
       presenter: const _RemoteDebugPresenter(),
     ).handle(request.raw, path: request.raw.requestedUri.path);

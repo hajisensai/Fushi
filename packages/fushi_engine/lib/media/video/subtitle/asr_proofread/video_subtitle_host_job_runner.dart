@@ -351,7 +351,12 @@ class VideoSubtitleHostJobRunner implements HostJobRunner {
     SubtitleFrameSource? frameSource,
     Duration mossStatusCacheTtl = const Duration(minutes: 1),
     DateTime Function()? clock,
-  }) : _chatClientFactory = chatClientFactory ?? AiChatClient.new,
+  }) : _chatClientFactory =
+           chatClientFactory ??
+           (({Future<void>? cancelled}) => AiChatClient(
+             feature: AiFeature.subtitleProofread,
+             cancelled: cancelled,
+           )),
        _frameSource = frameSource ?? ffmpegSubtitleFrameSource,
        _mossStatusTtl = mossStatusCacheTtl,
        _clock = clock ?? DateTime.now;

@@ -158,7 +158,9 @@ class PreferencesAiMediaIdentityAdvisor {
       referenceTitle: query.localTitles.firstOrNull,
       logTag: 'LibraryCurator.mediaIdentity',
       logSubject: '${query.kind.name} ${query.localTitles.join(' / ')}',
-      clientFactory: _clientFactory ?? AiChatClient.new,
+      clientFactory:
+          _clientFactory ??
+          (() => AiChatClient(feature: AiFeature.videoIdentify)),
       webFactory: () =>
           _webFactory?.call() ??
           WebKnowledgeClient(sites: _prefs.aiWebKnowledgeSites),

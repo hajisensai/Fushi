@@ -151,14 +151,20 @@ Future<ExitCode> runCtlCommand({
 }) async {
   final Future<String?> Function() readTerminal =
       readLine ?? () async => stdin.readLineSync();
-  Future<CtlTransport> connectRouted() async => AiRouteTransport(
-    await connect(),
-    spec: spec,
-    context: context,
-    io: io,
-    interactive: interactive && !io.json,
-    readLine: readTerminal,
-  );
+  Future<CtlTransport> connectRouted() async {
+    final CtlTransport transport = await connect();
+    // 不用 AI 的命令拿到宿主自己的连接（服务端的上传 / 任务命令要用它的专有接口）。
+    if (!spec.usesAi) return transport;
+    return AiRouteTransport(
+      transport,
+      spec: spec,
+      context: context,
+      io: io,
+      interactive: interactive && !io.json,
+      readLine: readTerminal,
+    );
+  }
+
   CtlRequestSpec? request;
   try {
     final CtlAction? action = spec.run;

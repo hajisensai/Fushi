@@ -1,7 +1,7 @@
 /// 命令行这一侧的「AI 那部分由谁做」：`--ai-route` / `--ai-route-scope`，以及终端里
 /// 当场问用户。
 ///
-/// 只有一处接线：[runCtlCommand] 把连接包成 [AiRouteTransport]，普通请求、多请求动作与
+/// 只有一处接线：[runCtlCommand] 把会用到 AI 的命令的连接包成 [AiRouteTransport]，普通请求、多请求动作与
 /// 交互后续都经过它；命令自己不处理。选择的解析与保存在 app 侧，这里只负责带参数和问。
 library;
 

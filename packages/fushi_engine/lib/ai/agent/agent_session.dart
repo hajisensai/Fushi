@@ -22,6 +22,7 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart' show AgentAskState, agentAskToWire;
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
@@ -54,7 +55,10 @@ class AiClientAgentLlm implements AgentLlm {
   AiClientAgentLlm({
     required this.provider,
     AiCancellableClientFactory? clientFactory,
-  }) : _clientFactory = clientFactory ?? AiChatClient.new;
+  }) : _clientFactory =
+           clientFactory ??
+           (({Future<void>? cancelled}) =>
+               AiChatClient(feature: AiFeature.agent, cancelled: cancelled));
 
   final AiProviderConfig provider;
   final AiCancellableClientFactory _clientFactory;

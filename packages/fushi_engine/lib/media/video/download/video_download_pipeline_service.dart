@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext;
 import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_core/entity_write_gate.dart';
@@ -2721,7 +2722,8 @@ class VideoDownloadPipelineService
   /// 看不到这次的变化，所以运行期间的唤醒不能丢：本轮结束后补一轮（BUG-6824）。
   void wake() {
     if (_disposed || _stopped) return;
-    unawaited(_drainRunner.trigger());
+    // 后台任务，不继承唤醒它的那次调用（外部 AI 加了一条下载也会唤醒）。
+    unawaited(AiCallContext.detached(_drainRunner.trigger));
   }
 
   /// 定时轮询只负责「空闲时看一眼有没有到期的」，不带来新工作：正在跑就跳过，

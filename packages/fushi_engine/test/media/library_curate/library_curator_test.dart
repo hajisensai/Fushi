@@ -11,8 +11,13 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_cli/fushi_cli.dart'
+    show AiCallContext, AiRoute, CtlCallOrigin;
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
-import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
+import 'package:fushi_engine/ai/ai_agent_route.dart';
+import 'package:fushi_engine/ai/ai_chat_client.dart'
+    show AiChatFailure, AiChatMessage;
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_media_identity_assistant.dart';
 import 'package:fushi_engine/media/identity/pending_identity.dart';
 import 'package:fushi_engine/media/library_curate/library_curator.dart';
@@ -1310,6 +1315,42 @@ void main() {
       );
       expect(stageOf(run, LibraryCurateStage.scrapeBooks).pending, 1);
       expect(stageOf(run, LibraryCurateStage.scrapeGames).pending, 1);
+    });
+
+    test('外部 AI 自己做：规则照跑、不算请求，判不出来的进 aiPending', () async {
+      facts.bookUnits = <LibraryCurateBookUnit>[single(vol('k1', 'Eta'))];
+      bookFound['Eta'] = <Map<String, Object?>>[
+        book('1', 'Eta (novel)'),
+        book('2', 'Eta (manga)'),
+      ];
+      mediaAnswer = (AiMediaIdentityQuery q) {
+        // 与 AiChatClient 的出口同一个核对。
+        if (aiRequestHandedToAgent(AiFeature.videoIdentify, <AiChatMessage>[
+          AiChatMessage.user(q.localTitles.single),
+        ])) {
+          throw const AiChatFailure(kAiHandedToAgentCode);
+        }
+        return null;
+      };
+      final LibraryCurator c = curator();
+      final LibraryCurateRun run = await AiCallContext(
+        origin: CtlCallOrigin.cli,
+        routes: const <String, AiRoute>{
+          'libraryOrganize': AiRoute.agent,
+          'videoIdentify': AiRoute.agent,
+          'mediaLinks': AiRoute.agent,
+        },
+      ).run(() => c.run(trigger: LibraryCurateTrigger.manual));
+      expect(mediaAsked, hasLength(1));
+      expect(bookWrites, isEmpty);
+      expect(stageOf(run, LibraryCurateStage.scrapeBooks).requests, 0);
+      // 不当成「AI 看过了」：外部 AI 没写回的，下一趟照旧还会轮到。
+      expect(run.pendingItems, isEmpty);
+      // 跑完仍能从状态里取。
+      final Map<String, Object?> item = c.aiPendingOf(run.id).single;
+      expect(item['feature'], 'videoIdentify');
+      expect('${item['input']}', contains('Eta'));
+      expect(item['writeBack'], isNotEmpty);
     });
 
     test('多候选：AI 高置信写回，低置信留待确认', () async {

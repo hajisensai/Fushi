@@ -595,7 +595,7 @@ Future<ExitCode> runSubgen(
     }
     final AiChatClient? client = provider == null || options.dryRun
         ? null
-        : AiChatClient();
+        : AiChatClient(feature: AiFeature.subtitleProofread);
     final WebKnowledgeClient? web = client == null || sites.isEmpty
         ? null
         : WebKnowledgeClient(sites: sites);

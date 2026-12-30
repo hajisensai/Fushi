@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show AiCallContext, AiPendingLog;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
@@ -535,6 +536,10 @@ class VideoSourceScrapeManualRequest {
     required this.lookup,
   });
 
+  /// 提交时的调用上下文：排队的请求在上一批的收尾里接棒，执行时要按提交它的那次调用
+  /// 核对「AI 由谁做」，不沿用上一批的。
+  final AiCallContext? aiContext = AiCallContext.current;
+
   final SourceLibraryRow source;
   final String workTitle;
   final String? workStableKey;
@@ -789,6 +794,25 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
     return request.completer.future;
   }
 
+  /// 最近几批外部 AI 发起的刮削里交给它判断的作品（用户选了由外部 AI 自己做）。批次在
+  /// 后台跑，结论只能从状态操作里取。
+  final List<AiPendingLog> _aiPending = <AiPendingLog>[];
+
+  List<Map<String, Object?>> get aiPending => <Map<String, Object?>>[
+    for (final AiPendingLog log in _aiPending) ...log.toJson(),
+  ];
+
+  Future<SourceScrapeReport> _keepingAiPending(
+    AiCallContext? context,
+    Future<SourceScrapeReport> Function() run,
+  ) {
+    if (context != null && context.origin.isExternalAi) {
+      _aiPending.add(context.pending);
+      if (_aiPending.length > 5) _aiPending.removeAt(0);
+    }
+    return AiCallContext.runIn(context, run);
+  }
+
   /// 队列泵：门空了就取队首执行；门被批次或扫描占着就什么也不做——它们的收尾
   /// 会再调一次本方法接棒。
   void _pumpManualQueue() {
@@ -816,22 +840,26 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
     final VideoMetadataLookup? lookup = request.lookup;
     final Future<SourceScrapeReport> future = _runManualRescrape(
       request.source,
-      () => lookup == null
-          ? (_runner as VideoSourceScrapeAiIdentify).identifyWorkWithAi(
-              source: request.source,
-              workTitle: request.workTitle,
-              workStableKey: request.workStableKey,
-              cancellationToken: token,
-              onProgress: _publish,
-            )
-          : (_runner as VideoSourceScrapeManualBinding).rescrapeWorkWithLookup(
-              source: request.source,
-              workTitle: request.workTitle,
-              workStableKey: request.workStableKey,
-              lookup: lookup,
-              cancellationToken: token,
-              onProgress: _publish,
-            ),
+      () => _keepingAiPending(
+        request.aiContext,
+        () => lookup == null
+            ? (_runner as VideoSourceScrapeAiIdentify).identifyWorkWithAi(
+                source: request.source,
+                workTitle: request.workTitle,
+                workStableKey: request.workStableKey,
+                cancellationToken: token,
+                onProgress: _publish,
+              )
+            : (_runner as VideoSourceScrapeManualBinding)
+                  .rescrapeWorkWithLookup(
+                    source: request.source,
+                    workTitle: request.workTitle,
+                    workStableKey: request.workStableKey,
+                    lookup: lookup,
+                    cancellationToken: token,
+                    onProgress: _publish,
+                  ),
+      ),
     );
     _active = future;
     notifyListeners();
@@ -965,12 +993,15 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
     _progress = const VideoSourceScrapeProgress(
       phase: VideoSourceScrapePhase.planning,
     );
-    final Future<SourceScrapeReport> future = _run(
-      sources,
-      token,
-      interactive: interactive,
-      plannedWorksBySource: plannedWorksBySource,
-      runScope: runScope,
+    final Future<SourceScrapeReport> future = _keepingAiPending(
+      AiCallContext.current,
+      () => _run(
+        sources,
+        token,
+        interactive: interactive,
+        plannedWorksBySource: plannedWorksBySource,
+        runScope: runScope,
+      ),
     );
     _active = future;
     // 后台入口依赖 listener 立即展示全局任务按钮；必须在 _active 就绪后通知，

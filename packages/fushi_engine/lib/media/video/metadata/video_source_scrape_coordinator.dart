@@ -68,6 +68,7 @@ import 'package:fushi_engine/media/video/strm_file.dart'
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show isPlaylistManifestPath;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_batch_work.dart';
@@ -5868,18 +5869,23 @@ class VideoSourceScrapeCoordinator
     }
     final List<String> titles;
     try {
-      titles = await advisor.suggestSearchTitles(
-        _aiQuery(
-          localWork: localWork,
-          localTitles: localTitles,
-          seasonNumber: seasonNumber,
-          episodeCount: episodeCount,
-          year: year,
-          options: const <VideoSourceScrapeConfirmationCandidate>[],
+      titles = await _aiAskTarget(localWork).run(
+        () => advisor.suggestSearchTitles(
+          _aiQuery(
+            localWork: localWork,
+            localTitles: localTitles,
+            seasonNumber: seasonNumber,
+            episodeCount: episodeCount,
+            year: year,
+            options: const <VideoSourceScrapeConfirmationCandidate>[],
+          ),
         ),
       );
     } catch (error) {
-      _recordAiFailure(localWork, warnings, error: error);
+      // 交给外部 AI 判断的已经随 `aiPending` 交出去，不是一次失败。
+      if (!_handedToAgent(error)) {
+        _recordAiFailure(localWork, warnings, error: error);
+      }
       return null;
     }
     final Set<String> known = <String>{
@@ -5927,6 +5933,16 @@ class VideoSourceScrapeCoordinator
       reason: notFound.reason,
     );
   }
+
+  static bool _handedToAgent(Object error) =>
+      error is AiChatFailure && error.handedToAgent;
+
+  /// 这一问是哪部作品、答案写回哪里（交给外部 AI 时随 `aiPending` 给出）。
+  static AiAskTarget _aiAskTarget(VideoSourceScrapeWork localWork) =>
+      aiVideoIdentityAskTarget(
+        workId: localWork.stableKey,
+        title: localWork.title,
+      );
 
   AiVideoIdentityQuery _aiQuery({
     required VideoSourceScrapeWork localWork,
@@ -5994,13 +6010,19 @@ class VideoSourceScrapeCoordinator
     );
     final String cacheKey =
         '$capability${String.fromCharCode(3)}${query.cacheKey}';
-    AiVideoIdentityDecision? decision = _forceFreshAiIdentity
+    final AiVideoIdentityDecision decision;
+    final AiVideoIdentityDecision? cached = _forceFreshAiIdentity
         ? null
         : _aiIdentityCache[cacheKey];
-    if (decision == null) {
+    if (cached != null) {
+      decision = cached;
+    } else {
       try {
-        decision = await advisor.decide(query);
+        decision = await _aiAskTarget(
+          localWork,
+        ).run(() => advisor.decide(query));
       } catch (error) {
+        if (_handedToAgent(error)) return _AiPick.unavailable;
         _recordAiFailure(localWork, warnings, error: error);
         return _AiPick.failed;
       }
@@ -6010,7 +6032,7 @@ class VideoSourceScrapeCoordinator
         ? -1
         : options.indexWhere(
             (VideoSourceScrapeConfirmationCandidate option) =>
-                videoScrapeAiCandidateKey(option) == decision!.key,
+                videoScrapeAiCandidateKey(option) == decision.key,
           );
     if (index >= 0 && decision.isAutoAcceptable) {
       warnings.add(

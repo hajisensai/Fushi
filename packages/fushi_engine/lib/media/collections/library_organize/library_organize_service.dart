@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart';
+import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -71,7 +73,9 @@ class LibraryOrganizeService {
     AiChatClient Function()? clientFactory,
     DateTime Function()? clock,
     Set<String> Function()? allowedRejectedKeys,
-  }) : _clientFactory = clientFactory ?? AiChatClient.new,
+  }) : _clientFactory =
+           clientFactory ??
+           (() => AiChatClient(feature: AiFeature.libraryOrganize)),
        _clock = clock ?? DateTime.now,
        _allowed = allowedRejectedKeys ?? (() => const <String>{});
 
@@ -97,6 +101,23 @@ class LibraryOrganizeService {
     domain,
     onlyEntryKeys: onlyEntryKeys,
     allowedKeys: _allowed(),
+  );
+
+  /// 交给外部 AI 时答案写回哪里。
+  static AiAskTarget _askTarget(CollectionShelfDomain domain) => AiAskTarget(
+    subject: <String, Object?>{'domain': domain.name},
+    writeBack: const <Map<String, Object?>>[
+      <String, Object?>{
+        'op': 'library.map',
+        'args': <String, Object?>{'domain': '<domain>'},
+      },
+      <String, Object?>{
+        'op': 'library.changes.apply',
+        'args': <String, Object?>{
+          'changes': '<list of {op, why, ...} with refs from library.map>',
+        },
+      },
+    ],
   );
 
   AiProviderConfig? get provider => resolveLibraryOrganizeAiProvider(settings);
@@ -198,18 +219,23 @@ class LibraryOrganizeService {
             if (chunk == null) continue;
             final AiLibraryOrganizeResponse response;
             try {
-              response = await requestAiLibraryOrganize(
-                client: client,
-                provider: useProvider,
-                request: organizeRequestOf(facts, chunk, nameLanguage),
+              response = await _askTarget(domain).run(
+                () => requestAiLibraryOrganize(
+                  client: client,
+                  provider: useProvider,
+                  request: organizeRequestOf(facts, chunk, nameLanguage),
+                ),
               );
             } on AiChatFailure catch (failure) {
+              // 这一块交给外部 AI 判断（已随 `aiPending` 交出去）：没发请求，也不是失败，
+              // 接着出下一块的问题。
+              if (failure.handedToAgent) continue;
+              requests++;
               status = LibraryOrganizeStatus.failed;
               error = failure.message;
               break;
-            } finally {
-              requests++;
             }
+            requests++;
             inputTokens += response.usage?.inputTokens ?? 0;
             outputTokens += response.usage?.outputTokens ?? 0;
             final AiOrganizeReply? reply = response.reply;
