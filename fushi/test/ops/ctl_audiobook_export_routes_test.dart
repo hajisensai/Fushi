@@ -1,0 +1,568 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_pipeline.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
+import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart'
+    show AudiobookTrackInput;
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_audiobook_export.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_clip_export.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_audiobook_export_routes.dart';
+import 'package:fushi/src/ops/ctl_library_tasks.dart';
+import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
+import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:material_ui/material_ui.dart' show Color;
+import 'package:path/path.dart' as p;
+
+/// 有声书导出的操作（声明 [AudiobookExportOps]，实现 `ctl_audiobook_export_routes.dart`）：
+/// 认书认句、输出路径规则、任务状态与取消。真正的编码 / 画面渲染换成假件。
+
+Matcher _failure(int status, [String? code]) => throwsA(
+  isA<CtlFailure>()
+      .having((CtlFailure f) => f.status, 'status', status)
+      .having((CtlFailure f) => f.code, 'code', code ?? anything),
+);
+
+AudioCue _cue(String key, int i, String text, int start, int end, int file) =>
+    AudioCue()
+      ..bookKey = key
+      ..chapterHref = SrtParser.defaultChapter
+      ..sentenceIndex = i
+      ..textFragmentId = '#s$i'
+      ..text = text
+      ..startMs = start
+      ..endMs = end
+      ..audioFileIndex = file;
+
+const String _manifest = '''
+{"v":1,"pageCount":2,"ocr":null,"lines":[
+ {"id":"p0b0","p":0,"b":[0],"s":"A","k":"spoken","f":"a/0.wav","ms":1200,"t":"一行目"},
+ {"id":"p1b0","p":1,"b":[0],"s":"A","k":"spoken","f":"a/1.wav","ms":900,"t":"","ph":true}
+],"pages":{}}
+''';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tmp;
+  late FushiDatabase db;
+  late LibraryCtlTaskRegistry registry;
+  late List<FushiOp> ops;
+  late bool booksOn;
+  late AudiobookClipMissingRuntime? missing;
+  late ({String stateKey, AudioCue cue})? playing;
+  late int? mangaLine;
+  late AudiobookM4bExporter m4b;
+  late bool synthOk;
+  late List<({int startMs, int endMs, String text})> synthCalls;
+  late List<Uint8List?> mangaPages;
+
+  String out(String name) => p.join(tmp.path, 'out', name);
+
+  setUp(() async {
+    LocaleSettings.setLocale(AppLocale.en);
+    tmp = Directory.systemTemp.createTempSync('fushi_audiobook_export_ops');
+    Directory(p.join(tmp.path, 'out')).createSync();
+    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    registry = LibraryCtlTaskRegistry();
+    booksOn = true;
+    missing = null;
+    playing = null;
+    mangaLine = null;
+    synthOk = true;
+    synthCalls = <({int startMs, int endMs, String text})>[];
+    mangaPages = <Uint8List?>[];
+    m4b =
+        ({
+          required FushiDatabase database,
+          required String bookKey,
+          required String outputPath,
+          required void Function(AudiobookExportProgress) onProgress,
+          required Future<bool> Function(AudiobookExportReencode)
+          confirmReencode,
+          bool aacCompatibility = false,
+          TtsRenderCancelToken? cancel,
+        }) async {
+          if (!await confirmReencode(
+            const AudiobookExportReencode(
+              causes: <AudiobookReencodeCause>[],
+              target: AudiobookReencodeTarget(
+                sampleRate: 48000,
+                channels: 1,
+                bitrateKbps: 96,
+              ),
+            ),
+          )) {
+            return null;
+          }
+          await File(outputPath).writeAsString('m4b $bookKey');
+          return outputPath;
+        };
+
+    Future<void> book(String key, {String? dir, String? format}) =>
+        db.insertEpubBook(
+          EpubBooksCompanion.insert(
+            bookKey: key,
+            title: key,
+            epubPath: format == 'manga' ? 'manga.json' : 'x.epub',
+            extractDir: rootRegistry.toStored(dir ?? p.join(tmp.path, key)),
+            chapterCount: 2,
+            chaptersJson: '[]',
+            importedAt: 1,
+            format: format == null
+                ? const Value<String>.absent()
+                : Value<String>(format),
+          ),
+        );
+    await book('plain');
+    await book('b1');
+    final List<String> audio = <String>[
+      for (int i = 0; i < 2; i++)
+        (File(p.join(tmp.path, 'src$i.m4a'))..writeAsStringSync('a$i')).path,
+    ];
+    final AudiobookRepository repo = AudiobookRepository(db);
+    await repo.replaceAudio(bookKey: 'b1', audioPaths: audio);
+    await repo.replaceAlignment(
+      bookKey: 'b1',
+      format: 'srt',
+      path: rootRegistry.toStored(p.join(tmp.path, 'b1.srt')),
+    );
+    await repo.saveCues(
+      bookKey: 'b1',
+      cues: <AudioCue>[
+        _cue('b1', 0, '一つ目', 100, 900, 0),
+        _cue('b1', 1, '二つ目', 1000, 1900, 0),
+        _cue('b1', 2, '三つ目', 200, 800, 1),
+        _cue('b1', 3, '長い話', 1000, 400000, 1),
+      ],
+    );
+    final SrtBook srt = SrtBook()
+      ..uid = 's1'
+      ..title = 'Fables'
+      ..srtPath = p.join(tmp.path, 's1.srt')
+      ..importedAt = 1
+      ..bookKey = 's1-body'
+      ..audioPaths = <String>[audio.first];
+    await SrtBookRepository(db).save(srt);
+    await SrtBookRepository(
+      db,
+    ).saveCues(uid: 's1', cues: <AudioCue>[_cue('s1', 0, '字幕だけ', 0, 700, 0)]);
+
+    final Directory vol = Directory(p.join(tmp.path, 'vol'))..createSync();
+    Directory(p.join(vol.path, 'images')).createSync();
+    for (int i = 0; i < 2; i++) {
+      File(
+        p.join(vol.path, 'images', 'p$i.jpg'),
+      ).writeAsBytesSync(<int>[i, 7, 7]);
+    }
+    File(p.join(vol.path, 'manga.json')).writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        'pages': <Object?>[
+          for (int i = 0; i < 2; i++)
+            <String, Object?>{
+              'url': 'p$i.jpg',
+              'width': 100,
+              'height': 100,
+              'blocks': <Object?>[],
+            },
+        ],
+      }),
+    );
+    await book('m1', dir: vol.path, format: 'manga');
+    await book('m2', dir: vol.path, format: 'manga');
+    final MangaRenderManifest manifest = MangaRenderManifest.fromJson(
+      jsonDecode(_manifest),
+    )!;
+    final File manifestFile = File(p.join(vol.path, 'audio', 'manifest.json'));
+    await manifest.save(manifestFile);
+    await registerMangaAudio(
+      db,
+      bookKey: 'm1',
+      manifestFile: manifestFile,
+      manifest: manifest,
+    );
+
+    ops = buildAudiobookExportOpsFor(
+      AudiobookExportCtlDeps(
+        gates: OpGates.fake(
+          moduleOn: (ModuleId m) => m != ModuleId.books || booksOn,
+        ),
+        database: () => db,
+        tasks: () => registry,
+        playing: () => playing,
+        style: (String? _) => const AudiobookClipStyle(
+          background: Color(0xFFFFFFFF),
+          foreground: Color(0xFF000000),
+          highlight: Color(0xFFFFFF00),
+        ),
+        playingMangaLine: (String key) => key == 'm1' ? mangaLine : null,
+        mangaPadsMs: () => (head: 0, tail: 0),
+        missingRuntime: () async => missing,
+        probeDurations: (List<String> files) async => <int>[
+          for (final String _ in files) 5000,
+        ],
+        exportM4b:
+            ({
+              required FushiDatabase database,
+              required String bookKey,
+              required String outputPath,
+              required void Function(AudiobookExportProgress) onProgress,
+              required Future<bool> Function(AudiobookExportReencode)
+              confirmReencode,
+              bool aacCompatibility = false,
+              TtsRenderCancelToken? cancel,
+            }) => m4b(
+              database: database,
+              bookKey: bookKey,
+              outputPath: outputPath,
+              onProgress: onProgress,
+              confirmReencode: confirmReencode,
+              aacCompatibility: aacCompatibility,
+              cancel: cancel,
+            ),
+        synthClip:
+            ({
+              required String text,
+              required AudiobookTrackInput? input,
+              required int startMs,
+              required int endMs,
+              required AudiobookClipPlan? plan,
+              required AudiobookClipStyle style,
+              required String basePath,
+            }) async {
+              synthCalls.add((startMs: startMs, endMs: endMs, text: text));
+              if (!synthOk) {
+                return const AudiobookClipPipelineResult.failed(
+                  AudiobookClipPipelineFailure.synth,
+                );
+              }
+              await File('$basePath.mp4').writeAsString('clip');
+              return AudiobookClipPipelineResult.success('$basePath.mp4');
+            },
+        synthMangaClip:
+            ({
+              required MangaAudioRegistration? registration,
+              required int lineIndex,
+              required String lineId,
+              required int headPadMs,
+              required int tailPadMs,
+              required Future<Uint8List?> Function(int page) pageBytes,
+              required Directory workDir,
+            }) async {
+              mangaPages.add(await pageBytes(lineIndex));
+              final File f = File(p.join(workDir.path, 'clip.mp4'));
+              await f.writeAsString('manga');
+              return (
+                result: MangaAudioClipExportResult.success(f.path),
+                text: 'x',
+              );
+            },
+      ),
+      taskStatus: (String _) async => throw UnimplementedError(),
+    );
+  });
+
+  tearDown(() async {
+    await db.close();
+    tmp.deleteSync(recursive: true);
+  });
+
+  Future<Map<Object?, Object?>> call(
+    OpSpec spec,
+    String key, [
+    Map<String, Object?> args = const <String, Object?>{},
+  ]) async {
+    final CtlRoute route = ops
+        .singleWhere((FushiOp op) => identical(op.decl, spec))
+        .route;
+    final String path = spec.pattern.replaceFirst(
+      ':key',
+      Uri.encodeComponent(key),
+    );
+    final bool get = spec.method == 'GET';
+    return await route.invoke(
+          CtlCall(
+            method: spec.method,
+            path: path,
+            params: route.match(path)!,
+            body: get ? const <String, Object?>{} : args,
+            query: get
+                ? args.map(
+                    (String k, Object? v) => MapEntry<String, String>(k, '$v'),
+                  )
+                : const <String, String>{},
+          ),
+        )
+        as Map<Object?, Object?>;
+  }
+
+  group('export-srt', () {
+    test('多文件折到一条时间轴，缺扩展名自动补', () async {
+      final Map<Object?, Object?> r = await call(
+        AudiobookExportOps.srt,
+        'book:b1',
+        <String, Object?>{'out': out('b1')},
+      );
+      expect(r['path'], out('b1.srt'));
+      expect(r['cues'], 4);
+      final String srt = File(out('b1.srt')).readAsStringSync();
+      // 第 2 个文件的 200 ms = 第 1 个文件 5000 ms 之后。
+      expect(srt, contains('00:00:05,200 --> 00:00:05,800'));
+      expect(File(out('b1.srt.part')).existsSync(), isFalse);
+    });
+
+    test('独立字幕书也能导', () async {
+      final Map<Object?, Object?> r = await call(
+        AudiobookExportOps.srt,
+        'srt:s1',
+        <String, Object?>{'out': out('s.srt')},
+      );
+      expect((r['key'], r['cues']), ('srt:s1', 1));
+    });
+
+    test('同名文件要 overwrite；书自己的文件永远不覆盖', () async {
+      File(out('a.srt')).writeAsStringSync('old');
+      await expectLater(
+        () => call(AudiobookExportOps.srt, 'book:b1', <String, Object?>{
+          'out': out('a.srt'),
+        }),
+        _failure(409),
+      );
+      expect(File(out('a.srt')).readAsStringSync(), 'old');
+      await call(AudiobookExportOps.srt, 'book:b1', <String, Object?>{
+        'out': out('a.srt'),
+        'overwrite': true,
+      });
+      expect(File(out('a.srt')).readAsStringSync(), contains('一つ目'));
+      await expectLater(
+        () => call(AudiobookExportOps.srt, 'book:b1', <String, Object?>{
+          'out': p.join(tmp.path, 'b1.srt'),
+          'overwrite': true,
+        }),
+        _failure(422),
+      );
+    });
+
+    test('认不出的键 400、没有书 / 没有有声书 / 目录不存在 404、相对路径 400', () async {
+      Future<Object?> run(String key, String path) =>
+          call(AudiobookExportOps.srt, key, <String, Object?>{'out': path});
+      await expectLater(() => run('nope', out('a')), _failure(400));
+      await expectLater(() => run('book:none', out('a')), _failure(404));
+      await expectLater(() => run('book:plain', out('a')), _failure(404));
+      await expectLater(
+        () => run('book:b1', p.join(tmp.path, 'none', 'a')),
+        _failure(404),
+      );
+      await expectLater(() => run('book:b1', 'a.srt'), _failure(400));
+    });
+  });
+
+  test('cues：过滤、分页、正在放的那句', () async {
+    playing = (stateKey: 'b1', cue: _cue('b1', 2, '三つ目', 200, 800, 1));
+    final Map<Object?, Object?> all = await call(
+      AudiobookExportOps.cues,
+      'book:b1',
+      <String, Object?>{'offset': 1, 'limit': 2},
+    );
+    expect((all['total'], all['current']), (4, 2));
+    expect(
+      <Object?>[
+        for (final Object? c in all['cues']! as List) (c! as Map)['index'],
+      ],
+      <int>[1, 2],
+    );
+    final Map<Object?, Object?> hit = await call(
+      AudiobookExportOps.cues,
+      'book:b1',
+      <String, Object?>{'query': '二つ'},
+    );
+    expect(hit['total'], 1);
+    expect(((hit['cues']! as List).single as Map)['index'], 1);
+  });
+
+  group('export-m4b', () {
+    test('要重新编码而没同意：任务失败并说清怎么同意；同意后写出', () async {
+      final Map<Object?, Object?> no = await call(
+        AudiobookExportOps.m4b,
+        'book:b1',
+        <String, Object?>{'out': out('b.m4b'), 'wait': true},
+      );
+      expect(no['status'], 'failed');
+      expect(no['error'], contains('reencode=true'));
+      expect(File(out('b.m4b')).existsSync(), isFalse);
+
+      final Map<Object?, Object?> yes = await call(
+        AudiobookExportOps.m4b,
+        'book:b1',
+        <String, Object?>{'out': out('b.m4b'), 'wait': true, 'reencode': true},
+      );
+      expect((yes['status'], yes['kind']), ('done', 'export_m4b'));
+      expect((yes['result']! as Map)['path'], out('b.m4b'));
+    });
+
+    test('取消传到底层；同一本书在导时再起一个 409', () async {
+      final Completer<void> started = Completer<void>();
+      m4b =
+          ({
+            required FushiDatabase database,
+            required String bookKey,
+            required String outputPath,
+            required void Function(AudiobookExportProgress) onProgress,
+            required Future<bool> Function(AudiobookExportReencode)
+            confirmReencode,
+            bool aacCompatibility = false,
+            TtsRenderCancelToken? cancel,
+          }) async {
+            final Completer<void> stop = Completer<void>();
+            cancel!.onCancel(stop.complete);
+            started.complete();
+            await stop.future;
+            cancel.throwIfCancelled();
+            return outputPath;
+          };
+      final Map<Object?, Object?> r = await call(
+        AudiobookExportOps.m4b,
+        'book:b1',
+        <String, Object?>{'out': out('c.m4b')},
+      );
+      expect(r['status'], 'running');
+      await started.future;
+      await expectLater(
+        () => call(AudiobookExportOps.m4b, 'book:b1', <String, Object?>{
+          'out': out('d.m4b'),
+        }),
+        _failure(409),
+      );
+      final LibraryCtlTask task = registry.activeFor('book:b1')!;
+      registry.cancel(task);
+      await task.whenDone;
+      expect(task.toJson()['status'], 'cancelled');
+    });
+
+    test('独立字幕书 422；aacCompatibility 没带 reencode 400', () async {
+      await expectLater(
+        () => call(AudiobookExportOps.m4b, 'srt:s1', <String, Object?>{
+          'out': out('s.m4b'),
+        }),
+        _failure(422),
+      );
+      await expectLater(
+        () => call(AudiobookExportOps.m4b, 'book:b1', <String, Object?>{
+          'out': out('s.m4b'),
+          'aacCompatibility': true,
+        }),
+        _failure(400),
+      );
+    });
+  });
+
+  group('export-clip', () {
+    Future<Map<Object?, Object?>> clip(Map<String, Object?> args) => call(
+      AudiobookExportOps.clip,
+      'book:b1',
+      <String, Object?>{'out': out('c.mp4'), 'wait': true, ...args},
+    );
+
+    test('指定句子 / 缺省正在放的那句', () async {
+      final Map<Object?, Object?> r = await clip(<String, Object?>{
+        'from': 0,
+        'to': 1,
+      });
+      expect(r['status'], 'done', reason: '${r['error']}');
+      expect(File(out('c.mp4')).readAsStringSync(), 'clip');
+      expect(synthCalls.single.text, '一つ目二つ目');
+
+      await expectLater(() => clip(<String, Object?>{}), _failure(409));
+      playing = (stateKey: 'b1', cue: _cue('b1', 1, '二つ目', 1000, 1900, 0));
+      await clip(<String, Object?>{'overwrite': true});
+      expect(synthCalls.last.text, '二つ目');
+    });
+
+    test('越界 400、跨文件 422、超 5 分钟 422、缺运行时 501', () async {
+      await expectLater(
+        () => clip(<String, Object?>{'from': 9}),
+        _failure(400),
+      );
+      await expectLater(() => clip(<String, Object?>{'to': 1}), _failure(400));
+      await expectLater(
+        () => clip(<String, Object?>{'from': 1, 'to': 2}),
+        _failure(422),
+      );
+      await expectLater(
+        () => clip(<String, Object?>{'from': 3}),
+        _failure(422, 'audiobook_clip_too_long'),
+      );
+      missing = AudiobookClipMissingRuntime.windowsWebView2;
+      await expectLater(
+        () => clip(<String, Object?>{'from': 0}),
+        _failure(501),
+      );
+      expect(synthCalls, isEmpty);
+    });
+
+    test('合成失败：任务失败、不留文件', () async {
+      synthOk = false;
+      final Map<Object?, Object?> r = await clip(<String, Object?>{'from': 0});
+      expect(r['status'], 'failed');
+      expect(File(out('c.mp4')).existsSync(), isFalse);
+    });
+  });
+
+  group('漫画 export-clip', () {
+    Future<Map<Object?, Object?>> clip(
+      String key, [
+      Map<String, Object?> args = const <String, Object?>{},
+    ]) => call(AudiobookExportOps.mangaClip, key, <String, Object?>{
+      'out': out('m.mp4'),
+      'wait': true,
+      ...args,
+    });
+
+    test('指定台词 / 正在放的那句，页图取那一页的', () async {
+      await expectLater(() => clip('book:m1'), _failure(409));
+      mangaLine = 0;
+      final Map<Object?, Object?> r = await clip('book:m1');
+      expect(r['status'], 'done', reason: '${r['error']}');
+      expect((r['result']! as Map)['lineId'], 'p0b0');
+      expect(mangaPages.single, <int>[0, 7, 7]);
+      expect(File(out('m.mp4')).readAsStringSync(), 'manga');
+    });
+
+    test('没有台词 / 没有成品 404，没配音的占位行、非漫画 422', () async {
+      await expectLater(
+        () => clip('book:m1', <String, Object?>{'lineId': 'zz'}),
+        _failure(404),
+      );
+      await expectLater(
+        () => clip('book:m2', <String, Object?>{'lineId': 'p0b0'}),
+        _failure(404),
+      );
+      await expectLater(
+        () => clip('book:m1', <String, Object?>{'lineId': 'p1b0'}),
+        _failure(422),
+      );
+      await expectLater(() => clip('book:b1'), _failure(422));
+    });
+  });
+
+  test('书架模块关闭时书的导出不可用', () async {
+    booksOn = false;
+    await expectLater(
+      () => call(AudiobookExportOps.cues, 'book:b1'),
+      throwsA(isA<CtlFailure>()),
+    );
+  });
+}

@@ -21,6 +21,8 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
+    show MangaAudioRegistration;
 import 'package:fushi/src/media/manga/audio/manga_audio_mining.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_failures/fushi_failures.dart'
@@ -31,6 +33,9 @@ const int kMangaClipVideoMaxSide = 1920;
 
 /// 失败在哪一步（日志与测试用；用户看到的统一是「片段导出失败」）。
 enum MangaAudioClipExportFailure {
+  /// 这一句没有成品音频（没登记、清单已换、文件不在本机、是没配上音的占位行）。
+  noAudio,
+
   /// 页图读不出尺寸 / 重编码 JPEG 失败。
   pageImage,
 
@@ -111,6 +116,55 @@ Future<({int width, int height})?> _encodedImageSize(Uint8List bytes) async {
     descriptor?.dispose();
     buffer?.dispose();
   }
+}
+
+/// 登记里第 [lineIndex] 句（[lineId] 对不上就不导，见 [resolveMangaLineAudioClip]）→
+/// [workDir] 里的 `clip.mp4`。阅读器播放条与操作 `tts.manga.export.clip` 共用。
+/// [pageBytes] 按页号取原图字节，取不到返回 null。[text] 是那一句的台词。
+Future<({MangaAudioClipExportResult result, String? text})>
+exportMangaLineClipVideo({
+  required MangaAudioRegistration? registration,
+  required int lineIndex,
+  required String lineId,
+  required int headPadMs,
+  required int tailPadMs,
+  required Future<Uint8List?> Function(int page) pageBytes,
+  required Directory workDir,
+}) async {
+  final MangaMiningAudioClip? clip = resolveMangaLineAudioClip(
+    registration: registration,
+    lineIndex: lineIndex,
+    lineId: lineId,
+    headPadMs: headPadMs,
+    tailPadMs: tailPadMs,
+  );
+  if (clip == null || !await File(clip.inputPath).exists()) {
+    ErrorLogService.instance.log(
+      'MangaAudioClipExport.noAudio',
+      'no rendered audio for line $lineId (index=$lineIndex, '
+          'resolved=${clip != null})',
+      StackTrace.current,
+    );
+    return (
+      result: const MangaAudioClipExportResult.failure(
+        MangaAudioClipExportFailure.noAudio,
+      ),
+      text: null,
+    );
+  }
+  final Uint8List? page = await pageBytes(clip.line.page);
+  return (
+    result: page == null
+        ? const MangaAudioClipExportResult.failure(
+            MangaAudioClipExportFailure.pageImage,
+          )
+        : await synthMangaAudioClipVideo(
+            pageBytes: page,
+            clip: clip,
+            workDir: workDir,
+          ),
+    text: clip.line.text,
+  );
 }
 
 /// 把 [pageBytes]（那一句所在页的原图字节，任意可解码格式）+ [clip]（那一句的成品

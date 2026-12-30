@@ -4292,49 +4292,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
   // 手调纸色预设的单一真源在 [kReaderPaperPresets]（设置页纸色色卡共用）。
   static const Map<String, ReaderThemeColors> _themeMap = kReaderPaperPresets;
 
-  /// 自定义主题在阅读器四角色上的显式覆盖（BUG-2187）：全部经 AppModel 的
-  /// `activeCustomTheme*` getter 解析——条目优先、旧扁平偏好兜底、非自定义 key
-  /// 恒 null；null 的角色由 [resolveReaderThemeColors] 按真实 ColorScheme 派生。
-  ReaderThemeOverrides get _customReaderThemeOverrides => (
-    bg: appModel.themeNotifier.activeCustomThemeBackgroundColor,
-    fg: appModel.themeNotifier.activeCustomThemeFontColor,
-    selection: appModel.themeNotifier.activeCustomThemeSelectionColor,
-    selectionText: appModel.themeNotifier.activeCustomThemeSelectionTextColor,
-    link: appModel.themeNotifier.activeCustomThemeLinkColor,
-  );
+  /// 见 [readerThemeOverridesOf]。
+  ReaderThemeOverrides get _customReaderThemeOverrides =>
+      readerThemeOverridesOf(appModel.themeNotifier);
 
-  /// 当前主题 key 解析出的阅读器角色色，统一经 [resolveReaderThemeColors]：
-  /// preset 命中用手调底色，未命中（light/system/自定义/未来 key）跟随真实
-  /// ColorScheme，自定义主题再盖上用户显式指定的角色。
-  ReaderThemeColors get _readerThemeColors {
-    // 墨水屏：正文 CSS 无视主题 key 一律纯黑白（[ReaderContentStyles.css] 的
-    // einkMode 分支，黑白方向跟 app 明暗）。Dart 侧若仍按预设纸色（ecru 等）
-    // 画 Scaffold / 桌面顶栏 / 工具栏，正文四周与顶上就切出一条异色带——两边
-    // 必须同源。高亮色角色照旧走主题（CSS 侧墨水屏另行线式化）。
-    if (appModel.themeNotifier.einkMode) {
-      final bool dark = appModel.themeNotifier.isDarkMode;
-      final ReaderThemeColors themed = resolveReaderThemeColors(
-        themeKey: appModel.themeNotifier.readerThemeKey,
-        presetMap: _themeMap,
-        scheme: appModel.themeNotifier.buildColorScheme(
-          dark ? Brightness.dark : Brightness.light,
-        ),
-        customOverrides: _customReaderThemeOverrides,
-        audioHighlightOverride: appModel.themeNotifier.audioHighlightColor,
-      );
-      return einkReaderThemeColors(themed, dark: dark);
-    }
-    return resolveReaderThemeColors(
-      themeKey: appModel.themeNotifier.readerThemeKey,
-      presetMap: _themeMap,
-      scheme: appModel.themeNotifier.buildColorScheme(
-        appModel.themeNotifier.isDarkMode ? Brightness.dark : Brightness.light,
-      ),
-      customOverrides: _customReaderThemeOverrides,
-      // TODO-977：全局音频高亮色覆盖（与主题解耦），对所有主题生效。
-      audioHighlightOverride: appModel.themeNotifier.audioHighlightColor,
-    );
-  }
+  /// 当前主题的阅读器角色色，见 [readerThemeColorsOf]。
+  ReaderThemeColors get _readerThemeColors =>
+      readerThemeColorsOf(appModel.themeNotifier);
 
   /// 「跟随主题」时的 M3E 阅读配色（[readerFollowThemePalette]）：注音色、原生
   /// 选区、工具栏底色这些五角色之外的槽位从这里取。预设纸色 / 自定义钉了纸色 /

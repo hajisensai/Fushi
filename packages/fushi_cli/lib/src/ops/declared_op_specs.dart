@@ -1,4 +1,5 @@
 import 'package:fushi_cli/src/ops/op_spec.dart';
+import 'package:fushi_cli/src/ops/specs/audiobook_export_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_package_ops.dart';
 import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_job_ops.dart';
@@ -149,6 +150,11 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'TtsStudioOps.render': TtsStudioOps.render,
   'TtsStudioOps.cancel': TtsStudioOps.cancel,
   'TtsStudioOps.retry': TtsStudioOps.retry,
+  'AudiobookExportOps.m4b': AudiobookExportOps.m4b,
+  'AudiobookExportOps.srt': AudiobookExportOps.srt,
+  'AudiobookExportOps.cues': AudiobookExportOps.cues,
+  'AudiobookExportOps.clip': AudiobookExportOps.clip,
+  'AudiobookExportOps.mangaClip': AudiobookExportOps.mangaClip,
   'AudiobookPackageOps.export': AudiobookPackageOps.export,
   'AudiobookPackageOps.plan': AudiobookPackageOps.plan,
   'AudiobookPackageOps.importPackage': AudiobookPackageOps.importPackage,

@@ -42,6 +42,8 @@ const String _profileComboTracking =
     '引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；'
     '服务端没有配置方案组合';
 const String _ttsStudioTracking = '服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」）';
+const String _audiobookExportTracking =
+    '有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现';
 const String _audiobookPackageTracking =
     '有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现';
 const String _urlImportTracking = '服务端没有网址导入（下载只收 magnet / .torrent）';
@@ -139,6 +141,11 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(TtsStudioOps.render, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.cancel, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.retry, _ttsStudioTracking),
+  _notYetWired(AudiobookExportOps.m4b, _audiobookExportTracking),
+  _notYetWired(AudiobookExportOps.srt, _audiobookExportTracking),
+  _notYetWired(AudiobookExportOps.cues, _audiobookExportTracking),
+  _notYetWired(AudiobookExportOps.clip, _audiobookExportTracking),
+  _notYetWired(AudiobookExportOps.mangaClip, _audiobookExportTracking),
   _notYetWired(AudiobookPackageOps.export, _audiobookPackageTracking),
   _notYetWired(AudiobookPackageOps.plan, _audiobookPackageTracking),
   _notYetWired(AudiobookPackageOps.importPackage, _audiobookPackageTracking),

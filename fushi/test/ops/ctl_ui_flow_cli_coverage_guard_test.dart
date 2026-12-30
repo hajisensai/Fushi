@@ -137,14 +137,14 @@ const Map<String, String> _notRouted = <String, String>{
   'importFiles': 'pending cli-ui-only-ops-gaps: 歌词可视化素材包导入图片',
   'importIptvChannels': 'pending cli-ui-only-ops-gaps: IPTV 播放列表导入频道',
   'pickAndApplyVideoFrameCover': 'pending cli-ui-only-ops-gaps: 视频取帧当封面',
-  'exportTranscribedSrt': 'pending cli-ui-only-ops-gaps: 有声书转录结果导出 SRT',
+  'exportTranscribedSrt':
+      'covered: fushi_cli audiobook export-srt（转录结果挂到书上就是这本书的 cue，导的是同一份字幕）',
   'exportWindowRecording':
       'internal: 制卡管线内部取录制帧拼片段（gal_hook_mining_coordinator），用户入口是 fushi_cli game mine',
-  'exportTtsAudiobookM4b': 'pending cli-ui-only-ops-gaps: TTS 有声书导出 M4B',
   'exportAudiobookM4b':
-      'pending cli-ui-only-ops-gaps: 有声书导出 M4B 的管线本体（exportTtsAudiobookM4b 读库后调它），与其同接',
+      'covered: fushi_cli audiobook export-m4b（管线本体，exportTtsAudiobookM4b 读库后调它）',
   'lib/src/media/manga/reader/page/manga_read_aloud_support.dart#exportClip':
-      'pending cli-ui-only-ops-gaps: 漫画有声书播放条导出当前句片段视频（MangaReadAloud.exportClip）',
+      'covered: fushi_cli tts clip（MangaReadAloud.exportClip 与它同走 exportMangaLineClipVideo）',
   'importSyncedBookFile': 'pending cli-ui-only-ops-gaps: 阅读历史云端列表里下载单本书',
 };
 

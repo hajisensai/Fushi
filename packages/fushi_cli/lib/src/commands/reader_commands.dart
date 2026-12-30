@@ -1,6 +1,7 @@
 import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/audiobook_export_commands.dart';
 import 'package:fushi_cli/src/commands/library_commands.dart'
     show libraryItemPath;
 
@@ -44,7 +45,7 @@ const List<CtlCommandGroup> readerCommandGroups = <CtlCommandGroup>[
   ),
   CtlCommandGroup(
     name: 'audiobook',
-    summary: '有声书：挂 / 换音频与字幕、重新匹配、设备端转录任务',
+    summary: '有声书：挂 / 换音频与字幕、重新匹配、设备端转录任务、导出 M4B / SRT / 片段视频',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'attach',
@@ -125,6 +126,7 @@ const List<CtlCommandGroup> readerCommandGroups = <CtlCommandGroup>[
         configure: _configureYes,
         build: _buildJobRemove,
       ),
+      ...audiobookExportCommands,
     ],
   ),
   CtlCommandGroup(
@@ -348,7 +350,11 @@ String _renderTask(Object? data) {
   final Object? result = data['result'];
   if (result is Map) {
     out.write(
-      '\n  ${data['kind'] == 'rematch' ? _renderRematchResult(result) : _renderAttachResult(result)}',
+      '\n  ${switch ('${data['kind']}') {
+        'rematch' => _renderRematchResult(result),
+        'attach' => _renderAttachResult(result),
+        _ => renderAudiobookExportResult(result),
+      }}',
     );
   }
   if (data['error'] != null) out.write('\n  错误：${data['error']}');
