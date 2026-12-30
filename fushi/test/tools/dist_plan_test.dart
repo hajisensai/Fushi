@@ -86,7 +86,7 @@ void main() {
         for (final String expected in <String>[
           "containsAll(<String>[$node, 'chrome'])",
           "const <String>{$node, 'python'}",
-          "equals($node)",
+          'equals($node)',
           node,
         ]) {
           expect(

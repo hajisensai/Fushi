@@ -220,8 +220,9 @@ class SchedCloudStanding {
     if (previous != null &&
         (last == null ||
             last.atMs <= previous.sinceMs ||
-            last.why == previous.why))
+            last.why == previous.why)) {
       return this;
+    }
     if (last == null) {
       if (seen.any((SchedCloudSight s) => s.askable)) return this;
       last = (atMs: nowMs, why: 'none takes work, and none can be asked for');

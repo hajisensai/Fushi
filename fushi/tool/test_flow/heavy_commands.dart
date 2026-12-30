@@ -924,8 +924,9 @@ bool _projectCargoArgs(String verb, List<String> args) {
     if (platform.hasMatch(a)) return false;
     if (flags.contains(a)) continue;
     if (verb == 'test' &&
-        (a == '--doc' || a == '--no-fail-fast' || filter.hasMatch(a)))
+        (a == '--doc' || a == '--no-fail-fast' || filter.hasMatch(a))) {
       continue;
+    }
     if (verb == 'clippy' && a == '--no-deps') continue;
     if (!option.hasMatch(a)) return false;
   }
@@ -992,10 +993,11 @@ bool heavyGuestPortableArgs(
     return heavyProjectToolArgs(verb, args);
   }
   if (verb.startsWith('npm-')) return args.isEmpty;
-  if (verb == 'node-test')
+  if (verb == 'node-test') {
     return args.every(
       (String a) => _guestPath(a) && RegExp(r'\.[cm]?js$').hasMatch(a),
     );
+  }
   if (verb == 'python-unittest') return _unittestArgs(args);
   final bool flutter = verb.startsWith('flutter-');
   if (!flutter && !verb.startsWith('dart-')) {
@@ -1017,14 +1019,17 @@ bool heavyGuestPortableArgs(
   for (final String arg in args) {
     if (flutter && arg == '--no-pub') continue;
     if (!testing && analyze.contains(arg)) continue;
-    if (testing && (flutter ? arg == '--fail-fast' : test.contains(arg)))
+    if (testing && (flutter ? arg == '--fail-fast' : test.contains(arg))) {
       continue;
+    }
     if (testing &&
-        RegExp(r'^(?:-j[1-9]\d*|--concurrency=[1-9]\d*)$').hasMatch(arg))
+        RegExp(r'^(?:-j[1-9]\d*|--concurrency=[1-9]\d*)$').hasMatch(arg)) {
       continue;
+    }
     if (!_guestPath(arg)) return false;
-    if (project && testing && !RegExp(r'^(?:\./)?test(?:/|$)').hasMatch(arg))
+    if (project && testing && !RegExp(r'^(?:\./)?test(?:/|$)').hasMatch(arg)) {
       return false;
+    }
   }
   return true;
 }

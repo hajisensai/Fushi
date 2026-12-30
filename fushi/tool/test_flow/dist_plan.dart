@@ -1445,8 +1445,9 @@ Set<int> _literalExpectations(List<_Tok> toks) {
   final Set<int> out = <int>{};
   for (int i = 0; i + 2 < toks.length; i++) {
     if (!(toks[i].isWord('expect') || toks[i].isWord('expectLater')) ||
-        !toks[i + 1].isPunct('('))
+        !toks[i + 1].isPunct('(')) {
       continue;
+    }
     final int comma = _valueEnd(toks, i + 2);
     if (comma >= toks.length || !toks[comma].isPunct(',')) continue;
     int from = comma + 1;
@@ -1467,12 +1468,14 @@ Set<int> _literalExpectations(List<_Tok> toks) {
     if (from + 2 < end &&
         toks[from].isPunct('<') &&
         toks[from + 1].isWord('String') &&
-        toks[from + 2].isPunct('>'))
+        toks[from + 2].isPunct('>')) {
       from += 3;
+    }
     if (from + 1 >= end ||
         !(toks[from].isPunct('[') || toks[from].isPunct('{')) ||
-        _closing(toks, from) != end - 1)
+        _closing(toks, from) != end - 1) {
       continue;
+    }
     if (toks
         .getRange(from + 1, end - 1)
         .every((_Tok t) => t.string != null || t.isPunct(','))) {
@@ -1820,8 +1823,9 @@ Set<String> _hostExecutablesStarted(
         (s == null && !t.punct && t.text.toLowerCase().contains('bash'))) {
       shell = true;
     }
-    if (s != null && !expected.contains(i) && !_isLookupKey(toks, i))
+    if (s != null && !expected.contains(i) && !_isLookupKey(toks, i)) {
       strings.add(s);
+    }
     if ((t.isWord('import') || t.isWord('export')) &&
         i + 1 < toks.length &&
         toks[i + 1].string != null) {

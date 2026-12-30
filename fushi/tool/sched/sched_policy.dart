@@ -746,8 +746,9 @@ bool _congestedOnly(SchedJob job, SchedNode node) {
   if (!node.healthy) return false;
   if (!node.local &&
       job.kind != SchedJobKind.guest &&
-      node.flutterVersion == null)
+      node.flutterVersion == null) {
     return false;
+  }
   final String? key = job.prepareKey;
   if (key != null && node.cannotPrepare.contains(key)) return false;
   final bool slotsTaken = node.slots > 0 && node.busySlots.length >= node.slots;
@@ -995,8 +996,9 @@ Map<String, Set<String>> schedGuestPreparations(
     if (job.kind != SchedJobKind.guest ||
         !job.remoteAllowed ||
         job.pending.isEmpty ||
-        job.guestTools.isEmpty)
+        job.guestTools.isEmpty) {
       continue;
+    }
     final List<SchedNode> candidates = <SchedNode>[
       for (final SchedNode n in world.nodes)
         if (n.cloud &&
@@ -1010,15 +1012,17 @@ Map<String, Set<String>> schedGuestPreparations(
     if (candidates.any(
       (SchedNode n) =>
           schedGuestToolBar(job.guestTools, n.capabilities, n.platform) == null,
-    ))
+    )) {
       continue;
+    }
     SchedNode? best;
     Set<String>? needs;
     for (final SchedCloudProvider provider in SchedCloudProvider.values) {
       for (final SchedNode n in candidates) {
         if (SchedCloudProvider.ofNode(n.name) != provider ||
-            !willing.contains(n.name))
+            !willing.contains(n.name)) {
           continue;
+        }
         final Set<String> missing = <String>{
           for (final String tool in job.guestTools)
             if (!n.capabilities.contains(distGuestToolTag(tool))) tool,
@@ -1238,8 +1242,9 @@ bool _worthOneMore(
   final Map<SchedJob, List<_CloudLoad>> work = <SchedJob, List<_CloudLoad>>{};
   for (final SchedJob j in world.jobs) {
     if (j.pending.isEmpty ||
-        _nodeBar(j, node, now: true, arriving: !node.healthy) != null)
+        _nodeBar(j, node, now: true, arriving: !node.healthy) != null) {
       continue;
+    }
     bool takes(SchedUnit u) {
       if (_unitBar(j, u, node) != null) return false;
       // Ask one worker to verify a new toolchain before scaling its pool.
@@ -1327,8 +1332,9 @@ bool _worthOneMore(
         for (final _CloudLoad load in work[j]!) {
           final SchedUnit u = load.sample;
           if (_unitBar(j, u, n) == null &&
-              _sparedBar(j, u, n, world.nodes, pendingMs) == null)
+              _sparedBar(j, u, n, world.nodes, pendingMs) == null) {
             eligible.add(load);
+          }
         }
         if (eligible.length > before) here.add(j);
       }
@@ -1355,8 +1361,12 @@ bool _worthOneMore(
     // A single invocation cannot be split over multiple arriving machines.
     if (guest &&
         coming >=
-            choices.keys.fold<int>(0, (int sum, _CloudLoad g) => sum + g.count))
+            choices.keys.fold<int>(
+              0,
+              (int sum, _CloudLoad g) => sum + g.count,
+            )) {
       continue;
+    }
     final _MachineBudget candidate = _MachineBudget(
       _slotsFrom(
         node,
@@ -1406,10 +1416,14 @@ bool _fitsByDeadline(Map<_CloudLoad, List<_MachineBudget>> choices) {
     0,
     (int ms, _CloudLoad g) => ms + g.ms,
   );
-  if (all.fold<int>(0, (int ms, _MachineBudget b) => ms + b.free) < needed)
+  if (all.fold<int>(0, (int ms, _MachineBudget b) => ms + b.free) < needed) {
     return false;
-  if (choices.values.every((List<_MachineBudget> b) => b.length == all.length))
+  }
+  if (choices.values.every(
+    (List<_MachineBudget> b) => b.length == all.length,
+  )) {
     return true;
+  }
   final List<_CloudLoad> loads = choices.keys.toList()
     ..sort(
       (_CloudLoad a, _CloudLoad b) =>
@@ -2633,8 +2647,9 @@ class _Round {
       if (identical(m, c.node)) continue;
       if (_nodeBar(s.job, m, now: true) != null) continue;
       if (_unitBar(s.job, unit, m) != null) continue;
-      if (_sparedBar(s.job, unit, m, world.nodes, s.originalMs) != null)
+      if (_sparedBar(s.job, unit, m, world.nodes, s.originalMs) != null) {
         continue;
+      }
       if (_inCopy(s.job, m, runs)) continue;
       if (!firstOn(s, m)) continue;
       final ({int freeUs, _Slot slot})? free = freeOn(s, m);

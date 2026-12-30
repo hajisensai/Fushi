@@ -29,8 +29,9 @@ HeavyProjectReview heavyReviewProject(
       (environment['DIST_CHECKOUT'] ?? '').isNotEmpty ||
       (environment['FUSHI_HEAVY_LEASE'] ?? '').isNotEmpty ||
       environment.containsKey('FUSHI_SCHED_NO_CLOUD') ||
-      environment.containsKey('FUSHI_SCHED_GATE_CODEX'))
+      environment.containsKey('FUSHI_SCHED_GATE_CODEX')) {
     return _local;
+  }
   try {
     final String? root = heavyProjectRoot(command, cwd: cwd);
     if (root == null) return _local;
@@ -68,8 +69,10 @@ HeavyProjectReview heavyReviewProject(
       environment: environment,
       checkOnly: checkOnly || preview,
     );
-    if (run.here != null || !target.repo.allows(target.dir, run.verb, run.args))
+    if (run.here != null ||
+        !target.repo.allows(target.dir, run.verb, run.args)) {
       return _local;
+    }
     final HeavyProjectCloud? cloud = HeavyProjectCloud.read(workersConfig);
     if (cloud == null) return _local;
     if (record != null && record.allowed && record.destination == cloud.key) {

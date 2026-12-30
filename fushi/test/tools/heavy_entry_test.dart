@@ -83,7 +83,7 @@ void main() {
       final String cwd = '${fx.tmp.path}/plain';
       File('$cwd/show.dart').writeAsStringSync(
         "import 'dart:convert'; import 'dart:io'; "
-        "void main(List<String> args) { print(jsonEncode(args)); exit(7); }",
+        'void main(List<String> args) { print(jsonEncode(args)); exit(7); }',
       );
       const List<String> args = <String>[
         'TOKEN=demo',

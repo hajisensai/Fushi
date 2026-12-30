@@ -126,8 +126,8 @@ typedef _CloudMode = ({String? desk, bool sparing, bool countForCi});
 
 _CloudMode _cloudMode(Map<Object?, Object?> json) {
   final Object? desk = json['desk'];
-  final Object? count = json['countForCi'] ?? true;
-  final Object? sparing = json['sparing'] ?? false;
+  final Object count = json['countForCi'] ?? true;
+  final Object sparing = json['sparing'] ?? false;
   if (count is! bool) {
     throw DistConfigError('"countForCi" must be true or false');
   }
@@ -1673,8 +1673,9 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     if (_waking ||
         _closing != null ||
         link.up != null ||
-        accounts?.blocked != null)
+        accounts?.blocked != null) {
       return;
+    }
     _seenMs = null;
     final _Asked last = _read();
     if (_resting(last)) return;
@@ -1687,8 +1688,9 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
       try {
         // It may be up already: this scheduler only just started.
         await link.look();
-        if (link.up != null || _closing != null || accounts?.blocked != null)
+        if (link.up != null || _closing != null || accounts?.blocked != null) {
           return;
+        }
         // On record before it is sent: a crash in between must not ask again
         // and again.
         _write(askedMs: now, tries: tries);

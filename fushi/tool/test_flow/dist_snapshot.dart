@@ -181,8 +181,9 @@ Future<DistSnapshot> createDistSnapshot(
       '--',
       for (final String dir in generatedDirectories) ':(top,literal)$dir',
     ]);
-    if (tracked.isNotEmpty)
+    if (tracked.isNotEmpty) {
       throw DistSnapshotError('generated directory contains tracked files');
+    }
   }
   final flags = await _indexFlags(repo);
   final protectedPaths = flags.protected;

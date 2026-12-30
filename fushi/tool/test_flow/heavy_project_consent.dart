@@ -30,8 +30,9 @@ bool _plainFile(String path) =>
     FileSystemEntityType.file;
 
 String _small(String file, {int limit = 1024 * 1024}) {
-  if (!_plainFile(file) || File(file).lengthSync() > limit)
+  if (!_plainFile(file) || File(file).lengthSync() > limit) {
     throw const FormatException('unexpected file');
+  }
   return File(file).readAsStringSync();
 }
 
@@ -76,12 +77,14 @@ bool _hasCommit(String own, String common) {
   if (type == FileSystemEntityType.directory) {
     own = Directory(dot).resolveSymbolicLinksSync();
     common = own;
-    if (_key(own) != _key(dot))
+    if (_key(own) != _key(dot)) {
       throw const FormatException('linked Git directory');
+    }
   } else if (type == FileSystemEntityType.file) {
     final String ref = _small(dot, limit: 8192).trim();
-    if (!ref.startsWith('gitdir:'))
+    if (!ref.startsWith('gitdir:')) {
       throw const FormatException('not a Git worktree');
+    }
     String local(String path) {
       if (path.isEmpty ||
           path.replaceAll(r'\', '/').startsWith('//') ||
@@ -174,22 +177,27 @@ class HeavyProjectCloud {
   /// Only session.mjs has the explicit GitHub setting and the mounted URL.
   static bool _mailbox(CloudPool c, String workersConfig) {
     if (_github.hasMatch(c.box.trim())) return true;
-    if (c.desk == null || c.provider.name != 'claude' || c.countForCi)
+    if (c.desk == null || c.provider.name != 'claude' || c.countForCi) {
       return false;
+    }
     final Uri? proxy = Uri.tryParse(c.box);
     if (proxy == null ||
         !const <String>{'http', 'https'}.contains(proxy.scheme) ||
         !const <String>{'127.0.0.1', '::1', 'localhost'}.contains(proxy.host) ||
         proxy.hasQuery ||
         proxy.hasFragment ||
-        c.box.contains(r'\'))
+        c.box.contains(r'\')) {
       return false;
+    }
     final Object? data = jsonDecode(_small(c.configPath(workersConfig)));
-    if (data is! Map || data['desk'] != c.desk || data['box'] != c.box)
+    if (data is! Map || data['desk'] != c.desk || data['box'] != c.box) {
       return false;
+    }
     final Object? repo = data['projectRepository'];
-    if (repo is! String || !RegExp(r'^[a-z0-9-]+/[a-z0-9_.-]+$').hasMatch(repo))
+    if (repo is! String ||
+        !RegExp(r'^[a-z0-9-]+/[a-z0-9_.-]+$').hasMatch(repo)) {
       return false;
+    }
     final String route = proxy.path
         .toLowerCase()
         .replaceFirst(RegExp(r'/+$'), '')
@@ -202,8 +210,9 @@ class HeavyProjectCloud {
   static HeavyProjectCloud? read(String? workersConfig) {
     if (workersConfig == null ||
         !File(workersConfig).isAbsolute ||
-        !File(workersConfig).existsSync())
+        !File(workersConfig).existsSync()) {
       return null;
+    }
     final Object? workers = jsonDecode(_small(workersConfig));
     if (workers is! Map || workers['workers'] is! List) return null;
     final List<CloudPool> pools = schedCloudPools(workersConfig).toList();
@@ -286,8 +295,9 @@ class HeavyProjectRecord {
     if (data is! Map ||
         data['version'] != 1 ||
         data['id'] != id ||
-        !_id.hasMatch(id))
+        !_id.hasMatch(id)) {
       return null;
+    }
     final Object? name = data['name'],
         dest = data['destination'],
         providers = data['providers'],
@@ -315,8 +325,9 @@ class HeavyProjectRecord {
         revision > 0x7fffffff ||
         time is! int ||
         time < 0 ||
-        time > 8640000000000000)
+        time > 8640000000000000) {
       return null;
+    }
     return HeavyProjectRecord._(
       id: id,
       name: name,
@@ -353,8 +364,9 @@ class HeavyProjectStore {
     if (!dir.isAbsolute ||
         !dir.existsSync() ||
         FileSystemEntity.typeSync(dir.path, followLinks: false) !=
-            FileSystemEntityType.directory)
+            FileSystemEntityType.directory) {
       return false;
+    }
     return _outsideGit(Directory(dir.resolveSymbolicLinksSync()));
   }
 
@@ -366,8 +378,9 @@ class HeavyProjectStore {
             p.join(d.path, '.git'),
             followLinks: false,
           ) !=
-          FileSystemEntityType.notFound)
+          FileSystemEntityType.notFound) {
         return false;
+      }
       if (d.parent.path == d.path) break;
     }
     return true;
@@ -404,14 +417,17 @@ class HeavyProjectStore {
   }
 
   T _locked<T>(T Function() action) {
-    if (!dir.isAbsolute || !_outsideGit(dir))
+    if (!dir.isAbsolute || !_outsideGit(dir)) {
       throw const FormatException('no local state');
+    }
     dir.createSync(recursive: true);
-    if (!_usable())
+    if (!_usable()) {
       throw const FormatException('unsafe project choice directory');
+    }
     final File lock = File(p.join(dir.path, 'choices.lock'));
-    if (lock.existsSync() && !_plainFile(lock.path))
+    if (lock.existsSync() && !_plainFile(lock.path)) {
       throw const FormatException('unsafe lock');
+    }
     final RandomAccessFile handle = lock.openSync(mode: FileMode.append);
     try {
       handle.lockSync(FileLock.blockingExclusive);
@@ -468,13 +484,15 @@ class HeavyProjectStore {
 
   HeavyProjectRecord decide(String code, HeavyProjectChoice choice) =>
       _locked<HeavyProjectRecord>(() {
-        if (!_code.hasMatch(code))
+        if (!_code.hasMatch(code)) {
           throw const FormatException('invalid project identifier');
+        }
         final List<HeavyProjectRecord> rows = list()
             .where((HeavyProjectRecord r) => r.code == code)
             .toList();
-        if (rows.length != 1)
+        if (rows.length != 1) {
           throw const FormatException('unknown or stale project identifier');
+        }
         final HeavyProjectRecord old = rows.single;
         if (old.allowed && choice == HeavyProjectChoice.allow) return old;
         final HeavyProjectRecord r = HeavyProjectRecord._(
@@ -523,11 +541,14 @@ bool heavyProjectMayUpload({
     final HeavyProjectCloud? cloud = HeavyProjectCloud.read(workersConfig);
     if (cloud == null ||
         record.destination != cloud.key ||
-        (nodeName != null && !cloud.nodes.containsKey(nodeName)))
+        (nodeName != null && !cloud.nodes.containsKey(nodeName))) {
       return false;
+    }
     if (mailbox != null &&
-        (nodeName == null || cloud.nodes[nodeName] != _digest(mailbox.trim())))
+        (nodeName == null ||
+            cloud.nodes[nodeName] != _digest(mailbox.trim()))) {
       return false;
+    }
     if (snapshotRepo == null) {
       return snapshotCommit == null && snapshotTree == null && nodeName == null;
     }
@@ -541,8 +562,9 @@ bool heavyProjectMayUpload({
     if (!Directory(snapshotRepo).isAbsolute ||
         _key(p.dirname(store)) != _key(expected) ||
         !suffix.startsWith(prefix) ||
-        !RegExp(r'^[0-9]+[.]git$').hasMatch(suffix.substring(prefix.length)))
+        !RegExp(r'^[0-9]+[.]git$').hasMatch(suffix.substring(prefix.length))) {
       return false;
+    }
     final File checked = record.checkedSnapshot(
       store,
       repoId,
