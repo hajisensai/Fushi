@@ -525,4 +525,37 @@ void main() {
       expect(() => _call('lyrics-apply', <String>['t-1']), _usageError());
     });
   });
+
+  group('歌词动画素材包（BUG-5123 第三批）', () {
+    test('列样式 / 列一个包', () {
+      expect(_spec('visualizer-assets').op, MusicVisualizerOps.assets);
+      expect(_call('visualizer-assets', <String>[]).args, isEmpty);
+      final CtlOpCall call = _call('visualizer-assets', <String>[
+        'monet',
+        'default',
+      ]);
+      expect(call.args, <String, Object?>{'style': 'monet', 'pack': 'default'});
+      expect(call.recordUndo, isFalse);
+    });
+
+    test('导入：图片按命令行所在目录变成绝对路径；缺图片是用法错误', () {
+      expect(_spec('visualizer-import').op, MusicVisualizerOps.importImages);
+      final CtlOpCall call = _call('visualizer-import', <String>[
+        'monet',
+        'mine',
+        'a.png',
+        'b.jpg',
+      ]);
+      expect(call.args, <String, Object?>{
+        'style': 'monet',
+        'pack': 'mine',
+        'paths': <String>[ctlAbsolutePath('a.png'), ctlAbsolutePath('b.jpg')],
+      });
+      expect(call.recordUndo, isTrue);
+      expect(
+        () => _call('visualizer-import', <String>['monet', 'mine']),
+        _usageError(),
+      );
+    });
+  });
 }

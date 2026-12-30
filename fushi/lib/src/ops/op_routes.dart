@@ -37,6 +37,7 @@ import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
 import 'package:fushi/src/ops/ctl_music_lyrics_routes.dart';
 import 'package:fushi/src/ops/ctl_music_playlist_routes.dart';
+import 'package:fushi/src/ops/ctl_music_visualizer_routes.dart';
 import 'package:fushi/src/ops/ctl_profile_combo_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
@@ -124,6 +125,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildProfileComboOps(context)),
     ..._routesOf(buildMusicPlaylistOps(context)),
     ..._routesOf(buildMusicLyricsOps(context)),
+    ..._routesOf(buildMusicVisualizerOps(context)),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),
     ..._routesOf(downloadsOpsFeature.orNull?.ops(context) ?? const <FushiOp>[]),

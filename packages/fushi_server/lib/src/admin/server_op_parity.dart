@@ -44,6 +44,8 @@ const String _musicPlaylistEditTracking =
 const String _musicLyricsTracking =
     '服务端没有音乐库的 admin 操作，也没有在线歌词来源；互联客户端选定的歌词经'
     '音乐库接口写回 host';
+const String _musicVisualizerTracking =
+    '服务端没有歌词动画界面；素材是显示它的那台设备的本地数据，不进备份 / 同步';
 const String _profileComboTracking =
     '引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；'
     '服务端没有配置方案组合';
@@ -102,6 +104,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(MusicPlaylistOps.orderTracks, _musicPlaylistEditTracking),
   _notYetWired(MusicLyricsOps.search, _musicLyricsTracking),
   _notYetWired(MusicLyricsOps.apply, _musicLyricsTracking),
+  _notYetWired(MusicVisualizerOps.assets, _musicVisualizerTracking),
+  _notYetWired(MusicVisualizerOps.importImages, _musicVisualizerTracking),
   // ── 配置方案组合 ──
   _notYetWired(ProfileComboOps.show, _profileComboTracking),
   _notYetWired(ProfileComboOps.split, _profileComboTracking),

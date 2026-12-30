@@ -9,6 +9,7 @@ import 'package:fushi_cli/src/ops/specs/leaderboard_ops.dart';
 import 'package:fushi_cli/src/ops/specs/library_archive_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_lyrics_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_visualizer_ops.dart';
 import 'package:fushi_cli/src/ops/specs/profile_combo_ops.dart';
 import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
 import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
@@ -94,6 +95,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'MusicPlaylistOps.orderTracks': MusicPlaylistOps.orderTracks,
   'MusicLyricsOps.search': MusicLyricsOps.search,
   'MusicLyricsOps.apply': MusicLyricsOps.apply,
+  'MusicVisualizerOps.assets': MusicVisualizerOps.assets,
+  'MusicVisualizerOps.importImages': MusicVisualizerOps.importImages,
   'ProfileComboOps.show': ProfileComboOps.show,
   'ProfileComboOps.split': ProfileComboOps.split,
   'ProfileComboOps.restore': ProfileComboOps.restore,

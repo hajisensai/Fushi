@@ -4,6 +4,7 @@ import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/commands/music_import_commands.dart';
 import 'package:fushi_cli/src/ops/specs/music_lyrics_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_visualizer_ops.dart';
 
 /// `fushi_cli music …`：音乐库：列表 / 刮削 / 指定录音 / 歌单 / 播放（app 侧路由见 `fushi/lib/src/ops/ctl_music_routes.dart`）。
 ///
@@ -240,6 +241,22 @@ const List<CtlCommandGroup> musicCommandGroups = <CtlCommandGroup>[
         call: _callLyricsApply,
         render: _renderLyricsApplied,
       ),
+      CtlCommandSpec(
+        name: 'visualizer-assets',
+        summary: '歌词动画的素材包：各样式有哪些包；给了包就列里面的图片',
+        usage: '[样式] [包]',
+        op: MusicVisualizerOps.assets,
+        call: _callVisualizerAssets,
+        render: _renderVisualizerAssets,
+      ),
+      CtlCommandSpec(
+        name: 'visualizer-import',
+        summary: '把本机图片复制进歌词动画的素材包（不覆盖已有的；放不下就整批不做）',
+        usage: '<样式> <包> <图片...>',
+        op: MusicVisualizerOps.importImages,
+        call: _callVisualizerImport,
+        render: _renderVisualizerAssets,
+      ),
       ...musicImportCommands,
     ],
   ),
@@ -424,6 +441,31 @@ CtlOpCall _callLyricsApply(CtlCommandContext c) => CtlOpCall(
     ..._lyricsKeywords(c),
   },
 );
+
+CtlOpCall _callVisualizerAssets(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    MusicVisualizerOps.listStyle.name: ?c.optionalPositional(0),
+    MusicVisualizerOps.listPack.name: ?c.optionalPositional(1),
+  },
+);
+
+CtlOpCall _callVisualizerImport(CtlCommandContext c) {
+  final String style = c.positional(0, '样式');
+  final String pack = c.positional(1, '包');
+  final List<String> paths = <String>[
+    for (final String v in c.rest.skip(2))
+      if (v.trim().isNotEmpty) ctlAbsolutePath(v.trim()),
+  ];
+  if (paths.isEmpty) throw const CtlUsageError('缺少参数 <图片...>');
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      MusicVisualizerOps.style.name: style,
+      MusicVisualizerOps.pack.name: pack,
+      MusicVisualizerOps.paths.name: paths,
+    },
+  );
+}
 
 final RegExp _mbid = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
@@ -787,6 +829,42 @@ String _renderLyricsApplied(Object? data) => switch (data) {
   {'applied': final Map<Object?, Object?> c} => '已选用：${_lyricsCandidate(c)}',
   _ => renderCtlJson(data),
 };
+
+String _renderVisualizerAssets(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? styles = data['styles'], images = data['images'];
+  if (styles is List) {
+    return renderCtlTable(
+      <Map<String, Object?>>[
+        for (final Object? s in styles)
+          if (s is Map)
+            <String, Object?>{
+              'style': s['style'],
+              'max': s['maxFiles'],
+              'packs': (s['packs']! as List<Object?>).join(' '),
+            },
+      ],
+      const <(String, String)>[
+        ('样式', 'style'),
+        ('每包上限', 'max'),
+        ('素材包', 'packs'),
+      ],
+      empty: '没有收素材的样式',
+    );
+  }
+  if (images is! List) return renderCtlJson(data);
+  final Object? added = data['added'];
+  final String table = renderCtlTable(
+    <Map<String, Object?>>[
+      for (final Object? i in images)
+        if (i is Map) <String, Object?>{'name': i['name'], 'bytes': i['bytes']},
+    ],
+    const <(String, String)>[('图片', 'name'), ('字节', 'bytes')],
+    empty: '包里没有图片',
+  );
+  return '${data['style']} / ${data['pack']}'
+      '${added is List ? ' · 新增 ${added.length} 张' : ''}\n$table';
+}
 
 /// 整库识别任务 → 一句话。
 String renderMusicScrapeJob(Object? data) {

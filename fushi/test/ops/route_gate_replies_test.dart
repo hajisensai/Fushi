@@ -151,6 +151,8 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'DELETE /api/admin/music/playlists/:uid': _Change.newWriteRoute,
   // 在线搜歌词（同上；选用要 `candidate`，本用例不带、没有条目）。
   'GET /api/admin/music/tracks/:uid/lyrics/search': _Change.newRoute,
+  // 歌词动画素材包（同上；导入的必填参数本用例不带、没有条目）。
+  'GET /api/admin/music/visualizer/assets': _Change.newRoute,
   // 复习库安全重建（拍板 pr5320-ask2，`SrsRebuildOps`）：与其余复习路由同一道模块门。follow / revert /
   // clear 必带 `collection`，本用例不带、三种状态都回同一个 400，没有条目。
   'GET /api/admin/srs/rebuild': _Change.newRoute,
