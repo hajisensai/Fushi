@@ -364,9 +364,10 @@ void main() {
     }
     for (int r = 0; r < kReviews; r++) {
       nowMs += 86400000 * 40;
-      for (final String cid in cardIds) {
-        await s.answer(cid, 3);
-      }
+      // 一次命令给每张卡各写一条日志：逐张作答要 6000 个事务，光铺数据就近 30 秒。
+      await s.setDueDays(<String, int>{
+        for (final String cid in cardIds) cid: r + 1,
+      });
     }
 
     // 期间调用方 isolate 两次拿到事件循环之间的最长间隔。
