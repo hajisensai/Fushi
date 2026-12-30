@@ -139,11 +139,11 @@ class SystemOcrMangaService implements SystemOcrMangaRunner {
 /// 方向上——与导入时记录的页面尺寸同一坐标系。其余格式原样返回；转换失败也原样返回，
 /// 由平台按原来的方式报错。
 ///
-/// TIFF（整卷 OCR 扫用户目录里的老扫描页）同理：Android 的 ImageDecoder 不认 TIFF，
+/// TIFF / JPEG XL（整卷 OCR 扫用户目录里的页）同理：平台解码器多半不认，
 /// 一律先无损转成 PNG（同样按方向标签转正、不带方向元数据）。
 Future<Uint8List> systemOcrDecodableBytes(Uint8List bytes) async {
   final FfcImageFormat? format = probeImageNative(bytes)?.format;
-  if (format == FfcImageFormat.tiff) {
+  if (format == FfcImageFormat.tiff || format == FfcImageFormat.jxl) {
     final Uint8List? png = await runIsolateWithRoots(
       () => encodeImageAsPng(bytes),
     );

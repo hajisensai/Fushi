@@ -300,7 +300,7 @@ class MangaImporter {
       await handle.close();
     }
     if (isMangaTranscodedPage(file.path)) {
-      // 导入时要转成 PNG 的页（TIFF）：尺寸必须与转码产物一致，而转码按原生解码器
+      // 导入时要转成 PNG 的页（TIFF、JPEG XL）：尺寸必须与转码产物一致，而转码按原生解码器
       // 读到的方向标签转正——尺寸也只问原生内核（Dart 头探测不看 TIFF 方向）。
       return _nativePageSize(bytes, relativeUrl);
     }
@@ -408,7 +408,7 @@ class MangaImporter {
     for (final String url in urls) {
       // sanitizeRelSegments 对含 `..` 的 img_path 抛 MangaImportException（防穿越红线）。
       final List<String> segments = MangaStorage.sanitizeRelSegments(url);
-      // TIFF 页落盘成 PNG（[copyMangaArtifacts] 转码），destRel 先换好扩展名：
+      // TIFF / JPEG XL 页落盘成 PNG（[copyMangaArtifacts] 转码），destRel 先换好扩展名：
       // manga.json 的 url 与书目录里的文件名一致，且与同名 `.png` 页一起去重。
       if (segments.isNotEmpty && isMangaTranscodedPage(segments.last)) {
         final String last = segments.last;
@@ -448,7 +448,7 @@ class MangaImporter {
       final File dest = MangaStorage.destFile(bookDir, destRel);
       dest.parent.createSync(recursive: true);
       if (isMangaTranscodedPage(src.path)) {
-        // TIFF：转成 PNG 写进书目录（destRel 已在 [planMangaDestRels] 换成 .png）。
+        // TIFF / JPEG XL：转成 PNG 写进书目录（destRel 已在 [planMangaDestRels] 换成 .png）。
         // disposable 的源留在暂存目录里随它一起删；同一张源被多页引用时照样从书目录
         // 里那份拷，不重复转码。
         final String key = p.canonicalize(src.path);
