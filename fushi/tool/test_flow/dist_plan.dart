@@ -402,6 +402,7 @@ const int kDistTestBatchBaseMb = 4096;
 class SuiteRequirement {
   const SuiteRequirement({
     this.platforms = const <DistPlatform>{},
+    this.linuxForMac = false,
     this.capabilities = const <String>{},
     this.memHeavy = false,
   });
@@ -409,6 +410,12 @@ class SuiteRequirement {
   /// Empty: once, on any worker. Otherwise once on *each* listed platform
   /// (a suite gated on both Windows and macOS is run on both).
   final Set<DistPlatform> platforms;
+
+  /// macOS is in [platforms] only for tests that Linux runs just as well
+  /// (`skip: Platform.isWindows`): one run on either will do. Kept to macOS,
+  /// such a suite waited for the one Mac beside idle Linux machines, and a
+  /// shard run in GitHub's place, which is Linux, was lost for it (BUG-6901).
+  final bool linuxForMac;
 
   /// Every one of these must be among the worker's capabilities.
   final Set<String> capabilities;
@@ -431,7 +438,8 @@ class SuiteRequirement {
 /// / macOS memory sampler had no run anywhere but CI's Linux): `testOn:` by
 /// its selector, `skip:` by where its value is falsy, evaluated for each
 /// host platform ([distTestGates]). Either pins to the Windows / macOS the
-/// test runs on when it does not run on every platform. A `skip:` this
+/// test runs on when it does not run on every platform; where only Windows is
+/// left out, Linux does for macOS ([SuiteRequirement.linuxForMac]). A `skip:` this
 /// cannot evaluate keeps the old rule for the platform checks in it
 /// (dist_platform_gate_guard_test.dart keeps those from appearing).
 ///
@@ -493,9 +501,12 @@ SuiteRequirement scanSuiteRequirement(
       if (p != null && kDistPinnablePlatforms.contains(p)) platforms.add(p);
     }
   }
+  bool macItself = platforms.contains(DistPlatform.macos);
   for (final _Gate g in gates) {
     final Set<DistPlatform>? one = g.admits;
     if (one != null && one.length < DistPlatform.values.length) {
+      macItself |=
+          one.contains(DistPlatform.macos) && !one.contains(DistPlatform.linux);
       platforms.addAll(one.where(kDistPinnablePlatforms.contains));
     }
   }
@@ -559,6 +570,11 @@ SuiteRequirement scanSuiteRequirement(
     ..addAll(_needsOfNames(toks, entries));
   return SuiteRequirement(
     platforms: platforms,
+    linuxForMac:
+        !macItself &&
+        platforms.contains(DistPlatform.macos) &&
+        !platforms.contains(DistPlatform.linux) &&
+        (admitted == null || admitted.contains(DistPlatform.linux)),
     capabilities: capabilities,
     memHeavy: memHeavy,
   );
@@ -2242,7 +2258,9 @@ class DistNoWorker {
     required bool noConfiguredNode,
   }) => DistNoWorker(
     unit,
-    leftToCi: noConfiguredNode && unit.platform == DistPlatform.linux,
+    leftToCi:
+        noConfiguredNode &&
+        (unit.platforms?.contains(DistPlatform.linux) ?? false),
   );
 
   final DistUnit unit;
@@ -2271,7 +2289,8 @@ List<DistNoWorker> distNoWorker(
       DistNoWorker.forUnit(
         u,
         noConfiguredNode:
-            u.platform != null && !configPlatforms.contains(u.platform),
+            u.platforms != null &&
+            u.platforms!.intersection(configPlatforms).isEmpty,
       ),
 ];
 
@@ -2338,6 +2357,7 @@ class DistUnit {
     required this.path,
     required this.weightMs,
     this.platform,
+    this.linuxToo = false,
     this.capabilities = const <String>{},
     this.memHeavy = false,
     this.guessed = false,
@@ -2349,6 +2369,15 @@ class DistUnit {
 
   /// Null: any platform.
   final DistPlatform? platform;
+
+  /// A Linux machine may take it in [platform]'s place
+  /// ([SuiteRequirement.linuxForMac]).
+  final bool linuxToo;
+
+  /// Where it may run; null: anywhere.
+  Set<DistPlatform>? get platforms => platform == null
+      ? null
+      : <DistPlatform>{platform!, if (linuxToo) DistPlatform.linux};
   final Set<String> capabilities;
 
   /// [SuiteRequirement.memHeavy].
@@ -2360,11 +2389,11 @@ class DistUnit {
   bool get pinned => platform != null || capabilities.isNotEmpty;
 
   bool eligibleFor(DistPlatform workerPlatform, Set<String> workerCaps) =>
-      (platform == null || platform == workerPlatform) &&
+      (platforms?.contains(workerPlatform) ?? true) &&
       workerCaps.containsAll(capabilities);
 
   String get label => <String>[
-    platform?.name ?? 'any',
+    linuxToo ? 'posix' : platform?.name ?? 'any',
     ...(capabilities.toList()..sort()),
   ].join('+');
 }
@@ -2386,6 +2415,9 @@ List<DistUnit> distUnits({
         path: path,
         weightMs: weights[path]! + kDistSuiteOverheadMs,
         platform: platform,
+        linuxToo:
+            platform == DistPlatform.macos &&
+            (requirements[path]?.linuxForMac ?? false),
         capabilities: requirements[path]?.capabilities ?? const <String>{},
         memHeavy: requirements[path]?.memHeavy ?? false,
         guessed: guessed.contains(path),

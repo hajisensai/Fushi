@@ -1079,7 +1079,7 @@ class _Unit {
     id: id,
     path: unit.path,
     weightMs: unit.weightMs,
-    platforms: unit.platform == null ? null : <DistPlatform>{unit.platform!},
+    platforms: unit.platforms,
     capabilities: unit.capabilities,
     memHeavy: unit.memHeavy,
     guessed: unit.guessed,

@@ -134,6 +134,61 @@ GateDistRun _single(
 
 void main() {
   group('readGateDistRun', () {
+    // BUG-6900: 替 GitHub 跑的一片，在 Windows 上绿了，只差 Mac 上额外那一份。
+    test('no machine free for a copy on another platform: apart from what '
+        'never ran', () {
+      GateDistRun read(
+        String log, {
+        String outcome = 'ok',
+        String? error,
+        String suite = 'test/a_test.dart',
+      }) => readGateDistRun(
+        _distDir(<
+          ({
+            String node,
+            String purpose,
+            String outcome,
+            Map<String, Map<String, String?>> suites,
+          })
+        >[
+          (
+            node: 'local',
+            purpose: 'first',
+            outcome: outcome,
+            suites: <String, Map<String, String?>>{
+              suite: <String, String?>{'t': error},
+            },
+          ),
+        ], runLog: log),
+        filtered: true,
+      );
+      const String busy =
+          '  NO WORKER AVAILABLE: test/a_test.dart needs macos+node: no '
+          'worker was free to run it (short of memory)\n';
+      final GateDistRun spared = read(busy);
+      expect(spared.unplaceable, <String>{'test/a_test.dart'});
+      expect(spared.unservedCopies, <String>{'test/a_test.dart'});
+      expect(
+        read(busy.replaceFirst('macos+node', 'macos')).unservedCopies,
+        hasLength(1),
+      );
+      // Red, broken off or never run where it could; Linux; no machine at all.
+      expect(read(busy, outcome: 'failed', error: 'x').unservedCopies, isEmpty);
+      expect(read(busy, outcome: 'infra').unservedCopies, isEmpty);
+      expect(read(busy, suite: 'test/b_test.dart').unservedCopies, isEmpty);
+      expect(
+        read(busy.replaceFirst('macos+node', 'linux')).unservedCopies,
+        isEmpty,
+      );
+      expect(
+        read(
+          '  NO WORKER CAN RUN: test/a_test.dart needs macos: no worker can '
+          'run it (no node)\n',
+        ).unservedCopies,
+        isEmpty,
+      );
+    });
+
     test('per suite: node, verdict, failing tests; re-runs, infra, '
         'left to CI and unplaceable suites apart', () {
       final GateDistRun run = readGateDistRun(

@@ -640,7 +640,11 @@ const int kSchedProtocol = 1;
 /// mailbox of its reserve, Codex's (BUG-6873), by this daemon alone.
 /// How long a machine takes to come is measured for each provider (BUG-6874).
 /// Message fields unchanged.
-const int kSchedGeneration = 84;
+///
+/// 85: a suite that only Windows skips goes to a Linux machine as well as to
+/// a Mac (BUG-6901). Message fields unchanged: a unit always named a set of
+/// platforms.
+const int kSchedGeneration = 85;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

@@ -621,6 +621,59 @@ void main() {
       expect(kept(<String>['g_test.dart']), <String>['g_test.dart']);
     });
 
+    test('替 GitHub 跑的一片只差别的平台额外那一份：算绿、不重等（BUG-6900）', () {
+      GateDistRun unit({
+        Set<String> spared = const <String>{'c'},
+        Set<String> unplaceable = const <String>{'c'},
+        bool ok = true,
+        List<String> ran = files,
+      }) => GateDistRun(
+        suites: <String, GateSuiteRun>{
+          for (final String f in ran) f: run(f, 'local', ok: ok || f != 'a'),
+        },
+        reruns: const <String, List<GateSuiteRun>>{},
+        noFairRun: const <String>{},
+        leftToCi: const <String>{},
+        unplaceable: unplaceable,
+        unservedCopies: spared,
+      );
+      const GateVerdict notRun = GateVerdict.fail('exit 75: NOT RUN');
+      bool ok(GateDistRun r, {int exit = 75}) =>
+          judgeHostedUnit(notRun, exit, r, files).ok;
+      expect(ok(unit()), isTrue);
+      expect(ok(unit(), exit: 1), isFalse);
+      expect(ok(unit(spared: const <String>{})), isFalse);
+      expect(ok(unit(unplaceable: const <String>{'b', 'c'})), isFalse);
+      expect(ok(unit(ok: false)), isFalse);
+      expect(ok(unit(ran: const <String>['a', 'c'])), isFalse);
+
+      const CloudUnproven cloud = CloudUnproven(
+        used: true,
+        ran: true,
+        why: <String, List<String>>{
+          'b': <String>['skipped'],
+        },
+      );
+      Set<String> again({required bool hostedUnit}) => gateSuitesAgain(
+        unit(),
+        cloud,
+        files,
+        finished: true,
+        hostedUnit: hostedUnit,
+      );
+      expect(again(hostedUnit: true), <String>{'b'});
+      expect(again(hostedUnit: false), <String>{'b', 'c'});
+      GateVerdict after({required bool hostedUnit}) => judgeRunAgain(
+        unit(),
+        const GateVerdict.pass('1 tests passed'),
+        files: files,
+        again: const <String>{'b'},
+        hostedUnit: hostedUnit,
+      );
+      expect(after(hostedUnit: true).ok, isTrue);
+      expect(after(hostedUnit: false).ok, isFalse);
+    });
+
     test('重跑全绿才绿；红的、没跑成的都不放过', () {
       const Set<String> again = <String>{'b', 'c'};
       GateVerdict judge(GateDistRun second, GateVerdict later) => judgeRunAgain(

@@ -176,6 +176,7 @@ import 'test_flow/dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
 import 'test_flow/heavy_analyze_split.dart' show heavyAnalyzeParts;
+import 'test_flow/heavy_exit_codes.dart' show kHeavyHopelessExit;
 import 'test_flow/heavy_job.dart' show heavyStateDir;
 import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
 import 'test_flow/hosted_queue.dart';
@@ -789,6 +790,7 @@ Set<String> gateSuitesAgain(
   CloudUnproven unproven,
   List<String> files, {
   required bool finished,
+  bool hostedUnit = false,
 }) => !unproven.used
     ? const <String>{}
     : unproven.unreadable || !finished
@@ -796,7 +798,10 @@ Set<String> gateSuitesAgain(
     : <String>{
         ...unproven.why.keys,
         ...head.noFairRun,
-        ...head.unplaceable,
+        // Waiting the same wait for the same machine again brings nothing.
+        ...hostedUnit
+            ? head.unplaceable.difference(head.unservedCopies)
+            : head.unplaceable,
         ...head.unretried,
         ...head.unaccounted(files),
       };
@@ -824,6 +829,32 @@ List<String> gateRunnableSuites(String appDir, List<String> files) {
   return kept.isEmpty ? files : kept;
 }
 
+/// [v], what [judgeDistTest] says of [run] (exit code [exitCode]) of a unit
+/// that stands for a hosted shard, or green when all it lacks is copies for a
+/// platform the hosted shard does not run on ([GateDistRun.unservedCopies]).
+GateVerdict judgeHostedUnit(
+  GateVerdict v,
+  int exitCode,
+  GateDistRun run,
+  List<String> files,
+) {
+  if (v.ok ||
+      exitCode != kHeavyHopelessExit ||
+      run.unservedCopies.isEmpty ||
+      run.red.isNotEmpty ||
+      run.noFairRun.isNotEmpty ||
+      run.unretried.isNotEmpty ||
+      run.unplaceable.difference(run.unservedCopies).isNotEmpty ||
+      run.unaccounted(files).isNotEmpty) {
+    return v;
+  }
+  return GateVerdict.pass(
+    '${files.length} suites green; no machine was free for the extra copy '
+    'on another platform of ${run.unservedCopies.length}: '
+    '${run.unservedCopies.take(5).join(', ')}',
+  );
+}
+
 /// The verdict of a run of [files] whose suites [again] ran a second time:
 /// [head] is both runs together (GateDistRun.replaced), [later] what
 /// [judgeDistTest] says of the second. Green only when that one is and every
@@ -833,13 +864,16 @@ GateVerdict judgeRunAgain(
   GateVerdict later, {
   required List<String> files,
   required Set<String> again,
+  bool hostedUnit = false,
 }) {
   final String ran =
       '${files.length - again.length} of ${files.length} suites settled with '
       'cloud machines, ${again.length} again without: ${later.summary}';
   final int open = <String>{
     ...head.noFairRun,
-    ...head.unplaceable,
+    ...hostedUnit
+        ? head.unplaceable.difference(head.unservedCopies)
+        : head.unplaceable,
     ...head.unaccounted(files),
   }.length;
   // Of a few suites every test may be filtered out (golden); of all of them
@@ -2592,7 +2626,10 @@ Future<int> _gate(LocalGateOptions o) async {
             Directory(out),
             filtered: package == null,
           );
+          // Only the units of a full run name themselves.
+          final bool hostedUnit = tag != null;
           GateVerdict v = judgeDistTest(r.exitCode, r.output);
+          if (hostedUnit) v = judgeHostedUnit(v, r.exitCode, head, files);
           bool comparable = r.exitCode == 1 && v.summary.contains('FAILED');
           // A cloud machine's word counts only for what its event log proves
           // green. Everything else of a run it had a part in -- red there,
@@ -2613,6 +2650,7 @@ Future<int> _gate(LocalGateOptions o) async {
             unproven,
             files,
             finished: gateRunFinished(Directory(out)),
+            hostedUnit: hostedUnit,
           );
           if (again.isNotEmpty) {
             log.writeAsStringSync(
@@ -2641,12 +2679,22 @@ Future<int> _gate(LocalGateOptions o) async {
               cwd: app,
               log: log,
             );
-            final GateVerdict v2 = judgeDistTest(r2.exitCode, r2.output);
-            head = head.replaced(
-              again,
-              readGateDistRun(Directory(outAgain), filtered: package == null),
+            final GateDistRun second = readGateDistRun(
+              Directory(outAgain),
+              filtered: package == null,
             );
-            v = judgeRunAgain(head, v2, files: files, again: again);
+            GateVerdict v2 = judgeDistTest(r2.exitCode, r2.output);
+            if (hostedUnit) {
+              v2 = judgeHostedUnit(v2, r2.exitCode, second, again.toList());
+            }
+            head = head.replaced(again, second);
+            v = judgeRunAgain(
+              head,
+              v2,
+              files: files,
+              again: again,
+              hostedUnit: hostedUnit,
+            );
             comparable =
                 v2.ok ||
                 v2.summary == kNoTestsRan ||

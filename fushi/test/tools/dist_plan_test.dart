@@ -866,6 +866,62 @@ void main() {
       );
     });
 
+    test('only Windows skips it: one run on Linux or macOS (BUG-6901)', () {
+      SuiteRequirement scan(String code) => scanSuiteRequirement(code);
+      const String notWindows =
+          "test('a', () {}, skip: ${_platform}isWindows ? 'x' : null);\n";
+      List<DistUnit> units(String code) => distUnits(
+        weights: const <String, int>{'test/a_test.dart': 1},
+        requirements: <String, SuiteRequirement>{
+          'test/a_test.dart': scan(code),
+        },
+      );
+      final DistUnit one = units(notWindows).single;
+      expect(one.label, 'posix');
+      expect(one.eligibleFor(DistPlatform.linux, const <String>{}), isTrue);
+      expect(one.eligibleFor(DistPlatform.macos, const <String>{}), isTrue);
+      expect(one.eligibleFor(DistPlatform.windows, const <String>{}), isFalse);
+      // No machine of either: GitHub runs it on Linux.
+      expect(
+        distNoWorker(
+          <DistUnit>[one],
+          anyEligible: (DistUnit _) => false,
+          configPlatforms: const <DistPlatform>{DistPlatform.windows},
+        ).single.leftToCi,
+        isTrue,
+      );
+      expect(
+        distNoWorker(
+          <DistUnit>[one],
+          anyEligible: (DistUnit _) => false,
+          configPlatforms: const <DistPlatform>{DistPlatform.macos},
+        ).single.leftToCi,
+        isFalse,
+      );
+      // A branch of Windows' own beside it: Windows, and either of the two.
+      expect(
+        units(
+          '${notWindows}void f() { if (${_platform}isWindows) g(); }',
+        ).map((DistUnit u) => u.label),
+        <String>['windows', 'posix'],
+      );
+      // What names macOS stays there.
+      for (final String mac in <String>[
+        '${notWindows}void f() { if (${_platform}isMacOS) g(); }',
+        "${notWindows}test('b', () {}, skip: !${_platform}isMacOS);",
+        "$_testOn('mac-os')\n$notWindows",
+      ]) {
+        expect(scan(mac).linuxForMac, isFalse, reason: mac);
+        expect(units(mac).map((DistUnit u) => u.label), contains('macos'));
+      }
+      expect(
+        applyDistPin(scan(notWindows), <DistPlatform>{
+          DistPlatform.macos,
+        }).linuxForMac,
+        isFalse,
+      );
+    });
+
     test('a platform check only narrows what the selector admits', () {
       expect(
         scanSuiteRequirement(
