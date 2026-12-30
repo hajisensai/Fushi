@@ -742,6 +742,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onOpenIllustration: _openVisualizerIllustration,
       agentImages: _lyrics.visualizerAvatars,
       agentMembers: built.agentMembers,
+      lineMoods: built.lineMoods,
       contentFont: _lyrics.visualizerFont,
       clock: _ReaderLyricsClock(this),
       offsetMs: built.offsetMs(ctrl.delayMs.value),
