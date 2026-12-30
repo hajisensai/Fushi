@@ -488,4 +488,41 @@ void main() {
       }
     });
   });
+
+  group('歌词搜索与选用（BUG-5123 第三批）', () {
+    test('搜索只读；关键词给了才带，空艺人照传', () {
+      expect(_spec('lyrics-search').op, MusicLyricsOps.search);
+      final CtlOpCall plain = _call('lyrics-search', <String>['t-1']);
+      expect(plain.pathArgs, <String, String>{'uid': 't-1'});
+      expect(plain.args, isEmpty);
+      expect(plain.recordUndo, isFalse);
+      expect(
+        _call('lyrics-search', <String>[
+          't-1',
+          '--title',
+          'Racing',
+          '--artist',
+          '',
+        ]).args,
+        <String, Object?>{'title': 'Racing', 'artist': ''},
+      );
+    });
+
+    test('选用带候选 id 与同一组关键词，可撤销', () {
+      expect(_spec('lyrics-apply').op, MusicLyricsOps.apply);
+      final CtlOpCall call = _call('lyrics-apply', <String>[
+        't-1',
+        'provider:lrclib#abc',
+        '--title',
+        'Racing',
+      ]);
+      expect(call.pathArgs, <String, String>{'uid': 't-1'});
+      expect(call.args, <String, Object?>{
+        'candidate': 'provider:lrclib#abc',
+        'title': 'Racing',
+      });
+      expect(call.recordUndo, isTrue);
+      expect(() => _call('lyrics-apply', <String>['t-1']), _usageError());
+    });
+  });
 }

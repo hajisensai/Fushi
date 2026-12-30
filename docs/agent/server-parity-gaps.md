@@ -321,6 +321,8 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `music.playlist.add-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
 | `music.playlist.remove-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
 | `music.playlist.order-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
+| `music.lyrics.search` | 未接 | 服务端没有音乐库的 admin 操作，也没有在线歌词来源；互联客户端选定的歌词经音乐库接口写回 host |
+| `music.lyrics.apply` | 未接 | 服务端没有音乐库的 admin 操作，也没有在线歌词来源；互联客户端选定的歌词经音乐库接口写回 host |
 | `profile.combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.split` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.restore` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |

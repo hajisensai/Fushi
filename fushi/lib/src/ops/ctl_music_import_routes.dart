@@ -14,6 +14,8 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_audio_intake.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_music_lyrics_routes.dart'
+    show ctlMusicLyricsTrackRef;
 import 'package:fushi/src/ops/ctl_music_routes.dart' show kMusicCtlRoot;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
@@ -499,18 +501,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           'format 只能是 ${kMusicLyricsExportFormats.join(' / ')}：$format',
         );
       }
-      final MusicAlbumRow? album = track.albumUid == null
-          ? null
-          : await db.getMusicAlbum(track.albumUid!);
-      final MusicLyricsTrackRef ref = MusicLyricsTrackRef(
-        trackUid: track.trackUid,
-        path: rootRegistry.localPathOrEmpty(track.path),
-        title: track.title,
-        artist: track.artistCredit ?? album?.albumArtistCredit,
-        album: album?.title,
-        durationMs: track.durationMs,
-        cueStartMs: track.cueStartMs,
-      );
+      final MusicLyricsTrackRef ref = await ctlMusicLyricsTrackRef(db, track);
       if (!ref.isLocalFile) {
         throw const CtlFailure.rejected('这首不是本机文件（网络 / 插件 / 光盘曲目），没有「文件旁边」');
       }

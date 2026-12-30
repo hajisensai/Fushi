@@ -2,6 +2,7 @@ import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/commands/music_import_commands.dart';
+import 'package:fushi_cli/src/ops/specs/music_lyrics_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
 
 /// `fushi_cli music …`：音乐库：列表 / 刮削 / 指定录音 / 歌单 / 播放（app 侧路由见 `fushi/lib/src/ops/ctl_music_routes.dart`）。
@@ -220,6 +221,25 @@ const List<CtlCommandGroup> musicCommandGroups = <CtlCommandGroup>[
         build: _buildJump,
         render: renderMusicPlayer,
       ),
+      CtlCommandSpec(
+        name: 'lyrics-search',
+        summary: '在线搜一首歌的歌词（LRCLIB 与歌词插件），列出候选；不保存',
+        usage: '<trackUid>',
+        configure: _configureLyricsKeywords,
+        op: MusicLyricsOps.search,
+        call: _callLyricsSearch,
+        render: _renderLyricsCandidates,
+      ),
+      CtlCommandSpec(
+        name: 'lyrics-apply',
+        summary:
+            '选用 lyrics-search 列出的一个候选作这首的歌词（搜索时带过 --title / --artist 就照样带上）',
+        usage: '<trackUid> <候选 id>',
+        configure: _configureLyricsKeywords,
+        op: MusicLyricsOps.apply,
+        call: _callLyricsApply,
+        render: _renderLyricsApplied,
+      ),
       ...musicImportCommands,
     ],
   ),
@@ -375,6 +395,34 @@ CtlOpCall _callPlaylistOrderTracks(CtlCommandContext c) => CtlOpCall(
   recordUndo: true,
   pathArgs: _playlistArg(c),
   args: <String, Object?>{MusicPlaylistOps.orderEntries.name: _entryIds(c)},
+);
+
+void _configureLyricsKeywords(ArgParser parser) => parser
+  ..addOption('title', help: '按这个歌名搜（缺省用曲目标题）')
+  ..addOption('artist', help: '按这个艺人搜（缺省用曲目艺人；给空串 = 不限艺人）');
+
+Map<String, Object?> _lyricsKeywords(CtlCommandContext c) => <String, Object?>{
+  MusicLyricsOps.title.name: ?c.option('title'),
+  // 空串有意义（不限艺人），不经 option() 把空白折成「没给」。
+  MusicLyricsOps.artist.name: ?(c.args['artist'] as String?)?.trim(),
+};
+
+CtlOpCall _callLyricsSearch(CtlCommandContext c) => CtlOpCall(
+  pathArgs: <String, String>{
+    MusicLyricsOps.uid.name: c.positional(0, 'trackUid'),
+  },
+  args: _lyricsKeywords(c),
+);
+
+CtlOpCall _callLyricsApply(CtlCommandContext c) => CtlOpCall(
+  recordUndo: true,
+  pathArgs: <String, String>{
+    MusicLyricsOps.uid.name: c.positional(0, 'trackUid'),
+  },
+  args: <String, Object?>{
+    MusicLyricsOps.candidate.name: c.positional(1, '候选 id'),
+    ..._lyricsKeywords(c),
+  },
 );
 
 final RegExp _mbid = RegExp(
@@ -714,6 +762,31 @@ String _renderPlaylist(Object? data) {
 
 String _renderPlaylistDeleted(Object? data) =>
     data is Map ? '已删除歌单：${data['name']}' : renderCtlJson(data);
+
+String _lyricsCandidate(Map<Object?, Object?> c) {
+  final Object? preview = c['preview'];
+  return <String>[
+    '${c['label']} · ${c['source']} · ${c['format']} · ${c['timing']} · '
+        '${c['lines']} 行${c['script'] == null ? '' : ' · ${c['script']}'}',
+    if (preview is List)
+      for (final Object? line in preview) '    $line',
+  ].join('\n');
+}
+
+String _renderLyricsCandidates(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? found = data['candidates'];
+  if (found is! List || found.isEmpty) return '没有找到歌词';
+  return <String>[
+    for (final Object? c in found)
+      if (c is Map) '${c['id']}\n  ${_lyricsCandidate(c)}',
+  ].join('\n');
+}
+
+String _renderLyricsApplied(Object? data) => switch (data) {
+  {'applied': final Map<Object?, Object?> c} => '已选用：${_lyricsCandidate(c)}',
+  _ => renderCtlJson(data),
+};
 
 /// 整库识别任务 → 一句话。
 String renderMusicScrapeJob(Object? data) {
