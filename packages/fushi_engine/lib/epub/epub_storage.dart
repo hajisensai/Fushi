@@ -6,7 +6,10 @@ import 'package:fushi_core/fushi_core.dart'
         WriteResidueKind,
         deleteIncompleteCopy,
         deleteWriteResidue,
-        deleteWriteResidueSync;
+        deleteWriteResidueSync,
+        flushFileToDisk,
+        syncDirectoriesToDisk;
+import 'package:fushi_core/storage/directory_move.dart' show copyTreeToDisk;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -173,9 +176,9 @@ class EpubStorage {
   ///
   /// 递归删除走异步 IO：残留可能是几百页漫画的整份暂存（几个 GB），同步删会把调用方
   /// 所在的 isolate（app 里是 UI）卡到删完。「判定 → 改名」每一步仍是同步的、紧跟在
-  /// 现查的磁盘状态之后；[moveDirIntoPlace] 也是同步的，所以清扫看不到本进程「改名
-  /// 到一半」的 bak，只可能看到它整步做完之前或之后的样子。同一进程里的多次清扫
-  /// 排队跑，不会两趟同时删同一个目录。
+  /// 现查的磁盘状态之后；[moveDirIntoPlace] 改名落位也没有 `await`，拷贝落位的目标登记在
+  /// [_placing] 里，清扫跳过它和它的 bak。同一进程里的多次清扫排队跑，不会两趟同时删
+  /// 同一个目录。
   static Future<List<String>> sweepImportResidue({
     required String booksRoot,
     required Iterable<String> liveExtractDirs,
@@ -242,6 +245,7 @@ class EpubStorage {
       ) => b.stamp.compareTo(a.stamp),
     );
     for (final ({String path, String target, int stamp}) bak in baks) {
+      if (isPlacementInProgress(bak.path)) continue;
       final Directory target = Directory(bak.target);
       if (target.existsSync() && isIncomplete(bak.target)) {
         final bool cleared = await act(
@@ -285,6 +289,7 @@ class EpubStorage {
     for (final FileSystemEntity entity in root.listSync(followLinks: false)) {
       if (entity is! Directory) continue;
       if (isLive(entity.path) || !isIncomplete(entity.path)) continue;
+      if (isPlacementInProgress(entity.path)) continue;
       await act(
         'deleteIncomplete',
         entity.path,
@@ -293,6 +298,21 @@ class EpubStorage {
       );
     }
     return actions;
+  }
+
+  /// 本进程此刻正在往里落位的目标目录（规范化路径）。
+  static final Set<String> _placing = <String>{};
+
+  /// [dir] 是不是本进程正在落位的目标、或它刚让位的 bak：拷贝落位要等盘，中间的样子不是
+  /// 残留，也不是孤儿书。
+  static bool isPlacementInProgress(String dir) {
+    if (_placing.isEmpty) return false;
+    final RegExpMatch? bak = _bakDirName.firstMatch(p.basename(dir));
+    return _placing.contains(p.canonicalize(dir)) ||
+        (bak != null &&
+            _placing.contains(
+              p.canonicalize(p.join(p.dirname(dir), bak.group(1)!)),
+            ));
   }
 
   /// 新书落位：[moveDirIntoPlace] 加上「目标目录归谁」的判断。调用方须持
@@ -337,6 +357,10 @@ class EpubStorage {
   /// [liveExtractDirs] 必须是**持有 [withBookPlacementLock] 之后**重取的快照，否则
   /// 「无主」的判断可能已经过期（BUG-4837）。
   ///
+  /// The decision and the rename run without an `await` in between; only the
+  /// copy fallback yields, with the target registered in [_placing] so that a
+  /// concurrent sweep leaves it alone.
+  ///
   /// TODO-1286: every staging -> destination move goes through [_moveDirInto],
   /// which falls back to a recursive copy+delete when the platform rejects
   /// `rename(2)`. Android's app-storage layer (fuse/sdcardfs and custom data
@@ -346,15 +370,17 @@ class EpubStorage {
   /// remote-book download, so the audiobook never downloads and the shelf/sync
   /// marker never updates. Copy+delete is the portable move primitive and
   /// cannot fail with ENOTEMPTY/ENOTDIR/EXDEV the way rename can.
-  static String moveDirIntoPlace({
+  static Future<String> moveDirIntoPlace({
     required Directory srcDir,
     required String targetDir,
     required Iterable<String> liveExtractDirs,
     bool forceCopyFallback = false,
-  }) {
+    @visibleForTesting
+    Future<void> Function(String path) flushFile = flushFileToDisk,
+  }) async {
     final Directory target = Directory(targetDir);
     if (!target.existsSync()) {
-      _moveDirInto(srcDir, targetDir, forceCopy: forceCopyFallback);
+      await _moveDirInto(srcDir, targetDir, forceCopyFallback, flushFile);
       return targetDir;
     }
 
@@ -366,7 +392,7 @@ class EpubStorage {
       for (int i = 2; ; i++) {
         final String alt = '$targetDir~$i';
         if (!Directory(alt).existsSync()) {
-          _moveDirInto(srcDir, alt, forceCopy: forceCopyFallback);
+          await _moveDirInto(srcDir, alt, forceCopyFallback, flushFile);
           return alt;
         }
       }
@@ -375,8 +401,30 @@ class EpubStorage {
     final String bak =
         '$targetDir.bak-${DateTime.now().millisecondsSinceEpoch}';
     target.renameSync(bak);
+    // 从旧树让位到它被还原 / 删掉，整段都算「正在落位」。
+    _placing.add(canonicalTarget);
     try {
-      _moveDirInto(srcDir, targetDir, forceCopy: forceCopyFallback);
+      return await _replaceDir(
+        srcDir,
+        targetDir,
+        bak,
+        forceCopyFallback,
+        flushFile,
+      );
+    } finally {
+      _placing.remove(canonicalTarget);
+    }
+  }
+
+  static Future<String> _replaceDir(
+    Directory srcDir,
+    String targetDir,
+    String bak,
+    bool forceCopy,
+    Future<void> Function(String path) flushFile,
+  ) async {
+    try {
+      await _moveDirInto(srcDir, targetDir, forceCopy, flushFile);
     } catch (_) {
       // [_moveDirInto] cleans up any partial destination on failure, so the
       // target path is clean here and the .bak restore lands on empty ground.
@@ -404,16 +452,21 @@ class EpubStorage {
   ///
   /// The copy runs under [kIncompleteMarkerFileName], so a process killed
   /// mid-copy leaves a destination that [sweepImportResidue] can tell apart
-  /// from a finished one.
+  /// from a finished one. Each step reaches the disk before the next one relies
+  /// on it (BUG-6404): the marker before any content, the content before the
+  /// marker goes away, the marker's removal before the source is deleted.
+  /// A power cut therefore never leaves half a book that looks whole, nor a
+  /// whole book marked as half with its source gone.
   ///
   /// [forceCopy] is a test seam: when true the rename attempt is skipped and
   /// the copy+delete branch is exercised deterministically (real `rename(2)`
   /// failures are not portably reproducible in unit tests).
-  static void _moveDirInto(
+  static Future<void> _moveDirInto(
     Directory src,
-    String dest, {
-    bool forceCopy = false,
-  }) {
+    String dest,
+    bool forceCopy,
+    Future<void> Function(String path) flushFile,
+  ) async {
     if (!forceCopy) {
       try {
         src.renameSync(dest);
@@ -429,36 +482,40 @@ class EpubStorage {
       }
     }
     final Directory destDir = Directory(dest);
+    final String canonical = p.canonicalize(dest);
+    final bool registered = _placing.add(canonical);
     try {
+      // 建目录与标记之前没有 await：别的落位 / 清扫看不到一个没标记的空目录。
       destDir.createSync(recursive: true);
       final File marker = File(p.join(dest, kIncompleteMarkerFileName));
-      marker.writeAsStringSync('');
-      _copyDirSync(src, destDir);
+      marker.writeAsStringSync('', flush: true);
+      await syncDirectoriesToDisk(<String>[destDir.parent.path, dest]);
+      // Staged book trees hold only regular files and directories; any other
+      // entity type (e.g. a symlink) is skipped rather than followed.
+      await copyTreeToDisk(src, destDir, flushFile: flushFile);
       marker.deleteSync();
-      deleteWriteResidueSync(src, WriteResidueKind.staging);
+      await syncDirectoriesToDisk(<String>[dest]);
     } catch (_) {
       // Remove the partially-copied destination so callers see a clean path.
       try {
-        deleteWriteResidueSync(destDir, WriteResidueKind.incompleteCopy);
+        await deleteIncompleteCopy(
+          destDir,
+          markerName: kIncompleteMarkerFileName,
+        );
       } catch (cleanupError, stack) {
         engineLog.log('EpubImporter.moveDirCleanup', cleanupError, stack);
       }
       rethrow;
+    } finally {
+      if (registered) _placing.remove(canonical);
     }
-  }
-
-  /// Recursively copy the contents of [src] into [dest] (created if missing).
-  /// Staged book trees hold only regular files and directories; any other
-  /// entity type (e.g. a symlink) is skipped rather than followed.
-  static void _copyDirSync(Directory src, Directory dest) {
-    dest.createSync(recursive: true);
-    for (final FileSystemEntity entity in src.listSync(followLinks: false)) {
-      final String destPath = p.join(dest.path, p.basename(entity.path));
-      if (entity is Directory) {
-        _copyDirSync(entity, Directory(destPath));
-      } else if (entity is File) {
-        entity.copySync(destPath);
-      }
+    try {
+      deleteWriteResidueSync(src, WriteResidueKind.staging);
+    } catch (e, stack) {
+      // The book is complete at [dest]; a leftover (possibly half-deleted)
+      // staging dir is inert and swept later. Undoing the move here would
+      // delete the only whole copy.
+      engineLog.log('EpubImporter.moveDirDeleteSource', e, stack);
     }
   }
 

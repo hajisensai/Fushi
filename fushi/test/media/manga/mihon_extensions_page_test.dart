@@ -412,9 +412,10 @@ void main() {
     expect(find.text(t.dialog_delete), findsOneWidget);
     expect(manager.stores, hasLength(1));
 
-    // 取消 → 什么都不发生。
-    await tester.tap(find.text(t.dialog_cancel));
+    // 确认开在按钮旁，点外面就是取消 → 什么都不发生。
+    await tester.tapAt(const Offset(2, 2));
     await tester.pumpAndSettle();
+    expect(find.text(t.dialog_delete), findsNothing);
     expect(manager.stores, hasLength(1));
     expect(find.text('Fixture repository'), findsWidgets);
 

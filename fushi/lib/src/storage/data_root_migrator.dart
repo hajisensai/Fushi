@@ -4,7 +4,13 @@ import 'dart:io';
 import 'package:fushi/src/restricted/downloads_feature.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show DatabaseSwapLease, databaseOpenLockPath, kDatabaseOpenLockFileName;
+    show
+        DatabaseSwapLease,
+        FileFlushBatch,
+        databaseOpenLockPath,
+        flushFileToDisk,
+        kDatabaseOpenLockFileName,
+        syncDirectoriesToDisk;
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
@@ -27,6 +33,8 @@ import 'package:fushi/src/sync/backup_path_rebase.dart' show rebasePath;
 ///    回调传入；引擎只负责「确保关闭已发生」并执行文件系统 + DB 文件级改写。
 ///  - **失败回滚铁律**：迁移前**绝不删**旧目录；新根校验通过 + 提交新位置成功，才删旧
 ///    根。任一步失败 → 保留旧根、清理新根半成品、抛错、**不写 data_root**（断电/跨盘安全）。
+///  - **落盘先于提交**（BUG-6404）：复制只把内容写进系统缓存；提交新位置之前，本次复制的
+///    每个文件都已按批刷到盘上，刷不成按复制失败回滚。
 ///  - **回滚只动账本上的东西**（BUG-2071 / BUG-2072）：每搬一项先记一条 [_MoveUnit]，回滚
 ///    按它把改名走的搬回、把复制出来的删掉；账本之外的内容一概不碰，没有「整棵新子树递归
 ///    删掉」这种兜底。复制的账本细到每个文件，别的程序放进来的东西不会跟着删。搬不回来的
@@ -333,6 +341,9 @@ enum DataRootMigrationStep {
   /// 搬移：一个文件写到目标之后、校验之前（目标上已有半成品）。
   moveCopy,
 
+  /// 搬移：把一个复制好的目标文件落盘之前（参数是**目标**路径）。
+  moveFlush,
+
   /// 搬移：删掉占着目标位置的一个空目录之前。
   clearEmptyDirectory,
 
@@ -347,6 +358,9 @@ enum DataRootMigrationStep {
 
   /// 回滚：一个文件写回旧根之后、校验之前。
   restoreCopy,
+
+  /// 回滚：把一个写回旧根的文件落盘之前（参数是旧根里的路径）。
+  restoreFlush,
 
   /// 回滚：删掉一个复制出来的文件 / 链接之前。
   discardCopy,
@@ -583,6 +597,9 @@ class DataRootMigrator {
       moves,
       _CopyProgress(req.onProgress),
       journal: journal,
+      flushes: FileFlushBatch(
+        flush: (String path) => _flush(DataRootMigrationStep.moveFlush, path),
+      ),
     );
     try {
       for (final _MovePlan m in moves) {
@@ -590,6 +607,8 @@ class DataRootMigrator {
       }
       await _collectMovedLinks(session);
       await _createPendingLinks(session);
+      // 提交之后就会删源：此前复制的每个文件内容必须已经落盘（BUG-6404）。
+      await session.flushes.drain();
     } on _SimulatedPowerLoss {
       await journal?.close();
       rethrow;
@@ -630,6 +649,17 @@ class DataRootMigrator {
     } catch (e, st) {
       await _rollbackAndThrow(moves, '改写下载续传文件里的路径失败', e, st, journal: journal);
     }
+
+    // 文件内容在 ② 末尾、改写过的 resume 在 ③ 里各自落盘了；提交前再补目录项。
+    await syncDirectoriesToDisk(<String>{
+      for (final _MovePlan plan in moves) ...<String>[
+        plan.dst.parent.path,
+        for (final _MoveUnit unit in plan.units) ...<String>[
+          p.dirname(unit.dst),
+          for (final _CopiedEntry entry in unit.copied) p.dirname(entry.path),
+        ],
+      ],
+    });
 
     // ④ 全成功：先提交新位置（自定义根写 data_root / 默认位置清它并锚 nested 布局）；只有
     // 提交成功后才删除旧根。若提交失败，把目录搬回旧位置、fast-resume 改回旧根。提交成功后
@@ -1075,17 +1105,17 @@ class DataRootMigrator {
       // BUG-1869：顶层单文件也是一个进度单元——先计入分母再复制，否则分子会越过分母
       //（support 根顶层的 fushi.db / -wal / -shm 各多算一次 → 「623 / 620」）。
       session.progress.addToTotal(1);
-      session.progress.fileCopied(
-        await _copyFileVerified(
-          entity,
-          File(target),
-          p.basename(target),
-          ledger: unit.copied,
-          journal: session.journal,
-          planIndex: plan.journalIndex,
-          unitIndex: unitIndex,
-        ),
+      final int bytes = await _copyFileVerified(
+        entity,
+        File(target),
+        p.basename(target),
+        ledger: unit.copied,
+        journal: session.journal,
+        planIndex: plan.journalIndex,
+        unitIndex: unitIndex,
       );
+      await session.flushes.add(target, bytes);
+      session.progress.fileCopied(bytes);
     }
   }
 
@@ -1485,9 +1515,11 @@ class DataRootMigrator {
     final _CopySession session = _CopySession(
       const <_MovePlan>[],
       _CopyProgress(onProgress),
+      flushes: FileFlushBatch(),
     );
     await _copyTreeVerified(src, dst, session, <_CopiedEntry>[]);
     await _createPendingLinks(session);
+    await session.flushes.drain();
   }
 
   Future<void> _copyTreeVerified(
@@ -1576,6 +1608,7 @@ class DataRootMigrator {
           planIndex: planIndex,
           unitIndex: unitIndex,
         );
+        await session.flushes.add(target, bytes);
         session.progress.fileCopied(bytes);
       }
     }
@@ -1730,6 +1763,11 @@ class DataRootMigrator {
       );
     }
     return srcLen;
+  }
+
+  Future<void> _flush(DataRootMigrationStep step, String path) async {
+    testHooks.onStep?.call(step, path);
+    await flushFileToDisk(path);
   }
 
   /// 三个失败出口（搬移 / 续传改写 / 提交）共用：回滚，再按回滚的真实结果抛错。全部搬回、
@@ -2026,6 +2064,7 @@ class DataRootMigrator {
           from,
           step: DataRootMigrationStep.restoreCopy,
         );
+        await _flush(DataRootMigrationStep.restoreFlush, back);
       } on DataRootNameCollisionException {
         rethrow; // 刚被别人占上的位置，不是自己写的半份。
       } catch (_) {
@@ -2399,10 +2438,18 @@ class _PendingLink {
 
 /// 一次迁移里所有复制共用的状态。
 class _CopySession {
-  _CopySession(this.plans, this.progress, {this.journal});
+  _CopySession(
+    this.plans,
+    this.progress, {
+    required this.flushes,
+    this.journal,
+  });
   final List<_MovePlan> plans;
   final _CopyProgress progress;
   final _MoveJournalWriter? journal;
+
+  /// 复制好、还没落盘的目标文件；提交前必须刷空。
+  final FileFlushBatch flushes;
   final List<_PendingLink> pendingLinks = <_PendingLink>[];
   bool linksChecked = false;
 

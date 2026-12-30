@@ -98,6 +98,9 @@ abstract interface class FushiMenuItemData {
   /// 调用方给的前景色；给了就是破坏性 / 警示项（Apple 下统一画 destructive 红）。
   Color? get color;
   bool get selected;
+
+  /// 标题下面的第二行说明（例如不可用的原因）；没有为 null。
+  String? get detail;
 }
 
 /// 菜单项「可勾选」的标记（[MenuItemButton.leadingIcon]）：Apple 菜单据
@@ -552,6 +555,11 @@ Widget _popupItem<T>(
     final FushiMenuItemData data = item as FushiMenuItemData;
     if (data.icon != null) content.leading.add(FushiIcon(data.icon));
     content.texts.add(data.label);
+    if (data.detail case final String detail) {
+      content
+        ..texts.add(detail)
+        ..stacked = true;
+    }
     destructive = data.color != null;
   } else {
     content.read(item.child);

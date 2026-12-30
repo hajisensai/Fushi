@@ -108,14 +108,14 @@ typedef _SentenceVoice = ({
 });
 
 /// 一份声音在这次制作里的并发与每句间隔。任务的限流参数（「同时请求数」「每句间隔」）
-/// 只作用于在线引擎；本机 / 系统声音照声音预设自己的并发、不加间隔。
+/// 只作用于在线声音；本机 / 系统声音照声音预设自己的并发、不加间隔。
 ({int concurrency, Duration gap}) ttsRenderVoicePacing(
   TtsRenderJob job,
   TtsProviderDescriptor descriptor,
   TtsVoicePreset preset,
 ) {
   final int base = ttsEffectiveConcurrency(descriptor, preset);
-  if (descriptor.category != TtsProviderCategory.online) {
+  if (!descriptor.isOnline(preset)) {
     return (concurrency: base, gap: Duration.zero);
   }
   return (

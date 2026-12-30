@@ -7,6 +7,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/interconnect_host_update_tile.dart';
 import 'package:fushi/src/sync/interconnect_link_pairing.dart';
+import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
+    show setInterconnectP2pResolver;
 import 'package:fushi/src/sync/interconnect_settings_cli.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -526,6 +528,54 @@ void main() {
       );
       expect(failed.ok, isFalse);
       expect(failed.reason, isNotNull);
+    });
+
+    test('testInterconnectClientUrl：p2p:// 先换成本地转发口再测，换不出来报隧道建不起来', () async {
+      final String p2pUrl = 'p2p://${'a' * 64}';
+      final FushiClientUrl row = FushiClientUrl(url: p2pUrl, token: 'tok-p');
+      final List<String> dialed = <String>[];
+      Future<void> probe({
+        required String url,
+        required String token,
+        String? fingerprint,
+      }) async => dialed.add(url);
+      addTearDown(() => setInterconnectP2pResolver(null));
+
+      setInterconnectP2pResolver(
+        (FushiClientUrl c) async => c.copyWith(url: 'http://127.0.0.1:4567'),
+      );
+      final InterconnectUrlTestResult ok = await testInterconnectClientUrl(
+        row,
+        probe: probe,
+      );
+      expect(ok.reason, isNull);
+      expect(ok.ok, isTrue);
+      expect(dialed, <String>['http://127.0.0.1:4567']);
+
+      setInterconnectP2pResolver((FushiClientUrl c) async => null);
+      final InterconnectUrlTestResult none = await testInterconnectClientUrl(
+        row,
+        probe: probe,
+      );
+      expect(none.ok, isFalse);
+      expect(none.reason, t.interconnect_netcheck_failure_tunnel);
+      expect(dialed, hasLength(1), reason: '没有隧道就没有可拨的地址');
+    });
+
+    test('editInterconnectClientUrl：p2p:// 行改成直连地址 = 换了端点，不抛', () {
+      final FushiClientUrl edited = editInterconnectClientUrl(
+        <FushiClientUrl>[
+          FushiClientUrl(
+            url: 'p2p://${'a' * 64}?tls=1',
+            token: 'tok-p',
+            fingerprintSha256: 'FP',
+          ),
+        ],
+        'p2p://${'a' * 64}?tls=1',
+        'https://b:1',
+      ).single;
+      expect(edited.url, 'https://b:1');
+      expect(edited.fingerprintSha256, isNull);
     });
 
     test('moveInterconnectUrlTo 按最终下标', () {

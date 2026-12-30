@@ -292,11 +292,19 @@ class AdminLibraryContents {
         'source': origin.source.name,
       }, status: 409);
     }
+    // 能删的都不属于现有库根：同一本还在现有库根里的照常重新入库（确认框与 `ctl` 帮助写明），
+    // 不记「用户移除过」。
     switch (kind) {
       case LibraryContentKind.book:
-        await ctx.host.libraryService.deleteBook(id);
+        await ctx.host.libraryService.books.deleteBook(
+          id,
+          dismissFromSources: false,
+        );
       case LibraryContentKind.video:
-        await ctx.host.libraryService.videos.deleteVideo(id);
+        await ctx.host.libraryService.videos.deleteVideo(
+          id,
+          dismissFromSources: false,
+        );
     }
     return const CtlReply(204);
   }

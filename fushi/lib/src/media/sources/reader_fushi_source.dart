@@ -1231,6 +1231,17 @@ class ReaderFushiSource extends ReaderMediaSource {
           ? sanitizeTtuFilename(bookRow.title)
           : null;
 
+      // 扫描来源时不再加回来的范围。「保留已下载章节」是为了以后重新入库，撤销导入
+      // （[ifUnread]）是当它没导过，都不算「不要再加回来」。原始音频一起删掉时，有声书来源里
+      // 的那一本随文件没了，不留标记（同视频）；书 / 漫画的原件不会被删，照记。
+      final Set<String> dismissedKinds = keepFiles || ifUnread
+          ? const <String>{}
+          : deleteLocalFiles
+          ? kBookRowSourceMediaTypes.difference(<String>{
+              SourceLibraryKind.audiobook.dbValue,
+            })
+          : kBookRowSourceMediaTypes;
+
       // TODO-1195 part B: a user shelf delete records a tombstone so a later
       // backup MERGE import never resurrects this book from an old backup.
       // 保留下载时，最终侧车与删行必须是同一事务。刷新先完成就读最新行；
@@ -1247,7 +1258,11 @@ class ReaderFushiSource extends ReaderMediaSource {
           );
         }
 
-        return db.deleteEpubBook(bookKey, tombstone: true);
+        return db.deleteEpubBook(
+          bookKey,
+          tombstone: true,
+          dismissSourceKinds: dismissedKinds,
+        );
       }
 
       Future<int> removeBook() => keepFiles
@@ -1935,7 +1950,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   }
 
   /// [module] 里制卡被收下后查词弹窗怎么处理（拍板台 8ldy3d8XFA，取代用户建议
-  /// q16Apecgbg 的全局开关）。接线在 `closePopupAfterAcceptedMine`，两条弹窗车道
+  /// q16Apecgbg 的全局开关）。接线在 `DictionaryPopupLayer.mineSettlement`（全部制卡出口），两条弹窗车道
   /// （阅读器 base_source_page / DictionaryPageMixin）都按宿主的 `lookupHostModule` 取。
   ///
   /// 旧开关 `close_popup_after_mining`（键冻结）只读不写：没选过的模块从它推默认，

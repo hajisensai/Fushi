@@ -17,6 +17,7 @@ import 'package:fushi_audio/fushi_audio_core.dart'
     show FavoriteSentenceRepository, kFavoriteSentenceSourceManga;
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256FileSync;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/storage/directory_move.dart' show copyTreeToDisk;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/manga/manga_page_identity.dart';
@@ -211,11 +212,11 @@ final class MangaVolumeCarry {
 ///
 /// 只读 [oldDir]。全是同步磁盘 IO（逐页比字节）：生产经
 /// [carryMangaVolumeStateInBackground]。
-MangaVolumeCarry carryMangaVolumeState({
+Future<MangaVolumeCarry> carryMangaVolumeState({
   required String oldDir,
   required String stagedDir,
   Map<String, MangaArchivedPage> archived = const <String, MangaArchivedPage>{},
-}) {
+}) async {
   final File stagedJson = File(
     p.join(stagedDir, MangaStorage.kMangaJsonFileName),
   );
@@ -308,7 +309,7 @@ MangaVolumeCarry carryMangaVolumeState({
     jsonEncode(mangaPayloadToJson(merged)),
     flush: true,
   );
-  _carryAttachments(oldDir: oldDir, stagedDir: stagedDir);
+  await _carryAttachments(oldDir: oldDir, stagedDir: stagedDir);
   return MangaVolumeCarry(
     pages: MangaPageRelocation(
       newIndexOfOld: newOfOld,
@@ -668,32 +669,36 @@ void _keepModifiedTime({required File from, required File to}) {
 
 /// 书目录里页图与 `manga.json` 之外的东西。整卷 OCR 产物（`manga_ocr_out/manga.json`）
 /// 不带：它是旧页表的一份快照，成果已经并进新的 `manga.json`。
-void _carryAttachments({required String oldDir, required String stagedDir}) {
+///
+/// 返回之后带过去的内容都已落盘：换目录成功后旧目录整个删掉，那是这些文件唯一的原件
+/// （BUG-6404）。
+Future<void> _carryAttachments({
+  required String oldDir,
+  required String stagedDir,
+}) async {
   final Directory root = Directory(oldDir);
   if (!root.existsSync()) return;
+  final String wholeVolumeResult = p.join(
+    oldDir,
+    kMangaOcrOutDirName,
+    kMangaOcrOutputFileName,
+  );
   for (final FileSystemEntity entity in root.listSync(followLinks: false)) {
     final String name = p.basename(entity.path);
     if (name == MangaStorage.kImagesDirName ||
         name == MangaStorage.kMangaJsonFileName) {
       continue;
     }
-    _copyTree(
-      entity,
-      p.join(stagedDir, name),
-      skip: p.join(oldDir, kMangaOcrOutDirName, kMangaOcrOutputFileName),
-    );
-  }
-}
-
-void _copyTree(FileSystemEntity from, String to, {required String skip}) {
-  if (p.equals(from.path, skip)) return;
-  if (from is File) {
-    Directory(p.dirname(to)).createSync(recursive: true);
-    from.copySync(to);
-  } else if (from is Directory) {
-    Directory(to).createSync(recursive: true);
-    for (final FileSystemEntity child in from.listSync(followLinks: false)) {
-      _copyTree(child, p.join(to, p.basename(child.path)), skip: skip);
+    final String target = p.join(stagedDir, name);
+    if (entity is File) {
+      await copyFileToDisk(entity, target);
+    } else if (entity is Directory) {
+      await copyTreeToDisk(
+        entity,
+        Directory(target),
+        skip: (String path) => p.equals(path, wholeVolumeResult),
+      );
     }
   }
+  await syncDirectoriesToDisk(<String>[stagedDir]);
 }

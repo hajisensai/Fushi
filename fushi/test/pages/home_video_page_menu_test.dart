@@ -148,11 +148,13 @@ class PausingBatchDeleteVideoBookRepository extends VideoBookRepository {
     Iterable<String> bookUids, {
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool removeFromCollections = true,
+    bool dismissFromSources = false,
   }) async {
     final List<VideoBookRow> deleted = await super.deleteVideoBooks(
       bookUids,
       scope: scope,
       removeFromCollections: removeFromCollections,
+      dismissFromSources: dismissFromSources,
     );
     deleteCalls += deleted.length;
     if (deleteCalls >= pauseAfterDeleteCount && !deletesCommitted.isCompleted) {

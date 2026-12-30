@@ -6,7 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart'
-    show systemTempRootDirectory, runIsolateWithRoots;
+    show copyFileToDisk, systemTempRootDirectory, runIsolateWithRoots;
 import 'package:fushi_engine/platform/windows_posix_rename.dart';
 import 'package:path/path.dart' as p;
 
@@ -84,8 +84,11 @@ Future<void> writeFileAtomically(
 ) => _writeAtomically(target, write);
 
 /// 把 [source] 拷成 [target]，与 [writeFileAtomically] 同一语义（跨卷搬大文件用）。
-Future<void> copyFileAtomically(File source, File target) =>
-    _writeAtomically(target, (File temporary) => source.copy(temporary.path));
+/// 换上之前内容已落盘，返回后调用方可以删 [source]。
+Future<void> copyFileAtomically(File source, File target) => _writeAtomically(
+  target,
+  (File temporary) => copyFileToDisk(source, temporary.path),
+);
 
 Future<void> _writeAtomically(
   File target,

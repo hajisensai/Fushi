@@ -2082,7 +2082,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           else
             AdaptiveSettingsRow(
               key: const ValueKey<String>('tts-studio-voice-pick'),
-              icon: (descriptor?.capabilities.online ?? false)
+              icon: (descriptor?.isOnline(preset) ?? false)
                   ? FushiIcons.cloud
                   : FushiIcons.devices,
               showIcon: true,
@@ -2118,12 +2118,10 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   }
 
   /// 本机 / 自建声音（非在线服务）的预设。
-  List<TtsVoicePreset> get _localPresets => <TtsVoicePreset>[
-    for (final TtsVoicePreset p in _presets)
-      if (_tts.productionDescriptor(p.providerId)?.category !=
-          TtsProviderCategory.online)
-        p,
-  ];
+  List<TtsVoicePreset> get _localPresets => ttsStudioLocalVoices(
+    presets: _presets,
+    check: (TtsVoicePreset p) => ttsVoiceCheck(_tts, p),
+  );
 
   /// 「改用本机声音」：只列本机声音；一个都没有就去朗读声音页添加。
   Future<void> _pickLocalPreset() async {

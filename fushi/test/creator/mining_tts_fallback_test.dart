@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/tts/providers/custom_http_tts_provider.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
@@ -978,6 +979,60 @@ void main() {
         summary(const MiningTtsFallbackVoice.system()),
         contains(t.models_tts_unavailable),
       );
+    });
+
+    test('自定义 HTTP 选了在线服务模板：选项与摘要都提示；自己填地址的不提示', () {
+      const TtsVoicePreset manual = TtsVoicePreset(
+        id: 'm',
+        providerId: CustomHttpTtsDescriptor.providerId,
+        name: 'Home',
+        params: <String, String>{
+          CustomHttpTtsDescriptor.endpointKey: 'http://192.168.1.2:9880/tts',
+          CustomHttpTtsDescriptor.bodyKey: '{"text":"{text}"}',
+        },
+      );
+      const TtsVoicePreset template = TtsVoicePreset(
+        id: 't',
+        providerId: CustomHttpTtsDescriptor.providerId,
+        name: 'MiMo',
+        params: <String, String>{
+          CustomHttpTtsDescriptor.templateKey: 'xiaomi_mimo',
+        },
+        secrets: <String, String>{CustomHttpTtsDescriptor.apiKeyKey: 'sk'},
+      );
+      const List<TtsVoicePreset> voices = <TtsVoicePreset>[template, manual];
+      TtsProviderDescriptor? custom(String _) =>
+          const CustomHttpTtsDescriptor();
+      for (final (TtsVoiceUse use, String notice) in <(TtsVoiceUse, String)>[
+        (TtsVoiceUse.word, t.models_tts_fallback_online_notice),
+        (TtsVoiceUse.sentence, t.models_tts_sentence_online_notice),
+      ]) {
+        final Map<String, FushiChoiceOption<String>> options =
+            <String, FushiChoiceOption<String>>{
+              for (final FushiChoiceOption<String> o
+                  in miningTtsFallbackChoiceOptions(
+                    use: use,
+                    presets: voices,
+                    descriptorOf: custom,
+                    systemEngineName: null,
+                  ))
+                o.value: o,
+            };
+        expect(options['preset:t']!.enabled, isTrue);
+        expect(options['preset:t']!.subtitle, contains(notice));
+        expect(options['preset:m']!.enabled, isTrue);
+        expect(options['preset:m']!.subtitle, isNot(contains(notice)));
+
+        String summary(String id) => miningTtsFallbackSummary(
+          use: use,
+          choice: MiningTtsFallbackVoice.preset(id),
+          presets: voices,
+          descriptorOf: custom,
+          systemEngineName: null,
+        );
+        expect(summary('t'), contains(notice));
+        expect(summary('m'), isNot(contains(notice)));
+      }
     });
   });
 }

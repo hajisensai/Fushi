@@ -13,6 +13,8 @@ import 'package:fushi/src/models/dictionary_install.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_core/storage/directory_move.dart'
+    show TreeLinks, copyTreeToDisk;
 import 'package:fushi_engine/storage/long_path_tree.dart';
 
 class DictionaryImportManager {
@@ -888,33 +890,6 @@ class DictionaryImportManager {
     }
   }
 
-  static void _copyDirectory(Directory source, Directory destination) {
-    destination.createSync(recursive: true);
-    for (final entity in source.listSync()) {
-      final newPath = path.join(destination.path, path.basename(entity.path));
-      if (entity is File) {
-        entity.copySync(newPath);
-      } else if (entity is Directory) {
-        _copyDirectory(entity, Directory(newPath));
-      }
-    }
-  }
-
-  static Future<void> _copyDirectoryAsync(
-    Directory source,
-    Directory destination,
-  ) async {
-    await destination.create(recursive: true);
-    await for (final entity in source.list()) {
-      final newPath = path.join(destination.path, path.basename(entity.path));
-      if (entity is File) {
-        await entity.copy(newPath);
-      } else if (entity is Directory) {
-        await _copyDirectoryAsync(entity, Directory(newPath));
-      }
-    }
-  }
-
   /// 把已导入的词典目录从暂存区 [source] 发布到最终路径 [destPath]。
   ///
   /// Windows Defender / 搜索索引器会在文件刚落盘后异步打开扫描、短暂持有句柄，
@@ -928,7 +903,11 @@ class DictionaryImportManager {
     return publishImportedDir(
       rename: () => source.rename(destPath),
       copyThenDelete: () async {
-        await _copyDirectoryAsync(source, Directory(destPath));
+        await copyTreeToDisk(
+          source,
+          Directory(destPath),
+          links: TreeLinks.follow,
+        );
         try {
           await source.delete(recursive: true);
         } catch (_) {
@@ -1084,9 +1063,10 @@ class DictionaryImportManager {
     }
     for (final Directory fontDir in fontDirs) {
       if (fontDir.existsSync()) {
-        _copyDirectory(
+        await copyTreeToDisk(
           fontDir,
           Directory(path.join(staged.path, path.basename(fontDir.path))),
+          links: TreeLinks.follow,
         );
       }
     }

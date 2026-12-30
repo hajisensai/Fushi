@@ -1031,8 +1031,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     final bool added = await showAddToCollectionDialog(
       context: context,
       database: appModel.database,
-      mediaType: MediaKind.srt,
-      entryKey: book.uid,
+      members: <CollectionMemberAddition>[
+        CollectionMemberAddition.of(MediaKind.srt, book.uid),
+      ],
       isMemberVisible: _isCollectionMemberVisible,
       // P4：用户看到的默认合集名用改名后的显示名（身份 entryKey 仍是 raw uid）。
       defaultNewName: deriveSeriesDefaultName(<String>[
@@ -1388,6 +1389,18 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         // collections_bookmark_outlined 区分开（二者语义无关，避免同图标歧义）。
         icon: Icons.playlist_add,
         label: t.combine_into_series,
+      ),
+      // 加进已有合集或新建：与「组合」并存（反馈 HWqknkaR8P）。选中了合集时含义不清（是它的
+      // 成员还是它自己），交给「组合」。
+      BatchAction(
+        key: 'reader_shelf_batch_add_to_collection',
+        enabled: localKeys.isNotEmpty && _selectedCollectionIds.isEmpty,
+        disabledReason: _selectedCollectionIds.isEmpty
+            ? null
+            : t.add_to_collection_not_for_collections,
+        onPressed: () => unawaited(_batchAddToCollection()),
+        icon: FushiIcons.collections,
+        label: t.add_to_collection,
       ),
       // AI 整理所选（spec 2026-10-20 §10.1）：只把选中的散卡与选中合集的成员交给 AI。
       if (isAiModuleEnabled(_moduleVisibility))
@@ -2094,15 +2107,37 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     await _aiOrganizeShelf(onlyEntryKeys: keys);
   }
 
-  /// 块3：批量「组合」按钮三档自适应（[classifyCombine]）。书架选择键经
-  /// shelfSelectionToEntry 解码成 (mediaType, entryKey)：
-  /// - 仅散卡 → 命名弹窗新建合集（[_combineCreateNew]）；
-  /// - 恰 1 合集 + 若干散卡 → 散卡并入该合集（[_combineAddToExisting]，不弹命名）；
-  /// - ≥2 合集（可带散卡）→ 合并成一个（[_combineMergeCollections]，默认名=成员最多合集名）。
-  Future<void> _batchCombineIntoSeries() async {
-    // 幽灵键会让 addToCollection 撞外键且无人 catch（用户只看到「点了没反应」）。
+  /// 批量「加入合集」：把选中的散卡加进一个已有合集或新建的合集（与单卡菜单同一个弹窗）。
+  /// 和「组合」不同，不必先选中目标合集。
+  Future<void> _batchAddToCollection() async {
     if (!await _pruneStaleSelection() || !mounted) return;
-    final List<int> collectionIds = _selectedCollectionIds.toList()..sort();
+    final List<ShelfEntryRef> refs = _selectedLooseRefsInOrder();
+    if (refs.isEmpty) return;
+    final ({String name, List<Widget> covers}) draft =
+        _newCollectionDraftForSelection();
+    final bool added = await showAddToCollectionDialog(
+      context: context,
+      database: appModel.database,
+      // v83：epub 落库键 = uid（[_collectionEntryKeyFor]，剪枝时已刷新换算表）。
+      members: <CollectionMemberAddition>[
+        for (final ShelfEntryRef ref in refs)
+          CollectionMemberAddition.of(
+            ref.mediaType,
+            _collectionEntryKeyFor(ref),
+          ),
+      ],
+      defaultNewName: draft.name,
+      previewCovers: draft.covers,
+      isMemberVisible: _isCollectionMemberVisible,
+    );
+    if (!added || !mounted) return;
+    _exitSelectionMode();
+    _shelfMapsFuture = _loadShelfMaps();
+    _rebuild(() {});
+  }
+
+  /// 选中的本地散卡，按显示标题自然序（「组合」与「加入合集」共用）。
+  List<ShelfEntryRef> _selectedLooseRefsInOrder() {
     // 成员序按显示标题自然序落盘（`卷1 < 卷2 < 卷10`），不用 `_selectedKeys` 的
     // 点选顺序——否则框选一套书建出来的合集内部是乱的（BUG-1436）。标题走
     // display-title 门面，与用户看到的一致。
@@ -2122,7 +2157,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       for (final SrtBook book in _visibleSrtBooks)
         '${MediaKind.srt}|${book.uid}': _srtDisplayTitle(book),
     };
-    final List<ShelfEntryRef> looseRefs = sortNewCollectionMembersNaturally(
+    return sortNewCollectionMembersNaturally(
       <ShelfEntryRef>[
         for (final String key in _selectedLocalKeys)
           if (shelfSelectionToEntry(key, ShelfSelectionSurface.books)
@@ -2132,6 +2167,18 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       titleOf: (ShelfEntryRef r) =>
           titleByRef['${r.mediaType}|${r.entryKey}'] ?? r.entryKey,
     );
+  }
+
+  /// 块3：批量「组合」按钮三档自适应（[classifyCombine]）。书架选择键经
+  /// shelfSelectionToEntry 解码成 (mediaType, entryKey)：
+  /// - 仅散卡 → 命名弹窗新建合集（[_combineCreateNew]）；
+  /// - 恰 1 合集 + 若干散卡 → 散卡并入该合集（[_combineAddToExisting]，不弹命名）；
+  /// - ≥2 合集（可带散卡）→ 合并成一个（[_combineMergeCollections]，默认名=成员最多合集名）。
+  Future<void> _batchCombineIntoSeries() async {
+    // 幽灵键会让 addToCollection 撞外键且无人 catch（用户只看到「点了没反应」）。
+    if (!await _pruneStaleSelection() || !mounted) return;
+    final List<int> collectionIds = _selectedCollectionIds.toList()..sort();
+    final List<ShelfEntryRef> looseRefs = _selectedLooseRefsInOrder();
     final CombineTier tier = classifyCombine(
       collectionCount: collectionIds.length,
       looseCount: looseRefs.length,
@@ -2148,8 +2195,8 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     }
   }
 
-  /// 档1：仅散卡 → 命名弹窗新建合集，逐条 addToCollection。
-  Future<void> _combineCreateNew(List<ShelfEntryRef> refs) async {
+  /// 用选中的散卡新建合集时，命名弹窗的默认名与封面拼图。
+  ({String name, List<Widget> covers}) _newCollectionDraftForSelection() {
     // TODO-1125 B：预填合集默认名——收集选中条目标题（epub 用 mediaIdentifier、srt 用
     // 'srt_<uid>' 与选择键同编码匹配），经 deriveSeriesDefaultName 剥卷号取公共前缀；
     // 推导为空则兜底 t.series_default_name（「新系列」）。
@@ -2176,11 +2223,18 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         if (_selectedKeys.contains('srt_${book.uid}'))
           _slotCover(_ShelfBookSlot(srt: book), _epubCoverUrisByBookKey),
     ].take(4).toList();
+    return (name: defaultName, covers: previewCovers);
+  }
+
+  /// 档1：仅散卡 → 命名弹窗新建合集，逐条 addToCollection。
+  Future<void> _combineCreateNew(List<ShelfEntryRef> refs) async {
+    final ({String name, List<Widget> covers}) draft =
+        _newCollectionDraftForSelection();
     final String? name = await showCollectionNameDialog(
       context: context,
       title: t.create_series,
-      initialName: defaultName,
-      previewCovers: previewCovers,
+      initialName: draft.name,
+      previewCovers: draft.covers,
     );
     if (name == null || !mounted) return;
     final int collectionId = await appModel.database.createMediaCollection(

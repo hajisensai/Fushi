@@ -8901,7 +8901,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ),
     );
     if (confirmed != true || !mounted) return;
-    await widget.repo.deleteVideoBookAndReclaimAssets(row.bookUid);
+    await widget.repo.deleteVideoBookAndReclaimAssets(
+      row.bookUid,
+      dismissFromSources: true,
+    );
     if (mounted) nav.pop();
   }
 
@@ -13860,6 +13863,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _portraitLookupTopReserve(screen);
 
   /// Android 普通竖屏保留可读状态栏。横屏、沉浸锁和其他移动平台保持沉浸。
+  /// 图标深浅不在这里设，由 [build] 里的 [FushiTitleBarColorScope] 按页顶颜色派生。
   bool _portraitBars = false;
 
   Future<void> _applyVideoImmersiveMode() async {
@@ -13867,7 +13871,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (!VideoDisplayClaim.owns(this)) return;
     final bool visible = _portraitBars && !_immersiveLocked.value;
     if (visible) {
-      SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     } else {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);

@@ -209,7 +209,7 @@
   "settings_reading_blur_images_hint": "เบลอภาพประกอบเป็นค่าเริ่มต้น และแสดงเมื่อแตะ",
   "settings_reading_floating_chrome_hint": "ลอยอยู่เหนือข้อความโดยไม่กินพื้นที่ แตะพื้นที่ว่างของข้อความเพื่อแสดงหรือซ่อนแถบควบคุม",
   "settings_reading_furigana_mode_hint": "มีผลเฉพาะฟุริงานะที่มากับหนังสือ: แสดงตามปกติ, แสดงเมื่อแตะ, ซ่อน หรือทำให้จาง",
-  "settings_reading_prioritize_book_styles_hint": "ฟอนต์ ขนาด และระยะบรรทัดของหนังสือเองจะมีผลเหนือการตั้งค่าตัวอักษรด้านบน",
+  "settings_reading_prioritize_book_styles_hint": "เปิด: ใช้ฟอนต์และระยะบรรทัดของหนังสือ ปิด: ใช้ฟอนต์ที่คุณเลือก และระยะบรรทัดปรับตามการตั้งค่าของคุณ ขนาดตัวอักษรที่หนังสือกำหนดไว้จะปรับตามขนาดฟอนต์ของคุณเสมอ",
   "settings_reading_reverse_bottom_bar_hint": "สลับลำดับปุ่มในแถบด้านล่างจากซ้ายไปขวา",
   "settings_reading_section_advanced": "ขั้นสูง",
   "settings_reading_section_display": "ข้อมูลแสดงผลและหน้าจอ",

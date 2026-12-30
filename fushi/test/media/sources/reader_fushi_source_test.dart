@@ -1046,7 +1046,7 @@ void main() {
       expect(end, greaterThan(start));
       final String body = src.substring(start, end);
 
-      final int rowDelete = body.indexOf('deleteEpubBook(bookKey');
+      final int rowDelete = body.indexOf(RegExp(r'deleteEpubBook\(\s*bookKey'));
       final int cleanupCatch = body.indexOf(
         "'ReaderFushiSource.deleteBook.cleanup'",
       );

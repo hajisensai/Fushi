@@ -168,9 +168,8 @@ Future<void> setKeepScreenAwake(
   bool value,
 ) async {
   settingsContext.readerSource.toggleKeepScreenAwake();
-  await setScreenWakelock(
+  MediaSessionWakelock.setAll(
     enable: settingsContext.readerSource.keepScreenAwake,
-    source: 'settings',
   );
   notifyReaderSettingsChanged(settingsContext);
 }

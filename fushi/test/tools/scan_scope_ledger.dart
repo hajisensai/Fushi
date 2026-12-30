@@ -282,6 +282,10 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
   'fushi/test/tools/dist_worker_watch_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/tools/heavy_entry_test.dart': (sites: 2, reason: _fixture),
+  'fushi/test/tools/heavy_dart_spelling_entry_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/tools/sched_batch_logs_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
@@ -359,6 +363,8 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/tool/sched/sched_remote_claims.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/cloud_handoff.dart': (sites: 3, reason: _toolRuntime),
   'fushi/tool/cloud_worker.dart': (sites: 3, reason: _toolRuntime),
+  // 会话转交队列自己的作业目录（调度器状态目录下，运行时给）。
+  'fushi/tool/sched/sched_session_queue.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
     sites: 1,
@@ -443,6 +449,10 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         'reapDeadGateRuns 列门的锁目录（<git common dir>/fushi-local-gate/locks，'
         '运行时给），找持有者已死的账本；被测时用 local_gate_lock_test 建的临时目录',
+  ),
+  'fushi/tool/worktree_seed/hook_downloads.dart': (
+    sites: 1,
+    reason: _toolRuntime,
   ),
   'fushi/tool/worktree_seed/test_kernel_seed.dart': (
     sites: 1,
@@ -555,8 +565,11 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
       '**/*.ps1',
       '**/*.py',
       '**/*.sh',
+      '**/*.md',
     },
-    reason: '仓库里任何脚本起了重活都要登记进 heavy_commands.dart（git ls-files 按扩展名跨目录匹配）',
+    reason:
+        '仓库里任何脚本起了重活都要登记进 heavy_commands.dart（git ls-files 按扩展名跨目录匹配）；'
+        '文档里不许教人绕开调度器（git grep 全部 *.md）',
   ),
   'fushi/test/tools/host_native_libs_entry_guard_test.dart': (
     globs: <String>{'**/*.mjs', '**/*.ps1', '**/*.py', '**/*.sh'},

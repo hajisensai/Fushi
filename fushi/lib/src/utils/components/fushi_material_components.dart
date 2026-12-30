@@ -5459,6 +5459,7 @@ class FushiPopupMenuItem<T> extends PopupMenuItem<T>
     this.icon,
     this.color,
     this.selected = false,
+    this.detail,
     bool enabled = true,
   }) : super(
          value: value,
@@ -5467,6 +5468,7 @@ class FushiPopupMenuItem<T> extends PopupMenuItem<T>
          padding: EdgeInsets.zero,
          child: _FushiPopupMenuItemContent(
            label: label,
+           detail: detail,
            icon: icon,
            color: color,
            selected: selected,
@@ -5481,6 +5483,8 @@ class FushiPopupMenuItem<T> extends PopupMenuItem<T>
   final Color? color;
   @override
   final bool selected;
+  @override
+  final String? detail;
 
   @override
   PopupMenuItemState<T, FushiPopupMenuItem<T>> createState() =>
@@ -5544,12 +5548,14 @@ class _FushiPopupMenuItemState<T>
 class _FushiPopupMenuItemContent extends StatelessWidget {
   const _FushiPopupMenuItemContent({
     required this.label,
+    this.detail,
     this.icon,
     this.color,
     this.selected = false,
   });
 
   final String label;
+  final String? detail;
   final IconData? icon;
   final Color? color;
   final bool selected;
@@ -5570,6 +5576,12 @@ class _FushiPopupMenuItemContent extends StatelessWidget {
       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
     );
 
+    final Text title = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: textStyle,
+    );
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 44),
       child: Row(
@@ -5585,12 +5597,24 @@ class _FushiPopupMenuItemContent extends StatelessWidget {
             const SizedBox(width: 12),
           ],
           Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textStyle,
-            ),
+            child: detail == null
+                ? title
+                : Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        title,
+                        Text(
+                          detail!,
+                          style: tt.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
           ),
           if (selected) ...<Widget>[
             const SizedBox(width: 12),
@@ -5818,6 +5842,7 @@ class _FushiLogPanelState extends State<FushiLogPanel> {
     // （`textContextMenuAnchorsInOverlay`），这里只给窗口坐标，不再自己换算一遍。
     final Offset anchor = _lastPointerDownGlobalPosition ?? Offset.zero;
     return FushiTextContextMenu(
+      fieldContext: selectableRegionState.context,
       // TODO-1380/BUG-694：锚点自持（[_lastPointerDownGlobalPosition]），不读
       // selectableRegionState.contextMenuAnchors——其 glyph 回退路径对选区端点
       // 空断言，toolbar 重建即崩。null 分支不可达（菜单必由面板内 pointer down

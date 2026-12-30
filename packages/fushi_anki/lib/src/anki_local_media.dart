@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' show Random;
 
-import 'package:fushi_core/fushi_core.dart' show ContractError;
+import 'package:fushi_core/fushi_core.dart' show ContractError, copyFileToDisk;
 
 import 'anki_models.dart';
 import 'anki_remote_media_http.dart';
@@ -212,7 +212,7 @@ Future<File> _landStagingFile(
   );
   try {
     if (copyFrom != null) {
-      await copyFrom.copy(part.path);
+      await copyFileToDisk(copyFrom, part.path);
     } else {
       await part.writeAsBytes(bytes!, flush: true);
     }

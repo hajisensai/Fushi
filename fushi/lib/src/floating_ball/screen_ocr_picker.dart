@@ -17,6 +17,7 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiFloatingPill, fushiFloatingToolbarPalette;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/fushi_status_bar_color_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -293,134 +294,139 @@ class ScreenOcrPickerPage extends StatelessWidget {
     final _OcrLineFrameStyle frame = _OcrLineFrameStyle.of(context);
     final Color lineFill = frame.fill;
     final Color lineStroke = frame.stroke;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final ScreenOcrImageLayout layout = ScreenOcrImageLayout.of(
-            box: constraints.biggest,
-            imageWidth: result.imageWidth,
-            imageHeight: result.imageHeight,
-            fit: fit,
-          );
-          return GestureDetector(
-            key: const ValueKey<String>('screen_ocr_picker_surface'),
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (TapUpDetails details) {
-              final ScreenOcrHit? hit = screenOcrHitTest(
-                lines: result.lines,
-                point: details.localPosition - layout.origin,
-                scale: layout.scale,
-              );
-              if (hit == null) {
-                Navigator.of(context).maybePop();
-                return;
-              }
-              // BUG-4707：查词文字 = 被点行 + 同一文本块后续行的续文（词折到下一行
-              // 时不在行尾截断）；制卡例句 = 块里含被点字的整句（反馈 1Mwaro8UTC）。
-              final ScreenOcrBlockLookup lookup = screenOcrBlockLookupForHit(
-                lines: result.lines,
-                hit: hit.line,
-                charIndex: hit.charIndex,
-              );
-              FloatingLyricLookupNotifier.instance.requestLookup(
-                lookup.text,
-                hit.charIndex,
-                selectionRect: hit.charRect.shift(layout.origin),
-                sentence: lookup.sentence,
-                // 反馈 Gz7z6Y6Mbr：识别用的这张图 + 所点文本块，制卡时裁成卡图。
-                cardImage: screenOcrCardImageForHit(
-                  bytes: imageBytes,
+    return FushiStatusBarColorScope(
+      background: Colors.black,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final ScreenOcrImageLayout layout = ScreenOcrImageLayout.of(
+              box: constraints.biggest,
+              imageWidth: result.imageWidth,
+              imageHeight: result.imageHeight,
+              fit: fit,
+            );
+            return GestureDetector(
+              key: const ValueKey<String>('screen_ocr_picker_surface'),
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (TapUpDetails details) {
+                final ScreenOcrHit? hit = screenOcrHitTest(
+                  lines: result.lines,
+                  point: details.localPosition - layout.origin,
+                  scale: layout.scale,
+                );
+                if (hit == null) {
+                  Navigator.of(context).maybePop();
+                  return;
+                }
+                // BUG-4707：查词文字 = 被点行 + 同一文本块后续行的续文（词折到下一行
+                // 时不在行尾截断）；制卡例句 = 块里含被点字的整句（反馈 1Mwaro8UTC）。
+                final ScreenOcrBlockLookup lookup = screenOcrBlockLookupForHit(
                   lines: result.lines,
                   hit: hit.line,
-                ),
-              );
-            },
-            child: Stack(
-              children: <Widget>[
-                Positioned.fromRect(
-                  rect: layout.imageRect(result.imageWidth, result.imageHeight),
-                  child: Image.memory(
-                    imageBytes,
-                    fit: BoxFit.fill,
-                    gaplessPlayback: true,
+                  charIndex: hit.charIndex,
+                );
+                FloatingLyricLookupNotifier.instance.requestLookup(
+                  lookup.text,
+                  hit.charIndex,
+                  selectionRect: hit.charRect.shift(layout.origin),
+                  sentence: lookup.sentence,
+                  // 反馈 Gz7z6Y6Mbr：识别用的这张图 + 所点文本块，制卡时裁成卡图。
+                  cardImage: screenOcrCardImageForHit(
+                    bytes: imageBytes,
+                    lines: result.lines,
+                    hit: hit.line,
                   ),
-                ),
-                Positioned.fill(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: 0.18),
-                  ),
-                ),
-                for (final SystemOcrTextLine line in result.lines)
+                );
+              },
+              child: Stack(
+                children: <Widget>[
                   Positioned.fromRect(
-                    rect: layout.toPage(line.rect).inflate(2),
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: lineFill,
-                          border: Border.all(color: lineStroke, width: 1.5),
-                          // 两套设计系统都给行框 4 圆角（M3E 不再是直角框）。
-                          borderRadius: const BorderRadius.all(
-                            Radius.circular(4),
+                    rect: layout.imageRect(
+                      result.imageWidth,
+                      result.imageHeight,
+                    ),
+                    child: Image.memory(
+                      imageBytes,
+                      fit: BoxFit.fill,
+                      gaplessPlayback: true,
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: Colors.black.withValues(alpha: 0.18),
+                    ),
+                  ),
+                  for (final SystemOcrTextLine line in result.lines)
+                    Positioned.fromRect(
+                      rect: layout.toPage(line.rect).inflate(2),
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: lineFill,
+                            border: Border.all(color: lineStroke, width: 1.5),
+                            // 两套设计系统都给行框 4 圆角（M3E 不再是直角框）。
+                            borderRadius: const BorderRadius.all(
+                              Radius.circular(4),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                SafeArea(
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      // 浮动胶囊弹簧上浮淡入（减弱动态效果 / 墨水屏下静止）。
-                      child: FushiStaggeredEntrance(
-                        index: 0,
-                        child: _hintPill(
-                          context,
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              FushiIconButtonControl(
-                                key: const ValueKey<String>(
-                                  'screen_ocr_picker_close',
+                  SafeArea(
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        // 浮动胶囊弹簧上浮淡入（减弱动态效果 / 墨水屏下静止）。
+                        child: FushiStaggeredEntrance(
+                          index: 0,
+                          child: _hintPill(
+                            context,
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                FushiIconButtonControl(
+                                  key: const ValueKey<String>(
+                                    'screen_ocr_picker_close',
+                                  ),
+                                  tooltip: MaterialLocalizations.of(
+                                    context,
+                                  ).closeButtonTooltip,
+                                  icon: const FushiIcon(FushiIcons.close),
+                                  onPressed: () =>
+                                      Navigator.of(context).maybePop(),
                                 ),
-                                tooltip: MaterialLocalizations.of(
-                                  context,
-                                ).closeButtonTooltip,
-                                icon: const FushiIcon(FushiIcons.close),
-                                onPressed: () =>
-                                    Navigator.of(context).maybePop(),
-                              ),
-                              Flexible(
-                                child: Text(
-                                  t.floating_ball_ocr_pick_hint,
-                                  style: context.fushiType.labelLarge.copyWith(
-                                    color: frame.hintColor,
+                                Flexible(
+                                  child: Text(
+                                    t.floating_ball_ocr_pick_hint,
+                                    style: context.fushiType.labelLarge
+                                        .copyWith(color: frame.hintColor),
                                   ),
                                 ),
-                              ),
-                              // 认错 / 漏认的字：裁出来用图片搜索认。
-                              FushiIconButtonControl(
-                                key: const ValueKey<String>(
-                                  'screen_ocr_picker_visual_search',
+                                // 认错 / 漏认的字：裁出来用图片搜索认。
+                                FushiIconButtonControl(
+                                  key: const ValueKey<String>(
+                                    'screen_ocr_picker_visual_search',
+                                  ),
+                                  tooltip: t.visual_search_action,
+                                  icon: const FushiIcon(FushiIcons.imageSearch),
+                                  onPressed: () => unawaited(
+                                    searchImageBytes(context, imageBytes),
+                                  ),
                                 ),
-                                tooltip: t.visual_search_action,
-                                icon: const FushiIcon(FushiIcons.imageSearch),
-                                onPressed: () => unawaited(
-                                  searchImageBytes(context, imageBytes),
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
-          );
-        },
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }

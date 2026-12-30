@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:convert';
-import 'dart:math' show Random, max;
+import 'dart:math' show Random, max, min;
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart';
@@ -103,6 +103,9 @@ import 'sql_functions.dart';
 import 'video_metadata_identity.dart';
 import 'sqlite_busy_timeout.dart';
 import 'music_plugin_lock.dart';
+import 'media_source_util.dart';
+import 'source_content_fingerprint.dart';
+import 'source_entry_rel.dart';
 import 'source_library_kind.dart';
 import 'state_sync.dart';
 import 'sync_stamp.dart';
@@ -148,6 +151,7 @@ part 'database_people.part.dart';
 part 'database_ai_agent.part.dart';
 part 'database_favorite_sentences.part.dart';
 part 'database_progress_only.part.dart';
+part 'database_source_dismissals.part.dart';
 part 'database_state_tables.part.dart';
 
 /// 开库被**按类型拒绝**的异常（降级、低于最低版本、主库坏了、v183 升级被拒……）的共同

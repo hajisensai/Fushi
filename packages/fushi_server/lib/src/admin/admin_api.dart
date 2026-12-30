@@ -15,6 +15,7 @@ import 'package:fushi_engine/anki_sync/anki_box_landing.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/asr/asr_host_job_runner.dart'
     show parseAsrAudioProfile;
+import 'package:fushi_engine/media/source_library/source_dismissal_ops.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
@@ -222,6 +223,13 @@ class AdminApi {
     // 词典翻阅：与 app 控制通道同一份 engine 实现（dictionary_browse_ops.dart）。
     t.engineOps(buildServerDictionaryBrowseOps(() => ctx.host.dictionaries));
     libraryContents.register(t);
+    // 库根里移除过的条目：与 app 同一份 engine 实现（source_dismissal_ops.dart）。
+    t.engineOps(
+      buildLibraryRemovedOps(
+        LibraryRemovedOpMount.server,
+        database: () => ctx.db,
+      ),
+    );
     progressOnly.register(t);
     const AdminBody none = AdminBody.none;
     const AdminBody object = AdminBody.object;

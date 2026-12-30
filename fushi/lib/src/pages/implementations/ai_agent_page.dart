@@ -10,6 +10,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:fushi/src/models/app_model.dart'
@@ -45,6 +46,7 @@ import 'package:fushi/src/pages/implementations/ai_agent_screen_text.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_sessions.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/fushi_markdown_body.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show fushiFloatingPillDecoration;
@@ -1361,7 +1363,13 @@ class _AiAgentConversationState extends State<AiAgentConversation>
       fromUser: true,
       withImage: entry.imageCount > 0,
     ),
-    AgentEntryKind.assistant => _bubble(context, entry.text, fromUser: false),
+    // 会话只在一轮回复收完后才落 assistant 条目，这里的都是完整回复。
+    AgentEntryKind.assistant => _bubble(
+      context,
+      entry.text,
+      fromUser: false,
+      footer: _copyReplyButton(entry),
+    ),
     AgentEntryKind.toolCall => _toolCard(context, entry),
     AgentEntryKind.confirm => _confirmCard(context, entry),
     AgentEntryKind.choice => _choiceCard(context, entry),
@@ -1376,6 +1384,7 @@ class _AiAgentConversationState extends State<AiAgentConversation>
     String text, {
     required bool fromUser,
     bool withImage = false,
+    Widget? footer,
   }) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
@@ -1386,42 +1395,60 @@ class _AiAgentConversationState extends State<AiAgentConversation>
         : colors.onNeutralFill;
     const Radius big = Radius.circular(22);
     const Radius tail = Radius.circular(6);
-    return FushiStaggeredEntrance(
-      index: 0,
-      child: Align(
-        alignment: fromUser
-            ? AlignmentDirectional.centerEnd
-            : AlignmentDirectional.centerStart,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: fill,
-                borderRadius: BorderRadiusDirectional.only(
-                  topStart: big,
-                  topEnd: big,
-                  bottomStart: fromUser ? big : tail,
-                  bottomEnd: fromUser ? tail : big,
-                ),
-                border: eink ? Border.all(color: scheme.onSurface) : null,
+    final Widget bubble = Align(
+      alignment: fromUser
+          ? AlignmentDirectional.centerEnd
+          : AlignmentDirectional.centerStart,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius: BorderRadiusDirectional.only(
+                topStart: big,
+                topEnd: big,
+                bottomStart: fromUser ? big : tail,
+                bottomEnd: fromUser ? tail : big,
               ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 9,
-                ),
-                child: fromUser
-                    ? _userText(context, text, foreground, withImage)
-                    : AiAgentMarkdown(text: text, color: foreground),
-              ),
+              border: eink ? Border.all(color: scheme.onSurface) : null,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: fromUser
+                  ? _userText(context, text, foreground, withImage)
+                  : AiAgentMarkdown(text: text, color: foreground),
             ),
           ),
         ),
       ),
     );
+    return FushiStaggeredEntrance(
+      index: 0,
+      child: footer == null
+          ? bubble
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[bubble, footer],
+            ),
+    );
   }
+
+  /// 回复下面的「复制回复」：复制模型给的原文（Markdown），标题、列表、换行都在。
+  Widget _copyReplyButton(AgentEntry entry) => FushiIconButton(
+    key: ValueKey<String>('ai-agent-copy-${entry.id}'),
+    icon: FushiIcons.copy,
+    size: 18,
+    tooltip: t.ai_agent_reply_copy,
+    padTouchTarget: true,
+    enabledColor: fushiNeutralSecondaryForeground(context),
+    onTap: () async {
+      await Clipboard.setData(ClipboardData(text: entry.text));
+      FushiToast.show(msg: t.ai_agent_reply_copied);
+    },
+  );
 
   Widget _userText(
     BuildContext context,
@@ -1950,7 +1977,7 @@ class _AiAgentConversationState extends State<AiAgentConversation>
   };
 }
 
-/// 模型回复的 Markdown 渲染（粗体 / 列表 / 引用 / 代码 / 链接）。可选中复制；
+/// 模型回复的 Markdown 渲染（粗体 / 列表 / 引用 / 代码 / 链接）。可跨段选中复制；
 /// 链接在外部浏览器打开。字号、行高与用户气泡一致，颜色跟随气泡前景色。
 class AiAgentMarkdown extends StatelessWidget {
   const AiAgentMarkdown({required this.text, required this.color, super.key});
@@ -1966,17 +1993,8 @@ class AiAgentMarkdown extends StatelessWidget {
       color: color,
       height: 1.35,
     );
-    return MarkdownBody(
+    return FushiMarkdownBody(
       data: text,
-      selectable: true,
-      // flutter_markdown 0.6.23 在 selectable 时会无条件解引用
-      // onSelectionChanged!，不传则选中文本即崩（TODO-966，与更新日志页同一约定）。
-      onSelectionChanged:
-          (
-            String? text,
-            TextSelection selection,
-            SelectionChangedCause? cause,
-          ) {},
       onTapLink: (String _, String? href, String _) {
         final Uri? uri = href == null ? null : Uri.tryParse(href);
         if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
