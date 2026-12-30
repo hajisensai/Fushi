@@ -248,6 +248,11 @@ void main() {
     ]);
     expect(hooks.debugAutoAdvanceCountdownSeconds, isNull);
     expect(hooks.debugLoadFailed, isFalse);
+    // 同线路无感恢复不弹居中换集加载遮罩（BUG-6881）。
+    expect(
+      find.byKey(const ValueKey<String>('video-remote-switch-overlay')),
+      findsNothing,
+    );
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

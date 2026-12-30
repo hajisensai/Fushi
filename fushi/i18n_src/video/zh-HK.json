@@ -1250,7 +1250,6 @@
   "video_stats_title": "影片內統計",
   "video_stats_video_total": "本影片累計",
   "video_stream_interrupted_failed": "播放中斷：與伺服器的連線在這裡反覆斷開",
-  "video_stream_interrupted_resumed": "連線中斷，已從斷點繼續播放",
   "video_stream_protocol_unsupported_apple": "iOS 與 macOS 暫不支持這種流協議（rtsps / rtmps / rtmpe）。",
   "video_strm_file_unreadable": "無法讀取 .strm 檔案。",
   "video_strm_target_local": "該 .strm 檔案指向本機檔案路徑，暫不支持。請直接把影片檔案放進來源庫。",

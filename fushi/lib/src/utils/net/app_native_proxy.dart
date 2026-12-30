@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi/src/utils/net/hls_relay_normalizer.dart';
 import 'package:fushi/src/utils/net/loopback_relay_slot.dart';
+import 'package:fushi/src/utils/net/native_proxy_stream_resume.dart';
 
 final LoopbackRelaySlot<AppNativeProxy> _sharedProxy =
     LoopbackRelaySlot<AppNativeProxy>(
@@ -267,13 +268,41 @@ Map<String, String> appNativeProxyEnvironment(Uri endpoint) => <String, String>{
   'no_proxy': '',
 };
 
+/// 可续传媒体流的上游活跃读停滞超时：严格短于 libmpv 的 `network-timeout`（30s），
+/// 让半开死连接在播放器排空缓冲或超时前就在中继内无感重连。
+const Duration kDefaultNativeProxyResumableReadTimeout = Duration(seconds: 15);
+
+/// 单次中继内断流续传的退避序列（共 4 次尝试，总等待 <4s，远小于 10~30s 缓存）。
+const List<Duration> kDefaultNativeProxyResumeBackoffs = <Duration>[
+  Duration.zero,
+  Duration(milliseconds: 300),
+  Duration(seconds: 1),
+  Duration(milliseconds: 2500),
+];
+
+/// 流式转发按块 flush 阈值：兼顾 UHD 高码率吞吐与背压内存上限。
+const int kDefaultNativeProxyFlushThresholdBytes = 64 * 1024;
+
 class AppNativeProxy implements LoopbackRelay {
-  AppNativeProxy._(this._server, this._secret, this._publicTargetsOnly);
+  AppNativeProxy._(
+    this._server,
+    this._secret,
+    this._publicTargetsOnly, {
+    required Duration resumableReadTimeout,
+    required List<Duration> resumeBackoffs,
+    required int flushThresholdBytes,
+  }) : _resumableReadTimeout = resumableReadTimeout,
+       _resumeBackoffs = resumeBackoffs,
+       _flushThresholdBytes = flushThresholdBytes;
 
   final HttpServer _server;
   final String _secret;
   final bool _publicTargetsOnly;
+  final Duration _resumableReadTimeout;
+  final List<Duration> _resumeBackoffs;
+  final int _flushThresholdBytes;
   final Set<Socket> _sockets = <Socket>{};
+  final RedirectOriginTable _redirectOrigins = RedirectOriginTable();
 
   /// 钉扎原点的客户端按 `(host, port, 指纹)` 缓存复用：libmpv 取流是一串 Range /
   /// seek / 缓存回填请求，每个都新建客户端就是每个都重新 TCP + TLS 握手（旧 CONNECT
@@ -303,7 +332,12 @@ class AppNativeProxy implements LoopbackRelay {
     userInfo: 'fushi:$_secret',
   );
 
-  static Future<AppNativeProxy> start({bool publicTargetsOnly = false}) async {
+  static Future<AppNativeProxy> start({
+    bool publicTargetsOnly = false,
+    Duration resumableReadTimeout = kDefaultNativeProxyResumableReadTimeout,
+    List<Duration> resumeBackoffs = kDefaultNativeProxyResumeBackoffs,
+    int flushThresholdBytes = kDefaultNativeProxyFlushThresholdBytes,
+  }) async {
     final HttpServer server = await HttpServer.bind(
       InternetAddress.loopbackIPv4,
       0,
@@ -316,6 +350,9 @@ class AppNativeProxy implements LoopbackRelay {
       server,
       secret,
       publicTargetsOnly,
+      resumableReadTimeout: resumableReadTimeout,
+      resumeBackoffs: resumeBackoffs,
+      flushThresholdBytes: flushThresholdBytes,
     );
     _nativeProxySecrets.addAll(<String>{
       secret,
@@ -348,7 +385,25 @@ class AppNativeProxy implements LoopbackRelay {
       client.close(force: true);
     }
     _originClients.clear();
+    _redirectOrigins.clear();
     await _server.close(force: true);
+  }
+
+  /// 按已归一化/升级后的上游 [upstreamUri] 取复用客户端（钉扎优先，其次明文/系统根 https）。
+  HttpClient _clientForUpstream(Uri upstreamUri) {
+    final int port = effectiveHttpPort(upstreamUri);
+    final String? pinnedFingerprint = pinnedNativeOriginFingerprint(
+      upstreamUri.host,
+      port,
+    );
+    if (pinnedFingerprint != null) {
+      return _pinnedClientFor(upstreamUri.host, port, pinnedFingerprint);
+    }
+    return _originClientFor(
+      upstreamUri.host,
+      port,
+      secure: upstreamUri.isScheme('https'),
+    );
   }
 
   /// 非钉扎原点的复用客户端（见 [_originClients]）。[secure] 决定这份客户端服务的
@@ -405,11 +460,12 @@ class AppNativeProxy implements LoopbackRelay {
       await request.response.close();
       return;
     }
+    bool headersSent = false;
     try {
       if (request.method == 'CONNECT') {
         await _connect(request);
       } else {
-        await _forward(request);
+        await _forward(request, onHeadersSent: () => headersSent = true);
       }
     } on Object catch (error) {
       // 原因只走应用日志，绝不进响应：响应体会被 native 客户端当成上游内容，
@@ -417,12 +473,43 @@ class AppNativeProxy implements LoopbackRelay {
       _report(request, error);
       // Never return proxy URLs, authentication or native request bodies in an
       // error. The caller receives an actionable transport status.
+      // 响应头已发出后再抛错（中途上游断流且续传耗尽）绝不能再去写 statusCode：
+      // 那样会抛 StateError 并跳过关连接，导致下游 socket 挂死直到 mpv network-timeout
+      // （实测 Windows libcurl 在挂死连接上永不触发重连，直接耗尽缓存停播）。
+      await _abortResponse(
+        request.response,
+        headersSent: headersSent,
+        error: error,
+      );
+    }
+  }
+
+  /// 出错收尾：头没发出给 502 并关闭；头已发出则通过 `addError` + `close` 立即中止底层
+  /// socket（对定长与 chunked 响应均有效，绝不发伪 EOF，也不会因 `detachSocket` 抛
+  /// `Headers already sent` 而挂死到 30s 超时）。
+  static Future<void> _abortResponse(
+    HttpResponse response, {
+    required bool headersSent,
+    Object? error,
+  }) async {
+    if (!headersSent) {
       try {
-        request.response.statusCode = HttpStatus.badGateway;
-        await request.response.close();
+        response.statusCode = HttpStatus.badGateway;
+        await response.close();
+        return;
       } on Object {
-        /* A detached/closed tunnel has no HTTP response left. */
+        // 头已送出或连接已不可写：转强断连接。
       }
+    }
+    try {
+      response.addError(error ?? const HttpException('Upstream relay aborted'));
+    } on Object {
+      // sink 已关闭。
+    }
+    try {
+      await response.close();
+    } on Object {
+      /* A detached/closed tunnel has no HTTP response left. */
     }
   }
 
@@ -448,7 +535,10 @@ class AppNativeProxy implements LoopbackRelay {
     );
   }
 
-  Future<void> _forward(HttpRequest request) async {
+  Future<void> _forward(
+    HttpRequest request, {
+    required void Function() onHeadersSent,
+  }) async {
     final Uri uri = request.requestedUri;
     if (!uri.isScheme('http') || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
       request.response.statusCode = HttpStatus.badRequest;
@@ -469,24 +559,102 @@ class AppNativeProxy implements LoopbackRelay {
     final Uri upstreamUri = secure
         ? uri.replace(scheme: 'https', port: uri.port)
         : uri;
-    // 三种客户端都按原点复用，请求结束不关（连接回池）；见 [_originClients]。
-    final HttpClient client = pinnedFingerprint == null
-        ? _originClientFor(uri.host, uri.port, secure: secure)
-        : _pinnedClientFor(uri.host, uri.port, pinnedFingerprint);
-    final HttpClientRequest outbound = await client.openUrl(
-      request.method,
-      upstreamUri,
-    );
-    // 重定向交给 native 自己跟：mpv 以**最终** URL 作相对 HLS 分片的解析基址，中继
-    // 替它跟了基址就错了。只把 Location 改写成中继认识的形式（下面）。
-    outbound.followRedirects = false;
-    _copyHeaders(request.headers, outbound.headers);
-    // 上游一律回未压缩正文：中继要读播放列表改写分片地址、要看分片首字节判「图片
-    // 伪装」，压缩过的都做不了（megap 之类 CDN 不问也回 Brotli，Dart 没有 br）。媒体
-    // 分片本就不可压缩，播放列表只有几 KB，放弃压缩没有代价。
-    outbound.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-    await outbound.addStream(request);
-    final HttpClientResponse response = await outbound.close();
+    final bool idempotentNoBody =
+        request.method == 'GET' || request.method == 'HEAD';
+    final Map<String, List<String>> baseHeaders = idempotentNoBody
+        ? captureReplayBaseHeaders(request.headers)
+        : const <String, List<String>>{};
+    final String? requestRange = request.headers.value(HttpHeaders.rangeHeader);
+    final RedirectOriginEntry? redirectOrigin = idempotentNoBody
+        ? _redirectOrigins.lookup(upstreamUri)
+        : null;
+
+    Uri activeTargetUri = redirectOrigin?.refreshedTargetUri ?? upstreamUri;
+    HttpClientResponse response;
+    if (idempotentNoBody) {
+      try {
+        response = await _openInitialIdempotentRequest(
+          request: request,
+          originalUpstreamUri: upstreamUri,
+          targetUri: activeTargetUri,
+          baseHeaders: baseHeaders,
+          rangeHeader: requestRange,
+        );
+      } on Object {
+        if (redirectOrigin == null) rethrow;
+        // 旧 CDN 目标连不上时（边缘节点轮换/失效），直接回源重新解析 302。
+        final ({Uri targetUri, HttpClientResponse response})? refreshed =
+            await _resolveFromRedirectOrigin(
+              method: request.method,
+              entry: redirectOrigin,
+              rangeHeader: requestRange,
+            );
+        if (refreshed == null) rethrow;
+        activeTargetUri = refreshed.targetUri;
+        response = refreshed.response;
+        _noteRefreshedRedirect(redirectOrigin, activeTargetUri);
+      }
+      // native 自己记住旧 302 直链发来新 Range 请求（如播了 30 分钟后 seek）却撞上
+      // 签名过期（401 / 403 / 404 / 410）：自动回源重取最新 302 并透传响应。
+      if (redirectOrigin != null &&
+          shouldReResolveRedirectStatus(response.statusCode)) {
+        await _discardResponse(response);
+        final ({Uri targetUri, HttpClientResponse response})? refreshed =
+            await _resolveFromRedirectOrigin(
+              method: request.method,
+              entry: redirectOrigin,
+              rangeHeader: requestRange,
+            );
+        if (refreshed != null) {
+          activeTargetUri = refreshed.targetUri;
+          response = refreshed.response;
+          _noteRefreshedRedirect(redirectOrigin, activeTargetUri);
+        } else {
+          // 回源也拿不到，重发原始请求拿到真实状态码返回。
+          response = await _openInitialIdempotentRequest(
+            request: request,
+            originalUpstreamUri: upstreamUri,
+            targetUri: upstreamUri,
+            baseHeaders: baseHeaders,
+            rangeHeader: requestRange,
+          );
+          activeTargetUri = upstreamUri;
+        }
+      }
+    } else {
+      final HttpClient client = _clientForUpstream(upstreamUri);
+      final HttpClientRequest outbound = await client.openUrl(
+        request.method,
+        upstreamUri,
+      );
+      outbound.followRedirects = false;
+      _copyHeaders(request.headers, outbound.headers);
+      outbound.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      await outbound.addStream(request);
+      response = await outbound.close();
+    }
+
+    // 记录 3xx 重定向源地址（如 Emby `/Videos/{id}/stream` -> 302 CDN 直链）：
+    // 仍把改写后的 Location 交回给 native（保住 HLS 相对路径基址），但保留源入口以便
+    // CDN 断流或签名过期时中继内无缝回源续签。
+    if (idempotentNoBody && isHttpRedirectStatus(response.statusCode)) {
+      final Uri? resolvedLocation = _resolveRedirectTarget(
+        activeTargetUri,
+        response.headers.value(HttpHeaders.locationHeader),
+      );
+      if (resolvedLocation != null &&
+          (resolvedLocation.isScheme('http') ||
+              resolvedLocation.isScheme('https')) &&
+          resolvedLocation.host.isNotEmpty &&
+          resolvedLocation.userInfo.isEmpty) {
+        _redirectOrigins.record(
+          fromUri: activeTargetUri,
+          toUri: resolvedLocation,
+          fromHeaders: baseHeaders,
+        );
+      }
+    }
+
     if (response.statusCode >= HttpStatus.badRequest) {
       _recordUpstreamFailure(
         uri.host,
@@ -499,37 +667,254 @@ class AppNativeProxy implements LoopbackRelay {
     request.response.statusCode = response.statusCode;
     _copyHeaders(response.headers, request.response.headers);
     _rewriteRedirectLocation(response.headers, request.response.headers);
-    await _relayBody(request, response);
+    final bool completedCleanly = await _relayBody(
+      request: request,
+      response: response,
+      activeTargetUri: activeTargetUri,
+      baseHeaders: baseHeaders,
+      headersOrigin: upstreamUri,
+      redirectOrigin: redirectOrigin,
+      requestRange: requestRange,
+      onHeadersSent: onHeadersSent,
+    );
+    if (!completedCleanly) {
+      // 下游已主动断开（如 mpv seek / 切集），不再调用 close()，避免未写满
+      // Content-Length 抛出伪上游异常污染日志。
+      await _abortResponse(request.response, headersSent: true);
+      return;
+    }
+    onHeadersSent();
     await request.response.close();
   }
 
-  /// 把上游正文转给 native，途中做两项 HLS 归一化（见 `hls_relay_normalizer.dart`）：
-  ///  - 播放列表：绝对 https 分片 / 变体 / `URI="…"` 改写成中继终结 TLS 的明文形式，
-  ///    分片请求才会以明文回到中继（否则 CONNECT 隧道里的字节中继看不见）；
-  ///  - 分片：图片魔数开头、后面却是 MPEG-TS / fMP4 的「伪装分片」剥掉图片前缀。
-  /// 只对整包 GET 做（200，或 `bytes=0-` 换来的完整 206）；真正的部分范围请求的
-  /// 字节偏移不能动，原样流过。
-  Future<void> _relayBody(
-    HttpRequest request,
-    HttpClientResponse response,
-  ) async {
+  /// 发送首包幂等 GET / HEAD 请求：复用池中旧连接若已被对端关闭，立刻用新连接重发一次，
+  /// 消除 keep-alive 池毒化导致的无辜 502。
+  Future<HttpClientResponse> _openInitialIdempotentRequest({
+    required HttpRequest request,
+    required Uri originalUpstreamUri,
+    required Uri targetUri,
+    required Map<String, List<String>> baseHeaders,
+    required String? rangeHeader,
+  }) async {
+    if (_publicTargetsOnly && isDirectProxyTarget(targetUri.host)) {
+      throw const HttpException('Upstream target denied by proxy policy');
+    }
+    final bool sameAsOriginal =
+        canonicalHttpUriKey(targetUri) ==
+        canonicalHttpUriKey(originalUpstreamUri);
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final HttpClient client = _clientForUpstream(targetUri);
+      try {
+        final HttpClientRequest outbound = await client.openUrl(
+          request.method,
+          targetUri,
+        );
+        // 重定向交给 native 自己跟：mpv 以**最终** URL 作相对 HLS 分片的解析基址，中继
+        // 替它跟了基址就错了。只把 Location 改写成中继认识的形式（见 _forward）。
+        outbound.followRedirects = false;
+        if (attempt > 0) outbound.persistentConnection = false;
+        if (sameAsOriginal) {
+          _copyHeaders(request.headers, outbound.headers);
+          // 上游一律回未压缩正文：中继要读播放列表改写分片地址、要看分片首字节判「图片
+          // 伪装」，压缩过的都做不了（megap 之类 CDN 不问也回 Brotli，Dart 没有 br）。媒体
+          // 分片本就不可压缩，播放列表只有几 KB，放弃压缩没有代价。
+          outbound.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        } else {
+          applyReplayHeaders(
+            baseHeaders,
+            outbound.headers,
+            fromOrigin: originalUpstreamUri,
+            toTarget: targetUri,
+            rangeHeader: rangeHeader,
+          );
+        }
+        return await outbound.close();
+      } on Object catch (error) {
+        if (attempt == 0 && isStalePooledConnectionError(error)) {
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw const HttpException('Upstream request failed');
+  }
+
+  /// 续传或回源单跳请求（幂等 GET / HEAD）。
+  Future<HttpClientResponse> _openReplayableRequest({
+    required String method,
+    required Uri targetUri,
+    required Map<String, List<String>> baseHeaders,
+    required Uri headersOrigin,
+    String? rangeHeader,
+  }) async {
+    if (_publicTargetsOnly && isDirectProxyTarget(targetUri.host)) {
+      throw const HttpException('Upstream target denied by proxy policy');
+    }
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final HttpClient client = _clientForUpstream(targetUri);
+      try {
+        final HttpClientRequest outbound = await client.openUrl(
+          method,
+          targetUri,
+        );
+        outbound.followRedirects = false;
+        if (attempt > 0) outbound.persistentConnection = false;
+        applyReplayHeaders(
+          baseHeaders,
+          outbound.headers,
+          fromOrigin: headersOrigin,
+          toTarget: targetUri,
+          rangeHeader: rangeHeader,
+        );
+        return await outbound.close();
+      } on Object catch (error) {
+        if (attempt == 0 && isStalePooledConnectionError(error)) {
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw const HttpException('Upstream replay request failed');
+  }
+
+  /// 从 302 重定向源地址（如 Emby `/Videos/{id}/stream`）重新解析最新直链，内部最多跟
+  /// 5 跳 3xx；每一跳都受 `_publicTargetsOnly` 与跨源头清洗约束。
+  Future<({Uri targetUri, HttpClientResponse response})?>
+  _resolveFromRedirectOrigin({
+    required String method,
+    required RedirectOriginEntry entry,
+    required String? rangeHeader,
+  }) async {
+    const int maxHops = 5;
+    Uri current = entry.originUri;
+    for (int hop = 0; hop <= maxHops; hop++) {
+      final HttpClientResponse response = await _openReplayableRequest(
+        method: method,
+        targetUri: current,
+        baseHeaders: entry.originHeaders,
+        headersOrigin: entry.originUri,
+        rangeHeader: rangeHeader,
+      );
+      if (!isHttpRedirectStatus(response.statusCode)) {
+        return (targetUri: current, response: response);
+      }
+      final Uri? next = _resolveRedirectTarget(
+        current,
+        response.headers.value(HttpHeaders.locationHeader),
+      );
+      await _discardResponse(response);
+      if (next == null ||
+          !(next.isScheme('http') || next.isScheme('https')) ||
+          next.host.isEmpty ||
+          next.userInfo.isNotEmpty) {
+        return null;
+      }
+      current = next;
+    }
+    return null;
+  }
+
+  void _noteRefreshedRedirect(RedirectOriginEntry entry, Uri freshTarget) {
+    if (canonicalHttpUriKey(freshTarget) ==
+        canonicalHttpUriKey(entry.originUri)) {
+      return;
+    }
+    _redirectOrigins.noteRefreshed(entry, freshTarget);
+    if (freshTarget.isScheme('https') &&
+        pinnedNativeOriginFingerprint(
+              freshTarget.host,
+              effectiveHttpPort(freshTarget),
+            ) ==
+            null) {
+      registerTlsNativeOrigin(
+        host: freshTarget.host,
+        port: effectiveHttpPort(freshTarget),
+      );
+    }
+    appNativeProxyLogSink(
+      redactAppNativeProxySecrets(
+        'native proxy: refreshed expired redirect for '
+        '${entry.originUri.replace(query: '', fragment: '')}',
+      ),
+    );
+  }
+
+  static Uri? _resolveRedirectTarget(Uri base, String? location) {
+    if (location == null || location.trim().isEmpty) return null;
+    try {
+      return base.resolve(location.trim());
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static Future<void> _discardResponse(HttpClientResponse response) async {
+    try {
+      await response.listen((_) {}).cancel();
+    } on Object {
+      // 放弃未消费响应时的传输异常无意义。
+    }
+  }
+
+  /// 把上游正文转给 native，途中做两项 HLS 归一化（见 `hls_relay_normalizer.dart`），
+  /// 并对所有可 Range 续传的普通媒体流启用中继内无缝断点续传与 302 回源续签。
+  ///
+  /// 返回 true 表示整段正文已完整交给下游（调用方可 `close()`）；返回 false 表示
+  /// 下游已中途断开（无需再 `close()`）。
+  Future<bool> _relayBody({
+    required HttpRequest request,
+    required HttpClientResponse response,
+    required Uri activeTargetUri,
+    required Map<String, List<String>> baseHeaders,
+    required Uri headersOrigin,
+    required RedirectOriginEntry? redirectOrigin,
+    required String? requestRange,
+    required void Function() onHeadersSent,
+  }) async {
     final HttpResponse out = request.response;
+    bool downstreamAlive() => out.connectionInfo != null;
+    if (request.method == 'HEAD') {
+      await _discardResponse(response);
+      return downstreamAlive();
+    }
+    final ResumableStreamSpec? resumableSpec = ResumableStreamSpec.fromResponse(
+      method: request.method,
+      requestRangeHeader: requestRange,
+      statusCode: response.statusCode,
+      contentLength: response.contentLength,
+      contentRangeHeader: response.headers.value(
+        HttpHeaders.contentRangeHeader,
+      ),
+      acceptRangesHeader: response.headers.value(
+        HttpHeaders.acceptRangesHeader,
+      ),
+      etag: response.headers.value(HttpHeaders.etagHeader),
+      lastModified: response.headers.value(HttpHeaders.lastModifiedHeader),
+    );
     // ffmpeg 的 http 首请求默认带 `Range: bytes=0-`，上游多半回 206 + 完整
     // Content-Range——语义上仍是整包，与 200 同等处理；改写 / 剥前缀后以 200 回给
-    // native（Content-Range 随之作废）。真正的部分范围请求原样流过。
+    // native（Content-Range 随之作废）。真正的部分范围请求跳过魔数探测直接进可续传泵。
     final bool wholeBody =
         request.method == 'GET' &&
-        isWholeBodyRangeRequest(
-          request.headers.value(HttpHeaders.rangeHeader),
-        ) &&
+        isWholeBodyRangeRequest(requestRange) &&
         (response.statusCode == HttpStatus.ok ||
             (response.statusCode == HttpStatus.partialContent &&
                 isCompleteContentRange(
                   response.headers.value(HttpHeaders.contentRangeHeader),
                 )));
     if (!wholeBody) {
-      await out.addStream(response);
-      return;
+      return _pumpStream(
+        out: out,
+        initialChunks: StreamIterator<List<int>>(response),
+        initialHead: null,
+        spec: resumableSpec,
+        activeTargetUri: activeTargetUri,
+        baseHeaders: baseHeaders,
+        headersOrigin: headersOrigin,
+        redirectOrigin: redirectOrigin,
+        onHeadersSent: onHeadersSent,
+        downstreamAlive: downstreamAlive,
+      );
     }
     final String? encoding = response.headers.value(
       HttpHeaders.contentEncodingHeader,
@@ -544,110 +929,116 @@ class AppNativeProxy implements LoopbackRelay {
     final StreamIterator<List<int>> chunks = StreamIterator<List<int>>(
       response,
     );
-    // native 中途断开（libmpv 每次 seek / 换集都会掐掉正在下的分片或首个
-    // `bytes=0-` 整包请求）：Dart 的 HttpResponse 对已销毁的连接 `add` / `flush`
-    // **不抛**、`done` 也不完成（实测 Windows 上循环会一直跑到上游读完），不看
-    // 它这条循环会把上游整包拉完喂给死连接。唯一可靠信号是连接销毁后
-    // `connectionInfo` 取不到对端地址回 null。`addStream` 路径由 Dart 自己取消
-    // 源订阅，只有这条手动迭代要管；检测到就停读、finally 里 cancel 迭代器让
-    // 上游连接回池 / 关闭（读完后 cancel 是 no-op）。
+    bool chunksOwnedByPump = false;
     try {
-      await _relayWholeBody(
-        request: request,
-        response: response,
-        out: out,
-        chunks: chunks,
-        gzipped: gzipped,
-        plain: plain,
-        playlistHint: playlistHint,
-        downstreamAlive: () => out.connectionInfo != null,
-      );
-    } finally {
-      await chunks.cancel();
-    }
-  }
-
-  static Future<void> _relayWholeBody({
-    required HttpRequest request,
-    required HttpClientResponse response,
-    required HttpResponse out,
-    required StreamIterator<List<int>> chunks,
-    required bool gzipped,
-    required bool plain,
-    required bool playlistHint,
-    required bool Function() downstreamAlive,
-  }) async {
-    final BytesBuilder head = BytesBuilder(copy: false);
-    // 第一段先攒够 16 字节判魔数（播放列表 / 图片 / 其它）。
-    while (head.length < 16 && await chunks.moveNext()) {
-      head.add(chunks.current);
-    }
-    Uint8List bytes = head.toBytes();
-    final bool playlist =
-        (playlistHint && (gzipped || plain)) ||
-        (plain && looksLikeHlsPlaylist(bytes));
-    if (playlist) {
-      // 播放列表整份读完再改写（一般几 KB；封顶 16 MiB，超了原样透传）。
-      const int cap = 16 * 1024 * 1024;
-      while (head.length <= cap &&
-          downstreamAlive() &&
-          await chunks.moveNext()) {
+      final BytesBuilder head = BytesBuilder(copy: false);
+      // 第一段先攒够 16 字节判魔数（播放列表 / 图片 / 其它）。
+      while (head.length < 16 && await chunks.moveNext()) {
         head.add(chunks.current);
       }
-      bytes = head.takeBytes();
-      if (bytes.length <= cap) {
-        final List<int> decoded = gzipped ? gzip.decode(bytes) : bytes;
-        if (looksLikeHlsPlaylist(decoded)) {
-          final String rewritten = rewriteHlsPlaylistUris(
-            utf8.decode(decoded, allowMalformed: true),
-            nativePlaybackUri,
-          );
-          final List<int> body = utf8.encode(rewritten);
+      Uint8List bytes = head.toBytes();
+      final bool playlist =
+          (playlistHint && (gzipped || plain)) ||
+          (plain && looksLikeHlsPlaylist(bytes));
+      if (playlist) {
+        // 播放列表整份读完再改写（一般几 KB；封顶 16 MiB，超了原样透传）。
+        const int cap = 16 * 1024 * 1024;
+        while (head.length <= cap &&
+            downstreamAlive() &&
+            await chunks.moveNext()) {
+          head.add(chunks.current);
+        }
+        bytes = head.takeBytes();
+        if (bytes.length <= cap) {
+          final List<int> decoded = gzipped ? gzip.decode(bytes) : bytes;
+          if (looksLikeHlsPlaylist(decoded)) {
+            final String rewritten = rewriteHlsPlaylistUris(
+              utf8.decode(decoded, allowMalformed: true),
+              nativePlaybackUri,
+            );
+            final List<int> body = utf8.encode(rewritten);
+            _asWholeEntity(out);
+            out.headers.removeAll(HttpHeaders.contentEncodingHeader);
+            // 正文已确认是 HLS 播放列表，就按 RFC 8216 的 mime 回给 native，不沿用上游
+            // 的 Content-Type（BUG-3079）。视频源扩展的 CDN 常把播放列表挂在非 .m3u8
+            // 路径上、回 `text/plain` / `application/octet-stream` / 图片类型；ffmpeg
+            // 的 hls_probe 遇到「扩展名与 mime 都不标准」直接拒认 HLS，libmpv 退到自己
+            // 的 demux_playlist，把每个分片当成独立的播放列表条目逐个播——每条只有一个
+            // 分片长（3～4 秒），进度条就被切成一段一段。
+            out.headers.contentType = ContentType(
+              'application',
+              'vnd.apple.mpegurl',
+            );
+            out.contentLength = body.length;
+            onHeadersSent();
+            out.add(body);
+            return downstreamAlive();
+          }
+        }
+        chunksOwnedByPump = true;
+        return await _pumpStream(
+          out: out,
+          initialChunks: chunks,
+          initialHead: bytes,
+          spec: null,
+          activeTargetUri: activeTargetUri,
+          baseHeaders: baseHeaders,
+          headersOrigin: headersOrigin,
+          redirectOrigin: redirectOrigin,
+          onHeadersSent: onHeadersSent,
+          downstreamAlive: downstreamAlive,
+        );
+      }
+      if (plain && looksLikeImagePrefix(bytes)) {
+        // 伪装分片：继续攒到探到媒体起点或封顶。
+        int? offset = disguisedMediaPayloadOffset(bytes);
+        while (offset == null &&
+            head.length < kDisguisedSegmentProbeLimit &&
+            await chunks.moveNext()) {
+          head.add(chunks.current);
+          offset = disguisedMediaPayloadOffset(head.toBytes());
+        }
+        bytes = head.takeBytes();
+        if (offset != null) {
           _asWholeEntity(out);
-          out.headers.removeAll(HttpHeaders.contentEncodingHeader);
-          // 正文已确认是 HLS 播放列表，就按 RFC 8216 的 mime 回给 native，不沿用上游
-          // 的 Content-Type（BUG-3079）。视频源扩展的 CDN 常把播放列表挂在非 .m3u8
-          // 路径上、回 `text/plain` / `application/octet-stream` / 图片类型；ffmpeg
-          // 的 hls_probe 遇到「扩展名与 mime 都不标准」直接拒认 HLS，libmpv 退到自己
-          // 的 demux_playlist，把每个分片当成独立的播放列表条目逐个播——每条只有一个
-          // 分片长（3～4 秒），进度条就被切成一段一段。
-          out.headers.contentType = ContentType(
-            'application',
-            'vnd.apple.mpegurl',
+          final int declared = response.contentLength;
+          if (declared >= offset) out.contentLength = declared - offset;
+          out.headers.contentType = bytes[offset] == 0x47
+              ? ContentType('video', 'mp2t')
+              : ContentType('video', 'mp4');
+          chunksOwnedByPump = true;
+          return await _pumpStream(
+            out: out,
+            initialChunks: chunks,
+            initialHead: Uint8List.sublistView(bytes, offset),
+            spec: null,
+            activeTargetUri: activeTargetUri,
+            baseHeaders: baseHeaders,
+            headersOrigin: headersOrigin,
+            redirectOrigin: redirectOrigin,
+            onHeadersSent: onHeadersSent,
+            downstreamAlive: downstreamAlive,
           );
-          out.contentLength = body.length;
-          out.add(body);
-          return;
         }
       }
-      out.add(bytes);
-      await _drain(chunks, out, downstreamAlive);
-      return;
-    }
-    if (plain && looksLikeImagePrefix(bytes)) {
-      // 伪装分片：继续攒到探到媒体起点或封顶。
-      int? offset = disguisedMediaPayloadOffset(bytes);
-      while (offset == null &&
-          head.length < kDisguisedSegmentProbeLimit &&
-          await chunks.moveNext()) {
-        head.add(chunks.current);
-        offset = disguisedMediaPayloadOffset(head.toBytes());
-      }
-      bytes = head.takeBytes();
-      if (offset != null) {
-        _asWholeEntity(out);
-        final int declared = response.contentLength;
-        if (declared >= offset) out.contentLength = declared - offset;
-        out.headers.contentType = bytes[offset] == 0x47
-            ? ContentType('video', 'mp2t')
-            : ContentType('video', 'mp4');
-        out.add(Uint8List.sublistView(bytes, offset));
-        await _drain(chunks, out, downstreamAlive);
-        return;
+      chunksOwnedByPump = true;
+      return await _pumpStream(
+        out: out,
+        initialChunks: chunks,
+        initialHead: bytes,
+        spec: resumableSpec,
+        activeTargetUri: activeTargetUri,
+        baseHeaders: baseHeaders,
+        headersOrigin: headersOrigin,
+        redirectOrigin: redirectOrigin,
+        onHeadersSent: onHeadersSent,
+        downstreamAlive: downstreamAlive,
+      );
+    } finally {
+      if (!chunksOwnedByPump) {
+        await chunks.cancel().catchError((_) {});
       }
     }
-    out.add(bytes);
-    await _drain(chunks, out, downstreamAlive);
   }
 
   /// 改写过的响应不再是上游那个实体的字节切片：206 → 200、去掉 Content-Range。
@@ -656,16 +1047,293 @@ class AppNativeProxy implements LoopbackRelay {
     out.headers.removeAll(HttpHeaders.contentRangeHeader);
   }
 
-  static Future<void> _drain(
-    StreamIterator<List<int>> chunks,
-    HttpResponse out,
-    bool Function() downstreamAlive,
-  ) async {
-    while (downstreamAlive() && await chunks.moveNext()) {
-      out.add(chunks.current);
-      // 逐段 flush 给 native 侧回压：不然大分片会整段堆在 Dart 端内存里。
-      await out.flush();
+  /// 统一流式转发泵：兼顾背压防爆内存、高码率 UHD 吞吐，以及可续传媒体流的上游断连 /
+  /// 提前 EOF / 活跃读停滞透明续传（含 302 过期回源续签）。
+  ///
+  /// native 中途断开（libmpv seek / 换集）时 Dart 的 HttpResponse 对已销毁连接 `add` /
+  /// `flush` 不抛、`done` 也不完成，只能凭 `connectionInfo == null` 观测；一旦检测到
+  /// 立即停读并 cancel 上游迭代器，绝不白拉整片。
+  Future<bool> _pumpStream({
+    required HttpResponse out,
+    required StreamIterator<List<int>> initialChunks,
+    required Uint8List? initialHead,
+    required ResumableStreamSpec? spec,
+    required Uri activeTargetUri,
+    required Map<String, List<String>> baseHeaders,
+    required Uri headersOrigin,
+    required RedirectOriginEntry? redirectOrigin,
+    required void Function() onHeadersSent,
+    required bool Function() downstreamAlive,
+  }) async {
+    const int maxTotalResumes = 256;
+    const int progressResetBytes = 64 * 1024;
+    StreamIterator<List<int>> chunks = initialChunks;
+    Uri currentTarget = activeTargetUri;
+    int forwardedBytes = 0;
+    int consecutiveFailures = 0;
+    int totalResumes = 0;
+    int bytesSinceLastResume = 0;
+    int unflushed = 0;
+    bool flushedAny = false;
+
+    try {
+      if (initialHead != null && initialHead.isNotEmpty) {
+        if (!downstreamAlive()) return false;
+        onHeadersSent();
+        out.add(initialHead);
+        forwardedBytes += initialHead.length;
+        await out.flush();
+        flushedAny = true;
+      }
+
+      while (true) {
+        if (!downstreamAlive()) return false;
+        if (spec != null && forwardedBytes >= spec.expectedLength) {
+          if (unflushed > 0) await out.flush();
+          return downstreamAlive();
+        }
+
+        bool hasNext;
+        Object? readError;
+        StackTrace? readStack;
+        try {
+          final Future<bool> nextFuture = chunks.moveNext();
+          hasNext = spec != null && _resumableReadTimeout > Duration.zero
+              ? await nextFuture.timeout(_resumableReadTimeout)
+              : await nextFuture;
+        } on Object catch (error, stack) {
+          hasNext = false;
+          readError = error;
+          readStack = stack;
+        }
+
+        if (!downstreamAlive()) return false;
+
+        if (hasNext) {
+          List<int> chunk = chunks.current;
+          if (chunk.isEmpty) continue;
+          if (spec != null) {
+            final int remaining = spec.remainingBytes(forwardedBytes);
+            if (remaining <= 0) {
+              if (unflushed > 0) await out.flush();
+              return downstreamAlive();
+            }
+            if (chunk.length > remaining) {
+              chunk = chunk is Uint8List
+                  ? Uint8List.sublistView(chunk, 0, remaining)
+                  : chunk.sublist(0, remaining);
+            }
+          }
+          onHeadersSent();
+          out.add(chunk);
+          forwardedBytes += chunk.length;
+          bytesSinceLastResume += chunk.length;
+          unflushed += chunk.length;
+          if (bytesSinceLastResume >= progressResetBytes) {
+            consecutiveFailures = 0;
+          }
+          if (!flushedAny ||
+              unflushed >= _flushThresholdBytes ||
+              chunk.length < 4096) {
+            await out.flush();
+            unflushed = 0;
+            flushedAny = true;
+          }
+          continue;
+        }
+
+        // 上游流正常结束且已送满承诺字节（或非定长流正常 EOF）。
+        if (readError == null &&
+            (spec == null || forwardedBytes >= spec.expectedLength)) {
+          if (unflushed > 0) await out.flush();
+          return downstreamAlive();
+        }
+
+        // 非可续传流出错：立即上抛，由 _serve 销毁下游 socket。
+        if (spec == null) {
+          Error.throwWithStackTrace(readError!, readStack!);
+        }
+
+        // 先把手里已有的字节刷给播放器，延长它的缓冲余量再重连。
+        if (unflushed > 0 && downstreamAlive()) {
+          await out.flush();
+          unflushed = 0;
+          flushedAny = true;
+        }
+        await chunks.cancel().catchError((_) {});
+
+        final ({Uri targetUri, StreamIterator<List<int>> chunks})? resumed =
+            await _resumeUpstream(
+              spec: spec,
+              forwardedBytes: forwardedBytes,
+              currentTarget: currentTarget,
+              baseHeaders: baseHeaders,
+              headersOrigin: headersOrigin,
+              redirectOrigin: redirectOrigin,
+              downstreamAlive: downstreamAlive,
+              consecutiveFailures: consecutiveFailures,
+              totalResumes: totalResumes,
+              maxTotalResumes: maxTotalResumes,
+              onAttempt: (int nextConsecutive, int nextTotal) {
+                consecutiveFailures = nextConsecutive;
+                totalResumes = nextTotal;
+              },
+            );
+        if (!downstreamAlive()) return false;
+        if (resumed == null) {
+          if (readError != null) {
+            Error.throwWithStackTrace(readError, readStack!);
+          }
+          throw HttpException(
+            'Upstream stream ended prematurely at '
+            '$forwardedBytes/${spec.expectedLength}',
+          );
+        }
+        currentTarget = resumed.targetUri;
+        chunks = resumed.chunks;
+        bytesSinceLastResume = 0;
+      }
+    } finally {
+      await chunks.cancel().catchError((_) {});
     }
+  }
+
+  /// 在上游断流 / 停滞 / 提前 EOF 后按 [spec] 从 [forwardedBytes] 处无感续接上游流。
+  Future<({Uri targetUri, StreamIterator<List<int>> chunks})?> _resumeUpstream({
+    required ResumableStreamSpec spec,
+    required int forwardedBytes,
+    required Uri currentTarget,
+    required Map<String, List<String>> baseHeaders,
+    required Uri headersOrigin,
+    required RedirectOriginEntry? redirectOrigin,
+    required bool Function() downstreamAlive,
+    required int consecutiveFailures,
+    required int totalResumes,
+    required int maxTotalResumes,
+    required void Function(int consecutive, int total) onAttempt,
+  }) async {
+    final int expectedStart = spec.nextOffset(forwardedBytes);
+    final String rangeHeader = spec.nextRangeHeader(forwardedBytes);
+    bool triedOriginRefresh = false;
+
+    while (consecutiveFailures < _resumeBackoffs.length &&
+        totalResumes < maxTotalResumes) {
+      if (_closed || !downstreamAlive()) return null;
+      final Duration delay = _resumeBackoffs[consecutiveFailures];
+      consecutiveFailures++;
+      totalResumes++;
+      onAttempt(consecutiveFailures, totalResumes);
+      if (delay > Duration.zero) {
+        await Future<void>.delayed(delay);
+        if (_closed || !downstreamAlive()) return null;
+      }
+
+      HttpClientResponse? response;
+      Uri resolvedTarget = currentTarget;
+      try {
+        response = await _openReplayableRequest(
+          method: 'GET',
+          targetUri: currentTarget,
+          baseHeaders: baseHeaders,
+          headersOrigin: headersOrigin,
+          rangeHeader: rangeHeader,
+        );
+        final bool shouldRefreshFromOrigin =
+            redirectOrigin != null &&
+            (shouldReResolveRedirectStatus(response.statusCode) ||
+                isHttpRedirectStatus(response.statusCode) ||
+                (!triedOriginRefresh &&
+                    consecutiveFailures >= 2 &&
+                    response.statusCode >= HttpStatus.internalServerError));
+        if (shouldRefreshFromOrigin) {
+          await _discardResponse(response);
+          response = null;
+          triedOriginRefresh = true;
+          final ({Uri targetUri, HttpClientResponse response})? refreshed =
+              await _resolveFromRedirectOrigin(
+                method: 'GET',
+                entry: redirectOrigin,
+                rangeHeader: rangeHeader,
+              );
+          if (refreshed != null) {
+            resolvedTarget = refreshed.targetUri;
+            response = refreshed.response;
+          }
+        }
+      } on Object {
+        if (response != null) {
+          await _discardResponse(response);
+          response = null;
+        }
+        if (redirectOrigin != null && !triedOriginRefresh) {
+          triedOriginRefresh = true;
+          try {
+            final ({Uri targetUri, HttpClientResponse response})? refreshed =
+                await _resolveFromRedirectOrigin(
+                  method: 'GET',
+                  entry: redirectOrigin,
+                  rangeHeader: rangeHeader,
+                );
+            if (refreshed != null) {
+              resolvedTarget = refreshed.targetUri;
+              response = refreshed.response;
+            }
+          } on Object {
+            response = null;
+          }
+        }
+      }
+
+      if (response == null) continue;
+      if (_closed || !downstreamAlive()) {
+        await _discardResponse(response);
+        return null;
+      }
+
+      final bool sameEndpoint = sameHttpEndpoint(currentTarget, resolvedTarget);
+      final int? validLength = spec.validateResumedResponse(
+        statusCode: response.statusCode,
+        contentRangeHeader: response.headers.value(
+          HttpHeaders.contentRangeHeader,
+        ),
+        etag: response.headers.value(HttpHeaders.etagHeader),
+        lastModified: response.headers.value(HttpHeaders.lastModifiedHeader),
+        expectedStart: expectedStart,
+        sameTargetEndpoint: sameEndpoint,
+      );
+      if (validLength != null) {
+        if (redirectOrigin != null &&
+            canonicalHttpUriKey(resolvedTarget) !=
+                canonicalHttpUriKey(redirectOrigin.originUri)) {
+          _noteRefreshedRedirect(redirectOrigin, resolvedTarget);
+        }
+        _clearUpstreamFailure(
+          resolvedTarget.host,
+          effectiveHttpPort(resolvedTarget),
+        );
+        appNativeProxyLogSink(
+          redactAppNativeProxySecrets(
+            'native proxy: resumed GET '
+            '${resolvedTarget.replace(query: '', fragment: '')} '
+            'at byte $expectedStart/${spec.totalLength} '
+            '(attempt #$consecutiveFailures)',
+          ),
+        );
+        return (
+          targetUri: resolvedTarget,
+          chunks: StreamIterator<List<int>>(response),
+        );
+      }
+
+      final int status = response.statusCode;
+      await _discardResponse(response);
+      // 仅对 5xx / 429 瞬态错误继续退避重试；200（不支持 Range）、ETag 变化、
+      // 回源后仍 4xx 等确定性不兼容立即放弃，绝不拼坏字节流。
+      final bool transientStatus =
+          status >= HttpStatus.internalServerError || status == 429;
+      if (!transientStatus) return null;
+    }
+    return null;
   }
 
   /// 上游 3xx 的 `Location` 若是 https，改写成 [nativePlaybackUri] 同款的明文
