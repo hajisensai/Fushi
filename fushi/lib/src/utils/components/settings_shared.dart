@@ -4342,12 +4342,16 @@ class _StepperPills extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     children: <Widget>[
       _StepperPill(
-        icon: Icons.remove,
+        icon: FushiIcons.remove,
         tooltip: t.decrease,
         onStep: onDecrement,
       ),
       const SizedBox(width: 2),
-      _StepperPill(icon: Icons.add, tooltip: t.increase, onStep: onIncrement),
+      _StepperPill(
+        icon: FushiIcons.add,
+        tooltip: t.increase,
+        onStep: onIncrement,
+      ),
     ],
   );
 }

@@ -136,36 +136,57 @@ class FushiExpandableTextState extends State<FushiExpandableText>
             style: style,
             textAlign: widget.textAlign,
           );
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final _Plan? plan = _Plan.of(
-          context,
-          text: widget.text,
-          style: style,
-          labelStyle: labelStyle,
-          expand: expand,
-          collapse: collapse,
-          textAlign: widget.textAlign,
-          collapsedLines: widget.collapsedLines,
-          minHiddenLines: widget.minHiddenLines,
-          maxWidth: constraints.maxWidth,
-        );
-        if (plan == null) return body;
-        final bool eink = isEinkTheme(context);
-        return AnimatedBuilder(
-          animation: _progress,
-          child: body,
-          builder: (BuildContext context, Widget? body) => _paint(
-            context,
-            plan,
-            _progress.value,
-            body!,
-            labelStyle,
-            _expanded ? collapse : expand,
-            eink: eink,
-          ),
-        );
+    _Plan? planAt(double maxWidth) => _Plan.of(
+      context,
+      text: widget.text,
+      style: style,
+      labelStyle: labelStyle,
+      expand: expand,
+      collapse: collapse,
+      textAlign: widget.textAlign,
+      collapsedLines: widget.collapsedLines,
+      minHiddenLines: widget.minHiddenLines,
+      maxWidth: maxWidth,
+    );
+    Size textAt(double maxWidth) {
+      final TextPainter p = _measure(
+        context,
+        widget.text,
+        style,
+        maxWidth: maxWidth,
+      );
+      final Size size = p.size;
+      p.dispose();
+      return size;
+    }
+
+    final bool eink = isEinkTheme(context);
+    // 高度跟着宽度走，只能在布局时排版；固有尺寸查询由外层回答，放进对话框才不崩。
+    return _ExpandableIntrinsics(
+      naturalWidth: () => textAt(double.infinity).width.ceilToDouble(),
+      heightAt: (double width) => switch (planAt(width)) {
+        final _Plan plan => plan.heightAt(_progress.value),
+        null => textAt(width).height,
       },
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final _Plan? plan = planAt(constraints.maxWidth);
+          if (plan == null) return body;
+          return AnimatedBuilder(
+            animation: _progress,
+            child: body,
+            builder: (BuildContext context, Widget? body) => _paint(
+              context,
+              plan,
+              _progress.value,
+              body!,
+              labelStyle,
+              _expanded ? collapse : expand,
+              eink: eink,
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -178,7 +199,7 @@ class FushiExpandableTextState extends State<FushiExpandableText>
     String action, {
     required bool eink,
   }) {
-    final double height = ui.lerpDouble(plan.collapsed, plan.full, p)!;
+    final double height = plan.heightAt(p);
     // 露出来的最下面一行边走边淡，收住时没有。
     final double edge = eink
         ? 0
@@ -346,6 +367,81 @@ class FushiExpandableTextState extends State<FushiExpandableText>
   }
 }
 
+TextPainter _measure(
+  BuildContext context,
+  String value,
+  TextStyle style, {
+  required double maxWidth,
+  TextAlign align = TextAlign.start,
+  int? maxLines,
+}) =>
+    TextPainter(
+      text: TextSpan(text: value, style: style),
+      textAlign: align,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: maxLines,
+      textHeightBehavior: DefaultTextHeightBehavior.maybeOf(context),
+    )..layout(
+      minWidth: align == TextAlign.start ? 0 : maxWidth,
+      maxWidth: maxWidth,
+    );
+
+/// 替里面的 [LayoutBuilder] 回答固有尺寸（同 `FushiIntrinsicSize`，只是高度随宽度变）。
+class _ExpandableIntrinsics extends SingleChildRenderObjectWidget {
+  const _ExpandableIntrinsics({
+    required this.naturalWidth,
+    required this.heightAt,
+    required super.child,
+  });
+
+  /// 不折行时的宽。
+  final double Function() naturalWidth;
+  final double Function(double width) heightAt;
+
+  @override
+  _RenderExpandableIntrinsics createRenderObject(BuildContext context) =>
+      _RenderExpandableIntrinsics(this);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderExpandableIntrinsics renderObject,
+  ) => renderObject.config = this;
+}
+
+class _RenderExpandableIntrinsics extends RenderProxyBox {
+  _RenderExpandableIntrinsics(this._config);
+
+  _ExpandableIntrinsics _config;
+  set config(_ExpandableIntrinsics value) {
+    _config = value;
+    markNeedsLayout();
+  }
+
+  // 能一直折行：最窄给 0，由同一列里别的内容决定宽度。
+  @override
+  double computeMinIntrinsicWidth(double height) => 0;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => _config.naturalWidth();
+
+  @override
+  double computeMinIntrinsicHeight(double width) => _config.heightAt(width);
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => _config.heightAt(width);
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) {
+    final double width = constraints.hasBoundedWidth
+        ? constraints.maxWidth
+        : _config.naturalWidth();
+    return constraints.constrain(Size(width, _config.heightAt(width)));
+  }
+}
+
 class _Label {
   const _Label(this.text, this.size, this.offset);
 
@@ -386,6 +482,9 @@ class _Plan {
   final _Label expandLabel;
   final _Label collapseLabel;
 
+  /// 展开进度 [p]（0–1）时的高度。
+  double heightAt(double p) => ui.lerpDouble(collapsed, full, p)!;
+
   static _Plan? of(
     BuildContext context, {
     required String text,
@@ -400,26 +499,19 @@ class _Plan {
   }) {
     if (!maxWidth.isFinite || maxWidth <= 0) return null;
     final TextDirection direction = Directionality.of(context);
-    final TextScaler scaler = MediaQuery.textScalerOf(context);
-    final Locale? locale = Localizations.maybeLocaleOf(context);
     TextPainter measure(
       String value,
       TextStyle style, {
       TextAlign align = TextAlign.start,
       int? maxLines,
-    }) =>
-        TextPainter(
-          text: TextSpan(text: value, style: style),
-          textAlign: align,
-          textDirection: direction,
-          textScaler: scaler,
-          locale: locale,
-          maxLines: maxLines,
-          textHeightBehavior: DefaultTextHeightBehavior.maybeOf(context),
-        )..layout(
-          minWidth: align == TextAlign.start ? 0 : maxWidth,
-          maxWidth: maxWidth,
-        );
+    }) => _measure(
+      context,
+      value,
+      style,
+      align: align,
+      maxLines: maxLines,
+      maxWidth: maxWidth,
+    );
 
     final TextPainter body = measure(text, style, align: textAlign);
     final List<ui.LineMetrics> lines = body.computeLineMetrics();
