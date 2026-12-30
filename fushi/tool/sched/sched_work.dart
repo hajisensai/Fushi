@@ -15,6 +15,12 @@ import '../test_flow/dist_plan.dart'
         kDistCargo,
         kDistGuestToolchains,
         distTestFilterActive,
+        isDistItestPath,
+        isDistPackageDir,
+        isSafeDistAnalyzeRepoPath,
+        isSafeDistTestPath,
+        kDistAnalyzeOptions,
+        kDistAnalyzeTools,
         kDistMinBatchWall;
 import 'sched_model.dart' show SchedJobKind, SchedNode, SchedUnit;
 
@@ -132,6 +138,48 @@ class SchedTestWork extends SchedWork {
     'coverage': coverage,
     'itest': itest,
   };
+}
+
+/// Why no worker takes [units] of [work], or null: what goes on a worker's
+/// command line or stdin is checked before it is sent (sched_remote_ssh.dart),
+/// and before a request from a mailbox gets a machine at all
+/// (sched_session_queue.dart), where a refusal would count against the machine.
+String? schedWorkRefusal(SchedWork work, List<String> units) {
+  switch (work) {
+    case SchedTestWork():
+      for (final String f in units) {
+        if (!isSafeDistTestPath(f)) {
+          return 'refusing to send unsafe test path "$f"';
+        }
+      }
+      if (!isDistPackageDir(work.package)) {
+        return 'refusing to send package "${work.package}"';
+      }
+      return (work.itest || units.any(isDistItestPath)) &&
+              !units.every(isDistItestPath)
+          ? 'integration tests run alone and never through the shim'
+          : null;
+    case SchedAnalyzeWork():
+      for (final String o in work.options) {
+        if (!kDistAnalyzeOptions.contains(o)) {
+          return 'refusing to send analyze option "$o"';
+        }
+      }
+      if (!kDistAnalyzeTools.contains(work.tool) ||
+          !isDistPackageDir(work.dir)) {
+        return 'refusing to send analyze "${work.tool}" in "${work.dir}"';
+      }
+      for (final String p in work.paths) {
+        if (!isSafeDistAnalyzeRepoPath(p)) {
+          return 'refusing to send unsafe analyze path "$p"';
+        }
+      }
+      return null;
+    // These say it themselves: DistBuild is only what distBuildOf made,
+    // `request` throws.
+    case SchedBuildWork() || SchedNativeWork() || SchedGuestWork():
+      return null;
+  }
 }
 
 /// The weight a batch of [units] times its node by, or null when its time says

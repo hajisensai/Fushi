@@ -341,6 +341,38 @@ void main() {
       );
     });
 
+    test('只推一份（会话的作业）：缺的照样先下全，不看信箱有什么、不接在谁上面，分支在就不推', () async {
+      final clone = partial();
+      await send(1, clone.path, clone.second);
+      final List<String> steps = <String>[];
+      const String branch = 'claude/cloud-job-1';
+      Future<void> once() => box.publishSnapshot(
+        branch,
+        gitAt(clone.path, <String>['rev-parse', '${clone.first}^{tree}']),
+        at: clone.path,
+        whole: true,
+        expect: '',
+        within: const Duration(minutes: 1),
+        step: steps.add,
+      );
+      await once();
+      expect(steps, <String>[
+        'looking for one of them here',
+        'checking that every file to send is here',
+        'downloading 1 file(s) this clone lacks',
+        'checking that every file to send is here',
+        kCloudSending,
+      ]);
+      expect(gitAt(mailbox, <String>['rev-list', '--count', branch]), '1');
+      expect(gitAt(mailbox, <String>['show', '$branch:d/a.txt']), '一');
+      gitAt(mailbox, <String>[
+        'update-ref',
+        'refs/heads/$branch',
+        gitAt(mailbox, <String>['rev-parse', cloudBranch(1, CloudLeg.code)]),
+      ]);
+      await expectLater(once(), throwsA(isA<CloudBoxError>()));
+    });
+
     test('下载也没有：说清是哪一步，不去推', () async {
       final clone = partial();
       gitAt(clone.path, <String>[

@@ -2,6 +2,10 @@
 # SessionStart of an explicitly installed cloud writing environment. stdout
 # goes to the session. A startup failure must not prevent editing files.
 set -uo pipefail
+# The host writes the hook's input here. Taken whole before anything may exit:
+# who writes to a program that is gone gets EPIPE.
+input=
+if [ ! -t 0 ]; then input=$(cat); fi
 host=${1:-claude}
 case "$host" in
   claude) [ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0 ;;
@@ -46,17 +50,18 @@ if [ -z "${FUSHI_SESSION_FRESH:-}" ]; then
     export FUSHI_SESSION_CACHED=1
   fi
   export_tokens
-  FUSHI_SESSION_FRESH=1 exec bash "$here/start.sh" "$host"
+  FUSHI_SESSION_FRESH=1 exec bash "$here/start.sh" "$host" <<< "$input"
 fi
 
 if [ -z "${FUSHI_SESSION_CACHED:-}" ]; then : > "$log"; fi
-if ! said=$(export_tokens; node "$here/session.mjs" --configure "$host" --hook 2>> "$log"); then
+if ! said=$(export_tokens; node "$here/session.mjs" --configure "$host" --hook 2>> "$log" <<< "$input"); then
   status "Fushi scheduler: session configuration failed or overridden, see $log."
   exit 0
 fi
 checkout=$(sed -n 's/^FUSHI_SESSION_CHECKOUT=//p' <<< "$said")
 config=$(sed -n 's/^FUSHI_DIST_CONFIG=//p' <<< "$said")
 providers=$(sed -n 's/^FUSHI_SESSION_PROVIDERS=//p' <<< "$said")
+mapfile -t notes < <(sed -n 's/^FUSHI_SESSION_NOTE=//p' <<< "$said")
 if [ -z "$checkout" ] || [ ! -f "$config" ]; then
   status "Fushi scheduler: missing checkout or worker configuration, see $log."
   exit 0
@@ -91,6 +96,7 @@ if [ "$host" = claude ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
   fi
 fi
 messages=("Fushi scheduler: session configured for $host. Cloud pools: ${providers:-none (local only)}. See $log for unavailable pools.")
+if (( ${#notes[@]} )); then messages+=("${notes[@]}"); fi
 if [ -n "${FUSHI_SESSION_CACHED:-}" ]; then
   messages+=("Using the cached seed because its update failed.")
 fi
@@ -100,10 +106,11 @@ if [ "$host" = codex ]; then
     "Automatic checks require your trust in the Codex PreToolUse hook.")
 fi
 case ",$providers," in
+  *,shared,*) messages+=("The owner's shared scheduler assigns cloud jobs. No session launch tokens or Codex CLI are needed. While the owner's machine is away, jobs run on this machine.") ;;
   *,codex,*) messages+=("Codex capacity requires an authenticated CLI here. A mailbox heartbeat confirms the machine.") ;;
 esac
 case ",$providers," in
-  *,claude,*)
+  *,shared,*|*,claude,*)
     printf -v handoff 'FUSHI_DIST_CONFIG=%q %q' "$config" "$FUSHI_CLOUD_BASE/bin/fushi-handoff"
     messages+=("For the gate, merged claude/ branches and feedback, use $handoff.")
     ;;
