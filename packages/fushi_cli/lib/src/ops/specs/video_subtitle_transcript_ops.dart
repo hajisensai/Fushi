@@ -1,4 +1,5 @@
-/// 字幕稿 / 语音转录稿的读写：「字幕校对」交给外部 AI 做时的那条路径。实现在 app
+/// 字幕稿 / 语音转录稿 / 图形字幕识别稿的读写：「字幕校对」与图形字幕识别的 AI 重读交给
+/// 外部 AI 做时的那条路径。实现在 app
 /// `fushi/lib/src/ops/ctl_video_subtitle_transcript_routes.dart`，CLI 命令
 /// `video transcript` / `video transcript-set` 在 `commands/video_subtitle_commands.dart`，
 /// 都引用这里的同一个对象。
@@ -20,8 +21,9 @@ abstract final class VideoSubtitleTranscriptOps {
     'bookUid',
     description:
         'Video bookUid (library item key without "video:"): its generated '
-        'subtitle, or the speech transcript it currently shows. Give exactly '
-        'one of bookUid, audiobookJobId and transcriptId.',
+        'subtitle, or else the speech transcript or recognized image subtitle '
+        'it currently shows. Give exactly one of bookUid, audiobookJobId and '
+        'transcriptId.',
   );
 
   static const OpParam episode = OpParam.integer(
@@ -48,7 +50,9 @@ abstract final class VideoSubtitleTranscriptOps {
 
   static const OpParam transcriptId = OpParam.string(
     'transcriptId',
-    description: 'Speech transcript id, as returned by the read operation.',
+    description:
+        'Speech transcript or recognized image subtitle id, as returned by the '
+        'read operation or in the result of a video.player.subtitle.ocr job.',
   );
 
   static const OpParam offset = OpParam.integer(
@@ -92,11 +96,13 @@ abstract final class VideoSubtitleTranscriptOps {
     pattern: root,
     summary:
         'Read a subtitle that Fushi generated (video.subtitle.generate with '
-        'proofread=false) or a speech transcript, page by page, to proofread '
-        'it yourself. Lines carry id, times, text, other recognition '
+        'proofread=false), a speech transcript or the text recognized from an '
+        'image subtitle track (video.player.subtitle.ocr), page by page, to '
+        'proofread it yourself. Lines carry id, times, text, other recognition '
         'candidates, `references` (lines of subtitles that came with the '
         'video) and `suspects` (spellings that may disagree with the '
-        'glossary); the first page also has the glossary.',
+        'glossary); the first page also has the glossary. For an image '
+        'subtitle, `video` and `streamIndex` say where the pictures are.',
     params: <OpParam>[
       bookUid,
       episode,
@@ -118,7 +124,8 @@ abstract final class VideoSubtitleTranscriptOps {
         'built-in AI proofreading: `rejected` lists lines that were not used '
         'and why. Only files Fushi generated and nobody edited since are '
         'written. For an audiobook, attach the returned transcript again '
-        '(library.audiobook.attach) to use the new text.',
+        '(library.audiobook.attach) to use the new text; for a video that is '
+        'playing, select the subtitle again (video.player.subtitle.select).',
     risk: OpRisk.write,
     params: <OpParam>[
       bookUid,

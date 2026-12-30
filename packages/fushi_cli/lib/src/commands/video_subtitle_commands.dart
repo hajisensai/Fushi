@@ -34,7 +34,7 @@ const List<CtlCommandSpec> videoSubtitleCommands = <CtlCommandSpec>[
   CtlCommandSpec(
     name: 'transcript',
     summary:
-        '读字幕稿 / 语音转录稿给外部 AI 校对：逐行 id、时间、文字、候选、已有字幕的参考行与'
+        '读字幕稿 / 语音转录稿 / 图形字幕识别稿给外部 AI 校对：逐行 id、时间、文字、候选、已有字幕的参考行与'
         '专名表（分页，--json 的输出改完 text 可直接给 transcript-set）',
     usage: '<bookUid> | --audiobook-job <id> | --id <transcriptId>',
     configure: _configureTranscript,
@@ -299,7 +299,9 @@ void _addTranscriptTarget(ArgParser parser) => parser
   ..addOption(
     'id',
     valueHelp: 'transcriptId',
-    help: '语音转录稿 id（transcript --json 输出里的 transcriptId）',
+    help:
+        '语音转录稿 / 图形字幕识别稿的 id（transcript --json 输出或 sub-ocr 任务结果里的 '
+        'transcriptId）',
   )
   ..addOption('episode', valueHelp: 'n', help: '条目有多集时第几集（从 1 起）')
   ..addOption(

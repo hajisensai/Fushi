@@ -9,6 +9,7 @@ import 'package:fushi_engine/asr/asr_transcript_proofreader.dart'
         kAsrProofreadBatchSize,
         readAsrTranscript,
         asrTranscriptHasProofreadBackup;
+import 'package:fushi_engine/asr/asr_transcript_write_lock.dart';
 import 'package:fushi_engine/asr/transcript_line_edit.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_reference_loader.dart';
@@ -19,6 +20,9 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidenc
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_transcript_edit.dart';
+import 'package:fushi_engine/media/video/subtitle/image_subtitle_transcript.dart';
+import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
+    show SrtBlock;
 import 'package:fushi_engine/text/setting_map.dart';
 
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
@@ -34,7 +38,7 @@ class SubtitleTranscriptSelector {
     this.transcriptId,
   });
 
-  /// 视频库条目：生成字幕的稿；没有就是它现在选着的那份语音转录字幕。
+  /// 视频库条目：生成字幕的稿；没有就是它现在选着的那份语音转录字幕或图形字幕识别结果。
   final String? bookUid;
 
   /// 条目是多集播放列表时第几集（从 1 起）。
@@ -44,7 +48,7 @@ class SubtitleTranscriptSelector {
   /// 有声书转录任务。
   final String? audiobookJobId;
 
-  /// 语音转录稿 id（任务目录名，读取结果里的 `transcriptId`）。
+  /// 语音转录稿 / 图形字幕识别稿的 id（读取结果与识别任务结果里的 `transcriptId`）。
   final String? transcriptId;
 }
 
@@ -78,24 +82,32 @@ typedef SubtitleTranscriptWrite = ({
   Map<String, Object?>? undo,
 });
 
-/// 字幕稿与语音转录稿的读写，给外部 AI 用（`AiFeature.subtitleProofread` 的另一条路径）。
+/// 字幕稿、语音转录稿与图形字幕识别稿的读写，给外部 AI 用（`AiFeature.subtitleProofread` 的
+/// 另一条路径；识别稿对应 `AiFeature.mangaOcr` 在图形字幕上的那部分）。
 ///
 /// 读出来的与内置校对发给提供商的同源：文字、候选、同时段的已有字幕、专名表，都先过用户的
 /// 换词表（占位标记 `[[SETTING_…]]`），写回时再回填。判定、写文件、归属判据全在引擎
-/// （`subtitle_transcript_edit.dart` / `asr_transcript_edit.dart`），与内置校对共用。
+/// （`subtitle_transcript_edit.dart` / `asr_transcript_edit.dart` /
+/// `image_subtitle_transcript.dart`），前两份与内置校对共用。
 class SubtitleTranscriptService {
   SubtitleTranscriptService({
     required this.videos,
     required this.audiobookJobAudio,
     Future<Directory> Function()? asrJobsRoot,
+    Future<Directory> Function()? imageSubtitlesDirectory,
     this.loadStyleReference = loadSubtitleStyleReference,
-  }) : _asrJobsRoot = asrJobsRoot ?? _defaultAsrJobsRoot;
+  }) : _asrJobsRoot = asrJobsRoot ?? _defaultAsrJobsRoot,
+       _imageSubtitlesDirectory =
+           imageSubtitlesDirectory ?? AppPaths.videoSubtitlesDirectory;
 
   final AppVideoSubtitleService videos;
 
   /// 有声书转录任务的音频文件；没有这个任务返回 null。
   final Future<List<String>?> Function(String jobId) audiobookJobAudio;
   final Future<Directory> Function() _asrJobsRoot;
+
+  /// 图形字幕识别稿所在的目录。
+  final Future<Directory> Function() _imageSubtitlesDirectory;
   final SubtitleStyleReferenceLoader loadStyleReference;
 
   static Future<Directory> _defaultAsrJobsRoot() async => Directory(
@@ -106,6 +118,19 @@ class SubtitleTranscriptService {
 
   Future<_Transcript> _resolve(SubtitleTranscriptSelector selector) async {
     final Directory root = await _asrJobsRoot();
+    if (selector.transcriptId case final String id
+        when ImageSubtitleTranscript.isId(id)) {
+      return _ImageTranscript(
+        await ImageSubtitleTranscript.openById(
+              await _imageSubtitlesDirectory(),
+              id,
+            ) ??
+            (throw SubtitleTranscriptRefused(
+              SubtitleTranscriptProblem.notFound,
+              '没有图形字幕识别稿 $id',
+            )),
+      );
+    }
     if (selector.transcriptId case final String id) {
       return _AsrTranscript(
         await asrTranscriptJobById(root, id) ??
@@ -146,9 +171,11 @@ class SubtitleTranscriptService {
       episode.videoPath,
       selector.language,
     );
-    if (transcript != null)
+    if (transcript != null) {
       return _VideoTranscript(target, episode, transcript);
-    // 没生成过字幕：条目选着的若是「语音转录」拷过来的那份，就是它的转录稿。
+    }
+    // 没生成过字幕：条目选着的若是「语音转录」拷过来的那份，就是它的转录稿；若是图形字幕
+    // 识别出来的，就是那份识别稿。
     final String? selected = localSubtitleFileOf(
       (await videos.database.getVideoBookByBookUid(
         selector.bookUid!,
@@ -164,6 +191,10 @@ class SubtitleTranscriptService {
         bookUid: selector.bookUid,
       );
     }
+    final ImageSubtitleTranscript? recognized = selected == null
+        ? null
+        : await ImageSubtitleTranscript.open(selected);
+    if (recognized != null) return _ImageTranscript(recognized);
     throw SubtitleTranscriptRefused(
       SubtitleTranscriptProblem.notFound,
       '「${episode.title}」还没有 ${selector.language.tag} 字幕稿：'
@@ -215,6 +246,12 @@ class SubtitleTranscriptService {
           limit,
         ),
         _AsrTranscript() => await _readAsr(transcript, settings, offset, limit),
+        _ImageTranscript() => await _readImage(
+          transcript.transcript,
+          settings,
+          offset,
+          limit,
+        ),
       };
     } on FormatException catch (e) {
       throw SubtitleTranscriptRefused(
@@ -326,6 +363,8 @@ class SubtitleTranscriptService {
     int limit,
   ) async {
     final String srt = t.job.srtPath;
+    // 校对写下的是整份：现在读到的行，等它跑完就过时了。
+    if (AsrTranscriptWriteLock.isProofreading(srt)) throw _asrBusy;
     final List<AsrCue> cues = (await readAsrTranscript(srt)).cues;
     final List<AsrCue> raw = asrTranscriptHasProofreadBackup(srt)
         ? (await readAsrTranscript(srt, original: true)).cues
@@ -357,6 +396,48 @@ class SubtitleTranscriptService {
     };
   }
 
+  static const SubtitleTranscriptRefused _asrBusy = SubtitleTranscriptRefused(
+    SubtitleTranscriptProblem.conflict,
+    '这份转录稿正在 app 里做 AI 校对，等它结束再读写',
+  );
+
+  Future<Map<String, Object?>> _readImage(
+    ImageSubtitleTranscript t,
+    SettingMap settings,
+    int offset,
+    int limit,
+  ) async {
+    final List<SrtBlock> cues = t.cues;
+    final bool owned = await t.isOwned();
+    final int end = offset + limit < cues.length ? offset + limit : cues.length;
+    return <String, Object?>{
+      'kind': 'imageSubtitle',
+      'transcriptId': t.id,
+      'subtitle': t.subtitlePath,
+      // 想对着原图看：这个文件的这条图形轨，行的时间就是画面的时间。
+      if (t.videoPath != null) 'video': t.videoPath,
+      if (t.streamIndex != null) 'streamIndex': t.streamIndex,
+      'revision': t.revision,
+      'writable': owned,
+      if (!owned) 'notWritable': _imageChangedText,
+      if (!settings.isEmpty) 'markers': settings.instruction,
+      ..._page(offset, limit, cues.length),
+      'lines': <Object?>[
+        for (int i = offset; i < end; i++)
+          <String, Object?>{
+            'id': i,
+            'startMs': cues[i].startMs,
+            'endMs': cues[i].endMs,
+            'text': settings.mask(cues[i].text),
+            if (t.originals[i] case final String original)
+              'original': settings.mask(original),
+          },
+      ],
+    };
+  }
+
+  static const String _imageChangedText = '识别出来的字幕文件之后被改过或换掉了，不覆盖它';
+
   /// 按行号写回 [lines]。[revision] 是读取时给的那个：对不上说明稿子重新生成过、行号已经
   /// 指向别的句子。[dryRun] 只判定、不写。
   Future<SubtitleTranscriptWrite> write(
@@ -378,6 +459,13 @@ class SubtitleTranscriptService {
         ),
         _AsrTranscript() => await _writeAsr(
           transcript,
+          settings,
+          revision,
+          lines,
+          dryRun,
+        ),
+        _ImageTranscript() => await _writeImage(
+          transcript.transcript,
           settings,
           revision,
           lines,
@@ -491,25 +579,35 @@ class SubtitleTranscriptService {
     bool dryRun,
   ) async {
     final String srt = t.job.srtPath;
-    final AsrTranscriptContent content = await readAsrTranscript(srt);
-    _requireRevision(asrTranscriptRevision(content.cues), revision);
-    final TranscriptEditPlan plan = planAsrTranscriptEdits(
-      content.cues,
-      lines,
-      settings: settings,
-    );
+    final ({TranscriptEditPlan plan, List<AsrTranscriptUndoLine> undo}) edit;
+    try {
+      edit = await editAsrTranscript(
+        srt,
+        copyPath: t.copyPath,
+        dryRun: dryRun,
+        plan: (AsrTranscriptContent content) {
+          _requireRevision(asrTranscriptRevision(content.cues), revision);
+          return planAsrTranscriptEdits(
+            content.cues,
+            lines,
+            settings: settings,
+          );
+        },
+      );
+    } on AsrTranscriptBusy {
+      throw _asrBusy;
+    } on AsrTranscriptCopyChanged {
+      throw const SubtitleTranscriptRefused(
+        SubtitleTranscriptProblem.conflict,
+        '视频选着的字幕与转录稿已经不是同一份内容；重新读取再提交',
+      );
+    }
     final Map<String, Object?> json = <String, Object?>{
       'transcriptId': t.job.id,
       'subtitle': t.copyPath ?? srt,
-      ..._planJson(plan, settings, dryRun: dryRun, revision: revision),
+      ..._planJson(edit.plan, settings, dryRun: dryRun, revision: revision),
     };
-    if (dryRun || plan.changes.isEmpty) return (result: json, undo: null);
-    final List<AsrTranscriptUndoLine> undo = await applyAsrTranscriptChanges(
-      srt,
-      content,
-      plan.changes,
-      copyPath: t.copyPath,
-    );
+    if (edit.undo.isEmpty) return (result: json, undo: null);
     if (t.bookUid case final String bookUid) {
       await videos.forgetCachedSubtitleCues(bookUid, <String>[t.copyPath!]);
     }
@@ -525,7 +623,51 @@ class SubtitleTranscriptService {
         if (t.bookUid != null) 'bookUid': t.bookUid,
         'revision': revision,
         'lines': <Object?>[
-          for (final AsrTranscriptUndoLine l in undo) l.toJson(),
+          for (final AsrTranscriptUndoLine l in edit.undo) l.toJson(),
+        ],
+      },
+    );
+  }
+
+  Future<SubtitleTranscriptWrite> _writeImage(
+    ImageSubtitleTranscript t,
+    SettingMap settings,
+    String revision,
+    List<TranscriptLineEdit> lines,
+    bool dryRun,
+  ) async {
+    _requireRevision(t.revision, revision);
+    const SubtitleTranscriptRefused changed = SubtitleTranscriptRefused(
+      SubtitleTranscriptProblem.conflict,
+      _imageChangedText,
+    );
+    if (!await t.isOwned()) throw changed;
+    final TranscriptEditPlan plan = t.plan(lines, settings: settings);
+    final Map<String, Object?> json = <String, Object?>{
+      'transcriptId': t.id,
+      'subtitle': t.subtitlePath,
+      ..._planJson(plan, settings, dryRun: dryRun, revision: revision),
+    };
+    if (dryRun || plan.changes.isEmpty) return (result: json, undo: null);
+    if (!await t.write(<int, String>{
+      for (final TranscriptLineChange c in plan.changes) c.id: c.after,
+    })) {
+      throw changed;
+    }
+    final List<String> written = <String>[t.subtitlePath];
+    if (t.bookUid case final String bookUid) {
+      await videos.forgetCachedSubtitleCues(bookUid, written);
+    }
+    return (
+      result: <String, Object?>{...json, 'written': written},
+      undo: <String, Object?>{
+        'kind': 'imageSubtitle',
+        'transcriptId': t.id,
+        if (t.bookUid != null) 'bookUid': t.bookUid,
+        'revision': revision,
+        'lines': <Object?>[
+          for (final TranscriptLineChange c in plan.changes)
+            <String, Object?>{'id': c.id, 'before': c.before, 'after': c.after},
         ],
       },
     );
@@ -541,9 +683,11 @@ class SubtitleTranscriptService {
             (l! as Map<Object?, Object?>).cast<String, Object?>(),
         ];
         final String? bookUid = undo['bookUid'] as String?;
-        final List<String>? written = undo['kind'] == 'speechTranscript'
-            ? await _revertAsr(undo, revision, lines)
-            : await _revertVideo(undo, revision, lines);
+        final List<String>? written = switch (undo['kind']) {
+          'speechTranscript' => await _revertAsr(undo, revision, lines),
+          'imageSubtitle' => await _revertImage(undo, revision, lines),
+          _ => await _revertVideo(undo, revision, lines),
+        };
         if (written == null) return false;
         if (bookUid != null) {
           await videos.forgetCachedSubtitleCues(bookUid, written);
@@ -562,19 +706,52 @@ class SubtitleTranscriptService {
     );
     if (job == null) return null;
     final String? copyPath = undo['copyPath'] as String?;
-    final bool restored = await restoreAsrTranscriptChanges(
-      job.srtPath,
-      revision: revision,
-      lines: <AsrTranscriptUndoLine>[
-        for (final Map<String, Object?> l in lines)
-          AsrTranscriptUndoLine.fromJson(l),
-      ],
-      copyPath: copyPath,
-    );
+    final bool restored;
+    try {
+      restored = await restoreAsrTranscriptChanges(
+        job.srtPath,
+        revision: revision,
+        lines: <AsrTranscriptUndoLine>[
+          for (final Map<String, Object?> l in lines)
+            AsrTranscriptUndoLine.fromJson(l),
+        ],
+        copyPath: copyPath,
+      );
+    } on AsrTranscriptBusy {
+      // 不是「放不回去了」，是现在不能写：撤销记录留着，校对结束再撤。
+      throw _asrBusy;
+    }
     return restored
         ? <String>[job.srtPath, if (copyPath != null) copyPath]
         : null;
   }
+
+  Future<List<String>?> _revertImage(
+    Map<String, Object?> undo,
+    String revision,
+    List<Map<String, Object?>> lines,
+  ) async {
+    final ImageSubtitleTranscript? file =
+        await ImageSubtitleTranscript.openById(
+          await _imageSubtitlesDirectory(),
+          undo['transcriptId']! as String,
+        );
+    if (file == null) return null;
+    return await file.restore(_changesOf(lines), revision: revision)
+        ? <String>[file.subtitlePath]
+        : null;
+  }
+
+  static List<TranscriptLineChange> _changesOf(
+    List<Map<String, Object?>> lines,
+  ) => <TranscriptLineChange>[
+    for (final Map<String, Object?> l in lines)
+      TranscriptLineChange(
+        id: (l['id']! as num).toInt(),
+        before: l['before']! as String,
+        after: l['after']! as String,
+      ),
+  ];
 
   Future<List<String>?> _revertVideo(
     Map<String, Object?> undo,
@@ -595,14 +772,7 @@ class SubtitleTranscriptService {
     );
     try {
       return await file?.restore(
-        <TranscriptLineChange>[
-          for (final Map<String, Object?> l in lines)
-            TranscriptLineChange(
-              id: (l['id']! as num).toInt(),
-              before: l['before']! as String,
-              after: l['after']! as String,
-            ),
-        ],
+        _changesOf(lines),
         revision: revision,
         loadStyleReference: loadStyleReference,
       );
@@ -664,4 +834,10 @@ class _AsrTranscript extends _Transcript {
   /// 视频选着的那份逐字节相同的拷贝（经 [bookUid] 找到时才有）。
   final String? copyPath;
   final String? bookUid;
+}
+
+class _ImageTranscript extends _Transcript {
+  const _ImageTranscript(this.transcript);
+
+  final ImageSubtitleTranscript transcript;
 }

@@ -15,6 +15,7 @@ import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/media/video/subtitle/srt_writer.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart'
     show OcrRecognition, OcrRect, OcrRgbaImage;
@@ -520,25 +521,27 @@ void main() {
     );
   });
 
-  group('buildGraphicSubtitleSrt', () {
+  group('graphicSubtitleSrtBlocks', () {
     test('相邻同文合并、跳过空文字与零时长、时间格式 HH:MM:SS,mmm', () {
-      final String srt = buildGraphicSubtitleSrt(<GraphicSubtitleTextCue>[
-        const GraphicSubtitleTextCue(startMs: 0, endMs: 1000, text: 'あ'),
-        const GraphicSubtitleTextCue(startMs: 1030, endMs: 2000, text: 'あ'),
-        const GraphicSubtitleTextCue(startMs: 2000, endMs: 2500, text: '  '),
-        const GraphicSubtitleTextCue(startMs: 2600, endMs: 2600, text: 'い'),
-        const GraphicSubtitleTextCue(
-          startMs: 3661001,
-          endMs: 3662000,
-          text: 'う\nえ',
-        ),
-        // 间隔超过 joinGapMs：不合并。
-        const GraphicSubtitleTextCue(
-          startMs: 3662100,
-          endMs: 3663000,
-          text: 'う\nえ',
-        ),
-      ]);
+      final String srt = writeSrtBlocks(
+        graphicSubtitleSrtBlocks(<GraphicSubtitleTextCue>[
+          const GraphicSubtitleTextCue(startMs: 0, endMs: 1000, text: 'あ'),
+          const GraphicSubtitleTextCue(startMs: 1030, endMs: 2000, text: 'あ'),
+          const GraphicSubtitleTextCue(startMs: 2000, endMs: 2500, text: '  '),
+          const GraphicSubtitleTextCue(startMs: 2600, endMs: 2600, text: 'い'),
+          const GraphicSubtitleTextCue(
+            startMs: 3661001,
+            endMs: 3662000,
+            text: 'う\nえ',
+          ),
+          // 间隔超过 joinGapMs：不合并。
+          const GraphicSubtitleTextCue(
+            startMs: 3662100,
+            endMs: 3663000,
+            text: 'う\nえ',
+          ),
+        ]),
+      );
       expect(
         srt,
         '1\n00:00:00,000 --> 00:00:02,000\nあ\n\n'
@@ -549,18 +552,22 @@ void main() {
 
     test('负起点按 0 写出（与其余 SRT 写出同一份时间戳格式化）', () {
       expect(
-        buildGraphicSubtitleSrt(const <GraphicSubtitleTextCue>[
-          GraphicSubtitleTextCue(startMs: -50, endMs: 900, text: 'あ'),
-        ]),
+        writeSrtBlocks(
+          graphicSubtitleSrtBlocks(const <GraphicSubtitleTextCue>[
+            GraphicSubtitleTextCue(startMs: -50, endMs: 900, text: 'あ'),
+          ]),
+        ),
         '1\n00:00:00,000 --> 00:00:00,900\nあ\n\n',
       );
     });
 
     test('全空返回空串', () {
       expect(
-        buildGraphicSubtitleSrt(const <GraphicSubtitleTextCue>[
-          GraphicSubtitleTextCue(startMs: 0, endMs: 10, text: ''),
-        ]),
+        writeSrtBlocks(
+          graphicSubtitleSrtBlocks(const <GraphicSubtitleTextCue>[
+            GraphicSubtitleTextCue(startMs: 0, endMs: 10, text: ''),
+          ]),
+        ),
         isEmpty,
       );
     });

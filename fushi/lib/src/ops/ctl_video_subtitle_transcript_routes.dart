@@ -1,4 +1,4 @@
-/// video 域：字幕稿 / 语音转录稿的读写（声明在
+/// video 域：字幕稿 / 语音转录稿 / 图形字幕识别稿的读写（声明在
 /// `packages/fushi_cli/lib/src/ops/specs/video_subtitle_transcript_ops.dart`），「字幕校对」
 /// 交给外部 AI 做时用。业务全在 [SubtitleTranscriptService]，这里只解析参数、翻译拒绝原因、
 /// 接撤销凭据。
@@ -42,7 +42,7 @@ List<FushiOp> buildVideoSubtitleTranscriptOpsFor({
   required SubtitleTranscriptService Function() service,
   required OpGates gates,
 }) {
-  // 视频的稿归「视频」、有声书任务的归「书架」；只给转录稿 id 时两边都可能，任一开着即可。
+  // 视频的稿归「视频」、有声书任务的归「书架」；只给稿 id 时两边都可能，任一开着即可。
   List<ModuleId> modulesOf(CtlCall call) =>
       call.optString(VideoSubtitleTranscriptOps.bookUid.name) != null
       ? const <ModuleId>[ModuleId.video]
@@ -113,7 +113,7 @@ List<FushiOp> buildVideoSubtitleTranscriptOpsFor({
           Map<String, Object?> payload,
           Set<String> _,
         ) async {
-          return await service().revert(payload)
+          return await _guarded(() => service().revert(payload))
               ? const OpUndoOutcome.done()
               : const OpUndoOutcome.superseded('字幕稿之后又改过或重新生成过，没有放回');
         }),

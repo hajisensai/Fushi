@@ -22,10 +22,14 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidenc
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
+import 'package:fushi_engine/media/video/subtitle/image_subtitle_transcript.dart';
+import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
+    show SrtBlock;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/fake_ai_text_completer.dart';
 import '../helpers/fake_video_subtitle.dart';
 
 /// 字幕稿 / 语音转录稿读写（外部 AI 做字幕校对的路径）：稿子都由真管线生成到临时目录，
@@ -76,6 +80,8 @@ void main() {
         asrJobsRoot: () async => Directory(p.join(tmp.path, 'asr')),
         audiobookJobAudio: (String id) async =>
             id == 'job1' ? <String>['/a/1.mp3', '/a/2.mp3'] : null,
+        imageSubtitlesDirectory: () async =>
+            Directory(p.join(tmp.path, 'subtitles')),
       ),
       gates: OpGates.fake(
         moduleOn: (ModuleId m) => !modulesOff.contains(m),
@@ -535,6 +541,98 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
     expect(checks['missingNames'], contains('平沢憂'));
   });
 
+  group('图形字幕识别稿', () {
+    late File subtitle;
+
+    setUp(() async {
+      subtitle = File(p.join(tmp.path, 'subtitles', 'graphic-ocr-a-3.srt'));
+      await ImageSubtitleTranscript.create(
+        subtitlePath: subtitle.path,
+        cues: const <SrtBlock>[
+          (startMs: 1000, endMs: 2000, text: 'こんにらは'),
+          (startMs: 3000, endMs: 4000, text: '上の行\n下の行'),
+        ],
+        bookUid: 'a',
+        videoPath: '/v/a.mkv',
+        streamIndex: 3,
+      );
+    });
+
+    const Map<String, String> byId = <String, String>{
+      'transcriptId': 'graphic-ocr-a-3',
+    };
+
+    test('按 id 或正选着它的条目读；写回只改字、留换行；撤销放回原文', () async {
+      final String before = subtitle.readAsStringSync();
+      final Map<String, Object?> page = await read(byId);
+      expect(page['kind'], 'imageSubtitle');
+      expect(page['video'], '/v/a.mkv');
+      expect(page['streamIndex'], 3);
+      expect(texts(page), <String>['こんにらは', '上の行\n下の行']);
+      await VideoBookRepository(
+        db,
+      ).updateSubtitleSource('a', storedSubtitleSourceOf(subtitle.path));
+      expect((await read())['transcriptId'], 'graphic-ocr-a-3');
+
+      final Map<String, Object?> args = <String, Object?>{
+        ...byId,
+        'revision': page['revision'],
+        'lines': <Object?>[
+          <String, Object?>{'id': 0, 'text': 'こんにちは'},
+          <String, Object?>{'id': 1, 'text': '上の行\n下の行'},
+          <String, Object?>{'id': 9, 'text': 'x'},
+        ],
+      };
+      final Map<String, Object?> judged = await write(<String, Object?>{
+        ...args,
+        'dryRun': true,
+      });
+      expect(judged['changed'], 1);
+      expect(rejectedReasons(judged), <Object?>[
+        <Object?>[9, 'unknown_id'],
+      ]);
+      expect(subtitle.readAsStringSync(), before);
+
+      final OpUndoRecord record = await writeForUndo(args);
+      expect(
+        subtitle.readAsStringSync(),
+        before.replaceFirst('こんにらは', 'こんにちは'),
+      );
+      expect(lines(await read(byId)).first['original'], 'こんにらは');
+      expect(await undo(record), OpUndoStatus.done);
+      expect(subtitle.readAsStringSync(), before);
+    });
+
+    test('用户改过的不覆盖；没有识别记录的字幕不认；id 不能带路径', () async {
+      final Object? revision = (await read(byId))['revision'];
+      subtitle.writeAsStringSync('用户的字幕');
+      expect((await read(byId))['writable'], isFalse);
+      await expectLater(
+        write(<String, Object?>{
+          ...byId,
+          'revision': revision,
+          'lines': <Object?>[
+            <String, Object?>{'id': 0, 'text': 'こんにちは'},
+          ],
+        }),
+        failure(409),
+      );
+      expect(subtitle.readAsStringSync(), '用户的字幕');
+      File(
+        p.join(tmp.path, 'subtitles', 'graphic-ocr-b-1.srt'),
+      ).writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nx\n');
+      for (final String id in <String>[
+        'graphic-ocr-b-1',
+        '../subtitles/graphic-ocr-a-3',
+      ]) {
+        await expectLater(
+          read(<String, String>{'transcriptId': id}),
+          failure(404),
+        );
+      }
+    });
+  });
+
   group('语音转录稿', () {
     const int total = 45;
     late Directory job;
@@ -659,6 +757,47 @@ ${List<String>.generate(30, (int i) => 'Dialogue: 0,0:10:${'$i'.padLeft(2, '0')}
         for (final Object? r in rejectedReasons(result)) (r! as List)[1],
       };
       expect(reasons, <String>{'duplicate_id', 'reply_value_empty'});
+    });
+
+    test('弹层的 AI 校对在跑：外部 AI 读写都 409、撤销不动手，校对写下的不会被盖掉', () async {
+      final String srtPath = p.join(job.path, 'transcript.srt');
+      final Object? revision = (await read(const <String, String>{
+        'transcriptId': 'abc123',
+      }))['revision'];
+      final Map<String, Object?> args = <String, Object?>{
+        'transcriptId': 'abc123',
+        'revision': revision,
+        'lines': batch(40, total, <int, String>{41: '第四十一行。'}),
+      };
+      final OpUndoRecord record = await writeForUndo(args);
+      final GatedAiCompleter ai = GatedAiCompleter((String prompt, int _) {
+        final List<String> rows = const LineSplitter().convert(prompt);
+        final Map<String, Object?> targets =
+            jsonDecode(rows[rows.indexOf(kAsrProofreadTargetHeader) + 1])
+                as Map<String, Object?>;
+        return jsonEncode(<String, String>{
+          for (final MapEntry<String, Object?> e in targets.entries)
+            e.key: '${e.value}。',
+        });
+      });
+      final Future<AsrTranscriptProofreadFileOutcome> proofread =
+          proofreadAsrTranscriptFile(
+            srtPath: srtPath,
+            proofreader: AsrTranscriptProofreader(completer: ai),
+          );
+      await ai.asked;
+      await expectLater(
+        read(const <String, String>{'transcriptId': 'abc123'}),
+        failure(409),
+      );
+      await expectLater(write(args), failure(409));
+      expect(await undo(record), OpUndoStatus.failed, reason: '没动过，等会儿能再撤');
+      ai.release();
+      expect((await proofread).changedCues, total);
+      final String after = File(srtPath).readAsStringSync();
+      expect(after, contains('第0行。'));
+      expect(await undo(record), OpUndoStatus.superseded);
+      expect(File(srtPath).readAsStringSync(), after);
     });
 
     test('没转完的任务不认', () async {

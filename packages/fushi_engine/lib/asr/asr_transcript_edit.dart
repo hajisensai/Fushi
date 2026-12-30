@@ -12,6 +12,7 @@ import 'package:collection/collection.dart';
 import 'package:fushi_asr_core/asr_core.dart'
     show AsrCue, AsrJobFiles, AsrJobState;
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart';
+import 'package:fushi_engine/asr/asr_transcript_write_lock.dart';
 import 'package:fushi_engine/asr/transcript_line_edit.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:path/path.dart' as p;
@@ -231,9 +232,47 @@ class AsrTranscriptUndoLine {
   };
 }
 
-/// 把 [changes] 写进 [srtPath]（与同目录 sidecar），[copyPath] 是仍与它逐字节相同的拷贝，
-/// 一起换。第一次写之前留原稿备份（弹层「还原原稿」用的同一份）。返回撤销凭据。
-Future<List<AsrTranscriptUndoLine>> applyAsrTranscriptChanges(
+/// [copyPath] 在动手之前已经不是 [srtPath] 的拷贝：一方被改过，不覆盖它。
+class AsrTranscriptCopyChanged implements Exception {
+  const AsrTranscriptCopyChanged();
+}
+
+/// 占着这份稿（[AsrTranscriptWriteLock]）读出现稿、交给 [plan] 判定、写回：写下去的一定是
+/// 对着现稿判定的，不会盖掉判定之后别处写的字。[plan] 抛出的原样带出，什么都没写；
+/// [dryRun] 只判定。返回判定与撤销凭据（没写时为空表）。
+///
+/// [copyPath] 是与它逐字节相同的拷贝，一起换；已经不同了抛 [AsrTranscriptCopyChanged]。
+/// 正在 AI 校对时抛 [AsrTranscriptBusy]。
+Future<({TranscriptEditPlan plan, List<AsrTranscriptUndoLine> undo})>
+editAsrTranscript(
+  String srtPath, {
+  required TranscriptEditPlan Function(AsrTranscriptContent content) plan,
+  String? copyPath,
+  bool dryRun = false,
+}) => _exclusive(srtPath, () async {
+  final AsrTranscriptContent content = await readAsrTranscript(srtPath);
+  final TranscriptEditPlan judged = plan(content);
+  if (dryRun || judged.changes.isEmpty) {
+    return (plan: judged, undo: const <AsrTranscriptUndoLine>[]);
+  }
+  if (copyPath != null && !await _sameBytes(srtPath, copyPath)) {
+    throw const AsrTranscriptCopyChanged();
+  }
+  return (
+    plan: judged,
+    undo: await _apply(srtPath, content, judged.changes, copyPath: copyPath),
+  );
+});
+
+Future<T> _exclusive<T>(String srtPath, Future<T> Function() body) async {
+  if (AsrTranscriptWriteLock.isProofreading(srtPath)) {
+    throw const AsrTranscriptBusy();
+  }
+  return AsrTranscriptWriteLock.run(srtPath, body);
+}
+
+/// 第一次写之前留原稿备份（弹层「还原原稿」用的同一份）。
+Future<List<AsrTranscriptUndoLine>> _apply(
   String srtPath,
   AsrTranscriptContent content,
   List<TranscriptLineChange> changes, {
@@ -257,13 +296,14 @@ Future<List<AsrTranscriptUndoLine>> applyAsrTranscriptChanges(
 }
 
 /// 撤销一次写回：时间轴没变、这些行仍是那次写下的字、[copyPath] 仍与稿子相同才放回，
-/// 否则返回 false、什么都不写。别的行之后改成什么都保留。
+/// 否则返回 false、什么都不写。别的行之后改成什么都保留。正在 AI 校对时抛
+/// [AsrTranscriptBusy]。
 Future<bool> restoreAsrTranscriptChanges(
   String srtPath, {
   required String revision,
   required List<AsrTranscriptUndoLine> lines,
   String? copyPath,
-}) async {
+}) => _exclusive(srtPath, () async {
   if (!await File(srtPath).exists()) return false;
   final AsrTranscriptContent content = await readAsrTranscript(srtPath);
   if (asrTranscriptRevision(content.cues) != revision) return false;
@@ -279,7 +319,7 @@ Future<bool> restoreAsrTranscriptChanges(
   }
   await _write(srtPath, content.withCues(next), copyPath);
   return true;
-}
+});
 
 Future<void> _write(
   String srtPath,

@@ -590,6 +590,10 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_engine/media/video/video_subtitle_inherit.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
+import 'package:fushi_engine/media/video/subtitle/image_subtitle_transcript.dart'
+    show ImageSubtitleTranscript, kImageSubtitleFilePrefix;
+import 'package:fushi_engine/media/video/subtitle/srt_writer.dart'
+    show SrtBlock;
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_directory_match.dart';
 import 'package:fushi_asr_subtitles/asr_subtitles.dart'

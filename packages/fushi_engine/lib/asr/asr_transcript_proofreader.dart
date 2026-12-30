@@ -30,6 +30,7 @@ import 'package:fushi_asr_core/asr_core.dart'
         parseAsrCueTokenTimings,
         serializeAsrCueTokens,
         serializeAsrCuesToSrt;
+import 'package:fushi_engine/asr/asr_transcript_write_lock.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
@@ -462,8 +463,9 @@ class AsrTranscriptProofreader {
       targets,
       map,
     );
-    if (verdict is AsrProofreadBatchApplied)
+    if (verdict is AsrProofreadBatchApplied) {
       await partial?.add(key, reply.text);
+    }
     return verdict;
   }
 }
@@ -499,8 +501,9 @@ AsrProofreadBatchVerdict judgeAsrProofreadReply(
 /// 值里的换行换成空格并 trim。不合格返回 [AsrProofreadBatchSkipped]（整批放弃）。
 AsrProofreadBatchVerdict _validateReply(String reply, List<int> targets) {
   final Object? decoded = decodeLooseAiJson(reply);
-  if (decoded is! Map)
+  if (decoded is! Map) {
     return const AsrProofreadBatchSkipped('reply_not_json_object');
+  }
   final Set<String> want = <String>{for (final int i in targets) '$i'};
   final Set<String> got = <String>{for (final Object? k in decoded.keys) '$k'};
   if (got.length != decoded.length ||
@@ -513,11 +516,13 @@ AsrProofreadBatchVerdict _validateReply(String reply, List<int> targets) {
   final Map<int, String> fix = <int, String>{};
   for (final MapEntry<Object?, Object?> e in decoded.entries) {
     final Object? v = e.value;
-    if (v is! String)
+    if (v is! String) {
       return const AsrProofreadBatchSkipped('reply_value_not_string');
+    }
     final String text = v.replaceAll(RegExp(r'\r\n|\r|\n'), ' ').trim();
-    if (text.isEmpty)
+    if (text.isEmpty) {
       return const AsrProofreadBatchSkipped('reply_value_empty');
+    }
     fix[int.parse('${e.key}')] = text;
   }
   return AsrProofreadBatchApplied(fix);
@@ -683,17 +688,21 @@ bool asrTranscriptHasProofreadBackup(String srtPath) =>
     File(_rawSrtPath(srtPath)).existsSync();
 
 /// 把原稿备份拷回 [srtPath]（与同目录 sidecar，备份存在时）。没有备份返回 false。
-/// 还原后保留备份文件。
-Future<bool> restoreAsrTranscriptOriginal(String srtPath) async {
-  final File rawSrt = File(_rawSrtPath(srtPath));
-  if (!rawSrt.existsSync()) return false;
-  await _writeAtomic(srtPath, await rawSrt.readAsBytes());
-  final File rawTokens = File(_rawCueTokensPath(srtPath));
-  if (rawTokens.existsSync()) {
-    await _writeAtomic(_cueTokensPath(srtPath), await rawTokens.readAsBytes());
-  }
-  return true;
-}
+/// 还原后保留备份文件。与其它写方互斥（[AsrTranscriptWriteLock]）。
+Future<bool> restoreAsrTranscriptOriginal(String srtPath) =>
+    AsrTranscriptWriteLock.run(srtPath, () async {
+      final File rawSrt = File(_rawSrtPath(srtPath));
+      if (!rawSrt.existsSync()) return false;
+      await _writeAtomic(srtPath, await rawSrt.readAsBytes());
+      final File rawTokens = File(_rawCueTokensPath(srtPath));
+      if (rawTokens.existsSync()) {
+        await _writeAtomic(
+          _cueTokensPath(srtPath),
+          await rawTokens.readAsBytes(),
+        );
+      }
+      return true;
+    });
 
 /// 一份转录稿：cue 与它带不带逐 token 时间。
 class AsrTranscriptContent {
@@ -806,12 +815,26 @@ Future<void> writeAsrTranscript(
 ///   （也不删已有的）。
 /// - 请求失败 / 取消原样抛出，[srtPath] 与 sidecar 不动；已经答完的批留在同目录的
 ///   [kAsrProofreadPartialFileName]，重跑只问剩下的。
+/// - 从读稿到写回全程占着这份稿（[AsrTranscriptWriteLock]）：写下的是整份，中途让别的
+///   写方写进来就会被盖掉。
 Future<AsrTranscriptProofreadFileOutcome> proofreadAsrTranscriptFile({
   required String srtPath,
   required AsrTranscriptProofreader proofreader,
   SubtitleCancelToken cancel = const SubtitleNeverCancel(),
   void Function(int doneBatches, int totalBatches)? onProgress,
-}) async {
+}) => AsrTranscriptWriteLock.run(
+  srtPath,
+  () => _proofreadFile(srtPath, proofreader, cancel, onProgress),
+  proofreading: true,
+);
+
+Future<AsrTranscriptProofreadFileOutcome> _proofreadFile(
+  String srtPath,
+  AsrTranscriptProofreader proofreader,
+  SubtitleCancelToken cancel,
+  void Function(int doneBatches, int totalBatches)? onProgress,
+) async {
+  throwIfSubtitleCancelled(cancel);
   await backUpAsrTranscriptOriginal(srtPath);
   final AsrTranscriptContent original = await readAsrTranscript(
     srtPath,

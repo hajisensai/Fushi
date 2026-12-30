@@ -1081,6 +1081,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'object id from the DVB stream',
   '../packages/fushi_engine/lib/media/video/bitmap_subtitle/dvb_subtitle_decoder.dart#_DvbState._regions':
       'region id from the DVB stream',
+  '../packages/fushi_engine/lib/asr/asr_transcript_write_lock.dart#AsrTranscriptWriteLock._lanes':
+      'transcript file path',
   '../packages/fushi_engine/lib/media/video/bitmap_subtitle/graphic_subtitle_track_extract.dart#_tsSessions':
       'media file path',
   '../packages/fushi_engine/lib/media/video/bitmap_subtitle/pgs_subtitle_parser.dart#_PgsState._objects':

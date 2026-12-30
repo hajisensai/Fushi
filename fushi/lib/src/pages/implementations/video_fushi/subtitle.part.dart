@@ -3263,8 +3263,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
         return;
       }
       if (texts == null) return;
-      final String srt = buildGraphicSubtitleSrt(texts);
-      if (srt.isEmpty) {
+      final List<SrtBlock> recognized = graphicSubtitleSrtBlocks(texts);
+      if (recognized.isEmpty) {
         _showOsd(t.video_subtitle_graphic_ocr_empty);
         return;
       }
@@ -3279,11 +3279,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
           .substring(0, 12);
       final String target = p.join(
         directory.path,
-        'graphic-ocr-$videoKey-s$streamIndex-'
+        '$kImageSubtitleFilePrefix$videoKey-s$streamIndex-'
         '${DateTime.now().microsecondsSinceEpoch}.srt',
       );
-      await directory.create(recursive: true);
-      await File(target).writeAsString(srt, flush: true);
+      await ImageSubtitleTranscript.create(
+        subtitlePath: target,
+        cues: recognized,
+        bookUid: videoPath == null ? null : _activeBookUid,
+        videoPath: videoPath,
+        streamIndex: streamIndex,
+      );
       if (!isCurrent()) return;
       _graphicSubtitleOcrJob.value = null;
       succeeded = true;
