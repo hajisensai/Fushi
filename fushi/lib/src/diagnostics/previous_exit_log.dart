@@ -39,6 +39,7 @@ import 'package:flutter/widgets.dart';
 import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/held_marker_file.dart';
 import 'package:fushi_launch_presence/fushi_launch_presence.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_platform/fushi_channels.dart';
@@ -321,7 +322,7 @@ const int kSessionMemorySampleCount = 6;
 /// 内存采样间隔。
 const Duration kMemorySampleInterval = Duration(seconds: 30);
 
-/// 会话标记文件：每次状态变化**同步**整份覆写（几十字节），写进内核页缓存后进程下一刻被杀
+/// 会话标记文件：每次状态变化**同步**整份原地覆写（[HeldMarkerFile]，句柄常驻），写进内核页缓存后进程下一刻被杀
 /// 也不丢。
 ///
 /// 诊断标记（会话标记、活动 / 查词 / 导入 / 启动步进面包屑、致命错误同步追加）的落盘语义
@@ -333,9 +334,11 @@ const Duration kMemorySampleInterval = Duration(seconds: 30);
 /// fsync 会话标记，被系统判 ANR（主线程 state=D 停在 `libc fsync`）。所以这些标记一律
 /// 只同步写、不带 `flush: true`；守卫见 `test/diagnostics/diagnostic_marker_no_fsync_guard_test.dart`。
 class SessionMarker {
-  SessionMarker(this.file, {required this.pid, required this.version});
+  SessionMarker(this.file, {required this.pid, required this.version})
+    : _held = HeldMarkerFile(file);
 
   final File file;
+  final HeldMarkerFile _held;
   final int pid;
   final String version;
 
@@ -455,7 +458,7 @@ class SessionMarker {
 
   void _write() {
     try {
-      file.writeAsStringSync(
+      _held.write(
         jsonEncode(<String, Object?>{
           'pid': pid,
           'startedAt': _startedAt,
@@ -1732,7 +1735,7 @@ const Map<String, String> kFixedNameBreadcrumbActivities = <String, String>{
 };
 
 /// 「进程没的时候正在做什么」：长活动（复习同步一轮等）开始时**同步**写一个小文件、
-/// 阶段变化时覆写、结束时删掉。下次启动还在 = 进程死在这次活动里（Dart 接不到的
+/// 阶段变化时覆写、结束时抹成空白。下次启动还有内容 = 进程死在这次活动里（Dart 接不到的
 /// 原生崩溃 / 被系统杀），[PreviousExitLog] 把内容折成
 /// [kActivityCrashRecoveredSource]。[activity] 只能是 `[a-z0-9_]`。
 abstract final class ActivityBreadcrumb {
@@ -1741,32 +1744,35 @@ abstract final class ActivityBreadcrumb {
   static Directory? Function() directoryResolver = () =>
       ErrorLogService.instance.appDirectory;
 
-  static File? _file(String activity) {
+  /// 路径 → 常驻句柄（目录在一次运行里不变，条数 = 活动种类数）。
+  static final Map<String, HeldMarkerFile> _held = <String, HeldMarkerFile>{};
+
+  static HeldMarkerFile? _marker(String activity) {
     assert(_kActivityNamePattern.hasMatch(activity), activity);
     final Directory? dir = directoryResolver();
     if (dir == null) return null;
-    return File(
-      '${dir.path}${Platform.pathSeparator}'
-      '$_kActivityBreadcrumbPrefix$activity$_kActivityBreadcrumbSuffix',
-    );
+    final String path =
+        '${dir.path}${Platform.pathSeparator}'
+        '$_kActivityBreadcrumbPrefix$activity$_kActivityBreadcrumbSuffix';
+    return _held.putIfAbsent(path, () => HeldMarkerFile(File(path)));
   }
 
   static void mark(String activity, String detail) {
-    final File? f = _file(activity);
+    final HeldMarkerFile? f = _marker(activity);
     if (f == null) return;
     try {
       // 不 fsync（BUG-4943）：进程死不丢页缓存，见 [SessionMarker] 文档。
-      f.writeAsStringSync('[${DateTime.now().toIso8601String()}] $detail');
+      f.write('[${DateTime.now().toIso8601String()}] $detail');
     } on FileSystemException catch (e) {
       debugPrint('[ActivityBreadcrumb] mark $activity failed: $e');
     }
   }
 
   static void clear(String activity) {
-    final File? f = _file(activity);
+    final HeldMarkerFile? f = _marker(activity);
     if (f == null) return;
     try {
-      if (f.existsSync()) f.deleteSync();
+      f.clear();
     } on FileSystemException catch (e) {
       debugPrint('[ActivityBreadcrumb] clear $activity failed: $e');
     }
@@ -1782,7 +1788,7 @@ class ActivityBreadcrumbRecord {
   final String detail;
 }
 
-/// 读出并删除 [dir] 里上次进程留下的活动面包屑（含
+/// 读出并清空 [dir] 里上次进程留下的活动面包屑（含
 /// [kFixedNameBreadcrumbActivities]）。只读文件、不下结论：严重级要等上次会话的前后台判定出来后由
 /// [describeActivityBreadcrumb] 定。
 List<ActivityBreadcrumbRecord> takeActivityBreadcrumbs(Directory dir) {
@@ -1796,11 +1802,13 @@ List<ActivityBreadcrumbRecord> takeActivityBreadcrumbs(Directory dir) {
         activityNameFromBreadcrumbFileName(name);
     if (activity == null) continue;
     try {
-      // native 可能死在写到一半：半个 UTF-8 字符也要读得出来。
-      final String detail = utf8
-          .decode(e.readAsBytesSync(), allowMalformed: true)
-          .trim();
-      e.deleteSync();
+      final String? detail = HeldMarkerFile.consume(e);
+      // 导入的两条不走常驻句柄（一条由 native 写），读完照旧删掉。
+      if (name == kImportBreadcrumbFileName ||
+          name == kImportStepBreadcrumbFileName) {
+        e.deleteSync();
+      }
+      if (detail == null) continue;
       out.add(ActivityBreadcrumbRecord(activity, detail));
     } on FileSystemException catch (err) {
       debugPrint('[ActivityBreadcrumb] recover $activity failed: $err');
@@ -1854,7 +1862,7 @@ ExitReportEntry describeActivityBreadcrumb(
   );
 }
 
-/// 读出、删除并折成日志条目（[takeActivityBreadcrumbs] + [describeActivityBreadcrumb]）。
+/// 读出、清空并折成日志条目（[takeActivityBreadcrumbs] + [describeActivityBreadcrumb]）。
 /// 不传会话判定时按「没有上次会话标记」处理。
 List<ExitReportEntry> collectActivityBreadcrumbs(
   Directory dir, {
