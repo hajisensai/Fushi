@@ -113,7 +113,7 @@ void main() {
         cueCount: 2,
         segmentCount: 3,
         totalMs: 3000,
-        fileDurationsMs: <int>[2000, 1000],
+        fileDurationsMs: const <int>[2000, 1000],
       ),
     );
     await cursor.refresh(live);
@@ -213,7 +213,7 @@ void main() {
     });
     live.update(1);
     await _openReader(tester, live);
-    failFakeAudioPlay(StateError('no output device'));
+    failFakeAudioPlay(Exception('no output device'));
     await tester.tap(_button(FushiIcons.play));
     await _until(
       tester,

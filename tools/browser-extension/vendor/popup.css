@@ -5361,6 +5361,7 @@ html.fushi-solid-backdrop .fushi-nav.is-apple .fushi-nav-pill::before {
 
 .fushi-settings-chip {
     box-sizing: border-box;
+    min-width: var(--fushi-set-control);
     min-height: var(--fushi-set-control);
     padding: 4px 12px;
     border: 1px solid var(--fushi-hair);

@@ -822,7 +822,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       expect(timeNotes, 1);
       expect(timeMs.value, 2000);
-      expect(ticks.value.dt, inInclusiveRange(0.0, 0.1));
+      expect(
+        ticks.value.dt,
+        moreOrLessEquals(0.016, epsilon: 1e-6),
+        reason: '按帧时间推进，不读墙钟',
+      );
+      expect(ticks.value.elapsed, moreOrLessEquals(0.048, epsilon: 1e-6));
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });

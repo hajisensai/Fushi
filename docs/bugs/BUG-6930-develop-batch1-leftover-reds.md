@@ -1,4 +1,4 @@
-## BUG-6920 · 2026-12-30 第一批集成合入后 develop 自己还红的几处，所有 PR 的 CI 必红
+## BUG-6930 · 2026-12-30 第一批集成合入后 develop 自己还红的几处，所有 PR 的 CI 必红
 - **报告**：2026-12-30（PR #6022 的 CI，run 52772984363）
 - **真实性**：✅ 真 bug（按 CI 日志和提交记录判定，未在 develop 上本机复跑）。下列文件都不在 #6022 的改动里，改动来自 develop 的 `624247b4539`（复习首页重做）、`965938203d1`（转录跟读）、`5a1e8875eba`（句尾人声标记）与集成提交 `d2362c7171a`：
   1. `fushi/test/srs/donation/srs_donation_widgets_test.dart:27`、`:148`：从 `fushi_m3e_list_card.dart` 引 `FushiCard`，该库不导出它，analyze 报 2 条 error。

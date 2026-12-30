@@ -278,8 +278,9 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         if (track.sourceId.present) ?track.sourceId.value,
     }) {
       final MediaSourceRow? source = await getMediaSourceById(id);
-      if (source != null && source.isMusicLocked)
+      if (source != null && source.isMusicLocked) {
         await _lockSourceAlbums(source);
+      }
     }
     return remap.tracks;
   });

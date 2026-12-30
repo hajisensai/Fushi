@@ -661,7 +661,10 @@ const int kSchedProtocol = 1;
 /// 88: a trial batch is let go once the scheduler that sent it is gone
 /// (BUG-6929); what a snapshot for a cloud machine needs is asked of the
 /// mailbox repository, each step with its own time (BUG-6923).
-const int kSchedGeneration = 88;
+///
+/// 89: jobs of coding sessions, taken from their mailbox
+/// (sched_session_queue.dart).
+const int kSchedGeneration = 89;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;
