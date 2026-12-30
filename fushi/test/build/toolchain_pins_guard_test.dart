@@ -372,8 +372,31 @@ source tool/linux/build_image.sh test-tag
             // setup-fushi-flutter 在 Windows 上先跑 ensure-unzip（BUG-6148），早于它的源码
             // 标签里没有这个 action。
             '/.github/actions/ensure-unzip/',
+            if (platform == 'linux') '/.github/scripts/server_smoke_status.sh',
           ],
         );
+        if (platform == 'linux') {
+          expect(
+            prepare['if'],
+            contains(
+              "hashFiles('.github/scripts/server_smoke_status.sh') == ''",
+            ),
+          );
+          expect(
+            prepare['run'],
+            contains('if [[ ! -f rust-toolchain.toml ]]; then'),
+          );
+          expect(
+            prepare['run'],
+            contains(
+              'cp .ci-toolchain/.github/scripts/server_smoke_status.sh .github/scripts/',
+            ),
+          );
+          expect(
+            steps.namedStep('Smoke (serve + embedded engine + models)')['run'],
+            contains('bash .github/scripts/server_smoke_status.sh'),
+          );
+        }
         expect(prepare['run'], isNot(contains('.fvmrc')));
       }
     },
