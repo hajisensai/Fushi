@@ -815,15 +815,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     );
     if (hidden == null || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      FushiSnackBar(
-        content: Text(t.remote_book_hidden_message),
-        action: SnackBarAction(
-          label: t.undo,
-          // 按条目删（removeHiddenRemoteBooks 在库事务里规范化 host 键再比对）：提示
-          // 显示期间配对写口可能已把这台 host 的键并走。
-          onPressed: () =>
-              prefs.removeHiddenRemoteBooks(<HiddenRemoteBook>[hidden]),
-        ),
+      FushiUndoSnackBar(
+        message: t.remote_book_hidden_message,
+        undoLabel: t.undo,
+        // 按条目删（removeHiddenRemoteBooks 在库事务里规范化 host 键再比对）：提示
+        // 显示期间配对写口可能已把这台 host 的键并走。
+        onUndo: () => prefs.removeHiddenRemoteBooks(<HiddenRemoteBook>[hidden]),
       ),
     );
   }

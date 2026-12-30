@@ -17,6 +17,7 @@ import 'package:fushi_engine/media/music/music_cover_source.dart'
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_font.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_audio.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_background.dart';
@@ -653,6 +654,7 @@ class LyricVisualizerContext {
     this.lockedIllustrations = const <int>{},
     this.agentImages = const <int, ImageProvider>{},
     this.agentMembers = const <int, List<int>>{},
+    this.lineMoods = const <int, BookMood?>{},
     this.hostFont = LyricVisualizerFont.none,
     this.onOpenIllustration,
     this.onOpenPicture,
@@ -725,6 +727,10 @@ class LyricVisualizerContext {
   /// 几个人一起说的说话人 → 里面的每个人（都是 [LyricTimeline.agents] 下标）：头像画这几个人的。
   /// 同一段时间轴始终是同一个对象。
   final Map<int, List<int>> agentMembers;
+
+  /// 有声书里标注过情绪的句子：[LyricTimeline.lines] 下标 → 用哪张表情；值为 null = 标注过、
+  /// 但没有对应的表情。不在表里的句子没有标注。同一段时间轴始终是同一个对象。
+  final Map<int, BookMood?> lineMoods;
 
   /// 宿主处的字体（音乐 = 界面字体，有声书 = 正文字体）；样式取 [font]，不直接用它。
   final LyricVisualizerFont hostFont;
@@ -825,6 +831,7 @@ class LyricVisualizerContext {
     Set<int>? lockedIllustrations,
     Map<int, ImageProvider>? agentImages,
     Map<int, List<int>>? agentMembers,
+    Map<int, BookMood?>? lineMoods,
     LyricVisualizerFont? hostFont,
     ValueChanged<int>? onOpenIllustration,
     ValueChanged<Widget>? onOpenPicture,
@@ -857,6 +864,7 @@ class LyricVisualizerContext {
     lockedIllustrations: lockedIllustrations ?? this.lockedIllustrations,
     agentImages: agentImages ?? this.agentImages,
     agentMembers: agentMembers ?? this.agentMembers,
+    lineMoods: lineMoods ?? this.lineMoods,
     hostFont: hostFont ?? this.hostFont,
     onOpenIllustration: onOpenIllustration ?? this.onOpenIllustration,
     onOpenPicture: onOpenPicture ?? this.onOpenPicture,
@@ -893,6 +901,7 @@ class LyricVisualizerContext {
       setEquals(other.lockedIllustrations, lockedIllustrations) &&
       identical(other.agentImages, agentImages) &&
       identical(other.agentMembers, agentMembers) &&
+      identical(other.lineMoods, lineMoods) &&
       other.hostFont == hostFont &&
       other.onOpenIllustration == onOpenIllustration &&
       other.onOpenPicture == onOpenPicture &&

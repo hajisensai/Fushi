@@ -485,6 +485,7 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
         ),
         SettingsSegmentedItem<LyricVisualizerIntensity>(
           id: 'music.visualizer_intensity',
+          intensity: true,
           title: t.music_visualizer_intensity,
           subtitle: t.music_visualizer_intensity_hint,
           icon: FushiIcons.animation,

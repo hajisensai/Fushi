@@ -1471,12 +1471,8 @@ class _GalAttachedCalibrationDialogState
       FushiFilledButton(
         key: const ValueKey<String>('game-attached-calibration-commit'),
         onPressed: _allConfirmed && !_committing ? _commit : null,
-        child: _committing
-            ? const SizedBox.square(
-                dimension: 18,
-                child: FushiCircularProgressIndicator(strokeWidth: 2),
-              )
-            : Text(t.game_lookup_attached_calibration_commit),
+        busy: _committing,
+        child: Text(t.game_lookup_attached_calibration_commit),
       ),
     ];
     // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来）；

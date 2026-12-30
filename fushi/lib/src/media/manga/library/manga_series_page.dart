@@ -836,6 +836,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
       icon: FushiIcons.delete,
       confirmLabel: t.dialog_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed || !mounted) return;
     try {

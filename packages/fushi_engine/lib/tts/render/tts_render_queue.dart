@@ -517,7 +517,7 @@ class TtsRenderRejected implements Exception {
   String toString() => 'TtsRenderRejected($bookKey, $reason)';
 }
 
-/// 排新任务前的准入判据：返回原因码 = 拒收，null = 放行。
+/// 排新任务 / 重试前的准入判据：返回原因码 = 拒收，null = 放行。
 typedef TtsRenderAdmission = String? Function(String bookKey);
 
 /// 这本书此刻有没有会被制作结果**整组替换**的有声书：有就返回它的内容标识，没有（没有有声
@@ -717,6 +717,8 @@ class TtsRenderQueue extends EngineChangeNotifier {
     notifyListeners();
   }
 
+  /// 重新排上失败 / 已取消的任务。与 [enqueue] 过同一道准入，被拒抛
+  /// [TtsRenderRejected]。
   Future<void> retry(String id) async {
     final TtsRenderJob? job = _find(id);
     if (job == null ||
@@ -724,14 +726,18 @@ class TtsRenderQueue extends EngineChangeNotifier {
             job.status != TtsRenderJobStatus.cancelled)) {
       return;
     }
+    String? replaces = job.replaces;
     if (job.error == kTtsAudiobookChangedCode) {
       // 失败文案已经说明「现有的有声书变了，重试会用新做的章替换它」：重试就是用户对
       // 现在这一份的选择。别的失败重试不更新前提，免得替用户答应。
-      final String? replaces = await _replacedBy(job.kind, job.bookKey);
+      replaces = await _replacedBy(job.kind, job.bookKey);
       if (_find(id) != job || !job.isTerminal) return;
-      job.replaces = replaces;
     }
+    // 判据与排上在同一个同步段里，不会判完放行又被别处占走。
+    final String? rejected = _admission?.call(job.bookKey);
+    if (rejected != null) throw TtsRenderRejected(job.bookKey, rejected);
     job
+      ..replaces = replaces
       ..status = TtsRenderJobStatus.queued
       ..phase = null
       ..error = null
