@@ -1592,6 +1592,8 @@ void main() {
       ) async {
         controller.nextGraphicGate = Completer<bool>()..complete(false);
         unawaited(hooks.debugSelectRemoteEmbeddedSubtitle(4));
+        // 屏障：第二次选轨开始时闸门已给出「没选上」，它的处理全在微任务里，driveUntil 返回
+        // 前又推了一帧，会提前落定的话这时已经落定。
         await driveUntil(
           tester,
           () => controller.graphicSelections.length == 2,
@@ -1602,10 +1604,16 @@ void main() {
           'embedded:3',
         );
       });
+      // 屏障：提示是选上之后的最后一步，落定与记忆都在它之前。
       await driveUntil(
         tester,
-        () => hooks.debugCurrentSubtitleSource == 'embedded:4',
+        () => hooks.debugOsdMessages.contains(
+          t.video_subtitle_graphic_shown(
+            label: 'Embedded 4: hdmv_pgs_subtitle',
+          ),
+        ),
       );
+      expect(hooks.debugCurrentSubtitleSource, 'embedded:4');
       expect(controller.graphicSelections, unorderedEquals(<int>[0, 1, 0, 1]));
       expect(prefs.remoteSubtitleSource('ep-a', episodeIndex: 0), 'embedded:4');
       expect(
