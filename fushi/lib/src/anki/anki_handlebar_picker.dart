@@ -158,6 +158,19 @@ String _ankiHandlebarBaseLabel(String option) {
   };
 }
 
+/// 选择器里跟在标签下面的一句补充；没有要补充的返回 null。
+///
+/// 主释义用哪本词典按「长按选中 → 划选文字所在 → 第一本」取（`miningDictionaryFor`，
+/// 弹窗 `00-core.js`）：划选也算选中，标签放不下的后果与固定用一本的办法写在这里
+/// （反馈 LEPeka3Y1s）。
+String? ankiHandlebarNote(String option) =>
+    switch (AnkiHandlebar.fromWire(option)) {
+      AnkiHandlebar.glossaryFirst => t.handlebar_glossary_first_hint,
+      AnkiHandlebar.popupSelectionText ||
+      AnkiHandlebar.popupSelectionHtml => t.handlebar_popup_selection_hint,
+      _ => null,
+    };
+
 /// 默认标签回调：恒等返回原字面量（const 构造器默认值需顶层函数）。
 String _identityLabel(String option) => option;
 
@@ -274,6 +287,11 @@ class _AnkiHandlebarPickerDialogState extends State<AnkiHandlebarPickerDialog> {
                       // 当前映射行：M3E secondaryContainer 选中底 + 实心勾。
                       return FushiListItem(
                         title: Text(widget.labelFor(opt)),
+                        titleMaxLines: 3,
+                        subtitle: switch (ankiHandlebarNote(opt)) {
+                          final String note => Text(note),
+                          null => null,
+                        },
                         selected: isSelected,
                         selectedShape: FushiListItemSelectedShape.pill,
                         trailing: isSelected
