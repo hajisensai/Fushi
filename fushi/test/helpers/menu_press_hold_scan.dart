@@ -29,6 +29,11 @@ const Set<String> kMenuOpeners = <String>{
   'FushiAnchoredPopoverRoute',
 };
 
+/// 从锚定面板里问一句「删不删」的确认框不是菜单：按住即开会让手指滑过去松手就删掉，
+/// 所以不从这个文件往外找。
+const String kConfirmPopoverPath =
+    'lib/src/utils/components/fushi_confirm_popover.dart';
+
 /// 点按回调的参数名：接到这些参数上就是「点按打开菜单」。
 const Set<String> kTapLabels = <String>{
   'onTap',
@@ -171,6 +176,7 @@ class _Scan {
       final Set<String> global = <String>{..._global};
       final Set<_Opener> openers = <_Opener>{..._openers};
       for (final SourceFile file in files) {
+        if (file.path == kConfirmPopoverPath) continue;
         if (!_mentions(file, newGlobal, newOpeners)) continue;
         final _FileVisitor visitor = _FileVisitor(this, file);
         file.unit.accept(visitor);

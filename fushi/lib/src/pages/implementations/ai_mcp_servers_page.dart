@@ -453,6 +453,7 @@ class _AiMcpServerEditPageState extends State<AiMcpServerEditPage> {
       icon: FushiIcons.delete,
       confirmLabel: t.ai_mcp_client_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok) return;
     await widget.prefs.setAiMcpClientServers(<McpServerConfig>[

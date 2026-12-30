@@ -183,6 +183,7 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
         path: _engine.settings.dir ?? '',
       ),
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     try {

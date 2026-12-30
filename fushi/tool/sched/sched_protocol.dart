@@ -658,7 +658,13 @@ const int kSchedProtocol = 1;
 /// for the next one alone; compiling is no part of a machine's speed, and
 /// `localDone` of a test batch says in `ranMs` what its tests took alone
 /// (BUG-6921). Message fields unchanged.
-const int kSchedGeneration = 87;
+/// 88: a trial batch is let go once the scheduler that sent it is gone
+/// (BUG-6929); what a snapshot for a cloud machine needs is asked of the
+/// mailbox repository, each step with its own time (BUG-6923).
+///
+/// 89: jobs of coding sessions, taken from their mailbox
+/// (sched_session_queue.dart).
+const int kSchedGeneration = 89;
 
 /// The first scheduler that knows of local batches in checkouts of their own.
 const int kSchedLocalCopiesGeneration = 75;

@@ -142,6 +142,7 @@ class _MangaOcrModelsStorageSectionState
       icon: FushiIcons.delete,
       confirmLabel: t.manga_ocr_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok || !mounted) return;
     setState(() => row.deleting = true);
@@ -231,13 +232,8 @@ class _MangaOcrModelsStorageSectionState
     final Widget delete = FushiOutlinedButton.icon(
       key: ValueKey<String>('ocr-models-delete-${row.model.key}'),
       onPressed: row.deleting ? null : () => unawaited(_confirmDelete(row)),
-      icon: row.deleting
-          ? const SizedBox(
-              width: 16,
-              height: 16,
-              child: FushiCircularProgressIndicator(strokeWidth: 2),
-            )
-          : const FushiIcon(FushiIcons.delete, size: 18),
+      busy: row.deleting,
+      icon: const FushiIcon(FushiIcons.delete, size: 18),
       label: Text(t.manga_ocr_delete),
     );
     if (status.allReady) return delete;

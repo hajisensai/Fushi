@@ -146,6 +146,7 @@ class _WebBrowserHistoryPageState extends State<WebBrowserHistoryPage>
       icon: FushiIcons.deleteSweep,
       confirmLabel: t.options_delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     await widget.store.clearHistory(since: range.sinceFrom(DateTime.now()));

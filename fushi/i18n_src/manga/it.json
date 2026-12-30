@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "Tono",
   "manga_audio_line_emotion_synth_hint": "L'emozione viene usata quando la battuta è doppiata: le voci con controllo dell'emozione la usano direttamente, le altre regolano velocità, intonazione e volume",
   "manga_audio_line_intensity": "Intensità del tono",
-  "manga_audio_line_intensity_hint": "0–100; lascia vuoto per non specificare",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "Tipo di battuta",
   "manga_audio_line_move_down": "Sposta dopo",
   "manga_audio_line_move_up": "Sposta prima",

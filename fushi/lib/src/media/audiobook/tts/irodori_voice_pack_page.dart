@@ -192,6 +192,7 @@ class _IrodoriVoicePackPageState extends ConsumerState<IrodoriVoicePackPage>
       title: t.audiobook_tts_voice_pack_delete_confirm(name: pack.character),
       icon: FushiIcons.delete,
       destructive: true,
+      nearTrigger: true,
     );
     if (!ok || !mounted) return;
     _store.remove(pack.id);

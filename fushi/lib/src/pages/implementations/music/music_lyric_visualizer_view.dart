@@ -17,6 +17,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart'
+    show BookMood;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
@@ -95,6 +97,7 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.lockedIllustrations = const <int>{},
     this.agentImages = const <int, ImageProvider>{},
     this.agentMembers = const <int, List<int>>{},
+    this.lineMoods = const <int, BookMood?>{},
     this.contentFont,
     this.onOpenIllustration,
     this.onLookup,
@@ -168,6 +171,9 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// 有声书合声的成员（见 [LyricVisualizerContext.agentMembers]）；歌曲没有。
   final Map<int, List<int>> agentMembers;
+
+  /// 有声书逐句标注的表情（见 [LyricVisualizerContext.lineMoods]）；歌曲没有。
+  final Map<int, BookMood?> lineMoods;
 
   /// 歌词用的字体（有声书 = 正文字体）；null = 跟界面字体。
   final LyricVisualizerFont? contentFont;
@@ -413,6 +419,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         lockedIllustrations: widget.lockedIllustrations,
         agentImages: widget.agentImages,
         agentMembers: widget.agentMembers,
+        lineMoods: widget.lineMoods,
         hostFont: LyricVisualizerFont.ofStyle(textStyle),
         onOpenIllustration: widget.onOpenIllustration,
         onOpenPicture: widget.interactive ? _openPicture : null,

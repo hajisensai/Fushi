@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "Tom",
   "manga_audio_line_emotion_synth_hint": "A emoção é usada quando a fala é dublada: vozes com controle de emoção a usam diretamente, as outras ajustam velocidade, tom e volume",
   "manga_audio_line_intensity": "Intensidade do tom",
-  "manga_audio_line_intensity_hint": "0–100; deixe vazio para não especificar",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "Tipo de fala",
   "manga_audio_line_move_down": "Mover para depois",
   "manga_audio_line_move_up": "Mover para antes",

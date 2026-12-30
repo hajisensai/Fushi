@@ -332,13 +332,8 @@ class _AsrModelsSettingsSectionState extends State<AsrModelsSettingsSection>
     final Widget delete = FushiOutlinedButton.icon(
       key: ValueKey<String>('asr-models-delete-${row.pack.id}'),
       onPressed: row.deleting ? null : () => unawaited(_confirmDelete(row)),
-      icon: row.deleting
-          ? const SizedBox(
-              width: 16,
-              height: 16,
-              child: FushiCircularProgressIndicator(strokeWidth: 2),
-            )
-          : const FushiIcon(FushiIcons.delete, size: 18),
+      busy: row.deleting,
+      icon: const FushiIcon(FushiIcons.delete, size: 18),
       label: Text(t.asr_models_delete),
     );
     if (status.ready) return delete;

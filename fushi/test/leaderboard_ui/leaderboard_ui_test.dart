@@ -951,7 +951,12 @@ void main() {
       server.paged = true;
       server.hold = (http.Request r) async => !isSecondPage(r);
       await tester.pumpWidget(wrap(service, page));
-      await settle(tester);
+      await pumpRealUntil(
+        tester,
+        () => find.text(first).evaluate().isNotEmpty,
+        what: '第一页到了',
+        pumpStep: const Duration(milliseconds: 20),
+      );
       expect(find.text(first), findsOneWidget);
 
       await press(tester, t.discovery_load_more);

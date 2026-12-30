@@ -42,8 +42,9 @@ import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dar
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dart';
 import 'package:fushi/src/pages/implementations/collection_management_page.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
-    show activeContextMenuAnchor;
+    show activeContextMenuAnchor, activeContextMenuSource;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -11379,6 +11380,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }) async {
     // 右键锚点只在同步派发期间可读：先取下来，下面 await 取成员后仍弹在指针处。
     final Offset? anchor = activeContextMenuAnchor;
+    final RenderRepaintBoundary? source = activeContextMenuSource;
     final VideoBookRepository repo = widget.repo;
     final AppModel appModel = ref.read(appProvider);
     final FushiDatabase db = appModel.database;
@@ -11417,6 +11419,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     return showCollectionContextDialog(
       context: context,
       anchor: anchor,
+      source: source,
       db: db,
       collection: collection,
       resolveCoverImage: coverOf,
@@ -12994,7 +12997,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       selectedCount: _selectedUids.length + _selectedCollectionIds.length,
       onSelectAll: _selectAllVisible,
       onInvertSelection: _invertSelection,
-      actions: batchActionButtons(context, _batchActions()),
+      actions: _batchActions(),
+      onExit: _exitSelectionMode,
     );
   }
 

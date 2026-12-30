@@ -239,6 +239,7 @@ class _BookTrackingDialogState extends State<BookTrackingDialog>
       cancelLabel: t.cancel,
       icon: FushiIcons.linkOff,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed) return;
     await _run(

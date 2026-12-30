@@ -3527,13 +3527,8 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
       secondaryActions: <Widget>[
         FushiFilledButton.tonalIcon(
           onPressed: _testing ? null : _testConnection,
-          icon: _testing
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: FushiCircularProgressIndicator(strokeWidth: 2),
-                )
-              : const FushiIcon(FushiIcons.lan, size: 18),
+          busy: _testing,
+          icon: const FushiIcon(FushiIcons.lan, size: 18),
           label: Text(t.sync_test_connection),
         ),
       ],

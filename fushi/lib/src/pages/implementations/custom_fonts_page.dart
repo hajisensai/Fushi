@@ -1326,6 +1326,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       icon: FushiIcons.delete,
       confirmLabel: t.font_library_delete_action,
       destructive: true,
+      nearTrigger: true,
     );
     if (!confirmed || !mounted) return;
     final int current = _indexOfIdentity(row.identity);
@@ -2349,12 +2350,13 @@ class _RecommendedFontsPageState extends State<RecommendedFontsPage> {
                   ..clear()
                   ..addAll(next);
               }),
-              actions: <Widget>[
-                FushiIconButton(
-                  key: const ValueKey<String>('recommended-fonts-download'),
-                  tooltip: t.dialog_import,
+              onExit: () => setState(_selected.clear),
+              actions: <BatchAction>[
+                BatchAction(
+                  key: 'recommended-fonts-download',
+                  label: t.dialog_import,
                   icon: Icons.download_outlined,
-                  onTap: () => Navigator.pop(context, <RecommendedFont>[
+                  onPressed: () => Navigator.pop(context, <RecommendedFont>[
                     for (final RecommendedFont font in recommendedFontsCatalog)
                       if (_selected.contains(font.name)) font,
                   ]),
