@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T12:26:00Z",
+ "generatedAt": "2026-12-30T12:31:46Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "cbe0af581f2da9573fc1bd5e785d18e46b9722a3",
-  "seq": 40442
+  "sha": "b7f665007cea5366470b5882ccaef79696587208",
+  "seq": 40444
  },
  "builds": [
   {
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "edac6cb0cf717bdedeabdfcf8094b600e9560fa7",
    "unknown": false,
-   "publishedAt": "2026-12-30T12:25:33Z",
+   "publishedAt": "2026-12-30T12:31:28Z",
    "testflight": true,
    "baseSeq": 40390,
    "prs": [
@@ -64,8 +64,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/52737316571"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -230,48 +229,13 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/51738168366"
     }
    }
-  },
-  {
-   "seq": 40245,
-   "version": "3.4.2",
-   "sha": "7be616067632bd1ddf813fc555d47acd2cc05def",
-   "unknown": false,
-   "publishedAt": "2026-12-25T06:17:09Z",
-   "testflight": false,
-   "baseSeq": 40234,
-   "prs": [
-    5831
-   ],
-   "direct": [
-    {
-     "sha": "2c4776e5524f6e88e7d9ecd58f535905bfa5d022",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51726401544"
-    }
-   }
   }
  ],
  "pending": {
-  "headSha": "cbe0af581f2da9573fc1bd5e785d18e46b9722a3",
-  "headSeq": 40442,
+  "headSha": "b7f665007cea5366470b5882ccaef79696587208",
+  "headSeq": 40444,
   "prs": [
+   6011,
    6010,
    6006
   ],
@@ -302,15 +266,6 @@
   }
  },
  "prs": {
-  "5831": {
-   "number": 5831,
-   "title": "fix(sched): 能外派的测试不再压在本机，改调度器的分支也能上云（BUG-6499）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-25T04:43:01Z",
-   "additions": 445,
-   "deletions": 105,
-   "labels": []
-  },
   "5835": {
    "number": 5835,
    "title": "集成第三批：视频与下载 5 个 PR",
@@ -462,6 +417,15 @@
    "mergedAt": "2026-12-30T12:04:41Z",
    "additions": 1540,
    "deletions": 167,
+   "labels": []
+  },
+  "6011": {
+   "number": 6011,
+   "title": "云端会话的 CI 红灯改走 Auto-fix",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T12:28:08Z",
+   "additions": 29,
+   "deletions": 18,
    "labels": []
   }
  }
