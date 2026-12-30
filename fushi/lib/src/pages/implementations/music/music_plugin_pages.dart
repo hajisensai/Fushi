@@ -6,6 +6,8 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_login_entry.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_labels.dart';
 import 'package:fushi/src/restricted/music_plugin_ui_feature.dart';
@@ -700,6 +702,16 @@ class _MusicPluginBrowsePageState
           ),
       ],
     );
+    final bool hasFooter = _loading || _hasMore || _error != null;
+    final Widget footer = FushiLoadMoreFooter(
+      status: FushiLoadMoreStatus.of(
+        hasMore: _hasMore,
+        loading: _loading,
+        failed: _error != null,
+      ),
+      failedText: _error == null ? null : musicPluginErrorText(_error!),
+      onLoadMore: () => unawaited(_loadMore()),
+    );
     final Widget results;
     if (_error != null && _items.isEmpty) {
       results = musicBrowseErrorView(
@@ -723,7 +735,9 @@ class _MusicPluginBrowsePageState
     } else if (style == MusicViewStyle.blocks) {
       results = NotificationListener<ScrollNotification>(
         onNotification: (ScrollNotification n) {
-          if (_hasMore && n.metrics.extentAfter < 600) unawaited(_loadMore());
+          if (_hasMore && _error == null && n.metrics.extentAfter < 600) {
+            unawaited(_loadMore());
+          }
           return false;
         },
         child: MusicStyledCollection(
@@ -750,18 +764,15 @@ class _MusicPluginBrowsePageState
                     i,
                     size,
                   ),
-          footer: _loading || _hasMore
-              ? Padding(
-                  padding: EdgeInsets.all(tokens.spacing.gap),
-                  child: const FushiLinearProgressIndicator(),
-                )
-              : null,
+          footer: hasFooter ? footer : null,
         ),
       );
     } else {
       results = NotificationListener<ScrollNotification>(
         onNotification: (ScrollNotification n) {
-          if (_hasMore && n.metrics.extentAfter < 600) unawaited(_loadMore());
+          if (_hasMore && _error == null && n.metrics.extentAfter < 600) {
+            unawaited(_loadMore());
+          }
           return false;
         },
         child: FushiEntranceScope(
@@ -776,16 +787,13 @@ class _MusicPluginBrowsePageState
                 tokens.spacing.section,
               ),
             ),
-            itemCount: _items.length + (_loading || _hasMore ? 1 : 0),
+            itemCount: _items.length + (hasFooter ? 1 : 0),
             itemBuilder: fushiStaggeredItemBuilder((
               BuildContext context,
               int i,
             ) {
               if (i >= _items.length) {
-                return Padding(
-                  padding: EdgeInsets.all(tokens.spacing.gap),
-                  child: const FushiLinearProgressIndicator(),
-                );
+                return footer;
               }
               return _itemTile(context, i);
             }),

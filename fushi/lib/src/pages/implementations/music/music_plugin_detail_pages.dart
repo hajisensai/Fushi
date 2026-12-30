@@ -112,75 +112,6 @@ List<Widget> _introBlocks(BuildContext context, String raw) => <Widget>[
     },
 ];
 
-/// 可展开的长文本（专辑 / 歌单简介）：超过 [maxLines] 才出「展开 / 收起」。
-class _ExpandableText extends StatefulWidget {
-  const _ExpandableText(this.text, {super.key});
-
-  /// 收起时最多显示的行数。
-  static const int maxLines = 3;
-
-  final String text;
-
-  @override
-  State<_ExpandableText> createState() => _ExpandableTextState();
-}
-
-class _ExpandableTextState extends State<_ExpandableText> {
-  bool _expanded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextStyle style = context.fushiType.bodyMedium.copyWith(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-    );
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints c) {
-        final TextPainter painter = TextPainter(
-          text: TextSpan(text: widget.text, style: style),
-          maxLines: _ExpandableText.maxLines,
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout(maxWidth: c.maxWidth);
-        final bool overflows = painter.didExceedMaxLines;
-        painter.dispose();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiAnimatedSize(
-              duration: fushiMotionDuration(context, FushiMotion.medium),
-              curve: FushiSpringCurve.effects,
-              alignment: Alignment.topLeft,
-              child: Text(
-                widget.text,
-                style: style,
-                maxLines: _expanded ? null : _ExpandableText.maxLines,
-                overflow: _expanded ? null : TextOverflow.ellipsis,
-              ),
-            ),
-            if (overflows || _expanded)
-              FushiPressScale(
-                child: FushiTextButton(
-                  key: const ValueKey<String>(
-                    'music-plugin-description-toggle',
-                  ),
-                  onPressed: () => setState(() {
-                    _expanded = !_expanded;
-                  }),
-                  child: Text(
-                    _expanded
-                        ? t.music_plugin_description_less
-                        : t.music_plugin_description_more,
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
-}
-
 /// 作品总时长（「1 小时 38 分」/「42 分钟」）。
 String _pluginAlbumDurationLabel(int ms) {
   final Duration d = Duration(milliseconds: ms);
@@ -725,9 +656,17 @@ class _MusicPluginCollectionPageState
         ),
         ?albumTags,
         if (description != null)
-          _ExpandableText(
+          FushiExpandableText(
             musicIntroPlainText(description),
             key: const ValueKey<String>('music-plugin-collection-description'),
+            style: context.fushiType.bodyMedium.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+            expandLabel: t.music_plugin_description_more,
+            collapseLabel: t.music_plugin_description_less,
+            toggleKey: const ValueKey<String>(
+              'music-plugin-description-toggle',
+            ),
           ),
       ],
     );
@@ -1311,28 +1250,16 @@ class _MusicPluginArtistPageState
 
   /// 分页列表尾部：加载中 / 出错重试 / 空。
   Widget _feedFooter(_ArtistTab tab, _PagedFeed<Object> feed) {
-    if (feed.error case final Object e) {
-      return Row(
-        children: <Widget>[
-          Expanded(
-            child: Text(
-              musicPluginErrorText(e),
-              style: context.fushiType.bodySmall,
-            ),
-          ),
-          FushiPressScale(
-            child: FushiTextButton(
-              onPressed: () => unawaited(_loadMore(tab)),
-              child: Text(t.retry),
-            ),
-          ),
-        ],
-      );
-    }
-    if (feed.loading || feed.hasMore) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 16),
-        child: FushiLinearProgressIndicator(),
+    if (feed.error != null || feed.loading || feed.hasMore) {
+      final Object? error = feed.error;
+      return FushiLoadMoreFooter(
+        status: FushiLoadMoreStatus.of(
+          hasMore: feed.hasMore,
+          loading: feed.loading,
+          failed: error != null,
+        ),
+        failedText: error == null ? null : musicPluginErrorText(error),
+        onLoadMore: () => unawaited(_loadMore(tab)),
       );
     }
     if (feed.items.isEmpty) {

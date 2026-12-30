@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -1216,7 +1217,13 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
         SliverSafeArea(
           top: false,
           sliver: SliverToBoxAdapter(
-            child: DiscoveryLoadMoreFooter(loading: _loadingMore),
+            child: FushiLoadMoreFooter(
+              status: FushiLoadMoreStatus.of(
+                hasMore: _hasMore,
+                loading: _loadingMore,
+              ),
+              onLoadMore: () => unawaited(_loadMore()),
+            ),
           ),
         ),
       ],

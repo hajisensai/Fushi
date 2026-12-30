@@ -19,7 +19,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
@@ -163,23 +162,6 @@ class DiscoveryProviderWarningBanner extends StatelessWidget {
                 textAlign: TextAlign.end,
               ),
       ),
-    );
-  }
-}
-
-/// 列表尾：翻页加载中给转圈，否则留一段页尾空白。
-class DiscoveryLoadMoreFooter extends StatelessWidget {
-  const DiscoveryLoadMoreFooter({required this.loading, super.key});
-
-  final bool loading;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    if (!loading) return SizedBox(height: tokens.spacing.section);
-    return Padding(
-      padding: EdgeInsets.all(tokens.spacing.card),
-      child: Center(child: adaptiveIndicator(context: context)),
     );
   }
 }

@@ -11,6 +11,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -795,9 +796,11 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
             onTap: () => _openUser(row.account.id),
           ),
         ),
-      LeaderboardLoadMore(
-        hasMore: _rankHasMore,
-        loading: _loadingMore,
+      FushiLoadMoreFooter(
+        status: FushiLoadMoreStatus.of(
+          hasMore: _rankHasMore,
+          loading: _loadingMore,
+        ),
         onLoadMore: () => unawaited(_loadMoreRank()),
       ),
     ];
@@ -848,9 +851,11 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
           ),
           onTap: () => _openWork(row.work.id),
         ),
-      LeaderboardLoadMore(
-        hasMore: _popularHasMore,
-        loading: _loadingMore,
+      FushiLoadMoreFooter(
+        status: FushiLoadMoreStatus.of(
+          hasMore: _popularHasMore,
+          loading: _loadingMore,
+        ),
         onLoadMore: () => unawaited(_loadMorePopular()),
       ),
     ];

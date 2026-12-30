@@ -574,38 +574,6 @@ class _LeaderboardCoverState extends ConsumerState<LeaderboardCover> {
   }
 }
 
-/// 列表尾：还有下一页时是「加载更多」按钮（可聚焦），加载中是转圈。
-class LeaderboardLoadMore extends StatelessWidget {
-  const LeaderboardLoadMore({
-    required this.hasMore,
-    required this.loading,
-    required this.onLoadMore,
-    super.key,
-  });
-
-  final bool hasMore;
-  final bool loading;
-  final VoidCallback onLoadMore;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    if (!hasMore && !loading) return const SizedBox.shrink();
-    return Padding(
-      padding: EdgeInsets.all(tokens.spacing.card),
-      child: Center(
-        child: loading
-            ? const FushiCircularProgressIndicator()
-            : FushiOutlinedButton.icon(
-                onPressed: onLoadMore,
-                icon: const FushiIcon(FushiIcons.expandMore),
-                label: Text(t.leaderboard_load_more),
-              ),
-      ),
-    );
-  }
-}
-
 /// 整块加载失败：错误文案 + 重试按钮。
 class LeaderboardErrorView extends StatelessWidget {
   const LeaderboardErrorView({

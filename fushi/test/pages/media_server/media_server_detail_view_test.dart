@@ -137,6 +137,41 @@ void main() {
     );
   });
 
+  testWidgets('更多集加载失败：页尾给重试，不当成已经到底', (WidgetTester tester) async {
+    useTallView(tester);
+    browser.seasons['s1'] = <MediaServerItem>[seasonOne];
+    browser.episodes['s1|sea1'] = fakeEpisodes(
+      seriesId: 's1',
+      seasonId: 'sea1',
+      seasonNumber: 1,
+      count: kMediaServerEpisodePageSize + 5,
+    );
+    await tester.pumpWidget(harness(series));
+    await tester.pumpAndSettle();
+    browser.failEpisodes = true;
+    final Finder retry = find.text(t.retry);
+    final Finder scroll = find.byType(CustomScrollView).first;
+    for (int i = 0; i < 60 && retry.evaluate().isEmpty; i++) {
+      await tester.drag(scroll, const Offset(0, -1400));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+    expect(retry, findsOneWidget);
+    final int asked = episodeRequests().length;
+    await tester.drag(scroll, const Offset(0, -300));
+    await tester.pump(const Duration(seconds: 1));
+    expect(episodeRequests().length, asked, reason: '失败后滚动不自动重试');
+
+    browser.failEpisodes = false;
+    await tester.ensureVisible(retry);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(retry);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(retry, findsNothing);
+    expect(episodeRequests().last.startIndex, kMediaServerEpisodePageSize);
+  });
+
   testWidgets('点集：members = 当前季已加载全部集，index = 点中下标', (
     WidgetTester tester,
   ) async {
