@@ -12,6 +12,8 @@ import 'package:test/test.dart';
 import '../../tool/disk/git_leftovers.dart';
 import '../../tool/disk/open_paths.dart';
 import '../../tool/git_transfer.dart';
+import '../../tool/test_flow/step_processes.dart';
+import '../helpers/real_until.dart';
 import '../helpers/sdk_dart_executable.dart';
 import '../helpers/small_disk.dart';
 
@@ -246,11 +248,7 @@ void main() {
       'develop',
     ]);
     await remote.stalled.future;
-    final Stopwatch sw = Stopwatch()..start();
-    while (left().isEmpty && sw.elapsed < const Duration(seconds: 20)) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
-    expect(left(), isNotEmpty);
+    await untilReal(() => left().isNotEmpty, what: 'what it has received');
     if (Platform.isLinux) {
       // While it is at work the file is its own, however old it looks.
       final GitSweep s = sweepGitLeftovers(
@@ -464,8 +462,7 @@ void main() {
         'the disk filled up: put back at once, and there with room',
         () async {
           final String at = '${tmp.path}/disk';
-          Directory(at).createSync();
-          final SmallDisk disk = SmallDisk(at, kib: 24 << 10);
+          final SmallDisk disk = SmallDisk.memory(at, kib: 24 << 10);
           addTearDown(disk.unmount);
           const int count = 30;
           for (int i = 0; i < count; i++) {
@@ -506,7 +503,7 @@ void main() {
           git(seed, <String>['checkout', '--quiet', '--', 'mine']);
           there();
         },
-        skip: smallDiskSkip,
+        skip: Platform.isLinux ? smallDiskSkip : 'mounts: Linux only',
         timeout: const Timeout(Duration(minutes: 2)),
       );
 
@@ -621,25 +618,42 @@ void main() {
     () async {
       commit('three');
       remote.stallAfter = 300 << 10;
-      final Process p = await Process.start('setsid', <String>[
-        'bash', fetch, 'origin', 'refs/heads/develop', //
-      ], workingDirectory: seed);
-      await remote.stalled.future;
-      final Stopwatch sw = Stopwatch()..start();
-      while (left().isEmpty && sw.elapsed < const Duration(seconds: 20)) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
-      expect(left(), isNotEmpty);
-      Process.runSync('kill', <String>['-9', '--', '-${p.pid}']);
-      await p.exitCode;
+      await inStepProcesses((StepProcesses steps) async {
+        final Process p = await steps.start('bash', <String>[
+          fetch, 'origin', 'refs/heads/develop', //
+        ], workingDirectory: seed);
+        await remote.stalled.future;
+        await untilReal(() => left().isNotEmpty, what: 'what it has received');
+        // At once, all of its group: a git that is asked to end removes its
+        // lock files.
+        Process.killPid(-p.pid, ProcessSignal.sigkill);
+        await p.exitCode;
+        await steps.end(p);
+      });
       remote.stallAfter = null;
-      await Future<void>.delayed(const Duration(milliseconds: 500));
       expect(await update(), isNull);
       there();
       expect(left(), isEmpty);
     },
-    skip: Platform.isLinux ? false : 'setsid',
+    timeout: const Timeout(Duration(minutes: 2)),
   );
+
+  // The update was killed, the fetch it had started was not.
+  test('while a fetch of the one before is at work: says so', () async {
+    commit('three');
+    final File lock = File('$seed/.git/shallow.lock')..createSync();
+    final String? why = await updateDeployedCheckout(
+      seed,
+      limit: const Duration(minutes: 1),
+      fetch: fetch,
+      stale: const Duration(hours: 1),
+    );
+    expect(why, contains('the update before, which has not ended'));
+    expect(why, contains('shallow.lock'));
+    lock.deleteSync();
+    expect(await update(), isNull);
+    there();
+  });
 
   // Two processes: a lock of a file keeps out others, not the same one.
   test('two at once: both end with it there', () async {

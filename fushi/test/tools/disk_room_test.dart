@@ -11,9 +11,60 @@ import '../../tool/disk/open_paths.dart';
 import '../../tool/disk/room.dart';
 import '../../tool/disk/products.dart';
 import '../../tool/disk_room.dart';
+import '../helpers/sdk_dart_executable.dart';
 import '../helpers/small_disk.dart';
 
 const int _mib = 1 << 20;
+
+/// [_d] on a disk with not a block left.
+class _FullDirectory implements Directory {
+  _FullDirectory(this._d, {required this.names});
+
+  final Directory _d;
+
+  /// Nor room for a longer name.
+  final bool names;
+
+  Never _full(String what) => throw FileSystemException(
+    what,
+    path,
+    const OSError('No space left on device', 28),
+  );
+
+  @override
+  void createSync({bool recursive = false}) {
+    if (!existsSync()) _full('Creation failed');
+  }
+
+  @override
+  Directory renameSync(String newPath) =>
+      names ? _full('Rename failed') : _d.renameSync(newPath);
+
+  @override
+  String get path => _d.path;
+  @override
+  Uri get uri => _d.uri;
+  @override
+  bool existsSync() => _d.existsSync();
+  @override
+  Directory get parent => _d.parent;
+  @override
+  Directory get absolute => _d.absolute;
+  @override
+  FileStat statSync() => _d.statSync();
+  @override
+  String resolveSymbolicLinksSync() => _d.resolveSymbolicLinksSync();
+  @override
+  void deleteSync({bool recursive = false}) =>
+      _d.deleteSync(recursive: recursive);
+  @override
+  List<FileSystemEntity> listSync({
+    bool recursive = false,
+    bool followLinks = true,
+  }) => _d.listSync(recursive: recursive, followLinks: followLinks);
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
 
 void main() {
   late Directory tmp;
@@ -144,7 +195,15 @@ void main() {
     expect(r.bytes, 4 * _mib);
     expect(r.summary, contains('4 MB nobody used'));
     // Nothing of the deleting itself is left.
-    expect(Directory('$root/.dart_tool/fushi-disk-room').listSync(), isEmpty);
+    expect(
+      Directory(
+        '$root/native/a',
+      ).listSync().map((FileSystemEntity e) => e.path),
+      unorderedEquals(<String>[
+        '$root/native/a/prebuilt',
+        '$root/native/a/targets',
+      ]),
+    );
     final String log = File(
       '${heavy.path}/disk-room/log.txt',
     ).readAsStringSync();
@@ -267,7 +326,14 @@ void main() {
             TempMaker.dart,
             'macos',
             <String>['xK3f9Q'],
-            <String>['261230', 'notes1', 'Backup', '2026ab'],
+            <String>[
+              '261230',
+              'notes1',
+              'Backup',
+              '2026ab',
+              'myWork',
+              'V2test',
+            ],
           ),
           (
             TempMaker.node,
@@ -507,8 +573,10 @@ void main() {
       product('${wts.last}/native/a/target'),
       product('$temp/flutter_tools.ABCDEF'),
     ];
-    // Where its lock would be: no directory, whoever this runs as.
-    File('${wts.first}/.codex-test').writeAsStringSync('');
+    // Its lock is there and cannot be opened, whoever this runs as.
+    Directory(
+      '${wts.first}/.codex-test/heavy/worktree.lock',
+    ).createSync(recursive: true);
     final DiskReport r = (await room(free: (_) => 0).clean())!;
     expect(can.where(there), isEmpty);
     expect(there(cannot), isTrue);
@@ -529,12 +597,43 @@ void main() {
     expect(r.notes.single, contains('without the lock'));
   });
 
+  /// What a full ext4 refuses, where none can be mounted: every new directory,
+  /// and with [names] a longer name in one there is as well.
+  Future<T> onFullDisk<T>(Future<T> Function() body, {bool names = false}) =>
+      IOOverrides.runZoned(
+        body,
+        createDirectory: (String path) =>
+            _FullDirectory(Zone.root.run(() => Directory(path)), names: names),
+      );
+
+  for (final bool names in <bool>[false, true]) {
+    test('nothing on the way to a deletion needs room'
+        '${names ? ', not even for a name' : ''}', () async {
+      final String wt = '${tmp.path}/wt';
+      git(root, <String>['worktree', 'add', '--quiet', '--detach', wt]);
+      // One that never had a heavy run, and one that had.
+      File('$wt/.codex-test/heavy/worktree.lock').createSync(recursive: true);
+      final List<String> go = <String>[
+        product('$root/native/a/target'),
+        product('$wt/fushi/build/app'),
+        product('$temp/flutter_tools.ABCDEF'),
+      ];
+      final DiskReport r = (await onFullDisk(
+        () => room(free: (_) => 0).clean(),
+        names: names,
+      ))!;
+      expect(go.where(there), isEmpty);
+      expect(r.deleted, hasLength(3));
+      expect(there('$root/.codex-test'), isFalse);
+      expect(r.notes.join(), isNot(contains('could not delete')));
+    }, skip: names && Platform.isWindows ? 'another errno' : false);
+  }
+
   group('a real disk', () {
     late SmallDisk disk;
-    void onDisk({required int kib, int? files}) {
+    void onDisk(SmallDisk Function(String at) make) {
       final String at = '${tmp.path}/disk';
-      Directory(at).createSync();
-      disk = SmallDisk(at, kib: kib, files: files);
+      disk = make(at);
       addTearDown(disk.unmount);
       root = '$at/repo';
       temp = '$at/tmp';
@@ -543,50 +642,38 @@ void main() {
       makeRepo(root);
     }
 
+    SmallDisk memory(String at) => SmallDisk.memory(at, kib: 20 << 10);
+    SmallDisk ext4(String at) => SmallDisk.ext4(at, mib: 48);
+    final Matcher noRoom = throwsA(
+      isA<FileSystemException>().having(
+        (FileSystemException e) => e.osError?.errorCode,
+        'errno',
+        28,
+      ),
+    );
+
     test('with nothing left to write: makes room all the same', () async {
-      onDisk(kib: 20 << 10);
+      onDisk(memory);
       final List<String> go = <String>[
         product('$root/native/a/target', bytes: 5 * _mib),
         product('$temp/flutter_tools.ABCDEF', bytes: 3 * _mib),
       ];
       disk.fill();
       expect(volumeAt(root)!.free, 0);
-      expect(
-        () => File('$root/x').writeAsStringSync('x'),
-        throwsA(isA<FileSystemException>()),
-      );
+      expect(() => File('$root/x').writeAsStringSync('x'), noRoom);
       final DiskReport r = (await room(volume: volumeAt).clean())!;
       expect(go.where(there), isEmpty);
       expect(r.bytes, 8 * _mib);
       expect(volumeAt(root)!.free, greaterThan(7 * _mib));
       expect(r.notes, isEmpty);
-    }, skip: smallDiskSkip);
+    }, skip: Platform.isLinux ? smallDiskSkip : 'mounts: Linux only');
 
-    test('with only a build to delete: that goes', () async {
-      onDisk(kib: 20 << 10);
-      final String p = product('$root/native/a/target', bytes: 5 * _mib);
-      disk.fill();
-      expect(
-        await HeavyRoom.forRun(
-          checkout: root,
-          log: (String _) {},
-          environment: const <String, String>{},
-          room: room(volume: volumeAt),
-        )!.refusal(what: 'flutter test', build: false),
-        isNull,
-      );
-      expect(there(p), isFalse);
-    }, skip: smallDiskSkip);
-
-    test('not one more file can be made: what needs none goes first', () async {
-      onDisk(kib: 20 << 10, files: 400);
+    test('not one more file can be made', () async {
+      onDisk((String at) => SmallDisk.memory(at, kib: 20 << 10, files: 400));
       final List<String> go = <String>[
         product('$root/native/a/target'),
         product('$temp/flutter_tools.ABCDEF'),
       ];
-      for (int i = 0; i < 20; i++) {
-        File('${go.last}/deep/$i').createSync();
-      }
       final Directory many = Directory('${disk.path}/many')..createSync();
       try {
         for (int i = 0; ; i++) {
@@ -595,15 +682,92 @@ void main() {
       } on FileSystemException {
         // As many as go.
       }
-      final DiskReport r = (await room(volume: volumeAt).clean())!;
+      expect(volumeAt(root)!.freeFiles, 0);
+      // Not by their own time: the disk is short, of files alone.
+      final DiskReport r = (await room(
+        volume: volumeAt,
+        now: DateTime.now().add(const Duration(days: 2)),
+      ).clean())!;
+      expect(r.before.single.free, greaterThan(10 * _mib));
+      expect(r.short, isTrue);
       expect(go.where(there), isEmpty);
-      expect(r.deleted.first.path, go.last);
-    }, skip: smallDiskSkip);
+    }, skip: Platform.isLinux ? smallDiskSkip : 'mounts: Linux only');
+
+    // Here a new directory takes a block, which on a full one there is not: the
+    // checkout with only a build to delete is the one that has to work.
+    for (final (String what, bool ran, bool named) in <(String, bool, bool)>[
+      ('a heavy run was there', true, true),
+      ('none ever was: its lock cannot be made', false, true),
+      ('no name fits in where the build is', true, false),
+      ('neither a lock nor a name', false, false),
+    ]) {
+      test('ext4 with not a block left, $what', () async {
+        onDisk(ext4);
+        if (ran) {
+          File(
+            '$root/.codex-test/heavy/worktree.lock',
+          ).createSync(recursive: true);
+        }
+        final String p = product('$root/native/a/target', bytes: 5 * _mib);
+        if (!named) {
+          // The block of its directory: 4096, less 12 and 12 for `.` and `..`,
+          // 12 for its checksum and 16 for `target`; 240 for each of these.
+          for (int i = 0; i < 16; i++) {
+            File('$root/native/a/${'$i'.padLeft(232, 'x')}').createSync();
+          }
+          File('$root/native/a/${'y' * 184}').createSync();
+        }
+        disk.fill();
+        expect(volumeAt(root)!.free, 0);
+        expect(() => Directory('$root/x').createSync(), noRoom);
+        if (!named) {
+          expect(
+            () => Directory(p).renameSync('$root/native/a/${'z' * 23}'),
+            noRoom,
+          );
+        }
+        expect(
+          await HeavyRoom.forRun(
+            checkout: root,
+            log: (String _) {},
+            environment: const <String, String>{},
+            room: room(volume: volumeAt),
+          )!.refusal(what: 'flutter test', build: false),
+          isNull,
+        );
+        expect(there(p), isFalse);
+        expect(volumeAt(root)!.free, greaterThan(4 * _mib));
+        expect(git(root, <String>['fsck']), isEmpty);
+      }, skip: Platform.isLinux ? ext4DiskSkip : 'mounts: Linux only');
+    }
+
+    // `heavy.dart ... > <the same disk>/x.log 2>&1`: what it says before there is
+    // room is lost, not the cleanup, nor what it says after.
+    test('ext4 with not a block left, and its own log on it', () async {
+      onDisk(ext4);
+      final String p = product('$root/native/a/target', bytes: 5 * _mib);
+      final File log = File('${disk.path}/x.log')..createSync();
+      disk.fill();
+      final int code = await runInto(log.path, <String>[
+        sdkDartExecutable(),
+        File('test/helpers/disk_room_child.dart').absolute.path,
+        root,
+        temp,
+        heavy.path,
+        tmp.path,
+      ]);
+      expect(there(p), isFalse);
+      final String said = log.readAsStringSync();
+      expect(code, 0, reason: said);
+      expect(said, isNot(contains('before')));
+      expect(said, contains('cargo-target'));
+      expect(said, contains('starts, out\nstarts, err\n'));
+      expect(volumeAt(root)!.free, greaterThan(4 * _mib));
+    }, skip: Platform.isLinux ? ext4DiskSkip : 'mounts: Linux only');
 
     test('a worktree on a read-only one stops no other', () async {
       final String at = '${tmp.path}/disk';
-      Directory(at).createSync();
-      disk = SmallDisk(at, kib: 20 << 10);
+      disk = memory(at);
       addTearDown(disk.unmount);
       git(root, <String>['worktree', 'add', '--quiet', '--detach', '$at/wt']);
       final String cannot = product('$at/wt/native/a/target');
@@ -613,7 +777,7 @@ void main() {
       expect(r.deleted.map((DiskDeleted d) => d.path), <String>[can]);
       expect(there(cannot), isTrue);
       expect(r.notes.single, contains(cannot));
-    }, skip: smallDiskSkip);
+    }, skip: Platform.isLinux ? smallDiskSkip : 'mounts: Linux only');
   });
 
   // 先腾地方，再写第一样东西：盘满时 SDK 条目写不进去，重活在那里就结束了，永远轮不到清理。
@@ -660,6 +824,31 @@ void main() {
     expect(File('$b/unsaved').existsSync(), isTrue);
   });
 
+  // The real ones, where they only say something: the off switch deletes nothing,
+  // and what there is to say of an empty directory is little.
+  for (final (String tool, List<String> args) in <(String, List<String>)>[
+    ('disk_room.dart', <String>['clean']),
+    ('heavy.dart', <String>['--stats']),
+  ]) {
+    test('$tool: a full disk under its output does not end it', () async {
+      expect(
+        await runInto(
+          '/dev/full',
+          <String>[
+            sdkDartExecutable(),
+            File('tool/$tool').absolute.path,
+            ...args,
+          ],
+          environment: <String, String>{
+            'FUSHI_DISK_ROOM': 'off',
+            'FUSHI_HEAVY_DIR': heavy.path,
+          },
+        ),
+        0,
+      );
+    }, skip: Platform.isLinux ? false : '/dev/full: Linux only');
+  }
+
   test(
     'short of space: the longest unused first, and no more than it takes',
     () async {
@@ -696,12 +885,47 @@ void main() {
   );
 
   test('what a cleanup that was killed had moved aside goes', () async {
-    final String p = product('$root/.dart_tool/fushi-disk-room/99-0');
-    final String q = product('$temp/fushi-disk-room-99-0');
-    final String other = product('$temp/fushi-disk-room-notes');
+    // This checkout's .gitignore does not know the name: older than it.
+    final List<String> go = <String>[
+      product('$root/native/a/fushi-disk-room-99-0.deleting'),
+      product('$root/fushi/build/fushi-disk-room-99-1.deleting'),
+      product('$root/fushi-disk-room-99-2.deleting'),
+      product('$temp/fushi-disk-room-99-0.deleting'),
+    ];
+    final String tracked = product(
+      '$root/native/b/fushi-disk-room-99-0.deleting',
+    );
+    git(root, <String>['add', tracked]);
+    final List<String> stay = <String>[
+      tracked,
+      product('$root/native/a/fushi-disk-room-notes'),
+      product('$root/native/a/fushi-disk-room-2026-12'),
+      product('$root/native/a/fushi-disk-room-old.deleting'),
+      product('$temp/fushi-disk-room-notes'),
+    ];
     await room().clean();
-    expect(<String>[p, q].where(there), isEmpty);
-    expect(there(other), isTrue);
+    expect(go.where(there), isEmpty);
+    expect(stay.where(there), stay);
+  });
+
+  // 旧检出的 .gitignore 不认识这个名字：清理被杀后，下一条重活的 `git add -A`（快照、结果缓存）
+  // 会把整个残留写进对象库。
+  test('git ignores what a killed cleanup leaves, in every worktree', () async {
+    final String wt = '${tmp.path}/wt';
+    git(root, <String>['worktree', 'add', '--quiet', '--detach', wt]);
+    final File exclude = File('$root/.git/info/exclude')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('mine');
+    for (int i = 0; i < 2; i++) {
+      final String p = product('$wt/native/a/target');
+      await room().clean();
+      expect(there(p), isFalse);
+    }
+    expect(exclude.readAsStringSync(), 'mine\n$kAsidePattern\n');
+    for (final String at in <String>[root, wt]) {
+      product('$at/native/a/${asideName(1, 0)}');
+      expect(git(at, <String>['add', '-A', '--dry-run']), isEmpty);
+    }
   });
 
   test('what the environment names is not reached into', () async {
@@ -821,6 +1045,22 @@ void main() {
     expect(freeBytesAt('$temp/not/there/yet'), greaterThan(0));
     expect(volumeAt(temp)!.id, volumeAt('$temp/not/there/yet')!.id);
 
+    // Of files as of bytes, in proportion.
+    bool lacks(int freeFiles, int? totalFiles) => const DiskLevels().lacks(
+      DiskVolume(
+        id: 'x',
+        at: '/',
+        free: 100 * kGiB,
+        total: 500 * kGiB,
+        freeFiles: freeFiles,
+        totalFiles: totalFiles,
+      ),
+      (DiskLevels l) => l.floor,
+    );
+    expect(lacks(3 * kGiB ~/ kFileBytes - 1, 1 << 24), isTrue);
+    expect(lacks(3 * kGiB ~/ kFileBytes, 1 << 24), isFalse);
+    expect(lacks(200, 1000), isFalse);
+
     // 2 GB in memory never has 3 free.
     final DiskLevels small = const DiskLevels().on(2 * kGiB);
     expect(small.floor, 256 * _mib);
@@ -844,6 +1084,20 @@ void main() {
     expect(memory, hasLength(2));
     expect(df('map auto home 0 0 0 100% /System/Volumes/Data/home')!.free, 0);
     expect(parseDf('df: x'), isNull);
+
+    const String bytes = '${head}x 1000 1 999 1% /';
+    DiskVolume files(String line) => parseDf(bytes, files: '$head$line\n')!;
+    final DiskVolume some = files('x 1677 1325 352 8% /');
+    expect(
+      (some.free, some.freeFiles, some.totalFiles),
+      (999 << 10, 352, 1677),
+    );
+    expect(some.left, '1 MB');
+    expect(files('x 1677 1677 0 100% /').left, '1 MB and only 0 files');
+    // No limit: btrfs, and a drive of Windows seen from Linux.
+    expect(files('x 0 0 0 - /').freeFiles, isNull);
+    expect(files('x 999 -999001 1000000 - /').freeFiles, isNull);
+    expect(files('x 999 0 1000000 1% /').freeFiles, isNull);
   });
 
   test('a machine is only thrown away when something says so', () {

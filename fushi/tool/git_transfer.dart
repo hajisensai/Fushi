@@ -229,7 +229,10 @@ Future<String?> _update(
     'refs/heads/$branch',
   ], limit: limit);
   if (!got.ok) {
-    return '${got.why(limit)}'
+    // The one before may have been killed without the fetch it had started.
+    final bool busy = got.output.contains(RegExp(r"\.lock': File exists"));
+    return '${busy ? 'another git is at work there, maybe the fetch of the update before, which has not ended: ' : ''}'
+        '${got.why(limit)}'
         '${got.left.paths.isEmpty ? '' : ' (deleted the ${sizeText(got.left.bytes)} it left)'}';
   }
   final String? tip = commit('FETCH_HEAD');

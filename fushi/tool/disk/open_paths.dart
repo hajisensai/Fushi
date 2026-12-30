@@ -11,8 +11,8 @@ class OpenPaths {
   final List<String> _paths;
 
   /// As things are now, or null where the system does not say (Windows: there
-  /// moving a directory with an open file in it fails, which
-  /// `disk/deletion.dart` goes by; a POSIX without /proc or lsof).
+  /// a directory with an open file in it cannot get another name, which room.dart
+  /// goes by; a POSIX without /proc or lsof).
   ///
   /// Of processes of other users nothing is known: their files are not this
   /// user's to delete either.

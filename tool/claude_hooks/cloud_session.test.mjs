@@ -516,6 +516,13 @@ test('真实启动脚本为两个宿主准备环境，新的 shell 使用同一�
     const full = run('start.sh', 'claude', { ...ENV, CLAUDE_CODE_REMOTE: 'true', FUSHI_SESSION_FRESH: '' });
     assert.match(full, /Before updating the seed: Disk: 16\.0 GB free after deleting 9\.0 GB/, diagnostic());
     assert.deepEqual(readFileSync(steps, 'utf8').trim().split('\n'), ['--if-short', 'update', `--checkout=${seed}`]);
+    // Not even its log can be written there: cleaned up all the same.
+    rmSync(steps);
+    rmSync(log);
+    mkdirSync(log);
+    assert.match(run('start.sh', 'claude', { ...ENV, CLAUDE_CODE_REMOTE: 'true', FUSHI_SESSION_FRESH: '' }), /Before updating the seed: Disk: 16/);
+    assert.deepEqual(readFileSync(steps, 'utf8').trim().split('\n'), ['--if-short', 'update', `--checkout=${seed}`]);
+    rmSync(log, { recursive: true });
   }
   assert.doesNotMatch(claude + diagnostic() + readFileSync(shellEnv, 'utf8'), /secret-token|private-trigger/);
   assert.equal(execFileSync(process.execPath, [runner, '--session-env', process.execPath, '-p',

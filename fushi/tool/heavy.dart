@@ -101,6 +101,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'disk/lasting_output.dart' show withLastingOutput;
 import 'disk_room.dart' show HeavyRoom;
 import 'flutter_sdk_store.dart'
     show FlutterSdkStoreEnv, FlutterSdkStoreException, ensureCheckoutSdk;
@@ -141,7 +142,11 @@ import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/test_entry.dart';
 
-Future<void> main(List<String> args) async {
+/// Its output may go to a file on a disk that is full, of all runs the one that
+/// makes room there.
+Future<void> main(List<String> args) => withLastingOutput(() => _main(args));
+
+Future<void> _main(List<String> args) async {
   // Only arguments before the first separator belong to this client.
   final int sep = args.indexOf('--');
   final List<String> own = sep == -1 ? args : args.sublist(0, sep);

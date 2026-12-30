@@ -14,16 +14,17 @@
 // what is registered, anything git tracks or does not ignore, anything a link points to (a link in a deleted directory goes,
 // its target stays), what a process has open, a checkout's products while a
 // heavy run holds it (its worktree lock is held here meanwhile), and what no
-// register names. A directory is moved aside before it is deleted: a build that
-// starts meanwhile finds none, not half of one; what is left of a cleanup that
-// was killed goes with the next. Whether it is unused is asked again once its
-// checkout is held: what was built between the look and that stays.
+// register names. A directory gets another name before it is deleted: a build
+// that starts meanwhile finds none, not half of one; what is left of a cleanup
+// that was killed goes with the next. Whether it is unused is asked again once
+// its checkout is held: what was built between the look and that stays.
 //
 // It has to work on a disk with nothing left at all, which is when it is needed
-// most, and one thing it cannot do must not keep it from the rest: what is
-// deleted without writing anything goes first (git's leftovers, temporary
-// directories), what fails is noted and skipped, and tried again once something
-// else made room.
+// most. So nothing on the way to a deletion may need a new block or file, as a
+// new directory does on ext4 (not on tmpfs): the name is changed in place, a
+// lock whose file cannot be made is one nobody has, and the log, the state and
+// the lock of the cleanup itself are written if they can be. One thing that
+// cannot be deleted is noted and keeps nothing else from going.
 //
 // The stores that already look after themselves are only told to do so, with a
 // shorter time when the disk is short: flutter_sdk_store.dart, patched_pub.dart,
@@ -38,6 +39,7 @@ import '../flutter_sdk_store.dart' as sdks;
 import '../patched_pub.dart' as pubs;
 import '../sched/sched_checkout_records.dart';
 import '../sched/sched_local_checkouts.dart';
+import '../test_flow/bounded_log.dart';
 import '../test_flow/heavy_job.dart';
 import '../worktree_seed/worktree_env.dart' show parseWorktreeList;
 import 'free_space.dart';
@@ -131,7 +133,7 @@ class DiskReport {
 
 /// `12.0 GB`, or with more than one disk `12.0 GB on /, 1.0 GB on /tmp`.
 String _free(List<DiskVolume> disks) {
-  String one(DiskVolume v) => v.free == null ? '?' : sizeText(v.free!);
+  String one(DiskVolume v) => v.left.isEmpty ? '?' : v.left;
   return disks.isEmpty
       ? '?'
       : disks.length == 1
@@ -155,18 +157,15 @@ class DiskRoom {
     DateTime Function()? now,
     DiskVolume? Function(String path)? volume,
     OpenPaths? Function()? openPaths,
-    void Function(String line)? log,
   }) : _now = now ?? DateTime.now,
        _volumeAt = volume ?? volumeAt,
-       _openPaths = openPaths ?? OpenPaths.now,
-       _log = log ?? ((String _) {});
+       _openPaths = openPaths ?? OpenPaths.now;
 
   /// For this process: the repository this file is in, and [roots].
   factory DiskRoom.here({
     List<String> roots = const <String>[],
     String? spare,
     bool dryRun = false,
-    void Function(String line)? log,
   }) {
     final Map<String, String> env = Platform.environment;
     return DiskRoom(
@@ -183,7 +182,6 @@ class DiskRoom {
           '${env['FUSHI_CLOUD_BASE']}/seed',
       ],
       dryRun: dryRun,
-      log: log,
     );
   }
 
@@ -227,7 +225,6 @@ class DiskRoom {
   final DateTime Function() _now;
   final DiskVolume? Function(String path) _volumeAt;
   final OpenPaths? Function() _openPaths;
-  final void Function(String line) _log;
 
   Directory get _state => Directory('${heavyDir.path}/disk-room');
   File get logFile => File('${_state.path}/log.txt');
@@ -279,8 +276,7 @@ class DiskRoom {
     ];
   }();
 
-  bool isShort(DiskVolume v) =>
-      v.free != null && v.free! < levels.on(v.total).low;
+  bool isShort(DiskVolume v) => levels.lacks(v, (DiskLevels l) => l.low);
 
   // ---- where things are ---------------------------------------------------
 
@@ -338,7 +334,6 @@ class DiskRoom {
   List<DiskFind> look() {
     final OpenPaths? open = _openPaths();
     final List<DiskFind> found = <DiskFind>[];
-    // What takes no lock and no directory of its own to delete, first.
     _part(temp, () => found.addAll(_inTemp(open)));
     for (final String c in checkouts) {
       _part(c, () => found.addAll(_inCheckout(c, open)));
@@ -371,6 +366,7 @@ class DiskRoom {
       if (p.place != DiskPlace.checkout) continue;
       for (final String pattern in p.paths) {
         for (final String rel in _expand(root, pattern)) {
+          if (p == kMovedAside && !kAside.hasMatch(_name(rel))) continue;
           // Not again what is in, or holds, something registered before it.
           if (!found.keys.any((String f) => _within(rel, f))) {
             found.putIfAbsent(rel, () => p);
@@ -380,7 +376,10 @@ class DiskRoom {
     }
     if (found.isEmpty) return const <DiskFind>[];
     final String? locked = _heavyHolds(root) ? 'a heavy run holds it' : null;
-    final Set<String> ignored = _ignored(root, found.keys);
+    final Set<String> ignored = _ignored(root, found.keys, <String>{
+      for (final MapEntry<String, DiskProduct> e in found.entries)
+        if (e.value == kMovedAside) e.key,
+    });
     return <DiskFind>[
       for (final MapEntry<String, DiskProduct> e in found.entries)
         _find(
@@ -398,8 +397,10 @@ class DiskRoom {
     ];
   }
 
-  /// Which of [rels] git ignores and has no file in.
-  Set<String> _ignored(String root, Iterable<String> rels) {
+  /// Which of [rels] git ignores, or [ours] has, and has no file in. ([ours]: it
+  /// was ignored by the name it had; a checkout from before that is does not
+  /// ignore the new one.)
+  Set<String> _ignored(String root, Iterable<String> rels, Set<String> ours) {
     // `-z` only goes with names on stdin; those it still quotes (a quote, a
     // newline) stay.
     final ProcessResult ignored = _git(root, <String>[
@@ -417,10 +418,10 @@ class DiskRoom {
     ]);
     if (ignored.exitCode > 1 || tracked.exitCode != 0) return <String>{};
     final List<String> has = '${tracked.stdout}'.split('\u0000');
-    return const LineSplitter()
-        .convert('${ignored.stdout}')
-        .where((String r) => !has.any((String t) => _within(t, r)))
-        .toSet();
+    return <String>{
+      ...const LineSplitter().convert('${ignored.stdout}'),
+      ...ours,
+    }.where((String r) => !has.any((String t) => _within(t, r))).toSet();
   }
 
   /// What there is of [pattern] below [root], relative; nothing that a link is
@@ -461,10 +462,9 @@ class DiskRoom {
     final List<FileSystemEntity> entries = _in(base);
     final List<DiskFind> out = <DiskFind>[];
     for (final DiskProduct p in kDiskProducts) {
-      // What a cleanup that was killed had renamed on its way out ([_delete]).
-      final bool aside = p.id == 'moved-aside';
+      final bool aside = p == kMovedAside;
       if (p.place != DiskPlace.temp && !aside) continue;
-      final RegExp names = aside ? _asideInTemp : tempEntry(p.temp);
+      final RegExp names = aside ? kAside : tempEntry(p.temp);
       for (final FileSystemEntity e in entries) {
         final String path = '$base/${_name(e.path)}';
         if (e is! Directory ||
@@ -498,7 +498,6 @@ class DiskRoom {
       Platform.isWindows || d.statSync().mode & 0x3f == 0;
 
   static const String _holdsGit = 'it is a checkout, or holds one';
-  static final RegExp _asideInTemp = RegExp(r'^fushi-disk-room-\d+-\d+$');
 
   DiskFind _find(
     DiskProduct product,
@@ -597,56 +596,103 @@ class DiskRoom {
 
   int _aside = 0;
 
-  /// Deletes [f], unless it turns out to be in use or cannot be.
-  Future<_Outcome> _delete(DiskFind f) async {
+  /// Deletes [f], unless it turns out to be in use or cannot be: whether it is
+  /// gone. Nothing here needs room on the disk.
+  Future<bool> _delete(DiskFind f) async {
     HeavyWorktreeLock? lock;
     try {
-      if (f.checkout != null) {
-        lock = await takeHeavyWorktreeLock(
-          f.checkout!,
-          'disk cleanup',
-          waitMax: Duration.zero,
-          log: (String _) {},
-        );
-      }
+      if (f.checkout case final String checkout) lock = await _hold(checkout);
       // Again, now that no heavy run can start in its checkout: since the look
       // somebody may have built in it, or begun to use it.
       if (FileSystemEntity.typeSync(f.path, followLinks: false) ==
               FileSystemEntityType.link ||
           _find(f.product, f.path, open: _openPaths(), limit: f.limit).keep !=
               null) {
-        return _Outcome.inUse;
+        return false;
       }
-      final bool aside = f.product.id == 'moved-aside';
-      final String to = aside
-          ? f.path
-          : f.checkout == null
-          ? '${Directory(f.path).parent.path}/fushi-disk-room-$pid-${_aside++}'
-          : '${f.checkout}/.dart_tool/fushi-disk-room/$pid-${_aside++}';
       if (FileSystemEntity.isFileSync(f.path)) {
         File(f.path).deleteSync();
-        return _Outcome.gone;
+        return true;
       }
-      if (!aside) {
-        Directory(to).parent.createSync(recursive: true);
-        // Windows: fails while anything in it is open.
-        Directory(f.path).renameSync(to);
+      Directory at = Directory(f.path);
+      if (f.product != kMovedAside) {
+        if (f.checkout case final String checkout) _ignoreAside(checkout);
+        try {
+          // Windows: fails while anything in it is open.
+          at = at.renameSync('${at.parent.path}/${asideName(pid, _aside++)}');
+        } on FileSystemException catch (e) {
+          // The longer name may be one too many for the block the names of its
+          // directory are in. Where it is, then.
+          if (!isDiskFull(e)) rethrow;
+        }
       }
-      pubs.deleteTree(Directory(to));
-      return _Outcome.gone;
+      pubs.deleteTree(at);
+      return true;
     } on HeavyWaitTimeout {
-      return _Outcome.inUse;
+      return false;
     } on FileSystemException catch (e) {
-      // Its checkout is not ours to write in, or the disk is so full that not
-      // even the lock's empty file or the directory to move it to can be made.
+      // Its checkout is not ours to write in, or it is in use (Windows).
       _notes.add('could not delete ${f.path}: $e');
-      // What is left of one that was moved goes with the next cleanup.
+      // What is left of one that has its new name goes with the next cleanup.
       return FileSystemEntity.typeSync(f.path, followLinks: false) ==
-              FileSystemEntityType.notFound
-          ? _Outcome.gone
-          : _Outcome.failed;
+          FileSystemEntityType.notFound;
     } finally {
       lock?.release();
+    }
+  }
+
+  final Set<String> _ignoring = <String>{};
+
+  /// Has git ignore [kAsidePattern] in all worktrees of the repository of
+  /// [checkout]: where the .gitignore is older than the name, a cleanup that is
+  /// killed would leave its gigabytes to the next `git add -A` (heavy.dart does
+  /// that for every run, to know what it runs on). When there is no room for the
+  /// line, there is after the first thing that is deleted.
+  void _ignoreAside(String checkout) {
+    final String? objects = gitObjects(checkout);
+    if (objects == null || _ignoring.contains(objects)) return;
+    final File exclude = File('${Directory(objects).parent.path}/info/exclude');
+    try {
+      final String had = exclude.existsSync() ? exclude.readAsStringSync() : '';
+      if (!const LineSplitter().convert(had).contains(kAsidePattern)) {
+        exclude.parent.createSync(recursive: true);
+        final RandomAccessFile f = exclude.openSync(mode: FileMode.append);
+        final int end = f.lengthSync();
+        try {
+          f.writeStringSync(
+            '${had.isEmpty || had.endsWith('\n') ? '' : '\n'}$kAsidePattern\n',
+          );
+        } on FileSystemException {
+          // Not half a line.
+          f.truncateSync(end);
+          rethrow;
+        } finally {
+          f.closeSync();
+        }
+      }
+      _ignoring.add(objects);
+    } on FileSystemException {
+      // Deleting goes on.
+    }
+  }
+
+  /// Takes the lock of [checkout], so that no heavy run starts there. Null where
+  /// there is no file for it and none can be made, on a full disk: then no run
+  /// has it, and none that starts can take it either before something is gone.
+  Future<HeavyWorktreeLock?> _hold(String checkout) async {
+    try {
+      return await takeHeavyWorktreeLock(
+        checkout,
+        'disk cleanup',
+        waitMax: Duration.zero,
+        log: (String _) {},
+      );
+    } on FileSystemException {
+      if (FileSystemEntity.typeSync(_lockOf(checkout).path) !=
+          FileSystemEntityType.notFound) {
+        rethrow;
+      }
+      return null;
     }
   }
 
@@ -701,6 +747,9 @@ class DiskRoom {
                   at: v.at,
                   total: v.total,
                   free: v.free == null ? null : v.free! + (freed[v.id] ?? 0),
+                  // Not counted: short of them, it says all that may go.
+                  freeFiles: v.freeFiles,
+                  totalFiles: v.totalFiles,
                 ),
             ]
           : _disks(_places);
@@ -711,31 +760,23 @@ class DiskRoom {
         if (!dryRun) _write('deleted $path (${sizeText(bytes)}, $what: $why)');
       }
 
-      Future<_Outcome> delete(DiskFind f, String why) async {
-        final _Outcome o = dryRun ? _Outcome.gone : await _delete(f);
-        if (o == _Outcome.gone) took(f.product.id, f.path, f.bytes, why);
-        return o;
+      Future<bool> delete(DiskFind f, String why) async {
+        final bool gone = dryRun || await _delete(f);
+        if (gone) took(f.product.id, f.path, f.bytes, why);
+        return gone;
       }
 
       _sweepGit(took);
-      final List<DiskFind> found = look();
       final List<DiskFind> rest = <DiskFind>[];
-      Future<void> idle({required bool inCheckout}) async {
-        for (final DiskFind f in found) {
-          if ((f.checkout != null) != inCheckout) continue;
-          if (f.keep != null ||
-              await delete(f, 'unused for ${_ago(f.idle)}') != _Outcome.gone) {
-            rest.add(f);
-          }
+      for (final DiskFind f in look()) {
+        if (f.keep != null || !await delete(f, 'unused for ${_ago(f.idle)}')) {
+          rest.add(f);
         }
       }
-
-      await idle(inCheckout: false);
       if (stores) {
         _part('vendored archives', () => _shareVendored(took));
         await _stores(short: null, took: took);
       }
-      await idle(inCheckout: true);
       r.shortDisks.addAll(<String>[
         for (final DiskVolume v in disks())
           if (shortNow ?? isShort(v)) v.id,
@@ -748,36 +789,25 @@ class DiskRoom {
         final DiskVolume? v = disks()
             .where((DiskVolume v) => v.id == disk)
             .firstOrNull;
-        return v?.free != null && v!.free! < levels.on(v.total).target;
+        return v != null && levels.lacks(v, (DiskLevels l) => l.target);
       }
 
       if (r.short) {
         rest.sort((DiskFind a, DiskFind b) => b.idle.compareTo(a.idle));
-        // What failed on a full disk may work once something else is gone.
-        bool gone = false;
-        bool failed = false;
-        do {
-          gone = failed = false;
-          for (int i = 0; i < rest.length; i++) {
-            if (!r.shortDisks.contains(diskOf(rest[i].path))) continue;
-            final DiskFind f = rest[i] = rest[i].within(
-              _shortLimit(rest[i].product),
-            );
-            if (f.keep != null || !wanted(f.path)) continue;
-            switch (await delete(
-              f,
-              'the disk is short; unused for ${_ago(f.idle)}',
-            )) {
-              case _Outcome.gone:
-                gone = true;
-                rest.removeAt(i--);
-              case _Outcome.failed:
-                failed = true;
-              case _Outcome.inUse:
-                break;
-            }
+        for (int i = 0; i < rest.length; i++) {
+          if (!r.shortDisks.contains(diskOf(rest[i].path))) continue;
+          final DiskFind f = rest[i] = rest[i].within(
+            _shortLimit(rest[i].product),
+          );
+          if (f.keep == null &&
+              wanted(f.path) &&
+              await delete(
+                f,
+                'the disk is short; unused for ${_ago(f.idle)}',
+              )) {
+            rest.removeAt(i--);
           }
-        } while (gone && failed);
+        }
         if (stores) await _stores(short: wanted, took: took);
       }
       r.kept.addAll(rest);
@@ -798,19 +828,11 @@ class DiskRoom {
   }
 
   void _write(String line) {
-    _log(line);
     try {
-      // Bounded: its last half stays.
-      if (logFile.existsSync() && logFile.lengthSync() > 1 << 20) {
-        final List<String> lines = logFile.readAsLinesSync();
-        // Beside it first: a full disk would leave none of it.
-        final File half = File('${logFile.path}.new')
-          ..writeAsStringSync('${lines.skip(lines.length ~/ 2).join('\n')}\n');
-        half.renameSync(logFile.path);
-      }
-      logFile.writeAsStringSync(
+      appendBoundedLog(
+        logFile,
         '${_now().toIso8601String()} $line\n',
-        mode: FileMode.append,
+        maxBytes: 1 << 20,
       );
     } on FileSystemException {
       // A full disk is what this is about: deleting goes on.
@@ -819,18 +841,17 @@ class DiskRoom {
 
   void _saveState(DiskReport r) {
     try {
-      final File next = File('${_stateFile.path}.new')
-        ..writeAsStringSync(
-          jsonEncode(<String, Object?>{
-            'atMs': _now().millisecondsSinceEpoch,
-            // Those that still are.
-            'short': <String>[
-              for (final DiskVolume v in r.after)
-                if (isShort(v)) v.id,
-            ],
-          }),
-        );
-      next.renameSync(_stateFile.path);
+      replaceFileWhole(
+        _stateFile,
+        jsonEncode(<String, Object?>{
+          'atMs': _now().millisecondsSinceEpoch,
+          // Those that still are.
+          'short': <String>[
+            for (final DiskVolume v in r.after)
+              if (isShort(v)) v.id,
+          ],
+        }),
+      );
     } on FileSystemException {
       // As in _write.
     }
@@ -1204,7 +1225,7 @@ class DiskRoom {
     r.summary,
     for (final DiskVolume v in r.before)
       if (v.free != null)
-        '${v.at}: ${sizeText(v.free!)} free; cleaned up below '
+        '${v.at}: ${v.left} free; cleaned up below '
             '${sizeText(levels.on(v.total).low)} to '
             '${sizeText(levels.on(v.total).target)}; no new run below '
             '${sizeText(levels.on(v.total).floor)} (a build: '
@@ -1227,9 +1248,6 @@ class DiskRoom {
           '${t.hint == null ? '' : '  (${t.hint})'}',
   ];
 }
-
-/// What came of deleting something.
-enum _Outcome { gone, inUse, failed }
 
 /// Says what was deleted; [on]: a path on the disk it was on, where the one
 /// said is none.

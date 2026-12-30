@@ -544,7 +544,12 @@ def command_share(args: argparse.Namespace) -> int:
     freed = 0
     shared: list[str] = []
     for checkout in [Path(c) for c in args.checkouts] or [ROOT]:
-        manifest = _checkout_manifest(checkout)
+        try:
+            manifest = _checkout_manifest(checkout)
+        except (OSError, ValueError, KeyError, TypeError, VendoredError) as error:
+            # In the middle of a merge, say. The other checkouts are shared all the same.
+            print(f"{checkout}: not shared, its manifest cannot be read: {error}", file=sys.stderr)
+            continue
         if manifest is None or not cache.is_dir():
             continue
         for entry in manifest["files"]:
@@ -559,7 +564,7 @@ def command_share(args: argparse.Namespace) -> int:
                     with _target_lock(cache, target):
                         if not matches(target, entry) or not _share_locked(entry, cache, target):
                             continue
-                except OSError as error:
+                except (OSError, VendoredError) as error:
                     # This one stays a copy; the others are shared all the same.
                     print(f"{target}: not shared: {error}", file=sys.stderr)
                     continue

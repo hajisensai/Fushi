@@ -18,6 +18,8 @@ class DiskVolume {
     required this.at,
     required this.free,
     required this.total,
+    this.freeFiles,
+    this.totalFiles,
   });
 
   /// The same for every path on it.
@@ -30,7 +32,33 @@ class DiskVolume {
   /// does not say.
   final int? free;
   final int? total;
+
+  /// The files that can still be made, and all there can be; null where there is
+  /// no such limit (Windows, macOS, btrfs), or it is not said.
+  final int? freeFiles;
+  final int? totalFiles;
+
+  /// What there is left, for people: the files where they run out first.
+  String get left => <String>[
+    if (free != null) sizeText(free!),
+    if (freeFiles != null && freeFiles! < (free ?? 0) ~/ kFileBytes)
+      'only $freeFiles files',
+  ].join(' and ');
 }
+
+/// What a file of a build or a test takes on the average, about: how many can
+/// still be made is asked for in the proportion of the bytes to this.
+const int kFileBytes = 64 << 10;
+
+/// Whether [e] says that nothing more can be written: ENOSPC (no more files
+/// either) and EDQUOT; ERROR_HANDLE_DISK_FULL, _DISK_FULL and
+/// _DISK_QUOTA_EXCEEDED.
+bool isDiskFull(Object e) =>
+    e is FileSystemException &&
+    (Platform.isWindows
+            ? const <int>{39, 112, 1295}
+            : <int>{28, Platform.isMacOS ? 69 : 122})
+        .contains(e.osError?.errorCode);
 
 /// The one [path] is on (it need not exist yet), as it is now, or null when the
 /// system does not say.
@@ -48,9 +76,17 @@ DiskVolume? volumeAt(String path) {
 int? freeBytesAt(String path) => volumeAt(path)?.free;
 
 DiskVolume? _posix(String dir) {
+  String? df(String what) {
+    final ProcessResult r = Process.runSync('df', <String>[what, dir]);
+    return r.exitCode == 0 ? '${r.stdout}' : null;
+  }
+
   try {
-    final ProcessResult r = Process.runSync('df', <String>['-Pk', dir]);
-    return r.exitCode == 0 ? parseDf('${r.stdout}') : null;
+    final String? bytes = df('-Pk');
+    return bytes == null
+        ? null
+        // macOS makes files as long as there are bytes.
+        : parseDf(bytes, files: Platform.isLinux ? df('-Pi') : null);
   } on ProcessException {
     return null;
   }
@@ -58,7 +94,17 @@ DiskVolume? _posix(String dir) {
 
 /// The last line of `df -Pk <one path>`:
 /// `<filesystem, spaces and all> <blocks> <used> <available> <n>% <mount>`.
-DiskVolume? parseDf(String out) {
+/// [files]: of `df -Pi`, the same in files. Some have made-up ones (0, or more
+/// free than there are): no limit.
+DiskVolume? parseDf(String out, {String? files}) {
+  final DiskVolume? f = files == null ? null : parseDf(files);
+  final int? freeFiles = f == null ? null : f.free! ~/ 1024;
+  final int? totalFiles = f == null ? null : f.total! ~/ 1024;
+  final bool limited =
+      freeFiles != null &&
+      totalFiles! > 0 &&
+      freeFiles >= 0 &&
+      freeFiles <= totalFiles;
   final RegExpMatch? m = RegExp(
     r'^(.*?)\s+(\d+)\s+\d+\s+(-?\d+)\s+\d+%\s+(.+)$',
   ).firstMatch(out.trim().split('\n').last);
@@ -74,6 +120,8 @@ DiskVolume? parseDf(String out) {
     at: mount,
     free: int.parse(m[3]!) * 1024,
     total: int.parse(m[2]!) * 1024,
+    freeFiles: limited ? freeFiles : null,
+    totalFiles: limited ? totalFiles : null,
   );
 }
 
@@ -177,6 +225,19 @@ class DiskLevels {
           floor: math.min(floor, total ~/ 8),
           buildFloor: math.min(buildFloor, total ~/ 4),
         );
+
+  /// Whether [v] has less left than [level] of these, in bytes or in files.
+  bool lacks(DiskVolume v, int Function(DiskLevels levels) level) =>
+      (v.free != null && v.free! < level(on(v.total))) ||
+      (v.freeFiles != null && v.freeFiles! < level(_files.on(v.totalFiles)));
+
+  /// The files that go with them.
+  DiskLevels get _files => DiskLevels(
+    low: low ~/ kFileBytes,
+    target: target ~/ kFileBytes,
+    floor: floor ~/ kFileBytes,
+    buildFloor: buildFloor ~/ kFileBytes,
+  );
 
   /// Less free than this: what is not in use is deleted too, the longest
   /// unused first, until [target] is free.

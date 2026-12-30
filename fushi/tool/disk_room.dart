@@ -23,6 +23,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'disk/free_space.dart';
+import 'disk/lasting_output.dart';
 import 'disk/room.dart';
 import 'test_flow/heavy_budget.dart' show heavyLeaseSkipReason;
 
@@ -38,7 +39,10 @@ const String _usage =
     'usage: dart fushi/tool/disk_room.dart [report|clean|session] [--short] '
     '[--checkout=<dir>]...';
 
-Future<void> main(List<String> args) async {
+/// Its output may go to a file on the disk it makes room on.
+Future<void> main(List<String> args) => withLastingOutput(() => _main(args));
+
+Future<void> _main(List<String> args) async {
   final List<String> words = args
       .where((String a) => !a.startsWith('--'))
       .toList();
@@ -144,15 +148,13 @@ class HeavyRoom {
   bool _cleaned = false;
   DiskReport? _done;
 
-  int _floor(DiskVolume v, {required bool build}) {
-    final DiskLevels l = _room.levels.on(v.total);
-    return build ? l.buildFloor : l.floor;
-  }
+  static int Function(DiskLevels l) _floor({required bool build}) =>
+      (DiskLevels l) => build ? l.buildFloor : l.floor;
 
   List<DiskVolume> _full(List<DiskVolume> disks, {required bool build}) =>
       <DiskVolume>[
         for (final DiskVolume v in disks)
-          if (v.free != null && v.free! < _floor(v, build: build)) v,
+          if (_room.levels.lacks(v, _floor(build: build))) v,
       ];
 
   /// Cleans up when a disk it writes to is short. [build]: it is one, and
@@ -178,7 +180,7 @@ class HeavyRoom {
       return;
     }
     _log(
-      'heavy: the disk is short (${short.map((DiskVolume v) => '${sizeText(v.free!)} free on ${v.at}').join(', ')}); '
+      'heavy: the disk is short (${short.map((DiskVolume v) => '${v.left} free on ${v.at}').join(', ')}); '
       'cleaning up first',
     );
     _cleaned = true;
@@ -201,9 +203,9 @@ class HeavyRoom {
     ];
     return <String>[
       for (final DiskVolume v in still)
-        'heavy: NOT STARTED - the disk is full: ${sizeText(v.free!)} can be '
+        'heavy: NOT STARTED - the disk is full: ${v.left} can be '
             'written on ${v.at}, $what needs '
-            '${sizeText(_floor(v, build: build))}; it would fail halfway',
+            '${sizeText(_floor(build: build)(_room.levels.on(v.total)))}; it would fail halfway',
       'takes the most room:',
       for (final ({String path, int bytes, String? hint}) t in _room.takers(
         on: ids,

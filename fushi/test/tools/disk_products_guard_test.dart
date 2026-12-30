@@ -12,9 +12,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../tool/disk/products.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
 
@@ -49,6 +51,26 @@ bool _registered(String path, {required bool anywhere}) {
         // All that is in it.
         p == '$path/*',
   );
+}
+
+/// The prefixes of the temporary directories [source], Dart, makes: the first
+/// string each call has, up to what is put into it.
+Iterable<String> _dartTemp(String source) sync* {
+  if (!source.contains('createTemp')) return;
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(
+    DartSource(source).unit,
+  )) {
+    if (!call.methodName.name.startsWith('createTemp')) continue;
+    final StringLiteral? s = nodesOf<StringLiteral>(
+      call.argumentList,
+    ).firstOrNull;
+    final String? prefix = switch (s) {
+      StringInterpolation(:final NodeList<InterpolationElement> elements) =>
+        (elements.first as InterpolationString).value,
+      _ => s?.stringValue,
+    };
+    if (prefix != null && prefix.isNotEmpty) yield prefix;
+  }
 }
 
 void main() {
@@ -100,12 +122,12 @@ void main() {
   });
 
   test('every temporary directory of our tools is registered', () {
+    // What makes one in a script, and its prefix.
     final RegExp made = RegExp(
-      r'''(?:createTempSync|createTemp|mkdtempSync|mkdtemp)\('''
-      r'''[^;'"]*['"]([^'"$]+)|'''
+      r'''(?<=(?:mkdtempSync|mkdtemp)\([^;'"]*['"])[^'"$]+|'''
       // Python: without a prefix it is `tmp...`, which says nothing.
-      r'''tempfile\.\w+\([^)'"]*prefix=['"]([^'"{]+)|'''
-      r'''mktemp -d "\$\{TMPDIR:-/tmp\}/([^"]+?)X{4,}''',
+      r'''(?<=tempfile\.\w+\([^)'"]*prefix=['"])[^'"{]+|'''
+      r'''(?<=mktemp -d "\$\{TMPDIR:-/tmp\}/)[^"]+?(?=X{4,})''',
     );
     final Set<String> seen = <String>{};
     final List<String> missing = <String>[];
@@ -125,8 +147,10 @@ void main() {
         continue;
       }
       final String text = File('../$file').readAsStringSync();
-      for (final RegExpMatch m in made.allMatches(text)) {
-        final String prefix = m[1] ?? m[2] ?? m[3]!;
+      for (final String prefix
+          in file.endsWith('.dart')
+              ? _dartTemp(text)
+              : made.allMatches(text).map((RegExpMatch m) => m[0]!)) {
         seen.add(prefix);
         final TempMaker by = makers[file.split('.').last]!;
         if (_ours.contains(prefix) &&
@@ -159,11 +183,9 @@ void main() {
 
   // 只列工具会建的前缀；app 与包的代码在同一个临时目录里建的不归这里删。
   test('nothing the app itself makes is registered', () {
-    final RegExp made = RegExp(r'''createTemp(?:Sync)?\(\s*['"]([^'"$]+)''');
     final Set<String> app = <String>{
       for (final SourceFile f in productDartSources())
-        if (!f.path.contains('packages/fushi_lints/'))
-          for (final RegExpMatch m in made.allMatches(f.text)) m[1]!,
+        if (!f.path.contains('packages/fushi_lints/')) ..._dartTemp(f.text),
     };
     expect(app.length, greaterThan(10));
     expect(app.where(_ours.contains), isEmpty);

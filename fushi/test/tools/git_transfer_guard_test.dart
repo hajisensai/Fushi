@@ -9,6 +9,7 @@
 // 看不到的：超时包在别的函数里、参数是变量拼的（登记表里的 sched_cloud_box 就是前一种）。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:test/test.dart';
 
@@ -48,22 +49,22 @@ List<String> limitedTransfers(String file, String text) {
     ];
   }
   if (!RegExp(r'\.(dart|mjs|js|py)$').hasMatch(file)) return const <String>[];
-  final List<String> out = <String>[];
-  for (final RegExpMatch m in _argument.allMatches(text)) {
-    // Its statement: to the semicolon (Python: the call's closing line).
-    int from = text.lastIndexOf(RegExp(r'[;{}]\s*\n|\n\s*\n'), m.start);
-    from = from < 0 ? 0 : from;
-    int to = text.indexOf(
-      file.endsWith('.py') ? RegExp(r'\n\s*\)?\n|\)\n') : RegExp(r';\s*\n'),
-      m.end,
-    );
-    to = to < 0 ? text.length : to;
-    final String s = text.substring(from, to);
-    if (s.toLowerCase().contains('git') && _limit.hasMatch(s))
-      out.add(s.trim());
-  }
-  return out;
+  // Its statements: to a semicolon (Python: a call's closing line).
+  final RegExp end = file.endsWith('.py')
+      ? RegExp(r'\n\s*\n|\)\s*\n')
+      : RegExp(r'\n\s*\n|;\s*\n');
+  return <String>[
+    for (final String s in text.split(end))
+      for (final RegExpMatch m in _argument.allMatches(s))
+        if (s.substring(math.max(0, s.lastIndexOf(_open, m.start)))
+            case final String own
+            when own.toLowerCase().contains('git') && _limit.hasMatch(own))
+          own.trim(),
+  ];
 }
+
+/// Where a block begins or ends: what is before is another statement's.
+final RegExp _open = RegExp(r'[{}]\s*\n');
 
 void main() {
   test('what counts as limiting a transfer', () {

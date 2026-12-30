@@ -326,6 +326,16 @@ class LinkTest(unittest.TestCase):
         self.assertFalse(os.path.samefile(targets[0], self.cached))
         self.assertTrue(os.path.samefile(targets[1], self.cached))
 
+    def test_a_manifest_that_cannot_be_read_stops_no_other(self) -> None:
+        self.cached.write_bytes(PAYLOAD)
+        roots = [self.manifest(name, "bin/a.zip") for name in ("one", "two", "three")]
+        targets = [self.fetch(name, link="0") for name in ("one", "two", "three")]
+        for root, text in ((roots[0], '{"files": [\n<<<<<<< HEAD\n'), (roots[1], '{"files": [3]}')):
+            (Path(root) / "tool" / "vendored_binaries.json").write_text(text)
+        self.assertEqual(self.run_tool("share", *roots)["paths"], [str(targets[2])])
+        self.assertEqual(targets[0].read_bytes(), PAYLOAD)
+        self.assertFalse(os.path.samefile(targets[0], self.cached))
+
     def test_archives_are_links_and_loose_binaries_copies(self) -> None:
         self.cached.write_bytes(PAYLOAD)
         for i, (path, link, linked) in enumerate(

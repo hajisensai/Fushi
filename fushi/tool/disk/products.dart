@@ -84,16 +84,34 @@ class DiskProduct {
 /// the machine is not one made for a session and thrown away after it.
 const Duration kOwnMachineShortIdle = Duration(days: 1);
 
-const List<DiskProduct> kDiskProducts = <DiskProduct>[
-  DiskProduct(
-    id: 'moved-aside',
-    place: DiskPlace.checkout,
-    paths: <String>['.dart_tool/fushi-disk-room/*'],
-    madeBy: 'disk_room.dart, ended while it deleted',
-    again: 'never needed',
-    idle: Duration.zero,
-    shortIdle: Duration.zero,
-  ),
+/// What a cleanup calls a directory it is deleting, beside where it was: a name
+/// in the same directory needs no room on a full disk, a new directory does.
+/// Its end says what it is: nobody calls what is to stay so.
+String asideName(int pid, int n) => 'fushi-disk-room-$pid-$n.deleting';
+final RegExp kAside = RegExp(r'^fushi-disk-room-\d+-\d+\.deleting$');
+
+/// Every such name, for git and for [DiskProduct.paths].
+const String kAsidePattern = 'fushi-disk-room-*.deleting';
+
+/// The first product: what is left of others where a cleanup was killed. It is
+/// looked for beside each of them ([DiskPlace.temp]: there, by [kAside]).
+final DiskProduct kMovedAside = DiskProduct(
+  id: 'moved-aside',
+  place: DiskPlace.checkout,
+  paths: <String>{
+    for (final DiskProduct p in _made)
+      for (final String path in p.paths)
+        '${path.substring(0, path.lastIndexOf('/') + 1)}$kAsidePattern',
+  }.toList(),
+  madeBy: 'disk_room.dart, ended while it deleted',
+  again: 'never needed',
+  idle: Duration.zero,
+  shortIdle: Duration.zero,
+);
+
+final List<DiskProduct> kDiskProducts = <DiskProduct>[kMovedAside, ..._made];
+
+const List<DiskProduct> _made = <DiskProduct>[
   DiskProduct(
     id: 'cargo-target',
     place: DiskPlace.checkout,
@@ -146,13 +164,10 @@ const List<DiskProduct> kDiskProducts = <DiskProduct>[
     id: 'cmake-build',
     place: DiskPlace.checkout,
     paths: <String>[
-      'native/fushidicts/build-*',
-      'native/fushi_torrent/build',
-      'native/fushi_torrent/build-*',
-      'native/fushidicts/tests/build',
-      'native/fushidicts/tests/*/build',
-      'native/galgame_hook/build',
-      'native/galgame_hook/build-*',
+      'native/*/build',
+      'native/*/build-*',
+      'native/*/tests/build',
+      'native/*/tests/*/build',
     ],
     madeBy: 'native/*/build_*.{sh,ps1}',
     again: 'tool/native_libs.*',
@@ -266,10 +281,10 @@ const Map<String, String> kDiskKept = <String, String>{
       'the libraries the app and its tests load; a few MB each, copied from '
       '~/.cache/fushi-native-cache, which keeps the last few by itself '
       '(tool/native_libs.*)',
-  'native/fushi_rwkv/model': 'downloaded by hand',
-  'native/fushi_rwkv/tools/oracle/upstream': 'cloned by hand',
-  'native/fushi_anki_sync/.anki-src': 'cloned by hand',
-  'native/fushi_torrent/vcpkg_installed':
+  'native/*/model': 'downloaded by hand',
+  'native/*/tools/oracle/upstream': 'cloned by hand',
+  'native/*/.anki-src': 'cloned by hand',
+  'native/*/vcpkg_installed':
       'hours to build again, on the machines that build it at all',
   'third_party/media_kit_libs_ios_video/ios/.cache':
       'unpacked by pod install only: a build without one would miss it',
@@ -280,8 +295,8 @@ const Map<String, String> kDiskKept = <String, String>{
   'third_party/media_kit_video/ios/Headers': 'the same',
   'third_party/media_kit_video/macos/Headers': 'the same',
   'fushi/android/captures': 'evidence',
-  'native/galgame_hook/dist': 'packages somebody made to use',
-  'native/galgame_hook/.galhook-evidence': 'evidence',
+  'native/*/dist': 'packages somebody made to use',
+  'native/*/.galhook-evidence': 'evidence',
   'packages/fushi_server/docker/config': "a server's data",
   'packages/fushi_server/docker/media': "a server's data",
   'tool/remote_adapt/dist': 'packages somebody made to use',
@@ -366,14 +381,17 @@ bool keptTemp(String name) => kDiskKeptTemp.keys.any(
 ///
 /// Where that form takes in what a person would write -- a number, a date, a
 /// word, a word with a number before or after it -- such a name is a person's:
-/// a few of the random ones look so too, and stay.
+/// a few of the random ones look so too, and stay. Not on Linux where Dart made
+/// it: six capitals are all such a name has, so nothing tells `BACKUP` from a
+/// random one, and only the directory's permissions and age do.
 RegExp tempEntry(Map<TempMaker, List<String>> temp, {String? os}) => RegExp(
   '^(?:${<String>[for (final MapEntry<TempMaker, List<String>> e in temp.entries) '(?:${e.value.map(RegExp.escape).join('|')})${_random(e.key, os ?? Platform.operatingSystem)}'].join('|')})\$',
 );
 
 String _random(TempMaker maker, String os) {
   const String person =
-      r'(?!(?:[\d_-]*[A-Za-z]?[a-z_]*|[\d_-]*[A-Z]+|[A-Za-z]?[a-z_]*[\d_]*|[A-Z]+\d*)$)';
+      r'(?!(?:[\d_-]*[A-Za-z]?[a-z_]*|[\d_-]*[A-Z]+|[A-Za-z]?[a-z_]*[\d_]*|[A-Z]+\d*|'
+      r'(?:[A-Z]?[a-z]{2,}|[A-Z]\d+)+)$)';
   // mkdtemp of every libc, and libuv's own on Windows.
   const String six = '$person[A-Za-z0-9]{6}';
   return switch (maker) {

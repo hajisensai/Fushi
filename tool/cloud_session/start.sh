@@ -43,6 +43,9 @@ root=$(cd "$here/../.." && pwd)
 # shellcheck source=../cloud_units/env.sh
 . "$here/../cloud_units/env.sh"
 log=${TMPDIR:-/tmp}/fushi-cloud-session.log
+# With no log (a full disk) everything runs all the same: a redirection that
+# fails would keep its command from it, the cleanup above all.
+{ : >> "$log"; } 2> /dev/null || log=/dev/null
 
 seed_tool() {
   "$FUSHI_CLOUD_FLUTTER/bin/cache/dart-sdk/bin/dart" --packages="$root/.dart_tool/package_config.json" \

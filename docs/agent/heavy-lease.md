@@ -395,12 +395,12 @@ dart fushi/tool/disk_room.dart clean      # 真删
 ```
 
 - **何时跑**：云端会话启动时（`tool/cloud_session/start.sh`，结果占一行）；每条重活提交前剩余空间低于阈值时；空间够时每 6 小时在后台清一次闲置的。同一时刻全机只有一个在清。
-- **阈值按剩余可用字节**，不看百分比（容器里 `df` 的百分比按宿主盘算，会误导）：低于 10 GB 开始清，清到 16 GB；低于 3 GB（构建 6 GB）不开新重活；小盘（例如内存里的 `/tmp`）按总容量的 1/2、3/4、1/8、1/4 封顶。
-- **盘上一个字节都写不进时也要能清**：不用写盘就能删的先删（git 残留、临时目录），再删要拿检出锁、要先挪开的；某一项做不成（检出只读、锁文件建不出来）只跳过那一项并写进日志，腾出空间后再试一次。清理自己的锁、日志、状态写不进去也照样清。
+- **阈值按剩余可用字节**（还能建的文件数按每个 64 KB 折算，用同一组阈值：inode 用尽也算短缺），不看百分比（容器里 `df` 的百分比按宿主盘算，会误导）：低于 10 GB 开始清，清到 16 GB；低于 3 GB（构建 6 GB）不开新重活；小盘（例如内存里的 `/tmp`）按总容量的 1/2、3/4、1/8、1/4 封顶。
+- **盘上一个字节都写不进时也要能清**：删除路径上没有一步需要新的块或文件（ext4 上新建目录要一个块，tmpfs 上不要，只在 tmpfs 上测不出来）。目录先在原来的父目录里改名为 `fushi-disk-room-<pid>-<n>.deleting` 再删，改名都放不下就原地删；检出锁文件不在、也建不出来时，没有任何重活能持有它，照样删。清理被杀时留下的旁名由下一次清理认出来接着删（`products.dart` `kMovedAside`，每个登记路径的旁边都找）；这个名字同时登记进仓库公共的 `.git/info/exclude`，`.gitignore` 还不认识它的旧检出跑 `git add -A`（快照、结果缓存）也不会收进残留。某一项做不成（检出只读）只跳过那一项并写进日志。清理自己的锁、日志、状态写不进去也照样清。往 stdout / stderr 说的话也一样（`heavy.dart … > 同一块盘上的日志 2>&1`）：`heavy.dart` 与 `disk_room.dart` 的 `main` 整个包在 `disk/lasting_output.dart` 里，盘满时写不下的那几句丢掉，腾出空间后写的照常落盘。
 - **每块盘各算各的**：按文件系统（Linux / macOS 看 `df` 的设备，Windows 看卷 GUID）分组，分别判断是否短缺、分别排序和计目标水位，只删短缺那块盘上的东西。C 盘满了不会去删 D 盘的构建产物。
 - 阈值用 `FUSHI_DISK_LOW_GB` / `TARGET_GB` / `FLOOR_GB` / `BUILD_FLOOR_GB` 改，`FUSHI_DISK_ROOM=off` 整个关掉。
 - **登记表** `fushi/tool/disk/products.dart`：每类产物写明路径规则、谁生成、怎么重建、闲置多久清（`target`、测试产物与临时目录 3 天，CMake 7 天，app 构建 14 天）。空间紧时用更短的时限，按最久未用先删；自己的电脑上这个时限不短于 1 天。没登记的一律不删。
-- **临时目录只认工具自己传给 `createTemp` / `mkdtemp` 的前缀加随机后缀**，不用 `fushi-*` 一类通配：人和 app 也往那里放东西。后缀按创建它的工具在各系统上的确切格式认（`products.dart` `tempEntry`：Linux 上的 Dart 是 6 个大写字母，Python 是 8 个小写字母数字，等等），像数字、日期、单词的留着；Linux / macOS 上还要求目录只有本人能进（`createTemp` / `mkdtemp` 都这样建，手工 `mkdir` 不是）。`kDiskKeptTemp` 写明故意不删的（app 的 `fushi_scratch`、语音 Hook 的 `fushi_gal_voice` 等）。
+- **临时目录只认工具自己传给 `createTemp` / `mkdtemp` 的前缀加随机后缀**，不用 `fushi-*` 一类通配：人和 app 也往那里放东西。后缀按创建它的工具在各系统上的确切格式认（`products.dart` `tempEntry`：Linux 上的 Dart 是 6 个大写字母，Python 是 8 个小写字母数字，等等），像数字、日期、单词的留着（Linux 上 Dart 建的除外：6 个大写字母里 `BACKUP` 和随机的分不出来，只靠权限和闲置时间认，所以别用工具前缀加 6 个大写字母给自己的目录命名）；Linux / macOS 上还要求目录只有本人能进（`createTemp` / `mkdtemp` 都这样建，手工 `mkdir` 不是）。`kDiskKeptTemp` 写明故意不删的（app 的 `fushi_scratch`、语音 Hook 的 `fushi_gal_voice` 等）。
 - **「自己的电脑」是默认值**。只有 `CLAUDE_CODE_REMOTE=true`，或 `tool/cloud_session/setup.sh` 留下的 `<FUSHI_CLOUD_BASE>/disposable-machine`，才算用完即弃的机器。
 - **不删的**：检出和克隆，藏在登记过的目录里多深都算（整棵树里有 `.git` 或裸仓库就整个留着；例外是 CMake 的 `_deps`，和登记为工具自己放进去的 `ownRepositories`）；git 跟踪或没忽略的内容；链接指向的目录（删掉的目录里若有链接，只删链接）；有进程打开着的；重活占着的检出里的产物（清理时持有它的 worktree 锁，拿到锁后重新量一次闲置时间）；马上要用的检出。`kDiskKept` 列出可再生但故意不删的，附理由。
 - **各存储自己的规则照用**：SDK 条目、打过补丁的 pub 包、调度器的本机检出、vendored 缓存，由它们自己的清理函数执行，空间紧时只把时限缩短。批次日志、原生库缓存、远端 worker 的检出本来就有上限，这里不碰。
