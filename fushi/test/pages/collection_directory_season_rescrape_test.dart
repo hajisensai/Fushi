@@ -157,10 +157,20 @@ void main() {
         await tester.pumpWidget(memoryHostScope(host, const SizedBox()));
         expect(find.byType(MediaCollectionDetailPage), findsNothing);
       }
+      // 写库的续体在假时钟里、库的回包在真实事件循环里：两边轮流推进。
       gate.release.complete();
+      for (int i = 0; i < 200 && runtime.rescraped.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      final List<VideoDirectorySeasonRow> saved = (await tester.runAsync(
+        db.getVideoDirectorySeasons,
+      ))!;
       await tester.pumpAndSettle();
 
-      expect((await db.getVideoDirectorySeasons()).single.seasonNumber, 2);
+      expect(saved.single.seasonNumber, 2);
       expect(runtime.rescraped, <Set<String>>[
         <String>{'video/e1'},
       ]);
