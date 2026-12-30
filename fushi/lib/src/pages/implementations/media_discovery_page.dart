@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:material_ui/material_ui.dart';
@@ -1435,28 +1436,18 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
               tokens.spacing.page,
               tokens.spacing.section,
             ),
-            child: _loadMoreFailed
-                ? Center(
-                    child: FushiTextButton.icon(
-                      key: const ValueKey<String>('discovery_load_more_retry'),
-                      onPressed: _retryLoadMore,
-                      icon: const FushiIcon(FushiIcons.refresh),
-                      label: Text(t.retry),
-                    ),
-                  )
-                : result != null && result.hasMore
-                ? Center(
-                    // 自动翻页之外的兜底：键盘 / 手柄焦点走到页尾、或首页不满
-                    // 一屏没有滚动事件可等时，仍能手动拉下一页。
-                    child: _loading
-                        ? const FushiLoadingView(compact: true)
-                        : FushiTextButton(
-                            key: const ValueKey<String>('discovery_load_more'),
-                            onPressed: _loadMore,
-                            child: Text(t.discovery_load_more),
-                          ),
-                  )
-                : const SizedBox.shrink(),
+            // 自动翻页之外的兜底：键盘 / 手柄焦点走到页尾、或首页不满一屏没有滚动
+            // 事件可等时，仍能手动拉下一页。
+            child: FushiLoadMoreFooter(
+              status: FushiLoadMoreStatus.of(
+                hasMore: result != null && result.hasMore,
+                loading: _loading && result != null && result.hasMore,
+                failed: _loadMoreFailed,
+              ),
+              onLoadMore: _loadMoreFailed ? _retryLoadMore : _loadMore,
+              buttonKey: const ValueKey<String>('discovery_load_more'),
+              retryKey: const ValueKey<String>('discovery_load_more_retry'),
+            ),
           ),
         ),
       ),

@@ -17,6 +17,7 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 
@@ -24,7 +25,6 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -534,63 +534,74 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
         final DiscoveryCoverShape shape = onlineBrowseCoverShape(
           _catalog.coverMaterial,
         );
+        final bool paged = _hasNextPage || _loading;
+        final EdgeInsets gridPadding = EdgeInsets.fromLTRB(
+          _kOnlineBrowseGridPadding,
+          _kOnlineBrowseGridPadding + MediaQuery.paddingOf(context).top,
+          _kOnlineBrowseGridPadding,
+          _kOnlineBrowseGridPadding,
+        );
         return NotificationListener<ScrollNotification>(
           onNotification: _onScroll,
           child: FushiEntranceScope(
-            child: GridView.builder(
-              // BUG-2440：scaffold 的 body 不再扣底部安全区，网格最后一行要靠这里
-              // 补出手势条那一段；有 footer 时上面已摘掉，这里自动退回纯 16。
-              padding: withBottomSafeInset(
-                context,
-                EdgeInsets.fromLTRB(
-                  _kOnlineBrowseGridPadding,
-                  _kOnlineBrowseGridPadding + MediaQuery.paddingOf(context).top,
-                  _kOnlineBrowseGridPadding,
-                  _kOnlineBrowseGridPadding,
-                ),
-              ),
-              // 行高 = 封面（材质比例）+ 库页同款文字块，按实际列宽精确给：
-              // 大字体不溢出，也不在卡底空出一截。
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                mainAxisExtent: _gridItemExtent(
-                  context,
-                  constraints.maxWidth,
-                  columns,
-                ),
-                crossAxisSpacing: _kOnlineBrowseGridCrossSpacing,
-                mainAxisSpacing: _kOnlineBrowseGridMainSpacing,
-              ),
-              itemCount: _items.length + (_hasNextPage ? 1 : 0),
-              itemBuilder: fushiStaggeredItemBuilder((
-                BuildContext context,
-                int index,
-              ) {
-                if (index == _items.length) {
-                  return Center(
-                    child: _loading
-                        ? adaptiveIndicator(context: context)
-                        : FushiIconButtonControl.filledTonal(
-                            key: ValueKey<String>('${prefix}_more'),
-                            size: ButtonSizeVariant.medium,
-                            onPressed: () => unawaited(_load()),
-                            icon: const FushiIcon(FushiIcons.add),
-                          ),
-                  );
-                }
-                final T item = _items[index];
-                // 库页同款封面卡（透明卡壳 + 材质封面 + 两行标题），与发现页同一个
-                // 组件；悬停抬升 / 扫光由它与材质负责。
-                return DiscoveryCoverCard(
-                  key: ValueKey<String>(
-                    '${prefix}_item_${_catalog.keyOf(item)}',
+            child: CustomScrollView(
+              slivers: <Widget>[
+                SliverPadding(
+                  // BUG-2440：scaffold 的 body 不再扣底部安全区，手势条那一段由最后
+                  // 一块补：有页尾时是页尾，没有时是网格自己。
+                  padding: paged
+                      ? gridPadding
+                      : withBottomSafeInset(context, gridPadding),
+                  sliver: SliverGrid.builder(
+                    // 行高 = 封面（材质比例）+ 库页同款文字块，按实际列宽精确给：
+                    // 大字体不溢出，也不在卡底空出一截。
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      mainAxisExtent: _gridItemExtent(
+                        context,
+                        constraints.maxWidth,
+                        columns,
+                      ),
+                      crossAxisSpacing: _kOnlineBrowseGridCrossSpacing,
+                      mainAxisSpacing: _kOnlineBrowseGridMainSpacing,
+                    ),
+                    itemCount: _items.length,
+                    itemBuilder: fushiStaggeredItemBuilder((
+                      BuildContext context,
+                      int index,
+                    ) {
+                      final T item = _items[index];
+                      // 库页同款封面卡（透明卡壳 + 材质封面 + 两行标题），与发现页同一个
+                      // 组件；悬停抬升 / 扫光由它与材质负责。
+                      return DiscoveryCoverCard(
+                        key: ValueKey<String>(
+                          '${prefix}_item_${_catalog.keyOf(item)}',
+                        ),
+                        title: _catalog.titleOf(item),
+                        shape: shape,
+                        onTap: open == null ? null : () => open(context, item),
+                        cover: _catalog.buildCover(context, item),
+                      );
+                    }),
                   ),
-                  title: _catalog.titleOf(item),
-                  shape: shape,
-                  onTap: open == null ? null : () => open(context, item),
-                  cover: _catalog.buildCover(context, item),
-                );
-              }),
+                ),
+                if (paged)
+                  SliverPadding(
+                    padding: withBottomSafeInset(context, EdgeInsets.zero),
+                    sliver: SliverToBoxAdapter(
+                      child: FushiLoadMoreFooter(
+                        status: FushiLoadMoreStatus.of(
+                          hasMore: _hasNextPage,
+                          loading: _loading,
+                          failed: _error != null,
+                        ),
+                        buttonKey: ValueKey<String>('${prefix}_more'),
+                        retryKey: ValueKey<String>('${prefix}_more'),
+                        onLoadMore: () => unawaited(_load()),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         );

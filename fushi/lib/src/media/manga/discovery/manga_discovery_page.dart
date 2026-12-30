@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -748,8 +749,10 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
               ),
             ),
           ),
-        const SliverToBoxAdapter(
-          child: DiscoveryLoadMoreFooter(loading: false),
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: FushiDesignTokens.of(context).spacing.section,
+          ),
         ),
       ],
     );
@@ -1189,28 +1192,17 @@ class _MangaDiscoverySourceGridState extends State<MangaDiscoverySourceGrid>
         ),
       );
     }
-    final Widget footer;
-    if (_loadMoreFailed) {
-      footer = Center(
-        child: FushiTextButton.icon(
-          key: const ValueKey<String>('manga_discovery_load_more_retry'),
-          onPressed: _retryLoadMore,
-          icon: const FushiIcon(FushiIcons.refresh),
-          label: Text(t.retry),
-        ),
-      );
-    } else if (_hasMore && !_loadingMore && loaded != null) {
-      // 自动翻页的键盘 / 手柄兜底：焦点走到页尾也能手动拉下一页。
-      footer = Center(
-        child: FushiTextButton(
-          key: const ValueKey<String>('manga_discovery_load_more'),
-          onPressed: () => unawaited(_loadMore()),
-          child: Text(t.discovery_load_more),
-        ),
-      );
-    } else {
-      footer = DiscoveryLoadMoreFooter(loading: _loadingMore);
-    }
+    // 自动翻页的键盘 / 手柄兜底也在这里：焦点走到页尾能手动拉下一页。
+    final Widget footer = FushiLoadMoreFooter(
+      status: FushiLoadMoreStatus.of(
+        hasMore: _hasMore && loaded != null,
+        loading: _loadingMore,
+        failed: _loadMoreFailed,
+      ),
+      onLoadMore: _retryLoadMore,
+      buttonKey: const ValueKey<String>('manga_discovery_load_more'),
+      retryKey: const ValueKey<String>('manga_discovery_load_more_retry'),
+    );
     return SliverMainAxisGroup(
       slivers: <Widget>[
         SliverToBoxAdapter(

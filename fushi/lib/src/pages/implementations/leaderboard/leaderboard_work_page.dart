@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -209,9 +210,11 @@ class _LeaderboardWorkPageState extends ConsumerState<LeaderboardWorkPage> {
                     icon: FushiIcons.group,
                     message: t.leaderboard_work_no_readers,
                   ),
-                LeaderboardLoadMore(
-                  hasMore: _next != null,
-                  loading: _loading,
+                FushiLoadMoreFooter(
+                  status: FushiLoadMoreStatus.of(
+                    hasMore: _next != null,
+                    loading: _loading,
+                  ),
                   onLoadMore: () => unawaited(_load(reset: false)),
                 ),
               ],

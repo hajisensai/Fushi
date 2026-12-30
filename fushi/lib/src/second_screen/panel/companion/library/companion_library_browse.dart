@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/components/fushi_load_more_footer.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/second_screen/companion/modules/library_companion_schema.dart';
@@ -611,27 +612,21 @@ class CompanionLibraryGrid extends ConsumerWidget {
                     16 + MediaQuery.paddingOf(context).bottom,
                   ),
                   sliver: SliverToBoxAdapter(
-                    child: more
-                        ? FushiPressScale(
-                            enabled: !feed.loadingMore,
-                            child: FushiOutlinedButton(
-                              key: const ValueKey<String>(
-                                'companion-library-load-more',
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(48, 48),
-                              ),
-                              onPressed: feed.loadingMore
-                                  ? null
-                                  : () => unawaited(feed.loadMore()),
-                              child: Text(
-                                feed.moreFailed
-                                    ? t.retry
-                                    : t.second_screen_library_browse_load_more,
-                              ),
-                            ),
-                          )
-                        : const SizedBox.shrink(),
+                    child: FushiLoadMoreFooter(
+                      status: FushiLoadMoreStatus.of(
+                        hasMore: more,
+                        loading: feed.loadingMore,
+                        failed: feed.moreFailed,
+                      ),
+                      loadText: t.second_screen_library_browse_load_more,
+                      buttonKey: const ValueKey<String>(
+                        'companion-library-load-more',
+                      ),
+                      retryKey: const ValueKey<String>(
+                        'companion-library-load-more',
+                      ),
+                      onLoadMore: () => unawaited(feed.loadMore()),
+                    ),
                   ),
                 ),
               ],

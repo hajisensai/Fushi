@@ -209,8 +209,10 @@ extension _AppleMangaDiscovery on _MangaDiscoveryPageState {
                 ),
               ),
             ),
-          const SliverToBoxAdapter(
-            child: DiscoveryLoadMoreFooter(loading: false),
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: FushiDesignTokens.of(context).spacing.section,
+            ),
           ),
         ],
       ),

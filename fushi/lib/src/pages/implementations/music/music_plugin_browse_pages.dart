@@ -90,50 +90,25 @@ Widget? _browseFooter(
   required VoidCallback onLoadMore,
   required String keyPrefix,
 }) {
-  final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-  if (error != null && !loading) {
-    return Padding(
-      padding: EdgeInsets.all(tokens.spacing.gap),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        spacing: tokens.spacing.gap,
-        children: <Widget>[
-          Flexible(
-            child: Text(
-              t.music_plugin_browse_label_value(
-                label: t.music_plugin_browse_load_more_failed,
-                value: musicPluginErrorText(error),
-              ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: context.fushiType.bodySmall,
-            ),
-          ),
-          FushiPressScale(
-            child: FushiOutlinedButton.icon(
-              key: ValueKey<String>('$keyPrefix-retry'),
-              onPressed: onRetry,
-              icon: const FushiIcon(FushiIcons.refresh),
-              label: Text(t.retry),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-  if (!loading && pager.stalled) {
-    return Padding(
-      padding: EdgeInsets.all(tokens.spacing.gap),
-      child: Center(child: _browseLoadMoreButton(onLoadMore, keyPrefix)),
-    );
-  }
-  if (loading || pager.hasMore) {
-    return Padding(
-      padding: EdgeInsets.all(tokens.spacing.gap),
-      child: const FushiLinearProgressIndicator(),
-    );
-  }
-  return null;
+  final bool failed = error != null && !loading;
+  if (!failed && !loading && !pager.hasMore) return null;
+  return FushiLoadMoreFooter(
+    status: FushiLoadMoreStatus.of(
+      hasMore: pager.hasMore,
+      loading: loading,
+      failed: failed,
+    ),
+    loadText: t.music_plugin_browse_load_more,
+    failedText: failed
+        ? t.music_plugin_browse_label_value(
+            label: t.music_plugin_browse_load_more_failed,
+            value: musicPluginErrorText(error),
+          )
+        : null,
+    buttonKey: ValueKey<String>('$keyPrefix-load-more'),
+    retryKey: ValueKey<String>('$keyPrefix-retry'),
+    onLoadMore: failed ? onRetry : onLoadMore,
+  );
 }
 
 /// 作品列表条目的身份（同一列表内唯一，跨页去重用）。

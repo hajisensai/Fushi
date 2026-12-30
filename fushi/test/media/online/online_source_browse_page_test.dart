@@ -181,14 +181,14 @@ void main() {
     expect(catalog.calls.map(((OnlineBrowseQuery, int) c) => c.$2), <int>[1]);
 
     // 小幅滚动：离底仍远，不翻页。
-    await tester.drag(find.byType(GridView), const Offset(0, -100));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -100));
     await tester.pump();
     await tester.pump();
     expect(catalog.calls.map(((OnlineBrowseQuery, int) c) => c.$2), <int>[1]);
 
     final ScrollableState scrollable = tester.state<ScrollableState>(
       find.descendant(
-        of: find.byType(GridView),
+        of: find.byType(CustomScrollView),
         matching: find.byType(Scrollable),
       ),
     );
@@ -200,7 +200,7 @@ void main() {
         Completer<OnlineBrowsePageResult<String>>();
     catalog.pending = <Completer<OnlineBrowsePageResult<String>>>[page2];
     await tester.drag(
-      find.byType(GridView),
+      find.byType(CustomScrollView),
       Offset(0, -(position.extentAfter - kOnlineBrowseAutoLoadExtent + 50)),
     );
     await tester.pump();
@@ -222,7 +222,7 @@ void main() {
       find.byKey(const ValueKey<String>('fake_item_popular-p2-0')),
       200,
       scrollable: find.descendant(
-        of: find.byType(GridView),
+        of: find.byType(CustomScrollView),
         matching: find.byType(Scrollable),
       ),
     );
@@ -240,7 +240,7 @@ void main() {
     final ScrollPosition position = tester
         .state<ScrollableState>(
           find.descendant(
-            of: find.byType(GridView),
+            of: find.byType(CustomScrollView),
             matching: find.byType(Scrollable),
           ),
         )
@@ -248,7 +248,7 @@ void main() {
     // 一次拖动里的多个 move 事件之间不出帧：第 2 页的 fetch 立即完成、_loading
     // 已回落，后面几个 move 触发的滚动通知带的仍是第 2 页排进网格前的度量。
     await tester.drag(
-      find.byType(GridView),
+      find.byType(CustomScrollView),
       Offset(0, -(position.extentAfter - kOnlineBrowseAutoLoadExtent + 400)),
       touchSlopY: 0,
     );
