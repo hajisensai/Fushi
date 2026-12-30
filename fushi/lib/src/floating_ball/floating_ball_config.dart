@@ -263,8 +263,8 @@ enum FloatingBallGlobalAction {
     return null;
   }
 
-  /// 本平台有没有这个能力：截屏 OCR 只有 Android（MediaProjection）与 iOS
-  /// （截自己的窗口）接了；拍照查词要系统相机（image_picker 只在移动端有相机）；
+  /// 移动端有没有这个能力（桌面的截屏识字按场景另算，见 [availableIn]）：截屏 OCR
+  /// 是 Android 的 MediaProjection 与 iOS 的截自己窗口；拍照查词要系统相机（image_picker 只在移动端有相机）；
   /// 独立查词窗只有 Android 有（`:popup` 进程的透明 Activity），iOS / 桌面没有
   /// 对应组件。
   bool availableOn({required bool isAndroid, required bool isIOS}) =>
@@ -275,10 +275,12 @@ enum FloatingBallGlobalAction {
         _ => true,
       };
 
-  /// 在某个场景的球上有没有这颗按钮。只有桌面的应用外球与众不同：它浮在别的程序
-  /// 上面，「应用外查词」在那里就是查前台程序当前选中的文字（与全局查词热键同一条
-  /// 路径），截屏识字是截球所在的显示器、在冻结画面上点字（结果用同一张全局查词
-  /// 卡），拍照查词桌面不提供；其余场景同 [availableOn]。
+  /// 在某个场景的球上有没有这颗按钮。
+  ///
+  /// 桌面的截屏识字**应用内外都有**，走同一条路：截所在的显示器、在冻结画面上点字，
+  /// 结果用同一张全局查词卡（反馈 3cmHoDVrjN）。拍照查词桌面不提供。此外桌面的
+  /// 应用外球浮在别的程序上面，「应用外查词」在那里就是查前台程序当前选中的文字
+  /// （与全局查词热键同一条路径）；其余同 [availableOn]。
   ///
   /// [lookupModuleEnabled]：「查词」模块开着没有。它只关**查词页入口**（用户拍板
   /// 「关掉查词模块只关页面入口、查词能力全留」），所以只门住桌面应用外球的
@@ -313,6 +315,9 @@ enum FloatingBallGlobalAction {
         FloatingBallGlobalAction.feedback => false,
         FloatingBallGlobalAction.ai => true,
       };
+    }
+    if (isDesktop && this == FloatingBallGlobalAction.screenOcr) {
+      return globalLookupSupported;
     }
     return availableOn(isAndroid: isAndroid, isIOS: isIOS);
   }

@@ -1099,7 +1099,7 @@
   "screen_ocr_engine": "Ekran OCR motoru",
   "screen_ocr_engine_follow_global": "Geneli izle (${name})",
   "screen_ocr_engine_hint": "Varsayılan olarak Ayarlar › Modeller › OCR'deki OCR motorunu izler. Yerleşik OCR yatay ekran metninde en hızlısıdır, dikey metin yerel model gerektirir ve Google Lens tüm ekran görüntüsünü yükler. İzlenen yerel model henüz indirilmediyse yerleşik OCR kullanılır.",
-  "screen_ocr_google_lens_disclosure_body": "Uygulama dışında ekran OCR kullandığınızda tüm ekranın görüntüsü Google'a gönderilir. Bu resmi bir genel API değildir ve her an çalışmayı bırakabilir. Siz onaylayana kadar hiçbir şey yüklenmez.",
+  "screen_ocr_google_lens_disclosure_body": "Ekran OCR kullandığınızda tüm ekranın görüntüsü Google'a gönderilir. Bu resmi bir genel API değildir ve her an çalışmayı bırakabilir. Siz onaylayana kadar hiçbir şey yüklenmez.",
   "screen_ocr_google_lens_disclosure_body_mobile": "Uygulama dışında ekran OCR kullandığınızda tüm ekranın görüntüsü Google'a gönderilir. Bu resmi bir genel API değildir ve her an çalışmayı bırakabilir. Siz onaylayana kadar hiçbir şey yüklenmez.",
   "screen_ocr_google_lens_disclosure_title": "Ekran görüntüleri Google Lens'e gönderilsin mi?",
   "screen_ocr_keep_session": "Ekran yakalama oturumunu koru",

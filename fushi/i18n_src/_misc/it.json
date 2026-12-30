@@ -1099,7 +1099,7 @@
   "screen_ocr_engine": "Motore OCR dello schermo",
   "screen_ocr_engine_follow_global": "Segui globale (${name})",
   "screen_ocr_engine_hint": "Per impostazione predefinita segue il motore OCR in Impostazioni › Modelli › OCR. L'OCR integrato è il più veloce sul testo orizzontale a schermo, il testo verticale richiede il modello locale e Google Lens carica l'intero screenshot. Se il modello locale seguito non è ancora scaricato, si usa l'OCR integrato.",
-  "screen_ocr_google_lens_disclosure_body": "Quando usi l'OCR dello schermo fuori dall'app, lo screenshot dell'intero display viene inviato a Google. Non è un'API pubblica ufficiale e potrebbe smettere di funzionare in qualsiasi momento. Nulla viene caricato finché non accetti.",
+  "screen_ocr_google_lens_disclosure_body": "Quando usi l'OCR dello schermo, lo screenshot dell'intero display viene inviato a Google. Non è un'API pubblica ufficiale e potrebbe smettere di funzionare in qualsiasi momento. Nulla viene caricato finché non accetti.",
   "screen_ocr_google_lens_disclosure_body_mobile": "Quando usi l'OCR dello schermo fuori dall'app, uno screenshot dell'intero schermo viene inviato a Google. Non è un'API pubblica ufficiale e potrebbe smettere di funzionare in qualsiasi momento. Nulla viene caricato finché non accetti.",
   "screen_ocr_google_lens_disclosure_title": "Inviare gli screenshot a Google Lens?",
   "screen_ocr_keep_session": "Mantieni la sessione di cattura schermo",

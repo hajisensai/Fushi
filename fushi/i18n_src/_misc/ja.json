@@ -1099,7 +1099,7 @@
   "screen_ocr_engine": "画面 OCR エンジン",
   "screen_ocr_engine_follow_global": "全体設定に従う（${name}）",
   "screen_ocr_engine_hint": "デフォルトでは「設定 › モデル › OCR」の OCR エンジンに従います。内蔵 OCR は画面上の横書きテキストで最も高速で、縦書きにはローカルモデルが必要です。Google Lens はスクリーンショット全体をアップロードします。従う設定のローカルモデルが未ダウンロードの場合は内蔵 OCR を使用します。",
-  "screen_ocr_google_lens_disclosure_body": "アプリ外で画面 OCR を使うと、ディスプレイ全体のスクリーンショットが Google に送信されます。これは公式の公開 API ではなく、いつでも使えなくなる可能性があります。同意するまで何もアップロードされません。",
+  "screen_ocr_google_lens_disclosure_body": "画面 OCR を使うと、ディスプレイ全体のスクリーンショットが Google に送信されます。これは公式の公開 API ではなく、いつでも使えなくなる可能性があります。同意するまで何もアップロードされません。",
   "screen_ocr_google_lens_disclosure_body_mobile": "アプリ外で画面 OCR を使うと、画面全体のスクリーンショットが Google に送信されます。これは公式の公開 API ではなく、いつでも使えなくなる可能性があります。同意するまで何もアップロードされません。",
   "screen_ocr_google_lens_disclosure_title": "スクリーンショットを Google Lens に送信しますか？",
   "screen_ocr_keep_session": "画面キャプチャのセッションを維持",

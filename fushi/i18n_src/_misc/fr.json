@@ -1099,7 +1099,7 @@
   "screen_ocr_engine": "Moteur d'OCR de l'écran",
   "screen_ocr_engine_follow_global": "Suivre le réglage global (${name})",
   "screen_ocr_engine_hint": "Suit par défaut le moteur OCR de Réglages › Modèles › OCR. L'OCR intégré est le plus rapide pour le texte horizontal à l'écran, le texte vertical nécessite le modèle local, et Google Lens envoie toute la capture. Si le modèle local suivi n'est pas encore téléchargé, l'OCR intégré est utilisé.",
-  "screen_ocr_google_lens_disclosure_body": "Quand vous utilisez l'OCR de l'écran hors de l'application, la capture de tout l'affichage est envoyée à Google. Ce n'est pas une API publique officielle et elle peut cesser de fonctionner à tout moment. Rien n'est envoyé tant que vous n'avez pas accepté.",
+  "screen_ocr_google_lens_disclosure_body": "Quand vous utilisez l'OCR de l'écran, la capture de tout l'affichage est envoyée à Google. Ce n'est pas une API publique officielle et elle peut cesser de fonctionner à tout moment. Rien n'est envoyé tant que vous n'avez pas accepté.",
   "screen_ocr_google_lens_disclosure_body_mobile": "Quand vous utilisez l'OCR de l'écran hors de l'application, une capture de tout l'écran est envoyée à Google. Ce n'est pas une API publique officielle et elle peut cesser de fonctionner à tout moment. Rien n'est envoyé tant que vous n'avez pas accepté.",
   "screen_ocr_google_lens_disclosure_title": "Envoyer les captures à Google Lens ?",
   "screen_ocr_keep_session": "Conserver la session de capture d'écran",

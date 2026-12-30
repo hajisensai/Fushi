@@ -1099,7 +1099,7 @@
   "screen_ocr_engine": "Mecanismo de OCR de tela",
   "screen_ocr_engine_follow_global": "Seguir global (${name})",
   "screen_ocr_engine_hint": "Por padrão, segue o mecanismo de OCR em Configurações › Modelos › OCR. O OCR integrado é o mais rápido para texto horizontal na tela, texto vertical precisa do modelo local e o Google Lens envia a captura de tela inteira. Se o modelo local seguido ainda não foi baixado, é usado o OCR integrado.",
-  "screen_ocr_google_lens_disclosure_body": "Quando você usa o OCR de tela fora do app, a captura de tela de todo o monitor é enviada ao Google. Esta não é uma API pública oficial e pode parar de funcionar a qualquer momento. Nada é enviado até que você concorde.",
+  "screen_ocr_google_lens_disclosure_body": "Quando você usa o OCR de tela, a captura de tela de todo o monitor é enviada ao Google. Esta não é uma API pública oficial e pode parar de funcionar a qualquer momento. Nada é enviado até que você concorde.",
   "screen_ocr_google_lens_disclosure_body_mobile": "Quando você usa o OCR de tela fora do app, uma captura de tela da tela inteira é enviada ao Google. Esta não é uma API pública oficial e pode parar de funcionar a qualquer momento. Nada é enviado até que você concorde.",
   "screen_ocr_google_lens_disclosure_title": "Enviar capturas de tela ao Google Lens?",
   "screen_ocr_keep_session": "Manter a sessão de captura de tela",

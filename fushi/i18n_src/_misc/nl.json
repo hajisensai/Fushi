@@ -1099,7 +1099,7 @@
   "screen_ocr_engine": "Scherm-OCR-engine",
   "screen_ocr_engine_follow_global": "Globaal volgen (${name})",
   "screen_ocr_engine_hint": "Volgt standaard de OCR-engine in Instellingen › Modellen › OCR. Ingebouwde OCR is het snelst bij horizontale tekst op het scherm, verticale tekst heeft het lokale model nodig, en Google Lens uploadt de hele screenshot. Als het gevolgde lokale model nog niet is gedownload, wordt ingebouwde OCR gebruikt.",
-  "screen_ocr_google_lens_disclosure_body": "Als je scherm-OCR buiten de app gebruikt, wordt de screenshot van het hele beeldscherm naar Google gestuurd. Dit is geen officiële openbare API en kan op elk moment ophouden te werken. Er wordt niets geüpload totdat je akkoord gaat.",
+  "screen_ocr_google_lens_disclosure_body": "Als je scherm-OCR gebruikt, wordt de screenshot van het hele beeldscherm naar Google gestuurd. Dit is geen officiële openbare API en kan op elk moment ophouden te werken. Er wordt niets geüpload totdat je akkoord gaat.",
   "screen_ocr_google_lens_disclosure_body_mobile": "Als je scherm-OCR buiten de app gebruikt, wordt een screenshot van het hele scherm naar Google gestuurd. Dit is geen officiële openbare API en kan op elk moment ophouden te werken. Er wordt niets geüpload totdat je akkoord gaat.",
   "screen_ocr_google_lens_disclosure_title": "Screenshots naar Google Lens sturen?",
   "screen_ocr_keep_session": "Schermopnamesessie behouden",

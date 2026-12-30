@@ -1099,7 +1099,7 @@
   "screen_ocr_engine": "화면 OCR 엔진",
   "screen_ocr_engine_follow_global": "전역 설정 따르기(${name})",
   "screen_ocr_engine_hint": "기본적으로 설정 › 모델 › OCR의 OCR 엔진을 따릅니다. 내장 OCR은 화면의 가로 텍스트에서 가장 빠르고, 세로 텍스트에는 로컬 모델이 필요하며, Google Lens는 스크린샷 전체를 업로드합니다. 따르는 로컬 모델이 아직 다운로드되지 않았다면 내장 OCR을 사용합니다.",
-  "screen_ocr_google_lens_disclosure_body": "앱 밖에서 화면 OCR을 사용하면 디스플레이 전체의 스크린샷이 Google로 전송됩니다. 공식 공개 API가 아니므로 언제든 작동이 중단될 수 있습니다. 동의하기 전에는 아무것도 업로드되지 않습니다.",
+  "screen_ocr_google_lens_disclosure_body": "화면 OCR을 사용하면 디스플레이 전체의 스크린샷이 Google로 전송됩니다. 공식 공개 API가 아니므로 언제든 작동이 중단될 수 있습니다. 동의하기 전에는 아무것도 업로드되지 않습니다.",
   "screen_ocr_google_lens_disclosure_body_mobile": "앱 밖에서 화면 OCR을 사용하면 화면 전체의 스크린샷이 Google로 전송됩니다. 공식 공개 API가 아니므로 언제든 작동이 중단될 수 있습니다. 동의하기 전에는 아무것도 업로드되지 않습니다.",
   "screen_ocr_google_lens_disclosure_title": "스크린샷을 Google Lens로 보낼까요?",
   "screen_ocr_keep_session": "화면 캡처 세션 유지",

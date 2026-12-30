@@ -1099,7 +1099,7 @@
   "screen_ocr_engine": "Mesin OCR layar",
   "screen_ocr_engine_follow_global": "Ikuti global (${name})",
   "screen_ocr_engine_hint": "Secara default mengikuti mesin OCR di Pengaturan › Model › OCR. OCR bawaan paling cepat untuk teks horizontal di layar, teks vertikal memerlukan model lokal, dan Google Lens mengunggah seluruh tangkapan layar. Jika model lokal yang diikuti belum diunduh, OCR bawaan yang digunakan.",
-  "screen_ocr_google_lens_disclosure_body": "Saat Anda menggunakan OCR layar di luar aplikasi, tangkapan layar seluruh tampilan dikirim ke Google. Ini bukan API publik resmi dan dapat berhenti berfungsi kapan saja. Tidak ada yang diunggah sampai Anda setuju.",
+  "screen_ocr_google_lens_disclosure_body": "Saat Anda menggunakan OCR layar, tangkapan layar seluruh tampilan dikirim ke Google. Ini bukan API publik resmi dan dapat berhenti berfungsi kapan saja. Tidak ada yang diunggah sampai Anda setuju.",
   "screen_ocr_google_lens_disclosure_body_mobile": "Saat Anda menggunakan OCR layar di luar aplikasi, tangkapan layar seluruh layar dikirim ke Google. Ini bukan API publik resmi dan dapat berhenti berfungsi kapan saja. Tidak ada yang diunggah sampai Anda setuju.",
   "screen_ocr_google_lens_disclosure_title": "Kirim tangkapan layar ke Google Lens?",
   "screen_ocr_keep_session": "Pertahankan sesi perekaman layar",

@@ -1099,7 +1099,7 @@
   "screen_ocr_engine": "截圖識字引擎",
   "screen_ocr_engine_follow_global": "跟隨全局（${name}）",
   "screen_ocr_engine_hint": "預設跟隨「設定 › 本機模型 › OCR」裡的引擎。裝置內置識別橫排介面文字最快；直排要用本機模型；Google Lens 會上傳整張截圖。跟隨的本機模型還沒下載時先用裝置內置。",
-  "screen_ocr_google_lens_disclosure_body": "在應用程式外截圖識字時，整個顯示器的截圖會傳送給 Google。該介面並非官方公開 API，可能隨時失效。只有同意後才會上傳。",
+  "screen_ocr_google_lens_disclosure_body": "截圖識字時，整個顯示器的截圖會傳送給 Google。該介面並非官方公開 API，可能隨時失效。只有同意後才會上傳。",
   "screen_ocr_google_lens_disclosure_body_mobile": "在應用程式外截圖識字時，整個螢幕的截圖會傳送給 Google。該介面並非官方公開 API，可能隨時失效。只有同意後才會上傳。",
   "screen_ocr_google_lens_disclosure_title": "將截圖傳送到 Google Lens？",
   "screen_ocr_keep_session": "保持截圖工作階段",
