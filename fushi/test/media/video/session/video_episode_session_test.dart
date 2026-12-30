@@ -411,7 +411,7 @@ void main() {
       VideoQualityLock(height: 720),
       VideoQualityLock(height: 480),
     ];
-    state.qualityHealth.noteStuck(const VideoQualityRung(table, 0));
+    state.qualityHealth.load(const VideoQualityRung(table, 0)).noteStuck();
     final VideoEpisodeState retry = slot
         .open(_ep(1), exit: _discard, sameEpisode: true)
         .state;
@@ -430,6 +430,81 @@ void main() {
     expect(b!.isEpisodeCurrent, isTrue);
     slot.open(_ep(1), exit: _discard, sameEpisode: true);
     expect(a.isEpisodeCurrent, isFalse);
+  });
+
+  test('跨重载的任务（用户选的字幕、弹幕……）重载后仍算数，流的任务随旧流作废（BUG-6920）', () async {
+    final VideoEpisodeSlot slot = _slot();
+    final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
+    final Map<VideoEpisodeTaskKind, VideoEpisodeTask> tasks =
+        <VideoEpisodeTaskKind, VideoEpisodeTask>{
+          for (final VideoEpisodeTaskKind kind in VideoEpisodeTaskKind.values)
+            kind: slot.beginTask(kind),
+        };
+    Set<VideoEpisodeTaskKind> alive() => <VideoEpisodeTaskKind>{
+      for (final MapEntry<VideoEpisodeTaskKind, VideoEpisodeTask> task
+          in tasks.entries)
+        if (task.value.isCurrent) task.key,
+    };
+    final VideoEpisodeSession b = (await slot.reload(a, positionMs: 0))!;
+    expect(alive(), <VideoEpisodeTaskKind>{
+      VideoEpisodeTaskKind.danmakuLoad,
+      VideoEpisodeTaskKind.liveChatProbe,
+      VideoEpisodeTaskKind.themeSongLoad,
+      VideoEpisodeTaskKind.subtitleTextOverride,
+      VideoEpisodeTaskKind.primarySubtitleSelect,
+      VideoEpisodeTaskKind.secondarySubtitleSelect,
+    });
+
+    // 重载之后另选 / 取消，作废的是重载前那一次。
+    final VideoEpisodeTask repick = b.beginTask(
+      VideoEpisodeTaskKind.primarySubtitleSelect,
+    );
+    expect(
+      tasks[VideoEpisodeTaskKind.primarySubtitleSelect]!.isCurrent,
+      isFalse,
+    );
+    expect(
+      slot.currentTask(VideoEpisodeTaskKind.primarySubtitleSelect),
+      same(repick),
+    );
+    slot.cancelTask(VideoEpisodeTaskKind.secondarySubtitleSelect);
+    expect(
+      tasks[VideoEpisodeTaskKind.secondarySubtitleSelect]!.isCurrent,
+      isFalse,
+    );
+
+    // 换了内容（光盘换标题 / 换集 / 重试 / 页面销毁）全部作废。
+    final VideoEpisodeSession renewed = slot.renew();
+    expect(repick.isCurrent, isFalse);
+    expect(b.isEpisodeCurrent, isFalse);
+    expect(alive(), isEmpty);
+    final VideoEpisodeTask last = renewed.beginTask(
+      VideoEpisodeTaskKind.danmakuLoad,
+    );
+    slot.close();
+    expect(last.isCurrent, isFalse);
+    expect(renewed.isEpisodeCurrent, isFalse);
+  });
+
+  test('换线路放下锁定之后，旧流迟到的记录写不进新账本（BUG-6920）', () {
+    const List<VideoQualityLock> table = <VideoQualityLock>[
+      VideoQualityLock(height: 720),
+      VideoQualityLock(height: 480),
+    ];
+    const VideoQualityRung rung = VideoQualityRung(table, 0);
+    final VideoEpisodeState state = VideoEpisodeState();
+    final LoadedVideoQuality old = state.qualityHealth.load(rung);
+    state.loadedQuality = old;
+
+    state.releaseQualityLock();
+    // 旧流最后几拍：断了、打不开、还在播。
+    old
+      ..noteStuck()
+      ..noteNeverOpened();
+    expect(state.qualityHealth.brokenIn(table), isEmpty);
+    state.qualityHealth.load(rung).noteNeverOpened();
+    old.notePlaying(60000);
+    expect(state.qualityHealth.brokenIn(table), <int>{0});
   });
 
   test('同一集里后发起的载入作废先前那次；作废的一程开工不影响当前一程', () {

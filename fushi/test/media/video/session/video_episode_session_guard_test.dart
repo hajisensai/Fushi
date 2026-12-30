@@ -2,6 +2,7 @@
 
 import 'dart:io';
 
+import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:test/test.dart';
 
 import '../../../helpers/source_corpus.dart';
@@ -177,13 +178,9 @@ void main() {
     final String session = File(
       'lib/src/media/video/session/video_episode_session.dart',
     ).readAsStringSync();
-    final int at = session.indexOf('enum VideoEpisodeTaskKind {');
     final Set<String> kinds = <String>{
-      for (final RegExpMatch m in RegExp(
-        r'^  (\w+),$',
-        multiLine: true,
-      ).allMatches(session.substring(at, session.indexOf('}', at))))
-        m.group(1)!,
+      for (final VideoEpisodeTaskKind kind in VideoEpisodeTaskKind.values)
+        kind.name,
     };
     expect(kinds, isNotEmpty);
     for (final String kind in kinds) {
@@ -199,7 +196,9 @@ void main() {
     expect(session, contains('VideoEpisodeTask._(this._session, this.kind);'));
     expect(
       session,
-      contains('VideoEpisodeSession._(this._slot, this.identity, this.state);'),
+      contains(
+        'VideoEpisodeSession._(this._slot, this.identity, this.state, this._content);',
+      ),
     );
     expect(session, contains('RemotePlaybackInstance._(this.session'));
   });

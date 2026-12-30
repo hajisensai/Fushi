@@ -47,7 +47,7 @@ extension _VideoAudioTrack on _VideoFushiPageState {
     final String bookUid = _activeBookUid;
     final VideoEpisodeSession generation = _episodeSlot.current;
     await controller.selectAudioTrack(track);
-    if (!mounted || !generation.isCurrent) return;
+    if (!mounted || !generation.isEpisodeCurrent) return;
     // 记忆与提示按画面来源（网页档的音轨 id 是站点的，不落库，
     // [_WebVideoPlaybackController.rememberAudioTrack]）。
     await _driver.rememberAudioTrack(
@@ -79,7 +79,7 @@ extension _VideoAudioTrack on _VideoFushiPageState {
       _ReviewChoiceKind.audioTrack,
       () => driver.saveAudioTrack(track.id, key),
     );
-    if (!mounted || !generation.isCurrent) return;
+    if (!mounted || !generation.isEpisodeCurrent) return;
     _rebuild(() => _currentAudioTrackId = track.id);
     _showOsd(
       t.video_audio_track_switched(

@@ -12,6 +12,7 @@ import 'dart:ui' show Rect, Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:media_kit/media_kit.dart';
 
 /// 只用 [PlatformPlayer] 自带的 state / 流；libmpv 补丁方法（`setProperty` /
@@ -224,6 +225,129 @@ void main() {
       await pumpEventQueue();
       expect(loader.cancels, hasLength(1));
       expect(c.graphicSubtitleTimingCues.single.startMs, 3000);
+    });
+  });
+
+  // 选轨要等轨表：新流刚打开时轨表是空的，这段时间里用户另选 / 关字幕以后一次为准。
+  group('选主字幕轨途中被取代就让位（BUG-6920）', () {
+    late _FakeMpv mpv;
+    late VideoPlayerController c;
+    late bool wanted;
+
+    setUp(() {
+      mpv = _FakeMpv();
+      wanted = true;
+      c = VideoPlayerController()
+        ..graphicSubtitleRegionLoader = _FakeRegionLoader()
+        ..debugAttachPlayerForTesting(Player(platformPlayer: mpv))
+        ..debugSetVideoPathForTesting(r'C:\ep01.mkv');
+      addTearDown(c.dispose);
+    });
+
+    final Map<
+      String,
+      Future<bool> Function(VideoPlayerController c, SubtitleStillWanted? still)
+    >
+    picks =
+        <
+          String,
+          Future<bool> Function(
+            VideoPlayerController c,
+            SubtitleStillWanted? still,
+          )
+        >{
+          '图形轨': (VideoPlayerController c, SubtitleStillWanted? still) =>
+              c.selectEmbeddedGraphicTrack(0, stillWanted: still),
+          '文本轨': (VideoPlayerController c, SubtitleStillWanted? still) =>
+              c.selectEmbeddedTextTrackViaPlayer(0, stillWanted: still),
+        };
+    AudioCue cue(String text) => AudioCue()
+      ..bookKey = ''
+      ..chapterHref = ''
+      ..sentenceIndex = 0
+      ..textFragmentId = ''
+      ..text = text
+      ..startMs = 1000
+      ..endMs = 2000
+      ..audioFileIndex = 0;
+
+    for (final MapEntry<
+          String,
+          Future<bool> Function(
+            VideoPlayerController c,
+            SubtitleStillWanted? still,
+          )
+        >
+        pick
+        in picks.entries) {
+      test('${pick.key}：等轨表时选择变了，不下发、不清字幕', () async {
+        c.setCues(<AudioCue>[cue('保留')]);
+        final Future<bool> selecting = pick.value(c, () => wanted);
+        await pumpEventQueue();
+        wanted = false;
+        mpv.setTracks(_pgsTracks);
+        expect(await selecting, isFalse);
+        expect(mpv.selectedSubtitleIds, isEmpty);
+        expect(c.cues.single.text, '保留');
+      });
+
+      test('${pick.key}：等轨表时换上了别的字幕，不下发、不盖掉它', () async {
+        final Future<bool> selecting = pick.value(c, () => wanted);
+        await pumpEventQueue();
+        c.setCues(<AudioCue>[cue('新选的')]);
+        mpv.setTracks(_pgsTracks);
+        expect(await selecting, isFalse);
+        expect(mpv.selectedSubtitleIds, isEmpty);
+        expect(c.cues.single.text, '新选的');
+      });
+
+      test('${pick.key}：没有别人改选，自己清掉旧字幕不算被取代', () async {
+        c.setCues(<AudioCue>[cue('旧的')]);
+        final Future<bool> selecting = pick.value(c, () => wanted);
+        await pumpEventQueue();
+        mpv.setTracks(_pgsTracks);
+        expect(await selecting, isTrue);
+        expect(mpv.selectedSubtitleIds, <String>['1']);
+        expect(c.cues, isEmpty);
+      });
+
+      test('${pick.key}：没给 stillWanted 时恒不让位', () async {
+        final Future<bool> selecting = pick.value(c, null);
+        await pumpEventQueue();
+        c.setCues(<AudioCue>[cue('别处装的')]);
+        mpv.setTracks(_pgsTracks);
+        expect(await selecting, isTrue);
+        expect(mpv.selectedSubtitleIds, <String>['1']);
+      });
+    }
+
+    test('外挂轨：选择已变就不加载', () async {
+      wanted = false;
+      c.setCues(<AudioCue>[cue('保留')]);
+      expect(
+        await c.selectExternalTextSubtitleViaPlayer(
+          'http://127.0.0.1:9/a.ass',
+          stillWanted: () => wanted,
+        ),
+        isFalse,
+      );
+      expect(mpv.selectedSubtitleIds, isEmpty);
+      expect(c.cues.single.text, '保留');
+    });
+
+    test('副字幕轨：等轨表时选择变了，不下发、不清副字幕', () async {
+      c.setSecondaryCues(<AudioCue>[cue('副')]);
+      final Future<bool> selecting = c
+          .selectEmbeddedSecondaryTextTrackViaPlayer(
+            0,
+            stillWanted: () => wanted,
+          );
+      await pumpEventQueue();
+      wanted = false;
+      mpv.setTracks(_pgsTracks);
+      expect(await selecting, isFalse);
+      expect(mpv.props, isNot(contains('secondary-sid')));
+      expect(c.secondaryCues.single.text, '副');
     });
   });
 

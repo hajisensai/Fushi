@@ -202,7 +202,8 @@ final class VideoQualityRung {
 
 /// 本集里各画质档续不续得上（BUG-6920）：锁定的意图不变，重新取流时跳过续不上的档。
 ///
-/// 只记确实打开过地址的那一档（[VideoEpisodeState.loadedQuality]），自动档不记。把两类
+/// 只记确实打开过地址的那一档（[load] 出来的 [LoadedVideoQuality]，本集里存在
+/// `VideoEpisodeState.loadedQuality`），自动档不记。把两类
 /// 失败分开：
 /// - **放着放着断了**：这一档没坏，续播仍用它；没往前播出
 ///   [kInterruptedStreamReconnectMinProgressMs] 就在同一处又断，才算续不上。
@@ -219,41 +220,9 @@ final class VideoQualityHealth {
       if (record.broken) record.indexIn(table),
   }..remove(-1);
 
-  /// [rung] 正在播，走到了 [positionMs]。
-  void notePlaying(VideoQualityRung rung, int positionMs) {
-    final _RungRecord record = _recordOf(rung);
-    record
-      ..opened = true
-      ..openFailures = 0;
-    final int? interruptedAt = record.interruptedAtMs;
-    if (interruptedAt != null &&
-        positionMs >=
-            interruptedAt + kInterruptedStreamReconnectMinProgressMs) {
-      record.interruptedAtMs = null; // 越过上次断的地方了。
-    }
-  }
-
-  /// [rung] 的地址交给播放器后一直没打开。
-  void noteNeverOpened(VideoQualityRung rung) =>
-      _recordOf(rung).openFailures += 1;
-
-  /// [rung] 播到 [positionMs] 断了。
-  void noteInterrupted(VideoQualityRung rung, int positionMs) {
-    final _RungRecord record = _recordOf(rung);
-    final int? interruptedAt = record.interruptedAtMs;
-    record
-      ..opened = true
-      ..openFailures = 0
-      ..interruptedAtMs = positionMs;
-    if (interruptedAt != null &&
-        (positionMs - interruptedAt).abs() <
-            kInterruptedStreamReconnectMinProgressMs) {
-      record.stuck = true;
-    }
-  }
-
-  /// [rung] 重连之后没能稳定播出就又断了（直播没有位置可比，由调用方判定）。
-  void noteStuck(VideoQualityRung rung) => _recordOf(rung).stuck = true;
+  /// 把 [rung] 的地址交给播放器：之后它播得怎样都经返回值记进这本账。
+  LoadedVideoQuality load(VideoQualityRung rung) =>
+      LoadedVideoQuality._(rung, _recordOf(rung));
 
   /// 用户自己选了 [rung]：先前的失败不再算数。
   void allow(VideoQualityRung rung) => _recordOf(rung)
@@ -269,6 +238,48 @@ final class VideoQualityHealth {
     _records.add(created);
     return created;
   }
+}
+
+/// 交给播放器的那一档，连着载入那一刻的账。续不续得上只能经它记：换了流 / 换了账本之后，
+/// 旧流迟到的记录写不到新的头上。
+final class LoadedVideoQuality {
+  LoadedVideoQuality._(this.rung, this._record);
+
+  final VideoQualityRung rung;
+  final _RungRecord _record;
+
+  /// 正在播，走到了 [positionMs]。
+  void notePlaying(int positionMs) {
+    _record
+      ..opened = true
+      ..openFailures = 0;
+    final int? interruptedAt = _record.interruptedAtMs;
+    if (interruptedAt != null &&
+        positionMs >=
+            interruptedAt + kInterruptedStreamReconnectMinProgressMs) {
+      _record.interruptedAtMs = null; // 越过上次断的地方了。
+    }
+  }
+
+  /// 地址交给播放器后一直没打开。
+  void noteNeverOpened() => _record.openFailures += 1;
+
+  /// 播到 [positionMs] 断了。
+  void noteInterrupted(int positionMs) {
+    final int? interruptedAt = _record.interruptedAtMs;
+    _record
+      ..opened = true
+      ..openFailures = 0
+      ..interruptedAtMs = positionMs;
+    if (interruptedAt != null &&
+        (positionMs - interruptedAt).abs() <
+            kInterruptedStreamReconnectMinProgressMs) {
+      _record.stuck = true;
+    }
+  }
+
+  /// 重连之后没能稳定播出就又断了（直播没有位置可比，由调用方判定）。
+  void noteStuck() => _record.stuck = true;
 }
 
 class _RungRecord {
