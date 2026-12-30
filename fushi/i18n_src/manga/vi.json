@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "Ngữ điệu",
   "manga_audio_line_emotion_synth_hint": "Cảm xúc được dùng khi lồng tiếng câu này: giọng có điều khiển cảm xúc sẽ dùng trực tiếp, các giọng khác điều chỉnh tốc độ, cao độ và âm lượng",
   "manga_audio_line_intensity": "Cường độ ngữ điệu",
-  "manga_audio_line_intensity_hint": "0–100; để trống nếu không chỉ định",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "Loại câu",
   "manga_audio_line_move_down": "Dời về sau",
   "manga_audio_line_move_up": "Dời lên trước",

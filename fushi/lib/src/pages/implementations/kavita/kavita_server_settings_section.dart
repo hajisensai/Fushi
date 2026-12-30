@@ -27,7 +27,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -203,13 +202,8 @@ class _KavitaServerSettingsSectionState
               onPressed: _clearingCache || cachedCount == 0
                   ? null
                   : () => unawaited(_clearCachedBooks(appModel)),
-              icon: _clearingCache
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: FushiCircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(FushiIcons.deleteSweep),
+              busy: _clearingCache,
+              icon: const Icon(FushiIcons.deleteSweep),
               label: Text('${t.kavita_book_cache_clear} ($cachedCount)'),
             ),
           ),
@@ -296,13 +290,8 @@ class _KavitaServerSettingsSectionState
             onPressed: !draft.canConnect || probe?.running == true
                 ? null
                 : () => unawaited(_connect(draft.id)),
-            icon: probe?.running == true
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(FushiIcons.wifi),
+            busy: probe?.running == true,
+            icon: const Icon(FushiIcons.wifi),
             label: Text(t.kavita_connect_test),
           ),
         ),

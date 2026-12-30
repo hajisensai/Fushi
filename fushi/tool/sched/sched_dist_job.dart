@@ -52,12 +52,14 @@ import '../test_flow/hosted_queue.dart'
 import '../test_flow/suite_timings.dart';
 import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
+import 'sched_session_queue.dart';
 import 'sched_local_checkouts.dart';
 import 'sched_local_runner.dart';
 import 'sched_policy.dart' show kSchedColdPrepareMs;
 import 'sched_local_task.dart';
 import 'sched_model.dart';
 import 'sched_proc.dart' show kLocalMaxCommandChars;
+import 'sched_stats.dart' show schedBatchTested;
 import 'sched_suites.dart';
 import 'sched_work.dart';
 import 'sched_worker_config.dart'
@@ -1200,7 +1202,8 @@ class _TestJob {
       for (final DistUnit u in plan.units) _add(u, _Purpose.first).sched,
     ];
     _wall.start();
-    _handle = client.submit(
+    _handle = submitSessionJob(
+      client,
       SchedJobRequest(
         kind: _kind,
         label: spec.label,
@@ -1620,7 +1623,9 @@ class _TestJob {
     _handle.localDone(
       g.task,
       exitCode: run.cancelled ? null : run.exitCode,
-      ran: ran.elapsed,
+      ran: _kind == SchedJobKind.test
+          ? schedBatchTested(ran.elapsed, run.lines)
+          : ran.elapsed,
       peakMb: run.peakMb,
       infra: run.cancelled ? null : run.infraError,
     );
@@ -2652,7 +2657,8 @@ Future<_SingleOutcome> _singleRound(
   final SchedWork work =
       spec.work ??
       const SchedAnalyzeWork(options: <String>[], paths: <String>[]);
-  final SchedJobHandle handle = client.submit(
+  final SchedJobHandle handle = submitSessionJob(
+    client,
     SchedJobRequest(
       kind: spec.kind,
       label: spec.label,

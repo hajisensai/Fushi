@@ -8,6 +8,7 @@ import 'package:fushi/src/second_screen/panel/companion/modules/companion_module
 import 'package:fushi/src/second_screen/panel/companion/modules/manga_companion_panel.dart';
 import 'package:fushi/src/second_screen/panel/companion/modules/reader_companion_panel.dart';
 import 'package:fushi/src/second_screen/panel/companion/modules/video_companion_panel.dart';
+import 'package:fushi/src/utils/components/fushi_expandable_text.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'companion_panel_harness.dart';
@@ -307,26 +308,24 @@ void main() {
         ),
       );
       expect(tester.takeException(), isNull);
-      final Text collapsed = tester.widget<Text>(find.text(long));
-      expect(collapsed.maxLines, 3);
+      final Finder text = find.byType(FushiExpandableText);
+      bool expanded() => tester.state<FushiExpandableTextState>(text).expanded;
+      final double collapsed = tester.getSize(text).height;
+      expect(expanded(), isFalse);
+      // 点「展开」和点正文都算，能点的一整块不小于一根手指。
+      expect(collapsed, greaterThanOrEqualTo(48));
       await tester.tap(find.text(t.second_screen_info_more));
       await tester.pumpAndSettle();
-      expect(tester.widget<Text>(find.text(long)).maxLines, isNull);
+      expect(expanded(), isTrue);
+      expect(tester.getSize(text).height, greaterThan(collapsed));
       expect(find.text(t.second_screen_info_less), findsOneWidget);
-      final Size button = tester.getSize(
-        find.ancestor(
-          of: find.text(t.second_screen_info_less),
-          matching: find.byWidgetPredicate(
-            (Widget w) => w is ButtonStyleButton,
-          ),
-        ),
-      );
-      expect(button.height, greaterThanOrEqualTo(48));
       await tester.ensureVisible(find.text(t.second_screen_info_less));
       await tester.pumpAndSettle();
       await tester.tap(find.text(t.second_screen_info_less));
       await tester.pumpAndSettle();
-      expect(tester.widget<Text>(find.text(long)).maxLines, 3);
+      expect(expanded(), isFalse);
+      expect(tester.getSize(text).height, collapsed);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('short description: no More button', (

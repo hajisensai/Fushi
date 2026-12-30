@@ -110,7 +110,7 @@
   "manga_audio_line_emotion": "Toon",
   "manga_audio_line_emotion_synth_hint": "Emotie wordt gebruikt bij het inspreken van de regel: stemmen met een emotie-instelling gebruiken die direct, andere passen snelheid, toonhoogte en volume aan",
   "manga_audio_line_intensity": "Intensiteit van de toon",
-  "manga_audio_line_intensity_hint": "0–100; laat leeg voor niet opgegeven",
+  "manga_audio_line_intensity_none": "Don't set",
   "manga_audio_line_kind": "Regeltype",
   "manga_audio_line_move_down": "Later zetten",
   "manga_audio_line_move_up": "Eerder zetten",

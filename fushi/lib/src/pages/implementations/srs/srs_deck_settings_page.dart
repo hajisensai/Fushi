@@ -43,7 +43,6 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_load_error.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
@@ -839,12 +838,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
             onPressed: canOptimize
                 ? () => srsRunLogged('SrsDeckSettings.optimize', _optimizeNow)
                 : null,
-            icon: _optimizing
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: FushiCircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const FushiIcon(FushiIcons.modelTraining),
+            busy: _optimizing,
+            icon: const FushiIcon(FushiIcons.modelTraining),
             label: Text(
               _optimizing
                   ? t.srs_settings_optimize_running

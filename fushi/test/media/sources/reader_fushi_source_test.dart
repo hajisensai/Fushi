@@ -9,6 +9,7 @@ import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/pages/implementations/book_detail_page.dart';
 import 'package:fushi/src/media/sources/reader_pdf_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_audio/fushi_audio.dart' show SrtBook, SrtBookRepository;
@@ -1507,6 +1508,44 @@ void main() {
         prog.position,
         before + 250,
         reason: 'charOffset>=0 是精确值，必须压过归一化分数',
+      );
+    });
+
+    test('读到章末时 charOffset 是末屏首字：按满章算，短篇读完就是读完', () {
+      // 阅读器落库的真实形状：3000 字的单章书，末屏从第 2600 字起。
+      final ({int position, int duration}) prog = computeBookProgress(
+        sectionChars: const <int>[3000],
+        sectionIndex: 0,
+        charOffset: 2600,
+        normCharOffset: 10000,
+      );
+      expect(prog, (position: 3000, duration: 3000));
+      expect(
+        BookDetailSnapshot.fromShelf(
+          title: '短篇',
+          markedRead: true,
+          position: prog.position,
+          duration: prog.duration,
+        ).completed,
+        isTrue,
+        reason: '主按钮应是「重读」，不是「继续」',
+      );
+      // 重读到一半退出：分数不满，照精确偏移接着读。
+      final ({int position, int duration}) again = computeBookProgress(
+        sectionChars: const <int>[3000],
+        sectionIndex: 0,
+        charOffset: 1200,
+        normCharOffset: 4000,
+      );
+      expect(again.position, 1200);
+      expect(
+        BookDetailSnapshot.fromShelf(
+          title: '短篇',
+          markedRead: true,
+          position: again.position,
+          duration: again.duration,
+        ).completed,
+        isFalse,
       );
     });
 

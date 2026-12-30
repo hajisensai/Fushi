@@ -2115,13 +2115,8 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
               FushiFilledButton.icon(
                 key: const ValueKey<String>('subtitle-collection-stop'),
                 onPressed: _stopRequested ? null : _requestStop,
-                icon: _stopRequested
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: FushiCircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const FushiIcon(FushiIcons.stop),
+                busy: _stopRequested,
+                icon: const FushiIcon(FushiIcons.stop),
                 label: Text(
                   _stopRequested
                       ? t.video_subtitle_batch_stopping

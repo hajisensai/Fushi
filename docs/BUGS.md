@@ -46,10 +46,18 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5887 条。点号进各自文件。
+> 共 5895 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6933](bugs/BUG-6933-lyric-visualizer-wall-clock-frames.md) | ✅ | ✅ | 全屏歌词动画按墙钟推进，与出帧时间对不上 |
+| [BUG-6932](bugs/BUG-6932-cloud-batch-outlives-session.md) | ✅ | ✅ | 云机上会话已经断开，批次还照跑 |
+| [BUG-6931](bugs/BUG-6931-popup-settings-chip-touch-width.md) | ✅ | ✅ | 弹窗设置面板里的短名按钮块触屏命中区不足 44 |
+| [BUG-6930](bugs/BUG-6930-develop-batch1-leftover-reds.md) | 🚧 | 🚧 | 2026-12-30 第一批集成合入后 develop 自己还红的几处，所有 PR 的 CI 必红 |
+| [BUG-6929](bugs/BUG-6929-dead-scheduler-trial-holds-node.md) | ✅ | ✅ | 调度器退出后，它派出的「试跑批」还占着云机两小时，健康的机器没人用 |
+| [BUG-6923](bugs/BUG-6923-cloud-push-promisor-lookup.md) | ✅ | ✅ | 推快照给云机前在部分克隆里问「有没有这个提交」，一问一分多钟，被当成推送卡住杀掉 |
+| [BUG-6921](bugs/BUG-6921-sched-cloud-not-asked-while-overloaded.md) | ✅ | ✅ | 本机过载、排着一个多小时的测试，云端机器一台也没叫 |
+| [BUG-6920](bugs/BUG-6920-emby-uhd-stream-disconnect-seamless-resume.md) | ✅ | ✅ | emby-uhd-stream-disconnect-seamless-resume |
 | [BUG-6919](bugs/BUG-6919-ajatt-sequel-season-not-found.md) | ✅ | ✅ | ajatt-sequel-season-not-found |
 | [BUG-6918](bugs/BUG-6918-paged-list-next-page-failure-silent.md) | ✅ | ✅ | 分页列表下一页失败时没有提示也没有重试 |
 | [BUG-6917](bugs/BUG-6917-settings-row-release-dark-flash.md) | ✅ | ✅ | 设置行松手时整行闪一下深灰 |
@@ -143,7 +151,7 @@
 | [BUG-6825](bugs/BUG-6825-popup-dict-header-crumb-jitter.md) | ✅ | ✅ | 查词标题行随位置条文字在一行与两行之间来回抽搐 |
 | [BUG-6824](bugs/BUG-6824-download-pipeline-wake-dropped-while-draining.md) | ✅ | ✅ | 下载管线运行期间的唤醒被丢掉，任务要等下一次轮询才开始 |
 | [BUG-6823](bugs/BUG-6823-youtube-search-streamed-date.md) | ✅ | ✅ | YouTube 搜索结果里有直播回放时整次搜索失败 |
-| [BUG-6822](bugs/BUG-6822-filename-trailing-title-number-as-season.md) | 🚧 | 🚧 | 文件名里作品名末尾的数字被当成季号 |
+| [BUG-6822](bugs/BUG-6822-filename-trailing-title-number-as-season.md) | ✅ | ✅ | 文件名里作品名末尾的数字被当成季号 |
 | [BUG-6821](bugs/BUG-6821-dsl-multiple-headwords-lost.md) | ✅ | ✅ | DSL 词典一张卡片有多个词头时，只有最后一个能查到 |
 | [BUG-6820](bugs/BUG-6820-remote-local-episode-season-mismatch.md) | ✅ | ✅ | 季号只写在目录上时，本机与远端的同一集出两张卡 |
 | [BUG-6819](bugs/BUG-6819-anki-deck-id-list-index.md) | ✅ | ✅ | AnkiConnect / AnkiMobile 刷新后选中的牌组变成另一个 |

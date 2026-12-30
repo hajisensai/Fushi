@@ -1107,6 +1107,14 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
     count: 1,
     why: '手势演示只在 animate && fushiMotionEnabled 时播放',
   ),
+  'lib/src/utils/components/fushi_busy_swap.dart': (
+    count: 1,
+    why: '转圈只在 fushiMotionEnabled 时 repeat，否则 stop',
+  ),
+  'lib/src/utils/components/fushi_undo_snack_bar.dart': (
+    count: 1,
+    why: '撤销剩余时间，不是动效：减弱动态效果下照样按原时长走',
+  ),
   'lib/src/utils/adaptive/fushi_page_backdrop.dart': (
     count: 2,
     why:

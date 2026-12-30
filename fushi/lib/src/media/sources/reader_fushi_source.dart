@@ -263,7 +263,12 @@ int? lastReadAtForBookKey(
     final int sectionSize = sectionChars[clampedSection];
     // 精确偏移（charOffset >= 0）直接用；否则回退归一化分数（0-10000）还原听书
     // 时的章内进度。normCharOffset 也 clamp 到 [0,10000] 防脏数据越界。
-    final int intra = charOffset >= 0
+    //
+    // 分数满 10000 = 阅读器确认到了章末（`fushiProgressDetails` 的 atEnd 钳位），此时
+    // charOffset 仍是末屏**首字**：照它算，短篇读完只到「全书减一屏」，会被当成没读完。
+    final int intra = normCharOffset >= 10000
+        ? sectionSize
+        : charOffset >= 0
         ? charOffset.clamp(0, sectionSize)
         : (normCharOffset.clamp(0, 10000) * sectionSize / 10000).round();
     return (

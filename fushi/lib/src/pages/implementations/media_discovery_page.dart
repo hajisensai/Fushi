@@ -375,6 +375,10 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
   /// 竞态哨兵：晚到的旧请求结果不覆盖新状态。
   int _loadSeq = 0;
 
+  /// 列表的代次：只有换了一份列表（新搜索 / 换来源 / 清空）才变，翻页不变。单来源
+  /// 重试据它判过期——跟着 [_loadSeq] 判的话，重试途中滚到底就会丢掉重试的结果。
+  int _listGen = 0;
+
   /// 本轮首批结果上屏的时刻：此后 [_kResultsEntranceWindow] 内挂载的结果块播
   /// 错峰进场，之后滚动带出来的直接出现。
   DateTime? _firstBatchAt;
@@ -388,6 +392,10 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
 
   /// 正在单独重试的来源。
   final Set<String> _retrying = <String>{};
+
+  /// 每个来源在当前列表里没拿到的是哪几页：单独重试只补这几页，已列出的不动。
+  /// 整页全失败不记在这里（页码退回，由 [_loadMoreFailed] 重试那一页）。
+  final Map<String, Set<int>> _failedPages = <String, Set<int>>{};
 
   /// 本轮（首页 + 已追加的各页）累计的来源失败，去重后喂提示条与左栏。
   List<ExternalProviderFailure> _failures = const <ExternalProviderFailure>[];
@@ -467,6 +475,7 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     // 都不发，正文改成引导态。
     if (_idleMode() != _DiscoveryIdle.none) {
       _loadSeq++; // 作废在途请求：晚到的结果不许回填引导态
+      _listGen++;
       setState(() {
         _loading = false;
         _error = null;
@@ -475,6 +484,7 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
         _hasMore = false;
         _totalFailure = false;
         _retrying.clear();
+        _failedPages.clear();
         _failures = const <ExternalProviderFailure>[];
         _loadMoreFailed = false;
       });
@@ -487,6 +497,7 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
     final String? path = _pathStack.isNotEmpty ? _pathStack.last.$1 : null;
     final String? query = path == null && _query.isNotEmpty ? _query : null;
     final int seq = ++_loadSeq;
+    if (!append) _listGen++;
     // 新一轮（非追加）结果从顶部开始，不停在上一轮列表的位置。
     if (!append && _resultsScroll.hasClients) _resultsScroll.jumpTo(0);
     setState(() {
@@ -498,20 +509,24 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
         _hasMore = false;
         _totalFailure = false;
         _retrying.clear();
+        _failedPages.clear();
         _revealHidden = false;
         _failures = const <ExternalProviderFailure>[];
         _loadMoreFailed = false;
         _firstBatchAt = null;
         _appendedEntries.clear();
         _appendedAt = null;
+      } else {
+        // 上次整页没拿到的原因（没有记在 [_failedPages] 里）随这次重发作废。
+        _failures = <ExternalProviderFailure>[
+          for (final ExternalProviderFailure f in _failures)
+            if (_failedPages.containsKey(f.providerId)) f,
+        ];
       }
     });
     try {
       final int page = _page;
       // 追加页（加载更多）不做渐进：旧条目要保序，等整页齐了再接尾。
-      final List<DiscoveryEntry> base = append
-          ? List<DiscoveryEntry>.of(_entries)
-          : const <DiscoveryEntry>[];
       final DiscoveryAggregateResult
       result = await _host.mediaDiscoveryService.loadKinds(
         _activeKinds,
@@ -534,6 +549,23 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
               },
       );
       if (!mounted || seq != _loadSeq) return;
+      if (append && result.isTotalFailure) {
+        // 没有一个来源答话，说不出「还有没有」：不当成到底，页码退回等用户重试。
+        setState(() {
+          _loading = false;
+          _page--;
+          _loadMoreFailed = true;
+          _failures = deduplicateDiscoveryFailures(<ExternalProviderFailure>[
+            ..._failures,
+            ...result.failures,
+          ]);
+        });
+        return;
+      }
+      // 现取而不是发请求前取：途中单来源重试可能又补了条目。
+      final List<DiscoveryEntry> base = append
+          ? List<DiscoveryEntry>.of(_entries)
+          : const <DiscoveryEntry>[];
       // 几个域一起翻页时，已经到底的那个域会把最后一页再给一遍。
       final Set<String> known = <String>{
         for (final DiscoveryEntry e in base) _entryKey(e),
@@ -549,6 +581,11 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
           if (append) ..._failures,
           ...result.failures,
         ]);
+        if (!_totalFailure) {
+          for (final ExternalProviderFailure f in result.failures) {
+            (_failedPages[f.providerId] ??= <int>{}).add(page);
+          }
+        }
         _entries
           ..clear()
           ..addAll(base)
@@ -607,57 +644,98 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
         : DiscoveryMediaKind.novel;
   }
 
-  /// 只重试一个连不上的来源：它的结果并回当前列表，别的来源不重拉。
+  /// 只重试一个连不上的来源：补上它没拿到的那几页，并回当前列表；已列出的条目不动，
+  /// 别的来源不重拉。
   Future<void> _retrySource(String sourceId) async {
-    if (_sourceId != kDiscoveryAllSourcesId || _totalFailure) return _load();
+    final Set<int>? pages = _failedPages[sourceId];
+    if (pages == null) {
+      // 不是「某几页缺它」：要么整页没拿到，要么首屏一个来源都没答话。
+      if (_loadMoreFailed) return _retryLoadMore();
+      return _load();
+    }
     if (!_retrying.add(sourceId)) return;
-    final int seq = _loadSeq;
-    final String query = _query;
+    final int gen = _listGen;
+    final String? path = _pathStack.isNotEmpty ? _pathStack.last.$1 : null;
+    final String? query = path == null && _query.isNotEmpty ? _query : null;
     setState(() {});
-    final MediaDiscoveryService service = _host.mediaDiscoveryService;
-    final DiscoveryAggregateResult result = await service.loadKinds(
-      _activeKinds,
-      (DiscoveryMediaKind kind) => DiscoveryRequest(kind: kind, query: query),
-      sourceId: sourceId,
-      preferKind: _preferredKind,
-    );
-    if (!mounted) return;
-    // 期间换了关键词 / 来源：那一轮自己会带上这个来源。
-    if (seq != _loadSeq) return;
-    final Map<String, int> order = <String, int>{
-      for (int i = 0; i < service.sources.length; i++) service.sources[i].id: i,
-    };
+    List<ExternalProviderFailure> failures = const <ExternalProviderFailure>[];
+    for (final int page in pages.toList()..sort()) {
+      final DiscoveryAggregateResult result = await _host.mediaDiscoveryService
+          .loadKinds(
+            _activeKinds,
+            (DiscoveryMediaKind kind) => DiscoveryRequest(
+              kind: kind,
+              query: query,
+              path: path,
+              page: page,
+            ),
+            sourceId: sourceId,
+            preferKind: _preferredKind,
+          );
+      // 期间换了一份列表：那一轮自己会带上这个来源，[_retrying] 也已由它清掉。
+      if (!mounted || gen != _listGen) return;
+      setState(() => _mergeRetried(result, page));
+      if (result.hasFailures) {
+        failures = result.failures;
+        break;
+      }
+      pages.remove(page);
+    }
     setState(() {
       _retrying.remove(sourceId);
+      if (pages.isEmpty) _failedPages.remove(sourceId);
       _failures = deduplicateDiscoveryFailures(<ExternalProviderFailure>[
         for (final ExternalProviderFailure f in _failures)
           if (f.providerId != sourceId) f,
-        ...result.failures,
+        ...failures,
       ]);
-      if (result.entries.isEmpty) return;
-      _hasMore = _hasMore || result.hasMore;
-      final List<DiscoveryEntry> merged = <DiscoveryEntry>[
-        for (final DiscoveryEntry e in _entries)
-          if (e.sourceId != sourceId) e,
-        ...result.entries,
-      ];
-      mergeSort<DiscoveryEntry>(
-        merged,
-        compare: (DiscoveryEntry a, DiscoveryEntry b) =>
-            (order[a.sourceId] ?? 0).compareTo(order[b.sourceId] ?? 0),
-      );
-      _entries
-        ..clear()
-        ..addAll(merged);
-      _appendedEntries
-        ..clear()
-        ..addAll(result.entries);
-      _appendedAt = DateTime.now();
     });
   }
 
+  /// 把单来源重试拿到的第 [page] 页并进列表。只有首页时按来源次序归位；已经翻过页就
+  /// 接在尾部，不打乱用户正在看的顺序。
+  void _mergeRetried(DiscoveryAggregateResult result, int page) {
+    // 更早的页还有没有下一页，后来翻的页已经回答过了。
+    if (page == _page) _hasMore = _hasMore || result.hasMore;
+    final Set<String> known = <String>{
+      for (final DiscoveryEntry e in _entries) _entryKey(e),
+    };
+    final List<DiscoveryEntry> fresh = <DiscoveryEntry>[
+      for (final DiscoveryEntry e in result.entries)
+        if (known.add(_entryKey(e))) e,
+    ];
+    if (fresh.isEmpty) return;
+    _entries.addAll(fresh);
+    if (_page == 1) {
+      final List<MediaDiscoverySource> sources =
+          _host.mediaDiscoveryService.sources;
+      final Map<String, int> order = <String, int>{
+        for (int i = 0; i < sources.length; i++) sources[i].id: i,
+      };
+      mergeSort<DiscoveryEntry>(
+        _entries,
+        compare: (DiscoveryEntry a, DiscoveryEntry b) =>
+            (order[a.sourceId] ?? 0).compareTo(order[b.sourceId] ?? 0),
+      );
+    }
+    _appendedEntries
+      ..clear()
+      ..addAll(fresh);
+    _appendedAt = DateTime.now();
+  }
+
   void _retryFailedSources() {
-    for (final String id in _failedSourceIds) {
+    final List<String> partial = <String>[
+      for (final String id in _failedSourceIds)
+        if (_failedPages.containsKey(id)) id,
+    ];
+    if (_loadMoreFailed) {
+      _retryLoadMore();
+    } else if (partial.isEmpty) {
+      unawaited(_load());
+      return;
+    }
+    for (final String id in partial) {
       unawaited(_retrySource(id));
     }
   }
@@ -708,6 +786,7 @@ class _MediaDiscoveryPageState extends ConsumerState<MediaDiscoveryPage>
   /// 触发才作废的话，上一个关键词晚到的结果会在用户已经在打下一个词时顶掉列表。
   void _scheduleSearch(String _) {
     _loadSeq++;
+    _listGen++;
     _searchDebounce.schedule(() {
       if (mounted) _submitSearch();
     });

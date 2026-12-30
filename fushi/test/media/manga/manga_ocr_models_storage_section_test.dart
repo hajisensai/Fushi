@@ -174,7 +174,9 @@ void main() {
       find.byKey(const ValueKey<String>('ocr-models-delete-manga_ctc')),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, t.manga_ocr_delete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fushi-confirm-popover-action')),
+    );
     await tester.pumpAndSettle();
     expect(services[MangaOcrLocalModel.mangaCtc]!.deleteCalls, 1);
     expect(

@@ -1515,12 +1515,14 @@ void main() {
       );
       await settle(tester);
 
+      // 牌组表版式的首页是一条 CustomScrollView，内边距在包住全部内容的 SliverPadding 上。
       final Finder list = find.ancestor(
         of: find.byKey(const ValueKey<String>('srs-home-paired')),
-        matching: find.byType(ListView),
+        matching: find.byType(SliverPadding),
       );
       final double bottom =
-          (tester.widget<ListView>(list.first).padding! as EdgeInsets).bottom;
+          (tester.widget<SliverPadding>(list.last).padding as EdgeInsets)
+              .bottom;
       expect(
         bottom,
         greaterThanOrEqualTo(toolbar + 56),

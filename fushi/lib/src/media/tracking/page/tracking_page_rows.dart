@@ -172,14 +172,8 @@ class TrackingStatusHeader extends StatelessWidget {
                       child: FushiFilledButton.tonalIcon(
                         key: const ValueKey<String>('tracking-page-sync-now'),
                         onPressed: syncing ? null : onSyncNow,
-                        icon: syncing
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: FushiCircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const FushiIcon(FushiIcons.sync),
+                        busy: syncing,
+                        icon: const FushiIcon(FushiIcons.sync),
                         label: Text(t.media_tracking_sync_now),
                       ),
                     ),

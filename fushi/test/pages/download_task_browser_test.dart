@@ -93,6 +93,10 @@ final Finder _batchSelectAll = find.descendant(
   matching: find.text(t.batch_select_all),
 );
 
+/// 批量用例要点到每一个动作：窗口取到操作栏能全部平铺的宽度（下载页左栏占掉约 290，
+/// 窄了后面的动作会收进「⋯」；收纳本身由 batch_action_bar_test 与 360 宽用例管）。
+const Size _batchViewport = Size(1600, 900);
+
 void _viewport(WidgetTester tester, Size size) {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -692,7 +696,7 @@ void main() {
     }
 
     testWidgets('默认不在选择态；点「选择」才出现勾选框与操作栏', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[_task('a'), _task('b')]),
       );
@@ -706,7 +710,7 @@ void main() {
     });
 
     testWidgets('选择态下点整行只切换选中，不触发卡片自身的按钮', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       int cardTaps = 0;
       final DownloadTaskEntry trap = DownloadTaskEntry(
         id: 'trap',
@@ -741,7 +745,7 @@ void main() {
     });
 
     testWidgets('批量重试只作用于支持重试的条目，不支持的单独计数', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<String> retried = <String>[];
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
@@ -774,7 +778,7 @@ void main() {
     });
 
     testWidgets('批量有失败时提示条可点开逐条看任务名与原因（BUG-5212）', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           actionable('fine', actions: DownloadTaskActions(retry: () async {})),
@@ -824,7 +828,7 @@ void main() {
     });
 
     testWidgets('批量全部成功时提示条不带「查看原因」', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           actionable('fine', actions: DownloadTaskActions(retry: () async {})),
@@ -844,7 +848,7 @@ void main() {
     });
 
     testWidgets('选中集里没有条目支持某动作时按钮禁用', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           actionable(
@@ -878,7 +882,7 @@ void main() {
     });
 
     testWidgets('全选 / 反选以当前可见集合为域（被搜索筛掉的不算）', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<String> cleared = <String>[];
       DownloadTaskEntry clearable(String id) => DownloadTaskEntry(
         id: id,
@@ -925,7 +929,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       await enterSelection(tester);
-      await tester.tap(_batchSelectAll);
+      // 窄屏「全选」只剩图标。
+      await tester.tap(find.byKey(const ValueKey<String>('batch_select_all')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
@@ -958,7 +963,7 @@ void main() {
     }
 
     testWidgets('折叠分组里的成员不被「全选」卷进来', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<String> cleared = <String>[];
       DownloadTaskEntry member(String id, String group) => entry(
         id,
@@ -994,7 +999,7 @@ void main() {
     });
 
     testWidgets('没有条目真能删文件时不摆出「同时删除文件」勾选框', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           entry(
@@ -1027,7 +1032,7 @@ void main() {
     });
 
     testWidgets('确认框取消 → 一条都不删', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       int deleted = 0;
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
@@ -1055,7 +1060,7 @@ void main() {
     });
 
     testWidgets('勾了「同时删除文件」→ 每条 delete 都收到 true', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<bool> seen = <bool>[];
       DownloadTaskEntry deletable(String id) => entry(
         id,
@@ -1084,7 +1089,7 @@ void main() {
     });
 
     testWidgets('批量执行期间按钮禁用（连点不会跑两遍）', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       int runs = 0;
       final Completer<void> hold = Completer<void>();
       await tester.pumpWidget(
@@ -1129,7 +1134,7 @@ void main() {
     });
 
     testWidgets('选择态下卡片按钮连焦点都拿不到（手柄/键盘路径）', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       int cardTaps = 0;
       final FocusNode cardButtonFocus = FocusNode();
       addTearDown(cardButtonFocus.dispose);
@@ -1173,10 +1178,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       await enterSelection(tester);
-      await tester.tap(_batchSelectAll);
+      await tester.tap(find.byKey(const ValueKey<String>('batch_select_all')));
       await tester.pumpAndSettle();
 
       expect(find.byType(BatchActionBar), findsOneWidget);
+      // 放不下的动作收在「⋯」里。
+      await tester.tap(find.byKey(const ValueKey<String>('batch_more')));
+      await tester.pumpAndSettle();
       for (final String id in <String>[
         'resume',
         'pause',
@@ -1217,7 +1225,7 @@ void main() {
     );
 
     testWidgets('组头删除作用于整组（含折叠成员），不碰别的组', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<String> deleted = <String>[];
       DownloadTaskActions deletable(String id) => DownloadTaskActions(
         delete: ({required bool deleteFiles}) async => deleted.add(id),
@@ -1258,7 +1266,7 @@ void main() {
     });
 
     testWidgets('组里混着不可删条目时确认框的 N 只算可删的', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final List<String> deleted = <String>[];
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
@@ -1291,7 +1299,7 @@ void main() {
     });
 
     testWidgets('组里没有可删条目时不摆删除按钮；选择态下也不摆', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           member('plain', 'group-plain'),
@@ -1422,7 +1430,7 @@ void main() {
     setUp(() => calls = <String>[]);
 
     testWidgets('确认框写明数量与各类例外，且「同时删除文件」默认不勾', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
       await tapDownloadMore(tester, 'clearCompleted');
@@ -1474,7 +1482,7 @@ void main() {
     });
 
     testWidgets('不勾：有清记录能力的只清记录，只能连文件删的保持不动', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
       await tapDownloadMore(tester, 'clearCompleted');
@@ -1495,7 +1503,7 @@ void main() {
     });
 
     testWidgets('勾选：能删文件的连文件删，删不了的只清记录，两样都不行的不动', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(_host(mixed()));
       await tester.pumpAndSettle();
       await tapDownloadMore(tester, 'clearCompleted');
@@ -1530,7 +1538,7 @@ void main() {
     });
 
     testWidgets('勾选且含 video job 时才说明视频会从媒体库移除', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       final Finder note = find.text(
         t.download_clear_completed_confirm_removes_library,
       );
@@ -1562,7 +1570,7 @@ void main() {
     });
 
     testWidgets('没有一条能删文件时不摆勾选框', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           entry('direct-a', clear: true),
@@ -1581,7 +1589,7 @@ void main() {
     });
 
     testWidgets('没有已完成任务时不显示入口', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           entry('failed', status: DownloadTaskStatus.attention, clear: true),
@@ -1595,7 +1603,7 @@ void main() {
     });
 
     testWidgets('折叠分组里的已完成任务不被卷进来', (WidgetTester tester) async {
-      _viewport(tester, const Size(900, 900));
+      _viewport(tester, _batchViewport);
       await tester.pumpWidget(
         _host(<DownloadTaskEntry>[
           entry('shown', clear: true, collectionKey: 'group-a'),

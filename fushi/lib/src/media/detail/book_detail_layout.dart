@@ -1,4 +1,4 @@
-/// 书 / 漫画详情页的正文版式（设计稿 A，2026-12-25 定稿）：
+/// 书 / 漫画 / 音乐详情页的正文版式（设计稿 A，2026-12-25 定稿；音乐 2026-12-30 接入）：
 ///
 /// - 宽窗三栏：左 = 立正的封面、主按钮、进度、带文字的动作；中 = 书名、简介与各区块；
 ///   右 = 阅读记录、资料、同一作品。
@@ -87,6 +87,15 @@ class BookDetailProgress {
   final String? trailing;
 }
 
+/// 封面位的形状。
+enum BookDetailCoverShape {
+  /// 按原图宽高比的一本书。
+  book,
+
+  /// 方形唱片（专辑 / 歌单 / 单曲）。
+  album,
+}
+
 class BookDetailLayout extends StatelessWidget {
   const BookDetailLayout({
     required this.title,
@@ -98,6 +107,9 @@ class BookDetailLayout extends StatelessWidget {
     this.subtitle,
     this.originalTitle,
     this.meta = const <BookDetailMeta>[],
+    this.metaBadges = const <Widget>[],
+    this.coverShape = BookDetailCoverShape.book,
+    this.belowPrimary,
     this.backdrop,
     this.progress,
     this.synopsis,
@@ -120,6 +132,13 @@ class BookDetailLayout extends StatelessWidget {
   final String? subtitle;
   final String? originalTitle;
   final List<BookDetailMeta> meta;
+
+  /// 事实行最前面的角标（光盘规格）。
+  final List<Widget> metaBadges;
+  final BookDetailCoverShape coverShape;
+
+  /// 主按钮与动作之间的附加控件（单曲的「从头播放 / 清掉断点」）。
+  final Widget? belowPrimary;
 
   /// 真正的横版图；null = 不出横幅。
   final ImageProvider? backdrop;
@@ -230,6 +249,7 @@ class BookDetailLayout extends StatelessWidget {
                   children: <Widget>[
                     _BookDetailCover(
                       image: coverImage,
+                      shape: coverShape,
                       framed: banner,
                       material: coverMaterial,
                       child: cover,
@@ -315,6 +335,7 @@ class BookDetailLayout extends StatelessWidget {
                       width: 128,
                       child: _BookDetailCover(
                         image: coverImage,
+                        shape: coverShape,
                         framed: backdrop != null,
                         material: coverMaterial,
                         child: cover,
@@ -442,6 +463,7 @@ class BookDetailLayout extends StatelessWidget {
           key: actionsKey,
           primary: SizedBox(width: double.infinity, child: primaryAction),
         ),
+        ?belowPrimary,
         if (progress != null) ...<Widget>[
           const SizedBox(height: 16),
           _ProgressLine(progress: progress),
@@ -494,7 +516,7 @@ class BookDetailLayout extends StatelessWidget {
               ),
             ),
           ),
-        if (meta.isNotEmpty)
+        if (meta.isNotEmpty || metaBadges.isNotEmpty)
           Padding(
             padding: EdgeInsets.only(top: phone ? 8 : 12),
             child: Wrap(
@@ -502,6 +524,7 @@ class BookDetailLayout extends StatelessWidget {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
+                ...metaBadges,
                 for (final BookDetailMeta m in meta) _MetaText(meta: m),
               ],
             ),
@@ -707,12 +730,14 @@ class BookDetailTap extends StatelessWidget {
 class _BookDetailCover extends StatefulWidget {
   const _BookDetailCover({
     required this.image,
+    required this.shape,
     required this.framed,
     required this.material,
     required this.child,
   });
 
   final ImageProvider? image;
+  final BookDetailCoverShape shape;
   final bool framed;
   final ShelfCoverMaterial material;
   final Widget child;
@@ -722,10 +747,12 @@ class _BookDetailCover extends StatefulWidget {
 }
 
 class _BookDetailCoverState extends State<_BookDetailCover> {
+  bool get _album => widget.shape == BookDetailCoverShape.album;
+
   @override
   Widget build(BuildContext context) {
     final ImageProvider? image = widget.image;
-    return image == null
+    return image == null || _album
         ? _frame(context, null)
         : _CoverAspect(image: image, builder: _frame);
   }
@@ -733,12 +760,12 @@ class _BookDetailCoverState extends State<_BookDetailCover> {
   Widget _frame(BuildContext context, double? aspect) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     // 夹住极端比例：条漫长图、横版截图当封面时不能把整栏撑满或压成一条。
-    final double ratio = (aspect ?? 0.7).clamp(0.55, 1.4);
+    final double ratio = _album ? 1 : (aspect ?? 0.7).clamp(0.55, 1.4);
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: const BorderRadius.all(
-          Radius.circular(FushiM3eShape.extraSmall),
-        ),
+        borderRadius: _album
+            ? FushiM3eShape.cardRadius
+            : const BorderRadius.all(Radius.circular(FushiM3eShape.extraSmall)),
         color: widget.framed ? cs.surface : null,
         boxShadow: shellRedesignActive(context)
             ? <BoxShadow>[
@@ -756,10 +783,15 @@ class _BookDetailCoverState extends State<_BookDetailCover> {
         child: AspectRatio(
           key: const ValueKey<String>('book-detail-poster'),
           aspectRatio: ratio,
-          child: ShelfMaterialSurface(
-            material: widget.material,
-            child: SizedBox.expand(child: widget.child),
-          ),
+          child: _album
+              ? ClipRRect(
+                  borderRadius: FushiM3eShape.cardRadius,
+                  child: SizedBox.expand(child: widget.child),
+                )
+              : ShelfMaterialSurface(
+                  material: widget.material,
+                  child: SizedBox.expand(child: widget.child),
+                ),
         ),
       ),
     );

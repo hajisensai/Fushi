@@ -181,9 +181,17 @@ class SchedCloudConfig implements CloudPool {
   final String box;
 
   /// The mailbox of the cloud sessions that write code, where this machine
-  /// looks for what they hand over (tool/cloud_handoff.dart). Never [box]:
-  /// whoever may write there can say how a test ended, and this machine posts
-  /// that as a commit status ([countForCi]).
+  /// looks for what they hand over (tool/cloud_handoff.dart) and for their
+  /// jobs (sched_session_queue.dart). Never [box]: whoever may write there can
+  /// say how a test ended, and this machine posts that as a commit status
+  /// ([countForCi]).
+  ///
+  /// The two mailboxes are kept apart; the machines are not. The jobs of
+  /// sessions run on the machines of [box], also on those whose results count
+  /// for CI, as the same user and beside what a machine keeps from one batch
+  /// to the next. So whoever may write to [sessionBox] can have code run where
+  /// CI's results are made, and is trusted like whoever may push here: it is
+  /// the owner's alone.
   final String? sessionBox;
 
   /// Ordered routine triggers sharing one mailbox and a total machine cap.
@@ -1064,23 +1072,28 @@ class CloudLink {
     c.boot = o.boot;
     _sending.add(c);
     _watch();
-    // The first one carries the whole tree. What git says of how far it got
-    // is passed on, and only that: a push that is silent for kDistPushStall
+    // The first one carries the whole tree. Which step it is at is said as it
+    // begins; during one, what git says of how far it got is passed on, and
+    // only that: a push that is silent for kDistPushStall
     // is ended. (Until 2026-12-25 a timer said it was going on whatever git
     // did, and pushes that hung held 16 machines for 23 minutes, BUG-6496.)
-    final Stopwatch since = Stopwatch();
+    // The steps before the push end by themselves well before that
+    // (sched_cloud_box.dart kCloudAskLimit), so what is ended as a push is
+    // one.
+    String doing = 'reading the snapshot';
+    final Stopwatch since = Stopwatch()..start();
+    void step(String name) {
+      doing = name;
+      since.reset();
+      c.said('fushi-cloud: $doing\n', error: true);
+    }
+
     void going() {
-      if (since.isRunning && since.elapsed < const Duration(seconds: 5)) {
-        return;
-      }
-      since
-        ..reset()
-        ..start();
-      c.said('fushi-cloud: sending the snapshot\n', error: true);
+      if (since.elapsed >= const Duration(seconds: 5)) step(doing);
     }
 
     try {
-      going();
+      step(doing);
       final String checkout = arguments
           .firstWhere((String a) => a.contains(':') && !a.startsWith('+'))
           .split(':')
@@ -1104,16 +1117,19 @@ class CloudLink {
       if (guest && !mayUploadGuest()) {
         throw CloudBoxError('guest snapshot upload is not authorized');
       }
-      final String tree = (await box.git(<String>[
-        'rev-parse',
-        '$commit^{tree}',
-      ], at: repoRoot)).trim();
+      final String objects = await box.objectsOf(repoRoot, stop: c.exitCode);
+      final String tree = (await box.git(
+        <String>['rev-parse', '$commit^{tree}'],
+        objects: objects,
+        stop: c.exitCode,
+      )).trim();
       await box.publishSnapshot(
         branch,
         tree,
         at: repoRoot,
         within: const Duration(minutes: 30),
         stop: c.exitCode,
+        step: step,
         heard: going,
         mayUploadGuest: guest ? mayUploadGuest : null,
       );
@@ -1129,14 +1145,14 @@ class CloudLink {
           'cat-file',
           'commit',
           commit,
-        ], at: repoRoot);
+        ], objects: objects);
       if (guest && !mayUploadGuest()) {
         throw CloudBoxError('guest snapshot transfer is no longer authorized');
       }
       if (!c.over) _submit(c);
     } on Object catch (e) {
       c
-        ..said('fushi-cloud: sending the snapshot: $e\n', error: true)
+        ..said('fushi-cloud: the snapshot was not sent: $e\n', error: true)
         ..finish(1);
     } finally {
       _sending.remove(c);

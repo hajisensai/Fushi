@@ -1458,7 +1458,8 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       selectedCount: _selectedKeys.length + _selectedCollectionIds.length,
       onSelectAll: _selectAll,
       onInvertSelection: _invertSelection,
-      actions: batchActionButtons(context, _batchActions()),
+      actions: _batchActions(),
+      onExit: _exitSelectionMode,
     );
   }
 

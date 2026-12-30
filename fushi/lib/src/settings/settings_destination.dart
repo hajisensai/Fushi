@@ -968,6 +968,7 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
     super.video,
     this.controlBelow = true,
     this.dropdown = false,
+    this.intensity = false,
     this.defaultValue,
     this.defaultValueBuilder,
     this.storedChoice,
@@ -1028,6 +1029,9 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
   /// 选项多、分段条在窄 pane 只能横向滚动裁断的行（TODO-209 沉浸模式四态、mpv
   /// 解码/几何/声道等）；数据模型不变，仅换行控件。
   final bool dropdown;
+
+  /// true = 渲染成分档的强度滑条：选项按从弱到强排列时用。数据模型不变，仅换行控件。
+  final bool intensity;
 
   /// 渲染器持有的是 `SettingsSegmentedItem<Object>`，静态读 [onChanged]（实际签名
   /// `(ctx, T)`）会因函数参数逆变抛 `_TypeError`——故在真实 [T] 上下文里转回再调。
