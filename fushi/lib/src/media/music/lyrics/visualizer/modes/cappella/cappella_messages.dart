@@ -205,6 +205,7 @@ class CappellaMessage {
     required this.sender,
     this.text = '',
     this.speaker,
+    this.isNarration = false,
     this.line,
     this.illustration,
     this.stickerIndex = 0,
@@ -233,6 +234,11 @@ class CappellaMessage {
   final int activationStartMs;
   final int activationEndMs;
 
+  /// 仅由有声书时间轴指定。歌曲头像下标也可能递增到旁白头像的编号。
+  final bool isNarration;
+
+  bool get standalone =>
+      kind == CappellaMessageKind.illustration || isNarration;
   bool get right => sender.right;
   bool get isTimed => kind != CappellaMessageKind.title;
 
@@ -244,7 +250,7 @@ class CappellaMessage {
   };
 }
 
-/// 这一段没有旁白时发插画的人：旁白那个头像（agent 0），在左侧。
+/// 插画仅借用固定的配色，不参与说话人头像分配。
 const CappellaSender kCappellaIllustrationSender = CappellaSender(
   right: false,
   avatarIndex: kCappellaRightAvatarIndex + 1,
@@ -305,7 +311,7 @@ int _compactChars(String text) =>
 /// 编排消息流（folia `buildCappellaMessages`）：同一首歌每次结果一样。
 ///
 /// [leadAgents] 见 [cappellaAgentSenders]；[speakerNames] 是按 agent 下标排的名字（空串 = 没有
-/// 名字），非空时换人说话的第一条带上名字。[illustrations]（按时间排）由旁白发出来，插在同一
+/// 名字），非空时换人说话的第一条带上名字。[illustrations]（按时间排）独立显示，插在同一
 /// 时刻的那句前面。
 List<CappellaMessage> buildCappellaMessages({
   required List<CappellaLine> lines,
@@ -386,7 +392,7 @@ List<CappellaMessage> buildCappellaMessages({
         CappellaMessage(
           id: 'illustration-${item.id}',
           kind: CappellaMessageKind.illustration,
-          sender: agents?[0] ?? kCappellaIllustrationSender,
+          sender: kCappellaIllustrationSender,
           illustration: item,
           activationStartMs: item.atMs,
         ),
@@ -456,8 +462,12 @@ List<CappellaMessage> buildCappellaMessages({
       );
     } else {
       final int? agent = line.agent;
+      final bool narration = book && agent == 0;
       final String name =
-          agent == null || agent == lastAgent || agent >= speakerNames.length
+          narration ||
+              agent == null ||
+              agent == lastAgent ||
+              agent >= speakerNames.length
           ? ''
           : speakerNames[agent].trim();
       if (!line.isInterlude) lastAgent = agent;
@@ -467,6 +477,7 @@ List<CappellaMessage> buildCappellaMessages({
           kind: CappellaMessageKind.lyric,
           sender: sender,
           speaker: name.isEmpty ? null : name,
+          isNarration: narration,
           line: line,
         ),
       );

@@ -267,6 +267,7 @@ void main() {
     test('歌曲（没有指定）照旧：先出场的在右，不标名字', () {
       final List<CappellaMessage> m = messagesOf(null);
       expect(m.first.right, isTrue);
+      expect(m.any((CappellaMessage row) => row.standalone), isFalse);
       expect(m.every((CappellaMessage x) => x.speaker == null), isTrue);
     });
 
@@ -299,7 +300,7 @@ void main() {
             ),
         ];
 
-    test('插画由旁白发出、排在同一时刻那句前面；之后接着说的人重新标名字', () {
+    test('插画独立显示、排在同一时刻那句前面；之后接着说的人重新标名字', () {
       final List<CappellaMessage> m = buildCappellaMessages(
         lines: buildCappellaLines(LyricVisualizerRuntime(book()).lines),
         titleText: 't',
@@ -326,7 +327,9 @@ void main() {
           99999,
         ],
       );
-      expect(m.first.sender, m[1].sender, reason: '与旁白同一个头像');
+      expect(m.first.standalone, isTrue);
+      expect(m[1].standalone, isTrue);
+      expect(m[2].standalone, isFalse);
       expect(m[4].speaker, '花子', reason: '同一人被图隔开后重新标名字');
       expect(cappellaSentMessages(m, 3999, 1).length, 3);
       expect(cappellaSentMessages(m, 4000, 2).length, 5);
@@ -377,12 +380,29 @@ void main() {
           .single;
       Offset? hit;
       for (double y = 0; y < 600 && hit == null; y += 10) {
-        if (painter.scene.illustrationAt(Offset(200, y)) == 0) {
-          hit = Offset(200, y + 5);
+        if (painter.scene.illustrationAt(Offset(400, y)) == 0) {
+          hit = Offset(400, y + 5);
         }
       }
       expect(hit, isNotNull);
-      await tester.tapAt(hit!);
+      final Offset inside = hit!;
+      expect(
+        painter.scene.illustrationAt(Offset(200, inside.dy)),
+        isNull,
+        reason: '竖幅插画居中，不占左侧气泡位置',
+      );
+      for (
+        double y = inside.dy;
+        y < 600 && painter.scene.illustrationAt(Offset(400, y)) == 0;
+        y += 8
+      ) {
+        for (double x = 0; x < 800; x += 8) {
+          if (painter.scene.avatarAt(Offset(x, y)) != null) {
+            fail('插画行不应命中头像 ($x, $y)');
+          }
+        }
+      }
+      await tester.tapAt(inside);
       expect(opened, <int>[0]);
       expect(host, 0);
       await tester.tapAt(const Offset(795, 595));
@@ -460,7 +480,10 @@ void main() {
         for (double y = 0; y < 600; y += 3) {
           for (double x = 0; x < 800; x += 3) {
             final Offset at = Offset(x, y);
-            if (scene.avatarAt(at) != null) avatar ??= at + const Offset(1, 3);
+            if (scene.avatarAt(at) case final CappellaSender sender) {
+              expect(cappellaAgentOf(sender), isNot(0));
+              avatar ??= at + const Offset(1, 3);
+            }
             final CappellaTextHit? hit = scene.textAt(at);
             if (hit == null) continue;
             expect(hit.rect.inflate(6).contains(at), isTrue);
@@ -473,6 +496,11 @@ void main() {
             expect(chars.keys, contains('$line#$i'), reason: 'motion=$motion');
           }
         }
+        expect(
+          (chars['せりふ0#0']!.dx + chars['せりふ0#3']!.dx) / 2,
+          closeTo(400, 4),
+        );
+        expect(chars['せりふ2#1']!.dx, lessThan(400));
         await tester.tapAt(chars['せりふ2#1']!);
         await tester.pump();
         expect(hits.single.text, 'せりふ2');
@@ -679,7 +707,7 @@ void main() {
 
     test('sequencing is deterministic and forces the right side', () {
       final List<CappellaLine> lines = buildCappellaLines(
-        LyricVisualizerRuntime(_plainTimeline(12)).lines,
+        LyricVisualizerRuntime(_plainTimeline(100)).lines,
       );
       List<CappellaMessage> build() => buildCappellaMessages(
         lines: lines,
@@ -709,6 +737,8 @@ void main() {
           if (m.kind == CappellaMessageKind.lyric && !m.right)
             m.sender.avatarIndex,
       ];
+      expect(leftAvatars, contains(kCappellaRightAvatarIndex + 1));
+      expect(a.any((CappellaMessage row) => row.standalone), isFalse);
       for (int i = 1; i < leftAvatars.length; i++) {
         expect(leftAvatars[i], greaterThanOrEqualTo(leftAvatars[i - 1]));
       }

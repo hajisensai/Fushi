@@ -366,7 +366,9 @@ double cappellaEstimatedHeight({
       ? (h * (motion.activeScale - 1)).ceilToDouble()
       : 0;
   final double label = message.speaker == null ? 0 : viewport.speakerHeight;
-  return math.max(viewport.avatarSize, h + label) + over + kCappellaGap;
+  return math.max(message.standalone ? 0.0 : viewport.avatarSize, h + label) +
+      over +
+      kCappellaGap;
 }
 
 /// 气泡配色。
