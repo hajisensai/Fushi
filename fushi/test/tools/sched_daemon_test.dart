@@ -21,6 +21,7 @@ import '../../tool/sched/sched_remote_cloud.dart'
     show
         CloudLink,
         CloudSchedRemote,
+        SchedCloudArrivals,
         kSchedCloudArrival,
         kSchedCloudStart,
         kSchedCloudWakePatience,
@@ -1816,6 +1817,7 @@ void main() {
           forget: (DistWorkerConfig _) {},
           wake: () async => throw StateError('already up'),
           record: File('${tmp.path}/asked.json'),
+          arrivals: SchedCloudArrivals(File('${tmp.path}/arrivals.json')),
           changed: () => DateTime.fromMillisecondsSinceEpoch(0),
         );
         final _FakeCloud reserve = _FakeCloud('codex-1')
@@ -6314,10 +6316,10 @@ void main() {
           );
           await startDaemon(stateName: 'sched-dev/p', drivesRemotes: false);
           final SchedClient c = SchedClient.privateScope(
-            own: (await schedConnectAt(
+            own: await schedConnectAt(
               Directory('${tmp.path}/sched-dev/p'),
               purpose: 'test',
-            ))!,
+            ),
             link: SchedDelegateLink(
               heavyDir: tmp,
               toolDir: tmp.path,

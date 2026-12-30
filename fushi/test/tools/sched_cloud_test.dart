@@ -16,6 +16,8 @@ import 'dart:io';
 import 'package:fake_async/fake_async.dart';
 import 'package:test/test.dart';
 
+import '../../tool/cloud_worker.dart'
+    show cloudNativeDrop, kCloudNativePerCrate;
 import '../../tool/local_gate.dart' show gateAssistWidth, gateChildEnvironment;
 import '../../tool/sched/sched_cloud_box.dart';
 import '../../tool/sched/sched_cloud_standing.dart';
@@ -171,7 +173,7 @@ void main() {
               p: '${tmp.path}/${p.name}-mailbox.git',
           };
       for (final String path in boxes.values) {
-        git(<String>['init', '--quiet', '--bare', path]);
+        gitAt(<String>['init', '--quiet', '--bare', path]);
       }
       final List<String> log = <String>[];
       final SchedCloudNativeMirror mirror = SchedCloudNativeMirror(
