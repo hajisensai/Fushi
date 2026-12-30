@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-30T18:01:41Z",
+ "generatedAt": "2026-12-30T18:38:19Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "c625c043a2cb138e4ad70d13d8edaaa218fab1db",
-  "seq": 40699
+  "sha": "356818dcb985c412995ada669c54dc7171eb8415",
+  "seq": 40766
  },
  "builds": [
   {
@@ -232,9 +232,10 @@
   }
  ],
  "pending": {
-  "headSha": "c625c043a2cb138e4ad70d13d8edaaa218fab1db",
-  "headSeq": 40699,
+  "headSha": "356818dcb985c412995ada669c54dc7171eb8415",
+  "headSeq": 40766,
   "prs": [
+   6036,
    6033,
    6032,
    6030,
@@ -248,6 +249,14 @@
    6006
   ],
   "direct": [
+   {
+    "sha": "356818dcb985c412995ada669c54dc7171eb8415",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on daa741b4f [skip ci]"
+   },
+   {
+    "sha": "bcce13255e57b435894c2eb408cabd13a2ee4b65",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on c625c043a [skip ci]"
+   },
    {
     "sha": "316c4605c21bb7305ed770a0776576f4fcc02c21",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on bdb20026b [skip ci]"
@@ -265,19 +274,19 @@
   "platforms": {
    "android": {
     "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52808165143"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52811765100"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52808165137"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52811765121"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52808165137"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52811765121"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/52808165137"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52811765121"
    }
   }
  },
@@ -514,6 +523,15 @@
    "mergedAt": "2026-12-30T18:00:03Z",
    "additions": 1238,
    "deletions": 106,
+   "labels": []
+  },
+  "6036": {
+   "number": 6036,
+   "title": "第四批集成：8 个可信 PR（操作流程、组件重设计、音乐详情页、有声书选角）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T18:20:16Z",
+   "additions": 17609,
+   "deletions": 2293,
    "labels": []
   }
  }
