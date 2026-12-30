@@ -80,7 +80,13 @@ void main() {
     while (chain.parent is IfStatement) {
       chain = chain.parent! as IfStatement;
     }
-    final List<Statement> after = statementsAfter(chain);
+    // 整条链在「同一集断流恢复沿用当前字幕」的 else 里，且是那一支的最后一句（不夹别的
+    // 语句）；起播守卫在它外面，两支共用。
+    expect(statementsAfter(chain), isEmpty);
+    final IfStatement reuse = chain.parent!.parent! as IfStatement;
+    expect(reuse.elseStatement, same(chain.parent));
+    expect(reuse.expression.toSource(), 'reuseCurrentSubtitles');
+    final List<Statement> after = statementsAfter(reuse);
     expect(
       sameCode(
         after.first.toSource(),
@@ -90,22 +96,34 @@ void main() {
     );
     final Expression apply = callsNamed(load, '_applyLoad').single;
     expect(apply.offset, greaterThan(after.first.end));
-    // 守卫和起播之间只应更新集号和分离音轨的回退地址。
+    // 守卫和起播之间只应按锁定的画质档选地址（BUG-6920，要等探测，之后重过一遍守卫）、
+    // 更新集号和分离音轨的回退地址。
     expect(
       sameCode(
         after[1].toSource(),
+        'final StreamQualityBinding quality = await _bindLockedQuality(seq, urls, client);',
+      ),
+      isTrue,
+    );
+    expect(
+      sameCode(after[2].toSource(), 'if (!seq.isCurrent || !mounted) return;'),
+      isTrue,
+    );
+    expect(
+      sameCode(
+        after[3].toSource(),
         'if (!_streamBookEpisodes) _currentEpisode = index;',
       ),
       isTrue,
     );
     expect(
       sameCode(
-        after[2].toSource(),
+        after[4].toSource(),
         'seq.state.separatedAudioFallbackUrl = separatedAudioFallbackStreamUrl(urls);',
       ),
       isTrue,
     );
-    expect(callsNamed(after[3], '_applyLoad').single, same(apply));
+    expect(callsNamed(after[5], '_applyLoad').single, same(apply));
     final TryStatement outer = branch.thisOrAncestorOfType<TryStatement>()!;
     final Block handler = outer.catchClauses.single.body;
     expect(handler.offset, greaterThan(apply.end));

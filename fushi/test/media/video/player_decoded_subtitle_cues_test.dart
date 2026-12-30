@@ -159,7 +159,10 @@ void main() {
     ).readAsStringSync();
     String body() {
       final int start = src.indexOf(
-        'Future<bool> selectEmbeddedTextTrackViaPlayer(int streamIndex)',
+        RegExp(
+          r'Future<bool> selectEmbeddedTextTrackViaPlayer\(\s*int streamIndex,\s*'
+          r'\{\s*SubtitleStillWanted\? stillWanted,\s*\}\)',
+        ),
       );
       expect(start, greaterThanOrEqualTo(0));
       final int end = src.indexOf('\n  }\n', start);

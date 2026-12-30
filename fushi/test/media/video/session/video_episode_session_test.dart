@@ -398,6 +398,40 @@ void main() {
     expect(slot.open(_ep(2), exit: _discard).state.qualityLock, isNull);
   });
 
+  test('刚开的一程还没有流：绑定之前选档只记意图；续不上的档同一集带过去、换集不带', () {
+    final VideoEpisodeSlot slot = _slot();
+    final VideoEpisodeState state = slot.open(_ep(1), exit: _discard).state;
+    expect(state.awaitingStream, isTrue);
+    state.bindStream(
+      externalAudioTracks: const <RemoteVideoExternalAudioTrack>[],
+    );
+    expect(state.awaitingStream, isFalse);
+
+    const List<VideoQualityLock> table = <VideoQualityLock>[
+      VideoQualityLock(height: 720),
+      VideoQualityLock(height: 480),
+    ];
+    state.qualityHealth.noteStuck(const VideoQualityRung(table, 0));
+    final VideoEpisodeState retry = slot
+        .open(_ep(1), exit: _discard, sameEpisode: true)
+        .state;
+    expect(retry.awaitingStream, isTrue);
+    expect(retry.lockedIndexIn(table.first, table), 1);
+    final VideoEpisodeState other = slot.open(_ep(2), exit: _discard).state;
+    expect(other.lockedIndexIn(table.first, table), 0);
+  });
+
+  test('同一集重载之后，重载前那一程仍算这一集；换集 / 重试后不算', () async {
+    final VideoEpisodeSlot slot = _slot();
+    final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
+    final VideoEpisodeSession? b = await slot.reload(a, positionMs: 0);
+    expect(a.isCurrent, isFalse);
+    expect(a.isEpisodeCurrent, isTrue);
+    expect(b!.isEpisodeCurrent, isTrue);
+    slot.open(_ep(1), exit: _discard, sameEpisode: true);
+    expect(a.isEpisodeCurrent, isFalse);
+  });
+
   test('同一集里后发起的载入作废先前那次；作废的一程开工不影响当前一程', () {
     final VideoEpisodeSlot slot = _slot();
     final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);

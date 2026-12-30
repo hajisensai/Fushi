@@ -36,6 +36,10 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
     Color? textColor,
   }) {
     if (!mounted) return;
+    assert(() {
+      _debugOsdMessages.add(message);
+      return true;
+    }());
     _osdNotifier.value = _VideoOsdMessage(
       message: message,
       icon: icon,

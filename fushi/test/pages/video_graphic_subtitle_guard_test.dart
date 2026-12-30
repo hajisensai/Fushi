@@ -50,11 +50,13 @@ void main() {
   test('控制器有图形轨画面渲染入口 + load 恢复参数', () {
     final String src = read('lib/src/media/video/video_player_controller.dart');
     // 首个位置参数仍是轨序号；可选的 `timingInput` 指定逐句时间表的整轨来源（互联
-    // host 回传的整轨等，缺省按播放源推导）——不许变成必填、也不许丢掉轨序号。
+    // host 回传的整轨等，缺省按播放源推导），`stillWanted` 只在换流重绑时给——都不许
+    // 变成必填、也不许丢掉轨序号。
     expect(
       RegExp(
         r'Future<bool> selectEmbeddedGraphicTrack\(\s*int streamIndex,\s*\{\s*'
-        r'GraphicSubtitleTimingInput\? timingInput,\s*\}\)',
+        r'GraphicSubtitleTimingInput\? timingInput,\s*'
+        r'SubtitleStillWanted\? stillWanted,\s*\}\)',
       ).hasMatch(src),
       isTrue,
       reason: '应有把图形轨交给 libmpv 渲染的方法（轨序号 + 可选整轨时间表来源）',

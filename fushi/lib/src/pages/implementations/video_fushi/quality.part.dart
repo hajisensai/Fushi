@@ -20,14 +20,19 @@ const Duration _kLockedQualityLookupTimeout = Duration(seconds: 3);
 ///
 /// 用户锁定的档是本集的意图（[VideoEpisodeState.qualityLock]），与「此刻在放哪一档」
 /// （`selected*VariantIndex`）分开存：同一集重新取流时在打开之前按意图选好档
-/// （[_bindLockedQuality]），两者只在新流确实没有那一档 / 探不到档位表时才不同。
+/// （[_bindLockedQuality]），两者只在新流确实没有那一档 / 那一档本集里续不上
+/// （[VideoEpisodeState.qualityHealth]）/ 探不到档位表时才不同。
 extension _VideoQuality on _VideoFushiPageState {
   /// 新流**打开之前**按本集锁定的画质档（[VideoEpisodeState.qualityLock]）选好地址
-  /// （BUG-6920）。断流恢复 / 换线路 / 换版本 / 重试都经 [_loadRemoteStream] 走到这里，
+  /// （BUG-6920）。断流恢复 / 换版本 / 重试都经 [_loadRemoteStream] 走到这里，
   /// 直接打开锁定的那一档，不先放自动再切一次（那要重载两回、卡两回）。
   ///
   /// 没有锁定就不多花一次往返。取档位表有 [_kLockedQualityLookupTimeout] 上限：超时 / 失败
-  /// 按自动放、不挡恢复，锁定的意图留着，下次重新取流再试。等待期间用户改了档就按新的重选，
+  /// 时，master 地址没变就按上一次探到的档位表选（子地址可能带临期签名，所以只作失败时的
+  /// 回退），否则按自动放；都不挡恢复，锁定的意图留着，下次重新取流再试。
+  ///
+  /// 本集里续不上的档（[VideoEpisodeState.qualityHealth]）跳过，改开更低的一档或自动：
+  /// 锁定的那一档自己坏了时，重试 / 自动重连不会永远回到它。等待期间用户改了档就按新的重选，
   /// 返回时的结果恒对应那一刻的 [VideoEpisodeState.qualityLock]。
   Future<StreamQualityBinding> _bindLockedQuality(
     VideoEpisodeSession session,
@@ -56,7 +61,10 @@ extension _VideoQuality on _VideoFushiPageState {
       if (!session.isCurrent || !mounted) return StreamQualityBinding.auto;
       if (!identical(lock, episode.qualityLock)) continue;
       if (episode.youtubeVariants.isNotEmpty) {
-        final int index = lock.indexInYoutube(episode.youtubeVariants);
+        final int index = episode.lockedIndexIn(
+          lock,
+          VideoQualityLock.tableOfYoutube(episode.youtubeVariants),
+        );
         if (index < 0) return StreamQualityBinding.auto;
         final ({String video, String? audio}) relayed =
             await _relayYoutubeVariant(
@@ -73,12 +81,18 @@ extension _VideoQuality on _VideoFushiPageState {
           youtubeIndex: index,
         );
       }
-      final List<HlsVariant>? variants = hlsVariants;
+      final List<HlsVariant>? variants =
+          hlsVariants ??
+          (urls.streamUrl == episode.hlsMasterUri ? episode.hlsVariants : null);
       if (variants == null) return StreamQualityBinding.auto;
-      final int index = lock.indexInHls(variants);
+      final int index = episode.lockedIndexIn(
+        lock,
+        VideoQualityLock.tableOfHls(variants),
+      );
       return StreamQualityBinding(
         mediaUri: index < 0 ? null : variants[index].url,
-        hlsProbed: true,
+        // 用的是旧表而放的是 master 本身：打开后照常再探一次，换成新表。
+        hlsProbed: hlsVariants != null || index >= 0,
         hlsMasterUri: variants.isEmpty ? null : urls.streamUrl,
         hlsVariants: variants,
         hlsIndex: index,
@@ -153,6 +167,9 @@ extension _VideoQuality on _VideoFushiPageState {
     final List<HlsVariant>? variants = await _probeHlsVariants(mediaUri);
     if (variants == null || variants.isEmpty) return;
     if (!seq.isCurrent || !mounted) return; // 探测期间换片：丢弃。
+    // 探测期间用户已按旧档位表（master 地址没变时留着的那份）选了一档：在放的不再是
+    // master，这份结果会把高亮打回自动，同样丢弃。
+    if (episode.selectedHlsVariantIndex >= 0) return;
     _rebuild(() {
       episode.hlsMasterUri = mediaUri;
       episode.hlsVariants = variants;
@@ -450,6 +467,8 @@ extension _VideoQuality on _VideoFushiPageState {
     if (!_lockQuality(
       episode,
       lock,
+      table: VideoQualityLock.tableOfYoutube(episode.youtubeVariants),
+      index: index,
       alreadyPlaying: index == episode.selectedYoutubeVariantIndex,
       onAwaitingStream: () => episode.selectedYoutubeVariantIndex = index,
     )) {
@@ -477,27 +496,23 @@ extension _VideoQuality on _VideoFushiPageState {
         !identical(lock, episode.qualityLock)) {
       return;
     }
-    final VideoPlayerController? controller = _controller;
-    final int posMs = controller?.resumePositionMs?.sinkMs ?? 0;
-    final List<AudioCue> cues = controller != null
-        ? List<AudioCue>.of(controller.wholePrimaryCues)
-        : const <AudioCue>[];
+    final int posMs = _controller?.resumePositionMs?.sinkMs ?? 0;
     _hideVideoSidePanel();
     // 乐观更新选中档（-1 保留为「自动」显示）。
     _rebuild(() => seq.state.selectedYoutubeVariantIndex = index);
     // detectHls=false：googlevideo URL 非 m3u8，且不碰 YouTube 档列表。音轨保持同一
-    // audio-only 流（切档只换画面清晰度）。字幕经现有 cue + 当前 source 保留。
+    // audio-only 流（切档只换画面清晰度）。字幕留在控制器里不动。
     await _separatedAudio.runLoad<void>(
       () => _applyLoad(
         // 同一集内换一条流：仍是用户切档那一刻的这一程（上面已确认它还是当前）。
         session: seq,
         videoPath: null,
         mediaUri: relayed.video,
-        cues: cues,
+        cues: const <AudioCue>[],
         title: _title ?? '',
         initialPositionMs: posMs,
         startIntent: EpisodeStartIntent.explicitCue,
-        externalSubtitlePath: _currentSubtitleSource,
+        preserveSubtitles: true,
         externalAudioTrackUrl: relayed.audio,
         detectHls: false,
       ),
@@ -518,7 +533,8 @@ extension _VideoQuality on _VideoFushiPageState {
     unawaited(_recoverFromExternalAudioFailure());
   }
 
-  /// 用户选了一档：记成本集锁定的档（[lock]，null = 自动），返回是否要为它换流重载。
+  /// 用户选了 [table] 里的第 [index] 档（-1 = 自动）：记成本集锁定的档（[lock]，自动为
+  /// null），返回是否要为它换流重载。手动选它就是要再试一次，先前续不上的记录不再算数。
   ///
   /// 两种情况只记不换：选的就是此刻在放的那一档（[alreadyPlaying]）；旧流已释放、新流还没
   /// 打开（断流恢复途中）——档位表里的地址都是旧流的，正在重新取流的那一程会按刚记下的
@@ -526,10 +542,15 @@ extension _VideoQuality on _VideoFushiPageState {
   bool _lockQuality(
     VideoEpisodeState episode,
     VideoQualityLock? lock, {
+    required List<VideoQualityLock> table,
+    required int index,
     required bool alreadyPlaying,
     required VoidCallback onAwaitingStream,
   }) {
     episode.qualityLock = lock;
+    if (lock != null) {
+      episode.qualityHealth.allow(VideoQualityRung(table, index));
+    }
     if (episode.awaitingStream) {
       _rebuild(onAwaitingStream);
     } else if (!alreadyPlaying) {
@@ -575,20 +596,17 @@ extension _VideoQuality on _VideoFushiPageState {
       },
       reloadWithFallback: (String fallback) {
         final int posMs = controller.resumePositionMs?.sinkMs ?? 0;
-        final List<AudioCue> cues = List<AudioCue>.of(
-          controller.wholePrimaryCues,
-        );
         _rebuild(() => _episode.selectedYoutubeVariantIndex = -1);
         return _applyLoad(
           // 同一集内换一条流：仍是发现失败时的那一程。
           session: session,
           videoPath: null,
           mediaUri: fallback,
-          cues: cues,
+          cues: const <AudioCue>[],
           title: _title ?? '',
           initialPositionMs: posMs,
           startIntent: EpisodeStartIntent.explicitCue,
-          externalSubtitlePath: _currentSubtitleSource,
+          preserveSubtitles: true,
           detectHls: false,
         );
       },
@@ -847,6 +865,9 @@ extension _VideoQuality on _VideoFushiPageState {
     final String label = variants[index].label;
     _hideVideoSidePanel();
     client.streamVariantIndex = index;
+    // 用户点的是这条线路本身：旧线路里锁的码率档不能再把它压回去，否则实际打开的与下面
+    // 提示的「已切换到…」不是一回事。断流恢复自动换线路不经这里，锁定照旧保留。
+    session.state.releaseQualityLock();
     // 媒体服务器换版本 = 换一个文件：先报停旧会话（与换档同口径，服务器据此结束
     // 旧版本的转码）；扩展线路没有会话能力，这一步是空操作。
     if (!await _reloadRemoteEpisode(session, positionMs: posMs)) {
@@ -869,6 +890,8 @@ extension _VideoQuality on _VideoFushiPageState {
     if (!_lockQuality(
       episode,
       lock,
+      table: VideoQualityLock.tableOfHls(episode.hlsVariants),
+      index: index,
       alreadyPlaying: index == episode.selectedHlsVariantIndex,
       onAwaitingStream: () => episode.selectedHlsVariantIndex = index,
     )) {
@@ -878,17 +901,13 @@ extension _VideoQuality on _VideoFushiPageState {
     final String label = index < 0
         ? t.video_quality_auto
         : episode.hlsVariants[index].qualityLabel;
-    final VideoPlayerController? controller = _controller;
-    final int posMs = controller?.resumePositionMs?.sinkMs ?? 0;
-    final List<AudioCue> cues = controller != null
-        ? List<AudioCue>.of(controller.wholePrimaryCues)
-        : const <AudioCue>[];
+    final int posMs = _controller?.resumePositionMs?.sinkMs ?? 0;
     _hideVideoSidePanel();
     // 乐观更新选中档（菜单高亮即时反映）。
     _rebuild(() => episode.selectedHlsVariantIndex = index);
     // explicitCue：不做近尾重置，精确 seek 回当前位置。detectHls=false：不拿
-    // variant（media playlist）URL 重探测把档位列表清空。字幕经现有 cue + 当前 source
-    // 保留（externalSubtitlePath 非空即让 controller 跳过内嵌自动抽取，避免重复）。
+    // variant（media playlist）URL 重探测把档位列表清空。字幕留在控制器里不动，载入途中
+    // 用户换 / 关字幕以他的为准。
     // 同一条流的外挂音轨（DASH 风格分离音频 / 替代配音）原样带上：控制器每次 load
     // 都清空上一片的外挂轨，不带就是切档后无声 / 配音从音轨菜单消失。
     await _separatedAudio.runLoad<void>(
@@ -897,11 +916,11 @@ extension _VideoQuality on _VideoFushiPageState {
         session: seq,
         videoPath: null,
         mediaUri: target,
-        cues: cues,
+        cues: const <AudioCue>[],
         title: _title ?? '',
         initialPositionMs: posMs,
         startIntent: EpisodeStartIntent.explicitCue,
-        externalSubtitlePath: _currentSubtitleSource,
+        preserveSubtitles: true,
         externalAudioTracks: seq.state.streamExternalAudioTracks,
         detectHls: false,
       ),

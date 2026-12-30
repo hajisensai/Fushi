@@ -2228,9 +2228,12 @@ class VideoPlayerController extends ChangeNotifier
   /// 选中后这条轨的逐句时间表从两条来源合成（见 `video_graphic_subtitle_timing.part.dart`）：
   /// 边播边记恒开；整轨抽取按 [timingInput]（调用方显式给的来源，如互联 host 回传的
   /// 整轨），缺省按当前播放源推导（本地文件 / 网络流）。
+  ///
+  /// [stillWanted]：换流后重绑旧选择时给（见 [_PrimaryRebind]）；用户自己选轨不给。
   Future<bool> selectEmbeddedGraphicTrack(
     int streamIndex, {
     GraphicSubtitleTimingInput? timingInput,
+    SubtitleStillWanted? stillWanted,
   }) async {
     claimDiscTrackOwnership();
     final Player? player = _player;
@@ -2245,6 +2248,7 @@ class VideoPlayerController extends ChangeNotifier
     // [_isCurrentLoad] 双判据（player identity + loadToken）重校验**，过期立即放弃下发。
     final int loadToken = _loadToken;
     final int discGeneration = _discTitleGeneration;
+    final _PrimaryRebind rebind = _PrimaryRebind(this, stillWanted);
     // 等**目标序号那条轨**解析就绪（不是「任意一条」），否则容器多轨逐条异步解析时
     // 越界早退放弃（TODO-1295 同款竞态，与副字幕一致）。
     await _waitUntilSubtitleTracksReady(player, minTrackCount: streamIndex + 1);
@@ -2254,6 +2258,7 @@ class VideoPlayerController extends ChangeNotifier
         .where(_isRealSubtitleTrack)
         .toList(growable: false);
     if (streamIndex < 0 || streamIndex >= real.length) return false;
+    if (rebind.superseded) return false;
     // 重新选**同一条**图形轨（同一次 load、同一个原盘标题、同一份取数来源）：逐句
     // 时间表与在途的整轨抽取都还属于它，不作废——否则没开模糊档时控制器是抽取的唯一
     // 等待者，撤销会把 ffmpeg 杀掉从头再抽（BUG-4994）。原生下发照常重做（幂等）。
@@ -2268,6 +2273,7 @@ class VideoPlayerController extends ChangeNotifier
       // 逐句时间表作废（两张表清空、世代 +1，在途抽取撤销、迟到结果丢弃）。
       setCues(const <AudioCue>[]);
       _resetGraphicTimingTables();
+      rebind.claim();
     }
     await player.setSubtitleTrack(real[streamIndex]);
     if (!_isCurrentLoad(player, loadToken)) return false; // 选轨后换片/销毁。
@@ -2293,6 +2299,7 @@ class VideoPlayerController extends ChangeNotifier
     );
     if (!_isCurrentLoad(player, loadToken)) return false;
     if (_discTitleGeneration != discGeneration) return false;
+    if (rebind.superseded) return false;
     // 进入图形轨渲染：标记图形模式，并把当前字幕调轴（[_delayMs]）下发到 libmpv
     // `sub-delay`——否则图形字幕忽略 Dart 侧 cue 偏移，调轴滑条对它无效（BUG-301）。
     _graphicSubtitleActive = true;
@@ -2348,13 +2355,18 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// [streamIndex] 与 [selectEmbeddedGraphicTrack] 同义（去 auto/no 后的第 N 条）。
   /// 选中返回 true；未 [load] / 轨未就绪 / 序号越界返回 false。
-  Future<bool> selectEmbeddedTextTrackViaPlayer(int streamIndex) async {
+  /// [stillWanted] 同 [selectEmbeddedGraphicTrack]。
+  Future<bool> selectEmbeddedTextTrackViaPlayer(
+    int streamIndex, {
+    SubtitleStillWanted? stillWanted,
+  }) async {
     claimDiscTrackOwnership();
     final Player? player = _player;
     if (player == null) return false;
     // 与 [selectEmbeddedGraphicTrack] 同一条防 UAF 纪律：每个 await 后重校验。
     final int loadToken = _loadToken;
     final int discGeneration = _discTitleGeneration;
+    final _PrimaryRebind rebind = _PrimaryRebind(this, stillWanted);
     await _waitUntilSubtitleTracksReady(player, minTrackCount: streamIndex + 1);
     if (!_isCurrentLoad(player, loadToken)) return false;
     if (_discTitleGeneration != discGeneration) return false;
@@ -2362,8 +2374,10 @@ class VideoPlayerController extends ChangeNotifier
         .where(_isRealSubtitleTrack)
         .toList(growable: false);
     if (streamIndex < 0 || streamIndex >= real.length) return false;
+    if (rebind.superseded) return false;
     // 清掉旧 cue（同时结束上一次回流）；本模式是文本 overlay，不是图形渲染。
     setCues(const <AudioCue>[]);
+    rebind.claim();
     _graphicSubtitleActive = false;
     _leaveGraphicTimingSource();
     await player.setSubtitleTrack(real[streamIndex]);
@@ -2382,6 +2396,7 @@ class VideoPlayerController extends ChangeNotifier
     );
     if (!_isCurrentLoad(player, loadToken)) return false;
     if (_discTitleGeneration != discGeneration) return false;
+    if (rebind.superseded) return false;
     // 上面几次 await 期间可能已有另一次选轨（起播恢复 + 用户手动选）装上了订阅：
     // 先结束它，否则两个订阅并存、每句处理两遍，旧的直到 player 销毁才释放。
     _stopPlayerDecodedText();
@@ -2408,13 +2423,20 @@ class VideoPlayerController extends ChangeNotifier
   /// 容器（BUG-3191）。用于本端下载 / 解析不出那份字幕时：libass 认的 ASS 写法比本仓
   /// 解析器宽得多，原格式交给它不经任何转换。选中返回 true；未 [load] / 加载失败 /
   /// 播放器已换片返回 false。
-  Future<bool> selectExternalTextSubtitleViaPlayer(String url) async {
+  /// [stillWanted] 同 [selectEmbeddedGraphicTrack]。
+  Future<bool> selectExternalTextSubtitleViaPlayer(
+    String url, {
+    SubtitleStillWanted? stillWanted,
+  }) async {
     claimDiscTrackOwnership();
     final Player? player = _player;
     if (player == null) return false;
     final int loadToken = _loadToken;
     final int discGeneration = _discTitleGeneration;
+    final _PrimaryRebind rebind = _PrimaryRebind(this, stillWanted);
+    if (rebind.superseded) return false;
     setCues(const <AudioCue>[]);
+    rebind.claim();
     _graphicSubtitleActive = false;
     _leaveGraphicTimingSource();
     try {
@@ -2437,6 +2459,7 @@ class VideoPlayerController extends ChangeNotifier
     );
     if (!_isCurrentLoad(player, loadToken)) return false;
     if (_discTitleGeneration != discGeneration) return false;
+    if (rebind.superseded) return false;
     _stopPlayerDecodedText();
     final String current = playerSubtitleSlotText(player.state.subtitle, 0);
     late final StreamSubscription<String> sub;
@@ -2463,8 +2486,9 @@ class VideoPlayerController extends ChangeNotifier
   /// media_kit 同一条 `stream.subtitle` 上报 `[主, 副]`，两边各自只响应自己那一槽的变化
   /// （[playerSubtitleSlotChanges]）。[streamIndex] 语义同 [selectEmbeddedTextTrackViaPlayer]。
   Future<bool> selectEmbeddedSecondaryTextTrackViaPlayer(
-    int streamIndex,
-  ) async {
+    int streamIndex, {
+    SubtitleStillWanted? stillWanted,
+  }) async {
     claimDiscTrackOwnership();
     final Player? player = _player;
     if (player == null) return false;
@@ -2477,6 +2501,8 @@ class VideoPlayerController extends ChangeNotifier
         .where(_isRealSubtitleTrack)
         .toList(growable: false);
     if (streamIndex < 0 || streamIndex >= real.length) return false;
+    // 恢复旧选择的途中用户改选了副字幕：以他的为准。
+    if (stillWanted != null && !stillWanted()) return false;
     // 同一条轨不能同时占主、副两个槽：libmpv 对 `secondary-sid` 报「Track already
     // selected」后静默不切，照常返回 true 就会一直等不到副字幕、还提示「随播放出现」。
     if (player.state.track.subtitle.id == real[streamIndex].id) return false;
@@ -2489,6 +2515,7 @@ class VideoPlayerController extends ChangeNotifier
     );
     if (!_isCurrentLoad(player, loadToken)) return false;
     if (_discTitleGeneration != discGeneration) return false;
+    if (stillWanted != null && !stillWanted()) return false;
     // await 期间另一次选副轨已装上订阅：先结束它（同主字幕那条纪律）。
     _stopSecondaryPlayerDecodedText(resetPlayerTrack: false);
     final String current = playerSubtitleSlotText(player.state.subtitle, 1);
@@ -4747,6 +4774,7 @@ class VideoPlayerController extends ChangeNotifier
       openBlurayMenu: openBlurayMenu,
       renderGraphicStreamIndex: renderGraphicStreamIndex,
       subtitleExplicitlyOff: subtitleExplicitlyOff,
+      preserveSubtitlesForSameMedia: preserveSubtitlesForSameMedia,
       externalSubtitlePath: externalSubtitlePath,
       onEmbeddedSubtitleAutoLoad: onEmbeddedSubtitleAutoLoad,
       preferredSubtitleLanguages: preferredSubtitleLanguages,
@@ -4827,6 +4855,7 @@ class VideoPlayerController extends ChangeNotifier
     required bool openBlurayMenu,
     required int? renderGraphicStreamIndex,
     required bool subtitleExplicitlyOff,
+    required bool preserveSubtitlesForSameMedia,
     required String? externalSubtitlePath,
     required void Function(DefaultEmbeddedSubtitleLoadResult result)?
     onEmbeddedSubtitleAutoLoad,
@@ -4841,11 +4870,13 @@ class VideoPlayerController extends ChangeNotifier
     } else if (renderGraphicStreamIndex != null) {
       unawaited(selectEmbeddedGraphicTrack(renderGraphicStreamIndex));
     } else if (!subtitleExplicitlyOff &&
+        !preserveSubtitlesForSameMedia &&
         (externalSubtitlePath == null || externalSubtitlePath.isEmpty) &&
         cues.isEmpty) {
       // 无外挂字幕且无 cue 时，桌面端后台抽内嵌文本字幕轨成可点击 cue（不阻塞首帧）。
       // TODO-818：用户显式关闭字幕（subtitleExplicitlyOff）时不触发此自动抽取，否则
-      // 关了字幕重启又被内嵌轨自动选上。
+      // 关了字幕重启又被内嵌轨自动选上。同一集换流（preserveSubtitlesForSameMedia）沿用
+      // 已有字幕，同样不自动抽。
       unawaited(
         _loadEmbeddedSubtitleIfNeeded(
           player: player,
@@ -8043,6 +8074,31 @@ class VideoPlayerController extends ChangeNotifier
     if (bookUid == null || posMs == null) return;
     unawaited(_writePosition(bookUid, posMs));
   }
+}
+
+/// 换流后重绑先前选好的字幕轨时，调用方答「此刻还要不要这一条」。
+typedef SubtitleStillWanted = bool Function();
+
+/// 换流后把**先前选好的**主字幕轨重新交给播放器（选轨函数的 `stillWanted` 非空）时的让位
+/// 判定：选轨要等轨表、要几次原生往返，期间用户另选 / 关掉字幕就以他的为准，本次不再往下
+/// 写。用户自己选轨（`stillWanted` 为空）恒不让位。
+final class _PrimaryRebind {
+  _PrimaryRebind(this._controller, this._stillWanted)
+    : _epoch = _controller._cueSourceEpoch;
+
+  final VideoPlayerController _controller;
+  final SubtitleStillWanted? _stillWanted;
+  int _epoch;
+
+  /// 期间主字幕换过源（[VideoPlayerController._cueSourceEpoch]），或选择已不是这一条。
+  bool get superseded {
+    final SubtitleStillWanted? stillWanted = _stillWanted;
+    return stillWanted != null &&
+        (_controller._cueSourceEpoch != _epoch || !stillWanted());
+  }
+
+  /// 本次选轨自己清了 cue：那次世代前进不算别人换源。
+  void claim() => _epoch = _controller._cueSourceEpoch;
 }
 
 /// 播放器原生层拒绝设置 Dart 侧网络代理（`http-proxy`）：运行期失败，加载流程的错误边界

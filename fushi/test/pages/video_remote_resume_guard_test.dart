@@ -179,7 +179,20 @@ void main() {
             (a) => a.leftHandSide.toSource() == 'controller.onPositionWrite',
           );
       expect(write.operator.lexeme, '=');
-      final SwitchExpression routes = write.rightHandSide as SwitchExpression;
+      // 外面只多一层画质档记账（BUG-6920），写入本身原样转给按来源分流的那一支。
+      expect(
+        sameCode(
+          write.rightHandSide.toSource(),
+          'loadedQuality == null || recordPosition == null ? recordPosition : '
+          '(String uid, int posMs) { '
+          'episode.qualityHealth.notePlaying(loadedQuality, posMs); '
+          'return recordPosition(uid, posMs); }',
+        ),
+        isTrue,
+      );
+      final SwitchExpression routes =
+          variableInitializerIn(body('_applyLoad'), 'recordPosition')
+              as SwitchExpression;
       expect(routes.expression.toSource(), '_backend');
       final String code = normalizeCode(routes.toSource());
       expect(
@@ -187,7 +200,7 @@ void main() {
         contains(
           normalizeCode(
             'final RemoteVideoPlaybackBackend remote => (String _, int posMs) => _remoteTeardown.track( '
-            '() => _recordAndReportRemoteProgress(remote, loadSeq.identity, posMs), ), '
+            '() => _recordAndReportRemoteProgress(remote, session.identity, posMs), ), '
             'LocalVideoPlaybackBackend() || WebVideoPlaybackBackend() => _recordLocalProgress',
           ),
         ),

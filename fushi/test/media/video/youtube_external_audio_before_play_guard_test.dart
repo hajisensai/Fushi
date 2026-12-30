@@ -141,7 +141,10 @@ void main() {
 
     test('远端 YouTube load 把 audioStreamUrl 透传给 externalAudioTrackUrl', () {
       expect(
-        page.contains('externalAudioTrackUrl: urls.audioStreamUrl'),
+        // 锁了画质档时用那一档配的音轨（BUG-6920），否则就是来源给的那条。
+        page.contains(
+          'externalAudioTrackUrl: quality.audioTrackUrl ?? urls.audioStreamUrl',
+        ),
         isTrue,
         reason: '页面必须把 audio-only 流 URL 透传进 _applyLoad→load 在 seek/play 前外挂',
       );

@@ -1516,6 +1516,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (!mounted || _controller != controller || !generation.isCurrent) {
       return;
     }
+    if (_currentSecondarySubtitleSource != persisted) return; // 期间用户改选了。
     if (cues.isEmpty) return;
     controller.setSecondaryCues(cues);
   }
@@ -2308,7 +2309,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     } finally {
       _hideSubtitleLoadingOverlay();
     }
-    if (!mounted || !identical(_controller, controller) || !loadSeq.isCurrent) {
+    // 解析期间断流恢复续了一程仍是这一集：用户的选择照样算数。
+    if (!mounted ||
+        !identical(_controller, controller) ||
+        !loadSeq.isEpisodeCurrent) {
       return false;
     }
     if (cues.isEmpty) {
@@ -2323,12 +2327,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 原盘会话（远端原盘）：Fushi 的字幕接管这一 title 的字幕选择，盘的 VM 不再改它。
     controller.claimDiscTrackOwnership();
     controller.setCues(cues);
+    final String source = selectedSource ?? path;
+    // 选择先落定再等原生：正在进行的换流重绑据它让位（[_rebindPlayerPrimarySubtitle]）。
+    loadSeq.state.playerBoundPrimarySource = null;
+    _rebuild(() => _currentSubtitleSource = source);
     await controller.selectSubtitleTrack(SubtitleTrack.no());
-    if (!mounted || !identical(_controller, controller) || !loadSeq.isCurrent) {
+    if (!mounted ||
+        !identical(_controller, controller) ||
+        !loadSeq.isEpisodeCurrent) {
       return false;
     }
-    final String source = selectedSource ?? path;
-    _rebuild(() => _currentSubtitleSource = source);
     // 持久化用户为该集的字幕选择（根因修复：远端字幕原本只进内存、退出即丢；远端原盘
     // 会话的 title 没有可记忆的集身份，它的存取策略只在内存）。本地已下载/导入的字幕文件
     // 路径（Jimaku 落 video_subtitles/、导入亦复制到该目录）可在重进时按路径重放；
@@ -2412,7 +2420,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('VideoFushi.remoteSubtitle', e, stack);
-      if (!mounted) return;
+      if (!mounted || !session.isEpisodeCurrent) return;
       // BUG-2590：服务器抽不出该轨（兼容层没有字幕端点 → 404）但直出的是原始
       // 容器，这条轨就在 libmpv 正在 demux 的流里：让 libmpv 只解码、把文本回流成
       // 可点 cue（BUG-2648）；流不是原始容器 / 轨未就绪才按下载失败提示。
@@ -2429,7 +2437,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       return;
     }
-    if (!mounted) return;
+    if (!mounted || !session.isEpisodeCurrent) return;
     await _applyRemoteSubtitle(
       controller,
       subtitle.path,
@@ -2490,8 +2498,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
     required String source,
     required String label,
     bool remember = true,
+    bool rebind = false,
   }) async {
     final VideoEpisodeSession seq = _episodeSlot.current;
+    final SubtitleStillWanted? stillWanted = rebind
+        ? () => _currentSubtitleSource == source
+        : null;
     final bool shown;
     if (track.isExternalFile) {
       // BUG-3191：外挂文件轨（Emby 的外挂 ASS 等）不在流里，但它有自己的取流地址：
@@ -2499,17 +2511,23 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 宽得多），文本照样回流成可点 cue。
       final String? url = track.url;
       if (url == null || url.isEmpty) return false;
-      shown = await controller.selectExternalTextSubtitleViaPlayer(url);
+      shown = await controller.selectExternalTextSubtitleViaPlayer(
+        url,
+        stillWanted: stillWanted,
+      );
       // 记下实际读成的地址：断流热恢复要重绑这条轨时照用。
-      if (shown) seq.state.notePlayerBoundSubtitle(track);
+      if (shown || seq.state.subtitleRebindPending) {
+        seq.state.notePlayerBoundSubtitle(track);
+      }
     } else {
       if (!seq.state.remoteStreamIsOriginalContainer) return false;
       shown = await controller.selectEmbeddedTextTrackViaPlayer(
         track.containerTrackOrdinal ?? track.streamIndex,
+        stillWanted: stillWanted,
       );
     }
-    if (!shown || !mounted || !seq.isCurrent) return shown;
-    _rebuild(() => _currentSubtitleSource = source);
+    if (rebind) return shown;
+    if (!_takePlayerSubtitleChoice(seq, source, shown: shown)) return shown;
     if (remember) {
       _rememberPrimarySubtitle(
         _progressKeyOf(seq),
@@ -2536,6 +2554,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     required String source,
     required String label,
     bool remember = true,
+    bool rebind = false,
   }) async {
     if (!_remoteGraphicTrackSelectable(track)) return false;
     final VideoEpisodeSession seq = _episodeSlot.current;
@@ -2548,9 +2567,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
         track,
         containerOrdinal: ordinal,
       ),
+      stillWanted: rebind ? () => _currentSubtitleSource == source : null,
     );
-    if (!shown || !mounted || !seq.isCurrent) return shown;
-    _rebuild(() => _currentSubtitleSource = source);
+    if (rebind) return shown;
+    if (!_takePlayerSubtitleChoice(seq, source, shown: shown)) return shown;
     if (remember) {
       _rememberPrimarySubtitle(subKey, SubtitleTrackRef.parse(source));
     }
@@ -2562,16 +2582,85 @@ extension _VideoSubtitle on _VideoFushiPageState {
     return true;
   }
 
+  /// 用户（或起播恢复）把主字幕交给了 libmpv 的轨 [source]：落定选择态，返回调用方是否
+  /// 接着记忆 / 提示。[shown] = 播放器此刻选上了。
+  ///
+  /// 没选上但这一集正在保留字幕地换流时照样落定：旧流已被新一次载入顶掉，新流打开后
+  /// [_rebindPlayerPrimarySubtitle] 会按这个选择去选。
+  bool _takePlayerSubtitleChoice(
+    VideoEpisodeSession session,
+    String source, {
+    required bool shown,
+  }) {
+    if (!mounted || !session.isEpisodeCurrent) return false;
+    if (!shown && !session.state.subtitleRebindPending) return false;
+    session.state.playerBoundPrimarySource = source;
+    _rebuild(() => _currentSubtitleSource = source);
+    return true;
+  }
+
+  /// 同一集保留字幕地换了一条流（断流恢复 / 切画质档）：旧容器里的 libmpv 选轨随旧流没了，
+  /// 把**此刻选着的**主字幕重新交给它。本端 cue 的字幕留在控制器里，不用动。
+  ///
+  /// 这不是用户在选字幕：不弹 OSD、不改也不重写记住的选择；期间用户换 / 关字幕就让位。
+  /// 图形轨一律重绑：它没有自己的 cue，不在 libmpv 渲染只可能是整轨转文字正把半截识别结果
+  /// 喂进 overlay，而那个任务换流时已取消。外挂文件轨沿用上次读成的本地档，服务器给的 url
+  /// 可能是失效的 DeliveryUrl（BUG-3260）。
+  Future<void> _rebindPlayerPrimarySubtitle(
+    VideoPlayerController controller,
+    VideoEpisodeSession session,
+  ) async {
+    final VideoEpisodeState episode = session.state
+      ..subtitleRebindPending = false;
+    final String? source = _currentSubtitleSource;
+    final SubtitleTrackRef? ref = SubtitleTrackRef.parse(source);
+    final VideoPlaybackBackend backend = _backend;
+    if (source == null ||
+        ref is! SubtitleTrackEmbedded ||
+        backend is! RemoteVideoPlaybackBackend) {
+      return;
+    }
+    final RemoteVideoEmbeddedSubtitleTrack? listed =
+        _remoteEmbeddedTrackByStreamIndex(session, ref.streamIndex);
+    if (listed == null ||
+        (listed.isText && source != episode.playerBoundPrimarySource)) {
+      return;
+    }
+    final RemoteVideoEmbeddedSubtitleTrack track = episode
+        .playerBoundSubtitleTrack(listed);
+    final String label = _remoteEmbeddedSubtitleLabel(track);
+    if (track.isText) {
+      await _showRemoteEmbeddedTrackViaPlayer(
+        controller,
+        track,
+        source: source,
+        label: label,
+        rebind: true,
+      );
+    } else {
+      await _showRemoteGraphicTrackViaPlayer(
+        backend.subtitleSources,
+        controller,
+        track,
+        source: source,
+        label: label,
+        rebind: true,
+      );
+    }
+  }
+
   /// 远端模式：关闭字幕（清空 cue overlay + 关 libmpv 字幕轨；仅内存，不写本地 DB）。
   Future<void> _clearRemoteSubtitle(VideoPlayerController controller) async {
     final VideoEpisodeSession session = _episodeSlot.current;
     controller.setCues(const <AudioCue>[]);
-    await controller.selectSubtitleTrack(SubtitleTrack.no());
-    if (!mounted) return;
     // TODO-1307：用户显式关字幕后，字幕后置解析完成也不再自动抢占应用（尊重用户选择，
     // 见 [_resolveDeferredYoutubeCaptions]）；仍回填 cue 使「YouTube 字幕」行可再手选。
     session.state.remoteSubtitleUserDismissed = true;
+    session.state.playerBoundPrimarySource = null;
+    // 选择先落定再等原生：正在进行的换流重绑据它让位（[_rebindPlayerPrimarySubtitle]）。
     _rebuild(() => _currentSubtitleSource = null);
+    await controller.selectSubtitleTrack(SubtitleTrack.no());
+    if (!mounted) return;
     // 持久化「显式关闭」（off: 哨兵）：重进 _loadRemoteEpisode 时保持关闭，不再自动加载
     // host 默认字幕（否则用户每次进影片都要重新关一遍）。
     _rememberPrimarySubtitle(_progressKeyOf(session), const SubtitleTrackOff());
@@ -2692,7 +2781,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
         .selectEmbeddedSecondaryTextTrackViaPlayer(
           track.containerTrackOrdinal ?? track.streamIndex,
         );
-    if (!shown || !mounted || !seq.isCurrent) return shown;
+    // 换流途中没选上：选择照样落定，新流打开后由 [_restoreSecondarySubtitle] 接回。
+    if (!mounted ||
+        !seq.isEpisodeCurrent ||
+        (!shown && !seq.state.subtitleRebindPending)) {
+      return shown;
+    }
     final String source = _remoteEmbeddedSubtitleSource(track);
     _rebuild(() => _currentSecondarySubtitleSource = source);
     _rememberSecondarySubtitle(
@@ -2812,6 +2906,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoEpisodeSession session,
     SubtitleTrackRef ref,
   ) async {
+    // 恢复要下载 / 抽取，期间用户改选 / 关掉副字幕、换了集都以新的为准。
+    bool stillWanted() =>
+        mounted &&
+        identical(_controller, controller) &&
+        session.isEpisodeCurrent &&
+        _currentSecondarySubtitleSource == persisted;
     List<AudioCue> cues = const <AudioCue>[];
     if (ref is SubtitleTrackEmbedded) {
       final int streamIndex = ref.streamIndex;
@@ -2831,12 +2931,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
             !track.isText ||
             !session.state.remoteStreamIsOriginalContainer ||
             track.isExternalFile ||
-            !mounted ||
-            _controller != controller) {
+            !stillWanted()) {
           return;
         }
         await controller.selectEmbeddedSecondaryTextTrackViaPlayer(
           track.containerTrackOrdinal ?? track.streamIndex,
+          stillWanted: stillWanted,
         );
         return;
       }
@@ -2863,7 +2963,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     } else {
       return;
     }
-    if (!mounted || _controller != controller || cues.isEmpty) return;
+    if (!stillWanted() || cues.isEmpty) return;
     controller.setSecondaryCues(cues);
   }
 

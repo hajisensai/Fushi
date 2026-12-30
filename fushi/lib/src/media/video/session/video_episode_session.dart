@@ -121,6 +121,18 @@ final class EpisodeIdentity {
 
 /// 本集（一程起播）的可变状态。每个字段的初值就是「新一集刚起播」时的值。
 class VideoEpisodeState {
+  VideoEpisodeState();
+
+  /// 同一集从头再开一程（失败后重试）：带上用户锁定的画质档、本集里哪些档续不上，以及
+  /// 上一次探到的 HLS 档位表（重取的流地址没变而探测又失败时按它选档，见
+  /// `_bindLockedQuality`；地址变了由 [bindStream] 换掉）。其余从初值起。
+  VideoEpisodeState.retrying(VideoEpisodeState previous)
+    : qualityLock = previous.qualityLock,
+      qualityHealth = previous.qualityHealth,
+      hlsMasterUri = previous.hlsMasterUri,
+      hlsVariants = previous.hlsVariants,
+      selectedHlsVariantIndex = previous.selectedHlsVariantIndex;
+
   /// 后端默认字幕（host 下发）落到本机的路径；null = 这一集没有 / 还没下完。
   String? remoteSubtitlePath;
 
@@ -149,13 +161,21 @@ class VideoEpisodeState {
   ///
   /// 这是**意图**，跟着这一集走：断流恢复 / 换线路 / 重试换了流也留着，新流据它重新选档；
   /// 新流里没有这一档、或探不到档位表而退到自动时也不清，下次重新取流仍按它选。只有用户
-  /// 自己选「自动」才清成 null。此刻**实际在放**哪一档看 [selectedHlsVariantIndex] /
-  /// [selectedYoutubeVariantIndex]。
+  /// 自己选「自动」、或主动换到另一条线路（[releaseQualityLock]）才清成 null。此刻
+  /// **实际在放**哪一档看 [selectedHlsVariantIndex] / [selectedYoutubeVariantIndex]。
   VideoQualityLock? qualityLock;
 
-  /// 旧流已释放、新流还没绑定（[VideoEpisodeSlot.reload] 到 [bindStream] 之间）。这段时间
-  /// 档位表里的地址都是旧流的：用户选档只记 [qualityLock]，由重新取流的那一程按它打开。
-  bool awaitingStream = false;
+  /// 本集里哪些画质档续不上：重新取流时跳过它们，意图（[qualityLock]）不变。
+  VideoQualityHealth qualityHealth = VideoQualityHealth();
+
+  /// 最近一次真正交给播放器的画质档；null = 自动 / 没有档位表。菜单高亮在用户选档那一刻
+  /// 就变，播放器却要等载入才换，所以「这一档打不开 / 断了」记在它头上，不看高亮。
+  VideoQualityRung? loadedQuality;
+
+  /// 这一集此刻没有绑定的流：刚开的一程还没取到流，或旧流已释放、新流还没绑定
+  /// （[VideoEpisodeSlot.reload] 到 [bindStream] 之间）。这段时间档位表里的地址都是旧流的：
+  /// 用户选档只记 [qualityLock]，由正在取流的那一程按它打开。
+  bool awaitingStream = true;
 
   /// HLS 画质（TODO-1158）：master URL、解析出的档位（高到低）、此刻在放的档（-1 = 自动）。
   String? hlsMasterUri;
@@ -176,6 +196,45 @@ class VideoEpisodeState {
   String? youtubeVariantsAudioUrl;
   bool youtubeVariantsLoading = false;
   bool youtubeVariantsResolved = false;
+
+  /// 菜单高亮的那一档（[selectedYoutubeVariantIndex] / [selectedHlsVariantIndex]）；
+  /// 自动为 null。
+  VideoQualityRung? get selectedQuality {
+    if (selectedYoutubeVariantIndex >= 0 &&
+        selectedYoutubeVariantIndex < youtubeVariants.length) {
+      return VideoQualityRung(
+        VideoQualityLock.tableOfYoutube(youtubeVariants),
+        selectedYoutubeVariantIndex,
+      );
+    }
+    if (selectedHlsVariantIndex >= 0 &&
+        selectedHlsVariantIndex < hlsVariants.length) {
+      return VideoQualityRung(
+        VideoQualityLock.tableOfHls(hlsVariants),
+        selectedHlsVariantIndex,
+      );
+    }
+    return null;
+  }
+
+  /// [lock] 在档位表 [table] 里该打开哪一档：跳过本集续不上的，都不行返回 -1（自动）。
+  int lockedIndexIn(VideoQualityLock lock, List<VideoQualityLock> table) =>
+      lock.indexIn(table, skip: qualityHealth.brokenIn(table));
+
+  /// 用户主动换到另一条线路：按那条线路自己的画质放，先前在旧线路里锁的档与哪些档续不上
+  /// 都不再算数。自动换线路（断流恢复）不经这里。
+  void releaseQualityLock() {
+    qualityLock = null;
+    qualityHealth = VideoQualityHealth();
+  }
+
+  /// 此刻由 libmpv 解码 / 绘制（而不是本端 cue）的主字幕轨的来源编码；同一集换流后要把它
+  /// 重新交给 libmpv。null = 主字幕是本端 cue 或关闭。
+  String? playerBoundPrimarySource;
+
+  /// 这一集正在保留字幕地换流（断流恢复 / 切档），新流打开后会按**那一刻**选着的字幕把
+  /// libmpv 轨接回去。期间用户选的 libmpv 轨在旧流上没选成也不算失败，记下选择即可。
+  bool subtitleRebindPending = false;
 
   /// 交给 libmpv 按原格式读的外挂字幕轨（流号 → 本机档）。
   final Map<int, String> _playerBoundSubtitleFiles = <int, String>{};
@@ -304,6 +363,10 @@ final class VideoEpisodeSession {
 
   /// 这一程仍是页面当前的一程（没被换集 / 重新起播取代，页面也没销毁）。
   bool get isCurrent => identical(_slot._current, this);
+
+  /// 页面仍在放这一集：这一程还是当前的，或已被**同一集**的重载续上（本集状态是同一份）。
+  /// 用户对这一集的操作（换字幕）跨过断流恢复仍然算数，用它判；换集 / 重试后为 false。
+  bool get isEpisodeCurrent => identical(_slot._current?.state, state);
 
   /// 等 [future]；等完时这一程已被取代就丢弃结果（返回 null），晚到的失败也一并吞掉，
   /// 不让作废的一程改页面状态或把错误报到新一集上。仍是当前一程时原样返回 / 抛出。
@@ -497,7 +560,7 @@ class VideoEpisodeSlot {
   /// 旧一程连同它的各类在途任务作废，本集状态换成全新的。
   ///
   /// [sameEpisode]：新一程播的还是旧一程那一集（失败后重试、页面起播入口转到远端起播），
-  /// 用户锁定的画质档（[VideoEpisodeState.qualityLock]）带过去；换集不带。
+  /// 本集状态按 [VideoEpisodeState.retrying] 续上（锁定的画质档等）；换集全部换新。
   VideoEpisodeSession open(
     EpisodeIdentity identity, {
     required VideoEpisodeExit exit,
@@ -512,8 +575,9 @@ class VideoEpisodeSlot {
     return _current = VideoEpisodeSession._(
       this,
       identity,
-      VideoEpisodeState()
-        ..qualityLock = sameEpisode ? previous?.state.qualityLock : null,
+      sameEpisode && previous != null
+          ? VideoEpisodeState.retrying(previous.state)
+          : VideoEpisodeState(),
     );
   }
 

@@ -1606,6 +1606,12 @@ class _VideoLevelHudState {
   final double value;
 }
 
+/// 播放页怎么建控制器。测试宿主没有 libmpv，真控制器一 [VideoPlayerController.load] 就抛；
+/// 要验「交给播放器的是哪条流」「打不开之后」的页面级测试换成不碰原生的替身，用完还原。
+@visibleForTesting
+VideoPlayerController Function() debugVideoPlayerControllerFactory =
+    VideoPlayerController.new;
+
 /// 集成测试钩子（仅测试用）：对当前 [VideoFushiPage] 的 [State] 读播放位置 /
 /// 驱动真实播放，验证「退出→再进续播」链路而不暴露页面私有字段。State 以
 /// [VideoFushiTestHooks] 形式按接口暴露，测试经 `tester.state` 拿到后 `as` 转型。
@@ -1670,6 +1676,9 @@ abstract class VideoFushiTestHooks {
   /// 走失败页「重试」按钮同一条路径。
   void debugRetryLoad();
 
+  /// 至今弹过的 OSD 文案，按发生顺序。
+  List<String> get debugOsdMessages;
+
   /// 当前一程的本集状态（画质菜单 / 外挂音轨读的就是它）：测试据此摆出「已探到画质档、
   /// 用户锁了某一档」，再看重载之后还剩什么。
   VideoEpisodeState get debugEpisodeState;
@@ -1695,6 +1704,8 @@ abstract class VideoFushiTestHooks {
 
   /// 走浮层星标同一条路径收藏 / 取消收藏当前查词句。
   Future<void> debugToggleLookupSentenceFavorite();
+
+  /// 走字幕菜单「关闭字幕」那一行同一条路径（按来源分流）。
   Future<void> debugSelectSubtitleOff();
 
   /// 当前播放位置（毫秒）；未就绪为 null。
@@ -2394,6 +2405,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   void debugRetryLoad() => _retryLoad();
   @override
+  List<String> get debugOsdMessages => _debugOsdMessages;
+  @override
   VideoEpisodeState get debugEpisodeState => _episode;
   @override
   VideoQuickSettingsHost debugQuickSettingsHost() =>
@@ -2430,7 +2443,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> debugSelectSubtitleOff() async {
     final VideoPlayerController? controller = _controller;
     if (controller == null) throw StateError('video controller is not ready');
-    await _selectSubtitleOff(controller);
+    await _driver.subtitleRoute.turnOffPrimary(controller);
   }
 
   @override
@@ -4083,6 +4096,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [debugLastLoadSubtitle] 的存储：[_applyLoad] 入口记下本次交给播放器的字幕判定。
   ({String? source, int cueCount})? _debugLastLoadSubtitle;
 
+  /// [debugOsdMessages] 的存储（只在 debug / 测试构建里记）。
+  final List<String> _debugOsdMessages = <String>[];
+
   /// [debugStreamLoads] 的存储（只在 debug / 测试构建里记）。
   final List<({String? mediaUri, String? audioUrl, int positionMs})>
   _debugStreamLoads =
@@ -5281,6 +5297,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     )) {
       return;
     }
+    final VideoEpisodeState episode = _episodeSlot.current.state;
+    final VideoQualityRung? quality = episode.loadedQuality;
+    if (quality != null) episode.qualityHealth.noteNeverOpened(quality);
     ErrorLogService.instance.log(
       'VideoFushi.mediaNeverOpened',
       'network stream never opened '
@@ -6172,34 +6191,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       RemoteBackendDefaultSubtitlePlan backendDefaultPlan =
           RemoteBackendDefaultSubtitlePlan.none;
       if (reuseCurrentSubtitles) {
-        // 同一集无感热恢复：当前字幕 cue 与选择态已在内存里，直接沿用，不再向服务器
-        // 重复下载 / 抽取字幕；仅当当前是 libmpv 直解 / 渲染的轨时，记录下来在重新 open
-        // 容器后重新绑定同一轨。图形轨一律重绑：它没有自己的 cue，此刻不在 libmpv 渲染只
-        // 可能是整轨转文字正把半截识别结果喂进 overlay——那个任务上面已取消，产物不会来，
-        // 沿用 cue 就永远停在半截。
-        externalSub = _currentSubtitleSource;
-        final SubtitleTrackRef? activeRef = SubtitleTrackRef.parse(
-          _currentSubtitleSource,
-        );
-        final RemoteVideoEmbeddedSubtitleTrack? activeTrack =
-            activeRef is SubtitleTrackEmbedded
-            ? _remoteEmbeddedTrackByStreamIndex(seq, activeRef.streamIndex)
-            : null;
-        if (activeTrack != null &&
-            (!activeTrack.isText ||
-                existingController.isPlayerDecodedTextSubtitleActive ||
-                existingController.isPlayerRenderedSubtitleActive)) {
-          // 外挂文件轨沿用上次交给 libmpv 的本地档，服务器给的 url 可能是失效的
-          // DeliveryUrl（BUG-3260）。
-          final RemoteVideoEmbeddedSubtitleTrack rebound = seq.state
-              .playerBoundSubtitleTrack(activeTrack);
-          if (rebound.isExternalFile
-              ? (rebound.url?.isNotEmpty ?? false)
-              : urls.streamIsOriginalContainer) {
-            playerRenderedTrack = rebound;
-          }
-        }
+        // 同一集无感热恢复：字幕 cue 与选择态留在控制器和页面里不动，不再向服务器重复下载
+        // / 抽取，也不在这里拍快照——恢复要好几秒，期间用户换 / 关字幕以他的为准。libmpv
+        // 解码 / 绘制的轨在新流打开后按那一刻的选择重绑（[_rebindPlayerPrimarySubtitle]）。
       } else {
+        seq.state.playerBoundPrimarySource = null;
         // 优先恢复用户上次为该远端集手选的字幕：远端视频无本地 DB 行，字幕只进内存、退出即丢
         // （用户报「下载字幕没持久化退出影片就没了」的根因）。选择按 <bookUid>#ep 记忆在 prefs
         // （上面的 [persistedSub]），这里在落回 host 默认字幕之前重放。
@@ -7204,6 +7200,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required int positionMs,
     bool silentRecovery = false,
   }) async {
+    if (silentRecovery && _controller != null) {
+      from.state.subtitleRebindPending = true;
+    }
     final VideoEpisodeSession? session = await _episodeSlot.reload(
       from,
       positionMs: positionMs,
@@ -7829,6 +7828,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 保留控制器当前已加载的主/副字幕（避免重复下载、解析与字幕闪烁）。
     bool preserveSubtitles = false,
   }) async {
+    assert(
+      !preserveSubtitles || (externalSubtitlePath == null && cues.isEmpty),
+      'preserveSubtitles keeps the loaded subtitle; there is none to apply',
+    );
+    if (preserveSubtitles) session.state.subtitleRebindPending = true;
     // 流式原盘会话的盘源（见 [VideoPlayerController.load] 的同名参数）：流式原盘才有。
     final RemoteDiscMenuSource? remoteDisc = _driver.discSource;
     _debugLastLoadSubtitle = (
@@ -7922,7 +7926,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // [_videoReadyToShow]（维持既有行为、不碰全屏路由复用的同一实例，BUG-120/121）。
     final bool isInitialVideoOpen = _controller == null;
     final VideoPlayerController controller =
-        _controller ?? VideoPlayerController();
+        _controller ?? debugVideoPlayerControllerFactory();
     // HDR 输出模式交给控制器。
     controller.configureHdrOutput(mode: _videoHdrOutputMode);
     controller.setSourceDolbyVisionHint(
@@ -7939,9 +7943,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       controller.dispose();
     }
 
-    final bool wasSecondaryPlayerDecoded =
-        preserveSubtitles &&
-        controller.isSecondaryPlayerDecodedTextSubtitleActive;
     // 「当前主字幕是不是对齐产物」的检查先起跑，与下面的着色器 / 脚本目录 IO 和
     // controller.load 并行，load 之后再按结果调轴（video-20：原先在 load 之后串行读）。
     final _SubtitleAlignmentCheck alignmentCheck =
@@ -7993,6 +7994,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // TODO-1213：进入「正在缓冲…」阶段——网络流 controller.load 内部连接 + 缓冲最久，
     // 页级 spinner 期间显阶段文案而非裸转圈。纯 UI 状态，不改 load 时序。
     _setLoadingPhase(_VideoLoadPhase.buffering);
+    // 从这里起播放器才真正换成这一档：之后「打不开 / 断了 / 在播」都记在它头上。
+    final VideoEpisodeState episode = session.state;
+    final VideoQualityRung? loadedQuality = episode.loadedQuality =
+        episode.selectedQuality;
+    final bool wasSecondaryPlayerDecoded =
+        preserveSubtitles &&
+        controller.isSecondaryPlayerDecodedTextSubtitleActive;
+    final String? secondarySourceAtLoad = _currentSecondarySubtitleSource;
     try {
       await controller.load(
         openBlurayMenu: widget.openBlurayMenu,
@@ -8081,15 +8090,26 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 远端断点会经客户端上报：登记进 [_remoteTeardown]，dispose 里 controller 的最后
     // 一次写入还在途时，本页自建的客户端不先关（BUG-5012）。
     // 流式原盘会话的标题不绑定库行、不写进度。
-    controller.onPositionWrite = switch (_backend) {
-      RemoteDiscVideoPlaybackBackend() => null,
-      final RemoteVideoPlaybackBackend remote =>
-        (String _, int posMs) => _remoteTeardown.track(
-          () => _recordAndReportRemoteProgress(remote, session.identity, posMs),
-        ),
-      LocalVideoPlaybackBackend() ||
-      WebVideoPlaybackBackend() => _recordLocalProgress,
-    };
+    final Future<void> Function(String, int)? recordPosition =
+        switch (_backend) {
+          RemoteDiscVideoPlaybackBackend() => null,
+          final RemoteVideoPlaybackBackend remote =>
+            (String _, int posMs) => _remoteTeardown.track(
+              () => _recordAndReportRemoteProgress(
+                remote,
+                session.identity,
+                posMs,
+              ),
+            ),
+          LocalVideoPlaybackBackend() ||
+          WebVideoPlaybackBackend() => _recordLocalProgress,
+        };
+    controller.onPositionWrite = loadedQuality == null || recordPosition == null
+        ? recordPosition
+        : (String uid, int posMs) {
+            episode.qualityHealth.notePlaying(loadedQuality, posMs);
+            return recordPosition(uid, posMs);
+          };
     if (!mounted || !loadSeq.isCurrent) {
       releaseOwnInitialController(); // BUG-772：在途结束（页已卸载 / 本程作废），清标记
       return;
@@ -8161,6 +8181,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _videoReadyToShow = controller.isReadyForFirstPaint;
       }
     });
+    if (preserveSubtitles) {
+      unawaited(_rebindPlayerPrimarySubtitle(controller, session));
+    }
     _registerVideoRemote(controller);
     // BUG-839：快路径（本地文件 load 即出画）就绪后触发「换集保持全屏」的重进全屏
     // （仅 initialFullscreen 新页生效；慢路径由 [_promoteVideoReady] 触发）。
@@ -8267,7 +8290,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
     } else if (!preserveSubtitles) {
       unawaited(_restoreOrDefaultSecondarySubtitle(controller, session));
-    } else if (wasSecondaryPlayerDecoded) {
+    } else if (wasSecondaryPlayerDecoded ||
+        _currentSecondarySubtitleSource != secondarySourceAtLoad) {
+      // 副字幕留在控制器里；libmpv 解码的那条、以及载入途中用户改选的，按此刻的选择接回。
       unawaited(_restoreSecondarySubtitle(controller, session));
     }
   }

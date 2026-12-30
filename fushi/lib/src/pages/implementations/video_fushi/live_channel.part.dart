@@ -181,6 +181,9 @@ extension _VideoLiveChannel on _VideoFushiPageState {
       return;
     }
     if (!mounted || !session.isCurrent) return;
+    // 重连之后没稳定播出就又断：锁着的那一档续不上，重试时跳过它（[VideoQualityHealth]）。
+    final VideoQualityRung? quality = session.state.loadedQuality;
+    if (quality != null) session.state.qualityHealth.noteStuck(quality);
     _markLiveChannelUnavailable();
     _rebuild(() {
       _failed = true;

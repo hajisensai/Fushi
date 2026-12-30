@@ -13,8 +13,9 @@ HlsVariant _v(int? height, int? bandwidth, {String? codecs, double? fps}) =>
     );
 
 void main() {
-  int pick(HlsVariant locked, List<HlsVariant> table) =>
-      VideoQualityLock.ofHls(locked).indexInHls(table);
+  int pick(HlsVariant locked, List<HlsVariant> table) => VideoQualityLock.ofHls(
+    locked,
+  ).indexIn(VideoQualityLock.tableOfHls(table));
 
   test('换序仍认得同一档', () {
     expect(
@@ -81,5 +82,84 @@ void main() {
       pick(_v(null, null), <HlsVariant>[_v(null, null), _v(null, null)]),
       -1,
     );
+  });
+
+  group('本集里续不上的档（VideoQualityHealth）', () {
+    final List<HlsVariant> ladder = <HlsVariant>[
+      _v(1080, 5000000),
+      _v(720, 2800000),
+      _v(720, 1500000),
+      _v(480, 1400000),
+    ];
+    final List<VideoQualityLock> table = VideoQualityLock.tableOfHls(ladder);
+    VideoQualityRung rung(int index) => VideoQualityRung(table, index);
+    int next(VideoQualityHealth health, int locked) =>
+        table[locked].indexIn(table, skip: health.brokenIn(table));
+
+    test('断一次不算坏；没播过那里又断才跳过，落到同高度的下一条再到更低一档', () {
+      final VideoQualityHealth health = VideoQualityHealth()
+        ..noteInterrupted(rung(1), 600000);
+      expect(next(health, 1), 1);
+      health.noteInterrupted(rung(1), 602000);
+      expect(next(health, 1), 2);
+      health
+        ..noteInterrupted(rung(2), 600000)
+        ..noteInterrupted(rung(2), 600000);
+      expect(next(health, 1), 3);
+      health.noteStuck(rung(3));
+      expect(next(health, 1), -1);
+      health.allow(rung(1));
+      expect(next(health, 1), 1);
+    });
+
+    test('越过上次断的地方、或断在别处，都不算同一处反复断', () {
+      final VideoQualityHealth passed = VideoQualityHealth()
+        ..noteInterrupted(rung(0), 600000)
+        ..notePlaying(rung(0), 620000)
+        ..noteInterrupted(rung(0), 601000);
+      expect(passed.brokenIn(table), isEmpty);
+      final VideoQualityHealth elsewhere = VideoQualityHealth()
+        ..noteInterrupted(rung(0), 600000)
+        ..noteInterrupted(rung(0), 100000);
+      expect(elsewhere.brokenIn(table), isEmpty);
+    });
+
+    test('从没打开过的档一次就跳过；打开过的连着两次打不开才跳过，之后真打开就恢复', () {
+      final VideoQualityHealth never = VideoQualityHealth()
+        ..noteNeverOpened(rung(0));
+      expect(next(never, 0), 1);
+      never.notePlaying(rung(0), 1000);
+      expect(next(never, 0), 0);
+
+      final VideoQualityHealth opened = VideoQualityHealth()
+        ..notePlaying(rung(0), 1000)
+        ..noteNeverOpened(rung(0));
+      expect(next(opened, 0), 0);
+      opened.noteNeverOpened(rung(0));
+      expect(next(opened, 0), 1);
+    });
+
+    test('换流后仍认得同一档：码率小差算同一档，差很多 / 编码不同不算', () {
+      final VideoQualityHealth health = VideoQualityHealth()
+        ..noteStuck(rung(1));
+      Set<int> broken(List<HlsVariant> variants) =>
+          health.brokenIn(VideoQualityLock.tableOfHls(variants));
+      expect(broken(<HlsVariant>[_v(480, 1), _v(720, 2900000)]), <int>{1});
+      expect(broken(<HlsVariant>[_v(720, 1500000)]), isEmpty);
+      expect(broken(<HlsVariant>[_v(720, 2800000, codecs: 'hvc1')]), isEmpty);
+    });
+
+    test('描述完全相同的备用地址各记各的', () {
+      final List<VideoQualityLock> twins = VideoQualityLock.tableOfHls(
+        <HlsVariant>[_v(720, 2800000), _v(720, 2800000), _v(480, 1400000)],
+      );
+      int pickTwin(VideoQualityHealth health) =>
+          twins.first.indexIn(twins, skip: health.brokenIn(twins));
+      final VideoQualityHealth health = VideoQualityHealth()
+        ..noteStuck(VideoQualityRung(twins, 0));
+      expect(pickTwin(health), 1);
+      health.noteStuck(VideoQualityRung(twins, 1));
+      expect(pickTwin(health), 2);
+    });
   });
 }

@@ -1,6 +1,11 @@
 ## BUG-6920 · video-quality-lock-lost-on-reconnect
 - **报告**：2026-12-30（用户：看视频时锁定了某一档画质，断流重连后会回到「自动」）
 - **真实性**：✅ 真 bug。锁定只以「当前流档位表的下标」存在（`fushi/lib/src/media/video/session/video_episode_session.dart` 的 `selectedHlsVariantIndex` / `selectedYoutubeVariantIndex`），断流恢复经 `_reloadRemoteEpisode` → `_loadRemoteStream` 打开的恒是来源给的默认地址（`video_fushi_page.dart` 的 `mediaUri: urls.streamUrl`），`bindStream()` 随新流把下标清成 -1，用户的选择没有别处可恢复。换线路 / 换版本 / 失败页重试走同一条取流路径，同样丢；在线源线路钉住的那条没了时直接跳回默认线路，是同类缺口
-- **[x] ① 已修复** — 锁定改存为本集的意图 `VideoEpisodeState.qualityLock`（`video_quality_lock.dart`：高度 / 码率 / 编码 / 帧率，不存下标和地址），与「此刻在放哪档」分开；同一集重新取流时 `_bindLockedQuality`（`quality.part.dart`）在打开之前按新流档位表选好地址，`bindStream` 一次写进菜单状态。缺档取不高于它的最近一档，取不到档位表（上限 3 秒）按自动放，意图都保留；只有用户选「自动」才清。恢复途中改档只记意图、由恢复那一程打开；同一集并发的两次载入由 `VideoEpisodeTaskKind.streamLoad` 只认最后一次。`AnimeSourceVideoClient._matchPinned` 补上按高度回落
-- **[x] ② 已加自动化测试** — `fushi/test/pages/video_stream_interrupted_reroute_test.dart`（页面级：HLS / YouTube 恢复、换序、缺档、探测失败与超时、途中改档、换集、重试、自动）、`fushi/test/media/video/session/video_quality_lock_test.dart`、`video_episode_session_test.dart`、`fushi/test/media/video/online/anime_source_video_client_test.dart`
-- **备注**：媒体服务器 / 互联转码档存在偏好里、每次取流前写回 client，Jellyfin 版本按条目记住，本来就不丢。锁定不跨集
+- **[x] ① 已修复** — 锁定改存为本集的意图 `VideoEpisodeState.qualityLock`（`video_quality_lock.dart`：高度 / 码率 / 编码 / 帧率，不存下标和地址），与「此刻在放哪档」分开；同一集重新取流时 `_bindLockedQuality`（`quality.part.dart`）在打开之前按新流档位表选好地址，`bindStream` 一次写进菜单状态。缺档取不高于它的最近一档，取不到档位表（上限 3 秒）按自动放，意图都保留；只有用户选「自动」才清。恢复途中改档只记意图、由恢复那一程打开；同一集并发的两次载入由 `VideoEpisodeTaskKind.streamLoad` 只认最后一次。`AnimeSourceVideoClient._matchPinned` 补上按高度回落。
+  - 锁定的档自己坏了：`VideoQualityHealth`（`video_quality_lock.dart`）按「档位描述 + 本集」记哪一档续不上——从没打开过的一次打不开就算，打开过的要连着两次打不开、或在同一处（±15 秒）二次断；放着放着断一次不算。下次取流跳过它走更低一档，再没有就自动，菜单显示实际在放的；意图不改，用户再选它或换集后重新允许。记账用真正交给播放器的那一档（`loadedQuality`），不是菜单刚点的
+  - 探测失败 / 超时而 master 地址没变：用上一次的档位表选档；地址变了仍按自动
+  - 用户主动换线路：清掉旧线路里锁的档，放的就是提示的那条；自动断流恢复仍保留锁
+  - `awaitingStream` 初值改为 true：重试取流途中选档原先会拿旧地址先载一次，再载一次新流
+  - 同一段恢复代码里的字幕：不再在恢复开头拍快照，新流打开后按那一刻的选择重绑 libmpv 解码 / 绘制的轨（`_rebindPlayerPrimarySubtitle`），途中换 / 关字幕以最后一次为准；重绑不弹 OSD、不改记住的选择
+- **[x] ② 已加自动化测试** — `fushi/test/pages/video_stream_interrupted_reroute_test.dart`（页面级：HLS / YouTube 恢复、换序、缺档、探测失败与超时、途中改档、换集、重试、自动；同处二次断与从没打开过各自降档、旧档位表回退、主动换线路、恢复已绑定后切档、重试取流途中选档、恢复途中换 / 关字幕与重绑不提示）、`fushi/test/media/video/session/video_quality_lock_test.dart`、`video_episode_session_test.dart`、`fushi/test/media/video/online/anime_source_video_client_test.dart`
+- **备注**：媒体服务器 / 互联转码档存在偏好里、每次取流前写回 client，Jellyfin 版本按条目记住，本来就不丢。锁定不跨集。同一处二次断仍停在失败页等用户重试，不自动连环降档（BUG-6240 的行为）。没有在真机上对真实坏流复测；主动换版本、换服务端转码档（有加载遮罩的重载）途中改字幕仍按记住的选择重放
