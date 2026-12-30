@@ -21,7 +21,7 @@ import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dar
     show musicSubtitleAsrSupported;
 import 'package:fushi/src/pages/implementations/music/music_album_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart'
-    show MusicViewKind, MusicViewStyle, MusicViewStyleStore;
+    show MusicViewStyle, MusicViewStyleStore;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart'
     show MusicTrackBlock;
@@ -843,34 +843,37 @@ void main() {
     });
   }
 
-  testWidgets('触屏：专辑页色块长按开菜单，菜单「多选」进入；多选态长按 = 勾选', (WidgetTester tester) async {
+  // 专辑页版式 2026-12-30：曲目不再排封面色块，宽窗口可切双列；双列的行尾照样有「⋯」。
+  testWidgets('专辑页双列：两首同一行，行尾「⋯」与长按多选照旧', (WidgetTester tester) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1200, 1600);
+    tester.view.physicalSize = const Size(1600, 1000);
     addTearDown(tester.view.reset);
     MusicViewStyleStore.instance.resetForTesting();
     addTearDown(MusicViewStyleStore.instance.resetForTesting);
-    await MusicViewStyleStore.instance.set(
-      MusicViewKind.tracks,
-      MusicViewStyle.blocks,
-    );
     await pumpList(tester, await albumPage());
-    Finder block(String uid) =>
+    Finder row(String uid) =>
         find.byKey(ValueKey<String>('music-album-track-$uid'));
-    expect(tester.widget(block('d1')), isA<MusicTrackBlock>());
-    await tester.longPress(block('d1'));
+    expect(
+      tester.getTopLeft(row('d2')).dy,
+      greaterThan(tester.getTopLeft(row('d1')).dy),
+      reason: '默认单列',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('music-detail-style-columns')),
+    );
     await tester.pumpAndSettle();
-    expect(bar(), findsNothing, reason: '长按先弹菜单，不直接进多选');
-    final Finder select = menuAction('select');
-    await tester.ensureVisible(select);
-    await tester.pumpAndSettle();
-    await tester.tap(select);
+    expect(
+      tester.getTopLeft(row('d2')).dy,
+      tester.getTopLeft(row('d1')).dy,
+      reason: '双列：两首同一行',
+    );
+    expect(
+      find.byKey(const ValueKey<String>('music-track-menu-d2')),
+      findsOneWidget,
+    );
+    await tester.longPress(row('d1'));
     await tester.pumpAndSettle();
     expect(find.text(t.music_selection_count(n: 1)), findsOneWidget);
-
-    await tester.longPress(block('d2'));
-    await tester.pumpAndSettle();
-    expect(menuAction('select'), findsNothing);
-    expect(find.text(t.music_selection_count(n: 2)), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

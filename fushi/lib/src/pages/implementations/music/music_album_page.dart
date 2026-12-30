@@ -1,4 +1,4 @@
-/// 专辑页（设计 §11.2）：大封面、碟片分组、格式徽章（`FLAC 24/96` / `DSD64` / `Hi-Res`）、
+/// 专辑页（设计 §11.2；版式 2026-12-30 定稿，与书籍详情页同一套三栏）：大封面、碟片分组、格式徽章（`FLAC 24/96` / `DSD64` / `Hi-Res`）、
 /// 整碟播放（album ReplayGain）与随机播放（track ReplayGain）。
 library;
 
@@ -10,6 +10,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 
+import 'package:fushi/src/media/detail/book_detail_layout.dart';
+import 'package:fushi/src/media/detail/media_poster_detail.dart'
+    show MediaPosterFactList;
+import 'package:fushi/src/media/detail/music_detail_data.dart';
 import 'package:fushi/src/media/links/media_link_entries.dart'
     show MediaLinkEntry;
 import 'package:fushi/src/media/links/media_link_inference_host.dart'
@@ -25,22 +29,17 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/music/music_resume_points_watch.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/selection/media_selection_controller.dart';
 import 'package:fushi/src/media/selection/selection_gestures.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_album_dlsite_section.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
-import 'package:fushi/src/pages/implementations/music/music_detail_actions.dart';
+import 'package:fushi/src/pages/implementations/music/music_detail_layout.dart';
 import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart';
 
-import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
-    show
-        MusicDetailHero,
-        kMusicAlbumDetailCoverSize,
-        musicAlbumDetailCover,
-        musicBrowseScaffold,
-        musicDetailHeroGap;
-
+import 'package:fushi/src/pages/implementations/music/music_item_links.dart'
+    show openLocalMusicArtist;
 import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart'
     show
         musicSubtitleGenerationAvailableForEntries,
@@ -52,21 +51,16 @@ import 'package:fushi/src/pages/implementations/music/music_track_row_surface.da
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
     show openMusicPlayerIfPreferred;
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockSize;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show FushiCoverBlocks;
-import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
-    show FushiToolbarItem;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
+    show adaptivePageRoute;
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
@@ -120,7 +114,52 @@ class MusicAlbumPage extends ConsumerStatefulWidget {
 }
 
 class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
-    with StateResourceScope<MusicAlbumPage> {
+    with
+        MediaVisibilityDependent<MusicAlbumPage>,
+        StateResourceScope<MusicAlbumPage> {
+  /// 收听记录（没接库的单页测试里为 null）。
+  MusicListeningStatsWatch? _listening;
+  MusicMoreAlbums? _more;
+  Set<String> _withLyrics = const <String>{};
+  bool _extrasRequested = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_extrasRequested) unawaited(_loadExtras());
+  }
+
+  @override
+  void onMediaVisibilityChanged() => unawaited(_loadExtras());
+
+  /// 关库途中是 null：还挂着的页面不去取已关的连接。
+  FushiDatabase? get _openDatabase =>
+      _app.isDatabaseReady ? _app.database : null;
+
+  /// 同艺人的其他专辑 + 哪几首有歌词。
+  Future<void> _loadExtras() async {
+    _extrasRequested = true;
+    final FushiDatabase? db = _openDatabase;
+    if (db == null) return;
+    final MusicMoreAlbums? more = await loadMusicMoreAlbums(
+      db,
+      album,
+      mediaVisibility,
+    );
+    final Set<String> lyrics = await loadMusicTracksWithLyrics(db, <String>[
+      for (final MusicTrackRow t in tracks) t.trackUid,
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _more = more;
+      _withLyrics = lyrics;
+    });
+  }
+
+  void _watchListening() => _listening?.watch(<String>{
+    for (final MusicTrackRow t in tracks) t.trackUid,
+  });
+
   late MusicAlbumRow album = widget.album;
 
   late List<MusicTrackRow> tracks = widget.tracks;
@@ -307,11 +346,16 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
   void initState() {
     super.initState();
     _syncSelectionOrder();
-    if (_app.isDatabaseReady) {
+    if (_openDatabase case final FushiDatabase db) {
+      final MusicListeningStatsWatch listening = _listening =
+          MusicListeningStatsWatch(db);
+      onTeardown(listening.dispose);
+      listenTo(listening.hasStats, () {
+        if (mounted) setState(() {});
+      });
+      _watchListening();
       // 章节导入 / MusicBrainz 对号 / 重扫都在别处落库，这里跟着共用的行读缓存走。
-      final MusicLibraryProjection library = MusicLibraryProjection.of(
-        _app.database,
-      );
+      final MusicLibraryProjection library = MusicLibraryProjection.of(db);
       _libraryRevision = library.latest?.libraryRevision;
       ownSubscription(
         library.watch().listen(
@@ -357,6 +401,8 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
       disc = d;
       _syncSelectionOrder();
     });
+    _watchListening();
+    unawaited(_loadExtras());
   }
 
   /// 退回曲库（只退一次：表变更会连发好几次重读）。只摘本页这条路由：本页上面压着别的
@@ -393,209 +439,287 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
 
   @override
   Widget build(BuildContext context) => MusicViewStyleBuilder(
-    kind: MusicViewKind.tracks,
+    kind: MusicViewKind.albumTracks,
     fallback: MusicViewStyle.list,
     builder: _buildPage,
   );
 
-  /// [style]：各碟曲目排成单列曲目行（原有）或多列封面色块。
-  Widget _buildPage(BuildContext context, MusicViewStyle style) {
-    final String? embeddedCoverPath = widget.embeddedCoverPath;
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ({List<String> badges, bool hiRes}) fmt = musicAlbumBadges(tracks);
-    final Map<int?, List<MusicTrackRow>> discs = groupTracksByDisc(tracks);
-    final Map<String, MusicAlbumRow> albumMap = <String, MusicAlbumRow>{
-      album.albumUid: album,
-    };
-    final MusicDiscSourceRow? disc = this.disc;
-
-    final String meta = <String>[
-      album.albumArtistCredit ?? t.music_artist_unknown,
-      if (album.releaseDate != null) album.releaseDate!,
-      t.music_tracks_count(count: tracks.length),
-    ].join(' · ');
-    final List<Widget> discBadges = <Widget>[
-      if (disc != null)
-        IgnorePointer(
-          child: MusicDiscBadge(
-            key: const ValueKey<String>('music-album-disc-badge'),
+  void _openAlbum(MusicAlbumRow other, String? embedded) {
+    unawaited(() async {
+      final List<MusicTrackRow> tracks = await _app.database.listMusicTracks(
+        albumUid: other.albumUid,
+      );
+      final String? discUid = other.discUid;
+      final MusicDiscSourceRow? disc = discUid == null
+          ? null
+          : await _app.database.getMusicDiscSource(discUid);
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(
+        adaptivePageRoute<void>(
+          context: context,
+          zoomFromCard: true,
+          builder: (_) => MusicAlbumPage(
+            album: other,
+            tracks: sortAlbumTracks(tracks),
+            embeddedCoverPath: embedded,
             disc: disc,
           ),
         ),
-    ];
+      );
+    }());
+  }
+
+  /// [style]：各碟曲目排成单列或双列（窄了恒单列）。
+  Widget _buildPage(BuildContext context, MusicViewStyle style) {
+    final String? coverPath = rootRegistry.tryResolveNullable(album.coverPath);
+    final Map<String, MusicAlbumRow> albumMap = <String, MusicAlbumRow>{
+      album.albumUid: album,
+    };
+    return MusicDetailScaffold(
+      title: album.title,
+      coverPath: coverPath,
+      embeddedFromPath: widget.embeddedCoverPath,
+      body: (BuildContext context) => _withSelection(
+        albumMap,
+        _layout(context, style, coverPath: coverPath, albums: albumMap),
+      ),
+    );
+  }
+
+  Widget _layout(
+    BuildContext context,
+    MusicViewStyle style, {
+    required String? coverPath,
+    required Map<String, MusicAlbumRow> albums,
+  }) {
+    final String? embedded = widget.embeddedCoverPath;
+    final ({List<String> badges, bool hiRes}) fmt = musicAlbumBadges(tracks);
+    final MusicDiscSourceRow? disc = this.disc;
     final List<MusicAlbumCommand> commands = musicAlbumCommands(
       disc: disc,
       tracks: tracks,
       databaseReady: _app.isDatabaseReady,
     );
-    final List<Widget> actions = musicDetailActions(
-      context,
-      keyOf: (MusicMenuAction a) => ValueKey<String>(
-        commands.firstWhere((MusicAlbumCommand c) => c.action.name == a.id).key,
-      ),
-      moreKey: const ValueKey<String>('music_album_more'),
-      actions: <MusicMenuAction>[
-        for (final MusicAlbumCommand cmd in commands)
-          MusicMenuAction(
-            id: cmd.action.name,
-            label: cmd.label,
-            icon: cmd.icon,
-            run: (_) => _runAlbumAction(cmd.action),
-          ),
-      ],
-      errorText: (Object e) => t.music_action_failed(error: '$e'),
-      enabled: !_busy,
+    VoidCallback? run(MusicAlbumMenuAction action) => _busy || tracks.isEmpty
+        ? null
+        : () => unawaited(_runAlbumAction(action));
+    final int durationMs = tracks.fold(
+      0,
+      (int sum, MusicTrackRow t) => sum + (t.durationMs ?? 0),
     );
-    final bool notImported = disc != null && tracks.isEmpty;
-
-    final Widget header = MusicDetailHero(
+    final String? date = album.releaseDate;
+    final ({int bytes, String? folder}) files = musicTrackFiles(tracks);
+    final List<(String, String)> facts = <(String, String)>[
+      if (date != null && date.isNotEmpty) (t.music_detail_info_released, date),
+      if (files.bytes > 0)
+        (t.music_detail_info_size, FushiByteFormat.bytes(files.bytes)),
+      if (files.folder case final String folder)
+        (t.music_detail_info_location, folder),
+    ];
+    final MusicListeningStatsWatch? listening = _listening;
+    final MusicMoreAlbums? more = _more;
+    return BookDetailLayout(
       title: album.title,
-      coverPath: rootRegistry.tryResolveNullable(album.coverPath),
-      embeddedFromPath: embeddedCoverPath,
-      eyebrow: t.music_section_albums,
-      meta: meta,
-      leadingBadges: discBadges,
-      chips: fmt.badges,
-      strongChips: <String>[if (fmt.hiRes) t.music_hi_res_badge],
-      actions: actions,
-      footer: notImported ? t.music_disc_not_imported : null,
-      legacy: Wrap(
-        spacing: tokens.spacing.section,
-        runSpacing: tokens.spacing.gap,
-        crossAxisAlignment: WrapCrossAlignment.end,
-        children: <Widget>[
-          // 方形「唱片」材质大图（与专辑网格同一材质）；封面上不压角标，光盘规格
-          // 徽标挪到右侧格式徽章那一排。
-          musicAlbumDetailCover(
-            MusicCover(
-              coverPath: rootRegistry.tryResolveNullable(album.coverPath),
-              embeddedFromPath: embeddedCoverPath,
-              size: kMusicAlbumDetailCoverSize,
+      subtitle: album.albumArtistCredit ?? t.music_artist_unknown,
+      coverShape: BookDetailCoverShape.album,
+      coverImage: null,
+      cover: MusicCover(
+        coverPath: coverPath,
+        embeddedFromPath: embedded,
+        title: album.title,
+        borderRadius: BorderRadius.zero,
+      ),
+      metaBadges: <Widget>[
+        if (disc != null)
+          IgnorePointer(
+            child: MusicDiscBadge(
+              key: const ValueKey<String>('music-album-disc-badge'),
+              disc: disc,
             ),
           ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              spacing: tokens.spacing.gap * 0.5,
-              children: <Widget>[
-                Text(album.title, style: context.fushiType.headlineSmall),
-                Text(meta, style: context.fushiType.bodyMedium),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    ...discBadges,
-                    for (final String b in fmt.badges) _Badge(text: b),
-                    if (fmt.hiRes)
-                      _Badge(text: t.music_hi_res_badge, strong: true),
+      ],
+      meta: <BookDetailMeta>[
+        BookDetailMeta(t.music_detail_kind_album),
+        if (date != null && date.length >= 4)
+          BookDetailMeta(date.substring(0, 4)),
+        BookDetailMeta(t.music_tracks_count(count: tracks.length)),
+        if (durationMs > 0) BookDetailMeta(musicDetailDuration(durationMs)),
+        for (final String b in fmt.badges) BookDetailMeta(b),
+        if (fmt.hiRes) BookDetailMeta('', strong: t.music_hi_res_badge),
+      ],
+      primaryAction: MusicDetailPlayButtons(
+        playKey: const ValueKey<String>('music_album_play'),
+        onPlay: run(MusicAlbumMenuAction.play),
+        shuffleKey: const ValueKey<String>('music_album_shuffle'),
+        onShuffle: run(MusicAlbumMenuAction.shuffle),
+      ),
+      actionsKey: const ValueKey<String>('music-album-actions'),
+      actions: musicDetailMenuItems(
+        context,
+        keyOf: (MusicMenuAction a) => ValueKey<String>(
+          commands
+              .firstWhere((MusicAlbumCommand c) => c.action.name == a.id)
+              .key,
+        ),
+        actions: <MusicMenuAction>[
+          for (final MusicAlbumCommand cmd in commands)
+            if (cmd.action != MusicAlbumMenuAction.play &&
+                cmd.action != MusicAlbumMenuAction.shuffle)
+              MusicMenuAction(
+                id: cmd.action.name,
+                label: cmd.label,
+                icon: cmd.icon,
+                run: (_) => _runAlbumAction(cmd.action),
+              ),
+        ],
+        errorText: (Object e) => t.music_action_failed(error: '$e'),
+        enabled: !_busy,
+      ),
+      notices: <Widget>[
+        if (disc != null && tracks.isEmpty)
+          Text(
+            t.music_disc_not_imported,
+            style: context.fushiType.bodyMedium.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+      ],
+      sections: <Widget>[
+        // 音声 / ASMR 专辑：按作品编号（RJ…）显示 DLsite 资料；认不出编号整块不出现。
+        if (_app.isDatabaseReady && musicAlbumHasDlsiteWork(album, tracks))
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 20),
+              child: MusicAlbumDlsiteSection(
+                album: album,
+                tracks: tracks,
+                scraper: _app.musicHost.musicScrape.dlsite,
+              ),
+            ),
+          ),
+        if (tracks.isNotEmpty)
+          SliverToBoxAdapter(child: _trackBlock(style, albums)),
+        if (more != null)
+          SliverToBoxAdapter(
+            child: MusicMoreAlbumsSection(
+              more: more,
+              onOpen: _openAlbum,
+              onOpenArtist: () =>
+                  unawaited(openLocalMusicArtist(context, _app, more.artist)),
+            ),
+          ),
+      ],
+      aside: <Widget>[
+        if (listening != null && listening.hasStats.value)
+          MusicDetailListeningCard(watch: listening),
+        if (facts.isNotEmpty)
+          MediaPosterFactList(
+            heading: t.book_detail_info_heading,
+            facts: facts,
+          ),
+        // 跨模块「同一作品」（作品图谱 media_links）：专辑 → 动画合集 / 游戏，与曲目
+        // 详情页同一个区块与「查找相关作品」入口。
+        MediaLinksSection(
+          embedded: true,
+          remoteVideoSources: mediaLinkRemoteVideoSources(ref: ref),
+          database: _app.database,
+          self: (kind: MediaLinkKind.musicAlbum, key: album.albumUid),
+          onOpen: (MediaLinkEntry e) =>
+              openMediaLinkEntry(context: context, ref: ref, entry: e),
+          searchActionFor: (MediaLinkKind k) =>
+              mediaLinkSearchAction(context: context, ref: ref, kind: k),
+          onInfer: mediaLinkInferCallback(
+            ref: ref,
+            self: (kind: MediaLinkKind.musicAlbum, key: album.albumUid),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 「曲目」标题 + 各碟。
+  Widget _trackBlock(MusicViewStyle style, Map<String, MusicAlbumRow> albums) =>
+      LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints box) {
+          final Map<int?, List<MusicTrackRow>> discs = groupTracksByDisc(
+            tracks,
+          );
+          final bool roomy =
+              musicTrackRowSurfaceActive(context) &&
+              box.maxWidth >= kMusicDetailTwoColumnMinWidth;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              MusicDetailTracksHeading(
+                count: tracks.length,
+                kind: MusicViewKind.albumTracks,
+                current: style,
+                styles: <MusicViewStyle>[
+                  if (roomy) ...<MusicViewStyle>[
+                    MusicViewStyle.list,
+                    MusicViewStyle.columns,
                   ],
-                ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: tokens.spacing.gap,
-                  runSpacing: tokens.spacing.gap,
-                  children: actions,
-                ),
-                if (notImported)
-                  Text(
-                    t.music_disc_not_imported,
-                    style: context.fushiType.bodySmall,
+                ],
+              ),
+              for (final MapEntry<int?, List<MusicTrackRow>> d
+                  in discs.entries) ...<Widget>[
+                if (d.key case final int number)
+                  _DiscHeading(number: number, count: d.value.length),
+                MusicDetailRows(
+                  child: _AlbumDiscList(
+                    tracks: d.value,
+                    allTracks: tracks,
+                    albums: albums,
+                    album: album,
+                    withLyrics: _withLyrics,
+                    columns: roomy && style == MusicViewStyle.columns ? 2 : 1,
+                    selection: _AlbumTrackSelection(
+                      active: _selecting,
+                      isSelected: _isSelected,
+                      tap: _tapTrack,
+                      longPress: _longPressTrack,
+                      enter: _enterSelection,
+                    ),
                   ),
+                ),
               ],
+            ],
+          );
+        },
+      );
+}
+
+/// 「碟 1  12 首」。
+class _DiscHeading extends StatelessWidget {
+  const _DiscHeading({required this.number, required this.count});
+
+  final int number;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        spacing: 10,
+        children: <Widget>[
+          Text(
+            t.music_disc_label(n: number),
+            style: context.fushiType.titleSmall.copyWith(
+              fontWeight: FontWeight.w700,
+              color: cs.onSurface,
+            ),
+          ),
+          Text(
+            t.music_tracks_count(count: count),
+            style: context.fushiType.bodyMedium.copyWith(
+              color: cs.onSurfaceVariant,
             ),
           ),
         ],
-      ),
-    );
-
-    final List<Widget> children = <Widget>[
-      header,
-      // 音声 / ASMR 专辑：按作品编号（RJ…）显示 DLsite 资料；认不出编号整块不出现。
-      if (_app.isDatabaseReady && musicAlbumHasDlsiteWork(album, tracks))
-        MusicAlbumDlsiteSection(
-          album: album,
-          tracks: tracks,
-          scraper: _app.musicHost.musicScrape.dlsite,
-        ),
-      for (final MapEntry<int?, List<MusicTrackRow>> disc
-          in discs.entries) ...<Widget>[
-        if (disc.key != null)
-          FushiSectionTitle(t.music_disc_label(n: disc.key!)),
-        _AlbumDiscList(
-          tracks: disc.value,
-          allTracks: tracks,
-          albums: albumMap,
-          album: album,
-          style: style,
-          selection: _AlbumTrackSelection(
-            active: _selecting,
-            isSelected: _isSelected,
-            tap: _tapTrack,
-            longPress: _longPressTrack,
-            enter: _enterSelection,
-          ),
-        ),
-      ],
-      // 跨模块「同一作品」（作品图谱 media_links）：专辑 → 动画合集 / 游戏，与曲目
-      // 详情页同一个区块与「查找相关作品」入口。
-      MediaLinksSection(
-        remoteVideoSources: mediaLinkRemoteVideoSources(ref: ref),
-        database: ref.read(appProvider).database,
-        self: (kind: MediaLinkKind.musicAlbum, key: album.albumUid),
-        onOpen: (MediaLinkEntry e) =>
-            openMediaLinkEntry(context: context, ref: ref, entry: e),
-        searchActionFor: (MediaLinkKind k) =>
-            mediaLinkSearchAction(context: context, ref: ref, kind: k),
-        onInfer: mediaLinkInferCallback(
-          ref: ref,
-          self: (kind: MediaLinkKind.musicAlbum, key: album.albumUid),
-        ),
-      ),
-    ];
-
-    final double heroGap = musicDetailHeroGap(context, tokens.spacing.gap);
-    // 外壳与服务器 / 插件详情同一份（[musicBrowseScaffold]）：重设计外壳下是页头
-    // 大字（标题已在色块里，页头只留返回键，滚过色块后页名淡入）；墨水屏照旧是
-    // 悬浮顶栏 / Apple 系统页头。
-    return musicBrowseScaffold(
-      context,
-      title: album.title,
-      titleInBody: true,
-      actions: <FushiToolbarItem>[
-        if (musicTrackRowSurfaceActive(context))
-          musicViewStyleToggle(MusicViewKind.tracks, style),
-      ],
-      body: (BuildContext context) => _withSelection(
-        albumMap,
-        FushiEntranceScope(
-          // Builder：顶部让位读的是脚手架给正文的 MediaQuery（页头高度在里面），
-          // 不是本页 build 的外层 context。
-          child: Builder(
-            builder: (BuildContext context) => ListView.separated(
-              padding: withBottomSafeInset(
-                context,
-                EdgeInsets.fromLTRB(
-                  tokens.spacing.page,
-                  // 外壳把正文铺到悬浮页头底下，页头高度经 MediaQuery 顶部 padding
-                  // 传下来，必须让出，否则封面被顶栏盖住（反馈 yglXWr9DTq）。与同目录
-                  // 其它页同一约定。
-                  MediaQuery.paddingOf(context).top + tokens.spacing.gap,
-                  tokens.spacing.page,
-                  tokens.spacing.section,
-                ),
-              ),
-              itemCount: children.length,
-              separatorBuilder: (_, int i) =>
-                  SizedBox(height: i == 0 ? heroGap : tokens.spacing.gap),
-              itemBuilder: fushiStaggeredItemBuilder(
-                (BuildContext context, int i) => children[i],
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -628,7 +752,8 @@ class _AlbumDiscList extends ConsumerStatefulWidget {
     required this.albums,
     required this.album,
     required this.selection,
-    this.style = MusicViewStyle.list,
+    required this.withLyrics,
+    this.columns = 1,
   });
 
   final _AlbumTrackSelection selection;
@@ -637,8 +762,11 @@ class _AlbumDiscList extends ConsumerStatefulWidget {
   final Map<String, MusicAlbumRow> albums;
   final MusicAlbumRow album;
 
-  /// 单列曲目行 / 多列封面色块（[MusicTrackBlock]，重设计外壳下）。
-  final MusicViewStyle style;
+  /// 有歌词的曲目（行上多一个图标）。
+  final Set<String> withLyrics;
+
+  /// 排几列（双列按行排：1、2 同一行）。
+  final int columns;
 
   @override
   ConsumerState<_AlbumDiscList> createState() => _AlbumDiscListState();
@@ -745,89 +873,49 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList>
           : Text(tracks[i].artistCredit!),
       resumes[i],
     );
-    if (musicCoverBlocksActive(context, widget.style)) {
-      // 一碟十几首、排在外层列表里：盒子版色块（一次建完），与库页同一套几何。
-      // 外层列表已整块错峰进场，格子不再各自进场。
-      return FushiCoverBlocks(
-        staggerEntrance: false,
-        itemCount: tracks.length,
-        itemBuilder: (BuildContext context, int i, FushiCoverBlockSize size) =>
-            withMenu(
-              i,
-              _selectableBlock(
-                sel.active ? check(i) : null,
-                MusicNowPlayingTrack(
-                  trackUid: tracks[i].trackUid,
-                  builder: (BuildContext context, bool playing) =>
-                      MusicTrackBlock(
-                        key: ValueKey<String>(
-                          'music-album-track-${tracks[i].trackUid}',
-                        ),
-                        size: size,
-                        title: tracks[i].title,
-                        subtitle: <String>[
-                          if (tracks[i].trackNo != null) '${tracks[i].trackNo}',
-                          if (tracks[i].artistCredit != null &&
-                              tracks[i].artistCredit != album.albumArtistCredit)
-                            tracks[i].artistCredit!,
-                        ].join(' · '),
-                        coverPath: rootRegistry.tryResolveNullable(
-                          album.coverPath,
-                        ),
-                        embeddedFromPath: rootRegistry.localPathOrEmpty(
-                          tracks[i].path,
-                        ),
-                        durationText: musicTrackTimeLabel(
-                          tracks[i].durationMs,
-                          resumes[i],
-                        ),
-                        playing: playing,
-                        onTap: () => tap(i),
-                        // 色块不放「⋯」：平时长按弹菜单（多选在菜单里），多选态长按 = 勾选。
-                        onLongPress: sel.active ? () => longPress(i) : null,
-                        menu: menuOf(i),
-                      ),
-                ),
-              ),
-            ),
-      );
-    }
     if (musicTrackRowSurfaceActive(context)) {
+      Widget row(BuildContext context, int i) => withMenu(
+        i,
+        MusicNowPlayingTrack(
+          trackUid: tracks[i].trackUid,
+          builder: (BuildContext context, bool playing) => MusicTrackRowSurface(
+            key: ValueKey<String>('music-album-track-${tracks[i].trackUid}'),
+            title: tracks[i].title,
+            subtitleWidget: subtitleOf(i),
+            ordinal: tracks[i].trackNo?.toString() ?? '',
+            badges: <Widget>[
+              if (widget.withLyrics.contains(tracks[i].trackUid))
+                FushiIcon(
+                  FushiIcons.lyrics,
+                  size: 16,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  semanticLabel: t.music_detail_has_lyrics,
+                ),
+            ],
+            coverPath: rootRegistry.tryResolveNullable(album.coverPath),
+            embeddedFromPath: rootRegistry.localPathOrEmpty(tracks[i].path),
+            durationText: musicTrackTimeLabel(tracks[i].durationMs, resumes[i]),
+            playing: playing,
+            onTap: () => tap(i),
+            onLongPress: () => longPress(i),
+            // 触屏没有右键：行尾「⋯」打开与右键同一份菜单。
+            trailing: sel.active
+                ? <Widget>[check(i)]
+                : <Widget>[menuOf(i).button()],
+          ),
+        ),
+      );
+      final int cols = widget.columns;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          for (int i = 0; i < tracks.length; i++)
-            withMenu(
-              i,
-              MusicNowPlayingTrack(
-                trackUid: tracks[i].trackUid,
-                builder: (BuildContext context, bool playing) =>
-                    MusicTrackRowSurface(
-                      key: ValueKey<String>(
-                        'music-album-track-${tracks[i].trackUid}',
-                      ),
-                      title: tracks[i].title,
-                      subtitleWidget: subtitleOf(i),
-                      ordinal: tracks[i].trackNo?.toString() ?? '',
-                      coverPath: rootRegistry.tryResolveNullable(
-                        album.coverPath,
-                      ),
-                      embeddedFromPath: rootRegistry.localPathOrEmpty(
-                        tracks[i].path,
-                      ),
-                      durationText: musicTrackTimeLabel(
-                        tracks[i].durationMs,
-                        resumes[i],
-                      ),
-                      playing: playing,
-                      onTap: () => tap(i),
-                      onLongPress: () => longPress(i),
-                      // 触屏没有右键：行尾「⋯」打开与右键同一份菜单。
-                      trailing: sel.active
-                          ? <Widget>[check(i)]
-                          : <Widget>[menuOf(i).button()],
-                    ),
-              ),
+          for (int r = 0; r * cols < tracks.length; r++)
+            musicTrackGridRow(
+              context: context,
+              row: r,
+              cols: cols,
+              itemCount: tracks.length,
+              itemBuilder: row,
             ),
         ],
       );
@@ -877,50 +965,6 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList>
             ),
           ),
       ],
-    );
-  }
-
-  /// 多选态的色块：右上角压勾选圈（不吃指针，点按仍走色块自己的 onTap）。
-  static Widget _selectableBlock(Widget? check, Widget block) {
-    if (check == null) return block;
-    return Stack(
-      children: <Widget>[
-        block,
-        PositionedDirectional(
-          top: 0,
-          end: 0,
-          child: IgnorePointer(child: check),
-        ),
-      ],
-    );
-  }
-}
-
-class _Badge extends StatelessWidget {
-  const _Badge({required this.text, this.strong = false});
-
-  final String text;
-  final bool strong;
-
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: strong ? scheme.primaryContainer : scheme.secondaryContainer,
-        borderRadius: FushiDesignTokens.of(context).radii.chipRadius,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        child: Text(
-          text,
-          style: context.fushiType.labelMedium.copyWith(
-            color: strong
-                ? scheme.onPrimaryContainer
-                : scheme.onSecondaryContainer,
-          ),
-        ),
-      ),
     );
   }
 }
