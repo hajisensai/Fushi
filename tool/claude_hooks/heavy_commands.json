@@ -470,7 +470,7 @@
         ],
         "asks": [],
         "skip": 0,
-        "input": true,
+        "input": false,
         "line": false
       },
       "nice": {
@@ -603,9 +603,7 @@
       },
       "ensure_native_libs.dart": {
         "valueOptions": [],
-        "after": [
-          "--"
-        ],
+        "after": [],
         "asks": [],
         "skip": 0,
         "input": false,
@@ -618,7 +616,6 @@
           "-c"
         ],
         "valueOptions": [
-          "+o",
           "-o"
         ],
         "clusters": true,
@@ -630,7 +627,6 @@
           "-c"
         ],
         "valueOptions": [
-          "+o",
           "-o"
         ],
         "clusters": true,
@@ -642,7 +638,6 @@
           "-c"
         ],
         "valueOptions": [
-          "+o",
           "-o"
         ],
         "clusters": true,
@@ -654,7 +649,6 @@
           "-c"
         ],
         "valueOptions": [
-          "+o",
           "-o"
         ],
         "clusters": true,

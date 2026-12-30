@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { installedEntry, sourceKey } from './heavy_kernel.mjs';
+import { installedEntry, prepareEntries, sourceKey } from './heavy_kernel.mjs';
 import { dartOf, installation, projectCommand, reviewProjects } from './heavy_projects.mjs';
 import { answer, rerouted } from './require_heavy_lease.mjs';
 
@@ -93,6 +93,9 @@ test('a project question pins only the right step, without changing host permiss
 test('real PreToolUse and project CLI share choices across agents with no uploads', {
   skip: dartOf(installation) === null ? 'requires the bootstrapped scheduler SDK' : false,
 }, async (t) => {
+  // As installed. From its sources the client compiles on every call, for seconds, and a busy machine then takes longer
+  // than the hook waits for an answer: it asked nothing, at another step each time.
+  prepareEntries(dartOf(installation));
   const temp = mkdtempSync(path.join(os.tmpdir(), 'heavy-agent-'));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const cwd = path.join(temp, 'sample project');

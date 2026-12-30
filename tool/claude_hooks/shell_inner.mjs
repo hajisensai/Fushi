@@ -21,6 +21,7 @@ const own = (map, name) => (Object.hasOwn(map, name) ? map[name] : null);
  *   start: number,         where its command word is in the line
  *   words: import('./shell_segments.mjs').Span[],
  *   prefix: string,        what stands before it and runs it: `env A=1 nice -n 5 `
+ *   assigned: [string, string][],   the variables set for it alone, by whatever stands around it, outermost first
  *   quote: string,         the quotes around it, outermost first: '' none, `'`, `"`
  *   input: boolean,        a wrapper appends words to it
  * }} Command
@@ -85,7 +86,7 @@ function insides(text, powershell) {
   let double = false;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
-    if (ch === '\\' && !powershell) {
+    if (ch === (powershell ? '`' : '\\')) {
       i += 1;
     } else if (ch === "'" && !double) {
       const end = text.indexOf("'", i + 1);
@@ -97,10 +98,10 @@ function insides(text, powershell) {
       let end = -1;
       let start = i + 2;
       if (/^(?:\$|<|>)\((?!\()/.test(text.slice(i, i + 3))) {
-        end = closing(text, start, '(', ')');
+        end = closing(text, start, '(', ')', { powershell });
       } else if (powershell && (ch === '{' || ch === '(') && !double) {
         start = i + 1;
-        end = closing(text, start, ch, ch === '{' ? '}' : ')');
+        end = closing(text, start, ch, ch === '{' ? '}' : ')', { powershell });
       } else if (!powershell && ch === '`') {
         start = i + 1;
         const at = text.indexOf('`', start);
@@ -161,35 +162,39 @@ export function commandsIn(command, { powershell = false } = {}) {
   /** @type {Map<number, Command>} */
   const found = new Map();
 
-  const text = (body, base, prefix, quote, ps) => {
+  const text = (body, base, prefix, assigned, quote, ps) => {
     const segments = segmentSpans(body, { powershell: ps });
     segments.forEach((s, i) => {
-      one(s.text, base + s.start, prefix, quote, false, ps, (words) => fed(body, s, words, segments[i - 1])
+      one(s.text, base + s.start, prefix, assigned, quote, false, ps, (words) => fed(body, s, words, segments[i - 1])
         .map((f) => ({ ...f, start: base + f.start })));
       // The shell fills in a heredoc before the program gets it.
       for (const h of s.heredocs.filter((x) => !x.literal)) {
         const inner = body.slice(h.start, h.end);
-        for (const { start, end } of insides(inner, false)) text(inner.slice(start, end), base + h.start + start, '', quote, false);
+        for (const { start, end } of insides(inner, false)) text(inner.slice(start, end), base + h.start + start, '', assigned, quote, false);
       }
     });
   };
 
-  const one = (body, base, prefix, quote, input, ps, reads) => {
+  const one = (body, base, prefix, outer, quote, input, ps, reads) => {
     for (const { start, end } of insides(body, ps)) {
-      text(body.slice(start, end), base + start, '', quote, ps);
+      // The shell fills these in before it sets the command's own variables.
+      text(body.slice(start, end), base + start, '', outer, quote, ps);
     }
-    const words = commandWords(body, { keepFvm: true, powershell: ps });
+    const mine = [];
+    const words = commandWords(body, { keepFvm: true, powershell: ps, assigned: mine });
+    const assigned = [...outer, ...mine];
     if (words.length === 0) return;
     const before = prefix + body.slice(0, words[0].start);
     const from = (i, more = input) => {
       const at = words[i].start;
-      one(body.slice(at), base + at, before + body.slice(words[0].start, at), quote, more, ps,
+      one(body.slice(at), base + at, before + body.slice(words[0].start, at), assigned, quote, more, ps,
         (w) => reads(w.map((x) => ({ ...x, start: x.start + at, end: x.end + at }))));
     };
     // What the shell takes out of one word and reads as commands.
     const within = (word, shellPs = ps) => {
       const said = quoted(word.text);
-      return text(said.text, base + word.start + said.at, before + body.slice(words[0].start, word.start), quote + said.mark, shellPs);
+      return text(said.text, base + word.start + said.at, before + body.slice(words[0].start, word.start), assigned,
+        quote + said.mark, shellPs);
     };
     // PowerShell: `$out = dart test`, `[void](...)`.
     if (ps && words.length > 2 && /^\$(?!env:)/i.test(words[0].text) && words[1].text === '=') return from(2);
@@ -215,8 +220,7 @@ export function commandsIn(command, { powershell = false } = {}) {
           .filter((w, i, all) => !/^[-+]/.test(w.text) && !shell.valueOptions.some((o) => all[i - 1]?.text.endsWith(o.slice(1))));
         if (args.length === 0 || words.some((w) => w.text === '-s')) {
           for (const f of reads(words)) {
-            const outer = before + body.slice(words[0].start);
-            text(f.body, f.start, outer, quote + f.mark, false);
+            text(f.body, f.start, before + body.slice(words[0].start), assigned, quote + f.mark, false);
           }
         }
       }
@@ -236,10 +240,10 @@ export function commandsIn(command, { powershell = false } = {}) {
     }
 
     const start = base + words[0].start;
-    if (!found.has(start)) found.set(start, { start, words, prefix: before, quote, input });
+    if (!found.has(start)) found.set(start, { start, words, prefix: before, assigned, quote, input });
   };
 
-  text(command, 0, '', '', powershell);
+  text(command, 0, '', [], '', powershell);
   return [...found.values()].sort((a, b) => a.start - b.start);
 }
 

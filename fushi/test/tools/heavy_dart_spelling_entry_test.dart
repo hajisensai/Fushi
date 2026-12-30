@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_dist_job.dart' show readFvmrcFlutterVersion;
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart'
@@ -83,7 +84,7 @@ void main() {
     expect('${alone.stdout}', isNot(contains('DIST TEST VERDICT')));
     await fx.daemons.removeLast().stop();
 
-    final _FarMachine far = _FarMachine();
+    final _FarMachine far = _FarMachine(readFvmrcFlutterVersion(fx.repoRoot)!);
     await fx.startDaemon(remotes: <SchedRemote>[far]);
     final ProcessResult there = await fx.run(run, mini);
     expect(there.exitCode, 0, reason: '${there.stdout}\n${there.stderr}');
@@ -96,8 +97,9 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 6)));
 }
 
-/// Makes [mini] depend on the package whose build hook downloads pdfium, and
-/// the tool that would fetch it first fail.
+/// Makes [mini] depend on the package whose build hook downloads pdfium, with
+/// the Flutter version this repository pins and the tool that would fetch it
+/// first failing.
 void _wantsDownloads(String mini, String repoRoot) {
   final String root = Directory(mini).parent.parent.path;
   final List<Object?> packages =
@@ -128,6 +130,8 @@ void _wantsDownloads(String mini, String repoRoot) {
       ],
     }),
   );
+  Directory('$root/fushi').createSync();
+  File('$repoRoot/fushi/.fvmrc').copySync('$root/fushi/.fvmrc');
   File('$root/fushi/tool/worktree_seed.dart')
     ..createSync(recursive: true)
     ..writeAsStringSync(
@@ -138,6 +142,9 @@ void _wantsDownloads(String mini, String repoRoot) {
 
 /// Another machine, on which every suite has one test and it passes.
 class _FarMachine implements SchedRemote {
+  _FarMachine(this.flutterVersion);
+
+  final String flutterVersion;
   final List<List<String>> ran = <List<String>>[];
 
   @override
@@ -170,8 +177,11 @@ class _FarMachine implements SchedRemote {
   Map<int, String> get inUseElsewhere => const <int, String>{};
 
   @override
-  Future<SchedProbe> probe({bool executables = false}) async =>
-      const SchedProbe(reachable: true, memTotalMb: 64000);
+  Future<SchedProbe> probe({bool executables = false}) async => SchedProbe(
+    reachable: true,
+    flutterVersion: flutterVersion,
+    memTotalMb: 64000,
+  );
 
   @override
   Future<void> ready(

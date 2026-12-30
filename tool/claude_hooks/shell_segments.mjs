@@ -23,7 +23,9 @@
  * `|`, `&` and newlines that stand outside quotes, and drops heredoc bodies.
  * Each segment keeps its offsets in [command] so a caller can edit the
  * original text at a word it found. A line the shell joins to the next one
- * (`\` at its end, a backquote in PowerShell) does not end a segment.
+ * (`\` at its end, a backquote in PowerShell) does not end a segment. The same
+ * character keeps the next one from meaning anything: `C:\x\;` ends one in
+ * PowerShell, not in Bash.
  *
  * @param {string} command
  * @param {{ powershell?: boolean }} [options]
@@ -34,7 +36,7 @@ export function segmentSpans(command, { powershell = false } = {}) {
   const segments = [];
   /** @type {{ delimiter: string, literal: boolean, into: object[] }[]} */
   const pendingHeredocs = [];
-  const joins = powershell ? '`' : '\\';
+  const escape = powershell ? '`' : '\\';
   let heredocs = [];
   let piped = false;
   let start = 0;
@@ -53,7 +55,7 @@ export function segmentSpans(command, { powershell = false } = {}) {
   while (i < command.length) {
     const ch = command[i];
     if (quote !== null) {
-      if (ch === '\\' && quote === '"' && i + 1 < command.length) {
+      if (ch === escape && quote === '"' && i + 1 < command.length) {
         i += 2;
         continue;
       }
@@ -61,13 +63,21 @@ export function segmentSpans(command, { powershell = false } = {}) {
       i += 1;
       continue;
     }
-    if (ch === joins && /^\r?\n/.test(command.slice(i + 1, i + 3))) {
+    if (ch === escape && /^\r?\n/.test(command.slice(i + 1, i + 3))) {
       i = command.indexOf('\n', i) + 1;
       continue;
     }
-    if (ch === '\\' && i + 1 < command.length && command[i + 1] !== '\n') {
+    if (ch === escape && i + 1 < command.length && command[i + 1] !== '\n') {
       i += 2;
       continue;
+    }
+    // Arithmetic: `$((1<<n))` begins no heredoc.
+    if (!powershell && command.startsWith('$((', i)) {
+      const end = closing(command, i + 3, '(', ')');
+      if (command[end + 1] === ')') {
+        i = end + 2;
+        continue;
+      }
     }
     if (ch === "'" || ch === '"') {
       quote = ch;
@@ -151,14 +161,15 @@ export function splitSegments(command) {
 }
 
 /** Where the bracket closing the one before [from] is, or the end of [text]: quotes are skipped. */
-export function closing(text, from, open, close) {
+export function closing(text, from, open, close, { powershell = false } = {}) {
+  const escape = powershell ? '`' : '\\';
   let depth = 1;
   let quote = null;
   for (let i = from; i < text.length; i += 1) {
     const ch = text[i];
     if (quote === "'") {
       if (ch === "'") quote = null;
-    } else if (ch === '\\') {
+    } else if (ch === escape) {
       i += 1;
     } else if (quote === '"') {
       if (ch === '"') quote = null;
@@ -186,14 +197,15 @@ export function wordSpans(segment, { powershell = false } = {}) {
   /** @type {Span[]} */
   const out = [];
   const joined = powershell ? /^`\r?\n/ : /^\\\r?\n/;
+  const text = powershell ? /^(?:'[^']*'|"(?:`[\s\S]|[^"`])*")/ : /^(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*")/;
   const ends = (i) => i >= segment.length || /\s/.test(segment[i]) || joined.test(segment.slice(i, i + 3));
   // Past the piece of a word at [i]: a quoted text, a substitution or one character.
   const past = (i) => {
     if (segment[i] === "'" || segment[i] === '"') {
-      const quoted = /^(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*")/.exec(segment.slice(i));
+      const quoted = text.exec(segment.slice(i));
       if (quoted !== null) return i + quoted[0].length;
     } else if (segment.startsWith('$(', i)) {
-      return Math.min(closing(segment, i + 2, '(', ')') + 1, segment.length);
+      return Math.min(closing(segment, i + 2, '(', ')', { powershell }) + 1, segment.length);
     } else if (segment[i] === '`' && !powershell) {
       const end = segment.indexOf('`', i + 1);
       if (end > 0) return end + 1;
@@ -258,6 +270,12 @@ export function baseName(token) {
   return bare.split('/').pop().toLowerCase();
 }
 
+/** The name and the value [word] gives a variable, or null: `A=1`, `A="b c"`, and `"A=1"` as `env` takes it. */
+export function assignment(word) {
+  const m = /^(\w+)\+?=([\s\S]*)$/.exec(word.replace(/['"\\]/g, ''));
+  return m === null ? null : [m[1], m[2]];
+}
+
 /** The shell's own words in front of a command. The programs that run another one are data (shell_inner.mjs). */
 const KEYWORDS = new Set(['!', '{', 'if', 'elif', 'then', 'else', 'while', 'until', 'do', 'coproc']);
 
@@ -269,10 +287,11 @@ const KEYWORDS = new Set(['!', '{', 'if', 'elif', 'then', 'else', 'while', 'unti
  * one (`timeout 60 dart test`) stays: shell_inner.mjs looks behind it.
  *
  * @param {string} segment
- * @param {{ keepFvm?: boolean, powershell?: boolean }} [options] keepFvm: keep a toolchain selector in the argv.
+ * @param {{ keepFvm?: boolean, powershell?: boolean, assigned?: [string, string][] }} [options] keepFvm: keep a
+ *   toolchain selector in the argv. assigned: given the `VAR=x` prefixes.
  * @returns {Span[]}
  */
-export function commandWords(segment, { keepFvm = false, powershell = false } = {}) {
+export function commandWords(segment, { keepFvm = false, powershell = false, assigned = [] } = {}) {
   const all = apart(wordSpans(segment, { powershell }));
   let i = 0;
   if (all[i]?.text === '&') i += 1;
@@ -292,7 +311,10 @@ export function commandWords(segment, { keepFvm = false, powershell = false } = 
       i = at < 0 ? all.length : at + 1;
     } else if (isRedirect(word.text)) {
       i += redirectLength(all.slice(i));
-    } else if (KEYWORDS.has(word.text) || /^\w+\+?=/.test(word.text) || /^[\w-]+\(\)\{?$/.test(word.text)) {
+    } else if (assignment(word.text) !== null) {
+      assigned.push(assignment(word.text));
+      i += 1;
+    } else if (KEYWORDS.has(word.text) || /^[\w-]+\(\)\{?$/.test(word.text)) {
       i += 1;
     } else if (/^[\w-]+$/.test(word.text) && /^\(\)\{?$/.test(next)) {
       i += 2; // `f () {`

@@ -126,7 +126,8 @@ class HeavyWrapper {
   final Set<String> asks;
   final int skip;
 
-  /// It appends words of its input: the command may be without its file.
+  /// It appends words of its input: the command may be without its file. Not
+  /// `find`, which writes `{}` where they go.
   final bool input;
 
   /// One quoted word is a command line it gives to a shell.
@@ -163,10 +164,7 @@ const Map<String, HeavyWrapper> kHeavyWrappers = <String, HeavyWrapper>{
     valueOptions: <String>{'-I', '-n', '-P', '-L', '-s', '-a', '-d', '-E'},
     input: true,
   ),
-  'find': HeavyWrapper(
-    after: <String>{'-exec', '-execdir', '-ok', '-okdir'},
-    input: true,
-  ),
+  'find': HeavyWrapper(after: <String>{'-exec', '-execdir', '-ok', '-okdir'}),
   'nice': HeavyWrapper(valueOptions: <String>{'-n'}),
   'ionice': HeavyWrapper(valueOptions: <String>{'-c', '-n'}),
   'stdbuf': HeavyWrapper(valueOptions: <String>{'-i', '-o', '-e'}),
@@ -182,7 +180,8 @@ const Map<String, HeavyWrapper> kHeavyWrappers = <String, HeavyWrapper>{
   // `melos exec -- "flutter test"`, one run per package.
   'melos': HeavyWrapper(after: <String>{'--'}, line: true),
   // Makes the native libraries match and runs the rest; no scheduler in it.
-  'ensure_native_libs.dart': HeavyWrapper(after: <String>{'--'}),
+  // `[--name=value ...] -- <command>`: nothing but options in front of it.
+  'ensure_native_libs.dart': HeavyWrapper(),
 };
 
 /// A program that is given commands as text.
@@ -201,7 +200,8 @@ class HeavyShell {
   /// Its options that take the next word as their value.
   final Set<String> valueOptions;
 
-  /// Several one-letter options may be one word: `-xec`.
+  /// Several one-letter options may be one word, `-xec`, the last one with a
+  /// value of its own, `-eo pipefail`; `+` instead of `-` takes one back.
   final bool clusters;
 
   /// Any beginning of an option's name is the option: `-Com`. What the text
@@ -222,7 +222,7 @@ class HeavyShell {
 
 const HeavyShell _posixShell = HeavyShell(
   <String>{'-c'},
-  valueOptions: <String>{'-o', '+o'},
+  valueOptions: <String>{'-o'},
   clusters: true,
   reads: true,
 );

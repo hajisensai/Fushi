@@ -13,7 +13,7 @@ import { applySessionEnvironment } from '../cloud_session/environment.mjs';
 import { LIST, guestOperand, guestTarget, nativePath, rootOf, shellOnly } from './heavy_guest.mjs';
 import { projectCommand, reviewProjects, withProjectNotices } from './heavy_projects.mjs';
 import { commandsIn, programWords } from './shell_inner.mjs';
-import { commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
+import { baseName, commandWords, exeName, segmentSpans, splitSegments } from './shell_segments.mjs';
 import { SUBAGENT_FOREGROUND_TIMEOUT_MS, SUBAGENT_HEAVY_WAIT_MAX_MIN, slicedToolInput } from './subagent_wait_slice.mjs';
 
 export { splitSegments };
@@ -215,9 +215,21 @@ function sessionClient(words) {
   return scriptEntry(words[0], words.slice(1), LIST.self) !== null;
 }
 
-/** Whether [words] put a command through the scheduler by hand, as this hook's own answers spell it. */
-const callsRunner = (words) => exeName(words[0]) === 'node' &&
-  path.posix.basename((words[1] ?? '').replaceAll('\\', '/')) === RUNNER_NAME;
+/** node's own options that take the next word as their value. */
+const NODE_VALUE_OPTIONS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions']);
+
+/** Whether [words] put a command through the scheduler by hand, as this hook's own answers spell it: the runner behind
+ * `node` and its options, or as a program itself, with a command. Not `--projects list`. */
+function callsRunner(words) {
+  let i = 0;
+  if (exeName(words[0]) === 'node') {
+    i = 1;
+    while (words[i]?.startsWith('-')) i += NODE_VALUE_OPTIONS.has(words[i]) ? 2 : 1;
+  }
+  if (baseName(words[i] ?? '') !== RUNNER_NAME) return false;
+  const rest = words.slice(i + 1);
+  return rest[0] !== '--projects' && rest.some((w) => !w.startsWith('--'));
+}
 
 /** Where [segment]'s words leave the shell that was in [dir] (null: not known). */
 function dirAfter(words, dir) {
@@ -239,15 +251,13 @@ function isGuestRun(words, dir) {
   return guestTarget(words, dir ?? '/') !== null;
 }
 
-/** What an agent types to have a run skip the scheduler, by the variable; CI only for this repository's own tools:
- * `CI=1 npm test` elsewhere is how a project's tests are asked for. */
-function skipsScheduler(assignments, own) {
-  const set = /(?:^|[\s(])(FUSHI_HEAVY|FUSHI_HEAVY_LEASE|DIST_CHECKOUT|CI)\s*=\s*['"]?([\w./:-]*)/gi;
-  for (const [, name, value] of assignments.matchAll(set)) {
-    const n = name.toUpperCase();
-    if (n === 'FUSHI_HEAVY' ? value.toLowerCase() === 'off' : n === 'CI' ? own && value === 'true' : value !== '') return n;
-  }
-  return null;
+/** Which of the variables [assigned] to a run (the last one of a name counts) has it skip the scheduler, or null; CI
+ * only for this repository's own tools: `CI=1 npm test` elsewhere is how a project's tests are asked for. */
+function skipsScheduler(assigned, own) {
+  const is = new Map([...assigned].map(([name, value]) => [name.toUpperCase(), value]));
+  if (is.get('FUSHI_HEAVY')?.toLowerCase() === 'off') return 'FUSHI_HEAVY';
+  if (own && is.get('CI') === 'true') return 'CI';
+  return ['FUSHI_HEAVY_LEASE', 'DIST_CHECKOUT'].find((name) => is.get(name)) ?? null;
 }
 
 /** The heavy runs in [command], started in [cwd]: where their command words are, and what about the line decides how
@@ -274,9 +284,8 @@ export function bareHeavyRuns(command, cwd = process.cwd(), session = false, pow
     const client = sessionClient(tool);
     const heavy = own !== null || workspaceRun(tool) || workspaceScript(tool, dir) || externalCargo(tool, dir) ||
       externalCTest(tool, dir) || isGuestRun(tool, dir);
-    const typed = [...set].map(([k, v]) => `${k}=${v}`).join(' ') + ' ' + c.prefix;
     const entered = client || callsRunner(tool);
-    const skips = heavy || entered ? skipsScheduler(typed, own !== null || entered) : null;
+    const skips = heavy || entered ? skipsScheduler([...set, ...c.assigned], own !== null || entered) : null;
     if (!heavy && skips === null && !(session && client)) continue;
     found.push({
       at: c.start,
@@ -306,9 +315,10 @@ function writtenScripts(command) {
   return out;
 }
 
-/** The heavy runs a script of the agent's own (written for the moment, in no list) starts bare, with their lines.
- * Its commands are its text: nothing about `bash x.sh` says what it runs. Another repository's scripts are its own
- * affair, and one that enters the scheduler anywhere is taken to know how. [written]: those the same command writes. */
+/** The heavy runs a script of the agent's own (written for the moment, in no list) starts bare or with the scheduler
+ * switched off (`skips`), with their lines. Its commands are its text: nothing about `bash x.sh` says what it runs.
+ * Another repository's scripts are its own affair, and one that enters the scheduler anywhere is taken to know how,
+ * but not to switch it off. [written]: those the same command writes. */
 export function scriptRuns(words, dir, written = new Map()) {
   const shell = ['bash', 'sh', 'zsh', 'dash', 'source', '.'].includes(words[0].toLowerCase());
   const operand = shell ? words.slice(1).find((w) => !w.startsWith('-')) : words[0];
@@ -331,11 +341,12 @@ export function scriptRuns(words, dir, written = new Map()) {
 }
 
 function bareIn(body, name, dir) {
-  if (/heavy(?:_exec\.mjs|_enter\.(?:sh|ps1)|\.dart)/.test(body)) return [];
+  const enters = /heavy(?:_exec\.mjs|_enter\.(?:sh|ps1)|\.dart)/.test(body);
   return bareHeavyRuns(body, dir, false, /\.ps1$/i.test(name))
     // `gradle) ...` is a pattern of a `case`.
-    .filter((r) => !/^[^\s(]+\)(?:\s|$)/.test(r.text) && ['test', 'analyze', 'build'].includes(heavyEntry(r.words)?.kind))
-    .map((r) => ({ file: name, line: body.slice(0, r.at).split('\n').length, text: r.text }));
+    .filter((r) => !/^[^\s(]+\)(?:\s|$)/.test(r.text) && (r.skips !== null ||
+      (!enters && ['test', 'analyze', 'build'].includes(heavyEntry(r.words)?.kind))))
+    .map((r) => ({ file: name, line: body.slice(0, r.at).split('\n').length, text: r.text, skips: r.skips }));
 }
 
 /** The first bare heavy run, or null. */
@@ -440,6 +451,7 @@ function scriptIn(command, cwd = process.cwd(), powershell = false) {
     const said = words.map((w) => bare(w.text));
     dir = dirAfter(said, dir);
     const [run] = scriptRuns(said, dir, written);
+    if (run !== undefined && run.skips !== null) return `脚本 ${run.file} 第 ${run.line} 行：` + skipReason(run);
     if (run !== undefined) {
       return `脚本 ${run.file} 第 ${run.line} 行直接起了重活，不会进调度器（docs/agent/heavy-lease.md）：\n${run.text}\n` +
         `在脚本里把每条这样的命令写成 node "${RUNNER}" <原命令>，再重新运行脚本。`;
