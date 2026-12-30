@@ -624,13 +624,9 @@ void main() {
       final File hook = refuse('*-result');
       final SessionJob a = start(request());
       await until(() => refused().isNotEmpty);
-      // Every try has failed by now, and none is under way.
-      await until(
-        () =>
-            logs.where((String l) => l.contains('git push failed')).length ==
-            refused().length,
-        serving: false,
-      );
+      // No try is under way: one that began before [land] could still get there
+      // by itself, and be a claim that went well.
+      await until(() => !queue.working, serving: false);
       expect(queue.busy, isTrue);
       await land();
       hook.deleteSync();

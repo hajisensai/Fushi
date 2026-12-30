@@ -990,7 +990,10 @@ class SessionQueue {
   final Stopwatch _beat = Stopwatch();
 
   /// Something is at work, or its session cannot read yet what came of it.
-  bool get busy => _active.isNotEmpty || _TakenJob.all(records).isNotEmpty;
+  bool get busy => working || _TakenJob.all(records).isNotEmpty;
+
+  /// Something is at work this moment.
+  bool get working => _active.isNotEmpty;
   static final RegExp _request = RegExp(
     r'^(claude/cloud-(d\d{8}x[0-9a-f]{8})-job-[0-9a-f]{16})-(\d{13})$',
   );

@@ -547,7 +547,7 @@ void main() {
   });
 
   test('别的仓库的门从它的主干跑，不碰人家正在改的检出', () async {
-    String git(String at, List<String> args) {
+    String gitAt(String at, List<String> args) {
       final ProcessResult r = Process.runSync('git', <String>[
         '-C',
         at,
@@ -562,13 +562,13 @@ void main() {
     }
 
     final String root = '${tmp.path}/layout';
-    git(tmp.path, <String>['init', '--quiet', '-b', 'main', root]);
-    git(root, <String>['remote', 'add', 'origin', mailbox]);
+    gitAt(tmp.path, <String>['init', '--quiet', '-b', 'main', root]);
+    gitAt(root, <String>['remote', 'add', 'origin', mailbox]);
     final File gate = File('$root/gate')..writeAsStringSync('1');
-    git(root, <String>['add', 'gate']);
-    git(root, <String>['commit', '--quiet', '-m', 'a']);
-    git(root, <String>['push', '--quiet', 'origin', 'main']);
-    git(root, <String>['checkout', '--quiet', '-b', 'work']);
+    gitAt(root, <String>['add', 'gate']);
+    gitAt(root, <String>['commit', '--quiet', '-m', 'a']);
+    gitAt(root, <String>['push', '--quiet', 'origin', 'main']);
+    gitAt(root, <String>['checkout', '--quiet', '-b', 'work']);
     gate.writeAsStringSync('half done');
 
     final String at = '${tmp.path}/state/fushi-layout';
@@ -576,14 +576,14 @@ void main() {
     expect(File('$at/gate').readAsStringSync(), '1');
 
     final String other = '${tmp.path}/other';
-    git(tmp.path, <String>['clone', '--quiet', '-b', 'main', mailbox, other]);
+    gitAt(tmp.path, <String>['clone', '--quiet', '-b', 'main', mailbox, other]);
     File('$other/gate').writeAsStringSync('2');
-    git(other, <String>['commit', '--quiet', '-am', 'b']);
-    git(other, <String>['push', '--quiet', 'origin', 'main']);
+    gitAt(other, <String>['commit', '--quiet', '-am', 'b']);
+    gitAt(other, <String>['push', '--quiet', 'origin', 'main']);
     await handoffMainCheckout(root, at);
     expect(File('$at/gate').readAsStringSync(), '2');
     expect(gate.readAsStringSync(), 'half done');
-    expect(git(root, <String>['branch', '--show-current']), 'work');
+    expect(gitAt(root, <String>['branch', '--show-current']), 'work');
   });
 
   test('在哪个仓库里敲的，就是哪个仓库的事', () {
