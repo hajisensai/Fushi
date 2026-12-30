@@ -16,7 +16,7 @@ import '../test_flow/dist_plan.dart'
         kDistGuestToolchains,
         distTestFilterActive,
         kDistMinBatchWall;
-import 'sched_model.dart' show SchedJobKind, SchedUnit;
+import 'sched_model.dart' show SchedJobKind, SchedNode, SchedUnit;
 
 /// The snapshot a job's remote batches run: dist_snapshot.dart
 /// createDistSnapshot (HEAD + uncommitted changes, secrets as in HEAD),
@@ -153,6 +153,7 @@ int? schedSpeedWeightMs(
   SchedWork? work,
   Iterable<SchedUnit> units,
 ) {
+  if (!_timesNodes(kind, work)) return null;
   int all = 0;
   int guessed = 0;
   for (final SchedUnit u in units) {
@@ -160,27 +161,53 @@ int? schedSpeedWeightMs(
     if (u.guessed) guessed += u.weightMs;
   }
   if (all <= 0) return null;
-  switch (kind) {
-    case SchedJobKind.itest:
-      return all;
-    case SchedJobKind.test:
-      if (work is! SchedTestWork ||
-          work.package != kDistAppPackage ||
-          work.coverage ||
-          work.concurrency != null ||
-          _picksTests(work.flutterArgs) ||
-          guessed * 4 > all) {
-        return null;
-      }
-      return all;
-    case SchedJobKind.analyze:
-    case SchedJobKind.build:
-    case SchedJobKind.native:
-    case SchedJobKind.guest:
-    case SchedJobKind.other:
-      return null;
-  }
+  return kind == SchedJobKind.test && guessed * 4 > all ? null : all;
 }
+
+/// More than all but one in a hundred of the app's suites take
+/// (suite_timings.json of 2026-12-30: 6547 of them, 1.4 s on average, 21.9 s
+/// at the 99th percentile).
+const int kSchedGuessMostMs = 22 * 1000;
+
+/// The most a batch of [units] should weigh, each guess of it put at
+/// [kSchedGuessMostMs] or more; [schedSpeedWeightMs] where that is known. A
+/// batch that takes longer than this says that its node is slow; one that
+/// does not says nothing. 2026-12-30: six suites, two of them new, estimated
+/// at 3 s, had run for 8 minutes on an overloaded machine, which went on
+/// counting as speed 1.0, because more than a quarter of the batch was a guess
+/// (BUG-6903). Null as [schedSpeedWeightMs] for all other reasons.
+int? schedSpeedMostWeightMs(
+  SchedJobKind kind,
+  SchedWork? work,
+  List<SchedUnit> units,
+) {
+  if (schedSpeedWeightMs(kind, work, units) case final int ms) return ms;
+  if (!_timesNodes(kind, work) || units.isEmpty) return null;
+  return units.fold<int>(
+    0,
+    (int ms, SchedUnit u) =>
+        ms +
+        (u.guessed && u.weightMs < kSchedGuessMostMs
+            ? kSchedGuessMostMs
+            : u.weightMs),
+  );
+}
+
+/// Whether what a batch of [work] runs is what its weights were taken from.
+bool _timesNodes(SchedJobKind kind, SchedWork? work) => switch (kind) {
+  SchedJobKind.itest => true,
+  SchedJobKind.test =>
+    work is SchedTestWork &&
+        work.package == kDistAppPackage &&
+        !work.coverage &&
+        work.concurrency == null &&
+        !_picksTests(work.flutterArgs),
+  SchedJobKind.analyze ||
+  SchedJobKind.build ||
+  SchedJobKind.native ||
+  SchedJobKind.guest ||
+  SchedJobKind.other => false,
+};
 
 /// Whether [args] leave out tests by more than `--exclude-tags`.
 bool _picksTests(List<String> args) {
@@ -200,6 +227,17 @@ bool _picksTests(List<String> args) {
 /// not make the next full batch look 42x slower -- on this machine no less
 /// than on another.
 final int kSchedSpeedLeastMs = kDistMinBatchWall.inMilliseconds;
+
+/// What a test batch is at before its first test, starting its process and
+/// compiling, where that was not measured ([SchedNode.loadMs]). 2026-12-30, on
+/// a 4-core machine with other work going: 40 to 74 s in five of eight batches
+/// of one to four suites.
+const int kSchedLoadUsualMs = 60 * 1000;
+
+/// How long this machine must have had nothing to run for what it was measured
+/// at to count no more (sched_daemon.dart _restedHere): batches of a queue
+/// follow each other within seconds.
+const Duration kSchedRested = Duration(minutes: 1);
 
 /// [schedSpeedWeightMs] of a finished batch, null also for a test batch under
 /// [kSchedSpeedLeastMs].

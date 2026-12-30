@@ -280,6 +280,49 @@ int? schedBatchOverheadMs(Duration ran, String? lastEvent) {
   return null;
 }
 
+/// When the test that [line] says to begin did; null for any other line, and
+/// for the loading of a suite, which the runner calls a test too.
+///
+/// All that comes before the first of them is starting and compiling, which no
+/// weight says anything of. 2026-12-30: eight batches of one to four suites on a
+/// busy machine took 40 to 162 s besides their tests, and those as little as 5 s
+/// (BUG-6903).
+int? schedFirstTestMs(String line) {
+  if (!line.startsWith('{') || !line.contains('"testStart"')) return null;
+  try {
+    if (jsonDecode(line) case {
+      'type': 'testStart',
+      'time': final int time,
+      'test': {'name': final String name},
+    } when !name.startsWith('loading ')) {
+      return time;
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
+
+/// How long the tests of a batch of [lines] took, from the first of them on, in
+/// all the runs of its runner; [ran], all of it, when [lines] do not say.
+Duration schedBatchTested(Duration ran, Iterable<String> lines) {
+  int? tested;
+  int? first;
+  for (final String line in lines) {
+    first ??= schedFirstTestMs(line);
+    if (!line.startsWith('{') || !line.contains('"done"')) continue;
+    try {
+      if (jsonDecode(line) case {'type': 'done', 'time': final int time}) {
+        tested = (tested ?? 0) + (first == null ? 0 : time - first);
+        first = null;
+      }
+    } on FormatException {
+      continue;
+    }
+  }
+  return tested == null ? ran : Duration(milliseconds: tested);
+}
+
 /// What a test batch of a node takes besides its tests, or a prepare there,
 /// by its last [samples] (oldest first): their median, so that one slow connection does
 /// not make all its batches long. Null without any.
