@@ -356,11 +356,14 @@ const page2 = panel().querySelectorAll('[role=tab]')[1].getAttribute('aria-selec
 await key(panel().querySelector('[role=tab]'), 'Escape'); return { page2, open: !!panel(), focus: d.activeElement.className.includes('head-more') };`,
 (r) => eq(r, { page2: 'true', open: false, focus: true }, '方向键换页，Esc 只关面板'));
 
-add('touch-targets', { cls: 'fushi-m3e fushi-touch', height: 760 }, `
+// 扩展用的是从 popup.css 生成的 content.css，两份都要够大。
+for (const host of ['doc', 'shadow']) {
+  add(`touch-targets-${host}`, { host, cls: 'fushi-m3e fushi-touch', height: 760 }, `
 await ready(3); await openPanel(); const small = [];
 for (let i = 0; i < 4; i++) { await tab(i); for (const b of panel().querySelectorAll('button, input')) { const r = b.getBoundingClientRect();
   const after = getComputedStyle(b, '::after').inset === '-7px 0px' ? 14 : 0; if (r.height + after < 43.5 || r.width < 43.5) small.push(b.className + ' ' + r.width + 'x' + r.height); } }
 return small;`, (r) => eq(r, [], '触屏命中区不小于 44'));
+}
 
 // ── 长按 / 右键「＋」──
 const plus = "entries()[0].querySelector('.mine-button:not(.mine-scheme-button)')";
