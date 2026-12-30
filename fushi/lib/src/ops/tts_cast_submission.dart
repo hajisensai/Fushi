@@ -4,6 +4,8 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/foundation/private_fingerprint.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_first_person.dart';
+import 'package:fushi_engine/tts/cast/cast_line_direction.dart'
+    show kCastReplyMaxChars;
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
 import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
@@ -23,6 +25,10 @@ import 'package:fushi/src/ops/ctl_tts_support.dart'
 /// 外部 AI 能替代内置标注（`tts_cast_annotator.dart`）的前提是两边看到、写下的是同一回事：
 /// 正文与名字过同一张换词表（用户的隐私词换成占位标记、系列用词替换），角色表操作与逐句标注
 /// 过同一套解析（`tts_cast_prompt.dart`），写下的行同样是 llm 来源、进同一个复核队列。
+///
+/// 还原出来的原词不能再露给对方：只有自由文字（名字、别名、说明、自称、语气）才还原，词表与
+/// 数字字段照交来的原样校验；报错只回交来的原样；还原后的值只经 [TtsCastView.text] /
+/// [TtsCastView.name] 出去，也不会被截成认不出的半个词。
 
 /// 选角表 + 换词表：名字与正文给出去前换词，收回来的名字还原。
 class TtsCastView {
@@ -82,14 +88,18 @@ class TtsCastView {
     return prompt.canonicalName(given) ?? canonicalCastName(roster, given);
   }
 
-  /// 占位标记换回原词。标记不对 400。
+  /// 自由文字里的占位标记换回原词；标记不对、或还原后与旁边的字连成别的受保护的词 400。
   Object? restore(Object? value) {
     if (settings.isEmpty) return value;
     try {
+      if (!settings.restoresCleanly(value)) {
+        throw const FormatException('Marker merges with the text around it');
+      }
       return settings.restoreJson(
         value,
         maskedSource: settings.tokens.values.join(' '),
         original: true,
+        maxChars: kCastReplyMaxChars,
       );
     } on FormatException catch (e) {
       throw CtlFailure.badRequest('占位标记 [[SETTING_...]] 不对：${e.message}');
@@ -413,6 +423,15 @@ void _requireSection(TtsCastSentences sentences, int section) {
   );
 }
 
+/// 角色表操作里的自由文字；其余字段（op / gender / age……）是词表，不还原。
+const Set<String> _characterTextFields = <String>{
+  'name',
+  'into',
+  'aliases',
+  'desc',
+  'self',
+};
+
 /// 角色表操作：逐条过内置标注第一遍的解析与并表。
 ({int applied, List<Map<String, Object?>> rejected}) _applyCharacters(
   TtsCastView view,
@@ -439,7 +458,12 @@ void _requireSection(TtsCastSentences sentences, int section) {
         'characters 里带 pov 的要给 section（哪一章由他叙述）',
       );
     }
-    final Object? restored = view.restore(<String, Object?>{...item});
+    final Map<String, Object?> restored = <String, Object?>{
+      for (final MapEntry<String, Object?> e in item.entries)
+        e.key: _characterTextFields.contains(e.key)
+            ? view.restore(e.value)
+            : e.value,
+    };
     final List<TtsRosterOp> ops =
         parseTtsRosterReply(
           jsonEncode(<Object?>[restored]),
@@ -510,7 +534,7 @@ Map<String, String> _resolveSpeakers(
 }
 
 /// 标注字段换成内置标注回复的字段名；词表字段写错当场拒绝（内置标注会当没标，外部 AI
-/// 应该知道自己写错了）。
+/// 应该知道自己写错了）。只有 `tone` 是自由文字，占位标记只在那里还原。
 Map<String, Object?> _checkedFields(TtsCastView view, TtsCastLineEdit e) {
   CtlFailure unknown(String field, Iterable<String> allowed) =>
       CtlFailure.badRequest(
@@ -518,8 +542,16 @@ Map<String, Object?> _checkedFields(TtsCastView view, TtsCastLineEdit e) {
       );
   final Map<String, Object?> out = <String, Object?>{
     for (final MapEntry<String, String> f in _annotationFields.entries)
-      if (e.fields[f.key] != null) f.value: view.restore(e.fields[f.key]),
+      if (e.fields[f.key] != null) f.value: e.fields[f.key],
   };
+  if (out['tone'] case final Object tone) {
+    if (tone is! String) {
+      throw CtlFailure.badRequest('${e.line} 的 tone 应为文字');
+    }
+    out.addAll(
+      view.restore(<String, Object?>{'tone': tone})! as Map<String, Object?>,
+    );
+  }
   if (out.containsKey('k') && ttsCastDialogueKind(out['k']) == null) {
     throw unknown(
       'kind',
