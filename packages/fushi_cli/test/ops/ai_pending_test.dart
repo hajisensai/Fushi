@@ -202,11 +202,11 @@ void main() {
 
   test('落账失败：判断完了不算答完；写回照样算，错误另记；收不回的撤销如实失败', () async {
     final AiCallContext context = _context();
-    Object? fails = StateError('disk');
+    StateError? fails = StateError('disk');
     bool back = true;
     withAiSettle(
       (Set<String> _, AiSettlement how) {
-        if (fails case final Object e) throw e;
+        if (fails case final StateError e) throw e;
         return how != AiSettlement.reopened || back;
       },
       () {

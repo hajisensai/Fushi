@@ -73,7 +73,7 @@ final class _Scan extends RecursiveAstVisitor<void> {
     // 未解析树里命名构造长成「类名.构造名(…)」的方法调用。
     final bool named =
         node.methodName.name == _kUnbound &&
-        node.target?.toSource() == kAiChatClientClass;
+        receiverOf(node)?.toSource() == kAiChatClientClass;
     if (named ||
         node.methodName.name == kAiChatClientClass && isBareCall(node)) {
       hits.add((node, _passesCancel(node.argumentList)));

@@ -50,7 +50,7 @@ void main() {
       isTrue,
     );
     // 「海」+「辺」会先命中更长的「海辺」。
-    expect(settings.restoresCleanly('${a}辺'), isFalse);
+    expect(settings.restoresCleanly('$a辺'), isFalse);
     expect(
       settings.maskJson({
         'a': ['海辺', 1],

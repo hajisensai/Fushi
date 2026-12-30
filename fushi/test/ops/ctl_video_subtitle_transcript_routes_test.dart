@@ -18,7 +18,6 @@ import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart';
-import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/file_set_commit.dart';
 import 'package:fushi_engine/foundation/private_fingerprint.dart';

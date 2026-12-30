@@ -260,8 +260,9 @@ class SubtitleProofreader {
       String text = c.text;
       for (final Map<String, Object?>? fix in fixes) {
         final Object? v = fix?['$i'];
-        if (v is String)
+        if (v is String) {
           text = acceptedSubtitleText(c.text, v, settings) ?? text;
+        }
       }
       text = fullWidthSubtitlePunctuation(text);
       if (text != c.text) changed++;

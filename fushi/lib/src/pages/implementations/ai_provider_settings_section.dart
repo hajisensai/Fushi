@@ -258,9 +258,10 @@ class _AiProviderSettingsSectionState
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider.notifier);
     _appModel = appModel;
-    if (!identical(_listenedPrefs, appModel.prefsRepo)) {
+    final PreferencesRepository prefs = appModel.prefsRepo;
+    if (!identical(_listenedPrefs, prefs)) {
       _listenedPrefs?.removeListener(_onPrefsChanged);
-      _listenedPrefs = appModel.prefsRepo..addListener(_onPrefsChanged);
+      _listenedPrefs = prefs..addListener(_onPrefsChanged);
     }
     if (!_loaded) {
       _loaded = true;
@@ -329,11 +330,11 @@ class _AiProviderSettingsSectionState
         AiAgentRouteSection(
           routes: readWithoutSubscribing(
             '_onPrefsChanged 随每一次偏好变化重建本页',
-            () => appModel.prefsRepo.aiAgentRoutes,
+            () => prefs.aiAgentRoutes,
           ),
           featureTitle: _featureTitle,
           onChanged: (AiAgentRoutes routes) =>
-              unawaited(appModel.prefsRepo.setAiAgentRoutes(routes)),
+              unawaited(prefs.setAiAgentRoutes(routes)),
         ),
       ],
     );

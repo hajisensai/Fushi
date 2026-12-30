@@ -1116,8 +1116,9 @@ void _configureTextProc(ArgParser parser) => addJsonInputOptions(
 
 CtlRequestSpec _buildTextProc(CtlCommandContext context) {
   final ({Object? value})? input = readJsonInput(context);
-  if (input == null)
+  if (input == null) {
     return const CtlRequestSpec.get('/api/admin/game/textproc');
+  }
   final Object? decoded = input.value;
   if (decoded is! List) throw const CtlUsageError('文本处理管线必须是 JSON 数组');
   return CtlRequestSpec.put(

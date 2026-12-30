@@ -24,9 +24,7 @@ List<FushiOp> buildMusicLyricsThemeOps(OpContext context) =>
     buildMusicLyricsThemeOpsFor(
       database: () => context.appModel.database,
       lyricsOf: (MusicLyricsTrackRef track) async =>
-          (await context.appModel.musicHost.musicLyrics.resolve(
-            track,
-          ))?.timeline,
+          (await context.music.musicLyrics.resolve(track))?.timeline,
       store: LyricVisualizerAiThemeStore.instance,
       gates: context.gates,
     );

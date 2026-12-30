@@ -1,6 +1,7 @@
 // 声明成字符串数组的参数，调用器会把每个元素转成字符串再交给路由。路由自己从 `call.body` 里取那个
 // 数组、按对象读元素时，经操作目录 / MCP 来的调用就永远失败，而直连 HTTP 的测试照样绿
 // （`game.textproc.set` 的 `pipeline` 就是这样坏掉的）。对象数组用 `OpParam.objectList` 声明。
+// tests-for-changes: fushi/lib/src/ops/*
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

@@ -16,7 +16,6 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
-import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:meta/meta.dart';
