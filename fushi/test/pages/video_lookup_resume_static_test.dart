@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 视频查词暂停后「关浮层不自动续播」修复（BUG-072）的守卫。
@@ -25,25 +27,13 @@ import 'video_fushi_page_source_corpus.dart';
 /// - 原 video_warm_popup_guard_test.dart（BUG-094 常驻热槽）两个 test 整体并入末尾 group。
 void main() {
   group('源码接线守卫', () {
-    // TODO-590 batch13: `_lookupAt` 已搬进 lookup_favorite.part.dart，改读合并语料；
-    // 其 end marker 由留主壳的 `_popNestedPopupAt` 改成同被搬走、在 part 里紧跟
-    // `_lookupAt` 的 `_refreshVideoSentenceFavorite`（合并语料把 part 拼在末尾，旧
-    // end marker 在 start 前会切片失败）。`_popNestedPopupAt` 仍在主壳，test2 不变。
-    final String page = readVideoFushiSource();
+    final DartSource page = DartSource.files(videoFushiPageFiles());
 
     test('_lookupAt 经 _pauseForLookup 按住播放，暂停不阻塞弹窗', () {
-      final String lookupAt = _functionSource(
-        page,
-        'Future<int> _lookupAt(',
-        'void _pauseForLookup(PlaybackHoldReason reason) {',
-      );
+      final String lookupAt = page.bodyCode('_lookupAt');
       // 浮层、副屏查词页共用唯一暂停入口 `_pauseForLookup`（副屏路由前不暂停：
       // 副屏注册表接手查词时调同一入口）。选词光标不看开关，直接 acquire。
-      final String lookup = _functionSource(
-        page,
-        'void _pauseForLookup(PlaybackHoldReason reason) {',
-        'void _companionLookupClosed(',
-      );
+      final String lookup = page.bodyCode('_pauseForLookup');
       expect(lookupAt, contains('_pauseForLookup(PlaybackHoldReason.lookup);'));
       // 「只在播放时暂停并欠一次续播」是 PlaybackHoldSet.acquire 的行为，页面不另判。
       expect(lookup, contains('_playbackHolds.acquire('));
@@ -58,6 +48,7 @@ void main() {
         reason: '在播才暂停的判据只在 PlaybackHoldSet 里，页面不再写一份',
       );
       // 按住必须在判空 return 之后（空词不弹浮层 → 不能暂停）。
+      expect(lookupAt.indexOf('if (term.isEmpty) return'), isNonNegative);
       expect(
         lookupAt.indexOf('if (term.isEmpty) return'),
         lessThan(
@@ -69,10 +60,9 @@ void main() {
       // media_kit/libmpv `pause()` 桌面端有 IPC 往返，await 它再 pushNestedPopup 会把首次
       // 查词的弹窗拖慢一整个 pause 延迟。pause 是副作用，必须 fire-and-forget（`unawaited`）
       // 同时立即推弹窗：交给 PlaybackHoldSet 的适配里暂停不等。
-      final String target = _functionSource(
-        page,
-        'class _VideoPlaybackHoldTarget implements PlaybackHoldTarget {',
-        'void resume() {',
+      final String target = page.bodyCode(
+        'pause',
+        owner: '_VideoPlaybackHoldTarget',
       );
       expect(
         target,
@@ -92,10 +82,9 @@ void main() {
     });
 
     test('_popNestedPopupAt 整栈关闭后放手，由 PlaybackHoldSet 决定续播', () {
-      final String pop = _functionSource(
-        page,
-        'void _popNestedPopupAt(',
-        'Widget _buildNestedPopupLayer(',
+      final String pop = page.bodyCode(
+        '_popNestedPopupAt',
+        owner: '_VideoFushiPageState',
       );
       // BUG-094：常驻隐藏热槽使 `_popupStack` 永不为空，故「整栈已空」判定改为
       // 「无可见弹窗」(!_hasVisiblePopup)——否则关浮层后热槽仍在、恢复永不触发。
@@ -121,7 +110,7 @@ void main() {
       );
       // 续播走自动续播入口，播完时不把视频从头重播（ji9GSMzD4E）。
       expect(
-        page,
+        page.bodyCode('resume', owner: '_VideoPlaybackHoldTarget'),
         contains(
           'settled = _state._controller?.resumePlayback() ?? Future<void>.value(),',
         ),
@@ -219,13 +208,4 @@ void main() {
       );
     });
   });
-}
-
-/// 截取 [source] 中从 [start] 标记到 [end] 标记之间的源码片段（含 [start]、不含 [end]）。
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }
