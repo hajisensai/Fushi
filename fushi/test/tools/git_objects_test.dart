@@ -85,12 +85,13 @@ void main() {
     final String second = commit(src, <String, String>{'d/a.txt': '二'});
     final String path = '${tmp.path}/partial clone';
     final File log = File('${tmp.path}/asked');
-    // clone 把它记成 remote.origin.uploadpack：以后每次向源要东西都留一行。
+    // clone -c 写进克隆自己的配置：以后每次向源要东西都留一行（--upload-pack 只管这一次）。
     gitAt(tmp.path, <String>[
       'clone',
       '--quiet',
       '--filter=blob:none',
-      "--upload-pack=echo asked >> '${log.path.replaceAll(r'\', '/')}'; "
+      '-c',
+      "remote.origin.uploadpack=echo asked >> '${log.path.replaceAll(r'\', '/')}'; "
           'git-upload-pack',
       Uri.directory(src).toString(),
       path,
