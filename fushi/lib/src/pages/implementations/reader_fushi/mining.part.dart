@@ -1,37 +1,31 @@
 // GENERATED-NOTE: extracted from reader_fushi_page.dart (TODO-589 batch2).
 part of '../reader_fushi_page.dart';
 
-/// mining (制卡/Anki card creation) domain helpers extracted via part-of
-/// (TODO-589 batch2); shared private scope. Behaviour-preserving: bodies are
-/// byte-for-byte verbatim — these helpers reference neither `setState` nor any
-/// class static, so (unlike some other batches) no `setState(`→`_rebuild(`
-/// rewrite nor static qualification was needed.
-///
-/// The `@override` thin shells `onMineFromPopup` / `onUpdateFromPopup` stay in
-/// the main shell (Dart extensions cannot satisfy a superclass virtual
-/// contract); they delegate into `_onMineFromPopupInner` / `_onUpdateFromPopupInner`
-/// here via `_mining.enqueueMining`.
+typedef _ReaderMineOrigin = ({
+  FushiDatabase db,
+  String bookKey,
+  String? rawTitle,
+  int section,
+  String chapterLabel,
+  ({int offset, int length})? sentenceRange,
+});
+
 extension _ReaderMining on _ReaderFushiPageState {
-  /// TODO-270 D：reader 制卡/覆盖共用的「构造制卡上下文」。返回构造好的
-  /// [AnkiMiningContext] 与一个 `cleanup` 闭包（清理句子音频临时目录，调用方在 mine/
-  /// update 完成后必须调用）。当句子音频导出失败（已弹 toast）时返回 `context: null`，
-  /// 调用方据此直接放弃本次制卡/覆盖。把这段重逻辑抽出来，使制卡与覆盖走完全一致的
-  /// 封面/句子音频/句子偏移/分类标签链路（避免两份漂移）。
-  ///
-  /// [overrides]：「高级制卡」对话框为这一张卡做的调整（调用方从本次请求的 fields 里
-  /// 读出，见 [MiningRequestOverrides]）。阅读器只认句子音频（起止偏移 / 不要音频）与
-  /// 不要卡图；视频图片方式、漫画裁切对书没有意义，忽略。卡组覆盖由后端从同一份
-  /// fields 里读，不经这里。
-  ///
-  /// [into]：这次覆写的那条现存笔记（新建不给）。句子音频要不要抽按**卡真正写进的那条
-  /// 笔记**的类型判：回到出处改卡问回看会话，覆写带 [into] 问 [repo]。
-  Future<({AnkiMiningContext? context, void Function() cleanup})>
-  _prepareMiningContext({
+  /// BUG-357 / BUG-2634：先冻结查词、草稿和播放状态，再排队。返回的任务只在
+  /// 队列轮到它时才裁音频、写卡，不能让前一张卡把这一张的快照推迟到关窗后。
+  Future<MinePopupResult> Function() _prepareMiningContext({
     required BaseAnkiRepository repo,
-    MiningRequestOverrides? overrides,
-    ExistingNoteTarget? into,
-  }) async {
-    final PreferencesRepository prefs = appModel.prefsRepo;
+    required MiningRequestOverrides? overrides,
+    required Map<String, String> fields,
+    required SourceReviewSession? review,
+    required AnkiNoteHandle? overwriteNote,
+  }) {
+    final PreferencesRepository settings = appModel.prefsRepo;
+    final prefs = (
+      autoAddBookNameToTags: settings.autoAddBookNameToTags,
+      autoAddCharPositionToTags: settings.autoAddCharPositionToTags,
+      blurNsfwCardImages: settings.blurNsfwCardImages,
+    );
     final String currentSentence =
         appModel.currentMediaSource?.currentSentence.text ?? '';
     // TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：把已累积的草稿句 + 当前句合成一段
@@ -82,12 +76,6 @@ extension _ReaderMining on _ReaderFushiPageState {
       startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
     );
-    // 卡写进的那一处有没有字段要句子音频：在任何 await 之前**启动**（不等），下面取完
-    // 可变成员快照后才 await 结果，不拖后快照时刻。
-    final SourceReviewSession? review = _mining.review;
-    final Future<bool> wantsSentenceAudioFuture = review != null
-        ? review.wantsSentenceAudio(overrides: overrides)
-        : repo.wantsSentenceAudio(overrides: overrides, into: into);
     final String? sourceUid = _session.uid;
     final int sourceOffset =
         sourceRange?.offset ?? _position.state.committed?.charOffset ?? -1;
@@ -98,7 +86,7 @@ extension _ReaderMining on _ReaderFushiPageState {
             uid: sourceUid,
             bookKey: widget.bookKey,
             sourceId:
-                _mining.review?.link.sourceId ?? CardSourceLink.newSourceId(),
+                review?.link.sourceId ?? CardSourceLink.newSourceId(),
             chapterIndex: _favoriteSectionIndex,
             charOffset: sourceOffset,
             charLength: sourceRange?.length,
@@ -107,26 +95,57 @@ extension _ReaderMining on _ReaderFushiPageState {
             endMs: sourceAudioRange?.endMs,
           );
 
-    String? sentenceAudioPath;
-    Directory? sentenceAudioTempDir;
-    bool requestedSentenceAudioClip = false;
-    String? sentenceAudioFailure;
-    void cleanupSentenceAudioTempDir() {
-      if (sentenceAudioTempDir != null && sentenceAudioTempDir.existsSync()) {
-        try {
-          sentenceAudioTempDir.deleteSync(recursive: true);
-        } catch (e, stack) {
-          ErrorLogService.instance.log(
-            'ReaderFushi.mineEntry.cleanupAudio',
-            e,
-            stack,
+    final _ReaderMineOrigin origin = (
+      db: appModel.database,
+      bookKey: widget.bookKey,
+      rawTitle: _session.book?.title,
+      section: _favoriteSectionIndex,
+      chapterLabel: _currentChapterLabelFor(
+        _favoriteSectionIndex,
+        charOffset: sourceLink?.charOffset ?? sourceRange?.offset,
+      ),
+      sentenceRange: sourceRange,
+    );
+    final String? srtUid = _audioCues.srtBookUid;
+    final String? displayDocumentTitle = _session.book == null
+        ? null
+        : displayTitleForBook(
+            bookKey: widget.bookKey,
+            rawTitle: _session.book!.title,
           );
-        }
-      }
-    }
-
     final AudioCue? cue = _audiobook.lookupCue;
-    final List<File>? audioFiles = _audiobook.controller?.audioFiles;
+    final AudiobookPlayerController? player = _audiobook.controller;
+    final List<File>? audioFiles = player == null ? null : List<File>.unmodifiable(player.audioFiles);
+    final AudiobookRemotePlayback? remote = player?.remotePlayback;
+    // 本地轨道在此刻取路径。远端保留本次书的输入源，在队列实际裁剪时再取新鉴权头。
+    final int index = sourceAudioRange?.audioFileIndex ?? -1;
+    final Future<AudiobookTrackInput>? localInput =
+        player != null && remote == null && index >= 0 && index < player.audioFiles.length
+        ? player.trackInputFor(index)
+        : null;
+    final MiningMediaCompression mediaCompression = MiningMediaCompression.resolve(
+      imageTier: settings.miningImageQuality,
+      audioTier: settings.miningAudioQuality,
+      audioFormat: settings.miningAudioFormat,
+    );
+    final double? sentenceAudioTempo = settings.miningAudioFollowPlaybackSpeed
+        ? player?.actualSpeed : null;
+    final double? sentenceAudioGainDb = audiobookMiningClipGainDb(
+      followPlayback: settings.miningAudioFollowPlaybackVolume,
+      volume: player?.volume,
+      curve: audiobookPlaybackVolumeCurve,
+    );
+    final bool Function() isOrigin = PopupMineTask.captureOrigin();
+    final void Function() clearDraft = _mining.captureDraftClear();
+    Directory? sentenceAudioTempDir;
+    Future<AnkiMiningContext?> prepare() async {
+      String? sentenceAudioPath;
+      bool requestedSentenceAudioClip = false;
+      String? sentenceAudioFailure;
+      final ExistingNoteTarget? into = overwriteNote == null ? null : ExistingNoteTarget.note(overwriteNote);
+      final Future<bool> wantsSentenceAudioFuture = review != null
+          ? review.wantsSentenceAudio(overrides: overrides)
+          : repo.wantsSentenceAudio(overrides: overrides, into: into);
     // BUG-172 / TODO-104a: do not gate on `cue != null`. Audiobook cue alignment
     // leaves gaps (titles, captions, alignment misses, chapter edges); a word can
     // land in covered-but-uncued text so `_audiobook.lookupCue` is null, yet the sentence
@@ -150,15 +169,11 @@ extension _ReaderMining on _ReaderFushiPageState {
           clip.audioFileIndex >= 0 &&
           clip.audioFileIndex < audioFiles.length) {
         requestedSentenceAudioClip = true;
-        // 本机书 = 文件路径；流式书 = 服务器文件地址 + 现取的鉴权头（占位文件不存在，
-        // 绝不能直接读 `audioFiles[i].path`）。流式书现取鉴权头可能失败（离线 / 令牌
-        // 刷新被拒）：句子音频是可选的，失败走下面「句子音频导出失败」的同一条提示，
-        // 卡片照常做出来，而不是整张卡一起抛掉。
         AudiobookTrackInput? audioInput;
         try {
-          audioInput = await _audiobook.controller!.trackInputFor(
-            clip.audioFileIndex,
-          );
+          audioInput = remote == null
+              ? await localInput!
+              : await remote.trackInput(clip.audioFileIndex);
         } catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushi.mineEntry.trackInput',
@@ -171,36 +186,12 @@ extension _ReaderMining on _ReaderFushiPageState {
           sentenceAudioTempDir = createScratchTempSync(
             'fushi_mine_sentence_audio_',
           );
-          // TODO-1650 音频质量档：默认档 0（单声道 64k=现状），更高档立体声 128k/192k。
-          // TODO-970：句子音频已全平台统一走 ffmpeg（extractAudioSegment 不再有 Android
-          // 原生 Transformer + AacAdtsCueAudioRewriter 特例），两端都吃这个档。
-          final MiningMediaCompression mediaCompression =
-              MiningMediaCompression.resolve(
-                imageTier: prefs.miningImageQuality,
-                audioTier: prefs.miningAudioQuality,
-                audioFormat: prefs.miningAudioFormat,
-              );
           // 句子音频容器与其他制卡链同一规则（[SentenceAudioFormat]）：默认 AAC——iOS 用
           // `.m4a`（AnkiMobile 只自动下载认得的媒体 URL，BUG-644），桌面/Android 用 `.aac`
           // （adts，BUG-460）；用户选了 MP3 且本机 ffmpeg 有 LAME 时 `.mp3`（KVaud-OVEf）。
           final String outputPath = p.join(
-            sentenceAudioTempDir.path,
+            sentenceAudioTempDir!.path,
             'sentence.${mediaCompression.audioFormat.extension}',
-          );
-          // 倍速制卡：开关开着且有声书正以非 1× 播放时，句子音频按同一倍率变速不变调
-          // （`-af atempo`），卡片听感与阅读时一致。开关关 / 1× 时 tempo 为 null，走
-          // 与现状逐字节相同的参数表（[buildFfmpegAtempoFilter] 对 1.0 返回 null）。
-          // 读的是播放器此刻实际的速度而非落库偏好：用户刚拨的倍速、原速重听时的 1× 都照听到的来。
-          final double? sentenceAudioTempo =
-              prefs.miningAudioFollowPlaybackSpeed
-              ? _audiobook.controller?.actualSpeed
-              : null;
-          // 句子音频跟随播放音量（d7mXlstcv9）：开关开着时片段整体加上有声书播放器当前
-          // 音量滑块的增益（按本平台播放后端的真实音量曲线换算）；关 → null（原始电平）。
-          final double? sentenceAudioGainDb = audiobookMiningClipGainDb(
-            followPlayback: prefs.miningAudioFollowPlaybackVolume,
-            volume: _audiobook.controller?.volume,
-            curve: audiobookPlaybackVolumeCurve,
           );
           sentenceAudioPath = await TtsChannel.instance.extractAudioSegment(
             inputPath: audioInput.input,
@@ -226,11 +217,6 @@ extension _ReaderMining on _ReaderFushiPageState {
         // card. Previously this was a debugPrint-only silent drop — the exact
         // symptom users reported for local audiobooks ("card has no sentence
         // audio"). Surface a toast like the export-failure path, then continue.
-        debugPrint(
-          '[ReaderFushi] mine: audio present but no sentence-audio range '
-          '(lookupCue=null, sentenceRange=${_selection.sentenceRange != null}, '
-          'draftSentences=${_mining.draft.length}).',
-        );
         FushiToast.showMine(
           msg: t.card_mined_without_sentence_audio,
           status: MineToastStatus.addedWithWarning,
@@ -239,7 +225,6 @@ extension _ReaderMining on _ReaderFushiPageState {
     }
 
     if (requestedSentenceAudioClip && sentenceAudioPath == null) {
-      cleanupSentenceAudioTempDir();
       ErrorLogService.instance.log(
         'ReaderFushi.mineEntry.sentenceAudio',
         sentenceAudioFailure == null
@@ -255,38 +240,22 @@ extension _ReaderMining on _ReaderFushiPageState {
         ),
         status: MineToastStatus.failed,
       );
-      return (context: null, cleanup: cleanupSentenceAudioTempDir);
+      return null;
     }
 
     // 合集名标签（同「自动添加书名到标签」开关）：反查当前书/有声书所属合集名，作独立 tag。
     // 开关关闭或不属任何合集时 null 不追加。DB 反查放此处（_prepareMiningContext 本就 async）。
     final String? collectionTag = prefs.autoAddBookNameToTags
-        ? BaseAnkiRepository.sanitizeTitleTag(await _resolveCollectionName())
+        ? BaseAnkiRepository.sanitizeTitleTag(await _resolveCollectionName(origin.db, origin.bookKey, srtUid))
         : null;
 
-    // TODO-644 / BUG-357：用 await 前的快照值构造上下文（cue 句 / 加粗偏移），不再
-    // 读 currentCueSentence / 选区快照句偏移这两个会被并发查词改写的可变成员。
-    //
-    // P4 身份/显示二分：[AnkiMiningContext.documentTitle] 只喂 `{document-title}`
-    // 卡片字段（经 base_anki_repository 的 renderMediaPayload → buildMinedFields，
-    // 含互联转发端），是**写到卡片上给人看的显示语境**——过 display-title 门面；
-    // Anki 查重身份用 expression，不经此值。统计聚合键（[_recordMined] 的
-    // addMineCountPerBook.title）与制卡历史快照（[_recordMinedSentence] 的
-    // documentTitle 落库列）是身份语境，**各自直取 raw `_session.book?.title`**，刻意不
-    // 复用本变量——两个用途两个变量，见下方两处注释。
-    final String? displayDocumentTitle = _session.book == null
-        ? null
-        : displayTitleForBook(
-            bookKey: widget.bookKey,
-            rawTitle: _session.book!.title,
-          );
     // NSFW 书 +「制卡图片也模糊」：书封照存原图，打 NSFW 标签让卡面遮住。
     final bool nsfwCover = await shouldMaskNsfwCardImage(
-      db: appModel.database,
+      db: origin.db,
       path: coverPath,
       maskCardImages: prefs.blurNsfwCardImages,
       kind: TagHostKind.epub,
-      entryKey: widget.bookKey,
+      entryKey: origin.bookKey,
     );
     final AnkiMiningContext miningContext = AnkiMiningContext(
       sourceLink: sourceLink,
@@ -323,7 +292,36 @@ extension _ReaderMining on _ReaderFushiPageState {
           : null,
     );
 
-    return (context: miningContext, cleanup: cleanupSentenceAudioTempDir);
+    return miningContext;
+    }
+
+    return () async {
+      try {
+        final AnkiMiningContext? context = await prepare();
+        if (context == null) return const MinePopupResult();
+        final MinePopupResult result = await _writePopupMine(
+          repo: repo,
+          fields: fields,
+          overrides: overrides,
+          origin: origin,
+          miningContext: context,
+          review: review,
+          overwriteNote: overwriteNote,
+        );
+        if (result.accepted && overwriteNote == null && isOrigin()) clearDraft();
+        return result;
+      } finally {
+        // 导出、字段诊断或写入抛错也要收掉这一次的目录。
+        final Directory? dir = sentenceAudioTempDir;
+        if (dir != null) {
+          try {
+            if (await dir.exists()) await dir.delete(recursive: true);
+          } on FileSystemException catch (e, stack) {
+            ErrorLogService.instance.log('ReaderFushi.mineEntry.cleanupAudio', e, stack);
+          }
+        }
+      }
+    };
   }
 
   /// 制卡所在的**全书绝对学习字数位置**（`countStudyChars` 口径，与状态行「已读字数」
@@ -362,14 +360,12 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// - 纯 SRT 有声书（[_audioCues.srtBookUid] 非空）→ `'srt|<uid>'`；srt-backed 有声书两身份都试
   ///   （BUG-812：可能存成 `srt|uid`，先 epub 键 miss 再回退，与 host service 同策略）。
   /// 不属任何合集 / 合集已删（孤儿）→ `null`，[buildNoteTags] 不追加。
-  Future<String?> _resolveCollectionName() async {
-    final FushiDatabase db = appModel.database;
+  Future<String?> _resolveCollectionName(FushiDatabase db, String bookKey, String? srtUid) async {
     final Map<String, int> primaryByEntry = await db
         .getPrimaryCollectionIdByEntry();
     if (primaryByEntry.isEmpty) return null;
     final String epubEntryKey =
-        await db.resolveEpubBookUid(widget.bookKey) ?? widget.bookKey;
-    final String? srtUid = _audioCues.srtBookUid;
+        await db.resolveEpubBookUid(bookKey) ?? bookKey;
     final int? collectionId = srtUid != null
         ? (primaryByEntry[MediaKind.srt.compositeKey(srtUid)] ??
               primaryByEntry[MediaKind.epub.compositeKey(epubEntryKey)])
@@ -398,138 +394,70 @@ extension _ReaderMining on _ReaderFushiPageState {
     );
   }
 
-  Future<MinePopupResult> _onMineFromPopupInner(
-    Map<String, String> fields,
-  ) async {
+  Future<MinePopupResult> _enqueuePopupMine(
+    Map<String, String> fields, {
+    AnkiNoteHandle? overwriteNote,
+  }) {
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-    // 「高级制卡」覆盖项随本次请求的 fields 一起冻结在入队闭包里（不挂页面状态：
-    // 制卡串行队列是异步启动的，挂在页面上会被前面排队的普通「+」读走）。
+    final SourceReviewSession? review = _mining.review;
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
       fields,
     );
-    final prepared = await _prepareMiningContext(
+    final Future<MinePopupResult> Function() task = _prepareMiningContext(
       repo: repo,
       overrides: overrides,
+      fields: Map<String, String>.unmodifiable(fields),
+      review: review,
+      overwriteNote: review == null ? overwriteNote : null,
     );
-    final AnkiMiningContext? miningContext = prepared.context;
-    if (miningContext == null) {
-      prepared.cleanup();
-      return const MinePopupResult();
-    }
-
-    // TODO-948/952 诊断可见性：制卡链路自身字节稳定，但用户报「卡片没有句子/句子
-    // 音频」。真因是运行时二选一——句子真空（抽句回空）或 Anki 卡片模板没有字段
-    // 映射到 {sentence}/{sentence-audio}（字段恒空）。这里在制卡前把『为什么会空』
-    // 摊到用户面前（toast + 日志），不改任何制卡行为（卡照常创建）。
-    await _emitSentenceDiagnostics(repo, miningContext, overrides);
-
-    final MineOutcome outcome;
-    try {
-      final SourceReviewSession? review = _mining.review;
-      outcome = review == null
-          ? await repo.mineEntry(
-              rawPayloadJson: jsonEncode(fields),
-              context: miningContext,
-            )
-          : await runWithLookupPopupHidden<MineOutcome>(
-              () => review.mine(
-                rawPayloadJson: jsonEncode(fields),
-                context: miningContext,
-              ),
-            );
-    } finally {
-      prepared.cleanup();
-    }
-
-    // 牌组名由后端随成功结果带回（outcome.deckName，BUG-1549）。
-    final described = describeMineOutcome(
-      outcome,
-      overwrite: _mining.review != null,
-    );
-    // 制卡成功计入书籍统计（reader 走 BaseSourcePageState.onMineFromPopup，不
-    // mixin DictionaryPageMixin，故自调 recordMiningEvent，来源固定 book）。失败吞掉记日志。
-    if (described.record) unawaited(_recordMined());
-    // TODO-633: success also lands one mined-sentence history row (sentence +
-    // locator anchors to jump back), complementing the per-day count above.
-    if (described.record) {
-      unawaited(_recordMinedSentence(fields, miningContext, outcome.note));
-    }
-    if (described.success) {
-      // 制卡结果一律走 showMine：它过「制卡提示」开关（反馈 iH6RY1kqQn——此前这里
-      // 直接 FushiToast.show，关掉「制卡成功提示」后阅读时照样弹）。
-      FushiToast.showMine(
-        msg: described.message,
-        status: described.status,
-        detail: described.detail,
-        term: fields['expression'],
-        reading: fields['reading'],
-        // 反馈 JNyykxvuY9：成功带「撤销」；进待发队列带「查看队列」；复习库要升级带「打开复习」。
-        action: _mining.review != null
-            ? null
-            : mineResultToastAction(
-                repo,
-                outcome,
-                expression: fields['expression'],
-              ),
-      );
-      // TODO-270 F/G：合并卡已落地 → 清空多句草稿（popup.js 同事件把角标清零，
-      // 两端在同一事件归零、不漂移）。下一次查词从空草稿重新累积。
-      _mining.draft.clear();
-      // TODO-270 D：成功制卡带回笔记句柄（note 非空），让弹窗把这张
-      // 标记为「最新可改」第三态；拿不到句柄的后端优雅降级，进不了
-      // 第三态。ankiConnect 沿用旧的「成功即可同步刷新 ✓」语义。
-      return MinePopupResult.mined(outcome);
-    }
-    // BUG-1908/1915：同 DictionaryPageMixin.onMineEntry —— 重复要能与「真的没制成」
-    // 区分；判据只住在 .failed(outcome) 一处。失败原因交给弹窗就地说，不另弹 toast
-    // （见 MinePopupResult.message）。
-    return MinePopupResult.failed(outcome, message: described.message);
+    final Future<MinePopupResult> pending = _mining.enqueueMining(task);
+    // 出处回看仍需确认候选字段，不能在这里当作已接受。
+    if (review == null) PopupMineTask.accept();
+    return pending;
   }
 
-  Future<MinePopupResult> _onUpdateFromPopupInner(
-    AnkiNoteHandle note,
-    Map<String, String> fields,
-  ) async {
-    if (_mining.review != null) return _onMineFromPopupInner(fields);
-    final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-    // 覆写同样认「高级制卡」的媒体类覆盖项（卡组覆盖对覆写无效，卡留在原卡组）。
-    // 句子音频要不要抽按被覆写那条笔记自己的类型判，不按当前落点的类型。
-    final prepared = await _prepareMiningContext(
-      repo: repo,
-      overrides: MiningRequestOverrides.readFrom(fields),
-      into: ExistingNoteTarget.note(note),
+  Future<MinePopupResult> _writePopupMine({
+    required BaseAnkiRepository repo,
+    required Map<String, String> fields,
+    required MiningRequestOverrides? overrides,
+    required _ReaderMineOrigin origin,
+    required AnkiMiningContext miningContext,
+    required SourceReviewSession? review,
+    required AnkiNoteHandle? overwriteNote,
+  }) async {
+    if (overwriteNote == null) {
+      await _emitSentenceDiagnostics(repo, miningContext, overrides, review);
+    }
+    final String rawPayloadJson = jsonEncode(fields);
+    final MineOutcome outcome = review == null
+        ? overwriteNote == null
+            ? await repo.mineEntry(rawPayloadJson: rawPayloadJson, context: miningContext)
+            : await repo.updateMinedNote(note: overwriteNote, rawPayloadJson: rawPayloadJson, context: miningContext)
+        : await runWithLookupPopupHidden<MineOutcome>(
+            () => review.mine(rawPayloadJson: rawPayloadJson, context: miningContext),
+          );
+    final bool overwrite = review != null || overwriteNote != null;
+    final described = describeMineOutcome(outcome, overwrite: overwrite);
+    if (described.record) {
+      await _recordMined(origin);
+      await _recordMinedSentence(origin, fields, miningContext, outcome.note);
+    }
+    if (!described.success) {
+      return MinePopupResult.failed(outcome, message: described.message);
+    }
+    FushiToast.showMine(
+      msg: described.message,
+      status: described.status,
+      detail: described.detail,
+      term: fields['expression'],
+      reading: fields['reading'],
+      action: overwrite ? null : mineResultToastAction(
+        repo,
+        outcome,
+        expression: fields['expression'],
+      ),
     );
-    final AnkiMiningContext? miningContext = prepared.context;
-    if (miningContext == null) {
-      prepared.cleanup();
-      return const MinePopupResult();
-    }
-
-    final MineOutcome outcome;
-    try {
-      outcome = await repo.updateMinedNote(
-        note: note,
-        rawPayloadJson: jsonEncode(fields),
-        context: miningContext,
-      );
-    } finally {
-      prepared.cleanup();
-    }
-
-    // 覆盖路径走收口的单一真相（overwrite=true → card_overwritten + 不记账）。覆盖已有
-    // 卡片不计入统计（不是新制一张），成功仍保留「最新可改」第三态、带回同一句柄。
-    final described = describeMineOutcome(outcome, overwrite: true);
-    if (described.success) {
-      FushiToast.showMine(
-        msg: described.message,
-        status: described.status,
-        detail: described.detail,
-        term: fields['expression'],
-        reading: fields['reading'],
-      );
-      return MinePopupResult.mined(outcome);
-    }
-    return MinePopupResult.failed(outcome, message: described.message);
+    return MinePopupResult.mined(outcome);
   }
 
   /// TODO-948/952：制卡『句子为空 / 字段未映射』诊断（加性、零行为改动）。
@@ -552,6 +480,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     BaseAnkiRepository repo,
     AnkiMiningContext context,
     MiningRequestOverrides? overrides,
+    SourceReviewSession? review,
   ) async {
     if (context.sentence.trim().isEmpty) {
       debugPrint(
@@ -571,7 +500,6 @@ extension _ReaderMining on _ReaderFushiPageState {
     // Anki 等）时静默跳过——制卡本会在 mineEntry 走 notConfigured 分支提示，这里不重复报噪。
     final MiningFieldMappings? fieldMappings;
     try {
-      final SourceReviewSession? review = _mining.review;
       fieldMappings = review != null
           ? await review.effectiveFieldMappings(overrides: overrides)
           : await repo.effectiveFieldMappings(overrides: overrides);
@@ -599,15 +527,15 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// 把一次成功制卡计入书籍统计。reader 走 [BaseSourcePageState.onMineFromPopup]，
   /// 不 mixin [DictionaryPageMixin]，故自带本记账（来源固定 [kStatSourceBook]，与
   /// mixin 的 `recordMined` 同契约：[FushiDatabase.recordMiningEvent]）。失败吞掉并记日志。
-  Future<void> _recordMined() async {
+  Future<void> _recordMined(_ReaderMineOrigin origin) async {
     // P4 写侧收敛：全局汇总 + per-book 计数走 DB 复合入口
     // [FushiDatabase.recordMiningEvent]（同事务，dateKey 由 DB 层从 at 派生）。
     // P4 身份红线：这里的 title 是统计聚合键，**恒 raw**（`_session.book?.title`）——
     // 过 override 门面会让改名前后的计数分叉成两个桶。
     try {
-      await appModel.database.recordMiningEvent(
-        bookKey: widget.bookKey,
-        title: _session.book?.title ?? '',
+      await origin.db.recordMiningEvent(
+        bookKey: origin.bookKey,
+        title: origin.rawTitle ?? '',
         sourceType: kStatSourceBook,
         at: DateTime.now(),
       );
@@ -619,15 +547,15 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// TODO-633: record mined sentence history (book source); locator anchors
   /// match favorite-sentence so collections page reuses _openBook to jump.
   Future<void> _recordMinedSentence(
+    _ReaderMineOrigin origin,
     Map<String, String> fields,
     AnkiMiningContext context,
     AnkiNoteHandle? note,
   ) async {
     try {
-      final int section =
-          context.sourceLink?.chapterIndex ?? _favoriteSectionIndex;
-      final ({int offset, int length})? sentenceRange = _selection.studySpan;
-      final FushiDatabase db = appModel.database;
+      final int section = context.sourceLink?.chapterIndex ?? origin.section;
+      final ({int offset, int length})? sentenceRange = origin.sentenceRange;
+      final FushiDatabase db = origin.db;
       await db.addMinedSentence(
         source: kStatSourceBook,
         dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
@@ -639,12 +567,9 @@ extension _ReaderMining on _ReaderFushiPageState {
         // chrome.part.dart 的 `bookTitle: _session.book!.title` 同款 raw 身份快照）——
         // context.documentTitle 已过显示门面，这里**必须直取 raw**；收藏页
         // 渲染端按 bookKey 再过门面显示新名。
-        documentTitle: _session.book?.title,
-        chapterLabel: _currentChapterLabelFor(
-          section,
-          charOffset: context.sourceLink?.charOffset ?? sentenceRange?.offset,
-        ),
-        bookKey: widget.bookKey,
+        documentTitle: origin.rawTitle,
+        chapterLabel: origin.chapterLabel,
+        bookKey: origin.bookKey,
         sectionIndex: section,
         normCharOffset: context.sourceLink?.charOffset ?? sentenceRange?.offset,
         normCharLength: context.sourceLink?.charLength ?? sentenceRange?.length,

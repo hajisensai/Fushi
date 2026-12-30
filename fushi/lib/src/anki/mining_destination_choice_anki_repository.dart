@@ -16,6 +16,8 @@
 /// 问一次就覆盖全部入口，新入口也绕不过去。
 library;
 
+import 'dart:async';
+
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/mining/mining_destination.dart'
@@ -101,14 +103,21 @@ class MiningDestinationChoiceAnkiRepository extends DelegatingAnkiRepository {
   /// 本层实例的寿命内探到过本机 Anki：之后不再探（这条链会在去向 / 偏好变化时整条重建）。
   bool _localAnkiSeen = false;
 
-  @override
-  Future<MineOutcome> mineEntry({
-    required String rawPayloadJson,
-    required AnkiMiningContext context,
-  }) async {
-    if (await _localAnkiPresent()) {
-      return inner.mineEntry(rawPayloadJson: rawPayloadJson, context: context);
-    }
+  // 一次请求的选择。null 也是明确的答案（待定去向），不能到落卡时再问一次。
+  final Object _choiceKey = Object();
+
+  Future<T> withMiningDestination<T>(
+    Future<T> Function(BaseAnkiRepository? target) run,
+  ) async {
+    final BaseAnkiRepository? target = await _chooseDestination();
+    return runZoned(
+      () => run(target),
+      zoneValues: <Object, Object>{_choiceKey: (target: target)},
+    );
+  }
+
+  Future<BaseAnkiRepository?> _chooseDestination() async {
+    if (await _localAnkiPresent()) return inner;
     switch (await _deps.choose()) {
       case MiningDestinationChoiceOutcome.chosen:
         final BaseAnkiRepository next = _deps.current();
@@ -119,20 +128,35 @@ class MiningDestinationChoiceAnkiRepository extends DelegatingAnkiRepository {
             'mining chain still asks for a destination after one was chosen',
           );
         }
-        return next.mineEntry(rawPayloadJson: rawPayloadJson, context: context);
+        return next;
       case MiningDestinationChoiceOutcome.dismissed:
       case MiningDestinationChoiceOutcome.cannotAsk:
-        return _hold(
-          rawPayloadJson: rawPayloadJson,
-          context: context,
-          unsaved: const MineOutcome(
-            MineResult.error,
-            errorCode: AnkiErrorCode.miningDestinationUnchosen,
-            errorDetail: 'Where cards from this device go has not been chosen.',
-          ),
-          notice: _deps.heldNotice?.call(),
-        );
+        return null;
     }
+  }
+
+  @override
+  Future<MineOutcome> mineEntry({
+    required String rawPayloadJson,
+    required AnkiMiningContext context,
+  }) async {
+    final decision = Zone.current[_choiceKey] as ({BaseAnkiRepository? target})?;
+    final BaseAnkiRepository? target = decision == null
+        ? await _chooseDestination()
+        : decision.target;
+    if (target != null) {
+      return target.mineEntry(rawPayloadJson: rawPayloadJson, context: context);
+    }
+    return _hold(
+      rawPayloadJson: rawPayloadJson,
+      context: context,
+      unsaved: const MineOutcome(
+        MineResult.error,
+        errorCode: AnkiErrorCode.miningDestinationUnchosen,
+        errorDetail: 'Where cards from this device go has not been chosen.',
+      ),
+      notice: _deps.heldNotice?.call(),
+    );
   }
 
   Future<bool> _localAnkiPresent() async {

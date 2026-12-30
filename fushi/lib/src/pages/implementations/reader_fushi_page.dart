@@ -165,6 +165,7 @@ import 'package:fushi/src/media/video/video_exit_flush.dart';
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/mining/mining_playback_volume_gain.dart';
+import 'package:fushi/src/mining/popup_mine_task.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_delivery.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
@@ -4956,21 +4957,14 @@ $liveConfigJs
   }
 
   @override
-  Future<MinePopupResult> onMineFromPopup(Map<String, String> fields) {
-    // TODO-644 / BUG-357：经制卡串行队列执行，杜绝快速连制两张卡时两次 prepare→mine
-    // 在 extractAudioSegment 的 await 处交错。第二张排队等第一张完成（不丢弃请求）。
-    return _mining.enqueueMining(() => _onMineFromPopupInner(fields));
-  }
+  Future<MinePopupResult> onMineFromPopup(Map<String, String> fields) =>
+      _enqueuePopupMine(fields);
 
   @override
   Future<MinePopupResult> onUpdateFromPopup(
     AnkiNoteHandle note,
     Map<String, String> fields,
-  ) {
-    // TODO-644 / BUG-357：覆盖同样经制卡串行队列，与制卡共用同一条队列尾（两者都读
-    // 同一组共享成员），避免「连制 + 覆盖」交错。
-    return _mining.enqueueMining(() => _onUpdateFromPopupInner(note, fields));
-  }
+  ) => _enqueuePopupMine(fields, overwriteNote: note);
 
   /// 本页键盘焦点的单一所有者：所有「把焦点收回正文 [_focusNode]」的回收都走它，
   /// 判据集中在 [_canOwnReaderFocus]。
