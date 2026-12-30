@@ -18,6 +18,7 @@ const Set<String> _builtins = <String>{
   'lookup',
   'quit',
   'mcp',
+  'guide',
 };
 
 Directory _repoRoot() {

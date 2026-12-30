@@ -53,7 +53,17 @@ fushi_cli models status irodori --json
 fushi_cli models start irodori
 ```
 
-声音包只能由用户在 app 里用「添加声音包」加入，加好后会出现在 `tts-studio voices` 里。
+想要某个角色的声音，可以用现成的录音做一个声音包（只在桌面版，合成要先下载本机的 Irodori v4 Large 模型：`fushi_cli models download irodori --model large`）：
+
+```bash
+fushi_cli voice-pack add "角色名" --group "平常=D:/voice/1.wav" --group "平常=D:/voice/2.wav" --json
+fushi_cli voice-pack ls --json
+```
+
+- 参考音频用几段干净的短句，合计约 30 秒。不同语气可以分成几组，每组是一个可选的声音。录音来源由用户决定，不要自己去网上找真人或角色的声音。
+- 有训练好的 LoRA 时加 `--adapter <目录>`，目录里要有 `adapter_model.safetensors`。
+- Fushi 只记路径、不复制文件，添加后不要移动或改名。`missingFiles` 不是空的就是文件找不到了。
+- 返回的 `voices` 就是声音 id，也会出现在 `tts-studio voices` 里。改用 `voice-pack edit`，移除用 `voice-pack rm`（只移出清单，不删音频）。经 MCP 或 `op call` 做的这些改动可以撤销。
 
 **3. 要不要分角色配音**
 
@@ -183,6 +193,7 @@ fushi_cli audiobook-package import "D:\export\novel.fushi-audiobook"
 |---|---|
 | `tts-studio voices` / `book` / `status` / `unvoiced` | `tts.studio.voices` / `tts.studio.book` / `tts.studio.status` / `tts.studio.unvoiced` |
 | `tts-studio render` / `retry` / `cancel` | `tts.studio.render` / `tts.studio.retry` / `tts.studio.cancel` |
+| `voice-pack ls` / `add` / `edit` / `rm` | `tts.voice-pack.list` / `tts.voice-pack.add` / `tts.voice-pack.update` / `tts.voice-pack.delete` |
 | `audiobook transcribe` / `job` / `retry` | `library.audiobook.transcribe` / `library.audiobook.job` / `library.audiobook.job-retry` |
 | `audiobook attach` / `rematch` / `task` | `library.audiobook.attach` / `library.audiobook.rematch` / `library.audiobook.task` |
 | `audiobook-package export` / `show` / `import` | `audiobook.package.export` / `audiobook.package.plan` / `audiobook.package.import` |

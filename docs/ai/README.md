@@ -20,6 +20,8 @@ Fushi 桌面版（Windows / macOS / Linux）要在运行。两种方式操作的
 
 流程里写的都是命令行。用 MCP 时查每页末尾的对照表：工具名是操作 id 把 `.` 换成 `__`，例如 `tts.manga.render` → `tts__manga__render`。
 
+这些说明也内置在 Fushi 里：命令行 `fushi_cli guide [主题]`，MCP 工具 `guide`。
+
 开工前先确认能连上：
 
 ```bash
@@ -112,3 +114,5 @@ fushi_cli op call library.ocr.status
 ## 维护
 
 本目录 `bash` 代码块里的命令由 `packages/fushi_cli/test/ai_docs_commands_test.dart` 按真实命令表逐条检查。命令改名或删选项时测试会红，同一个 PR 里把文档改掉。新增流程就在本目录加一个文件，并在开头的表里登记。
+
+改完在仓库根运行 `dart packages/fushi_cli/tool/gen_ai_guide.dart`，更新内置的那份。
