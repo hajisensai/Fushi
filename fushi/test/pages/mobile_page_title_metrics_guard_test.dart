@@ -13,7 +13,10 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
+import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
+    show FushiMastheadSwitchHeadline, fushiMastheadPeersStyle;
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart';
+import 'package:fushi/src/utils/components/fushi_tier_tabs.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -40,6 +43,10 @@ import '../helpers/memory_prefs.dart';
 /// 字号量。查词页**不在统一范围内**：手机上按用户 2026-10-18 / 11-12 的拍板不画
 /// 页头（底栏已标明「查词」），11-20 #18 复核时用户再次确认「查词页不加手机大
 /// 标题，保持现状」；这里断言它没有大标题行，而不是放过不量。
+///
+/// 「浏览」是例外的一页（docs/specs/2026-12-25-browse-redesign.md，用户 2026-12-25 定稿）：
+/// 大标题是并列的几个内容域，手机上第一行让给页签分段，大标题换到第二行、字号取并列标题
+/// 字阶（[fushiMastheadPeersStyle]）。它按自己的规格量，不与其它页比基线。
 ///
 /// 中文界面：测试默认字体 Ahem 的 CJK 度量接近真实字体、西文宽度失真，「放得下、
 /// 不缩字号」只有中文可信。
@@ -196,6 +203,7 @@ class _TitleRow {
     required this.drawnFontSize,
     required this.baselineY,
     required this.primary,
+    required this.peers,
   });
 
   final String text;
@@ -203,10 +211,31 @@ class _TitleRow {
   final double baselineY;
   final Rect? primary;
 
+  /// 并列标题（「浏览」）的规格与版面；其余页 null。
+  final _PeersRow? peers;
+
   @override
   String toString() =>
       '"$text" font=${drawnFontSize.toStringAsFixed(2)} '
       'baseline=${baselineY.toStringAsFixed(2)} primary=$primary';
+}
+
+/// 并列标题那一排的量值。
+class _PeersRow {
+  const _PeersRow({
+    required this.specFontSize,
+    required this.titles,
+    required this.tier,
+  });
+
+  /// 并列标题字阶的字号（[fushiMastheadPeersStyle]）。
+  final double specFontSize;
+
+  /// 各内容域标题画出来的框并在一起。
+  final Rect titles;
+
+  /// 第一行的页签分段。
+  final Rect tier;
 }
 
 /// 当前可见 tab 的大字行（onstage 的 `floating-chrome-row`，取最靠上的一行）。
@@ -237,6 +266,7 @@ _TitleRow _measure(WidgetTester tester, Finder row, HomeTab tab) {
       )
       .evaluate();
   RenderParagraph? best;
+  Element? bestElement;
   double bestFont = -1;
   for (final Element e in candidates) {
     final RenderParagraph p = e.renderObject! as RenderParagraph;
@@ -248,6 +278,7 @@ _TitleRow _measure(WidgetTester tester, Finder row, HomeTab tab) {
     if (font > bestFont) {
       bestFont = font;
       best = p;
+      bestElement = e;
     }
   }
   expect(best, isNotNull, reason: '$tab：大字行里找不到主标题');
@@ -276,7 +307,31 @@ _TitleRow _measure(WidgetTester tester, Finder row, HomeTab tab) {
           w.key == const ValueKey<String>('fushi-masthead-primary'),
     ),
   );
+  _PeersRow? peers;
+  final BuildContext titleContext = bestElement!;
+  if (FushiMastheadSwitchHeadline.peersOf(titleContext)) {
+    final Finder tier = find.descendant(
+      of: row,
+      matching: find.byWidgetPredicate((Widget w) => w is FushiTierTabs),
+    );
+    Rect? titles;
+    for (final Element e in candidates) {
+      if (!FushiMastheadSwitchHeadline.peersOf(e)) continue;
+      final RenderBox box = e.renderObject! as RenderBox;
+      final Rect r = MatrixUtils.transformRect(
+        box.getTransformTo(null),
+        Offset.zero & box.size,
+      );
+      titles = titles?.expandToInclude(r) ?? r;
+    }
+    peers = _PeersRow(
+      specFontSize: fushiMastheadPeersStyle(titleContext).fontSize!,
+      titles: titles!,
+      tier: tester.getRect(tier),
+    );
+  }
   return _TitleRow(
+    peers: peers,
     text: title.text.toPlainText(),
     drawnFontSize: bestFont * scale,
     baselineY: title.localToGlobal(Offset(0, baseline)).dy,
@@ -293,13 +348,34 @@ Future<void> _expectLongLocaleRow(
   const FushiPageTitleMetrics m = FushiPageTitleMetrics.phone;
   final Finder row = _visibleMastheadRow(tester)!;
   final _TitleRow measured = _measure(tester, row, tab);
-  expect(
-    measured.drawnFontSize,
-    greaterThanOrEqualTo(
-      m.titleFontSize * FushiPageTitleMetrics.minTitleScale - 0.01,
-    ),
-    reason: '$tag：主标题缩过了规格的 85%：$measured',
-  );
+  if (measured.peers case final _PeersRow peers) {
+    // 并列标题独占第二行：整排等比缩小，不藏、不折行；只许缩到刚好放得下为止。
+    expect(
+      measured.drawnFontSize,
+      lessThanOrEqualTo(peers.specFontSize + 0.01),
+      reason: '$tag：$measured',
+    );
+    if (measured.drawnFontSize < peers.specFontSize - 0.01) {
+      expect(
+        peers.titles.width,
+        moreOrLessEquals(tester.getRect(row).width, epsilon: 2),
+        reason: '$tag：没占满整行就缩了字号：$measured ${peers.titles}',
+      );
+    }
+    expect(
+      peers.titles.top,
+      greaterThanOrEqualTo(peers.tier.bottom - 8),
+      reason: '$tag：大标题与页签分段挤在一行',
+    );
+  } else {
+    expect(
+      measured.drawnFontSize,
+      greaterThanOrEqualTo(
+        m.titleFontSize * FushiPageTitleMetrics.minTitleScale - 0.01,
+      ),
+      reason: '$tag：主标题缩过了规格的 85%：$measured',
+    );
+  }
   final Rect? primary = measured.primary;
   if (primary != null) {
     expect(
@@ -424,6 +500,28 @@ void main() {
         .whereType<Rect>()
         .first;
     const FushiPageTitleMetrics m = FushiPageTitleMetrics.phone;
+    expect(
+      <HomeTab>[
+        for (final MapEntry<HomeTab, _TitleRow> e in rows.entries)
+          if (e.value.peers != null) e.key,
+      ],
+      <HomeTab>[HomeTab.browse],
+      reason: '并列标题只有「浏览」用，其余页一律按统一规格',
+    );
+    final _TitleRow browse = rows.remove(HomeTab.browse)!;
+    final _PeersRow peers = browse.peers!;
+    expect(peers.specFontSize, 26);
+    expect(
+      browse.drawnFontSize,
+      moreOrLessEquals(peers.specFontSize, epsilon: 0.01),
+      reason: '中文下几个内容域放得下，不该缩\n$table',
+    );
+    expect(
+      peers.tier.center.dy,
+      moreOrLessEquals(refPrimary.center.dy, epsilon: 12),
+      reason: '页签分段在第一行，与其它页的主按钮同一行',
+    );
+    expect(peers.titles.top, greaterThanOrEqualTo(peers.tier.bottom - 8));
     for (final MapEntry<HomeTab, _TitleRow> e in rows.entries) {
       expect(
         e.value.drawnFontSize,
