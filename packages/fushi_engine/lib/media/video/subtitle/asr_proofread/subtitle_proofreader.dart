@@ -147,6 +147,17 @@ class SubtitleProofreadResult {
   final SubtitleAiUsageTally usage;
 }
 
+/// 一行改写 [reply] 能不能用：写坏占位标记的（漏掉、多出、串到别的句）弃用、返回 null，
+/// 这一句保留原稿；能用的统一成全角标点后返回（占位标记原样留着，由调用方回填）。
+/// [source] 是发出去的那份原文（带占位标记）。S3、S4 与外部 AI 的写回共用。
+String? acceptedSubtitleText(
+  String source,
+  String reply,
+  SettingMap settings,
+) => settings.keepsMarkers(source, reply)
+    ? fullWidthSubtitlePunctuation(reply)
+    : null;
+
 /// S3 校对器。无状态，可跨集复用。
 class SubtitleProofreader {
   SubtitleProofreader({
@@ -249,8 +260,8 @@ class SubtitleProofreader {
       String text = c.text;
       for (final Map<String, Object?>? fix in fixes) {
         final Object? v = fix?['$i'];
-        // 写坏占位标记的改写（漏掉、多出、串到别的句）弃用，这一句保留原稿。
-        if (v is String && settings.keepsMarkers(c.text, v)) text = v;
+        if (v is String)
+          text = acceptedSubtitleText(c.text, v, settings) ?? text;
       }
       text = fullWidthSubtitlePunctuation(text);
       if (text != c.text) changed++;
@@ -337,17 +348,14 @@ class SubtitleProofreader {
       ),
       absorb: (List<String> lines) {
         final int from = next;
-        int added = 0;
-        for (final String line in lines) {
-          final (String, String)? record = splitAiLineRecord(line);
-          final int? id = record == null ? null : int.tryParse(record.$1);
-          if (id == null || id < from || id >= hi) continue;
-          if (got.containsKey('$id')) continue;
-          got['$id'] = record!.$2;
-          added++;
-          if (id >= next) next = id + 1;
-        }
-        return added;
+        return collectAiLineRecords(
+          lines,
+          into: got,
+          accepts: (int id) => id >= from && id < hi,
+          onAdded: (int id) {
+            if (id >= next) next = id + 1;
+          },
+        );
       },
       done: (AiLineReply reply) => reply.complete || next >= hi,
       failureDetail: () =>

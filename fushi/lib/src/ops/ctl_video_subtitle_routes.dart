@@ -2,8 +2,11 @@ import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_agent_route.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_builder.dart'
+    show SubtitleGlossaryReview;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
@@ -312,15 +315,60 @@ class CtlVideoSubtitleHandlers {
     if (glossary?.userEditedAt != null) 'userEditedAt': glossary!.userEditedAt,
   };
 
+  /// 本机校验结论（与内置 S0 同一份判据）。只报告、不拦：表是用户的，写成什么样由用户定。
+  static Map<String, Object?> _glossaryChecksJson(
+    SubtitleGlossaryReview review,
+    SettingMap settings,
+  ) => <String, Object?>{
+    'conflicts': review.conflicts.map(settings.mask).toList(),
+    'heardNames': review.heardNames.map(settings.mask).toList(),
+    'missingNames': review.missingNames.map(settings.mask).toList(),
+    if (review.identityPassed != null) 'identityPassed': review.identityPassed,
+  };
+
   /// `video subtitle-glossary <bookUid|--collection id>`：读作品专名表。
   Future<Object?> glossary(CtlCall call) async {
     final AppVideoSubtitleTarget target = await _target(call);
     final VideoSubtitleLanguage language = _language(call);
-    return _glossaryJson(
-      target,
-      await service().loadGlossary(target.work, language: language),
-      language,
+    final SettingMap settings = await SettingMap.load();
+    final AppVideoSubtitleService svc = service();
+    final SubtitleGlossary? stored = await svc.loadGlossary(
+      target.work,
+      language: language,
     );
+    final SubtitleGlossaryReview review = await svc.reviewGlossary(
+      target,
+      stored?.entries ?? const <SubtitleGlossaryEntry>[],
+      language: language,
+    );
+    return <String, Object?>{
+      ..._glossaryJson(target, stored, language),
+      // 外部 AI 自己建表要的资料：与内置 S0 发给提供商的同源（联网百科页除外）。
+      // 换词表的占位标记同样先盖上，写回时还原（[_restoreMarkers]）。
+      'sources': settings.mask(review.sources),
+      'identitySample': review.identitySample.map(settings.mask).toList(),
+      if (review.frequentKatakana.isNotEmpty)
+        'frequentKatakana': review.frequentKatakana.map(settings.mask).toList(),
+      'checks': _glossaryChecksJson(review, settings),
+    };
+  }
+
+  /// 外部 AI 照读取结果填的占位标记换回原词（与内置 S0 收回复时同一口径：表里存原词）。
+  static Object? _restoreMarkers(SettingMap settings, Object? value) {
+    Object? visit(Object? v) => switch (v) {
+      final String text => settings.restore(text, original: true),
+      final List<Object?> list => list.map(visit).toList(),
+      final Map<Object?, Object?> map => <String, Object?>{
+        for (final MapEntry<Object?, Object?> e in map.entries)
+          '${e.key}': visit(e.value),
+      },
+      _ => v,
+    };
+    try {
+      return visit(value);
+    } on FormatException catch (e) {
+      throw CtlFailure.badRequest('entries 里的占位标记不对：${e.message}');
+    }
   }
 
   /// `video subtitle-glossary … --set <json>`：整表替换（改过 / 新增的条目标
@@ -332,13 +380,14 @@ class CtlVideoSubtitleHandlers {
     if (raw is! List) {
       throw const CtlFailure.badRequest('entries 必须是条目数组');
     }
+    final SettingMap settings = await SettingMap.load();
     final List<SubtitleGlossaryEntry> entries = <SubtitleGlossaryEntry>[];
     for (final Object? item in raw) {
       if (item is! Map) {
         throw const CtlFailure.badRequest('entries 的每一项必须是对象');
       }
       final SubtitleGlossaryEntry entry = SubtitleGlossaryEntry.fromJson(
-        item.cast<String, Object?>(),
+        _restoreMarkers(settings, item)! as Map<String, Object?>,
       );
       if (entry.ja.isEmpty) {
         throw const CtlFailure.badRequest('条目缺正式写法 ja');
@@ -369,6 +418,12 @@ class CtlVideoSubtitleHandlers {
               '等它进入校对阶段后再保存（video job <id> 看进度）',
             );
     }
-    return _glossaryJson(target, saved, language);
+    return <String, Object?>{
+      ..._glossaryJson(target, saved, language),
+      'checks': _glossaryChecksJson(
+        await svc.reviewGlossary(target, saved.entries, language: language),
+        settings,
+      ),
+    };
   }
 }

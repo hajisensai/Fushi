@@ -1,0 +1,125 @@
+/// 视频字幕管线任务目录的产物名与 `state.json`：管线本体与外部 AI 的写回
+/// （`subtitle_transcript_edit.dart`）共用同一份归属记录。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
+import 'package:path/path.dart' as p;
+
+/// 各阶段产物的文件名。
+abstract final class VideoSubtitleJobFiles {
+  static String drafts(String recognizerId) => 'drafts.$recognizerId.json';
+  static const String proofreadDir = 'proofread';
+  static const String consistency = 'consistency.json';
+  static const String finalCues = 'final.json';
+  static const String state = 'state.json';
+
+  /// 证据轨缓存（按来源身份 + 识别器作废）。
+  static const String evidence = 'evidence.json';
+
+  /// 上一次 AI 校对实际用的那份证据。与 [evidence] 分开存：后者每次运行按来源重收，关 AI
+  /// 跑一遍也会换掉它，「只重跑写法统一」要认的却是付过费的校对当时那份。
+  static const String proofreadEvidence = 'evidence.proofread.json';
+
+  /// 歌词补齐的逐段结果。
+  static const String lyrics = 'lyrics.json';
+
+  /// 整个 [VideoSubtitlePipeline.jobsRoot] 共用的歌曲判定缓存（按任务 id）。
+  static const String clipKinds = 'clip_kinds.json';
+}
+
+/// 管线写字幕时在 `state.json` 里记下的作者标记。
+const String kVideoSubtitlePipelineWriter = 'fushi-video-subtitle-pipeline';
+
+/// `state.json`：视频路径、识别器、时长，以及本管线写过哪些字幕（路径 → 内容 sha1，
+/// 用来认「这个已存在的字幕是不是我写的」）。
+class VideoSubtitleJobState {
+  VideoSubtitleJobState();
+
+  factory VideoSubtitleJobState.load(Directory dir) {
+    final File f = File(p.join(dir.path, VideoSubtitleJobFiles.state));
+    final VideoSubtitleJobState s = VideoSubtitleJobState();
+    if (!f.existsSync()) return s;
+    try {
+      final Object? decoded = jsonDecode(f.readAsStringSync());
+      if (decoded is! Map) return s;
+      s
+        ..videoPath = decoded['videoPath'] as String?
+        ..recognizerId = decoded['recognizer'] as String?
+        ..durationMs = (decoded['durationMs'] as num?)?.round()
+        ..evidenceFingerprint = decoded['evidence'] as String?
+        ..audioStream = (decoded['audioStream'] as num?)?.round()
+        ..frames = decoded['frames'] as bool?
+        ..settingKey = decoded['settingKey'] as String? ?? ''
+        ..otherSubtitles = decoded['otherSubtitles'] as bool?
+        ..useGlossary = decoded['glossary'] as bool?;
+      final Object? exports = decoded['exports'];
+      if (exports is Map) {
+        exports.forEach((Object? k, Object? v) {
+          if (k is String && v is String) s.exports[k] = v;
+        });
+      }
+    } on FormatException {
+      return VideoSubtitleJobState();
+    }
+    return s;
+  }
+
+  String? videoPath;
+  String? recognizerId;
+  int? durationMs;
+
+  /// 识别稿用的音轨（全局流序号）；null = 按识别语言挑的那条（改版前的任务同此）。
+  int? audioStream;
+
+  /// 上一次 S3 用的证据指纹（[subtitleEvidenceFingerprint]；空 = 无证据）。
+  String? evidenceFingerprint;
+
+  /// 上一次 S3 有没有带画面参考（null = 改版前的任务 / 没开过 AI，按没带认）。
+  bool? frames;
+  String settingKey = '';
+
+  /// 上一次 S3 有没有对照其它语言字幕（null = 加开关之前的任务，那时恒用）。只供「只重跑
+  /// 写法统一」逐集沿用；校对缓存作不作废由 [evidenceFingerprint] 判。
+  bool? otherSubtitles;
+
+  /// 上一次 S3 有没有用专名表（null = 加开关之前的任务，那时恒用）。
+  bool? useGlossary;
+  final Map<String, String> exports = <String, String>{};
+
+  /// [path] 现在的内容是不是本管线上次写进去的那份（字幕归属的唯一判据：对不上 = 用户
+  /// 改过或换成了别的文件，管线与外部 AI 的写回都不碰它）。
+  bool wrote(String path) {
+    final String? recorded = exports[path];
+    final File f = File(path);
+    if (recorded == null || !f.existsSync()) return false;
+    return sha1.convert(f.readAsBytesSync()).toString() == recorded;
+  }
+
+  /// 写一份字幕并记下它的归属（内容哈希），随后立刻落盘记录。
+  Future<void> export(Directory dir, String path, String content) async {
+    await writeSubtitleJobFileAtomic(File(path), content);
+    exports[path] = sha1.convert(utf8.encode(content)).toString();
+    await save(dir);
+  }
+
+  Future<void> save(Directory dir) => writeSubtitleJobFileAtomic(
+    File(p.join(dir.path, VideoSubtitleJobFiles.state)),
+    const JsonEncoder.withIndent(' ').convert(<String, Object?>{
+      'writer': kVideoSubtitlePipelineWriter,
+      'videoPath': videoPath,
+      'recognizer': recognizerId,
+      'durationMs': durationMs,
+      if (audioStream != null) 'audioStream': audioStream,
+      if (evidenceFingerprint != null) 'evidence': evidenceFingerprint,
+      if (frames != null) 'frames': frames,
+      if (settingKey.isNotEmpty) 'settingKey': settingKey,
+      if (otherSubtitles != null) 'otherSubtitles': otherSubtitles,
+      if (useGlossary != null) 'glossary': useGlossary,
+      'exports': exports,
+    }),
+  );
+}

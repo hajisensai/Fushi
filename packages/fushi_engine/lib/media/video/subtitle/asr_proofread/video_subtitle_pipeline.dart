@@ -25,10 +25,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/asr/asr_job_tree.dart';
-import 'package:fushi_asr_core/asr_core.dart' show AsrCueTokenTiming;
 import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
-import 'package:fushi_asr_subtitles/asr_subtitles.dart'
-    show SubtitleCue, SubtitleFormat, renderSubtitles, subtitleCueCharTimes;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath;
 import 'package:fushi_engine/media/video/video_member_file.dart';
@@ -50,10 +47,15 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossar
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_proofreader.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_job_state.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_render.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
+
+export 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_job_state.dart'
+    show VideoSubtitleJobFiles, kVideoSubtitlePipelineWriter;
 
 /// 管线阶段（进度回调与断点重置用）。
 enum VideoSubtitleStage {
@@ -327,7 +329,7 @@ bool isDefaultVideoSubtitlePipelineOutput({
       p.equals(path, p.setExtension(asrSrt, '.ass'))) {
     return true;
   }
-  return _JobState.load(
+  return VideoSubtitleJobState.load(
     Directory(p.join(jobsRoot.path, videoSubtitleJobId(mediaPath))),
   ).wrote(path);
 }
@@ -355,28 +357,6 @@ Directory videoSubtitleRecognizeDir(Directory jobDir, int? audioStream) =>
     : Directory(
         p.join(jobDir.path, '${p.basename(jobDir.path)}.s$audioStream'),
       );
-
-/// 各阶段产物的文件名。
-abstract final class VideoSubtitleJobFiles {
-  static String drafts(String recognizerId) => 'drafts.$recognizerId.json';
-  static const String proofreadDir = 'proofread';
-  static const String consistency = 'consistency.json';
-  static const String finalCues = 'final.json';
-  static const String state = 'state.json';
-
-  /// 证据轨缓存（按来源身份 + 识别器作废）。
-  static const String evidence = 'evidence.json';
-
-  /// 上一次 AI 校对实际用的那份证据。与 [evidence] 分开存：后者每次运行按来源重收，关 AI
-  /// 跑一遍也会换掉它，「只重跑写法统一」要认的却是付过费的校对当时那份。
-  static const String proofreadEvidence = 'evidence.proofread.json';
-
-  /// 歌词补齐的逐段结果。
-  static const String lyrics = 'lyrics.json';
-
-  /// 整个 [VideoSubtitlePipeline.jobsRoot] 共用的歌曲判定缓存（按任务 id）。
-  static const String clipKinds = 'clip_kinds.json';
-}
 
 /// 让某一集从 [stage] 起重跑：删掉该阶段及之后的产物（例如用户改了专名表后只重跑
 /// S4：`resetVideoSubtitleJobFrom(dir, VideoSubtitleStage.consistency)`）。
@@ -410,9 +390,6 @@ Future<void> resetVideoSubtitleJobFrom(
     await rm(VideoSubtitleJobFiles.finalCues);
   }
 }
-
-/// 管线写字幕时在 `state.json` 里记下的作者标记。
-const String kVideoSubtitlePipelineWriter = 'fushi-video-subtitle-pipeline';
 
 /// 证据收集规则的版本，进 `evidence.json` 的缓存键：收集规则改了（例如 v2 起时间轴没
 /// 对上的外挂轨不再收），旧缓存要作废重收。
@@ -527,11 +504,15 @@ class VideoSubtitlePipeline {
 
   /// [path] 是不是本管线的产物（不能当证据 / 样式参考读回来，否则上次的识别错误会被
   /// 当成人工字幕自我强化）：
-  /// * 内容仍是本管线上次写进去的那份（[_JobState.wrote]，哈希对得上）——路径曾是导出、
+  /// * 内容仍是本管线上次写进去的那份（[VideoSubtitleJobState.wrote]，哈希对得上）——路径曾是导出、
   ///   但已被用户改过 / 换成别的字幕的，是别人的文件，照常用；
   /// * `.asr` 退路名（[asrSubtitlePathFor] / [asrStyledSubtitlePathFor]）只有本管线会写，
   ///   任务目录被清掉、换了 jobsRoot 也一律认作产物。
-  bool _isOwnOutput(String videoPath, _JobState state, String path) =>
+  bool _isOwnOutput(
+    String videoPath,
+    VideoSubtitleJobState state,
+    String path,
+  ) =>
       state.wrote(path) ||
       p.equals(path, asrSubtitlePathFor(videoPath)) ||
       p.equals(path, asrStyledSubtitlePathFor(videoPath));
@@ -638,7 +619,7 @@ class VideoSubtitlePipeline {
       }
       final Directory dir = jobDirFor(video);
       await dir.create(recursive: true);
-      final _JobState state = _JobState.load(dir);
+      final VideoSubtitleJobState state = VideoSubtitleJobState.load(dir);
       // 校对 / 写法统一 / final 都是从某个识别器的稿派生的，缓存文件名里却没有识别
       // 器：换了识别器（滑窗 → MOSS）而不作废它们，批缓存会按批起点把旧稿的修正
       // 套到新稿的同号行上。识别稿本身按识别器分文件，留着。
@@ -1123,11 +1104,7 @@ class VideoSubtitlePipeline {
   /// 导出规则（同 `export_final.py`）：不足 3 行或 ≥60% 是 `♪` 不导出；目标已存在
   /// 且不是本管线写的就改写 `.asr.srt`；那个也存在且不是本管线写的就跳过。
   Future<VideoSubtitleEpisodeResult> _export(_Episode e) async {
-    final List<SubtitleDraftCue> cues = List<SubtitleDraftCue>.of(e.finalCues!)
-      ..sort(
-        (SubtitleDraftCue a, SubtitleDraftCue b) =>
-            a.startMs.compareTo(b.startMs),
-      );
+    final List<SubtitleDraftCue> cues = videoSubtitleExportOrder(e.finalCues!);
     // 换成了查到的正确歌词的行不算「只有 ♪ 的片段」：那是要导出的歌词字幕。
     final int lyrics = cues
         .where(
@@ -1143,18 +1120,7 @@ class VideoSubtitlePipeline {
         cueCount: cues.length,
       );
     }
-    final String srt = renderSubtitles(<SubtitleCue>[
-      for (int i = 0; i < cues.length; i++)
-        SubtitleCue(
-          index: i + 1,
-          startMs: cues[i].startMs,
-          // 同基准：每条至少显示 0.3 s。
-          endMs: cues[i].endMs < cues[i].startMs + 300
-              ? cues[i].startMs + 300
-              : cues[i].endMs,
-          text: cues[i].text,
-        ),
-    ], SubtitleFormat.srt);
+    final String srt = renderVideoSubtitleSrt(cues);
     final String target = subtitlePathFor(e.video);
     final String fallback = asrSubtitlePathFor(e.video);
     final String? path = !File(target).existsSync() || e.state.wrote(target)
@@ -1172,12 +1138,9 @@ class VideoSubtitlePipeline {
         cueCount: cues.length,
       );
     }
-    final List<int> bytes = utf8.encode(srt);
-    await writeSubtitleJobFileAtomic(File(path), srt);
-    e.state.exports[path] = sha1.convert(bytes).toString();
     // SRT 的归属记录先落盘：后面的 ASS 是可选阶段，它出任何问题都不能让
     // 「这份 SRT 是本管线写的」这条记录丢掉（丢了下次会把它当成别人的文件）。
-    await e.state.save(e.dir);
+    await e.state.export(e.dir, path, srt);
 
     ({String path, String label})? styled;
     String? styledError;
@@ -1233,7 +1196,7 @@ class VideoSubtitlePipeline {
     required String video,
     required Directory dir,
     required List<SubtitleDraftCue> drafts,
-    required _JobState state,
+    required VideoSubtitleJobState state,
     required bool reuseCollected,
     required SubtitleCancelToken cancel,
     void Function(int done, int total)? onBurnedInProgress,
@@ -1328,7 +1291,7 @@ class VideoSubtitlePipeline {
 
   /// 删掉本管线以前写过、这一轮不再导出的 ASS（[keep] 是本轮导出的那份，没出为
   /// null）：参考没了 / ASS 阶段失败时旧 `.ass` 和新 SRT 内容对不上，留着播放器
-  /// 会继续加载过期字幕。只删内容仍是本管线所写的（[_JobState.wrote]）；用户改过
+  /// 会继续加载过期字幕。只删内容仍是本管线所写的（[VideoSubtitleJobState.wrote]）；用户改过
   /// 的不动。文件已不在的只清记录。返回删掉的路径。
   Future<List<String>> _removeStaleStyled(
     _Episode e, {
@@ -1378,37 +1341,12 @@ class VideoSubtitlePipeline {
         ? fallback
         : null;
     if (path == null) return null;
-    final String ass = renderAssWithReferenceStyle(
-      cues: <AssStyledCue>[
-        for (final SubtitleDraftCue c in cues)
-          AssStyledCue(
-            startMs: c.startMs,
-            endMs: c.endMs < c.startMs + 300 ? c.startMs + 300 : c.endMs,
-            text: c.text,
-            // 逐字时间按 cue 的**原始**时长算（token 偏移相对原起点）；上面的
-            // 300 ms 下限只拉长显示，扫光唱完后停在全亮。
-            charTimes: _cueCharTimes(c),
-            lyricsHint: isSubtitleLyricsCue(c) || _lyricsMark.hasMatch(c.text),
-          ),
-      ],
-      reference: reference,
+    await e.state.export(
+      e.dir,
+      path,
+      renderVideoSubtitleStyledAss(cues, reference),
     );
-    await writeSubtitleJobFileAtomic(File(path), ass);
-    e.state.exports[path] = sha1.convert(utf8.encode(ass)).toString();
     return (path: path, label: reference.label);
-  }
-
-  static final RegExp _lyricsMark = RegExp(r'^[\s　]*[♪♫♬]');
-
-  /// 草稿行的逐字时间（来自日语音频的 ASR 逐 token 时间）；没有 token 时间、或校对
-  /// 后的文字与识别原文对不上（歌词被整段替换等）时为 null。
-  static List<AssCharTime>? _cueCharTimes(SubtitleDraftCue c) {
-    final AsrCueTokenTiming? timing = c.tokenTiming;
-    if (timing == null || c.endMs <= c.startMs) return null;
-    return subtitleCueCharTimes(
-      timing,
-      SubtitleCue(index: 1, startMs: c.startMs, endMs: c.endMs, text: c.text),
-    );
   }
 
   static List<SubtitleDraftCue>? _readCues(File f) {
@@ -1486,7 +1424,7 @@ class _Episode {
 
   /// 识别稿（已经过缺口补齐）。
   final List<SubtitleDraftCue> drafts;
-  final _JobState state;
+  final VideoSubtitleJobState state;
 
   /// 本集证据轨与索引（没有证据时索引为空）。
   final List<SubtitleEvidenceTrack> evidence;
@@ -1515,88 +1453,6 @@ class _Episode {
 
   bool get isShort =>
       (state.durationMs ?? 0) > 0 && state.durationMs! < kSubtitleShortClipMs;
-}
-
-/// `state.json`：视频路径、识别器、时长，以及本管线写过哪些字幕（路径 → 内容 sha1，
-/// 用来认「这个已存在的字幕是不是我写的」）。
-class _JobState {
-  _JobState();
-
-  factory _JobState.load(Directory dir) {
-    final File f = File(p.join(dir.path, VideoSubtitleJobFiles.state));
-    final _JobState s = _JobState();
-    if (!f.existsSync()) return s;
-    try {
-      final Object? decoded = jsonDecode(f.readAsStringSync());
-      if (decoded is! Map) return s;
-      s
-        ..videoPath = decoded['videoPath'] as String?
-        ..recognizerId = decoded['recognizer'] as String?
-        ..durationMs = (decoded['durationMs'] as num?)?.round()
-        ..evidenceFingerprint = decoded['evidence'] as String?
-        ..audioStream = (decoded['audioStream'] as num?)?.round()
-        ..frames = decoded['frames'] as bool?
-        ..settingKey = decoded['settingKey'] as String? ?? ''
-        ..otherSubtitles = decoded['otherSubtitles'] as bool?
-        ..useGlossary = decoded['glossary'] as bool?;
-      final Object? exports = decoded['exports'];
-      if (exports is Map) {
-        exports.forEach((Object? k, Object? v) {
-          if (k is String && v is String) s.exports[k] = v;
-        });
-      }
-    } on FormatException {
-      return _JobState();
-    }
-    return s;
-  }
-
-  String? videoPath;
-  String? recognizerId;
-  int? durationMs;
-
-  /// 识别稿用的音轨（全局流序号）；null = 按识别语言挑的那条（改版前的任务同此）。
-  int? audioStream;
-
-  /// 上一次 S3 用的证据指纹（[subtitleEvidenceFingerprint]；空 = 无证据）。
-  String? evidenceFingerprint;
-
-  /// 上一次 S3 有没有带画面参考（null = 改版前的任务 / 没开过 AI，按没带认）。
-  bool? frames;
-  String settingKey = '';
-
-  /// 上一次 S3 有没有对照其它语言字幕（null = 加开关之前的任务，那时恒用）。只供「只重跑
-  /// 写法统一」逐集沿用；校对缓存作不作废由 [evidenceFingerprint] 判。
-  bool? otherSubtitles;
-
-  /// 上一次 S3 有没有用专名表（null = 加开关之前的任务，那时恒用）。
-  bool? useGlossary;
-  final Map<String, String> exports = <String, String>{};
-
-  /// [path] 现在的内容是不是本管线上次写进去的那份。
-  bool wrote(String path) {
-    final String? recorded = exports[path];
-    final File f = File(path);
-    if (recorded == null || !f.existsSync()) return false;
-    return sha1.convert(f.readAsBytesSync()).toString() == recorded;
-  }
-
-  Future<void> save(Directory dir) => writeSubtitleJobFileAtomic(
-    File(p.join(dir.path, VideoSubtitleJobFiles.state)),
-    const JsonEncoder.withIndent(' ').convert(<String, Object?>{
-      'writer': kVideoSubtitlePipelineWriter,
-      'videoPath': videoPath,
-      'recognizer': recognizerId,
-      'durationMs': durationMs,
-      if (audioStream != null) 'audioStream': audioStream,
-      if (evidenceFingerprint != null) 'evidence': evidenceFingerprint,
-      if (frames != null) 'frames': frames,
-      if (settingKey.isNotEmpty) 'settingKey': settingKey,
-      if (otherSubtitles != null) 'otherSubtitles': otherSubtitles,
-      if (useGlossary != null) 'glossary': useGlossary,
-      'exports': exports,
-    }),
-  );
 }
 
 // ---------------------------------------------------------------------------

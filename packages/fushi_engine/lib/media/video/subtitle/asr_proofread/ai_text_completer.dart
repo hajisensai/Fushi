@@ -330,6 +330,44 @@ final RegExp _kAiLineRecord = RegExp(
   return (m.group(1)!, m.group(2)!.trimRight());
 }
 
+/// 一条行协议记录没收下的原因。
+enum AiLineRecordProblem {
+  /// 不是记录，或 id 不在这一批可改的行里。
+  unknownId,
+
+  /// 这一行已经收过一条（先到的算数）。
+  duplicateId,
+}
+
+/// 把按行协议写的 [lines] 收进 [into]（id → 改后的文字），返回新收的条数。S3 / S4 的
+/// 每一轮回复与外部 AI 提交的整批改动走同一条规则：只收 [accepts] 的 id，同一行先到的
+/// 算数，没写的行就是不用改。[onRejected] 收没被采用的记录（键是原样写的 id）。
+int collectAiLineRecords(
+  List<String> lines, {
+  required Map<String, Object?> into,
+  required bool Function(int id) accepts,
+  void Function(int id)? onAdded,
+  void Function(String key, AiLineRecordProblem problem)? onRejected,
+}) {
+  int added = 0;
+  for (final String line in lines) {
+    final (String, String)? record = splitAiLineRecord(line);
+    final int? id = record == null ? null : int.tryParse(record.$1);
+    if (id == null || !accepts(id)) {
+      onRejected?.call(record?.$1 ?? line, AiLineRecordProblem.unknownId);
+      continue;
+    }
+    if (into.containsKey('$id')) {
+      onRejected?.call('$id', AiLineRecordProblem.duplicateId);
+      continue;
+    }
+    into['$id'] = record!.$2;
+    added++;
+    onAdded?.call(id);
+  }
+  return added;
+}
+
 /// 各阶段共用的问答循环：问 [body]（每轮重新构造，只含还没答到的部分）→ 按行协议
 /// 解析 → [absorb] 收下新记录（返回新增条数）→ [done] 判定是否结束。
 ///

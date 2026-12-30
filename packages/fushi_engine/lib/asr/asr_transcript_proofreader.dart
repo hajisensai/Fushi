@@ -48,6 +48,10 @@ const String kAsrRawCueTokensFileName = 'transcript.tokens.raw.jsonl';
 const String kAsrProofreadPartialFileName =
     'transcript.proofread.partial.jsonl';
 
+/// 一批校对的行数。回复按批判定、整批采用或整批放弃，外部 AI 的写回按同样的批界
+/// （行号 0–39、40–79……）收。
+const int kAsrProofreadBatchSize = 40;
+
 /// [asrCueWithProofreadText] 做字符级 LCS 的单边长度上限；超过直接线性分配。
 const int kAsrProofreadLcsMaxChars = 2000;
 
@@ -192,17 +196,17 @@ class AsrTranscriptProofreadOutcome {
 }
 
 /// 一批回复的判定。
-sealed class _BatchVerdict {
-  const _BatchVerdict();
+sealed class AsrProofreadBatchVerdict {
+  const AsrProofreadBatchVerdict();
 }
 
-final class _BatchApplied extends _BatchVerdict {
-  const _BatchApplied(this.fix);
+final class AsrProofreadBatchApplied extends AsrProofreadBatchVerdict {
+  const AsrProofreadBatchApplied(this.fix);
   final Map<int, String> fix;
 }
 
-final class _BatchSkipped extends _BatchVerdict {
-  const _BatchSkipped(this.reason);
+final class AsrProofreadBatchSkipped extends AsrProofreadBatchVerdict {
+  const AsrProofreadBatchSkipped(this.reason);
 
   /// 脱敏短码（不含回复原文与 id）。
   final String reason;
@@ -269,7 +273,7 @@ class AsrProofreadPartialStore {
 class AsrTranscriptProofreader {
   AsrTranscriptProofreader({
     required this.completer,
-    this.batchSize = 40,
+    this.batchSize = kAsrProofreadBatchSize,
     this.settings,
     this.contextLines = 2,
     this.concurrency = 4,
@@ -335,7 +339,7 @@ class AsrTranscriptProofreader {
         final int index = next++;
         try {
           throwIfSubtitleCancelled(cancel);
-          final _BatchVerdict verdict = await _batch(
+          final AsrProofreadBatchVerdict verdict = await _batch(
             cues,
             ranges[index],
             map,
@@ -345,10 +349,10 @@ class AsrTranscriptProofreader {
             cancel,
           );
           switch (verdict) {
-            case _BatchApplied(:final Map<int, String> fix):
+            case AsrProofreadBatchApplied(:final Map<int, String> fix):
               fixes[index] = fix;
               applied++;
-            case _BatchSkipped(:final String reason):
+            case AsrProofreadBatchSkipped(:final String reason):
               skipped++;
               log?.call(
                 'ASR proofread: batch ${index + 1}/${ranges.length} '
@@ -391,7 +395,7 @@ class AsrTranscriptProofreader {
     );
   }
 
-  Future<_BatchVerdict> _batch(
+  Future<AsrProofreadBatchVerdict> _batch(
     List<AsrCue> cues,
     (int, int) range,
     SettingMap map,
@@ -402,11 +406,8 @@ class AsrTranscriptProofreader {
   ) async {
     final (int lo, int hi) = range;
     // 空文本行不送校对（也不会被改）；整批都空就不必请求。
-    final List<int> targets = <int>[
-      for (int i = lo; i < hi; i++)
-        if (cues[i].text.trim().isNotEmpty) i,
-    ];
-    if (targets.isEmpty) return const _BatchApplied(<int, String>{});
+    final List<int> targets = asrProofreadTargets(cues, lo, hi);
+    if (targets.isEmpty) return const AsrProofreadBatchApplied(<int, String>{});
     final SubtitleProofreadFrames? frames = this.frames;
     final List<SubtitleReferenceFrame> shots = frames == null
         ? const <SubtitleReferenceFrame>[]
@@ -443,7 +444,9 @@ class AsrTranscriptProofreader {
         : '$prefix\n${map.instruction}';
     final String key = AsrProofreadPartialStore.keyOf(stablePrefix, body);
     final String? earlier = partial?.replyFor(key);
-    if (earlier != null) return _verdictOf(earlier, cues, targets, map);
+    if (earlier != null) {
+      return judgeAsrProofreadReply(earlier, cues, targets, map);
+    }
     final AiChatCompletion reply = await completer.complete(
       body,
       stablePrefix: stablePrefix,
@@ -453,55 +456,71 @@ class AsrTranscriptProofreader {
       ],
     );
     usage.addCall(reply.usage);
-    final _BatchVerdict verdict = _verdictOf(reply.text, cues, targets, map);
-    if (verdict is _BatchApplied) await partial?.add(key, reply.text);
-    return verdict;
-  }
-
-  /// 一批回复的判定与换词回填；刚收到的与上次留下的回复走同一条路。
-  _BatchVerdict _verdictOf(
-    String reply,
-    List<AsrCue> cues,
-    List<int> targets,
-    SettingMap map,
-  ) {
-    final _BatchVerdict verdict = _validateReply(reply, targets);
-    if (verdict is _BatchApplied && !map.isEmpty) {
-      // 标记对不上说明这批漏字或串句，与编号对不上同样整批放弃。
-      for (final MapEntry<int, String> e in verdict.fix.entries) {
-        if (!map.keepsMarkers(map.mask(cues[e.key].text), e.value)) {
-          return const _BatchSkipped('setting_marker_mismatch');
-        }
-      }
-      verdict.fix.updateAll((int _, String text) => map.restore(text));
-    }
+    final AsrProofreadBatchVerdict verdict = judgeAsrProofreadReply(
+      reply.text,
+      cues,
+      targets,
+      map,
+    );
+    if (verdict is AsrProofreadBatchApplied)
+      await partial?.add(key, reply.text);
     return verdict;
   }
 }
 
+/// 行号 [lo]（含）到 [hi]（不含）里要校对的行：空文本行不送校对，也不会被改。
+List<int> asrProofreadTargets(List<AsrCue> cues, int lo, int hi) => <int>[
+  for (int i = lo; i < hi; i++)
+    if (cues[i].text.trim().isNotEmpty) i,
+];
+
+/// 一批回复的判定与换词回填。刚收到的、上次留下的、外部 AI 提交的都走这一条：
+/// [targets] 是这一批要答的行号，少一行、多一行都整批放弃。
+AsrProofreadBatchVerdict judgeAsrProofreadReply(
+  String reply,
+  List<AsrCue> cues,
+  List<int> targets,
+  SettingMap map,
+) {
+  final AsrProofreadBatchVerdict verdict = _validateReply(reply, targets);
+  if (verdict is AsrProofreadBatchApplied && !map.isEmpty) {
+    // 标记对不上说明这批漏字或串句，与编号对不上同样整批放弃。
+    for (final MapEntry<int, String> e in verdict.fix.entries) {
+      if (!map.keepsMarkers(map.mask(cues[e.key].text), e.value)) {
+        return const AsrProofreadBatchSkipped('setting_marker_mismatch');
+      }
+    }
+    verdict.fix.updateAll((int _, String text) => map.restore(text));
+  }
+  return verdict;
+}
+
 /// 校验一批回复：必须是 JSON 对象、键集合恰好等于 [targets]、值都是非空字符串。
-/// 值里的换行换成空格并 trim。不合格返回 [_BatchSkipped]（整批放弃）。
-_BatchVerdict _validateReply(String reply, List<int> targets) {
+/// 值里的换行换成空格并 trim。不合格返回 [AsrProofreadBatchSkipped]（整批放弃）。
+AsrProofreadBatchVerdict _validateReply(String reply, List<int> targets) {
   final Object? decoded = decodeLooseAiJson(reply);
-  if (decoded is! Map) return const _BatchSkipped('reply_not_json_object');
+  if (decoded is! Map)
+    return const AsrProofreadBatchSkipped('reply_not_json_object');
   final Set<String> want = <String>{for (final int i in targets) '$i'};
   final Set<String> got = <String>{for (final Object? k in decoded.keys) '$k'};
   if (got.length != decoded.length ||
       got.length != want.length ||
       !got.containsAll(want)) {
-    return _BatchSkipped(
+    return AsrProofreadBatchSkipped(
       'reply_id_mismatch: expected ${want.length}, got ${got.length}',
     );
   }
   final Map<int, String> fix = <int, String>{};
   for (final MapEntry<Object?, Object?> e in decoded.entries) {
     final Object? v = e.value;
-    if (v is! String) return const _BatchSkipped('reply_value_not_string');
+    if (v is! String)
+      return const AsrProofreadBatchSkipped('reply_value_not_string');
     final String text = v.replaceAll(RegExp(r'\r\n|\r|\n'), ' ').trim();
-    if (text.isEmpty) return const _BatchSkipped('reply_value_empty');
+    if (text.isEmpty)
+      return const AsrProofreadBatchSkipped('reply_value_empty');
     fix[int.parse('${e.key}')] = text;
   }
-  return _BatchApplied(fix);
+  return AsrProofreadBatchApplied(fix);
 }
 
 /// 把 [cue] 的文本换成 [text]，并重建逐 token 时间：新文本按字符（Unicode 码点）
@@ -676,6 +695,110 @@ Future<bool> restoreAsrTranscriptOriginal(String srtPath) async {
   return true;
 }
 
+/// 一份转录稿：cue 与它带不带逐 token 时间。
+class AsrTranscriptContent {
+  const AsrTranscriptContent({
+    required this.cues,
+    required this.hasTokenTiming,
+  });
+
+  final List<AsrCue> cues;
+
+  /// 同目录 sidecar 合法、[cues] 里带着它的逐 token 时间。
+  final bool hasTokenTiming;
+
+  /// 换成改过字的 [next]：行数与每行起止时间必须不变、没有空行，否则抛
+  /// [StateError]（`serializeAsrCuesToSrt` / `serializeAsrCueTokens` 跳过空文本 cue，
+  /// 出现就会与 sidecar 错行）。
+  AsrTranscriptContent withCues(List<AsrCue> next) {
+    if (next.length != cues.length) {
+      throw StateError(
+        'ASR proofread changed cue count: ${cues.length} -> ${next.length}',
+      );
+    }
+    for (int i = 0; i < next.length; i++) {
+      if (next[i].startMs != cues[i].startMs ||
+          next[i].endMs != cues[i].endMs) {
+        throw StateError('ASR proofread changed timing of cue $i');
+      }
+      if (next[i].text.isEmpty) {
+        throw StateError('ASR proofread produced an empty cue at $i');
+      }
+    }
+    return AsrTranscriptContent(cues: next, hasTokenTiming: hasTokenTiming);
+  }
+}
+
+/// 给 [srtPath]（与同目录 sidecar）留原稿备份；已有的不动，保住最初的原稿。
+Future<void> backUpAsrTranscriptOriginal(String srtPath) async {
+  final File rawSrt = File(_rawSrtPath(srtPath));
+  if (!rawSrt.existsSync()) {
+    await _writeAtomic(rawSrt.path, await File(srtPath).readAsBytes());
+  }
+  final File tokens = File(_cueTokensPath(srtPath));
+  final File rawTokens = File(_rawCueTokensPath(srtPath));
+  if (!rawTokens.existsSync() && tokens.existsSync()) {
+    await _writeAtomic(rawTokens.path, await tokens.readAsBytes());
+  }
+}
+
+/// 读 [srtPath] 与同目录 sidecar。[original] = 读原稿备份（没有备份的那份退回当前的）。
+/// sidecar 解析失败或行数与 cue 数不等：当作没有 token 时间。
+Future<AsrTranscriptContent> readAsrTranscript(
+  String srtPath, {
+  bool original = false,
+}) async {
+  File pick(String current, String raw) =>
+      original && File(raw).existsSync() ? File(raw) : File(current);
+  final List<AsrCue> parsed = parseAsrTranscriptSrt(
+    await pick(srtPath, _rawSrtPath(srtPath)).readAsString(),
+  );
+  final File tokensSource = pick(
+    _cueTokensPath(srtPath),
+    _rawCueTokensPath(srtPath),
+  );
+  List<AsrCueTokenTiming>? timings;
+  if (tokensSource.existsSync()) {
+    try {
+      timings = parseAsrCueTokenTimings(await tokensSource.readAsString());
+    } on FormatException {
+      timings = null;
+    }
+    if (timings != null && timings.length != parsed.length) timings = null;
+  }
+  return AsrTranscriptContent(
+    hasTokenTiming: timings != null,
+    cues: timings == null
+        ? parsed
+        : <AsrCue>[
+            for (int i = 0; i < parsed.length; i++)
+              AsrCue(
+                startMs: parsed[i].startMs,
+                endMs: parsed[i].endMs,
+                text: parsed[i].text,
+                audioFileIndex: parsed[i].audioFileIndex,
+                tokens: timings[i].tokens,
+                tokenOffsetsMs: timings[i].offsetsMs,
+                tokenEndOffsetsMs: timings[i].endOffsetsMs,
+              ),
+          ],
+  );
+}
+
+/// 把 [content] 原子写回 [srtPath]；带 token 时间时连同 sidecar 一起（没有的不写、
+/// 也不删已有的）。
+Future<void> writeAsrTranscript(
+  String srtPath,
+  AsrTranscriptContent content,
+) async {
+  await _writeAtomic(srtPath, utf8.encode(serializeAsrCuesToSrt(content.cues)));
+  if (!content.hasTokenTiming) return;
+  await _writeAtomic(
+    _cueTokensPath(srtPath),
+    utf8.encode(serializeAsrCueTokens(content.cues)),
+  );
+}
+
 /// 校对 [srtPath]（转录产物）并原子写回；同目录 sidecar 合法时一并重写。
 ///
 /// - 原稿备份只在不存在时写；校对输入优先读备份（重跑总从原稿出发）。
@@ -689,45 +812,12 @@ Future<AsrTranscriptProofreadFileOutcome> proofreadAsrTranscriptFile({
   SubtitleCancelToken cancel = const SubtitleNeverCancel(),
   void Function(int doneBatches, int totalBatches)? onProgress,
 }) async {
-  final File srtFile = File(srtPath);
-  final File rawSrt = File(_rawSrtPath(srtPath));
-  final File tokensFile = File(_cueTokensPath(srtPath));
-  final File rawTokens = File(_rawCueTokensPath(srtPath));
-
-  if (!rawSrt.existsSync()) {
-    await _writeAtomic(rawSrt.path, await srtFile.readAsBytes());
-  }
-  if (!rawTokens.existsSync() && tokensFile.existsSync()) {
-    await _writeAtomic(rawTokens.path, await tokensFile.readAsBytes());
-  }
-
-  final List<AsrCue> parsed = parseAsrTranscriptSrt(
-    await rawSrt.readAsString(),
+  await backUpAsrTranscriptOriginal(srtPath);
+  final AsrTranscriptContent original = await readAsrTranscript(
+    srtPath,
+    original: true,
   );
-  final File tokensSource = rawTokens.existsSync() ? rawTokens : tokensFile;
-  List<AsrCueTokenTiming>? timings;
-  if (tokensSource.existsSync()) {
-    try {
-      timings = parseAsrCueTokenTimings(await tokensSource.readAsString());
-    } on FormatException {
-      timings = null;
-    }
-    if (timings != null && timings.length != parsed.length) timings = null;
-  }
-  final List<AsrCue> input = timings == null
-      ? parsed
-      : <AsrCue>[
-          for (int i = 0; i < parsed.length; i++)
-            AsrCue(
-              startMs: parsed[i].startMs,
-              endMs: parsed[i].endMs,
-              text: parsed[i].text,
-              audioFileIndex: parsed[i].audioFileIndex,
-              tokens: timings[i].tokens,
-              tokenOffsetsMs: timings[i].offsetsMs,
-              tokenEndOffsetsMs: timings[i].endOffsetsMs,
-            ),
-        ];
+  final List<AsrCue> input = original.cues;
 
   final AsrProofreadPartialStore partial = AsrProofreadPartialStore(
     File(p.join(p.dirname(srtPath), kAsrProofreadPartialFileName)),
@@ -740,34 +830,11 @@ Future<AsrTranscriptProofreadFileOutcome> proofreadAsrTranscriptFile({
   );
   throwIfSubtitleCancelled(cancel);
 
-  final List<AsrCue> out = result.cues;
-  if (out.length != input.length) {
-    throw StateError(
-      'ASR proofread changed cue count: ${input.length} -> ${out.length}',
-    );
-  }
-  for (int i = 0; i < out.length; i++) {
-    if (out[i].startMs != input[i].startMs || out[i].endMs != input[i].endMs) {
-      throw StateError('ASR proofread changed timing of cue $i');
-    }
-    // serializeAsrCuesToSrt / serializeAsrCueTokens 跳过空文本 cue：出现就会错行。
-    if (out[i].text.isEmpty) {
-      throw StateError('ASR proofread produced an empty cue at $i');
-    }
-  }
-
-  await _writeAtomic(srtPath, utf8.encode(serializeAsrCuesToSrt(out)));
-  final bool writeTokens = timings != null;
-  if (writeTokens) {
-    await _writeAtomic(
-      tokensFile.path,
-      utf8.encode(serializeAsrCueTokens(out)),
-    );
-  }
+  await writeAsrTranscript(srtPath, original.withCues(result.cues));
   await partial.clear();
   return AsrTranscriptProofreadFileOutcome(
     result: result,
-    tokenSidecarWritten: writeTokens,
+    tokenSidecarWritten: original.hasTokenTiming,
   );
 }
 

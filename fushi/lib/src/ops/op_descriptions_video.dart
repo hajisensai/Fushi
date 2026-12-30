@@ -1025,7 +1025,10 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
     summary:
         'Read the name glossary (proper nouns, readings, misrecognitions) used '
         'by subtitle generation for a video / collection. Japanese and '
-        'Mandarin each have their own table.',
+        'Mandarin each have their own table. Also returns what is needed to '
+        'write the table yourself: `sources` (scraped titles and characters), '
+        '`identitySample` and `frequentKatakana` (what the recogniser heard; '
+        'use them to confirm the work, not for spellings) and `checks`.',
     params: const <OpParam>[
       _bookUidParam,
       _collectionIdParam,
@@ -1038,7 +1041,9 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
     pattern: '$_video/subtitle-glossary',
     summary:
         'Replace the whole name glossary of a video / collection (per '
-        'language). Undo writes the previous table back.',
+        'language). `checks` in the result lists contradictions and names '
+        'that were never heard; fix those and set the table again. Undo '
+        'writes the previous table back.',
     risk: OpRisk.write,
     params: const <OpParam>[
       _bookUidParam,
@@ -1060,13 +1065,17 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
           (Future<Object?> Function() run, Map<String, Object?> before) =>
               kit.context.appModel.database.transaction(run),
       capture: (CtlCall call) async => <String, Object?>{
-        'old': _map(
-          await kit.callRoute(
-            'GET',
-            '$_video/subtitle-glossary',
-            body: call.body,
-          ),
-        ),
+        // 只留还原要用的表本身，给外部 AI 看的资料段不进操作记录。
+        'old': <String, Object?>{
+          for (final MapEntry<String, Object?> e in _map(
+            await kit.callRoute(
+              'GET',
+              '$_video/subtitle-glossary',
+              body: call.body,
+            ),
+          ).entries)
+            if (_glossaryKeys.contains(e.key)) e.key: e.value,
+        },
       },
       payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
           <String, Object?>{'old': before['old'], 'new': _map(result)},
@@ -1297,6 +1306,13 @@ const Set<String> _videoClaimFields = <String>{
   'scrapedImages',
 };
 const Set<String> _glossaryFields = <String>{'entries', 'userEditedAt'};
+const Set<String> _glossaryKeys = <String>{
+  'workKey',
+  'language',
+  'entries',
+  'generatedAt',
+  'userEditedAt',
+};
 const Set<String> _subtitleFillFields = <String>{
   'subtitleSource',
   'subtitleFiles',
