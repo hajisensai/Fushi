@@ -107,8 +107,11 @@ abstract final class AiRouteOps {
     pattern: '$pendingRoot/done',
     summary:
         'Tell Fushi you decided a question of aiPending and there is nothing '
-        '(more) to write back, e.g. an item should stay where it is. Without '
-        'it the library curator asks about these items again.',
+        '(more) to write back: it should stay as it is, or none of the '
+        'candidates fits. Same outcome as the built-in AI not recognizing '
+        'it: left for the user to confirm and not asked again, not even '
+        'after switching to the API. Without it the question comes back on '
+        'the next run.',
     risk: OpRisk.write,
     params: <OpParam>[pendingId, pendingNumber, pendingKeys],
   );
@@ -178,7 +181,8 @@ abstract final class ServerAiRouteOps {
     pattern: '${AiRouteOps.pendingRoot}/done',
     summary:
         'Tell the server you decided a question of aiPending and there is '
-        'nothing (more) to write back.',
+        'nothing (more) to write back: it should stay as it is, or none of '
+        'the candidates fits.',
     risk: OpRisk.write,
     params: <OpParam>[
       AiRouteOps.pendingId,

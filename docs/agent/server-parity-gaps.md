@@ -567,6 +567,14 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
   `library.organize.run`, the scrape claims or `links.infer`. Link inference also depends on the
   app-only snapshot loader in `fushi/lib/src/media/links/media_link_inference_host.dart`. Needed
   first: an undoable server `library.organize.run` and a host hook for link inference.
+- **External AI answers (`aiPending`)**: the server keeps, lists and settles them with the same code
+  as the app (`server.ai.pending.list` / `.done`, `serverAiFeatureAgentPathOf` in
+  `server_ai_route.dart`), including the "not recognized" outcome of `.done`, and reports an
+  undeclared AI use as `ai_route_undeclared` (job and assistant session status carry it as
+  `aiRouteError`). What it lacks are operations to write the answers back: it has none for
+  subtitle transcripts, recognized manga text, online subtitle choice or library organizing, so
+  those questions come with an empty `writeBack` and the reason. `video.subtitle.fill` (library-wide
+  fill, where the AI ranks online candidates) and `tts.studio.cast.lines.set` are app-only.
 - **Audiobook studio (novel text-to-speech)**: the `tts.studio.*` ops (chapters, voices, job
   status, unvoiced lines, render / cancel / retry; declarations in
   `packages/fushi_cli/lib/src/ops/specs/tts_studio_ops.dart`, bound in

@@ -56,6 +56,7 @@ void main() {
         'library.organize.run': <String>['assist:libraryOrganize'],
         'links.infer': <String>['assist:mediaLinks'],
         'tts.manga.annotate': <String>['primary:mangaAudio'],
+        'tts.studio.cast.annotate': <String>['primary:audiobookCast'],
         'video.player.subtitle.ocr': <String>['assist:mangaOcr'],
         'video.scrape.start': <String>['assist:videoIdentify'],
         'video.subtitle.fetch': <String>['assist:videoSearch'],
@@ -241,7 +242,7 @@ void main() {
     'lib/src/anki/lapis_style_editor_page.dart#lapisStyle': ui,
     'lib/src/asr_host/asr_ai_hosts.dart#subtitleProofread': ui,
     'lib/src/media/audiobook/tts/studio/tts_cast_annotator.dart#audiobookCast':
-        ui,
+        <String>['tts.studio.cast.annotate'],
     'lib/src/media/audiobook/tts/studio/tts_cast_name_referents.dart#audiobookCast':
         ui,
     'lib/src/media/collections/collection_ai_order.dart#collectionOrder':

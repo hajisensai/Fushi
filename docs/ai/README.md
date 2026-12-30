@@ -119,12 +119,14 @@ fushi_cli ai route-clear --feature audiobookCast
 
 - 每一项有编号 `n`、`input`（判断用的材料）、`writeBack`（写回用的操作和参数，`<...>` 是要你填的）。`question` 是编号，问题全文在 `aiPendingInfo.questions` 里。
 - 一页最多 50 项。`aiPendingInfo` 里有 `nextAfter` 就接着取下一页；有 `notKept` 就是还有更多，答完手上的再执行一次原命令。
-- 写回成功的会自动移除。判断后不用改的，也要说一声。一项里问了好几个（有 `keys`）、只答完其中几个时，用 `--keys` 写明。
+- 写回后真正生效的会自动移除。命令成功、但结果里列为跳过或退回的那几条（例如用户钉住的）不算，仍留在清单里：看原因处理，确实改不了的就说一声。
+- 认不出、或保持原样就对的，也要说一声。这等于「AI 没认出来」：留给用户确认，以后自动整理不再问，换成用 API 也不会再为它付费。拿不准时先问用户，不要用它清空清单。
+- 一项里问了好几个（有 `keys`）、只答完其中几个时，用 `--keys` 写明，每个键写一次。键写错会报错，一个都不算。
 
 ```bash
 fushi_cli ai pending PENDING_ID --after 50 --json
 fushi_cli ai pending-done PENDING_ID 3
-fushi_cli ai pending-done PENDING_ID 4 --keys KEY1,KEY2
+fushi_cli ai pending-done PENDING_ID 4 --keys KEY1 --keys KEY2
 ```
 
 `PENDING_ID` 是 `aiPendingInfo.id`。这些只在内存里，Fushi 重启后要重新执行原命令。
@@ -137,6 +139,7 @@ fushi_cli ai pending-done PENDING_ID 4 --keys KEY1,KEY2
 - **逐条退回**：结果里列出没写的几条和原因，其余已经写好。`changed_since_read` 是那条被改过：看附带的现状，或重新读取，再决定要不要改。
 - **整批拒绝**（HTTP 409，退出码 75）：整份内容变过，一条都没写。重新读取，在新内容上改完再提交。
 - 不要拿旧内容反复提交，也不要改掉 `rev` 硬写。
+- **`ai_route_undeclared`**（HTTP 500）：Fushi 自己的缺陷，AI 请求已经拦下，但不用 AI 的那部分可能已经写好。**不要重试**，会重复写。看 `details.result`；不想要就用 `details.undoActionId` 撤销（`fushi_cli ai undo ACTION_ID`），并把这件事告诉用户。
 
 写回可以撤销：`fushi_cli ai log` 找到记录，`fushi_cli ai undo <id>` 撤销。
 
