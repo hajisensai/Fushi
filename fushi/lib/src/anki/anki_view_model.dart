@@ -1012,7 +1012,8 @@ MiningLayerDeps _miningLayerDeps(
               globalDefault: prefs.defaultContentLanguage,
             ),
             dictionaryLanguages: () => <String?>[
-              for (final Dictionary d in appModel.dictRepo.dictionaries)
+              for (final Dictionary d
+                  in ref.read(dictionaryRepositoryProvider).dictionaries)
                 d.effectiveSourceLanguage,
             ],
           ),
