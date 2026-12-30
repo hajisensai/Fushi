@@ -84,6 +84,7 @@ mixin _AudioEndpoints on _InterconnectSession {
     File dest, {
     SyncTransferProgress? onProgress,
     bool fresh = false,
+    Future<void>? cancelSignal,
   }) async {
     await _ensureResolved();
     await downloadContentFile(
@@ -92,6 +93,7 @@ mixin _AudioEndpoints on _InterconnectSession {
           '${fresh ? '?fresh=1' : ''}',
       destination: dest,
       onProgress: onProgress,
+      cancelSignal: cancelSignal,
     );
   }
 

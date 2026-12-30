@@ -314,6 +314,17 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `library.video.archive` | 未接 | 视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。 |
 | `library.video.unarchive` | 未接 | 视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。 |
 | `music.playlist.sort` | 未接 | 服务端没有音乐库的 admin 操作；歌单次序照库里存的 `music_playlists.sort_order` 与偏好对外列 |
+| `music.playlist.tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.create` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.rename` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.delete` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.add-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.remove-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
+| `music.playlist.order-tracks` | 未接 | 服务端没有音乐库的 admin 操作；互联客户端可以经音乐库接口改 host 上的歌单（`EngineMusicLibraryHost`） |
+| `music.lyrics.search` | 未接 | 服务端没有音乐库的 admin 操作，也没有在线歌词来源；互联客户端选定的歌词经音乐库接口写回 host |
+| `music.lyrics.apply` | 未接 | 服务端没有音乐库的 admin 操作，也没有在线歌词来源；互联客户端选定的歌词经音乐库接口写回 host |
+| `music.visualizer.assets` | 未接 | 服务端没有歌词动画界面；素材是显示它的那台设备的本地数据，不进备份 / 同步 |
+| `music.visualizer.import` | 未接 | 服务端没有歌词动画界面；素材是显示它的那台设备的本地数据，不进备份 / 同步 |
 | `profile.combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.split` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.restore` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
@@ -327,6 +338,8 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `debug.remote.host-logs` | 不适用 | 这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端 |
 | `debug.remote.peers` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
 | `debug.remote.peer-logs` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
+| `peer.book.list` | 不适用 | 服务端是 host，不连别的互联对端、也不读云备份书库，没有可下载的远端书来源 |
+| `peer.book.download` | 不适用 | 服务端是 host，不连别的互联对端、也不读云备份书库，没有可下载的远端书来源 |
 | `tts.studio.voices` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.book` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.status` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
@@ -350,6 +363,11 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `tts.voice-pack.add` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.voice-pack.update` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.voice-pack.delete` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `audiobook.export.m4b` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |
+| `audiobook.export.srt` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |
+| `audiobook.cues` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |
+| `audiobook.export.clip` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |
+| `tts.manga.export.clip` | 未接 | 有声书导出的实现在 app 侧（M4B 封装、片段画面走 app 的离屏网页渲染），服务端没有实现 |
 | `audiobook.package.export` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
 | `audiobook.package.plan` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
 | `audiobook.package.import` | 未接 | 有声书包的打包 / 导入在 app 侧（选角、系列与头像的存取都在 app），服务端没有实现 |
@@ -360,6 +378,8 @@ missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` s
 | `video.discovery.search` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
 | `video.discovery.resources` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
 | `video.discovery.acquire` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
+| `video.iptv.import` | 未接 | 频道列表导入（建合集、补台标）在 app 侧，服务端没有实现 |
+| `video.cover.frame` | 未接 | 取帧封面走 app 的 ffmpeg 与封面落盘，服务端没有实现 |
 | `web.search` | 未接 | 服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作 |
 | `web.read` | 未接 | 服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作 |
 | `backup.restore-point.list` | 不适用 | 服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / `server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释） |

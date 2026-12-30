@@ -193,19 +193,17 @@ void main() {
           isFalse,
           reason: '$legacy 仍被 chrome 读取',
         );
+        expect(
+          page.contains(
+            legacy.replaceFirst('appModel.themeNotifier.', 'theme.'),
+          ),
+          isFalse,
+        );
       }
+      expect(page.contains('theme.activeCustomThemeFontColor'), isTrue);
+      expect(page.contains('theme.activeCustomThemeBackgroundColor'), isTrue);
       expect(
-        chrome.contains('appModel.themeNotifier.activeCustomThemeFontColor'),
-        isTrue,
-      );
-      expect(
-        chrome.contains(
-          'appModel.themeNotifier.activeCustomThemeBackgroundColor',
-        ),
-        isTrue,
-      );
-      expect(
-        chrome.contains('customOverrides: _customReaderThemeOverrides'),
+        page.contains('customOverrides: readerThemeOverridesOf(theme)'),
         isTrue,
       );
     });

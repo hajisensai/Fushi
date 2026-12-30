@@ -354,6 +354,7 @@ class _FakeRemoteBookClient implements RemoteBookClient {
     String title,
     File destination, {
     void Function(double progress)? onProgress,
+    Future<void>? cancelSignal,
   }) async {
     downloadedTitles.add(title);
     await destination.writeAsBytes(<int>[1, 2, 3]);

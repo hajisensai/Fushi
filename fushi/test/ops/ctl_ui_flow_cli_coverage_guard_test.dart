@@ -129,23 +129,24 @@ const Map<String, String> _notRouted = <String, String>{
   'exportBatch': 'ui-only: 旧版只读后的一次性迁移向导（migration_page），不是日常操作',
   'importPastedTextBook':
       'ui-only: 输入是剪贴板粘贴的文本；CLI 等价做法是存成 .txt 后 fushi_cli library import',
-  // ── 待补（docs/bugs/BUG-*-cli-ui-only-ops-gaps.md 盘点清单） ────────────────────────────────────────
   'lib/src/media/music/music_audio_intake_port.dart#importMusicFiles':
       'covered: 端口接口声明；实现 MusicAudioIntake.importMusicFiles 经 fushi_cli music import 调用',
   'importMusicFolder':
       'covered: 音乐页「添加文件夹」，与 music.source.add 同走 addLocalFolderAsSource（登记即扫描）；已登记的目录对应 music.scan',
-  'importFiles': 'pending cli-ui-only-ops-gaps: 歌词可视化素材包导入图片',
-  'importIptvChannels': 'pending cli-ui-only-ops-gaps: IPTV 播放列表导入频道',
-  'pickAndApplyVideoFrameCover': 'pending cli-ui-only-ops-gaps: 视频取帧当封面',
-  'exportTranscribedSrt': 'pending cli-ui-only-ops-gaps: 有声书转录结果导出 SRT',
+  'importIptvChannels':
+      'covered: fushi_cli video iptv-import（经 importLoadedIptvPlaylist 落库，界面与路由共用）',
+  'pickAndApplyVideoFrameCover':
+      'covered: fushi_cli video cover-frame（界面版多一步滑动选帧，换封面同一函数）',
+  'exportTranscribedSrt':
+      'covered: fushi_cli audiobook export-srt（转录结果挂到书上就是这本书的 cue，导的是同一份字幕）',
   'exportWindowRecording':
       'internal: 制卡管线内部取录制帧拼片段（gal_hook_mining_coordinator），用户入口是 fushi_cli game mine',
-  'exportTtsAudiobookM4b': 'pending cli-ui-only-ops-gaps: TTS 有声书导出 M4B',
   'exportAudiobookM4b':
-      'pending cli-ui-only-ops-gaps: 有声书导出 M4B 的管线本体（exportTtsAudiobookM4b 读库后调它），与其同接',
+      'covered: fushi_cli audiobook export-m4b（管线本体，exportTtsAudiobookM4b 读库后调它）',
   'lib/src/media/manga/reader/page/manga_read_aloud_support.dart#exportClip':
-      'pending cli-ui-only-ops-gaps: 漫画有声书播放条导出当前句片段视频（MangaReadAloud.exportClip）',
-  'importSyncedBookFile': 'pending cli-ui-only-ops-gaps: 阅读历史云端列表里下载单本书',
+      'covered: fushi_cli tts clip（MangaReadAloud.exportClip 与它同走 exportMangaLineClipVideo）',
+  'importSyncedBookFile':
+      'covered: fushi_cli peer book-download（书架页下载与它同走 RemoteBookDownloader；云同步对比那条是 config run sync.compare_apply）',
 };
 
 final RegExp _flowDecl = RegExp(

@@ -11,6 +11,7 @@ import 'package:fushi/src/restricted/music_plugin_ops_feature.dart';
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
     show redactAiAgentArgs;
 
+import 'package:fushi/src/ops/ctl_audiobook_export_routes.dart';
 import 'package:fushi/src/ops/ctl_audiobook_package_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_agent_routes.dart';
 import 'package:fushi/src/ops/ctl_voice_pack_routes.dart';
@@ -29,6 +30,7 @@ import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
 import 'package:fushi/src/ops/ctl_feedback_routes.dart';
 import 'package:fushi/src/ops/ctl_leaderboard_routes.dart';
+import 'package:fushi/src/ops/ctl_remote_book_routes.dart';
 import 'package:fushi/src/ops/ctl_remote_debug_routes.dart';
 import 'package:fushi/src/ops/ctl_dictionary_routes.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
@@ -37,8 +39,12 @@ import 'package:fushi/src/ops/ctl_library_archive_routes.dart';
 import 'package:fushi/src/ops/ctl_library_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
+import 'package:fushi/src/ops/ctl_music_lyrics_routes.dart';
 import 'package:fushi/src/ops/ctl_music_playlist_routes.dart';
+import 'package:fushi/src/ops/ctl_music_visualizer_routes.dart';
 import 'package:fushi/src/ops/ctl_profile_combo_routes.dart';
+import 'package:fushi/src/ops/ctl_video_cover_routes.dart';
+import 'package:fushi/src/ops/ctl_video_iptv_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -131,6 +137,8 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildSettingsCtlRoutes(context),
     ..._routesOf(buildProfileComboOps(context)),
     ..._routesOf(buildMusicPlaylistOps(context)),
+    ..._routesOf(buildMusicLyricsOps(context)),
+    ..._routesOf(buildMusicVisualizerOps(context)),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),
     ..._routesOf(downloadsOpsFeature.orNull?.ops(context) ?? const <FushiOp>[]),
@@ -152,16 +160,20 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildTtsCtlRoutes(context),
     ..._routesOf(buildTtsStudioOps(kit)),
     ..._routesOf(buildVoicePackOps(context)),
+    ..._routesOf(buildAudiobookExportOps(kit)),
     ..._routesOf(buildAudiobookPackageOps(kit)),
     ...buildBookMetadataCtlRoutes(context),
     ...buildMediaLinksCtlRoutes(context),
     ...buildDiscCtlRoutes(context),
     ..._routesOf(buildUrlImportOps(kit)),
+    ..._routesOf(buildVideoIptvOps(context)),
+    ..._routesOf(buildVideoCoverOps(context)),
     ...buildWebCtlRoutes(context),
     ..._routesOf(buildWebSearchOps(kit)),
     ...buildFeedbackCtlRoutes(context),
     ..._routesOf(buildLeaderboardOps(kit)),
     ..._routesOf(buildRemoteDebugOps(kit)),
+    ..._routesOf(buildRemoteBookOps(context)),
     ...buildAiAgentCtlRoutes(context),
   ];
   kit.attach(routes);

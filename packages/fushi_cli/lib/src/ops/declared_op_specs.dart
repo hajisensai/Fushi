@@ -1,4 +1,5 @@
 import 'package:fushi_cli/src/ops/op_spec.dart';
+import 'package:fushi_cli/src/ops/specs/audiobook_export_ops.dart';
 import 'package:fushi_cli/src/ops/specs/audiobook_package_ops.dart';
 import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_job_ops.dart';
@@ -8,8 +9,11 @@ import 'package:fushi_cli/src/ops/specs/host_job_ops.dart';
 import 'package:fushi_cli/src/ops/specs/leaderboard_ops.dart';
 import 'package:fushi_cli/src/ops/specs/library_archive_ops.dart';
 import 'package:fushi_cli/src/ops/specs/library_removed_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_lyrics_ops.dart';
 import 'package:fushi_cli/src/ops/specs/music_playlist_ops.dart';
+import 'package:fushi_cli/src/ops/specs/music_visualizer_ops.dart';
 import 'package:fushi_cli/src/ops/specs/profile_combo_ops.dart';
+import 'package:fushi_cli/src/ops/specs/remote_book_ops.dart';
 import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
 import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_storage_ops.dart';
@@ -22,7 +26,9 @@ import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
 import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
 import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 import 'package:fushi_cli/src/ops/specs/url_import_ops.dart';
+import 'package:fushi_cli/src/ops/specs/video_cover_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_discovery_ops.dart';
+import 'package:fushi_cli/src/ops/specs/video_iptv_ops.dart';
 import 'package:fushi_cli/src/ops/specs/voice_pack_ops.dart';
 import 'package:fushi_cli/src/ops/specs/web_search_ops.dart';
 
@@ -90,6 +96,17 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'ServerLibraryRemovedOps.list': ServerLibraryRemovedOps.list,
   'ServerLibraryRemovedOps.restore': ServerLibraryRemovedOps.restore,
   'MusicPlaylistOps.setOrder': MusicPlaylistOps.setOrder,
+  'MusicPlaylistOps.listTracks': MusicPlaylistOps.listTracks,
+  'MusicPlaylistOps.create': MusicPlaylistOps.create,
+  'MusicPlaylistOps.rename': MusicPlaylistOps.rename,
+  'MusicPlaylistOps.delete': MusicPlaylistOps.delete,
+  'MusicPlaylistOps.addTracks': MusicPlaylistOps.addTracks,
+  'MusicPlaylistOps.removeTracks': MusicPlaylistOps.removeTracks,
+  'MusicPlaylistOps.orderTracks': MusicPlaylistOps.orderTracks,
+  'MusicLyricsOps.search': MusicLyricsOps.search,
+  'MusicLyricsOps.apply': MusicLyricsOps.apply,
+  'MusicVisualizerOps.assets': MusicVisualizerOps.assets,
+  'MusicVisualizerOps.importImages': MusicVisualizerOps.importImages,
   'ProfileComboOps.show': ProfileComboOps.show,
   'ProfileComboOps.split': ProfileComboOps.split,
   'ProfileComboOps.restore': ProfileComboOps.restore,
@@ -121,6 +138,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'AppRemoteDebugOps.hostLogs': AppRemoteDebugOps.hostLogs,
   'AppRemoteDebugOps.peers': AppRemoteDebugOps.peers,
   'AppRemoteDebugOps.peerLogs': AppRemoteDebugOps.peerLogs,
+  'RemoteBookOps.list': RemoteBookOps.list,
+  'RemoteBookOps.download': RemoteBookOps.download,
   'ServerStorageOps.usage': ServerStorageOps.usage,
   'ServerTaskOps.get': ServerTaskOps.get,
   'AppSubscriptionOps.list': AppSubscriptionOps.list,
@@ -171,6 +190,11 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'VoicePackOps.add': VoicePackOps.add,
   'VoicePackOps.update': VoicePackOps.update,
   'VoicePackOps.delete': VoicePackOps.delete,
+  'AudiobookExportOps.m4b': AudiobookExportOps.m4b,
+  'AudiobookExportOps.srt': AudiobookExportOps.srt,
+  'AudiobookExportOps.cues': AudiobookExportOps.cues,
+  'AudiobookExportOps.clip': AudiobookExportOps.clip,
+  'AudiobookExportOps.mangaClip': AudiobookExportOps.mangaClip,
   'AudiobookPackageOps.export': AudiobookPackageOps.export,
   'AudiobookPackageOps.plan': AudiobookPackageOps.plan,
   'AudiobookPackageOps.importPackage': AudiobookPackageOps.importPackage,
@@ -181,6 +205,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'VideoDiscoveryOps.search': VideoDiscoveryOps.search,
   'VideoDiscoveryOps.resources': VideoDiscoveryOps.resources,
   'VideoDiscoveryOps.acquire': VideoDiscoveryOps.acquire,
+  'VideoIptvOps.importList': VideoIptvOps.importList,
+  'VideoCoverOps.frame': VideoCoverOps.frame,
   'WebSearchOps.search': WebSearchOps.search,
   'WebSearchOps.read': WebSearchOps.read,
   'RestorePointOps.list': RestorePointOps.list,

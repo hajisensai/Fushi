@@ -41,6 +41,7 @@ void main() {
       'replace',
       'render',
       'render-cancel',
+      'clip',
       'import',
       'export',
       'import-package',

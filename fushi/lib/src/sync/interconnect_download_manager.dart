@@ -267,8 +267,8 @@ InterconnectDownloadBadgeState? interconnectDownloadBadgeState(
 }
 
 /// 执行一次实际下载到 [dest] 的原语（注入，便于测试与解耦具体 client）。
-/// [onProgress] 上报 0..1 进度。书 / 有声书走这一形；它们的传输不支持中途
-/// 中止，所以没有暂停。
+/// [onProgress] 上报 0..1 进度。书 / 有声书走这一形；没有暂停。能取消的任务自己经
+/// [InterconnectDownloadManager.cancelSignalOf] 拿取消信号。
 typedef InterconnectDownloadRunner =
     Future<void> Function(
       File dest, {
@@ -298,6 +298,7 @@ class _DownloadSpec {
     required this.run,
     required this.onComplete,
     required this.pausable,
+    this.cancellable = false,
     this.resumeRecord,
     this.origin = InterconnectDownloadOrigin.ownDevice,
     this.discardLeftovers,
@@ -312,8 +313,12 @@ class _DownloadSpec {
   final InterconnectVideoDownloadRunner run;
   final InterconnectDownloadComplete? onComplete;
 
-  /// 传输原语认 cancelSignal（视频）。书的原语不认，暂停无从谈起。
+  /// 传输原语认 cancelSignal，且停下之后能从断点续（视频）。
   final bool pausable;
+
+  /// 不能暂停、但在跑时能取消（远端书）：[run] 经 [InterconnectDownloadManager
+  /// .cancelSignalOf] 认取消信号。
+  final bool cancellable;
 
   /// 视频任务的续传清单（null = 不落清单）。
   final InterconnectVideoResumeRecord? resumeRecord;
@@ -360,7 +365,12 @@ class InterconnectDownloadManager extends ChangeNotifier
   /// 键是 `RemoteVideoInfo.id`、书键是 `RemoteBookInfo.downloadId`（= host 的
   /// `bookKey ?? title`），两个值域互不设防，域前缀隔离避免撞键。UI 查书任务
   /// 状态必须经同一派生函数，不得手拼前缀。
-  static String bookTaskId(String downloadId) => 'book:$downloadId';
+  static String bookTaskId(String downloadId) => '$_bookTaskPrefix$downloadId';
+  static const String _bookTaskPrefix = 'book:';
+
+  /// [bookTaskId] 的逆。
+  static String downloadIdOf(String bookTaskId) =>
+      bookTaskId.substring(_bookTaskPrefix.length);
 
   /// 纯 SRT（standalone）远端有声书任务键（身份 = uid，与书 downloadId 又是一个
   /// 不同值域，再隔一个域前缀）。
@@ -771,6 +781,10 @@ class InterconnectDownloadManager extends ChangeNotifier
   ///
   /// [stages] 非空 = 多阶段任务：任务从第一个阶段起跑，[run] 经 [reportStage] /
   /// [reportBytes] 推进，[InterconnectDownloadTask.progress] 是当前阶段的进度。
+  ///
+  /// [discard] 非空 = 在跑时也能 [cancel]：[run] 认 [cancelSignalOf]（停下时抛
+  /// [RemoteDownloadCancelled]），写库的那几步用 [setCommitting] 圈起来不让取消；取消
+  /// 后由 [discard] 清半成品。
   Future<InterconnectDownloadTask> startBookDownload({
     required String downloadId,
     required String title,
@@ -780,6 +794,7 @@ class InterconnectDownloadManager extends ChangeNotifier
     List<InterconnectDownloadStage> stages =
         const <InterconnectDownloadStage>[],
     String? landedBookKey,
+    Future<bool> Function()? discard,
   }) => _startDownload(
     bookTaskId(downloadId),
     _DownloadSpec(
@@ -789,6 +804,8 @@ class InterconnectDownloadManager extends ChangeNotifier
       run: _adaptRunner(run),
       onComplete: onComplete,
       pausable: false,
+      cancellable: discard != null,
+      discardLeftovers: discard,
       stages: stages,
       landedBookKey: landedBookKey,
     ),
@@ -820,6 +837,21 @@ class InterconnectDownloadManager extends ChangeNotifier
     _lastProgressNotify.remove(id);
     _notify();
   }
+
+  /// 正在写库 / 换文件、半途停下会留残局的在跑任务。
+  final Set<String> _committing = <String>{};
+
+  /// 在跑任务 [id] 进入 / 离开不可取消的一步。
+  void setCommitting(String id, bool committing) {
+    if (_tasks[id]?.isRunning != true) return;
+    if (committing ? _committing.add(id) : _committing.remove(id)) _notify();
+  }
+
+  /// 在跑任务 [id] 的取消信号；不在跑时为 null。
+  Future<void>? cancelSignalOf(String id) => _cancelSignals[id]?.future;
+
+  /// 在跑任务 [id] 是否已被要求停下。
+  bool isCancelRequested(String id) => _cancelSignals[id]?.isCompleted ?? false;
 
   /// 当前阶段的字节回报（[received] 已收，[total] 未知为 null）；进度随之按字节推。
   /// 书的正文传输原语只报比例，有声书包的传输会报字节——由 [run] 在有字节时调。
@@ -860,7 +892,10 @@ class InterconnectDownloadManager extends ChangeNotifier
   /// 暂停一个在跑的视频任务：发中止信号，传输原语停下并保留 `.part`，任务落到
   /// [InterconnectDownloadStatus.paused]。不可暂停（书）/ 不在跑时什么也不做。
   void pause(String id) {
-    if (!canPause(id)) return;
+    if (canPause(id)) _requestStop(id);
+  }
+
+  void _requestStop(String id) {
     final Completer<void>? signal = _cancelSignals[id];
     if (signal != null && !signal.isCompleted) signal.complete();
   }
@@ -962,6 +997,7 @@ class InterconnectDownloadManager extends ChangeNotifier
     } finally {
       if (identical(_cancelSignals[id], cancel)) _cancelSignals.remove(id);
       if (identical(_stopped[id], stopped)) _stopped.remove(id);
+      _committing.remove(id);
       stopped.complete();
     }
   }
@@ -1018,12 +1054,15 @@ class InterconnectDownloadManager extends ChangeNotifier
     _notify();
   }
 
-  /// 该任务此刻能否「取消下载」：在跑且可暂停（先停再删），或停在暂停 / 失败态。
-  /// 不可暂停的书 / 有声书在跑时不能取消（传输原语不认中止信号）。
+  /// 该任务此刻能否「取消下载」：在跑且认取消信号（先停再删），或停在暂停 / 失败态。
+  /// 正在写库的那一步（[setCommitting]）、以及不认取消信号的任务在跑时不能取消。
   bool canCancel(String id) {
     final InterconnectDownloadTask? task = _tasks[id];
     if (task == null) return false;
-    if (task.isRunning) return canPause(id);
+    if (task.isRunning) {
+      return canPause(id) ||
+          ((_specs[id]?.cancellable ?? false) && !_committing.contains(id));
+    }
     return task.status == InterconnectDownloadStatus.paused ||
         task.status == InterconnectDownloadStatus.failed;
   }
@@ -1039,7 +1078,7 @@ class InterconnectDownloadManager extends ChangeNotifier
     final InterconnectDownloadTask task = _tasks[id]!;
     if (task.isRunning) {
       final Completer<void>? stopped = _stopped[id];
-      pause(id);
+      _requestStop(id);
       if (stopped != null) await stopped.future;
       // 这一轮恰好在停下前完成了：成品已入库，不是「取消」能撤回的东西。
       if (_tasks[id]?.status == InterconnectDownloadStatus.completed) {

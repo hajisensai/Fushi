@@ -105,42 +105,64 @@ Future<int?> showVideoFrameCoverPicker({
   }
 }
 
-/// 按 [atMs] 截**原尺寸**帧到临时文件，交给 [apply] 落盘，返回后删临时目录。
-///
-/// 返回 true = 已应用；false = 截不到帧或 [apply] 抛错（已 toast + 记错误日志）。
-Future<bool> applyVideoFrameCoverAt({
+/// 指定时刻截不出画面（片源损坏 / 时刻处没有画面 / ffmpeg 失败）。
+class VideoFrameGrabException implements Exception {
+  const VideoFrameGrabException(this.atMs);
+
+  final int atMs;
+
+  @override
+  String toString() => 'VideoFrameGrabException(at ${atMs}ms)';
+}
+
+/// 按 [atMs] 截**原尺寸**帧到临时文件，交给 [apply] 落盘，返回后删临时目录。挑帧弹窗与操作
+/// `video.cover.frame` 同一条。截不到帧抛 [VideoFrameGrabException]，[apply] 的异常原样抛。
+Future<T> grabVideoFrameAndApply<T>({
   required String videoPath,
   required int atMs,
-  required Future<void> Function(String framePath) apply,
+  required Future<T> Function(String framePath) apply,
   VideoFrameFileGrabber grabFrame = grabVideoFrameToFile,
 }) async {
-  Directory? tempDir;
+  final Directory tempDir = await createScratchTemp('fushi_frame_cover_');
   try {
-    tempDir = await createScratchTemp('fushi_frame_cover_');
     final String? framePath = await grabFrame(
       videoPath: videoPath,
       atMs: atMs,
       outputPath: p.join(tempDir.path, 'cover.jpg'),
       scaleWidth: null,
     );
-    if (framePath == null) {
-      FushiToast.show(
-        msg: t.video_cover_frame_failed,
-        severity: ToastSeverity.error,
-      );
-      return false;
-    }
-    await apply(framePath);
+    if (framePath == null) throw VideoFrameGrabException(atMs);
+    return await apply(framePath);
+  } finally {
+    await _deleteQuietly(tempDir);
+  }
+}
+
+/// [grabVideoFrameAndApply] 的界面包装：返回 true = 已应用；false = 失败（已 toast，截不到帧
+/// 以外的错误另记错误日志）。
+Future<bool> applyVideoFrameCoverAt({
+  required String videoPath,
+  required int atMs,
+  required Future<void> Function(String framePath) apply,
+  VideoFrameFileGrabber grabFrame = grabVideoFrameToFile,
+}) async {
+  try {
+    await grabVideoFrameAndApply<void>(
+      videoPath: videoPath,
+      atMs: atMs,
+      apply: apply,
+      grabFrame: grabFrame,
+    );
     return true;
   } on Object catch (e, stack) {
-    ErrorLogService.instance.log('video.frameCover', e, stack);
+    if (e is! VideoFrameGrabException) {
+      ErrorLogService.instance.log('video.frameCover', e, stack);
+    }
     FushiToast.show(
       msg: t.video_cover_frame_failed,
       severity: ToastSeverity.error,
     );
     return false;
-  } finally {
-    if (tempDir != null) await _deleteQuietly(tempDir);
   }
 }
 

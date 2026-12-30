@@ -17,10 +17,14 @@ void main() {
 
   group('export-clip silent failure exits all log to ErrorLogService', () {
     late String audiobookPart;
+    late String pipeline;
 
     setUpAll(() {
       audiobookPart = libFile(
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+      );
+      pipeline = libFile(
+        'lib/src/media/audiobook/audiobook_clip_pipeline.dart',
       );
     });
 
@@ -52,7 +56,7 @@ void main() {
 
     test('M2 audio-clip-null branch records an ErrorLogService entry', () {
       expect(
-        audiobookPart,
+        pipeline,
         contains('ReaderFushi.exportClip.audioClipFailed'),
         reason:
             'M2 裁音频返回 null 此前只弹 toast、零日志——这正是用户看到的'
@@ -72,7 +76,7 @@ void main() {
         reason: '缺 WebView 运行时的入口早退必须记 ErrorLogService。',
       );
       expect(
-        audiobookPart,
+        pipeline,
         contains('ReaderFushi.exportClip.textRenderFailed'),
         reason: 'M3 文本图渲染失败早返回必须记 ErrorLogService。',
       );
@@ -80,7 +84,7 @@ void main() {
 
     test('M4 synth-failure branch records an ErrorLogService entry', () {
       expect(
-        audiobookPart,
+        pipeline,
         contains('ReaderFushi.exportClip.synthFailed'),
         reason: 'M4 合成失败必须在管线层记一条 ErrorLogService 摘要。',
       );
@@ -181,6 +185,18 @@ void main() {
             '管线内每个失败 toast/return 都必须伴随一条 ErrorLogService.log；'
             '新增不打日志的静默 return 会让本守卫变红 (BUG-472b)。',
       );
+    });
+
+    test('每个失败出口都伴随一条 ErrorLogService.log（synthAudiobookClip）', () {
+      final String body = fnBody(
+        pipeline,
+        'Future<AudiobookClipPipelineResult> synthAudiobookClip(',
+      );
+      final int failures = 'AudiobookClipPipelineResult.failed('
+          .allMatches(body)
+          .length;
+      expect(failures, greaterThanOrEqualTo(4));
+      expect(countErrorLogs(body), greaterThanOrEqualTo(failures));
     });
 
     test('每个失败出口都伴随一条 ErrorLogService.log（_exportAudiobookClip）', () {
