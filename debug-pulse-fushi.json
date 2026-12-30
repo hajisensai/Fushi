@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-25T17:06:33Z",
+ "generatedAt": "2026-12-30T11:17:41Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "82114bb99b27f7b66861b94e1a3d806f227fec64",
-  "seq": 40392
+  "sha": "72d38dbc1c107b49dd6f97d875867f580f0beb85",
+  "seq": 40433
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "295e2d6de2a7264e8a4988cbeea05a2ec2124c6f",
    "unknown": false,
    "publishedAt": "2026-12-25T17:06:14Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 40369,
    "prs": [
     5873,
@@ -226,25 +226,72 @@
   }
  ],
  "pending": {
-  "headSha": "82114bb99b27f7b66861b94e1a3d806f227fec64",
-  "headSeq": 40392,
+  "headSha": "72d38dbc1c107b49dd6f97d875867f580f0beb85",
+  "headSeq": 40433,
   "prs": [
+   6006,
+   5998,
    5875
   ],
-  "direct": [],
+  "direct": [
+   {
+    "sha": "e1e12c5a1b20f8de930b9cfb66383df8180c8907",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "99928bec1c920cadb6581489ecc08a1d34faf8ef",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
+   {
+    "sha": "8cb267190a384c129241712f51a5fbacb807b150",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "ec936268cfb7447c967d391e6cd537b45826cb7f",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
+   {
+    "sha": "2b7ee37dac36d53ecbaf97947ea125b600d456b5",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "e09bf5f9dd7ecd69ff80727f3d40c0cc8b3fae77",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
+   {
+    "sha": "3a5b24fa2cc02ae124e0a8217206f70b7f04aa64",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "d18399aa7f7cfea2e76ce3085549cc4bfc34ab2a",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
+   {
+    "sha": "6da2a1be1340d141e953ed8331c2cfeb57afe83b",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "a00914b3218412dd6fb86b93e0213e25f74e952d",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   }
+  ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52738006687"
    },
    "windows": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52738007036"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52738007036"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/52738007036"
    }
   }
  },
@@ -382,6 +429,24 @@
    "mergedAt": "2026-12-25T16:05:57Z",
    "additions": 15,
    "deletions": 0,
+   "labels": []
+  },
+  "5998": {
+   "number": 5998,
+   "title": "CI 提速：单测 16 片、包测试三组；调度器第 84 代",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T11:08:14Z",
+   "additions": 17020,
+   "deletions": 1620,
+   "labels": []
+  },
+  "6006": {
+   "number": 6006,
+   "title": "fix(sched): 分片不再因 Mac 没空整片作废；只跳过 Windows 的测试也派给 Linux",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-30T11:12:31Z",
+   "additions": 310,
+   "deletions": 19,
    "labels": []
   }
  }
