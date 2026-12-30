@@ -16,6 +16,8 @@ import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
 import 'package:fushi/src/srs/donation/srs_donation_page.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isEinkTheme, isGlassDesign;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -37,6 +39,9 @@ class SrsDonationBanner extends ConsumerWidget {
   /// 本机累计复习数（[SrsHomeStats.totalReviews]），由首页订阅后传进来。
   final int totalReviews;
 
+  /// 不窄于此值时图标、文字、按钮排成一行。
+  static const double _lineMin = 840;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -54,107 +59,137 @@ class SrsDonationBanner extends ConsumerWidget {
         : kind == SrsDonationPromptKind.update && last != null
         ? t.srs_donation_banner_update_body(n: totalReviews - last.reviews)
         : t.srs_donation_banner_body(n: totalReviews);
-    return FushiCard(
-      key: const ValueKey<String>('srs-donation-banner'),
-      tone: FushiCardTone.primary,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: tokens.spacing.gap,
-        children: <Widget>[
-          Row(
-            spacing: tokens.spacing.gap * 1.5,
-            children: <Widget>[
-              const FushiIcon(FushiIcons.favorite),
-              Expanded(
-                child: Text(
-                  reformat
-                      ? t.srs_donation_reformat_title
-                      : content
-                      ? t.srs_donation_content_prompt_title
-                      : t.srs_donation_banner_title,
-                  style: context.fushiType.titleMediumEmphasized,
+    final Widget icon = const FushiIcon(FushiIcons.favorite);
+    final Widget title = Text(
+      reformat
+          ? t.srs_donation_reformat_title
+          : content
+          ? t.srs_donation_content_prompt_title
+          : t.srs_donation_banner_title,
+      style: context.fushiType.titleMediumEmphasized,
+    );
+    final Widget actions = Wrap(
+      alignment: WrapAlignment.end,
+      spacing: tokens.spacing.gap,
+      runSpacing: tokens.spacing.gap,
+      children: <Widget>[
+        if (!reformat && !content)
+          FushiPressScale(
+            child: FushiTextButton(
+              key: const ValueKey<String>('srs-donation-banner-never'),
+              onPressed: () => srsRunLogged(
+                'SrsDonationBanner.never',
+                () => updateSrsDonationPrefs(
+                  ref,
+                  (SrsDonationPrefs p) => p.never(),
                 ),
               ),
-            ],
+              child: Text(t.srs_donation_never),
+            ),
           ),
-          Text(body),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: tokens.spacing.gap,
-            runSpacing: tokens.spacing.gap,
-            children: <Widget>[
-              if (!reformat && !content)
-                FushiPressScale(
-                  child: FushiTextButton(
-                    key: const ValueKey<String>('srs-donation-banner-never'),
-                    onPressed: () => srsRunLogged(
-                      'SrsDonationBanner.never',
-                      () => updateSrsDonationPrefs(
-                        ref,
-                        (SrsDonationPrefs p) => p.never(),
+        FushiPressScale(
+          child: FushiTextButton(
+            key: const ValueKey<String>('srs-donation-banner-later'),
+            onPressed: () => srsRunLogged(
+              'SrsDonationBanner.later',
+              () => updateSrsDonationPrefs(
+                ref,
+                (SrsDonationPrefs p) => reformat
+                    ? p.markReformatPrompted()
+                    : content
+                    ? p.setContentChoice(SrsDonationContentChoice.exclude)
+                    : p.snooze(ref.read(srsDonationClockProvider)()),
+              ),
+            ),
+            child: Text(
+              content
+                  ? t.srs_donation_content_prompt_skip
+                  : t.srs_donation_later,
+            ),
+          ),
+        ),
+        FushiPressScale(
+          child: FushiFilledButton.icon(
+            key: const ValueKey<String>('srs-donation-banner-open'),
+            onPressed: () => srsRunLogged('SrsDonationBanner.open', () async {
+              // 先推页面再记「已提示」：记完横幅就从首页撤下，它的 context 随之失效。
+              final Future<void> page = openSrsDonationPage(
+                context,
+                autoDonate: reformat,
+              );
+              if (reformat) {
+                await updateSrsDonationPrefs(
+                  ref,
+                  (SrsDonationPrefs p) => p.markReformatPrompted(),
+                );
+              } else if (content) {
+                await updateSrsDonationPrefs(
+                  ref,
+                  (SrsDonationPrefs p) => p.markContentPrompted(),
+                );
+              }
+              await page;
+            }),
+            icon: const FushiIcon(FushiIcons.favorite),
+            label: Text(
+              content
+                  ? t.srs_donation_content_prompt_open
+                  : kind == SrsDonationPromptKind.donate
+                  ? t.srs_donation_learn_more
+                  : t.srs_donation_update,
+            ),
+          ),
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        // Fushi 外观宽屏压成一行（Apple / 墨水屏维持原排法）：它是附带的邀请，不该比「今天要复习」还显眼（用户 2026-12-25）。
+        final bool line =
+            !isGlassDesign(context) &&
+            !isEinkTheme(context) &&
+            box.maxWidth >= _lineMin;
+        return FushiCard(
+          key: const ValueKey<String>('srs-donation-banner'),
+          tone: isGlassDesign(context)
+              ? FushiCardTone.primary
+              : FushiCardTone.neutral,
+          child: line
+              ? Row(
+                  spacing: tokens.spacing.gap * 1.5,
+                  children: <Widget>[
+                    icon,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[title, Text(body)],
                       ),
                     ),
-                    child: Text(t.srs_donation_never),
-                  ),
-                ),
-              FushiPressScale(
-                child: FushiTextButton(
-                  key: const ValueKey<String>('srs-donation-banner-later'),
-                  onPressed: () => srsRunLogged(
-                    'SrsDonationBanner.later',
-                    () => updateSrsDonationPrefs(
-                      ref,
-                      (SrsDonationPrefs p) => reformat
-                          ? p.markReformatPrompted()
-                          : content
-                          ? p.setContentChoice(SrsDonationContentChoice.exclude)
-                          : p.snooze(ref.read(srsDonationClockProvider)()),
+                    // 正文至少留一半宽：按钮文字长的语言在自己这半边里换行，不把正文挤成窄柱。
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: box.maxWidth / 2),
+                      child: actions,
                     ),
-                  ),
-                  child: Text(
-                    content
-                        ? t.srs_donation_content_prompt_skip
-                        : t.srs_donation_later,
-                  ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: tokens.spacing.gap,
+                  children: <Widget>[
+                    Row(
+                      spacing: tokens.spacing.gap * 1.5,
+                      children: <Widget>[
+                        icon,
+                        Expanded(child: title),
+                      ],
+                    ),
+                    Text(body),
+                    actions,
+                  ],
                 ),
-              ),
-              FushiPressScale(
-                child: FushiFilledButton.icon(
-                  key: const ValueKey<String>('srs-donation-banner-open'),
-                  onPressed: () =>
-                      srsRunLogged('SrsDonationBanner.open', () async {
-                        // 先推页面再记「已提示」：记完横幅就从首页撤下，它的 context 随之失效。
-                        final Future<void> page = openSrsDonationPage(
-                          context,
-                          autoDonate: reformat,
-                        );
-                        if (reformat) {
-                          await updateSrsDonationPrefs(
-                            ref,
-                            (SrsDonationPrefs p) => p.markReformatPrompted(),
-                          );
-                        } else if (content) {
-                          await updateSrsDonationPrefs(
-                            ref,
-                            (SrsDonationPrefs p) => p.markContentPrompted(),
-                          );
-                        }
-                        await page;
-                      }),
-                  icon: const FushiIcon(FushiIcons.favorite),
-                  label: Text(
-                    content
-                        ? t.srs_donation_content_prompt_open
-                        : kind == SrsDonationPromptKind.donate
-                        ? t.srs_donation_learn_more
-                        : t.srs_donation_update,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

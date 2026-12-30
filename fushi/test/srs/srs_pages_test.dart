@@ -51,8 +51,6 @@ import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart'
     show FushiScrollAwayChrome;
 import 'package:fushi/src/utils/components/fushi_static_masthead.dart'
     show FushiStaticMasthead;
-import 'package:fushi/src/utils/components/fushi_poster_block.dart'
-    show fushiPosterColors, fushiPosterHue;
 import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
@@ -663,9 +661,9 @@ void main() {
         reason: '宽屏右栏默认显示第一个顶层牌组',
       );
       expect(
-        find.byKey(const ValueKey<String>('srs-masthead-start')),
+        find.byKey(const ValueKey<String>('srs-home-start')),
         findsNothing,
-        reason: '没有卡：没有今日计划，页头也不给「开始复习」',
+        reason: '没有卡：没有今日计划，也不给「开始复习」',
       );
 
       await _unmount(tester);
@@ -682,7 +680,16 @@ void main() {
       );
       expect(row, findsOneWidget);
       expect(
-        find.descendant(of: row, matching: find.text('1')),
+        // Fushi 的行尾另有一列「总数」（同样是 1），限定在三个计数里找。
+        find.descendant(
+          of: apple
+              ? row
+              : find.descendant(
+                  of: row,
+                  matching: find.byType(SrsDeckCountCells),
+                ),
+          matching: find.text('1'),
+        ),
         findsOneWidget,
         reason: '一张新卡：新卡计数为 1',
       );
@@ -701,13 +708,17 @@ void main() {
         findsNothing,
         reason: '有卡要复习时不显示「今天还剩 N 张」大标题',
       );
-      // 「开始复习」只在页头主按钮（重设计外壳去掉了今日计划里的重复入口）。
+      // 「开始复习」只有一处：Apple 在页头主按钮，M3E 在今天剩余那张卡里、挨着张数（用户 2026-12-25）。
       expect(
-        find.byKey(const ValueKey<String>('srs-masthead-start')),
+        find.byKey(
+          ValueKey<String>(apple ? 'srs-masthead-start' : 'srs-home-start'),
+        ),
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey<String>('srs-home-start')),
+        find.byKey(
+          ValueKey<String>(apple ? 'srs-home-start' : 'srs-masthead-start'),
+        ),
         findsNothing,
       );
       // 顶栏动作：添加笔记 / 浏览 / 冲突 / 新建牌组 / 导入。
@@ -998,7 +1009,7 @@ void main() {
         reason: '方案 D：行尾只有三色计数与播放按钮，菜单走右键 / 菜单键 / 右栏「选项」',
       );
       expect(
-        find.byType(apple ? SrsAppleCountTriple : SrsDeckCountChips),
+        find.byType(apple ? SrsAppleCountTriple : SrsDeckCountCells),
         findsNWidgets(3),
         reason: '三行各一组计数（空着又没有子牌组的 Default 不显示，见 srsVisibleDecks）',
       );
@@ -1263,24 +1274,23 @@ void main() {
         // 树下两张统计卡在窄屏一律上下排（用户 2026-11-06：412 宽并排时热力图只剩
         // 三个月、到期图挤掉一半星期）。
         await _settle(tester);
-        final Finder forecastCard = find.byKey(
-          const ValueKey<String>('srs-home-forecast'),
+        // Apple 是热力图在上、未来 7 天在下；M3E 是前后一周在上、学习记录在下（用户 2026-12-25）。
+        const ValueKey<String> heatKey = ValueKey<String>('srs-home-heatmap');
+        final ValueKey<String> upperKey = apple
+            ? heatKey
+            : const ValueKey<String>('srs-home-week');
+        final ValueKey<String> lowerKey = apple
+            ? const ValueKey<String>('srs-home-forecast')
+            : heatKey;
+        await _scrollHomeTo(tester, find.byKey(lowerKey));
+        final Rect upper = tester.getRect(
+          find.byKey(upperKey, skipOffstage: false),
         );
-        await _scrollHomeTo(tester, forecastCard);
-        final Rect heat = tester.getRect(
-          find.byKey(
-            const ValueKey<String>('srs-home-heatmap'),
-            skipOffstage: false,
-          ),
+        final Rect lower = tester.getRect(
+          find.byKey(lowerKey, skipOffstage: false),
         );
-        final Rect forecast = tester.getRect(
-          find.byKey(
-            const ValueKey<String>('srs-home-forecast'),
-            skipOffstage: false,
-          ),
-        );
-        expect(forecast.top, greaterThanOrEqualTo(heat.bottom));
-        expect(forecast.width, moreOrLessEquals(heat.width));
+        expect(lower.top, greaterThanOrEqualTo(upper.bottom));
+        expect(lower.width, moreOrLessEquals(upper.width));
         await _scrollHomeTo(
           tester,
           find.byKey(const ValueKey<String>('srs-home-today')),
@@ -1362,13 +1372,9 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await _settle(tester);
 
-        // 页头「开始复习」：从第一个还有活的顶层牌组开始（这里是有一张新卡的默认牌组）。
-        // Apple 窄屏的主按钮在今日卡底部（方案 A 拍板点 11）。
-        await tester.tap(
-          find.byKey(
-            ValueKey<String>(apple ? 'srs-home-start' : 'srs-masthead-start'),
-          ),
-        );
+        // 「开始复习」：从第一个还有活的顶层牌组开始（这里是有一张新卡的默认牌组）。
+        // 窄屏两套外观的主按钮都在今日卡底部。
+        await tester.tap(find.byKey(const ValueKey<String>('srs-home-start')));
         await _settle(tester);
         await expectReviewOf(def);
 
@@ -1466,36 +1472,32 @@ void main() {
             findsOneWidget,
           );
         } else {
-          // 未来 7 天到期在宽屏只出现一次：并进选中牌组的色块，不再单独一张卡。
-          expect(
-            find.descendant(
-              of: find.byKey(const ValueKey<String>('srs-home-deck-poster')),
-              matching: find.text(t.srs_home_forecast_title),
-            ),
-            findsOneWidget,
-          );
+          // M3E（用户 2026-12-25 方案 A）：左栏今天剩余 → 牌组表 → 选中牌组，右栏前后一周 → 学习记录；
+          // 「未来 7 天」并进前后一周，不再单独一张卡。
           expect(
             find.byKey(const ValueKey<String>('srs-home-forecast')),
             findsNothing,
           );
-          // 「今日」色块被同一行的牌组色块拉高时，近 7 天贴块底（不在大数字下留一截空）；
-          // 「连续天数」色块底部是累计统计。
-          final Rect todayBlock = tester.getRect(
-            find.byKey(const ValueKey<String>('srs-home-today-poster')),
-          );
-          final Rect deckBlock = tester.getRect(
-            find.byKey(const ValueKey<String>('srs-home-deck-poster')),
-          );
-          final Rect recent = tester.getRect(
-            find.byKey(const ValueKey<String>('srs-home-today-recent')),
-          );
+          Rect rectOf(String key) =>
+              tester.getRect(find.byKey(ValueKey<String>(key)));
+          final Rect today = rectOf('srs-home-today');
+          final Rect decks = rectOf('srs-home-decks');
+          final Rect deckCard = tester.getRect(detail(def));
+          final Rect week = rectOf('srs-home-week');
+          final Rect record = rectOf('srs-home-heatmap');
+          expect(decks.top, greaterThanOrEqualTo(today.bottom));
           expect(
-            todayBlock.top,
-            moreOrLessEquals(deckBlock.top),
-            reason: '同一行',
+            deckCard.top,
+            greaterThanOrEqualTo(decks.bottom),
+            reason: '选中牌组的详情单独一张卡，不夹在牌组行之间',
           );
-          expect(todayBlock.height, moreOrLessEquals(deckBlock.height));
-          expect(recent.bottom, moreOrLessEquals(todayBlock.bottom - 22));
+          if (week.left > today.left) {
+            expect(week.left, greaterThanOrEqualTo(today.right));
+            expect(week.top, moreOrLessEquals(today.top));
+          } else {
+            expect(week.top, greaterThanOrEqualTo(deckCard.bottom));
+          }
+          expect(record.top, greaterThanOrEqualTo(week.bottom));
           expect(
             find.byKey(const ValueKey<String>('srs-home-heatmap-totals')),
             findsOneWidget,
@@ -1754,19 +1756,25 @@ void main() {
         isFalse,
       );
 
-      // 整个行首（缩进 + 箭头 + 牌组图标）都是展开 / 收起的命中区：点图标只收起子牌组，
-      // 不会打开复习（用户 2026-10-16：只有箭头能折叠时太容易误触开始复习）。
+      // Apple：整个行首（缩进 + 箭头 + 牌组图标）都是展开 / 收起的命中区；M3E：箭头跟在名字后面，箭头框
+      // 48 见方连同两侧留白都算折叠，不会打开复习（用户 2026-10-16：太容易误触开始复习）。
       final Finder leading = find.byKey(
         ValueKey<String>('srs-deck-leading-toggle-$parent'),
       );
       expect(leading, findsOneWidget);
       final Rect leadingRect = tester.getRect(leading);
+      if (!apple) {
+        expect(leadingRect.width, greaterThanOrEqualTo(48));
+        expect(leadingRect.height, greaterThanOrEqualTo(48));
+      }
       await tester.tapAt(Offset(leadingRect.right - 4, leadingRect.center.dy));
       await _settle(tester, rounds: _kTreeSettleRounds);
       expect(childHeight(), 0, reason: '点行首图标收起后代');
       expect(find.byType(SrsReviewPage), findsNothing, reason: '没有进入复习');
-      // 行首左侧留白（缩进左边、贴着行边）同样算折叠区。
-      await tester.tapAt(Offset(leadingRect.left + 1, leadingRect.center.dy));
+      // 左缘同样算折叠区（M3E 再往外 6px 的留白也算）。
+      await tester.tapAt(
+        Offset(leadingRect.left + (apple ? 1 : -6), leadingRect.center.dy),
+      );
       await _settle(tester);
       expect(childHeight(), greaterThan(0), reason: '点行首左缘重新展开');
       expect(find.byType(SrsReviewPage), findsNothing, reason: '没有进入复习');
@@ -2380,17 +2388,6 @@ void main() {
     for (int depth = 0; depth < ids.length; depth++) {
       final Finder row = find.byKey(ValueKey<String>('srs-deck-${ids[depth]}'));
       expect(row, findsOneWidget);
-      final Finder indent = find.byKey(
-        ValueKey<String>('srs-deck-indent-${ids[depth]}'),
-      );
-      expect(indent, depth == 0 ? findsNothing : findsOneWidget);
-      if (depth > 0) {
-        expect(
-          tester.getSize(indent).width,
-          SrsDeckIndentGuides.widthFor(depth),
-        );
-      }
-      // 按名字取：顶层行多了一个画首字的形状徽章，不能按「含字母的第一个 Text」找。
       final Finder name = find.descendant(
         of: row,
         matching: find.text(names[depth]),
@@ -2401,30 +2398,40 @@ void main() {
         reason: '第 $depth 层的名字至少留出几个字的宽度（原来三级以下宽度为 0）',
       );
     }
-    // 计数 chip 列在各层对齐（行尾宽度不随层级变，子牌组行嵌在父色块里也一样）。
+    // 计数在各层右对齐（行尾宽度不随层级变）。
     final Set<double> rights = <double>{
       for (final String id in ids)
         tester
             .getTopRight(
               find.descendant(
                 of: find.byKey(ValueKey<String>('srs-deck-$id')),
-                matching: find.byType(SrsDeckCountChips),
+                matching: find.byType(SrsDeckCountCells),
               ),
             )
             .dx,
     };
     expect(rights, hasLength(1));
+    // 顶层牌组名与「牌组」标题左对齐，子牌组每层只缩进一级（用户 2026-12-25）。
+    double left(Finder f) => tester.getTopLeft(f).dx;
+    Finder nameOf(int i) => find.descendant(
+      of: find.byKey(ValueKey<String>('srs-deck-${ids[i]}')),
+      matching: find.text(names[i]),
+    );
+    expect(
+      left(nameOf(0)),
+      moreOrLessEquals(left(find.text(t.srs_home_decks_header))),
+    );
+    expect(left(nameOf(1)) - left(nameOf(0)), moreOrLessEquals(16));
     await _unmount(tester);
   });
 
   for (final bool apple in <bool>[false, true]) {
     final String ds = apple ? 'Apple' : 'MD3';
-    // 拼贴色块只属于 M3E：Apple（方案 A）牌组行是中性背景的 inset grouped 分组，没有按牌组
-    // 取色的色块（见「复习首页 Apple（方案 A）」组的牌组行用例；键盘 ← 收起子牌组见
-    // 「[Apple] 牌组列表：父牌组箭头收起 / 展开子牌组…」用例）。
+    // 牌组表只属于 M3E：Apple 牌组行是 inset grouped 分组（见「复习首页 Apple（方案 A）」组的牌组行用例；键盘
+    // ← 收起子牌组见「[Apple] 牌组列表：父牌组箭头收起 / 展开子牌组…」用例）。
     if (!apple) {
-      testWidgets('[$ds] 牌组列表（拼贴）：每个顶层牌组一块按牌组取色的色块，子牌组嵌在父色块里，'
-          '键盘收起后子行收成 0 高、色块随之变矮', (WidgetTester tester) async {
+      testWidgets('[$ds] 牌组列表：整棵树一张牌组表，箭头跟在名字后面，'
+          '键盘收起后子行收成 0 高、表随之变矮', (WidgetTester tester) async {
         final SrsDbStore store = await _openStore(tester);
         final String child = (await tester.runAsync(
           () => store.ensureDeckPath('Parent::Child'),
@@ -2442,57 +2449,42 @@ void main() {
           page: const SrsDeckListPage(),
           size: const Size(1100, 1600),
         );
-        Finder band(String id) => find.byKey(ValueKey<String>('srs-band-$id'));
+        final Finder table = find.byKey(
+          const ValueKey<String>('srs-home-decks'),
+        );
         Finder row(String id) => find.byKey(ValueKey<String>('srs-deck-$id'));
 
-        expect(band(parent), findsOneWidget, reason: '顶层牌组 Parent 一块色块');
-        expect(band(solo), findsOneWidget, reason: '顶层牌组 Solo 一块色块');
-        expect(band(child), findsNothing, reason: '子牌组不自成色块');
+        expect(table, findsOneWidget);
+        for (final String id in <String>[parent, child, solo]) {
+          expect(find.descendant(of: table, matching: row(id)), findsOneWidget);
+        }
         expect(
-          find.descendant(of: band(parent), matching: row(child)),
-          findsOneWidget,
-          reason: '子牌组是父色块里的内层行',
+          tester
+              .getTopLeft(
+                find.byKey(ValueKey<String>('srs-deck-leading-toggle-$parent')),
+              )
+              .dx,
+          greaterThanOrEqualTo(
+            tester
+                .getTopRight(
+                  find.descendant(
+                    of: row(parent),
+                    matching: find.text('Parent'),
+                  ),
+                )
+                .dx,
+          ),
         );
-        expect(
-          find.descendant(of: band(solo), matching: row(child)),
-          findsNothing,
-        );
-
-        // 色块配色与首页拼贴的牌组海报同一套（色相键 srs-deck:<牌组全名>：已配对设备上的同名
-        // 牌组与本机同色，设计稿 11-20 #17）。
-        Color bandColor(String id) =>
-            (tester
-                        .widget<DecoratedBox>(
-                          find
-                              .descendant(
-                                of: band(id),
-                                matching: find.byType(DecoratedBox),
-                              )
-                              .first,
-                        )
-                        .decoration
-                    as ShapeDecoration)
-                .color!;
-        final BuildContext context = tester.element(band(parent));
-        expect(
-          bandColor(parent),
-          fushiPosterColors(
-            context,
-            fushiPosterHue('srs-deck:Parent'),
-          ).container,
-        );
-
-        // 计数是带语义色的 chip（每行一组）。
         expect(
           find.descendant(
             of: row(child),
-            matching: find.byType(SrsDeckCountChips),
+            matching: find.byType(SrsDeckCountCells),
           ),
           findsOneWidget,
         );
 
-        // 键盘：焦点落在父牌组行内，← 收起。子行收成 0 高，父色块变矮。
-        final double expandedBand = tester.getSize(band(parent)).height;
+        // 键盘：焦点落在父牌组行内，← 收起。子行收成 0 高，表变矮。
+        final double expandedTable = tester.getSize(table).height;
         expect(tester.getSize(row(child)).height, greaterThan(0));
         final Element toggleElement = tester.element(
           find.byKey(ValueKey<String>('srs-deck-toggle-$parent')),
@@ -2519,9 +2511,9 @@ void main() {
         );
         expect(tester.getSize(row(child)).height, 0, reason: '收起后子行消失');
         expect(
-          tester.getSize(band(parent)).height,
-          lessThan(expandedBand),
-          reason: '色块底在 reveal 外面，随子行一起收矮',
+          tester.getSize(table).height,
+          lessThan(expandedTable),
+          reason: '卡底在 reveal 外面，随子行一起收矮',
         );
         await srsUntilStoreWritten(
           tester,
@@ -2530,7 +2522,7 @@ void main() {
           settleRounds: _kTreeSettleRounds,
         );
         expect(tester.getSize(row(child)).height, greaterThan(0));
-        expect(tester.getSize(band(parent)).height, closeTo(expandedBand, 0.5));
+        expect(tester.getSize(table).height, closeTo(expandedTable, 0.5));
         expect(tester.takeException(), isNull);
         await _unmount(tester);
       });
@@ -4730,7 +4722,7 @@ void _appleHomeTests() {
       );
       expect(tester.takeException(), isNull);
       expect(find.byType(SrsAppleCountTriple), findsWidgets);
-      expect(find.byType(SrsDeckCountChips), findsNothing);
+      expect(find.byType(SrsDeckCountCells), findsNothing);
       expect(
         find.descendant(
           of: find.byKey(const ValueKey<String>('srs-home-today')),
@@ -4747,9 +4739,9 @@ void _appleHomeTests() {
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey<String>('srs-home-deck-poster')),
+        find.byKey(const ValueKey<String>('srs-home-deck-card')),
         findsNothing,
-        reason: 'Apple 不再借 M3E 色块',
+        reason: 'Apple 不借 M3E 的卡',
       );
       await _unmount(tester);
 
@@ -4761,7 +4753,7 @@ void _appleHomeTests() {
         size: const Size(1100, 1600),
       );
       expect(find.byType(SrsAppleCountTriple), findsNothing);
-      expect(find.byType(SrsDeckCountChips), findsWidgets);
+      expect(find.byType(SrsDeckCountCells), findsWidgets);
       expect(find.byType(AppleSrsRing), findsNothing);
       await _unmount(tester);
     });

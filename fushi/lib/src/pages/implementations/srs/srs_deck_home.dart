@@ -271,12 +271,14 @@ abstract class _SrsHomeViewBase extends StatelessWidget {
     required EdgeInsets padding,
     required void Function(SrsDeckSummary deck) onOpen,
     String? selectedId,
+    Widget Function(BuildContext context, Widget? tree)? arrange,
   }) => _DeckList(
     key: ValueKey<String>('srs-tree-${rootId ?? '<root>'}'),
     data: data,
     rootId: rootId,
     selectedId: selectedId,
     stats: stats,
+    arrange: arrange,
     deleting: deleting,
     header: header,
     footer: footer,
@@ -345,27 +347,27 @@ class _SrsHomeView extends _SrsHomeViewBase {
     ),
   );
 
-  Widget _heatmap(SrsHomeStats s, {bool totals = false}) => FushiInputMemo(
+  Widget _heatmap(SrsHomeStats s) => FushiInputMemo(
     key: const ValueKey<String>('srs-home-heatmap-memo'),
-    inputs: <Object?>[s.reviewFigures, totals],
+    inputs: <Object?>[s.reviewFigures],
     builder: (BuildContext context) => _SrsHeatmapCard(
       key: const ValueKey<String>('srs-home-heatmap'),
       stats: s,
-      totals: totals,
     ),
   );
 
-  /// 根层树上方的部分：横幅 + 今日计划 + 「牌组 · N 张」。
-  List<Widget> _rootHeader({required bool horizontal}) => <Widget>[
-    ...banners,
-    if (data.totalCards > 0) _todayPlan(horizontal: horizontal),
-    if (data.decks.isNotEmpty)
-      _SrsHomeSectionHeader(
-        key: const ValueKey<String>('srs-home-decks-header'),
-        title: t.srs_home_decks_header,
-        trailing: t.srs_home_deck_cards(n: data.totalCards),
-      ),
-  ];
+  /// 根层树上方的部分：横幅 + 今日计划 + 「牌组 · N 张」（[cards]：统一卡面的版式里标题在牌组卡内，不另出）。
+  List<Widget> _rootHeader({required bool horizontal, bool cards = false}) =>
+      <Widget>[
+        ...banners,
+        if (data.totalCards > 0) _todayPlan(horizontal: horizontal),
+        if (data.decks.isNotEmpty && !cards)
+          _SrsHomeSectionHeader(
+            key: const ValueKey<String>('srs-home-decks-header'),
+            title: t.srs_home_decks_header,
+            trailing: t.srs_home_deck_cards(n: data.totalCards),
+          ),
+      ];
 
   /// 根层树下面的「已配对设备」分区（没有可用主机时为空）。
   List<Widget> _pairedSection() {
@@ -379,18 +381,9 @@ class _SrsHomeView extends _SrsHomeViewBase {
     ];
   }
 
-  /// 重设计外壳的宽屏版式（用户 2026-11-13「复习还是有点不协调」）：整页一种色块
-  /// 语言、一条滚动——
-  ///
-  /// - 首行 = 等高三块（[HomePosterRows]，与首页仪表盘同一套按行拉齐的排布，
-  ///   底边对齐）：今日计划 · 选中牌组（保持率 + 未来 7 天到期 + 复习 / 浏览 /
-  ///   选项）· 连续天数热力图；放不下三列时排成 2 + 1；
-  /// - 下面是「牌组」分区标题 + 整宽牌组树（有活的行点行 = 复习；没活的行点行、行菜单
-  ///   「牌组详情」、点计数区 = 首行中间那块换成该牌组）。
-  ///
-  /// 未来 7 天到期只在牌组块里出现一次（单牌组时它就是全库）；「开始复习」只在
-  /// 页头主按钮。
-  Widget _buildPosterWide(
+  /// 重设计外壳的宽屏版式（用户 2026-12-25 定稿方案 A）：统一卡面、一条滚动。横幅整宽在上；下面左栏是今天剩余 →
+  /// 牌组表 → 选中牌组，右栏是前后一周 → 学习记录（→ RWKV 此刻）。正文窄于 [_kSrsHomeTwoColumnMin] 时排成一列。
+  Widget _buildCardsWide(
     BuildContext context,
     Map<String, SrsDeckSummary> byId,
     double top,
@@ -398,54 +391,64 @@ class _SrsHomeView extends _SrsHomeViewBase {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final SrsDeckSummary? selected = _srsHomeSelection(data, byId, selectedId);
     final SrsHomeStats? s = stats;
-    final Widget? detail = selected == null
-        ? null
-        : AnimatedSwitcher(
-            duration: fushiMotionDuration(context, FushiMotion.medium),
-            switchInCurve: FushiMotion.enter,
-            switchOutCurve: FushiMotion.exit,
-            // passthrough：行高拉齐的最小高度要传到色块本身，新旧两层都撑满。
-            layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
-              fit: StackFit.passthrough,
-              alignment: AlignmentDirectional.topCenter,
-              children: <Widget>[...previous, ?current],
-            ),
-            child: KeyedSubtree(
-              key: ValueKey<String>('srs-home-detail-pane-${selected.deck.id}'),
-              child: _detail(selected, byId),
-            ),
-          );
-    final List<Widget> band = <Widget>[
-      if (data.totalCards > 0) _todayPlan(horizontal: true),
-      ?detail,
-      if (s != null) _heatmap(s, totals: true),
-    ];
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double content = math.min(
           constraints.maxWidth - tokens.spacing.page * 2,
-          _kSrsHomeContentMaxWidth,
+          _kSrsHomeCardsMaxWidth,
         );
         final double side = math.max(0, (constraints.maxWidth - content) / 2);
+        final bool twoColumns = content >= _kSrsHomeTwoColumnMin;
         return _tree(
           rootId: null,
           selectedId: selected?.deck.id,
-          header: <Widget>[
-            ...banners,
-            if (band.isNotEmpty)
-              HomePosterRows(
-                key: const ValueKey<String>('srs-home-band'),
-                gap: kFushiCoverBlockSpacing,
-                minColumnWidth: 340,
-                children: band,
-              ),
-            if (data.decks.isNotEmpty)
-              _SrsHomeSectionHeader(
-                key: const ValueKey<String>('srs-home-decks-header'),
-                title: t.srs_home_decks_header,
-                trailing: t.srs_home_deck_cards(n: data.totalCards),
-              ),
-          ],
+          header: banners,
+          arrange: (BuildContext context, Widget? tree) {
+            final List<Widget> work = <Widget>[
+              if (data.totalCards > 0) _todayPlan(horizontal: true),
+              ?tree,
+              if (selected != null)
+                AnimatedSwitcher(
+                  duration: fushiMotionDuration(context, FushiMotion.medium),
+                  switchInCurve: FushiMotion.enter,
+                  switchOutCurve: FushiMotion.exit,
+                  layoutBuilder: _srsTopStackLayout,
+                  child: KeyedSubtree(
+                    key: ValueKey<String>(
+                      'srs-home-detail-pane-${selected.deck.id}',
+                    ),
+                    child: _detail(selected, byId),
+                  ),
+                ),
+            ];
+            final List<Widget> record = <Widget>[
+              if (s != null) ..._srsHomeRecordCards(s, data),
+            ];
+            Widget column(List<Widget> children, {required int from}) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              spacing: _kSrsHomeCardGap,
+              children: <Widget>[
+                for (int i = 0; i < children.length; i++)
+                  FushiStaggeredEntrance(index: from + i, child: children[i]),
+              ],
+            );
+            if (!twoColumns || record.isEmpty) {
+              return column(<Widget>[...work, ...record], from: 0);
+            }
+            return Row(
+              key: const ValueKey<String>('srs-home-band'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: _kSrsHomeCardGap,
+              children: <Widget>[
+                Expanded(child: column(work, from: 0)),
+                SizedBox(
+                  width: (content * 0.3).clamp(380.0, 560.0),
+                  child: column(record, from: 1),
+                ),
+              ],
+            );
+          },
           footer: _pairedSection(),
           padding: EdgeInsets.fromLTRB(
             side,
@@ -470,7 +473,7 @@ class _SrsHomeView extends _SrsHomeViewBase {
     final SrsHomeStats? s = stats;
 
     if (wide && shellRedesignActive(context)) {
-      return _buildPosterWide(context, byId, top);
+      return _buildCardsWide(context, byId, top);
     }
 
     if (wide) {
@@ -579,7 +582,10 @@ class _SrsHomeView extends _SrsHomeViewBase {
     if (focused == null) {
       body = _tree(
         rootId: null,
-        header: _rootHeader(horizontal: false),
+        header: _rootHeader(
+          horizontal: false,
+          cards: shellRedesignActive(context),
+        ),
         footer: <Widget>[
           ..._pairedSection(),
           if (s != null)
@@ -615,7 +621,7 @@ class _SrsHomeView extends _SrsHomeViewBase {
             onFocus: onFocus,
           ),
           _detail(focused, byId),
-          if (hasChildren)
+          if (hasChildren && !shellRedesignActive(context))
             _SrsHomeSectionHeader(
               key: const ValueKey<String>('srs-home-subdecks-header'),
               title: t.srs_home_subdecks_header,
@@ -653,7 +659,7 @@ class _SrsHomeSectionHeader extends StatelessWidget {
     final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final String? more = trailing;
     if (shellRedesignActive(context)) {
-      // 色块版式的分区标题（与书架 / 视频 / 音乐「最近添加」同一款）。
+      // 重设计外壳的分区标题（与书架 / 视频 / 音乐「最近添加」同一款）。
       return Padding(
         padding: EdgeInsetsDirectional.only(
           start: tokens.spacing.gap / 2,
@@ -838,22 +844,16 @@ class _SrsTodayPlan extends StatelessWidget {
         : null;
 
     if (shellRedesignActive(context)) {
-      return _SrsTodayPoster(
+      return _SrsTodayCard(
+        data: data,
+        stats: s,
+        review: review,
         remaining: remaining,
         pending: pending,
-        allDone: allDone,
         title: title,
-        minutes: minutes != null && !allDone
-            ? t.srs_home_minutes(n: minutes)
-            : null,
-        startFrom: go != null && rootsWithWork > 1
-            ? t.srs_home_start_from(name: go.deck.name)
-            : null,
-        data: data,
-        review: review,
-        stats: s,
+        minutes: allDone ? null : minutes,
         target: go,
-        horizontal: horizontal,
+        onReview: onReview,
       );
     }
 
@@ -896,280 +896,6 @@ class _SrsTodayPlan extends StatelessWidget {
   }
 }
 
-/// 重设计外壳的今日计划（复习页首块）：按「从哪个牌组开始」取色的海报色块（与
-/// 首页仪表盘复习块同色）。左上是事实 chip（约几分钟 / 多个顶层牌组有活时「从
-/// 哪个开始」），右上是今日进度圆环（已完成 ÷ 已完成 + 剩余，中间带 %），正下方
-/// 一行「已完成 N 张」点明圆环的含义；正中是今天还剩的张数大字（全部完成 / 准备
-/// 中时换成状态大字），下面到期 / 学习中 / 新卡三个计数 chip；块底是近 7 天复习量
-/// （[_SrsRecentReviews]，同一行被拉高时贴底，见 [HomePosterSpread]）。
-///
-/// 不画水印（用户 2026-11-13：被块裁掉半个字、压在内容上），也不放「开始复习」：
-/// 页头主按钮（[FushiMastheadCtaButton]，同一口径 [SrsDeckListData.firstRootWithWork]）
-/// 是这页唯一的开始入口；未来 7 天到期归牌组色块 / 窄屏的到期块，这里不再重复。
-class _SrsTodayPoster extends StatelessWidget {
-  const _SrsTodayPoster({
-    required this.remaining,
-    required this.pending,
-    required this.allDone,
-    required this.title,
-    required this.minutes,
-    required this.startFrom,
-    required this.data,
-    required this.review,
-    required this.stats,
-    required this.target,
-    required this.horizontal,
-  });
-
-  final int remaining;
-  final bool pending;
-  final bool allDone;
-
-  /// 没有剩余时的大字文案（「准备中」/「今天全部完成」/ 归零的原因）。
-  final String? title;
-
-  /// 「约 N 分钟」；算不出或全部完成时为 null。
-  final String? minutes;
-
-  /// 多个顶层牌组有活时「从「X」开始」；否则 null。
-  final String? startFrom;
-  final SrsDeckListData data;
-
-  /// 全部顶层牌组合计的到期一格。
-  final SrsReviewCell review;
-  final SrsHomeStats? stats;
-
-  /// 页头「开始复习」从哪个顶层牌组开始（取色用）；null = 今天没有活。
-  final SrsDeckSummary? target;
-  final bool horizontal;
-
-  @override
-  Widget build(BuildContext context) {
-    final SrsDeckSummary? go = target;
-    final FushiCoverBlockColors colors = fushiPosterColors(
-      context,
-      fushiPosterHue(go?.deck.id ?? 'srs-today'),
-    );
-    final int done = stats?.doneToday ?? 0;
-    final int total = done + remaining;
-    final double ratio = total == 0 ? (allDone ? 1 : 0) : done / total;
-    final TextStyle base =
-        Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
-    final TextStyle caption = FushiPosterText.caption
-        .on(base)
-        .copyWith(color: colors.onContainer.withValues(alpha: 0.85));
-    final String? headline = title;
-    final String? note = review.note;
-    final Widget figure = headline != null
-        ? Text(
-            headline,
-            key: const ValueKey<String>('srs-home-today-title'),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style:
-                (horizontal
-                        ? FushiPosterText.display
-                        : FushiPosterText.headline)
-                    .on(base)
-                    .copyWith(color: colors.accent),
-          )
-        : FushiPosterFigure(
-            value: review.mark(remaining),
-            unit: t.widget_settings_unit_cards,
-            colors: colors,
-            size: horizontal
-                ? FushiPosterFigureSize.large
-                : FushiPosterFigureSize.regular,
-          );
-    final List<String> facts = <String>[?minutes, ?startFrom];
-    final String doneLabel = t.srs_home_done_count(n: done);
-    final SrsHomeStats? s = stats;
-    final List<Widget> top = <Widget>[
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 12,
-        children: <Widget>[
-          Expanded(
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: <Widget>[
-                FushiPosterChip(
-                  colors: colors,
-                  icon: FushiIcons.repeat,
-                  label: t.stat_today,
-                ),
-                for (final String fact in facts)
-                  FushiPosterChip(colors: colors, label: fact),
-              ],
-            ),
-          ),
-          Semantics(
-            key: const ValueKey<String>('srs-home-today-ring'),
-            container: true,
-            label: '$doneLabel · ${_srsPercent(ratio)}',
-            excludeSemantics: true,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 6,
-              children: <Widget>[
-                FushiPosterRing(
-                  value: ratio,
-                  colors: colors,
-                  size: horizontal ? 72 : 60,
-                ),
-                Text(doneLabel, maxLines: 1, style: caption),
-              ],
-            ),
-          ),
-        ],
-      ),
-      figure,
-      if (!allDone)
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: <Widget>[
-            FushiPosterChip(
-              colors: colors,
-              solid: true,
-              label: pending && data.todayReview == 0
-                  ? '${t.srs_home_meta_due(n: 0)} '
-                        '(${t.srs_home_meta_pending})'
-                  : _srsDueText(review),
-            ),
-            FushiPosterChip(
-              colors: colors,
-              label: t.srs_home_meta_learning(n: data.todayLearn),
-            ),
-            FushiPosterChip(
-              colors: colors,
-              label: t.srs_home_meta_new(n: data.todayNew),
-            ),
-          ],
-        ),
-      if (note != null)
-        Text(
-          note,
-          key: const ValueKey<String>('srs-home-today-review-note'),
-          style: caption,
-        ),
-    ];
-    return FushiPosterBlock(
-      key: const ValueKey<String>('srs-home-today-poster'),
-      watermark: '',
-      colors: colors,
-      // 块里没有点按目标（开始入口在页头），不随悬停抬升。
-      hoverEnabled: false,
-      // 同一行被「正在背」拉高时，近 7 天贴块底，空出来的高度落在大数字和它之间。
-      stretchContent: true,
-      child: HomePosterSpread(
-        split: top.length,
-        children: <Widget>[
-          for (final Widget w in top)
-            Align(alignment: AlignmentDirectional.centerStart, child: w),
-          // 只在宽屏首行（与牌组色块同行拉齐）加：手机上一列竖排，没有空可填，
-          // 加了只会把牌组树往下推。
-          if (s != null && horizontal)
-            _SrsRecentReviews(
-              key: const ValueKey<String>('srs-home-today-recent'),
-              stats: s,
-              colors: colors,
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 「今日」色块底部的近 7 天复习量：标题 + 日均、逐日柱（今天实色，悬停看当天次数）、
-/// 星期刻度。数据是全部历史的 [SrsHomeStats.countsByDay]，纯 RWKV 牌组也有。
-class _SrsRecentReviews extends StatelessWidget {
-  const _SrsRecentReviews({
-    super.key,
-    required this.stats,
-    required this.colors,
-  });
-
-  final SrsHomeStats stats;
-  final FushiCoverBlockColors colors;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextStyle base =
-        Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
-    final TextStyle caption = FushiPosterText.caption
-        .on(base)
-        .copyWith(color: colors.onContainer.withValues(alpha: 0.85));
-    final TextStyle tick = FushiPosterText.badge
-        .on(base)
-        .copyWith(color: colors.onContainer.withValues(alpha: 0.7));
-    final List<int> days = stats.recentCounts();
-    final int last = days.length - 1;
-    final int sum = days.fold<int>(0, (int a, int n) => a + n);
-    final String average =
-        '${t.srs_stats_avg_per_day} '
-        '${days.isEmpty ? 0 : (sum / days.length).round()}';
-    return Semantics(
-      container: true,
-      label:
-          '${t.srs_stats_period_week} · '
-          '${t.srs_stats_reviews_count(n: sum)} · $average',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        spacing: 6,
-        children: <Widget>[
-          ExcludeSemantics(
-            child: Row(
-              spacing: 8,
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    t.srs_stats_period_week,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: caption,
-                  ),
-                ),
-                Text(average, maxLines: 1, style: caption),
-              ],
-            ),
-          ),
-          FushiPosterBars(
-            values: days,
-            colors: colors,
-            highlightIndex: last,
-            height: 56,
-            labels: <String>[
-              for (int i = 0; i < days.length; i++)
-                '${_srsHomeDate(stats.today - last + i, DateFormat.MMMd)} · '
-                    '${t.srs_stats_reviews_count(n: days[i])}',
-            ],
-          ),
-          ExcludeSemantics(
-            child: Row(
-              spacing: 5,
-              children: <Widget>[
-                for (int i = 0; i < days.length; i++)
-                  Expanded(
-                    child: Text(
-                      _srsForecastLabel(stats.today, i - last),
-                      maxLines: 1,
-                      overflow: TextOverflow.clip,
-                      textAlign: TextAlign.center,
-                      style: tick,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// 今日计划条的分段进度条：今日已完成一段 + 剩余按到期 / 学习中 / 新卡三色分段，总长 = 已完成 + 剩余。
 class _SrsTodayBar extends StatelessWidget {
   const _SrsTodayBar({
@@ -1180,6 +906,8 @@ class _SrsTodayBar extends StatelessWidget {
     required this.doneColor,
     required this.track,
     required this.colors,
+    this.height = 10,
+    this.remainingAlpha = 0.45,
   });
 
   final int done;
@@ -1190,26 +918,29 @@ class _SrsTodayBar extends StatelessWidget {
   final Color track;
   final ({Color fresh, Color learn, Color review}) colors;
 
-  static const double _height = 10;
+  final double height;
+
+  /// 剩余三段的不透明度：缺省浅一档，和实色的「已完成」拉开层次；已完成是中性色时给 1。
+  final double remainingAlpha;
+
   static const double _gap = 2;
 
   @override
   Widget build(BuildContext context) {
     final List<(int, Color)> parts = <(int, Color)>[
       (done, doneColor),
-      // 剩余三段用浅一档的同色，和「已完成」那段（实色）拉开层次。
-      (review, colors.review.withValues(alpha: 0.45)),
-      (learn, colors.learn.withValues(alpha: 0.45)),
-      (fresh, colors.fresh.withValues(alpha: 0.45)),
+      (review, colors.review.withValues(alpha: remainingAlpha)),
+      (learn, colors.learn.withValues(alpha: remainingAlpha)),
+      (fresh, colors.fresh.withValues(alpha: remainingAlpha)),
     ];
     final int total = parts.fold<int>(0, (int a, (int, Color) p) => a + p.$1);
     final Duration duration = fushiMotionDuration(context, FushiMotion.long);
     return Semantics(
       label: t.srs_home_done_count(n: done),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(_height / 2),
+        borderRadius: BorderRadius.circular(height / 2),
         child: SizedBox(
-          height: _height,
+          height: height,
           child: DecoratedBox(
             decoration: BoxDecoration(color: track),
             child: LayoutBuilder(
@@ -1338,16 +1069,10 @@ class _SrsDeckBadge extends StatelessWidget {
     required this.size,
     required this.label,
     this.done = false,
-    this.fill,
-    this.ink,
   });
 
   final RoundedPolygon shape;
   final double size;
-
-  /// 色块里的徽章：底色 / 字色取块的配色（不传 = 主题色）。
-  final Color? fill;
-  final Color? ink;
 
   /// 徽章里的字（牌组名首字）。
   final String label;
@@ -1356,18 +1081,15 @@ class _SrsDeckBadge extends StatelessWidget {
   final bool done;
 
   /// 两套设计系统的徽章不成对：Apple 圆角方块 + 强调色着色 / MD3 M3E 形状 + 主容器
-  /// （做完了换弱化色）。块里的徽章传了 [fill] / [ink] 时两套都用块的配色。
+  /// （做完了换弱化色）。
   @override
   Widget build(BuildContext context) => FushiSkinSwitch(
     material: (BuildContext context) {
       final ColorScheme scheme = Theme.of(context).colorScheme;
       return _buildBadge(
         context,
-        fill:
-            fill ??
-            (done ? scheme.surfaceContainerHighest : scheme.primaryContainer),
-        ink:
-            ink ?? (done ? scheme.onSurfaceVariant : scheme.onPrimaryContainer),
+        fill: done ? scheme.surfaceContainerHighest : scheme.primaryContainer,
+        ink: done ? scheme.onSurfaceVariant : scheme.onPrimaryContainer,
         border: MaterialShapeBorder(shape: shape),
       );
     },
@@ -1375,8 +1097,8 @@ class _SrsDeckBadge extends StatelessWidget {
       final Color accent = appleColorsOf(context).accent;
       return _buildBadge(
         context,
-        fill: fill ?? accent.withValues(alpha: done ? 0.08 : 0.18),
-        ink: ink ?? accent,
+        fill: accent.withValues(alpha: done ? 0.08 : 0.18),
+        ink: accent,
         border: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(size / 4),
         ),
@@ -1444,11 +1166,9 @@ class _SrsDeckDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (shellRedesignActive(context)) {
-      return _SrsDeckPoster(
+      return _SrsDeckCard(
         deck: deck,
         detail: detail,
-        today: today,
-        shape: shape,
         isDefault: isDefault,
         canMoveUp: canMoveUp,
         canMoveDown: canMoveDown,
@@ -1662,320 +1382,6 @@ class _SrsDeckDetail extends StatelessWidget {
   }
 }
 
-/// 重设计外壳的牌组详情（宽屏首行中间那块 / 手机牌组详情页）：按牌组 id 取色的
-/// 海报色块，信息与 [_SrsDeckDetail] 的卡片形态一一对应——形状徽章 + 名字 + 张数
-/// 统计；保持率大字（原来孤零零的「保持率」小卡并进来）；未来 7 天逐日到期的小柱
-/// （悬停看当天张数）+「明天 N 张」；按钮「复习这个牌组」「浏览卡片」「选项」，
-/// 配色取块自己的取色方案。不画水印。
-class _SrsDeckPoster extends StatelessWidget {
-  const _SrsDeckPoster({
-    required this.deck,
-    required this.detail,
-    required this.today,
-    required this.shape,
-    required this.isDefault,
-    required this.canMoveUp,
-    required this.canMoveDown,
-    required this.onReview,
-    required this.onAction,
-  });
-
-  final SrsDeckSummary deck;
-  final SrsHomeDeckDetail? detail;
-  final int? today;
-  final RoundedPolygon shape;
-  final bool isDefault;
-  final bool canMoveUp;
-  final bool canMoveDown;
-  final void Function(SrsDeckSummary deck) onReview;
-  final void Function(SrsDeckSummary deck, _DeckAction action) onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    // 与牌组树里这个牌组的色块同色（[_srsDeckBandColors]，按牌组全名取色相）。
-    final FushiCoverBlockColors colors = _srsDeckBandColors(context, deck);
-    final TextStyle base =
-        Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
-    final TextStyle caption = FushiPosterText.caption
-        .on(base)
-        .copyWith(color: colors.onContainer.withValues(alpha: 0.85));
-    final TextStyle tick = FushiPosterText.badge
-        .on(base)
-        .copyWith(color: colors.onContainer.withValues(alpha: 0.7));
-    final SrsHomeDeckDetail? d = detail;
-    final int? day = today;
-    final bool work = _srsDeckHasWork(deck);
-    final List<int>? days = d?.forecast;
-    final double? retention = d?.retention;
-    final double? target = d?.desiredRetention;
-    // 纯 RWKV 的牌组没有到期日预测（恒为空），不画那排柱，改画「RWKV 此刻」。
-    final bool showForecast = d == null || d.showsForecast;
-    final SrsRwkvNow? rwkvNow = d?.rwkvNow;
-
-    final Widget head = Row(
-      spacing: 14,
-      children: <Widget>[
-        _SrsDeckBadge(
-          shape: shape,
-          size: 52,
-          label: _srsDeckInitial(deck),
-          fill: colors.accent,
-          ink: colors.container,
-        ),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            spacing: 2,
-            children: <Widget>[
-              FushiTooltip(
-                message: deck.fullName,
-                child: Text(
-                  deck.deck.name,
-                  key: ValueKey<String>('srs-home-detail-name-${deck.deck.id}'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: FushiPosterText.name
-                      .on(base)
-                      .copyWith(color: colors.onContainer),
-                ),
-              ),
-              Text(
-                d == null
-                    ? t.srs_home_deck_cards(n: deck.totalCards)
-                    : t.srs_home_deck_card_counts(
-                        n: deck.totalCards,
-                        fresh: d.newCards,
-                        mature: d.matureCards,
-                      ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: caption,
-              ),
-              Text(
-                _srsDeckMeta(deck),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: caption,
-              ),
-              if (SrsReviewCell.ofDeck(deck).note case final String note)
-                Text(
-                  note,
-                  key: const ValueKey<String>('srs-home-detail-review-note'),
-                  style: caption,
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-
-    final Widget retentionPart;
-    if (d == null) {
-      retentionPart = const SizedBox(height: 56);
-    } else if (retention == null) {
-      retentionPart = Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: <Widget>[
-          FushiPosterChip(colors: colors, label: t.srs_home_retention_title),
-          Text(t.srs_home_retention_none, style: caption),
-        ],
-      );
-    } else {
-      retentionPart = Semantics(
-        container: true,
-        label: '${t.srs_home_retention_title} ${_srsPercent(retention)}',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          spacing: 6,
-          children: <Widget>[
-            ExcludeSemantics(
-              child: FushiPosterFigure(
-                value: _srsPercent(retention),
-                unit: t.srs_home_retention_title,
-                colors: colors,
-                size: FushiPosterFigureSize.compact,
-              ),
-            ),
-            Text(
-              t.srs_home_retention_detail(
-                target: target == null ? '—' : _srsPercent(target),
-                n: d.reviewsRecent,
-              ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: caption,
-            ),
-          ],
-        ),
-      );
-    }
-
-    final Widget forecastPart;
-    if (days == null || day == null || days.isEmpty) {
-      forecastPart = const SizedBox(height: 46);
-    } else {
-      forecastPart = Semantics(
-        container: true,
-        label: days.length > 1
-            ? '${t.srs_home_forecast_title} · '
-                  '${t.srs_home_forecast_tomorrow(n: days[1])}'
-            : t.srs_home_forecast_title,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          spacing: 6,
-          children: <Widget>[
-            ExcludeSemantics(
-              child: Row(
-                spacing: 8,
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      t.srs_home_forecast_title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: caption,
-                    ),
-                  ),
-                  if (days.length > 1)
-                    Text(
-                      t.srs_home_forecast_tomorrow(n: days[1]),
-                      maxLines: 1,
-                      style: caption,
-                    ),
-                ],
-              ),
-            ),
-            FushiPosterBars(
-              values: days,
-              colors: colors,
-              labels: <String>[
-                for (int i = 0; i < days.length; i++)
-                  '${_srsForecastTitle(day, i)} · '
-                      '${t.srs_home_deck_cards(n: days[i])}',
-              ],
-            ),
-            ExcludeSemantics(
-              child: Row(
-                spacing: 5,
-                children: <Widget>[
-                  for (int i = 0; i < days.length; i++)
-                    Expanded(
-                      child: Text(
-                        _srsForecastLabel(day, i),
-                        maxLines: 1,
-                        overflow: TextOverflow.clip,
-                        textAlign: TextAlign.center,
-                        style: tick,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final Widget actions = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: <Widget>[
-        FushiPressScale(
-          child: FushiFilledButton.icon(
-            key: const ValueKey<String>('srs-home-detail-review'),
-            style: fushiPosterButtonStyle(colors),
-            onPressed: work ? () => onReview(deck) : null,
-            icon: const FushiIcon(FushiIcons.play),
-            label: Text(t.srs_home_review_deck),
-          ),
-        ),
-        FushiPressScale(
-          child: FushiFilledButton.tonalIcon(
-            key: const ValueKey<String>('srs-home-detail-browse'),
-            style: fushiPosterButtonStyle(colors, tonal: true),
-            onPressed: () => onAction(deck, _DeckAction.browse),
-            icon: const FushiIcon(FushiIcons.search),
-            label: Text(t.srs_home_browse_cards),
-          ),
-        ),
-        Builder(
-          builder: (BuildContext anchor) {
-            void open() => unawaited(
-              _showDeckMenu(
-                anchor,
-                deck: deck,
-                isDefault: isDefault,
-                canMoveUp: canMoveUp,
-                canMoveDown: canMoveDown,
-                onAction: onAction,
-              ),
-            );
-            return FushiMenuPressHold(
-              onOpen: open,
-              child: FushiPressScale(
-                child: FushiFilledButton.tonalIcon(
-                  key: const ValueKey<String>('srs-home-detail-options'),
-                  style: fushiPosterButtonStyle(colors, tonal: true),
-                  onPressed: open,
-                  icon: const FushiIcon(FushiIcons.settings),
-                  label: Text(t.srs_home_deck_options),
-                ),
-              ),
-            );
-          },
-        ),
-      ],
-    );
-
-    return FushiPosterBlock(
-      key: const ValueKey<String>('srs-home-deck-poster'),
-      watermark: '',
-      colors: colors,
-      // 块里有自己的按钮，整块不是点按目标，不随悬停抬升。
-      hoverEnabled: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        spacing: 16,
-        children: <Widget>[
-          head,
-          KeyedSubtree(
-            key: const ValueKey<String>('srs-home-detail-retention'),
-            child: retentionPart,
-          ),
-          if (showForecast) forecastPart,
-          if (rwkvNow != null)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              spacing: 6,
-              children: <Widget>[
-                Text(t.srs_stats_rwkv_now_title, style: caption),
-                _SrsRwkvNowView(
-                  key: const ValueKey<String>('srs-home-detail-rwkv'),
-                  now: rwkvNow,
-                  target: target,
-                  queued: srsHomeRwkvQueued(
-                    reviewCount: deck.reviewCount,
-                    hasDueDateCards: d?.hasDueDateCards ?? true,
-                    rwkvPending: deck.rwkvPending,
-                  ),
-                  poster: colors,
-                ),
-              ],
-            ),
-          actions,
-        ],
-      ),
-    );
-  }
-}
-
 /// 未来几天逐日到期的小柱状图（复用统计页的 [SrsBarChart]：点按 / 悬停看当天张数）。
 class _SrsForecastChart extends StatelessWidget {
   const _SrsForecastChart({required this.values, required this.today});
@@ -2011,13 +1417,9 @@ class _SrsForecastChart extends StatelessWidget {
 
 /// 复习热力图卡：「连续 N 天 · 最长 M 天」+ 统计页同款日历热力图。
 class _SrsHeatmapCard extends ConsumerWidget {
-  const _SrsHeatmapCard({super.key, required this.stats, this.totals = false});
+  const _SrsHeatmapCard({super.key, required this.stats});
 
   final SrsHomeStats stats;
-
-  /// 色块底部加累计统计（[_SrsStudyTotals]）：只有宽屏首行（与牌组色块同行拉齐、
-  /// 有空可填）给 true；手机树下的那张不加，免得把页面拉长。
-  final bool totals;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2030,77 +1432,7 @@ class _SrsHeatmapCard extends ConsumerWidget {
       monthLabel: (int day) => _srsHomeDate(day, DateFormat.MMM),
     );
     if (shellRedesignActive(context)) {
-      // 「连续天数」色块：连续天数大字 + 最长连续 + 统计页同款热力图。不画水印
-      // （用户 2026-11-13：裁成半个字、压在内容上）。
-      final FushiCoverBlockColors colors = fushiPosterColors(
-        context,
-        fushiPosterHue('srs-home-heatmap'),
-      );
-      final TextStyle base =
-          Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
-      final List<Widget> top = <Widget>[
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: FushiPosterChip(
-            colors: colors,
-            icon: FushiIcons.streak,
-            label: t.stat_streak,
-          ),
-        ),
-        Semantics(
-          label: t.srs_home_streak_longest(
-            n: stats.streak,
-            m: stats.longestStreak,
-          ),
-          excludeSemantics: true,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            spacing: 12,
-            children: <Widget>[
-              FushiPosterFigure(
-                value: '${stats.streak}',
-                unit: t.widget_label_streak_days,
-                colors: colors,
-                size: FushiPosterFigureSize.compact,
-              ),
-              Expanded(
-                child: Text(
-                  '${t.srs_stats_streak_longest} · '
-                  '${stats.longestStreak} ${t.widget_label_streak_days}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.end,
-                  style: FushiPosterText.caption
-                      .on(base)
-                      .copyWith(
-                        color: colors.onContainer.withValues(alpha: 0.85),
-                      ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        heatmap,
-      ];
-      // 同一行被「正在背」拉高时，累计统计贴块底，空出来的高度落在热力图和它之间。
-      return FushiPosterBlock(
-        watermark: '',
-        colors: colors,
-        hoverEnabled: false,
-        stretchContent: true,
-        child: HomePosterSpread(
-          split: top.length,
-          children: <Widget>[
-            ...top,
-            if (totals)
-              _SrsStudyTotals(
-                key: const ValueKey<String>('srs-home-heatmap-totals'),
-                stats: stats,
-                colors: colors,
-              ),
-          ],
-        ),
-      );
+      return _SrsRecordCard(stats: stats, heatmap: heatmap);
     }
     return FushiHoverLift(
       builder: (BuildContext context, bool _) => FushiCard(
@@ -2127,76 +1459,6 @@ class _SrsHeatmapCard extends ConsumerWidget {
   }
 }
 
-/// 「连续天数」色块底部的累计统计：学习天数 / 复习量 / 学习日日均（全部历史，与统计页
-/// 「复习量」同一套标签）。
-class _SrsStudyTotals extends StatelessWidget {
-  const _SrsStudyTotals({super.key, required this.stats, required this.colors});
-
-  final SrsHomeStats stats;
-  final FushiCoverBlockColors colors;
-
-  @override
-  Widget build(BuildContext context) {
-    final TextStyle base =
-        Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
-    final TextStyle value = FushiPosterText.name
-        .on(base)
-        .copyWith(
-          color: colors.accent,
-          fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-        );
-    final TextStyle caption = FushiPosterText.caption
-        .on(base)
-        .copyWith(color: colors.onContainer.withValues(alpha: 0.85));
-    final NumberFormat number = NumberFormat.decimalPattern(
-      LocaleSettings.currentLocale.languageTag,
-    );
-    final int studied = stats.studiedDays;
-    final int total = stats.totalReviews;
-    final List<(String, String)> items = <(String, String)>[
-      (t.srs_stats_calendar_days_studied, t.srs_stats_days(n: studied)),
-      (t.srs_stats_reviews_title, number.format(total)),
-      (
-        t.srs_stats_avg_studied_day,
-        studied == 0 ? '—' : number.format((total / studied).round()),
-      ),
-    ];
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 12,
-      children: <Widget>[
-        for (final (String label, String text) in items)
-          Expanded(
-            child: Semantics(
-              container: true,
-              label: '$label $text',
-              excludeSemantics: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                spacing: 2,
-                children: <Widget>[
-                  Text(
-                    text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: value,
-                  ),
-                  Text(
-                    label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: caption,
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
 /// 全库未来 7 天到期卡：柱状图 + 「明天 N 张」。
 class _SrsForecastCard extends StatelessWidget {
   const _SrsForecastCard({super.key, required this.stats});
@@ -2208,48 +1470,6 @@ class _SrsForecastCard extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final List<int> forecast = stats.forecast;
-    if (shellRedesignActive(context)) {
-      // 全库未来 7 天（只在窄屏根层出现；宽屏由牌组色块带这张图，不重复）：
-      // 「明日到期」大字 + 逐日柱状图（点按 / 悬停看张数）。不画水印。
-      final FushiCoverBlockColors colors = fushiPosterColors(
-        context,
-        fushiPosterHue('srs-home-forecast'),
-      );
-      return FushiPosterBlock(
-        watermark: '',
-        colors: colors,
-        hoverEnabled: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          spacing: 12,
-          children: <Widget>[
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FushiPosterChip(
-                colors: colors,
-                icon: FushiIcons.calendar,
-                label: t.srs_home_forecast_title,
-              ),
-            ),
-            if (forecast.length > 1)
-              Semantics(
-                label: t.srs_home_forecast_tomorrow(n: forecast[1]),
-                child: ExcludeSemantics(
-                  child: FushiPosterFigure(
-                    value: '${forecast[1]}',
-                    unit: t.widget_label_due_tomorrow,
-                    colors: colors,
-                    size: FushiPosterFigureSize.compact,
-                  ),
-                ),
-              ),
-            if (forecast.isNotEmpty)
-              _SrsForecastChart(values: forecast, today: stats.today),
-          ],
-        ),
-      );
-    }
     return FushiHoverLift(
       builder: (BuildContext context, bool _) => FushiCard(
         pressScale: false,
@@ -2278,6 +1498,35 @@ class _SrsForecastCard extends StatelessWidget {
   }
 }
 
+/// 统一卡面版式的记录一栏：前后一周 → 学习记录 → RWKV 此刻（有这类卡时）。纯 RWKV 的库没有到期预测，前后一周只画过去
+/// 7 天（[_SrsWeekCard]），所以它恒在。
+List<Widget> _srsHomeRecordCards(SrsHomeStats stats, SrsDeckListData data) =>
+    <Widget>[
+      FushiInputMemo(
+        key: const ValueKey<String>('srs-home-week-memo'),
+        inputs: <Object?>[stats.reviewFigures, stats.dueFigures],
+        builder: (BuildContext context) => _SrsWeekCard(
+          key: const ValueKey<String>('srs-home-week'),
+          stats: stats,
+        ),
+      ),
+      FushiInputMemo(
+        key: const ValueKey<String>('srs-home-heatmap-memo'),
+        inputs: <Object?>[stats.reviewFigures],
+        builder: (BuildContext context) => _SrsHeatmapCard(
+          key: const ValueKey<String>('srs-home-heatmap'),
+          stats: stats,
+        ),
+      ),
+      ..._srsHomeDueCards(
+        stats,
+        data,
+        forecast: null,
+        rwkvNow: (Key key, SrsRwkvNow now, int? queued) =>
+            _SrsRwkvNowCard(key: key, stats: stats, now: now, queued: queued),
+      ),
+    ];
+
 /// 手机树下的两张小卡：热力图 + 未来 7 天，一律上下排（用户 2026-11-06：窄屏并排时
 /// 热力图只剩三个月、到期图横轴挤掉一半星期，两张都读不清）。
 class _SrsHomeStatsPair extends StatelessWidget {
@@ -2291,16 +1540,19 @@ class _SrsHomeStatsPair extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final bool cards = shellRedesignActive(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: tokens.spacing.gap,
-      children: <Widget>[
-        _SrsHeatmapCard(
-          key: const ValueKey<String>('srs-home-heatmap'),
-          stats: stats,
-        ),
-        ..._srsHomeDefaultDueCards(stats, data),
-      ],
+      spacing: cards ? _kSrsHomeCardGap : tokens.spacing.gap,
+      children: cards
+          ? _srsHomeRecordCards(stats, data)
+          : <Widget>[
+              _SrsHeatmapCard(
+                key: const ValueKey<String>('srs-home-heatmap'),
+                stats: stats,
+              ),
+              ..._srsHomeDefaultDueCards(stats, data),
+            ],
     );
   }
 }
