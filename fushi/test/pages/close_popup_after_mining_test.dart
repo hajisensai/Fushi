@@ -197,7 +197,7 @@ void main() {
       expect(accepted, 1);
     });
 
-    test('宿主没接的出口包装后仍是没接（桥据此判断能力）', () {
+    test('宿主没接的出口与关掉的牌组选择包装后不变（桥据此判断能力）', () {
       final PopupMiningBridge none = PopupMiningBridge(
         onMineEntry: null,
         onUpdateEntry: null,
@@ -208,12 +208,14 @@ void main() {
         onQueueOverwrite: null,
         onOpenInAnki: null,
         onOpenAdvancedMining: null,
+        deckChoice: false,
       );
       final PopupMiningBridge wrapped = none.begin();
       expect(wrapped.onMineEntry, isNull);
       expect(wrapped.onUpdateEntry, isNull);
       expect(wrapped.onMinedCardAction, isNull);
       expect(wrapped.onQueueOverwrite, isNull);
+      expect(wrapped.deckChoice, isFalse);
     });
   });
 
@@ -808,6 +810,7 @@ PopupMiningBridge _bridge({
       : (Map<String, String> _) => queueOverwrite(),
   onOpenInAnki: null,
   onOpenAdvancedMining: null,
+  deckChoice: true,
 );
 
 /// [path] 里全部 `DictionaryPopupLayer(...)` 构造（未解析的语法树里是方法调用形态，

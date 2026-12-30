@@ -18,6 +18,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart'
     show ValueListenable, visibleForTesting;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart'
+    show RenderSliver, RenderSliverCrossAxisGroup, SliverGeometry;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -115,6 +117,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
+    show FushiM3eShape;
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -145,7 +149,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart'
     show HomePosterRows;
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart'
-    show HomeAppleWidgetCard;
+    show HomeAppleWidgetCard, kHomeWidgetCardRadius;
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart'
     show FushiBlockSectionTitle;
 
@@ -1243,7 +1247,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
             !(wide && shellRedesignActive(context)))
           _librarySwitcher(libraries),
         // 彻底清除的字节层收尾出错（内核 `scrub_state`）：清除的原文还在磁盘上。下方间距由提示自己带（列表在它
-        // 后面不插间距，见 [_DeckList] 的 separatorBuilder）：没出错时零高度、不占一条空白，出现 / 消失连同间距
+        // 后面不插间距，见 [_DeckList]）：没出错时零高度、不占一条空白，出现 / 消失连同间距
         // 一起展开 / 收起。
         SrsScrubErrorNotice(
           error: inputs.scrubError,
@@ -1362,8 +1366,9 @@ class _DeckList extends StatefulWidget {
   /// 宽屏右栏正在显示的牌组：这一行高亮。
   final String? selectedId;
 
-  /// 牌组表版式里把整张牌组表（没有牌组时为 null）和别的卡排在一起（首页宽屏的两栏）；null = 牌组表单独占一项。
-  final Widget Function(BuildContext context, Widget? tree)? arrange;
+  /// 牌组表版式里把整张牌组表（一个 sliver；没有牌组时为 null）和别的卡排在一起（首页宽屏的两栏），返回排好的
+  /// sliver；null = 牌组表单独占一段。
+  final List<Widget> Function(BuildContext context, Widget? tree)? arrange;
 
   /// 首页统计（行内今日进度条）；还没读完时为 null。
   final SrsHomeStats? stats;
@@ -1538,7 +1543,6 @@ class _DeckListState extends State<_DeckList> {
     }
     final Map<String, int> rootIndex = _srsDeckRootIndex(all);
 
-    final List<Widget> items = <Widget>[...widget.header];
     // 每个牌组的前 / 后一个同级（列表是先序，同级已排好）：拖到行下缘、上移 / 下移用。
     final Map<String, String> next = <String, String>{};
     final Set<String> hasPrev = <String>{};
@@ -1630,62 +1634,49 @@ class _DeckListState extends State<_DeckList> {
       );
     }
 
-    // items 里第 k 项与第 k+1 项连成一体（中间不留卡片间距）的 k。
-    final Set<int> joined = <int>{};
-    // 排进 [_DeckList.arrange] 的那一项：入场错峰由里面的各张卡自己做，外面不再套一层。
-    int? arrangedAt;
-    if (table) {
-      final Widget? tree = decks.isEmpty
-          ? null
-          : _SrsDeckTable(
-              key: const ValueKey<String>('srs-home-decks'),
-              title: root == null
-                  ? t.srs_home_decks_header
-                  : t.srs_home_subdecks_header,
-              rows: <Widget>[
-                for (int i = 0; i < decks.length; i++) rowAt(i, index: i),
-              ],
-            );
-      final Widget Function(BuildContext context, Widget? tree)? arrange =
-          widget.arrange;
-      if (arrange != null) {
-        arrangedAt = items.length;
-        items.add(arrange(context, tree));
-      } else if (tree != null) {
-        items.add(tree);
-      }
-    } else {
-      int shown = 0;
-      for (int i = 0; i < decks.length; i++) {
-        // 分段卡的圆角按「可见行」里的位置算；隐藏行收成 0 高，位置无所谓。
-        final int index = visible[i] ? shown++ : shown;
-        items.add(rowAt(i, index: index));
-        // 牌组行是一组分段卡（行间 2px，由 FushiGroupedListItem 自己画）。
-        if (i < decks.length - 1) joined.add(items.length - 1);
-      }
-    }
-    items.addAll(widget.footer);
     final EdgeInsets padding = widget.padding;
+    final double blockGap = skin.blockGap(context);
+    // 自己带下方间距的横幅（[SrsScrubErrorNotice]：没出错时零高度，间距随它一起收起）后面不再留间距。
+    double gapAfter(Widget block) =>
+        block is SrsScrubErrorNotice ? 0 : blockGap;
+    final Widget list = table
+        ? _tableView(
+            context,
+            padding: padding,
+            blockGap: blockGap,
+            gapAfter: gapAfter,
+            tree: decks.isEmpty
+                ? null
+                : _SrsDeckTableSliver(
+                    key: const ValueKey<String>('srs-home-decks'),
+                    title: root == null
+                        ? t.srs_home_decks_header
+                        : t.srs_home_subdecks_header,
+                    rowIds: <String>[
+                      for (final SrsDeckSummary d in decks) d.deck.id,
+                    ],
+                    rowBuilder: (int i) => rowAt(i, index: i),
+                    // 排在别的卡中间时它是第二张（今天剩余之后）。
+                    entranceIndex: widget.arrange == null
+                        ? widget.header.length
+                        : 1,
+                  ),
+          )
+        : _segmentsView(
+            padding: padding,
+            gapAfter: gapAfter,
+            rows: () {
+              int shown = 0;
+              return <Widget>[
+                // 分段卡的圆角按「可见行」里的位置算；隐藏行收成 0 高，位置无所谓。
+                for (int i = 0; i < decks.length; i++)
+                  rowAt(i, index: visible[i] ? shown++ : shown),
+              ];
+            }(),
+          );
     return Stack(
       children: <Widget>[
-        FushiEntranceScope(
-          child: ListView.separated(
-            padding: padding,
-            itemCount: items.length,
-            // 同一组里的行不留缝，其余块之间留卡片间距。
-            // 自己带下方间距的横幅（[SrsScrubErrorNotice]：没出错时零高度，间距随它一起收起）后面也不插。
-            separatorBuilder: (BuildContext context, int index) => SizedBox(
-              height:
-                  joined.contains(index) || items[index] is SrsScrubErrorNotice
-                  ? 0
-                  : skin.blockGap(context),
-            ),
-            itemBuilder: (BuildContext context, int index) =>
-                index == arrangedAt
-                ? items[index]
-                : FushiStaggeredEntrance(index: index, child: items[index]),
-          ),
-        ),
+        FushiEntranceScope(child: list),
         // 「移到顶层」落点浮在列表顶上（列表滚到哪都够得着），只在拖着子牌组时出现。
         Positioned(
           top: padding.top,
@@ -1701,6 +1692,84 @@ class _DeckListState extends State<_DeckList> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 牌组表版式：横幅 → 牌组表（或 [_DeckList.arrange] 排好的几张卡）→ 树后的块，一条滚动。牌组表的行与树后的块
+  /// 都只建视口附近的。
+  Widget _tableView(
+    BuildContext context, {
+    required EdgeInsets padding,
+    required double blockGap,
+    required double Function(Widget block) gapAfter,
+    required Widget? tree,
+  }) {
+    final List<Widget> header = widget.header;
+    final List<Widget> footer = widget.footer;
+    final List<Widget> body =
+        widget.arrange?.call(context, tree) ?? <Widget>[?tree];
+    return CustomScrollView(
+      slivers: <Widget>[
+        SliverPadding(
+          padding: padding,
+          sliver: SliverMainAxisGroup(
+            slivers: <Widget>[
+              SliverList.builder(
+                itemCount: header.length,
+                itemBuilder: (BuildContext context, int i) {
+                  final bool last =
+                      i == header.length - 1 && body.isEmpty && footer.isEmpty;
+                  return Padding(
+                    padding: EdgeInsets.only(
+                      bottom: last ? 0 : gapAfter(header[i]),
+                    ),
+                    child: FushiStaggeredEntrance(index: i, child: header[i]),
+                  );
+                },
+              ),
+              ...body,
+              SliverList.builder(
+                itemCount: footer.length,
+                itemBuilder: (BuildContext context, int i) => Padding(
+                  padding: EdgeInsets.only(
+                    top: i == 0 && body.isEmpty ? 0 : blockGap,
+                  ),
+                  child: FushiStaggeredEntrance(
+                    index: header.length + 1 + i,
+                    child: footer[i],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 分段卡（墨水屏）/ 分组行（Apple）版式：每行各占列表一项，行间由 FushiGroupedListItem 自己画缝。
+  Widget _segmentsView({
+    required EdgeInsets padding,
+    required double Function(Widget block) gapAfter,
+    required List<Widget> rows,
+  }) {
+    final int first = widget.header.length;
+    final List<Widget> items = <Widget>[
+      ...widget.header,
+      ...rows,
+      ...widget.footer,
+    ];
+    return ListView.separated(
+      padding: padding,
+      itemCount: items.length,
+      // 同一组里的行不留缝，其余块之间留卡片间距。
+      separatorBuilder: (BuildContext context, int index) => SizedBox(
+        height: index >= first && index < first + rows.length - 1
+            ? 0
+            : gapAfter(items[index]),
+      ),
+      itemBuilder: (BuildContext context, int index) =>
+          FushiStaggeredEntrance(index: index, child: items[index]),
     );
   }
 }

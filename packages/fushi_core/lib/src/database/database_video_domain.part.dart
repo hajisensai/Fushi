@@ -1038,6 +1038,44 @@ mixin _FushiDbVideoDomain
     return workId == null ? null : getVideoMetadataWorkById(workId);
   }
 
+  /// [identities]（同一部作品的各个作品级身份，一条查询）认得出的作品：排在前面的身份优先，
+  /// 同一身份内的先后与 [getVideoMetadataWorkByProviderIdentity] 相同。
+  Future<VideoMetadataWorkRow?> getVideoMetadataWorkByProviderIdentities(
+    List<({String provider, String externalId})> identities,
+  ) async {
+    if (identities.isEmpty) return null;
+    final List<VideoMetadataProviderIdentityRow> rows =
+        await (select(videoMetadataProviderIdentities)
+              ..where(
+                ($VideoMetadataProviderIdentitiesTable t) =>
+                    t.workId.isNotNull() &
+                    Expression.or(<Expression<bool>>[
+                      for (final ({String provider, String externalId}) identity
+                          in identities)
+                        t.provider.equals(identity.provider) &
+                            t.externalId.equals(identity.externalId),
+                    ]),
+              )
+              ..orderBy(
+                <OrderingTerm Function($VideoMetadataProviderIdentitiesTable)>[
+                  ($VideoMetadataProviderIdentitiesTable t) =>
+                      OrderingTerm.desc(t.isPrimary),
+                  ($VideoMetadataProviderIdentitiesTable t) =>
+                      OrderingTerm(expression: t.identityKey),
+                ],
+              ))
+            .get();
+    for (final ({String provider, String externalId}) identity in identities) {
+      for (final VideoMetadataProviderIdentityRow row in rows) {
+        if (row.provider == identity.provider &&
+            row.externalId == identity.externalId) {
+          return getVideoMetadataWorkById(row.workId!);
+        }
+      }
+    }
+    return null;
+  }
+
   Future<List<VideoMetadataWorkRow>> getAllVideoMetadataWorks() =>
       (select(videoMetadataWorks)
             ..orderBy(<OrderingTerm Function($VideoMetadataWorksTable)>[
@@ -1373,6 +1411,21 @@ mixin _FushiDbVideoDomain
   ) async {
     final Map<String, VideoEpisodeBindingOverrideRow> pins =
         await getVideoEpisodeBindingOverrides(bookUids);
+    return _resolvedVideoPins(pins);
+  }
+
+  /// 全库配对时只读有指定的行，不需要枚举全部视频。
+  Future<Map<String, (int, int)>> getAllPinnedVideoEpisodes() async =>
+      _resolvedVideoPins(<String, VideoEpisodeBindingOverrideRow>{
+        for (final VideoEpisodeBindingOverrideRow row in await select(
+          videoEpisodeBindingOverrides,
+        ).get())
+          row.bookUid: row,
+      });
+
+  Future<Map<String, (int, int)>> _resolvedVideoPins(
+    Map<String, VideoEpisodeBindingOverrideRow> pins,
+  ) async {
     if (pins.isEmpty) return const <String, (int, int)>{};
     final Map<String, List<((int, int), String?)>> bound =
         <String, List<((int, int), String?)>>{};
@@ -1742,6 +1795,51 @@ mixin _FushiDbVideoDomain
             .go();
         await _unmarkPinnedEpisodes(bookUid);
       });
+
+  // ── video_directory_seasons（v193）──
+
+  /// 用户给目录指定的全部季号。哪个文件归哪一条由引擎的 `VideoDirectorySeasons` 判，这里
+  /// 不按路径前缀查：同一个目录可能有不止一种库内写法。
+  Future<List<VideoDirectorySeasonRow>> getVideoDirectorySeasons() =>
+      (select(videoDirectorySeasons)
+            ..orderBy(<OrderingTerm Function($VideoDirectorySeasonsTable)>[
+              ($VideoDirectorySeasonsTable t) => OrderingTerm.asc(t.updatedAt),
+              ($VideoDirectorySeasonsTable t) =>
+                  OrderingTerm.asc(t.directoryPath),
+            ]))
+          .get();
+
+  /// 写 / 覆盖 [directory] 的季号。[aliases]：同一个目录已有的别种库内写法，同一事务里清掉。
+  Future<void> setVideoDirectorySeason(
+    StoredPath directory, {
+    required int seasonNumber,
+    Iterable<StoredPath> aliases = const <StoredPath>[],
+  }) => transaction(() async {
+    await clearVideoDirectorySeasons(<StoredPath>[
+      for (final StoredPath alias in aliases)
+        if (alias != directory) alias,
+    ]);
+    await into(videoDirectorySeasons).insertOnConflictUpdate(
+      VideoDirectorySeasonsCompanion.insert(
+        directoryPath: directory,
+        seasonNumber: seasonNumber,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  });
+
+  /// 取消这些目录（按库内写法点名）的季号指定。
+  Future<void> clearVideoDirectorySeasons(
+    Iterable<StoredPath> directories,
+  ) async {
+    for (final StoredPath directory in directories) {
+      await (delete(videoDirectorySeasons)..where(
+            ($VideoDirectorySeasonsTable t) =>
+                t.directoryPath.equalsValue(directory),
+          ))
+          .go();
+    }
+  }
 
   // ── video_collection_section_overrides（v167，拍板台 iR6ccUys9H）──
 
@@ -3842,6 +3940,58 @@ mixin _FushiDbVideoDomain
             ]))
           .get();
 
+  /// 一批任务的文件行（`job_id` 索引）；组间顺序不定，同一任务内的顺序与
+  /// [getVideoDownloadJobFiles] 相同。
+  Future<List<VideoDownloadJobFileRow>> getVideoDownloadJobFilesByJobIds(
+    Iterable<String> jobIds,
+  ) async {
+    final List<String> ids = jobIds.toSet().toList();
+    final List<VideoDownloadJobFileRow> out = <VideoDownloadJobFileRow>[];
+    for (int start = 0; start < ids.length; start += 900) {
+      out.addAll(
+        await (select(videoDownloadJobFiles)
+              ..where(
+                ($VideoDownloadJobFilesTable t) => t.jobId.isInKeys(
+                  ids.sublist(start, (start + 900).clamp(0, ids.length)),
+                ),
+              )
+              ..orderBy(<OrderingTerm Function($VideoDownloadJobFilesTable)>[
+                ($VideoDownloadJobFilesTable t) =>
+                    OrderingTerm(expression: t.backendFileIndex),
+                ($VideoDownloadJobFilesTable t) =>
+                    OrderingTerm(expression: t.originalRelativePath),
+              ]))
+            .get(),
+      );
+    }
+    return out;
+  }
+
+  /// 落在 [paths]（库内形态）上的下载文件行，不管任务挂在哪个作品身份下。先后按更新时间，
+  /// 同一路径下过几回的最后一回在最后。
+  Future<List<VideoDownloadJobFileRow>> getVideoDownloadJobFilesByFinalPaths(
+    Iterable<StoredPath> paths,
+  ) async {
+    final List<StoredPath> all = paths.toSet().toList();
+    final List<VideoDownloadJobFileRow> out = <VideoDownloadJobFileRow>[];
+    for (int start = 0; start < all.length; start += 900) {
+      out.addAll(
+        await (select(videoDownloadJobFiles)..where(
+              ($VideoDownloadJobFilesTable t) => t.finalAbsolutePath.isInValues(
+                all.sublist(start, (start + 900).clamp(0, all.length)),
+              ),
+            ))
+            .get(),
+      );
+    }
+    return out..sort(
+      (VideoDownloadJobFileRow a, VideoDownloadJobFileRow b) =>
+          a.updatedAt != b.updatedAt
+          ? a.updatedAt.compareTo(b.updatedAt)
+          : a.id.compareTo(b.id),
+    );
+  }
+
   /// 全部下载任务的文件行，一次读完按 `jobId` 分组；组内顺序与
   /// [getVideoDownloadJobFiles] 相同。给「对每个任务看一眼它的文件」的批量路径用
   /// ——逐任务调 [getVideoDownloadJobFiles] 是「任务数」次查询（BUG-4748）。
@@ -4600,6 +4750,42 @@ mixin _FushiDbVideoDomain
         ],
       ),
     );
+  }
+
+  /// 元数据身份按 [videoIdentityFold] 与 [identities] 任一相等的全部订阅记过的条目。
+  Future<List<VideoDownloadSubscriptionItemRow>>
+  getVideoDownloadSubscriptionItemsByMetadataIdentities(
+    Iterable<({String provider, String externalId})> identities,
+  ) async {
+    if (identities.isEmpty) return const <VideoDownloadSubscriptionItemRow>[];
+    final JoinedSelectStatement<HasResultSet, dynamic> query =
+        select(
+            videoDownloadSubscriptionItems,
+          ).join(<Join<HasResultSet, dynamic>>[
+            innerJoin(
+              videoDownloadSubscriptions,
+              videoDownloadSubscriptions.subscriptionId.equalsExp(
+                videoDownloadSubscriptionItems.subscriptionId,
+              ),
+              useColumns: false,
+            ),
+          ])
+          ..where(
+            Expression.or(<Expression<bool>>[
+              for (final ({String provider, String externalId}) identity
+                  in identities)
+                videoIdentityFoldSql(
+                      videoDownloadSubscriptions.metadataProvider,
+                    ).equals(videoIdentityFold(identity.provider)) &
+                    videoIdentityFoldSql(
+                      videoDownloadSubscriptions.externalId,
+                    ).equals(videoIdentityFold(identity.externalId)),
+            ]),
+          );
+    return <VideoDownloadSubscriptionItemRow>[
+      for (final TypedResult row in await query.get())
+        row.readTable(videoDownloadSubscriptionItems),
+    ];
   }
 
   Future<List<VideoDownloadSubscriptionItemRow>>
@@ -5557,6 +5743,29 @@ mixin _FushiDbVideoDomain
       for (final AnidbFileIdentityRow row in rows)
         if (row.filePath != null) row.filePath!,
     };
+  }
+
+  /// [filePaths] 各自最近一次记下的身份行；没有的不在表里。
+  Future<Map<StoredPath, AnidbFileIdentityRow>> anidbFileIdentitiesByPaths(
+    Iterable<StoredPath> filePaths,
+  ) async {
+    final List<StoredPath> paths = filePaths.toSet().toList();
+    final Map<StoredPath, AnidbFileIdentityRow> out =
+        <StoredPath, AnidbFileIdentityRow>{};
+    for (int start = 0; start < paths.length; start += 900) {
+      for (final AnidbFileIdentityRow row
+          in await (select(anidbFileIdentities)
+                ..where(
+                  (t) => t.filePath.isInValues(
+                    paths.sublist(start, (start + 900).clamp(0, paths.length)),
+                  ),
+                )
+                ..orderBy([(t) => OrderingTerm(expression: t.updatedAt)]))
+              .get()) {
+        out[row.filePath!] = row;
+      }
+    }
+    return out;
   }
 
   /// 写入/覆盖一份内容的身份。整行覆盖是有意的：一次 FILE 响应就是该内容的

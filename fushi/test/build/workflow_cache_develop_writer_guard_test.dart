@@ -7,7 +7,7 @@ import '../../tool/test_flow/ci_workflows.dart'
     show ciConditionConjuncts, ciModeSelected;
 import '../helpers/workflow_yaml.dart';
 
-/// 守卫（BUG-6499）：每个只读缓存的 key 都要有一个在 develop 上自动跑的写入者。
+/// 守卫（BUG-6904）：每个只读缓存的 key 都要有一个在 develop 上自动跑的写入者。
 ///
 /// GitHub 的 Actions 缓存按 ref 分桶：一条 PR 只读得到自己的桶与基线 / 默认分支
 /// （develop）的桶。所以 `actions/cache/restore` 的写入者若只在 pull_request 上跑，

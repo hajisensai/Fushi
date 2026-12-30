@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
-    show kDictionaryPopupTopActionIconSize;
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -44,7 +42,7 @@ final class DictionaryPopupDeckTarget extends DictionaryPopupMiningTarget {
   int get hashCode => Object.hash('deck', deck.id);
 }
 
-/// 查词弹窗顶栏的「制卡目标」按钮（用户建议 #fiwDIpFep7，参照 Yomitan 弹窗里的
+/// 应用外查词窗搜索条上的「制卡目标」按钮（用户建议 #fiwDIpFep7，参照 Yomitan 弹窗里的
 /// 配置下拉）：不离开弹窗就能切**配置**与**牌组**，下一次点 + 即按新目标制卡。
 ///
 /// - 配置：走设置页同一条 [ProfileViewModel.switchProfile]。每份配置各自保存牌组、
@@ -63,8 +61,10 @@ final class DictionaryPopupDeckTarget extends DictionaryPopupMiningTarget {
 /// `ProfileViewModel._load`），切配置时 `ref.invalidate(ankiRepositoryProvider)`
 /// 又会把两者重建成空态再装载一遍。所以这里在 build 里 `watch` 两者——provider
 /// 随按钮常驻、装载完成即重建本按钮，菜单项取自已就绪的真值；任一方还在装载时按钮
-/// 不可点（[dictionaryPopupMiningTargetReady]），不会弹出缺节或勾错的菜单。按钮只在
-/// 制卡宿主里出现（`showMiningTargetSwitch`），不制卡的宿主不会实例化这两个仓库。
+/// 不可点（[dictionaryPopupMiningTargetReady]），不会弹出缺节或勾错的菜单。app 内弹窗的同一个
+/// 动作在词头行 / 「⋯」里（`PopupHeaderButton.miningTarget`），菜单见
+/// [showDictionaryPopupMiningTargetMenu]。按钮只在
+/// 制卡宿主里出现，不制卡的宿主不会实例化这两个仓库。
 class DictionaryPopupMiningTargetButton extends ConsumerWidget {
   const DictionaryPopupMiningTargetButton({
     required this.constraints,
@@ -98,15 +98,37 @@ class DictionaryPopupMiningTargetButton extends ConsumerWidget {
           ),
       child: ConstrainedBox(
         constraints: constraints,
-        child: const Center(
-          child: FushiIcon(
-            FushiIcons.ankiCard,
-            size: kDictionaryPopupTopActionIconSize,
-          ),
-        ),
+        child: const Center(child: FushiIcon(FushiIcons.ankiCard, size: 18)),
       ),
     );
   }
+}
+
+/// 从 [position] 展开制卡目标菜单，选中即切（与 [DictionaryPopupMiningTargetButton] 同一份
+/// 菜单项与执行体）。
+Future<void> showDictionaryPopupMiningTargetMenu(
+  BuildContext context,
+  WidgetRef ref,
+  PopupMenuPositionBuilder position,
+) async {
+  final AnkiUiState anki = ref.read(ankiViewModelProvider);
+  final ProfileUiState profiles = ref.read(profileViewModelProvider);
+  final DictionaryPopupMiningTarget? target =
+      await showFushiMenu<DictionaryPopupMiningTarget>(
+        context: context,
+        positionBuilder: position,
+        items: buildDictionaryPopupMiningTargetItems(
+          profiles: profiles.profiles,
+          activeProfileId: profiles.activeProfileId,
+          decks: anki.settings.availableDecks,
+          selectedDeckId: anki.settings.selectedDeckId,
+        ),
+      );
+  if (target == null || !context.mounted) return;
+  await runDictionaryPopupMiningTargetSwitch(
+    () => applyDictionaryPopupMiningTarget(ref, target),
+    notifyFailure: _toastSwitchFailure,
+  );
 }
 
 /// 两个视图模型的异步首装是否都已完成：完成前列表是构造时的空占位，不是真值。

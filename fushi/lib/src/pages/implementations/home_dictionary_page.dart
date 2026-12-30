@@ -2686,6 +2686,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                             ),
                             mining: PopupMiningBridge(
                               settlement: null,
+                              deckChoice: true,
                               // BUG-3216：结果卡制卡补上源文本条那一句作例句（查词页没有书 /
                               // 视频的「当前句」，以前 Sentence 恒空）。只接结果区：浮层里从
                               // 释义点出来的词，源文本那句不是它的语境。
@@ -2768,7 +2769,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                                   ),
                             layout: PopupLayoutBridge(
                               onTapOutside: null,
-                              onScrolledUnderChanged: null,
                               onContentMetrics: null,
                               onRenderError: null,
                               onScrolledToBottom: _allLoaded ? null : _loadMore,
@@ -3664,6 +3664,7 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
           ),
           mining: PopupMiningBridge(
             settlement: null,
+            deckChoice: true,
             onMineEntry: page.onMineEntry,
             onUpdateEntry: page.onUpdateEntry,
             onDuplicateCheck: page.checkDuplicate,
@@ -3691,7 +3692,6 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
           layout: PopupLayoutBridge(
             onTapOutside: null,
             onScrolledToBottom: null,
-            onScrolledUnderChanged: null,
             forwardScrollToHost: false,
             onTopPullReleased: null,
             onRendered: onRendered,

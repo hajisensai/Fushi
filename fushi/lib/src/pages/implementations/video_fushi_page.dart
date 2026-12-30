@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/media/video/metadata/assigned_directory_seasons.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/disc/disc_angle.dart'
     show discAngleBaseMemberPath;
@@ -554,7 +555,6 @@ import 'package:fushi/src/media/video/video_watch_tracker.dart';
 import 'package:fushi/src/media/video/remote_video_resume.dart';
 import 'package:fushi/src/media/video/subtitle/remote_online_subtitle_search.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_search_seed.dart';
-import 'package:fushi/src/media/video/subtitle/subtitle_series_season.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_folder_memory.dart';
 import 'package:fushi/src/pages/implementations/subtitle_workbench_page.dart';
 import 'package:fushi/src/media/video/video_quality_menu.dart';
@@ -591,7 +591,11 @@ import 'package:fushi_engine/media/video/video_subtitle_inherit.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
+import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart'
+    show libraryVideoEpisodeBinding;
 import 'package:fushi_engine/media/video/subtitle/subtitle_directory_match.dart';
+import 'package:fushi_engine/media/video/subtitle/subtitle_source_season.dart'
+    show VideoSubtitleTerms, videoSubtitleTerms;
 import 'package:fushi_asr_subtitles/asr_subtitles.dart'
     show SubtitleSyncDecision, SubtitleSyncDecisionKind;
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
@@ -619,6 +623,8 @@ import 'package:fushi/src/profile/combo/work_combo_panel.dart'
 import 'package:fushi/src/pages/implementations/profile_management_page.dart'
     show askWorkComboSaveAsName;
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show PopupHeaderButton;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
@@ -629,6 +635,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
         MinePopupResult,
         DictionaryPopupRealmKeyWebView,
         DictionaryPopupWebViewState,
+        PopupSentenceBridge,
         QueuedOverwriteReply,
         QueuedOverwriteSettled;
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
@@ -687,12 +694,10 @@ import 'package:fushi/src/platform/sensor_housing_edge.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/overlay_entry_lifecycle.dart';
-import 'package:fushi/src/utils/components/copy_feedback.dart';
 import 'package:fushi/src/utils/components/fading_chrome_gate.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart';
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart'
     show isMediaOpenRefusal, nativeOpenFailureDiagnosis;
@@ -1656,6 +1661,10 @@ abstract class VideoFushiTestHooks {
   /// 与随之交出的 cue 条数。载入链（[_loadSingle] 的恢复 / 沿用 / 兜底）的结果，测试
   /// 环境里控制器建不起来也读得到。
   ({String? source, int cueCount})? get debugLastLoadSubtitle;
+
+  /// 当前一程的本集状态（画质菜单 / 外挂音轨读的就是它）：测试据此摆出「已探到画质档、
+  /// 用户锁了某一档」，再看重载之后还剩什么。
+  VideoEpisodeState get debugEpisodeState;
   void debugOpenSubtitleSettings();
 
   /// 播放页交给设置面板的能力槽（与面板拿到的是同一份构造），测试经它走真实回调。
@@ -2371,6 +2380,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   ({String? source, int cueCount})? get debugLastLoadSubtitle =>
       _debugLastLoadSubtitle;
+  @override
+  VideoEpisodeState get debugEpisodeState => _episode;
   @override
   VideoQuickSettingsHost debugQuickSettingsHost() =>
       _buildVideoQuickSettingsHost();
@@ -5988,11 +5999,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 在 [seq] 这一程里向来源取流、下字幕、起播（换集与同一集重载共用），复用
   /// [_applyLoad]。慢路径（下字幕）期间这一程被取代就放弃应用。这一程的本集状态只经
   /// `seq.state` 读写。
+  ///
+  /// [silentRecovery] 为 true 时用于同一集断流兜底热恢复：不亮居中换集遮罩、复用
+  /// 当前已加载的字幕（免重复下载/解析）、保留页面焦点与弹幕等状态，尽量无感续播。
   Future<void> _loadRemoteStream(
     RemoteVideoPlaybackBackend remote,
     VideoEpisodeSession seq, {
     required EpisodeStartIntent startIntent,
     int? initialPositionMsOverride,
+    bool silentRecovery = false,
   }) async {
     final EpisodeIdentity identity = seq.identity;
     final int index = identity.listIndex;
@@ -6012,13 +6027,19 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       info: info,
       client: client,
     );
+    final VideoPlayerController? existingController = _controller;
+    final bool reuseCurrentSubtitles =
+        silentRecovery && existingController != null;
     // BUG-3490：卡片片段回看直接串流，不再要求先下载。协商流地址本身（互联
     // `/streamurl`、Jellyfin / Emby `PlaybackInfo`、Plex part URL）不改服务器进度；
     // 会改进度的起播 / 心跳 / 暂停 / 停止上报全部经 [_remoteReportGate]，回看中一律
     // 不发。身份由 host 的 bookUid 担保（见 card_source_router 的远端分支）。
-    _cancelGraphicSubtitleOcr(); // 换集 / 重载：旧流的整轨转文字作废，见 [_applyLoad]。
-    // 换集（页上已有在播的 controller）才亮换集 OSD；首开走页级加载态。
-    final bool switching = _controller != null;
+    // 换集 / 重载：旧流的整轨转文字作废，见 [_applyLoad]。断流热恢复同样换了一程，任务
+    // 结果已注定丢弃，不取消就只剩 ffmpeg 在后台把旧流读完、入口锁着。
+    _cancelGraphicSubtitleOcr();
+    // 换集（页上已有在播的 controller）才亮换集 OSD；首开走页级加载态；静默断流热恢复
+    // 不遮挡画面。
+    final bool switching = _controller != null && !silentRecovery;
     if (switching) _remoteSwitchPhase.value = _VideoLoadPhase.connecting;
     // 整程一个 try：取流之前的本机字幕档重建 / 开播位置判定也会抛（读 prefs、问 host），
     // 换集 / 换档的调用方都是 fire-and-forget，漏在 try 外就成了未处理异常、页面卡在
@@ -6035,10 +6056,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // `_currentVideoPath` 恒 null，走不到那里）。
       // 先查完再按集序号落：重建要逐个 `File.exists`，快速连切时较早那集的查询可能晚于
       // 后一集回来——直接 `= await` 会让作废的那一程把它那集的档覆盖到当前集列表上。
-      final List<SubtitleSource> restoredLocalSubtitles = await _subtitleStore
-          .restoreLocalFiles(identity.progressKey);
-      if (!seq.isCurrent || !mounted) return;
-      seq.state.importedSubtitleSources = restoredLocalSubtitles;
+      if (!reuseCurrentSubtitles) {
+        final List<SubtitleSource> restoredLocalSubtitles = await _subtitleStore
+            .restoreLocalFiles(identity.progressKey);
+        if (!seq.isCurrent || !mounted) return;
+        seq.state.importedSubtitleSources = restoredLocalSubtitles;
+      }
       // TODO-1213：先置「正在连接视频流…」（远端流须先向 host / 源建流，有网络往返）。
       _setLoadingPhase(_VideoLoadPhase.connecting);
       // BUG-4436：互联 host 的当前集 / 单视频 / 合集成员（sweep 同步的那个键）每一集载入
@@ -6105,52 +6128,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           urls.sourceRequiresDolbyVisionReshape;
       String? externalSub;
       List<AudioCue> cues = const <AudioCue>[];
-      // 优先恢复用户上次为该远端集手选的字幕：远端视频无本地 DB 行，字幕只进内存、退出即丢
-      // （用户报「下载字幕没持久化退出影片就没了」的根因）。选择按 <bookUid>#ep 记忆在 prefs
-      // （见 PreferencesRepository.remoteSubtitleSources），这里在落回 host 默认字幕之前重放。
-      // 合集连播下按成员 id 记忆字幕选择（键 = (成员 id, 0)）；单视频/host-playlist 沿用
-      // (_activeBookUid, index)。
-      final String? persistedSub = appModel.prefsRepo.remoteSubtitleSource(
-        identity.progressKey.uid,
-        episodeIndex: identity.progressKey.episodeIndex,
-      );
-      // BUG-5464：远端合集里这一成员自己没选过字幕时，按描述沿用兄弟成员最近一次的选择
-      // （[_inheritedRemoteSubtitleSource]）——优先级：本成员自己的选择 > 沿用 > 下面的
-      // 语言偏好 / 服务器默认。沿用来的编码与重放走同一条路径，但和起播默认挑选一样
-      // **不持久化**（persistedSub 仍为 null，libmpv 回落 / 图形轨都按它判不记）。
-      final String? inheritedSub = persistedSub == null && remote.isCollection
-          ? await _inheritedRemoteSubtitleSource(
-              info,
-              remote: remote,
-              embeddedTracks: seq.state.remoteEmbeddedSubtitleTracks,
-              sidecars: seq.state.remoteSidecarSubtitles,
-            )
-          : null;
-      if (!seq.isCurrent || !mounted) return;
-      // 反馈 wCQIR4Pvz9：这一集没有持久化选择时，按「app 主字幕语言偏好 > 服务器默认
-      // 标记（Jellyfin / Emby `IsDefault`）」挑一条轨起播；都不命中才落回下方后端默认
-      // 外挂字幕。挑中的轨编码成 `embedded:<n>`，走下面与手选 / 重放同一条路径（服务器
-      // 抽取、失败回落 libmpv 自绘）。只是本次默认、**不持久化**——改了偏好下次打开就按
-      // 新偏好挑，用户在菜单里显式选择才记住。此前远端完全不看服务器默认标记，内嵌轨
-      // 又只能手选，服务器标了默认的内嵌字幕起播从不显示。
-      final RemoteVideoEmbeddedSubtitleTrack? startupTrack =
-          persistedSub == null
-          ? pickRemoteStartupSubtitleTrack(
-              seq.state.remoteEmbeddedSubtitleTracks,
-              preferences: parseSubtitleLanguagePreferences(
-                appModel.prefsRepo.videoSubtitlePreferredLanguages,
-              ),
-              languageTag: _subtitleLanguageTag,
-            )
-          : null;
-      final String? startupSub =
-          persistedSub ??
-          inheritedSub ??
-          (startupTrack == null
-              ? null
-              : SubtitleTrackEmbedded(startupTrack.streamIndex).persisted);
-      final SubtitleTrackRef? startupRef = SubtitleTrackRef.parse(startupSub);
-      bool subtitleResolved = false;
       // 内嵌轨重放成功时的持久化编码（`embedded:<n>`）——_applyLoad 会把
       // _currentSubtitleSource 设成外挂文件路径（下载的临时抽取产物），须在其后
       // 改回本编码，否则字幕菜单的内嵌轨行高亮不上、再选一次还会重复下载。
@@ -6158,200 +6135,279 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // BUG-2590：上次是服务器抽不出、走了 libmpv 回落的内嵌轨——起播后仍按同一
       // 序号交给 libmpv（mpv 轨表要等 load 后才有，故记下来在 _applyLoad 之后做）。
       RemoteVideoEmbeddedSubtitleTrack? playerRenderedTrack;
-      if (startupSub != null) {
-        if (startupRef is SubtitleTrackOff) {
-          // 上次显式关闭 → 保持关闭，不加载 host 默认字幕（尊重用户选择）。
-          _currentSubtitleSource = null;
-          subtitleResolved = true;
-        } else if (startupRef is SubtitleTrackHostSidecar) {
-          // 上次选的是互联 host 上的某一条外挂字幕（反馈 -CaVsioFhG）：按文件名
-          // 重新下载。host 这一集已没有它 / 下载或解析失败 → 落回下方后端默认分支。
-          final RemoteVideoSidecarSubtitle? sidecar =
-              remoteHostSidecarForSource(
-                startupSub,
-                seq.state.remoteSidecarSubtitles,
-              );
-          if (sidecar != null) {
-            _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
-            try {
-              final File subtitle = await remote.subtitleSources
-                  .downloadHostSidecar(sidecar, session: seq);
-              cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
-              if (cues.isNotEmpty) {
-                externalSub = subtitle.path;
-                restoredPrimarySource = startupSub;
-                subtitleResolved = true;
+      // 用户给这一集记住的字幕选择（见 PreferencesRepository.remoteSubtitleSources）。合集
+      // 连播下按成员 id 记忆（键 = (成员 id, 0)）；单视频 / host-playlist 沿用
+      // (_activeBookUid, index)。
+      final String? persistedSub = appModel.prefsRepo.remoteSubtitleSource(
+        identity.progressKey.uid,
+        episodeIndex: identity.progressKey.episodeIndex,
+      );
+      RemoteBackendDefaultSubtitlePlan backendDefaultPlan =
+          RemoteBackendDefaultSubtitlePlan.none;
+      if (reuseCurrentSubtitles) {
+        // 同一集无感热恢复：当前字幕 cue 与选择态已在内存里，直接沿用，不再向服务器
+        // 重复下载 / 抽取字幕；仅当当前是 libmpv 直解 / 渲染的轨时，记录下来在重新 open
+        // 容器后重新绑定同一轨。图形轨一律重绑：它没有自己的 cue，此刻不在 libmpv 渲染只
+        // 可能是整轨转文字正把半截识别结果喂进 overlay——那个任务上面已取消，产物不会来，
+        // 沿用 cue 就永远停在半截。
+        externalSub = _currentSubtitleSource;
+        final SubtitleTrackRef? activeRef = SubtitleTrackRef.parse(
+          _currentSubtitleSource,
+        );
+        final RemoteVideoEmbeddedSubtitleTrack? activeTrack =
+            activeRef is SubtitleTrackEmbedded
+            ? _remoteEmbeddedTrackByStreamIndex(seq, activeRef.streamIndex)
+            : null;
+        if (activeTrack != null &&
+            (!activeTrack.isText ||
+                existingController.isPlayerDecodedTextSubtitleActive ||
+                existingController.isPlayerRenderedSubtitleActive)) {
+          // 外挂文件轨沿用上次交给 libmpv 的本地档，服务器给的 url 可能是失效的
+          // DeliveryUrl（BUG-3260）。
+          final RemoteVideoEmbeddedSubtitleTrack rebound = seq.state
+              .playerBoundSubtitleTrack(activeTrack);
+          if (rebound.isExternalFile
+              ? (rebound.url?.isNotEmpty ?? false)
+              : urls.streamIsOriginalContainer) {
+            playerRenderedTrack = rebound;
+          }
+        }
+      } else {
+        // 优先恢复用户上次为该远端集手选的字幕：远端视频无本地 DB 行，字幕只进内存、退出即丢
+        // （用户报「下载字幕没持久化退出影片就没了」的根因）。选择按 <bookUid>#ep 记忆在 prefs
+        // （上面的 [persistedSub]），这里在落回 host 默认字幕之前重放。
+        // BUG-5464：远端合集里这一成员自己没选过字幕时，按描述沿用兄弟成员最近一次的选择
+        // （[_inheritedRemoteSubtitleSource]）——优先级：本成员自己的选择 > 沿用 > 下面的
+        // 语言偏好 / 服务器默认。沿用来的编码与重放走同一条路径，但和起播默认挑选一样
+        // **不持久化**（persistedSub 仍为 null，libmpv 回落 / 图形轨都按它判不记）。
+        final String? inheritedSub = persistedSub == null && remote.isCollection
+            ? await _inheritedRemoteSubtitleSource(
+                info,
+                remote: remote,
+                embeddedTracks: seq.state.remoteEmbeddedSubtitleTracks,
+                sidecars: seq.state.remoteSidecarSubtitles,
+              )
+            : null;
+        if (!seq.isCurrent || !mounted) return;
+        // 反馈 wCQIR4Pvz9：这一集没有持久化选择时，按「app 主字幕语言偏好 > 服务器默认
+        // 标记（Jellyfin / Emby `IsDefault`）」挑一条轨起播；都不命中才落回下方后端默认
+        // 外挂字幕。挑中的轨编码成 `embedded:<n>`，走下面与手选 / 重放同一条路径（服务器
+        // 抽取、失败回落 libmpv 自绘）。只是本次默认、**不持久化**——改了偏好下次打开就按
+        // 新偏好挑，用户在菜单里显式选择才记住。此前远端完全不看服务器默认标记，内嵌轨
+        // 又只能手选，服务器标了默认的内嵌字幕起播从不显示。
+        final RemoteVideoEmbeddedSubtitleTrack? startupTrack =
+            persistedSub == null
+            ? pickRemoteStartupSubtitleTrack(
+                seq.state.remoteEmbeddedSubtitleTracks,
+                preferences: parseSubtitleLanguagePreferences(
+                  appModel.prefsRepo.videoSubtitlePreferredLanguages,
+                ),
+                languageTag: _subtitleLanguageTag,
+              )
+            : null;
+        final String? startupSub =
+            persistedSub ??
+            inheritedSub ??
+            (startupTrack == null
+                ? null
+                : SubtitleTrackEmbedded(startupTrack.streamIndex).persisted);
+        final SubtitleTrackRef? startupRef = SubtitleTrackRef.parse(startupSub);
+        bool subtitleResolved = false;
+        if (startupSub != null) {
+          if (startupRef is SubtitleTrackOff) {
+            // 上次显式关闭 → 保持关闭，不加载 host 默认字幕（尊重用户选择）。
+            _currentSubtitleSource = null;
+            subtitleResolved = true;
+          } else if (startupRef is SubtitleTrackHostSidecar) {
+            // 上次选的是互联 host 上的某一条外挂字幕（反馈 -CaVsioFhG）：按文件名
+            // 重新下载。host 这一集已没有它 / 下载或解析失败 → 落回下方后端默认分支。
+            final RemoteVideoSidecarSubtitle? sidecar =
+                remoteHostSidecarForSource(
+                  startupSub,
+                  seq.state.remoteSidecarSubtitles,
+                );
+            if (sidecar != null) {
+              _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
+              try {
+                final File subtitle = await remote.subtitleSources
+                    .downloadHostSidecar(sidecar, session: seq);
+                cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
+                if (cues.isNotEmpty) {
+                  externalSub = subtitle.path;
+                  restoredPrimarySource = startupSub;
+                  subtitleResolved = true;
+                }
+              } on Exception catch (e) {
+                debugPrint(
+                  '[VideoFushiPage] host sidecar subtitle replay failed: $e',
+                );
               }
-            } on Exception catch (e) {
-              debugPrint(
-                '[VideoFushiPage] host sidecar subtitle replay failed: $e',
-              );
+              if (!seq.isCurrent || !mounted) return;
+            }
+          } else if (startupRef is SubtitleTrackFile &&
+              await _isRemoteLocalSubtitleFile(seq, startupSub)) {
+            // 本机已下载 / 导入的字幕档（Jimaku / 手动导入落 video_subtitles/）→ 重放成
+            // 「本机字幕」行的选中态（Xt3RCTPKhX：不再挂到后端默认字幕槽上）。旧版本只记了
+            // 选择、没记档案列表：在这里补登记，让它有自己可删的行。上次选的若是后端默认
+            // 字幕的临时档（不在本机字幕目录、也不在本集列表里），不走这里——落回下方
+            // 后端默认分支重新下发，它仍是那条「服务端字幕」行。
+            final bool exists =
+                startupRef.hasParseableExtension &&
+                await File(startupSub).exists();
+            if (exists) {
+              _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
+              cues = await _loadExternalSubtitleCues(startupSub, info.id);
             }
             if (!seq.isCurrent || !mounted) return;
-          }
-        } else if (startupRef is SubtitleTrackFile &&
-            await _isRemoteLocalSubtitleFile(seq, startupSub)) {
-          // 本机已下载 / 导入的字幕档（Jimaku / 手动导入落 video_subtitles/）→ 重放成
-          // 「本机字幕」行的选中态（Xt3RCTPKhX：不再挂到后端默认字幕槽上）。旧版本只记了
-          // 选择、没记档案列表：在这里补登记，让它有自己可删的行。上次选的若是后端默认
-          // 字幕的临时档（不在本机字幕目录、也不在本集列表里），不走这里——落回下方
-          // 后端默认分支重新下发，它仍是那条「服务端字幕」行。
-          final bool exists =
-              startupRef.hasParseableExtension &&
-              await File(startupSub).exists();
-          if (exists) {
-            _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
-            cues = await _loadExternalSubtitleCues(startupSub, info.id);
-          }
-          if (!seq.isCurrent || !mounted) return;
-          if (cues.isNotEmpty) {
-            externalSub = startupSub;
-            subtitleResolved = true;
-            if (!seq.state.importedSubtitleSources.any(
-              (SubtitleSource s) =>
-                  sameExternalSubtitlePathForMenu(s, startupSub),
-            )) {
-              seq.state.importedSubtitleSources = <SubtitleSource>[
-                SubtitleSource.external(
-                  externalPath: startupSub,
-                  label: p.basename(startupSub),
-                ),
-                ...seq.state.importedSubtitleSources,
-              ];
-              _rememberLocalSubtitleFile(
-                identity.progressKey,
-                startupSub,
-                add: true,
-              );
-            }
-          } else {
-            // 重放失败不再静默：文件不在 / 格式认不出 / 解析出 0 条，各打一条日志
-            // 并提示一次，然后照常落回后端默认字幕分支。
-            debugPrint(
-              '[VideoFushiPage] remote subtitle replay failed '
-              'path=$startupSub exists=$exists cues=${cues.length}',
-            );
-            _showOsd(
-              t.video_subtitle_restore_failed(label: p.basename(startupSub)),
-              severity: ToastSeverity.warning,
-            );
-          }
-        } else if (startupRef is SubtitleTrackEmbedded) {
-          // 远端内嵌轨选择重放（互联完整支持批次）：此前 `embedded:<n>` 不重放、
-          // 重进落回 host 默认字幕（选内嵌轨的用户每次进影片都要重选一遍）。向
-          // host 重新抽取该轨（与 [_applyRemoteEmbeddedSubtitle] 同端点）；抽取
-          // 失败（轨已变 / 旧 host）静默落回 host 默认分支，不阻断起播。
-          final int streamIndex = startupRef.streamIndex;
-          final RemoteVideoEmbeddedSubtitleTrack? track =
-              _remoteEmbeddedTrackByStreamIndex(seq, streamIndex);
-          if (track != null && !track.isText) {
-            // 上次选的是图形轨：没有文字可下，起播后照旧交给 libmpv 自绘（时间表随选轨
-            // 走边播边记 + 整轨来源）。流不是原始容器（转码 HLS 不带轨）就落回默认分支。
-            if (urls.streamIsOriginalContainer && !track.isExternalFile) {
-              playerRenderedTrack = track;
+            if (cues.isNotEmpty) {
+              externalSub = startupSub;
               subtitleResolved = true;
-            }
-          } else {
-            _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
-            try {
-              // 落地名与手选路径同源（轨自带的 fileName，扩展名随原格式）：
-              // 此前写死 `.srt`，Emby 外挂 ASS 重进时被按 SRT 解析成空（BUG-3260）。
-              final File subtitle = await remote.subtitleSources
-                  .extractEmbeddedTrack(
-                    identity,
-                    streamIndex: streamIndex,
-                    tag: '_emb$streamIndex',
-                    fileName: track?.fileName,
-                  );
-              cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
-              if (cues.isNotEmpty) {
-                // 内嵌轨的临时抽取档由它自己的 `embedded:<n>` 行承载，不占后端默认
-                // 字幕槽（此前写进 [_episode.remoteSubtitlePath]，多出一条同内容的「服务端字幕」行）。
-                externalSub = subtitle.path;
-                restoredPrimarySource = startupSub;
-                subtitleResolved = true;
-              } else if (track != null &&
-                  track.isText &&
-                  track.isExternalFile &&
-                  (track.url?.isNotEmpty ?? false)) {
-                // BUG-3191：外挂字幕下到了却解析不出，起播后交给 libmpv 原格式读。
-                // 交的是**刚下好的本地文件**而不是轨的取流地址（BUG-3260）：下载可能是
-                // 回落到手拼端点才成功的，轨的 url 却是失效的 DeliveryUrl。
-                playerRenderedTrack = track.copyWith(url: subtitle.path);
-                subtitleResolved = true;
+              if (!seq.state.importedSubtitleSources.any(
+                (SubtitleSource s) =>
+                    sameExternalSubtitlePathForMenu(s, startupSub),
+              )) {
+                seq.state.importedSubtitleSources = <SubtitleSource>[
+                  SubtitleSource.external(
+                    externalPath: startupSub,
+                    label: p.basename(startupSub),
+                  ),
+                  ...seq.state.importedSubtitleSources,
+                ];
+                _rememberLocalSubtitleFile(
+                  identity.progressKey,
+                  startupSub,
+                  add: true,
+                );
               }
-            } on Exception catch (e) {
+            } else {
+              // 重放失败不再静默：文件不在 / 格式认不出 / 解析出 0 条，各打一条日志
+              // 并提示一次，然后照常落回后端默认字幕分支。
               debugPrint(
-                '[VideoFushiPage] embedded subtitle replay failed: $e',
+                '[VideoFushiPage] remote subtitle replay failed '
+                'path=$startupSub exists=$exists cues=${cues.length}',
               );
-              // BUG-2590：服务器抽不出 → 与手选时同款回落，起播后交给 libmpv 解码（BUG-2648）；
-              // 外挂文件轨走它自己的地址交给 libmpv（BUG-3191）。
-              if (track != null &&
-                  track.isText &&
-                  (track.isExternalFile
-                      ? (track.url?.isNotEmpty ?? false)
-                      : urls.streamIsOriginalContainer)) {
+              _showOsd(
+                t.video_subtitle_restore_failed(label: p.basename(startupSub)),
+                severity: ToastSeverity.warning,
+              );
+            }
+          } else if (startupRef is SubtitleTrackEmbedded) {
+            // 远端内嵌轨选择重放（互联完整支持批次）：此前 `embedded:<n>` 不重放、
+            // 重进落回 host 默认字幕（选内嵌轨的用户每次进影片都要重选一遍）。向
+            // host 重新抽取该轨（与 [_applyRemoteEmbeddedSubtitle] 同端点）；抽取
+            // 失败（轨已变 / 旧 host）静默落回 host 默认分支，不阻断起播。
+            final int streamIndex = startupRef.streamIndex;
+            final RemoteVideoEmbeddedSubtitleTrack? track =
+                _remoteEmbeddedTrackByStreamIndex(seq, streamIndex);
+            if (track != null && !track.isText) {
+              // 上次选的是图形轨：没有文字可下，起播后照旧交给 libmpv 自绘（时间表随选轨
+              // 走边播边记 + 整轨来源）。流不是原始容器（转码 HLS 不带轨）就落回默认分支。
+              if (urls.streamIsOriginalContainer && !track.isExternalFile) {
                 playerRenderedTrack = track;
                 subtitleResolved = true;
               }
+            } else {
+              _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
+              try {
+                // 落地名与手选路径同源（轨自带的 fileName，扩展名随原格式）：
+                // 此前写死 `.srt`，Emby 外挂 ASS 重进时被按 SRT 解析成空（BUG-3260）。
+                final File subtitle = await remote.subtitleSources
+                    .extractEmbeddedTrack(
+                      identity,
+                      streamIndex: streamIndex,
+                      tag: '_emb$streamIndex',
+                      fileName: track?.fileName,
+                    );
+                cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
+                if (cues.isNotEmpty) {
+                  // 内嵌轨的临时抽取档由它自己的 `embedded:<n>` 行承载，不占后端默认
+                  // 字幕槽（此前写进 [_episode.remoteSubtitlePath]，多出一条同内容的「服务端字幕」行）。
+                  externalSub = subtitle.path;
+                  restoredPrimarySource = startupSub;
+                  subtitleResolved = true;
+                } else if (track != null &&
+                    track.isText &&
+                    track.isExternalFile &&
+                    (track.url?.isNotEmpty ?? false)) {
+                  // BUG-3191：外挂字幕下到了却解析不出，起播后交给 libmpv 原格式读。
+                  // 交的是**刚下好的本地文件**而不是轨的取流地址（BUG-3260）：下载可能是
+                  // 回落到手拼端点才成功的，轨的 url 却是失效的 DeliveryUrl。
+                  playerRenderedTrack = track.copyWith(url: subtitle.path);
+                  subtitleResolved = true;
+                }
+              } on Exception catch (e) {
+                debugPrint(
+                  '[VideoFushiPage] embedded subtitle replay failed: $e',
+                );
+                // BUG-2590：服务器抽不出 → 与手选时同款回落，起播后交给 libmpv 解码（BUG-2648）；
+                // 外挂文件轨走它自己的地址交给 libmpv（BUG-3191）。
+                if (track != null &&
+                    track.isText &&
+                    (track.isExternalFile
+                        ? (track.url?.isNotEmpty ?? false)
+                        : urls.streamIsOriginalContainer)) {
+                  playerRenderedTrack = track;
+                  subtitleResolved = true;
+                }
+              }
             }
           }
+          // host url / 文件已删 → 不在此解析，落回下方 host 默认分支。
         }
-        // host url / 文件已删 → 不在此解析，落回下方 host 默认分支。
-      }
-      // 反馈 1QkmT2vVTm：后端默认字幕「列不列」与「挂不挂」分开——有持久化选择时
-      // 照样下载登记成菜单行（起播后再取，不拖慢起播），只是不挂到播放上。
-      final bool hasPreresolvedCues =
-          client is UrlStreamVideoClient && client.preresolvedCues.isNotEmpty;
-      final RemoteBackendDefaultSubtitlePlan backendDefaultPlan =
-          planRemoteBackendDefaultSubtitle(
-            backendOffersDefault: urls.subtitleUrl != null,
-            selectionRestored: subtitleResolved,
-            hasPreresolvedCues: hasPreresolvedCues,
-          );
-      // TODO-1000：YouTube 等预解析好 cue（timedtext→AudioCue）时直接用，跳过
-      // subtitleUrl 下载+解析（YouTube XML 字幕现有解析器不识别）。
-      if (subtitleResolved) {
-        // 已由持久化选择解析：跳过默认字幕分支。
-      } else if (hasPreresolvedCues) {
-        cues = client.preresolvedCues;
-        // TODO-1302：登记 YouTube 字幕轨。预解析 cue 直接注入 overlay，但既不是 host
-        // 外挂字幕（不写 _episode.remoteSubtitlePath）也不是内嵌轨枚举（_episode.remoteEmbeddedSubtitleTracks
-        // 空），故远端字幕菜单原来渲染不出它、_currentSubtitleSource 留 null 让「关闭」被
-        // 误显选中、用户选不回来。用非空合成源哨兵 [_kYoutubeCaptionsSource] 标识它，让菜单
-        // 渲染并高亮「YouTube 字幕」行、「关闭」不再被误选。_applyLoad 内 externalSubtitlePath
-        // ==null 时保留 _currentSubtitleSource（见其 setState），故此处赋值在 load 后仍生效；
-        // 关闭走既有 _clearRemoteSubtitle（置 null）。
-        _currentSubtitleSource = _kYoutubeCaptionsSource;
-      } else if (backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.apply) {
-        // TODO-1213：进入「正在下载字幕…」阶段（host 若回调 onProgress 则显确定性进度）。
-        _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
-        // host 默认字幕**下载失败不等于播放失败**：此前这一段没有局部 try/catch，
-        // 任何非 2xx（飞牛返回 HTML 登录页、Emby 图形轨抽取 500、旧 host 无该端点）
-        // 都冒到外层 catch → `_failed = true`，整集被判成「播放失败」，而视频流
-        // 本身明明能放（用户报「远端字幕用不了 = 整个视频打不开」）。与上面
-        // `embedded:<n>` 重放分支同款：失败只 debugPrint、不设 externalSub / cues
-        // 保持空、字幕菜单如实显示无字幕，视频照常起播；加载阶段由 _applyLoad
-        // 接着推进（buffering → 首帧）。
-        try {
-          final File subtitle = await remote.subtitleSources
-              .downloadDefaultSubtitle(
-                identity,
-                fileName: urls.subtitleFileName,
-                onProgress: (double progress) {
-                  // TODO-1213：字幕下载确定性进度 → 加载态显进度条 + 百分比。
-                  if (!mounted) return;
-                  setState(() => _subtitleProgress = progress);
-                },
-              );
-          cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
-          externalSub = subtitle.path;
-          seq.state.remoteSubtitlePath = subtitle.path;
-        } on Exception catch (e) {
-          debugPrint(
-            '[VideoFushiPage] remote default subtitle download failed '
-            '(video continues without subtitles): $e',
-          );
+        // 反馈 1QkmT2vVTm：后端默认字幕「列不列」与「挂不挂」分开——有持久化选择时
+        // 照样下载登记成菜单行（起播后再取，不拖慢起播），只是不挂到播放上。
+        final bool hasPreresolvedCues =
+            client is UrlStreamVideoClient && client.preresolvedCues.isNotEmpty;
+        backendDefaultPlan = planRemoteBackendDefaultSubtitle(
+          backendOffersDefault: urls.subtitleUrl != null,
+          selectionRestored: subtitleResolved,
+          hasPreresolvedCues: hasPreresolvedCues,
+        );
+        // TODO-1000：YouTube 等预解析好 cue（timedtext→AudioCue）时直接用，跳过
+        // subtitleUrl 下载+解析（YouTube XML 字幕现有解析器不识别）。
+        if (subtitleResolved) {
+          // 已由持久化选择解析：跳过默认字幕分支。
+        } else if (hasPreresolvedCues) {
+          cues = client.preresolvedCues;
+          // TODO-1302：登记 YouTube 字幕轨。预解析 cue 直接注入 overlay，但既不是 host
+          // 外挂字幕（不写 _episode.remoteSubtitlePath）也不是内嵌轨枚举（_episode.remoteEmbeddedSubtitleTracks
+          // 空），故远端字幕菜单原来渲染不出它、_currentSubtitleSource 留 null 让「关闭」被
+          // 误显选中、用户选不回来。用非空合成源哨兵 [_kYoutubeCaptionsSource] 标识它，让菜单
+          // 渲染并高亮「YouTube 字幕」行、「关闭」不再被误选。_applyLoad 内 externalSubtitlePath
+          // ==null 时保留 _currentSubtitleSource（见其 setState），故此处赋值在 load 后仍生效；
+          // 关闭走既有 _clearRemoteSubtitle（置 null）。
+          _currentSubtitleSource = _kYoutubeCaptionsSource;
+        } else if (backendDefaultPlan ==
+            RemoteBackendDefaultSubtitlePlan.apply) {
+          // TODO-1213：进入「正在下载字幕…」阶段（host 若回调 onProgress 则显确定性进度）。
+          _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
+          // host 默认字幕**下载失败不等于播放失败**：此前这一段没有局部 try/catch，
+          // 任何非 2xx（飞牛返回 HTML 登录页、Emby 图形轨抽取 500、旧 host 无该端点）
+          // 都冒到外层 catch → `_failed = true`，整集被判成「播放失败」，而视频流
+          // 本身明明能放（用户报「远端字幕用不了 = 整个视频打不开」）。与上面
+          // `embedded:<n>` 重放分支同款：失败只 debugPrint、不设 externalSub / cues
+          // 保持空、字幕菜单如实显示无字幕，视频照常起播；加载阶段由 _applyLoad
+          // 接着推进（buffering → 首帧）。
+          try {
+            final File subtitle = await remote.subtitleSources
+                .downloadDefaultSubtitle(
+                  identity,
+                  fileName: urls.subtitleFileName,
+                  onProgress: (double progress) {
+                    // TODO-1213：字幕下载确定性进度 → 加载态显进度条 + 百分比。
+                    if (!mounted) return;
+                    setState(() => _subtitleProgress = progress);
+                  },
+                );
+            cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
+            externalSub = subtitle.path;
+            seq.state.remoteSubtitlePath = subtitle.path;
+          } on Exception catch (e) {
+            debugPrint(
+              '[VideoFushiPage] remote default subtitle download failed '
+              '(video continues without subtitles): $e',
+            );
+          }
         }
       }
       if (!seq.isCurrent || !mounted) return;
@@ -6380,6 +6436,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           externalAudioTracks: urls.externalAudioTracks,
           // 蓝光标题：host 下发段表，按本地蓝光同一套 EDL 播放（光盘菜单远端不可用）。
           remoteDiscTitle: urls.discTitle,
+          silentRecovery: silentRecovery,
+          preserveSubtitles: reuseCurrentSubtitles,
         ),
       );
       if (seq.isCurrent && mounted && !_failed) {
@@ -7101,20 +7159,25 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     unawaited(releaseClient.releaseRemoteVideoPlayback(playback.info.id));
   }
 
-  /// 同一集重载到 [positionMs]：换线路 / 手动换档 / 自适应换档 / 换版本共用
+  /// 同一集重载到 [positionMs]：换线路 / 手动换档 / 自适应换档 / 换版本 / 断流恢复共用
   /// （HBK-AUDIT-005）。[from] 是调用方在**发起时**（它自己的第一个 await 之前）捕获的
   /// 那一程；次序与每个异步边界的复核在 [VideoEpisodeSlot.reload]。返回本程是否收尾
   /// 成功（false = 页面没了或已被换集接管）。
   Future<bool> _reloadRemoteEpisode(
     VideoEpisodeSession from, {
     required int positionMs,
+    bool silentRecovery = false,
   }) async {
     final VideoEpisodeSession? session = await _episodeSlot.reload(
       from,
       positionMs: positionMs,
     );
     if (session == null || !mounted) return false;
-    if (!await _driver.reloadStream(session, positionMs: positionMs)) {
+    if (!await _driver.reloadStream(
+      session,
+      positionMs: positionMs,
+      silentRecovery: silentRecovery,
+    )) {
       return false;
     }
     return mounted && session.isCurrent;
@@ -7723,6 +7786,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     BlurayRemoteTitle? remoteDiscTitle,
     // 开盘前检查刚验证过的 BD-J Java 目录（见 [VideoPlayerController.load] 的同名参数）。
     String? verifiedBlurayJavaHome,
+    // 同一集断流静默热恢复：不抢焦点、不重拉弹幕/聊天/收藏/OP-ED 等换集副作用。
+    bool silentRecovery = false,
+    // 保留控制器当前已加载的主/副字幕（避免重复下载、解析与字幕闪烁）。
+    bool preserveSubtitles = false,
   }) async {
     // 流式原盘会话的盘源（见 [VideoPlayerController.load] 的同名参数）：流式原盘才有。
     final RemoteDiscMenuSource? remoteDisc = _driver.discSource;
@@ -7730,10 +7797,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       source: externalSubtitlePath,
       cueCount: cues.length,
     );
-    // 常规载入换了一条流：记下它的外挂音轨，供同一条流的切档重载沿用（见
-    // [_episode.streamExternalAudioTracks]）。切档重载（detectHls=false）自己就是从这里取的。
+    // 常规载入换了一条流（含同一集断流热恢复）：画质档 / 外挂音轨全部改绑新流，旧流的
+    // 地址不再留给画质菜单（见 [VideoEpisodeState.bindStream]）。切档重载
+    // （detectHls=false）是在同一条流里换档，自己就从这份状态里取。
     if (detectHls) {
-      session.state.streamExternalAudioTracks = externalAudioTracks;
+      session.state.bindStream(externalAudioTracks: externalAudioTracks);
     }
     // 载入途中用户换了集 / 重新起播，这一程就作废：失败不置页面失败态、成功也不写
     // 页面状态，新的一程接管（BUG-4997）。
@@ -7818,6 +7886,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       controller.dispose();
     }
 
+    final bool wasSecondaryPlayerDecoded =
+        preserveSubtitles &&
+        controller.isSecondaryPlayerDecodedTextSubtitleActive;
     // 「当前主字幕是不是对齐产物」的检查先起跑，与下面的着色器 / 脚本目录 IO 和
     // controller.load 并行，load 之后再按结果调轴（video-20：原先在 load 之后串行读）。
     final _SubtitleAlignmentCheck alignmentCheck =
@@ -7902,6 +7973,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           appModel.prefsRepo.videoSubtitlePreferredLanguages,
         ),
         subtitleLanguageTag: _subtitleLanguageTag,
+        preserveSubtitlesForSameMedia: preserveSubtitles,
       );
     } on Exception catch (e, stack) {
       debugPrint('[VideoFushiPage] video load failed: $e\n$stack');
@@ -8059,54 +8131,56 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 载入途中就报了打不开的频道：控制器到这里才归页面，补判一次。
     _failFastIfLiveChannelRefused();
     _syncControllerChapterAvailability(controller);
-    // TODO-669：建立 / 重置进度条 hover 缩略图预览（桌面本地文件实时取帧；远端流 /
-    // 移动端降级）。在 _currentVideoPath 更新后调，按新路径绑离屏取帧器。
-    _setupThumbnailPreview(videoPath);
-    // 作品图谱 L2：按新源读 / 识别本集 OP / ED。
-    _refreshThemeSongSpans(controller, videoPath);
-    _focusOwnership.reclaimAfterFrame(FocusReclaimCause.contentReady);
-    // BUG-370：视频就绪后重申沉浸隐藏系统栏（移动端）。沉浸模式在 initState 只申一次，
-    // 而**远端视频**要先 await 网络流地址 + 下字幕才 load，controller 就绪得晚——若
-    // immersiveSticky 在等待期被系统 / 用户触屏临时唤回导航栏，首个带进度条的帧会读到
-    // 非零 MediaQuery.viewPadding.bottom（[_videoBottomSystemInset]），把进度条 / 字幕
-    // 整体抬高（用户报「远端进度条偏高、字幕被顶高显大」；本地 load 快、过了这个窗口故
-    // 正常）。在 controller 就绪即重隐导航栏，让 inset 回零、几何归位。对称惠及本地远端、
-    // 不碰 BUG-184 的 inset 几何（导航栏真可见时进度条仍正确避让）。桌面 no-op。
-    unawaited(_applyVideoImmersiveMode());
-    _syncWindowAspectRatioLock();
-    // 拍板台 P9AS-fvjJh：视频就绪时作品 uid 与画面尺寸都有了——记住的作品方向、
-    // 「按视频比例」进入方向在这里落定。
-    _syncVideoAspectRatio(controller);
-    unawaited(_refreshRememberedOrientation());
+    if (!silentRecovery) {
+      // TODO-669：建立 / 重置进度条 hover 缩略图预览（桌面本地文件实时取帧；远端流 /
+      // 移动端降级）。在 _currentVideoPath 更新后调，按新路径绑离屏取帧器。
+      _setupThumbnailPreview(videoPath);
+      // 作品图谱 L2：按新源读 / 识别本集 OP / ED。
+      _refreshThemeSongSpans(controller, videoPath);
+      _focusOwnership.reclaimAfterFrame(FocusReclaimCause.contentReady);
+      // BUG-370：视频就绪后重申沉浸隐藏系统栏（移动端）。沉浸模式在 initState 只申一次，
+      // 而**远端视频**要先 await 网络流地址 + 下字幕才 load，controller 就绪得晚——若
+      // immersiveSticky 在等待期被系统 / 用户触屏临时唤回导航栏，首个带进度条的帧会读到
+      // 非零 MediaQuery.viewPadding.bottom（[_videoBottomSystemInset]），把进度条 / 字幕
+      // 整体抬高（用户报「远端进度条偏高、字幕被顶高显大」；本地 load 快、过了这个窗口故
+      // 正常）。在 controller 就绪即重隐导航栏，让 inset 回零、几何归位。对称惠及本地远端、
+      // 不碰 BUG-184 的 inset 几何（导航栏真可见时进度条仍正确避让）。桌面 no-op。
+      unawaited(_applyVideoImmersiveMode());
+      _syncWindowAspectRatioLock();
+      // 拍板台 P9AS-fvjJh：视频就绪时作品 uid 与画面尺寸都有了——记住的作品方向、
+      // 「按视频比例」进入方向在这里落定。
+      _syncVideoAspectRatio(controller);
+      unawaited(_refreshRememberedOrientation());
 
-    // 视频就绪后预热查词浮层（BUG-094）：seed 一个常驻隐藏热 WebView，全程复用，
-    // 查词不再每次冷加载白屏。放成功分支（缺书/错误态不预热，无视频无需查词）。
-    _seedWarmPopup();
-    // TODO-301/BUG-264: fill the favorited-sentence cache once on video
-    // open so the bottom subtitle overlay's favorite star
-    // ([_isCueFavorited] reads [_favoritedVideoSentences]) shows for
-    // already-favorited cues even before the subtitle list is ever opened.
-    unawaited(_refreshFavoritedCueCache());
-    if (videoPath != null && !controller.isBlurayNavigationSession) {
-      // TODO-011: large REMUX containers can spend many seconds demuxing text
-      // embedded subtitles on the first switch. Start the shared cache fill
-      // only after playback has opened so UI/video startup is not blocked.
-      unawaited(
-        prewarmEmbeddedSubtitleCache(
-          videoPath,
-          cancel: _embeddedSubtitleExtractCancelFor(videoPath),
-        ),
-      );
-      unawaited(_loadDanmakuForVideo(videoPath));
-      // 视频内嵌字体（对齐 mpv）：抽 MKV attachment 字体注册进引擎，字幕按 ASS Fontname
-      // 命中真实字体。仅本地 + 开「尊重 .ass 样式」时做；远端/无 ffmpeg/无附件静默降级。
-      unawaited(_maybeLoadEmbeddedSubtitleFonts(videoPath));
-    } else {
-      unawaited(_loadDanmakuForVideo(null));
+      // 视频就绪后预热查词浮层（BUG-094）：seed 一个常驻隐藏热 WebView，全程复用，
+      // 查词不再每次冷加载白屏。放成功分支（缺书/错误态不预热，无视频无需查词）。
+      _seedWarmPopup();
+      // TODO-301/BUG-264: fill the favorited-sentence cache once on video
+      // open so the bottom subtitle overlay's favorite star
+      // ([_isCueFavorited] reads [_favoritedVideoSentences]) shows for
+      // already-favorited cues even before the subtitle list is ever opened.
+      unawaited(_refreshFavoritedCueCache());
+      if (videoPath != null && !controller.isBlurayNavigationSession) {
+        // TODO-011: large REMUX containers can spend many seconds demuxing text
+        // embedded subtitles on the first switch. Start the shared cache fill
+        // only after playback has opened so UI/video startup is not blocked.
+        unawaited(
+          prewarmEmbeddedSubtitleCache(
+            videoPath,
+            cancel: _embeddedSubtitleExtractCancelFor(videoPath),
+          ),
+        );
+        unawaited(_loadDanmakuForVideo(videoPath));
+        // 视频内嵌字体（对齐 mpv）：抽 MKV attachment 字体注册进引擎，字幕按 ASS Fontname
+        // 命中真实字体。仅本地 + 开「尊重 .ass 样式」时做；远端/无 ffmpeg/无附件静默降级。
+        unawaited(_maybeLoadEmbeddedSubtitleFonts(videoPath));
+      } else {
+        unawaited(_loadDanmakuForVideo(null));
+      }
+      // YouTube 直播回放：探测聊天回放（有才出「聊天」按钮，拍板台 zTedU_pOQF）。
+      unawaited(_loadLiveChatForCurrentVideo());
+      _prewarmNextEpisodeSubtitleCache();
     }
-    // YouTube 直播回放：探测聊天回放（有才出「聊天」按钮，拍板台 zTedU_pOQF）。
-    unawaited(_loadLiveChatForCurrentVideo());
-    _prewarmNextEpisodeSubtitleCache();
 
     _onDiscNavigationChanged();
     _ensureWatchTracker(controller, title);
@@ -8138,8 +8212,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           );
         }
       }
-    } else {
+    } else if (!preserveSubtitles) {
       unawaited(_restoreOrDefaultSecondarySubtitle(controller, session));
+    } else if (wasSecondaryPlayerDecoded) {
+      unawaited(_restoreSecondarySubtitle(controller, session));
     }
   }
 
@@ -9389,94 +9465,56 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _thumbnailGrabber = null;
   }
 
-  /// 查词浮层顶部「当前字幕句」动作行（覆写 [DictionaryPageMixin.buildPopupHeaderFor]）。
-  /// 仅顶层（[index] == 0，真查词那句）显示；嵌套递归查词层（index > 0）不属于某条字幕句，
-  /// 返回 null。
+  /// 弹窗词头行 / 「⋯」里由视频页执行的动作，都作用于**当前查词那句**（[_lastLookupCue]）：
+  /// 重播本句 / 跳到此句 / 收藏。前两个与字幕跳转列表行尾的 ▶ 同源
+  /// （[VideoPlayerController.skipToCue]），用户在浮层里不必先关浮层再去字幕列表找回那一行。
+  /// 「复制原句」是弹窗自己的按钮，取句见 [copySentenceHandlerForLayer]。
   ///
-  /// 四个动作都作用于**当前查词那句**（[_lastLookupCue]）：重播本句 / 跳到此句 / 复制 /
-  /// 收藏。前三个与字幕跳转列表行尾的 ▶ ⧉ 同源（[VideoPlayerController.skipToCue] /
-  /// 剪贴板），用户在浮层里不必先关浮层再去字幕列表找回那一行。
-  ///
-  /// 没有锚定 cue（无字幕轨 / gap 中查词）时重播与跳转无处可去，置灰而不是隐藏——
-  /// 按钮位置恒定，不会因句而异地跳来跳去。复制仍可用（回落整句文本）。
-  /// 星标实心=已收藏，空心=未收藏，点击 toggle。
+  /// 仅顶层（[index] == 0，真查词那句）有；嵌套递归查词层不属于某条字幕句。没有锚定 cue
+  /// （无字幕轨 / gap 中查词）时重播与跳转无处可去，置灰而不是隐藏——位置恒定。
   @override
-  Widget? buildPopupHeaderFor(int index) {
-    if (index != 0) return null;
-    final ThemeData theme =
-        appModel.overrideDictionaryTheme ?? Theme.of(context);
+  List<DictionaryPopupHostAction> Function()? popupHostActionsFor(int index) =>
+      index == 0 ? _videoPopupHostActions : null;
+
+  List<DictionaryPopupHostAction> _videoPopupHostActions() {
     final bool hasCue = _lastLookupCue != null && _controller != null;
-    // 用户 10-09：顶栏按钮统一尺寸——四颗都用 [dictionaryPopupTopActionConstraints]
-    // （与左簇 A−/A+、右簇关闭同一命中盒），并落进同一种 tonal 胶囊按钮组；顶栏高度贴住
-    // 按钮，不再额外上下留白。
-    final BoxConstraints actionBox = dictionaryPopupTopActionConstraints();
-    return Material(
-      type: MaterialType.transparency,
-      // BUG-826（视频端）：[DictionaryPopupLayer] 只保证 header 拿到有界宽，**收缩由内容
-      // 侧负责**——`mainAxisSize: min` 让行取按钮总宽（有限内在宽），FittedBox 才量得到
-      // 并等比缩小，窄弹窗 / 界面缩放 <1 时绝不溢出。
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: DictionaryPopupToolGroup(
-          children: <Widget>[
-            FushiIconButton(
-              key: const Key('video_popup_replay_cue_button'),
-              tooltip: t.video_subtitle_replay,
-              icon: Icons.replay,
-              size: kDictionaryPopupTopActionIconSize,
-              constraints: actionBox,
-              padding: EdgeInsets.zero,
-              enabled: hasCue,
-              onTap: _replayLookupCue,
-            ),
-            FushiIconButton(
-              key: const Key('video_popup_jump_to_cue_button'),
-              // 复用字幕跳转列表行尾 ▶ 的图标与文案：同一动作同一表征，不造第二套说法。
-              tooltip: t.video_subtitle_list_jump,
-              icon: Icons.play_arrow,
-              size: kDictionaryPopupTopActionIconSize,
-              constraints: actionBox,
-              padding: EdgeInsets.zero,
-              enabled: hasCue,
-              onTap: _jumpToLookupCue,
-            ),
-            // 复制后按钮就地切成 ✓ / 「已复制」——OSD 画在视频区，弹窗里看不见。
-            CopyFeedback(
-              builder: (BuildContext _, bool copied, VoidCallback markCopied) {
-                return FushiIconButton(
-                  key: const Key('video_popup_copy_sentence_button'),
-                  tooltip: copied ? t.copied : t.copy,
-                  icon: copied ? FushiIcons.check : Icons.content_copy_outlined,
-                  size: kDictionaryPopupTopActionIconSize,
-                  constraints: actionBox,
-                  padding: EdgeInsets.zero,
-                  onTap: () {
-                    if (_copyLookupSentence()) markCopied();
-                  },
-                );
-              },
-            ),
-            FushiIconButton(
-              key: const Key('video_favorite_sentence_button'),
-              // tooltip 用「句子收藏」（已有 i18n），描述按钮职责；不复用 toast 文案
-              // favorite_added/removed——那是动作结果提示，做静态 tooltip 会反向误导。
-              tooltip: t.collection_sentence,
-              icon: _currentVideoSentenceIsFavorited
-                  ? Icons.star
-                  : Icons.star_border,
-              size: kDictionaryPopupTopActionIconSize,
-              constraints: actionBox,
-              padding: EdgeInsets.zero,
-              enabledColor: _currentVideoSentenceIsFavorited
-                  ? theme.colorScheme.primary
-                  : null,
-              onTap: _toggleFavoriteSentenceForVideo,
-            ),
-          ],
-        ),
+    final bool favorited = _currentVideoSentenceIsFavorited;
+    return <DictionaryPopupHostAction>[
+      DictionaryPopupHostAction(
+        slot: PopupHeaderButton.replaySentence,
+        glyph: DictionaryPopupHostGlyph.replay,
+        label: t.popup_header_button_replay,
+        enabled: hasCue,
+        onTap: _replayLookupCue,
       ),
-    );
+      DictionaryPopupHostAction(
+        slot: PopupHeaderButton.playFromSentence,
+        glyph: DictionaryPopupHostGlyph.playFrom,
+        // 复用字幕跳转列表行尾 ▶ 的文案：同一动作不造第二套说法。
+        label: t.video_subtitle_list_jump,
+        enabled: hasCue,
+        onTap: _jumpToLookupCue,
+      ),
+      DictionaryPopupHostAction(
+        slot: PopupHeaderButton.favoriteSentence,
+        glyph: favorited
+            ? DictionaryPopupHostGlyph.sentenceFavorited
+            : DictionaryPopupHostGlyph.sentenceFavorite,
+        label: t.popup_header_button_favorite_sentence,
+        active: favorited,
+        onTap: _toggleFavoriteSentenceForVideo,
+      ),
+    ];
   }
+
+  /// 「复制原句」/ 菜单里的原句：顶层取整句字幕（[_lookupSentenceText]），嵌套层照基类。
+  @override
+  Future<String> Function()? copySentenceHandlerForLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) => index == 0
+      ? PopupSentenceBridge.copyHandlerOf(_lookupSentenceText)
+      : super.copySentenceHandlerForLayer(index, controller);
 
   /// 关闭查词浮层栈中第 [index] 层及其之上（点遮罩 / 返回 / 浮层滑动·Esc 都汇聚到此）。
   ///

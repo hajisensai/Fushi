@@ -52,6 +52,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
         RemoteVideoInfo,
         RemoteVideoSidecarSubtitle;
 
+import 'package:fushi/src/media/video/video_mpv_config.dart'
+    show isNetworkStreamUri;
 import 'package:fushi/src/sync/remote_video_client.dart' show RemoteVideoClient;
 
 /// 「这个成员的返回值从当前一程派生」的标记：`fushi_episode_session_threading` 把读它
@@ -161,6 +163,47 @@ class VideoEpisodeState {
   String? youtubeVariantsAudioUrl;
   bool youtubeVariantsLoading = false;
   bool youtubeVariantsResolved = false;
+
+  /// 交给 libmpv 按原格式读的外挂字幕轨（流号 → 本机档）。
+  final Map<int, String> _playerBoundSubtitleFiles = <int, String>{};
+
+  /// 本集改绑到一条新开的流（[externalAudioTracks] 是它随载入外挂的音轨）。
+  ///
+  /// 同一集重载（换线路 / 断流恢复）续用同一份状态，而新流打开的恒是来源给的默认地址：
+  /// 旧流的 HLS 档位地址已随它的播放会话释放，YouTube 选中档也不再是正在放的那一档。
+  /// 凡是「属于某一条流」的字段都在这里一起换，不留给各调用方挑着清。HLS 档位等新流
+  /// 打开后重新探测；YouTube 档位表属于片子、不属于流，留着。
+  void bindStream({
+    required List<RemoteVideoExternalAudioTrack> externalAudioTracks,
+  }) {
+    streamExternalAudioTracks = externalAudioTracks;
+    hlsMasterUri = null;
+    hlsVariants = const <HlsVariant>[];
+    selectedHlsVariantIndex = -1;
+    selectedYoutubeVariantIndex = -1;
+  }
+
+  /// 外挂字幕轨 [track] 刚按它的 url 交给 libmpv 且读成了。是本机档就记住；是服务器
+  /// 地址则不记（重新取流会给新的地址，旧地址可能随会话失效）。
+  void notePlayerBoundSubtitle(RemoteVideoEmbeddedSubtitleTrack track) {
+    final String? url = track.url;
+    if (url == null || isNetworkStreamUri(url)) {
+      _playerBoundSubtitleFiles.remove(track.streamIndex);
+    } else {
+      _playerBoundSubtitleFiles[track.streamIndex] = url;
+    }
+  }
+
+  /// 重新取流后要把 [track]（新流下发的那条）再交给 libmpv 时用的轨：上次读成的是本机档
+  /// 就仍指向它——服务器给的 url 可能是失效的 DeliveryUrl（BUG-3260）。
+  RemoteVideoEmbeddedSubtitleTrack playerBoundSubtitleTrack(
+    RemoteVideoEmbeddedSubtitleTrack track,
+  ) {
+    final String? file = track.isExternalFile
+        ? _playerBoundSubtitleFiles[track.streamIndex]
+        : null;
+    return file == null ? track : track.copyWith(url: file);
+  }
 }
 
 /// 远端一条流的收尾动作（页面提供：怎么上报停止、只摘会话停转码、释放服务端资源）。

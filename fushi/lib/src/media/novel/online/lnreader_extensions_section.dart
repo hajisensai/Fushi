@@ -10,6 +10,9 @@ import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/online/host/online_extensions_section.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
+import 'package:fushi/src/media/online/installed_online_source_row.dart'
+    show onlineSourceLanguageLabel;
+import 'package:fushi/src/utils/components/fushi_flat_list.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_details_dialog.dart';
@@ -79,53 +82,62 @@ class LnReaderExtensionsSection extends StatelessWidget {
     BuildContext context,
     ExtensionCatalogEntry<LnReaderRepoPlugin> entry,
     InstalledExtensionEntry<LnReaderInstalledPlugin>? installedEntry,
+    ({int index, int count}) place,
   ) {
     final LnReaderRepoPlugin plugin = entry.raw;
     final LnReaderInstalledPlugin? installed = installedEntry?.raw;
     final bool update = manager.hasUpdate(plugin);
     final bool busy = manager.isExtensionBusy(plugin.id);
+    final String language = onlineSourceLanguageLabel(plugin.lang);
     return MangaExtensionManagementTile(
       key: ValueKey<String>('novel_extension_${plugin.id}'),
+      index: place.index,
+      count: place.count,
       title: plugin.name,
       iconUrl: plugin.iconUrl,
       busy: busy,
-      updateAvailable: update,
-      subtitleMaxLines: 2,
-      metaChips: <String>[
-        plugin.lang,
-        update && installed != null
-            ? '${installed.version} → ${plugin.version}'
-            : plugin.version,
-        mangaSourceHostLabel(plugin.site),
+      subtitle: mangaSourceMetaLine(<String?>[
+        if (update && installed != null)
+          '${installed.version} → ${plugin.version}'
+        else ...<String?>[
+          language,
+          extensionDownloadCountLabel(plugin.downloadCount),
+        ],
+      ]),
+      details: <String>[
+        mangaSourceMetaLine(<String?>[
+          language,
+          plugin.version,
+          // 可更新的行把副标题让给版本跳变，下载量在这里看。
+          if (update) extensionDownloadCountLabel(plugin.downloadCount),
+        ]),
+        if (plugin.site.isNotEmpty) mangaSourceHostLabel(plugin.site),
       ],
-      downloadsLabel: extensionDownloadCountLabel(plugin.downloadCount),
-      enabled: installed?.enabled,
+      enabled: update ? null : installed?.enabled,
       onEnabledChanged: installed == null
           ? null
           : (bool value) =>
                 unawaited(manager.setExtensionEnabled(installed, value)),
-      secondaryLabel: installed != null && update
-          ? t.mihon_extension_uninstall
-          : null,
-      secondaryStyle: ExtensionTileActionStyle.text,
-      onSecondary: installed != null && update
-          ? () => unawaited(_uninstall(context, installed))
-          : null,
       primaryLabel: installed == null
           ? t.mihon_extension_install
           : update
           ? t.mihon_extension_update
-          : t.mihon_extension_uninstall,
-      // 一张卡至多一颗实心按钮：安装 / 更新 = filled，卸载 = 文字按钮（与漫画 /
-      // 视频扩展卡同一口径）。
-      primaryStyle: installed == null || update
-          ? ExtensionTileActionStyle.filled
-          : ExtensionTileActionStyle.text,
-      onPrimary: busy
-          ? null
-          : installed == null || update
-          ? () => unawaited(_install(context, plugin))
-          : () => unawaited(_uninstall(context, installed)),
+          : null,
+      onPrimary: busy ? null : () => unawaited(_install(context, plugin)),
+      menuKey: ValueKey<String>('novel_extension_menu_${plugin.id}'),
+      menuActions: <FushiFlatMenuAction>[
+        if (installed != null) ...<FushiFlatMenuAction>[
+          if (update)
+            extensionToggleAction(
+              enabled: installed.enabled,
+              onChanged: (bool value) =>
+                  unawaited(manager.setExtensionEnabled(installed, value)),
+            ),
+          extensionUninstallAction(
+            busy ? null : () => unawaited(_uninstall(context, installed)),
+          ),
+        ],
+      ],
     );
   }
 
@@ -133,23 +145,26 @@ class LnReaderExtensionsSection extends StatelessWidget {
   Widget _localTile(
     BuildContext context,
     InstalledExtensionEntry<LnReaderInstalledPlugin> entry,
+    ({int index, int count}) place,
   ) {
     final LnReaderInstalledPlugin plugin = entry.raw;
     return MangaExtensionManagementTile(
       key: ValueKey<String>('novel_extension_local_${plugin.id}'),
       title: plugin.name,
       iconUrl: plugin.iconUrl,
-      metaChips: <String>[
-        plugin.lang,
+      index: place.index,
+      count: place.count,
+      subtitle: mangaSourceMetaLine(<String?>[
+        onlineSourceLanguageLabel(plugin.lang),
         plugin.version,
         mangaSourceHostLabel(plugin.site),
-      ],
+      ]),
       enabled: plugin.enabled,
       onEnabledChanged: (bool value) =>
           unawaited(manager.setExtensionEnabled(plugin, value)),
-      primaryLabel: t.mihon_extension_uninstall,
-      primaryStyle: ExtensionTileActionStyle.text,
-      onPrimary: () => unawaited(_uninstall(context, plugin)),
+      menuActions: <FushiFlatMenuAction>[
+        extensionUninstallAction(() => unawaited(_uninstall(context, plugin))),
+      ],
     );
   }
 
@@ -163,7 +178,6 @@ class LnReaderExtensionsSection extends StatelessWidget {
         trustWarning: t.novel_store_add_warning,
         // 添加时把「插件是第三方脚本」的信任提示放在输入框上方。
         addStoreWarning: t.novel_store_add_warning,
-        searchHint: t.novel_extensions_search_hint,
         storesEmptyIcon: FushiIcons.hub,
         storesEmptyMessage: t.novel_store_empty,
         onOpenStores: onOpenStores,

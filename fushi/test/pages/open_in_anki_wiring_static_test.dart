@@ -76,7 +76,9 @@ void main() {
       final css = read('assets/popup/popup.css');
       expect(css.contains('.open-anki-button.open-anki-hidden'), isTrue);
       expect(
-        css.contains('.open-anki-button,'),
+        read(
+          'assets/popup/popup.js',
+        ).contains("className: 'inline-action-button open-anki-button "),
         isTrue,
         reason: 'must share the audio/favorite/mine base button styling',
       );

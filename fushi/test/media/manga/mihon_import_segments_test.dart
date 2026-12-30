@@ -14,7 +14,9 @@ import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
+import 'package:fushi/src/media/online/host/online_installed_sources_section.dart';
+import 'package:fushi/src/media/online/installed_online_source_row.dart';
+import 'package:fushi/src/utils/components/fushi_sliver_reorderable_list.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -100,15 +102,20 @@ void main() {
       // 仓库卡：名字 + 改地址 / 删除按钮。
       expect(find.text('Fixture repository'), findsOneWidget);
       expect(find.byTooltip(t.mihon_store_remove), findsOneWidget);
-      expect(find.text(t.mihon_store_refresh), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('mihon_extension_refresh')),
+        findsOneWidget,
+      );
       expect(find.text(t.mihon_store_add), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('mihon_store_url_field')),
+        findsOneWidget,
+        reason: '地址栏就地添加，不再弹对话框',
+      );
       // 扩展目录及其动作一个都不在这一段。
       expect(find.text('Fixture Extension'), findsNothing);
-      expect(find.text(t.mihon_extension_import), findsNothing);
-      expect(
-        find.byKey(const ValueKey<String>('mihon_extension_bulk_install')),
-        findsNothing,
-      );
+      expect(find.byTooltip(t.mihon_extension_import), findsNothing);
+      expect(find.text(t.mihon_extension_bulk_install), findsNothing);
       expect(tester.takeException(), null);
     });
 
@@ -125,15 +132,20 @@ void main() {
         ),
       ]);
       expect(find.text('Fixture Extension'), findsOneWidget);
-      expect(find.text(t.mihon_extension_import), findsOneWidget);
+      expect(find.byTooltip(t.mihon_extension_import), findsOneWidget);
       expect(
-        find.text(t.mihon_store_refresh),
+        find.byTooltip(t.mihon_store_refresh),
         findsNothing,
-        reason: '刷新只在「扩展仓库」页，目录那排只放四颗目录动作',
+        reason: '刷新只在「仓库」一节',
       );
       expect(
-        find.byKey(const ValueKey<String>('mihon_extension_bulk_install')),
+        find.byKey(
+          const ValueKey<String>(
+            'mihon_extension_bulk_install_https://repo.example/index.json',
+          ),
+        ),
         findsOneWidget,
+        reason: '批量安装挂在仓库标题上，按仓库装',
       );
       // 仓库卡不在这一段（分组表头仍会显示仓库名，所以锚在删除按钮上）。
       expect(find.byTooltip(t.mihon_store_remove), findsNothing);
@@ -141,7 +153,7 @@ void main() {
       expect(tester.takeException(), null);
     });
 
-    testWidgets('「扩展」段带 onOpenStores：目录按钮行有带字的「扩展仓库」，点了走回调', (
+    testWidgets('「扩展」段带 onOpenStores：工具行尾有「扩展仓库」，点了走回调', (
       WidgetTester tester,
     ) async {
       int opened = 0;
@@ -159,14 +171,7 @@ void main() {
         const ValueKey<String>('mihon_extension_open_stores'),
       );
       expect(button, findsOneWidget);
-      expect(
-        find.descendant(
-          of: button,
-          matching: find.text(t.online_sources_stores_manage),
-        ),
-        findsOneWidget,
-        reason: '入口必须带字：页头那颗无字图标新用户认不出来',
-      );
+      expect(find.byTooltip(t.online_sources_stores_manage), findsOneWidget);
       await tester.tap(button);
       await tester.pump();
       expect(opened, 1);
@@ -203,7 +208,7 @@ void main() {
       expect(find.text('outer-section-below'), findsOneWidget);
       expect(find.text('Fixture repository'), findsNothing);
       expect(find.text('Fixture Extension'), findsNothing);
-      expect(find.text(t.mihon_store_refresh), findsNothing);
+      expect(find.byTooltip(t.mihon_store_refresh), findsNothing);
       expect(tester.takeException(), null);
     });
 
@@ -213,8 +218,8 @@ void main() {
       ]);
       expect(find.text('Fixture repository'), findsWidgets);
       expect(find.text('Fixture Extension'), findsOneWidget);
-      expect(find.text(t.mihon_store_refresh), findsOneWidget);
-      expect(find.text(t.mihon_extension_import), findsOneWidget);
+      expect(find.byTooltip(t.mihon_store_refresh), findsWidgets);
+      expect(find.byTooltip(t.mihon_extension_import), findsOneWidget);
       expect(find.text(t.mihon_store_add), findsOneWidget);
     });
   });
@@ -231,6 +236,7 @@ void main() {
           onBrowseExtensions: () => browsed++,
         ),
       ]);
+      expect(find.text(t.online_sources_empty_title), findsOneWidget);
       expect(find.text(t.video_online_sources_empty), findsOneWidget);
       final Finder button = find.byKey(
         const ValueKey<String>('mihon_sources_browse_extensions'),
@@ -271,6 +277,18 @@ void main() {
     });
   });
 
+  /// 打开「状态」下拉选一项。
+  Future<void> pickStatus(WidgetTester tester, String value) async {
+    await tester.tap(
+      find.byKey(const ValueKey<String>('online_sources_filter_status')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(ValueKey<String>('online_sources_filter_$value')),
+    );
+    await tester.pumpAndSettle();
+  }
+
   group('MihonInstalledSourcesSection', () {
     setUp(() async {
       await database.replaceMangaOnlineSources(
@@ -300,15 +318,23 @@ void main() {
         const SliverToBoxAdapter(child: Text('leading-row')),
         MihonInstalledSourcesSection(
           manager: manager,
-          leading: const <Widget>[Text('builtin-row')],
+          builtins: <BuiltinOnlineSource>[
+            BuiltinOnlineSource(
+              name: 'builtin-row',
+              language: 'ja',
+              enabled: true,
+              builder: (BuildContext context, InstalledRowPlace place) =>
+                  Text('builtin-row ${place.index}/${place.count}'),
+            ),
+          ],
         ),
       ]);
       expect(find.text('leading-row'), findsOneWidget);
-      expect(find.text('builtin-row'), findsOneWidget);
+      expect(find.text('builtin-row 0/3'), findsOneWidget);
       expect(find.text('Alpha source'), findsOneWidget);
       expect(find.text('Beta source'), findsOneWidget);
-      // 拖拽把手只在未筛选时出现（同组两行各一个）。
-      expect(find.byType(FushiDragHandle), findsNWidgets(2));
+      // 整行可拖，只在未筛选时。
+      expect(find.byType(FushiSliverReorderableList), findsOneWidget);
 
       await tester.enterText(
         find.byKey(const ValueKey<String>('mihon_sources_search_field')),
@@ -318,7 +344,7 @@ void main() {
       expect(find.text('Alpha source'), findsNothing);
       expect(find.text('Beta source'), findsOneWidget);
       expect(
-        find.byType(FushiDragHandle),
+        find.byType(FushiSliverReorderableList),
         findsNothing,
         reason: '筛选中的列表顺序不是真实顺序，不得提供拖拽排序',
       );
@@ -418,14 +444,17 @@ void main() {
     });
 
     for (final Size size in const <Size>[Size(390, 760), Size(1400, 900)]) {
-      testWidgets('行尾宽窄同形：来源偏好 + ⋯ 菜单，标题不被挤成零宽（${size.width}）', (
+      testWidgets('行尾：宽屏设置在外、窄屏进 ⋯，标题不被挤成零宽（${size.width}）', (
         WidgetTester tester,
       ) async {
         await pumpSlivers(tester, <Widget>[
           MihonInstalledSourcesSection(manager: manager),
         ], size: size);
-        // 常驻动作只有「来源偏好」，其余全在 ⋯ 菜单里。
-        expect(find.byTooltip(t.mihon_source_preferences), findsNWidgets(2));
+        final bool wide = size.width > 600;
+        expect(
+          find.byTooltip(t.mihon_source_preferences),
+          findsNWidgets(wide ? 2 : 0),
+        );
         final Finder menu = find.byKey(
           const ValueKey<String>('mihon_source_menu_org.example.fixture_1'),
         );
@@ -437,6 +466,10 @@ void main() {
 
         await tester.tap(menu);
         await tester.pumpAndSettle();
+        expect(
+          find.text(t.mihon_source_preferences),
+          wide ? findsNothing : findsOneWidget,
+        );
         expect(find.text(t.mihon_source_move_down), findsOneWidget);
         expect(find.text(t.mihon_source_clear_data), findsOneWidget);
         expect(find.text(t.mihon_source_pin), findsOneWidget);
@@ -474,17 +507,17 @@ void main() {
         MihonInstalledSourcesSection(manager: manager),
       ]);
       expect(find.text(t.online_sources_pinned_header), findsOneWidget);
-      expect(find.text(t.online_sources_all_header), findsOneWidget);
+      expect(find.text(t.online_sources_rest_header), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('Beta source')).dy,
         lessThan(tester.getTopLeft(find.text('Alpha source')).dy),
       );
       // 两组各只有一行：组内没有可拖的对象。
-      expect(find.byType(FushiDragHandle), findsNothing);
+      expect(find.byType(FushiSliverReorderableList), findsNothing);
       expect(tester.takeException(), null);
     });
 
-    testWidgets('状态筛选 chip 只影响显示', (WidgetTester tester) async {
+    testWidgets('状态筛选只影响显示', (WidgetTester tester) async {
       final MangaOnlineSourceRow alpha = manager.sources.singleWhere(
         (MangaOnlineSourceRow row) => row.sourceId == '1',
       );
@@ -492,18 +525,12 @@ void main() {
       await pumpSlivers(tester, <Widget>[
         MihonInstalledSourcesSection(manager: manager),
       ]);
-      await tester.tap(
-        find.byKey(const ValueKey<String>('online_sources_filter_disabled')),
-      );
-      await tester.pump();
+      await pickStatus(tester, 'disabled');
       expect(find.text('Alpha source'), findsOneWidget);
       expect(find.text('Beta source'), findsNothing);
       expect(manager.sources, hasLength(2), reason: '筛选不改数据');
 
-      await tester.tap(
-        find.byKey(const ValueKey<String>('online_sources_filter_all')),
-      );
-      await tester.pump();
+      await pickStatus(tester, 'all');
       expect(find.text('Beta source'), findsOneWidget);
       expect(tester.takeException(), null);
     });
@@ -574,14 +601,13 @@ void main() {
         if (row.extensionPackage == pkg) row.sourceId: row.enabled,
     };
 
-    test('合组：按扩展 + 名称，语言摘要超出三个记 +N', () {
+    test('合组：按扩展 + 名称', () {
       final List<MihonSourceGroup> groups = groupMihonSources(manager.sources);
       expect(groups, hasLength(2));
       expect(
         groups.first.members.map((MangaOnlineSourceRow s) => s.sourceId),
         <String>['1', '2', '3', '4'],
       );
-      expect(mihonSourceGroupLanguageSummary(groups.first), 'JA · EN · ZH +1');
       expect(groups.last.isMulti, isFalse);
     });
 
@@ -599,14 +625,17 @@ void main() {
         ),
       ]);
       expect(find.text('E-Hentai'), findsOneWidget);
-      expect(find.text('JA · EN · ZH +1'), findsOneWidget);
+      expect(
+        find.textContaining(t.online_source_language_count(n: 4)),
+        findsOneWidget,
+      );
       expect(find.text('ExHentai'), findsOneWidget);
 
       // 点行：弹语言选择，选 EN 进的是 EN 那个源。
       await tester.tap(find.text('E-Hentai'));
       await tester.pumpAndSettle();
       expect(find.text(t.mihon_source_pick_language), findsOneWidget);
-      await tester.tap(inDialog('EN'));
+      await tester.tap(inDialog(onlineSourceLanguageLabel('en')));
       await tester.pumpAndSettle();
       expect(opened, <String>['2']);
 
@@ -617,8 +646,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(t.mihon_source_languages));
       await tester.pumpAndSettle();
-      for (final String label in <String>['JA', 'ZH', 'FR']) {
-        await tester.tap(inDialog(label));
+      for (final String code in <String>['ja', 'zh', 'fr']) {
+        await tester.tap(inDialog(onlineSourceLanguageLabel(code)));
         await tester.pump();
       }
       await tester.tap(inDialog(t.dialog_ok));

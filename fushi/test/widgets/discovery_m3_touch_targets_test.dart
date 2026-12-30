@@ -4,9 +4,9 @@
 import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/discovery_header.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_search.dart';
 
 Future<void> _pumpHeader(
   WidgetTester tester, {
@@ -23,16 +23,13 @@ Future<void> _pumpHeader(
         ),
         home: Scaffold(
           body: Center(
-            child: DiscoveryHeaderControls(
-              sources: const <DiscoverySourceOption>[
-                DiscoverySourceOption(id: 'source', label: 'Source'),
-              ],
-              selectedSourceId: kDiscoveryAllSourcesId,
-              onSourceSelected: (String _) {},
-              searchController: controller,
-              searchFocusNode: focus,
-              searchHintText: 'Search books',
-              onSearchSubmitted: (String _) {},
+            child: FushiSearchBar(
+              fieldKey: const ValueKey<String>('discovery_search_field'),
+              clearButtonKey: const ValueKey<String>('discovery_search_clear'),
+              controller: controller,
+              focusNode: focus,
+              hintText: 'Search books',
+              onSubmitted: (String _) {},
             ),
           ),
         ),
@@ -43,39 +40,38 @@ Future<void> _pumpHeader(
 }
 
 void main() {
-  testWidgets(
-    'Android discovery search and source controls meet touch targets',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final TextEditingController controller = TextEditingController(
-        text: 'book',
+  testWidgets('Android discovery search controls meet touch targets', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final TextEditingController controller = TextEditingController(
+      text: 'book',
+    );
+    final FocusNode focus = FocusNode();
+    addTearDown(controller.dispose);
+    addTearDown(focus.dispose);
+    final SemanticsHandle semantics = tester.ensureSemantics();
+    try {
+      await _pumpHeader(
+        tester,
+        platform: TargetPlatform.android,
+        controller: controller,
+        focus: focus,
       );
-      final FocusNode focus = FocusNode();
-      addTearDown(controller.dispose);
-      addTearDown(focus.dispose);
-      final SemanticsHandle semantics = tester.ensureSemantics();
-      try {
-        await _pumpHeader(
-          tester,
-          platform: TargetPlatform.android,
-          controller: controller,
-          focus: focus,
-        );
-        expect(tester.takeException(), isNull);
-        final Finder clear = find.byKey(
-          const ValueKey<String>('discovery_search_clear'),
-        );
-        expect(clear, findsOneWidget);
-        // Check the semantic hit regions, not the painted icon dimensions.
-        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-      } finally {
-        await tester.pumpWidget(const SizedBox.shrink());
-        semantics.dispose();
-      }
-    },
-  );
+      expect(tester.takeException(), isNull);
+      final Finder clear = find.byKey(
+        const ValueKey<String>('discovery_search_clear'),
+      );
+      expect(clear, findsOneWidget);
+      // Check the semantic hit regions, not the painted icon dimensions.
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      semantics.dispose();
+    }
+  });
   testWidgets(
     'touch margin around the 40-tall capsule still focuses the field',
     (WidgetTester tester) async {

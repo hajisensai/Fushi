@@ -156,6 +156,7 @@
   "settings_lookup_section_outside_app": "Lookup outside the app",
   "settings_lookup_section_popup": "Popup",
   "settings_lookup_section_popup_close": "Closing",
+  "settings_lookup_section_popup_nav": "Jumping through results",
   "settings_lookup_section_popup_position": "Position",
   "settings_lookup_section_popup_scroll": "Scrolling",
   "settings_lookup_section_popup_size": "Size",

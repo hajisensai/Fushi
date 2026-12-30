@@ -2,14 +2,19 @@ import 'package:flutter/widgets.dart';
 import 'package:fushi_core/fushi_core.dart' show MangaOnlineSourceRow;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_installed_sources_section.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/online/host/online_sources_section.dart';
+import 'package:fushi/src/media/online/online_sources_search_page.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
-    show openOnlineSourceExtensions, openOnlineSourceStores;
+    show
+        OnlineSourcesSectionScope,
+        openOnlineSourceExtensions,
+        openOnlineSourceStores;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 
 /// 视频域（Aniyomi 扩展）的一节在线来源面：已启用的源 / 扩展目录 / 扩展仓库，嵌进
@@ -37,6 +42,19 @@ class AnimeSourcesSliver extends StatelessWidget {
     );
   }
 
+  void _searchAll(BuildContext context) {
+    Navigator.of(context).push(
+      adaptivePageRoute<void>(
+        context: context,
+        builder: (BuildContext context) => OnlineSourcesSearchPage(
+          keyPrefix: 'video_global_search',
+          catalogs: () =>
+              mihonSearchCatalogs(manager, enabledMangaOnlineSources(manager)),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => section == OnlineSourcesSection.sources
       ? MihonInstalledSourcesSection(
@@ -44,7 +62,9 @@ class AnimeSourcesSliver extends StatelessWidget {
           manager: manager,
           onOpenSource: (MangaOnlineSourceRow source) =>
               _openSource(context, source),
-          emptyLabel: t.video_online_sources_empty,
+          onSearchAll: () => _searchAll(context),
+          emptyLabel:
+              '${t.video_online_sources_empty}\n${t.video_online_sources_hint}',
           onBrowseExtensions: () =>
               openOnlineSourceExtensions(context, OnlineSourceKind.anime),
         )
@@ -52,7 +72,9 @@ class AnimeSourcesSliver extends StatelessWidget {
           key: ValueKey<String>('video_mihon_extensions_${section.name}'),
           manager: manager,
           embedded: true,
-          onOpenStores: section == OnlineSourcesSection.extensions
+          onOpenStores:
+              section == OnlineSourcesSection.extensions &&
+                  OnlineSourcesSectionScope.maybeOf(context) == null
               ? () => openOnlineSourceStores(context, OnlineSourceKind.anime)
               : null,
           sections: <MihonExtensionsSection>[

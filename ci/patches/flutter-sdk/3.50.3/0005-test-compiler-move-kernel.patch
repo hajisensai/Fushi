@@ -5,7 +5,7 @@
            final String path = request.mainUri.toFilePath(windows: platform.isWindows);
            final File outputFile = fs.file(outputPath);
 -          final File kernelReadyToRun = await outputFile.copy('$path.dill');
-+          // Fushi SDK patch (ci/patches/flutter-sdk, BUG-6883): moved, not
++          // Fushi SDK patch (ci/patches/flutter-sdk, BUG-6915): moved, not
 +          // copied. Every test file's whole-program kernel (~420 MB for the
 +          // app) was written twice, first here and then as its copy, and
 +          // nothing reads the first again: each request compiles all of it

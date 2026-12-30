@@ -1144,7 +1144,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     // 照旧可离开。关闭自动推导，避免本页在可返回 route 中被脚手架补回返回按钮。
     // 脚手架的 PrimaryScrollController / PageScrollRegistry（手柄 LB/RB 翻页）照旧保留。
     // 系统返回手势 / 返回键与「暂时跳过」同义（都是没走完就离开），走同一个确认；
-    // 最后一步没有东西可跳过，返回等同「开始使用」（BUG-6875）。
+    // 最后一步没有东西可跳过，返回等同「开始使用」（BUG-6909）。
     return PopScope<Object?>(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? _) {

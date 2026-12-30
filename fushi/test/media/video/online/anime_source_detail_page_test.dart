@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -17,10 +18,13 @@ import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
-import 'package:fushi/src/media/online/online_work_detail.dart';
+import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/media/video/online/anime_source_detail_page.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
+import 'package:fushi/src/media/detail/work_detail_sections.dart';
+import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
+import 'package:path/path.dart' as p;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -30,6 +34,7 @@ import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 
 import '../../../helpers/test_platform_services.dart';
 import '../../../helpers/pump_real_until.dart';
+import '../../../helpers/shortcut_scope.dart';
 
 import '../../../helpers/video_progress_seed.dart';
 
@@ -124,6 +129,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
+          builder: (_, Widget? child) => withShortcutScope(child!),
           home: MihonSourceBrowsePage(
             manager: manager,
             target: MihonInstalledTarget(manager.sources.single),
@@ -153,6 +159,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: manager,
               sourceContext: await context(),
@@ -182,7 +189,7 @@ void main() {
       // 源给的是新集在前，页面按集号升序排。
       final Finder rows = find.byWidgetPredicate(
         (Widget w) =>
-            w is OnlineWorkItemTile &&
+            w is FushiStaggeredEntrance &&
             w.key is ValueKey<String> &&
             (w.key! as ValueKey<String>).value.startsWith('anime_episode_'),
       );
@@ -221,6 +228,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: manager,
               sourceContext: await context(),
@@ -308,6 +316,7 @@ void main() {
             appProvider.overrideWith((Ref ref) => appModel),
           ],
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: manager,
               sourceContext: await context(),
@@ -342,7 +351,7 @@ void main() {
         'episode 1 and plays the first episode', (WidgetTester tester) async {
       final List<(RemoteVideoInfo, int)> opened = await pumpDetail(tester);
       expect(find.text('Fixture Show (details)'), findsWidgets);
-      expect(playLabel(tester), '${t.media_detail_start_watching} · Episode 1');
+      expect(playLabel(tester), t.media_detail_start_watching);
       await tester.tap(playButton());
       await tester.pump();
       expect(opened.single.$2, 0);
@@ -370,8 +379,7 @@ void main() {
       await seedWatchedAt(tester, <String, int>{'/ep/1': 1000, '/ep/2': 2000});
       final List<(RemoteVideoInfo, int)> opened = await pumpDetail(tester);
       final String label = playLabel(tester);
-      expect(label, contains(t.video_continue_watching));
-      expect(label, contains('Episode 2'));
+      expect(label, t.online_work_continue_video(n: '2'));
       await tester.tap(playButton());
       await tester.pump();
       expect(opened.single.$2, 1);
@@ -382,7 +390,7 @@ void main() {
         'beats an earlier-watched episode 2', (WidgetTester tester) async {
       await seedWatchedAt(tester, <String, int>{'/ep/2': 1000, '/ep/1': 2000});
       final List<(RemoteVideoInfo, int)> opened = await pumpDetail(tester);
-      expect(playLabel(tester), '${t.video_continue_watching} · Episode 1');
+      expect(playLabel(tester), t.online_work_continue_video(n: '1'));
       await tester.tap(playButton());
       await tester.pump();
       expect(opened.single.$2, 0);
@@ -410,6 +418,7 @@ void main() {
             appProvider.overrideWith((Ref ref) => appModel),
           ],
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             navigatorKey: navigatorKey,
             home: AnimeSourceDetailPage(
               manager: manager,
@@ -594,6 +603,139 @@ void main() {
     });
   });
 
+  group('列表状态与右栏', () {
+    late _TestAppModel appModel;
+
+    setUp(() {
+      LocaleSettings.setLocale(AppLocale.en);
+      appModel = _TestAppModel(PreferencesRepository(database), root, database);
+    });
+
+    String episodeId(String url) =>
+        '$kAnimeSourceVideoIdPrefix'
+        'eu.kanade.tachiyomi.animeextension.all.fixture:42:$url';
+
+    Future<InterconnectDownloadManager> pumpDetail(WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final InterconnectDownloadManager manager_ =
+          InterconnectDownloadManager();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            platformServicesProvider.overrideWithValue(testPlatformServices()),
+            appProvider.overrideWith((Ref ref) => appModel),
+            interconnectDownloadManagerProvider.overrideWith(
+              (Ref ref) => manager_,
+            ),
+          ],
+          child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
+            home: AnimeSourceDetailPage(
+              manager: manager,
+              sourceContext: await context(),
+              anime: const MihonAnime(url: '/anime/1', title: 'Fixture Show'),
+              subtitleLanguageResolver: () => null,
+              openPlayer: (_, __, ___, ____) async {},
+            ),
+          ),
+        ),
+      );
+      await settle(tester);
+      return manager_;
+    }
+
+    testWidgets('看完的写「看过」，换排序只换显示顺序', (WidgetTester tester) async {
+      await tester.runAsync(
+        () => seedVideoProgress(
+          database,
+          episodeId('/ep/1'),
+          positionMs: 60000,
+          playedAt: 1000,
+          completedAt: DateTime.fromMillisecondsSinceEpoch(2000),
+        ),
+      );
+      await pumpDetail(tester);
+      expect(find.text(t.online_work_read_video), findsOneWidget);
+      double top(String title) => tester.getTopLeft(find.text(title)).dy;
+      expect(top('Episode 1'), lessThan(top('Episode 2')));
+      await tester.tap(find.byKey(const ValueKey<String>('anime_source_sort')));
+      await tester.pumpAndSettle();
+      expect(top('Episode 1'), greaterThan(top('Episode 2')));
+      expect(find.text(t.online_work_sort_newest), findsOneWidget);
+    });
+
+    testWidgets('「多选」动作：进出多选，行首出勾选标记', (WidgetTester tester) async {
+      await pumpDetail(tester);
+      final Finder select = find.byKey(
+        const ValueKey<String>('anime_source_select'),
+      );
+      await tester.tap(select);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('anime_source_batch_bar')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Episode 1'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<WorkItemRow>(find.byType(WorkItemRow))
+            .map((WorkItemRow r) => r.selected),
+        <bool>[true, false],
+      );
+      await tester.tap(select);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('anime_source_batch_bar')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('「正在下载」只在有任务时出现，写真实进度；下完就没了', (WidgetTester tester) async {
+      final InterconnectDownloadManager downloads = await pumpDetail(tester);
+      final Finder section = find.byKey(
+        const ValueKey<String>('anime_source_downloads'),
+      );
+      expect(section, findsNothing);
+      final Completer<void> gate = Completer<void>();
+      late Future<InterconnectDownloadTask> task;
+      await tester.runAsync(() async {
+        task = downloads.startVideoDownload(
+          id: episodeId('/ep/2'),
+          title: 'Episode 2',
+          dest: File(p.join(root.path, 'ep2.mp4')),
+          run: (File dest, {onProgress, onBytes, cancelSignal}) async {
+            onProgress?.call(0.38);
+            await gate.future;
+          },
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(section, findsOneWidget);
+      expect(
+        find.descendant(of: section, matching: find.textContaining('38%')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: section,
+          matching: find.text(t.online_work_episode(n: '2')),
+        ),
+        findsOneWidget,
+      );
+      await tester.runAsync(() async {
+        gate.complete();
+        await task;
+      });
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(section, findsNothing);
+    });
+  });
+
   testWidgets('an episode without streams still opens the player, '
       'which reports NO stream on load', (WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(1000, 1200));
@@ -603,6 +745,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
+          builder: (_, Widget? child) => withShortcutScope(child!),
           home: AnimeSourceDetailPage(
             manager: manager,
             sourceContext: await context(),
@@ -652,6 +795,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: manager,
               sourceContext: await context(),
@@ -726,6 +870,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
+            builder: (_, Widget? child) => withShortcutScope(child!),
             home: AnimeSourceDetailPage(
               manager: loginManager,
               sourceContext: loginContext,

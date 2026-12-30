@@ -1,4 +1,4 @@
-/// 漫画卡「导入漫画有声」：选一份成品清单（`manifest.json`）→ 校验 → 登记，结果用
+/// 漫画卡「导入有声漫画」：选一份成品清单（`manifest.json`）→ 校验 → 登记，结果用
 /// toast 告知。校验与登记在 [importMangaAudioManifest]（可单测），这里只有选文件与提示。
 library;
 

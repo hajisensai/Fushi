@@ -66,7 +66,9 @@ void main() {
     expect(chip.shape, isA<StadiumBorder>());
     expect(chip.side, BorderSide.none);
     expect(chip.backgroundColor, scheme.surfaceContainerHigh);
+    // 组件重设计 2026-12-30：选中是主题色实底 + 反色字与对勾。
     expect(chip.selectedColor, scheme.primary);
+    expect(chip.checkmarkColor, scheme.onPrimary);
 
     await tester.tap(find.byType(ChoiceChip));
     expect(selected, isFalse);

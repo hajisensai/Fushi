@@ -139,6 +139,97 @@ void main() {
     expect(find.byType(VideoEpisodeRail), findsOneWidget);
   });
 
+  testWidgets('number grid lands on the current episode in a wide panel with '
+      'over a thousand episodes', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // 列数按宽度取整，只测一个宽度可能碰巧对上；1488 让面板到最大宽 1440。
+    for (final double width in <double>[900, 1280, 1488]) {
+      tester.view.physicalSize = Size(width, 900);
+      Widget panel({required bool visible}) => wrap(
+        VideoEpisodePanel(
+          key: ValueKey<double>(width),
+          visible: visible,
+          episodes: episodes(1200),
+          currentIndex: 1099,
+          onTapEpisode: (_) {},
+          onClose: () {},
+          colorScheme: const ColorScheme.light(),
+          title: 'Episodes',
+          emptyHint: 'No episodes',
+        ),
+      );
+      await tester.pumpWidget(panel(visible: true));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('video-episode-view-toggle')),
+      );
+      await tester.pumpAndSettle();
+      // 焦点只在面板重新打开时领，切视图不抢。
+      await tester.pumpWidget(panel(visible: false));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(panel(visible: true));
+      await tester.pumpAndSettle();
+
+      final Finder current = find.byKey(
+        const ValueKey<String>('video-episode-number-1099'),
+      );
+      expect(current.hitTestable(), findsOneWidget, reason: '宽 $width');
+      expect(
+        tester.getCenter(current).dy,
+        closeTo(
+          tester
+              .getCenter(
+                find.byKey(const ValueKey<String>('video-episode-number-grid')),
+              )
+              .dy,
+          1,
+        ),
+        reason: '宽 $width：当前集那一行居中',
+      );
+      expect(
+        tester.widget<InkWell>(current).focusNode!.hasFocus,
+        isTrue,
+        reason: '宽 $width：焦点落在当前集',
+      );
+    }
+  });
+
+  testWidgets(
+    'number grid keeps cells compact when episodes do not fill a row',
+    (WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        wrap(
+          VideoEpisodePanel(
+            episodes: episodes(3),
+            currentIndex: 0,
+            onTapEpisode: (_) {},
+            onClose: () {},
+            colorScheme: const ColorScheme.light(),
+            title: 'Episodes',
+            emptyHint: 'No episodes',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('video-episode-view-toggle')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .getSize(
+              find.byKey(const ValueKey<String>('video-episode-number-0')),
+            )
+            .width,
+        lessThan(100),
+      );
+    },
+  );
+
   testWidgets('allowNumberGrid false hides the toggle (live channels)', (
     WidgetTester tester,
   ) async {

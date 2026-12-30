@@ -65,6 +65,7 @@ void main() {
               onOverwriteTargetNoteId: null,
               onOpenInAnki: null,
               onOpenAdvancedMining: null,
+              deckChoice: true,
               onMineEntry: (Map<String, String> fields) async {
                 mined.add(fields);
                 return const MinePopupResult(

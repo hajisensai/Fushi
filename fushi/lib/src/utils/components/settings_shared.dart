@@ -4342,12 +4342,16 @@ class _StepperPills extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     children: <Widget>[
       _StepperPill(
-        icon: Icons.remove,
+        icon: FushiIcons.remove,
         tooltip: t.decrease,
         onStep: onDecrement,
       ),
       const SizedBox(width: 2),
-      _StepperPill(icon: Icons.add, tooltip: t.increase, onStep: onIncrement),
+      _StepperPill(
+        icon: FushiIcons.add,
+        tooltip: t.increase,
+        onStep: onIncrement,
+      ),
     ],
   );
 }
@@ -4424,6 +4428,8 @@ class _StepperPillState extends State<_StepperPill>
     final bool enabled = widget.onStep != null;
     return FushiTooltip(
       message: widget.tooltip,
+      // 长按归连发：默认触发方式也是按住半秒，会一边连加一边弹提示。鼠标悬停照旧出。
+      triggerMode: TooltipTriggerMode.manual,
       child: MouseRegion(
         cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
         child: Listener(

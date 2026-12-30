@@ -536,7 +536,11 @@ class _LeaderboardUserPageState extends ConsumerState<LeaderboardUserPage> {
         status: FushiLoadMoreStatus.of(
           hasMore: _next != null,
           loading: _shelfLoading,
+          failed: _shelfError != null,
         ),
+        failedText: _shelfError == null
+            ? null
+            : leaderboardErrorText(_shelfError!),
         onLoadMore: () => unawaited(_loadShelf(reset: false)),
       ),
     );

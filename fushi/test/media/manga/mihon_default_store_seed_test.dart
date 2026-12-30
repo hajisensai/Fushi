@@ -253,6 +253,26 @@ void main() {
       expect(source, isNot(contains('seedDefaultStore')));
     }
   });
+
+  // 仓库行的「刷新」只动那一个仓库：别的仓库既不重新请求，目录里的条目也不丢。
+  test('refreshStore 只请求一个仓库，其它仓库的目录原样保留', () async {
+    await insertLegacySeededRow('https://a.example/index.json', name: 'A');
+    await insertLegacySeededRow('https://b.example/index.json', name: 'B');
+    final _FakeStoreClient client = _FakeStoreClient();
+    final MihonManager manager = build(client);
+    addTearDown(manager.dispose);
+    await manager.initialise();
+    expect(manager.available, hasLength(2));
+    client.fetchedStoreUrls.clear();
+
+    await manager.refreshStore('https://b.example/index.json');
+
+    expect(client.fetchedStoreUrls, <String>['https://b.example/index.json']);
+    expect(
+      manager.available.map((MihonAvailableExtension e) => e.storeUrl).toSet(),
+      <String>{'https://a.example/index.json', 'https://b.example/index.json'},
+    );
+  });
 }
 
 MihonStore _store(String indexUrl) => MihonStore(

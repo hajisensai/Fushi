@@ -3,13 +3,13 @@
 ///
 /// 记录 = 词条头上的一个槽位（内置按钮的 wire 名，或额外制卡按钮 `scheme:<id>`），
 /// 顺序即显示顺序。改动全走设置页列表同一组纯函数（[PopupHeaderButtonsConfig.moved]
-/// / [PopupHeaderButtonsConfig.withHidden] / [PopupHeaderButtonsConfig.withScheme] /
+/// / [PopupHeaderButtonsConfig.withTier] / [PopupHeaderButtonsConfig.withScheme] /
 /// [PopupHeaderButtonsConfig.withoutScheme]）与同一个落盘口
 /// `PreferencesRepository.setPopupHeaderButtons`。
 ///
 /// - add：新建一颗额外制卡按钮（同「添加制卡按钮」编辑器）；
-/// - set：任意槽位可改 `position` / `hidden`；制卡按钮另可改方案字段；
-/// - rm：只删制卡按钮（内置按钮用 `hidden=true` 隐藏）。
+/// - set：任意槽位可改 `position` / `tier`；制卡按钮另可改方案字段；
+/// - rm：只删制卡按钮（内置按钮用 `tier=hidden` 隐藏）。
 library;
 
 import 'dart:convert';
@@ -27,6 +27,32 @@ bool _parseBool(String raw, String name) {
       return false;
   }
   throw ArgumentError('$name 必须是 true / false');
+}
+
+/// 档位：`tier`（pinned = 常驻 / more = 收进「⋯」/ hidden），旧参数 `hidden=true|false`
+/// 照样认（false = 放回「⋯」）。两个都没给返回 null。
+PopupHeaderButtonTier? _parseTier(String slot, Map<String, String> fields) {
+  final String? raw = fields['tier'];
+  final PopupHeaderButtonTier tier;
+  if (raw != null) {
+    tier = PopupHeaderButtonTier.values.firstWhere(
+      (PopupHeaderButtonTier t) => t.name == raw.trim().toLowerCase(),
+      orElse: () => throw ArgumentError('tier 必须是 pinned / more / hidden'),
+    );
+  } else if (fields['hidden'] case final String hidden) {
+    final bool canMore = PopupHeaderButtonsConfig.tiersFor(
+      slot,
+    ).contains(PopupHeaderButtonTier.more);
+    tier = _parseBool(hidden, 'hidden')
+        ? PopupHeaderButtonTier.hidden
+        : (canMore ? PopupHeaderButtonTier.more : PopupHeaderButtonTier.pinned);
+  } else {
+    return null;
+  }
+  if (!PopupHeaderButtonsConfig.tiersFor(slot).contains(tier)) {
+    throw ArgumentError('按钮「$slot」不能放进 ${tier.name}');
+  }
+  return tier;
 }
 
 /// 字段模板：JSON 对象 `{"字段名": "模板"}`；值为空串 = 这颗按钮让该字段留空。
@@ -68,6 +94,7 @@ Map<String, Object?> _record(PopupHeaderButtonsConfig config, int index) {
     'label': scheme != null
         ? scheme.label
         : (builtin == null ? slot : popupHeaderButtonIdentity(builtin).label),
+    'tier': config.tierOf(slot).name,
     'hidden': config.isHidden(slot),
     if (scheme != null) ...<String, Object?>{
       'deck': scheme.deckName,
@@ -142,15 +169,13 @@ Future<Map<String, Object?>> addPopupMiningSchemeForCli(
     fields,
   );
   PopupHeaderButtonsConfig next = prefs.popupHeaderButtons.withScheme(scheme);
-  final String? hidden = fields['hidden'];
-  if (hidden != null) {
-    next = next.withHidden(scheme.slot, _parseBool(hidden, 'hidden'));
-  }
+  final PopupHeaderButtonTier? tier = _parseTier(scheme.slot, fields);
+  if (tier != null) next = next.withTier(scheme.slot, tier);
   await prefs.setPopupHeaderButtons(next);
   return _record(next, next.order.indexOf(scheme.slot));
 }
 
-/// 改一个槽位：`position`（0 = 最前）/ `hidden`，制卡按钮另可改方案字段。
+/// 改一个槽位：`position`（0 = 最前）/ `tier`，制卡按钮另可改方案字段。
 Future<Map<String, Object?>> updatePopupHeaderButtonForCli(
   PreferencesRepository prefs,
   String id,
@@ -172,7 +197,7 @@ Future<Map<String, Object?>> updatePopupHeaderButtonForCli(
   if (schemeGiven.isNotEmpty) {
     if (!isScheme) {
       throw ArgumentError(
-        '内置按钮只能改 position / hidden（${schemeGiven.join(' / ')} 只属于制卡按钮）',
+        '内置按钮只能改 position / tier（${schemeGiven.join(' / ')} 只属于制卡按钮）',
       );
     }
     final PopupMiningScheme scheme = next.schemeById(
@@ -180,8 +205,8 @@ Future<Map<String, Object?>> updatePopupHeaderButtonForCli(
     )!;
     next = next.withScheme(_applySchemeFields(scheme, fields));
   }
-  final String? hidden = fields['hidden'];
-  if (hidden != null) next = next.withHidden(id, _parseBool(hidden, 'hidden'));
+  final PopupHeaderButtonTier? tier = _parseTier(id, fields);
+  if (tier != null) next = next.withTier(id, tier);
   final String? position = fields['position'];
   if (position != null) {
     final int? to = int.tryParse(position.trim());
@@ -202,7 +227,7 @@ Future<void> removePopupMiningSchemeForCli(
   final PopupHeaderButtonsConfig config = prefs.popupHeaderButtons;
   _indexOf(config, id);
   if (!id.startsWith(kPopupMiningSchemeSlotPrefix)) {
-    throw ArgumentError('内置按钮不能删除，用 set $id --arg hidden=true 隐藏');
+    throw ArgumentError('内置按钮不能删除，用 set $id --arg tier=hidden 隐藏');
   }
   await prefs.setPopupHeaderButtons(
     config.withoutScheme(id.substring(kPopupMiningSchemeSlotPrefix.length)),
