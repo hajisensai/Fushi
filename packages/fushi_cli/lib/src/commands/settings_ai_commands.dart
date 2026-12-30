@@ -106,6 +106,22 @@ const List<CtlCommandGroup> settingsAiCommandGroups = <CtlCommandGroup>[
         call: aiRouteClearCall,
         render: renderAiRoutes,
       ),
+      CtlCommandSpec(
+        name: 'pending',
+        summary: '续读一次操作交给外部 AI 判断的项（id 与 after 在结果的 aiPendingInfo 里）',
+        usage: '<id>',
+        configure: configureAiPending,
+        op: AiRouteOps.pending,
+        call: aiPendingCall,
+      ),
+      CtlCommandSpec(
+        name: 'pending-done',
+        summary: '说一声其中一份判断完了、没有（更多）要写回的',
+        usage: '<id> <n> [--keys k1,k2]',
+        configure: configureAiPendingDone,
+        op: AiRouteOps.pendingDone,
+        call: aiPendingDoneCall,
+      ),
     ],
   ),
 ];
@@ -288,6 +304,33 @@ CtlOpCall aiRouteClearCall(CtlCommandContext context) => CtlOpCall(
   recordUndo: true,
   args: <String, Object?>{AiRouteOps.feature.name: ?context.option('feature')},
 );
+
+void configureAiPending(ArgParser parser) => parser
+  ..addOption('after', valueHelp: 'n', help: '从这个编号之后开始')
+  ..addOption('limit', valueHelp: '份数', help: '一页几份（默认 50，最多 200）');
+
+void configureAiPendingDone(ArgParser parser) =>
+    parser.addMultiOption('keys', valueHelp: '键', help: '只答了其中这几项；不给 = 整份');
+
+CtlOpCall aiPendingCall(CtlCommandContext context) => CtlOpCall(
+  args: <String, Object?>{
+    AiRouteOps.pendingId.name: context.positional(0, 'id'),
+    AiRouteOps.pendingAfter.name: ?context.option('after'),
+    AiRouteOps.pendingLimit.name: ?context.option('limit'),
+  },
+);
+
+CtlOpCall aiPendingDoneCall(CtlCommandContext context) {
+  final List<String> keys = context.multiOption('keys');
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      AiRouteOps.pendingId.name: context.positional(0, 'id'),
+      AiRouteOps.pendingNumber.name: context.positional(1, 'n'),
+      if (keys.isNotEmpty) AiRouteOps.pendingKeys.name: keys,
+    },
+  );
+}
 
 String _aiRouteLabel(Object? route) => switch (route) {
   'api' => '用 API',

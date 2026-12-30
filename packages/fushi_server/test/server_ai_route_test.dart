@@ -300,8 +300,9 @@ void main() {
           (r.json['aiPending']! as List<Object?>).single! as Map;
       expect(pending['feature'], 'videoSearch');
       expect(pending['writeBack'], isEmpty, reason: '服务端没有这个写回操作');
+      expect(pending['note'], contains('服务端没有逐条挑选字幕的操作'));
       expect((pending['input']! as Map)['subject'], <String, Object?>{
-        'videoId': 'video-Show - 03',
+        'bookUid': 'video-Show - 03',
       });
       expect(asked, 0);
       expect(stored(), isNull, reason: '没给范围 = 只管这一次');
@@ -437,6 +438,28 @@ void main() {
       expect(started.status, 200, reason: '${started.json}');
       expect(started.json['aiPending'], hasLength(1));
       await pollUntil(() => host.jobs!.get(id).isTerminal, reason: '假视频很快失败');
+      await host.jobs!.whenIdle();
+      expect((await send('GET', '$jobs/$id')).json['aiPending'], hasLength(1));
+      expect(asked, 0);
+    });
+
+    test('提交时选 API、启动时改成外部 AI：以启动时的为准', () async {
+      await boot();
+      final made = await send(
+        'POST',
+        jobs,
+        body: <String, Object?>{...job(), 'aiRoute': 'api'},
+      );
+      expect(made.status, 200, reason: '${made.json}');
+      expect(made.json['aiPending'], isNull);
+      final String id = made.json['jobId']! as String;
+      final started = await send(
+        'POST',
+        '$jobs/$id/start',
+        body: <String, Object?>{'aiRoute': 'agent'},
+      );
+      expect(started.status, 200, reason: '${started.json}');
+      expect(started.json['aiPending'], hasLength(1));
       await host.jobs!.whenIdle();
       expect((await send('GET', '$jobs/$id')).json['aiPending'], hasLength(1));
       expect(asked, 0);

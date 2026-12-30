@@ -11,8 +11,11 @@ class _Host implements OpAiRouteHost {
   final List<AiRouteChoice> choices = <AiRouteChoice>[];
 
   @override
-  AiRoute? resolve(String feature, {AiRoute? once}) =>
-      once ?? features[feature] ?? all;
+  bool hasOp(String op) => ops.contains(op);
+  Set<String> ops = <String>{'a.read', 'a.write'};
+
+  @override
+  AiRoute? resolve(String feature) => features[feature] ?? all;
 
   @override
   AiFeatureRouteInfo describe(String feature) => AiFeatureRouteInfo(
@@ -54,12 +57,12 @@ void main() {
           final AiCallContext context = AiCallContext.current!;
           seen.add(context.routes);
           if (context.permissionOf('f') == AiPermission.agent) {
-            context.pending.add(
-              const AiPendingItem(
+            context.handOver(
+              AiPendingItem(
                 feature: 'f',
                 question: 'Q',
-                input: <String, Object?>{'k': 1},
-                writeBack: <Map<String, Object?>>[
+                input: const <String, Object?>{'k': 1},
+                writeBack: const <Map<String, Object?>>[
                   <String, Object?>{'op': 'a.write'},
                 ],
               ),
@@ -138,10 +141,13 @@ void main() {
         (await call(route(assist), body: agent))! as Map<String, Object?>;
     expect(runs, 1);
     expect(result['done'], isTrue);
-    expect(
-      ((result['aiPending']! as List<Object?>).single! as Map)['question'],
-      'Q',
-    );
+    final Map<Object?, Object?> item =
+        (result['aiPending']! as List<Object?>).single! as Map;
+    expect(item['question'], 'f');
+    expect((result['aiPendingInfo']! as Map)['questions'], <String, String>{
+      'f': 'Q',
+    });
+    expect((result['aiPendingInfo']! as Map)['total'], 1);
   });
 
   test('三种范围：只这一次不记，功能级只管这个功能，全部管所有功能', () async {
@@ -170,6 +176,74 @@ void main() {
       AiRouteScope.values,
       reason: '每次选择都交给宿主记录',
     );
+  });
+
+  group('一个操作用到几项功能，只有一部分决定过', () {
+    const List<OpAiUse> both = <OpAiUse>[
+      OpAiUse.assist('f'),
+      OpAiUse.assist('g'),
+    ];
+    for (final (AiRoute stored, AiRoute answer) in <(AiRoute, AiRoute)>[
+      (AiRoute.agent, AiRoute.api),
+      (AiRoute.api, AiRoute.agent),
+    ]) {
+      for (final AiRouteScope scope in AiRouteScope.values) {
+        test('f 定过 ${stored.name}，这次答 ${answer.name}（${scope.name}）：'
+            '只填没决定的 g', () async {
+          host.features['f'] = stored;
+          final CtlRoute r = route(both);
+          try {
+            await call(r);
+            fail('g 没决定过');
+          } on CtlFailure catch (e) {
+            expect(
+              <Object?>[
+                for (final Object? f in e.details!['features']! as List)
+                  (f! as Map)['feature'],
+              ],
+              <String>['g'],
+            );
+          }
+          await call(
+            r,
+            body: <String, Object?>{
+              'aiRoute': answer.name,
+              'aiRouteScope': scope.name,
+            },
+          );
+          expect(seen.last, <String, AiRoute>{'f': stored, 'g': answer});
+          expect(host.features['f'], stored);
+          expect(host.choices.single.features, <String>['g']);
+        });
+      }
+    }
+
+    test('全都决定过，显式给出的才整次覆盖，且只管这一次', () async {
+      host.features.addAll(<String, AiRoute>{
+        'f': AiRoute.agent,
+        'g': AiRoute.api,
+      });
+      final CtlRoute r = route(both);
+      await call(r, body: const <String, Object?>{'aiRoute': 'api'});
+      expect(seen.last, <String, AiRoute>{'f': AiRoute.api, 'g': AiRoute.api});
+      await call(r);
+      expect(seen.last, <String, AiRoute>{
+        'f': AiRoute.agent,
+        'g': AiRoute.api,
+      });
+    });
+
+    test('主要工作先前定了外部 AI：答 api 只管没决定的那项，不替用户改用 API', () async {
+      host.features['f'] = AiRoute.agent;
+      await expectLater(
+        call(
+          route(const <OpAiUse>[OpAiUse.primary('f'), OpAiUse.assist('g')]),
+          body: const <String, Object?>{'aiRoute': 'api'},
+        ),
+        fails(kAiRouteAgentCode),
+      );
+      expect(runs, 0);
+    });
   });
 
   test('按参数、按宿主状态判：这次用不到 AI 就不问', () async {
@@ -231,5 +305,45 @@ void main() {
       (CtlCall _) => call(inner, origin: CtlCallOrigin.app),
     );
     await expectLater(call(undeclared), fails(kAiRouteRequiredCode));
+  });
+
+  test('处理器走到没声明的 AI 功能：中途被宽泛的 catch 吞掉也不算成功', () async {
+    Future<Object?> swallowing(CtlCall _) async {
+      try {
+        AiCallContext.current!.refuseUndeclared('g');
+      } on Object catch (_) {
+        // 「AI 没给答案就退回规则」的写法。
+      }
+      return <String, Object?>{'done': true};
+    }
+
+    final Matcher undeclared = throwsA(
+      isA<AiRouteUndeclaredException>().having(
+        (AiRouteUndeclaredException e) => e.feature,
+        'feature',
+        'g',
+      ),
+    );
+    await expectLater(call(CtlRoute.post('/x', swallowing)), undeclared);
+    // 套在组合操作里、外层又吞一次，也一样。
+    final CtlRoute inner = CtlRoute.post('/i', swallowing);
+    await expectLater(
+      call(
+        CtlRoute.post('/o', (CtlCall _) async {
+          try {
+            await call(inner, origin: CtlCallOrigin.app);
+          } on Object catch (_) {}
+          return 1;
+        }),
+      ),
+      undeclared,
+    );
+    expect(
+      await call(
+        CtlRoute.post('/x', (CtlCall _) async => 1),
+        origin: CtlCallOrigin.app,
+      ),
+      1,
+    );
   });
 }

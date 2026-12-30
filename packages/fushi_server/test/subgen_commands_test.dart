@@ -618,6 +618,7 @@ void main() {
           (h.json()['aiPending']! as List<Object?>).single! as Map;
       expect(pending['feature'], 'subtitleProofread');
       expect(pending['writeBack'], isEmpty);
+      expect('${pending['note']}', isNotEmpty);
       final List<Object?> files =
           ((pending['input']! as Map)['subject'] as Map)['files']!
               as List<Object?>;

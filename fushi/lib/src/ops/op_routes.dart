@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fushi/src/restricted/downloads_ops_feature.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/ai/ai_agent_route.dart' show AiAgentRouteHost;
 import 'package:fushi_core/fushi_core.dart'
     show AiAgentActionsCompanion, FushiDatabase;
 
@@ -105,13 +106,17 @@ OpInvoker buildInProcessOpInvoker(
   Iterable<FushiOp> extra = const <FushiOp>[],
 }) {
   final List<FushiOp> inProcess = extra.toList(growable: false);
-  final OpAiRouteHost aiRoutes = aiAgentRouteHostOf(context);
+  final List<CtlRoute> domain = buildDomainOpRoutes(context);
+  final OpAiRouteHost aiRoutes = aiAgentRouteHostOf(
+    context,
+    () => domain.followedBy(_routesOf(inProcess)),
+  );
   for (final FushiOp op in inProcess) {
     op.route.bindFailureTranslator(translateStorageFailure);
     op.route.bindAiRouteHost(aiRoutes);
   }
   return OpInvoker(
-    buildAppOpCatalog(context, buildDomainOpRoutes(context), extra: inProcess),
+    buildAppOpCatalog(context, domain, extra: inProcess),
     ready: () => context.appModel.isInitialised,
   );
 }
@@ -123,13 +128,15 @@ OpInvoker buildInProcessOpInvoker(
 /// （路由按顺序匹配）。
 List<CtlRoute> buildDomainOpRoutes(OpContext context) {
   final OpDescribeKit kit = OpDescribeKit(context);
-  final List<CtlRoute> routes = <CtlRoute>[
+  late final List<CtlRoute> routes;
+  final AiAgentRouteHost aiRoutes = aiAgentRouteHostOf(context, () => routes);
+  routes = <CtlRoute>[
     ...buildLibraryCtlRoutes(context),
     ..._routesOf(buildLibraryArchiveOps(context)),
     ...buildDictionaryCtlRoutes(context),
     ..._routesOf(buildDictionaryBrowseOps(context)),
     ...buildSettingsCtlRoutes(context),
-    ..._routesOf(buildAiRouteOps(context)),
+    ..._routesOf(buildAiRouteOps(aiRoutes)),
     ..._routesOf(buildProfileComboOps(context)),
     ..._routesOf(buildMusicPlaylistOps(context)),
     ..._routesOf(buildVideoSubtitleTranscriptOps(context)),
@@ -170,7 +177,6 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildAiAgentCtlRoutes(context),
   ];
   kit.attach(routes);
-  final OpAiRouteHost aiRoutes = aiAgentRouteHostOf(context);
   for (final CtlRoute route in routes) {
     route.bindFailureTranslator(translateStorageFailure);
     route.bindAiRouteHost(aiRoutes);

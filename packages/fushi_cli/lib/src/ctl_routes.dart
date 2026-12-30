@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
 import 'package:fushi_cli/src/ops/op_ai_route.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 import 'package:shelf/shelf.dart' as shelf;
 
 /// 路由处理器主动拒绝请求。服务端把它映射成对应状态码 + `{error, message}`。
@@ -395,6 +396,18 @@ class CtlRoute {
   /// 旧路径手写的路由为 null。
   final FushiOp? op;
 
+  /// 这条路由的操作声明；没进操作目录的为 null。旧路径的由描述在组目录时接上。
+  OpSpec? get decl => op?.decl ?? _decl;
+  OpSpec? _decl;
+
+  /// 旧路径的描述挂上来（与可用性、AI 声明同一次、同一种接法）。
+  void bindDecl(OpSpec decl) {
+    if (this.decl != null) {
+      throw StateError('$method $pattern 已经是操作 ${this.decl!.id}');
+    }
+    _decl = decl;
+  }
+
   /// 这条路由此刻能不能用（模块开关 / 合规 / 平台 / 前置条件），不看调用参数——列
   /// 「当前可用的操作」时也用它。null = 恒可用。只声明一次：要么建路由时给，要么由
   /// 挂在它上面的 [FushiOp] 在构造时接上（[bindAvailability]）；[invoke] 在调处理器之前
@@ -558,36 +571,51 @@ class CtlRoute {
           prepared.origin == CtlCallOrigin.app &&
           (outer?.origin.isExternalAi ?? false);
       final CtlCallOrigin origin = nested ? outer!.origin : prepared.origin;
-      final OpAiGate? gate = _aiGate;
-      final Map<String, AiRoute> inherited = nested
-          ? outer!.routes
-          : const <String, AiRoute>{};
-      if (gate == null || !origin.isExternalAi) {
-        // 没声明 AI 的调用也带上来源：处理器漏了声明却去发请求时，发送处拦得住。
-        return run(
-          AiCallContext(
-            origin: origin,
-            op: gate?.op ?? op?.id,
-            routes: inherited,
-            pending: nested ? AiPendingLog(outer!.pending) : null,
-            host: nested ? outer!.host : null,
-          ),
-        );
-      }
+      if (!origin.isExternalAi) return run(AiCallContext(origin: origin));
       return () async {
-        final AiCallContext context = AiCallContext(
-          origin: origin,
-          op: gate.op,
-          routes: await gate.resolve(
-            prepared,
-            origin: origin,
-            host: _aiHost,
-            inherited: inherited,
-          ),
-          pending: nested ? AiPendingLog(outer!.pending) : null,
-          host: _aiHost,
-        );
-        return withAiPending(await run(context), context.pending);
+        final OpAiGate? gate = _aiGate;
+        final Map<String, AiRoute> inherited = nested
+            ? outer!.routes
+            : const <String, AiRoute>{};
+        final String? id = decl?.id ?? gate?.op;
+        // 没声明 AI 的调用也带上来源：处理器漏了声明却去发请求时，发送处拦得住。
+        final Map<String, AiRoute> routes = gate == null
+            ? inherited
+            : await gate.resolve(
+                prepared,
+                origin: origin,
+                host: _aiHost,
+                inherited: inherited,
+              );
+        final AiCallContext context = nested
+            ? AiCallContext.nested(
+                outer!,
+                op: id,
+                routes: routes,
+                host: _aiHost,
+              )
+            : AiCallContext(
+                origin: origin,
+                op: id,
+                routes: routes,
+                host: _aiHost,
+              );
+        final Object? result = await run(context);
+        // 中途被宽泛的 catch 吞掉的漏声明在这里现形，不当成一次成功。
+        if (context.violation case final AiRouteUndeclaredException error) {
+          throw error;
+        }
+        if (id != null &&
+            decl?.risk != OpRisk.read &&
+            !(result is CtlReply && result.status >= 400)) {
+          aiPendingAnswered(id, <String, Object?>{
+            ...prepared.query,
+            ...prepared.body,
+            ...prepared.params,
+          });
+        }
+        // 组合操作的内层并在最外层的结果里给，一次调用只给一份。
+        return nested ? result : withAiPending(result, context.pending);
       }();
     }
 

@@ -12,6 +12,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 
 /// 「全部功能」那一项的键（不与任何 [AiFeature.storageKey] 相同）。
 const String _kDefaultKey = '_default';
@@ -83,9 +84,8 @@ class AiAgentRoutes {
       if (routeAt(key) != before.routeAt(key)) key,
   ];
 
-  /// 唯一的解析：本次 > 这个功能记住的 > 全部记住的 > 未决定（null）。
-  AiRoute? resolve(AiFeature feature, {AiRoute? once}) =>
-      once ?? byFeature[feature] ?? fallback;
+  /// 记住的决定：这个功能的 > 全部的 > 未决定（null）。
+  AiRoute? resolve(AiFeature feature) => byFeature[feature] ?? fallback;
 
   /// [route] 为 null = 这个功能回到跟随「全部」。
   AiAgentRoutes withFeature(AiFeature feature, AiRoute? route) {
@@ -245,6 +245,7 @@ class AiAgentRouteHost implements OpAiRouteHost {
     required this.write,
     required this.providerOf,
     required this.isAiEnabled,
+    required this.ops,
     this.pathOf = aiFeatureAgentPathOf,
     this.onChoice,
   });
@@ -255,6 +256,9 @@ class AiAgentRouteHost implements OpAiRouteHost {
   /// 当前指派给 [AiFeature] 的提供商。
   final AiProviderConfig? Function(AiFeature feature) providerOf;
   final bool Function() isAiEnabled;
+
+  /// 这个宿主操作目录里全部操作的 id（现取：建目录要用到本宿主）。
+  final Set<String> Function() ops;
 
   /// 这个宿主上每个功能交给外部 AI 时走哪些操作：服务端没有 app 的那些操作，给自己的一张。
   final AiFeatureAgentPath Function(AiFeature feature) pathOf;
@@ -272,11 +276,13 @@ class AiAgentRouteHost implements OpAiRouteHost {
       (throw ArgumentError.value(key, 'feature', '不是 AiFeature 的键'));
 
   @override
+  bool hasOp(String op) => ops().contains(op);
+
+  @override
   bool get aiEnabled => isAiEnabled();
 
   @override
-  AiRoute? resolve(String feature, {AiRoute? once}) =>
-      read().resolve(_featureOf(feature), once: once);
+  AiRoute? resolve(String feature) => read().resolve(_featureOf(feature));
 
   @override
   AiFeatureRouteInfo describe(String feature) {
@@ -328,28 +334,22 @@ bool aiFeatureHandedToAgent(AiFeature feature) =>
 /// 走规则结果；不是提供商的故障，批量里后面的项继续。
 const String kAiHandedToAgentCode = 'ai_route_agent';
 
-/// 外部 AI 发起的操作没声明会用到这项 AI 功能，却走到了发请求：操作目录漏写 `aiUses`。不是
-/// `AiChatFailure`：不能被「提供商没给答案」的退路当成一次普通失败吞掉。
-class AiRouteUndeclaredException implements Exception {
-  AiRouteUndeclaredException(this.feature, this.op);
-
-  /// 功能键；null = 客户端没绑定功能。
-  final String? feature;
-  final String? op;
-
-  @override
-  String toString() =>
-      'AiRouteUndeclaredException: ${op ?? '(未登记的端点)'} 没有声明会用到 AI 功能 '
-      '${feature ?? '(未绑定)'}，已拦下请求';
-}
-
 /// 正在问的是哪一项、答案写回哪里。批量流程逐项问 AI 时用 [run] 包住那一问，交给外部 AI
 /// 时随 `aiPending` 给出；不包也有问题与输入，只是写回操作只列功能的 [AiFeatureAgentPath]。
 class AiAskTarget {
-  const AiAskTarget({required this.subject, required this.writeBack});
+  const AiAskTarget({
+    required this.subject,
+    required this.writeBack,
+    this.note,
+    this.keys = const <String>{},
+    this.answeredBy,
+  });
 
   static final Object _zoneKey = Object();
-  static AiAskTarget? get current => Zone.current[_zoneKey] as AiAskTarget?;
+  static AiAskTarget? get current => switch (Zone.current[_zoneKey]) {
+    final AiAskTarget target => target,
+    _ => null,
+  };
 
   /// 目标的 id 与名字（与写回操作的参数同名）。
   final Map<String, Object?> subject;
@@ -357,6 +357,14 @@ class AiAskTarget {
   /// `{op, args}`；args 里要判断的写成 `<...>`。操作 id 与参数名按真实的操作声明核对
   /// （`fushi/test/ops/ai_write_back_contract_test.dart`），新的构造点要在那里登记。
   final List<Map<String, Object?>> writeBack;
+
+  /// 照 [writeBack] 做时要注意的事；宿主没有那些操作时一起去掉。
+  final String? note;
+
+  /// 这一问问的是哪几项，以及哪次写回答掉了哪几项（[AiPendingItem.keys] /
+  /// [AiPendingItem.answeredBy]）。
+  final Set<String> keys;
+  final AiAnsweredBy? answeredBy;
 
   T run<T>(T Function() body) =>
       runZoned<T>(body, zoneValues: <Object, Object?>{_zoneKey: this});
@@ -369,6 +377,11 @@ AiAskTarget aiVideoIdentityAskTarget({
   required String title,
 }) => AiAskTarget(
   subject: <String, Object?>{'id': workId, 'title': title},
+  keys: <String>{workId},
+  answeredBy: (String op, Map<String, Object?> args) =>
+      op == 'video.work.identify'
+      ? <String>['${args['id']}']
+      : const <String>[],
   writeBack: <Map<String, Object?>>[
     <String, Object?>{
       'op': 'video.work.candidates',
@@ -386,28 +399,35 @@ AiAskTarget aiVideoIdentityAskTarget({
 );
 
 /// 发请求之前的核对。返回 = 可以发；交给外部 AI 的记进待判断清单并返回 true
-/// （调用方据此抛 [kAiHandedToAgentCode]）；没获许可抛 [AiRouteUndeclaredException]。
+/// （调用方据此抛 [kAiHandedToAgentCode]）；没获许可抛 [AiRouteUndeclaredException]，它同时
+/// 记在调用上下文里，由路由入口重新抛出（[AiCallContext.refuseUndeclared]）。
 bool aiRequestHandedToAgent(AiFeature? feature, List<AiChatMessage> messages) {
   final AiCallContext? context = AiCallContext.current;
   if (context == null || !context.origin.isExternalAi) return false;
-  if (feature == null) throw AiRouteUndeclaredException(null, context.op);
+  if (feature == null) return _refuse(context, null);
   switch (context.permissionOf(feature.storageKey)) {
     case AiPermission.unrestricted:
     case AiPermission.api:
       return false;
     case AiPermission.undecided:
-      throw AiRouteUndeclaredException(feature.storageKey, context.op);
+      return _refuse(context, feature.storageKey);
     case AiPermission.agent:
-      context.pending.add(_pendingOf(context, feature, messages));
+      context.handOver(_pendingOf(feature, messages));
       return true;
   }
 }
 
-AiPendingItem _pendingOf(
-  AiCallContext context,
-  AiFeature feature,
-  List<AiChatMessage> messages,
-) {
+Never _refuse(AiCallContext context, String? feature) {
+  // 路由已经返回之后才走到这里的（任务在后台跑）没有入口可以重新抛出：一律先记日志。
+  engineLog.log(
+    'AiRoute.undeclared',
+    AiRouteUndeclaredException(feature, context.op),
+    StackTrace.current,
+  );
+  context.refuseUndeclared(feature);
+}
+
+AiPendingItem _pendingOf(AiFeature feature, List<AiChatMessage> messages) {
   final AiAskTarget? target = AiAskTarget.current;
   return AiPendingItem(
     feature: feature.storageKey,
@@ -427,14 +447,11 @@ AiPendingItem _pendingOf(
           (int n, AiChatMessage m) => n + m.images.length,
         ),
     },
-    writeBack:
-        target?.writeBack ??
-        <Map<String, Object?>>[
-          for (final String op
-              in context.host?.describe(feature.storageKey).agentPath ??
-                  aiFeatureAgentPathOf(feature).ops)
-            <String, Object?>{'op': op},
-        ],
+    // 没有目标的只列功能的操作，由 [AiCallContext.handOver] 按宿主填。
+    writeBack: target?.writeBack ?? const <Map<String, Object?>>[],
+    note: target?.note,
+    keys: target?.keys ?? const <String>{},
+    answeredBy: target?.answeredBy,
   );
 }
 

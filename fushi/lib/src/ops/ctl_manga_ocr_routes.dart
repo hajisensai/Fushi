@@ -282,7 +282,7 @@ class _MangaOcrHandlers {
         for (final MangaOcrTarget unit in mangaOcrUnitTargets(row))
           unit.mangaJsonPath,
       ];
-      AiCallContext.current!.pending.add(
+      AiCallContext.current!.handOver(
         mangaOcrAiPendingItem(
           key: LibraryCtlKey(LibraryCtlStore.book, row.bookKey).wire,
           chapters: online

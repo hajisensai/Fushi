@@ -51,6 +51,10 @@ const List<AiChatMessage> _messages = <AiChatMessage>[
 AiCallContext _external({Map<String, AiRoute> routes = const {}}) =>
     AiCallContext(origin: CtlCallOrigin.cli, op: 'x.y', routes: routes);
 
+List<Map<String, Object?>> _page(AiCallContext context) =>
+    (context.pending.page()['aiPending']! as List<Object?>)
+        .cast<Map<String, Object?>>();
+
 void main() {
   test('解析顺序：本次 > 这个功能 > 全部 > 未决定；存储往返', () {
     const AiAgentRoutes none = AiAgentRoutes();
@@ -61,10 +65,6 @@ void main() {
         .withFeature(AiFeature.acquire, AiRoute.api);
     expect(routes.resolve(AiFeature.mangaAudio), AiRoute.agent);
     expect(routes.resolve(AiFeature.acquire), AiRoute.api);
-    expect(
-      routes.resolve(AiFeature.acquire, once: AiRoute.agent),
-      AiRoute.agent,
-    );
     expect(jsonDecode(routes.toJson()), <String, Object?>{
       '_default': 'agent',
       'videoAcquire': 'api',
@@ -125,9 +125,13 @@ void main() {
         expect(result, isA<AiChatFailure>());
         expect((result as AiChatFailure).handedToAgent, isTrue);
         expect(counter.requests, 0);
-        final Map<String, Object?> item = context.pending.toJson().single;
+        final Map<String, Object?> item = _page(context).single;
         expect(item['feature'], key);
-        expect(item['question'], 'Judge it.');
+        expect(
+          (context.pending.page()['aiPendingInfo']!
+              as Map<String, Object?>)['questions'],
+          <String, Object?>{item['question']! as String: 'Judge it.'},
+        );
         expect((item['input']! as Map<String, Object?>)['data'], <Object?>[
           <String, Object?>{'title': 'A'},
         ]);
@@ -158,6 +162,36 @@ void main() {
     expect(counter.requests, 0);
   });
 
+  test('操作漏了声明：流程吞掉异常退回规则，操作照样报错、不发请求', () async {
+    final _Counter counter = _Counter();
+    // 与补字幕、刮削同样的写法：问不到 AI 就当没答案。
+    final CtlRoute undeclared = CtlRoute.post('/x', (CtlCall call) async {
+      try {
+        await counter
+            .client(AiFeature.videoSearch)
+            .complete(provider: _provider, messages: _messages);
+      } on Object {
+        // 退回规则结果。
+      }
+      return <String, Object?>{'ok': true};
+    });
+    Future<Object?> call(CtlCallOrigin origin) => undeclared.invoke(
+      CtlCall(
+        method: 'POST',
+        path: '/x',
+        body: const <String, Object?>{},
+        origin: origin,
+      ),
+    );
+    await expectLater(
+      call(CtlCallOrigin.cli),
+      throwsA(isA<AiRouteUndeclaredException>()),
+    );
+    expect(counter.requests, 0);
+    await call(CtlCallOrigin.app);
+    expect(counter.requests, 1);
+  });
+
   test('测试连接单独放行；没绑功能的客户端不能拿来发别的', () async {
     final _Counter counter = _Counter();
     await _external().run(() => counter.unbound().ping(_provider));
@@ -186,7 +220,7 @@ void main() {
             .then<void>((_) {}, onError: (Object _) {}),
       ),
     );
-    final Map<String, Object?> item = context.pending.toJson().single;
+    final Map<String, Object?> item = _page(context).single;
     expect((item['input']! as Map<String, Object?>)['subject'], isNotNull);
     expect(
       <Object?>[

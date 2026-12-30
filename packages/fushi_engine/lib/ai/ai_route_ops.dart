@@ -1,4 +1,4 @@
-/// 「外部 AI 操作时，用到 AI 的部分由谁做」的三个操作与选择记录：app 控制通道与无头服务端
+/// 「外部 AI 操作时，用到 AI 的部分由谁做」的操作与选择记录：app 控制通道与无头服务端
 /// admin 共用的唯一实现（声明在 `packages/fushi_cli/lib/src/ops/specs/ai_route_ops.dart`）。
 /// 决定存在哪里由宿主的 [AiAgentRouteHost] 给。
 library;
@@ -83,7 +83,63 @@ List<FushiOp> buildAiRouteOpsFor({
     },
     undo: _undo(read: host.read, write: host.write),
   ),
+  mount.pending.bind(
+    handler: (OpArgs args) async => _pendingLog(args).page(
+      after: args.integer(AiRouteOps.pendingAfter) ?? 0,
+      limit: (args.integer(AiRouteOps.pendingLimit) ?? 50).clamp(1, 200),
+    ),
+  ),
+  mount.pendingDone.bind(
+    handler: (OpArgs args) async {
+      final AiPendingLog log = _pendingLog(args);
+      final int n = args.integer(AiRouteOps.pendingNumber)!;
+      final List<String> keys = args.strings(AiRouteOps.pendingKeys);
+      final Set<String>? done = log.done(n, keys: keys.isEmpty ? null : keys);
+      if (done == null) throw CtlFailure.notFound('没有还没答的第 $n 份');
+      return <String, Object?>{
+        'n': n,
+        'done': done.toList(),
+        'left': log.total,
+      };
+    },
+    undo: opCustomUndo(
+      payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+          <String, Object?>{
+            'id':
+                '${call.body[AiRouteOps.pendingId.name] ?? call.query[AiRouteOps.pendingId.name]}',
+            if (result is Map<String, Object?>) ...<String, Object?>{
+              'n': result['n'],
+              'done': result['done'],
+            },
+          },
+      describe: (Map<String, Object?> p) => 'aiPending #${p['n']}',
+      ownedFields: const <String>{'answered'},
+      restore: ConditionalRestore((
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        final Object? n = payload['n'], done = payload['done'];
+        if (n is! int || done is! List) {
+          return const OpUndoOutcome.failed('撤销载荷不完整');
+        }
+        final bool ok =
+            AiPendingLog.byId(
+              '${payload['id']}',
+            )?.reopen(n, done.map((Object? key) => '$key')) ??
+            false;
+        return ok
+            ? const OpUndoOutcome.done()
+            : const OpUndoOutcome.superseded('这份待判断项已经不在了');
+      }),
+    ),
+  ),
 ];
+
+AiPendingLog _pendingLog(OpArgs args) =>
+    AiPendingLog.byId(args.requiredText(AiRouteOps.pendingId)) ??
+    (throw const CtlFailure.notFound(
+      '没有这份待判断项（已过期，或之后重启过）：再跑一次原来的操作，没答完的会重新交出来',
+    ));
 
 AiFeature? _featureOf(OpArgs args, OpParam param) {
   final String? key = args.text(param);

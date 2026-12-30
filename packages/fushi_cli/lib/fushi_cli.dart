@@ -25,6 +25,8 @@ export 'src/commands/library_commands.dart' show kLibrarySourceKinds;
 export 'src/commands/reader_commands.dart' show kOcrEngineKeys;
 export 'src/commands/settings_ai_commands.dart'
     show
+        aiPendingCall,
+        aiPendingDoneCall,
         aiRouteClearCall,
         aiRouteListCall,
         aiRouteSetCall,

@@ -104,6 +104,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _bound(AiRouteOps.list, ServerAiRouteOps.list.id),
   _bound(AiRouteOps.set, ServerAiRouteOps.set.id),
   _bound(AiRouteOps.clear, ServerAiRouteOps.clear.id),
+  _bound(AiRouteOps.pending, ServerAiRouteOps.pending.id),
+  _bound(AiRouteOps.pendingDone, ServerAiRouteOps.pendingDone.id),
   // ── 配置方案组合 ──
   _notYetWired(ProfileComboOps.show, _profileComboTracking),
   _notYetWired(ProfileComboOps.split, _profileComboTracking),

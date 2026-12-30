@@ -60,7 +60,7 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    memory = MemoryAiRoutes();
+    memory = MemoryAiRoutes(ops: declared);
     routes = <CtlRoute>[
       ...buildLibraryOrganizeCtlRoutesFor(
         gates: OpGates.fake(),

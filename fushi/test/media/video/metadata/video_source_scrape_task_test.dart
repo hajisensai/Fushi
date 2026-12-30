@@ -534,7 +534,10 @@ void main() {
       AiPermission.api,
     ]);
     expect(
-      controller.aiPending.map((Map<String, Object?> p) => p['question']),
+      <String>[
+        for (final AiPendingLog log in controller.aiPending)
+          for (final AiPendingItem item in log.items) item.question,
+      ],
       <String>['a'],
     );
   });
@@ -747,7 +750,7 @@ class _ManualRunner
     );
     permissions.add(permission);
     if (permission == AiPermission.agent) {
-      AiCallContext.current!.pending.add(
+      AiCallContext.current!.handOver(
         AiPendingItem(
           feature: 'videoIdentify',
           question: workTitle,

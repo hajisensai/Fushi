@@ -273,6 +273,8 @@ void main() {
         AiRouteOpMount.server.list,
         AiRouteOpMount.server.set,
         AiRouteOpMount.server.clear,
+        AiRouteOpMount.server.pending,
+        AiRouteOpMount.server.pendingDone,
       ])
         '${spec.method} ${spec.pattern}',
     ];

@@ -2,7 +2,7 @@
 /// （`docs/specs/2026-12-30-ai-agent-route-choice-design.md`）。实现在 app
 /// `fushi/lib/src/ops/ctl_ai_route_routes.dart`，与设置 › AI「外部 AI 操作时」读写同一份偏好；服务端在
 /// `fushi_server` 的 `server_ai_route.dart`，存在服务端自己的库里；
-/// CLI 命令 `ai route-ls` / `route-set` / `route-clear` 在 `commands/settings_ai_commands.dart`。
+/// CLI 命令 `ai route-ls` / `route-set` / `route-clear` / `pending` / `pending-done` 在 `commands/settings_ai_commands.dart`。
 library;
 
 import 'package:fushi_cli/src/ops/fushi_op.dart';
@@ -63,6 +63,57 @@ abstract final class AiRouteOps {
     risk: OpRisk.write,
     params: <OpParam>[feature],
   );
+
+  static const OpParam pendingId = OpParam.entityRef(
+    'id',
+    description: 'aiPendingInfo.id of the result that listed the questions.',
+    required: true,
+  );
+  static const OpParam pendingAfter = OpParam.integer(
+    'after',
+    description: 'aiPendingInfo.nextAfter of the previous page.',
+  );
+  static const OpParam pendingLimit = OpParam.integer(
+    'limit',
+    description: 'Questions per page (default 50, at most 200).',
+  );
+  static const OpParam pendingNumber = OpParam.integer(
+    'n',
+    description: 'The n of the question.',
+    required: true,
+  );
+  static const OpParam pendingKeys = OpParam.stringList(
+    'keys',
+    description:
+        'Only these entries of the question (from `keys`). Omit it when the '
+        'whole question is settled.',
+  );
+
+  static const OpSpec pending = OpSpec(
+    id: 'ai.pending.list',
+    method: 'GET',
+    pattern: pendingRoot,
+    summary:
+        'The next page of what an operation left for you to decide '
+        '(aiPending): total, the prompt of each kind of question once, and '
+        'the questions still open. Answered ones drop out by themselves when '
+        'the write-back operation succeeds. Kept in memory only.',
+    params: <OpParam>[pendingId, pendingAfter, pendingLimit],
+  );
+
+  static const OpSpec pendingDone = OpSpec(
+    id: 'ai.pending.done',
+    method: 'POST',
+    pattern: '$pendingRoot/done',
+    summary:
+        'Tell Fushi you decided a question of aiPending and there is nothing '
+        '(more) to write back, e.g. an item should stay where it is. Without '
+        'it the library curator asks about these items again.',
+    risk: OpRisk.write,
+    params: <OpParam>[pendingId, pendingNumber, pendingKeys],
+  );
+
+  static const String pendingRoot = '/api/admin/ai/pending';
 }
 
 /// 同一组操作挂在无头服务端的 admin 上：决定存在服务端，管的是外部 AI 经 `fushi_server`
@@ -106,6 +157,36 @@ abstract final class ServerAiRouteOps {
     params: <OpParam>[_feature],
   );
 
+  static const OpSpec pending = OpSpec(
+    id: 'server.ai.pending.list',
+    method: 'GET',
+    pattern: AiRouteOps.pendingRoot,
+    summary:
+        'The next page of what a server operation left for you to decide '
+        '(aiPending): total, the prompt of each kind of question once, and '
+        'the questions still open. Kept in memory only.',
+    params: <OpParam>[
+      AiRouteOps.pendingId,
+      AiRouteOps.pendingAfter,
+      AiRouteOps.pendingLimit,
+    ],
+  );
+
+  static const OpSpec pendingDone = OpSpec(
+    id: 'server.ai.pending.done',
+    method: 'POST',
+    pattern: '${AiRouteOps.pendingRoot}/done',
+    summary:
+        'Tell the server you decided a question of aiPending and there is '
+        'nothing (more) to write back.',
+    risk: OpRisk.write,
+    params: <OpParam>[
+      AiRouteOps.pendingId,
+      AiRouteOps.pendingNumber,
+      AiRouteOps.pendingKeys,
+    ],
+  );
+
   static const OpParam _feature = OpParam.string(
     'feature',
     description:
@@ -114,13 +195,15 @@ abstract final class ServerAiRouteOps {
   );
 }
 
-/// 一个挂载面上的三条声明（实现只有引擎的 `ai_route_ops.dart` 一份）。
+/// 一个挂载面上的声明（实现只有引擎的 `ai_route_ops.dart` 一份）。
 final class AiRouteOpMount {
   const AiRouteOpMount._({
     required this.list,
     required this.set,
     required this.clear,
     required this.feature,
+    required this.pending,
+    required this.pendingDone,
   });
 
   static const AiRouteOpMount app = AiRouteOpMount._(
@@ -128,6 +211,8 @@ final class AiRouteOpMount {
     set: AiRouteOps.set,
     clear: AiRouteOps.clear,
     feature: AiRouteOps.feature,
+    pending: AiRouteOps.pending,
+    pendingDone: AiRouteOps.pendingDone,
   );
 
   static const AiRouteOpMount server = AiRouteOpMount._(
@@ -135,6 +220,8 @@ final class AiRouteOpMount {
     set: ServerAiRouteOps.set,
     clear: ServerAiRouteOps.clear,
     feature: ServerAiRouteOps._feature,
+    pending: ServerAiRouteOps.pending,
+    pendingDone: ServerAiRouteOps.pendingDone,
   );
 
   final OpSpec list;
@@ -143,4 +230,8 @@ final class AiRouteOpMount {
 
   /// [set] 与 [clear] 的功能参数（说明里指的是各自那面的列表操作）。
   final OpParam feature;
+
+  /// 交给外部 AI 判断的项：续读，以及说一声「判断完了、不用写」。
+  final OpSpec pending;
+  final OpSpec pendingDone;
 }

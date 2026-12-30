@@ -448,8 +448,15 @@ void addCtlHostOptions(ArgParser parser) {
     ..addOption(
       'after',
       help: tr(
-        'assistant show：只要比这个 revision 新的视图',
-        'assistant show: only views newer than this revision',
+        'assistant show：只要比这个 revision 新的视图；ai pending：从这个编号之后开始',
+        'assistant show: only views newer than this revision; ai pending: start after this number',
+      ),
+    )
+    ..addMultiOption(
+      'keys',
+      help: tr(
+        'ai pending-done：只答了其中这几项，不给 = 整份',
+        'ai pending-done: only these entries are settled; omit for the whole question',
       ),
     )
     ..addFlag(

@@ -417,6 +417,23 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         call: aiRouteClearCall,
         render: renderAiRoutes,
       ),
+      CtlCommandSpec(
+        name: 'pending',
+        summary: '续读一次操作交给外部 AI 判断的项（id 与 after 在结果的 aiPendingInfo 里）',
+        summaryEn:
+            'Read on in what an operation left for the external AI to decide (id and after are in aiPendingInfo)',
+        usage: '<id> [--after n] [--limit n]',
+        op: ServerAiRouteOps.pending,
+        call: aiPendingCall,
+      ),
+      CtlCommandSpec(
+        name: 'pending-done',
+        summary: '说一声其中一份判断完了、没有（更多）要写回的',
+        summaryEn: 'Say one question is settled with nothing (more) to write',
+        usage: '<id> <n> [--keys k1,k2]',
+        op: ServerAiRouteOps.pendingDone,
+        call: aiPendingDoneCall,
+      ),
     ],
   ),
   const CtlCommandGroup(

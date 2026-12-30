@@ -959,6 +959,7 @@ class FushiOp {
           prepare: (CtlCall call) =>
               call is OpArgs && identical(call.spec, decl) ? call : parse(call),
         );
+    if (legacyRoute != null) legacyRoute.bindDecl(decl);
     // 可用性门只声明这一次：接到路由上，由路由的唯一入口（[CtlRoute.invokeWith]）在
     // 调处理器之前执行——HTTP 直连、进程内调用器、撤销 / 组合全走那一个入口。
     if (availability != null ||

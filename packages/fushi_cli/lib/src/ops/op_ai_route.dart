@@ -14,11 +14,14 @@
 library;
 
 import 'dart:async';
-import 'dart:collection';
+import 'dart:convert';
 
 import 'package:fushi_cli/src/ctl_routes.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
 import 'package:fushi_cli/src/ops/op_spec.dart';
+import 'package:fushi_cli/src/process_local_id.dart';
+
+part 'ai_pending.dart';
 
 /// 一次调用从哪来。
 enum CtlCallOrigin {
@@ -93,10 +96,14 @@ class OpAiUse {
 
 /// 要看宿主状态才知道的部分，绑定实现时给。
 class OpAiRuntime {
-  const OpAiRuntime({this.needed, this.estimate});
+  const OpAiRuntime({this.needed, this.decided, this.estimate});
 
   /// 这次调用会不会真用到 [OpAiUse.feature]。
   final FutureOr<bool> Function(CtlCall call, String feature)? needed;
+
+  /// 这次接着做的那件事（一场已开的对话）开头时定下的选择，先于记住的决定；null = 没有。
+  /// 它只是「不用再问」：调用显式带了选择时照样以那个为准，不能写成 [needed] = false。
+  final AiRoute? Function(CtlCall call, String feature)? decided;
 
   /// 预计发几次请求；算不出来回 null，不编数字。
   final FutureOr<int?> Function(CtlCall call, String feature)? estimate;
@@ -133,9 +140,6 @@ const String kAiRouteRequiredCode = 'ai_route_required';
 
 /// 用户选了外部 AI 自己做，而这个操作的主要工作就是 AI：不执行，指向读写操作。
 const String kAiRouteAgentCode = 'ai_route_agent';
-
-/// 结果里交给外部 AI 判断的项。
-const String kAiPendingKey = 'aiPending';
 
 /// 一项功能交给外部 AI 时走哪些操作，以及问用户时要说清的事。
 class AiFeatureRouteInfo {
@@ -176,7 +180,7 @@ class AiRouteChoice {
   final String op;
   final CtlCallOrigin origin;
 
-  /// 这次选择要记到的功能（[AiRouteScope.once] 时是这次用到的功能）。
+  /// 这次的答案管的功能：没决定过的那几项；都决定过时是这次用到的全部。
   final List<String> features;
   final AiRoute route;
   final AiRouteScope scope;
@@ -187,61 +191,32 @@ abstract interface class OpAiRouteHost {
   /// AI 模块开着。关着时顺带用 AI 的操作本来就不发请求，不问。
   bool get aiEnabled;
 
-  /// 本次 > 功能级 > 全部 > 未决定（null）。
-  AiRoute? resolve(String feature, {AiRoute? once});
+  /// 记住的决定：功能级 > 全部 > 未决定（null）。本次的答案由 [OpAiGate.resolve] 叠上去。
+  AiRoute? resolve(String feature);
 
   AiFeatureRouteInfo describe(String feature);
+
+  /// 这个宿主的操作目录里有没有 [op]：引擎共用的流程按 app 的操作写写回，换个宿主可能没有。
+  bool hasOp(String op);
 
   /// 记下一次选择：每次都进操作记录，[AiRouteScope.feature] / [AiRouteScope.all] 另存决定。
   Future<void> remember(AiRouteChoice choice);
 }
 
-/// 一项交给外部 AI 判断的工作：规则判不出来、原本要问提供商的。
-class AiPendingItem {
-  const AiPendingItem({
-    required this.feature,
-    required this.question,
-    required this.input,
-    required this.writeBack,
-  });
+/// 外部 AI 发起的操作没声明会用到这项 AI 功能，却走到了发请求：操作目录漏写 `aiUses`，是
+/// 编程错误。抛它的同时记在 [AiCallContext.violation] 上：中途被「提供商没给答案就退回规则」
+/// 的宽泛 catch 吞掉也不会变成一次正常的成功，由路由的唯一入口重新抛出。
+class AiRouteUndeclaredException extends Error {
+  AiRouteUndeclaredException(this.feature, this.op);
 
-  final String feature;
+  /// 功能键；null = 客户端没绑定功能。
+  final String? feature;
+  final String? op;
 
-  /// 要判断什么。
-  final String question;
-
-  /// 判断所需的输入，与原本发给提供商的内容同源。
-  final Map<String, Object?> input;
-
-  /// 用哪个操作写回：`{op, args}`，args 里已知的填好、要判断的写成 `<...>`。
-  final List<Map<String, Object?>> writeBack;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'feature': feature,
-    'question': question,
-    'input': input,
-    'writeBack': writeBack,
-  };
-}
-
-/// 一次调用攒下的 [AiPendingItem]。组合操作里的内层调用同时记到外层。
-final class AiPendingLog {
-  AiPendingLog([this._outer]);
-
-  final AiPendingLog? _outer;
-  final List<AiPendingItem> _items = <AiPendingItem>[];
-
-  List<AiPendingItem> get items => UnmodifiableListView<AiPendingItem>(_items);
-  bool get isEmpty => _items.isEmpty;
-
-  void add(AiPendingItem item) {
-    _items.add(item);
-    _outer?.add(item);
-  }
-
-  List<Map<String, Object?>> toJson() => <Map<String, Object?>>[
-    for (final AiPendingItem item in _items) item.toJson(),
-  ];
+  @override
+  String toString() =>
+      'AiRouteUndeclaredException: ${op ?? '(未登记的端点)'} 没有声明会用到 AI 功能 '
+      '${feature ?? '(未绑定)'}，已拦下请求';
 }
 
 /// 当前上下文对一项 AI 功能的结论。
@@ -269,14 +244,30 @@ final class AiCallContext {
     required this.origin,
     this.op,
     Map<String, AiRoute> routes = const <String, AiRoute>{},
-    AiPendingLog? pending,
     this.host,
+    AiPendingLog? pending,
   }) : routes = Map<String, AiRoute>.unmodifiable(routes),
+       _outer = null,
        pending = pending ?? AiPendingLog();
+
+  /// 组合操作的内层调用：同一次外部调用的一部分，待判断项与漏声明都记在一处。
+  AiCallContext.nested(
+    AiCallContext outer, {
+    this.op,
+    required Map<String, AiRoute> routes,
+    OpAiRouteHost? host,
+  }) : routes = Map<String, AiRoute>.unmodifiable(routes),
+       _outer = outer,
+       origin = outer.origin,
+       host = outer.host ?? host,
+       pending = outer.pending;
 
   static final Object _zoneKey = Object();
 
-  static AiCallContext? get current => Zone.current[_zoneKey] as AiCallContext?;
+  static AiCallContext? get current => switch (Zone.current[_zoneKey]) {
+    final AiCallContext context => context,
+    _ => null,
+  };
 
   final CtlCallOrigin origin;
 
@@ -289,6 +280,54 @@ final class AiCallContext {
 
   /// 解析这次选择的宿主：交给外部 AI 的那一问据此给出这个宿主真有的写回操作。
   final OpAiRouteHost? host;
+  final AiCallContext? _outer;
+
+  /// 这次调用里走到了没声明的 AI 功能（最先那次）；null = 没有。
+  AiRouteUndeclaredException? get violation =>
+      _outer == null ? _violation : _outer.violation;
+  AiRouteUndeclaredException? _violation;
+
+  /// [feature] 没声明却要发请求：记下并抛出。
+  Never refuseUndeclared(String? feature) {
+    final AiRouteUndeclaredException error = AiRouteUndeclaredException(
+      feature,
+      op,
+    );
+    AiCallContext root = this;
+    while (root._outer != null) {
+      root = root._outer!;
+    }
+    root._violation ??= error;
+    throw error;
+  }
+
+  /// 把一项交给外部 AI 判断——进 [pending] 的唯一入口。
+  ///
+  /// 写回操作在这里按宿主核对，别处不判：引擎共用的流程按 app 的操作写，这个宿主没有的
+  /// 去掉；一条都不剩（或本来就没写）时换成宿主自己给这项功能的那套（[OpAiRouteHost.describe]），
+  /// 连同做不了的理由。跟着原写回走的说明（[AiPendingItem.note]）这时不再适用。
+  void handOver(AiPendingItem item) {
+    final OpAiRouteHost? host = this.host;
+    if (host == null) return pending._add(item);
+    final List<Map<String, Object?>> real = <Map<String, Object?>>[
+      for (final Map<String, Object?> step in item.writeBack)
+        if (host.hasOp('${step['op']}')) step,
+    ];
+    if (real.isNotEmpty) {
+      return pending._add(
+        real.length == item.writeBack.length
+            ? item
+            : item._withWriteBack(real, note: item.note),
+      );
+    }
+    final AiFeatureRouteInfo info = host.describe(item.feature);
+    pending._add(
+      item._withWriteBack(<Map<String, Object?>>[
+        for (final String op in info.agentPath)
+          if (host.hasOp(op)) <String, Object?>{'op': op},
+      ], note: info.unavailableReason ?? info.agentNote),
+    );
+  }
 
   T run<T>(T Function() body) =>
       runZoned<T>(body, zoneValues: <Object, Object?>{_zoneKey: this});
@@ -356,7 +395,9 @@ final class OpAiGate {
     if (needed.isEmpty) return inherited;
 
     AiRoute? storedOf(OpAiUse use) =>
-        inherited[use.feature] ?? host?.resolve(use.feature);
+        inherited[use.feature] ??
+        runtime?.decided?.call(call, use.feature) ??
+        host?.resolve(use.feature);
     final List<OpAiUse> undecided = <OpAiUse>[
       for (final OpAiUse use in needed)
         if (storedOf(use) == null) use,
@@ -371,27 +412,24 @@ final class OpAiGate {
         ask: true,
       );
     }
+    // 这次的答案管哪几项：还有没决定的就只管那几项（问的就是它们，已经定过的照旧，
+    // 用户也没被问到）；全都决定过，显式给出的才是整次覆盖。
+    final Set<String> answered = <String>{
+      if (once != null)
+        for (final OpAiUse use in undecided.isEmpty ? needed : undecided)
+          use.feature,
+    };
     final Map<String, AiRoute> routes = <String, AiRoute>{
       ...inherited,
       for (final OpAiUse use in needed)
-        use.feature:
-            host?.resolve(use.feature, once: once ?? inherited[use.feature]) ??
-            once ??
-            storedOf(use)!,
+        use.feature: answered.contains(use.feature) ? once! : storedOf(use)!,
     };
     if (once != null && remember) {
       await host?.remember(
         AiRouteChoice(
           op: op,
           origin: origin,
-          // 问的是还没决定的那几项：答案不改掉用户先前单独定过的。
-          features: <String>[
-            for (final OpAiUse use
-                in scope == AiRouteScope.feature && undecided.isNotEmpty
-                    ? undecided
-                    : needed)
-              use.feature,
-          ],
+          features: answered.toList(growable: false),
           route: once,
           scope: scope,
         ),
@@ -476,11 +514,10 @@ final class OpAiGate {
   }
 }
 
-/// 把这次攒下的待判断项并进结果。
+/// 把这次攒下的待判断项（第一页）并进结果。
 Object? withAiPending(Object? result, AiPendingLog pending) {
   if (pending.isEmpty) return result;
   return switch (result) {
-    null => <String, Object?>{'ok': true, kAiPendingKey: pending.toJson()},
     final CtlReply reply => CtlReply(
       reply.status,
       withAiPending(reply.body, pending),
@@ -491,8 +528,9 @@ Object? withAiPending(Object? result, AiPendingLog pending) {
     final Map<Object?, Object?> map => <String, Object?>{
       for (final MapEntry<Object?, Object?> e in map.entries)
         '${e.key}': e.value,
-      kAiPendingKey: pending.toJson(),
+      ...pending.page(),
     },
-    _ => <String, Object?>{'result': result, kAiPendingKey: pending.toJson()},
+    null => <String, Object?>{'ok': true, ...pending.page()},
+    _ => <String, Object?>{'result': result, ...pending.page()},
   };
 }

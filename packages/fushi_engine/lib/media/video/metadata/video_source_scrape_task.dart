@@ -794,13 +794,11 @@ class VideoSourceScrapeTaskController extends EngineChangeNotifier {
     return request.completer.future;
   }
 
-  /// 最近几批外部 AI 发起的刮削里交给它判断的作品（用户选了由外部 AI 自己做）。批次在
-  /// 后台跑，结论只能从状态操作里取。
+  /// 最近几批外部 AI 发起的刮削里交给它判断的作品（用户选了由外部 AI 自己做），旧的在前。
+  /// 批次在后台跑，结论只能从状态操作里取；每批自己有条数与字节上限（[AiPendingLog]）。
   final List<AiPendingLog> _aiPending = <AiPendingLog>[];
 
-  List<Map<String, Object?>> get aiPending => <Map<String, Object?>>[
-    for (final AiPendingLog log in _aiPending) ...log.toJson(),
-  ];
+  Iterable<AiPendingLog> get aiPending => _aiPending;
 
   Future<SourceScrapeReport> _keepingAiPending(
     AiCallContext? context,

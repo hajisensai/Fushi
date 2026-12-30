@@ -21,14 +21,23 @@ export 'package:fushi_engine/ai/ai_route_ops.dart'
     show aiRouteUndoRecord, buildAiRouteOpsFor, recordAiRouteChoice;
 
 /// app 的宿主：决定存在本机偏好里，每次选择记进 AI 操作记录。
-AiAgentRouteHost aiAgentRouteHostOf(OpContext context) => aiAgentRouteHostFor(
+/// [routes] 是这个宿主的整张路由表（现取：表里也有要用到本宿主的操作）。
+AiAgentRouteHost aiAgentRouteHostOf(
+  OpContext context,
+  Iterable<CtlRoute> Function() routes,
+) => aiAgentRouteHostFor(
   prefs: () => context.preferences,
   database: () => context.appModel.database,
+  ops: () => <String>{
+    for (final CtlRoute route in routes())
+      if (route.decl case final OpSpec decl) decl.id,
+  },
 );
 
 AiAgentRouteHost aiAgentRouteHostFor({
   required PreferencesRepository Function() prefs,
   required FushiDatabase Function() database,
+  required Set<String> Function() ops,
   DateTime Function() clock = DateTime.now,
 }) => AiAgentRouteHost(
   read: () => prefs().aiAgentRoutes,
@@ -36,6 +45,7 @@ AiAgentRouteHost aiAgentRouteHostFor({
   // 说给人听的「现在用哪家」：读用户真实存的指派，不受当前调用影响。
   providerOf: (AiFeature feature) => prefs().storedAiFeatureAssignments
       .configured(feature, prefs().aiProviders),
+  ops: ops,
   isAiEnabled: () => prefs().moduleEnabled(ModuleId.ai),
   onChoice: (AiRouteChoice choice, AiAgentRoutes before, AiAgentRoutes after) =>
       recordAiRouteChoice(
@@ -50,5 +60,5 @@ AiAgentRouteHost aiAgentRouteHostFor({
       ),
 );
 
-List<FushiOp> buildAiRouteOps(OpContext context) =>
-    buildAiRouteOpsFor(host: aiAgentRouteHostOf(context));
+List<FushiOp> buildAiRouteOps(AiAgentRouteHost host) =>
+    buildAiRouteOpsFor(host: host);

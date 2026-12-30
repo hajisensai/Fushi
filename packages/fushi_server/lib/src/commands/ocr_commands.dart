@@ -864,9 +864,11 @@ class OcrCommands extends CliModule {
           'mangaJson': mangaJsonPath,
           if (aiReport != null) 'ai': aiReport,
           if (handedOver)
-            kAiPendingKey: <Object?>[
-              _refinePending(bookKey, mangaJsonPath, targets).toJson(),
-            ],
+            ...aiPendingWhole(
+              (admission.context!
+                    ..handOver(_refinePending(bookKey, mangaJsonPath, targets)))
+                  .pending,
+            ),
         });
       } else {
         io.out.writeln(

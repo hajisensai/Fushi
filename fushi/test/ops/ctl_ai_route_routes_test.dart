@@ -26,7 +26,11 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    host = aiAgentRouteHostFor(prefs: () => prefs, database: () => db);
+    host = aiAgentRouteHostFor(
+      prefs: () => prefs,
+      database: () => db,
+      ops: () => ops.keys.toSet(),
+    );
     ops = <String, FushiOp>{
       for (final FushiOp op in buildAiRouteOpsFor(host: host)) op.id: op,
     };

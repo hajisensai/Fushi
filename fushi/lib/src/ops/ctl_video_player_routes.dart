@@ -306,7 +306,7 @@ class _VideoPlayerCtl {
       ),
     );
     if (aiFeatureHandedToAgent(AiFeature.mangaOcr)) {
-      AiCallContext.current!.pending.add(
+      AiCallContext.current!.handOver(
         graphicSubtitleOcrAiPendingItem(jobId: job.id.value, source: source),
       );
     }

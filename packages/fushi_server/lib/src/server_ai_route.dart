@@ -17,6 +17,8 @@ import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_route_ops.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_server/src/admin/admin_ops.dart'
+    show buildServerAdminOpCatalog;
 
 /// 决定存在服务端 `preferences` 表的这个键（与 app 同名同形状，各存各的、不同步）。
 const String kServerAiAgentRoutesPref = 'ai_agent_routes';
@@ -71,6 +73,30 @@ AiFeatureAgentPath serverAiFeatureAgentPathOf(AiFeature feature) =>
       AiFeature.musicVisualizerTheme => _notOnServer,
     };
 
+/// 服务端操作目录里全部操作的 id：交给外部 AI 的写回只写这里有的。目录怎么组只在
+/// [buildServerAdminOpCatalog] 写一次；这里只要声明，依赖全给空。
+final Set<String> _serverOpIds = <String>{
+  for (final FushiOp op in buildServerAdminOpCatalog(
+    () => throw StateError('只取声明'),
+    downloads: () => null,
+    jobs: () => null,
+    dictionaries: () => null,
+    srs: () => null,
+    subscriptions: () => null,
+  ).ops)
+    op.id,
+  for (final OpSpec spec in const <OpSpec>[
+    ServerAiRouteOps.list,
+    ServerAiRouteOps.set,
+    ServerAiRouteOps.clear,
+    ServerAiRouteOps.pending,
+    ServerAiRouteOps.pendingDone,
+  ])
+    spec.id,
+};
+
+Set<String> serverOpIds() => _serverOpIds;
+
 class ServerAiRoute {
   ServerAiRoute({
     required this.prefs,
@@ -96,6 +122,7 @@ class ServerAiRoute {
     // [admit] 已经把「本来就发不出请求」的放过去了，走到核对的都要有结论。
     isAiEnabled: () => true,
     pathOf: serverAiFeatureAgentPathOf,
+    ops: serverOpIds,
     onChoice:
         (AiRouteChoice choice, AiAgentRoutes before, AiAgentRoutes after) =>
             recordAiRouteChoice(

@@ -31,6 +31,7 @@ class InterconnectAiGate implements CtlTransport {
     providerOf: (AiFeature _) => null,
     isAiEnabled: () => true,
     pathOf: (AiFeature _) => _path,
+    ops: () => const <String>{},
   );
 
   @override

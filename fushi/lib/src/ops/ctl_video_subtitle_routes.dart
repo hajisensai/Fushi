@@ -230,7 +230,7 @@ class CtlVideoSubtitleHandlers {
       };
     }
     if (agentProofreads) {
-      AiCallContext.current!.pending.add(
+      AiCallContext.current!.handOver(
         subtitleProofreadAiPendingItem(
           target: target,
           jobId: job.mirror.id.value,

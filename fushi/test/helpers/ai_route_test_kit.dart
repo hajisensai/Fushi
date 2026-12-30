@@ -27,6 +27,11 @@ class UnusedRef implements WidgetRef {
 
 /// 决定存在内存里的宿主。
 class MemoryAiRoutes {
+  /// [ops]：宿主操作目录里有哪些操作（交给外部 AI 的写回按它过滤）。
+  MemoryAiRoutes({Iterable<FushiOp> ops = const <FushiOp>[]})
+    : _ops = <String>{for (final FushiOp op in ops) op.id};
+
+  final Set<String> _ops;
   AiAgentRoutes routes = const AiAgentRoutes();
   final List<AiRouteChoice> choices = <AiRouteChoice>[];
 
@@ -35,6 +40,7 @@ class MemoryAiRoutes {
     write: (AiAgentRoutes next) async => routes = next,
     providerOf: (AiFeature _) => null,
     isAiEnabled: () => true,
+    ops: () => _ops,
     onChoice: (AiRouteChoice choice, AiAgentRoutes _, AiAgentRoutes _) async =>
         choices.add(choice),
   );

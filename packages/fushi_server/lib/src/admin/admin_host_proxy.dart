@@ -6,7 +6,6 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_engine/ai/ai_agent_route.dart' show AiAskTarget;
 import 'package:fushi_engine/sync/host_jobs/host_job.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_host_job_runner.dart'
@@ -28,9 +27,10 @@ class AdminHostAiGate {
   final ServerAiRoute route;
   final HostJobManager? Function() _jobs;
 
-  /// 任务 / 会话建立时的选择：「只这一次」管到它结束，之后的启动、对话不再问一遍。
-  final LinkedHashMap<String, Map<String, AiRoute>> _chosen =
-      LinkedHashMap<String, Map<String, AiRoute>>();
+  /// 任务 / 会话建立时的那次调用：选择「只这一次」管到它结束，之后的启动、对话不再问一遍；
+  /// 交给外部 AI 判断的项查状态时接着给。
+  final LinkedHashMap<String, AiCallContext> _chosen =
+      LinkedHashMap<String, AiCallContext>();
 
   /// [admin] 是 `/api/admin/host/...` 的原路径，[forward] 把请求交给互联 host。
   Future<shelf.Response> handle(
@@ -54,7 +54,8 @@ class AdminHostAiGate {
     final HostAiEndpoint endpoint = hit.endpoint;
     final String? id = hit.id;
     final Map<String, AiRoute> inherited =
-        _chosen['${_kindOf(endpoint)}/$id'] ?? const <String, AiRoute>{};
+        _chosen['${_kindOf(endpoint)}/$id']?.routes ??
+        const <String, AiRoute>{};
     final AiCallContext context;
     try {
       context = await route.admit(
@@ -96,14 +97,7 @@ class AdminHostAiGate {
       return AiCallContext.detached(() => forward(next));
     }
     final shelf.Request readable = _uncompressed(next);
-    final shelf.Response response = await context.run(
-      () => endpoint == HostAiEndpoint.backfill
-          ? AiAskTarget(
-              subject: <String, Object?>{'videoId': id},
-              writeBack: const <Map<String, Object?>>[],
-            ).run(() => forward(readable))
-          : forward(readable),
-    );
+    final shelf.Response response = await context.run(() => forward(readable));
     if (response.statusCode >= 300) return response;
     return _rewrite(response, (Map<String, Object?> reply) {
       final String? made = switch (endpoint) {
@@ -111,13 +105,38 @@ class AdminHostAiGate {
         HostAiEndpoint.assistantOpen => reply['id'] as String?,
         _ => id,
       };
-      if (made != null && context.routes.isNotEmpty) {
-        _remember('${_kindOf(endpoint)}/$made', context.routes);
+      if (made == null) return _withPending(reply, context);
+      final String key = '${_kindOf(endpoint)}/$made';
+      // 同一个任务的提交与启动共用提交那次的待判断项；启动时改了选择的从头算。
+      final AiCallContext? submitted = _isJob(endpoint) ? _chosen[key] : null;
+      final AiCallContext kept =
+          submitted != null && _sameRoutes(submitted, context)
+          ? submitted
+          : context;
+      if (_isJob(endpoint) && kept.pending.isEmpty && _proofreadsItself(kept)) {
+        kept.handOver(
+          subtitleProofreadPending(<String, Object?>{'jobId': made}),
+        );
       }
-      if (made != null && _isJob(endpoint)) return _withJobPending(reply, made);
-      return withAiPending(reply, context.pending)! as Map<String, Object?>;
+      if (context.routes.isNotEmpty) _remember(key, kept);
+      return _withPending(reply, kept);
     });
   }
+
+  static Map<String, Object?> _withPending(
+    Map<String, Object?> reply,
+    AiCallContext context,
+  ) => withAiPending(reply, context.pending)! as Map<String, Object?>;
+
+  /// 这个任务的字幕校对交给了外部 AI。
+  static bool _proofreadsItself(AiCallContext context) =>
+      context.routes['subtitleProofread'] == AiRoute.agent;
+
+  static bool _sameRoutes(AiCallContext a, AiCallContext b) =>
+      a.routes.length == b.routes.length &&
+      a.routes.entries.every(
+        (MapEntry<String, AiRoute> e) => b.routes[e.key] == e.value,
+      );
 
   static bool _isJob(HostAiEndpoint endpoint) =>
       endpoint == HostAiEndpoint.jobCreate ||
@@ -129,10 +148,10 @@ class AdminHostAiGate {
       ? 'video'
       : 'session';
 
-  void _remember(String key, Map<String, AiRoute> routes) {
+  void _remember(String key, AiCallContext context) {
     if (key.startsWith('video/')) return;
     _chosen.remove(key);
-    _chosen[key] = routes;
+    _chosen[key] = context;
     if (_chosen.length > _kRemembered) _chosen.remove(_chosen.keys.first);
   }
 
@@ -157,29 +176,19 @@ class AdminHostAiGate {
     final String id = admin.startsWith(root)
         ? admin.substring(root.length)
         : '';
-    if (request.method.toUpperCase() != 'GET' || !_handedOver(id)) {
+    final AiCallContext? kept = _chosen['job/$id'];
+    if (request.method.toUpperCase() != 'GET' ||
+        kept == null ||
+        kept.pending.isEmpty) {
       return forward(request);
     }
     final shelf.Response response = await forward(_uncompressed(request));
     if (response.statusCode != 200) return response;
     return _rewrite(
       response,
-      (Map<String, Object?> reply) => _withJobPending(reply, id),
+      (Map<String, Object?> reply) => _withPending(reply, kept),
     );
   }
-
-  bool _handedOver(String id) =>
-      _chosen['job/$id']?['subtitleProofread'] == AiRoute.agent;
-
-  Map<String, Object?> _withJobPending(Map<String, Object?> reply, String id) =>
-      !_handedOver(id)
-      ? reply
-      : <String, Object?>{
-          ...reply,
-          kAiPendingKey: <Object?>[
-            subtitleProofreadPending(<String, Object?>{'jobId': id}).toJson(),
-          ],
-        };
 
   /// 回包要在这里读改的请求：互联 host 按 Accept-Encoding 压缩，压过的读不了。
   static shelf.Request _uncompressed(shelf.Request request) =>
