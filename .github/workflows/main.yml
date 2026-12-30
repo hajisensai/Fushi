@@ -881,7 +881,8 @@ jobs:
       working-directory: fushi
       run: |
         ulimit -c unlimited
-        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
+        (while sleep 20; do echo "MEM $(free -m | awk '/^Mem/{print $3,$7} /^Swap/{print "swap",$3}' | tr "\n" " ") load $(cut -d" " -f1 /proc/loadavg)"; done) & 
+        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400 --lanes=${{ matrix.shard < 5 && 3 || 2 }} --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
     # Flutter GPU 测试（标签 flutter-gpu）要 Impeller + Flutter GPU 开着的 flutter_tester：它在 Linux 上
     # 走 Vulkan，GitHub runner 没有 GPU，用 Mesa 的软件 Vulkan（lavapipe）。上面的分片不带这两个开关
     # （--enable-impeller 会把全部测试换成 Impeller 渲染），这些文件在那里自行跳过、在这里真跑；

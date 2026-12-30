@@ -16,6 +16,7 @@ import 'test_flow/host_native_libs.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/suite_timings.dart';
+import 'test_flow/shard_lanes.dart';
 import 'test_flow/test_entry.dart';
 import 'test_flow/test_file_shards.dart';
 
@@ -127,7 +128,7 @@ Future<void> main(List<String> args) async {
   final File jsonLog = File('${outputDir.path}/flutter_test.jsonl');
   final File stderrLog = File('${outputDir.path}/flutter_test_stderr.log');
 
-  // A shard can run as several sequential `flutter test` processes
+  // A shard can run as several `flutter test` processes, --lanes at a time
   // (--max-suites-per-run, balanced by suite time, see splitIntoBatches);
   // every other run is one batch of "no explicit files". Each batch's events
   // are appended to the same log, each starting with the reporter's own
@@ -161,13 +162,24 @@ Future<void> main(List<String> args) async {
   final IOSink stderrSink = stderrLog.openWrite();
   final List<FlutterTestRunSummary> summaries = <FlutterTestRunSummary>[];
   int exitCode = 0;
-  for (int i = 0; i < batches.length; i++) {
+  final List<ShardLane> lanes = await openShardLanes(
+    wanted: options.lanes,
+    batches: batches.length,
+    checkout: checkout,
+    log: stdout.writeln,
+  );
+  // One batch's events stay together in the log: its readers tell the runs
+  // apart by the reporter's `start` event.
+  await runInLanes(lanes, batches.length, (ShardLane lane, int i) async {
     if (batches.length > 1) {
       stdout.writeln(
         'Batch ${i + 1}/${batches.length}: '
-        '${batches[i].length} test files',
+        '${batches[i].length} test files'
+        '${lanes.length > 1 ? ' (lane ${lane.number})' : ''}',
       );
     }
+    final Stopwatch took = Stopwatch()..start();
+    final List<String> events = <String>[];
     final ({int exitCode, FlutterTestRunSummary summary}) run = await _runBatch(
       <String>[
         // The JSON events are both the verdict and flutter_test.jsonl.
@@ -177,13 +189,20 @@ Future<void> main(List<String> args) async {
         ...testArgs,
       ],
       batches[i],
-      logSink: logSink,
+      lane: lane,
+      onEvent: lanes.length > 1 ? events.add : logSink.writeln,
       stderrSink: stderrSink,
       verbose: options.verboseOutput,
     );
+    events.forEach(logSink.writeln);
+    if (batches.length > 1) {
+      stdout.writeln(
+        'Batch ${i + 1}/${batches.length} took ${took.elapsed.inSeconds} s',
+      );
+    }
     summaries.add(run.summary);
     if (exitCode == 0) exitCode = run.exitCode;
-  }
+  });
   await logSink.close();
   await stderrSink.close();
   final int? peak = _peakMb;
@@ -269,11 +288,12 @@ typedef _TestRun = ({
   List<String>? stalled,
 });
 
-/// One test process: its stdout lines go to [logSink] (and are returned for
+/// One test process: its stdout lines go to [onEvent] (and are returned for
 /// parsing), its stderr to [stderrSink] and our own stderr.
 Future<_TestRun> _runFlutterTest(
   List<String> flutterArgs, {
-  required IOSink logSink,
+  required ShardLane lane,
+  required void Function(String line) onEvent,
   required IOSink stderrSink,
   required bool verbose,
 }) async {
@@ -283,7 +303,7 @@ Future<_TestRun> _runFlutterTest(
   // local run all enter a package's tests the same way.
   final List<String> command;
   try {
-    command = testCommandFor(Directory.current.path, <String>[
+    command = testCommandFor(lane.directory, <String>[
       FlutterSdkExecutables.current().flutter(),
       ...flutterArgs,
     ]);
@@ -297,6 +317,7 @@ Future<_TestRun> _runFlutterTest(
     final Process process = await steps.start(
       command.first,
       command.skip(1).toList(),
+      workingDirectory: lane.directory,
       shellOnWindows: true,
     );
     final SuiteLoadGuard guard = SuiteLoadGuard(
@@ -308,7 +329,7 @@ Future<_TestRun> _runFlutterTest(
     final Timer? progress = Platform.environment['GITHUB_ACTIONS'] == 'true'
         ? Timer.periodic(reportInterval, (_) {
             final String? line = guard.watch.quietProgress(reportInterval);
-            if (line != null) stderr.writeln(line);
+            if (line != null) stderr.writeln('${lane.label}$line');
           })
         : null;
     final List<String> jsonLines = <String>[];
@@ -320,10 +341,11 @@ Future<_TestRun> _runFlutterTest(
         .transform(decoder)
         .transform(const LineSplitter())
         .listen(
-          (String line) {
+          (String raw) {
+            final String line = lane.asCheckout(raw);
             jsonLines.add(line);
             guard.watch.addLine(line);
-            logSink.writeln(line);
+            onEvent(line);
             if (verbose) {
               stdout.writeln(line);
             }
@@ -375,13 +397,15 @@ Future<_TestRun> _runFlutterTest(
 Future<({int exitCode, FlutterTestRunSummary summary})> _runBatch(
   List<String> baseArgs,
   List<String> files, {
-  required IOSink logSink,
+  required ShardLane lane,
+  required void Function(String line) onEvent,
   required IOSink stderrSink,
   required bool verbose,
 }) async {
   final _TestRun first = await _runFlutterTest(
     <String>[...baseArgs, ...files],
-    logSink: logSink,
+    lane: lane,
+    onEvent: onEvent,
     stderrSink: stderrSink,
     verbose: verbose,
   );
@@ -406,7 +430,8 @@ Future<({int exitCode, FlutterTestRunSummary summary})> _runBatch(
   final List<String>? rerun = rerunAfterLoadStall(files, first.watch.finished);
   final _TestRun retry = await _runFlutterTest(
     <String>[...baseArgs, ...(rerun ?? files)],
-    logSink: logSink,
+    lane: lane,
+    onEvent: onEvent,
     stderrSink: stderrSink,
     verbose: verbose,
   );
@@ -439,6 +464,7 @@ class _FlutterTestFailureOptions {
     required this.waitMaxMinutes,
     required this.maxSuitesPerRun,
     required this.suiteTimingsPath,
+    required this.lanes,
   });
 
   final String outputDir;
@@ -451,7 +477,7 @@ class _FlutterTestFailureOptions {
   /// default) waits in the queue until admitted.
   final int waitMaxMinutes;
 
-  /// With `--file-shard`: run the shard as sequential `flutter test` processes
+  /// With `--file-shard`: run the shard as `flutter test` processes
   /// of at most this many suites each (see [splitIntoBatches]); 0 = one run.
   final int maxSuitesPerRun;
 
@@ -459,6 +485,10 @@ class _FlutterTestFailureOptions {
   /// (test_flow/suite_timings.dart); null = the checked-in one. Every shard
   /// of one run must be given the same table.
   final String? suiteTimingsPath;
+
+  /// With `--max-suites-per-run`: how many of the shard's processes run at the
+  /// same time, each in a checkout of its own (test_flow/shard_lanes.dart).
+  final int lanes;
 
   static _FlutterTestFailureOptions parse(List<String> args) {
     String outputDir = '../.codex-test/flutter-test';
@@ -469,6 +499,7 @@ class _FlutterTestFailureOptions {
     int waitMaxMinutes = 0;
     int maxSuitesPerRun = 0;
     String? suiteTimingsPath;
+    int lanes = 1;
 
     for (final String arg in args) {
       if (arg.startsWith('--wait-max-min=')) {
@@ -507,6 +538,14 @@ class _FlutterTestFailureOptions {
           exit(kHeavyUsageExit);
         }
         maxSuitesPerRun = parsed;
+      } else if (arg.startsWith('--lanes=')) {
+        final String raw = arg.substring('--lanes='.length);
+        final int? parsed = int.tryParse(raw);
+        if (parsed == null || parsed < 1) {
+          stderr.writeln('Invalid --lanes value: $raw');
+          exit(kHeavyUsageExit);
+        }
+        lanes = parsed;
       } else if (arg.startsWith('--suite-timings=')) {
         suiteTimingsPath = arg.substring('--suite-timings='.length);
         if (!File(suiteTimingsPath).existsSync()) {
@@ -532,6 +571,11 @@ class _FlutterTestFailureOptions {
       exit(kHeavyUsageExit);
     }
 
+    if (lanes > 1 && maxSuitesPerRun == 0) {
+      stderr.writeln('--lanes needs --max-suites-per-run');
+      exit(kHeavyUsageExit);
+    }
+
     return _FlutterTestFailureOptions(
       outputDir: outputDir,
       verboseOutput: verboseOutput,
@@ -541,6 +585,7 @@ class _FlutterTestFailureOptions {
       waitMaxMinutes: waitMaxMinutes,
       maxSuitesPerRun: maxSuitesPerRun,
       suiteTimingsPath: suiteTimingsPath,
+      lanes: lanes,
     );
   }
 }
