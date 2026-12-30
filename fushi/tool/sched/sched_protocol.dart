@@ -637,7 +637,7 @@ const int kSchedProtocol = 1;
 /// The mailbox optionally requests pinned tools for a fresh worker nonce.
 ///
 /// 84: the native libraries that Claude's machines compile are copied to the
-/// mailbox of its reserve, Codex's (BUG-6873), by this daemon alone.
+/// mailbox of its reserve, Codex's (BUG-6902), by this daemon alone.
 /// How long a machine takes to come is measured for each provider (BUG-6874).
 /// Message fields unchanged.
 ///

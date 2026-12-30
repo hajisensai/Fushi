@@ -164,7 +164,7 @@ void main() {
 
   group('本机这一端', () {
     test('Claude 编的原生库抄给 Codex，变了才再抄；'
-        'Codex 编的从不进 Claude 的信箱（BUG-6873）', () async {
+        'Codex 编的从不进 Claude 的信箱（BUG-6902）', () async {
       const SchedCloudProvider a = SchedCloudProvider.claude;
       const SchedCloudProvider b = SchedCloudProvider.codex;
       final Map<SchedCloudProvider, String> boxes =

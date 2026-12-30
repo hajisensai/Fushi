@@ -737,7 +737,7 @@ printf 'mem_idle_mb=%s\n' "$(. "$1/worker_proc.sh"; wp_mem_idle_mb)"
   /// reading it.
   ///
   /// A set's key says what it was compiled from, not on what: one of another
-  /// kind of machine is as good if it loads here (BUG-6873: Codex's machines,
+  /// kind of machine is as good if it loads here (BUG-6902: Codex's machines,
   /// Debian 13, compiled for 9 to 15 minutes what Claude's, Ubuntu 24.04, had
   /// ready, all eight of them at once).
   Future<void> _fetchNative(Map<String, String> tips) async {

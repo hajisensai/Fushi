@@ -46,11 +46,28 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5843 条。点号进各自文件。
+> 共 5860 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6902](bugs/BUG-6902-codex-recompiles-what-claude-compiled.md) | ✅ | ✅ | codex-recompiles-what-claude-compiled |
+| [BUG-6901](bugs/BUG-6901-posix-suites-pinned-to-mac.md) | ✅ | ✅ | 只跳过 Windows 的测试被钉在 Mac 上：Linux 机器闲着不接 |
+| [BUG-6900](bugs/BUG-6900-unit-voided-by-unserved-mac-copy.md) | ✅ | ✅ | 替 GitHub 跑的分片：Mac 没空跑额外一份就整片作废 |
+| [BUG-6899](bugs/BUG-6899-assist-refuses-own-machines.md) | ✅ | ✅ | 排队分片：PR 改了调度器时自己的机器闲着不接 |
+| [BUG-6898](bugs/BUG-6898-native-stamp-rename-sharing-violation.md) | 🚧 | 🚧 | Windows 并发备原生库时戳记改名偶发共享冲突（错误 32） |
+| [BUG-6897](bugs/BUG-6897-setup-worktree-wrong-checkout.md) | ✅ | ✅ | setup_worktree.ps1 从别的检出启动时初始化错目录还报就绪 |
+| [BUG-6887](bugs/BUG-6887-heavy-guest-tool-path.md) | ✅ | ✅ | 指定 Cargo 安装路径的作业仍可能改用云端工具链 |
+| [BUG-6886](bugs/BUG-6886-heavy-windows-argv.md) | ✅ | ✅ | Windows 重活经 cmd 转发时把正则参数误当成管道 |
+| [BUG-6885](bugs/BUG-6885-heavy-status-argument.md) | ✅ | ✅ | 调度入口把子命令的 --status 当成状态查询 |
+| [BUG-6884](bugs/BUG-6884-sched-cloud-outage-reason.md) | ✅ | ✅ | 云端掉线后新的触发错误未显示在调度状态 |
+| [BUG-6883](bugs/BUG-6883-dist-capability-assertion.md) | ✅ | ✅ | 测试断言中的程序名让调度器误判节点要求 |
+| [BUG-6882](bugs/BUG-6882-sched-cloud-legacy-wake.md) | ✅ | ✅ | 旧调度器未写时间的唤醒会抢新任务的云机 |
+| [BUG-6881](bugs/BUG-6881-sched-guest-capacity.md) | ✅ | ✅ | 外部仓库调度漏掉热缓存和本机并发上限，还会为空闲队列叫云机 |
+| [BUG-6880](bugs/BUG-6880-sched-cloud-unit-capacity.md) | ✅ | ✅ | 云端补位只看提供商许可，忽略具体机器能接的单元 |
+| [BUG-6879](bugs/BUG-6879-cloud-step-before-start.md) | ✅ | ✅ | 云端步骤读取或启动失败后，机器一直忙碌且无法回收 |
+| [BUG-6878](bugs/BUG-6878-cloud-wake-after-publish-failed.md) | ✅ | ✅ | 信箱无法写入时仍唤醒云端机器 |
 | [BUG-6875](bugs/BUG-6875-heavy-foreign-repo-exit-255.md) | ✅ | ✅ | 在别的仓库目录里跑 heavy.dart 以 255 崩溃（FormatException: Missing extension byte） |
+| [BUG-6874](bugs/BUG-6874-codex-late-by-claudes-clock.md) | ✅ | ✅ | codex-late-by-claudes-clock |
 | [BUG-6873](bugs/BUG-6873-real-libmpv-tests-skipped-everywhere.md) | ✅ | ✅ | 依赖真 libmpv 的实机测试在所有机器上一直跳过 |
 | [BUG-6872](bugs/BUG-6872-gnu-touch-in-worker-tests-red-on-mac.md) | ✅ | ✅ | 调度脚本的测试用了 Mac 不认的 touch 写法，派到 Mac 上必红 |
 | [BUG-6871](bugs/BUG-6871-worker-javac-stand-in-counted-as-jdk.md) | ✅ | ✅ | Mac 没装 JDK 却被当成能编译 Java，合并门在它上面必红 |
@@ -190,7 +207,7 @@
 | [BUG-6455](bugs/BUG-6455-manifest-digest-dropped.md) | ✅ | ✅ | 更新清单里的 sha256 和 size 被客户端丢掉 |
 | [BUG-6454](bugs/BUG-6454-yomitan-json-escapes-not-decoded.md) | ✅ | ✅ | 用 \uXXXX 转义的 Yomitan 词典导入成功，却一个词都查不到 |
 | [BUG-6453](bugs/BUG-6453-mdx-legacy-encoding-silent-garbage.md) | ✅ | ✅ | GBK / Big5 编码的 MDX 词典导入报成功，但查不到词、释义乱码 |
-| [BUG-6452](bugs/BUG-6452-sched-connect-at-null-hides-why.md) | 🚧 | 🚧 | 调度器测试偶发连不上本机回环的守护进程，`schedConnectAt` 只返回 null、不说原因 |
+| [BUG-6452](bugs/BUG-6452-sched-connect-at-null-hides-why.md) | 🚧 | ✅ | 调度器测试偶发连不上本机回环的守护进程，`schedConnectAt` 只返回 null、不说原因 |
 | [BUG-6451](bugs/BUG-6451-sched-cloud-machines-asked-by-fixed-steps.md) | ✅ | ✅ | 叫云端机器按固定档位，第几台要多少活写死，与它值不值得来无关 |
 | [BUG-6450](bugs/BUG-6450-sched-cold-prepare-estimate-fixed.md) | ✅ | ✅ | 冷机器的准备时间固定按 20 秒估，实际要几分钟 |
 | [BUG-6449](bugs/BUG-6449-dropbox-conflict-and-unicode-paths.md) | ✅ | ✅ | Dropbox 同步第二轮起报 Not found，中日文书名的书全部失败 |
@@ -200,7 +217,7 @@
 | [BUG-6445](bugs/BUG-6445-cloud-analyze-whole-oom.md) | ✅ | ✅ | 合并门的整仓代码分析派到云端会因内存不够被杀 |
 | [BUG-6444](bugs/BUG-6444-cloud-whole-analyze-oom-not-learned.md) | ✅ | ✅ | cloud-whole-analyze-oom-not-learned |
 | [BUG-6443](bugs/BUG-6443-cloud-machine-not-seen-yet-quarantined.md) | ✅ | ✅ | cloud-machine-not-seen-yet-quarantined |
-| [BUG-6442](bugs/BUG-6442-cloud-wake-test-five-second-budget.md) | 🚧 | 🚧 | cloud-wake-test-five-second-budget |
+| [BUG-6442](bugs/BUG-6442-cloud-wake-test-five-second-budget.md) | ✅ | ✅ | cloud-wake-test-five-second-budget |
 | [BUG-6441](bugs/BUG-6441-sched-mem-limit-outlives-other-schedulers-work.md) | ✅ | ✅ | 调度器：内存拒收后缩小的批，占内存的若不是本调度器的任务就永远不恢复，作业被切成 1～2 个文件一批 |
 | [BUG-6440](bugs/BUG-6440-managed-sweep-deletes-user-files.md) | ✅ | ✅ | 对账扫描把用户自己的有声书、恢复前的有声书、登记成来源的书库目录当孤儿删掉 |
 | [BUG-6439](bugs/BUG-6439-cloud-snapshot-full-push.md) | ✅ | ✅ | 推给云端的快照每次都整份重传，8 台同时推就断线 |

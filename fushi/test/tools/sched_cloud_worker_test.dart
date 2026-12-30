@@ -485,7 +485,7 @@ fi
 
   test('别种机器编的库：加载得了的直接用，加载不了的、不成样子的不拿，'
       '里面的东西不当程序跑；分支没了、进程重启了，也不当成自己编的再交一遍'
-      '（BUG-6873）', () async {
+      '（BUG-6902）', () async {
     final File real = <String>[
       '/lib/x86_64-linux-gnu/libm.so.6',
       '/lib/aarch64-linux-gnu/libm.so.6',

@@ -186,7 +186,7 @@ void main() {
   });
 
   test('what was compiled here is marked, what a peer had is not: a cloud '
-      'machine leaves the others only the former (BUG-6873)', () {
+      'machine leaves the others only the former (BUG-6902)', () {
     bool marked(String key) => File(
       '$checkout/.git/fushi-dist/native-built/$_crate/$key',
     ).existsSync();
