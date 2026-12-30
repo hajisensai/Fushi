@@ -661,7 +661,6 @@ class _FushiIconButtonState extends State<FushiIconButton> {
             enableFeedback: enabled,
             customBorder: shape.copyWith(side: BorderSide.none),
             hoverColor: stateLayer.withValues(alpha: 0.08),
-            highlightColor: stateLayer.withValues(alpha: 0.10),
             focusColor: stateLayer.withValues(alpha: 0.10),
             onTap: _tapHandler,
             onTapDown: widget.onTapDown,
