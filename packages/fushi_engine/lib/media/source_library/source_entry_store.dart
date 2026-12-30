@@ -3,7 +3,9 @@
 ///
 /// 一行 = 来源根下一个文件 / 归组单元的成员事实：`primary`（认领了一个库条目，
 /// `media_uid` 是它的库身份）/ `sidecar`（归组单元的附属）/ `rejected`（开包判定不是本类
-/// 媒体，`content_fp` 是当时的内容指纹，指纹没变就不再重判）。来源删除时外键级联清掉。
+/// 媒体，`content_fp` 是当时的内容指纹，指纹没变就不再重判）/ `dismissed`（用户从库里移除了，
+/// 扫描跳过；写入与恢复在 core `database_source_dismissals.part.dart`，扫描侧的唯一入口是
+/// `source_dismissals.dart`）。工作集不装 `dismissed` 行，写回时也不覆盖它们。来源删除时外键级联清掉。
 /// 设备本地：不进 Profile、同步、备份。
 ///
 /// 扫描轮次：每轮扫描收尾调 [SourceEntryStore.completeRound]——`media_sources.last_scan_id`
@@ -33,7 +35,10 @@ enum SourceEntryRole {
   sidecar('sidecar'),
 
   /// 开包判定不是本类媒体。
-  rejected('rejected');
+  rejected('rejected'),
+
+  /// 用户从库里移除了它的条目：扫描不再自动加回来。
+  dismissed(kSourceEntryDismissedRole);
 
   const SourceEntryRole(this.dbValue);
 
@@ -60,28 +65,16 @@ enum SourceEntryState {
   final String dbValue;
 }
 
-/// [path] 相对来源根 [rootPath] 的 `rel_path`（`/` 分隔；等于根本身时为 `.`）；不在根下
-/// 时 null。本地来源按宿主路径语义，远端来源（正斜杠路径 / `https://` href）按 [p.url]。
-/// `fushi-src://<sourceId>/<rel>` 形态的值直接取 rel（只认 [sourceId] 本来源）。
-String? sourceEntryRelPath({
-  required int sourceId,
-  required String rootPath,
-  required String path,
-  required bool isLocal,
-}) {
-  if (path.startsWith(StoredPath.sourcePrefix)) {
-    return sourceEntryRelOfSourceUri(path, sourceId);
-  }
-  final p.Context context = isLocal ? p.context : p.url;
-  final String root = context.normalize(rootPath);
-  final String target = context.normalize(path);
-  if (context.equals(root, target)) return kSourceEntryRootRel;
-  if (!context.isWithin(root, target)) return null;
-  return context.relative(target, from: root).replaceAll(r'\', '/');
-}
-
 /// 视频 / 音乐的一条成员（[SourceEntryStore.syncMembers]）。
-typedef SourceMember = ({String uid, int? sizeBytes, int? mtimeMs});
+///
+/// [signature] 是远端来源列目录顺带给出的内容指纹（ETag / 大小 + 时间）：用户移除后按它认挪了
+/// 位置的同一个文件；本地来源为 null（移除时现场 stat）。
+typedef SourceMember = ({
+  String uid,
+  int? sizeBytes,
+  int? mtimeMs,
+  String? signature,
+});
 
 /// `source_entries` 的唯一读写口（见库文档）。无状态，按需构造。
 final class SourceEntryStore {
@@ -156,6 +149,7 @@ final class SourceEntryStore {
   /// 收尾一轮扫描：`last_scan_id` +1，[seenRels] 里已有的行记下本轮、回到 `present`
   /// （其中在 [changedRels] 里的记 `changed`），其余没缺失的行标成 `missing`
   /// （`first_missing_at` = [nowMs]，已缺失的保留首次时刻）。返回本轮的扫描轮次。一个事务。
+  /// `dismissed` 行不归它管（在不在场由 `source_dismissals.dart` 在扫描开头记）。
   Future<int> completeRound(
     int sourceId,
     Iterable<String> seenRels, {
@@ -183,7 +177,9 @@ final class SourceEntryStore {
       for (final List<String> part in _chunks(rels.toList())) {
         await (_db.update(_db.sourceEntries)..where(
               ($SourceEntriesTable t) =>
-                  t.sourceId.equals(sourceId) & t.relPath.isIn(part),
+                  t.sourceId.equals(sourceId) &
+                  t.relPath.isIn(part) &
+                  t.entryRole.equals(SourceEntryRole.dismissed.dbValue).not(),
             ))
             .write(
               SourceEntriesCompanion(
@@ -200,13 +196,14 @@ final class SourceEntryStore {
     await _db.customUpdate(
       'UPDATE source_entries SET state = ?, '
       'first_missing_at = coalesce(first_missing_at, ?) '
-      'WHERE source_id = ? AND state <> ? '
+      'WHERE source_id = ? AND state <> ? AND entry_role <> ? '
       'AND (last_seen_scan_id IS NULL OR last_seen_scan_id < ?)',
       variables: <Variable<Object>>[
         Variable<String>(SourceEntryState.missing.dbValue),
         Variable<int>(nowMs),
         Variable<int>(sourceId),
         Variable<String>(SourceEntryState.missing.dbValue),
+        Variable<String>(SourceEntryRole.dismissed.dbValue),
         Variable<int>(scanId),
       ],
       updates: <TableInfo<Table, Object?>>{_db.sourceEntries},
@@ -217,7 +214,8 @@ final class SourceEntryStore {
 
   /// 视频 / 音乐：把来源 [sourceId] 的 [mediaType] 成员整份对齐成 [members]（rel → 库身份）。
   /// 已有行的状态与轮次保留；不在 [members] 里的本类型 `primary` 行删掉（库行没了，成员
-  /// 关系随之消失）。[seenRels] 非 null 时在同一个事务里收尾一轮扫描（[completeRound]）。
+  /// 关系随之消失）。用户移除过、又自己加回库里的文件（`dismissed` 行上的 rel 重新有了
+  /// 库行）改回认领。[seenRels] 非 null 时在同一个事务里收尾一轮扫描（[completeRound]）。
   Future<void> syncMembers(
     int sourceId, {
     required String mediaType,
@@ -239,10 +237,13 @@ final class SourceEntryStore {
     final List<SourceEntriesCompanion> upserts = <SourceEntriesCompanion>[];
     members.forEach((String rel, SourceMember member) {
       final SourceEntryRow? old = byRel[rel];
+      final bool dismissed =
+          old?.entryRole == SourceEntryRole.dismissed.dbValue;
       if (old != null &&
           old.entryRole == SourceEntryRole.primary.dbValue &&
           old.mediaType == mediaType &&
           old.mediaUid == member.uid &&
+          old.unitSignature == member.signature &&
           old.sizeBytes == member.sizeBytes &&
           old.mtimeMs == member.mtimeMs) {
         return;
@@ -256,8 +257,14 @@ final class SourceEntryStore {
           mediaUid: Value<String?>(member.uid),
           sizeBytes: Value<int?>(member.sizeBytes),
           mtimeMs: Value<int?>(member.mtimeMs),
-          state: Value<String>(old?.state ?? SourceEntryState.present.dbValue),
-          firstMissingAt: Value<int?>(old?.firstMissingAt),
+          unitSignature: Value<String?>(member.signature),
+          contentFp: const Value<String?>(null),
+          state: Value<String>(
+            dismissed || old == null
+                ? SourceEntryState.present.dbValue
+                : old.state,
+          ),
+          firstMissingAt: Value<int?>(dismissed ? null : old?.firstMissingAt),
           lastSeenScanId: Value<int?>(old?.lastSeenScanId),
         ),
       );
@@ -307,9 +314,18 @@ final class SourceEntryIndex {
     final List<SourceEntryRow> rows = await SourceEntryStore(
       db,
     ).entriesOf(sourceId);
-    return SourceEntryIndex._(sourceId, kind.dbValue, <String, _Entry>{
-      for (final SourceEntryRow row in rows) row.relPath: _Entry.fromRow(row),
-    });
+    final SourceEntryIndex index =
+        SourceEntryIndex._(sourceId, kind.dbValue, <String, _Entry>{
+          for (final SourceEntryRow row in rows)
+            if (row.entryRole != SourceEntryRole.dismissed.dbValue)
+              row.relPath: _Entry.fromRow(row),
+        });
+    index._dismissedInPlace = rows.any(
+      (SourceEntryRow row) =>
+          row.entryRole == SourceEntryRole.dismissed.dbValue &&
+          row.state != SourceEntryState.missing.dbValue,
+    );
+    return index;
   }
 
   /// `media_sources.id`。
@@ -341,6 +357,9 @@ final class SourceEntryIndex {
 
   /// 最近一次 [save] 收尾的那一轮里，扫描计划是否见到了任何源（空挂载点护栏用）。
   bool? _roundFoundAny;
+
+  /// 本轮见到了用户移除过的文件：来源根显然是挂着的，即使计划里一个源都没剩下。
+  bool _dismissedInPlace = false;
 
   _Entry _touch(String rel) {
     _dirty.add(rel);
@@ -522,13 +541,25 @@ final class SourceEntryIndex {
         }
       }
     });
-    _roundFoundAny = seen.isNotEmpty;
+    _roundFoundAny = seen.isNotEmpty || _dismissedInPlace;
   }
 
-  Future<void> _flush(SourceEntryStore store, Set<String> rels) async {
+  Future<void> _flush(SourceEntryStore store, Set<String> rels) =>
+      store._db.transaction(() => _flushInTransaction(store, rels));
+
+  Future<void> _flushInTransaction(
+    SourceEntryStore store,
+    Set<String> rels,
+  ) async {
     final List<SourceEntriesCompanion> upserts = <SourceEntriesCompanion>[];
     final List<String> deletes = <String>[];
+    // 扫描途中用户把刚导入的条目删了：库里那一行已是「已移除」，工作集里的旧认领不盖回去。
+    final Set<String> dismissed = <String>{
+      for (final SourceEntryRow row in await store.entriesAt(sourceId, rels))
+        if (row.entryRole == SourceEntryRole.dismissed.dbValue) row.relPath,
+    };
     for (final String rel in rels) {
+      if (dismissed.contains(rel)) continue;
       final _Entry? e = _entries[rel];
       if (e == null) {
         deletes.add(rel);

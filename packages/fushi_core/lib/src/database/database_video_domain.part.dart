@@ -5327,11 +5327,15 @@ mixin _FushiDbVideoDomain
   /// 视频永远删不掉）。本地花絮就是这条视频本身，视频没了它也该没；在线花絮
   /// 不挂 book_uid，不受影响。
   ///
+  /// [dismissFromSources]：用户从库里移除、文件留在原处时为真——同事务在来源成员表记
+  /// 「已移除」，扫描来源文件夹不再把它们加回来。对账回收、换版替换、连文件一起删时不传。
+  ///
   /// 所有 `IN (...)` 按 [_kVideoDeleteChunkSize] 分块，避开旧 SQLite 的 999 绑定
   /// 变量上限（全选几千条是真实场景）。
   Future<List<VideoBookRow>> deleteVideoBooks(
     Iterable<String> bookUids, {
     bool removeFromCollections = true,
+    bool dismissFromSources = false,
   }) {
     final List<String> uids = bookUids.toSet().toList(growable: false);
     if (uids.isEmpty) return Future<List<VideoBookRow>>.value(<VideoBookRow>[]);
@@ -5349,6 +5353,23 @@ mixin _FushiDbVideoDomain
           await (select(
             videoBookEntries,
           )..where((t) => t.bookUid.isInKeys(chunk))).get(),
+        );
+      }
+      if (dismissFromSources) {
+        await dismissSourceEntriesOf(
+          mediaTypes: <String>{SourceLibraryKind.video.dbValue},
+          uids: uids,
+          extraPaths: <String, Set<(int, String)>>{
+            for (final VideoBookRow row in rows)
+              row.bookUid: <(int, String)>{
+                for (final StoredPath path in videoBookFilePaths(row))
+                  if (path is SourcePath)
+                    (
+                      path.sourceId,
+                      path.rel.isEmpty ? kSourceEntryRootRel : path.rel,
+                    ),
+              },
+          },
         );
       }
       for (final List<String> chunk in uidChunks) {

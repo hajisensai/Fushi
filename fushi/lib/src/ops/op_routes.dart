@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fushi/src/restricted/downloads_ops_feature.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/media/source_library/source_dismissal_ops.dart';
 import 'package:fushi_core/fushi_core.dart'
     show AiAgentActionsCompanion, FushiDatabase;
 
@@ -117,6 +118,13 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
   final List<CtlRoute> routes = <CtlRoute>[
     ...buildLibraryCtlRoutes(context),
     ..._routesOf(buildLibraryArchiveOps(context)),
+    ..._routesOf(
+      buildLibraryRemovedOps(
+        LibraryRemovedOpMount.app,
+        database: () => context.appModel.database,
+        writeGate: context.gates.writes,
+      ),
+    ),
     ...buildDictionaryCtlRoutes(context),
     ..._routesOf(buildDictionaryBrowseOps(context)),
     ...buildSettingsCtlRoutes(context),

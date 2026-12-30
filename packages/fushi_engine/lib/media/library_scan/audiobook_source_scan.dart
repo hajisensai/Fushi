@@ -41,6 +41,7 @@ import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.d
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
+import 'package:fushi_engine/media/source_library/source_dismissals.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 
 /// 一个书 / 漫画 / 有声书来源本轮扫描的「认领」：来源成员工作集、本轮扫描计划见到的源
@@ -107,6 +108,25 @@ Future<AudiobookSourceTally> importAudiobookSource({
   void Function(int total)? onBegin,
   void Function(String path)? onItem,
 }) async {
+  final String rootPath = source.rootPath;
+  final List<AudiobookFolder> planned = planAudiobookFolders(
+    rootPath: rootPath,
+    files: files,
+  );
+  // 用户从书架移除过的书目录：不再自动加回来。
+  final Set<String> dismissed = await settleSourceDismissals(
+    db,
+    sourceId: source.id,
+    units: <String, String>{
+      for (final AudiobookFolder folder in planned)
+        bookSourceRelPath(rootPath, folder.path): folder.path,
+    },
+    isLocal: true,
+  );
+  final List<AudiobookFolder> folders = <AudiobookFolder>[
+    for (final AudiobookFolder folder in planned)
+      if (!dismissed.contains(bookSourceRelPath(rootPath, folder.path))) folder,
+  ];
   final SourceEntryIndex index = await SourceEntryIndex.load(
     db,
     source.id,
@@ -121,12 +141,7 @@ Future<AudiobookSourceTally> importAudiobookSource({
     found: <String>{},
     baseline: index.uids,
   ));
-  final String rootPath = source.rootPath;
   int untracked = 0;
-  final List<AudiobookFolder> folders = planAudiobookFolders(
-    rootPath: rootPath,
-    files: files,
-  );
   // 本轮见到的源一开始就全部记下：中途失败 / 被取消时收尾标缺失也只按计划算，不会把
   // 还没轮到的书目录当成消失。
   tally.claims.found.addAll(<String>[
@@ -190,6 +205,8 @@ Future<AudiobookSourceTally> importAudiobookSource({
                 subtitleLanguage,
               ).signature,
             );
+          // 认领当场落库：扫描途中用户把这本删了，删除事务才认得出它来自哪个目录。
+          await index.persist(db, <String>[rel]);
         }
         tally.added++;
       } on DatabaseWorkCancelledException {

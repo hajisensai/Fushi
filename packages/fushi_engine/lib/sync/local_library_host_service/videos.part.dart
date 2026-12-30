@@ -1051,6 +1051,8 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
                 id,
                 scope: DeleteScope.syncEverywhere,
                 compactDatabase: false,
+                // 配对设备上的用户删的，与 host 自己删同一件事：host 的库根下次扫描不再加回来。
+                dismissFromSources: true,
                 deferReclaim: (Future<void> Function() run) => reclaim = run,
               );
           if (deleted) removed = row;

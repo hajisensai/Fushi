@@ -1247,7 +1247,12 @@ class ReaderFushiSource extends ReaderMediaSource {
           );
         }
 
-        return db.deleteEpubBook(bookKey, tombstone: true);
+        // 「保留已下载章节」是为了以后重新入库，不算「不要再加回来」。
+        return db.deleteEpubBook(
+          bookKey,
+          tombstone: true,
+          dismissFromSources: !keepFiles,
+        );
       }
 
       Future<int> removeBook() => keepFiles

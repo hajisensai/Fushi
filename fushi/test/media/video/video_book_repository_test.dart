@@ -36,11 +36,13 @@ class _PausingDeleteVideoBookRepository extends VideoBookRepository {
     Iterable<String> bookUids, {
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool removeFromCollections = true,
+    bool dismissFromSources = false,
   }) async {
     final List<VideoBookRow> deleted = await super.deleteVideoBooks(
       bookUids,
       scope: scope,
       removeFromCollections: removeFromCollections,
+      dismissFromSources: dismissFromSources,
     );
     rowDeleted.complete();
     await allowReclaim.future;

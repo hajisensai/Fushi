@@ -85,6 +85,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(LeaderboardOps.recoveryImport, _leaderboardTracking),
   _notYetWired(LibraryArchiveOps.archive, _archiveTracking),
   _notYetWired(LibraryArchiveOps.unarchive, _archiveTracking),
+  _bound(LibraryRemovedOps.list, ServerLibraryRemovedOps.list.id),
+  _bound(LibraryRemovedOps.restore, ServerLibraryRemovedOps.restore.id),
   // ── 音乐库 ──
   _notYetWired(MusicPlaylistOps.setOrder, _musicPlaylistTracking),
   // ── 配置方案组合 ──

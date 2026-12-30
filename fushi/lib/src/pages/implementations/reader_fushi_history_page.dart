@@ -4354,6 +4354,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           await _videoRepo.deleteVideoBookAndReclaimAssets(
             m.entryKey,
             compactDatabase: false,
+            dismissFromSources: true,
           );
           onVideoDeleted();
         case MediaKind.game:

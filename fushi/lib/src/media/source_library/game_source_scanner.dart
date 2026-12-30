@@ -19,8 +19,9 @@
 ///
 /// **目录被删 / 来源被移除**：与 app 内书 / 视频来源同口径——app 内扫描不回收库条目
 /// （回收只在服务端「移除并清理」里做），游戏连同游玩记录、刮削资料都留在库里，消失的
-/// 目录只在成员行上记 `state = missing`；移除来源时成员行随来源行级联删除。游戏被用户从
-/// 库里删掉后，该目录的认领随之失效，下次重扫会再登记（与书来源重扫重新导入同一语义）。
+/// 目录只在成员行上记 `state = missing`；移除来源时成员行随来源行级联删除。用户从库里移除的
+/// 游戏，它的目录在成员行上记「已移除」，重扫跳过，直到在来源页恢复或自己重新添加
+/// （与书 / 漫画 / 视频来源同一个入口 [settleSourceDismissals]，反馈 XuYRmdvJOi）。
 ///
 /// 只收**本地**来源：exe 要在本机拉起，网络来源扫出来也启动不了。
 ///
@@ -32,6 +33,7 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
+import 'package:fushi_engine/media/source_library/source_dismissals.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/mining/galgame_library.dart';
@@ -150,10 +152,24 @@ Future<GameSourceScanResult> scanGameSource({
   bool recursive = true,
   DateTime? now,
 }) async {
-  final List<GameDirectoryCandidate> dirs = await findGameDirectories(
+  final List<GameDirectoryCandidate> found = await findGameDirectories(
     rootPath,
     recursive: recursive,
   );
+  final Set<String> dismissed = await settleSourceDismissals(
+    db,
+    sourceId: sourceId,
+    units: <String, String>{
+      for (final GameDirectoryCandidate dir in found)
+        bookSourceRelPath(rootPath, dir.directoryPath): dir.directoryPath,
+    },
+    isLocal: true,
+  );
+  final List<GameDirectoryCandidate> dirs = <GameDirectoryCandidate>[
+    for (final GameDirectoryCandidate dir in found)
+      if (!dismissed.contains(bookSourceRelPath(rootPath, dir.directoryPath)))
+        dir,
+  ];
   final SourceEntryIndex index = await SourceEntryIndex.load(
     db,
     sourceId,
@@ -161,7 +177,7 @@ Future<GameSourceScanResult> scanGameSource({
   );
   final List<GalgameRow> rows = await db.getAllGalgames();
   final Set<String> liveIds = <String>{for (final GalgameRow r in rows) r.id};
-  // 用户从库里删掉的游戏：认领作废（下次重扫再登记，见库注释）。
+  // 行没了、又不是用户移除的（撤销导入等）：认领作废，照常再登记。
   index.retainUids(liveIds);
 
   final List<GalgameEntry> created = <GalgameEntry>[];
@@ -205,16 +221,20 @@ Future<GameSourceScanResult> scanGameSource({
     created.add(entry);
   }
   // 整批一次落库（在认领之前）：几百个目录的首扫只提交一次、库页只刷一次。
-  await db.upsertGalgames(<GalgamesCompanion>[
-    for (final GalgameEntry entry in created) galgamesCompanionFromEntry(entry),
-  ]);
-  await index.save(
-    db,
-    seen: <String>{
-      for (final GameDirectoryCandidate dir in dirs)
-        bookSourceRelPath(rootPath, dir.directoryPath),
-    },
-  );
+  // 认领与游戏行同一个事务：中间删掉的游戏才认得出来自哪个目录。
+  await db.transaction(() async {
+    await db.upsertGalgames(<GalgamesCompanion>[
+      for (final GalgameEntry entry in created)
+        galgamesCompanionFromEntry(entry),
+    ]);
+    await index.save(
+      db,
+      seen: <String>{
+        for (final GameDirectoryCandidate dir in dirs)
+          bookSourceRelPath(rootPath, dir.directoryPath),
+      },
+    );
+  });
   return GameSourceScanResult(
     discoveredDirectories: <String>[
       for (final GameDirectoryCandidate d in dirs) d.directoryPath,

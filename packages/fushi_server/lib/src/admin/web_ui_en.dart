@@ -200,6 +200,13 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '存在': 'Found',
   '目录不存在': 'Folder missing',
   '移除并清理': 'Remove and clean up',
+  '移除过的条目：{0} 条': 'Removed items: {0}',
+  '文件还在库根里，扫描不会再把它们加回来':
+      'The files are still in a library root; scans no longer add them back',
+  '恢复…': 'Restore…',
+  '把这些条目恢复到库里？下次扫描时重新入库，阅读进度从头开始。':
+      'Restore these items to the library? The next scan imports them again, with reading progress starting over.',
+  '已恢复 {0} 条，扫描后重新入库': 'Restored {0}; run a scan to import them again',
   '还没有扫描根': 'No library roots yet',
   '从配置移除该库根？（不删文件、不删已入库条目）':
       'Remove this library root from the config? (Files and imported items are kept.)',

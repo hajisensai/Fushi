@@ -2484,14 +2484,26 @@ mixin _FushiDbContentMisc
   /// resurrects this book from an old backup (TODO-1195 part B). Internal
   /// deletes that are NOT user intent (e.g. an import-rollback, or stripping a
   /// book from an export copy) pass the default false so no tombstone leaks.
-  Future<int> deleteEpubBook(String bookKey, {bool tombstone = false}) =>
-      deleteEpubBooks(<String>[bookKey], tombstone: tombstone);
+  ///
+  /// 用户删书（[tombstone]）同时在来源成员表记「已移除」，扫描来源文件夹不再把它加回来
+  /// （[SourceDismissalsDao.dismissSourceEntriesOf]）；[dismissFromSources] 只给「删行但要能
+  /// 重新入库」的那一种（保留已下载章节）传 false。
+  Future<int> deleteEpubBook(
+    String bookKey, {
+    bool tombstone = false,
+    bool? dismissFromSources,
+  }) => deleteEpubBooks(
+    <String>[bookKey],
+    tombstone: tombstone,
+    dismissFromSources: dismissFromSources,
+  );
 
   /// [deleteEpubBook] 的整批版：每张依赖表一条 DELETE，一次提交，语句数与书数无关。
   /// 返回删掉的书行数。
   Future<int> deleteEpubBooks(
     Iterable<String> bookKeys, {
     bool tombstone = false,
+    bool? dismissFromSources,
   }) => transaction(() async {
     final List<String> keys = bookKeys.toSet().toList(growable: false);
     if (keys.isEmpty) return 0;
@@ -2508,6 +2520,12 @@ mixin _FushiDbContentMisc
         if (row.read(epubBooks.uid) case final String uid when uid.isNotEmpty)
           uid,
     ];
+    if (dismissFromSources ?? tombstone) {
+      await dismissSourceEntriesOf(
+        mediaTypes: kBookRowSourceMediaTypes,
+        uids: uids,
+      );
+    }
     if (uids.isNotEmpty) {
       await (delete(
         collectionBookAliases,

@@ -82,6 +82,8 @@
     "POST /api/admin/library/agent/changes",
     "POST /api/admin/library/archive",
     "POST /api/admin/library/unarchive",
+    "GET /api/admin/library/removed",
+    "POST /api/admin/library/removed/restore",
     "GET /api/admin/dictionaries",
     "PUT /api/admin/dictionaries/:name",
     "DELETE /api/admin/dictionaries/:name",
@@ -9997,6 +9999,78 @@
           }
         },
         "required": []
+      },
+      "needsConfirmation": false
+    },
+    "library.removed.list": {
+      "describe": {
+        "id": "library.removed.list",
+        "summary": "List items the user removed from the library whose files are still in a library source folder. Scans skip them until they are restored. Items in private sources are not listed, only counted.",
+        "method": "GET",
+        "path": "/api/admin/library/removed",
+        "risk": "read",
+        "params": [
+          {
+            "name": "source",
+            "type": "integer",
+            "description": "Only this library source (its `source` id in the result). Omit for all sources."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "integer",
+            "description": "Only this library source (its `source` id in the result). Omit for all sources."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "library.removed.restore": {
+      "describe": {
+        "id": "library.removed.restore",
+        "summary": "Let scans add removed items back to the library. Only clears the \"removed\" mark: scan the source afterwards to import them. Reading progress and other records of the removed entry do not come back. Undo marks them removed again unless they were already re-imported.",
+        "method": "POST",
+        "path": "/api/admin/library/removed/restore",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "source",
+            "type": "integer",
+            "description": "Library source id, as `source` in the removed-item list.",
+            "required": true
+          },
+          {
+            "name": "entries",
+            "type": "stringList",
+            "description": "What to restore: `entries` of the listed items. Give every entry of an item to restore it whole.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "integer",
+            "description": "Library source id, as `source` in the removed-item list."
+          },
+          "entries": {
+            "type": "array",
+            "description": "What to restore: `entries` of the listed items. Give every entry of an item to restore it whole.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "entries"
+        ]
       },
       "needsConfirmation": false
     },

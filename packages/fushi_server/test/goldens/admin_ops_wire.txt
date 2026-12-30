@@ -254,6 +254,29 @@
 > server.library.remove [model stringly] {"id":"x1"}
 < CtlFailure 404 not_found unknown library x1
 
+# server.library.removed.list GET /api/admin/library/removed risk=read long=false confirm=false undo=false params=source:integer
+> server.library.removed.list [user+gates] {}
+< ok {"items":[]}
+
+> server.library.removed.list [user+gates all] {"source":1}
+< CtlFailure 404 not_found no library source 1
+
+> server.library.removed.list [model unknown] {"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.library.removed.list [model stringly] {"source":"1"}
+< CtlFailure 404 not_found no library source 1
+
+# server.library.removed.restore POST /api/admin/library/removed/restore risk=write long=false confirm=false undo=true params=source:integer!,entries:stringList!
+> server.library.removed.restore [user+gates] {"source":1,"entries":["x1"]}
+< CtlFailure 404 not_found no library source 1
+
+> server.library.removed.restore [model unknown] {"source":1,"entries":["x1"],"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.library.removed.restore [model stringly] {"source":"1","entries":["x1"]}
+< CtlFailure 404 not_found no library source 1
+
 # server.model.list GET /api/admin/models risk=read long=false confirm=false undo=false params=
 > server.model.list [user+gates] {}
 < ok {"asr":[{"tag":"ja","name":"日本語","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"en","name":"English","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"zh","name":"中文（普通话）","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"yue","name":"粵語","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ko","name":"한국어","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ru","name":"Русский","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"vi","name":"Tiếng Việt","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"th","name":"ไทย","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"de","name":"Deutsch","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"es","name":"Español","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"fr","name":"Français","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"it","name":"Italiano","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"nl","name":"Nederlands","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"pt","name":"Português","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"tr","name":"Türkçe","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"id","name":"Bahasa Indonesia","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ar","name":"العربية","profile":"cleanSpeech","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false},{"tag":"ja@mixedAudio","name":"日本語 · video","profile":"mixedAudio","ready":false,"variant":"int8","provider":"cpu","obtainedBytes":0,"totalBytes":"<totalBytes>","pulling":false}],"ocr":null,"ocrModels":[]}
