@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_playback_source.dart';
 import 'package:fushi/src/media/video/video_watch_tracker.dart';
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../../helpers/real_until.dart';
@@ -110,6 +111,7 @@ StudyClock _clock(
   _Sink sink, {
   DateTime Function()? now,
   Duration? idleTimeout,
+  void Function(Future<void> Function() write)? deferWrite,
 }) {
   final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
   addTearDown(db.close);
@@ -120,6 +122,7 @@ StudyClock _clock(
     mediaKey: 'u1',
     title: 'A',
     idleTimeout: idleTimeout,
+    deferWrite: deferWrite,
     sink: sink.call,
     deviceId: () async => 'dev',
     now: now,
@@ -134,9 +137,13 @@ class _Coverage {
 
   final String? initial;
   String? saved;
+  int saveCalls = 0;
 
   Future<String?> load() async => initial;
-  Future<void> save(String json) async => saved = json;
+  Future<void> save(String json) async {
+    saveCalls++;
+    saved = json;
+  }
 }
 
 /// 一次观看会话：全注入（墙钟 / 落库 / 覆盖持久层），已 attach + 等覆盖加载 + start。
@@ -832,20 +839,19 @@ void main() {
       return (src: src, tracker: tracker, marked: marked);
     }
 
-    test('跳到 ED 后立刻离开（dispose，不经 60 秒 tick）也上报', () async {
+    test('跳到 ED 后立刻离开（close，不经 60 秒 tick）也上报', () async {
       final b = build();
       b.tracker.start();
-      // 暂停态拖到 ED（95%），随即点下一集 → 页面销毁走 dispose。
+      // 暂停态拖到 ED（95%），随即点退出 → 退出路径显式 await close()。
       b.src
         ..isPlaying = false
         ..positionMs = 95000
         ..emit();
       expect(b.marked, isEmpty, reason: '暂停态拖条预览不判');
-      b.tracker.dispose();
-      await pumpEventQueue();
+      await b.tracker.close();
       expect(b.marked, <String>[
         'u1',
-      ], reason: 'dispose 先摘播放源，离开时的完成判定必须用离开那一刻的位置');
+      ], reason: 'close 先摘播放源，离开时的完成判定必须用离开那一刻的位置');
     });
 
     test('播放中越过 90% 立即上报，不等 tick', () async {
@@ -874,6 +880,202 @@ void main() {
       await b.tracker.stop();
       expect(b.marked, isEmpty);
       b.tracker.dispose();
+    });
+  });
+
+  group('BUG-2251：detach / dispose 零 IO 与 ExitFlushRegistry 汇合落盘', () {
+    setUp(() {
+      ExitFlushRegistry.instance.clear();
+      addTearDown(ExitFlushRegistry.instance.clear);
+    });
+
+    test('detach 与 dispose 同步零 DB IO，切集/销毁前最后一段观看与覆盖经 flushAll 完整落盘', () async {
+      _fakeNow = DateTime(2026, 1, 1, 12);
+      final _Sink sink = _Sink(delay: const Duration(milliseconds: 10));
+      final _Coverage cov = _Coverage();
+      int completed = 0;
+      final _FakeSource src = _FakeSource()
+        ..isPlaying = true
+        ..positionMs = 0
+        ..durationMs = 100000;
+      final VideoWatchTracker tracker = VideoWatchTracker(
+        bookUid: 'u1',
+        clock: _clock(
+          sink,
+          now: () => _fakeNow,
+          deferWrite: ExitFlushRegistry.instance.defer,
+        ),
+        loadCoverage: cov.load,
+        saveCoverage: cov.save,
+        deferWrite: ExitFlushRegistry.instance.defer,
+        onEpisodeCompleted: () => completed++,
+      )..debugNowForTesting = () => _fakeNow;
+      tracker.attach(src);
+      await tracker.debugCoverageLoaded;
+      tracker.clock.start();
+      tracker.start();
+
+      // 连续播放 10 秒，随后位置推进到 15 秒但在下一次 emit 前直接 detach（模拟切集 / 异常拆栈）。
+      for (int i = 1; i <= 10; i++) {
+        _advanceWall(1000);
+        src.positionMs = i * 1000;
+        src.emit();
+      }
+      _advanceWall(5000);
+      src.positionMs = 15000;
+
+      tracker.detach();
+      await pumpEventQueue();
+
+      expect(tracker.isSampling, isFalse, reason: 'detach 必须立刻取消采样定时器');
+      expect(tracker.clock.isRunning, isFalse, reason: 'detach 必须立刻停表');
+      expect(sink.writes, isEmpty, reason: 'detach 期间不得发起任何 study_segments 写');
+      expect(cov.saveCalls, 0, reason: 'detach 期间不得发起任何 coverage 写');
+      expect(completed, 0, reason: '未到 90% 且 detach 零 IO');
+      expect(
+        ExitFlushRegistry.instance.deferredCount,
+        greaterThanOrEqualTo(2),
+        reason: '待落盘学习段与覆盖快照必须挂进 ExitFlushRegistry.defer',
+      );
+
+      // 摘源后再发源通知不得污染已解绑的采集器。
+      _advanceWall(10000);
+      src.positionMs = 95000;
+      src.emit();
+      await pumpEventQueue();
+      expect(sink.writes, isEmpty);
+      expect(cov.saveCalls, 0);
+
+      // 进程退出汇合点统一 await：学习段与最后一段覆盖（含 10s..15s 尾段）全部落盘。
+      await ExitFlushRegistry.instance.flushAll();
+      expect(sink.writes, hasLength(1));
+      expect(sink.writes.single.durationMs.value, 15000);
+      expect(cov.saveCalls, 1);
+      expect(
+        cov.saved,
+        '[[0,15000]]',
+        reason: 'detach 须在摘源前补采最后一段连续播放覆盖，切集/销毁不丢尾段',
+      );
+    });
+
+    test('暂停态拖到 ED（≥90%）后 dispose：同步零 IO，退出 flushAll 时才补报完成', () async {
+      _fakeNow = DateTime(2026, 1, 1, 12);
+      final _Sink sink = _Sink();
+      int completed = 0;
+      final _FakeSource src = _FakeSource()
+        ..isPlaying = false
+        ..positionMs = 95000
+        ..durationMs = 100000;
+      final VideoWatchTracker tracker = VideoWatchTracker(
+        bookUid: 'u1',
+        clock: _clock(
+          sink,
+          now: () => _fakeNow,
+          deferWrite: ExitFlushRegistry.instance.defer,
+        ),
+        deferWrite: ExitFlushRegistry.instance.defer,
+        onEpisodeCompleted: () => completed++,
+      )..debugNowForTesting = () => _fakeNow;
+      tracker.attach(src);
+      await tracker.debugCoverageLoaded;
+      tracker.start();
+
+      tracker.dispose();
+      await pumpEventQueue();
+      expect(completed, 0, reason: 'dispose 不得发起无人 await 的完成写/请求');
+      expect(sink.writes, isEmpty);
+
+      await ExitFlushRegistry.instance.flushAll();
+      expect(completed, 1, reason: '离开时刻已到 95% 的完成上报在退出汇合点补齐');
+    });
+
+    test('重复 detach / dispose / close 与 stop 后 detach 全部幂等、不重复落盘', () async {
+      _fakeNow = DateTime(2026, 1, 1, 12);
+      final _Sink sink = _Sink();
+      final _Coverage cov = _Coverage();
+      int completed = 0;
+      final _FakeSource src = _FakeSource()
+        ..isPlaying = true
+        ..positionMs = 0
+        ..durationMs = 100000;
+      final VideoWatchTracker tracker = VideoWatchTracker(
+        bookUid: 'u1',
+        clock: _clock(
+          sink,
+          now: () => _fakeNow,
+          deferWrite: ExitFlushRegistry.instance.defer,
+        ),
+        loadCoverage: cov.load,
+        saveCoverage: cov.save,
+        deferWrite: ExitFlushRegistry.instance.defer,
+        onEpisodeCompleted: () => completed++,
+      )..debugNowForTesting = () => _fakeNow;
+      tracker.attach(src);
+      await tracker.debugCoverageLoaded;
+      tracker.clock.start();
+      tracker.start();
+
+      _advanceWall(5000);
+      src.positionMs = 5000;
+      src.emit();
+      src
+        ..isPlaying = false
+        ..positionMs = 95000
+        ..emit();
+
+      tracker.detach();
+      final int queuedAfterFirst = ExitFlushRegistry.instance.deferredCount;
+      tracker.detach();
+      tracker.dispose();
+      await tracker.close();
+      expect(
+        ExitFlushRegistry.instance.deferredCount,
+        queuedAfterFirst,
+        reason: '重复 detach / dispose / close 不得重复入队',
+      );
+      expect(sink.writes, isEmpty);
+      expect(cov.saveCalls, 0);
+      expect(completed, 0);
+
+      await ExitFlushRegistry.instance.flushAll();
+      expect(sink.writes, hasLength(1));
+      expect(cov.saveCalls, 1);
+      expect(completed, 1);
+
+      // 已 stop 落盘后再 detach 不再入队重复写。
+      final _Sink sink2 = _Sink();
+      final _Coverage cov2 = _Coverage();
+      final _FakeSource src2 = _FakeSource()
+        ..isPlaying = true
+        ..positionMs = 0
+        ..durationMs = 100000;
+      final VideoWatchTracker tracker2 = VideoWatchTracker(
+        bookUid: 'u2',
+        clock: _clock(
+          sink2,
+          now: () => _fakeNow,
+          deferWrite: ExitFlushRegistry.instance.defer,
+        ),
+        loadCoverage: cov2.load,
+        saveCoverage: cov2.save,
+        deferWrite: ExitFlushRegistry.instance.defer,
+      )..debugNowForTesting = () => _fakeNow;
+      tracker2.attach(src2);
+      await tracker2.debugCoverageLoaded;
+      tracker2.clock.start();
+      tracker2.start();
+      _advanceWall(4000);
+      src2.positionMs = 4000;
+      src2.emit();
+      await tracker2.stop();
+      expect(sink2.writes, hasLength(1));
+      expect(cov2.saveCalls, 1);
+
+      tracker2.detach();
+      expect(ExitFlushRegistry.instance.deferredCount, 0);
+      await ExitFlushRegistry.instance.flushAll();
+      expect(sink2.writes, hasLength(1));
+      expect(cov2.saveCalls, 1);
     });
   });
 }
