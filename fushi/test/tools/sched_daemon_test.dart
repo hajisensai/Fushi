@@ -6316,10 +6316,10 @@ void main() {
           );
           await startDaemon(stateName: 'sched-dev/p', drivesRemotes: false);
           final SchedClient c = SchedClient.privateScope(
-            own: (await schedConnectAt(
+            own: await schedConnectAt(
               Directory('${tmp.path}/sched-dev/p'),
               purpose: 'test',
-            ))!,
+            ),
             link: SchedDelegateLink(
               heavyDir: tmp,
               toolDir: tmp.path,
